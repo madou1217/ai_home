@@ -76,7 +76,7 @@
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
 
-**WFP redirect 隔离验证（2026-11-29）**：VM 中 WinDbg 定位 `aih_netguard_redirect+0x13e4` 为 `classifyOut->rights` 空指针；加空指针保护后驱动稳定。用户态 guard 已实现 SET_REDIRECT + loopback listener；VM 中 listener 仍未收到 accept。临时允许 AUTH_CONNECT 后客户端可连但**没有 relay banner**，证明是直连泄漏而非 redirect 成功。redirect 投递 API/context 仍需按 WFP 参考实现修正；当前实验驱动已从 VM 清理。
+**WFP redirect 隔离验证（2026-11-29）**：VM 中 WinDbg 定位 `aih_netguard_redirect+0x13e4` 为 `classifyOut->rights` 空指针；加空指针保护后驱动稳定。官方文档确认：redirect 层必须用 `FwpsCalloutRegister1`/`classifyFn1`（不能 Register0/classifyFn0），只有本地地址为 ANY 才改写为 loopback，否则用本地地址；用户态代理需 `SIO_QUERY_WFP_CONNECTION_REDIRECT_RECORDS` 查询并在代理 socket 上设置 redirect records。已按此修改源码（`/tmp/wfp-redirect-register1.c`），但 VM 复验仍受驱动/会话不稳定影响，尚未通过。当前实验驱动已从 VM 清理。
 
 **WinDivert 结论**：已从“IPv4 TCP 原型”升级为 Windows 的**可用严格后端**（IPv4 TCP+UDP、子进程、loopback 放行、fail closed，真机通过）。仍缺 IPv6 真机验证、ICMP/raw、启动竞态与 DNS/Dnscache；WFP callout（已编译/签名/安装）在内核归因与 IPv6/ICMP 上更完整，待 test signing 重启后加载对比。
 

@@ -36,10 +36,23 @@ func runLocalCollabEntry(args []string) int {
 
 func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(rt.stdout, "aih collab catalog | init <room-directory> | enroll <room-directory> <name> <harness> <session-label> | config <membership-file> <pi|codex|dsh> | pi-extension <membership-file> | mcp <membership-file>\nLocal durable mailbox and opt-in native Pi connection; no automatic inference or remote authorization.")
+		_, err := fmt.Fprintln(rt.stdout, `AIH Collaboration — local Agent session messaging
+
+  aih collab catalog
+  aih collab init <room-directory>
+  aih collab enroll <room-directory> <name> <harness> <session-label>
+  aih collab config <membership-file> <pi|codex|dsh>
+  aih collab pi-extension <membership-file>
+  aih collab mcp <membership-file>
+  aih collab canonical-bridge <membership-file> <session-id> <loopback-origin> <key-file> [--watch]
+
+Native automatic turns and canonical queue admission require explicit opt-in.
+The canonical bridge is operator-only; it never grants peer-message approval.`)
 		return err
 	}
 	switch args[0] {
+	case "canonical-bridge":
+		return runCollabCanonical(ctx, args[1:], rt)
 	case "catalog":
 		if len(args) != 1 {
 			return errInvalidCommand

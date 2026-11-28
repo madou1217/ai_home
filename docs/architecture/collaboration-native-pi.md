@@ -106,8 +106,10 @@ newly compiled AIH CLI were used; no fake MCP or fake model backend was used.
   request returned credential_rejected (401) before collab_ack, so complete
   autonomous reply+ACK acceptance remains blocked.
 - Fail-closed automatic delivery pause is implemented using Pi's real
-  agent_before_settle/agent_settled outcomes; its new failure-pausing behavior
-  has not been separately exercised with another credentialed inference.
+  agent_before_settle/agent_settled outcomes. In the subsequent slice an
+  actual isolated Pi session without valid model credentials exercised the
+  failure path; a second peer message did not start another turn or receive
+  an ACK (REAL_FAILURE_PAUSE_OK).
 
 No global AIH binary was replaced. The scope does not yet cover full TUI
 visual interaction, Codex or DSH native push adapters, centralized
@@ -140,3 +142,6 @@ woken by Codex and invoked collab_reply_ack once. The exact unique marker
 appeared in the Codex inbox, and the original ACK was present. The validation
 returned MODEL_ATOMIC_EXIT=0. The earlier 401/503 gateway failures are not
 guaranteed eliminated by this protocol change.
+
+The existing Canonical Chat Runtime queue is now reachable through an
+explicit operator-only [canonical bridge](collaboration-canonical-bridge.md).

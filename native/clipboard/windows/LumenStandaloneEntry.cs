@@ -10,8 +10,9 @@ namespace AihLumenClipboard;
 /// Standalone Windows native WPF entry point for Paste Lumen V15 (<c>aih-lumen.exe</c>,
 /// or <c>aih-translation.exe --lumen | --clipboard | --orbit | --preview</c>).
 /// Hosts the V15 multi-screen non-activating Orbit Edge Rail (<see cref="V15WinOrbitController"/>)
-/// with global <c>Alt+V</c> hotkey (<see cref="V15WinHotKeyManager"/>), the App Management Window,
-/// and the Quick Look Preview Window on one shared reactive <see cref="LumenClipboardStore"/>.
+/// with global <c>Alt+V</c> hotkey (<see cref="V15WinHotKeyManager"/>), the App Management Window
+/// (still legacy <see cref="ClipboardWorkspaceWindow"/> until Phase W2), and the Quick Look Preview
+/// Window on one shared reactive <see cref="LumenClipboardStore"/>.
 /// </summary>
 public static class LumenStandaloneEntry
 {
@@ -74,6 +75,8 @@ public static class LumenStandaloneEntry
 
         LumenWpfHost.EnsureInitialized(winFormsHosted: false);
         var app = Application.Current!;
+        // Keep the WPF Application alive under explicit shutdown so closing/hiding the last
+        // visible window or rebuilding multi-screen Orbit viewports never kills V15WinOrbitController.
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         var config = LumenLocalConfigLoader.Resolve();
@@ -90,15 +93,18 @@ public static class LumenStandaloneEntry
         workspace.Configure(config.Origin, config.ManagementKey, enabled: true);
         orbit.Configure(config.Origin, config.ManagementKey, enabled: true, position: "bottom");
 
-        var hotKeyRegistered = hotKeyManager.Register(orbitShortcut, () =>
+        var isOneShotPreview = previewPaths.Count > 0 && !openOrbitFirst && !keepAlive;
+        var hotKeyRegistered = false;
+        if (!isOneShotPreview)
         {
-            if (orbit.IsAvailable)
-            {
-                orbit.Toggle();
-            }
-        });
-        orbit.GlobalAltVHotKeyActive = hotKeyRegistered
-            && orbitShortcut.Equals(DefaultOrbitShortcut, StringComparison.OrdinalIgnoreCase);
+            hotKeyRegistered = hotKeyManager.Register(orbitShortcut, () => orbit.Toggle());
+            orbit.GlobalAltVHotKeyActive = hotKeyRegistered
+                && orbitShortcut.Equals(DefaultOrbitShortcut, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Stay resident whenever Orbit is the requested surface, --keep-alive is passed,
+        // or the global Alt+V hotkey is registered, so closing/hiding any window never kills the controller.
+        var keepControllerResident = openOrbitFirst || keepAlive || hotKeyRegistered;
 
         workspace.OpenOrbitRequested += () => orbit.Toggle();
         orbit.OpenWorkspaceRequested += () => workspace.ShowWorkspace();
@@ -130,10 +136,10 @@ public static class LumenStandaloneEntry
 
         void ScheduleExitCheck()
         {
-            if (!launched || shuttingDown || keepAlive) return;
+            if (!launched || shuttingDown || keepControllerResident) return;
             _ = app.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                if (shuttingDown) return;
+                if (shuttingDown || keepControllerResident) return;
                 if (!workspace.IsVisible && !orbit.HasVisibleViewport && !preview.IsPreviewVisible)
                 {
                     ShutdownAll();
@@ -168,7 +174,7 @@ public static class LumenStandaloneEntry
             }
         };
 
-        app.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        app.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
         {
             launched = true;
             if (previewPaths.Count > 0)
@@ -176,20 +182,15 @@ public static class LumenStandaloneEntry
                 preview.PresentLocalFiles(previewPaths);
                 if (!preview.IsPreviewVisible)
                 {
-                    workspace.ShowWorkspace();
+                    if (openOrbitFirst) orbit.ShowOrbit();
+                    else workspace.ShowWorkspace();
                 }
             }
             else if (openOrbitFirst)
             {
-                if (orbit.IsAvailable)
-                {
-                    orbit.ShowOrbit();
-                }
-                else
-                {
-                    // Fall back to the App Management Window when server credentials are not configured yet.
-                    workspace.ShowWorkspace();
-                }
+                // Always display V15 Orbit directly; when credentials are missing,
+                // V15WinOrbitController.ShowOrbit() still presents a visible V15 rail with status guidance.
+                orbit.ShowOrbit();
             }
             else
             {

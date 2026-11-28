@@ -375,8 +375,12 @@ public partial class V15WinOrbitWindow : Window
         ApplyDwmBackdrop(isDark);
     }
 
-    public void SetEmptyStateVisible(bool visible)
+    public void SetEmptyStateVisible(bool visible, string? message = null)
     {
+        if (!string.IsNullOrEmpty(message))
+        {
+            EmptyLabel.Text = message;
+        }
         EmptyLabel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -678,7 +682,7 @@ public sealed class V15WinOrbitController : IDisposable
     private double _cardHeight = 242.0;
     private double _cardOriginY = V15WinTokens.Rail.PaddingTop;
 
-    private bool _enabled;
+    private bool _enabled = true;
     private bool _isVisible;
     private bool _disposed;
     private bool _isContextMenuOpen;
@@ -709,6 +713,7 @@ public sealed class V15WinOrbitController : IDisposable
         }
     }
 
+    public bool IsEnabled => _enabled;
     public bool IsOrbitVisible => _isVisible && _viewports.Any(v => v.IsVisible);
     public bool HasVisibleViewport => _isVisible || _viewports.Any(v => v.IsVisible);
 
@@ -771,8 +776,8 @@ public sealed class V15WinOrbitController : IDisposable
 
     public void ShowOrbit()
     {
+        if (_disposed || !_enabled) return;
         _store.EnsureConfiguredFromLocalConfig();
-        if (!IsAvailable) return;
 
         var wasAnyVisible = _viewports.Any(v => v.IsVisible);
         if (!wasAnyVisible)
@@ -801,8 +806,15 @@ public sealed class V15WinOrbitController : IDisposable
         foreach (var vp in _viewports)
         {
             var hwnd = new WindowInteropHelper(vp).Handle;
-            var liveOk = wasAnyVisible && vp.IsVisible && hwnd != IntPtr.Zero && LumenWin32.TryGetWindowBoundsPx(hwnd, out var liveRect);
-            var fromPx = liveOk ? liveRect : vp.OffscreenBoundsPx();
+            LumenWin32.RECT fromPx;
+            if (wasAnyVisible && vp.IsVisible && hwnd != IntPtr.Zero && LumenWin32.TryGetWindowBoundsPx(hwnd, out var liveRect))
+            {
+                fromPx = liveRect;
+            }
+            else
+            {
+                fromPx = vp.OffscreenBoundsPx();
+            }
             var toPx = vp.Descriptor.PanelBoundsPx;
             var fromOp = (wasAnyVisible && vp.IsVisible) ? vp.GetRootOpacity() : (V15WinMotion.IsEnabled ? 0.0 : 1.0);
             startBounds.Add((vp, fromPx, toPx, fromOp));
@@ -872,7 +884,10 @@ public sealed class V15WinOrbitController : IDisposable
             }
         }
 
-        _ = _store.RefreshItemsAsync();
+        if (_store.IsConfigured)
+        {
+            _ = _store.RefreshItemsAsync();
+        }
     }
 
     public void HideOrbit(bool restoreFocus = true)
@@ -919,9 +934,15 @@ public sealed class V15WinOrbitController : IDisposable
             foreach (var vp in _viewports)
             {
                 var hwnd = new WindowInteropHelper(vp).Handle;
-                var fromPx = hwnd != IntPtr.Zero && LumenWin32.TryGetWindowBoundsPx(hwnd, out var live)
-                    ? live
-                    : vp.Descriptor.PanelBoundsPx;
+                LumenWin32.RECT fromPx;
+                if (hwnd != IntPtr.Zero && LumenWin32.TryGetWindowBoundsPx(hwnd, out var live))
+                {
+                    fromPx = live;
+                }
+                else
+                {
+                    fromPx = vp.Descriptor.PanelBoundsPx;
+                }
                 anims.Add((vp, fromPx, vp.OffscreenBoundsPx(), vp.GetRootOpacity()));
             }
 
@@ -1865,10 +1886,13 @@ public sealed class V15WinOrbitController : IDisposable
     private void UpdateEmptyLabels()
     {
         var isEmpty = _slots.Count == 0;
+        var message = !_store.IsConfigured
+            ? "尚未连接 AIH 剪贴板服务 · 请先启动服务或按 Alt+↵ 打开管理窗口"
+            : "该类型暂无记录";
         var primary = PrimaryViewport;
         foreach (var vp in _viewports)
         {
-            vp.SetEmptyStateVisible(isEmpty && ReferenceEquals(vp, primary));
+            vp.SetEmptyStateVisible(isEmpty && ReferenceEquals(vp, primary), message);
         }
     }
 
@@ -2117,6 +2141,7 @@ public sealed class V15WinOrbitController : IDisposable
     private void HandleGlobalMouseDown(int screenX, int screenY)
     {
         if (!_isVisible || _isContextMenuOpen) return;
+        if (Environment.TickCount64 - _shownAtTickMs < 180) return;
         if (LumenPreviewWindow.Shared.IsPreviewVisible) return;
 
         foreach (var vp in _viewports)

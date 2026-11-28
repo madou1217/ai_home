@@ -14,6 +14,7 @@ using System.Text.Json.Serialization;
 using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using AihLumenClipboard;
+using AihLumenClipboard.V15;
 
 namespace AihTranslation;
 
@@ -180,7 +181,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private readonly TranslationWindow window;
     private readonly LauncherWindow launcherWindow;
     private readonly ClipboardWorkspaceWindow lumenWorkspace;
-    private readonly QuickOrbitWindow lumenOrbit;
+    private readonly V15WinOrbitController lumenOrbit;
     private readonly HotKeyWindow hotKeyWindow;
     private readonly LowLevelLauncherHook launcherHook = new();
     private readonly LowLevelLauncherHook clipboardHook = new();
@@ -230,9 +231,10 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         window = new TranslationWindow();
         launcherWindow = new LauncherWindow();
         lumenWorkspace = new ClipboardWorkspaceWindow();
-        lumenOrbit = new QuickOrbitWindow();
+        lumenOrbit = new V15WinOrbitController();
         lumenWorkspace.OpenOrbitRequested += ToggleClipboardOrbit;
         lumenOrbit.OpenWorkspaceRequested += ShowClipboardWorkspace;
+        lumenOrbit.OpenWorkspaceWithSelectionRequested += _ => ShowClipboardWorkspace();
         lumenWorkspace.QuickOrbitPositionChanged += OnWorkspaceOrbitPositionChanged;
         // Helper mode keeps the window hidden, but protocol messages are
         // marshalled onto the WinForms UI thread through BeginInvoke. Create
@@ -667,11 +669,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             return null;
         }
 
-        if (!lumenOrbit.IsAvailable)
-        {
-            return null;
-        }
-
         var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
 
         if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out var regErr))
@@ -696,7 +693,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
     private void ToggleClipboardOrbit()
     {
-        if (lumenOrbit.IsAvailable)
+        if (lumenOrbit.IsEnabled)
         {
             lumenOrbit.Toggle();
         }

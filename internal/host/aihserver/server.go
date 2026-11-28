@@ -15,7 +15,12 @@ import (
 
 const (
 	readHeaderTimeout = 5 * time.Second
-	readTimeout       = 30 * time.Second
+	// readTimeout 是「整条请求（含 body 上传）」的绝对截止时间。必须大于请求体
+	// 总预算，否则慢速但持续进展的大 body（Codex 400k token 历史约 2–3MB）会在
+	// 30 秒处被主机层直接切断：客户端表现为 body 截断 → 408/连接关闭 →
+	// "stream closed before response.completed"。停滞上传仍由 ReadRequestBody 的
+	// 30s idle 预算兜住；请求头由 readHeaderTimeout 单独限制。
+	readTimeout = 6 * time.Minute
 	// writeTimeout 只是标准库层面的写兜底，且是「读完请求头起算」的绝对截止时间。
 	// 长推理流的真实边界由 inferenceapi.StreamDeadline 的空闲刷新 + 总时长策略施加
 	// （见 G3），因此这里必须不小于该总时长，否则流仍会被 Server 先切断。

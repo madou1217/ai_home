@@ -332,10 +332,26 @@ public partial class V15WinOrbitWindow : Window
     {
         BackdropLayer.ApplyAppearance(isDark, particlesEnabled, glowEnabled, isVisible);
         OpticalDots.ApplyAppearance(isDark, glowEnabled);
-        ApplyDwmBackdrop(isDark);
+        EmptyLabel.Foreground = V15WinColor.Brush(isDark
+            ? V15WinTokens.Shell.EmptyTextColor
+            : V15WinColor.Hex("#223652"));
+        EmptyLabel.Effect = new DropShadowEffect
+        {
+            Color = isDark ? V15WinTokens.Shell.EmptyTextShadowColor : V15WinColor.Hex("#ffffffcc"),
+            ShadowDepth = 1,
+            Direction = 270,
+            BlurRadius = isDark ? 8 : 6,
+            Opacity = 1.0
+        };
     }
 
-    public void SetRootOpacity(double opacity) => RootGrid.Opacity = Math.Clamp(opacity, 0.0, 1.0);
+    public void SetRootOpacity(double opacity)
+    {
+        RootGrid.BeginAnimation(UIElement.OpacityProperty, null);
+        RootGrid.Opacity = Math.Clamp(opacity, 0.0, 1.0);
+        Opacity = 1.0;
+    }
+
     public double GetRootOpacity() => RootGrid.Opacity;
 
     public LumenWin32.RECT OffscreenBoundsPx()
@@ -369,10 +385,11 @@ public partial class V15WinOrbitWindow : Window
 
     public void EnsureNonActivatingAndDwm(bool isDark)
     {
+        _ = isDark;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
+        // Preserve AllowsTransparency WS_EX_LAYERED while enforcing WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.
         LumenWin32.ApplyNonActivatingToolWindowStyle(hwnd);
-        ApplyDwmBackdrop(isDark);
     }
 
     public void SetEmptyStateVisible(bool visible, string? message = null)
@@ -498,14 +515,13 @@ public partial class V15WinOrbitWindow : Window
         try { Close(); } catch { }
     }
 
-    // MARK: Win32 Hooks & DWM Acrylic
+    // MARK: Win32 Hooks (Non-Activating Layered Topmost Rail)
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
         LumenWin32.ApplyNonActivatingToolWindowStyle(hwnd);
-        ApplyDwmBackdrop(V15WinMotion.IsDarkTheme);
 
         if (HwndSource.FromHwnd(hwnd) is { } src)
         {
@@ -520,10 +536,6 @@ public partial class V15WinOrbitWindow : Window
             case LumenWin32.WM_MOUSEACTIVATE:
                 handled = true;
                 return new IntPtr(LumenWin32.MA_NOACTIVATE);
-
-            case LumenWin32.WM_NCCALCSIZE:
-                handled = true;
-                return IntPtr.Zero;
 
             case WM_MOUSEHWHEEL:
             {
@@ -541,22 +553,6 @@ public partial class V15WinOrbitWindow : Window
                 break;
         }
         return IntPtr.Zero;
-    }
-
-    private void ApplyDwmBackdrop(bool isDark)
-    {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero) return;
-        var backdropType = V15WinMotion.IsReduceTransparencyActive
-            ? LumenWin32.DWMSBT_NONE
-            : LumenWin32.DWMSBT_TRANSIENTWINDOW; // Native Windows 11 Acrylic
-        _ = LumenWin32.ApplyDwmBackdrop(
-            hwnd,
-            isDark,
-            backdropType,
-            LumenWin32.DWMWCP_DONOTROUND, // Flush screen-edge rail
-            extendGlassFrame: true,
-            allowWin10AcrylicFallback: !V15WinMotion.IsReduceTransparencyActive);
     }
 
     // MARK: Wheel & Rail Drag-Pan (Strictly Isolated from Close Button)
@@ -674,6 +670,7 @@ public sealed class V15WinOrbitController : IDisposable
     private readonly HashSet<string> _aggregatingIds = new(StringComparer.Ordinal);
     private readonly Dictionary<V15WinLogicalCategory, double> _perFilterOffsets = new();
     private readonly DispatcherTimer _hoverClearTimer = new();
+    private readonly DispatcherTimer _enterWatchdogTimer = new();
 
     private V15WinLogicalCategory _activeFilter = V15WinLogicalCategory.All;
     private string? _selectedClipId;
@@ -684,6 +681,7 @@ public sealed class V15WinOrbitController : IDisposable
 
     private bool _enabled = true;
     private bool _isVisible;
+    private bool _isLoadingItems;
     private bool _disposed;
     private bool _isContextMenuOpen;
     private bool _suppressNextItemsUpdatedReconcile;
@@ -743,6 +741,16 @@ public sealed class V15WinOrbitController : IDisposable
             _pendingHoverClearId = null;
         };
 
+        // Fail-safe watchdog guaranteeing Orbit reaches full visibility (Opacity=1, exact target bounds)
+        // even if CompositionTarget.Rendering is throttled on a non-activating layered window.
+        _enterWatchdogTimer.Interval = TimeSpan.FromMilliseconds(V15WinTokens.Shell.EnterDurationMs + 140.0);
+        _enterWatchdogTimer.Tick += (_, _) =>
+        {
+            _enterWatchdogTimer.Stop();
+            if (_disposed || !_isVisible) return;
+            ForceFinalVisibleState();
+        };
+
         RebuildViewports(isShowing: false);
         ApplyThemeToAllViewports();
         _storeObserverId = _store.AddObserver(HandleStoreEvent);
@@ -792,11 +800,13 @@ public sealed class V15WinOrbitController : IDisposable
         var token = ++_transitionToken;
         _isVisible = true;
         _shownAtTickMs = Environment.TickCount64;
+        _enterWatchdogTimer.Stop();
         CancelFrameAnimation();
 
         RebuildViewports(isShowing: false);
         _slots.Clear();
         foreach (var item in FilteredStoreItems()) _slots.Add(RailSlot.FromLive(item));
+        _isLoadingItems = _store.IsConfigured && _slots.Count == 0;
         ReconcileSelection();
         _scrollOffset = ClampScrollOffset(GetSavedScrollOffset(_activeFilter));
 
@@ -824,12 +834,13 @@ public sealed class V15WinOrbitController : IDisposable
                 vp.SetRootOpacity(fromOp);
                 vp.Left = fromPx.Left / vp.Descriptor.ScaleX;
                 vp.Top = fromPx.Top / vp.Descriptor.ScaleY;
-                vp.Width = Math.Max(1.0, fromPx.Width / vp.Descriptor.ScaleX);
-                vp.Height = Math.Max(1.0, fromPx.Height / vp.Descriptor.ScaleY);
+                vp.Width = Math.Max(1.0, vp.Descriptor.PanelDip.Width);
+                vp.Height = Math.Max(1.0, vp.Descriptor.PanelDip.Height);
                 vp.Show();
             }
             vp.EnsureNonActivatingAndDwm(isDark);
-            vp.ApplyPhysicalBounds(fromPx);
+            vp.ApplyPhysicalBounds(V15WinMotion.IsEnabled ? fromPx : toPx);
+            vp.UpdateLayout();
         }
 
         ApplyThemeToAllViewports();
@@ -847,6 +858,7 @@ public sealed class V15WinOrbitController : IDisposable
 
         if (V15WinMotion.IsEnabled)
         {
+            _enterWatchdogTimer.Start();
             _frameAnimId = _particleEngine.StartValueAnimation(
                 V15WinTokens.Shell.EnterDurationMs,
                 V15WinTokens.Shell.EnterCurve,
@@ -862,12 +874,9 @@ public sealed class V15WinOrbitController : IDisposable
                 () =>
                 {
                     if (_transitionToken != token) return;
+                    _enterWatchdogTimer.Stop();
                     _frameAnimId = null;
-                    foreach (var (vp, _, toPx, _) in startBounds)
-                    {
-                        vp.ApplyPhysicalBounds(toPx);
-                        vp.SetRootOpacity(1.0);
-                    }
+                    ForceFinalVisibleState();
                 });
 
             if (!wasAnyVisible)
@@ -877,11 +886,7 @@ public sealed class V15WinOrbitController : IDisposable
         }
         else
         {
-            foreach (var (vp, _, toPx, _) in startBounds)
-            {
-                vp.ApplyPhysicalBounds(toPx);
-                vp.SetRootOpacity(1.0);
-            }
+            ForceFinalVisibleState();
         }
 
         if (_store.IsConfigured)
@@ -890,11 +895,32 @@ public sealed class V15WinOrbitController : IDisposable
         }
     }
 
+    private void ForceFinalVisibleState()
+    {
+        foreach (var vp in _viewports)
+        {
+            if (!vp.IsVisible) vp.Show();
+            vp.ApplyPhysicalBounds(vp.Descriptor.PanelBoundsPx);
+            vp.SetRootOpacity(1.0);
+            vp.UpdateLayout();
+            vp.BackdropLayer.InvalidateVisual();
+            foreach (var (id, card) in vp.MountedCards)
+            {
+                if (_aggregatingIds.Contains(id)) continue;
+                card.BeginAnimation(UIElement.OpacityProperty, null);
+                card.Opacity = 1.0;
+                card.RenderTransform = Transform.Identity;
+            }
+        }
+    }
+
     public void HideOrbit(bool restoreFocus = true)
     {
         if (!_isVisible && !_viewports.Any(v => v.IsVisible)) return;
         var token = ++_transitionToken;
         _isVisible = false;
+        _isLoadingItems = false;
+        _enterWatchdogTimer.Stop();
 
         _perFilterOffsets[_activeFilter] = _scrollOffset;
         _inputHook.Uninstall();
@@ -979,6 +1005,7 @@ public sealed class V15WinOrbitController : IDisposable
         _store.RemoveObserver(_storeObserverId);
         _inputHook.Dispose();
         _hoverClearTimer.Stop();
+        _enterWatchdogTimer.Stop();
         CancelScrollAnimation();
         CancelFrameAnimation();
         _particleEngine.StopAll();
@@ -1000,6 +1027,7 @@ public sealed class V15WinOrbitController : IDisposable
         switch (ev.Kind)
         {
             case LumenStoreEventKind.ItemsUpdated:
+                _isLoadingItems = false;
                 UpdateOpticalDots(animated: false);
                 if (_suppressNextItemsUpdatedReconcile)
                 {
@@ -1008,6 +1036,14 @@ public sealed class V15WinOrbitController : IDisposable
                 else if (_isVisible)
                 {
                     ReconcileSlotsWithStore(FilteredStoreItems());
+                }
+                break;
+
+            case LumenStoreEventKind.Error:
+                _isLoadingItems = false;
+                if (_isVisible)
+                {
+                    UpdateEmptyLabels();
                 }
                 break;
 
@@ -1886,9 +1922,23 @@ public sealed class V15WinOrbitController : IDisposable
     private void UpdateEmptyLabels()
     {
         var isEmpty = _slots.Count == 0;
-        var message = !_store.IsConfigured
-            ? "尚未连接 AIH 剪贴板服务 · 请先启动服务或按 Alt+↵ 打开管理窗口"
-            : "该类型暂无记录";
+        string message;
+        if (!_store.IsConfigured)
+        {
+            message = "尚未连接 AIH 剪贴板服务 · 请启动服务或按 Alt+↵ 打开管理窗口";
+        }
+        else if (_isLoadingItems)
+        {
+            message = "正在加载剪贴板历史…";
+        }
+        else if (!string.IsNullOrWhiteSpace(_store.LastError))
+        {
+            message = $"无法连接 AIH 剪贴板服务（{_store.LastError}）· 按 Alt+↵ 打开管理窗口";
+        }
+        else
+        {
+            message = _activeFilter == V15WinLogicalCategory.All ? "暂无剪贴板记录" : "该类型暂无记录";
+        }
         var primary = PrimaryViewport;
         foreach (var vp in _viewports)
         {

@@ -1,10 +1,10 @@
 <Window x:Class="AihLumenClipboard.V15.V15WinOrbitWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:v15="clr-namespace:AihLumenClipboard.V15"
         Title="Lumen Orbit"
         WindowStyle="None"
+        AllowsTransparency="True"
         ResizeMode="NoResize"
         Topmost="True"
         ShowInTaskbar="False"
@@ -12,19 +12,14 @@
         Focusable="False"
         WindowStartupLocation="Manual"
         Background="Transparent">
-    <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="0"
-                            CornerRadius="0"
-                            GlassFrameThickness="-1"
-                            ResizeBorderThickness="0"
-                            UseAeroCaptionButtons="False" />
-    </shell:WindowChrome.WindowChrome>
-
     <Grid x:Name="RootGrid"
           ClipToBounds="True"
-          Background="Transparent">
-        <!-- 1. Luminous optical glass backdrop + pointer glow + 2px top rim + ambient micro-dust -->
-        <v15:V15WinOrbitBackdropLayer x:Name="BackdropLayer" />
+          Background="Transparent"
+          RenderOptions.ClearTypeHint="Enabled">
+        <!-- 1. Luminous optical frosted glass backdrop + pointer glow + 2px top rim + ambient micro-dust -->
+        <v15:V15WinOrbitBackdropLayer x:Name="BackdropLayer"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch" />
 
         <!-- 2. Clipped horizontal rail viewport slice for this physical display -->
         <Grid x:Name="RailViewportGrid"
@@ -40,7 +35,7 @@
                    Visibility="Collapsed" />
 
             <TextBlock x:Name="EmptyLabel"
-                       Text="该类型暂无记录"
+                       Text="暂无剪贴板记录"
                        FontSize="13"
                        FontWeight="Medium"
                        HorizontalAlignment="Center"
@@ -55,7 +50,9 @@
                                       VerticalAlignment="Stretch" />
 
         <!-- 4. Per-viewport transparent soft dissolution / capture aggregation particle overlay -->
-        <v15:V15WinOrbitParticlesOverlay x:Name="ParticlesOverlay" />
+        <v15:V15WinOrbitParticlesOverlay x:Name="ParticlesOverlay"
+                                         HorizontalAlignment="Stretch"
+                                         VerticalAlignment="Stretch" />
 
         <!-- 5. Floating V15 toast banner (.toast) -->
         <Border x:Name="ToastBorder"

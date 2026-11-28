@@ -889,6 +889,7 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
     private bool _isVisible;
     private double _pointerXRatio = 0.5;
 
+    private Brush _glassBaseBrush = Brushes.Transparent;
     private Brush _tintBrush = Brushes.Transparent;
     private Brush _obliqueSheenBrush = Brushes.Transparent;
     private Brush _topRimBaseBrush = Brushes.Transparent;
@@ -931,12 +932,19 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         var reduceTransparency = V15WinMotion.IsReduceTransparencyActive;
         if (reduceTransparency)
         {
-            _tintBrush = V15WinColor.Brush(_isDark
+            _glassBaseBrush = V15WinColor.Brush(_isDark
                 ? V15WinTokens.Shell.DarkReduceTransparencyFill
                 : V15WinTokens.Shell.LightReduceTransparencyFill);
+            _tintBrush = Brushes.Transparent;
         }
         else if (_isDark)
         {
+            // Self-sufficient luminous frosted glass baseplate for AllowsTransparency layered composition
+            // so the Orbit shelf is always clearly visible even with 0 cards or without DWM blur.
+            _glassBaseBrush = V15WinColor.CreateLinearGradient(
+                180.0,
+                V15WinColor.Hex("#162844ed"),
+                V15WinColor.Hex("#0e1b33f4"));
             _tintBrush = V15WinColor.CreateLinearGradient(
                 180.0,
                 V15WinTokens.Shell.DarkGradientTop,
@@ -944,6 +952,13 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         }
         else
         {
+            // Matches V15 luminous frosted sky-glass appearance (cool blue frosted veil under exact .orbit tint)
+            // so white top rim, Optical Dots, bright white V15 cards, and empty text all read crisply.
+            _glassBaseBrush = V15WinColor.CreateLinearGradient(
+                180.0,
+                (0.0, V15WinColor.Hex("#c6dbf2e8")),
+                (V15WinTokens.Shell.LightGradientMidLocation, V15WinColor.Hex("#aac4e3ec")),
+                (1.0, V15WinColor.Hex("#93b2d8f0")));
             _tintBrush = V15WinColor.CreateLinearGradient(
                 180.0,
                 (0.0, V15WinTokens.Shell.LightGradientTop),
@@ -1029,8 +1044,12 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         if (w <= 2 || h <= 2) return;
         var bounds = new Rect(0, 0, w, h);
 
-        // 1. Base translucent optical wash over DWM Acrylic backdrop
-        dc.DrawRectangle(_tintBrush, null, bounds);
+        // 1. Visible luminous frosted glass baseplate + V15 `.orbit` translucent wash
+        dc.DrawRectangle(_glassBaseBrush, null, bounds);
+        if (!ReferenceEquals(_tintBrush, Brushes.Transparent))
+        {
+            dc.DrawRectangle(_tintBrush, null, bounds);
+        }
 
         // 2. `.orbit:before` pointer radial glow, secondary violet glow, oblique sheen
         var glowOpacity = _glowEnabled ? 1.0 : 0.25;

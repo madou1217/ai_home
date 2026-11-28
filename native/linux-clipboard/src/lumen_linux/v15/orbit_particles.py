@@ -901,8 +901,8 @@ class V15OrbitAmbientParticlesWidget(Gtk.Widget):
         self._glow_enabled = True
         self._active = False
         self._particles_enabled = True
-        self._tick_id = 0
-        self._last_draw_us = 0
+        self._timer_id = 0
+        self.left_clip_x: float = 0.0
 
     def set_active(self, active: bool, particles_enabled: bool, glow_enabled: bool) -> None:
         self._active = bool(active)
@@ -911,46 +911,46 @@ class V15OrbitAmbientParticlesWidget(Gtk.Widget):
         visible = self._active and self._particles_enabled
         self.set_visible(visible)
         if visible and V15Motion.is_enabled():
-            self._ensure_tick()
+            self._ensure_timer()
         else:
-            self._stop_tick()
+            self._stop_timer()
             if visible:
                 self.queue_draw()
 
     def stop(self) -> None:
         self._active = False
-        self._stop_tick()
+        self._stop_timer()
 
-    def _ensure_tick(self) -> None:
-        if self._tick_id or not self.get_mapped():
+    def _ensure_timer(self) -> None:
+        if self._timer_id or not self.get_mapped():
             return
-        self._last_draw_us = GLib.get_monotonic_time()
-        self._tick_id = self.add_tick_callback(self._on_tick)
+        # Run passive background dust at PRIORITY_LOW (~20fps) so it never starves
+        # GTK input, async HTTP/SSE completions, or software-rendered compositors.
+        self._timer_id = GLib.timeout_add(48, self._on_ambient_timer, priority=GLib.PRIORITY_LOW)
 
-    def _stop_tick(self) -> None:
-        if self._tick_id:
+    def _stop_timer(self) -> None:
+        if self._timer_id:
             try:
-                self.remove_tick_callback(self._tick_id)
+                GLib.source_remove(self._timer_id)
             except Exception:
                 pass
-            self._tick_id = 0
+            self._timer_id = 0
 
     def do_map(self) -> None:
         Gtk.Widget.do_map(self)
         if self._active and self._particles_enabled and V15Motion.is_enabled():
-            self._ensure_tick()
+            self._ensure_timer()
 
     def do_unmap(self) -> None:
-        self._stop_tick()
+        self._stop_timer()
         Gtk.Widget.do_unmap(self)
 
-    def _on_tick(self, _widget: Gtk.Widget, _clock: object) -> bool:
-        now = GLib.get_monotonic_time()
-        if (now - self._last_draw_us) < 33_000:
-            return True
-        self._last_draw_us = now
+    def _on_ambient_timer(self) -> bool:
+        if not (self._active and self._particles_enabled and V15Motion.is_enabled() and self.get_mapped()):
+            self._timer_id = 0
+            return False
         self.queue_draw()
-        return self._active and self._particles_enabled and V15Motion.is_enabled()
+        return True
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
         if not self.get_visible():
@@ -963,14 +963,19 @@ class V15OrbitAmbientParticlesWidget(Gtk.Widget):
         count = min(len(self._specks), max(12, int(w / 12.0)))
         sprite = V15SoftSpriteCache.shared().sprite(V15Color.hex("#effbff"), self._glow_enabled)
 
+        clip_x = max(0.0, self.left_clip_x)
+        if clip_x > 0.5:
+            snapshot.push_clip(Graphene.Rect().init(clip_x, 0.0, max(1.0, w - clip_x), h))
         for i in range(count):
             px0, py0, radius, phase, speed = self._specks[i]
             rx = (px0 + tm * speed * 0.003) % 1.0
             x = rx * w
             y = (py0 + 0.055 * math.sin(tm * 0.5 + phase)) * h
             wave = 0.5 + 0.5 * math.sin(tm * speed + phase)
-            alpha = 0.14 + 0.36 * wave * wave
-            sz = radius * 7.0
+            alpha = 0.11 + 0.28 * wave * wave
+            sz = radius * 5.2
             snapshot.push_opacity(alpha)
             snapshot.append_texture(sprite, Graphene.Rect().init(x - sz * 0.5, y - sz * 0.5, sz, sz))
+            snapshot.pop()
+        if clip_x > 0.5:
             snapshot.pop()

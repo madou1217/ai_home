@@ -446,6 +446,7 @@ class V15OrbitViewport:
         dots_w = V15Tokens.Rail.LEFT_SHIFT_FOR_DOTS if next_desc.shows_optical_dots else 0.0
         self.optical_dots.set_visible(next_desc.shows_optical_dots)
         self.dots_bubble.set_visible(next_desc.shows_optical_dots)
+        self.ambient_particles.left_clip_x = dots_w
         self.particles_overlay.rail_range_lower = next_desc.rail_range_lower
         self.particles_overlay.rail_origin_offset_x = dots_w
         self._platform.apply_window_geometry(self.window, next_desc)
@@ -568,6 +569,7 @@ class V15OrbitController:
             self._platform.capture_foreground_focus(own)
 
         self._cancel_focus_loss_timer()
+        self._suppress_next_items_reconcile = False
         self._transition_token += 1
         token = self._transition_token
         self._state.visible = True
@@ -634,7 +636,8 @@ class V15OrbitController:
             for vp in self._viewports:
                 vp.slide_host.set_immediate(0.0, 1.0)
 
-        self._store.refresh_items()
+        if not self._store.is_refreshing_items:
+            self._store.refresh_items()
         self._start_live_capture_watchers()
 
     def hide_rail(self, restore_focus: bool = True) -> None:
@@ -1647,7 +1650,9 @@ class V15OrbitController:
         self._state.selected_clip_id = live[0].id if live else None
 
     def _update_empty_labels(self) -> None:
-        is_empty = len(self._slots) == 0
+        # Show empty state only when the list is genuinely empty (never during the initial fetch).
+        settled = self._store.has_loaded_initial_items or (not self._store.is_configured)
+        is_empty = (len(self._slots) == 0) and settled
         primary = self._primary_viewport if self._viewports else None
         for vp in self._viewports:
             vp.rail_viewport.empty_label.set_visible(is_empty and vp is primary)

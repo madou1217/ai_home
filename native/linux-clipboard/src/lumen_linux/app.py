@@ -210,8 +210,8 @@ class LumenLinuxApplication(_BaseApplication):
                 except ValueError:
                     continue
                 if isinstance(msg, dict):
-                    GLib.idle_add(self._handle_ipc_message, msg, _emit)
-            GLib.idle_add(self._request_quit)
+                    GLib.idle_add(self._handle_ipc_message, msg, _emit, priority=GLib.PRIORITY_DEFAULT)
+            GLib.idle_add(self._request_quit, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=_reader, name="lumen-ipc", daemon=True).start()
 

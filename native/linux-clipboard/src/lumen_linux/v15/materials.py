@@ -132,12 +132,31 @@ class V15OrbitBackdropWidget(Gtk.Widget):
         shell = V15Tokens.Shell
 
         # 1. Base shelf surface
+        p0, p1 = css_gradient_points(180.0, w, h)
         if reduce_trans:
-            fill = shell.DARK_REDUCE_TRANSPARENCY_FILL if self._is_dark else shell.LIGHT_REDUCE_TRANSPARENCY_FILL
-            snapshot.append_color(fill.to_gdk(), rect)
+            if self._is_dark:
+                snapshot.append_linear_gradient(
+                    rect,
+                    p0,
+                    p1,
+                    [
+                        make_gsk_stop(0.0, shell.DARK_REDUCE_TRANSPARENCY_TOP),
+                        make_gsk_stop(1.0, shell.DARK_REDUCE_TRANSPARENCY_BOTTOM),
+                    ],
+                )
+            else:
+                snapshot.append_linear_gradient(
+                    rect,
+                    p0,
+                    p1,
+                    [
+                        make_gsk_stop(0.0, shell.LIGHT_REDUCE_TRANSPARENCY_TOP),
+                        make_gsk_stop(shell.LIGHT_GRADIENT_MID_LOC, shell.LIGHT_REDUCE_TRANSPARENCY_MID),
+                        make_gsk_stop(1.0, shell.LIGHT_REDUCE_TRANSPARENCY_BOTTOM),
+                    ],
+                )
         else:
             # Subtle frosted translucent glass backing (honest Linux compositor alpha blend)
-            p0, p1 = css_gradient_points(180.0, w, h)
             if self._is_dark:
                 snapshot.append_linear_gradient(
                     rect,

@@ -64,7 +64,9 @@ def _dispatch_main(fn: Callable[..., Any], *args: Any) -> None:
         fn(*args)
         return False
 
-    GLib.idle_add(_run)
+    # Use PRIORITY_DEFAULT (0) rather than PRIORITY_DEFAULT_IDLE (200) so GTK4
+    # frame-clock redraws (GDK_PRIORITY_REDRAW = 120) can never starve HTTP/SSE callbacks.
+    GLib.idle_add(_run, priority=GLib.PRIORITY_DEFAULT)
 
 
 class ClipboardAPIClient:
@@ -673,6 +675,14 @@ class ClipboardStore:
     @property
     def is_configured(self) -> bool:
         return self.api.is_configured
+
+    @property
+    def has_loaded_initial_items(self) -> bool:
+        return self._has_loaded_initial_items
+
+    @property
+    def is_refreshing_items(self) -> bool:
+        return self._is_refreshing_items
 
     @property
     def can_undo_delete(self) -> bool:

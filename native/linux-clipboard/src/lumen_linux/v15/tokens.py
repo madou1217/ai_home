@@ -347,15 +347,21 @@ class V15Tokens:
         DARK_GRADIENT_TOP = V15Color.hex("#152a4770")
         DARK_GRADIENT_BOTTOM = V15Color.hex("#101d36a8")
 
-        # Composited translucent shelf base backing (subtle frosted base behind the V15 gradient
-        # on Linux where universal behind-window blur protocol is unavailable; Reduce Transparency
-        # uses the static opaque fill per §19.2).
-        LIGHT_FROST_BACKING_TOP = V15Color.hex("#dceafa9e")
-        LIGHT_FROST_BACKING_BOTTOM = V15Color.hex("#9fb6dbb8")
-        DARK_FROST_BACKING_TOP = V15Color.hex("#112138c8")
-        DARK_FROST_BACKING_BOTTOM = V15Color.hex("#0c162be0")
+        # Composited translucent shelf base backing calibrated to match the composited
+        # cool slate-blue frosted glass luminance of `paste-lumen-v15.html`'s `.orbit`
+        # (ensuring both light frosted cards and low-brightness `#e7f3ff`/`#f5faff`
+        # Optical Dots preserve authentic optical contrast on Linux & uncomposited Xvfb).
+        LIGHT_FROST_BACKING_TOP = V15Color.hex("#4b688ea8")
+        LIGHT_FROST_BACKING_BOTTOM = V15Color.hex("#3b5578bd")
+        DARK_FROST_BACKING_TOP = V15Color.hex("#112138cc")
+        DARK_FROST_BACKING_BOTTOM = V15Color.hex("#0c162be3")
 
-        LIGHT_REDUCE_TRANSPARENCY_FILL = V15Color.hex("#dbe7f7f2")
+        LIGHT_REDUCE_TRANSPARENCY_TOP = V15Color.hex("#59789ff2")
+        LIGHT_REDUCE_TRANSPARENCY_MID = V15Color.hex("#4d6b92f5")
+        LIGHT_REDUCE_TRANSPARENCY_BOTTOM = V15Color.hex("#425d82f7")
+        LIGHT_REDUCE_TRANSPARENCY_FILL = V15Color.hex("#4d6b92f5")
+        DARK_REDUCE_TRANSPARENCY_TOP = V15Color.hex("#142239f5")
+        DARK_REDUCE_TRANSPARENCY_BOTTOM = V15Color.hex("#0d172af8")
         DARK_REDUCE_TRANSPARENCY_FILL = V15Color.hex("#132036f5")
 
         LIGHT_TOP_INSET_LINE = V15Color.hex("#f6fcff95")

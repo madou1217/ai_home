@@ -41,12 +41,9 @@ func (stubCodexTransport) ConsumeCredit(context.Context, string, string, string)
 	return map[string]any{}, nil
 }
 
-type stubServerRestarter struct {
-	called bool
-}
+type stubServerRestarter struct{}
 
 func (s *stubServerRestarter) Restart(_ context.Context, _ webuiserverrestartapi.RestartJob) (webuiserverrestartapi.RestartOutcome, error) {
-	s.called = true
 	return webuiserverrestartapi.RestartOutcome{PID: 4242}, nil
 }
 

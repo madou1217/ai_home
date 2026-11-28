@@ -20,15 +20,6 @@ swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/ai-home" \
   "$ROOT/native/clipboard/LumenPreviewZipRenderer.swift" \
   "$ROOT/native/clipboard/LumenPreviewURLRenderer.swift" \
   "$ROOT/native/clipboard/LumenPreviewFolderRenderer.swift" \
-  "$ROOT/native/clipboard/LumenPreviewWindow.swift" \
-  "$ROOT/native/clipboard/LumenWorkspaceViews.swift" \
-  "$ROOT/native/clipboard/ClipboardWorkspaceWindow.swift" \
-  "$ROOT/native/clipboard/LumenOrbitViews.swift" \
-  "$ROOT/native/clipboard/LumenOrbitOpticalDotsView.swift" \
-  "$ROOT/native/clipboard/LumenOrbitDissolveEffect.swift" \
-  "$ROOT/native/clipboard/LumenOrbitViewport.swift" \
-  "$ROOT/native/clipboard/LumenOrbitDisplayCoordinator.swift" \
-  "$ROOT/native/clipboard/QuickOrbitWindow.swift" \
   "$ROOT/native/clipboard/v15/V15Tokens.swift" \
   "$ROOT/native/clipboard/v15/V15Glyphs.swift" \
   "$ROOT/native/clipboard/v15/V15Materials.swift" \

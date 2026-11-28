@@ -94,8 +94,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   // ChatPanel 仅在拿不到本机 server 地址时兜底。
   let quickChat = QuickChatWindow()
   var quickChatAvailable = false
-  let quickOrbit = QuickOrbitWindow()
-  let workspaceWindow = ClipboardWorkspaceWindow()
+  let quickOrbit = V15OrbitController()
+  let workspaceWindow = V15LibraryWindow()
   let launcherPanel = LauncherPanel(emit: emit)
   private var clipboardOrigin = ""
   private var clipboardKey = ""
@@ -285,6 +285,9 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     }
     quickOrbit.onOpenWorkspace = { [weak self] in
       self?.workspaceWindow.show()
+    }
+    quickOrbit.onOpenWorkspaceWithSelection = { [weak self] itemID in
+      self?.workspaceWindow.show(selectingItemID: itemID)
     }
     if fullApp {
       panel.configure([
@@ -496,8 +499,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
       if event.type == .keyDown && event.keyCode == 53 {
         if self?.launcherPanel.shouldLetEscapeThrough() == true { return event }
         if self?.launcherPanel.handleGlobalEscape() == true { return nil }
-        if LumenPreviewWindow.shared.isVisible {
-          LumenPreviewWindow.shared.closeAnimated()
+        if V15QuickLookWindow.shared.isVisible {
+          V15QuickLookWindow.shared.closeAnimated()
           return nil
         }
         if self?.quickOrbit.isVisibleAndKey == true {

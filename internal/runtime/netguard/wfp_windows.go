@@ -3,25 +3,36 @@
 package netguard
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 	"time"
 )
 
 const (
-	wfpDevicePath          = `\\.\AihNetGuard`
-	wfpIoctlSetPIDs        = 0x222004
-	wfpIoctlGetStatus      = 0x222008
-	wfpIoctlSetRedirect    = 0x22200C
-	wfpMaxPIDs             = 512
-	wfpProcessPollInterval = 250 * time.Millisecond
+	wfpDevicePath       = `\\.\AihNetGuard`
+	wfpIoctlSetPIDs     = 0x222004
+	wfpIoctlGetStatus   = 0x222008
+	wfpIoctlSetRedirect = 0x22200C
+	// SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT from mstcpip.h.
+	wfpQueryRedirectContext = 0x980000DD
+	wfpQueryRedirectRecords = 0x980000DC
+	wfpSetRedirectRecords   = 0x980000DE
+	wfpMaxPIDs              = 512
+	wfpProcessPollInterval  = 250 * time.Millisecond
 )
 
 // WFPGuard is the strict Windows backend. It talks to the aih-netguard WFP
@@ -284,6 +295,166 @@ func (guard *WFPGuard) startRedirect() error {
 	return nil
 }
 
+// redirectDestination reads the original destination stored by the driver in
+// localRedirectContext (address/port/family, 8 bytes).
+func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		return nil, 0, false
+	}
+	raw, err := tcpConn.SyscallConn()
+	if err != nil {
+		return nil, 0, false
+	}
+	context := make([]byte, 8)
+	var returned uint32
+	var ioctlErr error
+	if err := raw.Control(func(fd uintptr) {
+		ioctlErr = windows.WSAIoctl(windows.Handle(fd), wfpQueryRedirectContext, nil, 0, &context[0], uint32(len(context)), &returned, nil, 0)
+	}); err != nil {
+		return nil, 0, false
+	}
+	if ioctlErr != nil || returned < 8 {
+		return nil, 0, false
+	}
+	ip := net.IPv4(context[3], context[2], context[1], context[0])
+	port := binary.LittleEndian.Uint16(context[4:6])
+	return ip, port, true
+}
+
+func redirectRecords(conn net.Conn) ([]byte, error) {
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		return nil, errors.New("not a TCP connection")
+	}
+	raw, err := tcpConn.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var size uint32
+	var firstErr error
+	if err := raw.Control(func(fd uintptr) {
+		firstErr = windows.WSAIoctl(windows.Handle(fd), wfpQueryRedirectRecords, nil, 0, nil, 0, &size, nil, 0)
+	}); err != nil {
+		return nil, err
+	}
+	if size == 0 {
+		size = 65536
+	}
+	buffer := make([]byte, size)
+	var returned uint32
+	var ioctlErr error
+	if err := raw.Control(func(fd uintptr) {
+		ioctlErr = windows.WSAIoctl(windows.Handle(fd), wfpQueryRedirectRecords, nil, 0, &buffer[0], uint32(len(buffer)), &returned, nil, 0)
+	}); err != nil {
+		return nil, err
+	}
+	if ioctlErr != nil {
+		return nil, fmt.Errorf("query records: %w (size probe: %v)", ioctlErr, firstErr)
+	}
+	if returned == 0 {
+		return nil, errors.New("empty redirect records")
+	}
+	return buffer[:returned], nil
+}
+
+func dialProxyConnectWithRecords(proxyURL, target string, records []byte) (net.Conn, error) {
+	endpoint, err := url.Parse(proxyURL)
+	if err != nil || endpoint.Host == "" {
+		return nil, errors.New("代理 URL 无效")
+	}
+	conn, err := dialProxySocket(endpoint.Host, records)
+	if err != nil {
+		return nil, err
+	}
+	request := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		_ = conn.Close()
+		return nil, fmt.Errorf("代理 CONNECT 返回 %s", response.Status)
+	}
+	return conn, nil
+}
+
+// dialProxySocket uses the legacy connect path so WFP redirect records are
+// honored; Go's ConnectEx path is rejected by the redirect association.
+func dialProxySocket(address string, records []byte) (net.Conn, error) {
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return nil, err
+	}
+	var target net.IP
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil {
+			target = v4
+			break
+		}
+	}
+	if target == nil {
+		return nil, errors.New("代理地址没有 IPv4")
+	}
+	handle, err := windows.WSASocket(windows.AF_INET, windows.SOCK_STREAM, windows.IPPROTO_TCP, nil, 0, windows.WSA_FLAG_OVERLAPPED)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) > 0 {
+		var returned uint32
+		if err := windows.WSAIoctl(handle, wfpSetRedirectRecords, &records[0], uint32(len(records)), nil, 0, &returned, nil, 0); err != nil {
+			_ = windows.Closesocket(handle)
+			return nil, fmt.Errorf("set redirect records: %w", err)
+		}
+	}
+	sockaddr := &windows.SockaddrInet4{Port: port}
+	copy(sockaddr.Addr[:], target)
+	if err := windows.Connect(handle, sockaddr); err != nil {
+		_ = windows.Closesocket(handle)
+		return nil, fmt.Errorf("connect proxy: %w", err)
+	}
+	file := os.NewFile(uintptr(handle), "aih-proxy")
+	conn, err := net.FileConn(file)
+	_ = file.Close()
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+func applyRedirectRecords(conn net.Conn, records []byte) error {
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		return errors.New("redirect records 需要 TCP 连接")
+	}
+	raw, err := tcpConn.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var returned uint32
+	var ioctlErr error
+	if err := raw.Control(func(fd uintptr) {
+		ioctlErr = windows.WSAIoctl(windows.Handle(fd), wfpSetRedirectRecords, &records[0], uint32(len(records)), nil, 0, &returned, nil, 0)
+	}); err != nil {
+		return err
+	}
+	return ioctlErr
+}
+
 func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
@@ -293,9 +464,32 @@ func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
 		if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
 			fmt.Fprintf(os.Stderr, "wfp redirect accept %s\n", conn.RemoteAddr())
 		}
-		_, _ = conn.Write([]byte("AIH_RELAY\n"))
-		time.Sleep(500 * time.Millisecond)
-		_ = conn.Close()
+		ip, port, ok := redirectDestination(conn)
+		if !ok {
+			_ = conn.Close()
+			continue
+		}
+		records, recordErr := redirectRecords(conn)
+		if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+			fmt.Fprintf(os.Stderr, "wfp redirect records len=%d err=%v\n", len(records), recordErr)
+		}
+		target := net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port))
+		upstream, err := dialProxyConnectWithRecords(guard.options.ProxyURL, target, records)
+		if err != nil {
+			if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+				fmt.Fprintf(os.Stderr, "wfp redirect upstream failed %s: %v\n", target, err)
+			}
+			_ = conn.Close()
+			continue
+		}
+		go func() {
+			_, _ = io.Copy(upstream, conn)
+			_ = upstream.Close()
+			_ = conn.Close()
+		}()
+		go func() {
+			_, _ = io.Copy(conn, upstream)
+		}()
 	}
 }
 

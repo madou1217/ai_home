@@ -41,6 +41,8 @@ typedef const STRING *PCUTF8_STRING;
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define AIHNG_IOCTL_GET_STATUS \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define AIHNG_IOCTL_SET_REDIRECT \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 typedef struct _AIHNG_STATUS {
     ULONG Count;
@@ -60,6 +62,10 @@ static const GUID AIHNG_CALLOUT_V4_KEY =
     {0x6f70f0b6, 0xa8d1, 0x4f6d, {0x9b, 0x5e, 0x3a, 0x2c, 0x71, 0x88, 0x0e, 0x11}};
 static const GUID AIHNG_CALLOUT_V6_KEY =
     {0x6f70f0b7, 0xa8d1, 0x4f6d, {0x9b, 0x5e, 0x3a, 0x2c, 0x71, 0x88, 0x0e, 0x11}};
+static const GUID AIHNG_REDIRECT_CALLOUT_V4_KEY =
+    {0x6f70f0b8, 0xa8d1, 0x4f6d, {0x9b, 0x5e, 0x3a, 0x2c, 0x71, 0x88, 0x0e, 0x11}};
+static const GUID AIHNG_REDIRECT_CALLOUT_V6_KEY =
+    {0x6f70f0b9, 0xa8d1, 0x4f6d, {0x9b, 0x5e, 0x3a, 0x2c, 0x71, 0x88, 0x0e, 0x11}};
 
 static PDEVICE_OBJECT g_DeviceObject = NULL;
 static HANDLE g_EngineHandle = NULL;
@@ -76,6 +82,17 @@ static volatile ULONG g_DbgRemoteAddr = 0;
 static volatile ULONG g_DbgLocalType = 0;
 static volatile ULONG g_DbgLocalAddr = 0;
 static volatile ULONG g_DbgLastPid = 0;
+static HANDLE g_RedirectHandle = NULL;
+static volatile ULONG g_RedirectPort = 0;
+static volatile ULONG g_RedirectPID = 0;
+static UINT32 g_RedirectCalloutIdV4 = 0;
+static UINT32 g_RedirectCalloutIdV6 = 0;
+
+typedef struct _AIHNG_REDIRECT_CONTEXT {
+    ULONG Address;
+    USHORT Port;
+    USHORT Family;
+} AIHNG_REDIRECT_CONTEXT;
 
 static BOOLEAN
 AihngIsProtected(_In_ UINT32 ProcessId)
@@ -157,8 +174,17 @@ AihngClassifyConnectCommon(
     UNREFERENCED_PARAMETER(layerData);
     UNREFERENCED_PARAMETER(filter);
     UNREFERENCED_PARAMETER(flowContext);
+    if (classifyOut == NULL || inMetaValues == NULL) {
+        return;
+    }
 
     if ((classifyOut->rights & FWPS_RIGHT_ACTION_WRITE) == 0) {
+        return;
+    }
+    if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_REDIRECT_RECORD_HANDLE) != 0) {
+        /* The proxy's outbound connection carries redirect records and is
+         * logically still the original app; let it through. */
+        classifyOut->actionType = FWP_ACTION_PERMIT;
         return;
     }
     if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_PROCESS_ID) != 0 &&
@@ -201,6 +227,142 @@ AihngClassifyConnectV6(
     _Inout_ FWPS_CLASSIFY_OUT0 *classifyOut)
 {
     AihngClassifyConnectCommon(6, inFixedValues, inMetaValues, layerData, filter, flowContext, classifyOut);
+}
+
+static VOID NTAPI
+AihngClassifyRedirectCommon(
+    _In_ ULONG family,
+    _In_ const FWPS_INCOMING_VALUES0 *inFixedValues,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *inMetaValues,
+    _Inout_opt_ void *layerData,
+    _In_opt_ const void *classifyContext,
+    _In_ const FWPS_FILTER1 *filter,
+    _In_ UINT64 flowContext,
+    _Inout_ FWPS_CLASSIFY_OUT0 *classifyOut)
+{
+    UINT64 classifyHandle = 0;
+    PVOID writable = NULL;
+    NTSTATUS status;
+
+    UNREFERENCED_PARAMETER(layerData);
+    UNREFERENCED_PARAMETER(flowContext);
+    if (inMetaValues == NULL || filter == NULL) {
+        return;
+    }
+    if (classifyOut != NULL && (classifyOut->rights & FWPS_RIGHT_ACTION_WRITE) == 0) {
+        return;
+    }
+    if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_REDIRECT_RECORD_HANDLE) != 0) {
+        void *redirectContext = NULL;
+        FWPS_CONNECTION_REDIRECT_STATE state = FwpsQueryConnectionRedirectState0(
+            inMetaValues->redirectRecords, g_RedirectHandle, &redirectContext);
+        if (state == FWPS_CONNECTION_REDIRECTED_BY_SELF ||
+            state == FWPS_CONNECTION_PREVIOUSLY_REDIRECTED_BY_SELF) {
+            if (classifyOut != NULL) {
+                classifyOut->actionType = FWP_ACTION_PERMIT;
+            }
+            return;
+        }
+    }
+    if (g_RedirectPort == 0 || g_RedirectPID == 0 ||
+        (inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_PROCESS_ID) == 0 ||
+        !AihngIsProtected((UINT32)inMetaValues->processId)) {
+        /* A redirect-layer terminating callout must still apply the (possibly
+         * unmodified) layer data; simply returning PERMIT can leave WFP with
+         * an invalid connection request. */
+        status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
+        if (NT_SUCCESS(status)) {
+            status = FwpsAcquireWritableLayerDataPointer0(classifyHandle, filter->filterId, 0, &writable, classifyOut);
+            if (NT_SUCCESS(status) && writable != NULL) {
+                FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
+            }
+            FwpsReleaseClassifyHandle0(classifyHandle);
+        }
+        if (classifyOut != NULL) {
+            classifyOut->actionType = FWP_ACTION_PERMIT;
+        }
+        return;
+    }
+    status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
+    if (!NT_SUCCESS(status)) {
+        classifyOut->actionType = FWP_ACTION_BLOCK;
+        classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
+    }
+    status = FwpsAcquireWritableLayerDataPointer0(classifyHandle, filter->filterId, 0, &writable, classifyOut);
+    if (NT_SUCCESS(status) && writable != NULL) {
+        FWPS_CONNECT_REQUEST0 *request = (FWPS_CONNECT_REQUEST0 *)writable;
+        AIHNG_REDIRECT_CONTEXT *context = (AIHNG_REDIRECT_CONTEXT *)ExAllocatePoolWithTag(
+            NonPagedPool, sizeof(AIHNG_REDIRECT_CONTEXT), 'gniA');
+        if (context != NULL) {
+            const FWPS_INCOMING_VALUE0 *remote;
+            const FWPS_INCOMING_VALUE0 *remotePort;
+            if (family == 4) {
+                remote = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_REMOTE_ADDRESS];
+                remotePort = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_REMOTE_PORT];
+            } else {
+                remote = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_REMOTE_ADDRESS];
+                remotePort = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_REMOTE_PORT];
+            }
+            context->Family = (USHORT)family;
+            context->Port = remotePort->value.type == FWP_UINT16 ? remotePort->value.uint16 : 0;
+            if (family == 4 && remote->value.type == FWP_UINT32) {
+                context->Address = remote->value.uint32;
+            } else if (family == 6 && remote->value.type == FWP_BYTE_ARRAY16_TYPE) {
+                context->Address = 0;
+            }
+            request->localRedirectContext = context;
+            request->localRedirectContextSize = sizeof(AIHNG_REDIRECT_CONTEXT);
+        }
+        request->localRedirectHandle = g_RedirectHandle;
+        request->localRedirectTargetPID = g_RedirectPID;
+        {
+            SOCKADDR_IN *localAddress = (SOCKADDR_IN *)&request->localAddressAndPort;
+            SOCKADDR_IN *remoteAddress = (SOCKADDR_IN *)&request->remoteAddressAndPort;
+            RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
+            remoteAddress->sin_family = AF_INET;
+            remoteAddress->sin_port = RtlUshortByteSwap((USHORT)g_RedirectPort);
+            if (localAddress->sin_family == AF_INET && localAddress->sin_addr.s_addr != 0) {
+                remoteAddress->sin_addr.s_addr = localAddress->sin_addr.s_addr;
+            } else {
+                remoteAddress->sin_addr.s_addr = RtlUlongByteSwap(0x7F000001);
+            }
+        }
+        FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
+        if (classifyOut != NULL) {
+            classifyOut->actionType = FWP_ACTION_PERMIT;
+        }
+        InterlockedIncrement(&g_Blocked);
+    } else if (classifyOut != NULL) {
+        classifyOut->actionType = FWP_ACTION_PERMIT;
+    }
+    FwpsReleaseClassifyHandle0(classifyHandle);
+}
+
+static VOID NTAPI
+AihngClassifyRedirectV4(
+    _In_ const FWPS_INCOMING_VALUES0 *inFixedValues,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *inMetaValues,
+    _Inout_opt_ void *layerData,
+    _In_opt_ const void *classifyContext,
+    _In_ const FWPS_FILTER1 *filter,
+    _In_ UINT64 flowContext,
+    _Inout_ FWPS_CLASSIFY_OUT0 *classifyOut)
+{
+    AihngClassifyRedirectCommon(4, inFixedValues, inMetaValues, layerData, classifyContext, filter, flowContext, classifyOut);
+}
+
+static VOID NTAPI
+AihngClassifyRedirectV6(
+    _In_ const FWPS_INCOMING_VALUES0 *inFixedValues,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *inMetaValues,
+    _Inout_opt_ void *layerData,
+    _In_opt_ const void *classifyContext,
+    _In_ const FWPS_FILTER1 *filter,
+    _In_ UINT64 flowContext,
+    _Inout_ FWPS_CLASSIFY_OUT0 *classifyOut)
+{
+    AihngClassifyRedirectCommon(6, inFixedValues, inMetaValues, layerData, classifyContext, filter, flowContext, classifyOut);
 }
 
 static NTSTATUS NTAPI
@@ -252,6 +414,11 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
         return status;
     }
 
+    status = FwpsRedirectHandleCreate0(&AIHNG_PROVIDER_KEY, 0, &g_RedirectHandle);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
     RtlZeroMemory(&calloutV4, sizeof(calloutV4));
     calloutV4.calloutKey = AIHNG_CALLOUT_V4_KEY;
     calloutV4.classifyFn = AihngClassifyConnectV4;
@@ -269,6 +436,26 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
         return status;
     }
 
+    {
+        FWPS_CALLOUT1 redirectCallout;
+        RtlZeroMemory(&redirectCallout, sizeof(redirectCallout));
+        redirectCallout.calloutKey = AIHNG_REDIRECT_CALLOUT_V4_KEY;
+        redirectCallout.classifyFn = AihngClassifyRedirectV4;
+        redirectCallout.notifyFn = AihngNotify;
+        status = FwpsCalloutRegister1(DeviceObject, &redirectCallout, &g_RedirectCalloutIdV4);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+        RtlZeroMemory(&redirectCallout, sizeof(redirectCallout));
+        redirectCallout.calloutKey = AIHNG_REDIRECT_CALLOUT_V6_KEY;
+        redirectCallout.classifyFn = AihngClassifyRedirectV6;
+        redirectCallout.notifyFn = AihngNotify;
+        status = FwpsCalloutRegister1(DeviceObject, &redirectCallout, &g_RedirectCalloutIdV6);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
+    }
+
     RtlZeroMemory(&calloutEntry, sizeof(calloutEntry));
     calloutEntry.calloutKey = AIHNG_CALLOUT_V4_KEY;
     calloutEntry.displayData.name = L"AIH NetGuard Connect V4";
@@ -281,6 +468,20 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
     calloutEntry.calloutKey = AIHNG_CALLOUT_V6_KEY;
     calloutEntry.displayData.name = L"AIH NetGuard Connect V6";
     calloutEntry.applicableLayer = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+    status = FwpmCalloutAdd0(g_EngineHandle, &calloutEntry, NULL, NULL);
+    if (!NT_SUCCESS(status) && status != STATUS_FWP_ALREADY_EXISTS) {
+        return status;
+    }
+    calloutEntry.calloutKey = AIHNG_REDIRECT_CALLOUT_V4_KEY;
+    calloutEntry.displayData.name = L"AIH NetGuard Redirect V4";
+    calloutEntry.applicableLayer = FWPM_LAYER_ALE_CONNECT_REDIRECT_V4;
+    status = FwpmCalloutAdd0(g_EngineHandle, &calloutEntry, NULL, NULL);
+    if (!NT_SUCCESS(status) && status != STATUS_FWP_ALREADY_EXISTS) {
+        return status;
+    }
+    calloutEntry.calloutKey = AIHNG_REDIRECT_CALLOUT_V6_KEY;
+    calloutEntry.displayData.name = L"AIH NetGuard Redirect V6";
+    calloutEntry.applicableLayer = FWPM_LAYER_ALE_CONNECT_REDIRECT_V6;
     status = FwpmCalloutAdd0(g_EngineHandle, &calloutEntry, NULL, NULL);
     if (!NT_SUCCESS(status) && status != STATUS_FWP_ALREADY_EXISTS) {
         return status;
@@ -303,6 +504,25 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
     filter.displayData.name = L"AIH NetGuard Filter V6";
     filter.action.calloutKey = AIHNG_CALLOUT_V6_KEY;
     status = FwpmFilterAdd0(g_EngineHandle, &filter, NULL, &g_FilterIdV6);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+
+    filter.layerKey = FWPM_LAYER_ALE_CONNECT_REDIRECT_V4;
+    filter.displayData.name = L"AIH NetGuard Redirect Filter V4";
+    filter.action.type = FWP_ACTION_CALLOUT_TERMINATING;
+    filter.action.calloutKey = AIHNG_REDIRECT_CALLOUT_V4_KEY;
+    filter.subLayerKey = AIHNG_SUBLAYER_KEY;
+    filter.weight.type = FWP_UINT8;
+    filter.weight.uint8 = 15;
+    status = FwpmFilterAdd0(g_EngineHandle, &filter, NULL, NULL);
+    if (!NT_SUCCESS(status)) {
+        return status;
+    }
+    filter.layerKey = FWPM_LAYER_ALE_CONNECT_REDIRECT_V6;
+    filter.displayData.name = L"AIH NetGuard Redirect Filter V6";
+    filter.action.calloutKey = AIHNG_REDIRECT_CALLOUT_V6_KEY;
+    status = FwpmFilterAdd0(g_EngineHandle, &filter, NULL, NULL);
     if (!NT_SUCCESS(status)) {
         return status;
     }
@@ -345,6 +565,27 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
 static VOID
 AihngUnregisterWfp(void)
 {
+    /* Unregister callouts before destroying the redirect handle they use. */
+    if (g_RedirectCalloutIdV4 != 0) {
+        FwpsCalloutUnregisterById0(g_RedirectCalloutIdV4);
+        g_RedirectCalloutIdV4 = 0;
+    }
+    if (g_RedirectCalloutIdV6 != 0) {
+        FwpsCalloutUnregisterById0(g_RedirectCalloutIdV6);
+        g_RedirectCalloutIdV6 = 0;
+    }
+    if (g_RedirectHandle != NULL) {
+        FwpsRedirectHandleDestroy0(g_RedirectHandle);
+        g_RedirectHandle = NULL;
+    }
+    if (g_CalloutIdV4 != 0) {
+        FwpsCalloutUnregisterById0(g_CalloutIdV4);
+        g_CalloutIdV4 = 0;
+    }
+    if (g_CalloutIdV6 != 0) {
+        FwpsCalloutUnregisterById0(g_CalloutIdV6);
+        g_CalloutIdV6 = 0;
+    }
     if (g_EngineHandle != NULL) {
         if (g_FilterIdV4 != 0) {
             FwpmFilterDeleteById0(g_EngineHandle, g_FilterIdV4);
@@ -354,14 +595,6 @@ AihngUnregisterWfp(void)
         }
         FwpmEngineClose0(g_EngineHandle);
         g_EngineHandle = NULL;
-    }
-    if (g_CalloutIdV4 != 0) {
-        FwpsCalloutUnregisterById0(g_CalloutIdV4);
-        g_CalloutIdV4 = 0;
-    }
-    if (g_CalloutIdV6 != 0) {
-        FwpsCalloutUnregisterById0(g_CalloutIdV6);
-        g_CalloutIdV6 = 0;
     }
 }
 
@@ -406,6 +639,18 @@ AihngDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
             }
             KeReleaseSpinLock(&g_PidLock, irql);
             information = sizeof(ULONG);
+        }
+        break;
+    case AIHNG_IOCTL_SET_REDIRECT:
+        if (inputLength < 2 * sizeof(ULONG)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG *values = (ULONG *)Irp->AssociatedIrp.SystemBuffer;
+            g_RedirectPort = values[0];
+            g_RedirectPID = values[1];
+            information = 2 * sizeof(ULONG);
         }
         break;
     case AIHNG_IOCTL_GET_STATUS:

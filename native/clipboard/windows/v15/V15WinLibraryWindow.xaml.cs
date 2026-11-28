@@ -250,6 +250,11 @@ public partial class V15WinLibraryWindow : Window
         PreviewKeyDown += OnWindowPreviewKeyDown;
         Closing += (_, e) =>
         {
+            if (V15WinQuickLookWindow.Shared.IsPreviewVisible
+                && V15WinQuickLookWindow.Shared.CurrentSource == V15WinQuickLookSource.Library)
+            {
+                V15WinQuickLookWindow.Shared.CloseAnimated(restoreSourceFocus: false);
+            }
             if (!_allowRealClose)
             {
                 e.Cancel = true;
@@ -1144,10 +1149,13 @@ public partial class V15WinLibraryWindow : Window
     private void OpenQuickLook(IReadOnlyList<LumenClipboardItem> selected)
     {
         if (selected.Count == 0) return;
-        // Phase W2 bridge: reuses existing LumenPreviewWindow renderer container until Phase W3 Quick Look rewrite
         var queue = selected.Count > 1 ? selected : _visibleItems;
         var initialId = _primarySelectedId ?? selected[0].Id;
-        LumenPreviewWindow.Shared.Open(queue, initialId);
+        V15WinQuickLookWindow.Shared.Open(
+            queue,
+            initialId,
+            V15WinQuickLookSource.Library,
+            ownerWindow: this);
     }
 
     private async Task TogglePinAsync(IReadOnlyList<LumenClipboardItem> items)

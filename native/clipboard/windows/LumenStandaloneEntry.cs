@@ -11,8 +11,8 @@ namespace AihLumenClipboard;
 /// or <c>aih-translation.exe --lumen | --clipboard | --orbit | --preview</c>).
 /// Hosts the V15 multi-screen non-activating Orbit Edge Rail (<see cref="V15WinOrbitController"/>)
 /// with global <c>Alt+V</c> hotkey (<see cref="V15WinHotKeyManager"/>), the V15 App Management Window
-/// (<see cref="V15WinLibraryWindow"/>), and the Quick Look Preview Window on one shared reactive
-/// <see cref="LumenClipboardStore"/>.
+/// (<see cref="V15WinLibraryWindow"/>), and the V15 Quick Look Peek Modal (<see cref="V15WinQuickLookWindow"/>)
+/// on one shared reactive <see cref="LumenClipboardStore"/>.
 /// </summary>
 public static class LumenStandaloneEntry
 {
@@ -88,7 +88,7 @@ public static class LumenStandaloneEntry
 
         var workspace = new V15WinLibraryWindow();
         var orbit = new V15WinOrbitController();
-        var preview = LumenPreviewWindow.Shared;
+        var preview = V15WinQuickLookWindow.Shared;
         var hotKeyManager = new V15WinHotKeyManager();
 
         workspace.Configure(config.Origin, config.ManagementKey, enabled: true);

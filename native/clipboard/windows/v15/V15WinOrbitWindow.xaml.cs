@@ -922,6 +922,12 @@ public sealed class V15WinOrbitController : IDisposable
         _isLoadingItems = false;
         _enterWatchdogTimer.Stop();
 
+        if (V15WinQuickLookWindow.Shared.IsPreviewVisible
+            && V15WinQuickLookWindow.Shared.CurrentSource == V15WinQuickLookSource.Orbit)
+        {
+            V15WinQuickLookWindow.Shared.CloseAnimated(restoreSourceFocus: false);
+        }
+
         _perFilterOffsets[_activeFilter] = _scrollOffset;
         _inputHook.Uninstall();
         CancelScrollAnimation();
@@ -2165,7 +2171,11 @@ public sealed class V15WinOrbitController : IDisposable
     {
         var queue = FilteredStoreItems();
         if (queue.Count == 0) return;
-        LumenPreviewWindow.Shared.Open(queue, id);
+        V15WinQuickLookWindow.Shared.Open(
+            queue,
+            id,
+            V15WinQuickLookSource.Orbit,
+            onOrbitPasteSucceeded: _ => HideOrbit(restoreFocus: true));
     }
 
     private void OpenWorkspacePreservingSelection(string? id)
@@ -2192,7 +2202,7 @@ public sealed class V15WinOrbitController : IDisposable
     {
         if (!_isVisible || _isContextMenuOpen) return;
         if (Environment.TickCount64 - _shownAtTickMs < 180) return;
-        if (LumenPreviewWindow.Shared.IsPreviewVisible) return;
+        if (V15WinQuickLookWindow.Shared.IsPreviewVisible) return;
 
         foreach (var vp in _viewports)
         {
@@ -2209,7 +2219,7 @@ public sealed class V15WinOrbitController : IDisposable
     private bool HandleGlobalVirtualKey(int vkCode, bool ctrl, bool alt, bool shift)
     {
         if (!_isVisible) return false;
-        if (LumenPreviewWindow.Shared.IsPreviewVisible) return false;
+        if (V15WinQuickLookWindow.Shared.IsPreviewVisible) return false;
 
         // Alt+V toggles Orbit off while active (§3.3).
         // When RegisterHotKey already owns Alt+V, let it pass through so Win32 handles
@@ -2337,9 +2347,9 @@ public sealed class V15WinOrbitController : IDisposable
             _isContextMenuOpen = false;
             return;
         }
-        if (LumenPreviewWindow.Shared.IsPreviewVisible)
+        if (V15WinQuickLookWindow.Shared.IsPreviewVisible)
         {
-            LumenPreviewWindow.Shared.CloseAnimated();
+            V15WinQuickLookWindow.Shared.CloseAnimated(restoreSourceFocus: true);
             return;
         }
         HideOrbit(restoreFocus: true);

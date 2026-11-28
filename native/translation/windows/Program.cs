@@ -772,7 +772,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             menu.Items.Add(new ToolStripSeparator());
 
             var previewLocalItem = new ToolStripMenuItem("预览本地文件…");
-            previewLocalItem.Click += (_, _) => LumenPreviewWindow.Shared.OpenLocalFilePicker();
+            previewLocalItem.Click += (_, _) => V15WinQuickLookWindow.Shared.OpenLocalFilePicker();
             menu.Items.Add(previewLocalItem);
 
             clipboardTrayIcon = new NotifyIcon
@@ -855,7 +855,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             clipboardTrayGraphic.Dispose();
             clipboardTrayGraphic = null;
         }
-        try { LumenPreviewWindow.Shared.Shutdown(); } catch { }
+        try { V15WinQuickLookWindow.Shared.Shutdown(); } catch { }
         try { lumenOrbit.Shutdown(); } catch { }
         try { lumenWorkspace.Shutdown(); } catch { }
         try { LumenPreviewCache.Shared.ClearAll(); } catch { }

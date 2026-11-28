@@ -79,19 +79,14 @@ private enum V15QLTokens {
     isDark ? dark : light
   }
 
-  // Container geometry (`.modal` + `.peek-modal .modal`)
+  // Container geometry (`.modal` + `.peek-modal .modal`):
+  // Window content frame == card itself (width 640, height 391 compact / 560 rich, native system window shadow).
   static let defaultCardWidth: CGFloat = 640
   static let maxScreenWidthRatio: CGFloat = 0.90
   static let minCardWidth: CGFloat = 420
   static let minCardHeight: CGFloat = 286 // chrome(151) + contentMinHeight(135)
   static let cardCornerRadius: CGFloat = 19
   static let cardPadding: CGFloat = 23
-  static let cardShadow = V15ShadowSpec(
-    offsetX: 0,
-    offsetY: 24,
-    blurRadius: 85,
-    color: V15Color.hex("#07182c55")
-  )
 
   // Title row (`h2` + optional multi-item `‹ 2 / 5 ›`)
   static let titleRowHeight: CGFloat = 32
@@ -110,8 +105,9 @@ private enum V15QLTokens {
   /// Compact content ceiling matching prototype `.detail-preview { max-height: 240px }` (text / code / generic file).
   static let contentCompactHeight: CGFloat = 240
   /// Documented native Quick Look expansion ceiling for real interactive previews
-  /// (media / PDF / Office / archive / folder / URL / image / CSV / color / collection).
-  static let contentRichHeight: CGFloat = 420
+  /// (media / PDF / Office / archive / folder / URL / image / CSV / color / collection):
+  /// chrome(151) + 409 = 560pt total window height (within 460–560 target, fits 374pt color + 28pt pad).
+  static let contentRichHeight: CGFloat = 409
 
   // Bottom status & action bar (43pt height + `.modal-actions`: 关闭 / 复制或粘贴)
   static let footerTopMargin: CGFloat = 15
@@ -822,15 +818,13 @@ private final class V15QuickLookPanel: NSPanel {
   }
 }
 
-/// Flipped container host inside the titled/closable/resizable transparent Quick Look panel.
-/// Renders the `19pt`-rounded `var(--surface)` card edge-to-edge so macOS handles 8-way
-/// resizing natively on the exact `640pt` window perimeter, supports title/padding drag,
-/// and accepts dropped `.fileURL` items for local preview.
+/// Flipped container host inside the titled/closable/resizable Quick Look panel.
+/// Window content bounds equal the `19pt`-rounded `var(--surface)` card directly — no inner
+/// backdrop shade, blur, or in-window shadow layer (shadow is provided by the macOS window).
 private final class V15QuickLookHostView: NSView {
   override var isFlipped: Bool { true }
 
   let cardWrapperView = V15QLFlippedView()
-  private let cardShadowLayer = CALayer()
   let cardSurfaceView = V15QLFlippedView()
 
   var onLayoutCard: ((NSSize) -> Void)?
@@ -840,15 +834,14 @@ private final class V15QuickLookHostView: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
+    layer?.backgroundColor = NSColor.clear.cgColor
     layer?.masksToBounds = false
     registerForDraggedTypes([.fileURL])
 
     cardWrapperView.wantsLayer = true
+    cardWrapperView.layer?.backgroundColor = NSColor.clear.cgColor
     cardWrapperView.layer?.masksToBounds = false
     addSubview(cardWrapperView)
-
-    cardShadowLayer.backgroundColor = NSColor.clear.cgColor
-    cardWrapperView.layer?.addSublayer(cardShadowLayer)
 
     cardSurfaceView.wantsLayer = true
     cardSurfaceView.layer?.cornerRadius = V15QLTokens.cardCornerRadius
@@ -862,17 +855,6 @@ private final class V15QuickLookHostView: NSView {
   override func layout() {
     super.layout()
     cardWrapperView.frame = bounds
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    cardShadowLayer.frame = cardWrapperView.bounds
-    V15Materials.applyShadow(
-      to: cardShadowLayer,
-      spec: V15QLTokens.cardShadow,
-      cornerRadius: V15QLTokens.cardCornerRadius
-    )
-    CATransaction.commit()
-
     cardSurfaceView.frame = cardWrapperView.bounds
     onLayoutCard?(cardSurfaceView.bounds.size)
   }
@@ -1034,6 +1016,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
+    panel.isMovableByWindowBackground = false
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
     panel.minSize = NSSize(width: V15QLTokens.minCardWidth, height: V15QLTokens.minCardHeight)

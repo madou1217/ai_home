@@ -97,8 +97,6 @@ private final class V15SidebarNavButton: NSView {
     let iconSize = V15LibTokens.Sidebar.buttonIconSize
 
     NSLayoutConstraint.activate([
-      heightAnchor.constraint(equalToConstant: V15LibTokens.Sidebar.buttonHeight),
-
       iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padH),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
       iconView.widthAnchor.constraint(equalToConstant: iconSize),
@@ -325,11 +323,12 @@ final class V15LibrarySidebarView: NSView {
   private let innerHost = V15FlippedContainerView()
   private let scrollView = NSScrollView()
   private let scrollDocView = V15FlippedContainerView()
-  private let topStack = NSStackView()
   private let bottomArea = V15FlippedContainerView()
 
   private var libraryGroupLabel: NSTextField!
   private var typesGroupLabel: NSTextField!
+  private var libraryButtons: [V15SidebarNavButton] = []
+  private var typeButtons: [V15SidebarNavButton] = []
   private var navButtons: [V15LibraryNavSection: V15SidebarNavButton] = [:]
   private var settingsButton: V15SidebarNavButton!
 
@@ -389,18 +388,38 @@ final class V15LibrarySidebarView: NSView {
     scrollView.frame = NSRect(x: 0, y: padTop, width: fixedW, height: scrollH)
 
     let contentW = max(80, fixedW - padLeft - padRight)
-    topStack.layoutSubtreeIfNeeded()
-    let stackSize = topStack.fittingSize
-    let docH = max(scrollH, ceil(stackSize.height) + 4)
+    let btnH = V15LibTokens.Sidebar.buttonHeight
+    let navGap = V15LibTokens.Sidebar.navGap
+    let labelH: CGFloat = 14
+    let labelGap = V15LibTokens.Sidebar.groupLabelPaddingBottom
+    var y: CGFloat = 0
+
+    // Group 1: 资料库
+    libraryGroupLabel.frame = NSRect(x: padLeft, y: y, width: contentW, height: labelH)
+    y += labelH + labelGap
+    for (idx, btn) in libraryButtons.enumerated() {
+      btn.frame = NSRect(x: padLeft, y: y, width: contentW, height: btnH)
+      y += btnH + (idx < libraryButtons.count - 1 ? navGap : 0)
+    }
+    y += V15LibTokens.Sidebar.navGroupBottomSpacing
+
+    // Group 2: 内容类型 (10 logical categories)
+    typesGroupLabel.frame = NSRect(x: padLeft, y: y, width: contentW, height: labelH)
+    y += labelH + labelGap
+    for (idx, btn) in typeButtons.enumerated() {
+      btn.frame = NSRect(x: padLeft, y: y, width: contentW, height: btnH)
+      y += btnH + (idx < typeButtons.count - 1 ? navGap : 0)
+    }
+
+    let docH = max(scrollH, y + 8)
     scrollDocView.frame = NSRect(x: 0, y: 0, width: fixedW, height: docH)
-    topStack.frame = NSRect(x: padLeft, y: 0, width: contentW, height: ceil(stackSize.height))
 
     bottomArea.frame = NSRect(x: 0, y: max(padTop, bounds.height - bottomH), width: fixedW, height: bottomH)
     settingsButton.frame = NSRect(
       x: padLeft,
       y: 10,
       width: contentW,
-      height: V15LibTokens.Sidebar.buttonHeight
+      height: btnH
     )
   }
 
@@ -413,21 +432,9 @@ final class V15LibrarySidebarView: NSView {
     scrollView.documentView = scrollDocView
     innerHost.addSubview(scrollView)
 
-    topStack.orientation = .vertical
-    topStack.alignment = .leading
-    topStack.spacing = 0
-    scrollDocView.addSubview(topStack)
-
     // Group 1: 资料库 (所有 / 已固定 / 最近)
     libraryGroupLabel = makeGroupLabel("资料库")
-    topStack.addArrangedSubview(libraryGroupLabel)
-    libraryGroupLabel.widthAnchor.constraint(equalTo: topStack.widthAnchor).isActive = true
-    topStack.setCustomSpacing(V15LibTokens.Sidebar.groupLabelPaddingBottom, after: libraryGroupLabel)
-
-    let libraryGroup = NSStackView()
-    libraryGroup.orientation = .vertical
-    libraryGroup.alignment = .leading
-    libraryGroup.spacing = V15LibTokens.Sidebar.navGap
+    scrollDocView.addSubview(libraryGroupLabel)
 
     let libraryEntries: [(V15LibraryNavSection, String, V15LibGlyph)] = [
       (.all, "所有", .allItems),
@@ -436,32 +443,20 @@ final class V15LibrarySidebarView: NSView {
     ]
     for (sec, title, glyph) in libraryEntries {
       let btn = makeNavButton(section: sec, title: title, iconKind: .libGlyph(glyph))
-      libraryGroup.addArrangedSubview(btn)
-      btn.widthAnchor.constraint(equalTo: libraryGroup.widthAnchor).isActive = true
+      scrollDocView.addSubview(btn)
+      libraryButtons.append(btn)
     }
-    topStack.addArrangedSubview(libraryGroup)
-    libraryGroup.widthAnchor.constraint(equalTo: topStack.widthAnchor).isActive = true
-    topStack.setCustomSpacing(V15LibTokens.Sidebar.navGroupBottomSpacing, after: libraryGroup)
 
     // Group 2: 内容类型 (10 logical categories with semantic icons & counts)
     typesGroupLabel = makeGroupLabel("内容类型")
-    topStack.addArrangedSubview(typesGroupLabel)
-    typesGroupLabel.widthAnchor.constraint(equalTo: topStack.widthAnchor).isActive = true
-    topStack.setCustomSpacing(V15LibTokens.Sidebar.groupLabelPaddingBottom, after: typesGroupLabel)
-
-    let typesGroup = NSStackView()
-    typesGroup.orientation = .vertical
-    typesGroup.alignment = .leading
-    typesGroup.spacing = V15LibTokens.Sidebar.navGap
+    scrollDocView.addSubview(typesGroupLabel)
 
     for category in LumenLogicalCategory.allCases {
       let sec = V15LibraryNavSection.category(category)
       let btn = makeNavButton(section: sec, title: category.label, iconKind: .category(category))
-      typesGroup.addArrangedSubview(btn)
-      btn.widthAnchor.constraint(equalTo: typesGroup.widthAnchor).isActive = true
+      scrollDocView.addSubview(btn)
+      typeButtons.append(btn)
     }
-    topStack.addArrangedSubview(typesGroup)
-    typesGroup.widthAnchor.constraint(equalTo: topStack.widthAnchor).isActive = true
 
     // Bottom pinned: ONLY 偏好设置 (strictly zero status block / footer, A54)
     innerHost.addSubview(bottomArea)
@@ -480,11 +475,8 @@ final class V15LibrarySidebarView: NSView {
     field.isSelectable = false
     field.lineBreakMode = .byTruncatingTail
     field.maximumNumberOfLines = 1
-    field.translatesAutoresizingMaskIntoConstraints = false
-
-    let container = field
-    updateGroupLabelText(container, text: text)
-    return container
+    updateGroupLabelText(field, text: text)
+    return field
   }
 
   private func updateGroupLabelText(_ field: NSTextField, text: String) {

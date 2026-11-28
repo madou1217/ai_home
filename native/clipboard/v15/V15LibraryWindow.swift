@@ -5,6 +5,16 @@ import QuartzCore
 
 // MARK: - V15 Native macOS Library Host Window
 
+private final class V15LibraryRootView: NSView {
+  override var isFlipped: Bool { true }
+  var onLayout: (() -> Void)?
+
+  override func layout() {
+    super.layout()
+    onLayout?()
+  }
+}
+
 /// Real AppKit window with genuine macOS system titlebar & traffic lights (§16.5 / §19.2).
 /// Routes window-scoped keyboard shortcuts cleanly while respecting active text editors.
 private final class V15LibraryHostWindow: NSWindow {
@@ -318,7 +328,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   var onOpenOrbit: (() -> Void)?
 
   private let hostWindow: V15LibraryHostWindow
-  private let rootView = V15FlippedContainerView()
+  private let rootView = V15LibraryRootView()
   private let sidebarView = V15LibrarySidebarView()
   private let historyView = V15LibraryHistoryContainerView()
   private let settingsView = V15LibrarySettingsView()
@@ -392,6 +402,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
     rootView.wantsLayer = true
     rootView.layer?.masksToBounds = true
+    rootView.onLayout = { [weak self] in
+      self?.layoutPanes()
+    }
     hostWindow.contentView = rootView
 
     rootView.addSubview(sidebarView)

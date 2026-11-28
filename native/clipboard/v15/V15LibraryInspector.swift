@@ -907,6 +907,7 @@ final class V15LibraryInspectorView: NSView {
 
     if identity.family == .color, let color = LumenColorMath.parseAnyColor(item.effectiveText) {
       let swatch = V15FlippedContainerView(frame: NSRect(x: 0, y: 0, width: stageW, height: 118))
+      swatch.autoresizingMask = [.width]
       swatch.wantsLayer = true
       swatch.layer?.backgroundColor = color.cgColor
       swatch.layer?.cornerRadius = 11
@@ -941,6 +942,7 @@ final class V15LibraryInspectorView: NSView {
 
     if identity.family == .image {
       let well = V15FlippedContainerView(frame: NSRect(x: 0, y: 0, width: stageW, height: 220))
+      well.autoresizingMask = [.width]
       well.wantsLayer = true
       well.layer?.backgroundColor = p.previewWellBg.cgColor
       well.layer?.cornerRadius = 11
@@ -969,6 +971,7 @@ final class V15LibraryInspectorView: NSView {
 
     if identity.family == .code {
       let codeScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: stageW, height: 240))
+      codeScroll.autoresizingMask = [.width]
       codeScroll.hasVerticalScroller = true
       codeScroll.hasHorizontalScroller = true
       codeScroll.autohidesScrollers = true
@@ -1005,6 +1008,7 @@ final class V15LibraryInspectorView: NSView {
     if identity.family == .link {
       let urlStr = item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
       let box = V15FlippedContainerView(frame: NSRect(x: 0, y: 0, width: stageW, height: 96))
+      box.autoresizingMask = [.width]
       box.wantsLayer = true
       box.layer?.backgroundColor = p.previewWellBg.cgColor
       box.layer?.cornerRadius = 11
@@ -1046,6 +1050,7 @@ final class V15LibraryInspectorView: NSView {
         }
         if let thumbImg {
           let pdfWell = V15FlippedContainerView(frame: NSRect(x: 0, y: y, width: stageW, height: 210))
+          pdfWell.autoresizingMask = [.width]
           pdfWell.wantsLayer = true
           pdfWell.layer?.backgroundColor = p.previewWellBg.cgColor
           pdfWell.layer?.cornerRadius = 11
@@ -1059,6 +1064,7 @@ final class V15LibraryInspectorView: NSView {
       }
 
       let listWell = V15FlippedContainerView()
+      listWell.autoresizingMask = [.width]
       listWell.wantsLayer = true
       listWell.layer?.backgroundColor = p.previewWellBg.cgColor
       listWell.layer?.cornerRadius = 11
@@ -1100,6 +1106,7 @@ final class V15LibraryInspectorView: NSView {
 
     // Default text preview (selectable, scrollable, preserves line breaks)
     let textScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: stageW, height: 220))
+    textScroll.autoresizingMask = [.width]
     textScroll.hasVerticalScroller = true
     textScroll.autohidesScrollers = true
     textScroll.drawsBackground = true
@@ -1239,6 +1246,18 @@ final class V15LibraryInspectorView: NSView {
 
     let metaH = metaGridView.frame.height
     metaGridView.frame = NSRect(x: padH, y: y, width: innerW, height: metaH)
+    let colW = floor((innerW - 16) * 0.5)
+    let subs = metaGridView.subviews
+    var pairIdx = 0
+    while pairIdx * 2 + 1 < subs.count {
+      let col = pairIdx % 2
+      let row = pairIdx / 2
+      let x = CGFloat(col) * (colW + 16)
+      let rowY = CGFloat(row) * 44
+      subs[pairIdx * 2].frame = NSRect(x: x, y: rowY, width: colW, height: 14)
+      subs[pairIdx * 2 + 1].frame = NSRect(x: x, y: rowY + 17, width: colW, height: 17)
+      pairIdx += 1
+    }
     y += metaH + 20
 
     contentDoc.frame = NSRect(x: 0, y: 0, width: w, height: max(minHeight, y))

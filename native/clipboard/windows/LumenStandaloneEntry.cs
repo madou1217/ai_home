@@ -10,9 +10,9 @@ namespace AihLumenClipboard;
 /// Standalone Windows native WPF entry point for Paste Lumen V15 (<c>aih-lumen.exe</c>,
 /// or <c>aih-translation.exe --lumen | --clipboard | --orbit | --preview</c>).
 /// Hosts the V15 multi-screen non-activating Orbit Edge Rail (<see cref="V15WinOrbitController"/>)
-/// with global <c>Alt+V</c> hotkey (<see cref="V15WinHotKeyManager"/>), the App Management Window
-/// (still legacy <see cref="ClipboardWorkspaceWindow"/> until Phase W2), and the Quick Look Preview
-/// Window on one shared reactive <see cref="LumenClipboardStore"/>.
+/// with global <c>Alt+V</c> hotkey (<see cref="V15WinHotKeyManager"/>), the V15 App Management Window
+/// (<see cref="V15WinLibraryWindow"/>), and the Quick Look Preview Window on one shared reactive
+/// <see cref="LumenClipboardStore"/>.
 /// </summary>
 public static class LumenStandaloneEntry
 {
@@ -28,7 +28,8 @@ public static class LumenStandaloneEntry
     {
         var openOrbitFirst = false;
         var keepAlive = false;
-        var orbitShortcut = DefaultOrbitShortcut;
+        var orbitShortcut = V15WinLibraryPrefs.OrbitHotkey;
+        if (string.IsNullOrWhiteSpace(orbitShortcut)) orbitShortcut = DefaultOrbitShortcut;
         var previewPaths = new List<string>();
         var collectPreview = false;
 
@@ -85,7 +86,7 @@ public static class LumenStandaloneEntry
             LumenClipboardStore.Shared.Configure(config.Origin, config.ManagementKey);
         }
 
-        var workspace = new ClipboardWorkspaceWindow();
+        var workspace = new V15WinLibraryWindow();
         var orbit = new V15WinOrbitController();
         var preview = LumenPreviewWindow.Shared;
         var hotKeyManager = new V15WinHotKeyManager();
@@ -108,7 +109,15 @@ public static class LumenStandaloneEntry
 
         workspace.OpenOrbitRequested += () => orbit.Toggle();
         orbit.OpenWorkspaceRequested += () => workspace.ShowWorkspace();
-        orbit.OpenWorkspaceWithSelectionRequested += _ => workspace.ShowWorkspace();
+        orbit.OpenWorkspaceWithSelectionRequested += itemId => workspace.ShowWorkspace(itemId);
+        workspace.OrbitHotkeyChanged += nextHotkey =>
+        {
+            var effective = string.IsNullOrWhiteSpace(nextHotkey) ? DefaultOrbitShortcut : nextHotkey.Trim();
+            hotKeyRegistered = hotKeyManager.Register(effective, () => orbit.Toggle());
+            orbit.GlobalAltVHotKeyActive = hotKeyRegistered
+                && effective.Equals(DefaultOrbitShortcut, StringComparison.OrdinalIgnoreCase);
+            keepControllerResident = openOrbitFirst || keepAlive || hotKeyRegistered;
+        };
         workspace.QuickOrbitPositionChanged += nextPos =>
         {
             var latest = LumenLocalConfigLoader.Resolve(config.Origin, config.ManagementKey);

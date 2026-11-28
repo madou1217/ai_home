@@ -1083,12 +1083,22 @@ public sealed class LumenClipboardStore : IDisposable
         var idSet = new HashSet<string>(ids, StringComparer.Ordinal);
         LumenWpfHost.RunOnUi(() =>
         {
-            foreach (var item in _items)
+            for (var i = 0; i < _items.Count; i++)
             {
+                var item = _items[i];
                 if (!idSet.Contains(item.Id)) continue;
                 var cachedText = _detailCache.TryGetValue(item.Id, out var det) ? det.Text : null;
                 var fullText = cachedText ?? item.Text ?? (item.Kind is "text" or "link" ? item.Preview : null);
-                _undoStack.Add(new LumenUndoEntry(item.Clone(), fullText));
+                string? anchorAfterId = null;
+                for (var j = i + 1; j < _items.Count; j++)
+                {
+                    if (!idSet.Contains(_items[j].Id))
+                    {
+                        anchorAfterId = _items[j].Id;
+                        break;
+                    }
+                }
+                _undoStack.Add(new LumenUndoEntry(item.Clone(), fullText, i, anchorAfterId));
             }
             if (_undoStack.Count > 40)
             {
@@ -1144,9 +1154,87 @@ public sealed class LumenClipboardStore : IDisposable
     }
 
     /// <summary>
-    /// Restores the most recently deleted clip via POST /items/{id}/restore (keeping original
-    /// createdAt/lastSeen/seenCount without counting a new copy), falling back to POST /items
-    /// only when the soft-delete tombstone has been pruned.
+    /// Replaces a text/link clip with edited text while preserving pinned status and logical order.
+    /// </summary>
+    public async Task<(bool Ok, LumenClipboardItem? Item, string? Error)> UpdateTextItemAsync(string id, string newText)
+    {
+        LumenClipboardItem? existing = null;
+        var originalIndex = 0;
+        string? anchorAfterId = null;
+        LumenWpfHost.RunOnUi(() =>
+        {
+            var idx = _items.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                existing = _items[idx].Clone();
+                originalIndex = idx;
+                anchorAfterId = idx + 1 < _items.Count ? _items[idx + 1].Id : null;
+            }
+        });
+
+        var trimmed = (newText ?? string.Empty).Trim();
+        var isSingleUrl = (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            && !trimmed.Any(char.IsWhiteSpace);
+        var kind = isSingleUrl ? "link" : "text";
+        var sourceApp = !string.IsNullOrWhiteSpace(existing?.SourceApp) ? existing!.SourceApp : "Lumen";
+
+        try
+        {
+            var created = await Api.IngestTextAsync(newText ?? string.Empty, kind, sourceApp).ConfigureAwait(false);
+            if (!string.Equals(created.Id, id, StringComparison.Ordinal))
+            {
+                try { await Api.DeleteItemAsync(id).ConfigureAwait(false); } catch { }
+            }
+            if (existing?.Pinned == true && !created.Pinned)
+            {
+                try { created = await Api.SetPinnedAsync(created.Id, true).ConfigureAwait(false); } catch { }
+            }
+            created.Text = newText;
+
+            var updatedCopy = created;
+            LumenWpfHost.RunOnUi(() =>
+            {
+                _detailCache.Remove(id);
+                _detailCache[updatedCopy.Id] = updatedCopy;
+                _restoredOrderHints[updatedCopy.Id] = (anchorAfterId, originalIndex);
+                _items.RemoveAll(x => string.Equals(x.Id, id, StringComparison.Ordinal)
+                    || string.Equals(x.Id, updatedCopy.Id, StringComparison.Ordinal));
+                var targetIdx = Math.Clamp(originalIndex, 0, _items.Count);
+                if (!string.IsNullOrEmpty(anchorAfterId))
+                {
+                    var anchorIdx = _items.FindIndex(x => string.Equals(x.Id, anchorAfterId, StringComparison.Ordinal));
+                    if (anchorIdx >= 0) targetIdx = anchorIdx;
+                }
+                _items.Insert(targetIdx, updatedCopy);
+                Notify(new LumenStoreEvent(LumenStoreEventKind.ItemsUpdated));
+                _ = RefreshStatusAsync();
+            });
+            return (true, updatedCopy, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> TriggerSyncAsync()
+    {
+        try
+        {
+            await Api.TriggerSyncAsync().ConfigureAwait(false);
+            await RefreshStatusAsync().ConfigureAwait(false);
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Restores the most recently deleted clip strictly via POST /items/{id}/restore
+    /// (preserving original createdAt/lastSeen/seenCount without re-ingesting a new copy).
     /// </summary>
     public async Task<(bool Ok, LumenClipboardItem? Restored, string? Error)> UndoLastDeleteAsync()
     {
@@ -1157,36 +1245,14 @@ public sealed class LumenClipboardStore : IDisposable
         var entry = _undoStack[^1];
         _undoStack.RemoveAt(_undoStack.Count - 1);
 
-        LumenClipboardItem? restored = null;
-        Exception? restoreError = null;
+        LumenClipboardItem restored;
         try
         {
             restored = await Api.RestoreItemAsync(entry.Item.Id).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            restoreError = ex;
-        }
-
-        if (restored is null)
-        {
-            if (entry.Item.Kind is not ("text" or "link") || string.IsNullOrEmpty(entry.FullText))
-            {
-                return (false, null, restoreError?.Message ?? "该类型条目不支持撤销恢复");
-            }
-            try
-            {
-                var sourceApp = string.IsNullOrWhiteSpace(entry.Item.SourceApp) ? "Lumen" : entry.Item.SourceApp;
-                restored = await Api.IngestTextAsync(entry.FullText, entry.Item.Kind, sourceApp).ConfigureAwait(false);
-                if (entry.Item.Pinned)
-                {
-                    _ = await SetPinnedAsync(restored.Id, true).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex)
-            {
-                return (false, null, ex.Message);
-            }
+            return (false, null, ex.Message);
         }
 
         if (!string.IsNullOrEmpty(entry.FullText) && string.IsNullOrEmpty(restored.Text))

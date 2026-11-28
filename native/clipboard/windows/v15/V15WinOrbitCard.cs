@@ -414,11 +414,11 @@ internal static class V15WinOrbitCodeHighlighter
         @"(?<comment>//[^\n]*|#[^\n]*|--[^\n]*)|(?<string>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')|(?<phpvar>\$[A-Za-z_]\w*)|(?<number>\b\d+(?:\.\d+)?\b)|(?<word>\b[A-Za-z_]\w*\b)",
         RegexOptions.Compiled);
 
-    public static void PopulateInlines(TextBlock target, string rawCode, string language)
+    public static void PopulateInlines(TextBlock target, string rawCode, string language, int maxLines = V15WinTokens.Body.CodeMaxLines)
     {
         target.Inlines.Clear();
         var lines = (rawCode ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var snippet = string.Join("\n", lines.Take(V15WinTokens.Body.CodeMaxLines));
+        var snippet = string.Join("\n", lines.Take(Math.Max(1, maxLines)));
         if (snippet.Length == 0) return;
 
         var lang = (language ?? "unknown").Trim().ToLowerInvariant();

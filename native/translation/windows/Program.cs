@@ -180,7 +180,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private readonly bool fullApp;
     private readonly TranslationWindow window;
     private readonly LauncherWindow launcherWindow;
-    private readonly ClipboardWorkspaceWindow lumenWorkspace;
+    private readonly V15WinLibraryWindow lumenWorkspace;
     private readonly V15WinOrbitController lumenOrbit;
     private readonly HotKeyWindow hotKeyWindow;
     private readonly LowLevelLauncherHook launcherHook = new();
@@ -230,12 +230,13 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             modelessKeyboardInterop: w => ElementHost.EnableModelessKeyboardInterop(w));
         window = new TranslationWindow();
         launcherWindow = new LauncherWindow();
-        lumenWorkspace = new ClipboardWorkspaceWindow();
+        lumenWorkspace = new V15WinLibraryWindow();
         lumenOrbit = new V15WinOrbitController();
         lumenWorkspace.OpenOrbitRequested += ToggleClipboardOrbit;
         lumenOrbit.OpenWorkspaceRequested += ShowClipboardWorkspace;
-        lumenOrbit.OpenWorkspaceWithSelectionRequested += _ => ShowClipboardWorkspace();
+        lumenOrbit.OpenWorkspaceWithSelectionRequested += itemId => lumenWorkspace.ShowWorkspace(itemId);
         lumenWorkspace.QuickOrbitPositionChanged += OnWorkspaceOrbitPositionChanged;
+        lumenWorkspace.OrbitHotkeyChanged += OnWorkspaceOrbitHotkeyChanged;
         // Helper mode keeps the window hidden, but protocol messages are
         // marshalled onto the WinForms UI thread through BeginInvoke. Create
         // the hidden form handle eagerly so that hello/configure events are
@@ -711,6 +712,29 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         UpdateTrayPositionChecks();
     }
 
+    private void OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
+    {
+        if (string.IsNullOrWhiteSpace(nextHotkey)) return;
+        clipboardShortcut = nextHotkey.Trim();
+        hotKeyWindow.Unregister(ClipboardHotKeyId);
+        clipboardHook.Uninstall();
+        lumenOrbit.GlobalAltVHotKeyActive = false;
+        if (trayOrbitItem is not null)
+        {
+            trayOrbitItem.Text = $"Quick Orbit ({clipboardShortcut})";
+        }
+        if (!clipboardEnabled) return;
+        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
+        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+        else if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+    }
+
     private void EnsureClipboardTrayIcon(bool visible)
     {
         if (!visible)
@@ -753,7 +777,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
             clipboardTrayIcon = new NotifyIcon
             {
-                Text = "AIH Paste Lumen V7",
+                Text = "AIH Paste Lumen V15",
                 Icon = clipboardTrayGraphic,
                 ContextMenuStrip = menu,
                 Visible = true

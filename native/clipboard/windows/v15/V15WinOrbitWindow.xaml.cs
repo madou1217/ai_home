@@ -318,9 +318,9 @@ public partial class V15WinOrbitWindow : Window
         ParticlesOverlay.RailOriginOffsetX = dotsW;
     }
 
-    public void ApplyAppearance(bool isDark, bool particlesEnabled, bool glowEnabled, bool isVisible)
+    public void ApplyAppearance(bool isDark, bool particlesEnabled, bool glowEnabled, bool isVisible, bool isSliding = false)
     {
-        EnsureNonActivatingAndDwm(isDark);
+        EnsureNonActivatingAndDwm(isDark, isSliding);
         BackdropLayer.ApplyAppearance(isDark, particlesEnabled, glowEnabled, isVisible);
         OpticalDots.ApplyAppearance(isDark, glowEnabled);
         EmptyLabel.Foreground = V15WinColor.Brush(isDark
@@ -366,30 +366,24 @@ public partial class V15WinOrbitWindow : Window
         }
     }
 
-    public void EnsureNonActivatingAndDwm(bool isDark)
+    public void EnsureNonActivatingAndDwm(bool isDark, bool isSliding = false)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
 
-        // Hardware-accelerated non-layered HWND:
-        // - Win11 (22621+) with transparency enabled: native DWM Acrylic (DWMSBT_TRANSIENTWINDOW) + DWM rounded corners.
-        // - Win10 / ReduceTransparency / RDP fallback: solid opaque GPU surface + DWM corner preference (zero software WS_EX_LAYERED).
-        var wantsDwmAcrylic = !V15WinMotion.IsReduceTransparencyActive
-            && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+        // Hardware-accelerated non-layered HWND (zero AllowsTransparency / WS_EX_LAYERED):
+        // - Win11 with transparency enabled: DWMWA_BORDER_COLOR=NONE (removes 1px white border),
+        //   DWMWA_WINDOW_CORNER_PREFERENCE=ROUND, DWMWA_SYSTEMBACKDROP_TYPE=NONE (prevents opaque inactive
+        //   #F9F9F9 fallback on WS_EX_NOACTIVATE), and GPU Acrylic blur via SetWindowCompositionAttribute.
+        // - Win10 / ReduceTransparency / RDP fallback: solid opaque GPU surface.
+        var allowGlass = !V15WinMotion.IsReduceTransparencyActive;
+        var dwmGlassApplied = LumenWin32.ApplyOrbitGlassBackdrop(
+            hwnd,
+            isDark,
+            allowGlass,
+            isSliding);
 
-        var dwmApplied = false;
-        if (wantsDwmAcrylic)
-        {
-            dwmApplied = LumenWin32.ApplyDwmBackdrop(
-                hwnd,
-                isDark,
-                LumenWin32.DWMSBT_TRANSIENTWINDOW,
-                LumenWin32.DWMWCP_ROUND,
-                extendGlassFrame: true,
-                allowWin10AcrylicFallback: false);
-        }
-
-        if (dwmApplied)
+        if (dwmGlassApplied)
         {
             Background = Brushes.Transparent;
             if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } ct)
@@ -400,13 +394,6 @@ public partial class V15WinOrbitWindow : Window
         }
         else
         {
-            _ = LumenWin32.ApplyDwmBackdrop(
-                hwnd,
-                isDark,
-                LumenWin32.DWMSBT_NONE,
-                LumenWin32.DWMWCP_ROUND,
-                extendGlassFrame: false,
-                allowWin10AcrylicFallback: false);
             var opaqueColor = isDark
                 ? V15WinColor.Hex("#132036")
                 : V15WinColor.Hex("#d5e4f5");
@@ -710,6 +697,7 @@ public sealed class V15WinOrbitController : IDisposable
 
     private bool _enabled = true;
     private bool _isVisible;
+    private bool _hasShownOnce;
     private bool _isLoadingItems;
     private bool _disposed;
     private bool _isContextMenuOpen;
@@ -828,6 +816,14 @@ public sealed class V15WinOrbitController : IDisposable
 
         var token = ++_transitionToken;
         _isVisible = true;
+        if (!_hasShownOnce)
+        {
+            // Strict V15 parity with macOS: fresh launch always starts on "全部" (never persisted across restarts; remembered only within the current run).
+            _hasShownOnce = true;
+            _activeFilter = V15WinLogicalCategory.All;
+            _perFilterOffsets.Clear();
+            _scrollOffset = 0.0;
+        }
         _shownAtTickMs = Environment.TickCount64;
         _enterWatchdogTimer.Stop();
         CancelFrameAnimation();
@@ -840,6 +836,7 @@ public sealed class V15WinOrbitController : IDisposable
         _scrollOffset = ClampScrollOffset(GetSavedScrollOffset(_activeFilter));
 
         var isDark = V15WinMotion.IsDarkTheme;
+        var slidingEnter = V15WinMotion.IsEnabled;
         var startBounds = new List<(V15WinOrbitWindow Vp, LumenWin32.RECT FromPx, LumenWin32.RECT ToPx, double FromOp)>(_viewports.Count);
 
         foreach (var vp in _viewports)
@@ -855,7 +852,7 @@ public sealed class V15WinOrbitController : IDisposable
                 fromPx = vp.OffscreenBoundsPx();
             }
             var toPx = vp.Descriptor.PanelBoundsPx;
-            var fromOp = (wasAnyVisible && vp.IsVisible) ? vp.GetRootOpacity() : (V15WinMotion.IsEnabled ? 0.0 : 1.0);
+            var fromOp = (wasAnyVisible && vp.IsVisible) ? vp.GetRootOpacity() : (slidingEnter ? 0.0 : 1.0);
             startBounds.Add((vp, fromPx, toPx, fromOp));
 
             if (!vp.IsVisible)
@@ -867,12 +864,12 @@ public sealed class V15WinOrbitController : IDisposable
                 vp.Height = Math.Max(1.0, vp.Descriptor.PanelDip.Height);
                 vp.Show();
             }
-            vp.EnsureNonActivatingAndDwm(isDark);
-            vp.ApplyPhysicalBounds(V15WinMotion.IsEnabled ? fromPx : toPx);
+            vp.EnsureNonActivatingAndDwm(isDark, isSliding: slidingEnter);
+            vp.ApplyPhysicalBounds(slidingEnter ? fromPx : toPx);
             vp.UpdateLayout();
         }
 
-        ApplyThemeToAllViewports();
+        ApplyThemeToAllViewports(isSliding: slidingEnter);
         foreach (var vp in _viewports)
         {
             foreach (var card in vp.MountedCards.Values) card.ResetPasteConfirmation();
@@ -926,10 +923,12 @@ public sealed class V15WinOrbitController : IDisposable
 
     private void ForceFinalVisibleState()
     {
+        var isDark = V15WinMotion.IsDarkTheme;
         foreach (var vp in _viewports)
         {
             if (!vp.IsVisible) vp.Show();
             vp.ApplyPhysicalBounds(vp.Descriptor.PanelBoundsPx);
+            vp.EnsureNonActivatingAndDwm(isDark, isSliding: false);
             vp.SetRootOpacity(1.0);
             vp.UpdateLayout();
             vp.BackdropLayer.InvalidateVisual();
@@ -993,9 +992,11 @@ public sealed class V15WinOrbitController : IDisposable
 
         if (V15WinMotion.IsEnabled && _viewports.Any(v => v.IsVisible))
         {
+            var isDark = V15WinMotion.IsDarkTheme;
             var anims = new List<(V15WinOrbitWindow Vp, LumenWin32.RECT FromPx, LumenWin32.RECT ToPx, double FromOp)>(_viewports.Count);
             foreach (var vp in _viewports)
             {
+                vp.EnsureNonActivatingAndDwm(isDark, isSliding: true);
                 var hwnd = new WindowInteropHelper(vp).Handle;
                 LumenWin32.RECT fromPx;
                 if (hwnd != IntPtr.Zero && LumenWin32.TryGetWindowBoundsPx(hwnd, out var live))
@@ -1635,7 +1636,7 @@ public sealed class V15WinOrbitController : IDisposable
         vp.DisplayTopologyChanged += HandleDisplayTopologyChanged;
     }
 
-    private void ApplyThemeToAllViewports()
+    private void ApplyThemeToAllViewports(bool isSliding = false)
     {
         var isDark = V15WinMotion.IsDarkTheme;
         var particles = _store.Preferences.Particles;
@@ -1643,7 +1644,7 @@ public sealed class V15WinOrbitController : IDisposable
         var live = GetLiveItems();
         foreach (var vp in _viewports)
         {
-            vp.ApplyAppearance(isDark, particles, glow, _isVisible);
+            vp.ApplyAppearance(isDark, particles, glow, _isVisible, isSliding);
             foreach (var card in vp.MountedCards.Values)
             {
                 var idx = live.FindIndex(x => string.Equals(x.Id, card.Item.Id, StringComparison.Ordinal));
@@ -2296,6 +2297,7 @@ public sealed class V15WinOrbitController : IDisposable
                 return true;
 
             case 0x26: // VK_UP -> previous category or dot keyboard focus
+                if (Environment.TickCount64 - _shownAtTickMs < 180) return false;
                 LumenWpfHost.RunOnUi(() =>
                 {
                     var dots = LeftmostViewport?.OpticalDots;
@@ -2306,6 +2308,7 @@ public sealed class V15WinOrbitController : IDisposable
                 return true;
 
             case 0x28: // VK_DOWN -> next category or dot keyboard focus
+                if (Environment.TickCount64 - _shownAtTickMs < 180) return false;
                 LumenWpfHost.RunOnUi(() =>
                 {
                     var dots = LeftmostViewport?.OpticalDots;

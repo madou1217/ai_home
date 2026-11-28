@@ -781,18 +781,19 @@ public static class V15WinTokens
         public const double WindowHeight = StepHeight * VisibleCount; // 130 DIP
 
         public const double DotDiameter = 5.0;
-        public static readonly Color LightDotColor = V15WinColor.Hex("#e7f3ff");
-        public static readonly Color LightActiveDotColor = V15WinColor.Hex("#f5faff");
+        // High-legibility cool slate dots on light glass (visible over bright & dark Windows wallpapers alike)
+        public static readonly Color LightDotColor = V15WinColor.Hex("#47668f");
+        public static readonly Color LightActiveDotColor = V15WinColor.Hex("#284d85");
         public static readonly Color DarkDotColor = V15WinColor.Hex("#d6eaff");
         public static readonly Color DarkActiveDotColor = V15WinColor.Hex("#ffffff");
 
         public const double IdleScale = 0.78;
         public const double IdleEdgeScale = 0.70;
-        public const double IdleOpacity = 0.24;
-        public const double IdleEmptyOpacity = 0.13;
-        public const double IdleActiveScale = 1.12;
-        public const double IdleActiveOpacity = 0.43;
-        public static readonly V15WinShadowSpec IdleActiveGlow = new(0, 0, 5, V15WinColor.Hex("#e1f4ff50"));
+        public const double IdleOpacity = 0.42;
+        public const double IdleEmptyOpacity = 0.22;
+        public const double IdleActiveScale = 1.18;
+        public const double IdleActiveOpacity = 0.82;
+        public static readonly V15WinShadowSpec IdleActiveGlow = new(0, 0, 5, V15WinColor.Hex("#ffffffc8"));
 
         public const double AwakeScale = 1.00;
         public const double AwakeOpacity = 0.65;

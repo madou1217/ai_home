@@ -954,21 +954,21 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         }
         else if (_isDark)
         {
-            // Light translucent tint over Win11 hardware DWM Acrylic (DWM performs the blur on GPU)
+            // Exact V15 `.dark .orbit` 180° translucent gradient over Win11 GPU Acrylic blur
             _glassBaseBrush = V15WinColor.CreateLinearGradient(
                 180.0,
-                V15WinColor.Hex("#152a4770"),
-                V15WinColor.Hex("#101d3690"));
+                V15WinTokens.Shell.DarkGradientTop,
+                V15WinTokens.Shell.DarkGradientBottom);
             _tintBrush = Brushes.Transparent;
         }
         else
         {
-            // Light translucent sky tint over Win11 hardware DWM Acrylic
+            // Exact V15 `.orbit` 180° translucent gradient (#e6f4ff39 -> #b3d0ed55 42% -> #9bb3db68) over Win11 GPU Acrylic blur
             _glassBaseBrush = V15WinColor.CreateLinearGradient(
                 180.0,
-                (0.0, V15WinColor.Hex("#d8ebff66")),
-                (V15WinTokens.Shell.LightGradientMidLocation, V15WinColor.Hex("#b8d4f078")),
-                (1.0, V15WinColor.Hex("#9dbbe088")));
+                (0.0, V15WinTokens.Shell.LightGradientTop),
+                (V15WinTokens.Shell.LightGradientMidLocation, V15WinTokens.Shell.LightGradientMid),
+                (1.0, V15WinTokens.Shell.LightGradientBottom));
             _tintBrush = Brushes.Transparent;
         }
 

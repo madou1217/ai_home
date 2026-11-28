@@ -80,9 +80,9 @@ public sealed class V15WinOrbitCloseButton : Grid
         var inset = V15WinTokens.Close.SurfaceInset;
         var circleRadius = V15WinTokens.Close.SurfaceSize * 0.5;
 
-        _surfaceShadow.Margin = new Thickness(inset);
+        _surfaceShadow.Margin = new Thickness(inset, inset + 1.0, inset, Math.Max(0.0, inset - 1.0));
         _surfaceShadow.CornerRadius = new CornerRadius(circleRadius);
-        _surfaceShadow.Background = Brushes.White;
+        _surfaceShadow.Background = Brushes.Transparent;
         _surfaceShadow.IsHitTestVisible = false;
         _transformHost.Children.Add(_surfaceShadow);
 
@@ -580,17 +580,18 @@ public sealed class V15WinOrbitCardControl : Grid
 
         var cardRadius = new CornerRadius(V15WinTokens.Card.CornerRadius);
 
-        // Zero-shader GPU halo & soft drop-shadow underlays (replaces expensive per-card DropShadowEffect)
-        _selectedGlowHost.CornerRadius = new CornerRadius(V15WinTokens.Card.CornerRadius + 3);
-        _selectedGlowHost.Margin = new Thickness(-3);
+        // Zero-shader GPU halo & soft drop-shadow underlays (replaces expensive per-card DropShadowEffect without double-border artifacts)
+        _selectedGlowHost.CornerRadius = new CornerRadius(V15WinTokens.Card.CornerRadius + 2);
+        _selectedGlowHost.Margin = new Thickness(-2);
         _selectedGlowHost.BorderThickness = new Thickness(1.5);
+        _selectedGlowHost.Background = Brushes.Transparent;
         _selectedGlowHost.Opacity = 0.0;
         _selectedGlowHost.IsHitTestVisible = false;
         _cardSurface.Children.Add(_selectedGlowHost);
 
-        _shadowHost.CornerRadius = new CornerRadius(V15WinTokens.Card.CornerRadius + 2);
-        _shadowHost.Margin = new Thickness(-1, 3, -1, -5);
-        _shadowHost.BorderThickness = new Thickness(1);
+        _shadowHost.CornerRadius = cardRadius;
+        _shadowHost.Margin = new Thickness(2, 6, 2, -6);
+        _shadowHost.BorderThickness = new Thickness(0);
         _shadowHost.IsHitTestVisible = false;
         _cardSurface.Children.Add(_shadowHost);
 
@@ -1018,20 +1019,22 @@ public sealed class V15WinOrbitCardControl : Grid
             }
         }
 
-        // 2. Card border, lightweight zero-shader drop shadow, selected glow halo, specular sheen, lightPass
+        // 2. Card border, lightweight zero-shader vertical gradient drop shadow, selected glow halo, specular sheen, lightPass
         if (_isSelected)
         {
             _outerBorderOverlay.BorderBrush = V15WinColor.Brush(_isDark
                 ? V15WinTokens.Card.DarkSelectedBorderColor
                 : V15WinTokens.Card.LightSelectedBorderColor);
             var selShadow = _isDark ? V15WinTokens.Card.DarkSelectedShadow : V15WinTokens.Card.LightSelectedShadow;
-            _shadowHost.Background = selShadow.SoftFillBrush(0.42);
-            _shadowHost.BorderBrush = selShadow.SoftRimBrush(0.28);
+            _shadowHost.Background = V15WinColor.CreateLinearGradient(
+                180.0,
+                (0.0, Colors.Transparent),
+                (0.55, V15WinColor.WithAlphaMultiplier(selShadow.Color, 0.25)),
+                (1.0, V15WinColor.WithAlphaMultiplier(selShadow.Color, 0.65)));
             if (_glowEnabled)
             {
                 var glowSpec = _isDark ? V15WinTokens.Card.DarkSelectedGlow : V15WinTokens.Card.LightSelectedGlow;
-                _selectedGlowHost.Background = glowSpec.SoftFillBrush(0.24);
-                _selectedGlowHost.BorderBrush = glowSpec.SoftRimBrush(0.65);
+                _selectedGlowHost.BorderBrush = glowSpec.SoftRimBrush(0.75);
                 _selectedGlowHost.Opacity = 1.0;
             }
             else
@@ -1045,8 +1048,11 @@ public sealed class V15WinOrbitCardControl : Grid
                 ? V15WinTokens.Card.DarkBorderColor
                 : V15WinTokens.Card.LightBorderColor);
             var idleShadow = _isDark ? V15WinTokens.Card.DarkShadow : V15WinTokens.Card.LightShadow;
-            _shadowHost.Background = idleShadow.SoftFillBrush(0.38);
-            _shadowHost.BorderBrush = idleShadow.SoftRimBrush(0.22);
+            _shadowHost.Background = V15WinColor.CreateLinearGradient(
+                180.0,
+                (0.0, Colors.Transparent),
+                (0.60, V15WinColor.WithAlphaMultiplier(idleShadow.Color, 0.20)),
+                (1.0, V15WinColor.WithAlphaMultiplier(idleShadow.Color, 0.55)));
             _selectedGlowHost.Opacity = 0.0;
         }
 

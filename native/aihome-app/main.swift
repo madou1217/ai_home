@@ -4,8 +4,8 @@ import CoreGraphics
 
 // AI Home.app is the single macOS TCC owner. In service mode it supervises
 // aih-server (launchd starts it this way); with --lumen / --clipboard / --orbit
-// it opens the standalone native Paste Lumen V7 surfaces (App Management Window
-// and separate Orbit NSPanel) configured from local ~/.ai_home/aih.db; when
+// it opens the standalone native Paste Lumen V15 surfaces (V15LibraryWindow
+// and V15OrbitController) configured from local ~/.ai_home/aih.db; when
 // opened normally it shows the TCC onboarding window with direct Lumen access.
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -97,7 +97,7 @@ func runStandaloneLumen(openOrbitFirst: Bool) -> Never {
 
 final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
   private let openOrbitFirst: Bool
-  private let workspace = ClipboardWorkspaceWindow()
+  private let workspace = V15LibraryWindow()
   private let orbit = V15OrbitController()
 
   init(openOrbitFirst: Bool) {
@@ -150,8 +150,8 @@ final class OnboardingDelegate: NSObject, NSApplicationDelegate {
   private var hint: NSTextField!
   private var timer: Timer?
   private var didOpenLumen = false
-  private lazy var lumenWorkspace: ClipboardWorkspaceWindow = {
-    let win = ClipboardWorkspaceWindow()
+  private lazy var lumenWorkspace: V15LibraryWindow = {
+    let win = V15LibraryWindow()
     let cfg = LumenLocalConfigLoader.resolve()
     win.configure(origin: cfg.origin, managementKey: cfg.managementKey, enabled: true)
     win.onOpenOrbit = { [weak self] in self?.lumenOrbit.show() }

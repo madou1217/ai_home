@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ const (
 	wfpDevicePath          = `\\.\AihNetGuard`
 	wfpIoctlSetPIDs        = 0x222004
 	wfpIoctlGetStatus      = 0x222008
+	wfpIoctlSetRedirect    = 0x22200C
 	wfpMaxPIDs             = 512
 	wfpProcessPollInterval = 250 * time.Millisecond
 )
@@ -44,6 +46,9 @@ type WFPGuard struct {
 	active    bool
 	status    GuardStatus
 	dnsBridge *DoHBridge
+
+	redirectListener net.Listener
+	redirectPort     uint16
 }
 
 type wfpController struct {
@@ -191,12 +196,18 @@ func (controller *wfpController) setPIDs(pids []int) error {
 }
 
 func (controller *wfpController) status() (count uint32, blocked uint32, err error) {
-	output := make([]byte, 8)
+	output := make([]byte, 28)
 	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, nil, output); err != nil {
 		return 0, 0, err
 	}
 	count = binary.LittleEndian.Uint32(output[:4])
 	blocked = binary.LittleEndian.Uint32(output[4:8])
+	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+		fmt.Fprintf(os.Stderr, "wfp dbg remoteType=%d remote=%08x localType=%d local=%08x pid=%d\n",
+			binary.LittleEndian.Uint32(output[8:12]), binary.LittleEndian.Uint32(output[12:16]),
+			binary.LittleEndian.Uint32(output[16:20]), binary.LittleEndian.Uint32(output[20:24]),
+			binary.LittleEndian.Uint32(output[24:28]))
+	}
 	return count, blocked, nil
 }
 
@@ -226,6 +237,12 @@ func (guard *WFPGuard) Start(context.Context) error {
 	guard.mu.Lock()
 	guard.active = true
 	guard.status.Active = true
+	if os.Getenv("AIH_NETGUARD_TRANSPARENT") == "1" && guard.options.ProxyURL != "" {
+		if err := guard.startRedirect(); err != nil {
+			guard.status.Active = false
+			return err
+		}
+	}
 	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
 		bridge, err := NewDoHBridge(guard.options.ProxyURL, "https://1.1.1.1/dns-query")
 		if err != nil {
@@ -241,6 +258,43 @@ func (guard *WFPGuard) Start(context.Context) error {
 	}
 	guard.mu.Unlock()
 	return nil
+}
+
+func (guard *WFPGuard) startRedirect() error {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	port := uint16(listener.Addr().(*net.TCPAddr).Port)
+	controller, err := sharedWFPController()
+	if err != nil {
+		_ = listener.Close()
+		return err
+	}
+	input := make([]byte, 8)
+	binary.LittleEndian.PutUint32(input[0:4], uint32(port))
+	binary.LittleEndian.PutUint32(input[4:8], uint32(os.Getpid()))
+	if err := deviceIoControl(controller.handle, wfpIoctlSetRedirect, input, nil); err != nil {
+		_ = listener.Close()
+		return err
+	}
+	guard.redirectListener = listener
+	guard.redirectPort = port
+	go guard.acceptRedirects(listener)
+	return nil
+}
+
+func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+			fmt.Fprintf(os.Stderr, "wfp redirect accept %s\n", conn.RemoteAddr())
+		}
+		_ = conn.Close()
+	}
 }
 
 func (guard *WFPGuard) SetProcessTree(ctx context.Context, rootPID int, pids []int) error {
@@ -376,6 +430,17 @@ func (guard *WFPGuard) Stop(context.Context) error {
 	}
 	guard.active = false
 	guard.status.Active = false
+	if guard.redirectListener != nil {
+		_ = guard.redirectListener.Close()
+		guard.redirectListener = nil
+	}
+	if guard.redirectPort != 0 {
+		if controller := currentWFPController(); controller != nil {
+			input := make([]byte, 8)
+			_ = deviceIoControl(controller.handle, wfpIoctlSetRedirect, input, nil)
+		}
+		guard.redirectPort = 0
+	}
 	guard.pids = make(map[int]uint64)
 	guard.roots = make(map[int]uint64)
 	guard.status.ProtectedPIDs = 0

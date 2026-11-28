@@ -333,7 +333,6 @@ func (s *NativeApprovalSurface) Request(ctx context.Context, req NativeApprovalR
 	s.mu.Lock()
 	s.pending[interactionID] = entry
 	s.mu.Unlock()
-
 	payload := buildNativeApprovalPayload(req)
 	inter, err := s.store.CreateInteraction(ctx, CreateInteractionInput{
 		InteractionID: interactionID,
@@ -344,11 +343,10 @@ func (s *NativeApprovalSurface) Request(ctx context.Context, req NativeApprovalR
 		Payload:       payload,
 	})
 	if err != nil {
-		s.mu.Lock()
-		delete(s.pending, interactionID)
-		s.mu.Unlock()
 		return nil, err
 	}
+	// 替换 store 返回的 interaction 必须与 ResolveDecision 的读取共用 s.mu；
+	// pending 在 CreateInteraction 前就已发布，避免决策先到却找不到 pending。
 	s.mu.Lock()
 	entry.interaction = inter
 	s.mu.Unlock()
@@ -384,7 +382,7 @@ func (s *NativeApprovalSurface) Resolve(ctx context.Context, cmd *Command) (map[
 	if pending == nil {
 		return nil, NewError("chat_interaction_not_live", http.StatusConflict, nil)
 	}
-	return s.resolvePending(ctx, pending, int(rev), choiceID, "")
+	return s.resolvePending(ctx, pending, interactionID, int(rev), choiceID, "")
 }
 
 // ResolveDecision 处理来自兼容 REST 端点的 allow/deny 审批决策。
@@ -395,6 +393,10 @@ func (s *NativeApprovalSurface) ResolveDecision(ctx context.Context, interaction
 	}
 	s.mu.Lock()
 	pending := s.pending[id]
+	rev := 1
+	if pending != nil && pending.interaction != nil && pending.interaction.Revision > 0 {
+		rev = pending.interaction.Revision
+	}
 	s.mu.Unlock()
 	if pending == nil {
 		return false, nil
@@ -403,11 +405,7 @@ func (s *NativeApprovalSurface) ResolveDecision(ctx context.Context, interaction
 	if strings.EqualFold(strings.TrimSpace(decision), "allow") {
 		choiceID = "allow"
 	}
-	rev := 1
-	if pending.interaction != nil && pending.interaction.Revision > 0 {
-		rev = pending.interaction.Revision
-	}
-	if _, err := s.resolvePending(ctx, pending, rev, choiceID, message); err != nil {
+	if _, err := s.resolvePending(ctx, pending, id, rev, choiceID, message); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -416,11 +414,11 @@ func (s *NativeApprovalSurface) ResolveDecision(ctx context.Context, interaction
 func (s *NativeApprovalSurface) resolvePending(
 	ctx context.Context,
 	pending *nativePendingApproval,
+	interactionID string,
 	rev int,
 	choiceID string,
 	message string,
 ) (map[string]any, error) {
-	interactionID := pending.interaction.InteractionID
 	behavior := "deny"
 	if choiceID == "allow" || choiceID == "allow_session" || choiceID == "install" || strings.HasPrefix(choiceID, "accept") {
 		behavior = "allow"

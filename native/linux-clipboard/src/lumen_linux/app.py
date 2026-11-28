@@ -1,10 +1,10 @@
-"""Paste Lumen V7 Linux Native Application entrypoint and IPC coordinator.
+"""Paste Lumen V15 Linux Native Application entrypoint and IPC coordinator.
 
 Hosts the three strictly separate native GTK4 surfaces sharing one reactive
 `ClipboardStore`, one `PreviewRegistry`, and one `BoundedPreviewCache`:
-1. `LumenWorkspaceWindow` (App Management Window)
-2. `LumenOrbitWindow` (Separate floating screen-edge Orbit rail)
-3. `LumenPreviewWindow` (Shared floating Quick Look preview window)
+1. `LumenWorkspaceWindow` (App Management Window — Phase L2 V15 rewrite pending)
+2. `V15OrbitController` (V15 multi-display continuous screen-edge Orbit rail)
+3. `LumenPreviewWindow` (Shared floating Quick Look — Phase L3 V15 rewrite pending)
 """
 
 from __future__ import annotations
@@ -19,9 +19,11 @@ from typing import Any, Optional
 from . import APP_ID, __version__
 from .api import ClipboardStore
 from .capabilities import Adw, CAPABILITIES, Gio, GLib, Gtk
-from .orbit_window import LumenOrbitWindow
 from .preview_window import LumenPreviewWindow
 from .theme import CssThemeManager
+from .v15.orbit_controller import V15OrbitController
+from .v15.platform_orbit import V15LinuxPlatformOrbitHelper
+from .v15.tokens import V15CssProvider
 from .workspace_window import LumenWorkspaceWindow
 
 
@@ -55,7 +57,7 @@ class LumenLinuxApplication(_BaseApplication):
         super().__init__(application_id=APP_ID, flags=flags)
         self._store = ClipboardStore.shared()
         self._workspace: Optional[LumenWorkspaceWindow] = None
-        self._orbit: Optional[LumenOrbitWindow] = None
+        self._orbit: Optional[V15OrbitController] = None
         self._preview: Optional[LumenPreviewWindow] = None
         self._ipc_started = False
         self._holding = False
@@ -63,6 +65,7 @@ class LumenLinuxApplication(_BaseApplication):
     def do_startup(self) -> None:
         _BaseApplication.do_startup(self)
         CssThemeManager.ensure_installed()
+        V15CssProvider.ensure_installed()
 
         for name, cb in (
             ("show-app", lambda _a, _p: self.show_app()),
@@ -84,24 +87,32 @@ class LumenLinuxApplication(_BaseApplication):
             self._workspace.on_open_orbit = self.show_orbit
             self._workspace.on_quick_orbit_position_changed = self._on_orbit_position_changed
         if self._orbit is None:
-            self._orbit = LumenOrbitWindow(application=self)
+            self._orbit = V15OrbitController(application=self)
             self._orbit.on_open_workspace = self.show_app
+            self._orbit.on_open_workspace_with_selection = self.show_app
             self._orbit.get_own_windows = self._own_windows
 
     def _own_windows(self) -> list[Gtk.Window]:
         wins: list[Gtk.Window] = []
-        for w in (self._workspace, self._orbit, self._preview):
+        for w in (self._workspace, self._preview):
             if w is not None:
                 wins.append(w)
+        if self._orbit is not None:
+            wins.extend(self._orbit.own_windows())
         return wins
 
     def _on_orbit_position_changed(self, pos: str) -> None:
         if self._orbit is not None:
             self._orbit.set_edge_position(pos)
 
-    def show_app(self) -> None:
+    def show_app(self, select_item_id: Optional[str] = None) -> None:
         self._ensure_surfaces()
         assert self._workspace is not None
+        if select_item_id:
+            if hasattr(self._workspace, "select_item_by_id"):
+                self._workspace.select_item_by_id(select_item_id)
+            elif hasattr(self._workspace, "_selected_id"):
+                self._workspace._selected_id = select_item_id
         self._workspace.show_workspace()
 
     def show_orbit(self) -> None:
@@ -177,7 +188,17 @@ class LumenLinuxApplication(_BaseApplication):
             except OSError:
                 pass
 
-        _emit({"event": "ready", "version": __version__, "capabilities": CAPABILITIES.summary_lines()})
+        orbit_cap = (
+            self._orbit.capability_report.to_dict()
+            if self._orbit is not None
+            else V15LinuxPlatformOrbitHelper.probe_capability_summary().to_dict()
+        )
+        _emit({
+            "event": "ready",
+            "version": __version__,
+            "capabilities": CAPABILITIES.summary_lines(),
+            "v15_orbit": orbit_cap,
+        })
 
         def _reader() -> None:
             for raw in sys.stdin:
@@ -195,7 +216,7 @@ class LumenLinuxApplication(_BaseApplication):
         threading.Thread(target=_reader, name="lumen-ipc", daemon=True).start()
 
     def _request_quit(self) -> bool:
-        for win in (self._preview, self._orbit, self._workspace):
+        for win in (self._preview, self._workspace):
             if win is not None:
                 try:
                     win.set_hide_on_close(False)
@@ -203,6 +224,11 @@ class LumenLinuxApplication(_BaseApplication):
                     win.destroy()
                 except Exception:
                     pass
+        if self._orbit is not None:
+            try:
+                self._orbit.shutdown()
+            except Exception:
+                pass
         self._preview = None
         self._orbit = None
         self._workspace = None
@@ -262,11 +288,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     # Fast-path flags that do not need a display server
     if "--capabilities" in raw_argv:
+        orbit_report = V15LinuxPlatformOrbitHelper.probe_capability_summary()
         print(json.dumps({
             "version": __version__,
             "gtk": CAPABILITIES.gtk_version,
-            "summary": CAPABILITIES.summary_lines(),
+            "summary": [*CAPABILITIES.summary_lines(), orbit_report.summary_line()],
             "details": CAPABILITIES.__dict__,
+            "v15_orbit": orbit_report.to_dict(),
         }, ensure_ascii=False, indent=2))
         return 0
     if "-h" in raw_argv or "--help" in raw_argv or "--version" in raw_argv:

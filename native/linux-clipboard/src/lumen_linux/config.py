@@ -146,6 +146,7 @@ class LumenVisualPreferences:
     particles: bool = True
     glow: bool = True
     motion: bool = True
+    source_visible: bool = True
 
     @staticmethod
     def _prefs_path() -> Path:
@@ -166,6 +167,7 @@ class LumenVisualPreferences:
                         particles=bool(raw.get("particles", True)),
                         glow=bool(raw.get("glow", True)),
                         motion=bool(raw.get("motion", True)),
+                        source_visible=bool(raw.get("source_visible", True)),
                     )
         except (OSError, ValueError, TypeError):
             pass
@@ -185,4 +187,5 @@ class LumenVisualPreferences:
             particles=self.particles,
             glow=self.glow,
             motion=self.motion,
+            source_visible=self.source_visible,
         )

@@ -1,0 +1,48 @@
+// Package collaboration provides the local, explicitly enrolled session
+// communication endpoint. Inference routing and native lifecycle stay outside it.
+package collaboration
+
+import (
+	"os/exec"
+	"sort"
+
+	"github.com/madou1217/ai_home/core/harnesses"
+	"github.com/madou1217/ai_home/core/providers"
+)
+
+// Entry is an inventory record, not evidence of live session or push capability.
+type Entry struct {
+	ID            string `json:"id"`
+	Family        string `json:"family"`
+	Binary        string `json:"binary"`
+	BinaryOnPath  bool   `json:"binaryOnPath"`
+	CrossProvider bool   `json:"crossProvider"`
+	External      bool   `json:"external"`
+}
+
+func Catalog() []Entry {
+	var out []Entry
+	for _, p := range providers.BuiltinManifest().Providers {
+		binary := p.CLI.BinaryName
+		if binary == "" {
+			binary = p.ID
+		}
+		_, err := exec.LookPath(binary)
+		out = append(out, Entry{ID: p.ID, Family: p.Family, Binary: binary, BinaryOnPath: err == nil, CrossProvider: harnesses.SupportsCrossProvider(p.ID)})
+	}
+	for _, h := range harnesses.List() {
+		_, err := exec.LookPath(h.BinaryName)
+		out = append(out, Entry{ID: h.ID, Family: h.ManagedAppID, Binary: h.BinaryName, BinaryOnPath: err == nil, CrossProvider: h.SupportsCrossProvider, External: true})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func knownHarness(id string) bool {
+	for _, e := range Catalog() {
+		if e.ID == id {
+			return true
+		}
+	}
+	return false
+}

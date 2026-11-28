@@ -23,8 +23,7 @@ export const PROVIDER_DEFINITIONS = [
       "session_runtime",
       "gateway_profile",
       "session_history",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -65,8 +64,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "quota_usage",
       "session_history",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -111,8 +109,7 @@ export const PROVIDER_DEFINITIONS = [
       "session_runtime",
       "gateway_profile",
       "session_history",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -192,8 +189,7 @@ export const PROVIDER_DEFINITIONS = [
       "session_runtime",
       "gateway_profile",
       "session_history",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -337,8 +333,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "quota_usage",
       "usage_scan",
-      "gateway_profile",
-      "acp_session"
+      "gateway_profile"
     ],
     "authOptions": [
       {
@@ -453,8 +448,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "session_history",
       "quota_usage",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -490,8 +484,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "session_history",
       "quota_usage",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -527,8 +520,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "session_history",
       "quota_usage",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -564,8 +556,7 @@ export const PROVIDER_DEFINITIONS = [
       "model_catalog",
       "session_history",
       "quota_usage",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {
@@ -603,8 +594,7 @@ export const PROVIDER_DEFINITIONS = [
       "session_history",
       "account_session_store",
       "session_runtime",
-      "usage_scan",
-      "acp_session"
+      "usage_scan"
     ],
     "authOptions": [
       {

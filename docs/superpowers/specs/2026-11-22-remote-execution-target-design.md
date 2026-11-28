@@ -441,7 +441,7 @@ AWS-side Agent + Local Workspace Connector + ExecutionTarget + Provider Adapter
 ```text
 codex  -> codex-app-server（native approval/question/plan）+ PTY fallback
 claude -> claude-stream-mcp（native approval）+ PTY fallback
-agy   -> PTY only，note=无 ACP、无审批通道
+agy   -> PTY only，note=无审批通道
 ```
 
 这证明当前 AGY 缺的不是 UI 按钮，而是结构化 AgentAdapter、远程工具协议和审批能力。AGY 的 PTY adapter 只能作为观察/交互兜底，不能被当作安全的 workspace tool loop。

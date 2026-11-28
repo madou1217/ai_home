@@ -7,7 +7,6 @@ export type ApprovalAvailability = Readonly<Partial<Record<ApprovalMode, string>
 const APPROVAL_REASON_COPY: Readonly<Record<string, string>> = {
   zcode_desktop_approval_requires_desktop: 'ZCode 的逐项确认由 Desktop 处理，请在 Desktop 中确认',
   agy_cli_has_no_permission_channel: 'Antigravity CLI 没有权限确认通道',
-  grok_acp_unverified_no_account: 'Grok 的审批通道待接入',
 };
 
 export function approvalAvailabilityFrom(capabilities: SessionProjection['capabilitySnapshot']): ApprovalAvailability {

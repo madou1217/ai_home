@@ -409,12 +409,6 @@ func newResolverContext(environment Environment, historyFile string, readStdinHi
 		persistentLister: func(current string) []persistentChoice {
 			return listPersistentSessionNames(environment, hostAIHome, hostHome, environment.cwd())
 		},
-		peerLister: func(_ string) []peerChoice {
-			return listPeerCandidates(environment, hostHome, hostAIHome, environment.cwd())
-		},
-		peerMessageLister: func(_ string) []peerChoice {
-			return listPeerMessageCandidates(environment, hostAIHome)
-		},
 		modelLister: func(request modelRequest) []modelChoice {
 			return listModelCandidates(aiHome, request)
 		},

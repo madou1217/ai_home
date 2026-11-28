@@ -58,7 +58,6 @@ D:39–317 共 **25 个规范名、6 个别名（31 个 token）**。此表已�
 | `harness` | R:273 → `lib/cli/commands/harness/router.js:189`；目录来自 `lib/harness/catalog.js` | list、`pi/dsh/dsh-tui` × provider/account/model/model-alias、原生参数；执行/推理 |
 | `shell` | R:348 → `lib/cli/commands/shell-router.js:245` | `status/plan/apply/remove/snippet`、`typo list/forget`；源码另有 `doctor`。四 shell、rc 指定、组件开关、dry-run、JSON 分别登记；本页不接管主会话修复 |
 | `agent` | R:235 → `lib/cli/commands/agent-router.js:159` | `adapters(list)/capabilities/probe`；声明能力、选择适配器与真实可用性不可混称 |
-| `peer` | R:244 → `lib/cli/commands/peer-router.js:228` | `list(ls)/send/inbox/read/reply/flush/channels(providers)`；各通道/投递模式、等待、dry-run、失败分别审；发送可能驱动另一会话 |
 | `export` | R:407 → `lib/cli/commands/backup/router.js:467` → `runExport` | 全量/选择器/输出文件；导出含明文凭据，不能当普通诊断 |
 | `import` | 同上 → `runImport:159` | AIH 原生 JSON 文件、多个文件、dry-run、身份合并/失败；写账号，不能据旧文案承诺 zip/目录 |
 | `backup` | R:407 → `lib/cli/commands/backup/router.js:432,467` | `add/list(ls)/remove(rm)/enable/disable/run/status/test/restore/config/show`；本地/远程、增量/full、dry-run 分开；SSH/备份/恢复不是只读 |

@@ -23,7 +23,6 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/accountrefmap"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/runtime/codexenvironments"
-	"github.com/madou1217/ai_home/internal/runtime/peer"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
 	"github.com/madou1217/ai_home/internal/runtime/retention"
 	"github.com/madou1217/ai_home/internal/runtime/tokenrefreshdaemon"
@@ -55,9 +54,6 @@ type zcodeOwnerStore interface {
 type webuiDaemonsPorts struct {
 	Context                   context.Context
 	Now                       func() time.Time
-	PeerInterval              time.Duration
-	PeerBatch                 int
-	PeerDelivery              *peer.DeliveryOptions
 	LogSweepInterval          time.Duration
 	RuntimeSweepInterval      time.Duration
 	QuotaProbeInterval        time.Duration
@@ -84,10 +80,9 @@ type webuiDaemonsPorts struct {
 	TokenRefreshRuntime       tokenrefreshdaemon.AccountRuntimeNotifier
 }
 
-// backgroundDaemonsRuntime 统一托管 peer 补投、日志与目录保留、额度探测和用量扫描后台守护。
+// backgroundDaemonsRuntime 统一托管日志与目录保留、额度探测和用量扫描后台守护。
 type backgroundDaemonsRuntime struct {
 	now             func() time.Time
-	peerDaemon      *peer.DispatchDaemon
 	retentionDaemon *retention.Daemon
 	quotaProbe      *usagedaemons.QuotaProbeScheduler
 	usageScan       *usagedaemons.UsageScanScheduler
@@ -125,41 +120,6 @@ func startBackgroundDaemonsWithPorts(
 
 	rt := &backgroundDaemonsRuntime{
 		now: nowFn,
-	}
-
-	// 1) Peer 空闲补投守护（强制 timeout=0 单点探测，不扫全量会话）。
-	var peerDelivery peer.DeliveryOptions
-	if ports.PeerDelivery != nil {
-		peerDelivery = *ports.PeerDelivery
-	}
-	if peerDelivery.ServerBaseURL == nil {
-		// chat commands 已由 Go 直接服务：优先指回本进程，Node 只在旧拓扑里兜底。
-		selfBaseURL := strings.TrimSpace(dependencies.SelfBaseURL)
-		nodeBaseURL := strings.TrimSpace(dependencies.NodeBaseURL)
-		if selfBaseURL != "" {
-			peerDelivery.ServerBaseURL = func() string { return selfBaseURL }
-		} else {
-			peerDelivery.ServerBaseURL = func() string { return nodeBaseURL }
-		}
-	}
-	if peerDelivery.ManagementKey == nil && dependencies.ManagementKey != nil {
-		peerDelivery.ManagementKey = dependencies.ManagementKey
-	}
-	peerAIHome := peer.ResolvePeerAIHomeDir(aiHomeDir, hostHomeDir, os.Getenv)
-	if peerAIHome != "" {
-		peerDaemon, err := peer.StartDispatchDaemon(ctx, peer.DispatchDaemonOptions{
-			AIHomeDir:   peerAIHome,
-			HostHomeDir: hostHomeDir,
-			Interval:    ports.PeerInterval,
-			Batch:       ports.PeerBatch,
-			Delivery:    peerDelivery,
-			Now:         nowFn,
-		})
-		if err != nil {
-			_ = rt.Close()
-			return nil, fmt.Errorf("启动 peer 补投守护失败: %w", err)
-		}
-		rt.peerDaemon = peerDaemon
 	}
 
 	// 2) 日志截断/按天归档清扫（启动 + 1h）与运行态目录回收（启动 + 6h）。
@@ -363,10 +323,6 @@ func (r *backgroundDaemonsRuntime) Status(context.Context) webuidaemonsapi.Statu
 	if r == nil {
 		return report
 	}
-	if r.peerDaemon != nil {
-		st := r.peerDaemon.State()
-		report.Peer = &st
-	}
 	if r.retentionDaemon != nil {
 		st := r.retentionDaemon.State()
 		report.Retention = &st
@@ -402,14 +358,6 @@ func (r *backgroundDaemonsRuntime) Trigger(ctx context.Context, req webuidaemons
 	results := make(map[string]any)
 	runAll := target == "all"
 
-	if (runAll || target == "peer") && r.peerDaemon != nil {
-		summary, tickErr := r.peerDaemon.Tick(ctx)
-		if tickErr != nil {
-			results["peer"] = map[string]any{"ok": false, "error": tickErr.Error()}
-		} else {
-			results["peer"] = summary
-		}
-	}
 	if (runAll || target == "logs") && r.retentionDaemon != nil {
 		results["logs"] = r.retentionDaemon.TriggerLogs(ctx)
 	}
@@ -472,9 +420,6 @@ func (r *backgroundDaemonsRuntime) Close() error {
 		}
 		if r.retentionDaemon != nil {
 			_ = r.retentionDaemon.Close()
-		}
-		if r.peerDaemon != nil {
-			_ = r.peerDaemon.Close()
 		}
 		if r.codexHosts != nil {
 			_ = r.codexHosts.Close()

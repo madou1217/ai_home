@@ -52,7 +52,7 @@
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
-                <!-- Right: Search (height 32, clamp(140, 19vw, 285)) + New + Orbit + Theme + Inspector toggle -->
+                <!-- Right: Search (height 32, clamp(140, 19vw, 285)) + 新建记录 + Inspector toggle -->
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
@@ -82,7 +82,7 @@
 
                             <Grid Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="SearchPlaceholder"
-                                           Text="搜索内容或来源…"
+                                           Text="搜索剪贴板…"
                                            FontSize="12"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False" />
@@ -123,12 +123,12 @@
                         </Grid>
                     </Border>
 
-                    <!-- Primary "+ 新建" button -->
+                    <!-- Primary "+ 新建记录" button -->
                     <Border x:Name="NewItemButton"
                             Height="32"
                             CornerRadius="8"
                             Padding="11,0,12,0"
-                            Margin="0,0,7,0"
+                            Margin="0,0,6,0"
                             Cursor="Hand"
                             ToolTip="新建剪贴板文本 (Ctrl+N)">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -137,7 +137,7 @@
                                    Height="14"
                                    Margin="0,0,5,0"
                                    VerticalAlignment="Center" />
-                            <TextBlock Text="新建"
+                            <TextBlock Text="新建记录"
                                        FontSize="12"
                                        FontWeight="SemiBold"
                                        Foreground="White"
@@ -145,33 +145,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Orbit launcher button -->
-                    <Border x:Name="OrbitButton"
-                            Height="32"
-                            CornerRadius="8"
-                            BorderThickness="1"
-                            Padding="10,0,10,0"
-                            Margin="0,0,6,0"
-                            Cursor="Hand"
-                            ToolTip="呼出 Orbit 轨道 (Alt+V)">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Image x:Name="OrbitButtonIcon"
-                                   Width="14"
-                                   Height="14"
-                                   Margin="0,0,5,0"
-                                   VerticalAlignment="Center" />
-                            <TextBlock x:Name="OrbitButtonText"
-                                       Text="Orbit"
-                                       FontSize="12"
-                                       FontWeight="Medium"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Theme & Inspector toggles -->
-                    <ContentPresenter x:Name="ThemeToggleHost"
-                                      Margin="0,0,4,0"
-                                      VerticalAlignment="Center" />
+                    <!-- Inspector collapse toggle -->
                     <ContentPresenter x:Name="InspectorToggleHost"
                                       VerticalAlignment="Center" />
                 </StackPanel>

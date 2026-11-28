@@ -169,7 +169,6 @@ public partial class V15WinLibraryWindow : Window
     private readonly DispatcherTimer _toastHideTimer = new();
 
     private readonly V15WinLibraryIconButton _sidebarToggleBtn;
-    private readonly V15WinLibraryIconButton _themeToggleBtn;
     private readonly V15WinLibraryIconButton _inspectorToggleBtn;
 
     private V15WinLibraryNavSection _activeSection = V15WinLibraryNavSection.All;
@@ -229,15 +228,11 @@ public partial class V15WinLibraryWindow : Window
         _sortMode = V15WinLibraryPrefs.SortMode;
         _preferredInspectorWidth = V15WinLibraryPrefs.SavedInspectorWidth;
 
-        // Topbar icon buttons
+        // Topbar pane toggle buttons (Orbit is triggered via Alt+V/tray menu; theme lives in Settings & Ctrl+Shift+D)
         _sidebarToggleBtn = new V15WinLibraryIconButton(V15WinActionGlyph.Sidebar, "折叠 / 展开侧栏 (Ctrl+Alt+S)", 30, 16, 8);
         _sidebarToggleBtn.SetActive(true);
         _sidebarToggleBtn.Clicked += ToggleSidebar;
         SidebarToggleHost.Content = _sidebarToggleBtn;
-
-        _themeToggleBtn = new V15WinLibraryIconButton(V15WinActionGlyph.Moon, "切换浅色 / 深色主题 (Ctrl+Shift+D)", 30, 16, 8);
-        _themeToggleBtn.Clicked += ToggleTheme;
-        ThemeToggleHost.Content = _themeToggleBtn;
 
         _inspectorToggleBtn = new V15WinLibraryIconButton(V15WinActionGlyph.Inspector, "折叠 / 展开预览面板 (Ctrl+Alt+I)", 30, 16, 8);
         _inspectorToggleBtn.SetActive(true);
@@ -270,7 +265,6 @@ public partial class V15WinLibraryWindow : Window
         SearchInput.FontFamily = V15WinTokens.Typography.UiFont;
         SearchPlaceholder.FontFamily = V15WinTokens.Typography.UiFont;
         SearchKbdText.FontFamily = V15WinTokens.Typography.MonoFont;
-        OrbitButtonText.FontFamily = V15WinTokens.Typography.UiFont;
         ToastMessage.FontFamily = V15WinTokens.Typography.UiFont;
         ToastUndoLink.FontFamily = V15WinTokens.Typography.UiFont;
 
@@ -298,14 +292,10 @@ public partial class V15WinLibraryWindow : Window
             e.Handled = true;
         };
 
-        // Topbar buttons
+        // Topbar primary button
         NewItemButton.MouseEnter += (_, _) => NewItemButton.Background = V15WinColor.Brush(V15WinLibTokens.Toolbar.PrimaryHoverBg);
         NewItemButton.MouseLeave += (_, _) => NewItemButton.Background = V15WinColor.Brush(V15WinLibTokens.Toolbar.PrimaryBg);
         NewItemButton.MouseLeftButtonUp += (_, e) => { OpenNewTextModal(); e.Handled = true; };
-
-        OrbitButton.MouseEnter += (_, _) => OrbitButton.Background = V15WinColor.Brush(V15WinLibTokens.Palette(_isDark).IconHoverBg);
-        OrbitButton.MouseLeave += (_, _) => OrbitButton.Background = V15WinColor.Brush(V15WinLibTokens.Palette(_isDark).Panel);
-        OrbitButton.MouseLeftButtonUp += (_, e) => { OpenOrbitRequested?.Invoke(); e.Handled = true; };
 
         // Sidebar
         SidebarView.SectionSelected += SelectSection;
@@ -394,7 +384,6 @@ public partial class V15WinLibraryWindow : Window
         SettingsView.ClearAllHistoryRequested += () => _ = ClearAllHistoryAsync();
         SettingsView.OrbitHotkeyChanged += hk =>
         {
-            OrbitButton.ToolTip = $"呼出 Orbit 轨道 ({hk})";
             OrbitHotkeyChanged?.Invoke(hk);
             ShowToast($"Orbit 快捷键已更新为 {hk}", showUndo: false);
         };
@@ -420,8 +409,6 @@ public partial class V15WinLibraryWindow : Window
             _toastHideTimer.Stop();
             DismissToast(immediate: false);
         };
-
-        OrbitButton.ToolTip = $"呼出 Orbit 轨道 ({V15WinLibraryPrefs.OrbitHotkey})";
     }
 
     private void WireStoreAndPrefs()
@@ -432,11 +419,7 @@ public partial class V15WinLibraryWindow : Window
 
     private void OnLocalLibraryPrefsChanged()
     {
-        LumenWpfHost.RunOnUi(() =>
-        {
-            OrbitButton.ToolTip = $"呼出 Orbit 轨道 ({V15WinLibraryPrefs.OrbitHotkey})";
-            RebuildDataAndUi();
-        });
+        LumenWpfHost.RunOnUi(RebuildDataAndUi);
     }
 
     // MARK: Public Lifecycle API (Compatible with LumenStandaloneEntry & Program.cs)
@@ -593,14 +576,7 @@ public partial class V15WinLibraryWindow : Window
         NewItemButton.Background = V15WinColor.Brush(V15WinLibTokens.Toolbar.PrimaryBg);
         NewItemIcon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Plus, Colors.White, 1.9);
 
-        OrbitButton.Background = V15WinColor.Brush(p.Panel);
-        OrbitButton.BorderBrush = V15WinColor.Brush(p.Line);
-        OrbitButtonText.Foreground = V15WinColor.Brush(p.Ink);
-        OrbitButtonIcon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Expand, p.Accent, 1.7);
-
         _sidebarToggleBtn.ApplyTheme(isDark);
-        _themeToggleBtn.SetGlyph(isDark ? V15WinActionGlyph.Sun : V15WinActionGlyph.Moon, isDark ? "切换到浅色主题" : "切换到深色主题");
-        _themeToggleBtn.ApplyTheme(isDark);
         _inspectorToggleBtn.ApplyTheme(isDark);
 
         UpdateSplitterHighlight(_isDraggingSplitter);
@@ -833,8 +809,12 @@ public partial class V15WinLibraryWindow : Window
         TopSubText.Text = section.PageSubtitle;
 
         var isSettings = section.Kind == V15WinLibraryNavKind.Settings;
+        var libControlsVis = isSettings ? Visibility.Collapsed : Visibility.Visible;
+        SearchBoxBorder.Visibility = libControlsVis;
+        NewItemButton.Visibility = libControlsVis;
+        InspectorToggleHost.Visibility = libControlsVis;
         _inspectorToggleBtn.SetEnabledState(!isSettings);
-        LibraryBodyGrid.Visibility = isSettings ? Visibility.Collapsed : Visibility.Visible;
+        LibraryBodyGrid.Visibility = libControlsVis;
         SettingsView.Visibility = isSettings ? Visibility.Visible : Visibility.Collapsed;
 
         if (isSettings)
@@ -1386,6 +1366,12 @@ public partial class V15WinLibraryWindow : Window
         if (ctrl && shift && !alt && key == Key.D)
         {
             ToggleTheme();
+            e.Handled = true;
+            return;
+        }
+        if (ctrl && shift && !alt && key == Key.O)
+        {
+            OpenOrbitRequested?.Invoke();
             e.Handled = true;
             return;
         }

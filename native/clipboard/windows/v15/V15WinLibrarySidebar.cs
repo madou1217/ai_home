@@ -223,7 +223,10 @@ internal sealed class V15WinSidebarNavButton : Border
 /// </summary>
 public sealed class V15WinLibrarySidebarView : Border
 {
+    private readonly Grid _shellGrid = new();
     private readonly Grid _innerHost = new();
+    private readonly Border _rightDivider = new();
+    private readonly Border _bottomWrap = new();
     private readonly TranslateTransform _collapseShift = new();
     private readonly V15WinLibraryBrandView _brandView = new();
     private readonly TextBlock _libraryGroupLabel = new();
@@ -239,10 +242,12 @@ public sealed class V15WinLibrarySidebarView : Border
     public V15WinLibrarySidebarView()
     {
         ClipToBounds = true;
-        BorderThickness = new Thickness(0, 0, 1, 0);
+        SnapsToDevicePixels = true;
+        BorderThickness = new Thickness(0);
 
-        // Inner container stays locked at 192 DIP so labels never wrap or crush during 380ms collapse
-        _innerHost.Width = V15WinLibTokens.Layout.SidebarWidth;
+        // Inner container stays locked at 191 DIP (leaving 1 DIP for the crisp var(--a-line) right divider)
+        // so labels never wrap or crush during 380ms continuous collapse.
+        _innerHost.Width = V15WinLibTokens.Layout.SidebarWidth - 1.0;
         _innerHost.HorizontalAlignment = HorizontalAlignment.Left;
         _innerHost.RenderTransform = _collapseShift;
         _innerHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -258,7 +263,7 @@ public sealed class V15WinLibrarySidebarView : Border
                 V15WinLibTokens.Sidebar.PaddingLeft,
                 V15WinLibTokens.Sidebar.PaddingTop,
                 V15WinLibTokens.Sidebar.PaddingRight,
-                8)
+                4)
         };
 
         var navStack = new StackPanel { Orientation = Orientation.Vertical };
@@ -278,7 +283,7 @@ public sealed class V15WinLibrarySidebarView : Border
         AddNavButton(libraryGroup, V15WinLibraryNavSection.Recent, "最近记录", actionGlyph: V15WinActionGlyph.Clock);
         navStack.Children.Add(libraryGroup);
 
-        // Group 2: 内容类型 (9 concrete categories)
+        // Group 2: 内容类型 (all 9 concrete categories: 文本/代码/链接/图片/颜色/文档/音频/视频/其他文件)
         StyleGroupLabel(_typesGroupLabel, "内容类型");
         navStack.Children.Add(_typesGroupLabel);
 
@@ -294,14 +299,12 @@ public sealed class V15WinLibrarySidebarView : Border
         _innerHost.Children.Add(scroll);
 
         // Bottom pinned: ONLY 高级设置 (strictly zero "本地资料库" block / footer)
-        var bottomWrap = new Border
-        {
-            Padding = new Thickness(
-                V15WinLibTokens.Sidebar.PaddingLeft,
-                10,
-                V15WinLibTokens.Sidebar.PaddingRight,
-                V15WinLibTokens.Sidebar.PaddingBottom)
-        };
+        _bottomWrap.BorderThickness = new Thickness(0, 1, 0, 0);
+        _bottomWrap.Padding = new Thickness(
+            V15WinLibTokens.Sidebar.PaddingLeft,
+            6,
+            V15WinLibTokens.Sidebar.PaddingRight,
+            V15WinLibTokens.Sidebar.PaddingBottom);
         _settingsButton = new V15WinSidebarNavButton(
             V15WinLibraryNavSection.Settings,
             "高级设置",
@@ -309,11 +312,19 @@ public sealed class V15WinLibrarySidebarView : Border
         _settingsButton.SetCount(null);
         _settingsButton.Selected += sec => SectionSelected?.Invoke(sec);
         _navButtons[V15WinLibraryNavSection.Settings] = _settingsButton;
-        bottomWrap.Child = _settingsButton;
-        Grid.SetRow(bottomWrap, 1);
-        _innerHost.Children.Add(bottomWrap);
+        _bottomWrap.Child = _settingsButton;
+        Grid.SetRow(_bottomWrap, 1);
+        _innerHost.Children.Add(_bottomWrap);
 
-        Child = _innerHost;
+        _rightDivider.Width = 1.0;
+        _rightDivider.HorizontalAlignment = HorizontalAlignment.Right;
+        _rightDivider.VerticalAlignment = VerticalAlignment.Stretch;
+        _rightDivider.SnapsToDevicePixels = true;
+        _rightDivider.IsHitTestVisible = false;
+
+        _shellGrid.Children.Add(_innerHost);
+        _shellGrid.Children.Add(_rightDivider);
+        Child = _shellGrid;
 
         SetActiveSection(V15WinLibraryNavSection.All);
         ApplyTheme(V15WinMotion.IsDarkTheme);
@@ -376,6 +387,7 @@ public sealed class V15WinLibrarySidebarView : Border
     {
         var clamped = Math.Clamp(progress, 0.0, 1.0);
         _innerHost.Opacity = clamped;
+        _rightDivider.Opacity = clamped;
         _collapseShift.X = -(1.0 - clamped) * V15WinLibTokens.Layout.PaneCollapseShiftX;
         var collapsed = clamped < 0.02;
         IsHitTestVisible = !collapsed;
@@ -393,8 +405,10 @@ public sealed class V15WinLibrarySidebarView : Border
         Background = V15WinColor.CreateLinearGradient(
             p.SidebarGradDegrees,
             (0.0, p.SidebarGradStart),
-            (p.SidebarGradEndLocation, p.SidebarGradEnd));
-        BorderBrush = V15WinColor.Brush(p.Line);
+            (p.SidebarGradEndLocation, p.SidebarGradEnd),
+            (1.0, p.SidebarGradEnd));
+        _rightDivider.Background = V15WinColor.Brush(p.Line);
+        _bottomWrap.BorderBrush = V15WinColor.Brush(V15WinColor.WithAlpha(p.Line, isDark ? 0.7 : 0.85));
 
         _brandView.ApplyTheme(isDark);
         _libraryGroupLabel.Foreground = V15WinColor.Brush(p.NavGroupLabel);

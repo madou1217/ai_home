@@ -21,7 +21,9 @@ internal sealed class V15WinLibraryListRow : Border
     private readonly Border _thumbBorder = new();
     private readonly TextBlock _titleBlock = new();
     private readonly TextBlock _subtitleBlock = new();
-    private readonly StackPanel _sourcePanel = new();
+    private readonly ColumnDefinition _sourceCol = new();
+    private readonly Grid _sourcePanel = new();
+    private readonly ColumnDefinition _sourceGapCol = new();
     private readonly Border _sourceBadge = new();
     private readonly Image _sourceIcon = new();
     private readonly TextBlock _sourceLetter = new();
@@ -57,10 +59,11 @@ internal sealed class V15WinLibraryListRow : Border
 
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(V15WinLibTokens.History.RowThumbSize) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(V15WinLibTokens.History.RowGap + 2) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(V15WinLibTokens.History.RowGap + 3) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 0 });
+        _sourceCol.Width = new GridLength(102);
+        grid.ColumnDefinitions.Add(_sourceCol);
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
 
         // 1. Leading semantic thumbnail (28×28, radius 6)
         _thumbBorder.Width = V15WinLibTokens.History.RowThumbSize;
@@ -72,32 +75,44 @@ internal sealed class V15WinLibraryListRow : Border
         Grid.SetColumn(_thumbBorder, 0);
         grid.Children.Add(_thumbBorder);
 
-        // 2. Title (13px SemiBold) + Subtitle (11px muted)
-        var textStack = new StackPanel
+        // 2. Title (13px SemiBold) + Non-repeating Metadata Subtitle (11px muted)
+        // Use a 2-row Grid (not unbounded StackPanel) so long titles strictly clip/ellipsis without squeezing Source/Time.
+        var textGrid = new Grid
         {
-            Orientation = Orientation.Vertical,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            ClipToBounds = true
         };
+        textGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        textGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
         _titleBlock.FontFamily = V15WinTokens.Typography.UiFont;
         _titleBlock.FontSize = V15WinLibTokens.History.RowTitleFontSize;
         _titleBlock.FontWeight = FontWeights.SemiBold;
         _titleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-        textStack.Children.Add(_titleBlock);
+        _titleBlock.TextWrapping = TextWrapping.NoWrap;
+        Grid.SetRow(_titleBlock, 0);
+        textGrid.Children.Add(_titleBlock);
 
         _subtitleBlock.FontFamily = V15WinTokens.Typography.UiFont;
         _subtitleBlock.FontSize = V15WinLibTokens.History.RowSubtitleFontSize;
         _subtitleBlock.Margin = new Thickness(0, 2, 0, 0);
         _subtitleBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-        textStack.Children.Add(_subtitleBlock);
+        _subtitleBlock.TextWrapping = TextWrapping.NoWrap;
+        Typography.SetNumeralAlignment(_subtitleBlock, FontNumeralAlignment.Tabular);
+        Grid.SetRow(_subtitleBlock, 1);
+        textGrid.Children.Add(_subtitleBlock);
 
-        Grid.SetColumn(textStack, 2);
-        grid.Children.Add(textStack);
+        Grid.SetColumn(textGrid, 2);
+        grid.Children.Add(textGrid);
 
-        // 3. Source application column
-        _sourcePanel.Orientation = Orientation.Horizontal;
+        // 3. Dedicated Source application column (icon + name cleanly left of time, never squeezed by title)
         _sourcePanel.VerticalAlignment = VerticalAlignment.Center;
         _sourcePanel.Margin = new Thickness(10, 0, 8, 0);
-        _sourcePanel.MaxWidth = 96;
+        _sourcePanel.ClipToBounds = true;
+        _sourcePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(V15WinLibTokens.History.RowSourceIconSize) });
+        _sourceGapCol.Width = new GridLength(5);
+        _sourcePanel.ColumnDefinitions.Add(_sourceGapCol);
+        _sourcePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 0 });
 
         _sourceBadge.Width = V15WinLibTokens.History.RowSourceIconSize;
         _sourceBadge.Height = V15WinLibTokens.History.RowSourceIconSize;
@@ -117,20 +132,21 @@ internal sealed class V15WinLibraryListRow : Border
         _sourceLetter.VerticalAlignment = VerticalAlignment.Center;
         badgeGrid.Children.Add(_sourceLetter);
         _sourceBadge.Child = badgeGrid;
+        Grid.SetColumn(_sourceBadge, 0);
         _sourcePanel.Children.Add(_sourceBadge);
 
         _sourceName.FontFamily = V15WinTokens.Typography.UiFont;
         _sourceName.FontSize = V15WinLibTokens.History.RowSourceFontSize;
-        _sourceName.Margin = new Thickness(5, 0, 0, 0);
         _sourceName.VerticalAlignment = VerticalAlignment.Center;
         _sourceName.TextTrimming = TextTrimming.CharacterEllipsis;
-        _sourceName.MaxWidth = 72;
+        _sourceName.TextWrapping = TextWrapping.NoWrap;
+        Grid.SetColumn(_sourceName, 2);
         _sourcePanel.Children.Add(_sourceName);
 
         Grid.SetColumn(_sourcePanel, 3);
         grid.Children.Add(_sourcePanel);
 
-        // 4. Trailing time (11px tabular-nums) + Pin glyph
+        // 4. Trailing time (11px tabular-nums, right-aligned) + Pin glyph
         var endStack = new StackPanel
         {
             Orientation = Orientation.Vertical,
@@ -140,6 +156,8 @@ internal sealed class V15WinLibraryListRow : Border
         _timeBlock.FontFamily = V15WinTokens.Typography.UiFont;
         _timeBlock.FontSize = V15WinLibTokens.History.RowTimeFontSize;
         _timeBlock.HorizontalAlignment = HorizontalAlignment.Right;
+        _timeBlock.TextAlignment = TextAlignment.Right;
+        _timeBlock.TextWrapping = TextWrapping.NoWrap;
         Typography.SetNumeralAlignment(_timeBlock, FontNumeralAlignment.Tabular);
         endStack.Children.Add(_timeBlock);
 
@@ -195,9 +213,26 @@ internal sealed class V15WinLibraryListRow : Border
         _timeBlock.Text = item.RelativeTime;
         _pinIcon.Visibility = item.Pinned ? Visibility.Visible : Visibility.Collapsed;
 
-        // Source visibility
-        _sourcePanel.Visibility = showSource ? Visibility.Visible : Visibility.Collapsed;
-        _sourceName.Visibility = (showSource && !narrowViewport) ? Visibility.Visible : Visibility.Collapsed;
+        // Source column sizing & visibility (icon + name cleanly aligned left of time, never squeezed)
+        if (!showSource)
+        {
+            _sourceCol.Width = new GridLength(0);
+            _sourcePanel.Visibility = Visibility.Collapsed;
+        }
+        else if (narrowViewport)
+        {
+            _sourceCol.Width = new GridLength(30);
+            _sourceGapCol.Width = new GridLength(0);
+            _sourcePanel.Visibility = Visibility.Visible;
+            _sourceName.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _sourceCol.Width = new GridLength(102);
+            _sourceGapCol.Width = new GridLength(5);
+            _sourcePanel.Visibility = Visibility.Visible;
+            _sourceName.Visibility = Visibility.Visible;
+        }
         _sourceName.Text = sourceName;
         if (shellIcon is not null)
         {
@@ -288,19 +323,58 @@ internal sealed class V15WinLibraryListRow : Border
 
     private static string BuildSubtitle(LumenClipboardItem item, V15WinContentIdentity identity)
     {
+        // Strict V15 list subline: "类型 · 元数据/字符数/大小/域名" — NEVER repeats title or body text.
         if (identity.Family == V15WinContentFamily.Image)
         {
-            var dim = item.Width > 0 && item.Height > 0 ? $"{item.Width} × {item.Height}" : identity.DisplayName;
-            return !string.IsNullOrEmpty(item.FormattedSize) ? $"{dim} · {item.FormattedSize}" : dim;
+            var parts = new List<string> { identity.DisplayName };
+            if (item.Width > 0 && item.Height > 0) parts.Add($"{item.Width}×{item.Height}");
+            if (!string.IsNullOrEmpty(item.FormattedSize)) parts.Add(item.FormattedSize);
+            return string.Join(" · ", parts);
         }
+
+        if (identity.Family == V15WinContentFamily.Link)
+        {
+            var raw = (item.EffectiveText ?? string.Empty).Trim();
+            if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host))
+            {
+                return uri.Host;
+            }
+            return identity.DisplayName;
+        }
+
+        if (identity.Family == V15WinContentFamily.Color)
+        {
+            if (V15WinColor.TryParseAnyColor(item.EffectiveText, out var swatch))
+            {
+                return $"{identity.DisplayName} · RGB({swatch.R}, {swatch.G}, {swatch.B})";
+            }
+            return identity.DisplayName;
+        }
+
+        if (identity.Family == V15WinContentFamily.Code)
+        {
+            if (item.SafeFiles.Count > 0 && !string.IsNullOrEmpty(item.FormattedSize))
+            {
+                return $"{identity.DisplayName} · {item.FormattedSize}";
+            }
+            var normalized = (item.EffectiveText ?? string.Empty).Replace("\r\n", "\n");
+            var lineCount = string.IsNullOrEmpty(normalized) ? 0 : normalized.Split('\n').Length;
+            return lineCount > 0 ? $"{identity.DisplayName} · {lineCount} 行" : identity.DisplayName;
+        }
+
         if (item.SafeFiles.Count > 0)
         {
-            var countStr = item.SafeFiles.Count > 1 ? $"{item.SafeFiles.Count} 个项目" : identity.DisplayName;
-            return !string.IsNullOrEmpty(item.FormattedSize) ? $"{countStr} · {item.FormattedSize}" : countStr;
+            if (item.SafeFiles.Count > 1)
+            {
+                return $"{identity.DisplayName} · {item.SafeFiles.Count} 项";
+            }
+            return !string.IsNullOrEmpty(item.FormattedSize)
+                ? $"{identity.DisplayName} · {item.FormattedSize}"
+                : identity.DisplayName;
         }
-        var raw = (item.EffectiveText ?? string.Empty).Replace("\r\n", " ").Replace('\n', ' ').Trim();
-        if (raw.Length > 140) raw = raw[..140] + "…";
-        return string.IsNullOrEmpty(raw) ? identity.DisplayName : raw;
+
+        var charCount = (item.EffectiveText ?? string.Empty).Length;
+        return $"{identity.DisplayName} · {charCount} 字符";
     }
 
     private void UpdateSurface()

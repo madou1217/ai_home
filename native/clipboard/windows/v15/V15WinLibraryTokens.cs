@@ -313,10 +313,10 @@ public static class V15WinLibTokens
         DangerHoverBg: V15WinColor.Hex("#b94c6014"),
         DangerPressBg: V15WinColor.Hex("#b94c6026"),
         IconHoverBg: V15WinColor.Hex("#8192bf20"),
-        SidebarGradStart: V15WinColor.Hex("#ecf1fa"),
-        SidebarGradEnd: V15WinColor.Hex("#f6f8fc"),
+        SidebarGradStart: V15WinColor.Hex("#e8ecf5"),
+        SidebarGradEnd: V15WinColor.Hex("#f1f3f7"),
         SidebarGradDegrees: 155.0,
-        SidebarGradEndLocation: 0.70,
+        SidebarGradEndLocation: 0.65,
         NavText: V15WinColor.Hex("#65738a"),
         NavSelectedBg: V15WinColor.Hex("#dfe7fa"),
         NavSelectedText: V15WinColor.Hex("#3f65c5"),
@@ -426,13 +426,15 @@ public static class V15WinLibTokens
 
     public static class Sidebar
     {
-        public const double PaddingTop = 23.0;
-        public const double PaddingRight = 15.0;
-        public const double PaddingBottom = 15.0;
-        public const double PaddingLeft = 17.0;
+        // Compact vertical rhythm guarantees Brand + 3 library items + all 9 content categories
+        // + bottom-pinned 高级设置 fit completely at 760 DIP height while preserving 39 DIP nav rows.
+        public const double PaddingTop = 12.0;
+        public const double PaddingRight = 10.0;
+        public const double PaddingBottom = 10.0;
+        public const double PaddingLeft = 10.0;
 
-        public const double NavGap = 3.0;
-        public const double NavGroupBottomSpacing = 25.0;
+        public const double NavGap = 1.0;
+        public const double NavGroupBottomSpacing = 10.0;
         public const double ButtonHeight = 39.0;
         public const double ButtonGap = 10.0;
         public const double ButtonPaddingH = 10.0;
@@ -443,7 +445,7 @@ public static class V15WinLibTokens
 
         public const double GroupLabelFontSize = 10.0;
         public const double GroupLabelPaddingH = 10.0;
-        public const double GroupLabelPaddingBottom = 8.0;
+        public const double GroupLabelPaddingBottom = 4.0;
 
         // Brand area (`.brand` + `.mark`: 29px mark + Lumen, tagline hidden)
         public const double BrandMarkSize = 29.0;
@@ -458,8 +460,8 @@ public static class V15WinLibTokens
         };
         public static readonly V15WinShadowSpec BrandMarkShadow = new(0, 4, 16, V15WinColor.Hex("#84b5ff50"));
         public const double BrandGap = 11.0;
-        public const double BrandPaddingH = 4.0;
-        public const double BrandPaddingBottom = 20.0;
+        public const double BrandPaddingH = 6.0;
+        public const double BrandPaddingBottom = 10.0;
         public const double BrandTitleFontSize = 15.0;
     }
 
@@ -517,7 +519,7 @@ public static class V15WinLibTokens
         public const double RowTimeFontSize = 11.0;
         public const double RowSourceIconSize = 16.0;
         public const double RowSourceFontSize = 11.0;
-        public const double RowNarrowSourceCollapseWidth = 440.0;
+        public const double RowNarrowSourceCollapseWidth = 340.0;
         public const double GroupHeaderHeight = 28.0;
         public const double GroupHeaderFontSize = 11.0;
 

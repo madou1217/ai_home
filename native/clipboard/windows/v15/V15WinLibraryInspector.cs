@@ -187,7 +187,7 @@ public sealed class V15WinLibraryInspectorView : Border
     private readonly StackPanel _detailStack = new();
     private readonly Border _heroWell = new();
     private readonly TextBlock _captionTitle = new();
-    private readonly TextBlock _captionSub = new();
+    private readonly Border _metaDivider = new();
     private readonly Grid _metaGrid = new();
 
     // Inline editor inside heroWell
@@ -309,24 +309,22 @@ public sealed class V15WinLibraryInspectorView : Border
         BuildInlineEditor();
 
         _captionTitle.FontFamily = V15WinTokens.Typography.DisplayFont;
-        _captionTitle.FontSize = V15WinLibTokens.Inspector.TitleFontSize;
+        _captionTitle.FontSize = 15.5;
         _captionTitle.FontWeight = FontWeights.SemiBold;
         _captionTitle.TextWrapping = TextWrapping.Wrap;
-        _captionTitle.Margin = new Thickness(18, 16, 18, 4);
+        _captionTitle.Margin = new Thickness(18, 14, 18, 0);
 
-        _captionSub.FontFamily = V15WinTokens.Typography.UiFont;
-        _captionSub.FontSize = V15WinLibTokens.Inspector.MetaFontSize;
-        _captionSub.Margin = new Thickness(18, 0, 18, 12);
-        Typography.SetNumeralAlignment(_captionSub, FontNumeralAlignment.Tabular);
+        _metaDivider.Height = 1;
+        _metaDivider.Margin = new Thickness(18, 14, 18, 12);
 
-        _metaGrid.Margin = new Thickness(18, 2, 18, 18);
+        _metaGrid.Margin = new Thickness(18, 0, 18, 16);
         _metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         _detailStack.Orientation = Orientation.Vertical;
         _detailStack.Children.Add(_heroWell);
         _detailStack.Children.Add(_captionTitle);
-        _detailStack.Children.Add(_captionSub);
+        _detailStack.Children.Add(_metaDivider);
         _detailStack.Children.Add(_metaGrid);
 
         _detailScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -627,7 +625,7 @@ public sealed class V15WinLibraryInspectorView : Border
         _heroWell.Background = V15WinColor.Brush(p.PreviewWellBg);
         _heroWell.BorderBrush = V15WinColor.Brush(p.Line);
         _captionTitle.Foreground = V15WinColor.Brush(p.Ink);
-        _captionSub.Foreground = V15WinColor.Brush(p.Muted);
+        _metaDivider.Background = V15WinColor.Brush(p.Line);
 
         _bottomBar.Background = V15WinColor.Brush(p.Bg);
         _bottomBar.BorderBrush = V15WinColor.Brush(p.Line);
@@ -666,8 +664,9 @@ public sealed class V15WinLibraryInspectorView : Border
         var identity = item.GetV15Identity();
         var sourceName = V15WinSourceAttribution.GetDisplayName(item);
 
+        // Top detail toolbar shows semantic glyph + "内容预览" so the type text is never duplicated with metadata.
         _toolbarTypeIcon.Source = V15WinGlyphs.IdentityImage(identity, _isDark);
-        _toolbarTypeLabel.Text = identity.DisplayName;
+        _toolbarTypeLabel.Text = "内容预览";
         _pinBtn.SetActive(item.Pinned);
         var canEdit = item.Kind is "text" or "link";
         _editBtn.Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed;
@@ -678,35 +677,45 @@ public sealed class V15WinLibraryInspectorView : Border
             RenderHeroContent(item);
         }
 
-        _captionTitle.Text = item.DisplayTitle;
-        var subParts = new List<string> { item.RelativeTime };
-        if (!string.IsNullOrEmpty(item.FormattedSize)) subParts.Add(item.FormattedSize);
-        if (item.Width > 0 && item.Height > 0) subParts.Add($"{item.Width} × {item.Height}");
-        _captionSub.Text = string.Join(" · ", subParts);
+        // Single h heading: only display when the hero stage itself does not already render the same title/text verbatim.
+        var heroAlreadyDisplaysTitle =
+            (identity.Family == V15WinContentFamily.Text && item.SafeFiles.Count == 0)
+            || identity.Family == V15WinContentFamily.Link
+            || identity.Family == V15WinContentFamily.Color;
+        if (heroAlreadyDisplaysTitle)
+        {
+            _captionTitle.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _captionTitle.Text = item.DisplayTitle;
+            _captionTitle.Visibility = Visibility.Visible;
+        }
 
-        // Metadata 2-column grid
+        // Compact 2-column metadata grid in V15 order: 类型 / 来源应用 / 时间 / 大小 / 字符数 (or 文件数 / 尺寸)
         _metaGrid.Children.Clear();
         _metaGrid.RowDefinitions.Clear();
         var metaEntries = new List<(string Key, string Value)>
         {
-            ("类型", identity.DisplayName),
-            ("时间", item.LocalTimestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
+            ("类型", identity.DisplayName)
         };
         if (_showSource)
         {
             metaEntries.Add(("来源应用", sourceName));
         }
+        metaEntries.Add(("时间", item.LocalTimestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)));
+        metaEntries.Add(("大小", string.IsNullOrEmpty(item.FormattedSize) ? "未知" : item.FormattedSize));
         if (item.SafeFiles.Count > 0)
         {
             metaEntries.Add(("文件数", $"{item.SafeFiles.Count} 项"));
         }
+        else if (identity.Family == V15WinContentFamily.Image && item.Width > 0 && item.Height > 0)
+        {
+            metaEntries.Add(("尺寸", $"{item.Width} × {item.Height}"));
+        }
         else if (!string.IsNullOrEmpty(item.EffectiveText))
         {
-            metaEntries.Add(("字符数", $"{item.EffectiveText.Length} 字"));
-        }
-        if (!string.IsNullOrEmpty(item.FormattedSize))
-        {
-            metaEntries.Add(("大小", item.FormattedSize));
+            metaEntries.Add(("字符数", $"{item.EffectiveText.Length} 字符"));
         }
 
         var rows = (metaEntries.Count + 1) / 2;
@@ -720,20 +729,20 @@ public sealed class V15WinLibraryInspectorView : Border
             var cell = new StackPanel
             {
                 Orientation = Orientation.Vertical,
-                Margin = new Thickness(0, 0, 12, 10)
+                Margin = new Thickness(0, 0, 12, 8)
             };
             cell.Children.Add(new TextBlock
             {
                 Text = k,
                 FontFamily = V15WinTokens.Typography.UiFont,
-                FontSize = V15WinLibTokens.Inspector.MetaLabelFontSize,
+                FontSize = 10.5,
                 Foreground = V15WinColor.Brush(p.Muted)
             });
             var valTb = new TextBlock
             {
                 Text = v,
                 FontFamily = V15WinTokens.Typography.UiFont,
-                FontSize = V15WinLibTokens.Inspector.MetaFontSize,
+                FontSize = 12.0,
                 FontWeight = FontWeights.Medium,
                 Foreground = V15WinColor.Brush(p.Ink),
                 Margin = new Thickness(0, 2, 0, 0),

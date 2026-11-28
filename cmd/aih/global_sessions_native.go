@@ -556,6 +556,12 @@ const (
 // 所有 Provider 的会话库；结果再按最近活动截断，防止把几百条历史灌进选择器。
 // managedNativeIDs 返回 AIH 已知管理的原生 session id；用于区分
 // 最近历史里的 aih 会话和用户直接用 Codex 开的会话。
+func isManagedRecentNativeSession(providerID, id string, managed map[string]bool) bool {
+	providerID = strings.ToLower(strings.TrimSpace(providerID))
+	id = strings.TrimSpace(id)
+	return providerID != "" && id != "" && managed[providerID+"\x00"+id]
+}
+
 func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string]bool {
 	managed := make(map[string]bool)
 	for _, state := range readNativeStateSessions(aiHomeDir) {
@@ -638,7 +644,7 @@ func appendRecentNativeSessionRows(
 				if id == "" || session.UpdatedAtMS < cutoff || known[nativeRowKey(providerID, id)] {
 					continue
 				}
-				if !managed[strings.ToLower(providerID)+"\x00"+id] {
+				if !isManagedRecentNativeSession(providerID, id, managed) {
 					// 没有任何 AIH hook/cache/registry/ownership 记录的是外部会话；
 					// 对 Claude/CodeBuddy 等无硬锁 provider 尤其不能补进 ss。
 					continue

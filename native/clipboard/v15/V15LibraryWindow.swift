@@ -326,6 +326,8 @@ private struct V15PaneTrackAnimation {
 final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   let window: NSWindow
   var onOpenOrbit: (() -> Void)?
+  var onQuickOrbitPositionChanged: ((String) -> Void)?
+  private var lastReportedOrbitPosition: String?
 
   private static let toolbarSidebarID = NSToolbarItem.Identifier("v15.library.sidebar")
   private static let toolbarInspectorID = NSToolbarItem.Identifier("v15.library.inspector")
@@ -506,11 +508,25 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
   }
 
-  // MARK: Public Entry Points (main.swift contract)
+  // MARK: Public Entry Points (main.swift & helper contract)
+
+  var isAvailable: Bool {
+    guard isEnabled else { return false }
+    if !store.isConfigured {
+      store.ensureConfiguredFromLocalConfig()
+    }
+    return store.isConfigured
+  }
+
+  var isKeyWindow: Bool { hostWindow.isVisible && hostWindow.isKeyWindow }
 
   func configure(origin: String, managementKey: String, enabled: Bool) {
     isEnabled = enabled
-    store.configure(origin: origin, managementKey: managementKey)
+    if !origin.isEmpty || !managementKey.isEmpty {
+      store.configure(origin: origin, managementKey: managementKey)
+    } else if enabled {
+      store.ensureConfiguredFromLocalConfig()
+    }
   }
 
   func show() {
@@ -756,7 +772,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       switch event {
       case .itemsUpdated, .itemsCaptured, .itemRestored:
         self.rebuildDataAndUI(animateGalleryFLIP: false)
-      case .settingsUpdated, .statusUpdated:
+      case .settingsUpdated:
+        self.settingsView.syncFromStore(animated: true)
+        let pos = self.store.settings.quickOrbitPosition
+        if !pos.isEmpty && pos != self.lastReportedOrbitPosition {
+          self.lastReportedOrbitPosition = pos
+          self.onQuickOrbitPositionChanged?(pos)
+        }
+      case .statusUpdated:
         self.settingsView.syncFromStore(animated: true)
       case .preferencesUpdated:
         self.applyTheme()

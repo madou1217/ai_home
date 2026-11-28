@@ -91,7 +91,7 @@ var protectedRunDirs = map[string]bool{
 	"provider-session-state": true, "provider-session-correlations": true,
 	"provider-session-pending": true, "persistent-sessions": true, "projection-locks": true,
 	"session-reclaim": true, "releases": true, "recovery-backups": true, "harness": true,
-	"login": true, "peer": true, "tmux": true, "shims": true, "logs": true,
+	"login": true, "tmux": true, "shims": true, "logs": true,
 	"migrations": true, "maintenance": true, "launch-context": true, "desktop-translation": true,
 	"distribution-update": true, "codex": true, "codex-app-server": true,
 	"codex-app-server-homes": true, "codex-desktop": true, "opencode-free-relay": true,

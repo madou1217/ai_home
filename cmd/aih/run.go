@@ -180,6 +180,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if providerID == "app" || providerID == "--app" || providerID == "--application" {
 		return runAppCommand(ctx, arguments[1:], runtime)
 	}
+	if providerID == "collab" {
+		return runCollab(ctx, arguments[1:], runtime)
+	}
 	if providerID == "harness" {
 		return runHarness(arguments[1:], runtime)
 	}

@@ -1338,7 +1338,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   private func previewSelectedItems() {
-    let items = visibleItems.filter { selectedIDs.contains($0.id) }
+    let picked = visibleItems.filter { selectedIDs.contains($0.id) }
+    // A single row previews the whole visible list so the Quick Look queue can
+    // step through it; a multi-selection previews exactly what was selected.
+    let items = picked.count > 1 ? picked : visibleItems
     guard !items.isEmpty else { return }
     openQuickLook(items: items)
   }

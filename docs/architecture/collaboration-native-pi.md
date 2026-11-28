@@ -34,7 +34,7 @@ one of these Pi native flags (pass them after -- when using aih harness):
   inference, max eight new messages and 64 KiB of message bodies per extension
   lifetime.
 - --aih-collab-auto-turn: experimental, explicit opt-in. Start a new native
-  custom-message turn only while idle, after the reply tool is active,
+  custom-message turn only while idle, after a reply or reply+ACK tool is active,
   max four attempted turns and 64 KiB of message bodies per extension lifetime.
   Wait for Pi's agent_settled event before another automatic turn; pause after
   a failed/aborted or ambiguous launch. Neither mode automatically ACKs.
@@ -58,15 +58,17 @@ the bridge's current generation; authentication and every tool operation are
 fenced in the same immediate SQLite transaction.
 
 The bridge is a local child process, not a daemon or network listener. Its
-stdin pipe is the lifecycle signal. It queries the inbox every 750ms, streams
-changed snapshots to the extension, and renews an eight-second lease. Normal
+stdin pipe is the lifecycle signal. It watches the room directory for atomic post-commit inbox notification
+markers, streams changed snapshots to the extension, and renews an
+eight-second lease every two seconds. A five-second reconciliation timer
+recovers missing or unsupported filesystem notifications. Normal
 shutdown clears the generation; a crash releases the OS lock and leaves a
 bounded lease expiry window. Reconnect replaces the generation. Existing
 unbound MCP processes and stale generations cannot issue tool calls once their
 binding or generation is invalid. Discovery reports a renewable local
 nativeConnected lease, not model readiness or proof of remote attestation.
 
-This is local polling with near-real-time native delivery, not distributed
+This is local event-driven delivery with periodic recovery, not distributed
 server push. The extension uses Pi's native session_start/session_shutdown
 lifecycle and sendMessage API, never tmux keystrokes or transcript scraping.
 Custom entries carry the ledger message ID; active-branch deduplication prevents
@@ -111,3 +113,30 @@ No global AIH binary was replaced. The scope does not yet cover full TUI
 visual interaction, Codex or DSH native push adapters, centralized
 Canonical Chat Runtime command/queue integration, cross-device security,
 or production-scale room delivery.
+
+## Third slice: reliability and explicit atomic receipt
+
+The seventh MCP tool, collab_reply_ack, combines a caller-authorized reply
+with the original message's ACK in one SQLite transaction. Reply and ACK are
+still distinct records; neither indicates task completion. The independent
+reply and ACK tools retain their old semantics. No schema migration is
+required.
+
+After each successful mutating tool commit, a private room marker is atomically
+replaced to notify native watchers. The marker is a wake hint, never a message
+store. Heartbeat and reconciliation are separate. Older v2 binaries do not
+emit the marker but their commits are recovered by the new watcher. The CLI
+collab entry bypasses normal management-key and account bootstrap and does
+not load the stored management key. Inherited management-key environment
+variables are unset in this process; same-OS-account trust remains unchanged.
+
+Actual Mac mini verification: Pi/Codex/DSH all six directions passed atomic
+reply+ACK, retry, conflict and participant checks. A measured local event
+arrived in 1 ms; an older v2 writer without notification was recovered in
+4894 ms (single observations, not a latency guarantee). Native Pi session
+binding, MCP discovery (seven tools), context delivery and reconnect passed.
+Through the actual AIH gateway and the existing auto model route, Pi was
+woken by Codex and invoked collab_reply_ack once. The exact unique marker
+appeared in the Codex inbox, and the original ACK was present. The validation
+returned MODEL_ATOMIC_EXIT=0. The earlier 401/503 gateway failures are not
+guaranteed eliminated by this protocol change.

@@ -99,7 +99,7 @@ export default function (pi) {
       if (autoTurn) {
         // Never wake before the session-scoped reply tool is actually loaded.
         // Registration alone does not prove the MCP client has connected.
-        if (!pi.getActiveTools().includes('mcp__' + SERVER + '__collab_reply')) return;
+        if (!pi.getActiveTools().some((name) => name === 'mcp__' + SERVER + '__collab_reply_ack' || name === 'mcp__' + SERVER + '__collab_reply')) return;
         state.attempted.add(message.id);
         state.autoCount += 1;
         state.autoBytes += bytes;

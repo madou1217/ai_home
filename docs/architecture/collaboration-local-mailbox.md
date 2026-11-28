@@ -55,6 +55,9 @@ For all MCP-compatible clients, the stdio command is equivalent to
   from the original sender and the original message ID is retained.
 - collab_ack: explicit receipt, idempotent; not proof of model processing.
 - collab_status: participants can read the message and its ACK timestamp.
+- collab_reply_ack: explicitly reply and acknowledge the original in one
+  authorized SQLite transaction. Idempotent retries return the same reply and
+  receipt. Separate reply and ACK tools remain compatible.
 
 SQLite commits messages before returning success. There is no separate
 daemon, HTTP listener, external queue, or management-key access. Different

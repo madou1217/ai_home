@@ -113,3 +113,27 @@ func (s *Store) Status(ctx context.Context, member Member, id string) (Message, 
 	}
 	return m, err
 }
+
+// ReplyReceipt preserves separate message and receipt identities even when
+// the caller explicitly requests both mutations in one tool invocation.
+type ReplyReceipt struct {
+	Reply    Message `json:"reply"`
+	Original Message `json:"original"`
+}
+
+// replyAndAcknowledge must run within the authorized MCP transaction, so a
+// conflict or failed receipt rolls back the reply as well.
+func (s *Store) replyAndAcknowledge(ctx context.Context, member Member, originalID, body, requestID string) (ReplyReceipt, error) {
+	if s.tx == nil {
+		return ReplyReceipt{}, errors.New("reply and acknowledgement require an authorized transaction")
+	}
+	reply, err := s.Send(ctx, member, "", body, requestID, originalID)
+	if err != nil {
+		return ReplyReceipt{}, err
+	}
+	original, err := s.Acknowledge(ctx, member, originalID)
+	if err != nil {
+		return ReplyReceipt{}, err
+	}
+	return ReplyReceipt{Reply: reply, Original: original}, nil
+}

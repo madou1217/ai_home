@@ -4,9 +4,35 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 )
+
+// runLocalCollabEntry is a local-only, raw stdio entry. It avoids the normal
+// CLI bootstrap, which loads management credentials and account state.
+func runLocalCollabEntry(args []string) int {
+	_ = os.Unsetenv("AIH_SERVER_MANAGEMENT_KEY")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	rt := defaultCommandRuntime()
+	rt.stdout, rt.stderr = os.Stdout, os.Stderr
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = os.Stdin.Close()
+		case <-done:
+		}
+	}()
+	if err := runCollab(ctx, args, rt); err != nil && ctx.Err() == nil {
+		_, _ = fmt.Fprintln(rt.stderr, "aih:", err)
+		return 1
+	}
+	return 0
+}
 
 func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {

@@ -150,6 +150,10 @@ public partial class V15WinQuickLookWindow : Window
     private bool _allowRealClose;
     private bool _hasUserResized;
     private bool _isProgrammaticResize;
+    private bool _isResizingGrip;
+    private Point _resizeStartScreenPt;
+    private double _resizeStartW;
+    private double _resizeStartH;
 
     private PrimaryState _primaryState = PrimaryState.Idle;
     private bool _primaryHovered;
@@ -275,6 +279,54 @@ public partial class V15WinQuickLookWindow : Window
 
     private void WireInteractions()
     {
+        TitleRow.Background = Brushes.Transparent;
+        TitleRow.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState != MouseButtonState.Pressed) return;
+            if (IsInsideElement(e.OriginalSource as DependencyObject, PagerPanel)) return;
+            try { DragMove(); } catch { }
+            e.Handled = true;
+        };
+
+        ResizeGrip.MouseLeftButtonDown += (_, e) =>
+        {
+            _isResizingGrip = true;
+            _resizeStartScreenPt = PointToScreen(e.GetPosition(this));
+            _resizeStartW = ActualWidth > 10 ? ActualWidth : Width;
+            _resizeStartH = ActualHeight > 10 ? ActualHeight : Height;
+            ResizeGrip.CaptureMouse();
+            e.Handled = true;
+        };
+        ResizeGrip.MouseMove += (_, e) =>
+        {
+            if (!_isResizingGrip || e.LeftButton != MouseButtonState.Pressed) return;
+            var cur = PointToScreen(e.GetPosition(this));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+            var dx = (cur.X - _resizeStartScreenPt.X) / scaleX;
+            var dy = (cur.Y - _resizeStartScreenPt.Y) / scaleY;
+            _hasUserResized = true;
+            _isProgrammaticResize = true;
+            try
+            {
+                Width = Math.Max(MinWidth, Math.Round(_resizeStartW + dx));
+                Height = Math.Max(MinHeight, Math.Round(_resizeStartH + dy));
+            }
+            finally
+            {
+                _isProgrammaticResize = false;
+            }
+            e.Handled = true;
+        };
+        ResizeGrip.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_isResizingGrip) return;
+            _isResizingGrip = false;
+            if (ResizeGrip.IsMouseCaptured) ResizeGrip.ReleaseMouseCapture();
+            e.Handled = true;
+        };
+
         PrevButton.MouseEnter += (_, _) => { _prevHovered = true; UpdatePagerButtonColors(); };
         PrevButton.MouseLeave += (_, _) => { _prevHovered = false; UpdatePagerButtonColors(); };
         PrevButton.MouseLeftButtonUp += (_, e) => { if (_prevEnabled) StepQueue(-1); e.Handled = true; };
@@ -306,6 +358,19 @@ public partial class V15WinQuickLookWindow : Window
         {
             if (e.Key == Key.Enter || e.Key == Key.Space) { PerformPrimaryAction(); e.Handled = true; }
         };
+    }
+
+    private static bool IsInsideElement(DependencyObject? source, DependencyObject ancestor)
+    {
+        var cur = source;
+        while (cur is not null)
+        {
+            if (ReferenceEquals(cur, ancestor)) return true;
+            cur = cur is Visual
+                ? VisualTreeHelper.GetParent(cur)
+                : LogicalTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     // MARK: Public Presentation & Lifecycle API
@@ -499,46 +564,23 @@ public partial class V15WinQuickLookWindow : Window
 
     private void ShowAnimated(bool wasAlreadyVisible)
     {
-        var token = ++_transitionToken;
+        _ = wasAlreadyVisible;
+        _ = ++_transitionToken;
         _isClosing = false;
+        _enterWatchdogTimer.Stop();
 
-        // Always keep RootCard opaque (Opacity = 1.0) so the #f9fafc / #171b25 surface is painted from frame 0 (never black).
+        // Always keep Window, OuterHost, RootCard, and CardGrid 100% opaque (Opacity = 1.0) on Frame 0.
         RootCard.BeginAnimation(OpacityProperty, null);
         RootCard.Opacity = 1.0;
-
-        if (!wasAlreadyVisible && V15WinMotion.IsEnabled)
-        {
-            CardGrid.BeginAnimation(OpacityProperty, null);
-            CardGrid.Opacity = 0.86;
-        }
-        else
-        {
-            CardGrid.BeginAnimation(OpacityProperty, null);
-            CardGrid.Opacity = 1.0;
-        }
+        CardGrid.BeginAnimation(OpacityProperty, null);
+        CardGrid.Opacity = 1.0;
 
         Show();
         Activate();
         Focus();
         ApplyWindowDwmRounding();
         UpdateLayout();
-
-        if (!wasAlreadyVisible && V15WinMotion.IsEnabled)
-        {
-            var fade = new DoubleAnimation(0.86, 1.0, TimeSpan.FromMilliseconds(V15WinQLTokens.EnterDurationMs))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            fade.Completed += (_, _) =>
-            {
-                if (_transitionToken != token || _isClosing) return;
-                _enterWatchdogTimer.Stop();
-                CardGrid.BeginAnimation(OpacityProperty, null);
-                CardGrid.Opacity = 1.0;
-            };
-            CardGrid.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
-            _enterWatchdogTimer.Start();
-        }
+        InvalidateVisual();
     }
 
     public void CloseAnimated(bool restoreSourceFocus = true)
@@ -705,6 +747,7 @@ public partial class V15WinQuickLookWindow : Window
         var p = V15WinQLTokens.Palette(_isDark);
 
         Background = V15WinColor.Brush(p.Surface);
+        OuterHost.Background = V15WinColor.Brush(p.Surface);
         RootCard.Background = V15WinColor.Brush(p.Surface);
         RootCard.BorderThickness = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
             ? new Thickness(0)

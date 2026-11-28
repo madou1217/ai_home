@@ -59,13 +59,6 @@ var defaultApprovalTransports = []NativeApprovalTransport{
 		Spawner:   spawnerOpenCodeServe,
 	},
 	{
-		ID:        "acp-request-permission",
-		Channel:   "acp-permission",
-		Providers: []string{"gemini", "cline", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "qoder", "qodercn"},
-		Modes:     []string{"confirm", "plan"},
-		Spawner:   spawnerNativeStream,
-	},
-	{
 		ID:        "zcode-desktop-plan",
 		Channel:   "desktop-host",
 		Providers: []string{"zcode"},
@@ -85,13 +78,6 @@ var defaultApprovalTransports = []NativeApprovalTransport{
 		Providers:         []string{"agy"},
 		Modes:             []string{"confirm", "plan"},
 		UnsupportedReason: "agy_cli_has_no_permission_channel",
-	},
-	{
-		ID:                "grok-acp-pending-account",
-		Channel:           "acp-permission",
-		Providers:         []string{"grok"},
-		Modes:             []string{"confirm", "plan"},
-		UnsupportedReason: "grok_acp_unverified_no_account",
 	},
 }
 

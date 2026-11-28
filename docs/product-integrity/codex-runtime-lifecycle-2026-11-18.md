@@ -152,7 +152,7 @@ Read-only network isolation found no proxy environment on the formal process and
 
 ### Visual gate revalidated, not bypassed
 
-The bridge owner granted one fresh existing-Edge tab-list only. It completed with nine existing user/peer-inbox and Shalou business/draft pages, and no task-owned reusable target. There was no page creation, navigation, reload, selection, foreground request, browser restart/switch or Apple Events call. The serial window was explicitly returned; no browser command is inflight. The installed attachment still provides no proven inactive creation path. Update-panel/Codex-card visual acceptance remains **not achieved**, not passed by API/installer evidence.
+The bridge owner granted one fresh existing-Edge tab-list only. It completed with nine existing user and Shalou business/draft pages, and no task-owned reusable target. There was no page creation, navigation, reload, selection, foreground request, browser restart/switch or Apple Events call. The serial window was explicitly returned; no browser command is inflight. The installed attachment still provides no proven inactive creation path. Update-panel/Codex-card visual acceptance remains **not achieved**, not passed by API/installer evidence.
 
 Current original-requirement status:
 

@@ -6,8 +6,6 @@ const (
 	ModeHeadlessStream = "headless-stream"
 	// ModePTYTranscript 是交互式 PTY，本轮完成靠 transcript 轮询。
 	ModePTYTranscript = "pty-transcript"
-	// ModeACPSession 是 ACP 协议通道（stdio NDJSON JSON-RPC），prompt 走协议。
-	ModeACPSession = "acp-session"
 	// ModeDesktopSession 是桌面端会话 runner（zcode）。
 	ModeDesktopSession = "desktop-session"
 
@@ -27,9 +25,7 @@ type Transport struct {
 // transportDecl 是 Provider 的完整声明（含续聊覆盖）。
 type transportDecl struct {
 	mode           string
-	resumeMode     string
 	promptDelivery string
-	resumeDelivery string
 	streamUsage    bool
 	tmuxRun        bool
 }
@@ -54,8 +50,7 @@ var nativeChatTransportDecls = []nativeChatTransportDecl{
 	{ProviderID: "qodercn", transportDecl: transportDecl{mode: ModeHeadlessStream, promptDelivery: PromptDeliveryArgv, streamUsage: true}},
 	{ProviderID: "grok", transportDecl: transportDecl{mode: ModeHeadlessStream, promptDelivery: PromptDeliveryArgv}},
 	{ProviderID: "zcode", transportDecl: transportDecl{mode: ModeDesktopSession, promptDelivery: PromptDeliveryArgv}},
-	// cline 续聊走 ACP：TUI 敲入在进程启动期会被吞（2026-10-16 实测）。
-	{ProviderID: "cline", transportDecl: transportDecl{mode: ModeHeadlessStream, resumeMode: ModeACPSession, promptDelivery: PromptDeliveryArgv}},
+	{ProviderID: "cline", transportDecl: transportDecl{mode: ModeHeadlessStream, promptDelivery: PromptDeliveryArgv}},
 	// AGY 新建和精确续聊都使用 --print --output-format stream-json；不冒充 PTY transcript。
 	{ProviderID: "agy", transportDecl: transportDecl{mode: ModeHeadlessStream, promptDelivery: PromptDeliveryArgv, tmuxRun: true}},
 	{ProviderID: "codebuddy", transportDecl: transportDecl{mode: ModeHeadlessStream, promptDelivery: PromptDeliveryArgv}},
@@ -90,12 +85,6 @@ func ResolveNativeChatTransport(provider string, isResume bool) Transport {
 	}
 	mode := declared.mode
 	delivery := declared.promptDelivery
-	if isResume && declared.resumeMode != "" {
-		mode = declared.resumeMode
-	}
-	if isResume && declared.resumeDelivery != "" {
-		delivery = declared.resumeDelivery
-	}
 	return Transport{Mode: mode, PromptDelivery: delivery, StreamUsage: declared.streamUsage}
 }
 

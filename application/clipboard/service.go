@@ -738,6 +738,20 @@ func (s *Service) SetPinned(ctx context.Context, id string, pinned bool) (Item, 
 	return item, nil
 }
 
+// Restore clears a soft-delete without recording a new copy, preserving the
+// original createdAt/lastSeen values that the UI shows.
+func (s *Service) Restore(ctx context.Context, id string) (Item, error) {
+	item, found, err := s.store.Restore(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return Item{}, err
+	}
+	if !found {
+		return Item{}, ErrNotFound
+	}
+	s.notifyChanged()
+	return item, nil
+}
+
 // Delete soft-deletes an item, retaining its blob so ON CONFLICT(sha256) can resurrect it.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	deleted, err := s.store.SoftDelete(ctx, strings.TrimSpace(id), s.clock().UnixMilli())

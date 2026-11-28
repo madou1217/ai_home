@@ -2,7 +2,7 @@
 
 状态：`GO_HELPER_CHECKPOINT`。工具箱的新配置和有 ownership receipt 的既有配置完成 Go helper 闭环；无 receipt 的旧 Node 配置仍被安全拒绝。本检查点不代表全部 Desktop 已安装用户升级完成，也不授权发布。
 
-批准：`pm-d680f0a7dd40c322599fa4fc9115e3e4`，原线程 `01a1e527-e164-73c0-9229-f3a4c6d953a1` 已用 `aih peer read` 读取；不是把 native 队列 pending 当执行。后续范围裁定 `pm-b4fcce720bebd38080eb4c60bc8b2460` 已读取，明确先完成原五生产路径，不扩大到 preparer。
+批准：`pm-d680f0a7dd40c322599fa4fc9115e3e4`，原线程 `01a1e527-e164-73c0-9229-f3a4c6d953a1` 已读取；不是把 native 队列 pending 当执行。后续范围裁定 `pm-b4fcce720bebd38080eb4c60bc8b2460` 已读取，明确先完成原五生产路径，不扩大到 preparer。
 
 ## 实现范围
 

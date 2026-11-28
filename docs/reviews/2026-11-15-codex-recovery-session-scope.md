@@ -226,7 +226,7 @@ rather than repeating the completed recovery:
 The user's additional small-terminal CLI rendering requirement was routed to the
 original CLI/M0-M5 owner `01a1da12-9ab6-7a70-929e-581822624377`, not implemented in
 parallel by this coordinator. The exact requirement is durably queued in native
-Codex as `01a1dde2-b741-75a2-b75a-d5cae67b83f2`; its duplicate pending Peer dispatch
+Codex as `01a1dde2-b741-75a2-b75a-d5cae67b83f2`; its duplicate pending dispatch
 was cancelled while retaining the audit record. The shell/completion coordinator
 received a separate coordination message, `pm-36d418ce0d569a9f6a0de740b8b6b498`.
 

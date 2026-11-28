@@ -20,7 +20,6 @@ import (
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/adapters/accountruntime/inmemory"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
-	"github.com/madou1217/ai_home/internal/runtime/peer"
 	"github.com/madou1217/ai_home/internal/runtime/usagedaemons"
 	"github.com/madou1217/ai_home/internal/transport/http/webuidaemonsapi"
 	_ "modernc.org/sqlite"
@@ -119,12 +118,12 @@ func TestBuildWebUIDaemonsRoutesContractAndAuth(t *testing.T) {
 	if err := json.Unmarshal(recOK.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if !payload.OK || payload.Status.Peer == nil || payload.Status.Retention == nil || payload.Status.QuotaProbe == nil || payload.Status.UsageScan == nil || payload.Status.ProviderRefresh == nil || payload.Status.TokenRefresh == nil {
+	if !payload.OK || payload.Status.Retention == nil || payload.Status.QuotaProbe == nil || payload.Status.UsageScan == nil || payload.Status.ProviderRefresh == nil || payload.Status.TokenRefresh == nil {
 		t.Fatalf("incomplete status report: %+v", payload.Status)
 	}
 }
 
-func TestBackgroundDaemonsIntegrationPeerRetentionQuotaAndZcode(t *testing.T) {
+func TestBackgroundDaemonsIntegrationRetentionQuotaAndZcode(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -241,39 +240,6 @@ func TestBackgroundDaemonsIntegrationPeerRetentionQuotaAndZcode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4) 在 peer/pending 写入一条 inject 消息。
-	peerStore := peer.NewDispatchStore(aiHome, peer.StoreOptions{Now: nowFn})
-	// 投递记录要求可验证的发件人身份（identity-safe delivery）：夹具必须给出
-	// From，否则 CreateMessage 会以 peer_record_invalid 拒绝。
-	peerRec, err := peerStore.CreateMessage(peer.CreateMessageInput{
-		From: peer.RecordParty{
-			Channel:  "inject",
-			Provider: "codex",
-			Name:     "s0",
-			Address:  "s0",
-		},
-		To: peer.RecordParty{
-			Channel:  "inject",
-			Provider: "claude",
-			Name:     "s1",
-			Address:  "s1",
-			Delivery: &peer.DeliveryTarget{
-				// 通用 CLI 注入：本用例只验证触发器把 pending 投递并归档，
-				// codex 的扩展键提交协议由 peer 包自身用例覆盖。
-				CLIName:      "claude",
-				RuntimeScope: "gateway",
-				SessionName:  "s1",
-			},
-		},
-		Body: "hello from daemon integration",
-	})
-	if err != nil {
-		t.Fatalf("peer CreateMessage() error = %v", err)
-	}
-
-	var sentTmux []string
-	var tmuxMu sync.Mutex
-	waitQuiet := false
 	fakeQuota := &fakeHostQuotaProbePort{}
 	zeroDelay := time.Duration(0)
 
@@ -287,27 +253,6 @@ func TestBackgroundDaemonsIntegrationPeerRetentionQuotaAndZcode(t *testing.T) {
 		DisablePricingSync:  true,
 		QuotaProbePort:      fakeQuota,
 		UsageScanStartDelay: &zeroDelay,
-		PeerDelivery: &peer.DeliveryOptions{
-			TmuxPath: "tmux",
-			Now:      nowFn,
-			// 本用例验证「触发器驱动一次 peer 补投」，不涉及安静期等待：
-			// 内容指纹的首次观测按「刚活动」处理，等待会推迟到后续 tick。
-			WaitForQuiet: &waitQuiet,
-			TmuxRunner: func(_ context.Context, _ string, args []string) (string, int, error) {
-				tmuxMu.Lock()
-				sentTmux = append(sentTmux, strings.Join(args, " "))
-				tmuxMu.Unlock()
-				for _, a := range args {
-					if a == "capture-pane" {
-						return "› \n────────\n100% context left", 0, nil
-					}
-					if strings.Contains(a, "#{cursor_y}") {
-						return "0\n", 0, nil
-					}
-				}
-				return "", 0, nil
-			},
-		},
 	})
 	if err != nil {
 		t.Fatalf("startBackgroundDaemonsWithPorts() error = %v", err)
@@ -322,7 +267,7 @@ func TestBackgroundDaemonsIntegrationPeerRetentionQuotaAndZcode(t *testing.T) {
 		t.Fatalf("expected activeHarness preserved, err=%v", err)
 	}
 
-	// 验证通过 HTTP Trigger 驱动 peer / quota-probe / provider-refresh(zcode)。
+	// 验证通过 HTTP Trigger 驱动 quota-probe / provider-refresh(zcode)。
 	routes, err := buildWebUIDaemonsRoutesWithPorts(webuiRouteDependencies{
 		Authorizer: testDaemonsAuthorizer{},
 		AIHomeDir:  aiHome,
@@ -344,25 +289,6 @@ func TestBackgroundDaemonsIntegrationPeerRetentionQuotaAndZcode(t *testing.T) {
 			t.Fatalf("POST trigger(%s) status=%d body=%s", body, rec.Code, rec.Body.String())
 		}
 
-	}
-
-	// 启动期的首次 tick 可能正在运行：Tick 遇到并发会直接返回上一次摘要，
-	// 因此这里按「触发 + 有界等待」推进，直到消息被补投归档。
-	archivePath := filepath.Join(aiHome, "run", "peer", "archive", peerRec.ID+".json")
-	delivered := false
-	for attempt := 0; attempt < 40; attempt++ {
-		doTrigger(`{"daemon":"peer"}`)
-		if _, err := os.Stat(archivePath); err == nil {
-			delivered = true
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !delivered {
-		if pendingRaw, err := os.ReadFile(filepath.Join(aiHome, "run", "peer", "pending", peerRec.ID+".json")); err == nil {
-			t.Fatalf("expected peer message archived after trigger, still pending: %s", string(pendingRaw))
-		}
-		t.Fatalf("expected peer message archived after trigger")
 	}
 
 	doTrigger(`{"daemon":"quota-probe"}`)

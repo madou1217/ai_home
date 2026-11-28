@@ -367,7 +367,7 @@ func resolveClaudeProjectPath(dirName string, knownPaths []string) string {
 	}
 
 	// sanitized 名字把所有非字母数字都压成 '-'，无法直接还原；按真实目录树
-	// 反查（目录名本身也走 sanitizePath 比较），可以正确处理 aih-acp-probe...
+	// 反查（目录名本身也走 sanitizePath 比较），可以正确处理 aih-path-probe...
 	// 这类带连字符的目录名和 .claude 这类带点的目录名。
 	if strings.HasPrefix(dirName, "-") {
 		if resolved, ok := resolveClaudePathFromRoot(dirName[1:]); ok {

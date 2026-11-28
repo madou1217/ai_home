@@ -1,7 +1,6 @@
 // Package webuiagysessionapi 暴露常驻 AGY 会话的管理接口。
 //
-// 语义与 `aih peer` 一致：一个会话对应一条需求，后续消息通过 messages
-// 或 peer 的 agy-session 通道投递；events 用游标增量读取，不重放。
+// 一个会话对应一条需求；后续消息通过 messages 投递，events 用游标增量读取，不重放。
 package webuiagysessionapi
 
 import (
@@ -15,8 +14,8 @@ import (
 )
 
 const (
-	Path       = "/v1/management/agy-sessions"
-	DetailPath = Path + "/{id}"
+	Path        = "/v1/management/agy-sessions"
+	DetailPath  = Path + "/{id}"
 	MessagePath = Path + "/{id}/messages"
 	EventPath   = Path + "/{id}/events"
 	ClosePath   = Path + "/{id}/close"
@@ -129,14 +128,13 @@ func (handler *Handler) resume(response http.ResponseWriter, request *http.Reque
 
 func (handler *Handler) submit(response http.ResponseWriter, request *http.Request, id string) {
 	var body struct {
-		Content       string `json:"content"`
-		PeerMessageID string `json:"peerMessageId"`
+		Content string `json:"content"`
 	}
 	if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
 		return
 	}
-	turnID, err := handler.manager.Submit(request.Context(), id, body.Content, body.PeerMessageID)
+	turnID, err := handler.manager.Submit(request.Context(), id, body.Content)
 	if err != nil {
 		status := http.StatusUnprocessableEntity
 		if errors.Is(err, agysession.ErrNotFound) {

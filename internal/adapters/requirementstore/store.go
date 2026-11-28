@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS requirements (
     progress INTEGER NOT NULL DEFAULT 0,
     progress_note TEXT NOT NULL DEFAULT '',
     session_id TEXT NOT NULL DEFAULT '',
-    peer_message_id TEXT NOT NULL DEFAULT '',
     turn_id TEXT NOT NULL DEFAULT '',
     loop_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT '',
@@ -232,7 +231,7 @@ const requirementSelect = `
 	SELECT id, title, description, status, priority, position, workspace_path, workspace_label, workspace_kind,
 	       assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
 	       assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
-	       mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, peer_message_id, turn_id,
+	       mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
 	       loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms
 	FROM requirements`
 
@@ -250,7 +249,7 @@ func scanRequirement(row scanner) (requirements.Requirement, error) {
 		&requirement.AssignedServerProfileID, &requirement.AssignedServerLabel,
 		&requirement.AssignedAccountRef, &requirement.AssignedModel, &requirement.AssignedEffort, &requirement.AssignedAt,
 		&requirement.Mode, &parallel, &steps, &requirement.RefinedAt, &requirement.Progress, &requirement.ProgressNote, &requirement.SessionID,
-		&requirement.PeerMessageID, &requirement.TurnID, &requirement.LoopCount, &requirement.LastError,
+		&requirement.TurnID, &requirement.LoopCount, &requirement.LastError,
 		&requirement.Source, &requirement.CreatedAt, &requirement.UpdatedAt, &requirement.StartedAt, &requirement.CompletedAt)
 	if err != nil {
 		return requirements.Requirement{}, err
@@ -287,9 +286,9 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 			id, title, description, status, priority, position, workspace_path, workspace_label, workspace_kind,
 			assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
 			assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
-			mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, peer_message_id, turn_id,
+			mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
 			loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title, description=excluded.description, status=excluded.status,
 			priority=excluded.priority, position=excluded.position, workspace_path=excluded.workspace_path,
@@ -301,7 +300,7 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 			assigned_model=excluded.assigned_model, assigned_effort=excluded.assigned_effort, assigned_at_ms=excluded.assigned_at_ms,
 			mode=excluded.mode, parallel=excluded.parallel, steps_json=excluded.steps_json,
 			refined_at_ms=excluded.refined_at_ms, progress=excluded.progress, progress_note=excluded.progress_note,
-			session_id=excluded.session_id, peer_message_id=excluded.peer_message_id, turn_id=excluded.turn_id,
+			session_id=excluded.session_id, turn_id=excluded.turn_id,
 			loop_count=excluded.loop_count, last_error=excluded.last_error, source=excluded.source,
 			updated_at_ms=excluded.updated_at_ms, started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms`,
 		requirement.ID, requirement.Title, requirement.Description, requirement.Status, requirement.Priority,
@@ -311,18 +310,17 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 		requirement.AssignedAccountRef, requirement.AssignedModel, requirement.AssignedEffort, requirement.AssignedAt,
 		requirement.Mode, parallel, string(steps),
 		requirement.RefinedAt, requirement.Progress, requirement.ProgressNote, requirement.SessionID,
-		requirement.PeerMessageID, requirement.TurnID, requirement.LoopCount, requirement.LastError,
+		requirement.TurnID, requirement.LoopCount, requirement.LastError,
 		requirement.Source, requirement.CreatedAt, requirement.UpdatedAt, requirement.StartedAt, requirement.CompletedAt)
 	return err
 }
 
 // AttachWorkSession 绑定执行会话并只在 queued 时推进到 running。
 // CASE 表达式保证 Start 期间已经到达的 blocked/review 事件不会被覆盖。
-func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID, peerMessageID string, assignment requirements.WorkAssignment, at int64) (requirements.Requirement, error) {
+func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID string, assignment requirements.WorkAssignment, at int64) (requirements.Requirement, error) {
 	_, err := store.db.ExecContext(ctx, `
 		UPDATE requirements SET
 			session_id = ?,
-			peer_message_id = ?,
 			assigned_provider = ?,
 			assigned_harness = ?,
 			assigned_execution = ?,
@@ -338,7 +336,7 @@ func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID, peerMe
 			started_at_ms = CASE WHEN started_at_ms = 0 THEN ? ELSE started_at_ms END,
 			updated_at_ms = ?
 		WHERE id = ?`,
-		strings.TrimSpace(sessionID), strings.TrimSpace(peerMessageID),
+		strings.TrimSpace(sessionID),
 		assignment.Provider, assignment.Harness, assignment.Execution,
 		assignment.ServerProfileID, assignment.ServerLabel, assignment.AccountRef,
 		assignment.Model, assignment.Effort, at, at, at, strings.TrimSpace(id))

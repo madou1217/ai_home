@@ -19,7 +19,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
 
-// 本文件由单一 owner 维护（2026-11-21 用户裁定），改动前先在 aih peer 上确认；
+// 本文件由单一 owner 维护（2026-11-21 用户裁定），改动前先确认；
 // 不要单方面删除 --graceful：它是用户要求的第二种模式，不是历史包袱。
 //
 // 生命周期语义：

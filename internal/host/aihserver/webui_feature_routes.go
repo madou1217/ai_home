@@ -77,7 +77,7 @@ func appendWebUIFeatureRoutes(routes []webuiRoute, dependencies webuiRouteDepend
 		return nil, err
 	}
 	routes = append(routes, translationStudioRoutes...)
-	// peer / 账号结果 / 活跃任务 / 计划任务 / Codex 重置卡 / 重启全量切 Go。
+	// 账号结果 / 活跃任务 / 计划任务 / Codex 重置卡 / 重启全量切 Go。
 	opsMiscRoutes, err := buildWebUIOpsMiscRoutesWithPorts(dependencies, webuiOpsMiscPorts{
 		Hub:             ports.OpsHub,
 		EnvironmentJobs: ports.ToolkitEnvironmentActions.Jobs(),

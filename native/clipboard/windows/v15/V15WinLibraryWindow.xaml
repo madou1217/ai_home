@@ -1,0 +1,233 @@
+<Window x:Class="AihLumenClipboard.V15.V15WinLibraryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v15="clr-namespace:AihLumenClipboard.V15"
+        Title="Lumen — 剪贴板管理"
+        Width="1160"
+        Height="760"
+        MinWidth="780"
+        MinHeight="520"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <!-- Windows body[data-platform=win] 42px top control row -->
+            <RowDefinition Height="42" />
+            <!-- Main 3-pane content area (strictly zero global footer) -->
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 1. 42 DIP Windows Header / Action Row -->
+        <Border x:Name="TopBarBorder"
+                Grid.Row="0"
+                BorderThickness="0,0,0,1"
+                Padding="10,0,12,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Sidebar toggle + Section heading -->
+                <StackPanel Grid.Column="0"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <ContentPresenter x:Name="SidebarToggleHost"
+                                      VerticalAlignment="Center" />
+                    <TextBlock x:Name="TopTitleText"
+                               Text="剪贴板历史"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               Margin="8,0,0,0"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="TopSubText"
+                               Text="所有灵感，触手可及。"
+                               FontSize="11"
+                               Margin="10,1,0,0"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <!-- Right: Search (height 32, clamp(140, 19vw, 285)) + 新建记录 + Inspector toggle -->
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <!-- Search box (.native-search) -->
+                    <Border x:Name="SearchBoxBorder"
+                            Height="32"
+                            Width="220"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            Padding="8,0,6,0"
+                            Margin="0,0,8,0"
+                            VerticalAlignment="Center">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Image x:Name="SearchIcon"
+                                   Grid.Column="0"
+                                   Width="14"
+                                   Height="14"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False" />
+
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="SearchPlaceholder"
+                                           Text="搜索剪贴板…"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False" />
+                                <TextBox x:Name="SearchInput"
+                                         FontSize="12"
+                                         BorderThickness="0"
+                                         Background="Transparent"
+                                         VerticalContentAlignment="Center"
+                                         Padding="0" />
+                            </Grid>
+
+                            <Grid Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
+                                <Border x:Name="SearchKbdBadge"
+                                        CornerRadius="5"
+                                        Padding="5,1,5,1"
+                                        VerticalAlignment="Center"
+                                        IsHitTestVisible="False">
+                                    <TextBlock x:Name="SearchKbdText"
+                                               Text="/"
+                                               FontSize="10.5"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <Border x:Name="SearchClearBtn"
+                                        Width="18"
+                                        Height="18"
+                                        CornerRadius="4"
+                                        Background="Transparent"
+                                        Cursor="Hand"
+                                        Visibility="Collapsed"
+                                        ToolTip="清除搜索">
+                                    <Image x:Name="SearchClearIcon"
+                                           Width="11"
+                                           Height="11"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Primary "+ 新建记录" button -->
+                    <Border x:Name="NewItemButton"
+                            Height="32"
+                            CornerRadius="8"
+                            Padding="11,0,12,0"
+                            Margin="0,0,6,0"
+                            Cursor="Hand"
+                            ToolTip="新建剪贴板文本 (Ctrl+N)">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="NewItemIcon"
+                                   Width="14"
+                                   Height="14"
+                                   Margin="0,0,5,0"
+                                   VerticalAlignment="Center" />
+                            <TextBlock Text="新建记录"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="White"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Inspector collapse toggle -->
+                    <ContentPresenter x:Name="InspectorToggleHost"
+                                      VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 2. Main 3-Pane Body (Sidebar 192 | Workspace: History + 5px Splitter + Inspector OR Settings) -->
+        <Grid x:Name="MainGrid" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="192" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left 192 DIP Sidebar -->
+            <v15:V15WinLibrarySidebarView x:Name="SidebarView" Grid.Column="0" />
+
+            <!-- Right Workspace Container -->
+            <Grid x:Name="WorkspaceGrid" Grid.Column="1">
+                <!-- History + 5px Splitter + clamp(330,48%,620) Inspector -->
+                <Grid x:Name="LibraryBodyGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="240" />
+                        <ColumnDefinition x:Name="SplitterColumn" Width="5" />
+                        <ColumnDefinition x:Name="InspectorColumn" Width="420" />
+                    </Grid.ColumnDefinitions>
+
+                    <v15:V15WinLibraryHistoryView x:Name="HistoryView" Grid.Column="0" />
+
+                    <!-- 5px Draggable Column Splitter -->
+                    <Border x:Name="SplitterThumb"
+                            Grid.Column="1"
+                            Background="Transparent"
+                            Cursor="SizeWE"
+                            Focusable="True"
+                            FocusVisualStyle="{x:Null}"
+                            ToolTip="拖动调整预览面板宽度（支持 ← / → 键）">
+                        <Border x:Name="SplitterLine"
+                                Width="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Stretch" />
+                    </Border>
+
+                    <v15:V15WinLibraryInspectorView x:Name="InspectorView" Grid.Column="2" />
+                </Grid>
+
+                <!-- Settings Page (fills Workspace when 高级设置 selected) -->
+                <v15:V15WinLibrarySettingsView x:Name="SettingsView" Visibility="Collapsed" />
+
+                <!-- Floating Toast Banner (.toast) with Undo -->
+                <Border x:Name="ToastBorder"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Margin="0,12,0,0"
+                        CornerRadius="13"
+                        BorderThickness="1"
+                        Padding="17,11,17,11"
+                        Opacity="0"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image x:Name="ToastIcon"
+                               Width="15"
+                               Height="15"
+                               Margin="0,0,9,0"
+                               VerticalAlignment="Center" />
+                        <TextBlock x:Name="ToastMessage"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="420"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="ToastUndoLink"
+                                   Text="撤销"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   TextDecorations="Underline"
+                                   Margin="9,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Cursor="Hand"
+                                   Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

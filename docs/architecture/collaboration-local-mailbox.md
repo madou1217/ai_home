@@ -1,9 +1,10 @@
 # Local session collaboration — initial protocol slice
 
-This is an opt-in, local Pull transport for the Collaboration domain, not a new
-Agent runtime. It does not create, resume, steer, wake, or attach to native
-sessions. Canonical Chat Runtime, native history, account and model routing
-remain unchanged.
+The first slice is an opt-in, local Pull transport for the Collaboration domain,
+not a new Agent runtime. Canonical Chat Runtime, native history, account and
+model routing remain unchanged. The second slice adds a session-bound Pi
+extension; see [Native Pi collaboration](collaboration-native-pi.md) for
+current binding, delivery, and upgrade semantics.
 
 ## Runtime inventory
 
@@ -48,7 +49,7 @@ For all MCP-compatible clients, the stdio command is equivalent to
 - collab_discover: enrolled members only; not online presence.
 - collab_send: immutable message and recipient, with caller-supplied request_id.
   Reusing the same ID and payload returns the original message; differing
-  content is rejected. No inference turn is triggered.
+  content is rejected. Sending itself does not start an inference turn; an explicitly enabled native adapter may consume the message.
 - collab_inbox: oldest 20 unacknowledged messages; repeatable until explicit ACK.
 - collab_reply: only the original recipient can reply; the target is derived
   from the original sender and the original message ID is retained.
@@ -80,15 +81,17 @@ DeepSeek Harness 0.2.2-rc.5 in a temporary npm install):
   unrelated participant status/ACK are rejected.
 - A disconnected Pi MCP client reconnects and sees a previously stored message.
 
-The validation calls actual installed protocol clients and tool executors,
+The initial validation calls actual installed protocol clients and tool executors,
 without model inference or mocking the transport. It does not prove autonomous
 LLM conversations, same-provider multi-instance coverage, live TUI injection,
 verified native Session binding, full DSH Web/TUI profile integration, remote
 execution, or WebUI integration. No automatic work is triggered, no permission
 grant is inferred from a message, and no credentials are written to source.
 
-Next integration boundaries: verified session identity and ownership,
-Canonical Chat Runtime queue endpoint, provider-native live push adapters,
-session-scoped MCP mounting/policy, remote transport and ACLs, retention and
-quotas, task graph and UI. Add those on top of the existing runtime rather
-than treating this local database as a second authoritative Session store.
+The subsequent Pi adapter adds runtime-reported native identity, local
+ownership fencing, session-scoped MCP mounting, and opt-in live delivery.
+Remaining integration boundaries include Canonical Chat Runtime queue endpoints,
+Codex/DSH native delivery adapters, centrally enforced MCP policy, remote
+transport and ACLs, retention and quotas, task graph and UI. Add those on top
+of the existing runtime rather than treating this database as a second
+authoritative Session store.

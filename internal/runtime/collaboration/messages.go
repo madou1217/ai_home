@@ -45,11 +45,11 @@ func (s *Store) Send(ctx context.Context, from Member, to, body, request, reply 
 	var err error
 	id := uuid.NewString()
 	if reply != "" {
-		result, err = s.db.ExecContext(ctx, `INSERT INTO messages(id,sender,recipient,request_id,body,reply_to)
+		result, err = s.queries().ExecContext(ctx, `INSERT INTO messages(id,sender,recipient,request_id,body,reply_to)
    SELECT ?,?,sender,?,?,id FROM messages WHERE id=? AND recipient=?
    ON CONFLICT(sender,request_id) DO NOTHING`, id, from.ID, request, body, reply, from.ID)
 	} else {
-		result, err = s.db.ExecContext(ctx, `INSERT INTO messages(id,sender,recipient,request_id,body)
+		result, err = s.queries().ExecContext(ctx, `INSERT INTO messages(id,sender,recipient,request_id,body)
    SELECT ?,?,id,?,? FROM members WHERE name=? AND id<>?
    ON CONFLICT(sender,request_id) DO NOTHING`, id, from.ID, request, body, to, from.ID)
 	}
@@ -59,7 +59,7 @@ func (s *Store) Send(ctx context.Context, from Member, to, body, request, reply 
 	if _, err = result.RowsAffected(); err != nil {
 		return Message{}, err
 	}
-	m, err := scanMessage(s.db.QueryRowContext(ctx, messageSelect+" WHERE m.sender=? AND m.request_id=?", from.ID, request))
+	m, err := scanMessage(s.queries().QueryRowContext(ctx, messageSelect+" WHERE m.sender=? AND m.request_id=?", from.ID, request))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, errors.New("recipient or original message not found")
 	}
@@ -73,7 +73,7 @@ func (s *Store) Send(ctx context.Context, from Member, to, body, request, reply 
 }
 
 func (s *Store) Inbox(ctx context.Context, member Member) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, messageSelect+" WHERE m.recipient=? AND m.acknowledged_at IS NULL ORDER BY m.seq LIMIT 20", member.ID)
+	rows, err := s.queries().QueryContext(ctx, messageSelect+" WHERE m.recipient=? AND m.acknowledged_at IS NULL ORDER BY m.seq LIMIT 20", member.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (s *Store) Inbox(ctx context.Context, member Member) ([]Message, error) {
 
 // Acknowledge means the recipient explicitly recorded receipt, not execution.
 func (s *Store) Acknowledge(ctx context.Context, member Member, id string) (Message, error) {
-	r, err := s.db.ExecContext(ctx, `UPDATE messages SET acknowledged_at=COALESCE(acknowledged_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=? AND recipient=?`, id, member.ID)
+	r, err := s.queries().ExecContext(ctx, `UPDATE messages SET acknowledged_at=COALESCE(acknowledged_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=? AND recipient=?`, id, member.ID)
 	if err != nil {
 		return Message{}, err
 	}
@@ -102,12 +102,12 @@ func (s *Store) Acknowledge(ctx context.Context, member Member, id string) (Mess
 	if n != 1 {
 		return Message{}, errors.New("message not found in your inbox")
 	}
-	return scanMessage(s.db.QueryRowContext(ctx, messageSelect+" WHERE m.id=? AND m.recipient=?", id, member.ID))
+	return scanMessage(s.queries().QueryRowContext(ctx, messageSelect+" WHERE m.id=? AND m.recipient=?", id, member.ID))
 }
 
 // Status returns a message only to one of its two participants.
 func (s *Store) Status(ctx context.Context, member Member, id string) (Message, error) {
-	m, err := scanMessage(s.db.QueryRowContext(ctx, messageSelect+" WHERE m.id=? AND (m.sender=? OR m.recipient=?)", id, member.ID, member.ID))
+	m, err := scanMessage(s.queries().QueryRowContext(ctx, messageSelect+" WHERE m.id=? AND (m.sender=? OR m.recipient=?)", id, member.ID, member.ID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, errors.New("message not found for this member")
 	}

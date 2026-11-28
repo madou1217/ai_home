@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -17,10 +18,12 @@ import (
 var memberName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type Member struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Harness string `json:"harness"`
-	Session string `json:"session"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Harness         string `json:"harness"`
+	Session         string `json:"session"`
+	NativeSessionID string `json:"nativeSessionId,omitempty"`
+	NativeConnected bool   `json:"nativeConnected"`
 }
 
 type credential struct {
@@ -100,7 +103,7 @@ func Authenticate(ctx context.Context, path string) (*Store, Member, error) {
 }
 
 func (s *Store) Members(ctx context.Context) ([]Member, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,name,harness,session FROM members ORDER BY name")
+	rows, err := s.queries().QueryContext(ctx, "SELECT m.id,m.name,m.harness,m.session,COALESCE(b.native_session_id,''),COALESCE(b.generation<>'' AND b.lease_until_ms>?,0) FROM members m LEFT JOIN native_bindings b ON b.member_id=m.id ORDER BY m.name", time.Now().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +111,7 @@ func (s *Store) Members(ctx context.Context) ([]Member, error) {
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err = rows.Scan(&m.ID, &m.Name, &m.Harness, &m.Session); err != nil {
+		if err = rows.Scan(&m.ID, &m.Name, &m.Harness, &m.Session, &m.NativeSessionID, &m.NativeConnected); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

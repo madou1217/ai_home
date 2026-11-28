@@ -10,7 +10,7 @@ import (
 
 func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(rt.stdout, "aih collab catalog | init <room-directory> | enroll <room-directory> <name> <harness> <session-label> | config <membership-file> <pi|codex|dsh> | mcp <membership-file>\nLocal durable pull mailbox; no automatic execution, native attach or remote authorization.")
+		_, err := fmt.Fprintln(rt.stdout, "aih collab catalog | init <room-directory> | enroll <room-directory> <name> <harness> <session-label> | config <membership-file> <pi|codex|dsh> | pi-extension <membership-file> | mcp <membership-file>\nLocal durable mailbox and opt-in native Pi connection; no automatic inference or remote authorization.")
 		return err
 	}
 	switch args[0] {
@@ -55,6 +55,43 @@ func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
 			return err
 		}
 		return collaboration.WriteConfig(rt.stdout, args[2], executable, args[1])
+	case "pi-extension":
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+		s, member, err := collaboration.Authenticate(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		if err = s.Close(); err != nil {
+			return err
+		}
+		if member.Harness != "pi" {
+			return fmt.Errorf("Pi extension requires a Pi enrollment")
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return collaboration.WritePiExtension(rt.stdout, executable, args[1])
+	case "watch-pi", "mcp-live":
+		expected := 3
+		if args[0] == "mcp-live" {
+			expected = 4
+		}
+		if len(args) != expected {
+			return errInvalidCommand
+		}
+		s, member, err := collaboration.Authenticate(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if args[0] == "watch-pi" {
+			return s.WatchNative(ctx, member, args[2], rt.stdin, rt.stdout)
+		}
+		identity := collaboration.NativeIdentity{SessionID: args[2], Generation: args[3]}
+		return collaboration.ServeNativeMCP(ctx, s, member, &identity, rt.stdin, rt.stdout)
 	case "mcp":
 		if len(args) != 2 {
 			return errInvalidCommand

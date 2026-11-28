@@ -32,11 +32,13 @@ CREATE TABLE messages (
  UNIQUE(sender,request_id)
 );
 CREATE INDEX inbox_idx ON messages(recipient,acknowledged_at,seq);
-PRAGMA user_version=1;
+` + nativeSchema + `
+PRAGMA user_version=2;
 `
 
 type Store struct {
 	db   *sql.DB
+	tx   *sql.Tx
 	room string
 }
 
@@ -115,6 +117,7 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 	u := url.URL{Scheme: "file", Path: uriPath}
 	params := u.Query()
 	params.Set("mode", "rw")
+	params.Set("_txlock", "immediate")
 	params.Add("_pragma", "busy_timeout(5000)")
 	params.Add("_pragma", "foreign_keys(1)")
 	u.RawQuery = params.Encode()
@@ -132,7 +135,11 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 		if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			return fail(err)
 		}
-		if version != 1 {
+		if version == 1 {
+			if err = migrateNativeBindings(ctx, db); err != nil {
+				return fail(err)
+			}
+		} else if version != 2 {
 			return fail(fmt.Errorf("unsupported collaboration schema %d", version))
 		}
 	}
@@ -140,3 +147,16 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+type queryStore interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *Store) queries() queryStore {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}

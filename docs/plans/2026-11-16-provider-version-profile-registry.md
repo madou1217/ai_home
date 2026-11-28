@@ -189,4 +189,4 @@ WebUI：
 - 上游版本门槛是**假阴性**，不能只靠 HTTP 状态判断；必须以“结果为空 + 版本复查”组合判定。
 - 远程 manifest 不可信：只提示，不自动切换 Profile。
 - 迁移期间会出现新旧缓存并存，必须保证只写一处、只读兼容。
-- 与并行会话的文件边界：实现时避开 `codexresponsesws`、`terminalsession`、peer adapters。
+- 与并行会话的文件边界：实现时避开 `codexresponsesws`、`terminalsession`。

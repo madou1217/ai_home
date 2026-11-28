@@ -21,8 +21,7 @@ export const NATIVE_RUNTIME_PROVIDERS = Object.freeze([
 ] as const);
 
 // API Key 账号能直接跑原生 CLI 的 provider：与后端 chat-runner-profile 的 apiKeyNativeReady 同源
-// （codex：config-sync 生成 model_providers；claude：ANTHROPIC_* 注入；gemini：GOOGLE_* 映射 +
-// ACP 显式认证）。其余 provider 的 API Key 账号没有原生凭据注入，legacy 也是走无状态代理而非原生会话。
+// （codex：config-sync 生成 model_providers；claude：ANTHROPIC_* 注入；gemini：GOOGLE_* 映射）。其余 provider 的 API Key 账号没有原生凭据注入，legacy 也是走无状态代理而非原生会话。
 export const API_KEY_NATIVE_READY_PROVIDERS: ReadonlySet<string> = new Set(['codex', 'claude', 'gemini']);
 
 const NATIVE_RUNTIME_PROVIDER_SET: ReadonlySet<string> = new Set(NATIVE_RUNTIME_PROVIDERS);

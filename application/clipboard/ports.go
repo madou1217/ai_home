@@ -18,6 +18,7 @@ type Store interface {
 	GetItemByIndex(ctx context.Context, oneBasedIndex int) (Item, bool, error)
 	SetPinned(ctx context.Context, id string, pinned bool) (Item, bool, error)
 	SoftDelete(ctx context.Context, id string, deletedAtMs int64) (bool, error)
+	Restore(ctx context.Context, id string) (Item, bool, error)
 	SoftDeleteAll(ctx context.Context, includePinned bool, deletedAtMs int64) (int, error)
 	Prune(ctx context.Context, retentionCutoffMs int64, maxItems int, softDeleteCutoffMs int64) (PruneStoreResult, error)
 	CountItems(ctx context.Context) (total int, pinned int, err error)

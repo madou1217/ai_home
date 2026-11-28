@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/madou1217/ai_home/internal/runtime/peer"
 	"github.com/madou1217/ai_home/internal/runtime/retention"
 	"github.com/madou1217/ai_home/internal/runtime/tokenrefreshdaemon"
 	"github.com/madou1217/ai_home/internal/runtime/usagedaemons"
@@ -31,12 +30,6 @@ type stubController struct {
 func (c *stubController) Status(context.Context) StatusReport {
 	return StatusReport{
 		GeneratedAt: 1_700_000_000_000,
-		Peer: &peer.DispatchDaemonState{
-			Running:    true,
-			IntervalMs: 3000,
-			Batch:      5,
-			TickCount:  7,
-		},
 		Retention: &retention.DaemonState{
 			Running:      true,
 			LogTickCount: 1,
@@ -124,7 +117,7 @@ func TestHandlerAuthMethodStatusAndTrigger(t *testing.T) {
 	if err := json.Unmarshal(recStatus.Body.Bytes(), &statusBody); err != nil {
 		t.Fatal(err)
 	}
-	if !statusBody.OK || statusBody.Status.Peer == nil || statusBody.Status.Peer.TickCount != 7 || statusBody.Status.TokenRefresh == nil || statusBody.Status.TokenRefresh.RefreshedCount != 3 {
+	if !statusBody.OK || statusBody.Status.TokenRefresh == nil || statusBody.Status.TokenRefresh.RefreshedCount != 3 {
 		t.Fatalf("unexpected status body: %+v", statusBody)
 	}
 
@@ -157,7 +150,7 @@ func TestHandlerAuthMethodStatusAndTrigger(t *testing.T) {
 
 	// 7) 重复 JSON 键或未知字段拒绝
 	recDup := httptest.NewRecorder()
-	reqDup := httptest.NewRequest(http.MethodPost, TriggerPath, strings.NewReader(`{"daemon":"peer","unknown":1}`))
+	reqDup := httptest.NewRequest(http.MethodPost, TriggerPath, strings.NewReader(`{"daemon":"logs","unknown":1}`))
 	reqDup.Header.Set("Authorization", "Bearer ok-token")
 	h.ServeHTTP(recDup, reqDup)
 	if recDup.Code != http.StatusBadRequest {

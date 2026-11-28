@@ -445,7 +445,7 @@ func (service *Service) Dispatch(ctx context.Context, dispatcher Dispatcher, id,
 	}
 	// Start 期间的 turn 事件可能已经先一步把卡片推进到 blocked/review；
 	// AttachWorkSession 只在卡片仍处于 queued 时才写 running，避免把失败覆盖成执行中。
-	attached, err := service.store.AttachWorkSession(ctx, requirement.ID, handle.SessionID, handle.PeerMessageID, handle.Assignment, now)
+	attached, err := service.store.AttachWorkSession(ctx, requirement.ID, handle.SessionID, handle.Assignment, now)
 	if err != nil {
 		return Requirement{}, err
 	}
@@ -472,7 +472,6 @@ func (service *Service) ResetToReady(ctx context.Context, id string, note string
 		requirement.ProgressNote = "重新排期"
 	}
 	requirement.SessionID = ""
-	requirement.PeerMessageID = ""
 	requirement.TurnID = ""
 	requirement.LastError = ""
 	requirement.UpdatedAt = service.Now()
@@ -501,7 +500,6 @@ func (service *Service) Cancel(ctx context.Context, dispatcher Dispatcher, id st
 	requirement.Progress = 0
 	requirement.ProgressNote = "已取消，等待重新调度"
 	requirement.SessionID = ""
-	requirement.PeerMessageID = ""
 	requirement.UpdatedAt = service.Now()
 	service.clearLoopMessage(requirement.ID)
 	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
@@ -673,7 +671,6 @@ func (service *Service) continueLoop(ctx context.Context, requirement Requiremen
 	requirement.LoopCount++
 	requirement.ProgressNote = fmt.Sprintf("循环第 %d 轮：%s", requirement.LoopCount, strings.TrimSpace(next))
 	requirement.SessionID = ""
-	requirement.PeerMessageID = ""
 	requirement.TurnID = ""
 	requirement.LastError = ""
 	requirement.UpdatedAt = service.Now()

@@ -7,7 +7,12 @@ import Foundation
 import PDFKit
 import QuartzCore
 
-// MARK: - Shared Toolbar Helper
+// MARK: - Flipped Scroll Document Helper & Shared Toolbar Helper
+
+/// Top-down flipped container for NSScrollView document views so scroll starts at top.
+final class LumenFlippedView: NSView {
+  override var isFlipped: Bool { true }
+}
 
 private func makeRendererToolbar(palette: LumenPalette, darkOverride: Bool = false) -> NSView {
   let bar = NSView()

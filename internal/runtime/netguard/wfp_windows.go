@@ -293,6 +293,8 @@ func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
 		if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
 			fmt.Fprintf(os.Stderr, "wfp redirect accept %s\n", conn.RemoteAddr())
 		}
+		_, _ = conn.Write([]byte("AIH_RELAY\n"))
+		time.Sleep(500 * time.Millisecond)
 		_ = conn.Close()
 	}
 }

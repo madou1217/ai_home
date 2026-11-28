@@ -1022,14 +1022,42 @@ public sealed class V15WinLibraryInspectorView : Border
     private UIElement BuildFilesHero(LumenClipboardItem item, V15WinContentIdentity identity, V15WinLibPalette p)
     {
         var stack = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Stretch };
-        stack.Children.Add(new Image
+        var thumb = LumenPreviewCache.Shared.GetImage($"v15-thumb-{item.Id}") ?? item.DecodeThumbnailImage();
+        if (thumb is not null)
         {
-            Width = 52,
-            Height = 52,
-            Source = V15WinGlyphs.IdentityImage(identity, _isDark),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 6, 0, 12)
-        });
+            LumenPreviewCache.Shared.StoreImage(thumb, $"v15-thumb-{item.Id}");
+            var thumbImg = new Image
+            {
+                Source = thumb,
+                MaxHeight = 220,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(thumbImg, BitmapScalingMode.HighQuality);
+            stack.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1),
+                BorderBrush = V15WinColor.Brush(p.Line),
+                Background = V15WinColor.Brush(p.Bg),
+                Padding = new Thickness(6),
+                Margin = new Thickness(0, 2, 0, 12),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                ClipToBounds = true,
+                Child = thumbImg
+            });
+        }
+        else
+        {
+            stack.Children.Add(new Image
+            {
+                Width = 52,
+                Height = 52,
+                Source = V15WinGlyphs.IdentityImage(identity, _isDark),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 12)
+            });
+        }
 
         var shown = item.SafeFiles.Take(6).ToList();
         foreach (var path in shown)

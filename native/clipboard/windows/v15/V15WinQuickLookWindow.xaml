@@ -13,20 +13,22 @@
         Topmost="True"
         ShowInTaskbar="False"
         AllowDrop="True"
+        Background="#f9fafc"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
     <shell:WindowChrome.WindowChrome>
-        <!-- 1px bottom glass keeps native Windows DWM drop shadow & Win11 rounded corners with zero legacy titlebar strip -->
+        <!-- Opaque custom chrome: GlassFrameThickness="0" + CornerRadius="0" avoids WPF SetWindowRgn / black DWM glass swapchain bug; Win11 DWM supplies DWMWCP_ROUND + shadow + DWMWA_BORDER_COLOR=NONE -->
         <shell:WindowChrome CaptionHeight="58"
-                            CornerRadius="19"
-                            GlassFrameThickness="0,0,0,1"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
                             ResizeBorderThickness="6"
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
     <Border x:Name="RootCard"
-            CornerRadius="19"
-            BorderThickness="1"
+            Background="#f9fafc"
+            CornerRadius="0"
+            BorderThickness="0"
             Padding="23"
             ClipToBounds="True">
         <Grid x:Name="CardGrid">

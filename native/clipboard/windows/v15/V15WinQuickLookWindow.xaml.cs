@@ -267,6 +267,8 @@ public partial class V15WinQuickLookWindow : Window
             {
                 RootCard.BeginAnimation(OpacityProperty, null);
                 RootCard.Opacity = 1.0;
+                CardGrid.BeginAnimation(OpacityProperty, null);
+                CardGrid.Opacity = 1.0;
             }
         };
     }
@@ -500,25 +502,30 @@ public partial class V15WinQuickLookWindow : Window
         var token = ++_transitionToken;
         _isClosing = false;
 
+        // Always keep RootCard opaque (Opacity = 1.0) so the #f9fafc / #171b25 surface is painted from frame 0 (never black).
+        RootCard.BeginAnimation(OpacityProperty, null);
+        RootCard.Opacity = 1.0;
+
         if (!wasAlreadyVisible && V15WinMotion.IsEnabled)
         {
-            RootCard.BeginAnimation(OpacityProperty, null);
-            RootCard.Opacity = 0.0;
+            CardGrid.BeginAnimation(OpacityProperty, null);
+            CardGrid.Opacity = 0.86;
         }
         else
         {
-            RootCard.BeginAnimation(OpacityProperty, null);
-            RootCard.Opacity = 1.0;
+            CardGrid.BeginAnimation(OpacityProperty, null);
+            CardGrid.Opacity = 1.0;
         }
 
         Show();
         Activate();
         Focus();
         ApplyWindowDwmRounding();
+        UpdateLayout();
 
         if (!wasAlreadyVisible && V15WinMotion.IsEnabled)
         {
-            var fade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(V15WinQLTokens.EnterDurationMs))
+            var fade = new DoubleAnimation(0.86, 1.0, TimeSpan.FromMilliseconds(V15WinQLTokens.EnterDurationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             };
@@ -526,10 +533,10 @@ public partial class V15WinQuickLookWindow : Window
             {
                 if (_transitionToken != token || _isClosing) return;
                 _enterWatchdogTimer.Stop();
-                RootCard.BeginAnimation(OpacityProperty, null);
-                RootCard.Opacity = 1.0;
+                CardGrid.BeginAnimation(OpacityProperty, null);
+                CardGrid.Opacity = 1.0;
             };
-            RootCard.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
+            CardGrid.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
             _enterWatchdogTimer.Start();
         }
     }
@@ -537,41 +544,24 @@ public partial class V15WinQuickLookWindow : Window
     public void CloseAnimated(bool restoreSourceFocus = true)
     {
         if (!IsVisible && !_isClosing) return;
-        var token = ++_transitionToken;
+        _ = ++_transitionToken;
         _isClosing = true;
 
         CancelTransientTimers();
         // Immediately stop media playback, cancel active parsing, and release session cache.
         TeardownActiveRenderer(clearSessionCache: true);
 
-        void FinishHide()
+        // Hide directly on opaque surface without fading RootCard to 0 (prevents black backing flash).
+        Hide();
+        _isClosing = false;
+        RootCard.BeginAnimation(OpacityProperty, null);
+        RootCard.Opacity = 1.0;
+        CardGrid.BeginAnimation(OpacityProperty, null);
+        CardGrid.Opacity = 1.0;
+        if (restoreSourceFocus)
         {
-            Hide();
-            _isClosing = false;
-            RootCard.BeginAnimation(OpacityProperty, null);
-            RootCard.Opacity = 1.0;
-            if (restoreSourceFocus)
-            {
-                RestoreCallerFocus();
-            }
+            RestoreCallerFocus();
         }
-
-        if (!V15WinMotion.IsEnabled)
-        {
-            FinishHide();
-            return;
-        }
-
-        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(V15WinQLTokens.ExitDurationMs))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
-        fade.Completed += (_, _) =>
-        {
-            if (_transitionToken != token) return;
-            FinishHide();
-        };
-        RootCard.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
     }
 
     private void RestoreCallerFocus()
@@ -694,15 +684,17 @@ public partial class V15WinQuickLookWindow : Window
 
     private void ApplyWindowDwmRounding()
     {
+        var p = V15WinQLTokens.Palette(_isDark);
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        _ = LumenWin32.ApplyDwmBackdrop(
-            hwnd,
-            _isDark,
-            LumenWin32.DWMSBT_NONE,
-            LumenWin32.DWMWCP_ROUND,
-            extendGlassFrame: false,
-            allowWin10AcrylicFallback: false);
+
+        // Opaque GPU surface: Win11 DWM rounded corners (DWMWCP_ROUND) + borderless rim (DWMWA_BORDER_COLOR=NONE)
+        // with zero glass frame extension and explicit opaque HwndTarget clear color (#f9fafc / #171b25).
+        LumenWin32.ApplyOpaqueDwmChrome(hwnd, _isDark, LumenWin32.DWMWCP_ROUND, hideBorder: true);
+        if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } ct)
+        {
+            ct.BackgroundColor = p.Surface;
+        }
     }
 
     // MARK: Theme, Header & Footer Binding
@@ -714,6 +706,9 @@ public partial class V15WinQuickLookWindow : Window
 
         Background = V15WinColor.Brush(p.Surface);
         RootCard.Background = V15WinColor.Brush(p.Surface);
+        RootCard.BorderThickness = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+            ? new Thickness(0)
+            : new Thickness(1);
         RootCard.BorderBrush = V15WinColor.Brush(p.CardRimBorder);
 
         TitleText.Foreground = V15WinColor.Brush(p.Ink);

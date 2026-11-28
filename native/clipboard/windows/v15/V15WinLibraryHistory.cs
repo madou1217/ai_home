@@ -413,7 +413,7 @@ internal sealed class V15WinLibraryListRow : Border
             return;
         }
 
-        if (identity.Family == V15WinContentFamily.Image)
+        if (identity.Family == V15WinContentFamily.Image || !string.IsNullOrEmpty(item.ThumbnailDataUrl))
         {
             var bmp = LumenPreviewCache.Shared.GetImage($"v15-thumb-{item.Id}")
                 ?? item.DecodeThumbnailImage();
@@ -422,8 +422,8 @@ internal sealed class V15WinLibraryListRow : Border
                 LumenPreviewCache.Shared.StoreImage(bmp, $"v15-thumb-{item.Id}");
                 _thumbBorder.Background = Brushes.Transparent;
                 _thumbBorder.BorderBrush = V15WinColor.Brush(V15WinColor.Hex(isDark ? "#ffffff22" : "#8498b528"));
-                _thumbImage.Width = double.NaN;
-                _thumbImage.Height = double.NaN;
+                _thumbImage.Width = V15WinLibTokens.History.RowThumbSize;
+                _thumbImage.Height = V15WinLibTokens.History.RowThumbSize;
                 _thumbImage.Stretch = Stretch.UniformToFill;
                 _thumbImage.Source = bmp;
                 _thumbImage.Visibility = Visibility.Visible;
@@ -858,18 +858,23 @@ internal sealed class V15WinLibraryGalleryCard : Border
             };
         }
 
-        if (identity.Family == V15WinContentFamily.Image)
+        if (identity.Family == V15WinContentFamily.Image || !string.IsNullOrEmpty(item.ThumbnailDataUrl))
         {
             var bmp = LumenPreviewCache.Shared.GetImage($"v15-thumb-{item.Id}") ?? item.DecodeThumbnailImage();
             if (bmp is not null)
             {
                 LumenPreviewCache.Shared.StoreImage(bmp, $"v15-thumb-{item.Id}");
+                var isPhoto = identity.Family == V15WinContentFamily.Image;
                 return new Border
                 {
                     CornerRadius = new CornerRadius(7),
                     ClipToBounds = true,
                     Background = V15WinColor.Brush(p.PreviewWellBg),
-                    Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill }
+                    Child = new Image
+                    {
+                        Source = bmp,
+                        Stretch = isPhoto ? Stretch.UniformToFill : Stretch.Uniform
+                    }
                 };
             }
         }

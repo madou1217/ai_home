@@ -270,6 +270,44 @@ public static class LumenWin32
     }
 
     /// <summary>
+    /// Applies Windows 11 DWM rounded corners (DWMWCP_ROUND), borderless frame (DWMWA_BORDER_COLOR = NONE),
+    /// dark/light immersive mode, and DWMSBT_NONE without extending glass into the client area —
+    /// guaranteeing a clean opaque GPU swapchain (never black) for modal windows like Quick Look.
+    /// </summary>
+    public static void ApplyOpaqueDwmChrome(
+        IntPtr hwnd,
+        bool darkMode,
+        int cornerPreference = DWMWCP_ROUND,
+        bool hideBorder = true)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var dark = darkMode ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            var corner = cornerPreference;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            if (hideBorder && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                var borderNone = unchecked((int)DWMWA_COLOR_NONE);
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(int));
+            }
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                var sbtNone = DWMSBT_NONE;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref sbtNone, sizeof(int));
+            }
+        }
+        catch
+        {
+            // Older Windows builds or basic RDP gracefully ignore Win11 DWM attributes.
+        }
+    }
+
+    /// <summary>
     /// Applies hardware-accelerated DWM Acrylic glass for non-activating Orbit windows on Windows 11
     /// (without AllowsTransparency / WS_EX_LAYERED):
     /// - Sets DWMWA_BORDER_COLOR = NONE (removes 1px white DWM border)

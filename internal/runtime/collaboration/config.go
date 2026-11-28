@@ -1,0 +1,49 @@
+package collaboration
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+)
+
+// WriteConfig renders a client-owned configuration fragment; it never modifies
+// a user's global config or leaks the membership token.
+func WriteConfig(w io.Writer, format, executable, membership string) error {
+	executable, err := filepath.Abs(executable)
+	if err != nil {
+		return err
+	}
+	membership, err = filepath.Abs(membership)
+	if err != nil {
+		return err
+	}
+	args := []string{"collab", "mcp", membership}
+	switch format {
+	case "pi":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": map[string]any{"command": executable, "args": args, "exposure": "direct"}}})
+	case "codex":
+		command, err := json.Marshal(executable)
+		if err != nil {
+			return err
+		}
+		argv, err := json.Marshal(args)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "[mcp_servers.collab]\ncommand = %s\nargs = %s\n", command, argv)
+		return err
+	case "dsh":
+		enc := yaml.NewEncoder(w)
+		defer enc.Close()
+		enc.SetIndent(2)
+		return enc.Encode([]any{map[string]any{"insert": []any{map[string]any{"id": "aih-collaboration", "name": "@deepseek-ai/dsh-mcp-client", "config": map[string]any{"serverName": "collab", "transport": "stdio", "command": executable, "args": args, "startupTimeoutMs": 15000, "failOnStartupError": true}}}}})
+	default:
+		return errors.New("config format must be pi, codex or dsh")
+	}
+}

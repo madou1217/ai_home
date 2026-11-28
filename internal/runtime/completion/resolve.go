@@ -21,12 +21,6 @@ var sessionPositionActions = map[string]bool{"resume": true, "fork": true}
 
 var modelValueFlags = map[string]string{"--model": "model", "-m": "model", "--model-alias": "alias"}
 
-var peerChannelCandidates = []namedSummary{
-	{Name: "native", Summary: "claude 的本机 UDS 协议（有投递语义）"},
-	{Name: "inject", Summary: "aih 代打进会话的 pane（等价用户手打）"},
-	{Name: "webui-chat", Summary: "WebUI chat runtime 的命令总线"},
-}
-
 var shellValueCandidates = []string{"zsh", "bash", "fish", "powershell", "sh", "cmd"}
 
 func at(values []string, index int) string {
@@ -81,12 +75,6 @@ func isManagedValueFlag(flag string, prior []string) bool {
 	}
 	if head == "clip" && (flag == "--kind" || flag == "--server") {
 		return true
-	}
-	if head == "peer" {
-		switch flag {
-		case "--channel", "--reply-to", "--mode":
-			return true
-		}
 	}
 	if isServerHead(head) && at(prior, 1) == "config" && at(prior, 2) == "set" {
 		return true
@@ -307,34 +295,6 @@ func resolveCompletion(words []string, context *resolverContext) []Candidate {
 			target.add(provider, describeProvider(provider), groupProvider, "")
 		}
 		return target.items
-	case "--channel":
-		if head == "peer" {
-			for _, row := range peerChannelCandidates {
-				target.add(row.Name, row.Summary, groupFlag, "")
-			}
-			return target.items
-		}
-	case "--target":
-		if head == "peer" && context.peerLister != nil {
-			for _, row := range context.peerLister(current) {
-				detail := strings.TrimSpace(row.Detail)
-				if detail == "" {
-					detail = "最近消息"
-				}
-				target.add(row.Value, detail, groupSession, detail)
-			}
-			return target.items
-		}
-	case "--reply-to":
-		if head == "peer" {
-			addPeerMessageIds(target, context, current)
-			return target.items
-		}
-	case "--mode":
-		if head == "peer" {
-			target.add("bypass", "告诉收件方这是 bypass 来源（仅 native 信封携带）", groupFlag, "")
-			return target.items
-		}
 	}
 
 	if lastPrior == "--account" {

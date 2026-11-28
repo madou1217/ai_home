@@ -18,7 +18,6 @@ var flagSummaries = map[string]string{
 	"--json":                "以 JSON 输出",
 	"--limit":               "最多返回多少条",
 	"--list":                "只列出，不进入",
-	"--mode":                "peer 的投递模式",
 	"--model":               "本次启动请求的模型名",
 	"--model-alias":         "本次启动的临时转发：请求 A 实际用 B",
 	"--mcp":                 "只启用列出的 MCP（逗号分隔；Codex / Claude）",

@@ -321,10 +321,6 @@ var docExamples = map[string]docExample{
 		Usage:   "aih shell doctor [--shell zsh] [--json]",
 		Example: "aih shell doctor --shell zsh",
 	},
-	"aih peer send": {
-		Usage:   "aih peer send <target> \"<正文>\" [--channel native]",
-		Example: "aih peer send build \"部署完成\"",
-	},
 	"aih clip pick": {
 		Usage:   "aih clip pick [--kind image] [--stdout]",
 		Example: "aih clip pick --kind image --stdout",
@@ -478,7 +474,6 @@ var docGroupNotes = map[string]string{
 	"aih workspace":     "workspace 只暴露显式目录；审批与命令通道是两条独立路径，不要把目录可见当成执行成功。",
 	"aih clip":          "剪贴板是跨设备总线：pick 负责选，sync 负责传，vim 负责在远端粘贴。图片走原始字节，不走文本转义。",
 	"aih backup":        "备份目标是 SSH 主机；run 增量、restore 回滚账号、recover 用本地快照兜底。",
-	"aih peer":          "peer 在会话之间投递消息；native 有投递语义，inject 等价用户手打，webui-chat 走聊天总线。",
 	"aih mcp":           "MCP 是宿主配置投影：add 登记、test 握手、enable 写配置；投影失败不会偷偷改宿主文件。",
 	"aih skill":         "skill 是原生指令包：install 安装并启用，enable/disable 只切投影状态。",
 	"aih plugin":        "plugin 是 AIH 自己的插件包体系：validate/pack 在本地，install 需要信任根，call 用于调试贡献项。",

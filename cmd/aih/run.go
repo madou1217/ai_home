@@ -180,6 +180,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if providerID == "app" || providerID == "--app" || providerID == "--application" {
 		return runAppCommand(ctx, arguments[1:], runtime)
 	}
+	if providerID == "collab" {
+		return runCollab(ctx, arguments[1:], runtime)
+	}
 	if providerID == "harness" {
 		return runHarness(arguments[1:], runtime)
 	}
@@ -207,9 +210,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	}
 	if providerID == "backup" {
 		return runBackup(ctx, arguments[1:], runtime)
-	}
-	if providerID == "peer" {
-		return runPeer(ctx, arguments[1:], runtime)
 	}
 	if providerID == "claude" && !commandNeedsNativeStore(providerID, arguments[1:]) {
 		configured, configErr := withClaudeGatewayConfig(ctx, runtime)

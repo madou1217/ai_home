@@ -637,16 +637,7 @@ func Current() Manifest {
 					httpRoute([]string{"GET"}, "/v0/webui/geo-resources"),
 				},
 			},
-			{
-				// peer 消息与 watch：浏览器入口由 Go 直接应答。
-				ID:              "webui.peer_messages",
-				ProductionOwner: "go",
-				MigrationState:  "go_owned",
-				GoRoutes: []Route{
-					httpRoute([]string{"GET"}, "/v0/webui/peer/messages"),
-				},
-			},
-			{
+						{
 				// 计划任务（列表/预览/记录/动作）：浏览器入口由 Go 直接应答。
 				ID:              "webui.scheduled_tasks",
 				ProductionOwner: "go",

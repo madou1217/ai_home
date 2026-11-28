@@ -563,7 +563,7 @@ public sealed class V15WinLibraryInspectorView : Border
         RenderSingleItem(item);
 
         // Hydrate full text asynchronously when truncated
-        if (item.TextTruncated && string.IsNullOrEmpty(item.Text))
+        if (item.TextTruncated == true && string.IsNullOrEmpty(item.Text))
         {
             var token = ++_asyncLoadToken;
             var id = item.Id;

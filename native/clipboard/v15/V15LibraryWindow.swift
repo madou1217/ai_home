@@ -323,18 +323,39 @@ private struct V15PaneTrackAnimation {
 /// Zero reuse of V7 view implementations (`ClipboardWorkspaceWindow`, `LumenWorkspaceViews`, `LumenTheme`).
 /// Reuses only the data & capability layer (`LumenClipboardStore`, `LumenClipboardAPI`, `LumenModels`,
 /// `LumenContentIdentity`, `LumenFormatters`, `LumenClassifier`, and temporary `LumenPreviewWindow` handoff).
-final class V15LibraryWindow: NSObject, NSWindowDelegate {
+final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   let window: NSWindow
   var onOpenOrbit: (() -> Void)?
+
+  private static let toolbarSidebarID = NSToolbarItem.Identifier("v15.library.sidebar")
+  private static let toolbarInspectorID = NSToolbarItem.Identifier("v15.library.inspector")
 
   private let hostWindow: V15LibraryHostWindow
   private let rootView = V15LibraryRootView()
   private let sidebarView = V15LibrarySidebarView()
+  private let appTopView = V15LibraryAppTopView()
   private let historyView = V15LibraryHistoryContainerView()
   private let settingsView = V15LibrarySettingsView()
   private let splitterView = V15LibrarySplitterView()
   private let inspectorView = V15LibraryInspectorView()
   private let toastView = V15ToastBannerView()
+
+  // Native titlebar pane-collapse controls (§17.3: keeps app-top 100% pure prototype markup)
+  private let sidebarToggleButton = V15LibraryIconButton(
+    glyph: .sidebarToggle,
+    glyphSize: 16,
+    size: NSSize(width: 30, height: 28),
+    cornerRadius: 7,
+    tooltip: "切换侧边栏 (⌘⌥S)"
+  )
+  private let inspectorToggleButton = V15LibraryIconButton(
+    glyph: .inspectorToggle,
+    glyphSize: 16,
+    size: NSSize(width: 30, height: 28),
+    cornerRadius: 7,
+    tooltip: "切换预览面板 (⌘⌥I)"
+  )
+  private var didInstallViewMenu = false
 
   private let store = LumenClipboardStore.shared
   private var storeObserverID: UUID?
@@ -389,6 +410,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
     hostWindow.title = "Lumen"
     hostWindow.titlebarAppearsTransparent = true
+    hostWindow.toolbarStyle = .unified
     hostWindow.isReleasedWhenClosed = false
     hostWindow.minSize = NSSize(
       width: V15LibTokens.Layout.minWindowWidth,
@@ -398,6 +420,13 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     hostWindow.onKeyEvent = { [weak self] event in
       self?.handleKeyEvent(event) ?? false
     }
+
+    let nativeToolbar = NSToolbar(identifier: "V15LibraryWindowToolbar")
+    nativeToolbar.delegate = self
+    nativeToolbar.displayMode = .iconOnly
+    nativeToolbar.showsBaselineSeparator = false
+    nativeToolbar.allowsUserCustomization = false
+    hostWindow.toolbar = nativeToolbar
     hostWindow.center()
 
     rootView.wantsLayer = true
@@ -408,6 +437,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     hostWindow.contentView = rootView
 
     rootView.addSubview(sidebarView)
+    rootView.addSubview(appTopView)
     rootView.addSubview(historyView)
     rootView.addSubview(settingsView)
     rootView.addSubview(splitterView)
@@ -428,11 +458,15 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     )
     inspectorView.setLockedLayoutWidth(inspectorWidthCurrent)
 
+    sidebarToggleButton.setExpandedState(true)
+    inspectorToggleButton.setExpandedState(true)
+
     bindCallbacks()
     bindObservers()
 
-    historyView.toolbar.setViewMode(viewMode)
-    historyView.toolbar.setSortMode(sortMode)
+    historyView.sectionHead.setViewMode(viewMode)
+    historyView.sectionHead.setSortMode(sortMode)
+    appTopView.setSection(activeSection)
     applyTheme()
     layoutPanes()
     rebuildDataAndUI(animateGalleryFLIP: false)
@@ -473,11 +507,91 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       selectSingleItem(id: targetID, scrollVisible: true)
     }
 
+    installViewMenuIfNeeded()
     applyTheme()
     layoutPanes()
     hostWindow.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
+
+  // MARK: NSToolbarDelegate (Native Titlebar Pane Toggles)
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [Self.toolbarSidebarID, .flexibleSpace, Self.toolbarInspectorID]
+  }
+
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [Self.toolbarSidebarID, .flexibleSpace, Self.toolbarInspectorID]
+  }
+
+  func toolbar(
+    _ toolbar: NSToolbar,
+    itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+    willBeInsertedIntoToolbar flag: Bool
+  ) -> NSToolbarItem? {
+    if itemIdentifier == Self.toolbarSidebarID {
+      let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+      item.label = "侧边栏"
+      item.view = sidebarToggleButton
+      return item
+    }
+    if itemIdentifier == Self.toolbarInspectorID {
+      let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+      item.label = "预览面板"
+      item.view = inspectorToggleButton
+      return item
+    }
+    return nil
+  }
+
+  private func installViewMenuIfNeeded() {
+    guard !didInstallViewMenu, let mainMenu = NSApp.mainMenu else { return }
+    didInstallViewMenu = true
+    let viewItem = NSMenuItem()
+    let viewMenu = NSMenu(title: "视图")
+
+    let orbitItem = NSMenuItem(title: "打开 Orbit 轨道", action: #selector(handleMenuOpenOrbit), keyEquivalent: "v")
+    orbitItem.keyEquivalentModifierMask = [.option]
+    orbitItem.target = self
+    viewMenu.addItem(orbitItem)
+
+    let themeItem = NSMenuItem(title: "切换浅色/深色主题", action: #selector(handleMenuToggleTheme), keyEquivalent: "D")
+    themeItem.keyEquivalentModifierMask = [.command, .shift]
+    themeItem.target = self
+    viewMenu.addItem(themeItem)
+
+    viewMenu.addItem(.separator())
+
+    let sideItem = NSMenuItem(title: "切换侧边栏", action: #selector(handleMenuToggleSidebar), keyEquivalent: "s")
+    sideItem.keyEquivalentModifierMask = [.command, .option]
+    sideItem.target = self
+    viewMenu.addItem(sideItem)
+
+    let inspItem = NSMenuItem(title: "切换预览面板", action: #selector(handleMenuToggleInspector), keyEquivalent: "i")
+    inspItem.keyEquivalentModifierMask = [.command, .option]
+    inspItem.target = self
+    viewMenu.addItem(inspItem)
+
+    viewMenu.addItem(.separator())
+
+    let settingsItem = NSMenuItem(title: "高级设置…", action: #selector(handleMenuOpenSettings), keyEquivalent: ",")
+    settingsItem.keyEquivalentModifierMask = [.command]
+    settingsItem.target = self
+    viewMenu.addItem(settingsItem)
+
+    viewItem.submenu = viewMenu
+    mainMenu.addItem(viewItem)
+  }
+
+  @objc private func handleMenuOpenOrbit() {
+    V15LibraryTooltipController.shared.hide()
+    onOpenOrbit?()
+  }
+
+  @objc private func handleMenuToggleTheme() { toggleTheme() }
+  @objc private func handleMenuToggleSidebar() { toggleSidebar() }
+  @objc private func handleMenuToggleInspector() { toggleInspector() }
+  @objc private func handleMenuOpenSettings() { selectSection(.settings) }
 
   // MARK: Callbacks & Reactive Store Wiring
 
@@ -486,35 +600,30 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       self?.selectSection(section)
     }
 
-    historyView.toolbar.onToggleSidebar = { [weak self] in
+    sidebarToggleButton.onAction = { [weak self] in
       self?.toggleSidebar()
     }
-    historyView.toolbar.onToggleInspector = { [weak self] in
+    inspectorToggleButton.onAction = { [weak self] in
       self?.toggleInspector()
     }
-    historyView.toolbar.onSearchChanged = { [weak self] query in
+
+    appTopView.onSearchChanged = { [weak self] query in
       guard let self else { return }
       self.searchQuery = query
       self.rebuildDataAndUI(animateGalleryFLIP: true)
     }
-    historyView.toolbar.onSortChanged = { [weak self] mode in
+    appTopView.onNewText = { [weak self] in
+      self?.openNewTextSheet()
+    }
+
+    historyView.sectionHead.onSortChanged = { [weak self] mode in
       guard let self else { return }
       self.sortMode = mode
       V15LibraryPrefs.sortMode = mode
       self.rebuildDataAndUI(animateGalleryFLIP: true)
     }
-    historyView.toolbar.onViewModeChanged = { [weak self] mode in
+    historyView.sectionHead.onViewModeChanged = { [weak self] mode in
       self?.switchViewMode(mode)
-    }
-    historyView.toolbar.onNewText = { [weak self] in
-      self?.openNewTextSheet()
-    }
-    historyView.toolbar.onToggleTheme = { [weak self] in
-      self?.toggleTheme()
-    }
-    historyView.toolbar.onOpenOrbit = { [weak self] in
-      V15LibraryTooltipController.shared.hide()
-      self?.onOpenOrbit?()
     }
 
     historyView.batchBar.onPreview = { [weak self] in self?.previewSelectedItems() }
@@ -597,13 +706,6 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       self.animateInspectorWidth(to: next, expanded: true)
     }
 
-    settingsView.onToggleSidebar = { [weak self] in
-      self?.toggleSidebar()
-    }
-    settingsView.onBackToLibrary = { [weak self] in
-      guard let self else { return }
-      self.selectSection(self.lastLibrarySection)
-    }
     settingsView.onClearAllHistory = { [weak self] in
       self?.clearAllHistory()
     }
@@ -676,12 +778,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
     // §17.3: Focus exits collapsed pane cleanly to its toggle button
     if !targetExpanded, let first = hostWindow.firstResponder as? NSView, first.isDescendant(of: sidebarView) {
-      let targetButton = activeSection == .settings ? settingsView.sidebarToggleButton : historyView.toolbar.sidebarToggleButton
-      hostWindow.makeFirstResponder(targetButton)
+      hostWindow.makeFirstResponder(sidebarToggleButton)
     }
     sidebarView.setCollapsedAccessibility(!targetExpanded)
-    historyView.toolbar.setPaneExpanded(sidebar: isSidebarExpanded, inspector: isInspectorExpanded)
-    settingsView.setSidebarExpanded(isSidebarExpanded)
+    sidebarToggleButton.setExpandedState(isSidebarExpanded)
 
     let targetW: CGFloat = targetExpanded ? V15LibTokens.Layout.sidebarWidth : 0
     let targetProgress: CGFloat = targetExpanded ? 1.0 : 0.0
@@ -717,11 +817,11 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     isInspectorExpanded = targetExpanded
 
     if !targetExpanded, let first = hostWindow.firstResponder as? NSView, first.isDescendant(of: inspectorView) {
-      hostWindow.makeFirstResponder(historyView.toolbar.inspectorToggleButton)
+      hostWindow.makeFirstResponder(inspectorToggleButton)
     }
     inspectorView.setCollapsedAccessibility(!targetExpanded)
     splitterView.setCollapsedOut(!targetExpanded)
-    historyView.toolbar.setPaneExpanded(sidebar: isSidebarExpanded, inspector: isInspectorExpanded)
+    inspectorToggleButton.setExpandedState(isInspectorExpanded)
 
     let bodyW = max(320, rootView.bounds.width - sidebarWidthCurrent)
     let expandedTargetW = V15LibTokens.Layout.clampedInspectorWidth(
@@ -828,12 +928,18 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     sidebarView.isHidden = (sideW <= 0.5 && !sidebarAnim.isRunning)
 
     let remainingW = max(120, totalW - sideW)
+    // Workspace `.app-top` spans full workspace width above `.app-body` (history|splitter|inspector) and `.settings`
+    let topH = V15LibraryAppTopView.preferredHeight
+    appTopView.frame = NSRect(x: sideW, y: 0, width: remainingW, height: topH)
+    let bodyY = topH
+    let bodyH = max(80, totalH - bodyY)
+
     if activeSection == .settings {
       historyView.isHidden = true
       splitterView.isHidden = true
       inspectorView.isHidden = true
       settingsView.isHidden = false
-      settingsView.frame = NSRect(x: sideW, y: 0, width: remainingW, height: totalH)
+      settingsView.frame = NSRect(x: sideW, y: bodyY, width: remainingW, height: bodyH)
       return
     }
 
@@ -845,11 +951,11 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     let splitW: CGFloat = (inspW > 0.5 || inspectorAnim.isRunning) ? round(V15LibTokens.Layout.splitterWidth * inspectorProgressCurrent) : 0
     let contentW = max(120, remainingW - inspW - splitW)
 
-    historyView.frame = NSRect(x: sideW, y: 0, width: contentW, height: totalH)
-    splitterView.frame = NSRect(x: sideW + contentW, y: 0, width: splitW, height: totalH)
+    historyView.frame = NSRect(x: sideW, y: bodyY, width: contentW, height: bodyH)
+    splitterView.frame = NSRect(x: sideW + contentW, y: bodyY, width: splitW, height: bodyH)
     splitterView.isHidden = (splitW <= 0.5 && !inspectorAnim.isRunning)
 
-    inspectorView.frame = NSRect(x: sideW + contentW + splitW, y: 0, width: inspW, height: totalH)
+    inspectorView.frame = NSRect(x: sideW + contentW + splitW, y: bodyY, width: inspW, height: bodyH)
     inspectorView.isHidden = (inspW <= 0.5 && !inspectorAnim.isRunning)
   }
 
@@ -864,6 +970,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       lastLibrarySection = section
     }
     sidebarView.setActiveSection(section, animated: true)
+    appTopView.setSection(section)
+    inspectorToggleButton.setEnabled(section != .settings)
 
     if section == .settings {
       settingsView.syncFromStore(animated: false)
@@ -882,7 +990,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     V15LibraryTooltipController.shared.hide()
     viewMode = mode
     V15LibraryPrefs.viewMode = mode
-    historyView.toolbar.setViewMode(mode)
+    historyView.sectionHead.setViewMode(mode)
     rebuildDataAndUI(animateGalleryFLIP: true)
     if let id = primarySelectedID {
       historyView.scrollToItem(id: id)
@@ -921,18 +1029,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       }
     }
 
-    // Sort
+    // Sort (`paste-lumen-v15.html` `.viewtools select`: 最新优先 / 最早优先 / 按标题)
     switch sortMode {
     case .newest:
       filtered.sort { ($0.lastSeenAtMs > 0 ? $0.lastSeenAtMs : $0.createdAtMs) > ($1.lastSeenAtMs > 0 ? $1.lastSeenAtMs : $1.createdAtMs) }
     case .oldest:
       filtered.sort { ($0.lastSeenAtMs > 0 ? $0.lastSeenAtMs : $0.createdAtMs) < ($1.lastSeenAtMs > 0 ? $1.lastSeenAtMs : $1.createdAtMs) }
-    case .sizeDesc:
-      filtered.sort { $0.byteSize > $1.byteSize }
-    case .sourceAsc:
-      filtered.sort { $0.sourceLabel.localizedStandardCompare($1.sourceLabel) == .orderedAscending }
-    case .kindAsc:
-      filtered.sort { $0.contentIdentity.displayName.localizedStandardCompare($1.contentIdentity.displayName) == .orderedAscending }
+    case .titleAsc:
+      filtered.sort { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
     }
 
     visibleItems = filtered
@@ -949,7 +1053,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       primarySelectedID = any.id
     }
 
-    historyView.toolbar.setHeading(activeSection.title, count: visibleItems.count)
+    appTopView.setSection(activeSection)
+    historyView.sectionHead.configure(heading: activeSection.sectionHeading, count: visibleItems.count)
     syncSelectionToViews(animateGalleryFLIP: animateGalleryFLIP)
   }
 
@@ -990,8 +1095,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       activeSection = .all
       lastLibrarySection = .all
       searchQuery = ""
-      historyView.toolbar.setSearchQuery("")
+      appTopView.setSearchQuery("")
       sidebarView.setActiveSection(.all, animated: false)
+      appTopView.setSection(.all)
       rebuildDataAndUI(animateGalleryFLIP: false)
     }
     guard visibleItems.contains(where: { $0.id == id }) else { return }
@@ -1346,11 +1452,27 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       if activeSection == .settings {
         selectSection(lastLibrarySection)
       }
-      historyView.toolbar.focusSearch()
+      appTopView.focusSearch()
       return true
     }
     if flags == [.command] && chars == "n" {
       openNewTextSheet()
+      return true
+    }
+    if flags == [.command] && chars == "," {
+      selectSection(.settings)
+      return true
+    }
+    if flags == [.command, .shift] && chars == "d" {
+      toggleTheme()
+      return true
+    }
+    if flags == [.command, .option] && chars == "s" {
+      toggleSidebar()
+      return true
+    }
+    if flags == [.command, .option] && chars == "i" {
+      toggleInspector()
       return true
     }
     if flags == [.option] && chars == "v" {
@@ -1371,7 +1493,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       }
       if !searchQuery.isEmpty {
         searchQuery = ""
-        historyView.toolbar.setSearchQuery("")
+        appTopView.setSearchQuery("")
         rebuildDataAndUI(animateGalleryFLIP: true)
         return true
       }
@@ -1390,6 +1512,12 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
     if activeSection == .settings {
       return false
+    }
+
+    // `/` shortcut (`<kbd>/</kbd>` in `.search`) focuses search box
+    if flags.isEmpty && chars == "/" {
+      appTopView.focusSearch()
+      return true
     }
 
     if flags == [.command] && chars == "a" {
@@ -1490,6 +1618,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     CATransaction.commit()
 
     sidebarView.applyTheme(isDark: dark)
+    appTopView.applyTheme(isDark: dark)
+    sidebarToggleButton.applyTheme(isDark: dark)
+    inspectorToggleButton.applyTheme(isDark: dark)
     historyView.applyTheme(isDark: dark)
     splitterView.applyTheme(isDark: dark)
     inspectorView.applyTheme(isDark: dark)

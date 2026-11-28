@@ -432,14 +432,14 @@ final class V15LibrarySidebarView: NSView {
     scrollView.documentView = scrollDocView
     innerHost.addSubview(scrollView)
 
-    // Group 1: 资料库 (所有 / 已固定 / 最近)
+    // Group 1: 资料库 (所有记录 / 已固定 / 最近记录)
     libraryGroupLabel = makeGroupLabel("资料库")
     scrollDocView.addSubview(libraryGroupLabel)
 
     let libraryEntries: [(V15LibraryNavSection, String, V15LibGlyph)] = [
-      (.all, "所有", .allItems),
+      (.all, "所有记录", .allItems),
       (.pinned, "已固定", .pin),
-      (.recent, "最近", .clock)
+      (.recent, "最近记录", .clock)
     ]
     for (sec, title, glyph) in libraryEntries {
       let btn = makeNavButton(section: sec, title: title, iconKind: .libGlyph(glyph))
@@ -447,20 +447,20 @@ final class V15LibrarySidebarView: NSView {
       libraryButtons.append(btn)
     }
 
-    // Group 2: 内容类型 (10 logical categories with semantic icons & counts)
+    // Group 2: 内容类型 (`paste-lumen-v15.html` `orbitTypes.slice(1)` -> 9 concrete categories, excluding 全部)
     typesGroupLabel = makeGroupLabel("内容类型")
     scrollDocView.addSubview(typesGroupLabel)
 
-    for category in LumenLogicalCategory.allCases {
+    for category in LumenLogicalCategory.filterableCategories {
       let sec = V15LibraryNavSection.category(category)
       let btn = makeNavButton(section: sec, title: category.label, iconKind: .category(category))
       scrollDocView.addSubview(btn)
       typeButtons.append(btn)
     }
 
-    // Bottom pinned: ONLY 偏好设置 (strictly zero status block / footer, A54)
+    // Bottom pinned: ONLY 高级设置 (strictly zero status block / footer, A54)
     innerHost.addSubview(bottomArea)
-    settingsButton = makeNavButton(section: .settings, title: "偏好设置", iconKind: .libGlyph(.settings))
+    settingsButton = makeNavButton(section: .settings, title: "高级设置", iconKind: .libGlyph(.settings))
     settingsButton.setCount(nil)
     bottomArea.addSubview(settingsButton)
 
@@ -522,9 +522,8 @@ final class V15LibrarySidebarView: NSView {
     navButtons[.all]?.setCount(all)
     navButtons[.pinned]?.setCount(pinned)
     navButtons[.recent]?.setCount(recent)
-    for cat in LumenLogicalCategory.allCases {
-      let c = cat == .all ? all : (byCategory[cat] ?? 0)
-      navButtons[.category(cat)]?.setCount(c)
+    for cat in LumenLogicalCategory.filterableCategories {
+      navButtons[.category(cat)]?.setCount(byCategory[cat] ?? 0)
     }
   }
 

@@ -12,13 +12,33 @@ enum V15LibraryNavSection: Equatable, Hashable {
   case category(LumenLogicalCategory)
   case settings
 
-  var title: String {
+  /// Source: `paste-lumen-v15.html` `$('appTop')` `<h1>` page title
+  var pageTitle: String {
     switch self {
-    case .all: return "所有记录"
+    case .all: return "剪贴板历史"
     case .pinned: return "已固定"
-    case .recent: return "最近"
+    case .recent: return "最近记录"
     case .category(let cat): return cat.label
-    case .settings: return "偏好设置"
+    case .settings: return "高级设置"
+    }
+  }
+
+  /// Source: `paste-lumen-v15.html` `$('appTop')` `<div class="sub">`
+  var pageSubtitle: String {
+    switch self {
+    case .settings: return "让每一次呼出，都符合你的习惯。"
+    default: return "所有灵感，触手可及。"
+    }
+  }
+
+  /// Source: `paste-lumen-v15.html` `.section-head h2`
+  var sectionHeading: String {
+    switch self {
+    case .all: return "全部内容"
+    case .pinned: return "固定收藏"
+    case .recent: return "近期内容"
+    case .category(let cat): return cat.label
+    case .settings: return "高级设置"
     }
   }
 }
@@ -28,20 +48,17 @@ enum V15LibraryViewMode: String {
   case gallery
 }
 
+/// Source: `paste-lumen-v15.html` `.section-head .viewtools select`
 enum V15LibrarySortMode: String, CaseIterable {
   case newest
   case oldest
-  case sizeDesc
-  case sourceAsc
-  case kindAsc
+  case titleAsc
 
   var label: String {
     switch self {
     case .newest: return "最新优先"
     case .oldest: return "最早优先"
-    case .sizeDesc: return "按大小"
-    case .sourceAsc: return "按来源"
-    case .kindAsc: return "按类型"
+    case .titleAsc: return "按标题"
     }
   }
 }
@@ -197,6 +214,15 @@ enum V15LibTokens {
     let codeWellBg: NSColor
     let codeText: NSColor
     let codeLineNumber: NSColor
+    /// Source: `paste-lumen-v15.html` `.search` (`--surface` `#fff`/`#1c293c`, `--line` `#e6ebf2`/`#2c3c52`, icon `#8292aa`, `kbd` `#edf1f7`/`#8a98ad` dark `#2b3a51`/`#a2b3cf`)
+    let searchBg: NSColor
+    let searchBorder: NSColor
+    let searchIconColor: NSColor
+    let searchKbdBg: NSColor
+    let searchKbdFg: NSColor
+    /// Source: `paste-lumen-v15.html` `.viewtools .iconbtn.on` (light `#dfe7fa`/`#5276ce`, dark `#2b4166`/`#b2c7ff`)
+    let viewToolOnBg: NSColor
+    let viewToolOnFg: NSColor
   }
 
   static let light = Palette(
@@ -233,7 +259,14 @@ enum V15LibTokens {
     previewWellBg: V15Color.hex("#edf0f6"),
     codeWellBg: V15Color.hex("#1b2537"),
     codeText: V15Color.hex("#e2ecff"),
-    codeLineNumber: V15Color.hex("#6a7d9d")
+    codeLineNumber: V15Color.hex("#6a7d9d"),
+    searchBg: V15Color.hex("#ffffff"),
+    searchBorder: V15Color.hex("#e6ebf2"),
+    searchIconColor: V15Color.hex("#8292aa"),
+    searchKbdBg: V15Color.hex("#edf1f7"),
+    searchKbdFg: V15Color.hex("#8a98ad"),
+    viewToolOnBg: V15Color.hex("#dfe7fa"),
+    viewToolOnFg: V15Color.hex("#5276ce")
   )
 
   static let dark = Palette(
@@ -270,7 +303,14 @@ enum V15LibTokens {
     previewWellBg: V15Color.hex("#202531"),
     codeWellBg: V15Color.hex("#121927"),
     codeText: V15Color.hex("#e2ecff"),
-    codeLineNumber: V15Color.hex("#6a7d9d")
+    codeLineNumber: V15Color.hex("#6a7d9d"),
+    searchBg: V15Color.hex("#1c293c"),
+    searchBorder: V15Color.hex("#2c3c52"),
+    searchIconColor: V15Color.hex("#8292aa"),
+    searchKbdBg: V15Color.hex("#2b3a51"),
+    searchKbdFg: V15Color.hex("#a2b3cf"),
+    viewToolOnBg: V15Color.hex("#2b4166"),
+    viewToolOnFg: V15Color.hex("#b2c7ff")
   )
 
   static func palette(isDark: Bool) -> Palette {
@@ -342,35 +382,87 @@ enum V15LibTokens {
     static let groupLabelKern: CGFloat = 0.8 // 0.08em * 10pt
   }
 
-  // MARK: Toolbar & Search Tokens
+  // MARK: App-Top, Search, Primary Button & Section-Head Tokens
 
   enum Toolbar {
-    /// Source: `lumen-v15-exact-tokens.md` `.app-top { padding: 23px 27px 18px; gap: 12px }`
+    /// Source: `paste-lumen-v15.html` `.app-top { padding: 23px 27px 18px; gap: 12px }`
     static let paddingTop: CGFloat = 23
     static let paddingRight: CGFloat = 27
     static let paddingBottom: CGFloat = 18
     static let paddingLeft: CGFloat = 27
     static let gap: CGFloat = 12
-    /// Source: `lumen-v15-exact-tokens.md` `.native-search { height: 32px; padding: 6px 8px; border-radius: 8px; width: clamp(140px, 19vw, 285px) }`
-    static let searchHeight: CGFloat = 32
-    static let searchPaddingV: CGFloat = 6
-    static let searchPaddingH: CGFloat = 8
-    static let searchCornerRadius: CGFloat = 8
-    static let searchMinWidth: CGFloat = 140
-    static let searchMaxWidth: CGFloat = 285
-    static let searchWidthRatio: CGFloat = 0.19
+    /// Source: `paste-lumen-v15.html` `.app-top .actions { gap: 9px }`
+    static let actionsGap: CGFloat = 9
+
+    /// Source: `paste-lumen-v15.html` `.app-top h1` -> final effective `23px`, weight `650`, `letter-spacing: -.055em`, `line-height: 1.1`
+    static let titleFontSize: CGFloat = 23
+    static let titleKern: CGFloat = -1.265 // -0.055em * 23pt
+    static let titleLineHeightMultiple: CGFloat = 1.1
+    /// Source: `paste-lumen-v15.html` `.app-top .sub` -> `12px`, `var(--muted)`, `margin-top: 6px`
+    static let subFontSize: CGFloat = 12
+    static let subMarginTop: CGFloat = 6
+
+    /// Source: `paste-lumen-v15.html` `.search` -> `background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 218px; gap: 8px`
+    static let searchWidth: CGFloat = 218
+    static let searchMinWidth: CGFloat = 135
+    static let searchHeight: CGFloat = 36
+    static let searchPaddingV: CGFloat = 9
+    static let searchPaddingH: CGFloat = 11
+    static let searchGap: CGFloat = 8
+    static let searchCornerRadius: CGFloat = 10
+    static let searchKbdCornerRadius: CGFloat = 6
+    static let searchKbdFontSize: CGFloat = 10.5
     static let searchFocusBorder = V15Color.hex("#8ea1ec")
     static let searchFocusRing = V15Color.hex("#8095ee50")
+
+    /// Source: `paste-lumen-v15.html` `.primary` ("新建记录") ->
+    /// `background: #5279df` (hover `#3e65cf`), white text, `padding: 9px 14px`, `border-radius: 10px`,
+    /// `font-size: 12px`, weight `600`, `gap: 7px`, `box-shadow: 0 4px 10px #5379de25` (hover `0 7px 18px #5379de40`)
+    static let primaryBg = V15Color.hex("#5279df")
+    static let primaryHoverBg = V15Color.hex("#3e65cf")
+    static let primaryPaddingV: CGFloat = 9
+    static let primaryPaddingH: CGFloat = 14
+    static let primaryCornerRadius: CGFloat = 10
+    static let primaryFontSize: CGFloat = 12
+    static let primaryGap: CGFloat = 7
+    static let primaryGlyphSize: CGFloat = 15
+    static let primaryHeight: CGFloat = 36
+    static let primaryShadow = V15ShadowSpec(
+      offsetX: 0,
+      offsetY: 4,
+      blurRadius: 10,
+      color: V15Color.hex("#5379de25")
+    )
+    static let primaryHoverShadow = V15ShadowSpec(
+      offsetX: 0,
+      offsetY: 7,
+      blurRadius: 18,
+      color: V15Color.hex("#5379de40")
+    )
+
+    /// Source: `paste-lumen-v15.html` `.section-head` & `.viewtools` ->
+    /// `display: flex; justify-content: space-between; gap: 9px; margin: 0 0 12px`
+    /// `h2: 14px / -0.02em`, `small: 11px / margin-left 6px`
+    /// `.viewtools`: `gap: 5px`, `select: 11px / max-width 100px`, `.iconbtn`: `30×30 / radius 9`
+    static let sectionHeadGap: CGFloat = 9
+    static let sectionHeadMarginBottom: CGFloat = 12
+    static let sectionHeadHeight: CGFloat = 30
+    static let sectionH2FontSize: CGFloat = 14
+    static let sectionH2Kern: CGFloat = -0.28 // -0.02em * 14pt
+    static let sectionCountFontSize: CGFloat = 11
+    static let sectionCountMarginLeft: CGFloat = 6
+    static let viewToolsGap: CGFloat = 5
+    static let viewToolsSortFontSize: CGFloat = 11
+    static let viewToolsSortMaxWidth: CGFloat = 100
+    static let viewToolsIconBtnSize: CGFloat = 30
+    static let viewToolsIconBtnRadius: CGFloat = 9
+    static let viewToolsIconGlyphSize: CGFloat = 16
+
     /// Source: `paste-lumen-v15.html` `.nicon` & `README-Lumen-V15.md` §13.1
     static let iconButtonSize: CGFloat = 32
     static let iconButtonRadius: CGFloat = 9
     static let iconGlyphSize: CGFloat = 17
     static let pressScale: CGFloat = 0.91
-    /// Source: `paste-lumen-v15.html` `.view-toggle`
-    static let viewTogglePadding: CGFloat = 2
-    static let viewToggleRadius: CGFloat = 8
-    static let viewToggleButtonW: CGFloat = 29
-    static let viewToggleButtonH: CGFloat = 26
     static let viewToggleActiveShadow = V15ShadowSpec(
       offsetX: 0,
       offsetY: 1,
@@ -1107,9 +1199,6 @@ final class V15LibraryIconButton: NSView {
       width: glyphSize,
       height: glyphSize
     )
-    if isPillSegment && isActive {
-      V15Materials.applyShadow(to: bgLayer, spec: V15LibTokens.Toolbar.viewToggleActiveShadow, cornerRadius: cornerRadius)
-    }
     CATransaction.commit()
   }
 
@@ -1234,11 +1323,12 @@ final class V15LibraryIconButton: NSView {
         fgColor = p.secondaryText
       }
     } else if isPillSegment {
+      // Source: `paste-lumen-v15.html` `.viewtools .iconbtn` / `.iconbtn.on`
       if isActive {
-        bgColor = p.bg
-        fgColor = p.accent
+        bgColor = p.viewToolOnBg
+        fgColor = p.viewToolOnFg
       } else if isHovered {
-        bgColor = p.iconHoverBg.withAlphaComponent(0.10)
+        bgColor = V15Color.hex("#8096bb18")
         fgColor = p.ink
       } else {
         bgColor = .clear
@@ -1259,11 +1349,7 @@ final class V15LibraryIconButton: NSView {
     CATransaction.setDisableActions(!useAnim)
     CATransaction.setAnimationDuration(0.16)
     bgLayer.backgroundColor = bgColor.cgColor
-    if isPillSegment && isActive {
-      V15Materials.applyShadow(to: bgLayer, spec: V15LibTokens.Toolbar.viewToggleActiveShadow, cornerRadius: cornerRadius)
-    } else {
-      V15Materials.clearShadow(on: bgLayer)
-    }
+    V15Materials.clearShadow(on: bgLayer)
     let scale: CGFloat = isPressed ? V15LibTokens.Toolbar.pressScale : 1.0
     if let l = layer {
       let cx = bounds.midX

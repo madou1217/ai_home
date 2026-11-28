@@ -13,15 +13,6 @@ import QuartzCore
 final class V15LibrarySettingsView: NSView {
   override var isFlipped: Bool { true }
 
-  private let topBar = V15FlippedContainerView()
-  private let topLineLayer = CALayer()
-  let sidebarToggleButton = V15LibraryIconButton(
-    glyph: .sidebarToggle,
-    tooltip: "切换侧边栏"
-  )
-  private let headerTitleLabel = NSTextField(labelWithString: "偏好设置")
-  private let backButton = NSButton(title: "返回记录", target: nil, action: nil)
-
   private let scrollView = NSScrollView()
   private let docView = V15FlippedContainerView()
   private let centerColumn = V15FlippedContainerView()
@@ -55,34 +46,12 @@ final class V15LibrarySettingsView: NSView {
 
   private var isDark = false
 
-  var onToggleSidebar: (() -> Void)?
-  var onBackToLibrary: (() -> Void)?
   var onClearAllHistory: (() -> Void)?
   var onToast: ((String) -> Void)?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-
-    topBar.wantsLayer = true
-    topBar.layer?.addSublayer(topLineLayer)
-    addSubview(topBar)
-
-    sidebarToggleButton.onAction = { [weak self] in self?.onToggleSidebar?() }
-    topBar.addSubview(sidebarToggleButton)
-
-    headerTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-    headerTitleLabel.isBordered = false
-    headerTitleLabel.drawsBackground = false
-    headerTitleLabel.isEditable = false
-    headerTitleLabel.isSelectable = false
-    topBar.addSubview(headerTitleLabel)
-
-    backButton.bezelStyle = .rounded
-    backButton.controlSize = .small
-    backButton.target = self
-    backButton.action = #selector(handleBack)
-    topBar.addSubview(backButton)
 
     scrollView.hasVerticalScroller = true
     scrollView.hasHorizontalScroller = false
@@ -104,23 +73,7 @@ final class V15LibrarySettingsView: NSView {
 
   override func layout() {
     super.layout()
-    let w = bounds.width
-    let h = bounds.height
-    let topH = V15LibraryToolbarView.preferredHeight
-
-    topBar.frame = NSRect(x: 0, y: 0, width: w, height: topH)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    topLineLayer.frame = CGRect(x: 0, y: max(0, topH - 1), width: w, height: 1)
-    CATransaction.commit()
-
-    let cy = V15LibTokens.Toolbar.paddingTop + V15LibTokens.Toolbar.searchHeight * 0.5
-    let btnS = V15LibTokens.Toolbar.iconButtonSize
-    sidebarToggleButton.frame = NSRect(x: V15LibTokens.Toolbar.paddingLeft, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    headerTitleLabel.frame = NSRect(x: sidebarToggleButton.frame.maxX + 12, y: cy - 10, width: 160, height: 20)
-    backButton.frame = NSRect(x: w - V15LibTokens.Toolbar.paddingRight - 76, y: cy - 12, width: 76, height: 24)
-
-    scrollView.frame = NSRect(x: 0, y: topH, width: w, height: max(80, h - topH))
+    scrollView.frame = bounds
     layoutDocument(viewportWidth: scrollView.contentView.bounds.width, viewportHeight: scrollView.contentView.bounds.height)
   }
 
@@ -438,10 +391,6 @@ final class V15LibrarySettingsView: NSView {
     }
   }
 
-  func setSidebarExpanded(_ expanded: Bool) {
-    sidebarToggleButton.setExpandedState(expanded)
-  }
-
   func applyTheme(isDark: Bool) {
     self.isDark = isDark
     let p = V15LibTokens.palette(isDark: isDark)
@@ -449,11 +398,8 @@ final class V15LibrarySettingsView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = p.bg.cgColor
-    topLineLayer.backgroundColor = p.line.cgColor
     CATransaction.commit()
 
-    headerTitleLabel.textColor = p.ink
-    sidebarToggleButton.applyTheme(isDark: isDark)
     clearHistoryButton.contentTintColor = p.danger
 
     for h in sectionHeaders {
@@ -472,10 +418,6 @@ final class V15LibrarySettingsView: NSView {
   }
 
   // MARK: Actions
-
-  @objc private func handleBack() {
-    onBackToLibrary?()
-  }
 
   @objc private func handleThemePopup() {
     let mode: LumenVisualPreferences.ThemeMode = themePopup.indexOfSelectedItem == 1 ? .dark : .light

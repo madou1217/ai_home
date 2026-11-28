@@ -3,11 +3,12 @@ import CoreGraphics
 import Foundation
 import QuartzCore
 
-// MARK: - V15 Library Search Input Box (.native-search)
+// MARK: - V15 Library Search Input Box (.search)
 
-/// Search input matching `lumen-v15-exact-tokens.md` `.native-search`:
-/// `height: 32; padding: 6 8; border-radius: 8; width: clamp(140, 19vw, 285);`
-/// `background: var(--a-panel); border: 1px solid var(--a-line);`
+/// Search input matching `paste-lumen-v15.html` `.search`:
+/// `background: var(--surface); border: 1px solid var(--line); border-radius: 10px;`
+/// `padding: 9px 11px; width: 218px; gap: 8px; icon: #8292aa; placeholder: "搜索剪贴板…";`
+/// right `<kbd>/</kbd>` (`#8a98ad` on `#edf1f7`, dark `#a2b3cf` on `#2b3a51`).
 private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
   override var isFlipped: Bool { true }
 
@@ -22,7 +23,8 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
     cornerRadius: 5,
     tooltip: "清除搜索"
   )
-  private let shortcutHint = NSTextField(labelWithString: "⌘F")
+  private let kbdPill = V15FlippedContainerView()
+  private let kbdLabel = NSTextField(labelWithString: "/")
 
   private var isDark = false
   private var isFocused = false
@@ -31,7 +33,12 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
   var onEscapePressed: (() -> Void)?
 
   override init(frame frameRect: NSRect) {
-    super.init(frame: NSRect(x: 0, y: 0, width: 200, height: V15LibTokens.Toolbar.searchHeight))
+    super.init(frame: NSRect(
+      x: 0,
+      y: 0,
+      width: V15LibTokens.Toolbar.searchWidth,
+      height: V15LibTokens.Toolbar.searchHeight
+    ))
     wantsLayer = true
     layer?.masksToBounds = false
 
@@ -53,11 +60,11 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
     textField.drawsBackground = false
     textField.focusRingType = .none
     textField.font = .systemFont(ofSize: 12, weight: .regular)
-    textField.placeholderString = "搜索内容或来源…"
+    textField.placeholderString = "搜索剪贴板…"
     textField.lineBreakMode = .byTruncatingTail
     textField.usesSingleLineMode = true
     textField.delegate = self
-    textField.setAccessibilityLabel("搜索剪贴板历史和来源")
+    textField.setAccessibilityLabel("搜索剪贴板")
     addSubview(textField)
 
     clearButton.isHidden = true
@@ -66,13 +73,17 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
     }
     addSubview(clearButton)
 
-    shortcutHint.font = .systemFont(ofSize: 10.5, weight: .regular)
-    shortcutHint.alignment = .right
-    shortcutHint.isBordered = false
-    shortcutHint.drawsBackground = false
-    shortcutHint.isEditable = false
-    shortcutHint.isSelectable = false
-    addSubview(shortcutHint)
+    kbdPill.wantsLayer = true
+    kbdPill.layer?.cornerRadius = V15LibTokens.Toolbar.searchKbdCornerRadius
+    addSubview(kbdPill)
+
+    kbdLabel.font = .monospacedSystemFont(ofSize: V15LibTokens.Toolbar.searchKbdFontSize, weight: .regular)
+    kbdLabel.alignment = .center
+    kbdLabel.isBordered = false
+    kbdLabel.drawsBackground = false
+    kbdLabel.isEditable = false
+    kbdLabel.isSelectable = false
+    kbdPill.addSubview(kbdLabel)
 
     applyTheme(isDark: V15Motion.isDarkTheme)
   }
@@ -88,21 +99,25 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
     CATransaction.commit()
 
     let padH = V15LibTokens.Toolbar.searchPaddingH
+    let gap = V15LibTokens.Toolbar.searchGap
     let iconSize: CGFloat = 15
     iconView.frame = NSRect(x: padH, y: floor((bounds.height - iconSize) * 0.5), width: iconSize, height: iconSize)
 
     let hasText = !textField.stringValue.isEmpty
     clearButton.isHidden = !hasText
-    shortcutHint.isHidden = hasText || isFocused
+    kbdPill.isHidden = hasText || isFocused
 
-    let trailingW: CGFloat = hasText ? 22 : (shortcutHint.isHidden ? 0 : 24)
-    let fieldX = padH + iconSize + 7
-    let fieldW = max(40, bounds.width - fieldX - padH - trailingW - (trailingW > 0 ? 4 : 0))
+    let kbdW: CGFloat = 19
+    let kbdH: CGFloat = 20
+    let trailingW: CGFloat = hasText ? 20 : (kbdPill.isHidden ? 0 : kbdW)
+    let fieldX = padH + iconSize + gap
+    let fieldW = max(40, bounds.width - fieldX - padH - trailingW - (trailingW > 0 ? gap : 0))
     let fieldH: CGFloat = 18
     textField.frame = NSRect(x: fieldX, y: floor((bounds.height - fieldH) * 0.5), width: fieldW, height: fieldH)
 
     clearButton.frame = NSRect(x: bounds.width - padH - 20, y: floor((bounds.height - 20) * 0.5), width: 20, height: 20)
-    shortcutHint.frame = NSRect(x: bounds.width - padH - 24, y: floor((bounds.height - 14) * 0.5), width: 24, height: 14)
+    kbdPill.frame = NSRect(x: bounds.width - padH - kbdW, y: floor((bounds.height - kbdH) * 0.5), width: kbdW, height: kbdH)
+    kbdLabel.frame = NSRect(x: 0, y: floor((kbdH - 14) * 0.5), width: kbdW, height: 14)
   }
 
   func focusSearch() {
@@ -125,21 +140,22 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
     let p = V15LibTokens.palette(isDark: isDark)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    bgLayer.backgroundColor = p.panel.cgColor
-    bgLayer.borderColor = (isFocused ? V15LibTokens.Toolbar.searchFocusBorder : p.line).cgColor
+    bgLayer.backgroundColor = p.searchBg.cgColor
+    bgLayer.borderColor = (isFocused ? V15LibTokens.Toolbar.searchFocusBorder : p.searchBorder).cgColor
     focusRingLayer.opacity = isFocused ? 1 : 0
+    kbdPill.layer?.backgroundColor = p.searchKbdBg.cgColor
     CATransaction.commit()
 
-    iconView.image = V15LibraryGlyphs.image(.search, size: 15, color: p.muted, strokeWidth: 1.65)
+    iconView.image = V15LibraryGlyphs.image(.search, size: 15, color: p.searchIconColor, strokeWidth: 1.65)
     textField.textColor = p.ink
     textField.placeholderAttributedString = NSAttributedString(
-      string: "搜索内容或来源…",
+      string: "搜索剪贴板…",
       attributes: [
         .font: NSFont.systemFont(ofSize: 12, weight: .regular),
         .foregroundColor: p.muted
       ]
     )
-    shortcutHint.textColor = p.muted.withAlphaComponent(0.75)
+    kbdLabel.textColor = p.searchKbdFg
     clearButton.applyTheme(isDark: isDark)
   }
 
@@ -174,251 +190,294 @@ private final class V15LibrarySearchBox: NSView, NSTextFieldDelegate {
   }
 }
 
-// MARK: - V15 Library Content Toolbar (.app-top)
+// MARK: - V15 Primary Action Button (.primary "新建记录")
 
-/// Top content toolbar matching `lumen-v15-exact-tokens.md` `.app-top`:
+/// Primary CTA button matching `paste-lumen-v15.html` `.primary`:
+/// `background: #5279df` (hover `#3e65cf`), white text, `padding: 9px 14px`, `border-radius: 10px`,
+/// `font-size: 12px`, weight `600`, `gap: 7px`, `box-shadow: 0 4px 10px #5379de25`.
+private final class V15PrimaryActionButton: NSView {
+  override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { !isHidden }
+
+  private let bgLayer = CALayer()
+  private let focusLayer = CALayer()
+  private let iconView = NSImageView()
+  private let label = NSTextField(labelWithString: "新建记录")
+
+  private var isHovered = false
+  private var isPressed = false
+
+  var onAction: (() -> Void)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: NSRect(x: 0, y: 0, width: 102, height: V15LibTokens.Toolbar.primaryHeight))
+    wantsLayer = true
+    layer?.masksToBounds = false
+
+    bgLayer.cornerRadius = V15LibTokens.Toolbar.primaryCornerRadius
+    layer?.addSublayer(bgLayer)
+
+    focusLayer.cornerRadius = V15LibTokens.Toolbar.primaryCornerRadius + 2
+    focusLayer.borderWidth = 2
+    focusLayer.borderColor = V15Color.hex("#6c9eff").cgColor
+    focusLayer.backgroundColor = NSColor.clear.cgColor
+    focusLayer.opacity = 0
+    layer?.addSublayer(focusLayer)
+
+    iconView.imageScaling = .scaleProportionallyDown
+    iconView.image = V15LibraryGlyphs.image(
+      .plus,
+      size: V15LibTokens.Toolbar.primaryGlyphSize,
+      color: .white,
+      strokeWidth: 1.85
+    )
+    addSubview(iconView)
+
+    label.font = .systemFont(ofSize: V15LibTokens.Toolbar.primaryFontSize, weight: .semibold)
+    label.textColor = .white
+    label.isBordered = false
+    label.drawsBackground = false
+    label.isEditable = false
+    label.isSelectable = false
+    addSubview(label)
+
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    setAccessibilityLabel("新建记录 (⌘N)")
+
+    addTrackingArea(NSTrackingArea(
+      rect: .zero,
+      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    ))
+    applyVisualState(animated: false)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override var intrinsicContentSize: NSSize {
+    label.sizeToFit()
+    let w = V15LibTokens.Toolbar.primaryPaddingH * 2
+      + V15LibTokens.Toolbar.primaryGlyphSize
+      + V15LibTokens.Toolbar.primaryGap
+      + ceil(label.frame.width)
+    return NSSize(width: ceil(w), height: V15LibTokens.Toolbar.primaryHeight)
+  }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    bgLayer.frame = bounds
+    focusLayer.frame = bounds.insetBy(dx: -2, dy: -2)
+    V15Materials.applyShadow(
+      to: bgLayer,
+      spec: isHovered ? V15LibTokens.Toolbar.primaryHoverShadow : V15LibTokens.Toolbar.primaryShadow,
+      cornerRadius: V15LibTokens.Toolbar.primaryCornerRadius
+    )
+    CATransaction.commit()
+
+    let iconS = V15LibTokens.Toolbar.primaryGlyphSize
+    let gap = V15LibTokens.Toolbar.primaryGap
+    label.sizeToFit()
+    let textW = ceil(label.frame.width)
+    let totalW = iconS + gap + textW
+    let startX = floor((bounds.width - totalW) * 0.5)
+    iconView.frame = NSRect(x: startX, y: floor((bounds.height - iconS) * 0.5), width: iconS, height: iconS)
+    label.frame = NSRect(x: startX + iconS + gap, y: floor((bounds.height - label.frame.height) * 0.5), width: textW, height: ceil(label.frame.height))
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let ok = super.becomeFirstResponder()
+    if ok { focusLayer.opacity = 1 }
+    return ok
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let ok = super.resignFirstResponder()
+    focusLayer.opacity = 0
+    return ok
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    isHovered = true
+    applyVisualState(animated: true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isHovered = false
+    isPressed = false
+    applyVisualState(animated: true)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    isPressed = true
+    applyVisualState(animated: true)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    applyVisualState(animated: true)
+    if wasPressed && bounds.contains(convert(event.locationInWindow, from: nil)) {
+      onAction?()
+    }
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76 {
+      onAction?()
+      return
+    }
+    super.keyDown(with: event)
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    onAction?()
+    return true
+  }
+
+  private func applyVisualState(animated: Bool) {
+    let useAnim = animated && V15Motion.isEnabled
+    CATransaction.begin()
+    CATransaction.setDisableActions(!useAnim)
+    CATransaction.setAnimationDuration(0.16)
+    bgLayer.backgroundColor = (isHovered ? V15LibTokens.Toolbar.primaryHoverBg : V15LibTokens.Toolbar.primaryBg).cgColor
+    V15Materials.applyShadow(
+      to: bgLayer,
+      spec: isHovered ? V15LibTokens.Toolbar.primaryHoverShadow : V15LibTokens.Toolbar.primaryShadow,
+      cornerRadius: V15LibTokens.Toolbar.primaryCornerRadius
+    )
+    let scale: CGFloat = isPressed ? 0.96 : 1.0
+    if let l = layer {
+      var t = CATransform3DIdentity
+      if abs(scale - 1.0) > 0.001 {
+        t = CATransform3DTranslate(t, bounds.midX, bounds.midY, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -bounds.midX, -bounds.midY, 0)
+      }
+      l.transform = t
+    }
+    CATransaction.commit()
+  }
+}
+
+// MARK: - V15 Library App-Top Header (.app-top)
+
+/// Top workspace page header strictly matching `paste-lumen-v15.html` `.app-top`:
 /// - `padding: 23 27 18`, `gap: 12`
-/// - Left/right panel collapse buttons with `accessibilityExpanded` state (§17.3)
-/// - Dynamic `clamp(140, 19vw, 285)` search box, sort dropdown, List/Gallery segmented pill,
-///   New Text, Theme toggle, and Orbit launcher (§13.1 icon-first with Tooltips).
-final class V15LibraryToolbarView: NSView {
+/// - Left: `<h1>` (`23px`, weight `650`, `letter-spacing: -.055em`, `line-height: 1.1`)
+///   + `<div class="sub">` (`12px`, `var(--muted)`, `margin-top: 6px`).
+/// - Right (`.actions`, `gap: 9px`, hidden on Settings): `.search` (`218px`, placeholder `"搜索剪贴板…"`,
+///   `<kbd>/</kbd>`) + `.primary` (`"新建记录"`).
+/// - Zero extra unapproved toolbar buttons (theme/Orbit/settings stay in menu, shortcuts & sidebar).
+final class V15LibraryAppTopView: NSView {
   override var isFlipped: Bool { true }
 
-  let sidebarToggleButton = V15LibraryIconButton(
-    glyph: .sidebarToggle,
-    tooltip: "切换侧边栏"
-  )
-  private let headingLabel = NSTextField(labelWithString: "所有记录")
-  private let countLabel = NSTextField(labelWithString: "")
-
+  private let titleLabel = NSTextField(labelWithString: "")
+  private let subtitleLabel = NSTextField(labelWithString: "")
   private let searchBox = V15LibrarySearchBox()
-  private let sortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let newRecordButton = V15PrimaryActionButton()
 
-  private let viewToggleBg = V15FlippedContainerView()
-  private let listViewButton = V15LibraryIconButton(
-    glyph: .list,
-    glyphSize: 15,
-    size: NSSize(width: V15LibTokens.Toolbar.viewToggleButtonW, height: V15LibTokens.Toolbar.viewToggleButtonH),
-    cornerRadius: 6,
-    tooltip: "列表视图",
-    isPillSegment: true
-  )
-  private let galleryViewButton = V15LibraryIconButton(
-    glyph: .grid,
-    glyphSize: 15,
-    size: NSSize(width: V15LibTokens.Toolbar.viewToggleButtonW, height: V15LibTokens.Toolbar.viewToggleButtonH),
-    cornerRadius: 6,
-    tooltip: "图库视图",
-    isPillSegment: true
-  )
-
-  private let newTextButton = V15LibraryIconButton(
-    glyph: .plus,
-    tooltip: "新建文本 (⌘N)"
-  )
-  private let themeToggleButton = V15LibraryIconButton(
-    glyph: .moon,
-    tooltip: "切换浅色/深色主题"
-  )
-  private let orbitButton = V15LibraryIconButton(
-    glyph: .orbit,
-    tooltip: "打开 Orbit 轨道 (⌥V)"
-  )
-  let inspectorToggleButton = V15LibraryIconButton(
-    glyph: .inspectorToggle,
-    tooltip: "切换预览面板"
-  )
-
-  private let bottomLineLayer = CALayer()
+  private var currentSection: V15LibraryNavSection = .all
   private var isDark = false
-  private var currentViewMode: V15LibraryViewMode = .list
 
-  var onToggleSidebar: (() -> Void)?
-  var onToggleInspector: (() -> Void)?
   var onSearchChanged: ((String) -> Void)?
-  var onSortChanged: ((V15LibrarySortMode) -> Void)?
-  var onViewModeChanged: ((V15LibraryViewMode) -> Void)?
   var onNewText: (() -> Void)?
-  var onToggleTheme: (() -> Void)?
-  var onOpenOrbit: (() -> Void)?
+
+  static let preferredHeight: CGFloat = V15LibTokens.Toolbar.paddingTop
+    + 26 // 23pt * 1.1 line-height
+    + V15LibTokens.Toolbar.subMarginTop
+    + 15 // 12pt subtitle
+    + V15LibTokens.Toolbar.paddingBottom // total 88pt
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = false
-    layer?.addSublayer(bottomLineLayer)
 
-    sidebarToggleButton.onAction = { [weak self] in self?.onToggleSidebar?() }
-    addSubview(sidebarToggleButton)
+    titleLabel.isBordered = false
+    titleLabel.drawsBackground = false
+    titleLabel.isEditable = false
+    titleLabel.isSelectable = false
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    addSubview(titleLabel)
 
-    headingLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-    headingLabel.lineBreakMode = .byTruncatingTail
-    headingLabel.maximumNumberOfLines = 1
-    headingLabel.isBordered = false
-    headingLabel.drawsBackground = false
-    headingLabel.isEditable = false
-    headingLabel.isSelectable = false
-    addSubview(headingLabel)
-
-    countLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-    countLabel.lineBreakMode = .byTruncatingTail
-    countLabel.maximumNumberOfLines = 1
-    countLabel.isBordered = false
-    countLabel.drawsBackground = false
-    countLabel.isEditable = false
-    countLabel.isSelectable = false
-    addSubview(countLabel)
+    subtitleLabel.font = .systemFont(ofSize: V15LibTokens.Toolbar.subFontSize, weight: .regular)
+    subtitleLabel.isBordered = false
+    subtitleLabel.drawsBackground = false
+    subtitleLabel.isEditable = false
+    subtitleLabel.isSelectable = false
+    subtitleLabel.lineBreakMode = .byTruncatingTail
+    subtitleLabel.maximumNumberOfLines = 1
+    addSubview(subtitleLabel)
 
     searchBox.onQueryChanged = { [weak self] q in self?.onSearchChanged?(q) }
     addSubview(searchBox)
 
-    sortPopup.isBordered = false
-    sortPopup.font = .systemFont(ofSize: 11.5, weight: .medium)
-    sortPopup.controlSize = .small
-    sortPopup.target = self
-    sortPopup.action = #selector(handleSortChange)
-    sortPopup.setAccessibilityLabel("排序方式")
-    sortPopup.toolTip = nil
-    for mode in V15LibrarySortMode.allCases {
-      sortPopup.addItem(withTitle: mode.label)
-    }
-    addSubview(sortPopup)
+    newRecordButton.onAction = { [weak self] in self?.onNewText?() }
+    addSubview(newRecordButton)
 
-    viewToggleBg.wantsLayer = true
-    viewToggleBg.layer?.cornerRadius = V15LibTokens.Toolbar.viewToggleRadius
-    addSubview(viewToggleBg)
-
-    listViewButton.onAction = { [weak self] in self?.onViewModeChanged?(.list) }
-    galleryViewButton.onAction = { [weak self] in self?.onViewModeChanged?(.gallery) }
-    viewToggleBg.addSubview(listViewButton)
-    viewToggleBg.addSubview(galleryViewButton)
-
-    newTextButton.onAction = { [weak self] in self?.onNewText?() }
-    themeToggleButton.onAction = { [weak self] in self?.onToggleTheme?() }
-    orbitButton.onAction = { [weak self] in self?.onOpenOrbit?() }
-    inspectorToggleButton.onAction = { [weak self] in self?.onToggleInspector?() }
-
-    addSubview(newTextButton)
-    addSubview(themeToggleButton)
-    addSubview(orbitButton)
-    addSubview(inspectorToggleButton)
-
-    setViewMode(.list)
-    setPaneExpanded(sidebar: true, inspector: true)
+    setSection(.all)
     applyTheme(isDark: V15Motion.isDarkTheme)
   }
 
   required init?(coder: NSCoder) { nil }
-
-  static let preferredHeight: CGFloat = V15LibTokens.Toolbar.paddingTop
-    + V15LibTokens.Toolbar.searchHeight
-    + V15LibTokens.Toolbar.paddingBottom
 
   override func layout() {
     super.layout()
     let padTop = V15LibTokens.Toolbar.paddingTop
     let padRight = V15LibTokens.Toolbar.paddingRight
     let padLeft = V15LibTokens.Toolbar.paddingLeft
-    let rowH = V15LibTokens.Toolbar.searchHeight
-    let btnS = V15LibTokens.Toolbar.iconButtonSize
-    let cy = padTop + rowH * 0.5
+    let padBottom = V15LibTokens.Toolbar.paddingBottom
+    let isSettings = (currentSection == .settings)
 
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    bottomLineLayer.frame = CGRect(x: 0, y: max(0, bounds.height - 1), width: bounds.width, height: 1)
-    CATransaction.commit()
+    searchBox.isHidden = isSettings
+    newRecordButton.isHidden = isSettings
 
-    // Right-aligned tools cluster
-    var cursorRight = bounds.width - padRight
+    let contentMidY = padTop + (bounds.height - padTop - padBottom) * 0.5
+    var titleMaxX = bounds.width - padRight
 
-    inspectorToggleButton.frame = NSRect(x: cursorRight - btnS, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    cursorRight -= btnS + 5
+    if !isSettings {
+      let btnSize = newRecordButton.intrinsicContentSize
+      let btnX = bounds.width - padRight - btnSize.width
+      newRecordButton.frame = NSRect(
+        x: btnX,
+        y: floor(contentMidY - btnSize.height * 0.5),
+        width: btnSize.width,
+        height: btnSize.height
+      )
 
-    orbitButton.frame = NSRect(x: cursorRight - btnS, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    cursorRight -= btnS + 5
-
-    themeToggleButton.frame = NSRect(x: cursorRight - btnS, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    cursorRight -= btnS + 5
-
-    newTextButton.frame = NSRect(x: cursorRight - btnS, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    cursorRight -= btnS + 7
-
-    let vtPad = V15LibTokens.Toolbar.viewTogglePadding
-    let vtW = V15LibTokens.Toolbar.viewToggleButtonW * 2 + vtPad * 2 + 2
-    let vtH = V15LibTokens.Toolbar.viewToggleButtonH + vtPad * 2
-    viewToggleBg.frame = NSRect(x: cursorRight - vtW, y: cy - vtH * 0.5, width: vtW, height: vtH)
-    listViewButton.frame = NSRect(x: vtPad, y: vtPad, width: V15LibTokens.Toolbar.viewToggleButtonW, height: V15LibTokens.Toolbar.viewToggleButtonH)
-    galleryViewButton.frame = NSRect(
-      x: vtPad + V15LibTokens.Toolbar.viewToggleButtonW + 2,
-      y: vtPad,
-      width: V15LibTokens.Toolbar.viewToggleButtonW,
-      height: V15LibTokens.Toolbar.viewToggleButtonH
-    )
-    cursorRight -= vtW + 7
-
-    let sortW: CGFloat = 78
-    let showSort = bounds.width >= 540
-    sortPopup.isHidden = !showSort
-    if showSort {
-      sortPopup.frame = NSRect(x: cursorRight - sortW, y: cy - 12, width: sortW, height: 24)
-      cursorRight -= sortW + 6
+      let actionsGap = V15LibTokens.Toolbar.actionsGap
+      let maxSearchSpace = max(V15LibTokens.Toolbar.searchMinWidth, btnX - actionsGap - padLeft - 140)
+      let searchW = min(V15LibTokens.Toolbar.searchWidth, maxSearchSpace)
+      let searchH = V15LibTokens.Toolbar.searchHeight
+      searchBox.frame = NSRect(
+        x: btnX - actionsGap - searchW,
+        y: floor(contentMidY - searchH * 0.5),
+        width: searchW,
+        height: searchH
+      )
+      titleMaxX = searchBox.frame.minX - V15LibTokens.Toolbar.gap
     }
 
-    // Left cluster: sidebar toggle + heading
-    sidebarToggleButton.frame = NSRect(x: padLeft, y: cy - btnS * 0.5, width: btnS, height: btnS)
-    let headingX = padLeft + btnS + 10
-
-    // Dynamic search width: `clamp(140px, 19vw, 285px)` capped so heading stays readable
-    let winW = window?.frame.width ?? max(bounds.width, 960)
-    let desiredSearchW = max(
-      V15LibTokens.Toolbar.searchMinWidth,
-      min(V15LibTokens.Toolbar.searchMaxWidth, round(winW * V15LibTokens.Toolbar.searchWidthRatio))
+    let titleW = max(80, titleMaxX - padLeft)
+    titleLabel.frame = NSRect(x: padLeft, y: padTop, width: titleW, height: 26)
+    subtitleLabel.frame = NSRect(
+      x: padLeft,
+      y: padTop + 26 + V15LibTokens.Toolbar.subMarginTop,
+      width: titleW,
+      height: 16
     )
-    let minHeadingW: CGFloat = bounds.width >= 480 ? 86 : 0
-    let maxSearchAvail = max(110, cursorRight - headingX - minHeadingW - V15LibTokens.Toolbar.gap)
-    let searchW = min(desiredSearchW, maxSearchAvail)
-
-    searchBox.frame = NSRect(x: cursorRight - searchW, y: padTop, width: searchW, height: rowH)
-
-    let headingAvail = max(0, searchBox.frame.minX - headingX - V15LibTokens.Toolbar.gap)
-    let showHeading = headingAvail >= 52
-    headingLabel.isHidden = !showHeading
-    countLabel.isHidden = !showHeading || countLabel.stringValue.isEmpty
-    if showHeading {
-      if countLabel.isHidden {
-        headingLabel.frame = NSRect(x: headingX, y: cy - 9, width: headingAvail, height: 18)
-      } else {
-        headingLabel.frame = NSRect(x: headingX, y: padTop, width: headingAvail, height: 18)
-        countLabel.frame = NSRect(x: headingX, y: padTop + 18, width: headingAvail, height: 14)
-      }
-    }
   }
 
-  func setHeading(_ title: String, count: Int?) {
-    headingLabel.stringValue = title
-    if let count {
-      countLabel.stringValue = "\(count) 条"
-    } else {
-      countLabel.stringValue = ""
-    }
+  func setSection(_ section: V15LibraryNavSection) {
+    currentSection = section
+    updateTitleAttributedString()
+    subtitleLabel.stringValue = section.pageSubtitle
     needsLayout = true
-  }
-
-  func setViewMode(_ mode: V15LibraryViewMode) {
-    currentViewMode = mode
-    listViewButton.setActive(mode == .list, animated: true)
-    galleryViewButton.setActive(mode == .gallery, animated: true)
-  }
-
-  func setSortMode(_ mode: V15LibrarySortMode) {
-    if let idx = V15LibrarySortMode.allCases.firstIndex(of: mode) {
-      sortPopup.selectItem(at: idx)
-    }
-  }
-
-  func setPaneExpanded(sidebar: Bool, inspector: Bool) {
-    sidebarToggleButton.setExpandedState(sidebar)
-    inspectorToggleButton.setExpandedState(inspector)
   }
 
   func setSearchQuery(_ query: String) {
@@ -432,26 +491,177 @@ final class V15LibraryToolbarView: NSView {
   func applyTheme(isDark: Bool) {
     self.isDark = isDark
     let p = V15LibTokens.palette(isDark: isDark)
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    bottomLineLayer.backgroundColor = p.line.cgColor
-    viewToggleBg.layer?.backgroundColor = p.panel.cgColor
-    CATransaction.commit()
-
-    headingLabel.textColor = p.ink
-    countLabel.textColor = p.muted
-    sortPopup.contentTintColor = p.secondaryText
-
+    updateTitleAttributedString()
+    subtitleLabel.textColor = p.muted
     searchBox.applyTheme(isDark: isDark)
-    sidebarToggleButton.applyTheme(isDark: isDark)
-    listViewButton.applyTheme(isDark: isDark)
-    galleryViewButton.applyTheme(isDark: isDark)
-    newTextButton.applyTheme(isDark: isDark)
-    themeToggleButton.setGlyph(isDark ? .sun : .moon)
-    themeToggleButton.applyTheme(isDark: isDark)
-    orbitButton.applyTheme(isDark: isDark)
-    inspectorToggleButton.applyTheme(isDark: isDark)
+  }
+
+  private func updateTitleAttributedString() {
+    let p = V15LibTokens.palette(isDark: isDark)
+    let para = NSMutableParagraphStyle()
+    para.lineHeightMultiple = V15LibTokens.Toolbar.titleLineHeightMultiple
+    para.lineBreakMode = .byTruncatingTail
+    // Source: `paste-lumen-v15.html` `.app-top h1`: 23px / weight 650 / letter-spacing -0.055em / line-height 1.1
+    titleLabel.attributedStringValue = NSAttributedString(
+      string: currentSection.pageTitle,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: V15LibTokens.Toolbar.titleFontSize, weight: .semibold),
+        .foregroundColor: p.ink,
+        .kern: V15LibTokens.Toolbar.titleKern,
+        .paragraphStyle: para
+      ]
+    )
+  }
+}
+
+// MARK: - V15 History Section Head (.section-head + .viewtools)
+
+/// Section header mounted directly above the List / Gallery (`paste-lumen-v15.html` `.section-head`):
+/// - `display: flex; justify-content: space-between; gap: 9px; margin: 0 0 12px`
+/// - Left: `<h2>` (`14px`, `letter-spacing: -.02em`) + `<small>` (`11px`, `var(--muted)`, `margin-left: 6px`)
+/// - Right (`.viewtools`, `gap: 5px`): transparent borderless sort `<select>` (`11px`, `var(--muted)`,
+///   `max-width: 100px`, options: 最新优先 / 最早优先 / 按标题) + Grid & List `30×30` `.iconbtn` toggles.
+final class V15LibrarySectionHeadView: NSView {
+  override var isFlipped: Bool { true }
+
+  private let headingLabel = NSTextField(labelWithString: "")
+  private let countLabel = NSTextField(labelWithString: "")
+  private let sortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let gridButton = V15LibraryIconButton(
+    glyph: .grid,
+    glyphSize: V15LibTokens.Toolbar.viewToolsIconGlyphSize,
+    size: NSSize(width: V15LibTokens.Toolbar.viewToolsIconBtnSize, height: V15LibTokens.Toolbar.viewToolsIconBtnSize),
+    cornerRadius: V15LibTokens.Toolbar.viewToolsIconBtnRadius,
+    tooltip: "卡片视图",
+    isPillSegment: true
+  )
+  private let listButton = V15LibraryIconButton(
+    glyph: .list,
+    glyphSize: V15LibTokens.Toolbar.viewToolsIconGlyphSize,
+    size: NSSize(width: V15LibTokens.Toolbar.viewToolsIconBtnSize, height: V15LibTokens.Toolbar.viewToolsIconBtnSize),
+    cornerRadius: V15LibTokens.Toolbar.viewToolsIconBtnRadius,
+    tooltip: "列表视图",
+    isPillSegment: true
+  )
+
+  private var headingText: String = "全部内容"
+  private var isDark = false
+
+  var onSortChanged: ((V15LibrarySortMode) -> Void)?
+  var onViewModeChanged: ((V15LibraryViewMode) -> Void)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: NSRect(x: 0, y: 0, width: 480, height: V15LibTokens.Toolbar.sectionHeadHeight))
+    wantsLayer = true
+
+    headingLabel.isBordered = false
+    headingLabel.drawsBackground = false
+    headingLabel.isEditable = false
+    headingLabel.isSelectable = false
+    headingLabel.lineBreakMode = .byTruncatingTail
+    headingLabel.maximumNumberOfLines = 1
+    addSubview(headingLabel)
+
+    countLabel.font = .monospacedDigitSystemFont(ofSize: V15LibTokens.Toolbar.sectionCountFontSize, weight: .regular)
+    countLabel.isBordered = false
+    countLabel.drawsBackground = false
+    countLabel.isEditable = false
+    countLabel.isSelectable = false
+    countLabel.lineBreakMode = .byClipping
+    countLabel.maximumNumberOfLines = 1
+    addSubview(countLabel)
+
+    sortPopup.isBordered = false
+    sortPopup.font = .systemFont(ofSize: V15LibTokens.Toolbar.viewToolsSortFontSize, weight: .regular)
+    sortPopup.controlSize = .small
+    sortPopup.target = self
+    sortPopup.action = #selector(handleSortChange)
+    sortPopup.setAccessibilityLabel("排序")
+    for mode in V15LibrarySortMode.allCases {
+      sortPopup.addItem(withTitle: mode.label)
+    }
+    addSubview(sortPopup)
+
+    gridButton.onAction = { [weak self] in self?.onViewModeChanged?(.gallery) }
+    listButton.onAction = { [weak self] in self?.onViewModeChanged?(.list) }
+    addSubview(gridButton)
+    addSubview(listButton)
+
+    setViewMode(.list)
+    applyTheme(isDark: V15Motion.isDarkTheme)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    let cy = bounds.height * 0.5
+    let btnS = V15LibTokens.Toolbar.viewToolsIconBtnSize
+    let toolGap = V15LibTokens.Toolbar.viewToolsGap
+
+    // Right `.viewtools`: [sort select] [grid iconbtn] [list iconbtn]
+    var rightX = bounds.width
+    listButton.frame = NSRect(x: rightX - btnS, y: floor(cy - btnS * 0.5), width: btnS, height: btnS)
+    rightX -= btnS + toolGap
+
+    gridButton.frame = NSRect(x: rightX - btnS, y: floor(cy - btnS * 0.5), width: btnS, height: btnS)
+    rightX -= btnS + toolGap
+
+    let sortW = min(V15LibTokens.Toolbar.viewToolsSortMaxWidth, max(72, ceil(sortPopup.fittingSize.width) + 4))
+    sortPopup.frame = NSRect(x: rightX - sortW, y: floor(cy - 11), width: sortW, height: 22)
+    rightX -= sortW + V15LibTokens.Toolbar.sectionHeadGap
+
+    // Left: `<h2>` + `<small>` (`margin-left: 6`)
+    countLabel.sizeToFit()
+    let countW = ceil(countLabel.frame.width) + 2
+    let countGap = V15LibTokens.Toolbar.sectionCountMarginLeft
+
+    headingLabel.sizeToFit()
+    let maxHeadingW = max(40, rightX - countGap - countW)
+    let headW = min(maxHeadingW, ceil(headingLabel.frame.width) + 2)
+    headingLabel.frame = NSRect(x: 0, y: floor(cy - 9), width: headW, height: 18)
+    countLabel.frame = NSRect(x: headW + countGap, y: floor(cy - 7), width: countW, height: 15)
+  }
+
+  func configure(heading: String, count: Int) {
+    headingText = heading
+    updateHeadingAttributedString()
+    countLabel.stringValue = "\(count) 条"
+    needsLayout = true
+  }
+
+  func setSortMode(_ mode: V15LibrarySortMode) {
+    if let idx = V15LibrarySortMode.allCases.firstIndex(of: mode) {
+      sortPopup.selectItem(at: idx)
+    }
+  }
+
+  func setViewMode(_ mode: V15LibraryViewMode) {
+    gridButton.setActive(mode == .gallery, animated: true)
+    listButton.setActive(mode == .list, animated: true)
+  }
+
+  func applyTheme(isDark: Bool) {
+    self.isDark = isDark
+    let p = V15LibTokens.palette(isDark: isDark)
+    updateHeadingAttributedString()
+    countLabel.textColor = p.muted
+    sortPopup.contentTintColor = p.muted
+    gridButton.applyTheme(isDark: isDark)
+    listButton.applyTheme(isDark: isDark)
+  }
+
+  private func updateHeadingAttributedString() {
+    let p = V15LibTokens.palette(isDark: isDark)
+    // Source: `paste-lumen-v15.html` `.section-head h2`: 14px / letter-spacing -0.02em
+    headingLabel.attributedStringValue = NSAttributedString(
+      string: headingText,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: V15LibTokens.Toolbar.sectionH2FontSize, weight: .semibold),
+        .foregroundColor: p.ink,
+        .kern: V15LibTokens.Toolbar.sectionH2Kern
+      ]
+    )
   }
 
   @objc private func handleSortChange() {
@@ -1648,12 +1858,12 @@ final class V15LibraryGalleryView: NSView {
   }
 }
 
-// MARK: - V15 Library History Content Container (Toolbar + BatchBar + List/Gallery + Empty)
+// MARK: - V15 Library History Content Container (SectionHead + BatchBar + List/Gallery + Empty)
 
 final class V15LibraryHistoryContainerView: NSView {
   override var isFlipped: Bool { true }
 
-  let toolbar = V15LibraryToolbarView()
+  let sectionHead = V15LibrarySectionHeadView()
   let batchBar = V15LibraryBatchBarView()
   let listView = V15LibraryListView()
   let galleryView = V15LibraryGalleryView()
@@ -1661,7 +1871,7 @@ final class V15LibraryHistoryContainerView: NSView {
   private let emptyContainer = V15FlippedContainerView()
   private let emptyIconView = NSImageView()
   private let emptyTitleLabel = NSTextField(labelWithString: "暂无匹配记录")
-  private let emptySubLabel = NSTextField(labelWithString: "复制内容或按 ⌘N 新建一条文本记录")
+  private let emptySubLabel = NSTextField(labelWithString: "复制内容或按 ⌘N 新建一条记录")
 
   private var viewMode: V15LibraryViewMode = .list
   private var showBatchBar = false
@@ -1673,7 +1883,7 @@ final class V15LibraryHistoryContainerView: NSView {
     wantsLayer = true
     layer?.masksToBounds = true
 
-    addSubview(toolbar)
+    addSubview(sectionHead)
     addSubview(batchBar)
     addSubview(listView)
     addSubview(galleryView)
@@ -1711,14 +1921,17 @@ final class V15LibraryHistoryContainerView: NSView {
     super.layout()
     let w = bounds.width
     let h = bounds.height
-    let topH = V15LibraryToolbarView.preferredHeight
-    toolbar.frame = NSRect(x: 0, y: 0, width: w, height: topH)
 
-    var contentY = topH
+    // `.section-head`: aligned cleanly with content padding, `margin: 0 0 12`
+    let headInsetH: CGFloat = 16
+    let headH = V15LibTokens.Toolbar.sectionHeadHeight
+    sectionHead.frame = NSRect(x: headInsetH, y: 0, width: max(80, w - headInsetH * 2), height: headH)
+
+    var contentY = headH + V15LibTokens.Toolbar.sectionHeadMarginBottom
     if showBatchBar {
       let bh = V15LibraryBatchBarView.barHeight
-      batchBar.frame = NSRect(x: 0, y: contentY + 4, width: w, height: bh)
-      contentY += bh + 6
+      batchBar.frame = NSRect(x: 0, y: contentY - 6, width: w, height: bh)
+      contentY += bh
     }
 
     let bodyRect = NSRect(x: 0, y: contentY, width: w, height: max(40, h - contentY))
@@ -1797,7 +2010,7 @@ final class V15LibraryHistoryContainerView: NSView {
     layer?.backgroundColor = p.bg.cgColor
     CATransaction.commit()
 
-    toolbar.applyTheme(isDark: isDark)
+    sectionHead.applyTheme(isDark: isDark)
     batchBar.applyTheme(isDark: isDark)
     emptyIconView.image = V15LibraryGlyphs.image(.allItems, size: 42, color: p.muted.withAlphaComponent(0.55), strokeWidth: 1.2)
     emptyTitleLabel.textColor = p.ink

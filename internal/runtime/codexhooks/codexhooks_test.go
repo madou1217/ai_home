@@ -647,11 +647,21 @@ func TestNotificationQueueAndBridge(t *testing.T) {
 		t.Fatal("等待 Bridge 把外部通知转发至 Go sessionevents.Bus 超时")
 	}
 
-	listenerMu.Lock()
-	gotCount := len(listenerGot)
-	listenerMu.Unlock()
-	if gotCount < 2 {
-		t.Fatalf("监听者应至少收到内部发布和外部队列各一条事件, 实际 %d", gotCount)
+	// Bus.Publish 在 PollOnce 中先于 notifyListeners；select 可能先收到外部
+	// bus 事件，而监听者回调还没执行。这里等监听者计数收敛，不能把调度顺序
+	// 当成确定性保证。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		listenerMu.Lock()
+		gotCount := len(listenerGot)
+		listenerMu.Unlock()
+		if gotCount >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("监听者应至少收到内部发布和外部队列各一条事件, 实际 %d", gotCount)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

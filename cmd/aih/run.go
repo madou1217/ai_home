@@ -208,9 +208,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if providerID == "backup" {
 		return runBackup(ctx, arguments[1:], runtime)
 	}
-	if providerID == "peer" {
-		return runPeer(ctx, arguments[1:], runtime)
-	}
 	if providerID == "claude" && !commandNeedsNativeStore(providerID, arguments[1:]) {
 		configured, configErr := withClaudeGatewayConfig(ctx, runtime)
 		if configErr != nil {

@@ -79,14 +79,6 @@ func buildCommandCatalog() []commandNode {
 		f("--session-id", "限定某个会话"), f("--no-scan", "不重新扫描历史记录"), jsonFlag,
 		f("--reindex-codex-forks", "重建 codex fork 的索引"),
 	}
-	peerOptions := []optionSpec{
-		vf("--provider", "指定 Provider", kindProvider),
-		vf("--channel", "投递通道", kindEnum, "native", "inject", "webui-chat"),
-		f("--mode", "投递模式"), f("--from", "发送方"),
-		vf("--reply-to", "回复指定消息", kindPeerMessage),
-		f("--wait", "等待可投递后再发"),
-		f("--no-envelope", "发送时不带信封"), f("--dry-run", "只打印将要做的改动"), jsonFlag,
-	}
 	mcpOptions := []optionSpec{vf("--provider", "指定 Provider", kindProvider), jsonFlag}
 	skillOptions := []optionSpec{vf("--provider", "指定 Provider", kindProvider), f("--all-supported", "对所有支持的 Provider 生效"), jsonFlag}
 	claimOptions := []optionSpec{f("--dry-run", "只预览"), vf("--account", "指定账号", kindAccount), jsonFlag, f("--quiet", "安静模式")}
@@ -312,13 +304,6 @@ func buildCommandCatalog() []commandNode {
 			n("adapters", "每个 harness 的 adapter 候选与实现状态").withOptions(jsonFlag),
 			n("capabilities", "某 harness 的审批/提问/计划确认支持级别").withOptions(jsonFlag).withPositionals(p(kindProvider)),
 			n("probe", "现在实际会选中哪个 adapter").withOptions(jsonFlag).withPositionals(p(kindProvider)),
-		),
-		n("peer", "给另一个正在跑的会话直接发消息（协议 / 注入 / chat 总线）").withOptions(peerOptions...).withChildren(
-			n("list", "列出可发消息的会话").withAliases("ls").plusOptions(peerOptions...),
-			n("send", "发一条消息：send <名字|id> \"<正文>\"").withPositionals(p(kindPeerTarget), p(kindFree)).plusOptions(peerOptions...),
-			n("reply", "回给原发送方：reply <msg-id> \"<正文>\"").withPositionals(p(kindPeerMessage), p(kindFree)).plusOptions(peerOptions...),
-			n("flush", "手动补投一轮等待窗口内的消息").plusOptions(peerOptions...),
-			n("channels", "每条通道怎么投递").plusOptions(peerOptions...),
 		),
 		n("export", "导出账号（aih 原生 JSON，含明文凭据）").withPositionals(p(kindFile), pr(kindFile)),
 		n("import", "导入 aih 账号文件").withOptions(f("--dry-run", "只打印将要做的改动")).withPositionals(pr(kindFile)),

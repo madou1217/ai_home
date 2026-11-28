@@ -2,7 +2,7 @@
 //
 // 迁移来源（Node，行为逐字段对齐）：
 //   - lib/server/native-session-chat-command.js    命令构造、失败码、tmux 包装、续接参数
-//   - lib/server/native-session-chat-transport.js  传输描述符（headless / pty / acp / desktop）
+//   - lib/server/native-session-chat-transport.js  传输描述符（headless / pty / desktop）
 //   - lib/server/native-session-chat-env.js        环境投影的纯决策部分
 //   - lib/server/native-session-chat-failure.js    失败分类与账号运行态阻塞
 //   - lib/server/native-run-tmux.js                run socket / shell 命令组装

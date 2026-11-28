@@ -19,7 +19,7 @@ func (r *execNativeTurnRunner) startPreparedNativeProcess(
 	ctx context.Context, req NativeRunRequest, command sessionchat.Command, interactive bool,
 ) (_ *NativeRunHandle, startErr error) {
 	// GetTarget describes the provider, not this turn's resume transport. Check
-	// before Prepare so unsupported ACP/desktop/transcript turns allocate nothing.
+	// before Prepare so unsupported desktop/transcript turns allocate nothing.
 	if !interactive && !req.Slash {
 		resume := strings.TrimSpace(req.NativeSessionID) != ""
 		transport := sessionchat.ResolveNativeChatTransport(req.Provider, resume)

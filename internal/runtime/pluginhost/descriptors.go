@@ -45,7 +45,6 @@ var (
 		"relay":               true,
 		"authSources":         true,
 		"hooks":               true,
-		"acp":                 true,
 		"egress":              true,
 		"activity":            true,
 		"providerModelPrefix": true,

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/codexenvironments"
-	"github.com/madou1217/ai_home/internal/runtime/peer"
 	"github.com/madou1217/ai_home/internal/runtime/retention"
 	"github.com/madou1217/ai_home/internal/runtime/tokenrefreshdaemon"
 	"github.com/madou1217/ai_home/internal/runtime/usagedaemons"
@@ -43,7 +42,6 @@ type Authorizer interface {
 // StatusReport 聚合各后台守护与调度器的即时可观测状态。
 type StatusReport struct {
 	GeneratedAt     int64                              `json:"generatedAt"`
-	Peer            *peer.DispatchDaemonState          `json:"peer,omitempty"`
 	Retention       *retention.DaemonState             `json:"retention,omitempty"`
 	QuotaProbe      *usagedaemons.QuotaProbeState      `json:"quotaProbe,omitempty"`
 	UsageScan       *usagedaemons.UsageScanState       `json:"usageScan,omitempty"`
@@ -101,8 +99,6 @@ func NormalizeTarget(raw string) (string, error) {
 	switch key {
 	case "", "all":
 		return "all", nil
-	case "peer", "peer-dispatch":
-		return "peer", nil
 	case "logs", "log-rotation":
 		return "logs", nil
 	case "retention", "runtime-retention":

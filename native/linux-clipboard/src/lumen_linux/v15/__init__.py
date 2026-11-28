@@ -10,6 +10,14 @@ Phase L1 (Orbit):
 - Shared-lift Orbit card, 28/22/13 close button & rail viewport (`orbit_rail.py`)
 - Multi-screen bottom-row topology, layer-shell/X11 & honest Wayland degradation (`platform_orbit.py`)
 - Single logical multi-display Orbit controller (`orbit_controller.py`)
+
+Phase L2 (App Management Window):
+- GNOME/V15 Library tokens, prefs, vector glyphs, controls & scoped CSS (`library_tokens.py`)
+- 192px Sidebar with luminous brand mark & 39px nav buttons (`library_sidebar.py`)
+- App-Top clamp Search, 52px List rows, Gallery cards & Batch Bar (`library_history.py`)
+- Cardless Inspector (`clamp(330, 48%, 620)`) with inline text edit & copy feedback (`library_inspector.py`)
+- Grouped Advanced Settings view (`library_settings.py`)
+- 3-pane `V15LibraryWindow` with real `Gtk.HeaderBar` & 380ms collapse (`library_window.py`)
 """
 
 from .glyphs import V15GlyphWidget, V15Glyphs
@@ -21,6 +29,23 @@ from .identity import (
     V15ContentIdentityRegistry,
     V15SourceAttribution,
 )
+from .library_history import V15LibraryAppTopView, V15LibraryBatchBarView, V15LibraryHistoryView, V15LibrarySearchBox
+from .library_inspector import V15LibraryInspectorView
+from .library_settings import V15LibrarySettingsView
+from .library_sidebar import V15LibrarySidebarView
+from .library_tokens import (
+    V15LibCssProvider,
+    V15LibGlyphs,
+    V15LibIconButton,
+    V15LibPalette,
+    V15LibTokens,
+    V15LibToggleSwitch,
+    V15LibraryNavSection,
+    V15LibraryPrefs,
+    V15LibrarySortMode,
+    V15LibraryViewMode,
+)
+from .library_window import V15LibraryWindow
 from .materials import V15CardSurfaceWidget, V15OrbitBackdropWidget, V15ToastBannerWidget
 from .optical_dots import V15OpticalDotBubbleWidget, V15OpticalDotsWidget
 from .orbit_controller import V15OrbitController, V15OrbitViewport
@@ -55,6 +80,24 @@ __all__ = [
     "V15CubicBezier",
     "V15GlyphWidget",
     "V15Glyphs",
+    "V15LibCssProvider",
+    "V15LibGlyphs",
+    "V15LibIconButton",
+    "V15LibPalette",
+    "V15LibToggleSwitch",
+    "V15LibTokens",
+    "V15LibraryAppTopView",
+    "V15LibraryBatchBarView",
+    "V15LibraryHistoryView",
+    "V15LibraryInspectorView",
+    "V15LibraryNavSection",
+    "V15LibraryPrefs",
+    "V15LibrarySearchBox",
+    "V15LibrarySettingsView",
+    "V15LibrarySidebarView",
+    "V15LibrarySortMode",
+    "V15LibraryViewMode",
+    "V15LibraryWindow",
     "V15LinuxDisplayTopology",
     "V15LinuxPlatformOrbitHelper",
     "V15LinuxViewportDescriptor",

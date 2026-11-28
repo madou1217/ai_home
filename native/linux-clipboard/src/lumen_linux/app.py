@@ -2,8 +2,8 @@
 
 Hosts the three strictly separate native GTK4 surfaces sharing one reactive
 `ClipboardStore`, one `PreviewRegistry`, and one `BoundedPreviewCache`:
-1. `LumenWorkspaceWindow` (App Management Window — Phase L2 V15 rewrite pending)
-2. `V15OrbitController` (V15 multi-display continuous screen-edge Orbit rail)
+1. `V15LibraryWindow` (V15 GNOME/GTK4 3-pane App Management Window — Phase L2)
+2. `V15OrbitController` (V15 multi-display continuous screen-edge Orbit rail — Phase L1)
 3. `LumenPreviewWindow` (Shared floating Quick Look — Phase L3 V15 rewrite pending)
 """
 
@@ -21,10 +21,11 @@ from .api import ClipboardStore
 from .capabilities import Adw, CAPABILITIES, Gio, GLib, Gtk
 from .preview_window import LumenPreviewWindow
 from .theme import CssThemeManager
+from .v15.library_tokens import V15LibCssProvider
+from .v15.library_window import V15LibraryWindow
 from .v15.orbit_controller import V15OrbitController
 from .v15.platform_orbit import V15LinuxPlatformOrbitHelper
 from .v15.tokens import V15CssProvider
-from .workspace_window import LumenWorkspaceWindow
 
 
 _BaseApplication = Adw.Application if Adw is not None else Gtk.Application
@@ -33,7 +34,7 @@ _BaseApplication = Adw.Application if Adw is not None else Gtk.Application
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aih-lumen",
-        description="Paste Lumen V7 — Native Linux GTK4/Adwaita Clipboard Client",
+        description="Paste Lumen V15 — Native Linux GTK4/Adwaita Clipboard Client",
     )
     parser.add_argument("--app", "--workspace", action="store_true", help="Open App Management Window (default)")
     parser.add_argument("--orbit", action="store_true", help="Open separate Orbit screen-edge rail")
@@ -56,7 +57,7 @@ class LumenLinuxApplication(_BaseApplication):
             flags |= Gio.ApplicationFlags.NON_UNIQUE
         super().__init__(application_id=APP_ID, flags=flags)
         self._store = ClipboardStore.shared()
-        self._workspace: Optional[LumenWorkspaceWindow] = None
+        self._workspace: Optional[V15LibraryWindow] = None
         self._orbit: Optional[V15OrbitController] = None
         self._preview: Optional[LumenPreviewWindow] = None
         self._ipc_started = False
@@ -66,6 +67,7 @@ class LumenLinuxApplication(_BaseApplication):
         _BaseApplication.do_startup(self)
         CssThemeManager.ensure_installed()
         V15CssProvider.ensure_installed()
+        V15LibCssProvider.ensure_installed()
 
         for name, cb in (
             ("show-app", lambda _a, _p: self.show_app()),
@@ -83,7 +85,7 @@ class LumenLinuxApplication(_BaseApplication):
         if self._preview is None:
             self._preview = LumenPreviewWindow.shared(self)
         if self._workspace is None:
-            self._workspace = LumenWorkspaceWindow(application=self)
+            self._workspace = V15LibraryWindow(application=self)
             self._workspace.on_open_orbit = self.show_orbit
             self._workspace.on_quick_orbit_position_changed = self._on_orbit_position_changed
         if self._orbit is None:

@@ -1093,7 +1093,12 @@ class ClipboardStore:
         on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
         trimmed = text.strip()
-        kind = "link" if (trimmed.startswith("http://") or trimmed.startswith("https://")) else "text"
+        lower = trimmed.lower()
+        is_single_url = (
+            (lower.startswith("http://") or lower.startswith("https://"))
+            and not any(ch.isspace() for ch in trimmed)
+        )
+        kind = "link" if is_single_url else "text"
 
         def _ok(created: ClipboardItem) -> None:
             self.items = [it for it in self.items if it.id != created.id]
@@ -1106,6 +1111,54 @@ class ClipboardStore:
                 on_success(created)
 
         self.api.ingest_text(text, kind=kind, source_app="Lumen", on_success=_ok, on_error=on_error)
+
+    def update_text_item(
+        self,
+        item_id: str,
+        new_text: str,
+        on_success: Optional[Callable[[ClipboardItem], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+    ) -> None:
+        """Replaces an editable text/link record while preserving pinned status and logical position."""
+        existing = next((it for it in self.items if it.id == item_id), None)
+        if existing is not None and existing.kind not in ("text", "link"):
+            if on_error:
+                on_error(ClipboardAPIError("仅支持编辑文本或链接记录", status_code=400))
+            return
+        original_idx = next((i for i, it in enumerate(self.items) if it.id == item_id), 0)
+        anchor_after = self.items[original_idx + 1].id if (original_idx + 1) < len(self.items) else None
+        trimmed = new_text.strip()
+        lower = trimmed.lower()
+        is_single_url = (
+            (lower.startswith("http://") or lower.startswith("https://"))
+            and not any(ch.isspace() for ch in trimmed)
+        )
+        kind = "link" if is_single_url else "text"
+        source = (existing.source_app if (existing and existing.source_app) else "Lumen")
+
+        def _ok(created: ClipboardItem) -> None:
+            created.text = new_text
+            self._detail_cache[created.id] = created
+            if created.id != item_id:
+                self.items = [it for it in self.items if it.id != item_id]
+                self._detail_cache.pop(item_id, None)
+                self.api.delete_item(item_id)
+            self._restored_order_hints[created.id] = (anchor_after, original_idx)
+            self.items = [it for it in self.items if it.id != created.id]
+            target_idx = -1
+            if anchor_after:
+                target_idx = next((i for i, it in enumerate(self.items) if it.id == anchor_after), -1)
+            if target_idx < 0:
+                target_idx = max(0, min(len(self.items), original_idx))
+            self.items.insert(target_idx, created)
+            if existing is not None and existing.pinned and not created.pinned:
+                self.set_pinned(created.id, True)
+            self._notify("items")
+            self.refresh_status()
+            if on_success:
+                on_success(created)
+
+        self.api.ingest_text(new_text, kind=kind, source_app=source, on_success=_ok, on_error=on_error)
 
     def undo_last_delete(
         self,
@@ -1147,10 +1200,17 @@ class ClipboardStore:
             if on_success:
                 on_success(restored)
 
-        def _fallback_reingest(_exc: Exception) -> None:
+        def _on_restore_error(exc: Exception) -> None:
+            status = getattr(exc, "status_code", 0)
+            # Only fall back to text re-ingest on HTTP 404 (pruned tombstone or legacy server).
+            if status != 404:
+                self._undo_stack.append(entry)
+                if on_error:
+                    on_error(exc)
+                return
             if entry.item.kind not in ("text", "link") or not entry.full_text:
                 if on_error:
-                    on_error(ClipboardAPIError("该类型条目不支持撤销恢复", status_code=400))
+                    on_error(ClipboardAPIError("该记录已清理，无法回退恢复", status_code=404))
                 return
             self.api.ingest_text(
                 entry.full_text,
@@ -1165,7 +1225,7 @@ class ClipboardStore:
         self.api.restore_item(
             entry.item.id,
             on_success=_handle_restored,
-            on_error=_fallback_reingest,
+            on_error=_on_restore_error,
         )
 
     def shutdown(self) -> None:

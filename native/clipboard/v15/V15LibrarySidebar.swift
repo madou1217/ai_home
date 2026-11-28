@@ -304,15 +304,129 @@ private final class V15SidebarNavButton: NSView {
   }
 }
 
+// MARK: - V15 Sidebar Brand Header (.brand + .mark)
+
+/// Sidebar brand header strictly matching `paste-lumen-v15.html` `.brand` / `.brand .mark`:
+/// - `display: flex; align-items: center; gap: 11px; padding: 0 4px 20px`
+/// - Mark `29×29`, `border-radius: 13`, gradient `145deg #bce9ff → #8199fa 55% → #b9a0fd`,
+///   shadow `0 4px 16px #84b5ff50`, reusing V15 `.logo` vector mark (`V15Glyphs.actionImage(.logo, ...)`).
+/// - Title `"Lumen"`: `15px`, weight `660` (`.semibold`), `letter-spacing: -.045em` (`kern: -0.675`).
+/// - Tagline `<small>` is `display: none` in final V15 CSS (not rendered).
+private final class V15SidebarBrandView: NSView {
+  override var isFlipped: Bool { true }
+
+  private let markShadowLayer = CALayer()
+  private let markGradientLayer = CAGradientLayer()
+  private let markIconView = NSImageView()
+  private let titleLabel = NSTextField(labelWithString: "")
+
+  private var isDark = false
+
+  static let totalHeight: CGFloat = V15LibTokens.Sidebar.brandMarkSize + V15LibTokens.Sidebar.brandPaddingBottom
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: NSRect(x: 0, y: 0, width: 160, height: Self.totalHeight))
+    wantsLayer = true
+    layer?.masksToBounds = false
+
+    markShadowLayer.backgroundColor = NSColor.clear.cgColor
+    layer?.addSublayer(markShadowLayer)
+
+    let pts = V15Materials.gradientPoints(cssDegrees: V15LibTokens.Sidebar.brandMarkGradDegrees, isFlipped: true)
+    markGradientLayer.startPoint = pts.0
+    markGradientLayer.endPoint = pts.1
+    markGradientLayer.colors = V15LibTokens.Sidebar.brandMarkGradStops.map { $0.1.cgColor }
+    markGradientLayer.locations = V15LibTokens.Sidebar.brandMarkGradStops.map { NSNumber(value: Double($0.0)) }
+    markGradientLayer.cornerRadius = V15LibTokens.Sidebar.brandMarkCornerRadius
+    markGradientLayer.masksToBounds = true
+    layer?.addSublayer(markGradientLayer)
+
+    markIconView.imageScaling = .scaleProportionallyDown
+    markIconView.image = V15Glyphs.actionImage(
+      .logo,
+      size: V15LibTokens.Sidebar.brandMarkGlyphSize,
+      color: .white,
+      strokeWidth: 1.85
+    )
+    addSubview(markIconView)
+
+    titleLabel.isBordered = false
+    titleLabel.drawsBackground = false
+    titleLabel.isEditable = false
+    titleLabel.isSelectable = false
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.maximumNumberOfLines = 1
+    addSubview(titleLabel)
+
+    applyTheme(isDark: V15Motion.isDarkTheme)
+    layoutBrand()
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    layoutBrand()
+  }
+
+  private func layoutBrand() {
+    let padH = V15LibTokens.Sidebar.brandPaddingH
+    let markS = V15LibTokens.Sidebar.brandMarkSize
+    let glyphS = V15LibTokens.Sidebar.brandMarkGlyphSize
+    let markRect = CGRect(x: padH, y: 0, width: markS, height: markS)
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    markShadowLayer.frame = markRect
+    markGradientLayer.frame = markRect
+    V15Materials.applyShadow(
+      to: markShadowLayer,
+      spec: V15LibTokens.Sidebar.brandMarkShadow,
+      cornerRadius: V15LibTokens.Sidebar.brandMarkCornerRadius
+    )
+    CATransaction.commit()
+
+    markIconView.frame = NSRect(
+      x: markRect.minX + floor((markS - glyphS) * 0.5),
+      y: markRect.minY + floor((markS - glyphS) * 0.5),
+      width: glyphS,
+      height: glyphS
+    )
+
+    let textX = markRect.maxX + V15LibTokens.Sidebar.brandGap
+    titleLabel.frame = NSRect(
+      x: textX,
+      y: floor((markS - 19) * 0.5),
+      width: max(40, bounds.width - textX - padH),
+      height: 19
+    )
+  }
+
+  func applyTheme(isDark: Bool) {
+    self.isDark = isDark
+    let p = V15LibTokens.palette(isDark: isDark)
+    // Source: `paste-lumen-v15.html` `.brand strong`: `15px`, weight `660`, `letter-spacing: -.045em`
+    titleLabel.attributedStringValue = NSAttributedString(
+      string: "Lumen",
+      attributes: [
+        .font: NSFont.systemFont(ofSize: V15LibTokens.Sidebar.brandTitleFontSize, weight: .semibold),
+        .foregroundColor: p.ink,
+        .kern: V15LibTokens.Sidebar.brandTitleKern
+      ]
+    )
+  }
+}
+
 // MARK: - V15 Library Sidebar View (.sidebar)
 
 /// Native Library left navigation sidebar (`width: 192`).
 /// Strictly implements:
 /// - `padding: 23 15 15 17` (`lumen-v15-exact-tokens.md` line 188)
+/// - Top `.brand` header (`29×29` radius `13` mark + `"Lumen"` `15pt/660/-0.045em`, `gap: 11`, `padding: 0 4 20`)
 /// - Light `linear-gradient(155deg, #ecf1fa, #f6f8fc 70%)` / Dark `linear-gradient(145deg, #18263a, #121b2a)`
-/// - Group 1 ("资料库"): 所有 / 已固定 / 最近 (`gap: 3`, bottom margin `25`)
-/// - Group 2 ("内容类型"): all 10 `LumenLogicalCategory` items with semantic icons & counts
-/// - Bottom pinned: ONLY "偏好设置" entry (strictly NO "本地资料库 · xx 条记录" or global footer, A54)
+/// - Group 1 ("资料库"): 所有记录 / 已固定 / 最近记录 (`gap: 3`, bottom margin `25`)
+/// - Group 2 ("内容类型"): 9 concrete `LumenLogicalCategory` items with semantic icons & counts
+/// - Bottom pinned: ONLY "高级设置" entry (strictly NO "本地资料库 · xx 条记录" or global footer, A54)
 /// - Fixed-width `192` inner content container clipped by outer bounds so `380ms` continuous width
 ///   collapse shifts & fades cleanly without wrapping or squashing text (§17.3 / A52).
 final class V15LibrarySidebarView: NSView {
@@ -323,6 +437,7 @@ final class V15LibrarySidebarView: NSView {
   private let innerHost = V15FlippedContainerView()
   private let scrollView = NSScrollView()
   private let scrollDocView = V15FlippedContainerView()
+  private let brandView = V15SidebarBrandView()
   private let bottomArea = V15FlippedContainerView()
 
   private var libraryGroupLabel: NSTextField!
@@ -384,15 +499,20 @@ final class V15LibrarySidebarView: NSView {
     let padLeft = V15LibTokens.Sidebar.paddingLeft
     let bottomH = V15LibTokens.Sidebar.buttonHeight + 10 + padBottom
 
-    let scrollH = max(40, bounds.height - padTop - bottomH)
-    scrollView.frame = NSRect(x: 0, y: padTop, width: fixedW, height: scrollH)
+    let glowMargin: CGFloat = 6
+    let scrollH = max(40, bounds.height - (padTop - glowMargin) - bottomH)
+    scrollView.frame = NSRect(x: 0, y: padTop - glowMargin, width: fixedW, height: scrollH)
 
     let contentW = max(80, fixedW - padLeft - padRight)
     let btnH = V15LibTokens.Sidebar.buttonHeight
     let navGap = V15LibTokens.Sidebar.navGap
     let labelH: CGFloat = 14
     let labelGap = V15LibTokens.Sidebar.groupLabelPaddingBottom
-    var y: CGFloat = 0
+    var y: CGFloat = glowMargin
+
+    // Top `.brand` header (`29×29` radius 13 mark + "Lumen" 15/660/-0.045em, padding 0 4 20)
+    brandView.frame = NSRect(x: padLeft, y: y, width: contentW, height: V15SidebarBrandView.totalHeight)
+    y += V15SidebarBrandView.totalHeight
 
     // Group 1: 资料库
     libraryGroupLabel.frame = NSRect(x: padLeft, y: y, width: contentW, height: labelH)
@@ -431,6 +551,9 @@ final class V15LibrarySidebarView: NSView {
     scrollView.borderType = .noBorder
     scrollView.documentView = scrollDocView
     innerHost.addSubview(scrollView)
+
+    // Top `.brand` header
+    scrollDocView.addSubview(brandView)
 
     // Group 1: 资料库 (所有记录 / 已固定 / 最近记录)
     libraryGroupLabel = makeGroupLabel("资料库")
@@ -563,6 +686,7 @@ final class V15LibrarySidebarView: NSView {
     rightSeparatorLayer.backgroundColor = p.line.cgColor
     CATransaction.commit()
 
+    brandView.applyTheme(isDark: isDark)
     updateGroupLabelText(libraryGroupLabel, text: "资料库")
     updateGroupLabelText(typesGroupLabel, text: "内容类型")
     for btn in navButtons.values {

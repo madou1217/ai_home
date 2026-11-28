@@ -340,21 +340,45 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private let inspectorView = V15LibraryInspectorView()
   private let toastView = V15ToastBannerView()
 
-  // Native titlebar pane-collapse controls (§17.3: keeps app-top 100% pure prototype markup)
-  private let sidebarToggleButton = V15LibraryIconButton(
-    glyph: .sidebarToggle,
-    glyphSize: 16,
-    size: NSSize(width: 30, height: 28),
-    cornerRadius: 7,
-    tooltip: "切换侧边栏 (⌘⌥S)"
-  )
-  private let inspectorToggleButton = V15LibraryIconButton(
-    glyph: .inspectorToggle,
-    glyphSize: 16,
-    size: NSSize(width: 30, height: 28),
-    cornerRadius: 7,
-    tooltip: "切换预览面板 (⌘⌥I)"
-  )
+  // Native titlebar pane-collapse controls (§17.3: leading sidebar toggle + trailing inspector toggle, 28×28 hit)
+  private let sidebarToggleButton: V15LibraryIconButton = {
+    let btn = V15LibraryIconButton(
+      glyph: .sidebarToggle,
+      glyphSize: 16,
+      size: NSSize(width: 28, height: 28),
+      cornerRadius: 7,
+      tooltip: "切换侧边栏 (⌘⌥S)"
+    )
+    btn.translatesAutoresizingMaskIntoConstraints = false
+    btn.setContentHuggingPriority(.required, for: .horizontal)
+    btn.setContentHuggingPriority(.required, for: .vertical)
+    btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+    btn.setContentCompressionResistancePriority(.required, for: .vertical)
+    NSLayoutConstraint.activate([
+      btn.widthAnchor.constraint(equalToConstant: 28),
+      btn.heightAnchor.constraint(equalToConstant: 28)
+    ])
+    return btn
+  }()
+  private let inspectorToggleButton: V15LibraryIconButton = {
+    let btn = V15LibraryIconButton(
+      glyph: .inspectorToggle,
+      glyphSize: 16,
+      size: NSSize(width: 28, height: 28),
+      cornerRadius: 7,
+      tooltip: "切换预览面板 (⌘⌥I)"
+    )
+    btn.translatesAutoresizingMaskIntoConstraints = false
+    btn.setContentHuggingPriority(.required, for: .horizontal)
+    btn.setContentHuggingPriority(.required, for: .vertical)
+    btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+    btn.setContentCompressionResistancePriority(.required, for: .vertical)
+    NSLayoutConstraint.activate([
+      btn.widthAnchor.constraint(equalToConstant: 28),
+      btn.heightAnchor.constraint(equalToConstant: 28)
+    ])
+    return btn
+  }()
   private var didInstallViewMenu = false
 
   private let store = LumenClipboardStore.shared
@@ -531,13 +555,21 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   ) -> NSToolbarItem? {
     if itemIdentifier == Self.toolbarSidebarID {
       let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-      item.label = "侧边栏"
+      item.label = "切换侧边栏"
+      item.paletteLabel = "切换侧边栏"
+      item.visibilityPriority = .high
+      // macOS 11+ unified toolbar: `isNavigational = true` anchors the item to the
+      // leading area immediately to the right of the traffic lights (left of window title).
+      item.isNavigational = true
       item.view = sidebarToggleButton
       return item
     }
     if itemIdentifier == Self.toolbarInspectorID {
       let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-      item.label = "预览面板"
+      item.label = "切换预览面板"
+      item.paletteLabel = "切换预览面板"
+      item.visibilityPriority = .high
+      item.isNavigational = false
       item.view = inspectorToggleButton
       return item
     }

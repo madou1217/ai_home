@@ -1796,8 +1796,8 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   private func handleKeyDown(_ event: NSEvent) -> Bool {
     let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
 
-    // ⌥V or ⌘⌥V toggles Orbit off (§3.3)
-    if (mods == .option || mods == [.command, .option]), event.keyCode == 9 {
+    // Active Orbit toggle-off hotkey (macOS default ⌘⌥V, tracks user rebinding immediately)
+    if V15LibraryPrefs.matchesOrbitHotkey(event) {
       hide(restoreFocus: true)
       return true
     }

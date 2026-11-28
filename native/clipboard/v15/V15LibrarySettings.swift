@@ -42,11 +42,12 @@ final class V15LibrarySettingsView: NSView {
 
   private let retentionOptions: [Int] = [7, 30, 90, 365]
   private let maxItemsOptions: [Int] = [100, 500, 1000, 5000]
-  private let hotkeyOptions: [String] = ["⌥V", "⌃⇧V", "⌘⇧V"]
+  private let hotkeyOptions: [String] = V15LibraryPrefs.supportedOrbitHotkeys
 
   private var isDark = false
 
   var onClearAllHistory: (() -> Void)?
+  var onOrbitHotkeyChanged: ((String) -> Void)?
   var onToast: ((String) -> Void)?
 
   override init(frame frameRect: NSRect) {
@@ -229,7 +230,7 @@ final class V15LibrarySettingsView: NSView {
       rows: [
         V15SettingsRowSpec(
           title: "呼出 Orbit 轨道",
-          subtitle: "macOS 下 ⌥V 可能与部分输入法的特殊字符冲突，必要时可切换组合键",
+          subtitle: "macOS 默认 ⌘⌥V，可重绑",
           control: hotkeyPopup,
           controlWidth: 112
         ),
@@ -382,6 +383,8 @@ final class V15LibrarySettingsView: NSView {
 
     if let hkIdx = hotkeyOptions.firstIndex(of: V15LibraryPrefs.orbitHotkey) {
       hotkeyPopup.selectItem(at: hkIdx)
+    } else {
+      hotkeyPopup.selectItem(at: 0)
     }
     if let rIdx = retentionOptions.firstIndex(of: settings.retentionDays) {
       retentionPopup.selectItem(at: rIdx)
@@ -427,8 +430,10 @@ final class V15LibrarySettingsView: NSView {
   @objc private func handleHotkeyPopup() {
     let idx = hotkeyPopup.indexOfSelectedItem
     guard idx >= 0 && idx < hotkeyOptions.count else { return }
-    V15LibraryPrefs.orbitHotkey = hotkeyOptions[idx]
-    onToast?("Orbit 呼出快捷键已记录为 \(hotkeyOptions[idx])")
+    let nextHotkey = hotkeyOptions[idx]
+    V15LibraryPrefs.orbitHotkey = nextHotkey
+    onOrbitHotkeyChanged?(nextHotkey)
+    onToast?("Orbit 呼出快捷键已生效：\(nextHotkey)")
   }
 
   @objc private func handleAddExcludedApp() {

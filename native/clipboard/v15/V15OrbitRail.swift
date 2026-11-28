@@ -42,6 +42,7 @@ final class V15OrbitCloseButton: NSView {
 
   var onActivate: (() -> Void)?
   var onPointerHoverChanged: ((Bool) -> Void)?
+  var currentLiftOffsetProvider: (() -> CGFloat)?
 
   override init(frame frameRect: NSRect) {
     let hit = V15Tokens.Close.hitSize
@@ -98,14 +99,6 @@ final class V15OrbitCloseButton: NSView {
     setAccessibilityHelp("移除此条剪贴板历史记录，不删除原文件")
     toolTip = "移除记录 (Delete)"
 
-    let tracking = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-      owner: self,
-      userInfo: nil
-    )
-    addTrackingArea(tracking)
-
     applyAppearance(isDark: V15Motion.isDarkTheme, animated: false)
     applyHiddenImmediate()
   }
@@ -156,26 +149,37 @@ final class V15OrbitCloseButton: NSView {
     CATransaction.commit()
   }
 
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    // Strictly match `pointer-events: none` when hidden or suppressed
-    guard isRevealed && !isSuppressed else { return nil }
-    return bounds.contains(point) ? self : nil
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  func isHittableAtSuperviewPoint(_ pointInSuperview: NSPoint) -> Bool {
+    guard isRevealed && !isSuppressed else { return false }
+    return frame.contains(pointInSuperview)
   }
 
-  // MARK: Pointer Isolation (Never Propagate to Card Paste)
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // `NSView.hitTest(_:)` receives `point` in superview (`liftContainer`) coordinates.
+    // Strictly match `pointer-events: none` when hidden or suppressed.
+    guard isRevealed && !isSuppressed else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
+  // MARK: Pointer Isolation (Never Propagate to Card Paste or Rail Drag)
+
+  func setPointerHovered(_ hovered: Bool) {
+    let effective = hovered && isRevealed && !isSuppressed
+    guard isHovered != effective else { return }
+    isHovered = effective
+    applyInteractiveState(animated: true)
+    onPointerHoverChanged?(effective)
+  }
 
   override func mouseEntered(with event: NSEvent) {
-    guard isRevealed && !isSuppressed else { return }
-    isHovered = true
-    applyInteractiveState(animated: true)
-    onPointerHoverChanged?(true)
+    setPointerHovered(true)
   }
 
   override func mouseExited(with event: NSEvent) {
-    isHovered = false
-    isPressed = false
-    applyInteractiveState(animated: true)
-    onPointerHoverChanged?(false)
+    // Do not cancel an in-flight press on tracking jitter; `mouseUp` validates final release bounds.
+    setPointerHovered(false)
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -184,13 +188,20 @@ final class V15OrbitCloseButton: NSView {
     applyInteractiveState(animated: true)
   }
 
+  override func mouseDragged(with event: NSEvent) {
+    // Swallow micro-drags during press so events never bubble up into rail panning.
+  }
+
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
     applyInteractiveState(animated: true)
     guard wasPressed && isRevealed && !isSuppressed else { return }
-    let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
+    let rawLocal = convert(event.locationInWindow, from: nil)
+    let lift = currentLiftOffsetProvider?() ?? 0
+    let visualLocal = NSPoint(x: rawLocal.x, y: rawLocal.y - lift)
+    if bounds.insetBy(dx: -4, dy: -4).contains(visualLocal) {
+      isSuppressed = true
       onActivate?()
     }
   }
@@ -610,6 +621,9 @@ final class V15OrbitCardItemView: NSView {
     liftContainer.addSubview(cardSurfaceView)
 
     // Sibling close button in exact same liftContainer coordinate space (never nested inside card click)
+    closeButton.currentLiftOffsetProvider = { [weak self] in
+      self?.currentLift ?? 0
+    }
     closeButton.onActivate = { [weak self] in
       guard let self else { return }
       self.onRemoveRequested?(self.item.id)
@@ -764,14 +778,46 @@ final class V15OrbitCardItemView: NSView {
     setAccessibilityElement(true)
   }
 
+  private var cardTrackingArea: NSTrackingArea?
+
   private func configureTracking() {
+    updateTrackingAreas()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let old = cardTrackingArea {
+      removeTrackingArea(old)
+    }
+    // Extend top tracking rect by 10 DIP so hovering the visually lifted card & lifted × button
+    // (lift up to -7 DIP) never triggers premature mouseExited.
+    let expanded = NSRect(x: 0, y: -10, width: bounds.width, height: bounds.height + 10)
     let tracking = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+      rect: expanded,
+      options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
       owner: self,
       userInfo: nil
     )
     addTrackingArea(tracking)
+    cardTrackingArea = tracking
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, alphaValue > 0.01 else { return nil }
+    let local = convert(point, from: superview)
+    // Translate into visually lifted `liftContainer` coordinates (`CALayer.transform` is not reflected in NSView.frame)
+    let liftedLocal = NSPoint(x: local.x, y: local.y - currentLift)
+    // Priority 1: independent 28×28 close button ALWAYS wins over card paste & rail drag
+    if closeButton.isHittableAtSuperviewPoint(liftedLocal) {
+      return closeButton
+    }
+    // Priority 2: card surface
+    if liftContainer.bounds.contains(liftedLocal) {
+      return self
+    }
+    return nil
   }
 
   private var lastLayoutSize: NSSize = .zero
@@ -1046,21 +1092,28 @@ final class V15OrbitCardItemView: NSView {
 
   override func mouseEntered(with event: NSEvent) {
     onHoverChanged?(item.id, true)
+    let local = convert(event.locationInWindow, from: nil)
+    let liftedLocal = NSPoint(x: local.x, y: local.y - currentLift)
+    closeButton.setPointerHovered(closeButton.isHittableAtSuperviewPoint(liftedLocal))
   }
 
   override func mouseExited(with event: NSEvent) {
+    closeButton.setPointerHovered(false)
     onHoverChanged?(item.id, false)
   }
 
   override func mouseMoved(with event: NSEvent) {
-    let pt = cardSurfaceView.convert(event.locationInWindow, from: nil)
-    cardSurfaceView.updateSpecularPoint(pt)
+    let local = convert(event.locationInWindow, from: nil)
+    let liftedLocal = NSPoint(x: local.x, y: local.y - currentLift)
+    cardSurfaceView.updateSpecularPoint(liftedLocal)
+    closeButton.setPointerHovered(closeButton.isHittableAtSuperviewPoint(liftedLocal))
     onHoverChanged?(item.id, true)
   }
 
   override func mouseDown(with event: NSEvent) {
-    let localInLift = liftContainer.convert(event.locationInWindow, from: nil)
-    if closeButton.hitTest(closeButton.convert(localInLift, from: liftContainer)) != nil {
+    let local = convert(event.locationInWindow, from: nil)
+    let liftedLocal = NSPoint(x: local.x, y: local.y - currentLift)
+    if closeButton.isHittableAtSuperviewPoint(liftedLocal) {
       return
     }
     mouseDownLocationInWindow = event.locationInWindow
@@ -1079,11 +1132,12 @@ final class V15OrbitCardItemView: NSView {
       super.mouseUp(with: event)
       return
     }
-    let localInLift = liftContainer.convert(event.locationInWindow, from: nil)
-    if closeButton.hitTest(closeButton.convert(localInLift, from: liftContainer)) != nil {
+    let local = convert(event.locationInWindow, from: nil)
+    let liftedLocal = NSPoint(x: local.x, y: local.y - currentLift)
+    if closeButton.isHittableAtSuperviewPoint(liftedLocal) {
       return
     }
-    if bounds.contains(convert(event.locationInWindow, from: nil)) {
+    if liftContainer.bounds.contains(liftedLocal) {
       super.mouseUp(with: event)
       onPasteRequested?(item.id)
     } else {
@@ -1769,9 +1823,9 @@ final class V15OrbitRailViewportView: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    // Do not initiate rail drag from the close affordance
-    let local = convert(event.locationInWindow, from: nil)
-    if hitTest(local) is V15OrbitCloseButton {
+    // Do not initiate rail drag from the close affordance (`hitTest` expects superview coordinates)
+    let pointInSuper = superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+    if hitTest(pointInSuper) is V15OrbitCloseButton {
       return
     }
     dragStartWindowX = event.locationInWindow.x

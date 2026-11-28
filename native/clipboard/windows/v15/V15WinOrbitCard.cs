@@ -251,6 +251,33 @@ public sealed class V15WinOrbitCloseButton : Grid
         }
     }
 
+    public void FreezeCompletedAnimationsForIdle()
+    {
+        var op = _isRevealed && !_isSuppressed ? 1.0 : 0.0;
+        var s = _isRevealed && !_isSuppressed ? CurrentVisibleScale() : V15WinTokens.Close.HiddenScale;
+        var hoverOp = _isHovered ? 1.0 : 0.0;
+        var angle = _isHovered ? V15WinTokens.Close.HoverGlyphRotationDegrees : 0.0;
+        var gScale = _isHovered ? V15WinTokens.Close.HoverGlyphScale : 1.0;
+
+        _transformHost.BeginAnimation(OpacityProperty, null);
+        _hostScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        _hostScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        _focusRing.BeginAnimation(OpacityProperty, null);
+        _hoverFill.BeginAnimation(OpacityProperty, null);
+        _glyphRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        _glyphScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        _glyphScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+
+        _transformHost.Opacity = op;
+        _hostScale.ScaleX = s;
+        _hostScale.ScaleY = s;
+        _focusRing.Opacity = _isKeyboardFocused ? 1.0 : 0.0;
+        _hoverFill.Opacity = hoverOp;
+        _glyphRotate.Angle = angle;
+        _glyphScale.ScaleX = gScale;
+        _glyphScale.ScaleY = gScale;
+    }
+
     private void ApplyHiddenImmediate()
     {
         _isRevealed = false;
@@ -949,6 +976,45 @@ public sealed class V15WinOrbitCardControl : Grid
         _pasteScale.ScaleX = 1.0;
         _pasteScale.ScaleY = 1.0;
         _liftContainer.Opacity = 1.0;
+    }
+
+    /// <summary>
+    /// Detaches all residual FillBehavior.HoldEnd WPF AnimationClocks once Orbit enters idle sleep,
+    /// preserving the exact resting visual frame with zero TimeManager overhead.
+    /// </summary>
+    public void FreezeCompletedAnimationsForIdle()
+    {
+        _headerYieldLeaveTimer.Stop();
+        var revealAffordance = _isHovered || _isKeyboardCardFocused || _isKeyboardCloseFocused;
+        _isHeaderYielded = revealAffordance;
+
+        var targetLift = ResolveLiftTarget();
+        _currentLift = targetLift;
+        _liftTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        _liftTransform.Y = targetLift;
+
+        _pasteScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        _pasteScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        _pasteScale.ScaleX = 1.0;
+        _pasteScale.ScaleY = 1.0;
+
+        _liftContainer.BeginAnimation(OpacityProperty, null);
+        _liftContainer.Opacity = 1.0;
+
+        var showSheen = _glowEnabled && (_isHovered || _isSelected || _isKeyboardCardFocused);
+        _specularSheen.BeginAnimation(OpacityProperty, null);
+        _specularSheen.Opacity = showSheen ? V15WinTokens.Card.SpecularSheenActiveOpacity : 0.0;
+
+        var showSelectedAfter = _glowEnabled && _isSelected;
+        _selectedLightPass.BeginAnimation(OpacityProperty, null);
+        _selectedLightPass.Opacity = showSelectedAfter ? V15WinTokens.Card.SelectedLightPassSteadyOpacity : 0.0;
+
+        _headerRightYieldSpacer.BeginAnimation(WidthProperty, null);
+        _headerRightYieldSpacer.Width = revealAffordance
+            ? V15WinTokens.Header.PaddingRightHover
+            : V15WinTokens.Header.PaddingRightDefault;
+
+        _closeButton.FreezeCompletedAnimationsForIdle();
     }
 
     private double ResolveLiftTarget()

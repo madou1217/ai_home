@@ -708,6 +708,21 @@ public sealed class V15WinOpticalDotsControl : Grid
         RefreshCells(animated: true);
     }
 
+    public bool IsPointerInside => _isPointerInside;
+    public event Action<bool>? PointerInsideChanged;
+
+    public void FreezeForIdle()
+    {
+        _sleepTimer.Stop();
+        _isFeedbackAwake = false;
+        if (!_isPointerInside && !_keyboardFocusedIndex.HasValue)
+        {
+            _bubbleWindow.HideBubble(immediate: true);
+        }
+        ApplyTrackSlide(animated: false);
+        RefreshCells(animated: false);
+    }
+
     public void ResetTransientState()
     {
         _sleepTimer.Stop();
@@ -730,6 +745,7 @@ public sealed class V15WinOpticalDotsControl : Grid
     {
         _isPointerInside = true;
         _sleepTimer.Stop();
+        PointerInsideChanged?.Invoke(true);
         RefreshCells(animated: true);
         var idx = _hoveredIndex ?? Math.Max(0, Array.IndexOf(_categories, _activeCategory));
         ShowBubble(idx);
@@ -739,6 +755,7 @@ public sealed class V15WinOpticalDotsControl : Grid
     {
         _isPointerInside = false;
         _hoveredIndex = null;
+        PointerInsideChanged?.Invoke(false);
         ScheduleSleepIfDormant();
         RefreshCells(animated: true);
     }

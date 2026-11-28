@@ -237,6 +237,7 @@ public partial class V15WinOrbitWindow : Window
 
     public V15WinViewportDescriptor Descriptor { get; private set; }
     public Dictionary<string, V15WinOrbitCardControl> MountedCards { get; } = new(StringComparer.Ordinal);
+    public bool IsPointerInside => RootGrid.IsMouseOver || OpticalDots.IsPointerInside;
 
     public event Action<double>? RailWheelScrolled;
     public event Action<int>? ShiftWheelScrolled;
@@ -245,6 +246,8 @@ public partial class V15WinOrbitWindow : Window
     public event Action? DisplayTopologyChanged;
     public event Action? ToastUndoRequested;
     public event Action? CloseRequested;
+    public event Action<bool>? PointerInsideChanged;
+    public event Action? PointerActivity;
 
     public V15WinOrbitWindow(V15WinViewportDescriptor descriptor)
     {
@@ -293,7 +296,15 @@ public partial class V15WinOrbitWindow : Window
         RailViewportGrid.MouseMove += OnRailMouseMove;
         RailViewportGrid.MouseLeftButtonDown += OnRailMouseLeftButtonDown;
         RailViewportGrid.MouseLeftButtonUp += OnRailMouseLeftButtonUp;
-        RootGrid.MouseMove += (_, e) => BackdropLayer.UpdatePointerX(e.GetPosition(RootGrid).X);
+        RootGrid.MouseEnter += (_, _) => PointerInsideChanged?.Invoke(true);
+        RootGrid.MouseLeave += (_, _) => PointerInsideChanged?.Invoke(false);
+        RootGrid.PreviewMouseDown += (_, _) => PointerActivity?.Invoke();
+        RootGrid.PreviewMouseWheel += (_, _) => PointerActivity?.Invoke();
+        RootGrid.MouseMove += (_, e) =>
+        {
+            PointerActivity?.Invoke();
+            BackdropLayer.UpdatePointerX(e.GetPosition(RootGrid).X);
+        };
 
         SourceInitialized += OnSourceInitialized;
         Closing += (_, e) =>
@@ -678,6 +689,8 @@ public sealed class V15WinOrbitController : IDisposable
         public static RailSlot FromReservation(ReservationSlot res) => new(null, res);
     }
 
+    private const double IdleSleepDelayMs = 1800.0;
+
     private readonly LumenClipboardStore _store = LumenClipboardStore.Shared;
     private readonly V15WinOrbitParticleEngine _particleEngine = new();
     private readonly V15WinOrbitInputHook _inputHook = new();
@@ -687,6 +700,7 @@ public sealed class V15WinOrbitController : IDisposable
     private readonly Dictionary<V15WinLogicalCategory, double> _perFilterOffsets = new();
     private readonly DispatcherTimer _hoverClearTimer = new();
     private readonly DispatcherTimer _enterWatchdogTimer = new();
+    private readonly DispatcherTimer _idleSleepTimer = new();
 
     private V15WinLogicalCategory _activeFilter = V15WinLogicalCategory.All;
     private string? _selectedClipId;
@@ -698,6 +712,7 @@ public sealed class V15WinOrbitController : IDisposable
     private bool _enabled = true;
     private bool _isVisible;
     private bool _hasShownOnce;
+    private bool _isIdleSleeping;
     private bool _isLoadingItems;
     private bool _disposed;
     private bool _isContextMenuOpen;
@@ -756,10 +771,11 @@ public sealed class V15WinOrbitController : IDisposable
                 UpdateAllCardStates(animated: true);
             }
             _pendingHoverClearId = null;
+            ScheduleIdleSleepIfQuiescent();
         };
 
         // Fail-safe watchdog guaranteeing Orbit reaches full visibility (Opacity=1, exact target bounds)
-        // even if CompositionTarget.Rendering is throttled on a non-activating layered window.
+        // even if CompositionTarget.Rendering is throttled on a non-activating window.
         _enterWatchdogTimer.Interval = TimeSpan.FromMilliseconds(V15WinTokens.Shell.EnterDurationMs + 140.0);
         _enterWatchdogTimer.Tick += (_, _) =>
         {
@@ -767,6 +783,16 @@ public sealed class V15WinOrbitController : IDisposable
             if (_disposed || !_isVisible) return;
             ForceFinalVisibleState();
         };
+
+        // One-shot 1.8s idle-sleep timer: freezes static frame, ensures CompositionTarget.Rendering is detached,
+        // and releases residual FillBehavior.HoldEnd AnimationClocks once pointer leaves & all animations settle.
+        _idleSleepTimer.Interval = TimeSpan.FromMilliseconds(IdleSleepDelayMs);
+        _idleSleepTimer.Tick += (_, _) =>
+        {
+            _idleSleepTimer.Stop();
+            EnterIdleSleep();
+        };
+        _particleEngine.AllTasksCompleted += ScheduleIdleSleepIfQuiescent;
 
         RebuildViewports(isShowing: false);
         ApplyThemeToAllViewports();
@@ -826,6 +852,7 @@ public sealed class V15WinOrbitController : IDisposable
         }
         _shownAtTickMs = Environment.TickCount64;
         _enterWatchdogTimer.Stop();
+        WakeFromIdle(scheduleNextSleep: false);
         CancelFrameAnimation();
 
         RebuildViewports(isShowing: false);
@@ -923,6 +950,7 @@ public sealed class V15WinOrbitController : IDisposable
 
     private void ForceFinalVisibleState()
     {
+        CancelFrameAnimation();
         var isDark = V15WinMotion.IsDarkTheme;
         foreach (var vp in _viewports)
         {
@@ -940,6 +968,69 @@ public sealed class V15WinOrbitController : IDisposable
                 card.RenderTransform = Transform.Identity;
             }
         }
+        ScheduleIdleSleepIfQuiescent();
+    }
+
+    private bool HasAnyActivePointer()
+    {
+        if (_hoveredCardId is not null || _isContextMenuOpen) return true;
+        foreach (var vp in _viewports)
+        {
+            if (vp.IsVisible && vp.IsPointerInside) return true;
+        }
+        return false;
+    }
+
+    private void WakeFromIdle(bool scheduleNextSleep = true)
+    {
+        _idleSleepTimer.Stop();
+        if (_isIdleSleeping)
+        {
+            _isIdleSleeping = false;
+            foreach (var vp in _viewports)
+            {
+                vp.BackdropLayer.SetIdleSleeping(false);
+            }
+        }
+        if (scheduleNextSleep)
+        {
+            ScheduleIdleSleepIfQuiescent();
+        }
+    }
+
+    private void ScheduleIdleSleepIfQuiescent()
+    {
+        if (_disposed || !_isVisible || _isIdleSleeping || HasAnyActivePointer() || _particleEngine.HasActiveTasks)
+        {
+            _idleSleepTimer.Stop();
+            return;
+        }
+        _idleSleepTimer.Stop();
+        _idleSleepTimer.Start();
+    }
+
+    private void EnterIdleSleep()
+    {
+        _idleSleepTimer.Stop();
+        if (_disposed || !_isVisible || HasAnyActivePointer() || _particleEngine.HasActiveTasks)
+        {
+            return;
+        }
+        _isIdleSleeping = true;
+        _hoverClearTimer.Stop();
+        _pendingHoverClearId = null;
+        _enterWatchdogTimer.Stop();
+        _particleEngine.PauseForIdle();
+
+        foreach (var vp in _viewports)
+        {
+            vp.BackdropLayer.SetIdleSleeping(true);
+            vp.OpticalDots.FreezeForIdle();
+            foreach (var card in vp.MountedCards.Values)
+            {
+                card.FreezeCompletedAnimationsForIdle();
+            }
+        }
     }
 
     public void HideOrbit(bool restoreFocus = true)
@@ -948,6 +1039,8 @@ public sealed class V15WinOrbitController : IDisposable
         var token = ++_transitionToken;
         _isVisible = false;
         _isLoadingItems = false;
+        _isIdleSleeping = false;
+        _idleSleepTimer.Stop();
         _enterWatchdogTimer.Stop();
         _hoverClearTimer.Stop();
         _pendingHoverClearId = null;
@@ -1041,7 +1134,9 @@ public sealed class V15WinOrbitController : IDisposable
         _disposed = true;
         _isVisible = false;
         _store.RemoveObserver(_storeObserverId);
+        _particleEngine.AllTasksCompleted -= ScheduleIdleSleepIfQuiescent;
         _inputHook.Dispose();
+        _idleSleepTimer.Stop();
         _hoverClearTimer.Stop();
         _enterWatchdogTimer.Stop();
         CancelScrollAnimation();
@@ -1062,6 +1157,7 @@ public sealed class V15WinOrbitController : IDisposable
     private void HandleStoreEvent(LumenStoreEvent ev)
     {
         if (_disposed) return;
+        if (_isVisible) WakeFromIdle(scheduleNextSleep: true);
         switch (ev.Kind)
         {
             case LumenStoreEventKind.ItemsUpdated:
@@ -1505,6 +1601,7 @@ public sealed class V15WinOrbitController : IDisposable
 
     private void SelectCategory(V15WinLogicalCategory next)
     {
+        WakeFromIdle(scheduleNextSleep: true);
         if (next == _activeFilter) return;
         var movingDown = (int)next > (int)_activeFilter;
 
@@ -1623,16 +1720,40 @@ public sealed class V15WinOrbitController : IDisposable
     private void WireViewport(V15WinOrbitWindow vp)
     {
         vp.CloseRequested += () => HideOrbit(restoreFocus: true);
-        vp.ToastUndoRequested += () => _ = UndoLastDeleteAsync();
+        vp.ToastUndoRequested += () => { WakeFromIdle(scheduleNextSleep: true); _ = UndoLastDeleteAsync(); };
         vp.OpticalDots.CategorySelected += SelectCategory;
-        vp.ShiftWheelScrolled += delta => LeftmostViewport?.OpticalDots.HandleTypeWheelDelta(delta);
-        vp.RailWheelScrolled += ScrollByDelta;
+        vp.OpticalDots.PointerInsideChanged += inside =>
+        {
+            if (inside) WakeFromIdle(scheduleNextSleep: false);
+            else ScheduleIdleSleepIfQuiescent();
+        };
+        vp.PointerInsideChanged += inside =>
+        {
+            if (inside) WakeFromIdle(scheduleNextSleep: false);
+            else ScheduleIdleSleepIfQuiescent();
+        };
+        vp.PointerActivity += () => WakeFromIdle(scheduleNextSleep: false);
+        vp.ShiftWheelScrolled += delta =>
+        {
+            WakeFromIdle(scheduleNextSleep: true);
+            LeftmostViewport?.OpticalDots.HandleTypeWheelDelta(delta);
+        };
+        vp.RailWheelScrolled += delta =>
+        {
+            WakeFromIdle(scheduleNextSleep: true);
+            ScrollByDelta(delta);
+        };
         vp.DragPanBegan += () =>
         {
+            WakeFromIdle(scheduleNextSleep: false);
             CancelScrollAnimation();
             return _scrollOffset;
         };
-        vp.DragPanMoved += nextOffset => SetGlobalScrollOffset(nextOffset, animated: false);
+        vp.DragPanMoved += nextOffset =>
+        {
+            WakeFromIdle(scheduleNextSleep: false);
+            SetGlobalScrollOffset(nextOffset, animated: false);
+        };
         vp.DisplayTopologyChanged += HandleDisplayTopologyChanged;
     }
 
@@ -1892,6 +2013,7 @@ public sealed class V15WinOrbitController : IDisposable
     {
         if (entered)
         {
+            WakeFromIdle(scheduleNextSleep: false);
             _hoverClearTimer.Stop();
             _pendingHoverClearId = null;
             if (!string.Equals(_hoveredCardId, itemId, StringComparison.Ordinal))
@@ -2195,7 +2317,12 @@ public sealed class V15WinOrbitController : IDisposable
         menu.Items.Add(remove);
 
         _isContextMenuOpen = true;
-        menu.Closed += (_, _) => _isContextMenuOpen = false;
+        WakeFromIdle(scheduleNextSleep: false);
+        menu.Closed += (_, _) =>
+        {
+            _isContextMenuOpen = false;
+            ScheduleIdleSleepIfQuiescent();
+        };
         menu.IsOpen = true;
     }
 
@@ -2289,17 +2416,18 @@ public sealed class V15WinOrbitController : IDisposable
         switch (vkCode)
         {
             case 0x1B: // VK_ESCAPE
-                LumenWpfHost.RunOnUi(HandleEscapeChain);
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); HandleEscapeChain(); });
                 return true;
 
             case 0x09: // VK_TAB (Tab / Shift+Tab cycles Optical Dots <-> Card <-> Close Button)
-                LumenWpfHost.RunOnUi(() => CycleKeyboardFocus(reverse: shift));
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); CycleKeyboardFocus(reverse: shift); });
                 return true;
 
             case 0x26: // VK_UP -> previous category or dot keyboard focus
                 if (Environment.TickCount64 - _shownAtTickMs < 180) return false;
                 LumenWpfHost.RunOnUi(() =>
                 {
+                    WakeFromIdle(scheduleNextSleep: true);
                     var dots = LeftmostViewport?.OpticalDots;
                     if (dots is null) return;
                     if (_focusKind == KeyboardFocusTargetKind.Dots) dots.MoveKeyboardFocus(-1);
@@ -2311,6 +2439,7 @@ public sealed class V15WinOrbitController : IDisposable
                 if (Environment.TickCount64 - _shownAtTickMs < 180) return false;
                 LumenWpfHost.RunOnUi(() =>
                 {
+                    WakeFromIdle(scheduleNextSleep: true);
                     var dots = LeftmostViewport?.OpticalDots;
                     if (dots is null) return;
                     if (_focusKind == KeyboardFocusTargetKind.Dots) dots.MoveKeyboardFocus(1);
@@ -2319,16 +2448,17 @@ public sealed class V15WinOrbitController : IDisposable
                 return true;
 
             case 0x25: // VK_LEFT -> previous card
-                LumenWpfHost.RunOnUi(() => StepCardSelection(-1));
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); StepCardSelection(-1); });
                 return true;
 
             case 0x27: // VK_RIGHT -> next card
-                LumenWpfHost.RunOnUi(() => StepCardSelection(1));
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); StepCardSelection(1); });
                 return true;
 
             case 0x24: // VK_HOME -> first card in active category
                 LumenWpfHost.RunOnUi(() =>
                 {
+                    WakeFromIdle(scheduleNextSleep: true);
                     var live = GetLiveItems();
                     if (live.Count > 0) SelectCardByKeyboard(live[0].Id);
                 });
@@ -2337,23 +2467,25 @@ public sealed class V15WinOrbitController : IDisposable
             case 0x23: // VK_END -> last card in active category
                 LumenWpfHost.RunOnUi(() =>
                 {
+                    WakeFromIdle(scheduleNextSleep: true);
                     var live = GetLiveItems();
                     if (live.Count > 0) SelectCardByKeyboard(live[^1].Id);
                 });
                 return true;
 
             case 0x0D: // VK_RETURN
-                LumenWpfHost.RunOnUi(HandleEnterKey);
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); HandleEnterKey(); });
                 return true;
 
             case 0x20: // VK_SPACE
-                LumenWpfHost.RunOnUi(HandleSpaceKey);
+                LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); HandleSpaceKey(); });
                 return true;
 
             case 0x2E: // VK_DELETE
             case 0x08: // VK_BACK
                 LumenWpfHost.RunOnUi(() =>
                 {
+                    WakeFromIdle(scheduleNextSleep: true);
                     if (_focusKind == KeyboardFocusTargetKind.Dots) return;
                     if (_selectedClipId is not null) RemoveCard(_selectedClipId);
                 });
@@ -2366,7 +2498,7 @@ public sealed class V15WinOrbitController : IDisposable
                     : (vkCode is >= 0x61 and <= 0x69 ? vkCode - 0x60 : 0);
                 if (digit is >= 1 and <= 9)
                 {
-                    LumenWpfHost.RunOnUi(() => QuickPasteDigit(digit));
+                    LumenWpfHost.RunOnUi(() => { WakeFromIdle(scheduleNextSleep: true); QuickPasteDigit(digit); });
                     return true;
                 }
                 return false;

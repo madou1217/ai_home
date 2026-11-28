@@ -1226,23 +1226,26 @@ public sealed class V15WinOrbitInputHook : IDisposable
 
     private static IntPtr MouseCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        var inst = _active;
-        if (nCode >= 0 && inst is not null && lParam != IntPtr.Zero)
+        if (nCode >= 0)
         {
-            var msg = wParam.ToInt32();
+            var msg = unchecked((int)wParam.ToInt64());
             if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
             {
-                var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                var cb = inst._onMouseDown;
-                if (cb is not null)
+                var inst = _active;
+                if (inst is not null && lParam != IntPtr.Zero)
                 {
-                    var x = ms.pt.X;
-                    var y = ms.pt.Y;
-                    LumenWpfHost.RunOnUi(() => cb(x, y));
+                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                    var cb = inst._onMouseDown;
+                    if (cb is not null)
+                    {
+                        var x = ms.pt.X;
+                        var y = ms.pt.Y;
+                        LumenWpfHost.RunOnUi(() => cb(x, y));
+                    }
                 }
             }
         }
-        return CallNextHookEx(inst?._mouseHook ?? IntPtr.Zero, nCode, wParam, lParam);
+        return CallNextHookEx(_active?._mouseHook ?? IntPtr.Zero, nCode, wParam, lParam);
     }
 
     [StructLayout(LayoutKind.Sequential)]

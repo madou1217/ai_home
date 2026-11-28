@@ -269,6 +269,10 @@ public sealed class V15WinOrbitParticleEngine
     private bool _renderingHooked;
     private double _lastParticleRenderMs;
 
+    public bool HasActiveTasks => _fieldTasks.Count > 0 || _valueTasks.Count > 0;
+    public bool IsRenderingHooked => _renderingHooked;
+    public event Action? AllTasksCompleted;
+
     internal IReadOnlyList<V15WinParticleFieldTask> FieldTasks => _fieldTasks;
     internal double NowMs => _clock.Elapsed.TotalMilliseconds;
 
@@ -497,6 +501,12 @@ public sealed class V15WinOrbitParticleEngine
         InvalidateOverlays();
     }
 
+    public void PauseForIdle()
+    {
+        if (HasActiveTasks) return;
+        StopClock();
+    }
+
     private void EnsureClockRunning()
     {
         if (_renderingHooked) return;
@@ -508,7 +518,12 @@ public sealed class V15WinOrbitParticleEngine
     {
         if (_fieldTasks.Count == 0 && _valueTasks.Count == 0)
         {
+            var wasHooked = _renderingHooked;
             StopClock();
+            if (wasHooked)
+            {
+                AllTasksCompleted?.Invoke();
+            }
         }
     }
 
@@ -521,97 +536,102 @@ public sealed class V15WinOrbitParticleEngine
 
     private void OnRenderTick(object? sender, EventArgs e)
     {
-        var now = NowMs;
-
-        // 1. Advance value animations (reflow, scroll, enter/exit window slides)
-        if (_valueTasks.Count > 0)
+        try
         {
-            List<V15WinValueAnimationTask>? completed = null;
-            var snapshot = _valueTasks.ToArray();
-            foreach (var task in snapshot)
+            var now = NowMs;
+
+            // 1. Advance value animations (reflow, scroll, enter/exit window slides)
+            if (_valueTasks.Count > 0)
             {
-                if (!_valueTasks.Contains(task)) continue;
-                var raw = Math.Clamp((now - task.StartMs) / Math.Max(1.0, task.DurationMs), 0.0, 1.0);
-                var eased = task.Curve.Evaluate(raw);
-                task.OnUpdate(eased);
-                if (raw >= 1.0)
+                List<V15WinValueAnimationTask>? completed = null;
+                var snapshot = _valueTasks.ToArray();
+                foreach (var task in snapshot)
                 {
-                    _valueTasks.Remove(task);
-                    completed ??= new List<V15WinValueAnimationTask>();
-                    completed.Add(task);
+                    if (!_valueTasks.Contains(task)) continue;
+                    var raw = Math.Clamp((now - task.StartMs) / Math.Max(1.0, task.DurationMs), 0.0, 1.0);
+                    var eased = task.Curve.Evaluate(raw);
+                    task.OnUpdate(eased);
+                    if (raw >= 1.0)
+                    {
+                        _valueTasks.Remove(task);
+                        completed ??= new List<V15WinValueAnimationTask>();
+                        completed.Add(task);
+                    }
+                }
+                if (completed is not null)
+                {
+                    foreach (var task in completed) task.OnFinish();
                 }
             }
-            if (completed is not null)
-            {
-                foreach (var task in completed) task.OnFinish();
-            }
-        }
 
-        // 2. Advance particle fields; dissolve completes ONLY after hold AND all tail particles extinguish
-        if (_fieldTasks.Count > 0)
-        {
-            List<V15WinParticleFieldTask>? completedFields = null;
-            for (var i = _fieldTasks.Count - 1; i >= 0; i--)
+            // 2. Advance particle fields; dissolve completes ONLY after hold AND all tail particles extinguish
+            if (_fieldTasks.Count > 0)
             {
-                var task = _fieldTasks[i];
-                var elapsed = now - task.StartMs;
-                bool done;
-                if (task.Kind == V15WinParticleFieldKind.Dissolve)
+                List<V15WinParticleFieldTask>? completedFields = null;
+                for (var i = _fieldTasks.Count - 1; i >= 0; i--)
                 {
-                    if (!task.ParticlesEnabled)
+                    var task = _fieldTasks[i];
+                    var elapsed = now - task.StartMs;
+                    bool done;
+                    if (task.Kind == V15WinParticleFieldKind.Dissolve)
                     {
-                        done = elapsed >= task.HoldDurationMs;
+                        if (!task.ParticlesEnabled)
+                        {
+                            done = elapsed >= task.HoldDurationMs;
+                        }
+                        else
+                        {
+                            var tailDone = true;
+                            for (var pIdx = 0; pIdx < task.Particles.Length; pIdx++)
+                            {
+                                var p = task.Particles[pIdx];
+                                if (elapsed < p.StartDelayMs + p.LifeMs)
+                                {
+                                    tailDone = false;
+                                    break;
+                                }
+                            }
+                            done = elapsed >= task.HoldDurationMs && tailDone;
+                        }
                     }
                     else
                     {
-                        var tailDone = true;
-                        for (var pIdx = 0; pIdx < task.Particles.Length; pIdx++)
-                        {
-                            var p = task.Particles[pIdx];
-                            if (elapsed < p.StartDelayMs + p.LifeMs)
-                            {
-                                tailDone = false;
-                                break;
-                            }
-                        }
-                        done = elapsed >= task.HoldDurationMs && tailDone;
+                        done = elapsed >= task.HoldDurationMs;
+                    }
+
+                    if (done || task.AnchorProvider() is null)
+                    {
+                        _fieldTasks.RemoveAt(i);
+                        completedFields ??= new List<V15WinParticleFieldTask>();
+                        completedFields.Add(task);
                     }
                 }
-                else
+
+                // Cap particle overlay invalidation strictly to 60fps (16.67ms) so high-refresh monitors stay cool
+                if (completedFields is not null || (now - _lastParticleRenderMs) >= MinParticleFrameIntervalMs)
                 {
-                    done = elapsed >= task.HoldDurationMs;
+                    _lastParticleRenderMs = now;
+                    InvalidateOverlays();
                 }
 
-                if (done || task.AnchorProvider() is null)
+                if (completedFields is not null)
                 {
-                    _fieldTasks.RemoveAt(i);
-                    completedFields ??= new List<V15WinParticleFieldTask>();
-                    completedFields.Add(task);
-                }
-            }
-
-            // Cap particle overlay invalidation strictly to 60fps (16.67ms) so high-refresh monitors stay cool
-            if (completedFields is not null || (now - _lastParticleRenderMs) >= MinParticleFrameIntervalMs)
-            {
-                _lastParticleRenderMs = now;
-                InvalidateOverlays();
-            }
-
-            if (completedFields is not null)
-            {
-                for (var i = completedFields.Count - 1; i >= 0; i--)
-                {
-                    var task = completedFields[i];
-                    if (!task.IsFinished)
+                    for (var i = completedFields.Count - 1; i >= 0; i--)
                     {
-                        task.IsFinished = true;
-                        task.OnFinished();
+                        var task = completedFields[i];
+                        if (!task.IsFinished)
+                        {
+                            task.IsFinished = true;
+                            task.OnFinished();
+                        }
                     }
                 }
             }
         }
-
-        StopClockIfIdle();
+        finally
+        {
+            StopClockIfIdle();
+        }
     }
 
     private void InvalidateOverlays()
@@ -881,7 +901,7 @@ public sealed class V15WinOrbitParticlesOverlay : FrameworkElement
 
 public sealed class V15WinOrbitBackdropLayer : FrameworkElement
 {
-    private const double PointerMoveThrottleMs = 24.0;
+    private const double PointerMoveThrottleMs = 33.0; // <=30fps specular tracking when active; 0fps when idle-sleeping
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastPointerRedrawMs;
@@ -889,6 +909,7 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
     private bool _isDark;
     private bool _glowEnabled = true;
     private bool _nativeDwmBackdropActive;
+    private bool _isIdleSleeping;
     private double _pointerXRatio = 0.5;
 
     private Brush _glassBaseBrush = Brushes.Transparent;
@@ -904,6 +925,11 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         IsHitTestVisible = false;
         ClipToBounds = true;
         RebuildStaticBrushes();
+    }
+
+    public void SetIdleSleeping(bool sleeping)
+    {
+        _isIdleSleeping = sleeping;
     }
 
     public void SetNativeDwmBackdropActive(bool active)
@@ -926,9 +952,9 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
 
     public void UpdatePointerX(double localX)
     {
-        if (!_glowEnabled || ActualWidth <= 1) return;
+        if (_isIdleSleeping || !_glowEnabled || ActualWidth <= 1) return;
         var clamped = Math.Clamp(localX / ActualWidth, 0.0, 1.0);
-        if (Math.Abs(clamped - _pointerXRatio) < 0.015) return;
+        if (Math.Abs(clamped - _pointerXRatio) < 0.02) return;
         var now = _clock.Elapsed.TotalMilliseconds;
         if ((now - _lastPointerRedrawMs) < PointerMoveThrottleMs) return;
         _lastPointerRedrawMs = now;
@@ -938,6 +964,7 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
 
     public void Stop()
     {
+        _isIdleSleeping = true;
         // Zero background CompositionTarget.Rendering loop to detach (0% idle CPU).
     }
 

@@ -202,7 +202,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private string launcherOrigin = string.Empty;
     private string launcherKey = string.Empty;
     private bool launcherEnabled;
-    private string clipboardShortcut = "Ctrl+Alt+V";
+    private string clipboardShortcut = "Alt+V";
     private string clipboardOrigin = string.Empty;
     private string clipboardKey = string.Empty;
     private bool clipboardEnabled;
@@ -655,6 +655,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
         hotKeyWindow.Unregister(ClipboardHotKeyId);
         clipboardHook.Uninstall();
+        lumenOrbit.GlobalAltVHotKeyActive = false;
 
         lumenWorkspace.Configure(clipboardOrigin, clipboardKey, clipboardEnabled);
         lumenOrbit.Configure(clipboardOrigin, clipboardKey, clipboardEnabled, quickOrbitPosition);
@@ -671,13 +672,17 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             return null;
         }
 
+        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
+
         if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out var regErr))
         {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
             return null;
         }
 
         if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out var hookErr))
         {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
             return $"剪贴板 {clipboardShortcut} 注册热键失败（错误 {regErr}），已自动启用低级键盘钩子拦截";
         }
 

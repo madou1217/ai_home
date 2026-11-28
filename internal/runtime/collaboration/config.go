@@ -23,6 +23,14 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 	}
 	args := []string{"collab", "mcp", membership}
 	switch format {
+	case "claude", "codebuddy", "codebuddycn":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": map[string]any{"type": "stdio", "command": executable, "args": args}}})
+	case "opencode":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"mcp": map[string]any{"collab": map[string]any{"type": "local", "command": append([]string{executable}, args...), "enabled": true}}})
 	case "pi":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -44,6 +52,6 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		enc.SetIndent(2)
 		return enc.Encode([]any{map[string]any{"insert": []any{map[string]any{"id": "aih-collaboration", "name": "@deepseek-ai/dsh-mcp-client", "config": map[string]any{"serverName": "collab", "transport": "stdio", "command": executable, "args": args, "startupTimeoutMs": 15000, "failOnStartupError": true}}}}})
 	default:
-		return errors.New("config format must be pi, codex or dsh")
+		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, opencode or dsh")
 	}
 }

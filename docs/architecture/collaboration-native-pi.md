@@ -145,3 +145,6 @@ guaranteed eliminated by this protocol change.
 
 The existing Canonical Chat Runtime queue is now reachable through an
 explicit operator-only [canonical bridge](collaboration-canonical-bridge.md).
+
+The [native DSH adapter](collaboration-native-dsh.md) adds explicit native
+Session binding and opt-in next-turn delivery using the installed Cordis runtime.

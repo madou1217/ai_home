@@ -41,8 +41,9 @@ func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
   aih collab catalog
   aih collab init <room-directory>
   aih collab enroll <room-directory> <name> <harness> <session-label>
-  aih collab config <membership-file> <pi|codex|dsh>
+  aih collab config <membership-file> <pi|codex|claude|codebuddy|codebuddycn|opencode|dsh>
   aih collab pi-extension <membership-file>
+  aih collab dsh-extension <membership-file> <native-session-id> <dsh-entry-file> [--auto-turn]
   aih collab mcp <membership-file>
   aih collab canonical-bridge <membership-file> <session-id> <loopback-origin> <key-file> [--watch]
 
@@ -113,7 +114,24 @@ The canonical bridge is operator-only; it never grants peer-message approval.`)
 			return err
 		}
 		return collaboration.WritePiExtension(rt.stdout, executable, args[1])
-	case "watch-pi", "mcp-live":
+	case "dsh-extension":
+		if len(args) != 4 && !(len(args) == 5 && args[4] == "--auto-turn") {
+			return errInvalidCommand
+		}
+		s, member, err := collaboration.Authenticate(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if member.Harness != "dsh" && member.Harness != "dsh-tui" {
+			return fmt.Errorf("DSH extension requires a DSH enrollment")
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return collaboration.WriteDSHExtension(rt.stdout, executable, args[1], args[2], args[3], len(args) == 5)
+	case "watch-pi", "watch-dsh", "mcp-live":
 		expected := 3
 		if args[0] == "mcp-live" {
 			expected = 4
@@ -126,7 +144,10 @@ The canonical bridge is operator-only; it never grants peer-message approval.`)
 			return err
 		}
 		defer s.Close()
-		if args[0] == "watch-pi" {
+		if args[0] == "watch-pi" || args[0] == "watch-dsh" {
+			if (args[0] == "watch-pi" && member.Harness != "pi") || (args[0] == "watch-dsh" && member.Harness != "dsh" && member.Harness != "dsh-tui") {
+				return fmt.Errorf("native watcher does not match enrolled harness")
+			}
 			return s.WatchNative(ctx, member, args[2], rt.stdin, rt.stdout)
 		}
 		identity := collaboration.NativeIdentity{SessionID: args[2], Generation: args[3]}

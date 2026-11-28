@@ -37,9 +37,9 @@ mount one enrollment into multiple independent sessions.
 The config command prints a fragment without editing any client's settings.
 Merge the Pi JSON entry into the intended private Pi agent directory's
 mcp.json, the Codex TOML table into the intended Codex configuration, or pass
-the DSH YAML overlay via its --patch flag. Do not overwrite existing settings.
+the DSH YAML overlay via its --patch flag. Claude Code and CodeBuddy accept the generated mcpServers JSON fragment; OpenCode accepts the generated mcp local JSON fragment. These are configuration formats, not a guarantee of native tool availability. Do not overwrite existing settings.
 A DSH overlay mounted at host scope grants that membership to every session
-in that host; use a dedicated host/profile for this stage. The binary path in
+in that host; prefer the [native DSH adapter](collaboration-native-dsh.md) for an explicitly selected session. The binary path in
 the fragment is the running aih executable and must remain available.
 For all MCP-compatible clients, the stdio command is equivalent to
 `aih collab mcp <membership-file>`.

@@ -61,8 +61,12 @@ func validNativeID(id string) bool { return nativeID.MatchString(id) }
 // The first native session owns this enrollment permanently; switching/forking
 // requires another enrollment. Generation is replaced after a crash or restart.
 func (s *Store) beginNative(ctx context.Context, m Member, id string) (NativeIdentity, error) {
-	if m.Harness != "pi" || !validNativeID(id) {
-		return NativeIdentity{}, errors.New("invalid Pi native session identity")
+	harness := m.Harness
+	if harness == "dsh-tui" {
+		harness = "dsh" // Both profiles share the DSH session identity namespace.
+	}
+	if (harness != "pi" && harness != "dsh") || !validNativeID(id) {
+		return NativeIdentity{}, errors.New("invalid native session identity")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -81,14 +85,14 @@ func (s *Store) beginNative(ctx context.Context, m Member, id string) (NativeIde
 	until := time.Now().Add(nativeLease).UnixMilli()
 	if existing == "" {
 		var owner string
-		e := tx.QueryRowContext(ctx, "SELECT member_id FROM native_bindings WHERE harness=? AND native_session_id=?", m.Harness, id).Scan(&owner)
+		e := tx.QueryRowContext(ctx, "SELECT member_id FROM native_bindings WHERE harness=? AND native_session_id=?", harness, id).Scan(&owner)
 		if e == nil {
 			return NativeIdentity{}, errors.New("native session is already enrolled in this room")
 		}
 		if !errors.Is(e, sql.ErrNoRows) {
 			return NativeIdentity{}, e
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO native_bindings(member_id,harness,native_session_id,generation,lease_until_ms) VALUES(?,?,?,?,?)", m.ID, m.Harness, id, generation, until)
+		_, err = tx.ExecContext(ctx, "INSERT INTO native_bindings(member_id,harness,native_session_id,generation,lease_until_ms) VALUES(?,?,?,?,?)", m.ID, harness, id, generation, until)
 	} else {
 		_, err = tx.ExecContext(ctx, "UPDATE native_bindings SET generation=?,lease_until_ms=? WHERE member_id=?", generation, until, m.ID)
 	}

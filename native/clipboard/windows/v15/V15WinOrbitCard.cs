@@ -10,7 +10,6 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -295,13 +294,13 @@ public sealed class V15WinOrbitCloseButton : Grid
         {
             _surfaceCircle.BorderBrush = V15WinColor.Brush(V15WinTokens.Close.DarkInnerBorderColor);
             _glyphPath.Stroke = V15WinColor.Brush(_isHovered ? V15WinTokens.Close.DarkHoverGlyphColor : V15WinTokens.Close.DarkGlyphColor);
-            _surfaceShadow.Effect = V15WinTokens.Close.DarkSurfaceShadow.CreateEffect();
+            _surfaceShadow.Background = V15WinTokens.Close.DarkSurfaceShadow.SoftFillBrush(0.45);
         }
         else
         {
             _surfaceCircle.BorderBrush = V15WinColor.Brush(_isHovered ? V15WinTokens.Close.LightHoverBorderColor : V15WinTokens.Close.LightInnerBorderColor);
             _glyphPath.Stroke = V15WinColor.Brush(_isHovered ? V15WinTokens.Close.LightHoverGlyphColor : V15WinTokens.Close.LightGlyphColor);
-            _surfaceShadow.Effect = (_isHovered ? V15WinTokens.Close.LightHoverShadow : V15WinTokens.Close.LightSurfaceShadow).CreateEffect();
+            _surfaceShadow.Background = (_isHovered ? V15WinTokens.Close.LightHoverShadow : V15WinTokens.Close.LightSurfaceShadow).SoftFillBrush(0.45);
         }
 
         var targetHoverOp = _isHovered ? 1.0 : 0.0;
@@ -544,8 +543,9 @@ public sealed class V15WinOrbitCardControl : Grid
     private readonly Border _keyBadgeBorder = new();
     private readonly TextBlock _keyBadgeLabel = new();
 
-    // Drag vs click isolation
+    // Drag vs click isolation & sheen throttle
     private Point? _mouseDownViewportPoint;
+    private Point _lastSheenPt = new(-1, -1);
 
     public event Action<string, bool>? HoverChanged;
     public event Action<string>? PasteRequested;
@@ -563,6 +563,7 @@ public sealed class V15WinOrbitCardControl : Grid
 
         BuildHierarchy();
         Update(item, 0, V15WinMotion.IsDarkTheme, V15WinMotion.GlowEnabled);
+        Unloaded += (_, _) => _headerYieldLeaveTimer.Stop();
     }
 
     private void BuildHierarchy()
@@ -579,14 +580,17 @@ public sealed class V15WinOrbitCardControl : Grid
 
         var cardRadius = new CornerRadius(V15WinTokens.Card.CornerRadius);
 
-        _selectedGlowHost.CornerRadius = cardRadius;
-        _selectedGlowHost.Background = V15WinColor.Brush("#ffffff01");
+        // Zero-shader GPU halo & soft drop-shadow underlays (replaces expensive per-card DropShadowEffect)
+        _selectedGlowHost.CornerRadius = new CornerRadius(V15WinTokens.Card.CornerRadius + 3);
+        _selectedGlowHost.Margin = new Thickness(-3);
+        _selectedGlowHost.BorderThickness = new Thickness(1.5);
         _selectedGlowHost.Opacity = 0.0;
         _selectedGlowHost.IsHitTestVisible = false;
         _cardSurface.Children.Add(_selectedGlowHost);
 
-        _shadowHost.CornerRadius = cardRadius;
-        _shadowHost.Background = V15WinColor.Brush("#ffffff01");
+        _shadowHost.CornerRadius = new CornerRadius(V15WinTokens.Card.CornerRadius + 2);
+        _shadowHost.Margin = new Thickness(-1, 3, -1, -5);
+        _shadowHost.BorderThickness = new Thickness(1);
         _shadowHost.IsHitTestVisible = false;
         _cardSurface.Children.Add(_shadowHost);
 
@@ -1014,21 +1018,24 @@ public sealed class V15WinOrbitCardControl : Grid
             }
         }
 
-        // 2. Card border, shadows, selected glow, specular sheen, lightPass
+        // 2. Card border, lightweight zero-shader drop shadow, selected glow halo, specular sheen, lightPass
         if (_isSelected)
         {
             _outerBorderOverlay.BorderBrush = V15WinColor.Brush(_isDark
                 ? V15WinTokens.Card.DarkSelectedBorderColor
                 : V15WinTokens.Card.LightSelectedBorderColor);
-            _shadowHost.Effect = (_isDark ? V15WinTokens.Card.DarkSelectedShadow : V15WinTokens.Card.LightSelectedShadow).CreateEffect();
+            var selShadow = _isDark ? V15WinTokens.Card.DarkSelectedShadow : V15WinTokens.Card.LightSelectedShadow;
+            _shadowHost.Background = selShadow.SoftFillBrush(0.42);
+            _shadowHost.BorderBrush = selShadow.SoftRimBrush(0.28);
             if (_glowEnabled)
             {
-                _selectedGlowHost.Effect = (_isDark ? V15WinTokens.Card.DarkSelectedGlow : V15WinTokens.Card.LightSelectedGlow).CreateEffect();
+                var glowSpec = _isDark ? V15WinTokens.Card.DarkSelectedGlow : V15WinTokens.Card.LightSelectedGlow;
+                _selectedGlowHost.Background = glowSpec.SoftFillBrush(0.24);
+                _selectedGlowHost.BorderBrush = glowSpec.SoftRimBrush(0.65);
                 _selectedGlowHost.Opacity = 1.0;
             }
             else
             {
-                _selectedGlowHost.Effect = null;
                 _selectedGlowHost.Opacity = 0.0;
             }
         }
@@ -1037,8 +1044,9 @@ public sealed class V15WinOrbitCardControl : Grid
             _outerBorderOverlay.BorderBrush = V15WinColor.Brush(_isDark
                 ? V15WinTokens.Card.DarkBorderColor
                 : V15WinTokens.Card.LightBorderColor);
-            _shadowHost.Effect = (_isDark ? V15WinTokens.Card.DarkShadow : V15WinTokens.Card.LightShadow).CreateEffect();
-            _selectedGlowHost.Effect = null;
+            var idleShadow = _isDark ? V15WinTokens.Card.DarkShadow : V15WinTokens.Card.LightShadow;
+            _shadowHost.Background = idleShadow.SoftFillBrush(0.38);
+            _shadowHost.BorderBrush = idleShadow.SoftRimBrush(0.22);
             _selectedGlowHost.Opacity = 0.0;
         }
 
@@ -1144,18 +1152,27 @@ public sealed class V15WinOrbitCardControl : Grid
         {
             _keyBadgeBorder.Background = V15WinColor.Brush(V15WinTokens.Footer.KeySelectedBackground);
             _keyBadgeLabel.Foreground = V15WinColor.Brush(V15WinTokens.Footer.KeySelectedTextColor);
-            _keyBadgeBorder.Effect = _glowEnabled ? V15WinTokens.Footer.KeySelectedGlow.CreateEffect() : null;
+            _keyBadgeBorder.BorderBrush = _glowEnabled
+                ? V15WinTokens.Footer.KeySelectedGlow.SoftRimBrush(0.75)
+                : Brushes.Transparent;
+            _keyBadgeBorder.BorderThickness = _glowEnabled ? new Thickness(1) : new Thickness(0);
         }
         else
         {
             _keyBadgeBorder.Background = V15WinColor.Brush(_isDark ? V15WinTokens.Footer.KeyDarkBackground : V15WinTokens.Footer.KeyLightBackground);
             _keyBadgeLabel.Foreground = V15WinColor.Brush(_isDark ? V15WinTokens.Footer.KeyDarkTextColor : V15WinTokens.Footer.KeyLightTextColor);
-            _keyBadgeBorder.Effect = null;
+            _keyBadgeBorder.BorderBrush = Brushes.Transparent;
+            _keyBadgeBorder.BorderThickness = new Thickness(0);
         }
     }
 
     private void UpdateSpecularSheen(Point normalizedPt)
     {
+        if (Math.Abs(normalizedPt.X - _lastSheenPt.X) < 0.06 && Math.Abs(normalizedPt.Y - _lastSheenPt.Y) < 0.06)
+        {
+            return;
+        }
+        _lastSheenPt = normalizedPt;
         var sheenColor = _isDark ? V15WinTokens.Card.DarkSpecularSheen : V15WinTokens.Card.LightSpecularSheen;
         var brush = new RadialGradientBrush(sheenColor, Colors.Transparent)
         {
@@ -1189,7 +1206,10 @@ public sealed class V15WinOrbitCardControl : Grid
                 Math.Clamp(pt.X / _clippedSurface.ActualWidth, 0.0, 1.0),
                 Math.Clamp(pt.Y / _clippedSurface.ActualHeight, 0.0, 1.0)));
         }
-        HoverChanged?.Invoke(Item.Id, true);
+        if (!_isHovered)
+        {
+            HoverChanged?.Invoke(Item.Id, true);
+        }
     }
 
     private void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

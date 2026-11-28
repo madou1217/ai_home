@@ -259,12 +259,15 @@ internal sealed class V15WinValueAnimationTask
 /// </summary>
 public sealed class V15WinOrbitParticleEngine
 {
+    private const double MinParticleFrameIntervalMs = 1000.0 / 60.0; // Strict 60fps cap on particle redraws
+
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly List<V15WinParticleFieldTask> _fieldTasks = new();
     private readonly List<V15WinValueAnimationTask> _valueTasks = new();
     private readonly List<WeakReference<V15WinOrbitParticlesOverlay>> _overlays = new();
     private readonly Random _rng = new();
     private bool _renderingHooked;
+    private double _lastParticleRenderMs;
 
     internal IReadOnlyList<V15WinParticleFieldTask> FieldTasks => _fieldTasks;
     internal double NowMs => _clock.Elapsed.TotalMilliseconds;
@@ -303,12 +306,17 @@ public sealed class V15WinOrbitParticleEngine
         if (particlesEnabled && initialFrame.Width > 8 && initialFrame.Height > 8)
         {
             var sampler = new V15WinTextureSampler(snapshot, palette);
-            var nx = Math.Max(12, (int)Math.Round(initialFrame.Width / 5.5));
-            var ny = Math.Max(15, (int)Math.Round(initialFrame.Height / 5.5));
-            while (nx * ny > 420)
+            // Area-adaptive particle count (48..160) keeps soft dissolution crisp at <=60fps with zero stutter.
+            var area = initialFrame.Width * initialFrame.Height;
+            var maxCount = Math.Clamp((int)Math.Round(area / 360.0), 48, 160);
+            var aspect = Math.Clamp(initialFrame.Width / Math.Max(1.0, initialFrame.Height), 0.5, 2.0);
+            var nx = Math.Max(6, (int)Math.Round(Math.Sqrt(maxCount * aspect)));
+            var ny = Math.Max(6, (int)Math.Round(maxCount / (double)nx));
+            while (nx * ny > maxCount)
             {
-                nx = Math.Max(10, nx - 2);
-                ny = Math.Max(12, ny - 2);
+                if (ny >= nx && ny > 6) ny--;
+                else if (nx > 6) nx--;
+                else break;
             }
             list.Capacity = nx * ny;
 
@@ -374,7 +382,8 @@ public sealed class V15WinOrbitParticleEngine
 
         var palette = PaletteFor(category, swatchColor);
         var sampler = new V15WinTextureSampler(snapshot, palette);
-        var count = Math.Clamp((int)((initialFrame.Width * initialFrame.Height) / 110.0), 160, 380);
+        // Area-adaptive capture particle budget (48..140)
+        var count = Math.Clamp((int)Math.Round((initialFrame.Width * initialFrame.Height) / 420.0), 48, 140);
         var particles = new V15WinSoftParticle[count];
 
         for (var i = 0; i < count; i++)
@@ -581,7 +590,12 @@ public sealed class V15WinOrbitParticleEngine
                 }
             }
 
-            InvalidateOverlays();
+            // Cap particle overlay invalidation strictly to 60fps (16.67ms) so high-refresh monitors stay cool
+            if (completedFields is not null || (now - _lastParticleRenderMs) >= MinParticleFrameIntervalMs)
+            {
+                _lastParticleRenderMs = now;
+                InvalidateOverlays();
+            }
 
             if (completedFields is not null)
             {
@@ -863,36 +877,27 @@ public sealed class V15WinOrbitParticlesOverlay : FrameworkElement
     }
 }
 
-// MARK: - V15 Orbit Luminous Glass Shelf Backdrop (.orbit / :before / :after + ambient micro-dust)
+// MARK: - V15 Orbit Luminous Glass Shelf Backdrop (Zero Idle Rendering Loop, Hardware DWM Native Material)
 
 public sealed class V15WinOrbitBackdropLayer : FrameworkElement
 {
-    private struct AmbientDust
-    {
-        public double X;
-        public double Y;
-        public double Vx;
-        public double Vy;
-        public double Radius;
-        public double Phase;
-    }
+    private const double PointerMoveThrottleMs = 24.0;
 
-    private readonly AmbientDust[] _dust = new AmbientDust[24];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private double _lastTickMs;
-    private bool _dustSeeded;
-    private bool _renderingHooked;
+    private double _lastPointerRedrawMs;
 
     private bool _isDark;
     private bool _glowEnabled = true;
-    private bool _particlesEnabled = true;
-    private bool _isVisible;
+    private bool _nativeDwmBackdropActive;
     private double _pointerXRatio = 0.5;
 
     private Brush _glassBaseBrush = Brushes.Transparent;
     private Brush _tintBrush = Brushes.Transparent;
     private Brush _obliqueSheenBrush = Brushes.Transparent;
     private Brush _topRimBaseBrush = Brushes.Transparent;
+    private Brush _haloBrush = Brushes.Transparent;
+    private Brush _insetLineBrush = Brushes.Transparent;
+    private Brush _secondaryGlowBrush = Brushes.Transparent;
 
     public V15WinOrbitBackdropLayer()
     {
@@ -901,69 +906,70 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         RebuildStaticBrushes();
     }
 
+    public void SetNativeDwmBackdropActive(bool active)
+    {
+        if (_nativeDwmBackdropActive == active) return;
+        _nativeDwmBackdropActive = active;
+        RebuildStaticBrushes();
+        InvalidateVisual();
+    }
+
     public void ApplyAppearance(bool isDark, bool particlesEnabled, bool glowEnabled, bool isVisible)
     {
+        _ = particlesEnabled;
+        _ = isVisible;
         _isDark = isDark;
-        _particlesEnabled = particlesEnabled;
         _glowEnabled = glowEnabled;
-        _isVisible = isVisible;
         RebuildStaticBrushes();
-        UpdateAmbientLoop();
         InvalidateVisual();
     }
 
     public void UpdatePointerX(double localX)
     {
-        if (ActualWidth <= 1) return;
+        if (!_glowEnabled || ActualWidth <= 1) return;
         var clamped = Math.Clamp(localX / ActualWidth, 0.0, 1.0);
-        if (Math.Abs(clamped - _pointerXRatio) < 0.002) return;
+        if (Math.Abs(clamped - _pointerXRatio) < 0.015) return;
+        var now = _clock.Elapsed.TotalMilliseconds;
+        if ((now - _lastPointerRedrawMs) < PointerMoveThrottleMs) return;
+        _lastPointerRedrawMs = now;
         _pointerXRatio = clamped;
-        if (_glowEnabled) InvalidateVisual();
+        InvalidateVisual();
     }
 
     public void Stop()
     {
-        _isVisible = false;
-        UpdateAmbientLoop();
+        // Zero background CompositionTarget.Rendering loop to detach (0% idle CPU).
     }
 
     private void RebuildStaticBrushes()
     {
         var reduceTransparency = V15WinMotion.IsReduceTransparencyActive;
-        if (reduceTransparency)
+        if (reduceTransparency || !_nativeDwmBackdropActive)
         {
-            _glassBaseBrush = V15WinColor.Brush(_isDark
-                ? V15WinTokens.Shell.DarkReduceTransparencyFill
-                : V15WinTokens.Shell.LightReduceTransparencyFill);
+            // Solid opaque hardware-composited V15 shelf (Win10 / ReduceTransparency / fallback)
+            _glassBaseBrush = _isDark
+                ? V15WinColor.CreateLinearGradient(180.0, V15WinColor.Hex("#182a45"), V15WinColor.Hex("#101d35"))
+                : V15WinColor.CreateLinearGradient(180.0, V15WinColor.Hex("#dae8f8"), V15WinColor.Hex("#c4d7ee"));
             _tintBrush = Brushes.Transparent;
         }
         else if (_isDark)
         {
-            // Self-sufficient luminous frosted glass baseplate for AllowsTransparency layered composition
-            // so the Orbit shelf is always clearly visible even with 0 cards or without DWM blur.
+            // Light translucent tint over Win11 hardware DWM Acrylic (DWM performs the blur on GPU)
             _glassBaseBrush = V15WinColor.CreateLinearGradient(
                 180.0,
-                V15WinColor.Hex("#162844ed"),
-                V15WinColor.Hex("#0e1b33f4"));
-            _tintBrush = V15WinColor.CreateLinearGradient(
-                180.0,
-                V15WinTokens.Shell.DarkGradientTop,
-                V15WinTokens.Shell.DarkGradientBottom);
+                V15WinColor.Hex("#152a4770"),
+                V15WinColor.Hex("#101d3690"));
+            _tintBrush = Brushes.Transparent;
         }
         else
         {
-            // Matches V15 luminous frosted sky-glass appearance (cool blue frosted veil under exact .orbit tint)
-            // so white top rim, Optical Dots, bright white V15 cards, and empty text all read crisply.
+            // Light translucent sky tint over Win11 hardware DWM Acrylic
             _glassBaseBrush = V15WinColor.CreateLinearGradient(
                 180.0,
-                (0.0, V15WinColor.Hex("#c6dbf2e8")),
-                (V15WinTokens.Shell.LightGradientMidLocation, V15WinColor.Hex("#aac4e3ec")),
-                (1.0, V15WinColor.Hex("#93b2d8f0")));
-            _tintBrush = V15WinColor.CreateLinearGradient(
-                180.0,
-                (0.0, V15WinTokens.Shell.LightGradientTop),
-                (V15WinTokens.Shell.LightGradientMidLocation, V15WinTokens.Shell.LightGradientMid),
-                (1.0, V15WinTokens.Shell.LightGradientBottom));
+                (0.0, V15WinColor.Hex("#d8ebff66")),
+                (V15WinTokens.Shell.LightGradientMidLocation, V15WinColor.Hex("#b8d4f078")),
+                (1.0, V15WinColor.Hex("#9dbbe088")));
+            _tintBrush = Brushes.Transparent;
         }
 
         _obliqueSheenBrush = V15WinColor.CreateLinearGradient(
@@ -973,68 +979,29 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
             (1.0, Color.FromArgb(0, 255, 255, 255)));
 
         _topRimBaseBrush = V15WinColor.CreateLinearGradient(90.0, V15WinTokens.Shell.TopSpecularStops);
-    }
 
-    private void UpdateAmbientLoop()
-    {
-        var wantLoop = _isVisible && _particlesEnabled && V15WinMotion.IsEnabled;
-        if (wantLoop && !_renderingHooked)
-        {
-            _lastTickMs = _clock.Elapsed.TotalMilliseconds;
-            CompositionTarget.Rendering += OnAmbientTick;
-            _renderingHooked = true;
-        }
-        else if (!wantLoop && _renderingHooked)
-        {
-            CompositionTarget.Rendering -= OnAmbientTick;
-            _renderingHooked = false;
-        }
-    }
+        var halo = new LinearGradientBrush(
+            V15WinTokens.Shell.TopSpecularGlowColor,
+            Color.FromArgb(0, 199, 232, 255),
+            new Point(0, 0),
+            new Point(0, 1));
+        halo.Freeze();
+        _haloBrush = halo;
 
-    private void EnsureDustSeeded(double w, double h)
-    {
-        if (_dustSeeded || w <= 20 || h <= 20) return;
-        _dustSeeded = true;
-        for (var i = 0; i < _dust.Length; i++)
-        {
-            var fx = ((i * 37 + 11) % 97) / 97.0;
-            var fy = ((i * 53 + 7) % 89) / 89.0;
-            var angle = i * 2.39996;
-            _dust[i] = new AmbientDust
-            {
-                X = fx * w,
-                Y = fy * h,
-                Vx = Math.Cos(angle) * (5.5 + (i % 5) * 1.6),
-                Vy = Math.Sin(angle) * (3.5 + (i % 4) * 1.3),
-                Radius = (i % 3 == 0) ? 1.8 : 1.15,
-                Phase = i * 0.73
-            };
-        }
-    }
+        _insetLineBrush = V15WinColor.Brush(_isDark
+            ? V15WinTokens.Shell.DarkTopInsetLine
+            : V15WinTokens.Shell.LightTopInsetLine);
 
-    private void OnAmbientTick(object? sender, EventArgs e)
-    {
-        var now = _clock.Elapsed.TotalMilliseconds;
-        var dt = Math.Clamp((now - _lastTickMs) / 1000.0, 0.0, 0.05);
-        _lastTickMs = now;
-
-        var w = ActualWidth;
-        var h = ActualHeight;
-        if (w > 20 && h > 20)
+        var sColor = _isDark ? V15WinTokens.Shell.DarkSecondaryGlow : V15WinTokens.Shell.LightSecondaryGlow;
+        var sec = new RadialGradientBrush(sColor, Colors.Transparent)
         {
-            EnsureDustSeeded(w, h);
-            for (var i = 0; i < _dust.Length; i++)
-            {
-                ref var p = ref _dust[i];
-                p.X += p.Vx * dt;
-                p.Y += p.Vy * dt;
-                if (p.X < -6) p.X = w + 6;
-                else if (p.X > w + 6) p.X = -6;
-                if (p.Y < -6) p.Y = h + 6;
-                else if (p.Y > h + 6) p.Y = -6;
-            }
-            InvalidateVisual();
-        }
+            Center = new Point(0.80, 1.0),
+            GradientOrigin = new Point(0.80, 1.0),
+            RadiusX = 0.45,
+            RadiusY = 0.45
+        };
+        sec.Freeze();
+        _secondaryGlowBrush = sec;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -1044,97 +1011,41 @@ public sealed class V15WinOrbitBackdropLayer : FrameworkElement
         if (w <= 2 || h <= 2) return;
         var bounds = new Rect(0, 0, w, h);
 
-        // 1. Visible luminous frosted glass baseplate + V15 `.orbit` translucent wash
+        // 1. Lightweight V15 tint over DWM Acrylic (Win11) or clean opaque gradient (Win10/ReduceTransparency)
         dc.DrawRectangle(_glassBaseBrush, null, bounds);
         if (!ReferenceEquals(_tintBrush, Brushes.Transparent))
         {
             dc.DrawRectangle(_tintBrush, null, bounds);
         }
 
-        // 2. `.orbit:before` pointer radial glow, secondary violet glow, oblique sheen
-        var glowOpacity = _glowEnabled ? 1.0 : 0.25;
-        var mx = _pointerXRatio * w;
-
-        dc.PushOpacity(glowOpacity);
-
-        var pColor = _isDark ? V15WinTokens.Shell.DarkPointerGlow : V15WinTokens.Shell.LightPointerGlow;
-        var pointerRadial = new RadialGradientBrush(pColor, Colors.Transparent)
+        // 2. Subtle pointer specular & cached secondary sheen (zero per-frame idle ticking)
+        if (_glowEnabled)
         {
-            MappingMode = BrushMappingMode.Absolute,
-            Center = new Point(mx, 0),
-            GradientOrigin = new Point(mx, 0),
-            RadiusX = w * (_isDark ? 0.35 : 0.37),
-            RadiusY = Math.Max(90, h * 0.50)
-        };
-        dc.DrawRectangle(pointerRadial, null, bounds);
-
-        var sColor = _isDark ? V15WinTokens.Shell.DarkSecondaryGlow : V15WinTokens.Shell.LightSecondaryGlow;
-        var secRadial = new RadialGradientBrush(sColor, Colors.Transparent)
-        {
-            MappingMode = BrushMappingMode.Absolute,
-            Center = new Point(w * 0.80, h),
-            GradientOrigin = new Point(w * 0.80, h),
-            RadiusX = w * 0.45,
-            RadiusY = Math.Max(80, h * 0.45)
-        };
-        dc.DrawRectangle(secRadial, null, bounds);
-
-        if (!_isDark && _glowEnabled)
-        {
-            dc.DrawRectangle(_obliqueSheenBrush, null, bounds);
-        }
-
-        dc.Pop();
-
-        // 3. Ambient cotton-light micro-particles
-        if (_isVisible && _particlesEnabled && V15WinMotion.IsEnabled)
-        {
-            EnsureDustSeeded(w, h);
-            var nowSec = _clock.Elapsed.TotalSeconds;
-            var dustBase = _isDark ? Color.FromRgb(200, 230, 255) : Color.FromRgb(244, 252, 255);
-            for (var i = 0; i < _dust.Length; i++)
+            var mx = _pointerXRatio * w;
+            var pColor = _isDark ? V15WinTokens.Shell.DarkPointerGlow : V15WinTokens.Shell.LightPointerGlow;
+            var pointerRadial = new RadialGradientBrush(pColor, Colors.Transparent)
             {
-                var p = _dust[i];
-                var a = (0.20 + 0.26 * (0.5 + 0.5 * Math.Sin(nowSec * 1.4 + p.Phase))) * (_isDark ? 0.78 : 1.0);
-                dc.DrawEllipse(V15WinColor.Brush(V15WinColor.WithAlpha(dustBase, a)), null, new Point(p.X, p.Y), p.Radius, p.Radius);
+                MappingMode = BrushMappingMode.Absolute,
+                Center = new Point(mx, 0),
+                GradientOrigin = new Point(mx, 0),
+                RadiusX = w * (_isDark ? 0.35 : 0.37),
+                RadiusY = Math.Max(90, h * 0.50)
+            };
+            pointerRadial.Freeze();
+            dc.DrawRectangle(pointerRadial, null, bounds);
+            dc.DrawRectangle(_secondaryGlowBrush, null, bounds);
+            if (!_isDark)
+            {
+                dc.DrawRectangle(_obliqueSheenBrush, null, bounds);
             }
         }
 
-        // 4. `inset 0 1px 0 #f6fcff` (light) / `#c2deff75` (dark)
-        var insetColor = _isDark ? V15WinTokens.Shell.DarkTopInsetLine : V15WinTokens.Shell.LightTopInsetLine;
-        dc.DrawRectangle(V15WinColor.Brush(insetColor), null, new Rect(0, 0, w, 1.0));
-
-        // 5. `.orbit:after` 2px luminous top rim + pointer specular highlight + soft top halo
-        dc.PushOpacity(glowOpacity);
+        // 3. `inset 0 1px 0` top hairline + `.orbit:after` 2px luminous top rim
+        dc.DrawRectangle(_insetLineBrush, null, new Rect(0, 0, w, 1.0));
         if (_glowEnabled)
         {
-            var haloBrush = new LinearGradientBrush(
-                V15WinTokens.Shell.TopSpecularGlowColor,
-                Color.FromArgb(0, 199, 232, 255),
-                new Point(0, 0),
-                new Point(0, 1));
-            dc.DrawRectangle(haloBrush, null, new Rect(0, 0, w, 12.0));
+            dc.DrawRectangle(_haloBrush, null, new Rect(0, 0, w, 10.0));
         }
-
         dc.DrawRectangle(_topRimBaseBrush, null, new Rect(0, 0, w, V15WinTokens.Shell.TopSpecularHeight));
-
-        if (_glowEnabled)
-        {
-            var rimSpotW = w * 0.42;
-            var rimSpot = new RadialGradientBrush
-            {
-                MappingMode = BrushMappingMode.Absolute,
-                Center = new Point(mx, 1.0),
-                GradientOrigin = new Point(mx, 1.0),
-                RadiusX = Math.Max(40, rimSpotW),
-                RadiusY = 3.0
-            };
-            rimSpot.GradientStops.Add(new GradientStop(V15WinTokens.Shell.TopSpecularPointerPeak, 0.00));
-            rimSpot.GradientStops.Add(new GradientStop(V15WinTokens.Shell.TopSpecularPointerMid, 0.167));
-            rimSpot.GradientStops.Add(new GradientStop(V15WinTokens.Shell.TopSpecularPointerOuter, 0.381));
-            rimSpot.GradientStops.Add(new GradientStop(Color.FromArgb(0, 175, 214, 255), 1.00));
-            dc.DrawRectangle(rimSpot, null, new Rect(0, 0, w, V15WinTokens.Shell.TopSpecularHeight));
-        }
-        dc.Pop();
     }
 }

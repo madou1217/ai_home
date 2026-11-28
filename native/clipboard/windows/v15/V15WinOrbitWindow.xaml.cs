@@ -9,7 +9,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -258,21 +257,12 @@ public partial class V15WinOrbitWindow : Window
         RailCanvas.RenderTransform = _railVerticalSlide;
         CategoryExitGhost.RenderTransform = _ghostVerticalSlide;
 
-        // Style EmptyLabel & Toast from V15WinTokens
+        // Style EmptyLabel & Toast from V15WinTokens (zero WPF DropShadowEffect shaders)
         EmptyLabel.FontFamily = V15WinTokens.Typography.UiFont;
         EmptyLabel.Foreground = V15WinColor.Brush(V15WinTokens.Shell.EmptyTextColor);
-        EmptyLabel.Effect = new DropShadowEffect
-        {
-            Color = V15WinTokens.Shell.EmptyTextShadowColor,
-            ShadowDepth = 1,
-            Direction = 270,
-            BlurRadius = 8,
-            Opacity = 1.0
-        };
 
         ToastBorder.Background = V15WinColor.Brush(V15WinTokens.Toast.Background);
         ToastBorder.BorderBrush = V15WinColor.Brush(V15WinTokens.Toast.BorderColor);
-        ToastBorder.Effect = V15WinTokens.Toast.Shadow.CreateEffect();
         ToastIcon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Check, V15WinTokens.Toast.TextColor, 1.8);
         ToastMessage.FontFamily = V15WinTokens.Typography.UiFont;
         ToastMessage.Foreground = V15WinColor.Brush(V15WinTokens.Toast.TextColor);
@@ -330,19 +320,12 @@ public partial class V15WinOrbitWindow : Window
 
     public void ApplyAppearance(bool isDark, bool particlesEnabled, bool glowEnabled, bool isVisible)
     {
+        EnsureNonActivatingAndDwm(isDark);
         BackdropLayer.ApplyAppearance(isDark, particlesEnabled, glowEnabled, isVisible);
         OpticalDots.ApplyAppearance(isDark, glowEnabled);
         EmptyLabel.Foreground = V15WinColor.Brush(isDark
             ? V15WinTokens.Shell.EmptyTextColor
             : V15WinColor.Hex("#223652"));
-        EmptyLabel.Effect = new DropShadowEffect
-        {
-            Color = isDark ? V15WinTokens.Shell.EmptyTextShadowColor : V15WinColor.Hex("#ffffffcc"),
-            ShadowDepth = 1,
-            Direction = 270,
-            BlurRadius = isDark ? 8 : 6,
-            Opacity = 1.0
-        };
     }
 
     public void SetRootOpacity(double opacity)
@@ -385,10 +368,56 @@ public partial class V15WinOrbitWindow : Window
 
     public void EnsureNonActivatingAndDwm(bool isDark)
     {
-        _ = isDark;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        // Preserve AllowsTransparency WS_EX_LAYERED while enforcing WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW.
+
+        // Hardware-accelerated non-layered HWND:
+        // - Win11 (22621+) with transparency enabled: native DWM Acrylic (DWMSBT_TRANSIENTWINDOW) + DWM rounded corners.
+        // - Win10 / ReduceTransparency / RDP fallback: solid opaque GPU surface + DWM corner preference (zero software WS_EX_LAYERED).
+        var wantsDwmAcrylic = !V15WinMotion.IsReduceTransparencyActive
+            && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
+
+        var dwmApplied = false;
+        if (wantsDwmAcrylic)
+        {
+            dwmApplied = LumenWin32.ApplyDwmBackdrop(
+                hwnd,
+                isDark,
+                LumenWin32.DWMSBT_TRANSIENTWINDOW,
+                LumenWin32.DWMWCP_ROUND,
+                extendGlassFrame: true,
+                allowWin10AcrylicFallback: false);
+        }
+
+        if (dwmApplied)
+        {
+            Background = Brushes.Transparent;
+            if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } ct)
+            {
+                ct.BackgroundColor = Colors.Transparent;
+            }
+            BackdropLayer.SetNativeDwmBackdropActive(true);
+        }
+        else
+        {
+            _ = LumenWin32.ApplyDwmBackdrop(
+                hwnd,
+                isDark,
+                LumenWin32.DWMSBT_NONE,
+                LumenWin32.DWMWCP_ROUND,
+                extendGlassFrame: false,
+                allowWin10AcrylicFallback: false);
+            var opaqueColor = isDark
+                ? V15WinColor.Hex("#132036")
+                : V15WinColor.Hex("#d5e4f5");
+            Background = V15WinColor.Brush(opaqueColor);
+            if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } ct)
+            {
+                ct.BackgroundColor = opaqueColor;
+            }
+            BackdropLayer.SetNativeDwmBackdropActive(false);
+        }
+
         LumenWin32.ApplyNonActivatingToolWindowStyle(hwnd);
     }
 
@@ -521,12 +550,12 @@ public partial class V15WinOrbitWindow : Window
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        LumenWin32.ApplyNonActivatingToolWindowStyle(hwnd);
 
         if (HwndSource.FromHwnd(hwnd) is { } src)
         {
             src.AddHook(WndProc);
         }
+        EnsureNonActivatingAndDwm(V15WinMotion.IsDarkTheme);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -921,6 +950,8 @@ public sealed class V15WinOrbitController : IDisposable
         _isVisible = false;
         _isLoadingItems = false;
         _enterWatchdogTimer.Stop();
+        _hoverClearTimer.Stop();
+        _pendingHoverClearId = null;
 
         if (V15WinQuickLookWindow.Shared.IsPreviewVisible
             && V15WinQuickLookWindow.Shared.CurrentSource == V15WinQuickLookSource.Orbit)

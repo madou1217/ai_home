@@ -9,7 +9,6 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
@@ -374,29 +373,15 @@ public sealed class V15WinCubicBezierEase : EasingFunctionBase
     protected override double EaseInCore(double normalizedTime) => _bezier.Evaluate(normalizedTime);
 }
 
-// MARK: - V15 Shadow Spec & WPF DropShadowEffect Adapter
+// MARK: - V15 Shadow Spec (Zero-Shader Lightweight Border/Tint Adapter — No WPF DropShadowEffect)
 
 public readonly record struct V15WinShadowSpec(double OffsetX, double OffsetY, double BlurRadius, Color Color)
 {
-    public DropShadowEffect CreateEffect()
-    {
-        var depth = Math.Sqrt(OffsetX * OffsetX + OffsetY * OffsetY);
-        // WPF DropShadowEffect Direction: 0 = right (+X), 90 = up (-Y), 270 = down (+Y).
-        var direction = depth > 0.001
-            ? (Math.Atan2(-OffsetY, OffsetX) * 180.0 / Math.PI + 360.0) % 360.0
-            : 270.0;
-        var effect = new DropShadowEffect
-        {
-            Color = Color.FromRgb(Color.R, Color.G, Color.B),
-            Opacity = Color.A / 255.0,
-            ShadowDepth = depth,
-            Direction = direction,
-            BlurRadius = BlurRadius,
-            RenderingBias = RenderingBias.Performance
-        };
-        effect.Freeze();
-        return effect;
-    }
+    public SolidColorBrush SoftFillBrush(double alphaMultiplier = 0.65)
+        => V15WinColor.Brush(V15WinColor.WithAlphaMultiplier(Color, alphaMultiplier));
+
+    public SolidColorBrush SoftRimBrush(double alphaMultiplier = 0.85)
+        => V15WinColor.Brush(V15WinColor.WithAlphaMultiplier(Color, alphaMultiplier));
 }
 
 // MARK: - Exact Extracted V15 Visual Tokens (Windows Platform Baseline)

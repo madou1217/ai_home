@@ -9,7 +9,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 
 namespace AihLumenClipboard.V15;
 
@@ -808,14 +807,8 @@ public sealed class V15WinLibraryToggleSwitch : Border
         _knob.HorizontalAlignment = HorizontalAlignment.Left;
         _knob.VerticalAlignment = VerticalAlignment.Center;
         _knob.RenderTransform = _knobTranslate;
-        _knob.Effect = new DropShadowEffect
-        {
-            Color = Color.FromArgb(48, 0, 0, 0),
-            ShadowDepth = 1,
-            Direction = 270,
-            BlurRadius = 4,
-            Opacity = 1.0
-        };
+        _knob.BorderThickness = new Thickness(0.5);
+        _knob.BorderBrush = V15WinColor.Brush(Color.FromArgb(36, 0, 0, 0));
         Child = _knob;
 
         MouseLeftButtonUp += (_, e) =>
@@ -906,7 +899,8 @@ public sealed class V15WinLibraryBrandView : Grid
         _markBorder.Background = V15WinColor.CreateLinearGradient(
             V15WinLibTokens.Sidebar.BrandMarkGradDegrees,
             V15WinLibTokens.Sidebar.BrandMarkGradStops);
-        _markBorder.Effect = V15WinLibTokens.Sidebar.BrandMarkShadow.CreateEffect();
+        _markBorder.BorderThickness = new Thickness(1);
+        _markBorder.BorderBrush = V15WinColor.Brush(V15WinColor.Hex("#ffffff55"));
 
         _markGlyph.Width = V15WinLibTokens.Sidebar.BrandMarkGlyphSize;
         _markGlyph.Height = V15WinLibTokens.Sidebar.BrandMarkGlyphSize;

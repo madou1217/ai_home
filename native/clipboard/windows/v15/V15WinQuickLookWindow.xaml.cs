@@ -13,7 +13,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -879,16 +878,8 @@ public partial class V15WinQuickLookWindow : Window
         }
 
         PrimaryButton.Background = V15WinColor.Brush(bg);
-        PrimaryButton.BorderBrush = V15WinColor.Brush(V15WinColor.Hex("#ffffff22"));
+        PrimaryButton.BorderBrush = V15WinColor.Brush(_primaryHovered ? V15WinColor.Hex("#ffffff38") : V15WinColor.Hex("#ffffff22"));
         PrimaryIcon.Source = V15WinGlyphs.ActionImage(glyph, Colors.White, 1.75);
-        PrimaryButton.Effect = new DropShadowEffect
-        {
-            Color = _primaryHovered ? V15WinColor.Hex("#5379de40") : V15WinColor.Hex("#5379de25"),
-            ShadowDepth = _primaryHovered ? 5 : 3,
-            Direction = 270,
-            BlurRadius = _primaryHovered ? 16 : 10,
-            Opacity = 1.0
-        };
     }
 
     // MARK: Renderer Mounting, Queue Navigation & Full Resource Cleanup

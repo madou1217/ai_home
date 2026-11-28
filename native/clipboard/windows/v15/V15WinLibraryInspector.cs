@@ -11,7 +11,6 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -99,6 +98,7 @@ public sealed class V15WinInspectorCopyButton : Border
             }
         };
 
+        Unloaded += (_, _) => _resetTimer.Stop();
         UpdateVisual();
     }
 
@@ -155,15 +155,7 @@ public sealed class V15WinInspectorCopyButton : Border
                 _icon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Copy, Colors.White, 1.65);
                 break;
         }
-
-        Effect = new DropShadowEffect
-        {
-            Color = _isHovered ? V15WinColor.Hex("#5265ba36") : V15WinColor.Hex("#384b9b24"),
-            ShadowDepth = _isHovered ? 3 : 2,
-            Direction = 270,
-            BlurRadius = _isHovered ? 10 : 6,
-            Opacity = 1.0
-        };
+        BorderBrush = V15WinColor.Brush(_isHovered ? V15WinColor.Hex("#ffffff38") : V15WinColor.Hex("#ffffff22"));
     }
 }
 

@@ -250,6 +250,8 @@ public partial class V15WinLibraryWindow : Window
         PreviewKeyDown += OnWindowPreviewKeyDown;
         Closing += (_, e) =>
         {
+            _toastHideTimer.Stop();
+            StopPaneClock();
             if (V15WinQuickLookWindow.Shared.IsPreviewVisible
                 && V15WinQuickLookWindow.Shared.CurrentSource == V15WinQuickLookSource.Library)
             {
@@ -394,10 +396,9 @@ public partial class V15WinLibraryWindow : Window
         };
         SettingsView.ToastRequested += msg => ShowToast(msg, showUndo: false);
 
-        // Toast banner
+        // Toast banner (zero WPF DropShadowEffect)
         ToastBorder.Background = V15WinColor.Brush(V15WinTokens.Toast.Background);
         ToastBorder.BorderBrush = V15WinColor.Brush(V15WinTokens.Toast.BorderColor);
-        ToastBorder.Effect = V15WinTokens.Toast.Shadow.CreateEffect();
         ToastIcon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Check, V15WinTokens.Toast.TextColor, 1.8);
         ToastMessage.Foreground = V15WinColor.Brush(V15WinTokens.Toast.TextColor);
         ToastUndoLink.Foreground = V15WinColor.Brush(V15WinTokens.Toast.ActionColor);

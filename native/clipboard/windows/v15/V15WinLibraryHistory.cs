@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -12,13 +13,132 @@ using System.Windows.Media.Imaging;
 
 namespace AihLumenClipboard.V15;
 
-// MARK: - Single 52 DIP V15 History List Row (.native-row, radius 8, 105deg gradient selection, NO left bar)
+// MARK: - Lightweight Virtualized Row & Gallery ViewModels (Zero Reflection Binding Overhead)
+
+internal sealed class V15WinHistoryRowVm
+{
+    public bool IsGroupHeader { get; }
+    public string? GroupLabel { get; }
+    public bool IsFirstGroup { get; }
+    public LumenClipboardItem? Item { get; private set; }
+
+    public bool IsSelected { get; private set; }
+    public bool IsDark { get; private set; }
+    public bool ShowSource { get; private set; }
+    public bool NarrowViewport { get; private set; }
+    public double CardWidth { get; private set; }
+
+    public Action<string, ModifierKeys, int>? OnClicked { get; }
+    public Action<string, FrameworkElement>? OnContextMenu { get; }
+
+    public event Action? VisualStateChanged;
+
+    private V15WinHistoryRowVm(string groupLabel, bool isFirstGroup, bool isDark)
+    {
+        IsGroupHeader = true;
+        GroupLabel = groupLabel;
+        IsFirstGroup = isFirstGroup;
+        IsDark = isDark;
+    }
+
+    private V15WinHistoryRowVm(
+        LumenClipboardItem item,
+        bool isSelected,
+        bool isDark,
+        bool showSource,
+        bool narrowViewport,
+        double cardWidth,
+        Action<string, ModifierKeys, int>? onClicked,
+        Action<string, FrameworkElement>? onContextMenu)
+    {
+        IsGroupHeader = false;
+        Item = item;
+        IsSelected = isSelected;
+        IsDark = isDark;
+        ShowSource = showSource;
+        NarrowViewport = narrowViewport;
+        CardWidth = cardWidth;
+        OnClicked = onClicked;
+        OnContextMenu = onContextMenu;
+    }
+
+    public static V15WinHistoryRowVm CreateHeader(string label, bool isFirst, bool isDark)
+        => new(label, isFirst, isDark);
+
+    public static V15WinHistoryRowVm CreateItem(
+        LumenClipboardItem item,
+        bool isSelected,
+        bool isDark,
+        bool showSource,
+        bool narrowViewport,
+        double cardWidth,
+        Action<string, ModifierKeys, int>? onClicked,
+        Action<string, FrameworkElement>? onContextMenu)
+        => new(item, isSelected, isDark, showSource, narrowViewport, cardWidth, onClicked, onContextMenu);
+
+    public void UpdateSelection(bool selected)
+    {
+        if (IsSelected == selected) return;
+        IsSelected = selected;
+        VisualStateChanged?.Invoke();
+    }
+
+    public void UpdateDisplayFlags(bool isDark, bool showSource, bool narrowViewport, double cardWidth)
+    {
+        if (IsDark == isDark
+            && ShowSource == showSource
+            && NarrowViewport == narrowViewport
+            && Math.Abs(CardWidth - cardWidth) < 0.5)
+        {
+            return;
+        }
+        IsDark = isDark;
+        ShowSource = showSource;
+        NarrowViewport = narrowViewport;
+        CardWidth = cardWidth;
+        VisualStateChanged?.Invoke();
+    }
+
+    public void UpdateItem(LumenClipboardItem nextItem, bool isSelected, bool isDark, bool showSource, bool narrowViewport, double cardWidth)
+    {
+        Item = nextItem;
+        IsSelected = isSelected;
+        IsDark = isDark;
+        ShowSource = showSource;
+        NarrowViewport = narrowViewport;
+        CardWidth = cardWidth;
+        VisualStateChanged?.Invoke();
+    }
+}
+
+internal sealed class V15WinGalleryRowVm
+{
+    public IReadOnlyList<V15WinHistoryRowVm> Cards { get; }
+
+    public V15WinGalleryRowVm(IReadOnlyList<V15WinHistoryRowVm> cards)
+    {
+        Cards = cards;
+    }
+}
+
+// MARK: - Recyclable List Row Control (52 DIP, radius 8, 105deg gradient selection, ZERO Effect, ZERO animations)
 
 internal sealed class V15WinLibraryListRow : Border
 {
+    private static readonly Color[] SourcePalette =
+    {
+        V15WinColor.Hex("#546de1"),
+        V15WinColor.Hex("#397eac"),
+        V15WinColor.Hex("#378c72"),
+        V15WinColor.Hex("#8a65b9"),
+        V15WinColor.Hex("#b66b47"),
+        V15WinColor.Hex("#488d9a")
+    };
+
     public string ItemId { get; private set; } = string.Empty;
 
     private readonly Border _thumbBorder = new();
+    private readonly Image _thumbImage = new();
     private readonly TextBlock _titleBlock = new();
     private readonly TextBlock _subtitleBlock = new();
     private readonly ColumnDefinition _sourceCol = new();
@@ -34,8 +154,8 @@ internal sealed class V15WinLibraryListRow : Border
     private bool _isSelected;
     private bool _isHovered;
     private bool _isDark;
-    private bool _showSource = true;
     private bool _isPinned;
+    private string _lastMetaKey = string.Empty;
     private string _lastThumbKey = string.Empty;
 
     public event Action<string, ModifierKeys, int>? RowClicked;
@@ -65,18 +185,20 @@ internal sealed class V15WinLibraryListRow : Border
         grid.ColumnDefinitions.Add(_sourceCol);
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
 
-        // 1. Leading semantic thumbnail (28×28, radius 6)
+        // 1. Leading semantic thumbnail (28×28, radius 6) with reused Image element for zero-alloc recycling
         _thumbBorder.Width = V15WinLibTokens.History.RowThumbSize;
         _thumbBorder.Height = V15WinLibTokens.History.RowThumbSize;
         _thumbBorder.CornerRadius = new CornerRadius(V15WinLibTokens.History.RowThumbCornerRadius);
         _thumbBorder.BorderThickness = new Thickness(1);
         _thumbBorder.ClipToBounds = true;
         _thumbBorder.VerticalAlignment = VerticalAlignment.Center;
+        _thumbImage.HorizontalAlignment = HorizontalAlignment.Center;
+        _thumbImage.VerticalAlignment = VerticalAlignment.Center;
+        _thumbBorder.Child = _thumbImage;
         Grid.SetColumn(_thumbBorder, 0);
         grid.Children.Add(_thumbBorder);
 
         // 2. Title (13px SemiBold) + Non-repeating Metadata Subtitle (11px muted)
-        // Use a 2-row Grid (not unbounded StackPanel) so long titles strictly clip/ellipsis without squeezing Source/Time.
         var textGrid = new Grid
         {
             VerticalAlignment = VerticalAlignment.Center,
@@ -185,12 +307,12 @@ internal sealed class V15WinLibraryListRow : Border
         };
         MouseLeftButtonDown += (_, e) =>
         {
-            RowClicked?.Invoke(ItemId, Keyboard.Modifiers, e.ClickCount);
+            if (!string.IsNullOrEmpty(ItemId)) RowClicked?.Invoke(ItemId, Keyboard.Modifiers, e.ClickCount);
             e.Handled = true;
         };
         MouseRightButtonDown += (_, e) =>
         {
-            RowContextMenuRequested?.Invoke(ItemId, this);
+            if (!string.IsNullOrEmpty(ItemId)) RowContextMenuRequested?.Invoke(ItemId, this);
             e.Handled = true;
         };
     }
@@ -200,8 +322,16 @@ internal sealed class V15WinLibraryListRow : Border
         ItemId = item.Id;
         _isSelected = isSelected;
         _isDark = isDark;
-        _showSource = showSource;
         _isPinned = item.Pinned;
+        _isHovered = IsMouseOver;
+
+        var metaKey = $"{item.Id}|{item.LastSeenAtMs}|{(item.Pinned ? 1 : 0)}|{(isDark ? 1 : 0)}|{(showSource ? 1 : 0)}|{(narrowViewport ? 1 : 0)}|{item.RelativeTime}|{item.DisplayTitle}";
+        if (string.Equals(_lastMetaKey, metaKey, StringComparison.Ordinal))
+        {
+            UpdateSurface();
+            return;
+        }
+        _lastMetaKey = metaKey;
 
         var identity = item.GetV15Identity();
         var sourceName = V15WinSourceAttribution.GetDisplayName(item);
@@ -213,7 +343,6 @@ internal sealed class V15WinLibraryListRow : Border
         _timeBlock.Text = item.RelativeTime;
         _pinIcon.Visibility = item.Pinned ? Visibility.Visible : Visibility.Collapsed;
 
-        // Source column sizing & visibility (icon + name cleanly aligned left of time, never squeezed)
         if (!showSource)
         {
             _sourceCol.Width = new GridLength(0);
@@ -234,6 +363,7 @@ internal sealed class V15WinLibraryListRow : Border
             _sourceName.Visibility = Visibility.Visible;
         }
         _sourceName.Text = sourceName;
+
         if (shellIcon is not null)
         {
             _sourceBadge.Background = Brushes.Transparent;
@@ -250,7 +380,6 @@ internal sealed class V15WinLibraryListRow : Border
             _sourceLetter.Visibility = Visibility.Visible;
         }
 
-        // Semantic thumbnail (cached key avoids regenerating bitmap every selection change)
         var thumbKey = $"{item.Id}|{identity.GlyphId}|{identity.Language ?? string.Empty}|{(isDark ? 1 : 0)}|{(string.IsNullOrEmpty(item.ThumbnailDataUrl) ? 0 : 1)}";
         if (!string.Equals(_lastThumbKey, thumbKey, StringComparison.Ordinal))
         {
@@ -268,18 +397,9 @@ internal sealed class V15WinLibraryListRow : Border
         {
             return V15WinColor.Hex("#7b889c");
         }
-        var palette = new[]
-        {
-            V15WinColor.Hex("#546de1"),
-            V15WinColor.Hex("#397eac"),
-            V15WinColor.Hex("#378c72"),
-            V15WinColor.Hex("#8a65b9"),
-            V15WinColor.Hex("#b66b47"),
-            V15WinColor.Hex("#488d9a")
-        };
         var hash = 0;
         foreach (var ch in sourceName) hash = (hash * 31) + ch;
-        return palette[Math.Abs(hash) % palette.Length];
+        return SourcePalette[Math.Abs(hash) % SourcePalette.Length];
     }
 
     private void BindThumbnail(LumenClipboardItem item, V15WinContentIdentity identity, bool isDark)
@@ -288,7 +408,8 @@ internal sealed class V15WinLibraryListRow : Border
         {
             _thumbBorder.Background = V15WinColor.Brush(swatch);
             _thumbBorder.BorderBrush = V15WinColor.Brush(V15WinColor.Hex(isDark ? "#ffffff33" : "#1c2a4220"));
-            _thumbBorder.Child = null;
+            _thumbImage.Source = null;
+            _thumbImage.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -301,7 +422,11 @@ internal sealed class V15WinLibraryListRow : Border
                 LumenPreviewCache.Shared.StoreImage(bmp, $"v15-thumb-{item.Id}");
                 _thumbBorder.Background = Brushes.Transparent;
                 _thumbBorder.BorderBrush = V15WinColor.Brush(V15WinColor.Hex(isDark ? "#ffffff22" : "#8498b528"));
-                _thumbBorder.Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill };
+                _thumbImage.Width = double.NaN;
+                _thumbImage.Height = double.NaN;
+                _thumbImage.Stretch = Stretch.UniformToFill;
+                _thumbImage.Source = bmp;
+                _thumbImage.Visibility = Visibility.Visible;
                 return;
             }
         }
@@ -311,14 +436,11 @@ internal sealed class V15WinLibraryListRow : Border
             : V15WinColor.WithAlpha(identity.GetTintColor(isDark), 0.11);
         _thumbBorder.Background = V15WinColor.Brush(wellColor);
         _thumbBorder.BorderBrush = V15WinColor.Brush(V15WinColor.Hex(isDark ? "#ffffff16" : "#8498b525"));
-        _thumbBorder.Child = new Image
-        {
-            Width = 19,
-            Height = 19,
-            Source = V15WinGlyphs.IdentityImage(identity, isDark),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        _thumbImage.Width = 19;
+        _thumbImage.Height = 19;
+        _thumbImage.Stretch = Stretch.Uniform;
+        _thumbImage.Source = V15WinGlyphs.IdentityImage(identity, isDark);
+        _thumbImage.Visibility = Visibility.Visible;
     }
 
     private static string BuildSubtitle(LumenClipboardItem item, V15WinContentIdentity identity)
@@ -411,37 +533,120 @@ internal sealed class V15WinLibraryListRow : Border
     }
 }
 
-// MARK: - Responsive Gallery Card (.native-gallery .clip, height 170, radius 10)
+// MARK: - Recyclable Virtualized List Container Host
+
+internal sealed class V15WinVirtualListRowHost : ContentControl
+{
+    private readonly V15WinLibraryListRow _row = new();
+    private readonly TextBlock _groupHeader = new();
+    private V15WinHistoryRowVm? _vm;
+
+    public V15WinVirtualListRowHost()
+    {
+        Focusable = false;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+
+        _groupHeader.FontFamily = V15WinTokens.Typography.UiFont;
+        _groupHeader.FontSize = V15WinLibTokens.History.GroupHeaderFontSize;
+        _groupHeader.FontWeight = FontWeights.SemiBold;
+
+        _row.RowClicked += (id, mods, clicks) => _vm?.OnClicked?.Invoke(id, mods, clicks);
+        _row.RowContextMenuRequested += (id, target) => _vm?.OnContextMenu?.Invoke(id, target);
+
+        DataContextChanged += OnDataContextChanged;
+        Loaded += (_, _) =>
+        {
+            if (_vm is null && DataContext is V15WinHistoryRowVm cur)
+            {
+                AttachVm(cur);
+            }
+        };
+        Unloaded += (_, _) => DetachVm();
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        DetachVm();
+        if (e.NewValue is V15WinHistoryRowVm next)
+        {
+            AttachVm(next);
+        }
+        else
+        {
+            Content = null;
+        }
+    }
+
+    private void AttachVm(V15WinHistoryRowVm next)
+    {
+        _vm = next;
+        _vm.VisualStateChanged += ApplyFromVm;
+        ApplyFromVm();
+    }
+
+    private void DetachVm()
+    {
+        if (_vm is not null)
+        {
+            _vm.VisualStateChanged -= ApplyFromVm;
+            _vm = null;
+        }
+    }
+
+    private void ApplyFromVm()
+    {
+        if (_vm is null) return;
+        if (_vm.IsGroupHeader)
+        {
+            var p = V15WinLibTokens.Palette(_vm.IsDark);
+            _groupHeader.Text = _vm.GroupLabel ?? string.Empty;
+            _groupHeader.Foreground = V15WinColor.Brush(p.Muted);
+            _groupHeader.Margin = new Thickness(9, _vm.IsFirstGroup ? 2 : 12, 9, 4);
+            if (!ReferenceEquals(Content, _groupHeader)) Content = _groupHeader;
+            return;
+        }
+
+        if (_vm.Item is { } item)
+        {
+            _row.Bind(item, _vm.IsSelected, _vm.IsDark, _vm.ShowSource, _vm.NarrowViewport);
+            if (!ReferenceEquals(Content, _row)) Content = _row;
+        }
+    }
+}
+
+// MARK: - Recyclable Gallery Card (height 170, radius 10, ZERO Effect, ZERO per-card animations)
 
 internal sealed class V15WinLibraryGalleryCard : Border
 {
-    public string ItemId { get; }
-    private readonly bool _isSelected;
-    private readonly bool _isDark;
+    public string ItemId { get; private set; } = string.Empty;
+
+    private readonly Image _headerGlyph = new();
+    private readonly TextBlock _headerKind = new();
+    private readonly TextBlock _headerTime = new();
+    private readonly Border _bodyWrap = new();
+    private readonly StackPanel _sourceRow = new();
+    private readonly Border _sourceBadge = new();
+    private readonly Image _sourceIcon = new();
+    private readonly TextBlock _sourceLetter = new();
+    private readonly TextBlock _sourceName = new();
+    private readonly Image _pinIcon = new();
+
+    private V15WinHistoryRowVm? _vm;
+    private bool _isSelected;
+    private bool _isDark;
     private bool _isHovered;
+    private string _lastBodyKey = string.Empty;
 
-    public event Action<string, ModifierKeys, int>? CardClicked;
-    public event Action<string, FrameworkElement>? CardContextMenuRequested;
-
-    public V15WinLibraryGalleryCard(LumenClipboardItem item, double cardWidth, bool isSelected, bool isDark, bool showSource)
+    public V15WinLibraryGalleryCard()
     {
-        ItemId = item.Id;
-        _isSelected = isSelected;
-        _isDark = isDark;
-
-        Width = cardWidth;
         Height = V15WinLibTokens.History.GalleryCardHeight;
         CornerRadius = new CornerRadius(V15WinLibTokens.History.GalleryCornerRadius);
-        BorderThickness = new Thickness(isSelected ? 1.5 : 1.0);
+        BorderThickness = new Thickness(1.0);
         ClipToBounds = true;
         Cursor = Cursors.Hand;
+        SnapsToDevicePixels = true;
         Margin = new Thickness(0, 0, V15WinLibTokens.History.GalleryGap, V15WinLibTokens.History.GalleryGap);
-
-        var p = V15WinLibTokens.Palette(isDark);
-        var identity = item.GetV15Identity();
-        var sourceName = V15WinSourceAttribution.GetDisplayName(item);
-        var shellIcon = V15WinSourceAttribution.GetSystemIcon(item);
-        var sourceColor = V15WinLibraryListRow.ResolveSourceBadgeColor(sourceName);
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
@@ -452,102 +657,80 @@ internal sealed class V15WinLibraryGalleryCard : Border
         var head = new Grid { Margin = new Thickness(10, 6, 10, 2) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 0 });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var glyph = new Image { Width = 15, Height = 15, Source = V15WinGlyphs.IdentityImage(identity, isDark), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(glyph, 0);
-        head.Children.Add(glyph);
+        _headerGlyph.Width = 15;
+        _headerGlyph.Height = 15;
+        _headerGlyph.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_headerGlyph, 0);
+        head.Children.Add(_headerGlyph);
 
-        var kindTxt = new TextBlock
-        {
-            Text = identity.DisplayName,
-            FontFamily = V15WinTokens.Typography.UiFont,
-            FontSize = 11.0,
-            FontWeight = FontWeights.Medium,
-            Foreground = V15WinColor.Brush(p.SecondaryText),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        Grid.SetColumn(kindTxt, 2);
-        head.Children.Add(kindTxt);
+        _headerKind.FontFamily = V15WinTokens.Typography.UiFont;
+        _headerKind.FontSize = 11.0;
+        _headerKind.FontWeight = FontWeights.Medium;
+        _headerKind.VerticalAlignment = VerticalAlignment.Center;
+        _headerKind.TextTrimming = TextTrimming.CharacterEllipsis;
+        Grid.SetColumn(_headerKind, 2);
+        head.Children.Add(_headerKind);
 
-        var timeTxt = new TextBlock
-        {
-            Text = item.RelativeTime,
-            FontFamily = V15WinTokens.Typography.UiFont,
-            FontSize = 10.0,
-            Foreground = V15WinColor.Brush(p.Muted),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
-        };
-        Typography.SetNumeralAlignment(timeTxt, FontNumeralAlignment.Tabular);
-        Grid.SetColumn(timeTxt, 3);
-        head.Children.Add(timeTxt);
+        _headerTime.FontFamily = V15WinTokens.Typography.UiFont;
+        _headerTime.FontSize = 10.0;
+        _headerTime.VerticalAlignment = VerticalAlignment.Center;
+        _headerTime.Margin = new Thickness(6, 0, 0, 0);
+        Typography.SetNumeralAlignment(_headerTime, FontNumeralAlignment.Tabular);
+        Grid.SetColumn(_headerTime, 3);
+        head.Children.Add(_headerTime);
 
         Grid.SetRow(head, 0);
         root.Children.Add(head);
 
-        // Content-first body
-        var bodyWrap = new Border { Margin = new Thickness(10, 4, 10, 4), ClipToBounds = true };
-        bodyWrap.Child = BuildCardBody(item, identity, p, isDark);
-        Grid.SetRow(bodyWrap, 1);
-        root.Children.Add(bodyWrap);
+        // Body
+        _bodyWrap.Margin = new Thickness(10, 4, 10, 4);
+        _bodyWrap.ClipToBounds = true;
+        Grid.SetRow(_bodyWrap, 1);
+        root.Children.Add(_bodyWrap);
 
         // Footer
         var foot = new Grid { Margin = new Thickness(10, 2, 10, 6) };
-        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 0 });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        if (showSource)
-        {
-            var srcRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var badge = new Border
-            {
-                Width = 14,
-                Height = 14,
-                CornerRadius = new CornerRadius(3.5),
-                Background = shellIcon is not null ? Brushes.Transparent : V15WinColor.Brush(sourceColor),
-                ClipToBounds = true,
-                Child = shellIcon is not null
-                    ? (UIElement)new Image { Source = shellIcon, Stretch = Stretch.Uniform }
-                    : new TextBlock
-                    {
-                        Text = sourceName.Length > 0 ? sourceName[..1].ToUpperInvariant() : "?",
-                        FontSize = 8.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Brushes.White,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-            };
-            srcRow.Children.Add(badge);
-            srcRow.Children.Add(new TextBlock
-            {
-                Text = sourceName,
-                FontFamily = V15WinTokens.Typography.UiFont,
-                FontSize = 10.5,
-                Foreground = V15WinColor.Brush(p.Muted),
-                Margin = new Thickness(5, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            Grid.SetColumn(srcRow, 0);
-            foot.Children.Add(srcRow);
-        }
+        _sourceRow.Orientation = Orientation.Horizontal;
+        _sourceRow.VerticalAlignment = VerticalAlignment.Center;
+        _sourceBadge.Width = 14;
+        _sourceBadge.Height = 14;
+        _sourceBadge.CornerRadius = new CornerRadius(3.5);
+        _sourceBadge.ClipToBounds = true;
+        var badgeGrid = new Grid();
+        _sourceIcon.Stretch = Stretch.Uniform;
+        badgeGrid.Children.Add(_sourceIcon);
+        _sourceLetter.FontFamily = V15WinTokens.Typography.UiFont;
+        _sourceLetter.FontSize = 8.5;
+        _sourceLetter.FontWeight = FontWeights.Bold;
+        _sourceLetter.Foreground = Brushes.White;
+        _sourceLetter.HorizontalAlignment = HorizontalAlignment.Center;
+        _sourceLetter.VerticalAlignment = VerticalAlignment.Center;
+        badgeGrid.Children.Add(_sourceLetter);
+        _sourceBadge.Child = badgeGrid;
+        _sourceRow.Children.Add(_sourceBadge);
 
-        if (item.Pinned)
-        {
-            var pin = new Image
-            {
-                Width = 11,
-                Height = 11,
-                Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Pin, p.Accent, 1.75),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(pin, 1);
-            foot.Children.Add(pin);
-        }
+        _sourceName.FontFamily = V15WinTokens.Typography.UiFont;
+        _sourceName.FontSize = 10.5;
+        _sourceName.Margin = new Thickness(5, 0, 0, 0);
+        _sourceName.VerticalAlignment = VerticalAlignment.Center;
+        _sourceName.TextTrimming = TextTrimming.CharacterEllipsis;
+        _sourceRow.Children.Add(_sourceName);
+
+        Grid.SetColumn(_sourceRow, 0);
+        foot.Children.Add(_sourceRow);
+
+        _pinIcon.Width = 11;
+        _pinIcon.Height = 11;
+        _pinIcon.VerticalAlignment = VerticalAlignment.Center;
+        _pinIcon.Visibility = Visibility.Collapsed;
+        Grid.SetColumn(_pinIcon, 1);
+        foot.Children.Add(_pinIcon);
 
         Grid.SetRow(foot, 2);
         root.Children.Add(foot);
@@ -555,8 +738,98 @@ internal sealed class V15WinLibraryGalleryCard : Border
 
         MouseEnter += (_, _) => { _isHovered = true; UpdateBorderAndBg(); };
         MouseLeave += (_, _) => { _isHovered = false; UpdateBorderAndBg(); };
-        MouseLeftButtonDown += (_, e) => { CardClicked?.Invoke(ItemId, Keyboard.Modifiers, e.ClickCount); e.Handled = true; };
-        MouseRightButtonDown += (_, e) => { CardContextMenuRequested?.Invoke(ItemId, this); e.Handled = true; };
+        MouseLeftButtonDown += (_, e) =>
+        {
+            if (!string.IsNullOrEmpty(ItemId)) _vm?.OnClicked?.Invoke(ItemId, Keyboard.Modifiers, e.ClickCount);
+            e.Handled = true;
+        };
+        MouseRightButtonDown += (_, e) =>
+        {
+            if (!string.IsNullOrEmpty(ItemId)) _vm?.OnContextMenu?.Invoke(ItemId, this);
+            e.Handled = true;
+        };
+        Unloaded += (_, _) => DetachVm();
+    }
+
+    public void AttachVm(V15WinHistoryRowVm? next)
+    {
+        DetachVm();
+        if (next is null || next.Item is null)
+        {
+            Visibility = Visibility.Collapsed;
+            return;
+        }
+        Visibility = Visibility.Visible;
+        _vm = next;
+        _vm.VisualStateChanged += ApplyFromVm;
+        ApplyFromVm();
+    }
+
+    public void DetachVm()
+    {
+        if (_vm is not null)
+        {
+            _vm.VisualStateChanged -= ApplyFromVm;
+            _vm = null;
+        }
+    }
+
+    private void ApplyFromVm()
+    {
+        if (_vm?.Item is not { } item) return;
+        ItemId = item.Id;
+        _isSelected = _vm.IsSelected;
+        _isDark = _vm.IsDark;
+        _isHovered = IsMouseOver;
+        Width = _vm.CardWidth;
+
+        var p = V15WinLibTokens.Palette(_isDark);
+        var identity = item.GetV15Identity();
+        var sourceName = V15WinSourceAttribution.GetDisplayName(item);
+        var shellIcon = V15WinSourceAttribution.GetSystemIcon(item);
+        var sourceColor = V15WinLibraryListRow.ResolveSourceBadgeColor(sourceName);
+
+        _headerGlyph.Source = V15WinGlyphs.IdentityImage(identity, _isDark);
+        _headerKind.Text = identity.DisplayName;
+        _headerKind.Foreground = V15WinColor.Brush(p.SecondaryText);
+        _headerTime.Text = item.RelativeTime;
+        _headerTime.Foreground = V15WinColor.Brush(p.Muted);
+
+        _sourceRow.Visibility = _vm.ShowSource ? Visibility.Visible : Visibility.Collapsed;
+        _sourceName.Text = sourceName;
+        _sourceName.Foreground = V15WinColor.Brush(p.Muted);
+        if (shellIcon is not null)
+        {
+            _sourceBadge.Background = Brushes.Transparent;
+            _sourceIcon.Source = shellIcon;
+            _sourceIcon.Visibility = Visibility.Visible;
+            _sourceLetter.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _sourceBadge.Background = V15WinColor.Brush(sourceColor);
+            _sourceIcon.Source = null;
+            _sourceIcon.Visibility = Visibility.Collapsed;
+            _sourceLetter.Text = sourceName.Length > 0 ? sourceName[..1].ToUpperInvariant() : "?";
+            _sourceLetter.Visibility = Visibility.Visible;
+        }
+
+        if (item.Pinned)
+        {
+            _pinIcon.Source = V15WinGlyphs.ActionImage(V15WinActionGlyph.Pin, p.Accent, 1.75);
+            _pinIcon.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _pinIcon.Visibility = Visibility.Collapsed;
+        }
+
+        var bodyKey = $"{item.Id}|{identity.GlyphId}|{item.LastSeenAtMs}|{( _isDark ? 1 : 0 )}|{(string.IsNullOrEmpty(item.ThumbnailDataUrl) ? 0 : 1)}";
+        if (!string.Equals(_lastBodyKey, bodyKey, StringComparison.Ordinal))
+        {
+            _lastBodyKey = bodyKey;
+            _bodyWrap.Child = BuildCardBody(item, identity, p, _isDark);
+        }
 
         UpdateBorderAndBg();
     }
@@ -672,6 +945,7 @@ internal sealed class V15WinLibraryGalleryCard : Border
     private void UpdateBorderAndBg()
     {
         var p = V15WinLibTokens.Palette(_isDark);
+        BorderThickness = new Thickness(_isSelected ? 1.5 : 1.0);
         if (_isSelected)
         {
             Background = V15WinColor.CreateLinearGradient(
@@ -693,7 +967,55 @@ internal sealed class V15WinLibraryGalleryCard : Border
     }
 }
 
-// MARK: - V15 Library History Pane (Section Head + List/Gallery Content)
+// MARK: - Recyclable Virtualized Gallery Row Host (Chunked Row inside VirtualizingStackPanel)
+
+internal sealed class V15WinVirtualGalleryRowHost : StackPanel
+{
+    private readonly List<V15WinLibraryGalleryCard> _pool = new();
+
+    public V15WinVirtualGalleryRowHost()
+    {
+        Orientation = Orientation.Horizontal;
+        Focusable = false;
+        DataContextChanged += (_, e) => BindRow(e.NewValue as V15WinGalleryRowVm);
+        Loaded += (_, _) => BindRow(DataContext as V15WinGalleryRowVm);
+        Unloaded += (_, _) =>
+        {
+            foreach (var card in _pool) card.DetachVm();
+        };
+    }
+
+    private void BindRow(V15WinGalleryRowVm? rowVm)
+    {
+        if (rowVm is null)
+        {
+            foreach (var c in _pool) c.AttachVm(null);
+            return;
+        }
+
+        var count = rowVm.Cards.Count;
+        while (_pool.Count < count)
+        {
+            var card = new V15WinLibraryGalleryCard();
+            _pool.Add(card);
+            Children.Add(card);
+        }
+
+        for (var i = 0; i < _pool.Count; i++)
+        {
+            if (i < count)
+            {
+                _pool[i].AttachVm(rowVm.Cards[i]);
+            }
+            else
+            {
+                _pool[i].AttachVm(null);
+            }
+        }
+    }
+}
+
+// MARK: - V15 Virtualized Library History Pane (ListBox + VirtualizingStackPanel + Recycling for List & Gallery)
 
 public sealed class V15WinLibraryHistoryView : Grid
 {
@@ -705,18 +1027,26 @@ public sealed class V15WinLibraryHistoryView : Grid
     private readonly Border _viewTogglePill = new();
     private readonly V15WinLibraryIconButton _listModeBtn;
     private readonly V15WinLibraryIconButton _galleryModeBtn;
-    private readonly ScrollViewer _scrollViewer = new();
-    private readonly StackPanel _listContainer = new();
-    private readonly WrapPanel _galleryContainer = new();
+
+    // Virtualized List & Virtualized Row-Chunked Gallery (VirtualizationMode.Recycling + Pixel scrolling)
+    private readonly ListBox _listBox = new();
+    private readonly ListBox _galleryListBox = new();
     private readonly TextBlock _emptyText = new();
 
-    private readonly Dictionary<string, FrameworkElement> _elementById = new(StringComparer.Ordinal);
+    private readonly ObservableCollection<V15WinHistoryRowVm> _listVms = new();
+    private readonly ObservableCollection<V15WinGalleryRowVm> _galleryRowVms = new();
+    private readonly Dictionary<string, V15WinHistoryRowVm> _itemVmById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, V15WinGalleryRowVm> _galleryRowByItemId = new(StringComparer.Ordinal);
+
     private List<LumenClipboardItem> _lastItems = new();
     private HashSet<string> _lastSelectedIds = new(StringComparer.Ordinal);
     private V15WinLibraryViewMode _viewMode = V15WinLibraryViewMode.List;
     private V15WinLibrarySortMode _sortMode = V15WinLibrarySortMode.Newest;
     private bool _isDark;
     private bool _showSource = true;
+    private bool _lastNarrow;
+    private int _lastGalleryCols = -1;
+    private double _lastGalleryCardW = 160.0;
     private bool _suppressSortEvent;
 
     public event Action<string, ModifierKeys, int>? ItemClicked;
@@ -823,12 +1153,13 @@ public sealed class V15WinLibraryHistoryView : Grid
         Grid.SetRow(headGrid, 0);
         Children.Add(headGrid);
 
-        // 2. Scrollable List / Gallery Host
-        _listContainer.Orientation = Orientation.Vertical;
-        _listContainer.Margin = new Thickness(8, 0, 8, 16);
+        // 2. Virtualized ListBox (List View) + Virtualized Row-Chunked ListBox (Gallery View)
+        ConfigureVirtualizedListBox(_listBox, typeof(V15WinVirtualListRowHost), new Thickness(8, 0, 8, 12));
+        _listBox.ItemsSource = _listVms;
 
-        _galleryContainer.Orientation = Orientation.Horizontal;
-        _galleryContainer.Margin = new Thickness(V15WinLibTokens.History.GalleryPaddingH, 0, 4, V15WinLibTokens.History.GalleryPaddingBottom);
+        ConfigureVirtualizedListBox(_galleryListBox, typeof(V15WinVirtualGalleryRowHost), new Thickness(V15WinLibTokens.History.GalleryPaddingH, 0, 4, V15WinLibTokens.History.GalleryPaddingBottom));
+        _galleryListBox.ItemsSource = _galleryRowVms;
+        _galleryListBox.Visibility = Visibility.Collapsed;
 
         _emptyText.FontFamily = V15WinTokens.Typography.UiFont;
         _emptyText.FontSize = 13.0;
@@ -839,27 +1170,51 @@ public sealed class V15WinLibraryHistoryView : Grid
         _emptyText.Visibility = Visibility.Collapsed;
 
         var contentHost = new Grid();
-        contentHost.Children.Add(_listContainer);
-        contentHost.Children.Add(_galleryContainer);
+        contentHost.Children.Add(_listBox);
+        contentHost.Children.Add(_galleryListBox);
         contentHost.Children.Add(_emptyText);
+        contentHost.SizeChanged += OnViewportSizeChanged;
 
-        _scrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        _scrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        _scrollViewer.Background = Brushes.Transparent;
-        _scrollViewer.BorderThickness = new Thickness(0);
-        _scrollViewer.Content = contentHost;
-        _scrollViewer.SizeChanged += (_, _) =>
-        {
-            if (_lastItems.Count > 0)
-            {
-                RebuildVisualItems();
-            }
-        };
-
-        Grid.SetRow(_scrollViewer, 1);
-        Children.Add(_scrollViewer);
+        Grid.SetRow(contentHost, 1);
+        Children.Add(contentHost);
 
         ApplyTheme(V15WinMotion.IsDarkTheme);
+    }
+
+    private static void ConfigureVirtualizedListBox(ListBox lb, Type rowHostType, Thickness padding)
+    {
+        lb.Background = Brushes.Transparent;
+        lb.BorderThickness = new Thickness(0);
+        lb.Padding = padding;
+        lb.Focusable = false;
+        lb.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        KeyboardNavigation.SetDirectionalNavigation(lb, KeyboardNavigationMode.None);
+
+        VirtualizingPanel.SetIsVirtualizing(lb, true);
+        VirtualizingPanel.SetVirtualizationMode(lb, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetScrollUnit(lb, ScrollUnit.Pixel);
+        VirtualizingPanel.SetCacheLength(lb, new VirtualizationCacheLength(1, 1));
+        VirtualizingPanel.SetCacheLengthUnit(lb, VirtualizationCacheLengthUnit.Page);
+
+        ScrollViewer.SetCanContentScroll(lb, true);
+        ScrollViewer.SetHorizontalScrollBarVisibility(lb, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(lb, ScrollBarVisibility.Auto);
+
+        lb.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
+        lb.ItemTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(rowHostType) };
+
+        // Minimal zero-chrome ListBoxItem template so WPF never paints default selection boxes or extra chrome layers
+        var itemStyle = new Style(typeof(ListBoxItem));
+        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        itemStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0)));
+        itemStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+        itemStyle.Setters.Add(new Setter(FrameworkElement.FocusVisualStyleProperty, null));
+        itemStyle.Setters.Add(new Setter(UIElement.FocusableProperty, false));
+        itemStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        var presenterFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+        itemStyle.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ListBoxItem)) { VisualTree = presenterFactory }));
+        lb.ItemContainerStyle = itemStyle;
     }
 
     public void ConfigureHeader(string heading, int totalCount, int selectedCount)
@@ -901,8 +1256,11 @@ public sealed class V15WinLibraryHistoryView : Grid
         bool showSource,
         string? emptyMessage = null)
     {
-        _lastItems = items;
-        _lastSelectedIds = new HashSet<string>(selectedIds, StringComparer.Ordinal);
+        var flagsChanged = _isDark != isDark || _showSource != showSource;
+        var structureChanged = _viewMode != viewMode
+            || _sortMode != sortMode
+            || !ItemsSequenceMatches(_lastItems, items);
+
         _viewMode = viewMode;
         _sortMode = sortMode;
         _isDark = isDark;
@@ -913,25 +1271,50 @@ public sealed class V15WinLibraryHistoryView : Grid
 
         if (items.Count == 0)
         {
-            _elementById.Clear();
-            _listContainer.Children.Clear();
-            _galleryContainer.Children.Clear();
-            _listContainer.Visibility = Visibility.Collapsed;
-            _galleryContainer.Visibility = Visibility.Collapsed;
+            _lastItems = new List<LumenClipboardItem>();
+            _lastSelectedIds.Clear();
+            _listVms.Clear();
+            _galleryRowVms.Clear();
+            _itemVmById.Clear();
+            _galleryRowByItemId.Clear();
+            _listBox.Visibility = Visibility.Collapsed;
+            _galleryListBox.Visibility = Visibility.Collapsed;
             _emptyText.Text = string.IsNullOrEmpty(emptyMessage) ? "暂无匹配的剪贴板记录" : emptyMessage;
             _emptyText.Visibility = Visibility.Visible;
             return;
         }
 
         _emptyText.Visibility = Visibility.Collapsed;
-        RebuildVisualItems();
+        _listBox.Visibility = viewMode == V15WinLibraryViewMode.List ? Visibility.Visible : Visibility.Collapsed;
+        _galleryListBox.Visibility = viewMode == V15WinLibraryViewMode.Gallery ? Visibility.Visible : Visibility.Collapsed;
+
+        // Fast path: selection/theme/showSource changed without altering item sequence -> O(changed) in-place VM update!
+        if (!structureChanged && _itemVmById.Count == items.Count)
+        {
+            UpdateSelectionAndFlagsInPlace(selectedIds, isDark, showSource, flagsChanged);
+            return;
+        }
+
+        _lastItems = new List<LumenClipboardItem>(items);
+        _lastSelectedIds = new HashSet<string>(selectedIds, StringComparer.Ordinal);
+        RebuildVirtualizedModels();
     }
 
     public void ScrollToItem(string id)
     {
-        if (_elementById.TryGetValue(id, out var elem))
+        if (_viewMode == V15WinLibraryViewMode.List)
         {
-            elem.BringIntoView();
+            if (_itemVmById.TryGetValue(id, out var vm))
+            {
+                _listBox.ScrollIntoView(vm);
+            }
+        }
+        else
+        {
+            if (_galleryRowByItemId.TryGetValue(id, out var rowVm))
+            {
+                _galleryListBox.ScrollIntoView(rowVm);
+            }
         }
     }
 
@@ -949,27 +1332,100 @@ public sealed class V15WinLibraryHistoryView : Grid
         _listModeBtn.ApplyTheme(isDark);
         _galleryModeBtn.ApplyTheme(isDark);
 
-        if (_lastItems.Count > 0)
+        foreach (var vm in _listVms)
         {
-            RebuildVisualItems();
+            vm.UpdateDisplayFlags(isDark, _showSource, _lastNarrow, _lastGalleryCardW);
+        }
+        foreach (var vm in _itemVmById.Values)
+        {
+            vm.UpdateDisplayFlags(isDark, _showSource, _lastNarrow, _lastGalleryCardW);
         }
     }
 
-    private void RebuildVisualItems()
+    private void OnViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        _elementById.Clear();
-        _listContainer.Children.Clear();
-        _galleryContainer.Children.Clear();
-
-        var p = V15WinLibTokens.Palette(_isDark);
-        var viewportW = _scrollViewer.ActualWidth > 40 ? _scrollViewer.ActualWidth : 520.0;
+        if (_lastItems.Count == 0) return;
+        var viewportW = e.NewSize.Width > 40 ? e.NewSize.Width : 520.0;
 
         if (_viewMode == V15WinLibraryViewMode.List)
         {
-            _listContainer.Visibility = Visibility.Visible;
-            _galleryContainer.Visibility = Visibility.Collapsed;
+            var nextNarrow = viewportW < V15WinLibTokens.History.RowNarrowSourceCollapseWidth;
+            if (nextNarrow != _lastNarrow)
+            {
+                _lastNarrow = nextNarrow;
+                foreach (var vm in _itemVmById.Values)
+                {
+                    vm.UpdateDisplayFlags(_isDark, _showSource, nextNarrow, _lastGalleryCardW);
+                }
+            }
+        }
+        else
+        {
+            var (cols, cardW) = ComputeGalleryLayout(viewportW);
+            if (cols != _lastGalleryCols)
+            {
+                RebuildVirtualizedModels();
+            }
+            else if (Math.Abs(cardW - _lastGalleryCardW) >= 2.0)
+            {
+                _lastGalleryCardW = cardW;
+                foreach (var vm in _itemVmById.Values)
+                {
+                    vm.UpdateDisplayFlags(_isDark, _showSource, _lastNarrow, cardW);
+                }
+            }
+        }
+    }
 
-            var narrow = viewportW < V15WinLibTokens.History.RowNarrowSourceCollapseWidth;
+    private void UpdateSelectionAndFlagsInPlace(HashSet<string> nextSelected, bool isDark, bool showSource, bool flagsChanged)
+    {
+        // Update only items whose selection actually toggled — O(changed), typically O(2) even with 1000+ rows
+        foreach (var prevId in _lastSelectedIds)
+        {
+            if (!nextSelected.Contains(prevId) && _itemVmById.TryGetValue(prevId, out var prevVm))
+            {
+                prevVm.UpdateSelection(false);
+            }
+        }
+        foreach (var nextId in nextSelected)
+        {
+            if (!_lastSelectedIds.Contains(nextId) && _itemVmById.TryGetValue(nextId, out var nextVm))
+            {
+                nextVm.UpdateSelection(true);
+            }
+        }
+        _lastSelectedIds = new HashSet<string>(nextSelected, StringComparer.Ordinal);
+
+        if (!flagsChanged) return;
+
+        foreach (var vm in _listVms)
+        {
+            vm.UpdateDisplayFlags(isDark, showSource, _lastNarrow, _lastGalleryCardW);
+        }
+        foreach (var vm in _itemVmById.Values)
+        {
+            vm.UpdateDisplayFlags(isDark, showSource, _lastNarrow, _lastGalleryCardW);
+        }
+    }
+
+    private void RebuildVirtualizedModels()
+    {
+        var viewportW = ActualWidth > 40 ? ActualWidth : 520.0;
+        _lastNarrow = viewportW < V15WinLibTokens.History.RowNarrowSourceCollapseWidth;
+        var (cols, cardW) = ComputeGalleryLayout(viewportW);
+        _lastGalleryCols = cols;
+        _lastGalleryCardW = cardW;
+
+        _itemVmById.Clear();
+        _galleryRowByItemId.Clear();
+        _listVms.Clear();
+        _galleryRowVms.Clear();
+
+        Action<string, ModifierKeys, int> onClick = (id, mods, clicks) => ItemClicked?.Invoke(id, mods, clicks);
+        Action<string, FrameworkElement> onCtx = (id, target) => ItemContextMenuRequested?.Invoke(id, target);
+
+        if (_viewMode == V15WinLibraryViewMode.List)
+        {
             var groupByDate = _sortMode != V15WinLibrarySortMode.TitleAsc;
             string? lastGroup = null;
 
@@ -980,45 +1436,75 @@ public sealed class V15WinLibraryHistoryView : Grid
                     var group = item.IsToday ? "今天" : (item.IsYesterday ? "昨天" : "更早");
                     if (!string.Equals(group, lastGroup, StringComparison.Ordinal))
                     {
+                        var isFirst = _listVms.Count == 0;
                         lastGroup = group;
-                        _listContainer.Children.Add(new TextBlock
-                        {
-                            Text = group,
-                            FontFamily = V15WinTokens.Typography.UiFont,
-                            FontSize = V15WinLibTokens.History.GroupHeaderFontSize,
-                            FontWeight = FontWeights.SemiBold,
-                            Foreground = V15WinColor.Brush(p.Muted),
-                            Margin = new Thickness(9, _listContainer.Children.Count == 0 ? 2 : 12, 9, 4)
-                        });
+                        _listVms.Add(V15WinHistoryRowVm.CreateHeader(group, isFirst, _isDark));
                     }
                 }
 
-                var row = new V15WinLibraryListRow();
-                row.Bind(item, _lastSelectedIds.Contains(item.Id), _isDark, _showSource, narrow);
-                row.RowClicked += (id, mods, clicks) => ItemClicked?.Invoke(id, mods, clicks);
-                row.RowContextMenuRequested += (id, target) => ItemContextMenuRequested?.Invoke(id, target);
-                _listContainer.Children.Add(row);
-                _elementById[item.Id] = row;
+                var vm = V15WinHistoryRowVm.CreateItem(
+                    item,
+                    _lastSelectedIds.Contains(item.Id),
+                    _isDark,
+                    _showSource,
+                    _lastNarrow,
+                    cardW,
+                    onClick,
+                    onCtx);
+                _listVms.Add(vm);
+                _itemVmById[item.Id] = vm;
             }
         }
         else
         {
-            _listContainer.Visibility = Visibility.Collapsed;
-            _galleryContainer.Visibility = Visibility.Visible;
-
-            var usableW = Math.Max(180.0, viewportW - V15WinLibTokens.History.GalleryPaddingH * 2 - 14);
-            var gap = V15WinLibTokens.History.GalleryGap;
-            var cols = Math.Max(1, (int)Math.Floor((usableW + gap) / (V15WinLibTokens.History.GalleryMinCardWidth + gap)));
-            var cardW = Math.Max(148.0, Math.Floor((usableW - (cols - 1) * gap) / cols));
-
+            var currentRow = new List<V15WinHistoryRowVm>(cols);
             foreach (var item in _lastItems)
             {
-                var card = new V15WinLibraryGalleryCard(item, cardW, _lastSelectedIds.Contains(item.Id), _isDark, _showSource);
-                card.CardClicked += (id, mods, clicks) => ItemClicked?.Invoke(id, mods, clicks);
-                card.CardContextMenuRequested += (id, target) => ItemContextMenuRequested?.Invoke(id, target);
-                _galleryContainer.Children.Add(card);
-                _elementById[item.Id] = card;
+                var vm = V15WinHistoryRowVm.CreateItem(
+                    item,
+                    _lastSelectedIds.Contains(item.Id),
+                    _isDark,
+                    _showSource,
+                    _lastNarrow,
+                    cardW,
+                    onClick,
+                    onCtx);
+                _itemVmById[item.Id] = vm;
+                currentRow.Add(vm);
+
+                if (currentRow.Count >= cols)
+                {
+                    var rowVm = new V15WinGalleryRowVm(currentRow);
+                    _galleryRowVms.Add(rowVm);
+                    foreach (var cardVm in currentRow) _galleryRowByItemId[cardVm.Item!.Id] = rowVm;
+                    currentRow = new List<V15WinHistoryRowVm>(cols);
+                }
+            }
+            if (currentRow.Count > 0)
+            {
+                var rowVm = new V15WinGalleryRowVm(currentRow);
+                _galleryRowVms.Add(rowVm);
+                foreach (var cardVm in currentRow) _galleryRowByItemId[cardVm.Item!.Id] = rowVm;
             }
         }
+    }
+
+    private static (int Cols, double CardWidth) ComputeGalleryLayout(double viewportW)
+    {
+        var usableW = Math.Max(180.0, viewportW - V15WinLibTokens.History.GalleryPaddingH * 2 - 18);
+        var gap = V15WinLibTokens.History.GalleryGap;
+        var cols = Math.Max(1, (int)Math.Floor((usableW + gap) / (V15WinLibTokens.History.GalleryMinCardWidth + gap)));
+        var cardW = Math.Max(148.0, Math.Floor((usableW - (cols - 1) * gap) / cols));
+        return (cols, cardW);
+    }
+
+    private static bool ItemsSequenceMatches(List<LumenClipboardItem> a, List<LumenClipboardItem> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!a[i].ContentEquals(b[i])) return false;
+        }
+        return true;
     }
 }

@@ -10,7 +10,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -66,7 +65,8 @@ public sealed class V15WinOpticalDotBubbleWindow : Window
             V15WinTokens.Dots.BubblePaddingHorizontal,
             V15WinTokens.Dots.BubblePaddingVertical);
         _pillBorder.Margin = new Thickness(ShadowMargin);
-        _pillBorder.Effect = V15WinTokens.Dots.BubbleShadow.CreateEffect();
+        _pillBorder.BorderThickness = new Thickness(1);
+        _pillBorder.BorderBrush = V15WinTokens.Dots.BubbleShadow.SoftRimBrush(0.65);
         _pillBorder.Child = _label;
 
         _hostGrid.RenderTransform = _slideTransform;
@@ -425,11 +425,13 @@ internal sealed class V15WinOpticalDotCell : Grid
         if (_glowEnabled && _isActive && _isVisibleInWindow)
         {
             var spec = _isAwake ? V15WinTokens.Dots.AwakeActiveGlow : V15WinTokens.Dots.IdleActiveGlow;
-            _dot.Effect = spec.CreateEffect();
+            _dot.Stroke = spec.SoftRimBrush(0.75);
+            _dot.StrokeThickness = _isAwake ? 1.2 : 0.8;
         }
         else
         {
-            _dot.Effect = null;
+            _dot.Stroke = null;
+            _dot.StrokeThickness = 0.0;
         }
 
         if (animated && V15WinMotion.IsEnabled)
@@ -566,6 +568,7 @@ public sealed class V15WinOpticalDotsControl : Grid
         MouseEnter += OnColumnMouseEnter;
         MouseLeave += OnColumnMouseLeave;
         PreviewMouseWheel += OnColumnMouseWheel;
+        Unloaded += (_, _) => _sleepTimer.Stop();
 
         RefreshCells(animated: false);
     }

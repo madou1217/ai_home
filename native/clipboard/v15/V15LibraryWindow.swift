@@ -700,7 +700,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     historyView.galleryView.onItemContextMenu = handleItemContextMenu
 
     inspectorView.onPreview = { [weak self] items in
-      self?.openQuickLook(items: items)
+      guard let self, !items.isEmpty else { return }
+      if items.count > 1 {
+        self.openQuickLook(items: items, initialID: self.primarySelectedID ?? items.first?.id)
+      } else {
+        let targetID = items.first?.id ?? self.primarySelectedID
+        let queue = self.visibleItems.isEmpty ? items : self.visibleItems
+        self.openQuickLook(items: queue, initialID: targetID)
+      }
     }
     inspectorView.onTogglePin = { [weak self] items in
       self?.togglePin(items: items)
@@ -1338,18 +1345,20 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   private func previewSelectedItems() {
-    let items = visibleItems.filter { selectedIDs.contains($0.id) }
-    guard !items.isEmpty else { return }
-    openQuickLook(items: items)
+    let selected = visibleItems.filter { selectedIDs.contains($0.id) }
+    guard !selected.isEmpty else { return }
+    let queue = selected.count > 1 ? selected : visibleItems
+    let initialID = primarySelectedID ?? selected.first?.id
+    openQuickLook(items: queue, initialID: initialID)
   }
 
-  private func openQuickLook(items: [LumenClipboardItem]) {
+  private func openQuickLook(items: [LumenClipboardItem], initialID: String? = nil) {
     guard !items.isEmpty else { return }
     V15LibraryTooltipController.shared.hide()
     weak var priorFirstResponder: NSResponder? = hostWindow.firstResponder
     V15QuickLookWindow.shared.open(
       clipboardItems: items,
-      initialID: primarySelectedID ?? items.first?.id,
+      initialID: initialID ?? primarySelectedID ?? items.first?.id,
       source: .library,
       onToast: { [weak self] msg in
         self?.showToast(msg, showUndo: false)

@@ -436,6 +436,26 @@ func (s *Store) SetPinned(ctx context.Context, id string, pinned bool) (clipboar
 	return s.GetItemByID(ctx, id)
 }
 
+// Restore clears the soft-delete flag without counting a new copy, so undo
+// keeps the original timestamps and seen count.
+func (s *Store) Restore(ctx context.Context, id string) (clipboard.Item, bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE clipboard_items SET deleted = 0, deleted_at_ms = 0 WHERE id = ? AND deleted = 1`,
+		id,
+	)
+	if err != nil {
+		return clipboard.Item{}, false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return clipboard.Item{}, false, err
+	}
+	if affected == 0 {
+		return clipboard.Item{}, false, nil
+	}
+	return s.GetItemByID(ctx, id)
+}
+
 // SoftDelete marks an item deleted=1 without deleting its blob so ON CONFLICT(sha256) can resurrect it.
 func (s *Store) SoftDelete(ctx context.Context, id string, deletedAtMs int64) (bool, error) {
 	res, err := s.db.ExecContext(ctx,

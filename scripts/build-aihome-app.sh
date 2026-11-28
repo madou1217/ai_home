@@ -42,6 +42,7 @@ swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/ai-home" \
   "$ROOT/native/clipboard/v15/V15LibraryInspector.swift" \
   "$ROOT/native/clipboard/v15/V15LibrarySettings.swift" \
   "$ROOT/native/clipboard/v15/V15LibraryWindow.swift" \
+  "$ROOT/native/clipboard/v15/V15QuickLookWindow.swift" \
   "$ROOT/native/aihome-app/main.swift" \
   -framework AppKit -framework ApplicationServices -framework CoreGraphics \
   -framework QuartzCore -framework PDFKit -framework AVFoundation -framework AVKit \

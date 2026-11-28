@@ -626,6 +626,9 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     let token = transitionToken
 
     state.visible = false
+    if V15QuickLookWindow.shared.isVisible && V15QuickLookWindow.shared.currentSource == .orbit {
+      V15QuickLookWindow.shared.closeAnimated(restoreSourceFocus: false)
+    }
     state.rememberScrollOffset(state.scrollOffset, for: state.activeFilter)
     store.stopLiveOrbitCapture()
     removeOutsideClickMonitor()
@@ -1747,7 +1750,24 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   private func openQuickLook(for id: String) {
     let queue = filteredStoreItems()
     guard !queue.isEmpty else { return }
-    LumenPreviewWindow.shared.open(clipboardItems: queue, initialID: id)
+    V15QuickLookWindow.shared.open(
+      clipboardItems: queue,
+      initialID: id,
+      source: .orbit,
+      onToast: { [weak self] msg in
+        self?.showToast(message: msg, showUndo: false)
+      },
+      onOrbitPasteSucceeded: { [weak self] pastedID in
+        guard let self else { return }
+        self.state.selectedClipID = pastedID
+        self.hide(restoreFocus: true)
+      },
+      onDismissRestoreFocus: { [weak self] in
+        guard let self, self.state.visible, !self.viewports.isEmpty else { return }
+        self.primaryViewport.panel.makeKeyAndOrderFront(nil)
+        self.primaryViewport.panel.makeKey()
+      }
+    )
   }
 
   private func openWorkspacePreservingSelection(_ id: String?) {
@@ -1766,8 +1786,8 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
       isContextMenuOpen = false
       return
     }
-    if LumenPreviewWindow.shared.isVisible {
-      LumenPreviewWindow.shared.closeAnimated()
+    if V15QuickLookWindow.shared.isVisible {
+      V15QuickLookWindow.shared.closeAnimated()
       return
     }
     hide(restoreFocus: true)
@@ -1976,7 +1996,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     removeOutsideClickMonitor()
     outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
       guard let self, self.state.visible, !self.isContextMenuOpen else { return }
-      if LumenPreviewWindow.shared.isVisible { return }
+      if V15QuickLookWindow.shared.isVisible { return }
       let pt = NSEvent.mouseLocation
       let insideAnyPanel = self.viewports.contains(where: { $0.panel.isVisible && NSMouseInRect(pt, $0.panel.frame, false) })
       if !insideAnyPanel {

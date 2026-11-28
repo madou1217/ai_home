@@ -57,6 +57,7 @@ var macSources = []string{
 	"native/clipboard/v15/V15LibraryInspector.swift",
 	"native/clipboard/v15/V15LibrarySettings.swift",
 	"native/clipboard/v15/V15LibraryWindow.swift",
+	"native/clipboard/v15/V15QuickLookWindow.swift",
 	"native/launcher/LauncherPanelModel.swift",
 	"native/launcher/LauncherPanelViews.swift",
 	"native/launcher/LauncherPanel.swift",

@@ -322,7 +322,7 @@ private struct V15PaneTrackAnimation {
 /// Strict Paste Lumen V15 macOS Native Library (App Management Window).
 /// Zero reuse of V7 view implementations (`ClipboardWorkspaceWindow`, `LumenWorkspaceViews`, `LumenTheme`).
 /// Reuses only the data & capability layer (`LumenClipboardStore`, `LumenClipboardAPI`, `LumenModels`,
-/// `LumenContentIdentity`, `LumenFormatters`, `LumenClassifier`, and temporary `LumenPreviewWindow` handoff).
+/// `LumenContentIdentity`, `LumenFormatters`, `LumenClassifier`, and `V15QuickLookWindow`).
 final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   let window: NSWindow
   var onOpenOrbit: (() -> Void)?
@@ -797,6 +797,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   func windowWillClose(_ notification: Notification) {
     V15LibraryTooltipController.shared.hide()
+    if V15QuickLookWindow.shared.isVisible && V15QuickLookWindow.shared.currentSource == .library {
+      V15QuickLookWindow.shared.closeAnimated(restoreSourceFocus: false)
+    }
     inspectorView.cancelInlineEditIfNeeded()
     stopPaneTimer()
   }
@@ -1320,10 +1323,22 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private func openQuickLook(items: [LumenClipboardItem]) {
     guard !items.isEmpty else { return }
     V15LibraryTooltipController.shared.hide()
-    LumenPreviewWindow.shared.onToast = { [weak self] msg in
-      self?.showToast(msg, showUndo: false)
-    }
-    LumenPreviewWindow.shared.open(clipboardItems: items, initialID: primarySelectedID ?? items.first?.id)
+    weak var priorFirstResponder: NSResponder? = hostWindow.firstResponder
+    V15QuickLookWindow.shared.open(
+      clipboardItems: items,
+      initialID: primarySelectedID ?? items.first?.id,
+      source: .library,
+      onToast: { [weak self] msg in
+        self?.showToast(msg, showUndo: false)
+      },
+      onDismissRestoreFocus: { [weak self] in
+        guard let self, self.hostWindow.isVisible else { return }
+        self.hostWindow.makeKeyAndOrderFront(nil)
+        if let responder = priorFirstResponder {
+          self.hostWindow.makeFirstResponder(responder)
+        }
+      }
+    )
   }
 
   private func togglePinSelectedItems() {

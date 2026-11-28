@@ -1722,7 +1722,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     }
     var parts: [String] = [item.identity.displayName]
     if let clip = item.clipboardItem,
-       LumenClipboardStore.shared.preferences.showSource,
+       V15LibraryPrefs.showSource,
        !clip.sourceLabel.isEmpty {
       parts.append(clip.sourceLabel)
     }

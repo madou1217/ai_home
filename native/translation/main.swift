@@ -106,13 +106,14 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     var chat = ShortcutRegistry.defaultChatShortcut
     var translationEnabled = true
     var chatEnabled = true
-    var clipboard = ShortcutRegistry.defaultClipboardShortcut
+    var clipboard = V15LibraryPrefs.orbitHotkey
     var clipboardEnabled = false
     var launcher = ShortcutRegistry.defaultLauncherShortcut
     var launcherEnabled = false
   }
   private var lastShortcutConfig = ShortcutConfig()
   private var statusItem: NSStatusItem?
+  private var orbitToggleMenuItem: NSMenuItem?
   private var positionMenuItems: [String: NSMenuItem] = [:]
   lazy var shortcutRegistry = ShortcutRegistry { [weak self] message in
     guard let self = self else { return }
@@ -185,8 +186,9 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     openWorkspace.target = self
     menu.addItem(openWorkspace)
 
-    let toggleOrbit = NSMenuItem(title: "Quick Orbit ⌘⌥V", action: #selector(toggleQuickOrbitFromMenu), keyEquivalent: "")
+    let toggleOrbit = NSMenuItem(title: "Quick Orbit \(V15LibraryPrefs.orbitHotkey)", action: #selector(toggleQuickOrbitFromMenu), keyEquivalent: "")
     toggleOrbit.target = self
+    orbitToggleMenuItem = toggleOrbit
     menu.addItem(toggleOrbit)
 
     menu.addItem(NSMenuItem.separator())
@@ -283,6 +285,23 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         position: nextPos
       )
     }
+    workspaceWindow.onOrbitHotkeyChanged = { [weak self] nextShortcut in
+      guard let self else { return }
+      let trimmed = nextShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      self.orbitToggleMenuItem?.title = "Quick Orbit \(trimmed)"
+      let cfg = self.lastShortcutConfig
+      self.registerShortcuts(
+        translation: cfg.translation,
+        chat: cfg.chat,
+        translationEnabled: cfg.translationEnabled,
+        chatEnabled: cfg.chatEnabled,
+        clipboard: trimmed,
+        clipboardEnabled: cfg.clipboardEnabled,
+        launcher: cfg.launcher,
+        launcherEnabled: cfg.launcherEnabled
+      )
+    }
     quickOrbit.onOpenWorkspace = { [weak self] in
       self?.workspaceWindow.show()
     }
@@ -360,7 +379,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
                          chat: String = ShortcutRegistry.defaultChatShortcut,
                          translationEnabled: Bool = true,
                          chatEnabled: Bool = true,
-                         clipboard: String = ShortcutRegistry.defaultClipboardShortcut,
+                         clipboard: String = V15LibraryPrefs.orbitHotkey,
                          clipboardEnabled: Bool = false,
                          launcher: String = ShortcutRegistry.defaultLauncherShortcut,
                          launcherEnabled: Bool = false) {
@@ -603,12 +622,18 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         shortcut: launcherShortcut,
         enabled: launcherEnabled
       )
+      let configuredClipShortcut = (event["clipboardShortcut"] as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let activeClipShortcut = (configuredClipShortcut?.isEmpty == false)
+        ? configuredClipShortcut!
+        : V15LibraryPrefs.orbitHotkey
+      orbitToggleMenuItem?.title = "Quick Orbit \(activeClipShortcut)"
       registerShortcuts(
         translation: event["shortcut"] as? String ?? ShortcutRegistry.defaultTranslationShortcut,
         chat: event["chatShortcut"] as? String ?? ShortcutRegistry.defaultChatShortcut,
         translationEnabled: event["shortcutEnabled"] as? Bool ?? true,
         chatEnabled: event["chatShortcutEnabled"] as? Bool ?? true,
-        clipboard: event["clipboardShortcut"] as? String ?? ShortcutRegistry.defaultClipboardShortcut,
+        clipboard: activeClipShortcut,
         clipboardEnabled: clipEnabled,
         launcher: launcherShortcut,
         launcherEnabled: launcherEnabled

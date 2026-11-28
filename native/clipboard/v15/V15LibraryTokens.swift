@@ -88,12 +88,64 @@ enum V15LibraryPrefs {
     }
   }
 
+  static let defaultOrbitHotkey = "⌘⌥V"
+  static let supportedOrbitHotkeys: [String] = ["⌘⌥V", "⌃⇧V", "⌘⇧V", "⌥V"]
+
   static var orbitHotkey: String {
-    get { UserDefaults.standard.string(forKey: Keys.orbitHotkey) ?? "⌥V" }
+    get {
+      let saved = UserDefaults.standard.string(forKey: Keys.orbitHotkey)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      return (saved?.isEmpty == false) ? saved! : defaultOrbitHotkey
+    }
     set {
-      UserDefaults.standard.set(newValue, forKey: Keys.orbitHotkey)
+      let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      UserDefaults.standard.set(cleaned.isEmpty ? defaultOrbitHotkey : cleaned, forKey: Keys.orbitHotkey)
       NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
+  }
+
+  /// Parses a macOS shortcut display string (e.g. `"⌘⌥V"`, `"⌃⇧V"`, `"⌘⇧V"`, `"⌥V"`)
+  /// into key equivalent, virtual keyCode, and modifier flags matching `ShortcutRegistry`.
+  static func parseOrbitHotkey(_ raw: String = orbitHotkey) -> (keyEquivalent: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+    var mods: NSEvent.ModifierFlags = []
+    var keyPart = ""
+    for scalar in raw.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+      switch scalar {
+      case "⌘": mods.insert(.command)
+      case "⌥": mods.insert(.option)
+      case "⌃": mods.insert(.control)
+      case "⇧": mods.insert(.shift)
+      default: keyPart.append(String(scalar))
+      }
+    }
+    let tokens = keyPart.lowercased().split(separator: "+").map(String.init)
+    let keyToken = (tokens.last ?? keyPart.lowercased()).trimmingCharacters(in: .whitespacesAndNewlines)
+    for token in tokens.dropLast() {
+      switch token {
+      case "cmd", "command": mods.insert(.command)
+      case "alt", "option", "opt": mods.insert(.option)
+      case "ctrl", "control": mods.insert(.control)
+      case "shift": mods.insert(.shift)
+      default: break
+      }
+    }
+    let keyCodes: [String: UInt16] = [
+      "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8,
+      "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+      "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+      "space": 49
+    ]
+    if let code = keyCodes[keyToken], !mods.isEmpty {
+      return (keyToken == "space" ? " " : keyToken, code, mods)
+    }
+    // Safe macOS default: ⌘⌥V (keyCode 9 = V)
+    return ("v", 9, [.command, .option])
+  }
+
+  static func matchesOrbitHotkey(_ event: NSEvent) -> Bool {
+    let parsed = parseOrbitHotkey()
+    let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    return event.keyCode == parsed.keyCode && event.modifierFlags.intersection(relevant) == parsed.modifiers
   }
 
   static var excludedApps: [String] {

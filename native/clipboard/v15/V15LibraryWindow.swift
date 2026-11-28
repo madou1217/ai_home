@@ -327,6 +327,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   let window: NSWindow
   var onOpenOrbit: (() -> Void)?
   var onQuickOrbitPositionChanged: ((String) -> Void)?
+  var onOrbitHotkeyChanged: ((String) -> Void)?
   private var lastReportedOrbitPosition: String?
 
   private static let toolbarSidebarID = NSToolbarItem.Identifier("v15.library.sidebar")
@@ -382,6 +383,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     return btn
   }()
   private var didInstallViewMenu = false
+  private var viewMenuOrbitItem: NSMenuItem?
 
   private let store = LumenClipboardStore.shared
   private var storeObserverID: UUID?
@@ -599,8 +601,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let viewMenu = NSMenu(title: "视图")
 
     let orbitItem = NSMenuItem(title: "打开 Orbit 轨道", action: #selector(handleMenuOpenOrbit), keyEquivalent: "v")
-    orbitItem.keyEquivalentModifierMask = [.option]
     orbitItem.target = self
+    viewMenuOrbitItem = orbitItem
+    syncOrbitMenuShortcut()
     viewMenu.addItem(orbitItem)
 
     let themeItem = NSMenuItem(title: "切换浅色/深色主题", action: #selector(handleMenuToggleTheme), keyEquivalent: "D")
@@ -629,6 +632,13 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)
+  }
+
+  private func syncOrbitMenuShortcut() {
+    guard let item = viewMenuOrbitItem else { return }
+    let parsed = V15LibraryPrefs.parseOrbitHotkey()
+    item.keyEquivalent = parsed.keyEquivalent
+    item.keyEquivalentModifierMask = parsed.modifiers
   }
 
   @objc private func handleMenuOpenOrbit() {
@@ -700,7 +710,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     historyView.galleryView.onItemContextMenu = handleItemContextMenu
 
     inspectorView.onPreview = { [weak self] items in
-      self?.openQuickLook(items: items)
+      guard let self, !items.isEmpty else { return }
+      if items.count > 1 {
+        self.openQuickLook(items: items, initialID: self.primarySelectedID ?? items.first?.id)
+      } else {
+        let targetID = items.first?.id ?? self.primarySelectedID
+        let queue = self.visibleItems.isEmpty ? items : self.visibleItems
+        self.openQuickLook(items: queue, initialID: targetID)
+      }
     }
     inspectorView.onTogglePin = { [weak self] items in
       self?.togglePin(items: items)
@@ -757,6 +774,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     settingsView.onClearAllHistory = { [weak self] in
       self?.clearAllHistory()
     }
+    settingsView.onOrbitHotkeyChanged = { [weak self] shortcut in
+      self?.syncOrbitMenuShortcut()
+      self?.onOrbitHotkeyChanged?(shortcut)
+    }
     settingsView.onToast = { [weak self] msg in
       self?.showToast(msg, showUndo: false)
     }
@@ -799,6 +820,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       queue: .main
     ) { [weak self] _ in
       guard let self else { return }
+      self.syncOrbitMenuShortcut()
       self.settingsView.syncFromStore(animated: true)
       self.rebuildDataAndUI(animateGalleryFLIP: false)
     }
@@ -1338,21 +1360,20 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   private func previewSelectedItems() {
-    let picked = visibleItems.filter { selectedIDs.contains($0.id) }
-    // A single row previews the whole visible list so the Quick Look queue can
-    // step through it; a multi-selection previews exactly what was selected.
-    let items = picked.count > 1 ? picked : visibleItems
-    guard !items.isEmpty else { return }
-    openQuickLook(items: items)
+    let selected = visibleItems.filter { selectedIDs.contains($0.id) }
+    guard !selected.isEmpty else { return }
+    let queue = selected.count > 1 ? selected : visibleItems
+    let initialID = primarySelectedID ?? selected.first?.id
+    openQuickLook(items: queue, initialID: initialID)
   }
 
-  private func openQuickLook(items: [LumenClipboardItem]) {
+  private func openQuickLook(items: [LumenClipboardItem], initialID: String? = nil) {
     guard !items.isEmpty else { return }
     V15LibraryTooltipController.shared.hide()
     weak var priorFirstResponder: NSResponder? = hostWindow.firstResponder
     V15QuickLookWindow.shared.open(
       clipboardItems: items,
-      initialID: primarySelectedID ?? items.first?.id,
+      initialID: initialID ?? primarySelectedID ?? items.first?.id,
       source: .library,
       onToast: { [weak self] msg in
         self?.showToast(msg, showUndo: false)
@@ -1548,7 +1569,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       toggleInspector()
       return true
     }
-    if flags == [.option] && chars == "v" {
+    if V15LibraryPrefs.matchesOrbitHotkey(event) {
       V15LibraryTooltipController.shared.hide()
       onOpenOrbit?()
       return true

@@ -83,7 +83,7 @@ private enum V15QLTokens {
   static let defaultCardWidth: CGFloat = 640
   static let maxScreenWidthRatio: CGFloat = 0.90
   static let minCardWidth: CGFloat = 420
-  static let minCardHeight: CGFloat = 279 // chrome(144) + contentMinHeight(135)
+  static let minCardHeight: CGFloat = 286 // chrome(151) + contentMinHeight(135)
   static let cardCornerRadius: CGFloat = 19
   static let cardPadding: CGFloat = 23
   static let cardShadow = V15ShadowSpec(
@@ -92,13 +92,6 @@ private enum V15QLTokens {
     blurRadius: 85,
     color: V15Color.hex("#07182c55")
   )
-
-  // Transparent shadow gutter around the floating card inside the borderless panel so
-  // `0 24px 85px #07182c55` and entrance scale never clip.
-  static let shadowGutterLeft: CGFloat = 56
-  static let shadowGutterRight: CGFloat = 56
-  static let shadowGutterTop: CGFloat = 34
-  static let shadowGutterBottom: CGFloat = 78
 
   // Title row (`h2` + optional multi-item `‹ 2 / 5 ›`)
   static let titleRowHeight: CGFloat = 32
@@ -120,10 +113,11 @@ private enum V15QLTokens {
   /// (media / PDF / Office / archive / folder / URL / image / CSV / color / collection).
   static let contentRichHeight: CGFloat = 420
 
-  // Bottom action row (`.modal-actions`)
+  // Bottom status & action bar (43pt height + `.modal-actions`: 关闭 / 复制或粘贴)
   static let footerTopMargin: CGFloat = 15
-  static let footerRowHeight: CGFloat = 34
+  static let footerRowHeight: CGFloat = 43
   static let footerGap: CGFloat = 8
+  static let actionButtonHeight: CGFloat = 34
 
   static let secondaryPaddingV: CGFloat = 9
   static let secondaryPaddingH: CGFloat = 12
@@ -441,7 +435,7 @@ private final class V15QLSecondaryButton: NSView {
   var onAction: (() -> Void)?
 
   init(title: String, accessibleName: String) {
-    super.init(frame: NSRect(x: 0, y: 0, width: 64, height: V15QLTokens.footerRowHeight))
+    super.init(frame: NSRect(x: 0, y: 0, width: 64, height: V15QLTokens.actionButtonHeight))
     wantsLayer = true
     layer?.masksToBounds = false
 
@@ -488,7 +482,7 @@ private final class V15QLSecondaryButton: NSView {
     let textW = ceil(titleLabel.frame.width)
     let textH = ceil(titleLabel.frame.height)
     let w = max(56, textW + V15QLTokens.secondaryPaddingH * 2)
-    let h = max(V15QLTokens.footerRowHeight, textH + V15QLTokens.secondaryPaddingV * 2)
+    let h = max(V15QLTokens.actionButtonHeight, textH + V15QLTokens.secondaryPaddingV * 2)
     return NSSize(width: w, height: h)
   }
 
@@ -613,7 +607,7 @@ private final class V15QLPrimaryButton: NSView {
 
   init(title: String, glyph: V15QLGlyph = .copy) {
     self.glyph = glyph
-    super.init(frame: NSRect(x: 0, y: 0, width: 88, height: V15QLTokens.footerRowHeight))
+    super.init(frame: NSRect(x: 0, y: 0, width: 88, height: V15QLTokens.actionButtonHeight))
     wantsLayer = true
     layer?.masksToBounds = false
 
@@ -668,7 +662,7 @@ private final class V15QLPrimaryButton: NSView {
       76,
       V15QLTokens.primaryPaddingH * 2 + V15QLTokens.primaryIconSize + V15QLTokens.primaryGap + textW
     )
-    let h = max(V15QLTokens.footerRowHeight, textH + V15QLTokens.primaryPaddingV * 2)
+    let h = max(V15QLTokens.actionButtonHeight, textH + V15QLTokens.primaryPaddingV * 2)
     return NSSize(width: w, height: h)
   }
 
@@ -828,35 +822,20 @@ private final class V15QuickLookPanel: NSPanel {
   }
 }
 
-/// Transparent flipped container view that provides:
-/// - Exact outer shadow gutter for `0 24px 85px #07182c55` without clipping
-/// - Smooth border-edge / corner resizing right on the visible `19pt` card perimeter
-/// - Window dragging from the card header / padding chrome
-/// - Drag-and-drop local file preview
+/// Flipped container host inside the titled/closable/resizable transparent Quick Look panel.
+/// Renders the `19pt`-rounded `var(--surface)` card edge-to-edge so macOS handles 8-way
+/// resizing natively on the exact `640pt` window perimeter, supports title/padding drag,
+/// and accepts dropped `.fileURL` items for local preview.
 private final class V15QuickLookHostView: NSView {
   override var isFlipped: Bool { true }
-
-  struct ResizeEdges: OptionSet {
-    let rawValue: Int
-    static let left   = ResizeEdges(rawValue: 1 << 0)
-    static let right  = ResizeEdges(rawValue: 1 << 1)
-    static let top    = ResizeEdges(rawValue: 1 << 2)
-    static let bottom = ResizeEdges(rawValue: 1 << 3)
-  }
 
   let cardWrapperView = V15QLFlippedView()
   private let cardShadowLayer = CALayer()
   let cardSurfaceView = V15QLFlippedView()
 
   var onLayoutCard: ((NSSize) -> Void)?
-  var onResizeCardToFrame: ((NSRect) -> Void)?
   var onDropFileURLs: (([URL]) -> Void)?
   var canDragWindowAtCardPoint: ((NSPoint) -> Bool)?
-
-  private var activeResizeEdges: ResizeEdges = []
-  private var resizeStartMouseScreen: NSPoint = .zero
-  private var resizeStartPanelFrame: NSRect = .zero
-  private let edgeHitBand: CGFloat = 7
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -876,27 +855,13 @@ private final class V15QuickLookHostView: NSView {
     cardSurfaceView.layer?.cornerCurve = .continuous
     cardSurfaceView.layer?.masksToBounds = true
     cardWrapperView.addSubview(cardSurfaceView)
-
-    addTrackingArea(NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-      owner: self,
-      userInfo: nil
-    ))
   }
 
   required init?(coder: NSCoder) { nil }
 
-  var cardRectInHost: NSRect {
-    let w = max(120, bounds.width - V15QLTokens.shadowGutterLeft - V15QLTokens.shadowGutterRight)
-    let h = max(120, bounds.height - V15QLTokens.shadowGutterTop - V15QLTokens.shadowGutterBottom)
-    return NSRect(x: V15QLTokens.shadowGutterLeft, y: V15QLTokens.shadowGutterTop, width: w, height: h)
-  }
-
   override func layout() {
     super.layout()
-    let rect = cardRectInHost
-    cardWrapperView.frame = rect
+    cardWrapperView.frame = bounds
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -927,124 +892,13 @@ private final class V15QuickLookHostView: NSView {
     CATransaction.commit()
   }
 
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let local = convert(point, from: superview)
-    // Intercept edge/corner hits directly on hostView so resizing takes priority over subviews near the rim
-    if !resizeEdges(at: local).isEmpty {
-      return self
-    }
-    guard cardRectInHost.contains(local) else {
-      return nil
-    }
-    return super.hitTest(point)
-  }
-
-  private func resizeEdges(at point: NSPoint) -> ResizeEdges {
-    let r = cardRectInHost
-    let outer = r.insetBy(dx: -edgeHitBand, dy: -edgeHitBand)
-    guard outer.contains(point) else { return [] }
-    let inner = r.insetBy(dx: edgeHitBand, dy: edgeHitBand)
-    if inner.contains(point) { return [] }
-
-    var edges: ResizeEdges = []
-    if point.x <= r.minX + edgeHitBand { edges.insert(.left) }
-    if point.x >= r.maxX - edgeHitBand { edges.insert(.right) }
-    if point.y <= r.minY + edgeHitBand { edges.insert(.top) }
-    if point.y >= r.maxY - edgeHitBand { edges.insert(.bottom) }
-    return edges
-  }
-
-  private func updateCursor(for edges: ResizeEdges) {
-    if edges.isEmpty {
-      NSCursor.arrow.set()
-      return
-    }
-    let horiz = edges.contains(.left) || edges.contains(.right)
-    let vert = edges.contains(.top) || edges.contains(.bottom)
-    if horiz && !vert {
-      NSCursor.resizeLeftRight.set()
-    } else if vert && !horiz {
-      NSCursor.resizeUpDown.set()
-    } else {
-      NSCursor.crosshair.set()
-    }
-  }
-
-  override func mouseMoved(with event: NSEvent) {
-    let pt = convert(event.locationInWindow, from: nil)
-    updateCursor(for: resizeEdges(at: pt))
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    if activeResizeEdges.isEmpty {
-      NSCursor.arrow.set()
-    }
-  }
-
   override func mouseDown(with event: NSEvent) {
-    let pt = convert(event.locationInWindow, from: nil)
-    let edges = resizeEdges(at: pt)
-    if !edges.isEmpty, let win = window {
-      activeResizeEdges = edges
-      resizeStartMouseScreen = NSEvent.mouseLocation
-      resizeStartPanelFrame = win.frame
-      updateCursor(for: edges)
-      return
-    }
     let cardPt = cardSurfaceView.convert(event.locationInWindow, from: nil)
     if cardSurfaceView.bounds.contains(cardPt), canDragWindowAtCardPoint?(cardPt) == true {
       window?.performDrag(with: event)
       return
     }
     super.mouseDown(with: event)
-  }
-
-  override func mouseDragged(with event: NSEvent) {
-    guard !activeResizeEdges.isEmpty else {
-      super.mouseDragged(with: event)
-      return
-    }
-    let now = NSEvent.mouseLocation
-    let dx = now.x - resizeStartMouseScreen.x
-    let dy = now.y - resizeStartMouseScreen.y // AppKit screen Y grows upward
-
-    let gutterW = V15QLTokens.shadowGutterLeft + V15QLTokens.shadowGutterRight
-    let gutterH = V15QLTokens.shadowGutterTop + V15QLTokens.shadowGutterBottom
-    let vis = window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-    let minW = V15QLTokens.minCardWidth + gutterW
-    let minH = V15QLTokens.minCardHeight + gutterH
-    let maxW = max(minW, (vis?.width ?? 1440) * 0.94 + gutterW)
-    let maxH = max(minH, (vis?.height ?? 900) * 0.90 + gutterH)
-
-    var next = resizeStartPanelFrame
-    if activeResizeEdges.contains(.right) {
-      next.size.width = max(minW, min(maxW, resizeStartPanelFrame.width + dx))
-    }
-    if activeResizeEdges.contains(.left) {
-      let proposedW = max(minW, min(maxW, resizeStartPanelFrame.width - dx))
-      next.origin.x = resizeStartPanelFrame.maxX - proposedW
-      next.size.width = proposedW
-    }
-    // Note: In flipped view coords `.top` is visual top edge (maxY in AppKit screen coords)
-    if activeResizeEdges.contains(.top) {
-      next.size.height = max(minH, min(maxH, resizeStartPanelFrame.height + dy))
-    }
-    if activeResizeEdges.contains(.bottom) {
-      let proposedH = max(minH, min(maxH, resizeStartPanelFrame.height - dy))
-      next.origin.y = resizeStartPanelFrame.maxY - proposedH
-      next.size.height = proposedH
-    }
-    onResizeCardToFrame?(next)
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    if !activeResizeEdges.isEmpty {
-      activeResizeEdges = []
-      let pt = convert(event.locationInWindow, from: nil)
-      updateCursor(for: resizeEdges(at: pt))
-      return
-    }
-    super.mouseUp(with: event)
   }
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -1161,22 +1015,28 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   var isVisible: Bool { panel.isVisible }
 
   private override init() {
-    let initW = V15QLTokens.defaultCardWidth + V15QLTokens.shadowGutterLeft + V15QLTokens.shadowGutterRight
-    let initH: CGFloat = 384 + V15QLTokens.shadowGutterTop + V15QLTokens.shadowGutterBottom
+    let initW = V15QLTokens.defaultCardWidth
+    let initH: CGFloat = 391 // chrome(151) + compact(240)
     panel = V15QuickLookPanel(
       contentRect: NSRect(x: 0, y: 0, width: initW, height: initH),
-      styleMask: [.borderless],
+      styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
     super.init()
 
+    panel.title = "Lumen Quick Look"
+    panel.titleVisibility = .hidden
+    panel.titlebarAppearsTransparent = true
+    panel.standardWindowButton(.closeButton)?.isHidden = true
+    panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+    panel.standardWindowButton(.zoomButton)?.isHidden = true
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = false
+    panel.hasShadow = true
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
-    panel.acceptsMouseMovedEvents = true
+    panel.minSize = NSSize(width: V15QLTokens.minCardWidth, height: V15QLTokens.minCardHeight)
     // Float strictly above Orbit (`.floating`), strictly below floating tooltips (`.statusBar`).
     panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -1333,11 +1193,6 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private func bindHandlers() {
     hostView.onLayoutCard = { [weak self] size in
       self?.layoutCardContents(in: size)
-    }
-    hostView.onResizeCardToFrame = { [weak self] nextFrame in
-      guard let self else { return }
-      self.hasUserResized = true
-      self.panel.setFrame(nextFrame, display: true)
     }
     hostView.onDropFileURLs = { [weak self] urls in
       self?.presentLocalFiles(urls)
@@ -1610,28 +1465,18 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   }
 
   private func panelFrame(forCardSize cardSize: NSSize, centeredAt center: NSPoint, clampedTo visible: NSRect?) -> NSRect {
-    let gutterW = V15QLTokens.shadowGutterLeft + V15QLTokens.shadowGutterRight
-    let gutterH = V15QLTokens.shadowGutterTop + V15QLTokens.shadowGutterBottom
-    let totalW = cardSize.width + gutterW
-    let totalH = cardSize.height + gutterH
-    // Center the visible card rect itself around `center` (accounting for asymmetric top/bottom shadow gutters)
-    var cardOriginX = round(center.x - cardSize.width * 0.5)
-    var cardOriginY = round(center.y - cardSize.height * 0.5)
+    var originX = round(center.x - cardSize.width * 0.5)
+    var originY = round(center.y - cardSize.height * 0.5)
     if let vis = visible {
       let margin: CGFloat = 12
       let minX = vis.minX + margin
       let maxX = max(minX, vis.maxX - margin - cardSize.width)
       let minY = vis.minY + margin
       let maxY = max(minY, vis.maxY - margin - cardSize.height)
-      cardOriginX = max(minX, min(maxX, cardOriginX))
-      cardOriginY = max(minY, min(maxY, cardOriginY))
+      originX = max(minX, min(maxX, originX))
+      originY = max(minY, min(maxY, originY))
     }
-    return NSRect(
-      x: cardOriginX - V15QLTokens.shadowGutterLeft,
-      y: cardOriginY - V15QLTokens.shadowGutterBottom,
-      width: totalW,
-      height: totalH
-    )
+    return NSRect(x: originX, y: originY, width: cardSize.width, height: cardSize.height)
   }
 
   private func positionCentered(for item: LumenPreviewItem) {
@@ -1644,6 +1489,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     panel.setFrame(frame, display: false)
     hostView.needsLayout = true
     hostView.layoutSubtreeIfNeeded()
+    panel.invalidateShadow()
   }
 
   private func resizeKeepingCenter(for item: LumenPreviewItem, animated: Bool) {
@@ -1651,11 +1497,10 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     let visible = panel.screen?.visibleFrame ?? activeScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     let cardSize = defaultCardSize(for: item, visibleFrame: visible)
     let cur = panel.frame
-    let curCardCenterX = cur.minX + V15QLTokens.shadowGutterLeft + (cur.width - V15QLTokens.shadowGutterLeft - V15QLTokens.shadowGutterRight) * 0.5
-    let curCardCenterY = cur.minY + V15QLTokens.shadowGutterBottom + (cur.height - V15QLTokens.shadowGutterTop - V15QLTokens.shadowGutterBottom) * 0.5
-    let target = panelFrame(forCardSize: cardSize, centeredAt: NSPoint(x: curCardCenterX, y: curCardCenterY), clampedTo: visible)
+    let target = panelFrame(forCardSize: cardSize, centeredAt: NSPoint(x: cur.midX, y: cur.midY), clampedTo: visible)
     if abs(target.width - cur.width) < 1 && abs(target.height - cur.height) < 1 { return }
     panel.setFrame(target, display: true, animate: animated)
+    panel.invalidateShadow()
   }
 
   // MARK: Theme & Header/Footer Sync
@@ -2134,6 +1979,14 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   }
 
   // MARK: NSWindowDelegate
+
+  func windowWillStartLiveResize(_ notification: Notification) {
+    hasUserResized = true
+  }
+
+  func windowDidResize(_ notification: Notification) {
+    panel.invalidateShadow()
+  }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     closeAnimated(restoreSourceFocus: true)

@@ -281,6 +281,17 @@ final class LumenClipboardAPIClient {
     }
   }
 
+  /// Clears a soft delete without recording a new copy (keeps timestamps).
+  func restoreItem(id: String, completion: @escaping (Result<LumenClipboardItem, Error>) -> Void) {
+    guard let req = authorizedRequest(path: "/items/\(encodeSegment(id))/restore", method: "POST") else {
+      DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
+      return
+    }
+    performJSON(req, as: LumenClipboardItemResponse.self) { result in
+      completion(result.map(\.item))
+    }
+  }
+
   func deleteItem(id: String, completion: @escaping (Result<Void, Error>) -> Void) {
     guard let req = authorizedRequest(path: "/items/\(encodeSegment(id))", method: "DELETE") else {
       DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
@@ -1183,21 +1194,31 @@ final class LumenClipboardStore {
       }
     }
 
-    switch entry.item.kind {
-    case "file" where !entry.item.files.isEmpty:
-      api.ingestFiles(entry.item.files, sourceApp: source, completion: handleRestore)
-    case "image":
-      if let data = entry.imageData {
-        api.ingestImage(data: data, mime: entry.item.mime, width: entry.item.width, height: entry.item.height, sourceApp: source, completion: handleRestore)
-      } else {
-        completion(.failure(LumenClipboardAPIClient.APIError.httpStatus(400, "图片原数据未缓存，无法撤销恢复")))
-      }
-    default:
-      guard let body = entry.fullText, !body.isEmpty else {
-        completion(.failure(LumenClipboardAPIClient.APIError.httpStatus(400, "该类型条目不支持撤销恢复")))
+    // Prefer reviving the soft-deleted row: it keeps the original created/
+    // lastSeen timestamps, so the restored card does not claim to be new.
+    api.restoreItem(id: entry.item.id) { [weak self] result in
+      if case .success = result {
+        handleRestore(result)
         return
       }
-      api.ingestText(body, kind: entry.item.kind, sourceApp: source, completion: handleRestore)
+      // Tombstone already pruned: fall back to re-ingesting the cached payload.
+      guard let self else { return }
+      switch entry.item.kind {
+      case "file" where !entry.item.files.isEmpty:
+        self.api.ingestFiles(entry.item.files, sourceApp: source, completion: handleRestore)
+      case "image":
+        if let data = entry.imageData {
+          self.api.ingestImage(data: data, mime: entry.item.mime, width: entry.item.width, height: entry.item.height, sourceApp: source, completion: handleRestore)
+        } else {
+          completion(.failure(LumenClipboardAPIClient.APIError.httpStatus(400, "图片原数据未缓存，无法撤销恢复")))
+        }
+      default:
+        guard let body = entry.fullText, !body.isEmpty else {
+          completion(.failure(LumenClipboardAPIClient.APIError.httpStatus(400, "该类型条目不支持撤销恢复")))
+          return
+        }
+        self.api.ingestText(body, kind: entry.item.kind, sourceApp: source, completion: handleRestore)
+      }
     }
   }
 }

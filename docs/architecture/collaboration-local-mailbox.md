@@ -98,3 +98,7 @@ Codex/DSH native delivery adapters, centrally enforced MCP policy, remote
 transport and ACLs, retention and quotas, task graph and UI. Add those on top
 of the existing runtime rather than treating this database as a second
 authoritative Session store.
+
+See [real client interoperability acceptance](collaboration-client-interop.md)
+for additional MCP formats, verified model/protocol paths, and remaining
+provider-specific limitations.

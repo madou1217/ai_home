@@ -23,10 +23,24 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 	}
 	args := []string{"collab", "mcp", membership}
 	switch format {
-	case "claude", "codebuddy", "codebuddycn":
+	case "claude", "codebuddy", "codebuddycn", "gemini", "cline", "kimi":
+		server := map[string]any{"command": executable, "args": args}
+		switch format {
+		case "claude":
+			server["type"] = "stdio"
+		case "codebuddy", "codebuddycn":
+			server["type"] = "stdio"
+			// Direct exposure only for this collaboration server; never
+			// authorize a generic deferred-tool executor.
+			server["defer_loading"] = false
+		case "cline":
+			server["disabled"] = false
+		case "kimi":
+			server["transport"] = "stdio"
+		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": map[string]any{"type": "stdio", "command": executable, "args": args}}})
+		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": server}})
 	case "opencode":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -35,7 +49,7 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": map[string]any{"command": executable, "args": args, "exposure": "direct"}}})
-	case "codex":
+	case "codex", "grok":
 		command, err := json.Marshal(executable)
 		if err != nil {
 			return err
@@ -46,12 +60,12 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		}
 		_, err = fmt.Fprintf(w, "[mcp_servers.collab]\ncommand = %s\nargs = %s\n", command, argv)
 		return err
-	case "dsh":
+	case "dsh", "dsh-tui":
 		enc := yaml.NewEncoder(w)
 		defer enc.Close()
 		enc.SetIndent(2)
 		return enc.Encode([]any{map[string]any{"insert": []any{map[string]any{"id": "aih-collaboration", "name": "@deepseek-ai/dsh-mcp-client", "config": map[string]any{"serverName": "collab", "transport": "stdio", "command": executable, "args": args, "startupTimeoutMs": 15000, "failOnStartupError": true}}}}})
 	default:
-		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, opencode or dsh")
+		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, opencode, gemini, grok, cline, kimi, dsh or dsh-tui")
 	}
 }

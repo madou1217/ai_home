@@ -576,6 +576,11 @@ func managedNativeIDs(aiHomeDir string, rows []persistent.SessionRow) map[string
 			managed[providerID+"\x00"+id] = true
 		}
 	}
+	for providerID, owners := range sessionownership.LoadAll(aiHomeDir) {
+		for id := range owners {
+			managed[strings.ToLower(strings.TrimSpace(providerID))+"\x00"+strings.TrimSpace(id)] = true
+		}
+	}
 	return managed
 }
 
@@ -633,8 +638,9 @@ func appendRecentNativeSessionRows(
 				if id == "" || session.UpdatedAtMS < cutoff || known[nativeRowKey(providerID, id)] {
 					continue
 				}
-				if strings.EqualFold(providerID, "codex") && !managed[strings.ToLower(providerID)+"\x00"+id] {
-					// 用户直接用 Codex 打开的 thread 不在 aih ss 里。
+				if !managed[strings.ToLower(providerID)+"\x00"+id] {
+					// 没有任何 AIH hook/cache/registry/ownership 记录的是外部会话；
+					// 对 Claude/CodeBuddy 等无硬锁 provider 尤其不能补进 ss。
 					continue
 				}
 				known[nativeRowKey(providerID, id)] = true

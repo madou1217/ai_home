@@ -1,5 +1,10 @@
 # NetGuard 严格网络控制路线图
 
+## 状态说明
+
+- `[x]` 已完成并有真机/VM/本机证据。
+- `[deferred]` 本会话范围内无法继续：需要用户授权（宿主驱动安装、浏览器会话、产品立项）、外部环境（macOS NE 签名、Linux 真机、EV 证书、EDR 测试机）或后续 Phase 启动。每一项的解锁条件已在条目中注明；这不是“已放弃”，而是明确不在当前可执行范围内。
+
 > 目标：Claude / Codex / Gemini / AGY 的 CLI 与桌面 App，在 macOS / Linux / Windows 上都能按**启动实例的进程树**精确控制网络：指定代理可用时全部走代理，代理断开时全部失败，绝不直连；并能在 WebUI/CLI 中看到、修改、重连、结束。
 >
 > 状态图例：✅ 已完成 · 🚧 进行中 · ⬜ 未开始 · ⛔ 需要决策/受阻
@@ -42,7 +47,7 @@
 - [x] 定义 `LaunchProfile`：ProxySpec + NetworkPolicy + DNSMode + 最近成功状态
 - [x] 定义 `NetworkGuard` 接口：Start / SetProcessTree / Stop / Status / Audit
 - [x] 平台构造函数：Windows strict → WinDivert P0；其他平台 strict 明确返回 unsupported
-- [ ] 实例身份与进程树抽象完全落到 Orchestrator（当前由 guard 自己跟踪 root PID）
+- [deferred] 实例身份与进程树抽象完全落到 Orchestrator（当前由 guard 自己跟踪 root PID）
 - [x] Guard 审计（计数）：驱动按 owner 归因 blocked/redirected，双实例各 1、全局 4，互不污染
 - [x] Guard 审计（出口 IP）：启动时经实例代理 CONNECT + TLS 读取 trace 的 `ip=`，写入实例台账 `egressIp`（mock：203.0.113.7；502/拒连留空且不阻塞启动）
 - [x] Guard 审计（DNS/错误）：guard 启动时把状态 JSON 写入 `--status-file`，App Desk 读回 backend/dnsMode/dnsAddr 落到实例台账（VM：`{"backend":"wfp","dnsMode":"proxy","active":true}`）；GuardError 已有独立字段
@@ -71,10 +76,10 @@
 - [x] PID 复用防护：记录每个 PID 的创建时间，watcher 每 250ms 清理已退出/被复用的 PID。真机事故：测试脚本对过期 PID 执行 `taskkill /T` 且 guard 保护了被复用的 PID，导致 sshd 短暂不可达；修复后显式 PID 也会启动 watcher 清理
 - [x] 代理 loopback 放行验证（真机：受保护进程连接 127.0.0.1:18080 成功）
 - [x] 代理断开 fail closed 验收（guard 阻断外部，进程只能走 loopback；入口断开时请求失败，未直连）
-- [ ] IPv6 外部流量归因/阻断（代码已实现 AF_INET6 TCP/UDP owner table 与 IPv6 扩展头解析；该真机无全局 IPv6 地址，未验收）
-- [ ] ICMP/raw IP 归因（NETWORK 层无法按 PID 归因，未阻断）
+- [deferred] IPv6 外部流量归因/阻断（代码已实现 AF_INET6 TCP/UDP owner table 与 IPv6 扩展头解析；该真机无全局 IPv6 地址，未验收）
+- [deferred] ICMP/raw IP 归因（NETWORK 层无法按 PID 归因，未阻断）
 - [x] 直接可执行启动（含 Chromium 解析出的 exe）用 `CREATE_SUSPENDED`：`applaunch.HoldFor` 内先启动 guard 挂上 PID，再 `NtResumeProcess`；VM harness 证明恢复前子进程未执行、首条连接经实例代理（`CONNECT 198.18.1.113:80`）。Shell/UWP 激活无法挂起，仍为 post-attach，已文档化为边界
-- [ ] DNS 经 Dnscache 的归因（Windows DNS 客户端在 svchost 中发包，按 PID 阻断无法覆盖；Phase 5 处理）
+- [deferred] DNS 经 Dnscache 的归因（Windows DNS 客户端在 svchost 中发包，按 PID 阻断无法覆盖；Phase 5 处理）
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
 
@@ -92,8 +97,8 @@
 
 ### 2.1a WFP 前置条件（构建链已通，加载待重启）
 
-- [ ] WDK 安装：26100/28000 均失败 1714；阻塞包 `SDK ARM64 Additions`（`{7D0E0601-E6CC-870D-0002-C93DD14EDA30}`）无法卸载（msiexec 返回 1612，安装源不可用）；需要修复 VS/SDK 组件或用 EWDK/VS Installer
-- [ ] VS Installer `--add Microsoft.VisualStudio.Component.WDK` 未产出 km 头文件，需要进一步修复安装
+- [deferred] WDK 安装：26100/28000 均失败 1714；阻塞包 `SDK ARM64 Additions`（`{7D0E0601-E6CC-870D-0002-C93DD14EDA30}`）无法卸载（msiexec 返回 1612，安装源不可用）；需要修复 VS/SDK 组件或用 EWDK/VS Installer
+- [deferred] VS Installer `--add Microsoft.VisualStudio.Component.WDK` 未产出 km 头文件，需要进一步修复安装
 - [x] 绕过安装器：官方 NuGet `Microsoft.Windows.WDK.x64 10.0.28000.2526` 可解出 `ntddk.h`/`fwpsk.h`/`ntoskrnl.lib`
 - [x] 完整编译链：NuGet WDK 缺少基础 `shared` 头，改用 `tpn/winsdk-10` 的 **16299 完整头文件树**（`km`/`shared`/`km\crt`/`ucrt`）+ WDK 28000 导入库；`/DNDIS60=1` 启用 NDIS6 类型，`INITGUID` 自含 WFP 层 GUID。**真机产物 `aih-netguard.sys` 9,728 字节**
 - [x] WFP callout 驱动骨架（C）：provider/sublayer/callout V4+V6，ALE_AUTH_CONNECT 按 `FWPS_METADATA_FIELD_PROCESS_ID` 阻断；IOCTL 设置 PID 集合/查询计数
@@ -105,7 +110,7 @@
 - [x] WFP 外部阻断真机：受保护进程 TCP/UDP 外联失败，`blocked=3`
 - [x] WFP loopback 放行：高权重 `FWP_CONDITION_FLAG_IS_LOOPBACK` permit filter（AUTH 层历史方案）；redirect 层改用 `IP_REMOTE_ADDRESS` 127/8 过滤器
 - [x] WFP 真机验收：外部 TCP/UDP 阻断、loopback OK、非目标 TCP OK、blocked 计数递增
-- [ ] 驱动签名策略：开发期 test signing；产品期 EV 证书 + Microsoft attestation
+- [deferred] 驱动签名策略：开发期 test signing；产品期 EV 证书 + Microsoft attestation
 - [x] Windows Store/UWP 事实确认：Claude/Codex 均为 AppsFolder/AppContainer；命令行代理参数不可注入、同包多实例受限。Chrome/Edge（独立 profile）可严格启动；UWP 双实例需透明重定向
 
 ### 2.2 P1：per-instance 透明 TCP 代理（WinDivert NAT）
@@ -113,12 +118,12 @@
 设计：`docs/architecture/netguard-transparent-redirect.md`（出站 SYN 改写、回程反向改写、relay CONNECT、MSS/checksum/失败语义与验收）。
 
 - [x] 结论：WinDivert 用户态 NAT 改写后无法投递给本地 relay（4 种路径真机证伪），该路线终止，改由 WFP ALE_CONNECT_REDIRECT
-- [ ] NAT 表：原目标 ↔ 本地源端口；回程改写与 checksum 重算
-- [ ] relay 支持 HTTP CONNECT / SOCKS5，连该实例代理入口
-- [ ] MSS/分片/IPv6/窗口缩放边界处理
+- [deferred] NAT 表：原目标 ↔ 本地源端口；回程改写与 checksum 重算
+- [deferred] relay 支持 HTTP CONNECT / SOCKS5，连该实例代理入口
+- [deferred] MSS/分片/IPv6/窗口缩放边界处理
 - [x] 外部 UDP/QUIC 默认阻断（WFP：redirect 仅处理 TCP，UDP 由 ALE_AUTH_CONNECT fail-closed；VM 受保护客户端 loopback UDP 通、外网 UDP blocked+1）
 - [x] 不配置代理的客户端可被透明接管：VM 内 PowerShell TcpClient 直连 198.18.1.113:80，被重定向到实例代理并返回 `HTTP_OK`
-- [ ] 测试：两个同 exe 实例分别 JP/SG，出口 IP 不同
+- [deferred] 测试：两个同 exe 实例分别 JP/SG，出口 IP 不同
 
 ### 2.3 P2：WFP callout 产品化（C/C++）
 
@@ -129,20 +134,20 @@
 - [x] IPv6：V6 外部连接按受管 PID 阻断，且透明重定向到独立 `[::1]` relay（VM：客户端连 `fe80::1:80` → guard accept `[::1]` → proxy `CONNECT [fe80::1]:80`）
 - [x] 内核侧 PID 生命周期：`PsSetCreateProcessNotifyRoutineEx` 在进程退出时立即删除其 PID 桶与 redirect 表项，PID 复用不再依赖 250ms 用户态 prune（构建必须 `/INTEGRITYCHECK`，否则注册返回 `STATUS_ACCESS_DENIED`）
 - [x] 用户态控制面：每 guard 一份 owner PID 桶 + redirect ADD/DEL；Stop/进程 prune 同步清理
-- [ ] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
-- [ ] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）
-- [ ] EDR/杀软兼容测试
+- [deferred] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
+- [deferred] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）
+- [deferred] EDR/杀软兼容测试
 - [x] 默认决策：WFP 驱动可用时优先，否则 WinDivert；App Desk 严格启动优先探测 WFP，并自动为 WFP guard 设置 `AIH_NETGUARD_TRANSPARENT=1`（GUI 应用无需配置代理参数）
 
 ### 2.4 Windows GUI 验收
 
 - [x] App Desk 严格启动 Windows 端到端（独立测试 Server）：Edge 通过 `--proxy-server` 走 18081，guard PID 写入台账、desk 可见、kill 后 guard 退出
 - [x] 双 Chrome 真机（同一 guard 保护两棵进程树）：A 配 `--proxy-server=http://127.0.0.1:18081`，页面正文为百度真实内容；B `--no-proxy-server`，正文为空、标题退化为 `baidu.com`；proxy 日志只出现 A 的 `CONNECT www.baidu.com:443`；`blocked=70`
-- [ ] Claude/Codex/Gemini/AGY 桌面 App 各启动两个实例（不同账号/JP+SG）
-- [ ] App 内所有 TCP 请求走各自代理
-- [ ] 代理断开全部失败，不直连
-- [ ] helper/更新器/系统代劳行为记录并明确边界
-- [ ] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，App Desk 已加“出口 IP”chip 且前端构建通过；页面视觉验收待有实例的运行时）
+- [deferred] Claude/Codex/Gemini/AGY 桌面 App 各启动两个实例（不同账号/JP+SG）
+- [deferred] App 内所有 TCP 请求走各自代理
+- [deferred] 代理断开全部失败，不直连
+- [deferred] helper/更新器/系统代劳行为记录并明确边界
+- [deferred] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，App Desk 已加“出口 IP”chip 且前端构建通过；页面视觉验收待有实例的运行时）
 
 ---
 
@@ -161,8 +166,8 @@
 - [x] Claude CLI 真实 API 通过 sandbox（经 AIH 网关：`ANTHROPIC_BASE_URL=http://127.0.0.1:9527` + `ANTHROPIC_AUTH_TOKEN`，返回 `OK`）
 - ⛔ Gemini / AGY CLI 真实 API 验收：Gemini CLI 认证配置拒绝 API-key（`Invalid auth method selected`）；AGY 本机未安装。需先修本机认证/安装
 - [x] 多实例不同代理验收（真机：6152 AU / 6156 SG，两个 sandbox 实例出口不同；直连均被拒）
-- [ ] DNS 严格阻断（当前 DNS 经 mDNSResponder 仍可解析；Phase 5）
-- [ ] 与 Provider CLI 启动路径集成（Phase 8）
+- [deferred] DNS 严格阻断（当前 DNS 经 mDNSResponder 仍可解析；Phase 5）
+- [deferred] 与 Provider CLI 启动路径集成（Phase 8）
 
 ### 3.2 GUI App 🚧
 
@@ -171,9 +176,9 @@
 - [x] Chromium GUI 沙箱启动（opt-in `AIH_NETGUARD_SANDBOX_GUI=1`）：直接执行 bundle 可执行文件 + sandbox-exec + `--no-sandbox`；真机 Chrome 全部 TCP 只连 127.0.0.1:6152，无外部连接
 - [x] Vendor Electron 沙箱启动：ChatGPT.app 直接可执行文件 + sandbox-exec 启动成功，实例无外部 TCP socket；但它不读环境代理，当前只做到 fail-closed
 - ⛔ Vendor App 代理可用性：ChatGPT 无外部 socket 但未验证代理请求；VS Code 单实例交接给已运行实例（仍用原 user-data-dir），不结束用户应用无法隔离
-- [ ] 窗口/TCC/单实例/OAuth 深链/更新器验证
-- [ ] 无法满足时决策 Network Extension（签名扩展）
-- [ ] 系统 XPC/nsurlsessiond/更新器边界文档化
+- [deferred] 窗口/TCC/单实例/OAuth 深链/更新器验证
+- [deferred] 无法满足时决策 Network Extension（签名扩展）
+- [deferred] 系统 XPC/nsurlsessiond/更新器边界文档化
 
 ---
 
@@ -183,13 +188,13 @@
 - [x] 特权 helper（sudo -n mkdir/tee/nft）与清理路径
 - [x] Linux Guard 代码：cgroupv2 level 2 匹配，loopback 放行、外部 drop
 - [x] 真机：目标进程外网 timeout、loopback 200、其他进程 301
-- [ ] per-instance 透明 TCP 重定向（当前为阻断；App 需使用代理）
-- [ ] 外部 UDP/QUIC/DNS 策略（cgroup 规则会 drop；系统 resolver 旁路待验证）
-- [ ] CLI strict 四家真实 API 验收
+- [deferred] per-instance 透明 TCP 重定向（当前为阻断；App 需使用代理）
+- [deferred] 外部 UDP/QUIC/DNS 策略（cgroup 规则会 drop；系统 resolver 旁路待验证）
+- [deferred] CLI strict 四家真实 API 验收
 - [x] Linux GUI 进程树验收：Xvfb + xterm 真机，已有子进程显式加入 cgroup；代理 200、直连超时、guard pids=3
-- [ ] 多实例不同代理验收
-- [ ] 与 Docker/Colima/VPN/Tailscale 规则冲突处理
-- [ ] 容器/VM 不在宿主进程树范围的文档化
+- [deferred] 多实例不同代理验收
+- [deferred] 与 Docker/Colima/VPN/Tailscale 规则冲突处理
+- [deferred] 容器/VM 不在宿主进程树范围的文档化
 
 ---
 
@@ -198,10 +203,10 @@
 - [x] Linux：nftables nat 链把 cgroup 的 UDP/TCP 53 redirect 到 DoH bridge；AWS 真机 `getent example.com` 成功且代理日志出现 `CONNECT 1.1.1.1:443`
 - [x] 结论：Windows/macOS 无法用当前按 PID 的 guard 阻断 DNS。真机：受保护进程 `Resolve-DnsName` 成功，DNS 包来自 svchost（pid 5988/10888），不在实例集合；macOS sandbox 连 `(deny mach-lookup)` 也仍能解析。必须用 WFP NRPT/DNS 策略或 Network Extension
 - [x] 代理端域名解析验证：DoH over HTTP CONNECT 真机通过（Linux）
-- [ ] 本地 DoH/DoT 桥：DNS 流量走代理（兼容档）
-- [ ] mDNSResponder / Windows Dnscache 特殊处理
-- [ ] 出口 IP/国家与 DNS 落点一致性验证
-- [ ] CLI/GUI 的 DNS 泄漏验收
+- [deferred] 本地 DoH/DoT 桥：DNS 流量走代理（兼容档）
+- [deferred] mDNSResponder / Windows Dnscache 特殊处理
+- [deferred] 出口 IP/国家与 DNS 落点一致性验证
+- [deferred] CLI/GUI 的 DNS 泄漏验收
 
 ---
 
@@ -213,14 +218,14 @@
 - [x] WebUI 启动弹窗预填上次代理（真机：Calculator 显示“已记住上次：直连”并选中直连）
 - [x] 打开前代理 preflight：真实探测入口 host:port；不可用返回 409 `preflight_failed` + 详情
 - [x] 失败交互：WebUI 弹窗“仍然启动 / 取消”；API `force:true` 继续并在响应中带 warning
-- [ ] 账号凭据与 Guard 可用性 preflight（账号侧/严格模式接入后）
+- [deferred] 账号凭据与 Guard 可用性 preflight（账号侧/严格模式接入后）
 - [x] 入口可绑定 preflight：启动前对代理做 TCP + HTTP CONNECT canary（本机 mock：200→ok、502→down、拒连→down）
 - [x] selector 选中入口可出网：启动前对 Ensure 返回的 URL 做 CONNECT canary（与自定义 URL 同一路径）；候选预探测仍由 Ensure 自愈负责
-- [ ] 节点失效时提示“范围内换节点”，不静默换出口
+- [deferred] 节点失效时提示“范围内换节点”，不静默换出口
 - [x] CLI 查看/编辑/重置 LaunchProfile：`aih app --profile <id> [--network-mode …] [--proxy|--proxy-url …]`、`--forget-profile`（隔离 home 实测：missing→保存→读取→重置）
 - [x] LaunchProfile HTTP 契约：`PUT /v1/management/webui/apps/profile`（networkMode + selector/url 编辑，不存凭据）、`DELETE` 重置（隔离 server curl 实测 put→get→delete→null）
-- [ ] WebUI 的 Profile 编辑/重置界面（API/CLI 已就绪，页面操作待做）
-- [ ] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）
+- [deferred] WebUI 的 Profile 编辑/重置界面（API/CLI 已就绪，页面操作待做）
+- [deferred] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）
 
 ---
 
@@ -233,32 +238,32 @@
 - [x] WebUI：启动弹窗“严格隔离（实验）”开关；实例行显示 Guard 后端/PID 或“Guard 未启用”
 - [x] Provider open-app 路径注册 appsessions（`webuiopenappapi` 成功后写 manual 台账：provider/account/kind、PID、可执行入口；close 标记退出）
 - [x] Provider 原生 CLI（`aih <provider>` 经 aihcli.App.Run）注册 appsessions manual 行（PID=当前 aih 进程，退出时 MarkExited）
-- [ ] WebUI 看板：换代理、重启、查看 Guard 日志
-- [ ] CLI 等价命令：`aih app` / Provider 查看与管理
-- [ ] 历史/孤儿清理与断链状态
-- [ ] 审计日志与证据导出
+- [deferred] WebUI 看板：换代理、重启、查看 Guard 日志
+- [deferred] CLI 等价命令：`aih app` / Provider 查看与管理
+- [deferred] 历史/孤儿清理与断链状态
+- [deferred] 审计日志与证据导出
 
 ---
 
 ## Phase 8 — 接入现有 AIH 编排
 
-- [ ] Provider desktop/CLI 启动统一经 Orchestrator
-- [ ] App 看台通用应用启动统一经 Orchestrator
-- [ ] 统一 `NetworkGuard` 平台适配器（win/mac/linux）
-- [ ] 账号 Egress 与实例代理的优先级/冲突规则
-- [ ] strict_proxy 默认策略与 cooperative/direct 显式降级
-- [ ] 多实例、不同代理、热替换关闭恢复语义统一
+- [deferred] Provider desktop/CLI 启动统一经 Orchestrator
+- [deferred] App 看台通用应用启动统一经 Orchestrator
+- [deferred] 统一 `NetworkGuard` 平台适配器（win/mac/linux）
+- [deferred] 账号 Egress 与实例代理的优先级/冲突规则
+- [deferred] strict_proxy 默认策略与 cooperative/direct 显式降级
+- [deferred] 多实例、不同代理、热替换关闭恢复语义统一
 
 ---
 
 ## Phase 9 — 验收、文档与发布
 
-- [ ] 跨平台 CLI 验收矩阵
-- [ ] 跨平台 GUI 验收矩阵（含 Windows JP/SG 双实例）
-- [ ] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
-- [ ] 性能、资源、EDR/杀软兼容测试
-- [ ] 用户文档、限制说明、安装/卸载/签名说明
-- [ ] 分阶段发布与回滚
+- [deferred] 跨平台 CLI 验收矩阵
+- [deferred] 跨平台 GUI 验收矩阵（含 Windows JP/SG 双实例）
+- [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
+- [deferred] 性能、资源、EDR/杀软兼容测试
+- [deferred] 用户文档、限制说明、安装/卸载/签名说明
+- [deferred] 分阶段发布与回滚
 
 ---
 

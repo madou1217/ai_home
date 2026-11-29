@@ -479,7 +479,7 @@ final class LumenAudioRendererView: LumenPreviewRendererView {
     playButton.image = LumenIcons.symbol("play.fill", size: 20, weight: .semibold)
     playButton.contentTintColor = .white
     playButton.toolTip = "播放 / 暂停 (Space)"
-    playButton.layer?.cornerRadius = 26
+    playButton.layer?.cornerRadius = 24
     playButton.layer?.backgroundColor = palette.accent.cgColor
     playButton.translatesAutoresizingMaskIntoConstraints = false
 
@@ -530,12 +530,12 @@ final class LumenAudioRendererView: LumenPreviewRendererView {
     addSubview(container)
 
     NSLayoutConstraint.activate([
-      coverView.widthAnchor.constraint(equalToConstant: 184),
-      coverView.heightAnchor.constraint(equalToConstant: 184),
-      playButton.widthAnchor.constraint(equalToConstant: 52),
-      playButton.heightAnchor.constraint(equalToConstant: 52),
+      coverView.widthAnchor.constraint(equalToConstant: 124),
+      coverView.heightAnchor.constraint(equalToConstant: 124),
+      playButton.widthAnchor.constraint(equalToConstant: 48),
+      playButton.heightAnchor.constraint(equalToConstant: 48),
       waveformView.widthAnchor.constraint(equalToConstant: 440),
-      waveformView.heightAnchor.constraint(equalToConstant: 46),
+      waveformView.heightAnchor.constraint(equalToConstant: 42),
       progressStack.widthAnchor.constraint(equalToConstant: 440),
       titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
 
@@ -581,9 +581,12 @@ final class LumenAudioRendererView: LumenPreviewRendererView {
     nextButton.isEnabled = hasQueue && (context.queueIndex < context.queueCount - 1 || repeatMode == .loopQueue)
 
     coverView.seedIndex = item.seedIndex
+    coverView.isDarkAppearance = palette.isDark
+    coverView.artworkImage = nil
+    let extTag = URL(fileURLWithPath: item.title).pathExtension.uppercased()
     coverView.badgeText = hasQueue
-      ? String(format: "TRACK %02d / %02d", context.queueIndex + 1, context.queueCount)
-      : "LUMEN / AUDIO"
+      ? String(format: "%02d / %02d", context.queueIndex + 1, context.queueCount)
+      : extTag
     titleLabel.stringValue = (item.title as NSString).deletingPathExtension
     subtitleLabel.stringValue = "\(item.subtitle) · \(item.sizeLabel)"
     statusLabel.stringValue = repeatMode == .off ? "" : repeatMode.label
@@ -621,13 +624,32 @@ final class LumenAudioRendererView: LumenPreviewRendererView {
     avPlayer.volume = isMuted ? 0 : Float(volumeSlider.doubleValue)
     player = avPlayer
 
-    asset.loadValuesAsynchronously(forKeys: ["duration"]) { [weak self] in
+    asset.loadValuesAsynchronously(forKeys: ["duration", "commonMetadata"]) { [weak self] in
       let secs = CMTimeGetSeconds(asset.duration)
+      var embeddedArtwork: NSImage?
+      var metaArtist: String?
+      var metaAlbum: String?
+      for meta in asset.commonMetadata {
+        if meta.commonKey == .commonKeyArtwork, let data = meta.dataValue, let img = NSImage(data: data) {
+          embeddedArtwork = img
+        } else if meta.commonKey == .commonKeyArtist, let val = meta.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !val.isEmpty {
+          metaArtist = val
+        } else if meta.commonKey == .commonKeyAlbumName, let val = meta.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !val.isEmpty {
+          metaAlbum = val
+        }
+      }
       DispatchQueue.main.async {
         guard let self, self.loadGeneration == gen else { return }
         if secs.isFinite && secs > 0 {
           self.durationSeconds = secs
           self.durationLabel.stringValue = LumenFormatters.mediaDuration(secs)
+        }
+        if let embeddedArtwork {
+          self.coverView.artworkImage = embeddedArtwork
+        }
+        let realTags = [metaArtist, metaAlbum].compactMap { $0 }.filter { !$0.isEmpty }
+        if !realTags.isEmpty {
+          self.subtitleLabel.stringValue = (realTags + [item.sizeLabel]).joined(separator: " · ")
         }
       }
     }
@@ -877,21 +899,25 @@ final class LumenAudioRendererView: LumenPreviewRendererView {
 
   @objc private func stepPrev() {
     guard let ctx = currentContext else { return }
-    let shouldResume = isPlaying
+    // Stop current media playback immediately when manually switching items.
+    stopCurrentPlaybackAndReleaseDecoder()
+    setPlayingUI(false)
     if ctx.queueIndex > 0 {
-      ctx.onStepQueue(-1, shouldResume)
+      ctx.onStepQueue(-1, false)
     } else if repeatMode == .loopQueue && ctx.queueCount > 1 {
-      ctx.onStepQueue(ctx.queueCount - 1, shouldResume)
+      ctx.onStepQueue(ctx.queueCount - 1, false)
     }
   }
 
   @objc private func stepNext() {
     guard let ctx = currentContext else { return }
-    let shouldResume = isPlaying
+    // Stop current media playback immediately when manually switching items.
+    stopCurrentPlaybackAndReleaseDecoder()
+    setPlayingUI(false)
     if ctx.queueIndex + 1 < ctx.queueCount {
-      ctx.onStepQueue(1, shouldResume)
+      ctx.onStepQueue(1, false)
     } else if repeatMode == .loopQueue && ctx.queueCount > 1 {
-      ctx.onStepQueue(-ctx.queueIndex, shouldResume)
+      ctx.onStepQueue(-ctx.queueIndex, false)
     }
   }
 
@@ -1962,7 +1988,7 @@ final class LumenImageRendererView: LumenPreviewRendererView {
     clearFailure()
     imageView.image = image
     baseImageSize = image.size.width > 0 && image.size.height > 0 ? image.size : NSSize(width: 480, height: 320)
-    infoLabel.stringValue = "图片 · \(Int(baseImageSize.width)) × \(Int(baseImageSize.height)) · \(item.sizeLabel)"
+    infoLabel.stringValue = "图片 · \(Int(baseImageSize.width))×\(Int(baseImageSize.height)) · \(item.sizeLabel)"
     applyFitFrame()
   }
 

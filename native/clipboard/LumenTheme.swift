@@ -336,15 +336,18 @@ final class LumenBrandMarkView: NSView {
   }
 }
 
-/// CoreGraphics-drawn luminous abstract cover art for audio tracks and visual placeholders.
+/// Displays real embedded album artwork when present in an audio file, or an honest
+/// semantic V15 audio glyph tile when no artwork exists (zero synthetic fake cover art, A61/A77).
 final class LumenAlbumCoverView: NSView {
   var seedIndex: Int = 0 { didSet { needsDisplay = true } }
-  var badgeText: String = "LUMEN" { didSet { needsDisplay = true } }
+  var badgeText: String = "" { didSet { needsDisplay = true } }
+  var artworkImage: NSImage? { didSet { needsDisplay = true } }
+  var isDarkAppearance: Bool = false { didSet { needsDisplay = true } }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    layer?.cornerRadius = 16
+    layer?.cornerRadius = 14
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
   }
@@ -353,51 +356,72 @@ final class LumenAlbumCoverView: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-    let palettes: [(NSColor, NSColor, NSColor)] = [
-      (NSColor(srgbRed: 0.208, green: 0.282, blue: 0.443, alpha: 1),
-       NSColor(srgbRed: 0.698, green: 0.780, blue: 0.906, alpha: 1),
-       NSColor(srgbRed: 0.973, green: 0.851, blue: 0.839, alpha: 1)),
-      (NSColor(srgbRed: 0.192, green: 0.204, blue: 0.322, alpha: 1),
-       NSColor(srgbRed: 0.569, green: 0.533, blue: 0.776, alpha: 1),
-       NSColor(srgbRed: 0.902, green: 0.780, blue: 0.937, alpha: 1)),
-      (NSColor(srgbRed: 0.137, green: 0.341, blue: 0.373, alpha: 1),
-       NSColor(srgbRed: 0.604, green: 0.804, blue: 0.800, alpha: 1),
-       NSColor(srgbRed: 0.890, green: 0.914, blue: 0.776, alpha: 1))
-    ]
-    let pair = palettes[abs(seedIndex) % palettes.count]
-    let space = CGColorSpaceCreateDeviceRGB()
-    if let grad = CGGradient(colorsSpace: space, colors: [pair.0.cgColor, pair.1.cgColor] as CFArray, locations: [0, 1]) {
-      ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: bounds.maxY), end: CGPoint(x: bounds.maxX, y: 0), options: [])
-    }
-    let glowCenter = CGPoint(x: bounds.width * 0.66, y: bounds.height * 0.68)
-    if let rad = CGGradient(colorsSpace: space, colors: [pair.2.withAlphaComponent(0.75).cgColor, pair.1.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) {
-      ctx.drawRadialGradient(rad, startCenter: glowCenter, startRadius: 0, endCenter: glowCenter, endRadius: bounds.width * 0.48, options: [])
+
+    // 1. Real embedded album artwork from audio file metadata (`aspect-fill`)
+    if let img = artworkImage, img.size.width > 0, img.size.height > 0 {
+      let scale = max(bounds.width / img.size.width, bounds.height / img.size.height)
+      let drawW = img.size.width * scale
+      let drawH = img.size.height * scale
+      let drawRect = NSRect(
+        x: (bounds.width - drawW) * 0.5,
+        y: (bounds.height - drawH) * 0.5,
+        width: drawW,
+        height: drawH
+      )
+      img.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+      return
     }
 
-    let cx = bounds.midX
-    let cy = bounds.midY
-    let unit = min(bounds.width, bounds.height) / 220.0
-    ctx.setStrokeColor(pair.2.withAlphaComponent(0.55).cgColor)
-    ctx.setLineWidth(max(0.65, unit * 0.8))
-    for j in 0..<14 {
-      ctx.saveGState()
-      ctx.translateBy(x: cx, y: cy)
-      ctx.rotate(by: CGFloat(j * 9 + seedIndex * 22) * .pi / 180.0)
-      let rx = CGFloat(28 + j * 5) * unit
-      let ry = CGFloat(13 + j * 3) * unit
-      ctx.strokeEllipse(in: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2))
-      ctx.restoreGState()
-    }
-    let orbR = 17 * unit
-    ctx.setFillColor(pair.2.withAlphaComponent(0.82).cgColor)
-    ctx.fillEllipse(in: CGRect(x: cx - orbR, y: cy - orbR, width: orbR * 2, height: orbR * 2))
+    // 2. No embedded artwork: neutral semantic audio icon tile (never fabricates fake album art)
+    let bgColor = isDarkAppearance
+      ? NSColor(srgbRed: 0.16, green: 0.21, blue: 0.30, alpha: 0.92)
+      : NSColor(srgbRed: 0.91, green: 0.93, blue: 0.98, alpha: 0.95)
+    let borderColor = isDarkAppearance
+      ? NSColor(srgbRed: 0.56, green: 0.67, blue: 0.86, alpha: 0.24)
+      : NSColor(srgbRed: 0.45, green: 0.54, blue: 0.72, alpha: 0.20)
+    let glyphTint = isDarkAppearance
+      ? NSColor(srgbRed: 0.72, green: 0.62, blue: 0.94, alpha: 0.92)
+      : NSColor(srgbRed: 0.54, green: 0.40, blue: 0.74, alpha: 0.90)
 
-    let attrs: [NSAttributedString.Key: Any] = [
-      .font: NSFont.monospacedSystemFont(ofSize: max(8.5, 10 * unit), weight: .semibold),
-      .foregroundColor: NSColor.white.withAlphaComponent(0.88),
-      .kern: 2.2
-    ]
-    NSAttributedString(string: badgeText, attributes: attrs).draw(at: NSPoint(x: 12 * unit, y: 12 * unit))
+    ctx.setFillColor(bgColor.cgColor)
+    ctx.fill(bounds)
+
+    let borderPath = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 14, cornerHeight: 14, transform: nil)
+    ctx.setStrokeColor(borderColor.cgColor)
+    ctx.setLineWidth(1)
+    ctx.addPath(borderPath)
+    ctx.strokePath()
+
+    // Crisp vector audio note glyph (matching V14 `audio` semantic identity)
+    let glyphSize = min(bounds.width, bounds.height) * 0.44
+    let audioIdentity = LumenContentIdentityRegistry.shared.identity(forCategory: .audio)
+    let noteImg = LumenVectorGlyphs.identityImage(
+      for: audioIdentity,
+      size: glyphSize,
+      isDark: isDarkAppearance,
+      overrideColor: glyphTint
+    )
+    let noteRect = NSRect(
+      x: floor((bounds.width - glyphSize) * 0.5),
+      y: floor((bounds.height - glyphSize) * 0.5) + (badgeText.isEmpty ? 0 : 6),
+      width: glyphSize,
+      height: glyphSize
+    )
+    noteImg.draw(in: noteRect)
+
+    if !badgeText.isEmpty {
+      let badgeColor = isDarkAppearance
+        ? NSColor(srgbRed: 0.70, green: 0.77, blue: 0.89, alpha: 0.75)
+        : NSColor(srgbRed: 0.38, green: 0.45, blue: 0.58, alpha: 0.78)
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+        .foregroundColor: badgeColor,
+        .kern: 1.0
+      ]
+      let attrStr = NSAttributedString(string: badgeText, attributes: attrs)
+      let sz = attrStr.size()
+      attrStr.draw(at: NSPoint(x: floor((bounds.width - sz.width) * 0.5), y: 10))
+    }
   }
 }
 

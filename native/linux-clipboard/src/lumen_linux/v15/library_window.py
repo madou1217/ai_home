@@ -44,6 +44,51 @@ from .tokens import V15Color, V15Motion
 _BaseAppWindow = Adw.ApplicationWindow if Adw is not None else Gtk.ApplicationWindow
 
 
+def _current_workarea_size() -> Optional[tuple[int, int]]:
+    """Returns the usable monitor size, so the window can honor the design's
+    1004px minimum without being clipped by narrow workareas (e.g. a 1024px
+    desktop or a docked panel). Returns None when the display is unavailable.
+    """
+    display = Gdk.Display.get_default()
+    if display is None:
+        return None
+    monitors = display.get_monitors()
+    if monitors is None or monitors.get_n_items() == 0:
+        return None
+    monitor = monitors.get_item(0)
+    if monitor is None:
+        return None
+    workarea = monitor.get_workarea()
+    if workarea.width <= 0 or workarea.height <= 0:
+        geometry = monitor.get_geometry()
+        workarea = geometry
+    return (int(workarea.width), int(workarea.height))
+
+
+_EFFECTIVE_MIN_SIZE: Optional[tuple[int, int]] = None
+
+
+def _effective_min_size() -> tuple[int, int]:
+    """Design minimum clamped to the monitor workarea, resolved once per process.
+
+    A 1004x520 minimum is the design contract, but a workarea narrower than
+    that (small desktop, docked panel, fractional scaling) only paints the
+    workarea while the toplevel keeps its minimum: the rightmost Inspector
+    action (trash) then renders off-screen. The workarea must win.
+    """
+    global _EFFECTIVE_MIN_SIZE
+    if _EFFECTIVE_MIN_SIZE is None:
+        layout = V15LibTokens.Layout
+        min_w = int(layout.MIN_WINDOW_WIDTH)
+        min_h = int(layout.MIN_WINDOW_HEIGHT)
+        workarea = _current_workarea_size()
+        if workarea is not None:
+            min_w = min(min_w, workarea[0])
+            min_h = min(min_h, workarea[1])
+        _EFFECTIVE_MIN_SIZE = (min_w, min_h)
+    return _EFFECTIVE_MIN_SIZE
+
+
 def _gdk_rect(x: int, y: int, width: int, height: int) -> Gdk.Rectangle:
     r = Gdk.Rectangle()
     r.x = int(x)
@@ -321,7 +366,7 @@ class _V15ThreePaneLayout(Gtk.Widget):
         self.queue_allocate()
 
     def _current_body_width(self) -> float:
-        total_w = max(float(V15LibTokens.Layout.MIN_WINDOW_WIDTH), float(self.get_width()))
+        total_w = max(1.0, float(self.get_width()))
         side_w = V15LibTokens.Layout.SIDEBAR_WIDTH * self._sidebar_p
         return max(360.0, total_w - side_w)
 
@@ -369,9 +414,10 @@ class _V15ThreePaneLayout(Gtk.Widget):
             self._inspector.set_collapse_progress(self._inspector_p)
 
     def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        min_w, min_h = _effective_min_size()
         if orientation == Gtk.Orientation.HORIZONTAL:
-            return (V15LibTokens.Layout.MIN_WINDOW_WIDTH, V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH, -1, -1)
-        return (V15LibTokens.Layout.MIN_WINDOW_HEIGHT - 48, V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT - 48, -1, -1)
+            return (min_w, V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH, -1, -1)
+        return (max(1, min_h - 48), V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT - 48, -1, -1)
 
     def _emit_width_changed(self) -> bool:
         self._width_idle_id = 0
@@ -530,14 +576,15 @@ class V15LibraryWindow(_BaseAppWindow):
         super().__init__(application=application, title="Lumen")
         V15LibCssProvider.ensure_installed()
         self.add_css_class("v15-lib-window")
-        self.set_default_size(
-            V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH,
-            V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT,
-        )
-        self.set_size_request(
-            V15LibTokens.Layout.MIN_WINDOW_WIDTH,
-            V15LibTokens.Layout.MIN_WINDOW_HEIGHT,
-        )
+        min_width, min_height = _effective_min_size()
+        default_width = V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH
+        default_height = V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT
+        workarea = _current_workarea_size()
+        if workarea is not None:
+            default_width = min(default_width, workarea[0])
+            default_height = min(default_height, workarea[1])
+        self.set_default_size(default_width, default_height)
+        self.set_size_request(min_width, min_height)
         self.set_hide_on_close(True)
 
         self._store = ClipboardStore.shared()

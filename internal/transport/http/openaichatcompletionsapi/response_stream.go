@@ -67,11 +67,6 @@ func (stream *responseStream) Accept(event inference.StreamEvent) error {
 		stream.hasPendingFailure = true
 		return nil
 	}
-	if terminal, ok := event.(inference.ResponseCompletedEvent); ok && stream.beforeTerminalWrite != nil {
-		if err := stream.beforeTerminalWrite(terminal); err != nil {
-			return err
-		}
-	}
 	frames, err := stream.renderer.Render(event)
 	if err != nil {
 		stream.renderErr = err

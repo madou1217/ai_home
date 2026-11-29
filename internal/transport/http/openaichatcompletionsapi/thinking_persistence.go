@@ -36,7 +36,7 @@ func encodeThinking(blocks []inference.ReasoningContent) ([]byte, error) {
 	out := make([]durableThinkingBlock, 0, len(blocks))
 	for _, b := range blocks {
 		if !b.IsValid() {
-			return nil, errContinuity
+			return nil, errContinuityInvalid
 		}
 		item := durableThinkingBlock{Kind: b.ReasoningKind(), Text: b.Text()}
 		switch item.Kind {
@@ -46,7 +46,7 @@ func encodeThinking(blocks []inference.ReasoningContent) ([]byte, error) {
 		case inference.ReasoningRedacted:
 			item.Opaque = b.RedactedData()
 		default:
-			return nil, errContinuity
+			return nil, errContinuityInvalid
 		}
 		out = append(out, item)
 	}
@@ -56,7 +56,7 @@ func encodeThinking(blocks []inference.ReasoningContent) ([]byte, error) {
 func decodeThinking(data []byte) ([]inference.ReasoningContent, error) {
 	var items []durableThinkingBlock
 	if err := json.Unmarshal(data, &items); err != nil || len(items) > 128 {
-		return nil, errContinuity
+		return nil, errContinuityInvalid
 	}
 	out := make([]inference.ReasoningContent, 0, len(items))
 	for _, item := range items {
@@ -65,21 +65,21 @@ func decodeThinking(data []byte) ([]inference.ReasoningContent, error) {
 		switch item.Kind {
 		case inference.ReasoningSummary:
 			if item.Opaque != "" {
-				return nil, errContinuity
+				return nil, errContinuityInvalid
 			}
 			b, err = inference.NewReasoningSummaryContent(item.Text)
 		case inference.ReasoningThinking:
 			b, err = inference.NewThinkingContent(item.Text, item.Opaque)
 		case inference.ReasoningRedacted:
 			if item.Text != "" {
-				return nil, errContinuity
+				return nil, errContinuityInvalid
 			}
 			b, err = inference.NewRedactedReasoningContent(item.Opaque)
 		default:
-			return nil, errContinuity
+			return nil, errContinuityInvalid
 		}
 		if err != nil {
-			return nil, errContinuity
+			return nil, errContinuityInvalid
 		}
 		out = append(out, b)
 	}
@@ -134,7 +134,7 @@ func (c *thinkingContinuity) durablePut(ctx context.Context, key, secret [32]byt
 	now := time.Now()
 	row := inferencegateway.ThinkingContinuityRecord{Key: key, Digest: thinkingDigest(secret, data), Ciphertext: aead.Seal(nonce, nonce, data, key[:]), ExpiresMS: now.Add(durableContinuityTTL).UnixMilli()}
 	if len(row.Ciphertext) > 1024*1024 {
-		return errContinuity
+		return errContinuityInvalid
 	}
 	return c.store.WriteThinkingContinuity(ctx, row, now.UnixMilli())
 }

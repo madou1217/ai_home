@@ -33,9 +33,6 @@ func (store *Store) ensureThinkingContinuity(ctx context.Context) error {
 
 func (store *Store) ReadThinkingContinuity(ctx context.Context, key [32]byte, now int64) (inferencegateway.ThinkingContinuityRecord, bool, error) {
 	var row inferencegateway.ThinkingContinuityRecord
-	if err := store.ensureThinkingContinuity(ctx); err != nil {
-		return row, false, err
-	}
 	var digest []byte
 	err := store.db.QueryRowContext(ctx, `SELECT digest,ciphertext,expires_ms FROM thinking_continuity WHERE history_key=? AND expires_ms>? AND poisoned=0`, key[:], now).Scan(&digest, &row.Ciphertext, &row.ExpiresMS)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -53,9 +50,6 @@ func (store *Store) ReadThinkingContinuity(ctx context.Context, key [32]byte, no
 }
 
 func (store *Store) WriteThinkingContinuity(ctx context.Context, row inferencegateway.ThinkingContinuityRecord, now int64) error {
-	if err := store.ensureThinkingContinuity(ctx); err != nil {
-		return err
-	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -110,9 +104,6 @@ func (store *Store) WriteThinkingContinuity(ctx context.Context, row inferencega
 func (store *Store) RenewThinkingContinuity(ctx context.Context, keys map[[32]byte][32]byte, now, expiry int64) (bool, error) {
 	if len(keys) == 0 {
 		return true, nil
-	}
-	if err := store.ensureThinkingContinuity(ctx); err != nil {
-		return false, err
 	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {

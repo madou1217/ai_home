@@ -9,10 +9,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/contracts/chatcompat"
@@ -21,107 +18,46 @@ import (
 )
 
 const (
-	continuityMaxEntries    = 256
 	continuityMaxBlockBytes = 256 * 1024
-	continuityTTL           = 30 * time.Minute
-	// continuityConflictQuarantine bounds how long a conflicting scope stays
-	// unusable; the durable store uses the same two-minute window.
-	continuityConflictQuarantine = 2 * time.Minute
 )
 
-var errContinuity = errors.New("invalid or unavailable thinking continuity")
+var (
+	// errContinuityInvalid is a malformed continuity request: the client opted
+	// into a contract it did not satisfy. It stays a hard 400.
+	errContinuityInvalid = errors.New("invalid thinking continuity request")
+	// errContinuityDegraded means continuity state is unavailable (expired,
+	// evicted, conflicting, store missing/failing). The request continues as a
+	// plain stateless turn instead of failing the whole conversation.
+	errContinuityDegraded = errors.New("thinking continuity unavailable")
+)
 
-type continuityRecord struct {
-	thinking []inference.ReasoningContent
-	expires  time.Time
-	poisoned bool
-}
+// thinkingContinuity requires a durable store: a volatile fallback would
+// silently change TTL/durability semantics (a restart would turn live
+// conversations into 400s). Assemblies without a store degrade explicitly.
 type thinkingContinuity struct {
-	store   inferencegateway.ThinkingContinuityStore
-	mu      sync.Mutex
-	records map[[32]byte]continuityRecord
+	store inferencegateway.ThinkingContinuityStore
 }
 
 func (c *thinkingContinuity) lookup(ctx context.Context, key, secret [32]byte) ([]inference.ReasoningContent, bool) {
-	if c.store != nil {
-		return c.durableLookup(ctx, key, secret)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	v, ok := c.records[key]
-	if !ok || !time.Now().Before(v.expires) {
-		delete(c.records, key)
+	if c.store == nil {
 		return nil, false
 	}
-	return v.thinking, !v.poisoned
+	return c.durableLookup(ctx, key, secret)
 }
 func (c *thinkingContinuity) put(ctx context.Context, key, secret [32]byte, thinking []inference.ReasoningContent) error {
-	if c.store != nil {
-		return c.durablePut(ctx, key, secret, thinking)
+	if c.store == nil {
+		return errContinuityDegraded
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.records == nil {
-		c.records = make(map[[32]byte]continuityRecord)
-	}
-	now := time.Now()
-	if old, ok := c.records[key]; ok && now.Before(old.expires) {
-		// The visible history cannot distinguish two different opaque blocks.
-		// Quarantine the key instead of overwriting the original continuation.
-		if !slices.Equal(old.thinking, thinking) {
-			// Quarantine briefly instead of inheriting the full 30m TTL: a scope
-			// reused by two conversations must fail closed without a long outage.
-			old.poisoned = true
-			old.expires = now.Add(continuityConflictQuarantine)
-			c.records[key] = old
-			log.Printf("thinking continuity: digest conflict; scope quarantined for %s", continuityConflictQuarantine)
-		}
-		if old.poisoned {
-			return inferencegateway.ErrThinkingContinuityConflict
-		}
-		return nil
-	}
-	for k, v := range c.records {
-		if !now.Before(v.expires) {
-			delete(c.records, k)
-		}
-	}
-	if len(c.records) >= continuityMaxEntries {
-		var oldest [32]byte
-		var expiry time.Time
-		for k, v := range c.records {
-			if expiry.IsZero() || v.expires.Before(expiry) {
-				oldest = k
-				expiry = v.expires
-			}
-		}
-		delete(c.records, oldest)
-	}
-	c.records[key] = continuityRecord{thinking: slices.Clone(thinking), expires: now.Add(continuityTTL)}
-	return nil
+	return c.durablePut(ctx, key, secret, thinking)
 }
 
 // Renew every matched ancestor together, only after the full request has
 // been validated. This is an inactivity TTL, not a maximum conversation age.
 func (c *thinkingContinuity) touch(ctx context.Context, secret [32]byte, keys map[[32]byte][]inference.ReasoningContent) bool {
-	if c.store != nil {
-		return c.durableTouch(ctx, secret, keys)
+	if c.store == nil {
+		return false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	for key, expected := range keys {
-		v, ok := c.records[key]
-		if !ok || v.poisoned || !now.Before(v.expires) || !slices.Equal(v.thinking, expected) {
-			return false
-		}
-	}
-	for key := range keys {
-		v := c.records[key]
-		v.expires = now.Add(continuityTTL)
-		c.records[key] = v
-	}
-	return true
+	return c.durableTouch(ctx, secret, keys)
 }
 
 // Hash the full visible prefix, not just reasoning text or tool IDs. The
@@ -220,6 +156,10 @@ type continuityCapture struct {
 	invalid          bool
 	successful       bool
 	pendingReasoning map[[2]uint32]bool
+	// finalize runs once after the terminal event has been observed, so a
+	// persistence failure can only degrade continuity, never the turn.
+	finalize  func()
+	finalized bool
 }
 type continuityContextKey struct{}
 
@@ -228,31 +168,35 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 	mode := headers.Values(chatcompat.ModeHeader)
 	checkpoint := headers.Values(chatcompat.CheckpointHeader)
 	if len(mode) > 1 || len(mode) == 1 && mode[0] != chatcompat.DeepSeekUnsigned || len(checkpoint) > 1 || len(checkpoint) == 1 && checkpoint[0] != "1" {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityInvalid
 	}
 	unsigned := len(mode) == 1
 	compacted := len(checkpoint) == 1
 
 	if len(values) == 0 {
 		if unsigned || compacted {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityInvalid
 		}
 		return ctx, req, nil
 	}
 	if len(values) != 1 || len(values[0]) != 32 || len(headers.Values(chatcompat.ReasoningHeader)) != 0 {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityInvalid
 	}
 	if _, err := hex.DecodeString(values[0]); err != nil {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityInvalid
 	}
 	auth := headers.Values("Authorization")
 	ref, pinned := inferencegateway.PinnedAccount(ctx)
 	if !pinned || len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || len(auth[0]) <= 7 || req.AccountHint() != "" || req.ProviderHint() != "" && req.ProviderHint() != "claude" || req.ClientProtocol() != inference.ClientProtocolOpenAIChatCompletions {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityInvalid
+	}
+	if c.store == nil {
+		log.Printf("thinking continuity: no durable store; degrading this turn to stateless")
+		return ctx, req, errContinuityDegraded
 	}
 	if reasoning, ok := req.Reasoning(); ok {
 		if reasoning.Effort() == inference.ReasoningEffortNone {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityInvalid
 		}
 	} else {
 		// Opting into thinking continuity explicitly enables thinking even
@@ -260,19 +204,19 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		// Keep every explicit non-none reasoning configuration unchanged.
 		reasoning, err := inference.NewEffortReasoning(inference.ReasoningEffortHigh, "")
 		if err != nil {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityInvalid
 		}
 		req = req.ReplaceReasoning(&reasoning)
 	}
 	ctx, err := inferencegateway.WithStrictPinnedAccount(ctx)
 	if err != nil {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityInvalid
 	}
 	scopeParts := []string{auth[0], values[0], ref.String(), req.Model()}
 	if unsigned {
 		ctx, err = inferencegateway.WithUnsignedDeepSeekThinking(ctx)
 		if err != nil {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityInvalid
 		}
 		scopeParts = append(scopeParts, chatcompat.DeepSeekUnsigned)
 	}
@@ -282,7 +226,7 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		for _, message := range req.Messages() {
 			for _, part := range message.Contents() {
 				if _, ok := part.(inference.TextContent); !ok {
-					return ctx, req, errContinuity
+					return ctx, req, errContinuityInvalid
 				}
 			}
 		}
@@ -298,7 +242,7 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		var ok bool
 		prefix, ok = advanceVisible(prefix, message.Role(), message.Contents())
 		if !ok {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityDegraded
 		}
 		if message.Role() != inference.RoleAssistant {
 			continue
@@ -306,21 +250,21 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		signed, found := c.lookup(ctx, prefix, secret)
 		if compacted {
 			if found && len(signed) != 0 {
-				return ctx, req, errContinuity
+				return ctx, req, errContinuityDegraded
 			}
 			if !found {
 				if err := c.put(ctx, prefix, secret, nil); err != nil {
-					return ctx, req, errContinuity
+					return ctx, req, errContinuityDegraded
 				}
 				signed, found = c.lookup(ctx, prefix, secret)
 			}
 		}
 		if !found {
-			return ctx, req, errContinuity
+			return ctx, req, errContinuityDegraded
 		}
 		for _, block := range signed {
 			if block.ReasoningKind() == inference.ReasoningSummary && !unsigned {
-				return ctx, req, errContinuity
+				return ctx, req, errContinuityDegraded
 			}
 		}
 
@@ -328,18 +272,18 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		if len(signed) > 0 {
 			req, err = req.RestoreAssistantThinking(i, signed...)
 			if err != nil {
-				return ctx, req, errContinuity
+				return ctx, req, errContinuityDegraded
 			}
 		} else {
 			for _, content := range message.Contents() {
 				if _, ok := content.(inference.ReasoningContent); ok {
-					return ctx, req, errContinuity
+					return ctx, req, errContinuityDegraded
 				}
 			}
 		}
 	}
 	if !c.touch(ctx, secret, matched) {
-		return ctx, req, errContinuity
+		return ctx, req, errContinuityDegraded
 	}
 	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{unsigned: unsigned, secret: secret, cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
 }
@@ -454,6 +398,10 @@ func captureContinuity(ctx context.Context, sink inferencegateway.EventSink) inf
 			return err
 		}
 		c.observe(event)
+		if _, terminal := event.(inference.ResponseCompletedEvent); terminal && c.finalize != nil && !c.finalized {
+			c.finalized = true
+			c.finalize()
+		}
 		return nil
 	}
 }

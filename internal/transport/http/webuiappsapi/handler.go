@@ -59,6 +59,10 @@ const (
 	//
 	//	GET /v1/management/webui/apps/desk/audit[?id=<instanceId>]
 	DeskAuditPath = DeskPath + "/audit"
+	// DeskCleanupPath reaps guards/proxy entries of exited instances.
+	//
+	//	POST /v1/management/webui/apps/desk/cleanup
+	DeskCleanupPath = DeskPath + "/cleanup"
 	// ProfilePath reads the remembered launch configuration for one app.
 	//
 	//	GET /v1/management/webui/apps/profile?id=<appId>
@@ -173,6 +177,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.kill(response, request)
+	case DeskCleanupPath:
+		if request.Method != http.MethodPost {
+			response.Header().Set("Allow", http.MethodPost)
+			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+			return
+		}
+		handler.cleanup(response, request)
 	case DeskAuditPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
@@ -613,6 +624,30 @@ func (handler *Handler) deleteProfile(response http.ResponseWriter, request *htt
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true})
+}
+
+// cleanup triggers the store refresh, which stops guards and proxy entries of
+// instances that already exited, and reports the resulting counts.
+func (handler *Handler) cleanup(response http.ResponseWriter, request *http.Request) {
+	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
+	if err != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "cleanup_failed", "message": err.Error()})
+		return
+	}
+	active, history := appsessions.SplitActive(instances)
+	guardsActive := 0
+	for _, instance := range active {
+		if instance.GuardPID > 0 {
+			guardsActive++
+		}
+	}
+	writeJSON(response, http.StatusOK, map[string]any{
+		"ok":               true,
+		"activeInstances":  len(active),
+		"historyInstances": len(history),
+		"guardsActive":     guardsActive,
+		"checkedAtMs":      time.Now().UnixMilli(),
+	})
 }
 
 // sanitizedProxyURL removes credentials embedded in a proxy URL before it is

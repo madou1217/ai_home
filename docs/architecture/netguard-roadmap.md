@@ -240,7 +240,7 @@
 - [x] Provider 原生 CLI（`aih <provider>` 经 aihcli.App.Run）注册 appsessions manual 行（PID=当前 aih 进程，退出时 MarkExited）
 - [deferred] WebUI 看板：换代理、重启、查看 Guard 日志（renew/kill 已有；`GET desk/logs` 尾读 64KB + 路径校验已加并实测，页面待做）
 - [deferred] CLI 等价命令：`aih app` / Provider 查看与管理
-- [deferred] 历史/孤儿清理与断链状态
+- [deferred] 历史/孤儿清理与断链状态（`POST desk/cleanup` 触发并回收退出实例的 guard；隔离 server 实测：exit 行 guardPid 指向的进程被终止、记录清零；断链状态由 proxyHealth 呈现；页面入口待做）
 - [deferred] 审计日志与证据导出（`GET desk/audit` 已导出实例/Guard/出口/DNS 且剥离代理凭据，隔离 server 实测；落盘审计流与导出文件待做）
 
 ---

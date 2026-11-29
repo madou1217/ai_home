@@ -145,6 +145,7 @@ func newLauncherRuntime(ctx context.Context, dependencies webuiRouteDependencies
 		{Pattern: webuiappsapi.DeskHistoryClearPath, Handler: appsHandler, SkipPublicAlias: true},
 		{Pattern: webuiappsapi.DeskLogsPath, Handler: appsHandler, SkipPublicAlias: true},
 		{Pattern: webuiappsapi.DeskAuditPath, Handler: appsHandler, SkipPublicAlias: true},
+		{Pattern: webuiappsapi.DeskCleanupPath, Handler: appsHandler, SkipPublicAlias: true},
 		{Pattern: webuiappsapi.ProfilePath, Handler: appsHandler, SkipPublicAlias: true},
 	}
 	return rt, routes, nil

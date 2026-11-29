@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,7 @@ const (
 var errContinuity = errors.New("invalid or unavailable thinking continuity")
 
 type continuityRecord struct {
-	thinking inference.ReasoningContent
+	thinking []inference.ReasoningContent
 	expires  time.Time
 	poisoned bool
 }
@@ -36,17 +37,17 @@ type thinkingContinuity struct {
 	records map[[32]byte]continuityRecord
 }
 
-func (c *thinkingContinuity) lookup(key [32]byte) (inference.ReasoningContent, bool) {
+func (c *thinkingContinuity) lookup(key [32]byte) ([]inference.ReasoningContent, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.records[key]
 	if !ok || !time.Now().Before(v.expires) {
 		delete(c.records, key)
-		return inference.ReasoningContent{}, false
+		return nil, false
 	}
 	return v.thinking, !v.poisoned
 }
-func (c *thinkingContinuity) put(key [32]byte, thinking inference.ReasoningContent) {
+func (c *thinkingContinuity) put(key [32]byte, thinking []inference.ReasoningContent) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.records == nil {
@@ -56,7 +57,7 @@ func (c *thinkingContinuity) put(key [32]byte, thinking inference.ReasoningConte
 	if old, ok := c.records[key]; ok && now.Before(old.expires) {
 		// The visible history cannot distinguish two different opaque blocks.
 		// Quarantine the key instead of overwriting the original continuation.
-		if old.thinking != thinking {
+		if !slices.Equal(old.thinking, thinking) {
 			old.poisoned = true
 			c.records[key] = old
 		}
@@ -78,7 +79,27 @@ func (c *thinkingContinuity) put(key [32]byte, thinking inference.ReasoningConte
 		}
 		delete(c.records, oldest)
 	}
-	c.records[key] = continuityRecord{thinking: thinking, expires: now.Add(continuityTTL)}
+	c.records[key] = continuityRecord{thinking: slices.Clone(thinking), expires: now.Add(continuityTTL)}
+}
+
+// Renew every matched ancestor together, only after the full request has
+// been validated. This is an inactivity TTL, not a maximum conversation age.
+func (c *thinkingContinuity) touch(keys map[[32]byte][]inference.ReasoningContent) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	for key, expected := range keys {
+		v, ok := c.records[key]
+		if !ok || v.poisoned || !now.Before(v.expires) || !slices.Equal(v.thinking, expected) {
+			return false
+		}
+	}
+	for key := range keys {
+		v := c.records[key]
+		v.expires = now.Add(continuityTTL)
+		c.records[key] = v
+	}
+	return true
 }
 
 // Hash the full visible prefix, not just reasoning text or tool IDs. The
@@ -136,12 +157,15 @@ func projectVisible(content inference.Content) (visibleContent, bool) {
 func advanceVisible(prefix [32]byte, role inference.Role, contents []inference.Content) ([32]byte, bool) {
 	projected := make([]visibleContent, 0, len(contents))
 	for _, content := range contents {
+		if r, ok := content.(inference.ReasoningContent); ok && (r.ReasoningKind() == inference.ReasoningRedacted || r.ReasoningKind() == inference.ReasoningThinking && r.Text() == "") {
+			continue
+		}
 		p, ok := projectVisible(content)
 		if !ok {
 			return prefix, false
 		}
 		// Chat aggregates adjacent text blocks into one field.
-		if len(projected) > 0 && p.Kind == "text" && projected[len(projected)-1].Kind == "text" {
+		if len(projected) > 0 && (p.Kind == "text" || p.Kind == "reasoning") && projected[len(projected)-1].Kind == p.Kind {
 			projected[len(projected)-1].Text += p.Text
 		} else {
 			projected = append(projected, p)
@@ -163,14 +187,15 @@ func advanceVisible(prefix [32]byte, role inference.Role, contents []inference.C
 }
 
 type continuityCapture struct {
-	cache      *thinkingContinuity
-	prefix     [32]byte
-	account    string
-	model      string
-	contents   []inference.Content
-	size       int
-	invalid    bool
-	successful bool
+	cache            *thinkingContinuity
+	prefix           [32]byte
+	account          string
+	model            string
+	contents         []inference.Content
+	size             int
+	invalid          bool
+	successful       bool
+	pendingReasoning map[[2]uint32]bool
 }
 type continuityContextKey struct{}
 
@@ -213,6 +238,7 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 	// This mode is Claude-specific. Do not reinterpret signed history as a
 	// different Provider's reasoning format.
 	req = req.WithProviderHint("claude")
+	matched := make(map[[32]byte][]inference.ReasoningContent)
 	for i, message := range req.Messages() {
 		var ok bool
 		prefix, ok = advanceVisible(prefix, message.Role(), message.Contents())
@@ -226,8 +252,9 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		if !found {
 			return ctx, req, errContinuity
 		}
-		if signed.IsValid() {
-			req, err = req.RestoreAssistantThinking(i, signed)
+		matched[prefix] = signed
+		if len(signed) > 0 {
+			req, err = req.RestoreAssistantThinking(i, signed...)
 			if err != nil {
 				return ctx, req, errContinuity
 			}
@@ -238,6 +265,9 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 				}
 			}
 		}
+	}
+	if !c.touch(matched) {
+		return ctx, req, errContinuity
 	}
 	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
 }
@@ -268,13 +298,33 @@ func (c *continuityCapture) observe(event inference.StreamEvent) {
 		if v.Model() != c.model {
 			c.invalid = true
 		}
+	case inference.ReasoningDeltaEvent:
+		if c.pendingReasoning == nil {
+			c.pendingReasoning = make(map[[2]uint32]bool)
+		}
+		pos := [2]uint32{v.OutputIndex(), v.BlockIndex()}
+		c.pendingReasoning[pos] = true
+		if len(c.pendingReasoning) > 128 {
+			c.invalid = true
+		}
+	case inference.ContentBlockCompletedEvent:
+		if c.pendingReasoning[[2]uint32{v.OutputIndex(), v.BlockIndex()}] {
+			c.invalid = true
+		}
 	case inference.ReasoningCompletedEvent:
+		delete(c.pendingReasoning, [2]uint32{v.OutputIndex(), v.BlockIndex()})
 		r := v.Content()
-		if len(c.contents) != 0 || r.ReasoningKind() != inference.ReasoningThinking || r.Text() == "" {
+		if !r.IsValid() || (r.ReasoningKind() != inference.ReasoningThinking && r.ReasoningKind() != inference.ReasoningRedacted) {
 			c.invalid = true
 			return
 		}
-		c.add(r, len(r.Text())+len(r.Signature()))
+		for _, part := range c.contents {
+			if _, ok := part.(inference.ReasoningContent); !ok {
+				c.invalid = true
+				return
+			}
+		}
+		c.add(r, len(r.Text())+len(r.Signature())+len(r.RedactedData()))
 	case inference.TextCompletedEvent:
 		t, e := inference.NewTextContent(v.Text())
 		if e != nil {
@@ -299,15 +349,16 @@ func (c *continuityCapture) observe(event inference.StreamEvent) {
 	}
 }
 func (c *continuityCapture) commit(headers http.Header) {
-	if c.invalid || len(c.contents) == 0 || headers.Get(inferenceapi.ServedAccountRefHeader) != c.account || headers.Get(inferenceapi.ServedProviderHeader) != "claude" {
+	if c.invalid || len(c.pendingReasoning) != 0 || len(c.contents) == 0 || headers.Get(inferenceapi.ServedAccountRefHeader) != c.account || headers.Get(inferenceapi.ServedProviderHeader) != "claude" {
 		return
 	}
-	var signed inference.ReasoningContent
-	if first, ok := c.contents[0].(inference.ReasoningContent); ok {
-		if first.ReasoningKind() != inference.ReasoningThinking || !first.IsValid() {
-			return
+	var signed []inference.ReasoningContent
+	for _, part := range c.contents {
+		r, ok := part.(inference.ReasoningContent)
+		if !ok {
+			break
 		}
-		signed = first
+		signed = append(signed, r)
 	}
 	key, ok := advanceVisible(c.prefix, inference.RoleAssistant, c.contents)
 	if ok {

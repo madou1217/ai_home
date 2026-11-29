@@ -708,11 +708,12 @@ func (decoder *responseDecoder) completeText(block *decodedBlock) error {
 func (decoder *responseDecoder) completeThinking(
 	block *decodedBlock,
 ) error {
-	// Some compatible providers omit the continuity signature or return an
-	// empty thinking block. Do not fail the whole response for that; close the
-	// block without emitting an unusable reasoning item —— 块终态仍然要发，
+	// Some compatible providers omit the continuity signature. Do not fail
+	// the whole response for that; close the
+	// block without emitting an unusable reasoning item. A signed empty
+	// thinking block is valid and must be preserved —— 块终态仍然要发，
 	// 否则下游等到 OutputItemCompleted 时会认为块没关闭。
-	if strings.TrimSpace(block.text) == "" || strings.TrimSpace(block.signature) == "" {
+	if strings.TrimSpace(block.signature) == "" {
 		block.completed = true
 		return decoder.completeCanonicalContentBlock(block)
 	}

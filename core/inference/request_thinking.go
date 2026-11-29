@@ -1,22 +1,52 @@
 package inference
 
-// RestoreAssistantThinking replaces one leading visible summary with the
-// original signed thinking block. It preserves all other request fields,
-// message positions, tool IDs, arguments, and validated tool pairing.
-func (request Request) RestoreAssistantThinking(index int, thinking ReasoningContent) (Request, error) {
-	if index < 0 || index >= len(request.messages) || thinking.ReasoningKind() != ReasoningThinking || !thinking.IsValid() {
+import "strings"
+
+// RestoreAssistantThinking restores the original leading Claude reasoning
+// blocks after the caller has authenticated the entire visible history.
+// Only the leading reasoning projection may change; all other content,
+// tool pairing and request options remain intact.
+func (request Request) RestoreAssistantThinking(index int, blocks ...ReasoningContent) (Request, error) {
+	if index < 0 || index >= len(request.messages) || len(blocks) == 0 {
 		return request, ErrInvalidReasoning
 	}
 	m := request.messages[index]
-	if m.Role() != RoleAssistant || len(m.contents) == 0 {
+	if m.Role() != RoleAssistant {
 		return request, ErrInvalidReasoning
 	}
-	old, ok := m.contents[0].(ReasoningContent)
-	if !ok || old.ReasoningKind() != ReasoningSummary || old.Text() != thinking.Text() {
+	var original, visible strings.Builder
+	for _, block := range blocks {
+		if !block.IsValid() || (block.ReasoningKind() != ReasoningThinking && block.ReasoningKind() != ReasoningRedacted) {
+			return request, ErrInvalidReasoning
+		}
+		original.WriteString(block.Text())
+	}
+	consumed := 0
+	for consumed < len(m.contents) {
+		old, ok := m.contents[consumed].(ReasoningContent)
+		if !ok {
+			break
+		}
+		if old.ReasoningKind() != ReasoningSummary {
+			return request, ErrInvalidReasoning
+		}
+		visible.WriteString(old.Text())
+		consumed++
+	}
+	if original.String() != visible.String() {
 		return request, ErrInvalidReasoning
 	}
-	contents := m.Contents()
-	contents[0] = thinking
+	// Do not accept non-leading visible summaries: their order would change.
+	for _, part := range m.contents[consumed:] {
+		if _, ok := part.(ReasoningContent); ok {
+			return request, ErrInvalidReasoning
+		}
+	}
+	contents := make([]Content, 0, len(blocks)+len(m.contents)-consumed)
+	for _, block := range blocks {
+		contents = append(contents, block)
+	}
+	contents = append(contents, m.contents[consumed:]...)
 	rebuilt, err := newMessage(m.Role(), m.Phase(), contents)
 	if err != nil {
 		return request, err

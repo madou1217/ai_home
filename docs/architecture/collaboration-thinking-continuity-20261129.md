@@ -87,3 +87,9 @@ Chat response_state_content.go 仅投影可见 reasoning，忽略 Provider 私�
 同步 main cc749a77 后重新编译 aih、aih-server，相关 transport、inferencegateway、core/inference、providercli 的 Vet 与 git diff --check 通过。所有原始日志及临时账本保留在 .test-artifacts/collab-account25。
 
 独立 Claude 会话追加委派 pm-ef74b2e3ac5ced27d24d1804bca10e53 已 delivered，截止交付没有收到独立报告。当前 aih account models list claude:25 仍提示需要 AIH_SERVER_MANAGEMENT_KEY。真实 #25 推理、真实供应商签名或无签名协议语义、正式部署和所有原生客户端的全量 thinking-on 回归未验收。本轮不替换生产 Gateway，不改主工作区及其他 Agent 的代码。
+
+## 6. 多块连续性和活跃缓存修复
+
+前一版存在固定创建时间 TTL 导致活跃长会话失效，以及多块/空文本 signed thinking 丢失的问题。现在完整匹配的祖先记录在请求历史全部验证通过后共同续期（仍保留 30 分钟不活动 TTL 与容量限制）；恢复多个前置 signed/redacted 块，保持原顺序。空文本但有签名的块不再被 Claude decoder 丢弃。缺少完成事件的不透明 reasoning 增量不得形成可回放缓存记录，删除 visible reasoning 也不能绕过该检查。
+
+实际隔离 HTTP 回归：非流式及 SSE 各两次工具结果回传，两个可见 signed 块夹 redacted 块（thinking-multi-block-edaa8b61），及第二块为空文本但有签名（thinking-multi-block-final-4ebd19a2），均三次 HTTP 200 且原始 opaque 值保真。缺签名及删除 reasoning 的回放均 400、无上游请求（thinking-unsigned-b4b4a4e5）。此前单块回归也通过（thinking-multiturn-acf3bc03）。本轮实际 Go Server 构建与相关包 Vet 成功；续期逻辑经自审，未等待真实 30 分钟跨 TTL 验证。独立审查尚未返回，按 AGENTS.md 自审降级路径交付。仍未解决 Gateway 重启或历史压缩后的恢复、真实供应商无签名协议兼容与 #25 真实推理；隔离 fixture 不计真实模型成功。

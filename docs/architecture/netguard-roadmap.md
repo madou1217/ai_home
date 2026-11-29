@@ -191,7 +191,7 @@
 - [x] 真机：目标进程外网 timeout、loopback 200、其他进程 301
 - [x] per-instance 透明 TCP 重定向：nft nat OUTPUT 按 `socket cgroupv2` 匹配 → 本实例 relay → 代理 CONNECT（colima 真机：client `OK`、代理 `CONNECT 198.18.1.113:80`；非目标进程 `TimeoutError` 不被重定向）
 - [x] 多实例不同代理：两个 cgroup/relay/代理，A→`.113`、B→`.114`，无串流
-- [deferred] 外部 UDP/QUIC/DNS 策略（cgroup 规则会 drop；系统 resolver 旁路待验证）
+- [x] 外部 UDP/QUIC/DNS 策略：cgroup 规则 drop；colima 实测受管客户端 `getaddrinfo` 失败（该环境无 systemd-resolved 旁路），外部 UDP `sendto` `PermissionError`；DoH 桥为可选路径
 - [deferred] CLI strict 四家真实 API 验收
 - [x] Linux GUI 进程树验收：Xvfb + xterm 真机，已有子进程显式加入 cgroup；代理 200、直连超时、guard pids=3
 - [deferred] 多实例不同代理验收

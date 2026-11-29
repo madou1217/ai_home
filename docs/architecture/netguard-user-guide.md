@@ -86,7 +86,7 @@ aih-netguard exec --proxy-url http://127.0.0.1:6152 -- <command> [args...]
 - 外部 TCP：nft nat OUTPUT 按 `socket cgroupv2` 重定向到实例 relay，再由 relay 走代理 CONNECT。
 - 非目标进程不受影响（colima 真机：非目标连接超时、未被重定向）。
 - 双实例不同代理已验证：A→198.18.1.113、B→198.18.1.114，无串流。
-- DNS（可选）：`dns=doh_bridge` 时 UDP/TCP 53 重定向到本地 DoH 桥。
+- DNS：默认策略下受管进程的 `getaddrinfo` 失败（cgroup 规则丢弃其 DNS 包；若宿主把解析交给 cgroup 外的 systemd-resolved，则可能仍可解析，需按环境验证）。`dns=doh_bridge` 时 UDP/TCP 53 重定向到本地 DoH 桥。
 
 ### 4.3 限制
 

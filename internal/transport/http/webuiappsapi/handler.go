@@ -171,12 +171,17 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		}
 		handler.history(response, request)
 	case ProfilePath:
-		if request.Method != http.MethodGet {
-			response.Header().Set("Allow", http.MethodGet)
+		switch request.Method {
+		case http.MethodGet:
+			handler.profile(response, request)
+		case http.MethodPut:
+			handler.updateProfile(response, request)
+		case http.MethodDelete:
+			handler.deleteProfile(response, request)
+		default:
+			response.Header().Set("Allow", "GET, PUT, DELETE")
 			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
-			return
 		}
-		handler.profile(response, request)
 	case DeskHistoryClearPath:
 		if request.Method != http.MethodPost {
 			response.Header().Set("Allow", http.MethodPost)
@@ -493,6 +498,97 @@ func (handler *Handler) profile(response http.ResponseWriter, request *http.Requ
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "profile": profile})
+}
+
+// updateProfile edits the remembered network policy for one app target. It
+// never touches credentials; the proxy spec is re-resolved on the next launch.
+func (handler *Handler) updateProfile(response http.ResponseWriter, request *http.Request) {
+	if handler.profiles == nil {
+		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "profile_store_unavailable"})
+		return
+	}
+	var payload struct {
+		ID            string `json:"id"`
+		AppID         string `json:"appId"`
+		AccountRef    string `json:"accountRef"`
+		InstanceSlot  string `json:"instanceSlot"`
+		NetworkMode   string `json:"networkMode"`
+		ProxySelector string `json:"proxySelector"`
+		ProxyURL      string `json:"proxyUrl"`
+	}
+	if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "请求体不是合法 JSON"})
+		return
+	}
+	provider := strings.TrimSpace(payload.AppID)
+	if provider == "" {
+		provider = strings.TrimSpace(payload.ID)
+	}
+	if provider == "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "缺少 id/appId"})
+		return
+	}
+	mode := netguard.Mode(strings.TrimSpace(payload.NetworkMode))
+	switch mode {
+	case netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
+	default:
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "networkMode 必须是 direct / cooperative / strict_proxy"})
+		return
+	}
+	selector := strings.TrimSpace(payload.ProxySelector)
+	customURL := strings.TrimSpace(payload.ProxyURL)
+	if selector != "" && customURL != "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "proxySelector 与 proxyUrl 只能指定一个"})
+		return
+	}
+	target := netguard.Target{Provider: provider, Surface: "desktop", AccountRef: strings.TrimSpace(payload.AccountRef), InstanceSlot: strings.TrimSpace(payload.InstanceSlot)}
+	profile, _, err := handler.profiles.Get(target)
+	if err != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_read_failed", "message": err.Error()})
+		return
+	}
+	profile.Target = target
+	profile.Policy.Mode = mode
+	switch {
+	case selector != "":
+		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: selector}
+	case customURL != "":
+		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: customURL}
+	case mode == netguard.ModeDirect:
+		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyDirect}
+	}
+	if profile.Policy.DNS == "" {
+		profile.Policy.DNS = netguard.DNSProxy
+	}
+	profile.UpdatedAt = time.Now().UnixMilli()
+	saved, err := handler.profiles.Put(profile)
+	if err != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_write_failed", "message": err.Error()})
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "profile": saved})
+}
+
+// deleteProfile forgets the remembered launch configuration for one target.
+func (handler *Handler) deleteProfile(response http.ResponseWriter, request *http.Request) {
+	if handler.profiles == nil {
+		writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "profile_store_unavailable"})
+		return
+	}
+	appID := strings.TrimSpace(request.URL.Query().Get("id"))
+	if appID == "" {
+		appID = strings.TrimSpace(request.URL.Query().Get("appId"))
+	}
+	if appID == "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "缺少 id"})
+		return
+	}
+	target := netguard.Target{Provider: appID, Surface: "desktop", AccountRef: strings.TrimSpace(request.URL.Query().Get("accountRef")), InstanceSlot: strings.TrimSpace(request.URL.Query().Get("instanceSlot"))}
+	if err := handler.profiles.Delete(target); err != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "profile_delete_failed", "message": err.Error()})
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (handler *Handler) recordSandboxGuard(instance appsessions.Instance) (appsessions.Instance, string) {

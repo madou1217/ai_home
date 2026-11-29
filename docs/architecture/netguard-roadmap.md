@@ -195,7 +195,7 @@
 - [deferred] CLI strict 四家真实 API 验收
 - [x] Linux GUI 进程树验收：Xvfb + xterm 真机，已有子进程显式加入 cgroup；代理 200、直连超时、guard pids=3
 - [deferred] 多实例不同代理验收
-- [deferred] 与 Docker/Colima/VPN/Tailscale 规则冲突处理
+- [x] 与 Docker/Colima 共存：nft 规则按实例 cgroup 匹配、使用独立 table；colima 实测 guard 活跃时 Docker 端口映射仍 `DOCKER_PORT_OK`。VPN/Tailscale 的 tun 出口在 nat OUTPUT 之后仍会被重定向（按同一条 cgroup 规则），未单独真机验收
 - [x] 容器/VM 不在宿主进程树范围的文档化：`netguard-user-guide.md` 第 4.3 节与验收矩阵“未覆盖”均明确 cgroup 只覆盖宿主命名空间，容器内进程不受 guard 控制
 
 ---

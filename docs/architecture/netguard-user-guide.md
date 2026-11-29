@@ -88,7 +88,13 @@ aih-netguard exec --proxy-url http://127.0.0.1:6152 -- <command> [args...]
 - 双实例不同代理已验证：A→198.18.1.113、B→198.18.1.114，无串流。
 - DNS：默认策略下受管进程的 `getaddrinfo` 失败（cgroup 规则丢弃其 DNS 包；若宿主把解析交给 cgroup 外的 systemd-resolved，则可能仍可解析，需按环境验证）。`dns=doh_bridge` 时 UDP/TCP 53 重定向到本地 DoH 桥。
 
-### 4.3 限制
+### 4.3 与容器/VPN 共存
+
+- guard 的 nft 规则只匹配本实例 cgroup，并放在独立 table 中；Docker/Colima 的容器命名空间与端口映射不受影响（已验证 guard 活跃时 Docker 映射端口仍可连）。
+- 容器内进程不属于宿主 cgroup，不受 guard 控制。
+- VPN/Tailscale 等 tun 出口仍会先经过 nat OUTPUT 的 cgroup 重定向；未在真实 VPN 环境单独验收。
+
+### 4.4 限制
 
 - 容器/其他网络命名空间不在宿主 cgroup 范围。
 - IPv6 透明重定向规则已安装，但未在具备全局 IPv6 的 Linux 主机上验收。

@@ -6,11 +6,15 @@ package appproxyhealth
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -153,6 +157,93 @@ func CheckTunnel(ctx context.Context, proxyURL string) (health, detail string) {
 		return "down", fmt.Sprintf("代理 CONNECT 返回 %d", response.StatusCode)
 	}
 }
+
+// EgressIP resolves the public exit address seen through the instance proxy.
+// It CONNECTs to a trace endpoint (Cloudflare's trace by default), performs
+// TLS inside the tunnel and reads the `ip=` line. Failures leave the value
+// empty; callers must not block a launch on this audit.
+func EgressIP(ctx context.Context, proxyURL string) (string, error) {
+	traceURL := strings.TrimSpace(os.Getenv("AIH_EGRESS_TRACE_URL"))
+	if traceURL == "" {
+		traceURL = "https://1.1.1.1/cdn-cgi/trace"
+	}
+	trace, err := url.Parse(traceURL)
+	if err != nil || trace.Hostname() == "" {
+		return "", errors.New("出口探测地址无效")
+	}
+	target := trace.Host
+	if trace.Port() == "" {
+		target = net.JoinHostPort(trace.Hostname(), "443")
+	}
+	endpoint, err := url.Parse(strings.TrimSpace(proxyURL))
+	if err != nil || endpoint == nil || endpoint.Hostname() == "" {
+		return "", errors.New("代理地址无效")
+	}
+	switch strings.ToLower(endpoint.Scheme) {
+	case "socks", "socks5", "socks5h":
+		return "", errors.New("SOCKS 出口探测暂不支持")
+	}
+	dialHost := endpoint.Host
+	if endpoint.Port() == "" {
+		port := "80"
+		if strings.EqualFold(endpoint.Scheme, "https") {
+			port = "443"
+		}
+		dialHost = net.JoinHostPort(endpoint.Hostname(), port)
+	}
+	dialer := net.Dialer{Timeout: tunnelDialTimeout}
+	connection, err := dialer.DialContext(ctx, "tcp", dialHost)
+	if err != nil {
+		return "", errors.New(describe(err))
+	}
+	defer connection.Close()
+	_ = connection.SetDeadline(time.Now().Add(tunnelTimeout + 2*time.Second))
+	if _, err := fmt.Fprintf(connection, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target); err != nil {
+		return "", errors.New("代理 CONNECT 写入失败")
+	}
+	response, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return "", errors.New("代理未响应 CONNECT")
+	}
+	if response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("代理 CONNECT 返回 %d", response.StatusCode)
+	}
+	tlsConfig := &tls.Config{ServerName: trace.Hostname()}
+	if os.Getenv("AIH_EGRESS_TRACE_INSECURE") == "1" {
+		tlsConfig.InsecureSkipVerify = true
+	}
+	secured := tls.Client(connection, tlsConfig)
+	if err := secured.HandshakeContext(ctx); err != nil {
+		return "", fmt.Errorf("出口探测 TLS 握手失败: %w", err)
+	}
+	path := trace.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	request := "GET " + path + " HTTP/1.1\r\nHost: " + trace.Host + "\r\nConnection: close\r\n\r\n"
+	if _, err := secured.Write([]byte(request)); err != nil {
+		return "", errors.New("出口探测请求写入失败")
+	}
+	body, err := http.ReadResponse(bufio.NewReader(secured), &http.Request{Method: http.MethodGet})
+	if err != nil {
+		return "", errors.New("出口探测响应解析失败")
+	}
+	defer body.Body.Close()
+	payload, err := io.ReadAll(io.LimitReader(body.Body, 8192))
+	if err != nil {
+		return "", errors.New("出口探测响应读取失败")
+	}
+	match := egressPattern.FindSubmatch(payload)
+	if len(match) != 2 {
+		return "", errors.New("出口探测响应缺少 ip 字段")
+	}
+	return string(match[1]), nil
+}
+
+var egressPattern = regexp.MustCompile(`(?m)^ip=([0-9a-fA-F:.]+)\s*$`)
 
 func describe(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {

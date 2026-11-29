@@ -46,6 +46,9 @@ type Instance struct {
 	// selection and stop the entry when the app is explicitly killed.
 	ProxySelector string `json:"proxySelector,omitempty"`
 	ProxyPID      int    `json:"proxyPid,omitempty"`
+	// EgressIP is the exit address observed through ProxyURL at launch. Empty
+	// when the audit probe failed; it never blocks a launch.
+	EgressIP string `json:"egressIp,omitempty"`
 
 	// GuardPID/GuardBackend identify the NetGuard process enforcing strict
 	// networking for this instance. GuardError is runtime-only.

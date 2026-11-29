@@ -44,7 +44,8 @@
 - [x] 平台构造函数：Windows strict → WinDivert P0；其他平台 strict 明确返回 unsupported
 - [ ] 实例身份与进程树抽象完全落到 Orchestrator（当前由 guard 自己跟踪 root PID）
 - [x] Guard 审计（计数）：驱动按 owner 归因 blocked/redirected，双实例各 1、全局 4，互不污染
-- [ ] Guard 审计（出口）：出口 IP / DNS 落点 / 错误明细待接入（当前 status 仍无出口信息）
+- [x] Guard 审计（出口 IP）：启动时经实例代理 CONNECT + TLS 读取 trace 的 `ip=`，写入实例台账 `egressIp`（mock：203.0.113.7；502/拒连留空且不阻塞启动）
+- [ ] Guard 审计（DNS 落点/错误明细）
 - [x] 失败语义：严格模式下 Guard 不可用时 App Desk 在启动前返回 409，不静默降级（API/WebUI 已接）
 
 **完成标准**：接口与数据模型落地，能用一个假 Guard 跑通 preflight→launch→stop 的状态机。
@@ -141,7 +142,7 @@
 - [ ] App 内所有 TCP 请求走各自代理
 - [ ] 代理断开全部失败，不直连
 - [ ] helper/更新器/系统代劳行为记录并明确边界
-- [ ] WebUI 可看到两个实例的 Guard/出口/IP
+- [ ] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，前端展示待做）
 
 ---
 

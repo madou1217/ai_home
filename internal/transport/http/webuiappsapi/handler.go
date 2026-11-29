@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/application/launcher"
 	"github.com/madou1217/ai_home/internal/runtime/appguard"
@@ -359,6 +360,12 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			return nil
 		}
 	}
+	egressIP := ""
+	if proxyURL != "" {
+		probeCtx, cancel := context.WithTimeout(request.Context(), 5*time.Second)
+		egressIP, _ = appproxyhealth.EgressIP(probeCtx, proxyURL)
+		cancel()
+	}
 	mode, err := handler.launcher.OpenWithProxy(request.Context(), app, launchOptions)
 	if err != nil {
 		if earlyGuardPID != 0 {
@@ -374,6 +381,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		proxyURL,
 		string(mode),
 	)
+	instance.EgressIP = egressIP
 	if entry.Selector != "" {
 		instance.ProxySelector = entry.Selector
 		instance.ProxyPID = entry.PID

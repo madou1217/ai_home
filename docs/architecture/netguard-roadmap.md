@@ -268,7 +268,8 @@
 - [deferred] UWP/Claude/Codex 桌面双实例（需应用侧单实例限制与宿主交互验收）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
 - [x] 性能/资源基线（VM，Defender 开启）：2000 次受管 CONNECT+GET 全部成功、总 4387ms、平均 2.2ms；guard 工作集 12.6MB、CPU 2.4s（500 次时瞬时 51.6MB 后回落，无线性增长）；`DEFENDER_AV=True RTP=True`
-- [deferred] 第三方 EDR/杀软兼容与长稳/吞吐压测
+- [x] 第三方内核驱动共存（近似 EDR）：VM 安装 Sysmon64（RUNNING）后重复 2000 次受管请求全部成功（2844ms、1.4ms/次，guard 12.4MB/1s CPU），Defender 实时保护同时开启
+- [deferred] 真实第三方 EDR（CrowdStrike/SentinelOne 等）与更长时长压测
 - [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）
 - [deferred] 分阶段发布与回滚
 

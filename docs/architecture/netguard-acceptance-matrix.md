@@ -78,7 +78,8 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 非交互会话无法激活 UWP；改用交互式计划任务（Session 1）后激活成功。
 - 修复 `ExecutableFor` 从 AUMID 推导 executable 后，Claude 单实例可挂载：实例 `running`、`pids={root}`、`guardActive=true backend=wfp`，proxy 收到 Claude 的 `CONNECT 192.168.3.76:6152`。
 - 第二次启动返回 409 `app_single_instance`（带现有 instanceId），proxy B 无 Claude 流量、无第二个 Guard。
-- 应用为单实例，双实例在此应用上不可行；VM 复验需在 VM 内安装 Claude/Codex。
+- 应用为单实例，双实例在此应用上不可行。
+- VM 安装尝试：官方 exe `exit=4`；`winget download --source msstore` 报 `0x800703f0`（需 Entra）；把宿主 Store 包复制到 VM 后 `Add-AppxPackage -Register` 被拒 `0x80073D19`（Store origin 不能侧载）。VM 需登录 Store/Entra 才能复验。
 
 ## macOS GUI 双实例
 

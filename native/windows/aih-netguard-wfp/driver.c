@@ -918,11 +918,55 @@ AihngCreateClose(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
     return STATUS_SUCCESS;
 }
 
+/* Kernel-side cleanup: a PID that is gone must never keep a protection or a
+ * redirect entry, otherwise PID reuse would inherit them during the user-mode
+ * prune window. */
+static VOID
+AihngProcessNotify(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessId,
+    _In_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
+{
+    ULONG pid = (ULONG)(ULONG_PTR)ProcessId;
+    KIRQL irql;
+    ULONG index;
+
+    UNREFERENCED_PARAMETER(Process);
+    if (CreateInfo != NULL) {
+        return;
+    }
+
+    KeAcquireSpinLock(&g_PidLock, &irql);
+    index = 0;
+    while (index < g_PidCount) {
+        if (g_Pids[index].Pid == pid) {
+            g_Pids[index] = g_Pids[g_PidCount - 1];
+            g_PidCount--;
+        } else {
+            index++;
+        }
+    }
+    KeReleaseSpinLock(&g_PidLock, irql);
+
+    KeAcquireSpinLock(&g_RedirectLock, &irql);
+    index = 0;
+    while (index < g_RedirectCount) {
+        if (g_Redirects[index].ClientPid == pid) {
+            g_Redirects[index] = g_Redirects[g_RedirectCount - 1];
+            g_RedirectCount--;
+        } else {
+            index++;
+        }
+    }
+    KeReleaseSpinLock(&g_RedirectLock, irql);
+}
+
 static VOID
 AihngUnload(_In_ PDRIVER_OBJECT DriverObject)
 {
     UNICODE_STRING symlink;
     UNREFERENCED_PARAMETER(DriverObject);
+    PsSetCreateProcessNotifyRoutineEx(AihngProcessNotify, TRUE);
     AihngUnregisterWfp();
     RtlInitUnicodeString(&symlink, AIHNG_SYMLINK_NAME);
     IoDeleteSymbolicLink(&symlink);
@@ -961,6 +1005,12 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = AihngCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = AihngDeviceControl;
     DriverObject->DriverUnload = AihngUnload;
+
+    status = PsSetCreateProcessNotifyRoutineEx(AihngProcessNotify, FALSE);
+    if (!NT_SUCCESS(status)) {
+        AihngUnload(DriverObject);
+        return status;
+    }
 
     status = AihngRegisterWfp(g_DeviceObject);
     if (!NT_SUCCESS(status)) {

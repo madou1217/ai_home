@@ -24,6 +24,8 @@
   4. 有表项 → 改写目标并 permit。
 - 受管 PID 集合按 owner（guard 进程 PID）分桶：`0x806` ADD_PIDS（先清同 owner 再写入）/ `0x807` DEL_PIDS。多个 guard 共享同一驱动时互不覆盖。
 - 用户态 prune 掉退出的 PID 时，同步发送 DEL_REDIRECT，避免表项泄漏。
+- 内核侧 `PsSetCreateProcessNotifyRoutineEx` 在进程退出时立即清理该 PID 的桶与 redirect 表项；PID 在通知回调完成前不会被复用，因此消除了用户态 250ms 窗口。
+- 使用该 API 的驱动必须以 `/INTEGRITYCHECK` 链接（`IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY`），否则注册返回 `STATUS_ACCESS_DENIED`，`sc start` 表现为错误 5。
 
 ## loopback 豁免（实测关键）
 
@@ -42,9 +44,10 @@
 2. 双实例：client A → `CONNECT 198.18.1.113:80`（proxy A 18081），client B → `CONNECT 198.18.1.114:80`（proxy B 18083）；两端客户端均 `OK`，没有串流。
 3. 生命周期：每个 guard `redirects=1→2`（含子进程），退出后 `count=0 redirects=0`；重复运行不累积。
 4. loopback：驱动加载期间 `TcpClient 127.0.0.1:135/18082` 成功；外部连接不受影响。
+5. 内核清理：探针 `ADD_PIDS(owner=self,pid=self)+ADD_REDIRECT(self)` 后退出，无任何用户态 DEL，2s 后 `count=0 redirects=0`。
 
 ## 仍待完成
 
 - 宿主机（非 VM）部署与 GUI 真机验收。
-- PID 复用与 create-time 的严格内核归因（当前用户态校验 + prune 删除；理论 250ms 窗口）。
+- PID 复用窗口已由内核进程退出通知关闭；用户态 create-time 校验仍保留作双保险。
 - 常驻控制服务与驱动生命周期（当前每 guard 直接持有设备）。

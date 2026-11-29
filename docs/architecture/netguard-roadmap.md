@@ -124,7 +124,7 @@
 - [x] 驱动骨架：PID 集合阻断 + loopback 豁免 + IOCTL 控制面
 - [x] 用户态控制：`internal/runtime/netguard/wfp_windows.go`（设备 IOCTL、PID 并集、250ms 进程树、自动后端选择；交叉编译通过）
 - [x] ALE_CONNECT_REDIRECT per-process/实例重定向（内核 per-PID 表 + owner 分桶，VM 单/双实例端到端通过）
-- [ ] 内核侧实例上下文，避免 PID 复用竞态（当前用户态 create-time 校验 + prune 删除表项；PID 恰好在同一 250ms 窗口复用仍有理论窗口）
+- [x] 内核侧 PID 生命周期：`PsSetCreateProcessNotifyRoutineEx` 在进程退出时立即删除其 PID 桶与 redirect 表项，PID 复用不再依赖 250ms 用户态 prune（构建必须 `/INTEGRITYCHECK`，否则注册返回 `STATUS_ACCESS_DENIED`）
 - [x] 用户态控制面：每 guard 一份 owner PID 桶 + redirect ADD/DEL；Stop/进程 prune 同步清理
 - [ ] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
 - [ ] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）

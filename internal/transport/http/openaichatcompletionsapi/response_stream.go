@@ -18,9 +18,10 @@ var (
 
 // streamFailure 保存传输层补全失败终态所需的安全公开信息。
 type streamFailure struct {
-	status  int
-	code    string
-	message string
+	status       int
+	code         string
+	message      string
+	nonRetryable bool
 }
 
 // responseStream 组合 Renderer、SSE 背压和缺失终态恢复状态。
@@ -132,7 +133,7 @@ func (stream *responseStream) Finish(failure streamFailure) {
 	canonicalFailure, err := inference.NewResponseFailure(
 		failure.code,
 		failure.message,
-		true,
+		!failure.nonRetryable,
 	)
 	if err != nil {
 		return

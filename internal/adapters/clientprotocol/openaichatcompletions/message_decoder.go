@@ -90,8 +90,11 @@ func decodeAssistantMessage(
 	if wireMessage.ToolCallID != nil {
 		return inference.Message{}, invalidField(field + ".tool_call_id")
 	}
+	// Chat clients may serialize absent reasoning/refusal as empty strings
+	// and a tool-only assistant message as empty text or an empty array.
+	// Keep nonempty content and the Canonical nonempty-message invariant.
 	contents := make([]inference.Content, 0, 4+len(wireMessage.ToolCalls))
-	if wireMessage.ReasoningContent != nil {
+	if wireMessage.ReasoningContent != nil && *wireMessage.ReasoningContent != "" {
 		reasoning, err := inference.NewReasoningSummaryContent(*wireMessage.ReasoningContent)
 		if err != nil {
 			return inference.Message{}, invalidField(field + ".reasoning_content")
@@ -103,14 +106,14 @@ func decodeAssistantMessage(
 			wireMessage.Content,
 			inference.RoleAssistant,
 			field+".content",
-			false,
+			len(wireMessage.ToolCalls) > 0,
 		)
 		if err != nil {
 			return inference.Message{}, err
 		}
 		contents = append(contents, decoded...)
 	}
-	if wireMessage.Refusal != nil {
+	if wireMessage.Refusal != nil && *wireMessage.Refusal != "" {
 		refusal, err := inference.NewRefusalContent(*wireMessage.Refusal)
 		if err != nil {
 			return inference.Message{}, invalidField(field + ".refusal")

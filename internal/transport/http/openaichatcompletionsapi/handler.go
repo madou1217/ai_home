@@ -276,6 +276,16 @@ func (handler *Handler) executeStream(
 			message: "Invalid upstream response",
 		})
 	case executionErr != nil:
+		// A deterministic protocol rejection must not be advertised as
+		// transient service failure, which makes clients retry the same body.
+		if inferenceapi.IsRequestNotRepresentable(executionErr) {
+			if !execution.stream.Committed() {
+				writeExecutionError(response, request.Context(), executionErr)
+				return
+			}
+			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_parameter", message: "Request contains a parameter the upstream protocol does not support", nonRetryable: true})
+			return
+		}
 		if rejection, ok := inferenceapi.PluginRejectionOf(executionErr); ok {
 			execution.Finish(streamFailure{status: rejection.Status, code: rejection.Code, message: rejection.Message})
 			return

@@ -114,7 +114,7 @@
 - [ ] NAT 表：原目标 ↔ 本地源端口；回程改写与 checksum 重算
 - [ ] relay 支持 HTTP CONNECT / SOCKS5，连该实例代理入口
 - [ ] MSS/分片/IPv6/窗口缩放边界处理
-- [ ] 外部 UDP/QUIC 默认阻断；必要时 UDP ASSOCIATE
+- [x] 外部 UDP/QUIC 默认阻断（WFP：redirect 仅处理 TCP，UDP 由 ALE_AUTH_CONNECT fail-closed；VM 受保护客户端 loopback UDP 通、外网 UDP blocked+1）
 - [x] 不配置代理的客户端可被透明接管：VM 内 PowerShell TcpClient 直连 198.18.1.113:80，被重定向到实例代理并返回 `HTTP_OK`
 - [ ] 测试：两个同 exe 实例分别 JP/SG，出口 IP 不同
 

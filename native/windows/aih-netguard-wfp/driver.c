@@ -366,6 +366,31 @@ AihngClassifyRedirectCommon(
         }
     }
 
+    /* Only TCP can be redirected; UDP/QUIC must stay with the AUTH layer so a
+     * mapped instance fails closed instead of opening a bogus "redirect". */
+    {
+        const FWPS_INCOMING_VALUE0 *protocol;
+        if (family == 4) {
+            protocol = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_PROTOCOL];
+        } else {
+            protocol = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_PROTOCOL];
+        }
+        if (protocol->value.type != FWP_UINT8 || protocol->value.uint8 != 6) {
+            status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
+            if (NT_SUCCESS(status)) {
+                status = FwpsAcquireWritableLayerDataPointer0(classifyHandle, filter->filterId, 0, &writable, classifyOut);
+                if (NT_SUCCESS(status) && writable != NULL) {
+                    FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
+                }
+                FwpsReleaseClassifyHandle0(classifyHandle);
+            }
+            if (classifyOut != NULL) {
+                classifyOut->actionType = FWP_ACTION_PERMIT;
+            }
+            return;
+        }
+    }
+
     KeAcquireSpinLock(&g_RedirectLock, &redirectIrql);
     for (index = 0; index < g_RedirectCount; index++) {
         if (g_Redirects[index].ClientPid == processId) {

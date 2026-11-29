@@ -22,6 +22,7 @@
   2. 带 redirect records 且已由本句柄重定向 → permit。
   3. 受管 PID 但无表项 → block（fail closed）。
   4. 有表项 → 改写目标并 permit。
+- redirect 仅用于 TCP：classify 先读 `IP_PROTOCOL`，非 6（UDP/QUIC）直接走 apply+permit，交给 ALE_AUTH_CONNECT 按受管 PID fail-closed 阻断；避免给 UDP 打上无效的 localRedirect。
 - 受管 PID 集合按 owner（guard 进程 PID）分桶：`0x806` ADD_PIDS（先清同 owner 再写入）/ `0x807` DEL_PIDS。多个 guard 共享同一驱动时互不覆盖。
 - 用户态 prune 掉退出的 PID 时，同步发送 DEL_REDIRECT，避免表项泄漏。
 - 内核侧 `PsSetCreateProcessNotifyRoutineEx` 在进程退出时立即清理该 PID 的桶与 redirect 表项；PID 在通知回调完成前不会被复用，因此消除了用户态 250ms 窗口。
@@ -50,7 +51,8 @@
 2. 双实例：client A → `CONNECT 198.18.1.113:80`（proxy A 18081），client B → `CONNECT 198.18.1.114:80`（proxy B 18083）；两端客户端均 `OK`，没有串流。
 3. 生命周期：每个 guard `redirects=1→2`（含子进程），退出后 `count=0 redirects=0`；重复运行不累积。
 4. loopback：驱动加载期间 `TcpClient 127.0.0.1:135/18082` 成功；外部连接不受影响。
-5. 内核清理：探针 `ADD_PIDS(owner=self,pid=self)+ADD_REDIRECT(self)` 后退出，无任何用户态 DEL，2s 后 `count=0 redirects=0`。
+5. UDP：受保护客户端 loopback UDP 收到回包；外网 UDP `UDP_EXT_SENT` 后无响应，`blocked +1`、`authBlock +1`、`lastPid=客户端`。
+6. 内核清理：探针 `ADD_PIDS(owner=self,pid=self)+ADD_REDIRECT(self)` 后退出，无任何用户态 DEL，2s 后 `count=0 redirects=0`。
 
 ## 仍待完成
 

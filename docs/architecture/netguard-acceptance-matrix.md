@@ -45,10 +45,10 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 代理隔离：proxy A（18086）只记录 `198.18.1.113` 共 10 次、0 次 `.114`；proxy B（18087）只记录 `.114` 共 7 次、0 次 `.113`。
 - 结束后 desk kill 两个实例，停止测试 server/代理并删除临时 home，未遗留守护进程。
 
-## macOS GUI 双实例（部分）
+## macOS GUI 双实例
 
-- 隔离 server 以 strict_proxy 启动两个 Chrome/Edge：进程参数含各自 `--proxy-server`、独立 `--user-data-dir`、`--app=http://198.18.1.11x/`，guard 记录为 `sandbox-exec`。
-- proxy B（18087）收到 `198.18.1.114` 的重复 GET；proxy A（18086）只有 Chrome 遥测请求，未出现 app URL。停止/重建 profile 后仍复现，未达到双实例都命中的标准，记为部分验收。
+- 隔离 server 以 strict_proxy 启动两个 Chrome：各自 `--proxy-server`、独立 `--user-data-dir`、`--no-first-run --no-default-browser-check --app=http://198.18.1.11x/`，guard 记录为 `sandbox-exec`。
+- proxy A（18086）只收到 `198.18.1.117`（7 次），proxy B（18087）只收到 `198.18.1.118`（9 次），互不串流。首次尝试未命中是因为 Chrome 首启 UI 吞掉了 app URL，增加上述参数后解决。
 
 ## 复现命令
 

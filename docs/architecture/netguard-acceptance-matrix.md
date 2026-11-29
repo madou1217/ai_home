@@ -38,6 +38,13 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | Linux | cgroup+nftables | true | true | true | false | true |
 | Windows（WFP 可用） | wfp | true | true | true | false | true |
 
+## Windows DNS（NRPT + DoH 桥，VM）
+
+- guard `--dns doh_bridge`：运行中 `Get-DnsClientNrptRule` 显示 `DisplayName=AIHNetGuard-nrpt, Namespace={.}, NameServers=127.0.0.1`。
+- `Resolve-DnsName example.com` 在规则生效时超时（未返回真实/fake IP，DNS 不再经 Dnscache 泄漏）；proxy 日志出现 `CONNECT 1.1.1.1:443`（DoH 经代理）。
+- guard 停止后规则移除，`Resolve-DnsName` 恢复（返回 198.18.0.192）。
+- 限制：NRPT 为系统级，活跃期间影响所有应用；测试代理不能完成真实 DoH，因此只验证了不泄漏与代理路径。
+
 ## 常驻 guard 服务（VM）
 
 - `aih-netguard serve --listen 127.0.0.1:18100 --token-file ...` 启动后单进程持有 WFP 驱动。

@@ -27,6 +27,12 @@ type DoHBridge struct {
 //
 // proxyURL is the instance proxy (HTTP CONNECT); dohURL must be an https URL.
 func NewDoHBridge(proxyURL, dohURL string) (*DoHBridge, error) {
+	return NewDoHBridgeOn(proxyURL, dohURL, "127.0.0.1:0")
+}
+
+// NewDoHBridgeOn starts the bridge on a specific loopback address. Windows
+// NRPT requires UDP port 53, so that mode passes 127.0.0.1:53.
+func NewDoHBridgeOn(proxyURL, dohURL, listenAddr string) (*DoHBridge, error) {
 	proxy, err := url.Parse(proxyURL)
 	if err != nil || proxy.Host == "" {
 		return nil, errors.New("DNS 桥需要有效的代理 URL")
@@ -35,7 +41,7 @@ func NewDoHBridge(proxyURL, dohURL string) (*DoHBridge, error) {
 	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" {
 		return nil, errors.New("DNS 桥需要有效的 HTTPS DoH 地址")
 	}
-	listener, err := net.ListenPacket("udp", "127.0.0.1:0")
+	listener, err := net.ListenPacket("udp", listenAddr)
 	if err != nil {
 		return nil, err
 	}

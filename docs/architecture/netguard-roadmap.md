@@ -79,7 +79,7 @@
 - [deferred] IPv6 外部流量归因/阻断（代码已实现 AF_INET6 TCP/UDP owner table 与 IPv6 扩展头解析；该真机无全局 IPv6 地址，未验收）
 - [deferred] ICMP/raw IP 归因（NETWORK 层无法按 PID 归因，未阻断）
 - [x] 直接可执行启动（含 Chromium 解析出的 exe）用 `CREATE_SUSPENDED`：`applaunch.HoldFor` 内先启动 guard 挂上 PID，再 `NtResumeProcess`；VM harness 证明恢复前子进程未执行、首条连接经实例代理（`CONNECT 198.18.1.113:80`）。Shell/UWP 激活无法挂起，仍为 post-attach，已文档化为边界
-- [deferred] DNS 经 Dnscache 的归因（Windows DNS 客户端在 svchost 中发包，按 PID 阻断无法覆盖；Phase 5 处理）
+- [x] Windows DNS 严格（opt-in `--dns doh_bridge`）：guard 活跃时添加 NRPT `Namespace "." → 127.0.0.1` + 本地 DoH 桥（127.0.0.1:53）经实例代理转发；VM 实测规则生效、系统解析超时（不再返回真实 IP）、proxy 记录 `CONNECT 1.1.1.1:443`，停止后规则移除且解析恢复。**注意：NRPT 是系统级，guard 活跃期间所有应用共用，需要单实例/显式选择**
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
 
@@ -207,7 +207,7 @@
 - [x] 结论：Windows/macOS 无法用当前按 PID 的 guard 阻断 DNS。真机：受保护进程 `Resolve-DnsName` 成功，DNS 包来自 svchost（pid 5988/10888），不在实例集合；macOS sandbox 连 `(deny mach-lookup)` 也仍能解析。必须用 WFP NRPT/DNS 策略或 Network Extension
 - [x] 代理端域名解析验证：DoH over HTTP CONNECT 真机通过（Linux）
 - [deferred] 本地 DoH/DoT 桥：DNS 流量走代理（兼容档）
-- [deferred] Windows Dnscache 特殊处理（macOS 侧已由 sandbox 规则解决：deny network* + 单独拒绝 mDNSResponder socket）
+- [x] Windows Dnscache：改用 NRPT + 本地 DoH 桥（系统级、guard 活跃期间），VM 实测不再泄漏；macOS 已由 sandbox 规则解决
 - [deferred] 出口 IP/国家与 DNS 落点一致性验证
 - [deferred] CLI/GUI 的 DNS 泄漏验收
 

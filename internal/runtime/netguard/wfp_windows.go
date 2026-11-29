@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +61,7 @@ type WFPGuard struct {
 	status    GuardStatus
 	dnsBridge *DoHBridge
 
+	nrptRule          string
 	redirectListener  net.Listener
 	redirectPort      uint16
 	redirectListener6 net.Listener
@@ -272,17 +274,22 @@ func (guard *WFPGuard) Start(context.Context) error {
 		}
 	}
 	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
-		bridge, err := NewDoHBridge(guard.options.ProxyURL, "https://1.1.1.1/dns-query")
+		// NRPT can only point at an IP (implicit UDP 53), so the bridge must
+		// own 127.0.0.1:53 while the rule is active.
+		bridge, err := NewDoHBridgeOn(guard.options.ProxyURL, "https://1.1.1.1/dns-query", "127.0.0.1:53")
 		if err != nil {
 			guard.status.Active = false
-			if guard.dnsBridge != nil {
-				_ = guard.dnsBridge.Close()
-				guard.dnsBridge = nil
-			}
+			return err
+		}
+		rule := "AIHNetGuard-" + sanitizeRuleName(guard.options.InstanceID)
+		if err := addNRPTRule(context.Background(), rule); err != nil {
+			_ = bridge.Close()
+			guard.status.Active = false
 			return err
 		}
 		guard.dnsBridge = bridge
-		guard.status.DNSAddr = bridge.Addr()
+		guard.nrptRule = rule
+		guard.status.DNSAddr = "127.0.0.1:53"
 	}
 	guard.mu.Unlock()
 	return nil
@@ -666,6 +673,14 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = guard.redirectListener6.Close()
 		guard.redirectListener6 = nil
 	}
+	if guard.nrptRule != "" {
+		deleteNRPTRule(guard.nrptRule)
+		guard.nrptRule = ""
+	}
+	if guard.dnsBridge != nil {
+		_ = guard.dnsBridge.Close()
+		guard.dnsBridge = nil
+	}
 	guard.redirectPort = 0
 	guard.redirectPort6 = 0
 	guard.pids = make(map[int]uint64)
@@ -678,6 +693,40 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = controller.applyUnion()
 	}
 	return nil
+}
+
+// sanitizeRuleName keeps letters/digits/-_ for a netsh rule name.
+func sanitizeRuleName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "default"
+	}
+	mapped := strings.Map(func(symbol rune) rune {
+		switch {
+		case symbol >= 'a' && symbol <= 'z', symbol >= 'A' && symbol <= 'Z',
+			symbol >= '0' && symbol <= '9', symbol == '-', symbol == '_':
+			return symbol
+		}
+		return '-'
+	}, raw)
+	if len(mapped) > 48 {
+		mapped = mapped[:48]
+	}
+	return mapped
+}
+
+func addNRPTRule(ctx context.Context, name string) error {
+	script := fmt.Sprintf("Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -DisplayName '%s' -Comment 'aih-netguard'", name)
+	command := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	if output, err := command.CombinedOutput(); err != nil {
+		return fmt.Errorf("添加 NRPT 规则失败: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func deleteNRPTRule(name string) {
+	script := fmt.Sprintf("Get-DnsClientNrptRule | Where-Object { $_.DisplayName -eq '%s' } | Remove-DnsClientNrptRule -Force", name)
+	_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
 }
 
 func (guard *WFPGuard) Status() GuardStatus {

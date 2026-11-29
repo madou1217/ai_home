@@ -115,7 +115,7 @@
 - [ ] relay 支持 HTTP CONNECT / SOCKS5，连该实例代理入口
 - [ ] MSS/分片/IPv6/窗口缩放边界处理
 - [ ] 外部 UDP/QUIC 默认阻断；必要时 UDP ASSOCIATE
-- [ ] 测试：不配置代理的 GUI App 也能被透明接管
+- [x] 不配置代理的客户端可被透明接管：VM 内 PowerShell TcpClient 直连 198.18.1.113:80，被重定向到实例代理并返回 `HTTP_OK`
 - [ ] 测试：两个同 exe 实例分别 JP/SG，出口 IP 不同
 
 ### 2.3 P2：WFP callout 产品化（C/C++）
@@ -129,7 +129,7 @@
 - [ ] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
 - [ ] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）
 - [ ] EDR/杀软兼容测试
-- [x] 当前默认决策：WFP 驱动可用时优先，否则 WinDivert；WFP 加载验收后再最终定稿
+- [x] 默认决策：WFP 驱动可用时优先，否则 WinDivert；App Desk 严格启动优先探测 WFP，并自动为 WFP guard 设置 `AIH_NETGUARD_TRANSPARENT=1`（GUI 应用无需配置代理参数）
 
 ### 2.4 Windows GUI 验收
 
@@ -266,7 +266,7 @@
 | 代理断链 fail closed | 高 | 85% | ✅ 基础完成 |
 | 进程归属 / 结束家族 / 孤儿回收 | 高 | 85% | ✅ 基础完成 |
 | 严格进程级网络控制（跨平台） | 中 | 40% | 🚧 Phase 1/2/3 |
-| Windows per-instance GUI（JP/SG） | WFP per-PID 透明重定向：VM 单实例 + 双实例（不同代理端口/目标）端到端通过；待宿主机部署与 GUI 真机 | 85% | 🚧 Phase 2 |
+| Windows per-instance GUI（JP/SG） | WFP per-PID 透明重定向：VM 单/双实例与无代理客户端端到端通过；App Desk 已接 WFP+透明默认；待宿主机 GUI 真机 | 88% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
 | macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
 | Linux CLI/GUI strict | cgroup 阻断 + Xvfb GUI 进程树真机通过 | 35% | 🚧 Phase 4 |

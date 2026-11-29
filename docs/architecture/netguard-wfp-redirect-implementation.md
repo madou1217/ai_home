@@ -38,6 +38,12 @@
 - `SIO_QUERY_WFP_CONNECTION_REDIRECT_RECORDS` 仍可用于诊断，但 **不要** `SIO_SET_...` 到代理/relay 的出站 socket：带 records 连接 loopback 代理会被 WFP 拒绝（10013）。
 - per-PID 语义下代理进程本身不受管，AUTH/permit 过滤器已放行，无需借用 records 身份。
 
+## App Desk 集成
+
+- `appguard` 在 Windows 先探测 `netguard.WFPDeviceAvailable()`：可用则后端 `wfp`，否则回落到 WinDivert。
+- 后端为 `wfp` 时 `appguard.Start` 自动注入 `AIH_NETGUARD_TRANSPARENT=1`，桌面应用无需支持 `--proxy-server` 也能被该实例的代理接管。
+- CLI 直接运行 `aih-netguard` 仍默认阻断模式，透明重定向需显式 `AIH_NETGUARD_TRANSPARENT=1`，便于诊断与回退。
+
 ## 验收证据（Win10 19044 Hyper-V VM，2026-11-29）
 
 1. 单实例：受保护客户端 `HTTP_OK`，mock proxy 记录 `REQ CONNECT 198.18.1.113:80`。

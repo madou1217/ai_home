@@ -4,6 +4,12 @@ package netguard
 
 import "fmt"
 
+// WFPDeviceAvailable reports whether the kernel driver device can be opened
+// by this process, so callers can prefer WFP without duplicating the probe.
+func WFPDeviceAvailable() bool {
+	return wfpDeviceAvailable()
+}
+
 // New returns the Windows guard.
 //
 // Strict mode prefers the WFP callout driver when its device is available

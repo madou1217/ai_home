@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/netguard"
 )
 
 // ErrUnsupported means this platform cannot enforce strict GUI networking yet.
@@ -76,6 +78,11 @@ func Start(spec Spec) (int, string, error) {
 	}
 	command := exec.Command(binary, args...)
 	command.Env = append(os.Environ(), "AIH_NETGUARD_BACKEND="+backend)
+	if backend == "wfp" {
+		// Strict desktop apps rarely accept proxy flags; let the WFP guard
+		// redirect their TCP transparently to this instance's proxy.
+		command.Env = append(command.Env, "AIH_NETGUARD_TRANSPARENT=1")
+	}
 	if logPath := strings.TrimSpace(spec.LogPath); logPath != "" {
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 			return 0, "", err
@@ -151,8 +158,11 @@ func backendFor(binary string) (string, error) {
 		if dll == "" {
 			dll = filepath.Join(filepath.Dir(binary), "WinDivert.dll")
 		}
+		if netguard.WFPDeviceAvailable() {
+			return "wfp", nil
+		}
 		if _, err := os.Stat(dll); err != nil {
-			return "", fmt.Errorf("%w: 找不到 WinDivert.dll（应与 aih-netguard.exe 同目录）", ErrUnavailable)
+			return "", fmt.Errorf("%w: 找不到 WinDivert.dll 且 WFP 驱动不可用", ErrUnavailable)
 		}
 		return "windivert", nil
 	case "linux":

@@ -35,6 +35,11 @@ func (decodeError *DecodeError) Error() string {
 	return fmt.Sprintf("%v: %s", decodeError.kind, decodeError.field)
 }
 
+// Field returns only the decoder-generated schema path, never a field value.
+func (decodeError *DecodeError) Field() string {
+	return decodeError.field
+}
+
 // Unwrap 允许调用方使用 errors.Is 判断错误类别。
 func (decodeError *DecodeError) Unwrap() error {
 	return decodeError.kind

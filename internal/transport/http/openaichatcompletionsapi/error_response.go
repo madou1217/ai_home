@@ -58,33 +58,23 @@ func writeRequestError(response http.ResponseWriter, err error) {
 
 // writeDecodeError 映射 Adapter 的安全错误类别，不回显字段值。
 func writeDecodeError(response http.ResponseWriter, err error) {
+	var decoded *openaichatcompletions.DecodeError
+	var param *string
+	if errors.As(err, &decoded) {
+		field := decoded.Field()
+		if field != "" {
+			param = &field
+		}
+	}
 	switch {
 	case errors.Is(err, openaichatcompletions.ErrUnsupportedFeature):
 		inferenceapi.MarkDecodeRejected(response)
-		writeAPIError(
-			response,
-			http.StatusBadRequest,
-			"invalid_request_error",
-			"unsupported_feature",
-			"Request feature is not supported",
-		)
+		writeAPIErrorParam(response, http.StatusBadRequest, "invalid_request_error", "unsupported_feature", "Request feature is not supported", param)
 	case errors.Is(err, openaichatcompletions.ErrInvalidChatCompletionsRequest):
 		inferenceapi.MarkDecodeRejected(response)
-		writeAPIError(
-			response,
-			http.StatusBadRequest,
-			"invalid_request_error",
-			"invalid_request",
-			"Invalid request",
-		)
+		writeAPIErrorParam(response, http.StatusBadRequest, "invalid_request_error", "invalid_request", "Invalid request", param)
 	default:
-		writeAPIError(
-			response,
-			http.StatusInternalServerError,
-			"server_error",
-			"invalid_protocol_adapter",
-			"Request decoder is unavailable",
-		)
+		writeAPIError(response, http.StatusInternalServerError, "server_error", "invalid_protocol_adapter", "Request decoder is unavailable")
 	}
 }
 
@@ -220,10 +210,15 @@ func writeAPIError(
 	code string,
 	message string,
 ) {
+	writeAPIErrorParam(response, status, errorType, code, message, nil)
+}
+
+func writeAPIErrorParam(response http.ResponseWriter, status int, errorType, code, message string, param *string) {
 	data, err := json.Marshal(apiErrorResponse{
 		Error: apiErrorView{
 			Message: message,
 			Type:    errorType,
+			Param:   param,
 			Code:    code,
 		},
 	})

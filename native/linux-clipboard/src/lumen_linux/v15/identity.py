@@ -17,7 +17,7 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from ..capabilities import Gdk, Gio, Gtk
-from ..models import ClipboardItem
+from ..models import Classifier, ClipboardItem
 from .tokens import ColorRGBA, V15Color
 
 
@@ -265,21 +265,87 @@ _DB_EXTS = frozenset({"db", "sqlite", "sqlite3", "mdb"})
 _PKG_EXTS = frozenset({"dmg", "pkg", "exe", "msi", "appimage", "deb", "rpm", "apk", "flatpak", "snap"})
 _PLAIN_TEXT_EXTS = frozenset({"txt", "log"})
 
+_MIME_TO_LANG: dict[str, str] = {
+    "application/json": "json",
+    "text/json": "json",
+    "application/ld+json": "json",
+    "application/javascript": "js",
+    "text/javascript": "js",
+    "application/x-javascript": "js",
+    "application/typescript": "ts",
+    "text/typescript": "ts",
+    "text/x-typescript": "ts",
+    "text/css": "css",
+    "text/html": "html",
+    "image/svg+xml": "svg",
+    "application/xml": "xml",
+    "text/xml": "xml",
+    "application/sql": "sql",
+    "text/sql": "sql",
+    "text/x-sql": "sql",
+    "application/x-yaml": "yaml",
+    "application/yaml": "yaml",
+    "text/yaml": "yaml",
+    "text/x-yaml": "yaml",
+    "text/markdown": "md",
+    "text/x-markdown": "md",
+    "application/x-sh": "sh",
+    "text/x-shellscript": "sh",
+    "application/x-shellscript": "sh",
+    "text/x-python": "py",
+    "application/x-python-code": "py",
+    "text/x-go": "go",
+    "text/x-csharp": "cs",
+    "text/x-rustsrc": "rs",
+    "text/x-java-source": "java",
+    "text/x-c": "c",
+    "text/x-c++": "cpp",
+    "text/x-php": "php",
+    "application/x-httpd-php": "php",
+    "text/x-diff": "diff",
+    "text/x-patch": "diff",
+}
+
 # High-confidence structural regexes (§18.1: never misclassify chat prose as code)
-_RE_SHEBANG_BASH = re.compile(r"^#![^\n]*(?:bash|/sh\b)", re.M)
+_RE_SHEBANG_BASH = re.compile(r"^#![^\n]*(?:bash|/sh\b|\benv\s+sh\b)", re.M)
 _RE_SHEBANG_ZSH = re.compile(r"^#![^\n]*zsh\b", re.M)
 _RE_SHEBANG_FISH = re.compile(r"^#![^\n]*fish\b", re.M)
 _RE_SHEBANG_PY = re.compile(r"^#![^\n]*python", re.M)
+_RE_SHEBANG_NODE = re.compile(r"^#![^\n]*\bnode\b", re.M)
 _RE_PHP = re.compile(r"^\s*<\?php\b|\bnamespace\s+\w+\\\w+")
 _RE_GO_PKG = re.compile(r"^\s*package\s+\w+", re.M)
-_RE_GO_FUNC = re.compile(r"\bfunc\s+(?:\([^)]+\)\s*)?\w+\s*\(")
-_RE_RUST = re.compile(r"\b(?:pub\s+)?fn\s+\w+\s*\(|\buse\s+\w+::")
+_RE_GO_FUNC = re.compile(r"^\s*func\s+(?:\([^)]+\)\s*)?[A-Za-z_]\w*\s*\(", re.M)
+_RE_RUST = re.compile(r"\b(?:pub\s+)?(?:async\s+)?fn\s+\w+\s*\(|\buse\s+\w+::")
 _RE_SQL = re.compile(
-    r"\b(?:SELECT\s+.+\s+FROM\s+\w+|INSERT\s+INTO\s+\w+|CREATE\s+TABLE\s+\w+|UPDATE\s+\w+\s+SET\s+\w+)\b",
-    re.I | re.S,
+    r'^\s*(?:'
+    r'SELECT\s+(?:\*|(?:DISTINCT\s+)?[A-Za-z_"`\[][\w.*"`\[\],()\s]{0,180}?)\s+FROM\s+'
+    r'(?!(?:the|your|this|our|a|an|my|their|his|her)\b)[`"\[]?[A-Za-z_][\w.]*'
+    r'|INSERT\s+INTO\s+[`"\[]?[A-Za-z_][\w.]*'
+    r'|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|INDEX|DATABASE|FUNCTION)\s+[`"\[]?[A-Za-z_][\w.]*'
+    r'|UPDATE\s+[`"\[]?[A-Za-z_][\w.]*\s+SET\s+[`"\[]?[A-Za-z_]'
+    r'|DELETE\s+FROM\s+[`"\[]?[A-Za-z_][\w.]*'
+    r'|ALTER\s+TABLE\s+[`"\[]?[A-Za-z_][\w.]*'
+    r'|DROP\s+TABLE\s+[`"\[]?[A-Za-z_][\w.]*'
+    r'|WITH\s+[A-Za-z_]\w*\s+AS\s*\('
+    r')',
+    re.I | re.M,
 )
-_RE_PY = re.compile(r"^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*from\s+[A-Za-z0-9_.]+\s+import\s+[A-Za-z0-9_*]+", re.M)
+_RE_TRUNCATED_JSON = re.compile(r'^(?:\{\s*"[^"\r\n]{1,64}"\s*:|\[\s*\{\s*"[^"\r\n]{1,64}"\s*:)')
+_RE_PY = re.compile(
+    r"^\s*(?:async\s+)?def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?\s*:|"
+    r"^\s*from\s+[A-Za-z0-9_.]+\s+import\s+[A-Za-z0-9_*]+",
+    re.M,
+)
+_RE_PY_IMPORT = re.compile(r"^\s*import\s+[A-Za-z_][A-Za-z0-9_.]*(?:\s+as\s+\w+)?\s*$", re.M)
+_RE_PY_BODY = re.compile(
+    r"^\s*(?:def\s+\w+\s*\(|class\s+\w+|for\s+\w[\w,\s]*\s+in\s+|if\s+__name__\s*==)",
+    re.M,
+)
 _RE_SH = re.compile(r"^\s*(?:set\s+-[euo]+|export\s+[A-Z_][A-Z0-9_]*=|for\s+\w+\s+in\s+.+;\s*do\b)", re.M)
+_RE_SH_CMD_LINE = re.compile(
+    r"^\s*(?:sudo|git|docker|kubectl|npm|pnpm|yarn|pip3?|python3?|curl|wget|chmod|chown|mkdir|rm|cp|mv|cd|pkill|systemctl|brew|apt|dotnet|cargo|go\s+(?:run|build|test|mod|get))\s+\S+",
+    re.M,
+)
 _RE_SWIFT = re.compile(
     r"^\s*import\s+(?:AppKit|Foundation|SwiftUI|UIKit|CoreGraphics|QuartzCore)\b|"
     r"^\s*(?:final\s+|public\s+|private\s+|internal\s+)?(?:struct|class|enum|protocol)\s+[A-Z]\w*[^{]*\{|"
@@ -298,6 +364,10 @@ _RE_CSS = re.compile(
 )
 _RE_SVG = re.compile(r"^\s*<svg\b", re.I)
 _RE_HTML = re.compile(r"^\s*(?:<!doctype\s+html|<html\b)", re.I)
+_RE_HTML_FRAG = re.compile(
+    r"^\s*<(?:div|span|section|article|main|header|footer|nav|button|form|table|ul|ol|p|h[1-6]|script|style|template)\b[^>]*>[\s\S]*</[a-zA-Z][\w-]*>\s*$",
+    re.I,
+)
 _RE_XML = re.compile(r"^\s*<\?xml\b", re.I)
 _RE_MD_HEAD = re.compile(r"^\s*#\s+\S", re.M)
 _RE_MD_SEC = re.compile(r"\n\s*(?:##\s|\*\*|```)")
@@ -305,7 +375,9 @@ _RE_C_INC = re.compile(r"^\s*#include\s*<[^>]+>", re.M)
 _RE_CPP = re.compile(r"\bstd::|\bnamespace\s+\w+")
 _RE_YAML_KEY = re.compile(r"^[a-zA-Z_][\w-]*:\s*$", re.M)
 _RE_YAML_IND = re.compile(r"^\s{2,}[a-zA-Z_][\w-]*:\s+\S", re.M)
+_RE_YAML_FLAT_LINE = re.compile(r"^[a-zA-Z_][\w.-]*:\s+(?:[^\s#].*)$", re.M)
 _RE_JAVA = re.compile(r"^\s*public\s+(?:final\s+)?class\s+[A-Z]\w*\s*\{", re.M)
+_RE_JAVA_STRONG = re.compile(r"^\s*(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?class\s+[A-Z]\w*", re.M)
 _RE_CS = re.compile(r"^\s*using\s+System(?:\.\w+)*;|public\s+class\s+[A-Z]\w*.*\{\s*get;", re.M)
 _RE_KT = re.compile(r"^\s*data\s+class\s+[A-Z]\w*\s*\(|^\s*fun\s+\w+\s*\([^)]*\)\s*(?:=|\{)", re.M)
 _RE_RB = re.compile(r"^\s*def\s+\w+(?:\([^)]*\))?\s*\n[\s\S]*\n\s*end\s*$", re.M)
@@ -437,6 +509,15 @@ class V15ContentIdentityRegistry:
                 light_color_hex="#368e9c",
             )
 
+        if kind == "code":
+            trimmed = item.effective_text.strip()
+            lang = (
+                self.detect_high_confidence_code_language(trimmed)
+                or self._resolve_code_language_from_mime(mime)
+                or "unknown"
+            )
+            return self._make_code(lang, confidence="confirmed", availability=avail)
+
         if kind == "file":
             if len(item.files) > 1:
                 return self.identity_for_file_collection(item.files, materialized=item.materialized)
@@ -485,6 +566,10 @@ class V15ContentIdentityRegistry:
         lang = self.detect_high_confidence_code_language(trimmed)
         if lang is not None:
             return self._make_code(lang, confidence="probable")
+
+        mime_lang = self._resolve_code_language_from_mime(mime)
+        if mime_lang is not None:
+            return self._make_code(mime_lang, confidence="confirmed")
 
         return self._make_text(confidence="confirmed")
 
@@ -640,12 +725,25 @@ class V15ContentIdentityRegistry:
                 ContentFamily.DOCUMENT, "csv", None, "confirmed", "csv", "CSV 表格",
                 LogicalCategory.DOCUMENT, "csv", avail, "#4b957f",
             )
+        mime_lang = self._resolve_code_language_from_mime(m)
+        if mime_lang is not None:
+            return self._make_code(mime_lang, confidence="confirmed", availability=avail)
         return self._make_unknown_file("unsupported")
 
-    def detect_high_confidence_code_language(self, content: str) -> Optional[str]:
-        if not content or len(content) < 8:
+    @staticmethod
+    def _resolve_code_language_from_mime(mime: str) -> Optional[str]:
+        if not mime:
             return None
-        sample = content[:12000]
+        core = mime.split(";", 1)[0].strip().lower()
+        return _MIME_TO_LANG.get(core)
+
+    def detect_high_confidence_code_language(self, content: str) -> Optional[str]:
+        trimmed = (content or "").strip()
+        if len(trimmed) < 6:
+            return None
+        sample = trimmed[:12000]
+
+        # Single-line or multi-line unambiguous headers / structured formats
         if _RE_SHEBANG_BASH.search(sample):
             return "sh"
         if _RE_SHEBANG_ZSH.search(sample):
@@ -654,6 +752,8 @@ class V15ContentIdentityRegistry:
             return "fish"
         if _RE_SHEBANG_PY.search(sample):
             return "py"
+        if _RE_SHEBANG_NODE.search(sample):
+            return "js"
         if _RE_PHP.search(sample):
             return "php"
         if _RE_SVG.search(sample):
@@ -662,51 +762,80 @@ class V15ContentIdentityRegistry:
             return "html"
         if _RE_XML.search(sample):
             return "xml"
+        if _RE_SQL.search(sample):
+            return "sql"
+
+        # Valid complete JSON object or array (single-line or multi-line)
+        if (sample.startswith("{") and sample.endswith("}")) or (
+            sample.startswith("[") and sample.endswith("]")
+        ):
+            try:
+                parsed = json.loads(sample)
+                if isinstance(parsed, dict):
+                    return "json"
+                if isinstance(parsed, list) and parsed and (
+                    len(parsed) >= 2
+                    or isinstance(parsed[0], (dict, list, str, bool))
+                    or parsed[0] is None
+                ):
+                    return "json"
+            except Exception:
+                pass
+
+        # Truncated JSON previews (e.g. /items list preview truncated before closing '}')
+        if len(sample) >= 12 and _RE_TRUNCATED_JSON.search(sample):
+            return "json"
+
+        # Single-line high-confidence declarations (still safe against chat prose)
+        if _RE_JAVA_STRONG.search(sample):
+            return "java"
+        if _RE_GO_FUNC.search(sample) and "{" in sample:
+            return "go"
+        if _RE_RUST.search(sample):
+            return "rs"
+        if _RE_TS.search(sample):
+            return "ts"
+        if _RE_JS.search(sample):
+            return "js"
+        if _RE_PY.search(sample):
+            return "py"
+        if _RE_CS.search(sample):
+            return "cs"
+
+        # Require multi-line structure for remaining heuristics so prose stays plain text
+        if "\n" not in sample:
+            return None
+
         if _RE_DIFF.search(sample):
             return "diff"
         if _RE_DOCKER.search(sample):
             return "docker"
         if _RE_MAKE.search(sample):
             return "make"
+        if _RE_C_INC.search(sample):
+            return "cpp" if _RE_CPP.search(sample) else "c"
         if _RE_GO_PKG.search(sample) and _RE_GO_FUNC.search(sample):
             return "go"
-        if _RE_RUST.search(sample):
-            return "rs"
-        if _RE_SQL.search(sample):
-            return "sql"
-        if _RE_PY.search(sample):
-            return "py"
-        if _RE_SH.search(sample):
-            return "sh"
         if _RE_SWIFT.search(sample):
             return "swift"
-        if _RE_JAVA.search(sample):
-            return "java"
-        if _RE_CS.search(sample):
-            return "cs"
+        if _RE_PY_IMPORT.search(sample) and _RE_PY_BODY.search(sample):
+            return "py"
+        if _RE_SH.search(sample) or len(_RE_SH_CMD_LINE.findall(sample)) >= 2:
+            return "sh"
         if _RE_KT.search(sample):
             return "kt"
+        if _RE_JAVA.search(sample):
+            return "java"
         if _RE_DART.search(sample):
             return "dart"
         if _RE_LUA.search(sample):
             return "lua"
         if _RE_RB.search(sample):
             return "rb"
-        if _RE_C_INC.search(sample):
-            return "cpp" if _RE_CPP.search(sample) else "c"
-        if _RE_TS.search(sample):
-            return "ts"
-        if _RE_JS.search(sample):
-            return "js"
-        if sample.lstrip().startswith(("{", "[")) and "\n" in sample:
-            try:
-                parsed = json.loads(sample)
-                if isinstance(parsed, (dict, list)):
-                    return "json"
-            except Exception:
-                pass
         if _RE_CSS.search(sample):
             return "css"
+        if _RE_HTML_FRAG.search(sample):
+            return "html"
         if _RE_GQL.search(sample):
             return "graphql"
         if _RE_MD_HEAD.search(sample) and _RE_MD_SEC.search(sample):
@@ -715,6 +844,10 @@ class V15ContentIdentityRegistry:
             return "toml"
         if _RE_YAML_KEY.search(sample) and _RE_YAML_IND.search(sample):
             return "yaml"
+        if "。" not in sample and len(_RE_YAML_FLAT_LINE.findall(sample)) >= 3:
+            return "yaml"
+        if "{" in sample and "}" in sample and ";" in sample and Classifier.looks_like_code(sample):
+            return "unknown"
         return None
 
     def _make_code(self, lang: str, confidence: str = "confirmed", availability: str = "ready") -> ContentIdentity:

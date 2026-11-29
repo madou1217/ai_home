@@ -31,7 +31,7 @@ from .library_tokens import (
     V15LibraryViewMode,
 )
 from .materials import append_rounded_border, append_rounded_shadow, css_gradient_points, make_rounded_rect
-from .orbit_rail import highlight_code_pango_markup
+from .orbit_rail import V15CodeWellWidget
 from .tokens import ColorRGBA, V15Color, V15Motion, make_gsk_stop
 
 
@@ -1061,19 +1061,16 @@ class _V15LibraryGalleryCard(Gtk.Widget):
                 self._body_slot.append(pic)
                 return
 
-        if ident.family == ContentFamily.CODE:
-            lbl = Gtk.Label()
-            lbl.set_xalign(0.0)
-            lbl.set_yalign(0.0)
-            lbl.set_wrap(True)
-            lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            lbl.set_lines(5)
-            lbl.set_max_width_chars(24)
-            lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            snippet = "\n".join((item.effective_text or item.preview or "").splitlines()[:6])
-            lbl.set_markup(f'<span font_family="monospace" size="9500">{highlight_code_pango_markup(snippet, ident.language or "")}</span>')
-            box = _V15GalleryCodeWell(lbl, self._is_dark)
-            self._body_slot.append(box)
+        if ident.family == ContentFamily.CODE or ident.subtype == "csv":
+            title_lbl = Gtk.Label(label=item.display_title or ident.display_name)
+            title_lbl.add_css_class("v15-lib-row-title")
+            title_lbl.set_xalign(0.0)
+            title_lbl.set_single_line_mode(True)
+            title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            self._body_slot.append(title_lbl)
+            snippet = item.effective_text or item.preview or item.display_title or ""
+            lang = "csv" if ident.subtype == "csv" else (ident.language or "unknown")
+            self._body_slot.append(V15CodeWellWidget(snippet, lang, max_lines=6))
             return
 
         if ident.family == ContentFamily.LINK or item.kind == "link" or item.kind == "image":
@@ -1151,40 +1148,6 @@ class _V15GallerySwatch(Gtk.Widget):
         snapshot.translate(Graphene.Point().init(10.0 - float(log.x), h - 10.0 - float(log.height) - float(log.y)))
         snapshot.append_layout(layout, fg.to_gdk())
         snapshot.restore()
-
-
-class _V15GalleryCodeWell(Gtk.Widget):
-    def __init__(self, child: Gtk.Widget, is_dark: bool) -> None:
-        super().__init__()
-        self.set_layout_manager(Gtk.BinLayout())
-        self.set_hexpand(True)
-        self.set_vexpand(True)
-        self._is_dark = is_dark
-        child.set_margin_top(6)
-        child.set_margin_bottom(6)
-        child.set_margin_start(8)
-        child.set_margin_end(8)
-        self._child: Optional[Gtk.Widget] = child
-        self._child.set_parent(self)
-
-    def do_dispose(self) -> None:
-        if self._child is not None:
-            self._child.unparent()
-            self._child = None
-        Gtk.Widget.do_dispose(self)
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        w = float(self.get_width())
-        h = float(self.get_height())
-        if w < 8.0 or h < 8.0:
-            return
-        p = V15LibTokens.palette(self._is_dark)
-        rr = make_rounded_rect(0.0, 0.0, w, h, 8.0)
-        snapshot.push_rounded_clip(rr)
-        snapshot.append_color(p.code_well_bg.to_gdk(), Graphene.Rect().init(0.0, 0.0, w, h))
-        if self._child is not None:
-            self.snapshot_child(self._child, snapshot)
-        snapshot.pop()
 
 
 # ---------------------------------------------------------------------------

@@ -127,6 +127,104 @@ def _request_pdf_first_page_thumbnail(
 
 
 # ---------------------------------------------------------------------------
+# Async Code-File Snippet Coordinator (Bounded UTF-8 Read; Non-Blocking)
+# ---------------------------------------------------------------------------
+
+_CODE_SNIPPET_MAX_LOCAL_BYTES: int = 2 * 1024 * 1024
+_CODE_SNIPPET_MAX_REMOTE_BYTES: int = 512 * 1024
+_CODE_SNIPPET_READ_BYTES: int = 4096
+_CODE_SNIPPET_CACHE_LIMIT: int = 64
+_CODE_SNIPPET_CACHE: dict[str, str] = {}
+_CODE_SNIPPET_FAILED: set[str] = set()
+_CODE_SNIPPET_PENDING: dict[str, list[Callable[[Optional[str]], None]]] = {}
+
+
+def _decode_bounded_text_snippet(raw: bytes) -> Optional[str]:
+    if not raw:
+        return None
+    chunk = raw[:_CODE_SNIPPET_READ_BYTES]
+    if b"\x00" in chunk:
+        return None
+    text = chunk.decode("utf-8", errors="replace").lstrip("\ufeff")
+    return text if text.strip() else None
+
+
+def _read_bounded_local_snippet(path: str) -> Optional[str]:
+    try:
+        st = os.stat(path)
+        if st.st_size <= 0 or st.st_size > _CODE_SNIPPET_MAX_LOCAL_BYTES:
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read(_CODE_SNIPPET_READ_BYTES)
+        return _decode_bounded_text_snippet(data)
+    except Exception:
+        return None
+
+
+def _request_code_file_snippet(
+    item: ClipboardItem,
+    on_ready: Callable[[Optional[str]], None],
+) -> None:
+    """Loads a bounded UTF-8 head snippet for code-file items asynchronously."""
+    local_path = (item.primary_file_path or "").strip()
+    cache_key = f"v15code:{item.id}:{item.sha256}:{local_path}"
+    cached = _CODE_SNIPPET_CACHE.get(cache_key)
+    if cached is not None:
+        on_ready(cached)
+        return
+    if cache_key in _CODE_SNIPPET_FAILED:
+        on_ready(None)
+        return
+    if cache_key in _CODE_SNIPPET_PENDING:
+        _CODE_SNIPPET_PENDING[cache_key].append(on_ready)
+        return
+    _CODE_SNIPPET_PENDING[cache_key] = [on_ready]
+
+    def _deliver_on_main(snippet: Optional[str]) -> bool:
+        if snippet:
+            if len(_CODE_SNIPPET_CACHE) >= _CODE_SNIPPET_CACHE_LIMIT:
+                _CODE_SNIPPET_CACHE.clear()
+            _CODE_SNIPPET_CACHE[cache_key] = snippet
+        else:
+            if len(_CODE_SNIPPET_FAILED) >= _PDF_THUMB_FAILED_LIMIT:
+                _CODE_SNIPPET_FAILED.clear()
+            _CODE_SNIPPET_FAILED.add(cache_key)
+        callbacks = _CODE_SNIPPET_PENDING.pop(cache_key, [])
+        for cb in callbacks:
+            try:
+                cb(snippet)
+            except Exception:
+                pass
+        return False
+
+    if local_path and os.path.isfile(local_path):
+        def _local_worker() -> None:
+            snippet = _read_bounded_local_snippet(local_path)
+            GLib.idle_add(_deliver_on_main, snippet, priority=GLib.PRIORITY_DEFAULT)
+
+        threading.Thread(target=_local_worker, name="lumen-v15-orbit-code-snippet", daemon=True).start()
+        return
+
+    if item.kind == "file" and item.materialized and 0 < item.byte_size <= _CODE_SNIPPET_MAX_REMOTE_BYTES:
+        def _on_bytes(res: tuple[bytes, str]) -> None:
+            snippet = _decode_bounded_text_snippet(res[0])
+            _deliver_on_main(snippet)
+
+        def _on_err(_exc: Exception) -> None:
+            _deliver_on_main(None)
+
+        ClipboardStore.shared().api.fetch_item_file_data(
+            item.id,
+            index=0,
+            on_success=_on_bytes,
+            on_error=_on_err,
+        )
+        return
+
+    _deliver_on_main(None)
+
+
+# ---------------------------------------------------------------------------
 # V15 Orbit Close Affordance (28×28 hit / 22×22 optical circle / 13×13 X)
 # ---------------------------------------------------------------------------
 
@@ -544,76 +642,295 @@ class V15OrbitCloseButton(Gtk.Widget):
 # ---------------------------------------------------------------------------
 
 _KW_SETS: dict[str, frozenset[str]] = {
-    "js": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "true", "false", "null"}),
-    "ts": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "interface", "type", "enum", "export", "import", "from", "class", "public", "private", "readonly", "string", "number", "boolean", "void", "true", "false"}),
-    "go": frozenset({"package", "import", "func", "type", "struct", "interface", "return", "if", "else", "for", "range", "go", "defer", "chan", "select", "case", "var", "const", "map", "nil", "true", "false"}),
-    "py": frozenset({"def", "async", "await", "class", "import", "from", "return", "if", "elif", "else", "for", "in", "while", "with", "as", "try", "except", "None", "True", "False", "lambda", "yield"}),
-    "rs": frozenset({"fn", "pub", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "in", "return", "async", "await", "Self", "self", "true", "false"}),
-    "swift": frozenset({"struct", "class", "enum", "let", "var", "func", "return", "import", "if", "else", "guard", "for", "in", "switch", "case", "async", "await", "public", "private", "final", "true", "false", "nil"}),
-    "php": frozenset({"function", "class", "public", "private", "protected", "return", "if", "else", "foreach", "as", "namespace", "use", "new", "echo", "true", "false", "null"}),
-    "sql": frozenset({"SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "JOIN", "LEFT", "ON", "GROUP", "BY", "ORDER", "LIMIT", "AS", "AND", "OR", "NULL"}),
-    "sh": frozenset({"if", "then", "else", "fi", "for", "in", "do", "done", "export", "local", "return", "set", "echo", "case", "esac"}),
-    "css": frozenset({"display", "position", "transition", "transform", "background", "color", "border", "padding", "margin", "flex", "grid", "opacity", "width", "height"}),
+    "js": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "finally", "throw", "switch", "case", "break", "continue", "true", "false", "null", "undefined"}),
+    "jsx": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "true", "false", "null", "undefined"}),
+    "ts": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "interface", "type", "enum", "export", "import", "from", "default", "class", "extends", "implements", "public", "private", "protected", "readonly", "string", "number", "boolean", "void", "true", "false", "null", "undefined"}),
+    "tsx": frozenset({"async", "await", "function", "const", "let", "var", "return", "if", "else", "interface", "type", "enum", "export", "import", "from", "class", "public", "private", "readonly", "string", "number", "boolean", "void", "true", "false", "null"}),
+    "go": frozenset({"package", "import", "func", "type", "struct", "interface", "return", "if", "else", "for", "range", "go", "defer", "chan", "select", "switch", "case", "default", "var", "const", "map", "nil", "true", "false", "error"}),
+    "py": frozenset({"def", "async", "await", "class", "import", "from", "return", "if", "elif", "else", "for", "in", "while", "with", "as", "try", "except", "finally", "raise", "pass", "None", "True", "False", "lambda", "yield", "and", "or", "not"}),
+    "rs": frozenset({"fn", "pub", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "in", "while", "loop", "return", "async", "await", "where", "Self", "self", "true", "false", "Some", "None", "Ok", "Err"}),
+    "cs": frozenset({"using", "namespace", "public", "private", "protected", "internal", "sealed", "partial", "static", "override", "readonly", "class", "struct", "record", "interface", "enum", "var", "return", "if", "else", "for", "foreach", "while", "async", "await", "new", "true", "false", "null", "void"}),
+    "java": frozenset({"package", "import", "public", "private", "protected", "static", "final", "class", "interface", "enum", "extends", "implements", "return", "if", "else", "for", "while", "new", "try", "catch", "void", "true", "false", "null"}),
+    "kt": frozenset({"package", "import", "fun", "val", "var", "data", "class", "object", "interface", "sealed", "return", "if", "else", "when", "for", "in", "while", "suspend", "true", "false", "null"}),
+    "c": frozenset({"include", "define", "struct", "enum", "typedef", "const", "static", "extern", "void", "int", "char", "float", "double", "return", "if", "else", "for", "while", "switch", "case", "sizeof", "NULL"}),
+    "cpp": frozenset({"include", "namespace", "using", "class", "struct", "enum", "template", "typename", "const", "constexpr", "auto", "static", "virtual", "override", "void", "int", "bool", "return", "if", "else", "for", "while", "nullptr", "true", "false"}),
+    "swift": frozenset({"struct", "class", "enum", "protocol", "extension", "let", "var", "func", "return", "import", "if", "else", "guard", "for", "in", "switch", "case", "async", "await", "throws", "try", "public", "private", "final", "static", "true", "false", "nil"}),
+    "php": frozenset({"function", "class", "interface", "trait", "public", "private", "protected", "static", "final", "return", "if", "else", "elseif", "foreach", "for", "while", "as", "namespace", "use", "new", "echo", "try", "catch", "true", "false", "null"}),
+    "rb": frozenset({"def", "end", "class", "module", "if", "elsif", "else", "unless", "do", "return", "require", "include", "true", "false", "nil"}),
+    "sql": frozenset({"SELECT", "DISTINCT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "CREATE", "ALTER", "DROP", "TABLE", "VIEW", "INDEX", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "ON", "GROUP", "BY", "HAVING", "ORDER", "ASC", "DESC", "LIMIT", "OFFSET", "UNION", "WITH", "AS", "AND", "OR", "NOT", "IN", "IS", "LIKE", "CASE", "WHEN", "THEN", "ELSE", "END", "NULL", "TRUE", "FALSE"}),
+    "sh": frozenset({"if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "export", "local", "return", "set", "echo", "case", "esac", "function", "sudo", "exit"}),
+    "zsh": frozenset({"if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "export", "local", "return", "set", "echo", "case", "esac", "function"}),
+    "fish": frozenset({"function", "end", "if", "else", "for", "in", "set", "return", "echo", "switch", "case"}),
+    "css": frozenset({"display", "position", "transition", "transform", "background", "color", "border", "border-radius", "padding", "margin", "flex", "grid", "opacity", "width", "height", "font-size", "line-height", "overflow", "white-space"}),
+    "docker": frozenset({"FROM", "AS", "RUN", "COPY", "ADD", "WORKDIR", "ENV", "ARG", "EXPOSE", "CMD", "ENTRYPOINT", "USER", "VOLUME", "LABEL"}),
+    "graphql": frozenset({"query", "mutation", "subscription", "fragment", "on", "schema", "type", "interface", "input", "enum", "scalar", "union", "extend", "true", "false", "null"}),
+    "yaml": frozenset({"true", "false", "null", "yes", "no"}),
+    "toml": frozenset({"true", "false"}),
 }
 
-_TOKEN_RE = re.compile(
-    r'(?P<comment>//[^\n]*|#[^\n]*|--[^\n]*)'
-    r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+_HASH_COMMENT_LANGS: frozenset[str] = frozenset({
+    "py", "sh", "zsh", "fish", "yaml", "rb", "toml", "ini", "docker", "make", "r", "pl", "ps1",
+})
+_DASH_COMMENT_LANGS: frozenset[str] = frozenset({"sql", "lua", "hs"})
+
+_TOKEN_RE_SLASH = re.compile(
+    r'(?P<comment>//[^\n]*)'
+    r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`)'
     r'|(?P<phpvar>\$[A-Za-z_]\w*)'
     r'|(?P<number>\b\d+(?:\.\d+)?\b)'
     r'|(?P<ident>\b[A-Za-z_]\w*\b)'
 )
+_TOKEN_RE_HASH = re.compile(
+    r'(?P<comment>#[^\n]*)'
+    r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r'|(?P<number>\b\d+(?:\.\d+)?\b)'
+    r'|(?P<ident>\b[A-Za-z_]\w*\b)'
+)
+_TOKEN_RE_DASH = re.compile(
+    r'(?P<comment>--[^\n]*)'
+    r'|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+    r'|(?P<number>\b\d+(?:\.\d+)?\b)'
+    r'|(?P<ident>\b[A-Za-z_]\w*\b)'
+)
+_JSON_TOKEN_RE = re.compile(
+    r'(?P<key>"(?:\\.|[^"\\])*"(?=\s*:))'
+    r'|(?P<string>"(?:\\.|[^"\\])*")'
+    r'|(?P<kw>\b(?:true|false|null)\b)'
+    r'|(?P<number>-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)'
+)
+_MARKUP_TOKEN_RE = re.compile(
+    r'(?P<comment><!--[\s\S]*?-->)'
+    r'|(?P<tag></?[\w:-]+|/?>)'
+    r'|(?P<string>"[^"\n]*"|\'[^\'\n]*\')'
+    r'|(?P<attr>[\w:-]+(?=\s*=))'
+)
 
 
-def highlight_code_pango_markup(raw: str, language: str) -> str:
-    """Produces safe Pango markup for Orbit mini code blocks (never colors `unknown` as JS)."""
-    lines = (raw or "").splitlines()[: V15Tokens.Body.CODE_MAX_LINES]
-    snippet = "\n".join(lines)
-    lang = (language or "unknown").lower()
-    if lang == "unknown" or not snippet:
-        return GLib.markup_escape_text(snippet)
+def _normalize_code_snippet(raw: str, max_lines: Optional[int] = None) -> str:
+    limit = V15Tokens.Body.CODE_MAX_LINES if max_lines is None else max_lines
+    normalized = (raw or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", "  ")
+    lines = normalized.split("\n")
+    if limit > 0:
+        lines = lines[:limit]
+    return "\n".join(lines)
 
-    body = V15Tokens.Body
-    kws = _KW_SETS.get(lang) or frozenset()
-    if lang == "go":
-        kw_hex = body.CODE_KEYWORD_GO.to_css()
-    elif lang == "py":
-        kw_hex = body.CODE_KEYWORD_PY.to_css()
-    else:
-        kw_hex = body.CODE_KEYWORD.to_css()
-    str_hex = body.CODE_STRING.to_css()
-    com_hex = body.CODE_COMMENT.to_css()
-    num_hex = body.CODE_NUMBER.to_css()
-    php_hex = body.CODE_VARIABLE_PHP.to_css()
 
+def _highlight_with_regex(
+    snippet: str,
+    pattern: re.Pattern[str],
+    color_for_match: Callable[[re.Match[str]], Optional[str]],
+) -> str:
     out: list[str] = []
     pos = 0
-    for m in _TOKEN_RE.finditer(snippet):
+    for m in pattern.finditer(snippet):
         if m.start() > pos:
             out.append(GLib.markup_escape_text(snippet[pos : m.start()]))
-        tok = m.group(0)
-        esc = GLib.markup_escape_text(tok)
-        kind = m.lastgroup
-        if kind == "comment":
-            out.append(f'<span foreground="{com_hex}">{esc}</span>')
-        elif kind == "string":
-            out.append(f'<span foreground="{str_hex}">{esc}</span>')
-        elif kind == "phpvar" and lang == "php":
-            out.append(f'<span foreground="{php_hex}">{esc}</span>')
-        elif kind == "number":
-            out.append(f'<span foreground="{num_hex}">{esc}</span>')
-        elif kind == "ident" and kws:
-            matched = (tok.upper() in kws) if lang == "sql" else (tok in kws)
-            if matched:
-                out.append(f'<span foreground="{kw_hex}">{esc}</span>')
-            else:
-                out.append(esc)
+        esc = GLib.markup_escape_text(m.group(0))
+        color = color_for_match(m)
+        if color:
+            out.append(f'<span foreground="{color}">{esc}</span>')
         else:
             out.append(esc)
         pos = m.end()
     if pos < len(snippet):
         out.append(GLib.markup_escape_text(snippet[pos:]))
     return "".join(out)
+
+
+def highlight_code_pango_markup(raw: str, language: str, *, max_lines: Optional[int] = None) -> str:
+    """Produces safe Pango markup for Orbit dark code wells (never colors `unknown` as JS)."""
+    snippet = _normalize_code_snippet(raw, max_lines=max_lines)
+    lang = (language or "unknown").strip().lower()
+    if lang in ("unknown", "csv", "md") or not snippet:
+        return GLib.markup_escape_text(snippet)
+
+    body = V15Tokens.Body
+    kw_hex = (
+        body.CODE_KEYWORD_GO.to_css()
+        if lang == "go"
+        else (body.CODE_KEYWORD_PY.to_css() if lang == "py" else body.CODE_KEYWORD.to_css())
+    )
+    str_hex = body.CODE_STRING.to_css()
+    fn_hex = body.CODE_FUNCTION.to_css()
+    com_hex = body.CODE_COMMENT.to_css()
+    num_hex = body.CODE_NUMBER.to_css()
+    php_hex = body.CODE_VARIABLE_PHP.to_css()
+
+    if lang == "json":
+        def _json_color(m: re.Match[str]) -> Optional[str]:
+            k = m.lastgroup
+            if k == "key":
+                return fn_hex
+            if k == "string":
+                return str_hex
+            if k == "kw":
+                return kw_hex
+            if k == "number":
+                return num_hex
+            return None
+
+        return _highlight_with_regex(snippet, _JSON_TOKEN_RE, _json_color)
+
+    if lang in ("html", "xml", "svg"):
+        def _markup_color(m: re.Match[str]) -> Optional[str]:
+            k = m.lastgroup
+            if k == "comment":
+                return com_hex
+            if k == "tag":
+                return kw_hex
+            if k == "string":
+                return str_hex
+            if k == "attr":
+                return fn_hex
+            return None
+
+        return _highlight_with_regex(snippet, _MARKUP_TOKEN_RE, _markup_color)
+
+    kws = _KW_SETS.get(lang) or frozenset()
+    case_insensitive_kw = lang in ("sql", "docker")
+    token_re = (
+        _TOKEN_RE_HASH
+        if lang in _HASH_COMMENT_LANGS
+        else (_TOKEN_RE_DASH if lang in _DASH_COMMENT_LANGS else _TOKEN_RE_SLASH)
+    )
+
+    def _code_color(m: re.Match[str]) -> Optional[str]:
+        k = m.lastgroup
+        if k == "comment":
+            return com_hex
+        if k == "string":
+            return str_hex
+        if k == "phpvar" and lang == "php":
+            return php_hex
+        if k == "number":
+            return num_hex
+        if k == "ident":
+            tok = m.group(0)
+            if kws and ((tok.upper() in kws) if case_insensitive_kw else (tok in kws)):
+                return kw_hex
+            end_pos = m.end()
+            if end_pos < len(snippet) and snippet[end_pos] == "(":
+                return fn_hex
+        return None
+
+    return _highlight_with_regex(snippet, token_re, _code_color)
+
+
+class V15CodeWellWidget(Gtk.Widget):
+    """Exact prototype `.v10card .v10code` dark code well rendered via GSK + Pango.
+
+    Specs: background `#1f2b3e`, foreground `#cfdeef`, `10.5px` monospace (no ligatures),
+    line-height `1.55` (`1.5-1.6`), radius `8`, padding `10`, `white-space: pre`,
+    `overflow: hidden`, `flex: 1` (zero minimum size so long code never stretches card width).
+    """
+
+    def __init__(
+        self,
+        code: str = "",
+        language: str = "unknown",
+        *,
+        max_lines: Optional[int] = None,
+    ) -> None:
+        super().__init__()
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_can_target(False)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self._raw_code = ""
+        self._language = "unknown"
+        self._max_lines = max_lines
+        self._markup = ""
+        self._plain_fallback = ""
+        self.set_code(code, language, max_lines=max_lines)
+
+    def set_code(self, code: str, language: str, *, max_lines: Optional[int] = None) -> None:
+        if max_lines is not None:
+            self._max_lines = max_lines
+        self._raw_code = code or ""
+        self._language = (language or "unknown").strip().lower()
+        self._plain_fallback = _normalize_code_snippet(self._raw_code, max_lines=self._max_lines)
+        self._markup = highlight_code_pango_markup(
+            self._raw_code,
+            self._language,
+            max_lines=self._max_lines,
+        )
+        self.queue_draw()
+
+    def do_measure(self, _orientation: Gtk.Orientation, _for_size: int) -> tuple[int, int, int, int]:
+        # `flex: 1; min-height: 0; min-width: 0; overflow: hidden`
+        return (0, 0, -1, -1)
+
+    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
+        w = float(self.get_width())
+        h = float(self.get_height())
+        if w < 2.0 or h < 2.0:
+            return
+
+        body = V15Tokens.Body
+        bg = body.CODE_BACKGROUND
+        pad = float(body.CODE_PADDING)
+        rr = make_rounded_rect(0.0, 0.0, w, h, body.CODE_CORNER_RADIUS)
+        rect = Graphene.Rect().init(0.0, 0.0, w, h)
+
+        snapshot.push_rounded_clip(rr)
+        snapshot.append_color(bg.to_gdk(), rect)
+
+        inner_w = max(0.0, w - pad * 2.0)
+        inner_h = max(0.0, h - pad * 2.0)
+        if inner_w > 2.0 and inner_h > 2.0 and self._plain_fallback:
+            layout = Pango.Layout.new(self.get_pango_context())
+            desc = Pango.FontDescription.from_string(f"Monospace {body.CODE_FONT_SIZE:.1f}px")
+            desc.set_absolute_size(int(round(body.CODE_FONT_SIZE * Pango.SCALE)))
+            layout.set_font_description(desc)
+            # Strict `white-space: pre` (no soft line wrapping)
+            layout.set_width(-1)
+            try:
+                layout.set_markup(self._markup, -1)
+            except Exception:
+                layout.set_text(self._plain_fallback, -1)
+
+            try:
+                existing_attrs = layout.get_attributes()
+                attrs = existing_attrs.copy() if existing_attrs is not None else Pango.AttrList.new()
+                line_height_fn = getattr(Pango, "attr_line_height_new", None)
+                if callable(line_height_fn):
+                    attrs.insert(line_height_fn(float(body.CODE_LINE_HEIGHT)))
+                else:
+                    extra_px = body.CODE_FONT_SIZE * max(0.0, float(body.CODE_LINE_HEIGHT) - 1.0)
+                    layout.set_spacing(int(round(extra_px * Pango.SCALE)))
+                feat_fn = getattr(Pango, "attr_font_features_new", None)
+                if callable(feat_fn):
+                    attrs.insert(feat_fn("liga=0, calt=0"))
+                layout.set_attributes(attrs)
+            except Exception:
+                extra_px = body.CODE_FONT_SIZE * max(0.0, float(body.CODE_LINE_HEIGHT) - 1.0)
+                layout.set_spacing(int(round(extra_px * Pango.SCALE)))
+
+            inner_rect = Graphene.Rect().init(pad, pad, inner_w, inner_h)
+            snapshot.push_clip(inner_rect)
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(pad, pad))
+            snapshot.append_layout(layout, body.CODE_TEXT_COLOR.to_gdk())
+            snapshot.restore()
+            snapshot.pop()
+
+            # Soft right-edge fade into #1f2b3e matching prototype `mask-image: linear-gradient(90deg,#000 90%,transparent)`
+            _, logical = layout.get_pixel_extents()
+            if float(logical.width) > inner_w - 1.0:
+                fade_w = min(20.0, max(10.0, inner_w * 0.12))
+                fade_x = max(pad, w - pad - fade_w)
+                fade_rect = Graphene.Rect().init(fade_x, pad, fade_w + pad, inner_h)
+                snapshot.append_linear_gradient(
+                    fade_rect,
+                    Graphene.Point().init(fade_x, pad),
+                    Graphene.Point().init(fade_x + fade_w, pad),
+                    [
+                        make_gsk_stop(0.0, bg.with_alpha(0.0)),
+                        make_gsk_stop(1.0, bg.with_alpha(1.0)),
+                    ],
+                )
+
+        snapshot.pop()
 
 
 # ---------------------------------------------------------------------------
@@ -1202,9 +1519,10 @@ class V15OrbitCardItem(Gtk.Widget):
         self._close_button.apply_appearance(self._is_dark)
 
         body_key = (
-            f"{next_item.id}:{next_item.sha256}:{self.identity.glyph_id}:"
+            f"{next_item.id}:{next_item.sha256}:{self.identity.family.value}:"
+            f"{self.identity.subtype}:{self.identity.glyph_id}:"
             f"{next_item.width}x{next_item.height}:{1 if self._is_dark else 0}:"
-            f"{hash(next_item.effective_text[:64])}:{len(next_item.files)}"
+            f"{len(next_item.effective_text)}:{hash(next_item.effective_text[:64])}:{len(next_item.files)}"
         )
         if body_key != self._body_cache_key or theme_changed:
             self._body_cache_key = body_key
@@ -1466,6 +1784,7 @@ class V15OrbitCardItem(Gtk.Widget):
         lbl = Gtk.Label(label=text)
         lbl.add_css_class("v15-card-title")
         lbl.set_xalign(0.0)
+        lbl.set_hexpand(True)
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
         if max_lines == 1:
             lbl.set_single_line_mode(True)
@@ -1493,7 +1812,10 @@ class V15OrbitCardItem(Gtk.Widget):
         elif fam == ContentFamily.LINK:
             self._build_link_body(self.item.effective_text.strip())
         elif fam == ContentFamily.DOCUMENT:
-            self._build_document_body(self.item.display_title)
+            if self.identity.subtype == "csv":
+                self._build_code_body(self.item.display_title, self.item.effective_text, "csv")
+            else:
+                self._build_document_body(self.item.display_title)
         elif fam == ContentFamily.AUDIO:
             self._build_media_body(self.item.display_title, is_video=False, is_music_group=False)
         elif fam == ContentFamily.VIDEO:
@@ -1514,6 +1836,7 @@ class V15OrbitCardItem(Gtk.Widget):
         lbl.add_css_class("v15-card-text")
         lbl.set_xalign(0.0)
         lbl.set_yalign(0.0)
+        lbl.set_hexpand(True)
         lbl.set_wrap(True)
         lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
@@ -1523,24 +1846,36 @@ class V15OrbitCardItem(Gtk.Widget):
 
     def _build_code_body(self, title: str, code: str, language: str) -> None:
         self._body_box.append(self._make_title_label(title))
-        well = _V15RoundedBoxWidget(
-            radius=V15Tokens.Body.CODE_CORNER_RADIUS,
-            solid_color=V15Tokens.Body.CODE_BACKGROUND,
+
+        is_file_kind = (self.item.kind or "").strip().lower() == "file"
+        trimmed_code = (code or "").strip()
+        trimmed_title = (title or "").strip()
+        trimmed_path = (self.item.primary_file_path or "").strip()
+        needs_file_snippet = is_file_kind and (
+            not trimmed_code
+            or trimmed_code == trimmed_title
+            or (bool(trimmed_path) and trimmed_code == trimmed_path)
         )
-        pad = int(V15Tokens.Body.CODE_PADDING)
-        lbl = Gtk.Label()
-        lbl.add_css_class("v15-card-code")
-        lbl.set_xalign(0.0)
-        lbl.set_yalign(0.0)
-        lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        lbl.set_lines(V15Tokens.Body.CODE_MAX_LINES)
-        lbl.set_margin_top(pad)
-        lbl.set_margin_bottom(pad)
-        lbl.set_margin_start(pad)
-        lbl.set_margin_end(pad)
-        lbl.set_markup(highlight_code_pango_markup(code, language))
-        well.set_child(lbl)
+
+        if not needs_file_snippet and trimmed_code:
+            well = V15CodeWellWidget(code, language)
+            self._body_box.append(well)
+            return
+
+        well = V15CodeWellWidget(trimmed_title, "unknown")
         self._body_box.append(well)
+        if not is_file_kind:
+            return
+
+        token = self._async_image_token
+        target_id = self.item.id
+
+        def _on_snippet(snippet: Optional[str]) -> None:
+            if self._async_image_token != token or self.item.id != target_id or not snippet:
+                return
+            well.set_code(snippet, language)
+
+        _request_code_file_snippet(self.item, _on_snippet)
 
     def _build_color_body(self, color: ColorRGBA, hex_label: str, title: str) -> None:
         upper = hex_label.upper()

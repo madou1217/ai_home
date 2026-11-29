@@ -251,7 +251,7 @@
 
 - [deferred] Provider desktop/CLI 启动统一经 Orchestrator
 - [deferred] App 看台通用应用启动统一经 Orchestrator
-- [x] 统一平台能力描述：`netguard.DescribeCapabilities()` + `aih-netguard capabilities`，三平台真机输出（darwin sandbox/dnsStrict、linux cgroup/transparent、windows wfp/transparent+ipv6）；
+- [x] 统一平台能力描述：`netguard.DescribeCapabilities()` + `aih-netguard capabilities` + `GET /apps/capabilities`；三平台真机输出一致，App Desk 启动表单显示“本机能力：sandbox-exec · UDP 阻断 · DNS 严格”（真实页面验证）；
 - [deferred] 统一启动/守卫生命周期接口（当前仍按平台构造函数）
 - [deferred] 账号 Egress 与实例代理的优先级/冲突规则
 - [deferred] strict_proxy 默认策略与 cooperative/direct 显式降级

@@ -23,6 +23,7 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - Profile 编辑/重置同样在真实页面操作：选择 Preview 后显示“已记住上次：节点/地区 jp”；编辑弹窗改为 `sg` 保存 → hint 与 `GET /profile` 均为 `sg`；重置确认后 hint 消失且 API 返回 `profile: null`。
 - Guard 日志：实例行的日志按钮打开弹窗，显示 `ui-check-instance.log` 与两行日志内容。
 - 清理：看台“清理已退出”按钮触发 `POST /desk/cleanup`，页面提示“已清理：活跃 1 · 历史 0”。
+- 能力提示：启动表单显示 `本机能力：sandbox-exec · UDP 阻断 · DNS 严格`，与 `GET /apps/capabilities` 返回一致。
 - 结束后清空同源 localStorage 并关闭该标签页，未修改真实 `~/.ai_home`。
 
 ## 平台能力描述

@@ -80,6 +80,17 @@ export interface LocalApp {
   proxyLabel: string;
 }
 
+/** 平台严格能力（GET /v1/management/webui/apps/capabilities）。 */
+export interface AppDeskCapabilities {
+  os: string;
+  backend: string;
+  transparentTcp: boolean;
+  ipv6Redirect: boolean;
+  udpBlock: boolean;
+  dnsStrict: boolean;
+  needsElevation: boolean;
+}
+
 /** Guard 日志尾部（GET /v1/management/webui/apps/desk/logs）。 */
 export interface AppDeskGuardLog {
   logPath: string;
@@ -438,6 +449,12 @@ export const appDeskAPI = {
       cleaned.length > 0 ? { ids: cleaned } : {}
     );
     return typeof data.removed === 'number' ? data.removed : 0;
+  },
+
+  /** 平台严格能力。 */
+  async capabilities(): Promise<AppDeskCapabilities | null> {
+    const data = await requestApps<{ ok: boolean; capabilities?: AppDeskCapabilities }>('GET', '/capabilities');
+    return data.capabilities ?? null;
   },
 
   /** 本机应用目录（与 alt+space / aih app 同源）。 */

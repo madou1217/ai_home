@@ -67,6 +67,10 @@ const (
 	//
 	//	GET /v1/management/webui/apps/profile?id=<appId>
 	ProfilePath = Path + "/profile"
+	// CapabilitiesPath reports the platform guard's enforced capabilities.
+	//
+	//	GET /v1/management/webui/apps/capabilities
+	CapabilitiesPath = Path + "/capabilities"
 
 	maxBodyBytes = 16 * 1024
 )
@@ -205,6 +209,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.history(response, request)
+	case CapabilitiesPath:
+		if request.Method != http.MethodGet {
+			response.Header().Set("Allow", http.MethodGet)
+			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]any{"ok": true, "capabilities": netguard.DescribeCapabilities()})
 	case ProfilePath:
 		switch request.Method {
 		case http.MethodGet:

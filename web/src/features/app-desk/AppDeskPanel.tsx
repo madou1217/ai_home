@@ -26,6 +26,7 @@ import {
   extractAppDeskError,
   extractProxyPort,
   sanitizeProxyUrl,
+  type AppDeskCapabilities,
   type AppDeskInstance,
   type AppDeskLaunchProfile,
   type AppDeskProxyStatus,
@@ -232,6 +233,7 @@ export default function AppDeskPanel() {
   const [logBody, setLogBody] = useState('');
   const [logPath, setLogPath] = useState('');
   const [logTruncated, setLogTruncated] = useState(false);
+  const [capabilities, setCapabilities] = useState<AppDeskCapabilities | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reconnectBanner, setReconnectBanner] = useState<ReconnectBanner | null>(null);
@@ -406,6 +408,10 @@ export default function AppDeskPanel() {
     () => appCatalog.find((item) => item.id === launchAppId),
     [appCatalog, launchAppId]
   );
+  useEffect(() => {
+    void appDeskAPI.capabilities().then((value) => setCapabilities(value)).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     if (!launchOpen || !launchAppId) {
       setRememberedProfile(null);
@@ -1565,6 +1571,15 @@ export default function AppDeskPanel() {
             <Checkbox checked={launchStrict} onChange={(event) => setLaunchStrict(event.target.checked)}>
               严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
             </Checkbox>
+          ) : null}
+          {capabilities ? (
+            <p className="app-desk-launch-hint">
+              本机能力：{capabilities.backend}
+              {capabilities.transparentTcp ? ' · 透明 TCP' : ''}
+              {capabilities.ipv6Redirect ? ' · IPv6' : ''}
+              {capabilities.udpBlock ? ' · UDP 阻断' : ''}
+              {capabilities.dnsStrict ? ' · DNS 严格' : ''}
+            </p>
           ) : null}
 
           {launchProxyMode === 'default' ? (

@@ -172,7 +172,6 @@ ACTION_PATHS_STROKE: dict[str, str] = {
     "close": "M7 7 17 17M17 7 7 17",
     "check": "M5 12 9 16 19 6",
     "external": "M14 5h5v5M19 5l-9 9M17 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5",
-    "trash": "M 4.75 6.75 h 14.5 M 9 6.75 V 5.2 c 0 -0.95 0.8 -1.7 1.75 -1.7 h 2.5 c 0.95 0 1.75 0.75 1.75 1.7 v 1.55 M 6.35 7.1 l 0.75 10.55 a 2.85 2.85 0 0 0 2.85 2.65 h 4.1 a 2.85 2.85 0 0 0 2.85 -2.65 l 0.75 -10.55 M 10 10.75 v 5.4 M 14 10.75 v 5.4",
     "edit": "M 5 15.9 L 15.7 5.2 a 2.1 2.1 0 0 1 3 0 l 0.1 0.1 a 2.1 2.1 0 0 1 0 3 L 8.1 19 H 5 z M 13.9 7 l 3.1 3.1 M 5 19 h 14",
     "expand": "M9 4.25H6.25a2 2 0 0 0-2 2V9m10.75-4.75h2.75a2 2 0 0 1 2 2V9M4.25 15v2.75a2 2 0 0 0 2 2H9m10.75-4.75v2.75a2 2 0 0 1-2 2H15",
     "restore": "M9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3M15 4.5v3A1.5 1.5 0 0 0 16.5 9h3M9 19.5v-3A1.5 1.5 0 0 0 7.5 15h-3m10.5 4.5v-3a1.5 1.5 0 0 1 1.5-1.5h3",
@@ -206,6 +205,32 @@ class V15Glyphs:
 
         if name == "close_x":
             _append_stroke_d(snapshot, ACTION_PATHS_STROKE["close_x"], color, V15Tokens.Close.GLYPH_GRID_STROKE_WIDTH)
+        elif name == "trash":
+            # Built directly via Gsk.PathBuilder (zero SVG arc-parser dependency)
+            pb = Gsk.PathBuilder.new()
+            # Top lid bar
+            pb.move_to(4.75, 6.75)
+            pb.line_to(19.25, 6.75)
+            # Top handle arch
+            pb.move_to(9.0, 6.75)
+            pb.line_to(9.0, 5.2)
+            pb.cubic_to(9.0, 4.25, 9.8, 3.5, 10.75, 3.5)
+            pb.line_to(13.25, 3.5)
+            pb.cubic_to(14.2, 3.5, 15.0, 4.25, 15.0, 5.2)
+            pb.line_to(15.0, 6.75)
+            # Tapered bin body with rounded bottom corners
+            pb.move_to(6.35, 7.1)
+            pb.line_to(7.1, 17.65)
+            pb.cubic_to(7.22, 19.2, 8.4, 20.3, 9.95, 20.3)
+            pb.line_to(14.05, 20.3)
+            pb.cubic_to(15.6, 20.3, 16.78, 19.2, 16.9, 17.65)
+            pb.line_to(17.65, 7.1)
+            # Inner vertical ribs
+            pb.move_to(10.0, 10.75)
+            pb.line_to(10.0, 16.15)
+            pb.move_to(14.0, 10.75)
+            pb.line_to(14.0, 16.15)
+            snapshot.append_stroke(pb.to_path(), _make_stroke(stroke_width), color.to_gdk())
         elif name in ACTION_PATHS_STROKE:
             _append_stroke_d(snapshot, ACTION_PATHS_STROKE[name], color, stroke_width)
         elif name == "pin":

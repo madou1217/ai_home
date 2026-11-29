@@ -390,6 +390,9 @@ class _V15ThreePaneLayout(Gtk.Widget):
         target_insp_w = layout.clamped_inspector_width(self._preferred_inspector_w, body_w)
         insp_w = int(round(target_insp_w * self._inspector_p))
         split_w = int(round(layout.SPLITTER_WIDTH * self._inspector_p)) if self._inspector_p > 0.02 else 0
+        max_insp_fit = max(0, width - side_w - split_w)
+        if insp_w > max_insp_fit:
+            insp_w = max_insp_fit
         work_w = max(0, width - side_w - split_w - insp_w)
 
         dims = (width, work_w)
@@ -595,6 +598,7 @@ class V15LibraryWindow(_BaseAppWindow):
         workspace_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         workspace_col.set_hexpand(True)
         workspace_col.set_vexpand(True)
+        workspace_col.set_overflow(Gtk.Overflow.HIDDEN)
 
         self.app_top = V15LibraryAppTopView(
             on_search_changed=self._on_search_changed,

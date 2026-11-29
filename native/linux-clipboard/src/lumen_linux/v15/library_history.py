@@ -807,15 +807,27 @@ class _V15LibraryListRow(Gtk.Widget):
             if host:
                 return f"{ident.display_name} · {host}"
             return ident.display_name
+        if ident.family == ContentFamily.CODE:
+            raw_code = item.effective_text or item.preview or ""
+            if item.kind == "file" and not raw_code.strip():
+                if item.byte_size > 0:
+                    return f"{ident.display_name} · {item.formatted_size}"
+                return ident.display_name
+            line_count = max(1, len(raw_code.splitlines()))
+            return f"{ident.display_name} · {line_count} 行"
+        if ident.family == ContentFamily.COLOR:
+            raw_col = (item.effective_text or item.preview or "").strip().upper()
+            return f"{ident.display_name} · {raw_col}" if raw_col else ident.display_name
         if item.files:
             size_str = item.formatted_size if item.byte_size > 0 else "未知"
             return f"{ident.display_name} · {size_str}"
         txt = (item.effective_text or item.preview or "").strip()
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        if len(lines) > 1:
-            return f"{ident.display_name} · {lines[1][:84]}"
-        size_str = f"{len(txt)} 字符" if txt else ident.display_name
-        return f"{ident.display_name} · {size_str}"
+        if not txt:
+            return ident.display_name
+        line_count = max(1, len(txt.splitlines()))
+        if line_count > 1:
+            return f"{ident.display_name} · {line_count} 行 · {len(txt)} 字符"
+        return f"{ident.display_name} · {len(txt)} 字符"
 
     def set_selected(self, selected: bool) -> None:
         if self._is_selected != bool(selected):

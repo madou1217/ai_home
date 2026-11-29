@@ -663,6 +663,9 @@ class V15LibIconButton(Gtk.Widget):
 
         self.connect("notify::has-focus", lambda *_: self.queue_draw())
 
+    def do_measure(self, _orientation: Gtk.Orientation, _for_size: int) -> tuple[int, int, int, int]:
+        return (self._size, self._size, -1, -1)
+
     def set_glyph(self, glyph: str) -> None:
         if self._glyph != glyph:
             self._glyph = glyph

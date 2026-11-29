@@ -2369,6 +2369,10 @@ class V15QuickLookWindow(Gtk.Window):
                     )
                     continue
             wrapped = PreviewItem.from_clipboard_item(clip, seed_index=idx)
+            if wrapped.kind.category == "text":
+                ident = V15ContentIdentityRegistry.shared().identity(clip)
+                if ident.family == ContentFamily.CODE:
+                    wrapped.kind = PreviewKind("code", ident.language or "unknown")
             if wrapped.collection_children:
                 for child in wrapped.collection_children:
                     # Preserve directory paths inside multi-file clipboard items too

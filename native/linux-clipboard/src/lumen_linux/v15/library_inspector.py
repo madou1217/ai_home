@@ -467,13 +467,18 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._inner.append(self._top_sep)
 
         # 2. Scrollable detail body
+        # Use AUTOMATIC horizontal policy + min_content_width=0 so wide children inside
+        # `_body_box` can NEVER force `self._inner` wider than Inspector's allocated width
+        # and clip the rightmost toolbar action button (`移除` / trash).
         self._scroll = Gtk.ScrolledWindow()
-        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
+        self._scroll.set_min_content_width(0)
         self._scroll.set_propagate_natural_width(False)
 
         self._body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        self._body_box.set_hexpand(True)
         self._body_box.set_margin_top(16)
         self._body_box.set_margin_bottom(20)
         self._body_box.set_margin_start(int(ins.CONTENT_PADDING_H))
@@ -551,7 +556,7 @@ class V15LibraryInspectorView(Gtk.Widget):
         else:
             inner_w = max(width, int(round(self._locked_layout_width)))
 
-        should_wrap = inner_w < 268
+        should_wrap = inner_w < 284
         if should_wrap != self._toolbar_wrapped:
             self._toolbar_wrapped = should_wrap
             if not self._toolbar_wrap_idle_id:
@@ -560,11 +565,19 @@ class V15LibraryInspectorView(Gtk.Widget):
                     priority=GLib.PRIORITY_DEFAULT,
                 )
 
-        self._inner.measure(Gtk.Orientation.HORIZONTAL, height)
-        self._inner.measure(Gtk.Orientation.VERTICAL, inner_w)
+        min_w, _, _, _ = self._inner.measure(Gtk.Orientation.HORIZONTAL, height)
+        alloc_w = max(inner_w, min_w) if self._collapse_progress < 0.99 else inner_w
+        if self._collapse_progress >= 0.99 and min_w > inner_w and not self._toolbar_wrapped:
+            self._toolbar_wrapped = True
+            if not self._toolbar_wrap_idle_id:
+                self._toolbar_wrap_idle_id = GLib.idle_add(
+                    self._apply_toolbar_wrap_state,
+                    priority=GLib.PRIORITY_DEFAULT,
+                )
+        self._inner.measure(Gtk.Orientation.VERTICAL, alloc_w)
         shift_x = (1.0 - self._collapse_progress) * V15LibTokens.Layout.PANE_COLLAPSE_SHIFT_X
         t = Gsk.Transform.new().translate(Graphene.Point().init(shift_x, 0.0)) if abs(shift_x) > 0.1 else None
-        self._inner.allocate(inner_w, height, baseline, t)
+        self._inner.allocate(alloc_w, height, baseline, t)
 
     def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
         if orientation == Gtk.Orientation.HORIZONTAL:
@@ -730,7 +743,12 @@ class V15LibraryInspectorView(Gtk.Widget):
             sub.set_xalign(0.0)
             sub.set_wrap(True)
 
-            btn_col = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            btn_col = Gtk.FlowBox()
+            btn_col.set_selection_mode(Gtk.SelectionMode.NONE)
+            btn_col.set_row_spacing(6)
+            btn_col.set_column_spacing(8)
+            btn_col.set_min_children_per_line(1)
+            btn_col.set_max_children_per_line(4)
             btn_col.set_margin_top(12)
 
             b_prev = Gtk.Button(label="预览所选")
@@ -780,6 +798,9 @@ class V15LibraryInspectorView(Gtk.Widget):
         title_lbl = Gtk.Label(label=title_text)
         title_lbl.add_css_class("v15-lib-inspector-title")
         title_lbl.set_xalign(0.0)
+        title_lbl.set_hexpand(True)
+        title_lbl.set_width_chars(1)
+        title_lbl.set_max_width_chars(32)
         title_lbl.set_wrap(True)
         title_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         title_lbl.set_selectable(True)
@@ -801,6 +822,8 @@ class V15LibraryInspectorView(Gtk.Widget):
             meta_lbl = Gtk.Label(label=item.relative_time)
         meta_lbl.add_css_class("v15-lib-page-sub")
         meta_lbl.set_xalign(0.0)
+        meta_lbl.set_hexpand(True)
+        meta_lbl.set_width_chars(1)
         meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         meta_row.append(meta_lbl)
         self._body_box.append(meta_row)
@@ -866,6 +889,8 @@ class V15LibraryInspectorView(Gtk.Widget):
 
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_min_content_width(0)
+        sw.set_propagate_natural_width(False)
         sw.set_min_content_height(180)
         sw.set_max_content_height(340)
         sw.set_child(tv)
@@ -997,10 +1022,13 @@ class V15LibraryInspectorView(Gtk.Widget):
             code_lbl = Gtk.Label()
             code_lbl.set_xalign(0.0)
             code_lbl.set_yalign(0.0)
+            code_lbl.set_hexpand(True)
+            code_lbl.set_width_chars(1)
+            code_lbl.set_max_width_chars(36)
             code_lbl.set_wrap(True)
             code_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             code_lbl.set_selectable(True)
-            markup = highlight_code_pango_markup(full_code, ident.language or "")
+            markup = highlight_code_pango_markup(full_code, ident.language or "", max_lines=120)
             code_lbl.set_markup(f'<span font_family="monospace" size="10500">{markup}</span>')
             code_box.append(code_lbl)
 
@@ -1019,6 +1047,9 @@ class V15LibraryInspectorView(Gtk.Widget):
             url_lbl = Gtk.Label(label=url)
             url_lbl.add_css_class("v15-lib-inspector-body")
             url_lbl.set_xalign(0.0)
+            url_lbl.set_hexpand(True)
+            url_lbl.set_width_chars(1)
+            url_lbl.set_max_width_chars(36)
             url_lbl.set_wrap(True)
             url_lbl.set_wrap_mode(Pango.WrapMode.CHAR)
             url_lbl.set_selectable(True)
@@ -1083,6 +1114,9 @@ class V15LibraryInspectorView(Gtk.Widget):
         lbl.add_css_class("v15-lib-inspector-body")
         lbl.set_xalign(0.0)
         lbl.set_yalign(0.0)
+        lbl.set_hexpand(True)
+        lbl.set_width_chars(1)
+        lbl.set_max_width_chars(36)
         lbl.set_wrap(True)
         lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         lbl.set_selectable(True)
@@ -1112,6 +1146,7 @@ class V15LibraryInspectorView(Gtk.Widget):
             v_lbl.add_css_class("v15-lib-row-sub")
             v_lbl.set_xalign(0.0)
             v_lbl.set_hexpand(True)
+            v_lbl.set_width_chars(1)
             v_lbl.set_ellipsize(Pango.EllipsizeMode.END)
             grid.attach(k_lbl, 0, r_idx, 1, 1)
             grid.attach(v_lbl, 1, r_idx, 1, 1)

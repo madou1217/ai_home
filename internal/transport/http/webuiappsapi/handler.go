@@ -301,6 +301,22 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": code})
 		return
 	}
+	if app.Kind == "uwp" {
+		existing, listErr := appsessions.New(handler.aiHomeDir).List(request.Context())
+		if listErr == nil {
+			for _, instance := range existing {
+				if instance.AppID == app.ID && instance.ActiveNow() {
+					writeJSON(response, http.StatusConflict, map[string]any{
+						"ok":         false,
+						"error":      "app_single_instance",
+						"message":    "该应用是单实例 UWP，已在运行；请先结束现有实例",
+						"instanceId": instance.ID,
+					})
+					return
+				}
+			}
+		}
+	}
 	selector := strings.TrimSpace(payload.ProxySelector)
 	customURL := strings.TrimSpace(payload.ProxyURL)
 	if selector != "" && customURL != "" {

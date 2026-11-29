@@ -143,7 +143,7 @@
 
 - [x] App Desk 严格启动 Windows 端到端（独立测试 Server）：Edge 通过 `--proxy-server` 走 18081，guard PID 写入台账、desk 可见、kill 后 guard 退出
 - [x] 双 Chrome 真机（同一 guard 保护两棵进程树）：A 配 `--proxy-server=http://127.0.0.1:18081`，页面正文为百度真实内容；B `--no-proxy-server`，正文为空、标题退化为 `baidu.com`；proxy 日志只出现 A 的 `CONNECT www.baidu.com:443`；`blocked=70`
-- [deferred] Claude/Codex/Gemini/AGY 桌面 App 各启动两个实例（不同账号/JP+SG）：宿主 SSH/非交互会话无法激活 UWP（launch 返回的实例无 PID，Guard 报“未匹配到实例根进程”），需要交互式桌面会话；Chrome 双实例已通过
+- [deferred] Claude/Codex/Gemini/AGY 桌面 App 各启动两个实例（不同账号/JP+SG）：Claude UWP 单实例严格代理已通过（AUMID 推导 executable、guard wfp、流量进实例代理）；第二次启动返回 409 `app_single_instance`，不会产生竞争 Guard。应用自身单实例，双实例不可行；按用户要求 Windows 代理测试改在 VM，VM 需安装对应应用才能复验
 - [deferred] App 内所有 TCP 请求走各自代理
 - [deferred] 代理断开全部失败，不直连
 - [deferred] helper/更新器/系统代劳行为记录并明确边界

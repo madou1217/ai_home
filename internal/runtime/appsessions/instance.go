@@ -154,6 +154,18 @@ func ExecutableFor(app launcher.App) string {
 		if path != "" && !strings.HasPrefix(strings.ToLower(path), "shell:") {
 			return path
 		}
+		// UWP activations go through shell:AppsFolder. The process image lives
+		// under WindowsApps and never contains that shell path, so derive a
+		// matchable executable name from the AUMID (…!Claude) or the app name.
+		if strings.HasPrefix(strings.ToLower(path), "shell:appsfolder\\") {
+			aumid := path[len("shell:AppsFolder\\"):]
+			if index := strings.LastIndex(aumid, "!"); index >= 0 && index+1 < len(aumid) {
+				return strings.TrimSpace(aumid[index+1:])
+			}
+			if name := strings.TrimSpace(app.Name); name != "" {
+				return name
+			}
+		}
 	}
 	return ""
 }

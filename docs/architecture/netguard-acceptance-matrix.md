@@ -45,10 +45,12 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 代理隔离：proxy A（18086）只记录 `198.18.1.113` 共 10 次、0 次 `.114`；proxy B（18087）只记录 `.114` 共 7 次、0 次 `.113`。
 - 结束后 desk kill 两个实例，停止测试 server/代理并删除临时 home，未遗留守护进程。
 
-## UWP（Claude/Codex）宿主尝试
+## UWP（Claude/Codex）尝试（宿主，后续 Windows 测试改在 VM）
 
-- 经隔离 server 以 strict_proxy 启动 Claude UWP 两次：接口返回 `ok=true`，但实例 `pids` 为空，Guard 报“未匹配到实例根进程”；proxy 只有 preflight canary，无 Claude 流量。
-- 原因：SSH/服务会话为非交互 Session 0，Shell 无法激活 UWP 应用；需在宿主交互式桌面会话重试（代码路径不变）。
+- 非交互会话无法激活 UWP；改用交互式计划任务（Session 1）后激活成功。
+- 修复 `ExecutableFor` 从 AUMID 推导 executable 后，Claude 单实例可挂载：实例 `running`、`pids={root}`、`guardActive=true backend=wfp`，proxy 收到 Claude 的 `CONNECT 192.168.3.76:6152`。
+- 第二次启动返回 409 `app_single_instance`（带现有 instanceId），proxy B 无 Claude 流量、无第二个 Guard。
+- 应用为单实例，双实例在此应用上不可行；VM 复验需在 VM 内安装 Claude/Codex。
 
 ## macOS GUI 双实例
 

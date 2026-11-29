@@ -19,6 +19,9 @@ def make_renderer_toolbar(dark_override: bool = False) -> tuple[Gtk.Box, Gtk.Lab
     info_label = Gtk.Label(label="")
     info_label.set_xalign(0.0)
     info_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+    info_label.set_single_line_mode(True)
+    info_label.set_width_chars(1)
+    info_label.set_max_width_chars(32)
     info_label.set_hexpand(True)
     if not dark_override:
         info_label.add_css_class("lumen-muted")

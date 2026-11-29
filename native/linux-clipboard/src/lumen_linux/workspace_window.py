@@ -13,8 +13,8 @@ from .api import ClipboardStore
 from .capabilities import Adw, Gdk, Gio, GLib, Gtk
 from .models import ClipboardItem
 from .motion import LumenMotion
-from .preview_window import LumenPreviewWindow
 from .theme import CssThemeManager, ToastBannerWidget, current_palette
+from .v15.quicklook_window import V15QuickLookSource, V15QuickLookWindow
 from .workspace_views import (
     GalleryCardWidget,
     HistoryRowWidget,
@@ -66,7 +66,7 @@ class LumenWorkspaceWindow(_BaseAppWindow):
         self.apply_theme()
 
         self._obs_id = self._store.add_observer(self._on_store_event)
-        LumenPreviewWindow.shared(application).on_toast = self._on_preview_toast
+        V15QuickLookWindow.shared(application).on_toast = self._on_preview_toast
 
     def _set_window_root(self, widget: Gtk.Widget) -> None:
         if Adw is not None and isinstance(self, Adw.ApplicationWindow):
@@ -215,17 +215,7 @@ class LumenWorkspaceWindow(_BaseAppWindow):
         workspace.append(self._paned)
         workspace.append(self._settings)
 
-        # Footer bar
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        footer.add_css_class("lumen-footer")
-        self._footer_left = Gtk.Label(label="0 条记录 · 0 条固定")
-        self._footer_left.set_xalign(0.0)
-        self._footer_left.set_hexpand(True)
-        footer_right = Gtk.Label(label="↑ ↓ 导航 · Space 预览 · ↵ 复制 · Ctrl+F 搜索")
-        footer_right.add_css_class("lumen-muted")
-        footer.append(self._footer_left)
-        footer.append(footer_right)
-        workspace.append(footer)
+        # V15 §17.3 / A54: Strictly zero global bottom footer bar (counts live in section headers).
 
         self._toast = ToastBannerWidget(on_undo=self._undo_delete)
         overlay.set_child(workspace)
@@ -398,7 +388,6 @@ class LumenWorkspaceWindow(_BaseAppWindow):
 
         self._reload_history_presentation()
         self._render_inspector()
-        self._update_footer()
 
     def _is_selected(self, item_id: str) -> bool:
         if self._multi_selected_ids:
@@ -467,7 +456,6 @@ class LumenWorkspaceWindow(_BaseAppWindow):
                     on_right_click=self._on_item_right_clicked,
                 )
                 self._gallery_flow.append(card)
-        self._update_footer()
 
     def _render_inspector(self) -> None:
         palette = current_palette(self._store.preferences)
@@ -489,12 +477,6 @@ class LumenWorkspaceWindow(_BaseAppWindow):
             return
         active = next((it for it in self._filtered_items if it.id == item_id), None)
         self._inspector.render(single=active, batch=[], palette=current_palette(self._store.preferences))
-
-    def _update_footer(self) -> None:
-        total = len(self._store.items)
-        pinned = sum(1 for it in self._store.items if it.pinned)
-        multi = f" · 已选 {len(self._multi_selected_ids)} 条" if len(self._multi_selected_ids) > 1 else ""
-        self._footer_left.set_text(f"{total} 条记录 · {pinned} 条固定{multi}")
 
     # Selection & Actions
 
@@ -568,7 +550,13 @@ class LumenWorkspaceWindow(_BaseAppWindow):
 
     def _open_preview(self, items: list[ClipboardItem], initial_id: Optional[str]) -> None:
         if items:
-            LumenPreviewWindow.shared(self.get_application()).open_clipboard_items(items, initial_id=initial_id)
+            V15QuickLookWindow.shared(self.get_application()).open_clipboard_items(
+                items,
+                initial_id=initial_id,
+                source=V15QuickLookSource.LIBRARY,
+                owner_window=self,
+                on_toast=self._on_preview_toast,
+            )
 
     def _toggle_pin(self, item: ClipboardItem) -> None:
         nxt = not item.pinned
@@ -691,7 +679,31 @@ class LumenWorkspaceWindow(_BaseAppWindow):
         dlg.present()
 
     def _open_local_preview(self) -> None:
-        LumenPreviewWindow.shared(self.get_application()).open_local_file_picker()
+        if not hasattr(Gtk, "FileDialog"):
+            return
+        dialog = Gtk.FileDialog.new()
+        dialog.set_title("选择本地文件进行预览")
+
+        def _done(dlg: Gtk.FileDialog, res: Gio.AsyncResult) -> None:
+            try:
+                files = dlg.open_multiple_finish(res)
+                if files is None:
+                    return
+                paths: list[str] = []
+                for i in range(files.get_n_items()):
+                    gf = files.get_item(i)
+                    if isinstance(gf, Gio.File) and gf.get_path():
+                        paths.append(gf.get_path())
+                if paths:
+                    V15QuickLookWindow.shared(self.get_application()).present_local_files(
+                        paths,
+                        owner_window=self,
+                        on_toast=self._on_preview_toast,
+                    )
+            except Exception:
+                pass
+
+        dialog.open_multiple(self, None, _done)
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._search_query = entry.get_text()

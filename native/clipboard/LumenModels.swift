@@ -140,20 +140,26 @@ struct LumenClipboardItem: Codable, Equatable {
       return preview.isEmpty ? "文件引用" : preview
     case "image":
       if width > 0 && height > 0 {
-        return "图片 · \(width) × \(height)"
+        return "图片 · \(width)×\(height)"
       }
-      return preview.isEmpty ? "剪贴板图片" : preview
+      let cleanPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+      let lowerPreview = cleanPreview.lowercased()
+      if !cleanPreview.isEmpty
+          && !lowerPreview.hasPrefix("data:")
+          && !lowerPreview.hasPrefix("image/")
+          && !lowerPreview.contains("base64") {
+        return cleanPreview.count > 72 ? String(cleanPreview.prefix(72)) + "…" : cleanPreview
+      }
+      return "剪贴板图片"
     case "link":
-      let raw = effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let url = URL(string: raw), let host = url.host, !host.isEmpty {
-        let pathPart = url.path == "/" ? "" : url.path
-        return host + pathPart
-      }
-      return raw.isEmpty ? "链接" : String(raw.prefix(72))
+      return Self.formattedLinkTitle(from: effectiveText)
     default:
       let trimmed = effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
-      if LumenClassifier.parseHexColor(trimmed) != nil {
-        return trimmed.uppercased()
+      if contentIdentity.family == .link {
+        return Self.formattedLinkTitle(from: trimmed)
+      }
+      if LumenColorMath.parseAnyColor(trimmed) != nil {
+        return trimmed.hasPrefix("#") ? trimmed.uppercased() : trimmed
       }
       let firstLine = trimmed
         .split(whereSeparator: \.isNewline)
@@ -162,6 +168,16 @@ struct LumenClipboardItem: Codable, Equatable {
       if firstLine.isEmpty { return "空内容" }
       return firstLine.count > 72 ? String(firstLine.prefix(72)) + "…" : firstLine
     }
+  }
+
+  private static func formattedLinkTitle(from raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+      let pathPart = url.path == "/" ? "" : url.path
+      let combined = host + pathPart
+      return combined.count > 72 ? String(combined.prefix(72)) + "…" : combined
+    }
+    return trimmed.isEmpty ? "链接" : String(trimmed.prefix(72))
   }
 
   var hasKnownSourceApp: Bool {

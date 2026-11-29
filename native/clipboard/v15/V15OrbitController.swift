@@ -428,6 +428,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   private var outsideClickMonitor: Any?
   private var storeObserverID: UUID?
   private var screenObserver: NSObjectProtocol?
+  private var prefsObserver: NSObjectProtocol?
 
   private var hoveredCardID: String?
   private var hoverClearWork: DispatchWorkItem?
@@ -497,6 +498,14 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     ) { [weak self] _ in
       self?.handleDisplayTopologyChanged()
     }
+    prefsObserver = NotificationCenter.default.addObserver(
+      forName: V15LibraryPrefs.didChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.syncMountedCardSlices(animated: false)
+    }
   }
 
   deinit {
@@ -509,6 +518,9 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     }
     if let screenObserver {
       NotificationCenter.default.removeObserver(screenObserver)
+    }
+    if let prefsObserver {
+      NotificationCenter.default.removeObserver(prefsObserver)
     }
     for vp in viewports {
       vp.teardown()
@@ -626,6 +638,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     let token = transitionToken
 
     state.visible = false
+    V15LibraryTooltipController.shared.hideImmediate()
     if V15QuickLookWindow.shared.isVisible && V15QuickLookWindow.shared.currentSource == .orbit {
       V15QuickLookWindow.shared.closeAnimated(restoreSourceFocus: false)
     }
@@ -825,6 +838,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     guard case .live(let item) = slots[slotIdx] else { return }
 
     // Clear hover/focus targeting this item immediately
+    V15LibraryTooltipController.shared.hideImmediate()
     if hoveredCardID == id { hoveredCardID = nil }
     if case .card(let fid) = keyboardFocus, fid == id { keyboardFocus = .none }
     if case .closeButton(let fid) = keyboardFocus, fid == id { keyboardFocus = .none }
@@ -838,6 +852,10 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     } else {
       isVisibleInRail = false
     }
+
+    // Preserve the card's exact live lift (`0 / -2 / -5 / -7` DIP) so the dissolve ghost starts
+    // at the exact pixel coordinate of the lifted card (`paste-lumen-v15.html` line 662 `v13Release`).
+    let liveLiftY: CGFloat = viewports.compactMap { $0.mountedCards[id]?.currentLift }.first ?? 0
 
     // Advance logical selection to next available live item (or previous if last)
     let liveBefore = liveItems
@@ -858,22 +876,29 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     particleEngine.cancelFieldTasks(forItemID: id)
 
     if useTwoPhase, let rect = globalRect {
+      let liftedInitialRect = CGRect(
+        x: rect.origin.x,
+        y: rect.origin.y + liveLiftY,
+        width: rect.width,
+        height: rect.height
+      )
       // Phase 1: Lock exact layout footprint in a non-interactive reservation slot
       // so right-hand cards NEVER change x coordinate until particles finish extinguishing!
       let reservation = V15OrbitReservationSlot(item: item, width: state.cardWidth, gap: V15Tokens.Rail.gap)
       slots[slotIdx] = .reservation(reservation)
 
-      let swatchColor = item.logicalCategory == .color ? LumenClassifier.parseHexColor(item.effectiveText) : nil
+      let swatchColor = item.logicalCategory == .color ? LumenColorMath.parseAnyColor(item.effectiveText) : nil
       particleEngine.startDissolve(
         itemID: id,
         category: item.logicalCategory,
         swatchColor: swatchColor,
         snapshot: snapshot,
-        initialFrame: rect,
+        initialFrame: liftedInitialRect,
         particlesEnabled: store.preferences.particles,
         glowEnabled: store.preferences.glow,
         anchorProvider: { [weak self] in
-          self?.globalFrame(forSlotID: id)
+          guard let base = self?.globalFrame(forSlotID: id) else { return nil }
+          return CGRect(x: base.origin.x, y: base.origin.y + liveLiftY, width: base.width, height: base.height)
         },
         onParticlesFinished: { [weak self, weak reservation] in
           guard let self, let reservation else { return }
@@ -1013,13 +1038,51 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
       particleEngine.cancelFieldTasks(forItemID: res.itemID)
       particleEngine.cancelValueAnimation(res.reflowAnimID)
       res.reflowAnimID = nil
-      slots[resIdx] = .live(restored)
-      state.selectedClipID = restored.id
-      syncMountedCardSlices(animated: false)
-      updateAllCardStates(animated: true)
-      updateEmptyLabels()
-      startCaptureAggregationIfVisible(for: restored)
-      scrollCardIntoView(itemID: restored.id, animated: true)
+
+      let finishRestoreIntoSlot: () -> Void = { [weak self, weak res] in
+        guard let self else { return }
+        if let res, let idx = self.slots.firstIndex(where: {
+          if case .reservation(let r) = $0 { return r === res }
+          return false
+        }) {
+          self.slots[idx] = .live(restored)
+        } else if !self.slots.contains(where: { $0.itemID == restored.id }) {
+          self.slots.insert(.live(restored), at: min(resIdx, self.slots.count))
+        }
+        self.state.selectedClipID = restored.id
+        self.syncMountedCardSlices(animated: false)
+        self.updateAllCardStates(animated: true)
+        self.updateEmptyLabels()
+        self.startCaptureAggregationIfVisible(for: restored)
+        self.scrollCardIntoView(itemID: restored.id, animated: true)
+      }
+
+      // If reflow already began shrinking the slot, smoothly expand it back over `restoreSlotExpandDuration` (380ms)
+      let startW = res.width
+      let startGap = res.gap
+      let targetW = state.cardWidth
+      let targetGap = V15Tokens.Rail.gap
+      if V15Motion.isEnabled && (targetW - startW) > 1.0 {
+        res.isReflowing = false
+        res.reflowAnimID = particleEngine.startValueAnimation(
+          duration: V15Tokens.Particles.restoreSlotExpandDuration,
+          curve: V15Tokens.Particles.captureReflowCurve,
+          onUpdate: { [weak self, weak res] progress in
+            guard let self, let res else { return }
+            let t = CGFloat(progress)
+            res.width = startW + (targetW - startW) * t
+            res.gap = startGap + (targetGap - startGap) * t
+            self.state.scrollOffset = self.clampedScrollOffset(self.state.scrollOffset)
+            self.syncMountedCardSlices(animated: false)
+          },
+          onFinish: {
+            finishRestoreIntoSlot()
+          }
+        )
+        return
+      }
+
+      finishRestoreIntoSlot()
       return
     }
 
@@ -1379,6 +1442,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
 
     let isDark = V15Motion.isDarkTheme
     let glow = store.preferences.glow
+    let showSource = V15LibraryPrefs.showSource
     let margin = state.cardWidth + V15Tokens.Rail.gap
 
     var liveIndexByID: [String: Int] = [:]
@@ -1415,11 +1479,11 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
 
         if let existing = vp.mountedCards[item.id] {
           existing.frame = localFrame
-          existing.update(item: item, slotIndex: liveIdx, isDark: isDark, glowEnabled: glow)
+          existing.update(item: item, slotIndex: liveIdx, isDark: isDark, glowEnabled: glow, showSource: showSource)
           existing.alphaValue = aggregatingIDs.contains(item.id) ? 0 : 1
         } else {
           let card = V15OrbitCardItemView(item: item, frame: localFrame)
-          card.update(item: item, slotIndex: liveIdx, isDark: isDark, glowEnabled: glow)
+          card.update(item: item, slotIndex: liveIdx, isDark: isDark, glowEnabled: glow, showSource: showSource)
           card.alphaValue = aggregatingIDs.contains(item.id) ? 0 : 1
           wireCard(card)
           vp.railViewport.addSubview(card)
@@ -1644,6 +1708,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   private func clearTransientInteractions(preserveDotsFocus: Bool = false) {
+    V15LibraryTooltipController.shared.hideImmediate()
     hoverClearWork?.cancel()
     hoverClearWork = nil
     hoveredCardID = nil
@@ -1656,6 +1721,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   // MARK: Paste, Toast & Native Context Menu
 
   private func pasteAndDismiss(id: String) {
+    V15LibraryTooltipController.shared.hideImmediate()
     state.selectedClipID = id
     for vp in viewports {
       vp.mountedCards[id]?.playPasteConfirmation()
@@ -1748,6 +1814,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   private func openQuickLook(for id: String) {
+    V15LibraryTooltipController.shared.hideImmediate()
     let queue = filteredStoreItems()
     guard !queue.isEmpty else { return }
     V15QuickLookWindow.shared.open(
@@ -1782,6 +1849,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   // MARK: Full README §3.3 Keyboard Map & Accessibility Traversal
 
   private func handleEscapeChain() {
+    V15LibraryTooltipController.shared.hideImmediate()
     if isContextMenuOpen {
       isContextMenuOpen = false
       return
@@ -1794,6 +1862,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   private func handleKeyDown(_ event: NSEvent) -> Bool {
+    V15LibraryTooltipController.shared.hideImmediate()
     let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
 
     // Active Orbit toggle-off hotkey (macOS default ⌘⌥V, tracks user rebinding immediately)

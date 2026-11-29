@@ -97,7 +97,10 @@ final class V15OrbitCloseButton: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityHelp("移除此条剪贴板历史记录，不删除原文件")
-    toolTip = "移除记录 (Delete)"
+    // Do NOT set AppKit `NSView.toolTip`: AppKit evaluates system tooltips against un-lifted `frame`,
+    // which lingers over the card body after leaving the lifted × circle. Tooltip is driven strictly
+    // from the lifted 28×28 hit rect via `V15LibraryTooltipController`.
+    toolTip = nil
 
     applyAppearance(isDark: V15Motion.isDarkTheme, animated: false)
     applyHiddenImmediate()
@@ -107,6 +110,7 @@ final class V15OrbitCloseButton: NSView {
 
   deinit {
     cancelPendingRevealTimers()
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
   }
 
   override func viewDidChangeBackingProperties() {
@@ -167,10 +171,23 @@ final class V15OrbitCloseButton: NSView {
 
   func setPointerHovered(_ hovered: Bool) {
     let effective = hovered && isRevealed && !isSuppressed
+    if !effective {
+      V15LibraryTooltipController.shared.hideImmediate(for: self)
+    }
     guard isHovered != effective else { return }
     isHovered = effective
     applyInteractiveState(animated: true)
     onPointerHoverChanged?(effective)
+    if effective && !isPressed {
+      let lift = currentLiftOffsetProvider?() ?? 0
+      V15LibraryTooltipController.shared.schedule(
+        text: "移除记录 (Delete)",
+        for: self,
+        verticalVisualOffset: lift,
+        preferAbove: true,
+        requirePointerInside: true
+      )
+    }
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -185,6 +202,7 @@ final class V15OrbitCloseButton: NSView {
   override func mouseDown(with event: NSEvent) {
     guard isRevealed && !isSuppressed else { return }
     isPressed = true
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     applyInteractiveState(animated: true)
   }
 
@@ -248,6 +266,7 @@ final class V15OrbitCloseButton: NSView {
       cancelPendingRevealTimers()
       isHovered = false
       isPressed = false
+      V15LibraryTooltipController.shared.hideImmediate(for: self)
       applyHiddenImmediate()
     }
   }
@@ -255,6 +274,18 @@ final class V15OrbitCloseButton: NSView {
   func setKeyboardFocused(_ focused: Bool, animated: Bool) {
     guard isKeyboardFocused != focused else { return }
     isKeyboardFocused = focused
+    if focused && !isSuppressed {
+      let lift = currentLiftOffsetProvider?() ?? 0
+      V15LibraryTooltipController.shared.schedule(
+        text: "移除记录 (Delete)",
+        for: self,
+        verticalVisualOffset: lift,
+        preferAbove: true,
+        requirePointerInside: false
+      )
+    } else if !isHovered {
+      V15LibraryTooltipController.shared.hideImmediate(for: self)
+    }
     let useAnim = animated && V15Motion.isEnabled
     CATransaction.begin()
     CATransaction.setDisableActions(!useAnim)
@@ -276,6 +307,7 @@ final class V15OrbitCloseButton: NSView {
     if !effective {
       isHovered = false
       isPressed = false
+      V15LibraryTooltipController.shared.hideImmediate(for: self)
     }
 
     let useAnim = animated && V15Motion.isEnabled
@@ -431,93 +463,86 @@ final class V15OrbitCloseButton: NSView {
   }
 }
 
-// MARK: - Language-Aware Code Syntax Highlighter (Orbit Mini Code Box, §18.2 / A60)
+// MARK: - Language-Aware Code Syntax Highlighter (Orbit Mini Code Box, §18.2 / A59 / A60)
 
 private enum V15OrbitCodeHighlighter {
-  private static let keywordSets: [String: Set<String>] = [
-    "js": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "true", "false", "null"],
-    "ts": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "interface", "type", "enum", "export", "import", "from", "class", "public", "private", "readonly", "string", "number", "boolean", "void", "true", "false"],
-    "go": ["package", "import", "func", "type", "struct", "interface", "return", "if", "else", "for", "range", "go", "defer", "chan", "select", "case", "var", "const", "map", "nil", "true", "false"],
-    "py": ["def", "async", "await", "class", "import", "from", "return", "if", "elif", "else", "for", "in", "while", "with", "as", "try", "except", "None", "True", "False", "lambda", "yield"],
-    "rs": ["fn", "pub", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "in", "return", "async", "await", "Self", "self", "true", "false"],
-    "swift": ["struct", "class", "enum", "let", "var", "func", "return", "import", "if", "else", "guard", "for", "in", "switch", "case", "async", "await", "public", "private", "final", "true", "false", "nil"],
-    "php": ["function", "class", "public", "private", "protected", "return", "if", "else", "foreach", "as", "namespace", "use", "new", "echo", "true", "false", "null"],
-    "sql": ["SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "JOIN", "LEFT", "ON", "GROUP", "BY", "ORDER", "LIMIT", "AS", "AND", "OR", "NULL"],
-    "sh": ["if", "then", "else", "fi", "for", "in", "do", "done", "export", "local", "return", "set", "echo", "case", "esac"],
-    "css": ["display", "position", "transition", "transform", "background", "color", "border", "padding", "margin", "flex", "grid", "opacity", "width", "height"]
-  ]
-
+  /// Renders up to 9 preformatted non-wrapping lines using the shared 47-language
+  /// `LumenSyntaxHighlighter` (strictly neutral for `"unknown"`, zero JS fallback).
   static func attributedString(code raw: String, language: String) -> NSAttributedString {
-    let lines = raw.split(separator: "\n", omittingEmptySubsequences: false).prefix(V15Tokens.Body.codeMaxLines)
+    let lines = raw
+      .replacingOccurrences(of: "\r\n", with: "\n")
+      .split(separator: "\n", omittingEmptySubsequences: false)
+      .prefix(V15Tokens.Body.codeMaxLines)
     let snippet = lines.joined(separator: "\n")
 
-    let font = NSFont.monospacedSystemFont(ofSize: V15Tokens.Body.codeFontSize, weight: .regular)
+    let normalized = LumenContentIdentityRegistry.shared.normalizeLanguageID(language)
+    let highlighted = LumenSyntaxHighlighter.highlight(
+      snippet,
+      language: normalized,
+      fontSize: V15Tokens.Body.codeFontSize,
+      darkCanvas: true,
+      lineHeightMultiple: V15Tokens.Body.codeLineHeightMultiple
+    )
+
+    let mutable = NSMutableAttributedString(attributedString: highlighted)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineHeightMultiple = V15Tokens.Body.codeLineHeightMultiple
-    paragraph.lineBreakMode = .byTruncatingTail
-
-    let baseAttrs: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: V15Tokens.Body.codeTextColor,
-      .paragraphStyle: paragraph,
-      .ligature: 0 // §18.3: disable programming ligatures
-    ]
-    let attr = NSMutableAttributedString(string: snippet, attributes: baseAttrs)
-
-    // §18.2 / A60: Never color unrecognized snippets as JavaScript
-    let lang = language.lowercased()
-    guard lang != "unknown", !snippet.isEmpty else {
-      return attr
-    }
-
-    let nsText = snippet as NSString
-    let fullRange = NSRange(location: 0, length: nsText.length)
-
-    // Numbers
-    applyRegex(#"\b\d+(?:\.\d+)?\b"#, in: nsText, range: fullRange, color: V15Tokens.Body.codeNumber, to: attr)
-
-    // Keywords
-    let keywords = keywordSets[lang] ?? keywordSets["js"] ?? []
-    let kwColor: NSColor
-    switch lang {
-    case "go": kwColor = V15Tokens.Body.codeKeywordGo
-    case "py": kwColor = V15Tokens.Body.codeKeywordPy
-    default: kwColor = V15Tokens.Body.codeKeyword
-    }
-    if !keywords.isEmpty {
-      let pattern: String
-      if lang == "sql" {
-        pattern = "(?i)\\b(" + keywords.joined(separator: "|") + ")\\b"
-      } else {
-        pattern = "\\b(" + keywords.joined(separator: "|") + ")\\b"
-      }
-      applyRegex(pattern, in: nsText, range: fullRange, color: kwColor, to: attr)
-    }
-
-    if lang == "php" {
-      applyRegex(#"\$[A-Za-z_]\w*"#, in: nsText, range: fullRange, color: V15Tokens.Body.codeVariablePhp, to: attr)
-    }
-
-    // Strings
-    applyRegex(#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#, in: nsText, range: fullRange, color: V15Tokens.Body.codeString, to: attr)
-
-    // Comments
-    applyRegex(#"//[^\n]*|#[^\n]*|--[^\n]*"#, in: nsText, range: fullRange, color: V15Tokens.Body.codeComment, to: attr)
-
-    return attr
+    paragraph.lineBreakMode = .byClipping
+    let fullRange = NSRange(location: 0, length: mutable.length)
+    mutable.addAttribute(.paragraphStyle, value: paragraph, range: fullRange)
+    mutable.addAttribute(.ligature, value: 0, range: fullRange)
+    return mutable
   }
 
-  private static func applyRegex(
-    _ pattern: String,
-    in text: NSString,
-    range: NSRange,
-    color: NSColor,
-    to attr: NSMutableAttributedString
-  ) {
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return }
-    for match in regex.matches(in: text as String, options: [], range: range) {
-      attr.addAttribute(.foregroundColor, value: color, range: match.range)
+  static func totalLineCount(of raw: String) -> Int {
+    guard !raw.isEmpty else { return 0 }
+    let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+    return normalized.split(separator: "\n", omittingEmptySubsequences: false).count
+  }
+}
+
+/// Aspect-fill (`object-fit: cover`) image container for Orbit image cards (`paste-lumen-v15.html` line 96).
+private final class V15CoverImageView: NSView {
+  override var isFlipped: Bool { true }
+  private let imageLayer = CALayer()
+
+  var image: NSImage? {
+    didSet {
+      applyContents()
     }
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    imageLayer.contentsGravity = .resizeAspectFill
+    imageLayer.masksToBounds = true
+    layer?.addSublayer(imageLayer)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    imageLayer.frame = bounds
+    CATransaction.commit()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    applyContents()
+  }
+
+  private func applyContents() {
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    imageLayer.contentsScale = scale
+    imageLayer.contents = image
+    CATransaction.commit()
   }
 }
 
@@ -554,7 +579,7 @@ final class V15OrbitCardItemView: NSView {
   private var isHovered = false
   private var isKeyboardCardFocused = false
   private var isKeyboardCloseFocused = false
-  private var currentLift: CGFloat = 0
+  private(set) var currentLift: CGFloat = 0
 
   // Shared single lift coordinate space (`cardSurfaceView` + sibling `closeButton`)
   private let liftContainer = V15FlippedContainerView()
@@ -848,7 +873,13 @@ final class V15OrbitCardItemView: NSView {
 
   // MARK: Data Binding & Visual States
 
-  func update(item nextItem: LumenClipboardItem, slotIndex: Int, isDark: Bool, glowEnabled: Bool) {
+  func update(
+    item nextItem: LumenClipboardItem,
+    slotIndex: Int,
+    isDark: Bool,
+    glowEnabled: Bool,
+    showSource: Bool = V15LibraryPrefs.showSource
+  ) {
     let themeChanged = (self.isDark != isDark) || (self.glowEnabled != glowEnabled)
     self.item = nextItem
     self.identity = nextItem.contentIdentity
@@ -867,15 +898,19 @@ final class V15OrbitCardItemView: NSView {
     timeLabel.textColor = isDark ? V15Tokens.Header.timeDarkColor : V15Tokens.Header.timeLightColor
 
     let sourceName = V15SourceAttribution.displayName(for: nextItem)
+    sourceIconBox.isHidden = !showSource
+    sourceNameLabel.isHidden = !showSource
     sourceNameLabel.stringValue = sourceName
     sourceNameLabel.textColor = isDark ? V15Tokens.Footer.sourceDarkColor : V15Tokens.Footer.sourceLightColor
 
-    if let appIcon = V15SourceAttribution.systemIcon(for: nextItem) {
-      sourceIconBox.layer?.backgroundColor = NSColor.clear.cgColor
-      sourceIconImageView.image = appIcon
-    } else {
-      sourceIconBox.layer?.backgroundColor = V15Tokens.Footer.sourceFallbackBackground.cgColor
-      sourceIconImageView.image = V15Glyphs.actionImage(.more, size: 11, color: .white, strokeWidth: 1.8)
+    if showSource {
+      if let appIcon = V15SourceAttribution.systemIcon(for: nextItem) {
+        sourceIconBox.layer?.backgroundColor = NSColor.clear.cgColor
+        sourceIconImageView.image = appIcon
+      } else {
+        sourceIconBox.layer?.backgroundColor = V15Tokens.Footer.sourceFallbackBackground.cgColor
+        sourceIconImageView.image = V15Glyphs.actionImage(.more, size: 11, color: .white, strokeWidth: 1.8)
+      }
     }
 
     pinIconView.isHidden = !nextItem.pinned
@@ -883,13 +918,14 @@ final class V15OrbitCardItemView: NSView {
     closeButton.configureAccessibility(itemTitle: nextItem.displayTitle)
     closeButton.applyAppearance(isDark: isDark, animated: false)
 
-    let nextBodyKey = "\(nextItem.id):\(nextItem.sha256):\(identity.glyphID):\(isDark ? 1 : 0):\(nextItem.effectiveText.prefix(64).hashValue):\(nextItem.files.count)"
+    let nextBodyKey = "\(nextItem.id):\(nextItem.sha256):\(identity.glyphID):\(isDark ? 1 : 0):\(nextItem.effectiveText.prefix(64).hashValue):\(nextItem.files.count):\(nextItem.width)x\(nextItem.height)"
     if nextBodyKey != bodyCacheKey || themeChanged {
       bodyCacheKey = nextBodyKey
       rebuildBodyContent()
     }
 
-    setAccessibilityLabel("\(identity.displayName)，\(nextItem.displayTitle)，来源 \(sourceName)，\(nextItem.relativeTime)")
+    let sourceA11y = showSource ? "，来源 \(sourceName)" : ""
+    setAccessibilityLabel("\(identity.displayName)，\(nextItem.displayTitle)\(sourceA11y)，\(nextItem.relativeTime)")
     applyCardAndCloseStates(animated: false)
   }
 
@@ -1146,6 +1182,7 @@ final class V15OrbitCardItemView: NSView {
   }
 
   override func rightMouseDown(with event: NSEvent) {
+    V15LibraryTooltipController.shared.hideImmediate()
     onContextMenuRequested?(item.id, event, self)
   }
 
@@ -1171,12 +1208,13 @@ final class V15OrbitCardItemView: NSView {
 
     case .code:
       let lang = identity.language ?? "unknown"
-      buildCodeBody(title: item.displayTitle, code: item.effectiveText, language: lang, ink: ink)
+      buildCodeBody(title: item.displayTitle, code: item.effectiveText, language: lang, ink: ink, secondaryInk: secondaryInk)
 
     case .color:
       let raw = item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
-      let color = LumenClassifier.parseHexColor(raw) ?? V15Color.hex("#7898e8")
-      buildColorSwatchBody(color: color, hexLabel: raw.uppercased(), title: item.displayTitle, ink: ink)
+      let color = LumenColorMath.parseAnyColor(raw) ?? V15Color.hex("#7898e8")
+      let formattedLabel = raw.hasPrefix("#") ? raw.uppercased() : raw
+      buildColorSwatchBody(color: color, rawLabel: formattedLabel)
 
     case .image:
       buildImageBody(title: item.displayTitle, ink: ink)
@@ -1185,7 +1223,11 @@ final class V15OrbitCardItemView: NSView {
       buildLinkBody(rawURL: item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines), ink: ink, secondaryInk: secondaryInk)
 
     case .document:
-      buildDocumentBody(title: item.displayTitle, ink: ink, secondaryInk: secondaryInk)
+      if identity.subtype == "csv", !item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || item.primaryFilePath != nil {
+        buildCodeBody(title: item.displayTitle, code: item.effectiveText, language: "csv", ink: ink, secondaryInk: secondaryInk)
+      } else {
+        buildDocumentBody(title: item.displayTitle, ink: ink, secondaryInk: secondaryInk)
+      }
 
     case .audio:
       buildMediaBody(title: item.displayTitle, isVideo: false, isMusicGroup: false, ink: ink)
@@ -1200,7 +1242,14 @@ final class V15OrbitCardItemView: NSView {
         buildFileCollectionBody(title: item.displayTitle, files: item.files, ink: ink, secondaryInk: secondaryInk)
       }
 
-    case .archive, .file:
+    case .archive:
+      if item.files.count > 1 {
+        buildFileCollectionBody(title: item.displayTitle, files: item.files, ink: ink, secondaryInk: secondaryInk)
+      } else {
+        buildArchiveBody(title: item.displayTitle, ink: ink, secondaryInk: secondaryInk)
+      }
+
+    case .file:
       if item.files.count > 1 {
         buildFileCollectionBody(title: item.displayTitle, files: item.files, ink: ink, secondaryInk: secondaryInk)
       } else {
@@ -1255,8 +1304,25 @@ final class V15OrbitCardItemView: NSView {
     ])
   }
 
-  private func buildCodeBody(title: String, code: String, language: String, ink: NSColor) {
+  private func buildCodeBody(title: String, code: String, language: String, ink: NSColor, secondaryInk: NSColor) {
+    let titleRow = NSView()
+    titleRow.translatesAutoresizingMaskIntoConstraints = false
+
     let titleLabel = makeTitleLabel(title, ink: ink)
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+    let lineCountLabel = NSTextField(labelWithString: "")
+    lineCountLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    lineCountLabel.textColor = secondaryInk.withAlphaComponent(0.75)
+    lineCountLabel.alignment = .right
+    lineCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    lineCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+    lineCountLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    titleRow.addSubview(titleLabel)
+    titleRow.addSubview(lineCountLabel)
+
     let codeBox = V15FlippedContainerView()
     codeBox.wantsLayer = true
     codeBox.layer?.backgroundColor = V15Tokens.Body.codeBackground.cgColor
@@ -1264,35 +1330,84 @@ final class V15OrbitCardItemView: NSView {
     codeBox.layer?.masksToBounds = true
     codeBox.translatesAutoresizingMaskIntoConstraints = false
 
+    // Strictly non-wrapping preformatted display (`white-space: pre; overflow: hidden`) so up to 9 real
+    // lines of code render cleanly without long lines wrapping and crowding out subsequent lines.
+    // A wide 1200pt width with `wraps = true` guarantees AppKit honors `\n` across all macOS versions
+    // while never wrapping normal code lines, and `codeBox` masks the horizontal overflow cleanly.
     let codeLabel = NSTextField(wrappingLabelWithString: "")
-    codeLabel.attributedStringValue = V15OrbitCodeHighlighter.attributedString(code: code, language: language)
     codeLabel.maximumNumberOfLines = V15Tokens.Body.codeMaxLines
-    codeLabel.cell?.truncatesLastVisibleLine = true
+    codeLabel.lineBreakMode = .byClipping
+    codeLabel.cell?.truncatesLastVisibleLine = false
     codeLabel.translatesAutoresizingMaskIntoConstraints = false
     codeBox.addSubview(codeLabel)
 
-    bodyContainer.addSubview(titleLabel)
+    bodyContainer.addSubview(titleRow)
     bodyContainer.addSubview(codeBox)
 
     let pad = V15Tokens.Body.codePadding
     NSLayoutConstraint.activate([
-      titleLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
-      titleLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
-      titleLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+      titleRow.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+      titleRow.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+      titleRow.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
 
-      codeBox.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: V15Tokens.Body.gap),
+      titleLabel.topAnchor.constraint(equalTo: titleRow.topAnchor),
+      titleLabel.bottomAnchor.constraint(equalTo: titleRow.bottomAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: titleRow.leadingAnchor),
+      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: lineCountLabel.leadingAnchor, constant: -6),
+
+      lineCountLabel.trailingAnchor.constraint(equalTo: titleRow.trailingAnchor),
+      lineCountLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+      codeBox.topAnchor.constraint(equalTo: titleRow.bottomAnchor, constant: V15Tokens.Body.gap),
       codeBox.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
       codeBox.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
       codeBox.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
       codeLabel.topAnchor.constraint(equalTo: codeBox.topAnchor, constant: pad),
       codeLabel.leadingAnchor.constraint(equalTo: codeBox.leadingAnchor, constant: pad),
-      codeLabel.trailingAnchor.constraint(equalTo: codeBox.trailingAnchor, constant: -pad),
-      codeLabel.bottomAnchor.constraint(lessThanOrEqualTo: codeBox.bottomAnchor, constant: -pad)
+      codeLabel.widthAnchor.constraint(equalToConstant: 1200)
     ])
+
+    let applySnippet: (String) -> Void = { snippet in
+      let linesCount = V15OrbitCodeHighlighter.totalLineCount(of: snippet)
+      lineCountLabel.stringValue = linesCount > 0 ? "\(linesCount) 行" : ""
+      lineCountLabel.isHidden = linesCount <= 0
+      codeLabel.attributedStringValue = V15OrbitCodeHighlighter.attributedString(code: snippet, language: language)
+    }
+
+    let isPathOnlyFile = (item.kind == "file")
+    if !isPathOnlyFile && !code.isEmpty {
+      applySnippet(code)
+      return
+    }
+
+    if let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path) {
+      let textCacheKey = "v15codepreview:\(path)"
+      if let cached = LumenPreviewCache.shared.text(for: textCacheKey) {
+        applySnippet(cached)
+        return
+      }
+      let token = asyncImageToken
+      let targetID = item.id
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        guard let handle = FileHandle(forReadingAtPath: path) else { return }
+        defer { try? handle.close() }
+        let chunk = handle.readData(ofLength: 12_288)
+        guard let loaded = String(data: chunk, encoding: .utf8), !loaded.isEmpty else { return }
+        LumenPreviewCache.shared.storeText(loaded, for: textCacheKey)
+        DispatchQueue.main.async {
+          guard let self, self.asyncImageToken == token, self.item.id == targetID else { return }
+          applySnippet(loaded)
+        }
+      }
+    } else if !code.isEmpty {
+      applySnippet(code)
+    }
   }
 
-  private func buildColorSwatchBody(color: NSColor, hexLabel: String, title: String, ink: NSColor) {
+  private func buildColorSwatchBody(color: NSColor, rawLabel: String) {
+    // Source: `paste-lumen-v15.html` line 96 & line 531 (`.v10visual.v10swatch`):
+    // Full-bleed color swatch with value + unit badge (`HEX`/`RGB`/`HSL`); NO duplicate `.v10title` below.
     let swatch = V15FlippedContainerView()
     swatch.wantsLayer = true
     swatch.layer?.backgroundColor = color.cgColor
@@ -1300,41 +1415,61 @@ final class V15OrbitCardItemView: NSView {
     swatch.layer?.masksToBounds = true
     swatch.translatesAutoresizingMaskIntoConstraints = false
 
-    let fgColor: NSColor = V15Color.relativeLuminance(of: color) > 0.62
+    let isLightSwatch = V15Color.relativeLuminance(of: color) > 0.62
+    let fgColor: NSColor = isLightSwatch
       ? V15Color.hex("#1d2b40")
       : V15Color.hex("#ffffff")
 
-    let hexField = NSTextField(labelWithString: hexLabel)
-    hexField.font = .monospacedSystemFont(ofSize: V15Tokens.Body.swatchFontSize, weight: .semibold)
-    hexField.textColor = fgColor
+    let lower = rawLabel.lowercased()
+    let unitText: String
+    if lower.hasPrefix("rgb") {
+      unitText = "RGB"
+    } else if lower.hasPrefix("hsl") {
+      unitText = "HSL"
+    } else {
+      unitText = "HEX"
+    }
+
+    var textAttrs: [NSAttributedString.Key: Any] = [
+      .font: NSFont.monospacedSystemFont(ofSize: V15Tokens.Body.swatchFontSize, weight: .semibold),
+      .foregroundColor: fgColor
+    ]
+    if !isLightSwatch {
+      // Source: `paste-lumen-v15.html` line 96 `.v10swatch { text-shadow: 0 1px 3px #0004 }`
+      let shadow = NSShadow()
+      shadow.shadowColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.27)
+      shadow.shadowOffset = NSSize(width: 0, height: -1)
+      shadow.shadowBlurRadius = 3
+      textAttrs[.shadow] = shadow
+    }
+
+    let hexField = NSTextField(labelWithString: "")
+    hexField.attributedStringValue = NSAttributedString(string: rawLabel, attributes: textAttrs)
+    hexField.lineBreakMode = .byTruncatingTail
     hexField.translatesAutoresizingMaskIntoConstraints = false
     swatch.addSubview(hexField)
 
-    let unitField = NSTextField(labelWithString: "HEX")
+    let unitField = NSTextField(labelWithString: unitText)
     unitField.font = .monospacedSystemFont(ofSize: V15Tokens.Body.swatchBadgeFontSize, weight: .medium)
-    unitField.textColor = fgColor.withAlphaComponent(0.70)
+    unitField.textColor = fgColor.withAlphaComponent(0.75)
+    unitField.setContentHuggingPriority(.required, for: .horizontal)
+    unitField.setContentCompressionResistancePriority(.required, for: .horizontal)
     unitField.translatesAutoresizingMaskIntoConstraints = false
     swatch.addSubview(unitField)
 
-    let titleLabel = makeTitleLabel(title, ink: ink)
-
     bodyContainer.addSubview(swatch)
-    bodyContainer.addSubview(titleLabel)
 
     NSLayoutConstraint.activate([
       swatch.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
       swatch.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
       swatch.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
-      swatch.bottomAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -V15Tokens.Body.gap),
+      swatch.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
       hexField.leadingAnchor.constraint(equalTo: swatch.leadingAnchor, constant: 11),
-      hexField.bottomAnchor.constraint(equalTo: swatch.bottomAnchor, constant: -10),
+      hexField.trailingAnchor.constraint(lessThanOrEqualTo: unitField.leadingAnchor, constant: -6),
+      hexField.bottomAnchor.constraint(equalTo: swatch.bottomAnchor, constant: -11),
       unitField.trailingAnchor.constraint(equalTo: swatch.trailingAnchor, constant: -11),
-      unitField.bottomAnchor.constraint(equalTo: swatch.bottomAnchor, constant: -11),
-
-      titleLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
-      titleLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
-      titleLabel.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor)
+      unitField.bottomAnchor.constraint(equalTo: swatch.bottomAnchor, constant: -11)
     ])
   }
 
@@ -1346,10 +1481,10 @@ final class V15OrbitCardItemView: NSView {
     visual.layer?.backgroundColor = (isDark ? V15Tokens.Body.paperWellDarkBackground : V15Tokens.Body.paperWellLightBackground).cgColor
     visual.translatesAutoresizingMaskIntoConstraints = false
 
-    let imageView = NSImageView()
-    imageView.imageScaling = .scaleAxesIndependently
-    imageView.translatesAutoresizingMaskIntoConstraints = false
-    visual.addSubview(imageView)
+    // Source: `paste-lumen-v15.html` line 96 `.v10visual>img { width: 100%; height: 100%; object-fit: cover }`
+    let coverView = V15CoverImageView()
+    coverView.translatesAutoresizingMaskIntoConstraints = false
+    visual.addSubview(coverView)
 
     let fallbackGlyph = NSImageView()
     fallbackGlyph.image = V15Glyphs.identityImage(for: identity, size: V15Tokens.Body.visualTileGlyphSize, isDark: isDark)
@@ -1367,10 +1502,10 @@ final class V15OrbitCardItemView: NSView {
       visual.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
       visual.bottomAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -V15Tokens.Body.gap),
 
-      imageView.topAnchor.constraint(equalTo: visual.topAnchor),
-      imageView.bottomAnchor.constraint(equalTo: visual.bottomAnchor),
-      imageView.leadingAnchor.constraint(equalTo: visual.leadingAnchor),
-      imageView.trailingAnchor.constraint(equalTo: visual.trailingAnchor),
+      coverView.topAnchor.constraint(equalTo: visual.topAnchor),
+      coverView.bottomAnchor.constraint(equalTo: visual.bottomAnchor),
+      coverView.leadingAnchor.constraint(equalTo: visual.leadingAnchor),
+      coverView.trailingAnchor.constraint(equalTo: visual.trailingAnchor),
 
       fallbackGlyph.centerXAnchor.constraint(equalTo: visual.centerXAnchor),
       fallbackGlyph.centerYAnchor.constraint(equalTo: visual.centerYAnchor),
@@ -1382,10 +1517,22 @@ final class V15OrbitCardItemView: NSView {
       titleLabel.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor)
     ])
 
-    let applyImage: (NSImage) -> Void = { img in
-      imageView.image = img
-      imageView.imageScaling = .scaleProportionallyUpOrDown
+    let itemKind = item.kind
+    let knownW = item.width
+    let knownH = item.height
+    let applyImage: (NSImage) -> Void = { [weak self] img in
+      coverView.image = img
       fallbackGlyph.isHidden = true
+      if itemKind == "image" && (knownW <= 0 || knownH <= 0), let self {
+        let rep = img.representations.first
+        let pxW = (rep?.pixelsWide ?? 0) > 0 ? rep!.pixelsWide : Int(img.size.width.rounded())
+        let pxH = (rep?.pixelsHigh ?? 0) > 0 ? rep!.pixelsHigh : Int(img.size.height.rounded())
+        if pxW > 0 && pxH > 0 {
+          let resolved = "图片 · \(pxW)×\(pxH)"
+          let updated = self.makeTitleLabel(resolved, ink: ink)
+          titleLabel.attributedStringValue = updated.attributedStringValue
+        }
+      }
     }
 
     let cacheKey = "clip:\(item.id)"
@@ -1394,9 +1541,17 @@ final class V15OrbitCardItemView: NSView {
     } else if let decoded = item.decodedThumbnailImage() {
       LumenPreviewCache.shared.storeImage(decoded, for: cacheKey)
       applyImage(decoded)
-    } else if let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path), let fileImg = NSImage(contentsOfFile: path) {
-      LumenPreviewCache.shared.storeImage(fileImg, for: cacheKey)
-      applyImage(fileImg)
+    } else if let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path) {
+      let token = asyncImageToken
+      let targetID = item.id
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        guard let fileImg = NSImage(contentsOfFile: path) else { return }
+        LumenPreviewCache.shared.storeImage(fileImg, for: cacheKey)
+        DispatchQueue.main.async {
+          guard let self, self.asyncImageToken == token, self.item.id == targetID else { return }
+          applyImage(fileImg)
+        }
+      }
     } else if item.kind == "image" {
       let token = asyncImageToken
       let targetID = item.id
@@ -1412,50 +1567,76 @@ final class V15OrbitCardItemView: NSView {
 
   private func buildLinkBody(rawURL: String, ink: NSColor, secondaryInk: NSColor) {
     let parsed = URL(string: rawURL)
-    let host = (parsed?.host ?? rawURL).replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-    let markText = host.split(separator: ".").first.map { String($0).capitalized } ?? "URL"
-    let pathSummary = parsed.map { url -> String in
-      let p = url.path == "/" ? "" : url.path
-      return p.isEmpty ? rawURL : (host + p)
-    } ?? rawURL
+    let rawHost = parsed?.host ?? rawURL
+    let cleanHost = rawHost.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+    let markText = cleanHost.split(separator: ".").first.map { String($0).capitalized } ?? "URL"
+    let displayTitle = item.displayTitle
+    let hostForSub = parsed?.host ?? cleanHost
 
     let markRow = NSStackView()
     markRow.orientation = .horizontal
     markRow.alignment = .centerY
-    markRow.spacing = 6
+    markRow.spacing = V15Tokens.Body.linkMarkGap
     markRow.translatesAutoresizingMaskIntoConstraints = false
 
-    let markLabel = NSTextField(labelWithString: markText)
-    markLabel.font = .systemFont(ofSize: V15Tokens.Body.linkMarkFontSize, weight: .bold)
-    markLabel.textColor = ink
+    let markLabel = NSTextField(labelWithString: "")
+    markLabel.attributedStringValue = NSAttributedString(
+      string: markText,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: V15Tokens.Body.linkMarkFontSize, weight: .bold),
+        .foregroundColor: ink,
+        .kern: V15Tokens.Body.linkMarkKern
+      ]
+    )
     markLabel.lineBreakMode = .byTruncatingTail
     markRow.addArrangedSubview(markLabel)
 
     let extIcon = NSImageView()
-    extIcon.image = V15Glyphs.actionImage(.external, size: 16, color: ink.withAlphaComponent(0.45))
+    let icoSize = V15Tokens.Body.linkIconSize
+    extIcon.image = V15Glyphs.actionImage(.external, size: icoSize, color: ink.withAlphaComponent(0.45))
     extIcon.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
-      extIcon.widthAnchor.constraint(equalToConstant: 16),
-      extIcon.heightAnchor.constraint(equalToConstant: 16)
+      extIcon.widthAnchor.constraint(equalToConstant: icoSize),
+      extIcon.heightAnchor.constraint(equalToConstant: icoSize)
     ])
     markRow.addArrangedSubview(extIcon)
 
-    let titleLabel = makeTitleLabel(item.displayTitle, ink: ink, maxLines: 2)
+    let titleLabel = makeTitleLabel(displayTitle, ink: ink, maxLines: 2)
 
-    let domainLabel = NSTextField(labelWithString: host)
-    domainLabel.font = .systemFont(ofSize: V15Tokens.Body.linkDomainFontSize, weight: .regular)
-    domainLabel.textColor = secondaryInk.withAlphaComponent(0.75)
-    domainLabel.lineBreakMode = .byTruncatingTail
-    domainLabel.translatesAutoresizingMaskIntoConstraints = false
+    var views: [NSView] = [markRow, titleLabel]
 
-    let descLabel = NSTextField(wrappingLabelWithString: pathSummary)
-    descLabel.font = .systemFont(ofSize: V15Tokens.Body.linkDescFontSize, weight: .regular)
-    descLabel.textColor = secondaryInk.withAlphaComponent(0.72)
-    descLabel.maximumNumberOfLines = 3
-    descLabel.cell?.truncatesLastVisibleLine = true
-    descLabel.translatesAutoresizingMaskIntoConstraints = false
+    // Show host domain ONLY when distinct from `displayTitle` (e.g. when URL includes a path).
+    if !hostForSub.isEmpty && hostForSub.caseInsensitiveCompare(displayTitle) != .orderedSame {
+      let domainLabel = NSTextField(labelWithString: hostForSub)
+      domainLabel.font = .systemFont(ofSize: V15Tokens.Body.linkDomainFontSize, weight: .regular)
+      domainLabel.textColor = secondaryInk.withAlphaComponent(0.70)
+      domainLabel.lineBreakMode = .byTruncatingTail
+      domainLabel.translatesAutoresizingMaskIntoConstraints = false
+      views.append(domainLabel)
+    }
 
-    let stack = NSStackView(views: [markRow, titleLabel, domainLabel, descLabel])
+    // Never repeat `host+path` in the description line; show distinct query/fragment or protocol metadata.
+    let detailLine: String
+    if let query = parsed?.query, !query.isEmpty {
+      detailLine = "?\(query)"
+    } else if let fragment = parsed?.fragment, !fragment.isEmpty {
+      detailLine = "#\(fragment)"
+    } else if let scheme = parsed?.scheme?.uppercased(), !scheme.isEmpty {
+      detailLine = "\(scheme) 网页链接"
+    } else {
+      detailLine = ""
+    }
+    if !detailLine.isEmpty {
+      let descLabel = NSTextField(wrappingLabelWithString: detailLine)
+      descLabel.font = .systemFont(ofSize: V15Tokens.Body.linkDescFontSize, weight: .regular)
+      descLabel.textColor = secondaryInk.withAlphaComponent(0.70)
+      descLabel.maximumNumberOfLines = 2
+      descLabel.cell?.truncatesLastVisibleLine = true
+      descLabel.translatesAutoresizingMaskIntoConstraints = false
+      views.append(descLabel)
+    }
+
+    let stack = NSStackView(views: views)
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 4
@@ -1478,6 +1659,11 @@ final class V15OrbitCardItemView: NSView {
     paperWell.layer?.backgroundColor = (isDark ? V15Tokens.Body.paperWellDarkBackground : V15Tokens.Body.paperWellLightBackground).cgColor
     paperWell.translatesAutoresizingMaskIntoConstraints = false
 
+    let fallbackGlyph = NSImageView()
+    fallbackGlyph.image = V15Glyphs.identityImage(for: identity, size: V15Tokens.Body.visualTileGlyphSize, isDark: isDark)
+    fallbackGlyph.translatesAutoresizingMaskIntoConstraints = false
+    paperWell.addSubview(fallbackGlyph)
+
     let titleLabel = makeTitleLabel(title, ink: ink)
     bodyContainer.addSubview(paperWell)
     bodyContainer.addSubview(titleLabel)
@@ -1488,46 +1674,210 @@ final class V15OrbitCardItemView: NSView {
       paperWell.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
       paperWell.bottomAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -V15Tokens.Body.gap),
 
+      fallbackGlyph.centerXAnchor.constraint(equalTo: paperWell.centerXAnchor),
+      fallbackGlyph.centerYAnchor.constraint(equalTo: paperWell.centerYAnchor),
+      fallbackGlyph.widthAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize),
+      fallbackGlyph.heightAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize),
+
       titleLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
       titleLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
       titleLabel.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor)
     ])
 
-    // Try real first-page PDF thumbnail if local PDF exists
-    if identity.subtype == "pdf", let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path) {
-      let thumbKey = "v15pdfthumb:\(path)"
+    // Source: `paste-lumen-v15.html` line 96 `.v10visual.paper`:
+    // `padding: 8px 8px 0; align-items: start;` + `img { width: 78%; box-shadow: 0 4px 16px #31476d29 }`
+    guard identity.subtype == "pdf" else { return }
+    let pdfPath: String? = [item.primaryFilePath, item.blobPath].compactMap { $0 }.first {
+      !$0.isEmpty && FileManager.default.fileExists(atPath: $0)
+    }
+    guard let resolvedPath = pdfPath else { return }
+
+    let mountPDFPage: (NSImage) -> Void = { rendered in
+      fallbackGlyph.isHidden = true
+      let sheetShadow = V15FlippedContainerView()
+      sheetShadow.wantsLayer = true
+      sheetShadow.layer?.backgroundColor = NSColor.white.cgColor
+      sheetShadow.layer?.cornerRadius = 3
+      sheetShadow.layer?.masksToBounds = false
+      if let l = sheetShadow.layer {
+        V15Materials.applyShadow(
+          to: l,
+          spec: V15ShadowSpec(offsetX: 0, offsetY: 4, blurRadius: 16, color: V15Color.hex("#31476d29")),
+          cornerRadius: 3
+        )
+      }
+      sheetShadow.translatesAutoresizingMaskIntoConstraints = false
+
       let pageView = NSImageView()
-      pageView.imageScaling = .scaleProportionallyDown
+      pageView.image = rendered
+      pageView.imageScaling = .scaleProportionallyUpOrDown
+      pageView.imageAlignment = .alignTop
       pageView.translatesAutoresizingMaskIntoConstraints = false
-      paperWell.addSubview(pageView)
+      sheetShadow.addSubview(pageView)
+      paperWell.addSubview(sheetShadow)
+
+      let aspect = rendered.size.width > 1 ? (rendered.size.height / rendered.size.width) : 1.35
       NSLayoutConstraint.activate([
-        pageView.topAnchor.constraint(equalTo: paperWell.topAnchor, constant: 5),
-        pageView.centerXAnchor.constraint(equalTo: paperWell.centerXAnchor),
-        pageView.widthAnchor.constraint(equalTo: paperWell.widthAnchor, multiplier: 0.78),
-        pageView.bottomAnchor.constraint(equalTo: paperWell.bottomAnchor)
+        sheetShadow.topAnchor.constraint(equalTo: paperWell.topAnchor, constant: 8),
+        sheetShadow.centerXAnchor.constraint(equalTo: paperWell.centerXAnchor),
+        sheetShadow.widthAnchor.constraint(equalTo: paperWell.widthAnchor, multiplier: 0.78),
+        sheetShadow.heightAnchor.constraint(equalTo: sheetShadow.widthAnchor, multiplier: aspect),
+
+        pageView.topAnchor.constraint(equalTo: sheetShadow.topAnchor),
+        pageView.leadingAnchor.constraint(equalTo: sheetShadow.leadingAnchor),
+        pageView.trailingAnchor.constraint(equalTo: sheetShadow.trailingAnchor),
+        pageView.bottomAnchor.constraint(equalTo: sheetShadow.bottomAnchor)
       ])
-      if let cached = LumenPreviewCache.shared.image(for: thumbKey) {
-        pageView.image = cached
-        return
-      }
-      if let doc = PDFDocument(url: URL(fileURLWithPath: path)), let page = doc.page(at: 0) {
-        let rendered = page.thumbnail(of: NSSize(width: 240, height: 320), for: .mediaBox)
-        LumenPreviewCache.shared.storeImage(rendered, for: thumbKey)
-        pageView.image = rendered
-        return
-      }
     }
 
-    let glyph = NSImageView()
-    glyph.image = V15Glyphs.identityImage(for: identity, size: V15Tokens.Body.visualTileGlyphSize, isDark: isDark)
-    glyph.translatesAutoresizingMaskIntoConstraints = false
-    paperWell.addSubview(glyph)
+    let thumbKey = "v15pdfthumb:\(resolvedPath)"
+    if let cached = LumenPreviewCache.shared.image(for: thumbKey) {
+      mountPDFPage(cached)
+      return
+    }
+    let token = asyncImageToken
+    let targetID = item.id
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let doc = PDFDocument(url: URL(fileURLWithPath: resolvedPath)),
+            let page = doc.page(at: 0) else { return }
+      let rendered = page.thumbnail(of: NSSize(width: 260, height: 360), for: .mediaBox)
+      LumenPreviewCache.shared.storeImage(rendered, for: thumbKey)
+      DispatchQueue.main.async {
+        guard let self, self.asyncImageToken == token, self.item.id == targetID else { return }
+        mountPDFPage(rendered)
+      }
+    }
+  }
+
+  private func buildArchiveBody(title: String, ink: NSColor, secondaryInk: NSColor) {
+    let titleLabel = makeTitleLabel(title, ink: ink)
+    let contentHost = V15FlippedContainerView()
+    contentHost.translatesAutoresizingMaskIntoConstraints = false
+
+    let fallbackWell = V15FlippedContainerView()
+    fallbackWell.wantsLayer = true
+    fallbackWell.layer?.cornerRadius = V15Tokens.Body.visualCornerRadius
+    fallbackWell.layer?.backgroundColor = (isDark ? V15Tokens.Body.paperWellDarkBackground : V15Tokens.Body.paperWellLightBackground).cgColor
+    fallbackWell.translatesAutoresizingMaskIntoConstraints = false
+
+    let fallbackGlyph = NSImageView()
+    fallbackGlyph.image = V15Glyphs.identityImage(for: identity, size: V15Tokens.Body.visualTileGlyphSize, isDark: isDark)
+    fallbackGlyph.translatesAutoresizingMaskIntoConstraints = false
+    fallbackWell.addSubview(fallbackGlyph)
+    contentHost.addSubview(fallbackWell)
+
+    bodyContainer.addSubview(titleLabel)
+    bodyContainer.addSubview(contentHost)
+
     NSLayoutConstraint.activate([
-      glyph.centerXAnchor.constraint(equalTo: paperWell.centerXAnchor),
-      glyph.centerYAnchor.constraint(equalTo: paperWell.centerYAnchor),
-      glyph.widthAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize),
-      glyph.heightAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize)
+      titleLabel.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+      titleLabel.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+
+      contentHost.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+      contentHost.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+      contentHost.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+      contentHost.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+
+      fallbackWell.topAnchor.constraint(equalTo: contentHost.topAnchor),
+      fallbackWell.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+      fallbackWell.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+      fallbackWell.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
+
+      fallbackGlyph.centerXAnchor.constraint(equalTo: fallbackWell.centerXAnchor),
+      fallbackGlyph.centerYAnchor.constraint(equalTo: fallbackWell.centerYAnchor),
+      fallbackGlyph.widthAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize),
+      fallbackGlyph.heightAnchor.constraint(equalToConstant: V15Tokens.Body.visualTileGlyphSize)
     ])
+
+    let archivePath: String? = [item.primaryFilePath, item.blobPath].compactMap { $0 }.first {
+      !$0.isEmpty && FileManager.default.fileExists(atPath: $0)
+    }
+    guard let resolvedPath = archivePath,
+          URL(fileURLWithPath: resolvedPath).pathExtension.lowercased() == "zip" else { return }
+
+    let mountMembers: (LumenZipQuickSummary) -> Void = { [weak self] summary in
+      guard let self, !summary.members.isEmpty else { return }
+      fallbackWell.isHidden = true
+
+      let listStack = NSStackView()
+      listStack.orientation = .vertical
+      listStack.alignment = .leading
+      listStack.spacing = 6
+      listStack.translatesAutoresizingMaskIntoConstraints = false
+
+      for member in summary.members.prefix(4) {
+        let memberIdentity: LumenContentIdentity
+        if member.isDirectory {
+          memberIdentity = LumenContentIdentity(
+            family: .file, subtype: "folder", language: nil, confidence: .confirmed,
+            glyphID: "folder", displayName: "文件夹", logicalCategory: .otherFile,
+            rendererID: nil, previewAvailability: .ready, lightColorHex: "#bd9652"
+          )
+        } else {
+          memberIdentity = LumenContentIdentityRegistry.shared.identity(forFilePath: member.cleanPath)
+        }
+
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 5
+
+        let icon = NSImageView()
+        icon.image = V15Glyphs.identityImage(for: memberIdentity, size: 13, isDark: self.isDark)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+          icon.widthAnchor.constraint(equalToConstant: 13),
+          icon.heightAnchor.constraint(equalToConstant: 13)
+        ])
+        row.addArrangedSubview(icon)
+
+        let name = NSTextField(labelWithString: member.name)
+        name.font = .systemFont(ofSize: 10, weight: .regular)
+        name.textColor = secondaryInk
+        name.lineBreakMode = .byTruncatingMiddle
+        row.addArrangedSubview(name)
+
+        if member.isEncrypted {
+          let lock = NSImageView()
+          lock.image = V15Glyphs.actionImage(.lock, size: 10, color: secondaryInk.withAlphaComponent(0.8))
+          lock.translatesAutoresizingMaskIntoConstraints = false
+          NSLayoutConstraint.activate([
+            lock.widthAnchor.constraint(equalToConstant: 10),
+            lock.heightAnchor.constraint(equalToConstant: 10)
+          ])
+          row.addArrangedSubview(lock)
+        }
+
+        listStack.addArrangedSubview(row)
+      }
+
+      let metaText = summary.hasEncrypted
+        ? "\(summary.totalEntries) 项 · 加密"
+        : "\(summary.totalEntries) 项"
+      let meta = NSTextField(labelWithString: metaText)
+      meta.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+      meta.textColor = secondaryInk.withAlphaComponent(0.75)
+      listStack.addArrangedSubview(meta)
+
+      contentHost.addSubview(listStack)
+      NSLayoutConstraint.activate([
+        listStack.topAnchor.constraint(equalTo: contentHost.topAnchor, constant: 1),
+        listStack.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
+        listStack.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
+        listStack.bottomAnchor.constraint(lessThanOrEqualTo: contentHost.bottomAnchor)
+      ])
+    }
+
+    let token = asyncImageToken
+    let targetID = item.id
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let summary = LumenZipArchive.quickSummary(atFilePath: resolvedPath, maxPreviewMembers: 4) else { return }
+      DispatchQueue.main.async {
+        guard let self, self.asyncImageToken == token, self.item.id == targetID else { return }
+        mountMembers(summary)
+      }
+    }
   }
 
   private func buildMediaBody(title: String, isVideo: Bool, isMusicGroup: Bool, ink: NSColor) {
@@ -1660,12 +2010,11 @@ final class V15OrbitCardItemView: NSView {
       listStack.addArrangedSubview(row)
     }
 
-    if files.count > 4 {
-      let more = NSTextField(labelWithString: "共 \(files.count) 项")
-      more.font = .systemFont(ofSize: 10, weight: .medium)
-      more.textColor = secondaryInk.withAlphaComponent(0.75)
-      listStack.addArrangedSubview(more)
-    }
+    let countLabelText = files.count > 4 ? "共 \(files.count) 项" : "\(files.count) 项"
+    let more = NSTextField(labelWithString: countLabelText)
+    more.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    more.textColor = secondaryInk.withAlphaComponent(0.75)
+    listStack.addArrangedSubview(more)
 
     bodyContainer.addSubview(titleLabel)
     bodyContainer.addSubview(listStack)
@@ -1799,6 +2148,7 @@ final class V15OrbitRailViewportView: NSView {
   required init?(coder: NSCoder) { nil }
 
   override func scrollWheel(with event: NSEvent) {
+    V15LibraryTooltipController.shared.hideImmediate()
     // Shift + Wheel switches category via Optical Dots (§3.3, A06)
     if event.modifierFlags.contains(.shift) {
       onShiftWheel?(event)
@@ -1838,6 +2188,7 @@ final class V15OrbitRailViewportView: NSView {
     let deltaX = event.locationInWindow.x - startX
     if !isDraggingRail && abs(deltaX) > V15Tokens.Rail.dragPanThreshold {
       isDraggingRail = true
+      V15LibraryTooltipController.shared.hideImmediate()
     }
     if isDraggingRail {
       onDragPanMoved?(dragStartScrollOffset - deltaX)

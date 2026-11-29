@@ -909,6 +909,88 @@ final class LumenZipArchive {
   }
 }
 
+struct LumenZipQuickMember: Equatable {
+  let cleanPath: String
+  let name: String
+  let isDirectory: Bool
+  let isEncrypted: Bool
+}
+
+struct LumenZipQuickSummary: Equatable {
+  let members: [LumenZipQuickMember]
+  let totalEntries: Int
+  let hasEncrypted: Bool
+}
+
+private final class LumenZipQuickSummaryCache {
+  static let shared = LumenZipQuickSummaryCache()
+  private let lock = NSLock()
+  private var entries: [String: LumenZipQuickSummary] = [:]
+  private var order: [String] = []
+  private let capacity = 64
+
+  func get(_ key: String) -> LumenZipQuickSummary? {
+    lock.lock()
+    defer { lock.unlock() }
+    return entries[key]
+  }
+
+  func set(_ value: LumenZipQuickSummary, for key: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if entries[key] == nil {
+      if order.count >= capacity, let evicted = order.first {
+        order.removeFirst()
+        entries.removeValue(forKey: evicted)
+      }
+      order.append(key)
+    }
+    entries[key] = value
+  }
+}
+
+extension LumenZipArchive {
+  /// Bounded, strictly read-only Central Directory summary for Orbit & Gallery cards.
+  /// Never extracts payloads, never writes disk, skips files > 64 MiB.
+  static func quickSummary(atFilePath path: String, maxPreviewMembers: Int = 4) -> LumenZipQuickSummary? {
+    let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+    guard ext == "zip" else { return nil }
+    let fm = FileManager.default
+    guard let attrs = try? fm.attributesOfItem(atPath: path),
+          let sizeNum = attrs[.size] as? NSNumber else {
+      return nil
+    }
+    let byteCount = sizeNum.intValue
+    guard byteCount >= 22 && byteCount <= LumenZipLimits.maxArchiveBytes else { return nil }
+    let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    let cacheKey = "\(path):\(byteCount):\(Int64(mtime)):\(maxPreviewMembers)"
+    if let cached = LumenZipQuickSummaryCache.shared.get(cacheKey) {
+      return cached
+    }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
+          let parsed = try? LumenZipArchive.parse(data: data) else {
+      return nil
+    }
+    let realFiles = parsed.treeNodes.filter { !$0.isSyntheticDirectory && !$0.isUnsafePath }
+    let visible = realFiles.isEmpty ? parsed.treeNodes.filter { !$0.isUnsafePath } : realFiles
+    let previewMembers = visible.prefix(maxPreviewMembers).map { entry in
+      LumenZipQuickMember(
+        cleanPath: entry.cleanPath,
+        name: entry.name,
+        isDirectory: entry.isDirectory,
+        isEncrypted: entry.isEncrypted
+      )
+    }
+    let summary = LumenZipQuickSummary(
+      members: Array(previewMembers),
+      totalEntries: max(parsed.totalRawEntryCount, visible.count),
+      hasEncrypted: parsed.encryptedFileCount > 0
+    )
+    LumenZipQuickSummaryCache.shared.set(summary, for: cacheKey)
+    return summary
+  }
+}
+
 // MARK: - Native Quick Look ZIP Archive Renderer (Q11, A26, A27, A64)
 
 struct LumenZipRenderer: LumenPreviewRenderer {

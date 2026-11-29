@@ -1060,6 +1060,9 @@ final class V15LibraryTooltipController {
   private var pendingWork: DispatchWorkItem?
   private weak var currentAnchor: NSView?
   private var isShown = false
+  private var activeHitScreenRect: NSRect?
+  private var localMouseMonitor: Any?
+  private var globalMouseMonitor: Any?
   private let shadowPad: CGFloat = 16
 
   private init() {
@@ -1096,28 +1099,57 @@ final class V15LibraryTooltipController {
     host.addSubview(label)
   }
 
-  func schedule(text: String, for view: NSView) {
+  func schedule(
+    text: String,
+    for view: NSView,
+    verticalVisualOffset: CGFloat = 0,
+    preferAbove: Bool = false,
+    requirePointerInside: Bool = false
+  ) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
-      hide()
+      hideImmediate()
       return
     }
     pendingWork?.cancel()
+    stopPointerBoundaryMonitors()
     currentAnchor = view
 
     let delay = isShown ? 0.08 : V15LibTokens.Tooltip.delay
     let work = DispatchWorkItem { [weak self, weak view] in
       guard let self, let view, self.currentAnchor === view, view.window?.isVisible == true else { return }
-      self.present(text: trimmed, anchor: view)
+      self.present(
+        text: trimmed,
+        anchor: view,
+        verticalVisualOffset: verticalVisualOffset,
+        preferAbove: preferAbove,
+        requirePointerInside: requirePointerInside
+      )
     }
     pendingWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  func hideImmediate(for view: NSView? = nil) {
+    if let view, currentAnchor !== view { return }
+    pendingWork?.cancel()
+    pendingWork = nil
+    stopPointerBoundaryMonitors()
+    currentAnchor = nil
+    isShown = false
+    NSAnimationContext.runAnimationGroup { ctx in
+      ctx.duration = 0
+      self.panel.animator().alphaValue = 0
+    }
+    panel.alphaValue = 0
+    panel.orderOut(nil)
   }
 
   func hide(for view: NSView? = nil) {
     if let view, currentAnchor !== view { return }
     pendingWork?.cancel()
     pendingWork = nil
+    stopPointerBoundaryMonitors()
     currentAnchor = nil
     guard isShown || panel.isVisible else { return }
     isShown = false
@@ -1136,8 +1168,65 @@ final class V15LibraryTooltipController {
     })
   }
 
-  private func present(text: String, anchor: NSView) {
+  private func startPointerBoundaryMonitors(hitScreenRect: NSRect) {
+    stopPointerBoundaryMonitors()
+    activeHitScreenRect = hitScreenRect
+    let checkExit: () -> Void = { [weak self] in
+      guard let self, self.isShown, let rect = self.activeHitScreenRect else { return }
+      if !rect.contains(NSEvent.mouseLocation) {
+        self.hideImmediate()
+      }
+    }
+    localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
+    ) { [weak self] event in
+      if event.type == .mouseMoved {
+        checkExit()
+      } else {
+        self?.hideImmediate()
+      }
+      return event
+    }
+    globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+      matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
+    ) { [weak self] event in
+      if event.type == .mouseMoved {
+        checkExit()
+      } else {
+        self?.hideImmediate()
+      }
+    }
+  }
+
+  private func stopPointerBoundaryMonitors() {
+    activeHitScreenRect = nil
+    if let local = localMouseMonitor {
+      NSEvent.removeMonitor(local)
+      localMouseMonitor = nil
+    }
+    if let global = globalMouseMonitor {
+      NSEvent.removeMonitor(global)
+      globalMouseMonitor = nil
+    }
+  }
+
+  private func present(
+    text: String,
+    anchor: NSView,
+    verticalVisualOffset: CGFloat = 0,
+    preferAbove: Bool = false,
+    requirePointerInside: Bool = false
+  ) {
     guard let win = anchor.window else { return }
+    let rectInWindow = anchor.convert(anchor.bounds, to: nil)
+    var rectOnScreen = win.convertToScreen(rectInWindow)
+    // CSS/flipped Y offset (e.g. -7pt upward lift) maps to +7pt in AppKit bottom-up screen Y.
+    rectOnScreen.origin.y -= verticalVisualOffset
+    if requirePointerInside && !rectOnScreen.contains(NSEvent.mouseLocation) {
+      hideImmediate(for: anchor)
+      return
+    }
+
     let isDark = V15Motion.isDarkTheme
     label.stringValue = text
     label.textColor = isDark ? V15LibTokens.Tooltip.darkFg : V15LibTokens.Tooltip.lightFg
@@ -1151,14 +1240,18 @@ final class V15LibraryTooltipController {
     let panelW = pillW + shadowPad * 2
     let panelH = pillH + shadowPad * 2
 
-    let rectInWindow = anchor.convert(anchor.bounds, to: nil)
-    let rectOnScreen = win.convertToScreen(rectInWindow)
     let screenFrame = win.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
 
     var x = rectOnScreen.midX - panelW * 0.5
-    var y = rectOnScreen.minY - pillH - 6 - shadowPad
+    var y = preferAbove
+      ? (rectOnScreen.maxY + 6 - shadowPad)
+      : (rectOnScreen.minY - pillH - 6 - shadowPad)
     if let vis = screenFrame {
-      if y + shadowPad < vis.minY + 6 {
+      if preferAbove {
+        if y + panelH - shadowPad > vis.maxY - 6 {
+          y = rectOnScreen.minY - pillH - 6 - shadowPad
+        }
+      } else if y + shadowPad < vis.minY + 6 {
         y = rectOnScreen.maxY + 6 - shadowPad
       }
       x = max(vis.minX - shadowPad + 6, min(vis.maxX - panelW + shadowPad - 6, x))
@@ -1185,6 +1278,11 @@ final class V15LibraryTooltipController {
 
     let wasShown = isShown
     isShown = true
+    if requirePointerInside {
+      startPointerBoundaryMonitors(hitScreenRect: rectOnScreen)
+    } else {
+      stopPointerBoundaryMonitors()
+    }
     panel.setFrame(frame, display: true)
     if !wasShown && V15Motion.isEnabled {
       panel.alphaValue = 0

@@ -32,8 +32,8 @@ from gi.repository import Graphene, Gsk
 from ..api import ClipboardStore
 from ..capabilities import Gdk, Gio, GLib, Gtk
 from ..models import ClipboardItem
-from ..preview_window import LumenPreviewWindow
 from .identity import LogicalCategory, V15ContentIdentityRegistry
+from .quicklook_window import V15QuickLookSource, V15QuickLookWindow
 from .materials import V15OrbitBackdropWidget, V15ToastBannerWidget
 from .optical_dots import V15OpticalDotBubbleWidget, V15OpticalDotsWidget
 from .orbit_particles import (
@@ -650,9 +650,9 @@ class V15OrbitController:
         self._dismiss_active_popover()
         self._cancel_focus_loss_timer()
 
-        preview = LumenPreviewWindow.shared(self._app)
-        if preview.get_visible():
-            preview.close_animated()
+        preview = V15QuickLookWindow.peek_shared()
+        if preview is not None and preview.is_preview_visible:
+            preview.close_animated(restore_source_focus=False)
 
         self._state.remember_scroll_offset(self._state.scroll_offset, self._state.active_filter)
         self._stop_live_capture_watchers()
@@ -1379,8 +1379,8 @@ class V15OrbitController:
         self._focus_loss_timer_id = 0
         if not self._state.visible or self._is_context_menu_open:
             return False
-        preview = LumenPreviewWindow.shared(self._app)
-        if preview.get_visible() and preview.is_active():
+        preview = V15QuickLookWindow.peek_shared()
+        if preview is not None and (preview.is_preview_visible or preview.is_active()):
             return False
         if any(vp.window.get_visible() and vp.window.is_active() for vp in self._viewports):
             return False
@@ -1844,9 +1844,38 @@ class V15OrbitController:
         queue = self._filtered_store_items()
         if not queue:
             return
-        preview = LumenPreviewWindow.shared(self._app)
-        preview.on_toast = lambda msg: self._show_toast(msg, show_undo=False)
-        preview.open_clipboard_items(queue, initial_id=item_id)
+        self._cancel_focus_loss_timer()
+        preview = V15QuickLookWindow.shared(self._app)
+        restore_vp = self._primary_viewport if self._viewports else None
+
+        def _restore_orbit_focus() -> None:
+            if not self._state.visible:
+                return
+            self._cancel_focus_loss_timer()
+            target_vp = (
+                restore_vp
+                if (restore_vp is not None and restore_vp in self._viewports)
+                else (self._primary_viewport if self._viewports else None)
+            )
+            if target_vp is not None and target_vp.window.get_visible():
+                try:
+                    target_vp.window.present()
+                except Exception:
+                    pass
+
+        def _on_orbit_paste_ok(pasted_id: str) -> None:
+            self._state.selected_clip_id = pasted_id
+            self.hide_rail(restore_focus=True)
+
+        preview.open_clipboard_items(
+            queue,
+            initial_id=item_id,
+            source=V15QuickLookSource.ORBIT,
+            owner_window=None,
+            on_toast=lambda msg: self._show_toast(msg, show_undo=False),
+            on_orbit_paste_succeeded=_on_orbit_paste_ok,
+            on_dismiss_restore_focus=_restore_orbit_focus,
+        )
 
     def _open_workspace_preserving_selection(self, item_id: Optional[str]) -> None:
         self.hide_rail(restore_focus=False)
@@ -1863,9 +1892,9 @@ class V15OrbitController:
         if self._is_context_menu_open:
             self._dismiss_active_popover()
             return
-        preview = LumenPreviewWindow.shared(self._app)
-        if preview.get_visible():
-            preview.close_animated()
+        preview = V15QuickLookWindow.peek_shared()
+        if preview is not None and preview.is_preview_visible:
+            preview.close_animated(restore_source_focus=True)
             return
         self.hide_rail(restore_focus=True)
 

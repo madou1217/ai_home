@@ -10,7 +10,7 @@ Implements `docs/architecture/lumen-v15-exact-tokens.md`, `body[data-platform=gn
 - Strictly ZERO global bottom footer bar and ZERO "本地资料库" status block.
 - Full behaviors: search (content + source), sorting, pinning, delete + undo (`/items/{id}/restore`,
   404-only fallback), batch multi-select, new text dialog, inline text editing, advanced settings,
-  Orbit launcher, and `Space` preview (wired to `LumenPreviewWindow` pending Phase L3 V15 Quick Look).
+  Orbit launcher, and `Space` / preview-button Quick Look (`V15QuickLookWindow`).
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ from gi.repository import Graphene, Gsk, Pango
 from ..api import ClipboardStore
 from ..capabilities import Adw, Gdk, Gio, GLib, Gtk
 from ..models import ClipboardItem
-from ..preview_window import LumenPreviewWindow
 from .identity import FILTERABLE_LOGICAL_CATEGORIES, LogicalCategory, V15ContentIdentityRegistry, V15SourceAttribution
+from .quicklook_window import V15QuickLookSource, V15QuickLookWindow
 from .library_history import V15LibraryAppTopView, V15LibraryHistoryView
 from .library_inspector import V15LibraryInspectorView
 from .library_settings import V15LibrarySettingsView
@@ -1116,10 +1116,27 @@ class V15LibraryWindow(_BaseAppWindow):
         sel = self._selected_items_ordered()
         if not sel:
             return
-        # Phase L2 bridges Space preview to the existing shared LumenPreviewWindow
-        # until Phase L3 replaces it with the V15 640px Quick Look modal shell.
-        preview = LumenPreviewWindow.shared(self.get_application())
-        preview.open_clipboard_items(sel, initial_id=self._primary_id or sel[0].id)
+        preview = V15QuickLookWindow.shared(self.get_application())
+        prev_focus = self.get_focus()
+
+        def _restore_focus() -> None:
+            if not self.get_visible():
+                return
+            self.present()
+            if prev_focus is not None and prev_focus.get_sensitive() and prev_focus.get_mapped():
+                try:
+                    prev_focus.grab_focus()
+                except Exception:
+                    pass
+
+        preview.open_clipboard_items(
+            sel,
+            initial_id=self._primary_id or sel[0].id,
+            source=V15QuickLookSource.LIBRARY,
+            owner_window=self,
+            on_toast=lambda msg: self.show_toast(msg),
+            on_dismiss_restore_focus=_restore_focus,
+        )
 
     def _start_edit_selected(self) -> None:
         if not self.three_pane.inspector_open:
@@ -1396,6 +1413,10 @@ class V15LibraryWindow(_BaseAppWindow):
 
         # Escape priority chain
         if keyval == Gdk.KEY_Escape:
+            ql = V15QuickLookWindow.peek_shared()
+            if ql is not None and ql.is_preview_visible:
+                ql.close_animated(restore_source_focus=True)
+                return True
             if self.inspector.is_editing:
                 self.inspector.cancel_edit()
                 return True

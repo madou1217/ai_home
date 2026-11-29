@@ -18,6 +18,12 @@ Phase L2 (App Management Window):
 - Cardless Inspector (`clamp(330, 48%, 620)`) with inline text edit & copy feedback (`library_inspector.py`)
 - Grouped Advanced Settings view (`library_settings.py`)
 - 3-pane `V15LibraryWindow` with real `Gtk.HeaderBar` & 380ms collapse (`library_window.py`)
+
+Phase L3 (Quick Look Peek Modal):
+- Strict 640px floating peek modal (`V15QuickLookWindow`) with `19px` card radius,
+  `var(--surface)` (`#f9fafc`/`#171b25`), `20px/-0.04em` `h2` + `‹ n / m ›` pager,
+  `var(--base)` content well (`135..420px`) reusing `preview_renderers` + ZIP/Folder/CSV,
+  and `43px` status/action footer (`quicklook_window.py`)
 """
 
 from .glyphs import V15GlyphWidget, V15Glyphs
@@ -63,6 +69,13 @@ from .platform_orbit import (
     V15LinuxViewportDescriptor,
     V15MonitorGeometry,
     V15PlatformCapabilityReport,
+)
+from .quicklook_window import (
+    V15QuickLookCssProvider,
+    V15QuickLookPalette,
+    V15QuickLookSource,
+    V15QuickLookTokens,
+    V15QuickLookWindow,
 )
 from .tokens import ColorRGBA, V15Color, V15CssProvider, V15CubicBezier, V15Motion, V15Tokens
 
@@ -115,6 +128,11 @@ __all__ = [
     "V15OrbitRailViewport",
     "V15OrbitViewport",
     "V15PlatformCapabilityReport",
+    "V15QuickLookCssProvider",
+    "V15QuickLookPalette",
+    "V15QuickLookSource",
+    "V15QuickLookTokens",
+    "V15QuickLookWindow",
     "V15Rect",
     "V15SourceAttribution",
     "V15ToastBannerWidget",

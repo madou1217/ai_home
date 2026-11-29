@@ -4,7 +4,7 @@ Hosts the three strictly separate native GTK4 surfaces sharing one reactive
 `ClipboardStore`, one `PreviewRegistry`, and one `BoundedPreviewCache`:
 1. `V15LibraryWindow` (V15 GNOME/GTK4 3-pane App Management Window — Phase L2)
 2. `V15OrbitController` (V15 multi-display continuous screen-edge Orbit rail — Phase L1)
-3. `LumenPreviewWindow` (Shared floating Quick Look — Phase L3 V15 rewrite pending)
+3. `V15QuickLookWindow` (V15 640px floating Quick Look peek modal — Phase L3)
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ from typing import Any, Optional
 from . import APP_ID, __version__
 from .api import ClipboardStore
 from .capabilities import Adw, CAPABILITIES, Gio, GLib, Gtk
-from .preview_window import LumenPreviewWindow
 from .theme import CssThemeManager
 from .v15.library_tokens import V15LibCssProvider
 from .v15.library_window import V15LibraryWindow
 from .v15.orbit_controller import V15OrbitController
 from .v15.platform_orbit import V15LinuxPlatformOrbitHelper
+from .v15.quicklook_window import V15QuickLookCssProvider, V15QuickLookWindow
 from .v15.tokens import V15CssProvider
 
 
@@ -59,7 +59,7 @@ class LumenLinuxApplication(_BaseApplication):
         self._store = ClipboardStore.shared()
         self._workspace: Optional[V15LibraryWindow] = None
         self._orbit: Optional[V15OrbitController] = None
-        self._preview: Optional[LumenPreviewWindow] = None
+        self._preview: Optional[V15QuickLookWindow] = None
         self._ipc_started = False
         self._holding = False
 
@@ -68,6 +68,7 @@ class LumenLinuxApplication(_BaseApplication):
         CssThemeManager.ensure_installed()
         V15CssProvider.ensure_installed()
         V15LibCssProvider.ensure_installed()
+        V15QuickLookCssProvider.ensure_installed()
 
         for name, cb in (
             ("show-app", lambda _a, _p: self.show_app()),
@@ -83,7 +84,7 @@ class LumenLinuxApplication(_BaseApplication):
 
     def _ensure_surfaces(self) -> None:
         if self._preview is None:
-            self._preview = LumenPreviewWindow.shared(self)
+            self._preview = V15QuickLookWindow.shared(self)
         if self._workspace is None:
             self._workspace = V15LibraryWindow(application=self)
             self._workspace.on_open_orbit = self.show_orbit

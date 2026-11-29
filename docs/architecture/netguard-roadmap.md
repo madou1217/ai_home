@@ -260,7 +260,7 @@
 
 ## Phase 9 — 验收、文档与发布
 
-- [deferred] 跨平台 CLI 验收矩阵
+- [x] 跨平台 CLI 验收矩阵：`docs/architecture/netguard-acceptance-matrix.md`（macOS/Linux/Windows 本轮真实命令与结果；GUI 矩阵仍 deferred）
 - [deferred] 跨平台 GUI 验收矩阵（含 Windows JP/SG 双实例）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
 - [deferred] 性能、资源、EDR/杀软兼容测试

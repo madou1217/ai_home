@@ -1,0 +1,49 @@
+# NetGuard 跨平台 CLI 验收矩阵（2026-11-29）
+
+只记录本轮真实执行过的命令与结果。Windows 使用 Win10 19044 Hyper-V VM + WFP 驱动；
+Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
+
+| 用例 | macOS CLI（sandbox-exec） | Linux（cgroup+nft） | Windows（WFP） |
+|---|---|---|---|
+| 外部 TCP | `EXT_BLOCKED PermissionError` | 受管客户端被重定向并收到 `CLIENT_OK`；代理 `REQ CONNECT 198.18.1.113:80` | 受管客户端重定向，代理收到 `CONNECT 198.18.1.113:80`，`HTTP_OK` |
+| loopback 代理/Gateway | `LOOP_OK`（127.0.0.1:9527） | 代理 127.0.0.1:18085 可连 | `LOOP_OK`；驱动加载期间 127.0.0.1:135/18082 均可连 |
+| DNS | `getaddrinfo` 失败（`gaierror`，mDNSResponder socket 被拒） | DoH 桥模式已验证（历史真机）；默认放行系统解析 | **未阻断**：Dnscache 由 svchost 发包，属已知限制 |
+| UDP/QUIC | 被 `deny network*` 阻断 | 外部 UDP 由 cgroup 规则 drop | 受管客户端 loopback UDP 通；外网 UDP 无响应，`blocked/authBlock +1` |
+| 非目标进程 | 未受沙盒包装，不受影响 | `NON_TARGET_BLOCKED_OR_TIMEOUT TimeoutError`，未被重定向 | 非目标 TCP 正常 |
+| 双实例不同代理 | 未验收 GUI 双实例 | A→`.113`（proxy 18085）、B→`.114`（proxy 18087），无串流 | A→`.113`、B→`.114`，两个 guard 各 `blocked=1`、表项互不覆盖 |
+| IPv6 | 未单独验收 | 规则已安装，无全局 IPv6 环境 | 客户端 `fe80::1:80` → relay `[::1]` → 代理 `CONNECT [fe80::1]:80` |
+| Provider CLI 启动 | `claude/codex/gemini --version` 正常 | 未执行真实 API | UWP/桌面双实例仍受限（Shell 激活无法挂起） |
+| 首连竞态 | 不适用（包装后启动） | cgroup 在启动前建立 | 直接 exe：`CREATE_SUSPENDED` → guard 挂载 → resume；`markerWhileHeld=false`，首连即经代理 |
+| 进程退出清理 | 沙盒进程退出即释放 | cgroup 由 rmdir 清理 | 内核进程通知删除 PID/redirect；`count=0 redirects=0` |
+
+## 复现命令
+
+macOS：
+
+```bash
+aih-netguard exec --proxy-url http://127.0.0.1:9527 -- python3 -c "import socket; socket.getaddrinfo('example.com',80)"
+aih-netguard exec --proxy-url http://127.0.0.1:9527 -- python3 -c "import socket; socket.create_connection(('1.1.1.1',443),timeout=2)"
+aih-netguard exec --proxy-url http://127.0.0.1:9527 -- claude --version
+```
+
+Linux（colima）：
+
+```bash
+scp /path/aih-netguard-linux <vm>:/tmp/aih-netguard-lin
+AIH_NETGUARD_TRANSPARENT=1 AIH_NETGUARD_DEBUG=1 /tmp/aih-netguard-lin \
+  --root-pid <client> --proxy-url http://127.0.0.1:18085 --instance-id lin --duration 12s
+```
+
+Windows（VM）：
+
+```powershell
+sc.exe start AihNetGuardR<stamp>
+aih-netguard.exe --root-pid <client> --proxy-url http://127.0.0.1:18085 --duration 20s
+```
+
+## 未覆盖
+
+- 宿主真机（非 VM）安装与 GUI JP/SG 双实例
+- macOS GUI 双实例与 Network Extension
+- Linux GUI/真实 Provider API
+- Windows Dnscache DNS 严格化、EV/EDR

@@ -215,8 +215,10 @@ func (controller *wfpController) setOwnerPIDs(owner int, pids []int) error {
 }
 
 func (controller *wfpController) status() (count uint32, blocked uint32, err error) {
-	output := make([]byte, 48)
-	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, nil, output); err != nil {
+	output := make([]byte, 64)
+	owner := make([]byte, 4)
+	binary.LittleEndian.PutUint32(owner, uint32(os.Getpid()))
+	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, owner, output); err != nil {
 		return 0, 0, err
 	}
 	count = binary.LittleEndian.Uint32(output[:4])
@@ -226,10 +228,13 @@ func (controller *wfpController) status() (count uint32, blocked uint32, err err
 			binary.LittleEndian.Uint32(output[8:12]), binary.LittleEndian.Uint32(output[12:16]),
 			binary.LittleEndian.Uint32(output[16:20]), binary.LittleEndian.Uint32(output[20:24]),
 			binary.LittleEndian.Uint32(output[24:28]))
-		fmt.Fprintf(os.Stderr, "wfp redirects=%d auth=%d authBlock=%d redir=%d redirLoop=%d\n",
+		fmt.Fprintf(os.Stderr, "wfp redirects=%d auth=%d authBlock=%d redir=%d redirLoop=%d redirected=%d\n",
 			binary.LittleEndian.Uint32(output[28:32]), binary.LittleEndian.Uint32(output[32:36]),
 			binary.LittleEndian.Uint32(output[36:40]), binary.LittleEndian.Uint32(output[40:44]),
-			binary.LittleEndian.Uint32(output[44:48]))
+			binary.LittleEndian.Uint32(output[44:48]), binary.LittleEndian.Uint32(output[48:52]))
+		fmt.Fprintf(os.Stderr, "wfp ownerHits=%d ownerMisses=%d ownerRows=%d\n",
+			binary.LittleEndian.Uint32(output[52:56]), binary.LittleEndian.Uint32(output[56:60]),
+			binary.LittleEndian.Uint32(output[60:64]))
 	}
 	return count, blocked, nil
 }

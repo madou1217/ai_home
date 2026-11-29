@@ -46,6 +46,12 @@
 - 后端为 `wfp` 时 `appguard.Start` 自动注入 `AIH_NETGUARD_TRANSPARENT=1`，桌面应用无需支持 `--proxy-server` 也能被该实例的代理接管。
 - CLI 直接运行 `aih-netguard` 仍默认阻断模式，透明重定向需显式 `AIH_NETGUARD_TRANSPARENT=1`，便于诊断与回退。
 
+## 每实例审计计数
+
+- 驱动维护 `{Owner=guard PID, Blocked, Redirected}` 表：AUTH 阻断时按被阻断 PID 反查 redirect 表项得到 owner；重定向成功时直接用 target PID 记账。
+- `GET_STATUS` 可带 4 字节 owner 输入；guard 查询自己的行，`GuardStatus.Blocked` 不再被其它实例污染。无输入时返回全局计数。
+- owner 进程退出由进程通知回调删除其行；VM 双实例 UDP 阻断验证：A=1、B=1、全局=4、`ownerMisses=0`。
+
 ## 启动竞态（suspended）
 
 - `applaunch.ProxyOptions.HoldFor` 仅在 Windows 直接 `CreateProcess` 路径生效（普通 exe、以及 shell 条目解析出的 Chromium exe）。

@@ -896,6 +896,11 @@ export default function AppDeskPanel() {
                   <span className="app-desk-selector-chip">Guard 未启用</span>
                 </Tooltip>
               ) : null}
+              {instance.egressIp ? (
+                <Tooltip title="经该实例代理观测到的公网出口 IP">
+                  <span className="app-desk-selector-chip">出口 {instance.egressIp}</span>
+                </Tooltip>
+              ) : null}
               {instance.proxyRegion ? (
                 <Tooltip title={`出口地区：${countryFlag(instance.proxyCountry)} ${instance.proxyRegion}`}>
                   <span className="app-desk-region-chip">

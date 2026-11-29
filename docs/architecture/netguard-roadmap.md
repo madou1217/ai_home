@@ -142,7 +142,7 @@
 - [ ] App 内所有 TCP 请求走各自代理
 - [ ] 代理断开全部失败，不直连
 - [ ] helper/更新器/系统代劳行为记录并明确边界
-- [ ] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，前端展示待做）
+- [ ] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，App Desk 已加“出口 IP”chip 且前端构建通过；页面视觉验收待有实例的运行时）
 
 ---
 

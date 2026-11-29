@@ -23,6 +23,8 @@ export interface AppDeskInstance {
   proxyHealthDetail?: string;
   /** 节点/地区选择器；为空表示本机 6152 或自定义 URL。 */
   proxySelector?: string;
+  /** 启动时经该实例代理观测到的公网出口 IP；探测失败时为空。 */
+  egressIp?: string;
   /** NetGuard 严格隔离：进程/后端/错误（运行时字段）。 */
   guardPid?: number;
   guardBackend?: string;

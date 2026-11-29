@@ -867,10 +867,14 @@ final class V15LibraryInspectorView: NSView {
     // Single source & time line (§5.1: source appears ONLY ONCE in Inspector)
     if showSource {
       sourceIconView.isHidden = false
-      if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+      if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
         sourceIconView.image = appIcon
+        sourceIconView.layer?.cornerRadius = 0
+        sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
       } else {
         sourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+        sourceIconView.layer?.cornerRadius = 4
+        sourceIconView.layer?.backgroundColor = p.panel.cgColor
       }
       sourceMetaLabel.stringValue = "\(item.sourceLabel) · \(item.relativeTime)"
     } else {

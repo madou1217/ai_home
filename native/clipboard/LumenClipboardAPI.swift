@@ -739,7 +739,34 @@ final class LumenClipboardStore {
 
     let myPID = ProcessInfo.processInfo.processIdentifier
     let frontApp = NSWorkspace.shared.frontmostApplication
-    let sourceApp = (frontApp != nil && frontApp?.processIdentifier != myPID) ? (frontApp?.localizedName ?? "") : ""
+    let sourceApp: String
+    if let frontApp, frontApp.processIdentifier != myPID {
+      let bid = frontApp.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let localized = frontApp.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let ignoredBundleIDs: Set<String> = [
+        "com.meadeo.aihome",
+        "com.meadeo.translation",
+        "com.meadeo.ai-home",
+        "com.apple.loginwindow",
+        "com.apple.securityagent",
+        "com.apple.screensaver"
+      ]
+      let ignoredNames: Set<String> = ["ai home", "aih translation", "lumen", "loginwindow", "securityagent"]
+      if !bid.isEmpty {
+        let lowerBid = bid.lowercased()
+        if ignoredBundleIDs.contains(lowerBid) || lowerBid.hasPrefix("com.apple.screensaver") {
+          sourceApp = ""
+        } else {
+          sourceApp = bid
+        }
+      } else if !localized.isEmpty, !ignoredNames.contains(localized.lowercased()) {
+        sourceApp = localized
+      } else {
+        sourceApp = ""
+      }
+    } else {
+      sourceApp = ""
+    }
 
     if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
       let paths = urls.map(\.path).filter { !$0.isEmpty }

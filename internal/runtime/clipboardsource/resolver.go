@@ -51,6 +51,36 @@ func (a App) DisplayName() string {
 	return strings.TrimSpace(a.BundleID)
 }
 
+// AttributionValue returns the canonical source identifier persisted on captured
+// clipboard records. On macOS, a reverse-DNS bundle identifier (e.g.
+// "com.tencent.xinWeChat") is preferred because native icon & localized name
+// lookups via LaunchServices/NSWorkspace are unambiguous even for localized apps.
+// On Windows/Linux (where BundleID is only a lowercased process name), this
+// preserves DisplayName().
+func (a App) AttributionValue() string {
+	if bid := strings.TrimSpace(a.BundleID); looksLikeBundleIdentifier(bid) {
+		return bid
+	}
+	return a.DisplayName()
+}
+
+func looksLikeBundleIdentifier(raw string) bool {
+	if raw == "" || !strings.Contains(raw, ".") {
+		return false
+	}
+	if strings.ContainsAny(raw, " \t\r\n/\\") {
+		return false
+	}
+	parts := strings.Split(raw, ".")
+	valid := 0
+	for _, part := range parts {
+		if part != "" {
+			valid++
+		}
+	}
+	return valid >= 2
+}
+
 // commandTimeout bounds the platform probe so capture polling never stalls.
 const commandTimeout = 600 * time.Millisecond
 

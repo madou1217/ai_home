@@ -194,7 +194,7 @@ function isHttpStatus(error: unknown, targetStatus: number): boolean {
 }
 
 async function requestLocal<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   publicBase: string,
   managementBase: string,
   suffix: string,
@@ -206,6 +206,14 @@ async function requestLocal<T>(
     const config = useManagement ? { baseURL: '' } : undefined;
     if (method === 'GET') {
       const response = await api.get<T>(url, config);
+      return response.data;
+    }
+    if (method === 'PUT') {
+      const response = await api.put<T>(url, payload ?? {}, config);
+      return response.data;
+    }
+    if (method === 'DELETE') {
+      const response = await api.delete<T>(url, config);
       return response.data;
     }
     const response = await api.post<T>(url, payload ?? {}, config);
@@ -241,7 +249,7 @@ function requestDesk<T>(method: 'GET' | 'POST', suffix: string, payload?: unknow
   return requestLocal<T>(method, PUBLIC_BASE, MANAGEMENT_BASE, suffix, payload);
 }
 
-function requestApps<T>(method: 'GET' | 'POST', suffix: string, payload?: unknown): Promise<T> {
+function requestApps<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', suffix: string, payload?: unknown): Promise<T> {
   return requestLocal<T>(method, PUBLIC_APPS_BASE, MANAGEMENT_APPS_BASE, suffix, payload);
 }
 
@@ -399,6 +407,23 @@ export const appDeskAPI = {
       `/profile?id=${encodeURIComponent(id)}`
     );
     return data.profile ?? null;
+  },
+
+  /** 编辑记住的网络策略（不涉及凭据）；返回保存后的 profile。 */
+  async updateProfile(
+    id: string,
+    input: { networkMode: string; proxySelector?: string; proxyUrl?: string; accountRef?: string; instanceSlot?: string }
+  ): Promise<AppDeskLaunchProfile | null> {
+    const data = await requestApps<{ ok: boolean; profile?: AppDeskLaunchProfile | null }>('PUT', '/profile', {
+      id,
+      ...input
+    });
+    return data.profile ?? null;
+  },
+
+  /** 重置记住的启动配置。 */
+  async resetProfile(id: string): Promise<void> {
+    await requestApps<{ ok: boolean }>('DELETE', `/profile?id=${encodeURIComponent(id)}`);
   },
 
   async listApps(): Promise<LocalApp[]> {

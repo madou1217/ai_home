@@ -226,7 +226,7 @@
 - [deferred] 节点失效时提示“范围内换节点”，不静默换出口
 - [x] CLI 查看/编辑/重置 LaunchProfile：`aih app --profile <id> [--network-mode …] [--proxy|--proxy-url …]`、`--forget-profile`（隔离 home 实测：missing→保存→读取→重置）
 - [x] LaunchProfile HTTP 契约：`PUT /v1/management/webui/apps/profile`（networkMode + selector/url 编辑，不存凭据）、`DELETE` 重置（隔离 server curl 实测 put→get→delete→null）
-- [deferred] WebUI 的 Profile 编辑/重置界面（API/CLI 已就绪，页面操作待做）
+- [x] WebUI 的 Profile 编辑/重置界面：启动表单显示“已记住上次”，编辑弹窗可改 networkMode/selector/URL，重置带确认；真实 Edge 页面验证（jp→sg 保存后 hint 与 API 同步为 sg；重置后 hint 消失、API 返回 null）
 - [deferred] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）
 
 ---

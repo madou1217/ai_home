@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Input, Modal, Segmented, Select, Spin, Tooltip, message } from 'antd';
+import { Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
 import {
   CheckOutlined,
   CloseOutlined,
@@ -7,6 +7,7 @@ import {
   DeleteOutlined,
   DesktopOutlined,
   DisconnectOutlined,
+  EditOutlined,
   ExclamationCircleOutlined,
   HistoryOutlined,
   PoweroffOutlined,
@@ -218,6 +219,12 @@ export default function AppDeskPanel() {
   const [launching, setLaunching] = useState(false);
   const [launchStrict, setLaunchStrict] = useState(false);
   const [rememberedProfile, setRememberedProfile] = useState<AppDeskLaunchProfile | null>(null);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileMode, setProfileMode] = useState<'direct' | 'cooperative' | 'strict_proxy'>('strict_proxy');
+  const [profileProxyKind, setProfileProxyKind] = useState<'direct' | 'selector' | 'url'>('selector');
+  const [profileSelector, setProfileSelector] = useState('');
+  const [profileUrl, setProfileUrl] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reconnectBanner, setReconnectBanner] = useState<ReconnectBanner | null>(null);
@@ -1388,7 +1395,7 @@ export default function AppDeskPanel() {
           </label>
           {selectedApp ? <p className="app-desk-launch-hint">{selectedApp.path}</p> : null}
           {rememberedProfile?.policy?.proxy ? (
-            <p className="app-desk-launch-hint">
+            <div className="app-desk-launch-hint">
               已记住上次：
               {rememberedProfile.policy.proxy.kind === 'selector'
                 ? `节点/地区 ${rememberedProfile.policy.proxy.selector || '—'}`
@@ -1399,8 +1406,101 @@ export default function AppDeskPanel() {
                     : '直连'}
               {rememberedProfile.lastRegion ? ` · ${rememberedProfile.lastRegion}` : ''}
               （启动成功后自动更新）
-            </p>
+              <Button
+                size="small"
+                type="text"
+                icon={<EditOutlined />}
+                aria-label="编辑记住的启动配置"
+                onClick={() => {
+                  setProfileMode((rememberedProfile.policy.mode as 'direct' | 'cooperative' | 'strict_proxy') || 'strict_proxy');
+                  const kind = rememberedProfile.policy.proxy.kind;
+                  setProfileProxyKind(kind === 'url' ? 'url' : kind === 'direct' ? 'direct' : 'selector');
+                  setProfileSelector(rememberedProfile.policy.proxy.selector || '');
+                  setProfileUrl(rememberedProfile.policy.proxy.url || '');
+                  setProfileEditorOpen(true);
+                }}
+              >
+                编辑
+              </Button>
+              <Popconfirm
+                title="重置记住的启动配置？"
+                okText="重置"
+                cancelText="取消"
+                onConfirm={() => {
+                  if (!launchAppId) return;
+                  void appDeskAPI.resetProfile(launchAppId).then(() => {
+                    setRememberedProfile(null);
+                    message.success('已重置启动配置');
+                  }).catch((error: unknown) => message.error(describeAppDeskError(error)));
+                }}
+              >
+                <Button size="small" type="text" icon={<DeleteOutlined />} aria-label="重置记住的启动配置">
+                  重置
+                </Button>
+              </Popconfirm>
+            </div>
           ) : null}
+          <Modal
+            open={profileEditorOpen}
+            title="编辑记住的启动配置"
+            okText="保存"
+            cancelText="取消"
+            confirmLoading={profileSaving}
+            onCancel={() => setProfileEditorOpen(false)}
+            onOk={() => {
+              if (!launchAppId) return;
+              setProfileSaving(true);
+              void appDeskAPI.updateProfile(launchAppId, {
+                networkMode: profileMode,
+                proxySelector: profileProxyKind === 'selector' ? profileSelector.trim() : undefined,
+                proxyUrl: profileProxyKind === 'url' ? profileUrl.trim() : undefined
+              }).then((saved) => {
+                setRememberedProfile(saved);
+                setProfileEditorOpen(false);
+                message.success('已保存启动配置');
+              }).catch((error: unknown) => message.error(describeAppDeskError(error))).finally(() => setProfileSaving(false));
+            }}
+          >
+            <div className="app-desk-launch-field">
+              <span className="app-desk-launch-label">网络策略</span>
+              <Segmented
+                block
+                value={profileMode}
+                onChange={(value) => setProfileMode(value as 'direct' | 'cooperative' | 'strict_proxy')}
+                options={[
+                  { value: 'direct', label: '直连' },
+                  { value: 'cooperative', label: '协作' },
+                  { value: 'strict_proxy', label: '严格代理' }
+                ]}
+              />
+            </div>
+            <div className="app-desk-launch-field">
+              <span className="app-desk-launch-label">代理来源</span>
+              <Segmented
+                block
+                value={profileProxyKind}
+                onChange={(value) => setProfileProxyKind(value as 'direct' | 'selector' | 'url')}
+                options={[
+                  { value: 'direct', label: '直连' },
+                  { value: 'selector', label: '节点/地区' },
+                  { value: 'url', label: '自定义 URL' }
+                ]}
+              />
+            </div>
+            {profileProxyKind === 'selector' ? (
+              <div className="app-desk-launch-field">
+                <span className="app-desk-launch-label">选择器</span>
+                <Input value={profileSelector} onChange={(event) => setProfileSelector(event.target.value)} placeholder="jp / us,sg / auto / 节点名" />
+              </div>
+            ) : null}
+            {profileProxyKind === 'url' ? (
+              <div className="app-desk-launch-field">
+                <span className="app-desk-launch-label">代理 URL</span>
+                <Input value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="http://127.0.0.1:6152" />
+              </div>
+            ) : null}
+            <p className="app-desk-launch-hint">只保存网络策略，不保存凭据；下次启动生效。</p>
+          </Modal>
 
           <div className="app-desk-launch-field">
             <span className="app-desk-launch-label">代理参数</span>

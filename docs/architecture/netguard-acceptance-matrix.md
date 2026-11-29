@@ -20,6 +20,8 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 
 - 方法：隔离 server + 双实例夹具，在**已运行的 Edge** 中用 AppleScript `execute javascript` 注入临时同源 profile、打开 `/ui/toolkit?panel=app-desk`，读取 `document.body.innerText` 与 DOM 计算样式，完成后清 localStorage 并关闭标签。
 - 结果：`UI Check App`、`UI Check B`、`出口 203.0.113.7`、`出口 198.51.100.8`、`Guard wfp` 均存在；`document.querySelectorAll('.ant-alert').length == 0`；selector chip 的 `border-left-width` 均为 `1px`（普通边框，非粗色条）。
+- Profile 编辑/重置同样在真实页面操作：选择 Preview 后显示“已记住上次：节点/地区 jp”；编辑弹窗改为 `sg` 保存 → hint 与 `GET /profile` 均为 `sg`；重置确认后 hint 消失且 API 返回 `profile: null`。
+- 结束后清空同源 localStorage 并关闭该标签页，未修改真实 `~/.ai_home`。
 
 ## 复现命令
 

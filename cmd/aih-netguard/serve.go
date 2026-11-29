@@ -21,12 +21,14 @@ import (
 // serveRequest is one control-protocol line. Every request except the initial
 // capability probe must carry the token written to --token-file.
 type serveRequest struct {
-	Token      string `json:"token"`
-	Op         string `json:"op"`
-	InstanceID string `json:"instanceId,omitempty"`
-	RootPID    int    `json:"rootPid,omitempty"`
-	ProxyURL   string `json:"proxyUrl,omitempty"`
-	DNS        string `json:"dns,omitempty"`
+	Token        string `json:"token"`
+	Op           string `json:"op"`
+	InstanceID   string `json:"instanceId,omitempty"`
+	RootPID      int    `json:"rootPid,omitempty"`
+	ProxyURL     string `json:"proxyUrl,omitempty"`
+	DNS          string `json:"dns,omitempty"`
+	PIDs         []int  `json:"pids,omitempty"`
+	SiblingImage string `json:"siblingImage,omitempty"`
 }
 
 type serveResponse struct {
@@ -173,7 +175,8 @@ func handleServeConn(ctx context.Context, conn net.Conn, token string, mu *sync.
 					Proxy: netguard.ProxySpec{Kind: netguard.ProxyURL, URL: strings.TrimSpace(request.ProxyURL)},
 					DNS:   dns,
 				},
-				ProxyURL: strings.TrimSpace(request.ProxyURL),
+				ProxyURL:     strings.TrimSpace(request.ProxyURL),
+				SiblingImage: strings.TrimSpace(request.SiblingImage),
 			})
 			if err != nil {
 				response = serveResponse{Error: err.Error()}
@@ -183,7 +186,7 @@ func handleServeConn(ctx context.Context, conn net.Conn, token string, mu *sync.
 				response = serveResponse{Error: err.Error()}
 				break
 			}
-			if err := guard.SetProcessTree(ctx, request.RootPID, nil); err != nil {
+			if err := guard.SetProcessTree(ctx, request.RootPID, request.PIDs); err != nil {
 				_ = guard.Stop(context.Background())
 				response = serveResponse{Error: err.Error()}
 				break

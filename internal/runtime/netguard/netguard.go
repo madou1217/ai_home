@@ -168,6 +168,9 @@ type Options struct {
 	// ProxyURL is the resolved local proxy endpoint, e.g.
 	// http://127.0.0.1:61687. Required for strict mode.
 	ProxyURL string
+	// SiblingImage (Windows) keeps every live process with this image name in
+	// the protected set, covering UWP sibling processes outside the root tree.
+	SiblingImage string
 }
 
 // ErrUnsupportedStrict means this platform/build cannot currently provide a

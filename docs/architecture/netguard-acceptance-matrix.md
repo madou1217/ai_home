@@ -76,13 +76,13 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 代理隔离：proxy A（18086）只记录 `198.18.1.113` 共 10 次、0 次 `.114`；proxy B（18087）只记录 `.114` 共 7 次、0 次 `.113`。
 - 结束后 desk kill 两个实例，停止测试 server/代理并删除临时 home，未遗留守护进程。
 
-## UWP（Claude/Codex）尝试（宿主，后续 Windows 测试改在 VM）
+## UWP（Claude）VM 验收（2026-11-29）
 
-- 非交互会话无法激活 UWP；改用交互式计划任务（Session 1）后激活成功。
-- 修复 `ExecutableFor` 从 AUMID 推导 executable 后，Claude 单实例可挂载：实例 `running`、`pids={root}`、`guardActive=true backend=wfp`，proxy 收到 Claude 的 `CONNECT 192.168.3.76:6152`。
-- 第二次启动返回 409 `app_single_instance`（带现有 instanceId），proxy B 无 Claude 流量、无第二个 Guard。
-- 应用为单实例，双实例在此应用上不可行。
-- VM 安装尝试：官方 exe `exit=4`；`winget download --source msstore` 报 `0x800703f0`（需 Entra）；把宿主 Store 包复制到 VM 后 `Add-AppxPackage -Register` 被拒 `0x80073D19`（Store origin 不能侧载）。VM 需登录 Store/Entra 才能复验。
+- 安装：通过 Store 目录拿到官方签名 x64 MSIX（297MB），`Add-AppxPackage` 在 VM 安装成功（`INSTALL_OK`）。
+- 启动：临时启用自动登录得到交互式 Session 1；隔离 server（Session 1）通过 Shell 启动 Claude，实例 `running`、`guardActive=true backend=wfp`。
+- 多进程覆盖：Claude 为多进程 UWP，`SiblingImage=Claude` 使 guard 轮询并挂载全部同名进程；proxy 日志出现 `CONNECT 198.18.0.239/240/238:443`、`198.18.0.50:80`，不再有未保护的 fake-IP 直连。
+- 单实例：第二次启动返回 409 `app_single_instance`，无第二个 Guard。
+- 双实例受应用单实例限制；测试后已停止 server/guard/proxy、删除临时 home、关闭自动登录并删除测试驱动服务；Claude 包保留在 VM 便于后续复验。
 
 ## macOS GUI 双实例
 

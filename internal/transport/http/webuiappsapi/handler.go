@@ -969,14 +969,22 @@ func (handler *Handler) startGuard(instance appsessions.Instance) (appsessions.I
 	if strings.TrimSpace(handler.aiHomeDir) != "" {
 		statusPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", instance.ID+".json")
 	}
+	extraPIDs := []int(nil)
+	siblingImage := ""
+	if runtime.GOOS == "windows" && instance.Kind == "uwp" && strings.TrimSpace(instance.Executable) != "" {
+		extraPIDs = appsessions.PIDsForExecutable(instance.Executable, instance.PIDs)
+		siblingImage = instance.Executable
+	}
 	result, err := appguard.StartWithStatus(appguard.Spec{
-		AIHomeDir:  handler.aiHomeDir,
-		RootPID:    instance.PIDs[0],
-		ProxyURL:   instance.ProxyURL,
-		InstanceID: instance.ID,
-		DNS:        netguard.DNSMode(instance.DNSMode),
-		LogPath:    logPath,
-		StatusPath: statusPath,
+		AIHomeDir:    handler.aiHomeDir,
+		RootPID:      instance.PIDs[0],
+		ProxyURL:     instance.ProxyURL,
+		InstanceID:   instance.ID,
+		DNS:          netguard.DNSMode(instance.DNSMode),
+		ExtraPIDs:    extraPIDs,
+		SiblingImage: siblingImage,
+		LogPath:      logPath,
+		StatusPath:   statusPath,
 	})
 	if err != nil {
 		instance.GuardError = err.Error()

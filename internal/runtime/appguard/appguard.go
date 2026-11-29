@@ -39,8 +39,13 @@ type Spec struct {
 	InstanceID string
 	// DNS selects the guard's DNS policy ("proxy" or "doh_bridge"); empty
 	// keeps the default proxy-side resolution.
-	DNS     netguard.DNSMode
-	LogPath string
+	DNS netguard.DNSMode
+	// ExtraPIDs are sibling processes that must be protected together with the
+	// root (UWP apps are not a single parent-child tree).
+	ExtraPIDs []int
+	// SiblingImage keeps same-image processes (UWP siblings) protected.
+	SiblingImage string
+	LogPath      string
 	// StatusPath asks the guard to publish its startup status JSON there; the
 	// launcher reads it back for DNS/backend audit.
 	StatusPath string
@@ -108,6 +113,13 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 	if spec.DNS != "" && spec.DNS != netguard.DNSProxy {
 		args = append(args, "--dns", string(spec.DNS))
 	}
+	if len(spec.ExtraPIDs) > 0 {
+		values := make([]string, 0, len(spec.ExtraPIDs))
+		for _, pid := range spec.ExtraPIDs {
+			values = append(values, fmt.Sprintf("%d", pid))
+		}
+		args = append(args, "--pids", strings.Join(values, ","))
+	}
 	statusPath := strings.TrimSpace(spec.StatusPath)
 	if statusPath != "" {
 		args = append(args, "--status-file", statusPath)
@@ -122,7 +134,7 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 			if instanceID == "" {
 				instanceID = fmt.Sprintf("pid-%d-%d", spec.RootPID, time.Now().UnixNano())
 			}
-			if status, attachErr := guardserve.Attach(context.Background(), state, instanceID, spec.RootPID, strings.TrimSpace(spec.ProxyURL), string(spec.DNS)); attachErr == nil {
+			if status, attachErr := guardserve.Attach(context.Background(), state, instanceID, spec.RootPID, strings.TrimSpace(spec.ProxyURL), string(spec.DNS), spec.ExtraPIDs, spec.SiblingImage); attachErr == nil {
 				return StartResult{PID: state.PID, Backend: status.Backend, Status: status, Serve: true, InstanceID: instanceID}, nil
 			}
 		}

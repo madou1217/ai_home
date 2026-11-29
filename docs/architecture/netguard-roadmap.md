@@ -144,7 +144,8 @@
 
 - [x] App Desk 严格启动 Windows 端到端（独立测试 Server）：Edge 通过 `--proxy-server` 走 18081，guard PID 写入台账、desk 可见、kill 后 guard 退出
 - [x] 双 Chrome 真机（同一 guard 保护两棵进程树）：A 配 `--proxy-server=http://127.0.0.1:18081`，页面正文为百度真实内容；B `--no-proxy-server`，正文为空、标题退化为 `baidu.com`；proxy 日志只出现 A 的 `CONNECT www.baidu.com:443`；`blocked=70`
-- [deferred] Claude/Codex/Gemini/AGY 桌面 App 各启动两个实例（不同账号/JP+SG）：Claude UWP 单实例严格代理已在宿主通过（AUMID 匹配、guard wfp、流量进实例代理），第二次启动 409 `app_single_instance`，双实例受应用单实例限制。VM 复验受阻：官方 exe 安装 exit=4；`winget download` 需 Entra（0x800703f0）；宿主 Store 包 loose 注册被拒 `0x80073D19`（Store origin 不能开发者模式侧载）。需 VM 登录 Store/Entra 后才能复验
+- [x] Claude UWP 单实例严格代理（VM）：用 Store CDN 的官方签名 x64 MSIX 安装成功；在交互式 Session 1 经隔离 server 启动；`SiblingImage` 持续挂载全部 Claude 进程（不只 root），proxy 收到 `CONNECT 198.18.0.239/240/238:443`；第二次启动 409 `app_single_instance`
+- [deferred] UWP 双实例 JP/SG：Claude/Codex 应用自身单实例，无法创建两个进程树（产品已显式 409，不会产生竞争 Guard）；需应用侧支持多实例
 - [deferred] App 内所有 TCP 请求走各自代理
 - [deferred] 代理断开全部失败，不直连
 - [deferred] helper/更新器/系统代劳行为记录并明确边界

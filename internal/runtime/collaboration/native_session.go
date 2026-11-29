@@ -65,7 +65,7 @@ func (s *Store) beginNative(ctx context.Context, m Member, id string) (NativeIde
 	if harness == "dsh-tui" {
 		harness = "dsh" // Both profiles share the DSH session identity namespace.
 	}
-	if (harness != "pi" && harness != "dsh" && harness != "claude") || !validNativeID(id) {
+	if (harness != "pi" && harness != "dsh" && harness != "claude" && harness != "codex") || !validNativeID(id) {
 		return NativeIdentity{}, errors.New("invalid native session identity")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

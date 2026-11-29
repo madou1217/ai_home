@@ -19,6 +19,18 @@ type CodexTurnHandle struct {
 	registration *codexTurnRegistration
 }
 
+// Request sends only on the connection originally bound to this handle.
+// It cannot trigger a fresh connection or silently replay a turn after loss.
+func (handle *CodexTurnHandle) Request(ctx context.Context, method string, params any) (map[string]any, error) {
+	if handle == nil || !handle.registration.active.Load() {
+		return nil, NewError("codex_app_server_disconnected", http.StatusBadGateway, nil)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return handle.client.Request(context.WithValue(ctx, codexRPCConnectionKey{}, handle.cmd), method, params)
+}
+
 func (handle *CodexTurnHandle) Unbind() {
 	if handle == nil {
 		return

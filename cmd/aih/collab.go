@@ -45,6 +45,7 @@ func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
   aih collab pi-extension <membership-file>
   aih collab dsh-extension <membership-file> <native-session-id> <dsh-entry-file> [--auto-turn]
   aih collab mcp <membership-file>
+  aih collab codex-bridge <membership-file> <claude-relay-account-id> <model> <working-directory>
   aih collab claude-bridge <membership-file> <account-id> <model> <working-directory>
   aih collab canonical-bridge <membership-file> <session-id> <loopback-origin> <key-file> [--watch]
 
@@ -53,6 +54,8 @@ The canonical bridge is operator-only; it never grants peer-message approval.`)
 		return err
 	}
 	switch args[0] {
+	case "codex-bridge":
+		return runCollabCodex(ctx, args[1:], rt)
 	case "claude-bridge":
 		return runCollabClaude(ctx, args[1:], rt)
 	case "canonical-bridge":

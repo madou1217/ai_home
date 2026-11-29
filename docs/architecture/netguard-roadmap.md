@@ -262,7 +262,9 @@
 ## Phase 9 — 验收、文档与发布
 
 - [x] 跨平台 CLI 验收矩阵：`docs/architecture/netguard-acceptance-matrix.md`（macOS/Linux/Windows 本轮真实命令与结果；GUI 矩阵仍 deferred）
-- [x] 跨平台 GUI 验收矩阵（Windows 部分）：宿主真机 Chrome 双实例严格 WFP、不同代理端口隔离通过；macOS GUI 双实例与 UWP/Claude/Codex 桌面双实例仍待外部/授权条件
+- [x] 跨平台 GUI 验收矩阵（Windows 部分）：宿主真机 Chrome 双实例严格 WFP、不同代理端口隔离通过
+- [deferred] macOS GUI 双实例完整验收：两个 Chrome/Edge 均以 sandbox-exec + 独立 profile + 独立代理启动（guard=sandbox-exec）；proxy B 收到 `198.18.1.114`，proxy A 侧实例只产生遥测、未发出 app URL 请求，未达到双实例都命中的验收标准
+- [deferred] UWP/Claude/Codex 桌面双实例（需应用侧单实例限制与宿主交互验收）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
 - [deferred] 性能、资源、EDR/杀软兼容测试
 - [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）

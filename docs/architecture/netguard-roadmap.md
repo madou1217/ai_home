@@ -264,7 +264,7 @@
 - [deferred] 跨平台 GUI 验收矩阵（含 Windows JP/SG 双实例）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
 - [deferred] 性能、资源、EDR/杀软兼容测试
-- [deferred] 用户文档、限制说明、安装/卸载/签名说明
+- [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）
 - [deferred] 分阶段发布与回滚
 
 ---

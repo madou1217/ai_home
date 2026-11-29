@@ -38,6 +38,13 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | Linux | cgroup+nftables | true | true | true | false | true |
 | Windows（WFP 可用） | wfp | true | true | true | false | true |
 
+## Windows 宿主真机 GUI（2026-11-29）
+
+- 驱动：当前源码构建 + `/INTEGRITYCHECK`，唯一服务名 `AihNetGuardH<stamp>`，`sc start` 后 RUNNING；测试结束已 `sc stop`（STOPPED）并 `sc delete`，无残留服务，宿主真实 AIH server（`:9527`）未受影响。
+- 两个 Chrome 实例经隔离 server 的 strict launch 启动：`guardActive=true, guardBackend=wfp`。
+- 代理隔离：proxy A（18086）只记录 `198.18.1.113` 共 10 次、0 次 `.114`；proxy B（18087）只记录 `.114` 共 7 次、0 次 `.113`。
+- 结束后 desk kill 两个实例，停止测试 server/代理并删除临时 home，未遗留守护进程。
+
 ## 复现命令
 
 macOS：

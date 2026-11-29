@@ -271,14 +271,15 @@ func (handler *Handler) list(response http.ResponseWriter, request *http.Request
 
 func (handler *Handler) launch(response http.ResponseWriter, request *http.Request) {
 	var payload struct {
-		ID            string `json:"id"`
-		Query         string `json:"query"`
-		Proxy         bool   `json:"proxy"`
-		ProxyURL      string `json:"proxyUrl"`
-		ProxySelector string `json:"proxySelector"`
-		NetworkMode   string `json:"networkMode"`
-		Remember      *bool  `json:"remember"`
-		Force         bool   `json:"force"`
+		ID            string   `json:"id"`
+		Query         string   `json:"query"`
+		Proxy         bool     `json:"proxy"`
+		ProxyURL      string   `json:"proxyUrl"`
+		ProxySelector string   `json:"proxySelector"`
+		NetworkMode   string   `json:"networkMode"`
+		Remember      *bool    `json:"remember"`
+		Force         bool     `json:"force"`
+		Arguments     []string `json:"arguments"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
@@ -387,10 +388,24 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			preflightWarning = "代理入口不可用（已按请求继续）：" + detail
 		}
 	}
+	if len(payload.Arguments) > 16 {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 过多"})
+		return
+	}
+	extraArgs := make([]string, 0, len(payload.Arguments))
+	for _, argument := range payload.Arguments {
+		argument = strings.TrimSpace(argument)
+		if argument == "" || len(argument) > 1024 || strings.ContainsAny(argument, "\r\n\x00") {
+			writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "arguments 含非法值"})
+			return
+		}
+		extraArgs = append(extraArgs, argument)
+	}
 	launchOptions := applaunch.ProxyOptions{
 		URL:         proxyURL,
 		AIHomeDir:   handler.aiHomeDir,
 		ProfileDir:  applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		ExtraArgs:   extraArgs,
 		Independent: true,
 		Sandbox:     sandboxGUI,
 	}

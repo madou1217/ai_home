@@ -123,7 +123,7 @@
 - [deferred] MSS/分片/IPv6/窗口缩放边界处理
 - [x] 外部 UDP/QUIC 默认阻断（WFP：redirect 仅处理 TCP，UDP 由 ALE_AUTH_CONNECT fail-closed；VM 受保护客户端 loopback UDP 通、外网 UDP blocked+1）
 - [x] 不配置代理的客户端可被透明接管：VM 内 PowerShell TcpClient 直连 198.18.1.113:80，被重定向到实例代理并返回 `HTTP_OK`
-- [deferred] 测试：两个同 exe 实例分别 JP/SG，出口 IP 不同
+- [x] 两个同 exe 实例分别走不同代理（宿主真机，WFP）：两个 Chrome 严格实例，A→`http://127.0.0.1:18086`，B→`18087`；proxy A 只收到 `198.18.1.113`（10 次）、proxy B 只收到 `198.18.1.114`（7 次），各自 `guardActive=true backend=wfp`，无串流
 
 ### 2.3 P2：WFP callout 产品化（C/C++）
 
@@ -262,7 +262,7 @@
 ## Phase 9 — 验收、文档与发布
 
 - [x] 跨平台 CLI 验收矩阵：`docs/architecture/netguard-acceptance-matrix.md`（macOS/Linux/Windows 本轮真实命令与结果；GUI 矩阵仍 deferred）
-- [deferred] 跨平台 GUI 验收矩阵（含 Windows JP/SG 双实例）
+- [x] 跨平台 GUI 验收矩阵（Windows 部分）：宿主真机 Chrome 双实例严格 WFP、不同代理端口隔离通过；macOS GUI 双实例与 UWP/Claude/Codex 桌面双实例仍待外部/授权条件
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
 - [deferred] 性能、资源、EDR/杀软兼容测试
 - [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）
@@ -280,7 +280,7 @@
 | 代理断链 fail closed | 高 | 85% | ✅ 基础完成 |
 | 进程归属 / 结束家族 / 孤儿回收 | 高 | 85% | ✅ 基础完成 |
 | 严格进程级网络控制（跨平台） | 中 | 40% | 🚧 Phase 1/2/3 |
-| Windows per-instance GUI（JP/SG） | WFP per-PID v4/v6 透明重定向、UDP fail-closed、内核生命周期、suspended 首连竞态均 VM 通过；待宿主机 GUI 真机 | 95% | 🚧 Phase 2 |
+| Windows per-instance GUI（JP/SG） | VM 全项 + **宿主真机 Chrome 双实例不同代理隔离通过**；UWP/Claude/Codex 桌面双实例待验收 | 98% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
 | macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
 | Linux CLI/GUI strict | cgroup 阻断 + 透明 TCP 重定向（单/双实例、非目标隔离）真机通过；Xvfb GUI 曾通过 | 75% | 🚧 Phase 4 |

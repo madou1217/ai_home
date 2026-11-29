@@ -3279,6 +3279,56 @@ export const toolkitAPI = {
     const response = await api.get<import('@/types').AihPluginDoctorReport>('/plugins/doctor');
     return response.data;
   },
+  getPluginRuntimeInstances: async (pluginId?: string): Promise<import('@/types').PluginRuntimeInstanceList> => {
+    const response = await api.get<import('@/types').PluginRuntimeInstanceList>('/webui/runtime-instances', {
+      params: pluginId ? { pluginId } : undefined
+    });
+    return response.data;
+  },
+  operatePluginRuntimeInstance: async (input: {
+    contributionId: string;
+    instanceId: string;
+    action: string;
+    confirmed?: boolean;
+    values?: Record<string, unknown>;
+  }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; instance?: import('@/types').PluginRuntimeInstance } }> => {
+    const response = await api.post('/webui/runtime-instances/operate', input);
+    return response.data;
+  },
+  getPluginRuntimeLogs: async (input: { contributionId: string; instanceId: string; lines?: number }): Promise<{ ok: boolean; logs: { instanceId: string; logPath?: string; lines: string[] } }> => {
+    const response = await api.post('/webui/runtime-instances/logs', input);
+    return response.data;
+  },
+  getPluginRuntimeConfig: async (pluginId: string, instanceId: string): Promise<{ ok: boolean; config: import('@/types').PluginRuntimeConfig }> => {
+    const response = await api.get('/webui/runtime-instances/config', { params: { pluginId, instanceId } });
+    return response.data;
+  },
+  savePluginInstanceConfig: async (input: {
+    pluginId: string;
+    instanceId: string;
+    version: string;
+    configuration: Record<string, unknown>;
+  }): Promise<{ ok: boolean }> => {
+    const response = await fetchAuthorizedWebUiResource(
+      `/v1/management/plugins/instances/${encodeURIComponent(input.instanceId)}/enable`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pluginId: input.pluginId,
+          version: input.version,
+          instanceId: input.instanceId,
+          configuration: input.configuration,
+          acceptPermissions: true
+        })
+      }
+    );
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(detail || `保存失败（HTTP ${response.status}）`);
+    }
+    return response.json();
+  },
   operateAihPlugin: async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
     const response = await api.post(`/plugins/${action}`, input);
     return response.data;

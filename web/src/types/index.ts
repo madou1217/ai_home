@@ -4796,3 +4796,38 @@ export interface AccountMCPPolicyAvailableEntry {
   displayName: string;
   capabilities?: string[];
 }
+
+export interface PluginRuntimeAction {
+  id: string;
+  label: string;
+  kind?: 'default' | 'primary' | 'danger';
+  confirm?: boolean;
+}
+
+export interface PluginRuntimeInstance {
+  pluginId: string;
+  contributionId: string;
+  instanceId: string;
+  label: string;
+  state: string;
+  online: boolean;
+  identity?: Record<string, string>;
+  actions: PluginRuntimeAction[];
+  updatedAt?: string;
+}
+
+export interface PluginRuntimeInstanceList {
+  ok: boolean;
+  instances: PluginRuntimeInstance[];
+  warnings?: string[];
+}
+
+export interface PluginRuntimeConfig {
+  pluginId: string;
+  instanceId: string;
+  version: string;
+  enabled: boolean;
+  configSchema: Record<string, unknown>;
+  configuration: Record<string, unknown>;
+  permissions?: Record<string, unknown> | null;
+}

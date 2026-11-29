@@ -4,6 +4,7 @@ import {
   ApiOutlined,
   BookOutlined,
   CodeOutlined,
+  DashboardOutlined,
   ExperimentOutlined,
   PlusOutlined,
   ReloadOutlined
@@ -20,6 +21,7 @@ import type {
   NativeResourceReport
 } from '@/types';
 import AihPluginPanel from './AihPluginPanel';
+import PluginRuntimePanel from './PluginRuntimePanel';
 import NativeResourceDetailModal from './NativeResourceDetailModal';
 import NativeResourceGroupCard, {
   nativeActionLabel,
@@ -39,7 +41,7 @@ import {
 } from './native-resource-grouping';
 import type { NativeResourceGroup } from './native-resource-grouping';
 
-type ResourceTab = NativeResourceKind | 'aih';
+type ResourceTab = NativeResourceKind | 'aih' | 'runtime';
 
 const KIND_ICONS: Record<NativeResourceKind, React.ReactNode> = {
   plugin: <CodeOutlined />,
@@ -157,7 +159,7 @@ export default function NativeResourcesPanel() {
         titleId="toolkit-native-resources"
         title="插件与资源"
         subtitle="按类型管理原生插件、Skill、MCP 及 AIH 能力插件的安装与启停。"
-        extra={activeKind !== 'aih' ? (
+        extra={activeKind !== 'aih' && activeKind !== 'runtime' ? (
           <Space wrap size={8}>
             <Button icon={<PlusOutlined />} type="primary" onClick={() => setInstallOpen(true)}>
               安装资源
@@ -246,6 +248,11 @@ export default function NativeResourcesPanel() {
               key: 'aih',
               label: <span><ExperimentOutlined /> AIH 能力插件</span>,
               children: <AihPluginPanel />
+            },
+            {
+              key: 'runtime',
+              label: <span><DashboardOutlined /> 运行态</span>,
+              children: <PluginRuntimePanel />
             }
           ]}
         />
@@ -260,7 +267,7 @@ export default function NativeResourcesPanel() {
       <NativeResourceInstallModal
         open={installOpen}
         report={report}
-        initialKind={activeKind === 'aih' ? 'plugin' : activeKind}
+        initialKind={activeKind === 'aih' || activeKind === 'runtime' ? 'plugin' : activeKind}
         onClose={() => setInstallOpen(false)}
         onInstalled={(kind) => {
           setActiveKind(kind);

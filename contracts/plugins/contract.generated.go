@@ -125,4 +125,5 @@ var Capabilities = []Capability{
 	{ID: "app.install", Version: 1, Mode: "collect"},
 	{ID: "provider", Version: 1, Mode: "terminal"},
 	{ID: "upstream", Version: 1, Mode: "terminal"},
+	{ID: "app.instances", Version: 1, Mode: "collect"},
 }

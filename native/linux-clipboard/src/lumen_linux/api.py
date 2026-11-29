@@ -64,7 +64,9 @@ def _dispatch_main(fn: Callable[..., Any], *args: Any) -> None:
         fn(*args)
         return False
 
-    GLib.idle_add(_run)
+    # Use PRIORITY_DEFAULT (0) rather than PRIORITY_DEFAULT_IDLE (200) so GTK4
+    # frame-clock redraws (GDK_PRIORITY_REDRAW = 120) can never starve HTTP/SSE callbacks.
+    GLib.idle_add(_run, priority=GLib.PRIORITY_DEFAULT)
 
 
 class ClipboardAPIClient:
@@ -381,6 +383,21 @@ class ClipboardAPIClient:
 
         self._submit(_work, on_success, on_error)
 
+    def restore_item(
+        self,
+        item_id: str,
+        on_success: Optional[Callable[[ClipboardItem], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+    ) -> None:
+        """Clears a soft delete without recording a new copy (keeps original timestamps)."""
+        seg = urllib.parse.quote(item_id, safe="")
+
+        def _work() -> ClipboardItem:
+            data = self._json_sync(f"/items/{seg}/restore", method="POST", accepted=(200, 201))
+            return ClipboardItem.from_json(data.get("item") or {})
+
+        self._submit(_work, on_success, on_error)
+
     def delete_item(
         self,
         item_id: str,
@@ -613,6 +630,8 @@ class SSEClient:
 class UndoEntry:
     item: ClipboardItem
     full_text: Optional[str]
+    original_index: int = 0
+    anchor_after_id: Optional[str] = None
 
 
 class ClipboardStore:
@@ -637,6 +656,11 @@ class ClipboardStore:
         self._detail_cache: dict[str, ClipboardItem] = {}
         self._refresh_debounce_id: int = 0
         self._is_refreshing_items: bool = False
+        self._pending_followup_refresh: bool = False
+        self._has_loaded_initial_items: bool = False
+        self._recently_restored_ids: set[str] = set()
+        self._restored_order_hints: dict[str, tuple[Optional[str], int]] = {}
+        self._self_write_suppress_until: float = 0.0
         self.on_quick_orbit_position_changed: Optional[Callable[[str], None]] = None
 
         self._sse.on_clipboard_changed = self._schedule_debounced_refresh
@@ -653,8 +677,26 @@ class ClipboardStore:
         return self.api.is_configured
 
     @property
+    def has_loaded_initial_items(self) -> bool:
+        return self._has_loaded_initial_items
+
+    @property
+    def is_refreshing_items(self) -> bool:
+        return self._is_refreshing_items
+
+    @property
     def can_undo_delete(self) -> bool:
         return len(self._undo_stack) > 0
+
+    def peek_last_undo_item_id(self) -> Optional[str]:
+        return self._undo_stack[-1].item.id if self._undo_stack else None
+
+    def mark_self_clipboard_write(self, duration_sec: float = 0.85) -> None:
+        self._self_write_suppress_until = max(self._self_write_suppress_until, time.monotonic() + duration_sec)
+
+    @property
+    def is_self_write_suppressed(self) -> bool:
+        return time.monotonic() < self._self_write_suppress_until
 
     def add_observer(self, handler: Callable[[str, Any], None]) -> str:
         obs_id = uuid.uuid4().hex
@@ -723,8 +765,32 @@ class ClipboardStore:
 
         self._refresh_debounce_id = GLib.timeout_add(160, _fire)
 
+    def _apply_restored_order_hints(self, items: list[ClipboardItem]) -> list[ClipboardItem]:
+        if not self._restored_order_hints:
+            return items
+        ordered = list(items)
+        active_ids = {it.id for it in ordered}
+        self._restored_order_hints = {k: v for k, v in self._restored_order_hints.items() if k in active_ids}
+        for item_id, (anchor_after_id, fallback_index) in list(self._restored_order_hints.items()):
+            cur_idx = next((i for i, it in enumerate(ordered) if it.id == item_id), -1)
+            if cur_idx < 0:
+                continue
+            moving = ordered.pop(cur_idx)
+            target_idx = -1
+            if anchor_after_id:
+                target_idx = next((i for i, it in enumerate(ordered) if it.id == anchor_after_id), -1)
+            if target_idx < 0:
+                target_idx = max(0, min(len(ordered), fallback_index))
+            ordered.insert(target_idx, moving)
+        return ordered
+
     def refresh_items(self, on_done: Optional[Callable[[], None]] = None) -> None:
-        if not self.api.is_configured or self._is_refreshing_items:
+        if not self.api.is_configured:
+            if on_done:
+                on_done()
+            return
+        if self._is_refreshing_items:
+            self._pending_followup_refresh = True
             if on_done:
                 on_done()
             return
@@ -732,6 +798,7 @@ class ClipboardStore:
 
         def _ok(fetched: list[ClipboardItem]) -> None:
             self._is_refreshing_items = False
+            old_ids = {it.id for it in self.items}
             merged: list[ClipboardItem] = []
             for item in fetched:
                 cached = self._detail_cache.get(item.id)
@@ -740,12 +807,25 @@ class ClipboardStore:
                     item.text_truncated = cached.text_truncated
                     item.blob_path = cached.blob_path
                 merged.append(item)
+            merged = self._apply_restored_order_hints(merged)
+            newly_captured: list[ClipboardItem] = []
+            if self._has_loaded_initial_items:
+                newly_captured = [
+                    it for it in merged
+                    if it.id not in old_ids and it.id not in self._recently_restored_ids
+                ]
             self.items = merged
+            self._has_loaded_initial_items = True
             self.connected = True
             self.last_error = None
+            if newly_captured:
+                self._notify("items_captured", newly_captured)
             self._notify("items")
             if on_done:
                 on_done()
+            if self._pending_followup_refresh:
+                self._pending_followup_refresh = False
+                self.refresh_items()
 
         def _err(exc: Exception) -> None:
             self._is_refreshing_items = False
@@ -753,6 +833,9 @@ class ClipboardStore:
             self._notify("error", str(exc))
             if on_done:
                 on_done()
+            if self._pending_followup_refresh:
+                self._pending_followup_refresh = False
+                self.refresh_items()
 
         self.api.list_items(limit=200, on_success=_ok, on_error=_err)
 
@@ -840,9 +923,16 @@ class ClipboardStore:
         on_success: Optional[Callable[[], None]] = None,
         on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
+        self.mark_self_clipboard_write()
+
+        def _ok(_: Any) -> None:
+            self.mark_self_clipboard_write()
+            if on_success:
+                on_success()
+
         self.api.copy_item_to_os_clipboard(
             item_id,
-            on_success=(lambda _: on_success()) if on_success else None,
+            on_success=_ok,
             on_error=on_error,
         )
 
@@ -912,14 +1002,22 @@ class ClipboardStore:
                 removed_idx = idx
                 removed_item = it
                 break
-        if removed_item is not None:
+        if removed_item is not None and removed_idx is not None:
+            anchor_after_id = self.items[removed_idx + 1].id if (removed_idx + 1) < len(self.items) else None
             cached_text = (
                 (self._detail_cache.get(item_id).text if item_id in self._detail_cache else None)
                 or removed_item.text
                 or (removed_item.preview if removed_item.kind in ("text", "link") else None)
             )
-            self._undo_stack.append(UndoEntry(item=removed_item, full_text=cached_text))
-            if len(self._undo_stack) > 25:
+            self._undo_stack.append(
+                UndoEntry(
+                    item=removed_item,
+                    full_text=cached_text,
+                    original_index=removed_idx,
+                    anchor_after_id=anchor_after_id,
+                )
+            )
+            if len(self._undo_stack) > 40:
                 self._undo_stack.pop(0)
         if optimistic and removed_idx is not None:
             self.items.pop(removed_idx)
@@ -951,7 +1049,7 @@ class ClipboardStore:
         on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
         id_set = set(ids)
-        for item in self.items:
+        for idx, item in enumerate(self.items):
             if item.id in id_set:
                 cached = self._detail_cache.get(item.id)
                 full_text = (
@@ -959,7 +1057,15 @@ class ClipboardStore:
                     or item.text
                     or (item.preview if item.kind in ("text", "link") else None)
                 )
-                self._undo_stack.append(UndoEntry(item=item, full_text=full_text))
+                anchor_after_id = self.items[idx + 1].id if (idx + 1) < len(self.items) else None
+                self._undo_stack.append(
+                    UndoEntry(
+                        item=item,
+                        full_text=full_text,
+                        original_index=idx,
+                        anchor_after_id=anchor_after_id,
+                    )
+                )
         if len(self._undo_stack) > 40:
             del self._undo_stack[: len(self._undo_stack) - 40]
         self.items = [it for it in self.items if it.id not in id_set]
@@ -987,7 +1093,12 @@ class ClipboardStore:
         on_error: Optional[Callable[[Exception], None]] = None,
     ) -> None:
         trimmed = text.strip()
-        kind = "link" if (trimmed.startswith("http://") or trimmed.startswith("https://")) else "text"
+        lower = trimmed.lower()
+        is_single_url = (
+            (lower.startswith("http://") or lower.startswith("https://"))
+            and not any(ch.isspace() for ch in trimmed)
+        )
+        kind = "link" if is_single_url else "text"
 
         def _ok(created: ClipboardItem) -> None:
             self.items = [it for it in self.items if it.id != created.id]
@@ -1001,6 +1112,54 @@ class ClipboardStore:
 
         self.api.ingest_text(text, kind=kind, source_app="Lumen", on_success=_ok, on_error=on_error)
 
+    def update_text_item(
+        self,
+        item_id: str,
+        new_text: str,
+        on_success: Optional[Callable[[ClipboardItem], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+    ) -> None:
+        """Replaces an editable text/link record while preserving pinned status and logical position."""
+        existing = next((it for it in self.items if it.id == item_id), None)
+        if existing is not None and existing.kind not in ("text", "link"):
+            if on_error:
+                on_error(ClipboardAPIError("仅支持编辑文本或链接记录", status_code=400))
+            return
+        original_idx = next((i for i, it in enumerate(self.items) if it.id == item_id), 0)
+        anchor_after = self.items[original_idx + 1].id if (original_idx + 1) < len(self.items) else None
+        trimmed = new_text.strip()
+        lower = trimmed.lower()
+        is_single_url = (
+            (lower.startswith("http://") or lower.startswith("https://"))
+            and not any(ch.isspace() for ch in trimmed)
+        )
+        kind = "link" if is_single_url else "text"
+        source = (existing.source_app if (existing and existing.source_app) else "Lumen")
+
+        def _ok(created: ClipboardItem) -> None:
+            created.text = new_text
+            self._detail_cache[created.id] = created
+            if created.id != item_id:
+                self.items = [it for it in self.items if it.id != item_id]
+                self._detail_cache.pop(item_id, None)
+                self.api.delete_item(item_id)
+            self._restored_order_hints[created.id] = (anchor_after, original_idx)
+            self.items = [it for it in self.items if it.id != created.id]
+            target_idx = -1
+            if anchor_after:
+                target_idx = next((i for i, it in enumerate(self.items) if it.id == anchor_after), -1)
+            if target_idx < 0:
+                target_idx = max(0, min(len(self.items), original_idx))
+            self.items.insert(target_idx, created)
+            if existing is not None and existing.pinned and not created.pinned:
+                self.set_pinned(created.id, True)
+            self._notify("items")
+            self.refresh_status()
+            if on_success:
+                on_success(created)
+
+        self.api.ingest_text(new_text, kind=kind, source_app=source, on_success=_ok, on_error=on_error)
+
     def undo_last_delete(
         self,
         on_success: Optional[Callable[[ClipboardItem], None]] = None,
@@ -1011,25 +1170,62 @@ class ClipboardStore:
                 on_error(ClipboardAPIError("没有可撤销的删除记录"))
             return
         entry = self._undo_stack.pop()
-        if entry.item.kind not in ("text", "link") or not entry.full_text:
-            if on_error:
-                on_error(ClipboardAPIError("该类型条目不支持撤销恢复", status_code=400))
-            return
 
-        def _ok(restored: ClipboardItem) -> None:
-            if entry.item.pinned:
+        def _handle_restored(restored: ClipboardItem) -> None:
+            if entry.full_text:
+                restored.text = entry.full_text
+                self._detail_cache[restored.id] = restored
+            self._recently_restored_ids.add(restored.id)
+            self._restored_order_hints[restored.id] = (entry.anchor_after_id, entry.original_index)
+            self.items = [it for it in self.items if it.id != restored.id]
+            target_idx = -1
+            if entry.anchor_after_id:
+                target_idx = next((i for i, it in enumerate(self.items) if it.id == entry.anchor_after_id), -1)
+            if target_idx < 0:
+                target_idx = max(0, min(len(self.items), entry.original_index))
+            self.items.insert(target_idx, restored)
+            if entry.item.pinned and not restored.pinned:
                 self.set_pinned(restored.id, True)
-            self.refresh_items()
+            self._notify("item_restored", (restored, target_idx))
+            self._notify("items")
             self.refresh_status()
+
+            rid = restored.id
+
+            def _clear_recent() -> bool:
+                self._recently_restored_ids.discard(rid)
+                return False
+
+            GLib.timeout_add(2500, _clear_recent)
             if on_success:
                 on_success(restored)
 
-        self.api.ingest_text(
-            entry.full_text,
-            kind=entry.item.kind,
-            source_app=entry.item.source_app or "Lumen",
-            on_success=_ok,
-            on_error=on_error,
+        def _on_restore_error(exc: Exception) -> None:
+            status = getattr(exc, "status_code", 0)
+            # Only fall back to text re-ingest on HTTP 404 (pruned tombstone or legacy server).
+            if status != 404:
+                self._undo_stack.append(entry)
+                if on_error:
+                    on_error(exc)
+                return
+            if entry.item.kind not in ("text", "link") or not entry.full_text:
+                if on_error:
+                    on_error(ClipboardAPIError("该记录已清理，无法回退恢复", status_code=404))
+                return
+            self.api.ingest_text(
+                entry.full_text,
+                kind=entry.item.kind,
+                source_app=entry.item.source_app or "Lumen",
+                on_success=_handle_restored,
+                on_error=on_error,
+            )
+
+        # Prefer POST /items/{id}/restore so soft-deleted records revive in place
+        # without bumping seenCount or overwriting createdAt/lastSeen timestamps.
+        self.api.restore_item(
+            entry.item.id,
+            on_success=_handle_restored,
+            on_error=_on_restore_error,
         )
 
     def shutdown(self) -> None:

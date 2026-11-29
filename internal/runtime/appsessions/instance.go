@@ -46,6 +46,9 @@ type Instance struct {
 	// selection and stop the entry when the app is explicitly killed.
 	ProxySelector string `json:"proxySelector,omitempty"`
 	ProxyPID      int    `json:"proxyPid,omitempty"`
+	// EgressIP is the exit address observed through ProxyURL at launch. Empty
+	// when the audit probe failed; it never blocks a launch.
+	EgressIP string `json:"egressIp,omitempty"`
 
 	// GuardPID/GuardBackend identify the NetGuard process enforcing strict
 	// networking for this instance. GuardError is runtime-only.
@@ -53,6 +56,10 @@ type Instance struct {
 	GuardBackend string `json:"guardBackend,omitempty"`
 	GuardActive  bool   `json:"guardActive,omitempty"`
 	GuardError   string `json:"guardError,omitempty"`
+	// DNSMode/DNSAddr are the guard's own DNS facts (proxy-side resolution,
+	// DoH bridge address, ...), read from its startup status file.
+	DNSMode string `json:"dnsMode,omitempty"`
+	DNSAddr string `json:"dnsAddr,omitempty"`
 
 	StartedAtMs int64 `json:"startedAtMs"`
 	PIDs        []int `json:"pids,omitempty"`
@@ -146,6 +153,18 @@ func ExecutableFor(app launcher.App) string {
 		path := strings.TrimSpace(app.Path)
 		if path != "" && !strings.HasPrefix(strings.ToLower(path), "shell:") {
 			return path
+		}
+		// UWP activations go through shell:AppsFolder. The process image lives
+		// under WindowsApps and never contains that shell path, so derive a
+		// matchable executable name from the AUMID (…!Claude) or the app name.
+		if strings.HasPrefix(strings.ToLower(path), "shell:appsfolder\\") {
+			aumid := path[len("shell:AppsFolder\\"):]
+			if index := strings.LastIndex(aumid, "!"); index >= 0 && index+1 < len(aumid) {
+				return strings.TrimSpace(aumid[index+1:])
+			}
+			if name := strings.TrimSpace(app.Name); name != "" {
+				return name
+			}
 		}
 	}
 	return ""

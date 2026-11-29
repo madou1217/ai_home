@@ -55,6 +55,11 @@ type ProxyOptions struct {
 	Independent bool
 	// Sandbox requests the macOS sandbox-exec launcher (Chromium/Electron).
 	Sandbox bool
+	// HoldFor, when set on Windows and the target is started directly (not via
+	// Shell), starts the process suspended, calls HoldFor with its PID, and
+	// only then resumes it. This lets a strict guard attach before the app's
+	// first instruction instead of racing a post-launch PID scan.
+	HoldFor func(pid int) error
 }
 
 // ProxyModeFor 判定应用的代理能力。

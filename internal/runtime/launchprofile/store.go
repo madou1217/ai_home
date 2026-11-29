@@ -115,6 +115,30 @@ func (store *Store) Get(target netguard.Target) (Profile, bool, error) {
 	return profile, ok, nil
 }
 
+// Remember records the network policy of a successful launch for one target.
+// Both the WebUI and the CLI use it so they read and write the same profile.
+func Remember(homeDir string, target netguard.Target, policy netguard.Policy, lastProxy, lastRegion string) (Profile, error) {
+	store := New(homeDir)
+	target, err := NormalizeTarget(target)
+	if err != nil {
+		return Profile{}, err
+	}
+	if policy.DNS == "" {
+		policy.DNS = netguard.DNSProxy
+	}
+	profile, _, err := store.Get(target)
+	if err != nil {
+		return Profile{}, err
+	}
+	profile.Target = target
+	profile.Policy = policy
+	profile.LastProxy = strings.TrimSpace(lastProxy)
+	profile.LastRegion = strings.TrimSpace(lastRegion)
+	profile.LastSuccess = time.Now().UnixMilli()
+	profile.UpdatedAt = profile.LastSuccess
+	return store.Put(profile)
+}
+
 // Put inserts or replaces a profile and persists the whole map atomically.
 func (store *Store) Put(profile Profile) (Profile, error) {
 	target, err := NormalizeTarget(profile.Target)

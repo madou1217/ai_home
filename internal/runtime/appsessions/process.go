@@ -1,6 +1,7 @@
 package appsessions
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -191,6 +192,38 @@ func isHelperProcess(command string) bool {
 		}
 	}
 	return false
+}
+
+// PIDsForExecutable returns live processes whose command line contains the
+// executable name, excluding helper processes and the given PIDs. UWP apps
+// spawn siblings that are not descendants of the activation root, so a strict
+// guard must attach them explicitly.
+func PIDsForExecutable(executable string, exclude []int) []int {
+	executable = strings.TrimSpace(executable)
+	if executable == "" {
+		return nil
+	}
+	skip := make(map[int]struct{}, len(exclude))
+	for _, pid := range exclude {
+		skip[pid] = struct{}{}
+	}
+	processes, err := listProcesses(context.Background())
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, process := range processes {
+		if process.PID <= 0 || process.Command == "" || isHelperProcess(process.Command) {
+			continue
+		}
+		if _, used := skip[process.PID]; used {
+			continue
+		}
+		if strings.Contains(strings.ToLower(process.Command), strings.ToLower(executable)) {
+			out = append(out, process.PID)
+		}
+	}
+	return out
 }
 
 func matchesExecutable(instance Instance, command string) bool {

@@ -23,10 +23,18 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+	"github.com/madou1217/ai_home/internal/runtime/launchflow"
+	"github.com/madou1217/ai_home/internal/runtime/launchprofile"
+	"github.com/madou1217/ai_home/internal/runtime/netguard"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 )
 
 type appOptions struct {
+	profile       bool
+	forgetProfile bool
+	accountRef    string
+	instanceSlot  string
+	networkMode   string
 	proxy         bool
 	proxyURL      string
 	proxySelector string
@@ -68,6 +76,25 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			options.refresh = true
 		case arg == "--json":
 			options.json = true
+		case arg == "--profile":
+			options.profile = true
+		case arg == "--forget-profile":
+			options.forgetProfile = true
+		case arg == "--network-mode" && index+1 < len(args):
+			index++
+			options.networkMode = args[index]
+		case strings.HasPrefix(arg, "--network-mode="):
+			options.networkMode = strings.TrimPrefix(arg, "--network-mode=")
+		case arg == "--account" && index+1 < len(args):
+			index++
+			options.accountRef = args[index]
+		case strings.HasPrefix(arg, "--account="):
+			options.accountRef = strings.TrimPrefix(arg, "--account=")
+		case arg == "--instance-slot" && index+1 < len(args):
+			index++
+			options.instanceSlot = args[index]
+		case strings.HasPrefix(arg, "--instance-slot="):
+			options.instanceSlot = strings.TrimPrefix(arg, "--instance-slot=")
 		case strings.HasPrefix(arg, "--proxy-url="):
 			options.proxyURL = strings.TrimPrefix(arg, "--proxy-url=")
 		case arg == "--proxy-url" && index+1 < len(args):
@@ -78,6 +105,8 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 			_, _ = fmt.Fprintln(runtime.stdout, "  --proxy 裸旗标走本机 6152；带值启动独立临时入口：")
 			_, _ = fmt.Fprintln(runtime.stdout, "    地区范围 us,sg / jp / us,jp,exclude:cn；或节点 ID、节点名、auto、pool。")
 			_, _ = fmt.Fprintln(runtime.stdout, "  无参数：运行中的实例看台；--history 查看已结束的历史。")
+			_, _ = fmt.Fprintln(runtime.stdout, "  --profile <应用>：查看记住的启动配置；--forget-profile <应用> 重置。")
+			_, _ = fmt.Fprintln(runtime.stdout, "    可用 --network-mode direct|cooperative|strict_proxy 与 --proxy/--proxy-url 编辑后保存。")
 			return nil
 		case strings.HasPrefix(arg, "-"):
 			return fmt.Errorf("未知参数: %s", arg)
@@ -104,6 +133,9 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 	homeDir, err := resolveLauncherAIHomeDir(runtime)
 	if err != nil {
 		return err
+	}
+	if options.profile || options.forgetProfile {
+		return runAppProfile(runtime, homeDir, options)
 	}
 	if options.list || options.query != "" {
 		store, err := launcherstore.New(homeDir)
@@ -161,6 +193,89 @@ func runAppCommand(ctx context.Context, args []string, runtime commandRuntime) e
 	return runAppDashboard(ctx, runtime, homeDir, options.status)
 }
 
+// runAppProfile shows, edits or resets the remembered LaunchProfile for one app
+// id (desktop surface). Editing is limited to the network policy the profile
+// actually stores (mode + proxy spec); credentials are never stored here.
+func runAppProfile(runtime commandRuntime, homeDir string, options appOptions) error {
+	provider := strings.TrimSpace(options.query)
+	if provider == "" {
+		return errors.New("--profile/--forget-profile 需要应用 ID，例如: aih app --profile chrome")
+	}
+	target := netguard.Target{
+		Provider:     provider,
+		Surface:      "desktop",
+		AccountRef:   strings.TrimSpace(options.accountRef),
+		InstanceSlot: strings.TrimSpace(options.instanceSlot),
+	}
+	store := launchprofile.New(homeDir)
+	if options.forgetProfile {
+		if err := store.Delete(target); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "已重置 %s 的启动配置\n", provider)
+		return nil
+	}
+	profile, found, err := store.Get(target)
+	if err != nil {
+		return err
+	}
+	mode := netguard.Mode(strings.TrimSpace(options.networkMode))
+	edited := false
+	if mode != "" {
+		switch mode {
+		case netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
+			profile.Policy.Mode = mode
+			edited = true
+		default:
+			return fmt.Errorf("未知 network-mode %q（direct / cooperative / strict_proxy）", mode)
+		}
+	}
+	if options.proxyURL != "" {
+		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: strings.TrimSpace(options.proxyURL)}
+		edited = true
+	}
+	if options.proxySelector != "" {
+		profile.Policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: strings.TrimSpace(options.proxySelector)}
+		edited = true
+	}
+	if edited {
+		if !found {
+			profile.Target = target
+			profile.Policy.DNS = netguard.DNSProxy
+		}
+		profile.UpdatedAt = time.Now().UnixMilli()
+		if _, err := store.Put(profile); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "已保存 %s 的启动配置\n", provider)
+		return nil
+	}
+	if !found {
+		_, _ = fmt.Fprintf(runtime.stdout, "%s 还没有记住的启动配置\n", provider)
+		return nil
+	}
+	if options.json {
+		encoded, _ := json.MarshalIndent(profile, "", "  ")
+		_, _ = fmt.Fprintln(runtime.stdout, string(encoded))
+		return nil
+	}
+	proxy := profile.Policy.Proxy
+	proxyText := string(proxy.Kind)
+	switch proxy.Kind {
+	case netguard.ProxyURL:
+		proxyText += " " + proxy.URL
+	case netguard.ProxySelector:
+		proxyText += " " + proxy.Selector
+	case netguard.ProxyLocal:
+		proxyText += " 本机入口"
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "应用: %s\n网络: %s\n代理: %s\n上次代理: %s\n上次出口: %s %s\n更新: %s\n",
+		provider, profile.Policy.Mode, proxyText,
+		strings.TrimSpace(profile.LastProxy), strings.TrimSpace(profile.LastRegion), strings.TrimSpace(profile.LastExitIP),
+		time.UnixMilli(profile.UpdatedAt).Format(time.RFC3339))
+	return nil
+}
+
 // launchAppWithRecord starts one independent instance and records it for the desk.
 func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir string, app launcher.App, options appOptions) error {
 	proxyURL := ""
@@ -195,37 +310,43 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 		}
 	}
 	profileDir := applaunch.ProfileDir(app, proxyURL, homeDir)
-	mode, err := applaunch.New().OpenWithProxy(ctx, app, applaunch.ProxyOptions{
-		URL:         proxyURL,
-		AIHomeDir:   homeDir,
-		ProfileDir:  profileDir,
-		Independent: true,
-	})
+	launchOptions := launchflow.Options{
+		Home:       homeDir,
+		App:        app,
+		ProxyURL:   proxyURL,
+		ProfileDir: profileDir,
+		Entry: launchflow.Entry{
+			Selector: entry.Selector,
+			Country:  entry.Country,
+			CityCode: entry.CityCode,
+			Region:   entry.Region,
+			PID:      entry.PID,
+		},
+	}
+	mode, err := launchflow.Open(ctx, launchOptions)
 	if err != nil {
 		if provider != nil {
 			provider.Stop(options.proxySelector)
 		}
 		return err
 	}
-	store := appsessions.New(homeDir)
-	instance := appsessions.NewInstance(
-		app,
-		appsessions.ExecutableFor(app),
-		profileDir,
-		proxyURL,
-		string(mode),
-	)
-	if entry.Selector != "" {
-		instance.ProxySelector = entry.Selector
-		instance.ProxyPID = entry.PID
-		instance.ProxyCountry = entry.Country
-		instance.ProxyCity = entry.CityCode
-		instance.ProxyRegion = entry.Region
-	} else {
-		instance.ProxyCountry, instance.ProxyCity, instance.ProxyRegion = appproxyregion.Resolve(ctx, homeDir, proxyURL)
-	}
-	if _, recordErr := store.Add(ctx, instance); recordErr != nil {
+	if _, recordErr := launchflow.Record(ctx, launchOptions, mode); recordErr != nil {
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记录本次启动: %v\n", recordErr)
+	}
+	policy := netguard.Policy{Mode: netguard.ModeDirect, Proxy: netguard.ProxySpec{Kind: netguard.ProxyDirect}, DNS: netguard.DNSProxy}
+	if proxyURL != "" {
+		policy.Mode = netguard.ModeCooperative
+		switch {
+		case entry.Selector != "":
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: entry.Selector}
+		case options.proxyURL != "":
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: options.proxyURL}
+		default:
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyLocal}
+		}
+	}
+	if _, profileErr := launchprofile.Remember(homeDir, netguard.Target{Provider: app.ID, Surface: "desktop"}, policy, proxyURL, entry.Region); profileErr != nil {
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记住启动配置: %v\n", profileErr)
 	}
 
 	if options.json {

@@ -9,9 +9,10 @@
    - `REDIRECTED_BY_SELF` / `PREVIOUSLY_REDIRECTED_BY_SELF` → permit，避免重定向环。
 3. `FwpsAcquireClassifyHandle0(classifyContext, ...)`（用 classifyFn1 的 `classifyContext`，不是 inFixedValues）。
 4. `FwpsAcquireWritableLayerDataPointer0` 取 `FWPS_CONNECT_REQUEST0`。
-5. `localRedirectContext` = 8 字节 `{Address, Port, Family}`，用户态 `SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT` 读回原始目标。
+5. `localRedirectContext` = 20 字节 `{UCHAR Address[16]; USHORT Port; USHORT Family}`；V4 放在 Address[12..16]（Go 端按网络字节序还原），V6 为完整 16 字节。用户态 `SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT` 读回原始目标。
 6. `localRedirectHandle` = `FwpsRedirectHandleCreate0`；`localRedirectTargetPID` = 该实例 guard 进程 PID。
-7. 地址改写：local 为 ANY 时 remote 设为 127.0.0.1；否则用 local 地址；remote port 设为该实例的 relay 端口。
+7. 地址改写：V4 在 local 为 ANY 时 remote 设为 127.0.0.1，否则用 local 地址；V6 一律改写为 `::1`（SOCKADDR_IN6）。remote port 用该实例对应 family 的 relay 端口。
+8. 每个 guard 同时监听 `127.0.0.1` 与 `[::1]` 两个 relay 端口；驱动表项为 `{ClientPid, RelayPortV4, RelayPortV6, TargetPid}`，classify 按 family 选择端口。
 8. `FwpsApplyModifiedLayerData0(handle, request, 0)`，再 permit。
 
 ## per-PID 映射与隔离
@@ -52,7 +53,8 @@
 3. 生命周期：每个 guard `redirects=1→2`（含子进程），退出后 `count=0 redirects=0`；重复运行不累积。
 4. loopback：驱动加载期间 `TcpClient 127.0.0.1:135/18082` 成功；外部连接不受影响。
 5. UDP：受保护客户端 loopback UDP 收到回包；外网 UDP `UDP_EXT_SENT` 后无响应，`blocked +1`、`authBlock +1`、`lastPid=客户端`。
-6. 内核清理：探针 `ADD_PIDS(owner=self,pid=self)+ADD_REDIRECT(self)` 后退出，无任何用户态 DEL，2s 后 `count=0 redirects=0`。
+6. IPv6：客户端连 `fe80::1:80` 在 8ms 内连到 `[::1]` relay，代理日志 `REQ CONNECT [fe80::1]:80`；IPv4 双实例目标仍为 198.18.1.113/114，无字节序回退。
+7. 内核清理：探针 `ADD_PIDS(owner=self,pid=self)+ADD_REDIRECT(self)` 后退出，无任何用户态 DEL，2s 后 `count=0 redirects=0`。
 
 ## 仍待完成
 

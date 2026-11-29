@@ -60,8 +60,10 @@ type WFPGuard struct {
 	status    GuardStatus
 	dnsBridge *DoHBridge
 
-	redirectListener net.Listener
-	redirectPort     uint16
+	redirectListener  net.Listener
+	redirectPort      uint16
+	redirectListener6 net.Listener
+	redirectPort6     uint16
 }
 
 type wfpController struct {
@@ -282,7 +284,7 @@ func (guard *WFPGuard) Start(context.Context) error {
 }
 
 func (guard *WFPGuard) startRedirect() error {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
@@ -294,6 +296,15 @@ func (guard *WFPGuard) startRedirect() error {
 	guard.redirectListener = listener
 	guard.redirectPort = port
 	go guard.acceptRedirects(listener)
+	// Separate IPv6 listener: a WFP V6 redirect can only target ::1, and the
+	// V4 listener is not reachable through it.
+	if listener6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		guard.redirectListener6 = listener6
+		guard.redirectPort6 = uint16(listener6.Addr().(*net.TCPAddr).Port)
+		go guard.acceptRedirects(listener6)
+	} else if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+		fmt.Fprintf(os.Stderr, "wfp redirect ipv6 listener unavailable: %v\n", err)
+	}
 	return nil
 }
 
@@ -314,17 +325,18 @@ func (guard *WFPGuard) syncRedirects() {
 	if len(pids) == 0 {
 		return
 	}
-	input := make([]byte, 4+12*len(pids))
+	input := make([]byte, 4+16*len(pids))
 	binary.LittleEndian.PutUint32(input[0:4], uint32(len(pids)))
 	offset := 4
 	for _, pid := range pids {
 		binary.LittleEndian.PutUint32(input[offset:offset+4], uint32(pid))
 		binary.LittleEndian.PutUint32(input[offset+4:offset+8], uint32(guard.redirectPort))
-		binary.LittleEndian.PutUint32(input[offset+8:offset+12], uint32(os.Getpid()))
-		offset += 12
+		binary.LittleEndian.PutUint32(input[offset+8:offset+12], uint32(guard.redirectPort6))
+		binary.LittleEndian.PutUint32(input[offset+12:offset+16], uint32(os.Getpid()))
+		offset += 16
 	}
 	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
-		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port=%d\n", pids, guard.redirectPort)
+		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port4=%d port6=%d\n", pids, guard.redirectPort, guard.redirectPort6)
 	}
 	_ = deviceIoControl(controller.handle, wfpIoctlAddRedirect, input, nil)
 }
@@ -349,7 +361,7 @@ func (guard *WFPGuard) deleteRedirects(pids []int) {
 }
 
 // redirectDestination reads the original destination stored by the driver in
-// localRedirectContext (address/port/family, 8 bytes).
+// localRedirectContext (16-byte address, port, family = 20 bytes).
 func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	tcpConn, ok := conn.(*net.TCPConn)
 	if !ok {
@@ -359,7 +371,7 @@ func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	if err != nil {
 		return nil, 0, false
 	}
-	context := make([]byte, 8)
+	context := make([]byte, 20)
 	var returned uint32
 	var ioctlErr error
 	if err := raw.Control(func(fd uintptr) {
@@ -367,11 +379,20 @@ func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	}); err != nil {
 		return nil, 0, false
 	}
-	if ioctlErr != nil || returned < 8 {
+	if ioctlErr != nil || returned < 20 {
 		return nil, 0, false
 	}
-	ip := net.IPv4(context[3], context[2], context[1], context[0])
-	port := binary.LittleEndian.Uint16(context[4:6])
+	port := binary.LittleEndian.Uint16(context[16:18])
+	family := binary.LittleEndian.Uint16(context[18:20])
+	var ip net.IP
+	switch family {
+	case 4:
+		ip = net.IPv4(context[15], context[14], context[13], context[12])
+	case 6:
+		ip = net.IP(append([]byte(nil), context[0:16]...))
+	default:
+		return nil, 0, false
+	}
 	return ip, port, true
 }
 
@@ -636,7 +657,12 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = guard.redirectListener.Close()
 		guard.redirectListener = nil
 	}
+	if guard.redirectListener6 != nil {
+		_ = guard.redirectListener6.Close()
+		guard.redirectListener6 = nil
+	}
 	guard.redirectPort = 0
+	guard.redirectPort6 = 0
 	guard.pids = make(map[int]uint64)
 	guard.roots = make(map[int]uint64)
 	guard.status.ProtectedPIDs = 0

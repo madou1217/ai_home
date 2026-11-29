@@ -109,7 +109,8 @@ static UINT32 g_RedirectCalloutIdV6 = 0;
 
 typedef struct _AIHNG_REDIRECT_ENTRY {
     ULONG ClientPid;
-    ULONG RelayPort;
+    ULONG RelayPortV4;
+    ULONG RelayPortV6;
     ULONG TargetPid;
 } AIHNG_REDIRECT_ENTRY;
 
@@ -118,7 +119,7 @@ static ULONG g_RedirectCount = 0;
 static KSPIN_LOCK g_RedirectLock;
 
 typedef struct _AIHNG_REDIRECT_CONTEXT {
-    ULONG Address;
+    UCHAR Address[16];
     USHORT Port;
     USHORT Family;
 } AIHNG_REDIRECT_CONTEXT;
@@ -394,7 +395,8 @@ AihngClassifyRedirectCommon(
     KeAcquireSpinLock(&g_RedirectLock, &redirectIrql);
     for (index = 0; index < g_RedirectCount; index++) {
         if (g_Redirects[index].ClientPid == processId) {
-            relayPort = g_Redirects[index].RelayPort;
+            relayPort = family == 4 ? g_Redirects[index].RelayPortV4
+                                    : g_Redirects[index].RelayPortV6;
             targetPid = g_Redirects[index].TargetPid;
             found = TRUE;
             break;
@@ -469,17 +471,18 @@ AihngClassifyRedirectCommon(
             }
             context->Family = (USHORT)family;
             context->Port = remotePort->value.type == FWP_UINT16 ? remotePort->value.uint16 : 0;
+            RtlZeroMemory(context->Address, sizeof(context->Address));
             if (family == 4 && remote->value.type == FWP_UINT32) {
-                context->Address = remote->value.uint32;
+                RtlCopyMemory(&context->Address[12], &remote->value.uint32, 4);
             } else if (family == 6 && remote->value.type == FWP_BYTE_ARRAY16_TYPE) {
-                context->Address = 0;
+                RtlCopyMemory(context->Address, remote->value.byteArray16->byteArray16, 16);
             }
             request->localRedirectContext = context;
             request->localRedirectContextSize = sizeof(AIHNG_REDIRECT_CONTEXT);
         }
         request->localRedirectHandle = g_RedirectHandle;
         request->localRedirectTargetPID = targetPid;
-        {
+        if (family == 4) {
             SOCKADDR_IN *localAddress = (SOCKADDR_IN *)&request->localAddressAndPort;
             SOCKADDR_IN *remoteAddress = (SOCKADDR_IN *)&request->remoteAddressAndPort;
             RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
@@ -490,6 +493,12 @@ AihngClassifyRedirectCommon(
             } else {
                 remoteAddress->sin_addr.s_addr = RtlUlongByteSwap(0x7F000001);
             }
+        } else {
+            SOCKADDR_IN6 *remoteAddress6 = (SOCKADDR_IN6 *)&request->remoteAddressAndPort;
+            RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
+            remoteAddress6->sin6_family = AF_INET6;
+            remoteAddress6->sin6_port = RtlUshortByteSwap((USHORT)relayPort);
+            remoteAddress6->sin6_addr.u.Byte[15] = 1; /* ::1 */
         }
         FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
         if (classifyOut != NULL) {

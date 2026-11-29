@@ -278,6 +278,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		ProxyURL      string   `json:"proxyUrl"`
 		ProxySelector string   `json:"proxySelector"`
 		NetworkMode   string   `json:"networkMode"`
+		DNS           string   `json:"dns"`
 		Remember      *bool    `json:"remember"`
 		Force         bool     `json:"force"`
 		Arguments     []string `json:"arguments"`
@@ -329,6 +330,15 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	case "", netguard.ModeDirect, netguard.ModeCooperative, netguard.ModeStrict:
 	default:
 		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "networkMode 必须是 direct / cooperative / strict_proxy"})
+		return
+	}
+	dnsMode := netguard.DNSMode(strings.TrimSpace(payload.DNS))
+	switch dnsMode {
+	case netguard.DNSProxy, netguard.DNSBridge, netguard.DNSLocal:
+	case "":
+		dnsMode = netguard.DNSProxy
+	default:
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "dns 必须是 proxy / doh_bridge / local"})
 		return
 	}
 	entry := appproxyserve.Entry{}
@@ -448,6 +458,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 				AIHomeDir:  handler.aiHomeDir,
 				RootPID:    pid,
 				ProxyURL:   proxyURL,
+				DNS:        dnsMode,
 				LogPath:    logPath,
 				StatusPath: statusPath,
 			})
@@ -498,6 +509,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "record_failed", "message": recordErr.Error()})
 		return
 	}
+	instance.DNSMode = string(dnsMode)
 	guardWarning := ""
 	if strictMode {
 		switch {
@@ -529,7 +541,8 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			instance, guardWarning = handler.startGuard(instance)
 		}
 	}
-	profile, profileErr := handler.rememberProfile(request, app, entry, proxyURL, selector, customURL, payload.Proxy, networkMode, payload.Remember)
+	dnsName := string(dnsMode)
+	profile, profileErr := handler.rememberProfile(request, app, entry, proxyURL, selector, customURL, payload.Proxy, networkMode, dnsName, payload.Remember)
 	responsePayload := map[string]any{
 		"ok":            true,
 		"app":           viewFor(app),
@@ -961,6 +974,7 @@ func (handler *Handler) startGuard(instance appsessions.Instance) (appsessions.I
 		RootPID:    instance.PIDs[0],
 		ProxyURL:   instance.ProxyURL,
 		InstanceID: instance.ID,
+		DNS:        netguard.DNSMode(instance.DNSMode),
 		LogPath:    logPath,
 		StatusPath: statusPath,
 	})
@@ -992,6 +1006,7 @@ func (handler *Handler) rememberProfile(
 	proxyURL, selector, customURL string,
 	proxyRequested bool,
 	networkMode string,
+	dns string,
 	remember *bool,
 ) (*launchprofile.Profile, error) {
 	if remember != nil && !*remember {
@@ -1023,7 +1038,7 @@ func (handler *Handler) rememberProfile(
 	profile, err := launchprofile.Remember(
 		handler.aiHomeDir,
 		netguard.Target{Provider: app.ID, Surface: "desktop"},
-		netguard.Policy{Mode: mode, Proxy: spec, DNS: netguard.DNSProxy},
+		netguard.Policy{Mode: mode, Proxy: spec, DNS: netguard.DNSMode(dns)},
 		proxyURL,
 		entry.Region,
 	)

@@ -34,6 +34,7 @@ type request struct {
 	InstanceID string `json:"instanceId,omitempty"`
 	RootPID    int    `json:"rootPid,omitempty"`
 	ProxyURL   string `json:"proxyUrl,omitempty"`
+	DNS        string `json:"dns,omitempty"`
 }
 
 type response struct {
@@ -100,8 +101,8 @@ func Ensure(ctx context.Context, homeDir, binary string, env []string) (State, e
 }
 
 // Attach attaches one instance tree to the resident guard.
-func Attach(ctx context.Context, state State, instanceID string, rootPID int, proxyURL string) (netguard.GuardStatus, error) {
-	result, err := call(ctx, state, request{Token: state.Token, Op: "attach", InstanceID: instanceID, RootPID: rootPID, ProxyURL: proxyURL})
+func Attach(ctx context.Context, state State, instanceID string, rootPID int, proxyURL, dns string) (netguard.GuardStatus, error) {
+	result, err := call(ctx, state, request{Token: state.Token, Op: "attach", InstanceID: instanceID, RootPID: rootPID, ProxyURL: proxyURL, DNS: dns})
 	if err != nil {
 		return netguard.GuardStatus{}, err
 	}

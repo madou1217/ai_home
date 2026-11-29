@@ -79,7 +79,7 @@
 - [deferred] IPv6 外部流量归因/阻断（代码已实现 AF_INET6 TCP/UDP owner table 与 IPv6 扩展头解析；该真机无全局 IPv6 地址，未验收）
 - [deferred] ICMP/raw IP 归因（NETWORK 层无法按 PID 归因，未阻断）
 - [x] 直接可执行启动（含 Chromium 解析出的 exe）用 `CREATE_SUSPENDED`：`applaunch.HoldFor` 内先启动 guard 挂上 PID，再 `NtResumeProcess`；VM harness 证明恢复前子进程未执行、首条连接经实例代理（`CONNECT 198.18.1.113:80`）。Shell/UWP 激活无法挂起，仍为 post-attach，已文档化为边界
-- [x] Windows DNS 严格（opt-in `--dns doh_bridge`）：guard 活跃时添加 NRPT `Namespace "." → 127.0.0.1` + 本地 DoH 桥（127.0.0.1:53）经实例代理转发；VM 实测规则生效、系统解析超时（不再返回真实 IP）、proxy 记录 `CONNECT 1.1.1.1:443`，停止后规则移除且解析恢复。**注意：NRPT 是系统级，guard 活跃期间所有应用共用，需要单实例/显式选择**
+- [x] Windows DNS 严格（opt-in）：guard 活跃时添加 NRPT `Namespace "." → 127.0.0.1` + 本地 DoH 桥（127.0.0.1:53）经实例代理；VM 实测规则生效、系统解析超时、proxy `CONNECT 1.1.1.1:443`、停止后移除。产品路径已接通：`serve` attach 接受 `dns=doh_bridge`（status `dnsMode=doh_bridge/dnsAddr=127.0.0.1:53`，规则随 attach/detach 增删），启动 API 支持 `dns` 字段，App Desk 严格启动显示“DNS 严格（系统级）”复选框并随请求发送。**NRPT 为系统级，需要显式勾选**
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
 

@@ -43,6 +43,8 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - guard `--dns doh_bridge`：运行中 `Get-DnsClientNrptRule` 显示 `DisplayName=AIHNetGuard-nrpt, Namespace={.}, NameServers=127.0.0.1`。
 - `Resolve-DnsName example.com` 在规则生效时超时（未返回真实/fake IP，DNS 不再经 Dnscache 泄漏）；proxy 日志出现 `CONNECT 1.1.1.1:443`（DoH 经代理）。
 - guard 停止后规则移除，`Resolve-DnsName` 恢复（返回 198.18.0.192）。
+- serve 协议：`attach` 带 `dns=doh_bridge` 返回 `dnsMode=doh_bridge, dnsAddr=127.0.0.1:53`，NRPT 规则 `AIHNetGuard-dns1` 出现；`detach` 后规则消失。
+- App Desk：严格启动表单显示“DNS 严格（系统级…）”复选框（真实 Edge 页面确认）；启动请求携带 `dns=doh_bridge`。
 - 限制：NRPT 为系统级，活跃期间影响所有应用；测试代理不能完成真实 DoH，因此只验证了不泄漏与代理路径。
 
 ## 常驻 guard 服务（VM）

@@ -37,7 +37,10 @@ type Spec struct {
 	RootPID    int
 	ProxyURL   string
 	InstanceID string
-	LogPath    string
+	// DNS selects the guard's DNS policy ("proxy" or "doh_bridge"); empty
+	// keeps the default proxy-side resolution.
+	DNS     netguard.DNSMode
+	LogPath string
 	// StatusPath asks the guard to publish its startup status JSON there; the
 	// launcher reads it back for DNS/backend audit.
 	StatusPath string
@@ -102,6 +105,9 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 	if id := strings.TrimSpace(spec.InstanceID); id != "" {
 		args = append(args, "--instance-id", id)
 	}
+	if spec.DNS != "" && spec.DNS != netguard.DNSProxy {
+		args = append(args, "--dns", string(spec.DNS))
+	}
 	statusPath := strings.TrimSpace(spec.StatusPath)
 	if statusPath != "" {
 		args = append(args, "--status-file", statusPath)
@@ -116,7 +122,7 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 			if instanceID == "" {
 				instanceID = fmt.Sprintf("pid-%d-%d", spec.RootPID, time.Now().UnixNano())
 			}
-			if status, attachErr := guardserve.Attach(context.Background(), state, instanceID, spec.RootPID, strings.TrimSpace(spec.ProxyURL)); attachErr == nil {
+			if status, attachErr := guardserve.Attach(context.Background(), state, instanceID, spec.RootPID, strings.TrimSpace(spec.ProxyURL), string(spec.DNS)); attachErr == nil {
 				return StartResult{PID: state.PID, Backend: status.Backend, Status: status, Serve: true, InstanceID: instanceID}, nil
 			}
 		}

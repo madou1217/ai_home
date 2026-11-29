@@ -220,6 +220,7 @@ export default function AppDeskPanel() {
   const [launchSelector, setLaunchSelector] = useState('');
   const [launching, setLaunching] = useState(false);
   const [launchStrict, setLaunchStrict] = useState(false);
+  const [launchDNSStrict, setLaunchDNSStrict] = useState(false);
   const [rememberedProfile, setRememberedProfile] = useState<AppDeskLaunchProfile | null>(null);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [profileMode, setProfileMode] = useState<'direct' | 'cooperative' | 'strict_proxy'>('strict_proxy');
@@ -717,6 +718,7 @@ export default function AppDeskPanel() {
         proxyUrl: launchProxyMode === 'custom' ? launchCustomUrl : undefined,
         proxySelector: launchProxyMode === 'selector' ? launchSelectorValue : undefined,
         networkMode: launchProxyMode === 'direct' ? 'direct' : launchStrict ? 'strict_proxy' : 'cooperative',
+        dns: launchStrict && launchDNSStrict ? 'doh_bridge' : 'proxy',
         force
       });
       if (!mountedRef.current) return;
@@ -1587,6 +1589,11 @@ export default function AppDeskPanel() {
           {launchProxyMode !== 'direct' ? (
             <Checkbox checked={launchStrict} onChange={(event) => setLaunchStrict(event.target.checked)}>
               严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
+            </Checkbox>
+          ) : null}
+          {launchProxyMode !== 'direct' && launchStrict ? (
+            <Checkbox checked={launchDNSStrict} onChange={(event) => setLaunchDNSStrict(event.target.checked)}>
+              DNS 严格（系统级：Guard 活跃期间所有应用走 DoH；需在 VM/管理员会话验证）
             </Checkbox>
           ) : null}
           {capabilities ? (

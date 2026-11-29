@@ -26,6 +26,7 @@ type serveRequest struct {
 	InstanceID string `json:"instanceId,omitempty"`
 	RootPID    int    `json:"rootPid,omitempty"`
 	ProxyURL   string `json:"proxyUrl,omitempty"`
+	DNS        string `json:"dns,omitempty"`
 }
 
 type serveResponse struct {
@@ -156,12 +157,21 @@ func handleServeConn(ctx context.Context, conn net.Conn, token string, mu *sync.
 				response = serveResponse{Error: "already_attached"}
 				break
 			}
+			dns := netguard.DNSMode(strings.TrimSpace(request.DNS))
+			switch dns {
+			case netguard.DNSProxy, netguard.DNSBridge, netguard.DNSLocal:
+			case "":
+				dns = netguard.DNSProxy
+			default:
+				response = serveResponse{Error: "invalid_dns"}
+				break
+			}
 			guard, err := netguard.New(netguard.Options{
 				InstanceID: instanceID,
 				Policy: netguard.Policy{
 					Mode:  netguard.ModeStrict,
 					Proxy: netguard.ProxySpec{Kind: netguard.ProxyURL, URL: strings.TrimSpace(request.ProxyURL)},
-					DNS:   netguard.DNSProxy,
+					DNS:   dns,
 				},
 				ProxyURL: strings.TrimSpace(request.ProxyURL),
 			})

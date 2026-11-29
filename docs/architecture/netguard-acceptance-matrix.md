@@ -16,6 +16,11 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | 首连竞态 | 不适用（包装后启动） | cgroup 在启动前建立 | 直接 exe：`CREATE_SUSPENDED` → guard 挂载 → resume；`markerWhileHeld=false`，首连即经代理 |
 | 进程退出清理 | 沙盒进程退出即释放 | cgroup 由 rmdir 清理 | 内核进程通知删除 PID/redirect；`count=0 redirects=0` |
 
+## WebUI（真实页面）
+
+- 方法：隔离 server + 双实例夹具，在**已运行的 Edge** 中用 AppleScript `execute javascript` 注入临时同源 profile、打开 `/ui/toolkit?panel=app-desk`，读取 `document.body.innerText` 与 DOM 计算样式，完成后清 localStorage 并关闭标签。
+- 结果：`UI Check App`、`UI Check B`、`出口 203.0.113.7`、`出口 198.51.100.8`、`Guard wfp` 均存在；`document.querySelectorAll('.ant-alert').length == 0`；selector chip 的 `border-left-width` 均为 `1px`（普通边框，非粗色条）。
+
 ## 复现命令
 
 macOS：

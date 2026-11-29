@@ -147,7 +147,7 @@
 - [deferred] App 内所有 TCP 请求走各自代理
 - [deferred] 代理断开全部失败，不直连
 - [deferred] helper/更新器/系统代劳行为记录并明确边界
-- [deferred] WebUI 可看到两个实例的 Guard/出口/IP（Guard 与 `egressIp` 已进入台账/API，App Desk 已加“出口 IP”chip 且前端构建通过；页面视觉验收待有实例的运行时）
+- [x] WebUI 可看到两个实例的 Guard/出口/IP：真实 Edge 页面检查（隔离 server 双实例夹具）确认两个实例名、`出口 203.0.113.7` / `出口 198.51.100.8` 与 `Guard wfp` 均渲染；无 `.ant-alert` 大块提示，chip 仅 1px 普通边框、无左侧粗条
 
 ---
 

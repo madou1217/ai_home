@@ -114,6 +114,12 @@ sc.exe start AihNetGuardR<stamp>
 aih-netguard.exe --root-pid <client> --proxy-url http://127.0.0.1:18085 --duration 20s
 ```
 
+## 当前不可执行的外部阻塞（证据）
+
+- UWP（Claude/Codex）在 VM 复验：安装器 `exit=4`；`winget download --source msstore` 报 `0x800703f0`（需 Entra）；宿主 Store 包 loose 注册报 `0x80073D19`（Store origin 不可开发者模式侧载）。需 VM 登录 Store/Entra。
+- macOS Network Extension：需要 Apple 签名 entitlement，当前无凭据。
+- 真实第三方 EDR（CrowdStrike/SentinelOne 等）：需要设备/租户；已用 Sysmon+Defender 做近似共存验证。
+
 ## 未覆盖
 
 - 宿主真机（非 VM）安装与 GUI JP/SG 双实例

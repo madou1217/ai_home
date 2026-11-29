@@ -285,11 +285,11 @@
 | 代理断链 fail closed | 高 | 85% | ✅ 基础完成 |
 | 进程归属 / 结束家族 / 孤儿回收 | 高 | 85% | ✅ 基础完成 |
 | 严格进程级网络控制（跨平台） | 中 | 40% | 🚧 Phase 1/2/3 |
-| Windows per-instance GUI（JP/SG） | VM 全项 + **宿主真机 Chrome 双实例不同代理隔离通过**；UWP/Claude/Codex 桌面双实例待验收 | 98% | 🚧 Phase 2 |
+| Windows per-instance GUI（JP/SG） | VM 全项 + 宿主真机 Chrome 双实例不同代理隔离通过；DNS 严格（NRPT）通过；UWP 双实例受应用单实例限制，VM 应用安装需 Store/Entra | 99% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
-| macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
-| Linux CLI/GUI strict | cgroup 阻断 + 透明 TCP 重定向（单/双实例、非目标隔离）真机通过；Xvfb GUI 曾通过 | 75% | 🚧 Phase 4 |
-| DNS Guard | Linux redirect→DoH 真机通过 | 30% | 🚧 Phase 5 |
+| macOS GUI strict | App Desk sandbox-exec；Chrome 双实例不同代理真机通过；DNS 沙盒阻断 | 75% | 🚧 Phase 3 |
+| Linux CLI/GUI strict | cgroup 阻断 + 透明 TCP 重定向（单/双实例、非目标隔离）真机通过；DNS 默认阻断；Xvfb GUI 曾通过 | 85% | 🚧 Phase 4 |
+| DNS Guard | Linux DoH 桥、macOS sandbox 阻断、Windows NRPT+DoH（opt-in，系统级）均真机/VM 通过 | 75% | 🚧 Phase 5 |
 | LaunchProfile / preflight | App Desk 持久化+预填+代理预检真机通过 | 50% | 🚧 Phase 6 |
 | 统一实例台账 / 可观测 | App Desk Guard + Provider open-app/原生 CLI 台账 | 65% | 🚧 Phase 7 |
 | 统一编排 / Provider 接入 | 未串接 | 10% | ⬜ Phase 8 |

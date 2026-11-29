@@ -373,10 +373,10 @@ class V15LibTokens:
         INSPECTOR_MAX_WIDTH = 620.0
         INSPECTOR_DEFAULT_RATIO = 0.48
         SPLITTER_WIDTH = 5.0             # .splitter { width: 5px }
-        CONTENT_MIN_WIDTH = 320.0
-        DEFAULT_WINDOW_WIDTH = 1160
+        CONTENT_MIN_WIDTH = 476.0        # Guarantees full "剪贴板历史" + subtitle + 140px search + CTA
+        DEFAULT_WINDOW_WIDTH = 1180
         DEFAULT_WINDOW_HEIGHT = 780
-        MIN_WINDOW_WIDTH = 760
+        MIN_WINDOW_WIDTH = 1004          # 192 sidebar + 476 workspace + 5 splitter + 331 inspector
         MIN_WINDOW_HEIGHT = 520
 
         PANE_COLLAPSE_DURATION = 0.38    # 380ms cubic-bezier(.28,.58,.26,1)
@@ -467,8 +467,8 @@ class V15LibTokens:
         def search_width(cls, window_width: float, workspace_width: Optional[float] = None) -> float:
             raw = round(window_width * cls.SEARCH_VIEWPORT_RATIO)
             if workspace_width is not None and workspace_width > 0:
-                # Preserve full title ("剪贴板历史") + subtitle + primary CTA breathing room
-                max_for_workspace = max(cls.SEARCH_MIN_WIDTH, round(workspace_width - 310.0))
+                # Reserve 332px for margins (40) + title/subtitle (>=156) + gaps (21) + primary CTA (~115)
+                max_for_workspace = max(cls.SEARCH_MIN_WIDTH, round(workspace_width - 332.0))
                 raw = min(raw, max_for_workspace)
             return max(cls.SEARCH_MIN_WIDTH, min(cls.SEARCH_MAX_WIDTH, raw))
 
@@ -530,7 +530,7 @@ _LIB_EXTRA_PATHS: dict[str, str] = {
     "orbit": "M3.5 14.5h17M4.5 19h15M6.5 11h11M8.5 7.5h7",
     "all_items": "M4.5 6.5h15M4.5 12h15M4.5 17.5h15",
     "clock": "M12 7.5v4.8l3.2 1.9",
-    "settings": "M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4ZM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z",
+    "settings": "M 12 15.2 a 3.2 3.2 0 1 0 0 -6.4 3.2 3.2 0 0 0 0 6.4 Z M 19.4 15 a 1.65 1.65 0 0 0 0.33 1.82 l 0.06 0.06 a 2 2 0 1 1 -2.83 2.83 l -0.06 -0.06 a 1.65 1.65 0 0 0 -1.82 -0.33 1.65 1.65 0 0 0 -1 1.51 V 21 a 2 2 0 1 1 -4 0 v -0.09 A 1.65 1.65 0 0 0 9 19.4 a 1.65 1.65 0 0 0 -1.82 0.33 l -0.06 0.06 a 2 2 0 1 1 -2.83 -2.83 l 0.06 -0.06 a 1.65 1.65 0 0 0 0.33 -1.82 1.65 1.65 0 0 0 -1.51 -1 H 3 a 2 2 0 1 1 0 -4 h 0.09 A 1.65 1.65 0 0 0 4.6 9 a 1.65 1.65 0 0 0 -0.33 -1.82 l -0.06 -0.06 a 2 2 0 1 1 2.83 -2.83 l 0.06 0.06 a 1.65 1.65 0 0 0 1.82 0.33 H 9 a 1.65 1.65 0 0 0 1 -1.51 V 3 a 2 2 0 1 1 4 0 v 0.09 a 1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82 -0.33 l 0.06 -0.06 a 2 2 0 1 1 2.83 2.83 l -0.06 0.06 a 1.65 1.65 0 0 0 -0.33 1.82 V 9 a 1.65 1.65 0 0 0 1.51 1 H 21 a 2 2 0 1 1 0 4 h -0.09 a 1.65 1.65 0 0 0 -1.51 1 Z",
     "sun": "M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6",
     "moon": "M20 14.5A8.2 8.2 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z",
     "eye": "M2.5 12s3.6-6.5 9.5-6.5S21.5 12 21.5 12s-3.6 6.5-9.5 6.5S2.5 12 2.5 12Z",
@@ -584,7 +584,9 @@ class V15LibGlyphs:
             _append_stroke_d(snapshot, _LIB_EXTRA_PATHS["eye"], color, stroke_width)
             _append_circle(snapshot, 12.0, 12.0, 2.6, color, fill=False, stroke_width=stroke_width)
         elif name == "pin" and filled:
-            p = parse_svg_path("M15.2 4.3 19.7 8.8 18.2 10.3l-.9-.5-3.4 3.4.5 2.7-1.4 1.4-3.7-3.7-4.6 4.6-1-1 4.6-4.6-3.7-3.7 1.4-1.4 2.7.5 3.4-3.4-.5-.9Z")
+            p = parse_svg_path(
+                "M 15.2 4.3 L 19.7 8.8 L 18.2 10.3 l -0.9 -0.5 -3.4 3.4 0.5 2.7 -1.4 1.4 -3.7 -3.7 -4.6 4.6 -1 -1 4.6 -4.6 -3.7 -3.7 1.4 -1.4 2.7 0.5 3.4 -3.4 -0.5 -0.9 Z"
+            )
             if p is not None:
                 snapshot.append_fill(p, Gsk.FillRule.WINDING, color.to_gdk())
             else:
@@ -660,6 +662,9 @@ class V15LibIconButton(Gtk.Widget):
         self.add_controller(key_ctrl)
 
         self.connect("notify::has-focus", lambda *_: self.queue_draw())
+
+    def do_measure(self, _orientation: Gtk.Orientation, _for_size: int) -> tuple[int, int, int, int]:
+        return (self._size, self._size, -1, -1)
 
     def set_glyph(self, glyph: str) -> None:
         if self._glyph != glyph:
@@ -909,58 +914,11 @@ window.v15-lib-window {{
   font-size: 13px;
   color: #202634;
   background-color: #f9fafc;
-  border-radius: 13px;
 }}
 
 window.v15-lib-window.v15-dark {{
   color: #e9edf7;
   background-color: #171b25;
-  border: 1px solid #303746;
-}}
-
-window.v15-lib-window headerbar.v15-lib-headerbar {{
-  min-height: 48px;
-  padding: 0 13px;
-  background-image: none;
-  background-color: #f1f3f7;
-  color: #202634;
-  border-bottom: 1px solid #e2e6ee;
-  box-shadow: none;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar {{
-  background-color: #202531;
-  color: #e9edf7;
-  border-bottom: 1px solid #303746;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar windowcontrols button {{
-  color: #cdd8eb;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar windowcontrols button:hover {{
-  background-color: rgba(160, 176, 255, 0.16);
-  color: #ffffff;
-}}
-
-window.v15-lib-window headerbar.v15-lib-headerbar .title {{
-  font-size: 13px;
-  font-weight: 600;
-  color: #202634;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar .title {{
-  color: #e9edf7;
-}}
-
-.v15-lib-header-title {{
-  font-size: 13px;
-  font-weight: 600;
-  color: #202634;
-}}
-
-.v15-dark .v15-lib-header-title {{
-  color: #e9edf7;
 }}
 
 .v15-lib-page-title {{

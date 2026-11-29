@@ -7,6 +7,7 @@ renders crisply at any HiDPI scale via `Gsk.Path.parse`, `Gsk.PathBuilder`, and 
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from gi.repository import Graphene, Gsk, Pango
@@ -21,14 +22,31 @@ from .tokens import ColorRGBA, V15Color, V15Tokens
 # ---------------------------------------------------------------------------
 
 _PARSED_PATH_CACHE: dict[str, Optional[Gsk.Path]] = {}
+_SVG_ADJACENT_DOT_RE = re.compile(r"(\d+\.\d+|\.\d+)(?=\.)")
+_SVG_ADJACENT_SIGN_RE = re.compile(r"(\d)(?=-)")
+_SVG_LEADING_DOT_RE = re.compile(r"(^|[\s,a-zA-Z-])\.(\d)")
+
+
+def _normalize_svg_path(d: str) -> str:
+    """Separates compact SVG decimal/sign tokens (e.g. `1.75.75`, `-.95.8`) for strict `Gsk.Path.parse`."""
+    s = d
+    while True:
+        nxt = _SVG_ADJACENT_DOT_RE.sub(r"\1 ", s)
+        if nxt == s:
+            break
+        s = nxt
+    s = _SVG_ADJACENT_SIGN_RE.sub(r"\1 ", s)
+    s = _SVG_LEADING_DOT_RE.sub(r"\g<1>0.\2", s)
+    return s
 
 
 def parse_svg_path(d: str) -> Optional[Gsk.Path]:
     cached = _PARSED_PATH_CACHE.get(d)
     if d in _PARSED_PATH_CACHE:
         return cached
+    normalized = _normalize_svg_path(d)
     try:
-        path = Gsk.Path.parse(d)
+        path = Gsk.Path.parse(normalized)
     except Exception:
         path = None
     _PARSED_PATH_CACHE[d] = path
@@ -154,8 +172,7 @@ ACTION_PATHS_STROKE: dict[str, str] = {
     "close": "M7 7 17 17M17 7 7 17",
     "check": "M5 12 9 16 19 6",
     "external": "M14 5h5v5M19 5l-9 9M17 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5",
-    "trash": "M4.75 6.75h14.5M9 6.75V5.2c0-.95.8-1.7 1.75-1.7h2.5c.95 0 1.75.75 1.75 1.7v1.55M6.35 7.1l.75 10.55a2.85 2.85 0 0 0 2.85 2.65h4.1a2.85 2.85 0 0 0 2.85-2.65l.75-10.55M10 10.75v5.4M14 10.75v5.4",
-    "edit": "M5 15.9 15.7 5.2a2.1 2.1 0 0 1 3 0l.1.1a2.1 2.1 0 0 1 0 3L8.1 19H5zM13.9 7l3.1 3.1M5 19h14",
+    "edit": "M 5 15.9 L 15.7 5.2 a 2.1 2.1 0 0 1 3 0 l 0.1 0.1 a 2.1 2.1 0 0 1 0 3 L 8.1 19 H 5 z M 13.9 7 l 3.1 3.1 M 5 19 h 14",
     "expand": "M9 4.25H6.25a2 2 0 0 0-2 2V9m10.75-4.75h2.75a2 2 0 0 1 2 2V9M4.25 15v2.75a2 2 0 0 0 2 2H9m10.75-4.75v2.75a2 2 0 0 1-2 2H15",
     "restore": "M9 4.5v3A1.5 1.5 0 0 1 7.5 9h-3M15 4.5v3A1.5 1.5 0 0 0 16.5 9h3M9 19.5v-3A1.5 1.5 0 0 0 7.5 15h-3m10.5 4.5v-3a1.5 1.5 0 0 1 1.5-1.5h3",
     "plus": "M12 5.5v13M5.5 12h13",
@@ -188,6 +205,32 @@ class V15Glyphs:
 
         if name == "close_x":
             _append_stroke_d(snapshot, ACTION_PATHS_STROKE["close_x"], color, V15Tokens.Close.GLYPH_GRID_STROKE_WIDTH)
+        elif name == "trash":
+            # Built directly via Gsk.PathBuilder (zero SVG arc-parser dependency)
+            pb = Gsk.PathBuilder.new()
+            # Top lid bar
+            pb.move_to(4.75, 6.75)
+            pb.line_to(19.25, 6.75)
+            # Top handle arch
+            pb.move_to(9.0, 6.75)
+            pb.line_to(9.0, 5.2)
+            pb.cubic_to(9.0, 4.25, 9.8, 3.5, 10.75, 3.5)
+            pb.line_to(13.25, 3.5)
+            pb.cubic_to(14.2, 3.5, 15.0, 4.25, 15.0, 5.2)
+            pb.line_to(15.0, 6.75)
+            # Tapered bin body with rounded bottom corners
+            pb.move_to(6.35, 7.1)
+            pb.line_to(7.1, 17.65)
+            pb.cubic_to(7.22, 19.2, 8.4, 20.3, 9.95, 20.3)
+            pb.line_to(14.05, 20.3)
+            pb.cubic_to(15.6, 20.3, 16.78, 19.2, 16.9, 17.65)
+            pb.line_to(17.65, 7.1)
+            # Inner vertical ribs
+            pb.move_to(10.0, 10.75)
+            pb.line_to(10.0, 16.15)
+            pb.move_to(14.0, 10.75)
+            pb.line_to(14.0, 16.15)
+            snapshot.append_stroke(pb.to_path(), _make_stroke(stroke_width), color.to_gdk())
         elif name in ACTION_PATHS_STROKE:
             _append_stroke_d(snapshot, ACTION_PATHS_STROKE[name], color, stroke_width)
         elif name == "pin":
@@ -196,7 +239,7 @@ class V15Glyphs:
             snapshot.scale(0.9, 0.9)
             _append_stroke_d(
                 snapshot,
-                "M14.7 3.6l5.7 5.7-3.6.8-3.1 4.6-2.1.65-3-3-3-3 .65-2.1 4.6-3.1.85-3.55Z",
+                "M 14.7 3.6 l 5.7 5.7 -3.6 0.8 -3.1 4.6 -2.1 0.65 -3 -3 -3 -3 0.65 -2.1 4.6 -3.1 0.85 -3.55 Z",
                 color,
                 stroke_width,
             )

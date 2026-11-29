@@ -38,7 +38,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-from gi.repository import Graphene, Pango
+from gi.repository import Graphene, Gsk, Pango
 
 from ..api import ClipboardStore
 from ..capabilities import Gdk, Gio, GLib, Gtk
@@ -143,10 +143,11 @@ class V15QuickLookTokens:
 
     # Outer modal card geometry
     DEFAULT_WIDTH: int = 640
+    DEFAULT_HEIGHT: int = 560
     MIN_WIDTH: int = 420
     MIN_HEIGHT: int = 286  # CHROME_VERTICAL_OVERHEAD(151) + CONTENT_MIN_HEIGHT(135)
     MAX_SCREEN_WIDTH_RATIO: float = 0.90
-    MAX_SCREEN_HEIGHT_RATIO: float = 0.86
+    MAX_SCREEN_HEIGHT_RATIO: float = 0.78  # Stay under GNOME Mutter's ~80% auto-maximize threshold
     CARD_CORNER_RADIUS: float = 19.0
     CARD_PADDING: int = 23
 
@@ -160,12 +161,12 @@ class V15QuickLookTokens:
     NAV_CORNER_RADIUS: float = 9.0
     NAV_GAP: int = 4
 
-    # Content well (`.detail-preview`: bg var(--base), radius 12, padding 14, min-height 135..420)
+    # Content well (`.detail-preview`: bg var(--base), radius 12, padding 14, min-height 135..409)
     CONTENT_CORNER_RADIUS: float = 12.0
     CONTENT_PADDING: int = 14
     CONTENT_MIN_HEIGHT: int = 135
     CONTENT_COMPACT_HEIGHT: int = 240
-    CONTENT_RICH_HEIGHT: int = 420
+    CONTENT_RICH_HEIGHT: int = 409  # CHROME_VERTICAL_OVERHEAD(151) + 409 = 560px default height
 
     # Bottom status & action bar (43px height + 关闭 secondary + 复制/粘贴 primary)
     FOOTER_TOP_MARGIN: int = 15
@@ -1088,6 +1089,8 @@ class _V15ZipPreviewView(PreviewRendererView):
 
         self._list_scroll = Gtk.ScrolledWindow()
         self._list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._list_scroll.set_propagate_natural_width(False)
+        self._list_scroll.set_propagate_natural_height(False)
         self._list_scroll.set_hexpand(True)
         self._list_scroll.set_vexpand(True)
 
@@ -1132,6 +1135,8 @@ class _V15ZipPreviewView(PreviewRendererView):
 
         self._member_scroll = Gtk.ScrolledWindow()
         self._member_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self._member_scroll.set_propagate_natural_width(False)
+        self._member_scroll.set_propagate_natural_height(False)
         self._member_scroll.set_size_request(-1, 118)
         self._member_tv = Gtk.TextView()
         self._member_tv.set_editable(False)
@@ -1518,6 +1523,8 @@ class _V15FolderPreviewView(PreviewRendererView):
 
         self._scroll = Gtk.ScrolledWindow()
         self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_propagate_natural_width(False)
+        self._scroll.set_propagate_natural_height(False)
         self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
         self._scroll.set_margin_top(6)
@@ -1706,6 +1713,8 @@ class _V15CsvPreviewView(PreviewRendererView):
 
         self._scroll = Gtk.ScrolledWindow()
         self._scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self._scroll.set_propagate_natural_width(False)
+        self._scroll.set_propagate_natural_height(False)
         self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
         self._scroll.set_margin_top(6)
@@ -1864,6 +1873,67 @@ def _ensure_v15_extra_renderers_registered() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Fixed-640px-Content Modal Host Container
+# ---------------------------------------------------------------------------
+
+
+class _V15QLModalHost(Gtk.Widget):
+    """Decouples top-level Quick Look window size from embedded renderer natural sizes.
+
+    - Reports horizontal `(min(MIN_WIDTH, target_w), target_w)` and vertical
+      `(MIN_HEIGHT, target_h)` so wide preview paintables (e.g. 110-DPI `pdftoppm`
+      PDF pages or long labels) never stretch the GTK4 Wayland `xdg_toplevel` past
+      `min(640, 90% monitor width)`.
+    - Keeps the content card fixed at `min(allocated_width, target_width)` (`640px`
+      max, centered horizontally when wider) while staying resizable in height and
+      down to `MIN_WIDTH`.
+    """
+
+    def __init__(self, child: Gtk.Widget, *, target_width: int, target_height: int) -> None:
+        super().__init__()
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self._child: Optional[Gtk.Widget] = child
+        self._target_width: int = max(1, int(target_width))
+        self._target_height: int = max(V15QuickLookTokens.MIN_HEIGHT, int(target_height))
+        child.set_parent(self)
+
+    def set_target_size(self, width: int, height: int) -> None:
+        nw = max(1, int(width))
+        nh = max(V15QuickLookTokens.MIN_HEIGHT, int(height))
+        if nw != self._target_width or nh != self._target_height:
+            self._target_width = nw
+            self._target_height = nh
+            self.queue_resize()
+
+    def do_dispose(self) -> None:
+        if self._child is not None:
+            self._child.unparent()
+            self._child = None
+        Gtk.Widget.do_dispose(self)
+
+    def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            nat_w = max(1, self._target_width)
+            min_w = min(nat_w, V15QuickLookTokens.MIN_WIDTH)
+            return (min_w, nat_w, -1, -1)
+        nat_h = max(V15QuickLookTokens.MIN_HEIGHT, self._target_height)
+        min_h = min(nat_h, V15QuickLookTokens.MIN_HEIGHT)
+        return (min_h, nat_h, -1, -1)
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._child is None or not self._child.should_layout() or width <= 0 or height <= 0:
+            return
+        card_w = min(width, self._target_width)
+        ox = max(0, (width - card_w) // 2)
+        self._child.measure(Gtk.Orientation.HORIZONTAL, height)
+        self._child.measure(Gtk.Orientation.VERTICAL, card_w)
+        transform = Gsk.Transform.new().translate(Graphene.Point().init(float(ox), 0.0)) if ox > 0 else None
+        self._child.allocate(card_w, height, baseline, transform)
+
+
+# ---------------------------------------------------------------------------
 # Main V15 Quick Look Peek Modal Window
 # ---------------------------------------------------------------------------
 
@@ -1893,7 +1963,7 @@ class V15QuickLookWindow(Gtk.Window):
         self.set_size_request(V15QuickLookTokens.MIN_WIDTH, V15QuickLookTokens.MIN_HEIGHT)
         self.set_default_size(
             V15QuickLookTokens.DEFAULT_WIDTH,
-            V15QuickLookTokens.CHROME_VERTICAL_OVERHEAD + V15QuickLookTokens.CONTENT_COMPACT_HEIGHT,
+            V15QuickLookTokens.DEFAULT_HEIGHT,
         )
 
         self._store = ClipboardStore.shared()
@@ -1914,9 +1984,10 @@ class V15QuickLookWindow(Gtk.Window):
         self._is_closing: bool = False
         self._has_user_resized: bool = False
         self._in_programmatic_resize: bool = False
+        self._unmaximize_guard_until_us: int = 0
         self._last_programmatic_size: tuple[int, int] = (
             V15QuickLookTokens.DEFAULT_WIDTH,
-            V15QuickLookTokens.CHROME_VERTICAL_OVERHEAD + V15QuickLookTokens.CONTENT_COMPACT_HEIGHT,
+            V15QuickLookTokens.DEFAULT_HEIGHT,
         )
         self._active_error_message: Optional[str] = None
 
@@ -1932,6 +2003,7 @@ class V15QuickLookWindow(Gtk.Window):
         self._error_reset_timer_id: int = 0
         self._orbit_dismiss_timer_id: int = 0
         self._enter_watchdog_id: int = 0
+        self._exit_watchdog_id: int = 0
         self._card_anim_tick_id: int = 0
         self._card_anim_from: float = 1.0
         self._card_anim_to: float = 1.0
@@ -1951,6 +2023,7 @@ class V15QuickLookWindow(Gtk.Window):
 
         self._obs_id = self._store.add_observer(self._on_store_event)
         self.connect("close-request", self._on_close_request)
+        self.connect("notify::maximized", self._on_maximized_notify)
         self.connect("notify::default-width", self._on_size_property_notify)
         self.connect("notify::default-height", self._on_size_property_notify)
 
@@ -1985,11 +2058,21 @@ class V15QuickLookWindow(Gtk.Window):
         card.add_css_class("v15-ql-card")
         card.set_hexpand(True)
         card.set_vexpand(True)
-        card.set_margin_top(pad)
-        card.set_margin_bottom(pad)
-        card.set_margin_start(pad)
-        card.set_margin_end(pad)
         self._card_box = card
+
+        # Top 23px WindowHandle drag rim ensures borderless GNOME CSD modal is draggable
+        # both from the top rim AND from the title/status areas without hijacking buttons.
+        top_drag_rim = Gtk.WindowHandle()
+        top_drag_rim.set_size_request(-1, pad)
+        top_drag_rim.set_hexpand(True)
+        card.append(top_drag_rim)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        inner.set_hexpand(True)
+        inner.set_vexpand(True)
+        inner.set_margin_start(pad)
+        inner.set_margin_end(pad)
+        card.append(inner)
 
         # 1. Header row: h2 (20px / -0.04em / margin 0 0 15) + multi-item `‹ n / m ›`
         title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -2003,6 +2086,8 @@ class V15QuickLookWindow(Gtk.Window):
         self._title_label.set_hexpand(True)
         self._title_label.set_ellipsize(Pango.EllipsizeMode.END)
         self._title_label.set_single_line_mode(True)
+        self._title_label.set_width_chars(1)
+        self._title_label.set_max_width_chars(48)
         title_attrs = Pango.AttrList()
         title_attrs.insert(
             Pango.attr_letter_spacing_new(int(round(V15QuickLookTokens.TITLE_LETTER_SPACING_PX * Pango.SCALE)))
@@ -2043,7 +2128,7 @@ class V15QuickLookWindow(Gtk.Window):
         self._pager_box = pager
         title_row.append(pager)
 
-        card.append(title_row)
+        inner.append(title_row)
 
         # 2. Content well (`.detail-preview`: bg var(--base), radius 12, padding 14, min-height 135)
         well = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -2064,7 +2149,7 @@ class V15QuickLookWindow(Gtk.Window):
         stage.set_margin_end(well_pad)
         self._stage_container = stage
         well.append(stage)
-        card.append(well)
+        inner.append(well)
 
         # 3. Bottom 43px status bar + 关闭 (secondary) + 复制/粘贴 (primary #5279df)
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -2078,6 +2163,8 @@ class V15QuickLookWindow(Gtk.Window):
         self._status_label.set_hexpand(True)
         self._status_label.set_ellipsize(Pango.EllipsizeMode.END)
         self._status_label.set_single_line_mode(True)
+        self._status_label.set_width_chars(1)
+        self._status_label.set_max_width_chars(48)
 
         status_drag = Gtk.WindowHandle()
         status_drag.set_hexpand(True)
@@ -2103,8 +2190,19 @@ class V15QuickLookWindow(Gtk.Window):
         actions.append(self._primary_btn)
         footer.append(actions)
 
-        card.append(footer)
-        self.set_child(card)
+        inner.append(footer)
+
+        bottom_drag_rim = Gtk.WindowHandle()
+        bottom_drag_rim.set_size_request(-1, pad)
+        bottom_drag_rim.set_hexpand(True)
+        card.append(bottom_drag_rim)
+
+        self._modal_host = _V15QLModalHost(
+            card,
+            target_width=V15QuickLookTokens.DEFAULT_WIDTH,
+            target_height=V15QuickLookTokens.DEFAULT_HEIGHT,
+        )
+        self.set_child(self._modal_host)
 
     def _install_controllers(self) -> None:
         key_ctrl = Gtk.EventControllerKey.new()
@@ -2193,6 +2291,12 @@ class V15QuickLookWindow(Gtk.Window):
         def _finish_close() -> None:
             if self._transition_token != token:
                 return
+            if self._exit_watchdog_id:
+                try:
+                    GLib.source_remove(self._exit_watchdog_id)
+                except Exception:
+                    pass
+                self._exit_watchdog_id = 0
             self._is_closing = False
             self.set_visible(False)
             self._card_box.set_opacity(1.0)
@@ -2209,6 +2313,17 @@ class V15QuickLookWindow(Gtk.Window):
             V15QuickLookTokens.EXIT_DURATION_S,
             on_done=_finish_close,
         )
+        # Safety watchdog guarantees Esc / 关闭 button never stall if Wayland pauses frame ticks.
+        exit_watchdog_ms = int(round(V15QuickLookTokens.EXIT_DURATION_S * 1000)) + 100
+
+        def _on_exit_watchdog() -> bool:
+            self._exit_watchdog_id = 0
+            if self._transition_token == token and self._is_closing:
+                self._stop_card_animation()
+                _finish_close()
+            return False
+
+        self._exit_watchdog_id = GLib.timeout_add(exit_watchdog_ms, _on_exit_watchdog)
 
     def shutdown(self) -> None:
         self._cancel_transient_timers()
@@ -2254,6 +2369,10 @@ class V15QuickLookWindow(Gtk.Window):
                     )
                     continue
             wrapped = PreviewItem.from_clipboard_item(clip, seed_index=idx)
+            if wrapped.kind.category == "text":
+                ident = V15ContentIdentityRegistry.shared().identity(clip)
+                if ident.family == ContentFamily.CODE:
+                    wrapped.kind = PreviewKind("code", ident.language or "unknown")
             if wrapped.collection_children:
                 for child in wrapped.collection_children:
                     # Preserve directory paths inside multi-file clipboard items too
@@ -2394,9 +2513,16 @@ class V15QuickLookWindow(Gtk.Window):
             self._stop_card_animation()
             self._card_box.set_opacity(1.0)
 
+        # Prevent GNOME Mutter auto-maximize from expanding the 640×560 modal.
+        self._unmaximize_guard_until_us = GLib.get_monotonic_time() + 500_000
+        if self.is_maximized():
+            self.unmaximize()
+        self._enforce_programmatic_default_size()
+
         self.present()
         # Reset widget focus to window root so Esc / ← / → / Space route cleanly until tabbed
         self.set_focus(None)
+        GLib.idle_add(self._ensure_not_maximized, priority=GLib.PRIORITY_DEFAULT)
 
         # Best-effort X11 keep-above when invoked from Orbit so peek floats over the rail
         if PlatformOrbitWindowHelper.is_x11_display():
@@ -2478,7 +2604,10 @@ class V15QuickLookWindow(Gtk.Window):
     def _preferred_content_height(self, item: PreviewItem) -> int:
         if _is_folder_item(item) or _is_zip_item(item) or _is_csv_item(item):
             return V15QuickLookTokens.CONTENT_RICH_HEIGHT
-        if item.kind.category in ("audio", "video", "pdf", "office", "image", "color", "collection"):
+        if item.kind.category in ("audio", "video", "pdf", "office", "image", "color", "collection", "code"):
+            return V15QuickLookTokens.CONTENT_RICH_HEIGHT
+        body = (item.inline_text or (item.clipboard_item.text if item.clipboard_item else "") or "")
+        if len(body) > 260 or body.count("\n") >= 6:
             return V15QuickLookTokens.CONTENT_RICH_HEIGHT
         return V15QuickLookTokens.CONTENT_COMPACT_HEIGHT
 
@@ -2499,32 +2628,75 @@ class V15QuickLookWindow(Gtk.Window):
 
     def _compute_target_size(self, item: PreviewItem) -> tuple[int, int]:
         mon_w, mon_h = self._active_monitor_bounds()
-        max_w = max(V15QuickLookTokens.MIN_WIDTH, int(mon_w * V15QuickLookTokens.MAX_SCREEN_WIDTH_RATIO))
-        target_w = max(V15QuickLookTokens.MIN_WIDTH, min(V15QuickLookTokens.DEFAULT_WIDTH, max_w))
+        cap_w = max(320, int(mon_w * V15QuickLookTokens.MAX_SCREEN_WIDTH_RATIO))
+        target_w = min(V15QuickLookTokens.DEFAULT_WIDTH, cap_w)
 
         desired_h = V15QuickLookTokens.CHROME_VERTICAL_OVERHEAD + self._preferred_content_height(item)
         max_h = max(V15QuickLookTokens.MIN_HEIGHT, int(mon_h * V15QuickLookTokens.MAX_SCREEN_HEIGHT_RATIO))
         target_h = max(V15QuickLookTokens.MIN_HEIGHT, min(max_h, desired_h))
         return (target_w, target_h)
 
-    def _apply_target_size(self, item: PreviewItem) -> None:
-        if self._has_user_resized:
-            return
-        w, h = self._compute_target_size(item)
-        self._last_programmatic_size = (w, h)
+    def _enforce_programmatic_default_size(self) -> None:
+        w, h = self._last_programmatic_size
         self._in_programmatic_resize = True
         try:
             self.set_default_size(w, h)
         finally:
             self._in_programmatic_resize = False
 
+    def _apply_target_size(self, item: PreviewItem) -> None:
+        if self._has_user_resized:
+            return
+        w, h = self._compute_target_size(item)
+        self._last_programmatic_size = (w, h)
+        self.set_size_request(min(V15QuickLookTokens.MIN_WIDTH, w), V15QuickLookTokens.MIN_HEIGHT)
+        self._modal_host.set_target_size(w, h)
+        self._in_programmatic_resize = True
+        try:
+            if self.is_maximized():
+                self.unmaximize()
+            self.set_default_size(w, h)
+        finally:
+            self._in_programmatic_resize = False
+
+    def _on_maximized_notify(self, *_args: object) -> None:
+        if not self.is_maximized() or self._is_closing:
+            return
+        if GLib.get_monotonic_time() <= self._unmaximize_guard_until_us:
+            self.unmaximize()
+            self._enforce_programmatic_default_size()
+
+    def _ensure_not_maximized(self) -> bool:
+        if not self.get_visible() or self._is_closing:
+            return False
+        if self.is_maximized():
+            self.unmaximize()
+            self._enforce_programmatic_default_size()
+        return False
+
     def _on_size_property_notify(self, *_args: object) -> None:
         if self._in_programmatic_resize or not self.get_visible() or self._is_closing:
+            return
+        if GLib.get_monotonic_time() <= self._unmaximize_guard_until_us:
             return
         cw, ch = self.get_default_size()
         pw, ph = self._last_programmatic_size
         if cw > 0 and ch > 0 and (abs(cw - pw) > 4 or abs(ch - ph) > 4):
             self._has_user_resized = True
+
+    @classmethod
+    def _constrain_renderer_tree(cls, widget: Optional[Gtk.Widget]) -> None:
+        if widget is None:
+            return
+        if isinstance(widget, Gtk.ScrolledWindow):
+            widget.set_propagate_natural_width(False)
+            widget.set_propagate_natural_height(False)
+        elif isinstance(widget, Gtk.Picture):
+            widget.set_can_shrink(True)
+        child = widget.get_first_child()
+        while child is not None:
+            cls._constrain_renderer_tree(child)
+            child = child.get_next_sibling()
 
     # ------------------------------------------------------------------
     # Theme, Header, Pager & Footer Metadata Binding
@@ -2675,11 +2847,13 @@ class V15QuickLookWindow(Gtk.Window):
         renderer_view = self._registry.make_view(item, ctx)
 
         # Wrap non-scrolling stack renderers (Audio / Color) in a transparent ScrolledWindow
-        # so they fit cleanly inside the 420px rich well without forcing vertical overflow.
+        # so they fit cleanly inside the 560px rich well without forcing vertical overflow.
         stage_child: Gtk.Widget
         if isinstance(renderer_view, (AudioRendererView, ColorRendererView)):
             scroll = Gtk.ScrolledWindow()
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_propagate_natural_width(False)
+            scroll.set_propagate_natural_height(False)
             scroll.set_hexpand(True)
             scroll.set_vexpand(True)
             scroll.set_child(renderer_view)
@@ -2687,6 +2861,7 @@ class V15QuickLookWindow(Gtk.Window):
         else:
             stage_child = renderer_view
 
+        self._constrain_renderer_tree(stage_child)
         self._stage_container.append(stage_child)
         self._active_view = renderer_view
         self._active_stage_child = stage_child
@@ -2911,6 +3086,7 @@ class V15QuickLookWindow(Gtk.Window):
             "_error_reset_timer_id",
             "_orbit_dismiss_timer_id",
             "_enter_watchdog_id",
+            "_exit_watchdog_id",
         ):
             tid = getattr(self, attr, 0)
             if tid:

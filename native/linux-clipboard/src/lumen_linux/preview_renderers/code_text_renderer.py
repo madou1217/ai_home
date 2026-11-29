@@ -25,21 +25,31 @@ class CodeRendererView(PreviewRendererView):
 
     def __init__(self) -> None:
         super().__init__()
-        self._language = "js"
+        self._language = "unknown"
         self._content = ""
         self._font_size = 12.5
+        self._wrap_lines = False
         self._using_sourceview = GtkSource is not None
 
         toolbar, self._info_label, right_box = make_renderer_toolbar(dark_override=True)
         self._info_label.set_text("代码预览")
-        right_box.append(make_pill_button("A−", self.zoom_out, dark=True))
-        right_box.append(make_pill_button("A+", self.zoom_in, dark=True))
+        self._wrap_btn = make_pill_button(
+            "自动换行",
+            self.toggle_wrap,
+            dark=True,
+            tooltip="切换长行自动换行",
+        )
+        right_box.append(self._wrap_btn)
+        right_box.append(make_pill_button("A−", self.zoom_out, dark=True, tooltip="缩小字号"))
+        right_box.append(make_pill_button("A+", self.zoom_in, dark=True, tooltip="放大字号"))
         right_box.append(make_pill_button("复制代码", self.copy_primary_content, dark=True))
         self.append(toolbar)
 
         self._scroll = Gtk.ScrolledWindow()
         self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
+        self._scroll.set_min_content_width(0)
+        self._scroll.set_propagate_natural_width(False)
 
         self._gutter_view: Optional[Gtk.TextView] = None
         if self._using_sourceview and GtkSource is not None:
@@ -48,6 +58,8 @@ class CodeRendererView(PreviewRendererView):
             view.set_editable(False)
             view.set_show_line_numbers(True)
             view.set_monospace(True)
+            view.set_hexpand(True)
+            view.set_vexpand(True)
             view.set_left_margin(12)
             view.set_right_margin(16)
             view.set_top_margin(14)
@@ -92,7 +104,35 @@ class CodeRendererView(PreviewRendererView):
 
         self._font_provider = Gtk.CssProvider()
         self._apply_font_css()
+        self._apply_wrap_mode()
         self.append(self._scroll)
+
+    def _apply_wrap_mode(self) -> None:
+        if self._wrap_lines:
+            self._wrap_btn.set_label("取消换行")
+            self._wrap_btn.add_css_class("lumen-code-pill-active")
+            self._text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+            self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            if self._gutter_view is not None:
+                self._gutter_view.set_visible(False)
+        else:
+            self._wrap_btn.set_label("自动换行")
+            self._wrap_btn.remove_css_class("lumen-code-pill-active")
+            self._text_view.set_wrap_mode(Gtk.WrapMode.NONE)
+            self._scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+            if self._gutter_view is not None:
+                self._gutter_view.set_visible(True)
+        try:
+            self._wrap_btn.update_state(
+                [Gtk.AccessibleState.PRESSED],
+                [1 if self._wrap_lines else 0],
+            )
+        except Exception:
+            pass
+
+    def toggle_wrap(self) -> None:
+        self._wrap_lines = not self._wrap_lines
+        self._apply_wrap_mode()
 
     def _apply_font_css(self) -> None:
         css = f"textview {{ font-size: {self._font_size:.1f}pt; }}"
@@ -108,7 +148,7 @@ class CodeRendererView(PreviewRendererView):
     def load(self, item: PreviewItem, context: PreviewContext) -> None:
         super().load(item, context)
         gen = self.next_generation()
-        self._language = item.kind.subtype or "js"
+        self._language = (item.kind.subtype or "unknown").strip().lower()
 
         cached = context.cache.text(item.cache_key)
         if cached is not None:
@@ -165,20 +205,30 @@ class CodeRendererView(PreviewRendererView):
         self._apply_code(text)
         return False
 
+    @staticmethod
+    def _resolve_language_display_name(lang: str) -> str:
+        norm = (lang or "unknown").strip().lower()
+        try:
+            from ..v15.identity import V15ContentIdentityRegistry
+
+            return V15ContentIdentityRegistry.shared().language_descriptor(norm).display_name
+        except Exception:
+            if norm in ("", "unknown"):
+                return "未知语言"
+            return Classifier.language_display_name(norm)
+
     def _apply_code(self, source: str) -> None:
         self._content = source
-        line_count = max(1, source.count("\n") + 1)
-        lang_name = Classifier.language_display_name(self._language)
-        engine = "GtkSourceView" if self._using_sourceview else "Pango"
-        self._info_label.set_text(f"● {lang_name} · {line_count} 行 · UTF-8 ({engine})")
+        line_count = max(1, len(source.splitlines()))
+        lang_name = self._resolve_language_display_name(self._language)
+        self._info_label.set_text(f"{lang_name} · {line_count} 行")
 
         if self._using_sourceview and GtkSource is not None:
             self._buffer.set_text(source[:48_000])
             lm = GtkSource.LanguageManager.get_default()
             lang_map = {"py": "python3", "js": "js", "ts": "typescript", "sh": "sh", "rs": "rust", "rust": "rust"}
-            gtks_lang = lm.get_language(lang_map.get(self._language, self._language))
-            if gtks_lang is not None:
-                self._buffer.set_language(gtks_lang)
+            gtks_lang = lm.get_language(lang_map.get(self._language, self._language)) if self._language != "unknown" else None
+            self._buffer.set_language(gtks_lang)
             ssm = GtkSource.StyleSchemeManager.get_default()
             for scheme_id in ("Adwaita-dark", "oblivion", "cobalt", "classic-dark"):
                 scheme = ssm.get_scheme(scheme_id)
@@ -188,7 +238,7 @@ class CodeRendererView(PreviewRendererView):
         else:
             SyntaxTokenizer.apply_to_text_buffer(self._buffer, source, self._language, dark_canvas=True)
             if self._gutter_view is not None:
-                shown_lines = max(1, source[:48_000].count("\n") + 1)
+                shown_lines = max(1, len(source[:48_000].splitlines()))
                 self._gutter_view.get_buffer().set_text("\n".join(str(i) for i in range(1, shown_lines + 1)))
 
     def zoom_in(self) -> None:

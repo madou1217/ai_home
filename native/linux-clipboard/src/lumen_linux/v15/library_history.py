@@ -18,7 +18,7 @@ from gi.repository import Graphene, Pango
 
 from ..api import ClipboardStore
 from ..capabilities import Gdk, GLib, Gtk
-from ..models import ClipboardItem, decode_data_url_texture, texture_from_bytes
+from ..models import ClipboardItem, decode_data_url_texture, format_link_host, texture_from_bytes
 from ..preview_registry import BoundedPreviewCache
 from .glyphs import V15GlyphWidget, V15Glyphs
 from .identity import ContentFamily, ContentIdentity, V15ContentIdentityRegistry, V15SourceAttribution
@@ -31,7 +31,7 @@ from .library_tokens import (
     V15LibraryViewMode,
 )
 from .materials import append_rounded_border, append_rounded_shadow, css_gradient_points, make_rounded_rect
-from .orbit_rail import highlight_code_pango_markup
+from .orbit_rail import V15CodeWellWidget
 from .tokens import ColorRGBA, V15Color, V15Motion, make_gsk_stop
 
 
@@ -185,8 +185,8 @@ class V15LibrarySearchBox(Gtk.Widget):
         on_escape: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__()
-        self.set_layout_manager(Gtk.BinLayout())
-        self.set_size_request(int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH), int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+        self._target_width: int = int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH)
+        self.set_size_request(self._target_width, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
         self.set_valign(Gtk.Align.CENTER)
         self.set_hexpand(False)
         self.set_vexpand(False)
@@ -210,6 +210,8 @@ class V15LibrarySearchBox(Gtk.Widget):
         self.entry = Gtk.Entry()
         self.entry.add_css_class("v15-lib-search-entry")
         self.entry.set_placeholder_text("搜索剪贴板…")
+        self.entry.set_width_chars(4)
+        self.entry.set_max_width_chars(24)
         self.entry.set_hexpand(True)
         self.entry.set_has_frame(False)
         self.entry.connect("changed", self._on_changed)
@@ -245,9 +247,26 @@ class V15LibrarySearchBox(Gtk.Widget):
             self._row = None  # type: ignore[assignment]
         Gtk.Widget.do_dispose(self)
 
+    def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        h = int(V15LibTokens.Toolbar.SEARCH_HEIGHT)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            min_w = int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH)
+            nat_w = max(min_w, int(self._target_width))
+            return (min_w, nat_w, -1, -1)
+        return (h, h, -1, -1)
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._row is not None and width > 0 and height > 0:
+            self._row.measure(Gtk.Orientation.HORIZONTAL, height)
+            self._row.measure(Gtk.Orientation.VERTICAL, width)
+            self._row.allocate(width, height, baseline, None)
+
     def set_clamped_width(self, window_width: float, workspace_width: Optional[float] = None) -> None:
         w = int(V15LibTokens.Toolbar.search_width(window_width, workspace_width=workspace_width))
-        self.set_size_request(w, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+        if w != self._target_width:
+            self._target_width = w
+            self.set_size_request(w, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+            self.queue_resize()
 
     def focus_search(self) -> None:
         self.entry.grab_focus()
@@ -346,24 +365,28 @@ class V15LibraryAppTopView(Gtk.Box):
         self.on_new_clip = on_new_clip
 
         title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(tb.SUB_MARGIN_TOP))
+        title_col.set_size_request(156, -1)
         title_col.set_hexpand(True)
         title_col.set_valign(Gtk.Align.CENTER)
 
         self._title_lbl = Gtk.Label(label="剪贴板历史")
         self._title_lbl.add_css_class("v15-lib-page-title")
         self._title_lbl.set_xalign(0.0)
-        self._title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._title_lbl.set_single_line_mode(True)
+        self._title_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
 
         self._sub_lbl = Gtk.Label(label="所有灵感，触手可及。")
         self._sub_lbl.add_css_class("v15-lib-page-sub")
         self._sub_lbl.set_xalign(0.0)
-        self._sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._sub_lbl.set_single_line_mode(True)
+        self._sub_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
 
         title_col.append(self._title_lbl)
         title_col.append(self._sub_lbl)
         self.append(title_col)
 
         self._actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(tb.ACTIONS_GAP))
+        self._actions_box.set_hexpand(False)
         self._actions_box.set_valign(Gtk.Align.CENTER)
 
         self.search_box = V15LibrarySearchBox(on_query_changed=on_search_changed, on_escape=on_search_escape)
@@ -371,13 +394,16 @@ class V15LibraryAppTopView(Gtk.Box):
 
         self._new_btn = Gtk.Button()
         self._new_btn.add_css_class("v15-lib-primary-btn")
+        self._new_btn.set_hexpand(False)
         self._new_btn.set_tooltip_text("新建文本记录 (Ctrl+N)")
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(tb.PRIMARY_GAP))
         btn_row.set_valign(Gtk.Align.CENTER)
         btn_row.append(
             V15GlyphWidget(size=tb.PRIMARY_GLYPH_SIZE, action_name="plus", color=ColorRGBA(1.0, 1.0, 1.0, 1.0), stroke_width=1.85)
         )
-        btn_row.append(Gtk.Label(label="新建记录"))
+        new_lbl = Gtk.Label(label="新建记录")
+        new_lbl.set_single_line_mode(True)
+        btn_row.append(new_lbl)
         self._new_btn.set_child(btn_row)
         self._new_btn.connect("clicked", lambda _b: self.on_new_clip() if self.on_new_clip else None)
         self._actions_box.append(self._new_btn)
@@ -754,6 +780,12 @@ class _V15LibraryListRow(Gtk.Widget):
             if len(item.files) > 1:
                 return f"{os.path.basename(item.files[0])} 等 {len(item.files)} 项"
             return os.path.basename(item.files[0]) or item.display_title
+        if item.kind == "image":
+            if item.width > 0 and item.height > 0:
+                return f"图片 · {item.width} × {item.height}"
+            return item.preview or "剪贴板图片"
+        if ident.family == ContentFamily.LINK or item.kind == "link":
+            return item.display_title or ident.display_name
         txt = (item.effective_text or item.preview or "").strip()
         if txt:
             first_line = txt.splitlines()[0].strip()
@@ -763,17 +795,39 @@ class _V15LibraryListRow(Gtk.Widget):
 
     @staticmethod
     def _extract_subtitle(item: ClipboardItem, ident: ContentIdentity) -> str:
-        if item.kind == "image" and item.width > 0 and item.height > 0:
-            return f"{ident.display_name} · {item.width} × {item.height}"
+        if item.kind == "image":
+            fmt = item.mime.split("/")[-1].upper() if item.mime.startswith("image/") else ident.display_name
+            if item.byte_size > 0:
+                return f"{fmt} · {item.formatted_size}"
+            if item.width > 0 and item.height > 0:
+                return f"{fmt} · {item.width} × {item.height}"
+            return ident.display_name
+        if ident.family == ContentFamily.LINK or item.kind == "link":
+            host = format_link_host(item.effective_text or item.preview, assume_scheme=True)
+            if host:
+                return f"{ident.display_name} · {host}"
+            return ident.display_name
+        if ident.family == ContentFamily.CODE:
+            raw_code = item.effective_text or item.preview or ""
+            if item.kind == "file" and not raw_code.strip():
+                if item.byte_size > 0:
+                    return f"{ident.display_name} · {item.formatted_size}"
+                return ident.display_name
+            line_count = max(1, len(raw_code.splitlines()))
+            return f"{ident.display_name} · {line_count} 行"
+        if ident.family == ContentFamily.COLOR:
+            raw_col = (item.effective_text or item.preview or "").strip().upper()
+            return f"{ident.display_name} · {raw_col}" if raw_col else ident.display_name
         if item.files:
             size_str = item.formatted_size if item.byte_size > 0 else "未知"
             return f"{ident.display_name} · {size_str}"
         txt = (item.effective_text or item.preview or "").strip()
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        if len(lines) > 1:
-            return f"{ident.display_name} · {lines[1][:84]}"
-        size_str = f"{len(txt)} 字符" if txt else ident.display_name
-        return f"{ident.display_name} · {size_str}"
+        if not txt:
+            return ident.display_name
+        line_count = max(1, len(txt.splitlines()))
+        if line_count > 1:
+            return f"{ident.display_name} · {line_count} 行 · {len(txt)} 字符"
+        return f"{ident.display_name} · {len(txt)} 字符"
 
     def set_selected(self, selected: bool) -> None:
         if self._is_selected != bool(selected):
@@ -1019,22 +1073,23 @@ class _V15LibraryGalleryCard(Gtk.Widget):
                 self._body_slot.append(pic)
                 return
 
-        if ident.family == ContentFamily.CODE:
-            lbl = Gtk.Label()
-            lbl.set_xalign(0.0)
-            lbl.set_yalign(0.0)
-            lbl.set_wrap(True)
-            lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            lbl.set_lines(5)
-            lbl.set_max_width_chars(24)
-            lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            snippet = "\n".join((item.effective_text or item.preview or "").splitlines()[:6])
-            lbl.set_markup(f'<span font_family="monospace" size="9500">{highlight_code_pango_markup(snippet, ident.language or "")}</span>')
-            box = _V15GalleryCodeWell(lbl, self._is_dark)
-            self._body_slot.append(box)
+        if ident.family == ContentFamily.CODE or ident.subtype == "csv":
+            title_lbl = Gtk.Label(label=item.display_title or ident.display_name)
+            title_lbl.add_css_class("v15-lib-row-title")
+            title_lbl.set_xalign(0.0)
+            title_lbl.set_single_line_mode(True)
+            title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            self._body_slot.append(title_lbl)
+            snippet = item.effective_text or item.preview or item.display_title or ""
+            lang = "csv" if ident.subtype == "csv" else (ident.language or "unknown")
+            self._body_slot.append(V15CodeWellWidget(snippet, lang, max_lines=6))
             return
 
-        lbl = Gtk.Label(label=(item.effective_text or item.preview or item.display_title or "").strip()[:240])
+        if ident.family == ContentFamily.LINK or item.kind == "link" or item.kind == "image":
+            card_text = item.display_title or ident.display_name
+        else:
+            card_text = (item.effective_text or item.preview or item.display_title or "").strip()[:240]
+        lbl = Gtk.Label(label=card_text)
         lbl.add_css_class("v15-lib-row-title" if ident.family in (ContentFamily.LINK, ContentFamily.DOCUMENT, ContentFamily.ARCHIVE, ContentFamily.FILE) else "v15-lib-inspector-body")
         lbl.set_xalign(0.0)
         lbl.set_yalign(0.0)
@@ -1105,40 +1160,6 @@ class _V15GallerySwatch(Gtk.Widget):
         snapshot.translate(Graphene.Point().init(10.0 - float(log.x), h - 10.0 - float(log.height) - float(log.y)))
         snapshot.append_layout(layout, fg.to_gdk())
         snapshot.restore()
-
-
-class _V15GalleryCodeWell(Gtk.Widget):
-    def __init__(self, child: Gtk.Widget, is_dark: bool) -> None:
-        super().__init__()
-        self.set_layout_manager(Gtk.BinLayout())
-        self.set_hexpand(True)
-        self.set_vexpand(True)
-        self._is_dark = is_dark
-        child.set_margin_top(6)
-        child.set_margin_bottom(6)
-        child.set_margin_start(8)
-        child.set_margin_end(8)
-        self._child: Optional[Gtk.Widget] = child
-        self._child.set_parent(self)
-
-    def do_dispose(self) -> None:
-        if self._child is not None:
-            self._child.unparent()
-            self._child = None
-        Gtk.Widget.do_dispose(self)
-
-    def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        w = float(self.get_width())
-        h = float(self.get_height())
-        if w < 8.0 or h < 8.0:
-            return
-        p = V15LibTokens.palette(self._is_dark)
-        rr = make_rounded_rect(0.0, 0.0, w, h, 8.0)
-        snapshot.push_rounded_clip(rr)
-        snapshot.append_color(p.code_well_bg.to_gdk(), Graphene.Rect().init(0.0, 0.0, w, h))
-        if self._child is not None:
-            self.snapshot_child(self._child, snapshot)
-        snapshot.pop()
 
 
 # ---------------------------------------------------------------------------

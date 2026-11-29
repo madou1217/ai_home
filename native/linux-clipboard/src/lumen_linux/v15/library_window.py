@@ -31,7 +31,6 @@ from .library_settings import V15LibrarySettingsView
 from .library_sidebar import V15LibrarySidebarView
 from .library_tokens import (
     V15LibCssProvider,
-    V15LibIconButton,
     V15LibTokens,
     V15LibraryNavSection,
     V15LibraryPrefs,
@@ -43,6 +42,51 @@ from .tokens import V15Color, V15Motion
 
 
 _BaseAppWindow = Adw.ApplicationWindow if Adw is not None else Gtk.ApplicationWindow
+
+
+def _current_workarea_size() -> Optional[tuple[int, int]]:
+    """Returns the usable monitor size, so the window can honor the design's
+    1004px minimum without being clipped by narrow workareas (e.g. a 1024px
+    desktop or a docked panel). Returns None when the display is unavailable.
+    """
+    display = Gdk.Display.get_default()
+    if display is None:
+        return None
+    monitors = display.get_monitors()
+    if monitors is None or monitors.get_n_items() == 0:
+        return None
+    monitor = monitors.get_item(0)
+    if monitor is None:
+        return None
+    workarea = monitor.get_workarea()
+    if workarea.width <= 0 or workarea.height <= 0:
+        geometry = monitor.get_geometry()
+        workarea = geometry
+    return (int(workarea.width), int(workarea.height))
+
+
+_EFFECTIVE_MIN_SIZE: Optional[tuple[int, int]] = None
+
+
+def _effective_min_size() -> tuple[int, int]:
+    """Design minimum clamped to the monitor workarea, resolved once per process.
+
+    A 1004x520 minimum is the design contract, but a workarea narrower than
+    that (small desktop, docked panel, fractional scaling) only paints the
+    workarea while the toplevel keeps its minimum: the rightmost Inspector
+    action (trash) then renders off-screen. The workarea must win.
+    """
+    global _EFFECTIVE_MIN_SIZE
+    if _EFFECTIVE_MIN_SIZE is None:
+        layout = V15LibTokens.Layout
+        min_w = int(layout.MIN_WINDOW_WIDTH)
+        min_h = int(layout.MIN_WINDOW_HEIGHT)
+        workarea = _current_workarea_size()
+        if workarea is not None:
+            min_w = min(min_w, workarea[0])
+            min_h = min(min_h, workarea[1])
+        _EFFECTIVE_MIN_SIZE = (min_w, min_h)
+    return _EFFECTIVE_MIN_SIZE
 
 
 def _gdk_rect(x: int, y: int, width: int, height: int) -> Gdk.Rectangle:
@@ -322,7 +366,7 @@ class _V15ThreePaneLayout(Gtk.Widget):
         self.queue_allocate()
 
     def _current_body_width(self) -> float:
-        total_w = max(float(V15LibTokens.Layout.MIN_WINDOW_WIDTH), float(self.get_width()))
+        total_w = max(1.0, float(self.get_width()))
         side_w = V15LibTokens.Layout.SIDEBAR_WIDTH * self._sidebar_p
         return max(360.0, total_w - side_w)
 
@@ -370,9 +414,10 @@ class _V15ThreePaneLayout(Gtk.Widget):
             self._inspector.set_collapse_progress(self._inspector_p)
 
     def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        min_w, min_h = _effective_min_size()
         if orientation == Gtk.Orientation.HORIZONTAL:
-            return (V15LibTokens.Layout.MIN_WINDOW_WIDTH, V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH, -1, -1)
-        return (V15LibTokens.Layout.MIN_WINDOW_HEIGHT - 48, V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT - 48, -1, -1)
+            return (min_w, V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH, -1, -1)
+        return (max(1, min_h - 48), V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT - 48, -1, -1)
 
     def _emit_width_changed(self) -> bool:
         self._width_idle_id = 0
@@ -391,6 +436,9 @@ class _V15ThreePaneLayout(Gtk.Widget):
         target_insp_w = layout.clamped_inspector_width(self._preferred_inspector_w, body_w)
         insp_w = int(round(target_insp_w * self._inspector_p))
         split_w = int(round(layout.SPLITTER_WIDTH * self._inspector_p)) if self._inspector_p > 0.02 else 0
+        max_insp_fit = max(0, width - side_w - split_w)
+        if insp_w > max_insp_fit:
+            insp_w = max_insp_fit
         work_w = max(0, width - side_w - split_w - insp_w)
 
         dims = (width, work_w)
@@ -528,14 +576,15 @@ class V15LibraryWindow(_BaseAppWindow):
         super().__init__(application=application, title="Lumen")
         V15LibCssProvider.ensure_installed()
         self.add_css_class("v15-lib-window")
-        self.set_default_size(
-            V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH,
-            V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT,
-        )
-        self.set_size_request(
-            V15LibTokens.Layout.MIN_WINDOW_WIDTH,
-            V15LibTokens.Layout.MIN_WINDOW_HEIGHT,
-        )
+        min_width, min_height = _effective_min_size()
+        default_width = V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH
+        default_height = V15LibTokens.Layout.DEFAULT_WINDOW_HEIGHT
+        workarea = _current_workarea_size()
+        if workarea is not None:
+            default_width = min(default_width, workarea[0])
+            default_height = min(default_height, workarea[1])
+        self.set_default_size(default_width, default_height)
+        self.set_size_request(min_width, min_height)
         self.set_hide_on_close(True)
 
         self._store = ClipboardStore.shared()
@@ -568,61 +617,25 @@ class V15LibraryWindow(_BaseAppWindow):
         self._rebuild_data(preserve_selection=True)
 
     # ------------------------------------------------------------------
-    # UI Construction (Real Gtk.HeaderBar + 3-Pane Layout + Toast Overlay)
+    # UI Construction (Native AdwHeaderBar/GtkHeaderBar + 3-Pane + Toast)
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
-        # 1. Native GNOME HeaderBar (48px, real WM window buttons, zero fake traffic lights)
-        header = Gtk.HeaderBar()
-        header.add_css_class("v15-lib-headerbar")
-        header.set_show_title_buttons(True)
+        # 1. Native GNOME AdwHeaderBar / GtkHeaderBar: window title + system buttons only
+        #    (Orbit is invoked via shortcut/desktop entry; theme switcher lives in Settings).
+        use_adw = bool(Adw is not None and isinstance(self, Adw.ApplicationWindow) and hasattr(Adw, "HeaderBar"))
+        if use_adw and Adw is not None:
+            header: Gtk.Widget = Adw.HeaderBar()
+            header.set_show_start_title_buttons(True)
+            header.set_show_end_title_buttons(True)
+            header.set_title_widget(Adw.WindowTitle.new("Lumen", ""))
+        else:
+            header = Gtk.HeaderBar()
+            header.set_show_title_buttons(True)
+            title_lbl = Gtk.Label(label="Lumen")
+            title_lbl.add_css_class("title")
+            header.set_title_widget(title_lbl)
 
-        self._sidebar_toggle_btn = V15LibIconButton(
-            "sidebar_toggle",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="折叠 / 展开侧栏 (Ctrl+Alt+S)",
-            on_click=self.toggle_sidebar,
-        )
-        self._sidebar_toggle_btn.set_active(True)
-
-        self._orbit_btn = V15LibIconButton(
-            "orbit",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip=f"呼出 Orbit 轨道 ({V15LibraryPrefs.orbit_hotkey()})",
-            on_click=self._open_orbit,
-        )
-
-        header.pack_start(self._sidebar_toggle_btn)
-        header.pack_start(self._orbit_btn)
-
-        title_lbl = Gtk.Label(label="Lumen")
-        title_lbl.add_css_class("v15-lib-header-title")
-        header.set_title_widget(title_lbl)
-
-        self._theme_btn = V15LibIconButton(
-            "moon",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="切换深浅主题 (Ctrl+Shift+D)",
-            on_click=self.toggle_theme,
-        )
-        self._inspector_toggle_btn = V15LibIconButton(
-            "inspector_toggle",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="折叠 / 展开详情栏 (Ctrl+Alt+I)",
-            on_click=self.toggle_inspector,
-        )
-        self._inspector_toggle_btn.set_active(True)
-
-        header.pack_end(self._inspector_toggle_btn)
-        header.pack_end(self._theme_btn)
         self._header_bar = header
 
         # 2. Sidebar (192px)
@@ -632,6 +645,7 @@ class V15LibraryWindow(_BaseAppWindow):
         workspace_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         workspace_col.set_hexpand(True)
         workspace_col.set_vexpand(True)
+        workspace_col.set_overflow(Gtk.Overflow.HIDDEN)
 
         self.app_top = V15LibraryAppTopView(
             on_search_changed=self._on_search_changed,
@@ -705,11 +719,30 @@ class V15LibraryWindow(_BaseAppWindow):
         self._toast.on_undo = self._undo_delete
         overlay.add_overlay(self._toast)
 
+        # Initialize clamped search width for default geometry before first allocate
+        default_w = float(V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH)
+        default_body_w = default_w - V15LibTokens.Layout.SIDEBAR_WIDTH
+        default_insp_w = V15LibTokens.Layout.clamped_inspector_width(
+            V15LibraryPrefs.saved_inspector_width(),
+            default_body_w,
+        )
+        default_work_w = max(
+            V15LibTokens.Layout.CONTENT_MIN_WIDTH,
+            default_body_w - V15LibTokens.Layout.SPLITTER_WIDTH - default_insp_w,
+        )
+        self.app_top.search_box.set_clamped_width(default_w, workspace_width=default_work_w)
+
         if Adw is not None and isinstance(self, Adw.ApplicationWindow):
-            shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            shell.append(header)
-            shell.append(overlay)
-            self.set_content(shell)
+            if hasattr(Adw, "ToolbarView"):
+                toolbar_view = Adw.ToolbarView()
+                toolbar_view.add_top_bar(header)
+                toolbar_view.set_content(overlay)
+                self.set_content(toolbar_view)
+            else:
+                shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+                shell.append(header)
+                shell.append(overlay)
+                self.set_content(shell)
         else:
             self.set_titlebar(header)
             self.set_child(overlay)
@@ -776,7 +809,6 @@ class V15LibraryWindow(_BaseAppWindow):
     def toggle_sidebar(self) -> None:
         nxt = not self.three_pane.sidebar_open
         self.three_pane.set_sidebar_open(nxt, animated=True)
-        self._sidebar_toggle_btn.set_active(nxt)
 
     def toggle_inspector(self) -> None:
         if self._section.kind == "settings":
@@ -784,7 +816,6 @@ class V15LibraryWindow(_BaseAppWindow):
         nxt = not self.three_pane.inspector_open
         self._inspector_open_before_settings = nxt
         self.three_pane.set_inspector_open(nxt, animated=True)
-        self._inspector_toggle_btn.set_active(nxt)
 
     def toggle_theme(self) -> None:
         nxt = "light" if V15Motion.is_dark_theme() else "dark"
@@ -796,9 +827,14 @@ class V15LibraryWindow(_BaseAppWindow):
         else:
             self.remove_css_class("v15-dark")
 
-        self._theme_btn.set_glyph("sun" if is_dark else "moon")
-        for btn in (self._sidebar_toggle_btn, self._orbit_btn, self._theme_btn, self._inspector_toggle_btn):
-            btn.apply_theme(is_dark)
+        if Adw is not None:
+            try:
+                Adw.StyleManager.get_default().set_color_scheme(
+                    Adw.ColorScheme.FORCE_DARK if is_dark else Adw.ColorScheme.FORCE_LIGHT
+                )
+            except Exception:
+                pass
+
         self.sidebar.apply_theme(is_dark)
         self.app_top.apply_theme(is_dark)
         self.history_view.apply_theme(is_dark)
@@ -844,7 +880,6 @@ class V15LibraryWindow(_BaseAppWindow):
         self.app_top.set_section(section)
         self.history_view.set_visible(not is_settings)
         self.settings_view.set_visible(is_settings)
-        self._inspector_toggle_btn.set_enabled(not is_settings)
 
         if is_settings and not was_settings:
             self._inspector_open_before_settings = self.three_pane.inspector_open
@@ -853,7 +888,6 @@ class V15LibraryWindow(_BaseAppWindow):
             self.settings_view.sync_from_store(animated=False)
         elif was_settings and not is_settings:
             self.three_pane.set_inspector_open(self._inspector_open_before_settings, animated=True)
-            self._inspector_toggle_btn.set_active(self._inspector_open_before_settings)
 
         if not is_settings:
             self._rebuild_data(preserve_selection=True)

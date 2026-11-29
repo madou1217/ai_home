@@ -1,0 +1,273 @@
+// Package journal implements the durable, fail-closed mutation intent log for
+// RemoteFS. It does not itself perform filesystem mutations. A caller must
+// durably record intent before an operation and finish only after its specified
+// filesystem durability boundary. An unfinished intent is never replayed.
+package journal
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
+	_ "modernc.org/sqlite"
+)
+
+type State string
+
+const (
+	Intent     State = "intent"
+	Committed  State = "committed"
+	Rejected   State = "rejected"
+	Ambiguous  State = "ambiguous"
+	maxPayload       = 4 << 20
+	maxResult        = 64 << 10
+)
+
+var (
+	ErrUnresolved       = errors.New("remote filesystem has an unresolved mutation; reconciliation required")
+	ErrIdentityConflict = errors.New("operation ID was already used with a different payload")
+	ErrScopeConflict    = errors.New("operation journal belongs to a different workspace authority")
+	ErrInvalidTicket    = errors.New("invalid or already completed mutation ticket")
+)
+
+type Journal struct {
+	db        *sql.DB
+	workspace string
+	authority string
+}
+type Outcome struct {
+	ID        string
+	Operation string
+	State     State
+	Result    json.RawMessage
+}
+type Ticket struct {
+	id          string
+	fingerprint string
+	workspace   string
+	authority   string
+}
+type Decision struct {
+	Execute bool
+	Ticket  Ticket
+	Outcome Outcome
+}
+
+// Open uses an explicitly supplied private state directory outside the exposed
+// workspace. The database scope is immutable across connector restarts; a
+// different root identity cannot reuse an old journal accidentally.
+func Open(ctx context.Context, dir, workspace, authority string) (*Journal, error) {
+	if !filepath.IsAbs(dir) || strings.TrimSpace(workspace) == "" || strings.TrimSpace(authority) == "" || len(workspace) > 256 || len(authority) > 256 {
+		return nil, errors.New("invalid mutation journal scope")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("mutation journal directory must be private")
+	}
+	dbPath := filepath.Join(dir, "operations.sqlite3")
+	f, err := os.OpenFile(dbPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err == nil {
+		if err = f.Close(); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err = os.Lstat(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("mutation journal must be a private regular file")
+	}
+	u := sqlitefile.URL(dbPath)
+	q := u.Query()
+	q.Set("mode", "rw")
+	q.Set("_txlock", "immediate")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "synchronous(FULL)")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	fail := func(err error) (*Journal, error) { db.Close(); return nil, err }
+	var mode string
+	if err = db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&mode); err != nil {
+		return fail(err)
+	}
+	if strings.ToLower(mode) != "wal" {
+		return fail(errors.New("mutation journal requires WAL mode"))
+	}
+	var synchronous int
+	if err = db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return fail(err)
+	}
+	if synchronous < 2 {
+		return fail(errors.New("mutation journal requires FULL synchronous durability"))
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	for _, statement := range []string{
+		"CREATE TABLE IF NOT EXISTS journal_scope (singleton INTEGER PRIMARY KEY CHECK(singleton=1), workspace TEXT NOT NULL, authority TEXT NOT NULL, version INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
+		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
+	} {
+		if _, err = tx.ExecContext(ctx, statement); err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO journal_scope(singleton,workspace,authority,version) VALUES(1,?,?,1) ON CONFLICT(singleton) DO NOTHING", workspace, authority); err != nil {
+		tx.Rollback()
+		return fail(err)
+	}
+	var storedWorkspace, storedAuthority string
+	var version int
+	if err = tx.QueryRowContext(ctx, "SELECT workspace,authority,version FROM journal_scope WHERE singleton=1").Scan(&storedWorkspace, &storedAuthority, &version); err != nil {
+		tx.Rollback()
+		return fail(err)
+	}
+	if storedWorkspace != workspace || storedAuthority != authority || version != 1 {
+		tx.Rollback()
+		return fail(ErrScopeConflict)
+	}
+	if err = tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return &Journal{db: db, workspace: workspace, authority: authority}, nil
+}
+func (j *Journal) Close() error { return j.db.Close() }
+
+func fingerprint(operation string, payload any) (string, error) {
+	if operation == "" || len(operation) > 128 || strings.ContainsRune(operation, 0) {
+		return "", errors.New("invalid mutation operation")
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxPayload {
+		return "", errors.New("mutation fingerprint payload exceeds limit")
+	}
+	h := sha256.New()
+	h.Write([]byte(operation))
+	h.Write([]byte{0})
+	h.Write(raw)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Begin serializes admission using an IMMEDIATE SQLite transaction. A terminal
+// replay returns the original outcome, never another execution ticket. Any
+// unresolved intent or ambiguous outcome blocks admission of different writes.
+func (j *Journal) Begin(ctx context.Context, id, operation string, payload any) (Decision, error) {
+	var decision Decision
+	parsed, err := uuid.Parse(id)
+	if err != nil || parsed == uuid.Nil || parsed.String() != id {
+		return decision, errors.New("operation ID must be a canonical nonzero UUID")
+	}
+	digest, err := fingerprint(operation, payload)
+	if err != nil {
+		return decision, err
+	}
+	tx, err := j.db.BeginTx(ctx, nil)
+	if err != nil {
+		return decision, err
+	}
+	defer tx.Rollback()
+	var recordedFingerprint string
+	var out Outcome
+	out.ID = id
+	err = tx.QueryRowContext(ctx, "SELECT operation,fingerprint,state,result FROM operations WHERE id=?", id).Scan(&out.Operation, &recordedFingerprint, &out.State, &out.Result)
+	switch {
+	case err == nil:
+		if recordedFingerprint != digest || out.Operation != operation {
+			return decision, ErrIdentityConflict
+		}
+		decision.Outcome = out
+		if out.State == Intent || out.State == Ambiguous {
+			return decision, ErrUnresolved
+		}
+		if err = tx.Commit(); err != nil {
+			return Decision{}, err
+		}
+		return decision, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return decision, err
+	}
+	var blocked int
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE state IN ('intent','ambiguous'))").Scan(&blocked); err != nil {
+		return decision, err
+	}
+	if blocked != 0 {
+		return decision, ErrUnresolved
+	}
+	now := time.Now().UnixNano()
+	if _, err = tx.ExecContext(ctx, "INSERT INTO operations(id,operation,fingerprint,state,result,created_ns,updated_ns) VALUES(?,?,?,?,?,?,?)", id, operation, digest, Intent, []byte("null"), now, now); err != nil {
+		return decision, err
+	}
+	if err = tx.Commit(); err != nil {
+		return decision, err
+	}
+	return Decision{Execute: true, Ticket: Ticket{id: id, fingerprint: digest, workspace: j.workspace, authority: j.authority}, Outcome: Outcome{ID: id, Operation: operation, State: Intent}}, nil
+}
+
+// Finish must be called after the actual operation reaches a known outcome.
+// Ambiguous is explicit and remains a write gate. An intent from a process
+// crash is equally unresolved; automatic reconciliation is deliberately absent.
+func (j *Journal) Finish(ctx context.Context, ticket Ticket, state State, result any) error {
+	if ticket.id == "" || ticket.fingerprint == "" || ticket.workspace != j.workspace || ticket.authority != j.authority {
+		return ErrInvalidTicket
+	}
+	if state != Committed && state != Rejected && state != Ambiguous {
+		return errors.New("invalid terminal mutation state")
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxResult {
+		return errors.New("mutation result exceeds limit")
+	}
+	res, err := j.db.ExecContext(ctx, "UPDATE operations SET state=?,result=?,updated_ns=? WHERE id=? AND fingerprint=? AND state='intent'", state, raw, time.Now().UnixNano(), ticket.id, ticket.fingerprint)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrInvalidTicket
+	}
+	return nil
+}
+func (j *Journal) Get(ctx context.Context, id string) (Outcome, error) {
+	out := Outcome{ID: id}
+	err := j.db.QueryRowContext(ctx, "SELECT operation,state,result FROM operations WHERE id=?", id).Scan(&out.Operation, &out.State, &out.Result)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("read mutation outcome: %w", err)
+	}
+	return out, nil
+}

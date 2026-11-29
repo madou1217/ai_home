@@ -3,7 +3,8 @@
 Date: 2026-11-29
 Status: Phase 1 read RPC and Phase 2 read-only FUSE implementation live-verified on
 Mac + AWS. Native AGY read, production supervisor, low-latency optimization and
-write-plane acceptance remain open.
+write-plane acceptance remain open. Phase 3 durable intent journal foundation is
+implemented and live-verified; no write RPC or writable mount is exposed.
 
 ## Invariants
 
@@ -35,7 +36,7 @@ write-plane acceptance remain open.
 | internal/adapters/remotefsmount | Linux FUSE requests, handles, cache, errno mapping |
 | RemoteWatch (planned) | Authority change stream and client invalidation |
 | RemoteExec (planned) | Target-aware command invocation, persistent Job and output cursors |
-| Recovery (planned) | Session generation, operation identity, journal/reconciliation |
+| internal/adapters/remotefs/journal | Durable intent/outcome and fail-closed admission; operation-specific reconciliation planned |
 | Remote Workspace supervisor (planned) | Mount readiness, lifecycle, admission, AGY launch and doctor |
 
 ## Phase 1 — implemented read plane
@@ -120,6 +121,34 @@ read is claimed. Test logs are under .test-artifacts/remote-workspace-v2/
 (aws-live.log, direct-hub-live.log, direct-hub-managed-agy.log).
 
 ## Phase 3 — mutations and recovery
+
+### Implemented foundation: durable operation journal
+
+- Private SQLite WAL database with synchronous=FULL, immutable workspace +
+  root authority scope, operation UUID and typed-request SHA-256 fingerprint.
+- Begin durably records an intent before returning the single execution ticket.
+  A completed duplicate returns the recorded result, while the same UUID with
+  a different request is rejected. SQLite IMMEDIATE transactions serialize
+  independent connections. An unresolved intent or ambiguous outcome blocks
+  all new mutations in that workspace.
+- Finish accepts only an active ticket and records committed/rejected/ambiguous.
+  The caller must sync the actual operation at its specified durability boundary
+  before committing the result. No filesystem mutation is performed by the
+  journal itself. No raw file payload is persisted by fingerprinting.
+- Crash/timeout between filesystem mutation and journal commit stays unresolved;
+  no blind replay or automatic success. Operator reconciliation, operation
+  pre/postcondition contracts, per-mount identity/leases and bounded retention
+  are still required before enabling mutation RPCs.
+- Actual Mac APFS + SQLite live exercise: committed operation replayed after
+  database reopen; changed payload with same UUID rejected; independent DB
+  connections admitted exactly one pending mutation; child process exited
+  abruptly after a real file and parent-directory sync but before Finish.
+  Reopen preserved intent, preserved the file, blocked duplicate and new
+  writes, and rejected wrong-root journal reuse. JOURNAL_LIVE_OK.
+  Evidence: .test-artifacts/remote-workspace-v2/journal-live.log.
+- No remote write permission, write RPC, or writable FUSE mount enabled.
+
+### Remaining mutation implementation
 
 Implement create/write/truncate/rename/unlink/mkdir/rmdir, fsync, chmod and
 required handle semantics. Start with write-through, no offline writeback.

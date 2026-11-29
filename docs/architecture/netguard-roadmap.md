@@ -71,7 +71,7 @@
 - [x] 代理断开 fail closed 验收（guard 阻断外部，进程只能走 loopback；入口断开时请求失败，未直连）
 - [ ] IPv6 外部流量归因/阻断（代码已实现 AF_INET6 TCP/UDP owner table 与 IPv6 扩展头解析；该真机无全局 IPv6 地址，未验收）
 - [ ] ICMP/raw IP 归因（NETWORK 层无法按 PID 归因，未阻断）
-- [ ] 启动 suspended / Job Object：消除初始进程跟踪竞态（当前 250ms watcher）
+- [x] 直接可执行启动（含 Chromium 解析出的 exe）用 `CREATE_SUSPENDED`：`applaunch.HoldFor` 内先启动 guard 挂上 PID，再 `NtResumeProcess`；VM harness 证明恢复前子进程未执行、首条连接经实例代理（`CONNECT 198.18.1.113:80`）。Shell/UWP 激活无法挂起，仍为 post-attach，已文档化为边界
 - [ ] DNS 经 Dnscache 的归因（Windows DNS 客户端在 svchost 中发包，按 PID 阻断无法覆盖；Phase 5 处理）
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
@@ -267,7 +267,7 @@
 | 代理断链 fail closed | 高 | 85% | ✅ 基础完成 |
 | 进程归属 / 结束家族 / 孤儿回收 | 高 | 85% | ✅ 基础完成 |
 | 严格进程级网络控制（跨平台） | 中 | 40% | 🚧 Phase 1/2/3 |
-| Windows per-instance GUI（JP/SG） | WFP per-PID 透明重定向：VM 单/双实例与无代理客户端端到端通过；App Desk 已接 WFP+透明默认；待宿主机 GUI 真机 | 88% | 🚧 Phase 2 |
+| Windows per-instance GUI（JP/SG） | WFP per-PID v4/v6 透明重定向、UDP fail-closed、内核生命周期、suspended 首连竞态均 VM 通过；待宿主机 GUI 真机 | 95% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
 | macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
 | Linux CLI/GUI strict | cgroup 阻断 + Xvfb GUI 进程树真机通过 | 35% | 🚧 Phase 4 |

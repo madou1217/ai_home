@@ -5,6 +5,7 @@ package applaunch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -12,6 +13,31 @@ import (
 
 	"github.com/madou1217/ai_home/application/launcher"
 )
+
+const (
+	createSuspended      = 0x00000004
+	processSuspendResume = 0x0800
+)
+
+var (
+	ntdllDLL        = syscall.NewLazyDLL("ntdll.dll")
+	ntResumeProcess = ntdllDLL.NewProc("NtResumeProcess")
+)
+
+// resumeProcess resumes a process created with CREATE_SUSPENDED. Go's
+// os/exec closes the initial thread handle, so NtResumeProcess is used.
+func resumeProcess(pid int) error {
+	handle, err := syscall.OpenProcess(processSuspendResume, false, uint32(pid))
+	if err != nil {
+		return fmt.Errorf("打开挂起进程失败: %w", err)
+	}
+	defer syscall.CloseHandle(handle)
+	status, _, callErr := ntResumeProcess.Call(uintptr(handle))
+	if status != 0 {
+		return fmt.Errorf("恢复挂起进程失败 (ntstatus=0x%x): %v", status, callErr)
+	}
+	return nil
+}
 
 func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyURL string, options ProxyOptions) error {
 	if ctx != nil {
@@ -34,6 +60,7 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 	shellTarget := strings.HasPrefix(strings.ToLower(target), "shell:appsfolder\\") ||
 		strings.HasSuffix(strings.ToLower(target), ".lnk")
 	var command *exec.Cmd
+	direct := true
 	switch {
 	case shellTarget && mode == ProxyModeChromium && proxyURL != "":
 		// shell:AppsFolder 与 .lnk 都不能透传 Chromium 参数：必须解析真实
@@ -46,12 +73,31 @@ func openWithProxy(ctx context.Context, app launcher.App, mode ProxyMode, proxyU
 	case shellTarget:
 		// 其它应用无法透传参数，交给 Shell 激活；代理只能靠环境变量尽力生效。
 		command = exec.Command("cmd", "/c", "start", "", target)
+		direct = false
 	default:
 		command = exec.Command(target, arguments...)
 	}
-	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if options.HoldFor == nil || !direct {
+		command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		command.Env = windowsLaunchEnvironment(proxyURL)
+		if err := command.Start(); err != nil {
+			return err
+		}
+		go func() { _ = command.Wait() }()
+		return nil
+	}
+	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createSuspended}
 	command.Env = windowsLaunchEnvironment(proxyURL)
 	if err := command.Start(); err != nil {
+		return err
+	}
+	pid := command.Process.Pid
+	if err := options.HoldFor(pid); err != nil {
+		_ = command.Process.Kill()
+		return err
+	}
+	if err := resumeProcess(pid); err != nil {
+		_ = command.Process.Kill()
 		return err
 	}
 	go func() { _ = command.Wait() }()

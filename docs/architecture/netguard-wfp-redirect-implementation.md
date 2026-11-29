@@ -46,6 +46,13 @@
 - 后端为 `wfp` 时 `appguard.Start` 自动注入 `AIH_NETGUARD_TRANSPARENT=1`，桌面应用无需支持 `--proxy-server` 也能被该实例的代理接管。
 - CLI 直接运行 `aih-netguard` 仍默认阻断模式，透明重定向需显式 `AIH_NETGUARD_TRANSPARENT=1`，便于诊断与回退。
 
+## 启动竞态（suspended）
+
+- `applaunch.ProxyOptions.HoldFor` 仅在 Windows 直接 `CreateProcess` 路径生效（普通 exe、以及 shell 条目解析出的 Chromium exe）。
+- 流程：`CREATE_SUSPENDED` → `HoldFor(pid)`（App Desk 在此启动 guard 并挂 PID/redirect）→ `NtResumeProcess`。进程的首条指令在 guard 生效之后才执行。
+- Shell/UWP 激活（`cmd /c start` / AppsFolder）无法 suspend，仍走启动后扫描挂载；这是明确边界。
+- VM harness 证据：`markerBefore=false markerWhileHeld=false`（挂起 2.5s 期间子进程未写标记）→ resume 后 `CHILD_RESULT=HTTP_OK`，代理日志 `REQ CONNECT 198.18.1.113:80`；harness 强杀 guard 后内核通知把 `count/redirects` 清回 0。
+
 ## 验收证据（Win10 19044 Hyper-V VM，2026-11-29）
 
 1. 单实例：受保护客户端 `HTTP_OK`，mock proxy 记录 `REQ CONNECT 198.18.1.113:80`。

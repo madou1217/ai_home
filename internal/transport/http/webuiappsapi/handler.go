@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -323,14 +324,46 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			preflightWarning = "代理入口不可用（已按请求继续）：" + detail
 		}
 	}
-	mode, err := handler.launcher.OpenWithProxy(request.Context(), app, applaunch.ProxyOptions{
+	launchOptions := applaunch.ProxyOptions{
 		URL:         proxyURL,
 		AIHomeDir:   handler.aiHomeDir,
 		ProfileDir:  applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
 		Independent: true,
 		Sandbox:     sandboxGUI,
-	})
+	}
+	// Strict Windows launches of direct executables are held suspended until
+	// the guard is attached, so the app cannot make its first connection
+	// before its instance proxy is enforced. Shell/UWP activations cannot be
+	// suspended and still fall back to the post-launch attach.
+	earlyGuardPID := 0
+	earlyGuardBackend := ""
+	earlyPID := 0
+	if strictMode && !sandboxGUI && runtime.GOOS == "windows" {
+		launchOptions.HoldFor = func(pid int) error {
+			logPath := ""
+			if strings.TrimSpace(handler.aiHomeDir) != "" {
+				logPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", fmt.Sprintf("early-%d.log", pid))
+			}
+			guardPID, backend, err := appguard.Start(appguard.Spec{
+				AIHomeDir: handler.aiHomeDir,
+				RootPID:   pid,
+				ProxyURL:  proxyURL,
+				LogPath:   logPath,
+			})
+			if err != nil {
+				return fmt.Errorf("严格模式预挂 Guard 失败: %w", err)
+			}
+			earlyPID = pid
+			earlyGuardPID = guardPID
+			earlyGuardBackend = backend
+			return nil
+		}
+	}
+	mode, err := handler.launcher.OpenWithProxy(request.Context(), app, launchOptions)
 	if err != nil {
+		if earlyGuardPID != 0 {
+			appguard.Stop(earlyGuardPID)
+		}
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "launch_failed", "message": err.Error()})
 		return
 	}
@@ -352,14 +385,38 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	}
 	instance, recordErr := appsessions.New(handler.aiHomeDir).Add(request.Context(), instance)
 	if recordErr != nil {
+		if earlyGuardPID != 0 {
+			appguard.Stop(earlyGuardPID)
+		}
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "record_failed", "message": recordErr.Error()})
 		return
 	}
 	guardWarning := ""
 	if strictMode {
-		if sandboxGUI {
+		switch {
+		case sandboxGUI:
 			instance, guardWarning = handler.recordSandboxGuard(instance)
-		} else {
+		case earlyGuardPID != 0:
+			if earlyPID > 0 {
+				found := false
+				for _, pid := range instance.PIDs {
+					if pid == earlyPID {
+						found = true
+						break
+					}
+				}
+				if !found {
+					instance.PIDs = append([]int{earlyPID}, instance.PIDs...)
+				}
+			}
+			instance.GuardPID = earlyGuardPID
+			instance.GuardBackend = earlyGuardBackend
+			instance.GuardActive = true
+			if err := appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, earlyGuardPID, earlyGuardBackend, ""); err != nil {
+				instance.GuardError = err.Error()
+				guardWarning = "记录预挂 Guard 失败: " + err.Error()
+			}
+		default:
 			instance, guardWarning = handler.startGuard(instance)
 		}
 	}

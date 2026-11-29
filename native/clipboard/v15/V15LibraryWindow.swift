@@ -896,6 +896,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   private let store = LumenClipboardStore.shared
   private var storeObserverID: UUID?
   private var prefsObserver: NSObjectProtocol?
+  private var iconResolveObserver: NSObjectProtocol?
+  private var iconRefreshWork: DispatchWorkItem?
   private var activeSheet: V15NewTextSheetController?
 
   // Navigation, filter, sort, selection state
@@ -1007,10 +1009,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
   deinit {
     stopPaneTimer()
+    iconRefreshWork?.cancel()
     if let id = storeObserverID {
       store.removeObserver(id)
     }
     if let obs = prefsObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    if let obs = iconResolveObserver {
       NotificationCenter.default.removeObserver(obs)
     }
   }
@@ -1325,6 +1331,21 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       self.settingsView.syncFromStore(animated: true)
       self.rebuildDataAndUI(animateGalleryFLIP: false)
     }
+
+    iconResolveObserver = NotificationCenter.default.addObserver(
+      forName: LumenSourceAppIconCache.didResolveIconNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.hostWindow.isVisible else { return }
+      self.iconRefreshWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.hostWindow.isVisible else { return }
+        self.syncSelectionToViews(animateGalleryFLIP: false)
+      }
+      self.iconRefreshWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
   }
 
   // MARK: NSWindowDelegate
@@ -1350,6 +1371,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) {
     hideSystemWindowButtons()
     titlebarView.setWindowKeyState(false)
+  }
+
+  func windowDidEndSheet(_ notification: Notification) {
+    hideSystemWindowButtons()
   }
 
   func windowWillMiniaturize(_ notification: Notification) {
@@ -1523,6 +1548,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   private func layoutPanes() {
+    hideSystemWindowButtons()
     let totalW = rootView.bounds.width
     let totalH = rootView.bounds.height
     guard totalW > 0, totalH > 0 else { return }

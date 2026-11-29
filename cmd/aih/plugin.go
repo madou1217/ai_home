@@ -40,7 +40,9 @@ const pluginUsage = `Usage: aih plugin <command> [options]
   enable <pluginId> [--instance <id>] [--version <v>] [--config-json <json>|@file|-] [--accept-permissions]
   disable <instanceId> [--remove]  停用实例（--remove 同时删除实例配置）
   uninstall <pluginId> [--version <v>]
-  call <contributionId> [--value-json <json>|@file|-]   调试调用一个贡献项（@file/stdin 避免 shell 吞引号）
+  call <contributionId> [--value-json <json>|@file|-] [--timeout <秒>|--timeout-ms <毫秒>]
+                                   调试调用一个贡献项（@file/stdin 避免 shell 吞引号；
+                                   默认等待 120 秒，安装等长动作可加 --timeout 900）
   doctor                           检查制品、签名、权限、审计与运行时
 
   通用选项：--json  以 JSON 输出；--expected-revision <n>  并发保护`
@@ -640,6 +642,9 @@ func pluginPrepareLocalPackage(input string, args []string, runtime commandRunti
 	result, buildErr := pluginartifact.BuildArtifact(input, output, pluginartifact.BuildOptions{
 		SigningKey: pluginOption(args, "--signing-key"),
 		KeyID:      pluginOption(args, "--key-id"),
+		// 目录安装会先打包，必须带上宿主 Node 版本；否则 engines.node 会在
+		// 本地预检阶段被误判为 plugin_node_incompatible。
+		NodeVersion: pluginNodeVersion(),
 	})
 	if buildErr != nil {
 		cleanup()
@@ -892,6 +897,13 @@ func pluginUninstall(ctx context.Context, args []string, runtime commandRuntime)
 	return pluginRequest(ctx, "POST", "/v1/management/plugins/uninstall", payload, runtime)
 }
 
+// pluginCallDefaultTimeout 是插件调试调用的默认等待上限。
+//
+// 管理面通用客户端只有 10 秒（避免普通管理请求挂死），但插件动作可能是
+// 安装 90 秒、设备码登录 25 秒、远端登出 60 秒。`aih plugin call` 单独使用
+// 更长的预算；需要更久时显式传 --timeout <秒> 或 --timeout-ms <毫秒>。
+const pluginCallDefaultTimeout = 2 * time.Minute
+
 func pluginCall(ctx context.Context, args []string, runtime commandRuntime) (map[string]any, error) {
 	contributionID := pluginPositional(args, 0)
 	if contributionID == "" {
@@ -901,11 +913,25 @@ func pluginCall(ctx context.Context, args []string, runtime commandRuntime) (map
 	if err != nil {
 		return nil, err
 	}
+	timeout := pluginCallDefaultTimeout
+	if raw := pluginOption(args, "--timeout-ms"); raw != "" {
+		milliseconds, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || milliseconds <= 0 {
+			return nil, pluginArgumentRequired("--timeout-ms 必须是正整数")
+		}
+		timeout = time.Duration(milliseconds) * time.Millisecond
+	} else if raw := pluginOption(args, "--timeout"); raw != "" {
+		seconds, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || seconds <= 0 {
+			return nil, pluginArgumentRequired("--timeout 必须是正整数秒")
+		}
+		timeout = time.Duration(seconds) * time.Second
+	}
 	payload := map[string]any{"contributionId": contributionID}
 	if value != nil {
 		payload["value"] = value
 	}
-	return pluginRequest(ctx, "POST", "/v1/management/webui/plugins/invoke", payload, runtime)
+	return pluginRequestWithTimeout(ctx, "POST", "/v1/management/webui/plugins/invoke", payload, runtime, timeout)
 }
 
 func urlPathEscape(value string) string {
@@ -913,6 +939,18 @@ func urlPathEscape(value string) string {
 }
 
 func pluginRequest(ctx context.Context, method, path string, payload map[string]any, runtime commandRuntime) (map[string]any, error) {
+	return pluginRequestWithTimeout(ctx, method, path, payload, runtime, 0)
+}
+
+// pluginRequestWithTimeout 与 pluginRequest 相同，但允许调用方覆盖客户端等待上限。
+// timeout<=0 时沿用 runtime.managementAPI 自身的 10 秒预算。
+func pluginRequestWithTimeout(
+	ctx context.Context,
+	method, path string,
+	payload map[string]any,
+	runtime commandRuntime,
+	timeout time.Duration,
+) (map[string]any, error) {
 	home, err := resolveAIHome(runtime)
 	if err != nil {
 		return nil, pluginerr.New("plugin_home_unavailable", "无法定位 AIH_HOME_DIR")
@@ -946,7 +984,17 @@ func pluginRequest(ctx context.Context, method, path string, payload map[string]
 	if payload != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := runtime.managementAPI.Do(request)
+	client := runtime.managementAPI
+	if timeout > 0 {
+		if base, ok := client.(*http.Client); ok {
+			clone := *base
+			clone.Timeout = timeout
+			client = &clone
+		} else {
+			client = &http.Client{Timeout: timeout}
+		}
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, pluginerr.New("plugin_server_unreachable", "连不上 aih server（"+baseURL+"）："+err.Error()+"。请先运行 aih server start")
 	}

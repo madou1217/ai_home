@@ -1,0 +1,367 @@
+'use strict';
+
+// AIH 能力插件：Desktop Commander Remote 多账号调度。
+//
+// 身份事实（2026-11 实测 0.3.4）：
+//   - `npx @wonderwhy-er/desktop-commander remote` 的逻辑身份是
+//     `${HOME}/.desktop-commander-device/device.json`（deviceId + Supabase session）
+//     与同目录 `.mqtt/` 客户端证书；两者决定“这台机器以哪个账号上线”。
+//   - 设置与工具历史在 `${HOME}/.claude-server-commander/`，不含 remote 身份。
+// 因此每个账号只隔离一个 fake HOME 里的 `.desktop-commander-device`，其余目录
+// 链回宿主 HOME；包与 caches 全局共享。所有调度入口只有 plugin 本身。
+
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const {
+  CONTRIBUTION_ID,
+  PLUGIN_ID,
+  accountPaths,
+  accountsRoot,
+  hostHome,
+  runtimeDir,
+  setStateRoot,
+  stateHome,
+  stateRoot
+} = require('./lib/paths');
+const {
+  accountStatus,
+  ensureAccount,
+  generateAccountId,
+  listAccountIds,
+  normalizeAccountId,
+  readIdentity
+} = require('./lib/accounts');
+const { prepareIsolatedHome } = require('./lib/isolation');
+const { acquireAccountLock } = require('./lib/lock');
+const {
+  ensureRuntime,
+  resolveRuntime
+} = require('./lib/runtime');
+const {
+  startSupervisor,
+  stopSupervisor,
+  waitFor
+} = require('./lib/supervisor-control');
+const {
+  redact,
+  removePath,
+  runCommand,
+  stripAnsi,
+  tailFile
+} = require('./lib/util');
+
+const ACTIONS = ['describe', 'install', 'list', 'status', 'login', 'poll', 'start', 'stop', 'restart', 'logout', 'remove', 'logs'];
+
+function failure(action, code, message, extra = {}) {
+  return { ok: false, action, error: { code, message }, ...extra };
+}
+
+function requireAccount(value) {
+  const accountId = normalizeAccountId(value.accountId);
+  if (!accountId) throw new Error('需要 accountId');
+  return accountId;
+}
+
+function runtimeSummary(info) {
+  if (!info) return null;
+  return {
+    package: '@wonderwhy-er/desktop-commander',
+    version: info.version,
+    packageDir: info.packageDir,
+    entry: info.entry,
+    shared: info.shared,
+    installedAt: info.installedAt || ''
+  };
+}
+
+async function describe(config = {}) {
+  const runtime = await resolveRuntime(config);
+  return {
+    ok: true,
+    action: 'describe',
+    pluginId: PLUGIN_ID,
+    contributionId: CONTRIBUTION_ID,
+    stateRoot: stateRoot(),
+    accountsRoot: accountsRoot(),
+    runtimeDir: runtimeDir(),
+    aiHomeDir: stateHome(),
+    hostHome: hostHome(),
+    runtime: runtimeSummary(runtime),
+    identity: {
+      isolatedPath: '${HOME}/.desktop-commander-device',
+      files: ['device.json', '.mqtt/', 'remote-<day>.log'],
+      note: 'device.json 与 .mqtt 决定 remote 设备身份；每个账号一份，互不复用'
+    },
+    shared: {
+      localSettings: '${HOME}/.claude-server-commander',
+      localLogs: '${HOME}/.claude-server-commander-logs',
+      caches: ['${HOME}/.npm', '${HOME}/.cache'],
+      note: '这些目录通过符号链接指回宿主 HOME，所有账号共用同一份设置与缓存'
+    },
+    actions: ACTIONS
+  };
+}
+
+async function install(config) {
+  const info = await ensureRuntime(config, (line) => process.stderr.write(`[${PLUGIN_ID}] ${line}\n`));
+  return { ok: true, action: 'install', changed: true, runtime: runtimeSummary(info) };
+}
+
+async function listAccounts() {
+  const ids = await listAccountIds();
+  const accounts = [];
+  for (const accountId of ids) {
+    accounts.push(await accountStatus(accountId));
+  }
+  return { ok: true, action: 'list', accounts };
+}
+
+async function status(value) {
+  const accountId = requireAccount(value);
+  return { ok: true, action: 'status', account: await accountStatus(accountId) };
+}
+
+async function startAccount(accountId, config, value = {}) {
+  await ensureAccount(accountId, value.name);
+  const identity = await readIdentity(accountId);
+  if (!identity.authenticated && !value.force) {
+    return failure('start', 'account_not_authenticated', '该账号尚未登录；请先用 login 完成设备授权', {
+      account: await accountStatus(accountId)
+    });
+  }
+  const info = await ensureRuntime(config);
+  const paths = accountPaths(accountId);
+  const isolation = await prepareIsolatedHome(paths.home, hostHome());
+  const result = await startSupervisor(accountId, {
+    home: isolation.home,
+    hostHome: isolation.hostHome,
+    entry: info.entry,
+    nodePath: String(config.nodePath || '').trim() || process.execPath,
+    serverUrl: String(config.remoteServerUrl || '').trim(),
+    maxRestarts: config.maxRestarts,
+    env: { ...isolation.env, npm_config_cache: isolation.env.npm_config_cache }
+  });
+  const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
+  const settled = await waitFor(async () => {
+    const current = await accountStatus(accountId);
+    if (current.online || current.failure) return current;
+    if (!current.running && current.state !== 'starting') return current;
+    return null;
+  }, waitMs, 500);
+  const account = settled || (await accountStatus(accountId));
+  return {
+    ok: account.state !== 'failed',
+    action: value.force && !identity.authenticated ? 'login' : 'start',
+    started: result.started,
+    changed: result.started,
+    account,
+    warnings: isolation.warnings
+  };
+}
+
+async function login(value, config) {
+  let accountId = normalizeAccountId(value.accountId);
+  if (!accountId) accountId = generateAccountId();
+  await ensureAccount(accountId, value.name);
+  const release = await acquireAccountLock(accountId);
+  try {
+    const paths = accountPaths(accountId);
+    const before = await readIdentity(accountId);
+    if (before.authenticated && !value.force) {
+      const started = await startAccount(accountId, config, value);
+      return { ...started, action: 'login', alreadyAuthenticated: true, accountId };
+    }
+    // 强制重新登录：先停进程，再尽力让服务端撤销旧设备；撤销失败也继续本地重配，
+    // 但把真实错误带回给调用方，避免“看起来成功、旧设备仍在线”。
+    await stopSupervisor(accountId);
+    const warnings = [];
+    if (before.authenticated && value.force) {
+      const logout = await logoutAccount(accountId, config);
+      if (!logout.ok) warnings.push(`旧设备撤销未完成：${logout.error?.message || '未知错误'}`);
+    }
+    await fsp.rm(paths.deviceFile, { force: true }).catch(() => {});
+    await fsp.rm(path.join(paths.home, '.desktop-commander-device', '.mqtt'), { recursive: true, force: true }).catch(() => {});
+    const info = await ensureRuntime(config);
+    const isolation = await prepareIsolatedHome(paths.home, hostHome());
+    await startSupervisor(accountId, {
+      home: isolation.home,
+      hostHome: isolation.hostHome,
+      entry: info.entry,
+      nodePath: String(config.nodePath || '').trim() || process.execPath,
+      serverUrl: String(config.remoteServerUrl || '').trim(),
+      maxRestarts: config.maxRestarts,
+      env: isolation.env
+    });
+    const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.loginWaitMs) || 25000;
+    const settled = await waitFor(async () => {
+      const current = await accountStatus(accountId);
+      if (current.online || current.verificationUri || current.failure) return current;
+      return null;
+    }, waitMs, 500);
+    const account = settled || (await accountStatus(accountId));
+    return {
+      ok: !account.failure,
+      action: 'login',
+      changed: true,
+      accountId,
+      status: account.online ? 'online' : account.failure ? 'failed' : account.verificationUri ? 'waiting_user' : 'starting',
+      verificationUri: account.verificationUri,
+      userCode: account.userCode,
+      account,
+      warnings: isolation.warnings.concat(warnings)
+    };
+  } finally {
+    await release();
+  }
+}
+
+async function poll(value) {
+  const accountId = requireAccount(value);
+  const account = await accountStatus(accountId);
+  let status = 'pending';
+  if (account.online) status = 'completed';
+  else if (account.failure || account.state === 'failed') status = 'failed';
+  else if (!account.running && !account.authenticated) status = 'failed';
+  return {
+    ok: status !== 'failed',
+    action: 'poll',
+    status,
+    account,
+    verificationUri: account.verificationUri,
+    userCode: account.userCode
+  };
+}
+
+async function stopAccount(value) {
+  const accountId = requireAccount(value);
+  const release = await acquireAccountLock(accountId);
+  try {
+    const result = await stopSupervisor(accountId);
+    return { ok: true, action: 'stop', changed: result.stopped, account: await accountStatus(accountId) };
+  } finally {
+    await release();
+  }
+}
+
+async function restartAccount(value, config) {
+  const accountId = requireAccount(value);
+  const release = await acquireAccountLock(accountId);
+  try {
+    await stopSupervisor(accountId);
+    const started = await startAccount(accountId, config, value);
+    return { ...started, action: 'restart' };
+  } finally {
+    await release();
+  }
+}
+
+async function logoutAccount(accountId, config) {
+  const info = await ensureRuntime(config);
+  const paths = accountPaths(accountId);
+  const isolation = await prepareIsolatedHome(paths.home, hostHome());
+  const nodePath = String(config.nodePath || '').trim() || process.execPath;
+  const result = await runCommand([nodePath, info.entry, 'remote', '--logout'], {
+    env: { ...process.env, ...isolation.env, AIH_DC_ACCOUNT: accountId },
+    timeoutMs: 120000
+  });
+  const output = redact(stripAnsi(`${result.stdout}\n${result.stderr}`)).trim().slice(-4000);
+  return {
+    ok: result.ok,
+    action: 'logout',
+    changed: result.ok,
+    output,
+    error: result.ok ? undefined : { code: 'logout_failed', message: output || `exit ${result.code}${result.timedOut ? '（超时）' : ''}` },
+    account: await accountStatus(accountId)
+  };
+}
+
+async function logout(value, config) {
+  const accountId = requireAccount(value);
+  const release = await acquireAccountLock(accountId);
+  try {
+    await stopSupervisor(accountId);
+    return await logoutAccount(accountId, config);
+  } finally {
+    await release();
+  }
+}
+
+async function removeAccount(value) {
+  const accountId = requireAccount(value);
+  if (value.confirmed !== true) {
+    return failure('remove', 'confirmation_required', '删除账号会永久删除该账号的 device.json 与 .mqtt 证书；请传 confirmed=true');
+  }
+  const release = await acquireAccountLock(accountId);
+  try {
+    await stopSupervisor(accountId);
+    await removePath(accountPaths(accountId).root);
+    process.stderr.write(`[${PLUGIN_ID}] removed account ${accountId}\n`);
+    return { ok: true, action: 'remove', changed: true, accountId };
+  } finally {
+    await release();
+  }
+}
+
+async function readLogs(value) {
+  const accountId = requireAccount(value);
+  const paths = accountPaths(accountId);
+  const limit = Math.max(1, Math.min(500, Number(value.lines) || 100));
+  const text = await tailFile(paths.logFile, 256 * 1024);
+  const lines = stripAnsi(text).split(/\r?\n/);
+  if (lines.length > limit) lines.splice(0, lines.length - limit);
+  return {
+    ok: true,
+    action: 'logs',
+    accountId,
+    logPath: paths.logFile,
+    lines: lines.map((line) => redact(line)),
+    tail: redact(lines.join('\n'))
+  };
+}
+
+async function handle(value, config) {
+  setStateRoot(config && config.stateRoot);
+  const action = String(value.action || 'describe').trim().toLowerCase();
+  if (!ACTIONS.includes(action)) {
+    return failure(action, 'unknown_action', `未知 action: ${action}；可用：${ACTIONS.join(', ')}`);
+  }
+  if (action === 'describe') return describe(config);
+  if (action === 'install') return install(config);
+  if (action === 'list') return listAccounts();
+  if (action === 'status') return status(value);
+  if (action === 'login') return login(value, config);
+  if (action === 'poll') return poll(value);
+  if (action === 'start') {
+    const accountId = requireAccount(value);
+    const release = await acquireAccountLock(accountId);
+    try {
+      return await startAccount(accountId, config, value);
+    } finally {
+      await release();
+    }
+  }
+  if (action === 'restart') return restartAccount(value, config);
+  if (action === 'stop') return stopAccount(value);
+  if (action === 'logout') return logout(value, config);
+  if (action === 'remove') return removeAccount(value);
+  if (action === 'logs') return readLogs(value);
+  return failure(action, 'unknown_action', `未知 action: ${action}`);
+}
+
+module.exports = {
+  apply(ctx, config) {
+    const settings = config && typeof config === 'object' ? config : {};
+    ctx.aih.register(CONTRIBUTION_ID, async (value) => {
+      const input = value && typeof value === 'object' ? value : {};
+      try {
+        return await handle(input, settings);
+      } catch (error) {
+        const message = error && error.message ? error.message : String(error);
+        process.stderr.write(`[${PLUGIN_ID}] ${input.action || 'describe'} failed: ${message}\n`);
+        return failure(String(input.action || 'describe'), 'operation_failed', message);
+      }
+    });
+  },
+  // 导出给真实进程级测试使用；插件宿主只调用 apply。
+  _internal: { handle, describe, ACTIONS }
+};

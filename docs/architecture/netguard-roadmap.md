@@ -166,7 +166,8 @@
 - [x] Claude CLI 真实 API 通过 sandbox（经 AIH 网关：`ANTHROPIC_BASE_URL=http://127.0.0.1:9527` + `ANTHROPIC_AUTH_TOKEN`，返回 `OK`）
 - ⛔ Gemini / AGY CLI 真实 API 验收：Gemini CLI 认证配置拒绝 API-key（`Invalid auth method selected`）；AGY 本机未安装。需先修本机认证/安装
 - [x] 多实例不同代理验收（真机：6152 AU / 6156 SG，两个 sandbox 实例出口不同；直连均被拒）
-- [deferred] DNS 严格阻断（当前 DNS 经 mDNSResponder 仍可解析；Phase 5）
+- [x] macOS CLI DNS 严格阻断：sandbox profile 改为 `(deny network*)` + 允许 loopback/Unix socket，再显式拒绝 `/private/var/run/mDNSResponder`；真机 `getaddrinfo` 失败、外连拒绝、loopback 代理可用，claude/codex/gemini `--version` 正常
+- [deferred] macOS GUI DNS 严格阻断（Electron 内嵌解析路径需随 GUI 验收）
 - [deferred] 与 Provider CLI 启动路径集成（Phase 8）
 
 ### 3.2 GUI App 🚧
@@ -204,7 +205,7 @@
 - [x] 结论：Windows/macOS 无法用当前按 PID 的 guard 阻断 DNS。真机：受保护进程 `Resolve-DnsName` 成功，DNS 包来自 svchost（pid 5988/10888），不在实例集合；macOS sandbox 连 `(deny mach-lookup)` 也仍能解析。必须用 WFP NRPT/DNS 策略或 Network Extension
 - [x] 代理端域名解析验证：DoH over HTTP CONNECT 真机通过（Linux）
 - [deferred] 本地 DoH/DoT 桥：DNS 流量走代理（兼容档）
-- [deferred] mDNSResponder / Windows Dnscache 特殊处理
+- [deferred] Windows Dnscache 特殊处理（macOS 侧已由 sandbox 规则解决：deny network* + 单独拒绝 mDNSResponder socket）
 - [deferred] 出口 IP/国家与 DNS 落点一致性验证
 - [deferred] CLI/GUI 的 DNS 泄漏验收
 

@@ -127,3 +127,32 @@ Chat response_state_content.go 仅投影可见 reasoning，忽略 Provider 私�
 | WorkBuddy CN | LOCAL-NATIVE-TASK | e29955d4-d255-44de-adca-df859d5673a6 | 2026-11-29T11:04:04.023Z | 2026-11-29T11:04:07.529Z | 1af07fc3-cab1-4cfa-b7ce-0e6a28d5f39e | 2026-11-29T11:04:07.527Z | LOCAL-NATIVE-REPLY-ccec4d8ead2b417e9b5ec85f08cbaa1d |
 
 CLI/Server 实际构建、相关包 Vet 和 git diff --check 通过。独立真实 #25 验收任务 pm-70b5963e190c472cb0acc2f3056d195d 已由 native Claude 接收，交付时尚未收到结论；依据 AGENTS.md 采用自审降级路径。未改共享生产 Gateway，未声称真实 #25 或所有自动历史压缩已完成。证据保留在 .test-artifacts/collab-account25。
+
+## 8. 独立真实上游验收及原生会话恢复
+
+独立 Claude Agent 回执 pm-70b5963e190c472cb0acc2f3056d195d 已返回。指定 Claude #25 / deepseek-v4.1-flash 的真实上游（非 AIH Gateway）6/6 次 thinking-on 工具请求 HTTP 200；存在 signature_delta 但 signature 长度 0；删除签名字段和保留空签名字段的回传均 6/6 HTTP 200。实际工具 echo(text=hello)，工具结果 hello；最终回复确认工具收到并返回 hello。未保存密钥或原生不透明签名。证据：independent-unsigned-review.md、matrix-evidence.json、stream-evidence.json、signature-shape.json。真实上游合同已确认；新版 Gateway 实际 #25 回归委派 pm-2247a14c9c31d1aa1f0b49f4c0851b14 已接收，交付时未返回。
+
+### 8.1 实际代码缺陷与修复
+
+此前每次 CLI 启动都会生成新 continuity scope，导致 --resume 无法读取原历史。现在支持显式 AIH_CHAT_CONTINUITY_SCOPE（32 位随机十六进制；每个原生会话单独生成、保存并在恢复时复用；不是认证凭据）。未设置时仍随机生成，未启用 continuity 或非法 scope 时拒绝。CLI 启动与恢复必须使用同一账号、模型、会话 ID、scope 及模式。Gateway 持久化仍受不活动 TTL/容量限制。
+
+WorkBuddy / CN 的真实 --resume 会额外附带 assistant agent、usage、rawUsage，原 decoder 拒绝未知字段，导致 400 invalid_request messages[2]；实际历史仍含 reasoning 和完整工具调用。修复仅允许已观测的 assistant 元数据，usage/rawUsage 只接受有界 JSON object（每项最大 16 KiB），不进入 Canonical、计费、路由或上游；其他未知字段仍严格拒绝。隔离请求观察器只记录结构、长度和摘要，不保存客户端认证值。
+
+### 8.2 原生 CLI + Gateway 双进程重启回归
+
+本机确定性无签名 Anthropic fixture 增加实际 #25 同形的空 signature_delta。每个真实原生客户端首次完成两次 MCP 工具调用，随后 CLI 退出并重启隔离 Gateway，再以原 Session ID 及 scope --resume；恢复后最终输出 LOCAL-FINAL-OK，原生 success，退出 0，session ID 完全匹配。每项 Claude fixture 请求 4 次、Codex 0 次。WorkBuddy 两版修复前 400/无新增上游，修复后通过。以下为成功首次回合的真实 MCP 账本，不把后续确定性 fixture 文本称为真实模型回复。
+
+| 客户端 | 发送原文 | 发送 ID | 发送 UTC | ACK UTC | 回复 ID | 回复 UTC | 回复原文 |
+|---|---|---|---|---|---|---|---|
+| CodeBuddy | LOCAL-NATIVE-TASK | 674bf706-1611-46cd-96c0-a63228b7a9c9 | 2026-11-29T11:24:48.100Z | 2026-11-29T11:24:50.275Z | d1b6c5d7-f75e-4bf0-8ce8-7817b2bff1d7 | 2026-11-29T11:24:50.273Z | LOCAL-NATIVE-REPLY-88c9b329b1c8410f9c7538298e17ac4f |
+| CodeBuddy CN | LOCAL-NATIVE-TASK | 9f9cf03b-ab32-4cc4-ad13-65d35a6a023f | 2026-11-29T11:26:41.239Z | 2026-11-29T11:26:44.112Z | c4d9cebd-73a3-47f1-8e03-22d95768e7d0 | 2026-11-29T11:26:44.111Z | LOCAL-NATIVE-REPLY-fa12ea2b2e7445e6a431e223a000a0d8 |
+| WorkBuddy | LOCAL-NATIVE-TASK | be683653-8342-4dba-b47f-695ab894e9ba | 2026-11-29T11:30:32.814Z | 2026-11-29T11:30:34.551Z | 0615a122-f75c-4e92-ba50-f51e268267d8 | 2026-11-29T11:30:34.550Z | LOCAL-NATIVE-REPLY-191d2fdef0044703805009062919fbad |
+| WorkBuddy CN | LOCAL-NATIVE-TASK | cdd57d8b-599f-4d37-9152-84dfad7767ed | 2026-11-29T11:30:51.449Z | 2026-11-29T11:30:52.985Z | 7e07e378-375c-497d-b89d-c19f4d2a9474 | 2026-11-29T11:30:52.984Z | LOCAL-NATIVE-REPLY-b2d8b20ce66d46968e4a0b374910cd35 |
+
+证据目录如上四个运行名；失败对照 thinking-native-resume-88eff224、thinking-native-resume-6bc76e45；结构诊断 thinking-native-resume-diagnostic-51d0a38a。真实 CodeBuddy 空签名事件回归 thinking-native-empty-delta-fc69d7c3。
+
+### 8.3 原生压缩验证
+
+CodeBuddy --resume 后执行 /compact，实际产生 system compact_boundary（退出 0），之后同一会话重新启动，新的历史为 user 文本块，不需要为旧签名改变历史校验；两个工具回合及最终 success（thinking-native-manual-compact-cda59b71）。高用量探针 --autocompact 100k：两次单回合未观测明确压缩；最终回合 120000 input tokens 后再 --resume，实际历史缩短为 user 文本并成功继续，但没有 compact_boundary 事件（thinking-native-auto-resume-656746b5），仅证明重组后恢复，不认定自动压缩终态通过。
+
+本轮 CLI/Server 实际编译、相关包 Vet 与 git diff --check 通过；采用自审降级路径，无独立代码审查结论。未部署共享生产 Gateway。独立真实 #25 Gateway 验收与各客户端自动压缩事件仍需核验；原生客户端隔离 fixture 不计真实模型推理。

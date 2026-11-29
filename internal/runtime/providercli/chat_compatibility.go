@@ -15,8 +15,18 @@ import (
 func applyGatewayChatCompatibility(providerID string, env []string) ([]string, error) {
 	mode, _ := environmentValue(env, chatcompat.ReasoningEnv)
 	continuity, _ := environmentValue(env, chatcompat.ContinuityEnv)
+	scope, scopeSet := environmentValue(env, chatcompat.ContinuityScopeEnv)
 	mode = strings.TrimSpace(mode)
 	continuity = strings.TrimSpace(continuity)
+	if scopeSet && (continuity == "" || len(scope) != 32) {
+		return nil, fmt.Errorf("%w: %s requires enabled continuity and a 32-character random hex scope", ErrInvalidRunRequest, chatcompat.ContinuityScopeEnv)
+	}
+	if scopeSet {
+		if _, err := hex.DecodeString(scope); err != nil {
+			return nil, ErrInvalidRunRequest
+		}
+		scope = strings.ToLower(scope)
+	}
 	if mode == "" && continuity == "" {
 		return env, nil
 	}
@@ -42,11 +52,14 @@ func applyGatewayChatCompatibility(providerID string, env []string) ([]string, e
 		if !pinned {
 			return nil, fmt.Errorf("%w: thinking continuity requires an explicit gateway account", ErrInvalidRunRequest)
 		}
-		var scope [16]byte
-		if _, err := rand.Read(scope[:]); err != nil {
-			return nil, err
+		if !scopeSet {
+			var generated [16]byte
+			if _, err := rand.Read(generated[:]); err != nil {
+				return nil, err
+			}
+			scope = hex.EncodeToString(generated[:])
 		}
-		headers += "\n" + chatcompat.ContinuityHeader + ": " + hex.EncodeToString(scope[:])
+		headers += "\n" + chatcompat.ContinuityHeader + ": " + scope
 		if continuity == chatcompat.DeepSeekUnsigned {
 			headers += "\n" + chatcompat.ModeHeader + ": " + chatcompat.DeepSeekUnsigned
 		}
@@ -55,5 +68,6 @@ func applyGatewayChatCompatibility(providerID string, env []string) ([]string, e
 	}
 	env = setEnvironmentValue(env, "CODEBUDDY_CUSTOM_HEADERS", headers)
 	env = unsetEnvironmentValue(env, chatcompat.ReasoningEnv)
-	return unsetEnvironmentValue(env, chatcompat.ContinuityEnv), nil
+	env = unsetEnvironmentValue(env, chatcompat.ContinuityEnv)
+	return unsetEnvironmentValue(env, chatcompat.ContinuityScopeEnv), nil
 }

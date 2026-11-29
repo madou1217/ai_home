@@ -81,6 +81,10 @@ type messageDTO struct {
 	RequestModelID        *string `json:"requestModelId"`
 	RequestModelName      *string `json:"requestModelName"`
 	TraceID               *string `json:"traceId"`
+	// Native WorkBuddy resume serializes display-only accounting snapshots.
+	// These are never trusted for routing, billing or upstream inference.
+	ClientUsage    json.RawMessage `json:"usage"`
+	ClientRawUsage json.RawMessage `json:"rawUsage"`
 	// WorkBuddy's visible reasoning alias is content, not attribution.
 	VendorReasoning *string `json:"reasoning"`
 	// Content 是字符串、null 或内容块数组。

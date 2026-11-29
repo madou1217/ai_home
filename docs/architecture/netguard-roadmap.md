@@ -215,7 +215,7 @@
 - [x] 失败交互：WebUI 弹窗“仍然启动 / 取消”；API `force:true` 继续并在响应中带 warning
 - [ ] 账号凭据与 Guard 可用性 preflight（账号侧/严格模式接入后）
 - [x] 入口可绑定 preflight：启动前对代理做 TCP + HTTP CONNECT canary（本机 mock：200→ok、502→down、拒连→down）
-- [ ] selector 候选可出网（当前仅由 Ensure 失败路径覆盖）
+- [x] selector 选中入口可出网：启动前对 Ensure 返回的 URL 做 CONNECT canary（与自定义 URL 同一路径）；候选预探测仍由 Ensure 自愈负责
 - [ ] 节点失效时提示“范围内换节点”，不静默换出口
 - [ ] WebUI/CLI 编辑与重置 LaunchProfile（当前仅启动成功自动更新）
 - [ ] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）

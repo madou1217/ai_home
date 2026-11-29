@@ -74,6 +74,7 @@ func buildWebUIPluginRoutesWithHostService(
 		{Pattern: "GET " + webuiruntimeapi.Path, Handler: runtimeHandler},
 		{Pattern: "POST " + webuiruntimeapi.OperatePath, Handler: runtimeHandler},
 		{Pattern: "POST " + webuiruntimeapi.LogsPath, Handler: runtimeHandler},
+		{Pattern: "GET " + webuiruntimeapi.LogsPath, Handler: runtimeHandler},
 		{Pattern: "GET " + webuiruntimeapi.ConfigPath, Handler: runtimeHandler},
 		// 旧 Node 公开插件入口：浏览器仍会请求 /v0/plugins/doctor，
 		// 与 /v1/management/webui/plugins/doctor 是同一处理器，只做路径重写。

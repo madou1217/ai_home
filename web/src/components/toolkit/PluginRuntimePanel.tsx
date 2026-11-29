@@ -241,6 +241,7 @@ export default function PluginRuntimePanel() {
               type={actionType(action)}
               danger={actionDanger(action)}
               icon={action.id === 'logs' ? <FileTextOutlined /> : undefined}
+              disableDebounce={action.id === 'logs'}
               loading={busy === `${instance.instanceId}:${action.id}`}
               onClick={() => void runAction(instance, action)}
             >

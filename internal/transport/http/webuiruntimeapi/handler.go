@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
@@ -68,6 +69,8 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		h.operate(response, request)
 	case request.Method == http.MethodPost && request.URL.Path == LogsPath:
 		h.logs(response, request)
+	case request.Method == http.MethodGet && request.URL.Path == LogsPath:
+		h.logs(response, request)
 	case request.Method == http.MethodGet && request.URL.Path == ConfigPath:
 		h.config(response, request)
 	default:
@@ -116,12 +119,16 @@ func (h *Handler) operate(response http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) logs(response http.ResponseWriter, request *http.Request) {
-	var payload struct {
+	payload := struct {
 		ContributionID string `json:"contributionId"`
 		InstanceID     string `json:"instanceId"`
 		Lines          int    `json:"lines"`
-	}
-	if !decodeBody(response, request, &payload) {
+	}{}
+	if request.Method == http.MethodGet {
+		payload.ContributionID = strings.TrimSpace(request.URL.Query().Get("contributionId"))
+		payload.InstanceID = strings.TrimSpace(request.URL.Query().Get("instanceId"))
+		payload.Lines, _ = strconv.Atoi(strings.TrimSpace(request.URL.Query().Get("lines")))
+	} else if !decodeBody(response, request, &payload) {
 		return
 	}
 	result, err := h.service.RuntimeInstanceLogs(request.Context(), payload.ContributionID, payload.InstanceID, payload.Lines)

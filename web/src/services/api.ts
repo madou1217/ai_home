@@ -3292,12 +3292,25 @@ export const toolkitAPI = {
     confirmed?: boolean;
     values?: Record<string, unknown>;
   }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; instance?: import('@/types').PluginRuntimeInstance } }> => {
-    const response = await api.post('/webui/runtime-instances/operate', input);
-    return response.data;
+    const response = await fetchAuthorizedWebUiResource('/v0/webui/runtime-instances/operate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    if (!response.ok) throw new Error(`运行态操作失败（HTTP ${response.status}）`);
+    return response.json();
   },
   getPluginRuntimeLogs: async (input: { contributionId: string; instanceId: string; lines?: number }): Promise<{ ok: boolean; logs: { instanceId: string; logPath?: string; lines: string[] } }> => {
-    const response = await api.post('/webui/runtime-instances/logs', input);
-    return response.data;
+    const params = new URLSearchParams({
+      contributionId: input.contributionId,
+      instanceId: input.instanceId,
+      lines: String(input.lines || 100)
+    });
+    const response = await fetchAuthorizedWebUiResource(`/v0/webui/runtime-instances/logs?${params.toString()}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error(`日志读取失败（HTTP ${response.status}）`);
+    return response.json();
   },
   getPluginRuntimeConfig: async (pluginId: string, instanceId: string): Promise<{ ok: boolean; config: import('@/types').PluginRuntimeConfig }> => {
     const response = await api.get('/webui/runtime-instances/config', { params: { pluginId, instanceId } });

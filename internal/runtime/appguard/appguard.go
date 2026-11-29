@@ -103,8 +103,8 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 	}
 	command := exec.Command(binary, args...)
 	command.Env = append(os.Environ(), "AIH_NETGUARD_BACKEND="+backend)
-	if backend == "wfp" {
-		// Strict desktop apps rarely accept proxy flags; let the WFP guard
+	if backend == "wfp" || backend == "cgroup" {
+		// Strict desktop apps rarely accept proxy flags; let the platform guard
 		// redirect their TCP transparently to this instance's proxy.
 		command.Env = append(command.Env, "AIH_NETGUARD_TRANSPARENT=1")
 	}

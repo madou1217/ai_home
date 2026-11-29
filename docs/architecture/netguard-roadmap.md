@@ -189,7 +189,8 @@
 - [x] 特权 helper（sudo -n mkdir/tee/nft）与清理路径
 - [x] Linux Guard 代码：cgroupv2 level 2 匹配，loopback 放行、外部 drop
 - [x] 真机：目标进程外网 timeout、loopback 200、其他进程 301
-- [deferred] per-instance 透明 TCP 重定向（当前为阻断；App 需使用代理）
+- [x] per-instance 透明 TCP 重定向：nft nat OUTPUT 按 `socket cgroupv2` 匹配 → 本实例 relay → 代理 CONNECT（colima 真机：client `OK`、代理 `CONNECT 198.18.1.113:80`；非目标进程 `TimeoutError` 不被重定向）
+- [x] 多实例不同代理：两个 cgroup/relay/代理，A→`.113`、B→`.114`，无串流
 - [deferred] 外部 UDP/QUIC/DNS 策略（cgroup 规则会 drop；系统 resolver 旁路待验证）
 - [deferred] CLI strict 四家真实 API 验收
 - [x] Linux GUI 进程树验收：Xvfb + xterm 真机，已有子进程显式加入 cgroup；代理 200、直连超时、guard pids=3
@@ -281,7 +282,7 @@
 | Windows per-instance GUI（JP/SG） | WFP per-PID v4/v6 透明重定向、UDP fail-closed、内核生命周期、suspended 首连竞态均 VM 通过；待宿主机 GUI 真机 | 95% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
 | macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
-| Linux CLI/GUI strict | cgroup 阻断 + Xvfb GUI 进程树真机通过 | 35% | 🚧 Phase 4 |
+| Linux CLI/GUI strict | cgroup 阻断 + 透明 TCP 重定向（单/双实例、非目标隔离）真机通过；Xvfb GUI 曾通过 | 75% | 🚧 Phase 4 |
 | DNS Guard | Linux redirect→DoH 真机通过 | 30% | 🚧 Phase 5 |
 | LaunchProfile / preflight | App Desk 持久化+预填+代理预检真机通过 | 50% | 🚧 Phase 6 |
 | 统一实例台账 / 可观测 | App Desk Guard + Provider open-app/原生 CLI 台账 | 65% | 🚧 Phase 7 |

@@ -26,13 +26,18 @@ const linuxCgroupRoot = "/sys/fs/cgroup/aih-netguard"
 type LinuxGuard struct {
 	options Options
 
-	mu        sync.Mutex
-	id        string
-	cgroup    string
-	table     string
-	started   bool
-	protected int
-	dnsBridge *DoHBridge
+	mu            sync.Mutex
+	id            string
+	cgroup        string
+	table         string
+	started       bool
+	protected     int
+	dnsBridge     *DoHBridge
+	redirectV4    net.Listener
+	redirectV6    net.Listener
+	redirectPort4 uint16
+	redirectPort6 uint16
+	natTable      string
 }
 
 // NewLinuxGuard creates a Linux strict guard.
@@ -126,6 +131,12 @@ func (guard *LinuxGuard) Start(ctx context.Context) error {
 			return fmt.Errorf("安装 nft 规则失败: %w", err)
 		}
 	}
+	if linuxTransparentEnabled() {
+		if err := guard.startTransparentRedirect(ctx, path); err != nil {
+			_ = sudoRun(context.Background(), "nft", "delete", "table", "inet", guard.table)
+			return err
+		}
+	}
 	guard.started = true
 	return nil
 }
@@ -182,6 +193,7 @@ func (guard *LinuxGuard) Stop(ctx context.Context) error {
 		_ = guard.dnsBridge.Close()
 		guard.dnsBridge = nil
 	}
+	guard.stopTransparentRedirect()
 	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table+"_dns")
 	_ = sudoRun(ctx, "nft", "delete", "table", "inet", guard.table)
 	_ = sudoRun(ctx, "rmdir", guard.cgroup)

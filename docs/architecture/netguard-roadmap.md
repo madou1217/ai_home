@@ -217,7 +217,8 @@
 - [x] 入口可绑定 preflight：启动前对代理做 TCP + HTTP CONNECT canary（本机 mock：200→ok、502→down、拒连→down）
 - [x] selector 选中入口可出网：启动前对 Ensure 返回的 URL 做 CONNECT canary（与自定义 URL 同一路径）；候选预探测仍由 Ensure 自愈负责
 - [ ] 节点失效时提示“范围内换节点”，不静默换出口
-- [ ] WebUI/CLI 编辑与重置 LaunchProfile（当前仅启动成功自动更新）
+- [x] CLI 查看/编辑/重置 LaunchProfile：`aih app --profile <id> [--network-mode …] [--proxy|--proxy-url …]`、`--forget-profile`（隔离 home 实测：missing→保存→读取→重置）
+- [ ] WebUI 编辑与重置 LaunchProfile（启动成功自动更新已有；页面操作待做）
 - [ ] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）
 
 ---

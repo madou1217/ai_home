@@ -203,3 +203,139 @@ func listManagedResources(aiHome, kind string) []namedChoice {
 	})
 	return choices
 }
+
+// aihPluginControlState 是 plugins.control.v1 里补全需要的只读投影。
+type aihPluginControlState struct {
+	Installed []struct {
+		PluginID string `json:"pluginId"`
+		Version  string `json:"version"`
+		Manifest struct {
+			Contributes []struct {
+				ID         string `json:"id"`
+				Capability string `json:"capability"`
+			} `json:"contributes"`
+		} `json:"manifest"`
+	} `json:"installed"`
+	Instances []struct {
+		InstanceID string `json:"instanceId"`
+		PluginID   string `json:"pluginId"`
+		Version    string `json:"version"`
+		Enabled    bool   `json:"enabled"`
+	} `json:"instances"`
+}
+
+// readAIHPluginControlState 只读复刻 pluginhost 的控制状态视图：
+// 候选来自已安装版本与实例；插件宿主没启动也能补全。
+func readAIHPluginControlState(aiHome string) aihPluginControlState {
+	var state aihPluginControlState
+	withReadDB(aiHome, func(database *sql.DB) {
+		var raw string
+		if err := database.QueryRow(
+			"SELECT value FROM app_kv WHERE key = ?", "plugins.control.v1").Scan(&raw); err != nil {
+			return
+		}
+		_ = json.Unmarshal([]byte(raw), &state)
+	})
+	return state
+}
+
+// listAIHPluginIDs 返回已安装插件 ID，按启用实例/版本排序描述。
+func listAIHPluginIDs(aiHome string) []namedChoice {
+	state := readAIHPluginControlState(aiHome)
+	versions := make(map[string][]string)
+	enabled := make(map[string]bool)
+	for _, item := range state.Installed {
+		id := strings.TrimSpace(item.PluginID)
+		if id == "" {
+			continue
+		}
+		version := strings.TrimSpace(item.Version)
+		if version != "" {
+			versions[id] = append(versions[id], version)
+		} else {
+			versions[id] = versions[id]
+		}
+	}
+	for _, instance := range state.Instances {
+		id := strings.TrimSpace(instance.PluginID)
+		if id == "" {
+			continue
+		}
+		if instance.Enabled {
+			enabled[id] = true
+		}
+	}
+	choices := make([]namedChoice, 0, len(versions))
+	for id, list := range versions {
+		sort.Strings(list)
+		parts := make([]string, 0, 3)
+		if len(list) > 0 {
+			parts = append(parts, "v"+list[len(list)-1])
+		}
+		if enabled[id] {
+			parts = append(parts, "enabled")
+		} else {
+			parts = append(parts, "installed")
+		}
+		choices = append(choices, namedChoice{Value: id, Description: strings.Join(parts, " · ")})
+	}
+	sort.Slice(choices, func(left, right int) bool { return choices[left].Value < choices[right].Value })
+	return choices
+}
+
+// listAIHPluginInstances 返回实例 ID（disable 的取值）。
+func listAIHPluginInstances(aiHome string) []namedChoice {
+	state := readAIHPluginControlState(aiHome)
+	choices := make([]namedChoice, 0, len(state.Instances))
+	for _, instance := range state.Instances {
+		id := strings.TrimSpace(instance.InstanceID)
+		if id == "" {
+			continue
+		}
+		parts := make([]string, 0, 3)
+		if pluginID := strings.TrimSpace(instance.PluginID); pluginID != "" {
+			parts = append(parts, pluginID)
+		}
+		if version := strings.TrimSpace(instance.Version); version != "" {
+			parts = append(parts, "v"+version)
+		}
+		parts = append(parts, map[bool]string{true: "enabled", false: "disabled"}[instance.Enabled])
+		choices = append(choices, namedChoice{Value: id, Description: strings.Join(parts, " · ")})
+	}
+	sort.Slice(choices, func(left, right int) bool { return choices[left].Value < choices[right].Value })
+	return choices
+}
+
+// listAIHPluginContributions 返回所有已安装版本声明的 contributionId（call 的取值）。
+func listAIHPluginContributions(aiHome string) []namedChoice {
+	state := readAIHPluginControlState(aiHome)
+	seen := make(map[string]struct{})
+	choices := make([]namedChoice, 0, 64)
+	for _, item := range state.Installed {
+		pluginID := strings.TrimSpace(item.PluginID)
+		version := strings.TrimSpace(item.Version)
+		for _, contribution := range item.Manifest.Contributes {
+			id := strings.TrimSpace(contribution.ID)
+			if id == "" {
+				continue
+			}
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			parts := make([]string, 0, 3)
+			if capability := strings.TrimSpace(contribution.Capability); capability != "" {
+				parts = append(parts, capability)
+			}
+			if pluginID != "" {
+				parts = append(parts, pluginID)
+			}
+			if version != "" {
+				parts = append(parts, "v"+version)
+			}
+			choices = append(choices, namedChoice{Value: id, Description: strings.Join(parts, " · ")})
+		}
+	}
+	sort.Slice(choices, func(left, right int) bool { return choices[left].Value < choices[right].Value })
+	return choices
+}

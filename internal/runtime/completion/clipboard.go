@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	clipboardCandidateLimit       = 20
-	clipboardDescriptionMaxRunes  = 60
-	clipboardCompletionTimeout    = 500 * time.Millisecond
+	clipboardCandidateLimit      = 20
+	clipboardDescriptionMaxRunes = 60
+	clipboardCompletionTimeout   = 500 * time.Millisecond
 )
 
 // listClipboardCandidates reads the most recent 20 non-deleted clipboard items from aih.db.

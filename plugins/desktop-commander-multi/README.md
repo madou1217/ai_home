@@ -105,6 +105,38 @@ aih plugin call aih.desktop-commander.remote.command \
 同一个账号可以同时登录多个不同的 Desktop Commander 账号：它们各自有独立
 `device.json` 与 MQTT 证书，互不影响；共享本地设置与缓存。
 
+
+## 3.1 代理配置（登录自动使用）
+
+插件配置里的 `proxyUrl` 会同时用于两处：
+
+1. remote 子进程：注入 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY`，
+   并设置 `NODE_USE_ENV_PROXY=1`，让 Node fetch / Supabase 也走代理；
+2. 登录浏览器：macOS 上临时把系统 HTTP/HTTPS 代理指向同一入口，授权完成、
+   监督进程退出或超时后自动恢复原设置。
+
+```bash
+aih plugin enable aih.desktop-commander.remote \
+  --config-json '{
+    "desktopCommanderVersion":"0.3.4",
+    "proxyUrl":"http://127.0.0.1:6152",
+    "loginSystemProxy":true,
+    "systemProxyService":"Wi-Fi"
+  }' --accept-permissions
+```
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `proxyUrl` | 空 | HTTP 代理；为空则完全不使用代理 |
+| `proxyBypass` | `127.0.0.1,localhost,::1` | `NO_PROXY` 与系统代理绕过列表 |
+| `loginSystemProxy` | `true` | 登录时临时接管系统代理 |
+| `systemProxyService` | `Wi-Fi` | `networksetup -listallnetworkservices` 中的名称 |
+| `systemProxyForce` | `false` | 已有其它系统代理时也强制接管 |
+| `loginProxyTimeoutMs` | `900000` | 授权等待上限，超时自动恢复 |
+
+系统代理的写入/恢复由 detached `proxy-watch.mjs` 负责：即使插件宿主重启，
+授权成功或 15 分钟超时后也会恢复，不会长期占用系统代理。
+
 ## 4. 状态含义
 
 | state | 含义 |

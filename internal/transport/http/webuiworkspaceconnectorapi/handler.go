@@ -622,7 +622,8 @@ func statusForCode(code string) int {
 	case remoteconnector.CodeWorkspaceNotFound, remoteconnector.CodePathNotFound, remoteconnector.CodeJobNotFound,
 		remoteconnector.CodeApprovalNotFound:
 		return http.StatusNotFound
-	case remoteconnector.CodeWorkspaceRevoked, remoteconnector.CodeWorkspaceOffline,
+	case remoteconnector.CodeStaleHandle, remoteconnector.CodeMountLimit,
+		remoteconnector.CodeWorkspaceRevoked, remoteconnector.CodeWorkspaceOffline,
 		remoteconnector.CodeVersionConflict, remoteconnector.CodeWorkspaceLimit,
 		remoteconnector.CodeJobLimit, remoteconnector.CodeApprovalRequired,
 		remoteconnector.CodeApprovalDenied, remoteconnector.CodeApprovalExpired,

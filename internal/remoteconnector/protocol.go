@@ -18,6 +18,8 @@ const (
 	MessageError         = "error"
 	MessageGoodbye       = "goodbye"
 
+	OperationRemoteFSStat   = "workspace.remotefs.stat"
+	OperationRemoteFSRead   = "workspace.remotefs.read"
 	OperationReadFile       = "workspace.read_file"
 	OperationWriteFile      = "workspace.write_file"
 	OperationListDirectory  = "workspace.list_directory"
@@ -35,6 +37,8 @@ const (
 )
 
 const (
+	CapabilityRemoteFSMount = "workspace.remotefs.mount.v1"
+	CapabilityRemoteFSRead  = "workspace.remotefs.read.v1"
 	CapabilityReadFile      = "workspace.read_file"
 	CapabilityWriteFile     = "workspace.write_file"
 	CapabilityListDirectory = "workspace.list_directory"
@@ -50,6 +54,8 @@ const (
 // Capabilities is a positive declaration. The server must still enforce the
 // operation policy; this field is not an authorization grant by itself.
 type Capabilities struct {
+	RemoteFSMount bool     `json:"remoteFSMount,omitempty"`
+	RemoteFSRead  bool     `json:"remoteFSRead,omitempty"`
 	ReadFile      bool     `json:"readFile"`
 	WriteFile     bool     `json:"writeFile"`
 	ListDirectory bool     `json:"listDirectory"`
@@ -67,7 +73,13 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 	if len(capabilities.Names) > 0 {
 		return append([]string(nil), capabilities.Names...)
 	}
-	result := make([]string, 0, 9)
+	result := make([]string, 0, 11)
+	if capabilities.RemoteFSMount {
+		result = append(result, CapabilityRemoteFSMount)
+	}
+	if capabilities.RemoteFSRead {
+		result = append(result, CapabilityRemoteFSRead)
+	}
 	if capabilities.ReadFile {
 		result = append(result, CapabilityReadFile)
 	}

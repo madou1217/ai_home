@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madou1217/ai_home/internal/adapters/remotefs"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
@@ -70,6 +71,7 @@ type Session struct {
 type Connector struct {
 	ws        *websocket.Conn
 	fs        *filesystem
+	mount     *remotefs.Authority
 	jobs      *jobManager
 	approvals *approvalManager
 	agentACP  *agentACPManager
@@ -130,7 +132,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	commands := !config.DisableCommand
 	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != ""
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		ReadFile: true, WriteFile: true, ListDirectory: true, Search: true,
+		RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: true, ListDirectory: true, Search: true,
 		RunCommand: commands, Approval: commands,
 		StartJob: commands, WatchJob: commands, InterruptJob: commands,
 		AgentACP: agentACPEnabled,
@@ -188,9 +190,20 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		Label: config.Label, Platform: runtime.GOOS,
 		Capabilities: remoteconnector.NormalizeCapabilities(accepted.Capabilities),
 	}
+	var mount *remotefs.Authority
+	if session.Capabilities.RemoteFSMount {
+		mount, err = remotefs.NewAuthority(files.sandbox.root)
+		if err != nil {
+			closeOnError()
+			return nil, fmt.Errorf("open remote filesystem authority: %w", err)
+		}
+	}
 	if config.OnSession != nil {
 		if err := config.OnSession(session); err != nil {
 			closeOnError()
+			if mount != nil {
+				mount.Close()
+			}
 			return nil, fmt.Errorf("persist workspace connector session: %w", err)
 		}
 	}
@@ -200,7 +213,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		agentACP = newAgentACPManager(files.sandbox.root, config.AgentCommand)
 	}
 	return &Connector{
-		ws: ws, fs: files, jobs: newJobManager(files, config.StateDir, executable),
+		ws: ws, fs: files, mount: mount, jobs: newJobManager(files, config.StateDir, executable),
 		approvals: newApprovalManager(config.ApprovalMode), agentACP: agentACP,
 		config: config, session: session,
 	}, nil
@@ -263,6 +276,9 @@ func (connector *Connector) Serve(ctx context.Context) error {
 	defer func() {
 		cancel()
 		workers.Wait()
+		if connector.mount != nil {
+			connector.mount.Close()
+		}
 		if connector.agentACP != nil {
 			connector.agentACP.closeAll()
 		}
@@ -381,6 +397,17 @@ func (connector *Connector) execute(ctx context.Context, request remoteconnector
 }
 
 func (connector *Connector) dispatch(ctx context.Context, request remoteconnector.Message) (any, error) {
+	if remoteconnector.IsMountReadOperation(request.Operation) {
+		if connector.mount == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote mount reads are not granted")
+		}
+		result, err := connector.mount.Execute(ctx, request.Operation, request.Payload)
+		return result, remoteFSError(err)
+	}
+	if (request.Operation == remoteconnector.OperationRemoteFSStat || request.Operation == remoteconnector.OperationRemoteFSRead) &&
+		!remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote filesystem reads are not granted")
+	}
 	if err := connector.approvalGate(request); err != nil {
 		return nil, err
 	}
@@ -432,6 +459,9 @@ func (connector *Connector) Close() {
 	_ = connector.ws.Write(writeCtx, websocket.MessageText, goodbye)
 	cancel()
 	_ = connector.ws.Close(websocket.StatusNormalClosure, "client_stop")
+	if connector.mount != nil {
+		connector.mount.Close()
+	}
 }
 
 func writeMessage(ctx context.Context, ws *websocket.Conn, message remoteconnector.Message, mutex *sync.Mutex) error {

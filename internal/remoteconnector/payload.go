@@ -102,6 +102,10 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 	}
 	for _, name := range capabilities.Names {
 		switch name {
+		case CapabilityRemoteFSMount:
+			capabilities.RemoteFSMount = true
+		case CapabilityRemoteFSRead:
+			capabilities.RemoteFSRead = true
 		case CapabilityReadFile:
 			capabilities.ReadFile = true
 		case CapabilityWriteFile:
@@ -134,6 +138,8 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 	allowed = NormalizeCapabilities(allowed)
 	declared = NormalizeCapabilities(declared)
 	result := Capabilities{
+		RemoteFSMount: allowed.RemoteFSMount && declared.RemoteFSMount && allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile && allowed.ListDirectory && declared.ListDirectory,
+		RemoteFSRead:  allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile,
 		ReadFile:      allowed.ReadFile && declared.ReadFile,
 		WriteFile:     allowed.WriteFile && declared.WriteFile,
 		ListDirectory: allowed.ListDirectory && declared.ListDirectory,
@@ -154,6 +160,10 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
 	switch operation {
+	case OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
+		return capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
+	case OperationRemoteFSStat, OperationRemoteFSRead:
+		return capabilities.RemoteFSRead && capabilities.ReadFile
 	case OperationReadFile:
 		return capabilities.ReadFile
 	case OperationWriteFile:

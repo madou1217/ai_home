@@ -339,6 +339,78 @@ class _V15InspectorColorSwatch(Gtk.Widget):
         snapshot.restore()
 
 
+class _V15InspectorToolbarRow(Gtk.Widget):
+    """Deterministic Inspector top bar that reserves fixed width for all 4 action icons.
+
+    Compresses/ellipsizes the left type label first so `eye / pin / edit / trash`
+    can NEVER clip off the right edge (including at 1004px minimum window width),
+    and stacks onto two rows automatically if allocated narrower than 219px.
+    """
+
+    def __init__(self, left_box: Gtk.Widget, actions_box: Gtk.Widget, actions_width: int, row_height: int) -> None:
+        super().__init__()
+        self.set_hexpand(True)
+        self.set_vexpand(False)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self._left: Optional[Gtk.Widget] = left_box
+        self._actions: Optional[Gtk.Widget] = actions_box
+        self._actions_w = int(actions_width)
+        self._row_h = int(row_height)
+        self._gap = 8
+        self._left.set_parent(self)
+        self._actions.set_parent(self)
+
+    def do_dispose(self) -> None:
+        if self._left is not None:
+            self._left.unparent()
+            self._left = None
+        if self._actions is not None:
+            self._actions.unparent()
+            self._actions = None
+        Gtk.Widget.do_dispose(self)
+
+    def _should_stack(self, avail_width: int) -> bool:
+        return avail_width > 0 and avail_width < (self._actions_w + self._gap + 68)
+
+    def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return (self._actions_w, self._actions_w + 120, -1, -1)
+        if self._should_stack(for_size):
+            stacked_h = 32 + 4 + 34
+            return (stacked_h, stacked_h, -1, -1)
+        return (self._row_h, self._row_h, -1, -1)
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if width <= 0 or height <= 0 or self._left is None or self._actions is None:
+            return
+        act_w = min(self._actions_w, width)
+        if self._should_stack(width):
+            row1_h = min(32, height)
+            row2_y = min(height, row1_h + 4)
+            row2_h = max(1, height - row2_y)
+            self._left.measure(Gtk.Orientation.HORIZONTAL, row1_h)
+            self._left.measure(Gtk.Orientation.VERTICAL, width)
+            self._left.allocate(width, row1_h, baseline, None)
+            self._actions.measure(Gtk.Orientation.HORIZONTAL, row2_h)
+            self._actions.measure(Gtk.Orientation.VERTICAL, act_w)
+            t_act = Gsk.Transform.new().translate(Graphene.Point().init(0.0, float(row2_y)))
+            self._actions.allocate(act_w, row2_h, baseline, t_act)
+            return
+
+        left_w = max(0, width - act_w - self._gap)
+        self._left.measure(Gtk.Orientation.HORIZONTAL, height)
+        self._left.measure(Gtk.Orientation.VERTICAL, left_w)
+        self._left.allocate(left_w, height, baseline, None)
+
+        act_h = min(int(V15LibTokens.Inspector.TOOLBAR_BUTTON_SIZE), height)
+        act_x = max(0.0, float(width - act_w))
+        act_y = max(0.0, (float(height) - float(act_h)) * 0.5)
+        self._actions.measure(Gtk.Orientation.HORIZONTAL, act_h)
+        self._actions.measure(Gtk.Orientation.VERTICAL, act_w)
+        t_act = Gsk.Transform.new().translate(Graphene.Point().init(act_x, act_y))
+        self._actions.allocate(act_w, act_h, baseline, t_act)
+
+
 # ---------------------------------------------------------------------------
 # Cardless Right Inspector Pane
 # ---------------------------------------------------------------------------
@@ -382,8 +454,6 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._is_dark = V15Motion.is_dark_theme()
         self._collapse_progress = 1.0
         self._locked_layout_width = float(V15LibTokens.Layout.INSPECTOR_MIN_WIDTH)
-        self._toolbar_wrapped = False
-        self._toolbar_wrap_idle_id = 0
 
         self._selected_items: list[ClipboardItem] = []
         self._active_item: Optional[ClipboardItem] = None
@@ -398,15 +468,13 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._inner.set_parent(self)
 
-        # 1. Top 48px toolbar (auto-wraps action buttons onto a second row below 260px so
-        #    all 4 icons — 预览 / 固定 / 编辑 / 移除 — are NEVER clipped)
-        self._toolbar_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self._toolbar_wrap.set_margin_start(int(ins.TOOLBAR_PADDING_H))
-        self._toolbar_wrap.set_margin_end(int(ins.TOOLBAR_PADDING_H))
-
-        self._toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._toolbar.set_size_request(-1, int(ins.TOOLBAR_HEIGHT))
-        self._toolbar.set_valign(Gtk.Align.CENTER)
+        # 1. Top 48px toolbar: deterministic fixed-width 4-icon container on the right
+        #    (预览 / 固定 / 编辑 / 移除); left type label compresses/ellipsizes first so
+        #    all 4 icons stay 100% visible at 1004px and narrower windows.
+        self._left_type_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._left_type_box.set_valign(Gtk.Align.CENTER)
+        self._left_type_box.set_hexpand(True)
+        self._left_type_box.set_overflow(Gtk.Overflow.HIDDEN)
 
         self._type_glyph = V15GlyphWidget(size=ins.TOOLBAR_TYPE_GLYPH_SIZE, action_name="file", color=V15LibTokens.LIGHT.muted)
         self._type_lbl = Gtk.Label(label="预览")
@@ -415,11 +483,18 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._type_lbl.set_hexpand(True)
         self._type_lbl.set_single_line_mode(True)
         self._type_lbl.set_width_chars(1)
+        self._type_lbl.set_max_width_chars(12)
         self._type_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._left_type_box.append(self._type_glyph)
+        self._left_type_box.append(self._type_lbl)
 
+        actions_w = 4 * int(ins.TOOLBAR_BUTTON_SIZE) + 3 * int(ins.TOOLBAR_GAP)
         self._actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(ins.TOOLBAR_GAP))
         self._actions_box.set_valign(Gtk.Align.CENTER)
+        self._actions_box.set_halign(Gtk.Align.END)
         self._actions_box.set_hexpand(False)
+        self._actions_box.set_homogeneous(True)
+        self._actions_box.set_size_request(actions_w, int(ins.TOOLBAR_BUTTON_SIZE))
         self._preview_btn = V15LibIconButton(
             "eye",
             size=int(ins.TOOLBAR_BUTTON_SIZE),
@@ -456,11 +531,15 @@ class V15LibraryInspectorView(Gtk.Widget):
         for btn in (self._preview_btn, self._pin_btn, self._edit_btn, self._delete_btn):
             self._actions_box.append(btn)
 
-        self._toolbar.append(self._type_glyph)
-        self._toolbar.append(self._type_lbl)
-        self._toolbar.append(self._actions_box)
-        self._toolbar_wrap.append(self._toolbar)
-        self._inner.append(self._toolbar_wrap)
+        self._toolbar = _V15InspectorToolbarRow(
+            self._left_type_box,
+            self._actions_box,
+            actions_width=actions_w,
+            row_height=int(ins.TOOLBAR_HEIGHT),
+        )
+        self._toolbar.set_margin_start(int(ins.TOOLBAR_PADDING_H))
+        self._toolbar.set_margin_end(int(ins.TOOLBAR_PADDING_H))
+        self._inner.append(self._toolbar)
 
         # 1px functional divider under toolbar
         self._top_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -513,37 +592,10 @@ class V15LibraryInspectorView(Gtk.Widget):
 
     def do_dispose(self) -> None:
         self._render_token += 1
-        if self._toolbar_wrap_idle_id:
-            try:
-                GLib.source_remove(self._toolbar_wrap_idle_id)
-            except Exception:
-                pass
-            self._toolbar_wrap_idle_id = 0
         if self._inner is not None:
             self._inner.unparent()
             self._inner = None  # type: ignore[assignment]
         Gtk.Widget.do_dispose(self)
-
-    def _apply_toolbar_wrap_state(self) -> bool:
-        self._toolbar_wrap_idle_id = 0
-        if self._inner is None:
-            return False
-        parent = self._actions_box.get_parent()
-        if self._toolbar_wrapped:
-            if parent is self._toolbar:
-                self._toolbar.remove(self._actions_box)
-                self._actions_box.set_halign(Gtk.Align.START)
-                self._actions_box.set_margin_bottom(8)
-                self._toolbar.set_size_request(-1, 36)
-                self._toolbar_wrap.append(self._actions_box)
-        else:
-            if parent is self._toolbar_wrap:
-                self._toolbar_wrap.remove(self._actions_box)
-                self._actions_box.set_halign(Gtk.Align.END)
-                self._actions_box.set_margin_bottom(0)
-                self._toolbar.set_size_request(-1, int(V15LibTokens.Inspector.TOOLBAR_HEIGHT))
-                self._toolbar.append(self._actions_box)
-        return False
 
     def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
         if self._inner is None or width <= 0 or height <= 0:
@@ -556,28 +608,11 @@ class V15LibraryInspectorView(Gtk.Widget):
         else:
             inner_w = max(width, int(round(self._locked_layout_width)))
 
-        should_wrap = inner_w < 284
-        if should_wrap != self._toolbar_wrapped:
-            self._toolbar_wrapped = should_wrap
-            if not self._toolbar_wrap_idle_id:
-                self._toolbar_wrap_idle_id = GLib.idle_add(
-                    self._apply_toolbar_wrap_state,
-                    priority=GLib.PRIORITY_DEFAULT,
-                )
-
-        min_w, _, _, _ = self._inner.measure(Gtk.Orientation.HORIZONTAL, height)
-        alloc_w = max(inner_w, min_w) if self._collapse_progress < 0.99 else inner_w
-        if self._collapse_progress >= 0.99 and min_w > inner_w and not self._toolbar_wrapped:
-            self._toolbar_wrapped = True
-            if not self._toolbar_wrap_idle_id:
-                self._toolbar_wrap_idle_id = GLib.idle_add(
-                    self._apply_toolbar_wrap_state,
-                    priority=GLib.PRIORITY_DEFAULT,
-                )
-        self._inner.measure(Gtk.Orientation.VERTICAL, alloc_w)
+        self._inner.measure(Gtk.Orientation.HORIZONTAL, height)
+        self._inner.measure(Gtk.Orientation.VERTICAL, inner_w)
         shift_x = (1.0 - self._collapse_progress) * V15LibTokens.Layout.PANE_COLLAPSE_SHIFT_X
         t = Gsk.Transform.new().translate(Graphene.Point().init(shift_x, 0.0)) if abs(shift_x) > 0.1 else None
-        self._inner.allocate(alloc_w, height, baseline, t)
+        self._inner.allocate(inner_w, height, baseline, t)
 
     def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
         if orientation == Gtk.Orientation.HORIZONTAL:

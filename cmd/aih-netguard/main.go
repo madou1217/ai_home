@@ -23,6 +23,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "exec" {
 		os.Exit(runSandboxExec(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		os.Exit(runServe(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "capabilities" {
 		encoded, err := json.MarshalIndent(netguard.DescribeCapabilities(), "", "  ")
 		if err != nil {

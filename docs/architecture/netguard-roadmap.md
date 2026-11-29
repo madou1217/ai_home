@@ -134,7 +134,8 @@
 - [x] IPv6：V6 外部连接按受管 PID 阻断，且透明重定向到独立 `[::1]` relay（VM：客户端连 `fe80::1:80` → guard accept `[::1]` → proxy `CONNECT [fe80::1]:80`）
 - [x] 内核侧 PID 生命周期：`PsSetCreateProcessNotifyRoutineEx` 在进程退出时立即删除其 PID 桶与 redirect 表项，PID 复用不再依赖 250ms 用户态 prune（构建必须 `/INTEGRITYCHECK`，否则注册返回 `STATUS_ACCESS_DENIED`）
 - [x] 用户态控制面：每 guard 一份 owner PID 桶 + redirect ADD/DEL；Stop/进程 prune 同步清理
-- [deferred] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
+- [x] 常驻控制服务：`aih-netguard serve --listen 127.0.0.1:<port> --token-file <f>`，单进程持有平台驱动，loopback JSON 行协议（token 鉴权）支持 attach/detach/status/shutdown；VM 实测 attach→wfp active/pids=1、客户端流量经代理、detach 后 running 为空
+- [deferred] appguard 切换为常驻服务客户端（当前仍按实例 spawn）
 - [deferred] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）
 - [deferred] EDR/杀软兼容测试
 - [x] 默认决策：WFP 驱动可用时优先，否则 WinDivert；App Desk 严格启动优先探测 WFP，并自动为 WFP guard 设置 `AIH_NETGUARD_TRANSPARENT=1`（GUI 应用无需配置代理参数）

@@ -38,6 +38,14 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | Linux | cgroup+nftables | true | true | true | false | true |
 | Windows（WFP 可用） | wfp | true | true | true | false | true |
 
+## 常驻 guard 服务（VM）
+
+- `aih-netguard serve --listen 127.0.0.1:18100 --token-file ...` 启动后单进程持有 WFP 驱动。
+- 控制协议 attach：响应 `active=true backend=wfp protectedPids=1`；status 返回 `running:["serve1"]`。
+- 受管客户端 `SERVE_CLIENT_OK`，proxy 记录 `CONNECT 198.18.1.109:80`。
+- detach 后 status 的 running 为空；shutdown 关闭服务。
+- 未接入 appguard（仍按实例 spawn）。
+
 ## 共享 launchflow（2026-11-29）
 
 - `internal/runtime/launchflow.Open/Record` 被 App Desk handler 与 `aih app` 同时使用。

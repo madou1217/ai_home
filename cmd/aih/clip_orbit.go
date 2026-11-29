@@ -88,6 +88,15 @@ func runClipOrbit(args []string, cmdRuntime commandRuntime) error {
 		_, _ = fmt.Fprintln(cmdRuntime.stdout, name+" "+strings.Join(launchArgs, " "))
 		return nil
 	}
+	// Windows: the V15 rail is its own process; a toggle closes the running
+	// instance instead of spawning a second overlapping rail.
+	if options.toggle && native && runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(name), "aih-lumen.exe") {
+		kill := exec.Command("taskkill", "/IM", "aih-lumen.exe", "/F")
+		hideChildWindow(kill)
+		if kill.Run() == nil {
+			return nil
+		}
+	}
 	release, locked := acquireOrbitLaunchLock(cmdRuntime)
 	if locked {
 		defer release()

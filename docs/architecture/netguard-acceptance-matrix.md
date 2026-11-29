@@ -54,8 +54,8 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 
 ## VM 性能与 Defender（2026-11-29）
 
-- 500 个受管连接经 WFP 重定向到 request-aware mock 代理：`ok=500 fail=0`，总 1435ms，平均 2.9ms。
-- Guard 进程：工作集 51.6MB，CPU 0.7s（500 请求期间；50 请求时为 11.1MB/0.2s）。
+- 2000 个受管连接经 WFP 重定向到 request-aware mock 代理：`ok=2000 fail=0`，总 4387ms，平均 2.2ms。
+- Guard 进程：工作集 12.6MB，CPU 2.4s（2000 请求期间）。500 请求时曾瞬时到 51.6MB，随后回落；无随请求线性增长。
 - `Get-MpComputerStatus`: `AntivirusEnabled=True, RealTimeProtectionEnabled=True`。
 - 未覆盖第三方 EDR、长时间稳定性与最大吞吐。
 

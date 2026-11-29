@@ -44,7 +44,8 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 控制协议 attach：响应 `active=true backend=wfp protectedPids=1`；status 返回 `running:["serve1"]`。
 - 受管客户端 `SERVE_CLIENT_OK`，proxy 记录 `CONNECT 198.18.1.109:80`。
 - detach 后 status 的 running 为空；shutdown 关闭服务。
-- 未接入 appguard（仍按实例 spawn）。
+- appguard 已接入：VM harness 中 `StartWithStatus` 返回 serve PID、`backend=wfp`、`serve=true`；`Running=[probe]`；受管客户端 `APP_CLIENT_OK`；`StopInstance` detach 后 `Running=[]`。
+- serve 进程被强杀后，内核进程通知会删除其 Owner PID 集合与 Target 对应的 redirect 表项：随后 `wfpstat` 为 `count=0 redirects=0`。
 
 ## 共享 launchflow（2026-11-29）
 

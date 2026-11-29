@@ -435,6 +435,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	earlyPID := 0
 	earlyDNSMode := ""
 	earlyDNSAddr := ""
+	earlyGuardInstanceID := ""
 	if strictMode && !sandboxGUI && runtime.GOOS == "windows" {
 		launchOptions.HoldFor = func(pid int) error {
 			logPath := ""
@@ -456,6 +457,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			earlyPID = pid
 			earlyGuardPID = result.PID
 			earlyGuardBackend = result.Backend
+			earlyGuardInstanceID = result.InstanceID
 			earlyDNSMode = string(result.Status.DNSMode)
 			earlyDNSAddr = result.Status.DNSAddr
 			return nil
@@ -470,7 +472,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	mode, err := handler.launcher.OpenWithProxy(request.Context(), app, launchOptions)
 	if err != nil {
 		if earlyGuardPID != 0 {
-			appguard.Stop(earlyGuardPID)
+			appguard.StopInstance(handler.aiHomeDir, earlyGuardInstanceID, earlyGuardPID)
 		}
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "launch_failed", "message": err.Error()})
 		return
@@ -491,7 +493,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	}, mode)
 	if recordErr != nil {
 		if earlyGuardPID != 0 {
-			appguard.Stop(earlyGuardPID)
+			appguard.StopInstance(handler.aiHomeDir, earlyGuardInstanceID, earlyGuardPID)
 		}
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "record_failed", "message": recordErr.Error()})
 		return
@@ -973,7 +975,7 @@ func (handler *Handler) startGuard(instance appsessions.Instance) (appsessions.I
 	instance.DNSMode = string(result.Status.DNSMode)
 	instance.DNSAddr = result.Status.DNSAddr
 	if err := appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, result.PID, result.Backend, ""); err != nil {
-		appguard.Stop(result.PID)
+		appguard.StopInstance(handler.aiHomeDir, result.InstanceID, result.PID)
 		instance.GuardPID = 0
 		instance.GuardBackend = ""
 		instance.GuardActive = false

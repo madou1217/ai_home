@@ -8,6 +8,7 @@
 package appguard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/guardserve"
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
 )
 
@@ -46,6 +48,9 @@ type StartResult struct {
 	PID     int
 	Backend string
 	Status  netguard.GuardStatus
+	// Serve marks a resident-guard attachment; InstanceID is the detach key.
+	Serve      bool
+	InstanceID string
 }
 
 // Available reports whether the guard can run on this platform right now.
@@ -100,6 +105,21 @@ func StartWithStatus(spec Spec) (StartResult, error) {
 	statusPath := strings.TrimSpace(spec.StatusPath)
 	if statusPath != "" {
 		args = append(args, "--status-file", statusPath)
+	}
+	// A resident guard is shared by every instance of this AIH home. It is the
+	// default for drivers that support multi-owner attachments; set
+	// AIH_NETGUARD_SERVE=0 to fall back to one process per launch.
+	if (backend == "wfp" || backend == "cgroup") && os.Getenv("AIH_NETGUARD_SERVE") != "0" {
+		env := append(os.Environ(), "AIH_NETGUARD_BACKEND="+backend)
+		if state, ensureErr := guardserve.Ensure(context.Background(), spec.AIHomeDir, binary, env); ensureErr == nil {
+			instanceID := strings.TrimSpace(spec.InstanceID)
+			if instanceID == "" {
+				instanceID = fmt.Sprintf("pid-%d-%d", spec.RootPID, time.Now().UnixNano())
+			}
+			if status, attachErr := guardserve.Attach(context.Background(), state, instanceID, spec.RootPID, strings.TrimSpace(spec.ProxyURL)); attachErr == nil {
+				return StartResult{PID: state.PID, Backend: status.Backend, Status: status, Serve: true, InstanceID: instanceID}, nil
+			}
+		}
 	}
 	command := exec.Command(binary, args...)
 	command.Env = append(os.Environ(), "AIH_NETGUARD_BACKEND="+backend)
@@ -235,6 +255,20 @@ func backendFor(binary string) (string, error) {
 	default:
 		return "", ErrUnsupported
 	}
+}
+
+// StopInstance detaches one instance from a resident guard, or terminates a
+// per-launch guard process. Callers that know the instance id should prefer
+// this over Stop so a shared serve process is not killed for one instance.
+func StopInstance(homeDir, instanceID string, guardPID int) {
+	if guardPID <= 0 {
+		return
+	}
+	if state, ok := guardserve.Read(homeDir); ok && state.PID == guardPID && strings.TrimSpace(instanceID) != "" {
+		_ = guardserve.Detach(context.Background(), state, instanceID)
+		return
+	}
+	Stop(guardPID)
 }
 
 // Stop terminates a guard process started by Start. It is a no-op for 0.

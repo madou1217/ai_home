@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -47,6 +48,7 @@ func runServe(arguments []string) int {
 	flags.SetOutput(os.Stderr)
 	listen := flags.String("listen", "127.0.0.1:0", "loopback control address")
 	tokenFile := flags.String("token-file", "", "file to write the control token")
+	stateFile := flags.String("state-file", "", "file to publish pid/endpoint/token")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
@@ -81,6 +83,18 @@ func runServe(arguments []string) int {
 	}
 	defer listener.Close()
 	fmt.Printf("netguard serve listening on %s\n", listener.Addr())
+	if path := strings.TrimSpace(*stateFile); path != "" {
+		state := struct {
+			PID      int    `json:"pid"`
+			Endpoint string `json:"endpoint"`
+			Token    string `json:"token"`
+		}{PID: os.Getpid(), Endpoint: listener.Addr().String(), Token: token}
+		encoded, _ := json.Marshal(state)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			_ = os.WriteFile(path, encoded, 0o600)
+			defer os.Remove(path)
+		}
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

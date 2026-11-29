@@ -263,6 +263,10 @@ func (runner *Runner) runDirect(
 		return err
 	}
 	resolvedEnvironment := ApplyLaunchEnv(applyEnvironment(runner.environ(), environment), launch.Env)
+	resolvedEnvironment, err = applyGatewayChatCompatibility(providerID, resolvedEnvironment)
+	if err != nil {
+		return err
+	}
 	resolvedEnvironment = applySharedCodexConfigRoot(providerID, runner.codexHomeDir, resolvedEnvironment)
 	launchArguments := append(append([]string(nil), launch.PrefixArgs...), arguments...)
 	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, resolvedEnvironment)

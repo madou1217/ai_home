@@ -64,3 +64,64 @@ branch and full reasoning-bearing continuation still need live-model
 acceptance. No generated unit-test files, model credentials, or raw request
 bodies are committed. One direct gateway diagnostic was blocked by the tool
 safety layer and not retried through another mechanism.
+
+## 2026-11-29 follow-up: explicit non-thinking compatibility
+
+The actual CodeBuddy-family clients and Cline can use an explicit
+non-thinking request to avoid unsigned reasoning replay across the
+Chat Completions to Claude Messages boundary. This is an opt-in mode,
+not a global reasoning downgrade or a signature fabrication.
+
+For CodeBuddy/CodeBuddy CN/WorkBuddy/WorkBuddy CN gateway relay launches,
+set AIH_CHAT_REASONING=none for that invocation. The launcher adds the
+X-Aih-Chat-Reasoning: none header to the existing managed gateway headers.
+The Go Chat Completions handler binds the explicit Canonical none intent.
+A contradictory body setting, invalid or duplicate header, or existing
+reasoning history is rejected; existing history is not discarded.
+The option does not modify models.json or native-direct launches.
+Use matching updated CLI and Server builds. For Cline use its native
+--thinking none option instead.
+
+Actual Claude #24 / deepseek-v4.1-flash acceptance:
+
+- CodeBuddy and CodeBuddy CN: two runs each, native success terminal,
+  exact reply/ACK, both model requests 200, process exit 0. A private
+  validation relay explicitly supplied reasoning_effort=none.
+- Cline: three runs using the same explicit request intent, plus two
+  further runs with native --thinking none and no request rewrite.
+  All five had exact reply/ACK, both requests 200 and exit 0; the initial
+  three run_result events had finishReason=completed.
+- DSH TUI 0.20.2 on DSH 0.2.2-rc.5: actual interactive terminal, explicit
+  AIH route, generated MCP overlay, read-only permission preset. First
+  run returned exact reply/ACK but was terminated before a verified
+  terminal event. Second run dsh-tui-real-3ef14cc6 returned exact
+  reply/ACK, native TUI state=done, final OK, normal exit 0. This verifies
+  the actual TUI explicit prompt path, not arbitrary native push adoption.
+- Fresh private aih-server build: five HTTP boundary checks passed.
+  Absent header and none reached model routing (no account: 404);
+  conflicting effort, unsupported header and existing reasoning returned
+  400 conflicting_reasoning_option.
+- A second private aih-server with a disposable relay account and a
+  scoped upstream forwarding route to the existing #24 gateway returned
+  actual HTTP 200 with a real completion. The emitted Claude request
+  explicitly contained thinking.type=disabled. This validates the
+  compiled gateway option with actual inference, without replacing
+  the shared server or copying upstream account credentials.
+- The final combined native-launch/new-server regression was blocked
+  by the execution environment's safety check and was not retried by
+  another mechanism. Full thinking-on signature continuity is still
+  not implemented by this compatibility mode.
+
+Qoder and Qoder CN 1.1.101 both report Not logged in; the local Qoder
+account is disabled and no official PAT is configured. Custom model
+configuration is not an authentication substitute. Kiro 3.7.1 is
+installed; no Kiro API key is configured and no supported custom
+inference endpoint for the required pinned account has been established.
+Do not count a different vendor-managed DeepSeek model as the specified
+account acceptance.
+
+Build, vet, actual client runs, actual isolated HTTP and real model
+verification, and self-review are the scoped delivery evidence. No
+independent review verdict was obtained. Shared running gateway and main
+working directory were not modified. Evidence remains in the ignored
+.test-artifacts/collab-remaining directory.

@@ -166,6 +166,11 @@ func (handler *Handler) ServeHTTP(
 		return
 	}
 	canonicalRequest := exchange.CanonicalRequest()
+	canonicalRequest, err = applyChatReasoningCompatibility(request.Header, canonicalRequest)
+	if err != nil {
+		writeAPIError(response, http.StatusBadRequest, "invalid_request_error", "conflicting_reasoning_option", "Invalid or conflicting Chat reasoning compatibility option")
+		return
+	}
 	if hint := inferenceapi.ProviderHint(request); hint != "" {
 		canonicalRequest = canonicalRequest.WithProviderHint(hint)
 	}

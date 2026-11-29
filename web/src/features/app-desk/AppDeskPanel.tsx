@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, Input, Modal, Segmented, Select, Spin, Tooltip, message } from 'antd';
+import { Checkbox, Input, Modal, Popconfirm, Segmented, Select, Spin, Tooltip, message } from 'antd';
 import {
   CheckOutlined,
   CloseOutlined,
@@ -7,7 +7,9 @@ import {
   DeleteOutlined,
   DesktopOutlined,
   DisconnectOutlined,
+  EditOutlined,
   ExclamationCircleOutlined,
+  FileTextOutlined,
   HistoryOutlined,
   PoweroffOutlined,
   ReloadOutlined,
@@ -24,6 +26,7 @@ import {
   extractAppDeskError,
   extractProxyPort,
   sanitizeProxyUrl,
+  type AppDeskCapabilities,
   type AppDeskInstance,
   type AppDeskLaunchProfile,
   type AppDeskProxyStatus,
@@ -217,7 +220,21 @@ export default function AppDeskPanel() {
   const [launchSelector, setLaunchSelector] = useState('');
   const [launching, setLaunching] = useState(false);
   const [launchStrict, setLaunchStrict] = useState(false);
+  const [launchDNSStrict, setLaunchDNSStrict] = useState(false);
   const [rememberedProfile, setRememberedProfile] = useState<AppDeskLaunchProfile | null>(null);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
+  const [profileMode, setProfileMode] = useState<'direct' | 'cooperative' | 'strict_proxy'>('strict_proxy');
+  const [profileProxyKind, setProfileProxyKind] = useState<'direct' | 'selector' | 'url'>('selector');
+  const [profileSelector, setProfileSelector] = useState('');
+  const [profileUrl, setProfileUrl] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logTitle, setLogTitle] = useState('');
+  const [logBody, setLogBody] = useState('');
+  const [logPath, setLogPath] = useState('');
+  const [logTruncated, setLogTruncated] = useState(false);
+  const [capabilities, setCapabilities] = useState<AppDeskCapabilities | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reconnectBanner, setReconnectBanner] = useState<ReconnectBanner | null>(null);
@@ -392,6 +409,10 @@ export default function AppDeskPanel() {
     () => appCatalog.find((item) => item.id === launchAppId),
     [appCatalog, launchAppId]
   );
+  useEffect(() => {
+    void appDeskAPI.capabilities().then((value) => setCapabilities(value)).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     if (!launchOpen || !launchAppId) {
       setRememberedProfile(null);
@@ -697,6 +718,7 @@ export default function AppDeskPanel() {
         proxyUrl: launchProxyMode === 'custom' ? launchCustomUrl : undefined,
         proxySelector: launchProxyMode === 'selector' ? launchSelectorValue : undefined,
         networkMode: launchProxyMode === 'direct' ? 'direct' : launchStrict ? 'strict_proxy' : 'cooperative',
+        dns: launchStrict && launchDNSStrict ? 'doh_bridge' : 'proxy',
         force
       });
       if (!mountedRef.current) return;
@@ -896,6 +918,37 @@ export default function AppDeskPanel() {
                   <span className="app-desk-selector-chip">Guard 未启用</span>
                 </Tooltip>
               ) : null}
+              {instance.guardActive || instance.guardBackend ? (
+                <Tooltip title="查看 Guard 日志">
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label={`查看 ${instance.name} 的 Guard 日志`}
+                    icon={<FileTextOutlined />}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLogOpen(true);
+                      setLogLoading(true);
+                      setLogTitle(instance.name);
+                      setLogBody('');
+                      setLogPath('');
+                      setLogTruncated(false);
+                      void appDeskAPI.guardLog(instance.id).then((log) => {
+                        setLogBody(log.content);
+                        setLogPath(log.logPath);
+                        setLogTruncated(log.truncated);
+                      }).catch((error: unknown) => {
+                        setLogBody(describeAppDeskError(error, '读取 Guard 日志失败'));
+                      }).finally(() => setLogLoading(false));
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
+              {instance.egressIp ? (
+                <Tooltip title="经该实例代理观测到的公网出口 IP">
+                  <span className="app-desk-selector-chip">出口 {instance.egressIp}</span>
+                </Tooltip>
+              ) : null}
               {instance.proxyRegion ? (
                 <Tooltip title={`出口地区：${countryFlag(instance.proxyCountry)} ${instance.proxyRegion}`}>
                   <span className="app-desk-region-chip">
@@ -943,6 +996,23 @@ export default function AppDeskPanel() {
           ) : (
             <span className="app-desk-muted">直连</span>
           )}
+          {!historyMode ? (
+            <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
+              <Button
+                size="small"
+                type="text"
+                aria-label={`重启 ${instance.name}`}
+                icon={<SyncOutlined />}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void appDeskAPI.restart(instance.id).then((next) => {
+                    message.success(`已重启 ${instance.name}（新实例 ${next.id.slice(0, 8)}）`);
+                    void fetchDesk({ manual: true });
+                  }).catch((error: unknown) => message.error(describeAppDeskError(error, '重启失败')));
+                }}
+              />
+            </Tooltip>
+          ) : null}
         </div>
 
         <div className="app-desk-cell app-desk-cell-status" data-label="状态">
@@ -994,6 +1064,17 @@ export default function AppDeskPanel() {
             onClick={() => void fetchDesk({ manual: true })}
           >
             刷新
+          </Button>
+          <Button
+            icon={<DeleteOutlined />}
+            onClick={() => {
+              void appDeskAPI.cleanup().then((result) => {
+                message.success(`已清理：活跃 ${result.activeInstances} · 历史 ${result.historyInstances}`);
+                void fetchDesk({ manual: true });
+              }).catch((error: unknown) => message.error(describeAppDeskError(error, '清理失败')));
+            }}
+          >
+            清理已退出
           </Button>
         </div>
       </header>
@@ -1383,7 +1464,7 @@ export default function AppDeskPanel() {
           </label>
           {selectedApp ? <p className="app-desk-launch-hint">{selectedApp.path}</p> : null}
           {rememberedProfile?.policy?.proxy ? (
-            <p className="app-desk-launch-hint">
+            <div className="app-desk-launch-hint">
               已记住上次：
               {rememberedProfile.policy.proxy.kind === 'selector'
                 ? `节点/地区 ${rememberedProfile.policy.proxy.selector || '—'}`
@@ -1394,8 +1475,101 @@ export default function AppDeskPanel() {
                     : '直连'}
               {rememberedProfile.lastRegion ? ` · ${rememberedProfile.lastRegion}` : ''}
               （启动成功后自动更新）
-            </p>
+              <Button
+                size="small"
+                type="text"
+                icon={<EditOutlined />}
+                aria-label="编辑记住的启动配置"
+                onClick={() => {
+                  setProfileMode((rememberedProfile.policy.mode as 'direct' | 'cooperative' | 'strict_proxy') || 'strict_proxy');
+                  const kind = rememberedProfile.policy.proxy.kind;
+                  setProfileProxyKind(kind === 'url' ? 'url' : kind === 'direct' ? 'direct' : 'selector');
+                  setProfileSelector(rememberedProfile.policy.proxy.selector || '');
+                  setProfileUrl(rememberedProfile.policy.proxy.url || '');
+                  setProfileEditorOpen(true);
+                }}
+              >
+                编辑
+              </Button>
+              <Popconfirm
+                title="重置记住的启动配置？"
+                okText="重置"
+                cancelText="取消"
+                onConfirm={() => {
+                  if (!launchAppId) return;
+                  void appDeskAPI.resetProfile(launchAppId).then(() => {
+                    setRememberedProfile(null);
+                    message.success('已重置启动配置');
+                  }).catch((error: unknown) => message.error(describeAppDeskError(error)));
+                }}
+              >
+                <Button size="small" type="text" icon={<DeleteOutlined />} aria-label="重置记住的启动配置">
+                  重置
+                </Button>
+              </Popconfirm>
+            </div>
           ) : null}
+          <Modal
+            open={profileEditorOpen}
+            title="编辑记住的启动配置"
+            okText="保存"
+            cancelText="取消"
+            confirmLoading={profileSaving}
+            onCancel={() => setProfileEditorOpen(false)}
+            onOk={() => {
+              if (!launchAppId) return;
+              setProfileSaving(true);
+              void appDeskAPI.updateProfile(launchAppId, {
+                networkMode: profileMode,
+                proxySelector: profileProxyKind === 'selector' ? profileSelector.trim() : undefined,
+                proxyUrl: profileProxyKind === 'url' ? profileUrl.trim() : undefined
+              }).then((saved) => {
+                setRememberedProfile(saved);
+                setProfileEditorOpen(false);
+                message.success('已保存启动配置');
+              }).catch((error: unknown) => message.error(describeAppDeskError(error))).finally(() => setProfileSaving(false));
+            }}
+          >
+            <div className="app-desk-launch-field">
+              <span className="app-desk-launch-label">网络策略</span>
+              <Segmented
+                block
+                value={profileMode}
+                onChange={(value) => setProfileMode(value as 'direct' | 'cooperative' | 'strict_proxy')}
+                options={[
+                  { value: 'direct', label: '直连' },
+                  { value: 'cooperative', label: '协作' },
+                  { value: 'strict_proxy', label: '严格代理' }
+                ]}
+              />
+            </div>
+            <div className="app-desk-launch-field">
+              <span className="app-desk-launch-label">代理来源</span>
+              <Segmented
+                block
+                value={profileProxyKind}
+                onChange={(value) => setProfileProxyKind(value as 'direct' | 'selector' | 'url')}
+                options={[
+                  { value: 'direct', label: '直连' },
+                  { value: 'selector', label: '节点/地区' },
+                  { value: 'url', label: '自定义 URL' }
+                ]}
+              />
+            </div>
+            {profileProxyKind === 'selector' ? (
+              <div className="app-desk-launch-field">
+                <span className="app-desk-launch-label">选择器</span>
+                <Input value={profileSelector} onChange={(event) => setProfileSelector(event.target.value)} placeholder="jp / us,sg / auto / 节点名" />
+              </div>
+            ) : null}
+            {profileProxyKind === 'url' ? (
+              <div className="app-desk-launch-field">
+                <span className="app-desk-launch-label">代理 URL</span>
+                <Input value={profileUrl} onChange={(event) => setProfileUrl(event.target.value)} placeholder="http://127.0.0.1:6152" />
+              </div>
+            ) : null}
+            <p className="app-desk-launch-hint">只保存网络策略，不保存凭据；下次启动生效。</p>
+          </Modal>
 
           <div className="app-desk-launch-field">
             <span className="app-desk-launch-label">代理参数</span>
@@ -1416,6 +1590,20 @@ export default function AppDeskPanel() {
             <Checkbox checked={launchStrict} onChange={(event) => setLaunchStrict(event.target.checked)}>
               严格隔离（实验）：Guard 只放行本机代理，直连流量全部阻断
             </Checkbox>
+          ) : null}
+          {launchProxyMode !== 'direct' && launchStrict ? (
+            <Checkbox checked={launchDNSStrict} onChange={(event) => setLaunchDNSStrict(event.target.checked)}>
+              DNS 严格（系统级：Guard 活跃期间所有应用走 DoH；需在 VM/管理员会话验证）
+            </Checkbox>
+          ) : null}
+          {capabilities ? (
+            <p className="app-desk-launch-hint">
+              本机能力：{capabilities.backend}
+              {capabilities.transparentTcp ? ' · 透明 TCP' : ''}
+              {capabilities.ipv6Redirect ? ' · IPv6' : ''}
+              {capabilities.udpBlock ? ' · UDP 阻断' : ''}
+              {capabilities.dnsStrict ? ' · DNS 严格' : ''}
+            </p>
           ) : null}
 
           {launchProxyMode === 'default' ? (
@@ -1469,6 +1657,20 @@ export default function AppDeskPanel() {
             <span className="app-desk-launch-hint">始终启动独立实例，不修改系统代理或全局配置。</span>
           </div>
         </div>
+      </Modal>
+      <Modal
+        open={logOpen}
+        title={`Guard 日志 · ${logTitle}`}
+        footer={null}
+        width={720}
+        onCancel={() => setLogOpen(false)}
+      >
+        <p className="app-desk-launch-hint">
+          {logPath || '未找到日志文件'} {logTruncated ? '（仅显示最后 64KB）' : ''}
+        </p>
+        <pre className="app-desk-log" aria-label="Guard 日志内容">
+          {logLoading ? '读取中…' : logBody || '暂无日志'}
+        </pre>
       </Modal>
     </section>
   );

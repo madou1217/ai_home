@@ -23,6 +23,8 @@ export interface AppDeskInstance {
   proxyHealthDetail?: string;
   /** 节点/地区选择器；为空表示本机 6152 或自定义 URL。 */
   proxySelector?: string;
+  /** 启动时经该实例代理观测到的公网出口 IP；探测失败时为空。 */
+  egressIp?: string;
   /** NetGuard 严格隔离：进程/后端/错误（运行时字段）。 */
   guardPid?: number;
   guardBackend?: string;
@@ -76,6 +78,30 @@ export interface LocalApp {
   /** chromium = 浏览器参数；environment = 环境变量（应用可能忽略）。 */
   proxyMode: 'chromium' | 'environment' | (string & {});
   proxyLabel: string;
+}
+
+/** 平台严格能力（GET /v1/management/webui/apps/capabilities）。 */
+export interface AppDeskCapabilities {
+  os: string;
+  backend: string;
+  transparentTcp: boolean;
+  ipv6Redirect: boolean;
+  udpBlock: boolean;
+  dnsStrict: boolean;
+  needsElevation: boolean;
+}
+
+/** Guard 日志尾部（GET /v1/management/webui/apps/desk/logs）。 */
+export interface AppDeskGuardLog {
+  logPath: string;
+  content: string;
+  truncated: boolean;
+}
+
+export interface AppDeskCleanupResult {
+  activeInstances: number;
+  historyInstances: number;
+  guardsActive: number;
 }
 
 /** 记住的上次启动配置（GET /v1/management/webui/apps/profile）。 */
@@ -192,7 +218,7 @@ function isHttpStatus(error: unknown, targetStatus: number): boolean {
 }
 
 async function requestLocal<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   publicBase: string,
   managementBase: string,
   suffix: string,
@@ -204,6 +230,14 @@ async function requestLocal<T>(
     const config = useManagement ? { baseURL: '' } : undefined;
     if (method === 'GET') {
       const response = await api.get<T>(url, config);
+      return response.data;
+    }
+    if (method === 'PUT') {
+      const response = await api.put<T>(url, payload ?? {}, config);
+      return response.data;
+    }
+    if (method === 'DELETE') {
+      const response = await api.delete<T>(url, config);
       return response.data;
     }
     const response = await api.post<T>(url, payload ?? {}, config);
@@ -239,7 +273,7 @@ function requestDesk<T>(method: 'GET' | 'POST', suffix: string, payload?: unknow
   return requestLocal<T>(method, PUBLIC_BASE, MANAGEMENT_BASE, suffix, payload);
 }
 
-function requestApps<T>(method: 'GET' | 'POST', suffix: string, payload?: unknown): Promise<T> {
+function requestApps<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', suffix: string, payload?: unknown): Promise<T> {
   return requestLocal<T>(method, PUBLIC_APPS_BASE, MANAGEMENT_APPS_BASE, suffix, payload);
 }
 
@@ -379,6 +413,40 @@ export const appDeskAPI = {
     return Array.isArray(data.instances) ? data.instances : [];
   },
 
+  /** 读取一个实例的 Guard 日志尾部（最多 64KB）。 */
+  async guardLog(id: string): Promise<AppDeskGuardLog> {
+    const data = await requestDesk<{ ok: boolean; logPath?: string; content?: string; truncated?: boolean }>(
+      'GET',
+      `/logs?id=${encodeURIComponent(id)}`
+    );
+    return {
+      logPath: typeof data.logPath === 'string' ? data.logPath : '',
+      content: typeof data.content === 'string' ? data.content : '',
+      truncated: Boolean(data.truncated)
+    };
+  },
+
+  /** 非严格实例：结束后按记住的策略重新启动。 */
+  async restart(id: string): Promise<AppDeskInstance> {
+    const data = await requestDesk<{ ok: boolean; instance?: AppDeskInstance }>('POST', '/restart', { id });
+    if (!data.instance) throw new Error('restart_failed');
+    return data.instance;
+  },
+
+  /** 触发已退出实例的 guard/临时入口清理。 */
+  async cleanup(): Promise<AppDeskCleanupResult> {
+    const data = await requestDesk<{ ok: boolean; activeInstances?: number; historyInstances?: number; guardsActive?: number }>(
+      'POST',
+      '/cleanup',
+      {}
+    );
+    return {
+      activeInstances: typeof data.activeInstances === 'number' ? data.activeInstances : 0,
+      historyInstances: typeof data.historyInstances === 'number' ? data.historyInstances : 0,
+      guardsActive: typeof data.guardsActive === 'number' ? data.guardsActive : 0
+    };
+  },
+
   /** 清理历史；ids 为空时清空全部已结束记录。 */
   async clearHistory(ids?: string[]): Promise<number> {
     const cleaned = Array.isArray(ids) ? ids.map((id) => id.trim()).filter(Boolean) : [];
@@ -390,6 +458,12 @@ export const appDeskAPI = {
     return typeof data.removed === 'number' ? data.removed : 0;
   },
 
+  /** 平台严格能力。 */
+  async capabilities(): Promise<AppDeskCapabilities | null> {
+    const data = await requestApps<{ ok: boolean; capabilities?: AppDeskCapabilities }>('GET', '/capabilities');
+    return data.capabilities ?? null;
+  },
+
   /** 本机应用目录（与 alt+space / aih app 同源）。 */
   async getProfile(id: string): Promise<AppDeskLaunchProfile | null> {
     const data = await requestApps<{ ok: boolean; profile?: AppDeskLaunchProfile | null }>(
@@ -397,6 +471,23 @@ export const appDeskAPI = {
       `/profile?id=${encodeURIComponent(id)}`
     );
     return data.profile ?? null;
+  },
+
+  /** 编辑记住的网络策略（不涉及凭据）；返回保存后的 profile。 */
+  async updateProfile(
+    id: string,
+    input: { networkMode: string; proxySelector?: string; proxyUrl?: string; accountRef?: string; instanceSlot?: string }
+  ): Promise<AppDeskLaunchProfile | null> {
+    const data = await requestApps<{ ok: boolean; profile?: AppDeskLaunchProfile | null }>('PUT', '/profile', {
+      id,
+      ...input
+    });
+    return data.profile ?? null;
+  },
+
+  /** 重置记住的启动配置。 */
+  async resetProfile(id: string): Promise<void> {
+    await requestApps<{ ok: boolean }>('DELETE', `/profile?id=${encodeURIComponent(id)}`);
   },
 
   async listApps(): Promise<LocalApp[]> {

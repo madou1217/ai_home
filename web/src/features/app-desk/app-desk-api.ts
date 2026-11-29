@@ -80,6 +80,19 @@ export interface LocalApp {
   proxyLabel: string;
 }
 
+/** Guard 日志尾部（GET /v1/management/webui/apps/desk/logs）。 */
+export interface AppDeskGuardLog {
+  logPath: string;
+  content: string;
+  truncated: boolean;
+}
+
+export interface AppDeskCleanupResult {
+  activeInstances: number;
+  historyInstances: number;
+  guardsActive: number;
+}
+
 /** 记住的上次启动配置（GET /v1/management/webui/apps/profile）。 */
 export interface AppDeskLaunchProfile {
   target: {
@@ -387,6 +400,33 @@ export const appDeskAPI = {
   async history(): Promise<AppDeskInstance[]> {
     const data = await requestDesk<{ ok: boolean; instances?: AppDeskInstance[] }>('GET', '/history');
     return Array.isArray(data.instances) ? data.instances : [];
+  },
+
+  /** 读取一个实例的 Guard 日志尾部（最多 64KB）。 */
+  async guardLog(id: string): Promise<AppDeskGuardLog> {
+    const data = await requestDesk<{ ok: boolean; logPath?: string; content?: string; truncated?: boolean }>(
+      'GET',
+      `/logs?id=${encodeURIComponent(id)}`
+    );
+    return {
+      logPath: typeof data.logPath === 'string' ? data.logPath : '',
+      content: typeof data.content === 'string' ? data.content : '',
+      truncated: Boolean(data.truncated)
+    };
+  },
+
+  /** 触发已退出实例的 guard/临时入口清理。 */
+  async cleanup(): Promise<AppDeskCleanupResult> {
+    const data = await requestDesk<{ ok: boolean; activeInstances?: number; historyInstances?: number; guardsActive?: number }>(
+      'POST',
+      '/cleanup',
+      {}
+    );
+    return {
+      activeInstances: typeof data.activeInstances === 'number' ? data.activeInstances : 0,
+      historyInstances: typeof data.historyInstances === 'number' ? data.historyInstances : 0,
+      guardsActive: typeof data.guardsActive === 'number' ? data.guardsActive : 0
+    };
   },
 
   /** 清理历史；ids 为空时清空全部已结束记录。 */

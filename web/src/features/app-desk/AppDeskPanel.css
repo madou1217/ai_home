@@ -1260,3 +1260,18 @@
   font-size: var(--text-2xs);
   white-space: nowrap;
 }
+
+.app-desk-log {
+  max-height: 360px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--app-desk-border, rgba(127, 127, 127, 0.28));
+  border-radius: 8px;
+  background: var(--app-desk-surface-muted, rgba(127, 127, 127, 0.06));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

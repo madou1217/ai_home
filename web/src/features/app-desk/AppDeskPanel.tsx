@@ -9,6 +9,7 @@ import {
   DisconnectOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
+  FileTextOutlined,
   HistoryOutlined,
   PoweroffOutlined,
   ReloadOutlined,
@@ -225,6 +226,12 @@ export default function AppDeskPanel() {
   const [profileSelector, setProfileSelector] = useState('');
   const [profileUrl, setProfileUrl] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logTitle, setLogTitle] = useState('');
+  const [logBody, setLogBody] = useState('');
+  const [logPath, setLogPath] = useState('');
+  const [logTruncated, setLogTruncated] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reconnectBanner, setReconnectBanner] = useState<ReconnectBanner | null>(null);
@@ -903,6 +910,32 @@ export default function AppDeskPanel() {
                   <span className="app-desk-selector-chip">Guard 未启用</span>
                 </Tooltip>
               ) : null}
+              {instance.guardActive || instance.guardBackend ? (
+                <Tooltip title="查看 Guard 日志">
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label={`查看 ${instance.name} 的 Guard 日志`}
+                    icon={<FileTextOutlined />}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setLogOpen(true);
+                      setLogLoading(true);
+                      setLogTitle(instance.name);
+                      setLogBody('');
+                      setLogPath('');
+                      setLogTruncated(false);
+                      void appDeskAPI.guardLog(instance.id).then((log) => {
+                        setLogBody(log.content);
+                        setLogPath(log.logPath);
+                        setLogTruncated(log.truncated);
+                      }).catch((error: unknown) => {
+                        setLogBody(describeAppDeskError(error, '读取 Guard 日志失败'));
+                      }).finally(() => setLogLoading(false));
+                    }}
+                  />
+                </Tooltip>
+              ) : null}
               {instance.egressIp ? (
                 <Tooltip title="经该实例代理观测到的公网出口 IP">
                   <span className="app-desk-selector-chip">出口 {instance.egressIp}</span>
@@ -1006,6 +1039,17 @@ export default function AppDeskPanel() {
             onClick={() => void fetchDesk({ manual: true })}
           >
             刷新
+          </Button>
+          <Button
+            icon={<DeleteOutlined />}
+            onClick={() => {
+              void appDeskAPI.cleanup().then((result) => {
+                message.success(`已清理：活跃 ${result.activeInstances} · 历史 ${result.historyInstances}`);
+                void fetchDesk({ manual: true });
+              }).catch((error: unknown) => message.error(describeAppDeskError(error, '清理失败')));
+            }}
+          >
+            清理已退出
           </Button>
         </div>
       </header>
@@ -1574,6 +1618,20 @@ export default function AppDeskPanel() {
             <span className="app-desk-launch-hint">始终启动独立实例，不修改系统代理或全局配置。</span>
           </div>
         </div>
+      </Modal>
+      <Modal
+        open={logOpen}
+        title={`Guard 日志 · ${logTitle}`}
+        footer={null}
+        width={720}
+        onCancel={() => setLogOpen(false)}
+      >
+        <p className="app-desk-launch-hint">
+          {logPath || '未找到日志文件'} {logTruncated ? '（仅显示最后 64KB）' : ''}
+        </p>
+        <pre className="app-desk-log" aria-label="Guard 日志内容">
+          {logLoading ? '读取中…' : logBody || '暂无日志'}
+        </pre>
       </Modal>
     </section>
   );

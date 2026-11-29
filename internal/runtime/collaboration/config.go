@@ -23,12 +23,12 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 	}
 	args := []string{"collab", "mcp", membership}
 	switch format {
-	case "claude", "codebuddy", "codebuddycn", "gemini", "cline", "kimi":
+	case "claude", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "gemini", "agy", "qoder", "qodercn", "cline", "kimi":
 		server := map[string]any{"command": executable, "args": args}
 		switch format {
 		case "claude":
 			server["type"] = "stdio"
-		case "codebuddy", "codebuddycn":
+		case "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
 			server["type"] = "stdio"
 			// Direct exposure only for this collaboration server; never
 			// authorize a generic deferred-tool executor.
@@ -41,6 +41,10 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(map[string]any{"mcpServers": map[string]any{"collab": server}})
+	case "zcode":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"mcp": map[string]any{"servers": map[string]any{"collab": map[string]any{"type": "stdio", "command": executable, "args": args, "enabled": true, "alwaysLoad": true}}}})
 	case "opencode":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -66,6 +70,6 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		enc.SetIndent(2)
 		return enc.Encode([]any{map[string]any{"insert": []any{map[string]any{"id": "aih-collaboration", "name": "@deepseek-ai/dsh-mcp-client", "config": map[string]any{"serverName": "collab", "transport": "stdio", "command": executable, "args": args, "startupTimeoutMs": 15000, "failOnStartupError": true}}}}})
 	default:
-		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, opencode, gemini, grok, cline, kimi, dsh or dsh-tui")
+		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, workbuddy, workbuddycn, opencode, gemini, agy, qoder, qodercn, zcode, grok, cline, kimi, dsh or dsh-tui")
 	}
 }

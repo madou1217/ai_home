@@ -33,6 +33,18 @@ func decodeMessage(raw json.RawMessage, field string) (inference.Message, error)
 	if err != nil {
 		return inference.Message{}, err
 	}
+	if err := validateClientMessageMetadata(wireMessage, field); err != nil {
+		return inference.Message{}, err
+	}
+	if wireMessage.VendorReasoning != nil {
+		if wireMessage.Role != "assistant" {
+			return inference.Message{}, invalidField(field + ".reasoning")
+		}
+		if wireMessage.ReasoningContent != nil && *wireMessage.ReasoningContent != *wireMessage.VendorReasoning {
+			return inference.Message{}, invalidField(field + ".reasoning")
+		}
+		wireMessage.ReasoningContent = wireMessage.VendorReasoning
+	}
 	if wireMessage.Name != nil {
 		return inference.Message{}, unsupportedField(field + ".name")
 	}

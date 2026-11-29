@@ -218,6 +218,13 @@ func decodeMessages(
 		if len(decoded) == 0 {
 			return nil, invalidField(messageField(index) + ".parts")
 		}
+		// Antigravity CLI emits a model-role message containing only
+		// functionResponse parts. A result belongs to the tool/user side
+		// in Canonical; never reinterpret assistant text or calls as user
+		// input. NewRequest still requires the exact matching call IDs.
+		if role == inference.RoleAssistant && onlyFunctionResponses(content.Parts) {
+			role = inference.RoleUser
+		}
 		message, err := inference.NewMessage(role, decoded...)
 		if err != nil {
 			return nil, invalidField(messageField(index))
@@ -228,6 +235,20 @@ func decodeMessages(
 		return nil, invalidField("contents")
 	}
 	return messages, nil
+}
+
+// onlyFunctionResponses matches the vendor's result-only envelope, not mixed
+// assistant content. Reject ambiguous unions instead of reclassifying them.
+func onlyFunctionResponses(parts []partDTO) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		if part.FunctionResponse == nil || part.Text != nil || part.InlineData != nil || part.FunctionCall != nil || part.Thought {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeRole 映射 Gemini 的参与方名称。

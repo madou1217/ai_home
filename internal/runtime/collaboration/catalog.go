@@ -3,10 +3,13 @@
 package collaboration
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 
+	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 
 	"github.com/madou1217/ai_home/core/harnesses"
@@ -32,11 +35,20 @@ func Catalog() []Entry {
 			binary = p.ID
 		}
 		resolved := apps.ResolveProviderCLIPath(p.ID, apps.Options{})
+		if providercli.UsesDesktopBundledRuntime(p.ID) {
+			// Do not accept an unrelated standalone CodeBuddy as a WorkBuddy runtime.
+			resolved = ""
+			home, _ := os.UserHomeDir()
+			if launch, err := providercli.ResolveLaunchBinary(p.ID, binary, home, runtime.GOOS); err == nil && len(launch.PrefixArgs) > 0 {
+				resolved = launch.PrefixArgs[0]
+			}
+		}
 		if resolved != "" {
 			binary = filepath.Base(resolved)
 		}
 		_, err := exec.LookPath(binary)
-		out = append(out, Entry{ID: p.ID, Family: p.Family, Binary: binary, BinaryOnPath: err == nil, BinaryAvailable: resolved != "", CrossProvider: harnesses.SupportsCrossProvider(p.ID)})
+		onPath := err == nil && !providercli.UsesDesktopBundledRuntime(p.ID)
+		out = append(out, Entry{ID: p.ID, Family: p.Family, Binary: binary, BinaryOnPath: onPath, BinaryAvailable: resolved != "", CrossProvider: harnesses.SupportsCrossProvider(p.ID)})
 	}
 	for _, h := range harnesses.List() {
 		_, err := exec.LookPath(h.BinaryName)

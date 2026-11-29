@@ -500,7 +500,7 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 			return runDesktopOnlyProviderLaunch(ctx, providerID, arguments, runtime)
 		}
 		// relay/resume/fork 需要原生 CLI；之前会落到通用路径静默返回 0。
-		if isDesktopUnsupportedVerb(arguments[0]) {
+		if isDesktopUnsupportedVerb(arguments[0]) && !(arguments[0] == "relay" && providercli.UsesDesktopBundledRuntime(providerID)) {
 			return fmt.Errorf("%w: %s 是桌面端，不支持 %s；用 aih %s [<id>] 打开 App",
 				errInvalidCommand, providerID, arguments[0], providerID)
 		}
@@ -795,7 +795,10 @@ func writeProviderUsage(output io.Writer, providerID string) {
 			_, _ = fmt.Fprintf(output, "  aih %s home [<id>] | delete <id> | set-default <id>\n", providerID)
 			_, _ = fmt.Fprintln(output)
 			_, _ = fmt.Fprintln(output, "说明:")
-			_, _ = fmt.Fprintf(output, "  %s 只提供桌面端，没有独立 CLI；aih %s [<id>] 会请求本机 Server 投影账号并打开 App。\n", providerID, providerID)
+			_, _ = fmt.Fprintf(output, "  %s 没有独立发行的 CLI；aih %s [<id>] 会请求本机 Server 投影账号并打开 App。\n", providerID, providerID)
+			if providercli.UsesDesktopBundledRuntime(providerID) {
+				_, _ = fmt.Fprintf(output, "  aih %s relay <provider> <id> [原生参数...]  # 使用桌面内嵌 runtime 的 BYOK 网关档\n", providerID)
+			}
 			_, _ = fmt.Fprintln(output, "  CLI 负责账号、额度与会话，不会为它创建账号级 HOME。")
 			return
 		}

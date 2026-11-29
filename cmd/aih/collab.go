@@ -41,7 +41,7 @@ func runCollab(ctx context.Context, args []string, rt commandRuntime) error {
   aih collab catalog
   aih collab init <room-directory>
   aih collab enroll <room-directory> <name> <harness> <session-label>
-  aih collab config <membership-file> <pi|codex|claude|codebuddy|codebuddycn|opencode|gemini|grok|cline|kimi|dsh|dsh-tui>
+  aih collab config <membership-file> <pi|codex|claude|codebuddy|codebuddycn|workbuddy|workbuddycn|opencode|gemini|agy|qoder|qodercn|zcode|grok|cline|kimi|dsh|dsh-tui>
   aih collab pi-extension <membership-file>
   aih collab dsh-extension <membership-file> <native-session-id> <dsh-entry-file> [--auto-turn]
   aih collab mcp <membership-file>

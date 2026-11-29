@@ -35,14 +35,15 @@ func main() {
 		return
 	}
 	var (
-		rootPIDs    = flag.String("root-pid", "", "实例根进程 PID；可逗号分隔多个，每个进程树都会被保护")
-		pidsValue   = flag.String("pids", "", "逗号分隔的额外 PID")
-		proxyURL    = flag.String("proxy-url", "", "已解析的本机代理入口")
-		instanceID  = flag.String("instance-id", "", "实例 ID（审计用）")
-		dnsMode     = flag.String("dns", string(netguard.DNSProxy), "proxy|doh_bridge|local")
-		duration    = flag.Duration("duration", 0, "运行时长；0 表示等待 SIGINT/SIGTERM")
-		printStatus = flag.Bool("json", false, "以 JSON 输出状态")
-		statusFile  = flag.String("status-file", "", "把启动状态 JSON 写入文件（供启动编排审计）")
+		rootPIDs     = flag.String("root-pid", "", "实例根进程 PID；可逗号分隔多个，每个进程树都会被保护")
+		pidsValue    = flag.String("pids", "", "逗号分隔的额外 PID")
+		proxyURL     = flag.String("proxy-url", "", "已解析的本机代理入口")
+		instanceID   = flag.String("instance-id", "", "实例 ID（审计用）")
+		dnsMode      = flag.String("dns", string(netguard.DNSProxy), "proxy|doh_bridge|local")
+		duration     = flag.Duration("duration", 0, "运行时长；0 表示等待 SIGINT/SIGTERM")
+		printStatus  = flag.Bool("json", false, "以 JSON 输出状态")
+		statusFile   = flag.String("status-file", "", "把启动状态 JSON 写入文件（供启动编排审计）")
+		siblingImage = flag.String("sibling-image", "", "持续保护同镜像名的进程（UWP 多进程）")
 	)
 	flag.Parse()
 
@@ -55,9 +56,10 @@ func main() {
 		fail(err)
 	}
 	guard, err := netguard.New(netguard.Options{
-		InstanceID: strings.TrimSpace(*instanceID),
-		Policy:     policy,
-		ProxyURL:   strings.TrimSpace(*proxyURL),
+		InstanceID:   strings.TrimSpace(*instanceID),
+		Policy:       policy,
+		ProxyURL:     strings.TrimSpace(*proxyURL),
+		SiblingImage: strings.TrimSpace(*siblingImage),
 	})
 	if err != nil {
 		fail(err)

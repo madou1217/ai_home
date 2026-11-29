@@ -62,6 +62,7 @@ type WFPGuard struct {
 	dnsBridge *DoHBridge
 
 	nrptRule          string
+	siblingImage      string
 	redirectListener  net.Listener
 	redirectPort      uint16
 	redirectListener6 net.Listener
@@ -94,9 +95,10 @@ func NewWFPGuard(options Options) (Guard, error) {
 		return nil, err
 	}
 	guard := &WFPGuard{
-		options: options,
-		pids:    make(map[int]uint64),
-		roots:   make(map[int]uint64),
+		options:      options,
+		pids:         make(map[int]uint64),
+		roots:        make(map[int]uint64),
+		siblingImage: strings.TrimSpace(options.SiblingImage),
 		status: GuardStatus{
 			Mode:    ModeStrict,
 			Backend: "wfp",
@@ -576,9 +578,19 @@ func (guard *WFPGuard) refreshDescendants() {
 	for root := range guard.roots {
 		roots = append(roots, root)
 	}
+	if guard.siblingImage != "" && guard.active {
+		for _, pid := range pidsByImageName(guard.siblingImage) {
+			if _, exists := guard.pids[pid]; !exists {
+				created, _ := processCreateTime(pid)
+				guard.pids[pid] = created
+				changed = true
+			}
+		}
+		guard.status.ProtectedPIDs = len(guard.pids)
+	}
 	active := guard.active
 	guard.mu.Unlock()
-	if len(roots) == 0 || !active {
+	if len(roots) == 0 && guard.siblingImage == "" || !active {
 		if changed {
 			if len(removed) > 0 {
 				guard.deleteRedirects(removed)

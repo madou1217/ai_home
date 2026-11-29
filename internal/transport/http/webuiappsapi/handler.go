@@ -306,7 +306,7 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		}
 	}
 	if proxyURL != "" {
-		health, detail := appproxyhealth.Check(request.Context(), proxyURL)
+		health, detail := appproxyhealth.CheckTunnel(request.Context(), proxyURL)
 		if health != "ok" {
 			if !payload.Force {
 				writeJSON(response, http.StatusConflict, map[string]any{

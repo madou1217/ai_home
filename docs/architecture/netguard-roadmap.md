@@ -213,7 +213,8 @@
 - [x] 打开前代理 preflight：真实探测入口 host:port；不可用返回 409 `preflight_failed` + 详情
 - [x] 失败交互：WebUI 弹窗“仍然启动 / 取消”；API `force:true` 继续并在响应中带 warning
 - [ ] 账号凭据与 Guard 可用性 preflight（账号侧/严格模式接入后）
-- [ ] selector 候选可出网与入口可绑定 preflight（当前由 Ensure 失败路径覆盖）
+- [x] 入口可绑定 preflight：启动前对代理做 TCP + HTTP CONNECT canary（本机 mock：200→ok、502→down、拒连→down）
+- [ ] selector 候选可出网（当前仅由 Ensure 失败路径覆盖）
 - [ ] 节点失效时提示“范围内换节点”，不静默换出口
 - [ ] WebUI/CLI 编辑与重置 LaunchProfile（当前仅启动成功自动更新）
 - [ ] Provider desktop/CLI 启动路径写入同一 Profile（Phase 7/8）

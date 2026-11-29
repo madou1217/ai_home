@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runnable launcher for the Paste Lumen V7 Linux native GTK4/Adwaita client."""
+"""Runnable launcher for the Paste Lumen V15 Linux native GTK4/Adwaita client."""
 
 from __future__ import annotations
 

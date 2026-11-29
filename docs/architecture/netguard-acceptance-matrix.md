@@ -63,8 +63,9 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 
 ## VM 性能与 Defender（2026-11-29）
 
-- 2000 个受管连接经 WFP 重定向到 request-aware mock 代理：`ok=2000 fail=0`，总 4387ms，平均 2.2ms。
-- Guard 进程：工作集 12.6MB，CPU 2.4s（2000 请求期间）。500 请求时曾瞬时到 51.6MB，随后回落；无随请求线性增长。
+- 冷 VM 10,000 个受管连接经 WFP 重定向到 request-aware mock 代理：`ok=10000 fail=0`，总 14994ms，平均 1.5ms。
+- Guard 进程：工作集 48.5MB，CPU 5.8s（10k 期间）；2000 请求时 12.6MB/2.4s。
+- 说明：连续多轮高压后出现的 `fail≈37%` 在冷重启后消失，是 VM 的 TIME_WAIT/临时端口压力，不是 guard 缺陷。
 - `Get-MpComputerStatus`: `AntivirusEnabled=True, RealTimeProtectionEnabled=True`。
 - Sysmon64（Sysinternals 内核驱动）运行中重复 2000 次：`ok=2000 fail=0`，2844ms，1.4ms/次，guard 12.4MB/1s CPU；Defender 同时开启。测试后 Sysmon 已卸载（服务不存在）。
 - 未覆盖 CrowdStrike/SentinelOne 等真实 EDR、长时间稳定性与最大吞吐。

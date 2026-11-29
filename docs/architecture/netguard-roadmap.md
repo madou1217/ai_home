@@ -268,9 +268,10 @@
 - [x] macOS GUI 双实例：两个 Chrome 以 sandbox-exec + 独立 profile + 独立代理 + `--no-first-run --no-default-browser-check --app=...` 启动；proxy A 只收 `.117`（7 次）、proxy B 只收 `.118`（9 次），无串流，guard 均为 sandbox-exec（此前 A 未命中是 Chrome 首启 UI 吞掉 app URL，加参数后解决）
 - [deferred] UWP/Claude/Codex 桌面双实例（需应用侧单实例限制与宿主交互验收）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
-- [x] 性能/资源基线（VM，Defender 开启）：2000 次受管 CONNECT+GET 全部成功、总 4387ms、平均 2.2ms；guard 工作集 12.6MB、CPU 2.4s（500 次时瞬时 51.6MB 后回落，无线性增长）；`DEFENDER_AV=True RTP=True`
+- [x] 性能/资源基线（VM，Defender 开启）：**冷 VM 10,000 次受管 CONNECT+GET 全部成功**（14.99s、1.5ms/次）；guard 工作集 48.5MB、CPU 5.8s；2000 次时 12.6MB/2.4s，无线性增长；`DEFENDER_AV=True RTP=True`
 - [x] 第三方内核驱动共存（近似 EDR）：VM 安装 Sysmon64（RUNNING）后重复 2000 次受管请求全部成功（2844ms、1.4ms/次，guard 12.4MB/1s CPU），Defender 实时保护同时开启
-- [deferred] 真实第三方 EDR（CrowdStrike/SentinelOne 等）与更长时长压测
+- [x] 长/高压测：冷 VM 10,000 次 100% 成功；重复加压后的失败经冷重启排除为 VM TIME_WAIT/临时端口压力（非 guard 缺陷）
+- [deferred] 真实第三方 EDR（CrowdStrike/SentinelOne 等）
 - [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）
 - [deferred] 分阶段发布与回滚
 

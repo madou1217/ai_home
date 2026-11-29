@@ -23,6 +23,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "exec" {
 		os.Exit(runSandboxExec(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "capabilities" {
+		encoded, err := json.MarshalIndent(netguard.DescribeCapabilities(), "", "  ")
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(string(encoded))
+		return
+	}
 	var (
 		rootPIDs    = flag.String("root-pid", "", "实例根进程 PID；可逗号分隔多个，每个进程树都会被保护")
 		pidsValue   = flag.String("pids", "", "逗号分隔的额外 PID")

@@ -25,6 +25,16 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - 清理：看台“清理已退出”按钮触发 `POST /desk/cleanup`，页面提示“已清理：活跃 1 · 历史 0”。
 - 结束后清空同源 localStorage 并关闭该标签页，未修改真实 `~/.ai_home`。
 
+## 平台能力描述
+
+`aih-netguard capabilities` 已在三平台执行：
+
+| 平台 | backend | transparentTcp | ipv6Redirect | udpBlock | dnsStrict | needsElevation |
+|---|---|---|---|---|---|---|
+| macOS | sandbox-exec | false | false | true | true | false |
+| Linux | cgroup+nftables | true | true | true | false | true |
+| Windows（WFP 可用） | wfp | true | true | true | false | true |
+
 ## 复现命令
 
 macOS：

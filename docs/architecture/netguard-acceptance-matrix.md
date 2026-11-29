@@ -38,6 +38,11 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | Linux | cgroup+nftables | true | true | true | false | true |
 | Windows（WFP 可用） | wfp | true | true | true | false | true |
 
+## 共享 launchflow（2026-11-29）
+
+- `internal/runtime/launchflow.Open/Record` 被 App Desk handler 与 `aih app` 同时使用。
+- 探针 App：CLI 启动后 profile 为 cooperative+URL、台账 running；WebUI launch 返回 running+PID、profile direct；desk kill 正常。
+
 ## VM 性能与 Defender（2026-11-29）
 
 - 50 个受管连接经 WFP 重定向到 mock 代理：`ok=50 fail=0`，总 110ms，平均 2.2ms。

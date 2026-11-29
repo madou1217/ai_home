@@ -23,6 +23,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+	"github.com/madou1217/ai_home/internal/runtime/launchflow"
 	"github.com/madou1217/ai_home/internal/runtime/launchprofile"
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
@@ -309,36 +310,27 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 		}
 	}
 	profileDir := applaunch.ProfileDir(app, proxyURL, homeDir)
-	mode, err := applaunch.New().OpenWithProxy(ctx, app, applaunch.ProxyOptions{
-		URL:         proxyURL,
-		AIHomeDir:   homeDir,
-		ProfileDir:  profileDir,
-		Independent: true,
-	})
+	launchOptions := launchflow.Options{
+		Home:       homeDir,
+		App:        app,
+		ProxyURL:   proxyURL,
+		ProfileDir: profileDir,
+		Entry: launchflow.Entry{
+			Selector: entry.Selector,
+			Country:  entry.Country,
+			CityCode: entry.CityCode,
+			Region:   entry.Region,
+			PID:      entry.PID,
+		},
+	}
+	mode, err := launchflow.Open(ctx, launchOptions)
 	if err != nil {
 		if provider != nil {
 			provider.Stop(options.proxySelector)
 		}
 		return err
 	}
-	store := appsessions.New(homeDir)
-	instance := appsessions.NewInstance(
-		app,
-		appsessions.ExecutableFor(app),
-		profileDir,
-		proxyURL,
-		string(mode),
-	)
-	if entry.Selector != "" {
-		instance.ProxySelector = entry.Selector
-		instance.ProxyPID = entry.PID
-		instance.ProxyCountry = entry.Country
-		instance.ProxyCity = entry.CityCode
-		instance.ProxyRegion = entry.Region
-	} else {
-		instance.ProxyCountry, instance.ProxyCity, instance.ProxyRegion = appproxyregion.Resolve(ctx, homeDir, proxyURL)
-	}
-	if _, recordErr := store.Add(ctx, instance); recordErr != nil {
+	if _, recordErr := launchflow.Record(ctx, launchOptions, mode); recordErr != nil {
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记录本次启动: %v\n", recordErr)
 	}
 	policy := netguard.Policy{Mode: netguard.ModeDirect, Proxy: netguard.ProxySpec{Kind: netguard.ProxyDirect}, DNS: netguard.DNSProxy}

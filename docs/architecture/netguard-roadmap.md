@@ -249,8 +249,8 @@
 
 ## Phase 8 — 接入现有 AIH 编排
 
-- [deferred] Provider desktop/CLI 启动统一经 Orchestrator
-- [deferred] App 看台通用应用启动统一经 Orchestrator
+- [x] Provider desktop/CLI 启动共用 `internal/runtime/launchflow`：App Desk 与 `aih app` 都通过 `Open`（applaunch 选项）与 `Record`（实例台账/Egress/代理标签）组合启动；探针 App 双路径回归通过（Provider 原生 `aih run` 仍随 Phase 8）
+- [x] App 看台通用应用启动经同一 `launchflow.Open/Record`（与 CLI 同源）
 - [x] 统一平台能力描述：`netguard.DescribeCapabilities()` + `aih-netguard capabilities` + `GET /apps/capabilities`；三平台真机输出一致，App Desk 启动表单显示“本机能力：sandbox-exec · UDP 阻断 · DNS 严格”（真实页面验证）；
 - [deferred] 统一启动/守卫生命周期接口（当前仍按平台构造函数）
 - [deferred] 账号 Egress 与实例代理的优先级/冲突规则

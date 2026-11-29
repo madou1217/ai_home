@@ -26,6 +26,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/appproxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/appproxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/appsessions"
+	"github.com/madou1217/ai_home/internal/runtime/launchflow"
 	"github.com/madou1217/ai_home/internal/runtime/launchprofile"
 	"github.com/madou1217/ai_home/internal/runtime/netguard"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
@@ -474,24 +475,20 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "launch_failed", "message": err.Error()})
 		return
 	}
-	instance := appsessions.NewInstance(
-		app,
-		appsessions.ExecutableFor(app),
-		applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
-		proxyURL,
-		string(mode),
-	)
-	instance.EgressIP = egressIP
-	if entry.Selector != "" {
-		instance.ProxySelector = entry.Selector
-		instance.ProxyPID = entry.PID
-		instance.ProxyCountry = entry.Country
-		instance.ProxyCity = entry.CityCode
-		instance.ProxyRegion = entry.Region
-	} else {
-		instance.ProxyCountry, instance.ProxyCity, instance.ProxyRegion = appproxyregion.Resolve(request.Context(), handler.aiHomeDir, proxyURL)
-	}
-	instance, recordErr := appsessions.New(handler.aiHomeDir).Add(request.Context(), instance)
+	instance, recordErr := launchflow.Record(request.Context(), launchflow.Options{
+		Home:       handler.aiHomeDir,
+		App:        app,
+		ProxyURL:   proxyURL,
+		ProfileDir: applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		EgressIP:   egressIP,
+		Entry: launchflow.Entry{
+			Selector: entry.Selector,
+			Country:  entry.Country,
+			CityCode: entry.CityCode,
+			Region:   entry.Region,
+			PID:      entry.PID,
+		},
+	}, mode)
 	if recordErr != nil {
 		if earlyGuardPID != 0 {
 			appguard.Stop(earlyGuardPID)

@@ -31,7 +31,6 @@ from .library_settings import V15LibrarySettingsView
 from .library_sidebar import V15LibrarySidebarView
 from .library_tokens import (
     V15LibCssProvider,
-    V15LibIconButton,
     V15LibTokens,
     V15LibraryNavSection,
     V15LibraryPrefs,
@@ -559,6 +558,7 @@ class V15LibraryWindow(_BaseAppWindow):
         self._context_popover: Optional[Gtk.PopoverMenu] = None
         self._context_action_group: Optional[Gio.SimpleActionGroup] = None
         self._active_modal: Optional[Gtk.Window] = None
+        self._syncing_header_toggles: bool = False
 
         self._build_ui()
         self._install_keyboard_controller()
@@ -568,61 +568,61 @@ class V15LibraryWindow(_BaseAppWindow):
         self._rebuild_data(preserve_selection=True)
 
     # ------------------------------------------------------------------
-    # UI Construction (Real Gtk.HeaderBar + 3-Pane Layout + Toast Overlay)
+    # UI Construction (Native AdwHeaderBar/GtkHeaderBar + 3-Pane + Toast)
     # ------------------------------------------------------------------
 
-    def _build_ui(self) -> None:
-        # 1. Native GNOME HeaderBar (48px, real WM window buttons, zero fake traffic lights)
-        header = Gtk.HeaderBar()
-        header.add_css_class("v15-lib-headerbar")
-        header.set_show_title_buttons(True)
+    def _resolve_symbolic_icon(self, *candidates: str) -> str:
+        display = self.get_display() or Gdk.Display.get_default()
+        if display is not None:
+            theme = Gtk.IconTheme.get_for_display(display)
+            for name in candidates:
+                if theme.has_icon(name):
+                    return name
+        return candidates[-1]
 
-        self._sidebar_toggle_btn = V15LibIconButton(
-            "sidebar_toggle",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="折叠 / 展开侧栏 (Ctrl+Alt+S)",
-            on_click=self.toggle_sidebar,
+    def _build_ui(self) -> None:
+        # 1. Native GNOME AdwHeaderBar / GtkHeaderBar (system window buttons only;
+        #    zero self-drawn traffic lights, theme switcher lives in Settings).
+        use_adw = bool(Adw is not None and isinstance(self, Adw.ApplicationWindow) and hasattr(Adw, "HeaderBar"))
+        if use_adw and Adw is not None:
+            header: Gtk.Widget = Adw.HeaderBar()
+            header.set_show_start_title_buttons(True)
+            header.set_show_end_title_buttons(True)
+            header.set_title_widget(Adw.WindowTitle.new("Lumen", ""))
+        else:
+            header = Gtk.HeaderBar()
+            header.set_show_title_buttons(True)
+            title_lbl = Gtk.Label(label="Lumen")
+            title_lbl.add_css_class("title")
+            header.set_title_widget(title_lbl)
+
+        self._sidebar_toggle_btn = Gtk.ToggleButton()
+        self._sidebar_toggle_btn.set_icon_name(
+            self._resolve_symbolic_icon("sidebar-show-symbolic", "view-list-symbolic")
         )
         self._sidebar_toggle_btn.set_active(True)
+        self._sidebar_toggle_btn.set_tooltip_text("折叠 / 展开侧栏 (Ctrl+Alt+S)")
+        self._sidebar_toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], ["折叠或展开侧栏"])
+        self._sidebar_toggle_btn.connect("toggled", self._on_sidebar_toggle_clicked)
 
-        self._orbit_btn = V15LibIconButton(
-            "orbit",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip=f"呼出 Orbit 轨道 ({V15LibraryPrefs.orbit_hotkey()})",
-            on_click=self._open_orbit,
-        )
+        self._orbit_btn = Gtk.Button(label="Orbit")
+        self._orbit_btn.set_tooltip_text(f"呼出 Orbit 轨道 ({V15LibraryPrefs.orbit_hotkey()})")
+        self._orbit_btn.update_property([Gtk.AccessibleProperty.LABEL], ["呼出 Orbit 轨道"])
+        self._orbit_btn.connect("clicked", lambda _b: self._open_orbit())
 
         header.pack_start(self._sidebar_toggle_btn)
         header.pack_start(self._orbit_btn)
 
-        title_lbl = Gtk.Label(label="Lumen")
-        title_lbl.add_css_class("v15-lib-header-title")
-        header.set_title_widget(title_lbl)
-
-        self._theme_btn = V15LibIconButton(
-            "moon",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="切换深浅主题 (Ctrl+Shift+D)",
-            on_click=self.toggle_theme,
-        )
-        self._inspector_toggle_btn = V15LibIconButton(
-            "inspector_toggle",
-            size=32,
-            glyph_size=17.0,
-            radius=8.0,
-            tooltip="折叠 / 展开详情栏 (Ctrl+Alt+I)",
-            on_click=self.toggle_inspector,
+        self._inspector_toggle_btn = Gtk.ToggleButton()
+        self._inspector_toggle_btn.set_icon_name(
+            self._resolve_symbolic_icon("sidebar-show-right-symbolic", "view-dual-symbolic")
         )
         self._inspector_toggle_btn.set_active(True)
+        self._inspector_toggle_btn.set_tooltip_text("折叠 / 展开详情栏 (Ctrl+Alt+I)")
+        self._inspector_toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], ["折叠或展开详情栏"])
+        self._inspector_toggle_btn.connect("toggled", self._on_inspector_toggle_clicked)
 
         header.pack_end(self._inspector_toggle_btn)
-        header.pack_end(self._theme_btn)
         self._header_bar = header
 
         # 2. Sidebar (192px)
@@ -705,11 +705,30 @@ class V15LibraryWindow(_BaseAppWindow):
         self._toast.on_undo = self._undo_delete
         overlay.add_overlay(self._toast)
 
+        # Initialize clamped search width for default geometry before first allocate
+        default_w = float(V15LibTokens.Layout.DEFAULT_WINDOW_WIDTH)
+        default_body_w = default_w - V15LibTokens.Layout.SIDEBAR_WIDTH
+        default_insp_w = V15LibTokens.Layout.clamped_inspector_width(
+            V15LibraryPrefs.saved_inspector_width(),
+            default_body_w,
+        )
+        default_work_w = max(
+            V15LibTokens.Layout.CONTENT_MIN_WIDTH,
+            default_body_w - V15LibTokens.Layout.SPLITTER_WIDTH - default_insp_w,
+        )
+        self.app_top.search_box.set_clamped_width(default_w, workspace_width=default_work_w)
+
         if Adw is not None and isinstance(self, Adw.ApplicationWindow):
-            shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            shell.append(header)
-            shell.append(overlay)
-            self.set_content(shell)
+            if hasattr(Adw, "ToolbarView"):
+                toolbar_view = Adw.ToolbarView()
+                toolbar_view.add_top_bar(header)
+                toolbar_view.set_content(overlay)
+                self.set_content(toolbar_view)
+            else:
+                shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+                shell.append(header)
+                shell.append(overlay)
+                self.set_content(shell)
         else:
             self.set_titlebar(header)
             self.set_child(overlay)
@@ -773,10 +792,36 @@ class V15LibraryWindow(_BaseAppWindow):
     # Pane Toggles, Theme & Store Reactivity
     # ------------------------------------------------------------------
 
+    def _sync_toggle_button(self, btn: Gtk.ToggleButton, active: bool) -> None:
+        self._syncing_header_toggles = True
+        try:
+            if btn.get_active() != bool(active):
+                btn.set_active(bool(active))
+        finally:
+            self._syncing_header_toggles = False
+
+    def _on_sidebar_toggle_clicked(self, btn: Gtk.ToggleButton) -> None:
+        if self._syncing_header_toggles:
+            return
+        nxt = bool(btn.get_active())
+        if nxt != self.three_pane.sidebar_open:
+            self.three_pane.set_sidebar_open(nxt, animated=True)
+
+    def _on_inspector_toggle_clicked(self, btn: Gtk.ToggleButton) -> None:
+        if self._syncing_header_toggles:
+            return
+        if self._section.kind == "settings":
+            self._sync_toggle_button(btn, False)
+            return
+        nxt = bool(btn.get_active())
+        if nxt != self.three_pane.inspector_open:
+            self._inspector_open_before_settings = nxt
+            self.three_pane.set_inspector_open(nxt, animated=True)
+
     def toggle_sidebar(self) -> None:
         nxt = not self.three_pane.sidebar_open
         self.three_pane.set_sidebar_open(nxt, animated=True)
-        self._sidebar_toggle_btn.set_active(nxt)
+        self._sync_toggle_button(self._sidebar_toggle_btn, nxt)
 
     def toggle_inspector(self) -> None:
         if self._section.kind == "settings":
@@ -784,7 +829,7 @@ class V15LibraryWindow(_BaseAppWindow):
         nxt = not self.three_pane.inspector_open
         self._inspector_open_before_settings = nxt
         self.three_pane.set_inspector_open(nxt, animated=True)
-        self._inspector_toggle_btn.set_active(nxt)
+        self._sync_toggle_button(self._inspector_toggle_btn, nxt)
 
     def toggle_theme(self) -> None:
         nxt = "light" if V15Motion.is_dark_theme() else "dark"
@@ -796,9 +841,14 @@ class V15LibraryWindow(_BaseAppWindow):
         else:
             self.remove_css_class("v15-dark")
 
-        self._theme_btn.set_glyph("sun" if is_dark else "moon")
-        for btn in (self._sidebar_toggle_btn, self._orbit_btn, self._theme_btn, self._inspector_toggle_btn):
-            btn.apply_theme(is_dark)
+        if Adw is not None:
+            try:
+                Adw.StyleManager.get_default().set_color_scheme(
+                    Adw.ColorScheme.FORCE_DARK if is_dark else Adw.ColorScheme.FORCE_LIGHT
+                )
+            except Exception:
+                pass
+
         self.sidebar.apply_theme(is_dark)
         self.app_top.apply_theme(is_dark)
         self.history_view.apply_theme(is_dark)
@@ -844,16 +894,17 @@ class V15LibraryWindow(_BaseAppWindow):
         self.app_top.set_section(section)
         self.history_view.set_visible(not is_settings)
         self.settings_view.set_visible(is_settings)
-        self._inspector_toggle_btn.set_enabled(not is_settings)
+        self._inspector_toggle_btn.set_sensitive(not is_settings)
 
         if is_settings and not was_settings:
             self._inspector_open_before_settings = self.three_pane.inspector_open
             self.inspector.cancel_edit()
             self.three_pane.set_inspector_open(False, animated=True)
+            self._sync_toggle_button(self._inspector_toggle_btn, False)
             self.settings_view.sync_from_store(animated=False)
         elif was_settings and not is_settings:
             self.three_pane.set_inspector_open(self._inspector_open_before_settings, animated=True)
-            self._inspector_toggle_btn.set_active(self._inspector_open_before_settings)
+            self._sync_toggle_button(self._inspector_toggle_btn, self._inspector_open_before_settings)
 
         if not is_settings:
             self._rebuild_data(preserve_selection=True)

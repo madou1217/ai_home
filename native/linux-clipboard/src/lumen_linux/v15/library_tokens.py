@@ -373,10 +373,10 @@ class V15LibTokens:
         INSPECTOR_MAX_WIDTH = 620.0
         INSPECTOR_DEFAULT_RATIO = 0.48
         SPLITTER_WIDTH = 5.0             # .splitter { width: 5px }
-        CONTENT_MIN_WIDTH = 320.0
-        DEFAULT_WINDOW_WIDTH = 1160
+        CONTENT_MIN_WIDTH = 476.0        # Guarantees full "剪贴板历史" + subtitle + 140px search + CTA
+        DEFAULT_WINDOW_WIDTH = 1180
         DEFAULT_WINDOW_HEIGHT = 780
-        MIN_WINDOW_WIDTH = 760
+        MIN_WINDOW_WIDTH = 1004          # 192 sidebar + 476 workspace + 5 splitter + 331 inspector
         MIN_WINDOW_HEIGHT = 520
 
         PANE_COLLAPSE_DURATION = 0.38    # 380ms cubic-bezier(.28,.58,.26,1)
@@ -467,8 +467,8 @@ class V15LibTokens:
         def search_width(cls, window_width: float, workspace_width: Optional[float] = None) -> float:
             raw = round(window_width * cls.SEARCH_VIEWPORT_RATIO)
             if workspace_width is not None and workspace_width > 0:
-                # Preserve full title ("剪贴板历史") + subtitle + primary CTA breathing room
-                max_for_workspace = max(cls.SEARCH_MIN_WIDTH, round(workspace_width - 310.0))
+                # Reserve 332px for margins (40) + title/subtitle (>=156) + gaps (21) + primary CTA (~115)
+                max_for_workspace = max(cls.SEARCH_MIN_WIDTH, round(workspace_width - 332.0))
                 raw = min(raw, max_for_workspace)
             return max(cls.SEARCH_MIN_WIDTH, min(cls.SEARCH_MAX_WIDTH, raw))
 
@@ -909,58 +909,11 @@ window.v15-lib-window {{
   font-size: 13px;
   color: #202634;
   background-color: #f9fafc;
-  border-radius: 13px;
 }}
 
 window.v15-lib-window.v15-dark {{
   color: #e9edf7;
   background-color: #171b25;
-  border: 1px solid #303746;
-}}
-
-window.v15-lib-window headerbar.v15-lib-headerbar {{
-  min-height: 48px;
-  padding: 0 13px;
-  background-image: none;
-  background-color: #f1f3f7;
-  color: #202634;
-  border-bottom: 1px solid #e2e6ee;
-  box-shadow: none;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar {{
-  background-color: #202531;
-  color: #e9edf7;
-  border-bottom: 1px solid #303746;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar windowcontrols button {{
-  color: #cdd8eb;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar windowcontrols button:hover {{
-  background-color: rgba(160, 176, 255, 0.16);
-  color: #ffffff;
-}}
-
-window.v15-lib-window headerbar.v15-lib-headerbar .title {{
-  font-size: 13px;
-  font-weight: 600;
-  color: #202634;
-}}
-
-window.v15-lib-window.v15-dark headerbar.v15-lib-headerbar .title {{
-  color: #e9edf7;
-}}
-
-.v15-lib-header-title {{
-  font-size: 13px;
-  font-weight: 600;
-  color: #202634;
-}}
-
-.v15-dark .v15-lib-header-title {{
-  color: #e9edf7;
 }}
 
 .v15-lib-page-title {{

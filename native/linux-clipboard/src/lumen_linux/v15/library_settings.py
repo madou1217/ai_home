@@ -279,6 +279,7 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
             ("Ctrl+A", "全选"),
             ("Ctrl+Alt+S", "折叠侧栏"),
             ("Ctrl+Alt+I", "折叠详情"),
+            ("Ctrl+Shift+D", "切换深浅主题"),
         ):
             item_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
             cap = Gtk.Label(label=keys_txt)

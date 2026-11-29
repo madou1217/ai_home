@@ -786,7 +786,9 @@ class V15LibraryInspectorView(Gtk.Widget):
         if item.kind == "image":
             if item.width > 0 and item.height > 0:
                 return f"图片 · {item.width} × {item.height}"
-            return "剪贴板图片"
+            return item.preview or "剪贴板图片"
+        if ident.family == ContentFamily.LINK or item.kind == "link":
+            return item.display_title or ident.display_name
         txt = (item.effective_text or item.preview or "").strip()
         if txt:
             first = txt.splitlines()[0].strip()
@@ -1012,13 +1014,6 @@ class V15LibraryInspectorView(Gtk.Widget):
                 more.add_css_class("v15-lib-muted")
                 more.set_xalign(0.0)
                 files_box.append(more)
-
-            ql_btn = Gtk.Button(label="打开快速预览 (Space)")
-            ql_btn.add_css_class("v15-lib-secondary-btn")
-            ql_btn.set_halign(Gtk.Align.START)
-            ql_btn.set_margin_top(4)
-            ql_btn.connect("clicked", lambda _b: self.on_preview() if self.on_preview else None)
-            files_box.append(ql_btn)
 
             self._body_box.append(_V15RoundedWell(files_box, bg=pal.preview_well_bg, border=pal.line, radius=12.0))
             return

@@ -56,6 +56,136 @@ def _inspect_pdf_metadata(data: bytes) -> _PdfMetadata:
     return meta
 
 
+@dataclass(frozen=True)
+class PdfThumbnailPayload:
+    """Thread-safe decoded page-1 PDF bitmap payload converted to `Gdk.Texture` on the main thread."""
+
+    png_bytes: Optional[bytes] = None
+    argb_width: int = 0
+    argb_height: int = 0
+    argb_stride: int = 0
+    argb_bytes: Optional[bytes] = None
+
+    def to_texture(self) -> Optional[Gdk.Texture]:
+        if self.png_bytes:
+            return texture_from_bytes(self.png_bytes)
+        if self.argb_bytes and self.argb_width > 0 and self.argb_height > 0 and self.argb_stride > 0:
+            try:
+                return Gdk.MemoryTexture.new(
+                    self.argb_width,
+                    self.argb_height,
+                    Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
+                    GLib.Bytes.new(self.argb_bytes),
+                    self.argb_stride,
+                )
+            except Exception:
+                return None
+        return None
+
+
+def has_pdf_thumbnail_backend() -> bool:
+    return bool((Poppler is not None and pycairo is not None) or shutil.which("pdftoppm"))
+
+
+def _render_poppler_page_to_argb_payload(page: Any, max_size: int) -> Optional[PdfThumbnailPayload]:
+    if pycairo is None:
+        return None
+    try:
+        pw, ph = page.get_size()
+        longest = max(1.0, float(pw), float(ph))
+        scale = max(0.15, min(2.0, float(max_size) / longest))
+        width = max(1, int(round(pw * scale)))
+        height = max(1, int(round(ph * scale)))
+        surface = pycairo.ImageSurface(pycairo.FORMAT_ARGB32, width, height)
+        ctx = pycairo.Context(surface)
+        ctx.set_source_rgb(1.0, 1.0, 1.0)
+        ctx.paint()
+        ctx.scale(scale, scale)
+        page.render(ctx)
+        surface.flush()
+        return PdfThumbnailPayload(
+            argb_width=width,
+            argb_height=height,
+            argb_stride=surface.get_stride(),
+            argb_bytes=bytes(surface.get_data()),
+        )
+    except Exception:
+        return None
+
+
+def render_pdf_first_page_payload_from_file(path: str, *, max_size: int = 260) -> Optional[PdfThumbnailPayload]:
+    """Renders page 1 of a local PDF using Poppler GI or `pdftoppm` (worker-thread safe)."""
+    if not path or not os.path.isfile(path):
+        return None
+    target_px = max(96, int(max_size))
+    if Poppler is not None and pycairo is not None:
+        try:
+            uri = Gio.File.new_for_path(os.path.abspath(path)).get_uri()
+            doc = Poppler.Document.new_from_file(uri, None)
+            if doc is not None and int(doc.get_n_pages()) > 0:
+                payload = _render_poppler_page_to_argb_payload(doc.get_page(0), target_px)
+                if payload is not None:
+                    return payload
+        except Exception:
+            pass
+    if shutil.which("pdftoppm"):
+        try:
+            proc = subprocess.run(
+                [
+                    "pdftoppm",
+                    "-png",
+                    "-f",
+                    "1",
+                    "-l",
+                    "1",
+                    "-scale-to",
+                    str(target_px),
+                    "-singlefile",
+                    path,
+                ],
+                capture_output=True,
+                timeout=6,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                return PdfThumbnailPayload(png_bytes=proc.stdout)
+        except Exception:
+            pass
+    return None
+
+
+def render_pdf_first_page_payload_from_bytes(data: bytes, *, max_size: int = 260) -> Optional[PdfThumbnailPayload]:
+    """Renders page 1 of in-memory PDF bytes using Poppler GI or `pdftoppm` (worker-thread safe)."""
+    if not data:
+        return None
+    target_px = max(96, int(max_size))
+    if Poppler is not None and pycairo is not None:
+        try:
+            doc = Poppler.Document.new_from_bytes(GLib.Bytes.new(data), None)
+            if doc is not None and int(doc.get_n_pages()) > 0:
+                payload = _render_poppler_page_to_argb_payload(doc.get_page(0), target_px)
+                if payload is not None:
+                    return payload
+        except Exception:
+            pass
+    if shutil.which("pdftoppm"):
+        tmp_path: Optional[str] = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="lumen-pdf-thumb-", suffix=".pdf")
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            return render_pdf_first_page_payload_from_file(tmp_path, max_size=target_px)
+        except Exception:
+            return None
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+    return None
+
+
 def _render_poppler_page_to_texture(page: Any, scale: float) -> Optional[Gdk.Texture]:
     if pycairo is None:
         return None

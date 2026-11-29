@@ -18,7 +18,7 @@ from gi.repository import Graphene, Pango
 
 from ..api import ClipboardStore
 from ..capabilities import Gdk, GLib, Gtk
-from ..models import ClipboardItem, decode_data_url_texture, texture_from_bytes
+from ..models import ClipboardItem, decode_data_url_texture, format_link_host, texture_from_bytes
 from ..preview_registry import BoundedPreviewCache
 from .glyphs import V15GlyphWidget, V15Glyphs
 from .identity import ContentFamily, ContentIdentity, V15ContentIdentityRegistry, V15SourceAttribution
@@ -185,8 +185,8 @@ class V15LibrarySearchBox(Gtk.Widget):
         on_escape: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__()
-        self.set_layout_manager(Gtk.BinLayout())
-        self.set_size_request(int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH), int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+        self._target_width: int = int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH)
+        self.set_size_request(self._target_width, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
         self.set_valign(Gtk.Align.CENTER)
         self.set_hexpand(False)
         self.set_vexpand(False)
@@ -210,6 +210,8 @@ class V15LibrarySearchBox(Gtk.Widget):
         self.entry = Gtk.Entry()
         self.entry.add_css_class("v15-lib-search-entry")
         self.entry.set_placeholder_text("搜索剪贴板…")
+        self.entry.set_width_chars(4)
+        self.entry.set_max_width_chars(24)
         self.entry.set_hexpand(True)
         self.entry.set_has_frame(False)
         self.entry.connect("changed", self._on_changed)
@@ -245,9 +247,26 @@ class V15LibrarySearchBox(Gtk.Widget):
             self._row = None  # type: ignore[assignment]
         Gtk.Widget.do_dispose(self)
 
+    def do_measure(self, orientation: Gtk.Orientation, for_size: int) -> tuple[int, int, int, int]:
+        h = int(V15LibTokens.Toolbar.SEARCH_HEIGHT)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            min_w = int(V15LibTokens.Toolbar.SEARCH_MIN_WIDTH)
+            nat_w = max(min_w, int(self._target_width))
+            return (min_w, nat_w, -1, -1)
+        return (h, h, -1, -1)
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._row is not None and width > 0 and height > 0:
+            self._row.measure(Gtk.Orientation.HORIZONTAL, height)
+            self._row.measure(Gtk.Orientation.VERTICAL, width)
+            self._row.allocate(width, height, baseline, None)
+
     def set_clamped_width(self, window_width: float, workspace_width: Optional[float] = None) -> None:
         w = int(V15LibTokens.Toolbar.search_width(window_width, workspace_width=workspace_width))
-        self.set_size_request(w, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+        if w != self._target_width:
+            self._target_width = w
+            self.set_size_request(w, int(V15LibTokens.Toolbar.SEARCH_HEIGHT))
+            self.queue_resize()
 
     def focus_search(self) -> None:
         self.entry.grab_focus()
@@ -346,24 +365,28 @@ class V15LibraryAppTopView(Gtk.Box):
         self.on_new_clip = on_new_clip
 
         title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=int(tb.SUB_MARGIN_TOP))
+        title_col.set_size_request(156, -1)
         title_col.set_hexpand(True)
         title_col.set_valign(Gtk.Align.CENTER)
 
         self._title_lbl = Gtk.Label(label="剪贴板历史")
         self._title_lbl.add_css_class("v15-lib-page-title")
         self._title_lbl.set_xalign(0.0)
-        self._title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._title_lbl.set_single_line_mode(True)
+        self._title_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
 
         self._sub_lbl = Gtk.Label(label="所有灵感，触手可及。")
         self._sub_lbl.add_css_class("v15-lib-page-sub")
         self._sub_lbl.set_xalign(0.0)
-        self._sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self._sub_lbl.set_single_line_mode(True)
+        self._sub_lbl.set_ellipsize(Pango.EllipsizeMode.NONE)
 
         title_col.append(self._title_lbl)
         title_col.append(self._sub_lbl)
         self.append(title_col)
 
         self._actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(tb.ACTIONS_GAP))
+        self._actions_box.set_hexpand(False)
         self._actions_box.set_valign(Gtk.Align.CENTER)
 
         self.search_box = V15LibrarySearchBox(on_query_changed=on_search_changed, on_escape=on_search_escape)
@@ -371,13 +394,16 @@ class V15LibraryAppTopView(Gtk.Box):
 
         self._new_btn = Gtk.Button()
         self._new_btn.add_css_class("v15-lib-primary-btn")
+        self._new_btn.set_hexpand(False)
         self._new_btn.set_tooltip_text("新建文本记录 (Ctrl+N)")
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(tb.PRIMARY_GAP))
         btn_row.set_valign(Gtk.Align.CENTER)
         btn_row.append(
             V15GlyphWidget(size=tb.PRIMARY_GLYPH_SIZE, action_name="plus", color=ColorRGBA(1.0, 1.0, 1.0, 1.0), stroke_width=1.85)
         )
-        btn_row.append(Gtk.Label(label="新建记录"))
+        new_lbl = Gtk.Label(label="新建记录")
+        new_lbl.set_single_line_mode(True)
+        btn_row.append(new_lbl)
         self._new_btn.set_child(btn_row)
         self._new_btn.connect("clicked", lambda _b: self.on_new_clip() if self.on_new_clip else None)
         self._actions_box.append(self._new_btn)
@@ -754,6 +780,12 @@ class _V15LibraryListRow(Gtk.Widget):
             if len(item.files) > 1:
                 return f"{os.path.basename(item.files[0])} 等 {len(item.files)} 项"
             return os.path.basename(item.files[0]) or item.display_title
+        if item.kind == "image":
+            if item.width > 0 and item.height > 0:
+                return f"图片 · {item.width} × {item.height}"
+            return item.preview or "剪贴板图片"
+        if ident.family == ContentFamily.LINK or item.kind == "link":
+            return item.display_title or ident.display_name
         txt = (item.effective_text or item.preview or "").strip()
         if txt:
             first_line = txt.splitlines()[0].strip()
@@ -763,8 +795,18 @@ class _V15LibraryListRow(Gtk.Widget):
 
     @staticmethod
     def _extract_subtitle(item: ClipboardItem, ident: ContentIdentity) -> str:
-        if item.kind == "image" and item.width > 0 and item.height > 0:
-            return f"{ident.display_name} · {item.width} × {item.height}"
+        if item.kind == "image":
+            fmt = item.mime.split("/")[-1].upper() if item.mime.startswith("image/") else ident.display_name
+            if item.byte_size > 0:
+                return f"{fmt} · {item.formatted_size}"
+            if item.width > 0 and item.height > 0:
+                return f"{fmt} · {item.width} × {item.height}"
+            return ident.display_name
+        if ident.family == ContentFamily.LINK or item.kind == "link":
+            host = format_link_host(item.effective_text or item.preview, assume_scheme=True)
+            if host:
+                return f"{ident.display_name} · {host}"
+            return ident.display_name
         if item.files:
             size_str = item.formatted_size if item.byte_size > 0 else "未知"
             return f"{ident.display_name} · {size_str}"
@@ -1034,7 +1076,11 @@ class _V15LibraryGalleryCard(Gtk.Widget):
             self._body_slot.append(box)
             return
 
-        lbl = Gtk.Label(label=(item.effective_text or item.preview or item.display_title or "").strip()[:240])
+        if ident.family == ContentFamily.LINK or item.kind == "link" or item.kind == "image":
+            card_text = item.display_title or ident.display_name
+        else:
+            card_text = (item.effective_text or item.preview or item.display_title or "").strip()[:240]
+        lbl = Gtk.Label(label=card_text)
         lbl.add_css_class("v15-lib-row-title" if ident.family in (ContentFamily.LINK, ContentFamily.DOCUMENT, ContentFamily.ARCHIVE, ContentFamily.FILE) else "v15-lib-inspector-body")
         lbl.set_xalign(0.0)
         lbl.set_yalign(0.0)

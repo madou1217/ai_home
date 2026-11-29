@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import threading
 from typing import Callable, Optional
 from urllib.parse import urlparse
 
@@ -27,6 +28,12 @@ from ..api import ClipboardStore
 from ..capabilities import Gdk, GLib, Gtk
 from ..models import ClipboardItem, decode_data_url_texture, texture_from_bytes
 from ..preview_registry import BoundedPreviewCache
+from ..preview_renderers.pdf_renderer import (
+    PdfThumbnailPayload,
+    has_pdf_thumbnail_backend,
+    render_pdf_first_page_payload_from_bytes,
+    render_pdf_first_page_payload_from_file,
+)
 from .glyphs import V15Glyphs, V15GlyphWidget
 from .identity import ContentFamily, ContentIdentity, LogicalCategory, V15ContentIdentityRegistry, V15SourceAttribution
 from .materials import (
@@ -38,6 +45,85 @@ from .materials import (
 )
 from .orbit_particles import V15CardSnapshot, capture_widget_snapshot
 from .tokens import ColorRGBA, V15Color, V15Motion, V15Tokens, make_gsk_stop
+
+
+# ---------------------------------------------------------------------------
+# Async PDF Page-1 Thumbnail Coordinator (Poppler GI / pdftoppm; Zero Fake Previews)
+# ---------------------------------------------------------------------------
+
+_PDF_THUMB_MAX_SIZE: int = 260
+_PDF_THUMB_MAX_REMOTE_BYTES: int = 24 * 1024 * 1024
+_PDF_THUMB_FAILED_LIMIT: int = 256
+_PDF_THUMB_FAILED: set[str] = set()
+_PDF_THUMB_PENDING: dict[str, list[Callable[[Optional[Gdk.Texture]], None]]] = {}
+
+
+def _request_pdf_first_page_thumbnail(
+    item: ClipboardItem,
+    on_ready: Callable[[Optional[Gdk.Texture]], None],
+) -> None:
+    """Fetches/renders a real page-1 PDF thumbnail asynchronously with request deduplication."""
+    thumb_key = f"v15pdfthumb:{item.id}:{item.sha256 or item.primary_file_path or ''}"
+    cache = BoundedPreviewCache.shared()
+    cached = cache.image(thumb_key)
+    if cached is not None:
+        on_ready(cached)
+        return
+    if thumb_key in _PDF_THUMB_FAILED or not has_pdf_thumbnail_backend():
+        on_ready(None)
+        return
+    if thumb_key in _PDF_THUMB_PENDING:
+        _PDF_THUMB_PENDING[thumb_key].append(on_ready)
+        return
+    _PDF_THUMB_PENDING[thumb_key] = [on_ready]
+
+    def _deliver_on_main(payload: Optional[PdfThumbnailPayload]) -> bool:
+        tex = payload.to_texture() if payload is not None else None
+        if tex is not None:
+            cache.store_image(thumb_key, tex)
+        else:
+            if len(_PDF_THUMB_FAILED) >= _PDF_THUMB_FAILED_LIMIT:
+                _PDF_THUMB_FAILED.clear()
+            _PDF_THUMB_FAILED.add(thumb_key)
+        callbacks = _PDF_THUMB_PENDING.pop(thumb_key, [])
+        for cb in callbacks:
+            try:
+                cb(tex)
+            except Exception:
+                pass
+        return False
+
+    local_path = item.primary_file_path
+    if local_path and os.path.isfile(local_path):
+        def _local_worker() -> None:
+            payload = render_pdf_first_page_payload_from_file(local_path, max_size=_PDF_THUMB_MAX_SIZE)
+            GLib.idle_add(_deliver_on_main, payload, priority=GLib.PRIORITY_DEFAULT)
+
+        threading.Thread(target=_local_worker, name="lumen-v15-orbit-pdf-thumb", daemon=True).start()
+        return
+
+    if item.kind == "file" and item.materialized and (item.byte_size <= 0 or item.byte_size <= _PDF_THUMB_MAX_REMOTE_BYTES):
+        def _on_bytes(res: tuple[bytes, str]) -> None:
+            raw_pdf = res[0]
+
+            def _bytes_worker() -> None:
+                payload = render_pdf_first_page_payload_from_bytes(raw_pdf, max_size=_PDF_THUMB_MAX_SIZE)
+                GLib.idle_add(_deliver_on_main, payload, priority=GLib.PRIORITY_DEFAULT)
+
+            threading.Thread(target=_bytes_worker, name="lumen-v15-orbit-pdf-bytes", daemon=True).start()
+
+        def _on_err(_exc: Exception) -> None:
+            _deliver_on_main(None)
+
+        ClipboardStore.shared().api.fetch_item_file_data(
+            item.id,
+            index=0,
+            on_success=_on_bytes,
+            on_error=_on_err,
+        )
+        return
+
+    _deliver_on_main(None)
 
 
 # ---------------------------------------------------------------------------
@@ -1525,12 +1611,12 @@ class V15OrbitCardItem(Gtk.Widget):
             ClipboardStore.shared().api.fetch_item_content(target_id, retries=1, on_success=_ok)
 
     def _build_link_body(self, raw_url: str) -> None:
-        parsed = urlparse(raw_url)
+        parsed = urlparse(raw_url if "://" in raw_url else f"https://{raw_url}")
         host = re.sub(r"^www\.", "", parsed.netloc or raw_url, flags=re.I)
         first_seg = host.split(".")[0] if host else "URL"
         mark_text = first_seg.capitalize() if first_seg else "URL"
-        path_part = "" if parsed.path in ("", "/") else parsed.path
-        path_summary = (host + path_part) if path_part else raw_url
+        path_part = (parsed.path or "").rstrip("/")
+        path_summary = (host + path_part) if (path_part and path_part != "/") else host
 
         mark_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         mark_row.set_valign(Gtk.Align.CENTER)
@@ -1543,7 +1629,7 @@ class V15OrbitCardItem(Gtk.Widget):
         mark_row.append(mark_lbl)
         mark_row.append(ext_icon)
 
-        title_lbl = self._make_title_label(self.item.display_title, max_lines=2)
+        title_lbl = self._make_title_label(self.item.display_title or path_summary, max_lines=2)
 
         dom_lbl = Gtk.Label(label=host)
         dom_lbl.add_css_class("v15-card-link-domain")
@@ -1567,6 +1653,57 @@ class V15OrbitCardItem(Gtk.Widget):
     def _build_document_body(self, title: str) -> None:
         well_bg = V15Tokens.Body.PAPER_WELL_DARK_BG if self._is_dark else V15Tokens.Body.PAPER_WELL_LIGHT_BG
         well = _V15RoundedBoxWidget(radius=V15Tokens.Body.VISUAL_CORNER_RADIUS, solid_color=well_bg)
+
+        is_pdf = (
+            self.identity.subtype == "pdf"
+            or self.item.mime.lower() == "application/pdf"
+            or bool(self.item.primary_file_path and self.item.primary_file_path.lower().endswith(".pdf"))
+        )
+
+        if is_pdf:
+            overlay = Gtk.Overlay()
+            overlay.set_hexpand(True)
+            overlay.set_vexpand(True)
+
+            picture = Gtk.Picture()
+            picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+            picture.set_can_shrink(True)
+            picture.set_hexpand(True)
+            picture.set_vexpand(True)
+            picture.set_margin_top(5)
+            picture.set_margin_bottom(3)
+            picture.set_margin_start(12)
+            picture.set_margin_end(12)
+            picture.set_visible(False)
+
+            fallback = V15GlyphWidget(
+                size=V15Tokens.Body.VISUAL_TILE_GLYPH_SIZE,
+                identity=self.identity,
+                is_dark=self._is_dark,
+            )
+            fallback.set_halign(Gtk.Align.CENTER)
+            fallback.set_valign(Gtk.Align.CENTER)
+
+            overlay.set_child(picture)
+            overlay.add_overlay(fallback)
+            well.set_child(overlay)
+
+            self._body_box.append(well)
+            self._body_box.append(self._make_title_label(title))
+
+            token = self._async_image_token
+            target_id = self.item.id
+
+            def _apply_pdf_thumb(tex: Optional[Gdk.Texture]) -> None:
+                if self._async_image_token != token or self.item.id != target_id or tex is None:
+                    return
+                picture.set_paintable(tex)
+                picture.set_visible(True)
+                fallback.set_visible(False)
+
+            _request_pdf_first_page_thumbnail(self.item, _apply_pdf_thumb)
+            return
+
         glyph = V15GlyphWidget(
             size=V15Tokens.Body.VISUAL_TILE_GLYPH_SIZE,
             identity=self.identity,

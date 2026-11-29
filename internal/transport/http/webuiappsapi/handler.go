@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -49,6 +51,10 @@ const (
 	DeskKillPath         = DeskPath + "/kill"
 	DeskHistoryPath      = DeskPath + "/history"
 	DeskHistoryClearPath = DeskHistoryPath + "/clear"
+	// DeskLogsPath returns the guard log tail for one instance.
+	//
+	//	GET /v1/management/webui/apps/desk/logs?id=<instanceId>
+	DeskLogsPath = DeskPath + "/logs"
 	// ProfilePath reads the remembered launch configuration for one app.
 	//
 	//	GET /v1/management/webui/apps/profile?id=<appId>
@@ -163,6 +169,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.kill(response, request)
+	case DeskLogsPath:
+		if request.Method != http.MethodGet {
+			response.Header().Set("Allow", http.MethodGet)
+			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+			return
+		}
+		handler.guardLogs(response, request)
 	case DeskHistoryPath:
 		if request.Method != http.MethodGet {
 			response.Header().Set("Allow", http.MethodGet)
@@ -589,6 +602,73 @@ func (handler *Handler) deleteProfile(response http.ResponseWriter, request *htt
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true})
+}
+
+// validInstanceID rejects anything that could leave the guard log directory.
+func validInstanceID(id string) bool {
+	if id == "" || len(id) > 128 || strings.Contains(id, "..") {
+		return false
+	}
+	for _, symbol := range id {
+		switch {
+		case symbol >= 'a' && symbol <= 'z', symbol >= 'A' && symbol <= 'Z',
+			symbol >= '0' && symbol <= '9', symbol == '-', symbol == '_', symbol == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// guardLogs returns the tail of the guard log for one instance. It only reads
+// files whose name is derived from a validated instance id / guard pid inside
+// <aiHome>/logs/app-guard.
+func (handler *Handler) guardLogs(response http.ResponseWriter, request *http.Request) {
+	id := strings.TrimSpace(request.URL.Query().Get("id"))
+	if !validInstanceID(id) {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "id 无效"})
+		return
+	}
+	directory := filepath.Join(handler.aiHomeDir, "logs", "app-guard")
+	candidates := []string{filepath.Join(directory, id+".log")}
+	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
+	if err == nil {
+		for _, instance := range instances {
+			if instance.ID == id && instance.GuardPID > 0 {
+				candidates = append(candidates, filepath.Join(directory, fmt.Sprintf("early-%d.log", instance.GuardPID)))
+			}
+		}
+	}
+	const limit = 64 * 1024
+	for _, candidate := range candidates {
+		file, openErr := os.Open(candidate)
+		if openErr != nil {
+			continue
+		}
+		info, statErr := file.Stat()
+		if statErr != nil || info.IsDir() {
+			_ = file.Close()
+			continue
+		}
+		offset := int64(0)
+		if info.Size() > limit {
+			offset = info.Size() - limit
+		}
+		payload := make([]byte, info.Size()-offset)
+		_, readErr := file.ReadAt(payload, offset)
+		_ = file.Close()
+		if readErr != nil && readErr != io.EOF {
+			continue
+		}
+		writeJSON(response, http.StatusOK, map[string]any{
+			"ok":        true,
+			"logPath":   filepath.Base(candidate),
+			"content":   string(payload),
+			"truncated": offset > 0,
+		})
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "logPath": "", "content": "", "truncated": false})
 }
 
 func (handler *Handler) recordSandboxGuard(instance appsessions.Instance) (appsessions.Instance, string) {

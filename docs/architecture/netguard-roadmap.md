@@ -238,7 +238,7 @@
 - [x] WebUI：启动弹窗“严格隔离（实验）”开关；实例行显示 Guard 后端/PID 或“Guard 未启用”
 - [x] Provider open-app 路径注册 appsessions（`webuiopenappapi` 成功后写 manual 台账：provider/account/kind、PID、可执行入口；close 标记退出）
 - [x] Provider 原生 CLI（`aih <provider>` 经 aihcli.App.Run）注册 appsessions manual 行（PID=当前 aih 进程，退出时 MarkExited）
-- [deferred] WebUI 看板：换代理、重启、查看 Guard 日志
+- [deferred] WebUI 看板：换代理、重启、查看 Guard 日志（renew/kill 已有；`GET desk/logs` 尾读 64KB + 路径校验已加并实测，页面待做）
 - [deferred] CLI 等价命令：`aih app` / Provider 查看与管理
 - [deferred] 历史/孤儿清理与断链状态
 - [deferred] 审计日志与证据导出

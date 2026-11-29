@@ -24,6 +24,7 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 - Guard 日志：实例行的日志按钮打开弹窗，显示 `ui-check-instance.log` 与两行日志内容。
 - 清理：看台“清理已退出”按钮触发 `POST /desk/cleanup`，页面提示“已清理：活跃 1 · 历史 0”。
 - 能力提示：启动表单显示 `本机能力：sandbox-exec · UDP 阻断 · DNS 严格`，与 `GET /apps/capabilities` 返回一致。
+- 启动写入 Profile：无窗口探针 App（临时 `~/Applications/AihProbe.app`）经 `aih app` 启动后 `launch-profiles.json` 为 direct，随后 `--proxy-url` 启动变为 cooperative+URL；同一 App 经 WebUI launch API 启动时写入同一 Profile，台账 `running`，`POST /desk/kill` 终止进程后探针进程消失。
 - 结束后清空同源 localStorage 并关闭该标签页，未修改真实 `~/.ai_home`。
 
 ## 平台能力描述

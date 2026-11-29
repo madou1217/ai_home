@@ -341,6 +341,21 @@ func launchAppWithRecord(ctx context.Context, runtime commandRuntime, homeDir st
 	if _, recordErr := store.Add(ctx, instance); recordErr != nil {
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记录本次启动: %v\n", recordErr)
 	}
+	policy := netguard.Policy{Mode: netguard.ModeDirect, Proxy: netguard.ProxySpec{Kind: netguard.ProxyDirect}, DNS: netguard.DNSProxy}
+	if proxyURL != "" {
+		policy.Mode = netguard.ModeCooperative
+		switch {
+		case entry.Selector != "":
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxySelector, Selector: entry.Selector}
+		case options.proxyURL != "":
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyURL, URL: options.proxyURL}
+		default:
+			policy.Proxy = netguard.ProxySpec{Kind: netguard.ProxyLocal}
+		}
+	}
+	if _, profileErr := launchprofile.Remember(homeDir, netguard.Target{Provider: app.ID, Surface: "desktop"}, policy, proxyURL, entry.Region); profileErr != nil {
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 未能记住启动配置: %v\n", profileErr)
+	}
 
 	if options.json {
 		payload, _ := json.MarshalIndent(map[string]any{

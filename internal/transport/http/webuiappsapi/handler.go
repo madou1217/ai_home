@@ -880,12 +880,13 @@ func (handler *Handler) rememberProfile(
 			mode = netguard.ModeDirect
 		}
 	}
-	profile, err := handler.profiles.Put(launchprofile.Profile{
-		Target:     netguard.Target{Provider: app.ID, Surface: "desktop"},
-		Policy:     netguard.Policy{Mode: mode, Proxy: spec, DNS: netguard.DNSProxy},
-		LastProxy:  proxyURL,
-		LastRegion: entry.Region,
-	})
+	profile, err := launchprofile.Remember(
+		handler.aiHomeDir,
+		netguard.Target{Provider: app.ID, Surface: "desktop"},
+		netguard.Policy{Mode: mode, Proxy: spec, DNS: netguard.DNSProxy},
+		proxyURL,
+		entry.Region,
+	)
 	if err != nil {
 		return nil, err
 	}

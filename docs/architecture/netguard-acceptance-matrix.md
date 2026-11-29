@@ -38,6 +38,13 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | Linux | cgroup+nftables | true | true | true | false | true |
 | Windows（WFP 可用） | wfp | true | true | true | false | true |
 
+## VM 性能与 Defender（2026-11-29）
+
+- 50 个受管连接经 WFP 重定向到 mock 代理：`ok=50 fail=0`，总 110ms，平均 2.2ms。
+- Guard 进程：工作集 11.1MB，CPU 0.2s（50 请求期间）。
+- `Get-MpComputerStatus`: `AntivirusEnabled=True, RealTimeProtectionEnabled=True`。
+- 未覆盖第三方 EDR、长时间稳定性与最大吞吐。
+
 ## Windows 宿主真机 GUI（2026-11-29）
 
 - 驱动：当前源码构建 + `/INTEGRITYCHECK`，唯一服务名 `AihNetGuardH<stamp>`，`sc start` 后 RUNNING；测试结束已 `sc stop`（STOPPED）并 `sc delete`，无残留服务，宿主真实 AIH server（`:9527`）未受影响。

@@ -266,7 +266,8 @@
 - [x] macOS GUI 双实例：两个 Chrome 以 sandbox-exec + 独立 profile + 独立代理 + `--no-first-run --no-default-browser-check --app=...` 启动；proxy A 只收 `.117`（7 次）、proxy B 只收 `.118`（9 次），无串流，guard 均为 sandbox-exec（此前 A 未命中是 Chrome 首启 UI 吞掉 app URL，加参数后解决）
 - [deferred] UWP/Claude/Codex 桌面双实例（需应用侧单实例限制与宿主交互验收）
 - [deferred] 代理断开 / DNS / QUIC / IPv6 / 更新器测试
-- [deferred] 性能、资源、EDR/杀软兼容测试
+- [x] 性能/资源基线（VM，Defender 开启）：50 次受管 CONNECT+GET 全部成功、总 110ms、平均 2.2ms；guard 工作集 11.1MB、CPU 0.2s；`DEFENDER_AV=True RTP=True`
+- [deferred] 第三方 EDR/杀软兼容与长稳/吞吐压测
 - [x] 用户文档、限制说明、安装/卸载/签名说明：`docs/architecture/netguard-user-guide.md`（只写已验证行为，未验收能力标注为限制）
 - [deferred] 分阶段发布与回滚
 

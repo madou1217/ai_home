@@ -87,6 +87,20 @@ meta.json                          # displayName / createdAt
 重启不影响它。停止用进程组 SIGTERM，覆盖 remote 及其本地 MCP 子进程。PID 复用
 保护依赖命令行里的 `supervisor.mjs` 与 `--account <id>`。
 
+
+## 3.1 代理
+
+配置 `proxyUrl` 后：
+
+- remote 子进程拿到 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY` 和
+  `NODE_USE_ENV_PROXY=1`，Node fetch/Supabase 走代理；
+- `login` 在 macOS 上把系统 HTTP/HTTPS 代理临时指向该入口，授权页（Google）
+  因此走代理；`proxy-watch.mjs` 在 device.json 出现、监督进程退出或超时后恢复
+  原系统设置。
+
+真机验证：`http://127.0.0.1:6152`（AIH 代理服务，美国出口）Google `204`；
+临时系统代理的写入、授权后恢复、监督进程退出后恢复均已实测。
+
 ## 4. 安全与边界
 
 - 不返回 access/refresh token；日志统一抹掉 JWT、Bearer、token 字段。

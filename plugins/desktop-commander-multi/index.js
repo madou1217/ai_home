@@ -33,6 +33,7 @@ const {
 } = require('./lib/accounts');
 const { prepareIsolatedHome } = require('./lib/isolation');
 const { stopHostRemoteProcesses } = require('./lib/host-processes');
+const { applyLoginSystemProxy, proxyEnv, restoreSnapshot, spawnLoginProxyWatcher } = require('./lib/proxy');
 const { acquireAccountLock } = require('./lib/lock');
 const {
   ensureRuntime,
@@ -91,6 +92,11 @@ async function describe(config = {}) {
     aiHomeDir: stateHome(),
     hostHome: hostHome(),
     runtime: runtimeSummary(runtime),
+    proxy: {
+      configured: Boolean(String(config.proxyUrl || '').trim()),
+      loginSystemProxy: config.loginSystemProxy !== false,
+      systemProxyService: String(config.systemProxyService || '').trim() || 'Wi-Fi'
+    },
     identity: {
       isolatedPath: '${HOME}/.desktop-commander-device',
       files: ['device.json', '.mqtt/', 'remote-<day>.log'],
@@ -143,7 +149,7 @@ async function startAccount(accountId, config, value = {}) {
     nodePath: String(config.nodePath || '').trim() || process.execPath,
     serverUrl: String(config.remoteServerUrl || '').trim(),
     maxRestarts: config.maxRestarts,
-    env: { ...isolation.env, npm_config_cache: isolation.env.npm_config_cache }
+    env: { ...isolation.env, ...proxyEnv(config), npm_config_cache: isolation.env.npm_config_cache }
   });
   const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
   const settled = await waitFor(async () => {
@@ -245,7 +251,7 @@ async function adoptAccount(value, config) {
         nodePath: String(config.nodePath || '').trim() || process.execPath,
         serverUrl: String(config.remoteServerUrl || '').trim(),
         maxRestarts: config.maxRestarts,
-        env: isolation.env
+        env: { ...isolation.env, ...proxyEnv(config) }
       });
       const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
       started = await waitFor(async () => {
@@ -296,15 +302,37 @@ async function login(value, config) {
     await fsp.rm(path.join(paths.home, '.desktop-commander-device', '.mqtt'), { recursive: true, force: true }).catch(() => {});
     const info = await ensureRuntime(config);
     const isolation = await prepareIsolatedHome(paths.home, hostHome());
-    await startSupervisor(accountId, {
-      home: isolation.home,
-      hostHome: isolation.hostHome,
-      entry: info.entry,
-      nodePath: String(config.nodePath || '').trim() || process.execPath,
-      serverUrl: String(config.remoteServerUrl || '').trim(),
-      maxRestarts: config.maxRestarts,
-      env: isolation.env
-    });
+    // 浏览器授权页走系统代理；remote 自己的 fetch 走环境代理。
+    let loginProxy = { applied: false };
+    if (config.proxyUrl && config.loginSystemProxy !== false) {
+      loginProxy = await applyLoginSystemProxy(config, stateRoot());
+      if (loginProxy.warning) warnings.push(loginProxy.warning);
+    }
+    try {
+      await startSupervisor(accountId, {
+        home: isolation.home,
+        hostHome: isolation.hostHome,
+        entry: info.entry,
+        nodePath: String(config.nodePath || '').trim() || process.execPath,
+        serverUrl: String(config.remoteServerUrl || '').trim(),
+        maxRestarts: config.maxRestarts,
+        env: { ...isolation.env, ...proxyEnv(config) }
+      });
+    } catch (error) {
+      if (loginProxy.applied && loginProxy.snapshotPath) {
+        await restoreSnapshot(loginProxy.snapshotPath).catch(() => {});
+      }
+      throw error;
+    }
+    if (loginProxy.applied && loginProxy.snapshotPath) {
+      await spawnLoginProxyWatcher({
+        snapshotPath: loginProxy.snapshotPath,
+        deviceFile: paths.deviceFile,
+        supervisorPidFile: paths.pidFile,
+        timeoutMs: config.loginProxyTimeoutMs,
+        logFile: path.join(paths.root, 'login-proxy-watch.log')
+      }).catch((error) => warnings.push(`代理恢复监督器启动失败：${error.message}`));
+    }
     const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.loginWaitMs) || 25000;
     const settled = await waitFor(async () => {
       const current = await accountStatus(accountId);
@@ -374,7 +402,7 @@ async function logoutAccount(accountId, config) {
   const isolation = await prepareIsolatedHome(paths.home, hostHome());
   const nodePath = String(config.nodePath || '').trim() || process.execPath;
   const result = await runCommand([nodePath, info.entry, 'remote', '--logout'], {
-    env: { ...process.env, ...isolation.env, AIH_DC_ACCOUNT: accountId },
+    env: { ...process.env, ...isolation.env, ...proxyEnv(config), AIH_DC_ACCOUNT: accountId },
     timeoutMs: 120000
   });
   const output = redact(stripAnsi(`${result.stdout}\n${result.stderr}`)).trim().slice(-4000);

@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.desktop-commander.remote",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "engines": {
     "aih": ">=1.0.0",
     "node": ">=22"
@@ -58,6 +58,36 @@
         "minimum": 0,
         "maximum": 100,
         "default": 20
+      },
+      "proxyUrl": {
+        "type": "string",
+        "description": "HTTP 代理（例如 http://127.0.0.1:6152）；remote 子进程与登录授权都使用它"
+      },
+      "proxyBypass": {
+        "type": "string",
+        "default": "127.0.0.1,localhost,::1",
+        "description": "NO_PROXY 列表"
+      },
+      "loginSystemProxy": {
+        "type": "boolean",
+        "default": true,
+        "description": "登录时临时把系统 HTTP/HTTPS 代理指向 proxyUrl，授权完成或超时后恢复"
+      },
+      "systemProxyService": {
+        "type": "string",
+        "default": "Wi-Fi",
+        "description": "macOS 网络服务名（networksetup -listallnetworkservices）"
+      },
+      "systemProxyForce": {
+        "type": "boolean",
+        "default": false,
+        "description": "已有其它系统代理时也强制接管；默认不抢占"
+      },
+      "loginProxyTimeoutMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "maximum": 3600000,
+        "default": 900000
       }
     }
   },

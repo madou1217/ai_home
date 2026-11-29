@@ -7,6 +7,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { runtimeDir, stateRoot } = require('./paths');
+const { proxyEnv } = require('./proxy');
 const {
   ensureDir,
   expandHome,
@@ -114,6 +115,7 @@ async function installRuntime(config = {}, log = () => {}) {
     const result = await runCommand(argv, {
       env: {
         ...process.env,
+        ...proxyEnv(config),
         HOME: os.homedir(),
         npm_config_cache: path.join(os.homedir(), '.npm')
       },

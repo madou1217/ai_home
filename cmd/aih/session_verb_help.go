@@ -10,11 +10,20 @@ import (
 // writeSessionVerbHelp handles the local help surface without account lookup,
 // credential refresh or spawning the official CLI. Native -- escapes bypass it.
 func writeSessionVerbHelp(providerID string, arguments []string, runtime commandRuntime) bool {
-	index := 1
-	if len(arguments) > 2 && isNumericAccountToken(arguments[1]) {
-		index = 2
+	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	if err != nil {
+		return false
 	}
-	if len(arguments) <= index || !isSessionVerbToken(arguments[index]) {
+	definition, found := catalog.Get(providerID)
+	if !found {
+		return false
+	}
+	var sessions providers.NativeSessions
+	if definition.NativeBoundary != nil {
+		sessions = definition.NativeBoundary.Sessions
+	}
+	index := findSessionVerb(providerID, arguments, sessions)
+	if index < 0 {
 		return false
 	}
 	help := false
@@ -26,16 +35,8 @@ func writeSessionVerbHelp(providerID string, arguments []string, runtime command
 	if !help {
 		return false
 	}
-	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
-	if err != nil {
-		return false
-	}
-	definition, found := catalog.Get(providerID)
-	if !found {
-		return false
-	}
 	verb := arguments[index]
-	fmt.Fprintf(runtime.stdout, "用法: aih %s [账号] %s [会话ID] [原生参数...]\n", providerID, verb)
+	fmt.Fprintf(runtime.stdout, "用法: aih %s [账号] [原生旗标...] %s [会话ID] [原生参数...]\n", providerID, verb)
 	var command *providers.NativeSessionCommand
 	if definition.NativeBoundary != nil {
 		if verb == "resume" {

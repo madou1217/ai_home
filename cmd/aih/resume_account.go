@@ -204,6 +204,68 @@ func isSessionVerbToken(value string) bool {
 	return value == "resume" || value == "fork"
 }
 
+// providerOptionRequiresValue 返回「该 Provider 的旗标必须吃掉下一个 token」的
+// 判定函数。只有选项表已按官方 --help 实测覆盖的 Provider（claude 与 CodeBuddy
+// 家族共用 Claude 兼容表面）才返回非 nil：其它 Provider 保持旧的「动词只能在
+// 账号位之后第一个 token」判定，不猜测未知旗标是否带值，避免把某个旗标取值
+// 误当成统一动词。
+func providerOptionRequiresValue(providerID string) func(string) bool {
+	if providerID == "claude" || codebuddyfamilystorage.IsFamilyProvider(providerID) {
+		return providerlaunch.ClaudeOptionRequiresValue
+	}
+	return nil
+}
+
+// findSessionVerb 定位统一动词：aih <provider> [账号] [原生旗标…] resume|fork …
+// 只有第一个非旗标 token 才可能是动词，旗标取值按实测选项表跳过；会话旗标
+// （--resume / --continue / --session-id / --fork-session）出现在动词之前时，
+// 用户已经在走原生会话语义，这里不再二次解释。
+func findSessionVerb(providerID string, arguments []string, sessions providers.NativeSessions) int {
+	if len(arguments) < 2 {
+		return -1
+	}
+	if isSessionVerbToken(arguments[1]) {
+		return 1
+	}
+	requiresValue := providerOptionRequiresValue(providerID)
+	if requiresValue == nil {
+		if len(arguments) > 2 && !strings.HasPrefix(arguments[1], "-") && isSessionVerbToken(arguments[2]) {
+			return 2
+		}
+		return -1
+	}
+	start := 1
+	if !strings.HasPrefix(arguments[1], "-") {
+		start = 2 // 账号位：即使拼错也交给 resolveResumeAccountID 报错，不降级成提示词
+	}
+	nativeSessionFlags := make(map[string]bool, len(sessions.Flags))
+	for _, flag := range sessions.Flags {
+		nativeSessionFlags[flag] = true
+	}
+	for index := start; index < len(arguments); index++ {
+		argument := arguments[index]
+		if argument == "--" {
+			return -1
+		}
+		if !strings.HasPrefix(argument, "-") {
+			if isSessionVerbToken(argument) {
+				return index
+			}
+			return -1
+		}
+		if nativeSessionFlags[argument] {
+			return -1
+		}
+		if strings.Contains(argument, "=") {
+			continue
+		}
+		if requiresValue(argument) {
+			index++
+		}
+	}
+	return -1
+}
+
 // rewriteGoLaunchSessionVerb 把非家族 Provider（已由 Go 承接原生启动）的
 // resume/fork 统一动词翻译成合同声明的官方旗标。
 //
@@ -215,24 +277,21 @@ func rewriteGoLaunchSessionVerb(
 	arguments []string,
 	runtime commandRuntime,
 ) ([]string, bool, error) {
-	verbIndex := -1
-	if len(arguments) >= 2 && isSessionVerbToken(arguments[1]) {
-		verbIndex = 1
-	} else if len(arguments) >= 3 &&
-		!strings.HasPrefix(arguments[1], "-") &&
-		isSessionVerbToken(arguments[2]) {
-		verbIndex = 2
-	}
-	if verbIndex < 0 {
-		return arguments, false, nil
-	}
 	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
 	if err != nil {
 		return nil, true, err
 	}
 	definition, found := catalog.Get(providerID)
 	if !found {
-		return nil, true, fmt.Errorf("%w: 未知 Provider %s", errInvalidCommand, providerID)
+		return arguments, false, nil
+	}
+	var sessions providers.NativeSessions
+	if definition.NativeBoundary != nil {
+		sessions = definition.NativeBoundary.Sessions
+	}
+	verbIndex := findSessionVerb(providerID, arguments, sessions)
+	if verbIndex < 0 {
+		return arguments, false, nil
 	}
 	verb := arguments[verbIndex]
 	rest := arguments[verbIndex+1:]
@@ -241,16 +300,20 @@ func rewriteGoLaunchSessionVerb(
 		identity = rest[0]
 		rest = rest[1:]
 	}
-	var sessions providers.NativeSessions
-	if definition.NativeBoundary != nil {
-		sessions = definition.NativeBoundary.Sessions
+	// 动词之前的原生旗标（--model、--permission-mode …）必须原样带到官方
+	// CLI，不能因为重排而丢掉；账号位只有在它确实是账号 token 时才属于 aih。
+	target := ""
+	prefix := arguments[1:verbIndex]
+	if verbIndex > 1 && !strings.HasPrefix(arguments[1], "-") {
+		target = arguments[1]
+		prefix = arguments[2:verbIndex]
 	}
 	nativeArgs, err := providerlaunch.BuildSessionVerb(sessions, verb, identity, rest)
 	if err != nil {
 		return nil, true, fmt.Errorf("%s %s: %w", providerID, verb, err)
 	}
 	// 家族 resume 默认自动续聊：有未完成 /goal 时恢复 goal，否则发送 continue。
-	// 只在没有显式提示词时注入；-p 等旗标不算提示词。
+	// 只在没有显式提示词时注入；旗标及其取值不算提示词。
 	if codebuddyfamilystorage.IsFamilyProvider(providerID) &&
 		strings.EqualFold(verb, "resume") &&
 		!sessionVerbHasExplicitPrompt(rest) {
@@ -258,13 +321,12 @@ func rewriteGoLaunchSessionVerb(
 			nativeArgs = append(nativeArgs, prompt)
 		}
 	}
-	target := ""
-	if verbIndex == 2 {
-		target = arguments[1]
-	}
 	accountID, err := resolveResumeAccountID(ctx, providerID, target, runtime)
 	if err != nil {
 		return nil, true, err
 	}
-	return append([]string{providerID, fmt.Sprintf("%d", accountID.Int64())}, nativeArgs...), true, nil
+	rewritten := make([]string, 0, 2+len(prefix)+len(nativeArgs))
+	rewritten = append(rewritten, providerID, fmt.Sprintf("%d", accountID.Int64()))
+	rewritten = append(rewritten, prefix...)
+	return append(rewritten, nativeArgs...), true, nil
 }

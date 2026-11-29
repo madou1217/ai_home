@@ -76,7 +76,15 @@
 
 **WinDivert 透明重定向终止依据**：官方文档明确 “Windows considers any packet originating from, and destined to, the current machine to be a loopback packet” 且 “WinDivert considers loopback packets to be outbound only, and will not capture loopback packets on the inbound path”。因此改写后的包投递给本机 relay 无法形成可用的双向 NAT；4 种回注路径全部真机证伪。透明重定向只能走 WFP `ALE_CONNECT_REDIRECT`。
 
-**WFP redirect 隔离验证（2026-11-29）**：VM 中 WinDbg 定位 `aih_netguard_redirect+0x13e4` 为 `classifyOut->rights` 空指针；加空指针保护后驱动稳定。官方文档确认：redirect 层必须用 `FwpsCalloutRegister1`/`classifyFn1`（不能 Register0/classifyFn0），只有本地地址为 ANY 才改写为 loopback，否则用本地地址；用户态代理需 `SIO_QUERY_WFP_CONNECTION_REDIRECT_RECORDS` 查询并在代理 socket 上设置 redirect records。已按此修改源码（`/tmp/wfp-redirect-register1.c`），但 VM 复验仍受驱动/会话不稳定影响，尚未通过。当前实验驱动已从 VM 清理。
+**WFP redirect 验收（2026-11-29，Win10 19044 VM）**：单实例与双实例均端到端通过。
+
+- 注册契约：`FwpsCalloutRegister1` + `FWPS_CALLOUT_CLASSIFY_FN1`；`FwpsAcquireClassifyHandle0(classifyContext, ...)`。
+- 映射表在内核：`ClientPid → {RelayPort, TargetPid}`（`0x804/0x805` ADD/DEL）；classify 以 `FWPS_METADATA_FIELD_PROCESS_ID` 查表。
+- 语义必须是「非受管 PID 放行、受管 PID 有表项才重定向、受管但无表项才 fail closed」。redirect 层终止过滤器命中所有连接，早期版本无表项即 BLOCK，会把代理自身和系统流量一起挡掉。
+- **loopback 豁免只能用地址过滤器**：`FWPM_CONDITION_IP_REMOTE_ADDRESS` + `FWP_V4_ADDR_AND_MASK` 127.0.0.0/8（V6 ::1），权重高于终止 callout；`FWPM_CONDITION_FLAGS` 在该层不填充，用 FLAGS 的 permit 不生效，且终止 callout 在 loopback 上不被调用会直接 EACCES。
+- **不要给代理出站连接设置 redirect records**：records 会在 loopback 拨号上被 WFP 拒绝（WSAEACCES 10013）。per-PID 语义下代理是未受管进程，直接 permit 即可；用户态已移除 `SIO_SET_WFP_CONNECTION_REDIRECT_RECORDS` 路径。
+- PID 集合按 owner（guard 进程 PID）分桶（`0x806/0x807` ADD/DEL PIDS），多个 guard 共享同一驱动时互不覆盖；进程退出/被 prune 时同步删除其 redirect 表项。
+- VM 证据（同一次驱动加载）：两个客户端分别命中 `CONNECT 198.18.1.113:80`（proxy 18081）与 `CONNECT 198.18.1.114:80`（proxy 18083），客户端均 `OK`；每个 guard `redirects=1→2` 且只增删自己的表项；退出后 `count=0 redirects=0`。
 
 **WinDivert 结论**：已从“IPv4 TCP 原型”升级为 Windows 的**可用严格后端**（IPv4 TCP+UDP、子进程、loopback 放行、fail closed，真机通过）。仍缺 IPv6 真机验证、ICMP/raw、启动竞态与 DNS/Dnscache；WFP callout（已编译/签名/安装）在内核归因与 IPv6/ICMP 上更完整，待 test signing 重启后加载对比。
 
@@ -93,7 +101,7 @@
 - ⛔ test signing：`bcdedit /set testsigning on` + 重启（Secure Boot 已关闭）；当前 `sc start` 返回 **577**。**等待用户授权重启**
 - [x] 驱动加载：testsigning 重启后 `AihNetGuard` RUNNING
 - [x] WFP 外部阻断真机：受保护进程 TCP/UDP 外联失败，`blocked=3`
-- [x] WFP loopback 放行：高权重 `FWP_CONDITION_FLAG_IS_LOOPBACK` permit filter；真机 127.0.0.1:18080 OK
+- [x] WFP loopback 放行：高权重 `FWP_CONDITION_FLAG_IS_LOOPBACK` permit filter（AUTH 层历史方案）；redirect 层改用 `IP_REMOTE_ADDRESS` 127/8 过滤器
 - [x] WFP 真机验收：外部 TCP/UDP 阻断、loopback OK、非目标 TCP OK、blocked 计数递增
 - [ ] 驱动签名策略：开发期 test signing；产品期 EV 证书 + Microsoft attestation
 - [x] Windows Store/UWP 事实确认：Claude/Codex 均为 AppsFolder/AppContainer；命令行代理参数不可注入、同包多实例受限。Chrome/Edge（独立 profile）可严格启动；UWP 双实例需透明重定向
@@ -115,9 +123,10 @@
 - [x] 安装 WDK / 驱动构建链（NuGet + 16299 头文件树绕过安装器）
 - [x] 驱动骨架：PID 集合阻断 + loopback 豁免 + IOCTL 控制面
 - [x] 用户态控制：`internal/runtime/netguard/wfp_windows.go`（设备 IOCTL、PID 并集、250ms 进程树、自动后端选择；交叉编译通过）
-- [ ] ALE_CONNECT_REDIRECT per-process/实例重定向
-- [ ] 内核侧实例上下文，避免 PID 复用竞态
-- [ ] 用户态控制服务 IOCTL / 生命周期（当前由 aih-netguard 进程直接持有设备）
+- [x] ALE_CONNECT_REDIRECT per-process/实例重定向（内核 per-PID 表 + owner 分桶，VM 单/双实例端到端通过）
+- [ ] 内核侧实例上下文，避免 PID 复用竞态（当前用户态 create-time 校验 + prune 删除表项；PID 恰好在同一 250ms 窗口复用仍有理论窗口）
+- [x] 用户态控制面：每 guard 一份 owner PID 桶 + redirect ADD/DEL；Stop/进程 prune 同步清理
+- [ ] 常驻控制服务（当前每个 aih-netguard 进程各自持有设备句柄，驱动侧按 owner 合并）
 - [ ] EV 签名 / attestation / test signing 方案（测试证书已就绪，testsigning 待重启）
 - [ ] EDR/杀软兼容测试
 - [x] 当前默认决策：WFP 驱动可用时优先，否则 WinDivert；WFP 加载验收后再最终定稿
@@ -257,7 +266,7 @@
 | 代理断链 fail closed | 高 | 85% | ✅ 基础完成 |
 | 进程归属 / 结束家族 / 孤儿回收 | 高 | 85% | ✅ 基础完成 |
 | 严格进程级网络控制（跨平台） | 中 | 40% | 🚧 Phase 1/2/3 |
-| Windows per-instance GUI（JP/SG） | WFP 透明重定向 VM 端到端 HTTP 200；待宿主机部署/双实例 | 75% | 🚧 Phase 2 |
+| Windows per-instance GUI（JP/SG） | WFP per-PID 透明重定向：VM 单实例 + 双实例（不同代理端口/目标）端到端通过；待宿主机部署与 GUI 真机 | 85% | 🚧 Phase 2 |
 | macOS CLI strict | 机制+Claude/Codex 真实 API 通过 | 50% | 🚧 Phase 3 |
 | macOS GUI strict | App Desk sandbox-exec；Chrome/ChatGPT/VS Code 真机通过 | 55% | 🚧 Phase 3 |
 | Linux CLI/GUI strict | cgroup 阻断 + Xvfb GUI 进程树真机通过 | 35% | 🚧 Phase 4 |

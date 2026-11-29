@@ -73,6 +73,12 @@ type CursorDiagnostics interface {
 type AccountSource interface {
 	Open(context.Context, string) (Cursor, error)
 }
+
+// PinnedNativeRouteChecker is an optional account identity preflight. Check it
+// before Codex-only payload normalization so foreign pins retain their history.
+type PinnedNativeRouteChecker interface {
+	CheckPinnedNativeRoute(context.Context, accountcore.AccountRef) error
+}
 type Authorizer interface{ Authorized(*http.Request) bool }
 type Upstream interface {
 	RoundTripNative(context.Context, accountapp.Credential, []byte, http.Header, string) (*http.Response, error)
@@ -227,6 +233,22 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		request.ContentLength = int64(len(payload))
 		handler.Fallback.ServeHTTP(response, request.WithContext(ctx))
 		return
+	}
+	if ref, pinned := inferencegateway.PinnedAccount(ctx); pinned {
+		if checker, ok := handler.Accounts.(PinnedNativeRouteChecker); ok {
+			if checkErr := checker.CheckPinnedNativeRoute(ctx, ref); checkErr != nil {
+				if !errors.Is(checkErr, ErrNotNativeRoute) {
+					writeError(response, "no_available_account")
+					return
+				}
+				// Canonical owns cross-provider pins and preserves their original
+				// protocol history; do not normalize it as Codex-native input.
+				request.Body = io.NopCloser(bytes.NewReader(payload))
+				request.ContentLength = int64(len(payload))
+				handler.Fallback.ServeHTTP(response, request.WithContext(ctx))
+				return
+			}
+		}
 	}
 	// 原样透传前先剥掉上游解析不了的引用（item id 前缀、store:false 的断点、
 	// 换号后无法解密的 reasoning）。见 sanitizeNativePayload 的说明。

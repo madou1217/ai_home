@@ -23,7 +23,7 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 	}
 	args := []string{"collab", "mcp", membership}
 	switch format {
-	case "claude", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "gemini", "agy", "qoder", "qodercn", "cline", "kimi":
+	case "claude", "codebuddy", "codebuddycn", "workbuddy", "workbuddycn", "gemini", "agy", "qoder", "qodercn", "kiro", "cline", "kimi":
 		server := map[string]any{"command": executable, "args": args}
 		switch format {
 		case "claude":
@@ -33,7 +33,7 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 			// Direct exposure only for this collaboration server; never
 			// authorize a generic deferred-tool executor.
 			server["defer_loading"] = false
-		case "cline":
+		case "cline", "kiro":
 			server["disabled"] = false
 		case "kimi":
 			server["transport"] = "stdio"
@@ -70,6 +70,6 @@ func WriteConfig(w io.Writer, format, executable, membership string) error {
 		enc.SetIndent(2)
 		return enc.Encode([]any{map[string]any{"insert": []any{map[string]any{"id": "aih-collaboration", "name": "@deepseek-ai/dsh-mcp-client", "config": map[string]any{"serverName": "collab", "transport": "stdio", "command": executable, "args": args, "startupTimeoutMs": 15000, "failOnStartupError": true}}}}})
 	default:
-		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, workbuddy, workbuddycn, opencode, gemini, agy, qoder, qodercn, zcode, grok, cline, kimi, dsh or dsh-tui")
+		return errors.New("config format must be pi, codex, claude, codebuddy, codebuddycn, workbuddy, workbuddycn, opencode, gemini, agy, qoder, qodercn, kiro, zcode, grok, cline, kimi, dsh or dsh-tui")
 	}
 }

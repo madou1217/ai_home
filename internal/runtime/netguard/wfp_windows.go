@@ -24,9 +24,11 @@ import (
 
 const (
 	wfpDevicePath       = `\\.\AihNetGuard`
-	wfpIoctlSetPIDs     = 0x222004
+	wfpIoctlAddPIDs     = 0x222018
+	wfpIoctlDelPIDs     = 0x22201C
 	wfpIoctlGetStatus   = 0x222008
-	wfpIoctlSetRedirect = 0x22200C
+	wfpIoctlAddRedirect = 0x222010
+	wfpIoctlDelRedirect = 0x222014
 	// SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT from mstcpip.h.
 	wfpQueryRedirectContext = 0x980000DD
 	wfpQueryRedirectRecords = 0x980000DC
@@ -188,26 +190,30 @@ func (controller *wfpController) applyUnion() error {
 		pids = append(pids, pid)
 	}
 	controller.mu.Unlock()
-	return controller.setPIDs(pids)
+	return controller.setOwnerPIDs(os.Getpid(), pids)
 }
 
-func (controller *wfpController) setPIDs(pids []int) error {
+// setOwnerPIDs replaces the PID set owned by one guard process. Guardian
+// processes share one driver instance, so a flat replace would let a second
+// instance erase the first instance's protected set.
+func (controller *wfpController) setOwnerPIDs(owner int, pids []int) error {
 	if len(pids) > wfpMaxPIDs {
 		pids = pids[:wfpMaxPIDs]
 	}
-	input := make([]byte, 4+4*len(pids))
-	binary.LittleEndian.PutUint32(input[:4], uint32(len(pids)))
+	input := make([]byte, 8+4*len(pids))
+	binary.LittleEndian.PutUint32(input[:4], uint32(owner))
+	binary.LittleEndian.PutUint32(input[4:8], uint32(len(pids)))
 	for index, pid := range pids {
-		binary.LittleEndian.PutUint32(input[4+4*index:], uint32(pid))
+		binary.LittleEndian.PutUint32(input[8+4*index:], uint32(pid))
 	}
-	if err := deviceIoControl(controller.handle, wfpIoctlSetPIDs, input, nil); err != nil {
+	if err := deviceIoControl(controller.handle, wfpIoctlAddPIDs, input, nil); err != nil {
 		return fmt.Errorf("设置 WFP PID 集合失败: %w", err)
 	}
 	return nil
 }
 
 func (controller *wfpController) status() (count uint32, blocked uint32, err error) {
-	output := make([]byte, 28)
+	output := make([]byte, 48)
 	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, nil, output); err != nil {
 		return 0, 0, err
 	}
@@ -218,6 +224,10 @@ func (controller *wfpController) status() (count uint32, blocked uint32, err err
 			binary.LittleEndian.Uint32(output[8:12]), binary.LittleEndian.Uint32(output[12:16]),
 			binary.LittleEndian.Uint32(output[16:20]), binary.LittleEndian.Uint32(output[20:24]),
 			binary.LittleEndian.Uint32(output[24:28]))
+		fmt.Fprintf(os.Stderr, "wfp redirects=%d auth=%d authBlock=%d redir=%d redirLoop=%d\n",
+			binary.LittleEndian.Uint32(output[28:32]), binary.LittleEndian.Uint32(output[32:36]),
+			binary.LittleEndian.Uint32(output[36:40]), binary.LittleEndian.Uint32(output[40:44]),
+			binary.LittleEndian.Uint32(output[44:48]))
 	}
 	return count, blocked, nil
 }
@@ -277,15 +287,7 @@ func (guard *WFPGuard) startRedirect() error {
 		return err
 	}
 	port := uint16(listener.Addr().(*net.TCPAddr).Port)
-	controller, err := sharedWFPController()
-	if err != nil {
-		_ = listener.Close()
-		return err
-	}
-	input := make([]byte, 8)
-	binary.LittleEndian.PutUint32(input[0:4], uint32(port))
-	binary.LittleEndian.PutUint32(input[4:8], uint32(os.Getpid()))
-	if err := deviceIoControl(controller.handle, wfpIoctlSetRedirect, input, nil); err != nil {
+	if _, err := sharedWFPController(); err != nil {
 		_ = listener.Close()
 		return err
 	}
@@ -293,6 +295,57 @@ func (guard *WFPGuard) startRedirect() error {
 	guard.redirectPort = port
 	go guard.acceptRedirects(listener)
 	return nil
+}
+
+func (guard *WFPGuard) syncRedirects() {
+	if guard.redirectPort == 0 {
+		return
+	}
+	controller := currentWFPController()
+	if controller == nil {
+		return
+	}
+	guard.mu.Lock()
+	pids := make([]int, 0, len(guard.pids))
+	for pid := range guard.pids {
+		pids = append(pids, pid)
+	}
+	guard.mu.Unlock()
+	if len(pids) == 0 {
+		return
+	}
+	input := make([]byte, 4+12*len(pids))
+	binary.LittleEndian.PutUint32(input[0:4], uint32(len(pids)))
+	offset := 4
+	for _, pid := range pids {
+		binary.LittleEndian.PutUint32(input[offset:offset+4], uint32(pid))
+		binary.LittleEndian.PutUint32(input[offset+4:offset+8], uint32(guard.redirectPort))
+		binary.LittleEndian.PutUint32(input[offset+8:offset+12], uint32(os.Getpid()))
+		offset += 12
+	}
+	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port=%d\n", pids, guard.redirectPort)
+	}
+	_ = deviceIoControl(controller.handle, wfpIoctlAddRedirect, input, nil)
+}
+
+func (guard *WFPGuard) deleteRedirects(pids []int) {
+	controller := currentWFPController()
+	if controller == nil {
+		return
+	}
+	if len(pids) == 0 {
+		return
+	}
+	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+		fmt.Fprintf(os.Stderr, "wfp redirect del pids=%v\n", pids)
+	}
+	input := make([]byte, 4+4*len(pids))
+	binary.LittleEndian.PutUint32(input[0:4], uint32(len(pids)))
+	for index, pid := range pids {
+		binary.LittleEndian.PutUint32(input[4+4*index:], uint32(pid))
+	}
+	_ = deviceIoControl(controller.handle, wfpIoctlDelRedirect, input, nil)
 }
 
 // redirectDestination reads the original destination stored by the driver in
@@ -322,48 +375,12 @@ func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	return ip, port, true
 }
 
-func redirectRecords(conn net.Conn) ([]byte, error) {
-	tcpConn, ok := conn.(*net.TCPConn)
-	if !ok {
-		return nil, errors.New("not a TCP connection")
-	}
-	raw, err := tcpConn.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	var size uint32
-	var firstErr error
-	if err := raw.Control(func(fd uintptr) {
-		firstErr = windows.WSAIoctl(windows.Handle(fd), wfpQueryRedirectRecords, nil, 0, nil, 0, &size, nil, 0)
-	}); err != nil {
-		return nil, err
-	}
-	if size == 0 {
-		size = 65536
-	}
-	buffer := make([]byte, size)
-	var returned uint32
-	var ioctlErr error
-	if err := raw.Control(func(fd uintptr) {
-		ioctlErr = windows.WSAIoctl(windows.Handle(fd), wfpQueryRedirectRecords, nil, 0, &buffer[0], uint32(len(buffer)), &returned, nil, 0)
-	}); err != nil {
-		return nil, err
-	}
-	if ioctlErr != nil {
-		return nil, fmt.Errorf("query records: %w (size probe: %v)", ioctlErr, firstErr)
-	}
-	if returned == 0 {
-		return nil, errors.New("empty redirect records")
-	}
-	return buffer[:returned], nil
-}
-
-func dialProxyConnectWithRecords(proxyURL, target string, records []byte) (net.Conn, error) {
+func dialWFPProxyConnect(proxyURL, target string) (net.Conn, error) {
 	endpoint, err := url.Parse(proxyURL)
 	if err != nil || endpoint.Host == "" {
 		return nil, errors.New("代理 URL 无效")
 	}
-	conn, err := dialProxySocket(endpoint.Host, records)
+	conn, err := dialWFPProxySocket(endpoint.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -385,9 +402,9 @@ func dialProxyConnectWithRecords(proxyURL, target string, records []byte) (net.C
 	return conn, nil
 }
 
-// dialProxySocket uses the legacy connect path so WFP redirect records are
-// honored; Go's ConnectEx path is rejected by the redirect association.
-func dialProxySocket(address string, records []byte) (net.Conn, error) {
+// dialWFPProxySocket uses the legacy connect path; the redirect association
+// is not compatible with Go's ConnectEx-based dialer.
+func dialWFPProxySocket(address string) (net.Conn, error) {
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
@@ -414,13 +431,6 @@ func dialProxySocket(address string, records []byte) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(records) > 0 {
-		var returned uint32
-		if err := windows.WSAIoctl(handle, wfpSetRedirectRecords, &records[0], uint32(len(records)), nil, 0, &returned, nil, 0); err != nil {
-			_ = windows.Closesocket(handle)
-			return nil, fmt.Errorf("set redirect records: %w", err)
-		}
-	}
 	sockaddr := &windows.SockaddrInet4{Port: port}
 	copy(sockaddr.Addr[:], target)
 	if err := windows.Connect(handle, sockaddr); err != nil {
@@ -434,25 +444,6 @@ func dialProxySocket(address string, records []byte) (net.Conn, error) {
 		return nil, err
 	}
 	return conn, nil
-}
-
-func applyRedirectRecords(conn net.Conn, records []byte) error {
-	tcpConn, ok := conn.(*net.TCPConn)
-	if !ok {
-		return errors.New("redirect records 需要 TCP 连接")
-	}
-	raw, err := tcpConn.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var returned uint32
-	var ioctlErr error
-	if err := raw.Control(func(fd uintptr) {
-		ioctlErr = windows.WSAIoctl(windows.Handle(fd), wfpSetRedirectRecords, &records[0], uint32(len(records)), nil, 0, &returned, nil, 0)
-	}); err != nil {
-		return err
-	}
-	return ioctlErr
 }
 
 func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
@@ -469,12 +460,8 @@ func (guard *WFPGuard) acceptRedirects(listener net.Listener) {
 			_ = conn.Close()
 			continue
 		}
-		records, recordErr := redirectRecords(conn)
-		if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
-			fmt.Fprintf(os.Stderr, "wfp redirect records len=%d err=%v\n", len(records), recordErr)
-		}
 		target := net.JoinHostPort(ip.String(), fmt.Sprintf("%d", port))
-		upstream, err := dialProxyConnectWithRecords(guard.options.ProxyURL, target, records)
+		upstream, err := dialWFPProxyConnect(guard.options.ProxyURL, target)
 		if err != nil {
 			if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
 				fmt.Fprintf(os.Stderr, "wfp redirect upstream failed %s: %v\n", target, err)
@@ -526,7 +513,11 @@ func (guard *WFPGuard) SetProcessTree(ctx context.Context, rootPID int, pids []i
 	if err != nil {
 		return err
 	}
-	return controller.applyUnion()
+	if err := controller.applyUnion(); err != nil {
+		return err
+	}
+	guard.syncRedirects()
+	return nil
 }
 
 // trackProcessTree polls the Windows process snapshot and adds all descendants
@@ -546,7 +537,8 @@ func (guard *WFPGuard) trackProcessTree(ctx context.Context) {
 
 func (guard *WFPGuard) refreshDescendants() {
 	guard.mu.Lock()
-	changed := guard.pruneLocked()
+	removed := guard.pruneLocked()
+	changed := len(removed) > 0
 	roots := make([]int, 0, len(guard.roots))
 	for root := range guard.roots {
 		roots = append(roots, root)
@@ -555,6 +547,9 @@ func (guard *WFPGuard) refreshDescendants() {
 	guard.mu.Unlock()
 	if len(roots) == 0 || !active {
 		if changed {
+			if len(removed) > 0 {
+				guard.deleteRedirects(removed)
+			}
 			guard.applyUnion()
 		}
 		return
@@ -565,6 +560,9 @@ func (guard *WFPGuard) refreshDescendants() {
 	}
 	if len(children) == 0 {
 		if changed {
+			if len(removed) > 0 {
+				guard.deleteRedirects(removed)
+			}
 			guard.applyUnion()
 		}
 		return
@@ -579,30 +577,34 @@ func (guard *WFPGuard) refreshDescendants() {
 	}
 	guard.status.ProtectedPIDs = len(guard.pids)
 	guard.mu.Unlock()
-	if !changed {
-		return
+	if changed {
+		if len(removed) > 0 {
+			guard.deleteRedirects(removed)
+		}
+		guard.applyUnion()
+		guard.syncRedirects()
 	}
-	guard.applyUnion()
 }
 
-// pruneLocked drops PIDs whose process exited or whose PID was reused. The
-// caller holds guard.mu.
-func (guard *WFPGuard) pruneLocked() bool {
-	changed := false
+// pruneLocked drops PIDs whose process exited or whose PID was reused and
+// returns them so their redirect mappings can be removed too. The caller
+// holds guard.mu.
+func (guard *WFPGuard) pruneLocked() []int {
+	var removed []int
 	for pid, created := range guard.roots {
 		if !processStillMatches(pid, created) {
 			delete(guard.roots, pid)
 			delete(guard.pids, pid)
-			changed = true
+			removed = append(removed, pid)
 		}
 	}
 	for pid, created := range guard.pids {
 		if !processStillMatches(pid, created) {
 			delete(guard.pids, pid)
-			changed = true
+			removed = append(removed, pid)
 		}
 	}
-	return changed
+	return removed
 }
 
 func (guard *WFPGuard) applyUnion() {
@@ -626,23 +628,23 @@ func (guard *WFPGuard) Stop(context.Context) error {
 	}
 	guard.active = false
 	guard.status.Active = false
+	pids := make([]int, 0, len(guard.pids))
+	for pid := range guard.pids {
+		pids = append(pids, pid)
+	}
 	if guard.redirectListener != nil {
 		_ = guard.redirectListener.Close()
 		guard.redirectListener = nil
 	}
-	if guard.redirectPort != 0 {
-		if controller := currentWFPController(); controller != nil {
-			input := make([]byte, 8)
-			_ = deviceIoControl(controller.handle, wfpIoctlSetRedirect, input, nil)
-		}
-		guard.redirectPort = 0
-	}
+	guard.redirectPort = 0
 	guard.pids = make(map[int]uint64)
 	guard.roots = make(map[int]uint64)
 	guard.status.ProtectedPIDs = 0
 	guard.mu.Unlock()
 	if controller := currentWFPController(); controller != nil {
+		guard.deleteRedirects(pids)
 		controller.unregister(guard)
+		_ = controller.applyUnion()
 	}
 	return nil
 }

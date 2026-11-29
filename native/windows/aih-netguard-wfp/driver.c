@@ -41,8 +41,14 @@ typedef const STRING *PCUTF8_STRING;
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define AIHNG_IOCTL_GET_STATUS \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define AIHNG_IOCTL_SET_REDIRECT \
-    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define AIHNG_IOCTL_ADD_REDIRECT \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define AIHNG_IOCTL_DEL_REDIRECT \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define AIHNG_IOCTL_ADD_PIDS \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define AIHNG_IOCTL_DEL_PIDS \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 typedef struct _AIHNG_STATUS {
     ULONG Count;
@@ -52,6 +58,11 @@ typedef struct _AIHNG_STATUS {
     ULONG LocalType;
     ULONG LocalAddr;
     ULONG LastPid;
+    ULONG RedirectCount;
+    ULONG AuthCalls;
+    ULONG AuthBlocks;
+    ULONG RedirCalls;
+    ULONG RedirLoopPermits;
 } AIHNG_STATUS;
 
 static const GUID AIHNG_PROVIDER_KEY =
@@ -75,18 +86,36 @@ static UINT64 g_FilterIdV4 = 0;
 static UINT64 g_FilterIdV6 = 0;
 static KSPIN_LOCK g_PidLock;
 static ULONG g_PidCount = 0;
-static ULONG g_Pids[AIHNG_MAX_PIDS];
+typedef struct _AIHNG_PID_ENTRY {
+    ULONG Pid;
+    ULONG Owner;
+} AIHNG_PID_ENTRY;
+static AIHNG_PID_ENTRY g_Pids[AIHNG_MAX_PIDS];
 static volatile LONG g_Blocked = 0;
 static volatile ULONG g_DbgRemoteType = 0;
 static volatile ULONG g_DbgRemoteAddr = 0;
 static volatile ULONG g_DbgLocalType = 0;
 static volatile ULONG g_DbgLocalAddr = 0;
 static volatile ULONG g_DbgLastPid = 0;
+static volatile LONG g_DbgAuthCalls = 0;
+static volatile LONG g_DbgAuthBlocks = 0;
+static volatile LONG g_DbgRedirCalls = 0;
+static volatile LONG g_DbgRedirLoopPermits = 0;
 static HANDLE g_RedirectHandle = NULL;
-static volatile ULONG g_RedirectPort = 0;
-static volatile ULONG g_RedirectPID = 0;
 static UINT32 g_RedirectCalloutIdV4 = 0;
 static UINT32 g_RedirectCalloutIdV6 = 0;
+
+#define AIHNG_MAX_REDIRECTS 256
+
+typedef struct _AIHNG_REDIRECT_ENTRY {
+    ULONG ClientPid;
+    ULONG RelayPort;
+    ULONG TargetPid;
+} AIHNG_REDIRECT_ENTRY;
+
+static AIHNG_REDIRECT_ENTRY g_Redirects[AIHNG_MAX_REDIRECTS];
+static ULONG g_RedirectCount = 0;
+static KSPIN_LOCK g_RedirectLock;
 
 typedef struct _AIHNG_REDIRECT_CONTEXT {
     ULONG Address;
@@ -103,13 +132,28 @@ AihngIsProtected(_In_ UINT32 ProcessId)
 
     KeAcquireSpinLock(&g_PidLock, &irql);
     for (index = 0; index < g_PidCount; index++) {
-        if (g_Pids[index] == ProcessId) {
+        if (g_Pids[index].Pid == ProcessId) {
             found = TRUE;
             break;
         }
     }
     KeReleaseSpinLock(&g_PidLock, irql);
     return found;
+}
+
+/* Caller holds g_PidLock. */
+static VOID
+AihngRemoveOwnerLocked(_In_ ULONG Owner)
+{
+    ULONG index = 0;
+    while (index < g_PidCount) {
+        if (g_Pids[index].Owner == Owner) {
+            g_Pids[index] = g_Pids[g_PidCount - 1];
+            g_PidCount--;
+        } else {
+            index++;
+        }
+    }
 }
 
 static BOOLEAN
@@ -170,39 +214,69 @@ AihngClassifyConnectCommon(
     _In_ UINT64 flowContext,
     _Inout_ FWPS_CLASSIFY_OUT0 *classifyOut)
 {
-    UNREFERENCED_PARAMETER(inFixedValues);
+    KIRQL redirectIrql;
+    ULONG index;
+    ULONG processId;
+    BOOLEAN protectedPid;
+    BOOLEAN mapped = FALSE;
+
     UNREFERENCED_PARAMETER(layerData);
     UNREFERENCED_PARAMETER(filter);
     UNREFERENCED_PARAMETER(flowContext);
     if (classifyOut == NULL || inMetaValues == NULL) {
         return;
     }
-
     if ((classifyOut->rights & FWPS_RIGHT_ACTION_WRITE) == 0) {
         return;
     }
+    processId = (ULONG)inMetaValues->processId;
+    protectedPid = AihngIsProtected(processId);
+    InterlockedIncrement(&g_DbgAuthCalls);
+
+    KeAcquireSpinLock(&g_RedirectLock, &redirectIrql);
+    for (index = 0; index < g_RedirectCount; index++) {
+        if (g_Redirects[index].ClientPid == processId) {
+            mapped = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&g_RedirectLock, redirectIrql);
+
+    /* Traffic of anything we do not manage must stay untouched; the redirect
+     * layer filter is terminating for every connection, so an unmapped
+     * non-protected process has to be explicitly permitted here. */
+    if (!protectedPid && !mapped) {
+        classifyOut->actionType = FWP_ACTION_PERMIT;
+        return;
+    }
+
     if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_REDIRECT_RECORD_HANDLE) != 0) {
         /* The proxy's outbound connection carries redirect records and is
          * logically still the original app; let it through. */
         classifyOut->actionType = FWP_ACTION_PERMIT;
         return;
     }
-    if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_PROCESS_ID) != 0 &&
-        AihngIsProtected((UINT32)inMetaValues->processId)) {
-        g_DbgLastPid = (ULONG)inMetaValues->processId;
-        /* Loopback is the only allowed exit: the instance's own proxy
-         * listener (and AIH's local gateway/OAuth callbacks) live there.
-         * External destinations never are. */
-        if (AihngIsLoopbackRemote(inFixedValues, family)) {
-            classifyOut->actionType = FWP_ACTION_PERMIT;
-            return;
-        }
+    if (!mapped) {
+        /* Protected instance whose proxy mapping is not installed yet: fail
+         * closed instead of leaking a direct connection. */
+        g_DbgLastPid = processId;
         classifyOut->actionType = FWP_ACTION_BLOCK;
         classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
         InterlockedIncrement(&g_Blocked);
+        InterlockedIncrement(&g_DbgAuthBlocks);
         return;
     }
-    classifyOut->actionType = FWP_ACTION_PERMIT;
+    /* A mapped instance may only reach its own loopback relay (and AIH's
+     * local gateway/OAuth callbacks); external destinations never are. */
+    if (AihngIsLoopbackRemote(inFixedValues, family)) {
+        classifyOut->actionType = FWP_ACTION_PERMIT;
+        return;
+    }
+    g_DbgLastPid = processId;
+    classifyOut->actionType = FWP_ACTION_BLOCK;
+    classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+    InterlockedIncrement(&g_Blocked);
+    InterlockedIncrement(&g_DbgAuthBlocks);
 }
 
 static VOID NTAPI
@@ -243,6 +317,13 @@ AihngClassifyRedirectCommon(
     UINT64 classifyHandle = 0;
     PVOID writable = NULL;
     NTSTATUS status;
+    KIRQL redirectIrql;
+    ULONG index;
+    ULONG processId;
+    BOOLEAN protectedPid;
+    BOOLEAN found = FALSE;
+    ULONG relayPort = 0;
+    ULONG targetPid = 0;
 
     UNREFERENCED_PARAMETER(layerData);
     UNREFERENCED_PARAMETER(flowContext);
@@ -252,24 +333,72 @@ AihngClassifyRedirectCommon(
     if (classifyOut != NULL && (classifyOut->rights & FWPS_RIGHT_ACTION_WRITE) == 0) {
         return;
     }
-    if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_REDIRECT_RECORD_HANDLE) != 0) {
-        void *redirectContext = NULL;
-        FWPS_CONNECTION_REDIRECT_STATE state = FwpsQueryConnectionRedirectState0(
-            inMetaValues->redirectRecords, g_RedirectHandle, &redirectContext);
-        if (state == FWPS_CONNECTION_REDIRECTED_BY_SELF ||
-            state == FWPS_CONNECTION_PREVIOUSLY_REDIRECTED_BY_SELF) {
-            if (classifyOut != NULL) {
+    processId = (ULONG)inMetaValues->processId;
+    protectedPid = AihngIsProtected(processId);
+    InterlockedIncrement(&g_DbgRedirCalls);
+
+    /* Loopback is pure local plumbing (relay listener, local proxy) and must
+     * not be redirected. Inspect the destination directly; the FLAGS
+     * condition is not populated at this layer on Win10. */
+    {
+        const FWPS_INCOMING_VALUE0 *remoteAddress;
+        if (family == 4) {
+            remoteAddress = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_REMOTE_ADDRESS];
+            if (remoteAddress->value.type == FWP_UINT32 &&
+                (remoteAddress->value.uint32 & 0xFF000000) == 0x7F000000) {
                 classifyOut->actionType = FWP_ACTION_PERMIT;
+                InterlockedIncrement(&g_DbgRedirLoopPermits);
+                return;
             }
-            return;
+        } else {
+            remoteAddress = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_REMOTE_ADDRESS];
+            if (remoteAddress->value.type == FWP_BYTE_ARRAY16_TYPE) {
+                const UCHAR *bytes = remoteAddress->value.byteArray16->byteArray16;
+                static const UCHAR loopback[16] =
+                    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+                if (RtlEqualMemory(bytes, loopback, sizeof(loopback)) ||
+                    RtlEqualMemory(bytes, "\0\0\0\0\0\0\0\0\0\0\xff\xff\x7f", 13)) {
+                    classifyOut->actionType = FWP_ACTION_PERMIT;
+                    InterlockedIncrement(&g_DbgRedirLoopPermits);
+                    return;
+                }
+            }
         }
     }
-    if (g_RedirectPort == 0 || g_RedirectPID == 0 ||
-        (inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_PROCESS_ID) == 0 ||
-        !AihngIsProtected((UINT32)inMetaValues->processId)) {
-        /* A redirect-layer terminating callout must still apply the (possibly
-         * unmodified) layer data; simply returning PERMIT can leave WFP with
-         * an invalid connection request. */
+
+    KeAcquireSpinLock(&g_RedirectLock, &redirectIrql);
+    for (index = 0; index < g_RedirectCount; index++) {
+        if (g_Redirects[index].ClientPid == processId) {
+            relayPort = g_Redirects[index].RelayPort;
+            targetPid = g_Redirects[index].TargetPid;
+            found = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&g_RedirectLock, redirectIrql);
+
+    if (found && (relayPort == 0 || targetPid == 0)) {
+        found = FALSE;
+    }
+    if (found) {
+        void *redirectContext = NULL;
+        if ((inMetaValues->currentMetadataValues & FWPS_METADATA_FIELD_REDIRECT_RECORD_HANDLE) != 0) {
+            FWPS_CONNECTION_REDIRECT_STATE state = FwpsQueryConnectionRedirectState0(
+                inMetaValues->redirectRecords, g_RedirectHandle, &redirectContext);
+            if (state == FWPS_CONNECTION_REDIRECTED_BY_SELF ||
+                state == FWPS_CONNECTION_PREVIOUSLY_REDIRECTED_BY_SELF) {
+                if (classifyOut != NULL) {
+                    classifyOut->actionType = FWP_ACTION_PERMIT;
+                }
+                return;
+            }
+        }
+    }
+
+    if (!found && !protectedPid) {
+        /* Unmanaged process: a redirect-layer terminating callout must still
+         * apply the (unmodified) layer data; a bare PERMIT leaves WFP with an
+         * invalid connection request. */
         status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
         if (NT_SUCCESS(status)) {
             status = FwpsAcquireWritableLayerDataPointer0(classifyHandle, filter->filterId, 0, &writable, classifyOut);
@@ -283,6 +412,15 @@ AihngClassifyRedirectCommon(
         }
         return;
     }
+    if (!found) {
+        /* Protected but not mapped to a relay: fail closed. */
+        if (classifyOut != NULL) {
+            classifyOut->actionType = FWP_ACTION_BLOCK;
+            classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        }
+        return;
+    }
+
     status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
     if (!NT_SUCCESS(status)) {
         classifyOut->actionType = FWP_ACTION_BLOCK;
@@ -315,13 +453,13 @@ AihngClassifyRedirectCommon(
             request->localRedirectContextSize = sizeof(AIHNG_REDIRECT_CONTEXT);
         }
         request->localRedirectHandle = g_RedirectHandle;
-        request->localRedirectTargetPID = g_RedirectPID;
+        request->localRedirectTargetPID = targetPid;
         {
             SOCKADDR_IN *localAddress = (SOCKADDR_IN *)&request->localAddressAndPort;
             SOCKADDR_IN *remoteAddress = (SOCKADDR_IN *)&request->remoteAddressAndPort;
             RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
             remoteAddress->sin_family = AF_INET;
-            remoteAddress->sin_port = RtlUshortByteSwap((USHORT)g_RedirectPort);
+            remoteAddress->sin_port = RtlUshortByteSwap((USHORT)relayPort);
             if (localAddress->sin_family == AF_INET && localAddress->sin_addr.s_addr != 0) {
                 remoteAddress->sin_addr.s_addr = localAddress->sin_addr.s_addr;
             } else {
@@ -508,6 +646,8 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
         return status;
     }
 
+    filter.numFilterConditions = 0;
+    filter.filterCondition = NULL;
     filter.layerKey = FWPM_LAYER_ALE_CONNECT_REDIRECT_V4;
     filter.displayData.name = L"AIH NetGuard Redirect Filter V4";
     filter.action.type = FWP_ACTION_CALLOUT_TERMINATING;
@@ -527,37 +667,47 @@ AihngRegisterWfp(_In_ PDEVICE_OBJECT DeviceObject)
         return status;
     }
 
-    /* A higher-weight permit filter makes loopback reachable before the
-     * blocking callout. The callout's own address reads proved unreliable
-     * across WFP versions, so the exemption is enforced by the filter. */
+    /* Loopback traffic does not reach ALE callouts, but a terminating
+     * callout filter attached to it makes WFP fail the connect with EACCES.
+     * Higher-weight permit filters matching the loopback destination are the
+     * only reliable exemption, so match the address itself (the FLAGS
+     * condition is not populated at these layers on Win10). */
     {
         FWPM_FILTER0 permit;
         FWPM_FILTER_CONDITION0 condition;
+        static FWP_V4_ADDR_AND_MASK loopbackV4 = {0x7F000000, 0xFF000000};
+        static UCHAR loopbackV6[16] =
+            {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
 
         RtlZeroMemory(&permit, sizeof(permit));
         RtlZeroMemory(&condition, sizeof(condition));
-        permit.displayData.name = L"AIH NetGuard Loopback Permit V4";
         permit.action.type = FWP_ACTION_PERMIT;
         permit.subLayerKey = AIHNG_SUBLAYER_KEY;
         permit.weight.type = FWP_UINT8;
         permit.weight.uint8 = 10;
-        condition.fieldKey = FWPM_CONDITION_FLAGS;
-        condition.matchType = FWP_MATCH_FLAGS_ALL_SET;
-        condition.conditionValue.type = FWP_UINT32;
-        condition.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
         permit.filterCondition = &condition;
         permit.numFilterConditions = 1;
+
+        condition.fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+        condition.matchType = FWP_MATCH_EQUAL;
+        condition.conditionValue.type = FWP_V4_ADDR_MASK;
+        condition.conditionValue.v4AddrMask = &loopbackV4;
+        permit.displayData.name = L"AIH NetGuard Loopback Permit V4";
         permit.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
         status = FwpmFilterAdd0(g_EngineHandle, &permit, NULL, NULL);
         if (!NT_SUCCESS(status)) {
             return status;
         }
-        permit.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+
+        condition.conditionValue.type = FWP_BYTE_ARRAY16_TYPE;
+        condition.conditionValue.byteArray16 = (FWP_BYTE_ARRAY16 *)loopbackV6;
         permit.displayData.name = L"AIH NetGuard Loopback Permit V6";
+        permit.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
         status = FwpmFilterAdd0(g_EngineHandle, &permit, NULL, NULL);
         if (!NT_SUCCESS(status)) {
             return status;
         }
+
     }
     return STATUS_SUCCESS;
 }
@@ -616,41 +766,110 @@ AihngDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 
     switch (code) {
     case AIHNG_IOCTL_SET_PIDS:
+    case AIHNG_IOCTL_ADD_PIDS:
+        if (inputLength < 2 * sizeof(ULONG)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG owner;
+            ULONG count;
+            ULONG *values;
+            ULONG available;
+            KIRQL irql;
+            ULONG i;
+            if (code == AIHNG_IOCTL_ADD_PIDS) {
+                owner = *(ULONG *)Irp->AssociatedIrp.SystemBuffer;
+                count = *((ULONG *)Irp->AssociatedIrp.SystemBuffer + 1);
+                values = (ULONG *)Irp->AssociatedIrp.SystemBuffer + 2;
+                available = (inputLength - 2 * sizeof(ULONG)) / sizeof(ULONG);
+            } else {
+                owner = 0;
+                count = *(ULONG *)Irp->AssociatedIrp.SystemBuffer;
+                values = (ULONG *)Irp->AssociatedIrp.SystemBuffer + 1;
+                available = (inputLength - sizeof(ULONG)) / sizeof(ULONG);
+            }
+            if (count > available) {
+                status = STATUS_INVALID_BUFFER_SIZE;
+                break;
+            }
+            KeAcquireSpinLock(&g_PidLock, &irql);
+            if (code == AIHNG_IOCTL_ADD_PIDS) {
+                AihngRemoveOwnerLocked(owner);
+            }
+            for (i = 0; i < count && g_PidCount < AIHNG_MAX_PIDS; i++) {
+                g_Pids[g_PidCount].Pid = values[i];
+                g_Pids[g_PidCount].Owner = owner;
+                g_PidCount++;
+            }
+            KeReleaseSpinLock(&g_PidLock, irql);
+            information = sizeof(ULONG);
+        }
+        break;
+    case AIHNG_IOCTL_DEL_PIDS:
+        if (inputLength < sizeof(ULONG)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+            break;
+        }
+        {
+            ULONG owner = *(ULONG *)Irp->AssociatedIrp.SystemBuffer;
+            KIRQL irql;
+            KeAcquireSpinLock(&g_PidLock, &irql);
+            AihngRemoveOwnerLocked(owner);
+            KeReleaseSpinLock(&g_PidLock, irql);
+            information = sizeof(ULONG);
+        }
+        break;
+    case AIHNG_IOCTL_ADD_REDIRECT:
         if (inputLength < sizeof(ULONG)) {
             status = STATUS_BUFFER_TOO_SMALL;
             break;
         }
         {
             ULONG count = *(ULONG *)Irp->AssociatedIrp.SystemBuffer;
-            ULONG available = (inputLength - sizeof(ULONG)) / sizeof(ULONG);
+            AIHNG_REDIRECT_ENTRY *entries = (AIHNG_REDIRECT_ENTRY *)((ULONG *)Irp->AssociatedIrp.SystemBuffer + 1);
+            ULONG available = (inputLength - sizeof(ULONG)) / sizeof(AIHNG_REDIRECT_ENTRY);
             KIRQL irql;
-            if (count > available) {
-                status = STATUS_INVALID_BUFFER_SIZE;
-                break;
+            ULONG i;
+            if (count > available) { status = STATUS_INVALID_BUFFER_SIZE; break; }
+            KeAcquireSpinLock(&g_RedirectLock, &irql);
+            for (i = 0; i < count && g_RedirectCount < AIHNG_MAX_REDIRECTS; i++) {
+                ULONG j;
+                BOOLEAN replaced = FALSE;
+                for (j = 0; j < g_RedirectCount; j++) {
+                    if (g_Redirects[j].ClientPid == entries[i].ClientPid) {
+                        g_Redirects[j] = entries[i];
+                        replaced = TRUE;
+                        break;
+                    }
+                }
+                if (!replaced) g_Redirects[g_RedirectCount++] = entries[i];
             }
-            if (count > AIHNG_MAX_PIDS) {
-                count = AIHNG_MAX_PIDS;
-            }
-            KeAcquireSpinLock(&g_PidLock, &irql);
-            g_PidCount = count;
-            if (count > 0) {
-                RtlCopyMemory(g_Pids, (ULONG *)Irp->AssociatedIrp.SystemBuffer + 1,
-                              count * sizeof(ULONG));
-            }
-            KeReleaseSpinLock(&g_PidLock, irql);
+            KeReleaseSpinLock(&g_RedirectLock, irql);
             information = sizeof(ULONG);
         }
         break;
-    case AIHNG_IOCTL_SET_REDIRECT:
-        if (inputLength < 2 * sizeof(ULONG)) {
-            status = STATUS_BUFFER_TOO_SMALL;
-            break;
-        }
+    case AIHNG_IOCTL_DEL_REDIRECT:
+        if (inputLength < sizeof(ULONG)) { status = STATUS_BUFFER_TOO_SMALL; break; }
         {
-            ULONG *values = (ULONG *)Irp->AssociatedIrp.SystemBuffer;
-            g_RedirectPort = values[0];
-            g_RedirectPID = values[1];
-            information = 2 * sizeof(ULONG);
+            ULONG count = *(ULONG *)Irp->AssociatedIrp.SystemBuffer;
+            ULONG *pids = (ULONG *)Irp->AssociatedIrp.SystemBuffer + 1;
+            ULONG available = (inputLength - sizeof(ULONG)) / sizeof(ULONG);
+            KIRQL irql;
+            ULONG i;
+            if (count > available) { status = STATUS_INVALID_BUFFER_SIZE; break; }
+            KeAcquireSpinLock(&g_RedirectLock, &irql);
+            for (i = 0; i < count; i++) {
+                ULONG j = 0;
+                while (j < g_RedirectCount) {
+                    if (g_Redirects[j].ClientPid == pids[i]) {
+                        g_Redirects[j] = g_Redirects[g_RedirectCount - 1];
+                        g_RedirectCount--;
+                    } else j++;
+                }
+            }
+            KeReleaseSpinLock(&g_RedirectLock, irql);
+            information = sizeof(ULONG);
         }
         break;
     case AIHNG_IOCTL_GET_STATUS:
@@ -670,6 +889,11 @@ AihngDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
             result->LocalType = g_DbgLocalType;
             result->LocalAddr = g_DbgLocalAddr;
             result->LastPid = g_DbgLastPid;
+            result->RedirectCount = g_RedirectCount;
+            result->AuthCalls = (ULONG)InterlockedCompareExchange(&g_DbgAuthCalls, 0, 0);
+            result->AuthBlocks = (ULONG)InterlockedCompareExchange(&g_DbgAuthBlocks, 0, 0);
+            result->RedirCalls = (ULONG)InterlockedCompareExchange(&g_DbgRedirCalls, 0, 0);
+            result->RedirLoopPermits = (ULONG)InterlockedCompareExchange(&g_DbgRedirLoopPermits, 0, 0);
             information = sizeof(AIHNG_STATUS);
         }
         break;
@@ -717,6 +941,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 
     UNREFERENCED_PARAMETER(RegistryPath);
     KeInitializeSpinLock(&g_PidLock);
+    KeInitializeSpinLock(&g_RedirectLock);
 
     RtlInitUnicodeString(&deviceName, AIHNG_DEVICE_NAME);
     status = IoCreateDevice(DriverObject, 0, &deviceName, FILE_DEVICE_UNKNOWN,

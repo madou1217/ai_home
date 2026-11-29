@@ -1,4 +1,4 @@
-# WFP 透明重定向实现方案（基于官方 sample）
+# WFP 透明重定向实现方案（per-PID，已在 Win10 VM 验收）
 
 参考：`microsoft/Windows-driver-samples` → `network/trans/WFPSampler/sys/ClassifyFunctions_ProxyCallouts.cpp`。
 
@@ -6,34 +6,45 @@
 
 1. redirect 层 callout 必须用 `FwpsCalloutRegister1` + `FWPS_CALLOUT_CLASSIFY_FN1`，不能 Register0/classifyFn0。
 2. 每次 classify 先 `FwpsQueryConnectionRedirectState`：
-   - `NOT_REDIRECTED` / `REDIRECTED_BY_OTHER` → 继续
-   - `REDIRECTED_BY_SELF` → permit 放行
-   - `PREVIOUSLY_REDIRECTED_BY_SELF` → 不再重定向
+   - `REDIRECTED_BY_SELF` / `PREVIOUSLY_REDIRECTED_BY_SELF` → permit，避免重定向环。
 3. `FwpsAcquireClassifyHandle0(classifyContext, ...)`（用 classifyFn1 的 `classifyContext`，不是 inFixedValues）。
 4. `FwpsAcquireWritableLayerDataPointer0` 取 `FWPS_CONNECT_REQUEST0`。
-5. `localRedirectContext` 分配 **2 × SOCKADDR_STORAGE**：original remote + local，WFP 负责释放。
-6. `localRedirectHandle` = `FwpsRedirectHandleCreate0` 的句柄；`localRedirectTargetPID` = 用户态 listener 进程 PID。
-7. 地址改写：local 为 ANY 时 remote 设为 loopback；否则 remote 设为 local 地址；remote port 设为代理端口。
-8. `portReservationToken` 必须由用户态先 `FwpsReservePort`/`FwpsCreatePortReservation` 提供，经 IOCTL 传入驱动。
-9. `FwpsApplyModifiedLayerData0(handle, request, 0)`，再 permit。
-10. 用户态代理 accept 后：
-    - `SIO_QUERY_WFP_CONNECTION_REDIRECT_RECORDS` 取 records
-    - `SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT` 取原始 remote/local
-    - 与代理上游建立连接后，用 `SIO_SET_WFP_CONNECTION_REDIRECT_RECORDS` 把 records 设到代理 socket
+5. `localRedirectContext` = 8 字节 `{Address, Port, Family}`，用户态 `SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT` 读回原始目标。
+6. `localRedirectHandle` = `FwpsRedirectHandleCreate0`；`localRedirectTargetPID` = 该实例 guard 进程 PID。
+7. 地址改写：local 为 ANY 时 remote 设为 127.0.0.1；否则用 local 地址；remote port 设为该实例的 relay 端口。
+8. `FwpsApplyModifiedLayerData0(handle, request, 0)`，再 permit。
 
-## 当前驱动缺项
+## per-PID 映射与隔离
 
-- 未调用 `FwpsQueryConnectionRedirectState`
-- 未设置 `portReservationToken`
-- `localRedirectContext` 结构错误（应为 2×SOCKADDR_STORAGE）
-- 用户态未查询/设置 redirect records
-- VM 加载 Register1 版本仍 `0xD1`，需先解决 callout 注册/IRQL 问题
+- 驱动维护 `ClientPid → {RelayPort, TargetPid}`（最多 256 项，`0x804` ADD / `0x805` DEL，按 ClientPid 覆盖）。
+- classify 的判定顺序（**必须**）：
+  1. 非受管 PID 且无表项 → permit（redirect 层过滤器是终止型且命中所有连接，否则会挡掉代理与系统流量）。
+  2. 带 redirect records 且已由本句柄重定向 → permit。
+  3. 受管 PID 但无表项 → block（fail closed）。
+  4. 有表项 → 改写目标并 permit。
+- 受管 PID 集合按 owner（guard 进程 PID）分桶：`0x806` ADD_PIDS（先清同 owner 再写入）/ `0x807` DEL_PIDS。多个 guard 共享同一驱动时互不覆盖。
+- 用户态 prune 掉退出的 PID 时，同步发送 DEL_REDIRECT，避免表项泄漏。
 
-## 验收步骤
+## loopback 豁免（实测关键）
 
-1. VM 内加载驱动无 bugcheck
-2. 用户态 listener 收到 accept
-3. `SIO_QUERY_WFP_CONNECTION_REDIRECT_CONTEXT` 返回原始目标
-4. 经代理 CONNECT 打开页面，代理日志出现目标
-5. 代理断开时连接失败，无直连
-6. 双实例不同代理出口 IP 不同
+- `FWPM_CONDITION_FLAGS` + `IS_LOOPBACK` 在 AUTH/redirect 层不填充，permit 过滤器不命中；终止型 callout 在 loopback 上不被调用，WFP 会直接返回 **WSAEACCES 10013**。
+- 正确做法：在 ALE_AUTH_CONNECT 加高权重（10）permit 过滤器，条件为 `FWPM_CONDITION_IP_REMOTE_ADDRESS` + `FWP_V4_ADDR_AND_MASK {0x7F000000, 0xFF000000}`；V6 用 `FWP_BYTE_ARRAY16_TYPE` ::1。
+- redirect 层 classify 自身也先按 `FWPS_FIELD_ALE_CONNECT_REDIRECT_V*_IP_REMOTE_ADDRESS` 判断 loopback 并直接 permit。
+
+## redirect records 的取舍
+
+- `SIO_QUERY_WFP_CONNECTION_REDIRECT_RECORDS` 仍可用于诊断，但 **不要** `SIO_SET_...` 到代理/relay 的出站 socket：带 records 连接 loopback 代理会被 WFP 拒绝（10013）。
+- per-PID 语义下代理进程本身不受管，AUTH/permit 过滤器已放行，无需借用 records 身份。
+
+## 验收证据（Win10 19044 Hyper-V VM，2026-11-29）
+
+1. 单实例：受保护客户端 `HTTP_OK`，mock proxy 记录 `REQ CONNECT 198.18.1.113:80`。
+2. 双实例：client A → `CONNECT 198.18.1.113:80`（proxy A 18081），client B → `CONNECT 198.18.1.114:80`（proxy B 18083）；两端客户端均 `OK`，没有串流。
+3. 生命周期：每个 guard `redirects=1→2`（含子进程），退出后 `count=0 redirects=0`；重复运行不累积。
+4. loopback：驱动加载期间 `TcpClient 127.0.0.1:135/18082` 成功；外部连接不受影响。
+
+## 仍待完成
+
+- 宿主机（非 VM）部署与 GUI 真机验收。
+- PID 复用与 create-time 的严格内核归因（当前用户态校验 + prune 删除；理论 250ms 窗口）。
+- 常驻控制服务与驱动生命周期（当前每 guard 直接持有设备）。

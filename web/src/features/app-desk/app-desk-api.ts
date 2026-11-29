@@ -426,6 +426,13 @@ export const appDeskAPI = {
     };
   },
 
+  /** 非严格实例：结束后按记住的策略重新启动。 */
+  async restart(id: string): Promise<AppDeskInstance> {
+    const data = await requestDesk<{ ok: boolean; instance?: AppDeskInstance }>('POST', '/restart', { id });
+    if (!data.instance) throw new Error('restart_failed');
+    return data.instance;
+  },
+
   /** 触发已退出实例的 guard/临时入口清理。 */
   async cleanup(): Promise<AppDeskCleanupResult> {
     const data = await requestDesk<{ ok: boolean; activeInstances?: number; historyInstances?: number; guardsActive?: number }>(

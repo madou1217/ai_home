@@ -240,7 +240,7 @@
 - [x] WebUI：启动弹窗“严格隔离（实验）”开关；实例行显示 Guard 后端/PID 或“Guard 未启用”
 - [x] Provider open-app 路径注册 appsessions（`webuiopenappapi` 成功后写 manual 台账：provider/account/kind、PID、可执行入口；close 标记退出）
 - [x] Provider 原生 CLI（`aih <provider>` 经 aihcli.App.Run）注册 appsessions manual 行（PID=当前 aih 进程，退出时 MarkExited）
-- [deferred] WebUI 看板：换代理、重启、查看 Guard 日志（换代理续约/日志弹窗/清理已实现并真实页面验证：日志显示两行内容与文件名、清理提示“已清理：活跃 1 · 历史 0”；应用重启/一键换节点仍待做）
+- [deferred] WebUI 看板：换代理、重启、查看 Guard 日志（续约/日志/清理/非严格重启均已实现并真实页面验证：重启 toast“已重启 AihProbe（新实例 …）”、新 PID 运行；严格模式重启明确 409；一键换节点仍待做）
 - [deferred] CLI 等价命令：`aih app` / Provider 查看与管理
 - [deferred] 历史/孤儿清理与断链状态（`POST desk/cleanup` 触发并回收退出实例的 guard；隔离 server 实测：exit 行 guardPid 指向的进程被终止、记录清零；断链状态由 proxyHealth 呈现；页面入口待做）
 - [deferred] 审计日志与证据导出（`GET desk/audit` 已导出实例/Guard/出口/DNS 且剥离代理凭据，隔离 server 实测；落盘审计流与导出文件待做）

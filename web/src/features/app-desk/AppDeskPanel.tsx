@@ -994,6 +994,23 @@ export default function AppDeskPanel() {
           ) : (
             <span className="app-desk-muted">直连</span>
           )}
+          {!historyMode ? (
+            <Tooltip title="重启（非严格模式；严格模式请从启动表单重开）">
+              <Button
+                size="small"
+                type="text"
+                aria-label={`重启 ${instance.name}`}
+                icon={<SyncOutlined />}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void appDeskAPI.restart(instance.id).then((next) => {
+                    message.success(`已重启 ${instance.name}（新实例 ${next.id.slice(0, 8)}）`);
+                    void fetchDesk({ manual: true });
+                  }).catch((error: unknown) => message.error(describeAppDeskError(error, '重启失败')));
+                }}
+              />
+            </Tooltip>
+          ) : null}
         </div>
 
         <div className="app-desk-cell app-desk-cell-status" data-label="状态">

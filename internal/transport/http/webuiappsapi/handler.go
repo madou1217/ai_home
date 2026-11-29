@@ -63,6 +63,10 @@ const (
 	//
 	//	POST /v1/management/webui/apps/desk/cleanup
 	DeskCleanupPath = DeskPath + "/cleanup"
+	// DeskRestartPath restarts a non-strict instance with its remembered policy.
+	//
+	//	POST /v1/management/webui/apps/desk/restart  {"id":"..."}
+	DeskRestartPath = DeskPath + "/restart"
 	// ProfilePath reads the remembered launch configuration for one app.
 	//
 	//	GET /v1/management/webui/apps/profile?id=<appId>
@@ -181,6 +185,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			return
 		}
 		handler.kill(response, request)
+	case DeskRestartPath:
+		if request.Method != http.MethodPost {
+			response.Header().Set("Allow", http.MethodPost)
+			writeJSON(response, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method_not_allowed"})
+			return
+		}
+		handler.restart(response, request)
 	case DeskCleanupPath:
 		if request.Method != http.MethodPost {
 			response.Header().Set("Allow", http.MethodPost)
@@ -635,6 +646,105 @@ func (handler *Handler) deleteProfile(response http.ResponseWriter, request *htt
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true})
+}
+
+// restart kills one non-strict instance and launches it again with the same
+// remembered policy. Strict instances are refused because their guard must be
+// re-attached before the app runs (the launch path owns that sequencing).
+func (handler *Handler) restart(response http.ResponseWriter, request *http.Request) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(response, request.Body, maxBodyBytes)).Decode(&payload); err != nil {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload"})
+		return
+	}
+	id := strings.TrimSpace(payload.ID)
+	if id == "" {
+		writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_payload", "message": "缺少 id"})
+		return
+	}
+	instances, err := appsessions.New(handler.aiHomeDir).List(request.Context())
+	if err != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "restart_failed", "message": err.Error()})
+		return
+	}
+	var current *appsessions.Instance
+	for index := range instances {
+		if instances[index].ID == id {
+			current = &instances[index]
+			break
+		}
+	}
+	if current == nil {
+		writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "instance_not_found"})
+		return
+	}
+	if !current.ActiveNow() {
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "instance_not_running", "message": "实例已退出，不能重启"})
+		return
+	}
+	target := netguard.Target{Provider: current.AppID, Surface: "desktop"}
+	policy := netguard.Policy{Mode: netguard.ModeCooperative, Proxy: netguard.ProxySpec{Kind: netguard.ProxyDirect}, DNS: netguard.DNSProxy}
+	if handler.profiles != nil {
+		if profile, found, readErr := handler.profiles.Get(target); readErr == nil && found {
+			policy = profile.Policy
+		}
+	}
+	if policy.Mode == netguard.ModeStrict {
+		writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "strict_restart_unsupported", "message": "严格模式实例请从启动表单重新启动（需要先挂 Guard）"})
+		return
+	}
+	result, listErr := handler.catalog.List(request.Context(), launcher.ListOptions{})
+	if listErr != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "catalog_failed", "message": listErr.Error()})
+		return
+	}
+	app, resolveErr := resolveApp(result.Apps, current.AppID, "")
+	if resolveErr != nil {
+		writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "app_not_found", "message": "应用不在当前目录"})
+		return
+	}
+	proxyURL := ""
+	switch policy.Proxy.Kind {
+	case netguard.ProxyURL:
+		proxyURL = strings.TrimSpace(policy.Proxy.URL)
+	case netguard.ProxyLocal:
+		proxyURL = applaunch.DefaultProxyURL(handler.aiHomeDir)
+	case netguard.ProxySelector:
+		if handler.proxyEntries == nil {
+			writeJSON(response, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "proxy_entries_unavailable"})
+			return
+		}
+		entry, ensureErr := handler.proxyEntries.Ensure(request.Context(), policy.Proxy.Selector)
+		if ensureErr != nil {
+			writeJSON(response, http.StatusBadGateway, map[string]any{"ok": false, "error": "proxy_entry_failed", "message": ensureErr.Error()})
+			return
+		}
+		proxyURL = entry.URL
+	}
+	if _, killErr := appsessions.New(handler.aiHomeDir).Kill(request.Context(), []string{id}); killErr != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "kill_failed", "message": killErr.Error()})
+		return
+	}
+	mode, launchErr := handler.launcher.OpenWithProxy(request.Context(), app, applaunch.ProxyOptions{
+		URL:         proxyURL,
+		AIHomeDir:   handler.aiHomeDir,
+		ProfileDir:  applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir),
+		Independent: true,
+	})
+	if launchErr != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "launch_failed", "message": launchErr.Error()})
+		return
+	}
+	instance := appsessions.NewInstance(app, appsessions.ExecutableFor(app), applaunch.ProfileDir(app, proxyURL, handler.aiHomeDir), proxyURL, string(mode))
+	instance.ProxyCountry, instance.ProxyCity, instance.ProxyRegion = appproxyregion.Resolve(request.Context(), handler.aiHomeDir, proxyURL)
+	instance, recordErr := appsessions.New(handler.aiHomeDir).Add(request.Context(), instance)
+	if recordErr != nil {
+		writeJSON(response, http.StatusInternalServerError, map[string]any{"ok": false, "error": "record_failed", "message": recordErr.Error()})
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "instance": instance})
 }
 
 // cleanup triggers the store refresh, which stops guards and proxy entries of

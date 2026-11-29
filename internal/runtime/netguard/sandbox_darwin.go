@@ -68,10 +68,20 @@ func buildSandboxProfile(config SandboxConfig) string {
 	var builder strings.Builder
 	builder.WriteString("(version 1)\n")
 	builder.WriteString("(allow default)\n")
-	builder.WriteString("(deny network-outbound (remote ip))\n")
+	// Deny every network operation first, then reopen only the local bridge.
+	// A narrower (deny network-outbound (remote ip)) alone leaves DNS working:
+	// the sandbox reaches mDNSResponder through its Unix socket, so resolution
+	// must be denied explicitly while other Unix sockets (MCP/AIH IPC) stay
+	// usable. Rule order matters: an allow after a deny wins.
+	builder.WriteString("(deny network*)\n")
 	builder.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
+	builder.WriteString("(allow network-outbound (remote unix-socket))\n")
+	builder.WriteString("(deny network-outbound (remote unix-socket (path \"/private/var/run/mDNSResponder\")))\n")
+	builder.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
+	builder.WriteString("(allow network-bind (local unix-socket))\n")
+	builder.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
 	// Loopback is the trusted local bridge (proxy, AIH gateway, MCP,
-	// OAuth callbacks). External IPs remain denied above.
+	// OAuth callbacks). External IPs and system DNS stay denied.
 	_ = config.AllowAllLoopback
 
 	return builder.String()

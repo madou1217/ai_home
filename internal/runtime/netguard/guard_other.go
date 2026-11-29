@@ -4,6 +4,9 @@ package netguard
 
 import "fmt"
 
+// WFPDeviceAvailable is Windows-only.
+func WFPDeviceAvailable() bool { return false }
+
 // New returns a platform guard. Only Windows has a strict adapter in this
 // phase; macOS/Linux adapters are added when their enforcement mechanism is
 // implemented. Cooperative/direct launches remain usable everywhere.

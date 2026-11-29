@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,8 +61,12 @@ type WFPGuard struct {
 	status    GuardStatus
 	dnsBridge *DoHBridge
 
-	redirectListener net.Listener
-	redirectPort     uint16
+	nrptRule          string
+	siblingImage      string
+	redirectListener  net.Listener
+	redirectPort      uint16
+	redirectListener6 net.Listener
+	redirectPort6     uint16
 }
 
 type wfpController struct {
@@ -90,9 +95,10 @@ func NewWFPGuard(options Options) (Guard, error) {
 		return nil, err
 	}
 	guard := &WFPGuard{
-		options: options,
-		pids:    make(map[int]uint64),
-		roots:   make(map[int]uint64),
+		options:      options,
+		pids:         make(map[int]uint64),
+		roots:        make(map[int]uint64),
+		siblingImage: strings.TrimSpace(options.SiblingImage),
 		status: GuardStatus{
 			Mode:    ModeStrict,
 			Backend: "wfp",
@@ -213,8 +219,10 @@ func (controller *wfpController) setOwnerPIDs(owner int, pids []int) error {
 }
 
 func (controller *wfpController) status() (count uint32, blocked uint32, err error) {
-	output := make([]byte, 48)
-	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, nil, output); err != nil {
+	output := make([]byte, 64)
+	owner := make([]byte, 4)
+	binary.LittleEndian.PutUint32(owner, uint32(os.Getpid()))
+	if err := deviceIoControl(controller.handle, wfpIoctlGetStatus, owner, output); err != nil {
 		return 0, 0, err
 	}
 	count = binary.LittleEndian.Uint32(output[:4])
@@ -224,10 +232,13 @@ func (controller *wfpController) status() (count uint32, blocked uint32, err err
 			binary.LittleEndian.Uint32(output[8:12]), binary.LittleEndian.Uint32(output[12:16]),
 			binary.LittleEndian.Uint32(output[16:20]), binary.LittleEndian.Uint32(output[20:24]),
 			binary.LittleEndian.Uint32(output[24:28]))
-		fmt.Fprintf(os.Stderr, "wfp redirects=%d auth=%d authBlock=%d redir=%d redirLoop=%d\n",
+		fmt.Fprintf(os.Stderr, "wfp redirects=%d auth=%d authBlock=%d redir=%d redirLoop=%d redirected=%d\n",
 			binary.LittleEndian.Uint32(output[28:32]), binary.LittleEndian.Uint32(output[32:36]),
 			binary.LittleEndian.Uint32(output[36:40]), binary.LittleEndian.Uint32(output[40:44]),
-			binary.LittleEndian.Uint32(output[44:48]))
+			binary.LittleEndian.Uint32(output[44:48]), binary.LittleEndian.Uint32(output[48:52]))
+		fmt.Fprintf(os.Stderr, "wfp ownerHits=%d ownerMisses=%d ownerRows=%d\n",
+			binary.LittleEndian.Uint32(output[52:56]), binary.LittleEndian.Uint32(output[56:60]),
+			binary.LittleEndian.Uint32(output[60:64]))
 	}
 	return count, blocked, nil
 }
@@ -265,24 +276,29 @@ func (guard *WFPGuard) Start(context.Context) error {
 		}
 	}
 	if guard.options.Policy.DNS == DNSBridge && guard.options.ProxyURL != "" {
-		bridge, err := NewDoHBridge(guard.options.ProxyURL, "https://1.1.1.1/dns-query")
+		// NRPT can only point at an IP (implicit UDP 53), so the bridge must
+		// own 127.0.0.1:53 while the rule is active.
+		bridge, err := NewDoHBridgeOn(guard.options.ProxyURL, "https://1.1.1.1/dns-query", "127.0.0.1:53")
 		if err != nil {
 			guard.status.Active = false
-			if guard.dnsBridge != nil {
-				_ = guard.dnsBridge.Close()
-				guard.dnsBridge = nil
-			}
+			return err
+		}
+		rule := "AIHNetGuard-" + sanitizeRuleName(guard.options.InstanceID)
+		if err := addNRPTRule(context.Background(), rule); err != nil {
+			_ = bridge.Close()
+			guard.status.Active = false
 			return err
 		}
 		guard.dnsBridge = bridge
-		guard.status.DNSAddr = bridge.Addr()
+		guard.nrptRule = rule
+		guard.status.DNSAddr = "127.0.0.1:53"
 	}
 	guard.mu.Unlock()
 	return nil
 }
 
 func (guard *WFPGuard) startRedirect() error {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
@@ -294,6 +310,15 @@ func (guard *WFPGuard) startRedirect() error {
 	guard.redirectListener = listener
 	guard.redirectPort = port
 	go guard.acceptRedirects(listener)
+	// Separate IPv6 listener: a WFP V6 redirect can only target ::1, and the
+	// V4 listener is not reachable through it.
+	if listener6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		guard.redirectListener6 = listener6
+		guard.redirectPort6 = uint16(listener6.Addr().(*net.TCPAddr).Port)
+		go guard.acceptRedirects(listener6)
+	} else if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
+		fmt.Fprintf(os.Stderr, "wfp redirect ipv6 listener unavailable: %v\n", err)
+	}
 	return nil
 }
 
@@ -314,17 +339,18 @@ func (guard *WFPGuard) syncRedirects() {
 	if len(pids) == 0 {
 		return
 	}
-	input := make([]byte, 4+12*len(pids))
+	input := make([]byte, 4+16*len(pids))
 	binary.LittleEndian.PutUint32(input[0:4], uint32(len(pids)))
 	offset := 4
 	for _, pid := range pids {
 		binary.LittleEndian.PutUint32(input[offset:offset+4], uint32(pid))
 		binary.LittleEndian.PutUint32(input[offset+4:offset+8], uint32(guard.redirectPort))
-		binary.LittleEndian.PutUint32(input[offset+8:offset+12], uint32(os.Getpid()))
-		offset += 12
+		binary.LittleEndian.PutUint32(input[offset+8:offset+12], uint32(guard.redirectPort6))
+		binary.LittleEndian.PutUint32(input[offset+12:offset+16], uint32(os.Getpid()))
+		offset += 16
 	}
 	if strings.TrimSpace(os.Getenv("AIH_NETGUARD_DEBUG")) != "" {
-		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port=%d\n", pids, guard.redirectPort)
+		fmt.Fprintf(os.Stderr, "wfp redirect add pids=%v port4=%d port6=%d\n", pids, guard.redirectPort, guard.redirectPort6)
 	}
 	_ = deviceIoControl(controller.handle, wfpIoctlAddRedirect, input, nil)
 }
@@ -349,7 +375,7 @@ func (guard *WFPGuard) deleteRedirects(pids []int) {
 }
 
 // redirectDestination reads the original destination stored by the driver in
-// localRedirectContext (address/port/family, 8 bytes).
+// localRedirectContext (16-byte address, port, family = 20 bytes).
 func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	tcpConn, ok := conn.(*net.TCPConn)
 	if !ok {
@@ -359,7 +385,7 @@ func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	if err != nil {
 		return nil, 0, false
 	}
-	context := make([]byte, 8)
+	context := make([]byte, 20)
 	var returned uint32
 	var ioctlErr error
 	if err := raw.Control(func(fd uintptr) {
@@ -367,11 +393,20 @@ func redirectDestination(conn net.Conn) (net.IP, uint16, bool) {
 	}); err != nil {
 		return nil, 0, false
 	}
-	if ioctlErr != nil || returned < 8 {
+	if ioctlErr != nil || returned < 20 {
 		return nil, 0, false
 	}
-	ip := net.IPv4(context[3], context[2], context[1], context[0])
-	port := binary.LittleEndian.Uint16(context[4:6])
+	port := binary.LittleEndian.Uint16(context[16:18])
+	family := binary.LittleEndian.Uint16(context[18:20])
+	var ip net.IP
+	switch family {
+	case 4:
+		ip = net.IPv4(context[15], context[14], context[13], context[12])
+	case 6:
+		ip = net.IP(append([]byte(nil), context[0:16]...))
+	default:
+		return nil, 0, false
+	}
 	return ip, port, true
 }
 
@@ -543,9 +578,19 @@ func (guard *WFPGuard) refreshDescendants() {
 	for root := range guard.roots {
 		roots = append(roots, root)
 	}
+	if guard.siblingImage != "" && guard.active {
+		for _, pid := range pidsByImageName(guard.siblingImage) {
+			if _, exists := guard.pids[pid]; !exists {
+				created, _ := processCreateTime(pid)
+				guard.pids[pid] = created
+				changed = true
+			}
+		}
+		guard.status.ProtectedPIDs = len(guard.pids)
+	}
 	active := guard.active
 	guard.mu.Unlock()
-	if len(roots) == 0 || !active {
+	if len(roots) == 0 && guard.siblingImage == "" || !active {
 		if changed {
 			if len(removed) > 0 {
 				guard.deleteRedirects(removed)
@@ -636,7 +681,20 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = guard.redirectListener.Close()
 		guard.redirectListener = nil
 	}
+	if guard.redirectListener6 != nil {
+		_ = guard.redirectListener6.Close()
+		guard.redirectListener6 = nil
+	}
+	if guard.nrptRule != "" {
+		deleteNRPTRule(guard.nrptRule)
+		guard.nrptRule = ""
+	}
+	if guard.dnsBridge != nil {
+		_ = guard.dnsBridge.Close()
+		guard.dnsBridge = nil
+	}
 	guard.redirectPort = 0
+	guard.redirectPort6 = 0
 	guard.pids = make(map[int]uint64)
 	guard.roots = make(map[int]uint64)
 	guard.status.ProtectedPIDs = 0
@@ -647,6 +705,40 @@ func (guard *WFPGuard) Stop(context.Context) error {
 		_ = controller.applyUnion()
 	}
 	return nil
+}
+
+// sanitizeRuleName keeps letters/digits/-_ for a netsh rule name.
+func sanitizeRuleName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "default"
+	}
+	mapped := strings.Map(func(symbol rune) rune {
+		switch {
+		case symbol >= 'a' && symbol <= 'z', symbol >= 'A' && symbol <= 'Z',
+			symbol >= '0' && symbol <= '9', symbol == '-', symbol == '_':
+			return symbol
+		}
+		return '-'
+	}, raw)
+	if len(mapped) > 48 {
+		mapped = mapped[:48]
+	}
+	return mapped
+}
+
+func addNRPTRule(ctx context.Context, name string) error {
+	script := fmt.Sprintf("Add-DnsClientNrptRule -Namespace '.' -NameServers '127.0.0.1' -DisplayName '%s' -Comment 'aih-netguard'", name)
+	command := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	if output, err := command.CombinedOutput(); err != nil {
+		return fmt.Errorf("添加 NRPT 规则失败: %v (%s)", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func deleteNRPTRule(name string) {
+	script := fmt.Sprintf("Get-DnsClientNrptRule | Where-Object { $_.DisplayName -eq '%s' } | Remove-DnsClientNrptRule -Force", name)
+	_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
 }
 
 func (guard *WFPGuard) Status() GuardStatus {

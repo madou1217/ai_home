@@ -63,6 +63,10 @@ typedef struct _AIHNG_STATUS {
     ULONG AuthBlocks;
     ULONG RedirCalls;
     ULONG RedirLoopPermits;
+    ULONG Redirected;
+    ULONG OwnerHits;
+    ULONG OwnerMisses;
+    ULONG OwnerRows;
 } AIHNG_STATUS;
 
 static const GUID AIHNG_PROVIDER_KEY =
@@ -101,6 +105,21 @@ static volatile LONG g_DbgAuthCalls = 0;
 static volatile LONG g_DbgAuthBlocks = 0;
 static volatile LONG g_DbgRedirCalls = 0;
 static volatile LONG g_DbgRedirLoopPermits = 0;
+static volatile LONG g_Redirected = 0;
+static volatile LONG g_DbgOwnerHits = 0;
+static volatile LONG g_DbgOwnerMisses = 0;
+
+#define AIHNG_MAX_OWNERS 32
+
+typedef struct _AIHNG_OWNER_STAT {
+    ULONG Owner;
+    LONG Blocked;
+    LONG Redirected;
+} AIHNG_OWNER_STAT;
+
+static AIHNG_OWNER_STAT g_OwnerStats[AIHNG_MAX_OWNERS];
+static ULONG g_OwnerCount = 0;
+static KSPIN_LOCK g_OwnerLock;
 static HANDLE g_RedirectHandle = NULL;
 static UINT32 g_RedirectCalloutIdV4 = 0;
 static UINT32 g_RedirectCalloutIdV6 = 0;
@@ -109,7 +128,8 @@ static UINT32 g_RedirectCalloutIdV6 = 0;
 
 typedef struct _AIHNG_REDIRECT_ENTRY {
     ULONG ClientPid;
-    ULONG RelayPort;
+    ULONG RelayPortV4;
+    ULONG RelayPortV6;
     ULONG TargetPid;
 } AIHNG_REDIRECT_ENTRY;
 
@@ -118,7 +138,7 @@ static ULONG g_RedirectCount = 0;
 static KSPIN_LOCK g_RedirectLock;
 
 typedef struct _AIHNG_REDIRECT_CONTEXT {
-    ULONG Address;
+    UCHAR Address[16];
     USHORT Port;
     USHORT Family;
 } AIHNG_REDIRECT_CONTEXT;
@@ -154,6 +174,72 @@ AihngRemoveOwnerLocked(_In_ ULONG Owner)
             index++;
         }
     }
+}
+
+/* Caller holds g_OwnerLock. Returns the owner row, creating it if needed. */
+static AIHNG_OWNER_STAT *
+AihngOwnerStatLocked(_In_ ULONG Owner)
+{
+    ULONG index;
+    for (index = 0; index < g_OwnerCount; index++) {
+        if (g_OwnerStats[index].Owner == Owner) {
+            return &g_OwnerStats[index];
+        }
+    }
+    if (g_OwnerCount >= AIHNG_MAX_OWNERS) {
+        return NULL;
+    }
+    g_OwnerStats[g_OwnerCount].Owner = Owner;
+    g_OwnerStats[g_OwnerCount].Blocked = 0;
+    g_OwnerStats[g_OwnerCount].Redirected = 0;
+    return &g_OwnerStats[g_OwnerCount++];
+}
+
+static VOID
+AihngCountBlocked(_In_ ULONG ClientPid)
+{
+    ULONG owner = 0;
+    KIRQL irql;
+    ULONG index;
+
+    KeAcquireSpinLock(&g_RedirectLock, &irql);
+    for (index = 0; index < g_RedirectCount; index++) {
+        if (g_Redirects[index].ClientPid == ClientPid) {
+            owner = g_Redirects[index].TargetPid;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&g_RedirectLock, irql);
+    if (owner == 0) {
+        InterlockedIncrement(&g_DbgOwnerMisses);
+        return;
+    }
+    InterlockedIncrement(&g_DbgOwnerHits);
+    KeAcquireSpinLock(&g_OwnerLock, &irql);
+    {
+        AIHNG_OWNER_STAT *stat = AihngOwnerStatLocked(owner);
+        if (stat != NULL) {
+            InterlockedIncrement(&stat->Blocked);
+        }
+    }
+    KeReleaseSpinLock(&g_OwnerLock, irql);
+}
+
+static VOID
+AihngCountRedirected(_In_ ULONG Owner)
+{
+    KIRQL irql;
+    if (Owner == 0) {
+        return;
+    }
+    KeAcquireSpinLock(&g_OwnerLock, &irql);
+    {
+        AIHNG_OWNER_STAT *stat = AihngOwnerStatLocked(Owner);
+        if (stat != NULL) {
+            InterlockedIncrement(&stat->Redirected);
+        }
+    }
+    KeReleaseSpinLock(&g_OwnerLock, irql);
 }
 
 static BOOLEAN
@@ -264,6 +350,7 @@ AihngClassifyConnectCommon(
         classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
         InterlockedIncrement(&g_Blocked);
         InterlockedIncrement(&g_DbgAuthBlocks);
+        AihngCountBlocked(processId);
         return;
     }
     /* A mapped instance may only reach its own loopback relay (and AIH's
@@ -277,6 +364,7 @@ AihngClassifyConnectCommon(
     classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
     InterlockedIncrement(&g_Blocked);
     InterlockedIncrement(&g_DbgAuthBlocks);
+    AihngCountBlocked(processId);
 }
 
 static VOID NTAPI
@@ -366,10 +454,36 @@ AihngClassifyRedirectCommon(
         }
     }
 
+    /* Only TCP can be redirected; UDP/QUIC must stay with the AUTH layer so a
+     * mapped instance fails closed instead of opening a bogus "redirect". */
+    {
+        const FWPS_INCOMING_VALUE0 *protocol;
+        if (family == 4) {
+            protocol = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V4_IP_PROTOCOL];
+        } else {
+            protocol = &inFixedValues->incomingValue[FWPS_FIELD_ALE_CONNECT_REDIRECT_V6_IP_PROTOCOL];
+        }
+        if (protocol->value.type != FWP_UINT8 || protocol->value.uint8 != 6) {
+            status = FwpsAcquireClassifyHandle0((void *)classifyContext, 0, &classifyHandle);
+            if (NT_SUCCESS(status)) {
+                status = FwpsAcquireWritableLayerDataPointer0(classifyHandle, filter->filterId, 0, &writable, classifyOut);
+                if (NT_SUCCESS(status) && writable != NULL) {
+                    FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
+                }
+                FwpsReleaseClassifyHandle0(classifyHandle);
+            }
+            if (classifyOut != NULL) {
+                classifyOut->actionType = FWP_ACTION_PERMIT;
+            }
+            return;
+        }
+    }
+
     KeAcquireSpinLock(&g_RedirectLock, &redirectIrql);
     for (index = 0; index < g_RedirectCount; index++) {
         if (g_Redirects[index].ClientPid == processId) {
-            relayPort = g_Redirects[index].RelayPort;
+            relayPort = family == 4 ? g_Redirects[index].RelayPortV4
+                                    : g_Redirects[index].RelayPortV6;
             targetPid = g_Redirects[index].TargetPid;
             found = TRUE;
             break;
@@ -444,17 +558,18 @@ AihngClassifyRedirectCommon(
             }
             context->Family = (USHORT)family;
             context->Port = remotePort->value.type == FWP_UINT16 ? remotePort->value.uint16 : 0;
+            RtlZeroMemory(context->Address, sizeof(context->Address));
             if (family == 4 && remote->value.type == FWP_UINT32) {
-                context->Address = remote->value.uint32;
+                RtlCopyMemory(&context->Address[12], &remote->value.uint32, 4);
             } else if (family == 6 && remote->value.type == FWP_BYTE_ARRAY16_TYPE) {
-                context->Address = 0;
+                RtlCopyMemory(context->Address, remote->value.byteArray16->byteArray16, 16);
             }
             request->localRedirectContext = context;
             request->localRedirectContextSize = sizeof(AIHNG_REDIRECT_CONTEXT);
         }
         request->localRedirectHandle = g_RedirectHandle;
         request->localRedirectTargetPID = targetPid;
-        {
+        if (family == 4) {
             SOCKADDR_IN *localAddress = (SOCKADDR_IN *)&request->localAddressAndPort;
             SOCKADDR_IN *remoteAddress = (SOCKADDR_IN *)&request->remoteAddressAndPort;
             RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
@@ -465,12 +580,20 @@ AihngClassifyRedirectCommon(
             } else {
                 remoteAddress->sin_addr.s_addr = RtlUlongByteSwap(0x7F000001);
             }
+        } else {
+            SOCKADDR_IN6 *remoteAddress6 = (SOCKADDR_IN6 *)&request->remoteAddressAndPort;
+            RtlZeroMemory(&request->remoteAddressAndPort, sizeof(request->remoteAddressAndPort));
+            remoteAddress6->sin6_family = AF_INET6;
+            remoteAddress6->sin6_port = RtlUshortByteSwap((USHORT)relayPort);
+            remoteAddress6->sin6_addr.u.Byte[15] = 1; /* ::1 */
         }
         FwpsApplyModifiedLayerData0(classifyHandle, writable, 0);
         if (classifyOut != NULL) {
             classifyOut->actionType = FWP_ACTION_PERMIT;
         }
         InterlockedIncrement(&g_Blocked);
+        InterlockedIncrement(&g_Redirected);
+        AihngCountRedirected(targetPid);
     } else if (classifyOut != NULL) {
         classifyOut->actionType = FWP_ACTION_PERMIT;
     }
@@ -879,11 +1002,32 @@ AihngDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
         }
         {
             AIHNG_STATUS *result = (AIHNG_STATUS *)Irp->AssociatedIrp.SystemBuffer;
+            ULONG requestedOwner = inputLength >= sizeof(ULONG) ? *(ULONG *)Irp->AssociatedIrp.SystemBuffer : 0;
+            LONG ownerBlocked = 0;
+            LONG ownerRedirected = 0;
             KIRQL irql;
+            if (requestedOwner != 0) {
+                ULONG index;
+                KeAcquireSpinLock(&g_OwnerLock, &irql);
+                for (index = 0; index < g_OwnerCount; index++) {
+                    if (g_OwnerStats[index].Owner == requestedOwner) {
+                        ownerBlocked = g_OwnerStats[index].Blocked;
+                        ownerRedirected = g_OwnerStats[index].Redirected;
+                        break;
+                    }
+                }
+                KeReleaseSpinLock(&g_OwnerLock, irql);
+            }
             KeAcquireSpinLock(&g_PidLock, &irql);
             result->Count = g_PidCount;
             KeReleaseSpinLock(&g_PidLock, irql);
-            result->Blocked = (ULONG)InterlockedCompareExchange(&g_Blocked, 0, 0);
+            result->Blocked = requestedOwner != 0 ? (ULONG)ownerBlocked
+                                                  : (ULONG)InterlockedCompareExchange(&g_Blocked, 0, 0);
+            result->Redirected = requestedOwner != 0 ? (ULONG)ownerRedirected
+                                                     : (ULONG)InterlockedCompareExchange(&g_Redirected, 0, 0);
+            result->OwnerHits = (ULONG)InterlockedCompareExchange(&g_DbgOwnerHits, 0, 0);
+            result->OwnerMisses = (ULONG)InterlockedCompareExchange(&g_DbgOwnerMisses, 0, 0);
+            result->OwnerRows = g_OwnerCount;
             result->RemoteType = g_DbgRemoteType;
             result->RemoteAddr = g_DbgRemoteAddr;
             result->LocalType = g_DbgLocalType;
@@ -918,11 +1062,71 @@ AihngCreateClose(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
     return STATUS_SUCCESS;
 }
 
+/* Kernel-side cleanup: a PID that is gone must never keep a protection or a
+ * redirect entry, otherwise PID reuse would inherit them during the user-mode
+ * prune window. */
+static VOID
+AihngProcessNotify(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessId,
+    _In_opt_ PPS_CREATE_NOTIFY_INFO CreateInfo)
+{
+    ULONG pid = (ULONG)(ULONG_PTR)ProcessId;
+    KIRQL irql;
+    ULONG index;
+
+    UNREFERENCED_PARAMETER(Process);
+    if (CreateInfo != NULL) {
+        return;
+    }
+
+    KeAcquireSpinLock(&g_PidLock, &irql);
+    index = 0;
+    while (index < g_PidCount) {
+        if (g_Pids[index].Pid == pid) {
+            g_Pids[index] = g_Pids[g_PidCount - 1];
+            g_PidCount--;
+        } else {
+            index++;
+        }
+    }
+    /* A guard/serve process that exits owns its protected set and redirect
+     * mappings; drop them even though the protected PIDs themselves are
+     * still alive. */
+    AihngRemoveOwnerLocked(pid);
+    KeReleaseSpinLock(&g_PidLock, irql);
+
+    KeAcquireSpinLock(&g_RedirectLock, &irql);
+    index = 0;
+    while (index < g_RedirectCount) {
+        if (g_Redirects[index].ClientPid == pid || g_Redirects[index].TargetPid == pid) {
+            g_Redirects[index] = g_Redirects[g_RedirectCount - 1];
+            g_RedirectCount--;
+        } else {
+            index++;
+        }
+    }
+    KeReleaseSpinLock(&g_RedirectLock, irql);
+
+    KeAcquireSpinLock(&g_OwnerLock, &irql);
+    index = 0;
+    while (index < g_OwnerCount) {
+        if (g_OwnerStats[index].Owner == pid) {
+            g_OwnerStats[index] = g_OwnerStats[g_OwnerCount - 1];
+            g_OwnerCount--;
+        } else {
+            index++;
+        }
+    }
+    KeReleaseSpinLock(&g_OwnerLock, irql);
+}
+
 static VOID
 AihngUnload(_In_ PDRIVER_OBJECT DriverObject)
 {
     UNICODE_STRING symlink;
     UNREFERENCED_PARAMETER(DriverObject);
+    PsSetCreateProcessNotifyRoutineEx(AihngProcessNotify, TRUE);
     AihngUnregisterWfp();
     RtlInitUnicodeString(&symlink, AIHNG_SYMLINK_NAME);
     IoDeleteSymbolicLink(&symlink);
@@ -942,6 +1146,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     UNREFERENCED_PARAMETER(RegistryPath);
     KeInitializeSpinLock(&g_PidLock);
     KeInitializeSpinLock(&g_RedirectLock);
+    KeInitializeSpinLock(&g_OwnerLock);
 
     RtlInitUnicodeString(&deviceName, AIHNG_DEVICE_NAME);
     status = IoCreateDevice(DriverObject, 0, &deviceName, FILE_DEVICE_UNKNOWN,
@@ -961,6 +1166,12 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = AihngCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = AihngDeviceControl;
     DriverObject->DriverUnload = AihngUnload;
+
+    status = PsSetCreateProcessNotifyRoutineEx(AihngProcessNotify, FALSE);
+    if (!NT_SUCCESS(status)) {
+        AihngUnload(DriverObject);
+        return status;
+    }
 
     status = AihngRegisterWfp(g_DeviceObject);
     if (!NT_SUCCESS(status)) {

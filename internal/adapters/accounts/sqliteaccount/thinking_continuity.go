@@ -4,7 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
+
 	"github.com/madou1217/ai_home/application/inferencegateway"
+)
+
+const (
+	// thinkingContinuityConflictQuarantineMS 把摘要冲突的隔离期限制在短窗口内：
+	// 冲突双方仍会 fail-closed，但不会因为一次 scope 复用而瘫痪 24 小时。
+	thinkingContinuityConflictQuarantineMS = int64(2 * 60 * 1000)
+	// 容量按 24h TTL 与并发会话量级设置；超过硬上限才淘汰最旧未过期行。
+	thinkingContinuityMaxRows  = 32768
+	thinkingContinuityMaxBytes = int64(128 * 1024 * 1024)
 )
 
 const thinkingContinuitySchema = `CREATE TABLE IF NOT EXISTS thinking_continuity (
@@ -54,13 +65,33 @@ func (store *Store) WriteThinkingContinuity(ctx context.Context, row inferencega
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO thinking_continuity(history_key,digest,ciphertext,expires_ms) VALUES(?,?,?,?)
- ON CONFLICT(history_key) DO UPDATE SET poisoned=CASE WHEN digest<>excluded.digest THEN 1 ELSE poisoned END`, row.Key[:], row.Digest[:], row.Ciphertext, row.ExpiresMS); err != nil {
+ ON CONFLICT(history_key) DO UPDATE SET
+   poisoned=CASE WHEN digest<>excluded.digest THEN 1 ELSE poisoned END,
+   expires_ms=CASE WHEN digest<>excluded.digest THEN ? ELSE expires_ms END`,
+		row.Key[:], row.Digest[:], row.Ciphertext, row.ExpiresMS,
+		now+thinkingContinuityConflictQuarantineMS); err != nil {
 		return err
 	}
-	// Keep disk usage bounded; retain the just-written row on ties.
-	if _, err = tx.ExecContext(ctx, `DELETE FROM thinking_continuity WHERE history_key IN (
- SELECT history_key FROM thinking_continuity WHERE history_key<>? ORDER BY expires_ms DESC, history_key DESC LIMIT -1 OFFSET 2047)`, row.Key[:]); err != nil {
+	// Keep disk usage bounded. Expired rows are already gone; only the hard
+	// row/byte caps may evict still-valid rows, and eviction is logged.
+	var count, bytes int64
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(ciphertext)),0) FROM thinking_continuity`).Scan(&count, &bytes); err != nil {
 		return err
+	}
+	for evicted := 0; (count > thinkingContinuityMaxRows || bytes > thinkingContinuityMaxBytes) && evicted < 4096; evicted++ {
+		var oldestKey []byte
+		var size int64
+		if err = tx.QueryRowContext(ctx, `SELECT history_key, length(ciphertext) FROM thinking_continuity ORDER BY expires_ms ASC, history_key ASC LIMIT 1`).Scan(&oldestKey, &size); err != nil {
+			break
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM thinking_continuity WHERE history_key=?`, oldestKey); err != nil {
+			return err
+		}
+		count--
+		bytes -= size
+	}
+	if count > thinkingContinuityMaxRows || bytes > thinkingContinuityMaxBytes {
+		log.Printf("thinking continuity: capacity still above limit rows=%d bytes=%d", count, bytes)
 	}
 	var poisoned bool
 	if err := tx.QueryRowContext(ctx, `SELECT poisoned FROM thinking_continuity WHERE history_key=?`, row.Key[:]).Scan(&poisoned); err != nil {
@@ -70,6 +101,7 @@ func (store *Store) WriteThinkingContinuity(ctx context.Context, row inferencega
 		return err
 	}
 	if poisoned {
+		log.Printf("thinking continuity: digest conflict; scope quarantined for %dms", thinkingContinuityConflictQuarantineMS)
 		return inferencegateway.ErrThinkingContinuityConflict
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +24,9 @@ const (
 	continuityMaxEntries    = 256
 	continuityMaxBlockBytes = 256 * 1024
 	continuityTTL           = 30 * time.Minute
+	// continuityConflictQuarantine bounds how long a conflicting scope stays
+	// unusable; the durable store uses the same two-minute window.
+	continuityConflictQuarantine = 2 * time.Minute
 )
 
 var errContinuity = errors.New("invalid or unavailable thinking continuity")
@@ -65,8 +69,12 @@ func (c *thinkingContinuity) put(ctx context.Context, key, secret [32]byte, thin
 		// The visible history cannot distinguish two different opaque blocks.
 		// Quarantine the key instead of overwriting the original continuation.
 		if !slices.Equal(old.thinking, thinking) {
+			// Quarantine briefly instead of inheriting the full 30m TTL: a scope
+			// reused by two conversations must fail closed without a long outage.
 			old.poisoned = true
+			old.expires = now.Add(continuityConflictQuarantine)
 			c.records[key] = old
+			log.Printf("thinking continuity: digest conflict; scope quarantined for %s", continuityConflictQuarantine)
 		}
 		if old.poisoned {
 			return inferencegateway.ErrThinkingContinuityConflict

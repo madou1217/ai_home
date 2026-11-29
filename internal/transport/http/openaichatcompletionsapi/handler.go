@@ -4,6 +4,7 @@ package openaichatcompletionsapi
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
@@ -242,8 +243,10 @@ func (handler *Handler) executeNonStream(
 			return
 		}
 		if err := commitContinuity(request.Context(), response.Header()); err != nil {
-			writeAPIError(response, http.StatusServiceUnavailable, "server_error", "thinking_continuity_store_failed", "Unable to save thinking continuity")
-			return
+			// The upstream response is already complete; a continuity-store
+			// failure must not turn a successful turn into a failed one.
+			log.Printf("thinking continuity: commit failed, delivering response without continuity: %v", err)
+			response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
 		}
 		writeJSON(response, http.StatusOK, data)
 	}
@@ -270,10 +273,15 @@ func (handler *Handler) executeStream(
 	execution := newResponseStream(response, stream, renderer)
 	if c := captureFromContext(request.Context()); c != nil {
 		execution.beforeTerminalWrite = func(event inference.ResponseCompletedEvent) error {
-			// Save after all preceding events rendered, but before rendering
-			// the terminal so a storage failure can still end the stream with an error.
+			// Persist before the terminal frame so the next turn can resume, but
+			// never fail a fully generated turn because continuity storage is
+			// unavailable: deliver the terminal and settle for degraded continuity.
 			c.observe(event)
-			return commitContinuity(request.Context(), response.Header())
+			if err := commitContinuity(request.Context(), response.Header()); err != nil {
+				log.Printf("thinking continuity: commit failed, stream continues degraded: %v", err)
+				response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
+			}
+			return nil
 		}
 	}
 	executionErr := handler.executor.Execute(

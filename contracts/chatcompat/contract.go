@@ -12,4 +12,9 @@ const (
 	// scope; its value is a cryptographically random 32-character hex token.
 	ContinuityHeader = "X-Aih-Chat-Continuity"
 	ContinuityEnv    = "AIH_CHAT_CONTINUITY"
+	// CheckpointHeader declares client-side compaction into plain history.
+	CheckpointHeader = "X-Aih-Chat-Continuity-Checkpoint"
+	// ModeHeader explicitly selects a compatible unsigned DeepSeek endpoint.
+	ModeHeader       = "X-Aih-Chat-Continuity-Mode"
+	DeepSeekUnsigned = "deepseek-unsigned"
 )

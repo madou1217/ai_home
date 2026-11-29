@@ -35,7 +35,7 @@ type responseStream struct {
 	writeErr            error
 	pendingFailure      inference.ResponseFailure
 	hasPendingFailure   bool
-	beforeTerminalWrite func(inference.ResponseCompletedEvent)
+	beforeTerminalWrite func(inference.ResponseCompletedEvent) error
 }
 
 // newResponseStream 创建只在当前请求 goroutine 内使用的流执行状态。
@@ -67,6 +67,11 @@ func (stream *responseStream) Accept(event inference.StreamEvent) error {
 		stream.hasPendingFailure = true
 		return nil
 	}
+	if terminal, ok := event.(inference.ResponseCompletedEvent); ok && stream.beforeTerminalWrite != nil {
+		if err := stream.beforeTerminalWrite(terminal); err != nil {
+			return err
+		}
+	}
 	frames, err := stream.renderer.Render(event)
 	if err != nil {
 		stream.renderErr = err
@@ -75,9 +80,6 @@ func (stream *responseStream) Accept(event inference.StreamEvent) error {
 	}
 	stream.lastSequence = event.Sequence()
 	stream.observed = true
-	if terminal, ok := event.(inference.ResponseCompletedEvent); ok && stream.beforeTerminalWrite != nil {
-		stream.beforeTerminalWrite(terminal)
-	}
 	if err := stream.stream.Write(frames); err != nil {
 		stream.writeErr = err
 		return err

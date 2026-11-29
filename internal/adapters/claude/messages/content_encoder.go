@@ -306,6 +306,12 @@ func (encoder *requestEncoder) encodeReasoningContent(
 ) (contentDTO, error) {
 	encoder.addBeta(betaInterleavedThinking)
 	switch content.ReasoningKind() {
+	case inference.ReasoningSummary:
+		if !encoder.unsignedDeepSeek {
+			return contentDTO{}, ErrUnsupportedRequest
+		}
+		text := content.Text()
+		return contentDTO{Type: "thinking", Thinking: &text}, nil
 	case inference.ReasoningThinking:
 		thinking := content.Text()
 		return contentDTO{

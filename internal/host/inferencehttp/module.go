@@ -39,7 +39,8 @@ type Dependencies struct {
 	// ResponsesDecodeErrorObserver 接收不含字段值的 OpenAI Responses Decoder 诊断。
 	ResponsesDecodeErrorObserver func(error)
 	// MaxBodyBytes 为零时由各协议 Handler 使用安全默认值。
-	MaxBodyBytes int64
+	MaxBodyBytes    int64
+	ContinuityStore inferencegateway.ThinkingContinuityStore
 }
 
 // Module 是推理 HTTP 组合模块暴露的入口集合。
@@ -82,10 +83,11 @@ func New(dependencies Dependencies) (Module, error) {
 	}
 	chat, err := openaichatcompletionsapi.NewHandler(
 		openaichatcompletionsapi.Dependencies{
-			Protocols:    protocols,
-			Executor:     dependencies.Executor,
-			Authorizer:   dependencies.Authorizer,
-			MaxBodyBytes: dependencies.MaxBodyBytes,
+			Protocols:       protocols,
+			Executor:        dependencies.Executor,
+			Authorizer:      dependencies.Authorizer,
+			MaxBodyBytes:    dependencies.MaxBodyBytes,
+			ContinuityStore: dependencies.ContinuityStore,
 		},
 	)
 	if err != nil {

@@ -49,7 +49,8 @@ type Dependencies struct {
 	// Authorizer 在读取请求体前校验客户端凭据。
 	Authorizer Authorizer
 	// MaxBodyBytes 是单请求允许读取的最大字节数。
-	MaxBodyBytes int64
+	MaxBodyBytes    int64
+	ContinuityStore inferencegateway.ThinkingContinuityStore
 }
 
 // Handler 负责鉴权、请求解码、Canonical 执行和 Chat Completions 输出渲染。
@@ -84,6 +85,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		executor:     dependencies.Executor,
 		authorizer:   dependencies.Authorizer,
 		maxBodyBytes: maxBodyBytes,
+		continuity:   thinkingContinuity{store: dependencies.ContinuityStore},
 	}, nil
 }
 
@@ -239,7 +241,10 @@ func (handler *Handler) executeNonStream(
 			)
 			return
 		}
-		commitContinuity(request.Context(), response.Header())
+		if err := commitContinuity(request.Context(), response.Header()); err != nil {
+			writeAPIError(response, http.StatusServiceUnavailable, "server_error", "thinking_continuity_store_failed", "Unable to save thinking continuity")
+			return
+		}
 		writeJSON(response, http.StatusOK, data)
 	}
 }
@@ -264,11 +269,11 @@ func (handler *Handler) executeStream(
 	}
 	execution := newResponseStream(response, stream, renderer)
 	if c := captureFromContext(request.Context()); c != nil {
-		execution.beforeTerminalWrite = func(event inference.ResponseCompletedEvent) {
-			// Renderer has accepted the success terminal; publish before flushing
-			// so an immediate next request cannot race the record creation.
+		execution.beforeTerminalWrite = func(event inference.ResponseCompletedEvent) error {
+			// Save after all preceding events rendered, but before rendering
+			// the terminal so a storage failure can still end the stream with an error.
 			c.observe(event)
-			commitContinuity(request.Context(), response.Header())
+			return commitContinuity(request.Context(), response.Header())
 		}
 	}
 	executionErr := handler.executor.Execute(

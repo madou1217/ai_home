@@ -93,3 +93,37 @@ Chat response_state_content.go 仅投影可见 reasoning，忽略 Provider 私�
 前一版存在固定创建时间 TTL 导致活跃长会话失效，以及多块/空文本 signed thinking 丢失的问题。现在完整匹配的祖先记录在请求历史全部验证通过后共同续期（仍保留 30 分钟不活动 TTL 与容量限制）；恢复多个前置 signed/redacted 块，保持原顺序。空文本但有签名的块不再被 Claude decoder 丢弃。缺少完成事件的不透明 reasoning 增量不得形成可回放缓存记录，删除 visible reasoning 也不能绕过该检查。
 
 实际隔离 HTTP 回归：非流式及 SSE 各两次工具结果回传，两个可见 signed 块夹 redacted 块（thinking-multi-block-edaa8b61），及第二块为空文本但有签名（thinking-multi-block-final-4ebd19a2），均三次 HTTP 200 且原始 opaque 值保真。缺签名及删除 reasoning 的回放均 400、无上游请求（thinking-unsigned-b4b4a4e5）。此前单块回归也通过（thinking-multiturn-acf3bc03）。本轮实际 Go Server 构建与相关包 Vet 成功；续期逻辑经自审，未等待真实 30 分钟跨 TTL 验证。独立审查尚未返回，按 AGENTS.md 自审降级路径交付。仍未解决 Gateway 重启或历史压缩后的恢复、真实供应商无签名协议兼容与 #25 真实推理；隔离 fixture 不计真实模型成功。
+
+## 7. 持久化、压缩边界和 DeepSeek 无签名兼容
+
+本轮改动使用现有账号 SQLite Store 的独立 thinking_continuity 表，通过 AES-GCM 加密原生连续性块；客户端凭据、scope、AccountRef、模型、模式共同派生密钥，历史摘要作为 AEAD 关联数据。数据库不接收明文 Bearer 或提示原文。原始 signed / redacted 块与明确启用的 unsigned reasoning 原文均可保真恢复。24 小时不活动 TTL、全局 2048 条记录上限、每次捕获 256 KiB 上限；到期逻辑拒绝，写入时清理过期记录。相同历史不同 opaque 值隔离，存储事务原子验证及续期，不能通过覆盖解除冲突。普通请求不启用此能力。无 Store 的嵌入式 Handler 仍使用有界内存缓存。
+
+压缩：只允许客户端显式声明纯文本检查点（X-Aih-Chat-Continuity-Checkpoint: 1）；必须携带原 continuity scope，建议新的随机 scope。含旧 reasoning、tool_use、tool_result 的历史不得声明为纯文本检查点。完整压缩成单条用户/系统摘要的历史原本即可建立新上下文；保留普通 assistant 文本时可使用此检查点，新回合可继续持久化并跨重启恢复。尚未验证各厂商客户端自动压缩时的真实历史形态，尤其保留旧工具后缀的压缩不能自动重放旧签名。
+
+无签名：AIH_CHAT_CONTINUITY=deepseek-unsigned（四个 CodeBuddy 家族入口）或 X-Aih-Chat-Continuity-Mode: deepseek-unsigned 加原随机 scope。必须严格钉选账号，并由上游适配器检查实际非 Anthropic/Claude 官方端点及 DeepSeek effective model；模式与 signed scope 隔离。对明确兼容模式实际收到的无签名 thinking，保留原文为 Canonical reasoning summary，再按 thinking block 回放，绝不伪造 signature。默认模式仍严格拒绝不完整 reasoning 历史。DeepSeek 官方文档要求完整回传 thinking 和 tool-use 历史：https://api-docs.deepseek.com/guides/anthropic_api/ 。#25 的实际供应商无签名行为尚未独立证明；明确的兼容模式不能当作实际供应商合同已验收。
+
+### 7.1 真实隔离 Gateway 回归
+
+| 场景 | 非流式 | SSE |
+|---|---|---|
+| signed 回放，每次工具结果前重启真实进程 | 200/200/200 | 200/200/200 |
+| 显式纯文本压缩检查点，随后跨重启两次工具回合 | 200/200/200 | 200/200/200 |
+| 显式 unsigned DeepSeek 模式，跨重启两次工具回合 | 200/200/200 | 200/200/200 |
+| 删除 reasoning、换 scope | 400，无上游调用 | 400，无上游调用 |
+| 用检查点重新声明含旧工具的历史 | 400，无上游调用 | 400，无上游调用 |
+| 严格 pin 不存在 | 503，无回落 | 503，无回落 |
+
+证据：thinking-durable-10bb8927、thinking-durable-checkpoint-eeb82d5e、thinking-durable-unsigned-f6448208。最终再次编译后 signed 重启回归 thinking-durable-858a3bfa 通过。每组四次真实 Gateway 进程重启；数据库检查确认 ciphertext 未包含本地 fixture thinking/opaque 原文字节。使用确定性本机 HTTP fixture，非真实供应商推理。
+
+### 7.2 原生客户端无签名模式回归
+
+真实 CLI、实际 MCP、隔离 Gateway；每个三次请求、两次工具调用、精确 Reply + ACK、native success、退出 0。发送者 source → worker；原始账本 UTC 如下：
+
+| 客户端 | 发送原文 | 发送 ID | 发送 UTC | ACK UTC | 回复 ID | 回复 UTC | 回复原文 |
+|---|---|---|---|---|---|---|---|
+| CodeBuddy | LOCAL-NATIVE-TASK | 88802b70-c191-45fb-b20f-69bca096e530 | 2026-11-29T11:03:42.067Z | 2026-11-29T11:03:44.065Z | 1edb966e-7a1f-4514-96eb-aad24959771c | 2026-11-29T11:03:44.064Z | LOCAL-NATIVE-REPLY-c075fab1fd7f4c0bb737927523dd913a |
+| CodeBuddy CN | LOCAL-NATIVE-TASK | 26d99702-dd66-4714-b4e7-8b01adf4afa0 | 2026-11-29T11:03:46.691Z | 2026-11-29T11:03:49.048Z | e6f2c5de-edbb-4ba9-bf7d-d36b798fc2ec | 2026-11-29T11:03:49.047Z | LOCAL-NATIVE-REPLY-7436c3067c3a46a1a9348ca5a676e288 |
+| WorkBuddy | LOCAL-NATIVE-TASK | 60f2c6e5-73e1-4f18-8ecd-0ba214106e43 | 2026-11-29T11:03:52.061Z | 2026-11-29T11:03:58.141Z | 0ca28bc4-1827-4d69-b710-ee994ac9335e | 2026-11-29T11:03:58.140Z | LOCAL-NATIVE-REPLY-f01bb01deabc4e9583a9a1853d50b7e3 |
+| WorkBuddy CN | LOCAL-NATIVE-TASK | e29955d4-d255-44de-adca-df859d5673a6 | 2026-11-29T11:04:04.023Z | 2026-11-29T11:04:07.529Z | 1af07fc3-cab1-4cfa-b7ce-0e6a28d5f39e | 2026-11-29T11:04:07.527Z | LOCAL-NATIVE-REPLY-ccec4d8ead2b417e9b5ec85f08cbaa1d |
+
+CLI/Server 实际构建、相关包 Vet 和 git diff --check 通过。独立真实 #25 验收任务 pm-70b5963e190c472cb0acc2f3056d195d 已由 native Claude 接收，交付时尚未收到结论；依据 AGENTS.md 采用自审降级路径。未改共享生产 Gateway，未声称真实 #25 或所有自动历史压缩已完成。证据保留在 .test-artifacts/collab-account25。

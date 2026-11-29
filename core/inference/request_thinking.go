@@ -2,7 +2,7 @@ package inference
 
 import "strings"
 
-// RestoreAssistantThinking restores the original leading Claude reasoning
+// RestoreAssistantThinking restores the original leading provider reasoning
 // blocks after the caller has authenticated the entire visible history.
 // Only the leading reasoning projection may change; all other content,
 // tool pairing and request options remain intact.
@@ -16,7 +16,7 @@ func (request Request) RestoreAssistantThinking(index int, blocks ...ReasoningCo
 	}
 	var original, visible strings.Builder
 	for _, block := range blocks {
-		if !block.IsValid() || (block.ReasoningKind() != ReasoningThinking && block.ReasoningKind() != ReasoningRedacted) {
+		if !block.IsValid() || (block.ReasoningKind() != ReasoningThinking && block.ReasoningKind() != ReasoningRedacted && block.ReasoningKind() != ReasoningSummary) {
 			return request, ErrInvalidReasoning
 		}
 		original.WriteString(block.Text())

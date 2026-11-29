@@ -33,11 +33,15 @@ type continuityRecord struct {
 	poisoned bool
 }
 type thinkingContinuity struct {
+	store   inferencegateway.ThinkingContinuityStore
 	mu      sync.Mutex
 	records map[[32]byte]continuityRecord
 }
 
-func (c *thinkingContinuity) lookup(key [32]byte) ([]inference.ReasoningContent, bool) {
+func (c *thinkingContinuity) lookup(ctx context.Context, key, secret [32]byte) ([]inference.ReasoningContent, bool) {
+	if c.store != nil {
+		return c.durableLookup(ctx, key, secret)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.records[key]
@@ -47,7 +51,10 @@ func (c *thinkingContinuity) lookup(key [32]byte) ([]inference.ReasoningContent,
 	}
 	return v.thinking, !v.poisoned
 }
-func (c *thinkingContinuity) put(key [32]byte, thinking []inference.ReasoningContent) {
+func (c *thinkingContinuity) put(ctx context.Context, key, secret [32]byte, thinking []inference.ReasoningContent) error {
+	if c.store != nil {
+		return c.durablePut(ctx, key, secret, thinking)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.records == nil {
@@ -61,7 +68,10 @@ func (c *thinkingContinuity) put(key [32]byte, thinking []inference.ReasoningCon
 			old.poisoned = true
 			c.records[key] = old
 		}
-		return
+		if old.poisoned {
+			return inferencegateway.ErrThinkingContinuityConflict
+		}
+		return nil
 	}
 	for k, v := range c.records {
 		if !now.Before(v.expires) {
@@ -80,11 +90,15 @@ func (c *thinkingContinuity) put(key [32]byte, thinking []inference.ReasoningCon
 		delete(c.records, oldest)
 	}
 	c.records[key] = continuityRecord{thinking: slices.Clone(thinking), expires: now.Add(continuityTTL)}
+	return nil
 }
 
 // Renew every matched ancestor together, only after the full request has
 // been validated. This is an inactivity TTL, not a maximum conversation age.
-func (c *thinkingContinuity) touch(keys map[[32]byte][]inference.ReasoningContent) bool {
+func (c *thinkingContinuity) touch(ctx context.Context, secret [32]byte, keys map[[32]byte][]inference.ReasoningContent) bool {
+	if c.store != nil {
+		return c.durableTouch(ctx, secret, keys)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -187,6 +201,8 @@ func advanceVisible(prefix [32]byte, role inference.Role, contents []inference.C
 }
 
 type continuityCapture struct {
+	secret           [32]byte
+	unsigned         bool
 	cache            *thinkingContinuity
 	prefix           [32]byte
 	account          string
@@ -201,7 +217,18 @@ type continuityContextKey struct{}
 
 func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, req inference.Request) (context.Context, inference.Request, error) {
 	values := headers.Values(chatcompat.ContinuityHeader)
+	mode := headers.Values(chatcompat.ModeHeader)
+	checkpoint := headers.Values(chatcompat.CheckpointHeader)
+	if len(mode) > 1 || len(mode) == 1 && mode[0] != chatcompat.DeepSeekUnsigned || len(checkpoint) > 1 || len(checkpoint) == 1 && checkpoint[0] != "1" {
+		return ctx, req, errContinuity
+	}
+	unsigned := len(mode) == 1
+	compacted := len(checkpoint) == 1
+
 	if len(values) == 0 {
+		if unsigned || compacted {
+			return ctx, req, errContinuity
+		}
 		return ctx, req, nil
 	}
 	if len(values) != 1 || len(values[0]) != 32 || len(headers.Values(chatcompat.ReasoningHeader)) != 0 {
@@ -233,8 +260,28 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 	if err != nil {
 		return ctx, req, errContinuity
 	}
-	scope, _ := json.Marshal([]string{auth[0], values[0], ref.String(), req.Model()})
+	scopeParts := []string{auth[0], values[0], ref.String(), req.Model()}
+	if unsigned {
+		ctx, err = inferencegateway.WithUnsignedDeepSeekThinking(ctx)
+		if err != nil {
+			return ctx, req, errContinuity
+		}
+		scopeParts = append(scopeParts, chatcompat.DeepSeekUnsigned)
+	}
+	// Compaction is an explicit boundary; an outstanding tool or reasoning
+	// history cannot be relabeled as plain checkpoint context.
+	if compacted {
+		for _, message := range req.Messages() {
+			for _, part := range message.Contents() {
+				if _, ok := part.(inference.TextContent); !ok {
+					return ctx, req, errContinuity
+				}
+			}
+		}
+	}
+	scope, _ := json.Marshal(scopeParts)
 	prefix := sha256.Sum256(scope)
+	secret := continuitySecret(scope)
 	// This mode is Claude-specific. Do not reinterpret signed history as a
 	// different Provider's reasoning format.
 	req = req.WithProviderHint("claude")
@@ -248,10 +295,27 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		if message.Role() != inference.RoleAssistant {
 			continue
 		}
-		signed, found := c.lookup(prefix)
+		signed, found := c.lookup(ctx, prefix, secret)
+		if compacted {
+			if found && len(signed) != 0 {
+				return ctx, req, errContinuity
+			}
+			if !found {
+				if err := c.put(ctx, prefix, secret, nil); err != nil {
+					return ctx, req, errContinuity
+				}
+				signed, found = c.lookup(ctx, prefix, secret)
+			}
+		}
 		if !found {
 			return ctx, req, errContinuity
 		}
+		for _, block := range signed {
+			if block.ReasoningKind() == inference.ReasoningSummary && !unsigned {
+				return ctx, req, errContinuity
+			}
+		}
+
 		matched[prefix] = signed
 		if len(signed) > 0 {
 			req, err = req.RestoreAssistantThinking(i, signed...)
@@ -266,10 +330,10 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 			}
 		}
 	}
-	if !c.touch(matched) {
+	if !c.touch(ctx, secret, matched) {
 		return ctx, req, errContinuity
 	}
-	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
+	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{unsigned: unsigned, secret: secret, cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
 }
 
 func (c *continuityCapture) add(content inference.Content, size int) {
@@ -314,7 +378,7 @@ func (c *continuityCapture) observe(event inference.StreamEvent) {
 	case inference.ReasoningCompletedEvent:
 		delete(c.pendingReasoning, [2]uint32{v.OutputIndex(), v.BlockIndex()})
 		r := v.Content()
-		if !r.IsValid() || (r.ReasoningKind() != inference.ReasoningThinking && r.ReasoningKind() != inference.ReasoningRedacted) {
+		if !r.IsValid() || (r.ReasoningKind() != inference.ReasoningThinking && r.ReasoningKind() != inference.ReasoningRedacted && !(c.unsigned && r.ReasoningKind() == inference.ReasoningSummary)) {
 			c.invalid = true
 			return
 		}
@@ -348,9 +412,9 @@ func (c *continuityCapture) observe(event inference.StreamEvent) {
 		c.add(t, len(v.CallID())+len(v.Name())+len(v.Arguments()))
 	}
 }
-func (c *continuityCapture) commit(headers http.Header) {
+func (c *continuityCapture) commit(ctx context.Context, headers http.Header) error {
 	if c.invalid || len(c.pendingReasoning) != 0 || len(c.contents) == 0 || headers.Get(inferenceapi.ServedAccountRefHeader) != c.account || headers.Get(inferenceapi.ServedProviderHeader) != "claude" {
-		return
+		return nil
 	}
 	var signed []inference.ReasoningContent
 	for _, part := range c.contents {
@@ -362,8 +426,9 @@ func (c *continuityCapture) commit(headers http.Header) {
 	}
 	key, ok := advanceVisible(c.prefix, inference.RoleAssistant, c.contents)
 	if ok {
-		c.cache.put(key, signed)
+		return c.cache.put(ctx, key, c.secret, signed)
 	}
+	return nil
 }
 func captureFromContext(ctx context.Context) *continuityCapture {
 	c, _ := ctx.Value(continuityContextKey{}).(*continuityCapture)
@@ -385,8 +450,9 @@ func captureContinuity(ctx context.Context, sink inferencegateway.EventSink) inf
 	}
 }
 
-func commitContinuity(ctx context.Context, headers http.Header) {
+func commitContinuity(ctx context.Context, headers http.Header) error {
 	if c := captureFromContext(ctx); c != nil && c.successful {
-		c.commit(headers)
+		return c.commit(ctx, headers)
 	}
+	return nil
 }

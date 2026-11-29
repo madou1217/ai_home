@@ -316,6 +316,7 @@ func newInferenceComposition(
 	}
 	module, err := inferencehttp.New(inferencehttp.Dependencies{
 		Executor:                     runtimeComponents.Executor(),
+		ContinuityStore:              dependencies.store,
 		Authorizer:                   dependencies.authorizer,
 		Clock:                        dependencies.clock,
 		MessagesDecodeErrorObserver:  dependencies.decodeErrors,

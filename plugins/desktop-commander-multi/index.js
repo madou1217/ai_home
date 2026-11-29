@@ -32,6 +32,7 @@ const {
   readIdentity
 } = require('./lib/accounts');
 const { prepareIsolatedHome } = require('./lib/isolation');
+const { stopHostRemoteProcesses } = require('./lib/host-processes');
 const { acquireAccountLock } = require('./lib/lock');
 const {
   ensureRuntime,
@@ -43,6 +44,9 @@ const {
   waitFor
 } = require('./lib/supervisor-control');
 const {
+  copyDirectory,
+  expandHome,
+  pathExists,
   redact,
   removePath,
   runCommand,
@@ -50,7 +54,7 @@ const {
   tailFile
 } = require('./lib/util');
 
-const ACTIONS = ['describe', 'install', 'list', 'status', 'login', 'poll', 'start', 'stop', 'restart', 'logout', 'remove', 'logs'];
+const ACTIONS = ['describe', 'install', 'list', 'status', 'adopt', 'login', 'poll', 'start', 'stop', 'restart', 'logout', 'remove', 'logs'];
 
 function failure(action, code, message, extra = {}) {
   return { ok: false, action, error: { code, message }, ...extra };
@@ -157,6 +161,115 @@ async function startAccount(accountId, config, value = {}) {
     account,
     warnings: isolation.warnings
   };
+}
+
+async function movePath(source, target) {
+  try {
+    await fsp.rename(source, target);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    await copyDirectory(source, target);
+    await removePath(source);
+  }
+}
+
+// adopt 收纳宿主上已有的 `~/.desktop-commander-device`：
+//   1. 停掉宿主手工跑的 remote 进程（默认，避免同一 deviceId 两个进程）；
+//   2. 复制 device.json + .mqtt 到账号私有 HOME；
+//   3. 把原目录移入账号备份区，避免宿主再次手工启动时复用同一身份；
+//   4. 由插件的监督进程接管启动。
+async function adoptAccount(value, config) {
+  if (value.confirmed !== true) {
+    return failure('adopt', 'confirmation_required',
+      'adopt 会停止宿主上正在运行的 Desktop Commander remote，并移动 ~/.desktop-commander-device；请传 confirmed=true');
+  }
+  const accountId = normalizeAccountId(value.accountId) || 'primary';
+  const sourceDir = path.resolve(expandHome(value.sourceDir || path.join(hostHome(), '.desktop-commander-device'), hostHome()));
+  if (!(await pathExists(path.join(sourceDir, 'device.json')))) {
+    return failure('adopt', 'source_device_missing', `没有找到 ${sourceDir}/device.json`);
+  }
+  await ensureAccount(accountId, value.name || 'primary');
+  const release = await acquireAccountLock(accountId);
+  try {
+    const paths = accountPaths(accountId);
+    const force = value.force === true;
+    if ((await pathExists(paths.deviceFile)) && !force) {
+      return failure('adopt', 'account_already_has_identity',
+        `账号 ${accountId} 已经有 device.json；如需覆盖请传 force=true`, {
+          account: await accountStatus(accountId)
+        });
+    }
+
+    await stopSupervisor(accountId);
+    const warnings = [];
+    let stopped = [];
+    if (value.stopHost !== false) {
+      const stopResult = await stopHostRemoteProcesses();
+      stopped = stopResult.stopped;
+      warnings.push(...stopResult.errors);
+      if (stopResult.errors.some((line) => line.includes('仍有'))) {
+        return failure('adopt', 'host_remote_stop_failed',
+          '宿主上仍有 remote 进程未退出，已中止收纳以免复制到轮换中的 token', { errors: stopResult.errors });
+      }
+    }
+
+    const info = await ensureRuntime(config);
+    const isolation = await prepareIsolatedHome(paths.home, hostHome());
+    await removePath(paths.deviceDir);
+    await copyDirectory(sourceDir, paths.deviceDir);
+    const identity = await readIdentity(accountId);
+    if (!identity.authenticated) {
+      return failure('adopt', 'source_identity_invalid',
+        '复制后的 device.json 不含可用的 session；原目录未移动', { sourceDir });
+    }
+
+    let backupPath = '';
+    if (value.keepSource === true) {
+      warnings.push('保留源目录：宿主再次手工启动 remote 会复用同一设备身份');
+    } else {
+      backupPath = path.join(paths.root, `adopted-source-${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14)}`);
+      try {
+        await movePath(sourceDir, backupPath);
+      } catch (error) {
+        return failure('adopt', 'source_move_failed',
+          `身份已复制，但无法移动源目录：${error.message}`, { sourceDir, account: await accountStatus(accountId) });
+      }
+    }
+
+    let started = null;
+    if (value.start !== false) {
+      const startResult = await startSupervisor(accountId, {
+        home: isolation.home,
+        hostHome: isolation.hostHome,
+        entry: info.entry,
+        nodePath: String(config.nodePath || '').trim() || process.execPath,
+        serverUrl: String(config.remoteServerUrl || '').trim(),
+        maxRestarts: config.maxRestarts,
+        env: isolation.env
+      });
+      const waitMs = Number(value.waitMs) > 0 ? Number(value.waitMs) : Number(config.startWaitMs) || 20000;
+      started = await waitFor(async () => {
+        const current = await accountStatus(accountId);
+        if (current.online || current.failure) return current;
+        if (!current.running && current.state !== 'starting') return current;
+        return null;
+      }, waitMs, 500);
+    }
+    const account = started || (await accountStatus(accountId));
+    return {
+      ok: !account.failure,
+      action: 'adopt',
+      changed: true,
+      accountId,
+      adoptedFrom: sourceDir,
+      backupPath,
+      stopped,
+      account,
+      warnings: isolation.warnings.concat(warnings)
+    };
+  } finally {
+    await release();
+  }
 }
 
 async function login(value, config) {
@@ -329,6 +442,7 @@ async function handle(value, config) {
   if (action === 'install') return install(config);
   if (action === 'list') return listAccounts();
   if (action === 'status') return status(value);
+  if (action === 'adopt') return adoptAccount(value, config);
   if (action === 'login') return login(value, config);
   if (action === 'poll') return poll(value);
   if (action === 'start') {

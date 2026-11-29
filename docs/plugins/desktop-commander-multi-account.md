@@ -75,6 +75,7 @@ meta.json                          # displayName / createdAt
 | `describe` | 返回身份路径、共享路径、共享安装版本 |
 | `install` | 共享 npm 安装（首次约 1-2 分钟） |
 | `list` / `status` | 账号状态、邮箱、deviceId、token 过期时间 |
+| `adopt` | 收纳宿主已有身份：停止手工 remote、复制 `device.json`/`.mqtt`、源目录移入账号备份、插件接管启动 |
 | `login` | 启动设备码授权，返回 `verificationUri` / `userCode` |
 | `poll` | 查看授权是否完成 |
 | `start` / `stop` / `restart` | 启停单账号监督进程 |

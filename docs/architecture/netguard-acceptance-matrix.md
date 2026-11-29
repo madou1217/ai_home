@@ -8,7 +8,7 @@ Linux 使用 colima Ubuntu VM（cgroup v2 + nftables）；macOS 为本机。
 | 外部 TCP | `EXT_BLOCKED PermissionError` | 受管客户端被重定向并收到 `CLIENT_OK`；代理 `REQ CONNECT 198.18.1.113:80` | 受管客户端重定向，代理收到 `CONNECT 198.18.1.113:80`，`HTTP_OK` |
 | loopback 代理/Gateway | `LOOP_OK`（127.0.0.1:9527） | 代理 127.0.0.1:18085 可连 | `LOOP_OK`；驱动加载期间 127.0.0.1:135/18082 均可连 |
 | DNS | `getaddrinfo` 失败（`gaierror`，mDNSResponder socket 被拒） | DoH 桥模式已验证（历史真机）；默认放行系统解析 | **未阻断**：Dnscache 由 svchost 发包，属已知限制 |
-| UDP/QUIC | 被 `deny network*` 阻断 | 外部 UDP 由 cgroup 规则 drop | 受管客户端 loopback UDP 通；外网 UDP 无响应，`blocked/authBlock +1` |
+| UDP/QUIC | 被 `deny network*` 阻断 | 受管客户端 loopback UDP 收到回包；外网 UDP `sendto` 直接 `PermissionError`（cgroup 规则 drop） | 受管客户端 loopback UDP 通；外网 UDP 无响应，`blocked/authBlock +1` |
 | 非目标进程 | 未受沙盒包装，不受影响 | `NON_TARGET_BLOCKED_OR_TIMEOUT TimeoutError`，未被重定向 | 非目标 TCP 正常 |
 | 双实例不同代理 | 未验收 GUI 双实例 | A→`.113`（proxy 18085）、B→`.114`（proxy 18087），无串流 | A→`.113`、B→`.114`，两个 guard 各 `blocked=1`、表项互不覆盖 |
 | IPv6 | 未单独验收 | 规则已安装，无全局 IPv6 环境 | 客户端 `fe80::1:80` → relay `[::1]` → 代理 `CONNECT [fe80::1]:80` |

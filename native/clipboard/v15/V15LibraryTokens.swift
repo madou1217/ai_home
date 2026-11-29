@@ -401,6 +401,53 @@ enum V15LibTokens {
     }
   }
 
+  // MARK: macOS Custom Titlebar Tokens (.native-title under data-platform=mac)
+
+  /// Exact 1:1 visual tokens from `docs/design/v15/paste-lumen-v15.html` L29 & L127–L129:
+  /// `body[data-platform=mac] .native-title` / `.wordmark` / `.title-center` / `.window-actions`.
+  enum Titlebar {
+    static let height: CGFloat = 48
+    static let paddingH: CGFloat = 15
+    static let gap: CGFloat = 13
+
+    /// Light: `linear-gradient(90deg, #e5eaf3, var(--a-bg))`
+    static let lightGradStart = V15Color.hex("#e5eaf3")
+    /// Dark: `linear-gradient(90deg, #293242, var(--a-bg))`
+    static let darkGradStart = V15Color.hex("#293242")
+
+    /// `.native-title .wordmark`: mac hides `.mark`, text `"Lumen"` 14px / weight 720 / -0.04em
+    static let wordmarkText = "Lumen"
+    static let wordmarkFontSize: CGFloat = 14
+    static let wordmarkFontWeight = NSFont.Weight(rawValue: 0.43) // CSS 720 on SF Pro
+    static let wordmarkKern: CGFloat = -0.56 // -0.04em * 14pt
+
+    /// Sidebar toggle button (`panel` icon) placed immediately right of wordmark
+    static let sidebarButtonSize: CGFloat = 28
+    static let sidebarButtonRadius: CGFloat = 9
+    static let sidebarGlyphSize: CGFloat = 17
+
+    /// `.native-title .title-center`: centered `"剪贴板资料库"` 11px / weight 600 / +0.03em / var(--a-ink)
+    static let centerTitleText = "剪贴板资料库"
+    static let centerTitleFontSize: CGFloat = 11
+    static let centerTitleKern: CGFloat = 0.33 // 0.03em * 11pt
+
+    /// `body[data-platform=mac] .window-actions` traffic lights (`order: -3; gap: 8px; margin-right: 5px`)
+    static let lightDiameter: CGFloat = 12
+    static let lightGap: CGFloat = 8
+    static let lightGroupMarginRight: CGFloat = 5
+    static let lightBorderColor = V15Color.hex("#00000018")
+    static let lightCloseColor = V15Color.hex("#ff6059")
+    static let lightMinColor = V15Color.hex("#ffbd44")
+    static let lightMaxColor = V15Color.hex("#28c840")
+    static let lightInactiveLightColor = V15Color.hex("#d3d8e2")
+    static let lightInactiveDarkColor = V15Color.hex("#3b4252")
+    static let lightGlyphSize: CGFloat = 9
+    static let lightGlyphColor = V15Color.hex("#39251c")
+    static let lightGlyphStrokeWidth: CGFloat = 2.2
+    static let lightGlyphFadeDuration: TimeInterval = 0.16
+    static let lightPressScale: CGFloat = 0.91
+  }
+
   // MARK: Sidebar Tokens
 
   enum Sidebar {
@@ -717,22 +764,11 @@ enum V15LibraryGlyphs {
   private static func draw(_ glyph: V15LibGlyph, in ctx: CGContext, filled: Bool) {
     switch glyph {
     case .sidebarToggle:
-      // Left sidebar split icon (outer frame + left column divider + nav bars)
-      ctx.addPath(CGPath(roundedRect: CGRect(x: 3.5, y: 4.5, width: 17, height: 15), cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
-      ctx.move(to: CGPoint(x: 9.5, y: 4.5))
-      ctx.addLine(to: CGPoint(x: 9.5, y: 19.5))
-      ctx.strokePath()
-      if filled {
-        ctx.saveGState()
-        ctx.setAlpha(0.28)
-        ctx.fill(CGRect(x: 4.4, y: 5.4, width: 4.6, height: 13.2))
-        ctx.restoreGState()
-      }
-      ctx.setLineWidth(1.35)
-      for y in [8.5, 12.0, 15.5] {
-        ctx.move(to: CGPoint(x: 5.6, y: y))
-        ctx.addLine(to: CGPoint(x: 7.7, y: y))
-      }
+      // Exact `paste-lumen-v15.html` L307 `paths.panel`:
+      // `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`
+      ctx.addPath(CGPath(roundedRect: CGRect(x: 3, y: 4, width: 18, height: 16), cornerWidth: 2, cornerHeight: 2, transform: nil))
+      ctx.move(to: CGPoint(x: 9, y: 4))
+      ctx.addLine(to: CGPoint(x: 9, y: 20))
       ctx.strokePath()
 
     case .inspectorToggle:
@@ -1377,6 +1413,8 @@ final class V15LibraryIconButton: NSView {
 
   override var intrinsicContentSize: NSSize { buttonSize }
 
+  override var mouseDownCanMoveWindow: Bool { false }
+
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1423,8 +1461,10 @@ final class V15LibraryIconButton: NSView {
   }
 
   func setExpandedState(_ expanded: Bool) {
+    // Source: `paste-lumen-v15.html` L678 `v13PaneState`:
+    // `aria-expanded = expanded`, `.nicon.on` active when pane is collapsed (`!expanded`).
     setAccessibilityExpanded(expanded)
-    setActive(expanded, animated: true)
+    setActive(!expanded, animated: true)
   }
 
   func setEnabled(_ enabled: Bool) {

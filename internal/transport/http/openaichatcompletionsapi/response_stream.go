@@ -26,15 +26,16 @@ type streamFailure struct {
 
 // responseStream 组合 Renderer、SSE 背压和缺失终态恢复状态。
 type responseStream struct {
-	response          http.ResponseWriter
-	stream            *inferenceapi.SSEStream
-	renderer          clientprotocol.StreamRenderer
-	lastSequence      uint64
-	observed          bool
-	renderErr         error
-	writeErr          error
-	pendingFailure    inference.ResponseFailure
-	hasPendingFailure bool
+	response            http.ResponseWriter
+	stream              *inferenceapi.SSEStream
+	renderer            clientprotocol.StreamRenderer
+	lastSequence        uint64
+	observed            bool
+	renderErr           error
+	writeErr            error
+	pendingFailure      inference.ResponseFailure
+	hasPendingFailure   bool
+	beforeTerminalWrite func(inference.ResponseCompletedEvent)
 }
 
 // newResponseStream 创建只在当前请求 goroutine 内使用的流执行状态。
@@ -74,6 +75,9 @@ func (stream *responseStream) Accept(event inference.StreamEvent) error {
 	}
 	stream.lastSequence = event.Sequence()
 	stream.observed = true
+	if terminal, ok := event.(inference.ResponseCompletedEvent); ok && stream.beforeTerminalWrite != nil {
+		stream.beforeTerminalWrite(terminal)
+	}
 	if err := stream.stream.Write(frames); err != nil {
 		stream.writeErr = err
 		return err

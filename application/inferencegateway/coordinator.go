@@ -339,7 +339,7 @@ func (coordinator *Coordinator) executePlan(
 	// 先遍历所有路由寻找钉选账号；不能在第一个不属于该账号的 Provider
 	// 路由上提前放弃钉选，否则用户指定 Codex 也可能被交给 Claude。
 	plans := []RoutePlan{plan}
-	if requestPinned {
+	if requestPinned && !StrictPinnedAccount(ctx) {
 		plans = append(plans, coordinator.orderRoutePlan(request, plan))
 	}
 	for phase, phasePlan := range plans {
@@ -458,7 +458,7 @@ func admissionRetryAfter() time.Duration {
 // shouldFallBackFromPin 判断钉选尝试是否可以安全回落普通账号池：只在没有终态、
 // 没有内部错误，且失败尚未对客户端可见（没有任何字节写出）时回落。
 func shouldFallBackFromPin(ctx context.Context, execution routeExecution, err error) bool {
-	if _, pinned := PinnedAccount(ctx); !pinned {
+	if _, pinned := PinnedAccount(ctx); !pinned || StrictPinnedAccount(ctx) {
 		return false
 	}
 	if err != nil || execution.terminal {

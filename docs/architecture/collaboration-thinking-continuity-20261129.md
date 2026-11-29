@@ -40,3 +40,50 @@ Chat response_state_content.go 仅投影可见 reasoning，忽略 Provider 私�
 .test-artifacts/collab-account25/ 下 thinking-wire-fd9fc9ac、thinking-wire-3b92cc85、thinking-wire-live.log、thinking-wire-repeat.log。两次真实 Gateway 进程测试退出码 0；代表预期协议行为及负向缺陷复现成功，不代表 Chat thinking-on 功能通过。
 
 本轮只新增报告，未修改源码、生产网关、账号或其他 Agent 工作区。
+
+## 5. 实现及隔离验收（第二阶段）
+
+本轮在独立 Worktree 实现显式启用的 Chat→Claude thinking continuity。CLI：`AIH_CHAT_CONTINUITY=1 aih codebuddy relay claude 25 --model custom-local:deepseek-v4.1-flash`，需配套新版 CLI 与 Gateway。四个 CodeBuddy 家族入口共享机制；每个启动生成独立随机 scope。与 AIH_CHAT_REASONING=none 互斥。
+
+### 5.1 实现约束
+
+- 仅在 Chat Completions 显式 opt-in 时开启；绑定已认证 Bearer 的摘要、随机 scope、AccountRef、模型以及完整可见消息前缀。严格 pin 禁止 Canonical 普通账号池回落。普通请求保持原行为。
+- 恢复的是当前 Gateway 实际接收的原生 signed thinking；不合成签名，不将不透明字段暴露给 Chat 客户端，不保存客户端凭据或完整提示原文。无显式 reasoning 配置时，opt-in 默认 high；已指定的非 none 配置保留。
+- 内存缓存上限 256 项，每项捕获上限 256 KiB，查询有效期 30 分钟；过期在查询/写入时清理，容量满淘汰最早过期项。同一个可见键出现不同连续性内容时隔离该记录。Gateway 重启、历史截断、scope 变化或缓存失效后拒绝未证明的历史。
+- 首版只支持单个前置、非空、带真实不透明签名的 thinking 块及可准确投影的文本/普通函数工具历史；多块、redacted、无签名 reasoning、媒体、namespaced/freeform 工具、模型别名实际输出不匹配等不能保证保真的场景不会被当作已支持。不是全局严格账号钉选或持久化会话存储。
+- 在真实 Renderer 验证终态后发布记录：非流式在 Marshal 成功后，SSE 在终态帧刷新前，以避免立即续接的竞态。
+
+### 5.2 实际隔离 HTTP 回归
+
+使用独立 Go Server、真实路由、真实官方 Claude/Chat 编解码和确定性本机 Anthropic HTTP fixture。fixture 的 LOCAL-OPAQUE-FIXTURE 标记只用于协议测试，不是供应商签名；未调用真实模型。
+
+| 场景 | 实际结果 |
+|---|---|
+| 非流式，两次工具调用、三次模型协议请求 | 200 / 200 / 200，原样恢复两段，最终 LOCAL-FINAL-OK |
+| SSE，两次工具调用、三次模型协议请求 | 200 / 200 / 200，原样恢复两段，最终 LOCAL-FINAL-OK，收到 [DONE] |
+| 错误 scope、错误 account、篡改初始提示/推理文本/工具参数 | 400 thinking_continuity_unavailable，未调用上游 |
+| 删除 reasoning 或改变 scope（两种流式模式） | 400，无新增上游请求 |
+| 不存在的严格钉选账号 | 503，无新增上游调用、无账号回落 |
+
+隔离测试重复执行成功：thinking-continuity-bbe749a6、thinking-multiturn-8fec80a0、thinking-multiturn-71f9ba9f、thinking-multiturn-7d74ffb8。
+
+### 5.3 实际原生客户端验收
+
+真实 CodeBuddy / CN、WorkBuddy / CN 通过新版 aih relay 启动、连接真实隔离 Gateway 与 MCP。每个客户端三次请求均进入 Claude fixture，thinking.type=adaptive；两个 MCP 调用为 collab_reply_ack 与 collab_status；真实账本收到一次精确 reply 和原消息 ACK，原生终态 success、退出码 0。Codex fixture 收到 0 次推理调用。
+
+发送者 source（Pi 标签的实际 MCP 驱动，并非真实 Pi 模型）→ worker。每条发送原文均为 LOCAL-NATIVE-TASK。原始账本如下，时间 UTC；回复自身未 ACK，不冒充双向全部 ACK。
+
+| 客户端 | 消息 ID | 发送时间 | ACK 时间 | 回复 ID | 回复时间 | 实际回复原文 |
+|---|---|---|---|---|---|---|
+| CodeBuddy | 015ba428-5e78-4eab-95a2-44244fd2d4bc | 2026-11-29T08:59:43.839Z | 2026-11-29T08:59:46.409Z | 336e6aa4-f295-4e97-ab18-1a1befb68f01 | 2026-11-29T08:59:46.408Z | LOCAL-NATIVE-REPLY-3fa403a5ef704bf7900f742e01f58641 |
+| CodeBuddy CN | 679811a1-15f2-4a51-8082-d20e5277f825 | 2026-11-29T08:59:49.141Z | 2026-11-29T08:59:52.011Z | d20b702c-572a-4306-aff4-a79c62c509da | 2026-11-29T08:59:52.011Z | LOCAL-NATIVE-REPLY-deb18501632e49cba92682fb735cfaab |
+| WorkBuddy | 694317b5-87cf-4089-b7f8-8db612c23c0b | 2026-11-29T08:59:54.585Z | 2026-11-29T09:00:00.581Z | 4188b08e-e869-46c1-bd83-f59eb368cf58 | 2026-11-29T09:00:00.580Z | LOCAL-NATIVE-REPLY-21797e924a6d46bcaa0d7e9b945da0eb |
+| WorkBuddy CN | 91eb391a-0240-4c79-b3e3-21bc1e113cdd | 2026-11-29T09:00:07.717Z | 2026-11-29T09:00:11.291Z | c1e4dca4-87bb-4655-85ba-d9b8eebb8a0b | 2026-11-29T09:00:11.291Z | LOCAL-NATIVE-REPLY-81a4650c7ddc4a9e916ae34588908374 |
+
+原始证据：上述四个 thinking-native-client-* 目录及 thinking-native-*-verified.log。首批家族脚本误复用了循环变量 kind，错误调用 Codex、未进入推理；四条错误启动未计入验收，修正后四项全部实际通过。
+
+### 5.4 交付与限制
+
+同步 main cc749a77 后重新编译 aih、aih-server，相关 transport、inferencegateway、core/inference、providercli 的 Vet 与 git diff --check 通过。所有原始日志及临时账本保留在 .test-artifacts/collab-account25。
+
+独立 Claude 会话追加委派 pm-ef74b2e3ac5ced27d24d1804bca10e53 已 delivered，截止交付没有收到独立报告。当前 aih account models list claude:25 仍提示需要 AIH_SERVER_MANAGEMENT_KEY。真实 #25 推理、真实供应商签名或无签名协议语义、正式部署和所有原生客户端的全量 thinking-on 回归未验收。本轮不替换生产 Gateway，不改主工作区及其他 Agent 的代码。

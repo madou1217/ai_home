@@ -1,0 +1,341 @@
+package openaichatcompletionsapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/madou1217/ai_home/application/inferencegateway"
+	"github.com/madou1217/ai_home/contracts/chatcompat"
+	"github.com/madou1217/ai_home/core/inference"
+	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
+)
+
+const (
+	continuityMaxEntries    = 256
+	continuityMaxBlockBytes = 256 * 1024
+	continuityTTL           = 30 * time.Minute
+)
+
+var errContinuity = errors.New("invalid or unavailable thinking continuity")
+
+type continuityRecord struct {
+	thinking inference.ReasoningContent
+	expires  time.Time
+	poisoned bool
+}
+type thinkingContinuity struct {
+	mu      sync.Mutex
+	records map[[32]byte]continuityRecord
+}
+
+func (c *thinkingContinuity) lookup(key [32]byte) (inference.ReasoningContent, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.records[key]
+	if !ok || !time.Now().Before(v.expires) {
+		delete(c.records, key)
+		return inference.ReasoningContent{}, false
+	}
+	return v.thinking, !v.poisoned
+}
+func (c *thinkingContinuity) put(key [32]byte, thinking inference.ReasoningContent) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.records == nil {
+		c.records = make(map[[32]byte]continuityRecord)
+	}
+	now := time.Now()
+	if old, ok := c.records[key]; ok && now.Before(old.expires) {
+		// The visible history cannot distinguish two different opaque blocks.
+		// Quarantine the key instead of overwriting the original continuation.
+		if old.thinking != thinking {
+			old.poisoned = true
+			c.records[key] = old
+		}
+		return
+	}
+	for k, v := range c.records {
+		if !now.Before(v.expires) {
+			delete(c.records, k)
+		}
+	}
+	if len(c.records) >= continuityMaxEntries {
+		var oldest [32]byte
+		var expiry time.Time
+		for k, v := range c.records {
+			if expiry.IsZero() || v.expires.Before(expiry) {
+				oldest = k
+				expiry = v.expires
+			}
+		}
+		delete(c.records, oldest)
+	}
+	c.records[key] = continuityRecord{thinking: thinking, expires: now.Add(continuityTTL)}
+}
+
+// Hash the full visible prefix, not just reasoning text or tool IDs. The
+// cache stores only the original signed block, not prompts or credentials.
+type visibleContent struct {
+	Kind     string
+	Text     string
+	ID       string
+	Name     string
+	Args     json.RawMessage
+	Error    bool
+	Children []visibleContent
+}
+
+func projectVisible(content inference.Content) (visibleContent, bool) {
+	switch v := content.(type) {
+	case inference.TextContent:
+		return visibleContent{Kind: "text", Text: v.Text()}, true
+	case inference.RefusalContent:
+		return visibleContent{Kind: "refusal", Text: v.Refusal()}, true
+	case inference.ReasoningContent:
+		if v.ReasoningKind() != inference.ReasoningSummary && v.ReasoningKind() != inference.ReasoningThinking {
+			return visibleContent{}, false
+		}
+		return visibleContent{Kind: "reasoning", Text: v.Text()}, true
+	case inference.ToolCallContent:
+		if _, ok := v.Namespace(); ok || v.Freeform() {
+			return visibleContent{}, false
+		}
+		var args any
+		d := json.NewDecoder(bytes.NewReader(v.Arguments()))
+		d.UseNumber()
+		if d.Decode(&args) != nil {
+			return visibleContent{}, false
+		}
+		encoded, e := json.Marshal(args)
+		if e != nil {
+			return visibleContent{}, false
+		}
+		return visibleContent{Kind: "call", ID: v.CallID(), Name: v.Name(), Args: encoded}, true
+	case inference.ToolResultContent:
+		out := visibleContent{Kind: "result", ID: v.CallID(), Error: v.IsError()}
+		for _, part := range v.Contents() {
+			p, ok := projectVisible(part)
+			if !ok {
+				return visibleContent{}, false
+			}
+			out.Children = append(out.Children, p)
+		}
+		return out, true
+	default:
+		return visibleContent{}, false
+	}
+}
+func advanceVisible(prefix [32]byte, role inference.Role, contents []inference.Content) ([32]byte, bool) {
+	projected := make([]visibleContent, 0, len(contents))
+	for _, content := range contents {
+		p, ok := projectVisible(content)
+		if !ok {
+			return prefix, false
+		}
+		// Chat aggregates adjacent text blocks into one field.
+		if len(projected) > 0 && p.Kind == "text" && projected[len(projected)-1].Kind == "text" {
+			projected[len(projected)-1].Text += p.Text
+		} else {
+			projected = append(projected, p)
+		}
+	}
+	data, err := json.Marshal(struct {
+		Role     inference.Role
+		Contents []visibleContent
+	}{role, projected})
+	if err != nil {
+		return prefix, false
+	}
+	h := sha256.New()
+	h.Write(prefix[:])
+	h.Write(data)
+	var result [32]byte
+	copy(result[:], h.Sum(nil))
+	return result, true
+}
+
+type continuityCapture struct {
+	cache      *thinkingContinuity
+	prefix     [32]byte
+	account    string
+	model      string
+	contents   []inference.Content
+	size       int
+	invalid    bool
+	successful bool
+}
+type continuityContextKey struct{}
+
+func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, req inference.Request) (context.Context, inference.Request, error) {
+	values := headers.Values(chatcompat.ContinuityHeader)
+	if len(values) == 0 {
+		return ctx, req, nil
+	}
+	if len(values) != 1 || len(values[0]) != 32 || len(headers.Values(chatcompat.ReasoningHeader)) != 0 {
+		return ctx, req, errContinuity
+	}
+	if _, err := hex.DecodeString(values[0]); err != nil {
+		return ctx, req, errContinuity
+	}
+	auth := headers.Values("Authorization")
+	ref, pinned := inferencegateway.PinnedAccount(ctx)
+	if !pinned || len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || len(auth[0]) <= 7 || req.AccountHint() != "" || req.ProviderHint() != "" && req.ProviderHint() != "claude" || req.ClientProtocol() != inference.ClientProtocolOpenAIChatCompletions {
+		return ctx, req, errContinuity
+	}
+	if reasoning, ok := req.Reasoning(); ok {
+		if reasoning.Effort() == inference.ReasoningEffortNone {
+			return ctx, req, errContinuity
+		}
+	} else {
+		// Opting into thinking continuity explicitly enables thinking even
+		// when the vendor CLI fails to serialize its selected effort.
+		// Keep every explicit non-none reasoning configuration unchanged.
+		reasoning, err := inference.NewEffortReasoning(inference.ReasoningEffortHigh, "")
+		if err != nil {
+			return ctx, req, errContinuity
+		}
+		req = req.ReplaceReasoning(&reasoning)
+	}
+	ctx, err := inferencegateway.WithStrictPinnedAccount(ctx)
+	if err != nil {
+		return ctx, req, errContinuity
+	}
+	scope, _ := json.Marshal([]string{auth[0], values[0], ref.String(), req.Model()})
+	prefix := sha256.Sum256(scope)
+	// This mode is Claude-specific. Do not reinterpret signed history as a
+	// different Provider's reasoning format.
+	req = req.WithProviderHint("claude")
+	for i, message := range req.Messages() {
+		var ok bool
+		prefix, ok = advanceVisible(prefix, message.Role(), message.Contents())
+		if !ok {
+			return ctx, req, errContinuity
+		}
+		if message.Role() != inference.RoleAssistant {
+			continue
+		}
+		signed, found := c.lookup(prefix)
+		if !found {
+			return ctx, req, errContinuity
+		}
+		if signed.IsValid() {
+			req, err = req.RestoreAssistantThinking(i, signed)
+			if err != nil {
+				return ctx, req, errContinuity
+			}
+		} else {
+			for _, content := range message.Contents() {
+				if _, ok := content.(inference.ReasoningContent); ok {
+					return ctx, req, errContinuity
+				}
+			}
+		}
+	}
+	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
+}
+
+func (c *continuityCapture) add(content inference.Content, size int) {
+	if c.invalid {
+		return
+	}
+	c.size += size
+	if c.size > continuityMaxBlockBytes || len(c.contents) >= 128 || content == nil {
+		c.invalid = true
+		c.contents = nil
+		return
+	}
+	c.contents = append(c.contents, content)
+}
+func (c *continuityCapture) observe(event inference.StreamEvent) {
+	if c.invalid {
+		return
+	}
+	switch v := event.(type) {
+	case inference.ResponseCompletedEvent:
+		c.successful = v.StopReason() == inference.StopReasonToolUse || v.StopReason() == inference.StopReasonEndTurn || v.StopReason() == inference.StopReasonStopSequence
+	case inference.ResponseFailedEvent:
+		c.invalid = true
+
+	case inference.ResponseStartedEvent:
+		if v.Model() != c.model {
+			c.invalid = true
+		}
+	case inference.ReasoningCompletedEvent:
+		r := v.Content()
+		if len(c.contents) != 0 || r.ReasoningKind() != inference.ReasoningThinking || r.Text() == "" {
+			c.invalid = true
+			return
+		}
+		c.add(r, len(r.Text())+len(r.Signature()))
+	case inference.TextCompletedEvent:
+		t, e := inference.NewTextContent(v.Text())
+		if e != nil {
+			c.invalid = true
+			return
+		}
+		c.add(t, len(v.Text()))
+	case inference.RefusalCompletedEvent:
+		// Refusal is not a replayable tool continuation.
+		c.invalid = true
+	case inference.ToolCallCompletedEvent:
+		if _, ok := v.Namespace(); ok {
+			c.invalid = true
+			return
+		}
+		t, e := inference.NewToolCallContent(v.CallID(), v.Name(), v.Arguments())
+		if e != nil {
+			c.invalid = true
+			return
+		}
+		c.add(t, len(v.CallID())+len(v.Name())+len(v.Arguments()))
+	}
+}
+func (c *continuityCapture) commit(headers http.Header) {
+	if c.invalid || len(c.contents) == 0 || headers.Get(inferenceapi.ServedAccountRefHeader) != c.account || headers.Get(inferenceapi.ServedProviderHeader) != "claude" {
+		return
+	}
+	var signed inference.ReasoningContent
+	if first, ok := c.contents[0].(inference.ReasoningContent); ok {
+		if first.ReasoningKind() != inference.ReasoningThinking || !first.IsValid() {
+			return
+		}
+		signed = first
+	}
+	key, ok := advanceVisible(c.prefix, inference.RoleAssistant, c.contents)
+	if ok {
+		c.cache.put(key, signed)
+	}
+}
+func captureFromContext(ctx context.Context) *continuityCapture {
+	c, _ := ctx.Value(continuityContextKey{}).(*continuityCapture)
+	return c
+}
+
+func captureContinuity(ctx context.Context, sink inferencegateway.EventSink) inferencegateway.EventSink {
+	c := captureFromContext(ctx)
+	if c == nil {
+		return sink
+	}
+	return func(event inference.StreamEvent) error {
+		if err := sink(event); err != nil {
+			c.invalid = true
+			return err
+		}
+		c.observe(event)
+		return nil
+	}
+}
+
+func commitContinuity(ctx context.Context, headers http.Header) {
+	if c := captureFromContext(ctx); c != nil && c.successful {
+		c.commit(headers)
+	}
+}

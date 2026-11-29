@@ -8,4 +8,8 @@ const (
 	ReasoningHeader = "X-Aih-Chat-Reasoning"
 	ReasoningEnv    = "AIH_CHAT_REASONING"
 	ReasoningNone   = "none"
+	// ContinuityHeader selects an isolated, ephemeral signed-thinking replay
+	// scope; its value is a cryptographically random 32-character hex token.
+	ContinuityHeader = "X-Aih-Chat-Continuity"
+	ContinuityEnv    = "AIH_CHAT_CONTINUITY"
 )

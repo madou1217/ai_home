@@ -58,6 +58,7 @@ type Handler struct {
 	executor     inferencegateway.Executor
 	authorizer   Authorizer
 	maxBodyBytes int64
+	continuity   thinkingContinuity
 }
 
 // NewHandler 解析一次协议注册并创建默认失败关闭的 Chat Completions Handler。
@@ -176,6 +177,12 @@ func (handler *Handler) ServeHTTP(
 	}
 	canonicalRequest = inferenceapi.ApplyModelNamespace(request.Header.Get(inferenceapi.ModelNamespaceHeader), canonicalRequest)
 	canonicalRequest = inferenceapi.ApplySessionModelAlias(request.Header.Get("X-Aih-Model-Alias"), canonicalRequest)
+	ctx, canonicalRequest, err = handler.continuity.prepare(request.Context(), request.Header, canonicalRequest)
+	if err != nil {
+		writeAPIError(response, http.StatusBadRequest, "invalid_request_error", "thinking_continuity_unavailable", "Thinking continuity requires an exact session, pinned account and matching history")
+		return
+	}
+	request = request.WithContext(ctx)
 	if canonicalRequest.Stream() {
 		handler.executeStream(
 			response,
@@ -204,7 +211,7 @@ func (handler *Handler) executeNonStream(
 	executionErr := handler.executor.Execute(
 		request.Context(),
 		canonicalRequest,
-		sink.Accept,
+		captureContinuity(request.Context(), sink.Accept),
 	)
 	failure, failed := sink.Failure()
 	switch {
@@ -232,6 +239,7 @@ func (handler *Handler) executeNonStream(
 			)
 			return
 		}
+		commitContinuity(request.Context(), response.Header())
 		writeJSON(response, http.StatusOK, data)
 	}
 }
@@ -255,10 +263,18 @@ func (handler *Handler) executeStream(
 		return
 	}
 	execution := newResponseStream(response, stream, renderer)
+	if c := captureFromContext(request.Context()); c != nil {
+		execution.beforeTerminalWrite = func(event inference.ResponseCompletedEvent) {
+			// Renderer has accepted the success terminal; publish before flushing
+			// so an immediate next request cannot race the record creation.
+			c.observe(event)
+			commitContinuity(request.Context(), response.Header())
+		}
+	}
 	executionErr := handler.executor.Execute(
 		request.Context(),
 		canonicalRequest,
-		execution.Accept,
+		captureContinuity(request.Context(), execution.Accept),
 	)
 	if execution.WriteFailed() {
 		return

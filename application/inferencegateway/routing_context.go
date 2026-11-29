@@ -26,6 +26,11 @@ func WithPinnedAccount(
 	if ctx == nil || !accountRef.IsValid() {
 		return nil, ErrInvalidPinnedAccount
 	}
+	if StrictPinnedAccount(ctx) {
+		if prior, ok := PinnedAccount(ctx); !ok || prior != accountRef {
+			return nil, ErrInvalidPinnedAccount
+		}
+	}
 	return context.WithValue(ctx, pinnedAccountContextKey{}, accountRef), nil
 }
 
@@ -127,4 +132,23 @@ func RequestSessionKey(ctx context.Context) string {
 	}
 	sessionKey, _ := ctx.Value(requestSessionKeyContextKey{}).(string)
 	return sessionKey
+}
+
+// strictPinnedAccountContextKey is opt-in; ordinary preferred pins retain
+// their existing fallback behavior.
+type strictPinnedAccountContextKey struct{}
+
+func WithStrictPinnedAccount(ctx context.Context) (context.Context, error) {
+	if _, ok := PinnedAccount(ctx); !ok {
+		return nil, ErrInvalidPinnedAccount
+	}
+	return context.WithValue(ctx, strictPinnedAccountContextKey{}, true), nil
+}
+
+func StrictPinnedAccount(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	strict, _ := ctx.Value(strictPinnedAccountContextKey{}).(bool)
+	return strict
 }

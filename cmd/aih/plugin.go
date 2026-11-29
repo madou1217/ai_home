@@ -927,7 +927,12 @@ func pluginCall(ctx context.Context, args []string, runtime commandRuntime) (map
 		}
 		timeout = time.Duration(seconds) * time.Second
 	}
-	payload := map[string]any{"contributionId": contributionID}
+	payload := map[string]any{
+		"contributionId": contributionID,
+		// 服务端 invoke 处理器只在 timeoutMs>0 时才给插件 RPC 设置 deadline；
+		// 不传就会落回插件 SDK 的 60 秒默认值，长安装/登录会被它截断。
+		"timeoutMs": int(timeout / time.Millisecond),
+	}
 	if value != nil {
 		payload["value"] = value
 	}

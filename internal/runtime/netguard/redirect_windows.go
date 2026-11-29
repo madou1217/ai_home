@@ -146,7 +146,7 @@ func newRedirectRelay(proxyURL string, table *natTable) (*redirectRelay, error) 
 	if err != nil || endpoint.Host == "" {
 		return nil, errors.New("透明重定向需要有效的代理 URL")
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +167,7 @@ func (relay *redirectRelay) run(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		fmt.Printf("REDIRECT_ACCEPT %s\n", conn.RemoteAddr())
 		go relay.handle(conn)
 	}
 }
@@ -176,6 +177,7 @@ func (relay *redirectRelay) handle(client net.Conn) {
 	clientPort := uint16(client.RemoteAddr().(*net.TCPAddr).Port)
 	mapping, ok := relay.table.lookupClient(clientPort)
 	if !ok {
+		fmt.Printf("REDIRECT_NO_MAPPING %d\n", clientPort)
 		return
 	}
 	target := net.JoinHostPort(mapping.destIP.String(), strconv.Itoa(int(mapping.destPort)))

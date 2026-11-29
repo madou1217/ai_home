@@ -28,6 +28,9 @@ func (guard *WinDivertGuard) startTransparent(ctx context.Context) error {
 		return err
 	}
 	guard.relay = relay
+	if winDivertDebug {
+		fmt.Fprintf(os.Stderr, "transparent relay port=%d\n", relay.port())
+	}
 	go relay.run(ctx)
 	filter := fmt.Sprintf("inbound and tcp and loopback and tcp.SrcPort == %d", relay.port())
 	filterPtr, err := syscallBytePtr(filter)
@@ -80,6 +83,9 @@ func (guard *WinDivertGuard) rewriteOutbound(packet []byte) []byte {
 	if flags&0x10 != 0 { // SYN+ACK from client is not a new connection
 		return nil
 	}
+	if winDivertDebug {
+		fmt.Fprintf(os.Stderr, "transparent syn src=%d dst=%d\n", srcPort, binary.BigEndian.Uint16(tcp[2:4]))
+	}
 	key := makeKey(packet[12:16], packet[16:20], srcPort, binary.BigEndian.Uint16(tcp[2:4]))
 	if _, exists := guard.nat.lookup(key); !exists {
 		guard.nat.add(key, natMapping{
@@ -91,7 +97,7 @@ func (guard *WinDivertGuard) rewriteOutbound(packet []byte) []byte {
 		})
 	}
 	mapping, _ := guard.nat.lookup(key)
-	return rewriteV4(packet, ihl, net.IPv4(127, 0, 0, 1), mapping.relayPort, srcPort)
+	return rewriteV4(packet, ihl, net.IP(packet[12:16]), mapping.relayPort, srcPort)
 }
 
 func (guard *WinDivertGuard) drainInbound(handle uintptr) {
@@ -105,6 +111,7 @@ func (guard *WinDivertGuard) drainInbound(handle uintptr) {
 		}
 		payload := packet[:received]
 		if rewritten, good := guard.rewriteInbound(payload); good {
+			markAddressExternalInbound(address)
 			var sent uint32
 			_, _, _ = winDivertSendProc.Call(handle, uintptr(unsafe.Pointer(&rewritten[0])), uintptr(len(rewritten)), uintptr(unsafe.Pointer(&sent)), uintptr(unsafe.Pointer(&address[0])))
 			continue
@@ -112,6 +119,60 @@ func (guard *WinDivertGuard) drainInbound(handle uintptr) {
 		var sent uint32
 		_, _, _ = winDivertSendProc.Call(handle, uintptr(unsafe.Pointer(&payload[0])), uintptr(len(payload)), uintptr(unsafe.Pointer(&sent)), uintptr(unsafe.Pointer(&address[0])))
 	}
+}
+
+func markAddressLoopbackOutbound(address []byte) {
+	if len(address) < 12 {
+		return
+	}
+	flags := binary.LittleEndian.Uint32(address[8:12])
+	flags |= 1 << 16 // outbound
+	flags |= 1 << 17 // loopback
+	binary.LittleEndian.PutUint32(address[8:12], flags)
+	if len(address) >= 20 {
+		binary.LittleEndian.PutUint32(address[16:20], 1) // loopback interface index
+	}
+}
+
+func markAddressExternalInbound(address []byte) {
+	if len(address) < 12 {
+		return
+	}
+	flags := binary.LittleEndian.Uint32(address[8:12])
+	flags &^= 1 << 16 // outbound
+	flags &^= 1 << 17 // loopback
+	binary.LittleEndian.PutUint32(address[8:12], flags)
+}
+
+// rewriteRelayOutbound handles relay-to-client packets captured on the regular
+// outbound handle when relay listens on the host address instead of loopback.
+func (guard *WinDivertGuard) rewriteRelayOutbound(packet []byte) []byte {
+	if guard == nil || guard.nat == nil || len(packet) < 40 || packet[0]>>4 != 4 {
+		return nil
+	}
+	ihl := int(packet[0]&0x0f) * 4
+	tcp := packet[ihl:]
+	if len(tcp) < 20 || packet[9] != 6 {
+		return nil
+	}
+	if binary.BigEndian.Uint16(tcp[0:2]) != guard.relay.port() {
+		return nil
+	}
+	clientPort := binary.BigEndian.Uint16(tcp[2:4])
+	mapping, ok := guard.nat.lookupClient(clientPort)
+	if !ok {
+		return nil
+	}
+	rewritten := append([]byte(nil), packet...)
+	copy(rewritten[12:16], mapping.destIP.To4())
+	copy(rewritten[16:20], mapping.clientIP.To4())
+	binary.BigEndian.PutUint16(rewritten[ihl:], mapping.destPort)
+	binary.BigEndian.PutUint16(rewritten[ihl+2:], mapping.clientPort)
+	rewritten[10], rewritten[11] = 0, 0
+	rewritten[ihl+16], rewritten[ihl+17] = 0, 0
+	binary.BigEndian.PutUint16(rewritten[10:12], ipv4Checksum(rewritten[:ihl]))
+	binary.BigEndian.PutUint16(rewritten[ihl+16:ihl+18], tcpChecksumV4(rewritten[12:16], rewritten[16:20], rewritten[ihl:]))
+	return rewritten
 }
 
 func (guard *WinDivertGuard) rewriteInbound(packet []byte) ([]byte, bool) {

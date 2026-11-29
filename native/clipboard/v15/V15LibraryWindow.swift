@@ -625,7 +625,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     viewMenu.addItem(.separator())
 
-    let settingsItem = NSMenuItem(title: "高级设置…", action: #selector(handleMenuOpenSettings), keyEquivalent: ",")
+    let settingsItem = NSMenuItem(title: "偏好设置…", action: #selector(handleMenuOpenSettings), keyEquivalent: ",")
     settingsItem.keyEquivalentModifierMask = [.command]
     settingsItem.target = self
     viewMenu.addItem(settingsItem)
@@ -1067,11 +1067,12 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   private func switchViewMode(_ mode: V15LibraryViewMode) {
     guard viewMode != mode else { return }
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     viewMode = mode
     V15LibraryPrefs.viewMode = mode
     historyView.sectionHead.setViewMode(mode)
     rebuildDataAndUI(animateGalleryFLIP: true)
+    historyView.layoutSubtreeIfNeeded()
     if let id = primarySelectedID {
       historyView.scrollToItem(id: id)
     }

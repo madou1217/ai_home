@@ -191,6 +191,13 @@ private final class V15SidebarNavButton: NSView {
     super.keyDown(with: event)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, !isCollapsedOut else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func mouseEntered(with event: NSEvent) {
     guard !isCollapsedOut else { return }
     isHovered = true
@@ -426,7 +433,7 @@ private final class V15SidebarBrandView: NSView {
 /// - Light `linear-gradient(155deg, #ecf1fa, #f6f8fc 70%)` / Dark `linear-gradient(145deg, #18263a, #121b2a)`
 /// - Group 1 ("资料库"): 所有记录 / 已固定 / 最近记录 (`gap: 3`, bottom margin `25`)
 /// - Group 2 ("内容类型"): 9 concrete `LumenLogicalCategory` items with semantic icons & counts
-/// - Bottom pinned: ONLY "高级设置" entry (strictly NO "本地资料库 · xx 条记录" or global footer, A54)
+/// - Bottom pinned: ONLY "偏好设置" entry (strictly NO "本地资料库 · xx 条记录" or global footer, A54)
 /// - Fixed-width `192` inner content container clipped by outer bounds so `380ms` continuous width
 ///   collapse shifts & fades cleanly without wrapping or squashing text (§17.3 / A52).
 final class V15LibrarySidebarView: NSView {
@@ -581,9 +588,9 @@ final class V15LibrarySidebarView: NSView {
       typeButtons.append(btn)
     }
 
-    // Bottom pinned: ONLY 高级设置 (strictly zero status block / footer, A54)
+    // Bottom pinned: ONLY 偏好设置 (`paste-lumen-v15.html` line 313, strictly zero status block / footer, A54)
     innerHost.addSubview(bottomArea)
-    settingsButton = makeNavButton(section: .settings, title: "高级设置", iconKind: .libGlyph(.settings))
+    settingsButton = makeNavButton(section: .settings, title: "偏好设置", iconKind: .libGlyph(.settings))
     settingsButton.setCount(nil)
     bottomArea.addSubview(settingsButton)
 

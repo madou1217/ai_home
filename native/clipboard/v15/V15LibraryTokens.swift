@@ -12,24 +12,19 @@ enum V15LibraryNavSection: Equatable, Hashable {
   case category(LumenLogicalCategory)
   case settings
 
-  /// Source: `paste-lumen-v15.html` `$('appTop')` `<h1>` page title
+  /// Source: `paste-lumen-v15.html` `$('appTop')` `<h1>` page title (`libName`)
   var pageTitle: String {
     switch self {
     case .all: return "剪贴板历史"
     case .pinned: return "已固定"
     case .recent: return "最近记录"
     case .category(let cat): return cat.label
-    case .settings: return "高级设置"
+    case .settings: return "偏好设置"
     }
   }
 
-  /// Source: `paste-lumen-v15.html` `$('appTop')` `<div class="sub">`
-  var pageSubtitle: String {
-    switch self {
-    case .settings: return "让每一次呼出，都符合你的习惯。"
-    default: return "所有灵感，触手可及。"
-    }
-  }
+  /// V15 native mode removes V5 marketing taglines (no tagline under `<h1>`).
+  var pageSubtitle: String { "" }
 
   /// Source: `paste-lumen-v15.html` `.section-head h2`
   var sectionHeading: String {
@@ -38,7 +33,7 @@ enum V15LibraryNavSection: Equatable, Hashable {
     case .pinned: return "固定收藏"
     case .recent: return "近期内容"
     case .category(let cat): return cat.label
-    case .settings: return "高级设置"
+    case .settings: return "偏好设置"
     }
   }
 }
@@ -626,7 +621,8 @@ enum V15LibTokens {
     static let codeLineHeightMultiple: CGFloat = 1.75
     static let metaLabelFontSize: CGFloat = 10.5
     static let metaValueFontSize: CGFloat = 12
-    static let bottomBarHeight: CGFloat = 58
+    /// Source: `paste-lumen-v15.html` line 112 `.native-bottom { min-height: 56px; padding: 12px 18px 13px }`
+    static let bottomBarHeight: CGFloat = 56
   }
 
   // MARK: Tooltip Tokens (§13.1 `.v11-tooltip`)
@@ -1381,6 +1377,14 @@ final class V15LibraryIconButton: NSView {
 
   override var intrinsicContentSize: NSSize { buttonSize }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Capture the entire hit rect directly so child `NSImageView` (`NSControl`) never swallows clicks.
+    guard !isHidden, isEnabled else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     layoutSublayersAndIcon()
@@ -1472,7 +1476,6 @@ final class V15LibraryIconButton: NSView {
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
-    isPressed = false
     applyVisualState(animated: true)
     V15LibraryTooltipController.shared.hide(for: self)
   }
@@ -1480,9 +1483,11 @@ final class V15LibraryIconButton: NSView {
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     isPressed = true
-    V15LibraryTooltipController.shared.hide(for: self)
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     applyVisualState(animated: true)
   }
+
+  override func mouseDragged(with event: NSEvent) {}
 
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
@@ -1490,7 +1495,7 @@ final class V15LibraryIconButton: NSView {
     applyVisualState(animated: true)
     guard isEnabled, wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
+    if bounds.insetBy(dx: -4, dy: -4).contains(local) {
       onAction?()
     }
   }
@@ -1709,21 +1714,8 @@ final class V15LibraryToggleSwitch: NSView {
 // MARK: - V15 Library Language-Aware Code Highlighter (§18.2 / §18.3)
 
 enum V15LibraryCodeHighlighter {
-  private static let keywordSets: [String: Set<String>] = [
-    "js": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "true", "false", "null"],
-    "ts": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "interface", "type", "enum", "export", "import", "from", "class", "public", "private", "readonly", "string", "number", "boolean", "void", "true", "false"],
-    "go": ["package", "import", "func", "type", "struct", "interface", "return", "if", "else", "for", "range", "go", "defer", "chan", "select", "case", "var", "const", "map", "nil", "true", "false"],
-    "py": ["def", "async", "await", "class", "import", "from", "return", "if", "elif", "else", "for", "in", "while", "with", "as", "try", "except", "None", "True", "False", "lambda", "yield"],
-    "rs": ["fn", "pub", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "in", "return", "async", "await", "Self", "self", "true", "false"],
-    "swift": ["struct", "class", "enum", "let", "var", "func", "return", "import", "if", "else", "guard", "for", "in", "switch", "case", "async", "await", "public", "private", "final", "true", "false", "nil"],
-    "php": ["function", "class", "public", "private", "protected", "return", "if", "else", "foreach", "as", "namespace", "use", "new", "echo", "true", "false", "null"],
-    "sql": ["SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "JOIN", "LEFT", "ON", "GROUP", "BY", "ORDER", "LIMIT", "AS", "AND", "OR", "NULL"],
-    "sh": ["if", "then", "else", "fi", "for", "in", "do", "done", "export", "local", "return", "set", "echo", "case", "esac"],
-    "css": ["display", "position", "transition", "transform", "background", "color", "border", "padding", "margin", "flex", "grid", "opacity", "width", "height"],
-    "json": ["true", "false", "null"],
-    "yaml": ["true", "false", "null"]
-  ]
-
+  /// Delegates lexical highlighting to the shared 47-language `LumenSyntaxHighlighter`
+  /// (strictly neutral for `"unknown"`, zero JS fallback, ligatures disabled).
   static func attributedCode(
     raw: String,
     language: String,
@@ -1732,87 +1724,76 @@ enum V15LibraryCodeHighlighter {
     maxLines: Int? = nil,
     showLineNumbers: Bool = true
   ) -> NSAttributedString {
-    var lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let normalizedSource = raw.replacingOccurrences(of: "\r\n", with: "\n")
+    var lines = normalizedSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     if let limit = maxLines, lines.count > limit {
       lines = Array(lines.prefix(limit))
     }
+    let snippet = lines.joined(separator: "\n")
+
+    let normLang = LumenContentIdentityRegistry.shared.normalizeLanguageID(language)
+    let highlighted = LumenSyntaxHighlighter.highlight(
+      snippet,
+      language: normLang,
+      fontSize: fontSize,
+      darkCanvas: true,
+      lineHeightMultiple: lineHeightMultiple
+    )
 
     let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineHeightMultiple = lineHeightMultiple
     paragraph.lineBreakMode = maxLines != nil ? .byTruncatingTail : .byClipping
 
+    if !showLineNumbers {
+      let out = NSMutableAttributedString(attributedString: highlighted)
+      let full = NSRange(location: 0, length: out.length)
+      out.addAttribute(.paragraphStyle, value: paragraph, range: full)
+      out.addAttribute(.ligature, value: 0, range: full)
+      return out
+    }
+
     let baseColor = V15Color.hex("#e2ecff")
     let numColor = V15Color.hex("#6a7d9d")
-    let lang = language.lowercased()
     let gutterWidth = max(2, String(lines.count).count)
+    let gutterAttrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: numColor,
+      .paragraphStyle: paragraph,
+      .ligature: 0
+    ]
+    let newlineAttr = NSAttributedString(string: "\n", attributes: [
+      .font: font,
+      .foregroundColor: baseColor,
+      .paragraphStyle: paragraph,
+      .ligature: 0
+    ])
 
     let result = NSMutableAttributedString()
+    var cursor = 0
     for (idx, line) in lines.enumerated() {
       if idx > 0 {
-        result.append(NSAttributedString(string: "\n", attributes: [
+        result.append(newlineAttr)
+      }
+      let numStr = String(format: "%\(gutterWidth)d  ", idx + 1)
+      result.append(NSAttributedString(string: numStr, attributes: gutterAttrs))
+
+      let lineLen = (line as NSString).length
+      if cursor + lineLen <= highlighted.length {
+        let sub = NSMutableAttributedString(attributedString: highlighted.attributedSubstring(from: NSRange(location: cursor, length: lineLen)))
+        sub.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: sub.length))
+        sub.addAttribute(.ligature, value: 0, range: NSRange(location: 0, length: sub.length))
+        result.append(sub)
+      } else {
+        result.append(NSAttributedString(string: line, attributes: [
           .font: font,
           .foregroundColor: baseColor,
           .paragraphStyle: paragraph,
           .ligature: 0
         ]))
       }
-      if showLineNumbers {
-        let numStr = String(format: "%\(gutterWidth)d  ", idx + 1)
-        result.append(NSAttributedString(string: numStr, attributes: [
-          .font: font,
-          .foregroundColor: numColor,
-          .paragraphStyle: paragraph,
-          .ligature: 0
-        ]))
-      }
-      let lineAttr = NSMutableAttributedString(string: line, attributes: [
-        .font: font,
-        .foregroundColor: baseColor,
-        .paragraphStyle: paragraph,
-        .ligature: 0 // §18.3: disable programming ligatures
-      ])
-
-      // §18.2 / A60: Never color unrecognized snippets as JavaScript
-      if lang != "unknown" && !line.isEmpty {
-        let nsLine = line as NSString
-        let range = NSRange(location: 0, length: nsLine.length)
-        applyRegex(#"\b\d+(?:\.\d+)?\b"#, in: nsLine, range: range, color: V15Color.hex("#f2c897"), to: lineAttr)
-
-        if let kws = keywordSets[lang], !kws.isEmpty {
-          let kwColor: NSColor
-          switch lang {
-          case "go": kwColor = V15Color.hex("#88d7f7")
-          case "py": kwColor = V15Color.hex("#a4c8ff")
-          case "rs": kwColor = V15Color.hex("#f3a982")
-          default: kwColor = V15Color.hex("#9ab9ff")
-          }
-          let pat = lang == "sql"
-            ? "(?i)\\b(" + kws.joined(separator: "|") + ")\\b"
-            : "\\b(" + kws.joined(separator: "|") + ")\\b"
-          applyRegex(pat, in: nsLine, range: range, color: kwColor, to: lineAttr)
-        }
-        if lang == "php" {
-          applyRegex(#"\$[A-Za-z_]\w*"#, in: nsLine, range: range, color: V15Color.hex("#d9a9ff"), to: lineAttr)
-        }
-        applyRegex(#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#, in: nsLine, range: range, color: V15Color.hex("#a8e5c0"), to: lineAttr)
-        applyRegex(#"//.*$|#.*$|--.*$"#, in: nsLine, range: range, color: V15Color.hex("#7c8ea8"), to: lineAttr)
-      }
-      result.append(lineAttr)
+      cursor += lineLen + 1
     }
     return result
-  }
-
-  private static func applyRegex(
-    _ pattern: String,
-    in text: NSString,
-    range: NSRange,
-    color: NSColor,
-    to attr: NSMutableAttributedString
-  ) {
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return }
-    for match in regex.matches(in: text as String, options: [], range: range) {
-      attr.addAttribute(.foregroundColor, value: color, range: match.range)
-    }
   }
 }

@@ -180,12 +180,24 @@ func (handler *Handler) ServeHTTP(
 	}
 	canonicalRequest = inferenceapi.ApplyModelNamespace(request.Header.Get(inferenceapi.ModelNamespaceHeader), canonicalRequest)
 	canonicalRequest = inferenceapi.ApplySessionModelAlias(request.Header.Get("X-Aih-Model-Alias"), canonicalRequest)
-	ctx, canonicalRequest, err = handler.continuity.prepare(request.Context(), request.Header, canonicalRequest)
-	if err != nil {
+	// Keep the pre-continuity request: a degraded continuity turn must run the
+	// original stateless request, not a partially restored one.
+	originalRequest := canonicalRequest
+	preparedCtx, preparedRequest, prepErr := handler.continuity.prepare(request.Context(), request.Header, canonicalRequest)
+	switch {
+	case prepErr == nil:
+		canonicalRequest = preparedRequest
+		request = request.WithContext(preparedCtx)
+	case errors.Is(prepErr, errContinuityDegraded):
+		// Expired/evicted/conflicting state or a missing store must not fail an
+		// otherwise serviceable conversation; run stateless and say so.
+		log.Printf("thinking continuity: degraded to stateless: %v", prepErr)
+		response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
+		canonicalRequest = originalRequest
+	default:
 		writeAPIError(response, http.StatusBadRequest, "invalid_request_error", "thinking_continuity_unavailable", "Thinking continuity requires an exact session, pinned account and matching history")
 		return
 	}
-	request = request.WithContext(ctx)
 	if canonicalRequest.Stream() {
 		handler.executeStream(
 			response,
@@ -272,16 +284,13 @@ func (handler *Handler) executeStream(
 	}
 	execution := newResponseStream(response, stream, renderer)
 	if c := captureFromContext(request.Context()); c != nil {
-		execution.beforeTerminalWrite = func(event inference.ResponseCompletedEvent) error {
-			// Persist before the terminal frame so the next turn can resume, but
-			// never fail a fully generated turn because continuity storage is
-			// unavailable: deliver the terminal and settle for degraded continuity.
-			c.observe(event)
+		// Commit after the single terminal observation (captureContinuity), never
+		// before the terminal is written, and never fail the stream on store errors.
+		c.finalize = func() {
 			if err := commitContinuity(request.Context(), response.Header()); err != nil {
 				log.Printf("thinking continuity: commit failed, stream continues degraded: %v", err)
 				response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
 			}
-			return nil
 		}
 	}
 	executionErr := handler.executor.Execute(

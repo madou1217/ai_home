@@ -52,6 +52,13 @@ func New(aiHomeDir string) *Store {
 }
 
 // Path returns the backing file (for diagnostics).
+func (store *Store) homeDir() string {
+	if store == nil || store.path == "" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(store.path))
+}
+
 func (store *Store) Path() string {
 	if store == nil {
 		return ""
@@ -268,7 +275,7 @@ func (store *Store) Kill(ctx context.Context, ids []string) ([]KillResult, error
 		if guardPIDReferenced(document.Instances, pid) {
 			continue
 		}
-		appguard.Stop(pid)
+		appguard.StopInstance(store.homeDir(), "", pid)
 	}
 	if err := store.saveLocked(document); err != nil {
 		return results, err
@@ -550,7 +557,7 @@ func (store *Store) reapProxyEntriesLocked(document *storeDocument, now time.Tim
 		if instance.ExitedAtMs > 0 && now.Sub(time.UnixMilli(instance.ExitedAtMs)) < 3*time.Second {
 			continue
 		}
-		appguard.Stop(instance.GuardPID)
+		appguard.StopInstance(store.homeDir(), instance.ID, instance.GuardPID)
 		instance.GuardPID = 0
 		instance.GuardActive = false
 		changed = true

@@ -1090,12 +1090,16 @@ AihngProcessNotify(
             index++;
         }
     }
+    /* A guard/serve process that exits owns its protected set and redirect
+     * mappings; drop them even though the protected PIDs themselves are
+     * still alive. */
+    AihngRemoveOwnerLocked(pid);
     KeReleaseSpinLock(&g_PidLock, irql);
 
     KeAcquireSpinLock(&g_RedirectLock, &irql);
     index = 0;
     while (index < g_RedirectCount) {
-        if (g_Redirects[index].ClientPid == pid) {
+        if (g_Redirects[index].ClientPid == pid || g_Redirects[index].TargetPid == pid) {
             g_Redirects[index] = g_Redirects[g_RedirectCount - 1];
             g_RedirectCount--;
         } else {

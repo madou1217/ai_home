@@ -55,6 +55,17 @@ async function removePath(target) {
   await fsp.rm(target, { recursive: true, force: true });
 }
 
+// 复制目录时保留权限位（device.json 0600、.mqtt 0700 是身份边界的一部分）。
+async function copyDirectory(source, target) {
+  await ensureDir(path.dirname(target), 0o700);
+  await fsp.cp(source, target, {
+    recursive: true,
+    force: true,
+    preserveTimestamps: true,
+    verbatimSymlinks: true
+  });
+}
+
 // 日志行里不应出现 token；即便上游打印了，也在这里统一抹掉再返回给管理面。
 function redact(text) {
   if (typeof text !== 'string' || text === '') return '';
@@ -226,6 +237,7 @@ function expandHome(value, home = os.homedir()) {
 }
 
 module.exports = {
+  copyDirectory,
   ensureDir,
   expandHome,
   isObject,

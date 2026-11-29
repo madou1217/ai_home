@@ -69,7 +69,11 @@ aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"de
 # 预装共享包（可选）
 aih plugin call aih.desktop-commander.remote.command --value-json '{"action":"install"}' --timeout 900
 
-# 新增账号：启动设备码登录，返回 verificationUri / userCode
+# 收纳宿主上已经在用的账号（会先停掉手工 npx remote 进程）
+aih plugin call aih.desktop-commander.remote.command \
+  --value-json '{"action":"adopt","accountId":"primary","confirmed":true}'
+
+# 新增第二个账号：启动设备码登录，返回 verificationUri / userCode
 aih plugin call aih.desktop-commander.remote.command \
   --value-json '{"action":"login","accountId":"gmail-main"}'
 

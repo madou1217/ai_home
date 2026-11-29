@@ -446,8 +446,9 @@ enum V15Tokens {
     static let gap: CGFloat = 7
     /// Source: `paste-lumen-v15.html` line 182 `.clip .clip-head .v14-glyph` -> `width: 18px; height: 18px`
     static let glyphSize: CGFloat = 18
-    /// Source: `lumen-v15-exact-tokens.md` (curated 5dee6f4a) Orbit card header -> `font-size: 10px; color: #61728a` (Dark `#a9bbd4`)
-    static let kindFontSize: CGFloat = 10
+    /// Source: `paste-lumen-v15.html` line 180 `.clip .v10kind` & `README-Lumen-V15.md` §18.3
+    /// `font-size: 11px; font-weight: 510; color: #61728a` (Dark `#a9bbd4`)
+    static let kindFontSize: CGFloat = 11
     static let kindLightColor = V15Color.hex("#61728a")
     static let kindDarkColor = V15Color.hex("#a9bbd4")
 
@@ -573,14 +574,14 @@ enum V15Tokens {
     static let textKern: CGFloat = -0.07
     static let textMaxLines: Int = 6
 
-    /// Source: `lumen-v15-exact-tokens.md` `.v10text/.v10title/.v10code` lines 167–178
-    /// `font-size: 10.5px; line-height: 1.5; background: #24344c; border-radius: 9px; padding: 9px; color: #d3e8fa`
+    /// Source: `paste-lumen-v15.html` line 96 & line 180 `.clip .v10code` & `README-Lumen-V15.md` §18.3
+    /// `font-size: 10.5px; line-height: 1.5; white-space: pre; overflow: hidden; background: #1f2b3e; border-radius: 8px; padding: 10px; color: #cfdeef`
     static let codeFontSize: CGFloat = 10.5
     static let codeLineHeightMultiple: CGFloat = 1.5
-    static let codeBackground = V15Color.hex("#24344c")
-    static let codeCornerRadius: CGFloat = 9
-    static let codePadding: CGFloat = 9
-    static let codeTextColor = V15Color.hex("#d3e8fa")
+    static let codeBackground = V15Color.hex("#1f2b3e")
+    static let codeCornerRadius: CGFloat = 8
+    static let codePadding: CGFloat = 10
+    static let codeTextColor = V15Color.hex("#cfdeef")
     static let codeMaxLines: Int = 9
 
     /// Source: `paste-lumen-v15.html` line 96 `.v10code` syntax token colors
@@ -600,9 +601,13 @@ enum V15Tokens {
     static let paperWellDarkBackground = V15Color.hex("#ffffff14")
     static let swatchFontSize: CGFloat = 14
     static let swatchBadgeFontSize: CGFloat = 9
-    static let linkMarkFontSize: CGFloat = 22
+    /// Source: `paste-lumen-v15.html` line 96 `.v10linkmark` (`font-size: 26px; letter-spacing: -.08em; gap: 7px; .ico 21×21`) & `.v10linkdesc` (`11px`)
+    static let linkMarkFontSize: CGFloat = 26
+    static let linkMarkKern: CGFloat = -2.08
+    static let linkMarkGap: CGFloat = 7
+    static let linkIconSize: CGFloat = 21
     static let linkDomainFontSize: CGFloat = 10
-    static let linkDescFontSize: CGFloat = 11.5
+    static let linkDescFontSize: CGFloat = 11
     static let videoPlayBadgeSize: CGFloat = 32
     static let videoPlayBadgeBackground = V15Color.hex("#1b2d4b88")
   }
@@ -621,10 +626,9 @@ enum V15Tokens {
     static let sourceIconCornerRadius: CGFloat = 5
     /// Source: `lumen-v15-exact-tokens.md` `.app-origin` -> `background: #8296b4`
     static let sourceFallbackBackground = V15Color.hex("#8296b4")
-    /// Source: `lumen-v15-exact-tokens.md` (curated 5dee6f4a) Orbit card footer ->
-    /// `padding: 8px 12px 10px; gap: 6px; font-size: 10px; color: #78869d; min-height: 31px`
-    /// (Dark `.dark .rail .clip-foot`: `#a9bbd4`)
-    static let sourceNameFontSize: CGFloat = 10
+    /// Source: `paste-lumen-v15.html` line 180 `.clip .clip-foot` -> `font-size: 11px; line-height: 1.4`
+    /// Color: `#78869d` (Dark `#a9bbd4`)
+    static let sourceNameFontSize: CGFloat = 11
     static let sourceLightColor = V15Color.hex("#78869d")
     static let sourceDarkColor = V15Color.hex("#a9bbd4")
 

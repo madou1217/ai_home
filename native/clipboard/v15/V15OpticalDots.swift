@@ -322,6 +322,10 @@ private final class V15OpticalDotCell: NSView {
       if isHovered || isKeyboardFocused {
         return V15Tokens.Dots.hoverScale
       }
+      // Source: `paste-lumen-v15.html` line 95 `.type-dock .type-dot.edge:not(.on) i { scale: .7 }`
+      if isEdge {
+        return V15Tokens.Dots.idleEdgeScale
+      }
       return V15Tokens.Dots.awakeScale
     }
     if isActive { return V15Tokens.Dots.idleActiveScale }
@@ -501,9 +505,13 @@ final class V15OpticalDotsView: NSView {
     let winH = V15Tokens.Dots.windowHeight
     let winY = floor((bounds.height - winH) * 0.5)
     windowClipView.frame = NSRect(x: 0, y: max(0, winY), width: V15Tokens.Dots.columnWidth, height: winH)
+    let activeIdx = categories.firstIndex(of: activeCategory) ?? 0
+    let start = windowStartIndex(for: activeIdx)
+    let offsetY = -CGFloat(start) * V15Tokens.Dots.stepHeight
+    trackView.layer?.transform = CATransform3DIdentity
     trackView.frame = NSRect(
       x: 0,
-      y: 0,
+      y: offsetY,
       width: V15Tokens.Dots.columnWidth,
       height: CGFloat(categories.count) * V15Tokens.Dots.stepHeight
     )
@@ -515,7 +523,6 @@ final class V15OpticalDotsView: NSView {
         height: V15Tokens.Dots.stepHeight
       )
     }
-    applyTrackSlide(animated: false)
   }
 
   // MARK: Public State API
@@ -673,6 +680,10 @@ final class V15OpticalDotsView: NSView {
   override func mouseExited(with event: NSEvent) {
     isPointerInside = false
     hoveredIndex = nil
+    // Source: `paste-lumen-v15.html` line 259: on pointerleave reset bubble to active category
+    if let activeIdx = categories.firstIndex(of: activeCategory) {
+      showBubble(forIndex: activeIdx)
+    }
     scheduleSleepIfDormant()
     refreshLayoutAndCells(animated: true)
   }
@@ -796,18 +807,29 @@ final class V15OpticalDotsView: NSView {
   private func applyTrackSlide(animated: Bool) {
     let activeIdx = categories.firstIndex(of: activeCategory) ?? 0
     let start = windowStartIndex(for: activeIdx)
-    let offsetY = -CGFloat(start) * V15Tokens.Dots.stepHeight
-    let useAnim = animated && V15Motion.isEnabled
+    let targetOriginY = -CGFloat(start) * V15Tokens.Dots.stepHeight
+    let oldOriginY = trackView.frame.origin.y
+    let useAnim = animated && V15Motion.isEnabled && abs(targetOriginY - oldOriginY) > 0.5
 
+    // Update `trackView.frame.origin.y` directly (never `CALayer.transform`) so hitTest,
+    // `NSTrackingArea`, and accessibility geometry match the 5 visible dots across all 10 categories.
     CATransaction.begin()
-    if !useAnim {
-      CATransaction.setDisableActions(true)
-    } else {
-      CATransaction.setAnimationDuration(V15Tokens.Dots.trackSlideDuration)
-      CATransaction.setAnimationTimingFunction(V15Tokens.Dots.trackSlideCurve.timingFunction)
-    }
-    trackView.layer?.transform = CATransform3DMakeTranslation(0, offsetY, 0)
+    CATransaction.setDisableActions(true)
+    trackView.layer?.transform = CATransform3DIdentity
+    let oldPosY = trackView.layer?.position.y ?? 0
+    trackView.frame.origin.y = targetOriginY
+    let newPosY = trackView.layer?.position.y ?? 0
     CATransaction.commit()
+
+    if useAnim, let layer = trackView.layer {
+      layer.removeAnimation(forKey: "v15DotsTrackSlide")
+      let slide = CABasicAnimation(keyPath: "position.y")
+      slide.fromValue = oldPosY
+      slide.toValue = newPosY
+      slide.duration = V15Tokens.Dots.trackSlideDuration
+      slide.timingFunction = V15Tokens.Dots.trackSlideCurve.timingFunction
+      layer.add(slide, forKey: "v15DotsTrackSlide")
+    }
   }
 
   private func refreshLayoutAndCells(animated: Bool) {

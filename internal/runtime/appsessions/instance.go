@@ -56,6 +56,10 @@ type Instance struct {
 	GuardBackend string `json:"guardBackend,omitempty"`
 	GuardActive  bool   `json:"guardActive,omitempty"`
 	GuardError   string `json:"guardError,omitempty"`
+	// DNSMode/DNSAddr are the guard's own DNS facts (proxy-side resolution,
+	// DoH bridge address, ...), read from its startup status file.
+	DNSMode string `json:"dnsMode,omitempty"`
+	DNSAddr string `json:"dnsAddr,omitempty"`
 
 	StartedAtMs int64 `json:"startedAtMs"`
 	PIDs        []int `json:"pids,omitempty"`

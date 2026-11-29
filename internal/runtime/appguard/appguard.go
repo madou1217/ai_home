@@ -8,6 +8,7 @@
 package appguard
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -35,6 +36,16 @@ type Spec struct {
 	ProxyURL   string
 	InstanceID string
 	LogPath    string
+	// StatusPath asks the guard to publish its startup status JSON there; the
+	// launcher reads it back for DNS/backend audit.
+	StatusPath string
+}
+
+// StartResult is what a successful guard launch observed.
+type StartResult struct {
+	PID     int
+	Backend string
+	Status  netguard.GuardStatus
 }
 
 // Available reports whether the guard can run on this platform right now.
@@ -55,19 +66,29 @@ func Available(spec Spec) error {
 // it when the instance exits. Start does not wait for the app: the guard
 // attaches to the already-running root PID.
 func Start(spec Spec) (int, string, error) {
+	result, err := StartWithStatus(spec)
+	if err != nil {
+		return 0, "", err
+	}
+	return result.PID, result.Backend, nil
+}
+
+// StartWithStatus launches the guard and reads back the status file it
+// publishes, so callers can record backend/DNS facts instead of guessing.
+func StartWithStatus(spec Spec) (StartResult, error) {
 	if spec.RootPID <= 0 {
-		return 0, "", errors.New("NetGuard 需要实例根进程 PID")
+		return StartResult{}, errors.New("NetGuard 需要实例根进程 PID")
 	}
 	if strings.TrimSpace(spec.ProxyURL) == "" {
-		return 0, "", errors.New("严格模式需要已解析的代理入口")
+		return StartResult{}, errors.New("严格模式需要已解析的代理入口")
 	}
 	binary, err := FindBinary(spec)
 	if err != nil {
-		return 0, "", err
+		return StartResult{}, err
 	}
 	backend, err := backendFor(binary)
 	if err != nil {
-		return 0, "", err
+		return StartResult{}, err
 	}
 	args := []string{
 		"--root-pid", fmt.Sprintf("%d", spec.RootPID),
@@ -75,6 +96,10 @@ func Start(spec Spec) (int, string, error) {
 	}
 	if id := strings.TrimSpace(spec.InstanceID); id != "" {
 		args = append(args, "--instance-id", id)
+	}
+	statusPath := strings.TrimSpace(spec.StatusPath)
+	if statusPath != "" {
+		args = append(args, "--status-file", statusPath)
 	}
 	command := exec.Command(binary, args...)
 	command.Env = append(os.Environ(), "AIH_NETGUARD_BACKEND="+backend)
@@ -85,11 +110,11 @@ func Start(spec Spec) (int, string, error) {
 	}
 	if logPath := strings.TrimSpace(spec.LogPath); logPath != "" {
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
-			return 0, "", err
+			return StartResult{}, err
 		}
 		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
-			return 0, "", err
+			return StartResult{}, err
 		}
 		command.Stdout = logFile
 		command.Stderr = logFile
@@ -98,14 +123,41 @@ func Start(spec Spec) (int, string, error) {
 		defer logFile.Close()
 	}
 	if err := command.Start(); err != nil {
-		return 0, "", fmt.Errorf("启动 NetGuard 失败: %w", err)
+		return StartResult{}, fmt.Errorf("启动 NetGuard 失败: %w", err)
 	}
 	pid := command.Process.Pid
 	// Release the child from this process; the ledger owns its lifetime.
 	go func() {
 		_ = command.Wait()
 	}()
-	return pid, backend, nil
+	result := StartResult{PID: pid, Backend: backend}
+	if statusPath != "" {
+		if status, ok := readGuardStatus(statusPath, 2*time.Second); ok {
+			result.Status = status
+			if status.Backend != "" {
+				result.Backend = status.Backend
+			}
+		}
+	}
+	return result, nil
+}
+
+// readGuardStatus waits briefly for the guard to publish its status file.
+func readGuardStatus(path string, timeout time.Duration) (netguard.GuardStatus, bool) {
+	deadline := time.Now().Add(timeout)
+	for {
+		payload, err := os.ReadFile(path)
+		if err == nil {
+			var status netguard.GuardStatus
+			if json.Unmarshal(payload, &status) == nil {
+				return status, true
+			}
+		}
+		if time.Now().After(deadline) {
+			return netguard.GuardStatus{}, false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // FindBinary resolves the guard executable.

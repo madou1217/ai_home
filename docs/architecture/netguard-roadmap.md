@@ -45,7 +45,7 @@
 - [ ] 实例身份与进程树抽象完全落到 Orchestrator（当前由 guard 自己跟踪 root PID）
 - [x] Guard 审计（计数）：驱动按 owner 归因 blocked/redirected，双实例各 1、全局 4，互不污染
 - [x] Guard 审计（出口 IP）：启动时经实例代理 CONNECT + TLS 读取 trace 的 `ip=`，写入实例台账 `egressIp`（mock：203.0.113.7；502/拒连留空且不阻塞启动）
-- [ ] Guard 审计（DNS 落点/错误明细）
+- [x] Guard 审计（DNS/错误）：guard 启动时把状态 JSON 写入 `--status-file`，App Desk 读回 backend/dnsMode/dnsAddr 落到实例台账（VM：`{"backend":"wfp","dnsMode":"proxy","active":true}`）；GuardError 已有独立字段
 - [x] 失败语义：严格模式下 Guard 不可用时 App Desk 在启动前返回 409，不静默降级（API/WebUI 已接）
 
 **完成标准**：接口与数据模型落地，能用一个假 Guard 跑通 preflight→launch→stop 的状态机。

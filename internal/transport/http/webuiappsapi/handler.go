@@ -339,24 +339,31 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 	earlyGuardPID := 0
 	earlyGuardBackend := ""
 	earlyPID := 0
+	earlyDNSMode := ""
+	earlyDNSAddr := ""
 	if strictMode && !sandboxGUI && runtime.GOOS == "windows" {
 		launchOptions.HoldFor = func(pid int) error {
 			logPath := ""
+			statusPath := ""
 			if strings.TrimSpace(handler.aiHomeDir) != "" {
 				logPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", fmt.Sprintf("early-%d.log", pid))
+				statusPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", fmt.Sprintf("early-%d.json", pid))
 			}
-			guardPID, backend, err := appguard.Start(appguard.Spec{
-				AIHomeDir: handler.aiHomeDir,
-				RootPID:   pid,
-				ProxyURL:  proxyURL,
-				LogPath:   logPath,
+			result, err := appguard.StartWithStatus(appguard.Spec{
+				AIHomeDir:  handler.aiHomeDir,
+				RootPID:    pid,
+				ProxyURL:   proxyURL,
+				LogPath:    logPath,
+				StatusPath: statusPath,
 			})
 			if err != nil {
 				return fmt.Errorf("严格模式预挂 Guard 失败: %w", err)
 			}
 			earlyPID = pid
-			earlyGuardPID = guardPID
-			earlyGuardBackend = backend
+			earlyGuardPID = result.PID
+			earlyGuardBackend = result.Backend
+			earlyDNSMode = string(result.Status.DNSMode)
+			earlyDNSAddr = result.Status.DNSAddr
 			return nil
 		}
 	}
@@ -420,6 +427,8 @@ func (handler *Handler) launch(response http.ResponseWriter, request *http.Reque
 			instance.GuardPID = earlyGuardPID
 			instance.GuardBackend = earlyGuardBackend
 			instance.GuardActive = true
+			instance.DNSMode = earlyDNSMode
+			instance.DNSAddr = earlyDNSAddr
 			if err := appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, earlyGuardPID, earlyGuardBackend, ""); err != nil {
 				instance.GuardError = err.Error()
 				guardWarning = "记录预挂 Guard 失败: " + err.Error()
@@ -514,23 +523,30 @@ func (handler *Handler) startGuard(instance appsessions.Instance) (appsessions.I
 	if strings.TrimSpace(handler.aiHomeDir) != "" {
 		logPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", instance.ID+".log")
 	}
-	pid, backend, err := appguard.Start(appguard.Spec{
+	statusPath := ""
+	if strings.TrimSpace(handler.aiHomeDir) != "" {
+		statusPath = filepath.Join(handler.aiHomeDir, "logs", "app-guard", instance.ID+".json")
+	}
+	result, err := appguard.StartWithStatus(appguard.Spec{
 		AIHomeDir:  handler.aiHomeDir,
 		RootPID:    instance.PIDs[0],
 		ProxyURL:   instance.ProxyURL,
 		InstanceID: instance.ID,
 		LogPath:    logPath,
+		StatusPath: statusPath,
 	})
 	if err != nil {
 		instance.GuardError = err.Error()
 		_ = appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, 0, "", instance.GuardError)
 		return instance, instance.GuardError
 	}
-	instance.GuardPID = pid
-	instance.GuardBackend = backend
+	instance.GuardPID = result.PID
+	instance.GuardBackend = result.Backend
 	instance.GuardActive = true
-	if err := appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, pid, backend, ""); err != nil {
-		appguard.Stop(pid)
+	instance.DNSMode = string(result.Status.DNSMode)
+	instance.DNSAddr = result.Status.DNSAddr
+	if err := appsessions.New(handler.aiHomeDir).SetGuard(instance.ID, result.PID, result.Backend, ""); err != nil {
+		appguard.Stop(result.PID)
 		instance.GuardPID = 0
 		instance.GuardBackend = ""
 		instance.GuardActive = false

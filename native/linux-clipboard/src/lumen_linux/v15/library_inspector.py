@@ -382,6 +382,8 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._is_dark = V15Motion.is_dark_theme()
         self._collapse_progress = 1.0
         self._locked_layout_width = float(V15LibTokens.Layout.INSPECTOR_MIN_WIDTH)
+        self._toolbar_wrapped = False
+        self._toolbar_wrap_idle_id = 0
 
         self._selected_items: list[ClipboardItem] = []
         self._active_item: Optional[ClipboardItem] = None
@@ -396,11 +398,14 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self._inner.set_parent(self)
 
-        # 1. Top 48px toolbar
+        # 1. Top 48px toolbar (auto-wraps action buttons onto a second row below 260px so
+        #    all 4 icons — 预览 / 固定 / 编辑 / 移除 — are NEVER clipped)
+        self._toolbar_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self._toolbar_wrap.set_margin_start(int(ins.TOOLBAR_PADDING_H))
+        self._toolbar_wrap.set_margin_end(int(ins.TOOLBAR_PADDING_H))
+
         self._toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._toolbar.set_size_request(-1, int(ins.TOOLBAR_HEIGHT))
-        self._toolbar.set_margin_start(int(ins.TOOLBAR_PADDING_H))
-        self._toolbar.set_margin_end(int(ins.TOOLBAR_PADDING_H))
         self._toolbar.set_valign(Gtk.Align.CENTER)
 
         self._type_glyph = V15GlyphWidget(size=ins.TOOLBAR_TYPE_GLYPH_SIZE, action_name="file", color=V15LibTokens.LIGHT.muted)
@@ -408,10 +413,13 @@ class V15LibraryInspectorView(Gtk.Widget):
         self._type_lbl.add_css_class("v15-lib-section-title")
         self._type_lbl.set_xalign(0.0)
         self._type_lbl.set_hexpand(True)
+        self._type_lbl.set_single_line_mode(True)
+        self._type_lbl.set_width_chars(1)
         self._type_lbl.set_ellipsize(Pango.EllipsizeMode.END)
 
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(ins.TOOLBAR_GAP))
-        actions.set_valign(Gtk.Align.CENTER)
+        self._actions_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=int(ins.TOOLBAR_GAP))
+        self._actions_box.set_valign(Gtk.Align.CENTER)
+        self._actions_box.set_hexpand(False)
         self._preview_btn = V15LibIconButton(
             "eye",
             size=int(ins.TOOLBAR_BUTTON_SIZE),
@@ -446,12 +454,13 @@ class V15LibraryInspectorView(Gtk.Widget):
             on_click=lambda: self.on_delete() if self.on_delete else None,
         )
         for btn in (self._preview_btn, self._pin_btn, self._edit_btn, self._delete_btn):
-            actions.append(btn)
+            self._actions_box.append(btn)
 
         self._toolbar.append(self._type_glyph)
         self._toolbar.append(self._type_lbl)
-        self._toolbar.append(actions)
-        self._inner.append(self._toolbar)
+        self._toolbar.append(self._actions_box)
+        self._toolbar_wrap.append(self._toolbar)
+        self._inner.append(self._toolbar_wrap)
 
         # 1px functional divider under toolbar
         self._top_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -499,16 +508,60 @@ class V15LibraryInspectorView(Gtk.Widget):
 
     def do_dispose(self) -> None:
         self._render_token += 1
+        if self._toolbar_wrap_idle_id:
+            try:
+                GLib.source_remove(self._toolbar_wrap_idle_id)
+            except Exception:
+                pass
+            self._toolbar_wrap_idle_id = 0
         if self._inner is not None:
             self._inner.unparent()
             self._inner = None  # type: ignore[assignment]
         Gtk.Widget.do_dispose(self)
 
-    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+    def _apply_toolbar_wrap_state(self) -> bool:
+        self._toolbar_wrap_idle_id = 0
         if self._inner is None:
+            return False
+        parent = self._actions_box.get_parent()
+        if self._toolbar_wrapped:
+            if parent is self._toolbar:
+                self._toolbar.remove(self._actions_box)
+                self._actions_box.set_halign(Gtk.Align.START)
+                self._actions_box.set_margin_bottom(8)
+                self._toolbar.set_size_request(-1, 36)
+                self._toolbar_wrap.append(self._actions_box)
+        else:
+            if parent is self._toolbar_wrap:
+                self._toolbar_wrap.remove(self._actions_box)
+                self._actions_box.set_halign(Gtk.Align.END)
+                self._actions_box.set_margin_bottom(0)
+                self._toolbar.set_size_request(-1, int(V15LibTokens.Inspector.TOOLBAR_HEIGHT))
+                self._toolbar.append(self._actions_box)
+        return False
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        if self._inner is None or width <= 0 or height <= 0:
             return
-        inner_w = max(int(V15LibTokens.Layout.INSPECTOR_MIN_WIDTH), int(round(self._locked_layout_width)))
+        # When fully expanded, match exact allocated width so right-side toolbar buttons
+        # (preview/pin/edit/trash) can NEVER clip past the window edge; lock width only
+        # while the 380ms collapse animation slides the pane closed.
+        if self._collapse_progress >= 0.99:
+            inner_w = width
+        else:
+            inner_w = max(width, int(round(self._locked_layout_width)))
+
+        should_wrap = inner_w < 268
+        if should_wrap != self._toolbar_wrapped:
+            self._toolbar_wrapped = should_wrap
+            if not self._toolbar_wrap_idle_id:
+                self._toolbar_wrap_idle_id = GLib.idle_add(
+                    self._apply_toolbar_wrap_state,
+                    priority=GLib.PRIORITY_DEFAULT,
+                )
+
         self._inner.measure(Gtk.Orientation.HORIZONTAL, height)
+        self._inner.measure(Gtk.Orientation.VERTICAL, inner_w)
         shift_x = (1.0 - self._collapse_progress) * V15LibTokens.Layout.PANE_COLLAPSE_SHIFT_X
         t = Gsk.Transform.new().translate(Graphene.Point().init(shift_x, 0.0)) if abs(shift_x) > 0.1 else None
         self._inner.allocate(inner_w, height, baseline, t)

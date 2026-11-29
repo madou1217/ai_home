@@ -558,7 +558,6 @@ class V15LibraryWindow(_BaseAppWindow):
         self._context_popover: Optional[Gtk.PopoverMenu] = None
         self._context_action_group: Optional[Gio.SimpleActionGroup] = None
         self._active_modal: Optional[Gtk.Window] = None
-        self._syncing_header_toggles: bool = False
 
         self._build_ui()
         self._install_keyboard_controller()
@@ -571,18 +570,9 @@ class V15LibraryWindow(_BaseAppWindow):
     # UI Construction (Native AdwHeaderBar/GtkHeaderBar + 3-Pane + Toast)
     # ------------------------------------------------------------------
 
-    def _resolve_symbolic_icon(self, *candidates: str) -> str:
-        display = self.get_display() or Gdk.Display.get_default()
-        if display is not None:
-            theme = Gtk.IconTheme.get_for_display(display)
-            for name in candidates:
-                if theme.has_icon(name):
-                    return name
-        return candidates[-1]
-
     def _build_ui(self) -> None:
-        # 1. Native GNOME AdwHeaderBar / GtkHeaderBar (system window buttons only;
-        #    zero self-drawn traffic lights, theme switcher lives in Settings).
+        # 1. Native GNOME AdwHeaderBar / GtkHeaderBar: window title + system buttons only
+        #    (Orbit is invoked via shortcut/desktop entry; theme switcher lives in Settings).
         use_adw = bool(Adw is not None and isinstance(self, Adw.ApplicationWindow) and hasattr(Adw, "HeaderBar"))
         if use_adw and Adw is not None:
             header: Gtk.Widget = Adw.HeaderBar()
@@ -596,33 +586,6 @@ class V15LibraryWindow(_BaseAppWindow):
             title_lbl.add_css_class("title")
             header.set_title_widget(title_lbl)
 
-        self._sidebar_toggle_btn = Gtk.ToggleButton()
-        self._sidebar_toggle_btn.set_icon_name(
-            self._resolve_symbolic_icon("sidebar-show-symbolic", "view-list-symbolic")
-        )
-        self._sidebar_toggle_btn.set_active(True)
-        self._sidebar_toggle_btn.set_tooltip_text("折叠 / 展开侧栏 (Ctrl+Alt+S)")
-        self._sidebar_toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], ["折叠或展开侧栏"])
-        self._sidebar_toggle_btn.connect("toggled", self._on_sidebar_toggle_clicked)
-
-        self._orbit_btn = Gtk.Button(label="Orbit")
-        self._orbit_btn.set_tooltip_text(f"呼出 Orbit 轨道 ({V15LibraryPrefs.orbit_hotkey()})")
-        self._orbit_btn.update_property([Gtk.AccessibleProperty.LABEL], ["呼出 Orbit 轨道"])
-        self._orbit_btn.connect("clicked", lambda _b: self._open_orbit())
-
-        header.pack_start(self._sidebar_toggle_btn)
-        header.pack_start(self._orbit_btn)
-
-        self._inspector_toggle_btn = Gtk.ToggleButton()
-        self._inspector_toggle_btn.set_icon_name(
-            self._resolve_symbolic_icon("sidebar-show-right-symbolic", "view-dual-symbolic")
-        )
-        self._inspector_toggle_btn.set_active(True)
-        self._inspector_toggle_btn.set_tooltip_text("折叠 / 展开详情栏 (Ctrl+Alt+I)")
-        self._inspector_toggle_btn.update_property([Gtk.AccessibleProperty.LABEL], ["折叠或展开详情栏"])
-        self._inspector_toggle_btn.connect("toggled", self._on_inspector_toggle_clicked)
-
-        header.pack_end(self._inspector_toggle_btn)
         self._header_bar = header
 
         # 2. Sidebar (192px)
@@ -792,36 +755,9 @@ class V15LibraryWindow(_BaseAppWindow):
     # Pane Toggles, Theme & Store Reactivity
     # ------------------------------------------------------------------
 
-    def _sync_toggle_button(self, btn: Gtk.ToggleButton, active: bool) -> None:
-        self._syncing_header_toggles = True
-        try:
-            if btn.get_active() != bool(active):
-                btn.set_active(bool(active))
-        finally:
-            self._syncing_header_toggles = False
-
-    def _on_sidebar_toggle_clicked(self, btn: Gtk.ToggleButton) -> None:
-        if self._syncing_header_toggles:
-            return
-        nxt = bool(btn.get_active())
-        if nxt != self.three_pane.sidebar_open:
-            self.three_pane.set_sidebar_open(nxt, animated=True)
-
-    def _on_inspector_toggle_clicked(self, btn: Gtk.ToggleButton) -> None:
-        if self._syncing_header_toggles:
-            return
-        if self._section.kind == "settings":
-            self._sync_toggle_button(btn, False)
-            return
-        nxt = bool(btn.get_active())
-        if nxt != self.three_pane.inspector_open:
-            self._inspector_open_before_settings = nxt
-            self.three_pane.set_inspector_open(nxt, animated=True)
-
     def toggle_sidebar(self) -> None:
         nxt = not self.three_pane.sidebar_open
         self.three_pane.set_sidebar_open(nxt, animated=True)
-        self._sync_toggle_button(self._sidebar_toggle_btn, nxt)
 
     def toggle_inspector(self) -> None:
         if self._section.kind == "settings":
@@ -829,7 +765,6 @@ class V15LibraryWindow(_BaseAppWindow):
         nxt = not self.three_pane.inspector_open
         self._inspector_open_before_settings = nxt
         self.three_pane.set_inspector_open(nxt, animated=True)
-        self._sync_toggle_button(self._inspector_toggle_btn, nxt)
 
     def toggle_theme(self) -> None:
         nxt = "light" if V15Motion.is_dark_theme() else "dark"
@@ -894,17 +829,14 @@ class V15LibraryWindow(_BaseAppWindow):
         self.app_top.set_section(section)
         self.history_view.set_visible(not is_settings)
         self.settings_view.set_visible(is_settings)
-        self._inspector_toggle_btn.set_sensitive(not is_settings)
 
         if is_settings and not was_settings:
             self._inspector_open_before_settings = self.three_pane.inspector_open
             self.inspector.cancel_edit()
             self.three_pane.set_inspector_open(False, animated=True)
-            self._sync_toggle_button(self._inspector_toggle_btn, False)
             self.settings_view.sync_from_store(animated=False)
         elif was_settings and not is_settings:
             self.three_pane.set_inspector_open(self._inspector_open_before_settings, animated=True)
-            self._sync_toggle_button(self._inspector_toggle_btn, self._inspector_open_before_settings)
 
         if not is_settings:
             self._rebuild_data(preserve_selection=True)

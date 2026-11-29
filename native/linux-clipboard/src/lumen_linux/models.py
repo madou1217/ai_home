@@ -382,10 +382,10 @@ class ClipboardItem:
     def display_title(self) -> str:
         if self.kind == "file":
             if len(self.files) > 1:
-                first = os.path.basename(self.files[0])
+                first = os.path.basename(self.files[0].rstrip("/")) or self.files[0]
                 return f"{len(self.files)} 个文件 · {first}"
             if self.primary_file_path:
-                return os.path.basename(self.primary_file_path)
+                return os.path.basename(self.primary_file_path.rstrip("/")) or self.primary_file_path
             return self.preview or "文件引用"
         if self.kind == "image":
             if self.width > 0 and self.height > 0:

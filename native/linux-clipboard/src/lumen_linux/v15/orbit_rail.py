@@ -733,15 +733,16 @@ class _V15RoundedBoxWidget(Gtk.Widget):
 
 
 class _V15ColorSwatchWidget(Gtk.Widget):
-    """Full-bleed color swatch card visual with adaptive contrast HEX + 'HEX' badge."""
+    """Full-bleed color swatch card visual with adaptive contrast HEX + unit badge."""
 
-    def __init__(self, color: ColorRGBA, hex_label: str) -> None:
+    def __init__(self, color: ColorRGBA, color_label: str, unit_label: str = "HEX") -> None:
         super().__init__()
         self.set_hexpand(True)
         self.set_vexpand(True)
         self.set_can_target(False)
         self._color = color
-        self._hex_label = hex_label
+        self._hex_label = color_label
+        self._unit_label = unit_label
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
         w = float(self.get_width())
@@ -760,13 +761,17 @@ class _V15ColorSwatchWidget(Gtk.Widget):
         )
         ctx = self.get_pango_context()
         hex_layout = Pango.Layout.new(ctx)
-        hex_layout.set_font_description(Pango.FontDescription.from_string(f"Monospace Bold {V15Tokens.Body.SWATCH_FONT_SIZE:.1f}px"))
+        hex_layout.set_font_description(
+            Pango.FontDescription.from_string(f"Monospace Semi-Bold {V15Tokens.Body.SWATCH_FONT_SIZE:.1f}px")
+        )
         hex_layout.set_text(self._hex_label, -1)
         _, hl = hex_layout.get_pixel_extents()
 
         unit_layout = Pango.Layout.new(ctx)
-        unit_layout.set_font_description(Pango.FontDescription.from_string(f"Monospace Medium {V15Tokens.Body.SWATCH_BADGE_FONT_SIZE:.1f}px"))
-        unit_layout.set_text("HEX", -1)
+        unit_layout.set_font_description(
+            Pango.FontDescription.from_string(f"Monospace Medium {V15Tokens.Body.SWATCH_BADGE_FONT_SIZE:.1f}px")
+        )
+        unit_layout.set_text(self._unit_label, -1)
         _, ul = unit_layout.get_pixel_extents()
 
         snapshot.save()
@@ -1198,7 +1203,8 @@ class V15OrbitCardItem(Gtk.Widget):
 
         body_key = (
             f"{next_item.id}:{next_item.sha256}:{self.identity.glyph_id}:"
-            f"{1 if self._is_dark else 0}:{hash(next_item.effective_text[:64])}:{len(next_item.files)}"
+            f"{next_item.width}x{next_item.height}:{1 if self._is_dark else 0}:"
+            f"{hash(next_item.effective_text[:64])}:{len(next_item.files)}"
         )
         if body_key != self._body_cache_key or theme_changed:
             self._body_cache_key = body_key
@@ -1537,7 +1543,14 @@ class V15OrbitCardItem(Gtk.Widget):
         self._body_box.append(well)
 
     def _build_color_body(self, color: ColorRGBA, hex_label: str, title: str) -> None:
-        swatch = _V15ColorSwatchWidget(color, hex_label)
+        upper = hex_label.upper()
+        if upper.startswith("RGB"):
+            unit = "RGB"
+        elif upper.startswith("HSL"):
+            unit = "HSL"
+        else:
+            unit = "HEX"
+        swatch = _V15ColorSwatchWidget(color, upper, unit_label=unit)
         self._body_box.append(swatch)
         self._body_box.append(self._make_title_label(title))
 
@@ -1550,7 +1563,8 @@ class V15OrbitCardItem(Gtk.Widget):
         overlay.set_vexpand(True)
 
         picture = Gtk.Picture()
-        picture.set_content_fit(Gtk.ContentFit.COVER)
+        # Matches macOS `scaleProportionallyUpOrDown` so small/portrait/wide images never crop.
+        picture.set_content_fit(Gtk.ContentFit.CONTAIN)
         picture.set_can_shrink(True)
         picture.set_hexpand(True)
         picture.set_vexpand(True)
@@ -1568,13 +1582,18 @@ class V15OrbitCardItem(Gtk.Widget):
         overlay.add_overlay(fallback)
         well.set_child(overlay)
 
+        title_lbl = self._make_title_label(title)
         self._body_box.append(well)
-        self._body_box.append(self._make_title_label(title))
+        self._body_box.append(title_lbl)
 
         def _apply_tex(tex: Gdk.Texture) -> None:
             picture.set_paintable(tex)
             picture.set_visible(True)
             fallback.set_visible(False)
+            if self.item.kind == "image" and (self.item.width <= 0 or self.item.height <= 0):
+                tw, th = tex.get_width(), tex.get_height()
+                if tw > 0 and th > 0:
+                    title_lbl.set_text(f"图片 · {tw} × {th}")
 
         cache = BoundedPreviewCache.shared()
         cache_key = f"clip:{self.item.id}"
@@ -1617,6 +1636,13 @@ class V15OrbitCardItem(Gtk.Widget):
         mark_text = first_seg.capitalize() if first_seg else "URL"
         path_part = (parsed.path or "").rstrip("/")
         path_summary = (host + path_part) if (path_part and path_part != "/") else host
+        title_text = self.item.display_title or path_summary
+
+        # Matches macOS `V15OrbitRail.swift` compact 4px vertical stack with top inset 2px.
+        stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        stack.set_margin_top(2)
+        stack.set_hexpand(True)
+        stack.set_vexpand(True)
 
         mark_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         mark_row.set_valign(Gtk.Align.CENTER)
@@ -1628,27 +1654,35 @@ class V15OrbitCardItem(Gtk.Widget):
         ext_icon = V15GlyphWidget(size=16.0, action_name="external", color=ink.scaled_alpha(0.45))
         mark_row.append(mark_lbl)
         mark_row.append(ext_icon)
+        stack.append(mark_row)
 
-        title_lbl = self._make_title_label(self.item.display_title or path_summary, max_lines=2)
+        title_lbl = self._make_title_label(title_text, max_lines=2)
+        stack.append(title_lbl)
 
-        dom_lbl = Gtk.Label(label=host)
-        dom_lbl.add_css_class("v15-card-link-domain")
-        dom_lbl.set_xalign(0.0)
-        dom_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        dom_lbl.set_single_line_mode(True)
+        if host and host != title_text:
+            dom_lbl = Gtk.Label(label=host)
+            dom_lbl.add_css_class("v15-card-link-domain")
+            dom_lbl.set_xalign(0.0)
+            dom_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            dom_lbl.set_single_line_mode(True)
+            stack.append(dom_lbl)
 
-        desc_lbl = Gtk.Label(label=path_summary)
-        desc_lbl.add_css_class("v15-card-link-desc")
-        desc_lbl.set_xalign(0.0)
-        desc_lbl.set_wrap(True)
-        desc_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        desc_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-        desc_lbl.set_lines(3)
+        extra_desc = ""
+        if path_summary and path_summary != title_text:
+            extra_desc = path_summary
+        elif parsed.query:
+            extra_desc = f"?{parsed.query}"
+        if extra_desc:
+            desc_lbl = Gtk.Label(label=extra_desc)
+            desc_lbl.add_css_class("v15-card-link-desc")
+            desc_lbl.set_xalign(0.0)
+            desc_lbl.set_wrap(True)
+            desc_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            desc_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            desc_lbl.set_lines(2)
+            stack.append(desc_lbl)
 
-        self._body_box.append(mark_row)
-        self._body_box.append(title_lbl)
-        self._body_box.append(dom_lbl)
-        self._body_box.append(desc_lbl)
+        self._body_box.append(stack)
 
     def _build_document_body(self, title: str) -> None:
         well_bg = V15Tokens.Body.PAPER_WELL_DARK_BG if self._is_dark else V15Tokens.Body.PAPER_WELL_LIGHT_BG
@@ -1737,15 +1771,18 @@ class V15OrbitCardItem(Gtk.Widget):
 
     def _build_file_collection_body(self, title: str, files: list[str]) -> None:
         self._body_box.append(self._make_title_label(title))
-        lst = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        lst.set_margin_top(2)
+        lst = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        lst.set_margin_top(1)
+        lst.set_vexpand(True)
+        lst.set_overflow(Gtk.Overflow.HIDDEN)
         reg = V15ContentIdentityRegistry.shared()
         for path in files[:4]:
             member_id = reg.identity_for_file_path(path)
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
             row.set_valign(Gtk.Align.CENTER)
             icon = V15GlyphWidget(size=13.0, identity=member_id, is_dark=self._is_dark)
-            name = Gtk.Label(label=os.path.basename(path) or path)
+            display_name = os.path.basename(path.rstrip("/")) or path
+            name = Gtk.Label(label=display_name)
             name.add_css_class("v15-card-member")
             name.set_xalign(0.0)
             name.set_ellipsize(Pango.EllipsizeMode.MIDDLE)

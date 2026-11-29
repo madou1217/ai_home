@@ -2003,6 +2003,7 @@ class V15QuickLookWindow(Gtk.Window):
         self._error_reset_timer_id: int = 0
         self._orbit_dismiss_timer_id: int = 0
         self._enter_watchdog_id: int = 0
+        self._exit_watchdog_id: int = 0
         self._card_anim_tick_id: int = 0
         self._card_anim_from: float = 1.0
         self._card_anim_to: float = 1.0
@@ -2059,11 +2060,16 @@ class V15QuickLookWindow(Gtk.Window):
         card.set_vexpand(True)
         self._card_box = card
 
+        # Top 23px WindowHandle drag rim ensures borderless GNOME CSD modal is draggable
+        # both from the top rim AND from the title/status areas without hijacking buttons.
+        top_drag_rim = Gtk.WindowHandle()
+        top_drag_rim.set_size_request(-1, pad)
+        top_drag_rim.set_hexpand(True)
+        card.append(top_drag_rim)
+
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         inner.set_hexpand(True)
         inner.set_vexpand(True)
-        inner.set_margin_top(pad)
-        inner.set_margin_bottom(pad)
         inner.set_margin_start(pad)
         inner.set_margin_end(pad)
         card.append(inner)
@@ -2186,6 +2192,11 @@ class V15QuickLookWindow(Gtk.Window):
 
         inner.append(footer)
 
+        bottom_drag_rim = Gtk.WindowHandle()
+        bottom_drag_rim.set_size_request(-1, pad)
+        bottom_drag_rim.set_hexpand(True)
+        card.append(bottom_drag_rim)
+
         self._modal_host = _V15QLModalHost(
             card,
             target_width=V15QuickLookTokens.DEFAULT_WIDTH,
@@ -2280,6 +2291,12 @@ class V15QuickLookWindow(Gtk.Window):
         def _finish_close() -> None:
             if self._transition_token != token:
                 return
+            if self._exit_watchdog_id:
+                try:
+                    GLib.source_remove(self._exit_watchdog_id)
+                except Exception:
+                    pass
+                self._exit_watchdog_id = 0
             self._is_closing = False
             self.set_visible(False)
             self._card_box.set_opacity(1.0)
@@ -2296,6 +2313,17 @@ class V15QuickLookWindow(Gtk.Window):
             V15QuickLookTokens.EXIT_DURATION_S,
             on_done=_finish_close,
         )
+        # Safety watchdog guarantees Esc / 关闭 button never stall if Wayland pauses frame ticks.
+        exit_watchdog_ms = int(round(V15QuickLookTokens.EXIT_DURATION_S * 1000)) + 100
+
+        def _on_exit_watchdog() -> bool:
+            self._exit_watchdog_id = 0
+            if self._transition_token == token and self._is_closing:
+                self._stop_card_animation()
+                _finish_close()
+            return False
+
+        self._exit_watchdog_id = GLib.timeout_add(exit_watchdog_ms, _on_exit_watchdog)
 
     def shutdown(self) -> None:
         self._cancel_transient_timers()
@@ -3054,6 +3082,7 @@ class V15QuickLookWindow(Gtk.Window):
             "_error_reset_timer_id",
             "_orbit_dismiss_timer_id",
             "_enter_watchdog_id",
+            "_exit_watchdog_id",
         ):
             tid = getattr(self, attr, 0)
             if tid:

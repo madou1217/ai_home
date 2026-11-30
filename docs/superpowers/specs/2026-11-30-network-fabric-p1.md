@@ -180,3 +180,7 @@
 ## P4/P5 有界容量扩张
 - AIH_NETWORK_FABRIC_BULK_MAX_MIB 32..128，默认32，P2P 与 clipboard opt-in，sender/receiver 各自限制，snapshot.p2p.bulkMaxBytes 显示实际值。图片仍8MiB。SQLite 4096-byte page，max_page_count 对应 2*maxBytes+64MiB（128..320MiB），启动验证实际页大小/页数/上限，不静默抬高配额。现有超额 DB 拒绝降级启动，未实现自动收缩/VACUUM；journal、spool、物化历史额外占用磁盘，非整机磁盘限额。仍最多2 partial jobs、15分钟窗口、55秒管理请求预算。
 - 实际两 Server 128MiB 随机文件257块，TCP129/QUIC128，物化SHA256一致，单次2.692s（同机，非 WAN 性能）。超上限1字节拒绝；正常32MiB默认与全量续传/图片/QoS/冲突回归；真实大包产生超默认物理页数后降级拒绝、129配置拒绝，恢复128可用原身份。证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，均 exit0，完整 Server build/vet PASS；无独立 reviewer，self-review/plan-check。未部署/推送。
+
+## P4 自适应 bulk 分块调度
+- clipboard-bulk-send 可显式 bulkSchedule=adaptive，默认 fixed 保持原按 lane 步进分配。各 lane 首块保留，后续在已认证 receipt 后领取下一个未分配索引；不重复分配，不自动换路，不自动重放，任意失败仍终止本次操作。pathStats 分别统计确认块、实际 payload bytes、复用块与完整分块操作累计毫秒（含握手/应用确认，非 RTT 或物理链路速率）。
+- 实际两 Server 14 PASS，opaque TCP 转发器仅延迟加密字节，16MiB+17随机文件33块，慢TCP1/QUIC32，实际落盘SHA256一致；默认分配、统计、复用、真实UDP失败终止、显式重试、撤销、退出均通过。证据 .test-artifacts/network-bulk-adaptive-20261130/adaptive.log，exit0，build/vet PASS。同物理Mac，不宣称WAN加速。未部署/推送，无独立 reviewer，self-review/plan-check。

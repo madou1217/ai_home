@@ -120,3 +120,5 @@
 2026-11-30：接收端磁盘流式物化，最终29 PASS（stream-in-final.log），前序25 PASS；冲突测试业务29项通过但Provider子进程导致临时清理失败，隔离进程组复验exit0。证据 .test-artifacts/network-bulk-stream-in-20261130/，build/vet PASS；32MiB仍保留，未生产部署/推送。
 
 2026-11-30：显式128MiB扩容，随机文件257块TCP129/QUIC128、SHA256一致，默认32MiB、超限拒绝、DB配额降级拒绝及恢复配置实测通过；证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，build/vet PASS。未生产部署/推送。
+
+2026-11-30：adaptive bulk 14 PASS，真实延迟TCP与QUIC，33块分配1/32，SHA256一致，原固定模式与失败终止回归；证据 .test-artifacts/network-bulk-adaptive-20261130/adaptive.log，build/vet PASS，未部署/推送。

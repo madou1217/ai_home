@@ -49,7 +49,26 @@ type bulkReceipt struct {
 	Complete bool
 	Need     bool
 }
+type BulkSchedule string
+
+const (
+	BulkScheduleFixed    BulkSchedule = "fixed"
+	BulkScheduleAdaptive BulkSchedule = "adaptive"
+)
+
+// Per-path measurements are completed application chunk operations, including
+// connection setup, authentication, preflight, transfer and receipt. Not RTT
+// or underlying physical link bandwidth.
+type BulkPathStats struct {
+	Chunks       int   `json:"chunks"`
+	PayloadBytes int   `json:"payloadBytes"`
+	ReusedChunks int   `json:"reusedChunks"`
+	OperationMs  int64 `json:"operationMs"`
+}
 type BulkResult struct {
+	Schedule  BulkSchedule               `json:"schedule"`
+	PathStats map[n.PathID]BulkPathStats `json:"pathStats"`
+
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`
 	ReusedChunks int              `json:"reusedChunks"`
@@ -404,8 +423,14 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 
 // One lane per explicitly confirmed path, at most two lanes. No silent
 // reassignment on failure; a new confirmed request reuses verified chunks within the receiver persistent window.
-func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate) (BulkResult, error) {
-	result := BulkResult{Paths: map[n.PathID]int{}}
+func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule) (BulkResult, error) {
+	if schedule == "" {
+		schedule = BulkScheduleFixed
+	}
+	result := BulkResult{Schedule: schedule, Paths: map[n.PathID]int{}, PathStats: map[n.PathID]BulkPathStats{}}
+	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive {
+		return result, n.ErrPathMode
+	}
 	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
 		return result, n.ErrPath
 	}
@@ -422,6 +447,10 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 	var mu sync.Mutex
 	var first error
 	complete := false
+	// Each lane receives its initial reserved index. Thereafter adaptive lanes
+	// claim the next unassigned chunk only after completing the prior operation.
+	next := len(paths)
+	claim := func() int { mu.Lock(); defer mu.Unlock(); i := next; next++; return i }
 	fail := func(e error) {
 		mu.Lock()
 		if first == nil {
@@ -435,7 +464,7 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 		go func() {
 			defer wg.Done()
 			buffer := make([]byte, bulkChunk)
-			for i := lane; i < count; i += len(paths) {
+			for i := lane; i < count; {
 				if e := gate.Wait(ctx); e != nil {
 					fail(e)
 					return
@@ -450,7 +479,9 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 					return
 				}
 				h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
+				started := time.Now()
 				ack, sent, e := sendBulkChunk(ctx, d, c, h, chunk)
+				elapsed := time.Since(started).Milliseconds()
 				if e != nil {
 					fail(e)
 					return
@@ -464,8 +495,23 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 					result.ReusedChunks++
 				}
 				result.Paths[c.ID]++
+				stats := result.PathStats[c.ID]
+				stats.Chunks++
+				stats.OperationMs += elapsed
+				if sent {
+					stats.PayloadBytes += len(chunk)
+				} else {
+					stats.ReusedChunks++
+				}
+				result.PathStats[c.ID] = stats
 				complete = complete || ack.Complete
 				mu.Unlock()
+				if schedule == BulkScheduleAdaptive {
+					i = claim()
+				} else {
+					i += len(paths)
+				}
+
 			}
 		}()
 	}

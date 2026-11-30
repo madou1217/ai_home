@@ -130,20 +130,21 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey     []byte   `json:"publicKey"`
-		Node          n.NodeID `json:"nodeId"`
-		Confirmed     n.NodeID `json:"confirmedNodeId"`
-		Epoch         uint64   `json:"epoch"`
-		Path          n.PathID `json:"pathId"`
-		Endpoint      string   `json:"endpoint"`
-		Transport     string   `json:"transport"`
-		InstanceID    string   `json:"instanceId"`
-		Contribution  string   `json:"contributionId"`
-		Generation    int64    `json:"generation"`
-		Selector      string   `json:"selector"`
-		Peer          string   `json:"peer"`
-		ClipboardText bool     `json:"clipboardText"`
-		ClipboardBulk bool     `json:"clipboardBulk"`
+		PublicKey     []byte          `json:"publicKey"`
+		Node          n.NodeID        `json:"nodeId"`
+		Confirmed     n.NodeID        `json:"confirmedNodeId"`
+		Epoch         uint64          `json:"epoch"`
+		Path          n.PathID        `json:"pathId"`
+		Endpoint      string          `json:"endpoint"`
+		Transport     string          `json:"transport"`
+		InstanceID    string          `json:"instanceId"`
+		Contribution  string          `json:"contributionId"`
+		Generation    int64           `json:"generation"`
+		Selector      string          `json:"selector"`
+		Peer          string          `json:"peer"`
+		ClipboardText bool            `json:"clipboardText"`
+		ClipboardBulk bool            `json:"clipboardBulk"`
+		BulkSchedule  cr.BulkSchedule `json:"bulkSchedule"`
 		BulkPaths     []struct {
 			ID       n.PathID `json:"pathId"`
 			Endpoint string   `json:"endpoint"`
@@ -354,7 +355,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = e
 			break
 		}
-		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, h.f.p2p.bulkMaxBytes, candidates)
+		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, h.f.p2p.bulkMaxBytes, candidates, in.BulkSchedule)
 		if e != nil {
 			fabricError(w, 409, "fabric_bulk_send_rejected")
 			return

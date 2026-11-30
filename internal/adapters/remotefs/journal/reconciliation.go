@@ -102,3 +102,11 @@ func (j *Journal) Reconciliations(ctx context.Context, after string, limit int) 
 	}
 	return out, nil
 }
+
+// IsAcknowledged does not infer success; it only reports the immutable
+// operator record authorizing the normal write gate to reopen.
+func (j *Journal) IsAcknowledged(ctx context.Context, id string) (bool, error) {
+	var yes int
+	err := j.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operation_reconciliation WHERE id=?)", id).Scan(&yes)
+	return yes != 0, err
+}

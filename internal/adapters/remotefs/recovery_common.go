@@ -53,6 +53,16 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 		}
 		ob := PendingMutation{Outcome: item, RequiresReconciliation: true}
 		var e recoveryEvidence
+		if (item.Operation == retainedRestore || item.Operation == retainedPurge) && json.Unmarshal(item.Evidence, &e) == nil && validUUID(e.RetainedID) {
+			ob.Source = m.observeRetained(e.RetainedID)
+			if item.Operation == retainedRestore {
+				dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0)
+				ob.Destination = &dst
+			}
+			ob.ObservationSHA256 = observationDigest(ob)
+			out = append(out, ob)
+			continue
+		}
 		if err := json.Unmarshal(item.Evidence, &e); err != nil || !validPath(e.Path) || e.Path == "." || e.ParentIdentity == "" {
 			ob.Source.Status = "evidence_unavailable"
 			ob.ObservationSHA256 = observationDigest(ob)

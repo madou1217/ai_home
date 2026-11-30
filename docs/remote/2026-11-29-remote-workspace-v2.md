@@ -589,3 +589,30 @@ release artifacts. No functional acceptance, soak restart, live VM login,
 deployment or comparative benchmark. Independent reviewer unavailable;
 documented scoped source review and compilation fallback. No production
 service changes. No release claim.
+
+### 2026-11-30 — retained namespace operator lifecycle
+
+Added offline `workspace recovery retained list/inspect/restore/purge/outcome`
+on macOS, Linux and Windows. Inventory is bounded; inspection binds original
+mutation UUID, recorded object identity and metadata, full current content
+SHA-256 (up to 1 GiB), and an explicitly absent restore destination/parent
+identity. Directory inspection accepts empty directories only. Unknown or
+changed provenance is refused. The full digest is a current observation,
+not a historical pre-retention digest.
+
+Restore uses an exclusive rename, never replacing a local file. Purge
+requires a separate action UUID, observation digest, bounded note and
+explicit confirmation. No automatic eviction or recursive deletion.
+Uncertain original mutations can only be restored after reconciliation
+and matching provenance, never purged. NTFS uses the pinned deletion handle;
+Unix typed unlink requires offline private state without independent writers.
+An intent is durable before mutation; uncertain outcomes block write
+admission and appear in recovery inspect/ack. Terminal action UUIDs replay
+their original result; original mutation records remain intact.
+No existing retained data was restored or deleted by this development step.
+
+Build-only validation passed darwin/arm64, linux/arm64 and windows/amd64
+CLI in the shared working tree (not a clean-release build). Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0548Z/retention-build.log`.
+Independent reviewer unavailable; scoped source-review and compilation
+fallback. No formal functional acceptance, deployment or soak.

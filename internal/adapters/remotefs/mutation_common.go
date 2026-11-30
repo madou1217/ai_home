@@ -76,6 +76,9 @@ func validateMutation(r p.MutationRequest) error {
 }
 
 type recoveryEvidence struct {
+	RetainedID                string           `json:"retainedId,omitempty"`
+	OperatorNote              string           `json:"operatorNote,omitempty"`
+	ObservationSHA256         string           `json:"observationSha256,omitempty"`
 	DestinationExpected       *p.MountMetadata `json:"destinationExpected,omitempty"`
 	Destination               string           `json:"destination,omitempty"`
 	DestinationParentIdentity string           `json:"destinationParentIdentity,omitempty"`

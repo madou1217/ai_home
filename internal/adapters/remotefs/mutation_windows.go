@@ -5,7 +5,6 @@ package remotefs
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +26,9 @@ type Mutator struct {
 	mu                      sync.Mutex
 	root, state, quarantine *winRoot
 	lease                   windows.Handle
+	volumeLease             windows.Handle
+	binding                 string
+	dbIdentity              string
 	log                     *journal.Journal
 	poisoned                bool
 	writers                 map[string]*writeDescriptor
@@ -82,19 +84,28 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	if strings.SplitN(state.identity, ":", 2)[0] != strings.SplitN(root.identity, ":", 2)[0] {
 		return nil, errors.New("NTFS journal and retained namespace must be on authority volume")
 	}
-	sum := sha256.Sum256([]byte(root.identity))
-	mutexName, _ := windows.UTF16PtrFromString("Global\\AIH.RemoteFS." + hex.EncodeToString(sum[:]))
-	lease, err := windows.CreateMutex(nil, false, mutexName)
-	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		if lease != 0 {
-			windows.CloseHandle(lease)
-		}
-		return nil, ErrAuthorityBusy
-	}
+	// Until a cross-process hierarchical shared/exclusive NTFS lease is
+	// available, conservatively serialize native writers on the same
+	// volume. Preserve the legacy exact-root mutex during migration.
+	volume := strings.SplitN(root.identity, ":", 2)[0]
+	m.volumeLease, err = acquireWinWriterMutex("volume:" + volume)
 	if err != nil {
 		return nil, err
 	}
-	m.lease = lease
+	m.lease, err = acquireWinWriterMutex(root.identity)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := readWinRootBinding(root)
+	if err != nil {
+		return nil, err
+	}
+	dbPath := filepath.Join(state.name, "operations.sqlite3")
+	if existing != "" {
+		if err = preflightRootBinding(existing, root.identity, state.identity, workspaceID, dbPath); err != nil {
+			return nil, err
+		}
+	}
 	m.log, err = journal.Open(ctx, state.name, workspaceID, root.identity)
 	if err != nil {
 		return nil, err
@@ -112,6 +123,32 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	}
 	if strings.SplitN(m.quarantine.identity, ":", 2)[0] != strings.SplitN(root.identity, ":", 2)[0] {
 		return nil, fs.ErrPermission
+	}
+	m.dbIdentity, err = winJournalIdentity(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	m.binding = authorityBinding(root.identity, state.identity, workspaceID, m.log.Instance(), m.dbIdentity, m.quarantine.identity)
+	if existing != "" && existing != m.binding {
+		return nil, ErrAuthorityBinding
+	}
+	if !root.valid() || !state.valid() {
+		return nil, stale()
+	}
+	// The SQLite transaction is synchronous FULL; additionally flush
+	// the file and pinned containing directory before publishing the ADS.
+	if err = syncWinBindingState(state, dbPath); err != nil {
+		return nil, err
+	}
+	if existing == "" {
+		if err = installWinRootBinding(root, m.binding); err != nil {
+			return nil, errors.Join(ErrAuthorityBinding, err)
+		}
+	} else if err = flushWinDir(root.file); err != nil {
+		return nil, errors.Join(ErrAuthorityBinding, err)
+	}
+	if !m.rootValid() || !m.quarantineValid() {
+		return nil, stale()
 	}
 	success = true
 	return m, nil
@@ -142,10 +179,22 @@ func (m *Mutator) Close() error {
 		err = errors.Join(err, windows.CloseHandle(m.lease))
 		m.lease = 0
 	}
+	if m.volumeLease != 0 {
+		err = errors.Join(err, windows.CloseHandle(m.volumeLease))
+		m.volumeLease = 0
+	}
 	return err
 }
 func (m *Mutator) rootValid() bool {
-	return m.root != nil && m.root.valid() && m.state != nil && m.state.valid()
+	if m.root == nil || !m.root.valid() || m.state == nil || !m.state.valid() || m.lease == 0 || m.volumeLease == 0 {
+		return false
+	}
+	id, err := winJournalIdentity(filepath.Join(m.state.name, "operations.sqlite3"))
+	if err != nil || id != m.dbIdentity {
+		return false
+	}
+	binding, err := readWinRootBinding(m.root)
+	return err == nil && binding == m.binding && m.quarantineValid()
 }
 func (m *Mutator) quarantineValid() bool { return m.quarantine != nil && m.quarantine.valid() }
 func rejectionCode(err error) string {

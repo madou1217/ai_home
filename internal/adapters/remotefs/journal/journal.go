@@ -45,6 +45,7 @@ type Journal struct {
 	db        *sql.DB
 	workspace string
 	authority string
+	instance  string
 }
 type Outcome struct {
 	ID        string
@@ -148,6 +149,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 	defer tx.Rollback()
 	for _, statement := range []string{
 		"CREATE TABLE IF NOT EXISTS journal_scope (singleton INTEGER PRIMARY KEY CHECK(singleton=1), workspace TEXT NOT NULL, authority TEXT NOT NULL, version INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS journal_instance (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
@@ -172,11 +174,29 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		tx.Rollback()
 		return fail(ErrScopeConflict)
 	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO journal_instance(singleton,id) VALUES(1,?) ON CONFLICT(singleton) DO NOTHING", uuid.NewString()); err != nil {
+		tx.Rollback()
+		return fail(err)
+	}
+	var instance string
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM journal_instance WHERE singleton=1").Scan(&instance); err != nil {
+		tx.Rollback()
+		return fail(err)
+	}
+	id, e := uuid.Parse(instance)
+	if e != nil || id == uuid.Nil || id.String() != instance {
+		tx.Rollback()
+		return fail(ErrScopeConflict)
+	}
 	if err = tx.Commit(); err != nil {
 		return fail(err)
 	}
-	return &Journal{db: db, workspace: workspace, authority: authority}, nil
+	return &Journal{db: db, workspace: workspace, authority: authority, instance: instance}, nil
 }
+
+// Instance is a durable random database identity, independent of its path.
+func (j *Journal) Instance() string { return j.instance }
+
 func (j *Journal) Close() error { return j.db.Close() }
 
 func fingerprint(operation string, payload any) (string, error) {

@@ -711,3 +711,42 @@ Linux ARM64 bridge; logs and hashes in
 Initial build failure (unused import) preserved in lifecycle-build.log and
 fixed before the successful final compilation. Scoped self-review only;
 no independent review, runtime acceptance, deployment or soak.
+
+### 2026-11-30 — persistent authority binding and overlap exclusion
+
+A new journal instance UUID is created transactionally (including existing
+version-1 journal migration). A create-only root marker binds the exact
+workspace/root, private state directory, database object/instance and
+retained namespace identities. Darwin and Linux use a root xattr;
+NTFS uses a private protocol-inaccessible named data stream whose file ID
+must match the pinned directory. The marker contains digests, not
+credentials or absolute state paths. First opt-in activation establishes
+the binding; existing binding requires the original database and retained
+directory and rejects substitution. Admission validates the marker and
+object identities. Root/state must share a volume. A binding/scope conflict
+terminates redial rather than looping. No automatic unbind, new journal
+fallback, or removal of existing metadata. Initial migration must use the
+original state directory: a legacy unmarked authority cannot prove which
+historical state was correct. Do not use an older writer after migration.
+
+Unix locks root exclusively and its ancestors shared, top-down and
+nonblocking, with live ancestry identity validation. Sibling roots can
+coexist, overlapping active parent/child roots cannot. Windows currently
+uses a conservative volume-wide native-writer named mutex plus the legacy
+root mutex: disjoint native authorities on one NTFS volume serialize too.
+These are cooperating-process leases, not exclusion of arbitrary local
+editors. Binding is exact-root, not a durable registry of every offline
+descendant authority. Same-UID privileged metadata removal, restored
+filesystem snapshots and in-place DB tampering are outside this guarantee.
+A failed partial first marker installation is fail-closed; manual audited
+migration/repair has not yet been exposed.
+
+Strict directory/DB durability remains required (including NTFS directory
+flush, which needs actual runtime acceptance). References: Microsoft
+File Streams and CreateFile documentation. No claim of NTFS atomic
+exchange. Build-only CLI darwin/arm64, linux/arm64, windows/amd64 passed
+in shared tree, evidence
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0711Z/binding-final-build.log`.
+No actual workspace markers installed, no functional tests, no deployment
+or soak restart. Independent reviewer unavailable; scoped self-review and
+compilation fallback recorded.

@@ -28,7 +28,9 @@ type Mutator struct {
 	rootInfo       os.FileInfo
 	statePath      string
 	stateInfo      os.FileInfo
-	lease          *os.File
+	lease          *authorityLease
+	binding        string
+	dbInfo         os.FileInfo
 	quarantine     *os.Root
 	quarantineInfo os.FileInfo
 	log            *journal.Journal
@@ -97,6 +99,12 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 			break
 		}
 	}
+	rstat, rok := rootInfo.Sys().(*syscall.Stat_t)
+	sstat, sok := stateInfo.Sys().(*syscall.Stat_t)
+	if !rok || !sok || rstat.Dev != sstat.Dev {
+		root.Close()
+		return nil, errors.New("journal and retained namespace must share the authority volume")
+	}
 	identity := fileIdentity(rootInfo)
 	if identity == "" {
 		root.Close()
@@ -106,6 +114,20 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	if err != nil {
 		root.Close()
 		return nil, err
+	}
+	binding, err := readRootBinding(lease.root)
+	if err != nil {
+		lease.Close()
+		root.Close()
+		return nil, err
+	}
+	dbPath := filepath.Join(stateDir, "operations.sqlite3")
+	if binding != "" {
+		if err = preflightRootBinding(binding, identity, fileIdentity(stateInfo), workspaceID, dbPath); err != nil {
+			lease.Close()
+			root.Close()
+			return nil, err
+		}
 	}
 	log, err := journal.Open(ctx, stateDir, workspaceID, identity)
 	if err != nil {
@@ -121,6 +143,32 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		return nil, err
 	}
 	m := &Mutator{root: root, rootInfo: rootInfo, statePath: stateDir, stateInfo: stateInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}
+	dbInfo, err := os.Lstat(dbPath)
+	if err != nil || !dbInfo.Mode().IsRegular() || fileIdentity(dbInfo) == "" {
+		_ = m.Close()
+		return nil, errors.New("authority journal identity unavailable")
+	}
+	m.dbInfo = dbInfo
+	m.binding = authorityBinding(identity, fileIdentity(stateInfo), workspaceID, log.Instance(), fileIdentity(dbInfo), fileIdentity(qInfo))
+	if binding != "" && binding != m.binding {
+		_ = m.Close()
+		return nil, ErrAuthorityBinding
+	}
+	// Persist the state directory before publishing the root marker. No
+	// mutation may be admitted until the marker and directory are durable.
+	if err = syncBindingState(stateDir, dbPath); err != nil {
+		_ = m.Close()
+		return nil, err
+	}
+	if binding == "" {
+		if err = installRootBinding(lease.root, m.binding); err != nil {
+			_ = m.Close()
+			return nil, errors.Join(ErrAuthorityBinding, err)
+		}
+	} else if err = lease.root.Sync(); err != nil {
+		_ = m.Close()
+		return nil, errors.Join(ErrAuthorityBinding, err)
+	}
 	if !m.rootValid() || !m.quarantineValid() {
 		_ = m.Close()
 		return nil, stale()
@@ -150,7 +198,15 @@ func (m *Mutator) rootValid() bool {
 		return false
 	}
 	state, err := os.Lstat(m.statePath)
-	return err == nil && state.IsDir() && state.Mode().Perm()&0077 == 0 && os.SameFile(state, m.stateInfo)
+	if err != nil || !state.IsDir() || state.Mode().Perm()&0077 != 0 || !os.SameFile(state, m.stateInfo) || !m.lease.valid() {
+		return false
+	}
+	db, err := os.Lstat(filepath.Join(m.statePath, "operations.sqlite3"))
+	if err != nil || !db.Mode().IsRegular() || db.Mode().Perm()&0077 != 0 || !os.SameFile(db, m.dbInfo) {
+		return false
+	}
+	current, err := readRootBinding(m.lease.root)
+	return err == nil && current == m.binding && m.quarantineValid()
 }
 func rejectionCode(err error) string {
 	switch {

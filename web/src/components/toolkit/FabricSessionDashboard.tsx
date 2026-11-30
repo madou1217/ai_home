@@ -99,6 +99,14 @@ export default function FabricSessionDashboard({ nodeId, busy }: { nodeId: strin
         <span>读取 {metric(r.readBytes)} B · 写入 {metric(r.writtenBytes)} B</span>
         <span>最近读取 {stamp(r.lastReadAt)} · 最近写入 {stamp(r.lastWriteAt)}</span>
       </div>)}
+      <h3>QUIC · 复用前认证挑战</h3>
+      <p>以下为本机进程累计统计，仅在借用连接时执行挑战，不是后台心跳或实时在线证明。</p>
+      {record(state.channels.quicReuseHealth) ? <dl className="fabric-pool-metrics" aria-label="QUIC 复用健康统计">
+        <div><dt>挑战成功</dt><dd>{metric(record(state.channels.quicReuseHealth)?.confirmed)}</dd></div>
+        <div><dt>挑战失败</dt><dd>{metric(record(state.channels.quicReuseHealth)?.failed)}</dd></div>
+        <div><dt>旧协议连接</dt><dd>{metric(record(state.channels.quicReuseHealth)?.legacyConnections)}</dd></div>
+        <div><dt>成功挑战累计耗时 (μs)</dt><dd>{metric(record(state.channels.quicReuseHealth)?.challengeMicros)}</dd></div>
+      </dl> : <p>当前 Server 未提供 QUIC 复用健康统计。</p>}
       <h3>独立认证探测（历史采样）</h3>
       <p>在下方持续健康监测中显式启动已登记 TCP 探针。读取本面板不会启动新的探测。过期或授权变化的采样由 Server 清除。</p>
       {state.watches === undefined ? <p>当前 Server 未提供合并探测快照。</p> : state.watches.length === 0 ? <p>当前没有已登记的监测任务。</p> : state.watches.map((w,i) => {

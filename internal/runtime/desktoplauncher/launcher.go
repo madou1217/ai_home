@@ -13,6 +13,7 @@ import (
 )
 
 var ErrClosed = errors.New("desktop_launcher_closed")
+var ErrUserPaused = errors.New("desktop_helper_user_paused")
 var ErrUnavailable = errors.New("desktop_helper_unavailable")
 var ErrBackpressure = errors.New("desktop_helper_backpressure")
 
@@ -76,6 +77,7 @@ type Launcher struct {
 	starting   *startFlight
 	generation uint64
 	closed     bool
+	userPaused bool
 	state      Status
 	restart    *time.Timer
 	retries    int
@@ -87,7 +89,7 @@ func New(options Options) (*Launcher, error) {
 		return nil, ErrUnavailable
 	}
 	if options.HandshakeTimeout <= 0 {
-		options.HandshakeTimeout = 5 * time.Second
+		options.HandshakeTimeout = 12 * time.Second
 	}
 	if options.RestartDelay <= 0 {
 		options.RestartDelay = 2 * time.Second
@@ -122,6 +124,10 @@ func (l *Launcher) Start(ctx context.Context) error {
 	if l.closed {
 		l.mu.Unlock()
 		return ErrClosed
+	}
+	if l.userPaused {
+		l.mu.Unlock()
+		return ErrUserPaused
 	}
 	if l.current != nil && (l.current.stopped || l.current.fail != "") {
 		old := l.current
@@ -180,6 +186,25 @@ func (l *Launcher) Start(ctx context.Context) error {
 		return flight.err
 	}
 }
+
+// Resume is reserved for an explicit user action, not automatic reconciliation.
+func (l *Launcher) Resume(ctx context.Context) error {
+	if ctx == nil {
+		return ErrUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return ErrClosed
+	}
+	l.userPaused = false
+	l.mu.Unlock()
+	return l.Start(ctx)
+}
+
 func (l *Launcher) start(ctx context.Context, generation uint64) error {
 	spec, err := l.options.Build(ctx)
 	if err != nil {

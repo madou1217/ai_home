@@ -1,21 +1,184 @@
 import AppKit
-import QuartzCore
+import Foundation
+import WebKit
 
-/// AIH HUD palette shared across the macOS launcher surface (§2.4).
-enum LauncherPalette {
-  static let background = NSColor(srgbRed: 0.031, green: 0.043, blue: 0.082, alpha: 0.90)
-  static let panelTop = NSColor(srgbRed: 0.063, green: 0.090, blue: 0.153, alpha: 0.88)
-  static let panelBottom = NSColor(srgbRed: 0.031, green: 0.043, blue: 0.082, alpha: 0.94)
-  static let cyan = NSColor(srgbRed: 0.384, green: 0.929, blue: 1.0, alpha: 1.0)
-  static let purple = NSColor(srgbRed: 0.694, green: 0.545, blue: 1.0, alpha: 1.0)
-  static let textPrimary = NSColor(srgbRed: 0.910, green: 0.929, blue: 0.973, alpha: 1.0)
-  static let textMuted = NSColor(srgbRed: 0.518, green: 0.576, blue: 0.682, alpha: 1.0)
-  static let textHint = NSColor(srgbRed: 0.431, green: 0.498, blue: 0.608, alpha: 1.0)
-  static let separator = NSColor(srgbRed: 0.384, green: 0.929, blue: 1.0, alpha: 0.14)
-  static let errorSoft = NSColor(srgbRed: 1.0, green: 0.56, blue: 0.56, alpha: 0.95)
+/// The production Porcelain surface. It receives only catalog records and artwork;
+/// management credentials and native launch actions never enter JavaScript.
+final class LauncherPorcelainView: NSView, WKNavigationDelegate {
+  private final class Bridge: NSObject, WKScriptMessageHandler {
+    weak var owner: LauncherPorcelainView?
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+      guard message.frameInfo.isMainFrame, let payload = message.body as? [String: Any] else { return }
+      owner?.onMessage?(payload)
+    }
+  }
+
+  let webView: WKWebView
+  private let bridge: Bridge
+  private let resourceRoot: URL
+  var onMessage: (([String: Any]) -> Void)?
+  var onFailure: ((String) -> Void)?
+  private(set) var ready = false
+  private let artworkCache = NSCache<NSString, NSDictionary>()
+  private let artworkQueue = DispatchQueue(label: "com.meadeo.aih.launcher.porcelain.artwork", qos: .userInitiated)
+  private var pendingArtwork = Set<String>()
+
+  static var hasResources: Bool { resourceDirectory() != nil }
+
+  static func make() -> LauncherPorcelainView? {
+    resourceDirectory().map { LauncherPorcelainView(root: $0) }
+  }
+
+  private static func resourceDirectory() -> URL? {
+    let bundled = Bundle.main.resourceURL?.appendingPathComponent("launcher-porcelain", isDirectory: true)
+    // Development bridge: the already-running server's older builder does not
+    // copy resource directories. A sibling staged by the updated installer is
+    // accepted only when the complete offline resource set exists.
+    let staged = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("launcher-porcelain", isDirectory: true)
+    for root in [bundled, staged].compactMap({ $0 }) {
+      if ["index.html", "fonts/Inter.ttf", "fonts/NotoSansSC.ttf"].allSatisfy({
+        FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
+      }) { return root }
+    }
+    return nil
+  }
+
+  private init(root: URL) {
+    resourceRoot = root
+    bridge = Bridge()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    config.userContentController.add(bridge, name: "launcher")
+    webView = WKWebView(frame: .zero, configuration: config)
+    super.init(frame: .zero)
+    bridge.owner = self
+    wantsLayer = true
+    layer?.cornerRadius = 24
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
+    let glass = NSVisualEffectView()
+    glass.material = .popover
+    glass.blendingMode = .behindWindow
+    glass.state = .active
+    appearance = NSAppearance(named: .aqua)
+    glass.appearance = appearance
+    webView.appearance = appearance
+    webView.navigationDelegate = self
+    webView.setValue(false, forKey: "drawsBackground")
+    webView.underPageBackgroundColor = .clear
+    for view in [glass, webView] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(view)
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: trailingAnchor),
+        view.topAnchor.constraint(equalTo: topAnchor),
+        view.bottomAnchor.constraint(equalTo: bottomAnchor)
+      ])
+    }
+    artworkCache.totalCostLimit = 32 * 1024 * 1024
+    webView.loadFileURL(root.appendingPathComponent("index.html"), allowingReadAccessTo: root)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  deinit {
+    webView.configuration.userContentController.removeScriptMessageHandler(forName: "launcher")
+  }
+
+  func markReady() { ready = true }
+
+  func send(_ message: [String: Any]) {
+    guard ready, let data = try? JSONSerialization.data(withJSONObject: message),
+          let json = String(data: data, encoding: .utf8) else { return }
+    webView.evaluateJavaScript("window.aihLauncher.receive(\(json))", completionHandler: nil)
+  }
+
+  func sendCatalog(_ apps: [LauncherApp]) {
+    send(["type": "catalog", "apps": apps.map {
+      ["id": $0.id, "name": $0.name, "subtitle": $0.subtitle, "path": $0.path,
+       "kind": $0.kind, "aliases": $0.aliases, "boost": $0.boost] as [String: Any]
+    }])
+  }
+
+  func clearArtwork() {
+    artworkCache.removeAllObjects()
+    pendingArtwork.removeAll()
+  }
+
+  func sendArtwork(for app: LauncherApp) {
+    let path = app.icon.isEmpty ? app.path : app.icon
+    let key = path as NSString
+    if let cached = artworkCache.object(forKey: key) as? [String: Any] {
+      send(cached.merging(["type": "icon", "id": app.id]) { _, new in new })
+      return
+    }
+    guard pendingArtwork.insert(app.id).inserted else { return }
+    artworkQueue.async { [weak self] in
+      let result = Self.renderArtwork(path: path)
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.pendingArtwork.remove(app.id)
+        guard let result else { return }
+        self.artworkCache.setObject(result as NSDictionary, forKey: key, cost: 112 * 112 * 4)
+        self.send(result.merging(["type": "icon", "id": app.id]) { _, new in new })
+      }
+    }
+  }
+
+  /// Rasterize the genuine NSWorkspace artwork at Retina resolution, preserving
+  /// transparency and shape. Derive a restrained hue from opaque, saturated pixels.
+  private static func renderArtwork(path: String) -> [String: Any]? {
+    guard !path.isEmpty else { return nil }
+    let image = NSWorkspace.shared.icon(forFile: path)
+    let size = 112
+    guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+        let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    context.imageInterpolation = .high
+    NSColor.clear.setFill()
+    NSBezierPath(rect: NSRect(x: 0, y: 0, width: size, height: size)).fill()
+    image.draw(in: NSRect(x: 0, y: 0, width: size, height: size), from: .zero, operation: .sourceOver, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+    var r = 0.0, g = 0.0, b = 0.0, weight = 0.0
+    for y in stride(from: 4, to: size - 4, by: 4) {
+      for x in stride(from: 4, to: size - 4, by: 4) {
+        guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.7 else { continue }
+        let rr = Double(c.redComponent), gg = Double(c.greenComponent), bb = Double(c.blueComponent)
+        let w = max(rr, gg, bb) - min(rr, gg, bb)
+        guard w > 0.14 else { continue }
+        r += rr * w; g += gg * w; b += bb * w; weight += w
+      }
+    }
+    let base = [99.0, 132.0, 185.0]
+    let rgb = weight > 1 ? [r, g, b].enumerated().map { i, v in
+      Int(max(48, min(215, v / weight * 255 * 0.72 + base[i] * 0.28)).rounded())
+    } : base.map { Int($0) }
+    return ["url": "data:image/png;base64," + png.base64EncodedString(),
+            "tone": rgb.map(String.init).joined(separator: ",")]
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    let expected = resourceRoot.appendingPathComponent("index.html").standardizedFileURL
+    decisionHandler(action.request.url?.standardizedFileURL == expected ? .allow : .cancel)
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    onFailure?(error.localizedDescription)
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    onFailure?("Porcelain renderer terminated")
+  }
 }
 
-/// Non-activating panel subclass that routes navigation/confirm/escape keys consistently.
 final class LauncherHostPanel: NSPanel {
   var onKeyEvent: ((NSEvent) -> Bool)?
   var onCancel: (() -> Void)?
@@ -33,454 +196,220 @@ final class LauncherHostPanel: NSPanel {
   }
 }
 
-/// Frosted dark glass surface with rounded clipping, subtle top cyan inner glow, and 1px full cyan border.
-final class LauncherBackdropView: NSView {
-  private let effectView = NSVisualEffectView()
-  private let overlayView = LauncherGlassOverlayView()
 
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-    appearance = NSAppearance(named: .darkAqua)
-    layer?.cornerRadius = 16
-    layer?.cornerCurve = .continuous
-    layer?.masksToBounds = true
-    layer?.borderWidth = 1
-    layer?.borderColor = LauncherPalette.cyan.withAlphaComponent(0.36).cgColor
-
-    effectView.material = .hudWindow
-    effectView.blendingMode = .behindWindow
-    effectView.state = .active
-    effectView.appearance = NSAppearance(named: .darkAqua)
-    effectView.translatesAutoresizingMaskIntoConstraints = false
-
-    overlayView.translatesAutoresizingMaskIntoConstraints = false
-
-    addSubview(effectView)
-    addSubview(overlayView)
-    NSLayoutConstraint.activate([
-      effectView.topAnchor.constraint(equalTo: topAnchor),
-      effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
-      overlayView.topAnchor.constraint(equalTo: topAnchor),
-      overlayView.leadingAnchor.constraint(equalTo: leadingAnchor),
-      overlayView.trailingAnchor.constraint(equalTo: trailingAnchor),
-      overlayView.bottomAnchor.constraint(equalTo: bottomAnchor)
-    ])
+// The status item is native; the card is ours, not an NSMenu.
+final class LauncherTrayPopover: NSObject {
+  private let open: () -> Void
+  private let quit: () -> Void
+  private var item: NSStatusItem?
+  private var panel: TrayPanel?
+  private var outsideMonitor: Any?
+  private var localMonitor: Any?
+  private var focusObservers: [(NotificationCenter, NSObjectProtocol)] = []
+  private var shortcut = "⌥Space"
+  private var suppressUntil = Date.distantPast
+  private static func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
+    NSColor(srgbRed: r/255, green: g/255, blue: b/255, alpha: 1)
   }
-
-  required init?(coder: NSCoder) { nil }
-}
-
-/// Draws the dark translucent gradient and top cyan/purple inner ambient glow without blocking hit-testing.
-private final class LauncherGlassOverlayView: NSView {
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  override func draw(_ dirtyRect: NSRect) {
-    let baseGradient = NSGradient(colors: [LauncherPalette.panelTop, LauncherPalette.panelBottom])
-    baseGradient?.draw(in: bounds, angle: -90)
-
-    let cyanGlow = NSGradient(colors: [
-      LauncherPalette.cyan.withAlphaComponent(0.11),
-      LauncherPalette.cyan.withAlphaComponent(0.0)
-    ])
-    let cyanRect = NSRect(x: bounds.minX, y: bounds.maxY - 170, width: bounds.width * 0.65, height: 170)
-    cyanGlow?.draw(in: cyanRect, relativeCenterPosition: NSPoint(x: -0.65, y: 1.0))
-
-    let purpleGlow = NSGradient(colors: [
-      LauncherPalette.purple.withAlphaComponent(0.07),
-      LauncherPalette.purple.withAlphaComponent(0.0)
-    ])
-    let purpleRect = NSRect(x: bounds.maxX - bounds.width * 0.5, y: bounds.maxY - 140, width: bounds.width * 0.5, height: 140)
-    purpleGlow?.draw(in: purpleRect, relativeCenterPosition: NSPoint(x: 0.7, y: 1.0))
-
-    // Subtle 1px full-perimeter inner sheen inside the outer cyan border.
-    let insetRect = bounds.insetBy(dx: 1.5, dy: 1.5)
-    let innerPath = NSBezierPath(roundedRect: insetRect, xRadius: 14.5, yRadius: 14.5)
-    LauncherPalette.cyan.withAlphaComponent(0.10).setStroke()
-    innerPath.lineWidth = 1
-    innerPath.stroke()
+  init(open: @escaping () -> Void, quit: @escaping () -> Void) {
+    self.open = open; self.quit = quit
+    super.init()
   }
-}
-
-/// Top eyebrow (`AIH LAUNCH`) + result counter and borderless 21pt search input row.
-final class LauncherSearchHeaderView: NSView {
-  let eyebrowLabel = NSTextField(labelWithString: "AIH LAUNCH")
-  let countLabel = NSTextField(labelWithString: "")
-  let searchIcon = NSImageView()
-  let searchField = NSTextField()
-  private let separatorView = NSView()
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-
-    eyebrowLabel.font = .monospacedSystemFont(ofSize: 9.5, weight: .semibold)
-    eyebrowLabel.textColor = LauncherPalette.cyan.withAlphaComponent(0.88)
-
-    countLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
-    countLabel.textColor = LauncherPalette.textMuted
-    countLabel.alignment = .right
-    countLabel.lineBreakMode = .byTruncatingTail
-
-    if let symbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "搜索") {
-      searchIcon.image = symbol.withSymbolConfiguration(.init(pointSize: 17, weight: .medium))
-    }
-    searchIcon.contentTintColor = LauncherPalette.cyan.withAlphaComponent(0.82)
-    searchIcon.imageScaling = .scaleProportionallyDown
-
-    searchField.isEditable = true
-    searchField.isSelectable = true
-    searchField.isBordered = false
-    searchField.isBezeled = false
-    searchField.drawsBackground = false
-    searchField.focusRingType = .none
-    searchField.font = .systemFont(ofSize: 21, weight: .regular)
-    searchField.textColor = LauncherPalette.textPrimary
-    searchField.usesSingleLineMode = true
-    searchField.cell?.isScrollable = true
-    searchField.lineBreakMode = .byTruncatingTail
-    searchField.placeholderAttributedString = NSAttributedString(
-      string: "搜索应用…",
-      attributes: [
-        .foregroundColor: LauncherPalette.textMuted.withAlphaComponent(0.75),
-        .font: NSFont.systemFont(ofSize: 21, weight: .regular)
-      ]
-    )
-
-    separatorView.wantsLayer = true
-    separatorView.layer?.backgroundColor = LauncherPalette.separator.cgColor
-
-    for view in [eyebrowLabel, countLabel, searchIcon, searchField, separatorView] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
-    }
-
-    NSLayoutConstraint.activate([
-      eyebrowLabel.topAnchor.constraint(equalTo: topAnchor, constant: 13),
-      eyebrowLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-
-      countLabel.centerYAnchor.constraint(equalTo: eyebrowLabel.centerYAnchor),
-      countLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-      countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: eyebrowLabel.trailingAnchor, constant: 12),
-
-      searchIcon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-      searchIcon.topAnchor.constraint(equalTo: eyebrowLabel.bottomAnchor, constant: 12),
-      searchIcon.widthAnchor.constraint(equalToConstant: 20),
-      searchIcon.heightAnchor.constraint(equalToConstant: 20),
-
-      searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 12),
-      searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-      searchField.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
-      searchField.heightAnchor.constraint(equalToConstant: 28),
-
-      separatorView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 11),
-      separatorView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-      separatorView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-      separatorView.heightAnchor.constraint(equalToConstant: 1),
-      separatorView.bottomAnchor.constraint(equalTo: bottomAnchor)
-    ])
-  }
-
-  required init?(coder: NSCoder) { nil }
-}
-
-/// Transparent table row container so the sliding highlight layer behind rows renders cleanly.
-final class LauncherTableRowView: NSTableRowView {
-  override var isEmphasized: Bool {
-    get { false }
-    set {}
-  }
-
-  override func drawBackground(in dirtyRect: NSRect) {}
-  override func drawSelection(in dirtyRect: NSRect) {}
-}
-
-/// Table view subclass forwarding keyboard navigation before AppKit type-select.
-final class LauncherTableView: NSTableView {
-  var keyHandler: ((NSEvent) -> Bool)?
-
-  override func keyDown(with event: NSEvent) {
-    if keyHandler?(event) == true { return }
-    super.keyDown(with: event)
-  }
-}
-
-/// Overlay-only scroll view for the dark HUD list that keeps autohiding overlay
-/// scrollbars even when a mouse triggers legacy scrollers, and hides the vertical
-/// scroller completely whenever all rows fit within one viewport.
-final class LauncherScrollView: NSScrollView {
-  private var isTiling = false
-
-  var suppressesVerticalScroller = false {
-    didSet {
-      guard oldValue != suppressesVerticalScroller else { return }
-      if !suppressesVerticalScroller {
-        verticalScroller?.isHidden = false
-        verticalScroller?.alphaValue = 1
+  func configure(enabled: Bool, shortcut: String) {
+    self.shortcut = shortcut
+    guard enabled else { remove(); return }
+    if item != nil { return }
+    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    if let button = status.button {
+      let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+        NSColor.black.setStroke()
+        let p = NSBezierPath()
+        p.lineWidth = 1.5; p.lineCapStyle = .round; p.lineJoinStyle = .round
+        p.move(to: NSPoint(x: 2, y: 15)); p.line(to: NSPoint(x: 9, y: 2)); p.line(to: NSPoint(x: 16, y: 15))
+        p.move(to: NSPoint(x: 5, y: 15)); p.line(to: NSPoint(x: 13, y: 15))
+        p.move(to: NSPoint(x: 7, y: 11)); p.line(to: NSPoint(x: 9, y: 7)); p.stroke()
+        return true
       }
-      tile()
+      image.isTemplate = true
+      button.image = image; button.toolTip = "AI Home Launch"
+      button.target = self; button.action = #selector(toggle)
+      button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+    item = status
+  }
+  @objc private func toggle() {
+    if panel?.isVisible == true { dismiss(); return }
+    guard Date() >= suppressUntil, let button = item?.button,
+          let window = button.window else { return }
+    let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+    present(anchor: anchor, screen: window.screen ?? NSScreen.main)
+  }
+  // Keep native placement separate from the status-item event adapter. Both
+  // paths use AppKit screen points; backing scale is managed by NSWindow.
+  func present(anchor: NSRect, screen: NSScreen?) {
+    if panel != nil { dismiss() }
+    let card = TrayPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 184),
+                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    card.isReleasedWhenClosed = false; card.isFloatingPanel = true; card.level = .popUpMenu
+    card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    card.isOpaque = false; card.backgroundColor = .clear; card.hasShadow = true
+    card.hidesOnDeactivate = false
+    let view = TrayCard(frame: NSRect(x: 0, y: 0, width: 260, height: 184), shortcut: shortcut,
+      open: { [weak self] in self?.dismiss(); self?.open() },
+      quit: { [weak self] in self?.dismiss(); self?.quit() })
+    card.contentView = view
+    card.onEscape = { [weak self] in self?.dismiss() }
+    card.onNavigate = { [weak view] direction in view?.navigate(direction) }
+    card.onConfirm = { [weak view] in view?.confirm() }
+    let area = screen?.visibleFrame ?? anchor.insetBy(dx: -300, dy: -300)
+    let x = min(max(anchor.midX - 130, area.minX + 4), max(area.minX + 4, area.maxX - 264))
+    let y = min(max(anchor.minY - 190, area.minY + 4), max(area.minY + 4, area.maxY - 188))
+    card.setFrameOrigin(NSPoint(x: x, y: y))
+    panel = card
+    card.makeKeyAndOrderFront(nil)
+    observeDismissal(for: card)
+    outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+      self?.dismiss()
+    }
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+      guard let self else { return event }
+      if event.window !== self.panel && event.window !== self.item?.button?.window { self.dismiss() }
+      return event
     }
   }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if scrollerStyle != .overlay {
-      scrollerStyle = .overlay
-    }
-    applyScrollerSuppression()
-  }
-
-  override func tile() {
-    if isTiling {
-      super.tile()
-      applyScrollerSuppression()
-      return
-    }
-    isTiling = true
-    defer { isTiling = false }
-    if scrollerStyle != .overlay {
-      scrollerStyle = .overlay
-    }
-    super.tile()
-    applyScrollerSuppression()
-  }
-
-  private func applyScrollerSuppression() {
-    guard suppressesVerticalScroller, let scroller = verticalScroller else { return }
-    scroller.isHidden = true
-    scroller.alphaValue = 0
-  }
-}
-
-/// Single application row: 36px rounded icon, 15pt semibold name with cyan match highlights,
-/// 12pt muted subtitle, and right-aligned `↵` indicator shown when selected.
-final class LauncherRowView: NSTableCellView {
-  private let iconContainer = NSView()
-  private let iconView = NSImageView()
-  private let nameLabel = NSTextField(labelWithString: "")
-  private let subtitleLabel = NSTextField(labelWithString: "")
-  private let enterBadgeBox = NSView()
-  private let enterBadge = NSTextField(labelWithString: "↵")
-  private var representedAppID = ""
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-
-    iconContainer.wantsLayer = true
-    iconContainer.layer?.cornerRadius = 9
-    iconContainer.layer?.cornerCurve = .continuous
-    iconContainer.layer?.masksToBounds = true
-    iconContainer.layer?.backgroundColor = NSColor(srgbRed: 0.10, green: 0.15, blue: 0.24, alpha: 0.55).cgColor
-
-    iconView.imageScaling = .scaleProportionallyUpOrDown
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-    iconContainer.addSubview(iconView)
-
-    nameLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-    nameLabel.textColor = LauncherPalette.textPrimary
-    nameLabel.lineBreakMode = .byTruncatingTail
-    nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-    subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
-    subtitleLabel.textColor = LauncherPalette.textMuted
-    subtitleLabel.lineBreakMode = .byTruncatingMiddle
-    subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-    enterBadgeBox.wantsLayer = true
-    enterBadgeBox.layer?.cornerRadius = 6
-    enterBadgeBox.layer?.cornerCurve = .continuous
-    enterBadgeBox.layer?.backgroundColor = LauncherPalette.cyan.withAlphaComponent(0.14).cgColor
-    enterBadgeBox.layer?.borderWidth = 1
-    enterBadgeBox.layer?.borderColor = LauncherPalette.cyan.withAlphaComponent(0.35).cgColor
-    enterBadgeBox.alphaValue = 0
-
-    enterBadge.font = .monospacedSystemFont(ofSize: 12.5, weight: .semibold)
-    enterBadge.textColor = LauncherPalette.cyan
-    enterBadge.alignment = .center
-    enterBadge.translatesAutoresizingMaskIntoConstraints = false
-    enterBadgeBox.addSubview(enterBadge)
-
-    for view in [iconContainer, nameLabel, subtitleLabel, enterBadgeBox] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
-    }
-
-    NSLayoutConstraint.activate([
-      iconContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-      iconContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconContainer.widthAnchor.constraint(equalToConstant: 36),
-      iconContainer.heightAnchor.constraint(equalToConstant: 36),
-
-      iconView.topAnchor.constraint(equalTo: iconContainer.topAnchor),
-      iconView.leadingAnchor.constraint(equalTo: iconContainer.leadingAnchor),
-      iconView.trailingAnchor.constraint(equalTo: iconContainer.trailingAnchor),
-      iconView.bottomAnchor.constraint(equalTo: iconContainer.bottomAnchor),
-
-      enterBadgeBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-      enterBadgeBox.centerYAnchor.constraint(equalTo: centerYAnchor),
-      enterBadgeBox.widthAnchor.constraint(equalToConstant: 26),
-      enterBadgeBox.heightAnchor.constraint(equalToConstant: 22),
-
-      enterBadge.centerXAnchor.constraint(equalTo: enterBadgeBox.centerXAnchor),
-      enterBadge.centerYAnchor.constraint(equalTo: enterBadgeBox.centerYAnchor),
-
-      nameLabel.leadingAnchor.constraint(equalTo: iconContainer.trailingAnchor, constant: 12),
-      nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-      nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: enterBadgeBox.leadingAnchor, constant: -10),
-
-      subtitleLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-      subtitleLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
-      subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: enterBadgeBox.leadingAnchor, constant: -10)
-    ])
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  func apply(_ match: LauncherMatchResult, iconCache: LauncherIconCache, selected: Bool) {
-    let app = match.app
-    representedAppID = app.id
-
-    let attributed = NSMutableAttributedString(
-      string: app.name,
-      attributes: [
-        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
-        .foregroundColor: LauncherPalette.textPrimary
-      ]
-    )
-    if match.matchSource == .name {
-      let utf16Length = (app.name as NSString).length
-      for range in match.matchedRanges where range.location >= 0 && NSMaxRange(range) <= utf16Length {
-        attributed.addAttributes([
-          .foregroundColor: LauncherPalette.cyan,
-          .font: NSFont.systemFont(ofSize: 15, weight: .bold)
-        ], range: range)
+  private func observeDismissal(for card: NSPanel) {
+    let local = NotificationCenter.default
+    let workspace = NSWorkspace.shared.notificationCenter
+    func observe(_ center: NotificationCenter, _ name: Notification.Name, object: Any? = nil) {
+      let token = center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        self?.dismiss()
       }
+      focusObservers.append((center, token))
     }
-    nameLabel.attributedStringValue = attributed
-    subtitleLabel.stringValue = app.subtitle.isEmpty ? "应用程序" : app.subtitle
-    setSelected(selected, animated: false)
-
-    let iconPath = app.icon.isEmpty ? app.path : app.icon
-    if let cached = iconCache.cachedIcon(for: iconPath) {
-      iconView.contentTintColor = nil
-      iconView.image = cached
-    } else {
-      iconView.image = NSImage(systemSymbolName: "app.fill", accessibilityDescription: nil)
-      iconView.contentTintColor = LauncherPalette.textMuted
-      let expectedID = app.id
-      iconCache.loadIcon(for: iconPath) { [weak self] image in
-        guard let self, self.representedAppID == expectedID else { return }
-        self.iconView.contentTintColor = nil
-        self.iconView.image = image
+    // A nonactivating panel can lose keyboard focus without its owning app
+    // deactivating. Mouse monitoring alone misses keyboard/app/Space switches.
+    observe(local, NSWindow.didResignKeyNotification, object: card)
+    observe(local, NSApplication.didChangeScreenParametersNotification)
+    observe(workspace, NSWorkspace.activeSpaceDidChangeNotification)
+    observe(workspace, NSWorkspace.sessionDidResignActiveNotification)
+    observe(workspace, NSWorkspace.screensDidSleepNotification)
+    let token = workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                      object: nil, queue: .main) { [weak self] event in
+      guard let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+      self?.dismiss()
+    }
+    focusObservers.append((workspace, token))
+  }
+  func handleEscape() -> Bool {
+    guard let panel, panel.isVisible, panel.isKeyWindow else { return false }
+    dismiss()
+    return true
+  }
+  func dismiss() {
+    // Remove observers before ordering out: orderOut can itself resign key.
+    let observers = focusObservers
+    focusObservers.removeAll()
+    observers.forEach { $0.0.removeObserver($0.1) }
+    if let outsideMonitor { NSEvent.removeMonitor(outsideMonitor); self.outsideMonitor = nil }
+    if let localMonitor { NSEvent.removeMonitor(localMonitor); self.localMonitor = nil }
+    panel?.orderOut(nil); panel = nil
+    suppressUntil = Date().addingTimeInterval(0.12)
+  }
+  func remove() {
+    dismiss()
+    if let item { NSStatusBar.system.removeStatusItem(item); self.item = nil }
+  }
+  private final class TrayPanel: NSPanel {
+    var onEscape: (() -> Void)?
+    var onNavigate: ((Int) -> Void)?
+    var onConfirm: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func keyDown(with event: NSEvent) {
+      switch event.keyCode {
+      case 53: onEscape?()
+      case 125: onNavigate?(1)
+      case 126: onNavigate?(-1)
+      case 48: onNavigate?(event.modifierFlags.contains(.shift) ? -1 : 1)
+      case 36, 49, 76: onConfirm?()
+      default: super.keyDown(with: event)
       }
     }
   }
-
-  func setSelected(_ selected: Bool, animated: Bool) {
-    let targetAlpha: CGFloat = selected ? 1.0 : 0.0
-    if animated {
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.11
-        ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        self.enterBadgeBox.animator().alphaValue = targetAlpha
+  private final class TrayCard: NSView {
+    override var isFlipped: Bool { true }
+    private var rows: [TrayRow] = []
+    private var selected = 0
+    init(frame: NSRect, shortcut: String, open: @escaping () -> Void, quit: @escaping () -> Void) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.backgroundColor = color(248,249,251).cgColor
+      layer?.cornerRadius = 13; layer?.borderWidth = 1; layer?.borderColor = color(220,223,229).cgColor
+      layer?.masksToBounds = true
+      let label = NSTextField(labelWithString: "AI Home Launch")
+      label.font = .systemFont(ofSize: 15, weight: .semibold); label.textColor = color(24,29,37)
+      label.frame = NSRect(x: 51, y: 20, width: 195, height: 24)
+      addSubview(label)
+      rows = [TrayRow(frame: NSRect(x: 8, y: 70, width: 244, height: 50), title: "打开启动器", shortcut: shortcut, quit: false, action: open),
+              TrayRow(frame: NSRect(x: 8, y: 132, width: 244, height: 44), title: "退出 AIH 桌面助手", shortcut: "", quit: true, action: quit)]
+      rows.forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    override func draw(_ dirtyRect: NSRect) {
+      color(229,236,247).setFill()
+      NSBezierPath(roundedRect: NSRect(x:17,y:17,width:26,height:26), xRadius:7,yRadius:7).fill()
+      color(57,94,155).setStroke()
+      let p=NSBezierPath(); p.lineWidth=1.7; p.lineCapStyle = .round; p.lineJoinStyle = .round
+      p.move(to:NSPoint(x:22,y:37));p.line(to:NSPoint(x:30,y:22));p.line(to:NSPoint(x:38,y:37))
+      p.move(to:NSPoint(x:26,y:37));p.line(to:NSPoint(x:34,y:37))
+      p.move(to:NSPoint(x:28,y:33));p.line(to:NSPoint(x:30,y:29));p.stroke()
+      color(220,223,229).setFill()
+      NSRect(x:9,y:65,width:242,height:1).fill();NSRect(x:9,y:126,width:242,height:1).fill()
+    }
+    func navigate(_ direction: Int) { selected = (selected + direction + rows.count) % rows.count; for (i,row) in rows.enumerated() { row.keyboardSelected = i == selected } }
+    func confirm() { rows[selected].action() }
+  }
+  private final class TrayRow: NSView {
+    override var isFlipped: Bool { true }
+    let action: () -> Void
+    let title: String
+    let shortcut: String
+    let quit: Bool
+    private var hover = false
+    var keyboardSelected = false { didSet { needsDisplay = true } }
+    init(frame: NSRect, title: String, shortcut: String, quit: Bool, action: @escaping () -> Void) {
+      self.title=title;self.shortcut=shortcut;self.quit=quit;self.action=action;super.init(frame:frame)
+      setAccessibilityElement(true);setAccessibilityRole(.button);setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    override func updateTrackingAreas() {
+      trackingAreas.forEach(removeTrackingArea)
+      addTrackingArea(NSTrackingArea(rect: bounds, options:[.activeAlways,.mouseEnteredAndExited,.inVisibleRect], owner:self,userInfo:nil))
+      super.updateTrackingAreas()
+    }
+    override func mouseEntered(with event:NSEvent) { hover=true;needsDisplay=true;NSCursor.pointingHand.push() }
+    override func mouseExited(with event:NSEvent) { hover=false;needsDisplay=true;NSCursor.pop() }
+    override func mouseUp(with event:NSEvent) { if bounds.contains(convert(event.locationInWindow,from:nil)) { action() } }
+    override func accessibilityPerformPress() -> Bool { action();return true }
+    override func draw(_ dirtyRect:NSRect) {
+      if hover || keyboardSelected { color(232,238,247).setFill();NSBezierPath(roundedRect:bounds,xRadius:8,yRadius:8).fill() }
+      let cy=bounds.midY
+      color(78,99,131).setStroke()
+      let p=NSBezierPath();p.lineWidth=1.6;p.lineCapStyle = .round;p.lineJoinStyle = .round
+      if quit {
+        p.move(to:NSPoint(x:15,y:cy-6));p.line(to:NSPoint(x:11,y:cy-6));p.line(to:NSPoint(x:11,y:cy+6));p.line(to:NSPoint(x:15,y:cy+6))
+        p.move(to:NSPoint(x:15,y:cy));p.line(to:NSPoint(x:24,y:cy))
+        p.move(to:NSPoint(x:20,y:cy-4));p.line(to:NSPoint(x:24,y:cy));p.line(to:NSPoint(x:20,y:cy+4))
+      } else {
+        p.appendOval(in:NSRect(x:11,y:cy-7,width:10,height:10));p.move(to:NSPoint(x:19,y:cy+1));p.line(to:NSPoint(x:24,y:cy+6))
       }
-    } else {
-      enterBadgeBox.alphaValue = targetAlpha
+      p.stroke()
+      let style=NSMutableParagraphStyle();style.lineBreakMode = .byTruncatingTail
+      (title as NSString).draw(in:NSRect(x:32,y:cy-10,width:shortcut.isEmpty ? 204 : 128,height:22),withAttributes:[.font:NSFont.systemFont(ofSize:14),.foregroundColor:color(24,29,37),.paragraphStyle:style])
+      if !shortcut.isEmpty {
+        style.alignment = .right
+        (shortcut as NSString).draw(in:NSRect(x:160,y:cy-9,width:76,height:20),withAttributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:color(98,105,115),.paragraphStyle:style])
+      }
     }
-  }
-}
-
-/// Inline empty/loading indicator (never a large Alert box).
-final class LauncherEmptyStateView: NSView {
-  private let glyph = NSImageView()
-  private let label = NSTextField(labelWithString: "没有找到应用")
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    if let symbol = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
-      glyph.image = symbol.withSymbolConfiguration(.init(pointSize: 20, weight: .regular))
-    }
-    glyph.contentTintColor = LauncherPalette.textMuted.withAlphaComponent(0.75)
-
-    label.font = .systemFont(ofSize: 13.5, weight: .medium)
-    label.textColor = LauncherPalette.textMuted
-    label.alignment = .center
-
-    let stack = NSStackView(views: [glyph, label])
-    stack.orientation = .horizontal
-    stack.alignment = .centerY
-    stack.spacing = 8
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(stack)
-
-    NSLayoutConstraint.activate([
-      stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: centerYAnchor)
-    ])
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  func setMessage(_ text: String, symbol: String = "magnifyingglass") {
-    label.stringValue = text
-    if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-      glyph.image = image.withSymbolConfiguration(.init(pointSize: 18, weight: .regular))
-    }
-  }
-}
-
-/// Compact bottom bar with keyboard hints on the left and inline weak status on the right.
-final class LauncherFooterView: NSView {
-  private let separatorView = NSView()
-  let hintsLabel = NSTextField(labelWithString: "↑↓ 选择    ↵ 打开    esc 关闭    ⌥Space 切换")
-  let statusLabel = NSTextField(labelWithString: "")
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-
-    separatorView.wantsLayer = true
-    separatorView.layer?.backgroundColor = LauncherPalette.separator.cgColor
-
-    hintsLabel.font = .systemFont(ofSize: 10.5, weight: .regular)
-    hintsLabel.textColor = LauncherPalette.textHint
-    hintsLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-
-    statusLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-    statusLabel.textColor = LauncherPalette.textMuted
-    statusLabel.alignment = .right
-    statusLabel.lineBreakMode = .byTruncatingTail
-    statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-    for view in [separatorView, hintsLabel, statusLabel] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
-    }
-
-    NSLayoutConstraint.activate([
-      separatorView.topAnchor.constraint(equalTo: topAnchor),
-      separatorView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-      separatorView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-      separatorView.heightAnchor.constraint(equalToConstant: 1),
-
-      hintsLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-      hintsLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 1),
-
-      statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-      statusLabel.centerYAnchor.constraint(equalTo: hintsLabel.centerYAnchor),
-      statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: hintsLabel.trailingAnchor, constant: 12),
-
-      heightAnchor.constraint(equalToConstant: 32)
-    ])
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  func setStatus(_ message: String, isError: Bool = false) {
-    statusLabel.stringValue = message
-    statusLabel.textColor = isError ? LauncherPalette.errorSoft : LauncherPalette.textMuted
   }
 }

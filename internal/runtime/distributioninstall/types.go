@@ -24,8 +24,16 @@ type Build struct {
 	Target    string `json:"target"`
 	SourceSHA string `json:"source_sha"`
 	GoCore    struct {
-		Binary string `json:"binary"`
-		SHA256 string `json:"sha256"`
+		Binary   string `json:"binary"`
+		SHA256   string `json:"sha256"`
+		Launcher struct {
+			Binary string
+			SHA256 string
+		}
+		WebView2 struct {
+			Binary string
+			SHA256 string
+		}
 	} `json:"go_core"`
 	BundledUI bool `json:"bundled_ui"`
 }

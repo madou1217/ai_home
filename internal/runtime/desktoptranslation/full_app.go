@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -25,7 +27,18 @@ func RunFullApp(ctx context.Context, home string, build func(context.Context) (d
 	}
 	executor := &Executor{DatabasePath: database, LocalProviderCache: true}
 	if !protocolOnly {
-		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true})
+		// Separate IPC namespace: the standalone app and server may share a
+		// data root, but must never unlink or connect to each other's socket.
+		ipcDir, err := os.MkdirTemp("", "aih-tr-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(ipcDir)
+		socket := filepath.Join(ipcDir, "host.sock")
+		if runtime.GOOS == "windows" {
+			socket = pluginhost.ResolvePluginSocket(ipcDir, runtime.GOOS)
+		}
+		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, SocketPath: socket, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true})
 		if err != nil {
 			return err
 		}

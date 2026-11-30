@@ -2,7 +2,10 @@ package desktopbuild
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -19,10 +22,39 @@ type stagedWindowsSource struct {
 }
 
 func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, error) {
+	if raw, err := os.ReadFile(filepath.Join(opts.RepoRoot, "BUILD_INFO.json")); err == nil {
+		var manifest struct {
+			GoCore struct {
+				Launcher struct {
+					Binary string
+					SHA256 string
+				}
+			} `json:"go_core"`
+		}
+		expected := filepath.ToSlash(filepath.Join("bin", "native", "win32-"+opts.Arch, "aih-translation.exe"))
+		if json.Unmarshal(raw, &manifest) != nil || manifest.GoCore.Launcher.Binary != expected {
+			return LaunchSpec{}, fmt.Errorf("distribution launcher missing; reinstall the complete release")
+		}
+		path := filepath.Join(opts.RepoRoot, filepath.FromSlash(expected))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return LaunchSpec{}, err
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != manifest.GoCore.Launcher.SHA256 {
+			return LaunchSpec{}, fmt.Errorf("distribution launcher checksum mismatch")
+		}
+		if err = verifyWindowsExecutable(path, opts.Arch); err != nil {
+			return LaunchSpec{}, err
+		}
+		return LaunchSpec{File: path, Args: []string{}}, nil
+	} else if !os.IsNotExist(err) {
+		return LaunchSpec{}, err
+	}
 	translationDir := filepath.Join(opts.RepoRoot, "native", "translation", "windows")
 	clipboardDir := filepath.Join(opts.RepoRoot, "native", "clipboard", "windows")
 
-	translationNames := []string{"AihTranslation.csproj", "Program.cs", "app.manifest"}
+	translationNames := []string{"AihTranslation.csproj", "Program.cs", "LauncherPorcelainWebView.cs", "LauncherTrayPopover.cs", "DesktopHelperLease.cs", "app.manifest"}
 	staged := make([]stagedWindowsSource, 0, len(translationNames)+16)
 	parts := [][]byte{[]byte("go-desktop-build-v2"), []byte(opts.Mode), []byte("win-" + opts.Arch), []byte(runtime.GOOS)}
 
@@ -31,6 +63,16 @@ func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, e
 		raw, err := os.ReadFile(filepath.Join(translationDir, name))
 		if err != nil {
 			return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: %w", err)
+		}
+		staged = append(staged, stagedWindowsSource{relPath: rel, data: raw})
+		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)
+	}
+
+	for _, name := range []string{"index.html", "fonts/Inter.ttf", "fonts/NotoSansSC.ttf", "fonts/Inter-OFL.txt", "fonts/NotoSansSC-OFL.txt"} {
+		rel := filepath.Join("assets", "launcher", "porcelain", filepath.FromSlash(name))
+		raw, err := os.ReadFile(filepath.Join(opts.RepoRoot, rel))
+		if err != nil {
+			return LaunchSpec{}, fmt.Errorf("launcher_porcelain_asset_missing: %s: %w", name, err)
 		}
 		staged = append(staged, stagedWindowsSource{relPath: rel, data: raw})
 		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)

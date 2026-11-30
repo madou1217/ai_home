@@ -25,13 +25,15 @@ function buildGoCLIPlan(options = {}) {
   }
   const directory = path.join(repositoryRoot, 'bin', 'native', `${platform}-${arch}`);
   const output = path.join(directory, platform === 'win32' ? 'aih-go.exe' : 'aih-go');
+  const revision = options.desktopRevision || String(Date.now());
+  const version = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8")).version;
   const temporaryOutput = `${output}.build-${process.pid}`;
   return {
     repositoryRoot,
     output,
     temporaryOutput,
     // 与 aih-server 一致：发布用二进制一律 strip（-s -w）。
-    args: ['build', '-trimpath', '-ldflags', '-s -w', '-o', temporaryOutput, './cmd/aih'],
+    args: ['build', '-trimpath', '-ldflags', '-s -w -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedRevision=' + revision + ' -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedVersion=' + version, '-o', temporaryOutput, './cmd/aih'],
     env: { ...(options.baseEnv || process.env), GOOS: goos, GOARCH: goarch, CGO_ENABLED: '0' }
   };
 }

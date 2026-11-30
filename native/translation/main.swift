@@ -97,6 +97,15 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   let quickOrbit = QuickOrbitWindow()
   let workspaceWindow = ClipboardWorkspaceWindow()
   let launcherPanel = LauncherPanel(emit: emit)
+  private lazy var launcherTray = LauncherTrayPopover(open: { [weak self] in
+    self?.launcherPanel.show()
+  }, quit: {
+    emit(["version": 1, "type": "error", "code": "desktop_helper_user_exit", "message": "用户从托盘退出桌面助手", "retryable": false])
+    NSApp.terminate(nil)
+  })
+
+  var helperLease: DesktopHelperLease?
+  private var restoredLauncherHandoff = false
   private var clipboardOrigin = ""
   private var clipboardKey = ""
   private var clipboardEnabled = false
@@ -134,6 +143,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   // Reopening the bundle is an explicit user action, unlike the server-owned
   // background launch. Give the hidden helper a discoverable window entry.
   func applicationWillTerminate(_ notification: Notification) {
+    launcherTray.remove()
     launcherPanel.shutdown()
   }
 
@@ -269,6 +279,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     NSApp.setActivationPolicy(fullApp ? .regular : .accessory)
     installApplicationMenu()
     installClipboardStatusItem()
+    helperLease?.monitor(launcherPanel)
     workspaceWindow.onOpenOrbit = { [weak self] in
       self?.quickOrbit.show()
     }
@@ -299,6 +310,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     launcherPanel.onSingletonAcquired = { [weak self] in
       guard let self else { return }
       let cfg = self.lastShortcutConfig
+      self.launcherTray.configure(enabled: cfg.launcherEnabled && self.launcherPanel.isAvailable, shortcut: cfg.launcher)
       self.registerShortcuts(
         translation: cfg.translation,
         chat: cfg.chat,
@@ -494,6 +506,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: { [weak self] event in
       if event.type == .keyDown && event.keyCode == 53 {
+        if self?.launcherTray.handleEscape() == true { return nil }
         if self?.launcherPanel.shouldLetEscapeThrough() == true { return event }
         if self?.launcherPanel.handleGlobalEscape() == true { return nil }
         if LumenPreviewWindow.shared.isVisible {
@@ -610,6 +623,11 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         launcher: launcherShortcut,
         launcherEnabled: launcherEnabled
       )
+      launcherTray.configure(enabled: launcherEnabled && launcherPanel.isAvailable, shortcut: launcherShortcut)
+      if !restoredLauncherHandoff, let state = helperLease?.restored, launcherEnabled {
+        restoredLauncherHandoff = true
+        if state.visible { launcherPanel.resumeAfterUpgrade(query: state.query) }
+      }
       reader.serverPort = event["port"] as? Int ?? reader.serverPort
     case "webui-focus":
       reader.webUIFocusUntil = event["until"] as? Double ?? 0
@@ -654,31 +672,201 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   }
 }
 
-/// One desktop helper per AIH home. A second launch (stale server retry,
-/// duplicate shortcut, manual open) exits immediately instead of creating a
-/// second Quick Orbit / workspace window.
-func acquireHelperInstanceLock() -> Bool {
-  // One helper for the whole user session, regardless of which AIH home started
-  // it: the HUD is an app, not a per-server sidecar.
-  let home = (NSHomeDirectory() as NSString).appendingPathComponent(".ai_home")
-  let directory = (home as NSString).appendingPathComponent("run/desktop-translation")
-  try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
-  let lockPath = (directory as NSString).appendingPathComponent("helper.lock")
-  let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, 0o600)
-  if fd < 0 { return false }
-  if flock(fd, LOCK_EX | LOCK_NB) != 0 {
-    Darwin.close(fd)
-    return false
+/// A user-session lease with an immutable release revision. The OS lock is
+/// the ownership authority; JSON records only coordinate a cooperative upgrade.
+/// Never signal or kill a PID read from disk. A legacy lock owner is not evicted.
+final class DesktopHelperLease {
+  // Bump this source revision for every distinct development/release build.
+  // A later committed bundle revision also participates in the ordering.
+  static let releaseFloor: Int64 = 20261130134300
+
+  struct Owner: Codable {
+    let pid: Int32
+    let revision: Int64
+    let versionKey: String?
+    let token: String
   }
-  return true
+  struct Request: Codable {
+    let candidate: Owner
+    let ownerToken: String
+    let expiresAt: TimeInterval
+  }
+  struct Reservation: Codable {
+    let request: Request
+    let visible: Bool
+    let query: String
+  }
+
+  let identity: Owner
+  let restored: Reservation?
+  private let directory: URL
+  private let fd: Int32
+  private var timer: Timer?
+  private var retiring = false
+  private static var current: DesktopHelperLease?
+
+  private init(directory: URL, fd: Int32, identity: Owner, restored: Reservation?) {
+    self.directory = directory
+    self.fd = fd
+    self.identity = identity
+    self.restored = restored
+  }
+
+  private static func read<T: Decodable>(_ type: T.Type, _ url: URL) -> T? {
+    guard let data = try? Data(contentsOf: url), data.count <= 16384 else { return nil }
+    return try? JSONDecoder().decode(type, from: data)
+  }
+  private static func write<T: Encodable>(_ value: T, _ url: URL) throws {
+    try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    _ = chmod(url.path, 0o600)
+  }
+  private static func alive(_ pid: Int32) -> Bool {
+    pid > 1 && (Darwin.kill(pid, 0) == 0 || errno == EPERM)
+  }
+  private static func revision() -> Int64 {
+    let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    let pieces = raw.split(separator: ".")
+    if pieces.count == 2, pieces[0].count == 8,
+       (pieces[1].count == 4 || pieces[1].count == 6),
+       let n = Int64(String(pieces[0]) + String(pieces[1]) + (pieces[1].count == 4 ? "00" : "")) {
+      return max(releaseFloor, n)
+    }
+    return releaseFloor
+  }
+
+  private static func versionKey() -> String? {
+    let args = CommandLine.arguments
+    let raw: String?
+    if let i = args.firstIndex(of: "--launcher-release-key"), i + 1 < args.count {
+      raw = args[i + 1]
+    } else {
+      raw = Bundle.main.infoDictionary?["AIHDesktopVersionKey"] as? String
+    }
+    guard let raw, (39...230).contains(raw.utf8.count),
+          raw.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) || $0 == 33 }) else { return nil }
+    return raw
+  }
+
+  private static func newer(_ candidate: Owner, than owner: Owner) -> Bool {
+    guard let a = candidate.versionKey, let b = owner.versionKey else { return false }
+    return b.utf8.lexicographicallyPrecedes(a.utf8)
+  }
+
+  static func acquire() -> DesktopHelperLease? {
+    let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ai_home/run/desktop-translation", isDirectory: true)
+    do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+    catch { return nil }
+    let fd = Darwin.open(dir.appendingPathComponent("helper.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+    guard fd >= 0 else { return nil }
+    let identity = Owner(pid: getpid(), revision: revision(), versionKey: versionKey(), token: UUID().uuidString)
+    let ownerURL = dir.appendingPathComponent("helper-owner.json")
+    let reserveURL = dir.appendingPathComponent("helper-reservation.json")
+    let requestURL = dir.appendingPathComponent("helper-request-\(identity.token).json")
+    let deadline = Date().timeIntervalSince1970 + 4.0
+    var acquired = false
+    var requestedToken: String?
+    defer {
+      try? FileManager.default.removeItem(at: requestURL)
+      if !acquired { Darwin.close(fd) }
+    }
+
+    while Date().timeIntervalSince1970 < deadline {
+      if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+        let reservation = read(Reservation.self, reserveURL)
+        let active = reservation.flatMap { r in
+          r.request.expiresAt > Date().timeIntervalSince1970 && alive(r.request.candidate.pid) ? r : nil
+        }
+        // Do not let a restarted old supervisor or another candidate steal a
+        // lock reserved for the agreed successor during the exit/entry gap.
+        if let active, active.request.candidate.token != identity.token {
+          _ = flock(fd, LOCK_UN)
+          if !newer(identity, than: active.request.candidate) { return nil }
+          Thread.sleep(forTimeInterval: 0.05)
+          continue
+        }
+        do {
+          try write(identity, ownerURL)
+          if active != nil || reservation != nil { try? FileManager.default.removeItem(at: reserveURL) }
+        } catch {
+          _ = flock(fd, LOCK_UN)
+          return nil
+        }
+        acquired = true
+        let lease = DesktopHelperLease(directory: dir, fd: fd, identity: identity, restored: active)
+        current = lease
+        return lease
+      }
+      guard errno == EWOULDBLOCK || errno == EAGAIN else { return nil }
+      if let owner = read(Owner.self, ownerURL), alive(owner.pid) {
+        guard newer(identity, than: owner) else { return nil }
+        // Never ask a healthy owner to retire when this candidate lacks the
+        // complete versioned renderer/font set.
+        guard LauncherPorcelainView.hasResources else { return nil }
+        if requestedToken != owner.token {
+          let request = Request(candidate: identity, ownerToken: owner.token, expiresAt: deadline)
+          do { try write(request, requestURL) } catch { return nil }
+          requestedToken = owner.token
+        }
+      }
+      // Missing metadata may be an owner still publishing it, or a legacy
+      // owner. Wait briefly, but never forcibly evict an unrecognized process.
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    return nil
+  }
+
+  func monitor(_ launcher: LauncherPanel) {
+    timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self, weak launcher] _ in
+      guard let self, let launcher, !self.retiring else { return }
+      let now = Date().timeIntervalSince1970
+      let files = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
+      var candidates: [Request] = []
+      for url in files where url.lastPathComponent.hasPrefix("helper-request-") && url.pathExtension == "json" {
+        guard let request = Self.read(Request.self, url) else { continue }
+        if request.expiresAt <= now || !Self.alive(request.candidate.pid) {
+          try? FileManager.default.removeItem(at: url)
+          continue
+        }
+        if request.ownerToken == self.identity.token && Self.newer(request.candidate, than: self.identity) {
+          candidates.append(request)
+        }
+      }
+      guard let request = candidates.sorted(by: {
+        if Self.newer($0.candidate, than: $1.candidate) { return true }
+        if Self.newer($1.candidate, than: $0.candidate) { return false }
+        return $0.candidate.token < $1.candidate.token
+      }).first else { return }
+      self.retiring = true
+      launcher.captureUpgradeState { [weak self, weak launcher] visible, query in
+        guard let self, let launcher else { return }
+        guard request.expiresAt > Date().timeIntervalSince1970 + 0.4, Self.alive(request.candidate.pid) else {
+          self.retiring = false
+          return
+        }
+        let reservation = Reservation(request: request, visible: visible, query: query)
+        do { try Self.write(reservation, self.directory.appendingPathComponent("helper-reservation.json")) }
+        catch { self.retiring = false; return }
+        launcher.retireForUpgrade {
+          // The kernel releases the lease only when this process has exited.
+          // The new process cannot register global shortcuts before acquiring it.
+          emit(["version": 1, "type": "error", "code": "desktop_helper_superseded", "message": "已由较新桌面实例接管", "retryable": false])
+          NSApp.terminate(nil)
+        }
+      }
+    }
+  }
 }
 
 if CommandLine.arguments.contains("--protocol-only") {
   runTranslationProtocolOnly()
 } else {
-  guard acquireHelperInstanceLock() else { exit(0) }
+  guard let lease = DesktopHelperLease.acquire() else {
+    emit(["version": 1, "type": "error", "code": "desktop_helper_singleton_rejected", "message": "同版本或较新桌面实例已运行，或交接未获批准", "retryable": false])
+    exit(0)
+  }
   let app = NSApplication.shared
   let delegate = TranslationApp()
+  delegate.helperLease = lease
   app.delegate = delegate
   app.run()
 }

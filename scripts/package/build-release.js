@@ -191,6 +191,9 @@ async function buildTarget(options) {
   copyTree(modules, path.join(bundleRoot, 'node_modules'), { dereference: true });
 
   buildGoCore(repositoryRoot, target, log);
+  const launcher = require('./launcher-native');
+  try { launcher.verify(repositoryRoot, target); }
+  catch (err) { launcher.build(repositoryRoot, target); }
 
   const finalized = finalizeBundle({
     repositoryRoot,

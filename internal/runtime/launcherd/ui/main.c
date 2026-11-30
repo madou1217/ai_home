@@ -20,6 +20,9 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <pango/pango.h>
+#include <webkit/webkit.h>
+#include <json-glib/json-glib.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 
 #if defined(HAVE_X11) && defined(GDK_WINDOWING_X11)
 #include <X11/Xatom.h>
@@ -42,7 +45,7 @@
 #define ENTER_DURATION_MS 180
 #define STAGGER_STEP_MS 12
 #define STAGGER_ROW_FADE_MS 120
-#define EXIT_DURATION_MS 110
+#define EXIT_DURATION_MS 145
 #define ERROR_DURATION_MS 1800
 #define FOCUS_GRACE_US (300 * 1000)
 #define OPEN_SAFETY_TIMEOUT_MS 8000
@@ -285,6 +288,23 @@ typedef struct {
   GtkWidget *list_box;
   GtkWidget *empty_title_label;
   GtkWidget *status_note_label;
+  GtkWidget *porcelain_stack;
+  GtkWidget *porcelain_view;
+  gboolean porcelain_ready;
+  gboolean porcelain_failed;
+  int porcelain_width;
+  int porcelain_height;
+  char *porcelain_uri;
+  char *porcelain_query;
+  char *restore_query;
+  gboolean restore_visible;
+  gboolean catalog_loaded;
+  gboolean readiness_sent;
+  char *retired_state;
+  gboolean retiring;
+  guint64 release_rank;
+  char *release_key;
+  GHashTable *porcelain_icons;
 
   GPtrArray *apps;         /* AppItem* */
   GPtrArray *staging_apps; /* AppItem* accumulated until END */
@@ -332,13 +352,37 @@ typedef struct {
   GIOChannel *x11_channel;
   guint x11_watch_id;
   gboolean x11_grabbed;
+  Display *tray_xdisplay;
+  Window tray_xwindow, tray_xmanager;
+  Atom tray_xselection;
+  guint tray_xsource, tray_xcheck;
+  gboolean tray_xembedded;
+
 #endif
 
+  GSettings *gnome_media_keys;
+  GSettings *gnome_binding;
+  char *gnome_binding_path;
+  char *gnome_binding_command;
+  GtkWidget *tray_window, *tray_open_row, *tray_quit_row;
+  guint tray_focus_check;
+  GDBusConnection *tray_bus;
+  GDBusNodeInfo *tray_node;
+  guint tray_item_id, tray_menu_id, tray_watch;
+  gint64 tray_shown_us;
   gboolean quit_sent;
   gboolean shutting_down;
 } LauncherState;
 
 /* Forward declarations */
+static void porcelain_eval(LauncherState *st, const char *json);
+static void porcelain_catalog(LauncherState *st);
+static void porcelain_status(LauncherState *st, const char *message, gboolean error);
+static void porcelain_show(LauncherState *st);
+static void porcelain_try_restore(LauncherState *st);
+static void porcelain_report_ready(LauncherState *st);
+static void porcelain_focus(LauncherState *st);
+static void porcelain_install(LauncherState *st);
 static void launcher_show(LauncherState *st);
 static void launcher_hide(LauncherState *st, gboolean notify_daemon);
 static void launcher_toggle(LauncherState *st);
@@ -900,10 +944,12 @@ static gboolean clear_inline_error_cb(gpointer user_data) {
   st->error_timer_id = 0;
   gtk_label_set_text(GTK_LABEL(st->inline_error_label), "");
   gtk_widget_set_visible(st->inline_error_label, FALSE);
+  porcelain_status(st, "", FALSE);
   return G_SOURCE_REMOVE;
 }
 
 static void show_inline_error(LauncherState *st, const char *message) {
+  porcelain_status(st, message, message && *message);
   if (st->error_timer_id != 0) {
     g_source_remove(st->error_timer_id);
     st->error_timer_id = 0;
@@ -990,13 +1036,15 @@ static void x11_compute_target_position(LauncherState *st) {
     }
   }
 
-  int tx = mon_x + (mon_w - PANEL_WIDTH) / 2;
+  int width = st->porcelain_ready ? st->porcelain_width : PANEL_WIDTH;
+  int height = st->porcelain_ready ? st->porcelain_height : PANEL_HEIGHT;
+  int tx = mon_x + (mon_w - width) / 2;
   int ty = mon_y + (mon_h * 18) / 100;
   if (tx < mon_x) {
     tx = mon_x;
   }
-  if (ty + PANEL_HEIGHT > mon_y + mon_h) {
-    ty = mon_y + (mon_h - PANEL_HEIGHT) / 2;
+  if (ty + height > mon_y + mon_h) {
+    ty = mon_y + (mon_h - height) / 2;
   }
   if (ty < mon_y) {
     ty = mon_y;
@@ -1584,26 +1632,20 @@ static gboolean pending_open_timeout_cb(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-static void open_item_at_index(LauncherState *st, int index) {
-  if (index < 0 || (guint)index >= st->filtered->len) {
-    return;
-  }
-  const FilteredItem *fi =
-      (const FilteredItem *)g_ptr_array_index(st->filtered, (guint)index);
-  if (!fi || !fi->app || !fi->app->id || fi->app->id[0] == '\0') {
-    return;
-  }
+static void open_app_item(LauncherState *st, const AppItem *app) {
+  if (!app || !app->id || !*app->id) return;
   cancel_pending_open(st);
-  st->pending_open_name = g_strdup(fi->app->name ? fi->app->name : fi->app->id);
-
-  char *line = g_strdup_printf("open\t%s", fi->app->id);
+  st->pending_open_name = g_strdup(app->name ? app->name : app->id);
+  char *line = g_strdup_printf("open\t%s", app->id);
   write_daemon_line(line);
   g_free(line);
+  st->pending_open_timer_id = g_timeout_add(OPEN_SAFETY_TIMEOUT_MS, pending_open_timeout_cb, st);
+}
 
-  /* Wait for launcherd's open-ok or open-error; 8s safety timeout prevents
-   * leaving pending state stuck if the daemon fails to respond. */
-  st->pending_open_timer_id = g_timeout_add(
-      OPEN_SAFETY_TIMEOUT_MS, pending_open_timeout_cb, st);
+static void open_item_at_index(LauncherState *st, int index) {
+  if (index < 0 || (guint)index >= st->filtered->len) return;
+  const FilteredItem *fi = g_ptr_array_index(st->filtered, (guint)index);
+  if (fi) open_app_item(st, fi->app);
 }
 
 /* =========================================================================
@@ -1611,7 +1653,33 @@ static void open_item_at_index(LauncherState *st, int index) {
  * ========================================================================= */
 
 static void launcher_show(LauncherState *st) {
-  if (st->shutting_down) {
+  if (st->shutting_down || st->retiring) {
+    return;
+  }
+  if (!st->porcelain_view || st->porcelain_failed) {
+    write_daemon_status("Porcelain 不可用，启动器不会降级到旧界面");
+    return;
+  }
+  if (st->porcelain_view && !st->porcelain_failed) {
+    if (st->is_visible && st->anim_mode != ANIM_EXIT) {
+      st->last_show_us = g_get_monotonic_time();
+      gtk_window_present(GTK_WINDOW(st->window));
+      porcelain_focus(st);
+      return;
+    }
+    stop_animation(st);
+    cancel_pending_open(st);
+    show_inline_error(st, NULL);
+    st->is_visible = TRUE;
+    st->last_show_us = g_get_monotonic_time();
+    gtk_widget_set_opacity(st->window, 1.0);
+    gtk_window_present(GTK_WINDOW(st->window));
+#if LAUNCHER_USE_X11
+    x11_compute_target_position(st);
+    x11_apply_window_position(st, 0, TRUE);
+#endif
+    porcelain_show(st);
+    write_daemon_line("refresh");
     return;
   }
   if (st->is_visible && gtk_widget_get_visible(st->window) &&
@@ -1680,6 +1748,7 @@ static void launcher_show(LauncherState *st) {
 }
 
 static void launcher_hide(LauncherState *st, gboolean notify_daemon) {
+  if (st->retiring) return;
   if (!st->is_visible && st->anim_mode != ANIM_ENTER) {
     return;
   }
@@ -1691,6 +1760,7 @@ static void launcher_hide(LauncherState *st, gboolean notify_daemon) {
   if (notify_daemon) {
     write_daemon_line("hide");
   }
+  porcelain_eval(st, "{\"type\":\"hide\"}");
   st->anim_mode = ANIM_EXIT;
   st->anim_start_us = g_get_monotonic_time();
   st->anim_timer_id = g_timeout_add(ANIM_TICK_MS, anim_tick_cb, st);
@@ -1803,8 +1873,21 @@ static void process_stdin_line(LauncherState *st, const char *raw_line) {
     /* Rebuild BEFORE unreffing old apps so preserve_selection can safely read
      * the previous FilteredItem->app->id before st->filtered is replaced.
      * Keep selection at index 0 unless the user already moved down from row 0. */
-    rebuild_filtered_list(st, FALSE, st->selected_index > 0);
+    if (st->porcelain_view && !st->porcelain_failed) {
+      g_ptr_array_set_size(st->filtered, 0);
+      porcelain_catalog(st);
+    } else {
+      rebuild_filtered_list(st, FALSE, st->selected_index > 0);
+    }
     g_ptr_array_unref(old);
+    st->catalog_loaded = TRUE;
+    porcelain_try_restore(st);
+    porcelain_report_ready(st);
+  } else if (g_str_has_prefix(line, "catalog-error\t")) {
+    g_ptr_array_set_size(st->staging_apps, 0);
+    char *message = decode_base64_utf8(line + strlen("catalog-error\t"));
+    porcelain_status(st, message, TRUE);
+    g_free(message);
   } else if (strcmp(line, "open-ok") == 0 ||
              g_str_has_prefix(line, "open-ok\t")) {
     cancel_pending_open(st);
@@ -1963,14 +2046,69 @@ static void socket_client_close(SocketClientCtx *cctx) {
   g_free(cctx);
 }
 
+static gboolean finish_handoff(gpointer data) {
+  LauncherState *st = data;
+  if (st->retired_state) {
+    write_daemon_line(st->retired_state);
+    launcher_quit(st, FALSE);
+  } else launcher_quit(st, TRUE);
+  return G_SOURCE_REMOVE;
+}
+
 static void socket_client_dispatch_and_close(SocketClientCtx *cctx) {
   LauncherState *st = cctx->st;
   cctx->buf[cctx->len] = '\0';
   g_strstrip(cctx->buf);
 
-  int action = 0; /* 1=toggle, 2=show, 3=hide */
+  int action = 0; /* 1=toggle, 2=show, 3=hide, 4=handoff */
+  char *allocated_reply = NULL;
   const char *reply = "ok\n";
-  if (strcmp(cctx->buf, "toggle") == 0) {
+  if (strcmp(cctx->buf, "ready-key") == 0) {
+    if (st->readiness_sent && !st->retiring && !st->porcelain_failed) {
+      allocated_reply = g_strdup_printf("ready-key\t%s\n", st->release_key ? st->release_key : "");
+      reply = allocated_reply;
+    } else reply = "err\n";
+  } else if (strcmp(cctx->buf, "version-key") == 0) {
+    allocated_reply = g_strdup_printf("version-key\t%s\n", st->release_key ? st->release_key : "");
+    reply = allocated_reply;
+  } else if (strcmp(cctx->buf, "version") == 0) {
+    allocated_reply = g_strdup_printf("version\t%" G_GUINT64_FORMAT "\n", st->release_rank);
+    reply = allocated_reply;
+  } else if (g_str_has_prefix(cctx->buf, "handoff\t") || g_str_has_prefix(cctx->buf, "handoff-key\t")) {
+    gboolean keyed = g_str_has_prefix(cctx->buf, "handoff-key\t");
+    const char *raw = cctx->buf + strlen(keyed ? "handoff-key\t" : "handoff\t");
+    char *legacy_key = NULL;
+    if (!keyed) {
+      char *end = NULL;
+      errno = 0;
+      guint64 candidate = g_ascii_strtoull(raw, &end, 10);
+      if (raw[0] >= '0' && raw[0] <= '9' && end && !*end && !errno &&
+          candidate > 0 && candidate < G_GUINT64_CONSTANT(1000000000000000000))
+        legacy_key = g_strdup_printf("%018" G_GUINT64_FORMAT "1%020d", candidate, 0);
+      raw = legacy_key ? legacy_key : "";
+    }
+    gboolean valid = strlen(raw) >= 39 && strlen(raw) <= 230 &&
+      strspn(raw, "0123456789abcdef!") == strlen(raw);
+    gboolean newer = valid && st->release_key && st->release_key[0] && strcmp(raw, st->release_key) > 0;
+    g_free(legacy_key);
+    if (!newer || st->retiring || st->shutting_down) {
+      reply = "err\n";
+    } else {
+      gboolean visible = st->is_visible && st->porcelain_ready && st->anim_mode != ANIM_EXIT;
+      const char *query = visible && st->porcelain_query ? st->porcelain_query : "";
+      char *encoded = g_base64_encode((const guchar *)query, strlen(query));
+      allocated_reply = g_strdup_printf("handoff\t%d\t%s\n", visible ? 1 : 0, encoded);
+      if (keyed) {
+        g_clear_pointer(&st->retired_state, g_free);
+        st->retired_state = g_strdup_printf("handoff-retired\t%d\t%s", visible ? 1 : 0, encoded);
+      }
+      g_free(encoded);
+      reply = allocated_reply;
+      action = 4;
+    }
+  } else if (st->retiring && strcmp(cctx->buf, "ping") != 0) {
+    reply = "err\n";
+  } else if (strcmp(cctx->buf, "toggle") == 0) {
     action = 1;
   } else if (strcmp(cctx->buf, "show") == 0) {
     action = 2;
@@ -1984,8 +2122,10 @@ static void socket_client_dispatch_and_close(SocketClientCtx *cctx) {
 
   /* Acknowledge and close the client socket BEFORE presenting GTK window so
    * first-frame GPU/Mesa initialization never causes caller read timeouts. */
-  ssize_t ignored = write(cctx->fd, reply, strlen(reply));
-  (void)ignored;
+  size_t expected = strlen(reply);
+  ssize_t written = write(cctx->fd, reply, expected);
+  if (action == 4 && written != (ssize_t)expected) { action = 0; g_clear_pointer(&st->retired_state, g_free); }
+  g_free(allocated_reply);
   socket_client_close(cctx);
 
   if (action == 1) {
@@ -1994,6 +2134,15 @@ static void socket_client_dispatch_and_close(SocketClientCtx *cctx) {
     launcher_show(st);
   } else if (action == 3) {
     launcher_hide(st, TRUE);
+  } else if (action == 4) {
+    st->retiring = TRUE;
+    cancel_pending_open(st);
+    if (st->is_visible && st->porcelain_ready && st->anim_mode != ANIM_EXIT) {
+      porcelain_eval(st, "{\"type\":\"handoff-out\"}");
+      g_timeout_add(230, finish_handoff, st);
+    } else {
+      finish_handoff(st);
+    }
   }
 }
 
@@ -2078,18 +2227,19 @@ static gboolean socket_accept_cb(GIOChannel *source, GIOCondition cond,
   return G_SOURCE_CONTINUE;
 }
 
-static void notify_existing_socket_show(const char *sock_path) {
+static gboolean notify_existing_socket(const char *sock_path, const char *msg) {
+  gboolean ok = FALSE;
   if (!sock_path || sock_path[0] == '\0') {
-    return;
+    return FALSE;
   }
   struct sockaddr_un addr;
   memset(&addr, 0, sizeof(addr));
   if (strlen(sock_path) >= sizeof(addr.sun_path)) {
-    return;
+    return FALSE;
   }
   int cfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (cfd < 0) {
-    return;
+    return FALSE;
   }
   struct timeval tv;
   tv.tv_sec = 0;
@@ -2104,8 +2254,7 @@ static void notify_existing_socket_show(const char *sock_path) {
   addr.sun_family = AF_UNIX;
   strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1);
   if (connect(cfd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
-    static const char msg[] = "show\n";
-    size_t total = sizeof(msg) - 1;
+    size_t total = strlen(msg);
     size_t sent = 0;
     while (sent < total) {
       ssize_t n = send(cfd, msg + sent, total - sent, MSG_NOSIGNAL);
@@ -2119,9 +2268,184 @@ static void notify_existing_socket_show(const char *sock_path) {
     }
     char reply[32];
     ssize_t rn = recv(cfd, reply, sizeof(reply), 0);
-    (void)rn;
+    ok = sent == total && rn >= 2 && memcmp(reply, "ok", 2) == 0;
   }
   close(cfd);
+  return ok;
+}
+
+static void notify_existing_socket_show(const char *sock_path) {
+  (void)notify_existing_socket(sock_path, "show\n");
+}
+
+/* GNOME Wayland owns global shortcuts. Register an application-owned custom
+ * binding instead of grabbing an XWayland key that the compositor consumes.
+ * Never rewrite the user's window-manager shortcuts or other custom bindings. */
+#define AIH_GNOME_MEDIA "org.gnome.settings-daemon.plugins.media-keys"
+#define AIH_GNOME_CUSTOM AIH_GNOME_MEDIA ".custom-keybinding"
+#define AIH_GNOME_LIST "custom-keybindings"
+#define AIH_GNOME_NAME "AIH Launch (managed)"
+
+static gboolean same_accelerator(const char *a, const char *b) {
+  guint ka = 0, kb = 0;
+  GdkModifierType ma = 0, mb = 0;
+  return a && b && gtk_accelerator_parse(a, &ka, &ma) &&
+         gtk_accelerator_parse(b, &kb, &mb) && ka && ka == kb && ma == mb;
+}
+
+static gboolean settings_has_accelerator(GSettingsSchemaSource *source,
+                                         const char *schema_id,
+                                         const char *candidate) {
+  GSettingsSchema *schema = g_settings_schema_source_lookup(source, schema_id, TRUE);
+  if (!schema) return FALSE;
+  GSettings *settings = g_settings_new_full(schema, NULL, NULL);
+  gchar **keys = g_settings_schema_list_keys(schema);
+  gboolean occupied = FALSE;
+  for (gsize i = 0; keys[i] && !occupied; i++) {
+    GVariant *value = g_settings_get_value(settings, keys[i]);
+    if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) {
+      occupied = same_accelerator(g_variant_get_string(value, NULL), candidate);
+    } else if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING_ARRAY)) {
+      gchar **items = g_variant_dup_strv(value, NULL);
+      for (gsize j = 0; items[j] && !occupied; j++)
+        occupied = same_accelerator(items[j], candidate);
+      g_strfreev(items);
+    }
+    g_variant_unref(value);
+  }
+  g_strfreev(keys);
+  g_object_unref(settings);
+  g_settings_schema_unref(schema);
+  return occupied;
+}
+
+static gboolean gnome_binding_owned(GSettings *binding, const char *command) {
+  char *name = g_settings_get_string(binding, "name");
+  char *current = g_settings_get_string(binding, "command");
+  gboolean owned = g_strcmp0(name, AIH_GNOME_NAME) == 0 &&
+      (!command || g_strcmp0(current, command) == 0);
+  g_free(name);
+  g_free(current);
+  return owned;
+}
+
+static gboolean gnome_hotkey_setup(LauncherState *st) {
+  const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+  const char *session = g_getenv("XDG_SESSION_TYPE");
+  if (!st->sock_bound || !desktop ||
+      (!g_strrstr(desktop, "GNOME") && !g_strrstr(desktop, "gnome")) ||
+      (g_strcmp0(session, "wayland") != 0 && !g_getenv("WAYLAND_DISPLAY"))) return FALSE;
+  GSettingsSchemaSource *source = g_settings_schema_source_get_default();
+  if (!source) return FALSE;
+  GSettingsSchema *media_schema = g_settings_schema_source_lookup(source, AIH_GNOME_MEDIA, TRUE);
+  GSettingsSchema *custom_schema = g_settings_schema_source_lookup(source, AIH_GNOME_CUSTOM, TRUE);
+  if (!media_schema || !custom_schema) {
+    if (media_schema) g_settings_schema_unref(media_schema);
+    if (custom_schema) g_settings_schema_unref(custom_schema);
+    return FALSE;
+  }
+  GSettings *media = g_settings_new_full(media_schema, NULL, NULL);
+  char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, st->sock_path, -1);
+  char *path = g_strdup_printf("/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/aih-launch-%.16s/", hash);
+  g_free(hash);
+  GSettings *binding = g_settings_new_full(custom_schema, NULL, path);
+  gchar **paths = g_settings_get_strv(media, AIH_GNOME_LIST);
+  gboolean listed = g_strv_contains((const gchar * const*)paths, path);
+  gboolean ok = FALSE;
+  char *command = NULL;
+  const char *chosen = NULL;
+  const char *display = NULL;
+  if ((listed && !gnome_binding_owned(binding, NULL)) ||
+      !g_settings_is_writable(media, AIH_GNOME_LIST) ||
+      !g_settings_is_writable(binding, "name") ||
+      !g_settings_is_writable(binding, "command") ||
+      !g_settings_is_writable(binding, "binding")) goto done;
+
+  const char *candidates[] = {"<Alt>space", "<Control><Alt>space"};
+  const char *labels[] = {"Alt+Space", "Ctrl+Alt+Space"};
+  for (gsize i = 0; i < G_N_ELEMENTS(candidates); i++) {
+    gboolean busy = settings_has_accelerator(source, "org.gnome.desktop.wm.keybindings", candidates[i]) ||
+        settings_has_accelerator(source, AIH_GNOME_MEDIA, candidates[i]) ||
+        settings_has_accelerator(source, "org.gnome.shell.keybindings", candidates[i]) ||
+        settings_has_accelerator(source, "org.gnome.mutter.keybindings", candidates[i]);
+    for (gsize j = 0; paths[j] && !busy; j++) {
+      if (g_strcmp0(paths[j], path) == 0) continue;
+      GSettings *other = g_settings_new_full(custom_schema, NULL, paths[j]);
+      char *accelerator = g_settings_get_string(other, "binding");
+      busy = same_accelerator(accelerator, candidates[i]);
+      g_free(accelerator);
+      g_object_unref(other);
+    }
+    if (!busy) { chosen = candidates[i]; display = labels[i]; break; }
+  }
+  if (!chosen) goto done;
+  char *exe = g_file_read_link("/proc/self/exe", NULL);
+  if (!exe) goto done;
+  char *quoted_exe = g_shell_quote(exe);
+  char *quoted_socket = g_shell_quote(st->sock_path);
+  command = g_strdup_printf("%s --toggle-socket %s", quoted_exe, quoted_socket);
+  g_free(exe); g_free(quoted_exe); g_free(quoted_socket);
+
+  if (!g_settings_set_string(binding, "name", AIH_GNOME_NAME) ||
+      !g_settings_set_string(binding, "command", command) ||
+      !g_settings_set_string(binding, "binding", chosen)) goto done;
+  if (!listed) {
+    GPtrArray *next = g_ptr_array_new();
+    for (gsize j = 0; paths[j]; j++) g_ptr_array_add(next, paths[j]);
+    g_ptr_array_add(next, path);
+    g_ptr_array_add(next, NULL);
+    gboolean written = g_settings_set_strv(media, AIH_GNOME_LIST, (const gchar * const*)next->pdata);
+    g_ptr_array_unref(next);
+    if (!written) goto done;
+  }
+  g_settings_sync();
+  gchar **current = g_settings_get_strv(media, AIH_GNOME_LIST);
+  char *actual = g_settings_get_string(binding, "binding");
+  ok = g_strv_contains((const gchar * const*)current, path) &&
+       gnome_binding_owned(binding, command) && same_accelerator(actual, chosen);
+  g_strfreev(current);
+  g_free(actual);
+  if (ok) {
+    st->gnome_media_keys = g_object_ref(media);
+    st->gnome_binding = g_object_ref(binding);
+    st->gnome_binding_path = g_strdup(path);
+    st->gnome_binding_command = g_strdup(command);
+    char *line = g_strdup_printf("shortcut\t%s", display);
+    write_daemon_line(line);
+    g_free(line);
+  }
+done:
+  g_free(command);
+  g_strfreev(paths);
+  g_free(path);
+  g_object_unref(binding);
+  g_object_unref(media);
+  g_settings_schema_unref(custom_schema);
+  g_settings_schema_unref(media_schema);
+  return ok;
+}
+
+static void gnome_hotkey_cleanup(LauncherState *st) {
+  if (!st->gnome_media_keys || !st->gnome_binding) return;
+  if (gnome_binding_owned(st->gnome_binding, st->gnome_binding_command)) {
+    gchar **paths = g_settings_get_strv(st->gnome_media_keys, AIH_GNOME_LIST);
+    GPtrArray *next = g_ptr_array_new();
+    for (gsize i = 0; paths[i]; i++)
+      if (g_strcmp0(paths[i], st->gnome_binding_path) != 0) g_ptr_array_add(next, paths[i]);
+    g_ptr_array_add(next, NULL);
+    if (g_settings_set_strv(st->gnome_media_keys, AIH_GNOME_LIST, (const gchar * const*)next->pdata)) {
+      g_settings_reset(st->gnome_binding, "name");
+      g_settings_reset(st->gnome_binding, "command");
+      g_settings_reset(st->gnome_binding, "binding");
+      g_settings_sync();
+    }
+    g_ptr_array_unref(next);
+    g_strfreev(paths);
+  }
+  g_clear_object(&st->gnome_media_keys);
+  g_clear_object(&st->gnome_binding);
+  g_clear_pointer(&st->gnome_binding_path, g_free);
+  g_clear_pointer(&st->gnome_binding_command, g_free);
 }
 
 /* Acquires exclusive non-blocking flock on <socket>.lock before any unlink/bind.
@@ -2323,6 +2647,7 @@ static gboolean on_window_key_pressed(GtkEventControllerKey *controller,
   (void)keycode;
   LauncherState *st = (LauncherState *)user_data;
 
+  if (st->porcelain_view && !st->porcelain_failed) return FALSE;
   /* Allow Alt+Space inside the window to toggle closed even when grab wasn't active */
   if (keyval == GDK_KEY_space && (state & GDK_ALT_MASK) != 0) {
     launcher_hide(st, TRUE);
@@ -2416,6 +2741,9 @@ static void apply_css_theme(void) {
   }
   g_object_unref(provider);
 }
+
+#include "porcelain.inc"
+#include "tray.inc"
 
 static void build_window(LauncherState *st) {
   apply_css_theme();
@@ -2575,6 +2903,7 @@ static void build_window(LauncherState *st) {
   g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_window_key_pressed),
                    st);
   gtk_widget_add_controller(st->window, key_ctrl);
+  porcelain_install(st);
 }
 
 static void on_app_activate(GtkApplication *app, gpointer user_data) {
@@ -2590,10 +2919,14 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
   build_window(st);
   setup_stdin_watch(st);
   setup_control_socket(st);
+  gboolean native_shortcut = gnome_hotkey_setup(st);
 #if LAUNCHER_USE_X11
-  x11_setup_hotkey(st);
+  if (!native_shortcut) x11_setup_hotkey(st);
+#else
+  (void)native_shortcut;
 #endif
 
+  tray_setup(st);
   g_unix_signal_add(SIGINT, on_unix_signal, st);
   g_unix_signal_add(SIGTERM, on_unix_signal, st);
 
@@ -2606,10 +2939,15 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
  * ========================================================================= */
 
 int main(int argc, char **argv) {
-  (void)argc;
-  (void)argv;
-
   signal(SIGPIPE, SIG_IGN);
+  /* Desktop-owned shortcut launches a tiny socket client, not another UI. */
+  if (argc == 3 && strcmp(argv[1], "--toggle-socket") == 0) {
+    struct stat sb;
+    if (lstat(argv[2], &sb) != 0 || !S_ISSOCK(sb.st_mode) || sb.st_uid != getuid())
+      return 1;
+    return notify_existing_socket(argv[2], "toggle\n") ? 0 : 1;
+  }
+
 
   /* Force X11 GDK backend when DISPLAY is present so XGrabKey works cleanly */
   const char *display_env = g_getenv("DISPLAY");
@@ -2623,6 +2961,17 @@ int main(int argc, char **argv) {
   st.sock_fd = -1;
   st.sock_bound = FALSE;
   st.selected_index = -1;
+  const char *rank = g_getenv("AIH_LAUNCH_RELEASE_RANK");
+  if (rank) st.release_rank = g_ascii_strtoull(rank, NULL, 10);
+  st.release_key = g_strdup(g_getenv("AIH_LAUNCH_RELEASE_KEY"));
+  if (!st.release_key && st.release_rank > 0)
+    st.release_key = g_strdup_printf("%018" G_GUINT64_FORMAT "1%020d", st.release_rank, 0);
+
+  st.restore_visible = g_strcmp0(g_getenv("AIH_LAUNCH_RESTORE_VISIBLE"), "1") == 0;
+  if (st.restore_visible)
+    st.restore_query = decode_base64_utf8(g_getenv("AIH_LAUNCH_RESTORE_QUERY") ? g_getenv("AIH_LAUNCH_RESTORE_QUERY") : "");
+  g_unsetenv("AIH_LAUNCH_RESTORE_QUERY");
+  g_unsetenv("AIH_LAUNCH_RESTORE_VISIBLE");
 
   st.sock_path = resolve_socket_path();
   int lock_rc = acquire_singleton_lock(&st);
@@ -2655,6 +3004,8 @@ int main(int argc, char **argv) {
 #if LAUNCHER_USE_X11
   x11_cleanup_hotkey(&st);
 #endif
+  tray_cleanup(&st);
+  gnome_hotkey_cleanup(&st);
   cleanup_control_socket(&st);
   if (st.stdin_watch_id != 0) {
     g_source_remove(st.stdin_watch_id);
@@ -2668,6 +3019,10 @@ int main(int argc, char **argv) {
     g_string_free(st.stdin_buf, TRUE);
     st.stdin_buf = NULL;
   }
+  g_clear_pointer(&st.release_key, g_free);
+  g_clear_pointer(&st.retired_state, g_free);
+  g_clear_pointer(&st.porcelain_query, g_free);
+  g_clear_pointer(&st.restore_query, g_free);
   g_ptr_array_unref(st.filtered);
   g_ptr_array_unref(st.staging_apps);
   g_ptr_array_unref(st.apps);

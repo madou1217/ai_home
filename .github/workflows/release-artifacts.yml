@@ -21,7 +21,112 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native-acceptance:
+    uses: ./.github/workflows/launcher-acceptance.yml
+    with:
+      source_ref: ${{ github.event.inputs.tag || github.ref }}
+  launcher-linux:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build native launcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjson-glib-dev libgdk-pixbuf-2.0-dev libx11-dev
+          node scripts/package/launcher-native.js ${{ matrix.target }}
+      - name: Verify dependency and prebuilt launcher regression tests
+        run: |
+          go test ./internal/runtime/launcherd ./internal/runtime/distributioninstall
+          CGO_ENABLED=0 go test -c -o /tmp/aih-runtime-install.test ./internal/runtime/distributioninstall
+          docker run --rm -e DISPLAY=:99 -e AIH_TEST_REAL_RUNTIME_BINARY=/check/aih-launch-ui \
+            -v /tmp/aih-runtime-install.test:/check/test:ro \
+            -v "$PWD/bin/native/${{ matrix.target }}/aih-launch-ui:/check/aih-launch-ui:ro" \
+            ubuntu:24.04 /check/test -test.v -test.run '^TestLauncherRuntimeRealInstall$'
+      - name: Native launcher version and rollback gate
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11
+          CGO_ENABLED=0 go build -trimpath -o /tmp/aih-launcher-test-cli ./cmd/aih
+          arch="$(echo '${{ matrix.target }}' | cut -d- -f2)"
+          xvfb-run -a dbus-run-session -- python3 scripts/package/verify-launcher-linux.py --cli /tmp/aih-launcher-test-cli --native "bin/native/${{ matrix.target }}/aih-launch-ui" --arch "$arch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-${{ matrix.target }}
+          path: bin/native/${{ matrix.target }}/aih-launch-ui*
+          if-no-files-found: error
+  launcher-macos:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build signed macOS desktop
+        run: |
+          node scripts/package/launcher-native.js ${{ matrix.target }}
+          native="bin/native/${{ matrix.target }}/mac-desktop/AIH Translation.app/Contents/MacOS/aih-translation"
+          printf '%s\n' '{"version":1,"type":"hello"}' '{"version":1,"type":"shutdown"}' | env PATH=/nonexistent "$native" --protocol-only | tee /tmp/mac-desktop-protocol.log
+          grep -q '"ready"' /tmp/mac-desktop-protocol.log
+          COPYFILE_DISABLE=1 tar -czf /tmp/mac-desktop.tar.gz -C bin/native/${{ matrix.target }} mac-desktop mac-desktop.launcher.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher-${{ matrix.target }}
+          path: /tmp/mac-desktop.tar.gz
+          if-no-files-found: error
+  webview2-offline:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - target: win32-x64
+            link: 2124701
+          - target: win32-arm64
+            link: 2099616
+    steps:
+      - name: Download and verify Microsoft standalone runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          New-Item -ItemType Directory -Force -Path runtime | Out-Null
+          $file = 'runtime/webview2-runtime.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=${{ matrix.link }}' -OutFile $file
+          $sig = Get-AuthenticodeSignature -LiteralPath $file
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') { throw 'Invalid Microsoft runtime signature' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $file
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webview2-${{ matrix.target }}
+          path: runtime/webview2-runtime.exe
+          if-no-files-found: error
   build:
+    needs: [native-acceptance, launcher-linux, launcher-macos, webview2-offline]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -41,6 +146,40 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-darwin-arm64
+          path: /tmp/aih-mac-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-darwin-x64
+          path: /tmp/aih-mac-x64
+      - name: Restore signed macOS bundles with executable modes
+        run: |
+          mkdir -p bin/native/darwin-arm64 bin/native/darwin-x64
+          tar -xzf /tmp/aih-mac-arm64/mac-desktop.tar.gz -C bin/native/darwin-arm64
+          tar -xzf /tmp/aih-mac-x64/mac-desktop.tar.gz -C bin/native/darwin-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-linux-x64
+          path: bin/native/linux-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-linux-arm64
+          path: bin/native/linux-arm64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: webview2-win32-x64
+          path: bin/native/win32-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: webview2-win32-arm64
+          path: bin/native/win32-arm64
 
       - name: Check tag matches package version
         run: |

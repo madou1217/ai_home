@@ -120,6 +120,7 @@ function writeBuildInfo(bundleRoot, info) {
     target: targetKey(info.target),
     node: info.nodeVersion,
     built_at: new Date().toISOString(),
+    desktop_revision: info.desktopRevision || String(Date.now()),
     source_sha: info.sourceSha || '',
     web: info.web || null,
     go_core: info.goCore || null,

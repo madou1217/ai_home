@@ -127,7 +127,7 @@
   };
   originalViews.providers=()=>transport.managed()?head('INTEGRATION / MODELS','模型与路由','复用当前 WebUI 授权，Provider 密钥留在 Server。','<a class="btn primary" href="/ui/studio/translation">管理服务商与路由</a>')+
     '<section class="card settingcard">'+row('连接','使用当前 WebUI 的授权会话，无需普通 API Key。','<span class="tag neutral">'+(ready?'已授权':'等待验证')+'</span>')+
-    row('翻译方式','实时流式使用流式路由；完整结果允许使用非流式 Provider。','<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>')+
+    row('翻译方式','流式 Provider 实时显示增量；非流式 Provider 返回完整译文。完整结果模式不要求增量输出。','<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>')+
     row('服务端路由','自动模型使用已保存的路由；手动选择模型会覆盖自动路由。','<span class="muted">'+esc(String(serverSettings?.routes?.filter(r=>r.enabled).length||0))+' 条已启用</span>')+'</section>':
     head('INTEGRATION / MODELS','模型服务','使用普通 API Key 访问模型；服务商与账号配置由服务端管理。','<div class="flex">'+button('刷新模型','refreshCatalog()','refresh')+button('连接 API','openConnection()','plug','primary')+'</div>')+
     '<section class="card settingcard api-overview"><div class="settingtitle"><h3>推理连接</h3><p>OpenAI 兼容协议 · /v1/models · /v1/chat/completions</p></div>'+

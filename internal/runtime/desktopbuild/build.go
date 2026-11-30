@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/desktopversion"
 )
 
 var (
@@ -95,6 +98,13 @@ func Build(ctx context.Context, options Options) (LaunchSpec, error) {
 	if err != nil {
 		return LaunchSpec{}, err
 	}
+	if !opts.ProtocolOnly {
+		identity := desktopversion.IdentityFromRoots(opts.RepoRoot)
+		spec.Args = append(spec.Args, "--launcher-release-key", identity.Key)
+		if opts.Platform == "win32" {
+			spec.Args = append(spec.Args, "--launcher-release-rank", strconv.FormatUint(identity.Legacy, 10))
+		}
+	}
 	if opts.Mode == "full-app" {
 		spec.Args = append(spec.Args, "--full-app")
 	}
@@ -103,7 +113,12 @@ func Build(ctx context.Context, options Options) (LaunchSpec, error) {
 	}
 	spec.Env = launchEnvironment(opts.Platform)
 	if opts.Register {
-		if err := registerMac(ctx, filepath.Join(root, "AIH Translation.app")); err != nil {
+		binary := spec.File
+		if opts.Mode == "helper" && len(spec.Args) > 0 {
+			binary = spec.Args[0]
+		}
+		app := filepath.Dir(filepath.Dir(filepath.Dir(binary)))
+		if err := registerMac(ctx, app); err != nil {
 			return LaunchSpec{}, err
 		}
 	}

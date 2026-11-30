@@ -908,8 +908,11 @@ func (r *Runtime) ensureSupervisorLocked(ctx context.Context) (HostClient, error
 		// prepare 与 activate 可能落到不同进程——后者没有前者的 candidates，
 		// 于是报 plugin_generation_unknown（真机实测就是这个症状）。
 		// 因此 Windows 同样要加序号后缀，确保一次运行只有一个宿主持有该地址。
-		if socketPath == "" && seq > 1 && r.options.AIHomeDir != "" {
-			defaultSock := ResolvePluginSocket(r.options.AIHomeDir, runtime.GOOS)
+		if seq > 1 && (socketPath != "" || r.options.AIHomeDir != "") {
+			defaultSock := socketPath
+			if defaultSock == "" {
+				defaultSock = ResolvePluginSocket(r.options.AIHomeDir, runtime.GOOS)
+			}
 			if runtime.GOOS == "windows" {
 				socketPath = defaultSock + fmt.Sprintf("-r%d", seq)
 			} else {

@@ -139,7 +139,7 @@ function TranslationRoutesSection({
   return (
     <SettingSection
       title="翻译路由"
-      description="Server 执行已启用的路由；非流式 Provider 仅用于完整结果（批量），客户端识别 AIH 翻译接口后使用 Server 自动路由；仅直连模式不继承。"
+      description="Server 执行已启用的路由；流式 Provider 按增量返回，非流式 Provider 返回完整译文。操作能力由插件声明，客户端的 Server 自动路由继承此设置；仅直连模式除外。"
       status={<SettingStatusTag status={routes.length ? 'applied' : 'unset'} label={routes.length ? `已设定 ${routes.length} 条` : '未设定'} compact />}
       extra={(
         <Button appVariant="secondary" icon={<PlusOutlined />} onClick={onAdd}>
@@ -801,7 +801,7 @@ export default function TranslationWorkspace() {
     ? '正在检测原文'
     : detectedLabel || (source === AUTO_LANGUAGE ? '等待输入后自动检测' : languageLabelOf(languages, source));
   const executionTarget = bootstrap?.settings.executionTarget === 'direct-provider'
-    ? 'Provider 直连'
+    ? '本地 Provider 插件'
     : 'AIH Server';
 
   const languageIntent = resolveLanguageIntent(

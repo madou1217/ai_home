@@ -630,13 +630,24 @@ func (handler *Handler) handleDialFailure(
 		)
 		return
 	}
+	failure, err := handler.classifyDialFailure(route, response, prefix, readErr, dialErr)
 	// 跨机 aih 中继 hop 的 edge 5xx：可重试，但不写冷却。
+	// 对端明确报告账号池无号时按容量饱和返回 remote_pool_unavailable，
+	// 与真正的链路/边缘故障区分开。
 	if relayhop.IsCredential(credential) && relayhop.EdgeStatus(response) {
-		relayhop.LogUnavailable(ctx, response, "ws")
+		semantic := relayhop.EdgeSemantic
+		if err == nil && failure.IsValid() {
+			semantic = string(failure.RuntimeKind())
+			if failure.RuntimeKind() == runtimecore.FailurePoolExhausted {
+				relayhop.LogUnavailable(ctx, response, "ws", semantic)
+				writeWebSocketError(client, http.StatusServiceUnavailable, "remote_pool_unavailable", "远端账号池暂时没有可用账号")
+				return
+			}
+		}
+		relayhop.LogUnavailable(ctx, response, "ws", semantic)
 		writeWebSocketError(client, response.StatusCode, "upstream_unavailable", "上游服务暂时不可用")
 		return
 	}
-	failure, err := handler.classifyDialFailure(route, response, prefix, readErr, dialErr)
 	if err == nil && failure.IsValid() {
 		_, _ = recordCodexFailure(
 			context.Background(),

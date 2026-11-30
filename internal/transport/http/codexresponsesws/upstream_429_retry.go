@@ -892,10 +892,27 @@ func (handler *Handler) dialAndRecordHandshake(
 		}
 	}
 
+	failure, err := handler.classifyDialFailure(route, upstreamResponse, prefix, readErr, dialErr)
 	// 跨机 aih 中继 hop 的 502/503/530 是 edge/链路瞬态：返回可重试错误，
 	// 但不写账号运行态、不冷却模型，避免一次 Cloudflare 抖动放大成无号可用。
+	// 对端池子无号同样是可重试容量信号，单独标记为 remote_pool_unavailable。
 	if relayhop.IsCredential(selection.Credential()) && relayhop.EdgeStatus(upstreamResponse) {
-		relayhop.LogUnavailable(recordCtx, upstreamResponse, "ws")
+		semantic := relayhop.EdgeSemantic
+		if err == nil && failure.IsValid() {
+			semantic = string(failure.RuntimeKind())
+			if failure.RuntimeKind() == runtimecore.FailurePoolExhausted {
+				relayhop.LogUnavailable(recordCtx, upstreamResponse, "ws", semantic)
+				return wsDialOutcome{
+					wsErr: wsTerminalError{
+						valid:   true,
+						status:  http.StatusServiceUnavailable,
+						code:    "remote_pool_unavailable",
+						message: "远端账号池暂时没有可用账号",
+					},
+				}
+			}
+		}
+		relayhop.LogUnavailable(recordCtx, upstreamResponse, "ws", semantic)
 		return wsDialOutcome{
 			wsErr: wsTerminalError{
 				valid:   true,
@@ -905,7 +922,6 @@ func (handler *Handler) dialAndRecordHandshake(
 			},
 		}
 	}
-	failure, err := handler.classifyDialFailure(route, upstreamResponse, prefix, readErr, dialErr)
 	if err != nil || !failure.IsValid() {
 		return wsDialOutcome{
 			wsErr: wsTerminalError{

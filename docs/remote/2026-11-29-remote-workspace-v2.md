@@ -2341,3 +2341,61 @@ close semantics and subsequent resume must be verified against the
 installed DSH build. DSH-TUI remains a separate external bundle and is
 not covered by this ACP profile adapter. No inference, real-host test,
 deployment, OS sandbox or soak performed.
+
+
+### 2026-12-01 — OpenCode native ACP adapter
+
+Add OpenCode as an independent native Workspace harness, not as an AGY
+sub-adapter. Entry point is `aih workspace native --harness opencode`
+with an explicit OpenCode executable, account projection, model and
+execution-state directory. Optional `--opencode-effort` selects the
+advertised ACP effort option; a `provider/model/variant` model string
+is normalized to separate model and effort selections. Persistent mode
+uses `--opencode-session-id UUID` as the AIH controller ID (the actual
+OpenCode ACP session ID is checkpointed internally); `--opencode-resume`
+resumes only that committed controller/session pair.
+
+The adapter launches `opencode --print-logs acp` over stdio and requires
+OpenCode 2.4.3 or newer. The version probe is bounded and read-only; the
+persistent controller also binds the executable SHA-256 and reported
+version. ACP model and effort option IDs are `model` and `effort`.
+The shared ACP client now has an explicit PreferResume policy so this
+adapter chooses `session/resume` over `session/load` when both exist;
+existing DSH behavior remains unchanged. Resume requires exact
+session/list identity, exact workspace cwd, no additional directories,
+explicit model/effort/mode selections (when supplied) match, and advertised `session/close`. There is no
+transcript replay, prompt replay, route migration or fallback new
+session.
+
+File operations are served by the ACP filesystem capability through
+the mounted workspace root; the mount remains the authoritative remote
+filesystem, not a mirror. Terminal operations are served by the
+authority PTY host, and the adapter requires FeaturePTY rather than
+falling back to a local AWS shell. A turn is checkpointed only after
+`end_turn`, successful ACP settlement and an empty authority terminal
+queue. Interrupted or unresolved turns remain dirty and cannot resume.
+
+The adapter uses the explicitly authorized OpenCode account projection.
+It validates the private `auth.json` metadata without reading or copying
+credential contents. Project-level OpenCode config is disabled for the
+ACP process. Active global plugin, MCP, integration, tool, server or
+permission overrides are rejected; the profile config digest is bound
+into the persistent session identity. The account profile lock only
+coordinates cooperating AIH persistent controllers.
+
+This is a native-workspace integration only. It is intentionally not
+added to the external app-launcher catalog yet: that separate surface
+requires its own Node projection adapter and must not advertise an
+OpenCode launch path before that adapter exists.
+
+Evidence boundary: the authorized Mac has OpenCode 2.4.3 and its
+`opencode acp` CLI help was inspected read-only. No ACP session/new,
+session/resume, prompt, model inference, provider call, functional test,
+Linux real-host acceptance, deployment or soak was performed. The
+native adapter is compile-checked only. It remains experimental and is
+not an OS sandbox: the OpenCode process runs on the agent host with the
+authorized account's OS privileges. The existing `--ack-experimental`
+warning remains mandatory.
+
+References: https://opencode.ai/docs/cli/acp/ and
+https://opencode.ai/docs/config/.

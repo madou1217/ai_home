@@ -197,3 +197,46 @@ func validateModelSelectionWithIDs(options []acp.SessionConfigOption, model, eff
 	}
 	return nil
 }
+
+func applyModeSelection(ctx context.Context, conn *acp.ClientSideConnection, sessionID acp.SessionId, options []acp.SessionConfigOption, mode, modeOptionKey string) error {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return nil
+	}
+	selected := indexSelectOptions(options)[modeOptionKey]
+	if selected == nil {
+		return fmt.Errorf("ACP agent did not return mode option %q", modeOptionKey)
+	}
+	if !selectHasValue(selected, mode) {
+		return fmt.Errorf("ACP agent does not advertise mode %q (available: %s)", mode, strings.Join(selectValues(selected), ","))
+	}
+	if string(selected.CurrentValue) == mode {
+		return nil
+	}
+	_, err := conn.SetSessionMode(ctx, acp.SetSessionModeRequest{
+		SessionId: sessionID,
+		ModeId:    acp.SessionModeId(mode),
+	})
+	if err != nil {
+		return fmt.Errorf("ACP set session mode %q: %w", mode, err)
+	}
+	return nil
+}
+
+func validateModeSelection(options []acp.SessionConfigOption, mode, modeOptionKey string) error {
+	mode = strings.TrimSpace(mode)
+	if mode == "" {
+		return nil
+	}
+	selected := indexSelectOptions(options)[modeOptionKey]
+	if selected == nil {
+		return fmt.Errorf("ACP agent did not return persisted mode option %q", modeOptionKey)
+	}
+	if !selectHasValue(selected, mode) {
+		return fmt.Errorf("ACP agent no longer advertises persisted mode %q", mode)
+	}
+	if string(selected.CurrentValue) != mode {
+		return fmt.Errorf("persisted mode is %q, requested %q", selected.CurrentValue, mode)
+	}
+	return nil
+}

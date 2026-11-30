@@ -37,10 +37,14 @@ type Config struct {
 	// thinking-level option after session/new. Empty leaves the agent default
 	// untouched; a value the agent does not advertise fails the handshake
 	// instead of silently running a different model.
-	Model          string
-	Effort         string
+	Model  string
+	Effort string
+	// Mode selects an advertised session mode/agent through session/set_mode.
+	// Empty preserves the ACP agent's default mode.
+	Mode           string
 	ModelOptionID  string
 	EffortOptionID string
+	ModeOptionID   string
 
 	ClientName    string
 	ClientVersion string
@@ -54,8 +58,14 @@ type Config struct {
 	// RequireSessionList verifies the exact persisted session and cwd before
 	// resume, and confirms a newly created session was durably published.
 	RequireSessionList bool
+	// RequireSessionResume requires the non-replaying session/resume method.
+	RequireSessionResume bool
 	// RequireSessionClose requires an advertised session/close lifecycle method.
 	RequireSessionClose bool
+	// PreferResume selects session/resume over session/load when both are
+	// advertised. Resume preserves the existing transcript without replaying
+	// historical session/update notifications into a new client.
+	PreferResume bool
 }
 
 // Transport lets the ACP JSON-RPC stream come from a remote connector instead
@@ -178,6 +188,9 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 	if config.RequireSessionList && caps.SessionCapabilities.List == nil {
 		return fmt.Errorf("ACP agent does not advertise session/list")
 	}
+	if config.RequireSessionResume && caps.SessionCapabilities.Resume == nil {
+		return fmt.Errorf("ACP agent does not advertise session/resume")
+	}
 	if id := config.ResumeSessionID; id != "" {
 		if strings.TrimSpace(id) != id || len(id) > 512 || strings.ContainsAny(id, "\x00\r\n") {
 			return fmt.Errorf("invalid ACP resume session ID")
@@ -196,7 +209,10 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 		var options []acp.SessionConfigOption
 		modelOptionID := firstNonEmpty(config.ModelOptionID, modelOptionID)
 		effortOptionID := firstNonEmpty(config.EffortOptionID, effortOptionID)
-		if caps.LoadSession {
+		if config.PreferResume && caps.SessionCapabilities.Resume == nil {
+			return fmt.Errorf("ACP agent does not advertise session/resume")
+		}
+		if caps.LoadSession && !config.PreferResume {
 			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
 			if err != nil {
 				return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
@@ -208,12 +224,24 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 				return fmt.Errorf("ACP session/resume: %w%s", err, session.errorSuffix())
 			}
 			options = resumed.ConfigOptions
+		} else if caps.LoadSession {
+			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			if err != nil {
+				return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
+			}
+			options = loaded.ConfigOptions
 		} else {
 			return fmt.Errorf("ACP agent advertises no supported resume method")
 		}
 		if config.RequireModelMatch {
 			if err := validateModelSelectionWithIDs(options, config.Model, config.Effort, modelOptionID, effortOptionID); err != nil {
 				return fmt.Errorf("ACP persisted model selection differs: %w", err)
+			}
+		}
+		if config.Mode != "" {
+			modeOptionID := firstNonEmpty(config.ModeOptionID, "mode")
+			if err := validateModeSelection(options, config.Mode, modeOptionID); err != nil {
+				return fmt.Errorf("ACP persisted mode differs: %w", err)
 			}
 		}
 		session.sessionID = id
@@ -238,6 +266,10 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 	modelOptionID := firstNonEmpty(config.ModelOptionID, modelOptionID)
 	effortOptionID := firstNonEmpty(config.EffortOptionID, effortOptionID)
 	if err := applyModelSelectionWithIDs(handshakeCtx, conn, session.sessionID, created.ConfigOptions, config.Model, config.Effort, modelOptionID, effortOptionID); err != nil {
+		return fmt.Errorf("%w%s", err, session.errorSuffix())
+	}
+	modeOptionID := firstNonEmpty(config.ModeOptionID, "mode")
+	if err := applyModeSelection(handshakeCtx, conn, created.SessionId, created.ConfigOptions, config.Mode, modeOptionID); err != nil {
 		return fmt.Errorf("%w%s", err, session.errorSuffix())
 	}
 	return nil

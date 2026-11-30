@@ -2088,3 +2088,31 @@ helper builds passed at c1575df7 shared tree. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1532Z/harness-pty-lease-final-build.log`.
 Scoped self-review and compilation fallback; independent reviewer
 unavailable.
+
+### 2026-11-30 — explicit committed Pi session persistence
+
+Optional --pi-session-id UUID enables native Pi JSONL; --pi-resume
+requires exact prior committed UUID. Default remains ephemeral.
+Mac Pi 1.4.0 CLI, RPC declarations and SessionManager source checked.
+Use --session-dir/--session-id for new history and exact --session
+file on resume. Native first-message lazy file creation is expected.
+Private local native-pi-session-UUID directory under existing execution
+owner lock, bound to workspace, connector, root, exec journal, mount,
+account path, executable path, provider and model. Publish dirty
+intent before startup and prompt. Require successful settled turn,
+idle exact session/model/file, no pending or active authority jobs,
+complete bounded native JSONL, validated header and SHA-256, file
+sync and atomic manifest replacement plus directory sync.
+Resume checks digest, size and message count, refuses history changes,
+dirty or empty history. No prompt replay, imported history or
+automatic repair. A close without direct-child exit proof marks dirty.
+History may contain sensitive data; directory private and file 0600.
+64 MiB total and 8 MiB line limits; O(history size) hash on commit.
+Same-UID processes and detached descendants not isolated. Runtime
+compaction, durability, abrupt restart and actual Linux Pi behavior
+not verified. No inference, deployment, functional test or soak.
+Final four builds passed at 7968d709, log:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1549Z/pi-session-final-build.log`.
+Previous commit request timed out without execution; recovered by
+inspecting unchanged scoped worktree before committing. Scoped
+self-review/build fallback; independent review unavailable.

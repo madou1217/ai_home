@@ -27,11 +27,12 @@ var nativePiExtension []byte
 
 // NativePiConfig takes an already-authorized dedicated Pi profile.
 // The caller selects the model provider independently from the Pi harness.
-// This first adapter is an explicit no-session RPC mode, not a TUI or
-// a claim of OS isolation or provider session resume.
+// Explicit persistent session IDs are optional; no automatic replay or TUI.
 type NativePiConfig struct {
 	ExecStateDir                                                string
 	RecoverJobs                                                 bool
+	SessionID                                                   string
+	ResumeSession                                               bool
 	Workspace, Mountpoint, AccountHome, Binary, Provider, Model string
 	Approve                                                     Approve
 	Output, Diagnostics                                         io.Writer
@@ -49,6 +50,9 @@ func (a piAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	cfg := a.cfg
+	if (cfg.SessionID != "" && (!validLaunchID(cfg.SessionID) || cfg.ExecStateDir == "")) || (cfg.ResumeSession && cfg.SessionID == "") {
+		return errors.New("explicit Pi session UUID and private execution state required")
+	}
 	if !filepath.IsAbs(cfg.AccountHome) || !filepath.IsAbs(cfg.Binary) || !safePiName(cfg.Provider) || !safePiName(cfg.Model) || cfg.Output == nil || cfg.Diagnostics == nil {
 		return errors.New("explicit Pi executable, authorized private profile, provider and model required")
 	}
@@ -108,6 +112,8 @@ type piRPCSession struct {
 	ctx              context.Context
 	cancel           context.CancelFunc
 	bridge           *NativeCommandBridge
+	persistence      *piSessionStore
+	host             *AuthorityTerminalHost
 	extension, ready string
 	input, output    *os.File
 	frames           chan json.RawMessage
@@ -153,7 +159,7 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 		cancel()
 		return nil, err
 	}
-	s := &piRPCSession{ctx: lifetime, cancel: cancel, bridge: bridge, extension: filepath.Join(bridge.dir, "native-pi.ts"), ready: filepath.Join(bridge.dir, "ready"), frames: make(chan json.RawMessage, 16), done: make(chan struct{}), readDone: make(chan struct{}), sink: cfg.Output}
+	s := &piRPCSession{ctx: lifetime, cancel: cancel, bridge: bridge, extension: filepath.Join(bridge.dir, "native-pi.ts"), ready: filepath.Join(bridge.dir, "ready"), frames: make(chan json.RawMessage, 16), done: make(chan struct{}), readDone: make(chan struct{}), sink: cfg.Output, host: w.Terminals()}
 	started := false
 	success := false
 	defer func() {
@@ -171,9 +177,18 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 				_ = os.Remove(s.extension)
 				_ = os.Remove(s.ready)
 				bridge.Close()
+				if s.persistence != nil {
+					retErr = errors.Join(retErr, s.persistence.root.Close())
+				}
 			}
 		}
 	}()
+	if cfg.SessionID != "" {
+		s.persistence, err = openPiSessionStore(w, cfg, home, binary)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err = os.WriteFile(s.extension, nativePiExtension, 0600); err != nil {
 		return nil, err
 	}
@@ -192,7 +207,12 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 	s.output = outRead
 	// No ambient account tokens, user-supplied flags, project extensions,
 	// MCP servers, or built-in Bash admission before our ready receipt.
-	args := []string{"-C", w.Root(), "--", binary, "--mode", "rpc", "--no-session", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--tools", "read,edit,write", "--extension", s.extension, "--provider", cfg.Provider, "--model", cfg.Model}
+	args := []string{"-C", w.Root(), "--", binary, "--mode", "rpc", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--tools", "read,edit,write", "--extension", s.extension, "--provider", cfg.Provider, "--model", cfg.Model}
+	if s.persistence == nil {
+		args = append(args, "--no-session")
+	} else {
+		args = append(args, s.persistence.args()...)
+	}
 	command := exec.CommandContext(lifetime, "/usr/bin/env", args...)
 	command.Dir = "/"
 	command.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "PI_CODING_AGENT_DIR=" + home, "LANG=C.UTF-8", "AIH_NATIVE_ROOT=" + w.Root(), "AIH_NATIVE_SOCKET=" + bridge.socket, "AIH_NATIVE_READY_FILE=" + s.ready, "AIH_NATIVE_READY_NONCE=" + nonce}
@@ -212,11 +232,7 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 	go func() { <-lifetime.Done(); _ = s.input.Close(); _ = s.output.Close() }()
 	boot, stop := context.WithTimeout(lifetime, 30*time.Second)
 	defer stop()
-	var state struct {
-		Model                     *struct{ ID, Provider string }
-		IsStreaming, IsCompacting *bool
-		PendingMessageCount       *int
-	}
+	var state piIdleState
 	if err = s.getState(boot, &state); err != nil {
 		return nil, err
 	}
@@ -225,8 +241,13 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 		return nil, errors.New("invalid native Pi readiness receipt")
 	}
 	proof, err := os.ReadFile(s.ready)
-	if err != nil || string(proof) != nonce || state.Model == nil || state.Model.ID != cfg.Model || state.Model.Provider != cfg.Provider || state.IsStreaming == nil || state.IsCompacting == nil || state.PendingMessageCount == nil || *state.IsStreaming || *state.IsCompacting || *state.PendingMessageCount != 0 {
+	if err != nil || string(proof) != nonce || !state.idle(cfg.Provider, cfg.Model) {
 		return nil, errors.New("native Pi readiness, model or idle state not confirmed")
+	}
+	if s.persistence != nil {
+		if err = s.persistence.settle(state, false); err != nil {
+			return nil, err
+		}
 	}
 	success = true
 	return s, nil
@@ -302,6 +323,10 @@ func (s *piRPCSession) getState(ctx context.Context, out any) error {
 			return err
 		}
 		if r.Type != "response" {
+			switch r.Type {
+			case "agent_start", "agent_settled", "message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end", "auto_compaction_start":
+				return errors.New("unexpected active Pi event during idle-state query")
+			}
 			continue
 		}
 		if r.ID != id || r.Command != "get_state" || !r.Success {
@@ -329,6 +354,14 @@ func (s *piRPCSession) prompt(ctx context.Context, text string) (retErr error) {
 			s.cancel()
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.persistence != nil {
+		if err := s.persistence.begin(); err != nil {
+			return err
+		}
+	}
 	id, err := s.send(ctx, "prompt", map[string]any{"message": text})
 	if err != nil {
 		return err
@@ -373,6 +406,25 @@ func (s *piRPCSession) prompt(ctx context.Context, text string) (retErr error) {
 	if lastStop != "stop" {
 		return fmt.Errorf("Pi turn did not end with a successful assistant stop: %q", lastStop)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.persistence != nil {
+		var idle piIdleState
+		if err := s.getState(ctx, &idle); err != nil {
+			return err
+		}
+		// A failed authority release must not become a resumable turn.
+		s.host.mu.Lock()
+		clean := !s.host.ownershipFailed && len(s.host.pending) == 0 && len(s.host.terminals) == 0
+		s.host.mu.Unlock()
+		if !clean {
+			return errors.New("Pi authority jobs not settled")
+		}
+		if err := s.persistence.settle(idle, true); err != nil {
+			return err
+		}
+	}
 	return ctx.Err()
 }
 func (s *piRPCSession) Close() error {
@@ -380,8 +432,10 @@ func (s *piRPCSession) Close() error {
 		s.cancel()
 		_ = s.input.Close()
 		_ = s.output.Close()
+		confirmed := false
 		select {
 		case <-s.done:
+			confirmed = true
 		case <-time.After(10 * time.Second):
 			s.closeErr = errors.New("Pi process termination unconfirmed")
 		}
@@ -393,6 +447,16 @@ func (s *piRPCSession) Close() error {
 		_ = os.Remove(s.ready)
 		_ = os.Remove(s.extension)
 		s.bridge.Close()
+		// Cancel and drain any in-progress prompt before retiring
+		// the pinned session directory and the common owner lock.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.persistence != nil {
+			if !confirmed {
+				s.closeErr = errors.Join(s.closeErr, s.persistence.markUnresolved())
+			}
+			s.closeErr = errors.Join(s.closeErr, s.persistence.root.Close())
+		}
 	})
 	return s.closeErr
 }

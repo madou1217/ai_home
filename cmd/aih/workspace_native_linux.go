@@ -119,6 +119,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
 	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
+	piSession := fs.String("pi-session-id", "", "explicit persistent Pi session UUID")
+	piResume := fs.Bool("pi-resume", false, "resume only an exact committed Pi session")
 	state := fs.String("state-dir", "", "private agent-host hook and execution ownership state directory")
 	binary := fs.String("agy", "", "absolute AGY executable")
 	helper := fs.String("bridge-helper", "", "absolute aih-remote-command executable")
@@ -133,7 +135,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
 	fs.Usage = func() {
-		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (no-session RPC mode).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (ephemeral by default; --pi-session-id UUID enables persistence; --pi-resume resumes an exact committed session).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -146,11 +148,14 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("native harness not registered")
 	}
 	if *harness == "pi" {
+		if *piResume && *piSession == "" {
+			return errors.New("--pi-resume requires --pi-session-id")
+		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*piBinary) || *piProvider == "" || *model == "" || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) {
 			return errors.New("Pi native RPC requires explicit Pi executable, provider, model, account and mount; AGY-specific flags are not supported")
 		}
-	} else if *piBinary != "" || *piProvider != "" {
-		return errors.New("--pi and --provider require --harness pi")
+	} else if *piBinary != "" || *piProvider != "" || *piSession != "" || *piResume {
+		return errors.New("Pi executable, provider and session flags require --harness pi")
 	}
 	if *harness == "claude" {
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || !filepath.IsAbs(*claudeBinary) || !filepath.IsAbs(*helper) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
@@ -242,7 +247,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativePi(runCtx, client, remoteworkspace.NativePiConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *piBinary, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Provider: *piProvider, Model: *model, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		session, err := remoteworkspace.StartNativePi(runCtx, client, remoteworkspace.NativePiConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *piBinary, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *piSession, ResumeSession: *piResume, Provider: *piProvider, Model: *model, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
 		if err != nil {
 			return err
 		}
@@ -250,7 +255,11 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			retErr = errors.Join(retErr, session.Close())
 			printNativeMountStats(runtime.stderr, session.Watch)
 		}()
-		fmt.Fprintln(runtime.stderr, "Native Pi RPC session (no persistence); type /exit to close.")
+		if *piSession == "" {
+			fmt.Fprintln(runtime.stderr, "Native Pi RPC session (no persistence); type /exit to close.")
+		} else {
+			fmt.Fprintf(runtime.stderr, "Native Pi RPC persistent session %s; type /exit to close.\n", *piSession)
+		}
 		for {
 			prompt, err := tty.ask(session.Context(), "\npi> ")
 			if errors.Is(err, io.EOF) || runCtx.Err() != nil {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lingua",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "AIH-powered translation, bilingual reading and selection tools.",
   "permissions": [
     "storage",
@@ -18,7 +18,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Lingua \u7ffb\u8bd1",
+    "default_title": "Lingua 翻译",
     "default_icon": {
       "128": "icon.png"
     }
@@ -45,13 +45,13 @@
         "default": "Ctrl+Shift+Y",
         "mac": "MacCtrl+Shift+Y"
       },
-      "description": "\u7ffb\u8bd1\u9009\u533a"
+      "description": "翻译选区"
     },
     "toggle-page": {
       "suggested_key": {
         "default": "Alt+A"
       },
-      "description": "\u7ffb\u8bd1\u6216\u8fd8\u539f\u7f51\u9875"
+      "description": "翻译或还原网页"
     }
   },
   "icons": {

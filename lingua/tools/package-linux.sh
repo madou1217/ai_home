@@ -10,9 +10,13 @@ test -x "$binary"
 "$binary" --build-info | grep -F "\"version\": \"$version\"" >/dev/null
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/128x128/apps"
+mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
 install -m 755 "$binary" "$stage/usr/bin/lingua-desktop"
-install -m 644 src/icon.png "$stage/usr/share/icons/hicolor/128x128/apps/lingua.png"
+for n in 16 24 32 48 64 128 256 512; do
+  dir="$stage/usr/share/icons/hicolor/${n}x${n}/apps"
+  mkdir -p "$dir"
+  install -m 644 "desktop/src-tauri/icons/${n}x${n}.png" "$dir/lingua.png"
+done
 cat > "$stage/DEBIAN/control" <<EOF
 Package: lingua-desktop
 Version: $version
@@ -33,7 +37,7 @@ Exec=lingua-desktop
 Icon=lingua
 Terminal=false
 Categories=Utility;
-StartupWMClass=lingua-desktop
+StartupWMClass=Lingua-desktop
 EOF
 mkdir -p "$(dirname "$out")"
 dpkg-deb --root-owner-group --build "$stage" "$out"

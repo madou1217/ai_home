@@ -812,6 +812,7 @@ final class V15LibraryInspectorView: NSView {
     statusOverlay.isHidden = false
 
     let hasSelection = !items.isEmpty
+    previewButton.setGlyph(.eye)
     previewButton.setEnabled(hasSelection)
     pinButton.setEnabled(hasSelection)
     pinButton.setActive(hasSelection && items.allSatisfy(\.pinned), animated: false)
@@ -848,6 +849,7 @@ final class V15LibraryInspectorView: NSView {
     typeLabel.stringValue = identity.displayName
     typeLabel.textColor = p.ink
 
+    previewButton.setGlyph(.eye)
     previewButton.setEnabled(true)
     pinButton.setEnabled(true)
     pinButton.setActive(item.pinned, animated: false)

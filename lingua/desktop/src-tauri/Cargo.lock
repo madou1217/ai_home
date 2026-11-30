@@ -1852,12 +1852,15 @@ dependencies = [
 
 [[package]]
 name = "lingua-desktop"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "cc",
+ "dirs",
  "futures-util",
+ "getrandom 0.3.4",
  "reqwest 0.12.28",
+ "semver",
  "serde_json",
  "tauri",
  "tauri-build",

@@ -163,10 +163,38 @@
     $('windowRecovery').hidden=true;
     windowAction=()=>{};
   }
+  let upgradeInProgress=false;
+  async function prepareUpgrade(){
+    if(!transport.native||upgradeInProgress)return;
+    upgradeInProgress=true;
+    try{
+      // Keep drafts and completed/partial output; credentials are session-only.
+      const draft={source:src,output:out,page,note:busy?'更新前已停止翻译':resultNote};
+      localStorage.setItem('lingua-studio-v1',JSON.stringify(S));
+      if(busy)cancel(false);
+      await transport.invoke('finish_upgrade',{draft});
+    }catch(error){upgradeInProgress=false;toast('更新交接失败：'+String(error?.message||error));}
+  }
   async function boot(){
     try{await transport.init();if(transport.extension){const saved=await chrome.storage.local.get('linguaPreferences');const prefs=saved.linguaPreferences;if(prefs){S.config={...defaults.config,...prefs.config};S.rules=Array.isArray(prefs.rules)?prefs.rules:[];S.glossary=Array.isArray(prefs.glossary)?prefs.glossary:[];S.theme=prefs.theme||S.theme;motionChoice=prefs.motion||motionChoice;}}}catch(e){toast('初始化失败：'+e.message);}
-    applyMotion();applyPlatform();applyTheme();go(transport.extension?'extension':'translate');connectionState('正在连接…',false);await refresh();
+    let firstPage=transport.extension?'extension':'translate';
+    if(transport.native){
+      try{const draft=await transport.invoke('take_upgrade_draft');if(draft){
+        src=typeof draft.source==='string'?draft.source:'';
+        out=typeof draft.output==='string'?draft.output:'';
+        resultNote=typeof draft.note==='string'?draft.note:'等待翻译';
+        if(Object.hasOwn(names,draft.page))firstPage=draft.page;
+      }}catch(e){toast('恢复工作区失败：'+String(e?.message||e));}
+    }
+    applyMotion();applyPlatform();applyTheme();go(firstPage);connectionState('正在连接…',false);
+    if(transport.native){
+      // Wait for the first actual layout and paint before presenting the window.
+      let shown=false;const show=()=>{if(shown)return;shown=true;void transport.invoke('window_ready').catch(()=>{});};requestAnimationFrame(show);
+      // Hidden WebViews may throttle requestAnimationFrame.
+      setTimeout(show,250);
+    }
+    await refresh();
   }
-  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged};
+  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade};
   boot();
 })();

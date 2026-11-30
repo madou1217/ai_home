@@ -29,7 +29,7 @@ const shadowCSS=(sharedTokens+'\n'+quickCss+'\n'+quickTypography.replace(/@font-
  .replace(/html\[data-surface=quick\]/g,':host')
  .replace(/body\{/g,':host{')
  .replace(/"AIH Inter"/g,'"Lingua UI Latin"').replace(/"AIH CJK"/g,'"Lingua UI CJK"')
- +'\n:host{display:block;position:fixed;pointer-events:auto;box-sizing:border-box;padding:4px;background:transparent;height:min(305px,calc(100vh - 24px));width:min(420px,calc(100vw - 24px));overflow:visible} :host(.expanded){height:min(365px,calc(100vh - 24px));width:min(480px,calc(100vw - 24px))} .floating{box-shadow:0 20px 54px #29244524,0 4px 12px #29244514} .popup-head{cursor:default}';
+ +'\n:host{display:block;position:fixed;pointer-events:auto;box-sizing:border-box;padding:0;background:transparent;height:min(305px,calc(100vh - 24px));width:min(420px,calc(100vw - 24px));overflow:visible} :host(.expanded){height:min(365px,calc(100vh - 24px));width:min(480px,calc(100vw - 24px))} .floating{box-shadow:0 20px 54px #29244524,0 4px 12px #29244514} .popup-head{cursor:default}';
 const sharedController=await readFile(join(root,'src/quick.js'),'utf8');
 const selectionBundle='globalThis.LinguaSelectionAssets='+JSON.stringify({markup:quickMarkup,css:shadowCSS})+';\n'+sharedController;
 for(const target of ['extension','firefox']){

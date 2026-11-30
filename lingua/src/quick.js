@@ -36,13 +36,13 @@
   put($('message'),failure?'':s.message||'');
   put($('status'),({loading:'正在连接',streaming:'正在翻译',done:'已完成',error:'未完成',cancelled:'已停止',confirmation:'待确认'})[s.status]||'');
   $('dot').className='dot '+(busy?'busy':s.status);$('stop').hidden=!busy;$('retry').hidden=busy||!s.source||failure||!['error','cancelled'].includes(s.status);
-  $('replace').hidden=!s.canReplace;$('replace').disabled=!s.output||busy;put($('replace'),s.replacementApplied?'撤回替换':'替换');$('settings').hidden=!s.canSettings;$('history').hidden=!s.canHistory;$('copy').disabled=!s.output;$('workbench').disabled=!s.source;$('speak').disabled=!s.output||!('speechSynthesis'in window);
+  $('replace').hidden=!s.canReplace;$('replace').disabled=!s.output||busy;put($('replace'),s.replacementApplied?'撤回替换':'替换');$('settings').hidden=!s.canSettings;$('history').hidden=!s.canHistory;$('copy').disabled=!s.output;$('speak').disabled=!s.output||!('speechSynthesis'in window);
   root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===mode)));
  }
  function apply(s){
   const changed=state?.revision!==s.revision,wasOpen=opened;state=s;appearance();clearTimeout(timer);
   if(!s.visible){opened=false;closing=-1;menuClose();stopSpeech();surface.className='floating';return;}
-  if(changed){closing=-1;menuClose();stopSpeech();clearTimeout(copyTimer);put($('copy'),'复制');if(!wasOpen)mode=s.original?'both':'result';}
+  if(changed){closing=-1;menuClose();stopSpeech();clearTimeout(copyTimer);put($('copy'),'复制译文');if(!wasOpen)mode=s.original?'both':'result';}
   if(closing===s.revision)return;
   opened=true;render();
   if(changed){const revision=s.revision;surface.classList.add('steady');{
@@ -66,14 +66,14 @@
  function menuClose(focus=false){if(!menu)return;const {el,anchor}=menu;menu=null;el.remove();anchor.setAttribute('aria-expanded','false');anchor.removeAttribute('aria-controls');if(focus)anchor.focus({preventScroll:true});}
  function openMenu(anchor,options,current,onPick){
   if(menu?.anchor===anchor){menuClose(true);return;}menuClose();
-  const el=document.createElement('div');el.className='menu';const input=document.createElement('input');input.placeholder='搜索…';input.setAttribute('aria-label','搜索选项');
+  const el=document.createElement('div');el.className='menu';const input=document.createElement('input');input.placeholder=anchor===$('model')?'搜索模型…':'搜索语言…';input.setAttribute('aria-label','搜索选项');input.setAttribute('autocomplete','off');input.setAttribute('spellcheck','false');
   const list=document.createElement('div');list.className='menu-list';list.setAttribute('role','listbox');list.id='quick-options';el.append(input,list);
   function draw(){list.replaceChildren();for(const item of options.filter(x=>x.label.toLowerCase().includes(input.value.toLowerCase()))){const b=document.createElement('button');b.setAttribute('role','option');b.setAttribute('aria-selected',String(item.id===current));b.textContent=item.label;if(item.id===current)b.insertAdjacentHTML('beforeend',icon('check'));b.onclick=()=>{menuClose(true);onPick(item);};list.append(b);}if(!list.children.length){const p=document.createElement('div');p.className='menu-empty';p.textContent='没有匹配项';list.append(p);}}
   input.addEventListener('input',draw);draw();surface.append(el);
   const a=anchor.getBoundingClientRect(),p=surface.getBoundingClientRect(),below=p.bottom-a.bottom-8,above=a.top-p.top-8,up=below<130&&above>below;
-  el.style.maxHeight=Math.max(70,up?above:below)+'px';el.style.width=Math.min(p.width-12,anchor===$('model')?300:190)+'px';el.style.left=Math.max(5,Math.min(p.width-el.offsetWidth-5,a.left-p.left))+'px';
+  el.style.maxHeight=Math.max(72,up?above:below)+'px';el.style.width=Math.min(p.width-16,anchor===$('model')?320:216)+'px';el.style.left=Math.max(8,Math.min(p.width-el.offsetWidth-8,a.left-p.left))+'px';
   el.style.top=(up?Math.max(4,a.top-p.top-el.offsetHeight-4):a.bottom-p.top+4)+'px';menu={el,anchor};anchor.setAttribute('aria-expanded','true');anchor.setAttribute('aria-controls',list.id);input.focus();
-  el.addEventListener('keydown',e=>{const all=[...list.querySelectorAll('button')],i=all.indexOf(root.activeElement);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();all[e.key==='Home'?0:e.key==='End'?all.length-1:e.key==='ArrowDown'?Math.min(all.length-1,i+1):Math.max(0,i-1)]?.focus();}if(e.key==='Enter'&&root.activeElement===input){e.preventDefault();all[0]?.click();}if(e.key==='Tab')menuClose();});
+  el.addEventListener('keydown',e=>{const all=[...list.querySelectorAll('button')],i=all.indexOf(root.activeElement);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();all[e.key==='Home'?0:e.key==='End'?all.length-1:e.key==='ArrowDown'?Math.min(all.length-1,i+1):Math.max(0,i-1)]?.focus({preventScroll:false});}if(e.key==='Enter'&&root.activeElement===input){e.preventDefault();all[0]?.click();}if(e.key==='Tab')menuClose();});
  }
  const languageOptions=Object.entries(labels).map(([id,label])=>({id,label}));
  $('from').onclick=()=>openMenu($('from'),languageOptions,state.from,item=>command('quick_choose',{choice:{from:item.id}}));
@@ -86,13 +86,13 @@
  listen(root,'pointerdown',e=>{if(menu&&!menu.el.contains(e.target)&&!menu.anchor.contains(e.target))menuClose();});
  listen(window,'resize',()=>menuClose());
  listen(window,'blur',()=>menuClose());
- $('stop').onclick=()=>command('quick_cancel');$('retry').onclick=()=>command('quick_retry');$('workbench').onclick=()=>command('quick_workbench');
+ $('stop').onclick=()=>command('quick_cancel');$('retry').onclick=()=>command('quick_retry');
  $('recover').onclick=()=>{if(state.status==='confirmation')command('quick_override');else if(!state.source&&state.permission==='required')invoke('quick_authorize').catch(report);else if(state.source)command('quick_retry');else invoke('quick_clipboard').catch(report);};
  $('fallback').onclick=()=>{if(state.status==='confirmation')void close();else invoke('quick_clipboard').catch(report);};
  $('settings').onclick=()=>command('quick_settings');
  $('history').onclick=()=>openMenu($('history'),(state.history||[]).map((h,i)=>({id:String(i),label:h.label})),null,item=>command('quick_history',{index:Number(item.id)}));
  $('replace').onclick=()=>command('quick_replace');
- $('copy').onclick=async()=>{const revision=state.revision;try{await invoke('clipboard_write',{text:state.output});if(state.revision!==revision)return;put($('copy'),'已复制');clearTimeout(copyTimer);copyTimer=setTimeout(()=>put($('copy'),'复制'),1000);}catch(e){report(e);}};
+ $('copy').onclick=async()=>{const revision=state.revision;try{await invoke('clipboard_write',{text:state.output});if(state.revision!==revision)return;put($('copy'),'已复制');clearTimeout(copyTimer);copyTimer=setTimeout(()=>put($('copy'),'复制译文'),1000);}catch(e){report(e);}};
  $('speak').onclick=()=>{try{stopSpeech();const u=new SpeechSynthesisUtterance(state.output);u.lang=({'zh-Hans':'zh-CN','zh-Hant':'zh-TW',ja:'ja-JP',en:'en-US',ko:'ko-KR'})[state.target]||state.target;u.onerror=()=>report('当前系统朗读服务不可用');speechSynthesis.speak(u);}catch(e){report(e);}};
  root.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{mode=b.dataset.view;render();});
  function dispose(){if(disposed)return;disposed=true;life.abort();clearTimeout(timer);clearTimeout(copyTimer);menuClose();stopSpeech();onDispose();}

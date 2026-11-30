@@ -2,7 +2,6 @@
 if(typeof importScripts==='function')importScripts('inference.js');
 const inference=globalThis.LinguaInference;
 const api=globalThis.chrome||globalThis.browser;
-let workbenchDraft=null;
 const defaults={enabled:true,auto:false,mode:'双语对照',target:'简体中文',floating:true,context:true,selection:true,selectionTrigger:'选中文字后显示按钮',selectionDelay:300,selectionMax:5000,selectionTarget:'跟随默认语言',selectionOriginal:true,selectionFont:17,selectionPosition:'自动避让',selectionContext:true,selectionCopy:false,input:false,inputTarget:'English',inputConfirm:true,subtitle:false,subtitleMode:'双语字幕',subtitleSize:'中',position:'段落下方',style:'左侧细线',color:'#465ce5',fontSize:100,viewport:true,dynamic:true,skipCode:true,skipInput:true,skipSelectors:'pre, code, [contenteditable], .notranslate',concurrency:3,timeout:60,retries:2,cache:true,cacheDays:7,maxChars:12000,privacy:true};
 const lang={'简体中文':'zh-Hans','繁體中文':'zh-Hant','English':'en','日本語':'ja','한국어':'ko','Français':'fr','Deutsch':'de','Español':'es'};
 const active=new Map(),queue=[],memory=new Map();let inFlight=0,cacheBytes=0;
@@ -120,14 +119,9 @@ api.runtime.onMessage.addListener((m,sender,reply)=>{
       let models=[];try{models=await inference.models(c.endpoint,c.key);}catch{}
       return {defaultModel:c.model,models:models.map(x=>({model:x.id,provider:'',label:x.providerLabel}))};
     }
-    if(m.type==='lingua:open-workbench'){
-      const url=sender.url||sender.tab?.url||'',p=await preferences();
-      if(!sender.tab||sender.tab.incognito||matchingRule(p.rules,url)?.action==='从不翻译'||p.config.privacy&&protectedPage(url))throw Error('当前页面禁止翻译');
-      workbenchDraft={source:String(m.source||'').slice(0,80000),output:String(m.output||'').slice(0,1000000),expires:Date.now()+30000};
-      await api.tabs.create({url:api.runtime.getURL('index.html#translate')});return {};
-    }
-    if(m.type==='lingua:take-workbench'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){
-      const d=workbenchDraft;workbenchDraft=null;return {draft:d&&d.expires>Date.now()?{source:d.source,output:d.output}:null};
+    if(m.type==='lingua:open-settings'){
+      if(!sender.tab||sender.tab.incognito)throw Error('当前页面禁止此操作');
+      await api.tabs.create({url:api.runtime.getURL('index.html#selection')});return {};
     }
     if(m.type==='lingua:cancel'){active.get((sender.tab?sender.tab.id+':':'extension:')+String(m.id||''))?.abort();return {};}
     if(m.type==='lingua:clear-cache'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){memory.clear();cacheBytes=0;return {};}

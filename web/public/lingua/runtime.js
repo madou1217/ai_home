@@ -10,7 +10,6 @@
     catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
     if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
   }
-  async function receiveQuick(){const data=await transport.invoke('quick_take_workbench');if(!data)return;if(busy)cancel(false);src=String(data.source||'');out=String(data.output||'');resultNote=out?'划词译文':'等待翻译';if(page==='translate')render();else go('translate');}
   const languageCode=value=>({'zh-CN':'zh-Hans','zh-TW':'zh-Hant'})[value]||value;
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
   const selectedModel=()=>catalog.find(p=>p.name===S.model);
@@ -187,9 +186,6 @@
   async function boot(){
     try{await transport.init();if(transport.extension){const saved=await chrome.storage.local.get('linguaPreferences');const prefs=saved.linguaPreferences;if(prefs){S.config={...defaults.config,...prefs.config};S.rules=Array.isArray(prefs.rules)?prefs.rules:[];S.glossary=Array.isArray(prefs.glossary)?prefs.glossary:[];S.theme=prefs.theme||S.theme;motionChoice=prefs.motion||motionChoice;}}}catch(e){toast('初始化失败：'+e.message);}
     let firstPage=transport.extension?(location.hash==='#selection'?'selection':location.hash==='#translate'?'translate':'extension'):'translate';
-    if(transport.extension&&location.hash==='#translate'){
-      try{const r=await chrome.runtime.sendMessage({type:'lingua:take-workbench'});if(r?.draft){src=r.draft.source;out=r.draft.output;resultNote=out?'划词译文':'等待翻译';}}catch{}
-    }
     if(transport.native){
       try{const draft=await transport.invoke('take_upgrade_draft');if(draft){
         src=typeof draft.source==='string'?draft.source:'';
@@ -208,7 +204,7 @@
     if(transport.native)void syncQuick();
     await refresh();
   }
-  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,receiveQuick,isReady:()=>ready};
+  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,isReady:()=>ready};
   if(transport.extension)chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.linguaPreferences?.newValue){const p=changes.linguaPreferences.newValue;S.config={...defaults.config,...p.config};S.rules=Array.isArray(p.rules)?p.rules:[];S.glossary=Array.isArray(p.glossary)?p.glossary:[];if(['selection','extension'].includes(page))render();}});
   window.addEventListener('online',()=>{if(!ready)void refresh();});
   window.addEventListener('focus',()=>{if(!ready&&!refreshing)void refresh();});

@@ -19,7 +19,7 @@ impl Default for Config {
 struct Inner {
     config:Config, revision:u64, status:String, source:String, output:String,
     message:String, visible:bool, presented:u64, token:Option<CancellationToken>,
-    registered:bool, shortcut_error:String, window_error:String, display:Config, transfer:Option<Value>, expanded:bool, pinned:bool,
+    registered:bool, shortcut_error:String, window_error:String, display:Config, expanded:bool, pinned:bool,
 }
 #[derive(Default)]
 pub struct Quick{
@@ -55,7 +55,7 @@ pub fn install(app:&AppHandle){
     }
     match WebviewWindowBuilder::new(app,"quick",WebviewUrl::App("quick.html".into()))
         .title("Lingua · 划词翻译").inner_size(420.,305.).min_inner_size(320.,220.)
-        .visible(false).focused(false).resizable(true).decorations(true).always_on_top(false).skip_taskbar(true).build() {
+        .visible(false).focused(false).resizable(false).decorations(false).shadow(true).always_on_top(false).skip_taskbar(true).build() {
         Ok(w)=>{
             crate::window_icons::install(&w);
             crate::window_corners::install(&w);
@@ -324,17 +324,3 @@ pub fn quick_authorize(window:WebviewWindow)->Result<(),String>{popup_only(&wind
 pub async fn quick_clipboard(window:WebviewWindow,app:AppHandle)->Result<(),String>{popup_only(&window)?;capture(app,true).await}
 #[tauri::command]
 pub fn quick_drag(window:WebviewWindow)->Result<(),String>{popup_only(&window)?;window.start_dragging().map_err(|e|e.to_string())}
-
-#[tauri::command]
-pub fn quick_workbench(window:WebviewWindow,app:AppHandle,revision:u64)->Result<(),String>{
-    popup_only(&window)?;
-    let main=app.get_webview_window("main").ok_or("主工作台不可用")?;
-    {let state=app.state::<Quick>();let mut i=state.inner.lock().unwrap();if i.revision!=revision||!i.visible{return Ok(());}
-        i.transfer=Some(json!({"source":i.source,"output":i.output}));}
-    main.eval("window.LinguaRuntime?.receiveQuick()").map_err(|e|e.to_string())?;
-    hide_at(&app,Some(revision));crate::focus_window(&main);Ok(())
-}
-#[tauri::command]
-pub fn quick_take_workbench(window:WebviewWindow,state:State<'_,Quick>)->Result<Option<Value>,String>{
-    main_only(&window)?;Ok(state.inner.lock().unwrap().transfer.take())
-}

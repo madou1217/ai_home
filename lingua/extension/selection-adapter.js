@@ -8,14 +8,14 @@
    const root=node.attachShadow({mode:'closed'});const style=document.createElement('style');style.textContent=LinguaSelectionAssets.css;
    const template=document.createElement('template');template.innerHTML=LinguaSelectionAssets.markup;
    root.append(style,template.content.cloneNode(true));let closed=false,port=null,view=null;
-   let state={revision:1,visible:true,status:'loading',source:text,output:'',message:'',from:'auto',target:codes[target]||target||'zh-Hans',original:config.selectionOriginal!==false,font:Number(config.selectionFont)||17,motion,theme,expanded:false,pinned:false,model:'',provider:'',defaultModel,models:[]};
+   let state={revision:1,visible:true,status:'loading',source:text,output:'',message:'',from:'auto',target:codes[target]||target||'zh-Hans',original:config.selectionOriginal!==false,font:Number(config.selectionFont)||17,motion,theme,expanded:false,pinned:false,model:'',provider:'',defaultModel,models:[],canSettings:true};
    const refresh=()=>view?.refresh();
    function endPort(){if(port){const old=port;port=null;try{old.disconnect();}catch{}}}
    function fail(message){state.status='error';state.message=message;refresh();}
    function start(){
     endPort();state.output='';state.message='';state.status='loading';
     if(tooLong){fail('选区超过允许的翻译长度，请缩小选区。');return;}
-    if(!configured){fail('尚未配置 API Key 或模型，请打开工作台。');return;}
+    if(!configured){fail('尚未配置 API Key 或模型，请在扩展设置中配置。');return;}
     const revision=state.revision;let p;try{p=api.runtime.connect({name:'lingua:selection'});}catch{fail('扩展已更新，请刷新当前网页');return;}port=p;
     const current=()=>!closed&&port===p&&state.revision===revision;
     p.onMessage.addListener(m=>{
@@ -47,8 +47,7 @@
      case 'quick_retry':state.revision++;start();return;
      case 'quick_choose':{const choice=args.choice||{};if(choice.from!==undefined)state.from=choice.from;if(choice.target!==undefined)state.target=choice.target;if(choice.model!==undefined)state.model=choice.model;state.revision++;start();return;}
      case 'clipboard_write':await navigator.clipboard.writeText(String(args.text||''));return;
-     case 'quick_settings':await send({type:'lingua:open-workbench',source:'',output:''});return;
-     case 'quick_workbench':await send({type:'lingua:open-workbench',source:state.source,output:state.output});return;
+     case 'quick_settings':await send({type:'lingua:open-settings'});return;
      default:throw Error('当前浏览器不支持此操作');
     }
    }

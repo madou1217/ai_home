@@ -567,44 +567,43 @@ final class TranslationPanelContent: NSObject {
   }
 }
 
-// The selection entry is a circular system-material control, without a nested bezel.
+// A single, AppKit-accessible painted selection action. The browser uses
+// the same 84 x 32 geometry, semantic colors and translation glyph.
 final class TranslationTriggerButton: NSButton {
   private var hoverTracking: NSTrackingArea?
+  private var hovered = false
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let area = hoverTracking { removeTrackingArea(area) }
-    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-    addTrackingArea(area)
-    hoverTracking = area
+    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited,.activeAlways,.inVisibleRect], owner: self)
+    addTrackingArea(area); hoverTracking = area
   }
-  override func mouseEntered(with event: NSEvent) { setHovered(true) }
-  override func mouseExited(with event: NSEvent) { setHovered(false) }
-  // Pressed state: a brief scale-down so the click has physical feedback before the
-  // panel replaces the trigger.
-  override func mouseDown(with event: NSEvent) {
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = superview?.layer {
-      let press = CABasicAnimation(keyPath: "transform.scale")
-      press.fromValue = 1
-      press.toValue = 0.9
-      press.duration = 0.08
-      press.autoreverses = true
-      layer.add(press, forKey: "press")
+  override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+  override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+  override func highlight(_ flag: Bool) { super.highlight(flag); needsDisplay = true }
+  override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+  override func draw(_ dirtyRect: NSRect) {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      let shape = NSBezierPath(roundedRect: bounds.insetBy(dx:0.5,dy:0.5),xRadius:10,yRadius:10)
+      (isHighlighted || hovered ? TranslationPalette.tint : TranslationPalette.surface).setFill()
+      shape.fill()
+      TranslationPalette.line.setStroke(); shape.lineWidth = 1; shape.stroke()
+      let tile = NSRect(x:8,y:6,width:20,height:20)
+      TranslationPalette.tint.setFill()
+      NSBezierPath(roundedRect:tile,xRadius:6,yRadius:6).fill()
+      let path = NSBezierPath()
+      path.lineWidth = 1.25; path.lineCapStyle = .round; path.lineJoinStyle = .round
+      // Translation glyph; native coordinate system is bottom-up.
+      path.move(to:NSPoint(x:12,y:21));path.line(to:NSPoint(x:21,y:21))
+      path.move(to:NSPoint(x:16.5,y:23));path.line(to:NSPoint(x:16.5,y:21))
+      path.move(to:NSPoint(x:14,y:21));path.curve(to:NSPoint(x:21,y:13),controlPoint1:NSPoint(x:14,y:17),controlPoint2:NSPoint(x:18,y:14))
+      path.move(to:NSPoint(x:19,y:21));path.curve(to:NSPoint(x:12,y:13),controlPoint1:NSPoint(x:19,y:17),controlPoint2:NSPoint(x:15,y:14))
+      path.move(to:NSPoint(x:19,y:10));path.line(to:NSPoint(x:23,y:19));path.line(to:NSPoint(x:26,y:10))
+      path.move(to:NSPoint(x:20.5,y:13));path.line(to:NSPoint(x:25,y:13))
+      TranslationPalette.accent.setStroke();path.stroke()
+      let title = NSAttributedString(string:"翻译",attributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium),.foregroundColor:TranslationPalette.accent])
+      title.draw(at:NSPoint(x:34,y:(bounds.height-title.size().height)/2))
     }
-    super.mouseDown(with: event)
-  }
-  private func setHovered(_ value: Bool) {
-    wantsLayer = true
-    layer?.cornerRadius = 14
-    layer?.cornerCurve = .continuous
-    let color = (value ? TranslationPalette.tint : NSColor.clear).cgColor
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      let animation = CABasicAnimation(keyPath: "backgroundColor")
-      animation.fromValue = layer?.presentation()?.backgroundColor ?? layer?.backgroundColor
-      animation.toValue = color
-      animation.duration = 0.14
-      layer?.add(animation, forKey: "hover")
-    }
-    layer?.backgroundColor = color
   }
 }
 
@@ -725,6 +724,11 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
     super.init(frame:.zero)
     bridge.owner = self
     webView.navigationDelegate = self
+    wantsLayer = true
+    layer?.cornerRadius = 14
+    layer?.cornerCurve = .continuous
+    layer?.masksToBounds = true
+    webView.underPageBackgroundColor = .clear
     webView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(webView)
     NSLayoutConstraint.activate([webView.leadingAnchor.constraint(equalTo:leadingAnchor),webView.trailingAnchor.constraint(equalTo:trailingAnchor),webView.topAnchor.constraint(equalTo:topAnchor),webView.bottomAnchor.constraint(equalTo:bottomAnchor)])

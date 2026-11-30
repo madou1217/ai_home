@@ -137,7 +137,10 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 	if len(args) >= 2 && args[1] == "acp" {
 		return true, runAGYACPCommand(ctx, args[2:], runtime)
 	}
-	if len(args) < 3 || args[1] != "session" || args[2] == "--help" || args[2] == "-h" {
+	if len(args) < 2 || args[1] != "session" {
+		return false, nil
+	}
+	if len(args) < 3 || args[2] == "--help" || args[2] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, agySessionUsage)
 		return true, nil
 	}

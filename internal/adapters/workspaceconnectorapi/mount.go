@@ -16,6 +16,33 @@ func (client *Client) MountRead(ctx context.Context, workspaceID, operation stri
 	if workspaceID == "" || !p.IsMountReadOperation(operation) {
 		return errors.New("invalid read-only mount operation")
 	}
+	return client.mountRPC(ctx, workspaceID, operation, input, output)
+}
+
+// MountWrite is available only with explicit native enrollment and connector
+// capability negotiation. This is the authenticated management transport.
+func (client *Client) MountWrite(ctx context.Context, workspaceID, operation string, input, output any) error {
+	if workspaceID == "" || !p.IsMountWriteOperation(operation) {
+		return errors.New("invalid mount write operation")
+	}
+	return client.mountRPC(ctx, workspaceID, operation, input, output)
+}
+
+// Call exposes only the structured command/approval plane used by native ACP.
+func (client *Client) Call(ctx context.Context, workspaceID, operation string, input any) (json.RawMessage, error) {
+	switch operation {
+	case p.OperationRemoteExecStart, p.OperationListApprovals, p.OperationDecideApproval, p.OperationWatchJob, p.OperationInterruptJob:
+	default:
+		return nil, errors.New("operation outside native command plane")
+	}
+	var out json.RawMessage
+	err := client.mountRPC(ctx, workspaceID, operation, input, &out)
+	return out, err
+}
+func (client *Client) mountRPC(ctx context.Context, workspaceID, operation string, input, output any) error {
+	if workspaceID == "" {
+		return errors.New("workspace ID required")
+	}
 	body, err := json.Marshal(map[string]any{"operation": operation, "payload": input})
 	if err != nil {
 		return err

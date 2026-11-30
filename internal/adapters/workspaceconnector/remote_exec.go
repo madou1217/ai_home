@@ -149,6 +149,10 @@ func (manager *jobManager) startStructured(id string, r p.RemoteExecStartRequest
 		return out, err
 	}
 	meta := jobMeta{ID: id, Executable: r.Executable, Args: r.Args, Cwd: cwd, TimeoutMS: r.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
+	if manager.isolationIdentity != "" {
+		meta.IsolationRoot = manager.files.sandbox.root
+		meta.IsolationIdentity = manager.isolationIdentity
+	}
 	metaPath := filepath.Join(dir, "meta.json")
 	if err := writeJSONFile(metaPath, meta); err != nil {
 		return out, err

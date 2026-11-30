@@ -1,0 +1,498 @@
+//go:build windows
+
+package remotefs
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"golang.org/x/sys/windows"
+)
+
+var ErrAuthorityBusy = errors.New("remote filesystem authority already has a writer")
+
+type Mutator struct {
+	mu                      sync.Mutex
+	root, state, quarantine *winRoot
+	lease                   windows.Handle
+	log                     *journal.Journal
+	poisoned                bool
+	writers                 map[string]*writeDescriptor
+}
+
+func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
+	if !filepath.IsAbs(stateDir) {
+		return nil, fs.ErrInvalid
+	}
+	if err := journal.ValidatePrivateDirectory(stateDir); err != nil {
+		return nil, err
+	}
+	root, err := openWinRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	m := &Mutator{root: root, writers: make(map[string]*writeDescriptor)}
+	success := false
+	defer func() {
+		if !success {
+			_ = m.Close()
+		}
+	}()
+	state, err := openWinRoot(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	m.state = state
+	rel, err := filepath.Rel(root.name, state.name)
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+		return nil, fs.ErrPermission
+	}
+	for dir := state.name; ; dir = filepath.Dir(dir) {
+		f, e := winOpenAbsolute(dir, winAttrAccess, winShareAll)
+		if e != nil {
+			return nil, e
+		}
+		md, _, e := winMeta(f)
+		f.Close()
+		if e != nil {
+			return nil, e
+		}
+		if md.Identity == root.identity {
+			return nil, fs.ErrPermission
+		}
+		if filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	if strings.SplitN(state.identity, ":", 2)[0] != strings.SplitN(root.identity, ":", 2)[0] {
+		return nil, errors.New("NTFS journal and retained namespace must be on authority volume")
+	}
+	sum := sha256.Sum256([]byte(root.identity))
+	mutexName, _ := windows.UTF16PtrFromString("Global\\AIH.RemoteFS." + hex.EncodeToString(sum[:]))
+	lease, err := windows.CreateMutex(nil, false, mutexName)
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		if lease != 0 {
+			windows.CloseHandle(lease)
+		}
+		return nil, ErrAuthorityBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.lease = lease
+	m.log, err = journal.Open(ctx, state.name, workspaceID, root.identity)
+	if err != nil {
+		return nil, err
+	}
+	q := filepath.Join(state.name, "namespace-retained")
+	if err = os.Mkdir(q, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	if err = journal.ValidatePrivateDirectory(q); err != nil {
+		return nil, err
+	}
+	m.quarantine, err = openWinRoot(q)
+	if err != nil {
+		return nil, err
+	}
+	if strings.SplitN(m.quarantine.identity, ":", 2)[0] != strings.SplitN(root.identity, ":", 2)[0] {
+		return nil, fs.ErrPermission
+	}
+	success = true
+	return m, nil
+}
+func (m *Mutator) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.root == nil {
+		return nil
+	}
+	for _, w := range m.writers {
+		w.close()
+	}
+	m.writers = nil
+	var err error
+	if m.log != nil {
+		err = errors.Join(err, m.log.Close())
+	}
+	if m.quarantine != nil {
+		err = errors.Join(err, m.quarantine.close())
+	}
+	if m.state != nil {
+		err = errors.Join(err, m.state.close())
+	}
+	err = errors.Join(err, m.root.close())
+	m.root = nil
+	if m.lease != 0 {
+		err = errors.Join(err, windows.CloseHandle(m.lease))
+		m.lease = 0
+	}
+	return err
+}
+func (m *Mutator) rootValid() bool {
+	return m.root != nil && m.root.valid() && m.state != nil && m.state.valid()
+}
+func (m *Mutator) quarantineValid() bool { return m.quarantine != nil && m.quarantine.valid() }
+func rejectionCode(err error) string {
+	var protocol *p.ProtocolError
+	if errors.As(err, &protocol) {
+		return protocol.Code
+	}
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return p.CodePathNotFound
+	case errors.Is(err, fs.ErrExist):
+		return p.CodeVersionConflict
+	case errors.Is(err, fs.ErrPermission):
+		return p.CodePermissionDenied
+	default:
+		return p.CodeInternal
+	}
+}
+func (m *Mutator) parent(name, expected string) (*winParents, error) {
+	c, e := m.root.parent(name)
+	if e != nil {
+		return nil, e
+	}
+	md, _, e := winMeta(c.parent)
+	if e != nil || md.Identity != expected || md.Kind != "directory" {
+		c.close()
+		return nil, stale()
+	}
+	return c, nil
+}
+func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResult {
+	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
+	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	if ctx.Err() != nil {
+		return reject(p.CodeRequestTimeout)
+	}
+	if !m.rootValid() {
+		return reject(p.CodeStaleHandle)
+	}
+	parent, e := m.parent(r.Path, r.ParentIdentity)
+	if e != nil {
+		return reject(rejectionCode(e))
+	}
+	defer parent.close()
+	name := path.Base(r.Path)
+	switch r.Operation {
+	case p.MutationCreate, p.MutationMkdir:
+		return m.createWin(r, parent, name)
+	case p.MutationRename, p.MutationUnlink, p.MutationRmdir:
+		return m.namespaceWin(r, parent, name)
+	}
+	f, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+	if e != nil {
+		return reject(rejectionCode(e))
+	}
+	defer f.Close()
+	md, links, e := winMeta(f)
+	if e != nil || links != 1 || md != *r.Expected {
+		return reject(p.CodeVersionConflict)
+	}
+	out := applyWinBytes(r, f)
+	if out.State != "committed" {
+		return out
+	}
+	if e = f.Close(); e != nil {
+		return ambiguous()
+	}
+	// NTFS may defer timestamps until close: verify fresh metadata after the
+	// exclusive descriptor closes rather than returning a stale expected version.
+	fresh, e := winLookupAt(parent.parent, name)
+	if e != nil || out.Metadata == nil || fresh.Identity != out.Metadata.Identity || fresh.Size != out.Metadata.Size || !m.rootValid() {
+		return ambiguous()
+	}
+	if r.Operation == p.MutationWrite {
+		check, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+		if e != nil {
+			return ambiguous()
+		}
+		actual, links, e := winMeta(check)
+		b := make([]byte, len(r.Data))
+		n, re := check.ReadAt(b, r.Offset)
+		after, _, ae := winMeta(check)
+		ce := check.Close()
+		if e != nil || links != 1 || actual != fresh || ae != nil || after != actual || ce != nil || (re != nil && !errors.Is(re, io.EOF)) || n != len(b) || sha256.Sum256(b) != sha256.Sum256(r.Data) {
+			return ambiguous()
+		}
+	}
+	out.Metadata = &fresh
+	return out
+}
+func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
+	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	out := result(r, journal.Committed, "")
+	switch r.Operation {
+	case p.MutationWrite:
+		n, e := f.WriteAt(r.Data, r.Offset)
+		if e != nil || n != len(r.Data) {
+			return uncertain()
+		}
+		out.Written = n
+	case p.MutationTruncate:
+		if e := f.Truncate(r.Size); e != nil {
+			return uncertain()
+		}
+	case p.MutationFsync:
+	default:
+		return result(r, journal.Rejected, p.CodeInvalidPayload)
+	}
+	if e := f.Sync(); e != nil {
+		return uncertain()
+	}
+	md, links, e := winMeta(f)
+	if e != nil || links != 1 {
+		return uncertain()
+	}
+	if r.Operation == p.MutationTruncate && md.Size != r.Size {
+		return uncertain()
+	}
+	if r.Operation == p.MutationWrite {
+		b := make([]byte, len(r.Data))
+		n, e := f.ReadAt(b, r.Offset)
+		if (e != nil && !errors.Is(e, io.EOF)) || n != len(b) || sha256.Sum256(b) != sha256.Sum256(r.Data) {
+			return uncertain()
+		}
+	}
+	out.Metadata = &md
+	return out
+}
+
+var winReOpenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
+
+func flushWinDir(dir *os.File) error {
+	// ReOpenFile reopens the pinned directory object, not a path. Never
+	// downgrade a failed directory flush to success.
+	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winShareAll), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_WRITE_THROUGH))
+	if windows.Handle(h) == windows.InvalidHandle {
+		return fmt.Errorf("reopen NTFS directory for flush: %w", e)
+	}
+	defer windows.CloseHandle(windows.Handle(h))
+	return windows.FlushFileBuffers(windows.Handle(h))
+}
+func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string) p.MutationResult {
+	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
+	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH)
+	if r.Operation == p.MutationMkdir {
+		options = windows.FILE_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
+	}
+	// Native ACLs are inherited from the authority parent; POSIX mode is not
+	// an ACL translation. Reject an explicitly read-only requested mode.
+	if r.Mode&0200 == 0 {
+		return reject(p.CodeInvalidPayload)
+	}
+	f, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_CREATE, options)
+	if errors.Is(e, fs.ErrExist) {
+		return reject(p.CodeVersionConflict)
+	}
+	if e != nil {
+		return uncertain()
+	}
+	defer f.Close()
+	md, links, e := winMeta(f)
+	if e != nil || links != 1 || (r.Operation == p.MutationMkdir && md.Kind != "directory") || (r.Operation == p.MutationCreate && md.Kind != "file") {
+		return uncertain()
+	}
+	if e = f.Sync(); e != nil {
+		return uncertain()
+	}
+	if e = flushWinDir(parent.parent); e != nil {
+		return uncertain()
+	}
+	if e = f.Close(); e != nil {
+		return uncertain()
+	}
+	current, e := winLookupAt(parent.parent, name)
+	if e != nil || current.Identity != md.Identity || !m.rootValid() {
+		return uncertain()
+	}
+	out := result(r, journal.Committed, "")
+	out.Metadata = &current
+	return out
+}
+func (m *Mutator) reserveWinQuarantine(id string, md p.MountMetadata) error {
+	if !m.quarantineValid() {
+		return fs.ErrPermission
+	}
+	if _, e := winLookupAt(m.quarantine.file, id); !errors.Is(e, fs.ErrNotExist) {
+		return fs.ErrPermission
+	}
+	d, c, e := m.quarantine.open(".", winDirAccess, winShareAll, windows.FILE_DIRECTORY_FILE)
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	defer c.close()
+	entries, e := d.ReadDir(256)
+	if len(entries) >= 256 || (e != nil && !errors.Is(e, io.EOF)) {
+		return fs.ErrPermission
+	}
+	total := max(int64(0), md.Size)
+	for _, entry := range entries {
+		x, e := winLookupAt(m.quarantine.file, entry.Name())
+		if e != nil {
+			return e
+		}
+		if x.Kind == "directory" {
+			f, e := winOpenAt(m.quarantine.file, entry.Name(), winDirAccess, winShareAll, windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
+			if e != nil {
+				return e
+			}
+			n, re := f.Readdirnames(1)
+			f.Close()
+			if len(n) != 0 || (re != nil && !errors.Is(re, io.EOF)) {
+				return fs.ErrPermission
+			}
+		}
+		if x.Size < 0 || x.Size > (1<<30)-total {
+			return fs.ErrPermission
+		}
+		total += x.Size
+	}
+	if total > 1<<30 {
+		return fs.ErrPermission
+	}
+	return nil
+}
+func winSameContent(a, b p.MountMetadata) bool {
+	return a.Identity == b.Identity && a.Kind == b.Kind && a.Size == b.Size && a.Mode == b.Mode && a.ModifiedNS == b.ModifiedNS
+}
+func (m *Mutator) retainWin(id string, source, parent *os.File, expected p.MountMetadata) error {
+	if !m.quarantineValid() {
+		return fs.ErrPermission
+	}
+	if e := winRename(source, m.quarantine.file, id); e != nil {
+		return e
+	}
+	if e := errors.Join(source.Sync(), flushWinDir(parent), flushWinDir(m.quarantine.file)); e != nil {
+		return e
+	}
+	md, e := winLookupAt(m.quarantine.file, id)
+	if e != nil || !winSameContent(md, expected) {
+		return errors.New("retained NTFS object changed")
+	}
+	return nil
+}
+func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name string) p.MutationResult {
+	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
+	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH)
+	if r.Expected.Kind == "directory" {
+		options = windows.FILE_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
+	}
+	// Exclude other normal writers/deleters while the exact object is checked
+	// and moved. A reparse point or multiple hard links is never writable.
+	source, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, options)
+	if e != nil {
+		return reject(rejectionCode(e))
+	}
+	defer source.Close()
+	md, links, e := winMeta(source)
+	if e != nil || md != *r.Expected || links != 1 {
+		return reject(p.CodeVersionConflict)
+	}
+	if r.Operation == p.MutationRmdir {
+		names, re := source.Readdirnames(1)
+		if len(names) > 0 {
+			return reject("directory_not_empty")
+		}
+		if re != nil && !errors.Is(re, io.EOF) {
+			return reject(p.CodeInternal)
+		}
+	}
+	if r.Operation != p.MutationRename {
+		if e = m.reserveWinQuarantine(r.ID, md); e != nil {
+			return reject(rejectionCode(e))
+		}
+		if e = m.retainWin(r.ID, source, parent.parent, md); e != nil {
+			return uncertain()
+		}
+		if _, e = winLookupAt(parent.parent, name); !errors.Is(e, fs.ErrNotExist) {
+			return uncertain()
+		}
+		if r.Operation == p.MutationRmdir {
+			d, e := winOpenAt(m.quarantine.file, r.ID, winDirAccess, winShareAll, windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
+			if e != nil {
+				return uncertain()
+			}
+			names, re := d.Readdirnames(1)
+			d.Close()
+			if len(names) > 0 || (re != nil && !errors.Is(re, io.EOF)) {
+				return uncertain()
+			}
+		}
+		if !m.rootValid() {
+			return uncertain()
+		}
+		return result(r, journal.Committed, "")
+	}
+	dest, e := m.parent(r.Destination, r.DestinationParentIdentity)
+	if e != nil {
+		return reject(rejectionCode(e))
+	}
+	defer dest.close()
+	dn := path.Base(r.Destination)
+	if r.DestinationExpected != nil {
+		old, e := winOpenAt(dest.parent, dn, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+		if e != nil {
+			return reject(rejectionCode(e))
+		}
+		defer old.Close()
+		oldMD, n, e := winMeta(old)
+		if e != nil || n != 1 || oldMD != *r.DestinationExpected || oldMD.Identity == md.Identity {
+			return reject(p.CodeVersionConflict)
+		}
+		if e = m.reserveWinQuarantine(r.ID, oldMD); e != nil {
+			return reject(rejectionCode(e))
+		}
+		// NTFS does not provide POSIX atomic exchange. Retain the exact old
+		// object first, then publish without replacement. A competing publisher
+		// causes an ambiguous result, never destruction of its file.
+		if e = m.retainWin(r.ID, old, dest.parent, oldMD); e != nil {
+			return uncertain()
+		}
+	} else {
+		if _, e = winLookupAt(dest.parent, dn); e == nil {
+			return reject(p.CodeVersionConflict)
+		} else if !errors.Is(e, fs.ErrNotExist) {
+			return reject(rejectionCode(e))
+		}
+	}
+	if e = winRename(source, dest.parent, dn); e != nil {
+		return uncertain()
+	}
+	if e = errors.Join(source.Sync(), flushWinDir(parent.parent), flushWinDir(dest.parent)); e != nil {
+		return uncertain()
+	}
+	if e = source.Close(); e != nil {
+		return uncertain()
+	}
+	if _, e = winLookupAt(parent.parent, name); !errors.Is(e, fs.ErrNotExist) {
+		return uncertain()
+	}
+	current, e := winLookupAt(dest.parent, dn)
+	if e != nil || current.Identity != md.Identity || current.Size != md.Size || !m.rootValid() {
+		return uncertain()
+	}
+	out := result(r, journal.Committed, "")
+	out.Metadata = &current
+	return out
+}

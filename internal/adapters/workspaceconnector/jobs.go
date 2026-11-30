@@ -34,13 +34,15 @@ const (
 // no json tags: the spool is private to this package and never crosses the
 // connector protocol.
 type jobMeta struct {
-	ID         string
-	Command    string
-	Executable string
-	Args       []string
-	Cwd        string
-	TimeoutMS  int
-	CreatedAt  int64
+	ID                string
+	Command           string
+	Executable        string
+	Args              []string
+	Cwd               string
+	TimeoutMS         int
+	CreatedAt         int64
+	IsolationRoot     string
+	IsolationIdentity string
 }
 
 type jobStatus struct {
@@ -57,9 +59,10 @@ type jobStatus struct {
 // jobManager keeps jobs in a spool directory so they survive connector
 // restarts. The command itself runs in a detached runner process.
 type jobManager struct {
-	files      *filesystem
-	stateDir   string
-	executable string
+	files             *filesystem
+	stateDir          string
+	executable        string
+	isolationIdentity string
 }
 
 func newJobManager(files *filesystem, stateDir, executable string) *jobManager {

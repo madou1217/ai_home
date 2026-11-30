@@ -25,7 +25,7 @@ import (
 )
 
 const bridgeRequestLimit = 128 * 1024
-const bridgeOutputLimit = 512 * 1024
+const bridgeOutputLimit = 2 * 1024 * 1024
 const bridgeTicketLimit = 64
 const bridgeLifetime = 2 * time.Minute
 

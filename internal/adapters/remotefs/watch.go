@@ -22,24 +22,25 @@ const watchDirLimit = 4096
 // overflow or topology gap demands whole-cache invalidation. It does not
 // claim Linux inotify event synthesis or a lossless filesystem audit log.
 type Watch struct {
-	mu         sync.Mutex
-	root       string
-	rootInfo   os.FileInfo
-	source     *fsnotify.Watcher
-	dirs       map[string]bool
-	generation string
-	seq        uint64
-	floor      uint64
-	events     []p.MountWatchEvent
-	notify     chan struct{}
-	done       chan struct{}
-	closeOnce  sync.Once
-	unhealthy  bool
+	mu          sync.Mutex
+	root        string
+	rootInfo    os.FileInfo
+	source      *fsnotify.Watcher
+	dirs        map[string]bool
+	generation  string
+	seq         uint64
+	floor       uint64
+	events      []p.MountWatchEvent
+	notify      chan struct{}
+	done        chan struct{}
+	closeOnce   sync.Once
+	unhealthy   bool
+	resetReason string
 }
 
 func NewWatch(rootPath string) (*Watch, error) {
 	if !MountSupported() {
-		return nil, errors.New("remote watch requires macOS or Linux")
+		return nil, errors.New("remote watch requires a supported native authority")
 	}
 	rootPath, err := filepath.EvalSymlinks(rootPath)
 	if err != nil {
@@ -111,23 +112,25 @@ func (w *Watch) signal() {
 	close(w.notify)
 	w.notify = make(chan struct{})
 }
-func (w *Watch) reset(unhealthy bool) {
+func (w *Watch) reset(unhealthy bool, reason string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.seq++
 	w.floor = w.seq
 	w.events = nil
 	w.unhealthy = unhealthy
+	w.resetReason = reason
 	w.signal()
 }
-func (w *Watch) publish(name, kind string) {
+func (w *Watch) publish(name, kind string, kinds []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.seq++
-	w.events = append(w.events, p.MountWatchEvent{Sequence: w.seq, Path: name, Kind: kind})
+	w.events = append(w.events, p.MountWatchEvent{Sequence: w.seq, Path: name, Kind: kind, Kinds: kinds})
 	if len(w.events) > watchRingLimit {
 		drop := len(w.events) - watchRingLimit
 		w.floor = w.events[drop-1].Sequence
+		w.resetReason = "ring_overflow"
 		copy(w.events, w.events[drop:])
 		w.events = w.events[:watchRingLimit]
 	}
@@ -137,7 +140,7 @@ func (w *Watch) run() {
 	defer close(w.done)
 	retry := time.NewTicker(2 * time.Second)
 	defer retry.Stop()
-	defer func() { w.reset(true) }()
+	defer func() { w.reset(true, "watch_closed") }()
 	for {
 		select {
 		case <-retry.C:
@@ -149,19 +152,19 @@ func (w *Watch) run() {
 					_ = w.source.Remove(dir)
 				}
 				w.dirs = make(map[string]bool)
-				w.reset(w.refresh() != nil)
+				w.reset(w.refresh() != nil, "registration_rebuilt")
 			}
 		case event, ok := <-w.source.Events:
 			if !ok {
 				return
 			}
 			if !w.validRoot() {
-				w.reset(true)
+				w.reset(true, "root_or_path_changed")
 				continue
 			}
 			rel, err := filepath.Rel(w.root, event.Name)
 			if err != nil || !validPath(filepath.ToSlash(rel)) || rel == ".." {
-				w.reset(true)
+				w.reset(true, "root_or_path_changed")
 				continue
 			}
 			rel = filepath.ToSlash(rel)
@@ -181,7 +184,7 @@ func (w *Watch) run() {
 					_ = w.source.Remove(dir)
 				}
 				w.dirs = make(map[string]bool)
-				w.reset(w.refresh() != nil)
+				w.reset(w.refresh() != nil, "topology_changed")
 				continue
 			}
 			kind := "change"
@@ -197,8 +200,17 @@ func (w *Watch) run() {
 			case event.Op&fsnotify.Chmod != 0:
 				kind = "chmod"
 			}
-			w.publish(rel, kind)
-		case _, ok := <-w.source.Errors:
+			kinds := make([]string, 0, 5)
+			for _, entry := range []struct {
+				op   fsnotify.Op
+				kind string
+			}{{fsnotify.Create, "create"}, {fsnotify.Write, "write"}, {fsnotify.Remove, "remove"}, {fsnotify.Rename, "rename"}, {fsnotify.Chmod, "chmod"}} {
+				if event.Op&entry.op != 0 {
+					kinds = append(kinds, entry.kind)
+				}
+			}
+			w.publish(rel, kind, kinds)
+		case sourceErr, ok := <-w.source.Errors:
 			if !ok {
 				return
 			}
@@ -206,7 +218,11 @@ func (w *Watch) run() {
 				_ = w.source.Remove(dir)
 			}
 			w.dirs = make(map[string]bool)
-			w.reset(w.refresh() != nil)
+			reason := "source_error"
+			if errors.Is(sourceErr, fsnotify.ErrEventOverflow) {
+				reason = "source_overflow"
+			}
+			w.reset(w.refresh() != nil, reason)
 		}
 	}
 }
@@ -230,6 +246,16 @@ func (w *Watch) Poll(ctx context.Context, r p.MountWatchRequest) (p.MountWatchRe
 		out := p.MountWatchResult{Generation: w.generation, Sequence: w.seq}
 		if w.unhealthy || r.Generation != w.generation || r.After < w.floor || r.After > w.seq {
 			out.Reset = true
+			switch {
+			case w.unhealthy:
+				out.ResetReason = "watch_unhealthy"
+			case r.Generation != w.generation:
+				out.ResetReason = "generation_changed"
+			case r.After > w.seq:
+				out.ResetReason = "invalid_cursor"
+			default:
+				out.ResetReason = w.resetReason
+			}
 			w.mu.Unlock()
 			return out, nil
 		}

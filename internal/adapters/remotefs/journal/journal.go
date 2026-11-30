@@ -79,8 +79,11 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if !info.IsDir() {
 		return nil, errors.New("mutation journal directory must be private")
+	}
+	if err = validatePrivate(dir, true); err != nil {
+		return nil, err
 	}
 	dbPath := filepath.Join(dir, "operations.sqlite3")
 	f, err := os.OpenFile(dbPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -95,8 +98,20 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() {
 		return nil, errors.New("mutation journal must be a private regular file")
+	}
+	if err = validatePrivate(dbPath, false); err != nil {
+		return nil, err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, e := os.Lstat(dbPath + suffix); e == nil {
+			if e = validatePrivate(dbPath+suffix, false); e != nil {
+				return nil, e
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
 	}
 	u := sqlitefile.URL(dbPath)
 	q := u.Query()

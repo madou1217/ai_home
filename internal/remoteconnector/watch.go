@@ -12,13 +12,15 @@ type MountWatchRequest struct {
 	WaitMS     int    `json:"waitMs,omitempty"`
 }
 type MountWatchEvent struct {
-	Sequence uint64 `json:"sequence"`
-	Path     string `json:"path"`
-	Kind     string `json:"kind"`
+	Sequence uint64   `json:"sequence"`
+	Path     string   `json:"path"`
+	Kind     string   `json:"kind"`
+	Kinds    []string `json:"kinds,omitempty"`
 }
 type MountWatchResult struct {
-	Generation string            `json:"generation"`
-	Sequence   uint64            `json:"sequence"`
-	Reset      bool              `json:"reset"`
-	Events     []MountWatchEvent `json:"events,omitempty"`
+	Generation  string            `json:"generation"`
+	Sequence    uint64            `json:"sequence"`
+	Reset       bool              `json:"reset"`
+	ResetReason string            `json:"resetReason,omitempty"`
+	Events      []MountWatchEvent `json:"events,omitempty"`
 }

@@ -13,7 +13,7 @@ import (
 )
 
 func validPath(path string) bool {
-	return fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00")
+	return fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00") && platformPathValid(path)
 }
 
 func metadata(info fs.FileInfo) remoteconnector.RemoteFSMetadata {

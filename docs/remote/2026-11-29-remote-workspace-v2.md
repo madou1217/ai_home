@@ -499,3 +499,41 @@ force-push, or history rewrite was performed.
   inotify behavior, audited retention cleanup, guest verification and same-workload
   VS Code Remote SSH comparison remain open. New evidence supersedes earlier
   negative native command/edit and host-platform status above.
+
+### 2026-11-30 — implementation before formal acceptance
+
+Operator stopped the prior 48-hour run after about seven minutes; logs under
+`.test-artifacts/remote-workspace-v2/soak-20261130-0441Z/` are retained, and
+the inspection automation is paused. This is an operator interruption, not a
+completed acceptance run. No replacement soak or formal live test was started.
+
+Implemented in this iteration:
+- Explicit native enrollment gate (AIH_ENABLE_NATIVE_WORKSPACE=1), separately
+  saved connector identity, native CLI, mount-only mode, and explicit hook
+  recovery. Managed hook install never overwrites an existing hook; cleanup
+  uses journal-proven identity and version, retaining recovery receipts on
+  uncertainty. The CLI requires human one-time approvals.
+- Native NTFS handle-based writable authority, volume/file identity and change
+  timestamp, no reparse-point traversal, exclusive writer sharing, durable
+  mutation journal, retained namespace, reconciliation and explicit opt-in.
+  NTFS replacement is two-step with retention, not atomic exchange; actual
+  Windows flush/power-loss and timestamp behavior still require acceptance.
+- Native CLI structured execution requires a trusted system sandbox launcher
+  (sandbox-exec on macOS; bubblewrap on Linux) and denies launch without it.
+  Isolated commands have private scratch, reduced environment and no network
+  by policy. PTY is deliberately not advertised by this CLI until its
+  separate isolation path exists. Existing experimental programmatic API
+  remains separate; this is not a guarantee against arbitrary same-UID local
+  processes, concurrent filesystem writers, or provider bypass.
+- Watch cursor stream CLI, combined event kinds and explicit reset reasons.
+  FUSE cache invalidation is not Linux kernel inotify emulation; third-party
+  inotify compatibility remains open. No file mutation is fabricated to
+  synthesize a notification.
+
+Compilation only; no new live acceptance. Ubuntu Desktop guest login still
+requires authorized access. Same-workload VS Code Remote SSH measurements
+belong to the deferred acceptance phase. The release gate stays closed:
+no assertion of full POSIX parity, universal writer serialization, isolated
+PTY, lossless cross-OS events, or completed 48-hour stability. Independent
+review unavailable in this iteration; scoped source review and compilation
+are not security/functional acceptance. No deployment or remote push.

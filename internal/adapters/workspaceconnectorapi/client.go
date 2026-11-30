@@ -115,7 +115,16 @@ func New(httpClient HTTPClient, config Config) (*Client, error) {
 }
 
 func (client *Client) CreateEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return client.createEnrollment(ctx, label, ttl, false)
+}
+func (client *Client) CreateNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return client.createEnrollment(ctx, label, ttl, true)
+}
+func (client *Client) createEnrollment(ctx context.Context, label string, ttl time.Duration, native bool) (Enrollment, error) {
 	body := map[string]any{"label": strings.TrimSpace(label)}
+	if native {
+		body["native"] = true
+	}
 	if ttl > 0 {
 		body["ttlSeconds"] = int(ttl / time.Second)
 	}

@@ -1,0 +1,250 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/remoteworkspace"
+)
+
+type nativeTTY struct {
+	f     *os.File
+	lines chan string
+	done  chan struct{}
+	mu    sync.Mutex
+}
+
+func openNativeTTY() (*nativeTTY, error) {
+	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, errors.New("native AGY requires a human-controlled terminal for approvals")
+	}
+	t := &nativeTTY{f: f, lines: make(chan string), done: make(chan struct{})}
+	go func() {
+		defer close(t.lines)
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 4096), 64*1024)
+		for scanner.Scan() {
+			select {
+			case t.lines <- scanner.Text():
+			case <-t.done:
+				return
+			}
+		}
+	}()
+	return t, nil
+}
+func (t *nativeTTY) Close() { close(t.done); _ = t.f.Close() }
+func (t *nativeTTY) ask(ctx context.Context, question string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, err := fmt.Fprint(t.f, question); err != nil {
+		return "", err
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case s, ok := <-t.lines:
+		if !ok {
+			return "", io.EOF
+		}
+		return s, nil
+	}
+}
+func (t *nativeTTY) approve(ctx context.Context, r p.ApprovalRequest) (bool, error) {
+	// Quoted display avoids control characters executing terminal sequences.
+	answer, err := t.ask(ctx, fmt.Sprintf("\nMac authority command approval\n cwd=%q\n command=%q\nType APPROVE to execute exactly once: ", r.Cwd, r.Command))
+	return answer == "APPROVE", err
+}
+func (t *nativeTTY) authorize(ctx context.Context, r acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
+	var allow string
+	for _, o := range r.Options {
+		if o.Kind == "allow_once" {
+			if allow != "" {
+				return acpclient.PermissionDecision{Cancelled: true}, nil
+			}
+			allow = o.ID
+		}
+	}
+	if allow == "" {
+		return acpclient.PermissionDecision{Cancelled: true}, nil
+	}
+	raw := string(r.ToolCall.RawInput)
+	if len(raw) > 32768 {
+		return acpclient.PermissionDecision{Cancelled: true}, nil
+	}
+	answer, err := t.ask(ctx, fmt.Sprintf("\nAGY tool approval\n tool=%q\n title=%q\n input=%q\nType APPROVE to allow once: ", r.ToolCall.Name, r.ToolCall.Title, raw))
+	if err != nil || answer != "APPROVE" {
+		return acpclient.PermissionDecision{Cancelled: true}, err
+	}
+	return acpclient.PermissionDecision{OptionID: allow}, nil
+}
+func runWorkspaceNative(ctx context.Context, args []string, runtime commandRuntime) (retErr error) {
+	fs := flag.NewFlagSet("workspace native", flag.ContinueOnError)
+	fs.SetOutput(runtime.stderr)
+	server := fs.String("server", "", "existing Server profile (AWS-local loopback endpoint)")
+	workspace := fs.String("workspace-id", "", "native enrolled workspace ID")
+	mount := fs.String("mount", "", "existing empty AWS mount directory")
+	account := fs.String("account-home", "", "explicit authorized AWS AGY account projection")
+	state := fs.String("state-dir", "", "private AWS hook ownership state directory")
+	binary := fs.String("agy", "", "absolute AGY executable")
+	helper := fs.String("bridge-helper", "", "absolute aih-remote-command executable")
+	model := fs.String("model", "", "advertised AGY model")
+	effort := fs.String("effort", "", "advertised AGY effort")
+	resume := fs.String("resume", "", "existing AGY ACP session ID")
+	mountOnly := fs.Bool("mount-only", false, "mount the authority without launching an agent or installing hooks")
+	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
+	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
+	fs.Usage = func() {
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) {
+		return errors.New("explicit native workspace, private state and --ack-experimental required")
+	}
+	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	client, profile, _, err := newWorkspaceClient(runCtx, runtime, *server)
+	if err != nil {
+		return err
+	}
+	endpoint, err := url.Parse(textValueFromMap(profile, "endpoint"))
+	if err != nil {
+		return err
+	}
+	host := endpoint.Hostname()
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return errors.New("native agent runner must use AWS-local loopback management endpoint")
+		}
+	}
+	inventory, err := client.List(runCtx)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, w := range inventory.Workspaces {
+		if w.ID == *workspace {
+			c := p.NormalizeCapabilities(w.Capabilities)
+			found = w.Online && c.MountWrite && c.MountWatch && (*mountOnly || *recoverHook || (c.RemoteExec && c.Approval))
+		}
+	}
+	if !found {
+		return errors.New("online separately enrolled native workspace required")
+	}
+	if *mountOnly {
+		if !filepath.IsAbs(*mount) {
+			return errors.New("absolute mount directory required")
+		}
+		m, err := remotefsmount.MountExperimentalRecovering(runCtx, client, *workspace, *mount, &remotefsmount.WatchStatus{})
+		if err != nil {
+			return err
+		}
+		done := make(chan struct{})
+		go func() { m.Wait(); close(done) }()
+		select {
+		case <-done:
+			return nil
+		case <-runCtx.Done():
+			return m.Unmount()
+		}
+	}
+	managed, err := remoteworkspace.OpenManagedHook(client, *workspace, *state)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, managed.Close()) }()
+	if *recoverHook {
+		if !managed.Pending() {
+			return errors.New("no managed hook recovery receipt")
+		}
+		return managed.Recover(runCtx)
+	}
+	if managed.Pending() {
+		return errors.New("previous hook receipt exists; stop old session and use --recover-hook")
+	}
+	for _, v := range []string{*mount, *account, *binary, *helper} {
+		if !filepath.IsAbs(v) {
+			return errors.New("absolute mount, account projection, AGY and bridge helper required")
+		}
+	}
+	resolved, err := validateNativeState(*mount, *state)
+	if err != nil {
+		return err
+	}
+	if resolved == "" {
+		return errors.New("invalid state path")
+	}
+	tty, err := openNativeTTY()
+	if err != nil {
+		return err
+	}
+	defer tty.Close()
+	cfg := remoteworkspace.NativeACPConfig{
+		Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Approve: tty.approve,
+		CommandBridge: &remoteworkspace.NativeBridgeConfig{Binary: *helper, Install: managed.Install, Cleanup: managed.Recover},
+		Agent: acpclient.Config{Command: *binary, Args: []string{"acp", "--stdio", "--sandbox"}, Model: *model, Effort: *effort, ResumeSessionID: *resume, Permissions: acpclient.FuncBroker(tty.authorize), Events: acpclient.FuncSink(func(_ context.Context, e acpclient.Event) error {
+			if e.Kind == acpclient.EventMessageDelta {
+				_, err := io.WriteString(runtime.stdout, e.Text)
+				return err
+			}
+			return nil
+		})},
+	}
+	session, err := remoteworkspace.StartNativeACP(runCtx, client, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, session.Close()) }()
+	fmt.Fprintf(runtime.stderr, "\nNative AGY session %s (resume=%t); type /exit to close.\n", session.Agent.SessionID(), session.Agent.CanResume())
+	for {
+		prompt, err := tty.ask(runCtx, "\nagy> ")
+		if errors.Is(err, io.EOF) || runCtx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if prompt == "/exit" {
+			return nil
+		}
+		if strings.TrimSpace(prompt) == "" {
+			continue
+		}
+		turn, cancel := context.WithTimeout(runCtx, 30*time.Minute)
+		reason, err := session.Agent.Prompt(turn, prompt)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("native turn stopped, resume explicitly with original session ID: %w", err)
+		}
+		fmt.Fprintf(runtime.stderr, "\n[stop=%s]\n", reason)
+	}
+}

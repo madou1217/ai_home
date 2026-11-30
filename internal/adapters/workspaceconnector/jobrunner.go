@@ -45,13 +45,25 @@ func RunJobRunner(dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), remoteconnector.JobTimeout(meta.TimeoutMS))
 	defer cancel()
 	var process *exec.Cmd
-	if meta.Executable != "" {
+	if meta.IsolationRoot != "" || meta.IsolationIdentity != "" {
+		process, err = isolatedRemoteCommand(ctx, meta, dir)
+		if err != nil {
+			_, _ = stderr.Write([]byte("isolated command rejected: " + err.Error()))
+			_ = stdout.Close()
+			_ = stderr.Close()
+			writeRunnerStatus(dir, jobStatus{State: remoteconnector.JobFailed, ExitCode: -1, EndedAt: time.Now().UnixMilli()})
+			_ = os.Remove(pidPath)
+			return nil
+		}
+	} else if meta.Executable != "" {
 		process = exec.CommandContext(ctx, meta.Executable, meta.Args...)
 	} else {
 		shell, shellArgs := commandShell(meta.Command)
 		process = exec.CommandContext(ctx, shell, shellArgs...)
 	}
-	process.Dir = meta.Cwd
+	if meta.IsolationRoot == "" {
+		process.Dir = meta.Cwd
+	}
 	process.Stdout = stdout
 	process.Stderr = stderr
 	process.WaitDelay = commandKillGrace

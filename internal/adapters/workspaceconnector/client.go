@@ -56,6 +56,7 @@ type Config struct {
 	EnableRemoteWatch         bool
 	EnableBinaryRead          bool
 	EnableRemoteExec          bool
+	RequireRemoteExecSandbox  bool
 	EnableRemotePTY           bool
 	ptyLifetime               *ptyPlane
 	// AgentACP enables workspace.agent_acp. The connector, not the Server,
@@ -145,7 +146,22 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	closeOnError := func() { _ = ws.CloseNow() }
 
 	experimental := config.ExperimentalWriteStateDir != ""
-	remoteExecEnabled := config.EnableRemoteExec && experimental && remotefs.MountSupported() && !config.DisableCommand
+	mountSupported := remotefs.MountSupported() && (runtime.GOOS != "windows" || experimental)
+	if runtime.GOOS == "windows" && experimental && (config.EnableRemoteExec || config.EnableRemotePTY) {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "Windows native authority does not grant Mac-targeted command or PTY capability")
+	}
+	remoteExecEnabled := config.EnableRemoteExec && experimental && mountSupported && !config.DisableCommand
+	if config.RequireRemoteExecSandbox {
+		if !remoteExecEnabled || config.EnableRemotePTY {
+			closeOnError()
+			return nil, errors.New("isolated command execution requires native remote exec without unrestricted PTY")
+		}
+		if _, err := sandboxLauncher(); err != nil {
+			closeOnError()
+			return nil, err
+		}
+	}
 	ptyEnabled := config.EnableRemotePTY && remoteExecEnabled && config.ptyLifetime != nil
 	if config.EnableRemotePTY && !ptyEnabled {
 		closeOnError()
@@ -158,7 +174,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	commands := !config.DisableCommand && !experimental
 	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != "" && !experimental
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && remotefs.MountSupported(), RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && remotefs.MountSupported(), MountWrite: experimental && remotefs.MountSupported(), RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
+		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && mountSupported, RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && mountSupported, MountWrite: experimental && mountSupported, RemoteFSMount: mountSupported, RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
 		RunCommand: commands, Approval: commands || remoteExecEnabled,
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 		AgentACP: agentACPEnabled,
@@ -297,6 +313,9 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			return nil, errors.New("missing root authority identity")
 		}
 		jobs = newJobManager(files, filepath.Join(config.ExperimentalWriteStateDir, "exec-jobs"), executable)
+		if config.RequireRemoteExecSandbox {
+			jobs.isolationIdentity = md.Identity
+		}
 		approvals = newApprovalManager(remoteconnector.ApprovalModeAll)
 		remoteExec, err = newRemoteExecPlane(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity, jobs, approvals)
 		if err != nil {

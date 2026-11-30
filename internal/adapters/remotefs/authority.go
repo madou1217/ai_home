@@ -1,3 +1,5 @@
+//go:build !windows
+
 package remotefs
 
 import (
@@ -18,8 +20,6 @@ import (
 	"github.com/google/uuid"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
-
-const maxMountHandles = 1024
 
 // Authority pins the enrolled directory and owns session-local open descriptors.
 // A connector disconnect closes every handle; reconnect never silently reopens
@@ -64,10 +64,6 @@ func (a *Authority) Close() {
 	a.root = nil
 }
 
-func stale() error {
-	return p.NewProtocolError(p.CodeStaleHandle, "filesystem object or session no longer matches")
-}
-
 func (a *Authority) validateRoot(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -80,9 +76,6 @@ func (a *Authority) validateRoot(ctx context.Context) error {
 		return stale()
 	}
 	return nil
-}
-func mountMetadata(info os.FileInfo) p.MountMetadata {
-	return p.MountMetadata{RemoteFSMetadata: metadata(info), Identity: fileIdentity(info), ChangedNS: changeTimeNS(info)}
 }
 func (a *Authority) lookup(req p.MountPathRequest) (os.FileInfo, error) {
 	if !validPath(req.Path) {
@@ -283,12 +276,6 @@ func (a *Authority) readlink(req p.MountPathRequest) (string, error) {
 		return "", stale()
 	}
 	return target, nil
-}
-func decode(raw json.RawMessage, target any) error {
-	if err := json.Unmarshal(raw, target); err != nil {
-		return p.NewProtocolError(p.CodeInvalidPayload, "invalid mount request")
-	}
-	return nil
 }
 
 // Execute serializes handle creation/removal and shutdown, while allowing reads

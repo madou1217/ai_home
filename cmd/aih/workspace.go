@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -31,6 +32,10 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	}
 	action := strings.ToLower(strings.TrimSpace(arguments[1]))
 	switch action {
+	case "watch":
+		return true, runWorkspaceWatch(ctx, arguments[2:], runtime)
+	case "native":
+		return true, runWorkspaceNative(ctx, arguments[2:], runtime)
 	case "recovery":
 		return true, runWorkspaceRecovery(ctx, arguments[2:], runtime)
 	case "connect", "ls", "list", "revoke", "enroll", "status", "approvals":
@@ -83,6 +88,8 @@ type workspaceOptions struct {
 	noReconnect  bool
 	noCommand    bool
 	agentACP     bool
+	native       bool
+	stateDir     string
 	agentCommand string
 	help         bool
 }
@@ -99,6 +106,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 			options.noReconnect = true
 		case token == "--no-command":
 			options.noCommand = true
+		case token == "--native":
+			options.native = true
 		case token == "--agent-acp":
 			options.agentACP = true
 		case token == "--help" || token == "-h":
@@ -120,6 +129,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 				options.code = value
 			case "--approval":
 				options.approval = strings.ToLower(value)
+			case "--state-dir":
+				options.stateDir = value
 			case "--agent-command":
 				options.agentCommand = value
 			default:
@@ -196,6 +207,21 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	if err != nil {
 		return errors.New("workspace root is invalid")
 	}
+	if options.native {
+		if options.root == "" || options.agentACP || options.agentCommand != "" || (options.approval != "" && options.approval != "all") {
+			return errors.New("native connector requires explicit root and all-command approval; cannot combine with local agent ACP")
+		}
+		absoluteRoot, err = filepath.EvalSymlinks(absoluteRoot)
+		if err != nil {
+			return err
+		}
+		options.stateDir, err = validateNativeState(absoluteRoot, options.stateDir)
+		if err != nil {
+			return err
+		}
+	} else if options.stateDir != "" {
+		return errors.New("--state-dir requires --native")
+	}
 	label := strings.TrimSpace(options.label)
 	if label == "" {
 		label = filepath.Base(absoluteRoot)
@@ -213,12 +239,17 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	workspaceID := ""
 	connectorID := ""
 	if token == "" {
-		if saved, found := sessions.Find(profileID, endpoint, absoluteRoot); found {
+		if saved, found := sessions.FindMode(profileID, endpoint, absoluteRoot, options.native, options.stateDir); found {
 			token, workspaceID, connectorID = saved.Token, saved.WorkspaceID, saved.ConnectorID
 		}
 	}
 	if token == "" {
-		enrollment, enrollErr := client.CreateEnrollment(connectCtx, label, 0)
+		var enrollment connectorapi.Enrollment
+		var enrollErr error
+		if options.native {
+			return errors.New("native enrollment requires explicit --code from aih workspace enroll --native, or a saved native session")
+		}
+		enrollment, enrollErr = client.CreateEnrollment(connectCtx, label, 0)
 		if enrollErr != nil {
 			return workspaceCLIError(enrollErr)
 		}
@@ -237,6 +268,8 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		ApprovalMode:   options.approval,
 		DisableCommand: options.noCommand,
 		// Agent ACP is opt-in; when enabled without a custom binary, use agy.
+		ExperimentalWriteStateDir: options.stateDir,
+		EnableRemoteWatch:         options.native, EnableRemoteExec: options.native && !options.noCommand && goruntime.GOOS != "windows", RequireRemoteExecSandbox: options.native && !options.noCommand && goruntime.GOOS != "windows", EnableBinaryRead: options.native,
 		AgentACP:     options.agentACP,
 		AgentCommand: agentCommand,
 		OnSession: func(session connectorclient.Session) error {
@@ -244,7 +277,7 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 				ServerProfileID: profileID, Endpoint: endpoint, Root: absoluteRoot,
 				Label: session.Label, WorkspaceID: session.WorkspaceID,
 				ConnectorID: session.ConnectorID, Token: session.SessionToken,
-				UpdatedAt: time.Now().UnixMilli(),
+				UpdatedAt: time.Now().UnixMilli(), Native: options.native, StateDir: options.stateDir,
 			})
 		},
 	}
@@ -345,7 +378,13 @@ func runWorkspaceEnroll(ctx context.Context, client *connectorapi.Client, option
 	if label == "" {
 		label = "workspace"
 	}
-	enrollment, err := client.CreateEnrollment(ctx, label, 0)
+	var enrollment connectorapi.Enrollment
+	var err error
+	if options.native {
+		enrollment, err = client.CreateNativeEnrollment(ctx, label, 0)
+	} else {
+		enrollment, err = client.CreateEnrollment(ctx, label, 0)
+	}
 	if err != nil {
 		return workspaceCLIError(err)
 	}
@@ -361,6 +400,9 @@ func runWorkspaceEnroll(ctx context.Context, client *connectorapi.Client, option
 
 func printWorkspaceConnected(output io.Writer, session connectorclient.Session) {
 	command := "off"
+	if session.Capabilities.RemoteExec {
+		command = "structured-approved"
+	}
 	if remoteconnector.NormalizeCapabilities(session.Capabilities).RunCommand {
 		command = "on"
 	}
@@ -426,6 +468,9 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")
 	_, _ = fmt.Fprintln(output, "  aih workspace approvals ls|approve|deny <workspaceId> [approvalId] [--server <profile>] [--json]")
+	_, _ = fmt.Fprintln(output, "  aih workspace watch --help  (JSON cursor stream, rescan on reset)")
+	_, _ = fmt.Fprintln(output, "  aih workspace native --help  (explicit AWS native AGY session)")
+	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE")
 	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")
 	_, _ = fmt.Fprintln(output, "  connect 只暴露显式选中的本地目录；不启动任何 Provider、模型或 Agent。")

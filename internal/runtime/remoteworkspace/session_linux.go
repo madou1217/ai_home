@@ -38,16 +38,18 @@ type NativeACPConfig struct {
 type NativeBridgeConfig struct {
 	Binary  string
 	Install func(context.Context, []byte) error
+	Cleanup func(context.Context) error
 }
 type NativeSession struct {
-	bridge    *NativeCommandBridge
-	Agent     *acpclient.Session
-	Watch     *remotefsmount.WatchStatus
-	terminals *MacTerminalHost
-	server    *fuse.Server
-	cancel    context.CancelFunc
-	once      sync.Once
-	closeErr  error
+	bridge      *NativeCommandBridge
+	cleanupHook func(context.Context) error
+	Agent       *acpclient.Session
+	Watch       *remotefsmount.WatchStatus
+	terminals   *MacTerminalHost
+	server      *fuse.Server
+	cancel      context.CancelFunc
+	once        sync.Once
+	closeErr    error
 }
 
 // StartNativeACP owns a real recovering FUSE mount plus an AWS-local agent.
@@ -123,6 +125,7 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		if err != nil {
 			return nil, err
 		}
+		s.cleanupHook = cfg.CommandBridge.Cleanup
 		if err = cfg.CommandBridge.Install(lifetime, raw); err != nil {
 			return nil, err
 		}
@@ -164,6 +167,11 @@ func (s *NativeSession) Close() error {
 		if s.terminals != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			s.closeErr = errors.Join(s.closeErr, s.terminals.Close(ctx))
+			cancel()
+		}
+		if s.cleanupHook != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			s.closeErr = errors.Join(s.closeErr, s.cleanupHook(ctx))
 			cancel()
 		}
 		if s.server != nil {

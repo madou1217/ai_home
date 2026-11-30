@@ -49,15 +49,17 @@ type Dependencies struct {
 	ServerID   func(context.Context) (string, error)
 	// AIHomeDir owns connector shadow and mirror directories. It is optional
 	// for the enrollment/RPC surface, but mirror operations require it.
-	AIHomeDir string
+	AIHomeDir             string
+	EnableNativeWorkspace bool
 }
 
 type Handler struct {
-	authorizer Authorizer
-	store      *workspaceconnector.Store
-	hub        *workspaceconnector.Hub
-	serverID   func(context.Context) (string, error)
-	aiHomeDir  string
+	authorizer            Authorizer
+	store                 *workspaceconnector.Store
+	hub                   *workspaceconnector.Hub
+	serverID              func(context.Context) (string, error)
+	aiHomeDir             string
+	enableNativeWorkspace bool
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -65,17 +67,19 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, ErrInvalidDependencies
 	}
 	return &Handler{
-		authorizer: dependencies.Authorizer,
-		store:      dependencies.Store,
-		hub:        dependencies.Hub,
-		serverID:   dependencies.ServerID,
-		aiHomeDir:  strings.TrimSpace(dependencies.AIHomeDir),
+		authorizer:            dependencies.Authorizer,
+		store:                 dependencies.Store,
+		hub:                   dependencies.Hub,
+		serverID:              dependencies.ServerID,
+		aiHomeDir:             strings.TrimSpace(dependencies.AIHomeDir),
+		enableNativeWorkspace: dependencies.EnableNativeWorkspace,
 	}, nil
 }
 
 type enrollmentRequest struct {
 	Label      string `json:"label,omitempty"`
 	TTLSeconds int    `json:"ttlSeconds,omitempty"`
+	Native     bool   `json:"native,omitempty"`
 }
 
 type enrollmentResponse struct {
@@ -321,7 +325,17 @@ func (handler *Handler) serveEnrollment(response http.ResponseWriter, request *h
 		}
 	}
 	ttl := time.Duration(input.TTLSeconds) * time.Second
-	enrollment, err := handler.store.CreateEnrollment(request.Context(), input.Label, ttl)
+	var enrollment workspaceconnector.Enrollment
+	var err error
+	if input.Native {
+		if !handler.enableNativeWorkspace {
+			writeError(response, http.StatusForbidden, remoteconnector.CodeCapabilityNotAllowed, "native workspace enrollment is not enabled by the Server operator")
+			return
+		}
+		enrollment, err = handler.store.CreateExperimentalNativeEnrollment(request.Context(), input.Label, ttl)
+	} else {
+		enrollment, err = handler.store.CreateEnrollment(request.Context(), input.Label, ttl)
+	}
 	if err != nil {
 		writeProtocolError(response, err)
 		return

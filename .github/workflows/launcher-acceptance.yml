@@ -90,7 +90,13 @@ jobs:
           node scripts/package/launcher-native.js ${{ matrix.target }} 2>&1 | tee .test-artifacts/launcher-ci/build.log
       - name: Diagnose Linux native sandbox and display prerequisites
         if: matrix.family == 'linux'
-        run: python3 scripts/package/launcher-acceptance/linux/diagnose.py "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci
+        run: python3 scripts/package/launcher-acceptance/linux/diagnose.py "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci/sandbox-before
+      - name: Prepare Linux desktop through production installer prerequisite
+        if: matrix.family == 'linux'
+        run: |
+          set -o pipefail
+          CGO_ENABLED=0 go run ./scripts/package/linux-launcher-sandbox 2>&1 | tee .test-artifacts/launcher-ci/sandbox-setup.log
+          python3 scripts/package/launcher-acceptance/linux/diagnose.py "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci/sandbox-after
       - name: Run real Linux lifecycle gate
         if: matrix.family == 'linux'
         run: |

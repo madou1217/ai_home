@@ -102,3 +102,5 @@
 2026-11-30：自主 rendezvous 真实 Mac 三进程 9 PASS（rendezvous-probe.log），Relay/QUIC 回归 9+8 PASS，完整 CLI/Server build 和 scoped vet PASS。证据 .test-artifacts/network-p2p-20261130/；非标准 STUN，未完成公网 NAT 验收。原会话 TypeScript 修复已通过 aih claude --resume 派发，独立全量 tsc 复验仍 24 诊断，待原 owner 提交/验证；无独立 reviewer，self-review/plan-check；未部署/推送。
 
 2026-11-30：P2P Server 与安全回退 13 PASS，证据 .test-artifacts/network-p2p-server-20261130/server-p2p-retry.log；首次 timeout 分类失败修复。build/vet PASS，未部署/推送。
+
+2026-11-30：常驻 Relay 接收 12 PASS、build/vet PASS；证据 .test-artifacts/network-p2p-server-20261130/server-receiver.log。三次实际接收及 idle 续约，禁止不明确错误自动重试；未部署/推送。

@@ -143,3 +143,8 @@
 - Server opt-in P2P_ENABLED=1；独立 P2P_BIND_IP（默认 loopback）及 QUIC/RELAY/RENDEZVOUS_LISTEN；同身份库，随生命周期关闭；管理面 loopback-only。仅 probe 服务；4 个有界操作槽；单次主动接收。
 - ProbePreferred 预验候选同目标/service/适配器、协调器 scope 与信任代次；仅非 early QUIC 拨号阶段 IdleTimeoutError/HandshakeTimeoutError 且父 ctx 未取消时回退；TLS/身份/权限/应用失败终止，不重放。P2P_BIND_IP 不强制普通 QUIC/Relay 出站路由。会合控制面失败不自动回退。
 - 四真实隔离 Server，13 PASS，实际 UDP blackhole 触发 relay、错误身份不回退、撤销、关闭。第一次遗漏 IdleTimeoutError 已修复。证据 .test-artifacts/network-p2p-server-20261130/server-p2p-retry.log；build/vet PASS。仍同物理 Mac；独立 reviewer 不可用，self-review/plan-check；未部署/推送。
+
+## P3/P4 常驻 Relay 主动接收
+- 本机管理 p2p-receiver-start/stop；明确指定 source、coordinator、endpoint、receiver ID，单 Server 最多 2 条接收任务，重复源/协调器拒绝。运行期不持久化、不自动恢复、不扩大服务权限；仍只 fabric-probe。每次重验双方 trust epoch，1s 周期监测撤销、取消当前通道，停止/Server shutdown 等待 worker 释放。
+- 协调器仅在已认证 accept 等待期结束且仍未匹配、双方仍获授权时返回 idle code 2；匹配与超时竞争由 hub 锁决定。客户端仅成功或已认证 idle 时续接，1s 间隔；其他错误终止，不将 EOF/身份或权限错误当网络重连信号。停止后协调器可能保留未匹配旧登记直到等待窗口结束；不宣称即时远端注销。非通用业务连接池。
+- 四个实际 Server 12 PASS（server-receiver.log），连续三次真实 relay probe（包含 20s 空闲续约）、重复/禁用/鉴权拒绝、撤销、stop、shutdown。build/vet PASS，无独立 reviewer，self-review/plan-check。未部署生产。

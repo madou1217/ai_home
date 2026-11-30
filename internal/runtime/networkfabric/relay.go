@@ -22,6 +22,9 @@ const relayDuration = 2 * time.Minute
 
 var errRelay = errors.New("fabric_relay_rejected")
 
+// ErrRelayIdle is an authenticated coordinator response to an expired unmatched accept registration.
+var ErrRelayIdle = errors.New("fabric_relay_idle")
+
 type relayRequest struct {
 	Role    string            `json:"role"`
 	Peer    network.NodeID    `json:"peer"`
@@ -105,12 +108,14 @@ func (h *relayHub) join(key relayKey, w *relayWaiter) (*relayPair, bool, error) 
 	other.matched <- p
 	return p, true, nil
 }
-func (h *relayHub) withdraw(key relayKey, w *relayWaiter) {
+func (h *relayHub) withdraw(key relayKey, w *relayWaiter) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.waiting[key] == w {
 		delete(h.waiting, key)
+		return true
 	}
+	return false
 }
 func (p *relayPair) bridge(ctx context.Context) {
 	defer close(p.done)
@@ -190,7 +195,28 @@ func (h *relayHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 			<-p.done
 		}
 	case <-timer.C:
-		h.withdraw(key, w)
+		if h.withdraw(key, w) {
+			// Only a still-unmatched accept gets an idle response; dial failures
+			// remain terminal. Recheck authorization before signaling renewal.
+			if w.role == "accept" {
+				if _, e = m.authorize(ctx, ch.Peer(), RelayService); e == nil {
+					if _, e = m.authorize(ctx, req.Peer, RelayService); e == nil {
+						_ = ch.SetWriteDeadline(time.Now().Add(time.Second))
+						_, _ = ch.Write([]byte{2})
+					}
+				}
+			}
+			return
+		}
+		// Matching won the race with expiry; do not close the matched stream.
+		p = <-w.matched
+		select {
+		case <-p.done:
+		case <-ctx.Done():
+			p.source.Close()
+			p.target.Close()
+			<-p.done
+		}
 	case <-ctx.Done():
 		h.withdraw(key, w)
 	}
@@ -266,6 +292,9 @@ func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeI
 	var ack [1]byte
 	if _, e = io.ReadFull(ch, ack[:]); e != nil {
 		return nil, e
+	}
+	if ack[0] == 2 && role == "accept" {
+		return nil, ErrRelayIdle
 	}
 	if ack[0] != 1 {
 		return nil, errRelay

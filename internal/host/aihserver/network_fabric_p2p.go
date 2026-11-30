@@ -20,6 +20,7 @@ type fabricP2P struct {
 	mu         sync.Mutex
 	active     map[string]string
 	slots      chan struct{}
+	receivers  map[string]*fabricReceiver
 }
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
@@ -42,7 +43,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4)}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver)}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -110,6 +111,11 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager) {
 	}
 }
 func (p *fabricP2P) close() {
+	p.mu.Lock()
+	for _, r := range p.receivers {
+		r.cancel()
+	}
+	p.mu.Unlock()
 	if p.quic != nil {
 		p.quic.Close()
 	}
@@ -133,7 +139,7 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked()}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)

@@ -269,6 +269,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": selected, "mode": mode, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
 		return
+	case "p2p-receiver-start":
+		err = h.f.startReceiver(ctx, string(in.Path), in.Node, in.Coordinator, in.Endpoint)
+	case "p2p-receiver-stop":
+		err = h.f.stopReceiver(string(in.Path))
 	case "p2p-receive":
 		e := h.f.p2pReceive(ctx, in.Node, in.Coordinator, in.Transport, in.Endpoint)
 		if e != nil {

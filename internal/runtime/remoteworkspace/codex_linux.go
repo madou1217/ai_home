@@ -388,7 +388,7 @@ func (s *codexNativeSession) prompt(ctx context.Context, text string) (retErr er
 				return errors.New("invalid, duplicate or unadmitted Codex tool call")
 			}
 			seenCalls[call.CallID] = true
-			result := s.tool(turnCtx, call.Tool, call.Arguments)
+			result := (&authorityToolHost{root: s.root, files: s.files, host: s.host}).tool(turnCtx, call.Tool, call.Arguments)
 			if result.Fatal != nil {
 				return result.Fatal
 			}

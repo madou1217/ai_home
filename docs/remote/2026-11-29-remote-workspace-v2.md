@@ -1845,3 +1845,68 @@ Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1359Z/
 codex-final-build.log` and generated `schema/`.
 Scoped self-review and compilation fallback; independent reviewer
 unavailable.
+
+### 2026-11-30 — DSH ACP and shared guarded authority tool plugin
+
+Register DSH as a fifth concrete native harness adapter. Entry:
+workspace native --harness dsh --dsh-node PATH --dsh-entry PATH
+--model ID --account-home DIR --state-dir DIR --mount DIR
+--workspace-id ID --server PROFILE --ack-experimental.
+Require the explicit installed @deepseek-ai/dsh lib/bin.js package
+entry and version 0.2.1-rc.5, a trusted Node executable and an
+existing dedicated private .dsh profile. No automatic installation,
+credential linking, account mutation or arbitrary host plugin injection.
+The local installed package at /opt/homebrew/lib/node_modules/
+@deepseek-ai/dsh was inspected: actual ToolsRuntime.guard/register,
+ToolDefinition, ToolRunContext.agent.session.id, ACP session/new
+identity and --patch CLI contract. Do not assume later versions work.
+The provider selection remains the preconfigured profile's responsibility;
+the model option must be advertised through ACP selection.
+
+A launch-owned private Cordis overlay loads the embedded Node plugin,
+disables HMR, selects native tools mode, clears configured startup
+agents. Register five aih_ authority tools and a global monotonic
+execution guard against other tool names. Existing native tools may
+still be visible to the model; the guard denies their execution.
+Trusted custom profiles and same-UID plugin code are not an OS sandbox.
+An ACP handshake alone is not proof of native filesystem/terminal
+routing. ACP client-side filesystem and terminal capabilities are
+not offered, native ACP approval requests are declined. The authority
+tool plugin is the explicit execution path.
+
+Codex and DSH now share authorityToolHost for the actual mounted
+filesystem, bounded UTF-8 reads and directory listing, exclusive create,
+hash-checked non-atomic replacement, and approved authority shell.
+Private Unix socket uses same-UID peer check, per-launch nonce,
+bounded JSON frames, one active request, exact session/call identity
+and a 4096-call admission cap. Require plugin readiness after guard
+and tool registration, then ACP session admission. No dispatch outside
+an active prompt or to another session ID; duplicate IDs refused.
+Tool results are published before the turn is reported complete.
+Disconnect, unconfirmed mutation/termination, invalid completion or
+active work at turn end stop the adapter, retain recovery evidence,
+and do not replay. The ACP process exit signal cancels the adapter.
+Plugin and overlay live outside the real workspace and are removed
+only from their launch-owned private temp directory after bridge drain.
+
+The installed DSH ACP profile is the intended experimental first
+integration. DSH-TUI is a separate external bundle; this shared
+Cordis plugin is the reusable integration seam, not a completed TUI
+launcher or verified Web profile integration. The actual profile
+composition, model negotiation, inference, guard behavior and remote
+tools still require real-host acceptance. Existing native filesystem
+and shell service replacement (ctx.fs / ctx.subprocess) and full
+OS containment remain distinct future work. No local command fallback.
+No automatic resume, deployment, functional test or soak performed.
+
+Public architecture references:
+https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/acp/acp
+https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/capability-seams.md
+https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/core/tools/README.md
+The public master branch is not assumed identical to the installed rc.5.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI, Linux ARM64 helper
+builds and Node syntax check passed on shared tree 2f3e54e3.
+Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1411Z/dsh-final-build.log`.
+Scoped source review and compilation fallback; independent reviewer
+unavailable.

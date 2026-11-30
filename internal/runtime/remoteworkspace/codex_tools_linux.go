@@ -23,6 +23,15 @@ import (
 
 const codexFileLimit = 256 * 1024
 
+// authorityToolHost owns the real mount and the shared command broker.
+// A trusted adapter serializes calls and closes the root after dispatch
+// has quiesced. There is no provider-specific filesystem copy.
+type authorityToolHost struct {
+	root  string
+	files *os.Root
+	host  *AuthorityTerminalHost
+}
+
 func codexDynamicTools() []map[string]any {
 	str := func(description string) map[string]any {
 		return map[string]any{"type": "string", "description": description}
@@ -87,7 +96,7 @@ func codexReadSmall(f *os.File) ([]byte, error) {
 	return data, nil
 }
 func codexDigest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
-func (s *codexNativeSession) tool(ctx context.Context, name string, raw json.RawMessage) codexToolResult {
+func (s *authorityToolHost) tool(ctx context.Context, name string, raw json.RawMessage) codexToolResult {
 	if ctx.Err() != nil {
 		return codexToolResult{Fatal: ctx.Err()}
 	}
@@ -233,7 +242,7 @@ func (s *codexNativeSession) tool(ctx context.Context, name string, raw json.Raw
 		return codexToolResult{Fatal: errors.New("unadmitted Codex dynamic tool")}
 	}
 }
-func (s *codexNativeSession) shell(ctx context.Context, in claudeShellInput) (result codexToolResult) {
+func (s *authorityToolHost) shell(ctx context.Context, in claudeShellInput) (result codexToolResult) {
 	if len(in.Command) > 32*1024 || strings.TrimSpace(in.Command) == "" || strings.ContainsRune(in.Command, 0) || strings.Contains(in.Command, s.root) {
 		return codexToolError("invalid authority command")
 	}

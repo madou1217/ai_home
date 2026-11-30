@@ -112,7 +112,9 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	workspace := fs.String("workspace-id", "", "native enrolled workspace ID")
 	mount := fs.String("mount", "", "existing empty AWS mount directory")
 	account := fs.String("account-home", "", "explicit authorized agent-host account projection")
-	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude or codex)")
+	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude, codex or dsh)")
+	dshNode := fs.String("dsh-node", "", "absolute Node executable for DSH")
+	dshEntry := fs.String("dsh-entry", "", "absolute audited DSH package lib/bin.js")
 	codexBinary := fs.String("codex", "", "absolute Codex App Server executable")
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
@@ -140,7 +142,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 		return err
 	}
-	if *harness != "agy" && *harness != "pi" && *harness != "claude" && *harness != "codex" {
+	if *harness != "agy" && *harness != "pi" && *harness != "claude" && *harness != "codex" && *harness != "dsh" {
 		return errors.New("native harness not registered")
 	}
 	if *harness == "pi" {
@@ -163,6 +165,13 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 	} else if *codexBinary != "" {
 		return errors.New("--codex requires --harness codex")
+	}
+	if *harness == "dsh" {
+		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*dshNode) || !filepath.IsAbs(*dshEntry) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
+			return errors.New("DSH ACP adapter requires explicit Node, DSH entry, model, account and mount; AGY-only flags unsupported")
+		}
+	} else if *dshNode != "" || *dshEntry != "" {
+		return errors.New("--dsh-node and --dsh-entry require --harness dsh")
 	}
 	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
@@ -347,6 +356,48 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 				return fmt.Errorf("native Codex turn stopped without replay: %w", err)
 			}
 			fmt.Fprintln(runtime.stderr, "\n[stop=completed]")
+		}
+	}
+	if *harness == "dsh" {
+		resolved, err := validateNativeState(*mount, *state)
+		if err != nil {
+			return err
+		}
+		tty, err := openNativeTTY()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		session, err := remoteworkspace.StartNativeDSH(runCtx, client, remoteworkspace.NativeDSHConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Node: *dshNode, Entry: *dshEntry, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Approve: tty.approve, Output: runtime.stdout})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, session.Close())
+			printNativeMountStats(runtime.stderr, session.Watch)
+		}()
+		fmt.Fprintln(runtime.stderr, "Native DSH ACP authority tools (no automatic resume); type /exit to close.")
+		for {
+			prompt, err := tty.ask(session.Context(), "\ndsh> ")
+			if errors.Is(err, io.EOF) || runCtx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if prompt == "/exit" {
+				return nil
+			}
+			if strings.TrimSpace(prompt) == "" {
+				continue
+			}
+			turn, cancel := context.WithTimeout(runCtx, 30*time.Minute)
+			err = session.Prompt(turn, prompt)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("native DSH turn stopped without replay: %w", err)
+			}
+			fmt.Fprintln(runtime.stderr, "\n[stop=end_turn]")
 		}
 	}
 	managed, err := remoteworkspace.OpenManagedHook(client, *workspace, *state)

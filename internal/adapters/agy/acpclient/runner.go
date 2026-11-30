@@ -191,6 +191,15 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 
 func (session *Session) SessionID() string { return session.sessionID }
 
+// ProcessDone signals exit for a locally launched ACP process. A transport
+// session has no local process; its owner must observe transport closure.
+func (session *Session) ProcessDone() <-chan struct{} {
+	if session == nil {
+		return nil
+	}
+	return session.processDone
+}
+
 func (session *Session) CanResume() bool { return session != nil && session.canResume }
 
 // Prompt sends one user turn. ACP intentionally has no client-side prompt

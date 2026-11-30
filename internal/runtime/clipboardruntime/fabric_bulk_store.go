@@ -1,0 +1,241 @@
+package clipboardruntime
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	_ "modernc.org/sqlite"
+)
+
+const bulkRetention = 15 * time.Minute
+
+// The caller owns the exclusive Fabric identity-directory lease for the full
+// lifetime of this database. Plaintext chunks are local private cache data.
+type BulkReceiver struct{ db *sql.DB }
+
+func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
+	info, e := os.Lstat(root)
+	if e != nil {
+		return nil, e
+	}
+	if !filepath.IsAbs(root) || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, clipboard.ErrInvalidInput
+	}
+	path := filepath.Join(root, "clipboard-bulk.db")
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if e == nil {
+		if e = f.Close(); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrExist) {
+		return nil, e
+	}
+	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
+		info, e = os.Lstat(path + suffix)
+		if e != nil && suffix != "" && errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return nil, clipboard.ErrInvalidInput
+		}
+	}
+	u := sqlitefile.URL(path)
+	q := u.Query()
+	q.Set("mode", "rw")
+	q.Set("_txlock", "immediate")
+	for _, pragma := range []string{"foreign_keys(1)", "busy_timeout(5000)", "journal_mode(DELETE)", "synchronous(FULL)", "secure_delete(1)", "max_page_count(32768)"} {
+		q.Add("_pragma", pragma)
+	}
+	u.RawQuery = q.Encode()
+	db, e := sql.Open("sqlite", u.String())
+	if e != nil {
+		return nil, e
+	}
+	db.SetMaxOpenConns(1)
+	keep := false
+	defer func() {
+		if !keep {
+			db.Close()
+		}
+	}()
+	_, e = db.ExecContext(ctx, `
+ CREATE TABLE IF NOT EXISTS bulk_jobs(
+  peer TEXT NOT NULL,epoch INTEGER NOT NULL,digest TEXT NOT NULL,
+  total INTEGER NOT NULL,updated INTEGER NOT NULL,complete INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(peer,epoch,digest));
+ CREATE TABLE IF NOT EXISTS bulk_chunks(
+  peer TEXT NOT NULL,epoch INTEGER NOT NULL,digest TEXT NOT NULL,
+  idx INTEGER NOT NULL,sha TEXT NOT NULL,data BLOB,
+  PRIMARY KEY(peer,epoch,digest,idx),
+  FOREIGN KEY(peer,epoch,digest) REFERENCES bulk_jobs(peer,epoch,digest) ON DELETE CASCADE);
+ `)
+	if e != nil {
+		return nil, e
+	}
+	r := &BulkReceiver{db: db}
+	if e = r.prune(ctx); e != nil {
+		return nil, e
+	}
+	keep = true
+	return r, nil
+}
+func (r *BulkReceiver) Close() error { return r.db.Close() }
+func (r *BulkReceiver) prune(ctx context.Context) error {
+	_, e := r.db.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE updated < ?", time.Now().Add(-bulkRetention).UnixMilli())
+	return e
+}
+func (r *BulkReceiver) RunCleanup(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = r.prune(ctx)
+		}
+	}
+}
+func (r *BulkReceiver) preflight(ctx context.Context, k bulkKey, h bulkHeader) (bulkReceipt, error) {
+	tx, e := r.db.BeginTx(ctx, nil)
+	if e != nil {
+		return bulkReceipt{}, e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE updated < ?", time.Now().Add(-bulkRetention).UnixMilli()); e != nil {
+		return bulkReceipt{}, e
+	}
+	ack, e := bulkPreflight(ctx, tx, k, h)
+	if e != nil {
+		return ack, e
+	}
+	return ack, tx.Commit()
+}
+func bulkPreflight(ctx context.Context, tx *sql.Tx, k bulkKey, h bulkHeader) (bulkReceipt, error) {
+	ack := bulkReceipt{Digest: h.Digest, Index: h.Index}
+	var total, complete int
+	e := tx.QueryRowContext(ctx, "SELECT total,complete FROM bulk_jobs WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest).Scan(&total, &complete)
+	if errors.Is(e, sql.ErrNoRows) {
+		var count int
+		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM bulk_jobs WHERE complete=0").Scan(&count); e != nil {
+			return ack, e
+		}
+		if count >= 2 {
+			return ack, nf.ErrCapacity
+		}
+		ack.Need = true
+		return ack, nil
+	}
+	if e != nil {
+		return ack, e
+	}
+	if total != h.Total {
+		return ack, clipboard.ErrInvalidInput
+	}
+	var sha string
+	var data []byte
+	e = tx.QueryRowContext(ctx, "SELECT sha,data FROM bulk_chunks WHERE peer=? AND epoch=? AND digest=? AND idx=?", k.Peer, k.Epoch, k.Digest, h.Index).Scan(&sha, &data)
+	if errors.Is(e, sql.ErrNoRows) && complete == 0 {
+		ack.Need = true
+		return ack, nil
+	}
+	if e != nil {
+		return ack, e
+	}
+	if sha != h.ChunkSHA {
+		return ack, ErrSyncSHAMismatch
+	}
+	if complete != 0 {
+		ack.Complete = true
+		return ack, nil
+	}
+	if len(data) != min(bulkChunk, h.Total-h.Index*bulkChunk) || sha256HexBytes(data) != sha {
+		return ack, ErrSyncSHAMismatch
+	}
+	return ack, nil
+}
+func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKey, h bulkHeader, data []byte) (bulkReceipt, error) {
+	tx, e := r.db.BeginTx(ctx, nil)
+	if e != nil {
+		return bulkReceipt{}, e
+	}
+	defer tx.Rollback()
+	ack, e := bulkPreflight(ctx, tx, k, h)
+	if e != nil || !ack.Need {
+		return ack, e
+	}
+	ack.Need = false
+	now := time.Now().UnixMilli()
+	if _, e = tx.ExecContext(ctx, "INSERT INTO bulk_jobs(peer,epoch,digest,total,updated) VALUES(?,?,?,?,?) ON CONFLICT(peer,epoch,digest) DO UPDATE SET updated=excluded.updated", k.Peer, k.Epoch, k.Digest, h.Total, now); e != nil {
+		return ack, e
+	}
+	if _, e = tx.ExecContext(ctx, "INSERT INTO bulk_chunks(peer,epoch,digest,idx,sha,data) VALUES(?,?,?,?,?,?)", k.Peer, k.Epoch, k.Digest, h.Index, h.ChunkSHA, data); e != nil {
+		return ack, e
+	}
+	var count int
+	if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM bulk_chunks WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest).Scan(&count); e != nil {
+		return ack, e
+	}
+	if count == (h.Total+bulkChunk-1)/bulkChunk {
+		// Assemble only the final bounded package; intermediate chunks remain on
+		// disk. Validate stored bytes again before passing to history ingestion.
+		rows, e := tx.QueryContext(ctx, "SELECT idx,sha,data FROM bulk_chunks WHERE peer=? AND epoch=? AND digest=? ORDER BY idx", k.Peer, k.Epoch, k.Digest)
+		if e != nil {
+			return ack, e
+		}
+		combined := make([]byte, 0, h.Total)
+		index := 0
+		for rows.Next() {
+			var i int
+			var sha string
+			var part []byte
+			if e = rows.Scan(&i, &sha, &part); e != nil {
+				rows.Close()
+				return ack, e
+			}
+			if i != index || len(part) != min(bulkChunk, h.Total-i*bulkChunk) || sha256HexBytes(part) != sha || len(part) > h.Total-len(combined) {
+				rows.Close()
+				return ack, ErrSyncSHAMismatch
+			}
+			combined = append(combined, part...)
+			index++
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return ack, e
+		}
+		if index != count || len(combined) != h.Total || sha256HexBytes(combined) != h.Digest {
+			return ack, ErrSyncSHAMismatch
+		}
+		if e = ctx.Err(); e != nil {
+			return ack, e
+		}
+		// History and cache use separate databases. If a crash occurs between
+		// ingest and commit, a fresh confirmed retry is deduplicated by history.
+		if e = ingestBulk(ctx, s, k.Peer, combined); e != nil {
+			return ack, e
+		}
+		if _, e = tx.ExecContext(ctx, "UPDATE bulk_chunks SET data=NULL WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest); e != nil {
+			return ack, e
+		}
+		if _, e = tx.ExecContext(ctx, "UPDATE bulk_jobs SET complete=1,updated=? WHERE peer=? AND epoch=? AND digest=?", now, k.Peer, k.Epoch, k.Digest); e != nil {
+			return ack, e
+		}
+		if _, e = tx.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE rowid IN (SELECT rowid FROM bulk_jobs WHERE complete=1 ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET 32)"); e != nil {
+			return ack, e
+		}
+		ack.Complete = true
+	}
+	return ack, tx.Commit()
+}

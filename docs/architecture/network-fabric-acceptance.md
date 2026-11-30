@@ -112,3 +112,5 @@
 2026-11-30：Clipboard 专用 QUIC UDP 文本 8 PASS、Relay 回归 8 PASS，证据 .test-artifacts/network-business-20261130/{clipboard-quic,clipboard-relay-regression}.log；build/vet PASS。未公网或生产部署/推送。
 
 2026-11-30：Clipboard TCP/QUIC parallel bulk 文件+PNG、真实 UDP blackhole 中断后显式缺块续传、文本优先门控，最终17 PASS；初始与回归各11 PASS。证据 .test-artifacts/network-bulk-20261130/{bulk,bulk-resume-regression,bulk-resume}.log，build/vet PASS。12MiB+17文件25块TCP13/QUIC12，8MiB+9中断续传复用9/17、发送4194304 payload bytes；物化SHA256一致。同物理Mac，不宣称独立物理链路、持久续传或公网。self-review/plan-check，未部署/推送。
+
+2026-11-30：持久化 Clipboard bulk SQLite 分块及回执，正常停止重启23 PASS，SIGKILL 隔离 Server 重启23 PASS；17块复用9、补发4194304字节、SHA256一致。证据 .test-artifacts/network-bulk-persistent-20261130/{restart,crash}.log，完整 Server build/vet PASS。15分钟窗口，32MiB限制，磁盘明文依赖私有目录权限，无断电/公网/生产部署或推送。

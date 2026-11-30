@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -51,7 +52,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulk: cr.NewBulkReceiver(), bulkSend: make(chan struct{}, 1)}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1)}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -88,6 +89,11 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		}
 	}
 	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" {
+		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"))
+		if err != nil {
+			return nil, err
+		}
+
 		if o.NetworkFabricClipboardListen == "" {
 			return nil, n.ErrService
 		}
@@ -135,8 +141,10 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 	return p, nil
 }
 func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service) {
-	p.wg.Add(1)
-	go func() { defer p.wg.Done(); p.bulk.RunCleanup(ctx) }()
+	if p.bulk != nil {
+		p.wg.Add(1)
+		go func() { defer p.wg.Done(); p.bulk.RunCleanup(ctx) }()
+	}
 	launch := func(name, addr string, serve func() error) {
 		p.mu.Lock()
 		p.active[name] = addr
@@ -196,6 +204,9 @@ func (p *fabricP2P) close() {
 		p.rendezvous.Close()
 	}
 	p.wg.Wait()
+	if p.bulk != nil {
+		_ = p.bulk.Close()
+	}
 }
 func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	result := map[string]any{"enabled": false, "listeners": map[string]string{}}

@@ -223,25 +223,7 @@ type bulkKey struct {
 	Epoch  uint64
 	Digest string
 }
-type bulkJob struct {
-	total   int
-	chunks  map[int][]byte
-	updated time.Time
-}
-type bulkComplete struct {
-	total   int
-	hashes  map[int]string
-	updated time.Time
-}
-type BulkReceiver struct {
-	mu        sync.Mutex
-	jobs      map[bulkKey]*bulkJob
-	completed map[bulkKey]bulkComplete
-}
 
-func NewBulkReceiver() *BulkReceiver {
-	return &BulkReceiver{jobs: map[bulkKey]*bulkJob{}, completed: map[bulkKey]bulkComplete{}}
-}
 func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf.Channel) error {
 	if s == nil || ch.Service() != FabricBulkService {
 		return n.ErrService
@@ -263,7 +245,7 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	k := bulkKey{ch.Peer(), ch.Epoch(), h.Digest}
 	// Preflight only after mTLS identity, service and epoch have been checked.
 	// Missing chunks request a body; known chunks return a bound receipt.
-	ack, e := r.preflight(k, h)
+	ack, e := r.preflight(ctx, k, h)
 	if e != nil {
 		return e
 	}
@@ -291,112 +273,6 @@ func writeBulkReceipt(ch *nf.Channel, ack bulkReceipt) error {
 	}
 	return writeTextFrame(ch, raw)
 }
-func (r *BulkReceiver) pruneLocked(now time.Time) {
-	for k, v := range r.jobs {
-		if now.Sub(v.updated) > 2*time.Minute {
-			delete(r.jobs, k)
-		}
-	}
-	for k, v := range r.completed {
-		if now.Sub(v.updated) > 2*time.Minute {
-			delete(r.completed, k)
-		}
-	}
-}
-
-// RunCleanup releases expired partial transfers even without further traffic.
-func (r *BulkReceiver) RunCleanup(ctx context.Context) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
-	defer func() { r.mu.Lock(); clear(r.jobs); clear(r.completed); r.mu.Unlock() }()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			r.mu.Lock()
-			r.pruneLocked(now)
-			r.mu.Unlock()
-		}
-	}
-}
-func (r *BulkReceiver) preflight(k bulkKey, h bulkHeader) (bulkReceipt, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pruneLocked(time.Now())
-	return r.preflightLocked(k, h)
-}
-func (r *BulkReceiver) preflightLocked(k bulkKey, h bulkHeader) (bulkReceipt, error) {
-	ack := bulkReceipt{Digest: h.Digest, Index: h.Index}
-	if v, ok := r.completed[k]; ok {
-		if v.total != h.Total || v.hashes[h.Index] != h.ChunkSHA {
-			return ack, ErrSyncSHAMismatch
-		}
-		ack.Complete = true
-		return ack, nil
-	}
-	if job := r.jobs[k]; job != nil {
-		if job.total != h.Total {
-			return ack, clipboard.ErrInvalidInput
-		}
-		if old, ok := job.chunks[h.Index]; ok {
-			if sha256HexBytes(old) != h.ChunkSHA {
-				return ack, ErrSyncSHAMismatch
-			}
-			return ack, nil
-		}
-	} else if len(r.jobs) >= 2 {
-		return ack, nf.ErrCapacity
-	}
-	ack.Need = true
-	return ack, nil
-}
-func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKey, h bulkHeader, data []byte) (bulkReceipt, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	ack, e := r.preflightLocked(k, h)
-	if e != nil || !ack.Need {
-		return ack, e
-	}
-	ack.Need = false
-	now := time.Now()
-	job := r.jobs[k]
-	if job == nil {
-		job = &bulkJob{total: h.Total, chunks: map[int][]byte{}}
-		r.jobs[k] = job
-	}
-	job.chunks[h.Index] = data
-	job.updated = now
-	if len(job.chunks) == (h.Total+bulkChunk-1)/bulkChunk {
-		combined := make([]byte, 0, h.Total)
-		hashes := make(map[int]string, len(job.chunks))
-		for i := 0; i < len(job.chunks); i++ {
-			part := job.chunks[i]
-			combined = append(combined, part...)
-			hashes[i] = sha256HexBytes(part)
-		}
-		delete(r.jobs, k)
-		if len(combined) != h.Total || sha256HexBytes(combined) != h.Digest {
-			return ack, ErrSyncSHAMismatch
-		}
-		if e = ctx.Err(); e != nil {
-			return ack, e
-		}
-		if e = ingestBulk(ctx, s, k.Peer, combined); e != nil {
-			return ack, e
-		}
-		if len(r.completed) >= 32 {
-			for old := range r.completed {
-				delete(r.completed, old)
-				break
-			}
-		}
-		r.completed[k] = bulkComplete{total: h.Total, hashes: hashes, updated: now}
-		ack.Complete = true
-	}
-	return ack, nil
-}
-
 func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboard.Service, r *BulkReceiver) error {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)

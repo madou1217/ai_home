@@ -11,7 +11,16 @@
 - internal/runtime/networkfabric：IdentityStore 端口，Manager 拥有 TLS channel 生命周期，ApplyTrust 为本机管理操作，不暴露公网管理 API。Dial/Accept 消费已连接且归属明确的 transport；raw 由调用移交。TLS 1.3、双向证书签名与 pin 验证，服务 ALPN，握手后重查 epoch，禁用会话票据，默认 10 秒握手。撤销或更新授权以 CAS 持久化后关闭该 peer 所有本地已登记通道；远端观察断开。单个安装仅允许一个运行 Manager 管理信任，外部进程写库与跨节点撤销分发不是当前保障范围。
 
 ## 尚未实现
-交互式配对与指纹确认 UI、生产 server 生命周期接入、节点/服务/路径注册管理、可信 Adapter 选路及路径证据、分布式撤销、Windows 密钥存储、证书轮换策略（目前启动生成 365 天证书）、限流和连接资源预算、P2–P6。禁止以本地双节点验证宣称跨设备 P2P 或生产完成。上线前必须定义单进程所有权、密钥备份/恢复策略、用户授权、路径准入、错误映射与服务接入。
+交互式配对与指纹确认 UI、生产 server 生命周期接入、持久化节点/服务/路径管理、自动发现及可信多协议 Adapter 选路、分布式撤销、Windows 密钥存储、证书轮换策略（目前启动生成 365 天证书）、限流和连接资源预算、除首个 TCP adapter 外的 P2–P6。禁止以本地双节点验证宣称跨设备 P2P 或生产完成。上线前必须定义单进程所有权、密钥备份/恢复策略、用户授权、路径准入、错误映射与服务接入。
 
 ## 验证
 真实 Mac loopback TCP 两个独立数据库与真实 TLS 双向握手，14 个 PASS（身份独立/持久化、无信任/单向信任拒绝、双向认证、双向数据、服务/错误目标拒绝、撤销断开、持久化、重连拒绝、过期 epoch 拒绝）。日志 .test-artifacts/network-fabric-continue-20261130/mtls.log。新包无单元测试文件；go test 只计编译，go vet 通过。独立 reviewer 不可用，self_review/plan_check，未部署/未更改生产身份库。
+
+
+## 路径基线（P1-E 初步实现，P2 首个适配器）
+- core/network/path.go：Candidate 显式声明 source/target/service/path/transport/endpoint/预期 mode，配置不是观测证据。
+- networkfabric.Registry：本机内存注册，按节点/服务列出候选；同 ID 冲突拒绝，移除只禁止新连接，不充当信任撤销。
+- networkfabric.Dialer.DialPath：业务应走此策略入口，先核对本机/目标/服务/mode、信任和固定出口；固定出口尚无保障适配器时在打开 socket 前拒绝。只调用已登记的可信进程内 Transport；不会隐式尝试备用路径。
+- networktransport.TCP：只拨号到已登记字面 IP/端口，不通过 HTTP 或环境代理；核验实际 remote socket endpoint。新增 tcp-endpoint mode，绝不等价于 direct-p2p/LAN/NAT 穿透或独立带宽。TLS 证明节点身份，实际 socket 证明 TCP endpoint，P0 Authorize 对两者与 path ID/服务/epoch/时效共同校验。其他传输证据由后续受信任适配器提供。
+- 本轮实测 7 项：候选注册、ID 冲突拒绝、固定出口拒绝、禁止 TCP 替代 P2P、被拒策略产生零入站连接、经统一 Dial 发送真实数据、移除路径禁止新连接。path.log 与 mtls-race.log 均由 go run -race 实际运行，未检测到 race；仍非跨设备或生产验收。
+- 未接生产服务、未实现路径生命周期持久化/自动发现、连接资源预算及分布式撤销。使用端必须 Close channel，管理接口必须统一由单 Manager 拥有；不得将低层认证 Dial/Accept 直接当作路由策略入口。

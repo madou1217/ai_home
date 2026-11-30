@@ -11,7 +11,7 @@
 | C02 | 307/308 不重放 key 或 bearer | 真实 307 探针通过；308 由同一全重定向拒绝策略覆盖，未单独实测 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
-| D02 | WSS/受管隧道与实际远程工作区回归 | 待验 |
+| D02 | WSS/受管隧道与实际远程工作区回归 | 本机真实 TLS/WSS enrollment、实际 Handler/Hub/RemoteFS 读文件 RPC、会话重连 4 项通过；跨设备、真实受管隧道仍待验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
 | E02 | Tailscale 多 peer 不汇总直连 | 真实 tailscale status：Backend Running、1 个 online peer、mode unknown；本轮未覆盖多在线 peer |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
@@ -47,3 +47,9 @@
 - 真实 Mac 注册表只读探针：隔离 network.tailscale 0.3.1、network.socks-http-bridge 1.1.1（均 unsigned）；WireGuard 0.1.3、Cloudflared 0.1.5 签名和解包校验通过。旧 Cloudflared 登记遗漏默认 kind，使用同一 ValidateManifest 规范化后通过，未跳过内容比较。
 - 证据 .test-artifacts/network-fabric-continue-20261130/restore.log；pluginartifact/pluginhost go test、go vet 通过。未启动新版宿主，未变更生产注册表；先迁移 unsigned 实例再部署。上次制品签名发布受安全限制，未重复尝试；管理员命令仍未获授权，未执行真实 WireGuard up/down。
 - self_review / plan_check：核对 diff、实际注册表结果和依赖边界；无独立 reviewer。现有运行代次信任撤销的即时传播、其他旧宿主入口、TOCTOU 及跨设备测试仍开放。只做 scoped commit，不发布生产。
+
+
+## 2026-11-30：P1 基础与 WSS 回归
+- P1 identity/trust/mTLS 基线 e66250de；真实本地双节点 TCP、SQLite、双向 TLS 1.3、14 项 PASS，路径适配及 P0 Authorize 准入又验证 7 项，均以 race detector 再运行通过。P0 B02 的本机身份/握手/撤销部分实现，生产生命周期、Windows 与跨节点撤销未验。
+- WSS 本机真实服务使用隔离临时 SQLite、实际 Server Handler/Hub/Connector 与 TLS 校验证书的专用 transport，HTTPS enrollment、WSS enrollment/attach、RemoteFS 读取真实文件、会话 token 重连均成功。没有改系统证书信任、生产 profile 或实际远程工作区。证据 .test-artifacts/network-fabric-continue-20261130/wss.log。不能据此宣告 Windows/AWS 跨设备通过。
+- 本轮仍未发布/替换 Tailscale 和 Cloudflared 新制品、未执行管理员命令或修改 VPN 路由，保留现有网络进程。

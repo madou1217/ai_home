@@ -1,0 +1,91 @@
+package networkfabric
+
+import (
+	"context"
+	"net"
+	"time"
+
+	"github.com/madou1217/ai_home/core/network"
+)
+
+// Transport is an in-process trusted adapter, not an arbitrary plugin claim.
+// It returns observations tied to the actual raw connection it opened.
+type Transport interface {
+	Dial(context.Context, network.Candidate) (net.Conn, network.Observation, error)
+}
+type Dialer struct {
+	manager  *Manager
+	registry *Registry
+	adapters map[string]Transport
+}
+
+func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer, error) {
+	if m == nil || r == nil || r.source != m.NodeID() {
+		return nil, network.ErrIdentity
+	}
+	copied := make(map[string]Transport, len(adapters))
+	for k, v := range adapters {
+		if !network.ValidServiceID(network.ServiceID(k)) || v == nil {
+			return nil, network.ErrPath
+		}
+		copied[k] = v
+	}
+	return &Dialer{manager: m, registry: r, adapters: copied}, nil
+}
+
+// DialPath is the policy-enforcing entry point. It never tries an unapproved
+// fallback. Fixed egress is denied BEFORE dialing until an enforcing adapter
+// can prove its egress policy; no adapter currently claims that capability.
+func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, error) {
+	c, err := d.registry.Get(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	if req.Source != d.manager.NodeID() || c.Source != req.Source || c.Target != req.Target {
+		return nil, network.ErrIdentity
+	}
+	if c.Service != req.Service {
+		return nil, network.ErrService
+	}
+	if !req.AllowedModes[c.Mode] {
+		return nil, network.ErrPathMode
+	}
+	if req.RequiredEgress != "" {
+		return nil, network.ErrEgress
+	}
+	if _, err = d.manager.authorize(ctx, req.Target, req.Service); err != nil {
+		return nil, err
+	}
+	adapter, ok := d.adapters[c.Transport]
+	if !ok {
+		return nil, network.ErrPath
+	}
+	raw, obs, err := adapter.Dial(ctx, c)
+	if err != nil {
+		if raw != nil {
+			raw.Close()
+		}
+		return nil, err
+	}
+	if raw == nil {
+		return nil, network.ErrPath
+	}
+	if obs.Mode != c.Mode || obs.Source != c.Source || obs.Target != c.Target || obs.Path != c.ID || obs.Service != c.Service {
+		raw.Close()
+		return nil, network.ErrEvidence
+	}
+	ch, err := d.manager.Dial(ctx, raw, c.Target, c.Service)
+	if err != nil {
+		return nil, err
+	}
+	// TLS authenticator has checked actual peer key; never infer route from TLS.
+	r, err := d.manager.authorize(ctx, c.Target, c.Service)
+	if err == nil {
+		err = network.Authorize(time.Now(), 30*time.Second, req, r, obs, network.AuthenticatedChannel{Source: c.Source, Target: ch.Peer(), Service: ch.Service(), Path: c.ID, Epoch: ch.Epoch(), PeerKey: r.Key, Encrypted: true, ChannelBound: true})
+	}
+	if err != nil {
+		ch.Close()
+		return nil, err
+	}
+	return ch, nil
+}

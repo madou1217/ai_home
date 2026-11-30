@@ -23,11 +23,11 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 		return c, e
 	}
 	c = n.Candidate{ID: id, Source: f.manager.NodeID(), Target: node, Service: cr.FabricBulkService, Transport: transport, Endpoint: a.String()}
-	if transport != "relay" && transport != "relay-session" && transport != "relay-session-heartbeat" && coordinator != "" {
+	if transport != "relay" && transport != "relay-session" && transport != "relay-session-heartbeat" && transport != "relay-session-idle" && coordinator != "" {
 		return c, n.ErrPath
 	}
 	switch transport {
-	case "relay", "relay-session", "relay-session-heartbeat":
+	case "relay", "relay-session", "relay-session-heartbeat", "relay-session-idle":
 		if !f.p2p.bulkRelayEnabled || coordinator == node || coordinator == f.manager.NodeID() {
 			return c, n.ErrPath
 		}
@@ -35,7 +35,7 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 			return c, e
 		}
 		c.Mode = n.PeerRelay
-	case "tcp", "tcp-session", "tcp-session-heartbeat":
+	case "tcp", "tcp-session", "tcp-session-heartbeat", "tcp-session-idle":
 		c.Mode = n.TCP
 	case "quic", "quic-mux", "quic-mux-shared":
 		c.Mode = n.QUICEndpoint
@@ -46,7 +46,7 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 }
 func (f *fabricRuntime) bulkDialer(ctx context.Context, paths []n.Candidate, coordinator n.NodeID) (*nf.Dialer, *nf.QUICBulkPool, error) {
 	pool := nf.NewSharedQUICBulkPool(f.manager, f.p2p.bulkCache)
-	adapters := map[string]nf.Transport{"tcp": networktransport.TCP{}, "tcp-session": networktransport.TCP{}, "tcp-session-heartbeat": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}, "quic-mux": pool, "quic-mux-shared": pool}
+	adapters := map[string]nf.Transport{"tcp": networktransport.TCP{}, "tcp-session": networktransport.TCP{}, "tcp-session-heartbeat": networktransport.TCP{}, "tcp-session-idle": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}, "quic-mux": pool, "quic-mux-shared": pool}
 	for _, c := range paths {
 		if c.Mode != n.PeerRelay {
 			continue

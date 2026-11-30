@@ -22,6 +22,13 @@ const bulkHeartbeatInterval = 10 * time.Second
 const bulkHeartbeatChunks = 64
 const bulkHeartbeatTimeout = 5 * time.Second
 
+// Idle keepalive is deliberately shorter than the ordinary boundary
+// heartbeat, to leave scheduling/RTT margin on short-idle transports.
+// The 15-minute session lifetime remains authoritative.
+const idleHeartbeatInterval = 5 * time.Second
+const maxIdleHeartbeats = 192
+const idleHeartbeatMinSpacing = 4 * time.Second
+
 var ErrBulkHeartbeat = errors.New("fabric_bulk_heartbeat_failed")
 
 type bulkStreamSession struct {
@@ -29,6 +36,8 @@ type bulkStreamSession struct {
 	stop                func() bool
 	chunks              int
 	heartbeat           bool
+	idleHeartbeat       bool
+	idleHeartbeats      int
 	lastHeartbeat       time.Time
 	lastHeartbeatChunks int
 	heartbeats          int
@@ -53,6 +62,9 @@ func (s *bulkStreamSession) ping() error {
 	}
 	var frame [33]byte
 	frame[0] = 2
+	if s.idleHeartbeat {
+		frame[0] = 3
+	}
 	if _, e := rand.Read(frame[1:]); e != nil {
 		return fmt.Errorf("%w: %v", ErrBulkHeartbeat, e)
 	}
@@ -71,6 +83,45 @@ func (s *bulkStreamSession) ping() error {
 	s.heartbeats++
 	s.heartbeatMs += time.Since(start).Milliseconds()
 	return nil
+}
+
+// Wait for the bulk gate in the lane itself, preserving exclusive framing
+// ownership. Never open a new channel merely to keep a queued lane alive.
+func (s *bulkStreamSession) waitGate(ctx context.Context, g *BulkGate, validate func() error) error {
+	if !s.idleHeartbeat || s.ch == nil {
+		return g.Wait(ctx)
+	}
+	for {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		select {
+		case <-s.ch.Done():
+			return ErrBulkHeartbeat
+		default:
+		}
+		due := s.lastHeartbeat.Add(idleHeartbeatInterval)
+
+		wait, cancel := context.WithDeadline(ctx, due)
+		e := g.Wait(wait)
+		cancel()
+		if e == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.Is(e, context.DeadlineExceeded) {
+			return e
+		}
+		if e := validate(); e != nil {
+			return e
+		}
+		if e := s.ping(); e != nil {
+			return e
+		}
+		s.idleHeartbeats++
+	}
 }
 func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
@@ -141,9 +192,11 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 	defer stop()
 	chunks := 0
 	pinged := false
-	// One heartbeat at most between chunk exchanges. Both operation count
-	// and session lifetime remain bounded, including a peer sending no file.
-	for i := 0; i < 2*maxBulkSessionChunks+2; i++ {
+	var lastPing time.Time
+	extraPings := 0
+	// Legacy op=2 permits one heartbeat per boundary. Explicit idle op=3
+	// permits rate-limited consecutive challenges, with a separate budget.
+	for i := 0; i < 2*maxBulkSessionChunks+maxIdleHeartbeats+2; i++ {
 		if e := life.Err(); e != nil {
 			return e
 		}
@@ -173,15 +226,22 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 			}
 			chunks++
 			pinged = false
-		case 2:
-			if pinged || chunks >= maxBulkSessionChunks {
+		case 2, 3:
+			if chunks >= maxBulkSessionChunks {
 				return nf.ErrCapacity
 			}
+			if pinged {
+				if op[0] != 3 || time.Since(lastPing) < idleHeartbeatMinSpacing || extraPings >= maxIdleHeartbeats {
+					return nf.ErrCapacity
+				}
+				extraPings++
+			}
+
 			if e := ch.SetDeadline(time.Now().Add(bulkHeartbeatTimeout)); e != nil {
 				return e
 			}
 			var frame [33]byte
-			frame[0] = 2
+			frame[0] = op[0]
 			if _, e := io.ReadFull(ch, frame[1:]); e != nil {
 				return e
 			}
@@ -192,6 +252,7 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 				return e
 			}
 			pinged = true
+			lastPing = time.Now()
 		default:
 			return n.ErrService
 		}

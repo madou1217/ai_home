@@ -342,11 +342,11 @@ type RelayTransport struct {
 
 func (r RelayTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if r.Manager == nil || c.Source != r.Manager.NodeID() || (c.Transport != "relay" && c.Transport != "relay-session" && c.Transport != "relay-session-heartbeat") || c.Mode != network.PeerRelay || !relayBusinessService(c.Service) {
+	if r.Manager == nil || c.Source != r.Manager.NodeID() || (c.Transport != "relay" && c.Transport != "relay-session" && c.Transport != "relay-session-heartbeat" && c.Transport != "relay-session-idle") || c.Mode != network.PeerRelay || !relayBusinessService(c.Service) {
 		return nil, none, network.ErrPathMode
 	}
 	wire := c.Service
-	if c.Transport == "relay-session" || c.Transport == "relay-session-heartbeat" {
+	if c.Transport == "relay-session" || c.Transport == "relay-session-heartbeat" || c.Transport == "relay-session-idle" {
 		if c.Service != ClipboardBulkService {
 			return nil, none, network.ErrService
 		}

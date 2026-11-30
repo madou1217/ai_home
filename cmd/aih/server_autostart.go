@@ -169,6 +169,8 @@ func resolveAutostartOptionsWithBinary(runtime commandRuntime, requireBinary boo
 		HostHome:     hostHome,
 		ServerBinary: serverBinary,
 		WebDir:       webDir,
+		RequireNode:  true,
+		NodeBinary:   strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_NODE_BIN")),
 	}, nil
 }
 

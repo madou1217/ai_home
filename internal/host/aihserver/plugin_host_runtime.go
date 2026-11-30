@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 
 	plugincontrol "github.com/madou1217/ai_home/application/plugincontrol"
@@ -58,6 +59,7 @@ func newLocalPluginHandlers(options localPluginHandlerOptions) localPluginRuntim
 		RepoRoot:              options.RepoRoot,
 		HostVersion:           options.HostVersion,
 		NodeVersion:           options.NodeVersion,
+		NodePath:              strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
 		AccountDescriber:      options.Describe,
 		PricingService:        options.PricingService,
 		OnPricingApplied:      options.OnPricingApplied,

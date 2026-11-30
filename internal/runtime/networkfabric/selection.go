@@ -154,3 +154,45 @@ func (d *Dialer) DialAny(ctx context.Context, req network.Request, ids []network
 	}
 	return nil, "", last
 }
+
+// IsPathUnavailable recognizes only the dial-stage connectivity failures
+// classified by Fabric adapters. Callers must not use it for replaying an
+// operation that has already opened an application channel.
+func IsPathUnavailable(err error) bool {
+	var unavailable *pathUnavailable
+	return errors.As(err, &unavailable)
+}
+
+// PinnedSetEpoch validates the entire explicitly approved path set and its
+// current target trust. A nonzero expected epoch refuses any trust update.
+func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+	if len(paths) == 0 || len(paths) > 8 {
+		return 0, network.ErrPath
+	}
+	first := paths[0]
+	if first.Source != d.manager.NodeID() {
+		return 0, network.ErrIdentity
+	}
+	seen := map[network.PathID]bool{}
+	for _, c := range paths {
+		if c.Source != first.Source || c.Target != first.Target {
+			return 0, network.ErrIdentity
+		}
+		if c.Service != first.Service {
+			return 0, network.ErrService
+		}
+		current, e := d.registry.Get(c.ID)
+		if e != nil || current != c || seen[c.ID] || d.adapters[c.Transport] == nil {
+			return 0, network.ErrPath
+		}
+		seen[c.ID] = true
+	}
+	trust, e := d.manager.authorize(ctx, first.Target, first.Service)
+	if e != nil {
+		return 0, e
+	}
+	if expected != 0 && trust.Epoch != expected {
+		return 0, network.ErrEpoch
+	}
+	return trust.Epoch, nil
+}

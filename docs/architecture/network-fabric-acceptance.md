@@ -122,3 +122,5 @@
 2026-11-30：显式128MiB扩容，随机文件257块TCP129/QUIC128、SHA256一致，默认32MiB、超限拒绝、DB配额降级拒绝及恢复配置实测通过；证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，build/vet PASS。未生产部署/推送。
 
 2026-11-30：adaptive bulk 14 PASS，真实延迟TCP与QUIC，33块分配1/32，SHA256一致，原固定模式与失败终止回归；证据 .test-artifacts/network-bulk-adaptive-20261130/adaptive.log，build/vet PASS，未部署/推送。
+
+2026-11-30：adaptive-failover 真实11 PASS，UDP blackhole/TCP refused 各恢复17块、重分配1块，SHA256一致；双失败/ALPN/错误peer/撤销终止；原 adaptive 回归14 PASS。证据 .test-artifacts/network-bulk-failover-20261130/{failover,adaptive-regression}.log，build/vet PASS；同Mac，未部署/推送。

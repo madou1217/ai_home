@@ -184,3 +184,7 @@
 ## P4 自适应 bulk 分块调度
 - clipboard-bulk-send 可显式 bulkSchedule=adaptive，默认 fixed 保持原按 lane 步进分配。各 lane 首块保留，后续在已认证 receipt 后领取下一个未分配索引；不重复分配，不自动换路，不自动重放，任意失败仍终止本次操作。pathStats 分别统计确认块、实际 payload bytes、复用块与完整分块操作累计毫秒（含握手/应用确认，非 RTT 或物理链路速率）。
 - 实际两 Server 14 PASS，opaque TCP 转发器仅延迟加密字节，16MiB+17随机文件33块，慢TCP1/QUIC32，实际落盘SHA256一致；默认分配、统计、复用、真实UDP失败终止、显式重试、撤销、退出均通过。证据 .test-artifacts/network-bulk-adaptive-20261130/adaptive.log，exit0，build/vet PASS。同物理Mac，不宣称WAN加速。未部署/推送，无独立 reviewer，self-review/plan-check。
+
+## P4 bulk 安全故障重分配
+- 显式 bulkSchedule=adaptive-failover，fixed/adaptive 语义不变。每 lane 初始保留一个索引，完成 receipt 后领取未分配索引。仅 DialPathPinned 尚未返回业务 Channel 且 Fabric typed pathUnavailable 时退役该 lane，并记录其未发索引；双 lane 最多一次重分配，剩余 lane 先完成未分配任务再处理该索引。任何后续错误、两 lane 不可达、父上下文取消或认证/权限/证据/协议/内容错误终止，不重放已开始业务操作。全路径候选集合及目标 trust epoch 在每块前重新核对，Channel epoch 再校验。统计 reassignedChunks 与 pathStats.unavailable，不代表实时链路带宽或 NAT 状态。
+- 真实三 Server（同 Mac）：failover.log 11 PASS，实际 UDP blackhole 与 TCP connection refused 各17块完整单存活通道、重分配1块，SHA256一致；双故障、QUIC ALPN错误、真实错误peer key、撤销拒绝，健康无重分配，关闭。adaptive-regression.log 14 PASS，原模式不自动重分配。完整 Server build/scoped vet PASS，均 exit0。未公网/生产部署/推送；无独立 reviewer，self-review/plan-check。

@@ -54,6 +54,7 @@ type BulkSchedule string
 const (
 	BulkScheduleFixed    BulkSchedule = "fixed"
 	BulkScheduleAdaptive BulkSchedule = "adaptive"
+	BulkScheduleFailover BulkSchedule = "adaptive-failover"
 )
 
 // Per-path measurements are completed application chunk operations, including
@@ -64,10 +65,12 @@ type BulkPathStats struct {
 	PayloadBytes int   `json:"payloadBytes"`
 	ReusedChunks int   `json:"reusedChunks"`
 	OperationMs  int64 `json:"operationMs"`
+	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
-	Schedule  BulkSchedule               `json:"schedule"`
-	PathStats map[n.PathID]BulkPathStats `json:"pathStats"`
+	ReassignedChunks int                        `json:"reassignedChunks"`
+	Schedule         BulkSchedule               `json:"schedule"`
+	PathStats        map[n.PathID]BulkPathStats `json:"pathStats"`
 
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`
@@ -421,18 +424,22 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 	}
 }
 
-// One lane per explicitly confirmed path, at most two lanes. No silent
-// reassignment on failure; a new confirmed request reuses verified chunks within the receiver persistent window.
+// At most two explicitly confirmed lanes. Only opt-in adaptive-failover may
+// reassign a pre-channel failed chunk. No application replay.
 func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule) (BulkResult, error) {
 	if schedule == "" {
 		schedule = BulkScheduleFixed
 	}
 	result := BulkResult{Schedule: schedule, Paths: map[n.PathID]int{}, PathStats: map[n.PathID]BulkPathStats{}}
-	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive {
+	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive && schedule != BulkScheduleFailover {
 		return result, n.ErrPathMode
 	}
 	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
 		return result, n.ErrPath
+	}
+	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
+	if e != nil {
+		return result, e
 	}
 	source, e := buildBulk(ctx, s, item, root, maxBytes)
 	if e != nil {
@@ -447,8 +454,9 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 	var mu sync.Mutex
 	var first error
 	complete := false
-	// Each lane receives its initial reserved index. Thereafter adaptive lanes
-	// claim the next unassigned chunk only after completing the prior operation.
+	// Each lane reserves its initial index. Adaptive workers claim subsequent
+	// unassigned indices after receipt. A pre-dial unavailable lane retires,
+	// retaining its unsent index for a single, bounded recovery pass.
 	next := len(paths)
 	claim := func() int { mu.Lock(); defer mu.Unlock(); i := next; next++; return i }
 	fail := func(e error) {
@@ -459,59 +467,76 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 		mu.Unlock()
 		cancel()
 	}
+	type missed struct {
+		lane, index int
+		err         error
+	}
+	var missedChunks []missed
+	run := func(c n.Candidate, i int, buffer []byte) (bool, error) {
+		if e := gate.Wait(ctx); e != nil {
+			return false, e
+		}
+		if e := ctx.Err(); e != nil {
+			return false, e
+		}
+		if _, e := d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+			return false, e
+		}
+		chunk := buffer[:min(bulkChunk, source.size-i*bulkChunk)]
+		if _, e := source.file.ReadAt(chunk, int64(i*bulkChunk)); e != nil {
+			return false, e
+		}
+		h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
+		started := time.Now()
+		ack, sent, unavailable, e := sendBulkChunk(ctx, d, c, h, chunk, epoch)
+		elapsed := time.Since(started).Milliseconds()
+		if e != nil {
+			return unavailable, e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		result.Chunks++
+		result.Bytes += len(chunk)
+		result.Paths[c.ID]++
+		stats := result.PathStats[c.ID]
+		stats.Chunks++
+		stats.OperationMs += elapsed
+		if sent {
+			result.SentBytes += len(chunk)
+			stats.PayloadBytes += len(chunk)
+		} else {
+			result.ReusedChunks++
+			stats.ReusedChunks++
+		}
+		result.PathStats[c.ID] = stats
+		complete = complete || ack.Complete
+		return false, nil
+	}
 	for lane, c := range paths {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			buffer := make([]byte, bulkChunk)
 			for i := lane; i < count; {
-				if e := gate.Wait(ctx); e != nil {
-					fail(e)
-					return
-				}
-				if e := ctx.Err(); e != nil {
-					fail(e)
-					return
-				}
-				chunk := buffer[:min(bulkChunk, source.size-i*bulkChunk)]
-				if _, e := source.file.ReadAt(chunk, int64(i*bulkChunk)); e != nil {
-					fail(e)
-					return
-				}
-				h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
-				started := time.Now()
-				ack, sent, e := sendBulkChunk(ctx, d, c, h, chunk)
-				elapsed := time.Since(started).Milliseconds()
+				unavailable, e := run(c, i, buffer)
 				if e != nil {
+					if schedule == BulkScheduleFailover && len(paths) == 2 && unavailable && ctx.Err() == nil {
+						mu.Lock()
+						stats := result.PathStats[c.ID]
+						stats.Unavailable = true
+						result.PathStats[c.ID] = stats
+						missedChunks = append(missedChunks, missed{lane, i, e})
+						mu.Unlock()
+						return
+					}
 					fail(e)
 					return
 				}
-				mu.Lock()
-				result.Chunks++
-				result.Bytes += len(chunk)
-				if sent {
-					result.SentBytes += len(chunk)
-				} else {
-					result.ReusedChunks++
-				}
-				result.Paths[c.ID]++
-				stats := result.PathStats[c.ID]
-				stats.Chunks++
-				stats.OperationMs += elapsed
-				if sent {
-					stats.PayloadBytes += len(chunk)
-				} else {
-					stats.ReusedChunks++
-				}
-				result.PathStats[c.ID] = stats
-				complete = complete || ack.Complete
-				mu.Unlock()
-				if schedule == BulkScheduleAdaptive {
-					i = claim()
-				} else {
+				if schedule == BulkScheduleFixed {
 					i += len(paths)
+				} else {
+					i = claim()
 				}
-
 			}
 		}()
 	}
@@ -519,29 +544,50 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 	if first != nil {
 		return result, first
 	}
+	if len(missedChunks) > 0 {
+		if len(missedChunks) != 1 {
+			return result, missedChunks[0].err
+		}
+		m := missedChunks[0]
+		survivor := paths[1-m.lane]
+		// The survivor has exhausted all unassigned indices. Only the one
+		// pre-channel failed index can be retried, on the originally approved
+		// other lane. A second error of any kind is terminal.
+		if _, e := run(survivor, m.index, make([]byte, bulkChunk)); e != nil {
+			return result, e
+		}
+		result.ReassignedChunks++
+	}
+
 	if !complete || result.Chunks != count {
 		return result, fmt.Errorf("fabric_bulk_receipt_incomplete")
 	}
 	return result, nil
 }
-func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte) (bulkReceipt, bool, error) {
+func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
 	ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
 	if e != nil {
-		return ack, false, e
+		return ack, false, nf.IsPathUnavailable(e), e
 	}
 	defer ch.Close()
+	if ch.Epoch() != epoch {
+		return ack, false, false, n.ErrEpoch
+	}
+	if e = ctx.Err(); e != nil {
+		return ack, false, false, e
+	}
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
 	if e = ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
-		return ack, false, e
+		return ack, false, false, e
 	}
 	meta, e := json.Marshal(h)
 	if e != nil {
-		return ack, false, e
+		return ack, false, false, e
 	}
 	if e = writeTextFrame(ch, meta); e != nil {
-		return ack, false, e
+		return ack, false, false, e
 	}
 	read := func() (bulkReceipt, error) {
 		var a bulkReceipt
@@ -559,14 +605,14 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 	}
 	ack, e = read()
 	if e != nil || !ack.Need {
-		return ack, false, e
+		return ack, false, false, e
 	}
 	if _, e = io.Copy(ch, bytes.NewReader(chunk)); e != nil {
-		return ack, true, e
+		return ack, true, false, e
 	}
 	ack, e = read()
 	if e == nil && ack.Need {
 		e = ErrSyncSHAMismatch
 	}
-	return ack, true, e
+	return ack, true, false, e
 }

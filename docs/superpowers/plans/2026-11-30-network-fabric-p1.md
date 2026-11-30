@@ -72,3 +72,5 @@ P4/P5 接收端文件流式物化及安全目录发布完成，最终29真实 PA
 P4/P5 128MiB显式容量扩展、默认32MiB、DB页配额与降级拒绝，真实文件257块及全量回归通过。GB级容量、请求预算、磁盘空间调度与跨设备bulk仍开放。
 
 P4 adaptive bulk schedule 可选模式及路径统计已真实验收14 PASS；显式慢TCP1/快QUIC32。安全故障重分配仍开放。
+
+P4 opt-in adaptive-failover 安全 pre-channel 缺块重分配真实11 PASS，原 adaptive 回归14 PASS；GB级容量、长任务与跨设备bulk仍开放。

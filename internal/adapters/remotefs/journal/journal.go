@@ -155,6 +155,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operation_reconciliation (id TEXT PRIMARY KEY, prior_state TEXT NOT NULL, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, acknowledged_ns INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS journal_compaction (id TEXT PRIMARY KEY, cutoff_ns INTEGER NOT NULL, after_id TEXT NOT NULL, next_after TEXT NOT NULL, scanned INTEGER NOT NULL, compressed INTEGER NOT NULL, saved_bytes INTEGER NOT NULL, note TEXT NOT NULL, recorded_ns INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS namespace_phases (id TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq BETWEEN 1 AND 4), phase TEXT NOT NULL, observation BLOB NOT NULL, recorded_ns INTEGER NOT NULL, PRIMARY KEY(id,seq))",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
@@ -172,7 +173,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		tx.Rollback()
 		return fail(err)
 	}
-	if storedWorkspace != workspace || storedAuthority != authority || version != 1 {
+	if storedWorkspace != workspace || storedAuthority != authority || (version != 1 && version != 2) {
 		tx.Rollback()
 		return fail(ErrScopeConflict)
 	}
@@ -257,6 +258,9 @@ func (j *Journal) BeginWithEvidence(ctx context.Context, id, operation string, p
 	err = tx.QueryRowContext(ctx, "SELECT o.operation,o.fingerprint,o.state,o.result,COALESCE(e.evidence,CAST('null' AS BLOB)) FROM operations o LEFT JOIN operation_evidence e ON e.id=o.id WHERE o.id=?", id).Scan(&out.Operation, &recordedFingerprint, &out.State, &out.Result, &out.Evidence)
 	switch {
 	case err == nil:
+		if err = decodeOutcome(&out); err != nil {
+			return decision, err
+		}
 		if recordedFingerprint != digest || out.Operation != operation {
 			return decision, ErrIdentityConflict
 		}
@@ -326,6 +330,9 @@ func (j *Journal) Get(ctx context.Context, id string) (Outcome, error) {
 	err := j.db.QueryRowContext(ctx, "SELECT o.operation,o.state,o.result,COALESCE(e.evidence,CAST('null' AS BLOB)) FROM operations o LEFT JOIN operation_evidence e ON e.id=o.id WHERE o.id=?", id).Scan(&out.Operation, &out.State, &out.Result, &out.Evidence)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("read mutation outcome: %w", err)
+	}
+	if err = decodeOutcome(&out); err != nil {
+		return Outcome{}, err
 	}
 	return out, nil
 }

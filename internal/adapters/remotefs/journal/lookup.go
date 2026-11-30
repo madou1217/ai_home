@@ -26,5 +26,8 @@ func (j *Journal) Lookup(ctx context.Context, id, operation string, payload any)
 	if stored != digest || out.Operation != operation {
 		return Outcome{}, true, ErrIdentityConflict
 	}
+	if err = decodeOutcome(&out); err != nil {
+		return Outcome{}, true, err
+	}
 	return out, true, nil
 }

@@ -61,7 +61,7 @@ func InspectBinding(ctx context.Context, dir string) (BindingSnapshot, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT workspace,authority,version FROM journal_scope WHERE singleton=1").Scan(&out.Workspace, &out.Authority, &out.Version); err != nil {
 		return out, err
 	}
-	if out.Version != 1 || out.Workspace == "" || out.Authority == "" {
+	if (out.Version != 1 && out.Version != 2) || out.Workspace == "" || out.Authority == "" {
 		return out, ErrScopeConflict
 	}
 	var present int

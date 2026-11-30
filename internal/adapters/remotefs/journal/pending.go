@@ -23,6 +23,9 @@ func (j *Journal) Pending(ctx context.Context) ([]Outcome, error) {
 		if err = rows.Scan(&item.ID, &item.Operation, &item.State, &item.Result, &item.Evidence); err != nil {
 			return nil, err
 		}
+		if err = decodeOutcome(&item); err != nil {
+			return nil, err
+		}
 		out = append(out, item)
 		if len(out) > limit {
 			return nil, errors.New("too many unresolved journal operations")

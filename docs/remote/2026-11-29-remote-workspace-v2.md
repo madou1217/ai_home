@@ -1005,3 +1005,28 @@ Operator requested development before tests. No formal runtime tests or
 48-hour soak in this batch. Build-only checks, scoped source review and
 documented fail-closed defaults are not production acceptance. Independent
 review unavailable. No deployment, credential changes or forced push.
+
+### 2026-11-30 — lossless offline journal compaction
+
+Added `workspace recovery journal stats|compact|reclaim` with bound offline
+authority lease. Compact takes an explicit RFC3339 cutoff, bounded UUID
+cursor batch, operator note and format-v2 acceptance. Compress terminal
+result/evidence values only when beneficial using a versioned bounded zlib
+envelope with original length and SHA-256. All outcome reads transparently
+restore the original JSON bytes. UUID, fingerprint, state, original
+timestamps, reconciliation and namespace phase evidence are preserved.
+Uncertain rows (including acknowledged uncertainty) are never compressed.
+Format 2 is committed atomically with the first compressed value; older
+writers refuse the changed scope. Batch audit rows record cutoff, cursor
+and byte savings. Separate explicit reclaim uses SQLite checkpoint/VACUUM
+and verifies root/database identity afterwards. No history deletion or
+unbounded-space guarantee: permanent idempotency and audit history have a
+nonzero storage cost. Legacy rows without evidence are not selected by
+the compactor. Stop old writers before upgrading; ensure sufficient disk
+space before VACUUM. No actual project database maintenance performed.
+
+Build-only Darwin ARM64, Linux ARM64, Windows AMD64 passed at
+54f0f6ff shared tree; logs/hashes in
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0821Z/compact-build.log`.
+Scoped self-review and compilation fallback; independent reviewer not
+available. No runtime acceptance or soak.

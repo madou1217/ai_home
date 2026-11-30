@@ -2332,12 +2332,17 @@ internal sealed class LauncherWindow : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        EnsureFonts();
-        Size = new Size(S(porcelain is null ? LogicalWidth : porcelainWidth), S(porcelain is null ? LogicalHeight : porcelainHeight));
-        UpdatePorcelainRegion();
-        LayoutSearchBox();
-        SnapHighlightToSelection();
-        Invalidate();
+        // WinForms finishes scaling child HWNDs after this event. Reapply an
+        // absolute layout on the resulting monitor, rather than scaling twice.
+        if (IsHandleCreated) BeginInvoke((Action)(() =>
+        {
+            if (IsDisposed) return;
+            EnsureFonts();
+            LayoutLauncherOnScreen(Screen.FromHandle(Handle).WorkingArea, center: false);
+            LayoutSearchBox();
+            SnapHighlightToSelection();
+            Invalidate();
+        }));
     }
 
     private void ApplyWindowEffects()
@@ -2553,20 +2558,32 @@ internal sealed class LauncherWindow : Form
         EnsureAnimTimerRunning();
     }
 
-    private void PositionOnCursorScreen()
+    private void PositionOnCursorScreen() =>
+        LayoutLauncherOnScreen(Screen.FromPoint(Cursor.Position).WorkingArea, center: true);
+
+    private void LayoutLauncherOnScreen(Rectangle area, bool center)
     {
-        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        var w = S(porcelain is null ? LogicalWidth : porcelainWidth);
-        var h = S(porcelain is null ? LogicalHeight : porcelainHeight);
-        Size = new Size(w, h);
-        UpdatePorcelainRegion();
-        var x = area.Left + Math.Max(0, (area.Width - w) / 2);
-        var topInset = (int)Math.Round(area.Height * 0.18);
-        var y = area.Top + topInset;
-        var maxTop = area.Bottom - h - S(16);
-        if (y > maxTop) y = Math.Max(area.Top + S(16), maxTop);
+        // A 556-DIP panel is taller than a 1080p work area at 200%. Fit the
+        // complete document, including its footer, instead of clipping it.
+        int padding = Math.Min(S(16), Math.Max(0, (Math.Min(area.Width, area.Height) - 1) / 2));
+        int availableWidth = Math.Max(1, area.Width - padding * 2);
+        int availableHeight = Math.Max(1, area.Height - padding * 2);
+        int desiredWidth = S(porcelain is null ? LogicalWidth : porcelainWidth);
+        int desiredHeight = S(porcelain is null ? LogicalHeight : porcelainHeight);
+        double fit = Math.Min(1d, Math.Min(availableWidth / (double)desiredWidth,
+            availableHeight / (double)desiredHeight));
+        int previousCenter = Left + Width / 2;
+        Size = new Size(Math.Min(availableWidth, (int)Math.Ceiling(desiredWidth * fit)),
+            Math.Min(availableHeight, (int)Math.Ceiling(desiredHeight * fit)));
+        int x = center ? area.Left + (area.Width - Width) / 2 : previousCenter - Width / 2;
+        int y = center ? area.Top + (int)Math.Round(area.Height * 0.18) : Top;
+        x = Math.Clamp(x, area.Left + padding, area.Right - padding - Width);
+        y = Math.Clamp(y, area.Top + padding, area.Bottom - padding - Height);
         targetTop = y;
         Location = new Point(x, y);
+        if (porcelain is { Ready: true } view && Math.Abs(view.ZoomFactor - fit) > 0.0001)
+            view.ZoomFactor = fit;
+        UpdatePorcelainRegion();
     }
 
     private async Task RefreshCatalogAsync(bool force)
@@ -2664,6 +2681,7 @@ internal sealed class LauncherWindow : Form
     private void ShowPorcelain()
     {
         if (porcelain is not { Ready: true } view) return;
+        LayoutLauncherOnScreen(Screen.FromHandle(Handle).WorkingArea, center: false);
         view.SendCatalog(cachedApps);
         view.Send(new { type = "loading", active = isFetching });
         if (upgradeQuery is { } query)
@@ -2709,7 +2727,8 @@ internal sealed class LauncherWindow : Form
     private void UpdatePorcelainRegion()
     {
         if (porcelain is null) return;
-        using var path = CreateRoundedRect(new RectangleF(0, 0, Width, Height), Sf(24));
+        float documentScale = porcelain.Ready ? (float)porcelain.ZoomFactor : 1f;
+        using var path = CreateRoundedRect(new RectangleF(0, 0, Width, Height), Sf(24) * documentScale);
         var old = Region;
         Region = new Region(path);
         old?.Dispose();
@@ -2741,10 +2760,7 @@ internal sealed class LauncherWindow : Form
                 porcelainHeight = (int)Math.Round(height);
                 if (Visible)
                 {
-                    int center = Left + Width / 2;
-                    Size = new Size(S(porcelainWidth), S(porcelainHeight));
-                    Left = center - Width / 2;
-                    UpdatePorcelainRegion();
+                    LayoutLauncherOnScreen(Screen.FromHandle(Handle).WorkingArea, center: false);
                 }
                 break;
             case "icons":

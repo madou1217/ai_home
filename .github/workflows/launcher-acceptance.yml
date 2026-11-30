@@ -83,10 +83,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjson-glib-dev libgdk-pixbuf-2.0-dev libx11-dev xvfb xauth dbus-x11 openbox x11-utils xdotool python3-gi python3-cairo gir1.2-gtk-4.0 imagemagick x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy fonts-noto-cjk
       - name: Build production native desktop
+        id: native_build
         shell: bash
         run: |
           set -o pipefail
           node scripts/package/launcher-native.js ${{ matrix.target }} 2>&1 | tee .test-artifacts/launcher-ci/build.log
+      - name: Diagnose Linux native sandbox and display prerequisites
+        if: matrix.family == 'linux'
+        run: python3 scripts/package/launcher-acceptance/linux/diagnose.py "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci
       - name: Run real Linux lifecycle gate
         if: matrix.family == 'linux'
         run: |
@@ -94,7 +98,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o /tmp/aih-launcher-check ./cmd/aih
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- python3 scripts/package/verify-launcher-linux.py --cli /tmp/aih-launcher-check --native "bin/native/${{ matrix.target }}/aih-launch-ui" --arch "${{ matrix.arch }}" 2>&1 | tee .test-artifacts/launcher-ci/lifecycle.log
       - name: Run Linux native tray acceptance
-        if: matrix.family == 'linux'
+        if: always() && matrix.family == 'linux' && steps.native_build.outcome == 'success'
         run: bash scripts/package/launcher-acceptance/linux/run.sh "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci
       - name: Run macOS production protocol and native AppKit acceptance
         if: matrix.family == 'macos'
@@ -104,19 +108,20 @@ jobs:
           printf '%s\n' '{"version":1,"type":"hello"}' '{"version":1,"type":"shutdown"}' | env PATH=/nonexistent "$native" --protocol-only | tee .test-artifacts/launcher-ci/protocol.log
           python3 -c 'import json,pathlib; rows=[json.loads(x) for x in pathlib.Path(".test-artifacts/launcher-ci/protocol.log").read_text().splitlines() if x.startswith("{")]; assert any(r.get("type")=="ready" for r in rows)'
           bash scripts/package/launcher-acceptance/macos/run.sh .test-artifacts/launcher-ci
-      - name: Run Windows production protocol and native WinForms acceptance
+      - name: Run Windows production protocol
         if: matrix.family == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $PWD 'bin/native/${{ matrix.target }}/aih-translation.exe'
-          $messages = @('{"version":1,"type":"hello"}','{"version":1,"type":"shutdown"}')
-          $output = $messages | & $exe --protocol-only
-          if ($LASTEXITCODE -ne 0) { throw "Native protocol exited $LASTEXITCODE" }
-          $output | Set-Content '.test-artifacts/launcher-ci/protocol.log'
-          $ready = @($output | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } | Where-Object type -eq 'ready')
-          if ($ready.Count -ne 1) { throw 'Missing native ready event' }
-          dotnet run --project scripts/package/launcher-acceptance/windows --configuration Release -- --label=ci-${{ matrix.target }} --output="$PWD/.test-artifacts/launcher-ci/windows"
+          node scripts/package/launcher-acceptance/protocol.js $exe .test-artifacts/launcher-ci
+          if ($LASTEXITCODE -ne 0) { throw "Native protocol verifier exited $LASTEXITCODE" }
+      - name: Run Windows native WinForms acceptance
+        if: always() && matrix.family == 'windows' && steps.native_build.outcome == 'success'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet run --project scripts/package/launcher-acceptance/windows --configuration Release -- --label=ci-${{ matrix.target }} --expected-arch=${{ matrix.arch }} --output="$PWD/.test-artifacts/launcher-ci/windows"
           if ($LASTEXITCODE -ne 0) { throw "Native UI acceptance failed $LASTEXITCODE" }
           $evidence = Get-Content -Raw ".test-artifacts/launcher-ci/windows/acceptance.log"
           Write-Output $evidence

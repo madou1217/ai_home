@@ -29,8 +29,9 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
   revoke <node-id> <epoch>
   path-add <path-id> <node-id> <literal-ip:port>
-  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard>
+  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard|lan>
   probe-overlay <path-id> <absolute-binary> <socket-or-interface> <peer-id-or-public-key>
+  probe-lan <path-id> <interface> <source-ip>
   path-remove <path-id>
   probe-listen <literal-ip:port> [--allow-non-loopback]
   probe-dial <path-id>
@@ -60,6 +61,10 @@ Never copy an identity database to another device.`)
 		}
 	case "revoke":
 		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "probe-lan":
+		if len(args) != 4 {
 			return errInvalidCommand
 		}
 	case "path-add-overlay", "probe-overlay":
@@ -169,6 +174,8 @@ Never copy an identity database to another device.`)
 				c.Transport, c.Mode = "tailscale", n.TailscaleStream
 			case "wireguard":
 				c.Transport, c.Mode = "wireguard", n.WireGuard
+			case "lan":
+				c.Transport, c.Mode = "lan", n.LANInterface
 			default:
 				return n.ErrPathMode
 			}
@@ -220,6 +227,28 @@ Never copy an identity database to another device.`)
 			}
 		}
 		return out.Encode(map[string]any{"ok": true, "nodeId": args[1], "pathId": id, "mode": n.TCP, "connectionAndProbeMs": elapsed.Milliseconds(), "pathHealth": observed})
+	case "probe-lan":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		if c.Transport != "lan" || c.Mode != n.LANInterface {
+			return n.ErrPathMode
+		}
+		src, err := netip.ParseAddr(args[3])
+		if err != nil {
+			return n.ErrPath
+		}
+		cfg := nt.LANConfig{Interface: args[2], SourceIP: src}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"lan": nt.LAN{Resolve: func(context.Context, n.Candidate) (nt.LANConfig, error) { return cfg, nil }}})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{n.LANInterface: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
 	case "probe-overlay":
 		c, err := reg.Get(n.PathID(args[1]))
 		if err != nil {

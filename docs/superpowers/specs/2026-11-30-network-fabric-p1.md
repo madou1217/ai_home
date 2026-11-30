@@ -76,3 +76,9 @@
 - WatchProbes 仅探测用户明确列举的 1–8 条不可变候选路径（同节点、服务、允许模式）；每周期重验信任和全部候选，单路径预算 18 秒、5–600 秒间隔、1–1000 周期，不重叠。只有 TCP 建连不可达可继续观察；认证、路径证据、策略或应用挑战失败立即退出。取消/输出失败退出，无常驻后台服务。
 - ProbeSample reachable 仅在实际 mTLS + 随机 32 字节应用挑战成功后报告，区别于连接账本 authenticated；unavailable 表示拨号失败，rejected 表示终止的安全或应用错误。记录总耗时，不宣称 RTT 或带宽。
 - CLI probe-watch 支持明确批准的 TCP 路径并输出 JSON lines，非生产 Health Manager；Go API 允许可信 adapter，当前不自动加载 overlay 配置。真实两独立 CLI 进程、两周期、活/死路径、频率/未知路径拒绝及撤销，6 项 PASS（watch.log），完整 CLI build 与 Go Vet 通过。未修改生产网络。
+
+
+## P2 LAN 显式接口传输
+- LAN adapter 使用明确批准的本机非 loopback interface/source IP；检查源地址确实属于该接口、目标在该地址的实际前缀内，再绑定 OS socket 到接口及源地址，核对实际本地/远端地址。禁止普通 TCP fallback。lan-interface 只证明同前缀及接口约束，不证明物理 LAN 直连、不等于 P2P 或自动发现；仍要求 Fabric mTLS 与 service scope。
+- Darwin/Linux 复用接口绑定实现，其他系统拒绝。CLI path-add-overlay ... lan / probe-lan <path-id> <interface> <source-ip> 提供显式操作；没有新增自动发现广播或生产 listener。
+- 实际 Mac en1 /24 私有地址上的临时双节点独立身份与实际 TCP + mTLS challenge 通过，loopback、off-subnet、direct-p2p mode 负例也通过，4 项 PASS（lan-check.log，race）。此为本机地址上的真实通信，不是两台物理设备同 LAN 验收。完整 CLI build、聚焦 go vet / compile 通过。

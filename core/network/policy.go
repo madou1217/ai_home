@@ -10,6 +10,7 @@ import (
 type Mode string
 
 const (
+	LANInterface    Mode = "lan-interface"    // Interface-bound same-subnet socket, not proof of direct physical route.
 	TailscaleStream Mode = "tailscale-stream" // Overlay stream; physical route unknown.
 	SSHForward      Mode = "ssh-forward"
 	TCP             Mode = "tcp-endpoint" // Socket endpoint only; not evidence of physical P2P.
@@ -98,7 +99,7 @@ func Authorize(now time.Time, maxAge time.Duration, req Request, trust TrustReco
 		return ErrEvidence
 	}
 	switch obs.Mode {
-	case TCP, SSHForward, TailscaleStream, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
+	case TCP, SSHForward, TailscaleStream, LANInterface, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
 	default:
 		return ErrPathMode
 	}

@@ -26,3 +26,5 @@ P4 基线：显式候选集合、短期连接健康记录、TCP 建连失败限�
 P2 Tailscale/WireGuard adapter 和 CLI 显式操作入口已落地，真实 Mac 负向 6 项及跨平台相关包编译通过；正向 overlay/mTLS、每 peer 路径证据、pluginhost 自动 resolver 仍待验。
 
 P4 周期性明确候选健康探针与 probe-watch CLI 已实现并实测两周期；生产调度器、跨进程健康存储、动态拓扑、Multipath/QoS 待实施。
+
+P2 LAN 显式接口/源地址/同前缀约束和实际本机私有地址认证探针 4 项 PASS；LAN 自动发现、跨设备验证、Windows 接口绑定仍待实施/验收。

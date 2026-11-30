@@ -72,3 +72,6 @@
 - 1ea1df65：Tailscale nc 指定 daemon/peer 及 WireGuard 真实接口绑定、AllowedIPs 和握手检查；显式 CLI。主 Tailscale daemon Running/1 online peer，第二 socket 查询 timeout，WireGuard 无活跃接口；真实负向 6 项 PASS（overlay-check.log，race）；Mac/相关 Linux/Windows amd64 包编译、Go Vet 通过。不声称正向 overlay 传输、Direct/DERP 或 native UDP 验收。
 - WatchProbes / probe-watch：真实独立 CLI 两周期、活/死路径、频率/未知路径拒绝、撤销及清理 6 项 PASS（watch.log）。完整 CLI build、相关包编译、Go Vet 通过。证据 .test-artifacts/network-fabric-overlay-20261130/。
 - 仅 Mac 在线，仍需真实第二台设备与管理员 WG 操作；未迁移未签名制品，不部署或重启生产、不改路由、不 push。无独立 reviewer，self-review/plan-check；不覆盖其他 Agent。
+
+
+- LAN adapter / probe-lan：Mac en1 /24 实际私有地址监听与接口绑定 TCP + mTLS challenge 成功，另有三项拒绝检查，共 4 PASS（lan-check.log，race）。短时隔离 listener 已关闭；无系统网络配置变更。LAN 自动发现及两台物理设备验收仍开放。完整 CLI build、Go Vet 通过，self-review/plan-check，不部署或 push。

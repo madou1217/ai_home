@@ -419,7 +419,7 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}
 			sessionKey += ":" + input.Route.Model + hedgeSuffix
 			return ExecuteGatewayStream(ctx, opts.Gateway, GatewayStreamInput{
-				RequireStreaming: input.Operation == "selection",
+				RequireStreaming: input.Operation != "batch",
 				Model:            input.Route.Model,
 				Provider:         provider,
 				SessionKey:       sessionKey,
@@ -428,8 +428,8 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}, emit)
 		}
 
-		if input.Operation == "selection" {
-			return adapterFailure("translation_stream_required", "划词翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
+		if input.Operation != "batch" {
+			return adapterFailure("translation_stream_required", "交互式翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
 		}
 		cfg := map[string]string{}
 		if desc, ok := FindProviderDescriptor(input.Descriptor.ID); ok {

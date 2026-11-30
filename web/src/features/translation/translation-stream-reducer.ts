@@ -40,6 +40,7 @@ export interface TranslationStreamState {
   meta: TranslationStreamMeta | null;
   usage: Record<string, unknown> | null;
   elapsedMs: number;
+  firstDeltaMs: number | null;
   error: TranslationStreamError | null;
   /** 本次请求对应的原文（复制/重试时用来判断结果是否已过期） */
   request: TranslationStreamRequest | null;
@@ -49,7 +50,7 @@ export interface TranslationStreamState {
 export type TranslationStreamAction =
   | { type: 'reset' }
   | { type: 'begin'; request: TranslationStreamRequest }
-  | { type: 'event'; event: TranslationStreamEvent }
+  | { type: 'event'; event: TranslationStreamEvent; observedMs?: number }
   | { type: 'fail'; message: string; status?: number; code?: string }
   | { type: 'cancel' };
 
@@ -60,6 +61,7 @@ export function createInitialTranslationStreamState(): TranslationStreamState {
     meta: null,
     usage: null,
     elapsedMs: 0,
+    firstDeltaMs: null,
     error: null,
     request: null,
     attempts: [],
@@ -134,7 +136,7 @@ export function reduceTranslationStream(
   if (event.type === 'delta') {
     const content = String(event.content || '');
     if (!content) return state;
-    return { ...state, status: 'streaming', text: state.text + content };
+    return { ...state, status: 'streaming', text: state.text + content, firstDeltaMs: state.firstDeltaMs ?? action.observedMs ?? null };
   }
 
   if (event.type === 'done') {

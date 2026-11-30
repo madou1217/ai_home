@@ -138,7 +138,7 @@ func (h *rendezvousHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 		return
 	}
 	req, e := readRelayFrame(ch)
-	if e != nil || req.Peer == ch.Peer() || req.Peer == m.NodeID() {
+	if e != nil || req.Service != ProbeService || req.Peer == ch.Peer() || req.Peer == m.NodeID() {
 		return
 	}
 	if _, e = m.authorize(ctx, req.Peer, RendezvousService); e != nil {

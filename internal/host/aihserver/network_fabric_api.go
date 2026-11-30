@@ -71,7 +71,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	op := strings.TrimPrefix(r.URL.Path, fabricManagementPrefix)
 	budget := 20 * time.Second
-	if op == "p2p-probe" || op == "p2p-receive" {
+	if op == "p2p-probe" || op == "p2p-receive" || op == "clipboard-send" {
 		budget = 55 * time.Second
 	}
 	ctx, finish, ok := h.f.begin(r.Context(), budget)
@@ -130,26 +130,27 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey       []byte   `json:"publicKey"`
-		Node            n.NodeID `json:"nodeId"`
-		Confirmed       n.NodeID `json:"confirmedNodeId"`
-		Epoch           uint64   `json:"epoch"`
-		Path            n.PathID `json:"pathId"`
-		Endpoint        string   `json:"endpoint"`
-		Transport       string   `json:"transport"`
-		InstanceID      string   `json:"instanceId"`
-		Contribution    string   `json:"contributionId"`
-		Generation      int64    `json:"generation"`
-		Selector        string   `json:"selector"`
-		Peer            string   `json:"peer"`
-		ClipboardText   bool     `json:"clipboardText"`
-		ItemID          string   `json:"itemId"`
-		ConfirmSend     bool     `json:"confirmSend"`
-		Interval        int      `json:"intervalSeconds"`
-		RelayScope      bool     `json:"relayScope"`
-		RendezvousScope bool     `json:"rendezvousScope"`
-		Coordinator     n.NodeID `json:"coordinatorNodeId"`
-		Alternate       n.PathID `json:"alternatePathId"`
+		PublicKey       []byte      `json:"publicKey"`
+		Node            n.NodeID    `json:"nodeId"`
+		Confirmed       n.NodeID    `json:"confirmedNodeId"`
+		Epoch           uint64      `json:"epoch"`
+		Path            n.PathID    `json:"pathId"`
+		Endpoint        string      `json:"endpoint"`
+		Transport       string      `json:"transport"`
+		InstanceID      string      `json:"instanceId"`
+		Contribution    string      `json:"contributionId"`
+		Generation      int64       `json:"generation"`
+		Selector        string      `json:"selector"`
+		Peer            string      `json:"peer"`
+		ClipboardText   bool        `json:"clipboardText"`
+		ItemID          string      `json:"itemId"`
+		ConfirmSend     bool        `json:"confirmSend"`
+		Interval        int         `json:"intervalSeconds"`
+		RelayScope      bool        `json:"relayScope"`
+		RendezvousScope bool        `json:"rendezvousScope"`
+		Coordinator     n.NodeID    `json:"coordinatorNodeId"`
+		Alternate       n.PathID    `json:"alternatePathId"`
+		Service         n.ServiceID `json:"service"`
 	}
 	// Keep the administrative body budget independent of long inference uploads.
 	controller := http.NewResponseController(w)
@@ -270,7 +271,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": selected, "mode": mode, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
 		return
 	case "p2p-receiver-start":
-		err = h.f.startReceiver(ctx, string(in.Path), in.Node, in.Coordinator, in.Endpoint)
+		err = h.f.startReceiver(ctx, string(in.Path), in.Node, in.Coordinator, in.Endpoint, in.Service)
 	case "p2p-receiver-stop":
 		err = h.f.stopReceiver(string(in.Path))
 	case "p2p-receive":
@@ -303,6 +304,25 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		peer.AllowedServices[cr.FabricTextService] = true
 		peer.Epoch++
 		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
+	case "clipboard-relay-path-add":
+		if h.f.p2p == nil || h.f.clipboardListener == nil || h.f.clipboard == nil {
+			err = n.ErrService
+			break
+		}
+		a, e := netip.ParseAddrPort(in.Endpoint)
+		if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
+		}
+		if e = h.f.p2pTrust(ctx, in.Node, cr.FabricTextService); e != nil {
+			err = e
+			break
+		}
+		if e = h.f.p2pTrust(ctx, in.Coordinator, nf.RelayService); e != nil || in.Coordinator == in.Node || in.Coordinator == h.f.manager.NodeID() {
+			err = n.ErrTrust
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: cr.FabricTextService, Transport: "relay", Endpoint: a.String(), Mode: n.PeerRelay})
 	case "clipboard-path-add":
 		if h.f.clipboardListener == nil || h.f.clipboard == nil {
 			err = n.ErrService
@@ -336,11 +356,29 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = n.ErrPath
 			break
 		}
-		if e != nil || !a.Addr().IsLoopback() || c.Service != cr.FabricTextService || c.Transport != "tcp" || c.Mode != n.TCP {
+		if e != nil || c.Service != cr.FabricTextService {
 			err = n.ErrPath
 			break
 		}
-		e = cr.SendFabricText(ctx, h.f.clipboard, h.f.dialer, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{n.TCP: true}}, in.ItemID)
+		d := h.f.dialer
+		switch {
+		case c.Transport == "tcp" && c.Mode == n.TCP && a.Addr().IsLoopback():
+			if in.Coordinator != "" {
+				err = n.ErrPath
+			}
+		case c.Transport == "relay" && c.Mode == n.PeerRelay:
+			if h.f.p2p == nil || in.Coordinator == c.Target || in.Coordinator == h.f.manager.NodeID() || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+				err = n.ErrPath
+				break
+			}
+			d, err = h.f.p2pDialer(ctx, in.Coordinator, true, false)
+		default:
+			err = n.ErrPath
+		}
+		if err != nil {
+			break
+		}
+		e = cr.SendFabricText(ctx, h.f.clipboard, d, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, in.ItemID, c)
 		if e != nil {
 			fabricError(w, 409, "fabric_clipboard_send_rejected")
 			return

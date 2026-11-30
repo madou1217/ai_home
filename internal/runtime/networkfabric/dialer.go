@@ -40,10 +40,22 @@ func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer,
 // DialPath is the policy-enforcing entry point. It never tries an unapproved
 // fallback. Fixed egress is denied BEFORE dialing until an enforcing adapter
 // can prove its egress policy; no adapter currently claims that capability.
-func (d *Dialer) DialPath(ctx context.Context, req network.Request) (channel *Channel, resultErr error) {
+func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, error) {
+	return d.dialPath(ctx, req, nil)
+}
+
+// DialPathPinned binds an operator-confirmed candidate to the exact dial.
+// The existing post-handshake registry check still rejects removal/replacement.
+func (d *Dialer) DialPathPinned(ctx context.Context, req network.Request, expected network.Candidate) (*Channel, error) {
+	return d.dialPath(ctx, req, &expected)
+}
+func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *network.Candidate) (channel *Channel, resultErr error) {
 	c, err := d.registry.Get(req.Path)
 	if err != nil {
 		return nil, err
+	}
+	if expected != nil && c != *expected {
+		return nil, network.ErrPath
 	}
 	if req.Source != d.manager.NodeID() || c.Source != req.Source || c.Target != req.Target {
 		return nil, network.ErrIdentity

@@ -19,7 +19,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
-const FabricTextService network.ServiceID = "clipboard-text"
+const FabricTextService = networkfabric.ClipboardTextService
 const fabricTextMax = 64 * 1024
 const fabricTextWireMax = 400 * 1024
 
@@ -76,7 +76,7 @@ func decodeFabricText(data []byte) (fabricTextMessage, error) {
 
 // SendFabricText sends exactly one explicitly selected, materialized text item.
 // No automatic retry, no remote management key, no read or paste capability.
-func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.Dialer, req network.Request, itemID string) error {
+func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.Dialer, req network.Request, itemID string, expected ...network.Candidate) error {
 	if s == nil || d == nil || req.Service != FabricTextService {
 		return network.ErrService
 	}
@@ -99,7 +99,15 @@ func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.
 	if _, e = decodeFabricText(raw); e != nil {
 		return e
 	}
-	ch, e := d.DialPath(ctx, req)
+	var ch *networkfabric.Channel
+	if len(expected) > 1 {
+		return network.ErrPath
+	}
+	if len(expected) == 1 {
+		ch, e = d.DialPathPinned(ctx, req, expected[0])
+	} else {
+		ch, e = d.DialPath(ctx, req)
+	}
 	if e != nil {
 		return e
 	}
@@ -159,32 +167,41 @@ func ServeFabricText(ctx context.Context, l net.Listener, m *networkfabric.Manag
 				return
 			}
 			defer ch.Close()
-			if e = ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
-				return
-			}
-			data, e := readTextFrame(ch)
-			if e != nil {
-				return
-			}
-			msg, e := decodeFabricText(data)
-			if e != nil {
-				return
-			}
-			// No supplied source metadata or remote ID is trusted. Derive from mTLS.
-			now := time.Now().UnixMilli()
-			input, e := VerifyAndDecodePayload(msg.SHA, SyncPayload{Kind: clipboard.KindText, Text: msg.Text}, now)
-			if e != nil {
-				return
-			}
-			input.SourceDevice = string(ch.Peer())
-			input.SourceApp = "aih-fabric"
-			input.SyncedAtMs = now
-			ingestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if _, e = s.Ingest(ingestCtx, input); e != nil {
-				return
-			}
-			_ = writeTextFrame(ch, []byte(msg.SHA))
+			_ = ReceiveFabricText(ctx, s, ch)
 		}(raw)
 	}
+}
+
+// ReceiveFabricText consumes exactly one authorized text frame on an
+// authenticated service channel. Receipt means the existing history ingest
+// completed, not that the system clipboard was modified.
+func ReceiveFabricText(ctx context.Context, s *clipboard.Service, ch *networkfabric.Channel) error {
+	if s == nil || ch == nil || ch.Service() != FabricTextService {
+		return network.ErrService
+	}
+	if e := ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+		return e
+	}
+	data, e := readTextFrame(ch)
+	if e != nil {
+		return e
+	}
+	msg, e := decodeFabricText(data)
+	if e != nil {
+		return e
+	}
+	now := time.Now().UnixMilli()
+	input, e := VerifyAndDecodePayload(msg.SHA, SyncPayload{Kind: clipboard.KindText, Text: msg.Text}, now)
+	if e != nil {
+		return e
+	}
+	input.SourceDevice = string(ch.Peer())
+	input.SourceApp = "aih-fabric"
+	input.SyncedAtMs = now
+	ingestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, e = s.Ingest(ingestCtx, input); e != nil {
+		return e
+	}
+	return writeTextFrame(ch, []byte(msg.SHA))
 }

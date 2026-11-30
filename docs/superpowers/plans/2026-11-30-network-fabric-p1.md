@@ -56,3 +56,5 @@ Server P2P 生命周期、显式协调器 scope、同步接收、QUIC 优先和�
 常驻 Relay 接收与认证 idle 续约、撤销/停止完成；4 真实 Server 12 PASS。QUIC 常驻、业务连接池、持久恢复及多路径调度仍开放。
 
 跨设备验收：Mac/AWS ARM64 自主 relay 经既有 SSH forward 与内层 mTLS 已真实通过；AWS 公网临时 UDP QUIC 未成功，原生公网 relay/rendezvous 和 NAT 穿透仍未验收。
+
+P5 Clipboard 文本经自主 Relay、常驻接收及完整候选 pin 已实现；本机三 Server 8 PASS、Mac/AWS 真实业务 7 PASS（SSH 承载），QUIC、文件及业务 UI 待实施。

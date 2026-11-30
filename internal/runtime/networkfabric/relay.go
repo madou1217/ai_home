@@ -17,6 +17,12 @@ import (
 // RelayService authorizes access to the rendezvous service, not to another
 // node's business service. The relayed stream still requires inner Fabric TLS.
 const RelayService network.ServiceID = "fabric-relay"
+const ClipboardTextService network.ServiceID = "clipboard-text"
+
+func relayBusinessService(s network.ServiceID) bool {
+	return s == ProbeService || s == ClipboardTextService
+}
+
 const relayWait = 20 * time.Second
 const relayDuration = 2 * time.Minute
 
@@ -81,7 +87,7 @@ func readRelayFrame(r io.Reader) (relayRequest, error) {
 	if e := json.Unmarshal(b, &v); e != nil {
 		return v, e
 	}
-	if (v.Role != "dial" && v.Role != "accept") || v.Service != ProbeService {
+	if (v.Role != "dial" && v.Role != "accept") || !relayBusinessService(v.Service) {
 		return v, errRelay
 	}
 	return v, nil
@@ -223,7 +229,7 @@ func (h *relayHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 }
 
 // ServeRelay is an explicitly operated coordinator for admitted nodes.
-// It cannot open arbitrary host sockets and serves only fabric-probe for now.
+// It cannot open arbitrary host sockets and serves only the explicit probe and clipboard-text protocol allowlist.
 func (m *Manager) ServeRelay(ctx context.Context, l net.Listener) error {
 	if l == nil {
 		return network.ErrPath
@@ -252,12 +258,15 @@ func (m *Manager) ServeRelay(ctx context.Context, l net.Listener) error {
 		go func() { defer wg.Done(); defer func() { <-slots }(); hub.handle(life, m, raw) }()
 	}
 }
-func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeID, endpoint string, role string) (*Channel, error) {
+func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeID, endpoint string, role string, service network.ServiceID) (*Channel, error) {
 	a, e := netip.ParseAddrPort(endpoint)
 	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || coordinator == peer || coordinator == m.id {
 		return nil, network.ErrPath
 	}
-	if _, e = m.authorize(ctx, peer, ProbeService); e != nil {
+	if !relayBusinessService(service) {
+		return nil, network.ErrService
+	}
+	if _, e = m.authorize(ctx, peer, service); e != nil {
 		return nil, e
 	}
 	if _, e = m.authorize(ctx, coordinator, RelayService); e != nil {
@@ -286,7 +295,7 @@ func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeI
 	if e = ch.SetDeadline(deadline); e != nil {
 		return nil, e
 	}
-	if e = relayFrame(ch, relayRequest{Role: role, Peer: peer, Service: ProbeService}); e != nil {
+	if e = relayFrame(ch, relayRequest{Role: role, Peer: peer, Service: service}); e != nil {
 		return nil, e
 	}
 	var ack [1]byte
@@ -318,10 +327,10 @@ type RelayTransport struct {
 
 func (r RelayTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if r.Manager == nil || c.Source != r.Manager.NodeID() || c.Transport != "relay" || c.Mode != network.PeerRelay || c.Service != ProbeService {
+	if r.Manager == nil || c.Source != r.Manager.NodeID() || c.Transport != "relay" || c.Mode != network.PeerRelay || !relayBusinessService(c.Service) {
 		return nil, none, network.ErrPathMode
 	}
-	ch, e := r.Manager.openRelay(ctx, r.Coordinator, c.Target, c.Endpoint, "dial")
+	ch, e := r.Manager.openRelay(ctx, r.Coordinator, c.Target, c.Endpoint, "dial", c.Service)
 	if e != nil {
 		return nil, none, e
 	}
@@ -332,12 +341,31 @@ func (r RelayTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn
 // ReceiveRelayProbe is a bounded outbound listener for one explicitly trusted
 // source. It never publishes a host port or accepts arbitrary service requests.
 func (m *Manager) ReceiveRelayProbe(ctx context.Context, coordinator, source network.NodeID, endpoint string) error {
-	raw, e := m.openRelay(ctx, coordinator, source, endpoint, "accept")
+	return m.ReceiveRelayService(ctx, coordinator, source, endpoint, ProbeService, func(ctx context.Context, ch *Channel) error {
+		if e := ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+			return e
+		}
+		var challenge [32]byte
+		if _, e := io.ReadFull(ch, challenge[:]); e != nil {
+			return e
+		}
+		_, e := ch.Write(challenge[:])
+		return e
+	})
+}
+
+// ReceiveRelayService admits one explicitly scoped peer and executes only
+// the locally supplied service handler, after independent inner mTLS.
+func (m *Manager) ReceiveRelayService(ctx context.Context, coordinator, source network.NodeID, endpoint string, service network.ServiceID, handle func(context.Context, *Channel) error) error {
+	if !relayBusinessService(service) || handle == nil {
+		return network.ErrService
+	}
+	raw, e := m.openRelay(ctx, coordinator, source, endpoint, "accept", service)
 	if e != nil {
 		return e
 	}
 	defer raw.Close()
-	ch, e := m.Accept(ctx, raw, ProbeService)
+	ch, e := m.Accept(ctx, raw, service)
 	if e != nil {
 		return e
 	}
@@ -347,13 +375,5 @@ func (m *Manager) ReceiveRelayProbe(ctx context.Context, coordinator, source net
 	}
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
-	if e = ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
-		return e
-	}
-	var challenge [32]byte
-	if _, e = io.ReadFull(ch, challenge[:]); e != nil {
-		return e
-	}
-	_, e = ch.Write(challenge[:])
-	return e
+	return handle(ctx, ch)
 }

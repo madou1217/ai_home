@@ -106,3 +106,5 @@
 2026-11-30：常驻 Relay 接收 12 PASS、build/vet PASS；证据 .test-artifacts/network-p2p-server-20261130/server-receiver.log。三次实际接收及 idle 续约，禁止不明确错误自动重试；未部署/推送。
 
 2026-11-30：Mac darwin/arm64 与 AWS Linux aarch64 实际跨主机 Relay 验收。证据 .test-artifacts/network-p2p-cross-20261130/cross-retry.log：Linux ARM64 二进制 SHA256 一致、三独立身份、Mac 经既有 SSH local forward 到 AWS loopback coordinator 并由 AWS 独立节点接收、真实内层 mTLS challenge（连接及探针总耗时 2110ms，非 RTT）、临时远端目录清理，exit 0。首次 /tmp 配额及 SQLite I/O 失败（cross.log），移至隔离用户目录后通过。AWS 临时 UDP QUIC 公网端口探测未成功（具体原因未定位）；没有改安全组、生产监听、现有 SSH 配置或其他服务，不宣称公网直连或 NAT 穿透。Windows 尚未验收。
+
+2026-11-30：Clipboard relay-text 业务，本机 8 PASS、Mac/AWS 跨设备 7 PASS（既有 SSH forward、内层 mTLS、合成文本真实入库及去重、隔离清理）。证据 .test-artifacts/network-business-20261130/{clipboard-relay,clipboard-cross}.log；Mac/Linux ARM64 build/vet PASS，未生产部署/推送。

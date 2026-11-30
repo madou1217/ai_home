@@ -8,6 +8,7 @@ import (
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
+	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
@@ -18,13 +19,14 @@ type fabricReceiver struct {
 	done                          chan struct{}
 }
 type receiverState struct {
-	ID          string   `json:"id"`
-	Source      n.NodeID `json:"sourceNodeId"`
-	Coordinator n.NodeID `json:"coordinatorNodeId"`
-	Endpoint    string   `json:"endpoint"`
-	State       string   `json:"state"`
-	Received    int      `json:"received"`
-	Renewed     int      `json:"renewed"`
+	Service     n.ServiceID `json:"service"`
+	ID          string      `json:"id"`
+	Source      n.NodeID    `json:"sourceNodeId"`
+	Coordinator n.NodeID    `json:"coordinatorNodeId"`
+	Endpoint    string      `json:"endpoint"`
+	State       string      `json:"state"`
+	Received    int         `json:"received"`
+	Renewed     int         `json:"renewed"`
 }
 
 func (p *fabricP2P) receiverStatesLocked() []receiverState {
@@ -40,7 +42,7 @@ func (f *fabricRuntime) receiverValid(ctx context.Context, r *fabricReceiver) bo
 		node    n.NodeID
 		epoch   uint64
 		service n.ServiceID
-	}{{r.state.Source, r.sourceEpoch, nf.ProbeService}, {r.state.Coordinator, r.coordinatorEpoch, nf.RelayService}} {
+	}{{r.state.Source, r.sourceEpoch, r.state.Service}, {r.state.Coordinator, r.coordinatorEpoch, nf.RelayService}} {
 		peer, e := f.store.Get(ctx, v.node)
 		if e != nil || peer.State != n.Trusted || peer.Epoch != v.epoch || !peer.AllowedServices[v.service] {
 			return false
@@ -48,9 +50,15 @@ func (f *fabricRuntime) receiverValid(ctx context.Context, r *fabricReceiver) bo
 	}
 	return true
 }
-func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, coordinator n.NodeID, endpoint string) error {
+func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, coordinator n.NodeID, endpoint string, service n.ServiceID) error {
 	p := f.p2p
 	if p == nil {
+		return n.ErrService
+	}
+	if service == "" {
+		service = nf.ProbeService
+	}
+	if service != nf.ProbeService && (service != cr.FabricTextService || f.clipboardListener == nil || f.clipboard == nil) {
 		return n.ErrService
 	}
 	if !n.ValidServiceID(n.ServiceID(id)) || source == coordinator || coordinator == f.manager.NodeID() || source == f.manager.NodeID() {
@@ -69,7 +77,7 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 		return n.ErrTrust
 	}
 	life, cancel := context.WithCancel(f.ctx)
-	r := &fabricReceiver{state: receiverState{ID: id, Source: source, Coordinator: coordinator, Endpoint: a.String(), State: "registration-requested"}, sourceEpoch: src.Epoch, coordinatorEpoch: hub.Epoch, cancel: cancel, done: make(chan struct{})}
+	r := &fabricReceiver{state: receiverState{Service: service, ID: id, Source: source, Coordinator: coordinator, Endpoint: a.String(), State: "registration-requested"}, sourceEpoch: src.Epoch, coordinatorEpoch: hub.Epoch, cancel: cancel, done: make(chan struct{})}
 	if !f.receiverValid(ctx, r) {
 		cancel()
 		return n.ErrTrust
@@ -88,7 +96,7 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 		return nf.ErrCapacity
 	}
 	for _, old := range p.receivers {
-		if old.state.Source == source && old.state.Coordinator == coordinator {
+		if old.state.Source == source && old.state.Coordinator == coordinator && old.state.Service == service {
 			cancel()
 			return n.ErrPath
 		}
@@ -133,7 +141,12 @@ func (f *fabricRuntime) runReceiver(ctx context.Context, r *fabricReceiver) {
 			terminal = "authorization-changed"
 			return
 		}
-		e := f.manager.ReceiveRelayProbe(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint)
+		var e error
+		if r.state.Service == cr.FabricTextService {
+			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, f.clipboard, ch) })
+		} else {
+			e = f.manager.ReceiveRelayProbe(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint)
+		}
 		if ctx.Err() != nil {
 			return
 		}

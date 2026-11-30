@@ -148,3 +148,7 @@
 - 本机管理 p2p-receiver-start/stop；明确指定 source、coordinator、endpoint、receiver ID，单 Server 最多 2 条接收任务，重复源/协调器拒绝。运行期不持久化、不自动恢复、不扩大服务权限；仍只 fabric-probe。每次重验双方 trust epoch，1s 周期监测撤销、取消当前通道，停止/Server shutdown 等待 worker 释放。
 - 协调器仅在已认证 accept 等待期结束且仍未匹配、双方仍获授权时返回 idle code 2；匹配与超时竞争由 hub 锁决定。客户端仅成功或已认证 idle 时续接，1s 间隔；其他错误终止，不将 EOF/身份或权限错误当网络重连信号。停止后协调器可能保留未匹配旧登记直到等待窗口结束；不宣称即时远端注销。非通用业务连接池。
 - 四个实际 Server 12 PASS（server-receiver.log），连续三次真实 relay probe（包含 20s 空闲续约）、重复/禁用/鉴权拒绝、撤销、stop、shutdown。build/vet PASS，无独立 reviewer，self-review/plan-check。未部署生产。
+
+## P5 Clipboard 自主 Relay 业务传输
+- Relay wire service allowlist 增加 clipboard-text；coordinator 只凭 fabric-relay 准入并按 source/target/service 匹配，不持有内层业务权限。rendezvous 仍 probe-only。端点独立 inner mTLS service scope。复用单条文本 frame/receipt、64KiB 上限、既有历史去重，不自动同步/粘贴/重放。clipboard-relay-path-add 及 clipboard-send 明确目标/endpoint/coordinator；DialPathPinned 核对完整已确认候选，拨号后继续核对 registry。Receiver 显式 service，信任 epoch 与空闲续约规则不变；默认 probe。
+- 三隔离 Server 8 PASS（clipboard-relay.log）；真实 Mac 与 AWS ARM64 两主机、三个 Server、二进制 SHA256、经既有 SSH local forward 的 opaque Relay 发送合成文本，真实接收历史来源/内容、重发去重、协调器无 Clipboard scope、停止、远端清理 7 PASS（clipboard-cross.log，send-to-receipt 2215ms 单次，非 RTT），exit 0。CLI/Server 业务仅使用隔离身份和合成数据，未触碰生产剪贴板。完整 Mac/Linux ARM64 Server build 与 scoped vet PASS；无独立 reviewer，self-review/plan-check。公网直连、其他业务、WebUI relay 操作仍开放。

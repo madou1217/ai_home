@@ -39,7 +39,8 @@ type NativeCommandBridge struct {
 	root, binary, dir, socket string
 	listener                  *net.UnixListener
 	host                      *AuthorityTerminalHost
-	pty                       *macPTYHost
+	pty                       *AuthorityPTYHost
+	ownsPTY                   bool
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	mu                        sync.Mutex
@@ -73,7 +74,29 @@ type bridgeResponse struct {
 }
 
 func StartNativeCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive ...PTYRPC) (*NativeCommandBridge, error) {
-	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) || len(interactive) > 1 {
+	if len(interactive) > 1 {
+		return nil, errors.New("at most one PTY transport permitted")
+	}
+	var pty *AuthorityPTYHost
+	if len(interactive) == 1 && interactive[0] != nil {
+		var err error
+		pty, err = NewAuthorityPTYHost(ctx, host, interactive[0])
+		if err != nil {
+			return nil, err
+		}
+	}
+	b, err := startNativeCommandBridge(ctx, root, binary, host, pty)
+	if err != nil {
+		if pty != nil {
+			pty.cancel()
+		}
+		return nil, err
+	}
+	b.ownsPTY = pty != nil
+	return b, nil
+}
+func startNativeCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive *AuthorityPTYHost) (*NativeCommandBridge, error) {
+	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) || (interactive != nil && interactive.host != host) {
 		return nil, errors.New("absolute mount and trusted bridge executable required")
 	}
 	binary, err := filepath.EvalSymlinks(binary)
@@ -104,9 +127,7 @@ func StartNativeCommandBridge(ctx context.Context, root, binary string, host *Au
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket)}
-	if len(interactive) == 1 && interactive[0] != nil {
-		b.pty = &macPTYHost{host: host, rpc: interactive[0]}
-	}
+	b.pty = interactive
 	b.wg.Add(1)
 	go b.serve()
 	return b, nil
@@ -340,7 +361,18 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 	}
 }
 func (b *NativeCommandBridge) Close() {
-	b.once.Do(func() { b.cancel(); _ = b.listener.Close(); b.wg.Wait(); _ = os.Remove(b.socket); _ = os.Remove(b.dir) })
+	b.once.Do(func() {
+		b.cancel()
+		_ = b.listener.Close()
+		b.wg.Wait()
+		if b.ownsPTY && b.pty != nil {
+			ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			_ = b.pty.Close(ctx)
+			stop()
+		}
+		_ = os.Remove(b.socket)
+		_ = os.Remove(b.dir)
+	})
 }
 func exchangeBridge(ctx context.Context, socket string, req bridgeRequest) (bridgeResponse, error) {
 	var out bridgeResponse

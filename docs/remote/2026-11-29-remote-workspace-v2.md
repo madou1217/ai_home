@@ -1292,3 +1292,37 @@ command helper passed at shared tree 0a516169. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0949Z/provider-neutral-build.log`.
 Scoped self-review and compilation fallback; independent review unavailable.
 No runtime test, production activation or soak.
+
+### 2026-11-30 — provider-neutral interactive terminal host
+
+The common workspaceexec contract now includes InteractiveTerminal,
+PTYSize and PTYFrame. AuthorityPTYHost opens explicitly isolated
+authority terminals, with exact structured argv approval shared with
+the normal command host. NativeWorkspace optionally owns the host;
+the existing AGY persistent-task adapter consumes the same interface.
+New harnesses need neither AGY hook tickets nor provider terminal IDs
+to open and operate an owned authority terminal.
+
+Each returned session owns its remote launch UUID, output cursor,
+serialized input sequence, resize ordering and close state. The host
+limits ownership to four sessions, including unresolved launches.
+Read validates cursor and reports incomplete output; dropped output
+or uncertain input prevents subsequent interaction. An uncertain
+open retains the exact original identity for bounded close and later
+cleanup. Explicit prelaunch rejection frees the allocation. No raw
+management transport or arbitrary remote ID is exposed through the
+session contract. Context cancellation fences further interaction,
+and Close reports unconfirmed termination instead of asserting success.
+Failed close remains tracked for a subsequent cleanup attempt while
+the host lives. Approval callbacks must honor cancellation. Existing
+authority time limits still apply; authority death is not reattachment
+and no generic persistent-shell or provider TerminalID claim is made.
+
+Initial build passed; scoped source review caught a false-negative
+maybe-launched branch, fixed before final build and commit. Final
+Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64 command
+helper compiled at shared tree d88e8048. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0949Z/authority-pty-final-build.log`.
+Independent reviewer unavailable; documented self-review/build fallback.
+No runtime tests, deployment or soak. Windows execution sandbox and
+platform-specific process containment remain separate gates.

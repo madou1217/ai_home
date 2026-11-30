@@ -85,7 +85,7 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 	if _, err := os.Lstat(cfg.Mountpoint); err != nil {
 		return nil, err
 	}
-	workspace, err := OpenNativeWorkspace(ctx, client, NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: mountRoot, Approve: cfg.Approve})
+	workspace, err := OpenNativeWorkspace(ctx, client, NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: mountRoot, Approve: cfg.Approve, EnablePTY: cfg.CommandBridge != nil && cfg.CommandBridge.EnablePTY})
 	if err != nil {
 		return nil, err
 	}
@@ -112,15 +112,7 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		if cfg.CommandBridge.Install == nil {
 			return nil, errors.New("explicit workspace hook installer required")
 		}
-		var interactive []PTYRPC
-		if cfg.CommandBridge.EnablePTY {
-			transport, ok := client.(PTYRPC)
-			if !ok {
-				return nil, errors.New("explicit isolated PTY transport required")
-			}
-			interactive = append(interactive, transport)
-		}
-		s.bridge, err = StartNativeCommandBridge(lifetime, host.Root(), cfg.CommandBridge.Binary, terminals, interactive...)
+		s.bridge, err = startNativeCommandBridge(lifetime, host.Root(), cfg.CommandBridge.Binary, terminals, workspace.PTYs())
 		if err != nil {
 			return nil, err
 		}

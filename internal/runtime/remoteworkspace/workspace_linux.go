@@ -24,6 +24,7 @@ type NativeWorkspaceConfig struct {
 	Workspace  string
 	Mountpoint string
 	Approve    Approve
+	EnablePTY  bool
 }
 
 // NativeWorkspace is the provider-neutral infrastructure owned by a
@@ -36,6 +37,7 @@ type NativeWorkspace struct {
 	cancel          context.CancelFunc
 	server          *fuse.Server
 	terminals       *AuthorityTerminalHost
+	ptys            *AuthorityPTYHost
 	watch           *remotefsmount.WatchStatus
 	once            sync.Once
 	closeErr        error
@@ -59,12 +61,25 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		cancel()
 		return nil, err
 	}
+	var ptys *AuthorityPTYHost
+	if cfg.EnablePTY {
+		transport, ok := client.(PTYRPC)
+		if !ok {
+			cancel()
+			return nil, errors.New("explicit isolated PTY transport required")
+		}
+		ptys, err = NewAuthorityPTYHost(lifetime, terminals, transport)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	server, err := remotefsmount.MountManagedRecovering(lifetime, client, cfg.Workspace, root, watch)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, watch: watch}
+	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch}
 	// Unexpected unmount must signal the harness supervisor too.
 	go func() { server.Wait(); cancel() }()
 	return w, nil
@@ -73,11 +88,17 @@ func (w *NativeWorkspace) ID() string                              { return w.wo
 func (w *NativeWorkspace) Root() string                            { return w.root }
 func (w *NativeWorkspace) Context() context.Context                { return w.ctx }
 func (w *NativeWorkspace) Terminals() *AuthorityTerminalHost       { return w.terminals }
+func (w *NativeWorkspace) PTYs() *AuthorityPTYHost                 { return w.ptys }
 func (w *NativeWorkspace) WatchStatus() *remotefsmount.WatchStatus { return w.watch }
 func (w *NativeWorkspace) Close() error {
 	w.once.Do(func() {
 		w.cancel()
 		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		if w.ptys != nil {
+			w.closeErr = errors.Join(w.closeErr, w.ptys.Close(cleanup))
+		}
+		stop()
+		cleanup, stop = context.WithTimeout(context.Background(), 15*time.Second)
 		w.closeErr = errors.Join(w.closeErr, w.terminals.Close(cleanup))
 		stop()
 		w.closeErr = errors.Join(w.closeErr, w.server.Unmount())

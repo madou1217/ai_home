@@ -23,109 +23,6 @@ import (
 	"golang.org/x/term"
 )
 
-// PTYRPC is only available to the trusted Hub-side bridge. Provider processes
-// receive a one-use ticket, never the management client or approval token.
-type PTYRPC interface {
-	PTY(context.Context, string, string, any, any) error
-}
-type macPTYHost struct {
-	host *AuthorityTerminalHost
-	rpc  PTYRPC
-}
-
-func (h *macPTYHost) call(ctx context.Context, op string, in, out any) error {
-	switch op {
-	case p.OperationPTYOpenIsolated, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
-	default:
-		return errors.New("operation outside isolated PTY bridge")
-	}
-	budget, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	delay := 200 * time.Millisecond
-	for {
-		err := h.rpc.PTY(budget, h.host.workspace, op, in, out)
-		if err == nil {
-			return nil
-		}
-		if budget.Err() != nil {
-			return err
-		}
-		var ne net.Error
-		switch p.ErrorCode(err) {
-		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
-		default:
-			if !errors.As(err, &ne) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				return err
-			}
-		}
-		select {
-		case <-budget.Done():
-			return err
-		case <-time.After(delay):
-		}
-		delay = min(2*delay, time.Second)
-	}
-}
-func (h *macPTYHost) open(ctx context.Context, t bridgeTicket, rows, cols uint16) (p.PTYRef, error) {
-	var ref p.PTYRef
-	r, err := h.host.prepare(workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
-	if err != nil {
-		return ref, err
-	}
-	r.TimeoutMS = int(bridgeStreamLifetime.Milliseconds())
-	ref.ID = r.ID
-	req := p.PTYOpenRequest{RemoteExecStartRequest: r, Rows: rows, Cols: cols}
-	var out p.PTYOpenResult
-	// Serialize human approval with normal command launch. A one-use
-	// approval binds exact argv, size, request identity and lifetime.
-	h.host.mu.Lock()
-	defer h.host.mu.Unlock()
-	if h.host.closed {
-		return ref, errors.New("terminal host closed")
-	}
-	err = h.call(ctx, p.OperationPTYOpenIsolated, req, &out)
-	if p.ErrorCode(err) == p.CodeApprovalRequired {
-		var list p.ListApprovalsResult
-		if err = h.host.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
-			return ref, err
-		}
-		raw, _ := json.Marshal(req)
-		expected := "RemotePTY isolated argv: " + string(raw)
-		var approval *p.ApprovalRequest
-		for _, candidate := range list.Approvals {
-			if candidate.Command == expected && candidate.Cwd == r.Cwd {
-				if approval != nil {
-					return ref, errors.New("multiple matching PTY approvals")
-				}
-				c := candidate
-				approval = &c
-			}
-		}
-		if approval == nil {
-			return ref, errors.New("exact isolated PTY approval missing")
-		}
-		allowed, approvalErr := h.host.approve(ctx, *approval)
-		if approvalErr != nil {
-			return ref, approvalErr
-		}
-		if err = h.host.call(ctx, p.OperationDecideApproval, p.DecideApprovalRequest{ID: approval.ID, Approve: allowed}, nil); err != nil {
-			return ref, err
-		}
-		if !allowed {
-			return ref, p.NewProtocolError(p.CodeApprovalDenied, "isolated PTY denied")
-		}
-		req.ApprovalID = approval.ID
-		err = h.call(ctx, p.OperationPTYOpenIsolated, req, &out)
-	}
-	if err != nil {
-		return ref, err
-	}
-	if out.ID != ref.ID || !out.Isolated {
-		return ref, errors.New("isolated PTY identity or isolation mismatch")
-	}
-	return ref, nil
-}
-
 type bridgePTYInput struct {
 	Data []byte `json:"data,omitempty"`
 	Rows uint16 `json:"rows,omitempty"`
@@ -202,26 +99,21 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 			}
 		}
 	}()
-	ref, err := b.pty.open(ctx, ticket, req.Rows, req.Cols)
-	if ref.ID != "" {
-		defer func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
-			defer stop()
-			// An ambiguous launch may have succeeded; close the exact UUID
-			// rather than allocating a replacement terminal.
-			_ = b.pty.call(cleanup, p.OperationPTYClose, ref, nil)
-		}()
-	}
+	terminal, err := b.pty.OpenTerminal(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", ticket.command}, Cwd: ticket.cwd}, workspaceexec.PTYSize{Rows: req.Rows, Cols: req.Cols}, int(bridgeStreamLifetime.Milliseconds()))
 	if err != nil {
 		fail("Mac isolated PTY launch rejected or unresolved (" + p.ErrorCode(err) + ")")
 		return
 	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		_ = terminal.Close(cleanup)
+	}()
 	if err = send(bridgePTYOutput{Ready: true}); err != nil {
 		return
 	}
 	inputErr := make(chan error, 1)
 	go func() {
-		seq := uint64(0)
 		for {
 			select {
 			case <-ctx.Done():
@@ -229,10 +121,9 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 			case f := <-inputs:
 				var e error
 				if len(f.Data) > 0 {
-					seq++
-					e = b.pty.call(ctx, p.OperationPTYInput, p.PTYInputRequest{PTYRef: ref, Sequence: seq, Data: f.Data}, nil)
+					e = terminal.Write(ctx, f.Data)
 				} else {
-					e = b.pty.call(ctx, p.OperationPTYResize, p.PTYResizeRequest{PTYRef: ref, Rows: f.Rows, Cols: f.Cols}, nil)
+					e = terminal.Resize(ctx, workspaceexec.PTYSize{Rows: f.Rows, Cols: f.Cols})
 				}
 				if e != nil {
 					inputErr <- e
@@ -242,15 +133,11 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 			}
 		}
 	}()
-	var offset int64
 	total := 0
 	for ctx.Err() == nil {
-		read := p.PTYReadRequest{PTYRef: ref, Offset: offset, WaitMS: 1000}
-		var out p.PTYReadResult
-		if err = b.pty.call(ctx, p.OperationPTYRead, read, &out); err != nil {
-			break
-		}
-		if err = p.ValidatePTYRead(read, out); err != nil {
+		out, e := terminal.Read(ctx, time.Second)
+		if e != nil {
+			err = e
 			break
 		}
 		total += len(out.Data)
@@ -258,7 +145,6 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 			fail("isolated PTY output limit exceeded")
 			return
 		}
-		offset = out.Next
 		if out.Incomplete || out.Dropped {
 			// A partial interactive stream cannot safely continue because
 			// terminal state and previous input effects may be unknown.

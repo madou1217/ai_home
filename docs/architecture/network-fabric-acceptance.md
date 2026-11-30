@@ -79,3 +79,6 @@
 
 ## 2026-11-30：Server 生命周期与管理 API
 实际 AIH Server opt-in 接入，默认关闭。两个隔离 Server 真机本地运行完成 12 项 PASS，证据 .test-artifacts/network-fabric-server-20261130/server-probe.log；完整 aih-server/aih build、宿主及相关包 go vet 通过。初次 vet 报既有 clipboard prune if true 控制流告警，改为等价块后复查通过。仅 loopback probe/private TCP 管理范围，不声称 Overlay/业务层生产或远端验收；未修改生产配置、未部署、不 push。独立 reviewer 不可用，采用 scoped self-review/plan-check。
+
+
+- WebUI FabricTopologyPanel 接入现有网络连接器页面：真实 Chrome 渲染实际组件 + 真实 Server API，6 PASS（ui-browser.log；截图 fabric-topology-browser.png），组件 bundle 和 scoped ESLint 通过；全项目 tsc exit 2（其他模块诊断，无本轮组件诊断），未进行完整生产 WebUI build。保留 peer 工作区、未部署、未推送，独立 reviewer 不可用，self-review/plan-check。

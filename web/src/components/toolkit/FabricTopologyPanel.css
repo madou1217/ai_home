@@ -1,0 +1,10 @@
+.fabric-topology { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.fabric-topology h3 { margin: var(--space-3) 0 0; font-size: var(--text-sm); color: var(--color-heading); }
+.fabric-topology p { margin: 0; color: var(--color-muted); }
+.fabric-identity { display: grid; grid-template-columns: minmax(85px, auto) minmax(0, 1fr); gap: var(--space-2) var(--space-4); margin: 0; }
+.fabric-identity dt { color: var(--color-muted); }
+.fabric-identity dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.fabric-record { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); min-width: 0; }
+.fabric-record code, .fabric-confirm code { overflow-wrap: anywhere; min-width: 0; }
+.fabric-controls, .fabric-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.fabric-controls > .ant-input, .fabric-confirm > .ant-input { flex: 1 1 180px; min-width: 0; }

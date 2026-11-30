@@ -30,3 +30,5 @@ P4 周期性明确候选健康探针与 probe-watch CLI 已实现并实测两周
 P2 LAN 显式接口/源地址/同前缀约束和实际本机私有地址认证探针 4 项 PASS；LAN 自动发现、跨设备验证、Windows 接口绑定仍待实施/验收。
 
 P1 正式 Server opt-in 生命周期、受限管理 API、两个实际 Server 进程 12 项 PASS；仍未部署，业务服务及 WebUI/overlay resolver 需继续。
+
+本机 WebUI FabricTopologyPanel 已挂现有 NetworkConnectorPanel，真实 Chrome 隔离组件 + AIH Server 验证 6 项 PASS；完整 WebUI tsc 受其他模块诊断阻塞，完整 app/生产验收仍待完成。

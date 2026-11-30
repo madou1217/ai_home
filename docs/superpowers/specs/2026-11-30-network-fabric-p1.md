@@ -88,3 +88,8 @@
 - /v1/management/network-fabric/{snapshot,pair-begin,pair-confirm,revoke,path-add,path-remove,probe}：复用 Management Key，拒绝 Client Key、非字面 loopback RemoteAddr/Host 及常见代理头；无 /v0 alias。必须确保反代不转发此前缀（loopback 本身不证明无代理）。管理面只授予 fabric-probe 服务，不接受远端 transport credentials 或任意 service 激活；path-add/probe 仅私有/loopback TCP 地址，拒绝公网与 link-local。8 并发管理请求，8 KiB JSON，20s 请求处理上下文。无私钥输出。
 - 实际编译 aih-server 和 aih，使用两个独立临时 HOME/AIH_HOME_DIR 的真实 Server 进程测试 12 项 PASS：禁用、鉴权与代理拒绝、独立身份、lease、配对、路径、mTLS challenge、撤销、graceful close、重启、CLI 接管。日志 .test-artifacts/network-fabric-server-20261130/server-probe.log。修复 clipboard startup prune 的 vet 控制流误报（保留相同调用与 cancel 语义）。Go Vet 宿主及相关包通过。
 - 未部署；尚无跨设备 listener、业务迁移、overlay 自动 resolver、生产 WebUI、分布式撤销及管理员隧道验收。旧 offline CLI 在 Server 独占时必须拒绝；使用管理接口进行在线操作。
+
+## Fabric WebUI 本机管理
+- 网络连接器工具页新增 FabricTopologyPanel，复用 SectionCard/InlineNote/AppButton，单独展示设备身份公钥、信任状态、epoch、已登记路径及 listener。按需读取；配置不代表在线。支持 pending 公钥登记、独立完整 Node ID 确认、撤销确认、私有 TCP 路径登记/删除/认证探测；仅授予 fabric-probe。
+- 仅字面 loopback 页面和本机 scope 才调用管理 API，复用同源 Management Key，拒绝重定向、无 cookie/远端 profile 路由。scope 变化或卸载取消请求并清除陈旧状态；失败不继续使用旧拓扑。后端鉴权仍为权威。
+- esbuild 隔离构建实际组件，真实 Chrome + 实际 aih-server 验证 6 项 PASS（ui-browser.log）：读取真实拓扑、配对确认界面、错误指纹禁用、正确指纹真实 API 持久化、无大块 Alert/粗左边框、远端 scope 清除。截图 fabric-topology-browser.png；组件 ESLint 通过。全项目 tsc 仍有其他模块已有诊断（web-typecheck.log），本轮未修复其他模块；无本轮组件诊断。未完整生产 WebUI build/deploy，组件页面与完整 app 路由验收仍有区别。

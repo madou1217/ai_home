@@ -19,6 +19,7 @@ import NetworkConnectorCard, {
 } from './NetworkConnectorCard';
 import ToolkitEmptyState from './ToolkitEmptyState';
 import ToolkitPanelHeader from './ToolkitPanelHeader';
+import FabricTopologyPanel from './FabricTopologyPanel';
 
 function resultText(result: NetworkConnectorOperationResult) {
   return result.ok ? (result.message || '操作已完成') : (result.message || '操作失败');
@@ -168,6 +169,8 @@ export default function NetworkConnectorPanel() {
           </Button>
         )}
       />
+
+      <FabricTopologyPanel />
 
       {loadError ? (
         <InlineNote

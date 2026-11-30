@@ -155,8 +155,18 @@ func run(
 	fabricClipboardListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN")
 	fabricDiscoveryInterface, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE")
 	fabricDiscoveryIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_IP")
+	p2pEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_ENABLED")
+	p2pBindIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IP")
+	quicListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_QUIC_LISTEN")
+	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
+	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
 		EnableNetworkFabric:             fabricEnabled == "1",
+		NetworkFabricP2PEnabled:         p2pEnabled == "1",
+		NetworkFabricP2PBindIP:          p2pBindIP,
+		NetworkFabricQUICListen:         quicListen,
+		NetworkFabricRelayListen:        relayListen,
+		NetworkFabricRendezvousListen:   rendezvousListen,
 		NetworkFabricProbeListen:        fabricListen,
 		NetworkFabricClipboardListen:    fabricClipboardListen,
 		NetworkFabricDiscoveryInterface: fabricDiscoveryInterface,

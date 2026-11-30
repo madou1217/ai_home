@@ -51,6 +51,11 @@ type Options struct {
 	NetworkFabricClipboardListen    string
 	NetworkFabricDiscoveryInterface string
 	NetworkFabricDiscoveryIP        string
+	NetworkFabricP2PEnabled         bool
+	NetworkFabricP2PBindIP          string
+	NetworkFabricQUICListen         string
+	NetworkFabricRelayListen        string
+	NetworkFabricRendezvousListen   string
 
 	// AIHomeDir 是唯一业务数据库 aih.db 所在的数据根目录。
 	AIHomeDir string

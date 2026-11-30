@@ -372,7 +372,7 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 	defer cancel()
 	conn, e := tr.Dial(attempt, net.UDPAddrFromAddrPort(obs.Peer), r.Manager.quicTLS(attempt, c.Target, false), quicConfig())
 	if e != nil {
-		return nil, none, e
+		return nil, none, classifyQUICDial(ctx, e)
 	}
 	stream, e := conn.OpenStreamSync(attempt)
 	if e != nil {

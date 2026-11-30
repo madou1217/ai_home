@@ -138,3 +138,8 @@
 - 客户端指定 local IPv4，以同一个 UDP socket 向 coordinator 报告、向已匹配 peer 发送 5 次有界 punch datagram、再使用 quic.Transport.Dial/Listen。QUIC 双向证书 pin 与内层 Fabric mTLS service scope 均需通过；实际 QUIC remote endpoint 必须匹配候选，不自动接纳新地址，不自动回退。模式 quic-rendezvous 只表示经过候选交换和真实 peer UDP/QUIC，绝不等同跨公网直连或 NAT 成功。Coordinator 不转发数据面。
 - CLI rendezvous-serve / rendezvous-listen / path-add-rendezvous / probe-rendezvous，默认 loopback，非 loopback 需明确 flag；仅 probe service，单次接收，未集成 Server 或生产业务。当前 IPv4、单候选与单 coordinator；公网 STUN/ICE、多 NAT 类型、对称 NAT/CGNAT、打洞失败后的 relay fallback 和持久 session 待验/实现。
 - 真 Mac en1、实际三个进程（另有拒绝测试节点）9 PASS（rendezvous-probe.log）：无 UDP 反射、准入与错误 pin/模式拒绝、实际候选交换和同 socket QUIC challenge、资源释放/撤销。Relay 回归 9 PASS、QUIC 回归 8 PASS，完整 CLI/Server build 与 scoped vet 通过。仍是同一物理主机，未部署公网。独立 reviewer 不可用，self-review/plan-check；未 push。
+
+## P3 Server P2P 生命周期及 P4 优先路径回退
+- Server opt-in P2P_ENABLED=1；独立 P2P_BIND_IP（默认 loopback）及 QUIC/RELAY/RENDEZVOUS_LISTEN；同身份库，随生命周期关闭；管理面 loopback-only。仅 probe 服务；4 个有界操作槽；单次主动接收。
+- ProbePreferred 预验候选同目标/service/适配器、协调器 scope 与信任代次；仅非 early QUIC 拨号阶段 IdleTimeoutError/HandshakeTimeoutError 且父 ctx 未取消时回退；TLS/身份/权限/应用失败终止，不重放。P2P_BIND_IP 不强制普通 QUIC/Relay 出站路由。会合控制面失败不自动回退。
+- 四真实隔离 Server，13 PASS，实际 UDP blackhole 触发 relay、错误身份不回退、撤销、关闭。第一次遗漏 IdleTimeoutError 已修复。证据 .test-artifacts/network-p2p-server-20261130/server-p2p-retry.log；build/vet PASS。仍同物理 Mac；独立 reviewer 不可用，self-review/plan-check；未部署/推送。

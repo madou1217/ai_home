@@ -69,7 +69,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricError(w, 429, "fabric_management_capacity")
 		return
 	}
-	ctx, finish, ok := h.f.begin(r.Context())
+	op := strings.TrimPrefix(r.URL.Path, fabricManagementPrefix)
+	budget := 20 * time.Second
+	if op == "p2p-probe" || op == "p2p-receive" {
+		budget = 55 * time.Second
+	}
+	ctx, finish, ok := h.f.begin(r.Context(), budget)
 	if !ok {
 		fabricError(w, 503, "fabric_stopping")
 		return
@@ -111,7 +116,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		paths := h.f.registry.Snapshot()
-		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "clipboardListen": clipboardListen, "discoveryState": h.f.getDiscoveryState(), "discoveryInterface": h.f.discoveryInterface, "peers": peers, "paths": paths})
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "clipboardListen": clipboardListen, "discoveryState": h.f.getDiscoveryState(), "p2p": h.f.p2pSnapshot(), "discoveryInterface": h.f.discoveryInterface, "peers": peers, "paths": paths})
 		return
 	}
 	if r.Method != "POST" {
@@ -125,22 +130,26 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey     []byte   `json:"publicKey"`
-		Node          n.NodeID `json:"nodeId"`
-		Confirmed     n.NodeID `json:"confirmedNodeId"`
-		Epoch         uint64   `json:"epoch"`
-		Path          n.PathID `json:"pathId"`
-		Endpoint      string   `json:"endpoint"`
-		Transport     string   `json:"transport"`
-		InstanceID    string   `json:"instanceId"`
-		Contribution  string   `json:"contributionId"`
-		Generation    int64    `json:"generation"`
-		Selector      string   `json:"selector"`
-		Peer          string   `json:"peer"`
-		ClipboardText bool     `json:"clipboardText"`
-		ItemID        string   `json:"itemId"`
-		ConfirmSend   bool     `json:"confirmSend"`
-		Interval      int      `json:"intervalSeconds"`
+		PublicKey       []byte   `json:"publicKey"`
+		Node            n.NodeID `json:"nodeId"`
+		Confirmed       n.NodeID `json:"confirmedNodeId"`
+		Epoch           uint64   `json:"epoch"`
+		Path            n.PathID `json:"pathId"`
+		Endpoint        string   `json:"endpoint"`
+		Transport       string   `json:"transport"`
+		InstanceID      string   `json:"instanceId"`
+		Contribution    string   `json:"contributionId"`
+		Generation      int64    `json:"generation"`
+		Selector        string   `json:"selector"`
+		Peer            string   `json:"peer"`
+		ClipboardText   bool     `json:"clipboardText"`
+		ItemID          string   `json:"itemId"`
+		ConfirmSend     bool     `json:"confirmSend"`
+		Interval        int      `json:"intervalSeconds"`
+		RelayScope      bool     `json:"relayScope"`
+		RendezvousScope bool     `json:"rendezvousScope"`
+		Coordinator     n.NodeID `json:"coordinatorNodeId"`
+		Alternate       n.PathID `json:"alternatePathId"`
 	}
 	// Keep the administrative body budget independent of long inference uploads.
 	controller := http.NewResponseController(w)
@@ -206,7 +215,69 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			}
 			scopes = append(scopes, cr.FabricTextService)
 		}
+		if in.RelayScope || in.RendezvousScope {
+			if h.f.p2p == nil {
+				err = n.ErrService
+				break
+			}
+			if in.RelayScope {
+				scopes = append(scopes, nf.RelayService)
+			}
+			if in.RendezvousScope {
+				scopes = append(scopes, nf.RendezvousService)
+			}
+		}
 		err = h.f.manager.ConfirmPair(ctx, in.Node, in.Confirmed, scopes, in.Epoch)
+	case "p2p-authorize":
+		if h.f.p2p == nil || (!in.RelayScope && !in.RendezvousScope) {
+			err = n.ErrService
+			break
+		}
+		if in.Node != in.Confirmed {
+			err = n.ErrIdentity
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted {
+			err = n.ErrTrust
+			break
+		}
+		if peer.Epoch != in.Epoch {
+			err = n.ErrEpoch
+			break
+		}
+		if in.RelayScope {
+			peer.AllowedServices[nf.RelayService] = true
+		}
+		if in.RendezvousScope {
+			peer.AllowedServices[nf.RendezvousService] = true
+		}
+		peer.Epoch++
+		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
+	case "p2p-path-add":
+		c, e := h.f.p2pCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint)
+		if e != nil {
+			err = e
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, c)
+	case "p2p-probe":
+		selected, mode, elapsed, e := h.f.p2pProbe(ctx, in.Path, in.Alternate, in.Node, in.Coordinator)
+		if e != nil {
+			fabricError(w, 409, "fabric_p2p_probe_rejected")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": selected, "mode": mode, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
+		return
+	case "p2p-receive":
+		e := h.f.p2pReceive(ctx, in.Node, in.Coordinator, in.Transport, in.Endpoint)
+		if e != nil {
+			fabricError(w, 409, "fabric_p2p_receive_rejected")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "transport": in.Transport})
+		return
+
 	case "clipboard-authorize":
 		if h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ClipboardText {
 			err = n.ErrService

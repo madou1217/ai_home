@@ -50,3 +50,5 @@ P3 自主协调器及受控 opaque relay 真实三进程 9 PASS；UDP 公网候�
 P3 QUIC UDP endpoint adapter 与真实 Mac 双节点 mTLS probe 8 PASS；STUN、同 socket NAT 打洞、公网候选交换及跨设备待完成。
 
 P3 自主 IPv4 UDP endpoint observation + 同 socket punching + QUIC 数据面实现，Mac 真实三进程 9 PASS；公网 NAT、STUN/ICE、多候选、Server 常驻、自动回退、业务迁移及跨设备验收待继续。
+
+Server P2P 生命周期、显式协调器 scope、同步接收、QUIC 优先和明确超时 Relay fallback 已实现，4 真实 Server 13 PASS；跨设备与常驻接收仍待继续。

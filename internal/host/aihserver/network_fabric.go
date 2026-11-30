@@ -21,6 +21,7 @@ import (
 const fabricManagementPrefix = "/v1/management/network-fabric/"
 
 type fabricRuntime struct {
+	p2p                *fabricP2P
 	healthMu           sync.Mutex
 	healthWG           sync.WaitGroup
 	watches            map[network.PathID]*fabricWatch
@@ -140,7 +141,21 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(context.Background())
-	f := &fabricRuntime{store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
+	p2p, err := openFabricP2P(life, m, options)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	defer func() {
+		if !keep {
+			cancel()
+			if p2p != nil {
+				p2p.close()
+			}
+		}
+	}()
+
+	f := &fabricRuntime{p2p: p2p, store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
 	keep = true
 	return f, nil
 }
@@ -151,6 +166,9 @@ func (f *fabricRuntime) start() {
 		return
 	}
 	f.started = true
+	if f.p2p != nil {
+		f.p2p.start(f.ctx, f.manager)
+	}
 	f.startDiscovery()
 	if f.listener == nil {
 		close(f.done)
@@ -170,14 +188,14 @@ func (f *fabricRuntime) start() {
 }
 
 // begin excludes shutdown races and bounds each request to the runtime life.
-func (f *fabricRuntime) begin(parent context.Context) (context.Context, func(), bool) {
+func (f *fabricRuntime) begin(parent context.Context, budget time.Duration) (context.Context, func(), bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.stopping {
 		return nil, nil, false
 	}
 	f.requests.Add(1)
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	ctx, cancel := context.WithTimeout(parent, budget)
 	stop := context.AfterFunc(f.ctx, cancel)
 	return ctx, func() { stop(); cancel(); f.requests.Done() }, true
 }
@@ -197,6 +215,9 @@ func (f *fabricRuntime) Close() error {
 		}
 		if f.clipboardListener != nil {
 			f.clipboardListener.Close()
+		}
+		if f.p2p != nil {
+			f.p2p.close()
 		}
 		f.requests.Wait()
 		f.healthWG.Wait()

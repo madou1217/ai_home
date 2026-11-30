@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -100,7 +101,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	defer cancel()
 	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLS(deadline, c.Target, false), quicConfig())
 	if e != nil {
-		return nil, none, e
+		return nil, none, classifyQUICDial(ctx, e)
 	}
 	stream, e := conn.OpenStreamSync(deadline)
 	if e != nil {
@@ -215,4 +216,17 @@ func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) erro
 			_, _ = ch.Read(unused[:])
 		}(conn)
 	}
+}
+
+// Called exclusively on the non-early QUIC dial, before a connection is
+// returned. quic-go uses IdleTimeoutError for no handshake traffic and
+// HandshakeTimeoutError for the overall handshake budget. TLS alerts,
+// identity failures, stream errors and cancellation are terminal.
+func classifyQUICDial(ctx context.Context, err error) error {
+	var timeout *quic.HandshakeTimeoutError
+	var idle *quic.IdleTimeoutError
+	if ctx.Err() == nil && (errors.As(err, &timeout) || errors.As(err, &idle)) {
+		return &pathUnavailable{cause: err}
+	}
+	return err
 }

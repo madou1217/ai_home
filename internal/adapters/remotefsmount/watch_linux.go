@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
@@ -15,12 +16,14 @@ import (
 )
 
 // WatchStatus is diagnostic evidence of cursor recovery and attempted kernel
-// invalidation. A kernel notification is not an inotify event.
+// invalidation. Only identity-matched deletion has an explicit Linux
+// kernel notification contract; the remaining remote events use invalidation.
 type WatchStatus struct {
-	Events        atomic.Uint64
-	Resets        atomic.Uint64
-	Invalidations atomic.Uint64
-	Failures      atomic.Uint64
+	Events              atomic.Uint64
+	Resets              atomic.Uint64
+	Invalidations       atomic.Uint64
+	DeleteNotifications atomic.Uint64
+	Failures            atomic.Uint64
 }
 
 // ExperimentalWatched mounts with explicit watch negotiation and optional
@@ -46,6 +49,7 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 		status.Resets.Add(1)
 		invalidateTree(&root.Inode, status)
 	}
+	offline := false
 	for ctx.Err() == nil {
 		req := p.MountWatchRequest{Generation: cursor.Generation, After: cursor.Sequence, WaitMS: 1000}
 		var response p.MountWatchResult
@@ -55,8 +59,13 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 		}
 		if err != nil {
 			status.Failures.Add(1)
-			reset()
-			cursor = p.MountWatchResult{}
+			// Invalidate caches once on transport loss, but preserve the last
+			// acknowledged cursor. The surviving authority watch can replay
+			// events when this same connector reconnects.
+			if !offline {
+				reset()
+				offline = true
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -64,6 +73,7 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 			}
 			continue
 		}
+		offline = false
 		if err := p.ValidateMountWatchResult(req, response); err != nil {
 			status.Failures.Add(1)
 			reset()
@@ -80,7 +90,7 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 		} else {
 			for _, event := range response.Events {
 				status.Events.Add(1)
-				if !invalidatePath(&root.Inode, event.Path, status) {
+				if !root.invalidateEvent(ctx, event, status) {
 					reset()
 					break
 				}
@@ -96,21 +106,41 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 		}
 	}
 }
-func invalidatePath(root *fs.Inode, path string, status *WatchStatus) bool {
+func (root *node) invalidateEvent(ctx context.Context, event p.MountWatchEvent, status *WatchStatus) bool {
+	path := event.Path
 	if path == "" || path == "." {
 		return false
 	}
 	parts := strings.Split(path, "/")
-	parent := root
+	parent := &root.Inode
 	for i, name := range parts {
 		if !validName(name) {
 			return false
 		}
 		if i == len(parts)-1 {
+			child := parent.GetChild(name)
+			removed := event.Kind == "remove" || event.Kind == "rename"
+			for _, kind := range event.Kinds {
+				removed = removed || kind == "remove" || kind == "rename"
+			}
+			if removed && child != nil {
+				// FUSE_NOTIFY_DELETE can deliver a kernel deletion event
+				// when its child node ID still matches the cached dentry.
+				// Do not synthesize one for a pathname already recreated.
+				var md p.MountMetadata
+				errno := root.v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path}, &md)
+				if errno == syscall.ENOENT && parent.GetChild(name) == child {
+					if parent.NotifyDelete(name, child) == 0 {
+						status.DeleteNotifications.Add(1)
+						status.Invalidations.Add(1)
+						return true
+					}
+				}
+			}
 			if parent.NotifyEntry(name) == 0 {
 				status.Invalidations.Add(1)
 			}
-			if child := parent.GetChild(name); child != nil {
+			if child != nil {
 				if child.NotifyContent(0, 0) == 0 {
 					status.Invalidations.Add(1)
 				}

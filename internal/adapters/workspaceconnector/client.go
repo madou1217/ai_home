@@ -59,6 +59,8 @@ type Config struct {
 	RequireRemoteExecSandbox  bool
 	EnableRemotePTY           bool
 	ptyLifetime               *ptyPlane
+	writeLifetime             *writeLifetime
+	watchLifetime             *watchLifetime
 	// AgentACP enables workspace.agent_acp. The connector, not the Server,
 	// chooses AgentCommand; the Server may only ask for a cwd inside Root.
 	AgentACP     bool
@@ -85,7 +87,7 @@ type Connector struct {
 	fs         *filesystem
 	mount      *remotefs.Authority
 	writePlane writePlane
-	watch      *remotefs.Watch
+	watch      watchPlane
 	remoteExec *remoteExecPlane
 	jobs       *jobManager
 	approvals  *approvalManager
@@ -282,14 +284,33 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			closeOnError()
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "experimental mount write enrollment required")
 		}
-		writer, err = newWritePlane(ctx, files.sandbox.root, config.ExperimentalWriteStateDir, session.WorkspaceID)
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		v, lookupErr := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
+		md, ok := v.(remoteconnector.MountMetadata)
+		if lookupErr != nil || !ok || md.Identity == "" {
+			mount.Close()
+			closeOnError()
+			return nil, errors.Join(errWriteAuthorityChanged, lookupErr)
+		}
+		if config.writeLifetime != nil {
+			writer, err = config.writeLifetime.bind(ctx, files.sandbox.root, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity)
+		} else {
+			writer, err = newWritePlane(ctx, files.sandbox.root, config.ExperimentalWriteStateDir, session.WorkspaceID)
+			if err == nil {
+				if e := writer.ValidateAuthority(md.Identity); e != nil {
+					_ = writer.Close()
+					writer = nil
+					err = errors.Join(errWriteAuthorityChanged, e)
+				}
+			}
+		}
 		if err != nil {
 			mount.Close()
 			closeOnError()
 			return nil, fmt.Errorf("open experimental write plane: %w", err)
 		}
 	}
-	var watch *remotefs.Watch
+	var watch watchPlane
 	if config.EnableRemoteWatch {
 		if !session.Capabilities.MountWatch {
 			if writer != nil {
@@ -301,7 +322,25 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			closeOnError()
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote watch not granted")
 		}
-		watch, err = remotefs.NewWatch(files.sandbox.root)
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		var md remoteconnector.MountMetadata
+		if mount == nil {
+			err = errWriteAuthorityChanged
+		} else {
+			v, e := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
+			var ok bool
+			md, ok = v.(remoteconnector.MountMetadata)
+			if e != nil || !ok || md.Identity == "" {
+				err = errors.Join(errWriteAuthorityChanged, e)
+			}
+		}
+		if err == nil {
+			if config.watchLifetime != nil {
+				watch, err = config.watchLifetime.bind(files.sandbox.root, session.WorkspaceID, md.Identity)
+			} else {
+				watch, err = openBoundWatch(files.sandbox.root, md.Identity)
+			}
+		}
 		if err != nil {
 			if writer != nil {
 				_ = writer.Close()

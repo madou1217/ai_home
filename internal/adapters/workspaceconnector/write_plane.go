@@ -11,6 +11,8 @@ import (
 
 type writePlane interface {
 	Close() error
+	ValidateAuthority(string) error
+	ResetSession() error
 	WriteReady(context.Context) error
 	MutationOutcome(context.Context, p.MountMutationOutcomeRequest) (p.MutationResult, error)
 	Execute(context.Context, p.MutationRequest) (p.MutationResult, error)

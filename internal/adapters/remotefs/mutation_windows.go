@@ -514,3 +514,33 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 	out.Metadata = &current
 	return out
 }
+
+// ValidateAuthority checks the pinned mutation root against the separately
+// negotiated read authority without changing write admission.
+func (m *Mutator) ValidateAuthority(identity string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if identity == "" || !m.rootValid() || !m.quarantineValid() || m.root.identity != identity {
+		return stale()
+	}
+	return nil
+}
+
+// ResetSession closes exclusive Windows writer handles and pinned parents
+// while keeping the root mutex and mutation journal for the supervisor.
+func (m *Mutator) ResetSession() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.root == nil {
+		return fs.ErrClosed
+	}
+	var err error
+	for _, w := range m.writers {
+		err = errors.Join(err, w.close())
+	}
+	m.writers = make(map[string]*writeDescriptor)
+	if err != nil {
+		m.poisoned = true
+	}
+	return err
+}

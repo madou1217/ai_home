@@ -2,6 +2,7 @@ package workspaceconnector
 
 import (
 	"context"
+	"errors"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"time"
 )
@@ -22,6 +23,14 @@ type SuperviseOptions struct {
 // because its one-time token may have been consumed. Permanent protocol
 // failures terminate the supervisor instead of looping forever.
 func Supervise(ctx context.Context, config Config, options SuperviseOptions) error {
+	if config.ExperimentalWriteStateDir != "" {
+		config.writeLifetime = &writeLifetime{}
+		defer config.writeLifetime.Close()
+	}
+	if config.EnableRemoteWatch {
+		config.watchLifetime = &watchLifetime{}
+		defer config.watchLifetime.Close()
+	}
 	if config.EnableRemotePTY {
 		config.ptyLifetime = newPTYPlane(config.RequireRemoteExecSandbox)
 		defer config.ptyLifetime.Close()
@@ -54,7 +63,7 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if options.NoReconnect || !established || p.IsPermanent(p.ErrorCode(err)) {
+		if options.NoReconnect || !established || errors.Is(err, errWriteAuthorityChanged) || p.IsPermanent(p.ErrorCode(err)) {
 			return err
 		}
 		if options.OnRetry != nil {

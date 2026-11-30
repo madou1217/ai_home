@@ -70,6 +70,19 @@ func (w *Watch) validRoot() bool {
 	return err == nil && info.IsDir() && os.SameFile(info, w.rootInfo)
 }
 
+// ValidateAuthority binds a watch registration to the identity returned by
+// the read authority, rather than assuming a path still names that object.
+func (w *Watch) ValidateAuthority(identity string) error {
+	if identity == "" || !w.validRoot() {
+		return stale()
+	}
+	actual, err := watchRootIdentity(w)
+	if err != nil || actual != identity || !w.validRoot() {
+		return stale()
+	}
+	return nil
+}
+
 // Verify every registered ancestor without following a newly substituted
 // symlink. This is a change detector, not an OS-level namespace lock.
 func (w *Watch) validRegistration(dir string) bool {

@@ -26,6 +26,8 @@ type Mutator struct {
 	mu             sync.Mutex
 	root           *os.Root
 	rootInfo       os.FileInfo
+	statePath      string
+	stateInfo      os.FileInfo
 	lease          *os.File
 	quarantine     *os.Root
 	quarantineInfo os.FileInfo
@@ -58,6 +60,10 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	stateDir, err = filepath.EvalSymlinks(stateDir)
 	if err != nil {
 		return nil, err
+	}
+	stateInfo, err := os.Lstat(stateDir)
+	if err != nil || !stateInfo.IsDir() || !os.SameFile(info, stateInfo) || stateInfo.Mode().Perm()&0077 != 0 {
+		return nil, fs.ErrPermission
 	}
 	rel, err := filepath.Rel(rootPath, stateDir)
 	if err != nil {
@@ -114,7 +120,12 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		root.Close()
 		return nil, err
 	}
-	return &Mutator{root: root, rootInfo: rootInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
+	m := &Mutator{root: root, rootInfo: rootInfo, statePath: stateDir, stateInfo: stateInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}
+	if !m.rootValid() || !m.quarantineValid() {
+		_ = m.Close()
+		return nil, stale()
+	}
+	return m, nil
 }
 func (m *Mutator) Close() error {
 	m.mu.Lock()
@@ -134,8 +145,12 @@ func (m *Mutator) rootValid() bool {
 	if m.root == nil {
 		return false
 	}
-	info, err := os.Stat(m.root.Name())
-	return err == nil && os.SameFile(info, m.rootInfo)
+	info, err := os.Lstat(m.root.Name())
+	if err != nil || !info.IsDir() || !os.SameFile(info, m.rootInfo) {
+		return false
+	}
+	state, err := os.Lstat(m.statePath)
+	return err == nil && state.IsDir() && state.Mode().Perm()&0077 == 0 && os.SameFile(state, m.stateInfo)
 }
 func rejectionCode(err error) string {
 	switch {
@@ -316,4 +331,34 @@ func (m *Mutator) create(r p.MutationRequest, parent *os.Root, name string, pare
 	out := result(r, journal.Committed, "")
 	out.Metadata = &md
 	return out
+}
+
+// ValidateAuthority checks the pinned mutation root against the separately
+// negotiated read authority. This does not reopen an unresolved write gate.
+func (m *Mutator) ValidateAuthority(identity string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if identity == "" || !m.rootValid() || !m.quarantineValid() || fileIdentity(m.rootInfo) != identity {
+		return stale()
+	}
+	return nil
+}
+
+// ResetSession invalidates all remote write descriptors at a transport
+// boundary without releasing the authority lease or losing journal state.
+func (m *Mutator) ResetSession() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.root == nil {
+		return fs.ErrClosed
+	}
+	var err error
+	for _, w := range m.writers {
+		err = errors.Join(err, w.file.Close())
+	}
+	m.writers = make(map[string]*writeDescriptor)
+	if err != nil {
+		m.poisoned = true
+	}
+	return err
 }

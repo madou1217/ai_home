@@ -616,3 +616,30 @@ CLI in the shared working tree (not a clean-release build). Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0548Z/retention-build.log`.
 Independent reviewer unavailable; scoped source-review and compilation
 fallback. No formal functional acceptance, deployment or soak.
+
+### 2026-11-30 — supervisor-owned authority and watch
+
+Write leases, journal state, and poison gate now belong to the supervisor,
+not a WebSocket connection. A disconnected session drains its workers and
+invalidates write descriptors but cannot release the root writer lease
+during redial/backoff. Read and write authority identities must match;
+Unix also checks the private state directory's recorded identity. A
+replacement authority fails closed rather than accepting a new tree.
+This is protection across transport outages, not a permanent binding across
+process death and arbitrary state-directory substitution.
+
+Native Watch survives reconnect with the same generation and bounded
+event ring. The mount keeps its last cursor across transport loss, performs
+a whole-cache invalidation once per outage, then consumes available events
+or an explicit generation/overflow reset. For cached children whose
+remote pathname is confirmed absent, issue FUSE_NOTIFY_DELETE using the
+matching child node; fall back to entry/content invalidation. This is the
+kernel's limited deletion notification, not complete remote inotify.
+No fabricated writes or unconditional rename/create notifications.
+See libfuse fuse_lowlevel_notify_delete documentation and inotify(7)
+remote-filesystem limitation. No assumption of exactly-once kernel events.
+
+Build-only darwin/arm64, linux/arm64, windows/amd64 CLI compilation passed.
+Evidence in `.test-artifacts/remote-workspace-v2/implementation-20261130-0548Z/reconnect-final-build.log`.
+Shared-tree compilation and scoped self-review only; no functional
+acceptance, independent review, deployment, or soak restart.

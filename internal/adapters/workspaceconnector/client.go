@@ -31,15 +31,17 @@ const (
 )
 
 type Config struct {
-	Endpoint       string
-	Root           string
-	Label          string
-	Token          string
-	WorkspaceID    string
-	ConnectorID    string
-	Heartbeat      time.Duration
-	RequestTimeout time.Duration
-	MaxConcurrent  int
+	Endpoint         string
+	Root             string
+	Label            string
+	Token            string
+	EnrollmentToken  string
+	ResumeEnrollment bool
+	WorkspaceID      string
+	ConnectorID      string
+	Heartbeat        time.Duration
+	RequestTimeout   time.Duration
+	MaxConcurrent    int
 	// StateDir is where background jobs keep their spool (meta, status and
 	// output). It must be stable across connector restarts; empty falls back to
 	// a temp directory.
@@ -139,6 +141,13 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if strings.TrimSpace(config.Token) == "" {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidToken, "workspace connector token is required")
 	}
+	if config.EnrollmentToken != "" {
+		if config.ExperimentalWriteStateDir == "" || config.WorkspaceID != "" || !remoteconnector.ValidEnrollmentToken(config.EnrollmentToken) || (config.ResumeEnrollment && config.Token != config.EnrollmentToken) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "invalid recoverable native enrollment configuration")
+		}
+	} else if config.ResumeEnrollment {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "missing enrollment recovery token")
+	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, 15*time.Second)
 	ws, _, err := websocket.Dial(dialCtx, connectURL, &websocket.DialOptions{
 		HTTPClient:      &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -191,18 +200,23 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		AgentACP: agentACPEnabled,
 	})
 	hello := remoteconnector.Hello{
-		Type:           remoteconnector.MessageHello,
-		ReadyHandshake: true,
-		Token:          strings.TrimSpace(config.Token),
-		WorkspaceID:    strings.TrimSpace(config.WorkspaceID),
-		ConnectorID:    strings.TrimSpace(config.ConnectorID),
-		RootLabel:      filepath.Base(files.sandbox.root),
-		Platform:       runtime.GOOS,
-		Capabilities:   capabilities,
+		Type:            remoteconnector.MessageHello,
+		ReadyHandshake:  true,
+		EnrollmentToken: config.EnrollmentToken, ResumeEnrollment: config.ResumeEnrollment,
+		Token:        strings.TrimSpace(config.Token),
+		WorkspaceID:  strings.TrimSpace(config.WorkspaceID),
+		ConnectorID:  strings.TrimSpace(config.ConnectorID),
+		RootLabel:    filepath.Base(files.sandbox.root),
+		Platform:     runtime.GOOS,
+		Capabilities: capabilities,
 	}
 	payload, _ := json.Marshal(hello)
+	helloType := remoteconnector.MessageHello
+	if config.EnrollmentToken != "" {
+		helloType = remoteconnector.MessageHelloEnrollV2
+	}
 	if err := writeMessage(ctx, ws, remoteconnector.Message{
-		Type: remoteconnector.MessageHello, Payload: payload,
+		Type: helloType, Payload: payload,
 	}, nil); err != nil {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "cannot send connector hello")
@@ -228,6 +242,10 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if strings.TrimSpace(accepted.WorkspaceID) == "" || strings.TrimSpace(accepted.SessionID) == "" {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server did not bind a workspace")
+	}
+	if config.EnrollmentToken != "" && (!accepted.EnrollmentRecovery || accepted.SessionToken != config.EnrollmentToken || !accepted.ReadyHandshake) {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "Hub did not confirm original recoverable enrollment identity")
 	}
 	token := strings.TrimSpace(accepted.SessionToken)
 	if token == "" {

@@ -79,14 +79,15 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 	defer connection.Close("handler_exit")
 
 	accepted := remoteconnector.HelloAccepted{
-		Type:           remoteconnector.MessageHelloAccepted,
-		ReadyHandshake: hello.ReadyHandshake,
-		SessionID:      connection.Info().SessionID,
-		WorkspaceID:    workspace.ID,
-		ConnectorID:    workspace.ConnectorID,
-		SessionToken:   sessionToken,
-		Capabilities:   capabilities,
-		HeartbeatSec:   int(connectHeartbeat / time.Second),
+		Type:               remoteconnector.MessageHelloAccepted,
+		ReadyHandshake:     hello.ReadyHandshake,
+		EnrollmentRecovery: hello.EnrollmentToken != "",
+		SessionID:          connection.Info().SessionID,
+		WorkspaceID:        workspace.ID,
+		ConnectorID:        workspace.ConnectorID,
+		SessionToken:       sessionToken,
+		Capabilities:       capabilities,
+		HeartbeatSec:       int(connectHeartbeat / time.Second),
 	}
 	payload, _ := json.Marshal(accepted)
 	if err := connection.Send(request.Context(), remoteconnector.Message{
@@ -208,7 +209,7 @@ func readHello(ctx context.Context, ws *websocket.Conn) (remoteconnector.Hello, 
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return remoteconnector.Hello{}, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "hello frame is not valid JSON")
 	}
-	if envelope.Type != remoteconnector.MessageHello {
+	if envelope.Type != remoteconnector.MessageHello && envelope.Type != remoteconnector.MessageHelloEnrollV2 {
 		return remoteconnector.Hello{}, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "first frame must be hello")
 	}
 	var hello remoteconnector.Hello
@@ -223,6 +224,13 @@ func readHello(ctx context.Context, ws *websocket.Conn) (remoteconnector.Hello, 
 	hello.WorkspaceID = strings.TrimSpace(hello.WorkspaceID)
 	hello.ConnectorID = strings.TrimSpace(hello.ConnectorID)
 	hello.Capabilities = remoteconnector.NormalizeCapabilities(hello.Capabilities)
+	if envelope.Type == remoteconnector.MessageHelloEnrollV2 {
+		if hello.WorkspaceID != "" || hello.ConnectorID != "" || !hello.ReadyHandshake || !hello.Capabilities.MountWrite || !remoteconnector.ValidEnrollmentToken(hello.EnrollmentToken) || (hello.ResumeEnrollment && hello.Token != hello.EnrollmentToken) {
+			return remoteconnector.Hello{}, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "invalid recoverable native enrollment")
+		}
+	} else if hello.EnrollmentToken != "" || hello.ResumeEnrollment {
+		return remoteconnector.Hello{}, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "recoverable enrollment requires versioned hello")
+	}
 	if hello.Token == "" {
 		return remoteconnector.Hello{}, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidToken, "connector token is missing")
 	}
@@ -230,6 +238,9 @@ func readHello(ctx context.Context, ws *websocket.Conn) (remoteconnector.Hello, 
 }
 
 func (handler *Handler) authenticateHello(ctx context.Context, hello remoteconnector.Hello) (workspaceconnector.Workspace, string, error) {
+	if hello.ResumeEnrollment {
+		return handler.store.RecoverEnrollment(ctx, hello)
+	}
 	if hello.WorkspaceID == "" {
 		workspace, token, err := handler.store.ClaimEnrollment(ctx, hello.Token, hello)
 		if err != nil {

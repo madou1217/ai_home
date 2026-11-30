@@ -20,3 +20,5 @@ func validatePrivate(path string, dir bool) error {
 	return nil
 }
 func ValidatePrivateDirectory(path string) error { return validatePrivate(path, true) }
+
+func ValidatePrivateFile(path string) error { return validatePrivate(path, false) }

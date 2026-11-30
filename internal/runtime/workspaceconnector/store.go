@@ -90,16 +90,17 @@ type enrollmentRecord struct {
 }
 
 type workspaceRecord struct {
-	ID           string                       `json:"id"`
-	ConnectorID  string                       `json:"connectorId"`
-	Label        string                       `json:"label"`
-	RootLabel    string                       `json:"rootLabel,omitempty"`
-	Platform     string                       `json:"platform,omitempty"`
-	Capabilities remoteconnector.Capabilities `json:"capabilities"`
-	TokenHash    string                       `json:"tokenHash"`
-	CreatedAt    int64                        `json:"createdAt"`
-	LastSeenAt   int64                        `json:"lastSeenAt,omitempty"`
-	RevokedAt    int64                        `json:"revokedAt,omitempty"`
+	ClaimCodeHash string                       `json:"claimCodeHash,omitempty"`
+	ID            string                       `json:"id"`
+	ConnectorID   string                       `json:"connectorId"`
+	Label         string                       `json:"label"`
+	RootLabel     string                       `json:"rootLabel,omitempty"`
+	Platform      string                       `json:"platform,omitempty"`
+	Capabilities  remoteconnector.Capabilities `json:"capabilities"`
+	TokenHash     string                       `json:"tokenHash"`
+	CreatedAt     int64                        `json:"createdAt"`
+	LastSeenAt    int64                        `json:"lastSeenAt,omitempty"`
+	RevokedAt     int64                        `json:"revokedAt,omitempty"`
 }
 
 // toolTokenRecord is a workspace-scoped capability for a provider tool bridge.
@@ -205,9 +206,31 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 	if err != nil {
 		return Workspace{}, "", err
 	}
+	recoverable := hello.EnrollmentToken != ""
+	if recoverable {
+		if !remoteconnector.ValidEnrollmentToken(hello.EnrollmentToken) || hello.ResumeEnrollment || !hello.Capabilities.MountWrite || hello.WorkspaceID != "" || hello.ConnectorID != "" || equalHash(codeHash, hashToken(hello.EnrollmentToken)) {
+			return Workspace{}, "", remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "invalid recoverable native enrollment")
+		}
+		token = hello.EnrollmentToken
+	}
 	now := store.now()
 	var claimed Workspace
 	err = store.update(ctx, now, func(state *persistedState) error {
+		if recoverable {
+			for _, record := range state.Workspaces {
+				if !equalHash(record.TokenHash, hashToken(token)) {
+					continue
+				}
+				if !equalHash(record.ClaimCodeHash, codeHash) {
+					return remoteconnector.NewProtocolError(remoteconnector.CodeEnrollmentUsed, "enrollment recovery scope differs")
+				}
+				if err := validateRecoveredEnrollment(record, hello); err != nil {
+					return err
+				}
+				claimed = workspaceView(record)
+				return nil
+			}
+		}
 		index := -1
 		for position := range state.Enrollments {
 			if equalHash(state.Enrollments[position].CodeHash, codeHash) {
@@ -229,6 +252,9 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceLimit, "workspace limit reached")
 		}
 		capabilities := remoteconnector.IntersectCapabilities(enrollment.Capabilities, hello.Capabilities)
+		if recoverable && !capabilities.MountWrite {
+			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "recoverable enrollment requires native grant")
+		}
 		if len(capabilities.NamesOrDerived()) == 0 {
 			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector declared no granted capability")
 		}
@@ -242,6 +268,9 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 			TokenHash:    hashToken(token),
 			CreatedAt:    now.UnixMilli(),
 			LastSeenAt:   now.UnixMilli(),
+		}
+		if recoverable {
+			record.ClaimCodeHash = codeHash
 		}
 		state.Workspaces = append(state.Workspaces, record)
 		enrollment.UsedAt = now.UnixMilli()

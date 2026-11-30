@@ -69,11 +69,15 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		if authenticated.WorkspaceID != "" {
 			config.Token, config.WorkspaceID, config.ConnectorID = authenticated.SessionToken, authenticated.WorkspaceID, authenticated.ConnectorID
 			established = true
+			config.EnrollmentToken = ""
+			config.ResumeEnrollment = false
 		}
 		if err == nil {
 			sess := c.Session()
 			config.Token, config.WorkspaceID, config.ConnectorID = sess.SessionToken, sess.WorkspaceID, sess.ConnectorID
 			established = true
+			config.EnrollmentToken = ""
+			config.ResumeEnrollment = false
 			delay = minDelay
 			if options.OnReady != nil {
 				options.OnReady(sess)
@@ -84,7 +88,7 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if options.NoReconnect || !established || errors.Is(err, errWriteAuthorityChanged) || errors.Is(err, errSessionPersistence) || p.IsPermanent(p.ErrorCode(err)) {
+		if options.NoReconnect || (!established && config.EnrollmentToken == "") || errors.Is(err, errWriteAuthorityChanged) || errors.Is(err, errSessionPersistence) || p.IsPermanent(p.ErrorCode(err)) {
 			return err
 		}
 		if options.OnRetry != nil {

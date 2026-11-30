@@ -251,6 +251,19 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 			token, workspaceID, connectorID = saved.Token, saved.WorkspaceID, saved.ConnectorID
 		}
 	}
+	enrollmentToken := ""
+	resumeEnrollment := false
+	if options.native && workspaceID == "" {
+		receipt, err := nativeEnrollmentReceiptFor(connectCtx, profileID, endpoint, absoluteRoot, options.stateDir, token)
+		if err != nil {
+			return err
+		}
+		enrollmentToken = receipt.Token
+		if token == "" {
+			token = enrollmentToken
+			resumeEnrollment = true
+		}
+	}
 	if token == "" {
 		var enrollment connectorapi.Enrollment
 		var enrollErr error
@@ -272,6 +285,7 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	config := connectorclient.Config{
 		Endpoint: endpoint, Root: absoluteRoot, Label: label,
 		Token: token, WorkspaceID: workspaceID, ConnectorID: connectorID,
+		EnrollmentToken: enrollmentToken, ResumeEnrollment: resumeEnrollment,
 		StateDir:       filepath.Join(home, "run", "workspace-jobs"),
 		ApprovalMode:   options.approval,
 		DisableCommand: options.noCommand,

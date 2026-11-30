@@ -1208,3 +1208,57 @@ passed at shared tree 94b01378. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0937Z/conditional-read-build.log`.
 Scoped self-review and compile only; independent reviewer unavailable.
 No runtime test, deployment, soak or measured performance claim.
+
+### 2026-11-30 — recover first native enrollment acceptance
+
+New native CLI enrollments persist a create-only, private receipt in the
+authority state directory BEFORE any network claim. It binds profile,
+endpoint, canonical root, authority root identity, state path, hash of
+the original code and a new random 256-bit reconnect secret. The code
+itself is not persisted. Unix uses same-directory exclusive link
+publication, removes the temporary link and fsyncs file and directory.
+Windows uses a no-replace MoveFileEx WRITE_THROUGH publication and file
+flush; this is not a proof of equivalent NTFS directory durability.
+Existing invalid or conflicting receipts fail closed; do not replace them.
+An interrupted publish leaving a multiply linked receipt requires offline
+inspection. Existing bound state without its original identity does not
+silently re-enroll. Existing saved legacy sessions retain normal reconnect.
+
+A distinct hello.enroll.v2 envelope causes old Hubs to reject before
+consuming the enrollment code. The native grant is mandatory. Hub stores
+only the client secret hash and original code hash in the workspace record.
+The same code plus exact proposed secret can replay the original claim;
+the consumed code alone cannot claim again. A token-only recovery hello
+finds only a previously claimed recoverable workspace, including after
+the old enrollment row is pruned. Root label, platform, original grant
+and revocation are checked. No new workspace is created by recovery.
+If the initial claim never reached Hub, recovery requires the original
+code. Scope mismatch or revocation fails closed. Supervisor retries the
+same proposal on transient loss until authenticated identity is saved,
+then switches to ordinary ready-handshake reconnect. No grant expansion,
+token logging or remote deployment. The receipt remains private as a
+fallback if the shared session index is lost; it is not a second grant.
+Existing sessions created without this protocol are not retroactively
+recoverable by this mechanism.
+
+### AGY terminal reuse contract investigation
+
+Read-only inspection of the installed AWS AGY binary (ARM64, BuildID
+c54f06c27aa7c01970abc82774a46123) confirmed that RequestedTerminalID
+means reusing the same persistent shell and sharing variables, not
+opening a replacement PTY. Its embedded PostToolUse contract correlates
+toolCall.id with PreToolUse but does not provide a documented TerminalID
+in the result. Current run-pty helper runs sh -c and cannot retain shell
+state after that command exits. Do not map provider IDs to guessed PTY
+UUIDs or enable arbitrary command injection into a running program.
+Remaining design: verified provider terminal identity, persistent
+authority shell with serialized exact command approval and completion
+boundaries, task lifecycle and exit ownership. Until this contract is
+proven, RequestedTerminalID remains explicitly denied. No new AGY run,
+hook or terminal launch was performed in this investigation.
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+passed at shared tree e7c6d077. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0937Z/enrollment-recovery-build.log`.
+Scoped self-review and compile only; independent review unavailable.
+No actual enrollment, credential change, deployment, runtime or soak test.

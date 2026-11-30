@@ -348,8 +348,13 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		fabricJSON(w, 200, map[string]any{"ok": true, "job": state})
 		return
-	case "clipboard-bulk-send", "clipboard-bulk-job-start":
-		if h.f.p2p == nil || h.f.clipboard == nil || h.f.clipboardListener == nil || !in.ConfirmSend || in.ItemID == "" || len(in.BulkPaths) < 1 || len(in.BulkPaths) > 2 {
+	case "clipboard-bulk-send", "clipboard-bulk-job-start", "clipboard-bulk-weight-plan":
+		planOnly := path == "clipboard-bulk-weight-plan"
+		if planOnly && (in.ConfirmSend || in.ItemID != "" || in.Coordinator != "" || in.BulkSchedule != "" || len(in.BulkPaths) != 2) {
+			err = n.ErrPath
+			break
+		}
+		if h.f.p2p == nil || h.f.clipboard == nil || h.f.clipboardListener == nil || (!planOnly && (!in.ConfirmSend || in.ItemID == "")) || len(in.BulkPaths) < 1 || len(in.BulkPaths) > 2 {
 			err = n.ErrService
 			break
 		}
@@ -381,6 +386,30 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		if (in.Coordinator != "") != modes[n.PeerRelay] {
 			err = n.ErrPath
 			break
+		}
+		if planOnly {
+			d, pool, e := h.f.bulkDialer(ctx, candidates, "")
+			if e != nil {
+				err = e
+				break
+			}
+			defer pool.Close()
+			epoch, e := d.PinnedSetEpoch(ctx, candidates, 0)
+			if e != nil {
+				err = e
+				break
+			}
+			plan, e := h.f.planBulkWeights(candidates, epoch)
+			if e != nil {
+				err = e
+				break
+			}
+			if _, e = d.PinnedSetEpoch(ctx, candidates, epoch); e != nil {
+				err = e
+				break
+			}
+			fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "plan": plan})
+			return
 		}
 		if path == "clipboard-bulk-job-start" {
 			state, e := h.f.startBulkJob(ctx, in.ItemID, candidates, in.BulkSchedule, in.Coordinator)

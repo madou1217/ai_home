@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import ApplicationServices
 import Foundation
 
@@ -143,6 +144,29 @@ let architecture = "x86_64"
 #else
 let architecture = "unknown"
 #endif
+var operatingSystem = utsname()
+require(uname(&operatingSystem) == 0, "read OS machine architecture")
+let osMachine: String = withUnsafeBytes(of: operatingSystem.machine) { bytes in
+  String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+}
+var translated: Int32 = 0
+var translationSize = MemoryLayout<Int32>.size
+errno = 0
+let translationStatus = sysctlbyname("sysctl.proc_translated", &translated, &translationSize, nil, 0)
+let translationError = errno
+// Apple documents ENOENT as a native process on systems without this flag.
+require(translationStatus == 0 || (translationStatus == -1 && translationError == ENOENT),
+  "read Rosetta translation status")
+if translationStatus == -1 { translated = 0 }
+let identity: [String: Any] = ["process": architecture, "osMachine": osMachine,
+  "translated": translated, "translationQueryStatus": translationStatus,
+  "translationQueryErrno": translationStatus == 0 ? 0 : translationError]
+let identityData = try! JSONSerialization.data(withJSONObject: identity, options: [.prettyPrinted, .sortedKeys])
+try! identityData.write(to: output.appendingPathComponent("native-architecture.json"))
+print("ARCHITECTURE process=\(architecture) os=\(osMachine) translated=\(translated) queryStatus=\(translationStatus)")
+require(architecture != "unknown" && osMachine == architecture, "process and OS architectures match")
+require(translated == 0, "native process executes without Rosetta")
+print("PASS native process and OS architecture; no Rosetta translation")
 require(!screens.isEmpty, "no WindowServer display")
 for (i, screen) in screens.enumerated() {
   let a = screen.visibleFrame

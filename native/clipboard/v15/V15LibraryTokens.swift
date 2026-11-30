@@ -451,11 +451,11 @@ enum V15LibTokens {
   // MARK: Sidebar Tokens
 
   enum Sidebar {
-    /// Source: `lumen-v15-exact-tokens.md` `.sidebar { padding: 23px 15px 15px 17px }`
-    static let paddingTop: CGFloat = 23
-    static let paddingRight: CGFloat = 15
-    static let paddingBottom: CGFloat = 15
-    static let paddingLeft: CGFloat = 17
+    /// Source: `paste-lumen-v15.html` L30 `.sidebar { padding: 19px 10px 12px }` (native mode, no `.brand`)
+    static let paddingTop: CGFloat = 19
+    static let paddingRight: CGFloat = 12
+    static let paddingBottom: CGFloat = 12
+    static let paddingLeft: CGFloat = 12
     /// Source: `lumen-v15-exact-tokens.md` `.nav { gap: 3px; margin-bottom: 25px }`
     static let navGap: CGFloat = 3
     static let navGroupBottomSpacing: CGFloat = 25
@@ -474,31 +474,6 @@ enum V15LibTokens {
     static let groupLabelPaddingH: CGFloat = 10
     static let groupLabelPaddingBottom: CGFloat = 8
     static let groupLabelKern: CGFloat = 0.8 // 0.08em * 10pt
-
-    /// Source: `paste-lumen-v15.html` `.brand` / `.brand .mark` / `.brand strong`
-    /// `.brand { display: flex; gap: 11px; align-items: center; padding: 0 4px 20px }`
-    /// `.brand .mark { width: 29px; height: 29px; border-radius: 13px; background: linear-gradient(145deg,#bce9ff,#8199fa 55%,#b9a0fd); box-shadow: 0 4px 16px #84b5ff50 }`
-    /// `.brand strong { font-size: 15px; font-weight: 660; letter-spacing: -.045em }` (tagline `.brand small` is `display: none`)
-    static let brandMarkSize: CGFloat = 29
-    static let brandMarkCornerRadius: CGFloat = 13
-    static let brandMarkGlyphSize: CGFloat = 19
-    static let brandMarkGradDegrees: CGFloat = 145
-    static let brandMarkGradStops: [(CGFloat, NSColor)] = [
-      (0.00, V15Color.hex("#bce9ff")),
-      (0.55, V15Color.hex("#8199fa")),
-      (1.00, V15Color.hex("#b9a0fd"))
-    ]
-    static let brandMarkShadow = V15ShadowSpec(
-      offsetX: 0,
-      offsetY: 4,
-      blurRadius: 16,
-      color: V15Color.hex("#84b5ff50")
-    )
-    static let brandGap: CGFloat = 11
-    static let brandPaddingH: CGFloat = 4
-    static let brandPaddingBottom: CGFloat = 20
-    static let brandTitleFontSize: CGFloat = 15
-    static let brandTitleKern: CGFloat = -0.675 // -0.045em * 15pt
   }
 
   // MARK: App-Top, Search, Primary Button & Section-Head Tokens

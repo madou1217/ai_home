@@ -994,6 +994,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private let stageContainer = V15QLFlippedView()
 
   // Bottom action row (`.modal-actions`: right-aligned `.secondary` 关闭 + `.primary` 复制/粘贴)
+  private let footerSourceIconView = NSImageView()
   private let footerMetaLabel = NSTextField(labelWithString: "")
   private let closeButton = V15QLSecondaryButton(title: "关闭", accessibleName: "关闭预览")
   private let primaryButton = V15QLPrimaryButton(title: "复制", glyph: .copy)
@@ -1017,6 +1018,8 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private var activeErrorMessage: String?
   private var themeObserverID: UUID?
   private var prefsObserver: NSObjectProtocol?
+  private var iconResolveObserver: NSObjectProtocol?
+  private var hasFooterSourceIcon = false
 
   private var onToastCallback: ((String) -> Void)?
   private var onOrbitPasteSucceededCallback: ((String) -> Void)?
@@ -1072,6 +1075,14 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       guard let self, self.activeIndex >= 0, self.activeIndex < self.queue.count else { return }
       self.updateFooterMetaLabel(for: self.queue[self.activeIndex])
     }
+    iconResolveObserver = NotificationCenter.default.addObserver(
+      forName: LumenSourceAppIconCache.didResolveIconNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.panel.isVisible, self.activeIndex >= 0, self.activeIndex < self.queue.count else { return }
+      self.updateFooterMetaLabel(for: self.queue[self.activeIndex])
+    }
   }
 
   deinit {
@@ -1082,6 +1093,9 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     }
     if let prefsObserver {
       NotificationCenter.default.removeObserver(prefsObserver)
+    }
+    if let iconResolveObserver {
+      NotificationCenter.default.removeObserver(iconResolveObserver)
     }
   }
 
@@ -1200,6 +1214,12 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     stageContainer.layer?.masksToBounds = true
     contentWellView.addSubview(stageContainer)
 
+    footerSourceIconView.imageScaling = .scaleProportionallyUpOrDown
+    footerSourceIconView.wantsLayer = true
+    footerSourceIconView.layer?.masksToBounds = true
+    footerSourceIconView.isHidden = true
+    surface.addSubview(footerSourceIconView)
+
     footerMetaLabel.isBordered = false
     footerMetaLabel.drawsBackground = false
     footerMetaLabel.isEditable = false
@@ -1304,11 +1324,24 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       height: closeSize.height
     )
 
-    let metaW = max(0, closeX - 12 - pad)
     let metaH: CGFloat = 17
+    let iconSize: CGFloat = 16
+    let iconGap: CGFloat = 6
+    let showIcon = hasFooterSourceIcon && (closeX - 12 - pad) >= 64
+    footerSourceIconView.isHidden = !showIcon
+    if showIcon {
+      footerSourceIconView.frame = NSRect(
+        x: pad,
+        y: footerY + floor((footerH - iconSize) * 0.5),
+        width: iconSize,
+        height: iconSize
+      )
+    }
+    let metaX = showIcon ? (pad + iconSize + iconGap) : pad
+    let metaW = max(0, closeX - 12 - metaX)
     footerMetaLabel.isHidden = metaW < 48
     footerMetaLabel.frame = NSRect(
-      x: pad,
+      x: metaX,
       y: footerY + floor((footerH - metaH) * 0.5),
       width: metaW,
       height: metaH
@@ -1563,6 +1596,8 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private func updateFooterMetaLabel(for item: LumenPreviewItem) {
     let p = V15QLTokens.palette(isDark: V15Motion.isDarkTheme)
     if let err = activeErrorMessage, !err.isEmpty {
+      hasFooterSourceIcon = false
+      footerSourceIconView.isHidden = true
       footerMetaLabel.attributedStringValue = NSAttributedString(
         string: err,
         attributes: [
@@ -1570,13 +1605,27 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
           .foregroundColor: p.danger
         ]
       )
+      layoutCardContents(in: hostView.cardSurfaceView.bounds.size)
       return
     }
     var parts: [String] = [item.identity.displayName]
     if let clip = item.clipboardItem,
        V15LibraryPrefs.showSource,
        !clip.sourceLabel.isEmpty {
+      hasFooterSourceIcon = true
+      if let appIcon = LumenSourceAppIconCache.shared.icon(for: clip, size: 16) {
+        footerSourceIconView.image = appIcon
+        footerSourceIconView.layer?.cornerRadius = 0
+        footerSourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
+      } else {
+        footerSourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+        footerSourceIconView.layer?.cornerRadius = 4
+        footerSourceIconView.layer?.backgroundColor = p.base.cgColor
+      }
       parts.append(clip.sourceLabel)
+    } else {
+      hasFooterSourceIcon = false
+      footerSourceIconView.isHidden = true
     }
     let sizeStr = item.sizeLabel
     if !sizeStr.isEmpty && sizeStr != "未知" {
@@ -1589,6 +1638,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
         .foregroundColor: p.muted
       ]
     )
+    layoutCardContents(in: hostView.cardSurfaceView.bounds.size)
   }
 
   // MARK: Renderer Mounting, Queue Navigation & Teardown

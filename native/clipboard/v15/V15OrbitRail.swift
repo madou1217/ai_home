@@ -904,10 +904,12 @@ final class V15OrbitCardItemView: NSView {
     sourceNameLabel.textColor = isDark ? V15Tokens.Footer.sourceDarkColor : V15Tokens.Footer.sourceLightColor
 
     if showSource {
-      if let appIcon = V15SourceAttribution.systemIcon(for: nextItem) {
+      if let appIcon = V15SourceAttribution.systemIcon(for: nextItem, size: V15Tokens.Footer.sourceIconSize) {
+        sourceIconBox.layer?.cornerRadius = 0
         sourceIconBox.layer?.backgroundColor = NSColor.clear.cgColor
         sourceIconImageView.image = appIcon
       } else {
+        sourceIconBox.layer?.cornerRadius = V15Tokens.Footer.sourceIconCornerRadius
         sourceIconBox.layer?.backgroundColor = V15Tokens.Footer.sourceFallbackBackground.cgColor
         sourceIconImageView.image = V15Glyphs.actionImage(.more, size: 11, color: .white, strokeWidth: 1.8)
       }

@@ -1106,11 +1106,13 @@ private final class V15LibraryRowView: NSView {
     let srcName = item.sourceLabel
     sourceNameLabel.stringValue = srcName
     sourceNameLabel.textColor = p.muted
-    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
       sourceIconView.image = appIcon
+      sourceIconView.layer?.cornerRadius = 0
       sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
     } else {
       sourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+      sourceIconView.layer?.cornerRadius = 4
       sourceIconView.layer?.backgroundColor = p.panel.cgColor
     }
 
@@ -1752,10 +1754,14 @@ private final class V15LibraryGalleryCardView: NSView {
 
     sourceLabel.stringValue = item.sourceLabel
     sourceLabel.textColor = p.muted
-    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
       sourceIconView.image = appIcon
+      sourceIconView.layer?.cornerRadius = 0
+      sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
     } else {
       sourceIconView.image = V15Glyphs.actionImage(.more, size: 10, color: p.muted, strokeWidth: 1.7)
+      sourceIconView.layer?.cornerRadius = 3
+      sourceIconView.layer?.backgroundColor = p.panel.cgColor
     }
 
     pinIconView.isHidden = !item.pinned

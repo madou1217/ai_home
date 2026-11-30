@@ -312,7 +312,7 @@ func (c *Capture) newSourceResolver(ctx context.Context) func() string {
 			return ""
 		}
 		if app, ok := probe.Frontmost(ctx); ok && !clipboardsource.Ignored(app) {
-			value = app.DisplayName()
+			value = app.AttributionValue()
 		}
 		return value
 	}

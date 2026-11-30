@@ -814,90 +814,11 @@ enum V15Tokens {
 enum V15SourceAttribution {
   static let unknownLabel = "来源未知"
 
-  private static let lock = NSLock()
-  private static var resolvedNameCache: [String: String] = [:]
-
   static func displayName(for item: LumenClipboardItem) -> String {
-    let raw = item.sourceApp.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty, raw != unknownLabel else { return unknownLabel }
-
-    lock.lock()
-    if let cached = resolvedNameCache[raw] {
-      lock.unlock()
-      return cached
-    }
-    lock.unlock()
-
-    let resolved: String
-    if looksLikeBundleID(raw) {
-      resolved = resolveBundleIDName(raw)
-    } else {
-      resolved = raw
-    }
-
-    lock.lock()
-    resolvedNameCache[raw] = resolved
-    lock.unlock()
-    return resolved
+    LumenSourceAppResolver.displayName(for: item.sourceApp)
   }
 
-  static func systemIcon(for item: LumenClipboardItem) -> NSImage? {
-    let raw = item.sourceApp.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !raw.isEmpty, raw != unknownLabel else { return nil }
-    if let icon = LumenSourceAppIconCache.shared.icon(forSourceApp: raw) {
-      return icon
-    }
-    if looksLikeBundleID(raw),
-       let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: raw) {
-      return NSWorkspace.shared.icon(forFile: url.path)
-    }
-    let resolved = displayName(for: item)
-    if resolved != raw && resolved != unknownLabel {
-      return LumenSourceAppIconCache.shared.icon(forSourceApp: resolved)
-    }
-    return nil
-  }
-
-  private static func looksLikeBundleID(_ value: String) -> Bool {
-    guard value.contains("."),
-          !value.contains(where: { $0.isWhitespace || $0.isNewline }),
-          !value.contains("/"),
-          !value.contains("\\") else {
-      return false
-    }
-    return value.split(separator: ".").count >= 2
-  }
-
-  private static func resolveBundleIDName(_ bundleID: String) -> String {
-    for app in NSWorkspace.shared.runningApplications {
-      if let bid = app.bundleIdentifier,
-         bid.caseInsensitiveCompare(bundleID) == .orderedSame,
-         let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
-         !name.isEmpty {
-        return name
-      }
-    }
-    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-      if let bundle = Bundle(url: url) {
-        if let display = (bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String)?
-          .trimmingCharacters(in: .whitespacesAndNewlines), !display.isEmpty {
-          return display
-        }
-        if let name = (bundle.localizedInfoDictionary?["CFBundleName"] as? String)?
-          .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-          return name
-        }
-      }
-      let fsName = FileManager.default.displayName(atPath: url.path)
-      let trimmed = fsName.lowercased().hasSuffix(".app") && fsName.count > 4
-        ? String(fsName.dropLast(4))
-        : fsName
-      if !trimmed.isEmpty { return trimmed }
-    }
-    let segments = bundleID.split(separator: ".").map(String.init)
-    if segments.count == 2, ["app", "exe"].contains(segments[1].lowercased()) {
-      return segments[0]
-    }
-    return segments.last ?? bundleID
+  static func systemIcon(for item: LumenClipboardItem, size: CGFloat = 16) -> NSImage? {
+    LumenSourceAppIconCache.shared.icon(for: item, size: size)
   }
 }

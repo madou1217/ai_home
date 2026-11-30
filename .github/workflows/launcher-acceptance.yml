@@ -127,7 +127,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet run --project scripts/package/launcher-acceptance/windows --configuration Release -- --label=ci-${{ matrix.target }} --expected-arch=${{ matrix.arch }} --output="$PWD/.test-artifacts/launcher-ci/windows"
+          dotnet run --project scripts/package/launcher-acceptance/windows --configuration Release -- --label=ci-${{ matrix.target }} --expected-arch=${{ matrix.arch }} ${{ matrix.arch == 'arm64' && '--isolated-desktop' || '' }} --output="$PWD/.test-artifacts/launcher-ci/windows"
           if ($LASTEXITCODE -ne 0) { throw "Native UI acceptance failed $LASTEXITCODE" }
           $evidence = Get-Content -Raw ".test-artifacts/launcher-ci/windows/acceptance.log"
           Write-Output $evidence

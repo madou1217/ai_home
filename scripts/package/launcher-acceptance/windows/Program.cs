@@ -28,10 +28,16 @@ internal static class Probe
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count,Input[] inputs,int size);
+    [DllImport("user32.dll",EntryPoint="SendInput")] private static extern uint NativeSendInput(uint count,Input[] inputs,int size);
+    private static uint SendInput(uint count,Input[] inputs,int size)
+    {
+        Check(IsolatedDesktop.IsExpectedInputDesktop(),"input desktop still matches before SendInput");
+        return NativeSendInput(count,inputs,size);
+    }
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a,uint b,bool attach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll",EntryPoint="SetCursorPos")] private static extern bool NativeSetCursorPos(int x,int y);
+    private static bool SetCursorPos(int x,int y)=>IsolatedDesktop.IsExpectedInputDesktop()&&NativeSetCursorPos(x,y);
     private sealed class NonActivatingTarget : Form
     {
         public int Clicks;
@@ -119,7 +125,7 @@ internal static class Probe
             {
                 target.TopMost=true;target.BringToFront();
                 await Task.Delay(150);
-                Check(InputDesktopName()=="Default","foreground setup stays on unlocked input desktop");
+                Check(IsolatedDesktop.IsExpectedInputDesktop(),"foreground setup stays on expected unlocked input desktop");
                 var point=target.PointToScreen(new Point(target.ClientSize.Width/2,target.ClientSize.Height/2));
                 var hit=GetAncestor(WindowFromPoint(point),2);
                 GetWindowThreadProcessId(hit,out uint pid);
@@ -190,7 +196,8 @@ internal static class Probe
         Check(RuntimeInformation.ProcessArchitecture==RuntimeInformation.OSArchitecture,"acceptance process runs on its native OS architecture");
         if(expectedArchitecture.Length>0)Check(string.Equals(RuntimeInformation.ProcessArchitecture.ToString(),expectedArchitecture,StringComparison.OrdinalIgnoreCase),"actual architecture matches requested runner");
         string desktop=InputDesktopName();log.WriteLine("INPUT_DESKTOP "+desktop);
-        Check(desktop=="Default"&&Environment.UserInteractive,"unlocked interactive input desktop is available");
+        Check(desktop==IsolatedDesktop.ExpectedInputDesktop&&Environment.UserInteractive,"expected unlocked interactive input desktop is available");
+        Check(IsolatedDesktop.IsExpectedThreadDesktop(),"native UI thread uses the expected interactive desktop");
         var screens=Screen.AllScreens;
         log.WriteLine($"SCREENS {screens.Length}; virtual={SystemInformation.VirtualScreen}");
         Check(screens.Length>=expectedScreens,"expected display count available");
@@ -253,6 +260,7 @@ internal static class Probe
     }
     [STAThread] private static void Main(string[] args)
     {
+        if (IsolatedDesktop.HandleEntry(args)) return;
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         ApplicationConfiguration.Initialize();
         string label=args.FirstOrDefault(x=>x.StartsWith("--label="))?.Split('=',2)[1]??"interactive";

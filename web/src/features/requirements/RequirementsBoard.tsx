@@ -771,7 +771,6 @@ export default function RequirementsBoard() {
                     ? <span className={styles.muted}>本地 Connector 工作区；执行和同步都在 Server 端完成</span>
                     : <Button size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(detail.sessionId)}&projectPath=${encodeURIComponent(detail.workspacePath)}`}>在 Work 打开</Button>}
                 </div>
-                {detail.peerMessageId ? <div className={styles.muted}>peer 任务：{detail.peerMessageId}</div> : null}
               </section>
             ) : null}
             <section className={styles.detailSection}>

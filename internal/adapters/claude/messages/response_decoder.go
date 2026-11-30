@@ -17,20 +17,21 @@ import (
 
 // responseDecoder 把一个 Claude Message 生命周期转换为 Canonical 事件。
 type responseDecoder struct {
-	emit            inferencegateway.EventSink
-	effectiveModel  string
-	responseID      string
-	nextSequence    uint64
-	nextOutputIndex uint32
-	started         bool
-	terminal        bool
-	blocks          []*decodedBlock
-	usage           usageState
-	stopReason      inference.StopReason
-	stopSequence    string
-	refusalCategory string
-	stopObserved    bool
-	toolNames       toolNameMapper
+	unsignedDeepSeek bool
+	emit             inferencegateway.EventSink
+	effectiveModel   string
+	responseID       string
+	nextSequence     uint64
+	nextOutputIndex  uint32
+	started          bool
+	terminal         bool
+	blocks           []*decodedBlock
+	usage            usageState
+	stopReason       inference.StopReason
+	stopSequence     string
+	refusalCategory  string
+	stopObserved     bool
+	toolNames        toolNameMapper
 }
 
 // decodedBlock 保存一个 Anthropic 内容块及其 Canonical 输出项状态。
@@ -708,18 +709,23 @@ func (decoder *responseDecoder) completeText(block *decodedBlock) error {
 func (decoder *responseDecoder) completeThinking(
 	block *decodedBlock,
 ) error {
-	// Some compatible providers omit the continuity signature or return an
-	// empty thinking block. Do not fail the whole response for that; close the
-	// block without emitting an unusable reasoning item —— 块终态仍然要发，
+	// Some compatible providers omit the continuity signature. Do not fail
+	// the whole response for that; close the
+	// block without emitting an unusable reasoning item. A signed empty
+	// thinking block is valid and must be preserved —— 块终态仍然要发，
 	// 否则下游等到 OutputItemCompleted 时会认为块没关闭。
-	if strings.TrimSpace(block.text) == "" || strings.TrimSpace(block.signature) == "" {
-		block.completed = true
-		return decoder.completeCanonicalContentBlock(block)
+	var content inference.ReasoningContent
+	var err error
+	if strings.TrimSpace(block.signature) == "" {
+		if !decoder.unsignedDeepSeek || block.text == "" {
+			block.completed = true
+			return decoder.completeCanonicalContentBlock(block)
+		}
+		content, err = inference.NewReasoningSummaryContent(block.text)
+	} else {
+		content, err = inference.NewThinkingContent(block.text, block.signature)
 	}
-	content, err := inference.NewThinkingContent(
-		block.text,
-		block.signature,
-	)
+
 	if err != nil {
 		return ErrInvalidUpstreamResponse
 	}

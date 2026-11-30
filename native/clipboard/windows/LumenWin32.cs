@@ -112,7 +112,10 @@ public static class LumenWin32
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+    public const uint DWMWA_COLOR_NONE = 0xFFFFFFFEu;
 
     public const int DWMWCP_DEFAULT = 0;
     public const int DWMWCP_DONOTROUND = 1;
@@ -266,14 +269,128 @@ public static class LumenWin32
         return backdropApplied;
     }
 
+    /// <summary>
+    /// Applies Windows 11 DWM rounded corners (DWMWCP_ROUND), borderless frame (DWMWA_BORDER_COLOR = NONE),
+    /// dark/light immersive mode, and DWMSBT_NONE without extending glass into the client area —
+    /// guaranteeing a clean opaque GPU swapchain (never black) for modal windows like Quick Look.
+    /// </summary>
+    public static void ApplyOpaqueDwmChrome(
+        IntPtr hwnd,
+        bool darkMode,
+        int cornerPreference = DWMWCP_ROUND,
+        bool hideBorder = true)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            var dark = darkMode ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            var corner = cornerPreference;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            if (hideBorder && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                var borderNone = unchecked((int)DWMWA_COLOR_NONE);
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(int));
+            }
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                var sbtNone = DWMSBT_NONE;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref sbtNone, sizeof(int));
+            }
+        }
+        catch
+        {
+            // Older Windows builds or basic RDP gracefully ignore Win11 DWM attributes.
+        }
+    }
+
+    /// <summary>
+    /// Applies hardware-accelerated DWM Acrylic glass for non-activating Orbit windows on Windows 11
+    /// (without AllowsTransparency / WS_EX_LAYERED):
+    /// - Sets DWMWA_BORDER_COLOR = NONE (removes 1px white DWM border)
+    /// - Sets DWMWA_WINDOW_CORNER_PREFERENCE = ROUND (native GPU rounded corners)
+    /// - Sets DWMWA_SYSTEMBACKDROP_TYPE = NONE on 22621+ so Win11 does not paint an opaque inactive fallback
+    /// - Uses SetWindowCompositionAttribute (ACCENT_ENABLE_ACRYLICBLURBEHIND while settled,
+    ///   or ACCENT_ENABLE_BLURBEHIND during brief enter/exit slide to avoid Win11 SetWindowPos stall)
+    ///   so glass blur stays live even while WS_EX_NOACTIVATE is inactive.
+    /// - Returns false on Windows 10 or ReduceTransparency so caller uses an opaque GPU fallback.
+    /// </summary>
+    public static bool ApplyOrbitGlassBackdrop(
+        IntPtr hwnd,
+        bool darkMode,
+        bool allowGlass,
+        bool isSliding = false)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            var dark = darkMode ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            var corner = DWMWCP_ROUND;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                var borderNone = unchecked((int)DWMWA_COLOR_NONE);
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderNone, sizeof(int));
+            }
+
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            {
+                // Explicitly disable activation-gated SystemBackdrop so WS_EX_NOACTIVATE never falls back to opaque #F9F9F9.
+                var sbtNone = DWMSBT_NONE;
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref sbtNone, sizeof(int));
+            }
+
+            if (allowGlass && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                var margins = new MARGINS { LeftWidth = -1, RightWidth = -1, TopHeight = -1, BottomHeight = -1 };
+                _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+                if (isSliding)
+                {
+                    if (TrySetAccentPolicy(hwnd, AccentState.ACCENT_ENABLE_BLURBEHIND, accentFlags: 0, abgrTint: 0))
+                    {
+                        return true;
+                    }
+                }
+                else
+                {
+                    // Subtle non-zero ABGR tint engages GPU Acrylic blur on Win11 while letting V15WinOrbitBackdropLayer
+                    // paint the exact V15 180° gradient (#e6f4ff39 -> #b3d0ed55 42% -> #9bb3db68).
+                    uint tintAbgr = darkMode ? 0x24361E10u : 0x0CFFF4E6u;
+                    if (TrySetAccentPolicy(hwnd, AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND, accentFlags: 2, abgrTint: tintAbgr))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // Win10 / ReduceTransparency / fallback: clear SWCA accent for clean solid opaque GPU surface.
+            _ = TrySetAccentPolicy(hwnd, AccentState.ACCENT_DISABLED, accentFlags: 0, abgrTint: 0);
+        }
+        catch
+        {
+            // Graceful opaque fallback when DWM composition is unavailable (e.g. basic RDP).
+        }
+        return false;
+    }
+
     private static bool TryApplyWin10Acrylic(IntPtr hwnd, uint abgrTint)
+        => TrySetAccentPolicy(hwnd, AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND, accentFlags: 2, abgrTint: abgrTint);
+
+    private static bool TrySetAccentPolicy(IntPtr hwnd, AccentState state, int accentFlags, uint abgrTint)
     {
         try
         {
             var accent = new AccentPolicy
             {
-                AccentState = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND,
-                AccentFlags = 2,
+                AccentState = state,
+                AccentFlags = accentFlags,
                 GradientColor = abgrTint,
                 AnimationId = 0
             };

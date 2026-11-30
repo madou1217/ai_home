@@ -1,0 +1,99 @@
+<Window x:Class="AihLumenClipboard.V15.V15WinOrbitWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:v15="clr-namespace:AihLumenClipboard.V15"
+        Title="Lumen Orbit"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Focusable="False"
+        WindowStartupLocation="Manual"
+        Background="#d5e4f5">
+    <shell:WindowChrome.WindowChrome>
+        <!-- Zero-caption / zero-resize WindowChrome preserves WS_CAPTION for native Win11 DWM Acrylic + DWMWCP_ROUND without AllowsTransparency software compositing -->
+        <shell:WindowChrome CaptionHeight="0"
+                            CornerRadius="0"
+                            GlassFrameThickness="-1"
+                            ResizeBorderThickness="0"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+    <Grid x:Name="RootGrid"
+          ClipToBounds="True"
+          Background="Transparent"
+          RenderOptions.ClearTypeHint="Enabled">
+        <!-- 1. Lightweight V15 luminous tint + 2px top specular rim over hardware DWM Acrylic/opaque backdrop -->
+        <v15:V15WinOrbitBackdropLayer x:Name="BackdropLayer"
+                                      HorizontalAlignment="Stretch"
+                                      VerticalAlignment="Stretch" />
+
+        <!-- 2. Clipped horizontal rail viewport slice for this physical display -->
+        <Grid x:Name="RailViewportGrid"
+              ClipToBounds="True"
+              Background="Transparent">
+            <Canvas x:Name="RailCanvas"
+                    Background="Transparent" />
+
+            <!-- Category exit ghost layer rendered transiently during vertical category switch -->
+            <Image x:Name="CategoryExitGhost"
+                   Stretch="None"
+                   IsHitTestVisible="False"
+                   Visibility="Collapsed" />
+
+            <TextBlock x:Name="EmptyLabel"
+                       Text="暂无剪贴板记录"
+                       FontSize="13"
+                       FontWeight="Medium"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False"
+                       Visibility="Collapsed" />
+        </Grid>
+
+        <!-- 3. Leftmost-display-only 38 DIP Optical Dots 3.0 navigator -->
+        <v15:V15WinOpticalDotsControl x:Name="OpticalDots"
+                                      HorizontalAlignment="Left"
+                                      VerticalAlignment="Stretch" />
+
+        <!-- 4. Per-viewport transparent soft dissolution / capture aggregation particle overlay -->
+        <v15:V15WinOrbitParticlesOverlay x:Name="ParticlesOverlay"
+                                         HorizontalAlignment="Stretch"
+                                         VerticalAlignment="Stretch" />
+
+        <!-- 5. Floating V15 toast banner (.toast) -->
+        <Border x:Name="ToastBorder"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,10,0,0"
+                CornerRadius="13"
+                BorderThickness="1"
+                Padding="17,11,17,11"
+                Opacity="0"
+                Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image x:Name="ToastIcon"
+                       Width="15"
+                       Height="15"
+                       Margin="0,0,9,0"
+                       VerticalAlignment="Center" />
+                <TextBlock x:Name="ToastMessage"
+                           FontSize="12"
+                           FontWeight="Medium"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           MaxWidth="420" />
+                <TextBlock x:Name="ToastUndoLink"
+                           Text="撤销"
+                           FontSize="12"
+                           FontWeight="Medium"
+                           TextDecorations="Underline"
+                           Margin="9,0,0,0"
+                           VerticalAlignment="Center"
+                           Cursor="Hand"
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

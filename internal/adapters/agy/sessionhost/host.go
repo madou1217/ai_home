@@ -6,7 +6,7 @@
 // 同一进程内保持同一 conversation。进程退出后可用 --conversation 续接，
 // 因此会话状态（conversation id）必须由调用方持久化。
 //
-// 本包只负责进程与协议，不负责持久化、HTTP 或 peer 投递。
+// 本包只负责进程与协议，不负责持久化或 HTTP。
 package sessionhost
 
 import (
@@ -82,7 +82,6 @@ type Turn struct {
 	State      TurnState `json:"state"`
 	Reply      string    `json:"reply"`
 	Error      string    `json:"error"`
-	PeerID     string    `json:"peerMessageId,omitempty"`
 	StartedAt  int64     `json:"startedAt,omitempty"`
 	FinishedAt int64     `json:"finishedAt,omitempty"`
 }
@@ -401,7 +400,7 @@ func (p *Process) handleExit(err error) {
 }
 
 // Submit 入队一轮对话。调用方必须先 EnsureStarted。
-func (p *Process) Submit(ctx context.Context, prompt, peerMessageID string) (int64, error) {
+func (p *Process) Submit(ctx context.Context, prompt string) (int64, error) {
 	text := strings.TrimSpace(prompt)
 	if text == "" {
 		return 0, errors.New("agy_session_prompt_required")
@@ -420,7 +419,7 @@ func (p *Process) Submit(ctx context.Context, prompt, peerMessageID string) (int
 		return 0, errors.New("agy_session_queue_full")
 	}
 	p.nextTurnID++
-	turn := &Turn{ID: p.nextTurnID, Prompt: text, State: TurnQueued, PeerID: peerMessageID}
+	turn := &Turn{ID: p.nextTurnID, Prompt: text, State: TurnQueued}
 	remote := p.remote
 	if remote != nil {
 		// 远端模式：立即写入远端收件行；结果按 FIFO 归属。
@@ -493,7 +492,7 @@ func (p *Process) IsRemote() bool {
 
 // AdoptPendingTurn 在 Server 重启后接管上一进程在途的一轮：
 // 它的输入已经写进远端，结果仍会从 out.ndjson 读回来。
-func (p *Process) AdoptPendingTurn(turnID int64, prompt, peerMessageID string, startedAtMs int64) {
+func (p *Process) AdoptPendingTurn(turnID int64, prompt string, startedAtMs int64) {
 	if turnID <= 0 {
 		return
 	}
@@ -502,7 +501,7 @@ func (p *Process) AdoptPendingTurn(turnID int64, prompt, peerMessageID string, s
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	turn := &Turn{ID: turnID, Prompt: prompt, State: TurnRunning, PeerID: peerMessageID, StartedAt: startedAtMs}
+	turn := &Turn{ID: turnID, Prompt: prompt, State: TurnRunning, StartedAt: startedAtMs}
 	p.current = turn
 	if turnID > p.nextTurnID {
 		p.nextTurnID = turnID

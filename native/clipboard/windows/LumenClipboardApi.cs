@@ -244,6 +244,13 @@ public sealed class LumenClipboardApiClient : IDisposable
         return resp.Item ?? throw new LumenApiException("服务端返回格式无法解析");
     }
 
+    public async Task<LumenClipboardItem> RestoreItemAsync(string id, CancellationToken ct = default)
+    {
+        using var req = CreateAuthorizedRequest(HttpMethod.Post, $"/items/{Uri.EscapeDataString(id)}/restore");
+        var resp = await SendJsonAsync<LumenClipboardItemResponse>(req, ct).ConfigureAwait(false);
+        return resp.Item ?? throw new LumenApiException("服务端返回格式无法解析");
+    }
+
     public async Task DeleteItemAsync(string id, CancellationToken ct = default)
     {
         using var req = CreateAuthorizedRequest(HttpMethod.Delete, $"/items/{Uri.EscapeDataString(id)}");
@@ -609,6 +616,8 @@ public sealed record LumenVisualPreferences(
 public enum LumenStoreEventKind
 {
     ItemsUpdated,
+    ItemsCaptured,
+    ItemRestored,
     SettingsUpdated,
     StatusUpdated,
     PreferencesUpdated,
@@ -616,9 +625,18 @@ public enum LumenStoreEventKind
     Error
 }
 
-public readonly record struct LumenStoreEvent(LumenStoreEventKind Kind, string? Message = null);
+public readonly record struct LumenStoreEvent(
+    LumenStoreEventKind Kind,
+    string? Message = null,
+    IReadOnlyList<LumenClipboardItem>? CapturedItems = null,
+    LumenClipboardItem? RestoredItem = null,
+    int RestoredLogicalIndex = -1);
 
-public sealed record LumenUndoEntry(LumenClipboardItem Item, string? FullText);
+public sealed record LumenUndoEntry(
+    LumenClipboardItem Item,
+    string? FullText,
+    int OriginalIndex = 0,
+    string? AnchorAfterId = null);
 
 /// <summary>
 /// Shared reactive clipboard store backing the App Management Window, Orbit Edge Rail, and Preview Container.
@@ -633,8 +651,12 @@ public sealed class LumenClipboardStore : IDisposable
     private readonly List<LumenClipboardItem> _items = new();
     private readonly Dictionary<string, LumenClipboardItem> _detailCache = new(StringComparer.Ordinal);
     private readonly List<LumenUndoEntry> _undoStack = new();
+    private readonly Dictionary<string, (string? AnchorAfterId, int FallbackIndex)> _restoredOrderHints = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _recentlyRestoredIds = new(StringComparer.Ordinal);
     private DispatcherTimer? _refreshDebounceTimer;
     private bool _isRefreshingItems;
+    private bool _pendingFollowupRefresh;
+    private bool _hasLoadedInitialItems;
 
     public IReadOnlyList<LumenClipboardItem> Items => _items;
     public LumenClipboardSettings Settings { get; private set; } = LumenClipboardSettings.Defaults();
@@ -646,6 +668,7 @@ public sealed class LumenClipboardStore : IDisposable
 
     public bool IsConfigured => Api.IsConfigured;
     public bool CanUndoDelete => _undoStack.Count > 0;
+    public string? PeekLastUndoItemId() => _undoStack.Count > 0 ? _undoStack[^1].Item.Id : null;
 
     public event Action<string>? QuickOrbitPositionChanged;
 
@@ -750,14 +773,20 @@ public sealed class LumenClipboardStore : IDisposable
 
     public async Task RefreshItemsAsync()
     {
-        if (!Api.IsConfigured || _isRefreshingItems) return;
+        if (!Api.IsConfigured) return;
+        if (_isRefreshingItems)
+        {
+            _pendingFollowupRefresh = true;
+            return;
+        }
         _isRefreshingItems = true;
         try
         {
             var fetched = await Api.ListItemsAsync(limit: 200).ConfigureAwait(false);
             LumenWpfHost.RunOnUi(() =>
             {
-                _items.Clear();
+                var oldIds = new HashSet<string>(_items.Select(x => x.Id), StringComparer.Ordinal);
+                var merged = new List<LumenClipboardItem>(fetched.Count);
                 foreach (var item in fetched)
                 {
                     if (_detailCache.TryGetValue(item.Id, out var cached) && cached.Text is not null)
@@ -766,10 +795,33 @@ public sealed class LumenClipboardStore : IDisposable
                         item.TextTruncated = cached.TextTruncated;
                         item.BlobPath = cached.BlobPath;
                     }
-                    _items.Add(item);
+                    merged.Add(item);
                 }
+                ApplyRestoredOrderHints(merged);
+
+                List<LumenClipboardItem>? newlyCaptured = null;
+                if (_hasLoadedInitialItems)
+                {
+                    foreach (var item in merged)
+                    {
+                        if (!oldIds.Contains(item.Id) && !_recentlyRestoredIds.Contains(item.Id))
+                        {
+                            newlyCaptured ??= new List<LumenClipboardItem>();
+                            newlyCaptured.Add(item);
+                        }
+                    }
+                }
+
+                _items.Clear();
+                _items.AddRange(merged);
+                _hasLoadedInitialItems = true;
                 Connected = true;
                 LastError = null;
+
+                if (newlyCaptured is { Count: > 0 })
+                {
+                    Notify(new LumenStoreEvent(LumenStoreEventKind.ItemsCaptured, CapturedItems: newlyCaptured));
+                }
                 Notify(new LumenStoreEvent(LumenStoreEventKind.ItemsUpdated));
             });
         }
@@ -781,6 +833,39 @@ public sealed class LumenClipboardStore : IDisposable
         finally
         {
             _isRefreshingItems = false;
+            if (_pendingFollowupRefresh)
+            {
+                _pendingFollowupRefresh = false;
+                _ = RefreshItemsAsync();
+            }
+        }
+    }
+
+    private void ApplyRestoredOrderHints(List<LumenClipboardItem> ordered)
+    {
+        if (_restoredOrderHints.Count == 0) return;
+        var activeIds = new HashSet<string>(ordered.Select(x => x.Id), StringComparer.Ordinal);
+        foreach (var stale in _restoredOrderHints.Keys.Where(k => !activeIds.Contains(k)).ToArray())
+        {
+            _restoredOrderHints.Remove(stale);
+        }
+        foreach (var (itemId, hint) in _restoredOrderHints)
+        {
+            var curIdx = ordered.FindIndex(x => string.Equals(x.Id, itemId, StringComparison.Ordinal));
+            if (curIdx < 0) continue;
+            var moving = ordered[curIdx];
+            ordered.RemoveAt(curIdx);
+            int targetIdx;
+            if (!string.IsNullOrEmpty(hint.AnchorAfterId))
+            {
+                var anchorIdx = ordered.FindIndex(x => string.Equals(x.Id, hint.AnchorAfterId, StringComparison.Ordinal));
+                targetIdx = anchorIdx >= 0 ? anchorIdx : Math.Clamp(hint.FallbackIndex, 0, ordered.Count);
+            }
+            else
+            {
+                targetIdx = Math.Clamp(hint.FallbackIndex, 0, ordered.Count);
+            }
+            ordered.Insert(targetIdx, moving);
         }
     }
 
@@ -952,7 +1037,8 @@ public sealed class LumenClipboardStore : IDisposable
                 removedItem = _items[removedIndex];
                 var cachedText = _detailCache.TryGetValue(id, out var det) ? det.Text : null;
                 var fullText = cachedText ?? removedItem.Text ?? (removedItem.Kind is "text" or "link" ? removedItem.Preview : null);
-                _undoStack.Add(new LumenUndoEntry(removedItem.Clone(), fullText));
+                var anchorAfterId = removedIndex + 1 < _items.Count ? _items[removedIndex + 1].Id : null;
+                _undoStack.Add(new LumenUndoEntry(removedItem.Clone(), fullText, removedIndex, anchorAfterId));
                 if (_undoStack.Count > 25) _undoStack.RemoveAt(0);
                 if (optimistic)
                 {
@@ -997,12 +1083,22 @@ public sealed class LumenClipboardStore : IDisposable
         var idSet = new HashSet<string>(ids, StringComparer.Ordinal);
         LumenWpfHost.RunOnUi(() =>
         {
-            foreach (var item in _items)
+            for (var i = 0; i < _items.Count; i++)
             {
+                var item = _items[i];
                 if (!idSet.Contains(item.Id)) continue;
                 var cachedText = _detailCache.TryGetValue(item.Id, out var det) ? det.Text : null;
                 var fullText = cachedText ?? item.Text ?? (item.Kind is "text" or "link" ? item.Preview : null);
-                _undoStack.Add(new LumenUndoEntry(item.Clone(), fullText));
+                string? anchorAfterId = null;
+                for (var j = i + 1; j < _items.Count; j++)
+                {
+                    if (!idSet.Contains(_items[j].Id))
+                    {
+                        anchorAfterId = _items[j].Id;
+                        break;
+                    }
+                }
+                _undoStack.Add(new LumenUndoEntry(item.Clone(), fullText, i, anchorAfterId));
             }
             if (_undoStack.Count > 40)
             {
@@ -1058,7 +1154,87 @@ public sealed class LumenClipboardStore : IDisposable
     }
 
     /// <summary>
-    /// Restores the most recently deleted text/link clip via POST /items.
+    /// Replaces a text/link clip with edited text while preserving pinned status and logical order.
+    /// </summary>
+    public async Task<(bool Ok, LumenClipboardItem? Item, string? Error)> UpdateTextItemAsync(string id, string newText)
+    {
+        LumenClipboardItem? existing = null;
+        var originalIndex = 0;
+        string? anchorAfterId = null;
+        LumenWpfHost.RunOnUi(() =>
+        {
+            var idx = _items.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                existing = _items[idx].Clone();
+                originalIndex = idx;
+                anchorAfterId = idx + 1 < _items.Count ? _items[idx + 1].Id : null;
+            }
+        });
+
+        var trimmed = (newText ?? string.Empty).Trim();
+        var isSingleUrl = (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            && !trimmed.Any(char.IsWhiteSpace);
+        var kind = isSingleUrl ? "link" : "text";
+        var sourceApp = !string.IsNullOrWhiteSpace(existing?.SourceApp) ? existing!.SourceApp : "Lumen";
+
+        try
+        {
+            var created = await Api.IngestTextAsync(newText ?? string.Empty, kind, sourceApp).ConfigureAwait(false);
+            if (!string.Equals(created.Id, id, StringComparison.Ordinal))
+            {
+                try { await Api.DeleteItemAsync(id).ConfigureAwait(false); } catch { }
+            }
+            if (existing?.Pinned == true && !created.Pinned)
+            {
+                try { created = await Api.SetPinnedAsync(created.Id, true).ConfigureAwait(false); } catch { }
+            }
+            created.Text = newText;
+
+            var updatedCopy = created;
+            LumenWpfHost.RunOnUi(() =>
+            {
+                _detailCache.Remove(id);
+                _detailCache[updatedCopy.Id] = updatedCopy;
+                _restoredOrderHints[updatedCopy.Id] = (anchorAfterId, originalIndex);
+                _items.RemoveAll(x => string.Equals(x.Id, id, StringComparison.Ordinal)
+                    || string.Equals(x.Id, updatedCopy.Id, StringComparison.Ordinal));
+                var targetIdx = Math.Clamp(originalIndex, 0, _items.Count);
+                if (!string.IsNullOrEmpty(anchorAfterId))
+                {
+                    var anchorIdx = _items.FindIndex(x => string.Equals(x.Id, anchorAfterId, StringComparison.Ordinal));
+                    if (anchorIdx >= 0) targetIdx = anchorIdx;
+                }
+                _items.Insert(targetIdx, updatedCopy);
+                Notify(new LumenStoreEvent(LumenStoreEventKind.ItemsUpdated));
+                _ = RefreshStatusAsync();
+            });
+            return (true, updatedCopy, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> TriggerSyncAsync()
+    {
+        try
+        {
+            await Api.TriggerSyncAsync().ConfigureAwait(false);
+            await RefreshStatusAsync().ConfigureAwait(false);
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Restores the most recently deleted clip strictly via POST /items/{id}/restore
+    /// (preserving original createdAt/lastSeen/seenCount without re-ingesting a new copy).
     /// </summary>
     public async Task<(bool Ok, LumenClipboardItem? Restored, string? Error)> UndoLastDeleteAsync()
     {
@@ -1069,27 +1245,47 @@ public sealed class LumenClipboardStore : IDisposable
         var entry = _undoStack[^1];
         _undoStack.RemoveAt(_undoStack.Count - 1);
 
-        if (entry.Item.Kind is not ("text" or "link") || string.IsNullOrEmpty(entry.FullText))
-        {
-            return (false, null, "该类型条目不支持撤销恢复");
-        }
-
+        LumenClipboardItem restored;
         try
         {
-            var sourceApp = string.IsNullOrWhiteSpace(entry.Item.SourceApp) ? "Lumen" : entry.Item.SourceApp;
-            var restored = await Api.IngestTextAsync(entry.FullText, entry.Item.Kind, sourceApp).ConfigureAwait(false);
-            if (entry.Item.Pinned)
-            {
-                _ = await SetPinnedAsync(restored.Id, true).ConfigureAwait(false);
-            }
-            await RefreshItemsAsync().ConfigureAwait(false);
-            await RefreshStatusAsync().ConfigureAwait(false);
-            return (true, restored, null);
+            restored = await Api.RestoreItemAsync(entry.Item.Id).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             return (false, null, ex.Message);
         }
+
+        if (!string.IsNullOrEmpty(entry.FullText) && string.IsNullOrEmpty(restored.Text))
+        {
+            restored.Text = entry.FullText;
+        }
+
+        var restoredCopy = restored;
+        LumenWpfHost.RunOnUi(() =>
+        {
+            _detailCache[restoredCopy.Id] = restoredCopy;
+            _restoredOrderHints[restoredCopy.Id] = (entry.AnchorAfterId, entry.OriginalIndex);
+            _recentlyRestoredIds.Add(restoredCopy.Id);
+            _items.RemoveAll(x => string.Equals(x.Id, restoredCopy.Id, StringComparison.Ordinal));
+            var insertIdx = Math.Clamp(entry.OriginalIndex, 0, _items.Count);
+            if (!string.IsNullOrEmpty(entry.AnchorAfterId))
+            {
+                var anchorIdx = _items.FindIndex(x => string.Equals(x.Id, entry.AnchorAfterId, StringComparison.Ordinal));
+                if (anchorIdx >= 0) insertIdx = anchorIdx;
+            }
+            _items.Insert(insertIdx, restoredCopy);
+            Notify(new LumenStoreEvent(LumenStoreEventKind.ItemRestored, RestoredItem: restoredCopy, RestoredLogicalIndex: insertIdx));
+            Notify(new LumenStoreEvent(LumenStoreEventKind.ItemsUpdated));
+        });
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(4000).ConfigureAwait(false);
+            LumenWpfHost.RunOnUi(() => _recentlyRestoredIds.Remove(restoredCopy.Id));
+        });
+
+        await RefreshStatusAsync().ConfigureAwait(false);
+        return (true, restoredCopy, null);
     }
 
     public void Dispose()

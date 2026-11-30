@@ -82,19 +82,6 @@ func accountTokenBefore(prior []string) string {
 	return ""
 }
 
-func addPeerMessageIds(target *collector, context *resolverContext, current string) {
-	if context.peerMessageLister == nil {
-		return
-	}
-	for _, row := range context.peerMessageLister(current) {
-		detail := strings.TrimSpace(row.Detail)
-		if detail == "" {
-			detail = "最近消息"
-		}
-		target.add(row.Value, detail, groupSession, detail)
-	}
-}
-
 func addAccounts(target *collector, context *resolverContext, provider string, includeAihServerProfile bool) {
 	if context.accountLister != nil {
 		for _, account := range context.accountLister(provider) {
@@ -312,8 +299,8 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		}
 		return target.items
 	}
-	// agy acp / session 有自己的旗标面，不能被 Provider 启动旗标覆盖。
-	if head == "agy" && (action == "acp" || action == "session") && len(prior) >= 3 {
+	// agy session 有自己的旗标面，不能被 Provider 启动旗标覆盖。
+	if head == "agy" && action == "session" && len(prior) >= 3 {
 		for _, flag := range listProviderActionFlags(action) {
 			target.add(flag, describeFlag(flag), groupFlag, "")
 		}

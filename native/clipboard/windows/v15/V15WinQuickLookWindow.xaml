@@ -1,0 +1,188 @@
+<Window x:Class="AihLumenClipboard.V15.V15WinQuickLookWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Lumen Quick Look"
+        Width="640"
+        Height="391"
+        MinWidth="420"
+        MinHeight="286"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        Topmost="True"
+        ShowInTaskbar="False"
+        AllowDrop="True"
+        Background="#f9fafc"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Grid x:Name="OuterHost">
+    <Border x:Name="RootCard"
+            Background="#f9fafc"
+            CornerRadius="0"
+            BorderThickness="0"
+            Padding="23"
+            ClipToBounds="True">
+        <Grid x:Name="CardGrid">
+            <Grid.RowDefinitions>
+                <!-- 1. Title h2 (20px, margin-bottom 15) + multi-item ‹ n / m › (hidden when single) -->
+                <RowDefinition Height="Auto" />
+                <!-- 2. Content well (.detail-preview: base surface, radius 12, padding 14, min-height 135) -->
+                <RowDefinition Height="*" />
+                <!-- 3. Bottom 43px status bar + 关闭 (secondary) + 复制/粘贴 (primary #5279df) -->
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 1. Header Row -->
+            <Grid x:Name="TitleRow"
+                  Grid.Row="0"
+                  Height="32"
+                  Margin="0,0,0,15">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="80" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="TitleText"
+                           Grid.Column="0"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap" />
+
+                <!-- Multi-item navigation: ‹ n / m › (32×32 hit targets; Collapsed when single item) -->
+                <StackPanel x:Name="PagerPanel"
+                            Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="10,0,0,0"
+                            Visibility="Collapsed">
+                    <Border x:Name="PrevButton"
+                            Width="32"
+                            Height="32"
+                            CornerRadius="9"
+                            Background="Transparent"
+                            Cursor="Hand"
+                            Focusable="True"
+                            FocusVisualStyle="{x:Null}"
+                            ToolTip="上一项 (←)">
+                        <Image x:Name="PrevIcon"
+                               Width="18"
+                               Height="18"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                    </Border>
+
+                    <TextBlock x:Name="CounterText"
+                               FontSize="12"
+                               FontWeight="Medium"
+                               VerticalAlignment="Center"
+                               TextAlignment="Center"
+                               MinWidth="38"
+                               Margin="4,0,4,0" />
+
+                    <Border x:Name="NextButton"
+                            Width="32"
+                            Height="32"
+                            CornerRadius="9"
+                            Background="Transparent"
+                            Cursor="Hand"
+                            Focusable="True"
+                            FocusVisualStyle="{x:Null}"
+                            ToolTip="下一项 (→)">
+                        <Image x:Name="NextIcon"
+                               Width="18"
+                               Height="18"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- 2. Content Well (.detail-preview: base surface, radius 12, padding 14, min-height 135) -->
+            <Border x:Name="ContentWell"
+                    Grid.Row="1"
+                    CornerRadius="12"
+                    BorderThickness="1"
+                    Padding="14"
+                    MinHeight="135"
+                    ClipToBounds="True">
+                <Grid x:Name="StageHost" ClipToBounds="True" />
+            </Border>
+
+            <!-- 3. Footer Bar (Height 43, left status/metadata, right 关闭 + 复制/粘贴) -->
+            <Grid x:Name="FooterRow"
+                  Grid.Row="2"
+                  Height="43"
+                  Margin="0,15,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="48" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="StatusMetaText"
+                           Grid.Column="0"
+                           FontSize="11.5"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           TextWrapping="NoWrap"
+                           Margin="0,0,12,0" />
+
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <!-- Secondary: 关闭 -->
+                    <Border x:Name="CloseButton"
+                            CornerRadius="9"
+                            BorderThickness="1"
+                            Padding="12,9,12,9"
+                            Margin="0,0,8,0"
+                            Cursor="Hand"
+                            Focusable="True"
+                            FocusVisualStyle="{x:Null}"
+                            ToolTip="关闭 (Esc)">
+                        <TextBlock x:Name="CloseButtonText"
+                                   Text="关闭"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   VerticalAlignment="Center" />
+                    </Border>
+
+                    <!-- Primary: 复制 / 粘贴 (#5279df, white text, padding 9 14, radius 10, 12/600) -->
+                    <Border x:Name="PrimaryButton"
+                            CornerRadius="10"
+                            BorderThickness="1"
+                            Padding="14,9,14,9"
+                            Cursor="Hand"
+                            Focusable="True"
+                            FocusVisualStyle="{x:Null}"
+                            ToolTip="复制到剪贴板 (Enter)">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Image x:Name="PrimaryIcon"
+                                   Width="15"
+                                   Height="15"
+                                   Margin="0,0,7,0"
+                                   VerticalAlignment="Center" />
+                            <TextBlock x:Name="PrimaryButtonText"
+                                       Text="复制"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="White"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+    <!-- Subtle bottom-right resize grip for pure opaque borderless resizing -->
+    <Border x:Name="ResizeGrip"
+            Width="14"
+            Height="14"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Background="Transparent"
+            Cursor="SizeNWSE"
+            ToolTip="拖动调整窗口大小" />
+    </Grid>
+</Window>

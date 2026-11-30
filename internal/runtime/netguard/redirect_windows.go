@@ -167,7 +167,9 @@ func (relay *redirectRelay) run(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		fmt.Printf("REDIRECT_ACCEPT %s\n", conn.RemoteAddr())
+		if winDivertDebug {
+			fmt.Printf("REDIRECT_ACCEPT %s\n", conn.RemoteAddr())
+		}
 		go relay.handle(conn)
 	}
 }
@@ -177,7 +179,9 @@ func (relay *redirectRelay) handle(client net.Conn) {
 	clientPort := uint16(client.RemoteAddr().(*net.TCPAddr).Port)
 	mapping, ok := relay.table.lookupClient(clientPort)
 	if !ok {
-		fmt.Printf("REDIRECT_NO_MAPPING %d\n", clientPort)
+		if winDivertDebug {
+			fmt.Printf("REDIRECT_NO_MAPPING %d\n", clientPort)
+		}
 		return
 	}
 	target := net.JoinHostPort(mapping.destIP.String(), strconv.Itoa(int(mapping.destPort)))

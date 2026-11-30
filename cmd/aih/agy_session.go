@@ -25,15 +25,9 @@ const agySessionUsage = `aih agy session — 一条需求一个常驻 AGY 会话
   aih agy session resume <会话ID>
   aih agy session close <会话ID>
 
-  aih agy acp [--cwd <目录>] [--command <agy>] [--model <模型>] [--effort low|medium|high|xhigh]
-              [--timeout <时长>] [--auto-approve] "<提示词>"
-                           用 ACP 直接驱动 AGY，暴露 read/write/run_command/审批
-
 说明：
   - 会话进程常驻：同一进程连续跑多轮，上下文不靠重启恢复；进程退出后 resume 用
     --conversation 续接。
-  - 会话同时是 peer 目标（通道 agy-session），因此也可以用
-    aih peer send "<会话>" "..." 投递，回复会写回原发送会话。
   - 远端执行依赖已保存的 SSH 连接；--connection 支持连接 id 或标签（例如 AWS）。
 `
 
@@ -46,7 +40,7 @@ type agySessionClient struct {
 }
 
 func newAGYSessionClient(runtime commandRuntime) (*agySessionClient, error) {
-	key := envValue(runtime, "AIH_SERVER_MANAGEMENT_KEY")
+	key := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_SERVER_MANAGEMENT_KEY"))
 	if key == "" {
 		return nil, fmt.Errorf("需要 Management Key；请先在 WebUI 授权本机 Server")
 	}
@@ -113,7 +107,6 @@ type agySessionView struct {
 	LastReply      string `json:"lastReply"`
 	TurnCount      int    `json:"turnCount"`
 	Alive          bool   `json:"alive"`
-	PeerTarget     string `json:"peerTarget"`
 	Current        *struct {
 		ID    int64  `json:"id"`
 		State string `json:"state"`
@@ -133,9 +126,6 @@ type agySessionEvent struct {
 func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (bool, error) {
 	if len(args) == 0 || args[0] != "agy" {
 		return false, nil
-	}
-	if len(args) >= 2 && args[1] == "acp" {
-		return true, runAGYACPCommand(ctx, args[2:], runtime)
 	}
 	if len(args) < 2 || args[1] != "session" {
 		return false, nil
@@ -186,8 +176,8 @@ func runAGYCommand(ctx context.Context, args []string, runtime commandRuntime) (
 		if jsonOut {
 			return true, writeJSONOutput(runtime, view)
 		}
-		_, _ = fmt.Fprintf(runtime.stdout, "会话 %s\n  标题: %s\n  状态: %s  存活: %v  轮数: %d\n  模型: %s  目录: %s\n  conversation: %s\n  peer: %s\n",
-			view.ID, view.Title, view.Status, view.Alive, view.TurnCount, view.Model, view.RemoteRoot, view.ConversationID, view.PeerTarget)
+		_, _ = fmt.Fprintf(runtime.stdout, "会话 %s\n  标题: %s\n  状态: %s  存活: %v  轮数: %d\n  模型: %s  目录: %s\n  conversation: %s\n",
+			view.ID, view.Title, view.Status, view.Alive, view.TurnCount, view.Model, view.RemoteRoot, view.ConversationID)
 		if view.LastError != "" {
 			_, _ = fmt.Fprintf(runtime.stdout, "  最近错误: %s\n", view.LastError)
 		}
@@ -276,8 +266,8 @@ func runAGYSessionOpen(
 	if jsonOut {
 		return writeJSONOutput(runtime, result.Session)
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "会话 %s 已开启（模型 %s，目录 %s）\npeer 目标：%s\n",
-		result.Session.ID, result.Session.Model, result.Session.RemoteRoot, result.Session.PeerTarget)
+	_, _ = fmt.Fprintf(runtime.stdout, "会话 %s 已开启（模型 %s，目录 %s）\n",
+		result.Session.ID, result.Session.Model, result.Session.RemoteRoot)
 	_, _ = fmt.Fprintf(runtime.stdout, "第一条需求已作为第 1 轮发出；用 aih agy session tail %s --follow 观察，或 aih agy session say %s \"...\" 继续对话。\n",
 		result.Session.ID, result.Session.ID)
 	return nil

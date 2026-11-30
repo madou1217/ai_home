@@ -79,14 +79,6 @@ func buildCommandCatalog() []commandNode {
 		f("--session-id", "限定某个会话"), f("--no-scan", "不重新扫描历史记录"), jsonFlag,
 		f("--reindex-codex-forks", "重建 codex fork 的索引"),
 	}
-	peerOptions := []optionSpec{
-		vf("--provider", "指定 Provider", kindProvider),
-		vf("--channel", "投递通道", kindEnum, "native", "inject", "webui-chat"),
-		f("--mode", "投递模式"), f("--from", "发送方"),
-		vf("--reply-to", "回复指定消息", kindPeerMessage),
-		f("--wait", "等待可投递后再发"),
-		f("--no-envelope", "发送时不带信封"), f("--dry-run", "只打印将要做的改动"), jsonFlag,
-	}
 	mcpOptions := []optionSpec{vf("--provider", "指定 Provider", kindProvider), jsonFlag}
 	skillOptions := []optionSpec{vf("--provider", "指定 Provider", kindProvider), f("--all-supported", "对所有支持的 Provider 生效"), jsonFlag}
 	claimOptions := []optionSpec{f("--dry-run", "只预览"), vf("--account", "指定账号", kindAccount), jsonFlag, f("--quiet", "安静模式")}
@@ -298,6 +290,7 @@ func buildCommandCatalog() []commandNode {
 			n("zcode", "ZCode 活动领取").plusOptions(claimOptions...),
 			n("all", "全部可领取项（默认）").plusOptions(claimOptions...),
 		),
+		n("collab", "本地 Agent 会话协作邮箱").withChildren(n("catalog", "客户端与 Harness 目录"), n("init", "创建私有房间"), n("enroll", "注册会话成员"), n("config", "生成客户端 MCP 配置片段"), n("pi-extension", "生成绑定原生 Pi 会话的扩展"), n("dsh-extension", "生成绑定原生 DSH 会话的扩展").withOptions(f("--auto-turn", "显式允许消息唤醒模型回合")), n("claude-bridge", "显式启动常驻 Claude 协作会话"), n("codex-bridge", "显式启动常驻 Codex 协作会话"), n("canonical-bridge", "显式授权向现有 Canonical 会话队列投递").withOptions(f("--watch", "持续监听，最多受理四条新消息")), n("mcp", "启动成员 MCP 邮箱")),
 		n("harness", "用某个 Provider 的某个账号跑外部 harness（经本地网关 relay）").withChildren(buildHarnessNodes()...).withOptions(vf("--provider", "指定 Provider", kindProvider), vf("--account", "账号编号或 accountRef", kindAccount), vf("--model", "模型", kindModel), vf("--model-alias", "临时转发", kindAlias), jsonFlag, f("--list", "只列出 harness")),
 		n("shell", "终端集成：补全、拼写纠正、rc 片段管理").withOptions(vf("--shell", "目标 shell", kindShell), f("--rc-file", "写入哪个 shell rc 文件"), f("--all", "对所有已安装 shell 执行"), f("--completion", "开启 TAB 补全"), f("--typo", "开启纠错建议"), f("--wrapper", "开启 aih 包装函数"), f("--no-typo", "不安装拼写纠正"), f("--no-completion", "不安装 TAB 补全"), f("--no-wrapper", "不安装包装函数"), f("--dry-run", "只打印将要做的改动"), jsonFlag).withChildren(
 			n("status", "当前 shell 集成状态").withOptions(jsonFlag),
@@ -312,13 +305,6 @@ func buildCommandCatalog() []commandNode {
 			n("adapters", "每个 harness 的 adapter 候选与实现状态").withOptions(jsonFlag),
 			n("capabilities", "某 harness 的审批/提问/计划确认支持级别").withOptions(jsonFlag).withPositionals(p(kindProvider)),
 			n("probe", "现在实际会选中哪个 adapter").withOptions(jsonFlag).withPositionals(p(kindProvider)),
-		),
-		n("peer", "给另一个正在跑的会话直接发消息（协议 / 注入 / chat 总线）").withOptions(peerOptions...).withChildren(
-			n("list", "列出可发消息的会话").withAliases("ls").plusOptions(peerOptions...),
-			n("send", "发一条消息：send <名字|id> \"<正文>\"").withPositionals(p(kindPeerTarget), p(kindFree)).plusOptions(peerOptions...),
-			n("reply", "回给原发送方：reply <msg-id> \"<正文>\"").withPositionals(p(kindPeerMessage), p(kindFree)).plusOptions(peerOptions...),
-			n("flush", "手动补投一轮等待窗口内的消息").plusOptions(peerOptions...),
-			n("channels", "每条通道怎么投递").plusOptions(peerOptions...),
 		),
 		n("export", "导出账号（aih 原生 JSON，含明文凭据）").withPositionals(p(kindFile), pr(kindFile)),
 		n("import", "导入 aih 账号文件").withOptions(f("--dry-run", "只打印将要做的改动")).withPositionals(pr(kindFile)),

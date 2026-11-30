@@ -111,9 +111,6 @@ func TestAgySessionVerbs(t *testing.T) {
 	for _, verb := range []string{"open", "ls", "show", "say", "tail", "resume", "close"} {
 		assertCandidate(t, candidates, verb)
 	}
-
-	acp := resolveCompletion([]string{"agy", "acp", ""}, context)
-	assertCandidate(t, acp, "--auto-approve")
 }
 
 func TestSummaryAndProxyCommandsExist(t *testing.T) {

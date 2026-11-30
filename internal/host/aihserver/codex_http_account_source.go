@@ -17,14 +17,39 @@ import (
 
 var _ codexresponseshttp.RateLimitReacquirer = codexHTTPAccountSource{}
 
+type codexHTTPAccountReader interface {
+	GetByRef(context.Context, accountcore.AccountRef) (accountcore.Account, error)
+}
+
 type codexHTTPAccountSource struct {
+	accounts  codexHTTPAccountReader
 	catalog   *providers.Catalog
 	routes    inferencegateway.ProtocolRouteResolver
 	recruiter *accountrouting.Recruiter
 	transport accountrouting.CredentialTransportPolicy
 }
 
+// A foreign pinned account must reach Canonical before opening a Codex pool.
+func (source codexHTTPAccountSource) CheckPinnedNativeRoute(ctx context.Context, ref accountcore.AccountRef) error {
+	if source.accounts == nil {
+		return codexresponseshttp.ErrNotNativeRoute
+	}
+	account, err := source.accounts.GetByRef(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if account.Ref() != ref || account.ProviderID() != "codex" {
+		return codexresponseshttp.ErrNotNativeRoute
+	}
+	return nil
+}
+
 func (source codexHTTPAccountSource) Open(ctx context.Context, model string) (codexresponseshttp.Cursor, error) {
+	if ref, pinned := inferencegateway.PinnedAccount(ctx); pinned {
+		if err := source.CheckPinnedNativeRoute(ctx, ref); err != nil {
+			return nil, err
+		}
+	}
 	route, err := source.routes.ResolveProtocolRoute(ctx, inference.ClientProtocolOpenAIResponses, model, inference.ProviderCodex, inference.ProtocolCodexResponses)
 	if err != nil || route.EffectiveModel() != model {
 		return nil, codexresponseshttp.ErrNotNativeRoute
@@ -117,6 +142,9 @@ func (source codexHTTPAccountSource) OpenPinnedOnly(
 	model string,
 	accountRef accountcore.AccountRef,
 ) (codexresponseshttp.Cursor, error) {
+	if err := source.CheckPinnedNativeRoute(ctx, accountRef); err != nil {
+		return nil, err
+	}
 	route, err := source.routes.ResolveProtocolRoute(ctx, inference.ClientProtocolOpenAIResponses, model, inference.ProviderCodex, inference.ProtocolCodexResponses)
 	if err != nil || route.EffectiveModel() != model {
 		return nil, codexresponseshttp.ErrNotNativeRoute

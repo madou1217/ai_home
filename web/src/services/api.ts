@@ -170,7 +170,6 @@ import type {
 } from '@/features/remote-targets/remote-targets-model';
 import type {
   WorkspaceAgentTerminalResponse,
-  WorkspaceAcpSessionResponse,
   WorkspaceConnectorEnrollmentResponse,
   WorkspaceConnectorListResponse,
   WorkspaceApprovalListResponse,
@@ -2756,20 +2755,6 @@ export interface TerminalDirectorySession {
   resumeCommand?: string;
 }
 
-export const nativeSessionsAPI = {
-  list: async (): Promise<{ ok: boolean; sessions: TerminalDirectorySession[] }> => {
-    const response = await api.get('/webui/native-sessions');
-    return response.data;
-  },
-};
-
-export interface GlobalSessionPreviewEntry {
-  Kind: 'user' | 'assistant' | 'tool' | 'screen' | string;
-  Role: string;
-  Text: string;
-  AtMS?: number;
-}
-
 export interface GlobalSessionRow {
   Provider: string;
   RuntimeScope: string;
@@ -3144,41 +3129,6 @@ export const workspaceConnectorsAPI = {
     );
     return response.data;
   },
-  startAcpSession: async (workspaceId: string): Promise<WorkspaceAcpSessionResponse> => {
-    const response = await api.post<WorkspaceAcpSessionResponse>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/acp-sessions`
-    );
-    return response.data;
-  },
-  acpSessionEvents: (workspaceId: string, sessionId: string, after = 0): EventSource =>
-    guardedWebUiEventSource(
-      `/v0/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/acp-sessions/${encodeURIComponent(sessionId)}/events?after=${after}`
-    ),
-  sendAcpPrompt: async (workspaceId: string, sessionId: string, content: string): Promise<{ ok: boolean }> => {
-    const response = await api.post<{ ok: boolean }>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/acp-sessions/${encodeURIComponent(sessionId)}/prompt`,
-      { content }
-    );
-    return response.data;
-  },
-  decideAcpApproval: async (
-    workspaceId: string,
-    sessionId: string,
-    approvalId: string,
-    approve: boolean
-  ): Promise<{ ok: boolean }> => {
-    const response = await api.post<{ ok: boolean }>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/acp-sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
-      { approve }
-    );
-    return response.data;
-  },
-  closeAcpSession: async (workspaceId: string, sessionId: string): Promise<{ ok: boolean }> => {
-    const response = await api.delete<{ ok: boolean }>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/acp-sessions/${encodeURIComponent(sessionId)}`
-    );
-    return response.data;
-  }
 };
 
 export const remoteExecutionAPI = {

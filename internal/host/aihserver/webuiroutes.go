@@ -30,7 +30,6 @@ import (
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 	"github.com/madou1217/ai_home/internal/remoteexecution"
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
-	"github.com/madou1217/ai_home/internal/runtime/acpsession"
 	"github.com/madou1217/ai_home/internal/runtime/agysession"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
@@ -66,7 +65,6 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountsexportapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountstatusapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountupdateapi"
-	"github.com/madou1217/ai_home/internal/transport/http/webuiacpsessionapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiagysessionapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuialiaspoolapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiappentriesapi"
@@ -368,12 +366,9 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("解析 AGY 会话数据库失败: %w", err)
 	}
 	agySessionManager := agysession.New(agysession.Dependencies{
-		AIHomeDir:     dependencies.AIHomeDir,
-		HostHomeDir:   dependencies.HostHomeDir,
-		DatabasePath:  agyDatabase,
-		SelfBaseURL:   func() string { return dependencies.SelfBaseURL },
-		ManagementKey: dependencies.ManagementKey,
-		HTTPClient:    &http.Client{Timeout: 30 * time.Second},
+		AIHomeDir:    dependencies.AIHomeDir,
+		HostHomeDir:  dependencies.HostHomeDir,
+		DatabasePath: agyDatabase,
 	})
 	agySessions, err := webuiagysessionapi.NewHandler(webuiagysessionapi.Dependencies{
 		Authorizer: authorizer,
@@ -419,25 +414,11 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		Sessions:       remoteSessionStore,
 		IssueToolToken: workspaceStore.IssueToolToken,
 		AIHomeDir:      dependencies.AIHomeDir,
-		SelfBaseURL:    dependencies.SelfBaseURL,
 		Launcher:       connectorLauncher,
 		Preparer:       dependencies.NativeWorkPreparer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Connector Agent 入口失败: %w", err)
-	}
-	acpSessionManager, err := acpsession.NewManager(acpsession.NewConnectorRunner(workspaceHub))
-	if err != nil {
-		return nil, fmt.Errorf("创建 ACP 会话管理器失败: %w", err)
-	}
-	acpSessions, err := webuiacpsessionapi.NewHandler(webuiacpsessionapi.Dependencies{
-		Authorizer: authorizer,
-		Manager:    acpSessionManager,
-		Workspaces: workspaceStore,
-		Online:     workspaceHub.Online,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("创建 ACP 会话接口失败: %w", err)
 	}
 	remoteSessionUsage := dependencies.Store.QueryRemoteSessionUsage
 	remoteSessionUsageBatch := dependencies.Store.QueryRemoteSessionUsageBatch
@@ -1115,12 +1096,6 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "POST " + webuiremotesessionsapi.StopPath, Handler: remoteSessions},
 		{Pattern: "POST " + webuiworkspaceconnectorapi.ToolPath, Handler: workspaceConnectors, SkipPublicAlias: true},
 		{Pattern: "POST " + remoteconnector.AgentTerminalPath, Handler: connectorAgentTerminal},
-		{Pattern: "POST " + webuiacpsessionapi.BasePath, Handler: acpSessions},
-		{Pattern: "GET " + webuiacpsessionapi.DetailPath, Handler: acpSessions},
-		{Pattern: "DELETE " + webuiacpsessionapi.DetailPath, Handler: acpSessions},
-		{Pattern: "GET " + webuiacpsessionapi.EventsPath, Handler: acpSessions},
-		{Pattern: "POST " + webuiacpsessionapi.PromptPath, Handler: acpSessions},
-		{Pattern: "POST " + webuiacpsessionapi.ApprovalPath, Handler: acpSessions},
 		{Pattern: "GET " + proxyleaseapi.CandidatesPath, Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.LeasesPath, Handler: proxyAPI},
 		{Pattern: "DELETE " + proxyleaseapi.LeasesPath + "/{id}", Handler: proxyAPI},

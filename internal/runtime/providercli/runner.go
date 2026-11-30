@@ -258,13 +258,18 @@ func (runner *Runner) runDirect(
 	arguments []string,
 	environment providerlaunch.EnvironmentPatch,
 ) error {
-	path, err := runner.binaries.Resolve(providerID, binary)
+	launch, err := resolveLaunchBinary(providerID, binary, runner.hostHomeDir, runner.platform, runner.binaries.Resolve)
 	if err != nil {
 		return err
 	}
-	resolvedEnvironment := applyEnvironment(runner.environ(), environment)
+	resolvedEnvironment := ApplyLaunchEnv(applyEnvironment(runner.environ(), environment), launch.Env)
+	resolvedEnvironment, err = applyGatewayChatCompatibility(providerID, resolvedEnvironment)
+	if err != nil {
+		return err
+	}
 	resolvedEnvironment = applySharedCodexConfigRoot(providerID, runner.codexHomeDir, resolvedEnvironment)
-	return runner.runPreparedProviderProcess(ctx, providerID, path, arguments, resolvedEnvironment)
+	launchArguments := append(append([]string(nil), launch.PrefixArgs...), arguments...)
+	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, resolvedEnvironment)
 }
 
 // runNativeDirect 执行 Native Direct：需要凭据文件投影时先物化账号沙箱，

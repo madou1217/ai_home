@@ -23,8 +23,6 @@ const (
 	kindAlias              valueKind = "alias"
 	kindMCP                valueKind = "mcp"
 	kindProxy              valueKind = "proxy"
-	kindPeerTarget         valueKind = "peer_target"
-	kindPeerMessage        valueKind = "peer_message"
 	kindShell              valueKind = "shell"
 	kindHarness            valueKind = "harness"
 	kindRemoteServer       valueKind = "remote_server"
@@ -379,18 +377,7 @@ func emitTreeValues(target *collector, context *resolverContext, state *treeStat
 				target.add(row.Value, row.Description, groupFlag, row.Description)
 			}
 		}
-	case kindPeerTarget:
-		if context.peerLister != nil {
-			for _, row := range context.peerLister(current) {
-				detail := strings.TrimSpace(row.Detail)
-				if detail == "" {
-					detail = "最近消息"
-				}
-				target.add(row.Value, detail, groupSession, detail)
-			}
-		}
-	case kindPeerMessage:
-		addPeerMessageIds(target, context, current)
+
 	case kindShell:
 		for _, shell := range shellValueCandidates {
 			target.add(shell, "目标 shell", groupFlag, "")

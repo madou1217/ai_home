@@ -55,12 +55,6 @@ type persistentChoice struct {
 	MatchText string
 }
 
-// peerChoice 是 peer 收件人/消息候选（Detail 已压平）。
-type peerChoice struct {
-	Value  string
-	Detail string
-}
-
 // proxyChoice 是代理节点候选。
 type proxyChoice struct {
 	Value       string
@@ -95,8 +89,6 @@ type resolverContext struct {
 	sessionLister            func(provider, accountRef, current string) []sessionChoice
 	resumeLister             func(current string) []resumeChoice
 	persistentLister         func(current string) []persistentChoice
-	peerLister               func(current string) []peerChoice
-	peerMessageLister        func(current string) []peerChoice
 	modelLister              func(request modelRequest) []modelChoice
 	mcpLister                func(provider, accountToken string) []mcpChoice
 	remoteTargetLister       func(request remoteTargetRequest) []remoteTargetChoice

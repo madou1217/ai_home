@@ -123,6 +123,34 @@
       ]
     },
     {
+      "id": "gateway.compat.zhipu.chat_completions",
+      "production_owner": "go",
+      "migration_state": "go_owned",
+      "go_routes": [
+        {
+          "transport": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/paas/v4/chat/completions"
+        }
+      ]
+    },
+    {
+      "id": "gateway.compat.ark.chat_completions",
+      "production_owner": "go",
+      "migration_state": "go_owned",
+      "go_routes": [
+        {
+          "transport": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/api/v3/chat/completions"
+        }
+      ]
+    },
+    {
       "id": "gateway.anthropic.messages",
       "production_owner": "go",
       "migration_state": "go_owned",
@@ -177,6 +205,45 @@
           ],
           "path": "/v1{beta?}/models/{model}:streamGenerateContent",
           "pattern": "^/v1(?:beta)?/models/([^/:]+):streamGenerateContent$"
+        }
+      ]
+    },
+    {
+      "id": "gateway.gemini.count_tokens",
+      "production_owner": "go",
+      "migration_state": "go_owned",
+      "go_routes": [
+        {
+          "transport": "http",
+          "methods": [
+            "POST"
+          ],
+          "path": "/v1{beta?}/models/{model}:countTokens",
+          "pattern": "^/v1(?:beta)?/models/([^/:]+):countTokens$"
+        }
+      ]
+    },
+    {
+      "id": "gateway.gemini.models",
+      "production_owner": "go",
+      "migration_state": "go_owned",
+      "go_routes": [
+        {
+          "transport": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/v1beta/models"
+        },
+        {
+          "transport": "http",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "path": "/v1beta/models/{model}",
+          "pattern": "^/v1beta/models/([^/:]+)$"
         }
       ]
     },
@@ -1270,20 +1337,6 @@
             "GET"
           ],
           "path": "/v0/webui/geo-resources"
-        }
-      ]
-    },
-    {
-      "id": "webui.peer_messages",
-      "production_owner": "go",
-      "migration_state": "go_owned",
-      "go_routes": [
-        {
-          "transport": "http",
-          "methods": [
-            "GET"
-          ],
-          "path": "/v0/webui/peer/messages"
         }
       ]
     },

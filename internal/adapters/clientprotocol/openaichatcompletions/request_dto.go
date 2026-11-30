@@ -72,6 +72,21 @@ type requestDTO struct {
 type messageDTO struct {
 	// Role 是 system、developer、user、assistant 或 tool。
 	Role string `json:"role"`
+	// Explicit vendor metadata is validated at the wire boundary only.
+	Agent                 *string `json:"agent"`
+	ConversationRequestID *string `json:"conversationRequestId"`
+	MessageID             *string `json:"messageId"`
+	StepSeq               *int64  `json:"stepSeq"`
+	ClientModel           *string `json:"model"`
+	RequestModelID        *string `json:"requestModelId"`
+	RequestModelName      *string `json:"requestModelName"`
+	TraceID               *string `json:"traceId"`
+	// Native WorkBuddy resume serializes display-only accounting snapshots.
+	// These are never trusted for routing, billing or upstream inference.
+	ClientUsage    json.RawMessage `json:"usage"`
+	ClientRawUsage json.RawMessage `json:"rawUsage"`
+	// WorkBuddy's visible reasoning alias is content, not attribution.
+	VendorReasoning *string `json:"reasoning"`
 	// Content 是字符串、null 或内容块数组。
 	Content json.RawMessage `json:"content"`
 	// Name 是旧式参与方名称。

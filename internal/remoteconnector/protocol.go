@@ -33,10 +33,6 @@ const (
 	OperationStartJob       = "workspace.start_job"
 	OperationWatchJob       = "workspace.watch_job"
 	OperationInterruptJob   = "workspace.interrupt_job"
-	OperationStartAgentACP  = "workspace.agent_acp.start"
-	OperationWriteAgentACP  = "workspace.agent_acp.write"
-	OperationReadAgentACP   = "workspace.agent_acp.read"
-	OperationCloseAgentACP  = "workspace.agent_acp.close"
 )
 
 const (
@@ -51,30 +47,29 @@ const (
 	CapabilityStartJob      = "workspace.start_job"
 	CapabilityWatchJob      = "workspace.watch_job"
 	CapabilityInterruptJob  = "workspace.interrupt_job"
-	CapabilityAgentACP      = "workspace.agent_acp"
 )
 
 // Capabilities is a positive declaration. The server must still enforce the
 // operation policy; this field is not an authorization grant by itself.
 type Capabilities struct {
-	RemotePTY       bool     `json:"remotePTY,omitempty"`
-	MountBinaryRead bool     `json:"mountBinaryRead,omitempty"`
-	RemoteExec      bool     `json:"remoteExec,omitempty"`
-	MountWatch      bool     `json:"mountWatch,omitempty"`
-	MountWrite      bool     `json:"mountWrite,omitempty"`
-	RemoteFSMount   bool     `json:"remoteFSMount,omitempty"`
-	RemoteFSRead    bool     `json:"remoteFSRead,omitempty"`
-	ReadFile        bool     `json:"readFile"`
-	WriteFile       bool     `json:"writeFile"`
-	ListDirectory   bool     `json:"listDirectory"`
-	Search          bool     `json:"search"`
-	RunCommand      bool     `json:"runCommand"`
-	Approval        bool     `json:"approval"`
-	StartJob        bool     `json:"startJob"`
-	WatchJob        bool     `json:"watchJob"`
-	InterruptJob    bool     `json:"interruptJob"`
-	AgentACP        bool     `json:"agentAcp"`
-	Names           []string `json:"names,omitempty"`
+	RemotePTY       bool `json:"remotePTY,omitempty"`
+	MountBinaryRead bool `json:"mountBinaryRead,omitempty"`
+	RemoteExec      bool `json:"remoteExec,omitempty"`
+	MountWatch      bool `json:"mountWatch,omitempty"`
+	MountWrite      bool `json:"mountWrite,omitempty"`
+	RemoteFSMount   bool `json:"remoteFSMount,omitempty"`
+	RemoteFSRead    bool `json:"remoteFSRead,omitempty"`
+	ReadFile        bool `json:"readFile"`
+	WriteFile       bool `json:"writeFile"`
+	ListDirectory   bool `json:"listDirectory"`
+	Search          bool `json:"search"`
+	RunCommand      bool `json:"runCommand"`
+	Approval        bool `json:"approval"`
+	StartJob        bool `json:"startJob"`
+	WatchJob        bool `json:"watchJob"`
+	InterruptJob    bool `json:"interruptJob"`
+
+	Names []string `json:"names,omitempty"`
 }
 
 func (capabilities Capabilities) NamesOrDerived() []string {
@@ -129,9 +124,6 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 	}
 	if capabilities.InterruptJob {
 		result = append(result, CapabilityInterruptJob)
-	}
-	if capabilities.AgentACP {
-		result = append(result, CapabilityAgentACP)
 	}
 	return result
 }

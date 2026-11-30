@@ -4,6 +4,7 @@ package openaichatcompletionsapi
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
@@ -49,7 +50,8 @@ type Dependencies struct {
 	// Authorizer 在读取请求体前校验客户端凭据。
 	Authorizer Authorizer
 	// MaxBodyBytes 是单请求允许读取的最大字节数。
-	MaxBodyBytes int64
+	MaxBodyBytes    int64
+	ContinuityStore inferencegateway.ThinkingContinuityStore
 }
 
 // Handler 负责鉴权、请求解码、Canonical 执行和 Chat Completions 输出渲染。
@@ -58,6 +60,7 @@ type Handler struct {
 	executor     inferencegateway.Executor
 	authorizer   Authorizer
 	maxBodyBytes int64
+	continuity   thinkingContinuity
 }
 
 // NewHandler 解析一次协议注册并创建默认失败关闭的 Chat Completions Handler。
@@ -83,6 +86,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		executor:     dependencies.Executor,
 		authorizer:   dependencies.Authorizer,
 		maxBodyBytes: maxBodyBytes,
+		continuity:   thinkingContinuity{store: dependencies.ContinuityStore},
 	}, nil
 }
 
@@ -166,11 +170,34 @@ func (handler *Handler) ServeHTTP(
 		return
 	}
 	canonicalRequest := exchange.CanonicalRequest()
+	canonicalRequest, err = applyChatReasoningCompatibility(request.Header, canonicalRequest)
+	if err != nil {
+		writeAPIError(response, http.StatusBadRequest, "invalid_request_error", "conflicting_reasoning_option", "Invalid or conflicting Chat reasoning compatibility option")
+		return
+	}
 	if hint := inferenceapi.ProviderHint(request); hint != "" {
 		canonicalRequest = canonicalRequest.WithProviderHint(hint)
 	}
 	canonicalRequest = inferenceapi.ApplyModelNamespace(request.Header.Get(inferenceapi.ModelNamespaceHeader), canonicalRequest)
 	canonicalRequest = inferenceapi.ApplySessionModelAlias(request.Header.Get("X-Aih-Model-Alias"), canonicalRequest)
+	// Keep the pre-continuity request: a degraded continuity turn must run the
+	// original stateless request, not a partially restored one.
+	originalRequest := canonicalRequest
+	preparedCtx, preparedRequest, prepErr := handler.continuity.prepare(request.Context(), request.Header, canonicalRequest)
+	switch {
+	case prepErr == nil:
+		canonicalRequest = preparedRequest
+		request = request.WithContext(preparedCtx)
+	case errors.Is(prepErr, errContinuityDegraded):
+		// Expired/evicted/conflicting state or a missing store must not fail an
+		// otherwise serviceable conversation; run stateless and say so.
+		log.Printf("thinking continuity: degraded to stateless: %v", prepErr)
+		response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
+		canonicalRequest = originalRequest
+	default:
+		writeAPIError(response, http.StatusBadRequest, "invalid_request_error", "thinking_continuity_unavailable", "Thinking continuity requires an exact session, pinned account and matching history")
+		return
+	}
 	if canonicalRequest.Stream() {
 		handler.executeStream(
 			response,
@@ -199,7 +226,7 @@ func (handler *Handler) executeNonStream(
 	executionErr := handler.executor.Execute(
 		request.Context(),
 		canonicalRequest,
-		sink.Accept,
+		captureContinuity(request.Context(), sink.Accept),
 	)
 	failure, failed := sink.Failure()
 	switch {
@@ -227,6 +254,12 @@ func (handler *Handler) executeNonStream(
 			)
 			return
 		}
+		if err := commitContinuity(request.Context(), response.Header()); err != nil {
+			// The upstream response is already complete; a continuity-store
+			// failure must not turn a successful turn into a failed one.
+			log.Printf("thinking continuity: commit failed, delivering response without continuity: %v", err)
+			response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
+		}
 		writeJSON(response, http.StatusOK, data)
 	}
 }
@@ -250,10 +283,20 @@ func (handler *Handler) executeStream(
 		return
 	}
 	execution := newResponseStream(response, stream, renderer)
+	if c := captureFromContext(request.Context()); c != nil {
+		// Commit after the single terminal observation (captureContinuity), never
+		// before the terminal is written, and never fail the stream on store errors.
+		c.finalize = func() {
+			if err := commitContinuity(request.Context(), response.Header()); err != nil {
+				log.Printf("thinking continuity: commit failed, stream continues degraded: %v", err)
+				response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
+			}
+		}
+	}
 	executionErr := handler.executor.Execute(
 		request.Context(),
 		canonicalRequest,
-		execution.Accept,
+		captureContinuity(request.Context(), execution.Accept),
 	)
 	if execution.WriteFailed() {
 		return
@@ -276,6 +319,16 @@ func (handler *Handler) executeStream(
 			message: "Invalid upstream response",
 		})
 	case executionErr != nil:
+		// A deterministic protocol rejection must not be advertised as
+		// transient service failure, which makes clients retry the same body.
+		if inferenceapi.IsRequestNotRepresentable(executionErr) {
+			if !execution.stream.Committed() {
+				writeExecutionError(response, request.Context(), executionErr)
+				return
+			}
+			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_parameter", message: "Request contains a parameter the upstream protocol does not support", nonRetryable: true})
+			return
+		}
 		if rejection, ok := inferenceapi.PluginRejectionOf(executionErr); ok {
 			execution.Finish(streamFailure{status: rejection.Status, code: rejection.Code, message: rejection.Message})
 			return

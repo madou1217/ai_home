@@ -12,9 +12,9 @@
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 待验 |
-| E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；显式启用门禁已写入，未执行真实启用 |
+| E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
 | E02 | Tailscale 多 peer 不汇总直连 | 真实 tailscale status：Backend Running、1 个 online peer、mode unknown；本轮未覆盖多在线 peer |
-| E03 | WG 接口无近期握手不宣称隧道 | Python 语法通过；Mac 未安装 wg，实测 unavailable；真实握手待验 |
+| E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
 | E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
 | E05 | 旧已启用插件、所有恢复/安装入口一致 | 待迁移、审查 |
 | F01 | 主仓库聚焦测试、真实隔离负例、独立评审 | 6 个 Go 包聚焦 go test 成功；同范围 go vet 成功；隔离探针 17 项 PASS；3 插件语法通过。独立 reviewer 不可用，仅自审 |
@@ -30,3 +30,13 @@
 - `.test-artifacts/network-fabric-p0-20261130/plugin-observation.log`：真实只读状态，3 个 Python 源码语法通过；无关实际进程 PID 拒绝。未使用生产凭据进行写入，不修改系统网络。
 - 复核：当前任务无独立 reviewer 工具可用；按 AGENTS.md 走 self_review / plan_check，逐路径核对 diff、依赖、实际探针及未完成门禁。记录此降级，仅提交本任务独立源码/文档，不发布或启用生产制品，不改变其他会话修改。
 - 迁移提醒：旧 Clipboard transferEndpoints 保留但不使用；旧非 loopback 明文 profile 须迁移到 TLS 或明确本机转发；已有运行网络插件不自动停用。现有生产签名记录不等于恢复时实时重验信任。
+
+
+## 2026-11-30：WireGuard 安装与签名复验补充
+- 使用改进后的插件 JSON-RPC install 完成 macOS 真实安装：wireguard-tools 1.0.20260223、wireguard-go 0.0.20250522，wg 与 wg-quick 均存在。再次通过 AIH 正式插件调用 install 返回 ok=true/changed=false。
+- 发现旧 0.1.0 实例仍启用；已使用现有受信任发布者签发 0.1.3、源目录试加载通过、正式安装并将同一实例升级（revision 166）。保留旧制品，没有创建隧道、配置私钥、改变路由或启动 VPN。
+- 插件源码提交 0c834a6，修复依赖检测、Homebrew 路径、Darwin wg-quick 到实际 utunN 的映射、近期握手证据、配置换行注入、SSH host key 与本地中继目标约束。Linux 包管理器识别但不自动提权；未验 Windows。
+- 本轮制品 SHA256：e601d1e05cafb43a369576bc55ff82f293cafb42be6d24fb5759f429d2e42962；正式安装验证 signed。CLI validate 对 .aih-plugin 文件目前失败（源目录 validate --load 通过，正式 install --require-signed 通过）；这是 CLI 易用性遗留问题，不能把失败冒充通过。
+- 新增 VerifyInstalledNetworkArtifact：显式启用前检查当前发布信任、归档摘要、已登记清单及全部解包文件内容，拒绝额外文件/符号链接。真实已安装制品只读检查通过；隔离制品被篡改一字节后拒绝。证据 .test-artifacts/network-fabric-p0-20261130/verify-installed.log。go test/go vet 聚焦通过。仅显式启用路径；恢复时逐插件隔离、信任撤销传播及 TOCTOU/OS 沙箱仍未完成。
+- Mac 远程工具禁止管理员命令；未执行真实特权 up/down，未建立第二端节点或完成握手。Tailscale 0.3.1 活跃实例仍为 unsigned，Cloudflared 0.1.5 为 signed；两者修复源码已有提交，新制品发布操作被安全检查阻止，未绕过限制。保留当前实例，不自动停用。
+- 复核：本轮无独立 reviewer，仅 self-review；不推送、不重启服务器。P0 未关闭，P1 暂未实施。

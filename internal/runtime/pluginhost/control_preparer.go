@@ -424,6 +424,9 @@ func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any)
 		if stringField(signature, "status") != "signed" {
 			return nil, pluginerr.New("plugin_signature_required", "网络能力插件需要受信任签名；请安装已签名版本")
 		}
+		if err := pluginartifact.VerifyInstalledNetworkArtifact(p.aiHomeDir, stringField(target, "digest"), stringField(target, "artifact"), stringField(target, "directory"), manifest, pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion}); err != nil {
+			return nil, err
+		}
 	}
 	fingerprint := pluginartifact.PermissionFingerprint(manifest)
 

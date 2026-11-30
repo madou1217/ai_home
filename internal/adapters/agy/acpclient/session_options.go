@@ -27,19 +27,22 @@ const (
 )
 
 func applyModelSelection(ctx context.Context, conn *acp.ClientSideConnection, sessionID string, options []acp.SessionConfigOption, model, effort string) error {
+	return applyModelSelectionWithIDs(ctx, conn, sessionID, options, model, effort, modelOptionID, effortOptionID)
+}
+func applyModelSelectionWithIDs(ctx context.Context, conn *acp.ClientSideConnection, sessionID string, options []acp.SessionConfigOption, model, effort, modelOptionKey, effortOptionKey string) error {
 	model = strings.TrimSpace(model)
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if model == "" && effort == "" {
 		return nil
 	}
 	selects := indexSelectOptions(options)
-	modelSelect := selects[modelOptionID]
-	effortSelect := selects[effortOptionID]
+	modelSelect := selects[modelOptionKey]
+	effortSelect := selects[effortOptionKey]
 
 	derivedEffort := ""
 	if model != "" {
 		if modelSelect == nil {
-			return fmt.Errorf("ACP agent 未提供 %s 配置项，无法选择模型 %s", modelOptionID, model)
+			return fmt.Errorf("ACP agent 未提供 %s 配置项，无法选择模型 %s", modelOptionKey, model)
 		}
 		value, suffix, err := resolveModelValue(modelSelect, model)
 		if err != nil {
@@ -60,7 +63,7 @@ func applyModelSelection(ctx context.Context, conn *acp.ClientSideConnection, se
 		return nil
 	}
 	if effortSelect == nil {
-		return fmt.Errorf("ACP agent 未提供 %s 配置项，无法设置 effort=%s", effortOptionID, effort)
+		return fmt.Errorf("ACP agent 未提供 %s 配置项，无法设置 effort=%s", effortOptionKey, effort)
 	}
 	if !selectHasValue(effortSelect, effort) {
 		return fmt.Errorf("ACP agent 不支持 effort=%s（可选：%s）", effort, strings.Join(selectValues(effortSelect), ","))
@@ -147,6 +150,50 @@ func setSelectValue(ctx context.Context, conn *acp.ClientSideConnection, session
 	})
 	if err != nil {
 		return fmt.Errorf("ACP 设置 %s=%s 失败: %w", selectOption.Id, value, err)
+	}
+	return nil
+}
+
+// validateModelSelection checks a resumed session without changing its route.
+func validateModelSelection(options []acp.SessionConfigOption, model, effort string) error {
+	return validateModelSelectionWithIDs(options, model, effort, modelOptionID, effortOptionID)
+}
+func validateModelSelectionWithIDs(options []acp.SessionConfigOption, model, effort, modelOptionKey, effortOptionKey string) error {
+	model = strings.TrimSpace(model)
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if model == "" && effort == "" {
+		return nil
+	}
+	selects := indexSelectOptions(options)
+	derived := ""
+	if model != "" {
+		selected := selects[modelOptionKey]
+		if selected == nil {
+			return fmt.Errorf("ACP agent did not return persisted model option")
+		}
+		value, suffix, err := resolveModelValue(selected, model)
+		if err != nil {
+			return err
+		}
+		if string(selected.CurrentValue) != value {
+			return fmt.Errorf("persisted model is %q, requested %q", selected.CurrentValue, value)
+		}
+		derived = suffix
+	}
+	if effort == "" {
+		effort = derived
+	}
+	if effort != "" {
+		selected := selects[effortOptionKey]
+		if selected == nil {
+			return fmt.Errorf("ACP agent did not return persisted effort option")
+		}
+		if !selectHasValue(selected, effort) {
+			return fmt.Errorf("ACP agent no longer advertises persisted effort %q", effort)
+		}
+		if string(selected.CurrentValue) != effort {
+			return fmt.Errorf("persisted effort is %q, requested %q", selected.CurrentValue, effort)
+		}
 	}
 	return nil
 }

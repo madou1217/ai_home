@@ -222,3 +222,112 @@ func TestAgentEnvironmentStripsManagementSecrets(t *testing.T) {
 		t.Fatalf("explicit env was dropped: %v", env)
 	}
 }
+
+type resumeTestAgent struct {
+	*fakeAgent
+	listCwd                                      string
+	returnedCwd                                  string
+	listedID                                     string
+	resumedID                                    string
+	resumeCalls, newCalls, listCalls, closeCalls int
+}
+
+func (a *resumeTestAgent) Initialize(context.Context, acp.InitializeRequest) (acp.InitializeResponse, error) {
+	return acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AgentCapabilities: acp.AgentCapabilities{SessionCapabilities: acp.SessionCapabilities{List: &acp.SessionListCapabilities{}, Resume: &acp.SessionResumeCapabilities{}, Close: &acp.SessionCloseCapabilities{}}}}, nil
+}
+func (a *resumeTestAgent) ListSessions(_ context.Context, p acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
+	a.listCalls++
+	if p.Cwd != nil {
+		a.listCwd = *p.Cwd
+	}
+	cwd := a.returnedCwd
+	if cwd == "" {
+		cwd = a.listCwd
+	}
+	return acp.ListSessionsResponse{Sessions: []acp.SessionInfo{{SessionId: acp.SessionId(a.listedID), Cwd: cwd}}}, nil
+}
+func (a *resumeTestAgent) ResumeSession(_ context.Context, p acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
+	a.resumeCalls++
+	a.resumedID = string(p.SessionId)
+	if p.Cwd != "/work" || len(p.McpServers) != 0 {
+		return acp.ResumeSessionResponse{}, io.ErrUnexpectedEOF
+	}
+	return acp.ResumeSessionResponse{}, nil
+}
+func (a *resumeTestAgent) CloseSession(context.Context, acp.CloseSessionRequest) (acp.CloseSessionResponse, error) {
+	a.closeCalls++
+	return acp.CloseSessionResponse{}, nil
+}
+func (a *resumeTestAgent) NewSession(context.Context, acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	a.newCalls++
+	return acp.NewSessionResponse{SessionId: "unexpected-new-session"}, nil
+}
+
+type pipeACPTransport struct {
+	reader io.Reader
+	writer io.Writer
+	close  func() error
+}
+
+func (t *pipeACPTransport) Reader() io.Reader { return t.reader }
+func (t *pipeACPTransport) Writer() io.Writer { return t.writer }
+func (t *pipeACPTransport) Close() error      { return t.close() }
+func (t *pipeACPTransport) Stderr() string    { return "" }
+
+func newPipeACPTransport(agent acp.Agent) (*pipeACPTransport, *acp.AgentSideConnection) {
+	clientReader, agentWriter := io.Pipe()
+	agentReader, clientWriter := io.Pipe()
+	server := acp.NewAgentSideConnection(agent, agentWriter, agentReader)
+	closeAll := func() error {
+		_ = clientWriter.Close()
+		_ = clientReader.Close()
+		_ = agentWriter.Close()
+		return agentReader.Close()
+	}
+	return &pipeACPTransport{reader: clientReader, writer: clientWriter, close: closeAll}, server
+}
+
+func TestRunnerResumesDSHSessionWithoutTranscriptReplay(t *testing.T) {
+	agent := &resumeTestAgent{fakeAgent: &fakeAgent{}, listedID: "session-1"}
+	transport, server := newPipeACPTransport(agent)
+	agent.conn = server
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, err := StartTransport(ctx, Config{Dir: "/work", ResumeSessionID: "session-1", RequireSessionList: true, RequireSessionClose: true}, transport)
+	if err != nil {
+		t.Fatalf("StartTransport() error = %v", err)
+	}
+	defer session.Close()
+	if !session.CanResume() {
+		t.Fatal("CanResume() = false for session/resume capability")
+	}
+	if agent.listCalls != 1 || agent.listCwd != "/work" || agent.resumeCalls != 1 || agent.resumedID != "session-1" || agent.newCalls != 0 {
+		t.Fatalf("list=%d cwd=%q resume=%d id=%q new=%d", agent.listCalls, agent.listCwd, agent.resumeCalls, agent.resumedID, agent.newCalls)
+	}
+	if !session.CanClose() {
+		t.Fatal("CanClose() = false for session/close capability")
+	}
+	if err = session.CloseSession(ctx); err != nil {
+		t.Fatalf("CloseSession() error = %v", err)
+	}
+	if agent.closeCalls != 1 {
+		t.Fatalf("session/close calls = %d", agent.closeCalls)
+	}
+}
+
+func TestRunnerRefusesDSHResumeWhenSessionListWorkspaceDiffers(t *testing.T) {
+	agent := &resumeTestAgent{fakeAgent: &fakeAgent{}, listedID: "session-1"}
+	transport, server := newPipeACPTransport(agent)
+	agent.conn = server
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// The test agent deliberately returns a different physical cwd.
+	agent.returnedCwd = "/other"
+	_, err := StartTransport(ctx, Config{Dir: "/work", ResumeSessionID: "session-1", RequireSessionList: true}, transport)
+	if err == nil {
+		t.Fatal("expected workspace mismatch")
+	}
+	if agent.resumeCalls != 0 || agent.newCalls != 0 {
+		t.Fatalf("unsafe fallback: resume=%d new=%d", agent.resumeCalls, agent.newCalls)
+	}
+}

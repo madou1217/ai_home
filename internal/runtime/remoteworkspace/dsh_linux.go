@@ -21,10 +21,12 @@ import (
 const supportedDSHVersion = "0.2.1-rc.5"
 
 type NativeDSHConfig struct {
-	Workspace, Mountpoint, AccountHome, Node, Entry, Model, ExecStateDir string
-	RecoverJobs                                                          bool
-	Approve                                                              Approve
-	Output                                                               io.Writer
+	Workspace, Mountpoint, AccountHome, Node, Entry, Model, Effort, ExecStateDir string
+	RecoverJobs                                                                  bool
+	SessionID                                                                    string
+	ResumeSession                                                                bool
+	Approve                                                                      Approve
+	Output                                                                       io.Writer
 }
 type dshAdapter struct{ cfg NativeDSHConfig }
 
@@ -64,7 +66,10 @@ func (a dshAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	c := a.cfg
-	if !filepath.IsAbs(c.Node) || !filepath.IsAbs(c.Entry) || !filepath.IsAbs(c.AccountHome) || !safePiName(c.Model) || c.ExecStateDir == "" || c.Output == nil {
+	if (c.SessionID != "" && !validLaunchID(c.SessionID)) || (c.ResumeSession && c.SessionID == "") {
+		return errors.New("explicit canonical DSH controller UUID required")
+	}
+	if !filepath.IsAbs(c.Node) || !filepath.IsAbs(c.Entry) || !filepath.IsAbs(c.AccountHome) || !safePiName(c.Model) || (c.Effort != "" && !safePiName(c.Effort)) || c.ExecStateDir == "" || c.Output == nil {
 		return errors.New("explicit DSH node, entry, authorized profile, model and execution state required")
 	}
 	home, err := filepath.EvalSymlinks(c.AccountHome)
@@ -100,13 +105,14 @@ func (a dshAdapter) Preflight(ctx context.Context, root string) error {
 }
 
 type dshSession struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	agent    *acpclient.Session
-	bridge   *dshToolBridge
-	mu       sync.Mutex
-	once     sync.Once
-	closeErr error
+	ctx         context.Context
+	cancel      context.CancelFunc
+	agent       *acpclient.Session
+	bridge      *dshToolBridge
+	persistence *dshSessionStore
+	mu          sync.Mutex
+	once        sync.Once
+	closeErr    error
 }
 
 func (a dshAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandle, error) {
@@ -129,12 +135,30 @@ func (a dshAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandl
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
+	var persistence *dshSessionStore
+	if a.cfg.SessionID != "" {
+		persistence, err = openDSHSessionStore(w, a.cfg, home, node, entry)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
 	bridge, err := openDSHToolBridge(lifetime, w)
 	if err != nil {
 		cancel()
+		if persistence != nil {
+			return nil, errors.Join(err, persistence.Close())
+		}
 		return nil, err
 	}
-	fail := func(err error) (HarnessHandle, error) { cancel(); return nil, errors.Join(err, bridge.Close()) }
+	fail := func(err error) (HarnessHandle, error) {
+		cancel()
+		var closeErr error
+		if persistence != nil {
+			closeErr = persistence.Close()
+		}
+		return nil, errors.Join(err, bridge.Close(), closeErr)
+	}
 	defs, err := json.Marshal(codexDynamicTools())
 	if err != nil {
 		return fail(err)
@@ -144,7 +168,7 @@ func (a dshAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandl
 	// The authority tool path has its own exact per-command human approval.
 	boot, stop := context.WithTimeout(lifetime, 60*time.Second)
 	defer stop()
-	agent, err := acpclient.Start(boot, acpclient.Config{Command: node, Args: []string{entry, "--profile", "acp", "--patch", bridge.patch}, Dir: w.Root(), ProcessDir: home, Env: env, ExactEnvironment: true, Model: a.cfg.Model, ClientName: "aih-dsh-authority", Permissions: acpclient.FuncBroker(func(context.Context, acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
+	acpConfig := acpclient.Config{Command: node, Args: []string{entry, "--profile", "acp", "--patch", bridge.patch}, Dir: w.Root(), ProcessDir: home, Env: env, ExactEnvironment: true, Model: a.cfg.Model, Effort: a.cfg.Effort, ModelOptionID: "model", EffortOptionID: "reasoning_effort", ClientName: "aih-dsh-authority", RequireSessionList: persistence != nil, RequireSessionClose: persistence != nil, RequireModelMatch: persistence != nil && a.cfg.ResumeSession, Permissions: acpclient.FuncBroker(func(context.Context, acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
 		return acpclient.PermissionDecision{Cancelled: true}, nil
 	}), Events: acpclient.FuncSink(func(_ context.Context, event acpclient.Event) error {
 		if event.Kind == acpclient.EventMessageDelta {
@@ -152,14 +176,35 @@ func (a dshAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandl
 			return err
 		}
 		return nil
-	})})
+	})}
+	if persistence != nil && a.cfg.ResumeSession {
+		acpConfig.ResumeSessionID = persistence.record.SessionID
+	}
+	agent, err := acpclient.Start(boot, acpConfig)
 	if err != nil {
 		return fail(err)
+	}
+	if persistence != nil {
+		if !agent.CanResume() {
+			return fail(errors.Join(errors.New("DSH ACP does not advertise persistent resume"), agent.Close()))
+		}
+		if a.cfg.ResumeSession {
+			if agent.SessionID() != persistence.record.SessionID {
+				return fail(errors.Join(errors.New("DSH resumed another session"), agent.Close()))
+			}
+		} else if err = persistence.commitNew(agent.SessionID()); err != nil {
+			return fail(errors.Join(err, agent.Close()))
+		}
 	}
 	if err = bridge.admit(boot, agent.SessionID()); err != nil {
 		return fail(errors.Join(err, agent.Close()))
 	}
-	s := &dshSession{ctx: lifetime, cancel: cancel, agent: agent, bridge: bridge}
+	if persistence != nil && a.cfg.ResumeSession {
+		if err = persistence.confirmResume(agent.SessionID()); err != nil {
+			return fail(errors.Join(err, agent.Close()))
+		}
+	}
+	s := &dshSession{ctx: lifetime, cancel: cancel, agent: agent, bridge: bridge, persistence: persistence}
 	go func() {
 		select {
 		case <-bridge.ctx.Done():
@@ -215,12 +260,20 @@ func (s *DSHSession) Prompt(ctx context.Context, text string) (retErr error) {
 	if err := a.bridge.beginTurn(turn); err != nil {
 		return err
 	}
+	bridgeTurn := true
 	defer func() {
-		retErr = errors.Join(retErr, a.bridge.endTurn())
+		if bridgeTurn {
+			retErr = errors.Join(retErr, a.bridge.endTurn())
+		}
 		if retErr != nil {
 			a.cancel()
 		}
 	}()
+	if a.persistence != nil {
+		if err := a.persistence.begin(); err != nil {
+			return err
+		}
+	}
 	// Do not automatically resume or replay a failed prompt.
 	reason, err := a.agent.Prompt(turn, text)
 	if err != nil {
@@ -229,16 +282,42 @@ func (s *DSHSession) Prompt(ctx context.Context, text string) (retErr error) {
 	if reason != "end_turn" {
 		return errors.New("DSH turn not confirmed complete: " + reason)
 	}
+	if err = turn.Err(); err != nil {
+		return err
+	}
+	if err = a.bridge.endTurn(); err != nil {
+		return err
+	}
+	bridgeTurn = false
+	if a.persistence != nil {
+		a.bridge.tools.host.mu.Lock()
+		clean := !a.bridge.tools.host.ownershipFailed && len(a.bridge.tools.host.pending) == 0 && len(a.bridge.tools.host.terminals) == 0
+		a.bridge.tools.host.mu.Unlock()
+		if !clean {
+			return errors.New("DSH authority jobs not settled")
+		}
+		if err = a.persistence.settle(); err != nil {
+			return err
+		}
+	}
 	return turn.Err()
 }
 func (s *dshSession) Close() error {
 	s.once.Do(func() {
 		s.cancel()
 		s.bridge.cancel()
-		s.closeErr = s.agent.Close()
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.agent.CanClose() {
+			ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+			s.closeErr = errors.Join(s.closeErr, s.agent.CloseSession(ctx))
+			stop()
+		}
+		s.closeErr = errors.Join(s.closeErr, s.agent.Close())
 		s.closeErr = errors.Join(s.closeErr, s.bridge.Close())
+		if s.persistence != nil {
+			s.closeErr = errors.Join(s.closeErr, s.persistence.Close())
+		}
 	})
 	return s.closeErr
 }

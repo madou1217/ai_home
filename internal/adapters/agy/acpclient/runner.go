@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,15 +37,25 @@ type Config struct {
 	// thinking-level option after session/new. Empty leaves the agent default
 	// untouched; a value the agent does not advertise fails the handshake
 	// instead of silently running a different model.
-	Model  string
-	Effort string
+	Model          string
+	Effort         string
+	ModelOptionID  string
+	EffortOptionID string
 
 	ClientName    string
 	ClientVersion string
 	Handshake     time.Duration
-	// ResumeSessionID loads an existing session only if the agent advertises
-	// session/load. Never create a replacement session or replay a prompt.
+	// ResumeSessionID resumes an existing session only through an advertised
+	// session/load or session/resume method. Never create a replacement or replay.
 	ResumeSessionID string
+	// RequireModelMatch refuses a persisted session whose currently selected
+	// model/effort differs from the requested values; it never silently migrates.
+	RequireModelMatch bool
+	// RequireSessionList verifies the exact persisted session and cwd before
+	// resume, and confirms a newly created session was durably published.
+	RequireSessionList bool
+	// RequireSessionClose requires an advertised session/close lifecycle method.
+	RequireSessionClose bool
 }
 
 // Transport lets the ACP JSON-RPC stream come from a remote connector instead
@@ -64,6 +75,7 @@ type Session struct {
 	command     *exec.Cmd
 	sessionID   string
 	canResume   bool
+	canClose    bool
 	stderr      *boundedBuffer
 	transport   Transport
 	processDone chan struct{}
@@ -157,20 +169,55 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 	if initialized.ProtocolVersion != acp.ProtocolVersionNumber {
 		return fmt.Errorf("ACP protocol version not supported")
 	}
-	session.canResume = initialized.AgentCapabilities.LoadSession
+	caps := initialized.AgentCapabilities
+	session.canResume = caps.LoadSession || caps.SessionCapabilities.Resume != nil
+	session.canClose = caps.SessionCapabilities.Close != nil
+	if config.RequireSessionClose && !session.canClose {
+		return fmt.Errorf("ACP agent does not advertise session/close")
+	}
+	if config.RequireSessionList && caps.SessionCapabilities.List == nil {
+		return fmt.Errorf("ACP agent does not advertise session/list")
+	}
 	if id := config.ResumeSessionID; id != "" {
 		if strings.TrimSpace(id) != id || len(id) > 512 || strings.ContainsAny(id, "\x00\r\n") {
 			return fmt.Errorf("invalid ACP resume session ID")
 		}
 		if !session.canResume {
-			return fmt.Errorf("ACP agent does not advertise session/load")
+			return fmt.Errorf("ACP agent does not advertise session/load or session/resume")
 		}
-		loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
-		if err != nil {
-			return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
+		if config.RequireSessionList {
+			if caps.SessionCapabilities.List == nil {
+				return fmt.Errorf("ACP agent does not advertise session/list")
+			}
+			if err := verifyListedSession(handshakeCtx, conn, id, config.Dir); err != nil {
+				return err
+			}
+		}
+		var options []acp.SessionConfigOption
+		modelOptionID := firstNonEmpty(config.ModelOptionID, modelOptionID)
+		effortOptionID := firstNonEmpty(config.EffortOptionID, effortOptionID)
+		if caps.LoadSession {
+			loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			if err != nil {
+				return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
+			}
+			options = loaded.ConfigOptions
+		} else if caps.SessionCapabilities.Resume != nil {
+			resumed, err := conn.ResumeSession(handshakeCtx, acp.ResumeSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+			if err != nil {
+				return fmt.Errorf("ACP session/resume: %w%s", err, session.errorSuffix())
+			}
+			options = resumed.ConfigOptions
+		} else {
+			return fmt.Errorf("ACP agent advertises no supported resume method")
+		}
+		if config.RequireModelMatch {
+			if err := validateModelSelectionWithIDs(options, config.Model, config.Effort, modelOptionID, effortOptionID); err != nil {
+				return fmt.Errorf("ACP persisted model selection differs: %w", err)
+			}
 		}
 		session.sessionID = id
-		return applyModelSelection(handshakeCtx, conn, id, loaded.ConfigOptions, config.Model, config.Effort)
+		return applyModelSelectionWithIDs(handshakeCtx, conn, id, options, config.Model, config.Effort, modelOptionID, effortOptionID)
 	}
 	created, err := conn.NewSession(handshakeCtx, acp.NewSessionRequest{
 		Cwd:        config.Dir,
@@ -183,7 +230,14 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 		return fmt.Errorf("ACP session/new returned an empty session id")
 	}
 	session.sessionID = string(created.SessionId)
-	if err := applyModelSelection(handshakeCtx, conn, session.sessionID, created.ConfigOptions, config.Model, config.Effort); err != nil {
+	if config.RequireSessionList {
+		if err := verifyListedSession(handshakeCtx, conn, session.sessionID, config.Dir); err != nil {
+			return err
+		}
+	}
+	modelOptionID := firstNonEmpty(config.ModelOptionID, modelOptionID)
+	effortOptionID := firstNonEmpty(config.EffortOptionID, effortOptionID)
+	if err := applyModelSelectionWithIDs(handshakeCtx, conn, session.sessionID, created.ConfigOptions, config.Model, config.Effort, modelOptionID, effortOptionID); err != nil {
 		return fmt.Errorf("%w%s", err, session.errorSuffix())
 	}
 	return nil
@@ -201,6 +255,20 @@ func (session *Session) ProcessDone() <-chan struct{} {
 }
 
 func (session *Session) CanResume() bool { return session != nil && session.canResume }
+func (session *Session) CanClose() bool  { return session != nil && session.canClose }
+
+// CloseSession asks the ACP agent to quiesce and durably close this session
+// while leaving the enclosing transport/process available for shutdown.
+func (session *Session) CloseSession(ctx context.Context) error {
+	if session == nil || session.conn == nil || !session.canClose {
+		return fmt.Errorf("ACP session/close is not supported")
+	}
+	_, err := session.conn.CloseSession(ctx, acp.CloseSessionRequest{SessionId: acp.SessionId(session.sessionID)})
+	if err != nil {
+		return fmt.Errorf("ACP session/close: %w%s", err, session.errorSuffix())
+	}
+	return nil
+}
 
 // Prompt sends one user turn. ACP intentionally has no client-side prompt
 // timeout: the owner decides how long a model turn may take.
@@ -296,4 +364,53 @@ func stderrSuffix(stderr *boundedBuffer) string {
 		text = text[len(text)-2000:]
 	}
 	return ": " + text
+}
+
+// verifyListedSession requires an exact session/cwd match, rejects duplicate
+// identities and cursor loops, and bounds work even for a corrupted agent.
+func verifyListedSession(ctx context.Context, conn *acp.ClientSideConnection, id, cwd string) error {
+	if id == "" || cwd == "" || !filepath.IsAbs(cwd) {
+		return fmt.Errorf("exact ACP session and absolute cwd required")
+	}
+	cursor := (*string)(nil)
+	seenCursors := map[string]bool{}
+	seenSessions := map[string]bool{}
+	matches := 0
+	total := 0
+	for page := 0; page < 64; page++ {
+		result, err := conn.ListSessions(ctx, acp.ListSessionsRequest{Cwd: &cwd, Cursor: cursor})
+		if err != nil {
+			return fmt.Errorf("ACP session/list: %w", err)
+		}
+		for _, item := range result.Sessions {
+			sid := string(item.SessionId)
+			if sid == "" || seenSessions[sid] {
+				return fmt.Errorf("ACP session/list contains duplicate or empty identity")
+			}
+			seenSessions[sid] = true
+			total++
+			if total > 4096 {
+				return fmt.Errorf("ACP session/list exceeds verification bound")
+			}
+			if sid == id {
+				if item.Cwd != cwd || len(item.AdditionalDirectories) != 0 {
+					return fmt.Errorf("ACP session workspace identity differs")
+				}
+				matches++
+			}
+		}
+		if result.NextCursor == nil || *result.NextCursor == "" {
+			if matches != 1 {
+				return fmt.Errorf("exact persisted ACP session not found for workspace")
+			}
+			return nil
+		}
+		next := *result.NextCursor
+		if seenCursors[next] {
+			return fmt.Errorf("ACP session/list cursor loop")
+		}
+		seenCursors[next] = true
+		cursor = &next
+	}
+	return fmt.Errorf("ACP session/list pagination limit exceeded")
 }

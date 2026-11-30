@@ -2227,3 +2227,117 @@ independent reviewer unavailable.
 Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
 helper builds passed at shared tree 89da76b1. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1618Z/claude-session-final-build.log`.
+
+### 2026-12-01 — native DSH ACP persistent sessions
+
+Extend the shared ACP client beyond loadSession: support standard
+session/resume when sessionCapabilities.resume is advertised,
+session/list with bounded pagination and exact session/cwd/additional
+root verification, and explicit session/close. CanResume now
+reflects either load or resume capability. Configurable model/effort
+option IDs preserve existing AGY model/thought_level behavior and
+allow DSH model/reasoning_effort. Persistent resume verifies the
+current model and effort values without mutating them; no silent route
+migration.
+
+The installed DSH 0.2.1-rc.5 ACP profile was inspected read-only on the
+authorized Mac. Actual initialize returned protocol v1,
+loadSession=false, sessionCapabilities.list=true,
+sessionCapabilities.resume=true, and sessionCapabilities.close=true.
+Actual session/list with the project cwd returned two existing rows,
+both matching the requested workspace. This probe created no session,
+sent no prompt, and performed no model inference. The package contract
+documents session/resume as restoring the persisted inactive session
+without replaying prior updates; session/close drains, flushes and
+disposes that session.
+
+Optional --dsh-session-id UUID enables persistent native DSH ACP;
+--dsh-resume resumes the exact previously committed ACP session.
+--dsh-effort selects the advertised reasoning_effort option.
+Default ephemeral mode remains unchanged. New/resumed sessions require
+the DSH list, resume and close capabilities. Resume first verifies the
+exact session ID under the exact workspace cwd with no additional roots,
+then calls native session/resume; no session/load, transcript replay,
+prompt replay, fallback new session, or MCP reconstruction. The launch
+re-registers the private Cordis authority plugin and fresh per-launch
+bridge, then admits the exact resumed ACP session ID. Model and effort
+must already match the checkpoint and are not changed on resume.
+
+Durable controller manifest uses the shared execution-owner scope and
+binds workspace, connector, root, journal, account, .dsh profile,
+Node/entry paths, configured model/effort, DSH version, digest of the
+installed ACP app/server/base/client-runner entry components, and the
+authority plugin/tool definition digest. A private profile flock
+serializes cooperating persistent DSH controllers. Require private
+local profile and checkpoint storage. Dirty intent is published before
+each prompt; only end_turn, successful ACP prompt settlement, bridge
+drain, and no pending/active authority jobs permit a committed turn
+count. A successful DSH ACP prompt is documented to reject failed
+turn/start or turn/end appends. Shutdown explicitly calls
+session/close before terminating the ACP process. Interrupted or
+unconfirmed turns remain dirty and are never replayed automatically.
+
+Evidence boundary: real Mac DSH initialization and session/list were
+read-only protocol probes only. No session/new, session/resume,
+session/close, model inference, or Linux DSH execution was performed.
+ACP client unit tests passed on Mac; Linux ARM64 test binaries compiled
+but were not executed. DSH native session store and adapter remain
+unverified against a live Linux private account/profile. No full
+functional test, independent review, deployment or soak performed.
+A dirty DSH turn has no automatic repair path. The profile lock only
+coordinates cooperating persistent AIH controllers; other DSH/CLI
+processes and same-UID code are not OS-contained.
+
+Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64 helper
+builds, plus Linux ARM64 ACP client and remote-workspace test-binary
+compilation, passed on shared tree 0bd603cd before the final explicit
+session/close and runtime-fingerprint additions. Final rebuild is
+required. Prior evidence:
+.test-artifacts/remote-workspace-v2/implementation-20261201-0053Z/dsh-acp-build.log.
+
+### 2026-12-01 — DSH ACP native session persistence
+
+The shared DSH adapter now accepts optional --dsh-session-id UUID and
+--dsh-resume. Ephemeral ACP session behavior remains default. Persistent
+mode requires advertised ACP session/list, session/load or session/resume,
+and session/close capabilities. Before resume, paginate session/list
+with a strict bound and require exactly one matching session ID, exact
+workspace cwd, and no additional directories. Refuse to create a new
+session as fallback. Restore only exact ACP session ID; validate model
+and reasoning-effort config options without silently migrating them.
+New sessions are listed and identity-checked before committing their ID.
+
+Controller manifest binds workspace/connector/root/exec journal, account,
+profile, Node executable, DSH entry, model, effort, exact package version,
+audited runtime component digest, tool catalog/embedded plugin policy
+digest and native ACP session ID. A profile-local exclusive flock
+coordinates cooperating persistent controllers. Profile/state must be
+private local storage. Runtime digest covers DSH CLI entry, package,
+ACP app, ACP adapter, base tool runtime and Cordis client runner; missing,
+symlinked, untrusted-owner or writable components are refused.
+Publish dirty intent before every prompt. Commit a turn only after ACP
+reports end_turn, bridge turn drain succeeds and authority job/terminal
+queues are empty. Unresolved prompts remain dirty; no automatic replay.
+On clean close, request advertised session/close before stopping the
+agent. Existing ACP model/effort negotiation now resolves advertised
+select options and rejects a resumed session whose persisted selection
+differs.
+
+Tests added for exact session listing/resume, cwd mismatch refusal,
+model/effort non-migration, checkpoint transitions, session ID validation,
+runtime digest stability/change and missing/symlinked runtime component
+refusal. Linux ARM64 test binaries compile; this Mac host cannot execute
+Linux test binaries, and no Linux desktop is currently online. Windows
+AMD64, Darwin ARM64 and Linux ARM64 CLI builds passed. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261201-dsh/`.
+
+Important evidence boundary: ACP session/list proves the session ID and
+workspace association, not the provider's exact durable turn transcript.
+The DSH checkpoint counts only successful end_turn responses after bridge
+drain; it does not claim access to a provider-native turn-history digest.
+Crash durability inside DSH's provider storage and the actual rc.5
+runtime compatibility still require Linux real-host acceptance. Session
+close semantics and subsequent resume must be verified against the
+installed DSH build. DSH-TUI remains a separate external bundle and is
+not covered by this ACP profile adapter. No inference, real-host test,
+deployment, OS sandbox or soak performed.

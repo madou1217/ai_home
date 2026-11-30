@@ -115,6 +115,9 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude, codex or dsh)")
 	dshNode := fs.String("dsh-node", "", "absolute Node executable for DSH")
 	dshEntry := fs.String("dsh-entry", "", "absolute audited DSH package lib/bin.js")
+	dshEffort := fs.String("dsh-effort", "", "advertised DSH reasoning_effort option")
+	dshSession := fs.String("dsh-session-id", "", "explicit persistent DSH controller UUID")
+	dshResume := fs.Bool("dsh-resume", false, "resume exact committed DSH ACP session")
 	codexBinary := fs.String("codex", "", "absolute Codex App Server executable")
 	codexSession := fs.String("codex-session-id", "", "explicit persistent Codex controller UUID")
 	codexResume := fs.Bool("codex-resume", false, "resume only exact committed Codex thread")
@@ -139,7 +142,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
 	fs.Usage = func() {
-		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (ephemeral by default; --pi-session-id UUID enables persistence; --pi-resume resumes an exact committed session).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (ephemeral by default; --pi-session-id UUID enables persistence; --pi-resume resumes an exact committed session).\nDSH: --harness dsh --dsh-node PATH --dsh-entry PATH --model ID (optional --dsh-effort ID; --dsh-session-id UUID enables persistence; --dsh-resume resumes an exact committed ACP session).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -182,10 +185,13 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("Codex executable and session flags require --harness codex")
 	}
 	if *harness == "dsh" {
+		if *dshResume && *dshSession == "" {
+			return errors.New("--dsh-resume requires --dsh-session-id")
+		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*dshNode) || !filepath.IsAbs(*dshEntry) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
 			return errors.New("DSH ACP adapter requires explicit Node, DSH entry, model, account and mount; AGY-only flags unsupported")
 		}
-	} else if *dshNode != "" || *dshEntry != "" {
+	} else if *dshNode != "" || *dshEntry != "" || *dshEffort != "" || *dshSession != "" || *dshResume {
 		return errors.New("--dsh-node and --dsh-entry require --harness dsh")
 	}
 	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
@@ -395,7 +401,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativeDSH(runCtx, client, remoteworkspace.NativeDSHConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Node: *dshNode, Entry: *dshEntry, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Approve: tty.approve, Output: runtime.stdout})
+		session, err := remoteworkspace.StartNativeDSH(runCtx, client, remoteworkspace.NativeDSHConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Node: *dshNode, Entry: *dshEntry, Model: *model, Effort: *dshEffort, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *dshSession, ResumeSession: *dshResume, Approve: tty.approve, Output: runtime.stdout})
 		if err != nil {
 			return err
 		}
@@ -403,7 +409,11 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			retErr = errors.Join(retErr, session.Close())
 			printNativeMountStats(runtime.stderr, session.Watch)
 		}()
-		fmt.Fprintln(runtime.stderr, "Native DSH ACP authority tools (no automatic resume); type /exit to close.")
+		if *dshSession == "" {
+			fmt.Fprintln(runtime.stderr, "Native DSH ACP authority tools (ephemeral session); type /exit to close.")
+		} else {
+			fmt.Fprintf(runtime.stderr, "Native DSH ACP persistent controller %s; type /exit to close.\n", *dshSession)
+		}
 		for {
 			prompt, err := tty.ask(session.Context(), "\ndsh> ")
 			if errors.Is(err, io.EOF) || runCtx.Err() != nil {

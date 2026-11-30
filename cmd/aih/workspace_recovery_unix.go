@@ -16,13 +16,13 @@ import (
 )
 
 func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = "aih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
+	const usage = "aih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, usage)
 		return nil
 	}
 	action := args[0]
-	if action != "inspect" && action != "ack" {
+	if action != "inspect" && action != "ack" && action != "audit" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -33,12 +33,20 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	id := fs.String("operation-id", "", "unresolved UUID")
 	digest := fs.String("observation-sha256", "", "fresh observation SHA-256")
 	note := fs.String("note", "", "operator review note")
+	after := fs.String("after", "", "reconciliation audit cursor")
+	limit := fs.Int("limit", 100, "reconciliation audit page size (1..256)")
 	accept := fs.Bool("accept-uncertain", false, "explicitly acknowledge that original outcome is uncertain")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || !filepath.IsAbs(*root) || !filepath.IsAbs(*state) || *workspace == "" {
 		return errors.New("absolute root, state dir and original workspace ID required")
+	}
+	if action != "audit" && (*after != "" || *limit != 100) {
+		return errors.New("audit cursor and limit require audit action")
+	}
+	if action == "audit" && (*id != "" || *digest != "" || *note != "" || *accept || *limit < 1 || *limit > 256) {
+		return errors.New("invalid reconciliation audit options")
 	}
 	if action == "ack" && (!*accept || *id == "" || *digest == "" || *note == "") {
 		return errors.New("explicit acknowledgement, operation ID, observation SHA-256 and note required")
@@ -52,6 +60,15 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 		return err
 	}
 	defer m.Close()
+	if action == "audit" {
+		out, err := m.InspectReconciliations(ctx, *after, *limit)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
 	if action == "inspect" {
 		out, err := m.InspectUnresolved(ctx)
 		if err != nil {

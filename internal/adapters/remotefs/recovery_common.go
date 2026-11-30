@@ -107,3 +107,17 @@ func (m *Mutator) AcknowledgeUnresolved(ctx context.Context, id, digest, note st
 	}
 	return errors.New("operation is not pending reconciliation")
 }
+
+// InspectReconciliations exposes only durable operator records, separately
+// from live observations. The caller still needs the exclusive offline lease.
+func (m *Mutator) InspectReconciliations(ctx context.Context, after string, limit int) (journal.ReconciliationPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.rootValid() || m.log == nil {
+		return journal.ReconciliationPage{}, stale()
+	}
+	if len(m.writers) != 0 {
+		return journal.ReconciliationPage{}, errors.New("close write descriptors before reconciliation audit")
+	}
+	return m.log.Reconciliations(ctx, after, limit)
+}

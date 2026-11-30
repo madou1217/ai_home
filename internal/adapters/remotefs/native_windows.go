@@ -314,11 +314,11 @@ func winRename(source, dest *os.File, name string) error {
 	chars = chars[:len(chars)-1]
 	var dummy winRenameInfo
 	size := int(unsafe.Offsetof(dummy.Name)) + len(chars)*2
-	raw := make([]byte, size)
+	raw := make([]byte, max(size, int(unsafe.Sizeof(dummy))))
 	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
 	x.Root = windows.Handle(dest.Fd())
 	x.Length = uint32(len(chars) * 2)
 	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
 	// No replace. The exact pinned source handle is renamed, never a fresh pathname.
-	return winError(windows.NtSetInformationFile(windows.Handle(source.Fd()), &windows.IO_STATUS_BLOCK{}, &raw[0], uint32(len(raw)), windows.FileRenameInformation))
+	return winError(windows.NtSetInformationFile(windows.Handle(source.Fd()), &windows.IO_STATUS_BLOCK{}, &raw[0], uint32(size), windows.FileRenameInformation))
 }

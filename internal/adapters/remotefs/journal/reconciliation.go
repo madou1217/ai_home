@@ -50,3 +50,55 @@ func (j *Journal) AcknowledgeUncertain(ctx context.Context, id, digest, note str
 	}
 	return tx.Commit()
 }
+
+// Reconciliation records the original immutable outcome together with the
+// operator's acknowledgement. It is not a success record for the mutation.
+type Reconciliation struct {
+	OperationID       string `json:"operationId"`
+	Operation         string `json:"operation"`
+	PriorState        State  `json:"priorState"`
+	ObservationSHA256 string `json:"observationSha256"`
+	Note              string `json:"note"`
+	AcknowledgedNS    int64  `json:"acknowledgedNs"`
+}
+type ReconciliationPage struct {
+	Records   []Reconciliation `json:"records"`
+	NextAfter string           `json:"nextAfter,omitempty"`
+}
+
+// Reconciliations pages over immutable IDs. No offsets, unbounded read or
+// updates to the original mutation. Use from the offline authority operator.
+func (j *Journal) Reconciliations(ctx context.Context, after string, limit int) (ReconciliationPage, error) {
+	out := ReconciliationPage{Records: make([]Reconciliation, 0)}
+	if after != "" {
+		u, err := uuid.Parse(after)
+		if err != nil || u == uuid.Nil || u.String() != after {
+			return out, errors.New("invalid reconciliation cursor")
+		}
+	}
+	if limit < 1 || limit > 256 {
+		return out, errors.New("reconciliation limit must be 1..256")
+	}
+	rows, err := j.db.QueryContext(ctx, `SELECT r.id,o.operation,r.prior_state,r.observation_sha256,r.note,r.acknowledged_ns
+      FROM operation_reconciliation r JOIN operations o ON o.id=r.id
+      WHERE r.id>? ORDER BY r.id LIMIT ?`, after, limit+1)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r Reconciliation
+		if err = rows.Scan(&r.OperationID, &r.Operation, &r.PriorState, &r.ObservationSHA256, &r.Note, &r.AcknowledgedNS); err != nil {
+			return ReconciliationPage{}, err
+		}
+		if len(out.Records) == limit {
+			out.NextAfter = out.Records[len(out.Records)-1].OperationID
+			break
+		}
+		out.Records = append(out.Records, r)
+	}
+	if err = rows.Err(); err != nil {
+		return ReconciliationPage{}, err
+	}
+	return out, nil
+}

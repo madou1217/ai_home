@@ -191,6 +191,15 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	defer parent.close()
 	name := path.Base(r.Path)
+	// Preflight the namespace durability primitive before any irreversible
+	// change. A filesystem/driver that cannot flush this directory must
+	// fail without first creating or retaining an object.
+	switch r.Operation {
+	case p.MutationCreate, p.MutationMkdir, p.MutationRename, p.MutationUnlink, p.MutationRmdir:
+		if e = flushWinDir(parent.parent); e != nil {
+			return reject(p.CodePermissionDenied)
+		}
+	}
 	switch r.Operation {
 	case p.MutationCreate, p.MutationMkdir:
 		return m.createWin(r, parent, name)
@@ -419,6 +428,9 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 		}
 	}
 	if r.Operation != p.MutationRename {
+		if !m.quarantineValid() || flushWinDir(m.quarantine.file) != nil {
+			return reject(p.CodePermissionDenied)
+		}
 		if e = m.reserveWinQuarantine(r.ID, md); e != nil {
 			return reject(rejectionCode(e))
 		}
@@ -450,7 +462,13 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 	}
 	defer dest.close()
 	dn := path.Base(r.Destination)
+	if e = flushWinDir(dest.parent); e != nil {
+		return reject(p.CodePermissionDenied)
+	}
 	if r.DestinationExpected != nil {
+		if !m.quarantineValid() || flushWinDir(m.quarantine.file) != nil {
+			return reject(p.CodePermissionDenied)
+		}
 		old, e := winOpenAt(dest.parent, dn, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
 		if e != nil {
 			return reject(rejectionCode(e))

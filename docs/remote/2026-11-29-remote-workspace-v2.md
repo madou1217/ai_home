@@ -537,3 +537,55 @@ no assertion of full POSIX parity, universal writer serialization, isolated
 PTY, lossless cross-OS events, or completed 48-hour stability. Independent
 review unavailable in this iteration; scoped source review and compilation
 are not security/functional acceptance. No deployment or remote push.
+
+### 2026-11-30 — isolated PTY, reconnect and watcher implementation
+
+Continued development with the operator's soak pause in force. This iteration
+adds an explicit `workspace connect --native --isolated-pty` path on macOS and
+Linux; it reuses the structured sandbox launcher, discards inherited host
+environment, uses private scratch and retains approval, PTY journal and
+reconnect lifetime. Linux's separate bubblewrap session prevents relying on
+the host controlling terminal; full shell job control is not promised.
+Darwin scratch is retained because independently detached descendants may
+outlive the launcher. Windows native authority still does not offer command
+execution. Sandbox runtime compatibility, descendant lifetime and provider
+interception remain unaccepted. No fallback to an unrestricted terminal.
+The initial enrollment must include the PTY declaration; a previously
+narrower durable grant needs explicit re-enrollment, not privilege widening.
+
+Narrowed Darwin read allowlist from the entire /System hierarchy to system
+library/tool paths and check directory identity along host-home/state
+ancestors for aliases. This does not solve arbitrary same-user filesystem
+races or constitute a complete sandbox security review.
+
+Persist the authenticated session binding before local authority setup;
+bounded dial timeout and local capability intersection prevent re-enabling
+legacy command/write from an overbroad acceptance. OnReady remains the
+only readiness notification. A transport failure before receiving the
+first accepted token is still not an idempotent enrollment.
+
+Watcher rebuild opens a fresh native registration set, validates ancestor
+directory identity, discards old queued events, and publishes explicit
+reset before and after reconstruction. Mount and CLI share a bounded
+cursor/event validator. No claim of inotify injection or lossless
+cross-platform event delivery. A plain userspace FUSE invalidation does not
+synthesize kernel inotify events for independently changed authority files.
+
+Windows preflights exact parent/quarantine directory flush before namespace
+mutation; failure denies the mutation instead of introducing an avoidable
+uncertain change. This is not proof that directory flush works on each
+Windows version. Fixed rename buffer allocation for the native structure.
+Offline `workspace recovery audit` lists immutable acknowledgements in
+bounded UUID pages under the authority lease, without changing original
+outcomes or deleting retained objects. Retention restoration/purge remains
+explicitly unimplemented. UUID pagination assumes the offline journal is
+not modified between pages.
+
+Build-only validation: darwin/arm64, linux/arm64, windows/amd64 CLI and
+affected packages compiled; evidence under
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0525Z/`.
+Builds use the shared working tree and therefore are not clean-commit
+release artifacts. No functional acceptance, soak restart, live VM login,
+deployment or comparative benchmark. Independent reviewer unavailable;
+documented scoped source review and compilation fallback. No production
+service changes. No release claim.

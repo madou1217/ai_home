@@ -48,8 +48,12 @@
       :host([data-lingua-motion=off]) *, :host([data-lingua-motion=off]) *::before, :host([data-lingua-motion=off]) *::after{animation:none!important;transition:none!important}
       @keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes fade-out{to{opacity:0}}
       .exit{pointer-events:none!important}
-      .bubble{padding:5px;border-color:#e6e5ed;border-radius:12px;background:#fcfcff;color:#7152d6;box-shadow:0 7px 22px #2d274c20;gap:3px;animation-duration:var(--ds-enter);--ease:var(--ds-ease)}.bubble .primary{background:#eee9fc;color:#7152d6;font-weight:600}.bubble button{font-size:13px;padding:7px 9px;border-radius:8px}.bubble .sep{width:1px;height:20px;background:#e6e5ed}
-      @media(prefers-color-scheme:dark){.bubble{background:#242431;color:#e9e8f2;border-color:#3b394a}.bubble .primary{background:#39314f;color:#b7a3ff}.bubble .sep{background:#3b394a}}
+      .bubble{width:84px;height:32px;padding:0;display:block;border:1px solid #e6e5ed;border-radius:10px;background:#fcfcff;color:#7152d6;box-shadow:0 4px 14px #2924451c;animation-duration:var(--ds-enter);--ease:var(--ds-ease)}
+      .bubble button{display:flex;align-items:center;justify-content:flex-start;gap:6px;width:100%;height:100%;padding:0 7px;border-radius:9px;font-size:13px;font-weight:500;color:inherit;background:transparent}
+      .bubble button:hover,.bubble button:active{background:#eee9fc;color:#7152d6;transform:none}
+      .bubble .trigger-glyph{display:grid;place-items:center;width:20px;height:20px;background:#eee9fc;border-radius:6px;flex:none}
+      .bubble svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+      @media(prefers-color-scheme:dark){.bubble{background:#242431;color:#b7a3ff;border-color:#3b394a}.bubble .trigger-glyph,.bubble button:hover,.bubble button:active{background:#39314f;color:#b7a3ff}}
       .selection-quick{pointer-events:auto;position:fixed}.selection-quick.exit{pointer-events:none;animation:exit var(--ds-exit) var(--ds-ease) both}
 
 
@@ -184,8 +188,8 @@
     const s=selection();if(!s)return;anchor=s.rect;
     if(config.selectionTrigger==='选中后自动翻译'){void translateSelection(s.text,s.rect,s.tooLong);return;}
     removeOverlay();const p=ui(),n=document.createElement('div');n.className='bubble';
-    const trigger=btn('译 · 翻译',()=>void translateSelection(s.text,s.rect,s.tooLong),'primary');trigger.setAttribute('aria-label','翻译选区');
-    const sep=document.createElement('span');sep.className='sep';const copySource=btn('复制',async()=>{try{await navigator.clipboard.writeText(s.text);copySource.textContent='已复制';}catch{copySource.textContent='复制失败';}});n.append(trigger,sep,copySource);p.root.append(n);p.overlay=n;positionSelection(n,s.rect);
+    const trigger=btn('翻译',()=>void translateSelection(s.text,s.rect,s.tooLong));trigger.setAttribute('aria-label','翻译选中内容');
+    const glyph=document.createElement('span');glyph.className='trigger-glyph';glyph.setAttribute('aria-hidden','true');glyph.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 5h12M9 3v2M6 5c0 7 5 10 9 11M12 5c0 6-4 10-9 12M13 21l5-12 5 12M15 17h6"/></svg>';trigger.prepend(glyph);n.append(trigger);p.root.append(n);p.overlay=n;positionSelection(n,s.rect);
   }
   function scheduleSelection(){clearTimeout(selectionTimer);selectionTimer=setTimeout(showSelection,Math.max(0,Math.min(2000,Number(config.selectionDelay)||0)));}
   document.addEventListener('pointerup',e=>{if(e.button!==0||e.target.closest?.('[data-lingua-ui]'))return;scheduleSelection();});

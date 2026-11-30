@@ -45,7 +45,7 @@ b,strong{font-weight:var(--weight-strong)}
 html[data-surface=quick] .lang,html[data-surface=quick] .foot button,html[data-surface=quick] .menu button,html[data-surface=quick] .menu input,html[data-surface=quick] .recovery button{font-size:var(--font-control);font-weight:var(--weight-medium)}
 html[data-surface=quick] .source{font-size:var(--font-caption);line-height:1.65}
 html[data-surface=quick] .source.only{font-size:15px}
-html[data-surface=quick] .result{line-height:1.65;font-weight:var(--weight-medium)}
+html[data-surface=quick] .result{line-height:1.65;font-weight:var(--weight-normal)}
 html[data-surface=quick] .status,html[data-surface=quick] .model,html[data-surface=quick] .segments button{font-size:var(--font-meta);line-height:1.5}
 html[data-surface=quick] .primary,html[data-surface=quick] .segments button[aria-pressed=true]{font-weight:var(--weight-strong)}
 html[data-surface=quick] .error-panel h3{font-size:15px;font-weight:var(--weight-strong)}

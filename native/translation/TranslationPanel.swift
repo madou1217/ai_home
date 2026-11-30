@@ -1,9 +1,16 @@
 import AppKit
 
+// The transient surface is not an application window. It can become key for
+// search and selection without activating the application or showing a title bar.
+final class TranslationFloatingPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
 final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   let emit: ([String: Any]) -> Void
-  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305), styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
-  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 88, height: 34), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let panel = TranslationFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 84, height: 32), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let content = TranslationPanelContent()
   var selected = ""
   var offered = ""
@@ -57,7 +64,13 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     super.init()
     panel.title = "Lingua · 划词翻译"
     panel.delegate = self
-    panel.level = .normal
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.isMovableByWindowBackground = true
+    panel.titleVisibility = .hidden
+    panel.level = .floating
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -97,35 +110,21 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.keepOriginal.action = #selector(keepOriginal)
     content.stop.target = self
     content.stop.action = #selector(cancel)
-    // 划词入口是一枚紧凑的胶囊：翻译符号 + 「译」。以前把圆角方形的 App 图标塞进圆形
-    // 磨砂底，出现「圆套方」的割裂感；入口不需要品牌图，只需要一眼能认出的动作。
+    // One painted surface: no material behind a second system button bezel.
     let button = TranslationTriggerButton(title: "翻译", target: self, action: #selector(acceptOffer))
-    button.frame = NSRect(x: 0, y: 0, width: 88, height: 34)
+    button.frame = NSRect(x: 0, y: 0, width: 84, height: 32)
     button.isBordered = false
-    button.font = .systemFont(ofSize: 13, weight: .semibold)
-    button.contentTintColor = TranslationPalette.accent
-    if let glyph = NSImage(systemSymbolName: "character.bubble", accessibilityDescription: "翻译") {
-      button.image = glyph.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-      button.imagePosition = .imageLeading
-      button.imageHugsTitle = true
-    }
+    button.font = .systemFont(ofSize: 13, weight: .medium)
     button.toolTip = "翻译选中内容"
     button.setAccessibilityLabel("翻译选中内容")
-    let surface = NSVisualEffectView(frame: button.frame)
-    surface.material = .popover
-    surface.state = .active
-    surface.wantsLayer = true
-    surface.layer?.cornerRadius = 12
-    surface.layer?.cornerCurve = .continuous
-    surface.layer?.masksToBounds = true
-    surface.layer?.borderWidth = 0.5
-    surface.layer?.borderColor = TranslationPalette.line.cgColor
-    surface.addSubview(button)
+    button.wantsLayer = true
+    button.layer?.cornerRadius = 10
+    button.layer?.masksToBounds = true
     trigger.setContentSize(button.frame.size)
     trigger.isOpaque = false
     trigger.backgroundColor = .clear
     trigger.hasShadow = true
-    trigger.contentView = surface
+    trigger.contentView = button
     trigger.level = .floating
     trigger.hidesOnDeactivate = false
     trigger.isReleasedWhenClosed = false
@@ -553,7 +552,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   }
   @objc func togglePinned() {
     // Pin changes stacking and dismissal only. Never move or resize the window.
-    panel.level = isPinned ? .floating : .normal
+    panel.level = .floating
     content.updatePin(isPinned)
     if isPinned { panel.orderFrontRegardless() }
   }
@@ -662,16 +661,12 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
         let item = NSMenuItem(); item.tag = index; restoreHistory(item)
       }
     case "quick_replace": if !content.replace.isHidden { replaceOutput() }
-    case "quick_workbench":
-      // Open the local workbench without putting selected/private text in URLs.
-      if let url = URL(string:"http://127.0.0.1:\(serverPort)/ui/lingua/index.html") { NSWorkspace.shared.open(url) }
     case "quick_clipboard":
       if let raw = NSPasteboard.general.string(forType:.string), !raw.isEmpty {
         offer(SelectedText(text:raw,editable:false,element:nil,fullValue:"",selectedRange:nil),explicit:true)
       }
     case "quick_drag":
-      // Native title bar owns window movement; do not synthesize input.
-      break
+      if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === panel { panel.performDrag(with: event) }
     default: return ["error":"当前系统浮窗不支持此操作"]
     }
     return [:] as [String:Any]
@@ -689,7 +684,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
       frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY-frame.height))
     }
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = content.reducedMotion ? 0 : 0.162
+      context.duration = content.reducedMotion ? 0 : 0.22
       context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2,0.78,0.24,1)
       panel.animator().setFrame(frame, display: true)
     }
@@ -715,6 +710,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     if window.isVisible { window.alphaValue = 1; window.orderFrontRegardless(); return }
     window.alphaValue = content.reducedMotion ? 1 : 0
     window.orderFrontRegardless()
+    if window === panel { window.invalidateShadow() }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = content.reducedMotion ? 0 : 0.16
       window.animator().alphaValue = 1
@@ -754,7 +750,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     hide(panel)
     content.pin.state = .off
     content.updatePin(false)
-    panel.level = .normal
+    panel.level = .floating
     if quickExpanded { quickExpanded = false; resizeForExpansion(false) }
   }
   func outsideClick() { hideTrigger(); if !isPinned { close() } }

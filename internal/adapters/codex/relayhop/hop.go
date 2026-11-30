@@ -18,6 +18,9 @@ func IsCredential(credential accountapp.Credential) bool {
 	return ok
 }
 
+// EdgeSemantic 是未能从响应体分类的 edge 5xx 标记。
+const EdgeSemantic = "edge_5xx"
+
 // EdgeStatus 是中继 hop 上可重试、但不该冷却账号的上游状态。
 func EdgeStatus(response *http.Response) bool {
 	if response == nil {
@@ -31,8 +34,11 @@ func EdgeStatus(response *http.Response) bool {
 	}
 }
 
-// LogUnavailable 记录中继 hop 的 edge 5xx，附 request id 与 Cloudflare 线索。
-func LogUnavailable(ctx context.Context, response *http.Response, surface string) {
+// LogUnavailable 记录中继 hop 的 edge 5xx，附分类、request id 与 Cloudflare 线索。
+//
+// semantic 区分对端真正的 edge 故障与「对端账号池此刻无号」；后者是可重试的容量
+// 信号，不能继续被折叠成上游不可用。
+func LogUnavailable(ctx context.Context, response *http.Response, surface, semantic string) {
 	status := 0
 	host := ""
 	cfRay := ""
@@ -43,6 +49,9 @@ func LogUnavailable(ctx context.Context, response *http.Response, surface string
 			host = response.Request.URL.Host
 		}
 	}
-	log.Printf("codex responses %s relay hop unavailable status=%d host=%s cf_ray=%s request_id=%s",
-		surface, status, host, cfRay, requestid.FromContext(ctx))
+	if semantic == "" {
+		semantic = EdgeSemantic
+	}
+	log.Printf("codex responses %s relay hop unavailable status=%d host=%s cf_ray=%s semantic=%s request_id=%s",
+		surface, status, host, cfRay, semantic, requestid.FromContext(ctx))
 }

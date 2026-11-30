@@ -77,13 +77,16 @@ func ParseConfig(raw any) (Config, error) {
 }
 
 // AccountConcurrency 按层级解析某账号/模型的并发上限。
+//
+// 显式覆盖行存在就以它为准（0 表示不限），不再回落到 Provider 默认：
+// UI 与 CLI 里「0 = 不限」是用户明确取消该层天花板，而不是"未配置"。
 func (config Config) AccountConcurrency(
 	provider string,
 	accountRef string,
 	model string,
 	limits []AccountLimit,
 ) int {
-	if value := config.AccountModelConcurrency(accountRef, model, limits); value > 0 {
+	if value, ok := config.accountModelLimit(accountRef, model, limits); ok {
 		return value
 	}
 	return config.AccountTotal(provider, accountRef, limits)
@@ -92,6 +95,8 @@ func (config Config) AccountConcurrency(
 // AccountTotal 返回账号总量的并发上限：显式账号总量 → Provider 默认 → 全局账号默认。
 //
 // 账号+模型覆盖是另一层天花板，见 AccountModelConcurrency；两者都生效时取更小者。
+// 显式覆盖行的 MaxConcurrency 可以为 0（不限），此时不能继续回落默认值，
+// 否则保存「不限」后仍会被 Provider 默认值挡下。
 func (config Config) AccountTotal(
 	provider string,
 	accountRef string,
@@ -103,7 +108,7 @@ func (config Config) AccountTotal(
 		if strings.TrimSpace(limit.AccountRef) != accountRef {
 			continue
 		}
-		if strings.TrimSpace(limit.ModelID) == "" && limit.MaxConcurrency > 0 {
+		if strings.TrimSpace(limit.ModelID) == "" {
 			return limit.MaxConcurrency
 		}
 	}
@@ -116,25 +121,34 @@ func (config Config) AccountTotal(
 	return 0
 }
 
-// AccountModelConcurrency 返回显式的 (账号, 模型) 覆盖；0 表示没有单独覆盖。
+// AccountModelConcurrency 返回显式的 (账号, 模型) 覆盖；0 表示没有单独覆盖或显式不限。
 func (config Config) AccountModelConcurrency(
 	accountRef string,
 	model string,
 	limits []AccountLimit,
 ) int {
+	value, _ := config.accountModelLimit(accountRef, model, limits)
+	return value
+}
+
+// accountModelLimit 报告是否存在 (账号, 模型) 覆盖行，并返回其并发值（0 = 不限）。
+func (config Config) accountModelLimit(
+	accountRef string,
+	model string,
+	limits []AccountLimit,
+) (int, bool) {
 	accountRef = strings.TrimSpace(accountRef)
 	model = strings.TrimSpace(model)
 	if accountRef == "" || model == "" {
-		return 0
+		return 0, false
 	}
 	for _, limit := range limits {
 		if strings.TrimSpace(limit.AccountRef) == accountRef &&
-			strings.TrimSpace(limit.ModelID) == model &&
-			limit.MaxConcurrency > 0 {
-			return limit.MaxConcurrency
+			strings.TrimSpace(limit.ModelID) == model {
+			return limit.MaxConcurrency, true
 		}
 	}
-	return 0
+	return 0, false
 }
 
 // AccountRPM 返回账号级每分钟请求上限；0 表示不限。

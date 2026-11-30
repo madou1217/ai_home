@@ -52,6 +52,9 @@ const (
 	// nativeTransportRetryBaseDelay 是首次重试前的等待，之后每次翻倍。
 	nativeTransportRetryBaseDelay = 250 * time.Millisecond
 	nativeTransportRetryMaxDelay  = time.Second
+	// relayPoolRetryAfterSeconds 是跨机 hop 报告「账号池此刻无号」时给客户端的
+	// 重试间隔。池子是容量饱和而非账号失效，只需要很短的退避。
+	relayPoolRetryAfterSeconds = 1
 )
 
 type Selection struct {
@@ -441,10 +444,23 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			var cooldownReceipt runtimecore.CooldownReceipt
 			trail.attempt(selection.AccountRef, fmt.Sprintf("http_%d", upstream.StatusCode), failure, "", attemptStarted)
 			// 跨机 aih 中继 hop 的 edge 5xx：可重试，但不写冷却、不换号放大。
+			// 对端明确报告「账号池此刻无号」（503 no_available_account）属于容量
+			// 饱和而不是链路故障：保留可重试语义，不能折叠成 502。
 			if relayhop.IsCredential(selection.Credential) && relayhop.EdgeStatus(upstream) {
 				_ = upstream.Body.Close()
-				relayhop.LogUnavailable(ctx, upstream, "http")
+				semantic := relayhop.EdgeSemantic
+				poolExhausted := false
+				if classifyErr == nil && failureErr == nil {
+					semantic = string(failure.RuntimeKind())
+					poolExhausted = failure.RuntimeKind() == runtimecore.FailurePoolExhausted
+				}
+				relayhop.LogUnavailable(ctx, upstream, "http", semantic)
 				applyCodex429ResponseHeaders(response.Header(), reqState, false, handler.Clock())
+				if poolExhausted {
+					response.Header().Set("Retry-After", strconv.Itoa(relayPoolRetryAfterSeconds))
+					handler.fail(response, trail, "remote_pool_unavailable")
+					return
+				}
 				handler.fail(response, trail, "upstream_temporarily_unavailable")
 				return
 			}

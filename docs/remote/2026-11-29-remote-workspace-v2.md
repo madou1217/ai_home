@@ -1180,3 +1180,31 @@ passed at shared tree fdaf93cd; evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0919Z/lookup-batch-final-build.log`.
 Scoped self-review and compilation fallback; independent review unavailable.
 No runtime tests, deployment or soak.
+
+### 2026-11-30 — authority-verified conditional read cache
+
+Managed leases negotiate conditionalRead. An in-memory LRU holds at most
+16 MiB of returned data and 256 exact read ranges (minimum cached payload
+4 KiB), keyed by lease, descriptor, offset and requested length. Entries
+are immutable, never written to disk or used as a replica. Every candidate
+hit still requires a live authority RPC and the normal pinned descriptor
+read with its existing before/after metadata checks. The authority hashes
+the actual returned bytes and returns unchanged only on equality of
+SHA-256, returned length, ordinary metadata and EOF. The client verifies
+the exact proof and lease before copying bytes. Changed results include
+full data and digest; malformed responses or transport failure do not
+return cached bytes. Explicit unsupported-operation responses fall back
+to fresh ordinary reads. Descriptor release, lease retirement and mount
+close clear matching data. Watch notifications are not a consistency
+prerequisite: no TTL-based stale content, no offline fallback, no mirror.
+This reduces repeated network payload, not round trips or authority disk
+reads; hashing, buffer copying and miss costs require real benchmarking.
+New counters report verified hits/misses, raw payload bytes avoided
+(not total wire bytes), and failures. Current read consistency is still
+bounded by the underlying authority's version checks, not atomic snapshots.
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+passed at shared tree 94b01378. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0937Z/conditional-read-build.log`.
+Scoped self-review and compile only; independent reviewer unavailable.
+No runtime test, deployment, soak or measured performance claim.

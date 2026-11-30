@@ -19,16 +19,20 @@ import (
 // invalidation. Only identity-matched deletion has an explicit Linux
 // kernel notification contract; the remaining remote events use invalidation.
 type WatchStatus struct {
-	LookupRPCs          atomic.Uint64
-	LookupBatches       atomic.Uint64
-	LookupBatchItems    atomic.Uint64
-	LookupCoalesced     atomic.Uint64
-	LookupBatchFailures atomic.Uint64
-	Events              atomic.Uint64
-	Resets              atomic.Uint64
-	Invalidations       atomic.Uint64
-	DeleteNotifications atomic.Uint64
-	Failures            atomic.Uint64
+	VerifiedReadHits         atomic.Uint64
+	VerifiedReadMisses       atomic.Uint64
+	VerifiedReadBytesAvoided atomic.Uint64
+	VerifiedReadFailures     atomic.Uint64
+	LookupRPCs               atomic.Uint64
+	LookupBatches            atomic.Uint64
+	LookupBatchItems         atomic.Uint64
+	LookupCoalesced          atomic.Uint64
+	LookupBatchFailures      atomic.Uint64
+	Events                   atomic.Uint64
+	Resets                   atomic.Uint64
+	Invalidations            atomic.Uint64
+	DeleteNotifications      atomic.Uint64
+	Failures                 atomic.Uint64
 }
 
 // ExperimentalWatched mounts with explicit watch negotiation and optional

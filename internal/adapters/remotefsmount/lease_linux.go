@@ -24,6 +24,8 @@ type leasedClient struct {
 	closed           bool
 	lookupBatch      bool
 	batcher          *lookupBatcher
+	conditionalRead  bool
+	cache            *verifiedReadCache
 }
 
 func (l *leasedClient) acquire(ctx context.Context) (string, error) {
@@ -47,6 +49,7 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 	}
 	l.lease = result.Lease
 	l.lookupBatch = result.LookupBatch
+	l.conditionalRead = result.ConditionalRead
 	return l.lease, nil
 }
 func (l *leasedClient) forget(id string) {
@@ -56,6 +59,10 @@ func (l *leasedClient) forget(id string) {
 		l.lease = ""
 		l.requestID = ""
 		l.lookupBatch = false
+		l.conditionalRead = false
+		if l.cache != nil {
+			l.cache.clear()
+		}
 	}
 }
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
@@ -100,6 +107,9 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 			}
 			return e
 		}
+		if op == p.OperationMountReadConditional && !l.conditionalSupported(id) {
+			return p.NewProtocolError(p.CodeUnsupportedOperation, "conditional read not negotiated")
+		}
 		if op == p.OperationMountLookupBatch && !l.batchSupported(id) {
 			return p.NewProtocolError(p.CodeUnsupportedOperation, "lookup batching not negotiated")
 		}
@@ -136,6 +146,21 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	}
 }
 func (l *leasedClient) MountRead(ctx context.Context, w, op string, in, out any) error {
+	if w == l.workspace && l.cache != nil {
+		if op == p.OperationMountRead {
+			if req, ok := in.(p.MountReadRequest); ok {
+				if result, ok := out.(*p.RemoteFSReadResult); ok {
+					return l.readVerified(ctx, req, result)
+				}
+			}
+		}
+		if op == p.OperationMountRelease {
+			if req, ok := in.(p.MountHandleRequest); ok {
+				l.cache.dropHandle(req.Handle)
+			}
+		}
+	}
+
 	if op == p.OperationMountLookup && w == l.workspace && l.batcher != nil {
 		if request, ok := in.(p.MountPathRequest); ok {
 			if result, ok := out.(*p.MountMetadata); ok {
@@ -182,6 +207,9 @@ func (l *leasedClient) renew(ctx context.Context) {
 func (l *leasedClient) close() {
 	l.mu.Lock()
 	l.closed = true
+	if l.cache != nil {
+		l.cache.clear()
+	}
 	id := l.lease
 	l.lease = ""
 	l.mu.Unlock()
@@ -206,7 +234,7 @@ func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, 
 	if root.Kind != "directory" || root.Identity == "" {
 		return nil, errors.New("invalid authority root")
 	}
-	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity}
+	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, cache: newVerifiedReadCache(status)}
 	if _, err := scoped.acquire(ctx); err != nil {
 		return nil, err
 	}

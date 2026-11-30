@@ -43,7 +43,7 @@ func leaseStale() error {
 	return p.NewProtocolError(p.CodeStaleHandle, "descriptor does not belong to this mount lease")
 }
 func (l *mountLease) view() p.MountLeaseResult {
-	return p.MountLeaseResult{LookupBatch: true, MountLeaseRef: p.MountLeaseRef{Lease: l.id}, RootIdentity: l.root, Writable: l.writable, TTLMS: p.MountLeaseTTLMS}
+	return p.MountLeaseResult{LookupBatch: true, ConditionalRead: true, MountLeaseRef: p.MountLeaseRef{Lease: l.id}, RootIdentity: l.root, Writable: l.writable, TTLMS: p.MountLeaseTTLMS}
 }
 func (m *mountLeasePlane) releaseLocked(id string, write bool) error {
 	if write {
@@ -201,7 +201,7 @@ func leaseHandleOperation(op string) (handle, write, opening, releasing bool) {
 		return false, false, true, false
 	case p.OperationMountWriteOpen:
 		return false, true, true, false
-	case p.OperationMountRead, p.OperationMountFstat:
+	case p.OperationMountReadConditional, p.OperationMountRead, p.OperationMountFstat:
 		return true, false, false, false
 	case p.OperationMountRelease:
 		return true, false, false, true

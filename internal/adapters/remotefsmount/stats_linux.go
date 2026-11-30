@@ -7,6 +7,10 @@ package remotefsmount
 // LookupBatches and LookupBatchItems count logical batches and unique
 // items, not a claim about requests actually reaching the authority.
 type MountStats struct {
+	VerifiedReadHits         uint64 `json:"verifiedReadHits"`
+	VerifiedReadMisses       uint64 `json:"verifiedReadMisses"`
+	VerifiedReadBytesAvoided uint64 `json:"verifiedReadBytesAvoided"`
+	VerifiedReadFailures     uint64 `json:"verifiedReadFailures"`
 	LookupRPCs               uint64 `json:"lookupRPCs"`
 	LookupBatches            uint64 `json:"lookupBatches"`
 	LookupBatchItems         uint64 `json:"lookupBatchItems"`
@@ -21,6 +25,7 @@ type MountStats struct {
 
 func (s *WatchStatus) Snapshot() MountStats {
 	return MountStats{
+		VerifiedReadHits: s.VerifiedReadHits.Load(), VerifiedReadMisses: s.VerifiedReadMisses.Load(), VerifiedReadBytesAvoided: s.VerifiedReadBytesAvoided.Load(), VerifiedReadFailures: s.VerifiedReadFailures.Load(),
 		LookupRPCs: s.LookupRPCs.Load(), LookupBatches: s.LookupBatches.Load(), LookupBatchItems: s.LookupBatchItems.Load(), LookupCoalesced: s.LookupCoalesced.Load(), LookupBatchFailures: s.LookupBatchFailures.Load(),
 		WatchEvents: s.Events.Load(), WatchResets: s.Resets.Load(), WatchInvalidations: s.Invalidations.Load(), WatchDeleteNotifications: s.DeleteNotifications.Load(), WatchFailures: s.Failures.Load(),
 	}

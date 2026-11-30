@@ -725,6 +725,9 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		out, err := connector.watch.Poll(ctx, in)
 		return out, remoteFSError(err)
 	}
+	if request.Operation == remoteconnector.OperationMountReadConditional {
+		return connector.readConditional(ctx, request.Payload)
+	}
 	if request.Operation == remoteconnector.OperationMountLookupBatch {
 		return connector.lookupBatch(ctx, request.Payload)
 	}

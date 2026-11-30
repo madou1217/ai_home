@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 var ErrProviderBinaryNotFound = errors.New("Provider 官方 CLI 不存在")
@@ -101,7 +103,7 @@ func discoverCodeBuddyBinary(hostHomeDir string) string {
 		candidates = append(candidates,
 			filepath.Join(home, ".local", "bin", "codebuddy"),
 			filepath.Join(home, ".local", "bin", "codebuddy.exe"),
-			filepath.Join(home, ".codebuddy", "bin", "codebuddy.exe"),
+			filepath.Join(home, providerroot.ConfigDir("codebuddy"), "bin", "codebuddy.exe"),
 		)
 	}
 	candidates = append(candidates, "/opt/homebrew/bin/codebuddy", "/usr/local/bin/codebuddy")

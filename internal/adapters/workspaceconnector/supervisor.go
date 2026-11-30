@@ -23,7 +23,7 @@ type SuperviseOptions struct {
 // failures terminate the supervisor instead of looping forever.
 func Supervise(ctx context.Context, config Config, options SuperviseOptions) error {
 	if config.EnableRemotePTY {
-		config.ptyLifetime = newPTYPlane()
+		config.ptyLifetime = newPTYPlane(config.RequireRemoteExecSandbox)
 		defer config.ptyLifetime.Close()
 	}
 	minDelay, maxDelay := options.MinBackoff, options.MaxBackoff

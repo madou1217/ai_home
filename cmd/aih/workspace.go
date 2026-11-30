@@ -89,6 +89,7 @@ type workspaceOptions struct {
 	noCommand    bool
 	agentACP     bool
 	native       bool
+	isolatedPTY  bool
 	stateDir     string
 	agentCommand string
 	help         bool
@@ -108,6 +109,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 			options.noCommand = true
 		case token == "--native":
 			options.native = true
+		case token == "--isolated-pty":
+			options.isolatedPTY = true
 		case token == "--agent-acp":
 			options.agentACP = true
 		case token == "--help" || token == "-h":
@@ -207,6 +210,9 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	if err != nil {
 		return errors.New("workspace root is invalid")
 	}
+	if options.isolatedPTY && (!options.native || options.noCommand || (goruntime.GOOS != "darwin" && goruntime.GOOS != "linux")) {
+		return errors.New("--isolated-pty requires native command execution on macOS or Linux")
+	}
 	if options.native {
 		if options.root == "" || options.agentACP || options.agentCommand != "" || (options.approval != "" && options.approval != "all") {
 			return errors.New("native connector requires explicit root and all-command approval; cannot combine with local agent ACP")
@@ -269,7 +275,7 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		DisableCommand: options.noCommand,
 		// Agent ACP is opt-in; when enabled without a custom binary, use agy.
 		ExperimentalWriteStateDir: options.stateDir,
-		EnableRemoteWatch:         options.native, EnableRemoteExec: options.native && !options.noCommand && goruntime.GOOS != "windows", RequireRemoteExecSandbox: options.native && !options.noCommand && goruntime.GOOS != "windows", EnableBinaryRead: options.native,
+		EnableRemoteWatch:         options.native, EnableRemoteExec: options.native && !options.noCommand && goruntime.GOOS != "windows", RequireRemoteExecSandbox: options.native && !options.noCommand && goruntime.GOOS != "windows", EnableBinaryRead: options.native, EnableRemotePTY: options.isolatedPTY,
 		AgentACP:     options.agentACP,
 		AgentCommand: agentCommand,
 		OnSession: func(session connectorclient.Session) error {
@@ -470,7 +476,7 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace approvals ls|approve|deny <workspaceId> [approvalId] [--server <profile>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace watch --help  (JSON cursor stream, rescan on reset)")
 	_, _ = fmt.Fprintln(output, "  aih workspace native --help  (explicit AWS native AGY session)")
-	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE")
+	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE [--isolated-pty]")
 	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")
 	_, _ = fmt.Fprintln(output, "  connect 只暴露显式选中的本地目录；不启动任何 Provider、模型或 Agent。")

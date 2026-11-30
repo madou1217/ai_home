@@ -51,7 +51,7 @@ type Config struct {
 	// by the local machine owner and runs with that user's own authority.
 	DisableCommand bool
 	// ExperimentalWriteStateDir opts in to a separately enrolled laboratory write plane.
-	// No production CLI exposes this option. It must be private and outside Root.
+	// Explicit native CLI enrollment is required. It must be private and outside Root.
 	ExperimentalWriteStateDir string
 	EnableRemoteWatch         bool
 	EnableBinaryRead          bool
@@ -63,7 +63,9 @@ type Config struct {
 	// chooses AgentCommand; the Server may only ask for a cwd inside Root.
 	AgentACP     bool
 	AgentCommand string
-	OnSession    func(Session) error
+	// OnSession persists the authenticated identity before local plane setup.
+	// It does not imply readiness; use SuperviseOptions.OnReady for that.
+	OnSession func(Session) error
 }
 
 type Session struct {
@@ -134,11 +136,13 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if strings.TrimSpace(config.Token) == "" {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidToken, "workspace connector token is required")
 	}
-	ws, _, err := websocket.Dial(ctx, connectURL, &websocket.DialOptions{
+	dialCtx, cancelDial := context.WithTimeout(ctx, 15*time.Second)
+	ws, _, err := websocket.Dial(dialCtx, connectURL, &websocket.DialOptions{
 		HTTPClient:      &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		CompressionMode: websocket.CompressionDisabled,
 		HTTPHeader:      http.Header{"User-Agent": []string{"aih-workspace-connector"}},
 	})
+	cancelDial()
 	if err != nil {
 		return nil, fmt.Errorf("connect workspace connector: %w", err)
 	}
@@ -153,9 +157,13 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	}
 	remoteExecEnabled := config.EnableRemoteExec && experimental && mountSupported && !config.DisableCommand
 	if config.RequireRemoteExecSandbox {
-		if !remoteExecEnabled || config.EnableRemotePTY {
+		if !remoteExecEnabled {
 			closeOnError()
-			return nil, errors.New("isolated command execution requires native remote exec without unrestricted PTY")
+			return nil, errors.New("isolated command execution requires native remote exec")
+		}
+		if config.EnableRemotePTY && (config.ptyLifetime == nil || !config.ptyLifetime.isolated) {
+			closeOnError()
+			return nil, errors.New("isolated execution cannot use an unrestricted PTY supervisor")
 		}
 		if _, err := sandboxLauncher(); err != nil {
 			closeOnError()
@@ -225,12 +233,37 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if connectorID == "" {
 		connectorID = strings.TrimSpace(config.ConnectorID)
 	}
+	// The local declaration is also an authorization ceiling: a remote
+	// server cannot re-enable legacy shell/write or ACP on a native-only
+	// connector by returning a broader hello acceptance.
+	granted := remoteconnector.IntersectCapabilities(capabilities, accepted.Capabilities)
+	if len(granted.NamesOrDerived()) == 0 {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "no locally authorized connector capability")
+	}
 	session := Session{
 		SessionID: accepted.SessionID, WorkspaceID: accepted.WorkspaceID,
 		ConnectorID: connectorID, SessionToken: token,
 		Endpoint: config.Endpoint, Root: files.sandbox.root,
 		Label: config.Label, Platform: runtime.GOOS,
-		Capabilities: remoteconnector.NormalizeCapabilities(accepted.Capabilities),
+		Capabilities: granted,
+	}
+	// Enrollment codes are single-use. Save the authenticated binding before
+	// opening local planes, which may fail (lease, permissions, journal, watch).
+	// Never report readiness until all those planes have initialized.
+	if config.WorkspaceID != "" && (session.WorkspaceID != config.WorkspaceID || (config.ConnectorID != "" && session.ConnectorID != config.ConnectorID)) {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server changed the saved connector identity")
+	}
+	if session.SessionToken == "" || session.ConnectorID == "" || (config.WorkspaceID == "" && accepted.SessionToken == "") {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "missing durable connector identity")
+	}
+	if config.OnSession != nil {
+		if err := config.OnSession(session); err != nil {
+			closeOnError()
+			return nil, fmt.Errorf("persist workspace connector session: %w", err)
+		}
 	}
 	var mount *remotefs.Authority
 	if session.Capabilities.RemoteFSMount {
@@ -354,27 +387,9 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			cleanup()
 			return nil, errors.New("missing PTY root identity")
 		}
-		if err = config.ptyLifetime.bind(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity); err != nil {
+		if err = config.ptyLifetime.bind(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity, files.sandbox.root); err != nil {
 			cleanup()
 			return nil, err
-		}
-	}
-	if config.OnSession != nil {
-		if err := config.OnSession(session); err != nil {
-			closeOnError()
-			if mount != nil {
-				mount.Close()
-			}
-			if writer != nil {
-				_ = writer.Close()
-			}
-			if watch != nil {
-				watch.Close()
-			}
-			if remoteExec != nil {
-				remoteExec.Close()
-			}
-			return nil, fmt.Errorf("persist workspace connector session: %w", err)
 		}
 	}
 	var agentACP *agentACPManager

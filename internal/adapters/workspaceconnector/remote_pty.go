@@ -23,12 +23,13 @@ const ptyInputLimit = 4096
 // ptyPlane belongs to Supervise, not a WebSocket session. Reconnecting
 // preserves the terminal and output cursor while a process restart does not.
 type ptyPlane struct {
-	mu      sync.Mutex
-	scope   string
-	log     *journal.Journal
-	service *terminalsession.Service
-	items   map[string]*remotePTY
-	closed  bool
+	mu       sync.Mutex
+	scope    string
+	log      *journal.Journal
+	service  *terminalsession.Service
+	items    map[string]*remotePTY
+	closed   bool
+	isolated bool
 }
 type remotePTY struct {
 	mu          sync.Mutex
@@ -46,13 +47,13 @@ type remotePTY struct {
 	inputFailed bool
 }
 
-func newPTYPlane() *ptyPlane {
-	return &ptyPlane{items: make(map[string]*remotePTY), service: terminalsession.NewService(pty.NewStarter(), terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})}
+func newPTYPlane(isolated bool) *ptyPlane {
+	return &ptyPlane{items: make(map[string]*remotePTY), isolated: isolated}
 }
-func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root string) error {
+func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root, rootPath string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	scope := workspace + "\x00" + root
+	scope := workspace + "\x00" + root + "\x00" + rootPath
 	if t.closed {
 		return errors.New("PTY supervisor closed")
 	}
@@ -70,6 +71,15 @@ func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root string) e
 	if err != nil {
 		return err
 	}
+	var starter pty.Starter = pty.NewStarter()
+	if t.isolated {
+		starter, err = newIsolatedPTYStarter(rootPath, root, stateDir)
+		if err != nil {
+			_ = log.Close()
+			return err
+		}
+	}
+	t.service = terminalsession.NewService(starter, terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})
 	t.log, t.scope = log, scope
 	return nil
 }
@@ -80,7 +90,9 @@ func (t *ptyPlane) Close() {
 		return
 	}
 	t.closed = true
-	t.service.Shutdown()
+	if t.service != nil {
+		t.service.Shutdown()
+	}
 	if t.log != nil {
 		_ = t.log.Close()
 	}

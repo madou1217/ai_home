@@ -1,47 +1,94 @@
-/* Revision-based popup state; no selected text or credentials persisted. */
+/* V3 interaction controller. The native request and window state remain authoritative. */
 (()=>{
  const invoke=(cmd,args={})=>window.__TAURI__.core.invoke(cmd,args),$=id=>document.getElementById(id),surface=$('surface');
  const reduced=matchMedia('(prefers-reduced-motion: reduce)'),dark=matchMedia('(prefers-color-scheme: dark)');
- const labels={'zh-Hans':'简体中文','zh-Hant':'繁體中文',en:'English',ja:'日本語',ko:'한국어',fr:'Français',de:'Deutsch',es:'Español',ru:'Русский'};
- let state=null,timer=0,fetching=false,pending=false,closing=0,copyTimer=0;
+ const labels={auto:'自动检测','zh-Hans':'简体中文','zh-Hant':'繁體中文',en:'English',ja:'日本語',ko:'한국어',fr:'Français',de:'Deutsch',es:'Español',ru:'Русский'};
+ const paths={chevron:'<path d="m6 9 6 6 6-6"/>',pin:'<path d="m9 3 6 0 0 5 3 4v2H6v-2l3-4zM12 14v7"/>',expand:'<path d="m8 4-4 0v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',collapse:'<path d="M4 8h4V4m12 4h-4V4M8 20v-4H4m12 4v-4h4"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',speak:'<path d="M3 9v6h4l5 4V5L7 9zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',check:'<path d="m5 12 4 4 10-10"/>',shield:'<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6zM9 12l2 2 4-5"/>',network:'<path d="M3 9a15 15 0 0 1 18 0M6 12a10 10 0 0 1 12 0m-9 3a5 5 0 0 1 6 0M12 19h.01"/>'};
+ const icon=name=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+paths[name]+'</svg>';
+ for(const name of ['pin','expand','close','speak'])$(name).innerHTML=icon(name);
+ let state=null,timer=0,fetching=false,pending=false,closing=-1,copyTimer=0,mode='both',menu=null,layoutBusy=false,opened=false;
  function appearance(){if(!state)return;document.documentElement.classList.toggle('dark',state.theme==='dark'||state.theme==='system'&&dark.matches);document.documentElement.dataset.motion=state.motion==='system'?(reduced.matches?'reduced':'full'):state.motion;}
  reduced.addEventListener('change',appearance);dark.addEventListener('change',appearance);
  function put(el,value){if(el.textContent!==value)el.textContent=value;}
+ function label(el,value){if(el.dataset.label===value)return;el.dataset.label=value;el.replaceChildren(document.createTextNode(value));el.insertAdjacentHTML('beforeend',icon('chevron'));}
+ function stopSpeech(){if('speechSynthesis'in window)speechSynthesis.cancel();}
+ function render(){
+  const s=state;if(!s?.visible)return;
+  const busy=['loading','streaming'].includes(s.status),failure=s.status==='error'&&!s.output,permission=failure&&!s.source&&s.permission==='required';
+  label($('from'),labels[s.from]||s.from||labels.auto);label($('to'),labels[s.target]||s.target);
+  label($('model'),s.model||'AIH · 自动');
+  $('from').disabled=$('to').disabled=$('model').disabled=!s.source;
+  surface.classList.toggle('expanded',!!s.expanded);$('advanced').inert=!s.expanded;
+  $('expand').setAttribute('aria-expanded',String(!!s.expanded));$('expand').setAttribute('aria-label',s.expanded?'收起':'展开');$('expand').innerHTML=icon(s.expanded?'collapse':'expand');
+  $('pin').classList.toggle('on',s.pinned);$('pin').setAttribute('aria-pressed',String(!!s.pinned));$('pin').title=s.pinned?'取消固定':'固定浮窗';
+  $('original').hidden=!s.source||mode==='result';$('original').classList.toggle('only',mode==='source');put($('original'),s.source||'');
+  const result=$('result'),content=$('content'),nearBottom=content.scrollHeight-content.scrollTop-content.clientHeight<24;
+  result.hidden=mode==='source'||failure;result.style.fontSize=Math.max(12,Math.min(20,s.font||17))+'px';
+  put(result,s.output||(busy?'正在翻译…':s.status==='cancelled'?'已停止':''));
+  result.classList.toggle('empty',!s.output);result.classList.toggle('streaming',busy&&!!s.output);if(busy&&nearBottom)content.scrollTop=content.scrollHeight;
+  $('error').hidden=!failure;
+  if(failure){
+   $('errorIcon').innerHTML=icon(permission?'shield':'network');put($('errorTitle'),permission?'需要辅助功能权限':s.source?'暂时无法完成翻译':'无法读取选区');
+   put($('errorBody'),s.message||'请重新触发翻译。');put($('recover'),permission?'去授权':s.source?'重试':'翻译剪贴板');$('fallback').hidden=!permission;
+  }
+  put($('message'),failure?'':s.message||'');
+  put($('status'),({loading:'正在连接',streaming:'正在翻译',done:'已完成',error:'未完成',cancelled:'已停止'})[s.status]||'');
+  $('dot').className='dot '+(busy?'busy':s.status);$('stop').hidden=!busy;$('retry').hidden=busy||!s.source||failure||!['error','cancelled'].includes(s.status);
+  $('copy').disabled=!s.output;$('workbench').disabled=!s.source;$('speak').disabled=!s.output||!('speechSynthesis'in window);
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===mode)));
+ }
  function apply(s){
-  const changed=state?.revision!==s.revision;state=s;appearance();clearTimeout(timer);
-  if(!s.visible){closing=0;surface.className='';return;}
-  if(changed){closing=0;clearTimeout(copyTimer);put($('copy'),'复制');surface.className='steady';surface.style.removeProperty('opacity');}
+  const changed=state?.revision!==s.revision,wasOpen=opened;state=s;appearance();clearTimeout(timer);
+  if(!s.visible){opened=false;closing=-1;menuClose();stopSpeech();surface.className='floating';return;}
+  if(changed){closing=-1;menuClose();stopSpeech();clearTimeout(copyTimer);put($('copy'),'复制');if(!wasOpen)mode=s.original?'both':'result';}
   if(closing===s.revision)return;
-  put($('target'),'自动检测 → '+(labels[s.target]||s.target));
-  $('original').hidden=!s.original||!s.source;put($('original'),s.source||'');
-  const active=['loading','streaming'].includes(s.status),result=$('result');
-  result.style.fontSize=Math.max(12,Math.min(20,s.font||14))+'px';
-  const nearBottom=result.scrollHeight-result.scrollTop-result.clientHeight<24;
-  put(result,s.output||(active?'正在翻译…':s.status==='error'?'暂未取得译文':s.status==='cancelled'?'已停止':''));
-  result.classList.toggle('empty',!s.output);if(nearBottom)result.scrollTop=result.scrollHeight;
-  put($('message'),s.message||'');put($('status'),({loading:'正在连接',streaming:'正在翻译',done:'已完成',error:'请求失败',cancelled:'已停止'})[s.status]||'');
-  $('dot').className=active?'busy':s.status;$('stop').hidden=!active;$('retry').hidden=active||!s.source||!['error','cancelled'].includes(s.status);
-  $('copy').disabled=!s.output;$('workbench').disabled=!s.source;
-  if(changed){const revision=s.revision;let shown=false;const present=()=>{if(shown||state?.revision!==revision||closing===revision)return;shown=true;invoke('quick_present',{revision}).then(()=>{if(state?.revision===revision&&closing!==revision){surface.className='enter';}}).catch(report);};requestAnimationFrame(present);setTimeout(present,160);}
-  if(active)timer=setTimeout(refresh,65);
+  opened=true;render();
+  if(changed){const revision=s.revision;surface.classList.add('steady');{
+    let shown=false;const present=()=>{if(shown||state?.revision!==revision||closing===revision)return;shown=true;invoke('quick_present',{revision}).then(()=>{if(state?.revision===revision&&closing!==revision&&!wasOpen){surface.classList.remove('steady','exit');surface.classList.add('enter');}}).catch(report);};requestAnimationFrame(present);setTimeout(present,160);
+  }surface.classList.remove('exit');}
+  if(['loading','streaming'].includes(s.status))timer=setTimeout(refresh,65);
  }
  function report(e){put($('message'),String(e?.message||e));}
  async function refresh(){
   if(fetching){pending=true;return;}fetching=true;
-  try{apply(await invoke('quick_snapshot'));}catch(e){report(e);}
+  try{apply(await invoke('quick_snapshot'));}catch(e){report(e);if(opened)timer=setTimeout(refresh,300);}
   finally{fetching=false;if(pending){pending=false;queueMicrotask(refresh);}}
  }
- async function close(){if(!state?.visible||closing===state.revision)return;const revision=state.revision;closing=revision;clearTimeout(timer);
-  // Cancel immediately; the visual exit is independent of network teardown.
+ function command(cmd,args={}){return invoke(cmd,{revision:state.revision,...args}).then(refresh).catch(report);}
+ async function close(){if(!state?.visible||closing===state.revision)return;const revision=state.revision;closing=revision;menuClose();stopSpeech();clearTimeout(timer);
   void invoke('quick_cancel',{revision}).catch(()=>{});
   const delay=document.documentElement.dataset.motion==='off'?0:document.documentElement.dataset.motion==='reduced'?80:120;
-  surface.className='exit';if(delay)await new Promise(r=>setTimeout(r,delay));
-  if(state?.revision===revision){try{await invoke('quick_hide',{revision});}catch(e){report(e);closing=0;surface.className='steady';}}
+  surface.classList.remove('enter','steady');surface.classList.add('exit');if(delay)await new Promise(r=>setTimeout(r,delay));
+  if(state?.revision===revision){try{await invoke('quick_hide',{revision});await refresh();}catch(e){report(e);closing=-1;surface.classList.remove('exit');surface.classList.add('steady');}}
  }
- $('close').onclick=close;document.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();void close();}});
- $('stop').onclick=()=>invoke('quick_cancel',{revision:state.revision}).then(refresh).catch(report);
- $('retry').onclick=()=>invoke('quick_retry',{revision:state.revision}).catch(report);
- $('workbench').onclick=()=>invoke('quick_workbench',{revision:state.revision}).catch(report);
+ function menuClose(focus=false){if(!menu)return;const {el,anchor}=menu;menu=null;el.remove();anchor.setAttribute('aria-expanded','false');anchor.removeAttribute('aria-controls');if(focus)anchor.focus({preventScroll:true});}
+ function openMenu(anchor,options,current,onPick){
+  if(menu?.anchor===anchor){menuClose(true);return;}menuClose();
+  const el=document.createElement('div');el.className='menu';const input=document.createElement('input');input.placeholder='搜索…';input.setAttribute('aria-label','搜索选项');
+  const list=document.createElement('div');list.className='menu-list';list.setAttribute('role','listbox');list.id='quick-options';el.append(input,list);
+  function draw(){list.replaceChildren();for(const item of options.filter(x=>x.label.toLowerCase().includes(input.value.toLowerCase()))){const b=document.createElement('button');b.setAttribute('role','option');b.setAttribute('aria-selected',String(item.id===current));b.textContent=item.label;if(item.id===current)b.insertAdjacentHTML('beforeend',icon('check'));b.onclick=()=>{menuClose(true);onPick(item);};list.append(b);}if(!list.children.length){const p=document.createElement('div');p.className='menu-empty';p.textContent='没有匹配项';list.append(p);}}
+  input.addEventListener('input',draw);draw();surface.append(el);
+  const a=anchor.getBoundingClientRect(),p=surface.getBoundingClientRect(),below=p.bottom-a.bottom-8,above=a.top-p.top-8,up=below<130&&above>below;
+  el.style.maxHeight=Math.max(70,up?above:below)+'px';el.style.width=Math.min(p.width-12,anchor===$('model')?300:190)+'px';el.style.left=Math.max(5,Math.min(p.width-el.offsetWidth-5,a.left-p.left))+'px';
+  el.style.top=(up?Math.max(4,a.top-p.top-el.offsetHeight-4):a.bottom-p.top+4)+'px';menu={el,anchor};anchor.setAttribute('aria-expanded','true');anchor.setAttribute('aria-controls',list.id);input.focus();
+  el.addEventListener('keydown',e=>{const all=[...list.querySelectorAll('button')],i=all.indexOf(document.activeElement);if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();all[e.key==='Home'?0:e.key==='End'?all.length-1:e.key==='ArrowDown'?Math.min(all.length-1,i+1):Math.max(0,i-1)]?.focus();}if(e.key==='Enter'&&document.activeElement===input){e.preventDefault();all[0]?.click();}if(e.key==='Tab')menuClose();});
+ }
+ const languageOptions=Object.entries(labels).map(([id,label])=>({id,label}));
+ $('from').onclick=()=>openMenu($('from'),languageOptions,state.from,item=>command('quick_choose',{choice:{from:item.id}}));
+ $('to').onclick=()=>openMenu($('to'),languageOptions.filter(x=>x.id!=='auto'),state.target,item=>command('quick_choose',{choice:{target:item.id}}));
+ $('model').onclick=()=>{const options=[{id:'',label:'AIH · 自动',model:'',provider:''},...(state.models||[]).map(m=>({...m,id:JSON.stringify([m.model,m.provider]),label:m.model+(m.label?' · '+m.label:'')}))];openMenu($('model'),options,state.model?JSON.stringify([state.model,state.provider]):'',item=>command('quick_choose',{choice:{model:item.model,provider:item.provider}}));};
+ $('pin').onclick=()=>command('quick_pin',{pinned:!state.pinned});
+ $('expand').onclick=async()=>{if(layoutBusy||!state?.visible)return;layoutBusy=true;menuClose();const rev=state.revision,expanded=!state.expanded;try{if(!expanded){surface.classList.remove('expanded');$('advanced').inert=true;const ms=document.documentElement.dataset.motion==='off'?0:document.documentElement.dataset.motion==='reduced'?90:220;if(ms)await new Promise(r=>setTimeout(r,ms));}if(state.revision===rev)await command('quick_layout',{expanded});}finally{layoutBusy=false;}};
+ $('drag').addEventListener('pointerdown',e=>{if(e.button===0&&!e.target.closest('button'))invoke('quick_drag').catch(report);});
+ $('close').onclick=close;document.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(menu)menuClose(true);else void close();}});
+ document.addEventListener('pointerdown',e=>{if(menu&&!menu.el.contains(e.target)&&!menu.anchor.contains(e.target))menuClose();});
+ window.addEventListener('resize',()=>menuClose());
+ window.addEventListener('blur',()=>menuClose());
+ $('stop').onclick=()=>command('quick_cancel');$('retry').onclick=()=>command('quick_retry');$('workbench').onclick=()=>command('quick_workbench');
+ $('recover').onclick=()=>{if(!state.source&&state.permission==='required')invoke('quick_authorize').catch(report);else if(state.source)command('quick_retry');else invoke('quick_clipboard').catch(report);};
+ $('fallback').onclick=()=>invoke('quick_clipboard').catch(report);
  $('copy').onclick=async()=>{const revision=state.revision;try{await invoke('clipboard_write',{text:state.output});if(state.revision!==revision)return;put($('copy'),'已复制');clearTimeout(copyTimer);copyTimer=setTimeout(()=>put($('copy'),'复制'),1000);}catch(e){report(e);}};
+ $('speak').onclick=()=>{try{stopSpeech();const u=new SpeechSynthesisUtterance(state.output);u.lang=({'zh-Hans':'zh-CN','zh-Hant':'zh-TW',ja:'ja-JP',en:'en-US',ko:'ko-KR'})[state.target]||state.target;u.onerror=()=>report('当前系统朗读服务不可用');speechSynthesis.speak(u);}catch(e){report(e);}};
+ document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{mode=b.dataset.view;render();});
  window.LinguaQuick={refresh};void refresh();
 })();

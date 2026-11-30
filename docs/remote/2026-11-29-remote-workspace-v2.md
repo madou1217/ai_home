@@ -2035,3 +2035,56 @@ helper builds passed on shared tree 149209d6. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1444Z/pty-lease-final-build.log`.
 Scoped self-review and compilation fallback; independent reviewer
 unavailable. No real-host functional validation, deployment or soak.
+
+### 2026-11-30 — managed Harness PTY lease integration
+
+Integrate authority leases into AuthorityPTYHost's actual durable
+owned-terminal launch path. Bind the mounted root and PTY journal
+from existing ownership admission. Before returning a new owned
+terminal, inspect its live identity, require generation zero and
+pristine input/output cursor, acquire a fresh random lease and
+validate generation one and TTL. No downgrade to unleased operations
+on a peer without lease support. Non-owned legacy terminal hosts
+retain their historical behavior. All owned Read/Write/Resize use
+the versioned leased operations through the existing bounded
+transport retries. The common host is independent of provider; the
+existing AGY task PTY bridge is a concrete consumer.
+
+A lifetime-bound 8-second heartbeat renews the same lease while
+the terminal is idle, with the existing 15-second RPC budget.
+Never automatically reacquire a different generation. Invalid
+identity, failed renewal, incomplete output or uncertain input
+stops that handle; exact original launch ownership remains retained.
+Natural exit may be observed while output is still buffered, so
+continue allowing output drain when the transcript is complete.
+Close cancels heartbeat and waits for its completion within the
+caller budget before performing exact owned cancellation and
+durable receipt retirement. This is intentionally NOT a transfer
+of ownership to the standalone attachment controller. No automatic
+adoption of surviving terminals after Harness restart.
+
+Preserve uncertain launch attempts across transport retries: a
+later explicit rejection cannot establish that an earlier dispatch
+never launched. Do not request another approval when a prior
+attempt is unresolved. The original launch receipt is retained
+until exact cancellation or reconciliation proves closure.
+The interactive command bridge now sends buffered output first,
+then confirms terminal closure and ownership release before
+sending the final successful completion frame. A failure retains
+the receipt and returns explicit incomplete completion.
+
+The current automatic heartbeat is for managed owned terminals
+only; standalone attachment still renews on explicit operations.
+A lease is not an independent administrative ownership principal:
+exact cancellation remains a management path, so an external
+controller must not adopt a terminal still owned by a harness.
+Durable handoff, provider terminal-ID mapping, persistent
+output-consumption checkpoints inside Harness, and restoration
+after process restart remain open. No lifetime extension,
+security-gate relaxation, deployment, functional test or soak.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper builds passed at c1575df7 shared tree. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1532Z/harness-pty-lease-final-build.log`.
+Scoped self-review and compilation fallback; independent reviewer
+unavailable.

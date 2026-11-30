@@ -111,6 +111,7 @@ func attachPTYOwnership(ctx context.Context, terminals *AuthorityTerminalHost, h
 	}
 	h.ownership = owner
 	h.ptyJournal = identity.Journal
+	h.ptyRootIdentity = identity.RootIdentity
 	for _, record := range records {
 		if err = h.cancelOwned(ctx, record.Request); err != nil {
 			return fmt.Errorf("recover PTY %s: %w", record.Request.ID, err)

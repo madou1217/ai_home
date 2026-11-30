@@ -30,7 +30,7 @@ type AuthorityPTYHost struct {
 	mu                                sync.Mutex
 	items                             map[*AuthorityPTY]struct{}
 	ownership                         ptyOwnership
-	ptyJournal                        string
+	ptyJournal, ptyRootIdentity       string
 	ownershipMu                       sync.Mutex
 	ownershipFailed, ownershipRetired bool
 }
@@ -45,6 +45,7 @@ type AuthorityPTY struct {
 	sequence                 uint64
 	failed, closing, exited  atomic.Bool
 	confirmed                bool // protected by closeMu
+	heartbeatDone            chan struct{}
 }
 
 func NewAuthorityPTYHost(ctx context.Context, host *AuthorityTerminalHost, rpc PTYRPC) (*AuthorityPTYHost, error) {
@@ -135,10 +136,17 @@ func (h *AuthorityPTYHost) openPrepared(ctx context.Context, r p.RemoteExecStart
 	h.items[s] = struct{}{}
 	h.mu.Unlock()
 	maybeLaunched, err := h.openRPC(scoped, r, size)
+	if err == nil && request.AuthorityJournal != "" {
+		err = s.acquireInitialLease(scoped)
+	}
 	if err == nil {
 		err = scoped.Err()
 	}
 	if err == nil {
+		if s.ref.Generation != 0 {
+			s.heartbeatDone = make(chan struct{})
+			go s.renewLease()
+		}
 		return s, nil
 	}
 	// The launch UUID is allocated before dispatch. An uncertain launch
@@ -176,7 +184,11 @@ func (s *AuthorityPTY) Read(ctx context.Context, wait time.Duration) (workspacee
 	defer stop()
 	request := p.PTYReadRequest{PTYRef: s.ref, Offset: s.offset, WaitMS: int(wait.Milliseconds())}
 	var result p.PTYReadResult
-	if err := s.owner.call(scoped, p.OperationPTYRead, request, &result); err != nil {
+	if err := s.owner.call(scoped, s.ioOperation(p.OperationPTYRead, p.OperationPTYLeaseRead), request, &result); err != nil {
+		if s.ref.Generation != 0 && p.ErrorCode(err) == p.CodeVersionConflict {
+			s.failed.Store(true)
+			s.cancel()
+		}
 		return frame, err
 	}
 	if err := scoped.Err(); err != nil {
@@ -221,7 +233,7 @@ func (s *AuthorityPTY) Write(ctx context.Context, data []byte) error {
 	// Retry the same sequence and bytes only. A caller never allocates
 	// another sequence if acknowledgement remains uncertain.
 	request := p.PTYInputRequest{PTYRef: s.ref, Sequence: sequence, Data: append([]byte(nil), data...)}
-	if err := s.owner.call(scoped, p.OperationPTYInput, request, nil); err != nil {
+	if err := s.owner.call(scoped, s.ioOperation(p.OperationPTYInput, p.OperationPTYLeaseInput), request, nil); err != nil {
 		s.failed.Store(true)
 		return errors.Join(p.NewProtocolError(p.CodeRemoteExecUnresolved, "authority PTY input outcome uncertain"), err)
 	}
@@ -245,7 +257,7 @@ func (s *AuthorityPTY) Resize(ctx context.Context, size workspaceexec.PTYSize) e
 	if err := scoped.Err(); err != nil {
 		return err
 	}
-	if err := s.owner.call(scoped, p.OperationPTYResize, p.PTYResizeRequest{PTYRef: s.ref, Rows: size.Rows, Cols: size.Cols}, nil); err != nil {
+	if err := s.owner.call(scoped, s.ioOperation(p.OperationPTYResize, p.OperationPTYLeaseResize), p.PTYResizeRequest{PTYRef: s.ref, Rows: size.Rows, Cols: size.Cols}, nil); err != nil {
 		s.failed.Store(true)
 		return err
 	}
@@ -258,6 +270,13 @@ func (s *AuthorityPTY) Close(ctx context.Context) error {
 	defer s.closeMu.Unlock()
 	if s.confirmed {
 		return nil
+	}
+	if s.heartbeatDone != nil {
+		select {
+		case <-s.heartbeatDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	// An unavailable/stale response is not a confirmed process exit.
 	// Retain this exact object for cleanup retries; never open another

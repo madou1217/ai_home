@@ -19,10 +19,17 @@ type PTYRPC interface {
 }
 
 func (h *AuthorityPTYHost) call(ctx context.Context, op string, in, out any) error {
+	_, err := h.callObserved(ctx, op, in, out)
+	return err
+}
+
+// A later rejection cannot erase an earlier uncertain dispatch.
+func (h *AuthorityPTYHost) callObserved(ctx context.Context, op string, in, out any) (bool, error) {
+	ambiguous := false
 	switch op {
-	case p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYOpenIsolated, p.OperationPTYStatus, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
+	case p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYOpenIsolated, p.OperationPTYStatus, p.OperationPTYLeaseAcquire, p.OperationPTYLeaseStatus, p.OperationPTYLeaseRead, p.OperationPTYLeaseInput, p.OperationPTYLeaseResize, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
 	default:
-		return errors.New("operation outside isolated authority PTY")
+		return false, errors.New("operation outside isolated authority PTY")
 	}
 	budget, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -30,22 +37,23 @@ func (h *AuthorityPTYHost) call(ctx context.Context, op string, in, out any) err
 	for {
 		err := h.rpc.PTY(budget, h.host.workspace, op, in, out)
 		if err == nil {
-			return nil
+			return ambiguous, nil
 		}
 		if budget.Err() != nil {
-			return err
+			return ambiguous || !definitePTYRejection(err), err
 		}
 		var ne net.Error
 		switch p.ErrorCode(err) {
 		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
 		default:
 			if !errors.As(err, &ne) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				return err
+				return ambiguous || !definitePTYRejection(err), err
 			}
 		}
+		ambiguous = true
 		select {
 		case <-budget.Done():
-			return err
+			return ambiguous, err
 		case <-time.After(delay):
 		}
 		delay = min(2*delay, time.Second)
@@ -69,8 +77,11 @@ func (h *AuthorityPTYHost) openRPC(ctx context.Context, r p.RemoteExecStartReque
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	err := h.call(ctx, op, req, &out)
+	uncertain, err := h.callObserved(ctx, op, req, &out)
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
+		if uncertain {
+			return true, errors.Join(p.NewProtocolError(p.CodeRemoteExecUnresolved, "prior PTY launch attempt uncertain"), err)
+		}
 		var list p.ListApprovalsResult
 		if err = h.host.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
 			return false, err
@@ -101,10 +112,10 @@ func (h *AuthorityPTYHost) openRPC(ctx context.Context, r p.RemoteExecStartReque
 			return false, p.NewProtocolError(p.CodeApprovalDenied, "isolated PTY denied")
 		}
 		req.ApprovalID = approval.ID
-		err = h.call(ctx, op, req, &out)
+		uncertain, err = h.callObserved(ctx, op, req, &out)
 	}
 	if err != nil {
-		return !definitePTYRejection(err), err
+		return uncertain || !definitePTYRejection(err), err
 	}
 	if out.ID != ref.ID || !out.Isolated {
 		return true, errors.New("isolated PTY identity or isolation mismatch")

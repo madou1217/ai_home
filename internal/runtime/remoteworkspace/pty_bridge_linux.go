@@ -104,10 +104,16 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 		fail("Mac isolated PTY launch rejected or unresolved (" + p.ErrorCode(err) + ")")
 		return
 	}
-	defer func() {
+	released := false
+	release := func() error {
 		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
 		defer stop()
-		_ = terminal.Close(cleanup)
+		return terminal.Close(cleanup)
+	}
+	defer func() {
+		if !released {
+			_ = release()
+		}
 	}()
 	if err = send(bridgePTYOutput{Ready: true}); err != nil {
 		return
@@ -154,12 +160,19 @@ func (b *NativeCommandBridge) servePTY(parent context.Context, c *net.UnixConn, 
 		if ctx.Err() != nil {
 			break
 		}
-		if len(out.Data) > 0 || out.Exited {
-			if err = send(bridgePTYOutput{Data: out.Data, Done: out.Exited, ExitCode: out.ExitCode}); err != nil {
+		if len(out.Data) > 0 {
+			if err = send(bridgePTYOutput{Data: out.Data}); err != nil {
 				return
 			}
 		}
 		if out.Exited {
+			cancel()
+			if err = release(); err != nil {
+				fail("isolated PTY termination or ownership release unconfirmed")
+				return
+			}
+			released = true
+			_ = send(bridgePTYOutput{Done: true, ExitCode: out.ExitCode})
 			return
 		}
 	}

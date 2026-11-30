@@ -151,7 +151,7 @@ func TestProviderDescriptorsAndConfigPersistence(t *testing.T) {
 	for _, s := range statuses {
 		if s.ID == "deepl" {
 			foundDeepL = true
-			if !s.Configured || !s.Executable {
+			if !s.Configured || s.Executable {
 				t.Fatalf("deepl status unexpected: %+v", s)
 			}
 		}

@@ -3,6 +3,7 @@ package workspaceconnector
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -21,82 +22,163 @@ import (
 // enforces the timeout and records the final status for later watch calls.
 func RunJobRunner(dir string) error {
 	meta, err := readJSONMeta(filepath.Join(dir, "meta.json"))
-	if err != nil || strings.TrimSpace(meta.Command) == "" || strings.TrimSpace(meta.Cwd) == "" {
+	if err != nil || (strings.TrimSpace(meta.Command) == "" && strings.TrimSpace(meta.Executable) == "") || strings.TrimSpace(meta.Cwd) == "" {
 		return errors.New("job metadata is unavailable")
 	}
+	structured := meta.Executable != ""
+	if meta.ControlVersion < 0 || meta.ControlVersion > 1 {
+		return errors.New("unsupported job control version")
+	}
+	owned := structured || meta.ControlVersion == 1
+	if owned {
+		if !validJobID(meta.ID) || filepath.Base(dir) != meta.ID || !filepath.IsAbs(dir) {
+			return errors.New("invalid structured runner scope")
+		}
+		if err = claimStructuredRunner(dir); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteconnector.JobTimeout(meta.TimeoutMS))
+	defer cancel()
+	var interrupted atomic.Bool
+	// A signal or durable cancellation marker cancels the command context.
+	// It never reads process.Process concurrently with Start.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(signals)
+	stop := make(chan struct{})
+	watcherDone := make(chan struct{})
+	defer func() { close(stop); <-watcherDone }()
+	requested := func() bool {
+		if !owned {
+			return false
+		}
+		// Refuse to launch on an unreadable or malformed cancellation marker:
+		// the private spool is an explicit part of the authority boundary.
+		pending, err := structuredCancellation(dir)
+		return pending || err != nil
+	}
+	if requested() {
+		interrupted.Store(true)
+		cancel()
+	}
+	go func() {
+		defer close(watcherDone)
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-signals:
+				interrupted.Store(true)
+				cancel()
+				return
+			case <-tick.C:
+				if requested() {
+					interrupted.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 	pidPath := filepath.Join(dir, "runner.pid")
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+	if err = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 		return errors.New("job state directory is not writable")
 	}
+	defer os.Remove(pidPath)
 	stopHeartbeat := startJobHeartbeat(dir)
 	defer stopHeartbeat()
-
+	publish := func(status jobStatus) error {
+		if owned {
+			return publishStructuredStatus(dir, status)
+		}
+		return writeJSONFile(filepath.Join(dir, "status.json"), status)
+	}
+	fail := func(started int64) error {
+		state := remoteconnector.JobFailed
+		if interrupted.Load() {
+			state = remoteconnector.JobInterrupted
+		} else if ctx.Err() == context.DeadlineExceeded {
+			state = remoteconnector.JobTimedOut
+		}
+		return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: -1, StartedAt: started, EndedAt: time.Now().UnixMilli()})
+	}
+	if ctx.Err() != nil {
+		return fail(0)
+	}
 	stdout, err := newSpoolWriter(filepath.Join(dir, "stdout.log"))
 	if err != nil {
-		writeRunnerStatus(dir, jobStatus{State: remoteconnector.JobFailed, ExitCode: -1, EndedAt: time.Now().UnixMilli()})
-		return nil
+		return fail(0)
 	}
 	stderr, err := newSpoolWriter(filepath.Join(dir, "stderr.log"))
 	if err != nil {
-		writeRunnerStatus(dir, jobStatus{State: remoteconnector.JobFailed, ExitCode: -1, EndedAt: time.Now().UnixMilli()})
-		return nil
+		_ = stdout.Close()
+		return fail(0)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), remoteconnector.JobTimeout(meta.TimeoutMS))
-	defer cancel()
-	shell, shellArgs := commandShell(meta.Command)
-	process := exec.CommandContext(ctx, shell, shellArgs...)
-	process.Dir = meta.Cwd
+	closed := false
+	defer func() {
+		if !closed {
+			_ = stdout.Close()
+			_ = stderr.Close()
+		}
+	}()
+	var process *exec.Cmd
+	if meta.IsolationRoot != "" || meta.IsolationIdentity != "" {
+		process, err = isolatedRemoteCommand(ctx, meta, dir)
+		if err != nil {
+			_, _ = stderr.Write([]byte("isolated command rejected: " + err.Error()))
+			_ = stdout.Close()
+			_ = stderr.Close()
+			closed = true
+			return fail(0)
+		}
+	} else if structured {
+		process = exec.CommandContext(ctx, meta.Executable, meta.Args...)
+	} else {
+		shell, args := commandShell(meta.Command)
+		process = exec.CommandContext(ctx, shell, args...)
+	}
+	if meta.IsolationRoot == "" {
+		process.Dir = meta.Cwd
+	}
 	process.Stdout = stdout
 	process.Stderr = stderr
 	process.WaitDelay = commandKillGrace
 	configureCommand(process)
-
-	var interrupted atomic.Bool
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(signals)
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-signals:
-			interrupted.Store(true)
-			_ = terminateCommand(process)
-		case <-done:
-		}
-	}()
-
 	startedAt := time.Now().UnixMilli()
-	if err := process.Start(); err != nil {
-		close(done)
-		writeRunnerStatus(dir, jobStatus{State: remoteconnector.JobFailed, ExitCode: -1, StartedAt: startedAt, EndedAt: time.Now().UnixMilli()})
-		_ = os.Remove(pidPath)
-		return nil
+	if requested() {
+		interrupted.Store(true)
+		cancel()
 	}
-	waitErr := process.Wait()
-	close(done)
-	_ = stdout.Close()
-	_ = stderr.Close()
-
-	state, exitCode := remoteconnector.JobExited, 0
-	var exitErr *exec.ExitError
+	completion := runCommandProcess(ctx, process)
+	// Do not allow an unobserved short write or failed fsync to masquerade
+	// as a complete successful transcript.
+	outputErr := errors.Join(stdout.err, stderr.err, stdout.Sync(), stderr.Sync(), stdout.Close(), stderr.Close())
+	closed = true
+	// The Windows native runner proves that the entire owned Job Object
+	// is empty. If proof fails, preserve the spool without terminal status.
+	if !completion.Confirmed {
+		return errors.Join(errCommandTerminationUnconfirmed, completion.Err, outputErr)
+	}
+	if !completion.Started {
+		return fail(startedAt)
+	}
+	state, exitCode := remoteconnector.JobExited, completion.ExitCode
 	switch {
 	case interrupted.Load():
 		state, exitCode = remoteconnector.JobInterrupted, -1
 	case ctx.Err() == context.DeadlineExceeded:
 		state, exitCode = remoteconnector.JobTimedOut, -1
-	case errors.As(waitErr, &exitErr):
-		exitCode = exitErr.ExitCode()
-	case waitErr != nil:
+	case outputErr != nil:
+		state, exitCode = remoteconnector.JobFailed, -1
+	case completion.Err != nil:
 		state, exitCode = remoteconnector.JobFailed, -1
 	}
-	writeRunnerStatus(dir, jobStatus{
-		State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(),
-		StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(),
-		StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated(),
-	})
-	_ = os.Remove(pidPath)
-	return nil
+	return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(), StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(), StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated()})
 }
 
 func startJobHeartbeat(dir string) func() {
@@ -126,16 +208,13 @@ func startJobHeartbeat(dir string) func() {
 	}
 }
 
-func writeRunnerStatus(dir string, status jobStatus) {
-	_ = writeJSONFile(filepath.Join(dir, "status.json"), status)
-}
-
 // spoolWriter keeps at most jobSpoolBytes of one stream but always drains the
 // process pipe, so a chatty command cannot block on a full file.
 type spoolWriter struct {
 	file      *os.File
 	stored    int64
 	truncated bool
+	err       error
 }
 
 func newSpoolWriter(path string) (*spoolWriter, error) {
@@ -160,10 +239,16 @@ func (writer *spoolWriter) Write(chunk []byte) (int, error) {
 		writer.truncated = true
 	}
 	if len(head) > 0 {
-		if _, err := writer.file.Write(head); err != nil {
-			return 0, err
+		n, err := writer.file.Write(head)
+		writer.stored += int64(n)
+		if err != nil {
+			writer.err = err
+			return n, err
 		}
-		writer.stored += int64(len(head))
+		if n != len(head) {
+			writer.err = io.ErrShortWrite
+			return n, writer.err
+		}
 	}
 	return len(chunk), nil
 }
@@ -172,4 +257,5 @@ func (writer *spoolWriter) Stored() int64 { return writer.stored }
 
 func (writer *spoolWriter) Truncated() bool { return writer.truncated }
 
+func (writer *spoolWriter) Sync() error  { return writer.file.Sync() }
 func (writer *spoolWriter) Close() error { return writer.file.Close() }

@@ -129,6 +129,8 @@ func (h platformHooks) Install(ctx context.Context, o Options) error {
 		ServerBinary: bundleServer(o.PackageRoot),
 		WebDir:       filepath.Join(o.PackageRoot, "web", "dist"),
 		LogFile:      filepath.Join(o.Home, "logs", "services", "background-supervisor.log"),
+		RequireNode:  true,
+		NodeBinary:   strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
 	})
 	return err
 }

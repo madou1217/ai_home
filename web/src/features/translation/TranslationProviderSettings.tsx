@@ -91,7 +91,7 @@ function ProviderConfigPanel({
   const secretFieldsConfigured = fields.filter(
     ([name, field]) => field.secret && provider.secretConfigured[name],
   );
-  const capabilitySummary = `${provider.metadata.accessLabel} · 支持 ${(provider.capabilities.operations || []).join(' / ')}${provider.capabilities.streaming ? ' · 流式输出' : ' · 完整结果'}`;
+  const capabilitySummary = `${provider.metadata.accessLabel} · 支持 ${(provider.capabilities.operations || []).join(' / ')}${provider.capabilities.streamOptional ? ' · 流式 / 完整结果' : provider.capabilities.streaming ? ' · 流式输出' : ' · 完整结果（非流式）'}`;
 
   return (
     <SettingSection
@@ -132,7 +132,7 @@ function ProviderConfigPanel({
       ) : undefined}
     >
       <div className={styles.providerMetaStrip}>
-        <span className={styles.savedHint}>{capabilitySummary}</span>
+        <span className={styles.savedHint}>{capabilitySummary}{provider.metadata.transport === "plugin" ? (provider.metadata.bundled === "true" ? " · 随发行版提供的插件" : " · 独立插件") : ""}</span>
         {missingFields.length ? (
           <span className={styles.providerMissingFields} role="status">
             未设定必填项：{missingFields.join('、')}

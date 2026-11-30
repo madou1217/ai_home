@@ -1,0 +1,55 @@
+/* Shared with Launcher: app-local Inter + Noto Sans SC variable faces.
+   OS-owned caption chrome and translated website prose are not overridden. */
+@font-face{font-family:"AIH Inter";src:url("fonts/Inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"AIH CJK";src:url("fonts/NotoSansSC.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{
+  --font-ui:"AIH Inter","AIH CJK","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
+  --font-body:13px;--font-caption:12px;--font-meta:11px;--font-control:13px;
+  --font-section:16px;--font-title:24px;--font-reading:16px;
+  --weight-normal:400;--weight-medium:500;--weight-strong:600;--weight-bold:700;
+}
+:root,:root[data-platform]{font-family:var(--font-ui);font-size:var(--font-body);line-height:1.5;font-weight:var(--weight-normal);font-synthesis:none;font-optical-sizing:auto;text-size-adjust:100%;-webkit-text-size-adjust:100%}
+body{font-family:var(--font-ui);font-size:var(--font-body);line-height:1.5;font-weight:var(--weight-normal);font-synthesis:none;font-optical-sizing:auto}
+button,input,select,textarea,kbd{font-family:inherit;font-synthesis:none}
+button,input,select,textarea{line-height:1.5}
+b,strong{font-weight:var(--weight-strong)}
+/* Workbench hierarchy. Metadata alone may use the smallest tier. */
+.nav,.btn,.tab,.seg button,.field,.modelselect,.languagebar select,.searchbtn,.textlink{font-size:var(--font-control);font-weight:var(--weight-medium)}
+.nav.active,.seg button.active,.btn.primary,.languagebar select,.modelselect{font-weight:var(--weight-strong)}
+:root[data-native=true] .group,.group{font-size:var(--font-meta);font-weight:var(--weight-strong);letter-spacing:.15px}
+.brand strong{font-size:19px;font-weight:var(--weight-bold);letter-spacing:-.35px}
+.brand small,.eyebrow,.key,.tag,.pane-label,.statusbar,.window-title,.platform-tools .preview-badge,.platform-tools .field,.previewlabel,.url{font-size:var(--font-meta);line-height:1.5;letter-spacing:0}
+.pane-label,.tag,.eyebrow{font-weight:var(--weight-strong)}
+:root[data-native=true] .heading h1,.heading h1{font-size:var(--font-title);font-weight:var(--weight-strong);line-height:1.35;letter-spacing:-.45px}
+:root[data-native=true] .heading p,.heading p{font-size:var(--font-caption);line-height:1.65}
+:root[data-native=true] .crumb,:root[data-native=true] .crumb b,.crumb,.crumb b{font-size:var(--font-caption);line-height:1.5;font-weight:var(--weight-medium)}
+.sectionhead h2{font-size:var(--font-section);font-weight:var(--weight-strong);line-height:1.45}
+.settingtitle h3,.provider h3,.setup-top h3,.modal h3{font-size:15px;font-weight:var(--weight-strong);line-height:1.5}
+.modal h3{font-size:18px}
+.settingrow b,.quick b,.histtext b,.selection-preview-head b,.selection-result-head b,.rule b{font-size:var(--font-body);font-weight:var(--weight-strong);line-height:1.5}
+.small,.settingtitle p,.settingrow small,.quick small,.histtext small,.historyrow .stamp,.provider p,.previewnote,.selection-note,.selection-preview-head .small,.native-permission p,.model-catalog small{font-size:var(--font-caption);line-height:1.6}
+.service-mini,.service-mini .textlink{font-size:var(--font-caption)}
+.table,.table th,.modal label,.formstack label,.connection-form label,.toast,.callout,.upload p{font-size:var(--font-caption)}
+.table th,.modal label,.formstack label,.connection-form label{font-weight:var(--weight-strong)}
+.pane textarea,.output{font-family:var(--font-ui);font-size:var(--font-reading);line-height:1.75;font-weight:var(--weight-normal);letter-spacing:0}
+.lingua-select-option{font-size:var(--font-control);line-height:1.5;font-weight:var(--weight-normal);min-height:34px}
+.lingua-select-search{font-size:var(--font-control);line-height:1.5}
+.lingua-select-group,.lingua-select-empty{font-size:var(--font-caption)}
+.trigger-choice small,.native-permission .btn{font-size:var(--font-caption)}
+.api-endpoint{font-family:var(--font-ui);font-size:var(--font-caption);font-variant-numeric:tabular-nums}
+.historyrow .stamp,.statusbar,.key{font-variant-numeric:tabular-nums}
+/* The simulated web article keeps its own editorial typography. */
+.browserbody h4,.browserbody p{font-family:Georgia,"AIH CJK",serif}
+.browserbody .translated{font-family:var(--font-ui)}
+/* Compact quick window: approved V3 text/result sizes retained. */
+html[data-surface=quick] .lang,html[data-surface=quick] .foot button,html[data-surface=quick] .menu button,html[data-surface=quick] .menu input,html[data-surface=quick] .recovery button{font-size:var(--font-control);font-weight:var(--weight-medium)}
+html[data-surface=quick] .source{font-size:var(--font-caption);line-height:1.65}
+html[data-surface=quick] .source.only{font-size:15px}
+html[data-surface=quick] .result{line-height:1.65;font-weight:var(--weight-normal)}
+html[data-surface=quick] .status,html[data-surface=quick] .model,html[data-surface=quick] .segments button{font-size:var(--font-meta);line-height:1.5}
+html[data-surface=quick] .primary,html[data-surface=quick] .segments button[aria-pressed=true]{font-weight:var(--weight-strong)}
+html[data-surface=quick] .error-panel h3{font-size:15px;font-weight:var(--weight-strong)}
+html[data-surface=quick] .message,html[data-surface=quick] .error-panel p{font-size:var(--font-caption)}
+html[data-surface=popup] header b{font-size:17px;font-weight:var(--weight-strong)}
+html[data-surface=popup] header small,html[data-surface=popup] .badge,html[data-surface=popup] #feedback{font-size:var(--font-caption);line-height:1.5}
+html[data-surface=popup] main label,html[data-surface=popup] main button,html[data-surface=popup] select{font-size:var(--font-control)}

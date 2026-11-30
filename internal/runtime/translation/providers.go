@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	translationbundles "github.com/madou1217/ai_home/plugins"
 )
 
 const (
@@ -19,12 +20,13 @@ const (
 
 // ProviderCapabilities 描述单一翻译服务商支持的操作与参数能力。
 type ProviderCapabilities struct {
-	Operations []string `json:"operations"`
-	Streaming  bool     `json:"streaming"`
-	Detection  bool     `json:"detection"`
-	SourceAuto bool     `json:"sourceAuto"`
-	Glossary   bool     `json:"glossary"`
-	Formality  bool     `json:"formality"`
+	Operations     []string `json:"operations"`
+	Streaming      bool     `json:"streaming"`
+	StreamOptional bool     `json:"streamOptional,omitempty"`
+	Detection      bool     `json:"detection"`
+	SourceAuto     bool     `json:"sourceAuto"`
+	Glossary       bool     `json:"glossary"`
+	Formality      bool     `json:"formality"`
 }
 
 // ProviderAuthSpec 描述鉴权需求。
@@ -55,6 +57,7 @@ type ProviderConfigSpec struct {
 
 // ProviderDescriptor 是内建翻译引擎的公开合同描述符。
 type ProviderDescriptor struct {
+	ConfigOwner       string               `json:"-"`
 	ContractVersion   int                  `json:"contractVersion"`
 	ID                string               `json:"id"`
 	Label             string               `json:"label"`
@@ -108,269 +111,53 @@ func (err *ConfigError) Error() string {
 	return err.Code
 }
 
-var builtinDescriptors = []ProviderDescriptor{
-	{
-		ContractVersion: 1,
-		ID:              "aih-gateway",
-		Label:           "AIH Gateway",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  true,
-			Detection:  false,
-			SourceAuto: true,
-			Glossary:   true,
-			Formality:  true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"managed"},
-			Required: false,
-			Fields:   []string{"model", "modelProvider"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:           []string{"model", "provider", "routes"},
-			RouteField:       "routes",
-			ModelSource:      "gateway",
-			FieldDefinitions: map[string]ProviderFieldDef{},
-		},
-		ClientFreeAdapter: "aih-gateway",
-		Metadata: map[string]string{
-			"transport":         "local-gateway",
-			"access":            "managed",
-			"accessLabel":       "使用 AIH 账号池",
-			"accessDescription": "由现有网关账号和模型目录提供翻译。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "microsoft",
-		Label:           "Microsoft Translator",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  true,
-			SourceAuto: true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey", "region"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "region", "endpoint"},
-			ModelSource:  "service",
-			DefaultModel: "default",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"region":   {Label: "区域", Placeholder: "例如 eastasia"},
-				"endpoint": {Label: "服务地址", Format: "url", DefaultValue: "https://api.cognitive.microsofttranslator.com"},
+var builtinDescriptors = releaseProviderDescriptors()
+
+func releaseProviderDescriptors() []ProviderDescriptor {
+	descriptors := []ProviderDescriptor{
+		{
+			ContractVersion: 1,
+			ID:              "aih-gateway",
+			Label:           "AIH Gateway",
+			Capabilities: ProviderCapabilities{
+				Operations: []string{"selection", "batch", "page", "replace"},
+				Streaming:  true,
+				Detection:  false,
+				SourceAuto: true,
+				Glossary:   true,
+				Formality:  true,
+			},
+			Auth: ProviderAuthSpec{
+				Modes:    []string{"managed"},
+				Required: false,
+				Fields:   []string{"model", "modelProvider"},
+			},
+			Config: ProviderConfigSpec{
+				Fields:           []string{"model", "provider", "routes"},
+				RouteField:       "routes",
+				ModelSource:      "gateway",
+				FieldDefinitions: map[string]ProviderFieldDef{},
+			},
+			ClientFreeAdapter: "aih-gateway",
+			Metadata: map[string]string{
+				"transport":         "local-gateway",
+				"access":            "managed",
+				"accessLabel":       "使用 AIH 账号池",
+				"accessDescription": "由现有网关账号和模型目录提供翻译。",
 			},
 		},
-		ClientFreeAdapter: "microsoft",
-		Metadata: map[string]string{
-			"service":           "azure-translator",
-			"access":            "official-free-quota",
-			"accessLabel":       "官方免费额度 / 付费服务",
-			"accessDescription": "需 Azure Translator 密钥；免费额度与计费以官方账户条款为准。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "google",
-		Label:           "Google Translate",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  true,
-			SourceAuto: true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "endpoint"},
-			ModelSource:  "service",
-			DefaultModel: "default",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"endpoint": {Label: "服务地址", Format: "url", DefaultValue: "https://translation.googleapis.com"},
-			},
-		},
-		ClientFreeAdapter: "google",
-		Metadata: map[string]string{
-			"service":           "cloud-translation-basic-v2",
-			"access":            "official-cloud",
-			"accessLabel":       "官方云服务",
-			"accessDescription": "需 Google Cloud API Key；额度、赠金与计费以官方账户条款为准。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "libretranslate",
-		Label:           "LibreTranslate",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  true,
-			SourceAuto: true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"optional-api-key"},
-			Required: false,
-			Fields:   []string{"apiKey", "endpoint"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "endpoint"},
-			ModelSource:  "service",
-			DefaultModel: "default",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true},
-				"endpoint": {Label: "服务地址", Format: "url", Required: true, Placeholder: "https://translate.example.com"},
-			},
-		},
-		ClientFreeAdapter: "libretranslate",
-		Metadata: map[string]string{
-			"service":           "libretranslate",
-			"access":            "self-hosted",
-			"accessLabel":       "自托管 / 自行提供服务",
-			"accessDescription": "需要可访问的 LibreTranslate 服务地址；开源软件不代表提供免费公共服务。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "deepl",
-		Label:           "DeepL",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  true,
-			SourceAuto: true,
-			Formality:  true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey", "endpoint"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "endpoint"},
-			ModelSource:  "service",
-			DefaultModel: "default",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"endpoint": {Label: "服务地址", Format: "url", Placeholder: "留空时根据密钥选择 Free / Pro 地址"},
-			},
-		},
-		ClientFreeAdapter: "deepl",
-		Metadata: map[string]string{
-			"service":           "deepl",
-			"access":            "official-free-quota",
-			"accessLabel":       "官方 API Free / Pro",
-			"accessDescription": "需 DeepL API 密钥；API Free 的额度与地区限制以官方条款为准。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "openai",
-		Label:           "OpenAI",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  false,
-			SourceAuto: true,
-			Formality:  true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey", "model", "endpoint"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "model", "endpoint"},
-			ModelSource:  "config",
-			DefaultModel: "gpt-4o-mini",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"model":    {Label: "模型", Required: true, DefaultValue: "gpt-4o-mini"},
-				"endpoint": {Label: "服务地址", Format: "url", DefaultValue: "https://api.openai.com"},
-			},
-		},
-		ClientFreeAdapter: "openai",
-		Metadata: map[string]string{
-			"service":           "openai-chat-completions",
-			"access":            "official-cloud",
-			"accessLabel":       "官方 API（按量计费）",
-			"accessDescription": "直连 OpenAI，不经过 AIH Server；需 OpenAI API Key。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "anthropic",
-		Label:           "Claude (Anthropic)",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  false,
-			SourceAuto: true,
-			Formality:  true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey", "model", "endpoint"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:       []string{"apiKey", "model", "endpoint"},
-			ModelSource:  "config",
-			DefaultModel: "claude-haiku-5-5",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"model":    {Label: "模型", Required: true, DefaultValue: "claude-haiku-5-5"},
-				"endpoint": {Label: "服务地址", Format: "url", DefaultValue: "https://api.anthropic.com"},
-			},
-		},
-		ClientFreeAdapter: "anthropic",
-		Metadata: map[string]string{
-			"service":           "anthropic-messages",
-			"access":            "official-cloud",
-			"accessLabel":       "官方 API（按量计费）",
-			"accessDescription": "直连 Anthropic Messages API，不经过 AIH Server；需 Anthropic API Key。",
-		},
-	},
-	{
-		ContractVersion: 1,
-		ID:              "openai-compatible",
-		Label:           "OpenAI 兼容接口",
-		Capabilities: ProviderCapabilities{
-			Operations: []string{"selection", "batch", "page", "replace"},
-			Streaming:  false,
-			Detection:  false,
-			SourceAuto: true,
-			Formality:  true,
-		},
-		Auth: ProviderAuthSpec{
-			Modes:    []string{"api-key"},
-			Required: true,
-			Fields:   []string{"apiKey", "model", "endpoint"},
-		},
-		Config: ProviderConfigSpec{
-			Fields:      []string{"apiKey", "model", "endpoint"},
-			ModelSource: "config",
-			FieldDefinitions: map[string]ProviderFieldDef{
-				"endpoint": {Label: "服务地址", Format: "url", Required: true, Placeholder: "https://api.deepseek.com/v1"},
-				"apiKey":   {Label: "API Key", Secret: true, Required: true},
-				"model":    {Label: "模型", Required: true, Placeholder: "例如 deepseek-chat / qwen-plus / llama3"},
-			},
-		},
-		ClientFreeAdapter: "openai-compatible",
-		Metadata: map[string]string{
-			"service":           "openai-compatible",
-			"access":            "custom-endpoint",
-			"accessLabel":       "自建 / 第三方兼容服务",
-			"accessDescription": "任何兼容 OpenAI Chat Completions 的服务：DeepSeek、通义、Ollama、vLLM、OpenRouter 等。",
-		},
-	},
+	}
+	// First-party descriptors come from the exact same package data that the
+	// plugin returns at describe time. No third-party schema is hardcoded here.
+	for _, id := range translationbundles.IDs() {
+		raw, err := translationbundles.Read(id, "descriptor.json")
+		var d ProviderDescriptor
+		if err != nil || json.Unmarshal(raw, &d) != nil || d.ID != id || !ValidatePluginDescriptor(d) {
+			panic("invalid release translation descriptor: " + id)
+		}
+		descriptors = append(descriptors, d)
+	}
+	return descriptors
 }
 
 func cloneDescriptor(src ProviderDescriptor) ProviderDescriptor {
@@ -390,7 +177,7 @@ func cloneDescriptor(src ProviderDescriptor) ProviderDescriptor {
 	return out
 }
 
-// BuiltinProviderDescriptors 返回全部 8 个内建翻译引擎的描述符副本。
+// BuiltinProviderDescriptors returns gateway and release plugin configuration schemas.
 func BuiltinProviderDescriptors() []ProviderDescriptor {
 	out := make([]ProviderDescriptor, 0, len(builtinDescriptors))
 	for _, d := range builtinDescriptors {
@@ -410,7 +197,7 @@ func FindProviderDescriptor(id string) (ProviderDescriptor, bool) {
 	return ProviderDescriptor{}, false
 }
 
-// CanExecuteProvider 判断服务商或路由是否有内置执行器可运行。
+// CanExecuteProvider checks declared operation compatibility, not live plugin readiness.
 func CanExecuteProvider(providerID string, operation string) bool {
 	descriptor, ok := FindProviderDescriptor(providerID)
 	if !ok {
@@ -447,7 +234,7 @@ func ReadProviderConfig(
 	fields := descriptorFields(descriptor)
 	stored := map[string]any{}
 	if path := strings.TrimSpace(databasePath); path != "" && len(fields) > 0 {
-		raw, found, err := appstate.ReadKV(ctx, path, providerConfigKeyPrefix+descriptor.ID)
+		raw, found, err := appstate.ReadKV(ctx, path, providerConfigKey(descriptor))
 		if err != nil {
 			return nil, err
 		}
@@ -593,19 +380,25 @@ func WriteProviderConfig(
 	if updatedMS <= 0 {
 		updatedMS = time.Now().UnixMilli()
 	}
-	if err := appstate.WriteKV(ctx, databasePath, providerConfigKeyPrefix+descriptor.ID, string(payload), updatedMS); err != nil {
+	if err := appstate.WriteKV(ctx, databasePath, providerConfigKey(descriptor), string(payload), updatedMS); err != nil {
 		return PublicProviderConfig{}, &ConfigError{
 			StatusCode: 500,
 			Code:       "translation_provider_config_write_failed",
 			Detail:     "保存翻译引擎配置失败",
 		}
 	}
+	cleanup, cancel := context.WithTimeout(ctx, time.Second)
+	_ = BumpTranslationCacheGeneration(cleanup, databasePath)
+	cancel()
 	return ProjectPublicProviderConfig(descriptor, next), nil
 }
 
 // ListProviderStatuses 返回全部内建服务商及其当前公开配置状态。
 func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderStatusView, error) {
-	descriptors := BuiltinProviderDescriptors()
+	return (PluginSnapshot{}).Statuses(ctx, databasePath)
+}
+
+func listProviderStatuses(ctx context.Context, databasePath string, descriptors []ProviderDescriptor) ([]ProviderStatusView, error) {
 	views := make([]ProviderStatusView, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		cfg, err := ReadProviderConfig(ctx, databasePath, descriptor)
@@ -622,7 +415,7 @@ func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderS
 			Config:            descriptor.Config,
 			ClientFreeAdapter: descriptor.ClientFreeAdapter,
 			Metadata:          descriptor.Metadata,
-			Executable:        CanExecuteProvider(descriptor.ID, ""),
+			Executable:        true,
 			Configured:        pub.Configured,
 			MissingFields:     pub.MissingFields,
 			SecretConfigured:  pub.SecretConfigured,
@@ -630,4 +423,12 @@ func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderS
 		})
 	}
 	return views, nil
+}
+
+// A plugin cannot inherit another plugin's credentials by claiming its provider ID.
+func providerConfigKey(d ProviderDescriptor) string {
+	if d.ConfigOwner == "" {
+		return providerConfigKeyPrefix + d.ID
+	}
+	return providerConfigKeyPrefix + "plugin:" + cacheDigest([]string{d.ConfigOwner, d.ID})
 }

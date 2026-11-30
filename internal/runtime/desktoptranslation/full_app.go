@@ -3,10 +3,15 @@ package desktoptranslation
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/desktoplauncher"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/translation"
 )
 
@@ -20,7 +25,26 @@ func RunFullApp(ctx context.Context, home string, build func(context.Context) (d
 	if _, err := translation.ReadSettings(ctx, database); err != nil {
 		return err
 	}
-	executor := &Executor{DatabasePath: database}
+	executor := &Executor{DatabasePath: database, LocalProviderCache: true}
+	if !protocolOnly {
+		// Separate IPC namespace: the standalone app and server may share a
+		// data root, but must never unlink or connect to each other's socket.
+		ipcDir, err := os.MkdirTemp("", "aih-tr-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(ipcDir)
+		socket := filepath.Join(ipcDir, "host.sock")
+		if runtime.GOOS == "windows" {
+			socket = pluginhost.ResolvePluginSocket(ipcDir, runtime.GOOS)
+		}
+		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, SocketPath: socket, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true})
+		if err != nil {
+			return err
+		}
+		defer host.Close()
+		executor.Plugins = host
+	}
 	// Full-app has no implicit gateway; explicit direct routes use existing provider settings.
 	service, err := New(ctx, Options{AIHomeDir: home, DatabasePath: database, Mode: "full-app", Build: build, Executor: executor})
 	if err != nil {

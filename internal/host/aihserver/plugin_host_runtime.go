@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 
 	plugincontrol "github.com/madou1217/ai_home/application/plugincontrol"
@@ -54,10 +55,12 @@ func (b *localPluginRuntimeBundle) Close() error {
 // newLocalPluginHandlers 使用 Go 本地 pluginhost.Service 装配完整插件数据面与控制面（零 Node 回调）。
 func newLocalPluginHandlers(options localPluginHandlerOptions) localPluginRuntimeBundle {
 	service, err := pluginhost.NewService(pluginhost.ServiceOptions{
+		BundledTranslation:    true,
 		AIHomeDir:             options.AIHomeDir,
 		RepoRoot:              options.RepoRoot,
 		HostVersion:           options.HostVersion,
 		NodeVersion:           options.NodeVersion,
+		NodePath:              strings.TrimSpace(os.Getenv("AIH_NODE_BIN")),
 		AccountDescriber:      options.Describe,
 		PricingService:        options.PricingService,
 		OnPricingApplied:      options.OnPricingApplied,

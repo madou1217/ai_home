@@ -1,0 +1,38 @@
+{
+  "manifestVersion": 1,
+  "kind": "capability",
+  "protocolVersion": 1,
+  "pluginId": "aih.translation.deepl",
+  "version": "1.1.0",
+  "engines": {
+    "aih": ">=1.0.0"
+  },
+  "runtime": "node",
+  "entry": "index.js",
+  "permissions": {
+    "network": [
+      "https://api.deepl.com",
+      "https://api-free.deepl.com"
+    ],
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "secrets": [],
+    "environment": [],
+    "translationEndpoint": true
+  },
+  "contributes": [
+    {
+      "id": "aih.translation.deepl.translate",
+      "capability": "translation.provider",
+      "version": 1,
+      "failurePolicy": "delegate",
+      "scope": {
+        "providers": [
+          "plugin-deepl"
+        ]
+      }
+    }
+  ]
+}

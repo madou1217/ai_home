@@ -28,6 +28,6 @@ $libArgs = $libs | ForEach-Object { "/LIBPATH:$_" }
 $obj = Join-Path $root 'driver.obj'
 & $cl /nologo /c /kernel /GS- /Zl /W4 /D_AMD64_ /DAMD64 /D_WIN64 /DWIN64 /DNTDDI_VERSION=0x0A000000 /D_WIN32_WINNT=0x0A00 /DNDIS60=1 /DNDIS_SUPPORT_NDIS6=1 /DPOOL_NX_OPTIN=1 @includeArgs (Join-Path $root 'driver.c') "/Fo$obj"
 if ($LASTEXITCODE -ne 0) { throw "cl failed: $LASTEXITCODE" }
-& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /MACHINE:X64 /INTEGRITYCHECK @libArgs "/OUT:$root\aih-netguard.sys" (Join-Path $root 'driver.obj') ntoskrnl.lib fwpkclnt.lib wdmsec.lib
+& $link /nologo /DRIVER /SUBSYSTEM:NATIVE /ENTRY:DriverEntry /NODEFAULTLIB /MACHINE:X64 /INTEGRITYCHECK /MAP:"$root\driver.map" /MAPINFO:EXPORTS @libArgs "/OUT:$root\aih-netguard.sys" (Join-Path $root 'driver.obj') ntoskrnl.lib fwpkclnt.lib wdmsec.lib
 if ($LASTEXITCODE -ne 0) { throw "link failed: $LASTEXITCODE" }
 Get-Item (Join-Path $root 'aih-netguard.sys') | Select-Object FullName,Length

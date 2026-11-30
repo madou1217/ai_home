@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,11 +38,12 @@ type GatewayConfig struct {
 
 // GatewayStreamInput 描述单次发往 AIH 网关的请求载荷。
 type GatewayStreamInput struct {
-	Model      string
-	Provider   string
-	SessionKey string
-	MaxTokens  int
-	Messages   []ChatMessage
+	RequireStreaming bool
+	Model            string
+	Provider         string
+	SessionKey       string
+	MaxTokens        int
+	Messages         []ChatMessage
 }
 
 // ResolveGatewayCompletionsURL 计算本机网关 `/v1/chat/completions` 地址。
@@ -170,6 +172,9 @@ func ExecuteGatewayStream(
 
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if !strings.Contains(contentType, "text/event-stream") {
+		if input.RequireStreaming {
+			return adapterFailure("translation_stream_required", "当前模型未返回 SSE 流式响应，请切换支持流式输出的模型", 0, true)
+		}
 		rawJSON, err := io.ReadAll(io.LimitReader(resp.Body, MaxAdapterResponseBytes+1))
 		if err != nil || len(rawJSON) > MaxAdapterResponseBytes {
 			return adapterFailure("translation_empty_output", "上游没有返回译文", 0, true)
@@ -246,12 +251,13 @@ func pumpGatewaySSE(
 	var blockBuf strings.Builder
 	var fullText strings.Builder
 	var usage *UsageSummary
-	var idleTimedOut bool
+	var idleTimedOut atomic.Bool
+	var finished bool
 
 	var idleTimer *time.Timer
 	if idleTimeout > 0 {
 		idleTimer = time.AfterFunc(idleTimeout, func() {
-			idleTimedOut = true
+			idleTimedOut.Store(true)
 			cancelReq()
 		})
 		defer idleTimer.Stop()
@@ -270,7 +276,11 @@ func pumpGatewaySSE(
 			}
 		}
 		payloadText := strings.Join(dataParts, "\n")
-		if payloadText == "" || payloadText == "[DONE]" {
+		if payloadText == "" {
+			return nil
+		}
+		if payloadText == "[DONE]" {
+			finished = true
 			return nil
 		}
 		var parsed struct {
@@ -284,7 +294,7 @@ func pumpGatewaySSE(
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(payloadText), &parsed); err != nil {
-			return nil
+			return errors.New("翻译响应格式无效")
 		}
 		if len(parsed.Error) > 0 && string(parsed.Error) != "null" {
 			return errors.New(HumanizeUpstreamError(payloadText, 0, "", ""))
@@ -292,11 +302,23 @@ func pumpGatewaySSE(
 		if parsed.Usage != nil {
 			usage = parsed.Usage
 		}
-		if len(parsed.Choices) > 0 && parsed.Choices[0].Delta != nil && parsed.Choices[0].Delta.Content != "" {
-			piece := parsed.Choices[0].Delta.Content
-			fullText.WriteString(piece)
-			if emit != nil {
-				emit(StreamEvent{Type: "delta", Content: piece})
+		if len(parsed.Choices) > 0 {
+			choice := parsed.Choices[0]
+			if choice.Delta != nil && choice.Delta.Content != "" {
+				piece := choice.Delta.Content
+				fullText.WriteString(piece)
+				if emit != nil {
+					emit(StreamEvent{Type: "delta", Content: piece})
+				}
+			}
+			switch choice.FinishReason {
+			case "stop":
+				finished = true
+			case "":
+			case "length":
+				return errors.New("译文达到模型输出限制，已保留部分结果")
+			default:
+				return errors.New("翻译未正常结束，已保留部分结果")
 			}
 		}
 		return nil
@@ -319,12 +341,15 @@ func pumpGatewaySSE(
 			}
 		}
 		if err != nil {
-			if idleTimedOut && ctx.Err() == nil {
+			if idleTimedOut.Load() && ctx.Err() == nil {
 				return fullText.String(), usage, errStreamIdleTimeout
 			}
 			if errors.Is(err, io.EOF) {
 				if blockErr := handleBlock(blockBuf.String()); blockErr != nil {
 					return fullText.String(), usage, blockErr
+				}
+				if !finished {
+					return fullText.String(), usage, errors.New("翻译连接提前结束，已保留部分结果")
 				}
 				return fullText.String(), usage, nil
 			}

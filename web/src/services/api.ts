@@ -1,3 +1,4 @@
+import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
@@ -2604,7 +2605,24 @@ export const imageStudioAPI = {
 //
 // 流式翻译必须用裸 fetch（与聊天流同因）：axios 会在浏览器里缓冲响应体，看不出增量。
 // 鉴权头与 server scope 也照抄聊天流，否则远端视图里翻译会打到本地 server。
+export interface TranslationCacheResponse {
+  ok: boolean;
+  cache: { entries: number; bytes: number; generation: number };
+  enabled: boolean;
+  days: number;
+  maxDays: number;
+  version: number;
+}
+
 export const translationAPI = {
+  getCache: async (): Promise<TranslationCacheResponse> => {
+    const response = await api.get<TranslationCacheResponse>('/webui/translation/cache');
+    return response.data;
+  },
+  clearCache: async (): Promise<TranslationCacheResponse> => {
+    const response = await api.post<TranslationCacheResponse>('/webui/translation/cache/clear', { all: true });
+    return response.data;
+  },
   listProviders: async (): Promise<import('@/types').TranslationProviderOption[]> => {
     const response = await api.get<{ providers: import('@/types').TranslationProviderOption[] }>('/webui/translation/providers');
     return response.data.providers;
@@ -2668,7 +2686,7 @@ export const translationAPI = {
   ): Promise<void> => {
     const activeServer = resolveActiveServer();
     const gateToken = resolveWebUiManagementKey();
-    const response = await fetch('/v0/webui/translation/stream', {
+    await consumeTranslationSSE('/v0/webui/translation/stream', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -2680,9 +2698,9 @@ export const translationAPI = {
       },
       body: JSON.stringify(request),
       signal: options.signal
-    });
+    }, async (response) => {
 
-    if (!response.ok) {
+      if (!response.ok) {
       let message = `HTTP ${response.status}`;
       let code = '';
       let details: Record<string, unknown> = {};
@@ -2702,35 +2720,7 @@ export const translationAPI = {
       throw error;
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error('translation_stream_unavailable');
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const emitBlock = (rawBlock: string) => {
-      const payload = rawBlock
-        .split('\n')
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice(5).trim())
-        .join('\n');
-      if (!payload || payload === '[DONE]') return;
-      const parsed = JSON.parse(payload) as TranslationStreamEvent;
-      options.onEvent?.(parsed);
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        const block = buffer.slice(0, boundary).trim();
-        buffer = buffer.slice(boundary + 2);
-        if (block) emitBlock(block);
-        boundary = buffer.indexOf('\n\n');
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) emitBlock(buffer.trim());
+    }, options.onEvent);
   }
 };
 
@@ -3228,6 +3218,84 @@ export const toolkitAPI = {
   getAihPluginDoctor: async (): Promise<import('@/types').AihPluginDoctorReport> => {
     const response = await api.get<import('@/types').AihPluginDoctorReport>('/plugins/doctor');
     return response.data;
+  },
+  invokeAihPlugin: async (input: { contributionId: string; value?: unknown; timeoutMs?: number }): Promise<{ ok: boolean; value?: unknown; error?: string; message?: string }> => {
+    const response = await fetchAuthorizedWebUiResource('/v1/management/webui/plugins/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    const text = await response.text().catch(() => '');
+    let decoded: { ok?: boolean; value?: unknown; error?: string; message?: string } = {};
+    try { decoded = text ? JSON.parse(text) : {}; } catch { decoded = { ok: false, message: text }; }
+    if (!response.ok) throw new Error(decoded.message || decoded.error || `调用失败（HTTP ${response.status}）`);
+    return { ok: decoded.ok !== false, ...decoded };
+  },
+  getPluginRuntimeInstances: async (pluginId?: string): Promise<import('@/types').PluginRuntimeInstanceList> => {
+    const response = await api.get<import('@/types').PluginRuntimeInstanceList>('/webui/runtime-instances', {
+      params: pluginId ? { pluginId } : undefined
+    });
+    return response.data;
+  },
+  operatePluginRuntimeInstance: async (input: {
+    contributionId: string;
+    instanceId: string;
+    action: string;
+    confirmed?: boolean;
+    values?: Record<string, unknown>;
+  }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; instance?: import('@/types').PluginRuntimeInstance } }> => {
+    const response = await fetchAuthorizedWebUiResource('/v1/management/webui/runtime-instances/operate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    });
+    if (!response.ok) throw new Error(`插件操作失败（HTTP ${response.status}）`);
+    return response.json();
+  },
+  getPluginRuntimeLogs: async (input: { contributionId: string; instanceId: string; lines?: number }): Promise<{ ok: boolean; logs: { instanceId: string; logPath?: string; lines: string[] } }> => {
+    const params = new URLSearchParams({
+      contributionId: input.contributionId,
+      instanceId: input.instanceId,
+      lines: String(input.lines || 100)
+    });
+    const response = await fetchAuthorizedWebUiResource(`/v1/management/webui/runtime-instances/logs?${params.toString()}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`日志读取失败（HTTP ${response.status}）：${detail.slice(0, 300)}`);
+    }
+    return response.json();
+  },
+  getPluginRuntimeConfig: async (pluginId: string, instanceId: string): Promise<{ ok: boolean; config: import('@/types').PluginRuntimeConfig }> => {
+    const response = await api.get('/webui/runtime-instances/config', { params: { pluginId, instanceId } });
+    return response.data;
+  },
+  savePluginInstanceConfig: async (input: {
+    pluginId: string;
+    instanceId: string;
+    version: string;
+    configuration: Record<string, unknown>;
+  }): Promise<{ ok: boolean }> => {
+    const response = await fetchAuthorizedWebUiResource(
+      `/v1/management/plugins/instances/${encodeURIComponent(input.instanceId)}/enable`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pluginId: input.pluginId,
+          version: input.version,
+          instanceId: input.instanceId,
+          configuration: input.configuration,
+          acceptPermissions: true
+        })
+      }
+    );
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(detail || `保存失败（HTTP ${response.status}）`);
+    }
+    return response.json();
   },
   operateAihPlugin: async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
     const response = await api.post(`/plugins/${action}`, input);

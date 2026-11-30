@@ -1,0 +1,13 @@
+{
+  "name": "@aihome/lingua",
+  "version": "0.15.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "publish": "node build.mjs --publish-web",
+    "desktop:check": "node build.mjs && cargo check --manifest-path desktop/src-tauri/Cargo.toml",
+    "desktop:build": "node build.mjs && cargo build --release --manifest-path desktop/src-tauri/Cargo.toml",
+    "desktop:bundle": "node build.mjs && cd desktop/src-tauri && npx --yes @tauri-apps/cli@2 build"
+  }
+}

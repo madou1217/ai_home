@@ -101,6 +101,8 @@ func (authorizer *Authorizer) Middleware(next http.Handler) http.Handler {
 func SurfaceForPath(path string) string {
 	trimmed := path
 	switch {
+	case strings.HasPrefix(trimmed, "/v1/translation/"):
+		return "translation"
 	case strings.HasPrefix(trimmed, "/v1/responses"):
 		return "responses"
 	case strings.HasPrefix(trimmed, "/v1/chat/completions"):

@@ -1,9 +1,16 @@
 import AppKit
 
+// The transient surface is not an application window. It can become key for
+// search and selection without activating the application or showing a title bar.
+final class TranslationFloatingPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
 final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   let emit: ([String: Any]) -> Void
-  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 440), styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
-  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 52, height: 28), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let panel = TranslationFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 84, height: 32), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let content = TranslationPanelContent()
   var selected = ""
   var offered = ""
@@ -20,6 +27,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   private var history: [HistoryEntry] = []
   private let maxHistory = 20
   private let triggerIdleSeconds: TimeInterval = 4
+  private var configuredModel = ""
   private var selectedModel = ""
   private var selectedProvider = ""
   private var modelWasEdited = false
@@ -28,6 +36,14 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   var autoCopy = false
   var copyScope = "selection"
   var serverPort = 9527
+  private var quickWeb: TranslationQuickWebView?
+  private var quickRevision = 0
+  private var quickPresented = -1
+  private var quickVisible = false
+  private var quickExpanded = false
+  private var quickFrom = "auto"
+  private var sourceChoice = "auto"
+  private var confirmOverride = false
   private var sameLanguageResult = false
   var output = ""
   private var offeredSelection: SelectedText?
@@ -46,15 +62,30 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   init(emit: @escaping ([String: Any]) -> Void) {
     self.emit = emit
     super.init()
-    panel.title = "AIH 划词翻译"
+    panel.title = "Lingua · 划词翻译"
     panel.delegate = self
-    panel.level = .normal
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.isMovableByWindowBackground = true
+    panel.titleVisibility = .hidden
+    panel.level = .floating
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    panel.minSize = NSSize(width: 420, height: 360)
+    panel.minSize = panel.frameRect(forContentRect: NSRect(x: 0,y: 0,width: 420,height: 305)).size
     panel.maxSize = NSSize(width: 760, height: 900)
     panel.contentView = content.root
+    content.closeButton.target = self
+    content.closeButton.action = #selector(closeFromToolbar)
+    content.onExpand = { [weak self] expanded in self?.resizeForExpansion(expanded) }
+    if let renderer = TranslationQuickWebView.make() {
+      quickWeb = renderer
+      renderer.onInvoke = { [weak self] command, args in self?.quickInvoke(command, args: args) ?? ["error":"浮窗已关闭"] }
+      renderer.onFailure = { [weak self] in self?.fallbackQuickRenderer() }
+      panel.contentView = renderer
+    }
     content.modelPicker.delegate = self
     content.modelPicker.target = self
     content.modelPicker.action = #selector(commitModel)
@@ -79,35 +110,21 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.keepOriginal.action = #selector(keepOriginal)
     content.stop.target = self
     content.stop.action = #selector(cancel)
-    // 划词入口是一枚紧凑的胶囊：翻译符号 + 「译」。以前把圆角方形的 App 图标塞进圆形
-    // 磨砂底，出现「圆套方」的割裂感；入口不需要品牌图，只需要一眼能认出的动作。
-    let button = TranslationTriggerButton(title: "译", target: self, action: #selector(acceptOffer))
-    button.frame = NSRect(x: 0, y: 0, width: 52, height: 28)
+    // One painted surface: no material behind a second system button bezel.
+    let button = TranslationTriggerButton(title: "翻译", target: self, action: #selector(acceptOffer))
+    button.frame = NSRect(x: 0, y: 0, width: 84, height: 32)
     button.isBordered = false
-    button.font = .systemFont(ofSize: 13, weight: .semibold)
-    button.contentTintColor = .labelColor
-    if let glyph = NSImage(systemSymbolName: "character.bubble", accessibilityDescription: "翻译") {
-      button.image = glyph.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-      button.imagePosition = .imageLeading
-      button.imageHugsTitle = true
-    }
+    button.font = .systemFont(ofSize: 13, weight: .medium)
     button.toolTip = "翻译选中内容"
     button.setAccessibilityLabel("翻译选中内容")
-    let surface = NSVisualEffectView(frame: button.frame)
-    surface.material = .popover
-    surface.state = .active
-    surface.wantsLayer = true
-    surface.layer?.cornerRadius = 14
-    surface.layer?.cornerCurve = .continuous
-    surface.layer?.masksToBounds = true
-    surface.layer?.borderWidth = 0.5
-    surface.layer?.borderColor = NSColor.separatorColor.cgColor
-    surface.addSubview(button)
+    button.wantsLayer = true
+    button.layer?.cornerRadius = 16
+    button.layer?.masksToBounds = true
     trigger.setContentSize(button.frame.size)
     trigger.isOpaque = false
     trigger.backgroundColor = .clear
     trigger.hasShadow = true
-    trigger.contentView = surface
+    trigger.contentView = button
     trigger.level = .floating
     trigger.hidesOnDeactivate = false
     trigger.isReleasedWhenClosed = false
@@ -163,6 +180,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     let scope = scopeForModels(event)
     if scope != modelScope { modelWasEdited = false; modelScope = scope }
     modelCandidates = event["models"] as? [[String: Any]] ?? []
+    configuredModel = [event["defaultModel"] as? String,event["model"] as? String].compactMap{$0}.first(where:{!$0.isEmpty}) ?? ""
     content.modelPicker.removeAllItems()
     content.modelPicker.addItems(withObjectValues: modelCandidates.map(modelTitle))
     if !modelWasEdited {
@@ -206,18 +224,19 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   /// window popping into existence. Skipped under Reduce Motion.
   private func popInTrigger() {
     guard !content.reducedMotion, let layer = trigger.contentView?.layer else { return }
-    let spring = CASpringAnimation(keyPath: "transform.scale")
-    spring.fromValue = 0.72
-    spring.toValue = 1
-    spring.damping = 14
-    spring.stiffness = 260
-    spring.mass = 0.8
-    spring.duration = spring.settlingDuration
-    layer.add(spring, forKey: "pop-in")
+    let scale = CABasicAnimation(keyPath: "transform.scale")
+    scale.fromValue = 0.96; scale.toValue = 1
+    let rise = CABasicAnimation(keyPath: "transform.translation.y")
+    rise.fromValue = -3; rise.toValue = 0
+    let motion = CAAnimationGroup()
+    motion.animations = [scale,rise]; motion.duration = 0.16
+    motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.78,0.24,1)
+    layer.add(motion,forKey:"pop-in")
   }
 
   @objc func acceptOffer() {
     if !panel.isVisible { selectTarget(defaultTarget) }
+    sourceChoice = "auto"
     selected = offered
     replacementElement = offeredSelection?.element
     replacementRange = offeredSelection?.selectedRange
@@ -230,23 +249,27 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
 
   @objc func requestIntent() {
     guard !selected.isEmpty else { return }
+    if sourceChoice != "auto" { translate(); return }
+    quickRevision += 1; quickFrom = "auto"; confirmOverride = false
     emit(["type": "cancel"])
     awaitingConfirmation = true
     requestID = UUID().uuidString
     if !panel.isVisible { place(panel, at: NSEvent.mouseLocation) }
     hideTrigger()
-    show(panel)
     output = ""
     content.begin(selected)
+    show(panel)
     startElapsedTimer(reset: true)
     // Detection is a separate busy phase. Confirmation actions stay hidden
     // until the helper returns an actual intent decision.
     content.showPreflight()
+    quickWeb?.refresh()
     emit(["type": "translate-intent", "id": requestID, "text": selected, "target": target, "model": modelWasEdited ? selectedModel : "", "provider": modelWasEdited ? selectedProvider : ""])
   }
 
   @objc func translate() {
     guard !selected.isEmpty else { return }
+    quickRevision += 1; quickFrom = sourceChoice; confirmOverride = false
     awaitingConfirmation = false
     sameLanguageResult = false
     emit(["type": "cancel"])
@@ -259,7 +282,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     if !panel.isVisible { place(panel, at: NSEvent.mouseLocation) }
     hideTrigger()
     show(panel)
-    emit(["type": "translate", "id": requestID, "text": selected, "target": target, "targetPolicy": "explicit", "model": modelWasEdited ? selectedModel : "", "provider": modelWasEdited ? selectedProvider : ""])
+    emit(["type": "translate", "id": requestID, "text": selected, "source": sourceChoice, "target": target, "targetPolicy": "explicit", "model": modelWasEdited ? selectedModel : "", "provider": modelWasEdited ? selectedProvider : ""])
   }
 
   /// Standalone full-app host entry point. The Node host sends this event
@@ -267,6 +290,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   /// against stale response frames.
   func beginHostTranslation(text: String, target: String, id: String) {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !id.isEmpty else { return }
+    quickRevision += 1; quickFrom = "auto"; confirmOverride = false; sourceChoice = "auto"
     selected = text
     offered = text
     offeredSelection = nil
@@ -312,12 +336,14 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     // so a late stream cannot overwrite a newer request, while still surfacing
     // a failed server switch immediately in the panel.
     if eventType != "server-target-error" && eventType != "cancel" && event["id"] as? String != requestID { return }
+    defer { quickWeb?.refresh() }
     switch eventType {
     case "confirmation":
       timer?.invalidate()
       timer = nil
       awaitingConfirmation = true
       let sameLanguage = (event["state"] as? String) == "same_language"
+      confirmOverride = sameLanguage
       let message = sameLanguage
         ? "原文与目标语言相同。请选择其它目标语言，或点击「仍然翻译」"
         : "目标语言需要确认。请选择目标语言后再开始翻译"
@@ -327,15 +353,17 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
       let needsExecutionClock = content.phase == .preflight || content.phase == .confirmation
       content.setPhase(.waiting)
       if needsExecutionClock || timer == nil { startElapsedTimer(reset: true) }
-      panel.title = "\(event["fromLabel"] as? String ?? "自动检测") → \(event["toLabel"] as? String ?? target)"
+      content.sourceLanguage.stringValue = event["fromLabel"] as? String ?? "自动检测"
       let from = event["from"] as? String ?? ""
       let to = event["to"] as? String ?? ""
+      quickFrom = from.isEmpty ? sourceChoice : from
+      if !to.isEmpty { selectTarget(to) }
       sameLanguageResult = !from.isEmpty && from == to
       content.model.stringValue = event["model"] as? String ?? "AIH Translation"
       content.model.toolTip = content.model.stringValue
     case "delta":
       output += event["content"] as? String ?? ""
-      content.setOutput(output)
+      if quickWeb == nil { content.setOutput(output) }
       if content.phase != .streaming { content.setPhase(.streaming) }
     case "attempt_start":
       awaitingConfirmation = false
@@ -354,6 +382,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
       content.setPhase(.stopped)
     case "done":
       if let text = event["text"] as? String, !text.isEmpty { output = text; content.setOutput(text) }
+      content.setOutput(output)
       recordHistory()
       finish()
       content.setPhase(.done)
@@ -505,6 +534,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     let entry = history[item.tag]
     emit(["type": "cancel"])
     requestID = ""
+    quickRevision += 1; quickFrom = "auto"; sourceChoice = "auto"; confirmOverride = false
     selected = entry.source
     output = entry.output
     selectTarget(entry.target)
@@ -513,6 +543,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.setOutput(entry.output)
     content.setPhase(.done)
     content.setReplacementAvailable(false)
+    quickWeb?.refresh()
   }
 
   @objc private func clearHistory() { history.removeAll() }
@@ -522,7 +553,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   }
   @objc func togglePinned() {
     // Pin changes stacking and dismissal only. Never move or resize the window.
-    panel.level = isPinned ? .floating : .normal
+    panel.level = .floating
     content.updatePin(isPinned)
     if isPinned { panel.orderFrontRegardless() }
   }
@@ -568,25 +599,134 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.modelPicker.toolTip = selectedModel
     if panel.isVisible && !selected.isEmpty { retryTranslation() }
   }
+  private func fallbackQuickRenderer() {
+    guard quickWeb != nil else { return }
+    quickWeb = nil
+    content.setOutput(output)
+    panel.contentView = content.root
+    if quickVisible { showWindow(panel) }
+  }
+
+  private func quickSnapshot() -> [String: Any] {
+    let phases: [TranslationPhase: String] = [.preflight:"loading", .waiting:"loading", .confirmation:"confirmation", .streaming:"streaming", .done:"done", .stopped:"cancelled", .failed:"error"]
+    let models: [[String: Any]] = modelCandidates.compactMap { row in
+      guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+      return ["model":id,"provider":row["provider"] as? String ?? "","label":row["label"] as? String ?? ""]
+    }
+    return ["revision":quickRevision,"visible":quickVisible,"status":phases[content.phase] ?? "loading",
+            "source":selected,"output":output,"message":content.hint.isHidden ? "" : content.hint.stringValue,
+            "from":quickFrom,"target":target,"model":modelWasEdited ? selectedModel : "",
+            "provider":modelWasEdited ? selectedProvider : "","defaultModel":configuredModel,"models":models,
+            "expanded":quickExpanded,"pinned":isPinned,"permission":"granted","original":true,"font":17,
+            "motion":content.reducedMotion ? "reduced":"system","theme":"system","confirmOverride":confirmOverride,
+            "canSettings":true,"canHistory":!history.isEmpty,"canReplace":!content.replace.isHidden,
+            "replacementApplied":replacementAppliedState,"history":history.map{["label":String($0.source.prefix(100))]}]
+  }
+
+  private func quickInvoke(_ command: String, args: [String: Any]) -> Any {
+    if command == "quick_snapshot" { return quickSnapshot() }
+    if let rev = args["revision"] as? Int, rev != quickRevision { return [:] as [String:Any] }
+    switch command {
+    case "quick_present":
+      guard quickVisible else { break }
+      quickPresented = quickRevision
+      if !panel.isVisible { showWindow(panel) }
+    case "quick_layout":
+      quickExpanded = args["expanded"] as? Bool ?? false
+      resizeForExpansion(quickExpanded)
+    case "quick_pin":
+      content.pin.state = (args["pinned"] as? Bool ?? false) ? .on : .off
+      togglePinned()
+    case "quick_cancel": if [.waiting,.preflight,.streaming,.confirmation].contains(content.phase) { cancel() }
+    case "quick_hide": close()
+    case "quick_retry": retryTranslation()
+    case "quick_override": if confirmOverride { translate() }
+    case "quick_choose":
+      guard let choice = args["choice"] as? [String:Any] else { break }
+      let languages = Set(content.settingsLanguages.map{$0.1})
+      if let from = choice["from"] as? String, from == "auto" || languages.contains(from) { sourceChoice = from }
+      if let to = choice["target"] as? String, languages.contains(to) { selectTarget(to) }
+      if let model = choice["model"] as? String {
+        let provider = choice["provider"] as? String ?? ""
+        if model.isEmpty { modelWasEdited = false; content.modelPicker.stringValue = "" }
+        else if modelCandidates.contains(where: { ($0["id"] as? String) == model && ($0["provider"] as? String ?? "") == provider }) {
+          selectedModel = model; selectedProvider = provider; modelWasEdited = true; content.modelPicker.stringValue = model
+        }
+      }
+      retryTranslation()
+    case "clipboard_write":
+      if let value = args["text"] as? String, !output.isEmpty, value == output { copyOutput() }
+      else { return ["error":"没有可复制的当前译文"] }
+    case "quick_settings": openSettings()
+    case "quick_history":
+      if let index = args["index"] as? Int, history.indices.contains(index) {
+        let item = NSMenuItem(); item.tag = index; restoreHistory(item)
+      }
+    case "quick_replace": if !content.replace.isHidden { replaceOutput() }
+    case "quick_clipboard":
+      if let raw = NSPasteboard.general.string(forType:.string), !raw.isEmpty {
+        offer(SelectedText(text:raw,editable:false,element:nil,fullValue:"",selectedRange:nil),explicit:true)
+      }
+    case "quick_drag":
+      if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === panel { panel.performDrag(with: event) }
+    default: return ["error":"当前系统浮窗不支持此操作"]
+    }
+    return [:] as [String:Any]
+  }
+
+  @objc private func closeFromToolbar() { close() }
+
+  private func resizeForExpansion(_ expanded: Bool) {
+    let size = NSSize(width: expanded ? 480 : 420, height: expanded ? 365 : 305)
+    let old = panel.frame
+    let next = panel.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
+    var frame = NSRect(x: old.minX, y: old.maxY-next.height, width: next.width, height: next.height)
+    if let visible = panel.screen?.visibleFrame {
+      frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX-frame.width))
+      frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY-frame.height))
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = content.reducedMotion ? 0 : 0.22
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2,0.78,0.24,1)
+      panel.animator().setFrame(frame, display: true)
+    }
+  }
   private func show(_ window: NSWindow) {
+    if window === panel, let renderer = quickWeb {
+      quickVisible = true
+      renderer.refresh()
+      let rev = quickRevision
+      if panel.isVisible { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        guard let self, self.quickVisible, self.quickRevision == rev, self.quickPresented != rev else { return }
+        self.fallbackQuickRenderer()
+      }
+      return
+    }
+    showWindow(window)
+  }
+
+  private func showWindow(_ window: NSWindow) {
     let key = ObjectIdentifier(window)
     visibilityRevisions[key, default: 0] += 1
     if window.isVisible { window.alphaValue = 1; window.orderFrontRegardless(); return }
     window.alphaValue = content.reducedMotion ? 1 : 0
     window.orderFrontRegardless()
+    if window === panel { window.invalidateShadow() }
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = content.reducedMotion ? 0 : 0.2
+      context.duration = content.reducedMotion ? 0 : 0.16
       window.animator().alphaValue = 1
     }
   }
   private func hide(_ window: NSWindow) {
+    if window === panel { quickVisible = false; quickWeb?.refresh() }
     let key = ObjectIdentifier(window)
     visibilityRevisions[key, default: 0] += 1
     let revision = visibilityRevisions[key]
     guard window.isVisible else { return }
     if content.reducedMotion { window.orderOut(nil); return }
     NSAnimationContext.runAnimationGroup({ context in
-      context.duration = 0.14
+      context.duration = 0.12
       window.animator().alphaValue = 0
     }, completionHandler: { [weak self] in
       guard self?.visibilityRevisions[key] == revision else { return }
@@ -604,6 +744,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     requestID = ""
     finish()
     content.setPhase(.stopped)
+    quickWeb?.refresh()
   }
   func close() {
     cancel()
@@ -611,7 +752,8 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     hide(panel)
     content.pin.state = .off
     content.updatePin(false)
-    panel.level = .normal
+    panel.level = .floating
+    if quickExpanded { quickExpanded = false; resizeForExpansion(false) }
   }
   func outsideClick() { hideTrigger(); if !isPinned { close() } }
   func windowShouldClose(_ sender: NSWindow) -> Bool { close(); return false }

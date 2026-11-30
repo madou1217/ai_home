@@ -1,0 +1,178 @@
+package networkfabric
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"io"
+	"math/big"
+	"net"
+	"time"
+
+	"github.com/madou1217/ai_home/core/network"
+)
+
+func deviceCertificate(key ed25519.PrivateKey, id network.NodeID) (tls.Certificate, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	now := time.Now()
+	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: string(id)}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(365 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// Dial/Accept take ownership of the already-connected transport. The caller
+// chooses the route. Neither TLS nor its peer identity proves a P2P route.
+func (m *Manager) Dial(ctx context.Context, raw net.Conn, target network.NodeID, service network.ServiceID) (*Channel, error) {
+	if target == "" {
+		if raw != nil {
+			raw.Close()
+		}
+		return nil, network.ErrIdentity
+	}
+	return m.handshake(ctx, raw, target, service, false)
+}
+func (m *Manager) Accept(ctx context.Context, raw net.Conn, service network.ServiceID) (*Channel, error) {
+	return m.handshake(ctx, raw, "", service, true)
+}
+
+func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.NodeID, service network.ServiceID, server bool) (result *Channel, err error) {
+	if raw == nil {
+		return nil, network.ErrIdentity
+	}
+	defer func() {
+		if result == nil {
+			raw.Close()
+		}
+	}()
+	finish, e := m.beginHandshake(raw)
+	if e != nil {
+		return nil, e
+	}
+	defer finish()
+	if !network.ValidServiceID(service) || target == m.id {
+		return nil, network.ErrService
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	protocol := "aih-fabric/1/" + string(service)
+	var peer network.NodeID
+	var epoch uint64
+	config := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{protocol}, SessionTicketsDisabled: true}
+	// Certificate pinning replaces WebPKI only in this dedicated device channel.
+	// VerifyConnection is mandatory on both endpoints and cannot be overridden.
+	if server {
+		config.ClientAuth = tls.RequireAnyClientCert
+	} else {
+		config.InsecureSkipVerify = true
+	}
+	config.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) != 1 || cs.NegotiatedProtocol != protocol {
+			return network.ErrIdentity
+		}
+		cert := cs.PeerCertificates[0]
+		key, ok := cert.PublicKey.(ed25519.PublicKey)
+		if !ok {
+			return network.ErrIdentity
+		}
+		id, e := network.DeriveNodeID(key)
+		if e != nil || id == m.id || (target != "" && id != target) {
+			return network.ErrIdentity
+		}
+		now := time.Now()
+		if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) || cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
+			return network.ErrIdentity
+		}
+		r, e := m.authorize(ctx, id, service)
+		if e != nil {
+			return e
+		}
+		if !r.Key.Equal(key) {
+			return network.ErrIdentity
+		}
+		peer, epoch = id, r.Epoch
+		return nil
+	}
+	var conn *tls.Conn
+	if server {
+		conn = tls.Server(raw, config)
+	} else {
+		conn = tls.Client(raw, config)
+	}
+	if err = conn.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	// TLS 1.3 clients can finish locally before the server has accepted their
+	// certificate. Require an authenticated server-ready byte before returning.
+	deadline, _ := ctx.Deadline()
+	if err = raw.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+	defer stop()
+	if !server {
+		var ready [1]byte
+		if _, err = io.ReadFull(conn, ready[:]); err != nil {
+			return nil, err
+		}
+		if ready[0] != 1 {
+			return nil, network.ErrTrust
+		}
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if len(m.sessions) >= maxActiveChannels {
+		m.mu.Unlock()
+		return nil, ErrCapacity
+	}
+	r, err := m.authorize(ctx, peer, service)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if r.Epoch != epoch {
+		m.mu.Unlock()
+		return nil, network.ErrEpoch
+	}
+	m.sessionSequence++
+	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{}), sequence: m.sessionSequence, incoming: server}
+	m.sessions[c] = struct{}{}
+	m.mu.Unlock()
+	if server {
+		if _, err = c.Write([]byte{1}); err != nil {
+			c.Close()
+			return nil, err
+		}
+	}
+	if !stop() || ctx.Err() != nil {
+		c.Close()
+		return nil, context.DeadlineExceeded
+	}
+	if err = raw.SetDeadline(time.Time{}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	// Only publish ready after the authenticated ready exchange and deadline
+	// reset have completed. Serialize with revoke/close, without I/O under lock.
+	m.mu.Lock()
+	if m.closed || c.closed.Load() {
+		m.mu.Unlock()
+		c.Close()
+		return nil, net.ErrClosed
+	}
+	c.readyAt = time.Now()
+	c.ready.Store(true)
+	m.mu.Unlock()
+	return c, nil
+}

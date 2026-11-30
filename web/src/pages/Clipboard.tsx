@@ -1,13 +1,13 @@
 import { useEffect } from 'react';
 
 /**
- * The clipboard workspace is the standalone Paste Nexus page served from
- * /ui/paste/. Keep the Umi route as a thin bridge so existing navigation links
- * and bookmarks land on the same 1:1 HUD instead of the retired list page.
+ * The retired standalone Paste Nexus page (/ui/paste/) is gone. Keep this
+ * route as a thin bridge so old bookmarks and links land on the workspace
+ * HUD route (/clipboard) instead of a 404.
  */
 export default function ClipboardPage() {
   useEffect(() => {
-    window.location.replace('/ui/paste/');
+    window.location.replace('/clipboard');
   }, []);
   return null;
 }

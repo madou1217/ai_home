@@ -1,0 +1,474 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	n "github.com/madou1217/ai_home/core/network"
+	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+)
+
+// The offline administrative CLI owns the installation lease exclusively.
+// Stop probe-listen before changing its trust; no remote management API exists.
+func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
+	if len(args) == 0 || isRootHelp(args[0]) {
+		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux; Windows pending native acceptance)
+  identity
+  pair-begin <base64-public-key>
+  pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
+  revoke <node-id> <epoch>
+  path-add <path-id> <node-id> <literal-ip:port>
+  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard|lan>
+  probe-overlay <path-id> <absolute-binary> <socket-or-interface> <peer-id-or-public-key>
+  probe-lan <path-id> <interface> <source-ip>
+  path-remove <path-id>
+  probe-listen <literal-ip:port> [--allow-non-loopback]
+  discover-scan <interface> <private-ip> <seconds>
+  discover-serve <interface> <private-ip:port> --announce-node
+  rendezvous-serve <literal-ip:port> [--allow-non-loopback]
+  rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ip>
+  path-add-rendezvous <path-id> <target-node> <coordinator-ip:port>
+  probe-rendezvous <path-id> <coordinator-node> <local-ip>
+  quic-listen <literal-ip:port> [--allow-non-loopback]
+  path-add-quic <path-id> <node-id> <literal-ip:port>
+  probe-quic <path-id>
+  relay-serve <literal-ip:port> [--allow-non-loopback]
+  relay-listen <coordinator-node> <source-node> <literal-ip:port>
+  path-add-relay <path-id> <target-node> <literal-ip:port>
+  probe-relay <path-id> <coordinator-node>
+  probe-dial <path-id>
+  probe-any <node-id> <path-id> <path-id>...
+  probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
+Stop the foreground listener before editing trust. Only fabric-probe is served.
+Never copy an identity database to another device.`)
+		return err
+	}
+	if args[0] == "discover-scan" {
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+		src, e := netip.ParseAddr(args[2])
+		if e != nil {
+			return n.ErrPath
+		}
+		seconds, e := strconv.Atoi(args[3])
+		if e != nil || seconds < 1 || seconds > 10 {
+			return errInvalidCommand
+		}
+		candidates, e := nf.Discover(ctx, args[1], src, time.Duration(seconds)*time.Second)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(map[string]any{"candidates": candidates, "trusted": false, "reachable": false})
+	}
+	// Reject malformed commands before creating local identity.
+	switch args[0] {
+	case "identity":
+		if len(args) != 1 {
+			return errInvalidCommand
+		}
+	case "pair-begin", "path-remove", "probe-dial", "probe-quic":
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+	case "probe-watch":
+		if len(args) < 5 || len(args) > 12 {
+			return errInvalidCommand
+		}
+	case "probe-any":
+		if len(args) < 4 || len(args) > 10 {
+			return errInvalidCommand
+		}
+	case "revoke":
+		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "discover-serve":
+		if len(args) != 4 || args[3] != "--announce-node" {
+			return errInvalidCommand
+		}
+	case "probe-lan":
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+	case "path-add-overlay", "probe-overlay", "rendezvous-listen":
+		if len(args) != 5 {
+			return errInvalidCommand
+		}
+	case "relay-listen", "path-add-relay", "path-add-quic", "path-add-rendezvous", "probe-rendezvous", "path-add":
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+	case "pair-confirm":
+		if len(args) < 5 {
+			return errInvalidCommand
+		}
+	case "probe-relay":
+		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "quic-listen", "relay-serve", "rendezvous-serve", "probe-listen":
+		if len(args) != 2 && (len(args) != 3 || args[2] != "--allow-non-loopback") {
+			return errInvalidCommand
+		}
+	default:
+		return errInvalidCommand
+	}
+	home, err := resolveAIHomeDir(r)
+	if err != nil {
+		return err
+	}
+	store, err := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	m, err := nf.New(ctx, store)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	out := json.NewEncoder(r.stdout)
+	switch args[0] {
+	case "identity":
+		return out.Encode(map[string]any{"nodeId": m.NodeID(), "publicKey": base64.StdEncoding.EncodeToString(m.PublicKey())})
+	case "pair-begin":
+		key, err := base64.StdEncoding.DecodeString(args[1])
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			return n.ErrIdentity
+		}
+		id, err := m.BeginPair(ctx, ed25519.PublicKey(key))
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": id, "state": "pending", "epoch": 1})
+	case "pair-confirm":
+		epoch, err := strconv.ParseUint(args[3], 10, 64)
+		if err != nil {
+			return n.ErrEpoch
+		}
+		scopes := make([]n.ServiceID, 0, len(args)-4)
+		for _, s := range args[4:] {
+			scopes = append(scopes, n.ServiceID(s))
+		}
+		if err = m.ConfirmPair(ctx, n.NodeID(args[1]), n.NodeID(args[2]), scopes, epoch); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": args[1], "state": "trusted", "epoch": epoch + 1})
+	case "revoke":
+		epoch, err := strconv.ParseUint(args[2], 10, 64)
+		if err != nil {
+			return n.ErrEpoch
+		}
+		if err = m.Revoke(ctx, n.NodeID(args[1]), epoch); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": args[1], "state": "revoked", "epoch": epoch + 1})
+	case "discover-serve":
+		addr, e := netip.ParseAddrPort(args[2])
+		if e != nil || !addr.Addr().Is4() || !addr.Addr().IsPrivate() {
+			return n.ErrPath
+		}
+		l, e := net.Listen("tcp4", addr.String())
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		endpoint, e := netip.ParseAddrPort(l.Addr().String())
+		if e != nil {
+			return e
+		}
+		life, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { err := m.ServeProbe(life, l); cancel(); done <- err }()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": endpoint.String(), "announcementRequested": true}); e != nil {
+			cancel()
+			<-done
+			return e
+		}
+		e = m.AnnounceProbe(life, args[1], endpoint)
+		cancel()
+		return errors.Join(e, <-done)
+	case "probe-listen":
+		addr, err := netip.ParseAddrPort(args[1])
+		if err != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+			return n.ErrPath
+		}
+		if !addr.Addr().IsLoopback() && len(args) != 3 {
+			return errors.New("explicit --allow-non-loopback is required")
+		}
+		l, err := net.Listen("tcp", addr.String())
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+		if err = out.Encode(map[string]any{"nodeId": m.NodeID(), "service": nf.ProbeService, "listen": l.Addr().String()}); err != nil {
+			return err
+		}
+		return m.ServeProbe(ctx, l)
+	}
+	if args[0] == "rendezvous-serve" {
+		addr, e := netip.ParseAddrPort(args[1])
+		if e != nil || (!addr.Addr().IsLoopback() && len(args) != 3) {
+			return n.ErrPath
+		}
+		l, e := nf.OpenRendezvous(addr)
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": l.Addr().String(), "service": nf.RendezvousService}); e != nil {
+			return e
+		}
+		return m.ServeRendezvous(ctx, l)
+	}
+	if args[0] == "rendezvous-listen" {
+		local, e := netip.ParseAddr(args[4])
+		if e != nil {
+			return n.ErrPath
+		}
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "registrationRequested": true}); e != nil {
+			return e
+		}
+		return m.ReceiveRendezvousProbe(ctx, n.NodeID(args[1]), n.NodeID(args[2]), args[3], local)
+	}
+	if args[0] == "quic-listen" {
+		addr, e := netip.ParseAddrPort(args[1])
+		if e != nil || (!addr.Addr().IsLoopback() && len(args) != 3) {
+			return n.ErrPath
+		}
+		l, e := m.ListenQUICProbe(ctx, addr)
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": l.Addr().String(), "mode": n.QUICEndpoint}); e != nil {
+			return e
+		}
+		return m.ServeQUICProbe(ctx, l)
+	}
+	if args[0] == "relay-serve" {
+		addr, e := netip.ParseAddrPort(args[1])
+		if e != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || (!addr.Addr().IsLoopback() && len(args) != 3) {
+			return n.ErrPath
+		}
+		l, e := net.Listen("tcp", addr.String())
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": l.Addr().String(), "mode": n.PeerRelay}); e != nil {
+			return e
+		}
+		return m.ServeRelay(ctx, l)
+	}
+	if args[0] == "relay-listen" {
+		if e := out.Encode(map[string]any{"nodeId": m.NodeID(), "registrationRequested": true}); e != nil {
+			return e
+		}
+		return m.ReceiveRelayProbe(ctx, n.NodeID(args[1]), n.NodeID(args[2]), args[3])
+	}
+	reg, err := nf.OpenRegistry(ctx, m.NodeID(), store)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic", "path-add-rendezvous":
+		addr, err := netip.ParseAddrPort(args[3])
+		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+			return n.ErrPath
+		}
+		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		if args[0] == "path-add-rendezvous" {
+			c.Transport, c.Mode = "rendezvous", n.QUICRendezvous
+		}
+		if args[0] == "path-add-quic" {
+			c.Transport, c.Mode = "quic", n.QUICEndpoint
+		}
+		if args[0] == "path-add-relay" {
+			c.Transport, c.Mode = "relay", n.PeerRelay
+		}
+		if args[0] == "path-add-overlay" {
+			if addr.Addr().IsLoopback() {
+				return n.ErrPath
+			}
+			switch args[4] {
+			case "tailscale":
+				c.Transport, c.Mode = "tailscale", n.TailscaleStream
+			case "wireguard":
+				c.Transport, c.Mode = "wireguard", n.WireGuard
+			case "lan":
+				c.Transport, c.Mode = "lan", n.LANInterface
+			default:
+				return n.ErrPathMode
+			}
+		}
+		if err = reg.RegisterContext(ctx, c); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"pathId": c.ID, "mode": c.Mode, "configured": true})
+	case "path-remove":
+		if err = reg.RemoveContext(ctx, n.PathID(args[1])); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"pathId": args[1], "removed": true})
+	case "probe-watch":
+		seconds, err := strconv.Atoi(args[2])
+		if err != nil || seconds < 5 || seconds > 600 {
+			return errInvalidCommand
+		}
+		cycles, err := strconv.Atoi(args[3])
+		if err != nil || cycles < 1 || cycles > 1000 {
+			return errInvalidCommand
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		ids := make([]n.PathID, 0, len(args)-4)
+		for _, v := range args[4:] {
+			ids = append(ids, n.PathID(v))
+		}
+		return d.WatchProbes(ctx, n.Request{Source: m.NodeID(), Target: n.NodeID(args[1]), Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.TCP: true}}, ids, time.Duration(seconds)*time.Second, cycles, func(sample nf.ProbeSample) error { return out.Encode(sample) })
+	case "probe-any":
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		ids := make([]n.PathID, 0, len(args)-2)
+		for _, v := range args[2:] {
+			ids = append(ids, n.PathID(v))
+		}
+		id, elapsed, err := d.ProbeAny(ctx, n.Request{Source: m.NodeID(), Target: n.NodeID(args[1]), Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.TCP: true}}, ids)
+		if err != nil {
+			return err
+		}
+		observed := make([]nf.PathHealth, 0, len(ids))
+		for _, v := range ids {
+			if h, ok := d.Health(v); ok {
+				observed = append(observed, h)
+			}
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": args[1], "pathId": id, "mode": n.TCP, "connectionAndProbeMs": elapsed.Milliseconds(), "pathHealth": observed})
+	case "probe-lan":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		if c.Transport != "lan" || c.Mode != n.LANInterface {
+			return n.ErrPathMode
+		}
+		src, err := netip.ParseAddr(args[3])
+		if err != nil {
+			return n.ErrPath
+		}
+		cfg := nt.LANConfig{Interface: args[2], SourceIP: src}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"lan": nt.LAN{Resolve: func(context.Context, n.Candidate) (nt.LANConfig, error) { return cfg, nil }}})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{n.LANInterface: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-overlay":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		var adapter nf.Transport
+		switch c.Transport {
+		case "tailscale":
+			cfg := nt.TailscaleConfig{Binary: args[2], Socket: args[3], PeerID: args[4]}
+			adapter = nt.Tailscale{Resolve: func(context.Context, n.Candidate) (nt.TailscaleConfig, error) { return cfg, nil }}
+		case "wireguard":
+			cfg := nt.WireGuardConfig{Binary: args[2], Interface: args[3], PeerKey: args[4]}
+			adapter = nt.WireGuard{Resolve: func(context.Context, n.Candidate) (nt.WireGuardConfig, error) { return cfg, nil }}
+		default:
+			return n.ErrPathMode
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{c.Transport: adapter})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-rendezvous":
+		c, e := reg.Get(n.PathID(args[1]))
+		if e != nil {
+			return e
+		}
+		local, e := netip.ParseAddr(args[3])
+		if e != nil {
+			return n.ErrPath
+		}
+		d, e := nf.NewDialer(m, reg, map[string]nf.Transport{"rendezvous": nf.RendezvousTransport{Manager: m, Coordinator: n.NodeID(args[2]), LocalIP: local}})
+		if e != nil {
+			return e
+		}
+		elapsed, e := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Path: c.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.QUICRendezvous: true}})
+		if e != nil {
+			return e
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": n.QUICRendezvous, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-quic":
+		c, e := reg.Get(n.PathID(args[1]))
+		if e != nil {
+			return e
+		}
+		d, e := nf.NewDialer(m, reg, map[string]nf.Transport{"quic": nf.QUICTransport{Manager: m}})
+		if e != nil {
+			return e
+		}
+		elapsed, e := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Path: c.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.QUICEndpoint: true}})
+		if e != nil {
+			return e
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": n.QUICEndpoint, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-relay":
+		c, e := reg.Get(n.PathID(args[1]))
+		if e != nil {
+			return e
+		}
+		d, e := nf.NewDialer(m, reg, map[string]nf.Transport{"relay": nf.RelayTransport{Manager: m, Coordinator: n.NodeID(args[2])}})
+		if e != nil {
+			return e
+		}
+		elapsed, e := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Path: c.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.PeerRelay: true}})
+		if e != nil {
+			return e
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": n.PeerRelay, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-dial":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{n.TCP: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	}
+	return errInvalidCommand
+}

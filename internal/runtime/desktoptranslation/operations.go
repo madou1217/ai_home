@@ -63,22 +63,25 @@ func (s *Service) run() {
 }
 func (s *Service) emit(op *operation, event map[string]any) bool {
 	s.controlMu.Lock()
-	defer s.controlMu.Unlock()
 	s.mu.Lock()
-	if s.closed || s.active != op || s.epoch != op.epoch || op.ctx.Err() != nil {
-		s.mu.Unlock()
+	valid := !s.closed && s.active == op && s.epoch == op.epoch && op.ctx.Err() == nil
+	s.mu.Unlock()
+	s.controlMu.Unlock()
+	if !valid {
 		return false
 	}
-	s.mu.Unlock()
 	event["id"] = op.event["id"]
 	if generation, ok := op.event["generation"]; ok {
 		event["generation"] = generation
 	}
-	// Native Send is a bounded enqueue, not a blocking write. It serializes with cancel.
-	if err := s.launcher.SendContext(op.delivery, event); err != nil {
-		// Preserve a helper-visible terminal when encoding failed; queue/child failure
-		// already has an explicit launcher error and may make this enqueue impossible.
-		_ = s.launcher.SendContext(op.delivery, map[string]any{"type": "error", "id": op.event["id"], "code": "translation_delivery_failed", "message": "翻译结果未能完整交付"})
+	// Admission may wait for pipe capacity; never hold controlMu while waiting.
+	// A superseding selection cancels delivery, and the writer drops stale frames.
+	if err := s.launcher.SendOrderedContext(op.ctx, op.delivery, event); err != nil {
+		if op.ctx.Err() == nil && op.delivery.Err() == nil {
+			timeout, cancel := context.WithTimeout(op.delivery, time.Second)
+			_ = s.launcher.SendOrderedContext(timeout, op.delivery, map[string]any{"type": "error", "id": op.event["id"], "code": "translation_delivery_failed", "message": "翻译结果未能完整交付，已保留部分结果"})
+			cancel()
+		}
 		op.cancel()
 		return false
 	}
@@ -131,13 +134,18 @@ func (s *Service) execute(op *operation) {
 	} else if settings.ExecutionTarget == "aih-server" && len(routes) == 0 {
 		routes = nil
 	}
+	var plugins translation.PluginSnapshot
+	if settings.ExecutionTarget == "direct-provider" {
+		plugins = s.executor.acquirePlugins(op.ctx)
+		defer plugins.Close()
+	}
 	if op.event["type"] == "translate-intent" {
 		detectText := text
 		if desktopprotocol.Units(detectText) > 4000 {
 			detectText = string([]rune(detectText)[:min(4000, len([]rune(detectText)))])
 		}
 		detection := translation.DetectLanguage(detectText)
-		intent := translation.ResolveLanguageIntent(translation.LanguageIntentInput{Source: "auto", Target: targetLanguage, Detected: detection.Code, Confidence: detection.Confidence, AllowAutoSource: translation.RoutesAllowAutoSource(routes, "selection", settings.ExecutionTarget == "aih-server"), TargetPolicy: policy})
+		intent := translation.ResolveLanguageIntent(translation.LanguageIntentInput{Source: "auto", Target: targetLanguage, Detected: detection.Code, Confidence: detection.Confidence, AllowAutoSource: translation.RoutesAllowAutoSource(routes, "selection", settings.ExecutionTarget == "aih-server", plugins), TargetPolicy: policy})
 		if intent.State == "same_language" && policy != "explicit" {
 			if strings.HasPrefix(detection.Code, "zh") {
 				targetLanguage = "en"
@@ -163,11 +171,15 @@ func (s *Service) execute(op *operation) {
 			targetLanguage = intent.Target
 		}
 	}
-	request := TranslationRequest{Text: text, Source: source, Target: targetLanguage, Policy: policy, Model: model, Provider: provider, Routes: routes, ExecutionTarget: settings.ExecutionTarget, ServerTarget: target}
+	request := TranslationRequest{Text: text, Source: source, Target: targetLanguage, Policy: policy, Model: model, Provider: provider, Routes: routes, ExecutionTarget: settings.ExecutionTarget, ServerTarget: target, plugins: &plugins}
 	s.emit(op, map[string]any{"type": "start", "from": source, "to": targetLanguage, "model": model, "provider": provider})
 	partial := false
-	done, errorSent := false, false
+	errorSent := false
+	var delivered strings.Builder
 	emit := func(event translation.StreamEvent) {
+		if errorSent {
+			return
+		}
 		if event.Type == "delta" && event.Content != "" {
 			for _, chunk := range outputChunks(event.Content) {
 				copy := event
@@ -176,29 +188,22 @@ func (s *Service) execute(op *operation) {
 					errorSent = true
 					return
 				}
+				delivered.WriteString(chunk)
 				partial = true
 			}
 			return
 		}
+		// The executor's result, not a provisional done frame, owns completion.
 		if event.Type == "done" {
-			done = true
-			if partial {
-				event.Text = ""
-			} else if len(outputChunks(event.Text)) > 1 {
-				for _, chunk := range outputChunks(event.Text) {
-					if !s.emit(op, map[string]any{"type": "delta", "content": chunk}) {
-						errorSent = true
-						return
-					}
-				}
-				event.Text = ""
-				partial = true
-			}
+			return
+		}
+		// attempt_success/failure and routing diagnostics are internal events.
+		// The v1 desktop protocol only accepts start/attempt_start/delta/error.
+		// Sending an unrecognized diagnostic previously aborted a valid result.
+		if event.Type != "start" && event.Type != "attempt_start" && event.Type != "error" {
+			return
 		}
 		if event.Type == "error" {
-			if errorSent {
-				return
-			}
 			errorSent = true
 		}
 		s.emit(op, toMap(event))
@@ -212,24 +217,32 @@ func (s *Service) execute(op *operation) {
 		return
 	}
 	if result.OK {
-		if !done && !errorSent {
-			text := result.Text
-			if partial {
-				text = ""
-			} else if len(outputChunks(text)) > 1 {
-				for _, chunk := range outputChunks(text) {
+		if !errorSent {
+			final := result.Text
+			if final == "" {
+				final = delivered.String()
+			}
+			prior := delivered.String()
+			if strings.HasPrefix(final, prior) {
+				// Replay only the missing suffix, never duplicate displayed deltas.
+				for _, chunk := range outputChunks(strings.TrimPrefix(final, prior)) {
 					if !s.emit(op, map[string]any{"type": "delta", "content": chunk}) {
-						errorSent = true
 						return
 					}
 				}
-				text = ""
+			} else {
+				// Existing v1 clients can replace their output atomically with a
+				// bounded done frame. Never claim completion for an unreconcilable
+				// long response or introduce an unsupported protocol event.
+				encoded, _ := json.Marshal(final)
+				if len(encoded) > 60000 {
+					s.emit(op, map[string]any{"type": "error", "code": "translation_final_mismatch", "message": "完整译文与已接收内容不一致，请重试"})
+					return
+				}
+				s.emit(op, map[string]any{"type": "done", "text": final, "usage": result.Usage})
+				return
 			}
-			completion := map[string]any{"type": "done", "usage": result.Usage}
-			if !partial && text != "" {
-				completion["text"] = text
-			}
-			s.emit(op, completion)
+			s.emit(op, map[string]any{"type": "done", "usage": result.Usage})
 		}
 	} else if !errorSent {
 		code, message := "translation_failed", "翻译失败"

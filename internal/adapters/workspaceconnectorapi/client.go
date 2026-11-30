@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
@@ -92,16 +93,38 @@ type errorResponse struct {
 }
 
 func New(httpClient HTTPClient, config Config) (*Client, error) {
+	if err := network.ValidateEndpoint(config.BaseURL); err != nil {
+		return nil, err
+	}
 	baseURL, err := normalizeBaseURL(config.BaseURL)
 	key := strings.TrimSpace(config.ManagementKey)
 	if httpClient == nil || err != nil || key == "" || strings.ContainsAny(key, "\r\n\x00") {
 		return nil, ErrInvalidConfig
 	}
+	// Own redirect policy rather than mutating a shared CLI client. The
+	// interface remains usable for explicit internal adapters.
+	if standard, ok := httpClient.(*http.Client); ok {
+		if standard == nil {
+			return nil, ErrInvalidConfig
+		}
+		isolated := *standard
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &isolated
+	}
 	return &Client{httpClient: httpClient, baseURL: baseURL, managementKey: key}, nil
 }
 
 func (client *Client) CreateEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return client.createEnrollment(ctx, label, ttl, false)
+}
+func (client *Client) CreateNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return client.createEnrollment(ctx, label, ttl, true)
+}
+func (client *Client) createEnrollment(ctx context.Context, label string, ttl time.Duration, native bool) (Enrollment, error) {
 	body := map[string]any{"label": strings.TrimSpace(label)}
+	if native {
+		body["native"] = true
+	}
 	if ttl > 0 {
 		body["ttlSeconds"] = int(ttl / time.Second)
 	}

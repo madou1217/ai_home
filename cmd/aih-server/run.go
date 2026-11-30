@@ -150,21 +150,55 @@ func run(
 	defer func() { _ = proxyPool.Close() }()
 	go outboundproxy.Watch(ctx, proxyPool, config.aiHomeDir, config.proxyURL, 0)
 	desktopOwner, _ := runtime.lookupEnv("AIH_DESKTOP_TRANSLATION_OWNER")
+	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
+	fabricListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_PROBE_LISTEN")
+	fabricClipboardListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN")
+	fabricDiscoveryInterface, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE")
+	fabricDiscoveryIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_IP")
+	p2pEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_ENABLED")
+	p2pBindIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IP")
+	quicListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_QUIC_LISTEN")
+	clipboardQUICListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_QUIC_LISTEN")
+	bulkTCP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_LISTEN")
+	bulkTCPSession, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_SESSION_LISTEN")
+	bulkQUIC, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_QUIC_LISTEN")
+	bulkMaxMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MAX_MIB")
+	bulkMinFreeMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB")
+	bulkRelayEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED")
+	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
+	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
-		AIHomeDir:                  config.aiHomeDir,
-		ProxyPool:                  proxyPool,
-		NodeBaseURL:                config.nodeBaseURL,
-		SelfBaseURL:                config.selfBaseURL(),
-		FrontDoorBaseURL:           config.frontDoorBaseURL(),
-		DesktopManagedByHost:       desktopOwner == "node",
-		ManagementKey:              func() string { return managementKey },
-		ManagementKeyRotated:       func(value string) { managementKey = value },
-		ClientKey:                  func() string { return clientKey },
-		ModelDiscoverers:           runtime.models,
-		DelegateCredentialRefresh:  config.delegateCredentialRefresh,
-		UpstreamErrorRuleProviders: config.upstreamErrorRuleProviders,
-		WebDir:                     config.webDir,
-		RequestShutdown:            runtime.requestShutdown,
+		EnableNetworkFabric:               fabricEnabled == "1",
+		NetworkFabricP2PEnabled:           p2pEnabled == "1",
+		NetworkFabricP2PBindIP:            p2pBindIP,
+		NetworkFabricQUICListen:           quicListen,
+		NetworkFabricClipboardQUICListen:  clipboardQUICListen,
+		NetworkFabricBulkTCPListen:        bulkTCP,
+		NetworkFabricBulkTCPSessionListen: bulkTCPSession,
+		NetworkFabricBulkQUICListen:       bulkQUIC,
+		NetworkFabricBulkMaxMiB:           bulkMaxMiB,
+		NetworkFabricBulkMinFreeMiB:       bulkMinFreeMiB,
+		NetworkFabricBulkRelayEnabled:     bulkRelayEnabled == "1",
+		NetworkFabricRelayListen:          relayListen,
+		NetworkFabricRendezvousListen:     rendezvousListen,
+		NetworkFabricProbeListen:          fabricListen,
+		NetworkFabricClipboardListen:      fabricClipboardListen,
+		NetworkFabricDiscoveryInterface:   fabricDiscoveryInterface,
+		NetworkFabricDiscoveryIP:          fabricDiscoveryIP,
+		AIHomeDir:                         config.aiHomeDir,
+		ProxyPool:                         proxyPool,
+		NodeBaseURL:                       config.nodeBaseURL,
+		SelfBaseURL:                       config.selfBaseURL(),
+		FrontDoorBaseURL:                  config.frontDoorBaseURL(),
+		DesktopManagedByHost:              desktopOwner == "node",
+		ManagementKey:                     func() string { return managementKey },
+		ManagementKeyRotated:              func(value string) { managementKey = value },
+		ClientKey:                         func() string { return clientKey },
+		ModelDiscoverers:                  runtime.models,
+		DelegateCredentialRefresh:         config.delegateCredentialRefresh,
+		UpstreamErrorRuleProviders:        config.upstreamErrorRuleProviders,
+		WebDir:                            config.webDir,
+		RequestShutdown:                   runtime.requestShutdown,
 		CodexHooks: aihserver.CodexHooksOptions{
 			EnableCLIHook:                config.codexHooks.enableCLIHook,
 			EnableDesktopHook:            config.codexHooks.enableDesktopHook,

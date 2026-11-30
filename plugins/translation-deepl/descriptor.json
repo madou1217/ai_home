@@ -1,0 +1,52 @@
+{
+  "contractVersion": 1,
+  "id": "deepl",
+  "label": "DeepL",
+  "capabilities": {
+    "operations": [
+      "selection",
+      "batch",
+      "page",
+      "replace"
+    ],
+    "streaming": false,
+    "detection": false,
+    "sourceAuto": true,
+    "glossary": false,
+    "formality": true
+  },
+  "auth": {
+    "modes": [
+      "api-key"
+    ],
+    "required": true,
+    "fields": [
+      "apiKey"
+    ]
+  },
+  "config": {
+    "fields": [
+      "apiKey",
+      "endpoint"
+    ],
+    "modelSource": "service",
+    "defaultModel": "default",
+    "fieldDefinitions": {
+      "apiKey": {
+        "label": "API Key",
+        "secret": true,
+        "required": true
+      },
+      "endpoint": {
+        "label": "服务地址",
+        "format": "url",
+        "placeholder": "留空自动选择 Free / Pro"
+      }
+    }
+  },
+  "metadata": {
+    "accessLabel": "DeepL API Free / Pro",
+    "accessDescription": "服务端插件执行；上游返回完整译文，不模拟流式增量。",
+    "transport": "plugin"
+  }
+}

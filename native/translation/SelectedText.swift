@@ -105,6 +105,16 @@ final class SelectionReader {
     return isControlElement(element)
   }
 
+  // One owner for browser document gestures. Keep the explicit native shortcut
+  // as a fallback on pages without an installed/active extension.
+  private func browserDocumentOwnsGesture(_ app: NSRunningApplication) -> Bool {
+    let id = app.bundleIdentifier ?? ""
+    let supported = id == "com.microsoft.edgemac" || id.hasPrefix("com.google.Chrome") || id == "org.chromium.Chromium" || id.hasPrefix("org.mozilla.firefox")
+    // Browser automatic gestures have one owner, even if AX temporarily
+    // fails to resolve a hit. Explicit native shortcut remains available.
+    return supported
+  }
+
   func read(explicit: Bool, application: NSRunningApplication? = nil, point: CGPoint? = nil) -> SelectedText? {
     lastOutcome = "no-focused-application"
     let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
@@ -131,6 +141,7 @@ final class SelectionReader {
     guard let front = application ?? hitApp ?? focusedApp ?? NSWorkspace.shared.frontmostApplication,
           front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
     lastApplication = front.bundleIdentifier ?? "unknown"
+    if !explicit && browserDocumentOwnsGesture(front) { lastOutcome = "browser-extension-owned"; return nil }
     let app = AXUIElementCreateApplication(front.processIdentifier)
     AXUIElementSetMessagingTimeout(app, 0.25)
     // Chromium/Electron 按需暴露完整无障碍树。

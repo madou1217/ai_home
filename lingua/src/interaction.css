@@ -1,0 +1,60 @@
+/* Consistent desktop/web interaction surfaces. Hover never changes layout,
+   replaces the selected state, or makes a disabled action appear interactive. */
+:root{
+  --ui-hover:color-mix(in srgb,var(--ink) 5%,var(--surface));
+  --ui-pressed:color-mix(in srgb,var(--ink) 9%,var(--surface));
+  --ui-neutral-border:color-mix(in srgb,var(--ink) 17%,var(--line));
+  --ui-accent-hover:color-mix(in srgb,var(--accent) 92%,#000);
+  --ui-selection-hover:color-mix(in srgb,var(--soft) 90%,var(--ink));
+  --ui-duration:var(--ds-feedback);
+}
+:root.dark{
+  --ui-hover:color-mix(in srgb,var(--ink) 7%,var(--surface));
+  --ui-pressed:color-mix(in srgb,var(--ink) 11%,var(--surface));
+  --ui-neutral-border:color-mix(in srgb,var(--ink) 22%,var(--line));
+  --ui-accent-hover:#6074ed;
+  --ui-selection-hover:color-mix(in srgb,var(--soft) 91%,var(--ink));
+}
+.btn,.iconbtn,.nav,.searchbtn,.textlink,.tab,.seg button,.quick,.trigger-choice,.field,.modelselect,.languagebar select,.historyrow,.table tbody tr{
+  transition:background-color var(--ui-duration) var(--ease),border-color var(--ui-duration) var(--ease),color var(--ui-duration) var(--ease),opacity var(--ui-duration) var(--ease);
+}
+@media(hover:hover){
+  .btn:not(.primary):not(:disabled):hover{background:var(--ui-hover);color:var(--ink);border-color:var(--ui-neutral-border);box-shadow:none}
+  .btn.primary:not(:disabled):hover{background:var(--ui-accent-hover);border-color:var(--ui-accent-hover);color:#fff;filter:none;box-shadow:none}
+  .iconbtn:not(:disabled):hover,.searchbtn:not(:disabled):hover,.textlink:not(:disabled):hover,.btn.ghost:not(:disabled):hover{background:var(--ui-hover);color:var(--ink);box-shadow:none}
+  .btn.ghost:not(:disabled):hover{border-color:transparent}
+  .nav:not(.active):not(:disabled):hover{color:var(--ink);background:var(--ui-hover)}
+  .nav.active:hover{color:var(--accent);background:var(--surface)}
+  :root[data-native=true] .nav.active:hover{color:var(--ink);background:var(--desktop-selected)}
+  :root[data-native=true] .nav:hover:not(.active){color:var(--ink);background:var(--desktop-hover)}
+  .tab:not(.active):not(:disabled):hover,.seg button:not(.active):not(:disabled):hover{color:var(--ink);background:var(--ui-hover)}
+  .tab.active:hover{color:var(--accent)}
+  .seg button.active:hover{background:var(--surface);color:var(--ink)}
+  .quick:not(:disabled):hover{background:var(--ui-hover);border-color:var(--ui-neutral-border);transform:none;box-shadow:none}
+  .quick:hover .qicon,.quick:hover>.icon:last-child{transform:none;color:inherit}
+  .trigger-choice:not(.selected):not(:disabled):hover{background:var(--ui-hover);border-color:var(--ui-neutral-border)}
+  .trigger-choice.selected:not(:disabled):hover{background:var(--ui-selection-hover);border-color:var(--accent)}
+  .field:not(:disabled):hover,.modelselect:not(:disabled):hover{border-color:var(--ui-neutral-border)}
+  .languagebar select:not(:disabled):hover{background-color:var(--ui-hover)}
+  .settingrow:hover{background:transparent}
+  .historyrow:hover,.table tbody tr:hover{background:var(--ui-hover)}
+  .lingua-select-option.active:not([aria-disabled=true]){background:var(--ui-hover);color:var(--ink)}
+  .lingua-select-option[aria-selected=true]{background:var(--soft);color:var(--accent)}
+  .lingua-select-option[aria-selected=true].active{background:var(--ui-selection-hover);color:var(--accent)}
+  .lingua-select-option[aria-disabled=true].active{background:transparent}
+}
+.btn:disabled:hover,.iconbtn:disabled:hover,.field:disabled:hover,.modelselect:disabled:hover{filter:none;transform:none;box-shadow:none;border-color:var(--line);color:var(--muted)}
+.btn.primary:disabled:hover{background:var(--accent);border-color:var(--accent);color:#fff}
+.nav:not(:disabled):active,.tab:not(:disabled):active,.seg button:not(:disabled):active,.quick:not(:disabled):active,.trigger-choice:not(:disabled):active{transform:none}
+.btn:not(:disabled):active,.iconbtn:not(:disabled):active{transform:scale(.985)}
+:root[data-motion=reduced]{--ui-duration:90ms}
+:root[data-motion=off]{--ui-duration:0ms}
+:root[data-motion=reduced] button:active,:root[data-motion=off] button:active{transform:none}
+.connection-form{display:grid;gap:8px}
+.connection-form label{font-size:12px;font-weight:600}
+.connection-form .field{width:100%;min-width:0}
+.connection-form p{margin:3px 0;line-height:1.6}
+.api-endpoint{font:11px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right;max-width:60%}
+.api-overview .field{max-width:55%;min-width:100px}
+.model-catalog .rule small{display:block;margin-top:3px}
+.model-catalog .rule b{overflow-wrap:anywhere}

@@ -471,6 +471,15 @@ func newResolverContext(environment Environment, historyFile string, readStdinHi
 		nativePluginLister: func() []namedChoice {
 			return listNativePlugins(aiHome)
 		},
+		pluginLister: func() []namedChoice {
+			return listAIHPluginIDs(aiHome)
+		},
+		pluginInstanceLister: func() []namedChoice {
+			return listAIHPluginInstances(aiHome)
+		},
+		pluginContributionLister: func() []namedChoice {
+			return listAIHPluginContributions(aiHome)
+		},
 		skillLister: func() []namedChoice {
 			return listSkills(aiHome)
 		},

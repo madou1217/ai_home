@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -49,10 +48,13 @@ func (fs *filesystem) runCommand(ctx context.Context, request remoteconnector.Ru
 	configureCommand(process)
 
 	started := time.Now()
-	if err := process.Start(); err != nil {
+	completion := runCommandProcess(runCtx, process)
+	if !completion.Confirmed {
+		return remoteconnector.RunCommandResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "command termination not confirmed")
+	}
+	if !completion.Started {
 		return remoteconnector.RunCommandResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "command could not be started")
 	}
-	waitErr := process.Wait()
 	result := remoteconnector.RunCommandResult{
 		Cwd:        displayPath(fs.sandbox.root, cwd),
 		Stdout:     base64.StdEncoding.EncodeToString(stdout.Bytes()),
@@ -61,13 +63,9 @@ func (fs *filesystem) runCommand(ctx context.Context, request remoteconnector.Ru
 		Truncated:  stdout.Truncated() || stderr.Truncated(),
 		DurationMS: time.Since(started).Milliseconds(),
 	}
-	if waitErr == nil {
-		return result, nil
-	}
-	var exitErr *exec.ExitError
-	if errors.As(waitErr, &exitErr) {
-		result.ExitCode = exitErr.ExitCode()
-		result.TimedOut = runCtx.Err() != nil
+	if completion.Err == nil {
+		result.ExitCode = completion.ExitCode
+		result.TimedOut = runCtx.Err() != nil && completion.ExitCode != 0
 		return result, nil
 	}
 	if runCtx.Err() != nil {

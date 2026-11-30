@@ -90,7 +90,7 @@ func (p *ControlPreparer) DesiredPlugins(ctx context.Context) ([]PluginSpec, err
 	if err != nil {
 		return nil, err
 	}
-	return buildHostPluginsFromDoc(doc)
+	return p.verifiedHostPlugins(doc, "")
 }
 
 // Prepare 执行与 Node control.prepareInstance + runtime.prepare 逐字对齐的校验、候选构建与宿主预热。
@@ -127,7 +127,14 @@ func (p *ControlPreparer) Prepare(ctx context.Context, request plugincontrol.Pre
 		return plugincontrol.PreparedCandidate{}, err
 	}
 
-	plugins, err := buildHostPluginsFromDoc(doc)
+	strictInstance := ""
+	if request.Operation == plugincontrol.OperationEnable {
+		strictInstance = stringField(inputMap, "instanceId")
+		if strictInstance == "" {
+			strictInstance = stringField(inputMap, "pluginId")
+		}
+	}
+	plugins, err := p.verifiedHostPlugins(doc, strictInstance)
 	if err != nil {
 		return plugincontrol.PreparedCandidate{}, err
 	}
@@ -376,6 +383,11 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 			continue
 		}
 		manifest, _ := matched["manifest"].(map[string]any)
+		if enabled && pluginartifact.RequiresTrustedNetworkSignature(manifest) {
+			if err := p.verifyNetworkRecord(matched); err != nil {
+				report.Issues = append(report.Issues, DoctorIssue{Code: "plugin_network_verification_failed", InstanceID: instID, PluginID: pluginID, Detail: firstNonEmpty(errorCode(err), "network_verification_failed")})
+			}
+		}
 		if enabled && hasDeclaredPermissions(manifest) {
 			if stringField(inst, "permissionsAcceptedFingerprint") != pluginartifact.PermissionFingerprint(manifest) {
 				report.Issues = append(report.Issues, DoctorIssue{
@@ -419,6 +431,11 @@ func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any)
 		return nil, err
 	}
 	manifest, _ := target["manifest"].(map[string]any)
+	if pluginartifact.RequiresTrustedNetworkSignature(manifest) {
+		if err := p.verifyNetworkRecord(target); err != nil {
+			return nil, err
+		}
+	}
 	fingerprint := pluginartifact.PermissionFingerprint(manifest)
 
 	instanceID := stringField(input, "instanceId")
@@ -659,14 +676,16 @@ func buildHostPluginsFromDoc(doc rawControlDoc) ([]PluginSpec, error) {
 		manifest, _ := installed["manifest"].(map[string]any)
 		directory := stringField(installed, "directory")
 		cfg, _ := inst["configuration"].(map[string]any)
-		plugins = append(plugins, NewPluginSpec(
+		spec := NewPluginSpec(
 			directory,
 			stringField(inst, "instanceId"),
 			pluginID,
 			version,
 			manifest,
 			cfg,
-		))
+		)
+		spec.Digest = stringField(installed, "digest")
+		plugins = append(plugins, spec)
 	}
 	return plugins, nil
 }
@@ -752,7 +771,7 @@ func hasDeclaredPermissions(manifest map[string]any) bool {
 		s, ok := m[key].([]any)
 		return ok && len(s) > 0
 	}
-	if hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
+	if truthyField(perms, "installers") || truthyField(perms, "translationEndpoint") || hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
 		return true
 	}
 	if fsMap, ok := perms["filesystem"].(map[string]any); ok {

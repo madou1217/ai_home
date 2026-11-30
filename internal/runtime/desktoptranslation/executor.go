@@ -18,21 +18,48 @@ type TranslationRequest struct {
 	Routes                                        []translation.Route
 	ExecutionTarget                               string
 	ServerTarget                                  translation.SystemServerTarget
+	plugins                                       *translation.PluginSnapshot
 }
 type Executor struct {
-	DatabasePath  string
-	Gateway       translation.GatewayConfig
-	HTTPClient    translation.AdapterClient
-	ResolveTarget TargetResolver
+	DatabasePath       string
+	Plugins            translation.PluginSource
+	LocalProviderCache bool
+	Gateway            translation.GatewayConfig
+	HTTPClient         translation.AdapterClient
+	ResolveTarget      TargetResolver
 }
 
+func (e *Executor) acquirePlugins(ctx context.Context) translation.PluginSnapshot {
+	if e != nil && e.Plugins != nil {
+		return e.Plugins.AcquireTranslationProviders(ctx)
+	}
+	return translation.PluginSnapshot{}
+}
 func failed(code, message string, retry bool) translation.RunResult {
 	return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: message, Retryable: retry}}
 }
 func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit func(translation.StreamEvent)) translation.RunResult {
 	if request.ExecutionTarget == "direct-provider" {
+		var plugins translation.PluginSnapshot
+		if request.plugins != nil {
+			plugins = *request.plugins
+		} else {
+			plugins = e.acquirePlugins(ctx)
+			defer plugins.Close()
+		}
 		prompt := translation.BuildTranslationMessages(translation.TranslationMessagesInput{Text: request.Text, Source: request.Source, Target: request.Target})
-		return translation.RunRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, emit)
+		config := translation.DefaultSettings()
+		if saved, err := translation.ReadSettings(ctx, e.DatabasePath); err == nil && saved != nil {
+			config = *saved
+		} else if err != nil {
+			config.CacheEnabled = false
+		}
+		scope := translation.GatewayCacheScope(e.Gateway)
+		if scope == "" && e.LocalProviderCache {
+			scope = translation.CacheScope("standalone-local", "local-provider")
+		}
+		policy := translation.CachePolicy{Enabled: config.CacheEnabled, Days: config.CacheDays, Scope: scope}
+		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Plugins: plugins, Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway}, policy, emit)
 	}
 	if e.ResolveTarget == nil {
 		return failed("translation_server_target_invalid", "翻译服务目标不可用", false)
@@ -41,7 +68,7 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 	if err != nil {
 		return failed("translation_server_target_invalid", "翻译服务目标未授权或配置无效", false)
 	}
-	body := map[string]any{"text": request.Text, "source": request.Source, "target": request.Target, "targetPolicy": request.Policy, "operation": "selection"}
+	body := map[string]any{"text": request.Text, "source": request.Source, "target": request.Target, "targetPolicy": request.Policy, "operation": "selection", "cache": true}
 	if request.Model != "" {
 		body["model"] = request.Model
 	}
@@ -105,6 +132,8 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 		}
 		var event translation.StreamEvent
 		if json.Unmarshal([]byte(data), &event) != nil {
+			result = failed("translation_stream_invalid", "翻译响应格式无效", false)
+			terminal = true
 			return
 		}
 		switch event.Type {
@@ -132,11 +161,14 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 			terminal = true
 			result.OK = true
 			result.Usage = event.Usage
-			if text.Len() == 0 {
+			result.Cached = event.Cached
+			result.CacheExpiresAt = event.CacheExpiresAt
+			if event.Text != "" {
 				if len(event.Text) > 1<<20 {
 					result = failed("translation_output_too_large", "翻译结果超出限制", false)
 					return
 				}
+				text.Reset()
 				text.WriteString(event.Text)
 			}
 		}
@@ -166,6 +198,9 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 	}
 	consume()
 	result.Text = text.String()
+	if result.OK && strings.TrimSpace(result.Text) == "" {
+		result = failed("translation_empty_output", "上游未返回译文", false)
+	}
 	if ctx.Err() != nil {
 		return failed("translation_aborted", "翻译已取消", false)
 	}

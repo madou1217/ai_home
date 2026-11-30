@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -72,6 +73,8 @@ type GenerationSnapshot struct {
 	Descriptors    DescriptorCollectResult
 	// ProcessContributions 是交给 Go process 后端承载的贡献项集合。
 	ProcessContributions map[string]bool
+	TranslationOwners    map[string]translationPluginOwner
+	TranslationBindings  map[string]translationBinding
 }
 
 // Lease 固定当前活跃代次，保证请求期间代次不会被释放。Release 幂等。
@@ -134,7 +137,9 @@ type Runtime struct {
 
 	hookMu sync.RWMutex
 	// opMu 串行化 Start/Stop/Prepare/Activate/Discard/Publish/Recover 等代次状态转换。
-	opMu sync.Mutex
+	opMu                 sync.Mutex
+	translationBundles   []PluginSpec
+	translationBundleDir string
 
 	// mu 保护内存态快照、票据、租约与统计字段；切勿在持有 mu 时发 RPC 或同步回调外部。
 	mu                  sync.Mutex
@@ -300,6 +305,9 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	}
 	r.notifyChange()
 	r.bgWG.Wait()
+	if r.translationBundleDir != "" {
+		_ = os.RemoveAll(r.translationBundleDir)
+	}
 	return nil
 }
 
@@ -315,6 +323,11 @@ func (r *Runtime) Prepare(ctx context.Context, plugins []PluginSpec) (RuntimeTic
 }
 
 func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (RuntimeTicket, error) {
+	var err error
+	plugins, err = r.withTranslationBundles(plugins)
+	if err != nil {
+		return RuntimeTicket{}, err
+	}
 	r.mu.Lock()
 	if r.stopped {
 		r.mu.Unlock()
@@ -422,6 +435,19 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
 	}
 
+	translationOwners := translationPluginOwners(plugins)
+	translationBindings, err := collectTranslationBindings(ctx, draft, translationOwners, host.Invoke)
+	if err != nil {
+		_, _ = host.Dispose(context.Background(), candidateGen)
+		diag := PrepareDiagnostic{Code: "translation_descriptor_invalid", Detail: err.Error()}
+		r.mu.Lock()
+		r.diagnostics = []PrepareDiagnostic{diag}
+		if r.activeSnapshot.Generation == 0 {
+			r.state = StateDegraded
+		}
+		r.mu.Unlock()
+		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
+	}
 	processContributions := make(map[string]bool, len(prepared.ProcessContributions))
 	for _, contributionID := range prepared.ProcessContributions {
 		processContributions[contributionID] = true
@@ -432,6 +458,8 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		CatalogAliases:       aliases,
 		Descriptors:          descResult,
 		ProcessContributions: processContributions,
+		TranslationOwners:    translationOwners,
+		TranslationBindings:  translationBindings,
 	}
 	ticketID := newTicketID()
 	contribs := append([]string(nil), prepared.Contributions...)
@@ -880,8 +908,11 @@ func (r *Runtime) ensureSupervisorLocked(ctx context.Context) (HostClient, error
 		// prepare 与 activate 可能落到不同进程——后者没有前者的 candidates，
 		// 于是报 plugin_generation_unknown（真机实测就是这个症状）。
 		// 因此 Windows 同样要加序号后缀，确保一次运行只有一个宿主持有该地址。
-		if socketPath == "" && seq > 1 && r.options.AIHomeDir != "" {
-			defaultSock := ResolvePluginSocket(r.options.AIHomeDir, runtime.GOOS)
+		if seq > 1 && (socketPath != "" || r.options.AIHomeDir != "") {
+			defaultSock := socketPath
+			if defaultSock == "" {
+				defaultSock = ResolvePluginSocket(r.options.AIHomeDir, runtime.GOOS)
+			}
 			if runtime.GOOS == "windows" {
 				socketPath = defaultSock + fmt.Sprintf("-r%d", seq)
 			} else {

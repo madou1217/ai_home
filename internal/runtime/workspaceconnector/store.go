@@ -90,16 +90,17 @@ type enrollmentRecord struct {
 }
 
 type workspaceRecord struct {
-	ID           string                       `json:"id"`
-	ConnectorID  string                       `json:"connectorId"`
-	Label        string                       `json:"label"`
-	RootLabel    string                       `json:"rootLabel,omitempty"`
-	Platform     string                       `json:"platform,omitempty"`
-	Capabilities remoteconnector.Capabilities `json:"capabilities"`
-	TokenHash    string                       `json:"tokenHash"`
-	CreatedAt    int64                        `json:"createdAt"`
-	LastSeenAt   int64                        `json:"lastSeenAt,omitempty"`
-	RevokedAt    int64                        `json:"revokedAt,omitempty"`
+	ClaimCodeHash string                       `json:"claimCodeHash,omitempty"`
+	ID            string                       `json:"id"`
+	ConnectorID   string                       `json:"connectorId"`
+	Label         string                       `json:"label"`
+	RootLabel     string                       `json:"rootLabel,omitempty"`
+	Platform      string                       `json:"platform,omitempty"`
+	Capabilities  remoteconnector.Capabilities `json:"capabilities"`
+	TokenHash     string                       `json:"tokenHash"`
+	CreatedAt     int64                        `json:"createdAt"`
+	LastSeenAt    int64                        `json:"lastSeenAt,omitempty"`
+	RevokedAt     int64                        `json:"revokedAt,omitempty"`
 }
 
 // toolTokenRecord is a workspace-scoped capability for a provider tool bridge.
@@ -134,6 +135,23 @@ func NewStore(databasePath string) (*Store, error) {
 // CreateEnrollment issues a one-time code. The plaintext code exists only in
 // this return value; the persisted state stores its SHA-256 digest.
 func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, defaultCapabilities())
+}
+
+// CreateExperimentalWriteEnrollment is deliberately not exposed by the
+// production management HTTP API. It is for explicitly isolated integration
+// environments, with no legacy write or remote command grant.
+func (store *Store) CreateExperimentalWriteEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountBinaryRead: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true}))
+}
+
+// CreateExperimentalNativeEnrollment adds separately opted-in command execution
+// to the isolated writable/watch enrollment. No production HTTP route uses it.
+func (store *Store) CreateExperimentalNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemotePTY: true, MountBinaryRead: true, RemoteExec: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true}))
+}
+
+func (store *Store) createEnrollment(ctx context.Context, label string, ttl time.Duration, capabilities remoteconnector.Capabilities) (Enrollment, error) {
 	if store == nil {
 		return Enrollment{}, errors.New("workspace connector store is nil")
 	}
@@ -153,7 +171,7 @@ func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time
 		ID:           newID("en-"),
 		CodeHash:     hashToken(code),
 		Label:        label,
-		Capabilities: defaultCapabilities(),
+		Capabilities: capabilities,
 		CreatedAt:    now.UnixMilli(),
 		ExpiresAt:    now.Add(ttl).UnixMilli(),
 	}
@@ -188,9 +206,31 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 	if err != nil {
 		return Workspace{}, "", err
 	}
+	recoverable := hello.EnrollmentToken != ""
+	if recoverable {
+		if !remoteconnector.ValidEnrollmentToken(hello.EnrollmentToken) || hello.ResumeEnrollment || !hello.Capabilities.MountWrite || hello.WorkspaceID != "" || hello.ConnectorID != "" || equalHash(codeHash, hashToken(hello.EnrollmentToken)) {
+			return Workspace{}, "", remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "invalid recoverable native enrollment")
+		}
+		token = hello.EnrollmentToken
+	}
 	now := store.now()
 	var claimed Workspace
 	err = store.update(ctx, now, func(state *persistedState) error {
+		if recoverable {
+			for _, record := range state.Workspaces {
+				if !equalHash(record.TokenHash, hashToken(token)) {
+					continue
+				}
+				if !equalHash(record.ClaimCodeHash, codeHash) {
+					return remoteconnector.NewProtocolError(remoteconnector.CodeEnrollmentUsed, "enrollment recovery scope differs")
+				}
+				if err := validateRecoveredEnrollment(record, hello); err != nil {
+					return err
+				}
+				claimed = workspaceView(record)
+				return nil
+			}
+		}
 		index := -1
 		for position := range state.Enrollments {
 			if equalHash(state.Enrollments[position].CodeHash, codeHash) {
@@ -212,6 +252,9 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceLimit, "workspace limit reached")
 		}
 		capabilities := remoteconnector.IntersectCapabilities(enrollment.Capabilities, hello.Capabilities)
+		if recoverable && !capabilities.MountWrite {
+			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "recoverable enrollment requires native grant")
+		}
 		if len(capabilities.NamesOrDerived()) == 0 {
 			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector declared no granted capability")
 		}
@@ -225,6 +268,9 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 			TokenHash:    hashToken(token),
 			CreatedAt:    now.UnixMilli(),
 			LastSeenAt:   now.UnixMilli(),
+		}
+		if recoverable {
+			record.ClaimCodeHash = codeHash
 		}
 		state.Workspaces = append(state.Workspaces, record)
 		enrollment.UsedAt = now.UnixMilli()
@@ -520,6 +566,9 @@ func (state *persistedState) normalize(now time.Time) {
 	}
 	for index := range state.Enrollments {
 		state.Enrollments[index].Capabilities = remoteconnector.NormalizeCapabilities(state.Enrollments[index].Capabilities)
+		if state.Enrollments[index].Capabilities.MountWrite {
+			continue
+		}
 		// run_command arrived after the first enrollments. This record is the
 		// Server allow-list, not user consent: the local connector must still
 		// declare the capability (aih workspace connect, on unless --no-command).
@@ -532,6 +581,9 @@ func (state *persistedState) normalize(now time.Time) {
 	}
 	for index := range state.Workspaces {
 		state.Workspaces[index].Capabilities = remoteconnector.NormalizeCapabilities(state.Workspaces[index].Capabilities)
+		if state.Workspaces[index].Capabilities.MountWrite {
+			continue
+		}
 		state.Workspaces[index].Capabilities.RunCommand = true
 		state.Workspaces[index].Capabilities.Approval = true
 		state.Workspaces[index].Capabilities.StartJob = true
@@ -576,7 +628,7 @@ func workspaceView(record workspaceRecord) Workspace {
 
 func defaultCapabilities() remoteconnector.Capabilities {
 	return remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		ReadFile: true, WriteFile: true, ListDirectory: true, Search: true,
+		RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, WriteFile: true, ListDirectory: true, Search: true,
 		RunCommand: true, Approval: true, StartJob: true, WatchJob: true, InterruptJob: true,
 	})
 }

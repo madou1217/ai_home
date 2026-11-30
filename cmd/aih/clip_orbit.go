@@ -64,7 +64,9 @@ func runClipOrbit(args []string, cmdRuntime commandRuntime) error {
 	}
 
 	origin := clipOrbitOrigin(cmdRuntime)
-	target, err := url.Parse(strings.TrimRight(origin, "/") + "/ui/paste/")
+	// The legacy /ui/paste/ HUD is retired. The browser fallback now opens the
+	// workspace HUD route instead; the native client remains the primary path.
+	target, err := url.Parse(strings.TrimRight(origin, "/") + "/ui/clipboard")
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { translationAPI } from '@/services/api';
+import { ACTIVE_CONTROL_PLANE_CHANGED_EVENT } from '@/services/control-plane-selection';
 import type { TranslationStreamRequest } from '@/types';
 import {
   createInitialTranslationStreamState,
@@ -12,6 +13,7 @@ import {
   getTranslationBootstrap,
   loadTranslationBootstrap,
   subscribeTranslationBootstrap,
+  translationServerScope,
   type TranslationBootstrap,
 } from './translation-settings-store';
 
@@ -28,6 +30,11 @@ export function useTranslationBootstrap(): TranslationBootstrapState {
   );
   const [error, setError] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
+  useEffect(() => {
+    const change = () => { setBootstrap(null); setError(""); setReloadToken(v => v + 1); };
+    window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, change);
+    return () => window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, change);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -83,18 +90,26 @@ export function useTranslationStream(): TranslationStreamController {
     controllerRef.current = null;
   }, []);
 
+  useEffect(() => {
+    const reset = () => { controllerRef.current?.abort(); controllerRef.current = null; dispatch({type:"reset"}); };
+    window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, reset);
+    return () => window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, reset);
+  }, []);
+
   const run = useCallback(async (request: TranslationStreamRequest) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    const owner = translationServerScope();
+    const started = performance.now();
     dispatch({ type: 'begin', request });
     try {
       await translationAPI.stream(request, {
         signal: controller.signal,
         onEvent: (event) => {
           // 已取消的请求即使还有排队的缓冲事件也不应继续写入。
-          if (controller.signal.aborted) return;
-          dispatch({ type: 'event', event });
+          if (controller.signal.aborted || controllerRef.current !== controller || owner !== translationServerScope()) return;
+          dispatch({ type: 'event', event, observedMs: performance.now() - started });
         },
       });
     } catch (error) {

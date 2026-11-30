@@ -42,6 +42,8 @@ func newFilesystem(root string) (*filesystem, error) {
 
 func (fs *filesystem) execute(ctx context.Context, operation string, raw json.RawMessage) (any, error) {
 	switch operation {
+	case remoteconnector.OperationRemoteFSStat, remoteconnector.OperationRemoteFSRead:
+		return fs.remoteFSRead(ctx, operation, raw)
 	case remoteconnector.OperationReadFile:
 		var request remoteconnector.ReadFileRequest
 		if err := decodePayload(raw, &request); err != nil {

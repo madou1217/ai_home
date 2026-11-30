@@ -1,0 +1,75 @@
+{
+  "manifest_version": 3,
+  "name": "Lingua",
+  "version": "0.15.0",
+  "description": "AIH-powered translation, bilingual reading and selection tools.",
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Lingua \u7ffb\u8bd1",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "options_ui": {
+    "page": "index.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "selection-ui.js",
+        "selection-adapter.js",
+        "page-translation.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "translate-selection": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "MacCtrl+Shift+Y"
+      },
+      "description": "\u7ffb\u8bd1\u9009\u533a"
+    },
+    "toggle-page": {
+      "suggested_key": {
+        "default": "Alt+A"
+      },
+      "description": "\u7ffb\u8bd1\u6216\u8fd8\u539f\u7f51\u9875"
+    }
+  },
+  "icons": {
+    "128": "icon.png"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "fonts/Inter.woff2",
+        "fonts/NotoSansSC.woff2"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ]
+}

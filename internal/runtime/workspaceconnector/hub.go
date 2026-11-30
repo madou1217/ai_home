@@ -154,11 +154,24 @@ func (connection *Connection) Call(ctx context.Context, operation string, payloa
 // CallWithTimeout is Call with an explicit wait budget. The budget is clamped
 // to maxCallTimeout; zero falls back to DefaultCallTimeout.
 func (connection *Connection) CallWithTimeout(ctx context.Context, operation string, payload any, timeout time.Duration) (json.RawMessage, error) {
+	message, err := connection.callMessage(ctx, operation, payload, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if message.BinaryRead != nil {
+		return json.Marshal(message.BinaryRead)
+	}
+	return message.Payload, nil
+}
+func (connection *Connection) callMessage(ctx context.Context, operation string, payload any, timeout time.Duration) (*remoteconnector.Message, error) {
 	if connection == nil || !connection.Active() {
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
+		return nil, preDispatchUnavailable(operation, "workspace connector is offline")
 	}
 	if !remoteconnector.SupportsOperation(connection.info.Capabilities, operation) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "workspace connector does not grant "+operation)
+	}
+	if ctx != nil && ctx.Err() != nil && remoteconnector.IsMountOperation(operation) {
+		return nil, preDispatchUnavailable(operation, "mount request cancelled before dispatch")
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -169,7 +182,7 @@ func (connection *Connection) CallWithTimeout(ctx context.Context, operation str
 	connection.pendingMu.Lock()
 	if len(connection.pending) >= maxPendingCalls {
 		connection.pendingMu.Unlock()
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "too many pending workspace requests")
+		return nil, preDispatchUnavailable(operation, "too many pending workspace requests")
 	}
 	connection.pending[requestID] = waiter
 	connection.pendingMu.Unlock()
@@ -207,7 +220,10 @@ func (connection *Connection) CallWithTimeout(ctx context.Context, operation str
 		if result.message.Error != nil {
 			return nil, remoteconnector.NewProtocolError(result.message.Error.Code, result.message.Error.Message)
 		}
-		return result.message.Payload, nil
+		if result.message.BinaryRead != nil && (!connection.info.Capabilities.MountBinaryRead || !remoteconnector.BinaryReadOperation(operation)) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "unexpected binary read response")
+		}
+		return &result.message, nil
 	case <-ctx.Done():
 		removeWaiter()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
@@ -254,6 +270,9 @@ func (hub *Hub) Attach(connection *Connection) (uint64, error) {
 	defer hub.mu.Unlock()
 	if hub.closed {
 		return 0, ErrHubClosed
+	}
+	if !connection.Active() {
+		return 0, remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "cannot attach closed connector")
 	}
 	hub.generation++
 	connection.generation = hub.generation
@@ -343,7 +362,7 @@ func decodeCallPayload(payload any, target any) {
 func (hub *Hub) CallWithTimeout(ctx context.Context, workspaceID, operation string, payload any, timeout time.Duration) (json.RawMessage, error) {
 	connection := hub.connection(workspaceID)
 	if connection == nil || !connection.Active() {
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
+		return nil, preDispatchUnavailable(operation, "workspace connector is offline")
 	}
 	return connection.CallWithTimeout(ctx, operation, payload, timeout)
 }
@@ -395,4 +414,12 @@ func (hub *Hub) Close() {
 	for _, connection := range connections {
 		connection.Close("server_shutdown")
 	}
+}
+
+func preDispatchUnavailable(op, message string) error {
+	code := remoteconnector.CodeWorkspaceOffline
+	if remoteconnector.IsMountOperation(op) {
+		code = remoteconnector.CodeMountNotDispatched
+	}
+	return remoteconnector.NewProtocolError(code, message)
 }

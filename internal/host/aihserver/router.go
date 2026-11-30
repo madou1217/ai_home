@@ -122,6 +122,9 @@ func newRouter(handlers serverHandlers) http.Handler {
 	if handlers.webuiAccounts != nil {
 		mux.Handle(webuiaccountsapi.Path, handlers.webuiAccounts)
 	}
+	if handlers.fabricManagement != nil {
+		mux.Handle(fabricManagementPrefix, handlers.fabricManagement)
+	}
 	// WebUI 管理面：各能力在 webuiroutes.go 声明方法 + 模式，这里统一挂载。
 	for _, route := range handlers.webuiRoutes {
 		mux.Handle(route.Pattern, route.Handler)

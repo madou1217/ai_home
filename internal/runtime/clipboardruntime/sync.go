@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/core/network"
 )
 
 const (
@@ -512,6 +513,10 @@ func NewSyncer(service *clipboard.Service, resolver ProfileResolver, client *htt
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
+	// Never follow redirects, including when a caller supplies a shared client.
+	isolatedClient := *client
+	isolatedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client = &isolatedClient
 	if clock == nil {
 		clock = time.Now
 	}
@@ -640,6 +645,9 @@ func (s *Syncer) runSyncLocked(ctx context.Context, profileID string) error {
 		return errors.New("clipboard_sync_profile_incomplete")
 	}
 
+	if err := network.ValidateEndpoint(endpoint); err != nil {
+		return err
+	}
 	localKey, localFP, err := s.Service.EnsureSyncKey(ctx)
 	if err != nil {
 		return err

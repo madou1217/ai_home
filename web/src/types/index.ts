@@ -4518,6 +4518,8 @@ export interface TranslationLanguagesResponse {
 }
 
 export interface TranslationSettings {
+  cacheEnabled?: boolean;
+  cacheDays?: number;
   /** 'auto' = 自动检测源语言 */
   source: string;
   target: string;
@@ -4560,6 +4562,7 @@ export interface TranslationProviderOption {
   capabilities: {
     operations: TranslationRoutePreference['operations'];
     streaming?: boolean;
+    streamOptional?: boolean;
     detection?: boolean;
     glossary?: boolean;
     formality?: boolean;
@@ -4568,10 +4571,10 @@ export interface TranslationProviderOption {
   config: {
     fields: string[];
     fieldDefinitions?: Record<string, TranslationProviderField>;
-    modelSource?: 'gateway' | 'service';
+    modelSource?: 'gateway' | 'service' | 'config';
     defaultModel?: string;
   };
-  metadata: { access?: string; accessLabel?: string; accessDescription?: string };
+  metadata: { access?: string; accessLabel?: string; accessDescription?: string; transport?: string; pluginId?: string; bundled?: string };
   executable: boolean;
   configured: boolean;
   missingFields: string[];
@@ -4617,6 +4620,8 @@ export interface TranslationGlossaryEntry {
 
 export interface TranslationStreamRequest {
   text: string;
+  cache?: boolean;
+  cacheDays?: number;
   source?: string;
   target?: string | null;
   targetPolicy?: 'saved' | 'explicit' | 'confirm' | 'same-language';
@@ -4653,7 +4658,7 @@ export type TranslationStreamEvent =
     provider: string;
   }
   | { type: 'delta'; content: string }
-  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null }
+  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
   | {
     type: 'error';
     code: string;
@@ -4795,4 +4800,39 @@ export interface AccountMCPPolicyAvailableEntry {
   id: string;
   displayName: string;
   capabilities?: string[];
+}
+
+export interface PluginRuntimeAction {
+  id: string;
+  label: string;
+  kind?: 'default' | 'primary' | 'danger';
+  confirm?: boolean;
+}
+
+export interface PluginRuntimeInstance {
+  pluginId: string;
+  contributionId: string;
+  instanceId: string;
+  label: string;
+  state: string;
+  online: boolean;
+  identity?: Record<string, string>;
+  actions: PluginRuntimeAction[];
+  updatedAt?: string;
+}
+
+export interface PluginRuntimeInstanceList {
+  ok: boolean;
+  instances: PluginRuntimeInstance[];
+  warnings?: string[];
+}
+
+export interface PluginRuntimeConfig {
+  pluginId: string;
+  instanceId: string;
+  version: string;
+  enabled: boolean;
+  configSchema: Record<string, unknown>;
+  configuration: Record<string, unknown>;
+  permissions?: Record<string, unknown> | null;
 }

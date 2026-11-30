@@ -1,0 +1,174 @@
+# Network Fabric P0 验收台账
+
+状态：源码基线已实现，部分隔离验收通过；P0 生产交付门禁仍开放。基线 edfc576e，验证环境 Mac（2026-11-30）。
+
+| 门禁 | 期望 | 状态 |
+|---|---|---|
+| A01 | 原始需求与 ADR/计划 | 文档落地，含 5 个 ADR |
+| B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | 纯策略源码落地；生成真实 Ed25519 key，允许授权及撤销拒绝通过；其他字段组合未在本轮 Mac 探针中逐项覆盖 |
+| B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 未实现；P1 依赖，不能当生产准入 |
+| C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
+| C02 | 307/308 不重放 key 或 bearer | 真实 307 探针通过；308 由同一全重定向拒绝策略覆盖，未单独实测 |
+| C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
+| D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
+| D02 | WSS/受管隧道与实际远程工作区回归 | 本机真实 TLS/WSS enrollment、实际 Handler/Hub/RemoteFS 读文件 RPC、会话重连 4 项通过；跨设备、真实受管隧道仍待验 |
+| E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
+| E02 | Tailscale 多 peer 不汇总直连 | 真实 tailscale status：Backend Running、1 个 online peer、mode unknown；本轮未覆盖多在线 peer |
+| E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
+| E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
+| E05 | 旧已启用插件、所有恢复/安装入口一致 | Go 宿主恢复与候选代次重验签源码已落地；真实注册表只读检查隔离两未签名实例，保留两签名网络插件；旧制品迁移与部署待完成 |
+| F01 | 主仓库聚焦测试、真实隔离负例、独立评审 | 6 个 Go 包聚焦 go test 成功；同范围 go vet 成功；隔离探针 17 项 PASS；3 插件语法通过。独立 reviewer 不可用，仅自审 |
+| F02 | 三插件签名发布、生产跨设备验收 | 未发布/未部署 |
+
+不得将 go test 无测试文件的包计为测试用例通过。无 Windows/AWS 实机、无签名发布、无生产重启时明确标记未验。历史证据只作追溯。
+
+
+## 实际证据与复核
+- `go test ./core/network ./internal/adapters/pluginartifact ./internal/adapters/workspaceconnector ./internal/adapters/workspaceconnectorapi ./internal/runtime/clipboardruntime ./internal/runtime/pluginhost`：退出 0。无测试文件的包只计编译。
+- 同一范围 `go vet`：退出 0。
+- `.test-artifacts/network-fabric-p0-20261130/probe-final.log`：退出 0，17 个 PASS；实际 SQLite + AIH HTTP Handler 传输 17 MiB、9 chunks、4 lanes；备用 HTTP 地址 0 请求。首次签名探针误将本地化错误文本当错误码，改为读取结构化 Code 后重新执行成功。
+- `.test-artifacts/network-fabric-p0-20261130/plugin-observation.log`：真实只读状态，3 个 Python 源码语法通过；无关实际进程 PID 拒绝。未使用生产凭据进行写入，不修改系统网络。
+- 复核：当前任务无独立 reviewer 工具可用；按 AGENTS.md 走 self_review / plan_check，逐路径核对 diff、依赖、实际探针及未完成门禁。记录此降级，仅提交本任务独立源码/文档，不发布或启用生产制品，不改变其他会话修改。
+- 迁移提醒：旧 Clipboard transferEndpoints 保留但不使用；旧非 loopback 明文 profile 须迁移到 TLS 或明确本机转发；已有运行网络插件不自动停用。现有生产签名记录不等于恢复时实时重验信任。
+
+
+## 2026-11-30：WireGuard 安装与签名复验补充
+- 使用改进后的插件 JSON-RPC install 完成 macOS 真实安装：wireguard-tools 1.0.20260223、wireguard-go 0.0.20250522，wg 与 wg-quick 均存在。再次通过 AIH 正式插件调用 install 返回 ok=true/changed=false。
+- 发现旧 0.1.0 实例仍启用；已使用现有受信任发布者签发 0.1.3、源目录试加载通过、正式安装并将同一实例升级（revision 166）。保留旧制品，没有创建隧道、配置私钥、改变路由或启动 VPN。
+- 插件源码提交 0c834a6，修复依赖检测、Homebrew 路径、Darwin wg-quick 到实际 utunN 的映射、近期握手证据、配置换行注入、SSH host key 与本地中继目标约束。Linux 包管理器识别但不自动提权；未验 Windows。
+- 本轮制品 SHA256：e601d1e05cafb43a369576bc55ff82f293cafb42be6d24fb5759f429d2e42962；正式安装验证 signed。CLI validate 对 .aih-plugin 文件目前失败（源目录 validate --load 通过，正式 install --require-signed 通过）；这是 CLI 易用性遗留问题，不能把失败冒充通过。
+- 新增 VerifyInstalledNetworkArtifact：显式启用前检查当前发布信任、归档摘要、已登记清单及全部解包文件内容，拒绝额外文件/符号链接。真实已安装制品只读检查通过；隔离制品被篡改一字节后拒绝。证据 .test-artifacts/network-fabric-p0-20261130/verify-installed.log。go test/go vet 聚焦通过。仅显式启用路径；恢复时逐插件隔离、信任撤销传播及 TOCTOU/OS 沙箱仍未完成。
+- Mac 远程工具禁止管理员命令；未执行真实特权 up/down，未建立第二端节点或完成握手。Tailscale 0.3.1 活跃实例仍为 unsigned，Cloudflared 0.1.5 为 signed；两者修复源码已有提交，新制品发布操作被安全检查阻止，未绕过限制。保留当前实例，不自动停用。
+- 复核：本轮无独立 reviewer，仅 self-review；不推送、不重启服务器。P0 未关闭，P1 暂未实施。
+
+
+## 2026-11-30：恢复验签补充
+- 恢复及候选代次构建统一校验网络制品；失效实例从加载候选隔离，不改写持久化 enabled 意图，审计 network-plugin-quarantined，Doctor 报告失败原因；显式启用失败返回错误。若其他插件依赖被隔离实例，仍需验证依赖计划能否运行。
+- 真实 Mac 注册表只读探针：隔离 network.tailscale 0.3.1、network.socks-http-bridge 1.1.1（均 unsigned）；WireGuard 0.1.3、Cloudflared 0.1.5 签名和解包校验通过。旧 Cloudflared 登记遗漏默认 kind，使用同一 ValidateManifest 规范化后通过，未跳过内容比较。
+- 证据 .test-artifacts/network-fabric-continue-20261130/restore.log；pluginartifact/pluginhost go test、go vet 通过。未启动新版宿主，未变更生产注册表；先迁移 unsigned 实例再部署。上次制品签名发布受安全限制，未重复尝试；管理员命令仍未获授权，未执行真实 WireGuard up/down。
+- self_review / plan_check：核对 diff、实际注册表结果和依赖边界；无独立 reviewer。现有运行代次信任撤销的即时传播、其他旧宿主入口、TOCTOU 及跨设备测试仍开放。只做 scoped commit，不发布生产。
+
+
+## 2026-11-30：P1 基础与 WSS 回归
+- P1 identity/trust/mTLS 基线 e66250de；真实本地双节点 TCP、SQLite、双向 TLS 1.3、14 项 PASS，路径适配及 P0 Authorize 准入又验证 7 项，均以 race detector 再运行通过。P0 B02 的本机身份/握手/撤销部分实现，生产生命周期、Windows 与跨节点撤销未验。
+- WSS 本机真实服务使用隔离临时 SQLite、实际 Server Handler/Hub/Connector 与 TLS 校验证书的专用 transport，HTTPS enrollment、WSS enrollment/attach、RemoteFS 读取真实文件、会话 token 重连均成功。没有改系统证书信任、生产 profile 或实际远程工作区。证据 .test-artifacts/network-fabric-continue-20261130/wss.log。不能据此宣告 Windows/AWS 跨设备通过。
+- 本轮仍未发布/替换 Tailscale 和 Cloudflared 新制品、未执行管理员命令或修改 VPN 路由，保留现有网络进程。
+
+
+## 2026-11-30：持久化、SSH 及双进程验收入口
+- P1 私有身份库独占所有权、pending/confirm 明确配对、路径持久化和重启恢复：12 项真实探针 PASS（ca428256），race detector 通过；Windows 仍未支持。
+- P2 SSH forward adapter 复用现有 SSH 客户端、每 hop 严格 known_hosts；真实隔离 SSH server + direct-tcpip + mTLS，4 项 PASS（654eba41），race detector 通过；生产 resolver 与多跳跨机验收开放。
+- 新增 aih network 实验性 CLI，完整 cmd/aih build 成功；独立两个 CLI 进程真实 TCP + TLS challenge probe，10 项 PASS；仅临时 identity、受限前台 listener，未部署或开放生产服务。证据 .test-artifacts/network-fabric-next-20261130/{persistence,ssh,cli,build}.log。
+- P0 外部阻塞仍开放：管理员 WireGuard up/down、真实第二端设备、Tailscale/Cloudflared/SOCKS Bridge 签名迁移、生产宿主部署。没有再次尝试被安全检查拒绝的签名操作，没有绕过管理员命令限制。无独立 reviewer，仅 self-review/plan-check；其他 Agent 工作区保留。
+
+
+## 2026-11-30：Windows 存储与安全回退
+- Windows 用户级 DPAPI、NTFS ACL 验证及 LockFileEx 源码提交 861b17d2；amd64/arm64 相关 Go 包交叉编译通过，Mac 真实配对/持久化回归 12 项 PASS（persistence.log，race）；无 Windows 真机，不宣称 DPAPI/ACL/锁通过实机验收。
+- Manager pending 32/active 256 资源门禁及关闭握手等待、显式路径健康排序和 TCP 建连失败回退实现。11 项真实连接/压力探针 PASS（selection.log，race）；真实 SSH 回归 4 项 PASS；新 CLI 全量构建与双进程 probe-any 4 项 PASS（cli-failover.log）；聚焦 go test（无测试文件的包只计编译）/go vet 通过。日志 .test-artifacts/network-fabric-stage3-20261130/。
+- P0 未签名迁移、管理员 WireGuard up/down、跨设备与新版宿主部署仍开放。Mac 当前唯一在线设备；未绕过签名或管理员操作限制。P1 正式 Server 生命周期、WebUI、Windows 真机；P2 现有 overlay adapters；P3–P6 仍有门禁。无独立 reviewer，仅 self-review/plan-check；保留其他 Agent 变更，不 push、不部署。
+
+
+## 2026-11-30：Overlay 与持续健康探测
+- 1ea1df65：Tailscale nc 指定 daemon/peer 及 WireGuard 真实接口绑定、AllowedIPs 和握手检查；显式 CLI。主 Tailscale daemon Running/1 online peer，第二 socket 查询 timeout，WireGuard 无活跃接口；真实负向 6 项 PASS（overlay-check.log，race）；Mac/相关 Linux/Windows amd64 包编译、Go Vet 通过。不声称正向 overlay 传输、Direct/DERP 或 native UDP 验收。
+- WatchProbes / probe-watch：真实独立 CLI 两周期、活/死路径、频率/未知路径拒绝、撤销及清理 6 项 PASS（watch.log）。完整 CLI build、相关包编译、Go Vet 通过。证据 .test-artifacts/network-fabric-overlay-20261130/。
+- 仅 Mac 在线，仍需真实第二台设备与管理员 WG 操作；未迁移未签名制品，不部署或重启生产、不改路由、不 push。无独立 reviewer，self-review/plan-check；不覆盖其他 Agent。
+
+
+- LAN adapter / probe-lan：Mac en1 /24 实际私有地址监听与接口绑定 TCP + mTLS challenge 成功，另有三项拒绝检查，共 4 PASS（lan-check.log，race）。短时隔离 listener 已关闭；无系统网络配置变更。LAN 自动发现及两台物理设备验收仍开放。完整 CLI build、Go Vet 通过，self-review/plan-check，不部署或 push。
+
+
+## 2026-11-30：Server 生命周期与管理 API
+实际 AIH Server opt-in 接入，默认关闭。两个隔离 Server 真机本地运行完成 12 项 PASS，证据 .test-artifacts/network-fabric-server-20261130/server-probe.log；完整 aih-server/aih build、宿主及相关包 go vet 通过。初次 vet 报既有 clipboard prune if true 控制流告警，改为等价块后复查通过。仅 loopback probe/private TCP 管理范围，不声称 Overlay/业务层生产或远端验收；未修改生产配置、未部署、不 push。独立 reviewer 不可用，采用 scoped self-review/plan-check。
+
+
+- WebUI FabricTopologyPanel 接入现有网络连接器页面：真实 Chrome 渲染实际组件 + 真实 Server API，6 PASS（ui-browser.log；截图 fabric-topology-browser.png），组件 bundle 和 scoped ESLint 通过；全项目 tsc exit 2（其他模块诊断，无本轮组件诊断），未进行完整生产 WebUI build。保留 peer 工作区、未部署、未推送，独立 reviewer 不可用，self-review/plan-check。
+
+2026-11-30：活动插件目录与显式 Overlay probe 管理 API，实际空根 AIH Server 6 PASS、build/vet PASS，证据 .test-artifacts/network-fabric-discovery-20261130/connectors.log。未签名迁移、实际活动实例正向与生产部署未完成；self-review/plan-check，不 push。
+
+2026-11-30：真实 en1 IPv4 签名 multicast 发现、手工授权候选后 mTLS probe 7 PASS；首次收包失败已记录，FlagInterface + FlagDst 修正后复验通过。证据 .test-artifacts/network-fabric-discovery-20261130/{discovery,discovery-retry,multicast-diagnostic}.log；不宣称跨设备、自动信任或 P2P；临时公告/监听均退出，无生产更改。self-review/plan-check。
+
+2026-11-30：Clipboard 首批真实业务迁移（显式单条文本、独立 scope 与 listener），3 个实际 AIH Server、真实 mTLS receipt 与既有 history ingest/去重 10 PASS；证据 .test-artifacts/network-fabric-discovery-20261130/clipboard.log；build/vet PASS。仅合成文本、loopback，无真实剪贴板/生产变更。现有 legacy history API/同步不变，不宣称完整业务迁移或数据隔离。独立 reviewer 不可用，self-review/plan-check；未部署、未推送。
+
+2026-11-30：Server LAN discovery opt-in、scan-only、签名公告、显式信任及真实 LAN probe 8 PASS；证据 .test-artifacts/network-fabric-server-next-20261130/server-lan.log，build/vet PASS。self-review/plan-check（无独立 reviewer）；未部署/推送。
+
+2026-11-30：Server Health Manager 独立周期探针、活/死路径、撤销清理及关闭 8 PASS；证据 .test-artifacts/network-fabric-server-next-20261130/server-health.log，build/vet PASS。无独立 reviewer，self-review/plan-check；未部署/推送。
+
+2026-11-30：Fabric WebUI 操作闭环与 Clipboard 目标绑定，实际 Chrome+两个隔离 Server 9 UI PASS+1 目标错误拒绝，最终 exit 0；证据 .test-artifacts/network-fabric-server-next-20261130/ui-browser-destination-bound.log 与 fabric-topology-browser.png；初次 cleanup/二次 UI 等待失败日志保留。组件 lint/bundle、Go build/vet PASS，全局 tsc 既有诊断未清理。无独立 reviewer，self-review/plan-check；不部署、不推送。
+
+2026-11-30：P3 自主 relay 协调与端到端 Fabric mTLS 实际三进程 9 PASS，证据 .test-artifacts/network-p2p-20261130/relay-probe.log；CLI build/vet PASS，peer-relay 非 direct-p2p。无生产部署、无跨设备验收。
+
+2026-11-30：quic-go v0.66.0 真实 UDP/QUIC endpoint + inner mTLS 8 PASS，首次白名单失败已修复，证据 .test-artifacts/network-p2p-20261130/quic-probe-retry.log；完整 CLI/Server build 与 scoped vet PASS。依赖升级需全仓回归；无公网/跨设备或直连判定。self-review/plan-check，未部署/推送。
+
+2026-11-30：自主 rendezvous 真实 Mac 三进程 9 PASS（rendezvous-probe.log），Relay/QUIC 回归 9+8 PASS，完整 CLI/Server build 和 scoped vet PASS。证据 .test-artifacts/network-p2p-20261130/；非标准 STUN，未完成公网 NAT 验收。原会话 TypeScript 修复已通过 aih claude --resume 派发，独立全量 tsc 复验仍 24 诊断，待原 owner 提交/验证；无独立 reviewer，self-review/plan-check；未部署/推送。
+
+2026-11-30：P2P Server 与安全回退 13 PASS，证据 .test-artifacts/network-p2p-server-20261130/server-p2p-retry.log；首次 timeout 分类失败修复。build/vet PASS，未部署/推送。
+
+2026-11-30：常驻 Relay 接收 12 PASS、build/vet PASS；证据 .test-artifacts/network-p2p-server-20261130/server-receiver.log。三次实际接收及 idle 续约，禁止不明确错误自动重试；未部署/推送。
+
+2026-11-30：Mac darwin/arm64 与 AWS Linux aarch64 实际跨主机 Relay 验收。证据 .test-artifacts/network-p2p-cross-20261130/cross-retry.log：Linux ARM64 二进制 SHA256 一致、三独立身份、Mac 经既有 SSH local forward 到 AWS loopback coordinator 并由 AWS 独立节点接收、真实内层 mTLS challenge（连接及探针总耗时 2110ms，非 RTT）、临时远端目录清理，exit 0。首次 /tmp 配额及 SQLite I/O 失败（cross.log），移至隔离用户目录后通过。AWS 临时 UDP QUIC 公网端口探测未成功（具体原因未定位）；没有改安全组、生产监听、现有 SSH 配置或其他服务，不宣称公网直连或 NAT 穿透。Windows 尚未验收。
+
+2026-11-30：Clipboard relay-text 业务，本机 8 PASS、Mac/AWS 跨设备 7 PASS（既有 SSH forward、内层 mTLS、合成文本真实入库及去重、隔离清理）。证据 .test-artifacts/network-business-20261130/{clipboard-relay,clipboard-cross}.log；Mac/Linux ARM64 build/vet PASS，未生产部署/推送。
+
+2026-11-30：Clipboard 专用 QUIC UDP 文本 8 PASS、Relay 回归 8 PASS，证据 .test-artifacts/network-business-20261130/{clipboard-quic,clipboard-relay-regression}.log；build/vet PASS。未公网或生产部署/推送。
+
+2026-11-30：Clipboard TCP/QUIC parallel bulk 文件+PNG、真实 UDP blackhole 中断后显式缺块续传、文本优先门控，最终17 PASS；初始与回归各11 PASS。证据 .test-artifacts/network-bulk-20261130/{bulk,bulk-resume-regression,bulk-resume}.log，build/vet PASS。12MiB+17文件25块TCP13/QUIC12，8MiB+9中断续传复用9/17、发送4194304 payload bytes；物化SHA256一致。同物理Mac，不宣称独立物理链路、持久续传或公网。self-review/plan-check，未部署/推送。
+
+2026-11-30：持久化 Clipboard bulk SQLite 分块及回执，正常停止重启23 PASS，SIGKILL 隔离 Server 重启23 PASS；17块复用9、补发4194304字节、SHA256一致。证据 .test-artifacts/network-bulk-persistent-20261130/{restart,crash}.log，完整 Server build/vet PASS。15分钟窗口，32MiB限制，磁盘明文依赖私有目录权限，无断电/公网/生产部署或推送。
+
+2026-11-30：发送端磁盘流式快照，真实32MiB边界65块（TCP33/QUIC32），多文件内容/名称与 SHA256 校验、SIGKILL重启续传及优先级回归25 PASS；证据 .test-artifacts/network-bulk-persistent-20261130/stream.log，build/vet PASS。未扩大32MiB边界或改变接收最终内存重组；未生产部署/推送。
+
+2026-11-30：接收端磁盘流式物化，最终29 PASS（stream-in-final.log），前序25 PASS；冲突测试业务29项通过但Provider子进程导致临时清理失败，隔离进程组复验exit0。证据 .test-artifacts/network-bulk-stream-in-20261130/，build/vet PASS；32MiB仍保留，未生产部署/推送。
+
+2026-11-30：显式128MiB扩容，随机文件257块TCP129/QUIC128、SHA256一致，默认32MiB、超限拒绝、DB配额降级拒绝及恢复配置实测通过；证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，build/vet PASS。未生产部署/推送。
+
+2026-11-30：adaptive bulk 14 PASS，真实延迟TCP与QUIC，33块分配1/32，SHA256一致，原固定模式与失败终止回归；证据 .test-artifacts/network-bulk-adaptive-20261130/adaptive.log，build/vet PASS，未部署/推送。
+
+2026-11-30：adaptive-failover 真实11 PASS，UDP blackhole/TCP refused 各恢复17块、重分配1块，SHA256一致；双失败/ALPN/错误peer/撤销终止；原 adaptive 回归14 PASS。证据 .test-artifacts/network-bulk-failover-20261130/{failover,adaptive-regression}.log，build/vet PASS；同Mac，未部署/推送。
+
+2026-11-30：bulk长任务16 PASS，实际28MiB延迟TCP 62.65s、SHA256一致、取消/关闭/重启后显式续传；证据 .test-artifacts/network-bulk-jobs-20261130/jobs.log，build/vet PASS，未部署/推送。
+
+2026-11-30：bulk磁盘余量检查11 PASS，128MiB回归31 PASS；证据 .test-artifacts/network-bulk-space-20261130/{space,capacity-regression}.log，build/vet PASS，Linux ARM64/Windows AMD64 diskspace cross-build PASS；仅Mac实测，非磁盘预留或ENOSPC验收，未部署/推送。
+
+2026-11-30：真实1GiB随机非稀疏文件，adaptive-failover TCP1516/QUIC533、2049块、16.55秒、SHA256一致、重发零载荷，15 PASS；128MiB回归31 PASS。证据 .test-artifacts/network-bulk-gib-20261130/{gib-adaptive,capacity-regression}.log；fixed首次watcher变量问题修复，后续QUIC拨号不稳定见gib-retry.log与gib-diagnostic-3.log，根因未定位；同Mac、未部署/推送，90秒最终确认边界未压力验收。
+
+2026-11-30：quic-mux任务级连接复用，固定1GiB两轮17+17 PASS（TCP1025/QUIC1024，1外层QUIC连接，1024独立stream，SHA256一致，最终23.104s）；旧128MiB回归31 PASS、旧/新故障切换各11 PASS。证据 .test-artifacts/network-bulk-mux-20261130/{mux-gib,mux-gib-final,legacy-regression,failover-regression,mux-failover}.log。完整Server build/vet PASS。同Mac、非WAN性能、原QUIC拨号失败根因未定位，未生产部署/推送。
+
+2026-11-30：bulk Relay 单路径及Relay+QUIC-MUX混合真实11 PASS，3MiB+17字节7块、SHA256一致、零载荷重发；文本Relay回归8 PASS，Mac build/vet、Linux ARM64 Server cross-build PASS。证据 .test-artifacts/network-bulk-relay-20261130/{relay,text-regression}.log。未生产部署/推送。
+
+2026-11-30：Mac darwin/arm64 → AWS Linux ARM64 真实跨主机 clipboard-bulk Relay，既有严格 host-key SSH local forward 承载，三独立Server身份，2MiB+17随机文件5块，14.843秒完整回执、AWS实际物化文件SHA256与Mac一致；新任务重发10.843秒、5块回执复用零文件载荷；协调器无业务scope、远端receiver停止、隔离AWS目录清理，共9 PASS，exit0。证据 .test-artifacts/network-bulk-relay-20261130/cross.log。未更改生产或安全组，无原生公网UDP或GB跨主机验证。
+
+2026-11-30：Relay Session 同Mac四Server真实32MiB 65块/1会话、0.552秒、SHA256一致、零载荷重发及混合33/32，11 PASS；旧bulk11、文本8 PASS。证据 .test-artifacts/network-bulk-relay-session-20261130/{session,legacy,text-regression}.log；Mac build/vet、Linux ARM64 Server cross-build PASS。未生产部署/推送。
+
+2026-11-30：Mac ARM64 → AWS Linux ARM64，严格host-key SSH local forward承载 Relay Session，三独立Server身份。2MiB+17随机文件5块/1会话，7.250秒完整回执，AWS实际文件SHA256一致；重发5块回执复用零文件载荷，3.591秒；协调器无业务scope、receiver停止、隔离AWS目录清理，共9 PASS，exit0。旧逐块Relay同大小独立运行14.843秒/重发10.843秒，非控制变量benchmark。证据 .test-artifacts/network-bulk-relay-session-20261130/cross.log。未公网直连/GB跨主机验收，未生产部署/推送。
+
+2026-11-30：TCP Session 真实活跃取消/续传/撤销15 PASS，128MiB TCP Session129/QUIC-MUX128（各1连接）2.952秒、SHA256一致及完整回归32 PASS，证据 .test-artifacts/network-bulk-tcp-session-20261130/{active,capacity}.log。build/vet PASS，同Mac，未部署/推送。
+
+2026-11-30：TCP Session+QUIC-MUX 固定1GiB真实18 PASS，TCP1025/QUIC1024、各1连接、20.873秒、SHA256一致、零载荷重发。AWS 16MiB+17字节33块/1 Relay Session 25.342秒、实际SHA256一致，重发12.074秒零载荷；后续活跃源撤销HTTP超时，完整脚本exit1且隔离目录清理完成。定位嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归，build/vet及Linux ARM64 cross-build PASS。证据 .test-artifacts/network-bulk-tcp-session-20261130/；AWS复验另记，未部署/推送。
+
+2026-11-30：嵌套Channel锁修复后AWS复验 cross16-retry.log，ARM64二进制SHA256验证通过，但SSH管理端口转发未就绪（forward not ready），未进入业务/撤销阶段；隔离AWS临时目录清理完成，exit1。仍需跨主机活跃撤销复验。Mac只读检查 tailscaled Running/1 online peer，wg show interfaces 0，未改变VPN/路由。
+
+2026-11-30：跨任务 quic-mux-shared 真实15 PASS，两不同8MiB+17文件先1新后0新/1复用、同步重发0新/1复用零载荷，哈希一致，20秒空闲/路径删除/远端信任撤销自动回收，旧128MiB回归32 PASS。证据 .test-artifacts/network-bulk-shared-20261130/{shared-retry,legacy}.log；首次shared.log脚本缩进失败后修正。build/vet PASS，同Mac，未部署/推送。
+
+2026-11-30：WebUI QUIC共享连接池只读快照面板，显示实际空闲数/容量、命中/未命中、LRU淘汰/失效回收、可选逐路径详情及快照时间；旧Server未知字段不显示虚假零值，沿用本机管理权限及远端profile切换清空。真实Chrome单Server空池页面7 PASS、旧Server兼容页面7 PASS，均exit0；组件bundle PASS；全仓tsc exit2（已有其他模块诊断，本次组件无诊断）。证据 .test-artifacts/network-pool-ui-20261130/{browser,legacy-browser,bundle,typecheck}.log 与页面截图。未验证有连接的逐路径列表或LRU行为；上轮LRU真实验收调用被拦截，后端quic_bulk_cache.go保留未提交，未再次执行该操作。本次UI独立兼容旧Server；self-review，无独立reviewer，未部署/推送。
+
+2026-11-30：WebUI Session 文件传输任务列表，显式读取真实 clipboard-bulk-jobs，显示确认进度、状态、目标、会话统计、取消请求与最终回执语义，保留本机管理scope、请求身份复核及profile变更清空。真实Chrome单Server页面与旧连接池兼容共10 PASS，exit0；组件bundle PASS；全仓tsc exit2（其他模块23条诊断，本次组件无诊断）。仅验收空任务列表/刷新/无取消按钮/无新建任务/远端scope切换及既有连接池回归，未实测非空活跃任务进度或取消按钮的端到端行为。证据 .test-artifacts/network-session-ui-20261130/{browser,bundle,typecheck}.log 和 session-browser.png。多节点LRU后端仍保留未提交，未重试此前受阻的操作。self-review，无独立reviewer，未部署/推送。
+
+2026-11-30：WebUI 文件任务自适应轮询，首读/活跃2秒/空闲10秒/失败30秒/请求25秒超时，串行查询、可关闭、后台及取消确认期间暂停定时请求、切换profile中止并清空。Chrome真实隔离单Server 14 PASS，exit0，实际Network请求记录验证首读/空闲约10秒/关闭无请求/手动刷新/重新开启/无变更请求/远端切换停止；首轮验收脚本选择器引号错误导致超时，修正后通过。组件bundle PASS，全仓tsc exit2（其他模块23条诊断，本次组件无诊断）。活跃2秒/隐藏页/失败退避/取消确认暂停尚未真实端到端验收。证据 .test-artifacts/network-session-poll-20261130/{browser,browser-final,bundle,typecheck-final}.log。多节点LRU后端仍保留未提交，未部署/推送。
+
+2026-11-30：GET /v1/management/network-fabric/sessions（原本机bearer权限）提供Manager被动认证Channel诊断：注册/ready/握手数量及上限，进程内ID、peer/scope/epoch/方向/ready时间、成功内层TLS读写字节及最近活动。ready仅在认证交换及deadline恢复完成后发布，detach后移除；计数为独立原子采样，嵌套Relay及QUIC stream可能独立计数，不是物理连接数、业务有效载荷或实时可达性，不注入心跳、不自动拨号、不输出原始地址或payload。真实慢速TCP Session双Server专项及回归22 PASS，exit0：权限、空状态、双端真实认证行、读写计数和活动时间、稳定ID、取消/撤销回收、恢复及退出。Server build/scoped vet PASS。证据 .test-artifacts/network-session-state-20261130/active-session.log；构建工作树仍含上轮未提交LRU文件，本次验收走TCP Session/原quic-mux，不验收LRU。未验证独立干净树、QUIC/Relay统计专项或跨主机，未实现主动heartbeat、未部署/推送。自审，无独立reviewer。
+
+2026-11-30：Session Dashboard合并已有认证Channel诊断与独立显式TCP Probe watch历史采样；GET sessions增加watches，不引入新业务流心跳或主动拨号，沿用本机管理权限及watch快照的授权/60秒有效期检查。WebUI按需手动刷新、响应Node ID复核、切换profile中止清空、旧接口缺字段显示未知，不合成在线状态。真实双Server定时认证探测与合并API回归12 PASS（成功/不可达、撤销清除历史、停止及退出）；新版Chrome空状态8 PASS、旧sessions无watches版8 PASS，最终均exit0。首轮health.log业务断言12 PASS但隔离临时目录清理失败exit1，修正隔离进程组清理后health-final.log通过；首次残留临时目录未额外删除。证据 .test-artifacts/network-session-dashboard-20261130/{health,health-final,browser,legacy-browser,bundle,typecheck}.log及截图。Server build/vet及组件bundle PASS，全仓tsc仍23条其他模块诊断、本次组件无诊断。非空通道及探测列表Chrome渲染、同一长连接Heartbeat、跨主机仍未验收。工作树含此前未提交LRU，未纳入本次提交或验收；无独立reviewer，self-review，未部署/推送。
+
+2026-11-30：显式 tcp-session-heartbeat / relay-session-heartbeat 复用既有专用TCP session listener及relay session wire label、原bulk scope；新增op=2固定32随机字节挑战/精确回显，首次块前及后续距上次成功10秒或64确认块时在分块边界执行，5秒I/O截止。每边界最多一次、最多4096块及有界总操作数，仍15分钟会话。无并发心跳、无空闲后台探活、无自动重连/降级/重放；心跳失败是认证后终止错误，同步409 fabric_bulk_heartbeat_failed，长任务仍receipt_not_confirmed并含sessionHeartbeatFailures。sessionHeartbeats/sessionHeartbeatMs统计确认挑战数与逐次整毫秒累计耗时，不是物理链路RTT（亚毫秒可为0）。TCP Heartbeat+QUIC-MUX 128MiB真实33 PASS exit0（257块、TCP129块/1会话/3挑战、QUIC128 stream/1连接、5.238秒、SHA256一致、原续传与冲突等回归）；旧实际Server兼容8 PASS exit0（初始挑战拒绝、零确认块、错误分类、显式旧模式成功）。Relay 32MiB 65块/1会话/2挑战、0.491秒、SHA256一致及混合/回执/权限业务11 PASS，但进程组清理PermissionError、脚本exit1，不计完整通过；活跃TCP取消/恢复/撤销16 PASS、Server退出断言通过，但临时目录非空清理失败exit1，不计完整通过。未重试被拒绝的进程组操作，遗留测试资源未全部确认回收。证据 .test-artifacts/network-bulk-heartbeat-20261130/{tcp,relay,legacy-receiver,active-final}.log。完整Server build/scoped vet PASS；构建树含此前未提交LRU，未纳入提交或验收。10秒时间触发、静默链路超时、跨主机及QUIC业务内Heartbeat未单独验收；self-review，无独立reviewer，未部署/推送。
+
+2026-12-01：QUIC shared借用前主动认证健康检查。新bulk mux health ALPN仅shared客户端与新版接收端协商，流类型字节区分业务/控制，控制流沿用独立内层mTLS、匹配外层peer/epoch、32随机字节精确回显、5秒截止，不进入文件接收器；检查失败关闭借用连接并终止任务，不重拨/重放。健康控制流占4096总stream预算且预留下一最大任务2049块+1控制流，业务muxStreams计数不含控制流。旧端初次ALPN协商仍可用原mux协议传输，但新版sender不缓存旧协议连接，旧task-local mux保持兼容。sessions.channels.quicReuseHealth暴露本进程confirmed/failed/legacyConnections/challengeMicros累计诊断，非在线证明；不启动空闲后台心跳、不延长20秒缓存寿命。真实同Mac双Server shared.log 18 PASS、legacy.log 9 PASS，均exit0：两个不同文件独立确认及SHA256，第二任务及同步零载荷重发各一次认证复用挑战，旧模式、到期/删除路径/撤销回收、旧实际receiver不缓存且下次新建连接、正常退出。Server build/scoped vet PASS。证据 .test-artifacts/network-quic-health-20261201/{shared,legacy}.log。未专项验证借用时静默网络导致挑战超时、恶意错误回显、活跃信任竞态、跨主机或真正后台idle heartbeat；工作树含其他会话TCP/Relay idle改动及此前未提交LRU，本次不修改/提交这些文件，未进行独立干净树构建，未部署/推送。自审，无独立reviewer。
+
+2026-12-01：显式 health-preferred 文件调度，在原有完整批准的两条不同模式TCP/QUIC候选及固定目标epoch验证后，单次选择一个path，执行原fixed单lane；sync响应/async job含selection.pathId/reason，async保留requested schedule，result.schedule为实际fixed。无新拨号探测、任务内切换、自动重试或授权扩展，原三种模式不变。进程内最多64条60秒证据，绑定完整Candidate/目标epoch，成功任务的>=1MiB且无复用块的payload操作统计，或成功adaptive-failover中的typed unavailable；取消/通用失败/纯重发不作为速度记录。已知成功优先未知，未知优先已知拨号不可达，均成功比较单位payload累计操作ms（1ms下限），同分保持批准顺序。非链路RTT或吞吐保证。GET clipboard-bulk-path-health 本机管理接口过滤失效授权、路径及过期记录，path-remove清理记录并递增revision避免旧任务覆盖；Relay不参与本阶段。真实同Mac loopback双Server验收17项业务断言通过：初始无历史/管理权限、冷启动顺序、TCP慢速代理8MiB+17/17块累计13735ms、QUIC独立8MiB+17/17块189ms、异步实际优选QUIC/17块并SHA256一致、零payload不污染历史、真实拒绝TCP拨号后的failover证据及规避、删除/重加/撤销隔离、两Server退出断言。脚本随后临时目录Homebrew缓存非空导致exit1，不计完整验收，不重试此前受阻进程组清理；残留目录未确认回收。证据 .test-artifacts/network-bulk-health-scheduler-20261201/scheduler.log。Server build/scoped vet PASS。60秒真实到期、64条容量边界、并发变化竞态及跨主机仍待验收；工作树含其他会话TCP/Relay改动及此前未提交LRU，不纳入本次提交；未独立干净树build，无独立reviewer，未部署/推送。
+
+2026-12-01：POST clipboard-bulk-weight-plan 只读建议接口，复用原bulk管理权限、完整候选/endpoint/目标epoch验证，限定两条不同TCP/QUIC路径，不接收发送确认、item或Relay coordinator，不发起拨号/文件任务。两路径样本同锁读取，近期明确不可达建议0权重（双不可达0/0），缺任一成功载荷样本默认50/50，两成功按已确认payload/累计操作ms比例计算10..90边界，计划有效期5秒且不超过样本有效期，advisoryOnly=true，不是授权token或实际分块比例。真实同Mac loopback双Server 16项断言通过exit0：权限/重复及发送参数拒绝、真实8MiB+17 TCP/QUIC各17块落盘SHA256，TCP累计15479ms/QUIC572ms、10/90建议、实测反序一致、未知50/50、真实拨号不可达0/100、无任务创建、删除重加/撤销隔离、Server退出。证据 .test-artifacts/network-bulk-weight-plan-20261201/plan.log；隔离运行目录按脚本输出有意保留，未尝试此前受阻进程组清理，非全部资源回收验收。Server build/scoped vet PASS。实际加权分块执行器尚未接入：fabric_bulk.go含其他会话Idle Heartbeat改动，本轮保持其原状；旧LRU未纳入。未独立干净树build、未测试双不可达/有效期真实到期/精确舍入边界/跨主机，无独立reviewer，self-review，未部署/推送。
+
+2026-12-01：独立fabric_bulk_weighted.go封装实际载荷成本权重函数及最多20块窗口的纯索引分配器，使用整数累计舍入均匀分布，零权重不分配、两个正权重且窗口至少2块各至少1块；输入校验、索引溢出保护。已有只读weight-plan共享该函数并增加previewWindowChunks/previewIndices，双不可达无分配，仍advisoryOnly，不发文件。真实同Mac loopback双Server 18 PASS exit0：分别真实8MiB+17 TCP/QUIC各17块SHA256一致，累计14197/560ms，10/90建议对应TCP索引4、14和QUIC其余18块、50/50及0/100不重不漏、反序权重、权限/路径删除重加/撤销/无任务创建、Server退出。证据 .test-artifacts/network-weight-window-20261201/window.log；隔离运行目录有意保留，未执行此前受阻进程组清理。Build/scoped vet PASS。实际发送循环未接入，fabric_bulk.go及session文件含其他会话未提交Idle Heartbeat修改，未编辑或纳入本次提交；不宣称动态实时重分配、实际加权发送、短尾窗口或跨主机已验收。独立reviewer不可用，self-review，未部署/推送。
+
+2026-12-01：独立worktree实现显式weighted实际执行器，限定两条TCP/QUIC已批准路径，首窗口50/50，每20块分配后双lane join，用该窗口确认payload/累计operationMs调整下一窗口权重10..90；任一lane零payload/复用或无样本保留当前权重。每lane一个在途块、两个复用缓冲、无任务内失败转移/重放，沿用原授权、gate、receipt及session finish；result.weightWindows仅记录完整窗口及实际归属数量。真实同Mac loopback双Server 28MiB+17随机文件57块，窗口20/20/17，权重50/50→10/90→10/90，实际TCP14/QUIC43，1 TCP session+1 QUIC外层连接、43 streams、SHA256一致；零payload重发57复用块保持50/50；fixed回归29/28且SHA一致，拒绝单路径、拒绝拨号终止无reassignment、Server退出，共14 PASS exit0。独立基线0bd603cd构建/vet PASS，未包含主树其他未提交Idle Heartbeat/LRU。证据 .test-artifacts/network-weight-executor-20261201/executor.log，隔离运行目录有意保留，未执行此前受阻进程组清理。窗口barrier可能等待慢路径、连接长时间无业务可能触发已有超时；不是拥塞控制、不保证性能提升。取消/撤销专项、跨主机及历史权重预热待验收。独立reviewer不可用，自审。主树共享发送文件仍有其他改动时保留临时分支待合入，不覆盖peer修改，未推送/部署。
+
+2026-12-01：在已提交的Idle修复aceb556d与原weighted执行器65b10681的隔离合并树中，唯一冲突BulkResult保留WeightWindows及SessionIdleHeartbeats两字段；相对aceb556d仅原weighted四文件差异。独立build/vet PASS，真实组合回归38 PASS exit0（executor15、active-weighted14、idle-strict9），TCP使用idle-capable mode+QUIC实际28MiB 57块（TCP14/QUIC43、50/50→10/90→10/90、2边界心跳0失败），SHA一致、零payload/fixed/失败无重放、活跃取消/恢复/撤销及两端channel回收、严格10s代理下单路径优先级暂停6次idle挑战/8总/0失败17块SHA一致。证据 .test-artifacts/network-weight-integration-20261201/{executor,active-weighted,idle-strict}.log。未专项验证weighted窗口barrier本身空闲保活、跨主机或LRU；隔离目录保留，自审，未推送部署。

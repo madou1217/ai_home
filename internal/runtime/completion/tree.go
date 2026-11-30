@@ -11,32 +11,35 @@ import (
 type valueKind string
 
 const (
-	kindNone            valueKind = ""
-	kindEnum            valueKind = "enum"
-	kindProvider        valueKind = "provider"
-	kindAccount         valueKind = "account"
-	kindAccountTarget   valueKind = "account_target"
-	kindSession         valueKind = "session"
-	kindResume          valueKind = "resume"
-	kindPersistent      valueKind = "persistent"
-	kindModel           valueKind = "model"
-	kindAlias           valueKind = "alias"
-	kindMCP             valueKind = "mcp"
-	kindProxy           valueKind = "proxy"
-	kindShell           valueKind = "shell"
-	kindHarness         valueKind = "harness"
-	kindRemoteServer    valueKind = "remote_server"
-	kindRemoteWorkspace valueKind = "remote_workspace"
-	kindClipboardItem   valueKind = "clipboard_item"
-	kindClientKey       valueKind = "client_key"
-	kindBackupTarget    valueKind = "backup_target"
-	kindFailureSignal   valueKind = "failure_signal"
-	kindFailureKind     valueKind = "failure_kind"
-	kindTypo            valueKind = "typo_correction"
-	kindNativePlugin    valueKind = "native_plugin"
-	kindSkill           valueKind = "skill"
-	kindFile            valueKind = "file"
-	kindFree            valueKind = "free"
+	kindNone               valueKind = ""
+	kindEnum               valueKind = "enum"
+	kindProvider           valueKind = "provider"
+	kindAccount            valueKind = "account"
+	kindAccountTarget      valueKind = "account_target"
+	kindSession            valueKind = "session"
+	kindResume             valueKind = "resume"
+	kindPersistent         valueKind = "persistent"
+	kindModel              valueKind = "model"
+	kindAlias              valueKind = "alias"
+	kindMCP                valueKind = "mcp"
+	kindProxy              valueKind = "proxy"
+	kindShell              valueKind = "shell"
+	kindHarness            valueKind = "harness"
+	kindRemoteServer       valueKind = "remote_server"
+	kindRemoteWorkspace    valueKind = "remote_workspace"
+	kindClipboardItem      valueKind = "clipboard_item"
+	kindClientKey          valueKind = "client_key"
+	kindBackupTarget       valueKind = "backup_target"
+	kindFailureSignal      valueKind = "failure_signal"
+	kindFailureKind        valueKind = "failure_kind"
+	kindTypo               valueKind = "typo_correction"
+	kindNativePlugin       valueKind = "native_plugin"
+	kindPluginID           valueKind = "plugin_id"
+	kindPluginInstance     valueKind = "plugin_instance"
+	kindPluginContribution valueKind = "plugin_contribution"
+	kindSkill              valueKind = "skill"
+	kindFile               valueKind = "file"
+	kindFree               valueKind = "free"
 )
 
 // optionSpec 是一个命令选项；Kind 非空时表示它需要取值。
@@ -432,6 +435,24 @@ func emitTreeValues(target *collector, context *resolverContext, state *treeStat
 	case kindNativePlugin:
 		if context.nativePluginLister != nil {
 			for _, item := range context.nativePluginLister() {
+				target.add(item.Value, item.Description, groupOther, item.Description)
+			}
+		}
+	case kindPluginID:
+		if context.pluginLister != nil {
+			for _, item := range context.pluginLister() {
+				target.add(item.Value, item.Description, groupOther, item.Description)
+			}
+		}
+	case kindPluginInstance:
+		if context.pluginInstanceLister != nil {
+			for _, item := range context.pluginInstanceLister() {
+				target.add(item.Value, item.Description, groupOther, item.Description)
+			}
+		}
+	case kindPluginContribution:
+		if context.pluginContributionLister != nil {
+			for _, item := range context.pluginContributionLister() {
 				target.add(item.Value, item.Description, groupOther, item.Description)
 			}
 		}

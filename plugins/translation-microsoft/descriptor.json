@@ -1,0 +1,57 @@
+{
+  "contractVersion": 1,
+  "id": "microsoft",
+  "label": "Microsoft Translator",
+  "capabilities": {
+    "operations": [
+      "selection",
+      "batch",
+      "page",
+      "replace"
+    ],
+    "streaming": false,
+    "detection": false,
+    "sourceAuto": true,
+    "glossary": false,
+    "formality": false
+  },
+  "auth": {
+    "modes": [
+      "api-key"
+    ],
+    "required": true,
+    "fields": [
+      "apiKey"
+    ]
+  },
+  "config": {
+    "fields": [
+      "apiKey",
+      "region",
+      "endpoint"
+    ],
+    "modelSource": "service",
+    "defaultModel": "default",
+    "fieldDefinitions": {
+      "apiKey": {
+        "label": "API Key",
+        "secret": true,
+        "required": true
+      },
+      "region": {
+        "label": "区域",
+        "placeholder": "例如 eastasia"
+      },
+      "endpoint": {
+        "label": "服务地址",
+        "format": "url",
+        "defaultValue": "https://api.cognitive.microsofttranslator.com"
+      }
+    }
+  },
+  "metadata": {
+    "accessLabel": "Azure Translator",
+    "accessDescription": "服务端插件执行；上游返回完整译文，不模拟流式增量。",
+    "transport": "plugin"
+  }
+}

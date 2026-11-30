@@ -1,0 +1,198 @@
+package networkfabric
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"time"
+
+	"github.com/madou1217/ai_home/core/network"
+)
+
+type pathUnavailable struct{ cause error }
+
+func (e *pathUnavailable) Error() string { return "network_transport_unavailable" }
+func (e *pathUnavailable) Unwrap() error { return e.cause }
+
+type PathHealth struct {
+	Path           network.PathID
+	Outcome        string
+	ObservedAt     time.Time
+	ConnectionTime time.Duration
+}
+
+const healthTTL = 60 * time.Second
+const maxHealthRecords = 256
+
+// Health records authenticated connection setup, not RTT or service throughput.
+// Policy rejections before dialing do not poison reachability measurements.
+func (d *Dialer) recordHealth(c network.Candidate, elapsed time.Duration, err error) {
+	outcome := "authenticated"
+	if err != nil {
+		outcome = "rejected"
+		var unavailable *pathUnavailable
+		if errors.As(err, &unavailable) {
+			outcome = "unavailable"
+		}
+	}
+	now := time.Now()
+	d.healthMu.Lock()
+	defer d.healthMu.Unlock()
+	for k, v := range d.health {
+		if now.Sub(v.ObservedAt) > healthTTL {
+			delete(d.health, k)
+		}
+	}
+	if len(d.health) >= maxHealthRecords {
+		var oldest network.Candidate
+		var when time.Time
+		for k, v := range d.health {
+			if when.IsZero() || v.ObservedAt.Before(when) {
+				oldest = k
+				when = v.ObservedAt
+			}
+		}
+		delete(d.health, oldest)
+	}
+	d.health[c] = PathHealth{Path: c.ID, Outcome: outcome, ObservedAt: now, ConnectionTime: elapsed}
+}
+func (d *Dialer) Health(id network.PathID) (PathHealth, bool) {
+	c, err := d.registry.Get(id)
+	if err != nil {
+		return PathHealth{}, false
+	}
+	d.healthMu.Lock()
+	defer d.healthMu.Unlock()
+	h, ok := d.health[c]
+	return h, ok && time.Since(h.ObservedAt) <= healthTTL
+}
+
+// DialAny selects only explicitly enumerated candidates for the same node
+// and service. Validate the entire set before opening a socket. Never retry
+// authentication or policy failures; never replay application bytes.
+func (d *Dialer) DialAny(ctx context.Context, req network.Request, ids []network.PathID) (*Channel, network.PathID, error) {
+	if req.Path != "" || len(ids) == 0 || len(ids) > 8 {
+		return nil, "", network.ErrPath
+	}
+	if req.Source != d.manager.NodeID() {
+		return nil, "", network.ErrIdentity
+	}
+	if req.RequiredEgress != "" {
+		return nil, "", network.ErrEgress
+	}
+	if _, err := d.manager.authorize(ctx, req.Target, req.Service); err != nil {
+		return nil, "", err
+	}
+	type choice struct {
+		c       network.Candidate
+		rank    int
+		latency time.Duration
+	}
+	choices := make([]choice, 0, len(ids))
+	seen := map[network.PathID]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return nil, "", network.ErrPath
+		}
+		seen[id] = true
+		c, err := d.registry.Get(id)
+		if err != nil {
+			return nil, "", err
+		}
+		if c.Source != req.Source || c.Target != req.Target {
+			return nil, "", network.ErrIdentity
+		}
+		if c.Service != req.Service {
+			return nil, "", network.ErrService
+		}
+		if !req.AllowedModes[c.Mode] {
+			return nil, "", network.ErrPathMode
+		}
+		if _, ok := d.adapters[c.Transport]; !ok {
+			return nil, "", network.ErrPath
+		}
+		v := choice{c: c, rank: 1}
+		if h, ok := d.Health(id); ok {
+			switch h.Outcome {
+			case "authenticated":
+				v.rank = 0
+				v.latency = h.ConnectionTime
+			case "unavailable":
+				v.rank = 2
+			}
+		}
+		choices = append(choices, v)
+	}
+	sort.SliceStable(choices, func(i, j int) bool {
+		a, b := choices[i], choices[j]
+		if a.rank != b.rank {
+			return a.rank < b.rank
+		}
+		return a.rank == 0 && a.latency < b.latency
+	})
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var last error
+	for _, v := range choices {
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		current, err := d.registry.Get(v.c.ID)
+		if err != nil || current != v.c {
+			return nil, "", network.ErrPath
+		}
+		req.Path = v.c.ID
+		ch, err := d.DialPath(ctx, req)
+		if err == nil {
+			return ch, v.c.ID, nil
+		}
+		var unavailable *pathUnavailable
+		if !errors.As(err, &unavailable) {
+			return nil, "", err
+		}
+		last = err
+	}
+	return nil, "", last
+}
+
+// IsPathUnavailable recognizes only the dial-stage connectivity failures
+// classified by Fabric adapters. Callers must not use it for replaying an
+// operation that has already opened an application channel.
+func IsPathUnavailable(err error) bool {
+	var unavailable *pathUnavailable
+	return errors.As(err, &unavailable)
+}
+
+// PinnedSetEpoch validates the entire explicitly approved path set and its
+// current target trust. A nonzero expected epoch refuses any trust update.
+func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+	if len(paths) == 0 || len(paths) > 8 {
+		return 0, network.ErrPath
+	}
+	first := paths[0]
+	if first.Source != d.manager.NodeID() {
+		return 0, network.ErrIdentity
+	}
+	seen := map[network.PathID]bool{}
+	for _, c := range paths {
+		if c.Source != first.Source || c.Target != first.Target {
+			return 0, network.ErrIdentity
+		}
+		if c.Service != first.Service {
+			return 0, network.ErrService
+		}
+		current, e := d.registry.Get(c.ID)
+		if e != nil || current != c || seen[c.ID] || d.adapters[c.Transport] == nil {
+			return 0, network.ErrPath
+		}
+		seen[c.ID] = true
+	}
+	trust, e := d.manager.authorize(ctx, first.Target, first.Service)
+	if e != nil {
+		return 0, e
+	}
+	if expected != 0 && trust.Epoch != expected {
+		return 0, network.ErrEpoch
+	}
+	return trust.Epoch, nil
+}

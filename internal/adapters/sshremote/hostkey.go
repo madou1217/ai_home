@@ -25,11 +25,21 @@ var knownHostsWriteMu sync.Mutex
 // known_hosts 文件不存在时会连同父目录一起创建（0700 / 0600）。
 func (config Config) hostKeyCallback() (ssh.HostKeyCallback, error) {
 	if config.HostKeyCallback != nil {
+		if config.StrictHostKeyChecking {
+			return nil, newError(CodeInvalidConfig, "strict SSH verification requires known_hosts", nil)
+		}
 		return config.HostKeyCallback, nil
 	}
 	path, err := config.knownHostsPath()
 	if err != nil {
 		return nil, err
+	}
+	if config.StrictHostKeyChecking {
+		base, err := knownhosts.New(path)
+		if err != nil {
+			return nil, newError(CodeInvalidConfig, "strict SSH known_hosts unavailable", err)
+		}
+		return base, nil
 	}
 	if err := ensureKnownHostsFile(path); err != nil {
 		return nil, newError(CodeInvalidConfig, "无法准备 known_hosts 文件", err)

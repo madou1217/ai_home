@@ -4,7 +4,8 @@ import { DesktopOutlined } from '@ant-design/icons';
 import AppButton from '@/components/ui/AppButton';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import type { SystemTranslationStatus, TranslationExecutionTarget } from '@/types';
-import { translationAPI } from '@/services/api';
+import { translationAPI, resolveActiveServer } from '@/services/api';
+import { ACTIVE_CONTROL_PLANE_CHANGED_EVENT } from '@/services/control-plane-selection';
 import styles from './translation.module.css';
 import {
   addControlPlaneProfilesChangeListener,
@@ -52,12 +53,12 @@ function platformCopy(status: SystemTranslationStatus | null) {
   };
   if (platform === 'linux') return {
     title: '桌面取词',
-    description: 'Linux 桌面版暂未提供；你仍可使用 WebUI 划词翻译。',
+    description: 'Linux 独立 Lingua 客户端与 Server 托管系统取词是不同组件；网页翻译请使用扩展。',
     permission: '',
   };
   return {
     title: '系统取词',
-    description: '在本机应用或网页中选词翻译；首次开启需授权辅助功能。',
+    description: '在系统应用中选词翻译；浏览器自动划词由 Lingua 扩展处理。',
     permission: '请在系统设置 → 隐私与安全性 → 辅助功能（macOS 27 英文界面：System Settings → Privacy & Security → Device Control and Data Access），把 AIH Translation 拖进列表并打开开关。',
   };
 }
@@ -65,7 +66,7 @@ function platformCopy(status: SystemTranslationStatus | null) {
 function permissionErrorCopy(status: SystemTranslationStatus | null) {
   const platform = String(status?.platform || '').toLowerCase();
   if (platform === 'win32') return '无法请求 Windows 快捷键和剪贴板状态';
-  if (platform === 'linux') return 'Linux 桌面版暂未提供；可继续使用 WebUI 划词翻译';
+  if (platform === 'linux') return '当前 Server 未提供该授权操作；可使用独立 Lingua 客户端';
   return '无法打开辅助功能设置';
 }
 
@@ -131,10 +132,13 @@ export default function SystemTranslationControl({ persistedExecutionTarget }: P
       }).catch(() => { if (!disposed) setError('系统取词服务不可用'); });
     };
     refresh();
-    return () => { disposed = true; };
+    const timer=window.setInterval(refresh,3000);
+    const changed=()=>{setStatus(null);refresh();};
+    window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT,changed);
+    return () => { disposed = true;window.clearInterval(timer);window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT,changed); };
   }, []);
   useEffect(() => {
-    if (!status) return;
+    if (!status || resolveActiveServer().isRemote) return;
     const targets = serverTargets.map(({ available: _available, ...item }) => item);
     const current = status.serverTarget || targets[0];
     const stored = status.serverTargets || [];
@@ -148,7 +152,7 @@ export default function SystemTranslationControl({ persistedExecutionTarget }: P
   }, [serverTargets, status]);
   const alternateTargetCount = serverTargets.filter((item) => item.available && item.serverId).length;
   const copy = platformCopy(status);
-  const unsupported = status?.platform === 'linux' || status?.status === 'unsupported';
+  const unsupported = !status?.supported || status?.status === 'unsupported';
   const shortcut = status?.shortcut || (status?.platform === 'win32' ? 'Ctrl+Alt+T' : '⌥⌘T');
   const statusTag = error
     ? { status: 'error' as const, label: '服务异常' }
@@ -284,7 +288,7 @@ export default function SystemTranslationControl({ persistedExecutionTarget }: P
       </span>
       {alternateTargetCount === 0 ? (
         <span className={styles.systemStatus}>
-          当前仅本机 AIH Server；在服务器设置中添加并授权其他 Server 后可切换。
+          系统取词服务运行于当前选择的 Server 所在桌面，不代表浏览器所在设备。
         </span>
       ) : null}
     </div>

@@ -9,7 +9,10 @@ import "encoding/json"
 
 const (
 	MessageHello         = "hello"
+	MessageHelloEnrollV2 = "hello.enroll.v2"
 	MessageHelloAccepted = "hello.accepted"
+	MessageReady         = "ready.v1"
+	MessageReadyAck      = "ready.ack.v1"
 	MessageHeartbeat     = "heartbeat"
 	MessageHeartbeatAck  = "heartbeat.ack"
 	MessageStatus        = "status"
@@ -18,6 +21,8 @@ const (
 	MessageError         = "error"
 	MessageGoodbye       = "goodbye"
 
+	OperationRemoteFSStat   = "workspace.remotefs.stat"
+	OperationRemoteFSRead   = "workspace.remotefs.read"
 	OperationReadFile       = "workspace.read_file"
 	OperationWriteFile      = "workspace.write_file"
 	OperationListDirectory  = "workspace.list_directory"
@@ -31,6 +36,8 @@ const (
 )
 
 const (
+	CapabilityRemoteFSMount = "workspace.remotefs.mount.v1"
+	CapabilityRemoteFSRead  = "workspace.remotefs.read.v1"
 	CapabilityReadFile      = "workspace.read_file"
 	CapabilityWriteFile     = "workspace.write_file"
 	CapabilityListDirectory = "workspace.list_directory"
@@ -45,23 +52,52 @@ const (
 // Capabilities is a positive declaration. The server must still enforce the
 // operation policy; this field is not an authorization grant by itself.
 type Capabilities struct {
-	ReadFile      bool     `json:"readFile"`
-	WriteFile     bool     `json:"writeFile"`
-	ListDirectory bool     `json:"listDirectory"`
-	Search        bool     `json:"search"`
-	RunCommand    bool     `json:"runCommand"`
-	Approval      bool     `json:"approval"`
-	StartJob      bool     `json:"startJob"`
-	WatchJob      bool     `json:"watchJob"`
-	InterruptJob  bool     `json:"interruptJob"`
-	Names         []string `json:"names,omitempty"`
+	RemotePTY       bool `json:"remotePTY,omitempty"`
+	MountBinaryRead bool `json:"mountBinaryRead,omitempty"`
+	RemoteExec      bool `json:"remoteExec,omitempty"`
+	MountWatch      bool `json:"mountWatch,omitempty"`
+	MountWrite      bool `json:"mountWrite,omitempty"`
+	RemoteFSMount   bool `json:"remoteFSMount,omitempty"`
+	RemoteFSRead    bool `json:"remoteFSRead,omitempty"`
+	ReadFile        bool `json:"readFile"`
+	WriteFile       bool `json:"writeFile"`
+	ListDirectory   bool `json:"listDirectory"`
+	Search          bool `json:"search"`
+	RunCommand      bool `json:"runCommand"`
+	Approval        bool `json:"approval"`
+	StartJob        bool `json:"startJob"`
+	WatchJob        bool `json:"watchJob"`
+	InterruptJob    bool `json:"interruptJob"`
+
+	Names []string `json:"names,omitempty"`
 }
 
 func (capabilities Capabilities) NamesOrDerived() []string {
 	if len(capabilities.Names) > 0 {
 		return append([]string(nil), capabilities.Names...)
 	}
-	result := make([]string, 0, 9)
+	result := make([]string, 0, 16)
+	if capabilities.RemotePTY {
+		result = append(result, CapabilityRemotePTY)
+	}
+	if capabilities.MountBinaryRead {
+		result = append(result, CapabilityMountBinaryRead)
+	}
+	if capabilities.RemoteExec {
+		result = append(result, CapabilityRemoteExec)
+	}
+	if capabilities.MountWatch {
+		result = append(result, CapabilityMountWatch)
+	}
+	if capabilities.MountWrite {
+		result = append(result, CapabilityMountWrite)
+	}
+	if capabilities.RemoteFSMount {
+		result = append(result, CapabilityRemoteFSMount)
+	}
+	if capabilities.RemoteFSRead {
+		result = append(result, CapabilityRemoteFSRead)
+	}
 	if capabilities.ReadFile {
 		result = append(result, CapabilityReadFile)
 	}
@@ -95,27 +131,31 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 // Hello is the only message that may carry an enrollment or session token.
 // Tokens must never be placed in URLs, command arguments or ordinary events.
 type Hello struct {
-	Type         string       `json:"type"`
-	Token        string       `json:"token,omitempty"`
-	SessionID    string       `json:"sessionId,omitempty"`
-	WorkspaceID  string       `json:"workspaceId"`
-	ConnectorID  string       `json:"connectorId,omitempty"`
-	RootLabel    string       `json:"rootLabel,omitempty"`
-	Platform     string       `json:"platform,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
+	EnrollmentToken  string       `json:"enrollmentToken,omitempty"`
+	ResumeEnrollment bool         `json:"resumeEnrollment,omitempty"`
+	ReadyHandshake   bool         `json:"readyHandshake,omitempty"`
+	Type             string       `json:"type"`
+	Token            string       `json:"token,omitempty"`
+	SessionID        string       `json:"sessionId,omitempty"`
+	WorkspaceID      string       `json:"workspaceId"`
+	ConnectorID      string       `json:"connectorId,omitempty"`
+	RootLabel        string       `json:"rootLabel,omitempty"`
+	Platform         string       `json:"platform,omitempty"`
+	Capabilities     Capabilities `json:"capabilities"`
 }
 
 // Message is the framed WebSocket envelope. Payload is operation-specific JSON.
 type Message struct {
-	Type        string          `json:"type"`
-	ID          string          `json:"id,omitempty"`
-	Operation   string          `json:"operation,omitempty"`
-	SessionID   string          `json:"sessionId,omitempty"`
-	WorkspaceID string          `json:"workspaceId,omitempty"`
-	State       string          `json:"state,omitempty"`
-	Reason      string          `json:"reason,omitempty"`
-	Payload     json.RawMessage `json:"payload,omitempty"`
-	Error       *Error          `json:"error,omitempty"`
+	BinaryRead  *RemoteFSReadResult `json:"-"`
+	Type        string              `json:"type"`
+	ID          string              `json:"id,omitempty"`
+	Operation   string              `json:"operation,omitempty"`
+	SessionID   string              `json:"sessionId,omitempty"`
+	WorkspaceID string              `json:"workspaceId,omitempty"`
+	State       string              `json:"state,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
+	Payload     json.RawMessage     `json:"payload,omitempty"`
+	Error       *Error              `json:"error,omitempty"`
 }
 
 type Error struct {
@@ -132,13 +172,15 @@ type ResponsePayload struct {
 
 // HelloAccepted never returns a local absolute root path.
 type HelloAccepted struct {
-	Type         string       `json:"type"`
-	SessionID    string       `json:"sessionId"`
-	WorkspaceID  string       `json:"workspaceId"`
-	ConnectorID  string       `json:"connectorId"`
-	SessionToken string       `json:"sessionToken,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
-	HeartbeatSec int          `json:"heartbeatSec"`
+	EnrollmentRecovery bool         `json:"enrollmentRecovery,omitempty"`
+	ReadyHandshake     bool         `json:"readyHandshake,omitempty"`
+	Type               string       `json:"type"`
+	SessionID          string       `json:"sessionId"`
+	WorkspaceID        string       `json:"workspaceId"`
+	ConnectorID        string       `json:"connectorId"`
+	SessionToken       string       `json:"sessionToken,omitempty"`
+	Capabilities       Capabilities `json:"capabilities"`
+	HeartbeatSec       int          `json:"heartbeatSec"`
 }
 
 // Status is a connector-owned liveness update. RootLabel is display-only.

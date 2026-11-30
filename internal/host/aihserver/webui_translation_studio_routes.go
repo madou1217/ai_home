@@ -163,6 +163,7 @@ func BuildWebUITranslationStudioRoutesWithOptions(
 	imageOutcomes, _ := dependencies.AccountRuntime.(imagesapi.ImageOutcomes)
 
 	translationHandler, err := webuitranslationapi.NewHandler(webuitranslationapi.Dependencies{
+		Plugins:    dependencies.PluginHostService,
 		Authorizer: dependencies.Authorizer,
 		AIHomeDir:  aiHomeDir,
 		Catalog:    buildTranslationCatalogDependencies(dependencies, aiHomeDir),
@@ -254,7 +255,7 @@ func BuildWebUITranslationStudioRoutesWithOptions(
 		return nil, fmt.Errorf("创建 Image Studio HTTP 处理器失败: %w", err)
 	}
 
-	return []webuiRoute{
+	routes := []webuiRoute{
 		{Pattern: "OPTIONS " + webuitranslationapi.Path + "/{rest...}", Handler: translationHandler},
 		{Pattern: "GET " + webuitranslationapi.Path + "/settings", Handler: translationHandler},
 		{Pattern: "POST " + webuitranslationapi.Path + "/settings", Handler: translationHandler},
@@ -278,7 +279,19 @@ func BuildWebUITranslationStudioRoutesWithOptions(
 		{Pattern: webuiimagestudioapi.PublicPath + "/", Handler: webuiimagestudioapi.NewPublicAlias(studioHandler)},
 		// 翻译推理与桌面 helper 状态分别由聚焦处理器注册；router 自动补公开别名。
 		// 不使用 catch-all，未知路径不被伪装成已迁能力。
-	}, nil
+	}
+	if gatewayOpts.GatewayHandler != nil {
+		client := translationHandler.ClientHandler(gatewayOpts.GatewayHandler)
+		routes = append(routes,
+			webuiRoute{Pattern: "GET " + webuitranslationapi.Path + "/cache", Handler: translationHandler},
+			webuiRoute{Pattern: "POST " + webuitranslationapi.Path + "/cache/clear", Handler: translationHandler},
+			webuiRoute{Pattern: "GET " + webuitranslationapi.ClientPath + "/cache", Handler: client, SkipPublicAlias: true},
+			webuiRoute{Pattern: "POST " + webuitranslationapi.ClientPath + "/cache/clear", Handler: client, SkipPublicAlias: true},
+			webuiRoute{Pattern: "OPTIONS " + webuitranslationapi.ClientPath + "/{rest...}", Handler: client, SkipPublicAlias: true},
+			webuiRoute{Pattern: "GET " + webuitranslationapi.ClientPath + "/capabilities", Handler: client, SkipPublicAlias: true},
+			webuiRoute{Pattern: "POST " + webuitranslationapi.ClientPath + "/stream", Handler: client, SkipPublicAlias: true})
+	}
+	return routes, nil
 }
 
 const (
@@ -463,6 +476,18 @@ func runTranslationWarmupCycle(
 	gatewayHandler http.Handler,
 ) {
 	_, _ = WarmTranslationModelCatalog(ctx, dependencies)
+	if path, err := appstate.DatabasePath(resolveTranslationStudioAIHomeDir(dependencies)); err == nil {
+		cleanup, cancel := context.WithTimeout(ctx, time.Second)
+		config := translation.DefaultSettings()
+		if saved, e := translation.ReadSettings(cleanup, path); e == nil {
+			if saved != nil {
+				config = *saved
+			}
+			_ = translation.PruneTranslationCache(cleanup, path, config.CacheDays)
+		}
+		cancel()
+	}
+
 	if gatewayHandler == nil {
 		return
 	}

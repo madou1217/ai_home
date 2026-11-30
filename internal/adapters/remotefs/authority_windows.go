@@ -1,0 +1,273 @@
+//go:build windows
+
+package remotefs
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"sort"
+	"sync"
+
+	"github.com/google/uuid"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"golang.org/x/sys/windows"
+)
+
+type Authority struct {
+	mu      sync.RWMutex
+	root    *winRoot
+	handles map[string]*os.File
+}
+
+func NewAuthority(rootPath string) (*Authority, error) {
+	root, err := openWinRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	return &Authority{root: root, handles: make(map[string]*os.File)}, nil
+}
+func (a *Authority) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, f := range a.handles {
+		_ = f.Close()
+	}
+	a.handles = nil
+	if a.root != nil {
+		_ = a.root.close()
+		a.root = nil
+	}
+}
+func (a *Authority) open(req p.MountPathRequest, access, options uint32) (*os.File, p.MountMetadata, error) {
+	var md p.MountMetadata
+	f, c, err := a.root.open(req.Path, access, winShareAll, options)
+	if err != nil {
+		return nil, md, err
+	}
+	defer c.close()
+	fail := func(e error) (*os.File, p.MountMetadata, error) { f.Close(); return nil, md, e }
+	if req.ParentIdentity != "" && req.Path != "." {
+		parent, _, e := winMeta(c.parent)
+		if e != nil || parent.Identity != req.ParentIdentity {
+			return fail(stale())
+		}
+	}
+	md, _, err = winMeta(f)
+	if err != nil {
+		return fail(err)
+	}
+	if req.Identity != "" && req.Identity != md.Identity {
+		return fail(stale())
+	}
+	if !a.root.valid() {
+		return fail(stale())
+	}
+	return f, md, nil
+}
+func (a *Authority) lookup(req p.MountPathRequest) (p.MountMetadata, error) {
+	f, md, err := a.open(req, winAttrAccess, 0)
+	if f != nil {
+		if err == nil {
+			md, err = winMountAttributes(f, md)
+		}
+		_ = f.Close()
+	}
+	return md, err
+}
+func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountListResult, error) {
+	var out p.MountListResult
+	if req.Offset < 0 || req.Offset > p.RemoteFSMaxEntries || (req.Offset > 0 && req.Revision == "") {
+		return out, fs.ErrInvalid
+	}
+	d, initial, e := a.open(req.MountPathRequest, winDirAccess, windows.FILE_DIRECTORY_FILE)
+	if e != nil {
+		return out, e
+	}
+	defer d.Close()
+	if initial.Kind != "directory" {
+		return out, p.NewProtocolError(p.CodeNotADirectory, "not a directory")
+	}
+	entries, e := d.ReadDir(p.RemoteFSMaxEntries + 1)
+	if e != nil && !errors.Is(e, io.EOF) {
+		return out, e
+	}
+	if len(entries) > p.RemoteFSMaxEntries {
+		return out, p.NewProtocolError(p.CodeMountLimit, "directory exceeds mount listing limit")
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	all := make([]p.MountDirEntry, 0, len(entries))
+	hash := sha256.New()
+	for _, v := range entries {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if !validPath(v.Name()) || v.Name() == "." {
+			return out, p.NewProtocolError(p.CodeInvalidPath, "unsupported Windows filename")
+		}
+		kind := "other"
+		switch {
+		case v.IsDir():
+			kind = "directory"
+		case v.Type().IsRegular():
+			kind = "file"
+		}
+		all = append(all, p.MountDirEntry{Name: v.Name(), Kind: kind})
+		io.WriteString(hash, v.Name())
+		hash.Write([]byte{0})
+		io.WriteString(hash, kind)
+		hash.Write([]byte{0})
+	}
+	revision := hex.EncodeToString(hash.Sum(nil))
+	if req.Revision != "" && req.Revision != revision {
+		return out, p.NewProtocolError(p.CodeVersionConflict, "directory changed between pages")
+	}
+	if req.Offset > len(all) {
+		return out, fs.ErrInvalid
+	}
+	end := min(req.Offset+p.RemoteFSPageSize, len(all))
+	if req.IncludeMetadata {
+		for i := req.Offset; i < end; i++ {
+			md, e := a.lookup(p.MountPathRequest{Path: path.Join(req.Path, all[i].Name), ParentIdentity: initial.Identity})
+			if e != nil {
+				return out, e
+			}
+			if md.Kind != all[i].Kind {
+				return out, p.NewProtocolError(p.CodeVersionConflict, "directory changed during enumeration")
+			}
+			all[i].Metadata = &md
+		}
+	}
+	latest, _, e := winMeta(d)
+	if e != nil || latest != initial {
+		return out, p.NewProtocolError(p.CodeVersionConflict, "directory changed during enumeration")
+	}
+	return p.MountListResult{Entries: all[req.Offset:end], Next: end, EOF: end == len(all), Revision: revision}, nil
+}
+func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage) (any, error) {
+	if op == p.OperationMountOpen || op == p.OperationMountRelease {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+	} else {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !a.root.valid() {
+		return nil, stale()
+	}
+	switch op {
+	case p.OperationMountLookup:
+		var req p.MountPathRequest
+		if err := decode(raw, &req); err != nil {
+			return nil, err
+		}
+		return a.lookup(req)
+	case p.OperationMountList:
+		var req p.MountListRequest
+		if err := decode(raw, &req); err != nil {
+			return nil, err
+		}
+		return a.list(ctx, req)
+	case p.OperationMountReadlink:
+		return nil, p.NewProtocolError(p.CodeUnsupportedOperation, "Windows authority rejects reparse points")
+	case p.OperationMountOpen:
+		var req p.MountPathRequest
+		if err := decode(raw, &req); err != nil {
+			return nil, err
+		}
+		if len(a.handles) >= maxMountHandles {
+			return nil, p.NewProtocolError(p.CodeMountLimit, "read descriptor limit")
+		}
+		f, md, e := a.open(req, windows.FILE_GENERIC_READ, windows.FILE_NON_DIRECTORY_FILE)
+		if e != nil {
+			return nil, e
+		}
+		if md.Kind != "file" {
+			f.Close()
+			return nil, p.NewProtocolError(p.CodeNotAFile, "not a regular file")
+		}
+		md, e = winMountAttributes(f, md)
+		if e != nil {
+			f.Close()
+			return nil, e
+		}
+		id := uuid.NewString()
+		a.handles[id] = f
+		return p.MountOpenResult{Handle: id, Metadata: md}, nil
+	case p.OperationMountFstat, p.OperationMountRelease:
+		var req p.MountHandleRequest
+		if err := decode(raw, &req); err != nil {
+			return nil, err
+		}
+		f := a.handles[req.Handle]
+		if f == nil {
+			return nil, stale()
+		}
+		if op == p.OperationMountRelease {
+			delete(a.handles, req.Handle)
+			return struct{}{}, f.Close()
+		}
+		md, _, e := winMeta(f)
+		if e != nil {
+			return nil, e
+		}
+		return winMountAttributes(f, md)
+	case p.OperationMountRead:
+		var req p.MountReadRequest
+		if err := decode(raw, &req); err != nil {
+			return nil, err
+		}
+		if req.Offset < 0 || req.Length <= 0 || req.Length > p.RemoteFSMaxRead {
+			return nil, fs.ErrInvalid
+		}
+		f := a.handles[req.Handle]
+		if f == nil {
+			return nil, stale()
+		}
+		before, _, e := winMeta(f)
+		if e != nil {
+			return nil, e
+		}
+		b := make([]byte, req.Length)
+		n, e := f.ReadAt(b, req.Offset)
+		if e != nil && !errors.Is(e, io.EOF) {
+			return nil, e
+		}
+		after, _, e := winMeta(f)
+		if e != nil {
+			return nil, e
+		}
+		if before != after {
+			return nil, p.NewProtocolError(p.CodeVersionConflict, "file changed during read")
+		}
+		if e = ctx.Err(); e != nil {
+			return nil, e
+		}
+		return p.RemoteFSReadResult{Data: b[:n], Metadata: after.RemoteFSMetadata, EOF: n < req.Length || req.Offset >= after.Size || int64(n) >= after.Size-req.Offset}, nil
+	default:
+		return nil, p.NewProtocolError(p.CodeUnsupportedOperation, "unsupported NTFS mount operation")
+	}
+}
+
+// ReleaseOwnedHandle is for the connector's authenticated mount lease
+// reaper. It closes only an exact tracked descriptor, even if the root
+// has gone stale; no pathname is reopened or mutated during cleanup.
+func (a *Authority) ReleaseOwnedHandle(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f := a.handles[id]
+	if f == nil {
+		return nil
+	}
+	delete(a.handles, id)
+	return f.Close()
+}

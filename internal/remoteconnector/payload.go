@@ -102,6 +102,20 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 	}
 	for _, name := range capabilities.Names {
 		switch name {
+		case CapabilityRemotePTY:
+			capabilities.RemotePTY = true
+		case CapabilityMountBinaryRead:
+			capabilities.MountBinaryRead = true
+		case CapabilityRemoteExec:
+			capabilities.RemoteExec = true
+		case CapabilityMountWatch:
+			capabilities.MountWatch = true
+		case CapabilityMountWrite:
+			capabilities.MountWrite = true
+		case CapabilityRemoteFSMount:
+			capabilities.RemoteFSMount = true
+		case CapabilityRemoteFSRead:
+			capabilities.RemoteFSRead = true
 		case CapabilityReadFile:
 			capabilities.ReadFile = true
 		case CapabilityWriteFile:
@@ -132,6 +146,8 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 	allowed = NormalizeCapabilities(allowed)
 	declared = NormalizeCapabilities(declared)
 	result := Capabilities{
+		RemoteFSMount: allowed.RemoteFSMount && declared.RemoteFSMount && allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile && allowed.ListDirectory && declared.ListDirectory,
+		RemoteFSRead:  allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile,
 		ReadFile:      allowed.ReadFile && declared.ReadFile,
 		WriteFile:     allowed.WriteFile && declared.WriteFile,
 		ListDirectory: allowed.ListDirectory && declared.ListDirectory,
@@ -142,6 +158,11 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 		WatchJob:      allowed.WatchJob && declared.WatchJob,
 		InterruptJob:  allowed.InterruptJob && declared.InterruptJob,
 	}
+	result.MountBinaryRead = allowed.MountBinaryRead && declared.MountBinaryRead && result.RemoteFSMount
+	result.RemoteExec = allowed.RemoteExec && declared.RemoteExec && result.Approval && result.WatchJob && result.InterruptJob && result.RemoteFSMount
+	result.RemotePTY = allowed.RemotePTY && declared.RemotePTY && result.RemoteExec
+	result.MountWatch = allowed.MountWatch && declared.MountWatch && result.RemoteFSMount
+	result.MountWrite = allowed.MountWrite && declared.MountWrite && result.RemoteFSMount
 	result.Names = result.NamesOrDerived()
 	return result
 }
@@ -151,6 +172,18 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
 	switch operation {
+	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYStatus, OperationPTYLeaseAcquire, OperationPTYLeaseRelease, OperationPTYLeaseStatus, OperationPTYLeaseRead, OperationPTYLeaseInput, OperationPTYLeaseResize, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount
+	case OperationRemoteExecStart, OperationRemoteExecStartOwned, OperationRemoteExecInspect, OperationRemoteExecCancelOwned, OperationRemoteExecCancelLaunch:
+		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount
+	case OperationMountWatch:
+		return capabilities.MountWatch && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
+	case OperationMountMutationOutcome, OperationMountWriteStatus, OperationMountMutate, OperationMountWriteOpen, OperationMountWriteHandle, OperationMountWriteRead, OperationMountWriteStat, OperationMountWriteRelease:
+		return capabilities.MountWrite && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
+	case OperationMountReadConditional, OperationMountLookupBatch, OperationMountLeaseOpen, OperationMountLeaseRenew, OperationMountLeaseClose, OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
+		return capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
+	case OperationRemoteFSStat, OperationRemoteFSRead:
+		return capabilities.RemoteFSRead && capabilities.ReadFile
 	case OperationReadFile:
 		return capabilities.ReadFile
 	case OperationWriteFile:

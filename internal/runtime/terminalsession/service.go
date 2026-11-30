@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -109,10 +110,14 @@ type Snapshot struct {
 
 // Frame 是订阅者收到的一帧；Data 仅 output 帧有值。
 type Frame struct {
-	Type     FrameType
-	Data     []byte
-	ExitCode int
-	Reason   string
+	// ByteOffset is the absolute offset of unfiltered output. Valid only
+	// when CursorValid is true (plain, non-durable PTY).
+	ByteOffset  int64 `json:"-"`
+	CursorValid bool  `json:"-"`
+	Type        FrameType
+	Data        []byte
+	ExitCode    int
+	Reason      string
 }
 
 // Subscription 持有回放帧与后续实时帧。C 关闭表示会话结束或订阅被摘除。
@@ -159,17 +164,20 @@ type Service struct {
 }
 
 type session struct {
-	id         string
-	key        string
-	terminal   pty.Session
-	path       string
-	dir        string
-	cols       uint16
-	rows       uint16
-	durable    bool
-	persistent bool
-	status     Status
-	exitCode   int
+	processDone    chan struct{}
+	terminationErr error
+	exitReason     string
+	id             string
+	key            string
+	terminal       pty.Session
+	path           string
+	dir            string
+	cols           uint16
+	rows           uint16
+	durable        bool
+	persistent     bool
+	status         Status
+	exitCode       int
 
 	createdAt    time.Time
 	lastActivity time.Time
@@ -177,6 +185,7 @@ type session struct {
 
 	chunks      [][]byte
 	bufferBytes int
+	outputEnd   int64
 	subs        map[*Subscription]struct{}
 	writeMu     sync.Mutex
 	protocol    terminalProtocol
@@ -267,7 +276,12 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	}
 	id, err := newSessionID()
 	if err != nil {
+		if killer, ok := terminal.(interface{ Kill() error }); ok {
+			_ = killer.Kill()
+		}
 		_ = terminal.Close()
+		// Reap even if the process was launched but could not be published.
+		go func() { _ = terminal.Wait() }()
 		return Snapshot{}, err
 	}
 
@@ -277,6 +291,7 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 		sessionPath = "ssh"
 	}
 	created := &session{
+		processDone:  make(chan struct{}),
 		id:           id,
 		key:          key,
 		terminal:     terminal,
@@ -360,7 +375,10 @@ func (service *Service) WriteInput(ref string, payload []byte, protocol *bool) e
 	}
 	terminal := found.terminal
 	service.mu.Unlock()
-	_, err := terminal.Write(payload)
+	n, err := terminal.Write(payload)
+	if err == nil && n != len(payload) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
@@ -398,6 +416,47 @@ func (service *Service) Kill(ref string) error {
 	return service.terminate(ref, "client_close")
 }
 
+// KillConfirmed is for native isolated plain PTYs. Unlike Kill, it never
+// emits a synthetic terminal result or removes the session before Wait.
+// Closing the master unblocks Read. Confirmation means the direct
+// sandbox process was reaped, not proof that arbitrary detached macOS
+// descendants have exited.
+func (service *Service) KillConfirmed(ctx context.Context, ref string) error {
+	if service == nil {
+		return ErrSessionNotFound
+	}
+	service.mu.Lock()
+	found := service.resolveLocked(ref)
+	if found == nil {
+		service.mu.Unlock()
+		return ErrSessionNotFound
+	}
+	if found.durable {
+		service.mu.Unlock()
+		return ErrInvalidSpec
+	}
+	terminal, done, status := found.terminal, found.processDone, found.status
+	service.mu.Unlock()
+	if status == StatusRunning {
+		killer, ok := terminal.(interface{ Kill() error })
+		if !ok {
+			return errors.New("PTY kill unavailable")
+		}
+		// A process may exit between lookup and kill; actual reaping is
+		// the deciding evidence, not the signal syscall's return value.
+		_ = killer.Kill()
+		_ = terminal.Close()
+	}
+	select {
+	case <-done:
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		return found.terminationErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Subscribe 先回放当前缓冲，再持续接收实时输出与退出帧。
 // queue 是每个订阅者的帧缓冲；慢消费者会被摘除，不能反压 PTY 读取。
 func (service *Service) Subscribe(ref string, queue int) (*Subscription, error) {
@@ -427,10 +486,14 @@ func (service *Service) Subscribe(ref string, queue int) (*Subscription, error) 
 		sessionID: found.id,
 	}
 	if found.bufferBytes > 0 {
-		frames <- Frame{Type: FrameOutput, Data: service.replayLocked(found)}
+		frames <- Frame{Type: FrameOutput, Data: service.replayLocked(found), ByteOffset: found.outputEnd - int64(found.bufferBytes), CursorValid: !found.durable}
 	}
 	if found.status == StatusExited {
-		frames <- Frame{Type: FrameExit, ExitCode: found.exitCode, Reason: "exit"}
+		reason := found.exitReason
+		if reason == "" {
+			reason = "exit"
+		}
+		frames <- Frame{Type: FrameExit, ExitCode: found.exitCode, Reason: reason}
 		subscription.closed = true
 		close(frames)
 		return subscription, nil
@@ -516,6 +579,7 @@ func (service *Service) Shutdown() {
 }
 
 func (service *Service) pump(found *session) {
+	defer close(found.processDone)
 	buffer := make([]byte, service.options.ReadBufferSize)
 	for {
 		read, err := found.terminal.Read(buffer)
@@ -525,8 +589,10 @@ func (service *Service) pump(found *session) {
 			if found.status == StatusRunning {
 				found.lastActivity = service.options.Now()
 				found.protocol.observe(chunk, service.options.Now())
+				offset := found.outputEnd
+				found.outputEnd += int64(len(chunk))
 				service.appendOutputLocked(found, chunk)
-				service.broadcastLocked(found, Frame{Type: FrameOutput, Data: chunk})
+				service.broadcastLocked(found, Frame{Type: FrameOutput, Data: chunk, ByteOffset: offset, CursorValid: !found.durable})
 			}
 			service.mu.Unlock()
 		}
@@ -535,17 +601,28 @@ func (service *Service) pump(found *session) {
 		}
 	}
 	waitErr := found.terminal.Wait()
-	service.finish(found, exitCodeOf(waitErr))
+	service.finish(found, waitErr)
 }
 
-func (service *Service) finish(found *session, code int) {
+func (service *Service) finish(found *session, waitErr error) {
 	service.mu.Lock()
+	code := exitCodeOf(waitErr)
+	reason := "exit"
+	if errors.Is(waitErr, pty.ErrTerminationUnconfirmed) {
+		found.terminationErr = waitErr
+		reason = "termination_unconfirmed"
+		code = -1
+	} else if errors.Is(waitErr, pty.ErrOutputIncomplete) {
+		reason = "output_incomplete"
+		code = -1
+	}
 	if found.status == StatusRunning {
+		found.exitReason = reason
 		found.status = StatusExited
 		found.exitCode = code
 		found.finishedAt = service.options.Now()
 		found.lastActivity = found.finishedAt
-		service.broadcastExitLocked(found, Frame{Type: FrameExit, ExitCode: code, Reason: "exit"})
+		service.broadcastExitLocked(found, Frame{Type: FrameExit, ExitCode: code, Reason: reason})
 	}
 	service.mu.Unlock()
 	_ = found.terminal.Close()

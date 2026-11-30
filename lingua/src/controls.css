@@ -1,0 +1,37 @@
+/* Thin neutral scrollbars. Native scrolling, touchpad and keyboard behavior are retained. */
+:root{--scroll-thumb:#bcc4d0;--scroll-hover:#909daf;--scroll-track:transparent;scrollbar-color:var(--scroll-thumb) transparent;scrollbar-width:thin}
+:root.dark{--scroll-thumb:#4b5668;--scroll-hover:#687589}
+*{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+@supports selector(::-webkit-scrollbar){
+  *{scrollbar-width:auto;scrollbar-color:auto}
+  ::-webkit-scrollbar{width:var(--ds-scroll-track);height:var(--ds-scroll-track)}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:var(--ds-scroll-inset) solid transparent;background-clip:padding-box;border-radius:9px;min-height:28px}
+  ::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-hover);border-width:1px}
+}
+@media(forced-colors:active){*{scrollbar-color:auto}}
+/* Select trigger keeps the original select/value and form events. Menu lives outside
+   scroll containers and uses the same palette in every WebView. */
+select:not([multiple]):not([size]),select[size="1"]{appearance:none;-webkit-appearance:none;padding-right:27px!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23768192' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 9px center;background-repeat:no-repeat;cursor:pointer;text-overflow:ellipsis}
+select:disabled{cursor:default;opacity:.55}
+.languagebar select{padding-left:8px;border-radius:8px}
+.languagebar select:hover{background-color:var(--bg)}
+.lingua-select-menu{position:fixed;z-index:150;display:flex;flex-direction:column;padding:4px;border:1px solid var(--line);border-radius:var(--ds-radius-menu);background:var(--surface);color:var(--ink);box-shadow:0 8px 28px #13213b23;overflow:hidden;transform-origin:top;animation:select-in var(--ds-menu) var(--ease) both;min-width:140px}
+.dark .lingua-select-menu{box-shadow:0 10px 30px #0005}
+.lingua-select-menu.above{transform-origin:bottom}
+.lingua-select-menu.closing{pointer-events:none;animation:select-out var(--ds-exit) var(--ease-in) both}
+.lingua-select-list{min-height:0;overflow:auto;overscroll-behavior:contain;outline:none}
+.lingua-select-option{padding:7px 9px;display:flex;align-items:center;gap:9px;min-height:32px;border-radius:7px;font-size:12px;line-height:1.4;cursor:default;transition:background-color var(--fast) var(--ease)}
+.lingua-select-option>span:first-child{flex:1;overflow-wrap:anywhere}
+.lingua-select-option .select-tick{width:13px;flex:none;color:var(--accent);font-size:13px;visibility:hidden}
+.lingua-select-option[aria-selected=true] .select-tick{visibility:visible}
+.lingua-select-option.active{background:var(--soft)}
+.lingua-select-option[aria-disabled=true]{opacity:.45}
+.lingua-select-search{flex:none;margin:3px 3px 5px;padding:8px 9px;border:1px solid var(--line);border-radius:7px;min-width:0;background:var(--bg);color:var(--ink);outline:none}
+.lingua-select-search:focus{border-color:var(--accent)}
+.lingua-select-empty,.lingua-select-group{font-size:11px;color:var(--muted);padding:6px 9px}
+@keyframes select-in{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes select-out{to{opacity:0;transform:scale(.985)}}
+:root[data-motion=reduced] .lingua-select-menu{animation-name:fade-in}
+:root[data-motion=reduced] .lingua-select-menu.closing{animation-name:back-out}
+:root[data-motion=off] .lingua-select-menu{animation:none!important}

@@ -58,6 +58,7 @@ type process struct {
 	generation          uint64
 	watermark           int64 // reader-owned
 	out                 chan outbound
+	outSpace            chan struct{}
 	in                  chan map[string]any
 	queueMu             sync.Mutex
 	outBytes, inBytes   int
@@ -246,7 +247,7 @@ func (l *Launcher) start(ctx context.Context, generation uint64) error {
 		return err
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
-	p := &process{cmd: cmd, input: stdin, output: stdout, errorOutput: stderr, ctx: runCtx, cancel: cancel, ready: make(chan struct{}), exited: make(chan struct{}), waitDone: make(chan struct{}), generation: generation, out: make(chan outbound, 64), in: make(chan map[string]any, 64)}
+	p := &process{cmd: cmd, input: stdin, output: stdout, errorOutput: stderr, ctx: runCtx, cancel: cancel, ready: make(chan struct{}), exited: make(chan struct{}), waitDone: make(chan struct{}), generation: generation, out: make(chan outbound, 64), outSpace: make(chan struct{}, 1), in: make(chan map[string]any, 64)}
 	l.mu.Lock()
 	if l.closed || l.generation != generation {
 		l.mu.Unlock()
@@ -319,6 +320,61 @@ func (l *Launcher) SendContext(ctx context.Context, event map[string]any) error 
 	}
 	return l.sendWithContext(ctx, p, event)
 }
+
+// SendOrderedContext is the lossless data path for a single translation stream.
+// The wait context bounds queue admission; the delivery context is retained
+// until the bytes actually reach the helper (even after inference returns).
+// Leave headroom for cancellation, configuration and other desktop features.
+func (l *Launcher) SendOrderedContext(wait, delivery context.Context, event map[string]any) error {
+	if wait == nil || delivery == nil {
+		return ErrUnavailable
+	}
+	raw, err := desktopprotocol.Encode(event)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	p := l.current
+	l.mu.Unlock()
+	if p == nil {
+		return ErrUnavailable
+	}
+	for {
+		if err := wait.Err(); err != nil {
+			return err
+		}
+		if err := delivery.Err(); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		valid := l.current == p && !p.stopped && !l.closed
+		l.mu.Unlock()
+		if !valid || p.ctx.Err() != nil {
+			return ErrUnavailable
+		}
+		p.queueMu.Lock()
+		if len(p.out) < cap(p.out)-8 && len(raw) <= (768<<10)-p.outBytes {
+			select {
+			case p.out <- outbound{raw: raw, ctx: delivery}:
+				p.outBytes += len(raw)
+				p.queueMu.Unlock()
+				return nil
+			default:
+			}
+		}
+		p.queueMu.Unlock()
+		select {
+		case <-wait.Done():
+			return wait.Err()
+		case <-delivery.Done():
+			return delivery.Err()
+		case <-p.ctx.Done():
+			return ErrUnavailable
+		case <-p.outSpace:
+		}
+	}
+}
+
 func (l *Launcher) sendTo(p *process, event map[string]any) error {
 	return l.sendWithContext(p.ctx, p, event)
 }

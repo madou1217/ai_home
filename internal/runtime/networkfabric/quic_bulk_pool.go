@@ -1,0 +1,329 @@
+package networkfabric
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/madou1217/ai_home/core/network"
+	"github.com/quic-go/quic-go"
+)
+
+// One active business stream per lane. Shared mode may borrow a healthy
+// idle connection only on the first dial of an explicitly confirmed task.
+// No automatic reconnect or application replay within a task.
+const maxBulkMuxStreams = 4096
+
+type bulkMuxEntry struct {
+	conn           *quic.Conn
+	epoch          uint64
+	active         bool
+	streams        int
+	idleChallenges int
+	created        time.Time
+}
+type QUICBulkPool struct {
+	manager              *Manager
+	mu                   sync.Mutex
+	closed               bool
+	entries              map[network.Candidate]*bulkMuxEntry
+	connections, streams int
+	reused               int
+	cache                *QUICBulkCache
+}
+
+func NewQUICBulkPool(m *Manager) *QUICBulkPool {
+	return &QUICBulkPool{manager: m, entries: map[network.Candidate]*bulkMuxEntry{}}
+}
+func NewSharedQUICBulkPool(m *Manager, cache *QUICBulkCache) *QUICBulkPool {
+	p := NewQUICBulkPool(m)
+	p.cache = cache
+	return p
+}
+func (p *QUICBulkPool) Reused() int { p.mu.Lock(); defer p.mu.Unlock(); return p.reused }
+
+// Finish returns only successful, idle, explicitly shared connections.
+// Failure or cancellation always discards the operation's connections.
+func (p *QUICBulkPool) Finish(success bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.closed = true
+	for c, e := range p.entries {
+		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && e.streams <= maxBulkMuxStreams-bulkCacheReserveStreams-1 {
+			p.cache.put(c, e)
+		} else {
+			_ = e.conn.CloseWithError(0, "")
+		}
+	}
+	clear(p.entries)
+}
+func (p *QUICBulkPool) Stats() (connections, streams int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.connections, p.streams
+}
+func (p *QUICBulkPool) Close() { p.Finish(false) }
+
+type muxStreamConn struct {
+	*quic.Stream
+	conn    *quic.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *muxStreamConn) LocalAddr() net.Addr  { return c.conn.LocalAddr() }
+func (c *muxStreamConn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
+func (c *muxStreamConn) Close() error {
+	c.once.Do(func() {
+		// Closing a stream must interrupt both directions without closing the
+		// outer connection. The peer waits for this signal after its receipt.
+		c.CancelRead(0)
+		c.CancelWrite(0)
+		if c.release != nil {
+			c.release()
+		}
+	})
+	return nil
+}
+
+var _ net.Conn = (*muxStreamConn)(nil)
+
+func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
+	var none network.Observation
+	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || (c.Transport != "quic-mux" && c.Transport != "quic-mux-idle" && !(c.Transport == "quic-mux-shared" && p.cache != nil)) || c.Mode != network.QUICEndpoint {
+		return nil, none, network.ErrPathMode
+	}
+	a, e := netip.ParseAddrPort(c.Endpoint)
+	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" {
+		return nil, none, network.ErrPath
+	}
+	trust, e := p.manager.authorize(ctx, c.Target, c.Service)
+	if e != nil {
+		return nil, none, e
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, none, net.ErrClosed
+	}
+	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	entry := p.entries[c]
+	if entry == nil {
+		if len(p.entries) >= 2 {
+			return nil, none, ErrCapacity
+		}
+		if c.Transport == "quic-mux-shared" {
+			entry = p.cache.take(c, trust.Epoch)
+			if entry != nil {
+				// Reserve a control stream in addition to the next maximum task.
+				if !supportsBulkHealth(entry.conn) || entry.streams > maxBulkMuxStreams-bulkCacheReserveStreams-1 {
+					_ = entry.conn.CloseWithError(0, "")
+					entry = nil
+				} else {
+					if e := p.manager.checkBulkReuse(deadline, c, entry); e != nil {
+						_ = entry.conn.CloseWithError(0, "")
+						return nil, none, e
+					}
+					p.reused++
+				}
+			}
+		}
+		if entry == nil {
+			cfg := p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true)
+			if c.Transport == "quic-mux-shared" {
+				cfg = p.manager.quicTLSBulkShared(deadline, c.Target)
+			} else if c.Transport == "quic-mux-idle" {
+				cfg.NextProtos = []string{bulkMuxIdleALPN}
+			}
+			conn, e := quic.DialAddr(deadline, a.String(), cfg, quicServiceConfig(c.Service))
+			if e != nil {
+				return nil, none, classifyQUICDial(ctx, e)
+			}
+			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, created: time.Now()}
+			p.connections++
+			if c.Transport == "quic-mux-shared" && !supportsBulkHealth(conn) {
+				p.manager.bulkHealth.legacy.Add(1)
+			}
+
+		}
+		p.entries[c] = entry
+	}
+	if entry.epoch != trust.Epoch {
+		return nil, none, network.ErrEpoch
+	}
+	if entry.active || entry.streams >= maxBulkMuxStreams {
+		return nil, none, ErrCapacity
+	}
+	if entry.conn.Context().Err() != nil {
+		return nil, none, net.ErrClosed
+	}
+	if entry.conn.RemoteAddr().String() != a.String() {
+		return nil, none, network.ErrEvidence
+	}
+	stream, e := entry.conn.OpenStreamSync(deadline)
+	if e != nil {
+		return nil, none, e
+	}
+	// OpenStreamSync consumes a stream ID even if the protocol tag fails.
+	// Charge the connection budget now, separately from business statistics.
+	entry.streams++
+	if supportsBulkHealth(entry.conn) {
+		if e = writeBulkStreamKind(deadline, stream, bulkStreamData); e != nil {
+			stream.CancelRead(0)
+			stream.CancelWrite(0)
+			// A partial tag is a protocol failure, never cache or reuse this
+			// outer connection. Keep the closed entry until task Finish so
+			// no subsequent Dial can reopen the lane within this task.
+			_ = entry.conn.CloseWithError(0, "")
+			return nil, none, e
+		}
+	}
+	entry.active = true
+	p.streams++
+	raw := &muxStreamConn{Stream: stream, conn: entry.conn, release: func() { p.mu.Lock(); entry.active = false; p.mu.Unlock() }}
+	now := time.Now()
+	return raw, network.Observation{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, Mode: c.Mode, Observed: true, ObservedAt: now, ExpiresAt: now.Add(30 * time.Second), EvidenceSource: "authenticated QUIC bulk multiplexed UDP stream"}, nil
+}
+
+func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func(context.Context, *Channel) error) {
+	ctx, cancelLife := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancelLife()
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(0, "") })
+	defer stop()
+	certs := conn.ConnectionState().TLS.PeerCertificates
+	if len(certs) != 1 {
+		return
+	}
+	key, ok := certs[0].PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return
+	}
+	peer, e := network.DeriveNodeID(key)
+	if e != nil {
+		return
+	}
+	trust, e := m.authorize(ctx, peer, ClipboardBulkService)
+	if e != nil || !key.Equal(trust.Key) {
+		return
+	}
+	epoch := trust.Epoch
+	previousHealth := false
+	idleCount := 0
+	var lastIdle time.Time
+	for i := 0; i < maxBulkMuxStreams; i++ {
+		// Recheck the pinned outer trust while idle, not only after the next
+		// stream arrives. A revoked peer must not hold an idle worker slot.
+		until := time.Now().Add(30 * time.Second)
+		var stream *quic.Stream
+		for {
+			idle, cancel := context.WithDeadline(ctx, earlierBulkDeadline(until, time.Now().Add(time.Second)))
+			stream, e = conn.AcceptStream(idle)
+			cancel()
+			if e == nil {
+				break
+			}
+			if !errors.Is(e, context.DeadlineExceeded) || ctx.Err() != nil || conn.Context().Err() != nil || !time.Now().Before(until) {
+				return
+			}
+			current, err := m.authorize(ctx, peer, ClipboardBulkService)
+			if err != nil || current.Epoch != epoch || !key.Equal(current.Key) {
+				return
+			}
+		}
+		current, e := m.authorize(ctx, peer, ClipboardBulkService)
+		if e != nil || current.Epoch != epoch || !key.Equal(current.Key) {
+			return
+		}
+		kind := bulkStreamData
+		if supportsBulkHealth(conn) {
+			if e := stream.SetReadDeadline(time.Now().Add(bulkReuseTimeout)); e != nil {
+				return
+			}
+			var tag [1]byte
+			if _, e := io.ReadFull(stream, tag[:]); e != nil {
+				return
+			}
+			kind = tag[0]
+			if kind != bulkStreamData && kind != bulkStreamHealth {
+				return
+			}
+			if kind == bulkStreamHealth {
+				if i == 0 {
+					return
+				}
+				if supportsBulkIdle(conn) {
+					if idleCount >= maxQUICIdleChallenges || (previousHealth && time.Since(lastIdle) < 8*time.Second) {
+						return
+					}
+					idleCount++
+					lastIdle = time.Now()
+				} else if previousHealth {
+					return
+				}
+			}
+		}
+		selected := handle
+		if kind == bulkStreamHealth {
+			selected = serveBulkHealthChallenge
+		}
+		if !m.serveBulkMuxStream(ctx, conn, stream, peer, epoch, selected) {
+			return
+		}
+		previousHealth = kind == bulkStreamHealth
+	}
+}
+func (m *Manager) serveBulkMuxStream(ctx context.Context, conn *quic.Conn, stream *quic.Stream, peer network.NodeID, epoch uint64, handle func(context.Context, *Channel) error) bool {
+	raw := &muxStreamConn{Stream: stream, conn: conn}
+	defer raw.Close()
+	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ch, e := m.Accept(attempt, raw, ClipboardBulkService)
+	cancel()
+	if e != nil {
+		return false
+	}
+	defer ch.Close()
+	if ch.Peer() != peer || ch.Epoch() != epoch {
+		return false
+	}
+	life, finish := context.WithTimeout(ctx, 120*time.Second)
+	defer finish()
+	if e = handle(life, ch); e != nil {
+		return false
+	}
+	// The sender has to consume the authenticated receipt before closing.
+	// A timeout or unexpected trailing application byte terminates the pool.
+	if e = ch.SetReadDeadline(time.Now().Add(2 * time.Second)); e != nil {
+		return false
+	}
+	var unused [1]byte
+	n, e := ch.Read(unused[:])
+	if n != 0 || e == nil {
+		return false
+	}
+	var reset *quic.StreamError
+	if !errors.Is(e, io.EOF) && (!errors.As(e, &reset) || !reset.Remote || reset.ErrorCode != 0 || reset.StreamID != stream.StreamID()) {
+		return false
+	}
+	select {
+	case <-ch.Done():
+		return false
+	default:
+	}
+	return conn.Context().Err() == nil
+}
+
+func earlierBulkDeadline(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}

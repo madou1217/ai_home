@@ -1233,6 +1233,7 @@ public sealed class LumenSettingsControl : ScrollViewer
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center
         };
+        LumenComboStyle.Apply(box, LumenPalette.Current(LumenClipboardStore.Shared.Preferences), "");
         foreach (var opt in options) box.Items.Add(opt);
         box.SelectedIndex = Math.Clamp(selectedIdx, 0, Math.Max(0, options.Length - 1));
         box.SelectionChanged += (_, _) =>
@@ -1248,6 +1249,7 @@ public sealed class LumenSettingsControl : ScrollViewer
         for (var i = 0; i < rows.Length; i++)
         {
             var (title, desc, control) = rows[i];
+            if (control is ComboBox combo) LumenComboStyle.Apply(combo, palette, title);
             var rowGrid = new Grid { MinHeight = 58, Margin = new Thickness(16, 8, 16, 8) };
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });

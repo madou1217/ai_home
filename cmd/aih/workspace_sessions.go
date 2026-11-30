@@ -25,6 +25,8 @@ type workspaceSession struct {
 	ConnectorID     string `json:"connectorId"`
 	Token           string `json:"token"`
 	UpdatedAt       int64  `json:"updatedAt"`
+	Native          bool   `json:"native,omitempty"`
+	StateDir        string `json:"stateDir,omitempty"`
 }
 
 type workspaceSessionFile struct {
@@ -64,6 +66,9 @@ func openWorkspaceSessionStore(aiHome string) (*workspaceSessionStore, error) {
 }
 
 func (store *workspaceSessionStore) Find(profileID, endpoint, root string) (workspaceSession, bool) {
+	return store.FindMode(profileID, endpoint, root, false, "")
+}
+func (store *workspaceSessionStore) FindMode(profileID, endpoint, root string, native bool, state string) (workspaceSession, bool) {
 	if store == nil {
 		return workspaceSession{}, false
 	}
@@ -72,7 +77,7 @@ func (store *workspaceSessionStore) Find(profileID, endpoint, root string) (work
 	for _, session := range store.sessions {
 		if session.ServerProfileID == strings.TrimSpace(profileID) &&
 			equalWorkspaceEndpoint(session.Endpoint, endpoint) &&
-			session.Root == strings.TrimSpace(root) &&
+			session.Root == strings.TrimSpace(root) && session.Native == native && session.StateDir == state &&
 			session.Token != "" {
 			return session, true
 		}
@@ -101,7 +106,7 @@ func (store *workspaceSessionStore) Save(session workspaceSession) error {
 	for _, existing := range store.sessions {
 		if existing.ServerProfileID == session.ServerProfileID &&
 			equalWorkspaceEndpoint(existing.Endpoint, session.Endpoint) &&
-			existing.Root == session.Root {
+			existing.Root == session.Root && existing.Native == session.Native && existing.StateDir == session.StateDir {
 			continue
 		}
 		next = append(next, existing)

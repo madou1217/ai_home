@@ -26,7 +26,8 @@ function files(root,target) {
  if(target.goos==='darwin'){
   const collect=(dir,extensions)=>collectSources(root,dir,extensions);
   const swift=['native/translation','native/chat','native/clipboard','native/launcher','native/desktop'].flatMap(dir=>collect(dir,['.swift']));
-  return [...swift,...collect('internal/runtime/desktopbuild',['.go','.tmpl']),...collect('internal/runtime/desktopversion',['.go']),'scripts/package/mac-desktop-build/main.go','native/translation/inherit-launcher.c','assets/brand/ai-home-app-icon.png','package.json',...common];
+  const quick=['quick.html','quick.js','quick.css','design-tokens.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt'].map(f=>'lingua/src/'+f);
+  return [...swift,...collect('internal/runtime/desktopbuild',['.go','.tmpl']),...collect('internal/runtime/desktopversion',['.go']),'scripts/package/mac-desktop-build/main.go','native/translation/inherit-launcher.c','assets/brand/ai-home-app-icon.png','package.json',...common,...quick];
  }
  if(target.goos==='linux')return ['internal/runtime/launcherd/ui/main.c','internal/runtime/launcherd/ui/porcelain.inc','internal/runtime/launcherd/ui/tray.inc',...common];
  const win='native/translation/windows/';

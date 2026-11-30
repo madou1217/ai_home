@@ -3,6 +3,7 @@ name: launcher-acceptance
 on:
   push:
     branches: ['acceptance/launcher-*']
+    paths-ignore: ['docs/**']
   workflow_call:
     inputs:
       source_ref:

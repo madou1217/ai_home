@@ -6,6 +6,7 @@ import (
 	"github.com/madou1217/ai_home/application/modelalias"
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"net/http"
+	"os"
 	"time"
 
 	accountauth "github.com/madou1217/ai_home/application/accountauth"
@@ -386,10 +387,11 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	}
 
 	workspaceConnectors, err := webuiworkspaceconnectorapi.NewHandler(webuiworkspaceconnectorapi.Dependencies{
-		Authorizer: authorizer,
-		Store:      workspaceStore,
-		Hub:        workspaceHub,
-		AIHomeDir:  dependencies.AIHomeDir,
+		Authorizer:            authorizer,
+		Store:                 workspaceStore,
+		Hub:                   workspaceHub,
+		AIHomeDir:             dependencies.AIHomeDir,
+		EnableNativeWorkspace: os.Getenv("AIH_ENABLE_NATIVE_WORKSPACE") == "1",
 		ServerID: func(ctx context.Context) (string, error) {
 			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
 		},

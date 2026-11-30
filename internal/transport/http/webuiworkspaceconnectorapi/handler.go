@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/remoteconnector"
@@ -49,15 +50,19 @@ type Dependencies struct {
 	ServerID   func(context.Context) (string, error)
 	// AIHomeDir owns connector shadow and mirror directories. It is optional
 	// for the enrollment/RPC surface, but mirror operations require it.
-	AIHomeDir string
+	AIHomeDir             string
+	EnableNativeWorkspace bool
 }
 
 type Handler struct {
-	authorizer Authorizer
-	store      *workspaceconnector.Store
-	hub        *workspaceconnector.Hub
-	serverID   func(context.Context) (string, error)
-	aiHomeDir  string
+	// Serialize the final authenticated attach with revocation on this handler.
+	admissionMu           sync.Mutex
+	authorizer            Authorizer
+	store                 *workspaceconnector.Store
+	hub                   *workspaceconnector.Hub
+	serverID              func(context.Context) (string, error)
+	aiHomeDir             string
+	enableNativeWorkspace bool
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -65,17 +70,19 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, ErrInvalidDependencies
 	}
 	return &Handler{
-		authorizer: dependencies.Authorizer,
-		store:      dependencies.Store,
-		hub:        dependencies.Hub,
-		serverID:   dependencies.ServerID,
-		aiHomeDir:  strings.TrimSpace(dependencies.AIHomeDir),
+		authorizer:            dependencies.Authorizer,
+		store:                 dependencies.Store,
+		hub:                   dependencies.Hub,
+		serverID:              dependencies.ServerID,
+		aiHomeDir:             strings.TrimSpace(dependencies.AIHomeDir),
+		enableNativeWorkspace: dependencies.EnableNativeWorkspace,
 	}, nil
 }
 
 type enrollmentRequest struct {
 	Label      string `json:"label,omitempty"`
 	TTLSeconds int    `json:"ttlSeconds,omitempty"`
+	Native     bool   `json:"native,omitempty"`
 }
 
 type enrollmentResponse struct {
@@ -321,7 +328,17 @@ func (handler *Handler) serveEnrollment(response http.ResponseWriter, request *h
 		}
 	}
 	ttl := time.Duration(input.TTLSeconds) * time.Second
-	enrollment, err := handler.store.CreateEnrollment(request.Context(), input.Label, ttl)
+	var enrollment workspaceconnector.Enrollment
+	var err error
+	if input.Native {
+		if !handler.enableNativeWorkspace {
+			writeError(response, http.StatusForbidden, remoteconnector.CodeCapabilityNotAllowed, "native workspace enrollment is not enabled by the Server operator")
+			return
+		}
+		enrollment, err = handler.store.CreateExperimentalNativeEnrollment(request.Context(), input.Label, ttl)
+	} else {
+		enrollment, err = handler.store.CreateEnrollment(request.Context(), input.Label, ttl)
+	}
 	if err != nil {
 		writeProtocolError(response, err)
 		return
@@ -339,6 +356,8 @@ func (handler *Handler) serveWorkspace(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusBadRequest, remoteconnector.CodeWorkspaceNotFound, "workspace id is required")
 		return
 	}
+	handler.admissionMu.Lock()
+	defer handler.admissionMu.Unlock()
 	if err := handler.store.Revoke(request.Context(), workspaceID); err != nil {
 		writeProtocolError(response, err)
 		return
@@ -622,7 +641,10 @@ func statusForCode(code string) int {
 	case remoteconnector.CodeWorkspaceNotFound, remoteconnector.CodePathNotFound, remoteconnector.CodeJobNotFound,
 		remoteconnector.CodeApprovalNotFound:
 		return http.StatusNotFound
-	case remoteconnector.CodeWorkspaceRevoked, remoteconnector.CodeWorkspaceOffline,
+	case remoteconnector.CodeMountNotDispatched:
+		return http.StatusServiceUnavailable
+	case remoteconnector.CodeMountLeaseExpired, remoteconnector.CodeStaleHandle, remoteconnector.CodeMountLimit,
+		remoteconnector.CodeWorkspaceRevoked, remoteconnector.CodeWorkspaceOffline,
 		remoteconnector.CodeVersionConflict, remoteconnector.CodeWorkspaceLimit,
 		remoteconnector.CodeJobLimit, remoteconnector.CodeApprovalRequired,
 		remoteconnector.CodeApprovalDenied, remoteconnector.CodeApprovalExpired,

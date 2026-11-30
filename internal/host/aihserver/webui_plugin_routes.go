@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuipluginloginapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiproviderauthsourcesapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
+	"github.com/madou1217/ai_home/internal/transport/http/webuiruntimeapi"
 )
 
 // buildWebUIPluginRoutes 按统一 webuiRouteDependencies 签名装配插件诊断、调试调用、
@@ -50,6 +51,10 @@ func buildWebUIPluginRoutesWithHostService(
 	if err != nil {
 		return nil, fmt.Errorf("创建插件登录接口失败: %w", err)
 	}
+	runtimeHandler, err := webuiruntimeapi.NewHandler(dependencies.Authorizer, hostService)
+	if err != nil {
+		return nil, fmt.Errorf("创建插件运行态接口失败: %w", err)
+	}
 
 	return []webuiRoute{
 		{Pattern: "GET " + webuipluginapi.DoctorPath, Handler: handler},
@@ -66,6 +71,11 @@ func buildWebUIPluginRoutesWithHostService(
 		{Pattern: "GET " + webuipluginloginapi.Prefix + "{jobId}", Handler: loginHandler},
 		{Pattern: "POST " + webuipluginloginapi.Prefix + "{jobId}/submit", Handler: loginHandler},
 		{Pattern: "POST " + webuipluginloginapi.Prefix + "{jobId}/cancel", Handler: loginHandler},
+		{Pattern: "GET " + webuiruntimeapi.Path, Handler: runtimeHandler},
+		{Pattern: "POST " + webuiruntimeapi.OperatePath, Handler: runtimeHandler},
+		{Pattern: "POST " + webuiruntimeapi.LogsPath, Handler: runtimeHandler},
+		{Pattern: "GET " + webuiruntimeapi.LogsPath, Handler: runtimeHandler},
+		{Pattern: "GET " + webuiruntimeapi.ConfigPath, Handler: runtimeHandler},
 		// 旧 Node 公开插件入口：浏览器仍会请求 /v0/plugins/doctor，
 		// 与 /v1/management/webui/plugins/doctor 是同一处理器，只做路径重写。
 		{Pattern: "GET /v0/plugins/doctor", Handler: webuipublicalias.RewritePath(webuipluginapi.DoctorPath, handler), SkipPublicAlias: true},

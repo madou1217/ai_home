@@ -81,31 +81,34 @@ type clipboardChoice struct {
 
 // resolverContext 注入所有动态候选来源；每项都允许为空，解析器按位置惰性调用。
 type resolverContext struct {
-	historyEntries        []historyEntry
-	historyLimit          int
-	accountLister         func(provider string) []accountRow
-	allAccountLister      func() []accountRow
-	proxyLister           func() []proxyChoice
-	sessionLister         func(provider, accountRef, current string) []sessionChoice
-	resumeLister          func(current string) []resumeChoice
-	persistentLister      func(current string) []persistentChoice
-	modelLister           func(request modelRequest) []modelChoice
-	mcpLister             func(provider, accountToken string) []mcpChoice
-	remoteTargetLister    func(request remoteTargetRequest) []remoteTargetChoice
-	workspaceLister       func(request workspaceRequest) []remoteTargetChoice
-	clipboardLister       func(current string) []clipboardChoice
-	appLister             func() []namedChoice
-	clientKeyLister       func() []namedChoice
-	backupTargetLister    func() []namedChoice
-	failureSignalLister   func() []namedChoice
-	failureKindLister     func() []string
-	typoLister            func() []namedChoice
-	nativePluginLister    func() []namedChoice
-	skillLister           func() []namedChoice
-	nativeFlagLister      func(provider, current string) []nativeFlagEntry
-	nativeFlagValueLister func(provider, flag string) []string
-	aihServerProfileID    string
-	now                   time.Time
+	historyEntries           []historyEntry
+	historyLimit             int
+	accountLister            func(provider string) []accountRow
+	allAccountLister         func() []accountRow
+	proxyLister              func() []proxyChoice
+	sessionLister            func(provider, accountRef, current string) []sessionChoice
+	resumeLister             func(current string) []resumeChoice
+	persistentLister         func(current string) []persistentChoice
+	modelLister              func(request modelRequest) []modelChoice
+	mcpLister                func(provider, accountToken string) []mcpChoice
+	remoteTargetLister       func(request remoteTargetRequest) []remoteTargetChoice
+	workspaceLister          func(request workspaceRequest) []remoteTargetChoice
+	clipboardLister          func(current string) []clipboardChoice
+	appLister                func() []namedChoice
+	clientKeyLister          func() []namedChoice
+	backupTargetLister       func() []namedChoice
+	failureSignalLister      func() []namedChoice
+	failureKindLister        func() []string
+	typoLister               func() []namedChoice
+	nativePluginLister       func() []namedChoice
+	pluginLister             func() []namedChoice
+	pluginInstanceLister     func() []namedChoice
+	pluginContributionLister func() []namedChoice
+	skillLister              func() []namedChoice
+	nativeFlagLister         func(provider, current string) []nativeFlagEntry
+	nativeFlagValueLister    func(provider, flag string) []string
+	aihServerProfileID       string
+	now                      time.Time
 }
 
 // remoteTargetRequest describes one progressive remote target lookup.

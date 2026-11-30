@@ -45,6 +45,25 @@ var (
 
 // Options 是创建 Go Server Host 所需的最小依赖。
 type Options struct {
+	// Experimental Fabric is opt-in; the zero value creates no identity or listener.
+	EnableNetworkFabric               bool
+	NetworkFabricProbeListen          string
+	NetworkFabricClipboardListen      string
+	NetworkFabricDiscoveryInterface   string
+	NetworkFabricDiscoveryIP          string
+	NetworkFabricP2PEnabled           bool
+	NetworkFabricP2PBindIP            string
+	NetworkFabricQUICListen           string
+	NetworkFabricClipboardQUICListen  string
+	NetworkFabricBulkTCPListen        string
+	NetworkFabricBulkTCPSessionListen string
+	NetworkFabricBulkQUICListen       string
+	NetworkFabricBulkMaxMiB           string
+	NetworkFabricBulkMinFreeMiB       string
+	NetworkFabricBulkRelayEnabled     bool
+	NetworkFabricRelayListen          string
+	NetworkFabricRendezvousListen     string
+
 	// AIHomeDir 是唯一业务数据库 aih.db 所在的数据根目录。
 	AIHomeDir string
 	// ProxyPool 是进程级上游代理池；配置热更新与请求轮询都由它负责。

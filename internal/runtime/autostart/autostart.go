@@ -117,7 +117,22 @@ type Options struct {
 	Description string
 	// WorkingDir 是服务工作目录；空值使用可执行文件目录。
 	WorkingDir string
+	// RequireNode 表示服务运行时需要 node（插件宿主执行 node 运行时插件）。
+	// 安装时会校验 node 能从服务 PATH 解析，否则拒绝把坏环境固化进服务。
+	RequireNode bool
+	// NodeBinary 是显式指定的 node 可执行文件绝对路径；为空时只通过 PATH 解析。
+	// 显式指定时会把其目录补进服务 PATH，保证运行时仍能执行 node。
+	NodeBinary string
 }
+
+// ErrProjectedHome 表示安装目标位于 desktop-commander 账号投影 HOME。
+// 投影 HOME 的 Library 常被软链到宿主，安装服务会直接改写宿主 LaunchAgents。
+var ErrProjectedHome = errors.New("autostart_projected_home_refused")
+
+// ErrNodeUnavailable 表示服务需要 node，但服务 PATH 无法解析到它。
+var ErrNodeUnavailable = errors.New("autostart_node_unavailable")
+
+const projectedAccountHomeSegment = "/run/desktop-commander/accounts/"
 
 type Status struct {
 	Supported bool   `json:"supported"`
@@ -198,6 +213,122 @@ func normalize(options Options) (Options, error) {
 		return options, fmt.Errorf("autostart_server_binary_unavailable: %s", options.ServerBinary)
 	}
 	return options, nil
+}
+
+// validateInstallEnvironment 在真正写服务文件之前拦截两类会装坏宿主服务的输入：
+//   - HOME/AIH_HOME_DIR 位于 desktop-commander 账号投影目录；
+//   - 服务需要 node，但写进服务的 PATH 解析不到 node。
+//
+// 返回的 options 可能在显式 NodeBinary 时补充服务 PATH。
+func validateInstallEnvironment(options Options) (Options, error) {
+	if err := rejectProjectedHome(options); err != nil {
+		return options, err
+	}
+	return ensureNodeAvailable(options)
+}
+
+func rejectProjectedHome(options Options) error {
+	for _, candidate := range []string{options.Home, options.HostHome} {
+		normalized := "/" + strings.Trim(strings.ToLower(filepath.ToSlash(candidate)), "/") + "/"
+		if strings.Contains(normalized, projectedAccountHomeSegment) {
+			return fmt.Errorf("%w: %s 位于 desktop-commander 账号投影目录；宿主服务必须在宿主 HOME 下安装", ErrProjectedHome, candidate)
+		}
+	}
+	return nil
+}
+
+// ensureNodeAvailable 校验服务运行时能执行 node。显式 NodeBinary 必须是指向
+// node 的绝对路径，并会把它所在目录补进服务 PATH；否则按服务 PATH 查找。
+func ensureNodeAvailable(options Options) (Options, error) {
+	if !options.RequireNode {
+		return options, nil
+	}
+	pathEnv := servicePathEnv(options)
+	if explicit := strings.TrimSpace(options.NodeBinary); explicit != "" {
+		if !filepath.IsAbs(explicit) {
+			return options, fmt.Errorf("%w: AIH_NODE_BIN 必须是绝对路径（当前 %s）", ErrNodeUnavailable, explicit)
+		}
+		abs := filepath.Clean(explicit)
+		if !isExecutableFile(abs) {
+			return options, fmt.Errorf("%w: AIH_NODE_BIN 不可执行（%s）", ErrNodeUnavailable, abs)
+		}
+		base := strings.ToLower(filepath.Base(abs))
+		if base != "node" && base != "node.exe" {
+			return options, fmt.Errorf("%w: AIH_NODE_BIN 必须指向名为 node 的可执行文件（当前 %s）", ErrNodeUnavailable, filepath.Base(abs))
+		}
+		dir := filepath.Dir(abs)
+		if !pathListContains(pathEnv, dir) {
+			if pathEnv == "" {
+				pathEnv = dir
+			} else {
+				pathEnv = dir + string(os.PathListSeparator) + pathEnv
+			}
+			if options.Env == nil {
+				options.Env = map[string]string{}
+			}
+			options.Env["PATH"] = pathEnv
+		}
+		return options, nil
+	}
+	if _, ok := lookPathIn("node", pathEnv); !ok {
+		return options, fmt.Errorf("%w: 服务 PATH 中找不到 node；node 运行时插件将无法启动。请安装 node、把其目录加入 PATH，或设置 AIH_NODE_BIN=<node 绝对路径>", ErrNodeUnavailable)
+	}
+	return options, nil
+}
+
+func servicePathEnv(options Options) string {
+	if options.Env != nil {
+		if value, ok := options.Env["PATH"]; ok {
+			return value
+		}
+	}
+	return os.Getenv("PATH")
+}
+
+func lookPathIn(name, pathEnv string) (string, bool) {
+	if strings.TrimSpace(pathEnv) == "" {
+		return "", false
+	}
+	extensions := []string{""}
+	if runtime.GOOS == "windows" {
+		extensions = []string{".exe", ".cmd", ".bat", ".com", ""}
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		for _, extension := range extensions {
+			candidate := filepath.Join(dir, name+extension)
+			if isExecutableFile(candidate) {
+				return candidate, true
+			}
+		}
+	}
+	return "", false
+}
+
+func pathListContains(pathEnv, dir string) bool {
+	clean := filepath.Clean(dir)
+	for _, entry := range filepath.SplitList(pathEnv) {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		if filepath.Clean(entry) == clean {
+			return true
+		}
+	}
+	return false
+}
+
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		return false
+	}
+	return true
 }
 
 func serviceArgs(options Options) []string {
@@ -291,6 +422,10 @@ func Install(ctx context.Context, options Options) (Status, error) {
 // InstallWithMode 在安装/补装时区分强制与平滑：force=true 直接结束旧进程。
 func InstallWithMode(ctx context.Context, options Options, force bool) (Status, error) {
 	options, err := normalize(options)
+	if err != nil {
+		return Status{}, err
+	}
+	options, err = validateInstallEnvironment(options)
 	if err != nil {
 		return Status{}, err
 	}

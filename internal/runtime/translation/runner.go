@@ -40,6 +40,8 @@ type StreamEvent struct {
 	Text                string        `json:"text,omitempty"`
 	PartialText         string        `json:"partialText,omitempty"`
 	Usage               *UsageSummary `json:"usage,omitempty"`
+	CacheExpiresAt      int64         `json:"cacheExpiresAt,omitempty"`
+	Cached              bool          `json:"cached,omitempty"`
 	ElapsedMS           int64         `json:"elapsedMs,omitempty"`
 }
 
@@ -66,12 +68,14 @@ type AttemptRecord struct {
 
 // RunResult 表示单次执行或完整路由链的结果。
 type RunResult struct {
-	OK       bool
-	Text     string
-	Usage    *UsageSummary
-	Error    *ExecutionError
-	Route    *Route
-	Attempts []AttemptRecord
+	CacheExpiresAt int64
+	Cached         bool
+	OK             bool
+	Text           string
+	Usage          *UsageSummary
+	Error          *ExecutionError
+	Route          *Route
+	Attempts       []AttemptRecord
 }
 
 // PlanEntry 是经过能力过滤与优先级排序后的待执行路由。
@@ -101,15 +105,15 @@ type ExecuteRouteFunc func(ctx context.Context, input ExecuteRouteInput, emit fu
 
 // RunOptions 配置路由链的执行策略。
 type RunOptions struct {
-	Routes        []Route
-	Operation     string
-	HedgeDisabled bool
-	HedgeSchedule []time.Duration
-	DatabasePath  string
-	Gateway       GatewayConfig
-	HTTPClient    AdapterClient
-	AdapterTime   time.Duration
-	ExecuteRoute  ExecuteRouteFunc
+	Plugins         PluginSnapshot
+	providerConfigs map[string]providerConfigSnapshot
+	Routes          []Route
+	Operation       string
+	HedgeDisabled   bool
+	HedgeSchedule   []time.Duration
+	DatabasePath    string
+	Gateway         GatewayConfig
+	ExecuteRoute    ExecuteRouteFunc
 }
 
 func normalizeOperation(op string) string {
@@ -130,7 +134,11 @@ func containsOperation(ops []string, target string) bool {
 }
 
 // PlanRoutes 按操作过滤已启用路由，并保持稳定优先级排序。
-func PlanRoutes(routes []Route, operation string) []PlanEntry {
+func PlanRoutes(routes []Route, operation string, plugins ...PluginSnapshot) []PlanEntry {
+	var snapshot PluginSnapshot
+	if len(plugins) > 0 {
+		snapshot = plugins[0]
+	}
 	op := normalizeOperation(operation)
 	type indexed struct {
 		route Route
@@ -152,7 +160,7 @@ func PlanRoutes(routes []Route, operation string) []PlanEntry {
 	plan := make([]PlanEntry, 0, len(selected))
 	for _, item := range selected {
 		var descriptorPtr *ProviderDescriptor
-		if desc, ok := FindProviderDescriptor(item.route.Provider); ok && CanExecuteProvider(desc.ID, op) {
+		if desc, ok := snapshot.Find(item.route.Provider); ok && containsOperation(desc.Capabilities.Operations, op) {
 			descriptorPtr = &desc
 		}
 		plan = append(plan, PlanEntry{
@@ -165,8 +173,8 @@ func PlanRoutes(routes []Route, operation string) []PlanEntry {
 }
 
 // RoutesAllowAutoSource 当且仅当计划内所有候选服务商均支持 source=auto 时允许跳过本地语种拦截。
-func RoutesAllowAutoSource(routes []Route, operation string, useGatewayDefault bool) bool {
-	plan := PlanRoutes(routes, operation)
+func RoutesAllowAutoSource(routes []Route, operation string, useGatewayDefault bool, plugins ...PluginSnapshot) bool {
+	plan := PlanRoutes(routes, operation, plugins...)
 	if len(plan) > 0 {
 		for _, entry := range plan {
 			if entry.Descriptor == nil || !entry.Descriptor.Capabilities.SourceAuto {
@@ -419,27 +427,33 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}
 			sessionKey += ":" + input.Route.Model + hedgeSuffix
 			return ExecuteGatewayStream(ctx, opts.Gateway, GatewayStreamInput{
-				Model:      input.Route.Model,
-				Provider:   provider,
-				SessionKey: sessionKey,
-				MaxTokens:  input.MaxTokens,
-				Messages:   input.Messages,
+				RequireStreaming: input.Operation != "batch",
+				Model:            input.Route.Model,
+				Provider:         provider,
+				SessionKey:       sessionKey,
+				MaxTokens:        input.MaxTokens,
+				Messages:         input.Messages,
 			}, emit)
 		}
 
-		cfg := map[string]string{}
-		if desc, ok := FindProviderDescriptor(input.Descriptor.ID); ok {
-			if loaded, err := ReadProviderConfig(ctx, opts.DatabasePath, desc); err == nil {
-				cfg = loaded
-			}
+		plugin, ok := opts.Plugins.Providers[input.Descriptor.ID]
+		if !ok || plugin.Execute == nil {
+			return adapterFailure("translation_plugin_unavailable", "翻译插件未就绪", 0, true)
 		}
-		return ExecuteHTTPAdapter(ctx, input.Descriptor.ID, AdapterInput{
-			Text:      input.Text,
-			Source:    input.Source,
-			Target:    input.Target,
-			Glossary:  input.Glossary,
-			Formality: input.Formality,
-		}, cfg, opts.HTTPClient, opts.AdapterTime, emit)
+		if len(input.Glossary) > 0 && !input.Descriptor.Capabilities.Glossary {
+			return adapterFailure("translation_glossary_unsupported", "此翻译服务不支持内联术语表", 0, true)
+		}
+		if f := strings.TrimSpace(input.Formality); f != "" && f != "default" && (!input.Descriptor.Capabilities.Formality || (f != "formal" && f != "casual")) {
+			return adapterFailure("translation_formality_unsupported", "此翻译服务不支持所选语气", 0, true)
+		}
+		cfg, err := opts.readProviderConfig(ctx, input.Descriptor)
+		if err != nil {
+			return adapterFailure("translation_config_unavailable", "翻译配置不可用", 0, true)
+		}
+		if !ProjectPublicProviderConfig(input.Descriptor, cfg).Configured {
+			return adapterFailure("translation_config_missing", "翻译服务缺少配置", 0, true)
+		}
+		return plugin.Execute(ctx, input, cfg, emit)
 	}
 }
 
@@ -450,7 +464,7 @@ func RunRoutes(
 	opts RunOptions,
 	emit func(StreamEvent),
 ) RunResult {
-	plan := PlanRoutes(opts.Routes, opts.Operation)
+	plan := PlanRoutes(opts.Routes, opts.Operation, opts.Plugins)
 	if len(plan) == 0 {
 		return RunResult{
 			OK:       false,
@@ -525,7 +539,7 @@ func RunRoutes(
 				req.HedgeIndex = hedgeIndex
 				return execFn(attemptCtx, req, attemptEmit)
 			}
-			if opts.HedgeDisabled {
+			if opts.HedgeDisabled || desc.ID != "aih-gateway" {
 				res = runOnce(ctx, forward, 0)
 			} else {
 				res = ExecuteHedged(ctx, opts.HedgeSchedule, runOnce, forward)
@@ -694,4 +708,41 @@ func ResolveTranslationRequestRoutes(
 		}
 	}
 	return routes, selModel, selProvider, nil
+}
+
+// The cache key and the execution attempt must use the same configuration.
+type providerConfigSnapshot struct {
+	values map[string]string
+	err    error
+}
+
+func (opts RunOptions) readProviderConfig(ctx context.Context, d ProviderDescriptor) (map[string]string, error) {
+	if saved, ok := opts.providerConfigs[providerConfigKey(d)]; ok {
+		if saved.err != nil {
+			return nil, saved.err
+		}
+		// A plugin/adapter must not mutate the snapshot shared with cache calculation.
+		values := make(map[string]string, len(saved.values))
+		for k, v := range saved.values {
+			values[k] = v
+		}
+		return values, nil
+	}
+	return ReadProviderConfig(ctx, opts.DatabasePath, d)
+}
+func (opts RunOptions) pinProviderConfigs(ctx context.Context, plan []PlanEntry) RunOptions {
+	opts.providerConfigs = make(map[string]providerConfigSnapshot)
+	for _, entry := range plan {
+		if entry.Descriptor == nil || entry.Descriptor.ID == "aih-gateway" {
+			continue
+		}
+		d := *entry.Descriptor
+		key := providerConfigKey(d)
+		if _, ok := opts.providerConfigs[key]; ok {
+			continue
+		}
+		values, err := ReadProviderConfig(ctx, opts.DatabasePath, d)
+		opts.providerConfigs[key] = providerConfigSnapshot{values, err}
+	}
+	return opts
 }

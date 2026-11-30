@@ -52,13 +52,12 @@ type Authorizer interface {
 
 // Dependencies 汇总翻译 HTTP Handler 所需依赖。
 type Dependencies struct {
+	Plugins      translation.PluginSource
 	Authorizer   Authorizer
 	AIHomeDir    string
 	DatabasePath string
 	Catalog      translation.CatalogDependencies
 	Gateway      translation.GatewayConfig
-	HTTPClient   translation.AdapterClient
-	AdapterTime  time.Duration
 	Now          func() time.Time
 	// OnSettingsUpdated 在持久化保存翻译设置后触发（可选），用于扩展通知或本地状态刷新。
 	OnSettingsUpdated func(translation.Settings)
@@ -66,12 +65,11 @@ type Dependencies struct {
 
 // Handler 实现 /v1/management/webui/translation* 的路由分发与 SSE 响应。
 type Handler struct {
+	plugins           translation.PluginSource
 	authorizer        Authorizer
 	databasePath      string
 	catalogDeps       translation.CatalogDependencies
 	gateway           translation.GatewayConfig
-	httpClient        translation.AdapterClient
-	adapterTime       time.Duration
 	now               func() time.Time
 	onSettingsUpdated func(translation.Settings)
 }
@@ -98,12 +96,11 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 		nowFn = time.Now
 	}
 	return &Handler{
+		plugins:           deps.Plugins,
 		authorizer:        deps.Authorizer,
 		databasePath:      dbPath,
 		catalogDeps:       catalogDeps,
 		gateway:           deps.Gateway,
-		httpClient:        deps.HTTPClient,
-		adapterTime:       deps.AdapterTime,
 		now:               nowFn,
 		onSettingsUpdated: deps.OnSettingsUpdated,
 	}, nil
@@ -148,6 +145,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handlePostDetect(w, r)
 	case subPath == "/models" && r.Method == http.MethodGet:
 		h.handleGetModels(w, r)
+	case subPath == "/cache" && r.Method == http.MethodGet:
+		h.handleCache(w, r, translation.GatewayCacheScope(h.gateway), true, false)
+	case subPath == "/cache/clear" && r.Method == http.MethodPost:
+		h.handleCache(w, r, translation.GatewayCacheScope(h.gateway), true, true)
 	case subPath == "/stream" && r.Method == http.MethodPost:
 		h.handlePostStream(w, r)
 	default:
@@ -203,8 +204,17 @@ func (h *Handler) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) pluginSnapshot(r *http.Request) translation.PluginSnapshot {
+	if h.plugins == nil {
+		return translation.PluginSnapshot{}
+	}
+	return h.plugins.AcquireTranslationProviders(r.Context())
+}
+
 func (h *Handler) handleGetProviders(w http.ResponseWriter, r *http.Request) {
-	providers, err := translation.ListProviderStatuses(r.Context(), h.databasePath)
+	plugins := h.pluginSnapshot(r)
+	defer plugins.Close()
+	providers, err := plugins.Statuses(r.Context(), h.databasePath)
 	if err != nil {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_providers_read_failed", "读取翻译服务商配置失败")
 		return
@@ -220,8 +230,10 @@ func (h *Handler) handlePostProviders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	plugins := h.pluginSnapshot(r)
+	defer plugins.Close()
 	providerID, _ := body["provider"].(string)
-	descriptor, found := translation.FindProviderDescriptor(providerID)
+	descriptor, found := plugins.Find(providerID)
 	if !found {
 		writeTranslationError(w, r, http.StatusBadRequest, "translation_provider_unsupported", "请选择支持的翻译引擎", nil)
 		return
@@ -239,7 +251,7 @@ func (h *Handler) handlePostProviders(w http.ResponseWriter, r *http.Request) {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_provider_write_failed", "保存翻译服务商配置失败")
 		return
 	}
-	providers, err := translation.ListProviderStatuses(r.Context(), h.databasePath)
+	providers, err := plugins.Statuses(r.Context(), h.databasePath)
 	if err != nil {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_providers_read_failed", "读取翻译服务商配置失败")
 		return
@@ -319,10 +331,26 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	client, publicClient := getClientContext(r.Context())
+	var plugins translation.PluginSnapshot
+	if publicClient {
+		// No caller-supplied provider chain, credential, URL, or routing policy.
+		if _, exists := body["routes"]; exists {
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_routes_managed", "客户端使用服务端保存的翻译路由", nil)
+			return
+		}
+		if extractStringField(body, "provider") != "" {
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_provider_managed", "客户端仅可选择模型，服务商由网关决定", nil)
+			return
+		}
+	}
+
 	var savedSettings *translation.Settings
+	cacheSettingsOK := false
 	if h.databasePath != "" {
 		if loaded, err := translation.ReadSettings(r.Context(), h.databasePath); err == nil {
 			savedSettings = loaded
+			cacheSettingsOK = true
 		}
 	}
 
@@ -370,6 +398,63 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !publicClient || client.identity.Master {
+		for _, route := range routes {
+			if route.Enabled && route.Provider != "aih-gateway" {
+				plugins = h.pluginSnapshot(r)
+				defer plugins.Close()
+				break
+			}
+		}
+	}
+	gateway := h.gateway
+	if publicClient {
+		gateway = client.gateway
+		operation = strings.TrimSpace(operation)
+		if operation == "" {
+			operation = "selection"
+		}
+		switch operation {
+		case "selection", "page", "replace", "batch":
+		default:
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_operation_invalid", "不支持的翻译操作", nil)
+			return
+		}
+		filtered := make([]translation.Route, 0, len(routes))
+		for _, route := range routes {
+			// Non-master keys must remain inside the canonical inference admission and
+			// accounting path. Direct adapters do not yet have per-key quota accounting.
+			if route.Provider == "aih-gateway" || client.identity.Master {
+				filtered = append(filtered, route)
+			}
+		}
+		routes = filtered
+		plan := translation.PlanRoutes(routes, operation, plugins)
+		if len(plan) == 0 {
+			writeTranslationError(w, r, http.StatusForbidden, "translation_routes_unavailable", "当前 API Key 或操作没有可用的服务端翻译路由", nil)
+			return
+		}
+		selModel, selProvider = plan[0].Route.Model, plan[0].Route.ModelProvider
+		// Preserve the existing master-key external-provider admission gate.
+		external := false
+		for _, entry := range plan {
+			if entry.Route.Provider != "aih-gateway" {
+				external = true
+				break
+			}
+		}
+		if external {
+			select {
+			case client.slots <- struct{}{}:
+				defer func() { <-client.slots }()
+			default:
+				writeTranslationError(w, r, http.StatusTooManyRequests, "translation_busy", "第三方翻译并发已满，请稍后重试", nil)
+				return
+			}
+		}
+
+	}
+
 	detection := translation.DetectLanguage(rawText)
 	confidence := ""
 	if reqSource == translation.AutoLanguage {
@@ -381,7 +466,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		Detected:        detection.Code,
 		Confidence:      confidence,
 		TargetPolicy:    extractStringField(body, "targetPolicy"),
-		AllowAutoSource: translation.RoutesAllowAutoSource(routes, operation, len(routes) == 0),
+		AllowAutoSource: translation.RoutesAllowAutoSource(routes, operation, len(routes) == 0, plugins),
 	})
 	if intent.State == "unsupported" {
 		writeTranslationError(w, r, http.StatusBadRequest, "translation_language_unsupported", "源语言或目标语言不受支持", nil)
@@ -474,7 +559,11 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 	if rawMax, ok := body["maxTokens"].(float64); ok && rawMax > 0 {
 		maxTokens = int(rawMax)
 	}
-	result := translation.RunRoutes(r.Context(), translation.ExecuteRouteInput{
+	policy := cachePolicy(r, body, savedSettings, gateway, routes, operation, catalog)
+	if !cacheSettingsOK {
+		policy.Enabled = false
+	}
+	result := translation.RunCachedRoutes(r.Context(), translation.ExecuteRouteInput{
 		Operation: operation,
 		Text:      rawText,
 		Source:    intent.Source,
@@ -484,13 +573,13 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		Messages:  prompt.Messages,
 		MaxTokens: maxTokens,
 	}, translation.RunOptions{
-		Routes:       routes,
-		Operation:    operation,
-		DatabasePath: h.databasePath,
-		Gateway:      h.gateway,
-		HTTPClient:   h.httpClient,
-		AdapterTime:  h.adapterTime,
-	}, writeSSE)
+		Plugins:       plugins,
+		Routes:        routes,
+		Operation:     operation,
+		DatabasePath:  h.databasePath,
+		Gateway:       gateway,
+		HedgeDisabled: publicClient,
+	}, policy, writeSSE)
 
 	if r.Context().Err() != nil {
 		return
@@ -500,16 +589,18 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		elapsedMS = 0
 	}
 	if result.OK {
-		finalText := replyBuf.String()
+		finalText := result.Text
 		if finalText == "" {
-			finalText = result.Text
+			finalText = replyBuf.String()
 		}
 		writeSSE(translation.StreamEvent{
-			Type:      "done",
-			Route:     result.Route,
-			Text:      finalText,
-			Usage:     result.Usage,
-			ElapsedMS: elapsedMS,
+			Type:           "done",
+			Cached:         result.Cached,
+			CacheExpiresAt: result.CacheExpiresAt,
+			Route:          result.Route,
+			Text:           finalText,
+			Usage:          result.Usage,
+			ElapsedMS:      elapsedMS,
 		})
 		return
 	}

@@ -7,7 +7,7 @@ import { writeClipboardText } from '@/utils/clipboard';
 //   2. 变更后立刻回写服务端，并把结果广播给所有订阅者（页面、浮层、移动端）；
 //   3. 连续修改只认最后一次响应，避免慢请求把新选择覆盖回旧值。
 
-import { translationAPI } from '@/services/api';
+import { translationAPI, resolveActiveServer } from '@/services/api';
 import type {
   TranslationLanguage,
   TranslationModelOption,
@@ -36,6 +36,22 @@ type Listener = (bootstrap: TranslationBootstrap) => void;
 let cached: TranslationBootstrap | null = null;
 let inflight: Promise<TranslationBootstrap> | null = null;
 let saveSequence = 0;
+let scope = '';
+let generation = 0;
+let loadSequence = 0;
+let saveTail: Promise<unknown> = Promise.resolve();
+export function translationServerScope() {
+  const server = resolveActiveServer();
+  return server.isRemote ? 'remote:' + server.serverId : 'local';
+}
+function ensureScope() {
+  const next = translationServerScope();
+  if (next !== scope) {
+    scope = next; generation++; loadSequence++; saveSequence++;
+    cached = null; inflight = null;
+  }
+  return generation;
+}
 const listeners = new Set<Listener>();
 const ROUTE_OPERATIONS = new Set<TranslationRoutePreference['operations'][number]>(['selection', 'batch', 'page', 'replace']);
 
@@ -112,7 +128,7 @@ export function normalizeTranslationSettings(raw: Partial<TranslationSettings> |
   const target = String(input.target || 'zh-Hans').trim();
   const normalizeProvider = (value: unknown) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
   const normalizeModel = (value: unknown) => String(value || '').trim().slice(0, 200);
-  return { source: source || 'auto', target: target || 'zh-Hans', model: normalizeModel(input.model), provider: normalizeProvider(input.provider), executionTarget: input.executionTarget === 'direct-provider' ? 'direct-provider' : 'aih-server', systemEnabled: input.systemEnabled === true, targetPolicy: targetPolicy === 'explicit' || targetPolicy === 'confirm' || targetPolicy === 'same-language' ? targetPolicy : 'saved', autoCopy: input.autoCopy === true, copyScope: copyScope === 'page' || copyScope === 'all' ? copyScope : 'selection', routes: normalizeTranslationRoutes(input.routes, input), updatedAt: Number.isFinite(Number(input.updatedAt)) ? Math.max(0, Math.floor(Number(input.updatedAt))) : 0 };
+  return { cacheEnabled: input.cacheEnabled !== false, cacheDays: Math.max(1, Math.min(365, Math.floor(Number(input.cacheDays) || 7))), source: source || 'auto', target: target || 'zh-Hans', model: normalizeModel(input.model), provider: normalizeProvider(input.provider), executionTarget: input.executionTarget === 'direct-provider' ? 'direct-provider' : 'aih-server', systemEnabled: input.systemEnabled === true, targetPolicy: targetPolicy === 'explicit' || targetPolicy === 'confirm' || targetPolicy === 'same-language' ? targetPolicy : 'saved', autoCopy: input.autoCopy === true, copyScope: copyScope === 'page' || copyScope === 'all' ? copyScope : 'selection', routes: normalizeTranslationRoutes(input.routes, input), updatedAt: Number.isFinite(Number(input.updatedAt)) ? Math.max(0, Math.floor(Number(input.updatedAt))) : 0 };
 }
 
 function notify() {
@@ -129,7 +145,7 @@ function notify() {
 
 /** 已缓存时同步返回，供浮层在打开瞬间判断目标语言标签。 */
 export function getTranslationBootstrap(): TranslationBootstrap | null {
-  return cached;
+  ensureScope(); return cached;
 }
 
 export function subscribeTranslationBootstrap(listener: Listener): () => void {
@@ -140,9 +156,13 @@ export function subscribeTranslationBootstrap(listener: Listener): () => void {
 }
 
 export async function loadTranslationBootstrap(force = false): Promise<TranslationBootstrap> {
+  const owner = ensureScope();
   if (!force && cached) return cached;
   if (!force && inflight) return inflight;
-  inflight = (async () => {
+  const seq = ++loadSequence;
+  const pending = (async () => {
+    await saveTail.catch(() => {});
+    if (ensureScope() !== owner) throw Error("翻译服务已切换");
     const [settingsResponse, languagesResponse, modelsResponse] = await Promise.all([
       translationAPI.getSettings(),
       translationAPI.listLanguages(),
@@ -157,35 +177,41 @@ export async function loadTranslationBootstrap(force = false): Promise<Translati
       defaultModel: modelsResponse.defaultModel || '',
       defaultProvider: modelsResponse.defaultProvider || '',
     };
+    if (ensureScope() !== owner || seq !== loadSequence) throw Error("翻译配置已更新，请重新读取");
     cached = next;
     notify();
     return next;
   })();
-  try {
-    return await inflight;
-  } finally {
-    inflight = null;
-  }
+  inflight = pending;
+  try { return await pending; } finally { if (inflight === pending) inflight = null; }
 }
 
 /**
  * 保存默认值（部分字段）。成功后才更新缓存并广播，失败时抛出由调用方提示。
  */
 export async function saveTranslationSettings(
-  patch: Partial<Pick<TranslationSettings, 'source' | 'target' | 'model' | 'provider' | 'executionTarget' | 'targetPolicy' | 'autoCopy' | 'copyScope' | 'routes'>>,
+  patch: Partial<Pick<TranslationSettings, 'source' | 'target' | 'model' | 'provider' | 'executionTarget' | 'targetPolicy' | 'autoCopy' | 'copyScope' | 'routes' | 'cacheEnabled' | 'cacheDays'>>,
 ): Promise<TranslationSettings> {
+  const owner = ensureScope();
   const sequence = ++saveSequence;
-  const response = await translationAPI.saveSettings(patch);
-  if (sequence === saveSequence && cached) {
-    cached = { ...cached, settings: normalizeTranslationSettings(response.settings) };
-    notify();
-  }
-  return normalizeTranslationSettings(response.settings);
+  const task = saveTail.catch(() => {}).then(async () => {
+    if (ensureScope() !== owner) throw Error('翻译服务已切换，旧配置未发送');
+    const response = await translationAPI.saveSettings(patch);
+    const settings = normalizeTranslationSettings(response.settings);
+    if (ensureScope() === owner && sequence === saveSequence && cached) {
+      ++loadSequence;
+      cached = { ...cached, settings };
+      notify();
+    }
+    return settings;
+  });
+  saveTail = task;
+  return task;
 }
 
 /** 只在本地更新缓存（例如页面初始化把服务端默认值落到控件上时使用）。 */
 export function applyTranslationSettings(settings: TranslationSettings) {
-  if (!cached) return;
+  ensureScope(); if (!cached) return;
   cached = { ...cached, settings: normalizeTranslationSettings(settings) };
   notify();
 }
@@ -194,6 +220,6 @@ export function applyTranslationSettings(settings: TranslationSettings) {
 export function resetTranslationBootstrapForTests() {
   cached = null;
   inflight = null;
-  saveSequence = 0;
+  saveSequence = 0; scope = ""; generation++; loadSequence++; saveTail = Promise.resolve();
   listeners.clear();
 }

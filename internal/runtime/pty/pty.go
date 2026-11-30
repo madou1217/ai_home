@@ -4,8 +4,15 @@ package pty
 
 import (
 	"context"
+	"errors"
 	"io"
 )
+
+// ErrTerminationUnconfirmed means Wait could not prove the owned process family exited.
+var ErrTerminationUnconfirmed = errors.New("terminal process termination unconfirmed")
+
+// ErrOutputIncomplete means the process may be reaped but its transcript is incomplete.
+var ErrOutputIncomplete = errors.New("terminal output incomplete")
 
 type Size struct {
 	Rows uint16

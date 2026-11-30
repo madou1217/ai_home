@@ -1,0 +1,4 @@
+/dist/
+/desktop/src-tauri/target/
+/node_modules/
+/.playwright-cli/

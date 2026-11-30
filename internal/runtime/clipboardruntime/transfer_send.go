@@ -10,13 +10,13 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/core/network"
 )
 
 func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
@@ -107,6 +107,9 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKe
 		lanes = TransferDefaultLanes
 	}
 	endpoints := transferEndpoints(endpoint, configuredEndpoints)
+	if len(endpoints) == 0 {
+		return network.ErrUnsafeEndpoint
+	}
 	if lanes > chunkCount {
 		lanes = chunkCount
 	}
@@ -247,42 +250,18 @@ func (s *Syncer) postTransferChunk(ctx context.Context, preferred string, endpoi
 	return lastErr
 }
 
-// transferEndpoints merges the configured profile endpoint with optional
-// additional paths to the same server (SSH/frp/P2P/WireGuard/Tailscale/LAN).
-// Set AIH_CLIPBOARD_TRANSFER_ENDPOINTS to a comma-separated list.
+// transferEndpoints admits only the explicitly selected profile until alternative
+// paths can prove the same node identity before receiving any credentials.
+// Preserve settings for migration; never silently send the management key to them.
 func transferEndpoints(primary string, configured []string) []string {
 	primary = strings.TrimRight(strings.TrimSpace(primary), "/")
-	result := make([]string, 0, 4)
-	seen := map[string]struct{}{}
-	appendEndpoint := func(raw string) {
-		candidate := strings.TrimRight(strings.TrimSpace(raw), "/")
-		if candidate == "" {
-			return
-		}
-		parsed, err := url.Parse(candidate)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return
-		}
-		if _, exists := seen[candidate]; exists {
-			return
-		}
-		seen[candidate] = struct{}{}
-		result = append(result, candidate)
+	if network.ValidateEndpoint(primary) != nil {
+		return nil
 	}
-	appendEndpoint(primary)
-	if len(configured) > 0 {
-		for _, raw := range configured {
-			appendEndpoint(raw)
-		}
-	} else {
-		for _, raw := range strings.Split(os.Getenv("AIH_CLIPBOARD_TRANSFER_ENDPOINTS"), ",") {
-			appendEndpoint(raw)
-		}
+	if len(configured) > 0 || strings.TrimSpace(os.Getenv("AIH_CLIPBOARD_TRANSFER_ENDPOINTS")) != "" {
+		log.Printf("[clipboard-transfer] alternate endpoints disabled pending authenticated path binding")
 	}
-	if len(result) == 0 && primary != "" {
-		result = append(result, primary)
-	}
-	return result
+	return []string{primary}
 }
 
 func transferChunkBytesFromEnv() int {

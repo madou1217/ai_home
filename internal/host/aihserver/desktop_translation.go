@@ -28,7 +28,7 @@ func newDesktopTranslation(ctx context.Context, deps webuiRouteDependencies, cha
 		return nil, nil, err
 	}
 	client := &http.Client{CheckRedirect: rejectOAuthRedirect}
-	executor := &desktoptranslation.Executor{DatabasePath: database, Gateway: translation.GatewayConfig{BaseURL: func() string { return "http://aih-internal.invalid" }, ClientKey: deps.ClientKey, HTTPClient: &http.Client{Transport: NewTranslationInProcessTransport(deps.TranslationGateway)}}, HTTPClient: client}
+	executor := &desktoptranslation.Executor{Plugins: deps.PluginHostService, DatabasePath: database, Gateway: translation.GatewayConfig{BaseURL: func() string { return "http://aih-internal.invalid" }, ClientKey: deps.ClientKey, HTTPClient: &http.Client{Transport: NewTranslationInProcessTransport(deps.TranslationGateway)}}, HTTPClient: client}
 	service, err := desktoptranslation.New(ctx, desktoptranslation.Options{
 		AIHomeDir: deps.AIHomeDir, DatabasePath: database, Origin: deps.SelfBaseURL, Mode: "helper", ManagementKey: deps.ManagementKey, Executor: executor,
 		LargePasteChars: func() int {

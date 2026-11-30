@@ -41,7 +41,8 @@ func runGlobalSessionTarget(
 	if matched.NativeOnly {
 		return launchNativeSession(ctx, *matched, runtime)
 	}
-	if !matched.Live {
+	// Live reflects attached clients, not whether a detached pane still runs.
+	if globalSessionState(*matched).Kind == "ended" {
 		return fmt.Errorf(
 			"%w: 会话 %s 已结束；用 aih %s resume %s 续接",
 			errInvalidCommand,
@@ -170,14 +171,8 @@ func attachPersistentSession(
 ) error {
 	command := exec.CommandContext(ctx, "tmux", persistentAttachArgs(row)...)
 	command.Dir = sessionEnterDirectory(row)
-	command.Stdin = runtime.stdin
-	command.Stdout = runtime.stdout
-	command.Stderr = runtime.stderr
 	command.Env = withoutTmuxClientEnv(os.Environ())
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("进入会话 %s 失败: %w", row.Name, err)
-	}
-	return nil
+	return attachTmuxWithReceipt(command, runtime, row.Socket, row.Name)
 }
 
 // sessionEnterDirectory 让进入动作先落到会话所属项目：从 $HOME 选中会话

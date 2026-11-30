@@ -500,9 +500,9 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		elapsedMS = 0
 	}
 	if result.OK {
-		finalText := replyBuf.String()
+		finalText := result.Text
 		if finalText == "" {
-			finalText = result.Text
+			finalText = replyBuf.String()
 		}
 		writeSSE(translation.StreamEvent{
 			Type:      "done",

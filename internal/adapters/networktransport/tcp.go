@@ -17,7 +17,7 @@ type TCP struct{}
 
 func (TCP) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if c.Transport != "tcp" || c.Mode != network.TCP {
+	if (c.Transport != "tcp" && !(c.Transport == "tcp-session" && c.Service == "clipboard-bulk")) || c.Mode != network.TCP {
 		return nil, none, network.ErrPathMode
 	}
 	host, port, err := net.SplitHostPort(c.Endpoint)

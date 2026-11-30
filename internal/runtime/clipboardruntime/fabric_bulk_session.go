@@ -12,16 +12,16 @@ import (
 
 // A session is owned by exactly one lane for one operation. No concurrent
 // streams, automatic reconnect, or replay after an authenticated channel.
-const maxRelaySessionChunks = 4096
-const relaySessionIdle = 90 * time.Second
+const maxBulkSessionChunks = 4096
+const bulkSessionIdle = 90 * time.Second
 
-type bulkRelaySession struct {
+type bulkStreamSession struct {
 	ch     *nf.Channel
 	stop   func() bool
 	chunks int
 }
 
-func (s *bulkRelaySession) close() {
+func (s *bulkStreamSession) close() {
 	if s.stop != nil {
 		s.stop()
 	}
@@ -29,7 +29,7 @@ func (s *bulkRelaySession) close() {
 		s.ch.Close()
 	}
 }
-func (s *bulkRelaySession) send(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
+func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
 	if s.ch == nil {
 		ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
@@ -45,7 +45,7 @@ func (s *bulkRelaySession) send(ctx context.Context, d *nf.Dialer, c n.Candidate
 	if s.ch.Epoch() != epoch {
 		return ack, false, false, n.ErrEpoch
 	}
-	if s.chunks >= maxRelaySessionChunks {
+	if s.chunks >= maxBulkSessionChunks {
 		return ack, false, false, nf.ErrCapacity
 	}
 	if e := s.ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
@@ -60,7 +60,7 @@ func (s *bulkRelaySession) send(ctx context.Context, d *nf.Dialer, c n.Candidate
 	}
 	return ack, sent, false, e
 }
-func (s *bulkRelaySession) finish(ctx context.Context) error {
+func (s *bulkStreamSession) finish(ctx context.Context) error {
 	if s.ch == nil {
 		return nil
 	}
@@ -83,7 +83,7 @@ func (s *bulkRelaySession) finish(ctx context.Context) error {
 	return nil
 }
 
-// ReceiveSession is reachable only from the explicit relay session wire label.
+// ReceiveSession is reachable only from a dedicated session listener or relay wire label.
 // Each chunk uses the ordinary validated persistent receiver. Closing or
 // revoking the authenticated channel aborts the session; no implicit restart.
 func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service, ch *nf.Channel, valid func() bool) error {
@@ -91,14 +91,14 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 	defer cancel()
 	stop := context.AfterFunc(life, func() { ch.Close() })
 	defer stop()
-	for i := 0; i <= maxRelaySessionChunks; i++ {
+	for i := 0; i <= maxBulkSessionChunks; i++ {
 		if e := life.Err(); e != nil {
 			return e
 		}
 		if !valid() {
 			return n.ErrEpoch
 		}
-		if e := ch.SetDeadline(time.Now().Add(relaySessionIdle)); e != nil {
+		if e := ch.SetDeadline(time.Now().Add(bulkSessionIdle)); e != nil {
 			return e
 		}
 		var op [1]byte
@@ -113,7 +113,7 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 			_, e := ch.Write([]byte{0})
 			return e
 		case 1:
-			if i >= maxRelaySessionChunks {
+			if i >= maxBulkSessionChunks {
 				return nf.ErrCapacity
 			}
 			if e := r.Receive(life, s, ch); e != nil {

@@ -72,6 +72,8 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
+	TCPSessions        int                        `json:"tcpSessions"`
+	TCPSessionChunks   int                        `json:"tcpSessionChunks"`
 	RelaySessions      int                        `json:"relaySessions"`
 	RelaySessionChunks int                        `json:"relaySessionChunks"`
 	MuxConnections     int                        `json:"muxConnections"`
@@ -424,6 +426,13 @@ func writeBulkReceipt(ch *nf.Channel, ack bulkReceipt) error {
 	return writeTextFrame(ch, raw)
 }
 func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboard.Service, r *BulkReceiver) error {
+	return serveBulkTCP(ctx, l, m, s, r, false)
+}
+func ServeBulkTCPSession(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboard.Service, r *BulkReceiver) error {
+	return serveBulkTCP(ctx, l, m, s, r, true)
+}
+func serveBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboard.Service, r *BulkReceiver, session bool) error {
+
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
 	life, cancel := context.WithCancel(ctx)
@@ -455,7 +464,18 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 				return
 			}
 			defer ch.Close()
-			_ = r.Receive(life, s, ch)
+			if session {
+				_ = r.ReceiveSession(life, s, ch, func() bool {
+					select {
+					case <-ch.Done():
+						return false
+					default:
+						return life.Err() == nil
+					}
+				})
+			} else {
+				_ = r.Receive(life, s, ch)
+			}
 		}()
 	}
 }
@@ -532,10 +552,10 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		err         error
 	}
 	var missedChunks []missed
-	sessions := map[n.PathID]*bulkRelaySession{}
+	sessions := map[n.PathID]*bulkStreamSession{}
 	for _, c := range paths {
-		if c.Transport == "relay-session" {
-			sessions[c.ID] = &bulkRelaySession{}
+		if c.Transport == "relay-session" || c.Transport == "tcp-session" {
+			sessions[c.ID] = &bulkStreamSession{}
 		}
 	}
 	defer func() {
@@ -576,9 +596,16 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		defer mu.Unlock()
 		result.Chunks++
 		if session != nil {
-			result.RelaySessionChunks++
-			if session.chunks == 1 {
-				result.RelaySessions++
+			if c.Transport == "relay-session" {
+				result.RelaySessionChunks++
+				if session.chunks == 1 {
+					result.RelaySessions++
+				}
+			} else {
+				result.TCPSessionChunks++
+				if session.chunks == 1 {
+					result.TCPSessions++
+				}
 			}
 		}
 		result.Bytes += len(chunk)
@@ -645,6 +672,9 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		result.ReassignedChunks++
 	}
 
+	if _, e := d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+		return result, e
+	}
 	for _, session := range sessions {
 		if e := session.finish(ctx); e != nil {
 			return result, e

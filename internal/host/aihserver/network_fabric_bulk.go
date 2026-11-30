@@ -35,7 +35,7 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 			return c, e
 		}
 		c.Mode = n.PeerRelay
-	case "tcp":
+	case "tcp", "tcp-session":
 		c.Mode = n.TCP
 	case "quic", "quic-mux":
 		c.Mode = n.QUICEndpoint
@@ -46,7 +46,7 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 }
 func (f *fabricRuntime) bulkDialer(ctx context.Context, paths []n.Candidate, coordinator n.NodeID) (*nf.Dialer, *nf.QUICBulkPool, error) {
 	pool := nf.NewQUICBulkPool(f.manager)
-	adapters := map[string]nf.Transport{"tcp": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}, "quic-mux": pool}
+	adapters := map[string]nf.Transport{"tcp": networktransport.TCP{}, "tcp-session": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}, "quic-mux": pool}
 	for _, c := range paths {
 		if c.Mode != n.PeerRelay {
 			continue

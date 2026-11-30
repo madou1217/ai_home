@@ -102,5 +102,25 @@
   if(!output.trim())throw Error('服务未返回译文');
   onEvent({type:'done',text:output});return output;
  }
- globalThis.LinguaInference={connKey,normalize,credential,catalog,models,body,stream};
+ async function capabilities(endpoint,key,signal){
+  const res=await fetch(normalize(endpoint)+'/v1/translation/capabilities',{headers:headers(key),signal:signal||AbortSignal.timeout(8000),cache:'no-store',redirect:'error'});
+  if(res.status===404||res.status===405)return null;
+  await check(res);const c=await res.json();
+  return c?.protocol==='aih.translation.v1'&&c.serverRouting===true?c:null;
+ }
+ async function serverStream(endpoint,key,p,signal,onEvent,timeout=300){
+  const data={text:p.text,source:p.source,target:p.target,targetPolicy:p.targetPolicy||'explicit',operation:p.operation||'selection',glossary:p.glossary,formality:p.formality,...(p.model&&p.model!=='auto'?{model:p.model}:{})};
+  let output='',completed=false;
+  await globalThis.LinguaSSE.consume(normalize(endpoint)+'/v1/translation/stream',{method:'POST',headers:{...headers(key,true),Accept:'text/event-stream'},body:JSON.stringify(data),cache:'no-store',redirect:'error'},{signal,timeout,check:async r=>{
+   if(r.ok)return;const e=await r.json().catch(()=>({}));throw Object.assign(Error(e.detail||e.error||'翻译服务 HTTP '+r.status),{status:r.status,code:e.error,reason:e.reason});
+  },onData:raw=>{
+   const e=JSON.parse(raw);if(!e||typeof e.type!=='string')throw Error('无效翻译事件');
+   if(e.type==='delta'){if(typeof e.content!=='string')throw Error('无效译文分片');output+=e.content;if(output.length>1000000)throw Error('译文过长');}
+   if(e.type==='error')throw Object.assign(Error(e.message||'翻译失败'),{code:e.code,status:e.status,partialText:e.partialText});
+   if(e.type==='done'){if(typeof e.text!=='string'||!e.text.trim()||e.text.length>1000000)throw Error('服务未返回完整译文');output=e.text;completed=true;}
+   onEvent(e);return completed;
+  }});
+  return output;
+ }
+ globalThis.LinguaInference={connKey,normalize,credential,catalog,models,body,stream,capabilities,serverStream};
 })();

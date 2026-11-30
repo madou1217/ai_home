@@ -319,6 +319,19 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	client, publicClient := getClientContext(r.Context())
+	if publicClient {
+		// No caller-supplied provider chain, credential, URL, or routing policy.
+		if _, exists := body["routes"]; exists {
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_routes_managed", "客户端使用服务端保存的翻译路由", nil)
+			return
+		}
+		if extractStringField(body, "provider") != "" {
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_provider_managed", "客户端仅可选择模型，服务商由网关决定", nil)
+			return
+		}
+	}
+
 	var savedSettings *translation.Settings
 	if h.databasePath != "" {
 		if loaded, err := translation.ReadSettings(r.Context(), h.databasePath); err == nil {
@@ -368,6 +381,54 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 	if routeErr != nil {
 		writeFromTranslationErr(w, r, routeErr, http.StatusConflict, "translation_model_unavailable", "当前没有可用作翻译的模型")
 		return
+	}
+
+	gateway := h.gateway
+	if publicClient {
+		gateway = client.gateway
+		operation = strings.TrimSpace(operation)
+		if operation == "" {
+			operation = "selection"
+		}
+		switch operation {
+		case "selection", "page", "replace", "batch":
+		default:
+			writeTranslationError(w, r, http.StatusBadRequest, "translation_operation_invalid", "不支持的翻译操作", nil)
+			return
+		}
+		filtered := make([]translation.Route, 0, len(routes))
+		for _, route := range routes {
+			// Non-master keys must remain inside the canonical inference admission and
+			// accounting path. Direct adapters do not yet have per-key quota accounting.
+			if route.Provider == "aih-gateway" || (client.identity.Master && operation == "batch") {
+				filtered = append(filtered, route)
+			}
+		}
+		routes = filtered
+		plan := translation.PlanRoutes(routes, operation)
+		if len(plan) == 0 {
+			writeTranslationError(w, r, http.StatusForbidden, "translation_routes_unavailable", "当前 API Key 或操作没有可用的服务端翻译路由", nil)
+			return
+		}
+		selModel, selProvider = plan[0].Route.Model, plan[0].Route.ModelProvider
+		// Only direct-provider batches need a separate admission gate.
+		external := false
+		for _, entry := range plan {
+			if entry.Route.Provider != "aih-gateway" {
+				external = true
+				break
+			}
+		}
+		if external {
+			select {
+			case client.slots <- struct{}{}:
+				defer func() { <-client.slots }()
+			default:
+				writeTranslationError(w, r, http.StatusTooManyRequests, "translation_busy", "第三方翻译并发已满，请稍后重试", nil)
+				return
+			}
+		}
+
 	}
 
 	detection := translation.DetectLanguage(rawText)
@@ -484,12 +545,13 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		Messages:  prompt.Messages,
 		MaxTokens: maxTokens,
 	}, translation.RunOptions{
-		Routes:       routes,
-		Operation:    operation,
-		DatabasePath: h.databasePath,
-		Gateway:      h.gateway,
-		HTTPClient:   h.httpClient,
-		AdapterTime:  h.adapterTime,
+		Routes:        routes,
+		Operation:     operation,
+		DatabasePath:  h.databasePath,
+		Gateway:       gateway,
+		HedgeDisabled: publicClient,
+		HTTPClient:    h.httpClient,
+		AdapterTime:   h.adapterTime,
 	}, writeSSE)
 
 	if r.Context().Err() != nil {

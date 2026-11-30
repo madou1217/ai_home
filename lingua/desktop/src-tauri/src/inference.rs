@@ -51,3 +51,28 @@ impl Stream{
         Ok(())
     }
 }
+
+// Typed AIH translation data plane. Do not forward arbitrary provider routes.
+pub fn server_body(p:&Value)->Result<Value,String>{
+ let text=p["text"].as_str().unwrap_or("");
+ if text.trim().is_empty()||text.chars().count()>40_000{return Err("翻译文本为空或超过 40,000 字符".into());}
+ let mut out=json!({"text":text,"source":p["source"],"target":p["target"],"targetPolicy":"explicit","operation":p["operation"],"glossary":p["glossary"],"formality":p["formality"]});
+ if let Some(m)=p["model"].as_str().filter(|m|!m.is_empty()&&*m!="auto"&&m.len()<=512){out["model"]=json!(m);}
+ Ok(out)
+}
+impl Stream{
+ pub fn server_block(&mut self,bytes:&[u8],emit:&mut impl FnMut(Value)->Result<(),String>)->Result<(),String>{
+  let block=std::str::from_utf8(bytes).map_err(|_|"无效 UTF-8 流事件")?;
+  let data=block.lines().filter_map(|line|line.strip_prefix("data:")).map(str::trim_start).collect::<Vec<_>>().join("\n");
+  if data.is_empty(){return Ok(());}
+  let event:Value=serde_json::from_str(&data).map_err(|_|"无效翻译事件")?;
+  match event["type"].as_str().unwrap_or(""){
+   "delta"=>{let d=event["content"].as_str().ok_or("无效译文分片")?;if self.output.len()+d.len()>1_000_000{return Err("译文过长".into());}self.output.push_str(d);}
+   "error"=>{return Err(event["message"].as_str().unwrap_or("翻译失败").to_owned());}
+   "done"=>{let t=event["text"].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=1_000_000).ok_or("服务未返回完整译文")?;self.output=t.into();self.finished=true;}
+   "start"|"attempt_start"|"attempt_end"=>{}
+   _=>return Ok(())
+  }
+  emit(event)
+ }
+}

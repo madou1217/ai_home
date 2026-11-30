@@ -10,10 +10,10 @@ const HOTKEY:&str="Ctrl+Alt+Y";
 #[derive(Clone)]
 struct Config {
     enabled:bool, endpoint:String,key:String,target:String,original:bool,font:u64,
-    motion:String,theme:String,max:usize,timeout:u64,copy:bool,glossary:Value,position:String,source_lang:String,model:String,provider:String,models:Value,routes:Value,
+    motion:String,theme:String,max:usize,timeout:u64,copy:bool,glossary:Value,position:String,source_lang:String,server_routing:bool,model:String,provider:String,models:Value,routes:Value,
 }
 impl Default for Config {
-    fn default()->Self{Self{enabled:false,endpoint:"http://127.0.0.1:9527".into(),key:String::new(),target:"zh-Hans".into(),original:true,font:17,motion:"system".into(),theme:"system".into(),max:5000,timeout:60,copy:false,glossary:json!([]),position:"自动避让".into(),source_lang:"auto".into(),model:String::new(),provider:String::new(),models:json!([]),routes:json!([])}}
+    fn default()->Self{Self{enabled:false,endpoint:"http://127.0.0.1:9527".into(),key:String::new(),target:"zh-Hans".into(),original:true,font:17,motion:"system".into(),theme:"system".into(),max:5000,timeout:60,copy:false,glossary:json!([]),position:"自动避让".into(),source_lang:"auto".into(),server_routing:false,model:String::new(),provider:String::new(),models:json!([]),routes:json!([])}}
 }
 #[derive(Default)]
 struct Inner {
@@ -91,7 +91,7 @@ pub async fn quick_configure(window:WebviewWindow,app:AppHandle,state:State<'_,Q
         font:clamp(&config,"font",17,12,20),motion:text(&config,"motion","system"),theme:text(&config,"theme","system"),
         max:clamp(&config,"max",5000,100,20000) as usize,timeout:clamp(&config,"timeout",60,5,300),
         copy:flag(&config,"copy",false),glossary:config["glossary"].as_array().map(|a|json!(a.iter().take(100).filter(|x|x["source"].as_str().is_some_and(|s|s.len()<=1000)&&x["target"].as_str().is_some_and(|s|s.len()<=1000)).collect::<Vec<_>>())).unwrap_or(json!([])),
-        position:text(&config,"position","自动避让"),source_lang:"auto".into(),model:String::new(),provider:String::new(),models:config["models"].as_array().map(|a|json!(a.iter().take(500).filter(|m|m["model"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=512)&&m["provider"].as_str().is_some_and(|s|s.len()<=512)).collect::<Vec<_>>())).unwrap_or(json!([])),routes:config["routes"].as_array().map(|a|json!(a.iter().take(20).collect::<Vec<_>>())).unwrap_or(json!([]))};
+        position:text(&config,"position","自动避让"),source_lang:"auto".into(),server_routing:flag(&config,"serverRouting",false),model:text(&config,"model",""),provider:String::new(),models:config["models"].as_array().map(|a|json!(a.iter().take(500).filter(|m|m["model"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=512)&&m["provider"].as_str().is_some_and(|s|s.len()<=512)).collect::<Vec<_>>())).unwrap_or(json!([])),routes:config["routes"].as_array().map(|a|json!(a.iter().take(20).collect::<Vec<_>>())).unwrap_or(json!([]))};
     let enabled=c.enabled;
     let _gate=state.register_gate.lock().await;
     let registered={let mut i=state.inner.lock().unwrap();if i.config.endpoint!=c.endpoint||i.config.key!=c.key{cancel(&mut i);i.revision=i.revision.wrapping_add(1);i.visible=false;c.models=json!([]);c.routes=json!([]);}i.config=c;i.registered};
@@ -189,10 +189,10 @@ async fn start(app:AppHandle,source:String)->Result<(),String>{
 async fn run(app:AppHandle,rev:u64,c:Config,source:String,token:CancellationToken){
     if c.key.is_empty(){finish_error(&app,rev,"请先在主工作台配置普通 API Key".into());return;}
     let http=app.state::<crate::Runtime>().http.clone();
-    let url=match crate::endpoint(&c.endpoint,"stream"){Ok(u)=>u,Err(e)=>{finish_error(&app,rev,e);return;}};
+    let url=match crate::endpoint(&c.endpoint,if c.server_routing{"translation-stream"}else{"stream"}){Ok(u)=>u,Err(e)=>{finish_error(&app,rev,e);return;}};
     let glossary=c.glossary.as_array().map(|a|a.iter().filter(|v|v["targetCode"].as_str().map_or(true,|t|t==c.target||t=="all")).map(|v|json!({"source":v["source"],"target":v["target"]})).collect::<Vec<_>>()).unwrap_or_default();
     let mut payload=json!({"text":source,"source":c.source_lang,"target":c.target,"targetPolicy":"explicit","operation":"selection","glossary":glossary});
-    if !c.model.is_empty(){payload["model"]=json!(c.model);payload["provider"]=json!(c.provider);}else if c.routes.as_array().is_some_and(|a|!a.is_empty()){payload["routes"]=c.routes.clone();}
+    if !c.model.is_empty(){payload["model"]=json!(c.model);payload["provider"]=json!(c.provider);}else if !c.server_routing && c.routes.as_array().is_some_and(|a|!a.is_empty()){payload["routes"]=c.routes.clone();}
     let mut done=false;let mut stream_error=None;
     let result=crate::run_stream(&http,url,&c.key,payload,|event|{
         let state=app.state::<Quick>();let mut i=state.inner.lock().unwrap();
@@ -229,7 +229,7 @@ pub async fn quick_preview(window:WebviewWindow,app:AppHandle,text:String)->Resu
 #[tauri::command]
 pub fn quick_snapshot(window:WebviewWindow,state:State<'_,Quick>)->Result<Value,String>{
     popup_only(&window)?;let i=state.inner.lock().unwrap();
-    Ok(json!({"revision":i.revision,"visible":i.visible,"status":i.status,"source":i.source,"output":i.output,"message":i.message,"target":i.display.target,"from":i.display.source_lang,"model":i.display.model,"defaultModel":i.config.routes[0]["model"],"provider":i.display.provider,"models":i.config.models,"expanded":i.expanded,"pinned":i.pinned,"permission":crate::native_selection::permission(),"original":i.display.original,"font":i.display.font,"motion":i.config.motion,"theme":i.config.theme}))
+    Ok(json!({"revision":i.revision,"visible":i.visible,"status":i.status,"source":i.source,"output":i.output,"message":i.message,"target":i.display.target,"from":i.display.source_lang,"model":i.display.model,"defaultModel":if i.config.server_routing{json!("Server 自动路由")}else{i.config.routes[0]["model"].clone()},"provider":i.display.provider,"models":i.config.models,"expanded":i.expanded,"pinned":i.pinned,"permission":crate::native_selection::permission(),"original":i.display.original,"font":i.display.font,"motion":i.config.motion,"theme":i.config.theme}))
 }
 #[tauri::command]
 pub fn quick_present(window:WebviewWindow,state:State<'_,Quick>,revision:u64)->Result<(),String>{

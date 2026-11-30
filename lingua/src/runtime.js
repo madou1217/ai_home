@@ -6,7 +6,7 @@
   async function syncQuick(){
     if(!transport.native)return null;
     const c=S.config,target=c.selectionTarget==='跟随默认语言'?c.target:c.selectionTarget;
-    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
+    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),model:selectedModel()?.model||"",glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
     catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
     if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
   }
@@ -14,7 +14,7 @@
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
   const selectedModel=()=>catalog.find(p=>p.name===S.model);
   const defaultModel=()=>selectedModel()||S.routes.map(name=>catalog.find(p=>p.name===name)).find(Boolean)||catalog[0];
-  const actualRoutes=()=>{if(transport.managed())return [];const p=defaultModel();return p?[{model:p.model}]:[];};
+  const actualRoutes=()=>{if(transport.serverRouted())return [];const p=defaultModel();return p?[{model:p.model}]:[];};
   const connectionState=(label,online)=>{
     ready=online;const slot=document.querySelector('.service-mini');
     slot.innerHTML='<i class="dot '+(online?'':'gray')+'"></i><button class="textlink" data-lingua-click="openConnection()">'+esc(label)+'</button>';
@@ -24,7 +24,7 @@
       modal('WebUI 授权连接','<div class="connection-form"><p>已复用当前管理中心授权，无需重复输入 API Key。</p><p class="muted small">自动模型使用 Server 已保存的翻译路由；推理凭据留在服务端。授权失效时请返回管理中心处理。</p><a class="btn" href="/ui/studio/translation">管理模型与 Provider</a><p id="connectionStatus" role="status" class="muted small"></p></div>',button('重新验证','refreshCatalog()','refresh','primary'));return;
     }
     const isWeb=!transport.native&&!transport.extension&&/^https?:$/.test(location.protocol);
-    modal('连接翻译 API','<div class="connection-form"><label for="serverAddress">API Base URL</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint()+'/v1')+'" '+(isWeb?'readonly':'')+'><label for="serverKey">API Key</label><input id="serverKey" type="password" class="field" autocomplete="off" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入普通 API Key')+'"><p class="muted small">使用普通推理 API Key，按其模型权限与额度调用。'+(transport.extension?'密钥仅保存在当前浏览器扩展本地。':isWeb?'密钥保留在当前浏览器标签页会话，刷新无需重填。':'密钥仅保留在当前会话。')+'</p><p class="muted small" id="connectionStatus" role="status"></p></div>',button('验证连接','saveConnection()','plug','primary'));
+    modal('连接翻译 API','<div class="connection-form"><label for="serverAddress">API Base URL</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint()+'/v1')+'" '+(isWeb?'readonly':'')+'><label for="serverKey">API Key</label><input id="serverKey" type="password" class="field" autocomplete="off" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入普通 API Key')+'"><p class="muted small">使用普通推理 API Key，按其模型权限与额度调用。'+(transport.extension?'密钥仅保存在当前浏览器扩展本地。':isWeb?'密钥保留在当前浏览器标签页会话，刷新无需重填。':'密钥仅保留在当前会话。')+'</p><label for="routeMode">翻译路由</label><select class="field" id="routeMode">'+options([['auto','自动识别 AIH Server'],['direct','仅直连兼容 API']],transport.routeMode())+'</select><p class="muted small" id="connectionStatus" role="status"></p></div>',button('验证连接','saveConnection()','plug','primary'));
   }
   async function saveConnection(){
     const status=$('connectionStatus'),buttonEl=document.querySelector('#overlay [data-lingua-click="saveConnection()"]');
@@ -33,7 +33,7 @@
       if(buttonEl){buttonEl.disabled=true;buttonEl.classList.add('is-loading');}
       const endpoint=LinguaInference.normalize($('serverAddress').value),key=$('serverKey').value.trim();
       if(!key&&(!transport.hasKey()||endpoint!==transport.endpoint()))throw Error('请输入当前服务的普通 API Key');
-      if(key||endpoint!==transport.endpoint()){if(busy)cancel(false);await transport.connect(endpoint,key);catalog=[];connectionState('正在连接…',false);}
+      const mode=$('routeMode')?.value||transport.routeMode();if(key||endpoint!==transport.endpoint()||mode!==transport.routeMode()){if(busy)cancel(false);await transport.connect(endpoint,key||undefined,mode);catalog=[];connectionState('正在连接…',false);}
       if(status)status.textContent='正在读取可用模型…';
       if(transport.native)await syncQuick();
       await refresh(true);
@@ -57,10 +57,10 @@
         // Migrate older provider-qualified model names by ID, not provider credentials.
         const remap=name=>{if(name==='auto')return 'auto';if(catalog.some(p=>p.name===name))return name;try{const id=JSON.parse(name)[0];return catalog.find(p=>p.model===id)?.name||'';}catch{return '';}};
         S.model=remap(S.model)||'auto';S.routes=[...new Set(S.routes.map(remap).filter(Boolean))];
-        if(!catalog.length&&!transport.managed())throw Error('API Key 没有可用的文本对话模型');
-        if(defaultModel())await transport.setModel(defaultModel().model);
+        if(!catalog.length&&!transport.serverRouted())throw Error('API Key 没有可用的文本对话模型');
+        await transport.setModel(transport.serverRouted()?(selectedModel()?.model||''):(defaultModel()?.model||''));
         if(!current())return;
-        connectionState(transport.managed()?'WebUI 已授权':'API 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
+        connectionState(transport.managed()?'WebUI 已授权':transport.serverRouted()?'AIH 路由已连接':'API 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
         if(show)toast('已读取 '+catalog.length+' 个可用模型');
       }catch(error){if(!current())return;catalog=[];S.providers=[];connectionState('连接失败 · 点击配置',false);if(transport.native)void syncQuick();const message='连接失败：'+String(error?.message||error);if($('connectionStatus'))$('connectionStatus').textContent=message;if(show)toast(message);if(['translate','providers','extension','selection'].includes(page))render();}
     })();
@@ -89,7 +89,7 @@
     activeController=controller;busy=true;out='';resultNote='正在准备…';render();
     const from=S.source,to=S.target, model=selectedModel(), routes=actualRoutes();
     const glossary=S.glossary.filter(t=>t.on&&(t.lang==='所有语言'||t.lang===lname(from)+' → '+lname(to)||from==='auto'&&t.lang.endsWith(' → '+lname(to)))).map(t=>({source:t.src,target:t.out}));
-    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',operation:transport.managed()&&S.managedMode==='batch'?'batch':'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
+    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',operation:transport.externalBatch()&&S.managedMode==='batch'?'batch':'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
     let completed=false,actualFrom=from,actualTo=to,frame=0,streamError=null;
     const repaint=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;if(id===translationId)renderOutput();});};
     try{
@@ -121,9 +121,9 @@
   function routeLabel(name){const m=catalog.find(p=>p.name===name);return m?m.model+' · '+m.label:name;}
   originalViews.translate=()=>{
     const view=translateView().replace('p.name', 'p.name');
-    const modeControl=transport.managed()?'<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>':'';
+    const modeControl=transport.externalBatch()?'<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>':'';
 
-    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto',transport.managed()?'Server 自动路由':defaultModel()?'默认 · '+defaultModel().model:'连接 API 后选择模型'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>'+modeControl).replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
+    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto',transport.serverRouted()?'Server 自动路由':defaultModel()?'默认 · '+defaultModel().model:'连接 API 后选择模型'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>'+modeControl).replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
   };
   originalViews.providers=()=>transport.managed()?head('INTEGRATION / MODELS','模型与路由','复用当前 WebUI 授权，Provider 密钥留在 Server。','<a class="btn primary" href="/ui/studio/translation">管理服务商与路由</a>')+
     '<section class="card settingcard">'+row('连接','使用当前 WebUI 的授权会话，无需普通 API Key。','<span class="tag neutral">'+(ready?'已授权':'等待验证')+'</span>')+
@@ -133,10 +133,11 @@
     '<section class="card settingcard api-overview"><div class="settingtitle"><h3>推理连接</h3><p>OpenAI 兼容协议 · /v1/models · /v1/chat/completions</p></div>'+
     row('服务地址','当前 API Base URL','<span class="api-endpoint">'+esc(transport.endpoint()+'/v1')+'</span>')+
     row('认证状态',ready?'API Key 已验证 · '+catalog.length+' 个文本模型':transport.hasKey()?'尚未通过验证':'尚未配置 API Key',button(ready?'修改连接':'配置 API Key','openConnection()','plug'))+
-    row('默认翻译模型','当前客户端的文本与划词共用；浏览器扩展在自身配置中选择。','<select class="field" aria-label="默认翻译模型" data-lingua-change="set(\'model\',this.value)" '+(!ready?'disabled':'')+'>'+options([['auto',defaultModel()?'默认 · '+defaultModel().model:'请先连接 API'],...catalog.map(p=>[p.name,p.model])],S.model)+'</select>')+'</section>'+
+    row('路由方式',transport.serverRouted()?'使用服务端保存的翻译路由，普通 API Key 权限仍生效。':'直连 OpenAI 兼容 API。','<span class="tag neutral">'+(transport.serverRouted()?'Server 路由':'直连')+'</span>')+
+    row('默认翻译模型','当前客户端的文本与划词共用；浏览器扩展在自身配置中选择。','<select class="field" aria-label="默认翻译模型" data-lingua-change="set(\'model\',this.value)" '+(!ready?'disabled':'')+'>'+options([['auto',transport.serverRouted()?'Server 自动路由':defaultModel()?'默认 · '+defaultModel().model:'请先连接 API'],...catalog.map(p=>[p.name,p.model])],S.model)+'</select>')+'</section>'+
     '<div class="sectionhead"><h2>可用模型</h2><span class="tag neutral">'+catalog.length+' 项</span></div><div class="card rulelist model-catalog">'+
     (catalog.length?catalog.map(p=>'<div class="rule"><div class="grow"><b>'+esc(p.model)+'</b><small class="muted">'+esc(p.label)+'</small></div>'+(defaultModel()?.name===p.name?'<span class="tag neutral">当前模型</span>':'')+'</div>').join(''):'<div class="empty">连接 API 后显示当前密钥有权访问的模型。</div>')+'</div>';
-  function configChanged(){if(ready&&defaultModel())void transport.setModel(defaultModel().model).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
+  function configChanged(){if(ready)void transport.setModel(transport.serverRouted()?(selectedModel()?.model||''):(defaultModel()?.model||'')).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
   function openExtension(){go('extension');S.extTab='general';render();}
   function clearCache(){if(transport.extension)return chrome.runtime.sendMessage({type:'lingua:clear-cache'}).then(r=>{if(!r?.ok)throw new Error(r?.error||'清除失败');toast('译文缓存已清除')}).catch(e=>toast(e.message));toast('工作台不保存独立的请求缓存');}
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}

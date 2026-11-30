@@ -49,7 +49,13 @@ func VerifyInstalledNetworkArtifact(home, digest, artifact, directory string, ma
 	if err != nil {
 		return err
 	}
-	b, err := canonicalNetworkManifest(manifest)
+	// Older Node installs omitted the default kind. Apply the same contract
+	// normalization to the registered manifest; do not ignore semantic differences.
+	registered, err := ValidateManifest(manifest, ManifestOptions{HostVersion: options.HostVersion, NodeVersion: options.NodeVersion, Target: options.Target})
+	if err != nil {
+		return err
+	}
+	b, err := canonicalNetworkManifest(registered)
 	if err != nil || !bytes.Equal(a, b) {
 		return pluginerr.New(codePackageMetadataInvalid, "installed network manifest mismatch")
 	}

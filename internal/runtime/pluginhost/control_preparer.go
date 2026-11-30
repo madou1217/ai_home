@@ -90,7 +90,7 @@ func (p *ControlPreparer) DesiredPlugins(ctx context.Context) ([]PluginSpec, err
 	if err != nil {
 		return nil, err
 	}
-	return buildHostPluginsFromDoc(doc)
+	return p.verifiedHostPlugins(doc, "")
 }
 
 // Prepare 执行与 Node control.prepareInstance + runtime.prepare 逐字对齐的校验、候选构建与宿主预热。
@@ -127,7 +127,14 @@ func (p *ControlPreparer) Prepare(ctx context.Context, request plugincontrol.Pre
 		return plugincontrol.PreparedCandidate{}, err
 	}
 
-	plugins, err := buildHostPluginsFromDoc(doc)
+	strictInstance := ""
+	if request.Operation == plugincontrol.OperationEnable {
+		strictInstance = stringField(inputMap, "instanceId")
+		if strictInstance == "" {
+			strictInstance = stringField(inputMap, "pluginId")
+		}
+	}
+	plugins, err := p.verifiedHostPlugins(doc, strictInstance)
 	if err != nil {
 		return plugincontrol.PreparedCandidate{}, err
 	}
@@ -376,6 +383,11 @@ func (p *ControlPreparer) Doctor(ctx context.Context) DoctorReport {
 			continue
 		}
 		manifest, _ := matched["manifest"].(map[string]any)
+		if enabled && pluginartifact.RequiresTrustedNetworkSignature(manifest) {
+			if err := p.verifyNetworkRecord(matched); err != nil {
+				report.Issues = append(report.Issues, DoctorIssue{Code: "plugin_network_verification_failed", InstanceID: instID, PluginID: pluginID, Detail: firstNonEmpty(errorCode(err), "network_verification_failed")})
+			}
+		}
 		if enabled && hasDeclaredPermissions(manifest) {
 			if stringField(inst, "permissionsAcceptedFingerprint") != pluginartifact.PermissionFingerprint(manifest) {
 				report.Issues = append(report.Issues, DoctorIssue{
@@ -420,11 +432,7 @@ func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any)
 	}
 	manifest, _ := target["manifest"].(map[string]any)
 	if pluginartifact.RequiresTrustedNetworkSignature(manifest) {
-		signature, _ := target["signature"].(map[string]any)
-		if stringField(signature, "status") != "signed" {
-			return nil, pluginerr.New("plugin_signature_required", "网络能力插件需要受信任签名；请安装已签名版本")
-		}
-		if err := pluginartifact.VerifyInstalledNetworkArtifact(p.aiHomeDir, stringField(target, "digest"), stringField(target, "artifact"), stringField(target, "directory"), manifest, pluginartifact.AcceptOptions{HostVersion: p.hostVersion, NodeVersion: p.nodeVersion}); err != nil {
+		if err := p.verifyNetworkRecord(target); err != nil {
 			return nil, err
 		}
 	}

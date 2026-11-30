@@ -16,7 +16,7 @@
 | E02 | Tailscale 多 peer 不汇总直连 | 真实 tailscale status：Backend Running、1 个 online peer、mode unknown；本轮未覆盖多在线 peer |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
 | E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
-| E05 | 旧已启用插件、所有恢复/安装入口一致 | 待迁移、审查 |
+| E05 | 旧已启用插件、所有恢复/安装入口一致 | Go 宿主恢复与候选代次重验签源码已落地；真实注册表只读检查隔离两未签名实例，保留两签名网络插件；旧制品迁移与部署待完成 |
 | F01 | 主仓库聚焦测试、真实隔离负例、独立评审 | 6 个 Go 包聚焦 go test 成功；同范围 go vet 成功；隔离探针 17 项 PASS；3 插件语法通过。独立 reviewer 不可用，仅自审 |
 | F02 | 三插件签名发布、生产跨设备验收 | 未发布/未部署 |
 
@@ -40,3 +40,10 @@
 - 新增 VerifyInstalledNetworkArtifact：显式启用前检查当前发布信任、归档摘要、已登记清单及全部解包文件内容，拒绝额外文件/符号链接。真实已安装制品只读检查通过；隔离制品被篡改一字节后拒绝。证据 .test-artifacts/network-fabric-p0-20261130/verify-installed.log。go test/go vet 聚焦通过。仅显式启用路径；恢复时逐插件隔离、信任撤销传播及 TOCTOU/OS 沙箱仍未完成。
 - Mac 远程工具禁止管理员命令；未执行真实特权 up/down，未建立第二端节点或完成握手。Tailscale 0.3.1 活跃实例仍为 unsigned，Cloudflared 0.1.5 为 signed；两者修复源码已有提交，新制品发布操作被安全检查阻止，未绕过限制。保留当前实例，不自动停用。
 - 复核：本轮无独立 reviewer，仅 self-review；不推送、不重启服务器。P0 未关闭，P1 暂未实施。
+
+
+## 2026-11-30：恢复验签补充
+- 恢复及候选代次构建统一校验网络制品；失效实例从加载候选隔离，不改写持久化 enabled 意图，审计 network-plugin-quarantined，Doctor 报告失败原因；显式启用失败返回错误。若其他插件依赖被隔离实例，仍需验证依赖计划能否运行。
+- 真实 Mac 注册表只读探针：隔离 network.tailscale 0.3.1、network.socks-http-bridge 1.1.1（均 unsigned）；WireGuard 0.1.3、Cloudflared 0.1.5 签名和解包校验通过。旧 Cloudflared 登记遗漏默认 kind，使用同一 ValidateManifest 规范化后通过，未跳过内容比较。
+- 证据 .test-artifacts/network-fabric-continue-20261130/restore.log；pluginartifact/pluginhost go test、go vet 通过。未启动新版宿主，未变更生产注册表；先迁移 unsigned 实例再部署。上次制品签名发布受安全限制，未重复尝试；管理员命令仍未获授权，未执行真实 WireGuard up/down。
+- self_review / plan_check：核对 diff、实际注册表结果和依赖边界；无独立 reviewer。现有运行代次信任撤销的即时传播、其他旧宿主入口、TOCTOU 及跨设备测试仍开放。只做 scoped commit，不发布生产。

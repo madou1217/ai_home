@@ -23,14 +23,15 @@ type SessionState struct {
 	LastWriteAt  *time.Time        `json:"lastWriteAt,omitempty"`
 }
 type SessionSnapshot struct {
-	ObservedAt         time.Time      `json:"observedAt"`
-	PendingHandshakes  int            `json:"pendingHandshakes"`
-	RegisteredChannels int            `json:"registeredChannels"`
-	ReadyChannels      int            `json:"readyChannels"`
-	ChannelLimit       int            `json:"channelLimit"`
-	HandshakeLimit     int            `json:"handshakeLimit"`
-	Closed             bool           `json:"closed"`
-	Sessions           []SessionState `json:"sessions"`
+	QUICReuseHealth    QUICReuseHealthState `json:"quicReuseHealth"`
+	ObservedAt         time.Time            `json:"observedAt"`
+	PendingHandshakes  int                  `json:"pendingHandshakes"`
+	RegisteredChannels int                  `json:"registeredChannels"`
+	ReadyChannels      int                  `json:"readyChannels"`
+	ChannelLimit       int                  `json:"channelLimit"`
+	HandshakeLimit     int                  `json:"handshakeLimit"`
+	Closed             bool                 `json:"closed"`
+	Sessions           []SessionState       `json:"sessions"`
 }
 
 func activityTime(ns int64) *time.Time {
@@ -46,7 +47,7 @@ func activityTime(ns int64) *time.Time {
 func (m *Manager) Sessions() SessionSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := SessionSnapshot{ObservedAt: time.Now().UTC(), PendingHandshakes: len(m.pending), RegisteredChannels: len(m.sessions), ChannelLimit: maxActiveChannels, HandshakeLimit: maxPendingHandshakes, Closed: m.closed, Sessions: make([]SessionState, 0, len(m.sessions))}
+	out := SessionSnapshot{QUICReuseHealth: m.quicReuseHealth(), ObservedAt: time.Now().UTC(), PendingHandshakes: len(m.pending), RegisteredChannels: len(m.sessions), ChannelLimit: maxActiveChannels, HandshakeLimit: maxPendingHandshakes, Closed: m.closed, Sessions: make([]SessionState, 0, len(m.sessions))}
 	for c := range m.sessions {
 		if !c.ready.Load() {
 			continue

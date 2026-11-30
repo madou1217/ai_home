@@ -56,7 +56,7 @@ func (p *QUICBulkPool) Finish(success bool) {
 	}
 	p.closed = true
 	for c, e := range p.entries {
-		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active {
+		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && e.streams <= maxBulkMuxStreams-bulkCacheReserveStreams-1 {
 			p.cache.put(c, e)
 		} else {
 			_ = e.conn.CloseWithError(0, "")
@@ -123,16 +123,34 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		if c.Transport == "quic-mux-shared" {
 			entry = p.cache.take(c, trust.Epoch)
 			if entry != nil {
-				p.reused++
+				// Reserve a control stream in addition to the next maximum task.
+				if !supportsBulkHealth(entry.conn) || entry.streams > maxBulkMuxStreams-bulkCacheReserveStreams-1 {
+					_ = entry.conn.CloseWithError(0, "")
+					entry = nil
+				} else {
+					if e := p.manager.checkBulkReuse(deadline, c, entry); e != nil {
+						_ = entry.conn.CloseWithError(0, "")
+						return nil, none, e
+					}
+					p.reused++
+				}
 			}
 		}
 		if entry == nil {
-			conn, e := quic.DialAddr(deadline, a.String(), p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true), quicServiceConfig(c.Service))
+			cfg := p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true)
+			if c.Transport == "quic-mux-shared" {
+				cfg = p.manager.quicTLSBulkShared(deadline, c.Target)
+			}
+			conn, e := quic.DialAddr(deadline, a.String(), cfg, quicServiceConfig(c.Service))
 			if e != nil {
 				return nil, none, classifyQUICDial(ctx, e)
 			}
 			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, created: time.Now()}
 			p.connections++
+			if c.Transport == "quic-mux-shared" && !supportsBulkHealth(conn) {
+				p.manager.bulkHealth.legacy.Add(1)
+			}
+
 		}
 		p.entries[c] = entry
 	}
@@ -151,6 +169,13 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	stream, e := entry.conn.OpenStreamSync(deadline)
 	if e != nil {
 		return nil, none, e
+	}
+	if supportsBulkHealth(entry.conn) {
+		if e = writeBulkStreamKind(deadline, stream, bulkStreamData); e != nil {
+			stream.CancelRead(0)
+			stream.CancelWrite(0)
+			return nil, none, e
+		}
 	}
 	entry.active = true
 	entry.streams++
@@ -182,6 +207,7 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 		return
 	}
 	epoch := trust.Epoch
+	previousHealth := false
 	for i := 0; i < maxBulkMuxStreams; i++ {
 		// Recheck the pinned outer trust while idle, not only after the next
 		// stream arrives. A revoked peer must not hold an idle worker slot.
@@ -206,9 +232,31 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 		if e != nil || current.Epoch != epoch || !key.Equal(current.Key) {
 			return
 		}
-		if !m.serveBulkMuxStream(ctx, conn, stream, peer, epoch, handle) {
+		kind := bulkStreamData
+		if supportsBulkHealth(conn) {
+			if e := stream.SetReadDeadline(time.Now().Add(bulkReuseTimeout)); e != nil {
+				return
+			}
+			var tag [1]byte
+			if _, e := io.ReadFull(stream, tag[:]); e != nil {
+				return
+			}
+			kind = tag[0]
+			if kind != bulkStreamData && kind != bulkStreamHealth {
+				return
+			}
+			if kind == bulkStreamHealth && (i == 0 || previousHealth) {
+				return
+			}
+		}
+		selected := handle
+		if kind == bulkStreamHealth {
+			selected = serveBulkHealthChallenge
+		}
+		if !m.serveBulkMuxStream(ctx, conn, stream, peer, epoch, selected) {
 			return
 		}
+		previousHealth = kind == bulkStreamHealth
 	}
 }
 func (m *Manager) serveBulkMuxStream(ctx context.Context, conn *quic.Conn, stream *quic.Stream, peer network.NodeID, epoch uint64, handle func(context.Context, *Channel) error) bool {

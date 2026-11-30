@@ -31,6 +31,15 @@ func (m *Manager) quicTLSService(ctx context.Context, target network.NodeID, ser
 }
 
 const bulkMuxALPN = "aih-fabric-quic-clipboard-bulk-mux/1"
+const bulkMuxHealthALPN = "aih-fabric-quic-clipboard-bulk-mux-health/1"
+
+// Only shared clients advertise the health-capable protocol. Negotiation
+// with an older server preserves ordinary bulk transfer, not idle reuse.
+func (m *Manager) quicTLSBulkShared(ctx context.Context, target network.NodeID) *tls.Config {
+	cfg := m.quicTLSConfig(ctx, target, false, ClipboardBulkService, true)
+	cfg.NextProtos = []string{bulkMuxHealthALPN, bulkMuxALPN}
+	return cfg
+}
 
 func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, server bool, service network.ServiceID, mux bool) *tls.Config {
 
@@ -46,7 +55,7 @@ func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, serv
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{alpn}, SessionTicketsDisabled: true}
 	if server && service == ClipboardBulkService {
-		cfg.NextProtos = []string{bulkMuxALPN, alpn}
+		cfg.NextProtos = []string{bulkMuxHealthALPN, bulkMuxALPN, alpn}
 	}
 
 	if server {
@@ -55,7 +64,8 @@ func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, serv
 		cfg.InsecureSkipVerify = true
 	}
 	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if (cs.NegotiatedProtocol != alpn && !(server && service == ClipboardBulkService && cs.NegotiatedProtocol == bulkMuxALPN)) || len(cs.PeerCertificates) != 1 {
+		bulkMuxOK := service == ClipboardBulkService && ((server && (cs.NegotiatedProtocol == bulkMuxALPN || cs.NegotiatedProtocol == bulkMuxHealthALPN)) || (mux && cs.NegotiatedProtocol == bulkMuxHealthALPN))
+		if (cs.NegotiatedProtocol != alpn && !bulkMuxOK) || len(cs.PeerCertificates) != 1 {
 			return network.ErrIdentity
 		}
 		cert := cs.PeerCertificates[0]
@@ -239,7 +249,7 @@ func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, ha
 			defer conn.CloseWithError(0, "")
 			stop := context.AfterFunc(life, func() { conn.CloseWithError(0, "") })
 			defer stop()
-			if l.service == ClipboardBulkService && conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxALPN {
+			if l.service == ClipboardBulkService && (conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxALPN || conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxHealthALPN) {
 				m.serveBulkMux(life, conn, handle)
 				return
 			}

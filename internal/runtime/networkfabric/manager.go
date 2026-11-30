@@ -29,6 +29,7 @@ type Manager struct {
 	closed            bool
 	sessions          map[*Channel]struct{}
 	sessionSequence   uint64
+	bulkHealth        bulkHealthCounters
 	pending           map[*pendingHandshake]struct{}
 	handshakes        sync.WaitGroup
 	transportClosures sync.WaitGroup

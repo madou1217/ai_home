@@ -21,11 +21,12 @@ type TranslationRequest struct {
 	plugins                                       *translation.PluginSnapshot
 }
 type Executor struct {
-	DatabasePath  string
-	Plugins       translation.PluginSource
-	Gateway       translation.GatewayConfig
-	HTTPClient    translation.AdapterClient
-	ResolveTarget TargetResolver
+	DatabasePath       string
+	Plugins            translation.PluginSource
+	LocalProviderCache bool
+	Gateway            translation.GatewayConfig
+	HTTPClient         translation.AdapterClient
+	ResolveTarget      TargetResolver
 }
 
 func (e *Executor) acquirePlugins(ctx context.Context) translation.PluginSnapshot {
@@ -53,8 +54,12 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 		} else if err != nil {
 			config.CacheEnabled = false
 		}
-		policy := translation.CachePolicy{Enabled: config.CacheEnabled, Days: config.CacheDays, Scope: translation.GatewayCacheScope(e.Gateway)}
-		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Plugins: plugins, Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, policy, emit)
+		scope := translation.GatewayCacheScope(e.Gateway)
+		if scope == "" && e.LocalProviderCache {
+			scope = translation.CacheScope("standalone-local", "local-provider")
+		}
+		policy := translation.CachePolicy{Enabled: config.CacheEnabled, Days: config.CacheDays, Scope: scope}
+		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Plugins: plugins, Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway}, policy, emit)
 	}
 	if e.ResolveTarget == nil {
 		return failed("translation_server_target_invalid", "翻译服务目标不可用", false)

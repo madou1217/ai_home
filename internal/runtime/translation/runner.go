@@ -113,8 +113,6 @@ type RunOptions struct {
 	HedgeSchedule   []time.Duration
 	DatabasePath    string
 	Gateway         GatewayConfig
-	HTTPClient      AdapterClient
-	AdapterTime     time.Duration
 	ExecuteRoute    ExecuteRouteFunc
 }
 
@@ -438,6 +436,16 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}, emit)
 		}
 
+		plugin, ok := opts.Plugins.Providers[input.Descriptor.ID]
+		if !ok || plugin.Execute == nil {
+			return adapterFailure("translation_plugin_unavailable", "翻译插件未就绪", 0, true)
+		}
+		if len(input.Glossary) > 0 && !input.Descriptor.Capabilities.Glossary {
+			return adapterFailure("translation_glossary_unsupported", "此翻译服务不支持内联术语表", 0, true)
+		}
+		if f := strings.TrimSpace(input.Formality); f != "" && f != "default" && (!input.Descriptor.Capabilities.Formality || (f != "formal" && f != "casual")) {
+			return adapterFailure("translation_formality_unsupported", "此翻译服务不支持所选语气", 0, true)
+		}
 		cfg, err := opts.readProviderConfig(ctx, input.Descriptor)
 		if err != nil {
 			return adapterFailure("translation_config_unavailable", "翻译配置不可用", 0, true)
@@ -445,16 +453,7 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 		if !ProjectPublicProviderConfig(input.Descriptor, cfg).Configured {
 			return adapterFailure("translation_config_missing", "翻译服务缺少配置", 0, true)
 		}
-		if plugin, ok := opts.Plugins.Providers[input.Descriptor.ID]; ok {
-			return plugin.Execute(ctx, input, cfg, emit)
-		}
-		return ExecuteHTTPAdapter(ctx, input.Descriptor.ID, AdapterInput{
-			Text:      input.Text,
-			Source:    input.Source,
-			Target:    input.Target,
-			Glossary:  input.Glossary,
-			Formality: input.Formality,
-		}, cfg, opts.HTTPClient, opts.AdapterTime, emit)
+		return plugin.Execute(ctx, input, cfg, emit)
 	}
 }
 

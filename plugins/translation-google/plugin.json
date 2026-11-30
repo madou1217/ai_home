@@ -3,7 +3,7 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.translation.google",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "engines": {
     "aih": ">=1.0.0"
   },

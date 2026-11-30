@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	appplugins "github.com/madou1217/ai_home/application/pluginruntime"
 	"github.com/madou1217/ai_home/internal/runtime/translation"
 )
 
@@ -21,40 +22,17 @@ func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.P
 	if s == nil || s.runtime == nil {
 		return translation.PluginSnapshot{}
 	}
+	if s.bundledTranslation {
+		_ = s.runtime.ensureTranslationBundles(ctx)
+	}
 	lease := s.runtime.Acquire()
 	if lease == nil {
 		return translation.PluginSnapshot{}
 	}
 	snapshot := translation.PluginSnapshot{Providers: map[string]translation.PluginProvider{}, Revision: fmt.Sprint(lease.Generation), Release: lease.Release}
-	duplicates := map[string]bool{}
-	for _, item := range lease.Snapshot.Projection.ByCapability(TranslationProviderCapability) {
-		raw, err := s.runtime.Invoke(ctx, lease.Generation, item.ID, map[string]any{"schemaVersion": 1, "kind": "describe"}, 3*time.Second)
-		if err != nil || len(raw) > 65536 {
-			continue
-		}
-		var d translation.ProviderDescriptor
-		if json.Unmarshal(raw, &d) != nil || !translation.ValidatePluginDescriptor(d) || !item.Applies(d.ID, "", "") {
-			continue
-		}
-		// Plugin IDs are isolated from built-in credentials and cannot shadow them.
-		if _, exists := translation.FindProviderDescriptor(d.ID); exists {
-			continue
-		}
-		if _, exists := snapshot.Providers[d.ID]; exists {
-			delete(snapshot.Providers, d.ID)
-			duplicates[d.ID] = true
-		}
-		if duplicates[d.ID] {
-			continue
-		}
-		owner, ok := lease.Snapshot.TranslationOwners[item.ID]
-		if !ok || owner.ID == "" {
-			continue
-		}
-		d.ConfigOwner = owner.ID
-		d.ClientFreeAdapter = ""
-		id := item.ID
-		snapshot.Providers[d.ID] = translation.PluginProvider{Descriptor: d, Revision: translationDescriptorRevision(owner.Revision, d), Execute: func(ctx context.Context, in translation.ExecuteRouteInput, cfg map[string]string, emit func(translation.StreamEvent)) translation.RunResult {
+	for _, binding := range lease.Snapshot.TranslationBindings {
+		d, id, revision := binding.Descriptor, binding.ContributionID, binding.Revision
+		snapshot.Providers[d.ID] = translation.PluginProvider{Descriptor: d, Revision: revision, Execute: func(ctx context.Context, in translation.ExecuteRouteInput, cfg map[string]string, emit func(translation.StreamEvent)) translation.RunResult {
 			failure := func(code string) translation.RunResult {
 				return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: "翻译插件执行失败", Retryable: true}}
 			}
@@ -63,7 +41,7 @@ func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.P
 			}
 			value := map[string]any{"schemaVersion": 1, "kind": "translate", "provider": d.ID, "model": in.Route.Model, "operation": in.Operation, "text": in.Text, "source": in.Source, "target": in.Target, "glossary": in.Glossary, "formality": in.Formality, "config": cfg, "messages": in.Messages, "maxTokens": in.MaxTokens, "stream": d.Capabilities.Streaming}
 			if d.Capabilities.Streaming {
-				return s.executeTranslationStream(ctx, lease.Generation, id, value, emit)
+				return s.executeTranslationStream(ctx, lease.Generation, id, value, d.Capabilities.StreamOptional, emit)
 			}
 			raw, err := s.runtime.invokeTranslation(ctx, lease.Generation, id, value, 30*time.Second, nil)
 			if err != nil {
@@ -74,6 +52,55 @@ func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.P
 		}}
 	}
 	return snapshot
+}
+
+// Collect descriptors as part of candidate publication, not on the data plane.
+// A malformed or conflicting contribution must not replace a healthy generation.
+type translationBinding struct {
+	Descriptor     translation.ProviderDescriptor
+	ContributionID string
+	Revision       string
+}
+
+func collectTranslationBindings(ctx context.Context, projection appplugins.Projection, owners map[string]translationPluginOwner, invoke func(context.Context, int64, string, any, time.Duration) (json.RawMessage, error)) (map[string]translationBinding, error) {
+	bindings := map[string]translationBinding{}
+	for _, item := range projection.ByCapability(TranslationProviderCapability) {
+		owner, ok := owners[item.ID]
+		if !ok || owner.ID == "" {
+			return nil, fmt.Errorf("translation plugin owner missing: %s", item.ID)
+		}
+		raw, err := invoke(ctx, projection.Generation, item.ID, map[string]any{"schemaVersion": 1, "kind": "describe"}, 3*time.Second)
+		var d translation.ProviderDescriptor
+		if err != nil || len(raw) > 65536 || json.Unmarshal(raw, &d) != nil || !translation.ValidatePluginDescriptor(d) || !item.Applies(d.ID, "", "") {
+			return nil, fmt.Errorf("invalid translation provider descriptor: %s", item.ID)
+		}
+		if _, exists := translation.FindProviderDescriptor(d.ID); exists && owner.BundledProvider != d.ID {
+			return nil, fmt.Errorf("reserved translation provider identity: %s", d.ID)
+		}
+		if owner.BundledProvider != "" && owner.BundledProvider != d.ID {
+			return nil, fmt.Errorf("bundled translation identity mismatch: %s", item.ID)
+		}
+		if _, exists := bindings[d.ID]; exists {
+			return nil, fmt.Errorf("duplicate translation provider identity: %s", d.ID)
+		}
+		d.ConfigOwner = owner.ID
+		if owner.BundledProvider != "" {
+			d.ConfigOwner = ""
+		}
+		if d.Metadata == nil {
+			d.Metadata = map[string]string{}
+		}
+		// Host-owned metadata must not be spoofable by a descriptor.
+		delete(d.Metadata, "bundled")
+		d.Metadata["transport"] = "plugin"
+		d.Metadata["pluginId"] = owner.ID
+		if owner.BundledProvider != "" {
+			d.Metadata["bundled"] = "true"
+		}
+		d.ClientFreeAdapter = ""
+		bindings[d.ID] = translationBinding{Descriptor: d, ContributionID: item.ID, Revision: translationDescriptorRevision(owner.Revision, d)}
+	}
+	return bindings, nil
 }
 
 type translationPluginResult struct {
@@ -115,7 +142,7 @@ func decodeTranslationResult(raw json.RawMessage, stream bool) translation.RunRe
 
 // executeTranslationStream uses existing protocol-v2 reverse calls. Each delta is
 // acknowledged only after delivery; sequence and byte limits protect the stream.
-func (s *Service) executeTranslationStream(ctx context.Context, generation int64, id string, value map[string]any, emit func(translation.StreamEvent)) translation.RunResult {
+func (s *Service) executeTranslationStream(ctx context.Context, generation int64, id string, value map[string]any, allowComplete bool, emit func(translation.StreamEvent)) translation.RunResult {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	var mu sync.Mutex
@@ -159,6 +186,9 @@ func (s *Service) executeTranslationStream(ctx context.Context, generation int64
 		return result
 	}
 	result := decodeTranslationResult(raw, true)
+	if result.OK && partial == "" && allowComplete && strings.TrimSpace(result.Text) != "" {
+		return result
+	}
 	if result.OK && (partial == "" || (result.Text != "" && result.Text != partial)) {
 		result = translationPluginFailure("translation_response_invalid", partial == "")
 	}
@@ -166,7 +196,7 @@ func (s *Service) executeTranslationStream(ctx context.Context, generation int64
 	return result
 }
 
-type translationPluginOwner struct{ ID, Revision string }
+type translationPluginOwner struct{ ID, Revision, BundledProvider string }
 
 func translationPluginOwners(plugins []PluginSpec) map[string]translationPluginOwner {
 	owners := map[string]translationPluginOwner{}
@@ -175,7 +205,7 @@ func translationPluginOwners(plugins []PluginSpec) map[string]translationPluginO
 			if stringField(c, "capability") != TranslationProviderCapability {
 				continue
 			}
-			owner := translationPluginOwner{ID: p.PluginID}
+			owner := translationPluginOwner{ID: p.PluginID, BundledProvider: p.BundledTranslation}
 			if p.Digest != "" {
 				raw, err := json.Marshal([]any{p.PluginID, p.Version, p.Digest, p.InstanceID, p.Configuration})
 				if err == nil {

@@ -24,6 +24,15 @@ func (p *ControlPreparer) verifiedHostPlugins(doc rawControlDoc, strictInstance 
 	}
 	verified := make([]PluginSpec, 0, len(specs))
 	for _, spec := range specs {
+		if reservedTranslationIdentity(spec) {
+			if spec.InstanceID == strictInstance {
+				return nil, pluginerr.New("translation_plugin_identity_reserved", "内置翻译插件身份由发行版保留")
+			}
+			if p.onAudit != nil {
+				p.onAudit("translation-plugin-quarantined", map[string]any{"pluginId": spec.PluginID, "instanceId": spec.InstanceID, "code": "translation_plugin_identity_reserved"})
+			}
+			continue
+		}
 		if pluginartifact.RequiresTrustedNetworkSignature(spec.Manifest) {
 			record := findInstalledRecord(doc.installedMaps, spec.PluginID, spec.Version)
 			if err := p.verifyNetworkRecord(record); err != nil {

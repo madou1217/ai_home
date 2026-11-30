@@ -1,0 +1,52 @@
+{
+  "contractVersion": 1,
+  "id": "libretranslate",
+  "label": "LibreTranslate",
+  "capabilities": {
+    "operations": [
+      "selection",
+      "batch",
+      "page",
+      "replace"
+    ],
+    "streaming": false,
+    "detection": false,
+    "sourceAuto": true,
+    "glossary": false,
+    "formality": false
+  },
+  "auth": {
+    "modes": [
+      "optional-api-key"
+    ],
+    "required": false,
+    "fields": [
+      "apiKey"
+    ]
+  },
+  "config": {
+    "fields": [
+      "apiKey",
+      "endpoint"
+    ],
+    "modelSource": "service",
+    "defaultModel": "default",
+    "fieldDefinitions": {
+      "apiKey": {
+        "label": "API Key",
+        "secret": true
+      },
+      "endpoint": {
+        "label": "服务地址",
+        "format": "url",
+        "required": true,
+        "placeholder": "https://translate.example.com"
+      }
+    }
+  },
+  "metadata": {
+    "accessLabel": "自托管服务",
+    "accessDescription": "服务端插件执行；上游返回完整译文，不模拟流式增量。",
+    "transport": "plugin"
+  }
+}

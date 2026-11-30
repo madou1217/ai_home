@@ -1,0 +1,65 @@
+{
+  "contractVersion": 1,
+  "id": "anthropic",
+  "label": "Claude (Anthropic)",
+  "capabilities": {
+    "operations": [
+      "selection",
+      "batch",
+      "page",
+      "replace"
+    ],
+    "streaming": true,
+    "streamOptional": true,
+    "detection": false,
+    "sourceAuto": true,
+    "glossary": true,
+    "formality": true
+  },
+  "auth": {
+    "modes": [
+      "api-key"
+    ],
+    "required": true,
+    "fields": [
+      "apiKey"
+    ]
+  },
+  "config": {
+    "fields": [
+      "apiKey",
+      "endpoint",
+      "model",
+      "responseMode"
+    ],
+    "modelSource": "config",
+    "defaultModel": "claude-haiku-5-5",
+    "fieldDefinitions": {
+      "apiKey": {
+        "label": "API Key",
+        "secret": true,
+        "required": true
+      },
+      "endpoint": {
+        "label": "服务地址",
+        "format": "url",
+        "defaultValue": "https://api.anthropic.com"
+      },
+      "model": {
+        "label": "模型",
+        "required": true,
+        "defaultValue": "claude-haiku-5-5"
+      },
+      "responseMode": {
+        "label": "响应模式（auto / stream / complete）",
+        "defaultValue": "auto"
+      }
+    }
+  },
+  "metadata": {
+    "access": "official-cloud",
+    "accessLabel": "Anthropic 官方 API",
+    "accessDescription": "通过服务端插件执行 Anthropic Messages API。",
+    "transport": "plugin"
+  }
+}

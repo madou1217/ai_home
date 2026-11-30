@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 1,
+  "kind": "capability",
+  "protocolVersion": 1,
+  "pluginId": "aih.translation.anthropic",
+  "version": "1.0.0",
+  "engines": {
+    "aih": ">=1.0.0"
+  },
+  "runtime": "node",
+  "entry": "index.js",
+  "permissions": {
+    "network": [
+      "https://api.anthropic.com"
+    ],
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "secrets": [],
+    "environment": [],
+    "translationEndpoint": true
+  },
+  "contributes": [
+    {
+      "id": "aih.translation.anthropic.translate",
+      "capability": "translation.provider",
+      "version": 1,
+      "failurePolicy": "delegate",
+      "scope": {
+        "providers": [
+          "plugin-anthropic"
+        ]
+      }
+    }
+  ]
+}

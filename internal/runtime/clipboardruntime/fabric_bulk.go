@@ -74,6 +74,7 @@ type BulkPathStats struct {
 }
 type BulkResult struct {
 	WeightWindows            []BulkWeightAllocation     `json:"weightWindows,omitempty"`
+	SessionIdleHeartbeats    int                        `json:"sessionIdleHeartbeats"`
 	SessionHeartbeats        int                        `json:"sessionHeartbeats"`
 	SessionHeartbeatMs       int64                      `json:"sessionHeartbeatMs"`
 	SessionHeartbeatFailures int                        `json:"sessionHeartbeatFailures"`
@@ -570,6 +571,8 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			sessions[c.ID] = &bulkStreamSession{}
 		case "relay-session-heartbeat", "tcp-session-heartbeat":
 			sessions[c.ID] = &bulkStreamSession{heartbeat: true}
+		case "tcp-session-idle", "relay-session-idle":
+			sessions[c.ID] = &bulkStreamSession{heartbeat: true, idleHeartbeat: true}
 		}
 	}
 	defer func() {
@@ -578,9 +581,31 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		}
 	}()
 	run := func(c n.Candidate, i int, buffer []byte) (bool, error) {
-		if e := gate.Wait(ctx); e != nil {
-			return false, e
+		session := sessions[c.ID]
+		previousPings, previousIdle := 0, 0
+		var previousMs int64
+		if session != nil {
+			previousPings, previousIdle, previousMs = session.heartbeats, session.idleHeartbeats, session.heartbeatMs
 		}
+		var waitErr error
+		if session != nil {
+			waitErr = session.waitGate(ctx, gate, func() error { _, e := d.PinnedSetEpoch(ctx, paths, epoch); return e })
+			// Include idle challenges even if the gate or later validation fails.
+			mu.Lock()
+			result.SessionHeartbeats += session.heartbeats - previousPings
+			result.SessionHeartbeatMs += session.heartbeatMs - previousMs
+			result.SessionIdleHeartbeats += session.idleHeartbeats - previousIdle
+			if errors.Is(waitErr, ErrBulkHeartbeat) {
+				result.SessionHeartbeatFailures++
+			}
+			mu.Unlock()
+		} else {
+			waitErr = gate.Wait(ctx)
+		}
+		if waitErr != nil {
+			return false, waitErr
+		}
+
 		if e := ctx.Err(); e != nil {
 			return false, e
 		}
@@ -596,9 +621,6 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		var ack bulkReceipt
 		var sent, unavailable bool
 		var e error
-		session := sessions[c.ID]
-		previousPings := 0
-		var previousMs int64
 		if session != nil {
 			previousPings, previousMs = session.heartbeats, session.heartbeatMs
 			ack, sent, unavailable, e = session.send(ctx, d, c, h, chunk, epoch)
@@ -620,7 +642,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		}
 		result.Chunks++
 		if session != nil {
-			if c.Transport == "relay-session" || c.Transport == "relay-session-heartbeat" {
+			if c.Transport == "relay-session" || c.Transport == "relay-session-heartbeat" || c.Transport == "relay-session-idle" {
 				result.RelaySessionChunks++
 				if session.chunks == 1 {
 					result.RelaySessions++

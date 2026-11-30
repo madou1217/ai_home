@@ -3,13 +3,18 @@
   "kind": "capability",
   "protocolVersion": 1,
   "pluginId": "aih.translation.openai-compatible",
-  "version": "1.0.0",
-  "engines": { "aih": ">=1.0.0" },
+  "version": "1.1.0",
+  "engines": {
+    "aih": ">=1.0.0"
+  },
   "runtime": "node",
   "entry": "index.js",
   "permissions": {
     "network": [],
-    "filesystem": { "read": [], "write": [] },
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
     "secrets": [],
     "environment": [],
     "translationEndpoint": true
@@ -20,7 +25,11 @@
       "capability": "translation.provider",
       "version": 1,
       "failurePolicy": "delegate",
-      "scope": { "providers": ["plugin-openai-compatible"] }
+      "scope": {
+        "providers": [
+          "plugin-openai-compatible"
+        ]
+      }
     }
   ]
 }

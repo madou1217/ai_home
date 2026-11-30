@@ -204,6 +204,8 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 					return ""
 				}
 				cfg = cacheDigest([]string{cfg, plugin.Revision})
+			} else {
+				return ""
 			}
 		}
 		routes = append(routes, cacheRoute{r.Provider, r.Model, r.ModelProvider, cfg})

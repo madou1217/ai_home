@@ -17,6 +17,7 @@ import (
 
 // ServiceOptions 配置统一的 Go 插件宿主组合根。
 type ServiceOptions struct {
+	BundledTranslation      bool
 	AIHomeDir               string
 	RepoRoot                string
 	HostVersion             string
@@ -48,16 +49,17 @@ type ServiceOptions struct {
 // Service 对外提供 Go 侧插件宿主的完整生命周期与各域门面：
 // Runtime、ControlPreparer（plugincontrol.RuntimePreparer）、Registry、HostInvoker、Observer 与 PricingSync。
 type Service struct {
-	aiHomeDir      string
-	auditLog       *AuditLog
-	onAudit        func(operation string, details map[string]any)
-	registry       *appplugins.Registry
-	invoker        *adapterplugins.HostInvoker
-	observer       *appplugins.Observer
-	runtime        *Runtime
-	preparer       *ControlPreparer
-	pricingService *pricingcatalog.Service
-	pricingSync    *PricingSync
+	bundledTranslation bool
+	aiHomeDir          string
+	auditLog           *AuditLog
+	onAudit            func(operation string, details map[string]any)
+	registry           *appplugins.Registry
+	invoker            *adapterplugins.HostInvoker
+	observer           *appplugins.Observer
+	runtime            *Runtime
+	preparer           *ControlPreparer
+	pricingService     *pricingcatalog.Service
+	pricingSync        *PricingSync
 
 	// accountProjectionRegistrar 由组合根注入，供插件登录成功后把投影登记进账号库。
 	accountProjectionRegistrar AccountProjectionRegistrar
@@ -174,18 +176,19 @@ func NewService(options ServiceOptions) (*Service, error) {
 	}
 
 	service := &Service{
-		aiHomeDir:        strings.TrimSpace(options.AIHomeDir),
-		auditLog:         auditLog,
-		onAudit:          combinedAudit,
-		registry:         registry,
-		invoker:          invoker,
-		observer:         observer,
-		runtime:          rt,
-		preparer:         preparer,
-		pricingService:   pricingSvc,
-		pricingSync:      pricingSync,
-		onLog:            options.OnLog,
-		appInstallStatus: map[string]appinstall.Status{},
+		bundledTranslation: options.BundledTranslation,
+		aiHomeDir:          strings.TrimSpace(options.AIHomeDir),
+		auditLog:           auditLog,
+		onAudit:            combinedAudit,
+		registry:           registry,
+		invoker:            invoker,
+		observer:           observer,
+		runtime:            rt,
+		preparer:           preparer,
+		pricingService:     pricingSvc,
+		pricingSync:        pricingSync,
+		onLog:              options.OnLog,
+		appInstallStatus:   map[string]appinstall.Status{},
 	}
 	rt.SetOnRuntimeChange(func() {
 		if pricingSync != nil {

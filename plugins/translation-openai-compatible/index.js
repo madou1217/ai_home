@@ -4,27 +4,8 @@ const ID = 'plugin-openai-compatible';
 const CONTRIBUTION = 'aih.translation.openai-compatible.translate';
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-const descriptor = {
-  contractVersion: 1,
-  id: ID,
-  label: 'OpenAI Compatible (Plugin)',
-  capabilities: { operations: ['selection', 'batch', 'page', 'replace'], streaming: true, detection: false, sourceAuto: true, glossary: true, formality: true },
-  auth: { modes: ['api-key'], required: true, fields: ['apiKey'] },
-  config: {
-    fields: ['apiKey', 'endpoint', 'model'],
-    modelSource: 'config',
-    fieldDefinitions: {
-      apiKey: { label: 'API Key', secret: true, required: true },
-      endpoint: { label: '服务地址', format: 'url', required: true, placeholder: 'https://example.com/v1' },
-      model: { label: '模型', required: true }
-    }
-  },
-  metadata: {
-    access: 'custom-endpoint',
-    accessLabel: '自建 / 第三方兼容接口',
-    accessDescription: '插件直连用户配置的 OpenAI Chat Completions API，支持真实流式翻译。'
-  }
-};
+const baseDescriptor = require('./descriptor.json');
+const descriptor = { ...baseDescriptor, id: 'plugin-' + baseDescriptor.id, label: baseDescriptor.label + ' (Plugin)' };
 
 function failure(code, status = 0, retryable = false) {
   return { error: { code, status, retryable } };
@@ -65,12 +46,31 @@ async function *readSSE(body) {
   if (buffer.length || data.length) throw new Error('truncated_sse');
 }
 
+async function readComplete(response) {
+  const parts = []; let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > MAX_OUTPUT) throw Error('oversized_response');
+    parts.push(Buffer.from(chunk));
+  }
+  const result = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  const choice = result.choices?.[0];
+  if (choice?.finish_reason && choice.finish_reason !== 'stop') return failure('translation_response_invalid', 0, true);
+  const text = choice?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) return failure('translation_response_invalid', 0, true);
+  const u = result.usage;
+  const valid = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  return {text, ...(u ? {usage:{inputTokens:valid(u.prompt_tokens),outputTokens:valid(u.completion_tokens),total_tokens:valid(u.total_tokens)}} : {})};
+}
+
 async function translate(value, context) {
   const config = value.config || {};
   if (!config.apiKey || !config.model || !config.endpoint || !context.emitTranslationDelta) return failure('translation_config_invalid');
   let url;
   try { url = endpointURL(config.endpoint); } catch (_) { return failure('translation_config_invalid'); }
   if (!Array.isArray(value.messages) || !value.messages.length || value.messages.some(m => !['system', 'user'].includes(m.role) || typeof m.content !== 'string')) return failure('translation_config_invalid');
+  const mode = config.responseMode || "auto";
+  if (!["auto","stream","complete"].includes(mode)) return failure("translation_config_invalid");
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -78,9 +78,9 @@ async function translate(value, context) {
       signal: context.signal,
       headers: { authorization: 'Bearer ' + config.apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
       body: JSON.stringify({
-        model: value.model && value.model !== 'default' ? value.model : config.model,
+        model: value.provider === ID && value.model && value.model !== 'default' ? value.model : config.model,
         messages: value.messages,
-        stream: true,
+        stream: mode !== "complete",
         ...(Number.isInteger(value.maxTokens) && value.maxTokens > 0 ? { max_tokens: value.maxTokens } : {})
       })
     });
@@ -89,6 +89,7 @@ async function translate(value, context) {
       const status = response.status;
       return failure(status === 429 ? 'translation_rate_limited' : status === 401 || status === 403 ? 'translation_auth_failed' : 'translation_plugin_failed', status, status === 429 || status === 408 || status >= 500);
     }
+    if (response.body && mode !== 'stream' && response.headers.get('content-type')?.toLowerCase().includes('application/json')) return await readComplete(response);
     if (!response.body || !response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
       await response.body?.cancel();
       return failure('translation_response_invalid', 0, true);
@@ -126,10 +127,13 @@ async function translate(value, context) {
 
 module.exports = {
   apply(ctx) {
-    ctx.aih.register(CONTRIBUTION, (value, context) => {
+    const identity = ctx.aih.instance().pluginId;
+    const bundled = identity === 'aih.bundled.translation.openai-compatible';
+    const active = bundled ? baseDescriptor : descriptor;
+    ctx.aih.register(bundled ? identity + '.translate' : CONTRIBUTION, (value, context) => {
       if (value?.schemaVersion !== 1) return failure('translation_config_invalid');
-      if (value.kind === 'describe') return descriptor;
-      if (value.kind !== 'translate' || value.provider !== ID || value.stream !== true) return failure('translation_config_invalid');
+      if (value.kind === 'describe') return active;
+      if (value.kind !== 'translate' || value.provider !== active.id || value.stream !== true) return failure('translation_config_invalid');
       return translate(value, context);
     });
   }

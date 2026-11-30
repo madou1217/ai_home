@@ -3,10 +3,13 @@ package desktoptranslation
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/desktoplauncher"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/translation"
 )
 
@@ -20,7 +23,15 @@ func RunFullApp(ctx context.Context, home string, build func(context.Context) (d
 	if _, err := translation.ReadSettings(ctx, database); err != nil {
 		return err
 	}
-	executor := &Executor{DatabasePath: database}
+	executor := &Executor{DatabasePath: database, LocalProviderCache: true}
+	if !protocolOnly {
+		host, err := pluginhost.NewService(pluginhost.ServiceOptions{AIHomeDir: home, NodePath: strings.TrimSpace(os.Getenv("AIH_NODE_BIN")), BundledTranslation: true})
+		if err != nil {
+			return err
+		}
+		defer host.Close()
+		executor.Plugins = host
+	}
 	// Full-app has no implicit gateway; explicit direct routes use existing provider settings.
 	service, err := New(ctx, Options{AIHomeDir: home, DatabasePath: database, Mode: "full-app", Build: build, Executor: executor})
 	if err != nil {

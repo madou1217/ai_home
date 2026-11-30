@@ -96,3 +96,5 @@ P5 TCP Session 独立监听与共享顺序分块协议完成，真实活跃取�
 P5 TCP Session + QUIC-MUX 固定1GiB双长连接实测18 PASS；活跃Relay撤销发现嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归。AWS源设备活跃撤销复验与overlay仍开放。
 
 AWS锁修复复验受SSH端口转发未就绪阻塞，未进入业务阶段；证据cross16-retry.log，隔离资源清理完成。Overlay 数据面未实现，当前Mac WG无运行接口。
+
+P5 quic-mux-shared 跨任务独占空闲缓存、20秒回收、路径和双端信任检查完成，真实15 PASS、128MiB回归32 PASS。跨业务/多任务并发/活跃共享撤销/跨主机仍开放。

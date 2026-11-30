@@ -136,7 +136,8 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 			}
 		})
 		result.MuxConnections, result.MuxStreams = pool.Stats()
-		pool.Close()
+		result.MuxReusedConnections = pool.Reused()
+		pool.Finish(e == nil && life.Err() == nil)
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		now := time.Now()

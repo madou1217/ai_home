@@ -155,6 +155,9 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 		}
 	}()
 
+	if p2p != nil {
+		p2p.bulkCache = networkfabric.NewQUICBulkCache(m, registry)
+	}
 	f := &fabricRuntime{p2p: p2p, store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
 	keep = true
 	return f, nil

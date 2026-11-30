@@ -72,15 +72,16 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
-	TCPSessions        int                        `json:"tcpSessions"`
-	TCPSessionChunks   int                        `json:"tcpSessionChunks"`
-	RelaySessions      int                        `json:"relaySessions"`
-	RelaySessionChunks int                        `json:"relaySessionChunks"`
-	MuxConnections     int                        `json:"muxConnections"`
-	MuxStreams         int                        `json:"muxStreams"`
-	ReassignedChunks   int                        `json:"reassignedChunks"`
-	Schedule           BulkSchedule               `json:"schedule"`
-	PathStats          map[n.PathID]BulkPathStats `json:"pathStats"`
+	MuxReusedConnections int                        `json:"muxReusedConnections"`
+	TCPSessions          int                        `json:"tcpSessions"`
+	TCPSessionChunks     int                        `json:"tcpSessionChunks"`
+	RelaySessions        int                        `json:"relaySessions"`
+	RelaySessionChunks   int                        `json:"relaySessionChunks"`
+	MuxConnections       int                        `json:"muxConnections"`
+	MuxStreams           int                        `json:"muxStreams"`
+	ReassignedChunks     int                        `json:"reassignedChunks"`
+	Schedule             BulkSchedule               `json:"schedule"`
+	PathStats            map[n.PathID]BulkPathStats `json:"pathStats"`
 
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`

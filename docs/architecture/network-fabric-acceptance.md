@@ -146,3 +146,5 @@
 2026-11-30：TCP Session+QUIC-MUX 固定1GiB真实18 PASS，TCP1025/QUIC1024、各1连接、20.873秒、SHA256一致、零载荷重发。AWS 16MiB+17字节33块/1 Relay Session 25.342秒、实际SHA256一致，重发12.074秒零载荷；后续活跃源撤销HTTP超时，完整脚本exit1且隔离目录清理完成。定位嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归，build/vet及Linux ARM64 cross-build PASS。证据 .test-artifacts/network-bulk-tcp-session-20261130/；AWS复验另记，未部署/推送。
 
 2026-11-30：嵌套Channel锁修复后AWS复验 cross16-retry.log，ARM64二进制SHA256验证通过，但SSH管理端口转发未就绪（forward not ready），未进入业务/撤销阶段；隔离AWS临时目录清理完成，exit1。仍需跨主机活跃撤销复验。Mac只读检查 tailscaled Running/1 online peer，wg show interfaces 0，未改变VPN/路由。
+
+2026-11-30：跨任务 quic-mux-shared 真实15 PASS，两不同8MiB+17文件先1新后0新/1复用、同步重发0新/1复用零载荷，哈希一致，20秒空闲/路径删除/远端信任撤销自动回收，旧128MiB回归32 PASS。证据 .test-artifacts/network-bulk-shared-20261130/{shared-retry,legacy}.log；首次shared.log脚本缩进失败后修正。build/vet PASS，同Mac，未部署/推送。

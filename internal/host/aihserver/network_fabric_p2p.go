@@ -24,6 +24,7 @@ type fabricP2P struct {
 	bulkQUIC         *nf.QUICProbeListener
 	bulk             *cr.BulkReceiver
 	bulkSend         chan struct{}
+	bulkCache        *nf.QUICBulkCache
 	bulkJobs         map[string]*fabricBulkJob
 	bulkGate         cr.BulkGate
 	bulkRoot         string
@@ -174,6 +175,10 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 	return p, nil
 }
 func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service) {
+	if p.bulkCache != nil {
+		p.wg.Add(1)
+		go func() { defer p.wg.Done(); p.bulkCache.Run(ctx) }()
+	}
 	if p.bulk != nil {
 		p.wg.Add(1)
 		go func() { defer p.wg.Done(); p.bulk.RunCleanup(ctx) }()
@@ -216,6 +221,9 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 	}
 }
 func (p *fabricP2P) close() {
+	if p.bulkCache != nil {
+		p.bulkCache.Close()
+	}
 	if p.bulkTCPSession != nil {
 		p.bulkTCPSession.Close()
 	}
@@ -259,7 +267,7 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)

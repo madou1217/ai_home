@@ -400,6 +400,8 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		result.MuxConnections, result.MuxStreams = pool.Stats()
+		result.MuxReusedConnections = pool.Reused()
+		pool.Finish(ctx.Err() == nil)
 		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "result": result})
 		return
 	case "clipboard-authorize":

@@ -14,9 +14,9 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-// A mux connection is scoped to one explicit candidate and one send operation.
-// It has one active business stream at a time per lane; no background dialing,
-// cross-job reuse, automatic reconnect, or replay.
+// One active business stream per lane. Shared mode may borrow a healthy
+// idle connection only on the first dial of an explicitly confirmed task.
+// No automatic reconnect or application replay within a task.
 const maxBulkMuxStreams = 4096
 
 type bulkMuxEntry struct {
@@ -24,6 +24,7 @@ type bulkMuxEntry struct {
 	epoch   uint64
 	active  bool
 	streams int
+	created time.Time
 }
 type QUICBulkPool struct {
 	manager              *Manager
@@ -31,28 +32,44 @@ type QUICBulkPool struct {
 	closed               bool
 	entries              map[network.Candidate]*bulkMuxEntry
 	connections, streams int
+	reused               int
+	cache                *QUICBulkCache
 }
 
 func NewQUICBulkPool(m *Manager) *QUICBulkPool {
 	return &QUICBulkPool{manager: m, entries: map[network.Candidate]*bulkMuxEntry{}}
 }
-func (p *QUICBulkPool) Stats() (connections, streams int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.connections, p.streams
+func NewSharedQUICBulkPool(m *Manager, cache *QUICBulkCache) *QUICBulkPool {
+	p := NewQUICBulkPool(m)
+	p.cache = cache
+	return p
 }
-func (p *QUICBulkPool) Close() {
+func (p *QUICBulkPool) Reused() int { p.mu.Lock(); defer p.mu.Unlock(); return p.reused }
+
+// Finish returns only successful, idle, explicitly shared connections.
+// Failure or cancellation always discards the operation's connections.
+func (p *QUICBulkPool) Finish(success bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return
 	}
 	p.closed = true
-	for _, e := range p.entries {
-		_ = e.conn.CloseWithError(0, "")
+	for c, e := range p.entries {
+		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active {
+			p.cache.put(c, e)
+		} else {
+			_ = e.conn.CloseWithError(0, "")
+		}
 	}
 	clear(p.entries)
 }
+func (p *QUICBulkPool) Stats() (connections, streams int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.connections, p.streams
+}
+func (p *QUICBulkPool) Close() { p.Finish(false) }
 
 type muxStreamConn struct {
 	*quic.Stream
@@ -80,7 +97,7 @@ var _ net.Conn = (*muxStreamConn)(nil)
 
 func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || c.Transport != "quic-mux" || c.Mode != network.QUICEndpoint {
+	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || (c.Transport != "quic-mux" && !(c.Transport == "quic-mux-shared" && p.cache != nil)) || c.Mode != network.QUICEndpoint {
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
@@ -103,13 +120,21 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		if len(p.entries) >= 2 {
 			return nil, none, ErrCapacity
 		}
-		conn, e := quic.DialAddr(deadline, a.String(), p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true), quicServiceConfig(c.Service))
-		if e != nil {
-			return nil, none, classifyQUICDial(ctx, e)
+		if c.Transport == "quic-mux-shared" {
+			entry = p.cache.take(c, trust.Epoch)
+			if entry != nil {
+				p.reused++
+			}
 		}
-		entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch}
+		if entry == nil {
+			conn, e := quic.DialAddr(deadline, a.String(), p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true), quicServiceConfig(c.Service))
+			if e != nil {
+				return nil, none, classifyQUICDial(ctx, e)
+			}
+			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, created: time.Now()}
+			p.connections++
+		}
 		p.entries[c] = entry
-		p.connections++
 	}
 	if entry.epoch != trust.Epoch {
 		return nil, none, network.ErrEpoch
@@ -136,6 +161,10 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 }
 
 func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func(context.Context, *Channel) error) {
+	ctx, cancelLife := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancelLife()
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(0, "") })
+	defer stop()
 	certs := conn.ConnectionState().TLS.PeerCertificates
 	if len(certs) != 1 {
 		return
@@ -154,11 +183,24 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 	}
 	epoch := trust.Epoch
 	for i := 0; i < maxBulkMuxStreams; i++ {
-		idle, cancel := context.WithTimeout(ctx, 30*time.Second)
-		stream, e := conn.AcceptStream(idle)
-		cancel()
-		if e != nil {
-			return
+		// Recheck the pinned outer trust while idle, not only after the next
+		// stream arrives. A revoked peer must not hold an idle worker slot.
+		until := time.Now().Add(30 * time.Second)
+		var stream *quic.Stream
+		for {
+			idle, cancel := context.WithDeadline(ctx, earlierBulkDeadline(until, time.Now().Add(time.Second)))
+			stream, e = conn.AcceptStream(idle)
+			cancel()
+			if e == nil {
+				break
+			}
+			if !errors.Is(e, context.DeadlineExceeded) || ctx.Err() != nil || conn.Context().Err() != nil || !time.Now().Before(until) {
+				return
+			}
+			current, err := m.authorize(ctx, peer, ClipboardBulkService)
+			if err != nil || current.Epoch != epoch || !key.Equal(current.Key) {
+				return
+			}
 		}
 		current, e := m.authorize(ctx, peer, ClipboardBulkService)
 		if e != nil || current.Epoch != epoch || !key.Equal(current.Key) {
@@ -207,4 +249,11 @@ func (m *Manager) serveBulkMuxStream(ctx context.Context, conn *quic.Conn, strea
 	default:
 	}
 	return conn.Context().Err() == nil
+}
+
+func earlierBulkDeadline(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }

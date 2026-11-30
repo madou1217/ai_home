@@ -7,7 +7,7 @@ Owner: Network Fabric 专项。P0 仍有迁移与真机验收门禁，P1 基础�
 | P1-A | Node ID / 持久化 Ed25519 identity / trust CAS epoch | 已实现，本地真实 SQLite 验证 |
 | P1-B | 双向 TLS 1.3 认证、service ALPN、ready ack | 已实现，本地真实 TCP 验证 |
 | P1-C | 运行中本地 trust revoke / epoch 变更关闭连接 | 已实现，实测断开与拒绝重连 |
-| P1-D | 用户确认配对、生产生命周期、单 manager 所有权、Windows 安全存储 | pending/confirm 本机管理 API、Darwin/Linux 独占租约及 manager 所有权实测；交互 UI、生产生命周期、Windows 待实施 |
+| P1-D | 用户确认配对、生产生命周期、单 manager 所有权、Windows 安全存储 | pending/confirm 本机管理 API、Darwin/Linux 独占租约及 manager 所有权实测；实验性本机 CLI 与有界前台 probe 生命周期已验证；正式生产 Server 生命周期、WebUI、Windows 待实施 |
 | P1-E | Node/Service/Path Registry、统一 Dialer、真实 Adapter 路径证据与 Authorize 接入 | 内存候选注册、按服务查询、DialPath + TCP adapter + P0 Authorize 实现并真机本地验证；候选持久化与重启实测完成；自动发现及其他 adapters 待实施 |
 | P1-F | 跨设备 mTLS / restart / revoke、隔离与资源限制、正式评审 | 待验收 |
 
@@ -18,3 +18,5 @@ P2 现有传输协议适配 → P3 自主 P2P → P4 QoS/multipath → P5 业务
 本轮持久化/配对/所有权：12 项真实探针 PASS，race detector 通过。未取得独立 reviewer，按 self-review/plan-check 记录，不部署。
 
 P2 第二个适配器 SSH 已实现并通过真实本地 SSH/mTLS 4 项验证。P2 远程生产 resolver、真实跨设备/多跳、Tailscale/WG/FRP 与 Relay 待验收/实施。
+
+实验性 aih network CLI 全量编译与真实双进程操作 10 项 PASS；尚未部署，非正式业务服务。

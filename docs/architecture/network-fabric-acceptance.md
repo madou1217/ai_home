@@ -53,3 +53,10 @@
 - P1 identity/trust/mTLS 基线 e66250de；真实本地双节点 TCP、SQLite、双向 TLS 1.3、14 项 PASS，路径适配及 P0 Authorize 准入又验证 7 项，均以 race detector 再运行通过。P0 B02 的本机身份/握手/撤销部分实现，生产生命周期、Windows 与跨节点撤销未验。
 - WSS 本机真实服务使用隔离临时 SQLite、实际 Server Handler/Hub/Connector 与 TLS 校验证书的专用 transport，HTTPS enrollment、WSS enrollment/attach、RemoteFS 读取真实文件、会话 token 重连均成功。没有改系统证书信任、生产 profile 或实际远程工作区。证据 .test-artifacts/network-fabric-continue-20261130/wss.log。不能据此宣告 Windows/AWS 跨设备通过。
 - 本轮仍未发布/替换 Tailscale 和 Cloudflared 新制品、未执行管理员命令或修改 VPN 路由，保留现有网络进程。
+
+
+## 2026-11-30：持久化、SSH 及双进程验收入口
+- P1 私有身份库独占所有权、pending/confirm 明确配对、路径持久化和重启恢复：12 项真实探针 PASS（ca428256），race detector 通过；Windows 仍未支持。
+- P2 SSH forward adapter 复用现有 SSH 客户端、每 hop 严格 known_hosts；真实隔离 SSH server + direct-tcpip + mTLS，4 项 PASS（654eba41），race detector 通过；生产 resolver 与多跳跨机验收开放。
+- 新增 aih network 实验性 CLI，完整 cmd/aih build 成功；独立两个 CLI 进程真实 TCP + TLS challenge probe，10 项 PASS；仅临时 identity、受限前台 listener，未部署或开放生产服务。证据 .test-artifacts/network-fabric-next-20261130/{persistence,ssh,cli,build}.log。
+- P0 外部阻塞仍开放：管理员 WireGuard up/down、真实第二端设备、Tailscale/Cloudflared/SOCKS Bridge 签名迁移、生产宿主部署。没有再次尝试被安全检查拒绝的签名操作，没有绕过管理员命令限制。无独立 reviewer，仅 self-review/plan-check；其他 Agent 工作区保留。

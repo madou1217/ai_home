@@ -138,6 +138,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		}
 		return nil
 	}
+	if providerID == "network" {
+		return runNetwork(ctx, arguments[1:], runtime)
+	}
 	if providerID == "plugin" {
 		return runPlugin(ctx, arguments[1:], runtime)
 	}
@@ -713,6 +716,7 @@ func writeUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih harness <id> models [--provider <p>] [--account <n|ref>] [--json]")
 	_, _ = fmt.Fprintln(output, "  "+accountUsageLine())
 	_, _ = fmt.Fprintln(output, "  aih plugin <command> [options]                         # 插件打包、信任根与启停")
+	_, _ = fmt.Fprintln(output, "  aih network <command>                                  # 实验性节点身份、配对与连通探针")
 	_, _ = fmt.Fprintln(output)
 	_, _ = fmt.Fprintln(output, "示例:")
 	_, _ = fmt.Fprintln(output, "  aih codex relay claude 9 --model claude-opus-5")

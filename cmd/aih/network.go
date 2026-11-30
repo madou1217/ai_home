@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+
+	n "github.com/madou1217/ai_home/core/network"
+	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+)
+
+// The offline administrative CLI owns the installation lease exclusively.
+// Stop probe-listen before changing its trust; no remote management API exists.
+func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
+	if len(args) == 0 || isRootHelp(args[0]) {
+		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux)
+  identity
+  pair-begin <base64-public-key>
+  pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
+  revoke <node-id> <epoch>
+  path-add <path-id> <node-id> <literal-ip:port>
+  path-remove <path-id>
+  probe-listen <literal-ip:port> [--allow-non-loopback]
+  probe-dial <path-id>
+Stop the foreground listener before editing trust. Only fabric-probe is served.
+Never copy an identity database to another device.`)
+		return err
+	}
+	// Reject malformed commands before creating local identity.
+	switch args[0] {
+	case "identity":
+		if len(args) != 1 {
+			return errInvalidCommand
+		}
+	case "pair-begin", "path-remove", "probe-dial":
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+	case "revoke":
+		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "path-add":
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+	case "pair-confirm":
+		if len(args) < 5 {
+			return errInvalidCommand
+		}
+	case "probe-listen":
+		if len(args) != 2 && (len(args) != 3 || args[2] != "--allow-non-loopback") {
+			return errInvalidCommand
+		}
+	default:
+		return errInvalidCommand
+	}
+	home, err := resolveAIHomeDir(r)
+	if err != nil {
+		return err
+	}
+	store, err := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	m, err := nf.New(ctx, store)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	out := json.NewEncoder(r.stdout)
+	switch args[0] {
+	case "identity":
+		return out.Encode(map[string]any{"nodeId": m.NodeID(), "publicKey": base64.StdEncoding.EncodeToString(m.PublicKey())})
+	case "pair-begin":
+		key, err := base64.StdEncoding.DecodeString(args[1])
+		if err != nil || len(key) != ed25519.PublicKeySize {
+			return n.ErrIdentity
+		}
+		id, err := m.BeginPair(ctx, ed25519.PublicKey(key))
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": id, "state": "pending", "epoch": 1})
+	case "pair-confirm":
+		epoch, err := strconv.ParseUint(args[3], 10, 64)
+		if err != nil {
+			return n.ErrEpoch
+		}
+		scopes := make([]n.ServiceID, 0, len(args)-4)
+		for _, s := range args[4:] {
+			scopes = append(scopes, n.ServiceID(s))
+		}
+		if err = m.ConfirmPair(ctx, n.NodeID(args[1]), n.NodeID(args[2]), scopes, epoch); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": args[1], "state": "trusted", "epoch": epoch + 1})
+	case "revoke":
+		epoch, err := strconv.ParseUint(args[2], 10, 64)
+		if err != nil {
+			return n.ErrEpoch
+		}
+		if err = m.Revoke(ctx, n.NodeID(args[1]), epoch); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": args[1], "state": "revoked", "epoch": epoch + 1})
+	case "probe-listen":
+		addr, err := netip.ParseAddrPort(args[1])
+		if err != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+			return n.ErrPath
+		}
+		if !addr.Addr().IsLoopback() && len(args) != 3 {
+			return errors.New("explicit --allow-non-loopback is required")
+		}
+		l, err := net.Listen("tcp", addr.String())
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+		if err = out.Encode(map[string]any{"nodeId": m.NodeID(), "service": nf.ProbeService, "listen": l.Addr().String()}); err != nil {
+			return err
+		}
+		return m.ServeProbe(ctx, l)
+	}
+	reg, err := nf.OpenRegistry(ctx, m.NodeID(), store)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "path-add":
+		addr, err := netip.ParseAddrPort(args[3])
+		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+			return n.ErrPath
+		}
+		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		if err = reg.RegisterContext(ctx, c); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"pathId": c.ID, "mode": c.Mode, "configured": true})
+	case "path-remove":
+		if err = reg.RemoveContext(ctx, n.PathID(args[1])); err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"pathId": args[1], "removed": true})
+	case "probe-dial":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{n.TCP: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	}
+	return errInvalidCommand
+}

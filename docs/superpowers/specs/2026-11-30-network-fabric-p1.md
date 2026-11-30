@@ -38,3 +38,13 @@
 - 新增 sshremote.Config.StrictHostKeyChecking：Fabric 所有 SSH hop 使用预先核验的 known_hosts，不自动接收/写入新 host key，不允许自定义回调绕开；其他现有 SSH 业务默认不变。
 - 每条通道独占 SSH transport；底层 channel deadline 不支持时，以到期关闭该 SSH transport 实现 fail closed，超时后须重新连接。TLS 仍独立验证目标 AIH Node ID 与 service scope。
 - .test-artifacts/network-fabric-next-20261130/ssh.log：真实临时 SSH server、真实 TCP direct-tcpip、真实嵌套 TLS 1.3、4 项 PASS，race detector 通过。首次临时探针编译错误已修正后重跑。未使用生产 SSH credentials，未执行 remote command。真实 Mac/Windows/AWS 及多跳验收仍待完成。
+
+
+## 实验性 CLI 与受控真机验收入口
+新增 aih network 子命令，默认不启动任何监听；用户显式启动前台 probe-listen，拒绝 wildcard，非 loopback 需要额外 --allow-non-loopback；只提供 fabric-probe 服务，最大 16 并发，TLS 握手与 32 字节挑战响应有时间预算。退出关闭监听与连接。所有配对/路径管理是本机离线操作；运行 listener 时独占 identity store，先停止再更改信任。没有公网管理 API、没有文件或命令执行接口、没有接管现有生产 Server。
+- identity 输出公钥与 Node ID；pair-begin 登记 pending；pair-confirm 要求独立确认完整 Node ID、epoch、服务；revoke 依 CAS 撤销。
+- path-add/path-remove 持久化 probe 的字面 IP TCP 候选；probe-dial 使用统一 DialPath 与真实随机挑战响应。仅 TCP CLI，SSH adapter 暂由 Go resolver 集成使用。输出 connectionAndProbeMs 是连接+握手+挑战总时长，不是 RTT。
+- 整个 cmd/aih 构建成功，使用 .test-artifacts/network-fabric-next-20261130/aih 实际二进制、两个独立 OS 进程和各自临时 AIH_HOME_DIR，10 项 CLI PASS；证据 cli.log。没有替换系统 aih 或写生产身份库。Darwin/Linux 源码，Mac 真机验证；Windows 仍待安全存储适配。
+
+## 双设备验收操作
+由设备本机管理员/所有者分别执行新版 aih network identity，交换 publicKey 并独立核验完整 nodeId；双方 pair-begin 对方公钥，pair-confirm 对方 nodeId 与独立验证值、pending epoch（新记录 1）及 fabric-probe scope。B 在明确批准的测试 IP/端口上启动 probe-listen，A path-add 指向 B 的地址后 probe-dial。非 loopback 必须显式允许且限制网络暴露，不使用 wildcard。测试完成停止前台 listener，清理测试路径并按需要撤销临时信任。必须记录两台真实设备、路径、版本、路由、握手及数据结果。TCP 仅证明指定 endpoint+mTLS，不宣称 WireGuard/Tailscale/P2P 直连；对应 Adapter 和底层独立证据仍需实现。

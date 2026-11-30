@@ -64,7 +64,7 @@ func (f *fabricRuntime) bulkJobState(id string, cancel bool) (fabricBulkJobState
 	}
 	return j.state, nil
 }
-func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths []n.Candidate, schedule cr.BulkSchedule) (fabricBulkJobState, error) {
+func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths []n.Candidate, schedule cr.BulkSchedule, coordinator n.NodeID) (fabricBulkJobState, error) {
 	var none fabricBulkJobState
 	p := f.p2p
 	if p == nil || f.clipboard == nil || f.clipboardListener == nil || len(paths) < 1 || len(paths) > 2 {
@@ -83,7 +83,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > int64(p.bulkMaxBytes) || (item.Kind != clipboard.KindFile && item.Kind != clipboard.KindImage) {
 		return none, n.ErrService
 	}
-	d, pool, e := f.bulkDialer()
+	d, pool, e := f.bulkDialer(ctx, paths, coordinator)
 	if e != nil {
 		return none, e
 	}

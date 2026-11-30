@@ -58,7 +58,8 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 	if service == "" {
 		service = nf.ProbeService
 	}
-	if service != nf.ProbeService && (service != cr.FabricTextService || f.clipboardListener == nil || f.clipboard == nil) {
+	if service != nf.ProbeService && (f.clipboardListener == nil || f.clipboard == nil ||
+		(service != cr.FabricTextService && (service != cr.FabricBulkService || !p.bulkRelayEnabled || p.bulk == nil))) {
 		return n.ErrService
 	}
 	if !n.ValidServiceID(n.ServiceID(id)) || source == coordinator || coordinator == f.manager.NodeID() || source == f.manager.NodeID() {
@@ -142,7 +143,14 @@ func (f *fabricRuntime) runReceiver(ctx context.Context, r *fabricReceiver) {
 			return
 		}
 		var e error
-		if r.state.Service == cr.FabricTextService {
+		if r.state.Service == cr.FabricBulkService {
+			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error {
+				if ch.Epoch() != r.sourceEpoch {
+					return n.ErrEpoch
+				}
+				return p.bulk.Receive(ctx, f.clipboard, ch)
+			})
+		} else if r.state.Service == cr.FabricTextService {
 			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, f.clipboard, ch) })
 		} else {
 			e = f.manager.ReceiveRelayProbe(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint)

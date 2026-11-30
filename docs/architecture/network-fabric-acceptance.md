@@ -132,3 +132,5 @@
 2026-11-30：真实1GiB随机非稀疏文件，adaptive-failover TCP1516/QUIC533、2049块、16.55秒、SHA256一致、重发零载荷，15 PASS；128MiB回归31 PASS。证据 .test-artifacts/network-bulk-gib-20261130/{gib-adaptive,capacity-regression}.log；fixed首次watcher变量问题修复，后续QUIC拨号不稳定见gib-retry.log与gib-diagnostic-3.log，根因未定位；同Mac、未部署/推送，90秒最终确认边界未压力验收。
 
 2026-11-30：quic-mux任务级连接复用，固定1GiB两轮17+17 PASS（TCP1025/QUIC1024，1外层QUIC连接，1024独立stream，SHA256一致，最终23.104s）；旧128MiB回归31 PASS、旧/新故障切换各11 PASS。证据 .test-artifacts/network-bulk-mux-20261130/{mux-gib,mux-gib-final,legacy-regression,failover-regression,mux-failover}.log。完整Server build/vet PASS。同Mac、非WAN性能、原QUIC拨号失败根因未定位，未生产部署/推送。
+
+2026-11-30：bulk Relay 单路径及Relay+QUIC-MUX混合真实11 PASS，3MiB+17字节7块、SHA256一致、零载荷重发；文本Relay回归8 PASS，Mac build/vet、Linux ARM64 Server cross-build PASS。证据 .test-artifacts/network-bulk-relay-20261130/{relay,text-regression}.log。未生产部署/推送。

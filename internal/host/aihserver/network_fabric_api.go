@@ -320,7 +320,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		peer.Epoch++
 		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
 	case "clipboard-bulk-path-add":
-		c, e := h.f.bulkCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint)
+		c, e := h.f.bulkCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint, in.Coordinator)
 		if e != nil {
 			err = e
 			break
@@ -348,7 +348,11 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				err = n.ErrPath
 				break
 			}
-			check, e := h.f.bulkCandidate(ctx, c.ID, in.Node, c.Transport, v.Endpoint)
+			var coordinator n.NodeID
+			if c.Mode == n.PeerRelay {
+				coordinator = in.Coordinator
+			}
+			check, e := h.f.bulkCandidate(ctx, c.ID, in.Node, c.Transport, v.Endpoint, coordinator)
 			if e != nil || check != c {
 				err = n.ErrPath
 				break
@@ -360,8 +364,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			break
 		}
+		if (in.Coordinator != "") != modes[n.PeerRelay] {
+			err = n.ErrPath
+			break
+		}
 		if path == "clipboard-bulk-job-start" {
-			state, e := h.f.startBulkJob(ctx, in.ItemID, candidates, in.BulkSchedule)
+			state, e := h.f.startBulkJob(ctx, in.ItemID, candidates, in.BulkSchedule, in.Coordinator)
 			if errors.Is(e, nf.ErrCapacity) {
 				fabricError(w, 429, "fabric_bulk_capacity")
 				return
@@ -380,7 +388,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			fabricError(w, 429, "fabric_bulk_capacity")
 			return
 		}
-		d, pool, e := h.f.bulkDialer()
+		d, pool, e := h.f.bulkDialer(ctx, candidates, in.Coordinator)
 		if e != nil {
 			err = e
 			break

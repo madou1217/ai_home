@@ -163,6 +163,7 @@ func run(
 	bulkQUIC, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_QUIC_LISTEN")
 	bulkMaxMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MAX_MIB")
 	bulkMinFreeMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB")
+	bulkRelayEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED")
 	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
 	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
@@ -175,6 +176,7 @@ func run(
 		NetworkFabricBulkQUICListen:      bulkQUIC,
 		NetworkFabricBulkMaxMiB:          bulkMaxMiB,
 		NetworkFabricBulkMinFreeMiB:      bulkMinFreeMiB,
+		NetworkFabricBulkRelayEnabled:    bulkRelayEnabled == "1",
 		NetworkFabricRelayListen:         relayListen,
 		NetworkFabricRendezvousListen:    rendezvousListen,
 		NetworkFabricProbeListen:         fabricListen,

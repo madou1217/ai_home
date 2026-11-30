@@ -20,7 +20,7 @@ const RelayService network.ServiceID = "fabric-relay"
 const ClipboardTextService network.ServiceID = "clipboard-text"
 
 func relayBusinessService(s network.ServiceID) bool {
-	return s == ProbeService || s == ClipboardTextService
+	return s == ProbeService || s == ClipboardTextService || s == ClipboardBulkService
 }
 
 const relayWait = 20 * time.Second
@@ -229,7 +229,7 @@ func (h *relayHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 }
 
 // ServeRelay is an explicitly operated coordinator for admitted nodes.
-// It cannot open arbitrary host sockets and serves only the explicit probe and clipboard-text protocol allowlist.
+// It cannot open arbitrary host sockets and serves only the explicit probe, clipboard-text and clipboard-bulk protocol allowlist.
 func (m *Manager) ServeRelay(ctx context.Context, l net.Listener) error {
 	if l == nil {
 		return network.ErrPath

@@ -59,6 +59,7 @@ type Options struct {
 	NetworkFabricBulkQUICListen      string
 	NetworkFabricBulkMaxMiB          string
 	NetworkFabricBulkMinFreeMiB      string
+	NetworkFabricBulkRelayEnabled    bool
 	NetworkFabricRelayListen         string
 	NetworkFabricRendezvousListen    string
 

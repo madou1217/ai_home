@@ -16,30 +16,31 @@ import (
 )
 
 type fabricP2P struct {
-	local         netip.Addr
-	quic          *nf.QUICProbeListener
-	clipboardQUIC *nf.QUICProbeListener
-	bulkTCP       net.Listener
-	bulkQUIC      *nf.QUICProbeListener
-	bulk          *cr.BulkReceiver
-	bulkSend      chan struct{}
-	bulkJobs      map[string]*fabricBulkJob
-	bulkGate      cr.BulkGate
-	bulkRoot      string
-	bulkMaxBytes  int
-	bulkMinFree   int64
-	relay         net.Listener
-	rendezvous    *nf.RendezvousListener
-	wg            sync.WaitGroup
-	mu            sync.Mutex
-	active        map[string]string
-	slots         chan struct{}
-	receivers     map[string]*fabricReceiver
+	local            netip.Addr
+	quic             *nf.QUICProbeListener
+	clipboardQUIC    *nf.QUICProbeListener
+	bulkTCP          net.Listener
+	bulkQUIC         *nf.QUICProbeListener
+	bulk             *cr.BulkReceiver
+	bulkSend         chan struct{}
+	bulkJobs         map[string]*fabricBulkJob
+	bulkGate         cr.BulkGate
+	bulkRoot         string
+	bulkMaxBytes     int
+	bulkMinFree      int64
+	bulkRelayEnabled bool
+	relay            net.Listener
+	rendezvous       *nf.RendezvousListener
+	wg               sync.WaitGroup
+	mu               sync.Mutex
+	active           map[string]string
+	slots            chan struct{}
+	receivers        map[string]*fabricReceiver
 }
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
+		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
@@ -73,7 +74,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkJobs: make(map[string]*fabricBulkJob), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes, bulkMinFree: minFree}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkJobs: make(map[string]*fabricBulkJob), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes, bulkMinFree: minFree, bulkRelayEnabled: o.NetworkFabricBulkRelayEnabled}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -109,7 +110,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 			return nil, e
 		}
 	}
-	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" {
+	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkRelayEnabled {
 		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"), p.bulkMaxBytes, p.bulkMinFree)
 		if err != nil {
 			return nil, err
@@ -241,7 +242,7 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)

@@ -82,3 +82,5 @@ P5 bulk磁盘余量准入与配置完成，真实11 PASS、128MiB回归31 PASS�
 P5 显式1GiB长任务、90秒post-body回执预算已实现，真实adaptive-failover双协议2049块/16.55秒/哈希一致/全回执复用，15 PASS，128MiB回归31 PASS。固定模式大规模QUIC拨号间歇失败仍开放，优先持久连接池和跨设备bulk；无公网性能结论。
 
 P4/P5 quic-mux 任务级连接池/顺序认证 stream 复用完成，固定调度1GiB两轮真实成功、每轮17 PASS、1024 stream/1 QUIC连接，旧回归31+11 PASS，mux故障11 PASS。Relay bulk、跨设备bulk、通用多路复用和长期压力测试仍开放。
+
+P5 bulk Relay 独立授权与常驻接收、Relay/QUIC-MUX 混合传输通过11 PASS，文本Relay回归8 PASS；跨设备bulk及Relay连接复用待验证。

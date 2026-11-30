@@ -92,3 +92,5 @@ P5 relay-session 任务级顺序分块会话复用完成，32MiB/65块/1会话�
 P5 Relay Session 跨主机2MiB+17文件5块/1会话，7.250秒/重发3.591秒，9真实PASS；后续较大跨主机文件、活跃撤销专项、overlay业务接入。
 
 P5 TCP Session 独立监听与共享顺序分块协议完成，真实活跃取消/撤销15 PASS、128MiB混合回归32 PASS。Tailscale/WireGuard适配及Relay活跃撤销、较大跨主机传输仍开放。
+
+P5 TCP Session + QUIC-MUX 固定1GiB双长连接实测18 PASS；活跃Relay撤销发现嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归。AWS源设备活跃撤销复验与overlay仍开放。

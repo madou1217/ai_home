@@ -218,3 +218,8 @@
 ## P5 TCP 任务级分块会话复用
 - 显式 transport=tcp-session、独立 AIH_NETWORK_FABRIC_BULK_TCP_SESSION_LISTEN，默认无监听，严格 P2P_BIND_IP，复用既有 clipboard-bulk scope/mTLS、接收数据库及 relay-session 顺序分块协议（4096块、90秒操作间空闲、15分钟生命周期）。旧 TCP listener 与逐块模式保留；错误协议不自动降级。TCP endpoint adapter 仅为 bulk 允许新 selector，真实 socket endpoint evidence，仍不宣称 LAN 或 P2P。新 tcpSessions/tcpSessionChunks 计确认会话/块。每块及会话结束前重新核对原路径/信任代次；本地撤销关闭 channel；不自动重连/重放，不跨任务复用或并发 stream。初始 TCP dial unavailable 仍遵守显式 adaptive-failover 分类；建立 channel 后错误终止。每专用 TCP listener 最多4个 worker，非跨监听器全局额度。
 - 同物理 Mac 两 Server：active.log 15 PASS（真实延迟 TCP 转发器、长任务活跃进度/取消/重新确认恢复、活跃接收信任撤销导致失败而未发布不完整文件、退出）；capacity.log 32 PASS（128MiB随机文件257块 TCP Session129/QUIC-MUX128，1 TCP会话+1外层QUIC，2.952秒，落盘SHA256一致；SIGKILL续传9/17、图片/QoS/权限/冲突/默认接口回归）。均 exit0，完整 Server build/vet PASS。未生产部署/推送，无独立reviewer，self-review/plan-check。未宣称跨设备TCP Session、活跃Relay撤销或通用overlay已验证；已发布内容不因撤销而回滚。
+
+## P5 嵌套认证 Channel 撤销与关闭锁修复
+- 活跃跨主机 Relay Session source 撤销首次触发管理 HTTP 60秒超时（cross16.log）：Manager 持注册锁执行内层 Channel.abort，raw 是同 Manager 外层 Channel，其 Close 重入注册锁。修复为锁内 detach/closed/Done 标记、锁外实际 raw.Close；协调器撤销传播至直接或传递依赖的内层 Channel。Manager.Close 同样在锁外关闭 pending raw，等待 in-flight handshakes 及 transportClosures 后释放身份租约。不承诺撤销可回滚已入库的内容。
+- 修复后本机实际慢速 Relay 上协调器活跃撤销 9 PASS：管理调用正常返回、依赖内层通道终止、未发布不完整文件、接收任务回收；Relay Session 回归11 PASS、TCP Session 活跃取消/撤销回归15 PASS，均exit0，完整Mac build/vet及Linux ARM64 cross-build PASS。AWS 源设备活跃撤销复验单独记录，不能由本机通过推定。
+- TCP Session + QUIC-MUX 修复前另有同Mac固定1GiB实测18 PASS，2049块、1 TCP会话承载1025块、1外层QUIC承载1024独立stream、20.873秒、SHA256一致、零载荷重发。证据 .test-artifacts/network-bulk-tcp-session-20261130/{gib,coordinator-revoke,relay-regression,active-regression,cross16}.log。无独立reviewer，self-review/plan-check；未部署/推送。

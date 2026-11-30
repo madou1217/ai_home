@@ -21,16 +21,17 @@ type IdentityStore interface {
 }
 
 type Manager struct {
-	store      IdentityStore
-	release    func()
-	id         network.NodeID
-	cert       tls.Certificate
-	mu         sync.Mutex
-	closed     bool
-	sessions   map[*Channel]struct{}
-	pending    map[*pendingHandshake]struct{}
-	handshakes sync.WaitGroup
-	closeDone  chan struct{}
+	store             IdentityStore
+	release           func()
+	id                network.NodeID
+	cert              tls.Certificate
+	mu                sync.Mutex
+	closed            bool
+	sessions          map[*Channel]struct{}
+	pending           map[*pendingHandshake]struct{}
+	handshakes        sync.WaitGroup
+	transportClosures sync.WaitGroup
+	closeDone         chan struct{}
 }
 
 func New(ctx context.Context, store IdentityStore) (*Manager, error) {
@@ -83,18 +84,42 @@ func (m *Manager) ApplyTrust(ctx context.Context, r network.TrustRecord, expecte
 		return err
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
+		m.mu.Unlock()
 		return net.ErrClosed
 	}
 	if err := m.store.Put(ctx, r, expected); err != nil {
+		m.mu.Unlock()
 		return err
 	}
+	// Mark affected channels closed under the registration lock. In particular,
+	// an inner relay channel depends on its authenticated outer coordinator.
+	// Never close a transport while holding m.mu: its raw net.Conn may itself
+	// be a Channel whose Close reenters this manager.
+	affected := map[*Channel]bool{}
 	for c := range m.sessions {
 		if c.peer == r.Node {
-			delete(m.sessions, c)
-			c.abort()
+			affected[c] = true
 		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for c := range m.sessions {
+			if raw, ok := c.raw.(*Channel); ok && affected[raw] && !affected[c] {
+				affected[c] = true
+				changed = true
+			}
+		}
+	}
+	closing := make([]*Channel, 0, len(affected))
+	for c := range affected {
+		if m.detachLocked(c) {
+			closing = append(closing, c)
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range closing {
+		m.closeTransport(c)
 	}
 	return nil
 }
@@ -124,18 +149,46 @@ func (m *Manager) Close() error {
 		return nil
 	}
 	m.closed = true
+	closing := make([]*Channel, 0, len(m.sessions))
 	for c := range m.sessions {
-		delete(m.sessions, c)
-		c.abort()
+		if m.detachLocked(c) {
+			closing = append(closing, c)
+		}
 	}
+	pending := make([]net.Conn, 0, len(m.pending))
 	for p := range m.pending {
-		_ = p.raw.Close()
+		pending = append(pending, p.raw)
 	}
 	m.mu.Unlock()
+	for _, c := range closing {
+		m.closeTransport(c)
+	}
+	// Pending raw connections may also wrap registered Channels.
+	for _, raw := range pending {
+		_ = raw.Close()
+	}
 	m.handshakes.Wait()
+	m.transportClosures.Wait()
 	m.release()
 	close(m.closeDone)
 	return nil
+}
+
+// detachLocked is the only transition that removes and invalidates a Channel.
+// Add is serialized with Close's closed transition, so all transport
+// closures are joined before releasing the identity-directory lease.
+func (m *Manager) detachLocked(c *Channel) bool {
+	delete(m.sessions, c)
+	if !c.closed.CompareAndSwap(false, true) {
+		return false
+	}
+	close(c.done)
+	m.transportClosures.Add(1)
+	return true
+}
+func (m *Manager) closeTransport(c *Channel) {
+	defer m.transportClosures.Done()
+	_ = c.raw.Close()
 }
 
 type pendingHandshake struct{ raw net.Conn }

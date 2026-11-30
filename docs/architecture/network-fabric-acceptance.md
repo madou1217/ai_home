@@ -142,3 +142,5 @@
 2026-11-30：Mac ARM64 → AWS Linux ARM64，严格host-key SSH local forward承载 Relay Session，三独立Server身份。2MiB+17随机文件5块/1会话，7.250秒完整回执，AWS实际文件SHA256一致；重发5块回执复用零文件载荷，3.591秒；协调器无业务scope、receiver停止、隔离AWS目录清理，共9 PASS，exit0。旧逐块Relay同大小独立运行14.843秒/重发10.843秒，非控制变量benchmark。证据 .test-artifacts/network-bulk-relay-session-20261130/cross.log。未公网直连/GB跨主机验收，未生产部署/推送。
 
 2026-11-30：TCP Session 真实活跃取消/续传/撤销15 PASS，128MiB TCP Session129/QUIC-MUX128（各1连接）2.952秒、SHA256一致及完整回归32 PASS，证据 .test-artifacts/network-bulk-tcp-session-20261130/{active,capacity}.log。build/vet PASS，同Mac，未部署/推送。
+
+2026-11-30：TCP Session+QUIC-MUX 固定1GiB真实18 PASS，TCP1025/QUIC1024、各1连接、20.873秒、SHA256一致、零载荷重发。AWS 16MiB+17字节33块/1 Relay Session 25.342秒、实际SHA256一致，重发12.074秒零载荷；后续活跃源撤销HTTP超时，完整脚本exit1且隔离目录清理完成。定位嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归，build/vet及Linux ARM64 cross-build PASS。证据 .test-artifacts/network-bulk-tcp-session-20261130/；AWS复验另记，未部署/推送。

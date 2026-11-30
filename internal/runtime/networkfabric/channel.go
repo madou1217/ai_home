@@ -45,17 +45,13 @@ func (c *Channel) RemoteAddr() net.Addr               { return c.tls.RemoteAddr(
 func (c *Channel) SetDeadline(t time.Time) error      { return c.tls.SetDeadline(t) }
 func (c *Channel) SetReadDeadline(t time.Time) error  { return c.tls.SetReadDeadline(t) }
 func (c *Channel) SetWriteDeadline(t time.Time) error { return c.tls.SetWriteDeadline(t) }
-func (c *Channel) abort() {
-	if c.closed.CompareAndSwap(false, true) {
-		close(c.done)
-		_ = c.raw.Close()
-	}
-}
 func (c *Channel) Close() error {
 	c.manager.mu.Lock()
-	delete(c.manager.sessions, c)
+	closeRaw := c.manager.detachLocked(c)
 	c.manager.mu.Unlock()
-	c.abort()
+	if closeRaw {
+		c.manager.closeTransport(c)
+	}
 	return nil
 }
 

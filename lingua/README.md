@@ -25,3 +25,9 @@ Connect each client to the AI Home server with its management credential. Remote
 - Authenticated Web translation, cancellation, history recording and macOS native Vision OCR have been exercised against real data. Windows x64 compiled; Windows 10 guest startup and initial rendering verified; Linux x64 compilation and Ubuntu Desktop guest startup/render verified; full Windows/Linux interaction and visual regression remain open.
 - PDF/DOCX layout parsing, OS-level global shortcuts, autostart/tray, and certain advanced extension settings are not yet implemented; they must not be treated as complete. Browser text-document input supports TXT, Markdown, SRT and CSV; macOS OCR uses Apple Vision in a bounded worker process; Windows/Linux use installed Tesseract with available language packs.
 - Web/Desktop extension preferences are transferred via export/import rather than an automatic cross-client storage bridge.
+
+## Native single-instance lifecycle
+
+Since 0.4.x, the desktop GUI uses a per-user OS file lock and authenticated loopback IPC. Equal/lower SemVer launches activate the owner and exit. Newer versions request a graceful handoff, wait for the owner lock to be released, restore window placement and the current text draft, and show the new window after rendering. Handoff text is temporary and does not include management credentials. Unresponsive owners fail closed; OCR CLI workers are exempt. Rust 1.89+ is required for native file locking. Pre-0.4 legacy binaries do not participate in this protocol and must be retired during migration. On macOS, an explicit version upgrade must execute the new binary or use open -n; Launch Services may otherwise reopen the running bundle.
+
+Test: `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml instance::tests`.

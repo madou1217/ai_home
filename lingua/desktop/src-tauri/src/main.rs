@@ -3,9 +3,10 @@
 use futures_util::StreamExt;
 use reqwest::{Client, Url};
 use serde_json::Value;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
-use tauri::{ipc::Channel, Manager, PhysicalSize, State, WebviewWindow};
+use std::{collections::HashMap, path::PathBuf, sync::{Mutex, atomic::{AtomicBool, Ordering}, mpsc}, time::{Duration, Instant}};
+use tauri::{ipc::Channel, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tokio_util::sync::CancellationToken;
+mod instance;
 mod ocr;
 mod window_corners;
 
@@ -109,6 +110,95 @@ fn cancel_stream(state: State<'_, Runtime>, id: String) -> Result<(), String> {
     Ok(())
 }
 
+// The upgrade handshake is authenticated by the instance lease listener. The
+// WebView may acknowledge only an outstanding, unexpired upgrade request.
+struct Upgrade {
+    directory: PathBuf,
+    pending: Mutex<Option<Instant>>,
+    ready: AtomicBool,
+    handoff: Mutex<Option<Value>>,
+}
+fn focus_window(window: &WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) { let _ = window.unminimize(); }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+fn upgrade_pending(state: &Upgrade) -> bool {
+    state.pending.lock().map(|p| p.is_some_and(|t| t > Instant::now())).unwrap_or(false)
+}
+fn prepare_upgrade(window: &WebviewWindow) {
+    // Constant script, no interpolated request data. The old UI flushes its
+    // current draft before acknowledging; an unresponsive UI cannot be killed.
+    let _ = window.eval("window.LinguaRuntime?.prepareUpgrade()");
+}
+#[tauri::command]
+fn take_upgrade_draft(state: State<'_, Upgrade>) -> Option<Value> {
+    state.handoff.lock().ok()?.take()?.get("draft").cloned()
+}
+#[tauri::command]
+fn window_ready(window: WebviewWindow, state: State<'_, Upgrade>) {
+    state.ready.store(true, Ordering::Release);
+    instance::clear_window_state(&state.directory);
+    if upgrade_pending(&state) { prepare_upgrade(&window); }
+    else { focus_window(&window); }
+}
+#[tauri::command]
+fn finish_upgrade(window: WebviewWindow, state: State<'_, Upgrade>, runtime: State<'_, Runtime>, draft: Value) -> Result<(), String> {
+    if !upgrade_pending(&state) { return Err("更新交接已超时，请重新启动新版本".into()); }
+    // Strict allowlist: do not put credentials, form inputs or connection state
+    // into the transient handoff file.
+    let mut clean = serde_json::Map::new();
+    for name in ["source","output","page","note"] {
+        if let Some(value) = draft.get(name).and_then(Value::as_str) {
+            if value.len() > 300_000 { return Err("草稿过大，无法安全交接".into()); }
+            clean.insert(name.to_owned(), Value::String(value.to_owned()));
+        }
+    }
+    let pos = window.outer_position().ok();
+    let size = window.inner_size().ok();
+    let placement = serde_json::json!({
+        "x":pos.map(|p|p.x),"y":pos.map(|p|p.y),
+        "width":size.map(|p|p.width),"height":size.map(|p|p.height),
+        "maximized":window.is_maximized().unwrap_or(false)
+    });
+    let value = serde_json::json!({"placement":placement,"draft":clean});
+    instance::write_state(&state.directory, "window.json", &value).map_err(|e|format!("保存更新交接状态失败：{e}"))?;
+    if !upgrade_pending(&state) {
+        instance::clear_window_state(&state.directory);
+        return Err("更新交接已超时，请重新启动新版本".into());
+    }
+    if let Ok(mut pending) = state.pending.lock() { *pending = None; }
+    if let Ok(streams) = runtime.streams.lock() { for token in streams.values() { token.cancel(); } }
+    // Do not release the owner lock here: it stays held until the old process
+    // has actually exited, including native WebView teardown.
+    window.app_handle().exit(0);
+    Ok(())
+}
+fn restore_placement(window: &WebviewWindow, handoff: &Value) {
+    let p = &handoff["placement"];
+    let Some(x)=p["x"].as_i64().and_then(|n|i32::try_from(n).ok()) else {return;};
+    let Some(y)=p["y"].as_i64().and_then(|n|i32::try_from(n).ok()) else {return;};
+    let Some(w)=p["width"].as_u64().and_then(|n|u32::try_from(n).ok()) else {return;};
+    let Some(h)=p["height"].as_u64().and_then(|n|u32::try_from(n).ok()) else {return;};
+    let monitors=window.available_monitors().unwrap_or_default();
+    let Some(m)=monitors.iter().find(|m| {
+        let a=m.work_area(); let (px,py)=(i64::from(x),i64::from(y));
+        px>=i64::from(a.position.x) && py>=i64::from(a.position.y) &&
+        px<i64::from(a.position.x)+i64::from(a.size.width) &&
+        py<i64::from(a.position.y)+i64::from(a.size.height)
+    }) else {return;};
+    let a=m.work_area();let scale=m.scale_factor();
+    let width=w.min(a.size.width.saturating_sub((16.0*scale).ceil() as u32));
+    let height=h.min(a.size.height.saturating_sub((48.0*scale).ceil() as u32));
+    if width>= (760.0*scale) as u32 && height>= (500.0*scale) as u32 {
+        let _=window.set_size(PhysicalSize::new(width,height));
+        let right=i64::from(a.position.x)+i64::from(a.size.width)-i64::from(width)-(16.0*scale).ceil() as i64;
+        let bottom=i64::from(a.position.y)+i64::from(a.size.height)-i64::from(height)-(48.0*scale).ceil() as i64;
+        let _=window.set_position(PhysicalPosition::new(i64::from(x).min(right).max(i64::from(a.position.x)) as i32,i64::from(y).min(bottom).max(i64::from(a.position.y)) as i32));
+    }
+    if p["maximized"].as_bool()==Some(true) {let _=window.maximize();}
+}
+
 // Native window chrome, move, resize, maximize, minimize and close are owned by the OS.
 fn configure_main_window(window: &WebviewWindow) -> tauri::Result<()> {
     // The native window title must match the product name on every platform.
@@ -134,7 +224,6 @@ fn configure_main_window(window: &WebviewWindow) -> tauri::Result<()> {
     }
     window.center()?;
     window_corners::install(window);
-    window.show()?;
     Ok(())
 }
 
@@ -170,6 +259,16 @@ fn main() {
             return;
         }
     }
+    // OCR workers deliberately bypass the GUI instance lease.
+    let mut owner = match instance::acquire() {
+        Ok(instance::Launch::Primary(owner)) => owner,
+        Ok(instance::Launch::Existing) => return,
+        Err(error) => { eprintln!("Lingua startup: {error}"); std::process::exit(1); }
+    };
+    let handoff = instance::window_state(&owner.directory);
+    let directory = owner.directory.clone();
+    let (tx, rx) = mpsc::sync_channel(8);
+    owner.serve(move |action,deadline| tx.try_send((action,deadline)).is_ok()).expect("Lingua instance listener");
     let http = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
@@ -177,17 +276,55 @@ fn main() {
     let runtime = Runtime { http, streams: Mutex::new(HashMap::new()) };
     tauri::Builder::default()
         .manage(runtime)
-        .setup(|app| {
+        .manage(Upgrade{directory,pending:Mutex::new(None),ready:AtomicBool::new(false),handoff:Mutex::new(handoff)})
+        .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
-                // Never leave a hidden application if a monitor query is unavailable.
-                if let Err(error) = configure_main_window(&window) {
-                    eprintln!("Window setup: {error}");
-                    window.show()?;
+                if let Err(error) = configure_main_window(&window) { eprintln!("Window setup: {error}"); }
+                if let Ok(handoff) = app.state::<Upgrade>().handoff.lock() {
+                    if let Some(value) = handoff.as_ref() { restore_placement(&window,value); }
                 }
             }
+            let handle=app.handle().clone();
+            std::thread::spawn(move || {
+                while let Ok((action,deadline))=rx.recv() {
+                    let app=handle.clone();
+                    let _=handle.run_on_main_thread(move || {
+                        if Instant::now()>=deadline {return;}
+                        let Some(window)=app.get_webview_window("main") else {return;};
+                        let state=app.state::<Upgrade>();
+                        match action {
+                            instance::Action::Activate => { if state.ready.load(Ordering::Acquire) {focus_window(&window);} }
+                            instance::Action::Upgrade => {
+                                if let Ok(mut pending)=state.pending.lock() {*pending=Some(deadline);}
+                                if state.ready.load(Ordering::Acquire) {prepare_upgrade(&window);}
+                            }
+                        }
+                    });
+                }
+            });
+            // A frontend startup failure must not leave an invisible app forever.
+            let handle=app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(6));
+                let app=handle.clone();
+                let _=handle.run_on_main_thread(move || {
+                    if !app.state::<Upgrade>().ready.load(Ordering::Acquire) {
+                        if let Some(window)=app.get_webview_window("main") {focus_window(&window);}
+                    }
+                });
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, ocr_image])
-        .run(tauri::generate_context!())
-        .expect("Lingua desktop runtime");
+        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .build(tauri::generate_context!())
+        .expect("Lingua desktop runtime")
+        .run(|_app, event| {
+            #[cfg(target_os="macos")]
+            if let tauri::RunEvent::Reopen{..}=event {
+                if let Some(window)=_app.get_webview_window("main") {focus_window(&window);}
+            }
+            #[cfg(not(target_os="macos"))]
+            let _=event;
+        });
+    drop(owner);
 }

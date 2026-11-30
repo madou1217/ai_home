@@ -1,7 +1,8 @@
 [package]
 name = "lingua-desktop"
-version = "0.3.0"
+version = "0.4.1"
 edition = "2021"
+rust-version = "1.89"
 build = "build.rs"
 
 [build-dependencies]
@@ -17,3 +18,7 @@ tokio-util = "0.7"
 futures-util = "0.3"
 tempfile = "3"
 arboard = { version = "3", default-features = false }
+
+dirs = "7"
+semver = "1"
+getrandom = "0.3"

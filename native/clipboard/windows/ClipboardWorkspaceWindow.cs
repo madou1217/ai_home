@@ -336,7 +336,7 @@ public sealed class ClipboardWorkspaceWindow : Window
         _searchPill.Child = searchInner;
         rightTools.Children.Add(_searchPill);
 
-        _sortCombo.Width = 92;
+        _sortCombo.Width = 108;
         _sortCombo.Height = 28;
         _sortCombo.FontFamily = LumenFonts.Ui;
         _sortCombo.FontSize = 11.5;
@@ -554,6 +554,7 @@ public sealed class ClipboardWorkspaceWindow : Window
         _searchBox.Foreground = palette.Ink;
         _searchBox.CaretBrush = palette.Ink;
         _searchPlaceholder.Foreground = palette.Muted;
+        LumenComboStyle.Apply(_sortCombo, palette, "排序方式");
 
         _viewTogglePill.Background = palette.SurfaceElevated;
         UpdateViewToggleStyles(palette);

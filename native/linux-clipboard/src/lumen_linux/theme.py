@@ -752,6 +752,51 @@ button.lumen-orbit-launch,
 button.lumen-orbit-remove {
   background-image: none;
 }
+/* Compact native dropdowns; match the workspace's subdued control palette. */
+window.lumen-window dropdown > button {
+  min-height: 28px;
+  padding: 2px 10px;
+  border-radius: 8px;
+  border: 1px solid #dce2ec;
+  background: #ffffff;
+  color: #202634;
+  box-shadow: none;
+  font-size: 12px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+window.lumen-window dropdown > button:hover {
+  background: #f1f3f7;
+  border-color: #c2cbd9;
+}
+window.lumen-window dropdown popover > contents {
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #dce2ec;
+  padding: 4px;
+}
+window.lumen-window dropdown popover listview row {
+  min-height: 30px;
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+window.lumen-window dropdown popover listview row:selected,
+window.lumen-window dropdown popover listview row:hover {
+  background: #e8edf6;
+  color: #202634;
+}
+window.lumen-window.lumen-dark dropdown > button,
+window.lumen-window.lumen-dark dropdown popover > contents {
+  background: #252c39;
+  color: #e9edf7;
+  border-color: #3b4658;
+}
+window.lumen-window.lumen-dark dropdown > button:hover,
+window.lumen-window.lumen-dark dropdown popover listview row:selected,
+window.lumen-window.lumen-dark dropdown popover listview row:hover {
+  background: #343e50;
+  color: #e9edf7;
+}
+
 """
 
 

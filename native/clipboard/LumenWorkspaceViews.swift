@@ -1391,6 +1391,15 @@ final class LumenSettingsView: NSView {
       left.spacing = 2
       left.translatesAutoresizingMaskIntoConstraints = false
       let control = item.2
+      if let popup = control as? NSPopUpButton {
+        popup.isBordered = true
+        popup.bezelStyle = .rounded
+        popup.controlSize = .regular
+        popup.font = .systemFont(ofSize: 12)
+        popup.lineBreakMode = .byTruncatingTail
+        popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 144).isActive = true
+        popup.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+      }
       control.translatesAutoresizingMaskIntoConstraints = false
 
       row.addSubview(left)

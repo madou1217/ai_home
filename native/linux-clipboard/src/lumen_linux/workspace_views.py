@@ -908,6 +908,7 @@ class SettingsView(Gtk.ScrolledWindow):
 
         server_labels = ["未选择目标服务器"] + [f"{s.label} ({s.endpoint})" for s in store.servers]
         server_dd = Gtk.DropDown.new_from_strings(server_labels)
+        server_dd.set_enable_search(True)
         cur_srv_idx = 0
         for i, srv in enumerate(store.servers):
             if srv.id == store.settings.sync_target_profile_id:

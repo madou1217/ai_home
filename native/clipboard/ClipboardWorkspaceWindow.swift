@@ -236,7 +236,10 @@ final class ClipboardWorkspaceWindow: NSObject,
     sortPopup.target = self
     sortPopup.action = #selector(sortChanged)
     sortPopup.font = .systemFont(ofSize: 11.5)
-    sortPopup.isBordered = false
+    sortPopup.isBordered = true
+    sortPopup.bezelStyle = .rounded
+    sortPopup.controlSize = .small
+    sortPopup.lineBreakMode = .byTruncatingTail
     sortPopup.translatesAutoresizingMaskIntoConstraints = false
 
     viewSegment.segmentCount = 2

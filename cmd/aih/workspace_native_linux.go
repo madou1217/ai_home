@@ -99,7 +99,7 @@ func (t *nativeTTY) authorize(ctx context.Context, r acpclient.PermissionRequest
 	if len(raw) > 32768 {
 		return acpclient.PermissionDecision{Cancelled: true}, nil
 	}
-	answer, err := t.ask(ctx, fmt.Sprintf("\nAGY tool approval\n tool=%q\n title=%q\n input=%q\nType APPROVE to allow once: ", r.ToolCall.Name, r.ToolCall.Title, raw))
+	answer, err := t.ask(ctx, fmt.Sprintf("\nHarness tool approval\n tool=%q\n title=%q\n input=%q\nType APPROVE to allow once: ", r.ToolCall.Name, r.ToolCall.Title, raw))
 	if err != nil || answer != "APPROVE" {
 		return acpclient.PermissionDecision{Cancelled: true}, err
 	}
@@ -112,12 +112,18 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	workspace := fs.String("workspace-id", "", "native enrolled workspace ID")
 	mount := fs.String("mount", "", "existing empty AWS mount directory")
 	account := fs.String("account-home", "", "explicit authorized agent-host account projection")
-	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude, codex or dsh)")
+	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude, codex, dsh or opencode)")
 	dshNode := fs.String("dsh-node", "", "absolute Node executable for DSH")
 	dshEntry := fs.String("dsh-entry", "", "absolute audited DSH package lib/bin.js")
 	dshEffort := fs.String("dsh-effort", "", "advertised DSH reasoning_effort option")
 	dshSession := fs.String("dsh-session-id", "", "explicit persistent DSH controller UUID")
 	dshResume := fs.Bool("dsh-resume", false, "resume exact committed DSH ACP session")
+	opencodeBinary := fs.String("opencode", "", "absolute OpenCode executable (native ACP mode)")
+	opencodeConfigDir := fs.String("opencode-config-dir", "", "explicit OpenCode account config directory (defaults under account home)")
+	opencodeEffort := fs.String("opencode-effort", "", "advertised OpenCode ACP effort/variant")
+	opencodeMode := fs.String("opencode-mode", "", "advertised OpenCode ACP mode/agent, such as build or plan")
+	opencodeControllerID := fs.String("opencode-session-id", "", "AIH controller UUID; actual OpenCode ACP session ID is checkpointed automatically")
+	opencodeResume := fs.Bool("opencode-resume", false, "resume exact committed OpenCode ACP session")
 	codexBinary := fs.String("codex", "", "absolute Codex App Server executable")
 	codexSession := fs.String("codex-session-id", "", "explicit persistent Codex controller UUID")
 	codexResume := fs.Bool("codex-resume", false, "resume only exact committed Codex thread")
@@ -142,7 +148,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
 	fs.Usage = func() {
-		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (ephemeral by default; --pi-session-id UUID enables persistence; --pi-resume resumes an exact committed session).\nDSH: --harness dsh --dsh-node PATH --dsh-entry PATH --model ID (optional --dsh-effort ID; --dsh-session-id UUID enables persistence; --dsh-resume resumes an exact committed ACP session).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (ephemeral by default; --pi-session-id UUID enables persistence; --pi-resume resumes an exact committed session).\nDSH: --harness dsh --dsh-node PATH --dsh-entry PATH --model ID (optional --dsh-effort ID; --dsh-session-id UUID enables persistence; --dsh-resume resumes an exact committed ACP session).\nOpenCode: --harness opencode --opencode PATH --model provider/model (optional --opencode-effort ID, --opencode-mode ID; --opencode-session-id UUID (AIH controller ID) enables persistence; --opencode-resume resumes its exact committed ACP session).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -151,7 +157,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 		return err
 	}
-	if *harness != "agy" && *harness != "pi" && *harness != "claude" && *harness != "codex" && *harness != "dsh" {
+	if *harness != "agy" && *harness != "pi" && *harness != "claude" && *harness != "codex" && *harness != "dsh" && *harness != "opencode" {
 		return errors.New("native harness not registered")
 	}
 	if *harness == "pi" {
@@ -193,6 +199,19 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 	} else if *dshNode != "" || *dshEntry != "" || *dshEffort != "" || *dshSession != "" || *dshResume {
 		return errors.New("--dsh-node and --dsh-entry require --harness dsh")
+	}
+	if *harness == "opencode" {
+		if *opencodeResume && *opencodeControllerID == "" {
+			return errors.New("--opencode-resume requires --opencode-session-id")
+		}
+		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" ||
+			*piBinary != "" || *piProvider != "" || *piSession != "" || *piResume || *claudeBinary != "" || *claudeSession != "" || *claudeResume ||
+			*codexBinary != "" || *codexSession != "" || *codexResume || *dshNode != "" || *dshEntry != "" || *dshEffort != "" || *dshSession != "" || *dshResume ||
+			!filepath.IsAbs(*opencodeBinary) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" || (*opencodeConfigDir != "" && !filepath.IsAbs(*opencodeConfigDir)) {
+			return errors.New("OpenCode ACP requires explicit executable, model, account and mount; other harness-specific flags are not supported")
+		}
+	} else if *opencodeBinary != "" || *opencodeConfigDir != "" || *opencodeEffort != "" || *opencodeMode != "" || *opencodeControllerID != "" || *opencodeResume {
+		return errors.New("OpenCode executable, config and session flags require --harness opencode")
 	}
 	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
@@ -433,6 +452,57 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			cancel()
 			if err != nil {
 				return fmt.Errorf("native DSH turn stopped without replay: %w", err)
+			}
+			fmt.Fprintln(runtime.stderr, "\n[stop=end_turn]")
+		}
+	}
+	if *harness == "opencode" {
+		resolved, err := validateNativeState(*mount, *state)
+		if err != nil {
+			return err
+		}
+		tty, err := openNativeTTY()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		session, err := remoteworkspace.StartNativeOpenCode(runCtx, client, remoteworkspace.NativeOpenCodeConfig{
+			Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *opencodeBinary, ConfigDir: *opencodeConfigDir,
+			Model: *model, Effort: *opencodeEffort, Mode: *opencodeMode, ExecStateDir: resolved, RecoverJobs: *recoverJobs,
+			ControllerID: *opencodeControllerID, ResumeSession: *opencodeResume, Approve: tty.approve, Authorize: tty.authorize,
+			Output: runtime.stdout, Diagnostics: runtime.stderr,
+		})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, session.Close())
+			printNativeMountStats(runtime.stderr, session.Watch)
+		}()
+		if *opencodeControllerID == "" {
+			fmt.Fprintln(runtime.stderr, "Native OpenCode ACP authority session (ephemeral); type /exit to close.")
+		} else {
+			fmt.Fprintf(runtime.stderr, "Native OpenCode ACP persistent controller %s; type /exit to close.\n", *opencodeControllerID)
+		}
+		for {
+			prompt, err := tty.ask(session.Context(), "\nopencode> ")
+			if errors.Is(err, io.EOF) || runCtx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if prompt == "/exit" {
+				return nil
+			}
+			if strings.TrimSpace(prompt) == "" {
+				continue
+			}
+			turn, cancel := context.WithTimeout(runCtx, 30*time.Minute)
+			err = session.Prompt(turn, prompt)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("native OpenCode turn stopped without replay: %w", err)
 			}
 			fmt.Fprintln(runtime.stderr, "\n[stop=end_turn]")
 		}

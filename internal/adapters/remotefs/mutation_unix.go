@@ -30,6 +30,7 @@ type Mutator struct {
 	mu             sync.Mutex
 	root           *os.Root
 	rootInfo       os.FileInfo
+	lease          *os.File
 	quarantine     *os.Root
 	quarantineInfo os.FileInfo
 	log            *journal.Journal
@@ -99,18 +100,25 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		root.Close()
 		return nil, fs.ErrInvalid
 	}
+	lease, err := acquireAuthorityLease(root, rootInfo)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
 	log, err := journal.Open(ctx, stateDir, workspaceID, identity)
 	if err != nil {
+		lease.Close()
 		root.Close()
 		return nil, err
 	}
 	q, qInfo, err := openQuarantine(stateDir)
 	if err != nil {
 		log.Close()
+		lease.Close()
 		root.Close()
 		return nil, err
 	}
-	return &Mutator{root: root, rootInfo: rootInfo, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
+	return &Mutator{root: root, rootInfo: rootInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
 }
 func (m *Mutator) Close() error {
 	m.mu.Lock()
@@ -122,7 +130,7 @@ func (m *Mutator) Close() error {
 		_ = w.file.Close()
 	}
 	m.writers = nil
-	err := errors.Join(m.root.Close(), m.quarantine.Close(), m.log.Close())
+	err := errors.Join(m.root.Close(), m.quarantine.Close(), m.log.Close(), m.lease.Close())
 	m.root = nil
 	return err
 }

@@ -10,9 +10,11 @@ import (
 // after each authenticated session; it must not block. Session tokens are
 // retained only in Config and the existing OnSession persistence hook.
 type SuperviseOptions struct {
-	OnReady    func(Session)
-	MinBackoff time.Duration
-	MaxBackoff time.Duration
+	OnReady     func(Session)
+	OnRetry     func(error, time.Duration)
+	NoReconnect bool
+	MinBackoff  time.Duration
+	MaxBackoff  time.Duration
 }
 
 // Supervise owns Dial/Serve/Close and reconnects with the same enrolled
@@ -52,8 +54,11 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !established || p.IsPermanent(p.ErrorCode(err)) {
+		if options.NoReconnect || !established || p.IsPermanent(p.ErrorCode(err)) {
 			return err
+		}
+		if options.OnRetry != nil {
+			options.OnRetry(err, delay)
 		}
 		timer := time.NewTimer(delay)
 		select {

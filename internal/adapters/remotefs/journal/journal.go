@@ -136,6 +136,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS operation_reconciliation (id TEXT PRIMARY KEY, prior_state TEXT NOT NULL, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, acknowledged_ns INTEGER NOT NULL)",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
 			tx.Rollback()
@@ -234,7 +235,7 @@ func (j *Journal) BeginWithEvidence(ctx context.Context, id, operation string, p
 		return decision, err
 	}
 	var blocked int
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE state IN ('intent','ambiguous'))").Scan(&blocked); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations o WHERE o.state IN ('intent','ambiguous') AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=o.id))").Scan(&blocked); err != nil {
 		return decision, err
 	}
 	if blocked != 0 {
@@ -270,7 +271,7 @@ func (j *Journal) Finish(ctx context.Context, ticket Ticket, state State, result
 	if len(raw) > maxResult {
 		return errors.New("mutation result exceeds limit")
 	}
-	res, err := j.db.ExecContext(ctx, "UPDATE operations SET state=?,result=?,updated_ns=? WHERE id=? AND fingerprint=? AND state='intent'", state, raw, time.Now().UnixNano(), ticket.id, ticket.fingerprint)
+	res, err := j.db.ExecContext(ctx, "UPDATE operations SET state=?,result=?,updated_ns=? WHERE id=? AND fingerprint=? AND state='intent' AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=operations.id)", state, raw, time.Now().UnixNano(), ticket.id, ticket.fingerprint)
 	if err != nil {
 		return err
 	}

@@ -31,6 +31,8 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	}
 	action := strings.ToLower(strings.TrimSpace(arguments[1]))
 	switch action {
+	case "recovery":
+		return true, runWorkspaceRecovery(ctx, arguments[2:], runtime)
 	case "connect", "ls", "list", "revoke", "enroll", "status", "approvals":
 	case "__job-runner":
 		if len(arguments) < 3 || strings.TrimSpace(arguments[2]) == "" {
@@ -246,61 +248,17 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 			})
 		},
 	}
-	dial := func() (*connectorclient.Connector, error) {
-		return connectorclient.Dial(connectCtx, config)
+	err = connectorclient.Supervise(connectCtx, config, connectorclient.SuperviseOptions{
+		NoReconnect: options.noReconnect,
+		OnReady:     func(session connectorclient.Session) { printWorkspaceConnected(runtime.stdout, session) },
+		OnRetry: func(err error, delay time.Duration) {
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] workspace disconnected: %v; reconnecting in %s\n", err, delay.Round(time.Millisecond))
+		},
+	})
+	if connectCtx.Err() != nil {
+		return cliExitCode{code: 130}
 	}
-	connector, err := dial()
-	if err != nil {
-		if connectCtx.Err() != nil {
-			return cliExitCode{code: 130}
-		}
-		return workspaceCLIError(err)
-	}
-	defer func() {
-		if connector != nil {
-			connector.Close()
-		}
-	}()
-	printWorkspaceConnected(runtime.stdout, connector.Session())
-	attempts := 0
-	for {
-		serveErr := connector.Serve(connectCtx)
-		if connectCtx.Err() != nil {
-			return cliExitCode{code: 130}
-		}
-		connector.Close()
-		if workspacePermanent(serveErr) {
-			return workspaceCLIError(serveErr)
-		}
-		if options.noReconnect {
-			return workspaceCLIError(serveErr)
-		}
-		attempts++
-		delay := workspaceBackoff(attempts)
-		_, _ = fmt.Fprintf(runtime.stderr, "[aih] workspace disconnected: %v; reconnecting in %s\n", serveErr, delay.Round(time.Second))
-		select {
-		case <-connectCtx.Done():
-			return cliExitCode{code: 130}
-		case <-time.After(delay):
-		}
-		config.Token = connector.Session().SessionToken
-		config.WorkspaceID = connector.Session().WorkspaceID
-		config.ConnectorID = connector.Session().ConnectorID
-		next, dialErr := dial()
-		if dialErr != nil {
-			if connectCtx.Err() != nil {
-				return cliExitCode{code: 130}
-			}
-			if workspacePermanent(dialErr) {
-				return workspaceCLIError(dialErr)
-			}
-			_, _ = fmt.Fprintf(runtime.stderr, "[aih] reconnect failed: %v\n", dialErr)
-			continue
-		}
-		connector = next
-		attempts = 0
-		printWorkspaceConnected(runtime.stdout, connector.Session())
-	}
+	return workspaceCLIError(err)
 }
 
 func runWorkspaceList(ctx context.Context, client *connectorapi.Client, options workspaceOptions, runtime commandRuntime) error {
@@ -468,6 +426,7 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")
 	_, _ = fmt.Fprintln(output, "  aih workspace approvals ls|approve|deny <workspaceId> [approvalId] [--server <profile>] [--json]")
+	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")
 	_, _ = fmt.Fprintln(output, "  connect 只暴露显式选中的本地目录；不启动任何 Provider、模型或 Agent。")
 	_, _ = fmt.Fprintln(output, "  --code 使用一次性 enrollment code；不传时复用本机保存的会话，首次运行自动创建 enrollment。")

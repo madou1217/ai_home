@@ -461,3 +461,41 @@ force-push, or history rewrite was performed.
 - Scoped self-review fallback; no production deployment. Local build and
   actual synthetic AWS/Mac live test passed. Keep arbitrary concurrent
   namespace writers, production lifecycle, and platform expansion gated.
+
+## 2026-11-30 — native command bridge and recovery acceptance
+
+- Actual AWS AGY `run_command` is intercepted by an explicitly installed
+  workspace PreToolUse hook. Its trusted AWS-side helper consumes one-use,
+  expiring command tickets on a private Unix socket. Newline framing is
+  consumed before detecting helper disconnect. Mac-side exact approval remains
+  mandatory; no approval override. Actual denied preflight followed by approved
+  `uname -s`, one Mac RPC, Darwin result and AGY end_turn verified in
+  agy-hook-framed.log (AGY_NATIVE_TERMINAL_ROUTING_PASS).
+- This is an experimental sync command bridge, not an OS sandbox or universal
+  interception guarantee. Installer owns workspace hook lifecycle, must not
+  overwrite existing hooks; persistent/async tool routing and missing-hook
+  enforcement remain release gates.
+- Windows AMD64 real host ran the compiled RemoteFS read probe with SHA-256
+  binary verification; metadata, random read, EOF, path escape and read limit
+  checks passed. Windows write authority is not enabled. Ubuntu 26.04 x86_64
+  real host ran mutation and connector live binaries with matching hashes;
+  both returned success. Separate Ubuntu Desktop and Win10 guests are not
+  accepted by these host results.
+- Root directory inode advisory exclusive lease rejects competing RemoteFS
+  writers even across state directories and symlink aliases. Actual independent
+  processes on Mac and Linux x86_64: second writer denied, SIGKILL of holder,
+  journal reopened (AUTHORITY_LEASE_LIVE_OK). It does not lock arbitrary local
+  editors or overlapping subtrees.
+- Standard workspace connect now uses Supervisor; failed redial cannot resume
+  a closed Connector. No-reconnect remains explicit.
+- Local offline `workspace recovery inspect/ack` uses the exclusive lease and
+  current observation digest. Immutable acknowledgement records preserve original
+  uncertain outcome and never replay it. Actual crash after fsync, changed
+  local bytes, stale observation rejection, explicit acknowledgement, duplicate
+  rejection, unchanged original bytes and successful new write verified
+  (RECOVERY_OPERATOR_LIVE_OK). No automatic quarantine deletion.
+- Self-review fallback, scoped commits, no production deployment. Full OS
+  sandbox, hook lifecycle integration, arbitrary local writer races, complete
+  inotify behavior, audited retention cleanup, guest verification and same-workload
+  VS Code Remote SSH comparison remain open. New evidence supersedes earlier
+  negative native command/edit and host-platform status above.

@@ -12,7 +12,7 @@ func (j *Journal) Pending(ctx context.Context) ([]Outcome, error) {
 	const limit = 16
 	rows, err := j.db.QueryContext(ctx, `SELECT o.id,o.operation,o.state,o.result,COALESCE(e.evidence,CAST('null' AS BLOB))
 		FROM operations o LEFT JOIN operation_evidence e ON e.id=o.id
-		WHERE o.state IN ('intent','ambiguous') ORDER BY o.created_ns,o.id LIMIT 17`)
+		WHERE o.state IN ('intent','ambiguous') AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=o.id) ORDER BY o.created_ns,o.id LIMIT 17`)
 	if err != nil {
 		return nil, err
 	}

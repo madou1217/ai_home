@@ -29,11 +29,12 @@ type Observation struct {
 	RangeBytes    int              `json:"rangeBytes,omitempty"`
 }
 type PendingMutation struct {
-	Quarantine   *Observation    `json:"quarantine,omitempty"`
-	Outcome      journal.Outcome `json:"outcome"`
-	Source       Observation     `json:"source"`
-	Destination  *Observation    `json:"destination,omitempty"`
-	RangeMatches bool            `json:"rangeMatches"`
+	Quarantine        *Observation    `json:"quarantine,omitempty"`
+	Outcome           journal.Outcome `json:"outcome"`
+	Source            Observation     `json:"source"`
+	Destination       *Observation    `json:"destination,omitempty"`
+	RangeMatches      bool            `json:"rangeMatches"`
+	ObservationSHA256 string          `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
 	RequiresReconciliation bool `json:"requiresReconciliation"`
 }
@@ -43,6 +44,9 @@ type PendingMutation struct {
 func (m *Mutator) InspectUnresolved(ctx context.Context) ([]PendingMutation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.inspectUnresolvedLocked(ctx)
+}
+func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutation, error) {
 	if !m.rootValid() {
 		return nil, stale()
 	}
@@ -59,6 +63,7 @@ func (m *Mutator) InspectUnresolved(ctx context.Context) ([]PendingMutation, err
 		var e recoveryEvidence
 		if err := json.Unmarshal(item.Evidence, &e); err != nil || !validPath(e.Path) || e.Path == "." || e.ParentIdentity == "" {
 			ob.Source.Status = "evidence_unavailable"
+			ob.ObservationSHA256 = observationDigest(ob)
 			out = append(out, ob)
 			continue
 		}
@@ -83,6 +88,7 @@ func (m *Mutator) InspectUnresolved(ctx context.Context) ([]PendingMutation, err
 			dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0)
 			ob.Destination = &dst
 		}
+		ob.ObservationSHA256 = observationDigest(ob)
 		out = append(out, ob)
 	}
 	return out, nil
@@ -163,4 +169,36 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int)
 	out.RangeSHA256 = hex.EncodeToString(sum[:])
 	out.RangeBytes = n
 	return out
+}
+
+func observationDigest(item PendingMutation) string {
+	item.ObservationSHA256 = ""
+	raw, _ := json.Marshal(item)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// AcknowledgeUnresolved never mutates project bytes or asserts causality.
+// Use only from an offline operator process with the exclusive root lease.
+// A changed observation or any open write descriptor forces another review.
+func (m *Mutator) AcknowledgeUnresolved(ctx context.Context, id, digest, note string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.poisoned || len(m.writers) != 0 {
+		return errors.New("close the active write plane and reopen offline for reconciliation")
+	}
+	items, err := m.inspectUnresolvedLocked(ctx)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.Outcome.ID != id {
+			continue
+		}
+		if item.ObservationSHA256 != digest {
+			return errors.New("observation changed; inspect again")
+		}
+		return m.log.AcknowledgeUncertain(ctx, id, digest, note)
+	}
+	return errors.New("operation is not pending reconciliation")
 }

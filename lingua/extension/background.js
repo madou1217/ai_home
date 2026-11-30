@@ -1,6 +1,6 @@
 /* Independent MV3 runtime. No historical extension code or shared credential injection. */
 const api=globalThis.chrome||globalThis.browser;
-const defaults={enabled:true,auto:false,mode:'双语对照',target:'简体中文',floating:true,context:true,selection:true,selectionTrigger:'选中文字后显示按钮',selectionDelay:300,selectionMax:5000,selectionCopy:false,input:false,inputTarget:'English',inputConfirm:true,subtitle:false,subtitleMode:'双语字幕',subtitleSize:'中',position:'段落下方',style:'左侧细线',color:'#465ce5',fontSize:100,viewport:true,dynamic:true,skipCode:true,skipInput:true,skipSelectors:'pre, code, [contenteditable], .notranslate',concurrency:3,timeout:60,retries:2,cache:true,cacheDays:7,maxChars:12000,privacy:true};
+const defaults={enabled:true,auto:false,mode:'双语对照',target:'简体中文',floating:true,context:true,selection:true,selectionTrigger:'选中文字后显示按钮',selectionDelay:300,selectionMax:5000,selectionTarget:'跟随默认语言',selectionOriginal:true,selectionFont:14,selectionPosition:'自动避让',selectionContext:true,selectionCopy:false,input:false,inputTarget:'English',inputConfirm:true,subtitle:false,subtitleMode:'双语字幕',subtitleSize:'中',position:'段落下方',style:'左侧细线',color:'#465ce5',fontSize:100,viewport:true,dynamic:true,skipCode:true,skipInput:true,skipSelectors:'pre, code, [contenteditable], .notranslate',concurrency:3,timeout:60,retries:2,cache:true,cacheDays:7,maxChars:12000,privacy:true};
 const lang={'简体中文':'zh-Hans','繁體中文':'zh-Hant','English':'en','日本語':'ja','한국어':'ko','Français':'fr','Deutsch':'de','Español':'es'};
 const active=new Map(),queue=[],memory=new Map();let inFlight=0,cacheBytes=0;
 const local=api.storage.local;
@@ -56,12 +56,14 @@ async function translate(message,sender){
   if(!c.enabled)throw new Error('Lingua 扩展已停用');
   if(!trusted&&(!sender.tab||sender.tab.incognito||matchingRule(rules,url)?.action==='从不翻译'||c.privacy&&protectedPage(url)))throw new Error('当前页面受隐私规则保护');
   const op=['selection','page','replace','batch'].includes(message.operation)?message.operation:'selection';
+  if(!trusted&&op==='selection'&&!c.selection)throw new Error('划词翻译已停用');
   const text=typeof message.text==='string'?message.text:'';
   const limit=Math.min(40000,Math.max(500,Number(c.maxChars)||12000),op==='selection'?Math.max(100,Number(c.selectionMax)||5000):40000);
   if(!text.trim()||Array.from(text).length>limit)throw new Error('文本为空或超过允许的翻译长度');
-  const target=lang[message.target]||lang[c.target]||'zh-Hans';
+  const selectedTarget=op==='selection'&&lang[c.selectionTarget]?c.selectionTarget:(message.target||c.target);
+  const target=lang[selectedTarget]||lang[c.target]||'zh-Hans';
   const {linguaConnection}=await local.get('linguaConnection'),conn=validateConnection(linguaConnection);
-  const body={text,source:'auto',target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+(message.target||c.target)))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
+  const body={text,source:'auto',target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
   const cacheKey=c.cache?await digest(JSON.stringify([conn.endpoint,body])):'';
   const hit=cacheKey&&memory.get(cacheKey);if(hit?.expires>Date.now())return {text:hit.text,cached:true};
   const prefix=sender.tab?String(sender.tab.id)+':': 'extension:';
@@ -84,12 +86,10 @@ async function translate(message,sender){
 }
 async function menus(){
   const {config}=await preferences();await api.contextMenus.removeAll();
-  if(config.enabled&&config.context){
-    api.contextMenus.create({id:'lingua-selection',title:'Lingua · 翻译选中文字',contexts:['selection']});
-    api.contextMenus.create({id:'lingua-page',title:'Lingua · 翻译 / 还原网页',contexts:['page']});
-  }
+  if(config.enabled&&config.selection&&config.selectionContext)api.contextMenus.create({id:'lingua-selection',title:'Lingua · 翻译选中文字',contexts:['selection']});
+  if(config.enabled&&config.context)api.contextMenus.create({id:'lingua-page',title:'Lingua · 翻译 / 还原网页',contexts:['page']});
 }
-api.runtime.onInstalled.addListener(()=>void menus().catch(()=>{}));
+api.runtime.onInstalled.addListener(details=>{void menus().catch(()=>{});if(details.reason==='install')void api.runtime.openOptionsPage().catch(()=>{});});
 api.runtime.onStartup?.addListener(()=>void menus().catch(()=>{}));
 api.contextMenus.onClicked.addListener((info,tab)=>{if(!tab?.id)return;void api.tabs.sendMessage(tab.id,{type:info.menuItemId==='lingua-selection'?'lingua:select-command':'lingua:toggle-page',text:info.selectionText||''}).catch(()=>{});});
 api.commands?.onCommand.addListener(async command=>{const [tab]=await api.tabs.query({active:true,currentWindow:true});if(tab?.id)void api.tabs.sendMessage(tab.id,{type:command==='translate-selection'?'lingua:select-command':'lingua:toggle-page'}).catch(()=>{});});

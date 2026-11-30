@@ -39,9 +39,9 @@
       if(!S.routes.length&&Array.isArray(serviceSettings.settings?.routes)){
         S.routes=serviceSettings.settings.routes.filter(r=>r.enabled!==false&&r.provider==='aih-gateway').sort((a,b)=>a.priority-b.priority).map(r=>catalog.find(p=>p.model===r.model&&(!r.modelProvider||r.modelProvider===p.provider))?.name).filter(Boolean);
       }
-      connectionState('AIH Server 已连接',true);if(page==='translate'||page==='providers')render();
+      connectionState('AIH Server 已连接',true);if(['translate','providers','extension','selection'].includes(page))render();
       if(show)toast('已读取 '+catalog.length+' 个模型');
-    }catch(error){connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+error.message);if(page==='providers')render();}
+    }catch(error){connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+error.message);if(['providers','extension','selection'].includes(page))render();}
     finally{refreshing=false;}
   }
   function renderOutput(){
@@ -117,11 +117,9 @@
     try{const data=await transport.request('providers',{provider:p.id,config});providers=data.providers||providers;closeModal();render();toast('服务配置已保存');await refresh();}catch(e){toast('保存失败：'+e.message);}
   }
   function configChanged(){if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
-  function openExtension(){if(transport.extension)return chrome.runtime.openOptionsPage();modal('连接浏览器扩展','<p class="muted">安装 Lingua 浏览器扩展后，在扩展的选项页面中连接相同的 AIH Server。网页与桌面暂不自动写入扩展存储，可通过导出和导入配置同步。</p>',button('导出配置','exportConfig()','download','primary'));}
+  function openExtension(){go('extension');S.extTab='general';render();}
   function clearCache(){if(transport.extension)return chrome.runtime.sendMessage({type:'lingua:clear-cache'}).then(r=>{if(!r?.ok)throw new Error(r?.error||'清除失败');toast('译文缓存已清除')}).catch(e=>toast(e.message));toast('工作台不保存独立的请求缓存');}
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
-  const previousExt=originalViews.extension;
-  originalViews.extension=()=>previousExt().replace('Chrome / Edge / Firefox · 设计原型',transport.extension?'浏览器扩展 · 当前客户端':'Chrome / Edge · Firefox 待验证').replace('未连接</span>',(transport.extension?'本扩展已加载':'需在扩展内连接')+'</span>').replace('所有设置仅写入本地原型，不会实际修改已安装的浏览器扩展。',transport.extension?'修改后保存至扩展本机配置；未支持功能会标注。':'桌面与网页的配置可导出后导入扩展。').replace('原型仅保存连接偏好。','连接地址在服务连接中管理。').replace('OpenAI 兼容 API Base URL。','AIH Server 地址；通过连接服务设置。').replace("toast('原型未建立真实翻译缓存')","clearCache()");
   connectExtension=openExtension;
   const prevSettings=originalViews.settings;
   originalViews.settings=()=>prevSettings()+sc('服务连接','真实翻译请求通过 AIH Server。',row('服务状态',ready?'已连接':'未连接',button('连接服务','openConnection()','plug')));
@@ -177,7 +175,7 @@
   }
   async function boot(){
     try{await transport.init();if(transport.extension){const saved=await chrome.storage.local.get('linguaPreferences');const prefs=saved.linguaPreferences;if(prefs){S.config={...defaults.config,...prefs.config};S.rules=Array.isArray(prefs.rules)?prefs.rules:[];S.glossary=Array.isArray(prefs.glossary)?prefs.glossary:[];S.theme=prefs.theme||S.theme;motionChoice=prefs.motion||motionChoice;}}}catch(e){toast('初始化失败：'+e.message);}
-    let firstPage=transport.extension?'extension':'translate';
+    let firstPage=transport.extension?(location.hash==='#selection'?'selection':'extension'):'translate';
     if(transport.native){
       try{const draft=await transport.invoke('take_upgrade_draft');if(draft){
         src=typeof draft.source==='string'?draft.source:'';
@@ -195,6 +193,7 @@
     }
     await refresh();
   }
-  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade};
+  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,isReady:()=>ready};
+  if(transport.extension)chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.linguaPreferences?.newValue){const p=changes.linguaPreferences.newValue;S.config={...defaults.config,...p.config};S.rules=Array.isArray(p.rules)?p.rules:[];S.glossary=Array.isArray(p.glossary)?p.glossary:[];if(['selection','extension'].includes(page))render();}});
   boot();
 })();

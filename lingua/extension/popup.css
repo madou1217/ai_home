@@ -3,3 +3,5 @@
 
 :root{--fast:140ms;--normal:230ms;--ease-in:cubic-bezier(.4,0,.8,.2);--soft:#edf0ff}:root[data-motion=reduced]{--fast:60ms;--normal:90ms}:root[data-motion=off]{--fast:0ms;--normal:0ms}@media(prefers-color-scheme:dark){:root{--soft:#303b5c;--scroll-thumb:#4b5668;--scroll-hover:#687589}}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes back-out{to{opacity:0}}
+
+#selection{margin-bottom:7px}\n

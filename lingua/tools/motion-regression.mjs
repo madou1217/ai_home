@@ -17,7 +17,7 @@ try{
  await nav('偏好设置').click();await p.locator('[data-lingua-change="changeMotion(this.value)"]').selectOption('full');await p.waitForTimeout(400);
  await nav('文本翻译').click();await p.waitForTimeout(400);
  const measure=async(interval,n)=>p.evaluate(async({interval,n})=>{
-   const seq=['history','glossary','extension','settings','files','ocr','translate'];
+   const seq=['history','selection','glossary','extension','settings','files','ocr','translate'];
    let max=0,frames=[],last=performance.now(),stop=false,clickTimes=[];
    const frame=t=>{frames.push(t-last);last=t;if(!stop)requestAnimationFrame(frame)};requestAnimationFrame(frame);
    for(let i=0;i<n;i++){const start=performance.now();document.querySelector('.nav[data-page="'+seq[i%seq.length]+'"]').click();clickTimes.push(performance.now()-start);max=Math.max(max,document.querySelectorAll('.page-exit-layer').length);await new Promise(r=>setTimeout(r,interval))}
@@ -25,7 +25,7 @@ try{
    frames=frames.slice(1).sort((a,b)=>a-b);
    return {interval,max,layers:document.querySelectorAll('.page-exit-layer').length,heading:document.querySelector('#page h1').textContent,frames:frames.length,frameP95:frames[Math.floor(frames.length*.95)],worstFrame:Math.max(...frames),clickP95:clickTimes.sort((a,b)=>a-b)[Math.floor(clickTimes.length*.95)]}
  },{interval,n});
- const normal=await measure(440,14),rapid=await measure(24,35);
+ const normal=await measure(440,16),rapid=await measure(24,40);
  check('normal navigation no stale layers',normal.max<=1&&normal.layers===0&&normal.heading==='文本翻译',normal);
  check('stress navigation no stale layers',rapid.max<=1&&rapid.layers===0&&rapid.heading==='文本翻译',rapid);
  await p.locator('.searchbtn').click();await p.waitForTimeout(70);await p.keyboard.press('Escape');await p.waitForTimeout(55);await p.keyboard.press('Control+k');await p.waitForTimeout(400);
@@ -33,7 +33,7 @@ try{
  await p.keyboard.press('Escape');await p.waitForTimeout(380);
  check('modal exit releases focus/inert',await p.locator('#overlay').evaluate(e=>e.classList.contains('hidden'))&&await p.locator('.app').evaluate(e=>!e.inert),await p.evaluate(()=>document.activeElement?.className));
  await nav('浏览器扩展').click();await p.waitForTimeout(380);
- for(const tab of ['网页翻译','高级','划词','常规','输入框','视频字幕','网站规则','网页翻译']){await p.locator('.tabs button').filter({hasText:tab}).first().click();await p.waitForTimeout(45)}
+ for(const tab of ['网页翻译','高级','安装与连接','输入框','视频字幕','网站规则','网页翻译']){await p.locator('.tabs button').filter({hasText:tab}).first().click();await p.waitForTimeout(45)}
  await p.waitForTimeout(400);
  const tabs=await p.evaluate(()=>{const a=document.querySelector('.tabs .active'),i=document.querySelector('.tabs .motion-indicator');return {active:a?.textContent,delta:a&&i?Math.abs(a.getBoundingClientRect().left-i.getBoundingClientRect().left):999,indicators:document.querySelectorAll('.tabs .motion-indicator').length}});
  check('tab indicator settles',tabs.delta<1&&tabs.indicators===1,tabs);

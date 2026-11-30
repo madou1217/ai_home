@@ -70,3 +70,9 @@
 - WireGuard adapter 由可信 resolver 指定 wg、真实接口名（Mac 实际 utunN）与 peer 公钥；wg allowed-ips 最长前缀映射，接口绑定（Darwin IP_BOUND_IF/IPV6_BOUND_IF、Linux SO_BINDTODEVICE）、实际 remote socket 及近期 peer 握手；前后检查 peer mapping。读取权限或接口绑定失败即拒绝，无 sudo、无路由修改。Windows 暂拒绝绑定。该证据不区分 native UDP 与 WG-over-SSH，不声称物理直连。
 - CLI path-add-overlay / probe-overlay 明确注册 mode 和传输、使用本地提供的 binary/socket/interface/peer selector；仍由节点公钥 mTLS 与服务策略校验，不写入生产 plugin 配置。此处尚未连接 pluginhost 的自动发现/resolver，未在运行 AIH 中部署。
 - Mac 主 daemon Running / 1 online peer，第二 socket status timeout，wg show interfaces 为空；真实 CLI/Go 包编译、Linux amd64 与 Windows amd64 adapter 交叉编译、go vet 通过。overlay-check.log 的 6 个 PASS 是真实 daemon peer 映射/系统接口负向检查，race detector 无报告。无真实已认证 overlay 数据交换，禁止把负例当成正向验收。继续需要第二台设备、受控 peer listener 与 WG 管理员启停。
+
+
+## P4 周期性认证探测
+- WatchProbes 仅探测用户明确列举的 1–8 条不可变候选路径（同节点、服务、允许模式）；每周期重验信任和全部候选，单路径预算 18 秒、5–600 秒间隔、1–1000 周期，不重叠。只有 TCP 建连不可达可继续观察；认证、路径证据、策略或应用挑战失败立即退出。取消/输出失败退出，无常驻后台服务。
+- ProbeSample reachable 仅在实际 mTLS + 随机 32 字节应用挑战成功后报告，区别于连接账本 authenticated；unavailable 表示拨号失败，rejected 表示终止的安全或应用错误。记录总耗时，不宣称 RTT 或带宽。
+- CLI probe-watch 支持明确批准的 TCP 路径并输出 JSON lines，非生产 Health Manager；Go API 允许可信 adapter，当前不自动加载 overlay 配置。真实两独立 CLI 进程、两周期、活/死路径、频率/未知路径拒绝及撤销，6 项 PASS（watch.log），完整 CLI build 与 Go Vet 通过。未修改生产网络。

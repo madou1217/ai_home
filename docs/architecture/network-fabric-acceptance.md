@@ -66,3 +66,9 @@
 - Windows 用户级 DPAPI、NTFS ACL 验证及 LockFileEx 源码提交 861b17d2；amd64/arm64 相关 Go 包交叉编译通过，Mac 真实配对/持久化回归 12 项 PASS（persistence.log，race）；无 Windows 真机，不宣称 DPAPI/ACL/锁通过实机验收。
 - Manager pending 32/active 256 资源门禁及关闭握手等待、显式路径健康排序和 TCP 建连失败回退实现。11 项真实连接/压力探针 PASS（selection.log，race）；真实 SSH 回归 4 项 PASS；新 CLI 全量构建与双进程 probe-any 4 项 PASS（cli-failover.log）；聚焦 go test（无测试文件的包只计编译）/go vet 通过。日志 .test-artifacts/network-fabric-stage3-20261130/。
 - P0 未签名迁移、管理员 WireGuard up/down、跨设备与新版宿主部署仍开放。Mac 当前唯一在线设备；未绕过签名或管理员操作限制。P1 正式 Server 生命周期、WebUI、Windows 真机；P2 现有 overlay adapters；P3–P6 仍有门禁。无独立 reviewer，仅 self-review/plan-check；保留其他 Agent 变更，不 push、不部署。
+
+
+## 2026-11-30：Overlay 与持续健康探测
+- 1ea1df65：Tailscale nc 指定 daemon/peer 及 WireGuard 真实接口绑定、AllowedIPs 和握手检查；显式 CLI。主 Tailscale daemon Running/1 online peer，第二 socket 查询 timeout，WireGuard 无活跃接口；真实负向 6 项 PASS（overlay-check.log，race）；Mac/相关 Linux/Windows amd64 包编译、Go Vet 通过。不声称正向 overlay 传输、Direct/DERP 或 native UDP 验收。
+- WatchProbes / probe-watch：真实独立 CLI 两周期、活/死路径、频率/未知路径拒绝、撤销及清理 6 项 PASS（watch.log）。完整 CLI build、相关包编译、Go Vet 通过。证据 .test-artifacts/network-fabric-overlay-20261130/。
+- 仅 Mac 在线，仍需真实第二台设备与管理员 WG 操作；未迁移未签名制品，不部署或重启生产、不改路由、不 push。无独立 reviewer，self-review/plan-check；不覆盖其他 Agent。

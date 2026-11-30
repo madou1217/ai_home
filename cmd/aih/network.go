@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
@@ -34,6 +35,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   probe-listen <literal-ip:port> [--allow-non-loopback]
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
+  probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
 Stop the foreground listener before editing trust. Only fabric-probe is served.
 Never copy an identity database to another device.`)
 		return err
@@ -46,6 +48,10 @@ Never copy an identity database to another device.`)
 		}
 	case "pair-begin", "path-remove", "probe-dial":
 		if len(args) != 2 {
+			return errInvalidCommand
+		}
+	case "probe-watch":
+		if len(args) < 5 || len(args) > 12 {
 			return errInvalidCommand
 		}
 	case "probe-any":
@@ -176,6 +182,24 @@ Never copy an identity database to another device.`)
 			return err
 		}
 		return out.Encode(map[string]any{"pathId": args[1], "removed": true})
+	case "probe-watch":
+		seconds, err := strconv.Atoi(args[2])
+		if err != nil || seconds < 5 || seconds > 600 {
+			return errInvalidCommand
+		}
+		cycles, err := strconv.Atoi(args[3])
+		if err != nil || cycles < 1 || cycles > 1000 {
+			return errInvalidCommand
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		ids := make([]n.PathID, 0, len(args)-4)
+		for _, v := range args[4:] {
+			ids = append(ids, n.PathID(v))
+		}
+		return d.WatchProbes(ctx, n.Request{Source: m.NodeID(), Target: n.NodeID(args[1]), Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.TCP: true}}, ids, time.Duration(seconds)*time.Second, cycles, func(sample nf.ProbeSample) error { return out.Encode(sample) })
 	case "probe-any":
 		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
 		if err != nil {

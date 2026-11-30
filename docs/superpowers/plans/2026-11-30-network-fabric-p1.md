@@ -1,0 +1,14 @@
+# Network Fabric P1 实施台账
+
+Owner: Network Fabric 专项。P0 仍有迁移与真机验收门禁，P1 基础开发可独立验证，不上线。限定本任务路径。
+
+| ID | 实施 | 状态 |
+|---|---|---|
+| P1-A | Node ID / 持久化 Ed25519 identity / trust CAS epoch | 已实现，本地真实 SQLite 验证 |
+| P1-B | 双向 TLS 1.3 认证、service ALPN、ready ack | 已实现，本地真实 TCP 验证 |
+| P1-C | 运行中本地 trust revoke / epoch 变更关闭连接 | 已实现，实测断开与拒绝重连 |
+| P1-D | 用户确认配对、生产生命周期、单 manager 所有权、Windows 安全存储 | 待实施 |
+| P1-E | Node/Service/Path Registry、统一 Dialer、真实 Adapter 路径证据与 Authorize 接入 | 待实施 |
+| P1-F | 跨设备 mTLS / restart / revoke、隔离与资源限制、正式评审 | 待验收 |
+
+P2 现有传输协议适配 → P3 自主 P2P → P4 QoS/multipath → P5 业务迁移 → P6 生产验证，不能跳过前置契约。验证依据 spec，日志保留于 .test-artifacts。每个逻辑任务 scoped commit，禁止修改 peer 工作区。未取得独立 reviewer，仅明确记录 self-review；本轮不 push 或部署。

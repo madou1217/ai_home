@@ -173,15 +173,21 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	if e != nil {
 		return nil, none, e
 	}
+	// OpenStreamSync consumes a stream ID even if the protocol tag fails.
+	// Charge the connection budget now, separately from business statistics.
+	entry.streams++
 	if supportsBulkHealth(entry.conn) {
 		if e = writeBulkStreamKind(deadline, stream, bulkStreamData); e != nil {
 			stream.CancelRead(0)
 			stream.CancelWrite(0)
+			// A partial tag is a protocol failure, never cache or reuse this
+			// outer connection. Keep the closed entry until task Finish so
+			// no subsequent Dial can reopen the lane within this task.
+			_ = entry.conn.CloseWithError(0, "")
 			return nil, none, e
 		}
 	}
 	entry.active = true
-	entry.streams++
 	p.streams++
 	raw := &muxStreamConn{Stream: stream, conn: entry.conn, release: func() { p.mu.Lock(); entry.active = false; p.mu.Unlock() }}
 	now := time.Now()

@@ -8,10 +8,11 @@ import {
   fetchAuthorizedWebUiResource, resolveActiveTransportTarget, subscribeTransportTargetChange
 } from '@/services/webui-auth-transport';
 import './FabricTopologyPanel.css';
+import FabricOperations from './FabricOperations';
 
-type Peer = { Node: string; State: string; Epoch: number; AllowedServices: Record<string, boolean> | null };
-type Path = { ID: string; Target: string; Service: string; Transport: string; Endpoint: string; Mode: string };
-type Snapshot = { ok: true; nodeId: string; publicKey: string; probeListen: string; peers: Peer[]; paths: Path[] };
+export type Peer = { Node: string; State: string; Epoch: number; AllowedServices: Record<string, boolean> | null };
+export type Path = { ID: string; Target: string; Service: string; Transport: string; Endpoint: string; Mode: string };
+export type Snapshot = { ok: true; nodeId: string; publicKey: string; probeListen: string; clipboardListen?: string; discoveryState?: string; discoveryInterface?: string; peers: Peer[]; paths: Path[] };
 
 function localScope() {
   const t = resolveActiveTransportTarget();
@@ -79,7 +80,7 @@ export default function FabricTopologyPanel() {
       setSnapshot(next);
       if (op === 'pair-begin') setPublicKey('');
       if (op === 'pair-confirm') { setFingerprint(''); setSelected(''); }
-      if (op === 'path-add') { setPathId(''); setEndpoint(''); setTargetNode(''); }
+      if (op === 'path-add' || op === 'path-add-lan') { setPathId(''); setEndpoint(''); setTargetNode(''); }
       if (op === 'probe') {
         const ms = (result as { connectionAndProbeMs?: number }).connectionAndProbeMs;
         setProbeResult('认证探针成功' + (typeof ms === 'number' ? ' · ' + ms + ' ms（连接与挑战总耗时）' : ''));
@@ -135,7 +136,7 @@ export default function FabricTopologyPanel() {
           <div className="fabric-record" key={path.ID}>
             <strong>{path.ID}</strong><code>{path.Endpoint}</code><span>{path.Mode} · {path.Service}</span>
             <code>{path.Target}</code>
-            <Button size="small" disabled={busy || path.Transport !== 'tcp' || path.Service !== 'fabric-probe' || !snapshot.peers.some(p => p.Node === path.Target && p.State === 'trusted')} onClick={() => void request('probe', { pathId: path.ID })}>认证探测</Button>
+            <Button size="small" disabled={busy || !['tcp', 'lan'].includes(path.Transport) || path.Service !== 'fabric-probe' || !snapshot.peers.some(p => p.Node === path.Target && p.State === 'trusted')} onClick={() => void request('probe', { pathId: path.ID })}>认证探测</Button>
             <Popconfirm title="删除该候选路径？" onConfirm={() => void request('path-remove', { pathId: path.ID })}><Button danger size="small" disabled={busy}>删除</Button></Popconfirm>
           </div>
         ))}
@@ -146,6 +147,7 @@ export default function FabricTopologyPanel() {
           <Button disabled={busy || !pathId.trim() || !endpoint.trim() || !snapshot.peers.some(p => p.Node === targetNode.trim() && p.State === 'trusted')} onClick={() => void request('path-add', { pathId: pathId.trim(), nodeId: targetNode.trim(), endpoint: endpoint.trim() })}>登记 TCP 探针路径</Button>
         </div>
         {probeResult ? <InlineNote tone="success">{probeResult}</InlineNote> : null}
+        <FabricOperations snapshot={snapshot} busy={busy} refresh={() => request('snapshot')} />
       </div> : null}
     </SectionCard>
   );

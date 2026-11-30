@@ -42,3 +42,5 @@ P5 clipboard-text 显式单条文本业务切片已接入 Server，真实 3 进�
 Server LAN 发现生命周期、管理扫描及接口绑定探针已实现，真实隔离 Server 8 PASS；跨设备及生产 UI 待验。
 
 P4 Server 显式常驻 TCP Health Manager 与 start/stop/snapshot 已实现，两实际 Server 8 PASS；动态 Overlay、自动恢复、QoS 待实施。
+
+WebUI LAN 发现、Health start/stop、Clipboard 显式选择与目的节点/端点绑定确认完成；真实 Chrome/Server 9+1 PASS。完整前端构建与跨设备、图片文件同步、Overlay 自动 resolver、P2P 协调/Relay/QoS 仍开放。

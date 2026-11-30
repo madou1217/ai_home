@@ -255,6 +255,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(c.Endpoint)
+		// Bind the confirmation to the displayed destination, not a reusable
+		// path identifier alone. DialPath additionally pins the target node.
+		if in.Node != c.Target || in.Endpoint != c.Endpoint {
+			err = n.ErrPath
+			break
+		}
 		if e != nil || !a.Addr().IsLoopback() || c.Service != cr.FabricTextService || c.Transport != "tcp" || c.Mode != n.TCP {
 			err = n.ErrPath
 			break

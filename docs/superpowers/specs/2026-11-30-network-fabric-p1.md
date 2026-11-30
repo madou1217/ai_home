@@ -118,3 +118,8 @@
 ## P4 Server 常驻健康管理
 - 管理 health-start/stop、GET health；仅显式选定已登记、已授权私有/loopback TCP probe 路径，5–600 秒周期，最多 8 个记录（包括终止记录，需 stop 清除），无自动启动或恢复。单 worker 不重叠，信任 epoch/完整候选变化或非拨号失败停止；60 秒证据过期不显示，撤销后读取立即隐藏旧观测并取消任务。stop 等待 worker，Server shutdown 等待所有 worker。无后台 Overlay/LAN 自动重试或业务数据发送。
 - 两个实际隔离 Server、两周期活/死路径、鉴权与重复启动拒绝、停止、撤销及删除、退出 8 PASS（server-health.log），完整 Server build/Go Vet 通过。信任变更检查在周期边界及结果读取时执行，未声称分布式即时撤销或持久化 health。
+
+## Server LAN / Health / Clipboard WebUI 操作闭环
+- FabricTopologyPanel 增加 FabricOperations，沿用本机管理鉴权与 scope，局域网发现仅显示签名候选、显式待配对、独立指纹确认；授权后手工登记 LAN 路径。TCP 监测需手工 start/stop，显示历史采样及时间，不宣称实时在线。
+- Clipboard 独立授权、专用路径、按需读取本机文本历史并选择单条记录，确认弹窗展示目标 Node ID/endpoint/bytes，发送必须提交 nodeId/endpoint 与当前路径一致；服务端同时保持 mTLS 节点 pin。旧实验 API 仅传 pathId/itemId/confirmSend 不再足够。目标路径 ID 重用不能将确认转移到其他节点。现有 Clipboard 同步与系统粘贴不变，仍仅 loopback。
+- 真实 Chrome + 两隔离实际 AIH Server：LAN 扫描、健康启动/采样/停止、发送前确认、合成文本实际入库、视觉约束及远端 scope 清理 9 PASS；新增错误目标拒绝 1 PASS，最终运行 exit 0（ui-browser-destination-bound.log）。首次功能通过但临时浏览器目录清理失败，第二次选择器尚未加载导致等待超时，调整测试清理和等待后复验通过，失败日志保留。组件 ESLint、隔离 esbuild、完整 Go Server build/vet PASS。全项目 tsc 仍为其他模块错误，无新增组件诊断；没有完整 WebUI 生产构建或部署。

@@ -12,17 +12,25 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db      *sql.DB
+	lease   *os.File
+	mu      sync.Mutex
+	manager bool
+	closed  bool
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS device_identity (id INTEGER PRIMARY KEY CHECK(id=1), private_key BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS peer_trust (node_id TEXT PRIMARY KEY, record BLOB NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>0));
+CREATE TABLE IF NOT EXISTS path_candidates (id TEXT PRIMARY KEY, record BLOB NOT NULL);
 `
 
 // Open accepts a dedicated private directory. Windows is intentionally denied
@@ -41,6 +49,16 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("network identity directory must be private")
 	}
+	lease, err := acquireLease(root, info)
+	if err != nil {
+		return nil, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			lease.Close()
+		}
+	}()
 	path := filepath.Join(root, "identity.db")
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err == nil {
@@ -69,9 +87,33 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	keep = true
+	return &Store{db: db, lease: lease}, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+
+// AcquireManager prevents two channel managers from owning one store.
+func (s *Store) AcquireManager() (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.manager {
+		return nil, errors.New("network identity manager already owned or closed")
+	}
+	s.manager = true
+	var once sync.Once
+	return func() { once.Do(func() { s.mu.Lock(); s.manager = false; s.mu.Unlock() }) }, nil
+}
+func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.manager {
+		return errors.New("close network manager before identity store")
+	}
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	return errors.Join(s.db.Close(), s.lease.Close())
+}
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.
 func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {

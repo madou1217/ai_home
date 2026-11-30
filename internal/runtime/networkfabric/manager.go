@@ -14,6 +14,7 @@ import (
 )
 
 type IdentityStore interface {
+	AcquireManager() (func(), error)
 	Identity(context.Context) (ed25519.PrivateKey, error)
 	Get(context.Context, network.NodeID) (network.TrustRecord, error)
 	Put(context.Context, network.TrustRecord, uint64) error
@@ -21,6 +22,7 @@ type IdentityStore interface {
 
 type Manager struct {
 	store    IdentityStore
+	release  func()
 	id       network.NodeID
 	cert     tls.Certificate
 	mu       sync.Mutex
@@ -32,6 +34,16 @@ func New(ctx context.Context, store IdentityStore) (*Manager, error) {
 	if store == nil {
 		return nil, errors.New("network identity store required")
 	}
+	release, err := store.AcquireManager()
+	if err != nil {
+		return nil, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			release()
+		}
+	}()
 	key, err := store.Identity(ctx)
 	if err != nil {
 		return nil, err
@@ -47,7 +59,8 @@ func New(ctx context.Context, store IdentityStore) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Manager{store: store, id: id, cert: cert, sessions: make(map[*Channel]struct{})}, nil
+	keep = true
+	return &Manager{store: store, release: release, id: id, cert: cert, sessions: make(map[*Channel]struct{})}, nil
 }
 func (m *Manager) NodeID() network.NodeID { return m.id }
 func (m *Manager) PublicKey() ed25519.PublicKey {
@@ -100,11 +113,15 @@ func (m *Manager) Revoke(ctx context.Context, peer network.NodeID, expected uint
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
 	m.closed = true
 	for c := range m.sessions {
 		delete(m.sessions, c)
 		c.abort()
 	}
+	m.release()
 	return nil
 }
 

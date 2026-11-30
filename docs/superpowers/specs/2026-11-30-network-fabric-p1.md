@@ -24,3 +24,10 @@
 - networktransport.TCP：只拨号到已登记字面 IP/端口，不通过 HTTP 或环境代理；核验实际 remote socket endpoint。新增 tcp-endpoint mode，绝不等价于 direct-p2p/LAN/NAT 穿透或独立带宽。TLS 证明节点身份，实际 socket 证明 TCP endpoint，P0 Authorize 对两者与 path ID/服务/epoch/时效共同校验。其他传输证据由后续受信任适配器提供。
 - 本轮实测 7 项：候选注册、ID 冲突拒绝、固定出口拒绝、禁止 TCP 替代 P2P、被拒策略产生零入站连接、经统一 Dial 发送真实数据、移除路径禁止新连接。path.log 与 mtls-race.log 均由 go run -race 实际运行，未检测到 race；仍非跨设备或生产验收。
 - 未接生产服务、未实现路径生命周期持久化/自动发现、连接资源预算及分布式撤销。使用端必须 Close channel，管理接口必须统一由单 Manager 拥有；不得将低层认证 Dial/Accept 直接当作路由策略入口。
+
+
+## 本机持久化、配对及所有权补充
+- Darwin/Linux 身份目录使用 kernel flock 独占租约；Store 拒绝重复打开，Manager 在 Store 内进一步独占；先关闭 Manager，再释放 Store。仅约束合作进程，不防同 UID 恶意进程。Windows 仍 fail closed，未实现 ACL/DPAPI。
+- BeginPair 将设备公钥登记为 pending；ConfirmPair 要求通过独立渠道核验完整 Node ID、明确 service scopes、CAS epoch 才批准。仅本机管理方法，未暴露 WebUI/HTTP/CLI；不能把网络声明的指纹当作独立确认。
+- path_candidates 在私有 identity.db 内持久化；OpenRegistry 严格校验本机 source 与所有候选，先持久化再更新内存，冲突拒绝；单 Manager 下只创建一个持久化 Registry。移除只阻止新连接，不等价于撤销已建立会话。拨号结束再次核对候选；不声明实际 P2P。
+- .test-artifacts/network-fabric-next-20261130/persistence.log：真实 SQLite、独立子进程、重启、实际 TCP mTLS，12 项 PASS，race detector 通过。无生产身份数据库修改。

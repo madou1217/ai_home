@@ -87,5 +87,11 @@ func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, e
 		ch.Close()
 		return nil, err
 	}
+	// Reject a candidate removed or replaced while the network handshake ran.
+	current, e := d.registry.Get(c.ID)
+	if e != nil || current != c {
+		ch.Close()
+		return nil, network.ErrPath
+	}
 	return ch, nil
 }

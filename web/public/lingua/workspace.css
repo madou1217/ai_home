@@ -14,3 +14,5 @@
 @keyframes workspace-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 :root[data-motion=reduced] .advanced-body{animation-name:fade-in}:root[data-motion=off] .advanced-body{animation:none}
 @media(max-width:1050px){.selection-layout,.extension-setup-layout{grid-template-columns:minmax(0,1fr)}.selection-preview,.setup-aside{position:static}}
+
+.native-permission{padding:0 16px 14px}.native-permission p{line-height:1.7;margin:8px 0 10px}.native-permission .btn{font-size:11px}.native-permission [hidden]{display:none!important}

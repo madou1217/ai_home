@@ -5,7 +5,7 @@
   const loopback = 'http://127.0.0.1:9527';
   const allowed = new Set(['settings','models','languages','providers','detect','stream']);
   let key = '', endpoint = native || ext || !/^https?:$/.test(location.protocol) ? loopback : location.origin;
-  let serverId = '';
+  let serverId = '', connectionRevision=0;
   function normalize(value) {
     const u = new URL(value);
     if (u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) throw new Error('请输入不带路径或凭据的 Server 地址');
@@ -33,7 +33,7 @@
   async function connect(value, credential) {
     const next = normalize(value);
     if (!native && !ext && next !== location.origin) throw new Error('网页端请通过该 AIH Server 的 /ui/lingua/ 打开工作台');
-    endpoint = next; serverId = ''; key = String(credential || '');
+    endpoint = next; serverId = ''; key = String(credential || '');connectionRevision++;
     if (ext) await chrome.storage.local.set({linguaConnection:{endpoint,key}});
   }
   function headers(json = true) {
@@ -83,5 +83,5 @@
       if (buffer.trim()) emit(buffer);
     } finally { reader.releaseLock(); }
   }
-  window.LinguaTransport={init,connect,request,stream,endpoint:()=>endpoint,hasKey:()=>Boolean(key),native:Boolean(native),extension:Boolean(ext),invoke:(command,args={})=>native.invoke(command,args)};
+  window.LinguaTransport={init,connect,request,stream,configureQuick:config=>native.invoke('quick_configure',{endpoint,key,config}),endpoint:()=>endpoint,connectionRevision:()=>connectionRevision,hasKey:()=>Boolean(key),native:Boolean(native),extension:Boolean(ext),invoke:(command,args={})=>native.invoke(command,args)};
 })();

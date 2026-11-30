@@ -8,6 +8,8 @@ use tauri::{ipc::Channel, Manager, PhysicalPosition, PhysicalSize, State, Webvie
 use tokio_util::sync::CancellationToken;
 mod instance;
 mod browser_setup;
+mod native_selection;
+mod quick;
 mod ocr;
 mod window_corners;
 
@@ -58,35 +60,37 @@ async fn request_json(state: State<'_, Runtime>, endpoint: String, key: String, 
     response.json().await.map_err(|e| e.to_string())
 }
 
-fn emit_block(block: &[u8], channel: &Channel<Value>) -> Result<(), String> {
+fn emit_block(block: &[u8], emit: &mut impl FnMut(Value) -> Result<(), String>) -> Result<(), String> {
     let block = std::str::from_utf8(block).map_err(|_| "无效的 UTF-8 流事件")?;
     let data = block.lines().filter_map(|line| line.strip_prefix("data:")).map(str::trim_start).collect::<Vec<_>>().join("\n");
     if data.is_empty() || data == "[DONE]" { return Ok(()); }
     let event: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    channel.send(event).map_err(|e| e.to_string())
+    emit(event)
 }
 
-async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, channel: Channel<Value>, token: CancellationToken) -> Result<(), String> {
+async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit: impl FnMut(Value) -> Result<(), String>, token: CancellationToken, timeout_secs: u64) -> Result<(), String> {
     let builder = authenticated(http.post(url).header("Accept", "text/event-stream").json(&payload), key)?;
     let response = tokio::select! {
         _ = token.cancelled() => return Ok(()),
-        result = builder.timeout(Duration::from_secs(300)).send() => result.map_err(|e| e.to_string())?
+        result = tokio::time::timeout(Duration::from_secs(25),builder.timeout(Duration::from_secs(timeout_secs)).send()) => result.map_err(|_|"等待服务响应超时".to_string())?.map_err(|e| e.to_string())?
     };
     if !response.status().is_success() { return Err(error_message(response).await); }
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     loop {
-        let next = tokio::select! { _ = token.cancelled() => return Ok(()), chunk = stream.next() => chunk };
+        let next = tokio::select! { _ = token.cancelled() => return Ok(()), chunk = tokio::time::timeout(Duration::from_secs(30),stream.next()) => chunk.map_err(|_|"流式响应长时间没有数据".to_string())? };
         let Some(chunk) = next else { break; };
         buffer.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
-        while let Some((index, separator)) = buffer.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2))
-            .or_else(|| buffer.windows(4).position(|w| w == b"\r\n\r\n").map(|i| (i, 4))) {
-            emit_block(&buffer[..index], &channel)?;
+        loop {
+            let lf = buffer.windows(2).position(|w|w==b"\n\n").map(|i|(i,2));
+            let crlf = buffer.windows(4).position(|w|w==b"\r\n\r\n").map(|i|(i,4));
+            let Some((index,separator)) = lf.into_iter().chain(crlf).min_by_key(|p|p.0) else {break;};
+            emit_block(&buffer[..index], &mut emit)?;
             buffer.drain(..index + separator);
         }
         if buffer.len() > 2_000_000 { return Err("响应事件过大".into()); }
     }
-    if !buffer.is_empty() { emit_block(&buffer, &channel)?; }
+    if !buffer.is_empty() { emit_block(&buffer, &mut emit)?; }
     Ok(())
 }
 
@@ -100,7 +104,7 @@ async fn stream_translation(state: State<'_, Runtime>, id: String, endpoint: Str
         if map.len() >= 16 { return Err("并发请求过多".into()); }
         if let Some(previous) = map.insert(id.clone(), token.clone()) { previous.cancel(); }
     }
-    let result = run_stream(&state.http, url, &key, payload, channel, token).await;
+    let result = run_stream(&state.http, url, &key, payload, |event|channel.send(event).map_err(|e|e.to_string()), token, 300).await;
     if let Ok(mut map) = state.streams.lock() { map.remove(&id); }
     result
 }
@@ -285,6 +289,7 @@ fn main() {
     let runtime = Runtime { http, streams: Mutex::new(HashMap::new()) };
     tauri::Builder::default()
         .manage(runtime)
+        .manage(quick::Quick::default())
         .manage(Upgrade{directory,pending:Mutex::new(None),ready:AtomicBool::new(false),handoff:Mutex::new(handoff)})
         .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -293,6 +298,7 @@ fn main() {
                     if let Some(value) = handoff.as_ref() { restore_placement(&window,value); }
                 }
             }
+            quick::install(app.handle());
             let handle=app.handle().clone();
             std::thread::spawn(move || {
                 while let Ok((action,deadline))=rx.recv() {
@@ -324,7 +330,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_workbench, quick::quick_take_workbench, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

@@ -1,7 +1,7 @@
 /* Production bindings for the shared Lingua V2 visual surface. */
 (() => {
   const transport=window.LinguaTransport;
-  let activeController=null, catalog=[], providers=[], ready=false, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
+  let activeController=null, catalog=[], ready=false, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
   const quickTargets={'简体中文':'zh-Hans','繁體中文':'zh-Hant',English:'en','日本語':'ja','한국어':'ko','Français':'fr',Deutsch:'de','Español':'es'};
   async function syncQuick(){
     if(!transport.native)return null;
@@ -14,47 +14,52 @@
   const languageCode=value=>({'zh-CN':'zh-Hans','zh-TW':'zh-Hant'})[value]||value;
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
   const selectedModel=()=>catalog.find(p=>p.name===S.model);
-  const actualRoutes=()=>S.routes.map(name=>catalog.find(p=>p.name===name)).filter(Boolean).map((p,i)=>({id:'lingua-'+i,provider:'aih-gateway',model:p.model,modelProvider:p.provider,enabled:true,priority:i,operations:['selection','batch','page','replace']}));
+  const defaultModel=()=>selectedModel()||S.routes.map(name=>catalog.find(p=>p.name===name)).find(Boolean)||catalog[0];
+  const actualRoutes=()=>{const p=defaultModel();return p?[{model:p.model}]:[];};
   const connectionState=(label,online)=>{
     ready=online;const slot=document.querySelector('.service-mini');
     slot.innerHTML='<i class="dot '+(online?'':'gray')+'"></i><button class="textlink" data-lingua-click="openConnection()">'+esc(label)+'</button>';
   };
   function openConnection(){
-    const isWeb=!transport.native&&!transport.extension;
-    modal('连接 AIH Server','<label>服务地址</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint())+'" '+(isWeb?'readonly':'')+'><label>管理密钥</label><input id="serverKey" type="password" class="field" autocomplete="new-password" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入服务管理密钥')+'"><p class="muted small">凭据仅用于当前服务，不包含在配置导出中。'+(transport.extension?'扩展密钥存于本机，不会同步。':'网页及桌面手动输入的密钥仅保留在当前会话。')+'</p><p class="muted small" id="connectionStatus" role="status"></p>',button('连接','saveConnection()','plug','primary'));
+    const isWeb=!transport.native&&!transport.extension&&/^https?:$/.test(location.protocol);
+    modal('连接翻译 API','<div class="connection-form"><label for="serverAddress">API Base URL</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint()+'/v1')+'" '+(isWeb?'readonly':'')+'><label for="serverKey">API Key</label><input id="serverKey" type="password" class="field" autocomplete="off" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入普通 API Key')+'"><p class="muted small">使用普通推理 API Key，按其模型权限与额度调用。'+(transport.extension?'密钥仅保存在当前浏览器扩展本地。':'密钥仅保留在当前会话。')+'</p><p class="muted small" id="connectionStatus" role="status"></p></div>',button('验证连接','saveConnection()','plug','primary'));
   }
   async function saveConnection(){
-    const status=$('connectionStatus');
+    const status=$('connectionStatus'),buttonEl=document.querySelector('#overlay [data-lingua-click="saveConnection()"]');
+    if(buttonEl?.disabled)return;
     try{
-      const endpoint=$('serverAddress').value, key=$('serverKey').value;
-      if(key||endpoint!==transport.endpoint()||!transport.hasKey()){if(busy)cancel(false);await transport.connect(endpoint,key);connectionState('正在连接…',false);}
+      if(buttonEl){buttonEl.disabled=true;buttonEl.classList.add('is-loading');}
+      const endpoint=LinguaInference.normalize($('serverAddress').value),key=$('serverKey').value.trim();
+      if(!key&&(!transport.hasKey()||endpoint!==transport.endpoint()))throw Error('请输入当前服务的普通 API Key');
+      if(key||endpoint!==transport.endpoint()){if(busy)cancel(false);await transport.connect(endpoint,key);catalog=[];connectionState('正在连接…',false);}
+      if(status)status.textContent='正在读取可用模型…';
       if(transport.native)await syncQuick();
       await refresh(true);
-      if(ready){closeModal();toast('AIH Server 已连接');}
-      else if(status)status.textContent='连接失败，请检查地址或密钥。';
+      if(ready){closeModal();toast('API 连接成功');}
+      else if(status&&!status.textContent.startsWith('连接失败'))status.textContent='连接失败，请检查 API 地址或 API Key。';
     }catch(e){if(status)status.textContent=e.message;toast(e.message);}
+    finally{if(buttonEl?.isConnected){buttonEl.disabled=false;buttonEl.classList.remove('is-loading');}}
   }
   async function refresh(show=false){
     const revision=transport.connectionRevision(), current=()=>revision===transport.connectionRevision();
+    if(!transport.hasKey()){catalog=[];S.providers=[];connectionState('配置 API Key',false);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();return;}
     if(refreshing?.revision===revision){await refreshing.promise;if(show&&current()&&ready)toast('已读取 '+catalog.length+' 个模型');return;}
     if(!ready)connectionState('正在连接…',false);
     const task=(async()=>{
       try{
-        const [models,serviceSettings,serviceProviders]=await Promise.all([transport.request('models'),transport.request('settings'),transport.request('providers')]);
+        const models=await transport.request('models');
         if(!current())return;
-        catalog=(Array.isArray(models.models)?models.models:[]).filter(m=>m.id).map(m=>({
-          name:JSON.stringify([m.id,m.provider||'']), label:m.providerLabel||m.provider||'AIH Gateway', model:m.id, provider:m.provider||'',type:'AIH Gateway',url:transport.endpoint(),on:true,
-        }));
-        providers=Array.isArray(serviceProviders.providers)?serviceProviders.providers:[];
+        catalog=models.models.map(m=>({name:JSON.stringify([m.id,'']),label:m.providerLabel||'API',model:m.id,provider:'',type:'OpenAI-compatible API',url:transport.endpoint(),on:true}));
         S.providers=catalog;
-        if(!catalog.some(p=>p.name===S.model))S.model='auto';
-        S.routes=S.routes.filter(n=>catalog.some(p=>p.name===n));
-        if(!S.routes.length&&Array.isArray(serviceSettings.settings?.routes)){
-          S.routes=serviceSettings.settings.routes.filter(r=>r.enabled!==false&&r.provider==='aih-gateway').sort((a,b)=>a.priority-b.priority).map(r=>catalog.find(p=>p.model===r.model&&(!r.modelProvider||r.modelProvider===p.provider))?.name).filter(Boolean);
-        }
-        connectionState('AIH Server 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
-        if(show)toast('已读取 '+catalog.length+' 个模型');
-      }catch(error){if(!current())return;connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+String(error?.message||error));if(['providers','extension','selection'].includes(page))render();}
+        // Migrate older provider-qualified model names by ID, not provider credentials.
+        const remap=name=>{if(catalog.some(p=>p.name===name))return name;try{const id=JSON.parse(name)[0];return catalog.find(p=>p.model===id)?.name||'';}catch{return '';}};
+        S.model=remap(S.model)||'auto';S.routes=[...new Set(S.routes.map(remap).filter(Boolean))];
+        if(!catalog.length)throw Error('API Key 没有可用的文本对话模型');
+        await transport.setModel(defaultModel().model);
+        if(!current())return;
+        connectionState('API 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
+        if(show)toast('已读取 '+catalog.length+' 个可用模型');
+      }catch(error){if(!current())return;catalog=[];S.providers=[];connectionState('连接失败 · 点击配置',false);if(transport.native)void syncQuick();const message='连接失败：'+String(error?.message||error);if($('connectionStatus'))$('connectionStatus').textContent=message;if(show)toast(message);if(['translate','providers','extension','selection'].includes(page))render();}
     })();
     const job={revision,promise:task};refreshing=job;
     try{await task;}finally{if(refreshing===job)refreshing=null;}
@@ -113,31 +118,22 @@
   function routeLabel(name){const m=catalog.find(p=>p.name===name);return m?m.model+' · '+m.label:name;}
   originalViews.translate=()=>{
     const view=translateView().replace('p.name', 'p.name');
-    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto','智能路由 · 自动选择'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>').replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
+    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto',defaultModel()?'默认 · '+defaultModel().model:'连接 API 后选择模型'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>').replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
   };
-  originalViews.providers=()=>head('INTEGRATION / MODELS','模型服务','管理 AIH 翻译引擎、模型选择与优先级路由。','<div class="flex">'+button('刷新模型','refreshCatalog()','refresh')+button('连接服务','openConnection()','plug','primary')+'</div>')+
-    '<p class="muted small" role="status">'+(ready?'已连接 · '+catalog.length+' 个可选模型':'尚未连接 AIH Server')+'</p>'+
-    '<div class="provider-grid">'+(providers.map((p,i)=>'<div class="card provider"><div class="flex"><div class="providericon">'+esc(p.label?.[0]||'A')+'</div><div class="grow"><h3>'+esc(p.label||p.id)+'</h3><div class="small muted" style="margin-top:5px">'+esc(p.metadata?.accessLabel||p.id)+'</div></div><span class="tag '+(p.configured?'green':'neutral')+'">'+(p.configured?'已配置':'未配置')+'</span></div><p>'+esc(p.metadata?.accessDescription||'通过 AIH Server 管理此翻译服务。')+'</p><div class="foot"><span class="small muted">'+(p.executable?'支持执行':'不可执行')+'</span>'+button('配置服务','editServerProvider('+i+')','edit')+'</div></div>').join('')||'<div class="card empty">连接服务后加载实际翻译引擎。</div>')+'</div>'+
-    '<div class="sectionhead"><h2>智能路由 · translate</h2><span class="tag neutral">本客户端优先级</span></div><div class="card rulelist">'+
-    S.routes.map((n,i)=>'<div class="rule"><span class="tag neutral">'+String(i+1).padStart(2,'0')+'</span><div class="grow"><b>'+esc(routeLabel(n))+'</b></div><button class="iconbtn" title="上移" data-lingua-click="moveRoute('+i+',-1)" '+(i===0?'disabled':'')+'>↑</button><button class="iconbtn" title="下移" data-lingua-click="moveRoute('+i+',1)" '+(i===S.routes.length-1?'disabled':'')+'>↓</button>'+ib('trash','S.routes.splice('+i+',1);persist();render()','移除路由')+'</div>').join('')+
-    '<div class="rule"><select class="field grow" id="routeAdd">'+options([['','选择模型…'],...catalog.filter(p=>!S.routes.includes(p.name)).map(p=>[p.name,p.model+' · '+p.label])])+'</select>'+button('加入路由','addRoute()','plus')+'</div></div><p class="muted small">未配置本地路由时使用 AIH Server 的默认路由。单独选择模型时优先使用所选模型。</p>';
-  function editServerProvider(i){
-    const p=providers[i];if(!p)return;
-    const fields=(p.config?.fields||[]).map((name,j)=>{const def=p.config.fieldDefinitions?.[name]||{},secret=def.secret===true;return '<label>'+esc(def.label||name)+'</label><input class="field" id="serverProviderField'+j+'" type="'+(secret?'password':def.format==='url'?'url':'text')+'" value="'+esc(secret?'':p.values?.[name]||'')+'" placeholder="'+esc(secret&&p.secretConfigured?.[name]?'已设置，留空保留':def.placeholder||def.defaultValue||'')+'" autocomplete="off">';}).join('');
-    modal('配置 '+(p.label||p.id),fields||'<p class="muted">该服务使用 AIH Server 的账号和模型路由，无需单独设置。</p>',button('保存','saveServerProvider('+i+')','check','primary'));
-  }
-  async function saveServerProvider(i){
-    const p=providers[i];if(!p)return;
-    const config={};(p.config?.fields||[]).forEach((name,j)=>{const val=$('serverProviderField'+j)?.value||'';if(val.trim())config[name]=val.trim();});
-    try{const data=await transport.request('providers',{provider:p.id,config});providers=data.providers||providers;closeModal();render();toast('服务配置已保存');await refresh();}catch(e){toast('保存失败：'+e.message);}
-  }
-  function configChanged(){if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
+  originalViews.providers=()=>head('INTEGRATION / MODELS','模型服务','使用普通 API Key 访问模型；服务商与账号配置由服务端管理。','<div class="flex">'+button('刷新模型','refreshCatalog()','refresh')+button('连接 API','openConnection()','plug','primary')+'</div>')+
+    '<section class="card settingcard api-overview"><div class="settingtitle"><h3>推理连接</h3><p>OpenAI 兼容协议 · /v1/models · /v1/chat/completions</p></div>'+
+    row('服务地址','当前 API Base URL','<span class="api-endpoint">'+esc(transport.endpoint()+'/v1')+'</span>')+
+    row('认证状态',ready?'API Key 已验证 · '+catalog.length+' 个文本模型':transport.hasKey()?'尚未通过验证':'尚未配置 API Key',button(ready?'修改连接':'配置 API Key','openConnection()','plug'))+
+    row('默认翻译模型','当前客户端的文本与划词共用；浏览器扩展在自身配置中选择。','<select class="field" aria-label="默认翻译模型" data-lingua-change="set(\'model\',this.value)" '+(!ready?'disabled':'')+'>'+options([['auto',defaultModel()?'默认 · '+defaultModel().model:'请先连接 API'],...catalog.map(p=>[p.name,p.model])],S.model)+'</select>')+'</section>'+
+    '<div class="sectionhead"><h2>可用模型</h2><span class="tag neutral">'+catalog.length+' 项</span></div><div class="card rulelist model-catalog">'+
+    (catalog.length?catalog.map(p=>'<div class="rule"><div class="grow"><b>'+esc(p.model)+'</b><small class="muted">'+esc(p.label)+'</small></div>'+(defaultModel()?.name===p.name?'<span class="tag neutral">当前模型</span>':'')+'</div>').join(''):'<div class="empty">连接 API 后显示当前密钥有权访问的模型。</div>')+'</div>';
+  function configChanged(){if(ready&&defaultModel())void transport.setModel(defaultModel().model).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
   function openExtension(){go('extension');S.extTab='general';render();}
   function clearCache(){if(transport.extension)return chrome.runtime.sendMessage({type:'lingua:clear-cache'}).then(r=>{if(!r?.ok)throw new Error(r?.error||'清除失败');toast('译文缓存已清除')}).catch(e=>toast(e.message));toast('工作台不保存独立的请求缓存');}
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
   connectExtension=openExtension;
   const prevSettings=originalViews.settings;
-  originalViews.settings=()=>prevSettings()+sc('服务连接','真实翻译请求通过 AIH Server。',row('服务状态',ready?'已连接':'未连接',button('连接服务','openConnection()','plug')));
+  originalViews.settings=()=>prevSettings()+sc('服务连接','使用普通 API Key 调用标准推理接口。',row('API 连接',ready?'已连接':'未连接',button('配置 API Key','openConnection()','plug')));
   const oldView=originalViews.translate;
   originalViews.translate=()=>oldView().replace('<span class="key">Ctrl Enter</span>',button('导出译文','downloadResult()','download')+'<span class="key">Ctrl Enter</span>');
   const oldShowFile=showFile;
@@ -209,7 +205,7 @@
     if(transport.native)void syncQuick();
     await refresh();
   }
-  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,receiveQuick,isReady:()=>ready};
+  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,receiveQuick,isReady:()=>ready};
   if(transport.extension)chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.linguaPreferences?.newValue){const p=changes.linguaPreferences.newValue;S.config={...defaults.config,...p.config};S.rules=Array.isArray(p.rules)?p.rules:[];S.glossary=Array.isArray(p.glossary)?p.glossary:[];if(['selection','extension'].includes(page))render();}});
   window.addEventListener('online',()=>{if(!ready)void refresh();});
   window.addEventListener('focus',()=>{if(!ready&&!refreshing)void refresh();});

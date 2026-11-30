@@ -13,3 +13,15 @@
 @keyframes enter{from{opacity:.75;transform:translateY(5px) scale(.98)}to{opacity:1;transform:none}}@keyframes exit{to{opacity:0;transform:translateY(3px) scale(.985)}}@keyframes menu-in{from{opacity:0;transform:translateY(-3px) scale(.98)}to{opacity:1;transform:none}}@keyframes blink{50%{opacity:0}}@keyframes pulse{50%{opacity:.4}}@keyframes fade{from{opacity:.75}to{opacity:1}}@keyframes fade-out{to{opacity:0}}
 :root[data-motion=reduced] .floating.enter,:root[data-motion=reduced] .menu{animation:fade 90ms ease both}:root[data-motion=reduced] .floating.exit{animation:fade-out 80ms ease both}:root[data-motion=reduced] *{transition-duration:90ms!important}:root[data-motion=reduced] .dot,:root[data-motion=reduced] .result:after{animation:none!important}:root[data-motion=reduced] button:active{transform:none}:root[data-motion=off] *,:root[data-motion=off] *::after{animation:none!important;transition:none!important}:root[data-motion=off] .floating.enter{opacity:1}
 @media(max-width:360px){.popup-head{gap:2px;padding:0 5px}.foot{gap:1px;padding:0 5px}.foot button{padding:5px}.advanced-row{padding:0 7px 8px;gap:3px}.segments button{padding:4px 5px}.lang{padding:4px}}
+
+/* Match the approved V3 hierarchy: selected and primary states remain intact. */
+:root{--quick-hover:color-mix(in srgb,var(--ink) 6%,var(--surface));--quick-tint-hover:color-mix(in srgb,var(--tint) 90%,var(--accent))}
+:root.dark{--quick-hover:color-mix(in srgb,var(--ink) 8%,var(--surface))}
+button:not(:disabled):hover{background:var(--quick-hover)}
+button.primary:not(:disabled):hover,.iconbtn.on:not(:disabled):hover{background:var(--quick-tint-hover);color:var(--accent)}
+.segments button[aria-pressed=true]:hover{background:var(--surface);color:var(--ink)}
+.menu button[aria-selected=true]:hover{background:var(--quick-tint-hover);color:var(--accent)}
+button:disabled:hover{background:transparent;transform:none}
+button.primary:disabled:hover{background:var(--tint)}
+button:not(:disabled):active{transform:scale(.985)}
+:root[data-motion=reduced] button:active,:root[data-motion=off] button:active{transform:none}

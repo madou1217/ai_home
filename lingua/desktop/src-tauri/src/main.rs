@@ -7,6 +7,7 @@ use std::{collections::HashMap, path::PathBuf, sync::{Mutex, atomic::{AtomicBool
 use tauri::{ipc::Channel, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tokio_util::sync::CancellationToken;
 mod instance;
+mod inference;
 mod browser_setup;
 mod native_selection;
 mod quick;
@@ -27,70 +28,68 @@ fn endpoint(value: &str, resource: &str) -> Result<Url, String> {
     {
         return Err("服务必须使用 HTTPS，或本机 HTTP；地址不得包含凭据与路径".into());
     }
-    if !matches!(resource, "settings" | "models" | "languages" | "providers" | "detect" | "stream") {
-        return Err("不支持的 API 资源".into());
-    }
-    url.set_path(&format!("/v0/webui/translation/{resource}"));
+    url.set_path(match resource {
+        "models" => "/v1/models",
+        "stream" => "/v1/chat/completions",
+        _ => return Err("仅支持普通推理 API".into()),
+    });
     Ok(url)
 }
 
 fn authenticated(builder: reqwest::RequestBuilder, key: &str) -> Result<reqwest::RequestBuilder, String> {
-    if key.len() > 8192 || key.chars().any(|c| c.is_control()) { return Err("密钥格式无效".into()); }
-    Ok(if key.is_empty() { builder } else { builder.bearer_auth(key) })
+    if key.is_empty() || key.len() > 8192 || key.chars().any(|c| c.is_control() || c.is_whitespace()) { return Err("请输入有效的 API Key".into()); }
+    Ok(builder.bearer_auth(key))
 }
 
 async fn error_message(response: reqwest::Response) -> String {
     let status = response.status();
-    if status.as_u16() == 401 || status.as_u16() == 403 { return "连接未授权，请填写管理密钥".into(); }
-    let data = response.json::<Value>().await.unwrap_or(Value::Null);
-    data.get("detail").or_else(|| data.get("message")).and_then(Value::as_str)
-        .map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"))
+    match status.as_u16(){
+        401=>"API Key 无效或未授权，请重新配置".into(),
+        403=>"当前 API Key 没有此模型或接口的调用权限".into(),
+        404=>"API 接口或模型不存在，请检查 Base URL 和模型".into(),
+        429=>"API 请求受限，请稍后重试".into(),
+        _=>format!("推理 API 请求失败 (HTTP {status})"),
+    }
 }
 
 #[tauri::command]
 async fn request_json(state: State<'_, Runtime>, endpoint: String, key: String, resource: String, payload: Value) -> Result<Value, String> {
-    if resource == "stream" { return Err("请使用流式接口".into()); }
+    if resource != "models" || !payload.is_null() { return Err("仅允许读取普通 API 模型目录".into()); }
     let url = self::endpoint(&endpoint, &resource)?;
-    let builder = if payload.is_null() { state.http.get(url) } else {
-        if payload.to_string().len() > 1_000_000 { return Err("请求内容过大".into()); }
-        state.http.post(url).json(&payload)
-    };
-    let response = authenticated(builder, &key)?.timeout(Duration::from_secs(30)).send().await.map_err(|e| e.to_string())?;
+    let response = authenticated(state.http.get(url), &key)?.timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() { return Err(error_message(response).await); }
-    response.json().await.map_err(|e| e.to_string())
-}
-
-fn emit_block(block: &[u8], emit: &mut impl FnMut(Value) -> Result<(), String>) -> Result<(), String> {
-    let block = std::str::from_utf8(block).map_err(|_| "无效的 UTF-8 流事件")?;
-    let data = block.lines().filter_map(|line| line.strip_prefix("data:")).map(str::trim_start).collect::<Vec<_>>().join("\n");
-    if data.is_empty() || data == "[DONE]" { return Ok(()); }
-    let event: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    emit(event)
+    response.json().await.map_err(|_|"无效模型目录响应".into())
 }
 
 async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit: impl FnMut(Value) -> Result<(), String>, token: CancellationToken, timeout_secs: u64) -> Result<(), String> {
-    let builder = authenticated(http.post(url).header("Accept", "text/event-stream").json(&payload), key)?;
+    let body=inference::body(&payload)?;
+    let builder = authenticated(http.post(url).header("Accept", "text/event-stream").json(&body), key)?;
     let response = tokio::select! {
         _ = token.cancelled() => return Ok(()),
         result = tokio::time::timeout(Duration::from_secs(25),builder.timeout(Duration::from_secs(timeout_secs)).send()) => result.map_err(|_|"等待服务响应超时".to_string())?.map_err(|e| e.to_string())?
     };
     if !response.status().is_success() { return Err(error_message(response).await); }
+    emit(serde_json::json!({"type":"start","from":payload["source"],"to":payload["target"]}))?;
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
-    loop {
+    let mut result=inference::Stream::default();
+    while !result.finished {
         let next = tokio::select! { _ = token.cancelled() => return Ok(()), chunk = tokio::time::timeout(Duration::from_secs(30),stream.next()) => chunk.map_err(|_|"流式响应长时间没有数据".to_string())? };
         let Some(chunk) = next else { break; };
         buffer.extend_from_slice(&chunk.map_err(|e| e.to_string())?);
-        loop {
+        while !result.finished {
             let lf = buffer.windows(2).position(|w|w==b"\n\n").map(|i|(i,2));
             let crlf = buffer.windows(4).position(|w|w==b"\r\n\r\n").map(|i|(i,4));
             let Some((index,separator)) = lf.into_iter().chain(crlf).min_by_key(|p|p.0) else {break;};
-            emit_block(&buffer[..index], &mut emit)?;
+            result.block(&buffer[..index], &mut emit)?;
             buffer.drain(..index + separator);
         }
         if buffer.len() > 2_000_000 { return Err("响应事件过大".into()); }
     }
-    if !buffer.is_empty() { emit_block(&buffer, &mut emit)?; }
+    if !result.finished&&!buffer.is_empty() { result.block(&buffer, &mut emit)?; }
+    if token.is_cancelled(){return Ok(());}
+    if !result.finished||result.output.trim().is_empty(){return Err("翻译响应提前结束或未返回译文".into());}
+    emit(serde_json::json!({"type":"done","text":result.output}))?;
     Ok(())
 }
 

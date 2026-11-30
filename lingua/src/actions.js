@@ -51,8 +51,6 @@
     if (action==='openExtension()')return window.LinguaRuntime.openExtension();
     if (action==='downloadResult()')return window.LinguaRuntime.downloadResult();
     if (action==='closeModal();render()'){closeModal();return render();}
-    if ((m=/^saveServerProvider\((\d+)\)$/.exec(action)))return window.LinguaRuntime.saveServerProvider(+m[1]);
-    if ((m=/^editServerProvider\((\d+)\)$/.exec(action)))return window.LinguaRuntime.editServerProvider(+m[1]);
     if (action==='saveRule(-1)'||action.startsWith('saveRule('))return;
     console.warn('Unbound Lingua action:',action);
   }

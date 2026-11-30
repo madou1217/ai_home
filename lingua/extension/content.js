@@ -41,10 +41,10 @@
       .selection-card .header{margin-bottom:8px;gap:8px}.selection-card .mark{width:26px;height:26px;font-size:13px;border-radius:8px}.selection-card .header b{font-size:12px}.selection-card .header .close{font-size:15px;padding:3px 7px;color:inherit}
       .selection-original{font-size:12px;color:#7a8295;white-space:pre-wrap;overflow-wrap:anywhere;max-height:85px;overflow:auto;border-bottom:1px solid #e4e7ef;padding:5px 0 9px;margin-bottom:8px}
       .selection-card{background:#fcfcff;border-color:#e6e5ed;border-radius:14px;box-shadow:0 20px 54px #29244524,0 4px 12px #29244514;color:#242536;--accent:#7152d6;--ease:cubic-bezier(.2,.78,.24,1)}
-      .selection-card .mark{background:#eee9fc;color:#7152d6;width:22px;height:22px;border-radius:7px}.selection-card .header{padding-bottom:8px;border-bottom:1px solid #e6e5ed}.selection-card .selection-original{background:#f3f2f8;border:0;border-radius:8px;padding:9px 11px;margin-bottom:12px;color:#777b8b}.selection-card .foot{border-color:#e6e5ed}.selection-card button:hover,.bubble button:hover{background:#f1eef7}
+      .selection-card .mark{background:#eee9fc;color:#7152d6;width:22px;height:22px;border-radius:7px}.selection-card .header{padding-bottom:8px;border-bottom:1px solid #e6e5ed}.selection-card .selection-original{background:#f3f2f8;border:0;border-radius:8px;padding:9px 11px;margin-bottom:12px;color:#777b8b}.selection-card .foot{border-color:#e6e5ed}.selection-card button:not(:disabled):hover,.bubble button:not(:disabled):hover{background:#f1eef7}.bubble .primary:not(:disabled):hover{background:#e4dcf9;color:#7152d6}
       .selection-card .text{min-height:68px;max-height:220px;overflow:auto;line-height:1.65;font-weight:500}
       .bubble{padding:5px;border-color:#e6e5ed;border-radius:12px;background:#fcfcff;color:#7152d6;box-shadow:0 7px 22px #2d274c20;gap:3px;animation-duration:160ms;--ease:cubic-bezier(.2,.78,.24,1)}.bubble .primary{background:#eee9fc;color:#7152d6;font-weight:600}.bubble button{font-size:12px;padding:7px 9px;border-radius:8px}.bubble .sep{width:1px;height:20px;background:#e6e5ed}
-      @media(prefers-color-scheme:dark){.selection-card,.bubble{background:#242431;color:#e9e8f2;border-color:#3b394a;--accent:#b7a3ff}.selection-card .selection-original{background:#2c2b3a;color:#a4a1b6}.selection-card .mark,.bubble .primary{background:#39314f;color:#b7a3ff}.selection-card .header,.selection-card .foot{border-color:#3b394a}.selection-card button:hover,.bubble button:hover{background:#353344}.bubble .sep{background:#3b394a}}
+      @media(prefers-color-scheme:dark){.selection-card,.bubble{background:#242431;color:#e9e8f2;border-color:#3b394a;--accent:#b7a3ff}.selection-card .selection-original{background:#2c2b3a;color:#a4a1b6}.selection-card .mark,.bubble .primary{background:#39314f;color:#b7a3ff}.selection-card .header,.selection-card .foot{border-color:#3b394a}.selection-card button:not(:disabled):hover,.bubble button:not(:disabled):hover{background:#353344}.bubble .primary:not(:disabled):hover{background:#46395e;color:#b7a3ff}.bubble .sep{background:#3b394a}}
       .bubble.exit,.selection-card.exit{animation-duration:120ms}
 
       .selection-card .foot{margin-top:10px;padding-top:8px;align-items:center}.selection-card .foot .muted{margin-right:auto}
@@ -186,7 +186,7 @@
     const max=Math.min(Math.max(100,Number(config.selectionMax)||5000),Math.max(500,Number(config.maxChars)||12000),40000);
     if(tooLong||Array.from(text).length>max){const v=selectionCard('选区过长',rect);v.text.textContent='选区超过 '+max+' 字符，请缩小选区或使用工作台。';v.text.classList.remove('loading');return;}
     const v=selectionCard(text,rect);
-    if(!configured){v.text.textContent='尚未连接 AIH Server，请先打开 Lingua 扩展设置。';v.text.classList.remove('loading');return;}
+    if(!configured){v.text.textContent='尚未配置 API Key 或模型，请打开 Lingua 扩展设置。';v.text.classList.remove('loading');return;}
     const id=crypto.randomUUID();selectionId=id;
     try{
       const result=await request(text,'selection',selectionTarget(),id);

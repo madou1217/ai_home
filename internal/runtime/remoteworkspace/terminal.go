@@ -332,7 +332,19 @@ func (h *MacTerminalHost) Kill(ctx context.Context, id string) error {
 	if _, err := h.find(id); err != nil {
 		return err
 	}
-	return h.callRecovering(ctx, p.OperationInterruptJob, p.InterruptJobRequest{JobID: id}, nil)
+	var result p.InterruptJobResult
+	if err := h.callRecovering(ctx, p.OperationInterruptJob, p.InterruptJobRequest{JobID: id}, &result); err != nil {
+		return err
+	}
+	if result.JobID != id {
+		return errors.New("remote interruption identity mismatch")
+	}
+	switch result.State {
+	case p.JobExited, p.JobFailed, p.JobTimedOut, p.JobInterrupted:
+		return nil
+	default:
+		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "remote job termination not confirmed")
+	}
 }
 func (h *MacTerminalHost) Release(ctx context.Context, id string) error {
 	t, err := h.find(id)

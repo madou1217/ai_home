@@ -681,3 +681,33 @@ Linux ARM64 command helper compiled. Logs/hashes:
 No functional acceptance, soak, deployment or independent review. Scoped
 source review and shared-tree compilation fallback; other working-tree
 changes are not included in the commits.
+
+### 2026-11-30 — structured job cancellation and runner lifecycle
+
+Native structured jobs use a single-use durable runner.claim marker. A
+repeated private runner invocation cannot launch the same spool twice.
+Cancellation uses a durable interrupt.request marker, polled by the actual
+runner before launch and during execution. No structured interrupt sends a
+signal to an unverified PID recovered from disk or fabricates a terminal
+status. The runner cancels its own command context and publishes the actual
+observed terminal state. If no valid terminal result arrives within the
+interrupt RPC budget, the result is unresolved and the marker remains.
+Old runners not supporting the marker also fail closed rather than reporting
+success. Legacy nonstructured job interruption is unchanged.
+
+Runner signals now cancel context instead of racing process.Start access.
+Detached children are reaped while the connector remains alive. Output
+spool short writes/reads fail rather than pad missing data; output sync
+errors are surfaced; structured final status is published via synced
+temporary file, rename and directory sync. MacTerminalHost validates the
+interrupt reply identity and terminal state. This does not prove complete
+macOS descendant containment (setsid escape is still possible), nor does it
+guarantee a disconnected caller can deliver its cancellation immediately.
+The independent absolute command timeout is still mandatory.
+
+Build-only final CLI passed darwin/arm64, linux/arm64, windows/amd64 and
+Linux ARM64 bridge; logs and hashes in
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0603Z/lifecycle-final-build.log`.
+Initial build failure (unused import) preserved in lifecycle-build.log and
+fixed before the successful final compilation. Scoped self-review only;
+no independent review, runtime acceptance, deployment or soak.

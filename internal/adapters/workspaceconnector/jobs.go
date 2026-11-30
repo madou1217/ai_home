@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,7 +156,10 @@ func (manager *jobManager) spawn(dir string) error {
 	if err := process.Start(); err != nil {
 		return err
 	}
-	return process.Process.Release()
+	// Reap the detached runner if this connector remains alive; its separate
+	// OS session still survives connector exit.
+	go func() { _ = process.Wait() }()
+	return nil
 }
 
 func (manager *jobManager) watch(request remoteconnector.WatchJobRequest) (remoteconnector.WatchJobResult, error) {
@@ -185,6 +187,9 @@ func (manager *jobManager) interrupt(request remoteconnector.InterruptJobRequest
 	meta, dir, err := manager.load(request.JobID)
 	if err != nil {
 		return remoteconnector.InterruptJobResult{}, err
+	}
+	if meta.Executable != "" {
+		return manager.interruptStructured(meta, dir)
 	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
@@ -266,7 +271,7 @@ func (manager *jobManager) load(jobID string) (jobMeta, string, error) {
 	}
 	dir := filepath.Join(manager.stateDir, jobID)
 	meta, err := readJSONMeta(filepath.Join(dir, "meta.json"))
-	if err != nil {
+	if err != nil || meta.ID != jobID {
 		return jobMeta{}, "", remoteconnector.NewProtocolError(remoteconnector.CodeJobNotFound, "job does not exist")
 	}
 	return meta, dir, nil
@@ -409,10 +414,12 @@ func readSpool(path string, offset int64, limit int) ([]byte, int64, error) {
 		remaining = int64(limit)
 	}
 	buffer := make([]byte, remaining)
-	if _, err := file.ReadAt(buffer, offset); err != nil && !errors.Is(err, io.EOF) {
-		return nil, offset, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job output is unavailable")
+	n, err := file.ReadAt(buffer, offset)
+	if n != len(buffer) || err != nil {
+		// A shortened or replaced spool cannot be padded with zero bytes.
+		return nil, offset, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "job spool changed during read")
 	}
-	return buffer, offset + int64(len(buffer)), nil
+	return buffer, offset + int64(n), nil
 }
 
 func readJSONMeta(path string) (jobMeta, error) {

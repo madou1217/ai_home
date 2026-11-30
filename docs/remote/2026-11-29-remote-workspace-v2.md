@@ -1420,3 +1420,58 @@ passed at shared tree c616027e. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1026Z/exec-launch-cancel-build.log`.
 Scoped source review and build fallback; independent review unavailable.
 No runtime tests, deployment or soak.
+
+### 2026-11-30 — Pi native harness adapter (second real protocol)
+
+Register a Pi adapter using the common HarnessRegistry, managed mount and
+authority terminal host. The Linux CLI accepts `workspace native --harness
+pi --pi PATH --provider ID --model ID --account-home DIR --server PROFILE
+--workspace-id ID --mount DIR --ack-experimental`. The operator supplies
+an installed Pi executable and dedicated, already authorized Pi profile.
+The model provider is independently selected; this is not the AGY provider
+and does not automatically project an AIH Gateway credential. Existing AGY
+CLI remains the default; Pi rejects incompatible AGY-only flags.
+
+Pi runs in documented JSONL RPC mode with no persistent session. The host
+does not send a prompt until an explicit extension-ready receipt and an
+idle get_state response with the requested provider/model are verified.
+The extension is embedded and materialized outside the mount into a private
+temporary bridge directory, never added to the project or account hooks.
+Disables extension discovery, MCP, skills, prompt templates, themes; initial
+built-in tool selection excludes Bash. The managed extension registers
+Pi's actual createBashToolDefinition with BashOperations.exec, disables
+session environment forwarding and verifies the override/active tools.
+Native read/edit/write use the authority FUSE mount; tool path preflight
+rejects lexical/resolved escapes and dangling symlinks. This is an
+application-level policy, not an atomic path lock or OS sandbox.
+The user_bash hook uses the same authority backend. Unknown tools are
+denied. The adapter is RPC-only, not a complete Pi TUI integration.
+
+The separate direct shell bridge mode accepts only bounded Bash stream
+requests through the existing private same-UID Unix socket, without
+management credentials, AGY hooks or tickets. It maps the explicit cwd
+to authority, rejects embedded agent-host mount paths, invokes structured
+bash -c argv under exact human approval, streams bounded output and
+requires a final frame. Cancellation closes the socket and invokes
+owned-job cleanup; no local shell fallback. No full process-family
+containment claim; current same-UID bridge is not a sandbox.
+
+Pi RPC correlates request IDs, accepts only a started prompt, and waits
+for agent_settled plus successful assistant stop, not merely agent_end.
+Malformed, uncertain, interrupted or unsupported UI interactions stop
+the session without automatic replay. Session/process persistence, TUI,
+external harness integration, Pi strict sandbox and production tests
+remain open. No actual Pi session or account mutation was performed.
+
+API evidence: installed Mac @earendil-works/pi-coding-agent 1.4.0
+declarations and https://docs.pi.dev/latest/extensions ,
+https://docs.pi.dev/latest/cli , https://docs.pi.dev/latest/rpc .
+The AWS PATH checks did not find Pi; an installed compatible executable
+and authorized profile are needed there for eventual real acceptance.
+Node 26.13.1 syntax check and TypeScript 5.4.5 strict noEmit against the
+actual installed Pi declarations passed. Go final Windows AMD64, Darwin
+ARM64, Linux ARM64 and Linux ARM64 helper built at shared tree 7ec93191.
+Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1026Z/
+pi-extension-typecheck.log` and `pi-adapter-typed-final-build.log`.
+Scoped source review/build fallback; independent reviewer unavailable.
+No runtime testing, deployment, account changes or soak.

@@ -36,7 +36,7 @@ type nativeTTY struct {
 func openNativeTTY() (*nativeTTY, error) {
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("native AGY requires a human-controlled terminal for approvals")
+		return nil, errors.New("native harness requires a human-controlled terminal for approvals")
 	}
 	t := &nativeTTY{f: f, lines: make(chan string), done: make(chan struct{})}
 	go func() {
@@ -79,7 +79,7 @@ func (t *nativeTTY) approve(ctx context.Context, r p.ApprovalRequest) (bool, err
 	if strings.HasPrefix(r.Command, "RemotePTY isolated argv: ") {
 		prompt = "Type APPROVE to open this interactive terminal once (subsequent input is authorized for its bounded lifetime): "
 	}
-	answer, err := t.ask(ctx, fmt.Sprintf("\nMac authority command approval\n cwd=%q\n command=%q\n%s", r.Cwd, r.Command, prompt))
+	answer, err := t.ask(ctx, fmt.Sprintf("\nWorkspace authority command approval\n cwd=%q\n command=%q\n%s", r.Cwd, r.Command, prompt))
 	return answer == "APPROVE", err
 }
 func (t *nativeTTY) authorize(ctx context.Context, r acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
@@ -111,11 +111,14 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	server := fs.String("server", "", "existing Server profile (AWS-local loopback endpoint)")
 	workspace := fs.String("workspace-id", "", "native enrolled workspace ID")
 	mount := fs.String("mount", "", "existing empty AWS mount directory")
-	account := fs.String("account-home", "", "explicit authorized AWS AGY account projection")
+	account := fs.String("account-home", "", "explicit authorized agent-host account projection")
+	harness := fs.String("harness", "agy", "native harness adapter (agy or pi)")
+	piBinary := fs.String("pi", "", "absolute Pi executable")
+	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
 	state := fs.String("state-dir", "", "private AWS hook ownership state directory")
 	binary := fs.String("agy", "", "absolute AGY executable")
 	helper := fs.String("bridge-helper", "", "absolute aih-remote-command executable")
-	model := fs.String("model", "", "advertised AGY model")
+	model := fs.String("model", "", "advertised harness model")
 	effort := fs.String("effort", "", "advertised AGY effort")
 	resume := fs.String("resume", "", "existing AGY ACP session ID")
 	agentIsolation := fs.Bool("agent-isolation", false, "strict AWS namespace, executable allowlist and HTTPS CONNECT egress")
@@ -125,7 +128,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
 	fs.Usage = func() {
-		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR (no-session RPC mode).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -134,7 +137,17 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 		return err
 	}
-	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
+	if *harness != "agy" && *harness != "pi" {
+		return errors.New("native harness not registered")
+	}
+	if *harness == "pi" {
+		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || *state != "" || !filepath.IsAbs(*piBinary) || *piProvider == "" || *model == "" || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) {
+			return errors.New("Pi native RPC requires explicit Pi executable, provider, model, account and mount; AGY-specific flags are not supported")
+		}
+	} else if *piBinary != "" || *piProvider != "" {
+		return errors.New("--pi and --provider require --harness pi")
+	}
+	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && *harness == "agy" && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
 	}
 	if (*agentIsolation && (*mountOnly || *recoverHook || strings.TrimSpace(*egressHosts) == "")) || (!*agentIsolation && *egressHosts != "") {
@@ -188,6 +201,44 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return nil
 		case <-runCtx.Done():
 			return m.Unmount()
+		}
+	}
+	if *harness == "pi" {
+		tty, err := openNativeTTY()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		session, err := remoteworkspace.StartNativePi(runCtx, client, remoteworkspace.NativePiConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *piBinary, Provider: *piProvider, Model: *model, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, session.Close())
+			printNativeMountStats(runtime.stderr, session.Watch)
+		}()
+		fmt.Fprintln(runtime.stderr, "Native Pi RPC session (no persistence); type /exit to close.")
+		for {
+			prompt, err := tty.ask(session.Context(), "\npi> ")
+			if errors.Is(err, io.EOF) || runCtx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if prompt == "/exit" {
+				return nil
+			}
+			if strings.TrimSpace(prompt) == "" {
+				continue
+			}
+			turn, cancel := context.WithTimeout(runCtx, 30*time.Minute)
+			err = session.Prompt(turn, prompt)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("native Pi turn stopped without replay: %w", err)
+			}
+			fmt.Fprintln(runtime.stderr, "\n[stop=settled]")
 		}
 	}
 	managed, err := remoteworkspace.OpenManagedHook(client, *workspace, *state)

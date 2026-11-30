@@ -41,6 +41,7 @@ type NativeCommandBridge struct {
 	host                      *AuthorityTerminalHost
 	pty                       *AuthorityPTYHost
 	ownsPTY                   bool
+	directShell               bool
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	mu                        sync.Mutex
@@ -64,6 +65,8 @@ type bridgeRequest struct {
 	Persistent bool     `json:"persistent,omitempty"`
 	Rows       uint16   `json:"rows,omitempty"`
 	Cols       uint16   `json:"cols,omitempty"`
+	Shell      string   `json:"shell,omitempty"`
+	TimeoutMS  int      `json:"timeoutMs,omitempty"`
 }
 type bridgeResponse struct {
 	Ticket    string `json:"ticket,omitempty"`
@@ -110,6 +113,18 @@ func startNativeCommandBridge(ctx context.Context, root, binary string, host *Au
 	if _, err := relative(root, binary); err == nil {
 		return nil, errors.New("bridge executable cannot reside on exported workspace")
 	}
+	return newCommandBridge(ctx, root, binary, host, interactive, false)
+}
+
+// A separate bridge mode for trusted protocol adapters that already own
+// the original tool input (e.g. Pi). It has no hook-ticket or PTY surface.
+func startDirectShellBridge(ctx context.Context, root string, host *AuthorityTerminalHost) (*NativeCommandBridge, error) {
+	if ctx == nil || host == nil || !filepath.IsAbs(root) || filepath.Clean(root) != host.root {
+		return nil, errors.New("explicit mounted command host required")
+	}
+	return newCommandBridge(ctx, root, "", host, nil, true)
+}
+func newCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive *AuthorityPTYHost, direct bool) (*NativeCommandBridge, error) {
 	dir, err := os.MkdirTemp("/tmp", "aih-cmd-")
 	if err != nil {
 		return nil, err
@@ -126,7 +141,7 @@ func startNativeCommandBridge(ctx context.Context, root, binary string, host *Au
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket)}
+	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket), directShell: direct}
 	b.pty = interactive
 	b.wg.Add(1)
 	go b.serve()
@@ -194,12 +209,16 @@ func (b *NativeCommandBridge) handle(c *net.UnixConn) {
 	}
 
 	lifetime := bridgeLifetime
-	if req.Action == "stream" || req.Action == "pty" {
+	if req.Action == "stream" || req.Action == "pty" || req.Action == "shell-stream" {
 		lifetime = bridgeStreamLifetime
 	}
 	_ = c.SetDeadline(time.Now().Add(lifetime + 10*time.Second))
 	ctx, cancel := context.WithTimeout(b.ctx, lifetime)
 	defer cancel()
+	if b.directShell != (req.Action == "shell-stream") {
+		_ = json.NewEncoder(c).Encode(bridgeStreamFrame{Done: true, ExitCode: 1, Error: "bridge action not admitted"})
+		return
+	}
 	if req.Action == "pty" {
 		b.servePTY(ctx, c, reader, req)
 		return
@@ -207,6 +226,10 @@ func (b *NativeCommandBridge) handle(c *net.UnixConn) {
 	// Detect helper exit so a cancelled native command cannot leave an
 	// unbounded remote job. The helper half-closes neither side while waiting.
 	go func() { var x [1]byte; _, _ = reader.Read(x[:]); cancel() }()
+	if req.Action == "shell-stream" {
+		b.streamShell(ctx, c, req)
+		return
+	}
 	if req.Action == "stream" {
 		b.stream(ctx, c, req)
 		return
@@ -232,6 +255,32 @@ func (b *NativeCommandBridge) consumeTicket(id string) (bridgeTicket, bool) {
 	return t, ok && time.Now().Before(t.expires)
 }
 func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bridgeRequest) {
+	t, ok := b.consumeTicket(r.Ticket)
+	if !ok || t.persistent || ctx.Err() != nil {
+		_ = json.NewEncoder(c).Encode(bridgeStreamFrame{Done: true, ExitCode: 1, Error: "missing, expired or consumed command ticket"})
+		return
+	}
+	b.streamJob(ctx, c, func() (string, error) {
+		return b.host.Create(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+	})
+}
+func (b *NativeCommandBridge) streamShell(ctx context.Context, c *net.UnixConn, r bridgeRequest) {
+	fail := func() {
+		_ = json.NewEncoder(c).Encode(bridgeStreamFrame{Done: true, ExitCode: 1, Error: "invalid direct authority shell request"})
+	}
+	if r.Shell != "bash" || len(r.Command) == 0 || len(r.Command) > 32*1024 || strings.ContainsRune(r.Command, 0) || strings.TrimSpace(r.Command) == "" || strings.Contains(r.Command, b.root) || r.TimeoutMS < 1 || r.TimeoutMS > int(bridgeStreamLifetime.Milliseconds()) || r.Ticket != "" || r.Persistent || len(r.Workspaces) != 0 || r.Rows != 0 || r.Cols != 0 {
+		fail()
+		return
+	}
+	if _, err := relative(b.root, r.Cwd); err != nil {
+		fail()
+		return
+	}
+	b.streamJob(ctx, c, func() (string, error) {
+		return b.host.Start(ctx, ExecSpec{Target: TargetAuthority, Executable: r.Shell, Args: []string{"-c", r.Command}, Cwd: r.Cwd, TimeoutMS: r.TimeoutMS}, nil)
+	})
+}
+func (b *NativeCommandBridge) streamJob(ctx context.Context, c *net.UnixConn, launch func() (string, error)) {
 	b.run.Add(1)
 	send := func(f bridgeStreamFrame) error {
 		// A client which stopped reading must not keep the remote job alive.
@@ -239,14 +288,9 @@ func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bri
 		return json.NewEncoder(c).Encode(f)
 	}
 	fail := func(reason string) { _ = send(bridgeStreamFrame{Done: true, ExitCode: 1, Error: reason}) }
-	t, ok := b.consumeTicket(r.Ticket)
-	if !ok || t.persistent || ctx.Err() != nil {
-		fail("missing, expired or consumed command ticket")
-		return
-	}
-	id, err := b.host.Create(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+	id, err := launch()
 	if err != nil {
-		fail("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
+		fail("authority command rejected or launch failed (" + p.ErrorCode(err) + ")")
 		return
 	}
 	defer func() {
@@ -267,7 +311,7 @@ func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bri
 			dropped = true
 		}
 		if f.Done && f.Signal != "" {
-			frame.Error = "Mac command ended with " + f.Signal
+			frame.Error = "authority command ended with " + f.Signal
 			frame.ExitCode = 1
 		}
 		if f.Done && dropped && frame.ExitCode == 0 {
@@ -280,7 +324,7 @@ func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bri
 		return send(frame)
 	})
 	if err != nil {
-		fail("Mac command stream interrupted or output limit exceeded")
+		fail("authority command stream interrupted or output limit exceeded")
 	}
 }
 func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bridgeResponse {
@@ -337,7 +381,7 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 		}
 		id, err := b.host.Create(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
 		if err != nil {
-			return deny("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
+			return deny("authority command rejected or launch failed (" + p.ErrorCode(err) + ")")
 		}
 		defer func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)

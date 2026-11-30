@@ -25,13 +25,19 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 	switch transport {
 	case "tcp":
 		c.Mode = n.TCP
-	case "quic":
+	case "quic", "quic-mux":
 		c.Mode = n.QUICEndpoint
 	default:
 		return c, n.ErrPathMode
 	}
 	return c, c.Validate()
 }
-func (f *fabricRuntime) bulkDialer() (*nf.Dialer, error) {
-	return nf.NewDialer(f.manager, f.registry, map[string]nf.Transport{"tcp": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}})
+func (f *fabricRuntime) bulkDialer() (*nf.Dialer, *nf.QUICBulkPool, error) {
+	pool := nf.NewQUICBulkPool(f.manager)
+	d, e := nf.NewDialer(f.manager, f.registry, map[string]nf.Transport{"tcp": networktransport.TCP{}, "quic": nf.QUICTransport{Manager: f.manager}, "quic-mux": pool})
+	if e != nil {
+		pool.Close()
+		return nil, nil, e
+	}
+	return d, pool, nil
 }

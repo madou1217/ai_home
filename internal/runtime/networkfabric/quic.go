@@ -27,6 +27,13 @@ func (m *Manager) quicTLS(ctx context.Context, target network.NodeID, server boo
 	return m.quicTLSService(ctx, target, server, ProbeService)
 }
 func (m *Manager) quicTLSService(ctx context.Context, target network.NodeID, server bool, service network.ServiceID) *tls.Config {
+	return m.quicTLSConfig(ctx, target, server, service, false)
+}
+
+const bulkMuxALPN = "aih-fabric-quic-clipboard-bulk-mux/1"
+
+func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, server bool, service network.ServiceID, mux bool) *tls.Config {
+
 	alpn := quicALPN
 	if service == ClipboardBulkService {
 		alpn = "aih-fabric-quic-clipboard-bulk/1"
@@ -34,14 +41,21 @@ func (m *Manager) quicTLSService(ctx context.Context, target network.NodeID, ser
 		alpn = "aih-fabric-quic-clipboard-text/1"
 	}
 
+	if mux && service == ClipboardBulkService {
+		alpn = bulkMuxALPN
+	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{alpn}, SessionTicketsDisabled: true}
+	if server && service == ClipboardBulkService {
+		cfg.NextProtos = []string{bulkMuxALPN, alpn}
+	}
+
 	if server {
 		cfg.ClientAuth = tls.RequireAnyClientCert
 	} else {
 		cfg.InsecureSkipVerify = true
 	}
 	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if cs.NegotiatedProtocol != alpn || len(cs.PeerCertificates) != 1 {
+		if (cs.NegotiatedProtocol != alpn && !(server && service == ClipboardBulkService && cs.NegotiatedProtocol == bulkMuxALPN)) || len(cs.PeerCertificates) != 1 {
 			return network.ErrIdentity
 		}
 		cert := cs.PeerCertificates[0]
@@ -225,6 +239,10 @@ func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, ha
 			defer conn.CloseWithError(0, "")
 			stop := context.AfterFunc(life, func() { conn.CloseWithError(0, "") })
 			defer stop()
+			if l.service == ClipboardBulkService && conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxALPN {
+				m.serveBulkMux(life, conn, handle)
+				return
+			}
 			attempt, cancel := context.WithTimeout(life, 15*time.Second)
 			defer cancel()
 			stream, e := conn.AcceptStream(attempt)

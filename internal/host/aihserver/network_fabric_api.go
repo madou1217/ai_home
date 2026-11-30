@@ -380,16 +380,18 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			fabricError(w, 429, "fabric_bulk_capacity")
 			return
 		}
-		d, e := h.f.bulkDialer()
+		d, pool, e := h.f.bulkDialer()
 		if e != nil {
 			err = e
 			break
 		}
+		defer pool.Close()
 		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, min(h.f.p2p.bulkMaxBytes, cr.MaxSynchronousBulkBytes), h.f.p2p.bulkMinFree, candidates, in.BulkSchedule)
 		if e != nil {
 			fabricError(w, 409, "fabric_bulk_send_rejected")
 			return
 		}
+		result.MuxConnections, result.MuxStreams = pool.Stats()
 		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "result": result})
 		return
 	case "clipboard-authorize":

@@ -83,7 +83,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > int64(p.bulkMaxBytes) || (item.Kind != clipboard.KindFile && item.Kind != clipboard.KindImage) {
 		return none, n.ErrService
 	}
-	d, e := f.bulkDialer()
+	d, pool, e := f.bulkDialer()
 	if e != nil {
 		return none, e
 	}
@@ -135,6 +135,8 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 				j.state.State = "sending"
 			}
 		})
+		result.MuxConnections, result.MuxStreams = pool.Stats()
+		pool.Close()
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		now := time.Now()

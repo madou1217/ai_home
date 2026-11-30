@@ -72,6 +72,8 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
+	MuxConnections   int                        `json:"muxConnections"`
+	MuxStreams       int                        `json:"muxStreams"`
 	ReassignedChunks int                        `json:"reassignedChunks"`
 	Schedule         BulkSchedule               `json:"schedule"`
 	PathStats        map[n.PathID]BulkPathStats `json:"pathStats"`

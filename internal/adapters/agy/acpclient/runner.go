@@ -23,6 +23,9 @@ type Config struct {
 	// session cwd. A launcher may enter a userspace mount after exec.
 	ProcessDir string
 	Env        []string
+	// ExactEnvironment is for a preconfigured OS isolation launcher. No
+	// ambient proxy, account or provider variables may be inherited.
+	ExactEnvironment bool
 
 	Files       FileSystem
 	Terminals   TerminalHost
@@ -80,7 +83,11 @@ func Start(ctx context.Context, config Config) (*Session, error) {
 	} else if config.Dir != "" {
 		command.Dir = config.Dir
 	}
-	command.Env = agentEnvironment(config.Env)
+	if config.ExactEnvironment {
+		command.Env = append([]string{}, config.Env...)
+	} else {
+		command.Env = agentEnvironment(config.Env)
+	}
 	configureCommand(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {

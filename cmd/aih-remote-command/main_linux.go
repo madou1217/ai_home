@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -16,6 +17,24 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	switch filepath.Base(os.Args[0]) {
+	case "sh", "bash", "env":
+		os.Exit(remoteworkspace.RunStrictShellGate(os.Args, os.Stderr))
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "agent-bootstrap" {
+		if err := remoteworkspace.RunStrictAgentBootstrap(os.Args[2], os.Args[3:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "agent-egress-relay" {
+		if err := remoteworkspace.RunStrictEgressRelay(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "hook" {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()

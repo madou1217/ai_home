@@ -113,9 +113,12 @@ func StartNativeCommandBridge(ctx context.Context, root, binary string, host *Ma
 }
 func shellLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func (b *NativeCommandBridge) HookConfiguration() ([]byte, error) {
+	return b.hookConfigurationAt(b.binary, b.socket)
+}
+func (b *NativeCommandBridge) hookConfigurationAt(binary, socket string) ([]byte, error) {
 	// No permissionOverrides and no auto-approval. The installer must refuse
 	// to overwrite an existing workspace hooks.json, and own cleanup.
-	hook := map[string]any{"aih-remote-command": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^run_command$", "hooks": []any{map[string]any{"type": "command", "command": shellLiteral(b.binary) + " hook " + shellLiteral(b.socket), "timeout": 10}}}}}}
+	hook := map[string]any{"aih-remote-command": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^run_command$", "hooks": []any{map[string]any{"type": "command", "command": shellLiteral(binary) + " hook " + shellLiteral(socket), "timeout": 10}}}}}}
 	return json.MarshalIndent(hook, "", "  ")
 }
 func (b *NativeCommandBridge) serve() {

@@ -840,3 +840,51 @@ windows/amd64 and Linux ARM64 helper passed; hashes and logs in
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/persistent-pty-final-build.log`.
 Scoped source review and compilation fallback; no independent review,
 production activation, functional tests or soak.
+
+### 2026-11-30 — strict AWS native agent launch profile
+
+Add explicit `workspace native --agent-isolation --agent-egress-hosts
+HOST1,HOST2` (requires managed bridge and the usual explicit approval).
+Separate Bubblewrap user/PID/network/IPC/UTS namespaces, disable nested
+user namespaces, drop capabilities, private /tmp and /run, minimal
+read-only system libraries/certificates, exact agent/helper binaries,
+only the dedicated authorized account projection and the native Mac mount
+writable. The managed .agents directory and bridge socket directory are
+read-only in the namespace. No whole host home, /usr/bin, management
+credentials or ambient provider/proxy environment. Reject nested mounts
+and preexisting IPC/device objects in the account projection.
+Shell/env names resolve to a static helper gate accepting only the exact
+managed hook or one-use bridge invocation; no general shell evaluation.
+Landlock EXECUTE allowlist is mandatory, including the agent's trusted
+ELF interpreter, and no_new_privs. Failure refuses launch, no silent
+fallback. Native agent binaries run in a fresh namespace, not a replica
+of the Mac source tree.
+
+Network is not shared with the host. A private loopback relay reaches a
+single host-owned Unix socket; the broker accepts only exact explicitly
+listed DNS CONNECT destinations on port 443. Resolve absolute names to
+public IPv4, reject mixed/nonpublic results, dial the checked IP literal.
+Require a bounded TLS ClientHello with exact cleartext SNI, deny ECH and
+non-TLS. No TLS interception, no general host TCP port, bounded concurrency
+and lifetime. This is a connection-level egress policy, not encrypted
+HTTP Host/content DLP; later protocol messages are not interpreted.
+References: https://github.com/containers/bubblewrap ,
+https://docs.kernel.org/userspace-api/landlock.html .
+
+Strict launch is opt-in pending real provider compatibility. No claim
+that every arbitrary in-process interpreter or direct dynamic-loader
+invocation can be made to obey a provider hook: AGY itself and the system
+loader are trusted code, and the mounted workspace remains writable for
+native edits. The ordinary provider shell tool is gated; the private
+namespace confines local execution to its granted surface. A malicious
+same-host administrator or local authority user is not isolated by this
+profile. Runtime gates include AWS userns/AppArmor, FUSE nested bind,
+provider sandbox flags, projected account layout, AGY proxy and TLS
+behavior, hook shell invocation, and actual egress denial. No runtime
+enablement or fallback on incompatibility.
+
+Build-only CLI darwin/arm64, linux/arm64, windows/amd64 and Linux ARM64
+bridge passed; hashes/log:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/strict-agent-final-build.log`.
+Scoped self-review and compilation fallback, independent reviewer not
+available. No functional tests, deployment, account changes, or soak.

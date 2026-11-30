@@ -117,6 +117,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	model := fs.String("model", "", "advertised AGY model")
 	effort := fs.String("effort", "", "advertised AGY effort")
 	resume := fs.String("resume", "", "existing AGY ACP session ID")
+	agentIsolation := fs.Bool("agent-isolation", false, "strict AWS namespace, executable allowlist and HTTPS CONNECT egress")
+	egressHosts := fs.String("agent-egress-hosts", "", "comma-separated exact permitted public HTTPS DNS names (requires --agent-isolation)")
 	agentPTY := fs.Bool("agent-pty", false, "enable isolated Mac PTY bridge for new AGY persistent tasks")
 	mountOnly := fs.Bool("mount-only", false, "mount the authority without launching an agent or installing hooks")
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
@@ -133,6 +135,9 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	}
 	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
+	}
+	if (*agentIsolation && (*mountOnly || *recoverHook || strings.TrimSpace(*egressHosts) == "")) || (!*agentIsolation && *egressHosts != "") {
+		return errors.New("--agent-isolation requires explicit --agent-egress-hosts and a native agent session")
 	}
 	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -223,6 +228,9 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			}
 			return nil
 		})},
+	}
+	if *agentIsolation {
+		cfg.Isolation = &remoteworkspace.StrictAgentConfig{AllowedHosts: strings.Split(*egressHosts, ",")}
 	}
 	session, err := remoteworkspace.StartNativeACP(runCtx, client, cfg)
 	if err != nil {

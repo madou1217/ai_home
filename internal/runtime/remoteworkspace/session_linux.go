@@ -31,6 +31,7 @@ type NativeACPConfig struct {
 	AccountHome   string
 	Approve       Approve
 	CommandBridge *NativeBridgeConfig
+	Isolation     *StrictAgentConfig
 }
 
 // NativeBridgeConfig explicitly installs the provider's workspace hook.
@@ -43,6 +44,7 @@ type NativeBridgeConfig struct {
 }
 type NativeSession struct {
 	bridge      *NativeCommandBridge
+	egress      *agentEgress
 	cleanupHook func(context.Context) error
 	Agent       *acpclient.Session
 	Watch       *remotefsmount.WatchStatus
@@ -114,6 +116,9 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		return nil, err
 	}
 	s.terminals = terminals
+	if cfg.Isolation != nil && cfg.CommandBridge == nil {
+		return nil, errors.New("strict agent isolation requires the managed command bridge")
+	}
 	if cfg.CommandBridge != nil {
 		if cfg.CommandBridge.Install == nil {
 			return nil, errors.New("explicit workspace hook installer required")
@@ -130,7 +135,12 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		if err != nil {
 			return nil, err
 		}
-		raw, err := s.bridge.HookConfiguration()
+		var raw []byte
+		if cfg.Isolation != nil {
+			raw, err = s.bridge.hookConfigurationAt(strictHelper, strictSocket)
+		} else {
+			raw, err = s.bridge.HookConfiguration()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -150,9 +160,16 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 	if err != nil {
 		return nil, err
 	}
-	cfg.Agent.Args = append([]string{"-C", host.Root(), "--", binary}, cfg.Agent.Args...)
-	cfg.Agent.Command = "/usr/bin/env"
-	cfg.Agent.ProcessDir = "/"
+	if cfg.Isolation != nil {
+		s.egress, err = prepareStrictAgent(lifetime, &cfg.Agent, host.Root(), accountHome, binary, s.bridge, *cfg.Isolation)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		cfg.Agent.Args = append([]string{"-C", host.Root(), "--", binary}, cfg.Agent.Args...)
+		cfg.Agent.Command = "/usr/bin/env"
+		cfg.Agent.ProcessDir = "/"
+	}
 	cfg.Agent.Dir = host.Root()
 	cfg.Agent.Files = host
 	cfg.Agent.Terminals = terminals
@@ -169,6 +186,9 @@ func (s *NativeSession) Close() error {
 		s.cancel()
 		if s.Agent != nil {
 			s.closeErr = errors.Join(s.closeErr, s.Agent.Close())
+		}
+		if s.egress != nil {
+			s.closeErr = errors.Join(s.closeErr, s.egress.Close())
 		}
 		if s.bridge != nil {
 			s.bridge.Close()

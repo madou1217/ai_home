@@ -25,6 +25,8 @@ type NativeWorkspaceConfig struct {
 	Mountpoint string
 	Approve    Approve
 	EnablePTY  bool
+	// FilesOnly deliberately exposes no command/PTY host.
+	FilesOnly bool
 }
 
 // NativeWorkspace is the provider-neutral infrastructure owned by a
@@ -44,7 +46,7 @@ type NativeWorkspace struct {
 }
 
 func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWorkspaceConfig) (*NativeWorkspace, error) {
-	if ctx == nil || client == nil || cfg.Workspace == "" || !filepath.IsAbs(cfg.Mountpoint) || cfg.Approve == nil {
+	if ctx == nil || client == nil || cfg.Workspace == "" || !filepath.IsAbs(cfg.Mountpoint) || (!cfg.FilesOnly && cfg.Approve == nil) || (cfg.FilesOnly && cfg.EnablePTY) {
 		return nil, errors.New("explicit authority, absolute mount and approval broker required")
 	}
 	root, err := filepath.EvalSymlinks(cfg.Mountpoint)
@@ -56,10 +58,13 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 	watch := &remotefsmount.WatchStatus{}
 	// Construct command admission before mounting; no remote command is
 	// issued at this stage, and no fallback local process host is created.
-	terminals, err := NewAuthorityTerminalHost(root, cfg.Workspace, client, cfg.Approve)
-	if err != nil {
-		cancel()
-		return nil, err
+	var terminals *AuthorityTerminalHost
+	if !cfg.FilesOnly {
+		terminals, err = NewAuthorityTerminalHost(root, cfg.Workspace, client, cfg.Approve)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	var ptys *AuthorityPTYHost
 	if cfg.EnablePTY {
@@ -99,7 +104,9 @@ func (w *NativeWorkspace) Close() error {
 		}
 		stop()
 		cleanup, stop = context.WithTimeout(context.Background(), 15*time.Second)
-		w.closeErr = errors.Join(w.closeErr, w.terminals.Close(cleanup))
+		if w.terminals != nil {
+			w.closeErr = errors.Join(w.closeErr, w.terminals.Close(cleanup))
+		}
 		stop()
 		w.closeErr = errors.Join(w.closeErr, w.server.Unmount())
 	})

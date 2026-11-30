@@ -1326,3 +1326,36 @@ helper compiled at shared tree d88e8048. Evidence:
 Independent reviewer unavailable; documented self-review/build fallback.
 No runtime tests, deployment or soak. Windows execution sandbox and
 platform-specific process containment remain separate gates.
+
+### 2026-11-30 — native multi-harness admission and lifecycle
+
+Added a trusted, explicit HarnessRegistry with immutable copied manifests,
+unique harness IDs, protocol names and required feature sets. Native mount
+and watch are mandatory for this recovering writable mode. Structured exec
+and isolated PTY are optional; PTY depends on exec and approval. Unknown
+features, duplicate registrations and unregistered harnesses fail closed.
+InspectAuthority projects the current admitted Connector capabilities
+from authenticated management inventory, not an offline enrollment grant.
+Admission checks every operation required by the manifest before mounting,
+then invokes the adapter's read-only preflight. This is a live capability
+snapshot, not proof of sandbox functionality or a durable permission grant;
+the Hub and authority continue to authorize each RPC. No automatic
+fallback to local execution, mirror or wider capability. Files-only
+adapters receive no terminal or PTY host.
+
+ManagedHarness owns one adapter handle plus NativeWorkspace, signals
+cancellation on unmount, closes the adapter before the workspace, joins
+startup/cleanup errors, and retains explicit Close. The existing AGY ACP
+launch now uses the actual registry, preserving its compatibility session
+and bridge counters. AGY account-home and mount must not overlap in either
+direction; check before mounting and again during adapter startup.
+No claim that Codex, Claude or external harnesses have been integrated:
+register each actual adapter and negotiate its concrete feature set.
+No platform capability or provider credential scope was widened.
+
+First Linux build detected the legacy CommandBridgeStats field reference;
+fixed before final build. Windows AMD64, Darwin ARM64, Linux ARM64 and
+Linux ARM64 helper final build passed at shared tree 4eb8b2b7.
+Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1016Z/harness-registry-final-build.log`.
+Scoped self-review/build fallback, independent reviewer unavailable.
+No actual launch, credential change, deployment, functional tests or soak.

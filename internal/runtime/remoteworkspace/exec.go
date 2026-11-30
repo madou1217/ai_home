@@ -1,4 +1,5 @@
-// Package remoteworkspace owns agent-host mounts and explicit workspace\n// authority execution. Provider and harness adapters consume these planes.
+// Package remoteworkspace owns agent-host mounts and explicit workspace
+// authority execution. Provider and harness adapters consume these planes.
 package remoteworkspace
 
 import (

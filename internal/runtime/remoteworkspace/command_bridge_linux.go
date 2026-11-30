@@ -464,10 +464,14 @@ func RunBridgedCommand(ctx context.Context, socket, ticket string, out, stderr i
 
 // CommandBridgeStats reports received requests, not successful execution.
 func (s *NativeSession) CommandBridgeStats() (prepared, run uint64) {
-	if s == nil || s.bridge == nil {
+	if s == nil || s.managed == nil {
 		return 0, 0
 	}
-	return s.bridge.prepared.Load(), s.bridge.run.Load()
+	adapter, ok := s.managed.Handle().(*acpAdapterSession)
+	if !ok || adapter.bridge == nil {
+		return 0, 0
+	}
+	return adapter.bridge.prepared.Load(), adapter.bridge.run.Load()
 }
 
 // RunBridgedStream writes the exact remote bytes as they arrive. A complete

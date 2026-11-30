@@ -37,41 +37,95 @@ type NativeBridgeConfig struct {
 	Install   func(context.Context, []byte) error
 	Cleanup   func(context.Context) error
 }
+
+// NativeSession preserves the existing ACP caller API. The generic
+// ManagedHarness owns the infrastructure and adapter lifecycle.
 type NativeSession struct {
+	Agent   *acpclient.Session
+	Watch   *remotefsmount.WatchStatus
+	managed *ManagedHarness
+}
+type acpAdapterSession struct {
 	bridge      *NativeCommandBridge
 	egress      *agentEgress
 	cleanupHook func(context.Context) error
 	Agent       *acpclient.Session
-	Watch       *remotefsmount.WatchStatus
-	workspace   *NativeWorkspace
 	cancel      context.CancelFunc
 	once        sync.Once
 	closeErr    error
 }
+type agyACPAdapter struct{ cfg NativeACPConfig }
 
-// StartNativeACP is the ACP/AGY adapter over the provider-neutral workspace.\n// File callbacks use the native mount and terminal callbacks use its authority.\n// No shadow directory or fallback local terminal is created.
-// The caller owns the agent lifetime and must close the session.
-func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfig) (*NativeSession, error) {
-	if client == nil || !filepath.IsAbs(cfg.Mountpoint) || cfg.Workspace == "" || cfg.Approve == nil || cfg.Agent.Command == "" || cfg.Agent.Permissions == nil {
-		return nil, errors.New("explicit native mount, agent and approval brokers required")
+func (a agyACPAdapter) Manifest() HarnessManifest {
+	required := []HarnessFeature{FeatureFilesystem, FeatureWatch, FeatureExec}
+	if a.cfg.CommandBridge != nil && a.cfg.CommandBridge.EnablePTY {
+		required = append(required, FeaturePTY)
 	}
-	if !filepath.IsAbs(cfg.AccountHome) {
-		return nil, errors.New("explicit authorized AGY account home required")
+	return HarnessManifest{ID: "agy", Protocol: "acp", Required: required}
+}
+func (a agyACPAdapter) Preflight(ctx context.Context, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	accountHome, err := filepath.EvalSymlinks(cfg.AccountHome)
+	if a.cfg.Agent.Command == "" || a.cfg.Agent.Permissions == nil {
+		return errors.New("explicit ACP executable and permission broker required")
+	}
+	if a.cfg.Isolation != nil && a.cfg.CommandBridge == nil {
+		return errors.New("strict agent isolation requires the managed command bridge")
+	}
+	if a.cfg.CommandBridge != nil && a.cfg.CommandBridge.Install == nil {
+		return errors.New("explicit workspace hook installer required")
+	}
+	_, err := validateACPAccountHome(root, a.cfg.AccountHome)
+	return err
+}
+func validateACPAccountHome(root, home string) (string, error) {
+	if !filepath.IsAbs(home) {
+		return "", errors.New("explicit authorized AGY account home required")
+	}
+	accountHome, err := filepath.EvalSymlinks(home)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	profile, err := os.Stat(accountHome)
 	if err != nil || !profile.IsDir() {
-		return nil, errors.New("AGY account home is not a directory")
+		return "", errors.New("AGY account home is not a directory")
 	}
-	mountRoot, err := filepath.EvalSymlinks(cfg.Mountpoint)
+	if pathsOverlap(root, accountHome) {
+		return "", errors.New("AGY account home and workspace must not overlap")
+	}
+	return accountHome, nil
+}
+func (a agyACPAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandle, error) {
+	return startACPOnWorkspace(ctx, w, a.cfg)
+}
+
+// StartNativeACP is the compatibility entry to the registered AGY/ACP
+// adapter. Additional harnesses register their own actual implementation.
+func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfig) (*NativeSession, error) {
+	registry, err := NewHarnessRegistry(agyACPAdapter{cfg: cfg})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := relative(mountRoot, accountHome); err == nil {
-		return nil, errors.New("AGY account home must be outside workspace")
+	managed, err := registry.Start(ctx, client, "agy", NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: cfg.Mountpoint, Approve: cfg.Approve})
+	if err != nil {
+		return nil, err
+	}
+	adapter, ok := managed.Handle().(*acpAdapterSession)
+	if !ok {
+		return nil, errors.Join(errors.New("invalid ACP adapter session"), managed.Close())
+	}
+	return &NativeSession{Agent: adapter.Agent, Watch: managed.Workspace().WatchStatus(), managed: managed}, nil
+}
+func (s *NativeSession) Close() error { return s.managed.Close() }
+
+func startACPOnWorkspace(ctx context.Context, workspace *NativeWorkspace, cfg NativeACPConfig) (session *acpAdapterSession, retErr error) {
+	if workspace == nil || workspace.Terminals() == nil || workspace.ID() != cfg.Workspace || cfg.Agent.Command == "" || cfg.Agent.Permissions == nil {
+		return nil, errors.New("explicit native mount, agent and approval brokers required")
+	}
+	accountHome, err := validateACPAccountHome(workspace.Root(), cfg.AccountHome)
+	if err != nil {
+		return nil, err
 	}
 	env := make([]string, 0, len(cfg.Agent.Env)+1)
 	for _, item := range cfg.Agent.Env {
@@ -82,19 +136,12 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		env = append(env, item)
 	}
 	cfg.Agent.Env = append(env, "HOME="+accountHome)
-	if _, err := os.Lstat(cfg.Mountpoint); err != nil {
-		return nil, err
-	}
-	workspace, err := OpenNativeWorkspace(ctx, client, NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: mountRoot, Approve: cfg.Approve, EnablePTY: cfg.CommandBridge != nil && cfg.CommandBridge.EnablePTY})
-	if err != nil {
-		return nil, err
-	}
-	lifetime, cancel := context.WithCancel(workspace.Context())
-	s := &NativeSession{workspace: workspace, Watch: workspace.WatchStatus(), cancel: cancel}
+	lifetime, cancel := context.WithCancel(ctx)
+	s := &acpAdapterSession{cancel: cancel}
 	success := false
 	defer func() {
 		if !success {
-			_ = s.Close()
+			retErr = errors.Join(retErr, s.Close())
 		}
 	}()
 	host, err := acpclient.NewLocalWorkspaceHost(workspace.Root())
@@ -159,10 +206,9 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		return nil, err
 	}
 	success = true
-	go func() { <-lifetime.Done(); _ = s.Close() }()
 	return s, nil
 }
-func (s *NativeSession) Close() error {
+func (s *acpAdapterSession) Close() error {
 	s.once.Do(func() {
 		s.cancel()
 		if s.Agent != nil {
@@ -179,9 +225,7 @@ func (s *NativeSession) Close() error {
 			s.closeErr = errors.Join(s.closeErr, s.cleanupHook(ctx))
 			cancel()
 		}
-		if s.workspace != nil {
-			s.closeErr = errors.Join(s.closeErr, s.workspace.Close())
-		}
+
 	})
 	return s.closeErr
 }

@@ -32,6 +32,8 @@ fn endpoint(value: &str, resource: &str) -> Result<Url, String> {
     url.set_path(match resource {
         "models" => "/v1/models",
         "stream" => "/v1/chat/completions",
+        "translation-capabilities" => "/v1/translation/capabilities",
+        "translation-stream" => "/v1/translation/stream",
         _ => return Err("仅支持普通推理 API".into()),
     });
     Ok(url)
@@ -55,15 +57,17 @@ async fn error_message(response: reqwest::Response) -> String {
 
 #[tauri::command]
 async fn request_json(state: State<'_, Runtime>, endpoint: String, key: String, resource: String, payload: Value) -> Result<Value, String> {
-    if resource != "models" || !payload.is_null() { return Err("仅允许读取普通 API 模型目录".into()); }
+    if !["models","translation-capabilities"].contains(&resource.as_str()) || !payload.is_null() { return Err("仅允许读取普通 API 模型目录".into()); }
     let url = self::endpoint(&endpoint, &resource)?;
     let response = authenticated(state.http.get(url), &key)?.timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    if resource=="translation-capabilities" && [404,405].contains(&response.status().as_u16()){return Ok(Value::Null);}
     if !response.status().is_success() { return Err(error_message(response).await); }
     response.json().await.map_err(|_|"无效模型目录响应".into())
 }
 
 async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit: impl FnMut(Value) -> Result<(), String>, token: CancellationToken, timeout_secs: u64) -> Result<(), String> {
-    let body=inference::body(&payload)?;
+    let routed=url.path()=="/v1/translation/stream";
+    let body=if routed {inference::server_body(&payload)?} else {inference::body(&payload)?};
     let builder = authenticated(http.post(url).header("Accept", "text/event-stream").json(&body), key)?;
     let response = tokio::select! {
         _ = token.cancelled() => return Ok(()),
@@ -73,7 +77,7 @@ async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit
     if !response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")) {
         return Err("当前模型未返回 SSE 流式响应，请切换支持流式输出的模型".into());
     }
-    emit(serde_json::json!({"type":"start","from":payload["source"],"to":payload["target"]}))?;
+    if !routed {emit(serde_json::json!({"type":"start","from":payload["source"],"to":payload["target"]}))?;}
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut result=inference::Stream::default();
@@ -85,22 +89,22 @@ async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit
             let lf = buffer.windows(2).position(|w|w==b"\n\n").map(|i|(i,2));
             let crlf = buffer.windows(4).position(|w|w==b"\r\n\r\n").map(|i|(i,4));
             let Some((index,separator)) = lf.into_iter().chain(crlf).min_by_key(|p|p.0) else {break;};
-            result.block(&buffer[..index], &mut emit)?;
+            if routed{result.server_block(&buffer[..index],&mut emit)?;}else{result.block(&buffer[..index], &mut emit)?;}
             buffer.drain(..index + separator);
         }
         if buffer.len() > 2_000_000 { return Err("响应事件过大".into()); }
     }
-    if !result.finished&&!buffer.is_empty() { result.block(&buffer, &mut emit)?; }
+    if !result.finished&&!buffer.is_empty() { if routed{result.server_block(&buffer,&mut emit)?;}else{result.block(&buffer, &mut emit)?;} }
     if token.is_cancelled(){return Ok(());}
     if !result.finished||result.output.trim().is_empty(){return Err("翻译响应提前结束或未返回译文".into());}
-    emit(serde_json::json!({"type":"done","text":result.output}))?;
+    if !routed{emit(serde_json::json!({"type":"done","text":result.output}))?;}
     Ok(())
 }
 
 #[tauri::command]
 async fn stream_translation(state: State<'_, Runtime>, id: String, endpoint: String, key: String, payload: Value, channel: Channel<Value>) -> Result<(), String> {
     if id.len() > 80 || payload.to_string().len() > 1_000_000 { return Err("请求过大".into()); }
-    let url = self::endpoint(&endpoint, "stream")?;
+    let url = self::endpoint(&endpoint, if payload["serverRouting"]==true{"translation-stream"}else{"stream"})?;
     let token = CancellationToken::new();
     {
         let mut map = state.streams.lock().map_err(|_| "请求锁异常")?;

@@ -138,7 +138,7 @@ function TranslationRoutesSection({
   return (
     <SettingSection
       title="翻译路由"
-      description="Server 执行已启用的路由；非流式 Provider 仅用于完整结果（批量），浏览器扩展直连 API 时不继承此配置。"
+      description="Server 执行已启用的路由；非流式 Provider 仅用于完整结果（批量），客户端识别 AIH 翻译接口后使用 Server 自动路由；仅直连模式不继承。"
       status={<SettingStatusTag status={routes.length ? 'applied' : 'unset'} label={routes.length ? `已设定 ${routes.length} 条` : '未设定'} compact />}
       extra={(
         <Button appVariant="secondary" icon={<PlusOutlined />} onClick={onAdd}>
@@ -1103,7 +1103,7 @@ export default function TranslationWorkspace() {
             <strong>浏览器扩展</strong>
             <span>网页流式翻译、Ctrl + 左键段落翻译、译文缓存与原文切换。</span>
             <Button appVariant="secondary" onClick={() => openLingua('#extension')}>安装与连接指南</Button>
-            <small>扩展独立使用普通 API Key；网页版 Lingua 复用当前 WebUI 授权和 Server 路由。</small>
+            <small>扩展使用普通 API Key 自动识别 AIH 路由；网页版 Lingua 复用当前 WebUI 授权。</small>
           </div>
           <div className={styles.clientTile}>
             <strong>系统级翻译</strong>
@@ -1123,7 +1123,7 @@ export default function TranslationWorkspace() {
           <div className={styles.advancedSettingsBody}>
             <SettingSection
               title="常规偏好"
-              description="保存至当前 AIH Server；网页版 Lingua 自动路由复用此设置，独立客户端直连 API 不会自动继承。"
+              description="保存至当前 AIH Server；网页版 Lingua 自动路由复用此设置，客户端的 Server 自动路由继承此设置；仅直连模式除外。"
               className={styles.generalSettingsSection}
             >
               <SettingRow

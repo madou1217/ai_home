@@ -94,3 +94,5 @@ P5 Relay Session 跨主机2MiB+17文件5块/1会话，7.250秒/重发3.591秒，
 P5 TCP Session 独立监听与共享顺序分块协议完成，真实活跃取消/撤销15 PASS、128MiB混合回归32 PASS。Tailscale/WireGuard适配及Relay活跃撤销、较大跨主机传输仍开放。
 
 P5 TCP Session + QUIC-MUX 固定1GiB双长连接实测18 PASS；活跃Relay撤销发现嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归。AWS源设备活跃撤销复验与overlay仍开放。
+
+AWS锁修复复验受SSH端口转发未就绪阻塞，未进入业务阶段；证据cross16-retry.log，隔离资源清理完成。Overlay 数据面未实现，当前Mac WG无运行接口。

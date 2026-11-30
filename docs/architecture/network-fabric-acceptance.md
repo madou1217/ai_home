@@ -144,3 +144,5 @@
 2026-11-30：TCP Session 真实活跃取消/续传/撤销15 PASS，128MiB TCP Session129/QUIC-MUX128（各1连接）2.952秒、SHA256一致及完整回归32 PASS，证据 .test-artifacts/network-bulk-tcp-session-20261130/{active,capacity}.log。build/vet PASS，同Mac，未部署/推送。
 
 2026-11-30：TCP Session+QUIC-MUX 固定1GiB真实18 PASS，TCP1025/QUIC1024、各1连接、20.873秒、SHA256一致、零载荷重发。AWS 16MiB+17字节33块/1 Relay Session 25.342秒、实际SHA256一致，重发12.074秒零载荷；后续活跃源撤销HTTP超时，完整脚本exit1且隔离目录清理完成。定位嵌套Channel锁重入并修复，本机协调器撤销9 PASS、Relay11/TCP15回归，build/vet及Linux ARM64 cross-build PASS。证据 .test-artifacts/network-bulk-tcp-session-20261130/；AWS复验另记，未部署/推送。
+
+2026-11-30：嵌套Channel锁修复后AWS复验 cross16-retry.log，ARM64二进制SHA256验证通过，但SSH管理端口转发未就绪（forward not ready），未进入业务/撤销阶段；隔离AWS临时目录清理完成，exit1。仍需跨主机活跃撤销复验。Mac只读检查 tailscaled Running/1 online peer，wg show interfaces 0，未改变VPN/路由。

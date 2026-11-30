@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -57,6 +60,43 @@ func (h *MacTerminalHost) call(ctx context.Context, op string, in, out any) erro
 	}
 	return json.Unmarshal(raw, out)
 }
+
+// Retry only a read, interruption, or the exact same journaled launch UUID.
+// Approval decisions are never retried automatically.
+func (h *MacTerminalHost) callRecovering(ctx context.Context, op string, in, out any) error {
+	switch op {
+	case p.OperationRemoteExecStart, p.OperationWatchJob, p.OperationInterruptJob:
+	default:
+		return errors.New("RPC is not eligible for transparent recovery")
+	}
+	budget, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	delay := 200 * time.Millisecond
+	for {
+		err := h.call(budget, op, in, out)
+		if err == nil {
+			return nil
+		}
+		if budget.Err() != nil {
+			return err
+		}
+		var network net.Error
+		switch p.ErrorCode(err) {
+		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
+		default:
+			if !errors.As(err, &network) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				return err
+			}
+		}
+		select {
+		case <-budget.Done():
+			return err
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, time.Second)
+	}
+}
+
 func (h *MacTerminalHost) prepare(spec acpclient.TerminalSpec) (p.RemoteExecStartRequest, error) {
 	cmd := spec.Command
 	// Known portable shell names only; an arbitrary host path is never mapped
@@ -96,7 +136,7 @@ func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpe
 	// cap and ensures close cannot race an approved launch.
 	defer h.mu.Unlock()
 	var out p.StartJobResult
-	err = h.call(ctx, p.OperationRemoteExecStart, r, &out)
+	err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
 		var list p.ListApprovalsResult
 		if err = h.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
@@ -128,7 +168,7 @@ func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpe
 			return "", p.NewProtocolError(p.CodeApprovalDenied, "Mac command denied")
 		}
 		r.ApprovalID = request.ID
-		err = h.call(ctx, p.OperationRemoteExecStart, r, &out)
+		err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
 	}
 	if err != nil {
 		return "", err
@@ -152,30 +192,51 @@ func (h *MacTerminalHost) find(id string) (*macTerminal, error) {
 	}
 	return t, nil
 }
-func (h *MacTerminalHost) poll(ctx context.Context, t *macTerminal, wait int) error {
+
+// JobFrame preserves stdout/stderr as bytes and carries source-side loss
+// information, not truncation of ACP's separate bounded history.
+type JobFrame struct {
+	Stdout   []byte
+	Stderr   []byte
+	Dropped  bool
+	Done     bool
+	ExitCode int64
+	Signal   string
+}
+
+func (h *MacTerminalHost) pollFrame(ctx context.Context, t *macTerminal, wait int) (JobFrame, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.done {
-		return nil
+		return JobFrame{Done: true, ExitCode: t.exit, Signal: t.signal}, nil
 	}
 	var r p.WatchJobResult
-	if err := h.call(ctx, p.OperationWatchJob, p.WatchJobRequest{JobID: t.id, StdoutOffset: t.stdout, StderrOffset: t.stderr, WaitMS: wait}, &r); err != nil {
-		return err
+	if err := h.callRecovering(ctx, p.OperationWatchJob, p.WatchJobRequest{JobID: t.id, StdoutOffset: t.stdout, StderrOffset: t.stderr, WaitMS: wait}, &r); err != nil {
+		return JobFrame{}, err
 	}
 	a, err := base64.StdEncoding.DecodeString(r.Stdout)
 	if err != nil {
-		return err
+		return JobFrame{}, err
 	}
 	b, err := base64.StdEncoding.DecodeString(r.Stderr)
 	if err != nil {
-		return err
+		return JobFrame{}, err
 	}
-	if r.JobID != t.id || r.StdoutOffset < t.stdout || r.StderrOffset < t.stderr {
-		return errors.New("remote job cursor regressed")
+	if r.JobID != t.id || r.StdoutOffset < t.stdout || r.StderrOffset < t.stderr || len(a) > 128*1024 || len(b) > 128*1024 {
+		return JobFrame{}, errors.New("remote job cursor invalid")
 	}
-	if int64(len(a)) != r.StdoutOffset-t.stdout || int64(len(b)) != r.StderrOffset-t.stderr {
+	switch r.State {
+	case p.JobRunning, p.JobExited, p.JobFailed, p.JobTimedOut, p.JobInterrupted, p.JobLost:
+	default:
+		return JobFrame{}, errors.New("unknown remote job state")
+	}
+	da, db := r.StdoutOffset-t.stdout, r.StderrOffset-t.stderr
+	if da < int64(len(a)) || db < int64(len(b)) {
+		return JobFrame{}, errors.New("remote job output cursor regressed")
+	}
+	if da != int64(len(a)) || db != int64(len(b)) {
 		if !r.Dropped {
-			return errors.New("remote job output cursor mismatch")
+			return JobFrame{}, errors.New("remote job output cursor mismatch")
 		}
 		t.truncated = true
 	}
@@ -194,7 +255,40 @@ func (h *MacTerminalHost) poll(ctx context.Context, t *macTerminal, wait int) er
 			t.signal = r.State
 		}
 	}
-	return nil
+	return JobFrame{Stdout: a, Stderr: b, Dropped: r.Dropped || r.Truncated, Done: t.done, ExitCode: t.exit, Signal: t.signal}, nil
+}
+func (h *MacTerminalHost) poll(ctx context.Context, t *macTerminal, wait int) error {
+	_, err := h.pollFrame(ctx, t, wait)
+	return err
+}
+
+// Stream is used only for bridge-owned jobs whose ID is not exposed to ACP.
+// The caller gets each acknowledged chunk once, with separate streams.
+func (h *MacTerminalHost) Stream(ctx context.Context, id string, emit func(JobFrame) error) error {
+	t, err := h.find(id)
+	if err != nil {
+		return err
+	}
+	if emit == nil {
+		return errors.New("remote output sink required")
+	}
+	for {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		f, e := h.pollFrame(ctx, t, 1000)
+		if e != nil {
+			return e
+		}
+		if len(f.Stdout) > 0 || len(f.Stderr) > 0 || f.Dropped || f.Done {
+			if err = emit(f); err != nil {
+				return err
+			}
+		}
+		if f.Done {
+			return nil
+		}
+	}
 }
 func (h *MacTerminalHost) Output(ctx context.Context, id string) (acpclient.TerminalOutput, error) {
 	t, err := h.find(id)
@@ -238,7 +332,7 @@ func (h *MacTerminalHost) Kill(ctx context.Context, id string) error {
 	if _, err := h.find(id); err != nil {
 		return err
 	}
-	return h.call(ctx, p.OperationInterruptJob, p.InterruptJobRequest{JobID: id}, nil)
+	return h.callRecovering(ctx, p.OperationInterruptJob, p.InterruptJobRequest{JobID: id}, nil)
 }
 func (h *MacTerminalHost) Release(ctx context.Context, id string) error {
 	t, err := h.find(id)

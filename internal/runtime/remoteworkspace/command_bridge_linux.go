@@ -28,6 +28,9 @@ const bridgeRequestLimit = 128 * 1024
 const bridgeOutputLimit = 2 * 1024 * 1024
 const bridgeTicketLimit = 64
 const bridgeLifetime = 2 * time.Minute
+const bridgeStreamLifetime = 30 * time.Minute
+const bridgeFrameLimit = 512 * 1024
+const bridgeStreamLimit = 16 * 1024 * 1024
 
 // NativeCommandBridge is an opt-in AGY PreToolUse adapter. A ticket only
 // identifies an original command; it is not approval. MacTerminalHost still
@@ -158,14 +161,91 @@ func (b *NativeCommandBridge) handle(c *net.UnixConn) {
 		return
 	}
 
-	_ = c.SetDeadline(time.Now().Add(bridgeLifetime + 10*time.Second))
-	ctx, cancel := context.WithTimeout(b.ctx, bridgeLifetime)
+	lifetime := bridgeLifetime
+	if req.Action == "stream" {
+		lifetime = bridgeStreamLifetime
+	}
+	_ = c.SetDeadline(time.Now().Add(lifetime + 10*time.Second))
+	ctx, cancel := context.WithTimeout(b.ctx, lifetime)
 	defer cancel()
 	// Detect helper exit so a cancelled native command cannot leave an
 	// unbounded remote job. The helper half-closes neither side while waiting.
 	go func() { var x [1]byte; _, _ = reader.Read(x[:]); cancel() }()
+	if req.Action == "stream" {
+		b.stream(ctx, c, req)
+		return
+	}
 	out := b.dispatch(ctx, req)
 	_ = json.NewEncoder(c).Encode(out)
+}
+
+type bridgeStreamFrame struct {
+	Stdout   []byte `json:"stdout,omitempty"`
+	Stderr   []byte `json:"stderr,omitempty"`
+	Dropped  bool   `json:"dropped,omitempty"`
+	Done     bool   `json:"done,omitempty"`
+	ExitCode int64  `json:"exitCode,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (b *NativeCommandBridge) consumeTicket(id string) (bridgeTicket, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, ok := b.tickets[id]
+	delete(b.tickets, id)
+	return t, ok && time.Now().Before(t.expires)
+}
+func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bridgeRequest) {
+	b.run.Add(1)
+	send := func(f bridgeStreamFrame) error {
+		// A client which stopped reading must not keep the remote job alive.
+		_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		return json.NewEncoder(c).Encode(f)
+	}
+	fail := func(reason string) { _ = send(bridgeStreamFrame{Done: true, ExitCode: 1, Error: reason}) }
+	t, ok := b.consumeTicket(r.Ticket)
+	if !ok || ctx.Err() != nil {
+		fail("missing, expired or consumed command ticket")
+		return
+	}
+	id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+	if err != nil {
+		fail("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
+		return
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = b.host.Release(cleanup, id)
+	}()
+	var total int
+	dropped := false
+	err = b.host.Stream(ctx, id, func(f JobFrame) error {
+		total += len(f.Stdout) + len(f.Stderr)
+		if total > bridgeStreamLimit {
+			return errors.New("remote output exceeds bridge stream limit")
+		}
+		frame := bridgeStreamFrame{Stdout: f.Stdout, Stderr: f.Stderr, Done: f.Done, ExitCode: f.ExitCode}
+		if f.Dropped && !dropped {
+			frame.Dropped = true
+			dropped = true
+		}
+		if f.Done && f.Signal != "" {
+			frame.Error = "Mac command ended with " + f.Signal
+			frame.ExitCode = 1
+		}
+		if f.Done && dropped && frame.ExitCode == 0 {
+			frame.Error = "remote output was incomplete"
+			frame.ExitCode = 1
+		}
+		if len(frame.Stdout) == 0 && len(frame.Stderr) == 0 && !frame.Dropped && !frame.Done {
+			return nil
+		}
+		return send(frame)
+	})
+	if err != nil {
+		fail("Mac command stream interrupted or output limit exceeded")
+	}
 }
 func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bridgeResponse {
 	deny := func(reason string) bridgeResponse { return bridgeResponse{Error: reason, ExitCode: 1} }
@@ -212,11 +292,8 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 		return bridgeResponse{Ticket: id}
 	case "run":
 		b.run.Add(1)
-		b.mu.Lock()
-		t, ok := b.tickets[r.Ticket]
-		delete(b.tickets, r.Ticket)
-		b.mu.Unlock()
-		if !ok || !time.Now().Before(t.expires) {
+		t, ok := b.consumeTicket(r.Ticket)
+		if !ok {
 			return deny("missing, expired or consumed command ticket")
 		}
 		id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
@@ -308,7 +385,7 @@ func RunCommandHook(ctx context.Context, binary, socket string, in io.Reader, ou
 	if _, err = uuid.Parse(r.Ticket); err != nil {
 		return nil
 	}
-	result = response{Decision: "force_ask", Reason: "Run original command on Mac; separate Mac approval required", Overwrite: map[string]any{"CommandLine": shellLiteral(binary) + " run " + shellLiteral(socket) + " " + shellLiteral(r.Ticket)}}
+	result = response{Decision: "force_ask", Reason: "Run original command on Mac; separate Mac approval required", Overwrite: map[string]any{"CommandLine": shellLiteral(binary) + " run-stream " + shellLiteral(socket) + " " + shellLiteral(r.Ticket)}}
 	return nil
 }
 func RunBridgedCommand(ctx context.Context, socket, ticket string, out, stderr io.Writer) int {
@@ -337,4 +414,73 @@ func (s *NativeSession) CommandBridgeStats() (prepared, run uint64) {
 		return 0, 0
 	}
 	return s.bridge.prepared.Load(), s.bridge.run.Load()
+}
+
+// RunBridgedStream writes the exact remote bytes as they arrive. A complete
+// final frame is mandatory; EOF or an invalid frame is not a successful exit.
+func RunBridgedStream(ctx context.Context, socket, ticket string, out, stderr io.Writer) int {
+	u, err := uuid.Parse(ticket)
+	if err != nil || u == uuid.Nil || u.String() != ticket {
+		fmt.Fprintln(stderr, "invalid remote command ticket")
+		return 1
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		fmt.Fprintln(stderr, "Mac command bridge unavailable")
+		return 1
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if err = json.NewEncoder(conn).Encode(bridgeRequest{Action: "stream", Ticket: ticket}); err != nil {
+		return 1
+	}
+	reader := bufio.NewReaderSize(conn, bridgeFrameLimit+1)
+	total := 0
+	lost := false
+	for {
+		raw, e := reader.ReadSlice('\n')
+		if e != nil || len(raw) > bridgeFrameLimit {
+			fmt.Fprintln(stderr, "remote stream ended without valid exit frame")
+			return 1
+		}
+		var frame bridgeStreamFrame
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&frame) != nil || d.Decode(new(any)) != io.EOF || (!frame.Done && frame.Error != "") || len(frame.Stdout) > 128*1024 || len(frame.Stderr) > 128*1024 {
+			return 1
+		}
+		total += len(frame.Stdout) + len(frame.Stderr)
+		if total > bridgeStreamLimit {
+			return 1
+		}
+		for _, v := range []struct {
+			w io.Writer
+			b []byte
+		}{{out, frame.Stdout}, {stderr, frame.Stderr}} {
+			if len(v.b) > 0 {
+				n, e := v.w.Write(v.b)
+				if e != nil || n != len(v.b) {
+					return 1
+				}
+			}
+		}
+		if frame.Dropped {
+			lost = true
+			fmt.Fprintln(stderr, "[remote output truncated or dropped]")
+		}
+		if frame.Done {
+			if frame.Error != "" {
+				fmt.Fprintln(stderr, frame.Error)
+				return 1
+			}
+			if frame.ExitCode < 0 || frame.ExitCode > 255 || (lost && frame.ExitCode == 0) {
+				return 1
+			}
+			return int(frame.ExitCode)
+		}
+	}
 }

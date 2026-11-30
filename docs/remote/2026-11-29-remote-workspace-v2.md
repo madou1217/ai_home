@@ -643,3 +643,41 @@ Build-only darwin/arm64, linux/arm64, windows/amd64 CLI compilation passed.
 Evidence in `.test-artifacts/remote-workspace-v2/implementation-20261130-0548Z/reconnect-final-build.log`.
 Shared-tree compilation and scoped self-review only; no functional
 acceptance, independent review, deployment, or soak restart.
+
+### 2026-11-30 — managed persistent terminals and streaming AGY commands
+
+Added authenticated management `workspace pty open/read/input/resize/close`
+and an explicit client PTY method, separate from provider-facing Call.
+Open requires a caller-provided UUID and exact one-use approval; input reads
+bounded bytes from stdin and requires a monotonic sequence. CLI returns
+JSON/base64 and does not replay input or render terminal escapes. Reconnect
+uses the original terminal UUID and last acknowledged byte offset; the
+authority supervisor must still be alive. Explicit close and absolute
+lifetime remain in force. Plain terminal frames now carry absolute byte
+offsets, including initial buffer replay. Gaps and unexpected subscription
+termination are observable rather than silently treated as complete output;
+a failed subscription terminates the session. Natural exit cancels its
+lifetime timer. Retention is measured from exit, not launch.
+
+Native AGY run_command now rewrites to the matching helper's run-stream
+subcommand, still using a one-use ticket and separate exact Mac approval.
+The helper receives bounded newline-framed byte output (stdout/stderr
+separately), loss flag and terminal exit status. A final exit frame is
+required; broken streams cannot return success. Stream lifetime <=30 min,
+total output <=16 MiB, each frame <=512 KiB, source output limits still apply.
+Legacy run subcommand retained. Rebuild/deploy the helper together with the
+Hub. MacTerminalHost retries only the same journaled request UUID or same
+job cursor/interrupt for bounded transient transport failures. Never
+automatically retries human approval. This does not guarantee launch recovery
+if the initial durable intent itself is unresolved, or if an entire
+stream helper dies. AGY RunPersistent/RequestedTerminalID remains explicitly
+denied until the provider's interactive terminal contract is integrated;
+management PTY is not equivalent to AGY native persistent terminal routing.
+The hook remains provider-controlled, not an OS execution boundary.
+
+Build-only CLI passed darwin/arm64, linux/arm64 and windows/amd64;
+Linux ARM64 command helper compiled. Logs/hashes:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0603Z/`.
+No functional acceptance, soak, deployment or independent review. Scoped
+source review and shared-tree compilation fallback; other working-tree
+changes are not included in the commits.

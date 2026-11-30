@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,7 +25,11 @@ type NativeACPConfig struct {
 	Workspace  string
 	Mountpoint string
 	Agent      acpclient.Config
-	Approve    Approve
+	// AccountHome is the already-authorized AWS-local AGY profile. The
+	// caller resolves it using the account provider; no credentials cross
+	// the workspace connector, and the mount never serves as HOME.
+	AccountHome string
+	Approve     Approve
 }
 type NativeSession struct {
 	Agent     *acpclient.Session
@@ -43,6 +49,33 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 	if client == nil || !filepath.IsAbs(cfg.Mountpoint) || cfg.Workspace == "" || cfg.Approve == nil || cfg.Agent.Command == "" || cfg.Agent.Permissions == nil {
 		return nil, errors.New("explicit native mount, agent and approval brokers required")
 	}
+	if !filepath.IsAbs(cfg.AccountHome) {
+		return nil, errors.New("explicit authorized AGY account home required")
+	}
+	accountHome, err := filepath.EvalSymlinks(cfg.AccountHome)
+	if err != nil {
+		return nil, err
+	}
+	profile, err := os.Stat(accountHome)
+	if err != nil || !profile.IsDir() {
+		return nil, errors.New("AGY account home is not a directory")
+	}
+	mountRoot, err := filepath.EvalSymlinks(cfg.Mountpoint)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := relative(mountRoot, accountHome); err == nil {
+		return nil, errors.New("AGY account home must be outside workspace")
+	}
+	env := make([]string, 0, len(cfg.Agent.Env)+1)
+	for _, item := range cfg.Agent.Env {
+		key, _, _ := strings.Cut(item, "=")
+		if key == "HOME" {
+			continue
+		}
+		env = append(env, item)
+	}
+	cfg.Agent.Env = append(env, "HOME="+accountHome)
 	if _, err := os.Lstat(cfg.Mountpoint); err != nil {
 		return nil, err
 	}
@@ -69,6 +102,20 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		return nil, err
 	}
 	s.terminals = terminals
+	// The Hub is also the FUSE server. Forking a child with Cmd.Dir on
+	// that mount can block Start before exec, outside the ACP timeout.
+	// Enter the mount from an already executed process, with literal argv.
+	binary, err := exec.LookPath(cfg.Agent.Command)
+	if err != nil {
+		return nil, err
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Agent.Args = append([]string{"-C", host.Root(), "--", binary}, cfg.Agent.Args...)
+	cfg.Agent.Command = "/usr/bin/env"
+	cfg.Agent.ProcessDir = "/"
 	cfg.Agent.Dir = host.Root()
 	cfg.Agent.Files = host
 	cfg.Agent.Terminals = terminals

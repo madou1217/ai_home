@@ -341,8 +341,15 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 			return nil, errors.New("invalid initial watch cursor")
 		}
 	}
+	// Keep O_TRUNC inside Open on the same remote descriptor. Without this
+	// negotiated flag Linux may issue a separate pathname SETATTR after OPEN,
+	// invalidating that descriptor's expected version before the first write.
+	var extra uint64
+	if writer != nil {
+		extra = fuse.CAP_ATOMIC_O_TRUNC
+	}
 	server, err := fs.Mount(mountpoint, root, &fs.Options{
-		MountOptions: fuse.MountOptions{Options: options, FsName: "aih:" + workspace, Name: "aih-remotefs", MaxWrite: p.RemoteFSMaxRead, DisableXAttrs: true, DisableReadDirPlus: true, DisableSplice: true},
+		MountOptions: fuse.MountOptions{Options: options, FsName: "aih:" + workspace, Name: "aih-remotefs", MaxWrite: p.RemoteFSMaxRead, DisableXAttrs: true, DisableReadDirPlus: true, DisableSplice: true, ExtraCapabilities: extra},
 		EntryTimeout: &zero, AttrTimeout: &zero, NegativeTimeout: &zero, NullPermissions: true,
 	})
 	if err != nil {

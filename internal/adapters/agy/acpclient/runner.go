@@ -19,7 +19,10 @@ type Config struct {
 	Command string
 	Args    []string
 	Dir     string
-	Env     []string
+	// ProcessDir overrides the OS child's starting directory, not the ACP
+	// session cwd. A launcher may enter a userspace mount after exec.
+	ProcessDir string
+	Env        []string
 
 	Files       FileSystem
 	Terminals   TerminalHost
@@ -36,6 +39,9 @@ type Config struct {
 	ClientName    string
 	ClientVersion string
 	Handshake     time.Duration
+	// ResumeSessionID loads an existing session only if the agent advertises
+	// session/load. Never create a replacement session or replay a prompt.
+	ResumeSessionID string
 }
 
 // Transport lets the ACP JSON-RPC stream come from a remote connector instead
@@ -54,6 +60,7 @@ type Session struct {
 	conn        *acp.ClientSideConnection
 	command     *exec.Cmd
 	sessionID   string
+	canResume   bool
 	stderr      *boundedBuffer
 	transport   Transport
 	processDone chan struct{}
@@ -68,7 +75,9 @@ func Start(ctx context.Context, config Config) (*Session, error) {
 		return nil, fmt.Errorf("ACP command is required")
 	}
 	command := exec.Command(config.Command, config.Args...)
-	if config.Dir != "" {
+	if config.ProcessDir != "" {
+		command.Dir = config.ProcessDir
+	} else if config.Dir != "" {
 		command.Dir = config.Dir
 	}
 	command.Env = agentEnvironment(config.Env)
@@ -124,7 +133,7 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, handshake)
 	defer cancel()
-	if _, err := conn.Initialize(handshakeCtx, acp.InitializeRequest{
+	initialized, err := conn.Initialize(handshakeCtx, acp.InitializeRequest{
 		ProtocolVersion: acp.ProtocolVersionNumber,
 		ClientCapabilities: acp.ClientCapabilities{
 			Fs:       acp.FileSystemCapabilities{ReadTextFile: config.Files != nil, WriteTextFile: config.Files != nil},
@@ -134,8 +143,27 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 			Name:    firstNonEmpty(config.ClientName, "aih-acp-client"),
 			Version: firstNonEmpty(config.ClientVersion, "1"),
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("ACP initialize: %w%s", err, session.errorSuffix())
+	}
+	if initialized.ProtocolVersion != acp.ProtocolVersionNumber {
+		return fmt.Errorf("ACP protocol version not supported")
+	}
+	session.canResume = initialized.AgentCapabilities.LoadSession
+	if id := config.ResumeSessionID; id != "" {
+		if strings.TrimSpace(id) != id || len(id) > 512 || strings.ContainsAny(id, "\x00\r\n") {
+			return fmt.Errorf("invalid ACP resume session ID")
+		}
+		if !session.canResume {
+			return fmt.Errorf("ACP agent does not advertise session/load")
+		}
+		loaded, err := conn.LoadSession(handshakeCtx, acp.LoadSessionRequest{SessionId: acp.SessionId(id), Cwd: config.Dir, McpServers: []acp.McpServer{}})
+		if err != nil {
+			return fmt.Errorf("ACP session/load: %w%s", err, session.errorSuffix())
+		}
+		session.sessionID = id
+		return applyModelSelection(handshakeCtx, conn, id, loaded.ConfigOptions, config.Model, config.Effort)
 	}
 	created, err := conn.NewSession(handshakeCtx, acp.NewSessionRequest{
 		Cwd:        config.Dir,
@@ -155,6 +183,8 @@ func initializeSession(ctx context.Context, config Config, session *Session, con
 }
 
 func (session *Session) SessionID() string { return session.sessionID }
+
+func (session *Session) CanResume() bool { return session != nil && session.canResume }
 
 // Prompt sends one user turn. ACP intentionally has no client-side prompt
 // timeout: the owner decides how long a model turn may take.

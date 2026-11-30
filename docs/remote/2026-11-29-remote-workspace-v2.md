@@ -434,3 +434,30 @@ Scoped self-review used because no independent reviewer was invoked in this
 session. The read-only implementation is compiled and live-verified; production
 activation is deliberately gated. No production deployment, account mutation,
 force-push, or history rewrite was performed.
+
+
+## 2026-11-30 — native AGY acceptance update
+
+- Native AGY 1.5.20 on AWS supports ACP initialize and session/load. Default
+  HOME requires authentication; an existing authorized AIH account projection
+  successfully creates the session. NativeACPConfig now requires an explicit
+  account home outside the mount; no credential crosses the connector.
+- Separate OS process cwd from ACP session cwd. Enter the FUSE mount after
+  exec via GNU env -C, avoiding a pre-exec chdir deadlock in the Hub process.
+- LoadSession is explicitly negotiated and reuses the original session ID;
+  same-ID process restart and recovery after prompt timeout were observed in
+  agy-split-live.log. No implicit prompt replay.
+- Native edit originally exposed a destructive truncate/open version conflict.
+  Writable mounts now negotiate CAP_ATOMIC_O_TRUNC, so truncate happens on
+  the opened descriptor. POSIX overwrite, fsync and Mac independent check
+  passed. After the prior SSH interruption, the strict live harness completed
+  real AGY read/edit/read, committed 25 bytes, end_turn and independent exact
+  Mac bytes (agy-edit-acceptance.log: AGY_NATIVE_EDIT_BYTES_PASS,
+  AWS_FINAL_LIVE_OK, MAC_WRITE_VERIFY_OK).
+- Native AGY terminal calls still bypass ACP TerminalHost; separate acceptance
+  remains required. Windows existing management tunnel ran a real default
+  terminal and native File.Replace with retained original, but not new
+  RemoteFS code. Ubuntu Desktop not discovered; NexusDock context failed.
+- Scoped self-review fallback; no production deployment. Local build and
+  actual synthetic AWS/Mac live test passed. Keep arbitrary concurrent
+  namespace writers, production lifecycle, and platform expansion gated.

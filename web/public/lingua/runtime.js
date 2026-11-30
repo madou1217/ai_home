@@ -1,7 +1,16 @@
 /* Production bindings for the shared Lingua V2 visual surface. */
 (() => {
   const transport=window.LinguaTransport;
-  let activeController=null, catalog=[], providers=[], ready=false, refreshing=false, saveTimerId;
+  let activeController=null, catalog=[], providers=[], ready=false, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
+  const quickTargets={'简体中文':'zh-Hans','繁體中文':'zh-Hant',English:'en','日本語':'ja','한국어':'ko','Français':'fr',Deutsch:'de','Español':'es'};
+  async function syncQuick(){
+    if(!transport.native)return null;
+    const c=S.config,target=c.selectionTarget==='跟随默认语言'?c.target:c.selectionTarget;
+    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,glossary:S.glossary.filter(t=>t.on&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+target))).map(t=>({source:t.src,target:t.out}))});}
+    catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
+    if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
+  }
+  async function receiveQuick(){const data=await transport.invoke('quick_take_workbench');if(!data)return;if(busy)cancel(false);src=String(data.source||'');out=String(data.output||'');resultNote=out?'划词译文':'等待翻译';if(page==='translate')render();else go('translate');}
   const languageCode=value=>({'zh-CN':'zh-Hans','zh-TW':'zh-Hant'})[value]||value;
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
   const selectedModel=()=>catalog.find(p=>p.name===S.model);
@@ -18,31 +27,37 @@
     const status=$('connectionStatus');
     try{
       const endpoint=$('serverAddress').value, key=$('serverKey').value;
-      if(key||endpoint!==transport.endpoint()||!transport.hasKey())await transport.connect(endpoint,key);
+      if(key||endpoint!==transport.endpoint()||!transport.hasKey()){if(busy)cancel(false);await transport.connect(endpoint,key);connectionState('正在连接…',false);}
+      if(transport.native)await syncQuick();
       await refresh(true);
       if(ready){closeModal();toast('AIH Server 已连接');}
       else if(status)status.textContent='连接失败，请检查地址或密钥。';
     }catch(e){if(status)status.textContent=e.message;toast(e.message);}
   }
   async function refresh(show=false){
-    if(refreshing)return;
-    refreshing=true;connectionState('正在连接…',false);
-    try{
-      const [models,serviceSettings,serviceProviders]=await Promise.all([transport.request('models'),transport.request('settings'),transport.request('providers')]);
-      catalog=(Array.isArray(models.models)?models.models:[]).filter(m=>m.id).map(m=>({
-        name:JSON.stringify([m.id,m.provider||'']), label:m.providerLabel||m.provider||'AIH Gateway', model:m.id, provider:m.provider||'',type:'AIH Gateway',url:transport.endpoint(),on:true,
-      }));
-      providers=Array.isArray(serviceProviders.providers)?serviceProviders.providers:[];
-      S.providers=catalog;
-      if(!catalog.some(p=>p.name===S.model))S.model='auto';
-      S.routes=S.routes.filter(n=>catalog.some(p=>p.name===n));
-      if(!S.routes.length&&Array.isArray(serviceSettings.settings?.routes)){
-        S.routes=serviceSettings.settings.routes.filter(r=>r.enabled!==false&&r.provider==='aih-gateway').sort((a,b)=>a.priority-b.priority).map(r=>catalog.find(p=>p.model===r.model&&(!r.modelProvider||r.modelProvider===p.provider))?.name).filter(Boolean);
-      }
-      connectionState('AIH Server 已连接',true);if(['translate','providers','extension','selection'].includes(page))render();
-      if(show)toast('已读取 '+catalog.length+' 个模型');
-    }catch(error){connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+error.message);if(['providers','extension','selection'].includes(page))render();}
-    finally{refreshing=false;}
+    const revision=transport.connectionRevision(), current=()=>revision===transport.connectionRevision();
+    if(refreshing?.revision===revision){await refreshing.promise;if(show&&current()&&ready)toast('已读取 '+catalog.length+' 个模型');return;}
+    if(!ready)connectionState('正在连接…',false);
+    const task=(async()=>{
+      try{
+        const [models,serviceSettings,serviceProviders]=await Promise.all([transport.request('models'),transport.request('settings'),transport.request('providers')]);
+        if(!current())return;
+        catalog=(Array.isArray(models.models)?models.models:[]).filter(m=>m.id).map(m=>({
+          name:JSON.stringify([m.id,m.provider||'']), label:m.providerLabel||m.provider||'AIH Gateway', model:m.id, provider:m.provider||'',type:'AIH Gateway',url:transport.endpoint(),on:true,
+        }));
+        providers=Array.isArray(serviceProviders.providers)?serviceProviders.providers:[];
+        S.providers=catalog;
+        if(!catalog.some(p=>p.name===S.model))S.model='auto';
+        S.routes=S.routes.filter(n=>catalog.some(p=>p.name===n));
+        if(!S.routes.length&&Array.isArray(serviceSettings.settings?.routes)){
+          S.routes=serviceSettings.settings.routes.filter(r=>r.enabled!==false&&r.provider==='aih-gateway').sort((a,b)=>a.priority-b.priority).map(r=>catalog.find(p=>p.model===r.model&&(!r.modelProvider||r.modelProvider===p.provider))?.name).filter(Boolean);
+        }
+        connectionState('AIH Server 已连接',true);if(['translate','providers','extension','selection'].includes(page))render();
+        if(show)toast('已读取 '+catalog.length+' 个模型');
+      }catch(error){if(!current())return;connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+String(error?.message||error));if(['providers','extension','selection'].includes(page))render();}
+    })();
+    const job={revision,promise:task};refreshing=job;
+    try{await task;}finally{if(refreshing===job)refreshing=null;}
   }
   function renderOutput(){
     const output=$('output');
@@ -116,7 +131,7 @@
     const config={};(p.config?.fields||[]).forEach((name,j)=>{const val=$('serverProviderField'+j)?.value||'';if(val.trim())config[name]=val.trim();});
     try{const data=await transport.request('providers',{provider:p.id,config});providers=data.providers||providers;closeModal();render();toast('服务配置已保存');await refresh();}catch(e){toast('保存失败：'+e.message);}
   }
-  function configChanged(){if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
+  function configChanged(){if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
   function openExtension(){go('extension');S.extTab='general';render();}
   function clearCache(){if(transport.extension)return chrome.runtime.sendMessage({type:'lingua:clear-cache'}).then(r=>{if(!r?.ok)throw new Error(r?.error||'清除失败');toast('译文缓存已清除')}).catch(e=>toast(e.message));toast('工作台不保存独立的请求缓存');}
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
@@ -191,9 +206,12 @@
       // Hidden WebViews may throttle requestAnimationFrame.
       setTimeout(show,250);
     }
+    if(transport.native)void syncQuick();
     await refresh();
   }
-  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,isReady:()=>ready};
+  window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,editServerProvider,saveServerProvider,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,receiveQuick,isReady:()=>ready};
   if(transport.extension)chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.linguaPreferences?.newValue){const p=changes.linguaPreferences.newValue;S.config={...defaults.config,...p.config};S.rules=Array.isArray(p.rules)?p.rules:[];S.glossary=Array.isArray(p.glossary)?p.glossary:[];if(['selection','extension'].includes(page))render();}});
+  window.addEventListener('online',()=>{if(!ready)void refresh();});
+  window.addEventListener('focus',()=>{if(!ready&&!refreshing)void refresh();});
   boot();
 })();

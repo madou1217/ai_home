@@ -6,20 +6,35 @@
  let previewText='',previewResult='',previewStatus='选中下方示例文字，体验当前触发方式。',controller=null,previewEpoch=0,previewTimer=0;
  let advancedOpen=false,inventoryLoaded=false,browsers=[],setupStatus='',packagePath='',profileStatus='';
  const sample='Good design makes a complex experience feel simple.';
+ const nativeStatus=()=>window.LinguaRuntime?.quickStatus()||{};
+ function statusText(s){
+   if(s.windowError)return s.windowError;
+   if(s.shortcutError)return s.shortcutError;
+   if(s.permission==='required')return (s.registered?'快捷键已注册 · ':'')+'需要辅助功能权限；剪贴板翻译仍可使用。';
+   if(s.permission==='wayland')return 'Wayland 暂不支持全局选区；使用剪贴板翻译。';
+   return s.registered?'系统快捷键已注册 · 选区读取仅在主动触发时执行。':'快捷键尚未注册或已停用。';
+ }
+ function updateNativeStatus(s){const el=$('nativeSelectionStatus');if(el)el.textContent=statusText(s);const button=document.querySelector('[data-workspace="permission"]');if(button)button.hidden=s.permission!=='required';}
+ function nativePanel(){
+   const s=nativeStatus();return '<section class="card settingcard native-selection-card"><div class="settingtitle"><h3>系统级划词</h3><p>其他应用中选中文字后，使用全局快捷键打开独立翻译浮窗。</p></div>'+
+   tog('启用系统划词','关闭后注销系统快捷键，并停止浮窗请求。','nativeSelection')+
+   row('全局快捷键','独立于浏览器快捷键。','<span class="key">Ctrl Alt Y</span>')+
+   '<div class="native-permission"><p id="nativeSelectionStatus" class="muted small" role="status">'+esc(statusText(s))+'</p><div class="flex wrap"><button class="btn" data-workspace="permission" '+(s.permission==='required'?'':'hidden')+'>授权辅助功能</button><button class="btn" data-workspace="native-refresh">'+I('refresh',14)+' 检查状态</button><button class="btn primary" data-workspace="clipboard">'+I('copy',14)+' 翻译剪贴板</button></div></div></section>';
+ }
  const selectedTarget=()=>S.config.selectionTarget==='跟随默认语言'?(S.config.target||'简体中文'):S.config.selectionTarget;
  function selectionView(){
    const c=S.config;
    const triggers=[['选中文字后显示按钮','mouse','划词后显示按钮','选中内容后，点击翻译按钮。'],['选中后自动翻译','spark','选中即翻译','在延迟结束后自动发送选区。'],['快捷键触发','keyboard','仅快捷键','不显示浮动按钮，按浏览器快捷键。']];
    return head('WORKSPACE / SELECTION','划词翻译','统一管理选区触发、翻译结果浮层与安全规则。',button('浏览器连接', "go('extension')",'plug'))+
-   '<div class="card selection-summary"><div class="selection-icon">'+I('mouse',23)+'</div><div class="grow"><b>网页划词翻译</b><p class="muted small">'+(t.extension?'设置立即保存到当前扩展。':'在浏览器中生效；通过浏览器扩展页面应用本机配置。')+'</p></div>'+toggle('selection',c.selection)+'</div>'+
-   '<div class="selection-layout"><div class="selection-settings">'+
-   '<section class="card settingcard"><div class="settingtitle"><h3>触发方式</h3><p>只需要选择一种主要交互方式。</p></div><div class="trigger-list">'+triggers.map(([value,icon,title,desc],i)=>'<button class="trigger-choice '+(c.selectionTrigger===value?'selected':'')+'" data-workspace="trigger" data-index="'+i+'" aria-pressed="'+(c.selectionTrigger===value)+'">'+I(icon,18)+'<span class="grow"><b>'+title+'</b><small>'+desc+'</small></span><span class="trigger-dot"></span></button>').join('')+'</div>'+
+   '<div class="card selection-summary"><div class="selection-icon">'+I('mouse',23)+'</div><div class="grow"><b>划词翻译</b><p class="muted small">'+(t.extension?'设置立即保存到当前扩展。':(t.native?'统一管理系统与浏览器划词偏好。':'通过浏览器扩展应用本机配置。'))+'</p></div>'+toggle('selection',c.selection)+'</div>'+
+   '<div class="selection-layout"><div class="selection-settings">'+(t.native?nativePanel():'')+
+   '<section class="card settingcard"><div class="settingtitle"><h3>浏览器触发方式</h3><p>只需要选择一种主要交互方式。</p></div><div class="trigger-list">'+triggers.map(([value,icon,title,desc],i)=>'<button class="trigger-choice '+(c.selectionTrigger===value?'selected':'')+'" data-workspace="trigger" data-index="'+i+'" aria-pressed="'+(c.selectionTrigger===value)+'">'+I(icon,18)+'<span class="grow"><b>'+title+'</b><small>'+desc+'</small></span><span class="trigger-dot"></span></button>').join('')+'</div>'+
    row('浏览器快捷键','默认 Ctrl + Shift + Y；可在浏览器快捷键管理中修改。', '<span class="key">Ctrl Shift Y</span>')+
    tog('右键翻译选区','独立于主要触发方式，右键菜单仍可使用。','selectionContext')+'</section>'+
    sc('翻译与浮层','语言及结果显示方式统一在这里设置。',sel('目标语言','仅影响划词，不改变网页整页翻译。','selectionTarget',languages)+sel('浮层位置','在选区附近避让屏幕边缘。','selectionPosition',['自动避让','优先上方','优先下方'])+tog('显示原文','在翻译卡片内保留原文。','selectionOriginal')+num('译文字号 (px)','只影响划词翻译浮层。','selectionFont',12,20)+tog('自动复制译文','默认关闭，启用后完成时尝试复制。','selectionCopy'))+
    '<details class="card selection-advanced" '+(advancedOpen?'open':'')+'><summary>'+I('settings',16)+'<b>高级设置</b><span class="muted small">延迟、长度、隐私</span>'+I('chevron',14)+'</summary><div class="advanced-body">'+num('触发延迟 (ms)','仅用于鼠标触发，减少拖动选区误触。','selectionDelay',0,2000,50)+num('最大选区字符数','超长选区明确提示，不自动发送。','selectionMax',100,20000,100)+row('隐私与网站排除','与网页翻译共用站点规则和敏感页面保护。','<button class="btn" data-workspace="rules">管理规则 '+I('arrow',13)+'</button>')+'</div></details>'+
    '</div><aside class="card selection-preview"><div class="selection-preview-head"><b>交互体验</b><span class="tag neutral">实际服务</span></div><div class="selection-paper"><span class="small muted">选中文字试试</span><p id="selectionSample" tabindex="0">'+sample+'</p><button class="btn" data-workspace="sample">'+I('translate',15)+' '+(controller?'取消翻译':'翻译示例')+'</button></div><div class="selection-result" aria-live="polite"><div class="selection-result-head"><span class="modelmark">'+I('translate',15)+'</span><b>划词翻译</b><span class="small muted">'+esc(selectedTarget())+'</span></div>'+(c.selectionOriginal&&previewText?'<div class="selection-original">'+esc(previewText)+'</div>':'')+'<div class="selection-output" style="font-size:'+Math.max(12,Math.min(20,Number(c.selectionFont)||14))+'px">'+esc(previewResult||previewStatus)+'</div><div class="selection-result-foot"><button class="btn" data-workspace="copy" '+(previewResult?'':'disabled')+'>复制</button><button class="btn" data-workspace="workbench" '+(previewText?'':'disabled')+'>工作台 '+I('arrow',13)+'</button></div></div><p class="muted small selection-note">体验区使用 AIH 翻译服务。未连接时可先配置服务。</p>'+
-   (t.native?'<div class="selection-native"><b>其他桌面应用</b><p class="muted small">复制其他应用中的选区，再在这里翻译剪贴板。系统级自动划词尚未启用。</p><button class="btn" data-workspace="clipboard">'+I('copy',15)+' 翻译剪贴板</button></div>':'')+'</aside></div>';
+   (t.native?'<div class="selection-native"><b>独立原生浮窗</b><p class="muted small">使用全局快捷键或剪贴板翻译，不切换主工作台。</p><button class="btn" data-workspace="native-preview">'+I('layers',15)+' 体验原生浮窗</button></div>':'')+'</aside></div>';
  }
  const supportedGeneral=()=>sc('默认行为','所有网页共用的基础配置。',tog('启用扩展','关闭后停止网页和划词翻译。','enabled')+sel('默认目标语言','划词可在独立页面覆盖此设置。','target',languages.slice(1))+sel('网页翻译模式','仅影响整页翻译。','mode',['双语对照','仅译文','仅原文'])+tog('自动翻译网页','依据站点规则自动处理。','auto')+tog('悬浮网页按钮','在页面右下角显示整页翻译入口。','floating')+tog('网页右键菜单','整页翻译右键入口。','context'));
  const advanced=()=>sc('请求与性能','全扩展统一的网络及缓存策略。',num('最大并发数','同时执行的请求上限。','concurrency',1,20)+num('请求超时 (s)','超时后停止。','timeout',5,300)+num('失败重试次数','仅重试可重试错误。','retries',0,5)+num('最大请求字符数','请求上限；划词同时受独立长度限制。','maxChars',500,40000,500)+tog('启用译文缓存','缓存同一请求的结果。','cache')+num('缓存保留天数','超过时限自动失效。','cacheDays',1,365))+sc('隐私','隐私窗口、密码和敏感页面默认受保护。',tog('敏感页面保护','排除登录、支付等页面。','privacy')+row('清除缓存','仅清除扩展请求缓存。',button('清除','clearCache()','trash')));
@@ -86,7 +101,10 @@
    if(key==='sample'){if(controller){controller.abort();return;}await preview(previewText||sample);}
    if(key==='copy')await copy(previewResult);
    if(key==='workbench'){if(!previewText)return;src=previewText;out=previewResult;resultNote=previewResult?'划词译文':'等待翻译';go('translate');}
-   if(key==='clipboard')await preview(await t.invoke('clipboard_read'));
+   if(key==='clipboard'){await window.LinguaRuntime.syncQuick();await t.invoke('quick_start');}
+   if(key==='native-preview'){await window.LinguaRuntime.syncQuick();await t.invoke('quick_preview',{text:previewText||sample});}
+   if(key==='permission'){await t.invoke('quick_permission');updateNativeStatus(await t.invoke('quick_capabilities'));}
+   if(key==='native-refresh'){const result=await window.LinguaRuntime.syncQuick();if(result)updateNativeStatus(result);}
    if(key==='detect'){b.disabled=true;browsers=await t.invoke('browser_inventory');inventoryLoaded=true;setupStatus='检测完成。请选择浏览器准备安装。';render();}
    if(key==='install'){b.disabled=true;const result=await t.invoke('prepare_browser_extension',{browser:b.dataset.browser});packagePath=result.path;setupStatus=result.message;render();}
    if(key==='connect')window.LinguaRuntime.openConnection();
@@ -115,6 +133,7 @@
  });
  document.addEventListener('keydown',e=>{if(page!=='selection')return;if(e.key==='Escape'&&controller){controller.abort();return;}if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='y'&&!e.repeat){const text=String(getSelection()||'').trim();if(text&&e.target.closest('#selectionSample')){e.preventDefault();void preview(text);}}});
  if(t.native){
+  window.addEventListener('focus',()=>{if(page==='selection')void t.invoke('quick_capabilities').then(updateNativeStatus).catch(()=>{});});
   const inventoryObserver=new MutationObserver(()=>{
     if(!inventoryLoaded&&page==='extension'&&S.extTab==='general'){
       inventoryLoaded=true;
@@ -123,5 +142,5 @@
   });
   inventoryObserver.observe($('content'),{childList:true,subtree:true});
  }
- window.LinguaWorkspace={parseProfile,profile};
+ window.LinguaWorkspace={parseProfile,profile,updateNativeStatus};
 })();

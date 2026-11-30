@@ -1,6 +1,6 @@
 [package]
 name = "lingua-desktop"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.89"
 build = "build.rs"
@@ -22,3 +22,5 @@ arboard = { version = "3", default-features = false }
 dirs = "7"
 semver = "1"
 getrandom = "0.3"
+
+tauri-plugin-global-shortcut = "=2.3.1"

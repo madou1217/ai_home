@@ -50,62 +50,39 @@ func maybeRunInTmux(
 		return false, nil
 	}
 	socket := "aih-tmux-" + category
-	name := "p-" + sanitizeTMUXPart(filepath.Base(cwd)) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if len(name) > 60 {
-		name = name[:60]
-	}
+	suffix := "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	project := sanitizeTMUXPart(filepath.Base(cwd))
+	name := "p-" + project[:min(len(project), 58-len(suffix))] + suffix
 
-	registry, registryErr := persistent.NewRegistry(filepath.Join(filepath.Clean(aiHomeDir), "run"))
-	if registryErr == nil {
-		if writeErr := registry.Write(ctx, persistent.Entry{
-			Provider:     category,
-			RuntimeScope: "gateway",
-			Gateway:      true,
-			Socket:       socket,
-			Session:      name,
-			CWD:          cwd,
-			Label:        category,
-			CreatedAt:    time.Now(),
-		}); writeErr != nil {
-			return false, fmt.Errorf("登记 tmux 会话失败: %w", writeErr)
-		}
-	}
-
-	inner := append([]string{exe}, commandArgs...)
-	shellCommand := "env AIH_TMUX_WRAPPED=1 " + shellJoin(inner)
-	start := exec.CommandContext(ctx, tmuxPath, "-L", socket, "new-session", "-d", "-s", name, "-c", cwd, shellCommand)
-	start.Stdout = runtime.stdout
-	start.Stderr = runtime.stderr
-	if err := start.Run(); err != nil {
-		if registry != nil {
-			_ = registry.Remove(context.Background(), socket, name)
-		}
-		return true, fmt.Errorf("创建 tmux 会话失败: %w", err)
-	}
-	// 进程退出后保留 dead pane：ss 能看到“已结束”并给出真实错误，
-	// 而不是 attach 失败后只剩一句 exit status 1。
-	_ = exec.Command(tmuxPath, "-L", socket, "set-option", "-t", name, "remain-on-exit", "on").Run()
-	defer func() {
-		if registry == nil {
-			return
-		}
-		check := exec.Command(tmuxPath, "-L", socket, "has-session", "-t", "="+name)
-		if check.Run() != nil {
-			_ = registry.Remove(context.Background(), socket, name)
-		}
-	}()
-
-	attach := exec.CommandContext(ctx, tmuxPath, "-L", socket, "attach-session", "-t", "="+name)
-	attach.Stdin = runtime.stdin
-	attach.Stdout = runtime.stdout
-	attach.Stderr = runtime.stderr
-	if err := attach.Run(); err != nil {
-		if output, captureErr := exec.Command(tmuxPath, "-L", socket, "capture-pane", "-p", "-t", "="+name).Output(); captureErr == nil && len(output) > 0 {
-			_, _ = runtime.stderr.Write(output)
-		}
+	registry, err := persistent.NewRegistry(filepath.Join(aiHomeDir, "run"))
+	if err != nil {
 		return true, err
 	}
-	return true, nil
+	receipt, err := registry.CreateTmuxReceipt(socket, name)
+	if err != nil {
+		return true, err
+	}
+	defer receipt.Close()
+	if err := registry.Write(ctx, persistent.Entry{
+		Provider: category, RuntimeScope: "gateway", Gateway: true, Socket: socket,
+		Session: name, CWD: cwd, Label: category, CreatedAt: time.Now(),
+	}); err != nil {
+		_ = os.Remove(receipt.Name())
+		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)
+	}
+
+	// One server command queue: set local policy and attach before even a
+	// short-lived provider can race a second tmux client. Never set -g.
+	pane := "=" + name + ":"
+	inner := append([]string{exe, tmuxPaneCommand, aiHomeDir, socket, name}, commandArgs...)
+	command := exec.CommandContext(ctx, tmuxPath, "-L", socket,
+		"new-session", "-d", "-s", name, "-c", cwd, "",
+		";", "set-option", "-p", "-t", pane, "remain-on-exit", "off",
+		";", "set-option", "-t", pane, "detach-on-destroy", "on",
+		";", "set-option", "-t", pane, "destroy-unattached", "off",
+		";", "respawn-pane", "-k", "-t", pane, "exec "+shellJoin(inner),
+		";", "attach-session", "-t", "="+name)
+	return true, runTmuxClient(command, runtime, registry, socket, name, receipt)
 }
 
 func shouldWrapInTmux(runtime commandRuntime, category string, commandArgs []string) bool {

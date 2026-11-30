@@ -23,6 +23,9 @@ var runCLI = run
 
 // main 为 Go CLI 建立可取消进程生命周期并统一输出根错误。
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == tmuxPaneCommand {
+		os.Exit(runTmuxPane(os.Args[2:]))
+	}
 	if isNativeVersionArgs(os.Args[1:]) {
 		if err := writeNativeCLIVersion(termtext.WrapWriter(os.Stdout)); err != nil {
 			_, _ = fmt.Fprintln(termtext.WrapWriter(os.Stderr), "aih:", err)

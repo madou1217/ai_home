@@ -73,21 +73,23 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
-	WeightWindows            []BulkWeightAllocation     `json:"weightWindows,omitempty"`
-	SessionIdleHeartbeats    int                        `json:"sessionIdleHeartbeats"`
-	SessionHeartbeats        int                        `json:"sessionHeartbeats"`
-	SessionHeartbeatMs       int64                      `json:"sessionHeartbeatMs"`
-	SessionHeartbeatFailures int                        `json:"sessionHeartbeatFailures"`
-	MuxReusedConnections     int                        `json:"muxReusedConnections"`
-	TCPSessions              int                        `json:"tcpSessions"`
-	TCPSessionChunks         int                        `json:"tcpSessionChunks"`
-	RelaySessions            int                        `json:"relaySessions"`
-	RelaySessionChunks       int                        `json:"relaySessionChunks"`
-	MuxConnections           int                        `json:"muxConnections"`
-	MuxStreams               int                        `json:"muxStreams"`
-	ReassignedChunks         int                        `json:"reassignedChunks"`
-	Schedule                 BulkSchedule               `json:"schedule"`
-	PathStats                map[n.PathID]BulkPathStats `json:"pathStats"`
+	QUICIdleHeartbeats        int                        `json:"quicIdleHeartbeats"`
+	QUICIdleHeartbeatFailures int                        `json:"quicIdleHeartbeatFailures"`
+	WeightWindows             []BulkWeightAllocation     `json:"weightWindows,omitempty"`
+	SessionIdleHeartbeats     int                        `json:"sessionIdleHeartbeats"`
+	SessionHeartbeats         int                        `json:"sessionHeartbeats"`
+	SessionHeartbeatMs        int64                      `json:"sessionHeartbeatMs"`
+	SessionHeartbeatFailures  int                        `json:"sessionHeartbeatFailures"`
+	MuxReusedConnections      int                        `json:"muxReusedConnections"`
+	TCPSessions               int                        `json:"tcpSessions"`
+	TCPSessionChunks          int                        `json:"tcpSessionChunks"`
+	RelaySessions             int                        `json:"relaySessions"`
+	RelaySessionChunks        int                        `json:"relaySessionChunks"`
+	MuxConnections            int                        `json:"muxConnections"`
+	MuxStreams                int                        `json:"muxStreams"`
+	ReassignedChunks          int                        `json:"reassignedChunks"`
+	Schedule                  BulkSchedule               `json:"schedule"`
+	PathStats                 map[n.PathID]BulkPathStats `json:"pathStats"`
 
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`
@@ -580,6 +582,37 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			session.close()
 		}
 	}()
+	waitQUIC := func(c n.Candidate, waitFor func(context.Context) error) error {
+		for {
+			life, stop := context.WithTimeout(ctx, nf.QUICBulkIdleInterval)
+			e := waitFor(life)
+			stop()
+			if e == nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !errors.Is(e, context.DeadlineExceeded) {
+				return e
+			}
+			if _, e = d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+				return e
+			}
+			confirmed, e := d.MaintainBulkIdle(ctx, c, epoch)
+			mu.Lock()
+			if confirmed {
+				result.QUICIdleHeartbeats++
+			}
+			if e != nil {
+				result.QUICIdleHeartbeatFailures++
+			}
+			mu.Unlock()
+			if e != nil {
+				return e
+			}
+		}
+	}
 	run := func(c n.Candidate, i int, buffer []byte) (bool, error) {
 		session := sessions[c.ID]
 		previousPings, previousIdle := 0, 0
@@ -599,6 +632,8 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 				result.SessionHeartbeatFailures++
 			}
 			mu.Unlock()
+		} else if c.Transport == "quic-mux-idle" {
+			waitErr = waitQUIC(c, gate.Wait)
 		} else {
 			waitErr = gate.Wait(ctx)
 		}
@@ -688,6 +723,9 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			}
 			session := sessions[c.ID]
 			if session == nil {
+				if c.Transport == "quic-mux-idle" {
+					return waitQUIC(c, waitFor)
+				}
 				return waitFor(ctx)
 			}
 			beforePings, beforeIdle, beforeMs := session.heartbeats, session.idleHeartbeats, session.heartbeatMs

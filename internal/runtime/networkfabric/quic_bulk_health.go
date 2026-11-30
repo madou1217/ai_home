@@ -37,7 +37,7 @@ func (m *Manager) quicReuseHealth() QUICReuseHealthState {
 	return QUICReuseHealthState{m.bulkHealth.success.Load(), m.bulkHealth.failed.Load(), m.bulkHealth.legacy.Load(), m.bulkHealth.micros.Load()}
 }
 func supportsBulkHealth(conn *quic.Conn) bool {
-	return conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxHealthALPN
+	return conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxHealthALPN || supportsBulkIdle(conn)
 }
 func writeBulkStreamKind(ctx context.Context, stream *quic.Stream, kind byte) error {
 	end := time.Now().Add(bulkReuseTimeout)
@@ -71,6 +71,10 @@ func (m *Manager) checkBulkReuse(ctx context.Context, c network.Candidate, entry
 			m.bulkHealth.micros.Add(uint64(time.Since(start).Microseconds()))
 		}
 	}()
+	return m.bulkChallenge(ctx, c, entry)
+}
+
+func (m *Manager) bulkChallenge(ctx context.Context, c network.Candidate, entry *bulkMuxEntry) error {
 	life, cancel := context.WithTimeout(ctx, bulkReuseTimeout)
 	defer cancel()
 	stream, e := entry.conn.OpenStreamSync(life)

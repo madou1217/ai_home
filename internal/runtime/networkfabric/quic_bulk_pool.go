@@ -20,11 +20,12 @@ import (
 const maxBulkMuxStreams = 4096
 
 type bulkMuxEntry struct {
-	conn    *quic.Conn
-	epoch   uint64
-	active  bool
-	streams int
-	created time.Time
+	conn           *quic.Conn
+	epoch          uint64
+	active         bool
+	streams        int
+	idleChallenges int
+	created        time.Time
 }
 type QUICBulkPool struct {
 	manager              *Manager
@@ -97,7 +98,7 @@ var _ net.Conn = (*muxStreamConn)(nil)
 
 func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || (c.Transport != "quic-mux" && !(c.Transport == "quic-mux-shared" && p.cache != nil)) || c.Mode != network.QUICEndpoint {
+	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || (c.Transport != "quic-mux" && c.Transport != "quic-mux-idle" && !(c.Transport == "quic-mux-shared" && p.cache != nil)) || c.Mode != network.QUICEndpoint {
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
@@ -140,6 +141,8 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 			cfg := p.manager.quicTLSConfig(deadline, c.Target, false, c.Service, true)
 			if c.Transport == "quic-mux-shared" {
 				cfg = p.manager.quicTLSBulkShared(deadline, c.Target)
+			} else if c.Transport == "quic-mux-idle" {
+				cfg.NextProtos = []string{bulkMuxIdleALPN}
 			}
 			conn, e := quic.DialAddr(deadline, a.String(), cfg, quicServiceConfig(c.Service))
 			if e != nil {
@@ -208,6 +211,8 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 	}
 	epoch := trust.Epoch
 	previousHealth := false
+	idleCount := 0
+	var lastIdle time.Time
 	for i := 0; i < maxBulkMuxStreams; i++ {
 		// Recheck the pinned outer trust while idle, not only after the next
 		// stream arrives. A revoked peer must not hold an idle worker slot.
@@ -245,8 +250,19 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 			if kind != bulkStreamData && kind != bulkStreamHealth {
 				return
 			}
-			if kind == bulkStreamHealth && (i == 0 || previousHealth) {
-				return
+			if kind == bulkStreamHealth {
+				if i == 0 {
+					return
+				}
+				if supportsBulkIdle(conn) {
+					if idleCount >= maxQUICIdleChallenges || (previousHealth && time.Since(lastIdle) < 8*time.Second) {
+						return
+					}
+					idleCount++
+					lastIdle = time.Now()
+				} else if previousHealth {
+					return
+				}
 			}
 		}
 		selected := handle

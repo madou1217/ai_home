@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
@@ -50,23 +51,8 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 			// with their last acknowledged cursor, or rescan on a reset.
 			return err
 		}
-		if result.Generation == "" {
-			return errors.New("invalid watch generation")
-		}
-		if !result.Reset {
-			if result.Generation != req.Generation || result.Sequence < req.After {
-				return errors.New("watch cursor discontinuity")
-			}
-			next := req.After
-			for _, e := range result.Events {
-				if e.Sequence != next+1 {
-					return errors.New("watch event discontinuity")
-				}
-				next = e.Sequence
-			}
-			if result.Sequence != next {
-				return errors.New("watch sequence mismatch")
-			}
+		if err := p.ValidateMountWatchResult(req, result); err != nil {
+			return err
 		}
 		if err := enc.Encode(result); err != nil {
 			return err
@@ -75,5 +61,12 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 			return nil
 		}
 		req.Generation, req.After = result.Generation, result.Sequence
+		if result.Reset {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
 	}
 }

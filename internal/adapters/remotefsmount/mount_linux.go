@@ -337,7 +337,7 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 		if err := client.MountRead(ctx, workspace, p.OperationMountWatch, p.MountWatchRequest{}, &cursor); err != nil {
 			return nil, err
 		}
-		if cursor.Generation == "" || !cursor.Reset {
+		if p.ValidateMountWatchResult(p.MountWatchRequest{}, cursor) != nil || !cursor.Reset {
 			return nil, errors.New("invalid initial watch cursor")
 		}
 	}

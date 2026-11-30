@@ -64,36 +64,25 @@ func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, stat
 			}
 			continue
 		}
-		if response.Generation == "" {
+		if err := p.ValidateMountWatchResult(req, response); err != nil {
 			status.Failures.Add(1)
 			reset()
 			cursor = p.MountWatchResult{}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
 			continue
 		}
-		if response.Reset || response.Generation != cursor.Generation || response.Sequence < cursor.Sequence {
+		if response.Reset {
 			reset()
 		} else {
-			next := cursor.Sequence
-			valid := true
 			for _, event := range response.Events {
-				if event.Sequence != next+1 {
-					valid = false
+				status.Events.Add(1)
+				if !invalidatePath(&root.Inode, event.Path, status) {
+					reset()
 					break
-				}
-				next = event.Sequence
-			}
-			if next != response.Sequence {
-				valid = false
-			}
-			if !valid {
-				status.Failures.Add(1)
-				reset()
-			} else {
-				for _, event := range response.Events {
-					status.Events.Add(1)
-					if !invalidatePath(&root.Inode, event.Path, status) {
-						reset()
-					}
 				}
 			}
 		}

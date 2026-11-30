@@ -1,5 +1,11 @@
 package remoteconnector
 
+import (
+	"errors"
+	"io/fs"
+	"strings"
+)
+
 const (
 	CapabilityMountWatch = "workspace.remotefs.watch.v1"
 	OperationMountWatch  = "workspace.remotefs.mount.watch"
@@ -23,4 +29,50 @@ type MountWatchResult struct {
 	Reset       bool              `json:"reset"`
 	ResetReason string            `json:"resetReason,omitempty"`
 	Events      []MountWatchEvent `json:"events,omitempty"`
+}
+
+// ValidateMountWatchResult defines the shared cursor contract for consumers.
+// A reset never carries events; consumers must invalidate/rescan before
+// accepting the new cursor. Unknown event types are not silently discarded.
+func ValidateMountWatchResult(req MountWatchRequest, result MountWatchResult) error {
+	if result.Generation == "" || len(result.Generation) > 128 || strings.ContainsRune(result.Generation, 0) || len(result.Events) > RemoteWatchMaxEvents {
+		return errors.New("invalid watch generation or event count")
+	}
+	if result.Reset {
+		if len(result.Events) != 0 {
+			return errors.New("watch reset cannot include events")
+		}
+		return nil
+	}
+	if req.Generation == "" || req.Generation != result.Generation || result.Sequence < req.After || result.ResetReason != "" {
+		return errors.New("watch cursor discontinuity")
+	}
+	next := req.After
+	validKind := func(s string) bool {
+		switch s {
+		case "create", "write", "remove", "rename", "chmod", "change":
+			return true
+		}
+		return false
+	}
+	for _, e := range result.Events {
+		if next == ^uint64(0) || e.Sequence != next+1 {
+			return errors.New("watch event discontinuity")
+		}
+		if len(e.Path) > 4096 || !fs.ValidPath(e.Path) || strings.ContainsAny(e.Path, "\\\x00") || !validKind(e.Kind) || len(e.Kinds) > 5 {
+			return errors.New("invalid watch event")
+		}
+		seen := map[string]bool{}
+		for _, k := range e.Kinds {
+			if !validKind(k) || seen[k] {
+				return errors.New("invalid combined watch event kind")
+			}
+			seen[k] = true
+		}
+		next = e.Sequence
+	}
+	if next != result.Sequence {
+		return errors.New("watch sequence mismatch")
+	}
+	return nil
 }

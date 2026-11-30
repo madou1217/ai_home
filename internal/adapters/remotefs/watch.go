@@ -26,13 +26,14 @@ type Watch struct {
 	root        string
 	rootInfo    os.FileInfo
 	source      *fsnotify.Watcher
-	dirs        map[string]bool
+	dirs        map[string]os.FileInfo
 	generation  string
 	seq         uint64
 	floor       uint64
 	events      []p.MountWatchEvent
 	notify      chan struct{}
 	done        chan struct{}
+	stop        chan struct{}
 	closeOnce   sync.Once
 	unhealthy   bool
 	resetReason string
@@ -50,62 +51,102 @@ func NewWatch(rootPath string) (*Watch, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(rootPath)
+	info, err := os.Lstat(rootPath)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
 		return nil, fs.ErrInvalid
 	}
-	source, err := fsnotify.NewWatcher()
-	if err != nil {
-		return nil, err
-	}
-	w := &Watch{root: rootPath, rootInfo: info, source: source, dirs: make(map[string]bool), generation: uuid.NewString(), notify: make(chan struct{}), done: make(chan struct{})}
-	if err = w.refresh(); err != nil {
-		source.Close()
+	w := &Watch{root: rootPath, rootInfo: info, generation: uuid.NewString(), notify: make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{})}
+	if err = w.rebuildSource(); err != nil {
 		return nil, err
 	}
 	go w.run()
 	return w, nil
 }
 func (w *Watch) validRoot() bool {
-	info, err := os.Stat(w.root)
-	return err == nil && os.SameFile(info, w.rootInfo)
+	info, err := os.Lstat(w.root)
+	return err == nil && info.IsDir() && os.SameFile(info, w.rootInfo)
 }
-func (w *Watch) refresh() error {
+
+// Verify every registered ancestor without following a newly substituted
+// symlink. This is a change detector, not an OS-level namespace lock.
+func (w *Watch) validRegistration(dir string) bool {
+	for name := dir; ; name = filepath.Dir(name) {
+		expected := w.dirs[name]
+		if expected == nil {
+			return false
+		}
+		actual, err := os.Lstat(name)
+		if err != nil || !actual.IsDir() || !os.SameFile(actual, expected) {
+			return false
+		}
+		if name == w.root {
+			return w.validRoot()
+		}
+		if filepath.Dir(name) == name {
+			return false
+		}
+	}
+}
+
+// A fresh native watcher discards all events queued for the old registration
+// set, including events for reused descriptor IDs or renamed directories.
+// The caller publishes a reset after the rebuild, never a synthetic event.
+func (w *Watch) rebuildSource() error {
+	if w.source != nil {
+		_ = w.source.Close()
+		w.source = nil
+	}
+	w.dirs = make(map[string]os.FileInfo)
 	if !w.validRoot() {
 		return stale()
 	}
-	next := make(map[string]bool)
-	err := filepath.WalkDir(w.root, func(path string, d fs.DirEntry, err error) error {
+	source, err := fsnotify.NewBufferedWatcher(watchRingLimit)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		_ = source.Close()
+		w.dirs = nil
+		return err
+	}
+	err = filepath.WalkDir(w.root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		select {
+		case <-w.stop:
+			return context.Canceled
+		default:
 		}
 		if !d.IsDir() {
 			return nil
 		}
-		if len(next) >= watchDirLimit {
+		if len(w.dirs) >= watchDirLimit {
 			return p.NewProtocolError(p.CodeMountLimit, "remote watch directory limit")
 		}
-		next[path] = true
-		if !w.dirs[path] {
-			if err := w.source.Add(path); err != nil {
-				return err
-			}
-			w.dirs[path] = true
+		before, err := d.Info()
+		if err != nil || !before.IsDir() || (name != w.root && !w.validRegistration(filepath.Dir(name))) {
+			return stale()
+		}
+		if err = source.Add(name); err != nil {
+			return err
+		}
+		w.dirs[name] = before
+		if !w.validRegistration(name) {
+			return stale()
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return fail(err)
 	}
-	for name := range w.dirs {
-		if !next[name] {
-			_ = w.source.Remove(name)
-			delete(w.dirs, name)
-		}
+	if !w.validRoot() {
+		return fail(stale())
 	}
+	w.source = source
 	return nil
 }
 func (w *Watch) signal() {
@@ -138,39 +179,56 @@ func (w *Watch) publish(name, kind string, kinds []string) {
 }
 func (w *Watch) run() {
 	defer close(w.done)
+	defer func() {
+		if w.source != nil {
+			_ = w.source.Close()
+		}
+		w.reset(true, "watch_closed")
+	}()
 	retry := time.NewTicker(2 * time.Second)
 	defer retry.Stop()
-	defer func() { w.reset(true, "watch_closed") }()
+	rebuild := func(reason string) {
+		w.reset(true, reason)
+		err := w.rebuildSource()
+		w.reset(err != nil, reason)
+	}
 	for {
+		var events <-chan fsnotify.Event
+		var sourceErrors <-chan error
+		if w.source != nil {
+			events, sourceErrors = w.source.Events, w.source.Errors
+		}
 		select {
+		case <-w.stop:
+			return
 		case <-retry.C:
-			w.mu.Lock()
-			unhealthy := w.unhealthy
-			w.mu.Unlock()
-			if unhealthy && w.validRoot() {
-				for dir := range w.dirs {
-					_ = w.source.Remove(dir)
-				}
-				w.dirs = make(map[string]bool)
-				w.reset(w.refresh() != nil, "registration_rebuilt")
+			if w.source == nil && w.validRoot() {
+				rebuild("registration_rebuilt")
+			} else if w.source != nil && !w.validRoot() {
+				rebuild("root_or_path_changed")
 			}
-		case event, ok := <-w.source.Events:
+		case event, ok := <-events:
 			if !ok {
-				return
+				rebuild("source_closed")
+				continue
 			}
 			if !w.validRoot() {
-				w.reset(true, "root_or_path_changed")
+				rebuild("root_or_path_changed")
 				continue
 			}
 			rel, err := filepath.Rel(w.root, event.Name)
 			if err != nil || !validPath(filepath.ToSlash(rel)) || rel == ".." {
-				w.reset(true, "root_or_path_changed")
+				rebuild("root_or_path_changed")
+				continue
+			}
+			if (rel != "." && !w.validRegistration(filepath.Dir(event.Name))) || (w.dirs[event.Name] != nil && !w.validRegistration(event.Name)) {
+				rebuild("registration_identity_changed")
 				continue
 			}
 			rel = filepath.ToSlash(rel)
 			topology := false
 			if event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				if w.dirs[event.Name] {
+				if w.dirs[event.Name] != nil {
 					topology = true
 				}
 				if info, err := os.Lstat(event.Name); err == nil && info.IsDir() {
@@ -178,13 +236,7 @@ func (w *Watch) run() {
 				}
 			}
 			if topology {
-				// A renamed directory can keep its old inode watch. Rebuild
-				// the registration set rather than trusting old path aliases.
-				for dir := range w.dirs {
-					_ = w.source.Remove(dir)
-				}
-				w.dirs = make(map[string]bool)
-				w.reset(w.refresh() != nil, "topology_changed")
+				rebuild("topology_changed")
 				continue
 			}
 			kind := "change"
@@ -210,24 +262,19 @@ func (w *Watch) run() {
 				}
 			}
 			w.publish(rel, kind, kinds)
-		case sourceErr, ok := <-w.source.Errors:
-			if !ok {
-				return
-			}
-			for dir := range w.dirs {
-				_ = w.source.Remove(dir)
-			}
-			w.dirs = make(map[string]bool)
+		case sourceErr, ok := <-sourceErrors:
 			reason := "source_error"
-			if errors.Is(sourceErr, fsnotify.ErrEventOverflow) {
+			if !ok {
+				reason = "source_closed"
+			} else if errors.Is(sourceErr, fsnotify.ErrEventOverflow) {
 				reason = "source_overflow"
 			}
-			w.reset(w.refresh() != nil, reason)
+			rebuild(reason)
 		}
 	}
 }
 func (w *Watch) Close() {
-	w.closeOnce.Do(func() { _ = w.source.Close(); <-w.done })
+	w.closeOnce.Do(func() { close(w.stop); <-w.done })
 }
 func (w *Watch) Poll(ctx context.Context, r p.MountWatchRequest) (p.MountWatchResult, error) {
 	if r.WaitMS < 0 || r.WaitMS > 2000 || len(r.Generation) > 128 || strings.ContainsRune(r.Generation, 0) {

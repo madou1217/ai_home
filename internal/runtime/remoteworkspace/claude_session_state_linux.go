@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,7 +45,7 @@ func openClaudeSessionStore(w *NativeWorkspace, c NativeClaudeConfig, home, bina
 	if !ok {
 		return nil, errors.New("durable execution owner required for Claude")
 	}
-	path := filepath.Join(home, ".claude")
+	path := filepath.Join(home, providerroot.ConfigDir("claude"))
 	profile, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err

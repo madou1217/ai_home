@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
 )
 
@@ -55,7 +56,7 @@ func (a claudeAdapter) Preflight(ctx context.Context, root string) error {
 	if err = privateProjection(home, root, filepath.Join("/tmp", "aih-claude-reserved")); err != nil {
 		return err
 	}
-	profile, err := os.Lstat(filepath.Join(home, ".claude"))
+	profile, err := os.Lstat(filepath.Join(home, providerroot.ConfigDir("claude")))
 	if err != nil || !profile.IsDir() || profile.Mode().Perm()&0077 != 0 {
 		return errors.New("existing private Claude configuration directory required")
 	}
@@ -240,7 +241,7 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	args = append(args, "--")
 	cmd := exec.CommandContext(turn, s.binary, args...)
 	cmd.Dir = s.root
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, ".claude"), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.home, "CLAUDE_CONFIG_DIR=" + filepath.Join(s.home, providerroot.ConfigDir("claude")), "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = strings.NewReader(text)

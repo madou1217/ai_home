@@ -4,9 +4,9 @@
 *{scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
 @supports selector(::-webkit-scrollbar){
   *{scrollbar-width:auto;scrollbar-color:auto}
-  ::-webkit-scrollbar{width:7px;height:7px}
+  ::-webkit-scrollbar{width:var(--ds-scroll-track);height:var(--ds-scroll-track)}
   ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
-  ::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:2px solid transparent;background-clip:padding-box;border-radius:9px;min-height:28px}
+  ::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border:var(--ds-scroll-inset) solid transparent;background-clip:padding-box;border-radius:9px;min-height:28px}
   ::-webkit-scrollbar-thumb:hover{background-color:var(--scroll-hover);border-width:1px}
 }
 @media(forced-colors:active){*{scrollbar-color:auto}}
@@ -16,10 +16,10 @@ select:not([multiple]):not([size]),select[size="1"]{appearance:none;-webkit-appe
 select:disabled{cursor:default;opacity:.55}
 .languagebar select{padding-left:8px;border-radius:8px}
 .languagebar select:hover{background-color:var(--bg)}
-.lingua-select-menu{position:fixed;z-index:150;display:flex;flex-direction:column;padding:4px;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--ink);box-shadow:0 8px 28px #13213b23;overflow:hidden;transform-origin:top;animation:select-in var(--normal) var(--ease) both;min-width:140px}
+.lingua-select-menu{position:fixed;z-index:150;display:flex;flex-direction:column;padding:4px;border:1px solid var(--line);border-radius:var(--ds-radius-menu);background:var(--surface);color:var(--ink);box-shadow:0 8px 28px #13213b23;overflow:hidden;transform-origin:top;animation:select-in var(--ds-menu) var(--ease) both;min-width:140px}
 .dark .lingua-select-menu{box-shadow:0 10px 30px #0005}
 .lingua-select-menu.above{transform-origin:bottom}
-.lingua-select-menu.closing{pointer-events:none;animation:select-out var(--fast) var(--ease-in) both}
+.lingua-select-menu.closing{pointer-events:none;animation:select-out var(--ds-exit) var(--ease-in) both}
 .lingua-select-list{min-height:0;overflow:auto;overscroll-behavior:contain;outline:none}
 .lingua-select-option{padding:7px 9px;display:flex;align-items:center;gap:9px;min-height:32px;border-radius:7px;font-size:12px;line-height:1.4;cursor:default;transition:background-color var(--fast) var(--ease)}
 .lingua-select-option>span:first-child{flex:1;overflow-wrap:anywhere}

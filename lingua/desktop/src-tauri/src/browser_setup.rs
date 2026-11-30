@@ -31,9 +31,9 @@ macro_rules! files {
 }
 fn assets(firefox:bool)-> &'static [(&'static str,&'static [u8])] {
     if firefox {
-        files!("firefox";"actions.js","background.js","content.js","controls.css","typography.css","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
+        files!("firefox";"actions.js","background.js","content.js","controls.css","typography.css","design-tokens.css","build-info.json","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
     } else {
-        files!("extension";"actions.js","background.js","content.js","controls.css","typography.css","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
+        files!("extension";"actions.js","background.js","content.js","controls.css","typography.css","design-tokens.css","build-info.json","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
     }
 }
 fn open_folder(path:&Path)->std::io::Result<()>{

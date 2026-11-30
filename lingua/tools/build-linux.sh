@@ -20,5 +20,9 @@ if [[ $missing == 1 ]]; then
   printf 'Install the required build dependencies in an approved Linux development environment; this script never uses sudo.\n' >&2
   exit 2
 fi
+# A compile-only sysroot is not a desktop runtime. Report this explicitly.
+if ! find /usr/lib /usr/lib64 -path '*/webkit2gtk-4.1/WebKitNetworkProcess' -type f -executable -print -quit 2>/dev/null | grep -q .; then
+  printf 'Runtime warning: WebKitGTK 4.1 helper is missing; install libwebkit2gtk-4.1-0 before GUI acceptance.\n' >&2
+fi
 node build.mjs
 cargo build --locked --manifest-path desktop/src-tauri/Cargo.toml "$@"

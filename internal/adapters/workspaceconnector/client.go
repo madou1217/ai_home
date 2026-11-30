@@ -191,13 +191,14 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		AgentACP: agentACPEnabled,
 	})
 	hello := remoteconnector.Hello{
-		Type:         remoteconnector.MessageHello,
-		Token:        strings.TrimSpace(config.Token),
-		WorkspaceID:  strings.TrimSpace(config.WorkspaceID),
-		ConnectorID:  strings.TrimSpace(config.ConnectorID),
-		RootLabel:    filepath.Base(files.sandbox.root),
-		Platform:     runtime.GOOS,
-		Capabilities: capabilities,
+		Type:           remoteconnector.MessageHello,
+		ReadyHandshake: true,
+		Token:          strings.TrimSpace(config.Token),
+		WorkspaceID:    strings.TrimSpace(config.WorkspaceID),
+		ConnectorID:    strings.TrimSpace(config.ConnectorID),
+		RootLabel:      filepath.Base(files.sandbox.root),
+		Platform:       runtime.GOOS,
+		Capabilities:   capabilities,
 	}
 	payload, _ := json.Marshal(hello)
 	if err := writeMessage(ctx, ws, remoteconnector.Message{
@@ -224,7 +225,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server returned an invalid hello acceptance")
 	}
-	if strings.TrimSpace(accepted.WorkspaceID) == "" {
+	if strings.TrimSpace(accepted.WorkspaceID) == "" || strings.TrimSpace(accepted.SessionID) == "" {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server did not bind a workspace")
 	}
@@ -265,8 +266,12 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if config.OnSession != nil {
 		if err := config.OnSession(session); err != nil {
 			closeOnError()
-			return nil, fmt.Errorf("persist workspace connector session: %w", err)
+			return nil, errors.Join(errSessionPersistence, fmt.Errorf("persist workspace connector session: %w", err))
 		}
+	}
+	if experimental && !accepted.ReadyHandshake {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "native workspace requires a readiness-aware Hub")
 	}
 	var mount *remotefs.Authority
 	if session.Capabilities.RemoteFSMount {
@@ -436,11 +441,21 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if agentACPEnabled {
 		agentACP = newAgentACPManager(files.sandbox.root, config.AgentCommand)
 	}
-	return &Connector{
+	connector := &Connector{
 		ws: ws, fs: files, mount: mount, mountLeases: newMountLeasePlane(mount, writer), writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
 		approvals: approvals, agentACP: agentACP,
 		config: config, session: session,
-	}, nil
+	}
+	if accepted.ReadyHandshake {
+		if err = connector.confirmReady(ctx); err != nil {
+			connector.Close()
+			if agentACP != nil {
+				agentACP.closeAll()
+			}
+			return nil, err
+		}
+	}
+	return connector, nil
 }
 
 func (connector *Connector) Session() Session { return connector.session }

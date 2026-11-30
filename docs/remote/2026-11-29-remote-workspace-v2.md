@@ -1066,3 +1066,33 @@ command helper passed at 7270cf3e shared tree. Logs/hashes:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/mount-lease-final-build.log`.
 Scoped self-review and build fallback; no independent reviewer available.
 No runtime deployment, real-machine regression or soak.
+
+### 2026-11-30 — Hub readiness and authenticated reconnect
+
+New connectors advertise a versioned readiness handshake. The Hub first
+authenticates/claims enrollment, returns the durable identity, and waits
+for explicit workspace/session-matched readiness after local authority,
+journal, watch, command and PTY initialization. It does not publish the
+connection or supersede another session until initialization succeeds.
+The Hub rechecks the durable reconnect credential under an admission
+mutex shared with the management revocation path. ACK precedes publication
+to ensure no RPC can overtake it; a failed publication closes the socket.
+The native connector requires a readiness-aware Hub; legacy nonnative
+clients retain their previous compatibility path. Session IDs have 128
+bits of randomness and no fixed fallback.
+
+Supervisor remembers a successfully persisted authentication result even
+if later Dial initialization or ACK fails. Transient retries therefore use
+the saved reconnect credential, not the consumed enrollment code.
+Persistence failure stops rather than losing the durable identity; binding
+and permanent protocol failures remain terminal. This does not recover a
+one-time enrollment whose initial acceptance/credential never reached the
+client, nor resurrect an old process or in-flight RPC. Existing mount lease,
+descriptor version, journal and job-cursor checks remain the recovery
+authority after Hub restart. No runtime recovery claim until acceptance.
+
+Build-only Darwin ARM64, Linux ARM64, Windows AMD64 and Linux ARM64 helper
+passed at ca2d2261 shared tree. Logs/hashes:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/hub-readiness-build.log`.
+Scoped self-review and compilation fallback; independent review unavailable.
+No deployment or runtime/soak tests.

@@ -268,6 +268,9 @@ func (hub *Hub) Attach(connection *Connection) (uint64, error) {
 	if hub.closed {
 		return 0, ErrHubClosed
 	}
+	if !connection.Active() {
+		return 0, remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "cannot attach closed connector")
+	}
 	hub.generation++
 	connection.generation = hub.generation
 	previous := hub.connections[connection.info.WorkspaceID]

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/remoteconnector"
@@ -54,6 +55,8 @@ type Dependencies struct {
 }
 
 type Handler struct {
+	// Serialize the final authenticated attach with revocation on this handler.
+	admissionMu           sync.Mutex
 	authorizer            Authorizer
 	store                 *workspaceconnector.Store
 	hub                   *workspaceconnector.Hub
@@ -353,6 +356,8 @@ func (handler *Handler) serveWorkspace(response http.ResponseWriter, request *ht
 		writeError(response, http.StatusBadRequest, remoteconnector.CodeWorkspaceNotFound, "workspace id is required")
 		return
 	}
+	handler.admissionMu.Lock()
+	defer handler.admissionMu.Unlock()
 	if err := handler.store.Revoke(request.Context(), workspaceID); err != nil {
 		writeProtocolError(response, err)
 		return

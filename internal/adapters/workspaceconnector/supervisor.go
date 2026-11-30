@@ -10,6 +10,8 @@ import (
 // SuperviseOptions governs one connector identity. OnReady runs synchronously
 // after each authenticated session; it must not block. Session tokens are
 // retained only in Config and the existing OnSession persistence hook.
+var errSessionPersistence = errors.New("durable connector session could not be saved")
+
 type SuperviseOptions struct {
 	OnReady     func(Session)
 	OnRetry     func(error, time.Duration)
@@ -44,11 +46,30 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 	}
 	delay := minDelay
 	established := config.WorkspaceID != ""
+	// Dial may authenticate and save a new enrollment before a local
+	// initialization or readiness ACK fails. Preserve that exact saved
+	// identity in memory; never retry the consumed enrollment code.
+	persist := config.OnSession
+	var authenticated Session
+	config.OnSession = func(s Session) error {
+		if persist != nil {
+			if err := persist(s); err != nil {
+				return err
+			}
+		}
+		authenticated = s
+		return nil
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		authenticated = Session{}
 		c, err := Dial(ctx, config)
+		if authenticated.WorkspaceID != "" {
+			config.Token, config.WorkspaceID, config.ConnectorID = authenticated.SessionToken, authenticated.WorkspaceID, authenticated.ConnectorID
+			established = true
+		}
 		if err == nil {
 			sess := c.Session()
 			config.Token, config.WorkspaceID, config.ConnectorID = sess.SessionToken, sess.WorkspaceID, sess.ConnectorID
@@ -63,7 +84,7 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if options.NoReconnect || !established || errors.Is(err, errWriteAuthorityChanged) || p.IsPermanent(p.ErrorCode(err)) {
+		if options.NoReconnect || !established || errors.Is(err, errWriteAuthorityChanged) || errors.Is(err, errSessionPersistence) || p.IsPermanent(p.ErrorCode(err)) {
 			return err
 		}
 		if options.OnRetry != nil {

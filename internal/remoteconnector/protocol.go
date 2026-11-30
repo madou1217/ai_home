@@ -10,6 +10,8 @@ import "encoding/json"
 const (
 	MessageHello         = "hello"
 	MessageHelloAccepted = "hello.accepted"
+	MessageReady         = "ready.v1"
+	MessageReadyAck      = "ready.ack.v1"
 	MessageHeartbeat     = "heartbeat"
 	MessageHeartbeatAck  = "heartbeat.ack"
 	MessageStatus        = "status"
@@ -136,14 +138,15 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 // Hello is the only message that may carry an enrollment or session token.
 // Tokens must never be placed in URLs, command arguments or ordinary events.
 type Hello struct {
-	Type         string       `json:"type"`
-	Token        string       `json:"token,omitempty"`
-	SessionID    string       `json:"sessionId,omitempty"`
-	WorkspaceID  string       `json:"workspaceId"`
-	ConnectorID  string       `json:"connectorId,omitempty"`
-	RootLabel    string       `json:"rootLabel,omitempty"`
-	Platform     string       `json:"platform,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
+	ReadyHandshake bool         `json:"readyHandshake,omitempty"`
+	Type           string       `json:"type"`
+	Token          string       `json:"token,omitempty"`
+	SessionID      string       `json:"sessionId,omitempty"`
+	WorkspaceID    string       `json:"workspaceId"`
+	ConnectorID    string       `json:"connectorId,omitempty"`
+	RootLabel      string       `json:"rootLabel,omitempty"`
+	Platform       string       `json:"platform,omitempty"`
+	Capabilities   Capabilities `json:"capabilities"`
 }
 
 // Message is the framed WebSocket envelope. Payload is operation-specific JSON.
@@ -174,13 +177,14 @@ type ResponsePayload struct {
 
 // HelloAccepted never returns a local absolute root path.
 type HelloAccepted struct {
-	Type         string       `json:"type"`
-	SessionID    string       `json:"sessionId"`
-	WorkspaceID  string       `json:"workspaceId"`
-	ConnectorID  string       `json:"connectorId"`
-	SessionToken string       `json:"sessionToken,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
-	HeartbeatSec int          `json:"heartbeatSec"`
+	ReadyHandshake bool         `json:"readyHandshake,omitempty"`
+	Type           string       `json:"type"`
+	SessionID      string       `json:"sessionId"`
+	WorkspaceID    string       `json:"workspaceId"`
+	ConnectorID    string       `json:"connectorId"`
+	SessionToken   string       `json:"sessionToken,omitempty"`
+	Capabilities   Capabilities `json:"capabilities"`
+	HeartbeatSec   int          `json:"heartbeatSec"`
 }
 
 // Status is a connector-owned liveness update. RootLabel is display-only.

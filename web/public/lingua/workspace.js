@@ -29,6 +29,7 @@
    '<div class="card selection-summary"><div class="selection-icon">'+I('mouse',23)+'</div><div class="grow"><b>划词翻译</b><p class="muted small">'+(t.extension?'设置立即保存到当前扩展。':(t.native?'统一管理系统与浏览器划词偏好。':'通过浏览器扩展应用本机配置。'))+'</p></div>'+toggle('selection',c.selection)+'</div>'+
    '<div class="selection-layout"><div class="selection-settings">'+(t.native?nativePanel():'')+
    '<section class="card settingcard"><div class="settingtitle"><h3>浏览器触发方式</h3><p>只需要选择一种主要交互方式。</p></div><div class="trigger-list">'+triggers.map(([value,icon,title,desc],i)=>'<button class="trigger-choice '+(c.selectionTrigger===value?'selected':'')+'" data-workspace="trigger" data-index="'+i+'" aria-pressed="'+(c.selectionTrigger===value)+'">'+I(icon,18)+'<span class="grow"><b>'+title+'</b><small>'+desc+'</small></span><span class="trigger-dot"></span></button>').join('')+'</div>'+
+   row('段落快捷翻译','按住 Ctrl 并左键点击正文段落，直接翻译鼠标命中的完整段落。','<span class="key">Ctrl + 左键</span>')+
    row('浏览器快捷键','默认 Ctrl + Shift + Y；可在浏览器快捷键管理中修改。', '<span class="key">Ctrl Shift Y</span>')+
    tog('右键翻译选区','独立于主要触发方式，右键菜单仍可使用。','selectionContext')+'</section>'+
    sc('翻译与浮层','语言及结果显示方式统一在这里设置。',sel('目标语言','仅影响划词，不改变网页整页翻译。','selectionTarget',languages)+sel('浮层位置','在选区附近避让屏幕边缘。','selectionPosition',['自动避让','优先上方','优先下方'])+tog('显示原文','在翻译卡片内保留原文。','selectionOriginal')+num('译文字号 (px)','只影响划词翻译浮层。','selectionFont',12,20)+tog('自动复制译文','默认关闭，启用后完成时尝试复制。','selectionCopy'))+

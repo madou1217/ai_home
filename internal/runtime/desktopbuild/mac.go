@@ -143,8 +143,8 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 			arch = "x86_64"
 		}
 		args = append(args, "-target", arch+"-apple-macosx12.0", "-module-cache-path", filepath.Join(stageRoot, "swift-cache"), "-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "QuartzCore", "-framework", "PDFKit", "-framework", "AVFoundation", "-framework", "AVKit", "-framework", "WebKit", "-lsqlite3")
-		if _, err := runTool(ctx, 5*time.Minute, opts.RepoRoot, nil, "/usr/bin/xcrun", args...); err != nil {
-			return LaunchSpec{}, err
+		if _, err := runTool(ctx, 10*time.Minute, opts.RepoRoot, nil, "/usr/bin/xcrun", args...); err != nil {
+			return LaunchSpec{}, fmt.Errorf("desktop_swift_compile_failed: %w", err)
 		}
 		if err := os.WriteFile(filepath.Join(stage, plistRel), plist, 0o600); err != nil {
 			return LaunchSpec{}, err

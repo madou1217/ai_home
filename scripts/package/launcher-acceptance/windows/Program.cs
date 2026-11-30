@@ -28,10 +28,16 @@ internal static class Probe
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h,uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
-    [DllImport("user32.dll")] private static extern uint SendInput(uint count,Input[] inputs,int size);
+    [DllImport("user32.dll",EntryPoint="SendInput")] private static extern uint NativeSendInput(uint count,Input[] inputs,int size);
+    private static uint SendInput(uint count,Input[] inputs,int size)
+    {
+        Check(IsolatedDesktop.IsExpectedInputDesktop(),"input desktop still matches before SendInput");
+        return NativeSendInput(count,inputs,size);
+    }
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint a,uint b,bool attach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll",EntryPoint="SetCursorPos")] private static extern bool NativeSetCursorPos(int x,int y);
+    private static bool SetCursorPos(int x,int y)=>IsolatedDesktop.IsExpectedInputDesktop()&&NativeSetCursorPos(x,y);
     private sealed class NonActivatingTarget : Form
     {
         public int Clicks;
@@ -105,6 +111,44 @@ internal static class Probe
         try {window.Activate();SetForegroundWindow(window.Handle);}
         finally {if(attached)AttachThreadInput(current,other,false);}
     }
+    private static async Task AcquireTargetForeground(Form target)
+    {
+        Activate(target);
+        await Task.Delay(250);
+        if(GetForegroundWindow()!=target.Handle)
+        {
+            // Fresh hosted images can have an ordinary first-run account
+            // window in front. Activate only our verified acceptance surface;
+            // never dismiss or send input to that unrelated system window.
+            bool previousTopMost=target.TopMost;
+            try
+            {
+                target.TopMost=true;target.BringToFront();
+                await Task.Delay(150);
+                Check(IsolatedDesktop.IsExpectedInputDesktop(),"foreground setup stays on expected unlocked input desktop");
+                var point=target.PointToScreen(new Point(target.ClientSize.Width/2,target.ClientSize.Height/2));
+                var hit=GetAncestor(WindowFromPoint(point),2);
+                GetWindowThreadProcessId(hit,out uint pid);
+                Check(target.Visible&&hit==target.Handle&&pid==(uint)Environment.ProcessId,
+                    "foreground setup mouse hit is exact own target HWND and PID");
+                var bounds=SystemInformation.VirtualScreen;
+                Check(bounds.Contains(point),"foreground setup target lies on actual desktop");
+                int x=(int)Math.Round((point.X-bounds.Left)*65535d/(bounds.Width-1));
+                int y=(int)Math.Round((point.Y-bounds.Top)*65535d/(bounds.Height-1));
+                var input=new[]{
+                    new Input{u=new(){mouse=new(){dx=x,dy=y,flags=0xc001}}},
+                    new Input{u=new(){mouse=new(){flags=2}}},
+                    new Input{u=new(){mouse=new(){flags=4}}}
+                };
+                Check(SendInput(3,input,Marshal.SizeOf<Input>())==3,"actual own-target activation click delivered");
+                await Task.Delay(250);
+                Check(GetForegroundWindow()==target.Handle,"actual activation click acquired own foreground");
+            }
+            finally{target.TopMost=previousTopMost;}
+            await Task.Delay(250);
+        }
+        Check(GetForegroundWindow()==target.Handle,"acceptance target owns stable foreground before scenario");
+    }
     private static void Key(LauncherTrayPopover card,ushort key)
     {
         Check(GetForegroundWindow()==card.Handle,"keyboard target is exact card HWND");
@@ -152,7 +196,8 @@ internal static class Probe
         Check(RuntimeInformation.ProcessArchitecture==RuntimeInformation.OSArchitecture,"acceptance process runs on its native OS architecture");
         if(expectedArchitecture.Length>0)Check(string.Equals(RuntimeInformation.ProcessArchitecture.ToString(),expectedArchitecture,StringComparison.OrdinalIgnoreCase),"actual architecture matches requested runner");
         string desktop=InputDesktopName();log.WriteLine("INPUT_DESKTOP "+desktop);
-        Check(desktop=="Default"&&Environment.UserInteractive,"unlocked interactive input desktop is available");
+        Check(desktop==IsolatedDesktop.ExpectedInputDesktop&&Environment.UserInteractive,"expected unlocked interactive input desktop is available");
+        Check(IsolatedDesktop.IsExpectedThreadDesktop(),"native UI thread uses the expected interactive desktop");
         var screens=Screen.AllScreens;
         log.WriteLine($"SCREENS {screens.Length}; virtual={SystemInformation.VirtualScreen}");
         Check(screens.Length>=expectedScreens,"expected display count available");
@@ -162,8 +207,7 @@ internal static class Probe
             var work=screen.WorkingArea;
             log.WriteLine($"DISPLAY {index} {screen.DeviceName}; bounds={screen.Bounds}; work={work}");
             target.Bounds=new Rectangle(work.Left+24,work.Top+24,Math.Min(420,work.Width/2),Math.Min(240,work.Height/2));
-            Activate(target);await Task.Delay(250);
-            Check(GetForegroundWindow()==target.Handle,"acceptance target owns foreground before scenario");
+            await AcquireTargetForeground(target);
             var anchor=new Point(work.Right-8,work.Bottom-8);
             await Show(card,anchor);
             uint observed=GetDpiForWindow(card.Handle);
@@ -216,6 +260,7 @@ internal static class Probe
     }
     [STAThread] private static void Main(string[] args)
     {
+        if (IsolatedDesktop.HandleEntry(args)) return;
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         ApplicationConfiguration.Initialize();
         string label=args.FirstOrDefault(x=>x.StartsWith("--label="))?.Split('=',2)[1]??"interactive";

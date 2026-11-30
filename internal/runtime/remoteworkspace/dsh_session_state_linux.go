@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -223,7 +224,7 @@ func dshRuntimeDigest(entry string)(string,error){
 		if err!=nil||!info.Mode().IsRegular()||info.Mode().Perm()&0022!=0||info.Size()>16*1024*1024{
 			return "",errors.New("missing or unsafe DSH runtime component: "+name)
 		}
-		st,ok:=info.Sys().(*unix.Stat_t)
+		st,ok:=info.Sys().(*syscall.Stat_t)
 		if !ok||(st.Uid!=0&&st.Uid!=uint32(os.Geteuid())){return "",errors.New("untrusted DSH runtime component owner: "+name)}
 		real,err:=filepath.EvalSymlinks(path)
 		if err!=nil||real!=path{return "",errors.New("non-canonical DSH runtime component: "+name)}

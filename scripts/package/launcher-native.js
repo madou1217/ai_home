@@ -9,18 +9,29 @@ function run(bin,args,opts={}) {
  if(r.error||r.status!==0)throw r.error||new Error(bin+' failed: '+r.status);
  return r.stdout;
 }
+function collectSources(root,dir,extensions) {
+ const result=[];
+ function visit(relative) {
+  for(const entry of fs.readdirSync(path.join(root,relative),{withFileTypes:true})) {
+   if(entry.isDirectory()) {
+    if(!['bin','obj','.git','node_modules'].includes(entry.name.toLowerCase()))visit(relative+'/'+entry.name);
+   } else if(entry.isFile()&&extensions.some(ext=>entry.name.toLowerCase().endsWith(ext)))result.push(relative+'/'+entry.name);
+  }
+ }
+ visit(dir);return result.sort();
+}
 function files(root,target) {
  const assets=['index.html','fonts/Inter.ttf','fonts/NotoSansSC.ttf','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt'].map(f=>'assets/launcher/porcelain/'+f);
  const common=['scripts/package/launcher-native.js','scripts/package/targets.js',...assets];
  if(target.goos==='darwin'){
-  const collect=(dir,extensions)=>fs.readdirSync(path.join(root,dir),{withFileTypes:true}).filter(e=>e.isFile()&&extensions.some(ext=>e.name.endsWith(ext))).map(e=>dir+'/'+e.name).sort();
+  const collect=(dir,extensions)=>collectSources(root,dir,extensions);
   const swift=['native/translation','native/chat','native/clipboard','native/launcher','native/desktop'].flatMap(dir=>collect(dir,['.swift']));
   const quick=['quick.html','quick.js','quick.css','design-tokens.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt'].map(f=>'lingua/src/'+f);
   return [...swift,...collect('internal/runtime/desktopbuild',['.go','.tmpl']),...collect('internal/runtime/desktopversion',['.go']),'scripts/package/mac-desktop-build/main.go','native/translation/inherit-launcher.c','assets/brand/ai-home-app-icon.png','package.json',...common,...quick];
  }
  if(target.goos==='linux')return ['internal/runtime/launcherd/ui/main.c','internal/runtime/launcherd/ui/porcelain.inc','internal/runtime/launcherd/ui/tray.inc',...common];
  const win='native/translation/windows/';
- return [...['AihTranslation.csproj','Program.cs','LauncherPorcelainWebView.cs','LauncherTrayPopover.cs','DesktopHelperLease.cs','app.manifest'].map(f=>win+f),...fs.readdirSync(path.join(root,'native/clipboard/windows')).filter(f=>f.endsWith('.cs')).sort().map(f=>'native/clipboard/windows/'+f),...common];
+ return [...['AihTranslation.csproj','app.manifest'].map(f=>win+f),...collectSources(root,'native/translation/windows',['.cs','.xaml']),...collectSources(root,'native/clipboard/windows',['.cs','.xaml']),...common];
 }
 function fingerprint(root,target) {
  const h=crypto.createHash('sha256');h.update(targetKey(target));

@@ -16,6 +16,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/clientversion"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 const (
@@ -94,7 +95,7 @@ func detectBinaryVersion() string {
 		candidates = append(candidates,
 			filepath.Join(home, ".local", "bin", "codebuddy"),
 			filepath.Join(home, ".local", "share", "codebuddy", "bin", "codebuddy"),
-			filepath.Join(home, ".codebuddy-cn", "bin", "codebuddy"),
+			filepath.Join(home, providerroot.ConfigDir("codebuddycn"), "bin", "codebuddy"),
 		)
 	}
 	candidates = append(candidates,

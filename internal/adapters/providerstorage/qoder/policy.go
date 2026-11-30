@@ -19,10 +19,6 @@ func Policy(providerID string) (accountprojection.Policy, bool) {
 	default:
 		return accountprojection.Policy{}, false
 	}
-	hostRoot := ".qoder"
-	if providerID == "qodercn" {
-		hostRoot = ".qoder-cn"
-	}
 	return accountprojection.Policy{
 		Provider:        providerID,
 		Mode:            accountprojection.ModeConfigDir,
@@ -55,8 +51,8 @@ func Policy(providerID string) (accountprojection.Policy, bool) {
 		// 配置根本身就是账号投影；.auth 之外的缓存/日志与账号无关，链回宿主
 		// （dns-cache 是可再生的解析缓存，不是凭据）。
 		SharedHostCaches: []accountprojection.SharedLink{
-			{Projection: []string{".cache"}, Host: []string{hostRoot, ".cache"}},
-			{Projection: []string{"logs"}, Host: []string{hostRoot, "logs"}},
+			{Projection: []string{".cache"}, Host: append(providerroot.HostAuthRoot(providerID), ".cache")},
+			{Projection: []string{"logs"}, Host: append(providerroot.HostAuthRoot(providerID), "logs")},
 		},
 		AttachmentSubdir: []string{"tmp", "model", "images"},
 	}, true

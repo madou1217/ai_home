@@ -75,12 +75,31 @@ static void tray_brand_draw(GtkDrawingArea *a,cairo_t *cr,int width,int height,g
   cairo_move_to(cr,5,20);cairo_line_to(cr,13,5);cairo_line_to(cr,21,20);
   cairo_move_to(cr,9,20);cairo_line_to(cr,17,20);cairo_move_to(cr,11,16);cairo_line_to(cr,13,12);cairo_stroke(cr);
 }
-static GtkWidget *tray_row(const char *title,const char *icon,const char *shortcut,GCallback callback,LauncherState *st){
+typedef enum {TRAY_ICON_SEARCH,TRAY_ICON_QUIT} TrayIcon;
+static void tray_icon_draw(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer data){
+  GdkRGBA color;gtk_widget_get_color(GTK_WIDGET(area),&color);
+  gdk_cairo_set_source_rgba(cr,&color);
+  // GTK already applies the display scale. Keep paths in 16 logical pixels.
+  cairo_scale(cr,width/16.0,height/16.0);
+  cairo_set_line_width(cr,1.5);cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+  if(GPOINTER_TO_INT(data)==TRAY_ICON_SEARCH){
+    cairo_arc(cr,6.75,6.75,4.25,0,2*G_PI);
+    cairo_move_to(cr,9.9,9.9);cairo_line_to(cr,13.75,13.75);
+  }else{
+    cairo_move_to(cr,6,2.5);cairo_line_to(cr,2.5,2.5);cairo_line_to(cr,2.5,13.5);cairo_line_to(cr,6,13.5);
+    cairo_move_to(cr,6.5,8);cairo_line_to(cr,14,8);
+    cairo_move_to(cr,11,5);cairo_line_to(cr,14,8);cairo_line_to(cr,11,11);
+  }
+  cairo_stroke(cr);
+}
+static GtkWidget *tray_row(const char *title,TrayIcon icon,const char *shortcut,GCallback callback,LauncherState *st){
   GtkWidget *button=gtk_button_new(),*row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8);
   gtk_widget_add_css_class(button,"aih-tray-row");
   if(!shortcut)gtk_widget_add_css_class(button,"aih-tray-quit");
-  GtkWidget *image=gtk_image_new_from_icon_name(icon);
-  gtk_image_set_pixel_size(GTK_IMAGE(image),16);
+  GtkWidget *image=gtk_drawing_area_new();
+  gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(image),16);gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(image),16);
+  gtk_widget_set_valign(image,GTK_ALIGN_CENTER);
+  gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(image),tray_icon_draw,GINT_TO_POINTER(icon),NULL);
   gtk_widget_add_css_class(image,"aih-tray-icon");
   gtk_box_append(GTK_BOX(row),image);
   GtkWidget *label=gtk_label_new(title);gtk_label_set_xalign(GTK_LABEL(label),0);
@@ -129,11 +148,11 @@ static void tray_show(LauncherState *st,int x,int y){
 #endif
     char *binding=st->gnome_binding?g_settings_get_string(st->gnome_binding,"binding"):NULL;
     if(binding&&g_strcmp0(binding,"<Alt>space")==0)shortcut="Alt+Space";
-    st->tray_open_row=tray_row("打开启动器","system-search-symbolic",shortcut,G_CALLBACK(tray_open_clicked),st);
+    st->tray_open_row=tray_row("打开启动器",TRAY_ICON_SEARCH,shortcut,G_CALLBACK(tray_open_clicked),st);
     gtk_box_append(GTK_BOX(card),st->tray_open_row);
     g_free(binding);
     gtk_box_append(GTK_BOX(card),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    st->tray_quit_row=tray_row("退出 AIH 桌面助手","system-log-out-symbolic",NULL,G_CALLBACK(tray_quit_clicked),st);
+    st->tray_quit_row=tray_row("退出 AIH 桌面助手",TRAY_ICON_QUIT,NULL,G_CALLBACK(tray_quit_clicked),st);
     gtk_box_append(GTK_BOX(card),st->tray_quit_row);
     gtk_window_set_child(GTK_WINDOW(st->tray_window),card);
     GtkEventController *keys=gtk_event_controller_key_new();

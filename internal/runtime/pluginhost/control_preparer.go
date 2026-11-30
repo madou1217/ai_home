@@ -419,6 +419,12 @@ func (p *ControlPreparer) mutateEnable(doc *rawControlDoc, input map[string]any)
 		return nil, err
 	}
 	manifest, _ := target["manifest"].(map[string]any)
+	if pluginartifact.RequiresTrustedNetworkSignature(manifest) {
+		signature, _ := target["signature"].(map[string]any)
+		if stringField(signature, "status") != "signed" {
+			return nil, pluginerr.New("plugin_signature_required", "网络能力插件需要受信任签名；请安装已签名版本")
+		}
+	}
 	fingerprint := pluginartifact.PermissionFingerprint(manifest)
 
 	instanceID := stringField(input, "instanceId")

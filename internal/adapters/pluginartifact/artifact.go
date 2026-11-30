@@ -235,10 +235,12 @@ func inspectArtifact(file string, aiHomeDir string, options AcceptOptions) (insp
 	if err != nil {
 		return inspectedArtifact{}, err
 	}
+	// Network capabilities execute with host authority; new artifacts must be trusted.
+	requireSigned := options.RequireSigned || RequiresTrustedNetworkSignature(normalizedManifest)
 	signature, signatureErr := resolveSignature(metadataObject, signatureOptions{
 		AIHomeDir:      aiHomeDir,
 		TrustedKeys:    options.TrustedKeys,
-		RequireSigned:  options.RequireSigned,
+		RequireSigned:  requireSigned,
 		AllowUntrusted: options.AllowUntrusted,
 	})
 	if signatureErr != nil {

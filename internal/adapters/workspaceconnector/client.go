@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/remotefs"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 )
@@ -95,6 +96,9 @@ type Connector struct {
 // ConnectURL derives the WebSocket endpoint from a Server profile endpoint.
 // An existing path prefix is preserved for reverse-proxied deployments.
 func ConnectURL(endpoint string) (string, error) {
+	if err := network.ValidateEndpoint(endpoint); err != nil {
+		return "", err
+	}
 	parsed, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil || parsed.Host == "" {
 		return "", errors.New("workspace connector endpoint is invalid")
@@ -130,7 +134,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidToken, "workspace connector token is required")
 	}
 	ws, _, err := websocket.Dial(ctx, connectURL, &websocket.DialOptions{
-		HTTPClient:      &http.Client{},
+		HTTPClient:      &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		CompressionMode: websocket.CompressionDisabled,
 		HTTPHeader:      http.Header{"User-Agent": []string{"aih-workspace-connector"}},
 	})

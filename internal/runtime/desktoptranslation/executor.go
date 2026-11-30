@@ -32,7 +32,14 @@ func failed(code, message string, retry bool) translation.RunResult {
 func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit func(translation.StreamEvent)) translation.RunResult {
 	if request.ExecutionTarget == "direct-provider" {
 		prompt := translation.BuildTranslationMessages(translation.TranslationMessagesInput{Text: request.Text, Source: request.Source, Target: request.Target})
-		return translation.RunRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, emit)
+		config := translation.DefaultSettings()
+		if saved, err := translation.ReadSettings(ctx, e.DatabasePath); err == nil && saved != nil {
+			config = *saved
+		} else if err != nil {
+			config.CacheEnabled = false
+		}
+		policy := translation.CachePolicy{Enabled: config.CacheEnabled, Days: config.CacheDays, Scope: translation.GatewayCacheScope(e.Gateway)}
+		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, policy, emit)
 	}
 	if e.ResolveTarget == nil {
 		return failed("translation_server_target_invalid", "翻译服务目标不可用", false)
@@ -41,7 +48,7 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 	if err != nil {
 		return failed("translation_server_target_invalid", "翻译服务目标未授权或配置无效", false)
 	}
-	body := map[string]any{"text": request.Text, "source": request.Source, "target": request.Target, "targetPolicy": request.Policy, "operation": "selection"}
+	body := map[string]any{"text": request.Text, "source": request.Source, "target": request.Target, "targetPolicy": request.Policy, "operation": "selection", "cache": true}
 	if request.Model != "" {
 		body["model"] = request.Model
 	}
@@ -134,6 +141,8 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 			terminal = true
 			result.OK = true
 			result.Usage = event.Usage
+			result.Cached = event.Cached
+			result.CacheExpiresAt = event.CacheExpiresAt
 			if event.Text != "" {
 				if len(event.Text) > 1<<20 {
 					result = failed("translation_output_too_large", "翻译结果超出限制", false)

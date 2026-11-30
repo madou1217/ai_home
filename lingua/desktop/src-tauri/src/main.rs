@@ -34,6 +34,8 @@ fn endpoint(value: &str, resource: &str) -> Result<Url, String> {
         "stream" => "/v1/chat/completions",
         "translation-capabilities" => "/v1/translation/capabilities",
         "translation-stream" => "/v1/translation/stream",
+        "translation-cache" => "/v1/translation/cache",
+        "translation-cache-clear" => "/v1/translation/cache/clear",
         _ => return Err("仅支持普通推理 API".into()),
     });
     Ok(url)
@@ -57,9 +59,10 @@ async fn error_message(response: reqwest::Response) -> String {
 
 #[tauri::command]
 async fn request_json(state: State<'_, Runtime>, endpoint: String, key: String, resource: String, payload: Value) -> Result<Value, String> {
-    if !["models","translation-capabilities"].contains(&resource.as_str()) || !payload.is_null() { return Err("仅允许读取普通 API 模型目录".into()); }
+    if !["models","translation-capabilities","translation-cache","translation-cache-clear"].contains(&resource.as_str()) || !payload.is_null() { return Err("仅允许读取普通 API 模型目录".into()); }
     let url = self::endpoint(&endpoint, &resource)?;
-    let response = authenticated(state.http.get(url), &key)?.timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    let builder=if resource=="translation-cache-clear"{state.http.post(url).json(&serde_json::json!({}))}else{state.http.get(url)};
+    let response = authenticated(builder, &key)?.timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
     if resource=="translation-capabilities" && [404,405].contains(&response.status().as_u16()){return Ok(Value::Null);}
     if !response.status().is_success() { return Err(error_message(response).await); }
     response.json().await.map_err(|_|"无效模型目录响应".into())

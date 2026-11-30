@@ -282,6 +282,10 @@ func BuildWebUITranslationStudioRoutesWithOptions(
 	if gatewayOpts.GatewayHandler != nil {
 		client := translationHandler.ClientHandler(gatewayOpts.GatewayHandler)
 		routes = append(routes,
+			webuiRoute{Pattern: "GET " + webuitranslationapi.Path + "/cache", Handler: translationHandler},
+			webuiRoute{Pattern: "POST " + webuitranslationapi.Path + "/cache/clear", Handler: translationHandler},
+			webuiRoute{Pattern: "GET " + webuitranslationapi.ClientPath + "/cache", Handler: client, SkipPublicAlias: true},
+			webuiRoute{Pattern: "POST " + webuitranslationapi.ClientPath + "/cache/clear", Handler: client, SkipPublicAlias: true},
 			webuiRoute{Pattern: "OPTIONS " + webuitranslationapi.ClientPath + "/{rest...}", Handler: client, SkipPublicAlias: true},
 			webuiRoute{Pattern: "GET " + webuitranslationapi.ClientPath + "/capabilities", Handler: client, SkipPublicAlias: true},
 			webuiRoute{Pattern: "POST " + webuitranslationapi.ClientPath + "/stream", Handler: client, SkipPublicAlias: true})
@@ -471,6 +475,18 @@ func runTranslationWarmupCycle(
 	gatewayHandler http.Handler,
 ) {
 	_, _ = WarmTranslationModelCatalog(ctx, dependencies)
+	if path, err := appstate.DatabasePath(resolveTranslationStudioAIHomeDir(dependencies)); err == nil {
+		cleanup, cancel := context.WithTimeout(ctx, time.Second)
+		config := translation.DefaultSettings()
+		if saved, e := translation.ReadSettings(cleanup, path); e == nil {
+			if saved != nil {
+				config = *saved
+			}
+			_ = translation.PruneTranslationCache(cleanup, path, config.CacheDays)
+		}
+		cancel()
+	}
+
 	if gatewayHandler == nil {
 		return
 	}

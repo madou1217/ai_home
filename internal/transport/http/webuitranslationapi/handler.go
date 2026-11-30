@@ -148,6 +148,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handlePostDetect(w, r)
 	case subPath == "/models" && r.Method == http.MethodGet:
 		h.handleGetModels(w, r)
+	case subPath == "/cache" && r.Method == http.MethodGet:
+		h.handleCache(w, r, translation.GatewayCacheScope(h.gateway), true, false)
+	case subPath == "/cache/clear" && r.Method == http.MethodPost:
+		h.handleCache(w, r, translation.GatewayCacheScope(h.gateway), true, true)
 	case subPath == "/stream" && r.Method == http.MethodPost:
 		h.handlePostStream(w, r)
 	default:
@@ -333,9 +337,11 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var savedSettings *translation.Settings
+	cacheSettingsOK := false
 	if h.databasePath != "" {
 		if loaded, err := translation.ReadSettings(r.Context(), h.databasePath); err == nil {
 			savedSettings = loaded
+			cacheSettingsOK = true
 		}
 	}
 
@@ -535,7 +541,11 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 	if rawMax, ok := body["maxTokens"].(float64); ok && rawMax > 0 {
 		maxTokens = int(rawMax)
 	}
-	result := translation.RunRoutes(r.Context(), translation.ExecuteRouteInput{
+	policy := cachePolicy(r, body, savedSettings, gateway, routes, operation, catalog)
+	if !cacheSettingsOK {
+		policy.Enabled = false
+	}
+	result := translation.RunCachedRoutes(r.Context(), translation.ExecuteRouteInput{
 		Operation: operation,
 		Text:      rawText,
 		Source:    intent.Source,
@@ -552,7 +562,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		HedgeDisabled: publicClient,
 		HTTPClient:    h.httpClient,
 		AdapterTime:   h.adapterTime,
-	}, writeSSE)
+	}, policy, writeSSE)
 
 	if r.Context().Err() != nil {
 		return
@@ -567,11 +577,13 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 			finalText = replyBuf.String()
 		}
 		writeSSE(translation.StreamEvent{
-			Type:      "done",
-			Route:     result.Route,
-			Text:      finalText,
-			Usage:     result.Usage,
-			ElapsedMS: elapsedMS,
+			Type:           "done",
+			Cached:         result.Cached,
+			CacheExpiresAt: result.CacheExpiresAt,
+			Route:          result.Route,
+			Text:           finalText,
+			Usage:          result.Usage,
+			ElapsedMS:      elapsedMS,
 		})
 		return
 	}

@@ -600,6 +600,9 @@ func WriteProviderConfig(
 			Detail:     "保存翻译引擎配置失败",
 		}
 	}
+	cleanup, cancel := context.WithTimeout(ctx, time.Second)
+	_ = BumpTranslationCacheGeneration(cleanup, databasePath)
+	cancel()
 	return ProjectPublicProviderConfig(descriptor, next), nil
 }
 

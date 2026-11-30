@@ -10,10 +10,10 @@ const HOTKEY:&str="Ctrl+Alt+Y";
 #[derive(Clone)]
 struct Config {
     enabled:bool, endpoint:String,key:String,target:String,original:bool,font:u64,
-    motion:String,theme:String,max:usize,timeout:u64,copy:bool,glossary:Value,position:String,source_lang:String,server_routing:bool,model:String,provider:String,models:Value,routes:Value,
+    motion:String,theme:String,max:usize,timeout:u64,copy:bool,glossary:Value,position:String,source_lang:String,server_routing:bool,cache:bool,cache_days:u64,model:String,provider:String,models:Value,routes:Value,
 }
 impl Default for Config {
-    fn default()->Self{Self{enabled:false,endpoint:"http://127.0.0.1:9527".into(),key:String::new(),target:"zh-Hans".into(),original:true,font:17,motion:"system".into(),theme:"system".into(),max:5000,timeout:60,copy:false,glossary:json!([]),position:"自动避让".into(),source_lang:"auto".into(),server_routing:false,model:String::new(),provider:String::new(),models:json!([]),routes:json!([])}}
+    fn default()->Self{Self{enabled:false,endpoint:"http://127.0.0.1:9527".into(),key:String::new(),target:"zh-Hans".into(),original:true,font:17,motion:"system".into(),theme:"system".into(),max:5000,timeout:60,copy:false,glossary:json!([]),position:"自动避让".into(),source_lang:"auto".into(),server_routing:false,cache:true,cache_days:7,model:String::new(),provider:String::new(),models:json!([]),routes:json!([])}}
 }
 #[derive(Default)]
 struct Inner {
@@ -91,7 +91,7 @@ pub async fn quick_configure(window:WebviewWindow,app:AppHandle,state:State<'_,Q
         font:clamp(&config,"font",17,12,20),motion:text(&config,"motion","system"),theme:text(&config,"theme","system"),
         max:clamp(&config,"max",5000,100,20000) as usize,timeout:clamp(&config,"timeout",60,5,300),
         copy:flag(&config,"copy",false),glossary:config["glossary"].as_array().map(|a|json!(a.iter().take(100).filter(|x|x["source"].as_str().is_some_and(|s|s.len()<=1000)&&x["target"].as_str().is_some_and(|s|s.len()<=1000)).collect::<Vec<_>>())).unwrap_or(json!([])),
-        position:text(&config,"position","自动避让"),source_lang:"auto".into(),server_routing:flag(&config,"serverRouting",false),model:text(&config,"model",""),provider:String::new(),models:config["models"].as_array().map(|a|json!(a.iter().take(500).filter(|m|m["model"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=512)&&m["provider"].as_str().is_some_and(|s|s.len()<=512)).collect::<Vec<_>>())).unwrap_or(json!([])),routes:config["routes"].as_array().map(|a|json!(a.iter().take(20).collect::<Vec<_>>())).unwrap_or(json!([]))};
+        position:text(&config,"position","自动避让"),source_lang:"auto".into(),server_routing:flag(&config,"serverRouting",false),cache:flag(&config,"cache",true),cache_days:clamp(&config,"cacheDays",7,1,365),model:text(&config,"model",""),provider:String::new(),models:config["models"].as_array().map(|a|json!(a.iter().take(500).filter(|m|m["model"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=512)&&m["provider"].as_str().is_some_and(|s|s.len()<=512)).collect::<Vec<_>>())).unwrap_or(json!([])),routes:config["routes"].as_array().map(|a|json!(a.iter().take(20).collect::<Vec<_>>())).unwrap_or(json!([]))};
     let enabled=c.enabled;
     let _gate=state.register_gate.lock().await;
     let registered={let mut i=state.inner.lock().unwrap();if i.config.endpoint!=c.endpoint||i.config.key!=c.key{cancel(&mut i);i.revision=i.revision.wrapping_add(1);i.visible=false;c.models=json!([]);c.routes=json!([]);}i.config=c;i.registered};
@@ -191,7 +191,7 @@ async fn run(app:AppHandle,rev:u64,c:Config,source:String,token:CancellationToke
     let http=app.state::<crate::Runtime>().http.clone();
     let url=match crate::endpoint(&c.endpoint,if c.server_routing{"translation-stream"}else{"stream"}){Ok(u)=>u,Err(e)=>{finish_error(&app,rev,e);return;}};
     let glossary=c.glossary.as_array().map(|a|a.iter().filter(|v|v["targetCode"].as_str().map_or(true,|t|t==c.target||t=="all")).map(|v|json!({"source":v["source"],"target":v["target"]})).collect::<Vec<_>>()).unwrap_or_default();
-    let mut payload=json!({"text":source,"source":c.source_lang,"target":c.target,"targetPolicy":"explicit","operation":"selection","glossary":glossary});
+    let mut payload=json!({"text":source,"source":c.source_lang,"target":c.target,"targetPolicy":"explicit","operation":"selection","glossary":glossary,"cache":c.cache,"cacheDays":c.cache_days});
     if !c.model.is_empty(){payload["model"]=json!(c.model);payload["provider"]=json!(c.provider);}else if !c.server_routing && c.routes.as_array().is_some_and(|a|!a.is_empty()){payload["routes"]=c.routes.clone();}
     let mut done=false;let mut stream_error=None;
     let result=crate::run_stream(&http,url,&c.key,payload,|event|{
@@ -200,7 +200,7 @@ async fn run(app:AppHandle,rev:u64,c:Config,source:String,token:CancellationToke
         match event["type"].as_str().unwrap_or(""){
             "start"=>i.status="streaming".into(),
             "delta"=>{let delta=event["content"].as_str().unwrap_or("");if i.output.len()+delta.len()>1_000_000{return Err("译文过长".into());}i.output.push_str(delta);i.status="streaming".into();}
-            "done"=>{if let Some(t)=event["text"].as_str(){if t.len()>1_000_000{return Err("译文过长".into());}i.output=t.into();}done=true;}
+            "done"=>{if let Some(t)=event["text"].as_str(){if t.len()>1_000_000{return Err("译文过长".into());}i.output=t.into();}if event["cached"]==true{i.message="缓存命中 · 无新增 Token".into();}done=true;}
             "error"=>{stream_error=Some(text(&event,"message","翻译失败"));}
             _=>{}
         }

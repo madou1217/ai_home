@@ -4518,6 +4518,8 @@ export interface TranslationLanguagesResponse {
 }
 
 export interface TranslationSettings {
+  cacheEnabled?: boolean;
+  cacheDays?: number;
   /** 'auto' = 自动检测源语言 */
   source: string;
   target: string;
@@ -4617,6 +4619,8 @@ export interface TranslationGlossaryEntry {
 
 export interface TranslationStreamRequest {
   text: string;
+  cache?: boolean;
+  cacheDays?: number;
   source?: string;
   target?: string | null;
   targetPolicy?: 'saved' | 'explicit' | 'confirm' | 'same-language';
@@ -4653,7 +4657,7 @@ export type TranslationStreamEvent =
     provider: string;
   }
   | { type: 'delta'; content: string }
-  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null }
+  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
   | {
     type: 'error';
     code: string;

@@ -2,6 +2,7 @@
 (()=>{
  const ext=globalThis.chrome?.runtime?.id&&globalThis.chrome?.storage?.local,native=globalThis.__TAURI__?.core,api=globalThis.LinguaInference;
  const loopback='http://127.0.0.1:9527',isWeb=!native&&!ext&&/^https?:$/.test(location.protocol);
+ let managedCache=false;
  let endpoint=isWeb?location.origin:loopback,key='',model='',connectionRevision=0,managed=false,scope='',routeMode='auto',serverCaps=null;
  const sessionKey='lingua-web-api-session-v1';
  function webContext(){
@@ -20,8 +21,8 @@
   }catch{return null;}
  }
  function context(){const c=webContext();if(!c||!managed||c.id!==scope)throw Error('WebUI 授权或目标服务已变化，请刷新连接');return c;}
- async function managedRequest(resource){
-  const c=context(),res=await fetch('/v0/webui/translation/'+resource,{headers:c.headers,signal:AbortSignal.timeout(20000),cache:'no-store',redirect:'error',credentials:'same-origin'});
+ async function managedRequest(resource,clear=false){
+  const c=context(),res=await fetch('/v0/webui/translation/'+resource,{method:clear?'POST':'GET',headers:{...c.headers,...(clear?{'Content-Type':'application/json'}:{})},...(clear?{body:'{}'}:{}),signal:AbortSignal.timeout(20000),cache:'no-store',redirect:'error',credentials:'same-origin'});
   if(!res.ok)throw Error(res.status===401||res.status===403?'WebUI 授权已失效，请返回管理中心重新授权':'翻译服务 HTTP '+res.status);
   return res.json();
  }
@@ -40,14 +41,14 @@
    else{try{const saved=JSON.parse(sessionStorage.getItem(sessionKey)||'null');if(saved?.endpoint===location.origin){key=api.credential(saved.key);model=String(saved.model||'');routeMode=saved.routeMode==='direct'?'direct':'auto';}}catch{}}
   }else{try{endpoint=api.normalize(localStorage.getItem('lingua-api-endpoint-v1')||loopback);routeMode=localStorage.getItem('lingua-route-mode-v1')==='direct'?'direct':'auto';}catch{}}
 
-  serverCaps=null;connectionRevision++;
+  managedCache=false;serverCaps=null;connectionRevision++;
  }
  async function connect(value,credential,mode=routeMode){
   const next=api.normalize(value);
   if(isWeb&&next!==location.origin)throw Error('网页端请从对应服务的 /ui/lingua/ 打开');
   const secret=credential===undefined&&next===endpoint?key:credential?api.credential(credential):'';
   if(isWeb){managed=false;scope='';}
-  endpoint=next;key=secret;model='';routeMode=mode==='direct'?'direct':'auto';serverCaps=null;connectionRevision++;
+  endpoint=next;key=secret;model='';routeMode=mode==='direct'?'direct':'auto';managedCache=false;serverCaps=null;connectionRevision++;
   if(ext)await chrome.storage.local.set({[api.connKey]:{endpoint,apiKey:key,model,routeMode}});
   else if(isWeb)persistSession();
   else try{localStorage.setItem('lingua-api-endpoint-v1',endpoint);localStorage.setItem('lingua-route-mode-v1',routeMode);}catch{}
@@ -60,7 +61,7 @@
   if(resource!=='models')throw Error('Lingua 仅支持普通 API 模型目录');
   if(managed){
    const [models,settings]=await Promise.all([managedRequest('models'),managedRequest('settings')]);
-   return {...models,settings:settings.settings,managed:true};
+   managedCache=typeof settings.settings?.cacheEnabled==='boolean';return {...models,settings:settings.settings,managed:true};
   }
   api.credential(key);
   const rev=connectionRevision;
@@ -69,6 +70,12 @@
   serverCaps=caps?.protocol==='aih.translation.v1'&&caps.serverRouting===true?caps:null;
   const models=native?api.catalog(await native.invoke('request_json',{endpoint,key,resource,payload:null})):await api.models(endpoint,key);
   return {models,serverRouting:!!serverCaps,externalBatch:!!serverCaps?.externalBatch};
+ }
+ async function serverCache(clear=false){
+  if(managed){if(!managedCache)throw Error('当前 Server 尚未启用统一缓存接口');return managedRequest(clear?'cache/clear':'cache',clear);}
+  if(serverCaps?.cacheVersion!==1)throw Error('当前服务不支持统一译文缓存');
+  if(native)return native.invoke('request_json',{endpoint,key,resource:clear?'translation-cache-clear':'translation-cache',payload:null});
+  return api.serverCache(endpoint,key,clear);
  }
  async function stream(payload,signal,onEvent){
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');
@@ -99,5 +106,5 @@
   }
   return api.stream(endpoint,key,data,chosen,signal,onEvent);
  }
- window.LinguaTransport={init,connect,request,stream,setModel,configureQuick:config=>native.invoke('quick_configure',{endpoint,key,config:{...config,serverRouting:!!serverCaps}}),endpoint:()=>endpoint,connectionRevision:()=>connectionRevision,hasKey:()=>managed||Boolean(key),managed:()=>managed,serverRouted:()=>managed||!!serverCaps,externalBatch:()=>managed||!!serverCaps?.externalBatch,routeMode:()=>routeMode,web:isWeb,scope:()=>scope,native:Boolean(native),extension:Boolean(ext),invoke:(command,args={})=>native.invoke(command,args)};
+ window.LinguaTransport={init,connect,request,stream,setModel,serverCache,cacheSupported:()=>managed?managedCache:serverCaps?.cacheVersion===1,configureQuick:config=>native.invoke('quick_configure',{endpoint,key,config:{...config,serverRouting:!!serverCaps}}),endpoint:()=>endpoint,connectionRevision:()=>connectionRevision,hasKey:()=>managed||Boolean(key),managed:()=>managed,serverRouted:()=>managed||!!serverCaps,externalBatch:()=>managed||!!serverCaps?.externalBatch,routeMode:()=>routeMode,web:isWeb,scope:()=>scope,native:Boolean(native),extension:Boolean(ext),invoke:(command,args={})=>native.invoke(command,args)};
 })();

@@ -6,7 +6,7 @@
   --ui-neutral-border:color-mix(in srgb,var(--ink) 17%,var(--line));
   --ui-accent-hover:color-mix(in srgb,var(--accent) 92%,#000);
   --ui-selection-hover:color-mix(in srgb,var(--soft) 90%,var(--ink));
-  --ui-duration:140ms;
+  --ui-duration:var(--ds-feedback);
 }
 :root.dark{
   --ui-hover:color-mix(in srgb,var(--ink) 7%,var(--surface));

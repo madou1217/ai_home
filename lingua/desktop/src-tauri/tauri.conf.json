@@ -1,6 +1,6 @@
 {
   "productName": "Lingua",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "identifier": "com.aihome.lingua",
   "build": {
     "frontendDist": "../../dist/desktop"
@@ -38,6 +38,21 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1"
+        ]
+      }
     }
   }
 }

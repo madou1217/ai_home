@@ -1,0 +1,20 @@
+/* Lingua design system: common geometry and timing, surface-specific palettes.
+   Keep OS caption geometry native and do not scale translated host-page text. */
+:root,:host{
+  --ds-radius-control:8px;
+  --ds-radius-card:13px;
+  --ds-radius-popup:14px;
+  --ds-radius-menu:11px;
+  --ds-space-1:4px;--ds-space-2:8px;--ds-space-3:12px;--ds-space-4:16px;
+  --ds-scroll-track:7px;--ds-scroll-inset:2px;
+  --ds-ease:cubic-bezier(.2,.78,.24,1);
+  --ds-exit-ease:cubic-bezier(.4,0,.8,.2);
+  --ds-feedback:140ms;--ds-menu:150ms;--ds-enter:160ms;
+  --ds-layout:220ms;--ds-page:230ms;--ds-exit:120ms;--ds-slow:320ms;
+}
+:root[data-motion=reduced],:host([data-lingua-motion=reduced]){
+  --ds-feedback:90ms;--ds-menu:90ms;--ds-enter:90ms;--ds-layout:90ms;--ds-page:90ms;--ds-exit:80ms;--ds-slow:90ms;
+}
+:root[data-motion=off],:host([data-lingua-motion=off]){
+  --ds-feedback:0ms;--ds-menu:0ms;--ds-enter:0ms;--ds-layout:0ms;--ds-page:0ms;--ds-exit:0ms;--ds-slow:0ms;
+}

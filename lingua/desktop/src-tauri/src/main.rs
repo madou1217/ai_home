@@ -256,6 +256,10 @@ fn main() {
     // The CLI and the GUI invoke the same native OCR implementation.
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
+        if flag == "--version" || flag == "--build-info" {
+            println!("{}", include_str!("../../../dist/desktop/build-info.json"));
+            return;
+        }
         if flag == "--ocr" || flag == "--ocr-worker" {
             let result = args.next().ok_or_else(|| "用法: lingua-desktop --ocr <image> [language]".to_string()).and_then(|path| {
                 let path = std::path::PathBuf::from(path);

@@ -74,3 +74,19 @@ uses 16px, with the quick translation result respecting the user font setting
 (17px default). Weight and line height are defined centrally. Native caption
 fonts remain OS-owned. Uncovered scripts (notably Hangul) use system fallback;
 rasterization and native DPI scaling remain platform-specific.
+
+## Runtime and visual build identity (0.10.0)
+
+The native Tauri host uses WKWebView on macOS, WebView2 on Windows, and GTK3 /
+WebKitGTK 4.1 on Linux. Launcher has a separate GTK4 host using WebKitGTK 6.0;
+the two GTK ABIs cannot be substituted. The Windows installer configuration
+explicitly enables the WebView2 bootstrapper. Linux Debian/Ubuntu packages
+declare the WebKitGTK runtime dependencies; use apt install ./lingua-*.deb.
+tools/package-linux.sh accepts an amd64 executable and output .deb path.
+The current Linux build targets glibc 2.39+.
+Use lingua-desktop --build-info to identify the exact embedded UI revision,
+without creating a GUI or taking the instance lease.
+design-tokens.css defines common spacing, corner, scrollbar and motion values,
+including reduced/off overrides. The build injects the same tokens into the
+browser selection shadow stylesheet, and computes build-info.json across all
+source UI resources. Native caption controls are unchanged.

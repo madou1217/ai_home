@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { copyTree, ensureDir, sha256File } = require('./fs-utils');
 const { isWindows, targetKey } = require('./targets');
+const launcherNative = require('./launcher-native');
 const { verifyBuildStamp, readPackageVersion, computeRouteManifestHash } = require('../../lib/cli/services/server/go-core-build-stamp');
 
 // Both components are required by current CLI ownership. Never publish a
@@ -40,10 +41,32 @@ function copyNativeComponents(repositoryRoot, bundleRoot, target) {
     if (!isWindows(target)) fs.chmodSync(path.join(destination, item.name), 0o755);
   }
   copyTree(stampPath, path.join(destination, `${names[0]}.build.json`));
+  const desktop = launcherNative.verify(repositoryRoot, target);
+  let launcher, macDesktop;
+  if (desktop && target.goos === 'darwin') {
+    copyTree(desktop.file,path.join(destination,'mac-desktop'));
+    macDesktop={directory:'bin/native/'+key+'/mac-desktop',files:desktop.files};
+  } else if (desktop) {
+    const name = launcherNative.filename(target);
+    copyTree(desktop.file, path.join(destination, name));
+    if (!isWindows(target)) fs.chmodSync(path.join(destination, name), 0o755);
+    launcher = { binary: 'bin/native/' + key + '/' + name, sha256: desktop.sha256 };
+  }
+  let webview2;
+  if (isWindows(target)) {
+    const name = 'webview2-runtime.exe';
+    const src = path.join(sourceDir,name);
+    if (!fs.existsSync(src)) throw new Error('required_webview2_offline_installer_missing:'+key);
+    copyTree(src,path.join(destination,name));
+    webview2 = { binary: 'bin/native/'+key+'/'+name, sha256: sha256File(src) };
+  }
   return {
     binary: `bin/native/${key}/${names[0]}`,
     sha256: files[0].sha256,
     cli: { binary: `bin/native/${key}/${names[1]}`, sha256: files[1].sha256 },
+    launcher,
+    mac_desktop: macDesktop,
+    webview2,
     engines: files.slice(engineStart).map((file) => ({
       binary: `bin/native/${key}/${file.name}`,
       sha256: file.sha256

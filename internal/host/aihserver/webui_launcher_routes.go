@@ -52,8 +52,8 @@ func (r *launcherRuntime) bindDesktopShow(desktop *desktoptranslation.Service) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return
 	}
-	r.handler.Show = func(_ context.Context) error {
-		if err := desktop.Send(map[string]any{"type": "launcher-show"}); err != nil {
+	r.handler.Show = func(showCtx context.Context) error {
+		if err := desktop.ShowLauncher(showCtx); err != nil {
 			if errors.Is(err, desktoplauncher.ErrUnavailable) || errors.Is(err, desktoplauncher.ErrClosed) {
 				return fmt.Errorf("%w: desktop helper unavailable", launcher.ErrUnsupported)
 			}

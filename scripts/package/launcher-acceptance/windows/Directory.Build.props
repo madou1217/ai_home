@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../../../.test-artifacts/launcher-acceptance/windows/obj/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../../../.test-artifacts/launcher-acceptance/windows/bin/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

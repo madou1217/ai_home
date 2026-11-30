@@ -25,6 +25,15 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\assets\launcher\porcelain\index.html" LogicalName="AIH.Porcelain.index.html" />
+    <EmbeddedResource Include="..\..\..\assets\launcher\porcelain\fonts\Inter.ttf" LogicalName="AIH.Porcelain.fonts/Inter.ttf" />
+    <EmbeddedResource Include="..\..\..\assets\launcher\porcelain\fonts\NotoSansSC.ttf" LogicalName="AIH.Porcelain.fonts/NotoSansSC.ttf" />
+    <EmbeddedResource Include="..\..\..\assets\launcher\porcelain\fonts\Inter-OFL.txt" LogicalName="AIH.Porcelain.fonts/Inter-OFL.txt" />
+    <EmbeddedResource Include="..\..\..\assets\launcher\porcelain\fonts\NotoSansSC-OFL.txt" LogicalName="AIH.Porcelain.fonts/NotoSansSC-OFL.txt" />
   </ItemGroup>
 
   <ItemGroup>

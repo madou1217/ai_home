@@ -41,6 +41,8 @@ function buildGoServerPlan(options = {}) {
   // 先编译到同目录临时文件再原子改名：正在运行的 Go Core 仍持有旧文件，
   // 直接覆写可执行文件在 macOS 上会让运行中的进程被系统杀掉。
   const temporaryOutput = `${output}.build-${process.pid}${suffix}`;
+  const revision = options.desktopRevision || String(Date.now());
+  const version = readPackageVersion(fs, repositoryRoot);
   const baseArgs = ['build', '-trimpath', '-ldflags', '-s -w'];
   const env = { ...(options.baseEnv || process.env), GOOS: goos, GOARCH: goarch, CGO_ENABLED: '0' };
   const outputDir = path.dirname(output);
@@ -61,6 +63,7 @@ function buildGoServerPlan(options = {}) {
   };
   return {
     output,
+    desktopRevision: revision,
     temporaryOutput,
     launcher,
     shim,
@@ -68,7 +71,7 @@ function buildGoServerPlan(options = {}) {
     // 生产主体不带内置内核编译器：只发现同目录/aiHome 下的进程插件。
     // -s -w 去掉符号表与 DWARF：分发包小 ~19MiB（压缩后），panic 栈和 pprof
     // 仍可用（pclntab 保留）。发布流水线同样走这里，勿在别处另起一套 flag。
-    args: [...baseArgs, '-tags', 'no_builtin_engines,no_builtin_renderers', '-o', temporaryOutput, './cmd/aih-server'],
+    args: ['build', '-trimpath', '-ldflags', '-s -w -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedRevision=' + revision + ' -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedVersion=' + version, '-tags', 'no_builtin_engines,no_builtin_renderers', '-o', temporaryOutput, './cmd/aih-server'],
     plugins: PLUGIN_NAMES.map((name) => ({
       name,
       output: path.join(outputDir, name + suffix),
@@ -103,7 +106,7 @@ function buildGoServer(options = {}) {
     for (const plugin of plan.plugins) runGoBuild(plugin.args);
     // Publish the CLI from the same source before the server. Database readiness
     // is capability-based; paired artifacts keep native commands in sync.
-    buildGoCLI({ ...options, repositoryRoot });
+    buildGoCLI({ ...options, repositoryRoot, desktopRevision: plan.desktopRevision });
     for (const plugin of plan.plugins) fs.renameSync(plugin.temporaryOutput, plugin.output);
     if (plan.launcher) fs.renameSync(plan.launcher.temporaryOutput, plan.launcher.output);
     fs.renameSync(plan.shim.temporaryOutput, plan.shim.output);

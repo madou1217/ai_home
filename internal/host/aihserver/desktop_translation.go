@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,16 +102,38 @@ func newDesktopTranslation(ctx context.Context, deps webuiRouteDependencies, cha
 }
 func desktopText(value any) string { s, _ := value.(string); return s }
 func desktopRepositoryRoot() (string, error) {
+	// Installed distributions intentionally do not require native source code.
+	// Resolve the package manifest before searching development checkouts.
 	starts := []string{}
+	if root := strings.TrimSpace(os.Getenv("AIH_PACKAGE_ROOT")); root != "" {
+		starts = append(starts, root)
+	}
 	if path, err := os.Executable(); err == nil {
 		starts = append(starts, filepath.Dir(path))
 	}
 	if path, err := os.Getwd(); err == nil {
 		starts = append(starts, path)
 	}
+	return findDesktopRepositoryRoot(starts, runtime.GOOS)
+}
+
+func findDesktopRepositoryRoot(starts []string, platform string) (string, error) {
 	for _, start := range starts {
 		dir := start
 		for depth := 0; depth < 8; depth++ {
+			if platform == "windows" {
+				if info, err := os.Stat(filepath.Join(dir, "BUILD_INFO.json")); err == nil && info.Mode().IsRegular() {
+					// desktopbuild verifies the architecture, manifest and checksum.
+					return dir, nil
+				}
+			}
+			if platform == "darwin" {
+				var manifest struct{ Target string }
+				if raw, e := os.ReadFile(filepath.Join(dir, "BUILD_INFO.json")); e == nil &&
+					json.Unmarshal(raw, &manifest) == nil && strings.HasPrefix(manifest.Target, "darwin-") {
+					return dir, nil
+				}
+			}
 			if info, err := os.Stat(filepath.Join(dir, "native", "translation", "main.swift")); err == nil && info.Mode().IsRegular() {
 				return dir, nil
 			}

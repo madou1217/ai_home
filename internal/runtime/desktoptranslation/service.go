@@ -311,6 +311,20 @@ func (s *Service) LocalOrigin() string { s.mu.Lock(); defer s.mu.Unlock(); retur
 
 func (s *Service) SetChat(chat ChatPort)           { s.mu.Lock(); s.options.Chat = chat; s.mu.Unlock() }
 func (s *Service) Send(event map[string]any) error { return s.launcher.Send(event) }
+
+// ShowLauncher is an explicit user request, so it may resume a tray-paused
+// desktop helper. Normal feature reconciliation must not resume a user exit.
+func (s *Service) ShowLauncher(ctx context.Context) error {
+	if !s.launcherDesired() {
+		return desktoplauncher.ErrUnavailable
+	}
+	if err := s.launcher.Resume(ctx); err != nil {
+		return err
+	}
+	s.Configure()
+	return s.launcher.Send(map[string]any{"type": "launcher-show"})
+}
+
 func (s *Service) SetEnabled(ctx context.Context, enabled bool) error {
 	s.mu.Lock()
 	supported, _ := s.snapshot["supported"].(bool)

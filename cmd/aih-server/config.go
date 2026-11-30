@@ -54,8 +54,10 @@ type commandConfig struct {
 	upstreamErrorRuleProviders []string
 	// webDir 是 Web UI 构建产物目录；为空表示不由 Go 托管 /ui。
 	webDir string
-	// generatedServerKeys 表示本次启动自举了默认密钥（仅用于打印一次性提示）。
-	generatedServerKeys bool
+	// generatedManagementKey / generatedClientKey 表示本次启动实际新建的默认密钥。
+	// 环境变量或既有配置提供的密钥不会落库，提示必须按实际新建的那一个说明。
+	generatedManagementKey bool
+	generatedClientKey     bool
 	// nodeBaseURL 是 Node 宿主的回环管理地址（监督器注入）。
 	// 为空时没有可回退的宿主。
 	nodeBaseURL string
@@ -216,8 +218,8 @@ func loadCommandConfig(
 	// 环境变量和持久化配置都没有密钥时自举一对并写回 config:server。
 	// Node 宿主过去用 generateBootKey() 兜底；Go 接管后必须自己完成同样的事，
 	// 否则全新数据根第一次启动直接报 key 缺失（2026-11-21 新 AWS 主机实测）。
-	var generatedServerKeys bool
-	managementKey, clientKey, generatedServerKeys, err = ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey)
+	var generatedManagementKey, generatedClientKey bool
+	managementKey, clientKey, generatedManagementKey, generatedClientKey, err = ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey)
 	if err != nil {
 		return commandConfig{}, err
 	}
@@ -254,7 +256,8 @@ func loadCommandConfig(
 		aiHomeDir:                  aiHomeDir,
 		managementKey:              managementKey,
 		clientKey:                  clientKey,
-		generatedServerKeys:        generatedServerKeys,
+		generatedManagementKey:     generatedManagementKey,
+		generatedClientKey:         generatedClientKey,
 		proxyURL:                   persisted.ProxyURL,
 		agyFirstByteTimeoutMs:      persisted.AgyFirstByteTimeoutMs,
 		delegateCredentialRefresh:  delegate,
@@ -268,20 +271,22 @@ func loadCommandConfig(
 	}, nil
 }
 
-// ensureDefaultServerKeys 在环境与持久化配置都没有密钥时生成一对并写回 config:server。
+// ensureDefaultServerKeys 在环境与持久化配置都没有密钥时生成缺失的密钥并写回 config:server。
 //
 // 写回后每次启动稳定复用同一对密钥，客户端不会因为重启而失效；并发的第二个启动
-// 进程若已写入，则以配置里的值为准，不覆盖。返回的 generated 只在本次真的新建
-// 密钥时为 true，用于打印一次性提示（不打印密钥本身）。
-func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string, string, bool, error) {
+// 进程若已写入，则以配置里的值为准，不覆盖。环境变量提供的密钥按运维覆盖处理，
+// 不写入持久化配置。两个 generated 返回值只表示本次真的新建了哪一个密钥，用于
+// 打印一次性提示（不打印密钥本身）。
+func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string, string, bool, bool, error) {
 	if strings.TrimSpace(managementKey) != "" && strings.TrimSpace(clientKey) != "" {
-		return managementKey, clientKey, false, nil
+		return managementKey, clientKey, false, false, nil
 	}
 	store, err := appstate.OpenServerConfigStore(aiHomeDir)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, false, err
 	}
-	generated := false
+	generatedManagementKey := false
+	generatedClientKey := false
 	err = store.UpdateServerConfig(context.Background(), func(current string, found bool) (string, error) {
 		payload := map[string]any{}
 		if found && strings.TrimSpace(current) != "" {
@@ -301,7 +306,7 @@ func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string
 				managementKey = value
 				payload["managementKey"] = value
 				changed = true
-				generated = true
+				generatedManagementKey = true
 			}
 		}
 		if strings.TrimSpace(clientKey) == "" {
@@ -315,7 +320,7 @@ func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string
 				clientKey = value
 				payload["apiKey"] = value
 				changed = true
-				generated = true
+				generatedClientKey = true
 			}
 		}
 		if !changed {
@@ -328,9 +333,24 @@ func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string
 		return string(encoded), nil
 	})
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, false, err
 	}
-	return managementKey, clientKey, generated, nil
+	return managementKey, clientKey, generatedManagementKey, generatedClientKey, nil
+}
+
+// generatedServerKeysMessage 按本次实际新建的密钥给出准确提示。
+// 环境变量或既有配置提供的密钥不会写入配置，提示不能冒充"已生成一对"。
+func generatedServerKeysMessage(generatedManagement, generatedClient bool) string {
+	switch {
+	case generatedManagement && generatedClient:
+		return "已生成默认管理/客户端密钥并写入 config:server"
+	case generatedManagement:
+		return "已生成默认管理密钥并写入 config:server（客户端密钥来自环境变量或既有配置）"
+	case generatedClient:
+		return "已生成默认客户端密钥并写入 config:server（管理密钥来自环境变量或既有配置，未写入配置）"
+	default:
+		return ""
+	}
 }
 
 // newServerKey 生成带类型前缀的默认密钥；规则只在 core/secretkey 定义一次。

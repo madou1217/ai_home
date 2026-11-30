@@ -13,6 +13,7 @@ const (
 	MutationFsync             = "fsync"
 	MutationAppend            = "append"
 	MutationChmod             = "chmod"
+	MutationSymlink           = "symlink"
 	MaxMutationData           = 1 << 20
 	MaxMutationFileSize int64 = 1 << 40
 )
@@ -26,6 +27,7 @@ type MutationRequest struct {
 	DestinationParentIdentity string         `json:"destinationParentIdentity,omitempty"`
 	DestinationExpected       *MountMetadata `json:"destinationExpected,omitempty"`
 	Expected                  *MountMetadata `json:"expected,omitempty"`
+	LinkTarget                string         `json:"linkTarget,omitempty"`
 	Mode                      uint32         `json:"mode,omitempty"`
 	Offset                    int64          `json:"offset,omitempty"`
 	Data                      []byte         `json:"data,omitempty"`

@@ -13,6 +13,7 @@ const (
 	CodeMutationUnresolved        = "mutation_unresolved"
 	WriteFeatureAppend            = "append-v1"
 	WriteFeatureChmod             = "chmod-posix-v1"
+	WriteFeatureSymlink           = "relative-symlink-v1"
 )
 
 func IsMountWriteOperation(op string) bool {

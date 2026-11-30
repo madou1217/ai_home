@@ -261,6 +261,9 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 		return reject(p.CodeStaleHandle)
 	}
 	name := path.Base(r.Path)
+	if r.Operation == p.MutationSymlink {
+		return m.createSymlink(ctx, r, parent, name, parentStillCurrent)
+	}
 	if r.Operation == p.MutationRename || r.Operation == p.MutationUnlink || r.Operation == p.MutationRmdir {
 		return m.namespace(r, parent, name, parentStillCurrent)
 	}

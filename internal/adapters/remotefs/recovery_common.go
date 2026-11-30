@@ -13,12 +13,13 @@ import (
 )
 
 type Observation struct {
-	Path          string           `json:"path"`
-	ParentMatches bool             `json:"parentMatches"`
-	Status        string           `json:"status"`
-	Metadata      *p.MountMetadata `json:"metadata,omitempty"`
-	RangeSHA256   string           `json:"rangeSha256,omitempty"`
-	RangeBytes    int              `json:"rangeBytes,omitempty"`
+	Path             string           `json:"path"`
+	ParentMatches    bool             `json:"parentMatches"`
+	Status           string           `json:"status"`
+	Metadata         *p.MountMetadata `json:"metadata,omitempty"`
+	RangeSHA256      string           `json:"rangeSha256,omitempty"`
+	LinkTargetSHA256 string           `json:"linkTargetSha256,omitempty"`
+	RangeBytes       int              `json:"rangeBytes,omitempty"`
 }
 type PendingMutation struct {
 	Quarantine        *Observation             `json:"quarantine,omitempty"`
@@ -26,6 +27,7 @@ type PendingMutation struct {
 	Outcome           journal.Outcome          `json:"outcome"`
 	Source            Observation              `json:"source"`
 	Destination       *Observation             `json:"destination,omitempty"`
+	LinkTargetMatches bool                     `json:"linkTargetMatches,omitempty"`
 	RangeMatches      bool                     `json:"rangeMatches"`
 	ObservationSHA256 string                   `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
@@ -78,6 +80,9 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			continue
 		}
 		ob.Source = m.observe(e.Path, e.ParentIdentity, e.Offset, e.Length)
+		if item.Operation == p.MutationSymlink && e.LinkTargetSHA256 != "" && ob.Source.Status == "present" && ob.Source.LinkTargetSHA256 == e.LinkTargetSHA256 {
+			ob.LinkTargetMatches = true
+		}
 		if item.Operation == p.MutationRename || item.Operation == p.MutationUnlink || item.Operation == p.MutationRmdir {
 			q := m.observeRetained(item.ID)
 			ob.Quarantine = &q

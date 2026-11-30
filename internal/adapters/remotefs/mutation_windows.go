@@ -245,7 +245,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	defer parent.close()
 	name := path.Base(r.Path)
-	if r.Operation == p.MutationChmod {
+	if r.Operation == p.MutationChmod || r.Operation == p.MutationSymlink || (r.Expected != nil && r.Expected.Kind == "symlink") {
 		return reject(p.CodeUnsupportedOperation)
 	}
 	// Preflight the namespace durability primitive before any irreversible

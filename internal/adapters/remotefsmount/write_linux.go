@@ -144,7 +144,7 @@ func (n *node) remove(ctx context.Context, name, op string) syscall.Errno {
 	if e != 0 {
 		return e
 	}
-	if op == p.MutationUnlink && md.Kind != "file" {
+	if op == p.MutationUnlink && md.Kind != "file" && !(md.Kind == "symlink" && n.v.writeFeatures[p.WriteFeatureSymlink]) {
 		return syscall.ENOTSUP
 	}
 	if op == p.MutationRmdir && md.Kind != "directory" {
@@ -177,6 +177,9 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 	md, e := n.childMetadata(ctx, name)
 	if e != 0 {
 		return e
+	}
+	if md.Kind == "symlink" && !n.v.writeFeatures[p.WriteFeatureSymlink] {
+		return syscall.ENOTSUP
 	}
 	var target *p.MountMetadata
 	if existing, err := dest.childMetadata(ctx, newName); err == 0 {
@@ -441,4 +444,30 @@ func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, sy
 		return "", 0, 0, syscall.EFBIG
 	}
 	return p.MutationTruncate, 0, int64(size), 0
+}
+
+func (n *node) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if n.v.writer == nil {
+		return nil, syscall.EROFS
+	}
+	if !n.v.writeFeatures[p.WriteFeatureSymlink] {
+		return nil, syscall.ENOTSUP
+	}
+	if !validName(name) {
+		return nil, syscall.EINVAL
+	}
+	if !p.SafeRelativeLinkTarget(path.Join(n.currentPath(), name), target) {
+		return nil, syscall.EACCES
+	}
+	r, e := n.v.mutate(ctx, p.MutationRequest{Operation: p.MutationSymlink, Path: path.Join(n.currentPath(), name), ParentIdentity: n.identity, LinkTarget: target})
+	if e == syscall.EAGAIN {
+		return nil, syscall.EEXIST
+	}
+	if e != 0 {
+		return nil, e
+	}
+	if r.Metadata == nil || r.Metadata.Kind != "symlink" {
+		return nil, syscall.EIO
+	}
+	return n.newChild(ctx, name, *r.Metadata, out), 0
 }

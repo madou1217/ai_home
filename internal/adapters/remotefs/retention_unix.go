@@ -81,6 +81,19 @@ func (m *Mutator) retainedCurrent(id string, f *os.File, md p.MountMetadata) boo
 	return err == nil && os.SameFile(before, current) && mountMetadata(current) == md
 }
 func (m *Mutator) readRetained(ctx context.Context, id string) (p.MountMetadata, string, error) {
+	if err := ctx.Err(); err != nil {
+		return p.MountMetadata{}, "", err
+	}
+	if !validUUID(id) || !m.quarantineValid() {
+		return p.MountMetadata{}, "", fs.ErrInvalid
+	}
+	if i, e := m.quarantine.Lstat(id); e == nil && i.Mode()&os.ModeSymlink != 0 {
+		actual, _, digest, e := snapshotLink(m.quarantine, id)
+		if e != nil || !m.rootValid() || !m.quarantineValid() {
+			return p.MountMetadata{}, "", stale()
+		}
+		return mountMetadata(actual), digest, nil
+	}
 	f, md, err := m.openRetained(id)
 	if err != nil {
 		return md, "", err
@@ -115,6 +128,9 @@ func (m *Mutator) retainedDestination(name string) (string, error) {
 	return fileIdentity(info), nil
 }
 func (m *Mutator) applyRetained(ctx context.Context, plan RetainedPlan) (journal.State, string) {
+	if plan.Metadata.Kind == "symlink" {
+		return m.applyRetainedLink(ctx, plan)
+	}
 	reject := func(code string) (journal.State, string) { return journal.Rejected, code }
 	unknown := func() (journal.State, string) { return journal.Ambiguous, p.CodeMutationUnresolved }
 	f, md, err := m.openRetained(plan.ID)

@@ -26,6 +26,9 @@ func validateMutation(r p.MutationRequest) error {
 	if r.Operation != p.MutationRename && (r.Destination != "" || r.DestinationParentIdentity != "" || r.DestinationExpected != nil) {
 		return fs.ErrInvalid
 	}
+	if r.Operation != p.MutationSymlink && r.LinkTarget != "" {
+		return fs.ErrInvalid
+	}
 	switch r.Operation {
 	case p.MutationRename, p.MutationUnlink, p.MutationRmdir:
 		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || r.Mode != 0 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
@@ -38,12 +41,16 @@ func validateMutation(r p.MutationRequest) error {
 			if r.DestinationExpected != nil && (r.Expected.Kind != "file" || r.DestinationExpected.Kind != "file" || r.DestinationExpected.Identity == "" || len(r.DestinationExpected.Identity) > 256 || r.DestinationExpected.Identity == r.Expected.Identity) {
 				return fs.ErrInvalid
 			}
-			if r.Expected.Kind != "file" && r.Expected.Kind != "directory" {
+			if r.Expected.Kind != "file" && r.Expected.Kind != "directory" && r.Expected.Kind != "symlink" {
 				return fs.ErrInvalid
 			}
-		} else if r.Operation == p.MutationUnlink && r.Expected.Kind != "file" {
+		} else if r.Operation == p.MutationUnlink && r.Expected.Kind != "file" && r.Expected.Kind != "symlink" {
 			return fs.ErrInvalid
 		} else if r.Operation == p.MutationRmdir && r.Expected.Kind != "directory" {
+			return fs.ErrInvalid
+		}
+	case p.MutationSymlink:
+		if r.Expected != nil || r.Mode != 0 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 || !p.SafeRelativeLinkTarget(r.Path, r.LinkTarget) {
 			return fs.ErrInvalid
 		}
 	case p.MutationCreate, p.MutationMkdir:
@@ -80,6 +87,7 @@ func validateMutation(r p.MutationRequest) error {
 }
 
 type recoveryEvidence struct {
+	LinkTargetSHA256          string           `json:"linkTargetSha256,omitempty"`
 	RetainedID                string           `json:"retainedId,omitempty"`
 	OperatorNote              string           `json:"operatorNote,omitempty"`
 	ObservationSHA256         string           `json:"observationSha256,omitempty"`
@@ -98,6 +106,10 @@ type recoveryEvidence struct {
 
 func evidence(r p.MutationRequest) recoveryEvidence {
 	e := recoveryEvidence{DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
+	if r.Operation == p.MutationSymlink {
+		sum := sha256.Sum256([]byte(r.LinkTarget))
+		e.LinkTargetSHA256 = hex.EncodeToString(sum[:])
+	}
 	if len(r.Data) > 0 {
 		sum := sha256.Sum256(r.Data)
 		e.DataSHA256 = hex.EncodeToString(sum[:])

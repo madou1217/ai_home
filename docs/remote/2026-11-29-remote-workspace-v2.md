@@ -958,3 +958,50 @@ Windows does not advertise POSIX chmod; its ACLs are not emulated.
 No privileged bits, uid/gid change or timestamp synthesis.
 Three platform CLI builds passed (mode-append-build.log); build-only,
 no functional/soak test or production activation.
+
+### Relative symlink lifecycle (2026-11-30)
+
+Unix authorities advertise relative-symlink-v1 only. The protocol, FUSE
+and authority share one target validator: bounded relative UTF-8, no
+absolute path, NUL, backslash or lexically escaping parent traversal;
+parent traversal after a named component is rejected. Create, exclusive
+rename and quarantine unlink preserve link identity and raw-target digest
+without following the target. Retained links can be inspected, restored
+to a missing destination with target revalidation, or explicitly purged
+using nonrecursive unlink. Directory durability and source/destination
+checks precede journal completion. Unsupported symlink overwrite,
+hardlink aliases and NTFS reparse-point mutations fail closed. Independent
+pathname substitution can still yield ambiguity; this is not atomic CAS.
+All three CLI targets and Linux ARM64 bridge compiled; evidence in
+implementation-20261130-0722Z/final-build.log. First compilation errors
+were fixed; no runtime verification, migration or activation occurred.
+
+### Development closure ledger (2026-11-30, supersedes earlier status summaries)
+
+Completed in code, pending integrated real-machine acceptance: NTFS
+hierarchical live-writer leases; explicit legacy binding adoption;
+retained recovery and purge; journaled append and Unix chmod; confined
+relative symlink lifecycle; Linux native mutation watch metadata;
+new AGY persistent-task PTY routing; opt-in strict AWS namespace and
+restricted HTTPS egress. Earlier historical descriptions of these as
+unimplemented are superseded by the corresponding implementation sections.
+
+Remaining engineering / acceptance gates:
+
+| Gate | Required next implementation or decision | Acceptance criterion |
+| --- | --- | --- |
+| Per-mount handle ownership | Versioned mount session, lease renewal and explicit close; expiry reaps only that mount's handles, independent of Connector lifetime | Idle descriptors remain valid while lease renewed; crashed mount loses only its own handles; reconnect cannot revive an unproven mutation |
+| WAN metadata throughput | Bounded generation/version-aware metadata batches and invalidation; investigate READDIRPLUS deadlock before enabling | No stale offline fallback or full-tree replica; measured latency and request counts on realistic projects |
+| Journal growth | Explicit compaction/retention preserving UUID fingerprints, terminal outcomes and audit records; never delete unresolved evidence | Replay after compaction remains idempotent; interrupted compaction does not lose outcome |
+| Existing AGY terminal reuse | Establish provider task-ID to authority UUID contract; keep RequestedTerminalID denied until proven | Existing task identity routes to the correct PTY without cross-task access; no synthetic reattachment after authority death |
+| Mac local-writer concurrency | Keep conflict-aware, quarantined mode; strict exclusion needs a dedicated authority principal/broker and all local writers participating | Detect and report conflicts without claiming atomic CAS against arbitrary local applications |
+| macOS process containment | Stronger supervisor/principal or isolated runtime; no claim that sandbox-exec/process groups contain detached descendants | Cancel/timeout/authority exit eliminates contained workloads; no unrelated host process is killed |
+| Event compatibility | Explicit generation/cursor stream for consumers; source-specific events and reset semantics; evaluate integration with actual AGY watcher | No claim that standard FUSE can synthesize all cross-platform kernel inotify events |
+| NTFS replacement/ACL/reparse | Preserve staged retention/recovery; investigate equivalent native replacement only under provable ownership; do not emulate POSIX ACLs or link semantics | Real NTFS flush/sharing/recovery evidence; no overwritten competitor or false POSIX equivalence |
+| Ubuntu Desktop guest | Authorized access required; prior host tests do not cover the guest | Actual guest run with preserved logs |
+| Integrated release | Freeze exact version after outstanding development, then real machine regression and 48h soak; comparable VS Code Remote SSH benchmark | Real logs, recovery outcomes, p50/p95 latency, throughput and resource measurements; no claim of superiority before evidence |
+
+Operator requested development before tests. No formal runtime tests or
+48-hour soak in this batch. Build-only checks, scoped source review and
+documented fail-closed defaults are not production acceptance. Independent
+review unavailable. No deployment, credential changes or forced push.

@@ -288,5 +288,5 @@ func (m *Mutator) WriteReady(ctx context.Context) error {
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	return []string{p.WriteFeatureAppend, p.WriteFeatureChmod}
+	return []string{p.WriteFeatureAppend, p.WriteFeatureChmod, p.WriteFeatureSymlink}
 }

@@ -28,6 +28,9 @@ func (m *Mutator) namespace(r p.MutationRequest, parent *os.Root, name string, p
 	if mountMetadata(info) != *r.Expected {
 		return reject(p.CodeVersionConflict)
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return m.symlinkNamespace(r, parent, name, info, parentStillCurrent)
+	}
 	if (!info.Mode().IsRegular() && !info.IsDir()) || (r.Operation == p.MutationUnlink && !info.Mode().IsRegular()) || (r.Operation == p.MutationRmdir && !info.IsDir()) {
 		return reject(p.CodeVersionConflict)
 	}

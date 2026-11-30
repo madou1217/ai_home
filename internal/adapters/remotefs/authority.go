@@ -13,9 +13,7 @@ import (
 	"os"
 	"path"
 	"sort"
-	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -244,29 +242,8 @@ func (a *Authority) readlink(req p.MountPathRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Leading parent components are permitted only while they stay
-	// inside the mounted tree. Parent components following a named
-	// component are rejected: that component may itself be a symlink,
-	// making lexical normalization unsafe on the AWS kernel.
-	if target == "" || path.IsAbs(target) || !utf8.ValidString(target) || strings.ContainsAny(target, "\\\x00") {
+	if !p.SafeRelativeLinkTarget(req.Path, target) {
 		return "", p.NewProtocolError(p.CodePathOutsideWorkspace, "unsafe symlink target")
-	}
-	depth := 0
-	if parent := path.Dir(req.Path); parent != "." {
-		depth = strings.Count(parent, "/") + 1
-	}
-	named := false
-	for _, part := range strings.Split(target, "/") {
-		switch part {
-		case "", ".":
-		case "..":
-			if named || depth == 0 {
-				return "", p.NewProtocolError(p.CodePathOutsideWorkspace, "unsafe parent traversal in symlink")
-			}
-			depth--
-		default:
-			named = true
-		}
 	}
 	after, err := a.root.Lstat(req.Path)
 	if err != nil {

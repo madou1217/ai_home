@@ -47,6 +47,16 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int)
 	md := mountMetadata(info)
 	out.Metadata = &md
 	out.Status = "present"
+	if info.Mode()&os.ModeSymlink != 0 {
+		actual, _, digest, e := snapshotLink(parent, base)
+		now, pe := m.root.Stat(path.Dir(name))
+		if e != nil || pe != nil || mountMetadata(actual) != md || !os.SameFile(parentInfo, now) || !m.rootValid() {
+			out.Status = "changed"
+			return out
+		}
+		out.LinkTargetSHA256 = digest
+		return out
+	}
 	if length == 0 {
 		return out
 	}
@@ -99,6 +109,14 @@ func (m *Mutator) observeRetained(id string) Observation {
 			md := mountMetadata(info)
 			q.Metadata = &md
 			q.Status = "present"
+			if info.Mode()&os.ModeSymlink != 0 {
+				actual, _, h, e := snapshotLink(m.quarantine, id)
+				if e != nil || mountMetadata(actual) != md {
+					q.Status = "changed"
+				} else {
+					q.LinkTargetSHA256 = h
+				}
+			}
 		} else if errors.Is(err, fs.ErrNotExist) {
 			q.Status = "missing"
 		}

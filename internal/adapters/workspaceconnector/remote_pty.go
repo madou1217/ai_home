@@ -38,6 +38,7 @@ type remotePTY struct {
 	created     time.Time
 	finished    time.Time
 	incomplete  bool
+	confirmed   bool
 	timer       *time.Timer
 	output      []byte
 	floor       int64
@@ -131,6 +132,7 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 		} else if f.Type == terminalsession.FrameExit {
 			r.exited = true
 			r.exitCode = f.ExitCode
+			r.confirmed = f.Reason == "exit"
 			r.finished = time.Now()
 			if f.Reason != "exit" {
 				r.incomplete = true
@@ -147,7 +149,7 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 		r.finished = time.Now()
 		r.incomplete = true
 	}
-	if r.timer != nil {
+	if r.timer != nil && r.confirmed {
 		r.timer.Stop()
 	}
 	r.signal()
@@ -159,8 +161,14 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 func validPTYSize(rows, cols uint16) bool {
 	return rows >= 1 && rows <= 200 && cols >= 2 && cols <= 500
 }
-func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *approvalManager, r p.PTYOpenRequest) (p.PTYOpenResult, error) {
+func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *approvalManager, op string, r p.PTYOpenRequest) (p.PTYOpenResult, error) {
 	var out p.PTYOpenResult
+	if op != p.OperationPTYOpen && op != p.OperationPTYOpenIsolated {
+		return out, p.NewProtocolError(p.CodeUnsupportedOperation, "unknown PTY open operation")
+	}
+	if op == p.OperationPTYOpenIsolated && !t.isolated {
+		return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "isolated PTY required; no downgrade")
+	}
 	if err := validateExec(r.RemoteExecStartRequest); err != nil {
 		return out, err
 	}
@@ -178,7 +186,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	if t.closed || t.log == nil {
 		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "PTY supervisor closed")
 	}
-	if item, found, err := t.log.Lookup(ctx, r.ID, p.OperationPTYOpen, r); err != nil {
+	if item, found, err := t.log.Lookup(ctx, r.ID, op, r); err != nil {
 		return out, execJournalError(err)
 	} else if found {
 		if item.State != journal.Committed || json.Unmarshal(item.Result, &out) != nil || t.items[out.ID] == nil {
@@ -189,7 +197,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	// Bound retained sessions and kill expired running terminals.
 	for id, s := range t.items {
 		s.mu.Lock()
-		expired := s.exited && !s.finished.IsZero() && time.Since(s.finished) > time.Minute
+		expired := s.confirmed && s.exited && !s.finished.IsZero() && time.Since(s.finished) > time.Minute
 		s.mu.Unlock()
 		if expired {
 			_ = t.service.Kill(s.id)
@@ -203,13 +211,17 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	if err != nil {
 		return out, err
 	}
-	if err = approvals.Require("RemotePTY argv: "+string(raw), r.Cwd, approval); err != nil {
+	prefix := "RemotePTY argv: "
+	if op == p.OperationPTYOpenIsolated {
+		prefix = "RemotePTY isolated argv: "
+	}
+	if err = approvals.Require(prefix+string(raw), r.Cwd, approval); err != nil {
 		return out, err
 	}
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	d, err := t.log.BeginWithEvidence(ctx, r.ID, p.OperationPTYOpen, r, map[string]string{"cwd": r.Cwd})
+	d, err := t.log.BeginWithEvidence(ctx, r.ID, op, r, map[string]string{"cwd": r.Cwd})
 	if err != nil {
 		return out, execJournalError(err)
 	}
@@ -225,19 +237,22 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	}
 	sub, err := t.service.Subscribe(snap.ID, 256)
 	if err != nil {
-		_ = t.service.Kill(snap.ID)
+		killCtx, killCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = t.service.KillConfirmed(killCtx, snap.ID)
+		killCancel()
 		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY output unavailable")
 	}
 	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
 	out.ID = r.ID
+	out.Isolated = t.isolated
 	t.items[out.ID] = item
 	// Publish the timer before starting the pump. Natural exit cancels it;
 	// the absolute deadline remains independent of reconnect and polling.
-	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { _ = t.service.Kill(snap.ID) })
-	go item.pump(sub, func() { _ = t.service.Kill(snap.ID) })
+	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { t.stopPTY(item) })
+	go item.pump(sub, func() { t.stopPTY(item) })
 	if err = t.log.Finish(finish, d.Ticket, journal.Committed, out); err != nil {
-		_ = t.service.Kill(snap.ID)
+		t.stopPTY(item)
 		return p.PTYOpenResult{}, execJournalError(err)
 	}
 	return out, nil
@@ -325,10 +340,10 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 	case err = <-done:
 	case <-ctx.Done():
 		err = ctx.Err()
-		_ = t.service.Kill(s.id)
+		t.stopPTY(s)
 	case <-timer.C:
 		err = context.DeadlineExceeded
-		_ = t.service.Kill(s.id)
+		t.stopPTY(s)
 	}
 	if err != nil {
 		s.inputFailed = true
@@ -339,12 +354,12 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 }
 func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *approvalManager, req p.Message) (any, error) {
 	switch req.Operation {
-	case p.OperationPTYOpen:
+	case p.OperationPTYOpen, p.OperationPTYOpenIsolated:
 		var r p.PTYOpenRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
 		}
-		return t.open(ctx, files, approvals, r)
+		return t.open(ctx, files, approvals, req.Operation, r)
 	case p.OperationPTYRead:
 		var r p.PTYReadRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
@@ -380,12 +395,37 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 		if err != nil {
 			return nil, err
 		}
-		err = t.service.Kill(s.id)
-		if errors.Is(err, terminalsession.ErrSessionNotFound) {
-			err = nil
-		}
-		return struct{}{}, err
+		return struct{}{}, t.closeConfirmed(ctx, s)
 	default:
 		return nil, p.NewProtocolError(p.CodeUnsupportedOperation, "unknown PTY operation")
 	}
+}
+
+func (t *ptyPlane) stopPTY(s *remotePTY) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = t.closeConfirmed(ctx, s)
+}
+func (t *ptyPlane) closeConfirmed(ctx context.Context, s *remotePTY) error {
+	s.mu.Lock()
+	if s.confirmed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.incomplete = true
+	s.signal()
+	s.mu.Unlock()
+	budget, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := t.service.KillConfirmed(budget, s.id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil || s.confirmed {
+		s.confirmed = true
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+		return nil
+	}
+	return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY direct process termination not confirmed")
 }

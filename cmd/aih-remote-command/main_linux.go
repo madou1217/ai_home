@@ -29,6 +29,11 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 4 && os.Args[1] == "run-pty" {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Minute+15*time.Second)
+		defer cancel()
+		os.Exit(remoteworkspace.RunBridgedPTY(ctx, os.Args[2], os.Args[3], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) == 4 && os.Args[1] == "run-stream" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Minute+15*time.Second)
 		defer cancel()
@@ -39,6 +44,6 @@ func main() {
 		defer cancel()
 		os.Exit(remoteworkspace.RunBridgedCommand(ctx, os.Args[2], os.Args[3], os.Stdout, os.Stderr))
 	}
-	fmt.Fprintln(os.Stderr, "usage: aih-remote-command hook SOCKET | run SOCKET TICKET | run-stream SOCKET TICKET")
+	fmt.Fprintln(os.Stderr, "usage: aih-remote-command hook SOCKET | run SOCKET TICKET | run-stream SOCKET TICKET | run-pty SOCKET TICKET")
 	os.Exit(2)
 }

@@ -36,9 +36,10 @@ type NativeACPConfig struct {
 // NativeBridgeConfig explicitly installs the provider's workspace hook.
 // It must not replace an existing hook or change account-wide settings.
 type NativeBridgeConfig struct {
-	Binary  string
-	Install func(context.Context, []byte) error
-	Cleanup func(context.Context) error
+	EnablePTY bool
+	Binary    string
+	Install   func(context.Context, []byte) error
+	Cleanup   func(context.Context) error
 }
 type NativeSession struct {
 	bridge      *NativeCommandBridge
@@ -117,7 +118,15 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		if cfg.CommandBridge.Install == nil {
 			return nil, errors.New("explicit workspace hook installer required")
 		}
-		s.bridge, err = StartNativeCommandBridge(lifetime, host.Root(), cfg.CommandBridge.Binary, terminals)
+		var interactive []PTYRPC
+		if cfg.CommandBridge.EnablePTY {
+			transport, ok := client.(PTYRPC)
+			if !ok {
+				return nil, errors.New("explicit isolated PTY transport required")
+			}
+			interactive = append(interactive, transport)
+		}
+		s.bridge, err = StartNativeCommandBridge(lifetime, host.Root(), cfg.CommandBridge.Binary, terminals, interactive...)
 		if err != nil {
 			return nil, err
 		}

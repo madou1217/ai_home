@@ -175,7 +175,7 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
 	switch operation {
-	case OperationPTYOpen, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+	case OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount
 	case OperationRemoteExecStart:
 		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount

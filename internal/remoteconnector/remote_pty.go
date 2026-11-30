@@ -3,17 +3,18 @@ package remoteconnector
 import "errors"
 
 const (
-	CapabilityRemotePTY = "workspace.remote_pty.experimental.v1"
-	OperationPTYOpen    = "workspace.remote_pty.open"
-	OperationPTYRead    = "workspace.remote_pty.read"
-	OperationPTYInput   = "workspace.remote_pty.input"
-	OperationPTYResize  = "workspace.remote_pty.resize"
-	OperationPTYClose   = "workspace.remote_pty.close"
+	CapabilityRemotePTY      = "workspace.remote_pty.experimental.v1"
+	OperationPTYOpen         = "workspace.remote_pty.open"
+	OperationPTYOpenIsolated = "workspace.remote_pty.open_isolated"
+	OperationPTYRead         = "workspace.remote_pty.read"
+	OperationPTYInput        = "workspace.remote_pty.input"
+	OperationPTYResize       = "workspace.remote_pty.resize"
+	OperationPTYClose        = "workspace.remote_pty.close"
 )
 
 func IsPTYOperation(op string) bool {
 	switch op {
-	case OperationPTYOpen, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+	case OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return true
 	}
 	return false
@@ -31,7 +32,8 @@ type PTYOpenRequest struct {
 	Cols uint16 `json:"cols"`
 }
 type PTYOpenResult struct {
-	ID string `json:"id"`
+	ID       string `json:"id"`
+	Isolated bool   `json:"isolated,omitempty"`
 }
 type PTYRef struct {
 	ID string `json:"id"`

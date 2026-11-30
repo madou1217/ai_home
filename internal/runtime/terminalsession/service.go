@@ -164,17 +164,18 @@ type Service struct {
 }
 
 type session struct {
-	id         string
-	key        string
-	terminal   pty.Session
-	path       string
-	dir        string
-	cols       uint16
-	rows       uint16
-	durable    bool
-	persistent bool
-	status     Status
-	exitCode   int
+	processDone chan struct{}
+	id          string
+	key         string
+	terminal    pty.Session
+	path        string
+	dir         string
+	cols        uint16
+	rows        uint16
+	durable     bool
+	persistent  bool
+	status      Status
+	exitCode    int
 
 	createdAt    time.Time
 	lastActivity time.Time
@@ -288,6 +289,7 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 		sessionPath = "ssh"
 	}
 	created := &session{
+		processDone:  make(chan struct{}),
 		id:           id,
 		key:          key,
 		terminal:     terminal,
@@ -412,6 +414,45 @@ func (service *Service) Kill(ref string) error {
 	return service.terminate(ref, "client_close")
 }
 
+// KillConfirmed is for native isolated plain PTYs. Unlike Kill, it never
+// emits a synthetic terminal result or removes the session before Wait.
+// Closing the master unblocks Read. Confirmation means the direct
+// sandbox process was reaped, not proof that arbitrary detached macOS
+// descendants have exited.
+func (service *Service) KillConfirmed(ctx context.Context, ref string) error {
+	if service == nil {
+		return ErrSessionNotFound
+	}
+	service.mu.Lock()
+	found := service.resolveLocked(ref)
+	if found == nil {
+		service.mu.Unlock()
+		return ErrSessionNotFound
+	}
+	if found.durable {
+		service.mu.Unlock()
+		return ErrInvalidSpec
+	}
+	terminal, done, status := found.terminal, found.processDone, found.status
+	service.mu.Unlock()
+	if status == StatusRunning {
+		killer, ok := terminal.(interface{ Kill() error })
+		if !ok {
+			return errors.New("PTY kill unavailable")
+		}
+		// A process may exit between lookup and kill; actual reaping is
+		// the deciding evidence, not the signal syscall's return value.
+		_ = killer.Kill()
+		_ = terminal.Close()
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Subscribe 先回放当前缓冲，再持续接收实时输出与退出帧。
 // queue 是每个订阅者的帧缓冲；慢消费者会被摘除，不能反压 PTY 读取。
 func (service *Service) Subscribe(ref string, queue int) (*Subscription, error) {
@@ -530,6 +571,7 @@ func (service *Service) Shutdown() {
 }
 
 func (service *Service) pump(found *session) {
+	defer close(found.processDone)
 	buffer := make([]byte, service.options.ReadBufferSize)
 	for {
 		read, err := found.terminal.Read(buffer)

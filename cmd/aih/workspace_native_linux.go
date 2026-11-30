@@ -74,7 +74,11 @@ func (t *nativeTTY) ask(ctx context.Context, question string) (string, error) {
 }
 func (t *nativeTTY) approve(ctx context.Context, r p.ApprovalRequest) (bool, error) {
 	// Quoted display avoids control characters executing terminal sequences.
-	answer, err := t.ask(ctx, fmt.Sprintf("\nMac authority command approval\n cwd=%q\n command=%q\nType APPROVE to execute exactly once: ", r.Cwd, r.Command))
+	prompt := "Type APPROVE to execute exactly once: "
+	if strings.HasPrefix(r.Command, "RemotePTY isolated argv: ") {
+		prompt = "Type APPROVE to open this interactive terminal once (subsequent input is authorized for its bounded lifetime): "
+	}
+	answer, err := t.ask(ctx, fmt.Sprintf("\nMac authority command approval\n cwd=%q\n command=%q\n%s", r.Cwd, r.Command, prompt))
 	return answer == "APPROVE", err
 }
 func (t *nativeTTY) authorize(ctx context.Context, r acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
@@ -113,6 +117,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	model := fs.String("model", "", "advertised AGY model")
 	effort := fs.String("effort", "", "advertised AGY effort")
 	resume := fs.String("resume", "", "existing AGY ACP session ID")
+	agentPTY := fs.Bool("agent-pty", false, "enable isolated Mac PTY bridge for new AGY persistent tasks")
 	mountOnly := fs.Bool("mount-only", false, "mount the authority without launching an agent or installing hooks")
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
@@ -126,7 +131,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 		return err
 	}
-	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) {
+	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
 	}
 	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -154,7 +159,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	for _, w := range inventory.Workspaces {
 		if w.ID == *workspace {
 			c := p.NormalizeCapabilities(w.Capabilities)
-			found = w.Online && c.MountWrite && c.MountWatch && (*mountOnly || *recoverHook || (c.RemoteExec && c.Approval))
+			found = w.Online && c.MountWrite && c.MountWatch && (!*agentPTY || c.RemotePTY) && (*mountOnly || *recoverHook || (c.RemoteExec && c.Approval))
 		}
 	}
 	if !found {
@@ -210,7 +215,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	defer tty.Close()
 	cfg := remoteworkspace.NativeACPConfig{
 		Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Approve: tty.approve,
-		CommandBridge: &remoteworkspace.NativeBridgeConfig{Binary: *helper, Install: managed.Install, Cleanup: managed.Recover},
+		CommandBridge: &remoteworkspace.NativeBridgeConfig{EnablePTY: *agentPTY, Binary: *helper, Install: managed.Install, Cleanup: managed.Recover},
 		Agent: acpclient.Config{Command: *binary, Args: []string{"acp", "--stdio", "--sandbox"}, Model: *model, Effort: *effort, ResumeSessionID: *resume, Permissions: acpclient.FuncBroker(tty.authorize), Events: acpclient.FuncSink(func(_ context.Context, e acpclient.Event) error {
 			if e.Kind == acpclient.EventMessageDelta {
 				_, err := io.WriteString(runtime.stdout, e.Text)

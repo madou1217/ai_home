@@ -39,6 +39,7 @@ type NativeCommandBridge struct {
 	root, binary, dir, socket string
 	listener                  *net.UnixListener
 	host                      *MacTerminalHost
+	pty                       *macPTYHost
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	mu                        sync.Mutex
@@ -51,6 +52,7 @@ type NativeCommandBridge struct {
 type bridgeTicket struct {
 	command, cwd string
 	expires      time.Time
+	persistent   bool
 }
 type bridgeRequest struct {
 	Action     string   `json:"action"`
@@ -58,6 +60,9 @@ type bridgeRequest struct {
 	Command    string   `json:"command,omitempty"`
 	Cwd        string   `json:"cwd,omitempty"`
 	Workspaces []string `json:"workspaces,omitempty"`
+	Persistent bool     `json:"persistent,omitempty"`
+	Rows       uint16   `json:"rows,omitempty"`
+	Cols       uint16   `json:"cols,omitempty"`
 }
 type bridgeResponse struct {
 	Ticket    string `json:"ticket,omitempty"`
@@ -67,8 +72,8 @@ type bridgeResponse struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-func StartNativeCommandBridge(ctx context.Context, root, binary string, host *MacTerminalHost) (*NativeCommandBridge, error) {
-	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) {
+func StartNativeCommandBridge(ctx context.Context, root, binary string, host *MacTerminalHost, interactive ...PTYRPC) (*NativeCommandBridge, error) {
+	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) || len(interactive) > 1 {
 		return nil, errors.New("absolute mount and trusted bridge executable required")
 	}
 	binary, err := filepath.EvalSymlinks(binary)
@@ -99,6 +104,9 @@ func StartNativeCommandBridge(ctx context.Context, root, binary string, host *Ma
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket)}
+	if len(interactive) == 1 && interactive[0] != nil {
+		b.pty = &macPTYHost{host: host, rpc: interactive[0]}
+	}
 	b.wg.Add(1)
 	go b.serve()
 	return b, nil
@@ -162,12 +170,16 @@ func (b *NativeCommandBridge) handle(c *net.UnixConn) {
 	}
 
 	lifetime := bridgeLifetime
-	if req.Action == "stream" {
+	if req.Action == "stream" || req.Action == "pty" {
 		lifetime = bridgeStreamLifetime
 	}
 	_ = c.SetDeadline(time.Now().Add(lifetime + 10*time.Second))
 	ctx, cancel := context.WithTimeout(b.ctx, lifetime)
 	defer cancel()
+	if req.Action == "pty" {
+		b.servePTY(ctx, c, reader, req)
+		return
+	}
 	// Detect helper exit so a cancelled native command cannot leave an
 	// unbounded remote job. The helper half-closes neither side while waiting.
 	go func() { var x [1]byte; _, _ = reader.Read(x[:]); cancel() }()
@@ -204,7 +216,7 @@ func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bri
 	}
 	fail := func(reason string) { _ = send(bridgeStreamFrame{Done: true, ExitCode: 1, Error: reason}) }
 	t, ok := b.consumeTicket(r.Ticket)
-	if !ok || ctx.Err() != nil {
+	if !ok || t.persistent || ctx.Err() != nil {
 		fail("missing, expired or consumed command ticket")
 		return
 	}
@@ -255,6 +267,9 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 	switch r.Action {
 	case "prepare":
 		b.prepared.Add(1)
+		if r.Persistent && b.pty == nil {
+			return deny("isolated persistent PTY is not enabled")
+		}
 		if len(r.Command) == 0 || len(r.Command) > 32*1024 || strings.ContainsRune(r.Command, 0) || strings.TrimSpace(r.Command) == "" {
 			return deny("invalid remote command")
 		}
@@ -288,12 +303,12 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 			return deny("pending command ticket limit")
 		}
 		id := uuid.NewString()
-		b.tickets[id] = bridgeTicket{command: r.Command, cwd: r.Cwd, expires: now.Add(bridgeLifetime)}
+		b.tickets[id] = bridgeTicket{command: r.Command, cwd: r.Cwd, expires: now.Add(bridgeLifetime), persistent: r.Persistent}
 		return bridgeResponse{Ticket: id}
 	case "run":
 		b.run.Add(1)
 		t, ok := b.consumeTicket(r.Ticket)
-		if !ok {
+		if !ok || t.persistent {
 			return deny("missing, expired or consumed command ticket")
 		}
 		id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
@@ -349,7 +364,7 @@ func exchangeBridge(ctx context.Context, socket string, req bridgeRequest) (brid
 }
 
 // RunCommandHook implements only the documented argument-rewrite contract.
-// A malformed event, unsupported persistent terminal, or unavailable bridge
+// A malformed event, unsupported terminal-ID reuse, or unavailable bridge
 // returns deny, never the unmodified local command.
 func RunCommandHook(ctx context.Context, binary, socket string, in io.Reader, out io.Writer) error {
 	type response struct {
@@ -374,18 +389,22 @@ func RunCommandHook(ctx context.Context, binary, socket string, in io.Reader, ou
 	if err := json.NewDecoder(io.LimitReader(in, bridgeRequestLimit)).Decode(&event); err != nil {
 		return nil
 	}
-	if event.ToolCall.Name != "run_command" || event.ToolCall.Args.RunPersistent || event.ToolCall.Args.RequestedTerminalID != "" {
-		result.Reason = "persistent native terminal is not supported by this bridge"
+	if event.ToolCall.Name != "run_command" || event.ToolCall.Args.RequestedTerminalID != "" {
+		result.Reason = "provider terminal-ID reuse is not supported by this bridge"
 		return nil
 	}
-	r, err := exchangeBridge(ctx, socket, bridgeRequest{Action: "prepare", Command: event.ToolCall.Args.CommandLine, Cwd: event.ToolCall.Args.Cwd, Workspaces: event.Workspaces})
+	r, err := exchangeBridge(ctx, socket, bridgeRequest{Action: "prepare", Command: event.ToolCall.Args.CommandLine, Cwd: event.ToolCall.Args.Cwd, Workspaces: event.Workspaces, Persistent: event.ToolCall.Args.RunPersistent})
 	if err != nil || r.Ticket == "" {
 		return nil
 	}
 	if _, err = uuid.Parse(r.Ticket); err != nil {
 		return nil
 	}
-	result = response{Decision: "force_ask", Reason: "Run original command on Mac; separate Mac approval required", Overwrite: map[string]any{"CommandLine": shellLiteral(binary) + " run-stream " + shellLiteral(socket) + " " + shellLiteral(r.Ticket)}}
+	mode := "run-stream"
+	if event.ToolCall.Args.RunPersistent {
+		mode = "run-pty"
+	}
+	result = response{Decision: "force_ask", Reason: "Run original command on Mac; separate Mac approval required", Overwrite: map[string]any{"CommandLine": shellLiteral(binary) + " " + mode + " " + shellLiteral(socket) + " " + shellLiteral(r.Ticket)}}
 	return nil
 }
 func RunBridgedCommand(ctx context.Context, socket, ticket string, out, stderr io.Writer) int {

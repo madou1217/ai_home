@@ -805,3 +805,38 @@ object DACL behavior. Build-only CLI passed three target platforms,
 with final Windows rebuild logged in
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/`.
 Independent review unavailable; scoped self-review/compilation fallback.
+
+### 2026-11-30 — AGY new persistent task over isolated PTY
+
+The documented AGY PreToolUse run_command contract supports RunPersistent
+and RequestedTerminalID; manage_task supports list/status/kill/send_input
+(https://antigravity.google/docs/hooks). Add explicit native --agent-pty
+and route a NEW RunPersistent command to the matched helper run-pty
+subcommand. Keep the provider's local task-manager identity and bridge the
+running helper's stdio to an authority-owned PTY. Never forward provider
+terminal IDs as authority UUIDs; RequestedTerminalID reuse remains denied.
+An isolated-open RPC distinct from the legacy open operation is mandatory,
+so an older server/connector cannot silently ignore a new boolean and open
+an unrestricted terminal. The one-use Mac approval covers exact argv, PTY
+size, launch UUID and lifetime; subsequent terminal input is authorized for
+that bounded lifetime, not a separate command approval. No fallback.
+
+Bounded bidirectional framed bytes, exact input sequence and output cursor,
+local terminal raw mode and SIGWINCH, 30 minute maximum lifetime and 16 MiB
+maximum streamed output. Unknown or incomplete output/input fails closed;
+same UUID/cursor/sequence used for bounded transient reconnect, not a new
+terminal. Provider task stop/disconnect closes the helper and initiates
+exact remote UUID cleanup. A helper restart or authority process restart
+does not resume the terminal. No claim that provider reuses the same
+persistent shell after the original program exits; no runtime acceptance
+of provider task-manager behavior yet.
+
+The plain PTY service now offers KillConfirmed, waiting for actual
+direct-child Wait rather than relying on a synthetic exit broadcast.
+Unconfirmed termination remains unresolved. macOS independently detached
+descendants remain a containment gap. Legacy terminal service callers
+retain existing Kill semantics. Build-only CLI darwin/arm64, linux/arm64,
+windows/amd64 and Linux ARM64 helper passed; hashes and logs in
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/persistent-pty-final-build.log`.
+Scoped source review and compilation fallback; no independent review,
+production activation, functional tests or soak.

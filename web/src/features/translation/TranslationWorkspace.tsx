@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { ACTIVE_CONTROL_PLANE_CHANGED_EVENT } from '@/services/control-plane-selection';
 import { Input, Select, Switch, Tooltip, message } from 'antd';
 import {
   ArrowDownOutlined,
@@ -41,7 +43,6 @@ import {
   languageLabelOf,
   modelOptionLabel,
   resolveTranslationSelection,
-  shortcutLabel,
   swapLanguages,
 } from './translation-utils';
 import {
@@ -51,11 +52,6 @@ import {
   writeTranslationClipboard,
   type TranslationBootstrap,
 } from './translation-settings-store';
-import {
-  getTranslationFloatingPreferences,
-  setTranslationFloatingPreferences,
-  subscribeTranslationFloatingPreferences,
-} from './translation-preferences';
 import { useTranslationBootstrap, useTranslationStream } from './use-translation';
 import {
   resolveLanguageIntent,
@@ -67,7 +63,6 @@ import {
   useTranslationHistoryRecorder,
 } from './use-translation-history';
 import { formatTranslationHistoryTime } from './translation-history';
-import { applyPageTranslation, collectPageSegments, createBoundedPageTranslator, type PageTranslationMode, type TranslationPageProgress } from './page-translation';
 import styles from './translation.module.css';
 import SystemTranslationControl from './SystemTranslationControl';
 import TranslationProviderSettings, { type TranslationProviderFeedback } from './TranslationProviderSettings';
@@ -152,12 +147,13 @@ function TranslationRoutesSection({
           {routes.map((route, index) => {
             const descriptor = providers.find((item) => item.id === route.provider);
             const gatewayModels = descriptor?.config.modelSource === 'gateway';
+            const incompatible = route.operations.some(op => !descriptor?.capabilities.operations.includes(op) || (op !== 'batch' && !descriptor?.capabilities.streaming));
             const routeModelOptions = route.model && !modelOptions.some((option) => option.value === route.model)
               ? [{ value: route.model, label: route.model, title: route.model }, ...modelOptions]
               : modelOptions;
             return (
               <li key={route.id} className={styles.routeRow}>
-                <span className={styles.routeOrder}>{index + 1}</span>
+                <span className={styles.routeOrder} title={incompatible ? "存在不兼容的操作，请调整路由" : undefined}>{index + 1}</span>
                 <Switch
                   size="small"
                   checked={route.enabled}
@@ -177,6 +173,7 @@ function TranslationRoutesSection({
                       provider,
                       model: selected?.config.defaultModel || models[0]?.id || '',
                       modelProvider: selected?.config.modelSource === 'gateway' ? models[0]?.provider || '' : '',
+                      operations: (selected?.capabilities.streaming ? route.operations.filter(op=>selected.capabilities.operations.includes(op)) : selected?.capabilities.operations.includes('batch') ? ['batch'] : []) as TranslationRoutePreference['operations'],
                     });
                   }}
                 />
@@ -224,6 +221,7 @@ function TranslationRoutesSection({
                       <input
                         type="checkbox"
                         checked={route.operations.includes(operation.value)}
+                        disabled={!route.operations.includes(operation.value) && (!descriptor?.capabilities.operations.includes(operation.value) || (operation.value !== "batch" && !descriptor?.capabilities.streaming))}
                         onChange={() => onToggleOperation(index, operation.value)}
                       />
                       {operation.label}
@@ -231,6 +229,7 @@ function TranslationRoutesSection({
                   ))}
                 </div>
                 <div className={styles.routeActions}>
+                  {incompatible && <span title="此路由不支持所选操作所需的流式能力" className={styles.limitWarning}>能力不匹配</span>}
                   <Button
                     appVariant="icon"
                     aria-label={`路由 ${index + 1} 上移`}
@@ -364,7 +363,7 @@ export default function TranslationWorkspace() {
   const history = useTranslationHistory();
   useTranslationHistoryRecorder(stream.state);
 
-  const sourceInputRef = useRef<{ resizableTextArea?: { textArea?: HTMLTextAreaElement } } | null>(null);
+  const sourceInputRef = useRef<TextAreaRef>(null);
 
   const [text, setText] = useState('');
   const [source, setSource] = useState(AUTO_LANGUAGE);
@@ -383,29 +382,31 @@ export default function TranslationWorkspace() {
   const [providerFeedback, setProviderFeedback] = useState<Record<string, TranslationProviderFeedback>>({});
   const [savingProvider, setSavingProvider] = useState('');
   const [providerError, setProviderError] = useState('');
-  const [pageMode, setPageMode] = useState<PageTranslationMode>('side-by-side');
-  const [pageProgress, setPageProgress] = useState<TranslationPageProgress[]>([]);
-  const [pageBusy, setPageBusy] = useState(false);
-  const [pageApplied, setPageApplied] = useState(false);
-  const [pageCancelled, setPageCancelled] = useState(false);
-  const pageAbortRef = useRef<AbortController | null>(null);
-  const pageUndoRef = useRef<(() => void) | null>(null);
+  const providerSequence = useRef(0);
   const reloadProviders = useCallback(() => {
-    setProviderError('');
-    void translationAPI.listProviders().then(setProviders).catch(() => setProviderError('读取翻译引擎配置失败'));
+    const seq=++providerSequence.current; setProviderError('');
+    void translationAPI.listProviders().then(next=>{if(seq===providerSequence.current)setProviders(next);}).catch(() => {if(seq===providerSequence.current)setProviderError('读取翻译引擎配置失败');});
   }, []);
-  useEffect(reloadProviders, [reloadProviders]);
+  useEffect(() => {
+    const refresh = () => { setProviders([]); setProviderDrafts({}); setProviderFeedback({}); reloadProviders(); };
+    reloadProviders();
+    window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT, refresh);
+  }, [reloadProviders]);
   const saveProvider = useCallback((provider: string, config: Record<string, string>) => {
+    const seq=++providerSequence.current;
     setSavingProvider(provider);
     setProviderError('');
     void translationAPI.saveProvider(provider, config).then((catalog) => {
+      if(seq!==providerSequence.current)return;
       setProviders(catalog);
       setProviderDrafts((current) => ({ ...current, [provider]: {} }));
       setProviderFeedback((current) => ({
         ...current,
-        [provider]: { tone: 'success', message: '已保存并立即可用' },
+        [provider]: { tone: 'success', message: '配置已保存；实际连通性需通过请求验证' },
       }));
     }).catch(() => {
+      if(seq!==providerSequence.current)return;
       setProviderError('保存失败，请检查字段和服务地址');
       setProviderFeedback((current) => ({
         ...current,
@@ -414,11 +415,9 @@ export default function TranslationWorkspace() {
     }).finally(() => setSavingProvider(''));
   }, []);
   const [confirmationDismissed, setConfirmationDismissed] = useState(false);
-  const [floatingEnabled, setFloatingEnabled] = useState(
-    () => getTranslationFloatingPreferences().enabled,
-  );
   const detectionSequence = useRef(0);
   const intentSequence = useRef(0);
+  useEffect(() => {const changed=()=>{intentSequence.current++; detectionSequence.current++; setDetection(null);setDetectionText('');setDetecting(false);};window.addEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT,changed);return ()=>window.removeEventListener(ACTIVE_CONTROL_PLANE_CHANGED_EVENT,changed);},[]);
 
   useEffect(() => {
     if (!bootstrap) return;
@@ -433,14 +432,6 @@ export default function TranslationWorkspace() {
     setRoutes(Array.isArray(settings.routes) ? settings.routes : []);
   }, [bootstrap]);
 
-  useEffect(
-    () =>
-      subscribeTranslationFloatingPreferences((preferences) => {
-        setFloatingEnabled(preferences.enabled);
-      }),
-    [],
-  );
-
   useEffect(() => {
     intentSequence.current += 1;
     setDetecting(false);
@@ -450,9 +441,6 @@ export default function TranslationWorkspace() {
 
   useEffect(() => () => {
     intentSequence.current += 1;
-    pageAbortRef.current?.abort();
-    pageUndoRef.current?.();
-    setPageApplied(false);
   }, []);
 
   useEffect(() => {
@@ -477,9 +465,10 @@ export default function TranslationWorkspace() {
       return;
     }
     const sequence = ++detectionSequence.current;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       translationAPI
-        .detect(sample.slice(0, 2000))
+        .detect(sample.slice(0, 2000), { signal: controller.signal })
         .then((response) => {
           if (sequence === detectionSequence.current) {
             setDetection(response);
@@ -493,7 +482,7 @@ export default function TranslationWorkspace() {
           }
         });
     }, 400);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [text, source]);
 
   const languages = bootstrap?.languages || [];
@@ -555,7 +544,7 @@ export default function TranslationWorkspace() {
       copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
     }).catch(() => {});
   }, [autoCopy, copyScope, resultText, stream.state.request, stream.state.status]);
-  const canCopy = resultText.trim().length > 0;
+  const canCopy = !busy && resultText.trim().length > 0;
 
   const persist = useCallback(
     (patch: { source?: string; target?: string; model?: string; provider?: string; targetPolicy?: TranslationTargetPolicy; autoCopy?: boolean; copyScope?: 'selection' | 'page' | 'all'; routes?: TranslationRoutePreference[] }) => {
@@ -602,11 +591,12 @@ export default function TranslationWorkspace() {
       const normalized = value || '';
       const hit = models.find((item) => item.id === normalized);
       const provider = normalized ? String(hit?.provider || '') : '';
+      stream.reset();
       setModelValue(normalized);
       setProviderValue(provider);
       persist({ model: normalized, provider });
     },
-    [models, persist],
+    [models, persist, stream],
   );
 
   const updateRoutes = useCallback((next: TranslationRoutePreference[]) => {
@@ -617,17 +607,10 @@ export default function TranslationWorkspace() {
     intentSequence.current += 1;
     setDetecting(false);
     stream.cancel();
-    const pageWasBusy = pageBusy || Boolean(pageAbortRef.current);
-    pageAbortRef.current?.abort();
-    pageAbortRef.current = null;
-    if (pageWasBusy) {
-      setPageBusy(false);
-      setPageCancelled(true);
-    }
     const normalized = next.map((route, priority) => ({ ...route, priority }));
     setRoutes(normalized);
     persist({ routes: normalized });
-  }, [pageBusy, persist, stream]);
+  }, [persist, stream]);
 
   const handleAddRoute = useCallback(() => {
     updateRoutes([...routes, createRoutePreference(routes.length, models[0])]);
@@ -699,6 +682,7 @@ export default function TranslationWorkspace() {
 
   const handleTranslate = useCallback(async (policyOverride?: TranslationTargetPolicy) => {
     const intentToken = ++intentSequence.current;
+    if (status !== 'ready') { message.info('请等待当前服务配置加载'); return; }
     if (!canTranslate(text)) {
       message.info('先输入要翻译的内容');
       return;
@@ -714,7 +698,7 @@ export default function TranslationWorkspace() {
     if (source === AUTO_LANGUAGE) {
       setDetecting(true);
       try {
-        const response = await translationAPI.detect(text.trim().slice(0, 2000));
+        const response = detection && detectionText === text.trim() ? detection : await translationAPI.detect(text.trim().slice(0, 2000));
         if (intentSequence.current !== intentToken) return;
         detectedCode = response.code || '';
         detectedConfidence = response.confidence;
@@ -729,10 +713,10 @@ export default function TranslationWorkspace() {
     }
     if (intentSequence.current !== intentToken) return;
     const policy = policyOverride || targetPolicy;
-    if (requestTranslation(detectedCode, detectedConfidence || detection?.confidence, policy)) {
+    if (requestTranslation(detectedCode, detectedConfidence, policy)) {
       setTargetPolicy(policy);
     }
-  }, [text, source, target, targetPolicy, detection, requestTranslation]);
+  }, [status,text, source, target, targetPolicy, detection, detectionText, requestTranslation]);
 
   useEffect(() => {
     if (!retranslateOnLanguageChange.current) return;
@@ -780,7 +764,8 @@ export default function TranslationWorkspace() {
   const handleTextChange = useCallback((value: string) => {
     intentSequence.current += 1;
     setText(value);
-  }, []);
+    stream.reset();
+  }, [stream]);
 
   const handleCopyHistory = useCallback(async (entry: (typeof history.entries)[number]) => {
     try {
@@ -792,7 +777,7 @@ export default function TranslationWorkspace() {
   }, []);
 
   const detectionMatchesText = Boolean(
-    detection && (!detectionText || text.trim().startsWith(detectionText)),
+    detection && (!detectionText || text.trim() === detectionText),
   );
   const detectedLabel =
     source === AUTO_LANGUAGE && detection
@@ -834,60 +819,6 @@ export default function TranslationWorkspace() {
     setTargetPolicy('same-language');
   }, [stream]);
 
-  const translateCurrentPage = useCallback(async () => {
-    if (pageBusy) return;
-    const segments = collectPageSegments(document);
-    if (!segments.length) { message.info('当前页面没有可翻译的正文'); return; }
-    pageAbortRef.current?.abort();
-    pageUndoRef.current?.();
-    const controller = new AbortController();
-    pageAbortRef.current = controller;
-    setPageProgress([]);
-    setPageCancelled(false);
-    setPageBusy(true);
-    const translator = createBoundedPageTranslator({
-      concurrency: 3,
-      translate: async (segmentText, signal) => {
-        const detected = source === AUTO_LANGUAGE
-          ? await translationAPI.detect(segmentText.slice(0, 2000), { signal })
-          : null;
-        const from = detected?.code || source;
-        if (from && from !== AUTO_LANGUAGE && from === target) return '';
-        let output = '';
-        await translationAPI.stream({ text: segmentText, source: from || AUTO_LANGUAGE, target, targetPolicy: 'saved', ...(requestRoutes.length ? { routes: requestRoutes, operation: 'page' } : { model: selection.model, provider: selection.provider }), operation: 'page' }, {
-          signal,
-          onEvent: (event) => {
-            if (event.type === 'delta') output += event.content;
-            if (event.type === 'error') throw new Error(event.message || '页面翻译失败');
-          },
-        });
-        return output;
-      },
-    });
-    // 每段一译完就写进页面（不等整页结束），撤销仍是一个整体。
-    const undoSegments: Array<() => void> = [];
-    pageUndoRef.current = () => { while (undoSegments.length) undoSegments.pop()?.(); };
-    try {
-      await translator(segments, controller.signal, (item) => {
-        if (!controller.signal.aborted && item.text.trim()) {
-          undoSegments.push(applyPageTranslation([item], pageMode));
-          setPageApplied(true);
-        }
-        setPageProgress((current) => {
-          const next = current.filter((entry) => entry.segment.id !== item.segment.id);
-          next.push(item);
-          return next.sort((a, b) => a.segment.index - b.segment.index);
-        });
-      });
-      if (controller.signal.aborted) setPageCancelled(true);
-    } finally {
-      if (pageAbortRef.current === controller) {
-        pageAbortRef.current = null;
-        setPageBusy(false);
-      }
-    }
-  }, [pageBusy, pageMode, requestRoutes, selection.model, selection.provider, source, target]);
-
   const meta = stream.state.meta;
   const routeLabel = meta
     ? formatTranslationRouteLabel({ fromLabel: meta.fromLabel, toLabel: meta.toLabel, sameLanguage })
@@ -897,7 +828,6 @@ export default function TranslationWorkspace() {
       sameLanguage,
     });
 
-  const pageFailedCount = pageProgress.filter((item) => Boolean(item.error)).length;
   const configuredProviderCount = providers.filter((item) => item.configured).length;
   const handleTryQuickExample = useCallback(() => {
     handleTextChange(QUICK_START_EXAMPLES[0]);
@@ -906,30 +836,10 @@ export default function TranslationWorkspace() {
 
   return (
     <PageScaffold
-      title="翻译工作台"
+      title="Lingua 翻译中心"
       code="TRANSLATE"
-      subTitle="统一处理选区、整页与长文本翻译，划词浮层共用语言与模型默认值。"
-      extra={
-        <div className={styles.translationControls}>
-          <div className={styles.floatingToggle}>
-            <Tooltip title={`开启后选中任意页面文本可悬浮翻译（${shortcutLabel()} 直接翻译选区）`}>
-              <span className={styles.floatingToggleLabel}>
-                <TranslationOutlined /> 划词翻译
-              </span>
-            </Tooltip>
-            <Switch
-              size="small"
-              checked={floatingEnabled}
-              onChange={(checked) => {
-                setFloatingEnabled(checked);
-                setTranslationFloatingPreferences({ enabled: checked });
-                message.success(checked ? '划词翻译已开启' : '划词翻译已关闭');
-              }}
-            />
-            <kbd className={styles.kbd}>{shortcutLabel()}</kbd>
-          </div>
-        </div>
-      }
+      subTitle="文本翻译、模型路由与系统服务管理。网页与段落翻译由 Lingua 扩展统一执行。"
+      extra={<Button appVariant="secondary" onClick={() => window.open('/ui/lingua/', '_blank', 'noopener,noreferrer')}>打开 Lingua</Button>}
     >
       <div className={styles.workspace}>
         {status === 'loading' ? (
@@ -1063,7 +973,7 @@ export default function TranslationWorkspace() {
                   aria-label="开始翻译"
                   icon={<TranslationOutlined />}
                   loading={busy || detecting}
-                  disabled={!canTranslate(text) || overLimit || sameLanguage}
+                  disabled={status!=='ready'||!canTranslate(text) || overLimit || sameLanguage}
                   onClick={() => void handleTranslate()}
                 >
                   {busy || detecting ? '翻译中' : '开始翻译'}
@@ -1136,6 +1046,8 @@ export default function TranslationWorkspace() {
                     {meta.provider ? ` · ${meta.provider}` : ''}
                   </span>
                 ) : null}
+                {stream.state.firstDeltaMs !== null && <span className={styles.paneHint}>首段 {(stream.state.firstDeltaMs/1000).toFixed(2)}s</span>}
+                {stream.state.status === 'done' && typeof stream.state.usage?.total_tokens === 'number' && <span className={styles.paneHint}>{stream.state.usage.total_tokens.toLocaleString()} Token</span>}
                 {stream.state.status === 'done' && stream.state.elapsedMs ? (
                   <span className={styles.paneHint}>
                     {(stream.state.elapsedMs / 1000).toFixed(1)}s
@@ -1177,51 +1089,18 @@ export default function TranslationWorkspace() {
           </div>
         ) : null}
 
-        <section className={styles.pageTranslationPanel} aria-labelledby="translation-page-title">
-          <div className={styles.pageTranslationHeader}>
-            <div>
-              <span id="translation-page-title" className={styles.paneTitle}>整页翻译</span>
-              <span className={styles.routeHint}>识别正文段落后并发翻译，支持原文旁注或替换原文。</span>
-            </div>
-            <div className={styles.pageTranslationActions}>
-              <Select
-                size="small"
-                value={pageMode}
-                aria-label="整页翻译显示方式"
-                options={[{ value: 'side-by-side', label: '原文旁注' }, { value: 'replace', label: '替换原文' }]}
-                onChange={setPageMode}
-              />
-              {pageBusy ? (
-                <Button appVariant="quiet" aria-label="停止整页翻译" onClick={() => pageAbortRef.current?.abort()}>
-                  停止
-                </Button>
-              ) : (
-                <Button appVariant="secondary" onClick={() => void translateCurrentPage()}>
-                  {pageFailedCount || pageCancelled ? '重试页面翻译' : '翻译当前页面'}
-                </Button>
-              )}
-              {pageApplied && !pageBusy ? (
-                <Button
-                  appVariant="quiet"
-                  aria-label="撤回页面译文"
-                  onClick={() => {
-                    pageUndoRef.current?.();
-                    pageUndoRef.current = null;
-                    setPageProgress([]);
-                    setPageApplied(false);
-                  }}
-                >
-                  撤回页面译文
-                </Button>
-              ) : null}
-            </div>
+        <section className={styles.clientGrid} aria-label="Lingua 客户端">
+          <div className={styles.clientTile}>
+            <strong>浏览器扩展</strong>
+            <span>网页流式翻译、Ctrl + 左键段落翻译、译文缓存与原文切换。</span>
+            <Button appVariant="secondary" onClick={() => window.open('/ui/lingua/', '_blank', 'noopener,noreferrer')}>安装与连接指南</Button>
+            <small>独立使用普通 API Key；不读取 WebUI 管理密钥。</small>
           </div>
-          <Reveal open={Boolean(pageBusy || pageProgress.length || pageCancelled)}>
-            <div className={styles.pageTranslationProgress} role="status" aria-live="polite">
-              <span>{pageBusy ? '正在翻译页面' : pageCancelled ? '已停止页面翻译' : '页面翻译完成'} · 已处理 {pageProgress.length} 段</span>
-              {pageFailedCount ? <span className={styles.limitWarning}>失败 {pageFailedCount} 段，可重试</span> : null}
-            </div>
-          </Reveal>
+          <div className={styles.clientTile}>
+            <strong>系统级翻译</strong>
+            <span>系统权限、快捷键、服务运行状态及执行目标。</span>
+            <SystemTranslationControl persistedExecutionTarget={bootstrap?.settings.executionTarget} />
+          </div>
         </section>
 
         <details className={styles.advancedTranslationSettings}>
@@ -1235,7 +1114,7 @@ export default function TranslationWorkspace() {
           <div className={styles.advancedSettingsBody}>
             <SettingSection
               title="常规偏好"
-              description="变更会立即保存并同步到划词浮层与整页翻译。"
+              description="保存至当前 AIH Server；独立客户端需使用自己的连接与偏好。"
               className={styles.generalSettingsSection}
             >
               <SettingRow
@@ -1289,12 +1168,6 @@ export default function TranslationWorkspace() {
                     ) : null}
                   </div>
                 )}
-              />
-              <SettingRow
-                title="系统级取词"
-                description="桌面取词开关、执行目标与全局快捷键。"
-                layout="stacked"
-                control={<SystemTranslationControl persistedExecutionTarget={bootstrap?.settings.executionTarget} />}
               />
             </SettingSection>
 

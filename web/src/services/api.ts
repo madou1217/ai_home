@@ -1,3 +1,4 @@
+import { consumeTranslationSSE } from '@/features/translation/translation-sse';
 import axios, { AxiosError } from 'axios';
 import { buildAppHref } from './app-navigation';
 import { collectAllSessionHistoryMessages } from './session-history-window.js';
@@ -2669,7 +2670,7 @@ export const translationAPI = {
   ): Promise<void> => {
     const activeServer = resolveActiveServer();
     const gateToken = resolveWebUiManagementKey();
-    const response = await fetch('/v0/webui/translation/stream', {
+    await consumeTranslationSSE('/v0/webui/translation/stream', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -2681,9 +2682,9 @@ export const translationAPI = {
       },
       body: JSON.stringify(request),
       signal: options.signal
-    });
+    }, async (response) => {
 
-    if (!response.ok) {
+      if (!response.ok) {
       let message = `HTTP ${response.status}`;
       let code = '';
       let details: Record<string, unknown> = {};
@@ -2703,35 +2704,7 @@ export const translationAPI = {
       throw error;
     }
 
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error('translation_stream_unavailable');
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const emitBlock = (rawBlock: string) => {
-      const payload = rawBlock
-        .split('\n')
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice(5).trim())
-        .join('\n');
-      if (!payload || payload === '[DONE]') return;
-      const parsed = JSON.parse(payload) as TranslationStreamEvent;
-      options.onEvent?.(parsed);
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-      let boundary = buffer.indexOf('\n\n');
-      while (boundary >= 0) {
-        const block = buffer.slice(0, boundary).trim();
-        buffer = buffer.slice(boundary + 2);
-        if (block) emitBlock(block);
-        boundary = buffer.indexOf('\n\n');
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) emitBlock(buffer.trim());
+    }, options.onEvent);
   }
 };
 

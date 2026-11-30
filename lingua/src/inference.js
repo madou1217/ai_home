@@ -44,37 +44,22 @@
   await check(res);return catalog(await res.json());
  }
  async function stream(endpoint,key,p,model,signal,onEvent,timeout=300){
-  const request=body(p,model),child=new AbortController(),abort=()=>child.abort();
-  if(signal?.aborted)abort();signal?.addEventListener('abort',abort,{once:true});
-  let expired=false,idle,reader;
-  const reset=(ms)=>{clearTimeout(idle);idle=setTimeout(()=>{expired=true;child.abort();},ms);};
-  const total=setTimeout(()=>{expired=true;child.abort();},Math.max(5,Math.min(300,timeout))*1000);
-  try{
-   reset(25000);
-   const res=await fetch(normalize(endpoint)+'/v1/chat/completions',{method:'POST',headers:{...headers(key,true),Accept:'text/event-stream'},body:JSON.stringify(request),signal:child.signal,cache:'no-store',redirect:'error'});
-   await check(res);if(!res.body||!/^text\/event-stream(?:\s*;|$)/i.test(res.headers.get('content-type')||''))throw Error('当前模型未返回 SSE 流式响应，请切换支持流式输出的模型');
-   reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',output='',finished=false;
-   onEvent({type:'start',from:p.source||'auto',to:p.target});
-   function emit(block){
-    const data=block.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');if(!data)return;
-    if(data==='[DONE]'){finished=true;return;}
-    const event=JSON.parse(data);if(event.error)throw Error('推理服务返回错误');
-    for(const choice of (event.choices||[])){
-     if(choice.index!==undefined&&choice.index!==0)continue;
-     const delta=choice.delta?.content;if(typeof delta==='string'&&delta){output+=delta;if(output.length>1000000)throw Error('译文过长');onEvent({type:'delta',content:delta});}
-     const reason=choice.finish_reason;if(reason==='stop')finished=true;else if(reason&&reason!=='stop')throw Error(reason==='length'?'译文达到模型输出限制，已保留部分结果':'翻译未正常结束');
-    }
+  const request=body(p,model);let output='';
+  await globalThis.LinguaSSE.consume(normalize(endpoint)+'/v1/chat/completions',{
+   method:'POST',headers:{...headers(key,true),Accept:'text/event-stream'},body:JSON.stringify(request),cache:'no-store',redirect:'error'
+  },{signal,timeout,check,onOpen:()=>onEvent({type:'start',from:p.source||'auto',to:p.target}),onData:data=>{
+   if(data.trim()==='[DONE]')return true;
+   const event=JSON.parse(data);if(event.error)throw Error('推理服务返回错误');
+   let finished=false;
+   for(const choice of (event.choices||[])){
+    if(choice.index!==undefined&&choice.index!==0)continue;
+    const delta=choice.delta?.content;if(typeof delta==='string'&&delta){output+=delta;if(output.length>1000000)throw Error('译文过长');onEvent({type:'delta',content:delta});}
+    const reason=choice.finish_reason;if(reason==='stop')finished=true;else if(reason)throw Error(reason==='length'?'译文达到模型输出限制，已保留部分结果':'翻译未正常结束');
    }
-   while(!finished){
-    reset(30000);const {value,done}=await reader.read();buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});
-    let m;while(!finished&&(m=/\r?\n\r?\n/.exec(buffer))){emit(buffer.slice(0,m.index));buffer=buffer.slice(m.index+m[0].length);}
-    if(buffer.length>2000000)throw Error('响应事件过大');if(done)break;
-   }
-   if(!finished&&buffer.trim())emit(buffer);
-   if(!finished||!output.trim())throw Error('翻译响应提前结束或未返回译文');
-   onEvent({type:'done',text:output});return output;
-  }catch(e){if(expired)throw Error('API 响应超时，请重试');throw e;}
-  finally{clearTimeout(total);clearTimeout(idle);signal?.removeEventListener('abort',abort);if(reader){try{await reader.cancel();}catch{}reader.releaseLock();}}
+   return finished;
+  }});
+  if(!output.trim())throw Error('服务未返回译文');
+  onEvent({type:'done',text:output});return output;
  }
  globalThis.LinguaInference={connKey,normalize,credential,catalog,models,body,stream};
 })();

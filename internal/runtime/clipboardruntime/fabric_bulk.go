@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -72,16 +73,19 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
-	MuxReusedConnections int                        `json:"muxReusedConnections"`
-	TCPSessions          int                        `json:"tcpSessions"`
-	TCPSessionChunks     int                        `json:"tcpSessionChunks"`
-	RelaySessions        int                        `json:"relaySessions"`
-	RelaySessionChunks   int                        `json:"relaySessionChunks"`
-	MuxConnections       int                        `json:"muxConnections"`
-	MuxStreams           int                        `json:"muxStreams"`
-	ReassignedChunks     int                        `json:"reassignedChunks"`
-	Schedule             BulkSchedule               `json:"schedule"`
-	PathStats            map[n.PathID]BulkPathStats `json:"pathStats"`
+	SessionHeartbeats        int                        `json:"sessionHeartbeats"`
+	SessionHeartbeatMs       int64                      `json:"sessionHeartbeatMs"`
+	SessionHeartbeatFailures int                        `json:"sessionHeartbeatFailures"`
+	MuxReusedConnections     int                        `json:"muxReusedConnections"`
+	TCPSessions              int                        `json:"tcpSessions"`
+	TCPSessionChunks         int                        `json:"tcpSessionChunks"`
+	RelaySessions            int                        `json:"relaySessions"`
+	RelaySessionChunks       int                        `json:"relaySessionChunks"`
+	MuxConnections           int                        `json:"muxConnections"`
+	MuxStreams               int                        `json:"muxStreams"`
+	ReassignedChunks         int                        `json:"reassignedChunks"`
+	Schedule                 BulkSchedule               `json:"schedule"`
+	PathStats                map[n.PathID]BulkPathStats `json:"pathStats"`
 
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`
@@ -555,8 +559,11 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 	var missedChunks []missed
 	sessions := map[n.PathID]*bulkStreamSession{}
 	for _, c := range paths {
-		if c.Transport == "relay-session" || c.Transport == "tcp-session" {
+		switch c.Transport {
+		case "relay-session", "tcp-session":
 			sessions[c.ID] = &bulkStreamSession{}
+		case "relay-session-heartbeat", "tcp-session-heartbeat":
+			sessions[c.ID] = &bulkStreamSession{heartbeat: true}
 		}
 	}
 	defer func() {
@@ -584,20 +591,30 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		var sent, unavailable bool
 		var e error
 		session := sessions[c.ID]
+		previousPings := 0
+		var previousMs int64
 		if session != nil {
+			previousPings, previousMs = session.heartbeats, session.heartbeatMs
 			ack, sent, unavailable, e = session.send(ctx, d, c, h, chunk, epoch)
 		} else {
 			ack, sent, unavailable, e = sendBulkChunk(ctx, d, c, h, chunk, epoch)
 		}
 		elapsed := time.Since(started).Milliseconds()
+		mu.Lock()
+		defer mu.Unlock()
+		if session != nil {
+			result.SessionHeartbeats += session.heartbeats - previousPings
+			result.SessionHeartbeatMs += session.heartbeatMs - previousMs
+			if errors.Is(e, ErrBulkHeartbeat) {
+				result.SessionHeartbeatFailures++
+			}
+		}
 		if e != nil {
 			return unavailable, fmt.Errorf("bulk path %s chunk %d: %w", c.ID, i, e)
 		}
-		mu.Lock()
-		defer mu.Unlock()
 		result.Chunks++
 		if session != nil {
-			if c.Transport == "relay-session" {
+			if c.Transport == "relay-session" || c.Transport == "relay-session-heartbeat" {
 				result.RelaySessionChunks++
 				if session.chunks == 1 {
 					result.RelaySessions++

@@ -1,7 +1,11 @@
 package clipboardruntime
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -14,11 +18,21 @@ import (
 // streams, automatic reconnect, or replay after an authenticated channel.
 const maxBulkSessionChunks = 4096
 const bulkSessionIdle = 90 * time.Second
+const bulkHeartbeatInterval = 10 * time.Second
+const bulkHeartbeatChunks = 64
+const bulkHeartbeatTimeout = 5 * time.Second
+
+var ErrBulkHeartbeat = errors.New("fabric_bulk_heartbeat_failed")
 
 type bulkStreamSession struct {
-	ch     *nf.Channel
-	stop   func() bool
-	chunks int
+	ch                  *nf.Channel
+	stop                func() bool
+	chunks              int
+	heartbeat           bool
+	lastHeartbeat       time.Time
+	lastHeartbeatChunks int
+	heartbeats          int
+	heartbeatMs         int64
 }
 
 func (s *bulkStreamSession) close() {
@@ -28,6 +42,35 @@ func (s *bulkStreamSession) close() {
 	if s.ch != nil {
 		s.ch.Close()
 	}
+}
+
+// Heartbeats share the authenticated channel, but never overlap a chunk
+// exchange. A failure after channel authentication is always terminal.
+func (s *bulkStreamSession) ping() error {
+	start := time.Now()
+	if e := s.ch.SetDeadline(start.Add(bulkHeartbeatTimeout)); e != nil {
+		return fmt.Errorf("%w: %v", ErrBulkHeartbeat, e)
+	}
+	var frame [33]byte
+	frame[0] = 2
+	if _, e := rand.Read(frame[1:]); e != nil {
+		return fmt.Errorf("%w: %v", ErrBulkHeartbeat, e)
+	}
+	if _, e := s.ch.Write(frame[:]); e != nil {
+		return fmt.Errorf("%w: %v", ErrBulkHeartbeat, e)
+	}
+	var reply [33]byte
+	if _, e := io.ReadFull(s.ch, reply[:]); e != nil {
+		return fmt.Errorf("%w: %v", ErrBulkHeartbeat, e)
+	}
+	if !bytes.Equal(reply[:], frame[:]) {
+		return ErrBulkHeartbeat
+	}
+	s.lastHeartbeat = time.Now()
+	s.lastHeartbeatChunks = s.chunks
+	s.heartbeats++
+	s.heartbeatMs += time.Since(start).Milliseconds()
+	return nil
 }
 func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
@@ -47,6 +90,11 @@ func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidat
 	}
 	if s.chunks >= maxBulkSessionChunks {
 		return ack, false, false, nf.ErrCapacity
+	}
+	if s.heartbeat && (s.heartbeats == 0 || time.Since(s.lastHeartbeat) >= bulkHeartbeatInterval || s.chunks-s.lastHeartbeatChunks >= bulkHeartbeatChunks) {
+		if e := s.ping(); e != nil {
+			return ack, false, false, e
+		}
 	}
 	if e := s.ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		return ack, false, false, e
@@ -91,7 +139,11 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 	defer cancel()
 	stop := context.AfterFunc(life, func() { ch.Close() })
 	defer stop()
-	for i := 0; i <= maxBulkSessionChunks; i++ {
+	chunks := 0
+	pinged := false
+	// One heartbeat at most between chunk exchanges. Both operation count
+	// and session lifetime remain bounded, including a peer sending no file.
+	for i := 0; i < 2*maxBulkSessionChunks+2; i++ {
 		if e := life.Err(); e != nil {
 			return e
 		}
@@ -113,12 +165,33 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 			_, e := ch.Write([]byte{0})
 			return e
 		case 1:
-			if i >= maxBulkSessionChunks {
+			if chunks >= maxBulkSessionChunks {
 				return nf.ErrCapacity
 			}
 			if e := r.Receive(life, s, ch); e != nil {
 				return e
 			}
+			chunks++
+			pinged = false
+		case 2:
+			if pinged || chunks >= maxBulkSessionChunks {
+				return nf.ErrCapacity
+			}
+			if e := ch.SetDeadline(time.Now().Add(bulkHeartbeatTimeout)); e != nil {
+				return e
+			}
+			var frame [33]byte
+			frame[0] = 2
+			if _, e := io.ReadFull(ch, frame[1:]); e != nil {
+				return e
+			}
+			if !valid() {
+				return n.ErrEpoch
+			}
+			if _, e := ch.Write(frame[:]); e != nil {
+				return e
+			}
+			pinged = true
 		default:
 			return n.ErrService
 		}

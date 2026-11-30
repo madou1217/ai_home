@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/internal/adapters/diskspace"
 	"github.com/zeebo/blake3"
 )
 
@@ -53,7 +54,7 @@ func privateStreamDir(path string) error {
 // MaterializeStream stages all validated files in a private sibling directory.
 // Publication is a directory rename; an existing content identity is verified
 // and reused, never truncated or overwritten. Legacy callers are unchanged.
-func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.StreamMember, source io.Reader) ([]string, []string, int64, error) {
+func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.StreamMember, source io.Reader, minFree int64) ([]string, []string, int64, error) {
 	fail := func(e error) ([]string, []string, int64, error) { return nil, nil, 0, e }
 	if source == nil || len(members) == 0 || len(members) > 32 {
 		return fail(clipboard.ErrInvalidInput)
@@ -76,6 +77,9 @@ func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.S
 		return fail(e)
 	}
 	if e := privateStreamDir(root); e != nil {
+		return fail(e)
+	}
+	if e := diskspace.Require(root, total, minFree); e != nil {
 		return fail(e)
 	}
 	stage, e := os.MkdirTemp(root, ".fabric-stage-")

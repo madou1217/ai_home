@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/internal/adapters/diskspace"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	_ "modernc.org/sqlite"
@@ -26,10 +27,11 @@ type BulkReceiver struct {
 	db       *sql.DB
 	root     string
 	maxBytes int
+	minFree  int64
 }
 
-func OpenBulkReceiver(ctx context.Context, root string, maxBytes int) (*BulkReceiver, error) {
-	if maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
+func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree int64) (*BulkReceiver, error) {
+	if maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes || minFree < DefaultBulkMinFreeBytes {
 		return nil, clipboard.ErrInvalidInput
 	}
 	// Two incomplete packages plus metadata and page overhead. Journal and
@@ -116,7 +118,7 @@ func OpenBulkReceiver(ctx context.Context, root string, maxBytes int) (*BulkRece
 	if e != nil {
 		return nil, e
 	}
-	r := &BulkReceiver{db: db, root: root, maxBytes: maxBytes}
+	r := &BulkReceiver{db: db, root: root, maxBytes: maxBytes, minFree: minFree}
 	if e = r.prune(ctx); e != nil {
 		return nil, e
 	}
@@ -152,6 +154,13 @@ func (r *BulkReceiver) preflight(ctx context.Context, k bulkKey, h bulkHeader) (
 	ack, e := bulkPreflight(ctx, tx, k, h)
 	if e != nil {
 		return ack, e
+	}
+	if ack.Need {
+		// Conservatively account for full DB growth, final spool, staged file
+		// and rollback journal; do not depend on unverified SQLite free pages.
+		if e = diskspace.Require(r.root, 4*int64(h.Total), r.minFree); e != nil {
+			return ack, e
+		}
 	}
 	return ack, tx.Commit()
 }
@@ -208,6 +217,9 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 	if e != nil || !ack.Need {
 		return ack, e
 	}
+	if e = diskspace.Require(r.root, 4*int64(h.Total), r.minFree); e != nil {
+		return ack, e
+	}
 	ack.Need = false
 	now := time.Now().UnixMilli()
 	if _, e = tx.ExecContext(ctx, "INSERT INTO bulk_jobs(peer,epoch,digest,total,updated) VALUES(?,?,?,?,?) ON CONFLICT(peer,epoch,digest) DO UPDATE SET updated=excluded.updated", k.Peer, k.Epoch, k.Digest, h.Total, now); e != nil {
@@ -221,6 +233,9 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		return ack, e
 	}
 	if count == (h.Total+bulkChunk-1)/bulkChunk {
+		if e = diskspace.Require(r.root, 3*int64(h.Total), r.minFree); e != nil {
+			return ack, e
+		}
 		// Stream verified chunks into an unnamed private spool, then ingest.
 		// No whole-file buffer is needed for file packages.
 		rows, e := tx.QueryContext(ctx, "SELECT idx,sha,data FROM bulk_chunks WHERE peer=? AND epoch=? AND digest=? ORDER BY idx", k.Peer, k.Epoch, k.Digest)
@@ -282,7 +297,7 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		if _, e = spool.Seek(0, io.SeekStart); e != nil {
 			return ack, e
 		}
-		if e = ingestBulk(ctx, s, k.Peer, spool, h.Total, r.maxBytes); e != nil {
+		if e = ingestBulk(ctx, s, k.Peer, spool, h.Total, r.maxBytes, r.minFree); e != nil {
 			return ack, e
 		}
 		if _, e = tx.ExecContext(ctx, "UPDATE bulk_chunks SET data=NULL WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest); e != nil {

@@ -16,13 +16,13 @@ type StreamMember struct {
 }
 
 type streamMaterializer interface {
-	MaterializeStream(context.Context, []StreamMember, io.Reader) (paths, hashes []string, total int64, err error)
+	MaterializeStream(context.Context, []StreamMember, io.Reader, int64) (paths, hashes []string, total int64, err error)
 }
 
 // IngestFileStream materializes a fully verified package without keeping the
 // whole payload in memory. The materializer derives its own content hashes;
 // no sender-supplied history identity is trusted.
-func (s *Service) IngestFileStream(ctx context.Context, members []StreamMember, source io.Reader, sourceDevice string) (IngestResult, error) {
+func (s *Service) IngestFileStream(ctx context.Context, members []StreamMember, source io.Reader, sourceDevice string, minFree int64) (IngestResult, error) {
 	if source == nil || len(members) == 0 || len(members) > 32 || strings.TrimSpace(sourceDevice) == "" {
 		return IngestResult{}, ErrInvalidInput
 	}
@@ -30,7 +30,7 @@ func (s *Service) IngestFileStream(ctx context.Context, members []StreamMember, 
 	if !ok {
 		return IngestResult{}, ErrInvalidInput
 	}
-	paths, hashes, total, e := m.MaterializeStream(ctx, members, source)
+	paths, hashes, total, e := m.MaterializeStream(ctx, members, source, minFree)
 	if e != nil {
 		return IngestResult{}, e
 	}

@@ -192,3 +192,7 @@
 ## P5 独立 bulk 长任务
 - 本机 bearer 管理 clipboard-bulk-job-start/status/cancel（POST）、clipboard-bulk-jobs（GET）。明确确认 item/target/完整候选/schedule，受理时固定 item SHA 与 peer trust epoch；202 返回 UUID。任务由 Fabric runtime ctx 管理、15分钟预算，不依赖 HTTP 生命周期；与旧同步发送共用单出站槽，无自动队列或重放。最多32条内存任务记录，满时淘汰最早已结束记录；Server 重启不恢复任务。取消仅标记 cancel-requested 并取消 ctx；worker退出后 cancelled/failed/timed-out 表示 receipt_not_confirmed，不能证明接收端未提交；成功回执优先于竞态取消。进度只计已认证回执，完成结果不可由取消改写。关闭与准入共用 runtime mutex，加入 p.wg，先取消再等待，保留接收端既有持久分块。
 - 同物理Mac两真实Server 16 PASS（jobs.log，exit0）：实际延迟TCP 28MiB文件57块用时62.65秒，超过旧55秒同步预算、物化SHA256一致；202、进度、共享容量、取消续传、记录、关闭/重启不重放及显式恢复。完整Server build/scoped vet PASS。仍128MiB上限，未GB/跨设备长任务验收；独立reviewer不可用，self-review/plan-check。未部署/推送。
+
+## P5 大容量 bulk 磁盘准入
+- AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB 64..1048576，默认64MiB，P2P/clipboard显式启用；snapshot.p2p.bulkMinFreeBytes 显示实际阈值。darwin/linux Statfs 可用块、Windows GetDiskFreeSpaceEx，其他平台拒绝；平台适配器仅Mac实测，Linux ARM64/Windows AMD64交叉编译。发送固定快照前检查包大小+余量，接收缺块preflight及store前按4倍包长+余量保守检查，最终重组前3倍包长+余量，文件物化前目标目录另查文件大小+余量。复用已有回执无需写入载荷。该检查不是空间预留、跨任务磁盘锁或全盘配额；并发写入/外部磁盘配额/存储错误仍可能导致失败。历史图片沿用既有入库逻辑。
+- 真实隔离Server 11 PASS（space.log）：实际文件系统阈值提高至1TiB，发送/接收两端分别拒绝，数据库无新增块；同步和长任务一致；恢复64MiB后17块物化SHA256一致；63MiB非法配置拒绝，关闭。128MiB全量回归31 PASS（capacity-regression.log），含持久续传、图片、QoS、冲突拒绝，均exit0。完整Server build/vet PASS；未填满磁盘，未测试实际ENOSPC/并发磁盘耗尽，仍128MiB容量限制。未部署/推送；无独立reviewer，self-review/plan-check。

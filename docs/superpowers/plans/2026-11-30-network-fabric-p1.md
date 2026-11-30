@@ -76,3 +76,5 @@ P4 adaptive bulk schedule 可选模式及路径统计已真实验收14 PASS；�
 P4 opt-in adaptive-failover 安全 pre-channel 缺块重分配真实11 PASS，原 adaptive 回归14 PASS；GB级容量、长任务与跨设备bulk仍开放。
 
 P5 bulk长任务、进度、取消、生命周期及受理时信任/内容绑定完成，真实16 PASS，28MiB延迟链路62.65s；磁盘准入、最终确认预算与GB级容量仍开放。
+
+P5 bulk磁盘余量准入与配置完成，真实11 PASS、128MiB回归31 PASS；GB容量扩展前仍需最终确认时间预算和大包实测。

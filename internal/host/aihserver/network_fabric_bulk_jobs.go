@@ -127,7 +127,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	go func() {
 		defer p.wg.Done()
 		defer cancel()
-		result, e := cr.SendFabricBulkObserved(life, f.clipboard, d, &p.bulkGate, itemID, p.bulkRoot, p.bulkMaxBytes, paths, schedule, epoch, item.SHA256, func(progress cr.BulkProgress) {
+		result, e := cr.SendFabricBulkObserved(life, f.clipboard, d, &p.bulkGate, itemID, p.bulkRoot, p.bulkMaxBytes, p.bulkMinFree, paths, schedule, epoch, item.SHA256, func(progress cr.BulkProgress) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			j.state.Progress = progress

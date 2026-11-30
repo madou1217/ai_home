@@ -126,3 +126,5 @@
 2026-11-30：adaptive-failover 真实11 PASS，UDP blackhole/TCP refused 各恢复17块、重分配1块，SHA256一致；双失败/ALPN/错误peer/撤销终止；原 adaptive 回归14 PASS。证据 .test-artifacts/network-bulk-failover-20261130/{failover,adaptive-regression}.log，build/vet PASS；同Mac，未部署/推送。
 
 2026-11-30：bulk长任务16 PASS，实际28MiB延迟TCP 62.65s、SHA256一致、取消/关闭/重启后显式续传；证据 .test-artifacts/network-bulk-jobs-20261130/jobs.log，build/vet PASS，未部署/推送。
+
+2026-11-30：bulk磁盘余量检查11 PASS，128MiB回归31 PASS；证据 .test-artifacts/network-bulk-space-20261130/{space,capacity-regression}.log，build/vet PASS，Linux ARM64/Windows AMD64 diskspace cross-build PASS；仅Mac实测，非磁盘预留或ENOSPC验收，未部署/推送。

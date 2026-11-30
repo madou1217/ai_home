@@ -19,6 +19,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/clipboard"
 	n "github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/adapters/diskspace"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"github.com/zeebo/blake3"
 )
@@ -26,6 +27,7 @@ import (
 const FabricBulkService = nf.ClipboardBulkService
 const DefaultBulkMaxBytes = 32 << 20
 const MaxBulkBytes = 128 << 20
+const DefaultBulkMinFreeBytes int64 = 64 << 20
 const bulkChunk = 512 << 10
 const bulkManifestOverhead = 8192
 
@@ -115,7 +117,7 @@ func (r bulkContextReader) Read(p []byte) (int, error) {
 // buildBulk validates a snapshot of the selected item before any network
 // dialing. The private spool is unlinked before payload bytes are written;
 // the installation currently requires Unix exclusive identity-directory ownership.
-func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int, expectedSHA string) (result *bulkSource, err error) {
+func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int, minFree int64, expectedSHA string) (result *bulkSource, err error) {
 	item, e := s.Get(ctx, id)
 	if e != nil {
 		return nil, e
@@ -200,6 +202,9 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBy
 	if e != nil || len(meta) > 8188 {
 		return nil, clipboard.ErrInvalidInput
 	}
+	if e = diskspace.Require(root, int64(total)+int64(len(meta))+4, minFree); e != nil {
+		return nil, e
+	}
 	spool, e := os.CreateTemp(root, "bulk-out-*.tmp")
 	if e != nil {
 		return nil, e
@@ -259,7 +264,7 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBy
 	keep = true
 	return &bulkSource{file: spool, size: 4 + len(meta) + total, digest: hex.EncodeToString(digest.Sum(nil))}, nil
 }
-func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io.Reader, total, maxBytes int) error {
+func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io.Reader, total, maxBytes int, minFree int64) error {
 	if total < 5 {
 		return clipboard.ErrInvalidInput
 	}
@@ -328,7 +333,7 @@ func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io
 		if remaining != 0 {
 			return clipboard.ErrInvalidInput
 		}
-		_, e := s.IngestFileStream(ctx, members, raw, string(peer))
+		_, e := s.IngestFileStream(ctx, members, raw, string(peer), minFree)
 		return e
 	default:
 		return clipboard.ErrInvalidKind
@@ -429,8 +434,8 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 
 // At most two explicitly confirmed lanes. Only opt-in adaptive-failover may
 // reassign a pre-channel failed chunk. No application replay.
-func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule) (BulkResult, error) {
-	return SendFabricBulkObserved(ctx, s, d, gate, item, root, maxBytes, paths, schedule, 0, "", nil)
+func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, minFree int64, paths []n.Candidate, schedule BulkSchedule) (BulkResult, error) {
+	return SendFabricBulkObserved(ctx, s, d, gate, item, root, maxBytes, minFree, paths, schedule, 0, "", nil)
 }
 
 // BulkProgress reports confirmed chunks only. It contains no shared mutable maps.
@@ -445,7 +450,7 @@ type BulkProgress struct {
 
 // SendFabricBulkObserved pins the admission-time trust epoch and item SHA when
 // supplied. The observer is serialized and must not block on network I/O.
-func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule, expectedEpoch uint64, expectedSHA string, observe func(BulkProgress)) (BulkResult, error) {
+func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, minFree int64, paths []n.Candidate, schedule BulkSchedule, expectedEpoch uint64, expectedSHA string, observe func(BulkProgress)) (BulkResult, error) {
 
 	if schedule == "" {
 		schedule = BulkScheduleFixed
@@ -454,14 +459,14 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive && schedule != BulkScheduleFailover {
 		return result, n.ErrPathMode
 	}
-	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
+	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes || minFree < DefaultBulkMinFreeBytes {
 		return result, n.ErrPath
 	}
 	epoch, e := d.PinnedSetEpoch(ctx, paths, expectedEpoch)
 	if e != nil {
 		return result, e
 	}
-	source, e := buildBulk(ctx, s, item, root, maxBytes, expectedSHA)
+	source, e := buildBulk(ctx, s, item, root, maxBytes, minFree, expectedSHA)
 	if e != nil {
 		return result, e
 	}

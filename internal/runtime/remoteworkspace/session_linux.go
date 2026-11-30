@@ -95,7 +95,7 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	watch := &remotefsmount.WatchStatus{}
-	server, err := remotefsmount.MountExperimentalRecovering(lifetime, client, cfg.Workspace, cfg.Mountpoint, watch)
+	server, err := remotefsmount.MountManagedRecovering(lifetime, client, cfg.Workspace, cfg.Mountpoint, watch)
 	if err != nil {
 		cancel()
 		return nil, err

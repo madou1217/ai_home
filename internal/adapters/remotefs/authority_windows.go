@@ -246,3 +246,17 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 		return nil, p.NewProtocolError(p.CodeUnsupportedOperation, "unsupported NTFS mount operation")
 	}
 }
+
+// ReleaseOwnedHandle is for the connector's authenticated mount lease
+// reaper. It closes only an exact tracked descriptor, even if the root
+// has gone stale; no pathname is reopened or mutated during cleanup.
+func (a *Authority) ReleaseOwnedHandle(id string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f := a.handles[id]
+	if f == nil {
+		return nil
+	}
+	delete(a.handles, id)
+	return f.Close()
+}

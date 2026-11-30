@@ -74,7 +74,7 @@ func errnoFor(err error) syscall.Errno {
 			return syscall.ENOTSUP
 		case p.CodeMutationUnresolved:
 			return syscall.EIO
-		case p.CodeStaleHandle:
+		case p.CodeStaleHandle, p.CodeMountLeaseExpired:
 			return syscall.ESTALE
 		case p.CodeVersionConflict:
 			return syscall.EAGAIN

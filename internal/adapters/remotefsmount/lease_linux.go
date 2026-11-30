@@ -1,0 +1,169 @@
+//go:build linux
+
+package remotefsmount
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hanwen/go-fuse/v2/fuse"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+)
+
+// Managed native mounts require a lease-aware authority. Compatibility
+// experimental entry points remain available for explicit legacy probes.
+type leasedClient struct {
+	client           WriteClient
+	workspace, root  string
+	mu               sync.Mutex
+	lease, requestID string
+	closed           bool
+}
+
+func (l *leasedClient) acquire(ctx context.Context) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return "", errors.New("mount lease client closed")
+	}
+	if l.lease != "" {
+		return l.lease, nil
+	}
+	if l.requestID == "" {
+		l.requestID = uuid.NewString()
+	}
+	var result p.MountLeaseResult
+	if err := l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseOpen, p.MountLeaseOpenRequest{RequestID: l.requestID, RootIdentity: l.root, Writable: true}, &result); err != nil {
+		return "", err
+	}
+	if result.Lease == "" || result.RootIdentity != l.root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS {
+		return "", errors.New("invalid mount lease response")
+	}
+	l.lease = result.Lease
+	return l.lease, nil
+}
+func (l *leasedClient) forget(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lease == id {
+		l.lease = ""
+		l.requestID = ""
+	}
+}
+func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
+	if workspace != l.workspace {
+		return errors.New("mount lease workspace mismatch")
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	var payload map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
+		return errors.New("mount payload must be object")
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		id, e := l.acquire(ctx)
+		if e != nil {
+			return e
+		}
+		payload["mountLease"], _ = json.Marshal(id)
+		if op == p.OperationMountLookup {
+			var lookup p.MountPathRequest
+			if json.Unmarshal(raw, &lookup) == nil && lookup.Path == "." {
+				if lookup.Identity != "" && lookup.Identity != l.root {
+					return p.NewProtocolError(p.CodeStaleHandle, "mount root identity differs")
+				}
+				payload["identity"], _ = json.Marshal(l.root)
+			}
+		}
+		if write {
+			err = l.client.MountWrite(ctx, workspace, op, payload, out)
+		} else {
+			err = l.client.MountRead(ctx, workspace, op, payload, out)
+		}
+		// This code is returned ONLY before authority dispatch. Retry
+		// under a fresh lease, never after an uncertain transport error.
+		if p.ErrorCode(err) != p.CodeMountLeaseExpired {
+			return err
+		}
+		l.forget(id)
+	}
+	return err
+}
+func (l *leasedClient) MountRead(ctx context.Context, w, op string, in, out any) error {
+	return l.call(ctx, w, op, in, out, false)
+}
+func (l *leasedClient) MountWrite(ctx context.Context, w, op string, in, out any) error {
+	return l.call(ctx, w, op, in, out, true)
+}
+func (l *leasedClient) renew(ctx context.Context) {
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			budget, cancel := context.WithTimeout(ctx, 5*time.Second)
+			id, err := l.acquire(budget)
+			if err == nil {
+				var result p.MountLeaseResult
+				err = l.client.MountRead(budget, l.workspace, p.OperationMountLeaseRenew, p.MountLeaseRef{Lease: id}, &result)
+				if p.ErrorCode(err) == p.CodeMountLeaseExpired || (err == nil && (result.Lease != id || result.RootIdentity != l.root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS)) {
+					l.forget(id)
+				}
+			}
+			cancel()
+		}
+	}
+}
+func (l *leasedClient) close() {
+	l.mu.Lock()
+	l.closed = true
+	id := l.lease
+	l.lease = ""
+	l.mu.Unlock()
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var result p.MountLeaseCloseResult
+	_ = l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseClose, p.MountLeaseRef{Lease: id}, &result)
+	// If transport is unavailable or active operations are draining, the
+	// independent authority expiry still reaps this lease's handles.
+}
+func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, error) {
+	if client == nil || status == nil {
+		return nil, errors.New("managed write client and watch status required")
+	}
+	var root p.MountMetadata
+	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &root); err != nil {
+		return nil, err
+	}
+	if root.Kind != "directory" || root.Identity == "" {
+		return nil, errors.New("invalid authority root")
+	}
+	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity}
+	if _, err := scoped.acquire(ctx); err != nil {
+		return nil, err
+	}
+	lifetime, cancel := context.WithCancel(ctx)
+	renewDone := make(chan struct{})
+	go func() { defer close(renewDone); scoped.renew(lifetime) }()
+	server, err := MountExperimentalRecovering(lifetime, scoped, workspace, mountpoint, status)
+	if err != nil {
+		cancel()
+		<-renewDone
+		scoped.close()
+		return nil, err
+	}
+	go func() { server.Wait(); cancel() }()
+	go func() { <-lifetime.Done(); <-renewDone; scoped.close() }()
+	return server, nil
+}

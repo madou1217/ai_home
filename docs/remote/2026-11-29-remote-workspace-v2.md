@@ -1030,3 +1030,39 @@ Build-only Darwin ARM64, Linux ARM64, Windows AMD64 passed at
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0821Z/compact-build.log`.
 Scoped self-review and compilation fallback; independent reviewer not
 available. No runtime acceptance or soak.
+
+### 2026-11-30 — independent managed mount leases
+
+The native AGY launcher and native mount-only entry now require explicit
+versioned mount lease negotiation. Each mount owns a random lease token,
+an idempotent allocation request UUID, exact authority identity and
+read/write scope. A 45-second authority-side monotonic expiry is renewed
+every 10 seconds; at most 16 active leases and 256 descriptors per lease,
+in addition to existing global authority limits. The authority reaps
+only the retiring lease's read/write descriptors, after its active
+requests finish. Cleanup uses tracked handles rather than reopening
+paths. Explicit close retires admission immediately and drains operations;
+a lost close is covered by expiry. Bare legacy callers cannot access
+managed descriptors; existing experimental probe entry points remain
+available for legacy compatibility. This is isolation between mounts,
+not between clients sharing the same privileged management credential.
+
+On a connector replacement/restart the old lease is invalid. The client
+may allocate a new lease only for the exact original root identity.
+The explicit lease-expired rejection is emitted before operation dispatch
+and is the only lease-related automatic RPC retry. Unknown transport
+outcomes still use the durable operation ID lookup and fail-closed
+write gate. Old descriptors remain stale until the existing exact
+version/identity rebinding logic succeeds. An unreachable authority
+does not become an offline replica. A connector generation still owns
+the underlying descriptor set; recovery does not imply that a renamed
+or unlinked descriptor can be reconstructed after process death.
+Managed lease expiry does not cancel already-admitted mutations, and
+lost/failed cleanup remains subject to authority descriptor close on
+transport teardown. No cross-process lease persistence required.
+
+Build-only Darwin ARM64, Linux ARM64, Windows AMD64 and Linux ARM64
+command helper passed at 7270cf3e shared tree. Logs/hashes:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/mount-lease-final-build.log`.
+Scoped self-review and build fallback; no independent reviewer available.
+No runtime deployment, real-machine regression or soak.

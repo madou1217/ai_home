@@ -83,17 +83,18 @@ type Session struct {
 }
 
 type Connector struct {
-	ws         *websocket.Conn
-	fs         *filesystem
-	mount      *remotefs.Authority
-	writePlane writePlane
-	watch      watchPlane
-	remoteExec *remoteExecPlane
-	jobs       *jobManager
-	approvals  *approvalManager
-	agentACP   *agentACPManager
-	config     Config
-	session    Session
+	ws          *websocket.Conn
+	fs          *filesystem
+	mount       *remotefs.Authority
+	mountLeases *mountLeasePlane
+	writePlane  writePlane
+	watch       watchPlane
+	remoteExec  *remoteExecPlane
+	jobs        *jobManager
+	approvals   *approvalManager
+	agentACP    *agentACPManager
+	config      Config
+	session     Session
 
 	writeMu sync.Mutex
 }
@@ -436,7 +437,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		agentACP = newAgentACPManager(files.sandbox.root, config.AgentCommand)
 	}
 	return &Connector{
-		ws: ws, fs: files, mount: mount, writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
+		ws: ws, fs: files, mount: mount, mountLeases: newMountLeasePlane(mount, writer), writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
 		approvals: approvals, agentACP: agentACP,
 		config: config, session: session,
 	}, nil
@@ -495,10 +496,14 @@ func (connector *Connector) Serve(ctx context.Context) error {
 	}()
 
 	semaphore := make(chan struct{}, maxConcurrent)
+	leaseDone := make(chan struct{})
+	go func() { defer close(leaseDone); connector.mountLeases.reapLoop(connCtx) }()
 	var workers sync.WaitGroup
 	defer func() {
 		cancel()
 		workers.Wait()
+		<-leaseDone
+		connector.mountLeases.Close()
 		if connector.remoteExec != nil {
 			connector.remoteExec.Close()
 		}
@@ -651,6 +656,15 @@ func (connector *Connector) execute(ctx context.Context, request remoteconnector
 }
 
 func (connector *Connector) dispatch(ctx context.Context, request remoteconnector.Message) (any, error) {
+	if remoteconnector.IsMountReadOperation(request.Operation) || remoteconnector.IsMountWriteOperation(request.Operation) {
+		if !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "mount operation not granted")
+		}
+		return connector.mountLeases.dispatch(ctx, request, connector.dispatchCore)
+	}
+	return connector.dispatchCore(ctx, request)
+}
+func (connector *Connector) dispatchCore(ctx context.Context, request remoteconnector.Message) (any, error) {
 	if connector.config.ExperimentalWriteStateDir != "" && !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "operation is not granted for experimental workspace")
 	}

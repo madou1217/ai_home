@@ -174,7 +174,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		if !filepath.IsAbs(*mount) {
 			return errors.New("absolute mount directory required")
 		}
-		m, err := remotefsmount.MountExperimentalRecovering(runCtx, client, *workspace, *mount, &remotefsmount.WatchStatus{})
+		m, err := remotefsmount.MountManagedRecovering(runCtx, client, *workspace, *mount, &remotefsmount.WatchStatus{})
 		if err != nil {
 			return err
 		}

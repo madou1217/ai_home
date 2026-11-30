@@ -36,6 +36,10 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
+  rendezvous-serve <literal-ip:port> [--allow-non-loopback]
+  rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ip>
+  path-add-rendezvous <path-id> <target-node> <coordinator-ip:port>
+  probe-rendezvous <path-id> <coordinator-node> <local-ip>
   quic-listen <literal-ip:port> [--allow-non-loopback]
   path-add-quic <path-id> <node-id> <literal-ip:port>
   probe-quic <path-id>
@@ -98,11 +102,11 @@ Never copy an identity database to another device.`)
 		if len(args) != 4 {
 			return errInvalidCommand
 		}
-	case "path-add-overlay", "probe-overlay":
+	case "path-add-overlay", "probe-overlay", "rendezvous-listen":
 		if len(args) != 5 {
 			return errInvalidCommand
 		}
-	case "relay-listen", "path-add-relay", "path-add-quic", "path-add":
+	case "relay-listen", "path-add-relay", "path-add-quic", "path-add-rendezvous", "probe-rendezvous", "path-add":
 		if len(args) != 4 {
 			return errInvalidCommand
 		}
@@ -114,7 +118,7 @@ Never copy an identity database to another device.`)
 		if len(args) != 3 {
 			return errInvalidCommand
 		}
-	case "quic-listen", "relay-serve", "probe-listen":
+	case "quic-listen", "relay-serve", "rendezvous-serve", "probe-listen":
 		if len(args) != 2 && (len(args) != 3 || args[2] != "--allow-non-loopback") {
 			return errInvalidCommand
 		}
@@ -215,6 +219,31 @@ Never copy an identity database to another device.`)
 		}
 		return m.ServeProbe(ctx, l)
 	}
+	if args[0] == "rendezvous-serve" {
+		addr, e := netip.ParseAddrPort(args[1])
+		if e != nil || (!addr.Addr().IsLoopback() && len(args) != 3) {
+			return n.ErrPath
+		}
+		l, e := nf.OpenRendezvous(addr)
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": l.Addr().String(), "service": nf.RendezvousService}); e != nil {
+			return e
+		}
+		return m.ServeRendezvous(ctx, l)
+	}
+	if args[0] == "rendezvous-listen" {
+		local, e := netip.ParseAddr(args[4])
+		if e != nil {
+			return n.ErrPath
+		}
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "registrationRequested": true}); e != nil {
+			return e
+		}
+		return m.ReceiveRendezvousProbe(ctx, n.NodeID(args[1]), n.NodeID(args[2]), args[3], local)
+	}
 	if args[0] == "quic-listen" {
 		addr, e := netip.ParseAddrPort(args[1])
 		if e != nil || (!addr.Addr().IsLoopback() && len(args) != 3) {
@@ -256,12 +285,15 @@ Never copy an identity database to another device.`)
 		return err
 	}
 	switch args[0] {
-	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic":
+	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic", "path-add-rendezvous":
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
 			return n.ErrPath
 		}
 		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		if args[0] == "path-add-rendezvous" {
+			c.Transport, c.Mode = "rendezvous", n.QUICRendezvous
+		}
 		if args[0] == "path-add-quic" {
 			c.Transport, c.Mode = "quic", n.QUICEndpoint
 		}
@@ -377,6 +409,24 @@ Never copy an identity database to another device.`)
 			return err
 		}
 		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-rendezvous":
+		c, e := reg.Get(n.PathID(args[1]))
+		if e != nil {
+			return e
+		}
+		local, e := netip.ParseAddr(args[3])
+		if e != nil {
+			return n.ErrPath
+		}
+		d, e := nf.NewDialer(m, reg, map[string]nf.Transport{"rendezvous": nf.RendezvousTransport{Manager: m, Coordinator: n.NodeID(args[2]), LocalIP: local}})
+		if e != nil {
+			return e
+		}
+		elapsed, e := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Path: c.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.QUICRendezvous: true}})
+		if e != nil {
+			return e
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": n.QUICRendezvous, "connectionAndProbeMs": elapsed.Milliseconds()})
 	case "probe-quic":
 		c, e := reg.Get(n.PathID(args[1]))
 		if e != nil {

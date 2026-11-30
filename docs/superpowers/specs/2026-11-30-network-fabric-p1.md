@@ -132,3 +132,9 @@
 ## P3 QUIC UDP 数据面
 - 采用 quic-go v0.66.0，Go module 依赖 crypto/net/sys/term/text 同步升级，未使用自研可靠 UDP。独立 QUIC TLS1.3 ALPN、双端节点公钥与 probe scope 校验，无 0-RTT；实际 QUIC stream 再承载 Fabric mTLS，确认内外身份一致。监听使用 UDP、地址验证 Retry、16 已认证工作槽及单流、握手/空闲/读写预算；默认 loopback，非 loopback 需显式 flag。当前只开放 fabric-probe。
 - CLI quic-listen / path-add-quic / probe-quic；quic-endpoint 明确仅证明实际认证 UDP/QUIC 端点，不冒充 direct-p2p 或 NAT hole punching。首次实际 probe 因 policy mode 白名单遗漏拒绝（quic-probe.log），修复后实际 Mac en1 私有 IP、无同端口 TCP、正向认证挑战、非法模式、未授权源、错误设备 pin、撤销和退出 8 PASS（quic-probe-retry.log）。完整 CLI/Server build 及 core/network/Fabric/host/cmd vet 通过，尚未完成公网/跨物理设备、STUN、NAT、Server 常驻 QUIC 或依赖全仓回归。无独立 reviewer，self-review/plan-check；未部署、未推送。
+
+## P3 自主 UDP 候选交换与同 Socket 打洞尝试
+- fabric-rendezvous 单独节点准入与 mTLS 控制服务；TCP/UDP 共享显式 IPv4 数字端口。控制面按认证 source/target/service/role 匹配，向每端发一次性随机 32 字节 UDP token，由真实 UDP source 观测地址，互换候选。未认证 UDP 不发送任何响应；最多 32 控制连接/16 待匹配，观测及会合有界。该协议不是 RFC STUN，不声称 NAT 类型分类。
+- 客户端指定 local IPv4，以同一个 UDP socket 向 coordinator 报告、向已匹配 peer 发送 5 次有界 punch datagram、再使用 quic.Transport.Dial/Listen。QUIC 双向证书 pin 与内层 Fabric mTLS service scope 均需通过；实际 QUIC remote endpoint 必须匹配候选，不自动接纳新地址，不自动回退。模式 quic-rendezvous 只表示经过候选交换和真实 peer UDP/QUIC，绝不等同跨公网直连或 NAT 成功。Coordinator 不转发数据面。
+- CLI rendezvous-serve / rendezvous-listen / path-add-rendezvous / probe-rendezvous，默认 loopback，非 loopback 需明确 flag；仅 probe service，单次接收，未集成 Server 或生产业务。当前 IPv4、单候选与单 coordinator；公网 STUN/ICE、多 NAT 类型、对称 NAT/CGNAT、打洞失败后的 relay fallback 和持久 session 待验/实现。
+- 真 Mac en1、实际三个进程（另有拒绝测试节点）9 PASS（rendezvous-probe.log）：无 UDP 反射、准入与错误 pin/模式拒绝、实际候选交换和同 socket QUIC challenge、资源释放/撤销。Relay 回归 9 PASS、QUIC 回归 8 PASS，完整 CLI/Server build 与 scoped vet 通过。仍是同一物理主机，未部署公网。独立 reviewer 不可用，self-review/plan-check；未 push。

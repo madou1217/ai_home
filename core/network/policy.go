@@ -10,6 +10,7 @@ import (
 type Mode string
 
 const (
+	QUICRendezvous  Mode = "quic-rendezvous"  // Observed UDP candidates and authenticated peer QUIC; no NAT type claim.
 	QUICEndpoint    Mode = "quic-endpoint"    // Explicit authenticated UDP endpoint; not proof of physical direct route.
 	LANInterface    Mode = "lan-interface"    // Interface-bound same-subnet socket, not proof of direct physical route.
 	TailscaleStream Mode = "tailscale-stream" // Overlay stream; physical route unknown.
@@ -100,7 +101,7 @@ func Authorize(now time.Time, maxAge time.Duration, req Request, trust TrustReco
 		return ErrEvidence
 	}
 	switch obs.Mode {
-	case TCP, QUICEndpoint, SSHForward, TailscaleStream, LANInterface, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
+	case TCP, QUICEndpoint, QUICRendezvous, SSHForward, TailscaleStream, LANInterface, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
 	default:
 		return ErrPathMode
 	}

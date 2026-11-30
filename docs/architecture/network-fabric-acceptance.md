@@ -98,3 +98,5 @@
 2026-11-30：P3 自主 relay 协调与端到端 Fabric mTLS 实际三进程 9 PASS，证据 .test-artifacts/network-p2p-20261130/relay-probe.log；CLI build/vet PASS，peer-relay 非 direct-p2p。无生产部署、无跨设备验收。
 
 2026-11-30：quic-go v0.66.0 真实 UDP/QUIC endpoint + inner mTLS 8 PASS，首次白名单失败已修复，证据 .test-artifacts/network-p2p-20261130/quic-probe-retry.log；完整 CLI/Server build 与 scoped vet PASS。依赖升级需全仓回归；无公网/跨设备或直连判定。self-review/plan-check，未部署/推送。
+
+2026-11-30：自主 rendezvous 真实 Mac 三进程 9 PASS（rendezvous-probe.log），Relay/QUIC 回归 9+8 PASS，完整 CLI/Server build 和 scoped vet PASS。证据 .test-artifacts/network-p2p-20261130/；非标准 STUN，未完成公网 NAT 验收。原会话 TypeScript 修复已通过 aih claude --resume 派发，独立全量 tsc 复验仍 24 诊断，待原 owner 提交/验证；无独立 reviewer，self-review/plan-check；未部署/推送。

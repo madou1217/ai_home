@@ -1782,3 +1782,66 @@ helper compiled at shared tree 219de8d3. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1206Z/claude-final-build.log`.
 Scoped source review and compile fallback; independent review unavailable.
 No inference, deployment, functional test or soak performed.
+
+### 2026-11-30 — Codex native App Server adapter
+
+Register Codex as a fourth concrete native harness. Linux agent-host
+entry: workspace native --harness codex --codex PATH --model ID
+--account-home DIR --state-dir DIR --mount DIR --workspace-id ID
+--server PROFILE --ack-experimental. Requires an existing dedicated
+private .codex profile with empty/absent config.toml; selects standard
+OpenAI model provider explicitly, no provider/model fallback, ambient
+auth token projection, credential copy or account changes. Custom
+providers and nonempty provider profiles are not admitted by this
+first adapter. A single real App Server stdio process owns one
+ephemeral in-memory thread and sequential turns. Not the existing
+WebUI shadow-directory remote tool adapter.
+
+Generate the experimental JSON schemas using the installed Mac
+Codex CLI 0.172.0 (483 JSON files in the artifact directory).
+ThreadStartParams, ThreadStartResponse, TurnStartParams,
+DynamicToolSpec, DynamicToolCallParams/Response and notification
+fields were inspected from those real generated schemas. Initialize
+verifies Linux and exact CODEX_HOME; thread/start requires exact cwd,
+provider, model, ephemeral thread, never-approval native policy,
+readOnly sandbox, no network permission, explicit empty environments.
+Disable built-in shell/unified exec and project document loading;
+the native approval policy is never escalation, NOT a bypass of
+the separate AuthorityTerminalHost human approval broker.
+Unknown server requests or unadmitted item types stop the adapter;
+this is protocol policy and observation, not OS containment proof.
+No local shell fallback. A turn is admitted by correlated turn/start
+and turn identity; bounded event/frame queues, exact request and call
+identities, no duplicate calls within a turn. Completion requires
+matching successful turn/completed and start response. Unknown or
+interrupted submissions cancel the process without replay.
+
+Dynamic tools directly operate on a pinned os.Root of the actual
+managed FUSE mount: read_file (UTF-8, 256 KiB, content hash),
+list_directory (up to 256 entries with explicit truncation),
+create_file (exclusive create), replace_file (exact prior SHA-256
+on the pinned writable descriptor, then write/truncate/fsync and
+readback verification). File mutations reuse RemoteFS transactions;
+they are NOT atomic whole-file replacement, and cannot exclude every
+noncooperative concurrent writer. Partial/uncertain mutation or
+unknown exclusive-create failure stops the session, never rolls back
+or replays blindly. Verify namespace after descriptor close. No
+binary-file or large-file editing via these tools; approved authority
+commands are available for larger operations. run_command maps relative
+cwd to common authority, explicitly uses bash -c, human approval and
+durable job ownership. Bound transcript, detect dropped output, require
+successful release before returning the terminal result. No MCP helper
+or duplicate command transport is needed for Codex dynamic tools.
+
+This is a native App Server protocol adapter, NOT transparent
+replacement of all Codex built-ins, TUI or durable conversation
+resume. Real provider behavior, empty-environment admission and
+native file mutation require eventual real-host validation. Linux
+Codex installation and authorized dedicated account remain prerequisites.
+No inference, credential inspection, deployment or soak performed.
+Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64 helper
+builds passed on shared tree e670020c.
+Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1359Z/
+codex-final-build.log` and generated `schema/`.
+Scoped self-review and compilation fallback; independent reviewer
+unavailable.

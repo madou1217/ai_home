@@ -112,7 +112,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	workspace := fs.String("workspace-id", "", "native enrolled workspace ID")
 	mount := fs.String("mount", "", "existing empty AWS mount directory")
 	account := fs.String("account-home", "", "explicit authorized agent-host account projection")
-	harness := fs.String("harness", "agy", "native harness adapter (agy, pi or claude)")
+	harness := fs.String("harness", "agy", "native harness adapter (agy, pi, claude or codex)")
+	codexBinary := fs.String("codex", "", "absolute Codex App Server executable")
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
 	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
@@ -139,7 +140,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 		return err
 	}
-	if *harness != "agy" && *harness != "pi" && *harness != "claude" {
+	if *harness != "agy" && *harness != "pi" && *harness != "claude" && *harness != "codex" {
 		return errors.New("native harness not registered")
 	}
 	if *harness == "pi" {
@@ -155,6 +156,13 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 	} else if *claudeBinary != "" {
 		return errors.New("--claude requires --harness claude")
+	}
+	if *harness == "codex" {
+		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*codexBinary) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
+			return errors.New("Codex adapter requires explicit executable, model, account and mount; AGY-only flags unsupported")
+		}
+	} else if *codexBinary != "" {
+		return errors.New("--codex requires --harness codex")
 	}
 	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
@@ -297,6 +305,48 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 				return fmt.Errorf("native Claude turn stopped without replay: %w", err)
 			}
 			fmt.Fprintln(runtime.stderr, "\n[stop=success]")
+		}
+	}
+	if *harness == "codex" {
+		resolved, err := validateNativeState(*mount, *state)
+		if err != nil {
+			return err
+		}
+		tty, err := openNativeTTY()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		session, err := remoteworkspace.StartNativeCodex(runCtx, client, remoteworkspace.NativeCodexConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *codexBinary, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, session.Close())
+			printNativeMountStats(runtime.stderr, session.Watch)
+		}()
+		fmt.Fprintln(runtime.stderr, "Native Codex App Server (ephemeral thread, multi-turn); type /exit to close.")
+		for {
+			prompt, err := tty.ask(session.Context(), "\ncodex> ")
+			if errors.Is(err, io.EOF) || runCtx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if prompt == "/exit" {
+				return nil
+			}
+			if strings.TrimSpace(prompt) == "" {
+				continue
+			}
+			turn, cancel := context.WithTimeout(runCtx, 30*time.Minute)
+			err = session.Prompt(turn, prompt)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("native Codex turn stopped without replay: %w", err)
+			}
+			fmt.Fprintln(runtime.stderr, "\n[stop=completed]")
 		}
 	}
 	managed, err := remoteworkspace.OpenManagedHook(client, *workspace, *state)

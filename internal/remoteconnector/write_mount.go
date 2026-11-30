@@ -11,6 +11,8 @@ const (
 	OperationMountWriteStat       = "workspace.remotefs.mount.write_stat"
 	OperationMountWriteRelease    = "workspace.remotefs.mount.write_release"
 	CodeMutationUnresolved        = "mutation_unresolved"
+	WriteFeatureAppend            = "append-v1"
+	WriteFeatureChmod             = "chmod-posix-v1"
 )
 
 func IsMountWriteOperation(op string) bool {
@@ -22,14 +24,21 @@ func IsMountWriteOperation(op string) bool {
 	}
 }
 
+type MountWriteStatus struct {
+	Ready    bool     `json:"ready"`
+	Features []string `json:"features,omitempty"`
+}
+
 type MountWriteOpenRequest struct {
 	MountPathRequest
 	Expected MountMetadata `json:"expected"`
+	Append   bool          `json:"append,omitempty"`
 }
 type MountWriteHandleRequest struct {
 	ID        string `json:"id"`
 	Handle    string `json:"handle"`
 	Operation string `json:"operation"`
+	Mode      uint32 `json:"mode,omitempty"`
 	Offset    int64  `json:"offset,omitempty"`
 	Size      int64  `json:"size,omitempty"`
 	Data      []byte `json:"data,omitempty"`

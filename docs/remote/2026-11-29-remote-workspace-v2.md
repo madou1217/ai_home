@@ -939,3 +939,22 @@ Build-only Darwin ARM64/Linux ARM64/Windows AMD64 CLI and Linux ARM64 bridge
 passed, hashes in implementation-20261130-0722Z/binding-adoption-final-build.log.
 No migration executed against any real workspace, no runtime tests or soak.
 Scoped source review and build fallback; independent reviewer unavailable.
+
+### Mode and append write features (2026-11-30)
+
+Write status reports explicit optional features; older peers do not advertise
+them, so new mounts reject unsupported operations rather than guessing.
+FUSE O_APPEND uses a distinct handle operation. Unix opens O_APPEND and
+checks the returned descriptor offset, size and exact appended bytes;
+NTFS uses the exclusive write handle and verified pre-write EOF. Both keep
+the original intent/outcome journal and reconnect handle/version checks.
+Concurrent noncooperating edits or independently opened stale writers can
+cause conflict/ambiguity rather than transparent multi-writer append.
+Unix chmod changes only ordinary permission bits through a pinned descriptor,
+checks inode/version/parent, rejects file hardlink aliases and special mode
+bits, and syncs before committing. Path and writable-handle SETATTR are
+supported for one mode or size change, not partial combined changes.
+Windows does not advertise POSIX chmod; its ACLs are not emulated.
+No privileged bits, uid/gid change or timestamp synthesis.
+Three platform CLI builds passed (mode-append-build.log); build-only,
+no functional/soak test or production activation.

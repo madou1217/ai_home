@@ -11,6 +11,8 @@ const (
 	MutationUnlink            = "unlink"
 	MutationRmdir             = "rmdir"
 	MutationFsync             = "fsync"
+	MutationAppend            = "append"
+	MutationChmod             = "chmod"
 	MaxMutationData           = 1 << 20
 	MaxMutationFileSize int64 = 1 << 40
 )

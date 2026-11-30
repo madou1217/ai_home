@@ -14,6 +14,7 @@ type writePlane interface {
 	ValidateAuthority(string) error
 	ResetSession() error
 	WriteReady(context.Context) error
+	WriteFeatures() []string
 	MutationOutcome(context.Context, p.MountMutationOutcomeRequest) (p.MutationResult, error)
 	Execute(context.Context, p.MutationRequest) (p.MutationResult, error)
 	OpenWritable(context.Context, p.MountWriteOpenRequest) (p.MountOpenResult, error)
@@ -34,9 +35,7 @@ func dispatchWritePlane(ctx context.Context, w writePlane, r p.Message) (any, er
 		}
 		out, err = w.MutationOutcome(ctx, in)
 	case p.OperationMountWriteStatus:
-		out = struct {
-			Ready bool `json:"ready"`
-		}{true}
+		out = p.MountWriteStatus{Ready: true, Features: w.WriteFeatures()}
 		err = w.WriteReady(ctx)
 	case p.OperationMountMutate:
 		var in p.MutationRequest

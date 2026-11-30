@@ -23,6 +23,7 @@ type writeDescriptor struct {
 	parentIdentity string
 	expected       p.MountMetadata
 	failed         bool
+	appendMode     bool
 }
 
 func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (p.MountOpenResult, error) {
@@ -70,11 +71,15 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if !before.Mode().IsRegular() || mountMetadata(before) != r.Expected {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "open version changed")
 	}
-	f, err := parent.OpenFile(path.Base(r.Path), os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	flags := os.O_RDWR | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	if r.Append {
+		flags |= os.O_APPEND
+	}
+	f, err := parent.OpenFile(path.Base(r.Path), flags, 0)
 	if err != nil {
 		return out, err
 	}
-	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected}
+	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append}
 	if _, err = m.checkWriter(w); err != nil {
 		f.Close()
 		return out, err
@@ -129,10 +134,16 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationChmod && in.Operation != p.MutationAppend {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
-	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data}
+	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
+		return p.MutationResult{}, fs.ErrInvalid
+	}
+	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode}
+	if in.Operation == p.MutationAppend {
+		r.Offset = w.expected.Size
+	}
 	if err := validateMutation(r); err != nil {
 		return p.MutationResult{}, err
 	}
@@ -157,6 +168,17 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 				return ambiguous()
 			}
 			out.Written = n
+		case p.MutationAppend:
+			n, err := w.file.Write(in.Data)
+			end, seekErr := w.file.Seek(0, io.SeekCurrent)
+			if err != nil || seekErr != nil || n != len(in.Data) || end != r.Offset+int64(n) {
+				return ambiguous()
+			}
+			out.Written = n
+		case p.MutationChmod:
+			if err := w.file.Chmod(os.FileMode(in.Mode)); err != nil {
+				return ambiguous()
+			}
 		case p.MutationTruncate:
 			if err := w.file.Truncate(in.Size); err != nil {
 				return ambiguous()
@@ -172,9 +194,15 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		if in.Operation == p.MutationTruncate && info.Size() != in.Size {
 			return ambiguous()
 		}
-		if in.Operation == p.MutationWrite {
+		if in.Operation == p.MutationAppend && info.Size() != r.Offset+int64(len(in.Data)) {
+			return ambiguous()
+		}
+		if in.Operation == p.MutationChmod && (uint32(info.Mode().Perm()) != in.Mode || info.Size() != w.expected.Size || info.ModTime().UnixNano() != w.expected.ModifiedNS) {
+			return ambiguous()
+		}
+		if in.Operation == p.MutationWrite || in.Operation == p.MutationAppend {
 			b := make([]byte, len(in.Data))
-			n, err := w.file.ReadAt(b, in.Offset)
+			n, err := w.file.ReadAt(b, r.Offset)
 			if (err != nil && !errors.Is(err, io.EOF)) || n != len(b) || sha256.Sum256(b) != sha256.Sum256(in.Data) {
 				return ambiguous()
 			}
@@ -257,4 +285,8 @@ func (m *Mutator) WriteReady(ctx context.Context) error {
 		return journal.ErrUnresolved
 	}
 	return nil
+}
+
+func (m *Mutator) WriteFeatures() []string {
+	return []string{p.WriteFeatureAppend, p.WriteFeatureChmod}
 }

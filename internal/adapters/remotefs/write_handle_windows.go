@@ -22,6 +22,7 @@ type writeDescriptor struct {
 	path, parentIdentity string
 	expected             p.MountMetadata
 	failed               bool
+	appendMode           bool
 }
 
 func (w *writeDescriptor) close() error { e := w.file.Close(); w.parents.close(); return e }
@@ -71,7 +72,7 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 		parent.close()
 		return out, e
 	}
-	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected}
+	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append}
 	if _, e = m.checkWriter(w); e != nil {
 		w.close()
 		return out, e
@@ -111,10 +112,16 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
-	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data}
+	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
+		return p.MutationResult{}, fs.ErrInvalid
+	}
+	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode}
+	if in.Operation == p.MutationAppend {
+		r.Offset = w.expected.Size
+	}
 	if e := validateMutation(r); e != nil {
 		return p.MutationResult{}, e
 	}
@@ -182,3 +189,5 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 	delete(m.writers, r.Handle)
 	return w.close()
 }
+
+func (m *Mutator) WriteFeatures() []string { return []string{p.WriteFeatureAppend} }

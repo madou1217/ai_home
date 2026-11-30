@@ -82,7 +82,7 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			q := m.observeRetained(item.ID)
 			ob.Quarantine = &q
 		}
-		if item.Operation == p.MutationWrite && e.DataSHA256 != "" && ob.Source.Status == "present" && ob.Source.RangeBytes == e.Length && ob.Source.RangeSHA256 == e.DataSHA256 {
+		if (item.Operation == p.MutationWrite || item.Operation == p.MutationAppend) && e.DataSHA256 != "" && ob.Source.Status == "present" && ob.Source.RangeBytes == e.Length && ob.Source.RangeSHA256 == e.DataSHA256 {
 			ob.RangeMatches = true
 		}
 		if item.Operation == p.MutationRename {

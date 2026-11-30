@@ -54,11 +54,15 @@ func validateMutation(r p.MutationRequest) error {
 		if r.Operation == p.MutationMkdir && r.Mode&0700 != 0700 {
 			return fs.ErrInvalid
 		}
-	case p.MutationWrite, p.MutationTruncate, p.MutationFsync:
+	case p.MutationChmod:
+		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || (r.Expected.Kind != "file" && r.Expected.Kind != "directory") || r.Mode > 0777 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
+			return fs.ErrInvalid
+		}
+	case p.MutationWrite, p.MutationAppend, p.MutationTruncate, p.MutationFsync:
 		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || r.Expected.Kind != "file" || r.Mode != 0 {
 			return fs.ErrInvalid
 		}
-		if r.Operation == p.MutationWrite {
+		if r.Operation == p.MutationWrite || r.Operation == p.MutationAppend {
 			if r.Size != 0 || len(r.Data) == 0 || len(r.Data) > p.MaxMutationData || r.Offset < 0 || r.Offset > p.MaxMutationFileSize-int64(len(r.Data)) {
 				return fs.ErrInvalid
 			}
@@ -107,6 +111,9 @@ func result(r p.MutationRequest, state journal.State, code string) p.MutationRes
 // Execute returns a persisted terminal result, or an error when admission or
 // outcome persistence failed. The caller must never retry with a fresh UUID.
 func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationResult, error) {
+	if r.Operation == p.MutationAppend {
+		return p.MutationResult{}, fs.ErrInvalid
+	}
 	if err := validateMutation(r); err != nil {
 		return p.MutationResult{}, err
 	}

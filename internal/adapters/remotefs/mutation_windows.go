@@ -245,6 +245,9 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	defer parent.close()
 	name := path.Base(r.Path)
+	if r.Operation == p.MutationChmod {
+		return reject(p.CodeUnsupportedOperation)
+	}
 	// Preflight the namespace durability primitive before any irreversible
 	// change. A filesystem/driver that cannot flush this directory must
 	// fail without first creating or retaining an object.
@@ -303,7 +306,7 @@ func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
 	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	out := result(r, journal.Committed, "")
 	switch r.Operation {
-	case p.MutationWrite:
+	case p.MutationWrite, p.MutationAppend:
 		n, e := f.WriteAt(r.Data, r.Offset)
 		if e != nil || n != len(r.Data) {
 			return uncertain()
@@ -327,7 +330,10 @@ func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
 	if r.Operation == p.MutationTruncate && md.Size != r.Size {
 		return uncertain()
 	}
-	if r.Operation == p.MutationWrite {
+	if r.Operation == p.MutationAppend && md.Size != r.Offset+int64(len(r.Data)) {
+		return uncertain()
+	}
+	if r.Operation == p.MutationWrite || r.Operation == p.MutationAppend {
 		b := make([]byte, len(r.Data))
 		n, e := f.ReadAt(b, r.Offset)
 		if (e != nil && !errors.Is(e, io.EOF)) || n != len(b) || sha256.Sum256(b) != sha256.Sum256(r.Data) {

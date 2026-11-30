@@ -39,7 +39,7 @@ func (h *writeHandle) reopen(ctx context.Context) syscall.Errno {
 	if e := h.v.checkRoot(ctx); e != 0 {
 		return e
 	}
-	r, e := h.v.openWrite(ctx, h.path, h.parent, h.expected)
+	r, e := h.v.openWrite(ctx, h.path, h.parent, h.expected, h.appendMode)
 	if e != 0 {
 		return e
 	}

@@ -33,6 +33,7 @@ type volume struct {
 	writeBlocked   bool
 	recoverHandles bool
 	rootIdentity   string
+	writeFeatures  map[string]bool
 }
 
 func (v *volume) call(ctx context.Context, op string, in, out any) syscall.Errno {
@@ -69,6 +70,8 @@ func errnoFor(err error) syscall.Errno {
 			return syscall.ENOTDIR
 		case p.CodeNotAFile, p.CodeInvalidPath, p.CodeInvalidPayload:
 			return syscall.EINVAL
+		case p.CodeUnsupportedOperation:
+			return syscall.ENOTSUP
 		case p.CodeMutationUnresolved:
 			return syscall.EIO
 		case p.CodeStaleHandle:
@@ -326,6 +329,19 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 		return nil, errors.New("invalid remote root metadata")
 	}
 	v.rootIdentity = m.Identity
+	if writer != nil {
+		var status p.MountWriteStatus
+		if err := writer.MountWrite(ctx, workspace, p.OperationMountWriteStatus, struct{}{}, &status); err != nil {
+			return nil, err
+		}
+		if !status.Ready {
+			return nil, errors.New("write plane not ready")
+		}
+		v.writeFeatures = make(map[string]bool)
+		for _, feature := range status.Features {
+			v.writeFeatures[feature] = true
+		}
+	}
 	root := &node{v: v, path: ".", identity: m.Identity}
 	zero := time.Duration(0)
 	options := []string{"nosuid", "nodev", "noexec", "default_permissions"}

@@ -1,0 +1,347 @@
+package workspaceconnector
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/pty"
+	"github.com/madou1217/ai_home/internal/runtime/terminalsession"
+)
+
+const ptyOutputLimit = 256 * 1024
+const ptyChunkLimit = 64 * 1024
+const ptyInputLimit = 4096
+
+// ptyPlane belongs to Supervise, not a WebSocket session. Reconnecting
+// preserves the terminal and output cursor while a process restart does not.
+type ptyPlane struct {
+	mu      sync.Mutex
+	scope   string
+	log     *journal.Journal
+	service *terminalsession.Service
+	items   map[string]*remotePTY
+	closed  bool
+}
+type remotePTY struct {
+	mu          sync.Mutex
+	inputMu     sync.Mutex
+	id          string
+	created     time.Time
+	output      []byte
+	floor       int64
+	end         int64
+	exited      bool
+	exitCode    int
+	notify      chan struct{}
+	inputSeq    uint64
+	inputDigest [32]byte
+	inputFailed bool
+}
+
+func newPTYPlane() *ptyPlane {
+	return &ptyPlane{items: make(map[string]*remotePTY), service: terminalsession.NewService(pty.NewStarter(), terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})}
+}
+func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	scope := workspace + "\x00" + root
+	if t.closed {
+		return errors.New("PTY supervisor closed")
+	}
+	if t.log != nil {
+		if t.scope != scope {
+			return errors.New("PTY workspace/root identity changed")
+		}
+		return nil
+	}
+	dir := filepath.Join(stateDir, "pty-intents")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	log, err := journal.Open(ctx, dir, workspace, root)
+	if err != nil {
+		return err
+	}
+	t.log, t.scope = log, scope
+	return nil
+}
+func (t *ptyPlane) Close() {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	t.closed = true
+	t.service.Shutdown()
+	if t.log != nil {
+		_ = t.log.Close()
+	}
+	t.mu.Unlock()
+}
+func (r *remotePTY) signal() { close(r.notify); r.notify = make(chan struct{}) }
+func (r *remotePTY) pump(sub *terminalsession.Subscription) {
+	defer sub.Close()
+	for f := range sub.C {
+		r.mu.Lock()
+		if f.Type == terminalsession.FrameOutput {
+			r.output = append(r.output, f.Data...)
+			r.end += int64(len(f.Data))
+			if len(r.output) > ptyOutputLimit {
+				drop := len(r.output) - ptyOutputLimit
+				r.output = append([]byte(nil), r.output[drop:]...)
+				r.floor += int64(drop)
+			}
+		} else if f.Type == terminalsession.FrameExit {
+			r.exited = true
+			r.exitCode = f.ExitCode
+		}
+		r.signal()
+		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	if !r.exited {
+		r.exited = true
+		r.exitCode = -1
+	}
+	r.signal()
+	r.mu.Unlock()
+}
+func validPTYSize(rows, cols uint16) bool {
+	return rows >= 1 && rows <= 200 && cols >= 2 && cols <= 500
+}
+func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *approvalManager, r p.PTYOpenRequest) (p.PTYOpenResult, error) {
+	var out p.PTYOpenResult
+	if err := validateExec(r.RemoteExecStartRequest); err != nil {
+		return out, err
+	}
+	if !validPTYSize(r.Rows, r.Cols) {
+		return out, p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY size")
+	}
+	approval := r.ApprovalID
+	r.ApprovalID = ""
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return out, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.log == nil {
+		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "PTY supervisor closed")
+	}
+	if item, found, err := t.log.Lookup(ctx, r.ID, p.OperationPTYOpen, r); err != nil {
+		return out, execJournalError(err)
+	} else if found {
+		if item.State != journal.Committed || json.Unmarshal(item.Result, &out) != nil || t.items[out.ID] == nil {
+			return p.PTYOpenResult{}, p.NewProtocolError(p.CodeStaleHandle, "PTY launch is unresolved or no longer live")
+		}
+		return out, nil
+	}
+	// Bound retained sessions and kill expired running terminals.
+	for id, s := range t.items {
+		s.mu.Lock()
+		expired := time.Since(s.created) > time.Hour || (s.exited && time.Since(s.created) > time.Minute)
+		s.mu.Unlock()
+		if expired {
+			_ = t.service.Kill(s.id)
+			delete(t.items, id)
+		}
+	}
+	if len(t.items) >= 4 {
+		return out, p.NewProtocolError(p.CodeMountLimit, "PTY limit reached")
+	}
+	cwd, err := files.commandDir(r.Cwd)
+	if err != nil {
+		return out, err
+	}
+	if err = approvals.Require("RemotePTY argv: "+string(raw), r.Cwd, approval); err != nil {
+		return out, err
+	}
+	if err = ctx.Err(); err != nil {
+		return out, err
+	}
+	d, err := t.log.BeginWithEvidence(ctx, r.ID, p.OperationPTYOpen, r, map[string]string{"cwd": r.Cwd})
+	if err != nil {
+		return out, execJournalError(err)
+	}
+	if !d.Execute {
+		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY launch already recorded")
+	}
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	snap, err := t.service.Create(ctx, terminalsession.Spec{Key: r.ID, Path: r.Executable, Args: r.Args, Dir: cwd, Size: pty.Size{Rows: r.Rows, Cols: r.Cols}, Persistent: true})
+	if err != nil {
+		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
+		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY launch failed")
+	}
+	sub, err := t.service.Subscribe(snap.ID, 256)
+	if err != nil {
+		_ = t.service.Kill(snap.ID)
+		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
+		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY output unavailable")
+	}
+	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
+	out.ID = r.ID
+	t.items[out.ID] = item
+	go item.pump(sub)
+	// Absolute lifetime, regardless of polling or disconnect.
+	time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { _ = t.service.Kill(snap.ID) })
+	if err = t.log.Finish(finish, d.Ticket, journal.Committed, out); err != nil {
+		_ = t.service.Kill(snap.ID)
+		return p.PTYOpenResult{}, execJournalError(err)
+	}
+	return out, nil
+}
+func (t *ptyPlane) find(id string) (*remotePTY, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	item := t.items[id]
+	if t.closed || item == nil {
+		return nil, p.NewProtocolError(p.CodeStaleHandle, "PTY no longer exists")
+	}
+	return item, nil
+}
+func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest) (p.PTYReadResult, error) {
+	var out p.PTYReadResult
+	if r.Offset < 0 || r.WaitMS < 0 || r.WaitMS > 2000 {
+		return out, p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY cursor")
+	}
+	s, err := t.find(r.ID)
+	if err != nil {
+		return out, err
+	}
+	timer := time.NewTimer(time.Duration(r.WaitMS) * time.Millisecond)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		if r.Offset > s.end {
+			s.mu.Unlock()
+			return out, p.NewProtocolError(p.CodeInvalidPayload, "PTY cursor exceeds output")
+		}
+		offset := r.Offset
+		if offset < s.floor {
+			offset = s.floor
+			out.Dropped = true
+		}
+		end := offset + ptyChunkLimit
+		if end > s.end {
+			end = s.end
+		}
+		out.Data = append([]byte(nil), s.output[offset-s.floor:end-s.floor]...)
+		out.Next = end
+		out.Exited = s.exited && end == s.end
+		out.ExitCode = s.exitCode
+		wait := s.notify
+		s.mu.Unlock()
+		if len(out.Data) > 0 || out.Exited || out.Dropped || r.WaitMS == 0 {
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return out, ctx.Err()
+		case <-timer.C:
+			return out, nil
+		case <-wait:
+		}
+	}
+}
+func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
+	if len(r.Data) == 0 || len(r.Data) > ptyInputLimit || r.Sequence == 0 {
+		return p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY input")
+	}
+	s, err := t.find(r.ID)
+	if err != nil {
+		return err
+	}
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	digest := sha256.Sum256(r.Data)
+	if s.inputFailed {
+		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY input outcome uncertain")
+	}
+	if r.Sequence == s.inputSeq && digest == s.inputDigest {
+		return nil
+	}
+	if r.Sequence != s.inputSeq+1 {
+		return p.NewProtocolError(p.CodeVersionConflict, "PTY input sequence mismatch")
+	}
+	literal := false
+	done := make(chan error, 1)
+	go func() { done <- t.service.WriteInput(s.id, r.Data, &literal) }()
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		_ = t.service.Kill(s.id)
+	case <-timer.C:
+		err = context.DeadlineExceeded
+		_ = t.service.Kill(s.id)
+	}
+	if err != nil {
+		s.inputFailed = true
+		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY input outcome uncertain")
+	}
+	s.inputSeq, s.inputDigest = r.Sequence, digest
+	return nil
+}
+func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *approvalManager, req p.Message) (any, error) {
+	switch req.Operation {
+	case p.OperationPTYOpen:
+		var r p.PTYOpenRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.open(ctx, files, approvals, r)
+	case p.OperationPTYRead:
+		var r p.PTYReadRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.read(ctx, r)
+	case p.OperationPTYInput:
+		var r p.PTYInputRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return struct{}{}, t.input(ctx, r)
+	case p.OperationPTYResize:
+		var r p.PTYResizeRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		if !validPTYSize(r.Rows, r.Cols) {
+			return nil, p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY size")
+		}
+		s, err := t.find(r.ID)
+		if err != nil {
+			return nil, err
+		}
+		_, err = t.service.Resize(s.id, pty.Size{Rows: r.Rows, Cols: r.Cols})
+		return struct{}{}, err
+	case p.OperationPTYClose:
+		var r p.PTYRef
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		s, err := t.find(r.ID)
+		if err != nil {
+			return nil, err
+		}
+		err = t.service.Kill(s.id)
+		if errors.Is(err, terminalsession.ErrSessionNotFound) {
+			err = nil
+		}
+		return struct{}{}, err
+	default:
+		return nil, p.NewProtocolError(p.CodeUnsupportedOperation, "unknown PTY operation")
+	}
+}

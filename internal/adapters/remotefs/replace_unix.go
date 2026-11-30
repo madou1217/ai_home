@@ -11,7 +11,6 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
-	"golang.org/x/sys/unix"
 )
 
 // replace is an experimental two-step atomic save. The kernel exchange
@@ -50,6 +49,11 @@ func (m *Mutator) replace(r p.MutationRequest, srcRoot *os.Root, srcName string,
 		return reject(rejectionCode(err))
 	}
 	defer dstDir.Close()
+	qDir, err := m.reserveQuarantine(r.ID, oldInfo)
+	if err != nil {
+		return reject(rejectionCode(err))
+	}
+	defer qDir.Close()
 	if err = source.Sync(); err != nil {
 		return reject(p.CodeInternal)
 	}
@@ -75,23 +79,17 @@ func (m *Mutator) replace(r p.MutationRequest, srcRoot *os.Root, srcName string,
 	if now, err := m.root.Stat(path.Dir(r.Path)); err != nil || fileIdentity(now) != r.ParentIdentity {
 		return ambiguous()
 	}
-	// POSIX cannot conditionally unlink by inode. The experimental workspace
-	// must be exclusive of uncoordinated writers during this cleanup step.
-	if err = unix.Unlinkat(int(srcDir.Fd()), srcName, 0); err != nil {
-		return ambiguous()
-	}
-	if err = srcDir.Sync(); err != nil {
+	// Do not unlink a pathname in the shared namespace: a local process
+	// could substitute it after verification. Quarantine the actual object
+	// under the operation UUID, then compare its identity. Even a racing
+	// replacement is retained for manual inspection rather than destroyed.
+	if err = m.holdQuarantine(r.ID, srcDir, srcName, qDir, oldInfo); err != nil {
 		return ambiguous()
 	}
 	if _, err = srcRoot.Lstat(srcName); !errors.Is(err, fs.ErrNotExist) {
 		return ambiguous()
 	}
-	displaced, err := oldFD.Stat()
-	if err != nil {
-		return ambiguous()
-	}
-	s, ok := displaced.Sys().(*syscall.Stat_t)
-	if !ok || s.Nlink != 0 || !matches(dstRoot, dstName, srcInfo) || !destCurrent() {
+	if !matches(dstRoot, dstName, srcInfo) || !destCurrent() {
 		return ambiguous()
 	}
 	newInfo, err := dstRoot.Lstat(dstName)

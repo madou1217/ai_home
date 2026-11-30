@@ -29,6 +29,7 @@ type Observation struct {
 	RangeBytes    int              `json:"rangeBytes,omitempty"`
 }
 type PendingMutation struct {
+	Quarantine   *Observation    `json:"quarantine,omitempty"`
 	Outcome      journal.Outcome `json:"outcome"`
 	Source       Observation     `json:"source"`
 	Destination  *Observation    `json:"destination,omitempty"`
@@ -62,6 +63,19 @@ func (m *Mutator) InspectUnresolved(ctx context.Context) ([]PendingMutation, err
 			continue
 		}
 		ob.Source = m.observe(e.Path, e.ParentIdentity, e.Offset, e.Length)
+		if item.Operation == p.MutationRename || item.Operation == p.MutationUnlink || item.Operation == p.MutationRmdir {
+			q := Observation{Path: item.ID, Status: "unavailable"}
+			if m.quarantineValid() {
+				if info, err := m.quarantine.Lstat(item.ID); err == nil {
+					md := mountMetadata(info)
+					q.Metadata = &md
+					q.Status = "present"
+				} else if errors.Is(err, fs.ErrNotExist) {
+					q.Status = "missing"
+				}
+			}
+			ob.Quarantine = &q
+		}
 		if item.Operation == p.MutationWrite && e.DataSHA256 != "" && ob.Source.Status == "present" && ob.Source.RangeBytes == e.Length && ob.Source.RangeSHA256 == e.DataSHA256 {
 			ob.RangeMatches = true
 		}

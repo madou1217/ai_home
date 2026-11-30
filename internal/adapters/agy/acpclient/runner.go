@@ -51,11 +51,12 @@ type Transport interface {
 // concurrent prompts are rejected by the ACP SDK/session and should be
 // serialized by the owner.
 type Session struct {
-	conn      *acp.ClientSideConnection
-	command   *exec.Cmd
-	sessionID string
-	stderr    *boundedBuffer
-	transport Transport
+	conn        *acp.ClientSideConnection
+	command     *exec.Cmd
+	sessionID   string
+	stderr      *boundedBuffer
+	transport   Transport
+	processDone chan struct{}
 
 	closeOnce sync.Once
 	closeErr  error
@@ -88,7 +89,8 @@ func Start(ctx context.Context, config Config) (*Session, error) {
 
 	client := NewClient(config.Files, config.Terminals, config.Permissions, config.Events)
 	conn := acp.NewClientSideConnection(client, stdin, stdout)
-	session := &Session{conn: conn, command: command, stderr: stderr}
+	session := &Session{conn: conn, command: command, stderr: stderr, processDone: make(chan struct{})}
+	go func() { _ = command.Wait(); close(session.processDone) }()
 	if err := initializeSession(ctx, config, session, conn); err != nil {
 		_ = session.Close()
 		return nil, err
@@ -190,7 +192,21 @@ func (session *Session) Close() error {
 			session.closeErr = session.transport.Close()
 			return
 		}
+		if session.processDone != nil {
+			select {
+			case <-session.processDone:
+				return
+			default:
+			}
+		}
 		session.closeErr = terminateCommand(session.command)
+		if session.processDone != nil {
+			select {
+			case <-session.processDone:
+			case <-time.After(5 * time.Second):
+				session.closeErr = fmt.Errorf("ACP child did not exit after termination: %v", session.closeErr)
+			}
+		}
 	})
 	return session.closeErr
 }

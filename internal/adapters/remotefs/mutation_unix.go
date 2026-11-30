@@ -27,12 +27,14 @@ import (
 // writable FUSE registration. Its private journal must be outside the root.
 // It serializes its own mutations, not independent Mac processes.
 type Mutator struct {
-	mu       sync.Mutex
-	root     *os.Root
-	rootInfo os.FileInfo
-	log      *journal.Journal
-	poisoned bool
-	writers  map[string]*writeDescriptor
+	mu             sync.Mutex
+	root           *os.Root
+	rootInfo       os.FileInfo
+	quarantine     *os.Root
+	quarantineInfo os.FileInfo
+	log            *journal.Journal
+	poisoned       bool
+	writers        map[string]*writeDescriptor
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
@@ -102,7 +104,13 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		root.Close()
 		return nil, err
 	}
-	return &Mutator{root: root, rootInfo: rootInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
+	q, qInfo, err := openQuarantine(stateDir)
+	if err != nil {
+		log.Close()
+		root.Close()
+		return nil, err
+	}
+	return &Mutator{root: root, rootInfo: rootInfo, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
 }
 func (m *Mutator) Close() error {
 	m.mu.Lock()
@@ -114,7 +122,7 @@ func (m *Mutator) Close() error {
 		_ = w.file.Close()
 	}
 	m.writers = nil
-	err := errors.Join(m.root.Close(), m.log.Close())
+	err := errors.Join(m.root.Close(), m.quarantine.Close(), m.log.Close())
 	m.root = nil
 	return err
 }

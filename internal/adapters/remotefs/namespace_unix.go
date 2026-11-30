@@ -12,7 +12,6 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
-	"golang.org/x/sys/unix"
 )
 
 // Namespace operations use pinned parent descriptors, typed unlink and
@@ -125,33 +124,33 @@ func (m *Mutator) namespace(r p.MutationRequest, parent *os.Root, name string, p
 	if !sourceCurrent() {
 		return reject(p.CodeVersionConflict)
 	}
-	unlinkFlags := 0
-	if r.Operation == p.MutationRmdir {
-		unlinkFlags = unix.AT_REMOVEDIR
-	}
-	err = unix.Unlinkat(int(srcDir.Fd()), name, unlinkFlags)
-	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
-		return reject("directory_not_empty")
-	}
+	qDir, err := m.reserveQuarantine(r.ID, info)
 	if err != nil {
-		return ambiguous()
+		return reject(rejectionCode(err))
 	}
-	if err = srcDir.Sync(); err != nil {
+	defer qDir.Close()
+	if !sourceCurrent() {
+		return reject(p.CodeVersionConflict)
+	}
+	if err = m.holdQuarantine(r.ID, srcDir, name, qDir, info); err != nil {
 		return ambiguous()
 	}
 	if _, err := parent.Lstat(name); !errors.Is(err, fs.ErrNotExist) || !parentStillCurrent() {
 		return ambiguous()
 	}
-	after, err := object.Stat()
-	if err != nil || !os.SameFile(info, after) {
-		return ambiguous()
-	}
-	if r.Operation == p.MutationUnlink {
-		beforeStat, ok := actual.Sys().(*syscall.Stat_t)
-		afterStat, okAfter := after.Sys().(*syscall.Stat_t)
-		if !ok || !okAfter || beforeStat.Nlink == 0 || afterStat.Nlink != beforeStat.Nlink-1 {
+	if r.Operation == p.MutationRmdir {
+		// A local process may have inserted entries since the first check.
+		// The directory is preserved in quarantine, never recursively deleted.
+		d, err := m.quarantine.Open(r.ID)
+		if err != nil {
+			return ambiguous()
+		}
+		names, readErr := d.Readdirnames(1)
+		closeErr := d.Close()
+		if len(names) > 0 || (!errors.Is(readErr, io.EOF) && readErr != nil) || closeErr != nil {
 			return ambiguous()
 		}
 	}
+
 	return result(r, journal.Committed, "")
 }

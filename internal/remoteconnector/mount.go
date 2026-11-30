@@ -34,10 +34,12 @@ type MountMetadata struct {
 	ChangedNS int64  `json:"changedNs,omitempty"`
 }
 type MountDirEntry struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	Name     string         `json:"name"`
+	Kind     string         `json:"kind"`
+	Metadata *MountMetadata `json:"metadata,omitempty"`
 }
 type MountListRequest struct {
+	IncludeMetadata bool `json:"includeMetadata,omitempty"`
 	MountPathRequest
 	Offset   int    `json:"offset"`
 	Revision string `json:"revision,omitempty"`
@@ -56,6 +58,7 @@ type MountHandleRequest struct {
 	Handle string `json:"handle"`
 }
 type MountReadRequest struct {
+	JSONOnly bool `json:"jsonOnly,omitempty"`
 	MountHandleRequest
 	Offset int64 `json:"offset"`
 	Length int   `json:"length"`

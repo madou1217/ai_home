@@ -12,6 +12,11 @@ func (hub *Hub) MountWrite(ctx context.Context, workspace, op string, in, out an
 	if workspace == "" || !p.IsMountWriteOperation(op) {
 		return p.NewProtocolError(p.CodeInvalidPayload, "invalid mount write operation")
 	}
+	if op == p.OperationMountWriteRead {
+		if read, ok := out.(*p.RemoteFSReadResult); ok {
+			return hub.mountReadBytes(ctx, workspace, op, in, read)
+		}
+	}
 	raw, err := hub.Call(ctx, workspace, op, in)
 	if err != nil {
 		return err

@@ -154,6 +154,16 @@ func (connection *Connection) Call(ctx context.Context, operation string, payloa
 // CallWithTimeout is Call with an explicit wait budget. The budget is clamped
 // to maxCallTimeout; zero falls back to DefaultCallTimeout.
 func (connection *Connection) CallWithTimeout(ctx context.Context, operation string, payload any, timeout time.Duration) (json.RawMessage, error) {
+	message, err := connection.callMessage(ctx, operation, payload, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if message.BinaryRead != nil {
+		return json.Marshal(message.BinaryRead)
+	}
+	return message.Payload, nil
+}
+func (connection *Connection) callMessage(ctx context.Context, operation string, payload any, timeout time.Duration) (*remoteconnector.Message, error) {
 	if connection == nil || !connection.Active() {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
 	}
@@ -207,7 +217,10 @@ func (connection *Connection) CallWithTimeout(ctx context.Context, operation str
 		if result.message.Error != nil {
 			return nil, remoteconnector.NewProtocolError(result.message.Error.Code, result.message.Error.Message)
 		}
-		return result.message.Payload, nil
+		if result.message.BinaryRead != nil && (!connection.info.Capabilities.MountBinaryRead || !remoteconnector.BinaryReadOperation(operation)) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "unexpected binary read response")
+		}
+		return &result.message, nil
 	case <-ctx.Done():
 		removeWaiter()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")

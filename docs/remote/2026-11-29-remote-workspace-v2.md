@@ -364,22 +364,67 @@ reported as observed.
 - No production process or AWS deployment changed. The working tree contains
   unrelated concurrent changes; scope all further review/commits to this task.
 
+## Phase 5/6 follow-up — 2026-11-30 observed evidence
+
+- Recovering mount is explicit, with a stable mount/root identity and exact
+  authority metadata checks on stale descriptor rebind. Supervisor reconnects
+  a previously enrolled identity with bounded backoff. A real WebSocket
+  disconnect recovered in 1490 ms; original Linux read/write descriptors
+  continued without remount. Independent Mac edits rejected stale rebind.
+  Earlier probe then hung during native AGY edit; the isolated child was
+  terminated. Evidence: aws-recovery-live.log.
+- RemotePTY is an independently negotiated experimental capability, scoped to
+  the supervisor lifetime. Mac PTY is real, with cursor-based bounded output,
+  input sequence deduplication, resize, exit status, approval and timeout.
+  Actual Darwin TTY survived Connector disconnect, 80x24 to 99x31 resize,
+  repeated input was not repeated. MacTerminalHost implements ACP TerminalHost
+  using durable structured remote jobs with exact approval matching and path
+  translation. Agent-selected arbitrary environment is rejected.
+- Binary read is explicitly negotiated; legacy JSON remains compatible.
+  Same-link 6 MiB A/B (three each, SHA-256 verified): JSON 4.453/1.935/1.874 s;
+  binary 1.804/1.877/1.781 s; medians 1.935 and 1.804 s (6.8% lower elapsed).
+  This is a small sample, not comparative VS Code or tail-latency acceptance.
+  Evidence: aws-pty-binary-live.log.
+- Namespace replace/delete retains displaced objects in a pinned private
+  same-volume state directory outside the exported root, under operation UUID.
+  The admission budget is 256 entries/1 GiB of observed logical sizes; it is
+  not a filesystem quota. No automatic cleanup. Ambiguous state remains
+  blocked and inspectable. This avoids unconditional deletion of a shared
+  pathname but does not establish atomic CAS against arbitrary local writers.
+- Directory metadata batch RPC delivered 120 exact entries in 1 call/0.530 s.
+  An attempted kernel READDIRPLUS integration blocked on live ls -l, so it was
+  removed and DisableReadDirPlus restored. No kernel metadata caching or
+  native directory enumeration speedup is claimed.
+- Corrected final isolated AWS/Mac run independently verified original
+  replaced/deleted contents retained, real Mac commands via ACP TerminalHost,
+  git init/add/commit, Go build and executable output. Watch stats: 10 events,
+  3 resets, 5 invalidations, 0 failures. Native ACP composition API mounts
+  recovering FUSE, retains agent on AWS and routes client terminal callbacks
+  through MacTerminalHost, but native AGY ACP startup was not verified
+  (error_bytes=213); actual agent edit/terminal interception remain unverified.
+  AWS_FINAL_LIVE_OK and MAC_WRITE_VERIFY_OK refer to the harness checks,
+  not AGY ACP acceptance. Evidence: aws-final-rpc-live.log.
+- Final scoped builds passed on macOS, Linux ARM64 and Windows AMD64.
+  Real local regression runs returned LIVE_OK, JOURNAL_LIVE_OK,
+  MUTATION_LIVE_OK, RECOVERY_INSPECT_LIVE_OK. All evidence files reside in
+  .test-artifacts/remote-workspace-v2/ and are excluded from Git.
+
 ## Current release gates
 
 - All experimental grants require separate server-side enrollment functions
   and explicit Connector configuration. Normal enrollments are unchanged.
 - Writable mount is not production safe for arbitrary concurrent same-user
-  namespace writers. RemoteWatch is bounded invalidation, not a complete
-  event audit, and caches remain disabled. Native inotify synthesis, mount
-  leases and transparent open-handle recovery are open.
-- Structured RemoteExec is explicit; automatic routing of native AGY shell
-  calls, interactive PTY, OS-level sandboxing, agent supervisor/restart and
-  performance acceptance remain open. Launch approvals and journals are
-  not a sandbox. Durable journal retention and audited reconciliation
-  require their own operational design.
-- The latest local regression run passed MUTATION_LIVE_OK,
-  RECOVERY_INSPECT_LIVE_OK, JOURNAL_LIVE_OK, LIVE_OK and Windows read-path
-  compilation. Isolated AWS native execution and FUSE checks passed.
+  namespace writers. Retention needs audited reconciliation and cleanup;
+  no automatic pruning. Mount leases, durable agent/process restart,
+  full watch/inotify synthesis, and production wiring remain open.
+- Automatic routing of actual native AGY tool calls and native agent edit
+  remain unverified. The ACP composition API and actual Mac terminal host
+  are not proof of native agent interception. No OS-level execution sandbox
+  is supplied by approval or cwd restrictions. PTY reconnect is within one
+  supervisor process, not a Mac process restart.
+- READDIRPLUS remains disabled. No persistent content cache or full mirror.
+  Large-project native enumeration, WAN fault matrix, p95/p99 and same-workload
+  VS Code comparison remain outstanding.
 - Scoped self-review used as documented fallback; independent reviewer not
   invoked. No production deployment or security policy modification.
 

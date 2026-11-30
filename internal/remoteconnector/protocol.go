@@ -54,29 +54,37 @@ const (
 // Capabilities is a positive declaration. The server must still enforce the
 // operation policy; this field is not an authorization grant by itself.
 type Capabilities struct {
-	RemoteExec    bool     `json:"remoteExec,omitempty"`
-	MountWatch    bool     `json:"mountWatch,omitempty"`
-	MountWrite    bool     `json:"mountWrite,omitempty"`
-	RemoteFSMount bool     `json:"remoteFSMount,omitempty"`
-	RemoteFSRead  bool     `json:"remoteFSRead,omitempty"`
-	ReadFile      bool     `json:"readFile"`
-	WriteFile     bool     `json:"writeFile"`
-	ListDirectory bool     `json:"listDirectory"`
-	Search        bool     `json:"search"`
-	RunCommand    bool     `json:"runCommand"`
-	Approval      bool     `json:"approval"`
-	StartJob      bool     `json:"startJob"`
-	WatchJob      bool     `json:"watchJob"`
-	InterruptJob  bool     `json:"interruptJob"`
-	AgentACP      bool     `json:"agentAcp"`
-	Names         []string `json:"names,omitempty"`
+	RemotePTY       bool     `json:"remotePTY,omitempty"`
+	MountBinaryRead bool     `json:"mountBinaryRead,omitempty"`
+	RemoteExec      bool     `json:"remoteExec,omitempty"`
+	MountWatch      bool     `json:"mountWatch,omitempty"`
+	MountWrite      bool     `json:"mountWrite,omitempty"`
+	RemoteFSMount   bool     `json:"remoteFSMount,omitempty"`
+	RemoteFSRead    bool     `json:"remoteFSRead,omitempty"`
+	ReadFile        bool     `json:"readFile"`
+	WriteFile       bool     `json:"writeFile"`
+	ListDirectory   bool     `json:"listDirectory"`
+	Search          bool     `json:"search"`
+	RunCommand      bool     `json:"runCommand"`
+	Approval        bool     `json:"approval"`
+	StartJob        bool     `json:"startJob"`
+	WatchJob        bool     `json:"watchJob"`
+	InterruptJob    bool     `json:"interruptJob"`
+	AgentACP        bool     `json:"agentAcp"`
+	Names           []string `json:"names,omitempty"`
 }
 
 func (capabilities Capabilities) NamesOrDerived() []string {
 	if len(capabilities.Names) > 0 {
 		return append([]string(nil), capabilities.Names...)
 	}
-	result := make([]string, 0, 14)
+	result := make([]string, 0, 16)
+	if capabilities.RemotePTY {
+		result = append(result, CapabilityRemotePTY)
+	}
+	if capabilities.MountBinaryRead {
+		result = append(result, CapabilityMountBinaryRead)
+	}
 	if capabilities.RemoteExec {
 		result = append(result, CapabilityRemoteExec)
 	}
@@ -140,15 +148,16 @@ type Hello struct {
 
 // Message is the framed WebSocket envelope. Payload is operation-specific JSON.
 type Message struct {
-	Type        string          `json:"type"`
-	ID          string          `json:"id,omitempty"`
-	Operation   string          `json:"operation,omitempty"`
-	SessionID   string          `json:"sessionId,omitempty"`
-	WorkspaceID string          `json:"workspaceId,omitempty"`
-	State       string          `json:"state,omitempty"`
-	Reason      string          `json:"reason,omitempty"`
-	Payload     json.RawMessage `json:"payload,omitempty"`
-	Error       *Error          `json:"error,omitempty"`
+	BinaryRead  *RemoteFSReadResult `json:"-"`
+	Type        string              `json:"type"`
+	ID          string              `json:"id,omitempty"`
+	Operation   string              `json:"operation,omitempty"`
+	SessionID   string              `json:"sessionId,omitempty"`
+	WorkspaceID string              `json:"workspaceId,omitempty"`
+	State       string              `json:"state,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
+	Payload     json.RawMessage     `json:"payload,omitempty"`
+	Error       *Error              `json:"error,omitempty"`
 }
 
 type Error struct {

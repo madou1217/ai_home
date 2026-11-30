@@ -39,10 +39,13 @@ func MountExperimentalWatched(ctx context.Context, client Client, writer WriteCl
 			return nil, errors.New("experimental write plane not ready")
 		}
 	}
-	return mount(ctx, client, writer, workspace, mountpoint, status)
+	return mount(ctx, client, writer, workspace, mountpoint, status, false)
 }
 func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, status *WatchStatus) {
-	reset := func() { status.Resets.Add(1); invalidateTree(&root.Inode, status) }
+	reset := func() {
+		status.Resets.Add(1)
+		invalidateTree(&root.Inode, status)
+	}
 	for ctx.Err() == nil {
 		req := p.MountWatchRequest{Generation: cursor.Generation, After: cursor.Sequence, WaitMS: 1000}
 		var response p.MountWatchResult
@@ -155,4 +158,21 @@ func invalidateTree(root *fs.Inode, status *WatchStatus) {
 			stack = append(stack, child)
 		}
 	}
+}
+
+// MountExperimentalRecovering enables version-checked descriptor rebinding.
+// A mutation with uncertain outcome still poisons the mount; no stale bytes
+// or write requests are replayed after an ambiguous transport failure.
+func MountExperimentalRecovering(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, error) {
+	if client == nil || status == nil {
+		return nil, errors.New("write client and watch status required")
+	}
+	var ready struct{ Ready bool }
+	if err := client.MountWrite(ctx, workspace, p.OperationMountWriteStatus, struct{}{}, &ready); err != nil {
+		return nil, err
+	}
+	if !ready.Ready {
+		return nil, errors.New("experimental write plane not ready")
+	}
+	return mount(ctx, client, client, workspace, mountpoint, status, true)
 }

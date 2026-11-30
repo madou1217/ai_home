@@ -141,13 +141,13 @@ func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time
 // production management HTTP API. It is for explicitly isolated integration
 // environments, with no legacy write or remote command grant.
 func (store *Store) CreateExperimentalWriteEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
-	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true}))
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountBinaryRead: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true}))
 }
 
 // CreateExperimentalNativeEnrollment adds separately opted-in command execution
 // to the isolated writable/watch enrollment. No production HTTP route uses it.
 func (store *Store) CreateExperimentalNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
-	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemoteExec: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true}))
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemotePTY: true, MountBinaryRead: true, RemoteExec: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true}))
 }
 
 func (store *Store) createEnrollment(ctx context.Context, label string, ttl time.Duration, capabilities remoteconnector.Capabilities) (Enrollment, error) {

@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -360,7 +361,10 @@ func (service *Service) WriteInput(ref string, payload []byte, protocol *bool) e
 	}
 	terminal := found.terminal
 	service.mu.Unlock()
-	_, err := terminal.Write(payload)
+	n, err := terminal.Write(payload)
+	if err == nil && n != len(payload) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

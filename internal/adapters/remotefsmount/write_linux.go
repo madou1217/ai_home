@@ -5,6 +5,7 @@ package remotefsmount
 import (
 	"context"
 	"path"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,6 +59,9 @@ func (v *volume) mutation(ctx context.Context, op string, in any, id string) (p.
 	// operation ID; a persisted terminal result is the only recovery proof.
 	err := v.writer.MountWrite(ctx, v.workspace, op, in, &out)
 	if err != nil {
+		if v.recoverHandles && op == p.OperationMountWriteHandle && errnoFor(err) == syscall.ESTALE {
+			return out, syscall.ESTALE
+		}
 		if resolved, ok := v.resolveMutation(ctx, id); ok {
 			out = resolved
 		} else {
@@ -197,7 +201,7 @@ func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountM
 	if r.Handle == "" || r.Metadata != md {
 		return nil, syscall.EIO
 	}
-	return &writeHandle{v: v, id: r.Handle}, 0
+	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md}, 0
 }
 func (n *node) parentMetadata(ctx context.Context) (p.MountMetadata, syscall.Errno) {
 	var m p.MountMetadata
@@ -260,13 +264,36 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 }
 
 type writeHandle struct {
-	v  *volume
-	id string
+	v        *volume
+	id       string
+	path     string
+	parent   string
+	expected p.MountMetadata
+	mu       sync.Mutex
 }
 
 func (h *writeHandle) mutate(ctx context.Context, op string, offset, size int64, data []byte) (p.MutationResult, syscall.Errno) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	r := p.MountWriteHandleRequest{ID: uuid.NewString(), Handle: h.id, Operation: op, Offset: offset, Size: size, Data: data}
-	return h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
+	out, e := h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
+	if e == syscall.ESTALE && h.v.recoverHandles {
+		// ESTALE is returned before mutation admission by the authority.
+		// Confirm no durable operation exists before rebinding.
+		var status p.MutationResult
+		if err := h.v.writer.MountWrite(ctx, h.v.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: r.ID}, &status); err != nil || status.ID != r.ID || status.State != "unknown" {
+			return out, syscall.EIO
+		}
+		if e = h.reopen(ctx); e != 0 {
+			return out, e
+		}
+		r.Handle = h.id
+		out, e = h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
+	}
+	if e == 0 && out.Metadata != nil {
+		h.expected = *out.Metadata
+	}
+	return out, e
 }
 func (h *writeHandle) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
 	if len(data) == 0 {
@@ -285,10 +312,21 @@ func (h *writeHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Re
 	if len(dest) == 0 {
 		return fuse.ReadResultData(nil), 0
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	var r p.RemoteFSReadResult
 	req := p.MountReadRequest{MountHandleRequest: p.MountHandleRequest{Handle: h.id}, Offset: off, Length: min(len(dest), p.RemoteFSMaxRead)}
 	if e := h.v.call(ctx, p.OperationMountWriteRead, req, &r); e != 0 {
-		return nil, e
+		if e != syscall.ESTALE || !h.v.recoverHandles {
+			return nil, e
+		}
+		if e = h.reopen(ctx); e != 0 {
+			return nil, e
+		}
+		req.Handle = h.id
+		if e = h.v.call(ctx, p.OperationMountWriteRead, req, &r); e != 0 {
+			return nil, e
+		}
 	}
 	if len(r.Data) > req.Length || (len(r.Data) < req.Length && !r.EOF) {
 		return nil, syscall.EIO
@@ -296,9 +334,19 @@ func (h *writeHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Re
 	return fuse.ReadResultData(r.Data), 0
 }
 func (h *writeHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Errno {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	var md p.MountMetadata
 	if e := h.v.call(ctx, p.OperationMountWriteStat, p.MountHandleRequest{Handle: h.id}, &md); e != 0 {
-		return e
+		if e != syscall.ESTALE || !h.v.recoverHandles {
+			return e
+		}
+		if e = h.reopen(ctx); e != 0 {
+			return e
+		}
+		if e = h.v.call(ctx, p.OperationMountWriteStat, p.MountHandleRequest{Handle: h.id}, &md); e != 0 {
+			return e
+		}
 	}
 	fillAttr(&out.Attr, md)
 	return 0
@@ -332,6 +380,8 @@ func (h *writeHandle) Flush(ctx context.Context) syscall.Errno {
 	return 0
 }
 func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.v.call(ctx, p.OperationMountWriteRelease, p.MountHandleRequest{Handle: h.id}, nil)
 }
 

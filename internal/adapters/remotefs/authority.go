@@ -215,6 +215,28 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 		return result, fs.ErrInvalid
 	}
 	end := min(req.Offset+p.RemoteFSPageSize, len(all))
+	if req.IncludeMetadata {
+		for i := req.Offset; i < end; i++ {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			entry := &all[i]
+			// Resolve through the pinned root; never follow a final symlink.
+			child, err := a.lookup(p.MountPathRequest{Path: path.Join(req.Path, entry.Name), ParentIdentity: fileIdentity(before)})
+			if err != nil {
+				return result, err
+			}
+			md := mountMetadata(child)
+			if md.Kind != entry.Kind {
+				return result, p.NewProtocolError(p.CodeVersionConflict, "directory entry changed during metadata enumeration")
+			}
+			entry.Metadata = &md
+		}
+		latest, err := dir.Stat()
+		if err != nil || mountMetadata(latest) != mountMetadata(before) {
+			return result, p.NewProtocolError(p.CodeVersionConflict, "directory changed during metadata enumeration")
+		}
+	}
 	return p.MountListResult{Entries: all[req.Offset:end], Next: end, EOF: end == len(all), Revision: revision}, nil
 }
 func (a *Authority) readlink(req p.MountPathRequest) (string, error) {

@@ -102,6 +102,10 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 	}
 	for _, name := range capabilities.Names {
 		switch name {
+		case CapabilityRemotePTY:
+			capabilities.RemotePTY = true
+		case CapabilityMountBinaryRead:
+			capabilities.MountBinaryRead = true
 		case CapabilityRemoteExec:
 			capabilities.RemoteExec = true
 		case CapabilityMountWatch:
@@ -157,7 +161,9 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 		InterruptJob:  allowed.InterruptJob && declared.InterruptJob,
 		AgentACP:      allowed.AgentACP && declared.AgentACP,
 	}
+	result.MountBinaryRead = allowed.MountBinaryRead && declared.MountBinaryRead && result.RemoteFSMount
 	result.RemoteExec = allowed.RemoteExec && declared.RemoteExec && result.Approval && result.WatchJob && result.InterruptJob && result.RemoteFSMount
+	result.RemotePTY = allowed.RemotePTY && declared.RemotePTY && result.RemoteExec
 	result.MountWatch = allowed.MountWatch && declared.MountWatch && result.RemoteFSMount
 	result.MountWrite = allowed.MountWrite && declared.MountWrite && result.RemoteFSMount
 	result.Names = result.NamesOrDerived()
@@ -169,6 +175,8 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
 	switch operation {
+	case OperationPTYOpen, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount
 	case OperationRemoteExecStart:
 		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount
 	case OperationMountWatch:

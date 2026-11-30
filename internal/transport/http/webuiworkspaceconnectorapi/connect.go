@@ -129,6 +129,15 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		if readErr != nil {
 			return
 		}
+		if frameType == websocket.MessageBinary && capabilities.MountBinaryRead {
+			message, err := remoteconnector.DecodeBinaryRead(raw)
+			if err != nil {
+				return
+			}
+			connection.Touch()
+			connection.Deliver(message)
+			continue
+		}
 		if frameType != websocket.MessageText {
 			_ = connection.Send(connCtx, remoteconnector.Message{
 				Type:  remoteconnector.MessageError,

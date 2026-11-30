@@ -26,11 +26,13 @@ type Client interface {
 }
 
 type volume struct {
-	client       Client
-	workspace    string
-	writer       WriteClient
-	mutationMu   sync.Mutex
-	writeBlocked bool
+	client         Client
+	workspace      string
+	writer         WriteClient
+	mutationMu     sync.Mutex
+	writeBlocked   bool
+	recoverHandles bool
+	rootIdentity   string
 }
 
 func (v *volume) call(ctx context.Context, op string, in, out any) syscall.Errno {
@@ -214,22 +216,36 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if r.Handle == "" || r.Metadata.Identity != n.identity {
 		return nil, 0, syscall.ESTALE
 	}
-	return &handle{v: n.v, id: r.Handle}, fuse.FOPEN_DIRECT_IO, 0
+	return &handle{v: n.v, id: r.Handle, path: n.currentPath(), expected: r.Metadata}, fuse.FOPEN_DIRECT_IO, 0
 }
 
 type handle struct {
-	v  *volume
-	id string
+	v        *volume
+	id       string
+	path     string
+	expected p.MountMetadata
+	mu       sync.Mutex
 }
 
 func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	if len(dest) == 0 {
 		return fuse.ReadResultData(nil), 0
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	var r p.RemoteFSReadResult
 	req := p.MountReadRequest{MountHandleRequest: p.MountHandleRequest{Handle: h.id}, Offset: off, Length: min(len(dest), p.RemoteFSMaxRead)}
 	if e := h.v.call(ctx, p.OperationMountRead, req, &r); e != 0 {
-		return nil, e
+		if e != syscall.ESTALE || !h.v.recoverHandles {
+			return nil, e
+		}
+		if e = h.reopen(ctx); e != 0 {
+			return nil, e
+		}
+		req.Handle = h.id
+		if e = h.v.call(ctx, p.OperationMountRead, req, &r); e != 0 {
+			return nil, e
+		}
 	}
 	if len(r.Data) > req.Length || (len(r.Data) < req.Length && !r.EOF) {
 		return nil, syscall.EIO
@@ -237,21 +253,33 @@ func (h *handle) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadRes
 	return fuse.ReadResultData(r.Data), 0
 }
 func (h *handle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Errno {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	var m p.MountMetadata
 	if e := h.v.call(ctx, p.OperationMountFstat, p.MountHandleRequest{Handle: h.id}, &m); e != 0 {
-		return e
+		if e != syscall.ESTALE || !h.v.recoverHandles {
+			return e
+		}
+		if e = h.reopen(ctx); e != 0 {
+			return e
+		}
+		if e = h.v.call(ctx, p.OperationMountFstat, p.MountHandleRequest{Handle: h.id}, &m); e != 0 {
+			return e
+		}
 	}
 	fillAttr(&out.Attr, m)
 	return 0
 }
 func (h *handle) Release(ctx context.Context) syscall.Errno {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.v.call(ctx, p.OperationMountRelease, p.MountHandleRequest{Handle: h.id}, nil)
 }
 
 // Mount starts a read-only mount only after verifying the workspace capability
 // with a real root lookup. The caller owns unmount and signal handling.
 func Mount(ctx context.Context, client Client, workspace, mountpoint string) (*fuse.Server, error) {
-	return mount(ctx, client, nil, workspace, mountpoint, nil)
+	return mount(ctx, client, nil, workspace, mountpoint, nil, false)
 }
 
 // MountExperimentalWritable is deliberately not registered by the production
@@ -269,9 +297,9 @@ func MountExperimentalWritable(ctx context.Context, client WriteClient, workspac
 	if !status.Ready {
 		return nil, errors.New("experimental write plane not ready")
 	}
-	return mount(ctx, client, client, workspace, mountpoint, nil)
+	return mount(ctx, client, client, workspace, mountpoint, nil, false)
 }
-func mount(ctx context.Context, client Client, writer WriteClient, workspace, mountpoint string, watch *WatchStatus) (*fuse.Server, error) {
+func mount(ctx context.Context, client Client, writer WriteClient, workspace, mountpoint string, watch *WatchStatus, recoverHandles bool) (*fuse.Server, error) {
 	if client == nil || workspace == "" || mountpoint == "" {
 		return nil, errors.New("client, workspace and mountpoint required")
 	}
@@ -289,7 +317,7 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 	if len(entries) != 0 {
 		return nil, errors.New("mountpoint must be empty")
 	}
-	v := &volume{client: client, workspace: workspace, writer: writer}
+	v := &volume{client: client, workspace: workspace, writer: writer, recoverHandles: recoverHandles}
 	var m p.MountMetadata
 	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &m); err != nil {
 		return nil, fmt.Errorf("remote filesystem preflight: %w", err)
@@ -297,6 +325,7 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 	if m.Kind != "directory" || m.Identity == "" {
 		return nil, errors.New("invalid remote root metadata")
 	}
+	v.rootIdentity = m.Identity
 	root := &node{v: v, path: ".", identity: m.Identity}
 	zero := time.Duration(0)
 	options := []string{"nosuid", "nodev", "noexec", "default_permissions"}

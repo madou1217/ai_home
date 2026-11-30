@@ -53,7 +53,10 @@ type Config struct {
 	// No production CLI exposes this option. It must be private and outside Root.
 	ExperimentalWriteStateDir string
 	EnableRemoteWatch         bool
+	EnableBinaryRead          bool
 	EnableRemoteExec          bool
+	EnableRemotePTY           bool
+	ptyLifetime               *ptyPlane
 	// AgentACP enables workspace.agent_acp. The connector, not the Server,
 	// chooses AgentCommand; the Server may only ask for a cwd inside Root.
 	AgentACP     bool
@@ -139,6 +142,11 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 
 	experimental := config.ExperimentalWriteStateDir != ""
 	remoteExecEnabled := config.EnableRemoteExec && experimental && remotefs.MountSupported() && !config.DisableCommand
+	ptyEnabled := config.EnableRemotePTY && remoteExecEnabled && config.ptyLifetime != nil
+	if config.EnableRemotePTY && !ptyEnabled {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY requires explicit native supervisor")
+	}
 	if config.EnableRemoteExec && !remoteExecEnabled {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec requires isolated experimental state and explicit command enablement")
@@ -146,7 +154,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	commands := !config.DisableCommand && !experimental
 	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != "" && !experimental
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && remotefs.MountSupported(), MountWrite: experimental && remotefs.MountSupported(), RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
+		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && remotefs.MountSupported(), RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && remotefs.MountSupported(), MountWrite: experimental && remotefs.MountSupported(), RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
 		RunCommand: commands, Approval: commands || remoteExecEnabled,
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 		AgentACP: agentACPEnabled,
@@ -292,6 +300,42 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			return nil, err
 		}
 	}
+	if ptyEnabled {
+		cleanup := func() {
+			if remoteExec != nil {
+				remoteExec.Close()
+			}
+			if watch != nil {
+				watch.Close()
+			}
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+		}
+		if !session.Capabilities.RemotePTY {
+			cleanup()
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY not granted")
+		}
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		v, err := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		md, ok := v.(remoteconnector.MountMetadata)
+		if !ok || md.Identity == "" {
+			cleanup()
+			return nil, errors.New("missing PTY root identity")
+		}
+		if err = config.ptyLifetime.bind(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
 	if config.OnSession != nil {
 		if err := config.OnSession(session); err != nil {
 			closeOnError()
@@ -421,6 +465,28 @@ func (connector *Connector) Serve(ctx context.Context) error {
 				defer func() { <-semaphore }()
 				requestCtx, requestCancel := context.WithTimeout(connCtx, connector.requestBudget(message, requestTimeout))
 				defer requestCancel()
+				if connector.session.Capabilities.MountBinaryRead && remoteconnector.BinaryReadOperation(message.Operation) && !jsonOnlyRead(message.Payload) {
+					out, err := connector.dispatch(requestCtx, message)
+					if err == nil {
+						if read, ok := out.(remoteconnector.RemoteFSReadResult); ok {
+							if raw, encodeErr := remoteconnector.EncodeBinaryRead(message.ID, read); encodeErr == nil {
+								connector.writeMu.Lock()
+								writeCtx, cancel := context.WithTimeout(connCtx, clientWriteWait)
+								err = connector.ws.Write(writeCtx, websocket.MessageBinary, raw)
+								cancel()
+								connector.writeMu.Unlock()
+								if err != nil {
+									_ = connector.ws.CloseNow()
+								}
+								return
+							}
+						}
+						err = remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode binary read result")
+					}
+					code := remoteconnector.ErrorCode(err)
+					_ = connector.send(connCtx, remoteconnector.Message{Type: remoteconnector.MessageError, ID: message.ID, Error: &remoteconnector.Error{Code: code, Message: "binary read failed"}})
+					return
+				}
 				response := connector.execute(requestCtx, message)
 				_ = connector.send(connCtx, response)
 			}(frame)
@@ -510,6 +576,16 @@ func (connector *Connector) execute(ctx context.Context, request remoteconnector
 func (connector *Connector) dispatch(ctx context.Context, request remoteconnector.Message) (any, error) {
 	if connector.config.ExperimentalWriteStateDir != "" && !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "operation is not granted for experimental workspace")
+	}
+	if remoteconnector.IsPTYOperation(request.Operation) {
+		if connector.config.ptyLifetime == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY not granted")
+		}
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
+			return nil, remoteFSError(err)
+		}
+		return connector.config.ptyLifetime.dispatch(ctx, connector.fs, connector.approvals, request)
 	}
 	if request.Operation == remoteconnector.OperationRemoteExecStart {
 		if connector.remoteExec == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
@@ -658,4 +734,12 @@ func messageError(message remoteconnector.Message) error {
 		return remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "server rejected the connector")
 	}
 	return remoteconnector.NewProtocolError(message.Error.Code, message.Error.Message)
+}
+
+func jsonOnlyRead(raw json.RawMessage) bool {
+	var r struct {
+		JSONOnly bool `json:"jsonOnly"`
+	}
+	_ = json.Unmarshal(raw, &r)
+	return r.JSONOnly
 }

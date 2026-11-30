@@ -66,3 +66,5 @@ P4/P5 Clipboard bounded bulk (TCP+QUIC), explicit missing-chunk resume, text pri
 P4/P5 接收端 SQLite 持久化分块及回执、正常重启与 SIGKILL 后缺块续传完成；真实验收各23 PASS。仍为32MiB有界包，发送端流式、接收端最终流式物化、大容量、跨设备bulk、持久接收任务与动态选路仍开放。
 
 P4/P5 发送端磁盘流式快照/分块 ReadAt 已实现，32MiB 边界与多文件实测及异常重启回归25 PASS；接收最终流式物化、容量扩张、跨主机bulk及动态路径仍开放。
+
+P4/P5 接收端文件流式物化及安全目录发布完成，最终29真实 PASS；32MiB仍保留，容量扩张、最终物化崩溃残留清扫、跨主机bulk与动态选路仍开放。

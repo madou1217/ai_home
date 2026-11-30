@@ -116,3 +116,5 @@
 2026-11-30：持久化 Clipboard bulk SQLite 分块及回执，正常停止重启23 PASS，SIGKILL 隔离 Server 重启23 PASS；17块复用9、补发4194304字节、SHA256一致。证据 .test-artifacts/network-bulk-persistent-20261130/{restart,crash}.log，完整 Server build/vet PASS。15分钟窗口，32MiB限制，磁盘明文依赖私有目录权限，无断电/公网/生产部署或推送。
 
 2026-11-30：发送端磁盘流式快照，真实32MiB边界65块（TCP33/QUIC32），多文件内容/名称与 SHA256 校验、SIGKILL重启续传及优先级回归25 PASS；证据 .test-artifacts/network-bulk-persistent-20261130/stream.log，build/vet PASS。未扩大32MiB边界或改变接收最终内存重组；未生产部署/推送。
+
+2026-11-30：接收端磁盘流式物化，最终29 PASS（stream-in-final.log），前序25 PASS；冲突测试业务29项通过但Provider子进程导致临时清理失败，隔离进程组复验exit0。证据 .test-artifacts/network-bulk-stream-in-20261130/，build/vet PASS；32MiB仍保留，未生产部署/推送。

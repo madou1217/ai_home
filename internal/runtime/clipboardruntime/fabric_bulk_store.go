@@ -2,8 +2,11 @@ package clipboardruntime
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,7 +21,10 @@ const bulkRetention = 15 * time.Minute
 
 // The caller owns the exclusive Fabric identity-directory lease for the full
 // lifetime of this database. Plaintext chunks are local private cache data.
-type BulkReceiver struct{ db *sql.DB }
+type BulkReceiver struct {
+	db   *sql.DB
+	root string
+}
 
 func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
 	info, e := os.Lstat(root)
@@ -82,7 +88,7 @@ func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &BulkReceiver{db: db}
+	r := &BulkReceiver{db: db, root: root}
 	if e = r.prune(ctx); e != nil {
 		return nil, e
 	}
@@ -187,13 +193,27 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		return ack, e
 	}
 	if count == (h.Total+bulkChunk-1)/bulkChunk {
-		// Assemble only the final bounded package; intermediate chunks remain on
-		// disk. Validate stored bytes again before passing to history ingestion.
+		// Stream verified chunks into an unnamed private spool, then ingest.
+		// No whole-file buffer is needed for file packages.
 		rows, e := tx.QueryContext(ctx, "SELECT idx,sha,data FROM bulk_chunks WHERE peer=? AND epoch=? AND digest=? ORDER BY idx", k.Peer, k.Epoch, k.Digest)
 		if e != nil {
 			return ack, e
 		}
-		combined := make([]byte, 0, h.Total)
+		spool, e := os.CreateTemp(r.root, "bulk-in-*.tmp")
+		if e != nil {
+			rows.Close()
+			return ack, e
+		}
+		defer spool.Close()
+		if e = os.Remove(spool.Name()); e != nil {
+			rows.Close()
+			spool.Close()
+			_ = os.Remove(spool.Name())
+			return ack, e
+		}
+		digest := sha256.New()
+		out := io.MultiWriter(spool, digest)
+		written := 0
 		index := 0
 		for rows.Next() {
 			var i int
@@ -203,11 +223,19 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 				rows.Close()
 				return ack, e
 			}
-			if i != index || len(part) != min(bulkChunk, h.Total-i*bulkChunk) || sha256HexBytes(part) != sha || len(part) > h.Total-len(combined) {
+			if i != index || len(part) != min(bulkChunk, h.Total-i*bulkChunk) || sha256HexBytes(part) != sha || len(part) > h.Total-written {
 				rows.Close()
 				return ack, ErrSyncSHAMismatch
 			}
-			combined = append(combined, part...)
+			n, e := out.Write(part)
+			if e != nil || n != len(part) {
+				rows.Close()
+				if e == nil {
+					e = io.ErrShortWrite
+				}
+				return ack, e
+			}
+			written += n
 			index++
 		}
 		e = rows.Err()
@@ -215,7 +243,7 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		if e != nil {
 			return ack, e
 		}
-		if index != count || len(combined) != h.Total || sha256HexBytes(combined) != h.Digest {
+		if index != count || written != h.Total || hex.EncodeToString(digest.Sum(nil)) != h.Digest {
 			return ack, ErrSyncSHAMismatch
 		}
 		if e = ctx.Err(); e != nil {
@@ -223,7 +251,10 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		}
 		// History and cache use separate databases. If a crash occurs between
 		// ingest and commit, a fresh confirmed retry is deduplicated by history.
-		if e = ingestBulk(ctx, s, k.Peer, combined); e != nil {
+		if _, e = spool.Seek(0, io.SeekStart); e != nil {
+			return ack, e
+		}
+		if e = ingestBulk(ctx, s, k.Peer, spool, h.Total); e != nil {
 			return ack, e
 		}
 		if _, e = tx.ExecContext(ctx, "UPDATE bulk_chunks SET data=NULL WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest); e != nil {

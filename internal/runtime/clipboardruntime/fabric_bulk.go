@@ -233,16 +233,24 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string) (resu
 	keep = true
 	return &bulkSource{file: spool, size: 4 + len(meta) + total, digest: hex.EncodeToString(digest.Sum(nil))}, nil
 }
-func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw []byte) error {
-	if len(raw) < 5 {
+func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io.Reader, total int) error {
+	if total < 5 {
 		return clipboard.ErrInvalidInput
 	}
-	size := int(binary.BigEndian.Uint32(raw[:4]))
-	if size <= 0 || size > 8188 || size > len(raw)-4 {
+	var prefix [4]byte
+	if _, e := io.ReadFull(raw, prefix[:]); e != nil {
+		return e
+	}
+	size := int(binary.BigEndian.Uint32(prefix[:]))
+	if size <= 0 || size > 8188 || size > total-4 {
 		return clipboard.ErrInvalidInput
+	}
+	meta := make([]byte, size)
+	if _, e := io.ReadFull(raw, meta); e != nil {
+		return e
 	}
 	var m bulkManifest
-	dec := json.NewDecoder(bytes.NewReader(raw[4 : 4+size]))
+	dec := json.NewDecoder(bytes.NewReader(meta))
 	dec.DisallowUnknownFields()
 	if e := dec.Decode(&m); e != nil {
 		return e
@@ -251,49 +259,54 @@ func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw []
 	if dec.Decode(&extra) != io.EOF {
 		return clipboard.ErrInvalidInput
 	}
-	raw = raw[4+size:]
-	if len(raw) == 0 || len(raw) > bulkMax {
+	payload := total - 4 - size
+	if payload <= 0 || payload > bulkMax {
 		return clipboard.ErrItemTooLarge
 	}
-	input := clipboard.IngestInput{Kind: m.Kind, SourceDevice: string(peer), SourceApp: "aih-fabric", SyncedAtMs: time.Now().UnixMilli()}
 	switch m.Kind {
 	case clipboard.KindImage:
-		if len(m.Members) != 0 || len(raw) > clipboard.MaxImageBytes {
+		if len(m.Members) != 0 || payload > clipboard.MaxImageBytes {
 			return clipboard.ErrInvalidInput
 		}
-		cfg, format, e := image.DecodeConfig(bytes.NewReader(raw))
+		data := make([]byte, payload)
+		if _, e := io.ReadFull(raw, data); e != nil {
+			return e
+		}
+		cfg, format, e := image.DecodeConfig(bytes.NewReader(data))
 		if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > clipboard.MaxImagePixels {
 			return clipboard.ErrInvalidInput
 		}
 		switch format {
 		case "png", "jpeg", "gif", "webp":
-			input.MIME = "image/" + format
 		default:
 			return clipboard.ErrInvalidInput
 		}
-		input.Data = raw
+		_, e = s.Ingest(ctx, clipboard.IngestInput{Kind: m.Kind, MIME: "image/" + format, Data: data, SourceDevice: string(peer), SourceApp: "aih-fabric", SyncedAtMs: time.Now().UnixMilli()})
+		return e
 	case clipboard.KindFile:
 		if len(m.Members) == 0 || len(m.Members) > 32 {
 			return clipboard.ErrInvalidInput
 		}
 		used := map[string]bool{}
+		members := make([]clipboard.StreamMember, 0, len(m.Members))
+		remaining := payload
 		for _, v := range m.Members {
 			key := strings.ToLower(v.Name)
-			if !portableName(v.Name) || used[key] || v.Size < 0 || v.Size > len(raw) {
+			if !portableName(v.Name) || used[key] || v.Size < 0 || v.Size > remaining {
 				return clipboard.ErrInvalidInput
 			}
 			used[key] = true
-			input.FilePayload = append(input.FilePayload, clipboard.MaterializedFile{Name: v.Name, Data: raw[:v.Size]})
-			raw = raw[v.Size:]
+			remaining -= v.Size
+			members = append(members, clipboard.StreamMember{Name: v.Name, Size: int64(v.Size)})
 		}
-		if len(raw) != 0 {
+		if remaining != 0 {
 			return clipboard.ErrInvalidInput
 		}
+		_, e := s.IngestFileStream(ctx, members, raw, string(peer))
+		return e
 	default:
 		return clipboard.ErrInvalidKind
 	}
-	_, e := s.Ingest(ctx, input)
-	return e
 }
 
 type bulkKey struct {

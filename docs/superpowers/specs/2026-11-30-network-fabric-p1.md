@@ -171,3 +171,8 @@
 ## P4/P5 发送端磁盘流式分块
 - 文件内容通过 128KiB 复制缓冲写入 Fabric 私有目录内 0600 临时 spool，写入载荷前 unlink，文件描述符关闭或进程退出释放，不留下正常可见明文临时文件；非加密磁盘擦除保障。先获取并校验普通文件句柄、固定 manifest、逐文件流式 BLAKE3 与原历史 package identity 一致，且整体 SHA256 在写入时计算；内容改变/长度不一致则拒绝拨号。每条 lane 用独立 512KiB 缓冲及 ReadAt 读取同一固定快照。保持现有 wire format、持久续传及 QoS；图片仍有8MiB有界内存，接收端最终重组仍为32MiB有界内存。适用于当前 Darwin/Linux Fabric 独占目录，不声称 Windows 或超过32MiB。
 - 实际双 Server 25 PASS（stream.log）：32MiB真实随机文件65块（TCP33/QUIC32），物化 SHA256 一致；多文件名及实际内容一致；发送活跃时无命名 spool 文件；真实 UDP 故障和隔离 Server SIGKILL 重启后仍复用9/17块，仅补发4194304字节，文本优先、图片、撤销及关闭回归通过。完整 Server build/scoped vet PASS；同一物理 Mac，未生产部署、未推送；独立 reviewer 不可用，self-review/plan-check。
+
+## P4/P5 接收端磁盘流式物化
+- SQLite 顺序读取单块、逐块校验、整包 SHA256 流式写入先 unlink 的私有 spool，完成整包验证后才解析 manifest。文件走新 IngestFileStream/MaterializeStream，不再构造整包 []byte 或 FilePayload；图片仍在8MiB边界内。文件成员精确长度、portable filename、BLAKE3，128KiB复制缓冲，私有暂存目录内 O_EXCL 写入及文件 Sync，内容身份由本地计算，目录 rename 后校验已有/发布的文件集合及哈希，最后写历史。旧 archive/MaterializeFiles 路径不改。已有目标符号链接、冲突内容、不同成员名称/集合均拒绝，不覆盖原内容。相同内容不同文件名在旧身份算法下可能冲突，需要明确处理，不自动重命名。
+- 仍限制32MiB、最多32成员。磁盘明文依赖本地权限，暂存目录在正常成功/失败时清理；若在最终物化期间强制退出，命名 stage 或已发布未入库目录可能遗留，暂未实现启动清扫/跨库原子提交或断电验证。旧服务与本地同权限进程不属于不可信远程威胁边界。
+- 真实双 Server：stream-in.log 25 PASS；stream-in-conflict.log 29业务检查通过但测试 Provider 子进程写入导致临时目录清理失败，退出1；隔离进程组清理后 stream-in-final.log 29 PASS，exit0。32MiB 65块 TCP33/QUIC32，真实文件/多成员校验，符号链接/本地冲突拒绝、无历史记录、正常失败清理、显式重试缺块复用，SIGKILL重启续传与优先级、图片、撤销回归。完整 Server build/scoped vet PASS。无独立 reviewer，self-review/plan-check；未生产部署/推送。

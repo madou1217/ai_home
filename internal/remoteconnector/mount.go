@@ -30,7 +30,8 @@ type MountPathRequest struct {
 }
 type MountMetadata struct {
 	RemoteFSMetadata
-	Identity string `json:"identity"`
+	Identity  string `json:"identity"`
+	ChangedNS int64  `json:"changedNs,omitempty"`
 }
 type MountDirEntry struct {
 	Name string `json:"name"`

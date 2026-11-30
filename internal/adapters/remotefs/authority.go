@@ -82,7 +82,7 @@ func (a *Authority) validateRoot(ctx context.Context) error {
 	return nil
 }
 func mountMetadata(info os.FileInfo) p.MountMetadata {
-	return p.MountMetadata{RemoteFSMetadata: metadata(info), Identity: fileIdentity(info)}
+	return p.MountMetadata{RemoteFSMetadata: metadata(info), Identity: fileIdentity(info), ChangedNS: changeTimeNS(info)}
 }
 func (a *Authority) lookup(req p.MountPathRequest) (os.FileInfo, error) {
 	if !validPath(req.Path) {
@@ -182,7 +182,7 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 	if err != nil {
 		return result, err
 	}
-	if metadata(before) != metadata(after) {
+	if mountMetadata(before) != mountMetadata(after) {
 		return result, p.NewProtocolError(p.CodeVersionConflict, "directory changed during enumeration")
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -355,7 +355,7 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		if metadata(before) != metadata(after) {
+		if mountMetadata(before) != mountMetadata(after) {
 			return nil, p.NewProtocolError(p.CodeVersionConflict, "file changed during read")
 		}
 		if err := ctx.Err(); err != nil {

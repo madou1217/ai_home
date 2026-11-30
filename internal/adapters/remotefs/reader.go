@@ -97,7 +97,7 @@ func Read(ctx context.Context, rootPath string, request remoteconnector.RemoteFS
 	if err != nil {
 		return result, err
 	}
-	if metadata(info) != metadata(after) {
+	if mountMetadata(info) != mountMetadata(after) {
 		return result, remoteconnector.NewProtocolError(remoteconnector.CodeVersionConflict, "file changed during positional read")
 	}
 	result.Data = data[:n]

@@ -96,6 +96,10 @@ func fillAttr(out *fuse.Attr, m p.MountMetadata) {
 	out.Mtimensec = uint32(max(0, m.ModifiedNS%int64(time.Second)))
 	out.Ctime = out.Mtime
 	out.Ctimensec = out.Mtimensec
+	if m.ChangedNS != 0 {
+		out.Ctime = uint64(max(0, m.ChangedNS/int64(time.Second)))
+		out.Ctimensec = uint32(max(0, m.ChangedNS%int64(time.Second)))
+	}
 	out.Nlink = 1
 	if m.Kind == "directory" {
 		out.Nlink = 2

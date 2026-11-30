@@ -3,7 +3,7 @@
 Date: 2026-11-29
 Status: Phase 1 read RPC and Phase 2 read-only FUSE implementation live-verified on
 Mac + AWS. Native AGY read, production supervisor, low-latency optimization and
-write-plane acceptance remain open. Phase 3 durable intent journal foundation is
+write-plane acceptance remain open. Phase 3 durable journal and authority-local mutation primitives are
 implemented and live-verified; no write RPC or writable mount is exposed.
 
 ## Invariants
@@ -148,7 +148,61 @@ read is claimed. Test logs are under .test-artifacts/remote-workspace-v2/
   Evidence: .test-artifacts/remote-workspace-v2/journal-live.log.
 - No remote write permission, write RPC, or writable FUSE mount enabled.
 
+### Authority-local mutation primitives (implemented, 2026-11-30)
+
+- Explicit Mutator opens a pinned root and a private, persistent journal outside
+  the exported tree. Ancestor identity checks handle APFS case aliases.
+  It is not registered with Connector RPC or FUSE. No remote write grant exists.
+- Eight typed operations: exclusive create, mkdir, positional write, truncate,
+  fsync, no-replace rename, regular-file unlink, empty-directory rmdir.
+  Create/mkdir sync object and parent; write/truncate sync descriptor;
+  namespace changes sync affected parent directories before terminal outcome.
+  macOS rename uses RENAME_EXCL, Linux uses RENAME_NOREPLACE. No fallback to
+  overwrite rename. Symlink unlink and replacement rename are unsupported.
+- Parent/object identity and size/mode/mtime/ctime are checked. Write/truncate
+  rejects multi-linked files and uses non-following final opens. ctime is
+  also carried through the mount read metadata. A same-size local edit with
+  restored mtime was detected in live APFS testing.
+- Each request has a canonical UUID and typed fingerprint. Persisted terminal
+  outcomes replay without issuing a filesystem call; ambiguous results and
+  outstanding intent prevent all subsequent mutation admission. Separate
+  SQLite evidence records path, destination, parent identities, expected
+  metadata, offset, length, mode/size and optional data SHA-256, not raw bytes.
+- Outcome persistence after filesystem side effects uses a bounded detached
+  context; if persistence fails, the Mutator refuses further writes. Read-only
+  InspectUnresolved returns actual source/destination observations, including
+  a bounded range digest for writes, and leaves the journal/write gate intact.
+  Matching bytes cannot establish causality; no automatic reconciliation.
+- True APFS live evidence: create/mkdir/write/truncate/fsync; stale version,
+  restored mtime, hardlink, symlink and traversal checks; cross-directory
+  rename preserves inode; destination conflict preserves both files;
+  nonempty rmdir rejects; unlink/rmdir pass; terminal replays after reopen
+  do not resurrect files or overwrite newer edits. A separate child process
+  persisted intent, wrote and fsynced an actual file, then exited without
+  Finish. On reopen the pending inspection found the correct digest,
+  blocked a fresh write and detected a subsequent local edit. This exercise
+  targets the journal/inspection crash boundary, not a fault injection
+  within Mutator.Execute itself. Existing read and journal regressions passed.
+- Logs: .test-artifacts/remote-workspace-v2/mutation-live.log and
+  recovery-inspect-live.log. macOS build and Linux ARM64 cross-build passed;
+  Windows read path compiled. No production service was changed.
+
 ### Remaining mutation implementation
+
+- The current prototype is authority-local and path-oriented. True remote
+  writable handle lifecycle, FUSE callbacks, separately negotiated write grant,
+  per-mount identity/leases and reconnect recovery are still required.
+- Same-user local processes can change directories/files between a precheck
+  and a syscall; POSIX has no general compare-and-unlink primitive. The
+  current checks are not an atomic concurrency guarantee. Namespace operations
+  must stay disabled remotely until a coordinated conflict policy is accepted.
+- Replacement rename (editor atomic save), chmod, symlink operations, exact
+  POSIX hardlink/inode behavior, explicit audited operator reconciliation,
+  journal growth/retention, mount ownership and production crash/power-loss
+  semantics remain incomplete. No claim of physical power-loss durability:
+  current tests cover process failure after fsync, not device power failure.
+- The next integration must not let a writable mount silently fall back to
+  path-based stale writes or ignore an unresolved operation.
 
 Implement create/write/truncate/rename/unlink/mkdir/rmdir, fsync, chmod and
 required handle semantics. Start with write-through, no offline writeback.

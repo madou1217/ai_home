@@ -25,12 +25,13 @@ import (
 type State string
 
 const (
-	Intent     State = "intent"
-	Committed  State = "committed"
-	Rejected   State = "rejected"
-	Ambiguous  State = "ambiguous"
-	maxPayload       = 4 << 20
-	maxResult        = 64 << 10
+	Intent      State = "intent"
+	Committed   State = "committed"
+	Rejected    State = "rejected"
+	Ambiguous   State = "ambiguous"
+	maxPayload        = 4 << 20
+	maxResult         = 64 << 10
+	maxEvidence       = 16 << 10
 )
 
 var (
@@ -50,6 +51,7 @@ type Outcome struct {
 	Operation string
 	State     State
 	Result    json.RawMessage
+	Evidence  json.RawMessage
 }
 type Ticket struct {
 	id          string
@@ -133,6 +135,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE TABLE IF NOT EXISTS journal_scope (singleton INTEGER PRIMARY KEY CHECK(singleton=1), workspace TEXT NOT NULL, authority TEXT NOT NULL, version INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
+		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
 			tx.Rollback()
@@ -182,6 +185,20 @@ func fingerprint(operation string, payload any) (string, error) {
 // replay returns the original outcome, never another execution ticket. Any
 // unresolved intent or ambiguous outcome blocks admission of different writes.
 func (j *Journal) Begin(ctx context.Context, id, operation string, payload any) (Decision, error) {
+	return j.BeginWithEvidence(ctx, id, operation, payload, nil)
+}
+
+// BeginWithEvidence atomically records bounded, caller-sanitized recovery
+// facts alongside an intent. Evidence must never contain raw file content,
+// credentials or host absolute paths.
+func (j *Journal) BeginWithEvidence(ctx context.Context, id, operation string, payload, evidence any) (Decision, error) {
+	evidenceJSON, err := json.Marshal(evidence)
+	if err != nil {
+		return Decision{}, err
+	}
+	if len(evidenceJSON) > maxEvidence {
+		return Decision{}, errors.New("mutation recovery evidence exceeds limit")
+	}
 	var decision Decision
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed == uuid.Nil || parsed.String() != id {
@@ -199,7 +216,7 @@ func (j *Journal) Begin(ctx context.Context, id, operation string, payload any) 
 	var recordedFingerprint string
 	var out Outcome
 	out.ID = id
-	err = tx.QueryRowContext(ctx, "SELECT operation,fingerprint,state,result FROM operations WHERE id=?", id).Scan(&out.Operation, &recordedFingerprint, &out.State, &out.Result)
+	err = tx.QueryRowContext(ctx, "SELECT o.operation,o.fingerprint,o.state,o.result,COALESCE(e.evidence,CAST('null' AS BLOB)) FROM operations o LEFT JOIN operation_evidence e ON e.id=o.id WHERE o.id=?", id).Scan(&out.Operation, &recordedFingerprint, &out.State, &out.Result, &out.Evidence)
 	switch {
 	case err == nil:
 		if recordedFingerprint != digest || out.Operation != operation {
@@ -227,10 +244,13 @@ func (j *Journal) Begin(ctx context.Context, id, operation string, payload any) 
 	if _, err = tx.ExecContext(ctx, "INSERT INTO operations(id,operation,fingerprint,state,result,created_ns,updated_ns) VALUES(?,?,?,?,?,?,?)", id, operation, digest, Intent, []byte("null"), now, now); err != nil {
 		return decision, err
 	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO operation_evidence(id,evidence) VALUES(?,?)", id, evidenceJSON); err != nil {
+		return decision, err
+	}
 	if err = tx.Commit(); err != nil {
 		return decision, err
 	}
-	return Decision{Execute: true, Ticket: Ticket{id: id, fingerprint: digest, workspace: j.workspace, authority: j.authority}, Outcome: Outcome{ID: id, Operation: operation, State: Intent}}, nil
+	return Decision{Execute: true, Ticket: Ticket{id: id, fingerprint: digest, workspace: j.workspace, authority: j.authority}, Outcome: Outcome{ID: id, Operation: operation, State: Intent, Evidence: evidenceJSON}}, nil
 }
 
 // Finish must be called after the actual operation reaches a known outcome.
@@ -265,7 +285,7 @@ func (j *Journal) Finish(ctx context.Context, ticket Ticket, state State, result
 }
 func (j *Journal) Get(ctx context.Context, id string) (Outcome, error) {
 	out := Outcome{ID: id}
-	err := j.db.QueryRowContext(ctx, "SELECT operation,state,result FROM operations WHERE id=?", id).Scan(&out.Operation, &out.State, &out.Result)
+	err := j.db.QueryRowContext(ctx, "SELECT o.operation,o.state,o.result,COALESCE(e.evidence,CAST('null' AS BLOB)) FROM operations o LEFT JOIN operation_evidence e ON e.id=o.id WHERE o.id=?", id).Scan(&out.Operation, &out.State, &out.Result, &out.Evidence)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("read mutation outcome: %w", err)
 	}

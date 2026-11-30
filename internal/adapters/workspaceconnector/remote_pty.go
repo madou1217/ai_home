@@ -23,18 +23,20 @@ const ptyInputLimit = p.PTYInputLimit
 // ptyPlane belongs to Supervise, not a WebSocket session. Reconnecting
 // preserves the terminal and output cursor while a process restart does not.
 type ptyPlane struct {
-	mu       sync.Mutex
-	scope    string
-	log      *journal.Journal
-	service  *terminalsession.Service
-	items    map[string]*remotePTY
-	closed   bool
-	isolated bool
+	mu           sync.Mutex
+	scope        string
+	rootIdentity string
+	log          *journal.Journal
+	service      *terminalsession.Service
+	items        map[string]*remotePTY
+	closed       bool
+	isolated     bool
 }
 type remotePTY struct {
 	mu          sync.Mutex
 	inputMu     sync.Mutex
 	id          string
+	owned       *p.PTYOpenRequest
 	created     time.Time
 	finished    time.Time
 	incomplete  bool
@@ -49,6 +51,7 @@ type remotePTY struct {
 	inputSeq    uint64
 	inputDigest [32]byte
 	inputFailed bool
+	closing     bool
 }
 
 func newPTYPlane(isolated bool) *ptyPlane {
@@ -84,7 +87,7 @@ func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root, rootPath
 		}
 	}
 	t.service = terminalsession.NewService(starter, terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})
-	t.log, t.scope = log, scope
+	t.log, t.scope, t.rootIdentity = log, scope, root
 	return nil
 }
 func (t *ptyPlane) Close() {
@@ -95,6 +98,16 @@ func (t *ptyPlane) Close() {
 	}
 	t.closed = true
 	if t.service != nil {
+		// Preserve proof before the service removes its session objects.
+		for _, item := range t.items {
+			if item.owned != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if t.closeConfirmed(ctx, item) == nil {
+					_ = t.log.SealOwnedPTY(ctx, item.owned.ID, *item.owned, true)
+				}
+				cancel()
+			}
+		}
 		t.service.Shutdown()
 	}
 	if t.log != nil {
@@ -132,7 +145,7 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 		} else if f.Type == terminalsession.FrameExit {
 			r.exited = true
 			r.exitCode = f.ExitCode
-			r.confirmed = f.Reason == "exit" || f.Reason == "output_incomplete"
+			r.confirmed = r.confirmed || f.Reason == "exit" || f.Reason == "output_incomplete"
 			r.finished = time.Now()
 			if f.Reason != "exit" {
 				r.incomplete = true
@@ -163,10 +176,10 @@ func validPTYSize(rows, cols uint16) bool {
 }
 func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *approvalManager, op string, r p.PTYOpenRequest) (p.PTYOpenResult, error) {
 	var out p.PTYOpenResult
-	if op != p.OperationPTYOpen && op != p.OperationPTYOpenIsolated {
+	if op != p.OperationPTYOpen && op != p.OperationPTYOpenIsolated && op != p.OperationPTYOpenOwned {
 		return out, p.NewProtocolError(p.CodeUnsupportedOperation, "unknown PTY open operation")
 	}
-	if op == p.OperationPTYOpenIsolated && !t.isolated {
+	if (op == p.OperationPTYOpenIsolated || op == p.OperationPTYOpenOwned) && !t.isolated {
 		return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "isolated PTY required; no downgrade")
 	}
 	if err := validateExec(r.RemoteExecStartRequest); err != nil {
@@ -186,6 +199,20 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	if t.closed || t.log == nil {
 		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "PTY supervisor closed")
 	}
+	if op == p.OperationPTYOpenOwned {
+		if r.AuthorityJournal != t.log.Instance() {
+			return out, p.NewProtocolError(p.CodeVersionConflict, "PTY journal identity differs")
+		}
+		sealed, _, err := t.log.PTYTerminated(ctx, r.ID, r)
+		if err != nil {
+			return out, execJournalError(err)
+		}
+		if sealed {
+			return out, p.NewProtocolError(p.CodeRemoteExecCancelled, "PTY launch durably closed")
+		}
+	} else if r.AuthorityJournal != "" {
+		return out, p.NewProtocolError(p.CodeInvalidPayload, "owned PTY requires versioned operation")
+	}
 	if item, found, err := t.log.Lookup(ctx, r.ID, op, r); err != nil {
 		return out, execJournalError(err)
 	} else if found {
@@ -200,6 +227,11 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 		expired := s.confirmed && s.exited && !s.finished.IsZero() && time.Since(s.finished) > time.Minute
 		s.mu.Unlock()
 		if expired {
+			if s.owned != nil {
+				if err := t.log.SealOwnedPTY(ctx, id, *s.owned, true); err != nil {
+					continue
+				}
+			}
 			_ = t.service.Kill(s.id)
 			delete(t.items, id)
 		}
@@ -212,7 +244,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 		return out, err
 	}
 	prefix := "RemotePTY argv: "
-	if op == p.OperationPTYOpenIsolated {
+	if op == p.OperationPTYOpenIsolated || op == p.OperationPTYOpenOwned {
 		prefix = "RemotePTY isolated argv: "
 	}
 	if err = approvals.Require(prefix+string(raw), r.Cwd, approval); err != nil {
@@ -235,22 +267,39 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY launch failed")
 	}
+	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
+	if op == p.OperationPTYOpenOwned {
+		copy := r
+		item.owned = &copy
+	}
+	t.items[r.ID] = item
 	sub, err := t.service.Subscribe(snap.ID, 256)
 	if err != nil {
 		killCtx, killCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = t.service.KillConfirmed(killCtx, snap.ID)
+		if t.closeConfirmed(killCtx, item) == nil {
+			item.mu.Lock()
+			item.exited = true
+			item.exitCode = -1
+			item.finished = time.Now()
+			item.mu.Unlock()
+		}
 		killCancel()
 		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
+		item.mu.Lock()
+		confirmed := item.confirmed
+		item.mu.Unlock()
+		if item.owned != nil && confirmed {
+			_ = t.log.SealOwnedPTY(finish, r.ID, r, true)
+		}
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY output unavailable")
 	}
-	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
 	out.ID = r.ID
 	out.Isolated = t.isolated
 	t.items[out.ID] = item
 	// Publish the timer before starting the pump. Natural exit cancels it;
 	// the absolute deadline remains independent of reconnect and polling.
 	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { t.stopPTY(item) })
-	go item.pump(sub, func() { t.stopPTY(item) })
+	go func() { item.pump(sub, func() { t.stopPTY(item) }); t.recordOwnedExit(item) }()
 	if err = t.log.Finish(finish, d.Ticket, journal.Committed, out); err != nil {
 		t.stopPTY(item)
 		return p.PTYOpenResult{}, execJournalError(err)
@@ -322,6 +371,12 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
 	digest := sha256.Sum256(r.Data)
+	s.mu.Lock()
+	closing := s.closing || s.confirmed
+	s.mu.Unlock()
+	if closing {
+		return p.NewProtocolError(p.CodeStaleHandle, "PTY closing")
+	}
 	if s.inputFailed {
 		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY input outcome uncertain")
 	}
@@ -354,7 +409,15 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 }
 func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *approvalManager, req p.Message) (any, error) {
 	switch req.Operation {
-	case p.OperationPTYOpen, p.OperationPTYOpenIsolated:
+	case p.OperationPTYInspectOwned:
+		return t.ownedIdentity()
+	case p.OperationPTYCancelOwned:
+		var r p.PTYOpenRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.cancelOwned(ctx, r)
+	case p.OperationPTYOpen, p.OperationPTYOpenOwned, p.OperationPTYOpenIsolated:
 		var r p.PTYOpenRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
@@ -384,6 +447,14 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 		if err != nil {
 			return nil, err
 		}
+		s.inputMu.Lock()
+		defer s.inputMu.Unlock()
+		s.mu.Lock()
+		closing := s.closing || s.confirmed
+		s.mu.Unlock()
+		if closing {
+			return nil, p.NewProtocolError(p.CodeStaleHandle, "PTY closing")
+		}
 		_, err = t.service.Resize(s.id, pty.Size{Rows: r.Rows, Cols: r.Cols})
 		return struct{}{}, err
 	case p.OperationPTYClose:
@@ -394,6 +465,10 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 		s, err := t.find(r.ID)
 		if err != nil {
 			return nil, err
+		}
+		if s.owned != nil {
+			_, err = t.cancelOwned(ctx, *s.owned)
+			return struct{}{}, err
 		}
 		return struct{}{}, t.closeConfirmed(ctx, s)
 	default:
@@ -412,6 +487,7 @@ func (t *ptyPlane) closeConfirmed(ctx context.Context, s *remotePTY) error {
 		s.mu.Unlock()
 		return nil
 	}
+	s.closing = true
 	s.incomplete = true
 	s.signal()
 	s.mu.Unlock()

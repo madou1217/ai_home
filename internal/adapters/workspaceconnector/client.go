@@ -705,9 +705,11 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		if connector.config.ptyLifetime == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY not granted")
 		}
-		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
-		if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
-			return nil, remoteFSError(err)
+		if request.Operation != remoteconnector.OperationPTYCancelOwned {
+			raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+			if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
+				return nil, remoteFSError(err)
+			}
 		}
 		return connector.config.ptyLifetime.dispatch(ctx, connector.fs, connector.approvals, request)
 	}

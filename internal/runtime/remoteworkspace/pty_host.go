@@ -13,21 +13,31 @@ import (
 
 const authorityPTYLimit = 4
 
+type ptyOwnership interface {
+	RecordPTY(p.PTYOpenRequest) error
+	ForgetPTY(string) error
+}
+
 // AuthorityPTYHost owns a set of isolated terminals for one trusted
 // harness supervisor. The returned object is the identity, not a
 // provider-supplied ID. Never forward arbitrary IDs to the authority.
 type AuthorityPTYHost struct {
-	host      *AuthorityTerminalHost
-	rpc       PTYRPC
-	ctx       context.Context
-	cancel    context.CancelFunc
-	admission sync.Mutex
-	mu        sync.Mutex
-	items     map[*AuthorityPTY]struct{}
+	host                              *AuthorityTerminalHost
+	rpc                               PTYRPC
+	ctx                               context.Context
+	cancel                            context.CancelFunc
+	admission                         sync.Mutex
+	mu                                sync.Mutex
+	items                             map[*AuthorityPTY]struct{}
+	ownership                         ptyOwnership
+	ptyJournal                        string
+	ownershipMu                       sync.Mutex
+	ownershipFailed, ownershipRetired bool
 }
 type AuthorityPTY struct {
 	owner                    *AuthorityPTYHost
 	ref                      p.PTYRef
+	request                  p.PTYOpenRequest
 	ctx                      context.Context
 	cancel                   context.CancelFunc
 	readMu, inputMu, closeMu sync.Mutex
@@ -93,13 +103,35 @@ func (h *AuthorityPTYHost) openPrepared(ctx context.Context, r p.RemoteExecStart
 	if err := scoped.Err(); err != nil {
 		return nil, err
 	}
+	h.ownershipMu.Lock()
+	if h.ownershipFailed || h.ownershipRetired {
+		h.ownershipMu.Unlock()
+		return nil, errors.New("PTY ownership unavailable")
+	}
+	h.ownershipMu.Unlock()
 	h.mu.Lock()
 	if len(h.items) >= authorityPTYLimit {
 		h.mu.Unlock()
 		return nil, p.NewProtocolError(p.CodeMountLimit, "owned PTY limit")
 	}
+	if h.ptyJournal != "" {
+		r.AuthorityJournal = h.ptyJournal
+	}
+	request := p.PTYOpenRequest{RemoteExecStartRequest: r, Rows: size.Rows, Cols: size.Cols}
+	if h.ownership != nil {
+		h.ownershipMu.Lock()
+		err := h.ownership.RecordPTY(request)
+		if err != nil {
+			h.ownershipFailed = true
+		}
+		h.ownershipMu.Unlock()
+		if err != nil {
+			h.mu.Unlock()
+			return nil, err
+		}
+	}
 	lifetime, cancel := context.WithCancel(h.ctx)
-	s := &AuthorityPTY{owner: h, ref: p.PTYRef{ID: r.ID}, ctx: lifetime, cancel: cancel}
+	s := &AuthorityPTY{owner: h, ref: p.PTYRef{ID: r.ID}, request: request, ctx: lifetime, cancel: cancel}
 	h.items[s] = struct{}{}
 	h.mu.Unlock()
 	maybeLaunched, err := h.openRPC(scoped, r, size)
@@ -111,7 +143,7 @@ func (h *AuthorityPTYHost) openPrepared(ctx context.Context, r p.RemoteExecStart
 	}
 	// The launch UUID is allocated before dispatch. An uncertain launch
 	// remains owned, even when the caller never receives its handle.
-	if !maybeLaunched {
+	if !maybeLaunched && h.ownership == nil {
 		cancel()
 		h.forget(s)
 		return nil, err
@@ -230,7 +262,25 @@ func (s *AuthorityPTY) Close(ctx context.Context) error {
 	// An unavailable/stale response is not a confirmed process exit.
 	// Retain this exact object for cleanup retries; never open another
 	// terminal in its place.
-	if err := s.owner.call(ctx, p.OperationPTYClose, s.ref, nil); err != nil {
+	if s.request.AuthorityJournal != "" {
+		if err := s.owner.cancelOwned(ctx, s.request); err != nil {
+			return err
+		}
+		h := s.owner
+		h.ownershipMu.Lock()
+		if h.ownershipRetired || h.ownership == nil {
+			h.ownershipMu.Unlock()
+			return errors.New("PTY ownership store retired; recover on restart")
+		}
+		err := h.ownership.ForgetPTY(s.ref.ID)
+		if err != nil {
+			h.ownershipFailed = true
+		}
+		h.ownershipMu.Unlock()
+		if err != nil {
+			return err
+		}
+	} else if err := s.owner.call(ctx, p.OperationPTYClose, s.ref, nil); err != nil {
 		return err
 	}
 	s.confirmed = true
@@ -253,6 +303,9 @@ func (h *AuthorityPTYHost) Close(ctx context.Context) error {
 	for _, s := range items {
 		err = errors.Join(err, s.Close(ctx))
 	}
+	h.ownershipMu.Lock()
+	h.ownershipRetired = true
+	h.ownershipMu.Unlock()
 	return err
 }
 

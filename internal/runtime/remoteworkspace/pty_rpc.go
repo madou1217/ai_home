@@ -20,7 +20,7 @@ type PTYRPC interface {
 
 func (h *AuthorityPTYHost) call(ctx context.Context, op string, in, out any) error {
 	switch op {
-	case p.OperationPTYOpenIsolated, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
+	case p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYOpenIsolated, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
 	default:
 		return errors.New("operation outside isolated authority PTY")
 	}
@@ -55,6 +55,10 @@ func (h *AuthorityPTYHost) openRPC(ctx context.Context, r p.RemoteExecStartReque
 	ref := p.PTYRef{ID: r.ID}
 	req := p.PTYOpenRequest{RemoteExecStartRequest: r, Rows: size.Rows, Cols: size.Cols}
 	var out p.PTYOpenResult
+	op := p.OperationPTYOpenIsolated
+	if r.AuthorityJournal != "" {
+		op = p.OperationPTYOpenOwned
+	}
 	// Serialize human approval with normal command launch. A one-use
 	// approval binds exact argv, size, request identity and lifetime.
 	h.host.mu.Lock()
@@ -65,7 +69,7 @@ func (h *AuthorityPTYHost) openRPC(ctx context.Context, r p.RemoteExecStartReque
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	err := h.call(ctx, p.OperationPTYOpenIsolated, req, &out)
+	err := h.call(ctx, op, req, &out)
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
 		var list p.ListApprovalsResult
 		if err = h.host.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
@@ -97,7 +101,7 @@ func (h *AuthorityPTYHost) openRPC(ctx context.Context, r p.RemoteExecStartReque
 			return false, p.NewProtocolError(p.CodeApprovalDenied, "isolated PTY denied")
 		}
 		req.ApprovalID = approval.ID
-		err = h.call(ctx, p.OperationPTYOpenIsolated, req, &out)
+		err = h.call(ctx, op, req, &out)
 	}
 	if err != nil {
 		return !definitePTYRejection(err), err
@@ -115,4 +119,18 @@ func definitePTYRejection(err error) bool {
 	default:
 		return false
 	}
+}
+
+// A durable close may also fence an unadmitted launch. In both cases the
+// authority must prove the exact request can never start again.
+func (h *AuthorityPTYHost) cancelOwned(ctx context.Context, r p.PTYOpenRequest) error {
+	r.ApprovalID = ""
+	var result p.RemoteExecCancelResult
+	if err := h.call(ctx, p.OperationPTYCancelOwned, r, &result); err != nil {
+		return err
+	}
+	if result.ID != r.ID || (result.State != p.RemoteExecLaunchCancelled && result.State != p.RemoteExecTerminationConfirmed) {
+		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "invalid owned PTY cancellation proof")
+	}
+	return nil
 }

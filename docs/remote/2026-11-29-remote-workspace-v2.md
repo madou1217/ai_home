@@ -1521,3 +1521,50 @@ build passed at shared tree ef03cea8. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1042Z/exec-ownership-final-build.log`.
 Scoped source review and compilation fallback; independent review and
 runtime validation remain open. No production deployment or soak.
+
+### 2026-11-30 — journal-bound durable interactive terminal ownership
+
+NativeWorkspace now shares its exclusive private execution-state lock
+between structured jobs and isolated PTY ownership. Separate per-launch
+receipts bind the workspace, Connector, root identity, PTY Journal
+instance, original argv, cwd, duration and terminal dimensions. They
+are published and fsynced before any launch RPC, with no approval ID
+or terminal input/output persisted. At most four PTY receipts are
+admitted. Storage failure blocks new PTY admission; unresolved
+receipts survive a failed cleanup. Treat original argv as sensitive.
+Legacy embedding without the private state retains its in-memory mode.
+
+The versioned inspect_owned, open_owned and cancel_owned PTY RPCs
+require an isolated authority and exact journal binding. The authority
+serializes cancellation against launch. If absent, the journal inserts
+a rejected launch tombstone and closure seal atomically, even when a
+different operation is unresolved. If admitted, only a confirmed direct
+process exit for the exact live owned handle permits a termination
+seal. Preserve the original launch outcome; an exact closure seal
+exempts only the matching owned PTY intent from the unresolved gate.
+The seal is written on natural exit, explicit cancellation, confirmed
+shutdown and before retention pruning. A failed seal is not proof.
+Repeated cancellation returns the durable original closure state.
+A closed UUID cannot be relaunched. Subscribe failure retains the
+exact handle until termination can be confirmed. Close and input
+ordering reject further input after closing; resize is serialized
+with input. Cancellation can operate after root path loss.
+
+Default launch refuses previous unresolved PTY receipts even when
+the new adapter does not request PTY capability. Explicit --recover-jobs
+with isolated PTY capability cleans up exact recorded requests before
+starting a new harness; for the current AGY CLI enable --agent-pty.
+Unknown or replaced journal, missing live handle without durable seal,
+or failed termination proof blocks recovery and retains the record.
+This is cleanup, not shell reattachment or replay of terminal input.
+Authority death between actual exit and seal commit can still leave
+an unresolved receipt. macOS direct-process reaping is not proof of
+all detached descendant termination. Existing Windows sandbox gate
+remains closed. State is cooperative same-UID protection, not an
+adversarial OS boundary. No runtime, process launch, deployment or
+soak test was performed.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper compiled at shared tree b995371b. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1102Z/pty-ownership-final-build.log`.
+Scoped self-review and compile fallback; independent review unavailable.

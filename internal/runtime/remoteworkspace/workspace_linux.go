@@ -116,8 +116,17 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		if e == nil {
 			e = terminals.attachExecOwnership(ctx, cfg.ExecStateDir, view.ConnectorID, endpoint.RootIdentity, cfg.RecoverJobs)
 		}
+		if e == nil {
+			e = attachPTYOwnership(ctx, terminals, ptys, cfg.RecoverJobs)
+		}
 		if e != nil {
 			cancel()
+			// Do not issue implicit recovery after failed admission.
+			// No adapter has been started. Retain records and release lock.
+			if terminals.ownership != nil {
+				e = errors.Join(e, terminals.ownership.Close())
+				terminals.ownership = nil
+			}
 			return nil, errors.Join(e, server.Unmount())
 		}
 	}

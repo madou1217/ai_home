@@ -6,6 +6,9 @@ const (
 	CapabilityRemotePTY      = "workspace.remote_pty.experimental.v1"
 	OperationPTYOpen         = "workspace.remote_pty.open"
 	OperationPTYOpenIsolated = "workspace.remote_pty.open_isolated"
+	OperationPTYInspectOwned = "workspace.remote_pty.inspect_owned.v1"
+	OperationPTYOpenOwned    = "workspace.remote_pty.open_owned.v1"
+	OperationPTYCancelOwned  = "workspace.remote_pty.cancel_owned.v1"
 	OperationPTYRead         = "workspace.remote_pty.read"
 	OperationPTYInput        = "workspace.remote_pty.input"
 	OperationPTYResize       = "workspace.remote_pty.resize"
@@ -14,7 +17,7 @@ const (
 
 func IsPTYOperation(op string) bool {
 	switch op {
-	case OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return true
 	}
 	return false

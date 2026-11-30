@@ -75,7 +75,7 @@ func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root, rootPath
 	if err != nil {
 		return err
 	}
-	var starter pty.Starter = pty.NewStarter()
+	var starter pty.Starter = pty.NewNativeStarter()
 	if t.isolated {
 		starter, err = newIsolatedPTYStarter(rootPath, root, stateDir)
 		if err != nil {
@@ -132,7 +132,7 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 		} else if f.Type == terminalsession.FrameExit {
 			r.exited = true
 			r.exitCode = f.ExitCode
-			r.confirmed = f.Reason == "exit"
+			r.confirmed = f.Reason == "exit" || f.Reason == "output_incomplete"
 			r.finished = time.Now()
 			if f.Reason != "exit" {
 				r.incomplete = true
@@ -427,5 +427,5 @@ func (t *ptyPlane) closeConfirmed(ctx context.Context, s *remotePTY) error {
 		}
 		return nil
 	}
-	return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY direct process termination not confirmed")
+	return p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY process termination not confirmed")
 }

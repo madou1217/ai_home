@@ -1116,3 +1116,39 @@ passed at c196b64f shared tree. Logs/hashes:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/hub-predispatch-build.log`.
 Scoped self-review and compilation fallback; independent review unavailable.
 No runtime, restart, deployment or soak acceptance.
+
+### 2026-11-30 — Windows native ConPTY process-family foundation
+
+Added a distinct native workspace PTY starter; the existing general-purpose
+PTY backend remains unchanged. Windows creates a private unnamed Job Object
+with KILL_ON_JOB_CLOSE and a 64-process cap, no breakaway flags. CreateProcess
+uses STARTUPINFOEX pseudoconsole and creation-time JOB_LIST attributes
+together, initially suspended. No process starts without job assignment;
+failure refuses launch. On root exit or cancellation, terminate remaining
+job members and query ActiveProcesses before reporting family exit.
+No PID from disk is signalled. A dedicated output drain avoids the documented
+pre-24H2 ClosePseudoConsole pipe deadlock, with bounded buffering and explicit
+incomplete transcript on overflow. A family-proof failure is carried through
+terminalsession exit/replay and KillConfirmed as termination_unconfirmed,
+not normal exit. Output loss is separately output_incomplete.
+
+Job objects are lifetime/resource containment, not file, credential, token
+or network isolation. Windows native remote command and PTY capability
+remain disabled by Connector/CLI admission pending a separate enforceable
+Windows authority sandbox. The new backend is selected by native PTY plane
+when admitted; this commit does not enable an unrestricted execution path.
+Windows 10 1809+ ConPTY and compatible nested jobs required. The real Win10
+guest and Windows host still need actual CreateProcess, console drain,
+descendant cleanup, cancellation and crash verification. No arbitrary
+same-user/administrator security claim or universal cross-process sandbox.
+
+Microsoft references:
+https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute
+https://learn.microsoft.com/en-us/windows/console/closepseudoconsole
+https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+passed at shared tree 5849426d; evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0919Z/native-windows-pty-final-build.log`.
+Scoped self-review and compilation fallback; independent review unavailable.
+No runtime tests, production activation or soak.

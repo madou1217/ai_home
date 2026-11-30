@@ -164,18 +164,20 @@ type Service struct {
 }
 
 type session struct {
-	processDone chan struct{}
-	id          string
-	key         string
-	terminal    pty.Session
-	path        string
-	dir         string
-	cols        uint16
-	rows        uint16
-	durable     bool
-	persistent  bool
-	status      Status
-	exitCode    int
+	processDone    chan struct{}
+	terminationErr error
+	exitReason     string
+	id             string
+	key            string
+	terminal       pty.Session
+	path           string
+	dir            string
+	cols           uint16
+	rows           uint16
+	durable        bool
+	persistent     bool
+	status         Status
+	exitCode       int
 
 	createdAt    time.Time
 	lastActivity time.Time
@@ -447,7 +449,9 @@ func (service *Service) KillConfirmed(ctx context.Context, ref string) error {
 	}
 	select {
 	case <-done:
-		return nil
+		service.mu.Lock()
+		defer service.mu.Unlock()
+		return found.terminationErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -485,7 +489,11 @@ func (service *Service) Subscribe(ref string, queue int) (*Subscription, error) 
 		frames <- Frame{Type: FrameOutput, Data: service.replayLocked(found), ByteOffset: found.outputEnd - int64(found.bufferBytes), CursorValid: !found.durable}
 	}
 	if found.status == StatusExited {
-		frames <- Frame{Type: FrameExit, ExitCode: found.exitCode, Reason: "exit"}
+		reason := found.exitReason
+		if reason == "" {
+			reason = "exit"
+		}
+		frames <- Frame{Type: FrameExit, ExitCode: found.exitCode, Reason: reason}
 		subscription.closed = true
 		close(frames)
 		return subscription, nil
@@ -593,17 +601,28 @@ func (service *Service) pump(found *session) {
 		}
 	}
 	waitErr := found.terminal.Wait()
-	service.finish(found, exitCodeOf(waitErr))
+	service.finish(found, waitErr)
 }
 
-func (service *Service) finish(found *session, code int) {
+func (service *Service) finish(found *session, waitErr error) {
 	service.mu.Lock()
+	code := exitCodeOf(waitErr)
+	reason := "exit"
+	if errors.Is(waitErr, pty.ErrTerminationUnconfirmed) {
+		found.terminationErr = waitErr
+		reason = "termination_unconfirmed"
+		code = -1
+	} else if errors.Is(waitErr, pty.ErrOutputIncomplete) {
+		reason = "output_incomplete"
+		code = -1
+	}
 	if found.status == StatusRunning {
+		found.exitReason = reason
 		found.status = StatusExited
 		found.exitCode = code
 		found.finishedAt = service.options.Now()
 		found.lastActivity = found.finishedAt
-		service.broadcastExitLocked(found, Frame{Type: FrameExit, ExitCode: code, Reason: "exit"})
+		service.broadcastExitLocked(found, Frame{Type: FrameExit, ExitCode: code, Reason: reason})
 	}
 	service.mu.Unlock()
 	_ = found.terminal.Close()

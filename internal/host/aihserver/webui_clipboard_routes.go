@@ -148,7 +148,8 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		}
 	}
 	// Enforce retention on startup: short-lived/CLI-only hosts never hit the hourly tick.
-	if pruneCtx, cancel := context.WithTimeout(ctx, 15*time.Second); true {
+	{
+		pruneCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		_, _ = service.Prune(pruneCtx)
 		cancel()
 	}

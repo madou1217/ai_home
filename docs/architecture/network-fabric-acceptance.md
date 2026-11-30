@@ -75,3 +75,7 @@
 
 
 - LAN adapter / probe-lan：Mac en1 /24 实际私有地址监听与接口绑定 TCP + mTLS challenge 成功，另有三项拒绝检查，共 4 PASS（lan-check.log，race）。短时隔离 listener 已关闭；无系统网络配置变更。LAN 自动发现及两台物理设备验收仍开放。完整 CLI build、Go Vet 通过，self-review/plan-check，不部署或 push。
+
+
+## 2026-11-30：Server 生命周期与管理 API
+实际 AIH Server opt-in 接入，默认关闭。两个隔离 Server 真机本地运行完成 12 项 PASS，证据 .test-artifacts/network-fabric-server-20261130/server-probe.log；完整 aih-server/aih build、宿主及相关包 go vet 通过。初次 vet 报既有 clipboard prune if true 控制流告警，改为等价块后复查通过。仅 loopback probe/private TCP 管理范围，不声称 Overlay/业务层生产或远端验收；未修改生产配置、未部署、不 push。独立 reviewer 不可用，采用 scoped self-review/plan-check。

@@ -150,7 +150,11 @@ func run(
 	defer func() { _ = proxyPool.Close() }()
 	go outboundproxy.Watch(ctx, proxyPool, config.aiHomeDir, config.proxyURL, 0)
 	desktopOwner, _ := runtime.lookupEnv("AIH_DESKTOP_TRANSLATION_OWNER")
+	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
+	fabricListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_PROBE_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
+		EnableNetworkFabric:        fabricEnabled == "1",
+		NetworkFabricProbeListen:   fabricListen,
 		AIHomeDir:                  config.aiHomeDir,
 		ProxyPool:                  proxyPool,
 		NodeBaseURL:                config.nodeBaseURL,

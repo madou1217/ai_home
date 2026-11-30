@@ -28,3 +28,5 @@ P2 Tailscale/WireGuard adapter 和 CLI 显式操作入口已落地，真实 Mac 
 P4 周期性明确候选健康探针与 probe-watch CLI 已实现并实测两周期；生产调度器、跨进程健康存储、动态拓扑、Multipath/QoS 待实施。
 
 P2 LAN 显式接口/源地址/同前缀约束和实际本机私有地址认证探针 4 项 PASS；LAN 自动发现、跨设备验证、Windows 接口绑定仍待实施/验收。
+
+P1 正式 Server opt-in 生命周期、受限管理 API、两个实际 Server 进程 12 项 PASS；仍未部署，业务服务及 WebUI/overlay resolver 需继续。

@@ -108,3 +108,15 @@ func (r *Registry) List(target network.NodeID, service network.ServiceID) []netw
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
 }
+
+// Snapshot returns registered candidates, never inferred connectivity.
+func (r *Registry) Snapshot() []network.Candidate {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	result := make([]network.Candidate, 0, len(r.paths))
+	for _, c := range r.paths {
+		result = append(result, c)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}

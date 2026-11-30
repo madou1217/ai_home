@@ -82,3 +82,9 @@
 - LAN adapter 使用明确批准的本机非 loopback interface/source IP；检查源地址确实属于该接口、目标在该地址的实际前缀内，再绑定 OS socket 到接口及源地址，核对实际本地/远端地址。禁止普通 TCP fallback。lan-interface 只证明同前缀及接口约束，不证明物理 LAN 直连、不等于 P2P 或自动发现；仍要求 Fabric mTLS 与 service scope。
 - Darwin/Linux 复用接口绑定实现，其他系统拒绝。CLI path-add-overlay ... lan / probe-lan <path-id> <interface> <source-ip> 提供显式操作；没有新增自动发现广播或生产 listener。
 - 实际 Mac en1 /24 私有地址上的临时双节点独立身份与实际 TCP + mTLS challenge 通过，loopback、off-subnet、direct-p2p mode 负例也通过，4 项 PASS（lan-check.log，race）。此为本机地址上的真实通信，不是两台物理设备同 LAN 验收。完整 CLI build、聚焦 go vet / compile 通过。
+
+## P1 AIH Server opt-in 生命周期与管理面
+- AIH_NETWORK_FABRIC_ENABLED=1 显式启用；AIH_NETWORK_FABRIC_PROBE_LISTEN 可为空或字面 loopback IP:port。默认不打开 identity store、不监听、不挂路由。Server composition 独占 store/manager/registry/dialer，完成装配后启动 probe listener；关闭先取消请求、关闭监听、等待 handler 与 probe workers，再 close manager/store。不改变现有业务路由。
+- /v1/management/network-fabric/{snapshot,pair-begin,pair-confirm,revoke,path-add,path-remove,probe}：复用 Management Key，拒绝 Client Key、非字面 loopback RemoteAddr/Host 及常见代理头；无 /v0 alias。必须确保反代不转发此前缀（loopback 本身不证明无代理）。管理面只授予 fabric-probe 服务，不接受远端 transport credentials 或任意 service 激活；path-add/probe 仅私有/loopback TCP 地址，拒绝公网与 link-local。8 并发管理请求，8 KiB JSON，20s 请求处理上下文。无私钥输出。
+- 实际编译 aih-server 和 aih，使用两个独立临时 HOME/AIH_HOME_DIR 的真实 Server 进程测试 12 项 PASS：禁用、鉴权与代理拒绝、独立身份、lease、配对、路径、mTLS challenge、撤销、graceful close、重启、CLI 接管。日志 .test-artifacts/network-fabric-server-20261130/server-probe.log。修复 clipboard startup prune 的 vet 控制流误报（保留相同调用与 cancel 语义）。Go Vet 宿主及相关包通过。
+- 未部署；尚无跨设备 listener、业务迁移、overlay 自动 resolver、生产 WebUI、分布式撤销及管理员隧道验收。旧 offline CLI 在 Server 独占时必须拒绝；使用管理接口进行在线操作。

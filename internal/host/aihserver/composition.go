@@ -177,6 +177,7 @@ type serverHandlers struct {
 	webuiAccounts http.Handler
 	// webuiRoutes 是 WebUI 管理面的全部路由（各能力自己声明，router 统一挂载）。
 	webuiRoutes        []webuiRoute
+	fabricManagement   http.Handler
 	desktopTranslation *desktoptranslation.Service
 	// webUIChat 是聊天轮次入口：管理前缀与浏览器 /v0/webui/chat/* 均由 Go 应答。
 	webUIChat http.Handler
@@ -229,6 +230,18 @@ type serverAccountRuntime interface {
 func New(ctx context.Context, options Options) (*Server, error) {
 	if err := validateOptions(options); err != nil {
 		return nil, err
+	}
+	fabric, err := openFabric(ctx, options)
+	if err != nil {
+		return nil, fmt.Errorf("network fabric: %w", err)
+	}
+	fabricTransferred := false
+	if fabric != nil {
+		defer func() {
+			if !fabricTransferred {
+				_ = fabric.Close()
+			}
+		}()
 	}
 	// 失败命中环形缓冲是进程级诊断面：所有推理入口共享同一次安装。
 	failureprovenance.Install()
@@ -495,6 +508,11 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	resources = append(resources, clientVersions, outcomeRecorder, usageProjection, store, writerLease)
 	projectionTransferred = true
 	leaseTransferred = true
+	if fabric != nil {
+		handlers.fabricManagement = newFabricManagementHandler(fabric, webuiAccountsAuthorizer)
+		resources = append([]io.Closer{fabric}, resources...)
+		fabricTransferred = true
+	}
 	rootHandler := withManagementBrowserAccess(handlers.metrics.Middleware(newRouter(handlers)))
 	// CodeBuddy 网关档的 models.json 投影：账号/模型写请求后防抖刷新，
 	// 启动后先做一次初始刷新，周期对账兜底漏事件。
@@ -507,6 +525,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	resources = append(resources, startServerWarmups(ctx, rootHandler, handlers.warmupDeps, options.ManagementKey))
 	server := newServer(rootHandler, resources, options, streams)
 	server.desktopTranslation = handlers.desktopTranslation
+	if fabric != nil {
+		fabric.start()
+	}
 	return server, nil
 }
 

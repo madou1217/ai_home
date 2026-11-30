@@ -212,6 +212,10 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	if busy {
 		return result, fmt.Errorf("暂不安装：%s；请结束任务后重试或预约稍后安装", why)
 	}
+	// Resolve desktop runtime dependencies before stopping or replacing any service.
+	if err = ensureLauncherRuntime(ctx, o, build); err != nil {
+		return result, err
+	}
 	if err = checkSpace(o); err != nil {
 		return result, err
 	}

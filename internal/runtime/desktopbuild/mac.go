@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/desktopversion"
 )
 
 //go:embed Info.plist.tmpl
@@ -57,12 +59,18 @@ var macSources = []string{
 }
 
 func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error) {
+	if _, err := os.Stat(filepath.Join(opts.RepoRoot, "BUILD_INFO.json")); err == nil {
+		return packagedMac(ctx, opts)
+	} else if !os.IsNotExist(err) {
+		return LaunchSpec{}, err
+	}
+
 	version, build := macVersion(ctx, opts.RepoRoot)
 	agent := "<true/>"
 	if opts.Mode == "full-app" {
 		agent = "<false/>"
 	}
-	plist := []byte(strings.NewReplacer("{{VERSION}}", xmlText(version), "{{BUILD}}", xmlText(build), "{{AGENT}}", agent).Replace(macInfoPlist))
+	plist := []byte(strings.NewReplacer("{{VERSION}}", xmlText(version), "{{BUILD}}", xmlText(build), "{{AGENT}}", agent, "{{DESKTOP_KEY}}", xmlText(desktopversion.IdentityFromRoots(opts.RepoRoot).Key)).Replace(macInfoPlist))
 	logo, err := os.ReadFile(filepath.Join(opts.RepoRoot, "assets", "brand", "ai-home-app-icon.png"))
 	if err != nil {
 		return LaunchSpec{}, fmt.Errorf("desktop_icon_missing: %w", err)
@@ -75,6 +83,16 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 		}
 		parts = append(parts, content)
 	}
+	porcelainFiles := []string{"index.html", "fonts/Inter.ttf", "fonts/NotoSansSC.ttf", "fonts/Inter-OFL.txt", "fonts/NotoSansSC-OFL.txt"}
+	porcelainData := make([][]byte, 0, len(porcelainFiles))
+	for _, name := range porcelainFiles {
+		data, err := os.ReadFile(filepath.Join(opts.RepoRoot, "assets", "launcher", "porcelain", filepath.FromSlash(name)))
+		if err != nil {
+			return LaunchSpec{}, fmt.Errorf("launcher_porcelain_asset_missing: %s: %w", name, err)
+		}
+		porcelainData = append(porcelainData, data)
+		parts = append(parts, []byte(name), data)
+	}
 	fingerprint := hashBytes(parts...)
 	app := filepath.Join(root, "AIH Translation.app")
 	binaryRel := filepath.Join("Contents", "MacOS", "aih-translation")
@@ -82,6 +100,9 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 	logoRel := filepath.Join("Contents", "Resources", "ai-home-app-icon.png")
 	iconRel := filepath.Join("Contents", "Resources", "AppIcon.icns")
 	files := []string{binaryRel, plistRel, logoRel, iconRel, filepath.Join("Contents", "_CodeSignature", "CodeResources")}
+	for _, name := range porcelainFiles {
+		files = append(files, filepath.Join("Contents", "Resources", "launcher-porcelain", filepath.FromSlash(name)))
+	}
 	stampPath := filepath.Join(root, ".mac-go-build.json")
 	if !cachedArtifactAt(app, stampPath, fingerprint, files...) {
 		stageRoot, err := os.MkdirTemp(root, ".mac-build-")
@@ -112,7 +133,7 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 			arch = "x86_64"
 		}
 		args = append(args, "-target", arch+"-apple-macosx12.0", "-module-cache-path", filepath.Join(stageRoot, "swift-cache"), "-framework", "AppKit", "-framework", "ApplicationServices", "-framework", "QuartzCore", "-framework", "PDFKit", "-framework", "AVFoundation", "-framework", "AVKit", "-framework", "WebKit", "-lsqlite3")
-		if _, err := runTool(ctx, 2*time.Minute, opts.RepoRoot, nil, "/usr/bin/xcrun", args...); err != nil {
+		if _, err := runTool(ctx, 5*time.Minute, opts.RepoRoot, nil, "/usr/bin/xcrun", args...); err != nil {
 			return LaunchSpec{}, err
 		}
 		if err := os.WriteFile(filepath.Join(stage, plistRel), plist, 0o600); err != nil {
@@ -120,6 +141,15 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 		}
 		if err := os.WriteFile(filepath.Join(stage, logoRel), logo, 0o600); err != nil {
 			return LaunchSpec{}, err
+		}
+		for i, name := range porcelainFiles {
+			dest := filepath.Join(stage, "Contents", "Resources", "launcher-porcelain", filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+				return LaunchSpec{}, err
+			}
+			if err := os.WriteFile(dest, porcelainData[i], 0o600); err != nil {
+				return LaunchSpec{}, err
+			}
 		}
 		if err := buildMacIcon(ctx, stageRoot, filepath.Join(stage, logoRel), filepath.Join(stage, iconRel)); err != nil {
 			return LaunchSpec{}, err

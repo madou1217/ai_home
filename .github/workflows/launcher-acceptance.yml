@@ -1,0 +1,138 @@
+name: launcher-acceptance
+
+on:
+  push:
+    branches: ['acceptance/launcher-*']
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Commit or branch to validate without publishing a release
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    name: Native desktop ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+            family: linux
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+            family: linux
+            arch: arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+            family: macos
+            arch: x64
+          - runner: macos-15
+            target: darwin-arm64
+            family: macos
+            arch: arm64
+          - runner: windows-2025
+            target: win32-x64
+            family: windows
+            arch: x64
+          - runner: windows-11-arm
+            target: win32-arm64
+            family: windows
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-dotnet@v4
+        if: matrix.family == 'windows'
+        with:
+          dotnet-version: 8.0.x
+      - name: Record exact source and native architecture
+        shell: bash
+        run: |
+          mkdir -p .test-artifacts/launcher-ci
+          git rev-parse HEAD | tee .test-artifacts/launcher-ci/source.txt
+          node -p "JSON.stringify({platform:process.platform,arch:process.arch,runner:process.env.RUNNER_NAME})" | tee .test-artifacts/launcher-ci/runner.json
+          node -e "if(process.arch !== '${{ matrix.arch }}') process.exit(1)"
+      - name: Install Linux native desktop dependencies
+        if: matrix.family == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjson-glib-dev libgdk-pixbuf-2.0-dev libx11-dev xvfb xauth dbus-x11 openbox x11-utils xdotool python3-gi python3-cairo gir1.2-gtk-4.0 imagemagick x11-xserver-utils xserver-xorg-core xserver-xorg-video-dummy fonts-noto-cjk
+      - name: Build production native desktop
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/package/launcher-native.js ${{ matrix.target }} 2>&1 | tee .test-artifacts/launcher-ci/build.log
+      - name: Run real Linux lifecycle gate
+        if: matrix.family == 'linux'
+        run: |
+          set -o pipefail
+          CGO_ENABLED=0 go build -trimpath -o /tmp/aih-launcher-check ./cmd/aih
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- python3 scripts/package/verify-launcher-linux.py --cli /tmp/aih-launcher-check --native "bin/native/${{ matrix.target }}/aih-launch-ui" --arch "${{ matrix.arch }}" 2>&1 | tee .test-artifacts/launcher-ci/lifecycle.log
+      - name: Run Linux native tray acceptance
+        if: matrix.family == 'linux'
+        run: bash scripts/package/launcher-acceptance/linux/run.sh "bin/native/${{ matrix.target }}/aih-launch-ui" .test-artifacts/launcher-ci
+      - name: Run macOS production protocol and native AppKit acceptance
+        if: matrix.family == 'macos'
+        run: |
+          set -o pipefail
+          native="bin/native/${{ matrix.target }}/mac-desktop/AIH Translation.app/Contents/MacOS/aih-translation"
+          printf '%s\n' '{"version":1,"type":"hello"}' '{"version":1,"type":"shutdown"}' | env PATH=/nonexistent "$native" --protocol-only | tee .test-artifacts/launcher-ci/protocol.log
+          python3 -c 'import json,pathlib; rows=[json.loads(x) for x in pathlib.Path(".test-artifacts/launcher-ci/protocol.log").read_text().splitlines() if x.startswith("{")]; assert any(r.get("type")=="ready" for r in rows)'
+          bash scripts/package/launcher-acceptance/macos/run.sh .test-artifacts/launcher-ci
+      - name: Run Windows production protocol and native WinForms acceptance
+        if: matrix.family == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'bin/native/${{ matrix.target }}/aih-translation.exe'
+          $messages = @('{"version":1,"type":"hello"}','{"version":1,"type":"shutdown"}')
+          $output = $messages | & $exe --protocol-only
+          if ($LASTEXITCODE -ne 0) { throw "Native protocol exited $LASTEXITCODE" }
+          $output | Set-Content '.test-artifacts/launcher-ci/protocol.log'
+          $ready = @($output | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } | Where-Object type -eq 'ready')
+          if ($ready.Count -ne 1) { throw 'Missing native ready event' }
+          dotnet run --project scripts/package/launcher-acceptance/windows --configuration Release -- --label=ci-${{ matrix.target }} --output="$PWD/.test-artifacts/launcher-ci/windows"
+          if ($LASTEXITCODE -ne 0) { throw "Native UI acceptance failed $LASTEXITCODE" }
+          $evidence = Get-Content -Raw ".test-artifacts/launcher-ci/windows/acceptance.log"
+          Write-Output $evidence
+          if ($evidence -notmatch "PASS_COMPLETE_NATIVE_INTERACTIVE") { throw "Native acceptance did not complete" }
+      - name: Record artifact source fingerprint
+        if: always()
+        shell: bash
+        run: |
+          for manifest in bin/native/${{ matrix.target }}/*.launcher.json; do
+            if [ -f "$manifest" ]; then cp "$manifest" .test-artifacts/launcher-ci/; fi
+          done
+      - name: Keep native acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-acceptance-${{ matrix.target }}
+          path: .test-artifacts/launcher-ci
+          if-no-files-found: error
+          retention-days: 14

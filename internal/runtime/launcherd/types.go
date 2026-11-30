@@ -39,6 +39,7 @@ type Status struct {
 	Attached     bool   `json:"attached,omitempty"`
 	BinaryPath   string `json:"binaryPath,omitempty"`
 	PID          int    `json:"pid"`
+	Shortcut     string `json:"shortcut,omitempty"`
 	DesktopError string `json:"desktopError,omitempty"`
 	Autostart    bool   `json:"autostart"`
 }

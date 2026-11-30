@@ -43,6 +43,16 @@ internal static class Program
     private static void Main()
     {
         var rawArgs = Environment.GetCommandLineArgs();
+        if (rawArgs.Length == 3 && rawArgs[1] == "--launcher-icon-check")
+        {
+            using var icon = LauncherShellIcons.LoadAsync(rawArgs[2]).GetAwaiter().GetResult();
+            ProtocolIo.Output.WriteLine(JsonSerializer.Serialize(new {
+                type = "launcher-icon-check", ok = icon is not null,
+                width = icon?.Width ?? 0, height = icon?.Height ?? 0
+            }));
+            Environment.ExitCode = icon is null ? 1 : 0;
+            return;
+        }
         if (rawArgs.Contains("--protocol-only", StringComparer.OrdinalIgnoreCase))
         {
             TranslationProtocolOnly.Run();
@@ -55,6 +65,15 @@ internal static class Program
             || cliArgs.Contains("--preview", StringComparer.OrdinalIgnoreCase))
         {
             LumenStandaloneEntry.RunStandalone(cliArgs);
+            return;
+        }
+        using var helperLease = DesktopHelperLease.Acquire(rawArgs);
+        if (helperLease is null)
+        {
+            ProtocolIo.Output.WriteLine(JsonSerializer.Serialize(new {
+                version = 1, type = "error", code = "desktop_helper_singleton_rejected",
+                message = "同版本或较新桌面实例已运行，或交接未获批准", retryable = false
+            }));
             return;
         }
         ApplicationConfiguration.Initialize();
@@ -70,6 +89,8 @@ internal static class Program
         catch (InvalidOperationException) { }
         var fullApp = rawArgs.Contains("--full-app", StringComparer.OrdinalIgnoreCase);
         using var context = new TranslationApplicationContext(fullApp);
+        context.SetUpgradeState(helperLease.Restored);
+        helperLease.Monitor(context.SnapshotForUpgrade, context.RetireForUpgrade);
         _ = Task.Run(() => ReadInputAsync(context));
         Application.Run(context);
     }
@@ -185,6 +206,10 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private readonly HotKeyWindow hotKeyWindow;
     private readonly LowLevelLauncherHook launcherHook = new();
     private readonly LowLevelLauncherHook clipboardHook = new();
+    private NotifyIcon? launcherTrayIcon;
+    private Icon? launcherTrayGraphic;
+    private LauncherTrayPopover? launcherTrayPopover;
+    private bool userExiting;
     private NotifyIcon? clipboardTrayIcon;
     private Icon? clipboardTrayGraphic;
     private ToolStripMenuItem? trayPosBottomItem;
@@ -203,6 +228,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private string launcherOrigin = string.Empty;
     private string launcherKey = string.Empty;
     private bool launcherEnabled;
+    private DesktopHelperLease.State? restoredLauncher;
     private string clipboardShortcut = "Alt+V";
     private string clipboardOrigin = string.Empty;
     private string clipboardKey = string.Empty;
@@ -253,6 +279,35 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     }
 
     public bool IsFullApp => fullApp;
+    internal void SetUpgradeState(DesktopHelperLease.State? state) => restoredLauncher = state;
+
+    internal Task<DesktopHelperLease.State> SnapshotForUpgrade()
+    {
+        var done = new TaskCompletionSource<DesktopHelperLease.State>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try { window.BeginInvoke((Action)(() => done.TrySetResult(launcherWindow.SnapshotForUpgrade()))); }
+        catch { done.TrySetResult(new DesktopHelperLease.State(false, false, "")); }
+        return done.Task;
+    }
+
+    internal void RetireForUpgrade()
+    {
+        try
+        {
+            window.BeginInvoke((Action)(() =>
+            {
+                hotKeyWindow.Unregister(LauncherHotKeyId);
+                launcherHook.Uninstall();
+                launcherWindow.RetireForUpgrade(() =>
+                {
+                    Emit(new DesktopEvent { Version = 1, Type = "error", Code = "desktop_helper_superseded",
+                        Message = "已由较新桌面实例接管", Retryable = false });
+                    ExitThread();
+                });
+            }));
+        }
+        catch (InvalidOperationException) { }
+    }
+
 
     public void Post(string line)
     {
@@ -468,6 +523,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         var wantsAvailable = launcherEnabled && !string.IsNullOrWhiteSpace(launcherOrigin) && !string.IsNullOrWhiteSpace(launcherKey);
         if (!wantsAvailable)
         {
+            EnsureLauncherTray(false);
             StopLauncherSingletonRetry();
             return;
         }
@@ -536,6 +592,12 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
         launcherWindow.Configure(launcherOrigin, launcherKey, launcherShortcut, true);
         launcherWindow.WarmCatalog();
+        EnsureLauncherTray(true);
+        if (restoredLauncher is { } state)
+        {
+            restoredLauncher = null;
+            if (state.Visible) launcherWindow.ResumeAfterUpgrade(state.Query);
+        }
 
         if (hotKeyWindow.TryRegister(LauncherHotKeyId, launcherShortcut, OnLauncherHotKey, out var regErr))
         {
@@ -593,6 +655,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         }
 
         launcherWindow.Configure(launcherOrigin, launcherKey, launcherShortcut, false);
+        EnsureLauncherTray(false);
 
         if (!alreadyExists)
         {
@@ -735,6 +798,85 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         }
     }
 
+    // The launcher lives in the notification area; no console, no splash,
+    // no foreground activation until the user explicitly opens it.
+    private void EnsureLauncherTray(bool visible)
+    {
+        if (userExiting) return;
+        if (!visible)
+        {
+            launcherTrayPopover?.Dismiss();
+            if (launcherTrayIcon is not null) launcherTrayIcon.Visible = false;
+            return;
+        }
+        if (launcherTrayIcon is null)
+        {
+            launcherTrayGraphic = CreateLauncherTrayIcon();
+            launcherTrayPopover = new LauncherTrayPopover(
+                () => launcherWindow.ShowLauncher(), RequestUserExit);
+            launcherTrayIcon = new NotifyIcon { Text = "AI Home Launch", Icon = launcherTrayGraphic };
+            launcherTrayIcon.MouseUp += (_, e) =>
+            {
+                if (e.Button is MouseButtons.Left or MouseButtons.Right)
+                {
+                    Console.Error.WriteLine($"[aih tray] notification click: {e.Button}");
+                    launcherTrayPopover?.RequestToggle(Cursor.Position, launcherShortcut);
+                }
+            };
+        }
+        launcherTrayIcon.Visible = true;
+    }
+
+    private static Icon CreateLauncherTrayIcon()
+    {
+        // The same outlined A/roof mark used in the Porcelain header, drawn
+        // at notification-area scale against an opaque light rounded tile.
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var tile = new SolidBrush(Color.FromArgb(245, 248, 252));
+            using var path = new GraphicsPath();
+            path.AddArc(2, 2, 12, 12, 180, 90); path.AddArc(18, 2, 12, 12, 270, 90);
+            path.AddArc(18, 18, 12, 12, 0, 90); path.AddArc(2, 18, 12, 12, 90, 90);
+            path.CloseFigure(); g.FillPath(tile, path);
+            using var pen = new Pen(Color.FromArgb(64, 100, 159), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(pen, new[] { new PointF(7, 23), new PointF(16, 7), new PointF(25, 23) });
+            g.DrawLine(pen, 11, 23, 21, 23);
+            g.DrawLine(pen, 13, 19, 16, 14);
+        }
+        var hIcon = bmp.GetHicon();
+        try { using var temp = Icon.FromHandle(hIcon); return (Icon)temp.Clone(); }
+        finally { DestroyIcon(hIcon); }
+    }
+
+    private void DisposeLauncherTray()
+    {
+        if (launcherTrayIcon is not null)
+        {
+            launcherTrayIcon.Visible = false;
+            launcherTrayIcon.Dispose();
+            launcherTrayIcon = null;
+        }
+        launcherTrayPopover?.Dispose(); launcherTrayPopover = null;
+        launcherTrayGraphic?.Dispose(); launcherTrayGraphic = null;
+    }
+
+    private void RequestUserExit()
+    {
+        if (userExiting) return;
+        userExiting = true;
+        // Mark intentional shutdown before closing the protocol streams. The
+        // supervisor must not mistake a tray exit for a crash and respawn it.
+        Emit(new DesktopEvent { Version = 1, Type = "error", Code = "desktop_helper_user_exit",
+            Message = "用户从托盘退出桌面助手", Retryable = false });
+        DisposeLauncherTray();
+        hotKeyWindow.Unregister(LauncherHotKeyId);
+        launcherHook.Uninstall();
+        launcherWindow.RetireForUpgrade(ExitThread);
+    }
+
     private void EnsureClipboardTrayIcon(bool visible)
     {
         if (!visible)
@@ -843,6 +985,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     {
         if (lumenShutdownDone) return;
         lumenShutdownDone = true;
+        DisposeLauncherTray();
         clipboardHook.Dispose();
         if (clipboardTrayIcon is not null)
         {
@@ -2037,7 +2180,7 @@ internal sealed class LauncherWindow : Form
     private const int LogicalFooterHeight = 34;
     private const double CacheTtlSeconds = 300.0;
     private const double EnterDurationMs = 180.0;
-    private const double ExitDurationMs = 110.0;
+    private const double ExitDurationMs = 145.0;
     private const double StaggerStepMs = 12.0;
     private const double StaggerRowDurationMs = 140.0;
     private const double HighlightSlideDurationMs = 120.0;
@@ -2056,6 +2199,14 @@ internal sealed class LauncherWindow : Form
 
     private readonly HttpClient httpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
     private readonly LauncherSearchTextBox searchBox = new();
+    private LauncherPorcelainWebView? porcelain;
+    private bool porcelainFailed;
+    private bool porcelainOpening;
+    private bool retiringForUpgrade;
+    private string porcelainQuery = "";
+    private string? upgradeQuery;
+    private int porcelainWidth = 744;
+    private int porcelainHeight = 556;
     private readonly System.Windows.Forms.Timer animTimer = new() { Interval = 16 };
     private readonly System.Windows.Forms.Timer errorTimer = new() { Interval = 1800 };
     private readonly Stopwatch animClock = Stopwatch.StartNew();
@@ -2141,6 +2292,7 @@ internal sealed class LauncherWindow : Form
             errorTimer.Stop();
             statusMessage = string.Empty;
             statusIsError = false;
+            SendPorcelainStatus();
             Invalidate();
         };
 
@@ -2181,7 +2333,8 @@ internal sealed class LauncherWindow : Form
     {
         base.OnDpiChanged(e);
         EnsureFonts();
-        Size = new Size(S(LogicalWidth), S(LogicalHeight));
+        Size = new Size(S(porcelain is null ? LogicalWidth : porcelainWidth), S(porcelain is null ? LogicalHeight : porcelainHeight));
+        UpdatePorcelainRegion();
         LayoutSearchBox();
         SnapHighlightToSelection();
         Invalidate();
@@ -2261,6 +2414,7 @@ internal sealed class LauncherWindow : Form
             visibleResults.Clear();
             lastFetchedUtc = DateTime.MinValue;
             ClearIconCache();
+            porcelain?.SendCatalog(cachedApps);
         }
         if (!available)
         {
@@ -2275,6 +2429,7 @@ internal sealed class LauncherWindow : Form
     public void WarmCatalog()
     {
         if (!launcherAvailable) return;
+        EnsurePorcelain();
         if (cachedApps.Count == 0 || (DateTime.UtcNow - lastFetchedUtc).TotalSeconds > CacheTtlSeconds)
         {
             _ = RefreshCatalogAsync(force: false);
@@ -2295,12 +2450,15 @@ internal sealed class LauncherWindow : Form
 
     public void ShowLauncher()
     {
-        if (!IsAvailable) return;
+        if (!IsAvailable || retiringForUpgrade) return;
+        EnsurePorcelain();
+        if (porcelainFailed || porcelain is null) return;
         if (Visible && animPhase != AnimPhase.Hiding)
         {
             suppressDeactivateUntilUtc = DateTime.UtcNow.AddMilliseconds(240);
             ForceForeground();
-            searchBox.Focus();
+            if (porcelain is { Ready: true } renderer) { renderer.Focus(); renderer.Send(new { type = "focus" }); }
+            else if (porcelain is null) searchBox.Focus();
             return;
         }
         errorTimer.Stop();
@@ -2331,7 +2489,7 @@ internal sealed class LauncherWindow : Form
         searchBox.Text = string.Empty;
         searchBox.TextChanged += OnSearchTextChanged;
 
-        ApplyFilter(startStagger: false);
+        if (porcelain is null) ApplyFilter(startStagger: false);
 
         var needsRefresh = cachedApps.Count == 0 || (DateTime.UtcNow - lastFetchedUtc).TotalSeconds > CacheTtlSeconds;
         if (needsRefresh)
@@ -2339,8 +2497,8 @@ internal sealed class LauncherWindow : Form
             _ = RefreshCatalogAsync(force: false);
         }
 
-        Opacity = 0.0;
-        Location = new Point(Location.X, targetTop + S(10));
+        Opacity = porcelain is null ? 0.0 : 1.0;
+        Location = new Point(Location.X, targetTop + (porcelain is null ? S(10) : 0));
         suppressDeactivateUntilUtc = DateTime.UtcNow.AddMilliseconds(240);
 
         if (!Visible)
@@ -2348,6 +2506,13 @@ internal sealed class LauncherWindow : Form
             Show();
         }
         ForceForeground();
+        if (porcelain is not null)
+        {
+            animPhase = AnimPhase.Idle;
+            animTimer.Stop();
+            ShowPorcelain();
+            return;
+        }
         searchBox.Focus();
 
         var now = animClock.Elapsed.TotalMilliseconds;
@@ -2362,6 +2527,8 @@ internal sealed class LauncherWindow : Form
 
     public void HideImmediately()
     {
+        porcelainOpening = false;
+        porcelain?.Send(new { type = "hide" });
         searchBox.ResetComposition();
         animTimer.Stop();
         errorTimer.Stop();
@@ -2374,8 +2541,11 @@ internal sealed class LauncherWindow : Form
 
     private void HideAnimated(bool restoreFocus)
     {
+        if (retiringForUpgrade) return;
         if (!Visible || animPhase == AnimPhase.Hiding) return;
         errorTimer.Stop();
+        porcelainOpening = false;
+        porcelain?.Send(new { type = "hide" });
         pendingRestoreFocus = restoreFocus;
         animPhase = AnimPhase.Hiding;
         phaseStartMs = animClock.Elapsed.TotalMilliseconds;
@@ -2386,9 +2556,10 @@ internal sealed class LauncherWindow : Form
     private void PositionOnCursorScreen()
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-        var w = S(LogicalWidth);
-        var h = S(LogicalHeight);
+        var w = S(porcelain is null ? LogicalWidth : porcelainWidth);
+        var h = S(porcelain is null ? LogicalHeight : porcelainHeight);
         Size = new Size(w, h);
+        UpdatePorcelainRegion();
         var x = area.Left + Math.Max(0, (area.Width - w) / 2);
         var topInset = (int)Math.Round(area.Height * 0.18);
         var y = area.Top + topInset;
@@ -2404,6 +2575,7 @@ internal sealed class LauncherWindow : Form
         {
             statusMessage = "本机 Server 未连接";
             statusIsError = false;
+            SendPorcelainStatus();
             Invalidate();
             return;
         }
@@ -2415,6 +2587,7 @@ internal sealed class LauncherWindow : Form
         {
             statusMessage = "正在扫描应用…";
             statusIsError = false;
+            porcelain?.Send(new { type = "loading", active = true });
             Invalidate();
         }
 
@@ -2434,6 +2607,7 @@ internal sealed class LauncherWindow : Form
                 var errMsg = ExtractErrorMessage(body);
                 statusMessage = hadCached ? "刷新失败，已显示缓存" : $"加载失败（{(string.IsNullOrEmpty(errMsg) ? $"HTTP {(int)resp.StatusCode}" : errMsg)}）";
                 statusIsError = !hadCached;
+                SendPorcelainStatus();
                 Invalidate();
                 return;
             }
@@ -2443,19 +2617,175 @@ internal sealed class LauncherWindow : Form
             lastFetchedUtc = DateTime.UtcNow;
             statusMessage = string.Empty;
             statusIsError = false;
-            ApplyFilter(startStagger: !hadCached && Visible);
+            if (porcelain is not null)
+            {
+                porcelain.Send(new { type = "loading", active = false });
+                porcelain.SendCatalog(cachedApps);
+            }
+            else ApplyFilter(startStagger: !hadCached && Visible);
         }
         catch (Exception ex)
         {
             if (IsDisposed || gen != fetchGeneration) return;
             statusMessage = hadCached ? "刷新失败，已显示缓存" : $"加载失败：{ex.Message}";
             statusIsError = !hadCached;
+            SendPorcelainStatus();
             Invalidate();
         }
         finally
         {
             if (gen == fetchGeneration) isFetching = false;
+            TryResumeUpgrade();
         }
+    }
+
+    // MARK: Shared Porcelain renderer
+
+    private void EnsurePorcelain()
+    {
+        if (porcelain is not null || porcelainFailed || !launcherAvailable) return;
+        if (!IsHandleCreated) CreateHandle();
+        try
+        {
+            var view = new LauncherPorcelainWebView();
+            porcelain = view;
+            view.Message += OnPorcelainMessage;
+            view.Failed += OnPorcelainFailure;
+            searchBox.Visible = false;
+            BackColor = Color.FromArgb(244, 247, 251);
+            Controls.Add(view);
+            view.BringToFront();
+            UpdatePorcelainRegion();
+            _ = view.InitializeAsync();
+        }
+        catch (Exception ex) { OnPorcelainFailure("Porcelain 初始化失败：" + ex.Message); }
+    }
+
+    private void ShowPorcelain()
+    {
+        if (porcelain is not { Ready: true } view) return;
+        view.SendCatalog(cachedApps);
+        view.Send(new { type = "loading", active = isFetching });
+        if (upgradeQuery is { } query)
+        {
+            upgradeQuery = null;
+            view.Send(new { type = "handoff-in", query });
+        }
+        else view.Send(new { type = "show", layout = "focus" });
+        view.Focus();
+        view.Send(new { type = "focus" });
+    }
+
+    internal DesktopHelperLease.State SnapshotForUpgrade() =>
+        new(!retiringForUpgrade, Visible && animPhase != AnimPhase.Hiding && porcelain is { Ready: true },
+            porcelainQuery.Length <= 512 ? porcelainQuery : porcelainQuery[..512]);
+
+    internal void ResumeAfterUpgrade(string query)
+    {
+        upgradeQuery = query;
+        TryResumeUpgrade();
+    }
+
+    private void TryResumeUpgrade()
+    {
+        if (!IsDisposed && upgradeQuery is not null && IsAvailable &&
+            porcelain is { Ready: true } && lastFetchedUtc != DateTime.MinValue)
+            ShowLauncher();
+    }
+
+    internal void RetireForUpgrade(Action completed)
+    {
+        retiringForUpgrade = true;
+        if (!Visible || porcelain is not { Ready: true }) { completed(); return; }
+        porcelain.Send(new { type = "handoff-out" });
+        var timer = new System.Windows.Forms.Timer { Interval = 230 };
+        timer.Tick += (_, _) => { timer.Stop(); timer.Dispose(); base.Hide(); completed(); };
+        timer.Start();
+    }
+
+    private void SendPorcelainStatus() =>
+        porcelain?.Send(new { type = "status", message = statusMessage, error = statusIsError });
+
+    private void UpdatePorcelainRegion()
+    {
+        if (porcelain is null) return;
+        using var path = CreateRoundedRect(new RectangleF(0, 0, Width, Height), Sf(24));
+        var old = Region;
+        Region = new Region(path);
+        old?.Dispose();
+    }
+
+    private void OnPorcelainMessage(JsonElement msg)
+    {
+        if (porcelain is not { } view || !msg.TryGetProperty("type", out var value) || value.ValueKind != JsonValueKind.String) return;
+        if (retiringForUpgrade) return;
+        switch (value.GetString())
+        {
+            case "query-state":
+                if (msg.TryGetProperty("query", out var rawQuery) && rawQuery.ValueKind == JsonValueKind.String &&
+                    rawQuery.GetString() is { } query && query.Length <= 512) porcelainQuery = query;
+                break;
+            case "font-error":
+                OnPorcelainFailure("Porcelain 内置字体加载失败");
+                break;
+            case "ready":
+                if (Visible && animPhase != AnimPhase.Hiding) ShowPorcelain();
+                else TryResumeUpgrade();
+                break;
+            case "resize":
+                if (!msg.TryGetProperty("width", out var w) || !w.TryGetDouble(out double width) ||
+                    !msg.TryGetProperty("height", out var h) || !h.TryGetDouble(out double height) ||
+                    !double.IsFinite(width) || !double.IsFinite(height) ||
+                    width < 640 || width > 750 || height < 150 || height > 590) break;
+                porcelainWidth = (int)Math.Round(width);
+                porcelainHeight = (int)Math.Round(height);
+                if (Visible)
+                {
+                    int center = Left + Width / 2;
+                    Size = new Size(S(porcelainWidth), S(porcelainHeight));
+                    Left = center - Width / 2;
+                    UpdatePorcelainRegion();
+                }
+                break;
+            case "icons":
+                if (!msg.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() > 16) break;
+                foreach (var id in ids.EnumerateArray())
+                {
+                    if (id.ValueKind != JsonValueKind.String) continue;
+                    var app = cachedApps.FirstOrDefault(a => a.Id == id.GetString());
+                    if (app is null) continue;
+                    var bitmap = GetOrLoadIcon(app);
+                    if (bitmap is not null) view.SendIcon(app, bitmap);
+                }
+                break;
+            case "open":
+                if (!Visible || animPhase == AnimPhase.Hiding || porcelainOpening ||
+                    !msg.TryGetProperty("id", out var appId) || appId.ValueKind != JsonValueKind.String) break;
+                var selectedApp = cachedApps.FirstOrDefault(a => a.Id == appId.GetString());
+                if (selectedApp is null) break;
+                porcelainOpening = true;
+                _ = OpenAppAsync(selectedApp);
+                break;
+            case "close":
+                HideAnimated(restoreFocus: true);
+                break;
+        }
+    }
+
+    private void OnPorcelainFailure(string message)
+    {
+        if (IsDisposed || porcelainFailed) return;
+        porcelainFailed = true;
+        porcelainOpening = false;
+        var view = porcelain;
+        porcelain = null;
+        if (view is not null) { Controls.Remove(view); view.Dispose(); }
+        var old = Region;
+        Region = null;
+        old?.Dispose();
+        searchBox.Visible = false;
+        HideImmediately();
+        try { Console.Error.WriteLine(message); } catch { }
     }
 
     private void OnSearchTextChanged(object? sender, EventArgs e)
@@ -2790,6 +3120,8 @@ internal sealed class LauncherWindow : Form
         errorTimer.Stop();
         statusMessage = message;
         statusIsError = true;
+        porcelainOpening = false;
+        SendPorcelainStatus();
         errorTimer.Start();
         Invalidate();
     }
@@ -2816,29 +3148,15 @@ internal sealed class LauncherWindow : Form
 
     private Bitmap? GetOrLoadIcon(LauncherApp app)
     {
-        if (string.Equals(app.Kind, "uwp", StringComparison.OrdinalIgnoreCase)) return null;
         var iconPath = string.IsNullOrWhiteSpace(app.Icon) ? app.Path : app.Icon;
         if (string.IsNullOrWhiteSpace(iconPath)) return null;
 
         if (iconCache.TryGetValue(iconPath, out var cached)) return cached;
         if (!iconLoading.Add(iconPath)) return null;
 
-        _ = Task.Run(() =>
+        _ = LauncherShellIcons.LoadAsync(iconPath).ContinueWith(task =>
         {
-            Bitmap? bmp = null;
-            try
-            {
-                if (File.Exists(iconPath))
-                {
-                    using var icon = System.Drawing.Icon.ExtractAssociatedIcon(iconPath);
-                    if (icon is not null)
-                    {
-                        bmp = icon.ToBitmap();
-                    }
-                }
-            }
-            catch { bmp = null; }
-
+            Bitmap? bmp = task.Status == TaskStatus.RanToCompletion ? task.Result : null;
             if (IsDisposed || !IsHandleCreated)
             {
                 bmp?.Dispose();
@@ -2855,6 +3173,9 @@ internal sealed class LauncherWindow : Form
                         return;
                     }
                     iconCache[iconPath] = bmp;
+                    if (bmp is not null && porcelain is { Ready: true } view)
+                        foreach (var app in cachedApps.Where(a => string.Equals(string.IsNullOrWhiteSpace(a.Icon) ? a.Path : a.Icon, iconPath, StringComparison.OrdinalIgnoreCase)))
+                            view.SendIcon(app, bmp);
                     if (Visible) Invalidate();
                 }));
             }
@@ -2877,6 +3198,7 @@ internal sealed class LauncherWindow : Form
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (porcelain is not null) return;
         if (ClientSize.Width <= 2 || ClientSize.Height <= 2) return;
         EnsureFonts();
         var g = e.Graphics;
@@ -3222,6 +3544,8 @@ internal sealed class LauncherWindow : Form
     {
         if (disposing)
         {
+            porcelain?.Dispose();
+            porcelain = null;
             animTimer.Stop();
             animTimer.Dispose();
             errorTimer.Stop();

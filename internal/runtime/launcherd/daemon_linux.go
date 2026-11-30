@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/launcher"
+	"github.com/madou1217/ai_home/internal/runtime/desktopversion"
 )
 
 var restartBackoffs = []time.Duration{
@@ -73,7 +74,8 @@ func StartDetached(ctx context.Context, exePath string, aiHomeDir string, socket
 	if sock == "" {
 		sock = DefaultSocketPathForHome(aiHomeDir)
 	}
-	if ProbeSocket(ctx, sock) {
+	identity := launcherReleaseIdentity()
+	if ProbeSocket(ctx, sock) && !newerThanActive(ctx, sock, identity) {
 		return 0, "", fmt.Errorf("%w: socket=%s", ErrAlreadyRunning, sock)
 	}
 	if _, err := Build(ctx, aiHomeDir); err != nil {
@@ -112,9 +114,9 @@ func StartDetached(ctx context.Context, exePath string, aiHomeDir string, socket
 	_ = cmd.Process.Release()
 
 	// Verify the control socket becomes reachable within 2s; fail explicitly if startup failed.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(deadline) {
-		if ProbeSocket(ctx, sock) {
+		if matchesActive(ctx, sock, identity) {
 			return pid, logPath, nil
 		}
 		select {
@@ -123,7 +125,7 @@ func StartDetached(ctx context.Context, exePath string, aiHomeDir string, socket
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return pid, logPath, fmt.Errorf("启动器后台进程已拉起（pid=%d），但 2s 内控制 socket (%s) 未就绪；请查看日志 %s", pid, sock, logPath)
+	return pid, logPath, fmt.Errorf("启动器后台进程已拉起（pid=%d），但 12s 内新版渲染器 (%s) 未就绪；请查看日志 %s", pid, sock, logPath)
 }
 
 // Daemon supervises the embedded Linux GTK4 launcher UI process.
@@ -133,15 +135,22 @@ type Daemon struct {
 	service    *launcher.Service
 	logOutput  io.Writer
 
-	mu       sync.Mutex
-	status   Status
-	started  bool
-	closed   bool
-	cancel   context.CancelFunc
-	doneCh   chan struct{}
-	childCmd *exec.Cmd
-	childIn  io.WriteCloser
-	writeMu  sync.Mutex
+	mu               sync.Mutex
+	status           Status
+	started          bool
+	closed           bool
+	cancel           context.CancelFunc
+	doneCh           chan struct{}
+	childCmd         *exec.Cmd
+	childIn          io.WriteCloser
+	writeMu          sync.Mutex
+	identity         desktopversion.Identity
+	restoreQuery     *string
+	upgradeRelease   func()
+	candidateUpgrade bool
+	childReady       bool
+	retired          bool
+	retiredQuery     *string
 }
 
 // New creates a Linux desktop launcher supervisor.
@@ -161,6 +170,7 @@ func New(opts Options) (*Daemon, error) {
 		aiHomeDir:  home,
 		socketPath: sock,
 		service:    opts.Service,
+		identity:   launcherReleaseIdentity(),
 		logOutput:  opts.LogOutput,
 		status: Status{
 			Supported: HasDesktopSession(),
@@ -208,7 +218,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.mu.Unlock()
 
-	if ProbeSocket(ctx, d.socketPath) {
+	if ProbeSocket(ctx, d.socketPath) && !newerThanActive(ctx, d.socketPath, d.identity) {
 		d.mu.Lock()
 		if d.closed {
 			d.mu.Unlock()
@@ -261,13 +271,20 @@ func (d *Daemon) Start(ctx context.Context) error {
 			d.logf("[aih launch] %v\n", err)
 			return
 		}
-		if ProbeSocket(runCtx, d.socketPath) {
-			d.setAttached()
-			d.logf("[aih launch] attached to existing launcher socket: %s\n", d.socketPath)
+		if err := d.prepareCandidate(runCtx); err != nil {
+			if errors.Is(err, ErrAlreadyRunning) {
+				d.setAttached()
+			} else {
+				d.setBuildError(err)
+			}
 			return
 		}
+		defer d.releaseCandidate()
 		d.setBuilt(binPath)
-		d.superviseLoop(runCtx, binPath)
+		if err := d.superviseLoop(runCtx, binPath); err != nil {
+			d.setDesktopError(err.Error())
+			d.logf("[aih launch] %v\n", err)
+		}
 	}()
 	return nil
 }
@@ -297,7 +314,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.mu.Unlock()
 
-	if ProbeSocket(ctx, d.socketPath) {
+	if ProbeSocket(ctx, d.socketPath) && !newerThanActive(ctx, d.socketPath, d.identity) {
 		d.setAttached()
 		return fmt.Errorf("%w: socket=%s", ErrAlreadyRunning, d.socketPath)
 	}
@@ -337,16 +354,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.setBuildError(err)
 		return err
 	}
-	if ProbeSocket(runCtx, d.socketPath) {
-		d.setAttached()
-		return fmt.Errorf("%w: socket=%s", ErrAlreadyRunning, d.socketPath)
+	if err := d.prepareCandidate(runCtx); err != nil {
+		if errors.Is(err, ErrAlreadyRunning) {
+			d.setAttached()
+		}
+		return err
 	}
+	defer d.releaseCandidate()
 	d.setBuilt(binPath)
 	d.logf("[aih launch] ui binary: %s\n", binPath)
 	d.logf("[aih launch] control socket: %s\n", d.socketPath)
 
-	d.superviseLoop(runCtx, binPath)
-	return nil
+	return d.superviseLoop(runCtx, binPath)
 }
 
 // Show asks the running GTK panel to show itself over the control Unix socket.
@@ -433,26 +452,47 @@ func (d *Daemon) Close() error {
 	return nil
 }
 
-func (d *Daemon) superviseLoop(ctx context.Context, binPath string) {
+func (d *Daemon) superviseLoop(ctx context.Context, binPath string) error {
 	backoffIdx := 0
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		if attempt > 0 && ProbeSocket(ctx, d.socketPath) {
 			d.setAttached()
 			d.logf("[aih launch] attached to existing launcher socket: %s\n", d.socketPath)
-			return
+			return nil
 		}
 		startTime := time.Now()
+		d.childReady = false
+		d.retired = false
+		d.retiredQuery = nil
 		quitRequested, runErr := d.runChildOnce(ctx, binPath)
-		if quitRequested || ctx.Err() != nil {
-			return
+		if ctx.Err() != nil {
+			return nil
+		}
+		if d.retired {
+			if d.rollbackRetired(ctx) {
+				d.logf("[aih launch] successor did not become ready; restoring previous launcher\n")
+				attempt = -1
+				continue
+			}
+			return nil
+		}
+		if !d.childReady && (d.candidateUpgrade || attempt == 0) && !quitRequested {
+			d.setDesktopError("新版未就绪，停止候选并允许旧版本恢复")
+			d.logf("[aih launch] candidate did not become ready; no restart\n")
+			d.releaseCandidate()
+			return fmt.Errorf("launcher renderer failed to become ready: %v", runErr)
+		}
+		d.candidateUpgrade = false
+		if quitRequested {
+			return nil
 		}
 		if ProbeSocket(ctx, d.socketPath) {
 			d.setAttached()
 			d.logf("[aih launch] another launcher instance owns socket %s; attaching\n", d.socketPath)
-			return
+			return nil
 		}
 		if time.Since(startTime) >= healthyRunResetWindow {
 			backoffIdx = 0
@@ -472,7 +512,7 @@ func (d *Daemon) superviseLoop(ctx context.Context, binPath string) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return
+			return nil
 		case <-timer.C:
 		}
 	}
@@ -480,7 +520,16 @@ func (d *Daemon) superviseLoop(ctx context.Context, binPath string) {
 
 func (d *Daemon) runChildOnce(ctx context.Context, binPath string) (bool, error) {
 	cmd := exec.Command(binPath)
-	cmd.Env = buildChildEnv(d.socketPath)
+	cmd.Env = replaceEnvVar(buildChildEnv(d.socketPath), "AIH_LAUNCH_RELEASE_RANK", fmt.Sprintf("%d", d.identity.Legacy))
+	cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RELEASE_KEY", d.identity.Key)
+	if d.restoreQuery != nil {
+		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_QUERY", *d.restoreQuery)
+		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_VISIBLE", "1")
+		d.restoreQuery = nil
+	} else {
+		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_VISIBLE", "0")
+		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_QUERY", "")
+	}
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -530,6 +579,58 @@ func (d *Daemon) runChildOnce(ctx context.Context, binPath string) (bool, error)
 
 	var procMu sync.Mutex
 	reaped := false
+
+	if d.upgradeRelease != nil {
+		release := d.upgradeRelease
+		d.upgradeRelease = nil
+		watchCtx, cancelWatch := context.WithTimeout(ctx, 10*time.Second)
+		watchDone := make(chan struct{})
+		ready := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			for {
+				if matchesActive(watchCtx, d.socketPath, d.identity) {
+					close(ready)
+					return
+				}
+				select {
+				case <-watchCtx.Done():
+					procMu.Lock()
+					if !reaped && ctx.Err() == nil {
+						_ = cmd.Process.Kill()
+					}
+					procMu.Unlock()
+					return
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+		}()
+		// On successful readiness release promptly; on failure retain until Wait.
+		released := make(chan struct{})
+		go func() {
+			select {
+			case <-ready:
+				release()
+			case <-watchDone:
+				select {
+				case <-ready:
+					release()
+				default:
+				}
+			}
+			close(released)
+		}()
+		defer func() {
+			cancelWatch()
+			<-watchDone
+			<-released
+			select {
+			case <-ready:
+			default:
+				release()
+			}
+		}()
+	}
 
 	// Stop child gracefully when ctx is canceled without racing cmd.Wait() or stdin writes.
 	stopWatchDone := make(chan struct{})
@@ -618,6 +719,14 @@ func (d *Daemon) readChildStdout(ctx context.Context, stdout io.Reader) bool {
 				defer openWG.Done()
 				d.handleOpen(ctx, id)
 			}(appID)
+		case strings.HasPrefix(line, "tray-transport\t"):
+			d.logf("[aih launch] tray transport: %s\n", strings.TrimPrefix(line, "tray-transport\t"))
+		case strings.HasPrefix(line, "shortcut\t"):
+			shortcut := strings.TrimSpace(strings.TrimPrefix(line, "shortcut\t"))
+			d.mu.Lock()
+			d.status.Shortcut = shortcut
+			d.mu.Unlock()
+			d.logf("[aih launch] active desktop shortcut: %s\n", shortcut)
 		case line == "hide":
 			// No-op acknowledgment from GTK panel.
 		case strings.HasPrefix(line, "status\t"):
@@ -631,6 +740,19 @@ func (d *Daemon) readChildStdout(ctx context.Context, stdout io.Reader) bool {
 			if msg != "" {
 				d.logf("[aih launch] status: %s\n", msg)
 			}
+		case line == "renderer-ready":
+			d.childReady = true
+		case strings.HasPrefix(line, "handoff-retired\t"):
+			d.retired = true
+			parts := strings.SplitN(line, "\t", 3)
+			if len(parts) >= 2 && parts[1] == "1" {
+				query := ""
+				if len(parts) == 3 {
+					query = parts[2]
+				}
+				d.retiredQuery = &query
+			}
+			return true
 		case line == "quit":
 			return true
 		}
@@ -642,7 +764,7 @@ func (d *Daemon) handleRefresh(ctx context.Context) {
 	result, err := d.service.List(ctx, launcher.ListOptions{})
 	if err != nil {
 		d.logf("[aih launch] refresh catalog failed: %v\n", err)
-		_ = d.writeChildLine("END")
+		_ = d.writeChildLine("catalog-error\t" + encodeBase64(err.Error()))
 		return
 	}
 	var b strings.Builder
@@ -742,4 +864,40 @@ func buildChildEnv(socketPath string) []string {
 	}
 	out = append(out, EnvLauncherMarker+"=1", EnvSocketPath+"="+socketPath)
 	return out
+}
+
+func (d *Daemon) prepareCandidate(ctx context.Context) error {
+	restore, release, upgraded, err := prepareUpgrade(ctx, d.socketPath, d.identity)
+	if err != nil {
+		return err
+	}
+	d.restoreQuery = restore
+	d.upgradeRelease = release
+	d.candidateUpgrade = upgraded
+	return nil
+}
+func (d *Daemon) releaseCandidate() {
+	if d.upgradeRelease != nil {
+		d.upgradeRelease()
+		d.upgradeRelease = nil
+	}
+}
+
+// rollbackRetired waits for the candidate's gate. A failed candidate gives
+// up the gate only after its child has exited; never kill an external owner.
+func (d *Daemon) rollbackRetired(ctx context.Context) bool {
+	bounded, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	release, err := upgradeGate(bounded, d.socketPath)
+	if err != nil {
+		return false
+	}
+	if ProbeSocket(bounded, d.socketPath) {
+		release()
+		return false
+	}
+	d.restoreQuery = d.retiredQuery
+	d.upgradeRelease = release
+	d.candidateUpgrade = false
+	return true
 }

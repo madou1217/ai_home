@@ -15,10 +15,9 @@ private let launcherEventTapCallback: CGEventTapCallBack = { proxy, type, event,
 /// Native macOS application launcher panel (⌥Space) backed by `/v1/management/launcher/*`.
 /// Installs a CGEventTap to swallow ⌥Space (preventing NBSP leaks into active text inputs)
 /// and falls back gracefully to ShortcutRegistry global monitoring if tap creation fails.
-final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
-  private static let panelWidth: CGFloat = 680
-  private static let panelHeight: CGFloat = 520
-  private static let rowHeight: CGFloat = 50
+final class LauncherPanel: NSObject, NSWindowDelegate {
+  private static let panelWidth: CGFloat = 744
+  private static let panelHeight: CGFloat = 556
   private static let cacheTTL: TimeInterval = 300
   private static let singletonRetryInterval: TimeInterval = 0.25
   private static let singletonRetryWindow: TimeInterval = 5.0
@@ -31,26 +30,11 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     defer: false
   )
 
-  private let backdrop = LauncherBackdropView()
-  private let header = LauncherSearchHeaderView()
-  private let tableScroll = LauncherScrollView()
-  private let tableView = LauncherTableView()
-  private let emptyState = LauncherEmptyStateView()
-  private let footer = LauncherFooterView()
-  private let selectionLayer: CALayer = {
-    let layer = CALayer()
-    layer.cornerRadius = 10
-    layer.cornerCurve = .continuous
-    layer.backgroundColor = LauncherPalette.cyan.withAlphaComponent(0.14).cgColor
-    layer.borderWidth = 1
-    layer.borderColor = LauncherPalette.cyan.withAlphaComponent(0.36).cgColor
-    layer.opacity = 0
-    layer.zPosition = -1
-    return layer
-  }()
-
+  private var porcelain: LauncherPorcelainView?
+  private var porcelainSize = NSSize(width: 744, height: 556)
+  private var porcelainOpening = false
+  private var upgradeQuery: String?
   private let client = LauncherClient()
-  private let iconCache = LauncherIconCache()
 
   private enum SingletonLockResult {
     case acquired
@@ -76,8 +60,6 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
   private var reportedTapFallback = false
 
   private var cachedApps: [LauncherApp] = []
-  private var visibleResults: [LauncherMatchResult] = []
-  private var selectedIndex = -1
   private var lastFetchedAt: Date?
   private var isFetching = false
   private var fetchGeneration = 0
@@ -92,7 +74,7 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     self.emit = emit
     super.init()
     panel.title = "AIH Launch"
-    panel.appearance = NSAppearance(named: .darkAqua)
+    panel.appearance = NSAppearance(named: .aqua)
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
     panel.isOpaque = false
@@ -109,7 +91,7 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
     panel.onKeyEvent = { [weak self] event in self?.handlePanelKey(event) ?? false }
     panel.onCancel = { [weak self] in self?.hide(restoreFocus: true) }
-    buildContent()
+    installPorcelain()
   }
 
   deinit {
@@ -126,7 +108,7 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
   // MARK: Configuration & Singleton Lock
 
   var isAvailable: Bool {
-    enabled && client.isConfigured && singletonLockFD >= 0 && !isSingletonBlocked
+    enabled && client.isConfigured && porcelain != nil && singletonLockFD >= 0 && !isSingletonBlocked
   }
 
   var isSingletonRetrying: Bool {
@@ -292,13 +274,12 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     configuredShortcut = resolvedShortcut
     enabled = nextEnabled
 
-    footer.hintsLabel.stringValue = "↑↓ 选择    ↵ 打开    esc 关闭    \(resolvedShortcut) 切换"
 
     if endpointChanged {
       cachedApps = []
-      visibleResults = []
       lastFetchedAt = nil
-      iconCache.clear()
+      porcelain?.clearArtwork()
+      porcelain?.sendCatalog([])
     }
 
     if !enabled || !client.isConfigured {
@@ -496,14 +477,14 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
   }
 
   func show() {
-    guard isAvailable else { return }
+    guard isAvailable, let view = porcelain else { return }
     if panel.isVisible && !isHiding {
       panel.makeKeyAndOrderFront(nil)
       panel.orderFrontRegardless()
       panel.makeKey()
       NSApp.activate(ignoringOtherApps: true)
       _ = NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-      panel.makeFirstResponder(header.searchField)
+      if view.ready { panel.makeFirstResponder(view.webView); view.send(["type": "focus"]) }
       return
     }
     visibilityGeneration += 1
@@ -518,8 +499,6 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     positionOnMouseScreen()
-    header.searchField.stringValue = ""
-    applyFilter(animateRows: false)
 
     let needsRefresh = cachedApps.isEmpty
       || lastFetchedAt == nil
@@ -535,13 +514,8 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     NSApp.activate(ignoringOtherApps: true)
     _ = NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
     panel.layoutIfNeeded()
-    updateScrollerSuppression()
-    updateSelectionHighlight(animated: false)
-    panel.makeFirstResponder(header.searchField)
-
     installOutsideClickMonitor()
-    animateEntrance()
-    animateVisibleRowsStagger()
+    if view.ready { showPorcelain(view) }
   }
 
   func hide(restoreFocus: Bool = true) {
@@ -551,9 +525,11 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     isHiding = true
     visibilityGeneration += 1
     let gen = visibilityGeneration
+    porcelainOpening = false
+    porcelain?.send(["type": "hide"])
 
     NSAnimationContext.runAnimationGroup({ context in
-      context.duration = 0.12
+      context.duration = 0.145
       context.timingFunction = CAMediaTimingFunction(name: .easeIn)
       self.panel.animator().alphaValue = 0
     }, completionHandler: { [weak self] in
@@ -572,6 +548,7 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
   /// Escape belongs to the active IME composition session when marked text is present.
   func shouldLetEscapeThrough() -> Bool {
     guard panel.isKeyWindow else { return false }
+    if let porcelain { return porcelain.ready } // WebKit handles IME and Escape together.
     return (panel.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
   }
 
@@ -592,68 +569,11 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
       return
     }
     let visible = screen.visibleFrame
-    let x = round(visible.midX - Self.panelWidth / 2)
+    let size = porcelainSize
+    let x = round(visible.midX - size.width / 2)
     let topOffset = round(visible.height * 0.18)
-    let y = round(max(visible.minY + 24, visible.maxY - topOffset - Self.panelHeight))
-    panel.setFrame(NSRect(x: x, y: y, width: Self.panelWidth, height: Self.panelHeight), display: false)
-  }
-
-  private func animateEntrance() {
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.16
-      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      self.panel.animator().alphaValue = 1
-    }
-    guard let layer = backdrop.layer else { return }
-    let cx = backdrop.bounds.midX
-    let cy = backdrop.bounds.midY
-    var startTransform = CATransform3DIdentity
-    // Bottom-up AppKit layer coords: start 10pt lower and 0.96x centered, then spring upward to identity.
-    startTransform = CATransform3DTranslate(startTransform, cx, cy - 10, 0)
-    startTransform = CATransform3DScale(startTransform, 0.96, 0.96, 1)
-    startTransform = CATransform3DTranslate(startTransform, -cx, -cy, 0)
-
-    let spring = CASpringAnimation(keyPath: "transform")
-    spring.damping = 18
-    spring.stiffness = 220
-    spring.mass = 0.8
-    spring.fromValue = NSValue(caTransform3D: startTransform)
-    spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-    spring.duration = min(max(spring.settlingDuration, 0.16), 0.36)
-    layer.removeAnimation(forKey: "launcherEntrance")
-    layer.transform = CATransform3DIdentity
-    layer.add(spring, forKey: "launcherEntrance")
-  }
-
-  private func animateVisibleRowsStagger() {
-    guard !visibleResults.isEmpty else { return }
-    tableView.layoutSubtreeIfNeeded()
-    let count = min(visibleResults.count, 8)
-    let now = CACurrentMediaTime()
-    for row in 0..<count {
-      guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) else { continue }
-      rowView.wantsLayer = true
-      guard let layer = rowView.layer else { continue }
-      let delay = Double(row) * 0.012
-      let group = CAAnimationGroup()
-      group.beginTime = now + delay
-      group.duration = 0.14
-      group.fillMode = .backwards
-      group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 0.0
-      fade.toValue = 1.0
-
-      // NSTableView is flipped: +6pt moves down, so animating +6 -> 0 slides each row up 6px.
-      let slide = CABasicAnimation(keyPath: "transform")
-      slide.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(0, 6, 0))
-      slide.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-
-      group.animations = [fade, slide]
-      layer.removeAnimation(forKey: "launcherStagger")
-      layer.add(group, forKey: "launcherStagger")
-    }
+    let y = round(max(visible.minY + 24, visible.maxY - topOffset - size.height))
+    panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: false)
   }
 
   private func installOutsideClickMonitor() {
@@ -674,261 +594,129 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
   }
 
-  // MARK: Layout
+  // MARK: Porcelain renderer
 
-  private func buildContent() {
-    panel.contentView = backdrop
-
-    header.searchField.delegate = self
-
-    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("launcherMain"))
-    column.width = Self.panelWidth
-    column.resizingMask = .autoresizingMask
-    tableView.addTableColumn(column)
-    tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-    tableView.headerView = nil
-    tableView.rowHeight = Self.rowHeight
-    tableView.intercellSpacing = NSSize(width: 0, height: 2)
-    tableView.style = .plain
-    tableView.allowsMultipleSelection = false
-    tableView.allowsEmptySelection = true
-    tableView.selectionHighlightStyle = .none
-    tableView.backgroundColor = .clear
-    tableView.focusRingType = .none
-    tableView.wantsLayer = true
-    tableView.dataSource = self
-    tableView.delegate = self
-    tableView.target = self
-    tableView.action = #selector(handleRowClick)
-    tableView.keyHandler = { [weak self] event in self?.handlePanelKey(event) ?? false }
-
-    tableScroll.documentView = tableView
-    tableScroll.hasVerticalScroller = true
-    tableScroll.hasHorizontalScroller = false
-    tableScroll.autohidesScrollers = true
-    tableScroll.scrollerStyle = .overlay
-    tableScroll.scrollerKnobStyle = .light
-    tableScroll.appearance = NSAppearance(named: .darkAqua)
-    tableScroll.drawsBackground = false
-    tableScroll.contentView.drawsBackground = false
-    tableScroll.borderType = .noBorder
-    tableScroll.automaticallyAdjustsContentInsets = false
-
-    emptyState.isHidden = true
-
-    for view in [header, tableScroll, emptyState, footer] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      backdrop.addSubview(view)
+  private func installPorcelain() {
+    guard let view = LauncherPorcelainView.make() else {
+      emit(["type": "status", "trusted": AXIsProcessTrusted(), "detail": "Porcelain resources missing; launcher unavailable"])
+      return
     }
+    porcelain = view
+    panel.contentView = view
+    panel.appearance = NSAppearance(named: .aqua)
+    view.onMessage = { [weak self] message in self?.handlePorcelain(message) }
+    view.onFailure = { [weak self] message in self?.rendererFailed(message) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak view] in
+      guard let self, let view, self.porcelain === view, !view.ready else { return }
+      self.rendererFailed("Porcelain renderer did not become ready")
+    }
+  }
 
-    NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo: backdrop.topAnchor),
-      header.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-      header.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+  private func showPorcelain(_ view: LauncherPorcelainView) {
+    view.sendCatalog(cachedApps)
+    view.send(["type": "loading", "active": isFetching])
+    view.send(["type": "show", "layout": "focus"])
+    if let query = upgradeQuery {
+      upgradeQuery = nil
+      view.send(["type": "handoff-in", "query": query])
+    }
+    panel.alphaValue = 1
+    panel.makeFirstResponder(view.webView)
+    view.send(["type": "focus"])
+  }
 
-      tableScroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
-      tableScroll.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-      tableScroll.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
-      tableScroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
+  private func handlePorcelain(_ message: [String: Any]) {
+    guard let view = porcelain, let type = message["type"] as? String else { return }
+    if type == "font-error" { rendererFailed("Porcelain bundled fonts failed to load"); return }
+    if type == "ready" {
+      view.markReady()
+      if panel.isVisible && !isHiding { showPorcelain(view) }
+      return
+    }
+    guard view.ready else { return }
+    switch type {
+    case "resize":
+      guard let width = message["width"] as? Double, let height = message["height"] as? Double,
+            width.isFinite, height.isFinite, width >= 640, width <= 750, height >= 150, height <= 590 else { return }
+      let size = NSSize(width: width, height: height)
+      if size == porcelainSize { return }
+      porcelainSize = size
+      if panel.isVisible && !isHiding {
+        let old = panel.frame
+        panel.setFrame(NSRect(x: old.midX - size.width / 2, y: old.maxY - size.height,
+                              width: size.width, height: size.height), display: true)
+      }
+    case "icons":
+      guard let ids = message["ids"] as? [String], ids.count <= 16 else { return }
+      let wanted = Set(ids)
+      for app in cachedApps where wanted.contains(app.id) { view.sendArtwork(for: app) }
+    case "close":
+      if panel.isVisible { hide() }
+    case "open":
+      guard panel.isVisible, !isHiding, !porcelainOpening,
+            let id = message["id"] as? String, let app = cachedApps.first(where: { $0.id == id }) else { return }
+      porcelainOpening = true
+      openApp(app)
+    default: break
+    }
+  }
 
-      emptyState.topAnchor.constraint(equalTo: tableScroll.topAnchor),
-      emptyState.leadingAnchor.constraint(equalTo: tableScroll.leadingAnchor),
-      emptyState.trailingAnchor.constraint(equalTo: tableScroll.trailingAnchor),
-      emptyState.bottomAnchor.constraint(equalTo: tableScroll.bottomAnchor),
+  private func rendererFailed(_ message: String) {
+    porcelainOpening = false
+    hide(restoreFocus: true)
+    porcelain = nil
+    panel.contentView = nil
+    emit(["type": "status", "trusted": AXIsProcessTrusted(), "detail": message])
+  }
 
-      footer.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-      footer.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
-      footer.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor)
-    ])
+  func captureUpgradeState(_ completion: @escaping (Bool, String) -> Void) {
+    guard panel.isVisible && !isHiding, let view = porcelain, view.ready else { completion(false, ""); return }
+    view.webView.evaluateJavaScript("document.querySelector('#query').value") { value, _ in
+      completion(true, String((value as? String ?? "").prefix(512)))
+    }
+  }
+
+  func resumeAfterUpgrade(query: String) {
+    upgradeQuery = query
+    if isAvailable { show() }
+  }
+
+  /// Retire the active UI before releasing the process singleton.
+  func retireForUpgrade(_ completion: @escaping () -> Void) {
+    destroyEventTap()
+    guard panel.isVisible else { completion(); return }
+    porcelain?.send(["type": "handoff-out"])
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) { [weak self] in
+      self?.panel.orderOut(nil)
+      completion()
+    }
   }
 
   // MARK: Data & Filtering
 
   private func refreshAppsInBackground(force: Bool) {
     guard client.isConfigured else {
-      footer.setStatus("本机 Server 未连接", isError: false)
-      updateEmptyAndCountState()
+      porcelain?.send(["type": "status", "message": "本机 Server 未连接", "error": true])
       return
     }
     if isFetching && !force { return }
     isFetching = true
+    porcelain?.send(["type": "loading", "active": true])
     fetchGeneration += 1
     let gen = fetchGeneration
-    let hadApps = !cachedApps.isEmpty
-    if !hadApps {
-      emptyState.setMessage("正在加载应用…", symbol: "arrow.triangle.2.circlepath")
-      emptyState.isHidden = false
-      footer.setStatus("正在扫描应用…", isError: false)
-    }
-
     client.fetchApps(refresh: force) { [weak self] result in
       guard let self, self.fetchGeneration == gen else { return }
       self.isFetching = false
+      self.porcelain?.send(["type": "loading", "active": false])
       switch result {
       case .success(let payload):
         self.cachedApps = payload.apps
         self.lastFetchedAt = Date()
-        self.footer.setStatus("", isError: false)
-        self.applyFilter(animateRows: !hadApps && self.panel.isVisible)
-      case .failure(let error):
-        if self.cachedApps.isEmpty {
-          self.footer.setStatus("加载失败：\(error.localizedDescription)", isError: true)
-          self.updateEmptyAndCountState()
-        } else {
-          self.footer.setStatus("刷新失败，已显示缓存", isError: false)
-        }
+        self.porcelain?.sendCatalog(payload.apps)
+      case .failure:
+        self.porcelain?.send(["type": "status", "message": self.cachedApps.isEmpty ? "应用目录加载失败" : "刷新失败，已显示缓存", "error": self.cachedApps.isEmpty])
       }
     }
-  }
-
-  private func applyFilter(animateRows: Bool) {
-    let query = header.searchField.stringValue
-    visibleResults = LauncherRanker.filter(cachedApps, query: query)
-    tableView.reloadData()
-    updateScrollerSuppression()
-
-    if visibleResults.isEmpty {
-      selectedIndex = -1
-      tableView.deselectAll(nil)
-      updateSelectionHighlight(animated: false)
-    } else {
-      if tableScroll.contentView.bounds.origin.y > 0 {
-        tableScroll.contentView.scroll(to: .zero)
-        tableScroll.reflectScrolledClipView(tableScroll.contentView)
-      }
-      selectRow(0, animated: false, scroll: false)
-    }
-
-    updateEmptyAndCountState()
-    if animateRows {
-      animateVisibleRowsStagger()
-    }
-  }
-
-  private func updateScrollerSuppression() {
-    let rowPitch = Self.rowHeight + tableView.intercellSpacing.height
-    let contentHeight = CGFloat(visibleResults.count) * rowPitch
-    let viewportHeight = tableScroll.contentView.bounds.height
-    let fitsViewport = viewportHeight > 0
-      ? (contentHeight <= viewportHeight + 0.5)
-      : (visibleResults.count <= 7)
-    tableScroll.suppressesVerticalScroller = fitsViewport
-  }
-
-  private func updateEmptyAndCountState() {
-    if visibleResults.isEmpty {
-      header.countLabel.stringValue = isFetching ? "加载中…" : "0 个应用"
-      emptyState.setMessage(isFetching && cachedApps.isEmpty ? "正在加载应用…" : "没有找到应用")
-      emptyState.isHidden = false
-    } else {
-      let query = header.searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      header.countLabel.stringValue = query.isEmpty
-        ? "\(visibleResults.count) 个应用"
-        : "\(visibleResults.count) / \(cachedApps.count)"
-      emptyState.isHidden = true
-    }
-  }
-
-  private func selectRow(_ index: Int, animated: Bool, scroll: Bool) {
-    guard index >= 0, index < visibleResults.count else { return }
-    let previous = selectedIndex
-    selectedIndex = index
-    if tableView.selectedRow != index {
-      tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-    }
-    if scroll {
-      let rowRect = tableView.rect(ofRow: index)
-      if !rowRect.isEmpty && !tableView.visibleRect.contains(rowRect) {
-        tableView.scrollRowToVisible(index)
-      }
-    }
-    if previous >= 0, previous < visibleResults.count, previous != index,
-       let prevView = tableView.view(atColumn: 0, row: previous, makeIfNecessary: false) as? LauncherRowView {
-      prevView.setSelected(false, animated: animated)
-    }
-    if let nextView = tableView.view(atColumn: 0, row: index, makeIfNecessary: false) as? LauncherRowView {
-      nextView.setSelected(true, animated: animated)
-    }
-    updateSelectionHighlight(animated: animated)
-  }
-
-  private func moveSelection(_ delta: Int) {
-    guard !visibleResults.isEmpty else { return }
-    let base = selectedIndex >= 0 ? selectedIndex : 0
-    let next = max(0, min(visibleResults.count - 1, base + delta))
-    guard next != selectedIndex else { return }
-    selectRow(next, animated: true, scroll: true)
-  }
-
-  private func updateSelectionHighlight(animated: Bool) {
-    if selectionLayer.superlayer == nil, let hostLayer = tableView.layer {
-      hostLayer.insertSublayer(selectionLayer, at: 0)
-    }
-    guard selectedIndex >= 0, selectedIndex < visibleResults.count else {
-      CATransaction.begin()
-      CATransaction.setDisableActions(!animated)
-      selectionLayer.opacity = 0
-      CATransaction.commit()
-      return
-    }
-    let rowRect = tableView.rect(ofRow: selectedIndex)
-    guard !rowRect.isEmpty else { return }
-    let targetFrame = rowRect.insetBy(dx: 10, dy: 2)
-    let targetBounds = CGRect(origin: .zero, size: targetFrame.size)
-    let targetPosition = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
-
-    if animated && selectionLayer.opacity > 0.01 {
-      let currentLayer = selectionLayer.presentation() ?? selectionLayer
-      let move = CABasicAnimation(keyPath: "position")
-      move.fromValue = NSValue(point: currentLayer.position)
-      move.toValue = NSValue(point: targetPosition)
-      move.duration = 0.12
-      move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-      let resize = CABasicAnimation(keyPath: "bounds")
-      resize.fromValue = NSValue(rect: currentLayer.bounds)
-      resize.toValue = NSValue(rect: targetBounds)
-      resize.duration = 0.12
-      resize.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = currentLayer.opacity
-      fade.toValue = Float(1.0)
-      fade.duration = 0.12
-      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      selectionLayer.bounds = targetBounds
-      selectionLayer.position = targetPosition
-      selectionLayer.opacity = 1
-      CATransaction.commit()
-
-      selectionLayer.add(move, forKey: "slidePosition")
-      selectionLayer.add(resize, forKey: "slideBounds")
-      selectionLayer.add(fade, forKey: "slideOpacity")
-    } else {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      selectionLayer.bounds = targetBounds
-      selectionLayer.position = targetPosition
-      selectionLayer.opacity = 1
-      CATransaction.commit()
-    }
-  }
-
-  // MARK: Launching
-
-  @objc private func handleRowClick() {
-    let clicked = tableView.clickedRow
-    guard clicked >= 0, clicked < visibleResults.count else { return }
-    selectRow(clicked, animated: true, scroll: false)
-    openApp(visibleResults[clicked].app)
-  }
-
-  private func openSelected() {
-    guard selectedIndex >= 0, selectedIndex < visibleResults.count else { return }
-    openApp(visibleResults[selectedIndex].app)
   }
 
   private func openApp(_ app: LauncherApp) {
@@ -966,9 +754,10 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
   private func showTransientError(_ message: String) {
     clearTransientStatus()
-    footer.setStatus(message, isError: true)
+    porcelainOpening = false
+    porcelain?.send(["type": "status", "message": message, "error": true])
     let work = DispatchWorkItem { [weak self] in
-      self?.footer.setStatus("", isError: false)
+      self?.porcelain?.send(["type": "status", "message": "本地应用", "error": false])
     }
     transientStatusWorkItem = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
@@ -977,84 +766,12 @@ final class LauncherPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate,
   private func clearTransientStatus() {
     transientStatusWorkItem?.cancel()
     transientStatusWorkItem = nil
-    footer.setStatus("", isError: false)
   }
-
-  // MARK: Keyboard & IME
 
   private func handlePanelKey(_ event: NSEvent) -> Bool {
-    if let input = panel.firstResponder as? NSTextInputClient, input.hasMarkedText() {
-      return false
-    }
-    switch event.keyCode {
-    case 53:
-      hide(restoreFocus: true)
-      return true
-    case 36, 76:
-      openSelected()
-      return true
-    case 125:
-      moveSelection(1)
-      return true
-    case 126:
-      moveSelection(-1)
-      return true
-    default:
-      return false
-    }
-  }
-
-  func controlTextDidChange(_ notification: Notification) {
-    applyFilter(animateRows: true)
-  }
-
-  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-    if textView.hasMarkedText() { return false }
-    switch commandSelector {
-    case #selector(NSResponder.moveUp(_:)):
-      moveSelection(-1)
-      return true
-    case #selector(NSResponder.moveDown(_:)):
-      moveSelection(1)
-      return true
-    case #selector(NSResponder.insertNewline(_:)):
-      openSelected()
-      return true
-    case #selector(NSResponder.cancelOperation(_:)):
-      hide(restoreFocus: true)
-      return true
-    default:
-      return false
-    }
-  }
-
-  // MARK: NSTableViewDataSource / NSTableViewDelegate
-
-  func numberOfRows(in tableView: NSTableView) -> Int {
-    visibleResults.count
-  }
-
-  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-    LauncherTableRowView()
-  }
-
-  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    guard row >= 0, row < visibleResults.count else { return nil }
-    let identifier = NSUserInterfaceItemIdentifier("LauncherRowView")
-    let view = (tableView.makeView(withIdentifier: identifier, owner: self) as? LauncherRowView) ?? {
-      let created = LauncherRowView()
-      created.identifier = identifier
-      return created
-    }()
-    view.apply(visibleResults[row], iconCache: iconCache, selected: row == selectedIndex)
-    return view
-  }
-
-  func tableViewSelectionDidChange(_ notification: Notification) {
-    let row = tableView.selectedRow
-    if row >= 0, row < visibleResults.count, row != selectedIndex {
-      selectRow(row, animated: true, scroll: false)
-    }
+    if porcelain?.ready == true { return false }
+    if event.keyCode == 53 { hide(); return true }
+    return false
   }
 
   // MARK: NSWindowDelegate

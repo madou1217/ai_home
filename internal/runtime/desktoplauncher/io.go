@@ -61,6 +61,26 @@ func (l *Launcher) readLoop(p *process) {
 			continue
 		}
 		kind := desktopprotocol.Text(event["type"])
+		if kind == "error" {
+			code := desktopprotocol.Text(event["code"])
+			if code == "desktop_helper_singleton_rejected" || code == "desktop_helper_superseded" || code == "desktop_helper_user_exit" {
+				l.mu.Lock()
+				if l.current == p {
+					p.stopped = true
+					p.fail = code
+					if code == "desktop_helper_user_exit" {
+						l.userPaused = true
+					} else {
+						l.closed = true
+					}
+				}
+				l.mu.Unlock()
+				// The helper owns graceful UI retirement and releases its lease
+				// during normal process shutdown. Do not terminate it here.
+				p.readyOnce.Do(func() { close(p.ready) })
+				continue
+			}
+		}
 		if kind == "ready" {
 			l.mu.Lock()
 			same := l.current == p && !p.stopped && !l.closed

@@ -2,9 +2,13 @@ package desktopbuild
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,10 +23,39 @@ type stagedWindowsSource struct {
 }
 
 func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, error) {
+	if raw, err := os.ReadFile(filepath.Join(opts.RepoRoot, "BUILD_INFO.json")); err == nil {
+		var manifest struct {
+			GoCore struct {
+				Launcher struct {
+					Binary string
+					SHA256 string
+				}
+			} `json:"go_core"`
+		}
+		expected := filepath.ToSlash(filepath.Join("bin", "native", "win32-"+opts.Arch, "aih-translation.exe"))
+		if json.Unmarshal(raw, &manifest) != nil || manifest.GoCore.Launcher.Binary != expected {
+			return LaunchSpec{}, fmt.Errorf("distribution launcher missing; reinstall the complete release")
+		}
+		path := filepath.Join(opts.RepoRoot, filepath.FromSlash(expected))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return LaunchSpec{}, err
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != manifest.GoCore.Launcher.SHA256 {
+			return LaunchSpec{}, fmt.Errorf("distribution launcher checksum mismatch")
+		}
+		if err = verifyWindowsExecutable(path, opts.Arch); err != nil {
+			return LaunchSpec{}, err
+		}
+		return LaunchSpec{File: path, Args: []string{}}, nil
+	} else if !os.IsNotExist(err) {
+		return LaunchSpec{}, err
+	}
 	translationDir := filepath.Join(opts.RepoRoot, "native", "translation", "windows")
 	clipboardDir := filepath.Join(opts.RepoRoot, "native", "clipboard", "windows")
 
-	translationNames := []string{"AihTranslation.csproj", "Program.cs", "app.manifest"}
+	translationNames := []string{"AihTranslation.csproj", "app.manifest"}
 	staged := make([]stagedWindowsSource, 0, len(translationNames)+16)
 	parts := [][]byte{[]byte("go-desktop-build-v2"), []byte(opts.Mode), []byte("win-" + opts.Arch), []byte(runtime.GOOS)}
 
@@ -36,31 +69,37 @@ func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, e
 		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)
 	}
 
-	entries, err := os.ReadDir(clipboardDir)
-	if err != nil {
-		return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: %w", err)
-	}
-	clipboardNames := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if strings.HasSuffix(strings.ToLower(entry.Name()), ".cs") {
-			clipboardNames = append(clipboardNames, entry.Name())
-		}
-	}
-	sort.Strings(clipboardNames)
-	if len(clipboardNames) == 0 {
-		return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: no clipboard C# sources in %s", clipboardDir)
-	}
-	for _, name := range clipboardNames {
-		rel := filepath.Join("native", "clipboard", "windows", name)
-		raw, err := os.ReadFile(filepath.Join(clipboardDir, name))
+	for _, name := range []string{"index.html", "fonts/Inter.ttf", "fonts/NotoSansSC.ttf", "fonts/Inter-OFL.txt", "fonts/NotoSansSC-OFL.txt"} {
+		rel := filepath.Join("assets", "launcher", "porcelain", filepath.FromSlash(name))
+		raw, err := os.ReadFile(filepath.Join(opts.RepoRoot, rel))
 		if err != nil {
-			return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: %w", err)
+			return LaunchSpec{}, fmt.Errorf("launcher_porcelain_asset_missing: %s: %w", name, err)
 		}
 		staged = append(staged, stagedWindowsSource{relPath: rel, data: raw})
 		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)
+	}
+
+	for _, dir := range []string{translationDir, clipboardDir} {
+		names, err := windowsSourceNames(dir)
+		if err != nil {
+			return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: %w", err)
+		}
+		if len(names) == 0 {
+			return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: no C# or XAML sources in %s", dir)
+		}
+		for _, name := range names {
+			fullPath := filepath.Join(dir, name)
+			rel, err := filepath.Rel(opts.RepoRoot, fullPath)
+			if err != nil {
+				return LaunchSpec{}, err
+			}
+			raw, err := os.ReadFile(fullPath)
+			if err != nil {
+				return LaunchSpec{}, fmt.Errorf("windows_helper_source_missing: %w", err)
+			}
+			staged = append(staged, stagedWindowsSource{relPath: rel, data: raw})
+			parts = append(parts, []byte(filepath.ToSlash(rel)), raw)
+		}
 	}
 
 	fingerprint := hashBytes(parts...)
@@ -129,6 +168,32 @@ func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, e
 		return LaunchSpec{}, err
 	}
 	return LaunchSpec{File: executable, Args: []string{}}, nil
+}
+
+func windowsSourceNames(dir string) ([]string, error) {
+	var names []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != dir && (strings.EqualFold(entry.Name(), "bin") || strings.EqualFold(entry.Name(), "obj")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if entry.Type().IsRegular() && (ext == ".cs" || ext == ".xaml") {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			names = append(names, rel)
+		}
+		return nil
+	})
+	sort.Strings(names)
+	return names, err
 }
 
 func verifyWindowsExecutable(path, arch string) error {

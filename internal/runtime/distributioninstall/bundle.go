@@ -1,8 +1,10 @@
 package distributioninstall
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/madou1217/ai_home/internal/runtime/desktopbuild"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,6 +43,41 @@ func ReadBuild(root string) (Build, error) {
 	hash, err := hashFile(filepath.Join(root, expected))
 	if err != nil || hash != b.GoCore.SHA256 {
 		return b, errors.New("安装包完整性校验失败，请重新下载")
+	}
+	// A desktop release must contain its prebuilt native helper.
+	if runtime.GOOS == "darwin" {
+		arch := runtime.GOARCH
+		if arch == "amd64" {
+			arch = "x64"
+		}
+		if _, _, err := desktopbuild.VerifyMacDistribution(context.Background(), root, arch); err != nil {
+			return b, err
+		}
+	}
+
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+		name := "aih-launch-ui"
+		if runtime.GOOS == "windows" {
+			name = "aih-translation.exe"
+		}
+		rel := filepath.Join("bin", "native", b.Target, name)
+		if filepath.Clean(filepath.FromSlash(b.GoCore.Launcher.Binary)) != rel {
+			return b, errors.New("安装包缺少预编译启动器")
+		}
+		sum, e := hashFile(filepath.Join(root, rel))
+		if e != nil || sum != b.GoCore.Launcher.SHA256 {
+			return b, errors.New("启动器完整性校验失败")
+		}
+	}
+	if runtime.GOOS == "windows" {
+		rel := filepath.Join("bin", "native", b.Target, "webview2-runtime.exe")
+		if filepath.Clean(filepath.FromSlash(b.GoCore.WebView2.Binary)) != rel {
+			return b, errors.New("安装包缺少 WebView2 离线运行库安装器")
+		}
+		sum, e := hashFile(filepath.Join(root, rel))
+		if e != nil || sum != b.GoCore.WebView2.SHA256 {
+			return b, errors.New("WebView2 安装器完整性校验失败")
+		}
 	}
 	// 运行资源校验以 Go CLI 为准：安装包的 aih 入口不再经由 Node 旧入口。
 	cli := filepath.Join(filepath.Dir(filepath.FromSlash(b.GoCore.Binary)), "aih-go")

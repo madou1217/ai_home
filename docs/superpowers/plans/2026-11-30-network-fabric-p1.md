@@ -60,3 +60,5 @@ Server P2P 生命周期、显式协调器 scope、同步接收、QUIC 优先和�
 P5 Clipboard 文本经自主 Relay、常驻接收及完整候选 pin 已实现；本机三 Server 8 PASS、Mac/AWS 真实业务 7 PASS（SSH 承载），QUIC、文件及业务 UI 待实施。
 
 P5 Clipboard 独立 QUIC ALPN 数据面已接入 Server，真实 UDP 8 PASS、Relay 回归 8 PASS；跨设备公网 QUIC、WebUI、文件与 Multipath/QoS 待实施。
+
+P4/P5 Clipboard bounded bulk (TCP+QUIC), explicit missing-chunk resume, text priority gate 完成；17真实验收 PASS。磁盘流式大包、持久续传、Relay/Overlay bulk、动态调度、WebUI、跨设备与通用 QoS 待实施。

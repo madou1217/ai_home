@@ -55,6 +55,8 @@ type Options struct {
 	NetworkFabricP2PBindIP           string
 	NetworkFabricQUICListen          string
 	NetworkFabricClipboardQUICListen string
+	NetworkFabricBulkTCPListen       string
+	NetworkFabricBulkQUICListen      string
 	NetworkFabricRelayListen         string
 	NetworkFabricRendezvousListen    string
 

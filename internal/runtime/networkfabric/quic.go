@@ -15,6 +15,12 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+const ClipboardBulkService network.ServiceID = "clipboard-bulk"
+
+func quicBusinessService(s network.ServiceID) bool {
+	return relayBusinessService(s) || s == ClipboardBulkService
+}
+
 const quicALPN = "aih-fabric-quic/1"
 
 func (m *Manager) quicTLS(ctx context.Context, target network.NodeID, server bool) *tls.Config {
@@ -22,7 +28,9 @@ func (m *Manager) quicTLS(ctx context.Context, target network.NodeID, server boo
 }
 func (m *Manager) quicTLSService(ctx context.Context, target network.NodeID, server bool, service network.ServiceID) *tls.Config {
 	alpn := quicALPN
-	if service == ClipboardTextService {
+	if service == ClipboardBulkService {
+		alpn = "aih-fabric-quic-clipboard-bulk/1"
+	} else if service == ClipboardTextService {
 		alpn = "aih-fabric-quic-clipboard-text/1"
 	}
 
@@ -95,7 +103,7 @@ type QUICTransport struct{ Manager *Manager }
 
 func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if q.Manager == nil || c.Source != q.Manager.NodeID() || !relayBusinessService(c.Service) || c.Transport != "quic" || c.Mode != network.QUICEndpoint {
+	if q.Manager == nil || c.Source != q.Manager.NodeID() || !quicBusinessService(c.Service) || c.Transport != "quic" || c.Mode != network.QUICEndpoint {
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
@@ -133,7 +141,7 @@ func (m *Manager) ListenQUICProbe(ctx context.Context, addr netip.AddrPort) (*QU
 	return m.ListenQUICService(ctx, addr, ProbeService)
 }
 func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, service network.ServiceID) (*QUICProbeListener, error) {
-	if !relayBusinessService(service) {
+	if !quicBusinessService(service) {
 		return nil, network.ErrService
 	}
 
@@ -175,7 +183,7 @@ func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) erro
 	})
 }
 func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, handle func(context.Context, *Channel) error) error {
-	if l == nil || handle == nil || !relayBusinessService(l.service) {
+	if l == nil || handle == nil || !quicBusinessService(l.service) {
 		return network.ErrService
 	}
 

@@ -17,6 +17,11 @@ type fabricP2P struct {
 	local         netip.Addr
 	quic          *nf.QUICProbeListener
 	clipboardQUIC *nf.QUICProbeListener
+	bulkTCP       net.Listener
+	bulkQUIC      *nf.QUICProbeListener
+	bulk          *cr.BulkReceiver
+	bulkSend      chan struct{}
+	bulkGate      cr.BulkGate
 	relay         net.Listener
 	rendezvous    *nf.RendezvousListener
 	wg            sync.WaitGroup
@@ -28,7 +33,7 @@ type fabricP2P struct {
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
+		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
@@ -46,7 +51,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver)}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulk: cr.NewBulkReceiver(), bulkSend: make(chan struct{}, 1)}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -82,6 +87,31 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 			return nil, e
 		}
 	}
+	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" {
+		if o.NetworkFabricClipboardListen == "" {
+			return nil, n.ErrService
+		}
+	}
+	if o.NetworkFabricBulkTCPListen != "" {
+		a, e := parse(o.NetworkFabricBulkTCPListen)
+		if e != nil {
+			return nil, e
+		}
+		p.bulkTCP, e = net.Listen("tcp4", a.String())
+		if e != nil {
+			return nil, e
+		}
+	}
+	if o.NetworkFabricBulkQUICListen != "" {
+		a, e := parse(o.NetworkFabricBulkQUICListen)
+		if e != nil {
+			return nil, e
+		}
+		p.bulkQUIC, e = m.ListenQUICService(ctx, a, cr.FabricBulkService)
+		if e != nil {
+			return nil, e
+		}
+	}
 	if o.NetworkFabricRelayListen != "" {
 		a, e := parse(o.NetworkFabricRelayListen)
 		if e != nil {
@@ -105,6 +135,8 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 	return p, nil
 }
 func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service) {
+	p.wg.Add(1)
+	go func() { defer p.wg.Done(); p.bulk.RunCleanup(ctx) }()
 	launch := func(name, addr string, serve func() error) {
 		p.mu.Lock()
 		p.active[name] = addr
@@ -124,6 +156,14 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 			return m.ServeQUICService(ctx, p.clipboardQUIC, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, s, ch) })
 		})
 	}
+	if p.bulkTCP != nil {
+		launch("clipboard-bulk-tcp", p.bulkTCP.Addr().String(), func() error { return cr.ServeBulkTCP(ctx, p.bulkTCP, m, s, p.bulk) })
+	}
+	if p.bulkQUIC != nil {
+		launch("clipboard-bulk-quic", p.bulkQUIC.Addr().String(), func() error {
+			return m.ServeQUICService(ctx, p.bulkQUIC, func(ctx context.Context, ch *nf.Channel) error { return p.bulk.Receive(ctx, s, ch) })
+		})
+	}
 	if p.relay != nil {
 		launch("relay", p.relay.Addr().String(), func() error { return m.ServeRelay(ctx, p.relay) })
 	}
@@ -132,6 +172,12 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 	}
 }
 func (p *fabricP2P) close() {
+	if p.bulkTCP != nil {
+		p.bulkTCP.Close()
+	}
+	if p.bulkQUIC != nil {
+		p.bulkQUIC.Close()
+	}
 	if p.clipboardQUIC != nil {
 		p.clipboardQUIC.Close()
 	}

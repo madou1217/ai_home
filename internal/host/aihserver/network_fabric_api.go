@@ -71,7 +71,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	op := strings.TrimPrefix(r.URL.Path, fabricManagementPrefix)
 	budget := 20 * time.Second
-	if op == "p2p-probe" || op == "p2p-receive" || op == "clipboard-send" {
+	if op == "p2p-probe" || op == "p2p-receive" || op == "clipboard-send" || op == "clipboard-bulk-send" {
 		budget = 55 * time.Second
 	}
 	ctx, finish, ok := h.f.begin(r.Context(), budget)
@@ -130,19 +130,24 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey       []byte      `json:"publicKey"`
-		Node            n.NodeID    `json:"nodeId"`
-		Confirmed       n.NodeID    `json:"confirmedNodeId"`
-		Epoch           uint64      `json:"epoch"`
-		Path            n.PathID    `json:"pathId"`
-		Endpoint        string      `json:"endpoint"`
-		Transport       string      `json:"transport"`
-		InstanceID      string      `json:"instanceId"`
-		Contribution    string      `json:"contributionId"`
-		Generation      int64       `json:"generation"`
-		Selector        string      `json:"selector"`
-		Peer            string      `json:"peer"`
-		ClipboardText   bool        `json:"clipboardText"`
+		PublicKey     []byte   `json:"publicKey"`
+		Node          n.NodeID `json:"nodeId"`
+		Confirmed     n.NodeID `json:"confirmedNodeId"`
+		Epoch         uint64   `json:"epoch"`
+		Path          n.PathID `json:"pathId"`
+		Endpoint      string   `json:"endpoint"`
+		Transport     string   `json:"transport"`
+		InstanceID    string   `json:"instanceId"`
+		Contribution  string   `json:"contributionId"`
+		Generation    int64    `json:"generation"`
+		Selector      string   `json:"selector"`
+		Peer          string   `json:"peer"`
+		ClipboardText bool     `json:"clipboardText"`
+		ClipboardBulk bool     `json:"clipboardBulk"`
+		BulkPaths     []struct {
+			ID       n.PathID `json:"pathId"`
+			Endpoint string   `json:"endpoint"`
+		} `json:"bulkPaths"`
 		ItemID          string      `json:"itemId"`
 		ConfirmSend     bool        `json:"confirmSend"`
 		Interval        int         `json:"intervalSeconds"`
@@ -283,6 +288,79 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "transport": in.Transport})
 		return
 
+	case "clipboard-bulk-authorize":
+		if h.f.p2p == nil || h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ClipboardBulk {
+			err = n.ErrService
+			break
+		}
+		if in.Node != in.Confirmed {
+			err = n.ErrIdentity
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted {
+			err = n.ErrTrust
+			break
+		}
+		if peer.Epoch != in.Epoch {
+			err = n.ErrEpoch
+			break
+		}
+		peer.AllowedServices[cr.FabricBulkService] = true
+		peer.Epoch++
+		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
+	case "clipboard-bulk-path-add":
+		c, e := h.f.bulkCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint)
+		if e != nil {
+			err = e
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, c)
+	case "clipboard-bulk-send":
+		if h.f.p2p == nil || h.f.clipboard == nil || h.f.clipboardListener == nil || !in.ConfirmSend || in.ItemID == "" || len(in.BulkPaths) < 1 || len(in.BulkPaths) > 2 {
+			err = n.ErrService
+			break
+		}
+		candidates := make([]n.Candidate, 0, len(in.BulkPaths))
+		seen := map[n.PathID]bool{}
+		modes := map[n.Mode]bool{}
+		for _, v := range in.BulkPaths {
+			c, e := h.f.registry.Get(v.ID)
+			if e != nil || c.Endpoint != v.Endpoint || seen[v.ID] || modes[c.Mode] {
+				err = n.ErrPath
+				break
+			}
+			check, e := h.f.bulkCandidate(ctx, c.ID, in.Node, c.Transport, v.Endpoint)
+			if e != nil || check != c {
+				err = n.ErrPath
+				break
+			}
+			seen[v.ID] = true
+			modes[c.Mode] = true
+			candidates = append(candidates, c)
+		}
+		if err != nil {
+			break
+		}
+		select {
+		case h.f.p2p.bulkSend <- struct{}{}:
+			defer func() { <-h.f.p2p.bulkSend }()
+		default:
+			fabricError(w, 429, "fabric_bulk_capacity")
+			return
+		}
+		d, e := h.f.bulkDialer()
+		if e != nil {
+			err = e
+			break
+		}
+		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, candidates)
+		if e != nil {
+			fabricError(w, 409, "fabric_bulk_send_rejected")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "result": result})
+		return
 	case "clipboard-authorize":
 		if h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ClipboardText {
 			err = n.ErrService
@@ -398,6 +476,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		if err != nil {
 			break
+		}
+		if h.f.p2p != nil {
+			h.f.p2p.bulkGate.BeginPriority()
+			defer h.f.p2p.bulkGate.EndPriority()
 		}
 		e = cr.SendFabricText(ctx, h.f.clipboard, d, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, in.ItemID, c)
 		if e != nil {

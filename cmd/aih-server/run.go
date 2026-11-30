@@ -159,6 +159,8 @@ func run(
 	p2pBindIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IP")
 	quicListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_QUIC_LISTEN")
 	clipboardQUICListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_QUIC_LISTEN")
+	bulkTCP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_LISTEN")
+	bulkQUIC, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_QUIC_LISTEN")
 	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
 	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
@@ -167,6 +169,8 @@ func run(
 		NetworkFabricP2PBindIP:           p2pBindIP,
 		NetworkFabricQUICListen:          quicListen,
 		NetworkFabricClipboardQUICListen: clipboardQUICListen,
+		NetworkFabricBulkTCPListen:       bulkTCP,
+		NetworkFabricBulkQUICListen:      bulkQUIC,
 		NetworkFabricRelayListen:         relayListen,
 		NetworkFabricRendezvousListen:    rendezvousListen,
 		NetworkFabricProbeListen:         fabricListen,

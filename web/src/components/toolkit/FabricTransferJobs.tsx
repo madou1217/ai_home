@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Popconfirm } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Popconfirm, Switch } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import InlineNote from '@/components/ui/InlineNote';
@@ -13,6 +13,9 @@ const states: Record<string, string> = {
   'timed-out': '已超时（回执未确认）', failed: '失败（回执未确认）',
 };
 const active = new Set(['preparing', 'sending', 'cancel-requested']);
+const activePollMs = 2000;
+const idlePollMs = 10000;
+const errorPollMs = 30000;
 function obj(v: unknown): Obj | undefined {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : undefined;
 }
@@ -45,6 +48,10 @@ export default function FabricTransferJobs({ nodeId, p2p, busy }: Props) {
   const [note, setNote] = useState('');
   const [working, setWorking] = useState(false);
   const [readAt, setReadAt] = useState(0);
+  const [automatic, setAutomatic] = useState(true);
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
+  const [confirming, setConfirming] = useState('');
+  const [failedRead, setFailedRead] = useState(false);
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const enabled = obj(p2p)?.enabled === true;
@@ -53,17 +60,22 @@ export default function FabricTransferJobs({ nodeId, p2p, busy }: Props) {
       generation.current++;
       controller.current?.abort(); controller.current = null;
       setJobs(null); setNote(''); setWorking(false); setReadAt(0);
+      setConfirming(''); setFailedRead(false); setAutomatic(false);
     };
     const stop = subscribeTransportTargetChange(reset);
-    return () => { stop(); generation.current++; controller.current?.abort(); };
+    const visibilityChanged = () => setVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => { stop(); document.removeEventListener('visibilitychange', visibilityChanged); generation.current++; controller.current?.abort(); controller.current = null; };
   }, []);
-  const request = async (cancelId?: string) => {
+  const request = useCallback(async (cancelId?: string) => {
     if (!enabled || busy || !localScope() || controller.current) return;
     if (cancelId && !jobs?.some(j => j.id === cancelId && ['preparing', 'sending'].includes(str(j.state)) && !j.finishedAt)) return;
     const seq = generation.current;
     const target = resolveActiveTransportTarget();
     const abort = new AbortController();
     controller.current = abort; setWorking(true); setNote('');
+    let timedOut = false;
+    const timeout = window.setTimeout(() => { timedOut = true; abort.abort(); }, 25000);
     const call = async (op: string, body?: Obj) => {
       if (!localScope() || generation.current !== seq) throw new Error('管理目标已变化');
       const response = await fetchAuthorizedWebUiResource('/v1/management/network-fabric/' + op, {
@@ -83,33 +95,49 @@ export default function FabricTransferJobs({ nodeId, p2p, busy }: Props) {
       }
       const rows = parseJobs(await call('clipboard-bulk-jobs'));
       if (generation.current !== seq || !localScope()) return;
-      setJobs(rows); setReadAt(Date.now());
+      setJobs(rows); setReadAt(Date.now()); setFailedRead(false);
       if (cancelId) setNote('取消请求已返回；请以任务最新状态为准，不能据此判断远端未入库。');
     } catch (error) {
-      if (generation.current === seq && !abort.signal.aborted) {
-        setJobs(null); setReadAt(0);
-        setNote(error instanceof Error ? error.message : '任务查询失败');
+      if (generation.current === seq && (!abort.signal.aborted || timedOut)) {
+        setJobs(null); setReadAt(0); setFailedRead(true);
+        setNote(timedOut ? '请求超时，请重新查询任务状态' : error instanceof Error ? error.message : '任务查询失败');
       }
     } finally {
+      window.clearTimeout(timeout);
       if (controller.current === abort) { controller.current = null; setWorking(false); }
     }
-  };
+  }, [enabled, busy, nodeId, jobs]);
+
+  // One timer only, scheduled after the previous request settles. Never
+  // issue a mutation from a timer; pause while a confirmation is open.
+  const hasActive = jobs?.some(j => active.has(str(j.state))) ?? false;
+  useEffect(() => {
+    if (!automatic || !enabled || !visible || busy || working || confirming || !localScope()) return;
+    const delay = failedRead ? errorPollMs : jobs === null ? 0 : hasActive ? activePollMs : idlePollMs;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible' && localScope()) void request();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [automatic, enabled, visible, busy, working, confirming, failedRead, jobs, hasActive, request]);
+
   return <section className="fabric-jobs" aria-label="文件传输任务">
     <h3>Session · 文件传输任务</h3>
     <p>任务由本机 Server 管理，最多保留 32 条内存记录；重启不会自动重放任务。进度仅统计已确认分块。</p>
     {!enabled ? <p>当前 Server 未启用 P2P 长任务管理。</p> : <div className="fabric-controls">
-      <Button size="small" icon={<ReloadOutlined />} loading={working} disabled={busy || working} onClick={() => void request()}>刷新文件传输任务</Button>
+      <Button size="small" icon={<ReloadOutlined />} loading={working} disabled={busy || working || !!confirming} onClick={() => void request()}>刷新文件传输任务</Button>
+      <label><Switch size="small" aria-label="自动刷新传输任务" checked={automatic} disabled={busy} onChange={setAutomatic} /> 自动刷新</label>
+      <span>{!automatic ? '自动刷新已关闭' : !visible ? '后台页面暂停刷新' : confirming ? '确认操作期间暂停刷新' : failedRead ? '查询失败，30 秒后重试' : hasActive ? '活跃任务每 2 秒刷新' : '空闲每 10 秒刷新'}</span>
       {readAt ? <span>读取于 {new Date(readAt).toLocaleString()}</span> : null}
     </div>}
     {note ? <InlineNote>{note}</InlineNote> : null}
-    {jobs === null ? null : jobs.length === 0 ? <p>当前没有文件传输任务。</p> : jobs.map(j => {
+    {!enabled || jobs === null ? null : jobs.length === 0 ? <p>当前没有文件传输任务。</p> : jobs.map(j => {
       const p = obj(j.progress), r = obj(j.result);
       const total = num(p?.totalChunks), confirmed = num(p?.confirmedChunks);
       const progress = total !== undefined && total > 0 && confirmed !== undefined && confirmed <= total;
       const state = str(j.state);
       return <div className="fabric-record fabric-job" key={str(j.id)}>
         <div className="fabric-job-header"><strong>{states[state] ?? '未知状态：' + state}</strong>
-          {active.has(state) && state !== 'cancel-requested' && !j.finishedAt ? <Popconfirm title="取消这个文件传输任务？" description="已确认的分块可能保留，接收端已提交内容不会回滚。" disabled={busy || working} onConfirm={() => void request(str(j.id))}>
+          {active.has(state) && state !== 'cancel-requested' && !j.finishedAt ? <Popconfirm title="取消这个文件传输任务？" description="已确认的分块可能保留，接收端已提交内容不会回滚。" disabled={busy || working} open={confirming === j.id} onOpenChange={open => setConfirming(open ? str(j.id) : '')} onConfirm={() => { setConfirming(''); void request(str(j.id)); }}>
             <Button size="small" danger disabled={busy || working}>请求取消</Button>
           </Popconfirm> : null}
         </div>

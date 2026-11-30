@@ -18,6 +18,7 @@ type MountLeaseRef struct {
 	Lease string `json:"mountLease"`
 }
 type MountLeaseResult struct {
+	LookupBatch bool `json:"lookupBatch,omitempty"`
 	MountLeaseRef
 	RootIdentity string `json:"rootIdentity"`
 	Writable     bool   `json:"writable"`

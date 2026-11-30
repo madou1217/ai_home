@@ -183,7 +183,7 @@ func SupportsOperation(capabilities Capabilities, operation string) bool {
 		return capabilities.MountWatch && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
 	case OperationMountMutationOutcome, OperationMountWriteStatus, OperationMountMutate, OperationMountWriteOpen, OperationMountWriteHandle, OperationMountWriteRead, OperationMountWriteStat, OperationMountWriteRelease:
 		return capabilities.MountWrite && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
-	case OperationMountLeaseOpen, OperationMountLeaseRenew, OperationMountLeaseClose, OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
+	case OperationMountLookupBatch, OperationMountLeaseOpen, OperationMountLeaseRenew, OperationMountLeaseClose, OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
 		return capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
 	case OperationRemoteFSStat, OperationRemoteFSRead:
 		return capabilities.RemoteFSRead && capabilities.ReadFile

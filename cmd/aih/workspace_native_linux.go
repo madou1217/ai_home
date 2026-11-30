@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -174,10 +175,12 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		if !filepath.IsAbs(*mount) {
 			return errors.New("absolute mount directory required")
 		}
-		m, err := remotefsmount.MountManagedRecovering(runCtx, client, *workspace, *mount, &remotefsmount.WatchStatus{})
+		status := &remotefsmount.WatchStatus{}
+		m, err := remotefsmount.MountManagedRecovering(runCtx, client, *workspace, *mount, status)
 		if err != nil {
 			return err
 		}
+		defer printNativeMountStats(runtime.stderr, status)
 		done := make(chan struct{})
 		go func() { m.Wait(); close(done) }()
 		select {
@@ -236,7 +239,10 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	if err != nil {
 		return err
 	}
-	defer func() { retErr = errors.Join(retErr, session.Close()) }()
+	defer func() {
+		retErr = errors.Join(retErr, session.Close())
+		printNativeMountStats(runtime.stderr, session.Watch)
+	}()
 	fmt.Fprintf(runtime.stderr, "\nNative AGY session %s (resume=%t); type /exit to close.\n", session.Agent.SessionID(), session.Agent.CanResume())
 	for {
 		prompt, err := tty.ask(runCtx, "\nagy> ")
@@ -259,5 +265,15 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return fmt.Errorf("native turn stopped, resume explicitly with original session ID: %w", err)
 		}
 		fmt.Fprintf(runtime.stderr, "\n[stop=%s]\n", reason)
+	}
+}
+
+func printNativeMountStats(out io.Writer, s *remotefsmount.WatchStatus) {
+	if s == nil {
+		return
+	}
+	raw, err := json.Marshal(s.Snapshot())
+	if err == nil {
+		_, _ = fmt.Fprintf(out, "\n[aih] native mount stats: %s\n", raw)
 	}
 }

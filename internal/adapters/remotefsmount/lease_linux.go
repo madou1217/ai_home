@@ -22,6 +22,8 @@ type leasedClient struct {
 	mu               sync.Mutex
 	lease, requestID string
 	closed           bool
+	lookupBatch      bool
+	batcher          *lookupBatcher
 }
 
 func (l *leasedClient) acquire(ctx context.Context) (string, error) {
@@ -44,6 +46,7 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		return "", errors.New("invalid mount lease response")
 	}
 	l.lease = result.Lease
+	l.lookupBatch = result.LookupBatch
 	return l.lease, nil
 }
 func (l *leasedClient) forget(id string) {
@@ -52,6 +55,7 @@ func (l *leasedClient) forget(id string) {
 	if l.lease == id {
 		l.lease = ""
 		l.requestID = ""
+		l.lookupBatch = false
 	}
 }
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
@@ -96,6 +100,9 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 			}
 			return e
 		}
+		if op == p.OperationMountLookupBatch && !l.batchSupported(id) {
+			return p.NewProtocolError(p.CodeUnsupportedOperation, "lookup batching not negotiated")
+		}
 		payload["mountLease"], _ = json.Marshal(id)
 		if op == p.OperationMountLookup {
 			var lookup p.MountPathRequest
@@ -105,6 +112,9 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 				}
 				payload["identity"], _ = json.Marshal(l.root)
 			}
+		}
+		if !write && l.batcher != nil && (op == p.OperationMountLookup || op == p.OperationMountLookupBatch) {
+			l.batcher.status.LookupRPCs.Add(1)
 		}
 		if write {
 			err = l.client.MountWrite(ctx, workspace, op, payload, out)
@@ -126,7 +136,24 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	}
 }
 func (l *leasedClient) MountRead(ctx context.Context, w, op string, in, out any) error {
+	if op == p.OperationMountLookup && w == l.workspace && l.batcher != nil {
+		if request, ok := in.(p.MountPathRequest); ok {
+			if result, ok := out.(*p.MountMetadata); ok {
+				return l.batcher.lookup(ctx, request, result)
+			}
+		}
+	}
 	return l.call(ctx, w, op, in, out, false)
+}
+func (l *leasedClient) batchSupported(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lease != "" && (id == "" || id == l.lease) && l.lookupBatch
+}
+func (l *leasedClient) disableBatch() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lookupBatch = false
 }
 func (l *leasedClient) MountWrite(ctx context.Context, w, op string, in, out any) error {
 	return l.call(ctx, w, op, in, out, true)
@@ -184,16 +211,18 @@ func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, 
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
+	scoped.batcher = newLookupBatcher(lifetime, scoped, status)
 	renewDone := make(chan struct{})
 	go func() { defer close(renewDone); scoped.renew(lifetime) }()
 	server, err := MountExperimentalRecovering(lifetime, scoped, workspace, mountpoint, status)
 	if err != nil {
 		cancel()
 		<-renewDone
+		scoped.batcher.wait()
 		scoped.close()
 		return nil, err
 	}
 	go func() { server.Wait(); cancel() }()
-	go func() { <-lifetime.Done(); <-renewDone; scoped.close() }()
+	go func() { <-lifetime.Done(); <-renewDone; scoped.batcher.wait(); scoped.close() }()
 	return server, nil
 }

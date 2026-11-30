@@ -1152,3 +1152,31 @@ passed at shared tree 5849426d; evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0919Z/native-windows-pty-final-build.log`.
 Scoped self-review and compilation fallback; independent review unavailable.
 No runtime tests, production activation or soak.
+
+### 2026-11-30 — managed WAN lookup coalescing
+
+Managed mount lease advertises lookupBatch; new read-only batch operation
+accepts at most 64 path/identity requests and 128 KiB encoded payload.
+Each item executes the existing authority lookup and gets its own typed
+metadata or error. No filesystem snapshot or atomic multi-item view is
+claimed. The client collects concurrent lookup requests for up to 2 ms,
+deduplicates identical overlapping requests in each flush, and uses two
+bounded workers (256 admission slots, two queued batches). Queue saturation
+falls back to fresh single lookups; old peer explicit refusal disables the
+batch feature for the lease. Canceled callers cannot receive a late result.
+No completed result cache or negative cache, no offline data fallback,
+no kernel TTL change and no READDIRPLUS enablement. Mutation and descriptor
+recovery paths still check exact authority identity/version.
+
+Native CLI emits a final JSON diagnostic counter sample on stderr for
+lookup RPC attempts, logical batches/items, duplicate coalescing, batch
+failures and watch events/reset/invalidation/deletion/failure counts.
+Counters are not a throughput benchmark. Future acceptance must compare
+actual WAN RPC counts and latency and investigate single-threaded directory
+walks separately. No new measured performance claim.
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+passed at shared tree fdaf93cd; evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0919Z/lookup-batch-final-build.log`.
+Scoped self-review and compilation fallback; independent review unavailable.
+No runtime tests, deployment or soak.

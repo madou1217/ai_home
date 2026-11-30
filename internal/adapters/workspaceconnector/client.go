@@ -725,6 +725,9 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		out, err := connector.watch.Poll(ctx, in)
 		return out, remoteFSError(err)
 	}
+	if request.Operation == remoteconnector.OperationMountLookupBatch {
+		return connector.lookupBatch(ctx, request.Payload)
+	}
 	if remoteconnector.IsMountReadOperation(request.Operation) {
 		if connector.mount == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote mount reads are not granted")

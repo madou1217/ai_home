@@ -178,4 +178,8 @@ AppKit 日志包含四角定位、Escape、真实窗口失焦关闭、Enter 单�
 
 同一 run 的 ARM64 job `142118900578` 在 queued 等待原生 runner 后于 19:42:32 UTC 被取消，没有执行构建、协议或 AppKit 步骤，也没有可下载的 ARM artifact。该取消是 runner 容量结果，不是产品测试失败；因此本候选的 ARM64 不计为通过。此前第二、三轮 ARM 结果仍保留在各自源码与二进制指纹下，不能作为 `879aaac2` 的 ARM 证据。
 
+### 同一冻结源码的 Apple Silicon 补偿性原生 job
+
+独立 workflow run `46501003020` 使用 `source_ref=879aaac2d1c069ca61208253dd1d4375a874176f`，ARM64 job `142138686488` 实际在原生 runner 上完成。`source.txt` 精确匹配该提交；runner 为 `darwin/arm64`，Node 与 Swift 进程为 `arm64`，`uname` 为 `arm64`，`sysctl.proc_translated=0`。生产 bundle 构建、无外部 PATH 的 `ready → status → shutdown` 协议、四角窗口定位、Escape、失焦、Enter、Tab/Shift-Tab 和 `PASS_COMPLETE native AppKit architecture=arm64` 全部通过。Artifact `15417527625`，上传 zip digest `7325ab37bda8d55fd99a5fc000efd4681bc61aa2828bdb7b867bc6c19a2a5b15`；此 job 是本冻结源码的有效 ARM64 证据，不使用早期不同指纹候选。
+
 本轮证据保存在 `.test-artifacts/launcher-porcelain/vm/macos-ci-879aaac2/`，包括 `darwin-x64-receipt.json`、`launcher-acceptance-darwin-x64/`、`run-jobs.json` 和原始 job 日志。生产 Server/helper 未因 CI 运行重启或替换。

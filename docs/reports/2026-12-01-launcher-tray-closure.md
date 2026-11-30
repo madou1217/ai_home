@@ -2,7 +2,7 @@
 
 日期：2026-12-01（Asia/Shanghai）。本报告汇总失焦关闭、高 DPI、多屏、Windows 来宾桌面、原生架构执行、正式宿主安装与临时环境恢复的证据，并取代同日早期报告中的待验收状态。
 
-最终集成提交（含主线基线合并与 OpenCode 合同修复）：`e01f984d3f913558a4814d45be05b19252295dd9`。原生 launcher 源码与构建输入在此前冻结提交 `879aaac2d1c069ca61208253dd1d4375a874176f` 上完成验收；主线增量与 launcher 构建输入无交集。Windows x64/ARM64 已在 launcher-acceptance run `46495421567` 完成并登记；Linux x64/ARM64 已完成并登记；Intel Mac 已完成并登记；Apple Silicon Mac 仍等待原生 runner，六架构门禁在该 job 终态前不宣称全绿。
+合并后的 main 提交：`532556e7a7c454d4cda4e86a2a10a1b43c87fa04`。原生 launcher 源码与构建输入在冻结提交 `879aaac2d1c069ca61208253dd1d4375a874176f` 上完成验收；主线增量与 launcher 构建输入无交集。Windows x64/ARM64、Linux x64/ARM64、Intel Mac 均在 PR native jobs 完成并登记；同一冻结源码的 Apple Silicon Mac 在独立原生 workflow job `142138686488` 完整通过。PR 自身的 ARM job `142139947582` 因 runner 排队被取消，未混入通过统计。
 
 ## 1. 交互和显示验收
 

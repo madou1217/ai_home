@@ -105,6 +105,8 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 		}
 		var event translation.StreamEvent
 		if json.Unmarshal([]byte(data), &event) != nil {
+			result = failed("translation_stream_invalid", "翻译响应格式无效", false)
+			terminal = true
 			return
 		}
 		switch event.Type {
@@ -132,11 +134,12 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 			terminal = true
 			result.OK = true
 			result.Usage = event.Usage
-			if text.Len() == 0 {
+			if event.Text != "" {
 				if len(event.Text) > 1<<20 {
 					result = failed("translation_output_too_large", "翻译结果超出限制", false)
 					return
 				}
+				text.Reset()
 				text.WriteString(event.Text)
 			}
 		}
@@ -166,6 +169,9 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 	}
 	consume()
 	result.Text = text.String()
+	if result.OK && strings.TrimSpace(result.Text) == "" {
+		result = failed("translation_empty_output", "上游未返回译文", false)
+	}
 	if ctx.Err() != nil {
 		return failed("translation_aborted", "翻译已取消", false)
 	}

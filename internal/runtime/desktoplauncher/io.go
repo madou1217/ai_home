@@ -12,6 +12,16 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/desktopprotocol"
 )
 
+func (p *process) releaseOutbound(size int) {
+	p.queueMu.Lock()
+	p.outBytes -= size
+	p.queueMu.Unlock()
+	select {
+	case p.outSpace <- struct{}{}:
+	default:
+	}
+}
+
 func (l *Launcher) writeLoop(p *process) {
 	for {
 		select {
@@ -20,9 +30,7 @@ func (l *Launcher) writeLoop(p *process) {
 		case queued := <-p.out:
 			raw := queued.raw
 			if queued.ctx.Err() != nil {
-				p.queueMu.Lock()
-				p.outBytes -= len(raw)
-				p.queueMu.Unlock()
+				p.releaseOutbound(len(raw))
 				continue
 			}
 			if p.ctx.Err() != nil {
@@ -34,9 +42,7 @@ func (l *Launcher) writeLoop(p *process) {
 			if err == nil && n != len(raw) {
 				err = io.ErrShortWrite
 			}
-			p.queueMu.Lock()
-			p.outBytes -= len(raw)
-			p.queueMu.Unlock()
+			p.releaseOutbound(len(raw))
 			if err != nil {
 				l.fail(p, "desktop_write_failed", true)
 				return

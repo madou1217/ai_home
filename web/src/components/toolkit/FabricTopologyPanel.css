@@ -16,3 +16,11 @@
 .fabric-pool-metrics dd { margin: var(--space-1) 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .fabric-pool-path { display: flex; flex-direction: column; align-items: flex-start; }
 .fabric-pool-path span, .fabric-pool-path code { overflow-wrap: anywhere; max-width: 100%; }
+
+.fabric-jobs { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.fabric-job { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); }
+.fabric-job-header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); justify-content: space-between; }
+.fabric-job-meta { display: grid; grid-template-columns: minmax(72px, auto) minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: 0; }
+.fabric-job-meta dt { color: var(--color-muted); }
+.fabric-job-meta dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+.fabric-job progress { width: 100%; height: 8px; accent-color: var(--color-primary); }

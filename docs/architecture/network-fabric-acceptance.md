@@ -150,3 +150,5 @@
 2026-11-30：跨任务 quic-mux-shared 真实15 PASS，两不同8MiB+17文件先1新后0新/1复用、同步重发0新/1复用零载荷，哈希一致，20秒空闲/路径删除/远端信任撤销自动回收，旧128MiB回归32 PASS。证据 .test-artifacts/network-bulk-shared-20261130/{shared-retry,legacy}.log；首次shared.log脚本缩进失败后修正。build/vet PASS，同Mac，未部署/推送。
 
 2026-11-30：WebUI QUIC共享连接池只读快照面板，显示实际空闲数/容量、命中/未命中、LRU淘汰/失效回收、可选逐路径详情及快照时间；旧Server未知字段不显示虚假零值，沿用本机管理权限及远端profile切换清空。真实Chrome单Server空池页面7 PASS、旧Server兼容页面7 PASS，均exit0；组件bundle PASS；全仓tsc exit2（已有其他模块诊断，本次组件无诊断）。证据 .test-artifacts/network-pool-ui-20261130/{browser,legacy-browser,bundle,typecheck}.log 与页面截图。未验证有连接的逐路径列表或LRU行为；上轮LRU真实验收调用被拦截，后端quic_bulk_cache.go保留未提交，未再次执行该操作。本次UI独立兼容旧Server；self-review，无独立reviewer，未部署/推送。
+
+2026-11-30：WebUI Session 文件传输任务列表，显式读取真实 clipboard-bulk-jobs，显示确认进度、状态、目标、会话统计、取消请求与最终回执语义，保留本机管理scope、请求身份复核及profile变更清空。真实Chrome单Server页面与旧连接池兼容共10 PASS，exit0；组件bundle PASS；全仓tsc exit2（其他模块23条诊断，本次组件无诊断）。仅验收空任务列表/刷新/无取消按钮/无新建任务/远端scope切换及既有连接池回归，未实测非空活跃任务进度或取消按钮的端到端行为。证据 .test-artifacts/network-session-ui-20261130/{browser,bundle,typecheck}.log 和 session-browser.png。多节点LRU后端仍保留未提交，未重试此前受阻的操作。self-review，无独立reviewer，未部署/推送。

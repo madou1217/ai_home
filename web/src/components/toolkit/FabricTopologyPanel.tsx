@@ -10,6 +10,7 @@ import {
 import './FabricTopologyPanel.css';
 import FabricOperations from './FabricOperations';
 import FabricConnectionPool from './FabricConnectionPool';
+import FabricTransferJobs from './FabricTransferJobs';
 
 export type Peer = { Node: string; State: string; Epoch: number; AllowedServices: Record<string, boolean> | null };
 export type Path = { ID: string; Target: string; Service: string; Transport: string; Endpoint: string; Mode: string };
@@ -150,6 +151,7 @@ export default function FabricTopologyPanel() {
         </div>
         {probeResult ? <InlineNote tone="success">{probeResult}</InlineNote> : null}
         <FabricConnectionPool p2p={snapshot.p2p} readAt={readAt} />
+        <FabricTransferJobs key={snapshot.nodeId} nodeId={snapshot.nodeId} p2p={snapshot.p2p} busy={busy} />
         <FabricOperations snapshot={snapshot} busy={busy} refresh={() => request('snapshot')} />
       </div> : null}
     </SectionCard>

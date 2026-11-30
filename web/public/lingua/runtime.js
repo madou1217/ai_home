@@ -198,7 +198,7 @@
     applyMotion();applyPlatform();applyTheme();go(firstPage);connectionState('正在连接…',false);
     if(transport.native){
       // Wait for the first actual layout and paint before presenting the window.
-      let shown=false;const show=()=>{if(shown)return;shown=true;void transport.invoke('window_ready').catch(()=>{});};requestAnimationFrame(show);
+      let shown=false;const show=()=>{if(shown)return;shown=true;void transport.invoke('window_ready').catch(()=>{});};await (window.LinguaFontsReady?.()||Promise.resolve());requestAnimationFrame(show);
       // Hidden WebViews may throttle requestAnimationFrame.
       setTimeout(show,250);
     }

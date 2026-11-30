@@ -44,7 +44,7 @@
   if(closing===s.revision)return;
   opened=true;render();
   if(changed){const revision=s.revision;surface.classList.add('steady');{
-    let shown=false;const present=()=>{if(shown||state?.revision!==revision||closing===revision)return;shown=true;invoke('quick_present',{revision}).then(()=>{if(state?.revision===revision&&closing!==revision&&!wasOpen){surface.classList.remove('steady','exit');surface.classList.add('enter');}}).catch(report);};requestAnimationFrame(present);setTimeout(present,160);
+    let shown=false;const present=()=>{if(shown||state?.revision!==revision||closing===revision)return;shown=true;invoke('quick_present',{revision}).then(()=>{if(state?.revision===revision&&closing!==revision&&!wasOpen){surface.classList.remove('steady','exit');surface.classList.add('enter');}}).catch(report);};void (window.LinguaFontsReady?.()||Promise.resolve()).then(()=>{requestAnimationFrame(present);setTimeout(present,160);});
   }surface.classList.remove('exit');}
   if(['loading','streaming'].includes(s.status))timer=setTimeout(refresh,65);
  }

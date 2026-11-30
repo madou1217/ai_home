@@ -1,29 +1,31 @@
 package aihserver
 
 import (
-	"math"
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
+	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 )
 
 // A recommendation is not an admission token or a measured bandwidth
 // guarantee. The executor must independently validate all paths and epochs.
 type bulkLaneWeight struct {
-	Path      n.PathID          `json:"pathId"`
-	Transport string            `json:"transport"`
-	Weight    int               `json:"weightPercent"`
-	Evidence  string            `json:"evidence"`
-	Sample    *bulkPathEvidence `json:"sample,omitempty"`
+	Path           n.PathID          `json:"pathId"`
+	Transport      string            `json:"transport"`
+	Weight         int               `json:"weightPercent"`
+	Evidence       string            `json:"evidence"`
+	Sample         *bulkPathEvidence `json:"sample,omitempty"`
+	PreviewIndices []int             `json:"previewIndices"`
 }
 type bulkWeightPlan struct {
-	Node         n.NodeID         `json:"nodeId"`
-	Epoch        uint64           `json:"epoch"`
-	ObservedAt   time.Time        `json:"observedAt"`
-	ExpiresAt    time.Time        `json:"expiresAt"`
-	Reason       string           `json:"reason"`
-	AdvisoryOnly bool             `json:"advisoryOnly"`
-	Lanes        []bulkLaneWeight `json:"lanes"`
+	Node                n.NodeID         `json:"nodeId"`
+	Epoch               uint64           `json:"epoch"`
+	ObservedAt          time.Time        `json:"observedAt"`
+	ExpiresAt           time.Time        `json:"expiresAt"`
+	Reason              string           `json:"reason"`
+	AdvisoryOnly        bool             `json:"advisoryOnly"`
+	PreviewWindowChunks int              `json:"previewWindowChunks"`
+	Lanes               []bulkLaneWeight `json:"lanes"`
 }
 
 const weightPlanTTL = 5 * time.Second
@@ -65,13 +67,21 @@ func (f *fabricRuntime) planBulkWeights(paths []n.Candidate, epoch uint64) (bulk
 	case a.Evidence == "payload-confirmed" && b.Evidence == "payload-confirmed":
 		// Payload per millisecond of acknowledged operation, not link bitrate.
 		// A floor keeps a successful slower lane available for exploration.
-		ra := float64(a.Sample.PayloadBytes) / float64(max(a.Sample.OperationMs, 1))
-		rb := float64(b.Sample.PayloadBytes) / float64(max(b.Sample.OperationMs, 1))
-		if ra > 0 && rb > 0 {
-			a.Weight = max(10, min(90, int(math.Round(100*ra/(ra+rb)))))
-			b.Weight = 100 - a.Weight
+		if w, ok := cr.RelativeBulkWeights(cr.BulkPayloadCost{Bytes: a.Sample.PayloadBytes, OperationMs: a.Sample.OperationMs}, cr.BulkPayloadCost{Bytes: b.Sample.PayloadBytes, OperationMs: b.Sample.OperationMs}); ok {
+			a.Weight, b.Weight = w[0], w[1]
 			plan.Reason = "relative-confirmed-payload-cost"
 		}
+	}
+	// A concrete bounded index preview is distinct from actual execution.
+	// Both-unavailable deliberately produces no assignments.
+	a.PreviewIndices, b.PreviewIndices = []int{}, []int{}
+	if a.Weight+b.Weight == 100 {
+		lanes, e := cr.AllocateBulkWindow(0, cr.BulkWeightWindow, [2]int{a.Weight, b.Weight})
+		if e != nil {
+			return bulkWeightPlan{}, e
+		}
+		plan.PreviewWindowChunks = cr.BulkWeightWindow
+		a.PreviewIndices, b.PreviewIndices = lanes[0], lanes[1]
 	}
 	return plan, nil
 }

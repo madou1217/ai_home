@@ -2,14 +2,16 @@ package translation
 
 import (
 	"context"
+	"sort"
 	"strings"
 )
 
 // PluginProvider binds a descriptor to an execution function in a leased host generation.
-// V1 supports complete-result batch operations only; it does not simulate streaming.
+// Streaming providers emit actual upstream deltas through the host.
 type PluginProvider struct {
 	Descriptor ProviderDescriptor
-	Execute    func(context.Context, ExecuteRouteInput, map[string]string) RunResult
+	Revision   string
+	Execute    func(context.Context, ExecuteRouteInput, map[string]string, func(StreamEvent)) RunResult
 }
 
 type PluginSnapshot struct {
@@ -42,21 +44,33 @@ func (s PluginSnapshot) Statuses(ctx context.Context, path string) ([]ProviderSt
 			descriptors[i] = p.Descriptor
 		}
 	}
-	for id, p := range s.Providers {
+	ids := make([]string, 0, len(s.Providers))
+	for id := range s.Providers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
 		if _, ok := FindProviderDescriptor(id); !ok {
-			descriptors = append(descriptors, p.Descriptor)
+			descriptors = append(descriptors, s.Providers[id].Descriptor)
 		}
 	}
 	return listProviderStatuses(ctx, path, descriptors)
 }
 
-// ValidatePluginDescriptor restricts V1 to batch execution and explicit configuration fields.
+// ValidatePluginDescriptor checks operation and streaming capabilities plus explicit configuration fields.
 func ValidatePluginDescriptor(d ProviderDescriptor) bool {
 	if d.ContractVersion != 1 || d.ID == "" || d.ID == "aih-gateway" || len(d.ID) > 128 || NormalizeProviderID(d.ID) != d.ID || strings.TrimSpace(d.Label) == "" || len(d.Label) > 128 {
 		return false
 	}
-	if d.Capabilities.Streaming || len(d.Capabilities.Operations) != 1 || d.Capabilities.Operations[0] != "batch" || d.Capabilities.Detection {
+	if len(d.Capabilities.Operations) == 0 || d.Capabilities.Detection {
 		return false
+	}
+	seenOps := map[string]bool{}
+	for _, op := range d.Capabilities.Operations {
+		if seenOps[op] || (op != "batch" && (!d.Capabilities.Streaming || (op != "selection" && op != "page" && op != "replace"))) {
+			return false
+		}
+		seenOps[op] = true
 	}
 	if len(d.Config.Fields) > 32 || len(d.Config.FieldDefinitions) != len(d.Config.Fields) {
 		return false

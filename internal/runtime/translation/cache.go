@@ -194,7 +194,7 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 		}
 		cfg := ""
 		if r.Provider != "aih-gateway" {
-			if entry.Operation != "batch" {
+			if entry.Operation != "batch" && !entry.Descriptor.Capabilities.Streaming {
 				return ""
 			}
 			values, err := ReadProviderConfig(ctx, opts.DatabasePath, *entry.Descriptor)
@@ -202,11 +202,11 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 				return ""
 			}
 			cfg = cacheDigest(values)
-			if _, ok := opts.Plugins.Providers[r.Provider]; ok {
-				if opts.Plugins.Revision == "" {
+			if plugin, ok := opts.Plugins.Providers[r.Provider]; ok {
+				if plugin.Revision == "" {
 					return ""
 				}
-				cfg = cacheDigest([]string{cfg, opts.Plugins.Revision})
+				cfg = cacheDigest([]string{cfg, plugin.Revision})
 			}
 		}
 		routes = append(routes, cacheRoute{r.Provider, r.Model, r.ModelProvider, cfg})

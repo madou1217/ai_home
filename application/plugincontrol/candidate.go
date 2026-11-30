@@ -394,11 +394,12 @@ func manifestDeclaresPermissions(raw json.RawMessage) bool {
 	}
 	var manifest struct {
 		Permissions struct {
-			Network     []json.RawMessage `json:"network"`
-			Secrets     []json.RawMessage `json:"secrets"`
-			Environment []json.RawMessage `json:"environment"`
-			Installers  bool              `json:"installers"`
-			Filesystem  struct {
+			Network             []json.RawMessage `json:"network"`
+			Secrets             []json.RawMessage `json:"secrets"`
+			Environment         []json.RawMessage `json:"environment"`
+			Installers          bool              `json:"installers"`
+			TranslationEndpoint bool              `json:"translationEndpoint"`
+			Filesystem          struct {
 				Read  []json.RawMessage `json:"read"`
 				Write []json.RawMessage `json:"write"`
 			} `json:"filesystem"`
@@ -411,7 +412,7 @@ func manifestDeclaresPermissions(raw json.RawMessage) bool {
 	return len(permissions.Network) > 0 ||
 		len(permissions.Secrets) > 0 ||
 		len(permissions.Environment) > 0 ||
-		permissions.Installers ||
+		permissions.Installers || permissions.TranslationEndpoint ||
 		len(permissions.Filesystem.Read) > 0 ||
 		len(permissions.Filesystem.Write) > 0
 }

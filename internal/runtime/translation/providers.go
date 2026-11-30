@@ -55,6 +55,7 @@ type ProviderConfigSpec struct {
 
 // ProviderDescriptor 是内建翻译引擎的公开合同描述符。
 type ProviderDescriptor struct {
+	ConfigOwner       string               `json:"-"`
 	ContractVersion   int                  `json:"contractVersion"`
 	ID                string               `json:"id"`
 	Label             string               `json:"label"`
@@ -447,7 +448,7 @@ func ReadProviderConfig(
 	fields := descriptorFields(descriptor)
 	stored := map[string]any{}
 	if path := strings.TrimSpace(databasePath); path != "" && len(fields) > 0 {
-		raw, found, err := appstate.ReadKV(ctx, path, providerConfigKeyPrefix+descriptor.ID)
+		raw, found, err := appstate.ReadKV(ctx, path, providerConfigKey(descriptor))
 		if err != nil {
 			return nil, err
 		}
@@ -593,7 +594,7 @@ func WriteProviderConfig(
 	if updatedMS <= 0 {
 		updatedMS = time.Now().UnixMilli()
 	}
-	if err := appstate.WriteKV(ctx, databasePath, providerConfigKeyPrefix+descriptor.ID, string(payload), updatedMS); err != nil {
+	if err := appstate.WriteKV(ctx, databasePath, providerConfigKey(descriptor), string(payload), updatedMS); err != nil {
 		return PublicProviderConfig{}, &ConfigError{
 			StatusCode: 500,
 			Code:       "translation_provider_config_write_failed",
@@ -636,4 +637,12 @@ func listProviderStatuses(ctx context.Context, databasePath string, descriptors 
 		})
 	}
 	return views, nil
+}
+
+// A plugin cannot inherit another plugin's credentials by claiming its provider ID.
+func providerConfigKey(d ProviderDescriptor) string {
+	if d.ConfigOwner == "" {
+		return providerConfigKeyPrefix + d.ID
+	}
+	return providerConfigKeyPrefix + "plugin:" + cacheDigest([]string{d.ConfigOwner, d.ID})
 }

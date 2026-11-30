@@ -177,7 +177,7 @@ function TranslationRoutesSection({
                     const selected = providers.find((item) => item.id === provider);
                     onChange(index, {
                       provider,
-                      model: selected?.config.defaultModel || models[0]?.id || '',
+                      model: selected?.config.modelSource === 'gateway' ? (models[0]?.id || '') : (selected?.values?.model || selected?.config.defaultModel || 'default'),
                       modelProvider: selected?.config.modelSource === 'gateway' ? models[0]?.provider || '' : '',
                       operations: (selected?.capabilities.streaming ? route.operations.filter(op=>selected.capabilities.operations.includes(op)) : selected?.capabilities.operations.includes('batch') ? ['batch'] : []) as TranslationRoutePreference['operations'],
                     });

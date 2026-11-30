@@ -9,12 +9,15 @@ export interface Manifest {
   contributes: Contribution[]; requires?: { name: string; versionRange: string }[];
   provides?: { name: string; version: string }[];
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
+  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean };
 }
 export interface InvocationContext {
   invocationId: string; instanceId: string; generation: number; deadline: number; signal: AbortSignal;
   payload: Uint8Array;
   /** 仅 gateway.attempt：让网关执行本次尝试（或内层中间件），在提交点返回摘要；至多调用一次。 */
   next?: (value?: unknown) => Promise<AttemptSummary>;
+  /** translation.provider 流式翻译专用。必须按上游顺序 await；禁止伪造增量。 */
+  emitTranslationDelta?: (content: string) => Promise<void>;
 }
 /**
  * observe 贡献项收到的尝试摘要（每次上游尝试一条，best-effort、可能丢弃）。

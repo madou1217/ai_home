@@ -72,6 +72,7 @@ type GenerationSnapshot struct {
 	Descriptors    DescriptorCollectResult
 	// ProcessContributions 是交给 Go process 后端承载的贡献项集合。
 	ProcessContributions map[string]bool
+	TranslationOwners    map[string]translationPluginOwner
 }
 
 // Lease 固定当前活跃代次，保证请求期间代次不会被释放。Release 幂等。
@@ -432,6 +433,7 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		CatalogAliases:       aliases,
 		Descriptors:          descResult,
 		ProcessContributions: processContributions,
+		TranslationOwners:    translationPluginOwners(plugins),
 	}
 	ticketID := newTicketID()
 	contribs := append([]string(nil), prepared.Contributions...)

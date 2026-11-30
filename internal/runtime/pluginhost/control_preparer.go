@@ -676,14 +676,16 @@ func buildHostPluginsFromDoc(doc rawControlDoc) ([]PluginSpec, error) {
 		manifest, _ := installed["manifest"].(map[string]any)
 		directory := stringField(installed, "directory")
 		cfg, _ := inst["configuration"].(map[string]any)
-		plugins = append(plugins, NewPluginSpec(
+		spec := NewPluginSpec(
 			directory,
 			stringField(inst, "instanceId"),
 			pluginID,
 			version,
 			manifest,
 			cfg,
-		))
+		)
+		spec.Digest = stringField(installed, "digest")
+		plugins = append(plugins, spec)
 	}
 	return plugins, nil
 }
@@ -769,7 +771,7 @@ func hasDeclaredPermissions(manifest map[string]any) bool {
 		s, ok := m[key].([]any)
 		return ok && len(s) > 0
 	}
-	if hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
+	if truthyField(perms, "installers") || truthyField(perms, "translationEndpoint") || hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
 		return true
 	}
 	if fsMap, ok := perms["filesystem"].(map[string]any); ok {

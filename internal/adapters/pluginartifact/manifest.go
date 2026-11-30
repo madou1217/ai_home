@@ -263,11 +263,15 @@ func validatePermissions(manifest map[string]any) error {
 	contributes, _ := manifest["contributes"].([]any)
 	contributesAccount := false
 	contributesInstall := false
+	contributesTranslation := false
 	for _, item := range contributes {
 		contribution, _ := item.(map[string]any)
 		capability, _ := contribution["capability"].(string)
 		if accountCapabilities[capability] {
 			contributesAccount = true
+		}
+		if capability == "translation.provider" {
+			contributesTranslation = true
 		}
 		if installCapabilities[capability] {
 			contributesInstall = true
@@ -294,6 +298,9 @@ func validatePermissions(manifest map[string]any) error {
 			return pluginerr.New(codeCapabilityRequiresInstallers,
 				"app.install 插件必须显式声明 permissions.installers=true")
 		}
+	}
+	if boolValue(object["translationEndpoint"]) && !contributesTranslation {
+		return pluginerr.New(codePermissionsRequired, "translationEndpoint 仅适用于翻译插件")
 	}
 	if network, ok := object["network"].([]any); ok {
 		for _, item := range network {
@@ -345,7 +352,8 @@ type normalizedPermissions struct {
 	Environment []string              `json:"environment"`
 	// Installers 追加在最后且 omitempty：旧插件没有该字段时指纹逐字节不变，
 	// 声明了安装能力的插件会得到新指纹并触发重新确认。
-	Installers bool `json:"installers,omitempty"`
+	Installers          bool `json:"installers,omitempty"`
+	TranslationEndpoint bool `json:"translationEndpoint,omitempty"`
 }
 
 func normalizeManifest(input map[string]any) map[string]any {
@@ -380,9 +388,10 @@ func permissionDocument(value any) (normalizedPermissions, bool) {
 				Read:  stringValues(filesystem["read"]),
 				Write: stringValues(filesystem["write"]),
 			},
-			Secrets:     stringValues(typed["secrets"]),
-			Environment: stringValues(typed["environment"]),
-			Installers:  boolValue(typed["installers"]),
+			Secrets:             stringValues(typed["secrets"]),
+			Environment:         stringValues(typed["environment"]),
+			Installers:          boolValue(typed["installers"]),
+			TranslationEndpoint: boolValue(typed["translationEndpoint"]),
 		}, true
 	}
 	return normalizedPermissions{}, false

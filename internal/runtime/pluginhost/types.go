@@ -22,6 +22,7 @@ type PluginSpec struct {
 	InstanceID string `json:"instanceId"`
 	PluginID   string `json:"-"`
 	Version    string `json:"-"`
+	Digest     string `json:"-"`
 	EntryPath  string `json:"entryPath"`
 	// Directory 是插件包解压目录（process 后端的 cwd）；Node 后端只用 EntryPath。
 	Directory string `json:"-"`

@@ -437,7 +437,7 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}, emit)
 		}
 
-		if input.Operation != "batch" {
+		if input.Operation != "batch" && !input.Descriptor.Capabilities.Streaming {
 			return adapterFailure("translation_stream_required", "交互式翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
 		}
 		cfg, err := ReadProviderConfig(ctx, opts.DatabasePath, input.Descriptor)
@@ -448,7 +448,7 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			return adapterFailure("translation_config_missing", "翻译服务缺少配置", 0, true)
 		}
 		if plugin, ok := opts.Plugins.Providers[input.Descriptor.ID]; ok {
-			return plugin.Execute(ctx, input, cfg)
+			return plugin.Execute(ctx, input, cfg, emit)
 		}
 		return ExecuteHTTPAdapter(ctx, input.Descriptor.ID, AdapterInput{
 			Text:      input.Text,

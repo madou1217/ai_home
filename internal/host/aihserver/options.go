@@ -46,9 +46,11 @@ var (
 // Options 是创建 Go Server Host 所需的最小依赖。
 type Options struct {
 	// Experimental Fabric is opt-in; the zero value creates no identity or listener.
-	EnableNetworkFabric          bool
-	NetworkFabricProbeListen     string
-	NetworkFabricClipboardListen string
+	EnableNetworkFabric             bool
+	NetworkFabricProbeListen        string
+	NetworkFabricClipboardListen    string
+	NetworkFabricDiscoveryInterface string
+	NetworkFabricDiscoveryIP        string
 
 	// AIHomeDir 是唯一业务数据库 aih.db 所在的数据根目录。
 	AIHomeDir string

@@ -110,3 +110,7 @@
 - AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN 为独立可选 literal loopback listener，依赖 Fabric enabled；默认关闭。接收最多 8 并发，握手和 I/O 有界，frame 上限 400 KiB；接收端根据已认证 peer 标记来源并使用现有 ingest；成功写入后才返回内容摘要 receipt。关闭 Fabric 等待 listener workers 后才关闭 Clipboard Runtime。失败不自动重试/切换路径；已进入存储阶段的 in-flight 请求可能提交，丢失 receipt 不表示未写入；手动重发使用历史去重。
 - 本机管理 API：pair-confirm 可显式 clipboardText:true；已有节点 clipboard-authorize 要求完整独立确认 Node ID 与 CAS epoch；clipboard-path-add 仅 loopback TCP 且目标已授权；clipboard-send 需要 itemId/pathId/confirmSend:true。普通 probe scope、普通 client key、未启用服务均不能发送。现有 legacy sync/HTTP 历史 API 不变，收到记录进入既有历史数据库，并标记 syncedAtMs；不保证对现有已授权历史读取者的额外隔离。未启用自动全量同步或跨设备 listener。
 - 3 个真实 AIH Server 独立临时 HOME/AIH_HOME_DIR，10 项 PASS（clipboard.log）：默认关闭、拒绝授权与 scope、独立指纹、明确确认和管理权限、真实 mTLS 数据 ingest/receipt、来源/摘要、去重、撤销、优雅退出。仅合成测试文本，未读取或修改用户真实剪贴板。完整 aih-server build、host/clipboardruntime vet 通过。WebUI 单条发送、非 loopback 部署、图片/文件/批量同步、分服务撤销仍待实施。
+
+## P3 Server LAN 发现生命周期
+- 显式 AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE/IP 选择真实私有 IPv4 网卡，默认关闭；无匹配 probe listener 仅扫描，匹配时随 Server 生命周期签名公告；非 loopback probe 仅允许该配置地址，Clipboard 仍仅 loopback。管理 discover 固定四秒、单并发，排除自身；path-add-lan 需已授权节点，实际拨号绑定配置网卡并校验同前缀。发现不会自动注册/授权，公告状态仅表示请求启动而非可达。
+- 三真实隔离 Server、实际 en1 组播、配对后 LAN mTLS、撤销、资源退出，8 PASS（server-lan.log）。完整 Server build/Go Vet 通过。仍是同一物理 Mac；不宣称跨设备，未部署生产。

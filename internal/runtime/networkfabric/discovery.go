@@ -55,6 +55,12 @@ func discoveryInterface(name string, src netip.Addr) (*net.Interface, netip.Pref
 	}
 	return nil, netip.Prefix{}, network.ErrPath
 }
+
+// ValidateDiscoveryInterface checks the explicitly configured private IPv4 binding.
+func ValidateDiscoveryInterface(name string, src netip.Addr) error {
+	_, _, err := discoveryInterface(name, src)
+	return err
+}
 func (m *Manager) beacon(endpoint netip.AddrPort) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

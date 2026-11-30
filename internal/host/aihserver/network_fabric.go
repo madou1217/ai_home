@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
@@ -20,37 +21,53 @@ import (
 const fabricManagementPrefix = "/v1/management/network-fabric/"
 
 type fabricRuntime struct {
-	clipboard         *clipboard.Service
-	clipboardListener net.Listener
-	clipboardDone     chan struct{}
-	plugins           *pluginhost.Service
-	store             *networkidentity.Store
-	manager           *networkfabric.Manager
-	registry          *networkfabric.Registry
-	dialer            *networkfabric.Dialer
-	ctx               context.Context
-	cancel            context.CancelFunc
-	listener          net.Listener
-	done              chan struct{}
-	mu                sync.Mutex
-	stopping          bool
-	started           bool
-	requests          sync.WaitGroup
-	closeOnce         sync.Once
-	closeErr          error
+	discoveryInterface string
+	discoveryIP        netip.Addr
+	discoveryDone      chan struct{}
+	discoveryScan      chan struct{}
+	discoveryMu        sync.Mutex
+	discoveryState     string
+	clipboard          *clipboard.Service
+	clipboardListener  net.Listener
+	clipboardDone      chan struct{}
+	plugins            *pluginhost.Service
+	store              *networkidentity.Store
+	manager            *networkfabric.Manager
+	registry           *networkfabric.Registry
+	dialer             *networkfabric.Dialer
+	ctx                context.Context
+	cancel             context.CancelFunc
+	listener           net.Listener
+	done               chan struct{}
+	mu                 sync.Mutex
+	stopping           bool
+	started            bool
+	requests           sync.WaitGroup
+	closeOnce          sync.Once
+	closeErr           error
 }
 
 func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 	if !options.EnableNetworkFabric {
 		return nil, nil
 	}
-	// Initial Server integration only permits a loopback probe listener.
+	var discoveryIP netip.Addr
+	if options.NetworkFabricDiscoveryInterface != "" || options.NetworkFabricDiscoveryIP != "" {
+		var err error
+		discoveryIP, err = netip.ParseAddr(options.NetworkFabricDiscoveryIP)
+		if err != nil || networkfabric.ValidateDiscoveryInterface(options.NetworkFabricDiscoveryInterface, discoveryIP) != nil {
+			return nil, errors.New("fabric discovery requires explicit private IPv4 interface and address")
+		}
+	}
+	// Non-loopback probe is only permitted on the explicit discovery address.
+	// Clipboard remains loopback-only.
+
 	// Empty means management only; no new network listener.
 	var l net.Listener
 	if options.NetworkFabricProbeListen != "" {
 		a, err := netip.ParseAddrPort(options.NetworkFabricProbeListen)
-		if err != nil || !a.Addr().IsLoopback() {
-			return nil, errors.New("fabric probe listener requires literal loopback address")
+		if err != nil || (!a.Addr().IsLoopback() && (!discoveryIP.IsValid() || a.Addr() != discoveryIP)) {
+			return nil, errors.New("fabric probe listener requires loopback or explicit discovery address")
 		}
 		l, err = net.Listen("tcp", a.String())
 		if err != nil {
@@ -108,12 +125,19 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer, err := networkfabric.NewDialer(m, registry, map[string]networkfabric.Transport{"tcp": networktransport.TCP{}})
+	dialer, err := networkfabric.NewDialer(m, registry, func() map[string]networkfabric.Transport {
+		adapters := map[string]networkfabric.Transport{"tcp": networktransport.TCP{}}
+		if discoveryIP.IsValid() {
+			cfg := networktransport.LANConfig{Interface: options.NetworkFabricDiscoveryInterface, SourceIP: discoveryIP}
+			adapters["lan"] = networktransport.LAN{Resolve: func(context.Context, network.Candidate) (networktransport.LANConfig, error) { return cfg, nil }}
+		}
+		return adapters
+	}())
 	if err != nil {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(context.Background())
-	f := &fabricRuntime{store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{})}
+	f := &fabricRuntime{store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
 	keep = true
 	return f, nil
 }
@@ -124,6 +148,7 @@ func (f *fabricRuntime) start() {
 		return
 	}
 	f.started = true
+	f.startDiscovery()
 	if f.listener == nil {
 		close(f.done)
 	} else {
@@ -160,6 +185,7 @@ func (f *fabricRuntime) Close() error {
 		if !f.started {
 			close(f.done)
 			close(f.clipboardDone)
+			close(f.discoveryDone)
 		}
 		f.cancel()
 		f.mu.Unlock()
@@ -172,6 +198,7 @@ func (f *fabricRuntime) Close() error {
 		f.requests.Wait()
 		<-f.done
 		<-f.clipboardDone
+		<-f.discoveryDone
 		f.closeErr = f.manager.Close()
 		if f.closeErr == nil {
 			f.closeErr = f.store.Close()

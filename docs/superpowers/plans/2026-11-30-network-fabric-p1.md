@@ -38,3 +38,5 @@ P2 活动 network.connector 目录、代次检查和显式 overlay 管理探针�
 P3 LAN 显式签名 multicast discovery、真实 Mac 收发与发现后配对探针 7 PASS；生产 Server/WebUI 发现集成、跨物理设备及公网协调/NAT 穿透仍待实施。
 
 P5 clipboard-text 显式单条文本业务切片已接入 Server，真实 3 进程 10 PASS；默认关闭，仅 loopback，生产 UI/跨设备/完整同步/图片文件待实施。
+
+Server LAN 发现生命周期、管理扫描及接口绑定探针已实现，真实隔离 Server 8 PASS；跨设备及生产 UI 待验。

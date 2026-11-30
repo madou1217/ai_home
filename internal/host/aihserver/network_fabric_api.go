@@ -107,7 +107,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		paths := h.f.registry.Snapshot()
-		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "clipboardListen": clipboardListen, "peers": peers, "paths": paths})
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "clipboardListen": clipboardListen, "discoveryState": h.f.getDiscoveryState(), "discoveryInterface": h.f.discoveryInterface, "peers": peers, "paths": paths})
 		return
 	}
 	if r.Method != "POST" {
@@ -155,6 +155,26 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	var err error
 	switch path {
+	case "discover":
+		found, e := h.f.scanDiscovery(ctx)
+		if e != nil {
+			fabricError(w, 409, "fabric_discovery_unavailable")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "candidates": found, "trusted": false, "reachable": false})
+		return
+	case "path-add-lan":
+		a, e := netip.ParseAddrPort(in.Endpoint)
+		if !h.f.discoveryIP.IsValid() || e != nil || a.Port() == 0 || !a.Addr().Is4() || !a.Addr().IsPrivate() {
+			err = n.ErrPath
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted || !peer.AllowedServices[nf.ProbeService] {
+			err = n.ErrTrust
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: nf.ProbeService, Transport: "lan", Endpoint: a.String(), Mode: n.LANInterface})
 	case "pair-begin":
 		if len(in.PublicKey) != ed25519.PublicKeySize {
 			err = n.ErrIdentity
@@ -311,11 +331,11 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = n.ErrPath
 			break
 		}
-		if c.Transport != "tcp" || c.Mode != n.TCP || c.Service != nf.ProbeService {
+		if !((c.Transport == "tcp" && c.Mode == n.TCP) || (h.f.discoveryIP.IsValid() && c.Transport == "lan" && c.Mode == n.LANInterface)) || c.Service != nf.ProbeService {
 			err = n.ErrPathMode
 			break
 		}
-		elapsed, e := h.f.dialer.ProbePath(ctx, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Path: c.ID, Service: c.Service, AllowedModes: map[n.Mode]bool{n.TCP: true}})
+		elapsed, e := h.f.dialer.ProbePath(ctx, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Path: c.ID, Service: c.Service, AllowedModes: map[n.Mode]bool{c.Mode: true}})
 		if e != nil {
 			fabricError(w, 409, "fabric_probe_failed")
 			return

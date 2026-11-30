@@ -23,11 +23,11 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 		return c, e
 	}
 	c = n.Candidate{ID: id, Source: f.manager.NodeID(), Target: node, Service: cr.FabricBulkService, Transport: transport, Endpoint: a.String()}
-	if transport != "relay" && coordinator != "" {
+	if transport != "relay" && transport != "relay-session" && coordinator != "" {
 		return c, n.ErrPath
 	}
 	switch transport {
-	case "relay":
+	case "relay", "relay-session":
 		if !f.p2p.bulkRelayEnabled || coordinator == node || coordinator == f.manager.NodeID() {
 			return c, n.ErrPath
 		}
@@ -60,7 +60,7 @@ func (f *fabricRuntime) bulkDialer(ctx context.Context, paths []n.Candidate, coo
 			pool.Close()
 			return nil, nil, e
 		}
-		adapters["relay"] = &bulkRelayAdapter{f: f, coordinator: coordinator, epoch: peer.Epoch}
+		adapters[c.Transport] = &bulkRelayAdapter{f: f, coordinator: coordinator, epoch: peer.Epoch}
 	}
 	d, e := nf.NewDialer(f.manager, f.registry, adapters)
 	if e != nil {

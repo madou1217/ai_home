@@ -42,7 +42,7 @@ func (f *fabricRuntime) receiverValid(ctx context.Context, r *fabricReceiver) bo
 		node    n.NodeID
 		epoch   uint64
 		service n.ServiceID
-	}{{r.state.Source, r.sourceEpoch, r.state.Service}, {r.state.Coordinator, r.coordinatorEpoch, nf.RelayService}} {
+	}{{r.state.Source, r.sourceEpoch, nf.RelayBusinessScope(r.state.Service)}, {r.state.Coordinator, r.coordinatorEpoch, nf.RelayService}} {
 		peer, e := f.store.Get(ctx, v.node)
 		if e != nil || peer.State != n.Trusted || peer.Epoch != v.epoch || !peer.AllowedServices[v.service] {
 			return false
@@ -59,7 +59,7 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 		service = nf.ProbeService
 	}
 	if service != nf.ProbeService && (f.clipboardListener == nil || f.clipboard == nil ||
-		(service != cr.FabricTextService && (service != cr.FabricBulkService || !p.bulkRelayEnabled || p.bulk == nil))) {
+		(service != cr.FabricTextService && ((service != cr.FabricBulkService && service != nf.RelayBulkSession) || !p.bulkRelayEnabled || p.bulk == nil))) {
 		return n.ErrService
 	}
 	if !n.ValidServiceID(n.ServiceID(id)) || source == coordinator || coordinator == f.manager.NodeID() || source == f.manager.NodeID() {
@@ -143,10 +143,13 @@ func (f *fabricRuntime) runReceiver(ctx context.Context, r *fabricReceiver) {
 			return
 		}
 		var e error
-		if r.state.Service == cr.FabricBulkService {
+		if r.state.Service == cr.FabricBulkService || r.state.Service == nf.RelayBulkSession {
 			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error {
 				if ch.Epoch() != r.sourceEpoch {
 					return n.ErrEpoch
+				}
+				if r.state.Service == nf.RelayBulkSession {
+					return p.bulk.ReceiveSession(ctx, f.clipboard, ch, func() bool { return f.receiverValid(ctx, r) })
 				}
 				return p.bulk.Receive(ctx, f.clipboard, ch)
 			})

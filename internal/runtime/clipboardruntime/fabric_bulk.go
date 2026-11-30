@@ -72,11 +72,13 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
-	MuxConnections   int                        `json:"muxConnections"`
-	MuxStreams       int                        `json:"muxStreams"`
-	ReassignedChunks int                        `json:"reassignedChunks"`
-	Schedule         BulkSchedule               `json:"schedule"`
-	PathStats        map[n.PathID]BulkPathStats `json:"pathStats"`
+	RelaySessions      int                        `json:"relaySessions"`
+	RelaySessionChunks int                        `json:"relaySessionChunks"`
+	MuxConnections     int                        `json:"muxConnections"`
+	MuxStreams         int                        `json:"muxStreams"`
+	ReassignedChunks   int                        `json:"reassignedChunks"`
+	Schedule           BulkSchedule               `json:"schedule"`
+	PathStats          map[n.PathID]BulkPathStats `json:"pathStats"`
 
 	Chunks       int              `json:"chunks"`
 	SentBytes    int              `json:"sentBytes"`
@@ -530,6 +532,17 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		err         error
 	}
 	var missedChunks []missed
+	sessions := map[n.PathID]*bulkRelaySession{}
+	for _, c := range paths {
+		if c.Transport == "relay-session" {
+			sessions[c.ID] = &bulkRelaySession{}
+		}
+	}
+	defer func() {
+		for _, session := range sessions {
+			session.close()
+		}
+	}()
 	run := func(c n.Candidate, i int, buffer []byte) (bool, error) {
 		if e := gate.Wait(ctx); e != nil {
 			return false, e
@@ -546,7 +559,15 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		}
 		h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
 		started := time.Now()
-		ack, sent, unavailable, e := sendBulkChunk(ctx, d, c, h, chunk, epoch)
+		var ack bulkReceipt
+		var sent, unavailable bool
+		var e error
+		session := sessions[c.ID]
+		if session != nil {
+			ack, sent, unavailable, e = session.send(ctx, d, c, h, chunk, epoch)
+		} else {
+			ack, sent, unavailable, e = sendBulkChunk(ctx, d, c, h, chunk, epoch)
+		}
 		elapsed := time.Since(started).Milliseconds()
 		if e != nil {
 			return unavailable, fmt.Errorf("bulk path %s chunk %d: %w", c.ID, i, e)
@@ -554,6 +575,12 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		mu.Lock()
 		defer mu.Unlock()
 		result.Chunks++
+		if session != nil {
+			result.RelaySessionChunks++
+			if session.chunks == 1 {
+				result.RelaySessions++
+			}
+		}
 		result.Bytes += len(chunk)
 		result.Paths[c.ID]++
 		stats := result.PathStats[c.ID]
@@ -618,6 +645,11 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		result.ReassignedChunks++
 	}
 
+	for _, session := range sessions {
+		if e := session.finish(ctx); e != nil {
+			return result, e
+		}
+	}
 	if !complete || result.Chunks != count {
 		return result, fmt.Errorf("fabric_bulk_receipt_incomplete")
 	}
@@ -638,7 +670,11 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 	}
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
-	if e = ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
+	return exchangeBulkChunk(ch, h, chunk)
+}
+func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt, bool, bool, error) {
+	var ack bulkReceipt
+	if e := ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		return ack, false, false, e
 	}
 	meta, e := json.Marshal(h)

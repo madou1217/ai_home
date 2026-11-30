@@ -136,3 +136,5 @@
 2026-11-30：bulk Relay 单路径及Relay+QUIC-MUX混合真实11 PASS，3MiB+17字节7块、SHA256一致、零载荷重发；文本Relay回归8 PASS，Mac build/vet、Linux ARM64 Server cross-build PASS。证据 .test-artifacts/network-bulk-relay-20261130/{relay,text-regression}.log。未生产部署/推送。
 
 2026-11-30：Mac darwin/arm64 → AWS Linux ARM64 真实跨主机 clipboard-bulk Relay，既有严格 host-key SSH local forward 承载，三独立Server身份，2MiB+17随机文件5块，14.843秒完整回执、AWS实际物化文件SHA256与Mac一致；新任务重发10.843秒、5块回执复用零文件载荷；协调器无业务scope、远端receiver停止、隔离AWS目录清理，共9 PASS，exit0。证据 .test-artifacts/network-bulk-relay-20261130/cross.log。未更改生产或安全组，无原生公网UDP或GB跨主机验证。
+
+2026-11-30：Relay Session 同Mac四Server真实32MiB 65块/1会话、0.552秒、SHA256一致、零载荷重发及混合33/32，11 PASS；旧bulk11、文本8 PASS。证据 .test-artifacts/network-bulk-relay-session-20261130/{session,legacy,text-regression}.log；Mac build/vet、Linux ARM64 Server cross-build PASS。未生产部署/推送。

@@ -86,3 +86,5 @@ P4/P5 quic-mux 任务级连接池/顺序认证 stream 复用完成，固定调�
 P5 bulk Relay 独立授权与常驻接收、Relay/QUIC-MUX 混合传输通过11 PASS，文本Relay回归8 PASS；跨设备bulk及Relay连接复用待验证。
 
 P5 Mac/AWS 跨主机真实 bulk Relay 2MiB+17、5块、实际远端SHA256与零载荷重发9 PASS；SSH承载而非原生公网直连。后续Relay连接复用、跨主机大容量及overlay仍开放。
+
+P5 relay-session 任务级顺序分块会话复用完成，32MiB/65块/1会话真实11 PASS、旧bulk 11及文本8 PASS。跨主机复验与大容量、并行stream、overlay仍开放。

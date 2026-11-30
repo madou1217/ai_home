@@ -19,6 +19,16 @@ import (
 const RelayService network.ServiceID = "fabric-relay"
 const ClipboardTextService network.ServiceID = "clipboard-text"
 
+// RelayBulkSession is a distinct rendezvous wire label, not a new trust scope.
+const RelayBulkSession network.ServiceID = "clipboard-bulk-session"
+
+func RelayBusinessScope(s network.ServiceID) network.ServiceID {
+	if s == RelayBulkSession {
+		return ClipboardBulkService
+	}
+	return s
+}
+
 func relayBusinessService(s network.ServiceID) bool {
 	return s == ProbeService || s == ClipboardTextService || s == ClipboardBulkService
 }
@@ -47,6 +57,7 @@ type relayWaiter struct {
 }
 type relayPair struct {
 	source, target *Channel
+	duration       time.Duration
 	done           chan struct{}
 }
 type relayHub struct {
@@ -87,7 +98,7 @@ func readRelayFrame(r io.Reader) (relayRequest, error) {
 	if e := json.Unmarshal(b, &v); e != nil {
 		return v, e
 	}
-	if (v.Role != "dial" && v.Role != "accept") || !relayBusinessService(v.Service) {
+	if (v.Role != "dial" && v.Role != "accept") || (!relayBusinessService(v.Service) && v.Service != RelayBulkSession) {
 		return v, errRelay
 	}
 	return v, nil
@@ -107,7 +118,11 @@ func (h *relayHub) join(key relayKey, w *relayWaiter) (*relayPair, bool, error) 
 		return nil, false, errRelay
 	}
 	delete(h.waiting, key)
-	p := &relayPair{source: w.ch, target: other.ch, done: make(chan struct{})}
+	duration := relayDuration
+	if key.service == RelayBulkSession {
+		duration = 15 * time.Minute
+	}
+	p := &relayPair{source: w.ch, target: other.ch, done: make(chan struct{}), duration: duration}
 	if w.role == "accept" {
 		p.source, p.target = p.target, p.source
 	}
@@ -127,7 +142,7 @@ func (p *relayPair) bridge(ctx context.Context) {
 	defer close(p.done)
 	defer p.source.Close()
 	defer p.target.Close()
-	deadline := time.Now().Add(relayDuration)
+	deadline := time.Now().Add(p.duration)
 	for _, ch := range []*Channel{p.source, p.target} {
 		if e := ch.SetDeadline(deadline); e != nil {
 			return
@@ -263,10 +278,10 @@ func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeI
 	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || coordinator == peer || coordinator == m.id {
 		return nil, network.ErrPath
 	}
-	if !relayBusinessService(service) {
+	if !relayBusinessService(service) && service != RelayBulkSession {
 		return nil, network.ErrService
 	}
-	if _, e = m.authorize(ctx, peer, service); e != nil {
+	if _, e = m.authorize(ctx, peer, RelayBusinessScope(service)); e != nil {
 		return nil, e
 	}
 	if _, e = m.authorize(ctx, coordinator, RelayService); e != nil {
@@ -327,10 +342,17 @@ type RelayTransport struct {
 
 func (r RelayTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if r.Manager == nil || c.Source != r.Manager.NodeID() || c.Transport != "relay" || c.Mode != network.PeerRelay || !relayBusinessService(c.Service) {
+	if r.Manager == nil || c.Source != r.Manager.NodeID() || (c.Transport != "relay" && c.Transport != "relay-session") || c.Mode != network.PeerRelay || !relayBusinessService(c.Service) {
 		return nil, none, network.ErrPathMode
 	}
-	ch, e := r.Manager.openRelay(ctx, r.Coordinator, c.Target, c.Endpoint, "dial", c.Service)
+	wire := c.Service
+	if c.Transport == "relay-session" {
+		if c.Service != ClipboardBulkService {
+			return nil, none, network.ErrService
+		}
+		wire = RelayBulkSession
+	}
+	ch, e := r.Manager.openRelay(ctx, r.Coordinator, c.Target, c.Endpoint, "dial", wire)
 	if e != nil {
 		return nil, none, e
 	}
@@ -357,7 +379,7 @@ func (m *Manager) ReceiveRelayProbe(ctx context.Context, coordinator, source net
 // ReceiveRelayService admits one explicitly scoped peer and executes only
 // the locally supplied service handler, after independent inner mTLS.
 func (m *Manager) ReceiveRelayService(ctx context.Context, coordinator, source network.NodeID, endpoint string, service network.ServiceID, handle func(context.Context, *Channel) error) error {
-	if !relayBusinessService(service) || handle == nil {
+	if (!relayBusinessService(service) && service != RelayBulkSession) || handle == nil {
 		return network.ErrService
 	}
 	raw, e := m.openRelay(ctx, coordinator, source, endpoint, "accept", service)
@@ -365,7 +387,7 @@ func (m *Manager) ReceiveRelayService(ctx context.Context, coordinator, source n
 		return e
 	}
 	defer raw.Close()
-	ch, e := m.Accept(ctx, raw, service)
+	ch, e := m.Accept(ctx, raw, RelayBusinessScope(service))
 	if e != nil {
 		return e
 	}

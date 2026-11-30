@@ -12,11 +12,13 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/adapters/networktransport"
 	"github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 )
 
 const fabricManagementPrefix = "/v1/management/network-fabric/"
 
 type fabricRuntime struct {
+	plugins   *pluginhost.Service
 	store     *networkidentity.Store
 	manager   *networkfabric.Manager
 	registry  *networkfabric.Registry

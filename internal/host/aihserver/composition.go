@@ -62,6 +62,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingresolver"
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
@@ -178,6 +179,7 @@ type serverHandlers struct {
 	// webuiRoutes 是 WebUI 管理面的全部路由（各能力自己声明，router 统一挂载）。
 	webuiRoutes        []webuiRoute
 	fabricManagement   http.Handler
+	fabricPlugins      *pluginhost.Service
 	desktopTranslation *desktoptranslation.Service
 	// webUIChat 是聊天轮次入口：管理前缀与浏览器 /v0/webui/chat/* 均由 Go 应答。
 	webUIChat http.Handler
@@ -509,6 +511,7 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	projectionTransferred = true
 	leaseTransferred = true
 	if fabric != nil {
+		fabric.plugins = handlers.fabricPlugins
 		handlers.fabricManagement = newFabricManagementHandler(fabric, webuiAccountsAuthorizer)
 		resources = append([]io.Closer{fabric}, resources...)
 		fabricTransferred = true
@@ -1863,6 +1866,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	}
 	return serverHandlers{
 		plugins:               pluginBundle.Handlers,
+		fabricPlugins:         pluginBundle.HostService,
 		accounts:              accountsHandler,
 		accountAuth:           accountAuthHandler,
 		clientProps:           clientPropsHandler,

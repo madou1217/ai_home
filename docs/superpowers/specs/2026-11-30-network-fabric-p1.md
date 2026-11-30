@@ -93,3 +93,9 @@
 - 网络连接器工具页新增 FabricTopologyPanel，复用 SectionCard/InlineNote/AppButton，单独展示设备身份公钥、信任状态、epoch、已登记路径及 listener。按需读取；配置不代表在线。支持 pending 公钥登记、独立完整 Node ID 确认、撤销确认、私有 TCP 路径登记/删除/认证探测；仅授予 fabric-probe。
 - 仅字面 loopback 页面和本机 scope 才调用管理 API，复用同源 Management Key，拒绝重定向、无 cookie/远端 profile 路由。scope 变化或卸载取消请求并清除陈旧状态；失败不继续使用旧拓扑。后端鉴权仍为权威。
 - esbuild 隔离构建实际组件，真实 Chrome + 实际 aih-server 验证 6 项 PASS（ui-browser.log）：读取真实拓扑、配对确认界面、错误指纹禁用、正确指纹真实 API 持久化、无大块 Alert/粗左边框、远端 scope 清除。截图 fabric-topology-browser.png；组件 ESLint 通过。全项目 tsc 仍有其他模块已有诊断（web-typecheck.log），本轮未修复其他模块；无本轮组件诊断。未完整生产 WebUI build/deploy，组件页面与完整 app 路由验收仍有区别。
+
+
+## P2 活动插件目录与显式 Overlay 绑定
+- Fabric 复用 Server 中既有 pluginhost.Service，不启动第二插件宿主。GET connectors 只投影 active generation 中 network.connector 的 instance/contribution/generation，识别两个内置 adapter；不调用插件、不读配置秘密、不把目录当作运行或可达证明。
+- path-add-overlay 要求活动代次、支持的贡献 ID 与实例、已明确授权 probe service 的 AIH node、literal Tailscale CGNAT/ULA 或私有 WG 目标。probe-connector 由本机管理员每次显式给出 socket/interface 与 peer selector；binary 从宿主 PATH 获取，禁止 HTTP 指定程序。持有当前 generation lease，探针前后重新核对活动代次；adapter 独立核查实际网络证据并执行 mTLS challenge。路径记录不存 selector/peer/插件代次，不能视为已永久绑定；插件切换期间旧探针可能已发送挑战，但不报告成功。无自动注册远端节点、无插件启动/签名变更。
+- 实际独立 AIH Server 空插件根 6 项 PASS（connectors.log）：鉴权、空目录、缺失代次拒绝注册、registry 不变、拒绝探针、graceful close。完整 Server build 与 host vet 通过。尚无已签名活动实例正向及热切换验收，未读取生产插件秘密。自动实例配置 resolver、持续代次监控与 GUI 操作仍待实施。

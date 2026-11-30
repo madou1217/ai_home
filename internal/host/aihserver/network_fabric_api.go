@@ -79,6 +79,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricError(w, 400, "fabric_query_denied")
 		return
 	}
+	if r.Method == "GET" && path == "connectors" {
+		fabricJSON(w, 200, map[string]any{"ok": true, "connectors": h.f.connectors()})
+		return
+	}
 	if r.Method == "GET" && path == "snapshot" {
 		peers, err := h.f.store.ListPeers(ctx)
 		if err != nil {
@@ -108,12 +112,18 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey []byte   `json:"publicKey"`
-		Node      n.NodeID `json:"nodeId"`
-		Confirmed n.NodeID `json:"confirmedNodeId"`
-		Epoch     uint64   `json:"epoch"`
-		Path      n.PathID `json:"pathId"`
-		Endpoint  string   `json:"endpoint"`
+		PublicKey    []byte   `json:"publicKey"`
+		Node         n.NodeID `json:"nodeId"`
+		Confirmed    n.NodeID `json:"confirmedNodeId"`
+		Epoch        uint64   `json:"epoch"`
+		Path         n.PathID `json:"pathId"`
+		Endpoint     string   `json:"endpoint"`
+		Transport    string   `json:"transport"`
+		InstanceID   string   `json:"instanceId"`
+		Contribution string   `json:"contributionId"`
+		Generation   int64    `json:"generation"`
+		Selector     string   `json:"selector"`
+		Peer         string   `json:"peer"`
 	}
 	// Keep the administrative body budget independent of long inference uploads.
 	controller := http.NewResponseController(w)
@@ -164,6 +174,50 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: nf.ProbeService, Transport: "tcp", Endpoint: a.String(), Mode: n.TCP})
+	case "path-add-overlay":
+		a, e := netip.ParseAddrPort(in.Endpoint)
+		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsLoopback() || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
+		}
+		var mode n.Mode
+		switch in.Transport {
+		case "tailscale":
+			if !netip.MustParsePrefix("100.64.0.0/10").Contains(a.Addr()) && !netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a.Addr()) {
+				err = n.ErrPath
+				break
+			}
+			mode = n.TailscaleStream
+		case "wireguard":
+			if !a.Addr().IsPrivate() {
+				err = n.ErrPath
+				break
+			}
+			mode = n.WireGuard
+		default:
+			err = n.ErrPathMode
+		}
+		if err != nil {
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted || !peer.AllowedServices[nf.ProbeService] {
+			err = n.ErrTrust
+			break
+		}
+		if !h.f.connectorCurrent(fabricConnector{InstanceID: in.InstanceID, Contribution: in.Contribution, Generation: in.Generation, Transport: in.Transport, AdapterSupported: true}) {
+			err = n.ErrEvidence
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: nf.ProbeService, Transport: in.Transport, Endpoint: a.String(), Mode: mode})
+	case "probe-connector":
+		elapsed, e := h.f.probeConnector(ctx, in.Path, in.InstanceID, in.Contribution, in.Generation, in.Selector, in.Peer)
+		if e != nil {
+			fabricError(w, 409, "fabric_connector_probe_rejected")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": in.Path, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
+		return
 	case "path-remove":
 		err = h.f.registry.RemoveContext(ctx, in.Path)
 	case "probe":
@@ -195,7 +249,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		code := "fabric_operation_failed"
 		status := 500
-		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode} {
+		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode, n.ErrEvidence} {
 			if errors.Is(err, known) {
 				code = known.Error()
 				status = 409

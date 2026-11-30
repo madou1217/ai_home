@@ -888,3 +888,24 @@ bridge passed; hashes/log:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/strict-agent-final-build.log`.
 Scoped self-review and compilation fallback, independent reviewer not
 available. No functional tests, deployment, account changes, or soak.
+
+### Native watch source fidelity (2026-11-30)
+
+Linux authority now reads inotify directly for mutations, retaining the original
+mask (including CLOSE_WRITE and ISDIR) and rename cookie. MOVED_FROM and MOVED_TO
+are also normalized for existing consumers. Access/open/read events are not
+subscribed: they can produce feedback from remote reads and do not establish
+mutation consistency. Cookies are correlation hints only within an uninterrupted
+source interval; a move across the watched boundary can have only one half.
+Directory topology changes, invalid registrations, kernel/ring overflow and
+source failure emit reset and require rescan; there is no invented event replay.
+macOS and Windows retain fsnotify normalization and explicitly report source
+profiles; no Linux-native mask/cookie is fabricated on these platforms.
+The additive protocol accepts legacy unlabelled producers. CLI consumers can
+require `--require-source linux-inotify-mutation-v1`. This improves authority
+event fidelity but does not inject general kernel inotify events into a remote
+FUSE mount. Transparent third-party inotify parity is not claimed.
+
+Build-only check: Darwin ARM64, Linux ARM64 and Windows AMD64 CLI compiled.
+No runtime test, deployment or soak. Scoped source review (no independent
+reviewer available). Build evidence: implementation-20261130-0722Z/native-watch-build.log.

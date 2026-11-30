@@ -25,7 +25,8 @@ type Watch struct {
 	mu          sync.Mutex
 	root        string
 	rootInfo    os.FileInfo
-	source      *fsnotify.Watcher
+	source      nativeWatchSource
+	profile     string
 	dirs        map[string]os.FileInfo
 	generation  string
 	seq         uint64
@@ -58,7 +59,7 @@ func NewWatch(rootPath string) (*Watch, error) {
 	if !info.IsDir() {
 		return nil, fs.ErrInvalid
 	}
-	w := &Watch{root: rootPath, rootInfo: info, generation: uuid.NewString(), notify: make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{})}
+	w := &Watch{root: rootPath, rootInfo: info, profile: nativeWatchProfile(), generation: uuid.NewString(), notify: make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{})}
 	if err = w.rebuildSource(); err != nil {
 		return nil, err
 	}
@@ -116,7 +117,7 @@ func (w *Watch) rebuildSource() error {
 	if !w.validRoot() {
 		return stale()
 	}
-	source, err := fsnotify.NewBufferedWatcher(watchRingLimit)
+	source, err := newNativeWatchSource()
 	if err != nil {
 		return err
 	}
@@ -176,11 +177,11 @@ func (w *Watch) reset(unhealthy bool, reason string) {
 	w.resetReason = reason
 	w.signal()
 }
-func (w *Watch) publish(name, kind string, kinds []string) {
+func (w *Watch) publish(name, kind string, kinds []string, event nativeWatchEvent) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.seq++
-	w.events = append(w.events, p.MountWatchEvent{Sequence: w.seq, Path: name, Kind: kind, Kinds: kinds})
+	w.events = append(w.events, p.MountWatchEvent{Sequence: w.seq, Path: name, Kind: kind, Kinds: kinds, NativeMask: event.mask, RenameCookie: event.cookie})
 	if len(w.events) > watchRingLimit {
 		drop := len(w.events) - watchRingLimit
 		w.floor = w.events[drop-1].Sequence
@@ -206,10 +207,9 @@ func (w *Watch) run() {
 		w.reset(err != nil, reason)
 	}
 	for {
-		var events <-chan fsnotify.Event
-		var sourceErrors <-chan error
+		var events <-chan nativeWatchEvent
 		if w.source != nil {
-			events, sourceErrors = w.source.Events, w.source.Errors
+			events = w.source.Events()
 		}
 		select {
 		case <-w.stop:
@@ -223,6 +223,14 @@ func (w *Watch) run() {
 		case event, ok := <-events:
 			if !ok {
 				rebuild("source_closed")
+				continue
+			}
+			if event.err != nil {
+				reason := "source_error"
+				if errors.Is(event.err, fsnotify.ErrEventOverflow) {
+					reason = "source_overflow"
+				}
+				rebuild(reason)
 				continue
 			}
 			if !w.validRoot() {
@@ -241,7 +249,7 @@ func (w *Watch) run() {
 			rel = filepath.ToSlash(rel)
 			topology := false
 			if event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				if w.dirs[event.Name] != nil {
+				if event.directory || w.dirs[event.Name] != nil {
 					topology = true
 				}
 				if info, err := os.Lstat(event.Name); err == nil && info.IsDir() {
@@ -274,15 +282,7 @@ func (w *Watch) run() {
 					kinds = append(kinds, entry.kind)
 				}
 			}
-			w.publish(rel, kind, kinds)
-		case sourceErr, ok := <-sourceErrors:
-			reason := "source_error"
-			if !ok {
-				reason = "source_closed"
-			} else if errors.Is(sourceErr, fsnotify.ErrEventOverflow) {
-				reason = "source_overflow"
-			}
-			rebuild(reason)
+			w.publish(rel, kind, kinds, event)
 		}
 	}
 }
@@ -303,7 +303,7 @@ func (w *Watch) Poll(ctx context.Context, r p.MountWatchRequest) (p.MountWatchRe
 			return p.MountWatchResult{}, stale()
 		}
 		w.mu.Lock()
-		out := p.MountWatchResult{Generation: w.generation, Sequence: w.seq}
+		out := p.MountWatchResult{Source: w.profile, Generation: w.generation, Sequence: w.seq}
 		if w.unhealthy || r.Generation != w.generation || r.After < w.floor || r.After > w.seq {
 			out.Reset = true
 			switch {

@@ -23,6 +23,7 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 	generation := fs.String("generation", "", "previous generation")
 	after := fs.Uint64("after", 0, "last processed sequence")
 	once := fs.Bool("once", false, "return one response")
+	requireSource := fs.String("require-source", "", "fail if authority event source differs (e.g. linux-inotify-mutation-v1)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -53,6 +54,9 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 		}
 		if err := p.ValidateMountWatchResult(req, result); err != nil {
 			return err
+		}
+		if *requireSource != "" && result.Source != *requireSource {
+			return errors.New("authority does not provide required watch event source")
 		}
 		if err := enc.Encode(result); err != nil {
 			return err

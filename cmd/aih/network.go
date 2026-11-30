@@ -34,12 +34,32 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   probe-lan <path-id> <interface> <source-ip>
   path-remove <path-id>
   probe-listen <literal-ip:port> [--allow-non-loopback]
+  discover-scan <interface> <private-ip> <seconds>
+  discover-serve <interface> <private-ip:port> --announce-node
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
   probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
 Stop the foreground listener before editing trust. Only fabric-probe is served.
 Never copy an identity database to another device.`)
 		return err
+	}
+	if args[0] == "discover-scan" {
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+		src, e := netip.ParseAddr(args[2])
+		if e != nil {
+			return n.ErrPath
+		}
+		seconds, e := strconv.Atoi(args[3])
+		if e != nil || seconds < 1 || seconds > 10 {
+			return errInvalidCommand
+		}
+		candidates, e := nf.Discover(ctx, args[1], src, time.Duration(seconds)*time.Second)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(map[string]any{"candidates": candidates, "trusted": false, "reachable": false})
 	}
 	// Reject malformed commands before creating local identity.
 	switch args[0] {
@@ -61,6 +81,10 @@ Never copy an identity database to another device.`)
 		}
 	case "revoke":
 		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "discover-serve":
+		if len(args) != 4 || args[3] != "--announce-node" {
 			return errInvalidCommand
 		}
 	case "probe-lan":
@@ -136,6 +160,32 @@ Never copy an identity database to another device.`)
 			return err
 		}
 		return out.Encode(map[string]any{"nodeId": args[1], "state": "revoked", "epoch": epoch + 1})
+	case "discover-serve":
+		addr, e := netip.ParseAddrPort(args[2])
+		if e != nil || !addr.Addr().Is4() || !addr.Addr().IsPrivate() {
+			return n.ErrPath
+		}
+		l, e := net.Listen("tcp4", addr.String())
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		endpoint, e := netip.ParseAddrPort(l.Addr().String())
+		if e != nil {
+			return e
+		}
+		life, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { err := m.ServeProbe(life, l); cancel(); done <- err }()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": endpoint.String(), "announcementRequested": true}); e != nil {
+			cancel()
+			<-done
+			return e
+		}
+		e = m.AnnounceProbe(life, args[1], endpoint)
+		cancel()
+		return errors.Join(e, <-done)
 	case "probe-listen":
 		addr, err := netip.ParseAddrPort(args[1])
 		if err != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {

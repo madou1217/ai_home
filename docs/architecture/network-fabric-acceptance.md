@@ -84,3 +84,5 @@
 - WebUI FabricTopologyPanel 接入现有网络连接器页面：真实 Chrome 渲染实际组件 + 真实 Server API，6 PASS（ui-browser.log；截图 fabric-topology-browser.png），组件 bundle 和 scoped ESLint 通过；全项目 tsc exit 2（其他模块诊断，无本轮组件诊断），未进行完整生产 WebUI build。保留 peer 工作区、未部署、未推送，独立 reviewer 不可用，self-review/plan-check。
 
 2026-11-30：活动插件目录与显式 Overlay probe 管理 API，实际空根 AIH Server 6 PASS、build/vet PASS，证据 .test-artifacts/network-fabric-discovery-20261130/connectors.log。未签名迁移、实际活动实例正向与生产部署未完成；self-review/plan-check，不 push。
+
+2026-11-30：真实 en1 IPv4 签名 multicast 发现、手工授权候选后 mTLS probe 7 PASS；首次收包失败已记录，FlagInterface + FlagDst 修正后复验通过。证据 .test-artifacts/network-fabric-discovery-20261130/{discovery,discovery-retry,multicast-diagnostic}.log；不宣称跨设备、自动信任或 P2P；临时公告/监听均退出，无生产更改。self-review/plan-check。

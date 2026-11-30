@@ -99,3 +99,8 @@
 - Fabric 复用 Server 中既有 pluginhost.Service，不启动第二插件宿主。GET connectors 只投影 active generation 中 network.connector 的 instance/contribution/generation，识别两个内置 adapter；不调用插件、不读配置秘密、不把目录当作运行或可达证明。
 - path-add-overlay 要求活动代次、支持的贡献 ID 与实例、已明确授权 probe service 的 AIH node、literal Tailscale CGNAT/ULA 或私有 WG 目标。probe-connector 由本机管理员每次显式给出 socket/interface 与 peer selector；binary 从宿主 PATH 获取，禁止 HTTP 指定程序。持有当前 generation lease，探针前后重新核对活动代次；adapter 独立核查实际网络证据并执行 mTLS challenge。路径记录不存 selector/peer/插件代次，不能视为已永久绑定；插件切换期间旧探针可能已发送挑战，但不报告成功。无自动注册远端节点、无插件启动/签名变更。
 - 实际独立 AIH Server 空插件根 6 项 PASS（connectors.log）：鉴权、空目录、缺失代次拒绝注册、registry 不变、拒绝探针、graceful close。完整 Server build 与 host vet 通过。尚无已签名活动实例正向及热切换验收，未读取生产插件秘密。自动实例配置 resolver、持续代次监控与 GUI 操作仍待实施。
+
+## P3 LAN 签名发现基线
+- 新增 discover-scan <interface> <private-ip> <seconds>（1–10 秒，最多 512 datagrams/128 candidates）及 discover-serve <interface> <private-ip:port> --announce-node；显式启动才向固定 IPv4 本地组播组发布新鲜签名公告。绑定真实私有 IPv4 网卡/源地址，TTL=1，接收验证入接口、目标组、同前缀源 IP 与公告 endpoint 一致、Ed25519 签名、完整 Node ID 及 15 秒 freshness。公告为公开身份信息，短窗口内可重放；不证明 liveness，不自动信任、不写 registry/identity、无远端命令。
+- discover-serve 持有实际 probe listener，退出任一侧取消另一侧。只提供 fabric-probe；只在用户显式许可后公告，不在生产 Server 自动启用。
+- 初次 Mac multicast 验收未收到候选（discovery.log）；实际 socket 诊断确认 en1 收发可用（multicast-diagnostic.log）；接收要求 FlagInterface + FlagDst 后重跑，7 项 PASS（discovery-retry.log），真实 en1 组播、独立身份/配对、从发现结果手工注册 LAN path，再完成实际 mTLS challenge。仍是本机双进程，不宣称跨物理设备或 NAT 穿透。完整 CLI build、相关 go vet/Linux amd64 包交叉编译通过。未启用生产广播。

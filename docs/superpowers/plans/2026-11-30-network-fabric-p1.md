@@ -34,3 +34,5 @@ P1 正式 Server opt-in 生命周期、受限管理 API、两个实际 Server �
 本机 WebUI FabricTopologyPanel 已挂现有 NetworkConnectorPanel，真实 Chrome 隔离组件 + AIH Server 验证 6 项 PASS；完整 WebUI tsc 受其他模块诊断阻塞，完整 app/生产验收仍待完成。
 
 P2 活动 network.connector 目录、代次检查和显式 overlay 管理探针已实现；空插件真机 Server 6 项 PASS，正向活动实例、自动读取实际实例配置及热切换待验。
+
+P3 LAN 显式签名 multicast discovery、真实 Mac 收发与发现后配对探针 7 PASS；生产 Server/WebUI 发现集成、跨物理设备及公网协调/NAT 穿透仍待实施。

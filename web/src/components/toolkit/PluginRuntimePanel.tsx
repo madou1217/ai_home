@@ -66,7 +66,7 @@ function buildDefinition(schema: Record<string, unknown> | undefined) {
   return Object.entries(properties).filter(([, value]) => value && typeof value === 'object');
 }
 
-export default function PluginRuntimePanel() {
+export default function PluginRuntimePanel({ pluginId, embedded = false }: { pluginId?: string; embedded?: boolean }) {
   const [instances, setInstances] = useState<PluginRuntimeInstance[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -79,15 +79,15 @@ export default function PluginRuntimePanel() {
     setLoading(true);
     setError('');
     try {
-      const report = await toolkitAPI.getPluginRuntimeInstances();
+      const report = await toolkitAPI.getPluginRuntimeInstances(pluginId);
       setInstances(Array.isArray(report.instances) ? report.instances : []);
       if (report.warnings?.length) setError(report.warnings.join('；'));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '运行态读取失败');
+      setError(reason instanceof Error ? reason.message : '插件实例读取失败');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [pluginId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -265,25 +265,33 @@ export default function PluginRuntimePanel() {
 
   return (
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-plugin-runtime">
-      <ToolkitPanelHeader
-        titleId="toolkit-plugin-runtime"
-        title="插件运行态"
-        subtitle="按插件声明的通用动作管理账号/实例；设置来自插件 configSchema，写入走插件实例 CAS。"
-        extra={(
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+      {embedded ? (
+        <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
             刷新
           </Button>
-        )}
-      />
+        </Space>
+      ) : (
+        <ToolkitPanelHeader
+          titleId="toolkit-plugin-runtime"
+          title="插件管理"
+          subtitle="账号实例与插件设置；动作由插件声明，配置写入走插件实例 CAS。"
+          extra={(
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+              刷新
+            </Button>
+          )}
+        />
+      )}
 
       {error ? (
         <InlineNote tone="error" description={error} action={<Button size="small" onClick={() => void load()}>重试</Button>}>
-          部分插件运行态不可用
+          部分插件实例不可用
         </InlineNote>
       ) : null}
 
       {!loading && !instances.length ? (
-        <Empty description="当前没有插件声明运行态实例" />
+        <Empty description="当前没有可管理的插件实例" />
       ) : (
         <Table<PluginRuntimeInstance>
           rowKey={(instance) => `${instance.pluginId}:${instance.instanceId}`}

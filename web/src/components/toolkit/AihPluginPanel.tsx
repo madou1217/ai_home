@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, Collapse, Empty, Space, Tag, Typography, message } from 'antd';
+import { Card, Collapse, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message } from 'antd';
 import {
+  ApiOutlined,
   CheckCircleOutlined,
   DeleteOutlined,
+  SettingOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -11,7 +13,9 @@ import {
 import Button from '@/components/ui/AppButton';
 import { toolkitAPI } from '@/services/api';
 import AihPluginInstallModal from './AihPluginInstallModal';
+import PluginRuntimePanel from './PluginRuntimePanel';
 import type {
+  AihPluginDoctorContribution,
   AihPluginDoctorReport,
   AihPluginInstalled,
   AihPluginInstance,
@@ -35,6 +39,12 @@ export default function AihPluginPanel() {
   const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
   const [busy, setBusy] = useState('');
   const [installOpen, setInstallOpen] = useState(false);
+  const [managePluginId, setManagePluginId] = useState('');
+  const [invokePluginId, setInvokePluginId] = useState('');
+  const [invokeContributionId, setInvokeContributionId] = useState('');
+  const [invokeValue, setInvokeValue] = useState('{}');
+  const [invokeResult, setInvokeResult] = useState('');
+  const [invokeBusy, setInvokeBusy] = useState(false);
 
   const load = useCallback(async () => {
     setBusy('load');
@@ -114,6 +124,39 @@ export default function AihPluginPanel() {
     }
     return Array.from(counts.entries()).sort(([left], [right]) => left.localeCompare(right));
   }, [contributionCatalog]);
+  const contributionsFor = (pluginId: string) => (doctor?.contributions || []).filter((item) => item.pluginId === pluginId);
+  const hasInstanceManager = (pluginId: string) => contributionsFor(pluginId).some((item) => item.capability === 'app.instances' && item.active);
+  const openInvoke = (pluginId: string) => {
+    const list = contributionsFor(pluginId);
+    setInvokePluginId(pluginId);
+    setInvokeContributionId(list[0]?.contributionId || '');
+    setInvokeValue(list[0]?.capability === 'app.instances' ? '{\n  "kind": "list"\n}' : '{\n  "action": "describe"\n}');
+    setInvokeResult('');
+  };
+  const runInvoke = async () => {
+    if (!invokeContributionId) return;
+    let parsed: unknown = {};
+    try {
+      parsed = invokeValue.trim() ? JSON.parse(invokeValue) : {};
+    } catch {
+      message.error('value 必须是合法 JSON');
+      return;
+    }
+    setInvokeBusy(true);
+    setInvokeResult('');
+    try {
+      const result = await toolkitAPI.invokeAihPlugin({
+        contributionId: invokeContributionId,
+        value: parsed,
+        timeoutMs: 120000
+      });
+      setInvokeResult(JSON.stringify(result.value ?? result, null, 2));
+    } catch (error) {
+      setInvokeResult(error instanceof Error ? error.message : '调用失败');
+    } finally {
+      setInvokeBusy(false);
+    }
+  };
   const signatureTag = (signature?: { status?: string; keyId?: string }) => {
     if (signature?.status === 'signed') return <Tag color="success">已签名</Tag>;
     if (signature?.status === 'untrusted') return <Tag color="warning">签名未验证</Tag>;
@@ -166,6 +209,12 @@ export default function AihPluginPanel() {
                       <Button size="small" danger icon={<DeleteOutlined />} loading={busy === 'uninstall'} onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: instance.version })}>卸载</Button>
                     </>
                   ) : null}
+                  {contributionsFor(group.pluginId).length ? (
+                    <Button size="small" icon={<ApiOutlined />} onClick={() => openInvoke(group.pluginId)}>调用</Button>
+                  ) : null}
+                  {hasInstanceManager(group.pluginId) ? (
+                    <Button size="small" icon={<SettingOutlined />} onClick={() => setManagePluginId(group.pluginId)}>管理</Button>
+                  ) : null}
                 </Space>
                 {group.others.length ? (
                   <Collapse
@@ -208,12 +257,51 @@ export default function AihPluginPanel() {
           </Space>
         </Card>
       ) : null}
+      <Drawer
+        title={managePluginId ? `${managePluginId} · 管理` : '插件管理'}
+        width={1120}
+        open={Boolean(managePluginId)}
+        onClose={() => setManagePluginId('')}
+        destroyOnClose
+      >
+        {managePluginId ? <PluginRuntimePanel pluginId={managePluginId} embedded /> : null}
+      </Drawer>
+      <Modal
+        title={invokePluginId ? `调用 ${invokePluginId}` : '调用插件'}
+        open={Boolean(invokePluginId)}
+        width={760}
+        onCancel={() => setInvokePluginId('')}
+        footer={[
+          <Button key="close" onClick={() => setInvokePluginId('')}>关闭</Button>,
+          <Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={() => void runInvoke()}>调用</Button>
+        ]}
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Select
+            style={{ width: '100%' }}
+            value={invokeContributionId || undefined}
+            placeholder="选择 contributionId"
+            options={contributionsFor(invokePluginId).map((item) => ({
+              value: item.contributionId,
+              label: `${item.contributionId} · ${item.capability}${item.active ? '' : ' · 未激活'}`
+            }))}
+            onChange={(value) => setInvokeContributionId(value)}
+          />
+          <Input.TextArea
+            rows={7}
+            value={invokeValue}
+            onChange={(event) => setInvokeValue(event.target.value)}
+            spellCheck={false}
+          />
+          {invokeResult ? <pre className="plugin-runtime-log">{invokeResult}</pre> : null}
+        </Space>
+      </Modal>
       {contributionCatalog.length ? (
         <Card size="small" title="贡献项目录">
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
             {contributionCatalog.map((item) => {
               const scope = item.scope
-                ? Object.entries(item.scope)
+                ? (Object.entries(item.scope) as Array<[string, string[]]>)
                   .flatMap(([key, values]) => (values?.length ? [`${key}:${values.join('|')}`] : []))
                   .join(' ')
                 : '';

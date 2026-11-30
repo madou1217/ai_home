@@ -9,6 +9,8 @@ version=$(python3 -c 'import json;print(json.load(open("package.json"))["version
 test -x "$binary"
 "$binary" --build-info | grep -F "\"version\": \"$version\"" >/dev/null
 stage=$(mktemp -d)
+# The DEB root is installed as a filesystem hierarchy, not a private temp dir.
+chmod 0755 "$stage"
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
 install -m 755 "$binary" "$stage/usr/bin/lingua-desktop"

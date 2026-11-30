@@ -186,7 +186,10 @@
   }
   async function boot(){
     try{await transport.init();if(transport.extension){const saved=await chrome.storage.local.get('linguaPreferences');const prefs=saved.linguaPreferences;if(prefs){S.config={...defaults.config,...prefs.config};S.rules=Array.isArray(prefs.rules)?prefs.rules:[];S.glossary=Array.isArray(prefs.glossary)?prefs.glossary:[];S.theme=prefs.theme||S.theme;motionChoice=prefs.motion||motionChoice;}}}catch(e){toast('初始化失败：'+e.message);}
-    let firstPage=transport.extension?(location.hash==='#selection'?'selection':'extension'):'translate';
+    let firstPage=transport.extension?(location.hash==='#selection'?'selection':location.hash==='#translate'?'translate':'extension'):'translate';
+    if(transport.extension&&location.hash==='#translate'){
+      try{const r=await chrome.runtime.sendMessage({type:'lingua:take-workbench'});if(r?.draft){src=r.draft.source;out=r.draft.output;resultNote=out?'划词译文':'等待翻译';}}catch{}
+    }
     if(transport.native){
       try{const draft=await transport.invoke('take_upgrade_draft');if(draft){
         src=typeof draft.source==='string'?draft.source:'';

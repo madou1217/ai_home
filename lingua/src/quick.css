@@ -25,3 +25,7 @@ button:disabled:hover{background:transparent;transform:none}
 button.primary:disabled:hover{background:var(--tint)}
 button:not(:disabled):active{transform:scale(.985)}
 :root[data-motion=reduced] button:active,:root[data-motion=off] button:active{transform:none}
+
+/* Native-only capabilities do not create an alternate visual surface. */
+.advanced-row .model{flex:0 1 auto}.advanced-row .iconbtn{width:26px;height:26px}
+.advanced-row .segments{flex:0 0 auto}

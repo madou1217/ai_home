@@ -22,7 +22,7 @@ import (
 // Stop probe-listen before changing its trust; no remote management API exists.
 func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
 	if len(args) == 0 || isRootHelp(args[0]) {
-		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux)
+		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux; Windows pending native acceptance)
   identity
   pair-begin <base64-public-key>
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...

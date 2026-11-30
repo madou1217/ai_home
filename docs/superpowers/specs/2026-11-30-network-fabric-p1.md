@@ -48,3 +48,10 @@
 
 ## 双设备验收操作
 由设备本机管理员/所有者分别执行新版 aih network identity，交换 publicKey 并独立核验完整 nodeId；双方 pair-begin 对方公钥，pair-confirm 对方 nodeId 与独立验证值、pending epoch（新记录 1）及 fabric-probe scope。B 在明确批准的测试 IP/端口上启动 probe-listen，A path-add 指向 B 的地址后 probe-dial。非 loopback 必须显式允许且限制网络暴露，不使用 wildcard。测试完成停止前台 listener，清理测试路径并按需要撤销临时信任。必须记录两台真实设备、路径、版本、路由、握手及数据结果。TCP 仅证明指定 endpoint+mTLS，不宣称 WireGuard/Tailscale/P2P 直连；对应 Adapter 和底层独立证据仍需实现。
+
+
+## Windows 身份存储适配（源码完成，真机待验）
+- Windows 新建专用目录时指定当前用户/SYSTEM 的受保护 DACL，现有目录/数据库/锁文件及 SQLite sidecar 逐项校验所有者、ACL、reparse point 与普通文件硬链接数；不自动修复不安全既有目录。Windows 下的 Unix mode 位不是权限证明。
+- Ed25519 私钥以当前用户 DPAPI (CRYPTPROTECT_UI_FORBIDDEN) 加密后写入 SQLite，使用带版本 envelope；不使用 machine scope，不接受明文或损坏 envelope。peer trust/path 数据仍由私有 ACL 保护，不宣称整个 DB 加密。Windows 管理员及同用户进程不属于此隔离边界。
+- Windows 使用 LockFileEx 独占 owner.lock；Mac/Linux 保持 flock。目录所属进程唯一、Manager 独占不变。
+- Windows amd64/arm64 Go 包交叉编译通过；Mac 真实持久化/配对/重启/双进程排斥 12 项 PASS，race detector 通过。日志 .test-artifacts/network-fabric-stage3-20261130/persistence.log。Windows DACL/DPAPI/锁的真实行为尚未验证，不能当作生产支持。必须在 Windows 普通用户与不同用户的独立目录验证后才部署。

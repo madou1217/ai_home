@@ -11,7 +11,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -33,21 +32,20 @@ CREATE TABLE IF NOT EXISTS peer_trust (node_id TEXT PRIMARY KEY, record BLOB NOT
 CREATE TABLE IF NOT EXISTS path_candidates (id TEXT PRIMARY KEY, record BLOB NOT NULL);
 `
 
-// Open accepts a dedicated private directory. Windows is intentionally denied
-// until an ACL-backed key storage adapter exists. Do not use a shared directory.
+// Open requires a private installation directory and exclusive ownership.
 func Open(ctx context.Context, root string) (*Store, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("network identity storage requires a Windows ACL adapter")
-	}
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := preparePrivateRoot(root); err != nil {
 		return nil, err
 	}
 	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("network identity directory must be private")
+	if err != nil {
+		return nil, err
+	}
+	if err = validatePrivate(root, info, true); err != nil {
+		return nil, err
 	}
 	lease, err := acquireLease(root, info)
 	if err != nil {
@@ -69,8 +67,21 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		return nil, err
 	}
 	info, err = os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("network identity database must be private regular file")
+	if err != nil {
+		return nil, err
+	}
+	if err = validatePrivate(path, info, false); err != nil {
+		return nil, err
+	}
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		side := path + suffix
+		if info, e := os.Lstat(side); e == nil {
+			if e = validatePrivate(side, info, false); e != nil {
+				return nil, e
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
 	}
 	u := sqlitefile.URL(path)
 	q := u.Query()
@@ -129,9 +140,17 @@ func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {
 		if e != nil {
 			return nil, e
 		}
-		key = generated
+		sealed, e := protectKey(generated)
+		if e != nil {
+			return nil, e
+		}
+		key = sealed
 		_, err = tx.ExecContext(ctx, "INSERT INTO device_identity(id,private_key) VALUES(1,?)", key)
 	}
+	if err != nil {
+		return nil, err
+	}
+	key, err = unprotectKey(key)
 	if err != nil {
 		return nil, err
 	}

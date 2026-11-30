@@ -18,19 +18,34 @@ type TranslationRequest struct {
 	Routes                                        []translation.Route
 	ExecutionTarget                               string
 	ServerTarget                                  translation.SystemServerTarget
+	plugins                                       *translation.PluginSnapshot
 }
 type Executor struct {
 	DatabasePath  string
+	Plugins       translation.PluginSource
 	Gateway       translation.GatewayConfig
 	HTTPClient    translation.AdapterClient
 	ResolveTarget TargetResolver
 }
 
+func (e *Executor) acquirePlugins(ctx context.Context) translation.PluginSnapshot {
+	if e != nil && e.Plugins != nil {
+		return e.Plugins.AcquireTranslationProviders(ctx)
+	}
+	return translation.PluginSnapshot{}
+}
 func failed(code, message string, retry bool) translation.RunResult {
 	return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: message, Retryable: retry}}
 }
 func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit func(translation.StreamEvent)) translation.RunResult {
 	if request.ExecutionTarget == "direct-provider" {
+		var plugins translation.PluginSnapshot
+		if request.plugins != nil {
+			plugins = *request.plugins
+		} else {
+			plugins = e.acquirePlugins(ctx)
+			defer plugins.Close()
+		}
 		prompt := translation.BuildTranslationMessages(translation.TranslationMessagesInput{Text: request.Text, Source: request.Source, Target: request.Target})
 		config := translation.DefaultSettings()
 		if saved, err := translation.ReadSettings(ctx, e.DatabasePath); err == nil && saved != nil {
@@ -39,7 +54,7 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 			config.CacheEnabled = false
 		}
 		policy := translation.CachePolicy{Enabled: config.CacheEnabled, Days: config.CacheDays, Scope: translation.GatewayCacheScope(e.Gateway)}
-		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, policy, emit)
+		return translation.RunCachedRoutes(ctx, translation.ExecuteRouteInput{Text: request.Text, Source: request.Source, Target: request.Target, Operation: "selection", Messages: prompt.Messages}, translation.RunOptions{Plugins: plugins, Routes: request.Routes, Operation: "selection", DatabasePath: e.DatabasePath, Gateway: e.Gateway, HTTPClient: e.HTTPClient}, policy, emit)
 	}
 	if e.ResolveTarget == nil {
 		return failed("translation_server_target_invalid", "翻译服务目标不可用", false)

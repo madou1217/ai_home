@@ -91,7 +91,7 @@ function ProviderConfigPanel({
   const secretFieldsConfigured = fields.filter(
     ([name, field]) => field.secret && provider.secretConfigured[name],
   );
-  const capabilitySummary = `${provider.metadata.accessLabel} · 支持 ${(provider.capabilities.operations || []).join(' / ')}${provider.capabilities.streaming ? ' · 流式输出' : ' · 仅完整结果（批量路由）'}`;
+  const capabilitySummary = `${provider.metadata.accessLabel} · 支持 ${(provider.capabilities.operations || []).join(' / ')}${provider.capabilities.streaming ? ' · 流式输出' : ' · 完整结果（非流式）'}`;
 
   return (
     <SettingSection

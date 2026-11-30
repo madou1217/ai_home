@@ -134,13 +134,18 @@ func (s *Service) execute(op *operation) {
 	} else if settings.ExecutionTarget == "aih-server" && len(routes) == 0 {
 		routes = nil
 	}
+	var plugins translation.PluginSnapshot
+	if settings.ExecutionTarget == "direct-provider" {
+		plugins = s.executor.acquirePlugins(op.ctx)
+		defer plugins.Close()
+	}
 	if op.event["type"] == "translate-intent" {
 		detectText := text
 		if desktopprotocol.Units(detectText) > 4000 {
 			detectText = string([]rune(detectText)[:min(4000, len([]rune(detectText)))])
 		}
 		detection := translation.DetectLanguage(detectText)
-		intent := translation.ResolveLanguageIntent(translation.LanguageIntentInput{Source: "auto", Target: targetLanguage, Detected: detection.Code, Confidence: detection.Confidence, AllowAutoSource: translation.RoutesAllowAutoSource(routes, "selection", settings.ExecutionTarget == "aih-server"), TargetPolicy: policy})
+		intent := translation.ResolveLanguageIntent(translation.LanguageIntentInput{Source: "auto", Target: targetLanguage, Detected: detection.Code, Confidence: detection.Confidence, AllowAutoSource: translation.RoutesAllowAutoSource(routes, "selection", settings.ExecutionTarget == "aih-server", plugins), TargetPolicy: policy})
 		if intent.State == "same_language" && policy != "explicit" {
 			if strings.HasPrefix(detection.Code, "zh") {
 				targetLanguage = "en"
@@ -166,7 +171,7 @@ func (s *Service) execute(op *operation) {
 			targetLanguage = intent.Target
 		}
 	}
-	request := TranslationRequest{Text: text, Source: source, Target: targetLanguage, Policy: policy, Model: model, Provider: provider, Routes: routes, ExecutionTarget: settings.ExecutionTarget, ServerTarget: target}
+	request := TranslationRequest{Text: text, Source: source, Target: targetLanguage, Policy: policy, Model: model, Provider: provider, Routes: routes, ExecutionTarget: settings.ExecutionTarget, ServerTarget: target, plugins: &plugins}
 	s.emit(op, map[string]any{"type": "start", "from": source, "to": targetLanguage, "model": model, "provider": provider})
 	partial := false
 	errorSent := false

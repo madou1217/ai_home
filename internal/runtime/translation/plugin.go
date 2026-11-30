@@ -67,7 +67,7 @@ func ValidatePluginDescriptor(d ProviderDescriptor) bool {
 	}
 	seenOps := map[string]bool{}
 	for _, op := range d.Capabilities.Operations {
-		if seenOps[op] || (op != "batch" && (!d.Capabilities.Streaming || (op != "selection" && op != "page" && op != "replace"))) {
+		if seenOps[op] || (op != "batch" && op != "selection" && op != "page" && op != "replace") {
 			return false
 		}
 		seenOps[op] = true

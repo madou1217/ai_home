@@ -425,7 +425,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		for _, route := range routes {
 			// Non-master keys must remain inside the canonical inference admission and
 			// accounting path. Direct adapters do not yet have per-key quota accounting.
-			if route.Provider == "aih-gateway" || (client.identity.Master && operation == "batch") {
+			if route.Provider == "aih-gateway" || client.identity.Master {
 				filtered = append(filtered, route)
 			}
 		}
@@ -436,7 +436,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		selModel, selProvider = plan[0].Route.Model, plan[0].Route.ModelProvider
-		// Only direct-provider batches need a separate admission gate.
+		// Preserve the existing master-key external-provider admission gate.
 		external := false
 		for _, entry := range plan {
 			if entry.Route.Provider != "aih-gateway" {

@@ -105,16 +105,17 @@ type ExecuteRouteFunc func(ctx context.Context, input ExecuteRouteInput, emit fu
 
 // RunOptions 配置路由链的执行策略。
 type RunOptions struct {
-	Plugins       PluginSnapshot
-	Routes        []Route
-	Operation     string
-	HedgeDisabled bool
-	HedgeSchedule []time.Duration
-	DatabasePath  string
-	Gateway       GatewayConfig
-	HTTPClient    AdapterClient
-	AdapterTime   time.Duration
-	ExecuteRoute  ExecuteRouteFunc
+	Plugins         PluginSnapshot
+	providerConfigs map[string]providerConfigSnapshot
+	Routes          []Route
+	Operation       string
+	HedgeDisabled   bool
+	HedgeSchedule   []time.Duration
+	DatabasePath    string
+	Gateway         GatewayConfig
+	HTTPClient      AdapterClient
+	AdapterTime     time.Duration
+	ExecuteRoute    ExecuteRouteFunc
 }
 
 func normalizeOperation(op string) string {
@@ -437,10 +438,7 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}, emit)
 		}
 
-		if input.Operation != "batch" && !input.Descriptor.Capabilities.Streaming {
-			return adapterFailure("translation_stream_required", "交互式翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
-		}
-		cfg, err := ReadProviderConfig(ctx, opts.DatabasePath, input.Descriptor)
+		cfg, err := opts.readProviderConfig(ctx, input.Descriptor)
 		if err != nil {
 			return adapterFailure("translation_config_unavailable", "翻译配置不可用", 0, true)
 		}
@@ -711,4 +709,41 @@ func ResolveTranslationRequestRoutes(
 		}
 	}
 	return routes, selModel, selProvider, nil
+}
+
+// The cache key and the execution attempt must use the same configuration.
+type providerConfigSnapshot struct {
+	values map[string]string
+	err    error
+}
+
+func (opts RunOptions) readProviderConfig(ctx context.Context, d ProviderDescriptor) (map[string]string, error) {
+	if saved, ok := opts.providerConfigs[providerConfigKey(d)]; ok {
+		if saved.err != nil {
+			return nil, saved.err
+		}
+		// A plugin/adapter must not mutate the snapshot shared with cache calculation.
+		values := make(map[string]string, len(saved.values))
+		for k, v := range saved.values {
+			values[k] = v
+		}
+		return values, nil
+	}
+	return ReadProviderConfig(ctx, opts.DatabasePath, d)
+}
+func (opts RunOptions) pinProviderConfigs(ctx context.Context, plan []PlanEntry) RunOptions {
+	opts.providerConfigs = make(map[string]providerConfigSnapshot)
+	for _, entry := range plan {
+		if entry.Descriptor == nil || entry.Descriptor.ID == "aih-gateway" {
+			continue
+		}
+		d := *entry.Descriptor
+		key := providerConfigKey(d)
+		if _, ok := opts.providerConfigs[key]; ok {
+			continue
+		}
+		values, err := ReadProviderConfig(ctx, opts.DatabasePath, d)
+		opts.providerConfigs[key] = providerConfigSnapshot{values, err}
+	}
+	return opts
 }

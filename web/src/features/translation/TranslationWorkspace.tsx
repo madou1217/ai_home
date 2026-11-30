@@ -153,7 +153,7 @@ function TranslationRoutesSection({
           {routes.map((route, index) => {
             const descriptor = providers.find((item) => item.id === route.provider);
             const gatewayModels = descriptor?.config.modelSource === 'gateway';
-            const incompatible = route.operations.some(op => !descriptor?.capabilities.operations.includes(op) || (op !== 'batch' && !descriptor?.capabilities.streaming));
+            const incompatible = route.operations.some(op => !descriptor?.capabilities.operations.includes(op));
             const routeModelOptions = route.model && !modelOptions.some((option) => option.value === route.model)
               ? [{ value: route.model, label: route.model, title: route.model }, ...modelOptions]
               : modelOptions;
@@ -179,7 +179,7 @@ function TranslationRoutesSection({
                       provider,
                       model: selected?.config.modelSource === 'gateway' ? (models[0]?.id || '') : (selected?.values?.model || selected?.config.defaultModel || 'default'),
                       modelProvider: selected?.config.modelSource === 'gateway' ? models[0]?.provider || '' : '',
-                      operations: (selected?.capabilities.streaming ? route.operations.filter(op=>selected.capabilities.operations.includes(op)) : selected?.capabilities.operations.includes('batch') ? ['batch'] : []) as TranslationRoutePreference['operations'],
+                      operations: (selected ? (route.operations.filter(op=>selected.capabilities.operations.includes(op)).length ? route.operations.filter(op=>selected.capabilities.operations.includes(op)) : selected.capabilities.operations) : []) as TranslationRoutePreference['operations'],
                     });
                   }}
                 />
@@ -227,7 +227,7 @@ function TranslationRoutesSection({
                       <input
                         type="checkbox"
                         checked={route.operations.includes(operation.value)}
-                        disabled={!route.operations.includes(operation.value) && (!descriptor?.capabilities.operations.includes(operation.value) || (operation.value !== "batch" && !descriptor?.capabilities.streaming))}
+                        disabled={!route.operations.includes(operation.value) && (!descriptor?.capabilities.operations.includes(operation.value))}
                         onChange={() => onToggleOperation(index, operation.value)}
                       />
                       {operation.label}
@@ -235,7 +235,7 @@ function TranslationRoutesSection({
                   ))}
                 </div>
                 <div className={styles.routeActions}>
-                  {incompatible && <span title="此路由不支持所选操作所需的流式能力" className={styles.limitWarning}>能力不匹配</span>}
+                  {incompatible && <span title="此路由不支持所选操作" className={styles.limitWarning}>能力不匹配</span>}
                   <Button
                     appVariant="icon"
                     aria-label={`路由 ${index + 1} 上移`}

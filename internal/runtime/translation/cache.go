@@ -194,11 +194,8 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 		}
 		cfg := ""
 		if r.Provider != "aih-gateway" {
-			if entry.Operation != "batch" && !entry.Descriptor.Capabilities.Streaming {
-				return ""
-			}
-			values, err := ReadProviderConfig(ctx, opts.DatabasePath, *entry.Descriptor)
-			if err != nil {
+			values, err := opts.readProviderConfig(ctx, *entry.Descriptor)
+			if err != nil || !ProjectPublicProviderConfig(*entry.Descriptor, values).Configured {
 				return ""
 			}
 			cfg = cacheDigest(values)
@@ -317,6 +314,7 @@ func RunCachedRoutes(ctx context.Context, input ExecuteRouteInput, opts RunOptio
 	if len(plan) == 0 {
 		return RunRoutes(ctx, input, opts, emit)
 	}
+	opts = opts.pinProviderConfigs(ctx, plan)
 	days := CacheDays(policy.Days)
 	key := translationCacheKey(ctx, input, opts, policy, plan)
 	if key == "" {

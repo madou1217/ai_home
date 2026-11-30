@@ -93,6 +93,14 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "watches": h.f.healthSnapshot(ctx)})
 		return
 	}
+	if r.Method == "GET" && path == "clipboard-bulk-jobs" {
+		if h.f.p2p == nil {
+			fabricError(w, 409, "fabric_bulk_disabled")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "jobs": h.f.bulkJobStates()})
+		return
+	}
 	if r.Method == "GET" && path == "snapshot" {
 		peers, err := h.f.store.ListPeers(ctx)
 		if err != nil {
@@ -149,6 +157,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			ID       n.PathID `json:"pathId"`
 			Endpoint string   `json:"endpoint"`
 		} `json:"bulkPaths"`
+		JobID           string      `json:"jobId"`
 		ItemID          string      `json:"itemId"`
 		ConfirmSend     bool        `json:"confirmSend"`
 		Interval        int         `json:"intervalSeconds"`
@@ -317,7 +326,15 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		err = h.f.registry.RegisterContext(ctx, c)
-	case "clipboard-bulk-send":
+	case "clipboard-bulk-job-status", "clipboard-bulk-job-cancel":
+		state, e := h.f.bulkJobState(in.JobID, path == "clipboard-bulk-job-cancel")
+		if e != nil {
+			err = e
+			break
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "job": state})
+		return
+	case "clipboard-bulk-send", "clipboard-bulk-job-start":
 		if h.f.p2p == nil || h.f.clipboard == nil || h.f.clipboardListener == nil || !in.ConfirmSend || in.ItemID == "" || len(in.BulkPaths) < 1 || len(in.BulkPaths) > 2 {
 			err = n.ErrService
 			break
@@ -342,6 +359,19 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		if err != nil {
 			break
+		}
+		if path == "clipboard-bulk-job-start" {
+			state, e := h.f.startBulkJob(ctx, in.ItemID, candidates, in.BulkSchedule)
+			if errors.Is(e, nf.ErrCapacity) {
+				fabricError(w, 429, "fabric_bulk_capacity")
+				return
+			}
+			if e != nil {
+				err = e
+				break
+			}
+			fabricJSON(w, 202, map[string]any{"ok": true, "job": state})
+			return
 		}
 		select {
 		case h.f.p2p.bulkSend <- struct{}{}:

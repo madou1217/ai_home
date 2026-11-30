@@ -188,3 +188,7 @@
 ## P4 bulk 安全故障重分配
 - 显式 bulkSchedule=adaptive-failover，fixed/adaptive 语义不变。每 lane 初始保留一个索引，完成 receipt 后领取未分配索引。仅 DialPathPinned 尚未返回业务 Channel 且 Fabric typed pathUnavailable 时退役该 lane，并记录其未发索引；双 lane 最多一次重分配，剩余 lane 先完成未分配任务再处理该索引。任何后续错误、两 lane 不可达、父上下文取消或认证/权限/证据/协议/内容错误终止，不重放已开始业务操作。全路径候选集合及目标 trust epoch 在每块前重新核对，Channel epoch 再校验。统计 reassignedChunks 与 pathStats.unavailable，不代表实时链路带宽或 NAT 状态。
 - 真实三 Server（同 Mac）：failover.log 11 PASS，实际 UDP blackhole 与 TCP connection refused 各17块完整单存活通道、重分配1块，SHA256一致；双故障、QUIC ALPN错误、真实错误peer key、撤销拒绝，健康无重分配，关闭。adaptive-regression.log 14 PASS，原模式不自动重分配。完整 Server build/scoped vet PASS，均 exit0。未公网/生产部署/推送；无独立 reviewer，self-review/plan-check。
+
+## P5 独立 bulk 长任务
+- 本机 bearer 管理 clipboard-bulk-job-start/status/cancel（POST）、clipboard-bulk-jobs（GET）。明确确认 item/target/完整候选/schedule，受理时固定 item SHA 与 peer trust epoch；202 返回 UUID。任务由 Fabric runtime ctx 管理、15分钟预算，不依赖 HTTP 生命周期；与旧同步发送共用单出站槽，无自动队列或重放。最多32条内存任务记录，满时淘汰最早已结束记录；Server 重启不恢复任务。取消仅标记 cancel-requested 并取消 ctx；worker退出后 cancelled/failed/timed-out 表示 receipt_not_confirmed，不能证明接收端未提交；成功回执优先于竞态取消。进度只计已认证回执，完成结果不可由取消改写。关闭与准入共用 runtime mutex，加入 p.wg，先取消再等待，保留接收端既有持久分块。
+- 同物理Mac两真实Server 16 PASS（jobs.log，exit0）：实际延迟TCP 28MiB文件57块用时62.65秒，超过旧55秒同步预算、物化SHA256一致；202、进度、共享容量、取消续传、记录、关闭/重启不重放及显式恢复。完整Server build/scoped vet PASS。仍128MiB上限，未GB/跨设备长任务验收；独立reviewer不可用，self-review/plan-check。未部署/推送。

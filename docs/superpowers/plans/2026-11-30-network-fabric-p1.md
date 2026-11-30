@@ -74,3 +74,5 @@ P4/P5 128MiB显式容量扩展、默认32MiB、DB页配额与降级拒绝，真�
 P4 adaptive bulk schedule 可选模式及路径统计已真实验收14 PASS；显式慢TCP1/快QUIC32。安全故障重分配仍开放。
 
 P4 opt-in adaptive-failover 安全 pre-channel 缺块重分配真实11 PASS，原 adaptive 回归14 PASS；GB级容量、长任务与跨设备bulk仍开放。
+
+P5 bulk长任务、进度、取消、生命周期及受理时信任/内容绑定完成，真实16 PASS，28MiB延迟链路62.65s；磁盘准入、最终确认预算与GB级容量仍开放。

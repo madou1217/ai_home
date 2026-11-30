@@ -23,6 +23,7 @@ type fabricP2P struct {
 	bulkQUIC      *nf.QUICProbeListener
 	bulk          *cr.BulkReceiver
 	bulkSend      chan struct{}
+	bulkJobs      map[string]*fabricBulkJob
 	bulkGate      cr.BulkGate
 	bulkRoot      string
 	bulkMaxBytes  int
@@ -63,7 +64,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkJobs: make(map[string]*fabricBulkJob), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes}
 	defer func() {
 		if result == nil {
 			p.close()

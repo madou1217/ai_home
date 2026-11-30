@@ -115,10 +115,13 @@ func (r bulkContextReader) Read(p []byte) (int, error) {
 // buildBulk validates a snapshot of the selected item before any network
 // dialing. The private spool is unlinked before payload bytes are written;
 // the installation currently requires Unix exclusive identity-directory ownership.
-func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int) (result *bulkSource, err error) {
+func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int, expectedSHA string) (result *bulkSource, err error) {
 	item, e := s.Get(ctx, id)
 	if e != nil {
 		return nil, e
+	}
+	if expectedSHA != "" && item.SHA256 != expectedSHA {
+		return nil, ErrSyncSHAMismatch
 	}
 	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > int64(maxBytes) {
 		return nil, clipboard.ErrInvalidInput
@@ -427,6 +430,23 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 // At most two explicitly confirmed lanes. Only opt-in adaptive-failover may
 // reassign a pre-channel failed chunk. No application replay.
 func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule) (BulkResult, error) {
+	return SendFabricBulkObserved(ctx, s, d, gate, item, root, maxBytes, paths, schedule, 0, "", nil)
+}
+
+// BulkProgress reports confirmed chunks only. It contains no shared mutable maps.
+type BulkProgress struct {
+	TotalChunks     int `json:"totalChunks"`
+	TotalBytes      int `json:"totalBytes"`
+	ConfirmedChunks int `json:"confirmedChunks"`
+	ConfirmedBytes  int `json:"confirmedBytes"`
+	SentBytes       int `json:"sentBytes"`
+	ReusedChunks    int `json:"reusedChunks"`
+}
+
+// SendFabricBulkObserved pins the admission-time trust epoch and item SHA when
+// supplied. The observer is serialized and must not block on network I/O.
+func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate, schedule BulkSchedule, expectedEpoch uint64, expectedSHA string, observe func(BulkProgress)) (BulkResult, error) {
+
 	if schedule == "" {
 		schedule = BulkScheduleFixed
 	}
@@ -437,17 +457,24 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
 		return result, n.ErrPath
 	}
-	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
+	epoch, e := d.PinnedSetEpoch(ctx, paths, expectedEpoch)
 	if e != nil {
 		return result, e
 	}
-	source, e := buildBulk(ctx, s, item, root, maxBytes)
+	source, e := buildBulk(ctx, s, item, root, maxBytes, expectedSHA)
 	if e != nil {
 		return result, e
 	}
 	defer source.file.Close()
 	digest := source.digest
 	count := (source.size + bulkChunk - 1) / bulkChunk
+	report := func() {
+		if observe != nil {
+			observe(BulkProgress{TotalChunks: count, TotalBytes: source.size, ConfirmedChunks: result.Chunks, ConfirmedBytes: result.Bytes, SentBytes: result.SentBytes, ReusedChunks: result.ReusedChunks})
+		}
+	}
+	report()
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -510,6 +537,7 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 		}
 		result.PathStats[c.ID] = stats
 		complete = complete || ack.Complete
+		report()
 		return false, nil
 	}
 	for lane, c := range paths {

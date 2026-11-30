@@ -145,7 +145,8 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 		m.mu.Unlock()
 		return nil, network.ErrEpoch
 	}
-	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{})}
+	m.sessionSequence++
+	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{}), sequence: m.sessionSequence, incoming: server}
 	m.sessions[c] = struct{}{}
 	m.mu.Unlock()
 	if server {
@@ -162,9 +163,16 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 		c.Close()
 		return nil, err
 	}
-	if c.closed.Load() {
+	// Only publish ready after the authenticated ready exchange and deadline
+	// reset have completed. Serialize with revoke/close, without I/O under lock.
+	m.mu.Lock()
+	if m.closed || c.closed.Load() {
+		m.mu.Unlock()
 		c.Close()
 		return nil, net.ErrClosed
 	}
+	c.readyAt = time.Now()
+	c.ready.Store(true)
+	m.mu.Unlock()
 	return c, nil
 }

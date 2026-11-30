@@ -28,6 +28,7 @@ type Manager struct {
 	mu                sync.Mutex
 	closed            bool
 	sessions          map[*Channel]struct{}
+	sessionSequence   uint64
 	pending           map[*pendingHandshake]struct{}
 	handshakes        sync.WaitGroup
 	transportClosures sync.WaitGroup

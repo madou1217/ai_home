@@ -89,6 +89,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "connectors": h.f.connectors()})
 		return
 	}
+	if r.Method == "GET" && path == "sessions" {
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "channels": h.f.manager.Sessions()})
+		return
+	}
 	if r.Method == "GET" && path == "health" {
 		fabricJSON(w, 200, map[string]any{"ok": true, "watches": h.f.healthSnapshot(ctx)})
 		return

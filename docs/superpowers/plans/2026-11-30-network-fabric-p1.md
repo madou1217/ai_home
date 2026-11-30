@@ -84,3 +84,5 @@ P5 显式1GiB长任务、90秒post-body回执预算已实现，真实adaptive-fa
 P4/P5 quic-mux 任务级连接池/顺序认证 stream 复用完成，固定调度1GiB两轮真实成功、每轮17 PASS、1024 stream/1 QUIC连接，旧回归31+11 PASS，mux故障11 PASS。Relay bulk、跨设备bulk、通用多路复用和长期压力测试仍开放。
 
 P5 bulk Relay 独立授权与常驻接收、Relay/QUIC-MUX 混合传输通过11 PASS，文本Relay回归8 PASS；跨设备bulk及Relay连接复用待验证。
+
+P5 Mac/AWS 跨主机真实 bulk Relay 2MiB+17、5块、实际远端SHA256与零载荷重发9 PASS；SSH承载而非原生公网直连。后续Relay连接复用、跨主机大容量及overlay仍开放。

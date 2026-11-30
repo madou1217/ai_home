@@ -134,3 +134,5 @@
 2026-11-30：quic-mux任务级连接复用，固定1GiB两轮17+17 PASS（TCP1025/QUIC1024，1外层QUIC连接，1024独立stream，SHA256一致，最终23.104s）；旧128MiB回归31 PASS、旧/新故障切换各11 PASS。证据 .test-artifacts/network-bulk-mux-20261130/{mux-gib,mux-gib-final,legacy-regression,failover-regression,mux-failover}.log。完整Server build/vet PASS。同Mac、非WAN性能、原QUIC拨号失败根因未定位，未生产部署/推送。
 
 2026-11-30：bulk Relay 单路径及Relay+QUIC-MUX混合真实11 PASS，3MiB+17字节7块、SHA256一致、零载荷重发；文本Relay回归8 PASS，Mac build/vet、Linux ARM64 Server cross-build PASS。证据 .test-artifacts/network-bulk-relay-20261130/{relay,text-regression}.log。未生产部署/推送。
+
+2026-11-30：Mac darwin/arm64 → AWS Linux ARM64 真实跨主机 clipboard-bulk Relay，既有严格 host-key SSH local forward 承载，三独立Server身份，2MiB+17随机文件5块，14.843秒完整回执、AWS实际物化文件SHA256与Mac一致；新任务重发10.843秒、5块回执复用零文件载荷；协调器无业务scope、远端receiver停止、隔离AWS目录清理，共9 PASS，exit0。证据 .test-artifacts/network-bulk-relay-20261130/cross.log。未更改生产或安全组，无原生公网UDP或GB跨主机验证。

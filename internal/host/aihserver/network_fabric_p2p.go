@@ -7,25 +7,28 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/application/clipboard"
 	n "github.com/madou1217/ai_home/core/network"
+	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
 type fabricP2P struct {
-	local      netip.Addr
-	quic       *nf.QUICProbeListener
-	relay      net.Listener
-	rendezvous *nf.RendezvousListener
-	wg         sync.WaitGroup
-	mu         sync.Mutex
-	active     map[string]string
-	slots      chan struct{}
-	receivers  map[string]*fabricReceiver
+	local         netip.Addr
+	quic          *nf.QUICProbeListener
+	clipboardQUIC *nf.QUICProbeListener
+	relay         net.Listener
+	rendezvous    *nf.RendezvousListener
+	wg            sync.WaitGroup
+	mu            sync.Mutex
+	active        map[string]string
+	slots         chan struct{}
+	receivers     map[string]*fabricReceiver
 }
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
+		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
@@ -66,6 +69,19 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 			return nil, e
 		}
 	}
+	if o.NetworkFabricClipboardQUICListen != "" {
+		if o.NetworkFabricClipboardListen == "" {
+			return nil, n.ErrService
+		}
+		a, e := parse(o.NetworkFabricClipboardQUICListen)
+		if e != nil {
+			return nil, e
+		}
+		p.clipboardQUIC, e = m.ListenQUICService(ctx, a, cr.FabricTextService)
+		if e != nil {
+			return nil, e
+		}
+	}
 	if o.NetworkFabricRelayListen != "" {
 		a, e := parse(o.NetworkFabricRelayListen)
 		if e != nil {
@@ -88,7 +104,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 	}
 	return p, nil
 }
-func (p *fabricP2P) start(ctx context.Context, m *nf.Manager) {
+func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service) {
 	launch := func(name, addr string, serve func() error) {
 		p.mu.Lock()
 		p.active[name] = addr
@@ -103,6 +119,11 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager) {
 	if p.quic != nil {
 		launch("quic", p.quic.Addr().String(), func() error { return m.ServeQUICProbe(ctx, p.quic) })
 	}
+	if p.clipboardQUIC != nil {
+		launch("clipboard-quic", p.clipboardQUIC.Addr().String(), func() error {
+			return m.ServeQUICService(ctx, p.clipboardQUIC, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, s, ch) })
+		})
+	}
 	if p.relay != nil {
 		launch("relay", p.relay.Addr().String(), func() error { return m.ServeRelay(ctx, p.relay) })
 	}
@@ -111,6 +132,9 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager) {
 	}
 }
 func (p *fabricP2P) close() {
+	if p.clipboardQUIC != nil {
+		p.clipboardQUIC.Close()
+	}
 	p.mu.Lock()
 	for _, r := range p.receivers {
 		r.cancel()

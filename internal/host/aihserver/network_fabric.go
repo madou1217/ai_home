@@ -167,7 +167,7 @@ func (f *fabricRuntime) start() {
 	}
 	f.started = true
 	if f.p2p != nil {
-		f.p2p.start(f.ctx, f.manager)
+		f.p2p.start(f.ctx, f.manager, f.clipboard)
 	}
 	f.startDiscovery()
 	if f.listener == nil {

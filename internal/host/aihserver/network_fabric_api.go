@@ -304,6 +304,21 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		peer.AllowedServices[cr.FabricTextService] = true
 		peer.Epoch++
 		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
+	case "clipboard-quic-path-add":
+		if h.f.p2p == nil || h.f.clipboardListener == nil || h.f.clipboard == nil {
+			err = n.ErrService
+			break
+		}
+		a, e := netip.ParseAddrPort(in.Endpoint)
+		if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
+		}
+		if e = h.f.p2pTrust(ctx, in.Node, cr.FabricTextService); e != nil {
+			err = e
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: cr.FabricTextService, Transport: "quic", Endpoint: a.String(), Mode: n.QUICEndpoint})
 	case "clipboard-relay-path-add":
 		if h.f.p2p == nil || h.f.clipboardListener == nil || h.f.clipboard == nil {
 			err = n.ErrService
@@ -366,6 +381,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			if in.Coordinator != "" {
 				err = n.ErrPath
 			}
+		case c.Transport == "quic" && c.Mode == n.QUICEndpoint:
+			if h.f.p2p == nil || in.Coordinator != "" || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+				err = n.ErrPath
+				break
+			}
+			d, err = h.f.p2pDialer(ctx, "", false, false)
 		case c.Transport == "relay" && c.Mode == n.PeerRelay:
 			if h.f.p2p == nil || in.Coordinator == c.Target || in.Coordinator == h.f.manager.NodeID() || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 				err = n.ErrPath

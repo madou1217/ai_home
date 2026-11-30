@@ -152,3 +152,7 @@
 ## P5 Clipboard 自主 Relay 业务传输
 - Relay wire service allowlist 增加 clipboard-text；coordinator 只凭 fabric-relay 准入并按 source/target/service 匹配，不持有内层业务权限。rendezvous 仍 probe-only。端点独立 inner mTLS service scope。复用单条文本 frame/receipt、64KiB 上限、既有历史去重，不自动同步/粘贴/重放。clipboard-relay-path-add 及 clipboard-send 明确目标/endpoint/coordinator；DialPathPinned 核对完整已确认候选，拨号后继续核对 registry。Receiver 显式 service，信任 epoch 与空闲续约规则不变；默认 probe。
 - 三隔离 Server 8 PASS（clipboard-relay.log）；真实 Mac 与 AWS ARM64 两主机、三个 Server、二进制 SHA256、经既有 SSH local forward 的 opaque Relay 发送合成文本，真实接收历史来源/内容、重发去重、协调器无 Clipboard scope、停止、远端清理 7 PASS（clipboard-cross.log，send-to-receipt 2215ms 单次，非 RTT），exit 0。CLI/Server 业务仅使用隔离身份和合成数据，未触碰生产剪贴板。完整 Mac/Linux ARM64 Server build 与 scoped vet PASS；无独立 reviewer，self-review/plan-check。公网直连、其他业务、WebUI relay 操作仍开放。
+
+## P5 Clipboard 专用 QUIC 业务数据面
+- AIH_NETWORK_FABRIC_CLIPBOARD_QUIC_LISTEN 独立 opt-in，要求 P2P enable 及既有 clipboard listener，绑定同一明确 P2P_BIND_IP；默认关闭。复用 QUIC 外层节点公钥/服务校验、专用 clipboard ALPN、内层 Fabric mTLS/相同 peer 校验。仅显式文本服务，与 probe listener 协议隔离；无自动重放、无协调器/relay 自动切换。发送 path pin 保留，clipboard-quic-path-add 及原 clipboard-send 管理接口。
+- 真实 Mac 两 Server 8 PASS（clipboard-quic.log），实际 en1 UDP、明确授权/确认、文本入库/去重、probe ALPN 隔离、撤销、退出；原 Relay 业务回归 8 PASS（clipboard-relay-regression.log）；Mac 完整 Server build/scoped vet PASS。未公网 QUIC 或跨物理 QUIC 验收，未完整 UI 接入。无独立 reviewer，self-review/plan-check；未部署/推送。

@@ -18,14 +18,22 @@ import (
 const quicALPN = "aih-fabric-quic/1"
 
 func (m *Manager) quicTLS(ctx context.Context, target network.NodeID, server bool) *tls.Config {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{quicALPN}, SessionTicketsDisabled: true}
+	return m.quicTLSService(ctx, target, server, ProbeService)
+}
+func (m *Manager) quicTLSService(ctx context.Context, target network.NodeID, server bool, service network.ServiceID) *tls.Config {
+	alpn := quicALPN
+	if service == ClipboardTextService {
+		alpn = "aih-fabric-quic-clipboard-text/1"
+	}
+
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{alpn}, SessionTicketsDisabled: true}
 	if server {
 		cfg.ClientAuth = tls.RequireAnyClientCert
 	} else {
 		cfg.InsecureSkipVerify = true
 	}
 	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if cs.NegotiatedProtocol != quicALPN || len(cs.PeerCertificates) != 1 {
+		if cs.NegotiatedProtocol != alpn || len(cs.PeerCertificates) != 1 {
 			return network.ErrIdentity
 		}
 		cert := cs.PeerCertificates[0]
@@ -47,7 +55,7 @@ func (m *Manager) quicTLS(ctx context.Context, target network.NodeID, server boo
 		if closed {
 			return net.ErrClosed
 		}
-		r, e := m.authorize(ctx, id, ProbeService)
+		r, e := m.authorize(ctx, id, service)
 		if e != nil {
 			return e
 		}
@@ -87,7 +95,7 @@ type QUICTransport struct{ Manager *Manager }
 
 func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
 	var none network.Observation
-	if q.Manager == nil || c.Source != q.Manager.NodeID() || c.Service != ProbeService || c.Transport != "quic" || c.Mode != network.QUICEndpoint {
+	if q.Manager == nil || c.Source != q.Manager.NodeID() || !relayBusinessService(c.Service) || c.Transport != "quic" || c.Mode != network.QUICEndpoint {
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
@@ -99,7 +107,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	}
 	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLS(deadline, c.Target, false), quicConfig())
+	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLSService(deadline, c.Target, false, c.Service), quicConfig())
 	if e != nil {
 		return nil, none, classifyQUICDial(ctx, e)
 	}
@@ -114,6 +122,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 }
 
 type QUICProbeListener struct {
+	service   network.ServiceID
 	listener  *quic.Listener
 	transport *quic.Transport
 	socket    *net.UDPConn
@@ -121,6 +130,13 @@ type QUICProbeListener struct {
 }
 
 func (m *Manager) ListenQUICProbe(ctx context.Context, addr netip.AddrPort) (*QUICProbeListener, error) {
+	return m.ListenQUICService(ctx, addr, ProbeService)
+}
+func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, service network.ServiceID) (*QUICProbeListener, error) {
+	if !relayBusinessService(service) {
+		return nil, network.ErrService
+	}
+
 	if !addr.IsValid() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().Zone() != "" {
 		return nil, network.ErrPath
 	}
@@ -129,13 +145,13 @@ func (m *Manager) ListenQUICProbe(ctx context.Context, addr netip.AddrPort) (*QU
 		return nil, e
 	}
 	tr := &quic.Transport{Conn: socket, VerifySourceAddress: func(net.Addr) bool { return true }}
-	l, e := tr.Listen(m.quicTLS(ctx, "", true), quicConfig())
+	l, e := tr.Listen(m.quicTLSService(ctx, "", true, service), quicConfig())
 	if e != nil {
 		tr.Close()
 		socket.Close()
 		return nil, e
 	}
-	return &QUICProbeListener{listener: l, transport: tr, socket: socket}, nil
+	return &QUICProbeListener{service: service, listener: l, transport: tr, socket: socket}, nil
 }
 func (l *QUICProbeListener) Addr() net.Addr { return l.listener.Addr() }
 func (l *QUICProbeListener) Close() error {
@@ -143,6 +159,26 @@ func (l *QUICProbeListener) Close() error {
 	return nil
 }
 func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) error {
+	if l == nil || l.service != ProbeService {
+		return network.ErrService
+	}
+	return m.ServeQUICService(ctx, l, func(ctx context.Context, ch *Channel) error {
+		if e := ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+			return e
+		}
+		var challenge [32]byte
+		if _, e := io.ReadFull(ch, challenge[:]); e != nil {
+			return e
+		}
+		_, e := ch.Write(challenge[:])
+		return e
+	})
+}
+func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, handle func(context.Context, *Channel) error) error {
+	if l == nil || handle == nil || !relayBusinessService(l.service) {
+		return network.ErrService
+	}
+
 	if l == nil {
 		return network.ErrPath
 	}
@@ -180,7 +216,7 @@ func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) erro
 			}
 			raw := &quicStreamConn{Stream: stream, conn: conn}
 			defer raw.Close()
-			ch, e := m.Accept(attempt, raw, ProbeService)
+			ch, e := m.Accept(attempt, raw, l.service)
 			if e != nil {
 				return
 			}
@@ -197,14 +233,7 @@ func (m *Manager) ServeQUICProbe(ctx context.Context, l *QUICProbeListener) erro
 			if e != nil || ch.Peer() != id {
 				return
 			}
-			if e = ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
-				return
-			}
-			var challenge [32]byte
-			if _, e = io.ReadFull(ch, challenge[:]); e != nil {
-				return
-			}
-			if _, e = ch.Write(challenge[:]); e != nil {
+			if e = handle(attempt, ch); e != nil {
 				return
 			}
 			// Wait for peer to consume response and close, instead of closing QUIC

@@ -2606,7 +2606,24 @@ export const imageStudioAPI = {
 //
 // 流式翻译必须用裸 fetch（与聊天流同因）：axios 会在浏览器里缓冲响应体，看不出增量。
 // 鉴权头与 server scope 也照抄聊天流，否则远端视图里翻译会打到本地 server。
+export interface TranslationCacheResponse {
+  ok: boolean;
+  cache: { entries: number; bytes: number; generation: number };
+  enabled: boolean;
+  days: number;
+  maxDays: number;
+  version: number;
+}
+
 export const translationAPI = {
+  getCache: async (): Promise<TranslationCacheResponse> => {
+    const response = await api.get<TranslationCacheResponse>('/webui/translation/cache');
+    return response.data;
+  },
+  clearCache: async (): Promise<TranslationCacheResponse> => {
+    const response = await api.post<TranslationCacheResponse>('/webui/translation/cache/clear', { all: true });
+    return response.data;
+  },
   listProviders: async (): Promise<import('@/types').TranslationProviderOption[]> => {
     const response = await api.get<{ providers: import('@/types').TranslationProviderOption[] }>('/webui/translation/providers');
     return response.data.providers;

@@ -14,8 +14,8 @@
    return s;
   };
   function notify(){onChange(stats());}
-  function cachePut(key,text){if(!text||text.length*2>MAX_CACHE)return;const old=cache.get(key);if(old)bytes-=old.length*2;cache.delete(key);cache.set(key,text);bytes+=text.length*2;while(bytes>MAX_CACHE||cache.size>1000){const k=cache.keys().next().value;bytes-=cache.get(k).length*2;cache.delete(k);}}
-  function cacheGet(key){const v=cache.get(key);if(v!==undefined){cache.delete(key);cache.set(key,v);}return v;}
+  function cachePut(key,text,serverExpiry){if(settings().serverCache&&!(serverExpiry>Date.now()))return;if(!settings().cache||!text||text.length*2>MAX_CACHE)return;const old=cache.get(key);if(old)bytes-=old.text.length*2;cache.delete(key);cache.set(key,{text,expires:Math.min(serverExpiry||Infinity,Date.now()+Math.max(1,Math.min(365,Number(settings().cacheDays)||7))*86400000)});bytes+=text.length*2;while(bytes>MAX_CACHE||cache.size>1000){const k=cache.keys().next().value;bytes-=cache.get(k).text.length*2;cache.delete(k);}}
+  function cacheGet(key){if(!settings().cache)return;const v=cache.get(key);if(v===undefined)return;if(v.expires<=Date.now()){cache.delete(key);bytes-=v.text.length*2;return;}cache.delete(key);cache.set(key,v);return v.text;}
   function sourceSignature(el){return Array.from(el.childNodes).filter(n=>n!==undefined&&!(n.nodeType===1&&n.matches('[data-lingua-result]'))).map(n=>n.textContent||'').join('');}
   function skip(el){
    const c=settings();if(!el.isConnected||el.closest(own+',script,style,noscript,svg,video,audio,[hidden],[aria-hidden=true],input,textarea,select,button,[contenteditable],.notranslate'))return true;
@@ -77,7 +77,7 @@
    if(jobs.get(job.key)!==job)return;
    jobs.delete(job.key);job.closed=true;try{job.port?.disconnect();}catch{}
    for(const r of job.members){if(!valid(r))continue;r.status=status;r.error=error;r.output=job.output;mark(r);}
-   if(status==='done'&&job.output)cachePut(job.key,job.output);
+   if(status==='done'&&job.output)cachePut(job.key,job.output,job.cacheExpiresAt);
    pump();
   }
   function attach(r,job){job.members.add(r);r.status=job.output?'streaming':'loading';r.output=job.output;mark(r);}
@@ -93,7 +93,7 @@
       for(const a of job.members)if(valid(a)){a.output=job.output;a.status='streaming';mark(a);}
      }else if(m.type==='done'){
       const final=String(m.text||'');if(!final.trim()){finishJob(job,'error','服务未返回译文');return;}
-      job.output=final;finishJob(job,'done');
+      job.output=final;job.cacheExpiresAt=Number(m.cacheExpiresAt)||0;finishJob(job,'done');
      }else if(m.type==='error'){finishJob(job,'error',m.message||'翻译未完成');}
     });
     p.onDisconnect.addListener(()=>{if(!job.closed)finishJob(job,'error','翻译连接中断，已保留部分译文');});
@@ -123,7 +123,7 @@
     if(records.size>=MAX_RECORDS)break;if(records.has(el)||skip(el))continue;
     const original=el.innerText?.trim();if(!original||original.length<2||Array.from(original).length>Math.min(40000,Math.max(500,Number(settings().maxChars)||12000)))continue;
     const key=JSON.stringify([context,original]);const r={el,original,key,signature:sourceSignature(el),epoch,status:'deferred',output:'',hidden:[],node:null,replaced:false};records.set(el,r);
-    if(!settings().viewport||visible(el)||cache.has(key))enqueue(r);else intersection?.observe(el);
+    if(!settings().viewport||visible(el)||cacheGet(key)!==undefined)enqueue(r);else intersection?.observe(el);
    }
    scanning=false;pump();
   }

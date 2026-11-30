@@ -49,6 +49,15 @@ async function connectionCapabilities(conn){
  const job={key:k,until:Date.now()+30000,promise:inference.capabilities(conn.endpoint,conn.key)};
  routeProbe=job;try{return await job.promise;}catch(e){if(routeProbe===job)routeProbe=null;throw e;}
 }
+async function cacheContext(p,stored){
+ let configured=false,serverCache=false,allowed=p.config.cache===true,days=Math.min(365,Math.max(1,Number(p.config.cacheDays)||7)),generation=null;
+ try{
+  const c=validateConnection(stored),caps=await connectionCapabilities(c);configured=Boolean(c.model||caps);serverCache=caps?.cacheVersion===1;
+  if(serverCache&&allowed){try{const info=await inference.serverCache(c.endpoint,c.key);generation=info.cache.generation;allowed=info.enabled===true;days=Math.min(days,Number(info.days)||7);}catch{allowed=false;}}
+ }catch{configured=Boolean(stored?.apiKey&&stored?.model);allowed=false;}
+ const context=await digest(JSON.stringify([stored||{},p.config.target,p.glossary,allowed,days,serverCache,generation]));
+ return {configured,serverCache,cacheAllowed:allowed,cacheDaysEffective:days,cacheContext:context};
+}
 async function streamText(conn,body,signal,timeout,onEvent){
   return conn.caps?inference.serverStream(conn.endpoint,conn.key,{...body,...(conn.model?{model:conn.model}:{})},signal,onEvent,timeout):inference.stream(conn.endpoint,conn.key,body,conn.model,signal,onEvent,timeout);
 }
@@ -71,23 +80,23 @@ async function translate(message,sender,onEvent=()=>{},externalSignal){
   if(op==='selection'&&typeof message.model==='string'&&message.model.length<=512&&message.model.trim())conn.model=message.model;
   conn.caps=await connectionCapabilities(conn);
   if(!conn.caps&&!conn.model)throw Error('请在模型服务中选择翻译模型');
-  const body={text,source,target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
-  const cacheKey=c.cache&&op!=='selection'?await digest(JSON.stringify([conn.endpoint,conn.key,conn.model,!!conn.caps,body])):'';
-  const hit=cacheKey&&memory.get(cacheKey);if(hit?.expires>Date.now())return {text:hit.text,cached:true};
+  const body={text,source,target,targetPolicy:'explicit',operation:op,cache:c.cache===true,cacheDays:Math.min(365,Math.max(1,Number(c.cacheDays)||7)),glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
+  const cacheKey=c.cache&&conn.caps?.cacheVersion!==1?await digest(JSON.stringify([conn.endpoint,conn.key,conn.model,!!conn.caps,body])):'';
+  const hit=cacheKey&&memory.get(cacheKey);if(hit?.expires>Date.now())return {text:hit.text,cached:true,cacheExpiresAt:hit.expires};
   const prefix=sender.tab?String(sender.tab.id)+':': 'extension:';
   const id=prefix+String(message.id||crypto.randomUUID()).slice(0,80);
   const controller=new AbortController();const abort=()=>controller.abort();if(externalSignal?.aborted)abort();externalSignal?.addEventListener('abort',abort,{once:true});active.get(id)?.abort();active.set(id,controller);
   try{
-    const value=await schedule(Math.max(1,Math.min(20,Number(c.concurrency)||3)),async()=>{
+    let cached=false,cacheExpiresAt=0;const value=await schedule(Math.max(1,Math.min(20,Number(c.concurrency)||3)),async()=>{
       const retries=Math.max(0,Math.min(5,Number(c.retries)||0));
       for(let n=0;;n++){
         if(controller.signal.aborted)throw new Error('已取消');
         let emitted=false;
-        try{return await streamText(conn,body,controller.signal,Math.min(300,Math.max(5,Number(c.timeout)||60)),event=>{if(event.type==='delta')emitted=true;onEvent(event);});}
+        try{return await streamText(conn,body,controller.signal,Math.min(300,Math.max(5,Number(c.timeout)||60)),event=>{if(event.type==='delta')emitted=true;if(event.cached===true)cached=true;if(event.cacheExpiresAt>0)cacheExpiresAt=Number(event.cacheExpiresAt);onEvent(event);});}
         catch(e){if(emitted||controller.signal.aborted||n>=retries||!(e.status===429||e.status>=500))throw e;await new Promise(r=>setTimeout(r,Math.min(4000,500*2**n)));}
       }
     },controller.signal,op==='selection'||op==='replace'?1:0);
-    if(cacheKey)putCache(cacheKey,value,Math.min(365,Math.max(1,Number(c.cacheDays)||7)));return {text:value,cached:false};
+    if(cacheKey)putCache(cacheKey,value,Math.min(365,Math.max(1,Number(c.cacheDays)||7)));return {text:value,cached,cacheExpiresAt};
   }catch(error){
     if(op==='page'&&error.code==='translation_target_confirmation_required'&&error.reason==='same_language')return {text,skipped:true};
     throw error;
@@ -119,13 +128,17 @@ api.runtime.onConnect.addListener(port=>{
     if(started||controller.signal.aborted||m?.type!=='start')return;started=true;
     void translate({...m,operation:port.name==='lingua:page'?'page':'selection'},port.sender,event=>{
       if(event.type!=='done')post({type:'event',event});
-    },controller.signal).then(result=>post({type:'done',text:result.text||''}),e=>post({type:'error',message:e.message||'翻译未完成'}));
+    },controller.signal).then(result=>post({type:'done',text:result.text||'',cached:result.cached===true,cacheExpiresAt:result.cacheExpiresAt||0}),e=>post({type:'error',message:e.message||'翻译未完成'}));
   });
 });
 api.runtime.onMessage.addListener((m,sender,reply)=>{
   if(!m||sender.id!==api.runtime.id||!String(m.type).startsWith('lingua:'))return false;
   (async()=>{
-    if(m.type==='lingua:preferences'){const p=await preferences();const stored=await local.get(inference.connKey);let configured=false;try{const c=validateConnection(stored[inference.connKey]);configured=Boolean(c.model||await connectionCapabilities(c));}catch{}const cacheContext=await digest(JSON.stringify([stored[inference.connKey]||{},p.config.target,p.glossary]));return {...p,cacheContext,configured,theme:p.theme||'system',defaultModel:String(stored[inference.connKey]?.model||'Server 自动路由'),rule:matchingRule(p.rules,sender.url||sender.tab?.url||''),protected:p.config.privacy&&protectedPage(sender.url||sender.tab?.url||'')};}
+    if(m.type==='lingua:preferences'||m.type==='lingua:cache-context'){
+      const p=await preferences(),stored=(await local.get(inference.connKey))[inference.connKey],state=await cacheContext(p,stored);
+      if(m.type==='lingua:cache-context')return state;
+      return {...p,...state,theme:p.theme||'system',defaultModel:String(stored?.model||'Server 自动路由'),rule:matchingRule(p.rules,sender.url||sender.tab?.url||''),protected:p.config.privacy&&protectedPage(sender.url||sender.tab?.url||'')};
+    }
     if(m.type==='lingua:translate')return translate(m,sender);
     if(m.type==='lingua:quick-catalog'){
       const p=await preferences(),url=sender.url||sender.tab?.url||'';
@@ -139,7 +152,12 @@ api.runtime.onMessage.addListener((m,sender,reply)=>{
       await api.tabs.create({url:api.runtime.getURL('index.html#selection')});return {};
     }
     if(m.type==='lingua:cancel'){active.get((sender.tab?sender.tab.id+':':'extension:')+String(m.id||''))?.abort();return {};}
-    if(m.type==='lingua:clear-cache'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){memory.clear();cacheBytes=0;void api.tabs.query({}).then(tabs=>Promise.allSettled(tabs.filter(t=>t.id).map(t=>api.tabs.sendMessage(t.id,{type:'lingua:cache-cleared'}))));return {};}
+    if(m.type==='lingua:clear-cache'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){
+      let serverCleared=false;const stored=(await local.get(inference.connKey))[inference.connKey];
+      if(stored?.apiKey){const c=validateConnection(stored),caps=await connectionCapabilities(c);if(caps?.cacheVersion===1){await inference.serverCache(c.endpoint,c.key,true);serverCleared=true;}}
+      memory.clear();cacheBytes=0;routeProbe=null;
+      await api.tabs.query({}).then(tabs=>Promise.allSettled(tabs.filter(t=>t.id).map(t=>api.tabs.sendMessage(t.id,{type:'lingua:cache-cleared'}))));return {serverCleared};
+    }
     throw new Error('未知或未授权的操作');
   })().then(value=>reply({ok:true,...value}),error=>reply({ok:false,error:error.message||'操作失败',status:error.status||0,code:error.code||''}));return true;
 });

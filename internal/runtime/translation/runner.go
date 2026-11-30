@@ -40,6 +40,8 @@ type StreamEvent struct {
 	Text                string        `json:"text,omitempty"`
 	PartialText         string        `json:"partialText,omitempty"`
 	Usage               *UsageSummary `json:"usage,omitempty"`
+	CacheExpiresAt      int64         `json:"cacheExpiresAt,omitempty"`
+	Cached              bool          `json:"cached,omitempty"`
 	ElapsedMS           int64         `json:"elapsedMs,omitempty"`
 }
 
@@ -66,12 +68,14 @@ type AttemptRecord struct {
 
 // RunResult 表示单次执行或完整路由链的结果。
 type RunResult struct {
-	OK       bool
-	Text     string
-	Usage    *UsageSummary
-	Error    *ExecutionError
-	Route    *Route
-	Attempts []AttemptRecord
+	CacheExpiresAt int64
+	Cached         bool
+	OK             bool
+	Text           string
+	Usage          *UsageSummary
+	Error          *ExecutionError
+	Route          *Route
+	Attempts       []AttemptRecord
 }
 
 // PlanEntry 是经过能力过滤与优先级排序后的待执行路由。

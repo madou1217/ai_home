@@ -56,7 +56,7 @@ impl Stream{
 pub fn server_body(p:&Value)->Result<Value,String>{
  let text=p["text"].as_str().unwrap_or("");
  if text.trim().is_empty()||text.chars().count()>40_000{return Err("翻译文本为空或超过 40,000 字符".into());}
- let mut out=json!({"text":text,"source":p["source"],"target":p["target"],"targetPolicy":"explicit","operation":p["operation"],"glossary":p["glossary"],"formality":p["formality"]});
+ let mut out=json!({"text":text,"source":p["source"],"target":p["target"],"targetPolicy":"explicit","operation":p["operation"],"glossary":p["glossary"],"formality":p["formality"],"cache":p["cache"]==true,"cacheDays":p["cacheDays"]});
  if let Some(m)=p["model"].as_str().filter(|m|!m.is_empty()&&*m!="auto"&&m.len()<=512){out["model"]=json!(m);}
  Ok(out)
 }

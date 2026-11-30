@@ -70,6 +70,8 @@ type Route struct {
 
 // Settings 表示 AI 翻译页与桌面悬浮窗共享的偏好设置。
 type Settings struct {
+	CacheEnabled        bool                 `json:"cacheEnabled"`
+	CacheDays           int                  `json:"cacheDays"`
 	Source              string               `json:"source"`
 	Target              string               `json:"target"`
 	Model               string               `json:"model"`
@@ -347,6 +349,8 @@ func NormalizeSettingsMap(raw map[string]any) Settings {
 	rawRoutes, hasRoutes := raw["routes"]
 
 	return Settings{
+		CacheEnabled:        asBool(raw["cacheEnabled"], true),
+		CacheDays:           CacheDays(int(asInt64(raw["cacheDays"]))),
 		Source:              sourceCode,
 		Target:              targetCode,
 		Model:               model,
@@ -585,10 +589,24 @@ func WriteSettingsPatch(ctx context.Context, databasePath string, patchRaw map[s
 	if err != nil {
 		return Settings{}, err
 	}
+	for _, key := range []string{"routes", "model", "provider", "cacheEnabled", "cacheDays"} {
+		if _, ok := patchRaw[key]; ok {
+			cleanup, cancel := context.WithTimeout(ctx, time.Second)
+			_ = BumpTranslationCacheGeneration(cleanup, databasePath)
+			cancel()
+			break
+		}
+	}
 	return next, nil
 }
 
 func mergeSettingsPatch(baseMap map[string]any, patchRaw map[string]any, now time.Time) (Settings, error) {
+	if v, ok := patchRaw["cacheEnabled"].(bool); ok {
+		baseMap["cacheEnabled"] = v
+	}
+	if v, ok := patchRaw["cacheDays"]; ok {
+		baseMap["cacheDays"] = CacheDays(int(asInt64(v)))
+	}
 	if v, ok := patchRaw["source"]; ok {
 		code := NormalizeLanguageCode(asString(v))
 		if code != AutoLanguage && !IsSupportedLanguage(code) {

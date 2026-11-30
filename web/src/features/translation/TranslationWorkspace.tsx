@@ -66,6 +66,7 @@ import { formatTranslationHistoryTime } from './translation-history';
 import styles from './translation.module.css';
 import SystemTranslationControl from './SystemTranslationControl';
 import TranslationProviderSettings, { type TranslationProviderFeedback } from './TranslationProviderSettings';
+import TranslationCacheSettings from './TranslationCacheSettings';
 
 function openLingua(section = '') {
   const target=resolveActiveServer();
@@ -371,6 +372,8 @@ export default function TranslationWorkspace() {
   const sourceInputRef = useRef<TextAreaRef>(null);
 
   const [text, setText] = useState('');
+  const [cacheEnabled, setCacheEnabled] = useState(true);
+  const [cacheDays, setCacheDays] = useState(7);
   const [deliveryMode, setDeliveryMode] = useState<'selection'|'batch'>('selection');
   const [source, setSource] = useState(AUTO_LANGUAGE);
   const [target, setTarget] = useState('zh-Hans');
@@ -428,6 +431,8 @@ export default function TranslationWorkspace() {
   useEffect(() => {
     if (!bootstrap) return;
     const settings = bootstrap.settings;
+    setCacheEnabled(settings.cacheEnabled !== false);
+    setCacheDays(settings.cacheDays || 7);
     setSource(settings.source || AUTO_LANGUAGE);
     setTarget(settings.target || 'zh-Hans');
     setModelValue(settings.model || '');
@@ -553,7 +558,7 @@ export default function TranslationWorkspace() {
   const canCopy = !busy && resultText.trim().length > 0;
 
   const persist = useCallback(
-    (patch: { source?: string; target?: string; model?: string; provider?: string; targetPolicy?: TranslationTargetPolicy; autoCopy?: boolean; copyScope?: 'selection' | 'page' | 'all'; routes?: TranslationRoutePreference[] }) => {
+    (patch: { source?: string; target?: string; model?: string; provider?: string; targetPolicy?: TranslationTargetPolicy; autoCopy?: boolean; copyScope?: 'selection' | 'page' | 'all'; routes?: TranslationRoutePreference[]; cacheEnabled?: boolean; cacheDays?: number }) => {
       void saveTranslationSettings(patch).catch(() => {
         // 默认值保存失败不影响本次翻译；下一次修改会再试。
         message.warning('默认值保存失败，本次翻译不受影响');
@@ -680,11 +685,13 @@ export default function TranslationWorkspace() {
         target: intent.target,
         targetPolicy: policy,
         operation: deliveryMode,
+        cache: cacheEnabled,
+        cacheDays,
         ...(requestRoutes.length ? { routes: requestRoutes } : { model: selection.model, provider: selection.provider }),
       });
       return true;
     },
-    [bootstrap, languages, requestRoutes, selection.model, selection.provider, source, stream, target, text, deliveryMode],
+    [bootstrap, languages, requestRoutes, selection.model, selection.provider, source, stream, target, text, deliveryMode, cacheEnabled, cacheDays],
   );
 
   const handleTranslate = useCallback(async (policyOverride?: TranslationTargetPolicy) => {
@@ -1056,6 +1063,7 @@ export default function TranslationWorkspace() {
                   </span>
                 ) : null}
                 {stream.state.firstDeltaMs !== null && <span className={styles.paneHint}>首段 {(stream.state.firstDeltaMs/1000).toFixed(2)}s</span>}
+                {stream.state.status === 'done' && stream.state.cached && <span className={styles.paneHint}>缓存命中 · 0 新增 Token</span>}
                 {stream.state.status === 'done' && typeof stream.state.usage?.total_tokens === 'number' && <span className={styles.paneHint}>{stream.state.usage.total_tokens.toLocaleString()} Token</span>}
                 {stream.state.status === 'done' && stream.state.elapsedMs ? (
                   <span className={styles.paneHint}>
@@ -1179,6 +1187,13 @@ export default function TranslationWorkspace() {
                 )}
               />
             </SettingSection>
+
+            <TranslationCacheSettings
+              enabled={cacheEnabled}
+              days={cacheDays}
+              onEnabled={(value) => { setCacheEnabled(value); persist({ cacheEnabled: value }); }}
+              onDays={(value) => { setCacheDays(value); persist({ cacheDays: value }); }}
+            />
 
             <TranslationProviderSettings
               providers={providers}

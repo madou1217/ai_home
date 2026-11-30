@@ -38,7 +38,7 @@
    (t.native?'<div class="selection-native"><b>独立原生浮窗</b><p class="muted small">使用全局快捷键或剪贴板翻译，不切换主工作台。</p><button class="btn" data-workspace="native-preview">'+I('layers',15)+' 体验原生浮窗</button></div>':'')+'</aside></div>';
  }
  const supportedGeneral=()=>sc('默认行为','所有网页共用的基础配置。',tog('启用扩展','关闭后停止网页和划词翻译。','enabled')+sel('默认目标语言','划词可在独立页面覆盖此设置。','target',languages.slice(1))+sel('网页翻译模式','仅影响整页翻译。','mode',['双语对照','仅译文','仅原文'])+tog('自动翻译网页','依据站点规则自动处理。','auto')+tog('悬浮网页按钮','在页面右下角显示整页翻译入口。','floating')+tog('网页右键菜单','整页翻译右键入口。','context'));
- const advanced=()=>sc('请求与性能','全扩展统一的网络及缓存策略。',num('最大并发数','同时执行的请求上限。','concurrency',1,20)+num('请求超时 (s)','超时后停止。','timeout',5,300)+num('失败重试次数','仅重试可重试错误。','retries',0,5)+num('最大请求字符数','请求上限；划词同时受独立长度限制。','maxChars',500,40000,500)+tog('启用译文缓存','缓存同一请求的结果。','cache')+num('缓存保留天数','超过时限自动失效。','cacheDays',1,365))+sc('隐私','隐私窗口、密码和敏感页面默认受保护。',tog('敏感页面保护','排除登录、支付等页面。','privacy')+row('清除缓存','仅清除扩展请求缓存。',button('清除','clearCache()','trash')));
+ const advanced=()=>sc('请求与性能','统一网络与缓存策略，AIH Server 负责持久化译文。',num('最大并发数','同时执行的请求上限。','concurrency',1,20)+num('请求超时 (s)','超时后停止。','timeout',5,300)+num('失败重试次数','仅重试可重试错误。','retries',0,5)+num('最大请求字符数','请求上限；划词同时受独立长度限制。','maxChars',500,40000,500)+tog('启用译文缓存','关闭后不读取或写入缓存。','cache')+num('缓存保留天数','本客户端上限；Server 可进一步缩短。','cacheDays',1,365))+sc('隐私','隐私窗口、密码和敏感页面默认受保护。',tog('敏感页面保护','排除登录、支付等页面。','privacy')+row('清除缓存','清除当前授权的 Server 缓存及本地请求缓存。',button('清除','clearCache()','trash')));
  function installPanel(){
   if(t.extension)return '<section class="card setup-card"><div class="setup-top"><div class="selection-icon">'+I('check',22)+'</div><div class="grow"><h3>扩展已加载</h3><p class="muted small">当前浏览器 · '+esc(chrome.runtime.getManifest().version)+'</p></div><button class="btn" data-workspace="connect">配置 API Key</button></div><div class="setup-line"><span>API Base URL</span><b>'+esc(t.endpoint()+'/v1')+'</b></div><div class="setup-line"><span>服务状态</span><b>'+ (window.LinguaRuntime?.isReady()?'已验证连接':'尚未验证')+'</b></div><div class="setup-import"><label for="pairingCode">从桌面导入配置</label><textarea id="pairingCode" class="field" placeholder="粘贴桌面复制的 Lingua 配置码"></textarea><div class="flex between"><span class="muted small" id="profileStatus" role="status">'+esc(profileStatus||'仅导入偏好和服务地址，不包含密钥。')+'</span><div class="flex wrap"><button class="btn" data-workspace="paste">从剪贴板应用</button><button class="btn primary" data-workspace="import">应用配置</button></div></div></div></section>';
   return '<section class="card setup-card"><div class="setup-top"><div class="selection-icon">'+I('globe',23)+'</div><div class="grow"><h3>安装浏览器扩展</h3><p class="muted small">Chrome / Edge / Firefox</p></div><button class="btn" data-workspace="detect" '+(t.native?'':'disabled')+'>'+I('refresh',14)+' 检测浏览器</button></div>'+
@@ -71,7 +71,7 @@
   if(!window.LinguaRuntime?.isReady()){previewStatus='尚未连接翻译 API，请配置 API Key';controller=null;updateSelection();return;}
   let complete=false;
   try{
-   await t.stream({text,source:'auto',target:targetCodes[selectedTarget()]||'zh-Hans',targetPolicy:'explicit',operation:'selection'},c.signal,event=>{
+   await t.stream({text,source:'auto',target:targetCodes[selectedTarget()]||'zh-Hans',targetPolicy:'explicit',operation:'selection',cache:S.config.cache===true,cacheDays:Number(S.config.cacheDays)||7},c.signal,event=>{
     if(epoch!==previewEpoch||c.signal.aborted)return;
     if(event.type==='delta')previewResult+=String(event.content||'');
     if(event.type==='done'){previewResult=String(event.text||previewResult);complete=true;}

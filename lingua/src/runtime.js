@@ -6,7 +6,7 @@
   async function syncQuick(){
     if(!transport.native)return null;
     const c=S.config,target=c.selectionTarget==='跟随默认语言'?c.target:c.selectionTarget;
-    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),model:selectedModel()?.model||"",glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
+    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),model:selectedModel()?.model||"",cache:c.cache===true,cacheDays:Number(c.cacheDays)||7,glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
     catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
     if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
   }
@@ -89,7 +89,7 @@
     activeController=controller;busy=true;out='';resultNote='正在准备…';render();
     const from=S.source,to=S.target, model=selectedModel(), routes=actualRoutes();
     const glossary=S.glossary.filter(t=>t.on&&(t.lang==='所有语言'||t.lang===lname(from)+' → '+lname(to)||from==='auto'&&t.lang.endsWith(' → '+lname(to)))).map(t=>({source:t.src,target:t.out}));
-    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',operation:transport.externalBatch()&&S.managedMode==='batch'?'batch':'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
+    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',cache:S.config.cache===true,cacheDays:Number(S.config.cacheDays)||7,operation:transport.externalBatch()&&S.managedMode==='batch'?'batch':'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
     let completed=false,actualFrom=from,actualTo=to,frame=0,streamError=null;
     const repaint=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;if(id===translationId)renderOutput();});};
     try{
@@ -97,7 +97,7 @@
         if(id!==translationId||controller.signal.aborted)return;
         if(event.type==='start'){actualFrom=displayCode(event.from);actualTo=displayCode(event.to);resultNote=req.operation==='batch'?'正在等待完整译文…':'正在生成…';repaint();}
         else if(event.type==='delta'){out+=String(event.content||'');repaint();}
-        else if(event.type==='done'){completed=true;out=String(event.text||out);resultNote='翻译完成';}
+        else if(event.type==='done'){completed=true;out=String(event.text||out);resultNote=event.cached?'缓存命中 · 无新增 Token':'翻译完成';}
         else if(event.type==='error'){out=String(event.partialText||out);streamError=event.message||'翻译失败';}
       });
       if(id!==translationId)return;
@@ -108,7 +108,7 @@
         S.history.unshift({src:req.text,out,from:lname(actualFrom),to:lname(actualTo),time:new Date(now).toLocaleString('zh-CN',{hour12:false}),timestamp:now,star:false});
         S.history=S.history.slice(0,1000);persist();
       }
-      toast('翻译完成');
+      toast(resultNote);
     }catch(error){
       if(id!==translationId)return;
       resultNote=controller.signal.aborted?'已停止':'翻译失败';
@@ -139,11 +139,17 @@
     (catalog.length?catalog.map(p=>'<div class="rule"><div class="grow"><b>'+esc(p.model)+'</b><small class="muted">'+esc(p.label)+'</small></div>'+(defaultModel()?.name===p.name?'<span class="tag neutral">当前模型</span>':'')+'</div>').join(''):'<div class="empty">连接 API 后显示当前密钥有权访问的模型。</div>')+'</div>';
   function configChanged(){if(ready)void transport.setModel(transport.serverRouted()?(selectedModel()?.model||''):(defaultModel()?.model||'')).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
   function openExtension(){go('extension');S.extTab='general';render();}
-  function clearCache(){if(transport.extension)return chrome.runtime.sendMessage({type:'lingua:clear-cache'}).then(r=>{if(!r?.ok)throw new Error(r?.error||'清除失败');toast('译文缓存已清除')}).catch(e=>toast(e.message));toast('工作台不保存独立的请求缓存');}
+  async function clearCache(){
+    try{
+      if(transport.extension){const r=await chrome.runtime.sendMessage({type:'lingua:clear-cache'});if(!r?.ok)throw Error(r?.error||'清除失败');toast(r.serverCleared?'当前授权的 Server 缓存及本地缓存已清除':'扩展本地缓存已清除');return;}
+      if(!transport.cacheSupported()){toast('当前服务没有统一持久化缓存');return;}
+      await transport.serverCache(true);toast('当前授权的 Server 译文缓存已清除');
+    }catch(e){toast('清除失败：'+String(e?.message||e));}
+  }
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
   connectExtension=openExtension;
   const prevSettings=originalViews.settings;
-  originalViews.settings=()=>prevSettings()+sc('服务连接',transport.managed()?'复用 WebUI 已授权服务。':'使用普通 API Key 调用标准推理接口。',row('服务连接',ready?'已连接':'未连接',button(transport.managed()?'查看授权':'配置 API Key','openConnection()','plug')));
+  originalViews.settings=()=>prevSettings()+sc('服务连接',transport.managed()?'复用 WebUI 已授权服务。':'使用普通 API Key 调用标准推理接口。',row('服务连接',ready?'已连接':'未连接',button(transport.managed()?'查看授权':'配置 API Key','openConnection()','plug')))+sc('统一译文缓存',transport.cacheSupported()?'使用当前授权的 Server 持久化缓存，与同授权客户端共享。':'服务端缓存仅适用于支持 AIH 翻译协议的 Server。',tog('复用译文缓存','关闭后本客户端不读取或写入译文缓存。','cache')+num('缓存保留天数','本客户端上限，Server 可进一步缩短。','cacheDays',1,365)+row('清除缓存','清除当前授权的 Server 缓存；扩展同时清除本地缓存。',button('清除','clearCache()','trash')));
   const oldView=originalViews.translate;
   originalViews.translate=()=>oldView().replace('<span class="key">Ctrl Enter</span>',button('导出译文','downloadResult()','download')+'<span class="key">Ctrl Enter</span>');
   const oldShowFile=showFile;

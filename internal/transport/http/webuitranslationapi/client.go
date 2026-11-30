@@ -44,7 +44,11 @@ func (h *Handler) ClientHandler(gateway http.Handler) http.Handler {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == ClientPath+"/capabilities":
-			writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "protocol": "aih.translation.v1", "streaming": true, "serverRouting": true, "externalBatch": id.Master})
+			writeJSON(w, r, http.StatusOK, map[string]any{"ok": true, "protocol": "aih.translation.v1", "streaming": true, "serverRouting": true, "externalBatch": id.Master, "cacheVersion": translation.CacheVersion})
+		case r.Method == http.MethodGet && r.URL.Path == ClientPath+"/cache":
+			h.handleCache(w, r, translation.CacheScope(key, id.KeyID), false, false)
+		case r.Method == http.MethodPost && r.URL.Path == ClientPath+"/cache/clear":
+			h.handleCache(w, r, translation.CacheScope(key, id.KeyID), false, true)
 		case r.Method == http.MethodPost && r.URL.Path == ClientPath+"/stream":
 			cfg := h.gateway
 			cfg.BaseURL = func() string { return "http://aih-internal.invalid" }

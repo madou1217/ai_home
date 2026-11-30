@@ -39,6 +39,7 @@ export interface TranslationStreamState {
   /** start 事件带来的语言/模型信息；首字节前为 null */
   meta: TranslationStreamMeta | null;
   usage: Record<string, unknown> | null;
+  cached: boolean;
   elapsedMs: number;
   firstDeltaMs: number | null;
   error: TranslationStreamError | null;
@@ -60,6 +61,7 @@ export function createInitialTranslationStreamState(): TranslationStreamState {
     text: '',
     meta: null,
     usage: null,
+    cached: false,
     elapsedMs: 0,
     firstDeltaMs: null,
     error: null,
@@ -147,6 +149,7 @@ export function reduceTranslationStream(
       meta: state.meta && event.route ? { ...state.meta, model: event.route.model, provider: event.route.modelProvider || event.route.provider } : state.meta,
       text: finalText || state.text,
       usage: event.usage || null,
+      cached: event.cached === true,
       elapsedMs: Number(event.elapsedMs) || 0,
     };
   }

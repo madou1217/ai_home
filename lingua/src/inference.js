@@ -68,7 +68,7 @@
   return c?.protocol==='aih.translation.v1'&&c.serverRouting===true?c:null;
  }
  async function serverStream(endpoint,key,p,signal,onEvent,timeout=300){
-  const data={text:p.text,source:p.source,target:p.target,targetPolicy:p.targetPolicy||'explicit',operation:p.operation||'selection',glossary:p.glossary,formality:p.formality,...(p.model&&p.model!=='auto'?{model:p.model}:{})};
+  const data={text:p.text,source:p.source,target:p.target,targetPolicy:p.targetPolicy||'explicit',operation:p.operation||'selection',glossary:p.glossary,formality:p.formality,cache:p.cache===true,cacheDays:p.cacheDays,...(p.model&&p.model!=='auto'?{model:p.model}:{})};
   let output='',completed=false;
   await globalThis.LinguaSSE.consume(normalize(endpoint)+'/v1/translation/stream',{method:'POST',headers:{...headers(key,true),Accept:'text/event-stream'},body:JSON.stringify(data),cache:'no-store',redirect:'error'},{signal,timeout,check:async r=>{
    if(r.ok)return;const e=await r.json().catch(()=>({}));throw Object.assign(Error(e.detail||e.error||'翻译服务 HTTP '+r.status),{status:r.status,code:e.error,reason:e.reason});
@@ -81,5 +81,9 @@
   }});
   return output;
  }
- globalThis.LinguaInference={connKey,normalize,credential,catalog,models,body,stream,capabilities,serverStream};
+ async function serverCache(endpoint,key,clear=false){
+  const res=await fetch(normalize(endpoint)+'/v1/translation/cache'+(clear?'/clear':''),{method:clear?'POST':'GET',headers:headers(key,clear),...(clear?{body:'{}'}:{}),signal:AbortSignal.timeout(8000),cache:'no-store',redirect:'error'});
+  await check(res);const data=await res.json();if(!data?.ok||data.version!==1||!data.cache)throw Error('译文缓存协议无效');return data;
+ }
+ globalThis.LinguaInference={connKey,normalize,credential,catalog,models,body,stream,capabilities,serverStream,serverCache};
 })();

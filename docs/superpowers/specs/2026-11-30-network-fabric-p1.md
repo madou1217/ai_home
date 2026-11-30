@@ -167,3 +167,7 @@
 - 接收端独立 network-fabric/clipboard-bulk.db，复用 Fabric identity 目录独占租约，0600 文件/私有目录，拒绝非普通文件和宽松权限；SQLite FULL synchronous、单连接、事务写入、外键级联、secure_delete、max_page_count=32768。每个已确认块写入持久事务后再返回 receipt；以认证 peer+epoch+digest+index 隔离、重验长度和块哈希。最终全包仍在32MiB边界内重组并验证，再入现有历史；不允许单纯凭客户端声明标记完成。
 - 最多2个未完成包及32个完成回执，15分钟窗口，15秒定时清理及启动/访问时清理。完成后仅保留块哈希，不保留有效载荷。服务关闭后不清空未完成状态，重新启动可恢复；只有接收服务运行时执行过期清理，关闭期间不保证准时擦除。数据库内容在本机为明文，依赖宿主文件权限/磁盘保护，secure_delete 不等于物理介质不可恢复。历史库和续传库非跨库原子事务，异常时重新确认并依靠原有历史去重。不宣称断电测试、持久化密钥加密或超过32MiB文件支持。
 - 真实双 Server 正常停止重启23 PASS（restart.log）；启用 secure_delete 后实际 SIGKILL 隔离接收 Server 再启动23 PASS（crash.log）：9个确认块留存，17块总计、重用9块、实际补传4194304字节，最终物化文件SHA256一致；完成回执跨重启零载荷重发；图片/权限/QoS/原路径回归通过。完整 Server build/scoped vet PASS，未生产部署/推送；独立 reviewer 不可用，self-review/plan-check。
+
+## P4/P5 发送端磁盘流式分块
+- 文件内容通过 128KiB 复制缓冲写入 Fabric 私有目录内 0600 临时 spool，写入载荷前 unlink，文件描述符关闭或进程退出释放，不留下正常可见明文临时文件；非加密磁盘擦除保障。先获取并校验普通文件句柄、固定 manifest、逐文件流式 BLAKE3 与原历史 package identity 一致，且整体 SHA256 在写入时计算；内容改变/长度不一致则拒绝拨号。每条 lane 用独立 512KiB 缓冲及 ReadAt 读取同一固定快照。保持现有 wire format、持久续传及 QoS；图片仍有8MiB有界内存，接收端最终重组仍为32MiB有界内存。适用于当前 Darwin/Linux Fabric 独占目录，不声称 Windows 或超过32MiB。
+- 实际双 Server 25 PASS（stream.log）：32MiB真实随机文件65块（TCP33/QUIC32），物化 SHA256 一致；多文件名及实际内容一致；发送活跃时无命名 spool 文件；真实 UDP 故障和隔离 Server SIGKILL 重启后仍复用9/17块，仅补发4194304字节，文本优先、图片、撤销及关闭回归通过。完整 Server build/scoped vet PASS；同一物理 Mac，未生产部署、未推送；独立 reviewer 不可用，self-review/plan-check。

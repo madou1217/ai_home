@@ -23,6 +23,7 @@ type fabricP2P struct {
 	bulk          *cr.BulkReceiver
 	bulkSend      chan struct{}
 	bulkGate      cr.BulkGate
+	bulkRoot      string
 	relay         net.Listener
 	rendezvous    *nf.RendezvousListener
 	wg            sync.WaitGroup
@@ -52,7 +53,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1)}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric")}
 	defer func() {
 		if result == nil {
 			p.close()

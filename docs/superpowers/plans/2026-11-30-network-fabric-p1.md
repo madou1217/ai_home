@@ -64,3 +64,5 @@ P5 Clipboard 独立 QUIC ALPN 数据面已接入 Server，真实 UDP 8 PASS、Re
 P4/P5 Clipboard bounded bulk (TCP+QUIC), explicit missing-chunk resume, text priority gate 完成；17真实验收 PASS。磁盘流式大包、持久续传、Relay/Overlay bulk、动态调度、WebUI、跨设备与通用 QoS 待实施。
 
 P4/P5 接收端 SQLite 持久化分块及回执、正常重启与 SIGKILL 后缺块续传完成；真实验收各23 PASS。仍为32MiB有界包，发送端流式、接收端最终流式物化、大容量、跨设备bulk、持久接收任务与动态选路仍开放。
+
+P4/P5 发送端磁盘流式快照/分块 ReadAt 已实现，32MiB 边界与多文件实测及异常重启回归25 PASS；接收最终流式物化、容量扩张、跨主机bulk及动态路径仍开放。

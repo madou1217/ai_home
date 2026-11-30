@@ -3,7 +3,9 @@ package clipboardruntime
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -16,9 +18,9 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
-	"github.com/madou1217/ai_home/core/filehash"
 	n "github.com/madou1217/ai_home/core/network"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	"github.com/zeebo/blake3"
 )
 
 const FabricBulkService = nf.ClipboardBulkService
@@ -69,7 +71,28 @@ func portableName(s string) bool {
 	}
 	return true
 }
-func buildBulk(ctx context.Context, s *clipboard.Service, id string) ([]byte, error) {
+
+type bulkSource struct {
+	file   *os.File
+	size   int
+	digest string
+}
+type bulkContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r bulkContextReader) Read(p []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.r.Read(p)
+}
+
+// buildBulk validates a snapshot of the selected item before any network
+// dialing. The private spool is unlinked before payload bytes are written;
+// the installation currently requires Unix exclusive identity-directory ownership.
+func buildBulk(ctx context.Context, s *clipboard.Service, id, root string) (result *bulkSource, err error) {
 	item, e := s.Get(ctx, id)
 	if e != nil {
 		return nil, e
@@ -77,8 +100,22 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id string) ([]byte, er
 	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > bulkMax {
 		return nil, clipboard.ErrInvalidInput
 	}
+	info, e := os.Lstat(root)
+	if e != nil {
+		return nil, e
+	}
+	if !filepath.IsAbs(root) || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, clipboard.ErrInvalidInput
+	}
 	manifest := bulkManifest{Kind: item.Kind, MIME: item.MIME}
-	var data bytes.Buffer
+	var files []*os.File
+	defer func() {
+		for _, f := range files {
+			f.Close()
+		}
+	}()
+	var imageData []byte
+	total := 0
 	switch item.Kind {
 	case clipboard.KindImage:
 		if item.ByteSize > clipboard.MaxImageBytes {
@@ -91,12 +128,12 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id string) ([]byte, er
 		if len(c.Data) == 0 || len(c.Data) > clipboard.MaxImageBytes {
 			return nil, clipboard.ErrItemTooLarge
 		}
-		data.Write(c.Data)
+		imageData = c.Data
+		total = len(imageData)
 	case clipboard.KindFile:
 		if len(item.Files) == 0 || len(item.Files) > 32 {
 			return nil, clipboard.ErrInvalidInput
 		}
-		names, hashes := []string{}, []string{}
 		used := map[string]bool{}
 		for _, path := range item.Files {
 			if e = ctx.Err(); e != nil {
@@ -112,33 +149,23 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id string) ([]byte, er
 			if e != nil || !info.Mode().IsRegular() {
 				return nil, clipboard.ErrInvalidInput
 			}
-			if info.Size() > int64(bulkMax-data.Len()) {
+			if info.Size() < 0 || info.Size() > int64(bulkMax-total) {
 				return nil, clipboard.ErrItemTooLarge
 			}
 			f, e := os.Open(path)
 			if e != nil {
 				return nil, e
 			}
+			files = append(files, f)
 			actual, e := f.Stat()
-			if e != nil || !os.SameFile(info, actual) || !actual.Mode().IsRegular() {
-				f.Close()
+			if e != nil || !os.SameFile(info, actual) || !actual.Mode().IsRegular() || actual.Size() != info.Size() {
 				return nil, clipboard.ErrInvalidInput
 			}
-			raw, e := io.ReadAll(io.LimitReader(f, int64(bulkMax-data.Len())+1))
-			f.Close()
-			if e != nil {
-				return nil, e
-			}
-			if len(raw) > bulkMax-data.Len() || int64(len(raw)) != info.Size() {
-				return nil, clipboard.ErrItemTooLarge
-			}
-			names = append(names, name)
-			hashes = append(hashes, filehash.Blake3Hex(raw))
-			manifest.Members = append(manifest.Members, bulkMember{name, len(raw)})
-			data.Write(raw)
+			manifest.Members = append(manifest.Members, bulkMember{name, int(info.Size())})
+			total += int(info.Size())
 		}
-		if sha256HexBytes(clipboard.FilePackageIdentity(names, hashes, int64(data.Len()))) != item.SHA256 {
-			return nil, ErrSyncSHAMismatch
+		if total <= 0 {
+			return nil, clipboard.ErrEmptyContent
 		}
 	default:
 		return nil, clipboard.ErrInvalidKind
@@ -147,13 +174,64 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id string) ([]byte, er
 	if e != nil || len(meta) > 8188 {
 		return nil, clipboard.ErrInvalidInput
 	}
-	var out bytes.Buffer
+	spool, e := os.CreateTemp(root, "bulk-out-*.tmp")
+	if e != nil {
+		return nil, e
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			spool.Close()
+		}
+	}()
+	if e = os.Remove(spool.Name()); e != nil {
+		spool.Close()
+		_ = os.Remove(spool.Name())
+		return nil, e
+	}
+	digest := sha256.New()
+	out := io.MultiWriter(spool, digest)
 	var size [4]byte
 	binary.BigEndian.PutUint32(size[:], uint32(len(meta)))
-	out.Write(size[:])
-	out.Write(meta)
-	out.Write(data.Bytes())
-	return out.Bytes(), nil
+	if _, e = out.Write(size[:]); e != nil {
+		return nil, e
+	}
+	if _, e = out.Write(meta); e != nil {
+		return nil, e
+	}
+	if item.Kind == clipboard.KindImage {
+		if _, e = out.Write(imageData); e != nil {
+			return nil, e
+		}
+	} else {
+		names, hashes := []string{}, []string{}
+		buf := make([]byte, 128<<10)
+		for i, f := range files {
+			member := manifest.Members[i]
+			h := blake3.New()
+			n, e := io.CopyBuffer(io.MultiWriter(out, h), io.LimitReader(bulkContextReader{ctx, f}, int64(member.Size)), buf)
+			if e != nil {
+				return nil, e
+			}
+			if n != int64(member.Size) {
+				return nil, ErrSyncSHAMismatch
+			}
+			var extra [1]byte
+			if n, e := f.Read(extra[:]); n != 0 || e != io.EOF {
+				return nil, ErrSyncSHAMismatch
+			}
+			names = append(names, member.Name)
+			hashes = append(hashes, hex.EncodeToString(h.Sum(nil)))
+		}
+		if sha256HexBytes(clipboard.FilePackageIdentity(names, hashes, int64(total))) != item.SHA256 {
+			return nil, ErrSyncSHAMismatch
+		}
+	}
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	keep = true
+	return &bulkSource{file: spool, size: 4 + len(meta) + total, digest: hex.EncodeToString(digest.Sum(nil))}, nil
 }
 func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw []byte) error {
 	if len(raw) < 5 {
@@ -311,18 +389,19 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 }
 
 // One lane per explicitly confirmed path, at most two lanes. No silent
-// reassignment on failure; a new confirmed request reuses verified chunks within the receiver memory window.
-func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item string, paths []n.Candidate) (BulkResult, error) {
+// reassignment on failure; a new confirmed request reuses verified chunks within the receiver persistent window.
+func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, paths []n.Candidate) (BulkResult, error) {
 	result := BulkResult{Paths: map[n.PathID]int{}}
 	if len(paths) < 1 || len(paths) > 2 {
 		return result, n.ErrPath
 	}
-	raw, e := buildBulk(ctx, s, item)
+	source, e := buildBulk(ctx, s, item, root)
 	if e != nil {
 		return result, e
 	}
-	digest := sha256HexBytes(raw)
-	count := (len(raw) + bulkChunk - 1) / bulkChunk
+	defer source.file.Close()
+	digest := source.digest
+	count := (source.size + bulkChunk - 1) / bulkChunk
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -341,6 +420,7 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			buffer := make([]byte, bulkChunk)
 			for i := lane; i < count; i += len(paths) {
 				if e := gate.Wait(ctx); e != nil {
 					fail(e)
@@ -350,8 +430,12 @@ func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gat
 					fail(e)
 					return
 				}
-				chunk := raw[i*bulkChunk : min((i+1)*bulkChunk, len(raw))]
-				h := bulkHeader{Digest: digest, Index: i, Total: len(raw), ChunkSHA: sha256HexBytes(chunk)}
+				chunk := buffer[:min(bulkChunk, source.size-i*bulkChunk)]
+				if _, e := source.file.ReadAt(chunk, int64(i*bulkChunk)); e != nil {
+					fail(e)
+					return
+				}
+				h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
 				ack, sent, e := sendBulkChunk(ctx, d, c, h, chunk)
 				if e != nil {
 					fail(e)

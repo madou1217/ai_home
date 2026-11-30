@@ -10,7 +10,7 @@ import (
 // Take one coherent observation of the input acknowledgement and output
 // ring. Do not hold the plane lock while waiting for input completion:
 // input failure may trigger the terminal's shutdown/pump.
-func (t *ptyPlane) status(ctx context.Context, ref p.PTYRef) (p.PTYStatusResult, error) {
+func (t *ptyPlane) status(ctx context.Context, ref p.PTYRef, leased bool) (p.PTYStatusResult, error) {
 	var out p.PTYStatusResult
 	t.mu.Lock()
 	s := t.items[ref.ID]
@@ -26,7 +26,20 @@ func (t *ptyPlane) status(ctx context.Context, ref p.PTYRef) (p.PTYStatusResult,
 		return out, err
 	}
 	s.mu.Lock()
-	out = p.PTYStatusResult{ID: ref.ID, Journal: journalID, RootIdentity: root, Owned: s.owned != nil, Isolated: isolated, Floor: s.floor, End: s.end, LastInputSequence: s.inputSeq, InputFailed: s.inputFailed, Closing: s.closing || s.confirmed, Exited: s.exited, Incomplete: s.incomplete, ExitCode: s.exitCode}
+	// Plain status is management observation only; it reveals no token
+	// and never renews a lease.
+	if leased {
+		if err := s.authorizeLeaseLocked(ref, true); err != nil {
+			s.mu.Unlock()
+			s.inputMu.Unlock()
+			return out, err
+		}
+	} else if !ref.Unleased() {
+		s.mu.Unlock()
+		s.inputMu.Unlock()
+		return out, p.NewProtocolError(p.CodeInvalidPayload, "lease status requires versioned operation")
+	}
+	out = p.PTYStatusResult{LeaseGeneration: s.leaseGeneration, LeaseActive: s.leaseActiveLocked(), ID: ref.ID, Journal: journalID, RootIdentity: root, Owned: s.owned != nil, Isolated: isolated, Floor: s.floor, End: s.end, LastInputSequence: s.inputSeq, InputFailed: s.inputFailed, Closing: s.closing || s.confirmed, Exited: s.exited, Incomplete: s.incomplete, ExitCode: s.exitCode}
 	if s.inputSeq != 0 {
 		out.LastInputSHA256 = hex.EncodeToString(s.inputDigest[:])
 	}

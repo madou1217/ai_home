@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/google/uuid"
 	"sync"
+	"time"
+
+	"github.com/google/uuid"
 
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
@@ -37,6 +39,7 @@ type PTYAttachment struct {
 	save             SavePTYCheckpoint
 	mu               sync.Mutex
 	checkpoint       PTYCheckpoint
+	lease            p.PTYRef
 	output           *p.PTYReadResult
 	failed, detached bool
 }
@@ -49,14 +52,14 @@ func validPTYCheckpoint(c PTYCheckpoint) bool {
 func (a *PTYAttachment) status(ctx context.Context) (p.PTYStatusResult, error) {
 	var s p.PTYStatusResult
 	c := a.checkpoint
-	ref := p.PTYRef{ID: c.ID}
-	if err := a.rpc.PTY(ctx, c.Workspace, p.OperationPTYStatus, ref, &s); err != nil {
+	ref := a.lease
+	if err := a.rpc.PTY(ctx, c.Workspace, p.OperationPTYLeaseStatus, ref, &s); err != nil {
 		return s, err
 	}
 	if err := p.ValidatePTYStatus(ref, s); err != nil {
 		return s, err
 	}
-	if !s.Owned || !s.Isolated || s.Journal != c.Journal || s.RootIdentity != c.RootIdentity {
+	if !s.Owned || !s.Isolated || s.Journal != c.Journal || s.RootIdentity != c.RootIdentity || !s.LeaseActive || s.LeaseGeneration != a.lease.Generation {
 		return s, errors.New("owned PTY authority identity differs")
 	}
 	if s.InputFailed || s.Incomplete || s.Floor > c.Offset || s.End < c.Offset {
@@ -74,9 +77,40 @@ func AttachOwnedPTY(ctx context.Context, rpc PTYRPC, c PTYCheckpoint, save SaveP
 	if ctx == nil || rpc == nil || save == nil || !validPTYCheckpoint(c) {
 		return nil, errors.New("explicit durable PTY checkpoint and owner required")
 	}
-	a := &PTYAttachment{rpc: rpc, save: save, checkpoint: c}
-	if _, err := a.reconcile(ctx); err != nil {
+	// Acquire before any reconciliation or input. Distinct versioned
+	// operations prevent an older authority from silently ignoring a token.
+	ref := p.PTYRef{ID: c.ID}
+	var status p.PTYStatusResult
+	if err := rpc.PTY(ctx, c.Workspace, p.OperationPTYStatus, ref, &status); err != nil {
 		return nil, err
+	}
+	if err := p.ValidatePTYStatus(ref, status); err != nil {
+		return nil, err
+	}
+	if !status.Owned || !status.Isolated || status.Journal != c.Journal || status.RootIdentity != c.RootIdentity || status.LeaseGeneration == ^uint64(0) || status.InputFailed || status.Incomplete || status.Floor > c.Offset || status.End < c.Offset {
+		return nil, errors.New("owned PTY continuity unavailable")
+	}
+	token, err := uuid.NewRandom()
+	if err != nil {
+		return nil, err
+	}
+	req := p.PTYLeaseAcquireRequest{PTYRef: p.PTYRef{ID: c.ID, Lease: token.String(), Generation: status.LeaseGeneration}, Journal: c.Journal, RootIdentity: c.RootIdentity, Offset: c.Offset, Sequence: c.Sequence, InputSHA256: c.InputSHA256, PendingInputSHA256: c.PendingInputSHA256}
+	var grant p.PTYLeaseResult
+	if err = rpc.PTY(ctx, c.Workspace, p.OperationPTYLeaseAcquire, req, &grant); err != nil {
+		// A lost response can leave a live grant. Never guess its status
+		// or automatically acquire another. The TTL bounds that orphan.
+		return nil, err
+	}
+	a := &PTYAttachment{rpc: rpc, save: save, checkpoint: c, lease: p.PTYRef{ID: c.ID, Lease: token.String(), Generation: status.LeaseGeneration + 1}}
+	if grant.Generation != a.lease.Generation || grant.TTLMS != p.PTYLeaseTTLMS {
+		err = errors.New("invalid authority PTY lease grant")
+	} else {
+		_, err = a.reconcile(ctx)
+	}
+	if err != nil {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		return nil, errors.Join(err, a.Release(cleanup))
 	}
 	return a, nil
 }
@@ -139,8 +173,8 @@ func (a *PTYAttachment) Read(ctx context.Context, waitMS int) (p.PTYReadResult, 
 		return clonePTYOutput(*a.output), nil
 	}
 	c := a.checkpoint
-	r := p.PTYReadRequest{PTYRef: p.PTYRef{ID: c.ID}, Offset: c.Offset, WaitMS: waitMS}
-	if err := a.rpc.PTY(ctx, c.Workspace, p.OperationPTYRead, r, &out); err != nil {
+	r := p.PTYReadRequest{PTYRef: a.lease, Offset: c.Offset, WaitMS: waitMS}
+	if err := a.rpc.PTY(ctx, c.Workspace, p.OperationPTYLeaseRead, r, &out); err != nil {
 		return p.PTYReadResult{}, err
 	}
 	if err := p.ValidatePTYRead(r, out); err != nil {
@@ -225,10 +259,10 @@ func (a *PTYAttachment) write(ctx context.Context, data []byte, retry bool) erro
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	r := p.PTYInputRequest{PTYRef: p.PTYRef{ID: c.ID}, Sequence: c.Sequence + 1, Data: payload}
+	r := p.PTYInputRequest{PTYRef: a.lease, Sequence: c.Sequence + 1, Data: payload}
 	// No hidden retry. The persisted digest and same sequence allow explicit
 	// reconciliation, even after an RPC timeout or client process restart.
-	if err = a.rpc.PTY(ctx, c.Workspace, p.OperationPTYInput, r, nil); err != nil {
+	if err = a.rpc.PTY(ctx, c.Workspace, p.OperationPTYLeaseInput, r, nil); err != nil {
 		return errors.Join(p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY input acknowledgement pending"), err)
 	}
 	c.Sequence++
@@ -253,7 +287,7 @@ func (a *PTYAttachment) Resize(ctx context.Context, rows, cols uint16) error {
 		return errors.New("PTY not ready for resize")
 	}
 	c := a.checkpoint
-	return a.rpc.PTY(ctx, c.Workspace, p.OperationPTYResize, p.PTYResizeRequest{PTYRef: p.PTYRef{ID: c.ID}, Rows: rows, Cols: cols}, nil)
+	return a.rpc.PTY(ctx, c.Workspace, p.OperationPTYLeaseResize, p.PTYResizeRequest{PTYRef: a.lease, Rows: rows, Cols: cols}, nil)
 }
 
 // Detach is local only: leave the bounded authority terminal running.
@@ -264,4 +298,15 @@ func (a *PTYAttachment) Detach() PTYCheckpoint {
 	a.detached = true
 	a.output = nil
 	return a.checkpoint
+}
+
+// Release ends this controller's authority lease without terminating the
+// Shell. It is safe to retry the exact release; a newer generation cannot
+// be affected. A lost release expires naturally. No automatic reacquire.
+func (a *PTYAttachment) Release(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.detached = true
+	a.output = nil
+	return a.rpc.PTY(ctx, a.checkpoint.Workspace, p.OperationPTYLeaseRelease, a.lease, nil)
 }

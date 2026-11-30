@@ -37,8 +37,11 @@ attach-read: [--wait-ms 2000] (JSON output, then durable cursor commit)
 attach-input: exact bytes from stdin; persist pending digest before dispatch
 attach-retry: explicit exact prior pending bytes from stdin
 attach-resize: --rows N --cols N
-Use one dedicated private local state directory per terminal. Do not mix
-manual input or other controllers with checkpointed input.
+Use one dedicated private local state directory per terminal. The first
+attachment permanently fences legacy read/input/resize/close for that PTY.
+Each attach action acquires a 30s renewable authority lease and releases
+it on completion. After an uncertain release, wait for expiry; no force
+takeover. Exact cancel-owned remains an administrative termination path.
 The connector must have an explicit native isolated PTY enrollment.
 Choose a fresh UUID before open; retry the same UUID and exact argv after
 approval. Approve separately with workspace approvals, never auto-approve.

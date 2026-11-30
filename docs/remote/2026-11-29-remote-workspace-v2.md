@@ -1977,3 +1977,61 @@ helper builds passed at shared tree 823d26ab. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1434Z/pty-attachment-final-build.log`.
 Scoped source review and compilation fallback; independent reviewer
 unavailable.
+
+### 2026-11-30 — authority-enforced PTY attachment fencing
+
+Add six versioned PTY lease RPCs: acquire, release, status, read, input,
+resize. They reuse the existing PTY capability, root and management
+authorization gates. Distinct operation names avoid a downgrade to an
+old peer that ignores lease fields. Plain status remains a read-only
+management observation exposing generation and active flag, not token.
+Acquisition requires a live owned isolated terminal, exact journal and
+root, random UUIDv4 token, expected current generation and checkpoint.
+Compare the byte cursor and last acknowledged input hash (or the exact
+pending next hash) while holding the authority admission locks. A
+mismatched checkpoint cannot fence the old controller.
+
+One active lease per terminal, fixed 30-second monotonic-clock TTL,
+renewed by admitted leased I/O or status. Monotonically increment the
+generation on every new grant. An identical acquire retry can recover
+its current grant only while active; a stale generation cannot revive
+a retired grant. Release is idempotent for the last exact token and
+generation, cannot release a newer holder. No force takeover and no
+automatic reacquisition. The first successful acquisition permanently
+fences legacy read/input/resize/close operations for that live PTY,
+including after release or expiry. Legacy sessions never attached
+continue their existing behavior. Serialize input/resize and lease
+transfer through inputMu; an admitted write may finish beyond the TTL,
+but a replacement grant cannot interleave with that write. Revalidate
+lease under the output-ring lock at every poll and timeout; already
+returned output cannot be revoked. Recheck live plane identity after
+acquisition. Explicit exact cancel-owned remains a management
+termination path, not a lease-holder operation.
+
+Portable PTYAttachment now requires a confirmed lease before
+reconciliation, and uses leased operations exclusively. Linux
+attach-* commands acquire under the private local checkpoint lock,
+persist pending input before dispatch as before, then release with
+a bounded detached context before releasing the local lock. A lost
+acquire/release response can leave a grant until TTL expiry; no input
+is automatically replayed. Status renews a long-lived attachment;
+there is no automatic background heartbeat or reacquire. Detach
+alone is local; Release explicitly relinquishes the lease.
+No new token or input bytes are persisted to the checkpoint.
+
+This is exclusive I/O fencing among cooperating management controllers,
+not a separate security principal or isolation from other holders of
+the same privileged management credential. Initial lease acquisition
+is an explicit management operation and can fence an unleased
+terminal with a matching checkpoint. Do not attach to a terminal
+still managed by a native harness; its existing cancellation ownership
+is not transferred. Harness lifecycle integration, authorized handoff
+and provider terminal-ID mapping remain open. Authority restart
+does not preserve the live terminal or its leases. Prior absolute
+lifetime, output retention and buffer limits remain unchanged.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper builds passed on shared tree 149209d6. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1444Z/pty-lease-final-build.log`.
+Scoped self-review and compilation fallback; independent reviewer
+unavailable. No real-host functional validation, deployment or soak.

@@ -119,7 +119,11 @@ func runWorkspacePTYAttachment(ctx context.Context, args []string, runtime comma
 	if err != nil {
 		return workspaceCLIError(err)
 	}
-	defer attachment.Detach()
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		retErr = errors.Join(retErr, attachment.Release(cleanup))
+	}()
 	enc := json.NewEncoder(runtime.stdout)
 	switch action {
 	case "attach-init", "attach-status":

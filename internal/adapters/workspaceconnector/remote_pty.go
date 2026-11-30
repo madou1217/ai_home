@@ -33,25 +33,28 @@ type ptyPlane struct {
 	isolated     bool
 }
 type remotePTY struct {
-	mu          sync.Mutex
-	inputMu     sync.Mutex
-	id          string
-	owned       *p.PTYOpenRequest
-	created     time.Time
-	finished    time.Time
-	incomplete  bool
-	confirmed   bool
-	timer       *time.Timer
-	output      []byte
-	floor       int64
-	end         int64
-	exited      bool
-	exitCode    int
-	notify      chan struct{}
-	inputSeq    uint64
-	inputDigest [32]byte
-	inputFailed bool
-	closing     bool
+	mu              sync.Mutex
+	inputMu         sync.Mutex
+	id              string
+	owned           *p.PTYOpenRequest
+	created         time.Time
+	finished        time.Time
+	incomplete      bool
+	confirmed       bool
+	timer           *time.Timer
+	output          []byte
+	floor           int64
+	end             int64
+	exited          bool
+	exitCode        int
+	notify          chan struct{}
+	inputSeq        uint64
+	inputDigest     [32]byte
+	inputFailed     bool
+	closing         bool
+	leaseGeneration uint64
+	leaseToken      string
+	leaseUntil      time.Time
 }
 
 func newPTYPlane(isolated bool) *ptyPlane {
@@ -315,7 +318,7 @@ func (t *ptyPlane) find(id string) (*remotePTY, error) {
 	}
 	return item, nil
 }
-func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest) (p.PTYReadResult, error) {
+func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest, leased bool) (p.PTYReadResult, error) {
 	var out p.PTYReadResult
 	if r.Offset < 0 || r.WaitMS < 0 || r.WaitMS > 2000 {
 		return out, p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY cursor")
@@ -327,7 +330,14 @@ func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest) (p.PTYReadResul
 	timer := time.NewTimer(time.Duration(r.WaitMS) * time.Millisecond)
 	defer timer.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return p.PTYReadResult{}, err
+		}
 		s.mu.Lock()
+		if err := s.authorizeLeaseLocked(r.PTYRef, leased); err != nil {
+			s.mu.Unlock()
+			return p.PTYReadResult{}, err
+		}
 		if r.Offset > s.end {
 			s.mu.Unlock()
 			return out, p.NewProtocolError(p.CodeInvalidPayload, "PTY cursor exceeds output")
@@ -355,12 +365,21 @@ func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest) (p.PTYReadResul
 		case <-ctx.Done():
 			return out, ctx.Err()
 		case <-timer.C:
+			if err := ctx.Err(); err != nil {
+				return p.PTYReadResult{}, err
+			}
+			s.mu.Lock()
+			err := s.authorizeLeaseLocked(r.PTYRef, leased)
+			s.mu.Unlock()
+			if err != nil {
+				return p.PTYReadResult{}, err
+			}
 			return out, nil
 		case <-wait:
 		}
 	}
 }
-func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
+func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest, leased bool) error {
 	if len(r.Data) == 0 || len(r.Data) > ptyInputLimit || r.Sequence == 0 {
 		return p.NewProtocolError(p.CodeInvalidPayload, "invalid PTY input")
 	}
@@ -372,8 +391,15 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 	defer s.inputMu.Unlock()
 	digest := sha256.Sum256(r.Data)
 	s.mu.Lock()
-	closing := s.closing || s.confirmed
+	err = s.authorizeLeaseLocked(r.PTYRef, leased)
+	closing := s.closing || s.confirmed || s.exited
 	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if closing {
 		return p.NewProtocolError(p.CodeStaleHandle, "PTY closing")
 	}
@@ -423,25 +449,37 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 			return nil, err
 		}
 		return t.open(ctx, files, approvals, req.Operation, r)
-	case p.OperationPTYStatus:
+	case p.OperationPTYLeaseAcquire:
+		var r p.PTYLeaseAcquireRequest
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.acquireLease(ctx, r)
+	case p.OperationPTYLeaseRelease:
 		var r p.PTYRef
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
 		}
-		return t.status(ctx, r)
-	case p.OperationPTYRead:
+		return struct{}{}, t.releaseLease(ctx, r)
+	case p.OperationPTYStatus, p.OperationPTYLeaseStatus:
+		var r p.PTYRef
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.status(ctx, r, req.Operation == p.OperationPTYLeaseStatus)
+	case p.OperationPTYRead, p.OperationPTYLeaseRead:
 		var r p.PTYReadRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
 		}
-		return t.read(ctx, r)
-	case p.OperationPTYInput:
+		return t.read(ctx, r, req.Operation == p.OperationPTYLeaseRead)
+	case p.OperationPTYInput, p.OperationPTYLeaseInput:
 		var r p.PTYInputRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
 		}
-		return struct{}{}, t.input(ctx, r)
-	case p.OperationPTYResize:
+		return struct{}{}, t.input(ctx, r, req.Operation == p.OperationPTYLeaseInput)
+	case p.OperationPTYResize, p.OperationPTYLeaseResize:
 		var r p.PTYResizeRequest
 		if err := decodePayload(req.Payload, &r); err != nil {
 			return nil, err
@@ -456,8 +494,15 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 		s.inputMu.Lock()
 		defer s.inputMu.Unlock()
 		s.mu.Lock()
-		closing := s.closing || s.confirmed
+		err = s.authorizeLeaseLocked(r.PTYRef, req.Operation == p.OperationPTYLeaseResize)
+		closing := s.closing || s.confirmed || s.exited
 		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		if closing {
 			return nil, p.NewProtocolError(p.CodeStaleHandle, "PTY closing")
 		}
@@ -469,6 +514,18 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 			return nil, err
 		}
 		s, err := t.find(r.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		err = s.authorizeLeaseLocked(r, false)
+		if err == nil {
+			s.closing = true
+		}
+		s.mu.Unlock()
 		if err != nil {
 			return nil, err
 		}

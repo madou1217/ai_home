@@ -3,8 +3,9 @@ package remoteconnector
 import (
 	"encoding/hex"
 	"errors"
-	"github.com/google/uuid"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -15,15 +16,22 @@ const (
 	OperationPTYOpenOwned    = "workspace.remote_pty.open_owned.v1"
 	OperationPTYCancelOwned  = "workspace.remote_pty.cancel_owned.v1"
 	OperationPTYStatus       = "workspace.remote_pty.status.v1"
-	OperationPTYRead         = "workspace.remote_pty.read"
-	OperationPTYInput        = "workspace.remote_pty.input"
-	OperationPTYResize       = "workspace.remote_pty.resize"
-	OperationPTYClose        = "workspace.remote_pty.close"
+	OperationPTYLeaseAcquire = "workspace.remote_pty.lease_acquire.v1"
+	OperationPTYLeaseRelease = "workspace.remote_pty.lease_release.v1"
+	OperationPTYLeaseStatus  = "workspace.remote_pty.lease_status.v1"
+	OperationPTYLeaseRead    = "workspace.remote_pty.lease_read.v1"
+	OperationPTYLeaseInput   = "workspace.remote_pty.lease_input.v1"
+	OperationPTYLeaseResize  = "workspace.remote_pty.lease_resize.v1"
+
+	OperationPTYRead   = "workspace.remote_pty.read"
+	OperationPTYInput  = "workspace.remote_pty.input"
+	OperationPTYResize = "workspace.remote_pty.resize"
+	OperationPTYClose  = "workspace.remote_pty.close"
 )
 
 func IsPTYOperation(op string) bool {
 	switch op {
-	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYStatus, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYStatus, OperationPTYLeaseAcquire, OperationPTYLeaseRelease, OperationPTYLeaseStatus, OperationPTYLeaseRead, OperationPTYLeaseInput, OperationPTYLeaseResize, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return true
 	}
 	return false
@@ -45,7 +53,9 @@ type PTYOpenResult struct {
 	Isolated bool   `json:"isolated,omitempty"`
 }
 type PTYRef struct {
-	ID string `json:"id"`
+	ID         string `json:"id"`
+	Lease      string `json:"lease,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
 }
 type PTYReadRequest struct {
 	PTYRef
@@ -88,6 +98,8 @@ func ValidatePTYRead(request PTYReadRequest, result PTYReadResult) error {
 // PTYStatusResult is a live observation, never a durable termination
 // proof. LastInputSHA256 identifies only the last fully acknowledged input.
 type PTYStatusResult struct {
+	LeaseGeneration   uint64 `json:"leaseGeneration,omitempty"`
+	LeaseActive       bool   `json:"leaseActive,omitempty"`
 	ID                string `json:"id"`
 	Journal           string `json:"journal"`
 	RootIdentity      string `json:"rootIdentity"`
@@ -117,8 +129,50 @@ func ValidatePTYStatus(ref PTYRef, s PTYStatusResult) error {
 	if e != nil || id == uuid.Nil || id.String() != ref.ID || s.ID != ref.ID || je != nil || j == uuid.Nil || j.String() != s.Journal || s.RootIdentity == "" || s.Floor < 0 || s.End < s.Floor || s.End-s.Floor > PTYOutputLimit || (s.Owned && !s.Isolated) {
 		return errors.New("invalid PTY status identity or cursor")
 	}
+	if (s.LeaseActive && s.LeaseGeneration == 0) || (s.LeaseGeneration != 0 && (!s.Owned || !s.Isolated)) {
+		return errors.New("invalid PTY lease observation")
+	}
 	if (s.LastInputSequence == 0 && s.LastInputSHA256 != "") || (s.LastInputSequence != 0 && !ValidPTYDigest(s.LastInputSHA256)) {
 		return errors.New("invalid PTY input acknowledgement")
 	}
 	return nil
+}
+
+// Acquisition compares the generation observed by the controller. The
+// caller's fresh random token makes a lost acquire response retryable
+// only while that very grant remains active; old generations never revive.
+type PTYLeaseAcquireRequest struct {
+	Offset             int64  `json:"offset"`
+	Sequence           uint64 `json:"sequence"`
+	InputSHA256        string `json:"inputSha256,omitempty"`
+	PendingInputSHA256 string `json:"pendingInputSha256,omitempty"`
+
+	PTYRef
+	Journal      string `json:"journal"`
+	RootIdentity string `json:"rootIdentity"`
+}
+type PTYLeaseResult struct {
+	Generation uint64 `json:"generation"`
+	TTLMS      int    `json:"ttlMs"`
+}
+
+const PTYLeaseTTLMS = 30000
+
+func ValidPTYLeaseToken(v string) bool {
+	u, e := uuid.Parse(v)
+	return e == nil && u != uuid.Nil && u.Version() == 4 && u.String() == v
+}
+func (r PTYRef) Unleased() bool { return r.Lease == "" && r.Generation == 0 }
+
+// ValidateCheckpoint checks the cursor and acknowledgement presented at
+// acquisition. The authority repeats the same comparison while holding
+// its admission locks, before fencing the old controller.
+func (r PTYLeaseAcquireRequest) ValidCheckpoint() bool {
+	return r.Offset >= 0 && ((r.Sequence == 0 && r.InputSHA256 == "") || (r.Sequence != 0 && ValidPTYDigest(r.InputSHA256))) && (r.PendingInputSHA256 == "" || (r.Sequence != ^uint64(0) && ValidPTYDigest(r.PendingInputSHA256)))
+}
+func (r PTYLeaseAcquireRequest) MatchesCheckpoint(floor, end int64, sequence uint64, digest string) bool {
+	if !r.ValidCheckpoint() || r.Offset < floor || r.Offset > end {
+		return false
+	}
+	return (sequence == r.Sequence && digest == r.InputSHA256) || (r.PendingInputSHA256 != "" && sequence == r.Sequence+1 && digest == r.PendingInputSHA256)
 }

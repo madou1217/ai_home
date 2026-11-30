@@ -2,12 +2,13 @@
 if(typeof importScripts==='function')importScripts('inference.js');
 const inference=globalThis.LinguaInference;
 const api=globalThis.chrome||globalThis.browser;
+let workbenchDraft=null;
 const defaults={enabled:true,auto:false,mode:'双语对照',target:'简体中文',floating:true,context:true,selection:true,selectionTrigger:'选中文字后显示按钮',selectionDelay:300,selectionMax:5000,selectionTarget:'跟随默认语言',selectionOriginal:true,selectionFont:17,selectionPosition:'自动避让',selectionContext:true,selectionCopy:false,input:false,inputTarget:'English',inputConfirm:true,subtitle:false,subtitleMode:'双语字幕',subtitleSize:'中',position:'段落下方',style:'左侧细线',color:'#465ce5',fontSize:100,viewport:true,dynamic:true,skipCode:true,skipInput:true,skipSelectors:'pre, code, [contenteditable], .notranslate',concurrency:3,timeout:60,retries:2,cache:true,cacheDays:7,maxChars:12000,privacy:true};
 const lang={'简体中文':'zh-Hans','繁體中文':'zh-Hant','English':'en','日本語':'ja','한국어':'ko','Français':'fr','Deutsch':'de','Español':'es'};
 const active=new Map(),queue=[],memory=new Map();let inFlight=0,cacheBytes=0;
 const local=api.storage.local;
 if(local.setAccessLevel) void local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'}).catch(()=>{});
-async function preferences(){const {linguaPreferences:p}=await local.get('linguaPreferences');return {motion:['system','full','reduced','off'].includes(p?.motion)?p.motion:'system',config:{...defaults,...p?.config},rules:Array.isArray(p?.rules)?p.rules:[],glossary:Array.isArray(p?.glossary)?p.glossary:[]};}
+async function preferences(){const {linguaPreferences:p}=await local.get('linguaPreferences');return {theme:['light','dark','system'].includes(p?.theme)?p.theme:'system',motion:['system','full','reduced','off'].includes(p?.motion)?p.motion:'system',config:{...defaults,...p?.config},rules:Array.isArray(p?.rules)?p.rules:[],glossary:Array.isArray(p?.glossary)?p.glossary:[]};}
 function matchingRule(rules,url){
   let host;try{host=new URL(url).hostname.toLowerCase();}catch{return null;}
   return rules.filter(r=>r.on&&typeof r.site==='string').sort((a,b)=>Number(b.action==='从不翻译')-Number(a.action==='从不翻译')||Number(!b.site.startsWith('*.'))-Number(!a.site.startsWith('*.'))).find(r=>r.site.startsWith('*.')?host.endsWith('.'+r.site.slice(2).toLowerCase()):host===r.site.toLowerCase())||null;
@@ -36,10 +37,10 @@ function drain(){
 }
 async function digest(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');}
 function putCache(key,text,days){const size=text.length*2;if(size>100000)return;if(memory.has(key))cacheBytes-=memory.get(key).text.length*2;memory.delete(key);memory.set(key,{text,expires:Date.now()+days*86400000});cacheBytes+=size;while(cacheBytes>2_000_000||memory.size>1000){const k=memory.keys().next().value;cacheBytes-=memory.get(k).text.length*2;memory.delete(k);}}
-async function streamText(conn,body,signal,timeout){
-  return inference.stream(conn.endpoint,conn.key,body,conn.model,signal,()=>{},timeout);
+async function streamText(conn,body,signal,timeout,onEvent){
+  return inference.stream(conn.endpoint,conn.key,body,conn.model,signal,onEvent,timeout);
 }
-async function translate(message,sender){
+async function translate(message,sender,onEvent=()=>{},externalSignal){
   const {config:c,rules,glossary}=await preferences();
   const url=sender.url||sender.tab?.url||'';
   const trusted=sender.id===api.runtime.id&&String(sender.url||'').startsWith(api.runtime.getURL(''));
@@ -50,22 +51,25 @@ async function translate(message,sender){
   const text=typeof message.text==='string'?message.text:'';
   const limit=Math.min(40000,Math.max(500,Number(c.maxChars)||12000),op==='selection'?Math.max(100,Number(c.selectionMax)||5000):40000);
   if(!text.trim()||Array.from(text).length>limit)throw new Error('文本为空或超过允许的翻译长度');
-  const selectedTarget=op==='selection'&&lang[c.selectionTarget]?c.selectionTarget:(message.target||c.target);
-  const target=lang[selectedTarget]||lang[c.target]||'zh-Hans';
+  const selectedTarget=message.target||(op==='selection'&&lang[c.selectionTarget]?c.selectionTarget:c.target);
+  const codes=new Set([...Object.values(lang),'ru','pt','it','ar','vi','th','id']);
+  const target=codes.has(selectedTarget)?selectedTarget:lang[selectedTarget]||lang[c.target]||'zh-Hans';
+  const source=codes.has(message.source)?message.source:'auto';
   const stored=await local.get(inference.connKey),conn=validateConnection(stored[inference.connKey]);
+  if(op==='selection'&&typeof message.model==='string'&&message.model.length<=512&&message.model.trim())conn.model=message.model;
   if(!conn.model)throw Error('请在模型服务中选择翻译模型');
-  const body={text,source:'auto',target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
+  const body={text,source,target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
   const cacheKey=c.cache?await digest(JSON.stringify([conn.endpoint,conn.key,conn.model,body])):'';
   const hit=cacheKey&&memory.get(cacheKey);if(hit?.expires>Date.now())return {text:hit.text,cached:true};
   const prefix=sender.tab?String(sender.tab.id)+':': 'extension:';
   const id=prefix+String(message.id||crypto.randomUUID()).slice(0,80);
-  const controller=new AbortController();active.get(id)?.abort();active.set(id,controller);
+  const controller=new AbortController();const abort=()=>controller.abort();if(externalSignal?.aborted)abort();externalSignal?.addEventListener('abort',abort,{once:true});active.get(id)?.abort();active.set(id,controller);
   try{
     const value=await schedule(Math.max(1,Math.min(20,Number(c.concurrency)||3)),async()=>{
       const retries=Math.max(0,Math.min(5,Number(c.retries)||0));
       for(let n=0;;n++){
         if(controller.signal.aborted)throw new Error('已取消');
-        try{return await streamText(conn,body,controller.signal,Math.min(300,Math.max(5,Number(c.timeout)||60)));}
+        try{return await streamText(conn,body,controller.signal,Math.min(300,Math.max(5,Number(c.timeout)||60)),onEvent);}
         catch(e){if(controller.signal.aborted||n>=retries||!(e.status===429||e.status>=500))throw e;await new Promise(r=>setTimeout(r,Math.min(4000,500*2**n)));}
       }
     },controller.signal);
@@ -73,7 +77,7 @@ async function translate(message,sender){
   }catch(error){
     if(op==='page'&&error.code==='translation_target_confirmation_required'&&error.reason==='same_language')return {text,skipped:true};
     throw error;
-  }finally{if(active.get(id)===controller)active.delete(id);}
+  }finally{externalSignal?.removeEventListener('abort',abort);if(active.get(id)===controller)active.delete(id);}
 }
 async function menus(){
   const {config}=await preferences();await api.contextMenus.removeAll();
@@ -90,11 +94,41 @@ api.storage.onChanged.addListener((changes,area)=>{
   if(changes.linguaPreferences||changes[inference.connKey]){memory.clear();cacheBytes=0;void menus().catch(()=>{});void api.tabs.query({}).then(tabs=>Promise.allSettled(tabs.filter(t=>t.id).map(t=>api.tabs.sendMessage(t.id,{type:'lingua:preferences-changed'}))));}
 });
 api.tabs.onRemoved.addListener(tabId=>{for(const [id,controller] of active)if(id.startsWith(tabId+':'))controller.abort();});
+// A port binds a streaming request to the originating tab. Closing the
+// floating surface or navigating away cancels the request, including queue wait.
+api.runtime.onConnect.addListener(port=>{
+  if(port.name!=='lingua:selection'||port.sender?.id!==api.runtime.id){return;}
+  const controller=new AbortController();let started=false;
+  const post=m=>{if(!controller.signal.aborted)try{port.postMessage(m);}catch{controller.abort();}};
+  port.onDisconnect.addListener(()=>controller.abort());
+  port.onMessage.addListener(m=>{
+    if(started||controller.signal.aborted||m?.type!=='start')return;started=true;
+    void translate({...m,operation:'selection'},port.sender,event=>{
+      if(event.type!=='done')post({type:'event',event});
+    },controller.signal).then(result=>post({type:'done',text:result.text||''}),e=>post({type:'error',message:e.message||'翻译未完成'}));
+  });
+});
 api.runtime.onMessage.addListener((m,sender,reply)=>{
   if(!m||sender.id!==api.runtime.id||!String(m.type).startsWith('lingua:'))return false;
   (async()=>{
-    if(m.type==='lingua:preferences'){const p=await preferences();const stored=await local.get(inference.connKey);let configured=false;try{configured=Boolean(validateConnection(stored[inference.connKey]).model);}catch{}return {...p,configured,rule:matchingRule(p.rules,sender.url||sender.tab?.url||''),protected:p.config.privacy&&protectedPage(sender.url||sender.tab?.url||'')};}
+    if(m.type==='lingua:preferences'){const p=await preferences();const stored=await local.get(inference.connKey);let configured=false;try{configured=Boolean(validateConnection(stored[inference.connKey]).model);}catch{}return {...p,configured,theme:p.theme||'system',defaultModel:String(stored[inference.connKey]?.model||''),rule:matchingRule(p.rules,sender.url||sender.tab?.url||''),protected:p.config.privacy&&protectedPage(sender.url||sender.tab?.url||'')};}
     if(m.type==='lingua:translate')return translate(m,sender);
+    if(m.type==='lingua:quick-catalog'){
+      const p=await preferences(),url=sender.url||sender.tab?.url||'';
+      if(!p.config.enabled||!p.config.selection||!sender.tab||sender.tab.incognito||matchingRule(p.rules,url)?.action==='从不翻译'||p.config.privacy&&protectedPage(url))throw Error('当前页面禁止翻译');
+      const stored=await local.get(inference.connKey),c=validateConnection(stored[inference.connKey]);
+      let models=[];try{models=await inference.models(c.endpoint,c.key);}catch{}
+      return {defaultModel:c.model,models:models.map(x=>({model:x.id,provider:'',label:x.providerLabel}))};
+    }
+    if(m.type==='lingua:open-workbench'){
+      const url=sender.url||sender.tab?.url||'',p=await preferences();
+      if(!sender.tab||sender.tab.incognito||matchingRule(p.rules,url)?.action==='从不翻译'||p.config.privacy&&protectedPage(url))throw Error('当前页面禁止翻译');
+      workbenchDraft={source:String(m.source||'').slice(0,80000),output:String(m.output||'').slice(0,1000000),expires:Date.now()+30000};
+      await api.tabs.create({url:api.runtime.getURL('index.html#translate')});return {};
+    }
+    if(m.type==='lingua:take-workbench'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){
+      const d=workbenchDraft;workbenchDraft=null;return {draft:d&&d.expires>Date.now()?{source:d.source,output:d.output}:null};
+    }
     if(m.type==='lingua:cancel'){active.get((sender.tab?sender.tab.id+':':'extension:')+String(m.id||''))?.abort();return {};}
     if(m.type==='lingua:clear-cache'&&String(sender.url||'').startsWith(api.runtime.getURL(''))){memory.clear();cacheBytes=0;return {};}
     throw new Error('未知或未授权的操作');

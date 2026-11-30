@@ -18,6 +18,24 @@ await copy(join(root,'dist','desktop'),['quick.html','quick.css','quick.js'],joi
 await writeFile(desktopIndex,(await readFile(desktopIndex,'utf8')).replace('<html lang="zh-CN">','<html lang="zh-CN" data-native="true">'));
 const extension=(await readdir(join(root,'extension'))).filter(n=>/\.(html|css|js|json|svg|png)$/.test(n));
 for(const target of ['extension','firefox'])await copy(join(root,'dist',target),extension,join(root,'extension'));
+const quickHtml=await readFile(join(root,'src/quick.html'),'utf8');
+const quickMarkup=quickHtml.match(/<main\b[\s\S]*?<\/main>/)?.[0];
+if(!quickMarkup)throw Error('Missing quick surface markup');
+const quickCss=await readFile(join(root,'src/quick.css'),'utf8');
+const quickTypography=await readFile(join(root,'src/typography.css'),'utf8');
+const sharedTokens=await readFile(join(root,'src/design-tokens.css'),'utf8');
+const shadowCSS=(sharedTokens+'\n'+quickCss+'\n'+quickTypography.replace(/@font-face\{[^}]*\}/g,''))
+ .replace(/:root(?:\.dark)?(?:\[data-motion=[^\]]+\])?/g,m=>m===':root'?':host':':host('+m.slice(5)+')')
+ .replace(/html\[data-surface=quick\]/g,':host')
+ .replace(/body\{/g,':host{')
+ .replace(/"AIH Inter"/g,'"Lingua UI Latin"').replace(/"AIH CJK"/g,'"Lingua UI CJK"')
+ +'\n:host{display:block;position:fixed;pointer-events:auto;box-sizing:border-box;padding:4px;background:transparent;height:min(305px,calc(100vh - 24px));width:min(420px,calc(100vw - 24px));overflow:visible} :host(.expanded){height:min(365px,calc(100vh - 24px));width:min(480px,calc(100vw - 24px))} .floating{box-shadow:0 20px 54px #29244524,0 4px 12px #29244514} .popup-head{cursor:default}';
+const sharedController=await readFile(join(root,'src/quick.js'),'utf8');
+const selectionBundle='globalThis.LinguaSelectionAssets='+JSON.stringify({markup:quickMarkup,css:shadowCSS})+';\n'+sharedController;
+for(const target of ['extension','firefox']){
+  const path=join(root,'dist',target,'selection-ui.js');
+  await writeFile(path,selectionBundle);execFileSync(process.execPath,['--check',path],{stdio:'inherit'});
+}
 const tokens=await readFile(join(root,'src/design-tokens.css'),'utf8');
 for(const target of ['extension','firefox']){
   const path=join(root,'dist',target,'content.js');

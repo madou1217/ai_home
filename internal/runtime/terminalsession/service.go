@@ -110,10 +110,14 @@ type Snapshot struct {
 
 // Frame 是订阅者收到的一帧；Data 仅 output 帧有值。
 type Frame struct {
-	Type     FrameType
-	Data     []byte
-	ExitCode int
-	Reason   string
+	// ByteOffset is the absolute offset of unfiltered output. Valid only
+	// when CursorValid is true (plain, non-durable PTY).
+	ByteOffset  int64 `json:"-"`
+	CursorValid bool  `json:"-"`
+	Type        FrameType
+	Data        []byte
+	ExitCode    int
+	Reason      string
 }
 
 // Subscription 持有回放帧与后续实时帧。C 关闭表示会话结束或订阅被摘除。
@@ -178,6 +182,7 @@ type session struct {
 
 	chunks      [][]byte
 	bufferBytes int
+	outputEnd   int64
 	subs        map[*Subscription]struct{}
 	writeMu     sync.Mutex
 	protocol    terminalProtocol
@@ -268,7 +273,12 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	}
 	id, err := newSessionID()
 	if err != nil {
+		if killer, ok := terminal.(interface{ Kill() error }); ok {
+			_ = killer.Kill()
+		}
 		_ = terminal.Close()
+		// Reap even if the process was launched but could not be published.
+		go func() { _ = terminal.Wait() }()
 		return Snapshot{}, err
 	}
 
@@ -431,7 +441,7 @@ func (service *Service) Subscribe(ref string, queue int) (*Subscription, error) 
 		sessionID: found.id,
 	}
 	if found.bufferBytes > 0 {
-		frames <- Frame{Type: FrameOutput, Data: service.replayLocked(found)}
+		frames <- Frame{Type: FrameOutput, Data: service.replayLocked(found), ByteOffset: found.outputEnd - int64(found.bufferBytes), CursorValid: !found.durable}
 	}
 	if found.status == StatusExited {
 		frames <- Frame{Type: FrameExit, ExitCode: found.exitCode, Reason: "exit"}
@@ -529,8 +539,10 @@ func (service *Service) pump(found *session) {
 			if found.status == StatusRunning {
 				found.lastActivity = service.options.Now()
 				found.protocol.observe(chunk, service.options.Now())
+				offset := found.outputEnd
+				found.outputEnd += int64(len(chunk))
 				service.appendOutputLocked(found, chunk)
-				service.broadcastLocked(found, Frame{Type: FrameOutput, Data: chunk})
+				service.broadcastLocked(found, Frame{Type: FrameOutput, Data: chunk, ByteOffset: offset, CursorValid: !found.durable})
 			}
 			service.mu.Unlock()
 		}

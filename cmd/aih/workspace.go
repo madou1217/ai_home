@@ -32,6 +32,8 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	}
 	action := strings.ToLower(strings.TrimSpace(arguments[1]))
 	switch action {
+	case "pty":
+		return true, runWorkspacePTY(ctx, arguments[2:], runtime)
 	case "watch":
 		return true, runWorkspaceWatch(ctx, arguments[2:], runtime)
 	case "native":
@@ -474,6 +476,7 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")
 	_, _ = fmt.Fprintln(output, "  aih workspace approvals ls|approve|deny <workspaceId> [approvalId] [--server <profile>] [--json]")
+	_, _ = fmt.Fprintln(output, "  aih workspace pty --help  (isolated persistent terminal management)")
 	_, _ = fmt.Fprintln(output, "  aih workspace watch --help  (JSON cursor stream, rescan on reset)")
 	_, _ = fmt.Fprintln(output, "  aih workspace native --help  (explicit AWS native AGY session)")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE [--isolated-pty]")

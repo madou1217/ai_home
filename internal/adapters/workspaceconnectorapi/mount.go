@@ -39,6 +39,17 @@ func (client *Client) Call(ctx context.Context, workspaceID, operation string, i
 	err := client.mountRPC(ctx, workspaceID, operation, input, &out)
 	return out, err
 }
+
+// PTY is an explicit management-only surface. Native provider command
+// clients do not inherit it through Call, and the Hub still enforces the
+// enrolled/negotiated capability for every request.
+func (client *Client) PTY(ctx context.Context, workspaceID, operation string, input, output any) error {
+	if workspaceID == "" || !p.IsPTYOperation(operation) {
+		return errors.New("invalid remote PTY operation")
+	}
+	return client.mountRPC(ctx, workspaceID, operation, input, output)
+}
+
 func (client *Client) mountRPC(ctx context.Context, workspaceID, operation string, input, output any) error {
 	if workspaceID == "" {
 		return errors.New("workspace ID required")

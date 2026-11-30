@@ -16,9 +16,9 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/terminalsession"
 )
 
-const ptyOutputLimit = 256 * 1024
-const ptyChunkLimit = 64 * 1024
-const ptyInputLimit = 4096
+const ptyOutputLimit = p.PTYOutputLimit
+const ptyChunkLimit = p.PTYChunkLimit
+const ptyInputLimit = p.PTYInputLimit
 
 // ptyPlane belongs to Supervise, not a WebSocket session. Reconnecting
 // preserves the terminal and output cursor while a process restart does not.
@@ -36,6 +36,9 @@ type remotePTY struct {
 	inputMu     sync.Mutex
 	id          string
 	created     time.Time
+	finished    time.Time
+	incomplete  bool
+	timer       *time.Timer
 	output      []byte
 	floor       int64
 	end         int64
@@ -99,11 +102,25 @@ func (t *ptyPlane) Close() {
 	t.mu.Unlock()
 }
 func (r *remotePTY) signal() { close(r.notify); r.notify = make(chan struct{}) }
-func (r *remotePTY) pump(sub *terminalsession.Subscription) {
+func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 	defer sub.Close()
 	for f := range sub.C {
 		r.mu.Lock()
 		if f.Type == terminalsession.FrameOutput {
+			if !f.CursorValid || f.ByteOffset < r.end {
+				r.incomplete = true
+				r.signal()
+				r.mu.Unlock()
+				terminate()
+				break
+			}
+			if f.ByteOffset > r.end {
+				// A late subscriber or buffer overflow creates a real gap.
+				// Keep only contiguous bytes following the gap.
+				r.output = nil
+				r.floor = f.ByteOffset
+				r.end = f.ByteOffset
+			}
 			r.output = append(r.output, f.Data...)
 			r.end += int64(len(f.Data))
 			if len(r.output) > ptyOutputLimit {
@@ -114,17 +131,30 @@ func (r *remotePTY) pump(sub *terminalsession.Subscription) {
 		} else if f.Type == terminalsession.FrameExit {
 			r.exited = true
 			r.exitCode = f.ExitCode
+			r.finished = time.Now()
+			if f.Reason != "exit" {
+				r.incomplete = true
+			}
 		}
 		r.signal()
 		r.mu.Unlock()
 	}
 	r.mu.Lock()
-	if !r.exited {
+	unexpected := !r.exited
+	if unexpected {
 		r.exited = true
 		r.exitCode = -1
+		r.finished = time.Now()
+		r.incomplete = true
+	}
+	if r.timer != nil {
+		r.timer.Stop()
 	}
 	r.signal()
 	r.mu.Unlock()
+	if unexpected {
+		terminate()
+	}
 }
 func validPTYSize(rows, cols uint16) bool {
 	return rows >= 1 && rows <= 200 && cols >= 2 && cols <= 500
@@ -159,7 +189,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	// Bound retained sessions and kill expired running terminals.
 	for id, s := range t.items {
 		s.mu.Lock()
-		expired := time.Since(s.created) > time.Hour || (s.exited && time.Since(s.created) > time.Minute)
+		expired := s.exited && !s.finished.IsZero() && time.Since(s.finished) > time.Minute
 		s.mu.Unlock()
 		if expired {
 			_ = t.service.Kill(s.id)
@@ -202,9 +232,10 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
 	out.ID = r.ID
 	t.items[out.ID] = item
-	go item.pump(sub)
-	// Absolute lifetime, regardless of polling or disconnect.
-	time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { _ = t.service.Kill(snap.ID) })
+	// Publish the timer before starting the pump. Natural exit cancels it;
+	// the absolute deadline remains independent of reconnect and polling.
+	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { _ = t.service.Kill(snap.ID) })
+	go item.pump(sub, func() { _ = t.service.Kill(snap.ID) })
 	if err = t.log.Finish(finish, d.Ticket, journal.Committed, out); err != nil {
 		_ = t.service.Kill(snap.ID)
 		return p.PTYOpenResult{}, execJournalError(err)
@@ -250,9 +281,10 @@ func (t *ptyPlane) read(ctx context.Context, r p.PTYReadRequest) (p.PTYReadResul
 		out.Next = end
 		out.Exited = s.exited && end == s.end
 		out.ExitCode = s.exitCode
+		out.Incomplete = s.incomplete
 		wait := s.notify
 		s.mu.Unlock()
-		if len(out.Data) > 0 || out.Exited || out.Dropped || r.WaitMS == 0 {
+		if len(out.Data) > 0 || out.Exited || out.Dropped || out.Incomplete || r.WaitMS == 0 {
 			return out, nil
 		}
 		select {

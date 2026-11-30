@@ -1,5 +1,7 @@
 package remoteconnector
 
+import "errors"
+
 const (
 	CapabilityRemotePTY = "workspace.remote_pty.experimental.v1"
 	OperationPTYOpen    = "workspace.remote_pty.open"
@@ -16,6 +18,12 @@ func IsPTYOperation(op string) bool {
 	}
 	return false
 }
+
+const (
+	PTYOutputLimit = 256 * 1024
+	PTYChunkLimit  = 64 * 1024
+	PTYInputLimit  = 4096
+)
 
 type PTYOpenRequest struct {
 	RemoteExecStartRequest
@@ -34,11 +42,12 @@ type PTYReadRequest struct {
 	WaitMS int   `json:"waitMs,omitempty"`
 }
 type PTYReadResult struct {
-	Data     []byte `json:"data"`
-	Next     int64  `json:"next"`
-	Dropped  bool   `json:"dropped,omitempty"`
-	Exited   bool   `json:"exited"`
-	ExitCode int    `json:"exitCode"`
+	Data       []byte `json:"data"`
+	Next       int64  `json:"next"`
+	Dropped    bool   `json:"dropped,omitempty"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Exited     bool   `json:"exited"`
+	ExitCode   int    `json:"exitCode"`
 }
 type PTYInputRequest struct {
 	PTYRef
@@ -49,4 +58,18 @@ type PTYResizeRequest struct {
 	PTYRef
 	Rows uint16 `json:"rows"`
 	Cols uint16 `json:"cols"`
+}
+
+// ValidatePTYRead checks byte cursors, not decoded UTF-8 characters. A caller
+// must explicitly surface dropped/incomplete output; never report it as a
+// complete transcript.
+func ValidatePTYRead(request PTYReadRequest, result PTYReadResult) error {
+	if request.Offset < 0 || result.Next < request.Offset || len(result.Data) > PTYChunkLimit {
+		return errors.New("invalid remote PTY output cursor")
+	}
+	delta := result.Next - request.Offset
+	if delta < int64(len(result.Data)) || (!result.Dropped && delta != int64(len(result.Data))) {
+		return errors.New("remote PTY output cursor mismatch")
+	}
+	return nil
 }

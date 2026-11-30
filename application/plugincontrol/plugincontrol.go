@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/pluginerr"
+	"github.com/madou1217/ai_home/internal/semver"
 )
 
 // 与 Node control.js 逐字一致的错误码。
@@ -22,6 +23,7 @@ const (
 	CodeNotInstalled       = "plugin_not_installed"
 	CodeVersionAmbiguous   = "plugin_version_ambiguous"
 	CodeVersionConflict    = "plugin_version_conflict"
+	CodeDowngradeBlocked   = "plugin_downgrade_blocked"
 	CodeInUse              = "plugin_in_use"
 	CodeRevisionConflict   = "plugin_revision_conflict"
 	CodeStateUnavailable   = "plugin_state_unavailable"
@@ -221,9 +223,13 @@ func decodeInstalled(raw json.RawMessage) installedRecord {
 
 // Install 接受制品并写入控制状态。
 //
-// 同一 pluginId@version 同 digest 是幂等的（不重复追加记录，但 revision 仍递增）；
-// 不同 digest 报 plugin_version_conflict。与 Node 一样，制品先落盘再写状态：
-// CAS 落败时留下的是按 digest 去重的孤儿制品，不会产生半条安装记录。
+// 每个 pluginId 有且只有一个已安装版本：同版本同 digest 幂等（重复记录收敛为一条）；
+// 同版本不同 digest 报 plugin_version_conflict；更高版本自动覆盖旧版本——删除旧记录、
+// 把引用旧版本的实例迁移到新版本、并清理不再被引用的旧制品；更低版本报
+// plugin_downgrade_blocked，必须先手动卸载已安装的新版本。
+//
+// 与 Node 一样，制品先落盘再写状态：CAS 或策略失败时留下的是按 digest 去重的
+// 孤儿制品，不会产生半条安装记录。
 func (installer *Installer) Install(ctx context.Context, file string, options AcceptOptions) (InstallResult, error) {
 	accepted, err := installer.artifacts.Accept(file, options)
 	if err != nil {
@@ -231,6 +237,11 @@ func (installer *Installer) Install(ctx context.Context, file string, options Ac
 	}
 	pluginID, _ := accepted.ManifestValue["pluginId"].(string)
 	version, _ := accepted.ManifestValue["version"].(string)
+	pluginID = strings.TrimSpace(pluginID)
+	version = strings.TrimSpace(version)
+	if pluginID == "" || version == "" {
+		return InstallResult{}, pluginerr.New(CodeStateInvalid, "插件清单缺少 pluginId 或 version")
+	}
 	installedAt := nowMillis()
 	record := map[string]any{
 		"pluginId":               pluginID,
@@ -247,23 +258,85 @@ func (installer *Installer) Install(ctx context.Context, file string, options Ac
 	if err != nil {
 		return InstallResult{}, pluginerr.New(CodeStateInvalid, "")
 	}
+	var replaced []installedRecord
 	updated, err := installer.store.Update(ctx, func(state *State) error {
+		replaced = replaced[:0]
 		for _, raw := range state.Installed {
 			existing := decodeInstalled(raw)
-			if existing.PluginID != pluginID || existing.Version != version {
+			if existing.PluginID != pluginID || existing.Version == version {
 				continue
+			}
+			order, comparable := semver.Compare(existing.Version, version)
+			if !comparable {
+				return pluginerr.New(CodeVersionConflict,
+					fmt.Sprintf("%s 已安装版本 %s，与新版本 %s 无法比较；请先卸载 %s@%s 再安装",
+						pluginID, existing.Version, version, pluginID, existing.Version))
+			}
+			if order > 0 {
+				return pluginerr.New(CodeDowngradeBlocked,
+					fmt.Sprintf("%s 已安装更新的版本 %s；安装旧版本 %s 前请先卸载 %s@%s",
+						pluginID, existing.Version, version, pluginID, existing.Version))
+			}
+			replaced = append(replaced, existing)
+		}
+
+		nextInstalled := make([]json.RawMessage, 0, len(state.Installed)+1)
+		keptSameVersion := false
+		for _, raw := range state.Installed {
+			existing := decodeInstalled(raw)
+			if existing.PluginID != pluginID {
+				nextInstalled = append(nextInstalled, raw)
+				continue
+			}
+			if existing.Version != version {
+				continue // 被新版本覆盖
+			}
+			if keptSameVersion {
+				continue // 历史重复记录收敛为一条
 			}
 			if existing.Digest != accepted.Digest {
 				return pluginerr.New(CodeVersionConflict,
 					fmt.Sprintf("%s@%s 已安装且内容不同；请提升版本号", pluginID, version))
 			}
-			return nil // 幂等：保留原记录
+			keptSameVersion = true
+			nextInstalled = append(nextInstalled, raw)
 		}
-		state.Installed = append(state.Installed, json.RawMessage(encoded))
+		if !keptSameVersion {
+			nextInstalled = append(nextInstalled, json.RawMessage(encoded))
+		}
+		state.Installed = nextInstalled
+
+		nextInstances := make([]json.RawMessage, 0, len(state.Instances))
+		for _, raw := range state.Instances {
+			var item map[string]any
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return pluginerr.New(CodeStateInvalid, "")
+			}
+			if textField(item, "pluginId") != pluginID || textField(item, "version") == version {
+				nextInstances = append(nextInstances, raw)
+				continue
+			}
+			item["version"] = version
+			item["updatedAt"] = installedAt
+			migrated, err := json.Marshal(item)
+			if err != nil {
+				return pluginerr.New(CodeStateInvalid, "")
+			}
+			nextInstances = append(nextInstances, migrated)
+		}
+		state.Instances = nextInstances
 		return nil
 	}, nil)
 	if err != nil {
 		return InstallResult{}, err
+	}
+	for _, old := range replaced {
+		if old.Digest == accepted.Digest || digestReferenced(updated.Installed, old.Digest) {
+			continue
+		}
+		if err := installer.removeArtifact(old); err != nil {
+			return InstallResult{}, err
+		}
 	}
 	var permissions json.RawMessage
 	if value, present := accepted.ManifestValue["permissions"]; present && value != nil {
@@ -325,6 +398,23 @@ func (installer *Installer) Uninstall(ctx context.Context, input UninstallInput)
 		}
 	}
 	return UninstallResult{PluginID: removed.PluginID, Version: removed.Version, Revision: updated.Revision}, nil
+}
+
+func textField(record map[string]any, key string) string {
+	value, _ := record[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func digestReferenced(items []json.RawMessage, digest string) bool {
+	if strings.TrimSpace(digest) == "" {
+		return false
+	}
+	for _, raw := range items {
+		if decodeInstalled(raw).Digest == digest {
+			return true
+		}
+	}
+	return false
 }
 
 func findInstalled(state *State, pluginID string, version string) (int, installedRecord, error) {

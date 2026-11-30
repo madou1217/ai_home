@@ -42,6 +42,7 @@ type jobMeta struct {
 	CreatedAt         int64
 	IsolationRoot     string
 	IsolationIdentity string
+	LaunchID          string
 }
 
 type jobStatus struct {
@@ -341,7 +342,7 @@ func writeInterrupted(dir string) {
 }
 
 func validJobID(jobID string) bool {
-	if len(jobID) != 22 || !strings.HasPrefix(jobID, "job-") {
+	if (len(jobID) != 22 && len(jobID) != 36) || !strings.HasPrefix(jobID, "job-") {
 		return false
 	}
 	for _, char := range jobID[4:] {

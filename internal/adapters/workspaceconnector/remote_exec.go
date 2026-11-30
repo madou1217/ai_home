@@ -71,6 +71,12 @@ func execJournalError(err error) error {
 }
 func replayExec(item journal.Outcome) (p.StartJobResult, error) {
 	var out p.StartJobResult
+	if item.State == journal.Rejected {
+		var cancelled p.RemoteExecCancelResult
+		if json.Unmarshal(item.Result, &cancelled) == nil && cancelled.ID == item.ID && cancelled.State == p.RemoteExecLaunchCancelled {
+			return out, p.NewProtocolError(p.CodeRemoteExecCancelled, "command launch was durably cancelled")
+		}
+	}
 	if item.State != journal.Committed {
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "command launch outcome is unresolved")
 	}
@@ -111,7 +117,7 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	jobID := "job-" + strings.ReplaceAll(r.ID, "-", "")[:18]
+	jobID := p.StructuredJobID(r.ID)
 	d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"jobId": jobID, "cwd": r.Cwd})
 	if err != nil {
 		return out, execJournalError(err)
@@ -148,7 +154,7 @@ func (manager *jobManager) startStructured(id string, r p.RemoteExecStartRequest
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return out, err
 	}
-	meta := jobMeta{ID: id, Executable: r.Executable, Args: r.Args, Cwd: cwd, TimeoutMS: r.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
+	meta := jobMeta{ID: id, LaunchID: r.ID, Executable: r.Executable, Args: r.Args, Cwd: cwd, TimeoutMS: r.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
 	if manager.isolationIdentity != "" {
 		meta.IsolationRoot = manager.files.sandbox.root
 		meta.IsolationIdentity = manager.isolationIdentity

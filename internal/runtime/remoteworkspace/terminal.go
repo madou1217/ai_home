@@ -31,6 +31,7 @@ type AuthorityTerminalHost struct {
 	approve         Approve
 	mu              sync.Mutex
 	terminals       map[string]*authorityTerminal
+	pending         map[string]p.RemoteExecStartRequest
 	closed          bool
 }
 type authorityTerminal struct {
@@ -40,6 +41,7 @@ type authorityTerminal struct {
 	output          []byte
 	limit           int
 	truncated, done bool
+	confirmed       bool
 	exit            int64
 	signal          string
 }
@@ -48,7 +50,7 @@ func NewAuthorityTerminalHost(root, workspace string, rpc RPC, approve Approve) 
 	if !filepath.IsAbs(root) || workspace == "" || rpc == nil || approve == nil {
 		return nil, errors.New("mounted root, workspace, transport and approval broker required")
 	}
-	return &AuthorityTerminalHost{root: filepath.Clean(root), workspace: workspace, rpc: rpc, approve: approve, terminals: make(map[string]*authorityTerminal)}, nil
+	return &AuthorityTerminalHost{root: filepath.Clean(root), workspace: workspace, rpc: rpc, approve: approve, terminals: make(map[string]*authorityTerminal), pending: make(map[string]p.RemoteExecStartRequest)}, nil
 }
 func (h *AuthorityTerminalHost) call(ctx context.Context, op string, in, out any) error {
 	raw, err := h.rpc.Call(ctx, h.workspace, op, in)
@@ -65,7 +67,7 @@ func (h *AuthorityTerminalHost) call(ctx context.Context, op string, in, out any
 // Approval decisions are never retried automatically.
 func (h *AuthorityTerminalHost) callRecovering(ctx context.Context, op string, in, out any) error {
 	switch op {
-	case p.OperationRemoteExecStart, p.OperationWatchJob, p.OperationInterruptJob:
+	case p.OperationRemoteExecStart, p.OperationRemoteExecCancelLaunch, p.OperationWatchJob, p.OperationInterruptJob:
 	default:
 		return errors.New("RPC is not eligible for transparent recovery")
 	}
@@ -144,7 +146,7 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 		return "", err
 	}
 	h.mu.Lock()
-	if h.closed || len(h.terminals) >= 16 {
+	if h.closed || len(h.terminals)+len(h.pending) >= 16 {
 		h.mu.Unlock()
 		return "", errors.New("remote terminal host closed or full")
 	}
@@ -152,7 +154,23 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 	// cap and ensures close cannot race an approved launch.
 	defer h.mu.Unlock()
 	var out p.StartJobResult
+	// Own the exact request before any launch RPC. On uncertainty cancel
+	// by fingerprint, not by reissuing Start to discover a job ID.
+	h.pending[r.ID] = r
+	launched := false
+	defer func() {
+		if !launched {
+			cleanup, stop := context.WithTimeout(context.Background(), 8*time.Second)
+			defer stop()
+			_ = h.cancelPendingLocked(cleanup, r.ID)
+		}
+	}()
 	err := h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
+	if p.ErrorCode(err) == p.CodeApprovalRequired {
+		// Explicit prelaunch rejection: no job was admitted. Reinsert
+		// ownership before the approved dispatch below.
+		delete(h.pending, r.ID)
+	}
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
 		var list p.ListApprovalsResult
 		if err = h.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
@@ -184,19 +202,31 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 			return "", p.NewProtocolError(p.CodeApprovalDenied, "authority command denied")
 		}
 		r.ApprovalID = request.ID
+		h.pending[r.ID] = r
 		err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
 	}
 	if err != nil {
 		return "", err
 	}
-	if out.JobID == "" {
-		return "", errors.New("remote command returned no job identity")
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Accept the exact legacy prefix only for a positively acknowledged
+	// old connector launch; never use that prefix to recover uncertainty.
+	expected := p.StructuredJobID(r.ID)
+	if out.JobID != expected && out.JobID != expected[:22] {
+		return "", errors.New("remote command returned mismatched job identity")
+	}
+	if _, exists := h.terminals[out.JobID]; exists {
+		return "", errors.New("remote command identity already owned")
 	}
 	limit := 256 * 1024
 	if outputByteLimit != nil && *outputByteLimit > 0 && *outputByteLimit < int64(limit) {
 		limit = int(*outputByteLimit)
 	}
 	h.terminals[out.JobID] = &authorityTerminal{id: out.JobID, limit: limit}
+	delete(h.pending, r.ID)
+	launched = true
 	return out.JobID, nil
 }
 func (h *AuthorityTerminalHost) find(id string) (*authorityTerminal, error) {
@@ -266,6 +296,7 @@ func (h *AuthorityTerminalHost) pollFrame(ctx context.Context, t *authorityTermi
 	t.truncated = t.truncated || r.Truncated || r.Dropped
 	if r.State != p.JobRunning && len(a) < 128*1024 && len(b) < 128*1024 {
 		t.done = true
+		t.confirmed = r.State != p.JobLost && r.EndedAt > 0
 		t.exit = int64(r.ExitCode)
 		if r.State != p.JobExited {
 			t.signal = r.State
@@ -367,7 +398,7 @@ func (h *AuthorityTerminalHost) Release(ctx context.Context, id string) error {
 		return err
 	}
 	t.mu.Lock()
-	done := t.done
+	done := t.done && t.confirmed
 	t.mu.Unlock()
 	if !done {
 		if err = h.Kill(ctx, id); err != nil {
@@ -379,15 +410,37 @@ func (h *AuthorityTerminalHost) Release(ctx context.Context, id string) error {
 	h.mu.Unlock()
 	return nil
 }
+
+// cancelPendingLocked never forgets an uncertain launch unless the
+// authority has durably fenced the launch or confirmed termination.
+func (h *AuthorityTerminalHost) cancelPendingLocked(ctx context.Context, id string) error {
+	r, ok := h.pending[id]
+	if !ok {
+		return nil
+	}
+	r.ApprovalID = ""
+	var result p.RemoteExecCancelResult
+	if err := h.callRecovering(ctx, p.OperationRemoteExecCancelLaunch, r, &result); err != nil {
+		return err
+	}
+	if result.ID != id || (result.State != p.RemoteExecLaunchCancelled && result.State != p.RemoteExecTerminationConfirmed) {
+		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "remote launch cancellation proof invalid")
+	}
+	delete(h.pending, id)
+	return nil
+}
 func (h *AuthorityTerminalHost) Close(ctx context.Context) error {
 	h.mu.Lock()
 	h.closed = true
+	var err error
+	for id := range h.pending {
+		err = errors.Join(err, h.cancelPendingLocked(ctx, id))
+	}
 	ids := make([]string, 0, len(h.terminals))
 	for id := range h.terminals {
 		ids = append(ids, id)
 	}
 	h.mu.Unlock()
-	var err error
 	for _, id := range ids {
 		if e := h.Release(ctx, id); e != nil {
 			err = errors.Join(err, fmt.Errorf("release authority terminal: %w", e))

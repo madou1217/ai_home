@@ -1390,3 +1390,33 @@ compiled at shared tree 0cbd0557. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1016Z/watch-subscription-build.log`.
 Scoped source review/build fallback; independent reviewer unavailable.
 No deployment, runtime tests or soak.
+
+### 2026-11-30 — structured launch ownership and cancellation fencing
+
+Structured jobs now use the complete canonical launch UUID in the spool
+identity (legacy 18-hex IDs still load). The private metadata carries
+LaunchID. The common AuthorityTerminalHost reserves ownership before
+dispatch, includes unresolved starts in the quota and attempts bounded
+cleanup by the original fingerprint rather than reissuing Start.
+CancelLaunch serializes with Start and checks the exact durable journal
+fingerprint, ignoring the one-use approval field. If absent, it creates
+a rejected journal record before acknowledging cancellation; delayed
+Start of that UUID is then refused. If admitted, it checks the full
+launch ID against journal evidence and spool metadata, and uses the
+existing structured runner cancellation marker and confirmed terminal
+status. No stale PID or historical prefix is used to cancel an uncertain
+launch. If the journal is unavailable, another unresolved intent
+blocks admission, the spool is absent, or termination is not proven,
+return unresolved. Host Close retries the retained pending requests.
+Existing acknowledged legacy jobs remain compatible; an older authority
+may refuse the new cancellation operation and cannot prove uncertain
+launch cancellation. A lost job observation is not a termination proof.
+A host process crash still loses its in-memory pending map; durable
+harness-side ownership/recovery remains a separate work item.
+No actual jobs launched or interrupted.
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+passed at shared tree c616027e. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1026Z/exec-launch-cancel-build.log`.
+Scoped source review and build fallback; independent review unavailable.
+No runtime tests, deployment or soak.

@@ -711,7 +711,7 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		}
 		return connector.config.ptyLifetime.dispatch(ctx, connector.fs, connector.approvals, request)
 	}
-	if request.Operation == remoteconnector.OperationRemoteExecStart {
+	if request.Operation == remoteconnector.OperationRemoteExecStart || request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
 		if connector.remoteExec == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec not granted")
 		}
@@ -719,7 +719,12 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		if err := decodePayload(request.Payload, &in); err != nil {
 			return nil, err
 		}
-		// Revalidate the pinned root before resolving a Mac cwd.
+		// Cancellation owns an exact journal fingerprint and spool, not a
+		// pathname in the exported root. It must remain possible after root loss.
+		if request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
+			return connector.remoteExec.CancelLaunch(ctx, in)
+		}
+		// Revalidate the pinned root before resolving an authority cwd.
 		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
 		if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
 			return nil, remoteFSError(err)

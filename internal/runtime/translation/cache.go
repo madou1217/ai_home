@@ -202,6 +202,12 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 				return ""
 			}
 			cfg = cacheDigest(values)
+			if _, ok := opts.Plugins.Providers[r.Provider]; ok {
+				if opts.Plugins.Revision == "" {
+					return ""
+				}
+				cfg = cacheDigest([]string{cfg, opts.Plugins.Revision})
+			}
 		}
 		routes = append(routes, cacheRoute{r.Provider, r.Model, r.ModelProvider, cfg})
 	}
@@ -307,7 +313,7 @@ func RunCachedRoutes(ctx context.Context, input ExecuteRouteInput, opts RunOptio
 	if !policy.Enabled || policy.Scope == "" || opts.DatabasePath == "" || opts.ExecuteRoute != nil {
 		return RunRoutes(ctx, input, opts, emit)
 	}
-	plan := PlanRoutes(opts.Routes, opts.Operation)
+	plan := PlanRoutes(opts.Routes, opts.Operation, opts.Plugins)
 	if len(plan) == 0 {
 		return RunRoutes(ctx, input, opts, emit)
 	}

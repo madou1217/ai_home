@@ -105,6 +105,7 @@ type ExecuteRouteFunc func(ctx context.Context, input ExecuteRouteInput, emit fu
 
 // RunOptions 配置路由链的执行策略。
 type RunOptions struct {
+	Plugins       PluginSnapshot
 	Routes        []Route
 	Operation     string
 	HedgeDisabled bool
@@ -134,7 +135,11 @@ func containsOperation(ops []string, target string) bool {
 }
 
 // PlanRoutes 按操作过滤已启用路由，并保持稳定优先级排序。
-func PlanRoutes(routes []Route, operation string) []PlanEntry {
+func PlanRoutes(routes []Route, operation string, plugins ...PluginSnapshot) []PlanEntry {
+	var snapshot PluginSnapshot
+	if len(plugins) > 0 {
+		snapshot = plugins[0]
+	}
 	op := normalizeOperation(operation)
 	type indexed struct {
 		route Route
@@ -156,7 +161,7 @@ func PlanRoutes(routes []Route, operation string) []PlanEntry {
 	plan := make([]PlanEntry, 0, len(selected))
 	for _, item := range selected {
 		var descriptorPtr *ProviderDescriptor
-		if desc, ok := FindProviderDescriptor(item.route.Provider); ok && CanExecuteProvider(desc.ID, op) {
+		if desc, ok := snapshot.Find(item.route.Provider); ok && containsOperation(desc.Capabilities.Operations, op) {
 			descriptorPtr = &desc
 		}
 		plan = append(plan, PlanEntry{
@@ -169,8 +174,8 @@ func PlanRoutes(routes []Route, operation string) []PlanEntry {
 }
 
 // RoutesAllowAutoSource 当且仅当计划内所有候选服务商均支持 source=auto 时允许跳过本地语种拦截。
-func RoutesAllowAutoSource(routes []Route, operation string, useGatewayDefault bool) bool {
-	plan := PlanRoutes(routes, operation)
+func RoutesAllowAutoSource(routes []Route, operation string, useGatewayDefault bool, plugins ...PluginSnapshot) bool {
+	plan := PlanRoutes(routes, operation, plugins...)
 	if len(plan) > 0 {
 		for _, entry := range plan {
 			if entry.Descriptor == nil || !entry.Descriptor.Capabilities.SourceAuto {
@@ -435,11 +440,15 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 		if input.Operation != "batch" {
 			return adapterFailure("translation_stream_required", "交互式翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
 		}
-		cfg := map[string]string{}
-		if desc, ok := FindProviderDescriptor(input.Descriptor.ID); ok {
-			if loaded, err := ReadProviderConfig(ctx, opts.DatabasePath, desc); err == nil {
-				cfg = loaded
-			}
+		cfg, err := ReadProviderConfig(ctx, opts.DatabasePath, input.Descriptor)
+		if err != nil {
+			return adapterFailure("translation_config_unavailable", "翻译配置不可用", 0, true)
+		}
+		if !ProjectPublicProviderConfig(input.Descriptor, cfg).Configured {
+			return adapterFailure("translation_config_missing", "翻译服务缺少配置", 0, true)
+		}
+		if plugin, ok := opts.Plugins.Providers[input.Descriptor.ID]; ok {
+			return plugin.Execute(ctx, input, cfg)
 		}
 		return ExecuteHTTPAdapter(ctx, input.Descriptor.ID, AdapterInput{
 			Text:      input.Text,
@@ -458,7 +467,7 @@ func RunRoutes(
 	opts RunOptions,
 	emit func(StreamEvent),
 ) RunResult {
-	plan := PlanRoutes(opts.Routes, opts.Operation)
+	plan := PlanRoutes(opts.Routes, opts.Operation, opts.Plugins)
 	if len(plan) == 0 {
 		return RunResult{
 			OK:       false,
@@ -533,7 +542,7 @@ func RunRoutes(
 				req.HedgeIndex = hedgeIndex
 				return execFn(attemptCtx, req, attemptEmit)
 			}
-			if opts.HedgeDisabled {
+			if opts.HedgeDisabled || desc.ID != "aih-gateway" {
 				res = runOnce(ctx, forward, 0)
 			} else {
 				res = ExecuteHedged(ctx, opts.HedgeSchedule, runOnce, forward)

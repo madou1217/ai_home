@@ -608,7 +608,10 @@ func WriteProviderConfig(
 
 // ListProviderStatuses 返回全部内建服务商及其当前公开配置状态。
 func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderStatusView, error) {
-	descriptors := BuiltinProviderDescriptors()
+	return listProviderStatuses(ctx, databasePath, BuiltinProviderDescriptors())
+}
+
+func listProviderStatuses(ctx context.Context, databasePath string, descriptors []ProviderDescriptor) ([]ProviderStatusView, error) {
 	views := make([]ProviderStatusView, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		cfg, err := ReadProviderConfig(ctx, databasePath, descriptor)
@@ -625,7 +628,7 @@ func ListProviderStatuses(ctx context.Context, databasePath string) ([]ProviderS
 			Config:            descriptor.Config,
 			ClientFreeAdapter: descriptor.ClientFreeAdapter,
 			Metadata:          descriptor.Metadata,
-			Executable:        CanExecuteProvider(descriptor.ID, ""),
+			Executable:        true,
 			Configured:        pub.Configured,
 			MissingFields:     pub.MissingFields,
 			SecretConfigured:  pub.SecretConfigured,

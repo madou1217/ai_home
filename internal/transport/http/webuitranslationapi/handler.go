@@ -52,6 +52,7 @@ type Authorizer interface {
 
 // Dependencies 汇总翻译 HTTP Handler 所需依赖。
 type Dependencies struct {
+	Plugins      translation.PluginSource
 	Authorizer   Authorizer
 	AIHomeDir    string
 	DatabasePath string
@@ -66,6 +67,7 @@ type Dependencies struct {
 
 // Handler 实现 /v1/management/webui/translation* 的路由分发与 SSE 响应。
 type Handler struct {
+	plugins           translation.PluginSource
 	authorizer        Authorizer
 	databasePath      string
 	catalogDeps       translation.CatalogDependencies
@@ -98,6 +100,7 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 		nowFn = time.Now
 	}
 	return &Handler{
+		plugins:           deps.Plugins,
 		authorizer:        deps.Authorizer,
 		databasePath:      dbPath,
 		catalogDeps:       catalogDeps,
@@ -207,8 +210,17 @@ func (h *Handler) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) pluginSnapshot(r *http.Request) translation.PluginSnapshot {
+	if h.plugins == nil {
+		return translation.PluginSnapshot{}
+	}
+	return h.plugins.AcquireTranslationProviders(r.Context())
+}
+
 func (h *Handler) handleGetProviders(w http.ResponseWriter, r *http.Request) {
-	providers, err := translation.ListProviderStatuses(r.Context(), h.databasePath)
+	plugins := h.pluginSnapshot(r)
+	defer plugins.Close()
+	providers, err := plugins.Statuses(r.Context(), h.databasePath)
 	if err != nil {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_providers_read_failed", "读取翻译服务商配置失败")
 		return
@@ -224,8 +236,10 @@ func (h *Handler) handlePostProviders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	plugins := h.pluginSnapshot(r)
+	defer plugins.Close()
 	providerID, _ := body["provider"].(string)
-	descriptor, found := translation.FindProviderDescriptor(providerID)
+	descriptor, found := plugins.Find(providerID)
 	if !found {
 		writeTranslationError(w, r, http.StatusBadRequest, "translation_provider_unsupported", "请选择支持的翻译引擎", nil)
 		return
@@ -243,7 +257,7 @@ func (h *Handler) handlePostProviders(w http.ResponseWriter, r *http.Request) {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_provider_write_failed", "保存翻译服务商配置失败")
 		return
 	}
-	providers, err := translation.ListProviderStatuses(r.Context(), h.databasePath)
+	providers, err := plugins.Statuses(r.Context(), h.databasePath)
 	if err != nil {
 		writeFromTranslationErr(w, r, err, http.StatusInternalServerError, "translation_providers_read_failed", "读取翻译服务商配置失败")
 		return
@@ -324,6 +338,11 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client, publicClient := getClientContext(r.Context())
+	var plugins translation.PluginSnapshot
+	if !publicClient || client.identity.Master {
+		plugins = h.pluginSnapshot(r)
+		defer plugins.Close()
+	}
 	if publicClient {
 		// No caller-supplied provider chain, credential, URL, or routing policy.
 		if _, exists := body["routes"]; exists {
@@ -411,7 +430,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		routes = filtered
-		plan := translation.PlanRoutes(routes, operation)
+		plan := translation.PlanRoutes(routes, operation, plugins)
 		if len(plan) == 0 {
 			writeTranslationError(w, r, http.StatusForbidden, "translation_routes_unavailable", "当前 API Key 或操作没有可用的服务端翻译路由", nil)
 			return
@@ -448,7 +467,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		Detected:        detection.Code,
 		Confidence:      confidence,
 		TargetPolicy:    extractStringField(body, "targetPolicy"),
-		AllowAutoSource: translation.RoutesAllowAutoSource(routes, operation, len(routes) == 0),
+		AllowAutoSource: translation.RoutesAllowAutoSource(routes, operation, len(routes) == 0, plugins),
 	})
 	if intent.State == "unsupported" {
 		writeTranslationError(w, r, http.StatusBadRequest, "translation_language_unsupported", "源语言或目标语言不受支持", nil)
@@ -555,6 +574,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		Messages:  prompt.Messages,
 		MaxTokens: maxTokens,
 	}, translation.RunOptions{
+		Plugins:       plugins,
 		Routes:        routes,
 		Operation:     operation,
 		DatabasePath:  h.databasePath,

@@ -163,6 +163,7 @@ func BuildWebUITranslationStudioRoutesWithOptions(
 	imageOutcomes, _ := dependencies.AccountRuntime.(imagesapi.ImageOutcomes)
 
 	translationHandler, err := webuitranslationapi.NewHandler(webuitranslationapi.Dependencies{
+		Plugins:    dependencies.PluginHostService,
 		Authorizer: dependencies.Authorizer,
 		AIHomeDir:  aiHomeDir,
 		Catalog:    buildTranslationCatalogDependencies(dependencies, aiHomeDir),

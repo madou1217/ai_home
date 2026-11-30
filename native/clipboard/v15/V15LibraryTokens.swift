@@ -426,10 +426,8 @@ enum V15LibTokens {
     static let sidebarButtonRadius: CGFloat = 9
     static let sidebarGlyphSize: CGFloat = 17
 
-    /// `.native-title .title-center`: centered `"剪贴板资料库"` 11px / weight 600 / +0.03em / var(--a-ink)
-    static let centerTitleText = "剪贴板资料库"
-    static let centerTitleFontSize: CGFloat = 11
-    static let centerTitleKern: CGFloat = 0.33 // 0.03em * 11pt
+    /// Window accessibility / Window-menu title (never rendered visually inside the titlebar)
+    static let windowTitle = "剪贴板资料库"
 
     /// `body[data-platform=mac] .window-actions` traffic lights (`order: -3; gap: 8px; margin-right: 5px`)
     static let lightDiameter: CGFloat = 12
@@ -894,12 +892,15 @@ enum V15LibraryGlyphs {
       ctx.strokePath()
 
     case .eye:
-      // Preview eye / Quick Look expand
-      ctx.move(to: CGPoint(x: 2.8, y: 12))
-      ctx.addCurve(to: CGPoint(x: 21.2, y: 12), control1: CGPoint(x: 6.2, y: 6.2), control2: CGPoint(x: 17.8, y: 6.2))
-      ctx.addCurve(to: CGPoint(x: 2.8, y: 12), control1: CGPoint(x: 17.8, y: 17.8), control2: CGPoint(x: 6.2, y: 17.8))
+      // Fixed Preview eye glyph (24×24 optical grid: outer almond + centered pupil circle)
+      ctx.move(to: CGPoint(x: 2.2, y: 12))
+      ctx.addCurve(to: CGPoint(x: 12, y: 5.2), control1: CGPoint(x: 4.9, y: 7.1), control2: CGPoint(x: 8.2, y: 5.2))
+      ctx.addCurve(to: CGPoint(x: 21.8, y: 12), control1: CGPoint(x: 15.8, y: 5.2), control2: CGPoint(x: 19.1, y: 7.1))
+      ctx.addCurve(to: CGPoint(x: 12, y: 18.8), control1: CGPoint(x: 19.1, y: 16.9), control2: CGPoint(x: 15.8, y: 18.8))
+      ctx.addCurve(to: CGPoint(x: 2.2, y: 12), control1: CGPoint(x: 8.2, y: 18.8), control2: CGPoint(x: 4.9, y: 16.9))
+      ctx.closePath()
       ctx.strokePath()
-      ctx.strokeEllipse(in: CGRect(x: 9.2, y: 9.2, width: 5.6, height: 5.6))
+      ctx.strokeEllipse(in: CGRect(x: 9, y: 9, width: 6, height: 6))
 
     case .pin:
       // V12 `paths.pin`

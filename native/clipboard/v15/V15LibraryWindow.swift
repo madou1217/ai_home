@@ -320,7 +320,7 @@ private struct V15PaneTrackAnimation {
 // MARK: - V15 Custom macOS Titlebar (.native-title under data-platform=mac)
 
 /// Non-interactive titlebar text field (`pointer-events: none`) so dragging or double-clicking
-/// over `"Lumen"` or `"剪贴板资料库"` passes straight through to `V15LibraryTitlebarView`.
+/// over `"Lumen"` passes straight through to `V15LibraryTitlebarView`.
 private final class V15TitlebarPassthroughLabel: NSTextField {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -661,10 +661,9 @@ private final class V15MacTrafficLightsView: NSView {
   }
 }
 
-/// Custom 48px macOS Library titlebar strictly matching `paste-lumen-v15.html` `.native-title` (`data-platform=mac`):
+/// Custom 48px macOS Library titlebar:
 /// - Visual order: traffic lights (`order: -3`, leftmost) → `"Lumen"` wordmark (no `.mark` square) → sidebar toggle (`28×28`, radius `9`)
-/// - Centered title: absolute-centered `"剪贴板资料库"` (`11px`, weight `600`, `var(--a-ink)`, pointer-events pass-through)
-/// - Right side: strictly empty (zero buttons)
+/// - Center & right side: strictly empty (no visible centered title text, zero right-side buttons)
 /// - Native drag via `window.performDrag(with:)` and macOS double-click zoom (`AppleActionOnDoubleClick`).
 private final class V15LibraryTitlebarView: NSView {
   override var isFlipped: Bool { true }
@@ -674,7 +673,6 @@ private final class V15LibraryTitlebarView: NSView {
   private let bottomBorderLayer = CALayer()
   private let trafficLightsView = V15MacTrafficLightsView()
   private let wordmarkLabel = V15TitlebarPassthroughLabel(labelWithString: "")
-  private let centerTitleLabel = V15TitlebarPassthroughLabel(labelWithString: "")
 
   let sidebarToggleButton = V15LibraryIconButton(
     glyph: .sidebarToggle,
@@ -711,7 +709,7 @@ private final class V15LibraryTitlebarView: NSView {
 
     layer?.addSublayer(bottomBorderLayer)
 
-    // DOM order: wordmark → sidebar toggle → centered title → window actions (flex `order: -3` places traffic lights leftmost)
+    // macOS titlebar keeps only: traffic lights (leftmost) → "Lumen" wordmark → sidebar toggle
     wordmarkLabel.isBordered = false
     wordmarkLabel.drawsBackground = false
     wordmarkLabel.isEditable = false
@@ -721,16 +719,6 @@ private final class V15LibraryTitlebarView: NSView {
     addSubview(wordmarkLabel)
 
     addSubview(sidebarToggleButton)
-
-    centerTitleLabel.isBordered = false
-    centerTitleLabel.drawsBackground = false
-    centerTitleLabel.isEditable = false
-    centerTitleLabel.isSelectable = false
-    centerTitleLabel.alignment = .center
-    centerTitleLabel.maximumNumberOfLines = 1
-    centerTitleLabel.lineBreakMode = .byTruncatingTail
-    addSubview(centerTitleLabel)
-
     addSubview(trafficLightsView)
 
     applyTheme(isDark: V15Motion.isDarkTheme)
@@ -783,20 +771,6 @@ private final class V15LibraryTitlebarView: NSView {
       width: btnS,
       height: btnS
     )
-
-    // 4. Centered title ("剪贴板资料库"): absolute centered at 50% width, clamped cleanly on very narrow windows
-    centerTitleLabel.sizeToFit()
-    let titleW = ceil(centerTitleLabel.frame.width)
-    let titleH = ceil(centerTitleLabel.frame.height)
-    let idealX = floor((bounds.width - titleW) * 0.5)
-    let safeX = max(sidebarToggleButton.frame.maxX + 12, idealX)
-    let clampedW = max(0, min(titleW, bounds.width - padH - safeX))
-    centerTitleLabel.frame = NSRect(
-      x: safeX,
-      y: floor((bounds.height - titleH) * 0.5),
-      width: clampedW,
-      height: titleH
-    )
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -837,15 +811,6 @@ private final class V15LibraryTitlebarView: NSView {
         ),
         .foregroundColor: p.ink,
         .kern: V15LibTokens.Titlebar.wordmarkKern
-      ]
-    )
-
-    centerTitleLabel.attributedStringValue = NSAttributedString(
-      string: V15LibTokens.Titlebar.centerTitleText,
-      attributes: [
-        .font: NSFont.systemFont(ofSize: V15LibTokens.Titlebar.centerTitleFontSize, weight: .semibold),
-        .foregroundColor: p.ink,
-        .kern: V15LibTokens.Titlebar.centerTitleKern
       ]
     )
 
@@ -946,7 +911,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     window = hostWindow
     super.init()
 
-    hostWindow.title = V15LibTokens.Titlebar.centerTitleText
+    hostWindow.title = V15LibTokens.Titlebar.windowTitle
     hostWindow.titleVisibility = .hidden
     hostWindow.titlebarAppearsTransparent = true
     hostWindow.titlebarSeparatorStyle = .none

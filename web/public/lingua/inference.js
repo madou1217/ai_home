@@ -52,7 +52,7 @@
   try{
    reset(25000);
    const res=await fetch(normalize(endpoint)+'/v1/chat/completions',{method:'POST',headers:{...headers(key,true),Accept:'text/event-stream'},body:JSON.stringify(request),signal:child.signal,cache:'no-store',redirect:'error'});
-   await check(res);if(!res.body)throw Error('服务没有返回流式响应');
+   await check(res);if(!res.body||!/^text\/event-stream(?:\s*;|$)/i.test(res.headers.get('content-type')||''))throw Error('当前模型未返回 SSE 流式响应，请切换支持流式输出的模型');
    reader=res.body.getReader();const decoder=new TextDecoder();let buffer='',output='',finished=false;
    onEvent({type:'start',from:p.source||'auto',to:p.target});
    function emit(block){

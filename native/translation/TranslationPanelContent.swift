@@ -584,13 +584,27 @@ final class TranslationTriggerButton: NSButton {
   override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
   override func draw(_ dirtyRect: NSRect) {
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      let shape = NSBezierPath(roundedRect: bounds.insetBy(dx:0.5,dy:0.5),xRadius:10,yRadius:10)
-      (isHighlighted || hovered ? TranslationPalette.tint : TranslationPalette.surface).setFill()
-      shape.fill()
-      TranslationPalette.line.setStroke(); shape.lineWidth = 1; shape.stroke()
-      let tile = NSRect(x:8,y:6,width:20,height:20)
-      TranslationPalette.tint.setFill()
-      NSBezierPath(roundedRect:tile,xRadius:6,yRadius:6).fill()
+      let dark = effectiveAppearance.bestMatch(from: [.darkAqua,.aqua]) == .darkAqua
+      let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      let shape = NSBezierPath(roundedRect: bounds.insetBy(dx:0.5,dy:0.5),xRadius:15.5,yRadius:15.5)
+      let hot = hovered && !isHighlighted
+      func rgb(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat((value >> 16) & 255)/255, green: CGFloat((value >> 8) & 255)/255, blue: CGFloat(value & 255)/255, alpha: solid ? 1 : alpha)
+      }
+      let top = dark ? rgb(hot ? 0x565167 : 0x454253,0.97) : rgb(0xffffff,0.98)
+      let bottom = dark ? rgb(isHighlighted ? 0x282334 : 0x302c40,0.96) : rgb(isHighlighted ? 0xe0d8f4 : hot ? 0xeee7fc : 0xeceaf5,0.96)
+      NSGradient(starting:top,ending:bottom)?.draw(in:shape,angle:-90)
+      (dark ? rgb(0xaca4c4,0.55) : rgb(0x9c90bd,0.46)).setStroke()
+      shape.lineWidth = 1; shape.stroke()
+      if !solid {
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        let sheen = NSBezierPath(roundedRect:NSRect(x:4,y:bounds.height-11,width:bounds.width-8,height:8),xRadius:4,yRadius:4)
+        NSGradient(starting:NSColor.white.withAlphaComponent(dark ? (hot ? 0.31 : 0.20) : 0.85),ending:NSColor.white.withAlphaComponent(0))?.draw(in:sheen,angle:-90)
+        NSGraphicsContext.restoreGraphicsState()
+      }
+      let inner = NSBezierPath(roundedRect:bounds.insetBy(dx:1.5,dy:1.5),xRadius:14.5,yRadius:14.5)
+      NSColor.white.withAlphaComponent(dark ? 0.10 : 0.65).setStroke(); inner.lineWidth = 0.75; inner.stroke()
       let path = NSBezierPath()
       path.lineWidth = 1.25; path.lineCapStyle = .round; path.lineJoinStyle = .round
       // Translation glyph; native coordinate system is bottom-up.
@@ -600,8 +614,9 @@ final class TranslationTriggerButton: NSButton {
       path.move(to:NSPoint(x:19,y:21));path.curve(to:NSPoint(x:12,y:13),controlPoint1:NSPoint(x:19,y:17),controlPoint2:NSPoint(x:15,y:14))
       path.move(to:NSPoint(x:19,y:10));path.line(to:NSPoint(x:23,y:19));path.line(to:NSPoint(x:26,y:10))
       path.move(to:NSPoint(x:20.5,y:13));path.line(to:NSPoint(x:25,y:13))
-      TranslationPalette.accent.setStroke();path.stroke()
-      let title = NSAttributedString(string:"翻译",attributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium),.foregroundColor:TranslationPalette.accent])
+      let ink = dark ? rgb(0xd8caff) : rgb(0x58429b)
+      ink.setStroke();path.stroke()
+      let title = NSAttributedString(string:"翻译",attributes:[.font:NSFont.systemFont(ofSize:13,weight:.medium),.foregroundColor:ink])
       title.draw(at:NSPoint(x:34,y:(bounds.height-title.size().height)/2))
     }
   }
@@ -699,6 +714,8 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
   var onInvoke: ((String,[String:Any]) -> Any)?
   var onFailure: (() -> Void)?
   private var loaded = false
+  private var refreshPending = false
+  private var refreshInFlight = false
 
   static func make() -> TranslationQuickWebView? {
     let bundled = Bundle.main.resourceURL?.appendingPathComponent("lingua-quick",isDirectory:true)
@@ -737,7 +754,18 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
   required init?(coder: NSCoder) { nil }
   deinit { webView.configuration.userContentController.removeScriptMessageHandler(forName:"linguaQuick",contentWorld:.page) }
   func refresh() {
-    if loaded { webView.evaluateJavaScript("window.LinguaQuick?.refresh()") { _,_ in } }
+    refreshPending = true
+    guard loaded, !refreshInFlight else { return }
+    refreshInFlight = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+      guard let self else { return }
+      self.refreshPending = false
+      self.webView.evaluateJavaScript("window.LinguaQuick?.refresh()") { [weak self] _,_ in
+        guard let self else { return }
+        self.refreshInFlight = false
+        if self.refreshPending { self.refresh() }
+      }
+    }
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true; refresh() }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { onFailure?() }

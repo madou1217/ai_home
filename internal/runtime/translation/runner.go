@@ -419,14 +419,18 @@ func defaultExecuteRoute(opts RunOptions) ExecuteRouteFunc {
 			}
 			sessionKey += ":" + input.Route.Model + hedgeSuffix
 			return ExecuteGatewayStream(ctx, opts.Gateway, GatewayStreamInput{
-				Model:      input.Route.Model,
-				Provider:   provider,
-				SessionKey: sessionKey,
-				MaxTokens:  input.MaxTokens,
-				Messages:   input.Messages,
+				RequireStreaming: input.Operation == "selection",
+				Model:            input.Route.Model,
+				Provider:         provider,
+				SessionKey:       sessionKey,
+				MaxTokens:        input.MaxTokens,
+				Messages:         input.Messages,
 			}, emit)
 		}
 
+		if input.Operation == "selection" {
+			return adapterFailure("translation_stream_required", "划词翻译需要支持 SSE 的推理模型，请选择 AIH 网关模型", 0, true)
+		}
 		cfg := map[string]string{}
 		if desc, ok := FindProviderDescriptor(input.Descriptor.ID); ok {
 			if loaded, err := ReadProviderConfig(ctx, opts.DatabasePath, desc); err == nil {

@@ -38,11 +38,12 @@ type GatewayConfig struct {
 
 // GatewayStreamInput 描述单次发往 AIH 网关的请求载荷。
 type GatewayStreamInput struct {
-	Model      string
-	Provider   string
-	SessionKey string
-	MaxTokens  int
-	Messages   []ChatMessage
+	RequireStreaming bool
+	Model            string
+	Provider         string
+	SessionKey       string
+	MaxTokens        int
+	Messages         []ChatMessage
 }
 
 // ResolveGatewayCompletionsURL 计算本机网关 `/v1/chat/completions` 地址。
@@ -171,6 +172,9 @@ func ExecuteGatewayStream(
 
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if !strings.Contains(contentType, "text/event-stream") {
+		if input.RequireStreaming {
+			return adapterFailure("translation_stream_required", "当前模型未返回 SSE 流式响应，请切换支持流式输出的模型", 0, true)
+		}
 		rawJSON, err := io.ReadAll(io.LimitReader(resp.Body, MaxAdapterResponseBytes+1))
 		if err != nil || len(rawJSON) > MaxAdapterResponseBytes {
 			return adapterFailure("translation_empty_output", "上游没有返回译文", 0, true)

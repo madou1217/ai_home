@@ -1,4 +1,4 @@
-/* V3 interaction controller. The native request and window state remain authoritative. */
+/* V4.1 interaction controller. The native request and window state remain authoritative. */
 (()=>{
  function mount({root=document,appearanceRoot=document.documentElement,invoke,fontsReady=()=>window.LinguaFontsReady?.(),browser=false,onDispose=()=>{}}){
  const $=id=>root.getElementById(id),surface=$('surface'),life=new AbortController(),listen=(el,event,fn)=>el.addEventListener(event,fn,{signal:life.signal});
@@ -26,8 +26,12 @@
   $('original').hidden=!s.source||mode==='result';$('original').classList.toggle('only',mode==='source');put($('original'),s.source||'');
   const result=$('result'),content=$('content'),nearBottom=content.scrollHeight-content.scrollTop-content.clientHeight<24;
   result.hidden=mode==='source'||failure;result.style.fontSize=Math.max(12,Math.min(20,s.font||17))+'px';
-  put(result,s.output||(busy?'正在翻译…':s.status==='cancelled'?'已停止':''));
-  result.classList.toggle('empty',!s.output);result.classList.toggle('streaming',busy&&!!s.output);if(busy&&nearBottom)content.scrollTop=content.scrollHeight;
+  const display=s.output||(busy?(s.status==='loading'?'正在连接…':'等待首段译文…'):s.status==='cancelled'?'已停止':'');
+  if(result.textContent!==display){
+   if(s.output&&result.firstChild?.nodeType===3&&result.childNodes.length===1&&display.startsWith(result.textContent))result.firstChild.appendData(display.slice(result.textContent.length));
+   else put(result,display);
+  }
+  result.classList.toggle('empty',!s.output);result.classList.toggle('streaming',busy&&!!s.output);if(nearBottom&&s.output)content.scrollTop=content.scrollHeight;
   $('error').hidden=!failure;
   if(failure){
    $('errorIcon').innerHTML=icon(permission?'shield':'network');put($('errorTitle'),confirmation?'确认目标语言':permission?'需要辅助功能权限':s.source?'暂时无法完成翻译':'无法读取选区');
@@ -36,7 +40,7 @@
   put($('message'),failure?'':s.message||'');
   put($('status'),({loading:'正在连接',streaming:'正在翻译',done:'已完成',error:'未完成',cancelled:'已停止',confirmation:'待确认'})[s.status]||'');
   $('dot').className='dot '+(busy?'busy':s.status);$('stop').hidden=!busy;$('retry').hidden=busy||!s.source||failure||!['error','cancelled'].includes(s.status);
-  $('replace').hidden=!s.canReplace;$('replace').disabled=!s.output||busy;put($('replace'),s.replacementApplied?'撤回替换':'替换');$('settings').hidden=!s.canSettings;$('history').hidden=!s.canHistory;$('copy').disabled=!s.output;$('speak').disabled=!s.output||!('speechSynthesis'in window);
+  $('replace').hidden=!s.canReplace;$('replace').disabled=!s.output||busy;put($('replace'),s.replacementApplied?'撤回替换':'替换');$('settings').hidden=!s.canSettings;$('history').hidden=!s.canHistory;$('copy').disabled=busy||!s.output;$('speak').disabled=busy||!s.output||!('speechSynthesis'in window);
   root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===mode)));
  }
  function apply(s){
@@ -48,7 +52,7 @@
   if(changed){const revision=s.revision;surface.classList.add('steady');{
     let shown=false;const present=()=>{if(disposed||shown||state?.revision!==revision||closing===revision)return;shown=true;invoke('quick_present',{revision}).then(()=>{if(state?.revision===revision&&closing!==revision&&!wasOpen){surface.classList.remove('steady','exit');surface.classList.add('enter');}}).catch(report);};void Promise.resolve(fontsReady()).then(()=>{requestAnimationFrame(present);setTimeout(present,160);});
   }surface.classList.remove('exit');}
-  if(['loading','streaming'].includes(s.status))timer=setTimeout(refresh,65);
+  if(['loading','streaming'].includes(s.status))timer=setTimeout(refresh,50);
  }
  function report(e){if(!disposed)put($('message'),String(e?.message||e));}
  async function refresh(){

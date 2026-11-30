@@ -58,7 +58,7 @@ async function translate(message,sender,onEvent=()=>{},externalSignal){
   if(op==='selection'&&typeof message.model==='string'&&message.model.length<=512&&message.model.trim())conn.model=message.model;
   if(!conn.model)throw Error('请在模型服务中选择翻译模型');
   const body={text,source,target,targetPolicy:'explicit',operation:op,glossary:glossary.filter(t=>t.on&&typeof t.src==='string'&&typeof t.out==='string'&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+selectedTarget))).map(t=>({source:t.src,target:t.out})).slice(0,100)};
-  const cacheKey=c.cache?await digest(JSON.stringify([conn.endpoint,conn.key,conn.model,body])):'';
+  const cacheKey=c.cache&&op!=='selection'?await digest(JSON.stringify([conn.endpoint,conn.key,conn.model,body])):'';
   const hit=cacheKey&&memory.get(cacheKey);if(hit?.expires>Date.now())return {text:hit.text,cached:true};
   const prefix=sender.tab?String(sender.tab.id)+':': 'extension:';
   const id=prefix+String(message.id||crypto.randomUUID()).slice(0,80);

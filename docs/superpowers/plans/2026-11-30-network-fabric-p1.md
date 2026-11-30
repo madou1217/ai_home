@@ -46,3 +46,5 @@ P4 Server 显式常驻 TCP Health Manager 与 start/stop/snapshot 已实现，�
 WebUI LAN 发现、Health start/stop、Clipboard 显式选择与目的节点/端点绑定确认完成；真实 Chrome/Server 9+1 PASS。完整前端构建与跨设备、图片文件同步、Overlay 自动 resolver、P2P 协调/Relay/QoS 仍开放。
 
 P3 自主协调器及受控 opaque relay 真实三进程 9 PASS；UDP 公网候选、打洞、QUIC、Server 生命周期和 AWS 跨设备部署仍开放。
+
+P3 QUIC UDP endpoint adapter 与真实 Mac 双节点 mTLS probe 8 PASS；STUN、同 socket NAT 打洞、公网候选交换及跨设备待完成。

@@ -128,3 +128,7 @@
 - 新增 fabric-relay 独立服务授权与 RelayTransport。协调节点与两端使用既有设备 mTLS，各端必须明确受协调器准入、信任协调器及业务对端。双方主动建立外层 TLS，由 coordinator 按已认证 source/target/service 精确配对 dial/accept；仅 fabric-probe，不能指定任意主机转发，业务字节通过内层独立 Fabric mTLS。协调器可见节点/服务/连接元数据与内层 TLS 握手，不获取业务明文；不声称隐藏流量元数据。
 - 限制 32 个连接、16 个待配对、20 秒 rendezvous、120 秒会话时限；退出关闭监听并等待 workers。CLI relay-serve / relay-listen / path-add-relay / probe-relay；默认 loopback，明确 flag 才允许非 loopback listener；receiver 单次主动连接，不需入站监听。协调器 ID 每次显式指定且 TLS pin 校验；路径仍属 peer-relay，不等于直连或 NAT 穿透。未接入 Server 常驻 relay 或实际 AWS。
 - 真实隔离 CLI 四身份（含未准入节点）、三进程数据面、实际双向 TLS challenge、授权拒绝与释放，共 9 PASS（relay-probe.log）；完整 CLI build 和 Go Vet 通过。无独立 reviewer，scoped self-review/plan-check。未部署、未推送。
+
+## P3 QUIC UDP 数据面
+- 采用 quic-go v0.66.0，Go module 依赖 crypto/net/sys/term/text 同步升级，未使用自研可靠 UDP。独立 QUIC TLS1.3 ALPN、双端节点公钥与 probe scope 校验，无 0-RTT；实际 QUIC stream 再承载 Fabric mTLS，确认内外身份一致。监听使用 UDP、地址验证 Retry、16 已认证工作槽及单流、握手/空闲/读写预算；默认 loopback，非 loopback 需显式 flag。当前只开放 fabric-probe。
+- CLI quic-listen / path-add-quic / probe-quic；quic-endpoint 明确仅证明实际认证 UDP/QUIC 端点，不冒充 direct-p2p 或 NAT hole punching。首次实际 probe 因 policy mode 白名单遗漏拒绝（quic-probe.log），修复后实际 Mac en1 私有 IP、无同端口 TCP、正向认证挑战、非法模式、未授权源、错误设备 pin、撤销和退出 8 PASS（quic-probe-retry.log）。完整 CLI/Server build 及 core/network/Fabric/host/cmd vet 通过，尚未完成公网/跨物理设备、STUN、NAT、Server 常驻 QUIC 或依赖全仓回归。无独立 reviewer，self-review/plan-check；未部署、未推送。

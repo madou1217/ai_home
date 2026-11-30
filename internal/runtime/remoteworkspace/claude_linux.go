@@ -23,10 +23,12 @@ import (
 
 // NativeClaudeConfig uses an already-authorized dedicated account.
 // Restricted mode is application policy, not an adversarial OS sandbox.
-// Each prompt is an independent, non-persistent Claude CLI invocation.
+// Default ephemeral; optional exact native session persistence.
 type NativeClaudeConfig struct {
 	Workspace, Mountpoint, AccountHome, Binary, Helper, Model, ExecStateDir string
 	RecoverJobs                                                             bool
+	SessionID                                                               string
+	ResumeSession                                                           bool
 	Approve                                                                 Approve
 	Output, Diagnostics                                                     io.Writer
 }
@@ -40,6 +42,9 @@ func (a claudeAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	c := a.cfg
+	if (c.SessionID != "" && !validLaunchID(c.SessionID)) || (c.ResumeSession && c.SessionID == "") {
+		return errors.New("explicit canonical Claude session UUID required")
+	}
 	if !filepath.IsAbs(c.AccountHome) || !filepath.IsAbs(c.Binary) || !filepath.IsAbs(c.Helper) || !safePiName(c.Model) || c.Output == nil || c.Diagnostics == nil || c.ExecStateDir == "" {
 		return errors.New("explicit Claude executable, helper, authorized profile, model and execution state required")
 	}
@@ -88,7 +93,15 @@ func (a claudeAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHa
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	return &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, cfg: a.cfg}, nil
+	s := &claudeSession{ctx: lifetime, cancel: cancel, host: w.Terminals(), root: w.Root(), home: home, binary: binary, helper: helper, cfg: a.cfg}
+	if a.cfg.SessionID != "" {
+		s.persistence, err = openClaudeSessionStore(w, a.cfg, home, binary, helper)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 type ClaudeSession struct {
@@ -123,6 +136,7 @@ type claudeSession struct {
 	ctx                        context.Context
 	cancel                     context.CancelFunc
 	host                       *AuthorityTerminalHost
+	persistence                *claudeSessionStore
 	root, home, binary, helper string
 	cfg                        NativeClaudeConfig
 	mu                         sync.Mutex
@@ -131,12 +145,14 @@ type claudeSession struct {
 }
 type claudeRecord struct {
 	Type, Subtype, Cwd, Model string
+	RuntimeVersion            string `json:"claude_code_version"`
 	// Claude uses snake_case for these wire properties.
 	Session    string `json:"session_id"`
 	Tools      []string
 	MCPServers []struct{ Name, Status string } `json:"mcp_servers"`
 	IsError    bool                            `json:"is_error"`
 	Message    struct {
+		ID      string
 		Content []struct{ Type, Text, Name string }
 	}
 }
@@ -162,6 +178,32 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	turn, cancel := scopedPTYContext(ctx, s.ctx)
 	defer cancel()
 	id := uuid.NewString()
+	version, resolvedModel, lastMessage := "", "", ""
+	if s.persistence != nil {
+		id = s.persistence.record.ID
+		if err := s.persistence.begin(); err != nil {
+			return err
+		}
+		// Registered before bridge/process cleanup so the manifest commits
+		// only after both have settled and the direct child exited.
+		defer func() {
+			if retErr != nil {
+				return
+			}
+			if ctx.Err() != nil || s.ctx.Err() != nil {
+				retErr = errors.New("Claude turn interrupted before checkpoint")
+				return
+			}
+			s.host.mu.Lock()
+			clean := !s.host.ownershipFailed && len(s.host.pending) == 0 && len(s.host.terminals) == 0
+			s.host.mu.Unlock()
+			if !clean {
+				retErr = errors.New("Claude authority jobs not settled")
+				return
+			}
+			retErr = s.persistence.settle(version, resolvedModel, lastMessage, text)
+		}()
+	}
 	// Per-turn socket and config, never reuse a previous helper endpoint.
 	gate := make(chan struct{})
 	bridge, err := newCommandBridge(turn, s.root, "", s.host, nil, true, gate)
@@ -186,7 +228,14 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 	// Restricted mode confines native file tools to working directories
 	// and certain Claude-owned files. Managed policy still applies.
 	// No project MCP or Bash, and no ambient management credentials.
-	args := []string{"--print", "--restricted", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--no-session-persistence", "--session-id", id, "--model", s.cfg.Model, "--tools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", claudeShellTool, "--strict-mcp-config", "--mcp-config", config, "--disable-slash-commands", "--append-system-prompt", "This workspace is mounted from its authority. Use native file tools only inside the workspace. Use mcp__aih_authority__shell for all commands, with relative paths. No local Bash. Every authority command requires human approval."}
+	args := []string{"--print", "--restricted", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--model", s.cfg.Model, "--tools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash", "--permission-mode", "dontAsk", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", claudeShellTool, "--strict-mcp-config", "--mcp-config", config, "--disable-slash-commands", "--append-system-prompt", "This workspace is mounted from its authority. Use native file tools only inside the workspace. Use mcp__aih_authority__shell for all commands, with relative paths. No local Bash. Every authority command requires human approval."}
+	if s.persistence == nil {
+		args = append(args, "--no-session-persistence", "--session-id", id)
+	} else if s.persistence.record.Turns == 0 {
+		args = append(args, "--session-id", id)
+	} else {
+		args = append(args, "--resume", id)
+	}
 	// A final -- prevents a variadic CLI option from consuming stdin mode.
 	args = append(args, "--")
 	cmd := exec.CommandContext(turn, s.binary, args...)
@@ -248,11 +297,24 @@ func (s *claudeSession) prompt(ctx context.Context, text string) (retErr error) 
 			if !seenShell || !connected {
 				return errors.New("Claude authority tool unavailable")
 			}
+			if s.persistence != nil {
+				prior := s.persistence.record
+				if !validCodexID(r.RuntimeVersion) || !validCodexID(r.Model) || (prior.Turns > 0 && (prior.RuntimeVersion != r.RuntimeVersion || prior.ResolvedModel != r.Model)) {
+					return errors.New("Claude runtime or resolved model differs")
+				}
+				version, resolvedModel = r.RuntimeVersion, r.Model
+			}
 			initOK = true
 			close(gate)
 		case r.Type == "assistant":
 			if !initOK {
 				return errors.New("Claude assistant before initialization")
+			}
+			if s.persistence != nil {
+				if !validCodexID(r.Message.ID) || r.Message.ID == s.persistence.record.LastMessage {
+					return errors.New("Claude assistant message replay or identity missing")
+				}
+				lastMessage = r.Message.ID
 			}
 			for _, part := range r.Message.Content {
 				if part.Type == "tool_use" && !allowed[part.Name] {
@@ -284,7 +346,9 @@ func (s *claudeSession) Close() error {
 		s.cancel()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-
+		if s.persistence != nil {
+			s.closeErr = errors.Join(s.closeErr, s.persistence.Close())
+		}
 	})
 	return s.closeErr
 }

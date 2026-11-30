@@ -119,6 +119,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	codexSession := fs.String("codex-session-id", "", "explicit persistent Codex controller UUID")
 	codexResume := fs.Bool("codex-resume", false, "resume only exact committed Codex thread")
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
+	claudeSession := fs.String("claude-session-id", "", "explicit persistent Claude session UUID")
+	claudeResume := fs.Bool("claude-resume", false, "resume only exact committed Claude history")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
 	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
 	piSession := fs.String("pi-session-id", "", "explicit persistent Pi session UUID")
@@ -160,11 +162,14 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("Pi executable, provider and session flags require --harness pi")
 	}
 	if *harness == "claude" {
+		if *claudeResume && *claudeSession == "" {
+			return errors.New("--claude-resume requires --claude-session-id")
+		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || !filepath.IsAbs(*claudeBinary) || !filepath.IsAbs(*helper) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
 			return errors.New("Claude restricted adapter requires explicit executable, bridge helper, model, account and mount; AGY-only flags unsupported")
 		}
-	} else if *claudeBinary != "" {
-		return errors.New("--claude requires --harness claude")
+	} else if *claudeBinary != "" || *claudeSession != "" || *claudeResume {
+		return errors.New("Claude executable and session flags require --harness claude")
 	}
 	if *harness == "codex" {
 		if *codexResume && *codexSession == "" {
@@ -298,7 +303,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativeClaude(runCtx, client, remoteworkspace.NativeClaudeConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *claudeBinary, Helper: *helper, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		session, err := remoteworkspace.StartNativeClaude(runCtx, client, remoteworkspace.NativeClaudeConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *claudeBinary, Helper: *helper, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *claudeSession, ResumeSession: *claudeResume, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
 		if err != nil {
 			return err
 		}
@@ -306,7 +311,11 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			retErr = errors.Join(retErr, session.Close())
 			printNativeMountStats(runtime.stderr, session.Watch)
 		}()
-		fmt.Fprintln(runtime.stderr, "Native Claude restricted CLI (independent non-persistent turns); type /exit to close.")
+		if *claudeSession == "" {
+			fmt.Fprintln(runtime.stderr, "Native Claude restricted CLI (independent non-persistent turns); type /exit to close.")
+		} else {
+			fmt.Fprintf(runtime.stderr, "Native Claude persistent session %s; type /exit to close.\n", *claudeSession)
+		}
 		for {
 			prompt, err := tty.ask(session.Context(), "\nclaude> ")
 			if errors.Is(err, io.EOF) || runCtx.Err() != nil {

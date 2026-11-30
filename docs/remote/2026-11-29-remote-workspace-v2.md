@@ -2176,3 +2176,54 @@ Public main is not asserted identical to installed version.
 Four builds passed on shared tree b1b521b8. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1612Z/codex-session-final-build.log`.
 Scoped self-review and compilation fallback.
+
+### 2026-11-30 — native committed Claude session persistence
+
+Optional --claude-session-id UUID creates a native persistent session;
+--claude-resume requires the same UUID and a previously committed turn.
+Default retains independent ephemeral invocations. The installed Mac
+Claude Code 2.1.332 --help confirms --session-id, --resume, restricted
+mode, strict MCP config and no-session-persistence. Use --session-id
+only on creation; subsequent turns use --resume UUID with the same
+restricted tool policy and fresh private per-turn MCP bridge. No
+--continue, title search, automatic replay, imported history or account
+migration. The remote command gate stays closed until session identity,
+tool inventory, MCP server and persistent runtime/model checks pass.
+
+Private controller manifest under existing execution owner lock;
+additional cooperating profile-local exclusive flock. Bind workspace,
+connector, root, exec journal, mount, account, executable and helper
+paths, configured model, resolved model, runtime version and adapter
+policy identifier. Require private local profile/state; reject common
+network/FUSE types and changed profile directory identity. Search
+only for the exact UUID filename in bounded dedicated profile project
+directories; reject existing UUID for creation, symlink/ambiguous
+paths, nonregular or multiply linked transcript. No other account
+history was read. Publish dirty intent before every prompt. Successful
+result, direct child exit, drained per-turn MCP bridge and no pending
+or active authority jobs must precede commit. Require exact current
+prompt in new native user records, last assistant message ID matching
+the stream, no pending final tool use, session/cwd/version identity,
+complete JSONL and exact prior byte prefix. Fsync file and containing
+directories before atomic manifest publication. History SHA-256,
+size and completed turn count are verified on subsequent use.
+Unknown completion leaves dirty record and transcript for review;
+no repair, retry or history replay.
+
+Conservative compatibility boundary: native Claude transcript layout,
+user message serialization, assistant IDs, runtime metadata and
+append-only behavior still require actual Linux CLI acceptance. The
+implementation refuses rewritten/compacted history, sidechains,
+version/model changes, unsupported record forms, empty or dirty
+sessions. 64 MiB file and 8 MiB line limit; O(history size) verification.
+A clean empty session cannot be resumed. Profile lock coordinates
+cooperating persistent controllers only, not arbitrary Claude CLI
+processes. Restricted mode and init observation are not an OS sandbox
+or proof that all native file actions are gated before prompt
+processing. No credential copy, inference, functional test, deployment
+or soak performed. Scoped self-review and compilation fallback;
+independent reviewer unavailable.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper builds passed at shared tree 89da76b1. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1618Z/claude-session-final-build.log`.

@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 const root=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(root,'..');
-const shared=['index.html','studio.css','controls.css','workspace.css','studio.js','actions.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
+const shared=['index.html','studio.css','controls.css','workspace.css','interaction.css','studio.js','actions.js','inference.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
 const publish=process.argv.includes('--publish-web');
 async function copy(dir,files,source){
   await mkdir(dir,{recursive:true});
@@ -18,7 +18,7 @@ await writeFile(desktopIndex,(await readFile(desktopIndex,'utf8')).replace('<htm
 const extension=(await readdir(join(root,'extension'))).filter(n=>/\.(html|css|js|json|svg|png)$/.test(n));
 for(const target of ['extension','firefox'])await copy(join(root,'dist',target),extension,join(root,'extension'));
 const ffManifest=JSON.parse(await readFile(join(root,'dist/firefox/manifest.json'),'utf8'));
-ffManifest.background={scripts:['background.js']};
+ffManifest.background={scripts:['inference.js','background.js']};
 ffManifest.browser_specific_settings={gecko:{id:'lingua@aihome.local',strict_min_version:'128.0'}};
 await writeFile(join(root,'dist/firefox/manifest.json'),JSON.stringify(ffManifest,null,2)+'\n');
 if(publish){

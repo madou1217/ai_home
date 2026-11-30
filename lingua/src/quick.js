@@ -16,7 +16,7 @@
   const s=state;if(!s?.visible)return;
   const busy=['loading','streaming'].includes(s.status),failure=s.status==='error'&&!s.output,permission=failure&&!s.source&&s.permission==='required';
   label($('from'),labels[s.from]||s.from||labels.auto);label($('to'),labels[s.target]||s.target);
-  label($('model'),s.model||'AIH · 自动');
+  label($('model'),s.model||(s.defaultModel?'默认 · '+s.defaultModel:'请选择模型'));
   $('from').disabled=$('to').disabled=$('model').disabled=!s.source;
   surface.classList.toggle('expanded',!!s.expanded);$('advanced').inert=!s.expanded;
   $('expand').setAttribute('aria-expanded',String(!!s.expanded));$('expand').setAttribute('aria-label',s.expanded?'收起':'展开');$('expand').innerHTML=icon(s.expanded?'collapse':'expand');
@@ -76,7 +76,7 @@
  const languageOptions=Object.entries(labels).map(([id,label])=>({id,label}));
  $('from').onclick=()=>openMenu($('from'),languageOptions,state.from,item=>command('quick_choose',{choice:{from:item.id}}));
  $('to').onclick=()=>openMenu($('to'),languageOptions.filter(x=>x.id!=='auto'),state.target,item=>command('quick_choose',{choice:{target:item.id}}));
- $('model').onclick=()=>{const options=[{id:'',label:'AIH · 自动',model:'',provider:''},...(state.models||[]).map(m=>({...m,id:JSON.stringify([m.model,m.provider]),label:m.model+(m.label?' · '+m.label:'')}))];openMenu($('model'),options,state.model?JSON.stringify([state.model,state.provider]):'',item=>command('quick_choose',{choice:{model:item.model,provider:item.provider}}));};
+ $('model').onclick=()=>{const options=[{id:'',label:state.defaultModel?'默认 · '+state.defaultModel:'默认模型',model:'',provider:''},...(state.models||[]).map(m=>({...m,id:JSON.stringify([m.model,m.provider]),label:m.model+(m.label?' · '+m.label:'')}))];openMenu($('model'),options,state.model?JSON.stringify([state.model,state.provider]):'',item=>command('quick_choose',{choice:{model:item.model,provider:item.provider}}));};
  $('pin').onclick=()=>command('quick_pin',{pinned:!state.pinned});
  $('expand').onclick=async()=>{if(layoutBusy||!state?.visible)return;layoutBusy=true;menuClose();const rev=state.revision,expanded=!state.expanded;try{if(!expanded){surface.classList.remove('expanded');$('advanced').inert=true;const ms=document.documentElement.dataset.motion==='off'?0:document.documentElement.dataset.motion==='reduced'?90:220;if(ms)await new Promise(r=>setTimeout(r,ms));}if(state.revision===rev)await command('quick_layout',{expanded});}finally{layoutBusy=false;}};
  $('drag').addEventListener('pointerdown',e=>{if(e.button===0&&!e.target.closest('button'))invoke('quick_drag').catch(report);});

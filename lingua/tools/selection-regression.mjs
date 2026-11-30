@@ -12,11 +12,13 @@ const server=createServer(async(req,res)=>{
  if(req.url==='/fixture'){
   res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html><body style="font:20px Arial;padding:100px"><p id="selection">Good design makes a complex experience feel simple.</p><form><input type="text" value="Private form data"></form><p id="other">Another selectable sentence.</p></body></html>');return;
  }
- if(req.url?.endsWith('/stream')){
-  let body='';for await(const chunk of req)body+=chunk;const p=JSON.parse(body);requests.push({text:p.text,target:p.target,operation:p.operation});
-  res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: '+JSON.stringify({type:'start',from:'en',to:p.target})+'\n\n');res.write('data: '+JSON.stringify({type:'delta',content:'测试译文'})+'\n\n');res.end('data: '+JSON.stringify({type:'done',text:'测试译文'})+'\n\n');return;
+ if(req.url==='/favicon.ico'){res.writeHead(204).end();return;}
+ if(req.headers.authorization!=='Bearer fixture-only-key'){res.writeHead(401).end('{}');return;}
+ if(req.url==='/v1/chat/completions'){
+  let body='';for await(const chunk of req)body+=chunk;const p=JSON.parse(body);requests.push({text:p.messages?.[1]?.content,target:p.messages?.[0]?.content?.includes('Japanese')?'ja':'other',model:p.model,path:req.url});
+  res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: '+JSON.stringify({choices:[{index:0,delta:{content:'测试译文'}}]})+'\n\n');res.end('data: '+JSON.stringify({choices:[{index:0,delta:{},finish_reason:'stop'}]})+'\n\n'+'data: [DONE]\n\n');return;
  }
- res.setHeader('Content-Type','application/json');res.end(JSON.stringify({models:[],providers:[],settings:{routes:[]}}));
+ if(req.url==='/v1/models'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({object:'list',data:[{id:'fixture-model',owned_by:'Fixture'}]}));return;}res.writeHead(404).end('{}');
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const endpoint='http://127.0.0.1:'+server.address().port;
 const profile=await mkdtemp(join(tmpdir(),'lingua-selection-'));
@@ -25,13 +27,13 @@ try{
  ctx=await chromium.launchPersistentContext(profile,{headless:true,executablePath:process.env.LINGUA_BROWSER||undefined,args:['--disable-extensions-except='+ext,'--load-extension='+ext]});
  let sw=ctx.serviceWorkers()[0];if(!sw)sw=await ctx.waitForEvent('serviceworker',{timeout:10000});
  const id=new URL(sw.url()).host;
- await sw.evaluate(async endpoint=>{await chrome.storage.local.set({linguaConnection:{endpoint,key:'fixture-only-key'}})},endpoint);
+ await sw.evaluate(async endpoint=>{await chrome.storage.local.set({linguaApiConnection:{endpoint,apiKey:'fixture-only-key',model:'fixture-model'}})},endpoint);
  const opt=await ctx.newPage();await opt.setViewportSize({width:1200,height:850});opt.on('pageerror',e=>errors.push(e.message));
  await opt.goto('chrome-extension://'+id+'/index.html');await opt.locator('#page h1').waitFor();await opt.waitForTimeout(500);
  check('browser installation and connection center',await opt.locator('#page h1').textContent()==='浏览器扩展'&&await opt.locator('#pairingCode').isVisible());
  const imported={kind:'lingua-profile',version:1,endpoint,config:{selection:true,selectionTrigger:'选中文字后显示按钮',selectionDelay:0,selectionTarget:'日本語',selectionOriginal:true,selectionFont:16,selectionPosition:'优先上方',selectionContext:true,selectionMax:5000},rules:[],glossary:[],theme:'light',motion:'off'};
  await opt.locator('#pairingCode').fill(JSON.stringify(imported));await opt.locator('[data-workspace=import]').click();await opt.waitForTimeout(600);
- const stored=await sw.evaluate(async()=>{const p=await chrome.storage.local.get(['linguaPreferences','linguaConnection']);return {target:p.linguaPreferences.config.selectionTarget,kept:p.linguaConnection.key==='fixture-only-key'};});
+ const stored=await sw.evaluate(async()=>{const p=await chrome.storage.local.get(['linguaPreferences','linguaApiConnection']);return {target:p.linguaPreferences.config.selectionTarget,kept:p.linguaApiConnection.apiKey==='fixture-only-key'};});
  check('profile import and same-server credential preservation',stored.target==='日本語'&&stored.kept,stored);
  check('no duplicate selection tab',await opt.locator('.tabs button').filter({hasText:/划词/}).count()===0);
  await opt.locator('.nav[data-page=selection]').click();await opt.waitForTimeout(350);
@@ -41,7 +43,7 @@ try{
  await opt.getByRole('spinbutton',{name:'触发延迟 (ms)'}).fill('150');await opt.getByRole('spinbutton',{name:'触发延迟 (ms)'}).press('Tab');await opt.waitForTimeout(300);
  check('advanced remains expanded after edit',await opt.locator('.selection-advanced').getAttribute('open')!==null);
  await opt.locator('[data-workspace=sample]').click();await opt.waitForFunction(()=>document.querySelector('.selection-output')?.textContent==='测试译文',{},{timeout:10000});
- check('selection preview uses actual transport',requests.some(r=>r.target==='ja'&&r.operation==='selection'));
+ check('selection preview uses actual transport',requests.some(r=>r.target==='ja'&&r.model==='fixture-model'&&r.path==='/v1/chat/completions'));
  await opt.screenshot({path:join(evidence,'selection-workspace.png')});
  const tab=await ctx.newPage();await tab.setViewportSize({width:1000,height:700});tab.on('pageerror',e=>errors.push(e.message));await tab.goto(endpoint+'/fixture');await tab.waitForSelector('[data-lingua-ui]',{state:'attached'});
  const cdp=await ctx.newCDPSession(tab);

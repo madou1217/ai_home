@@ -5,3 +5,9 @@
 @keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes back-out{to{opacity:0}}
 
 #selection{margin-bottom:7px}\n
+:root{--popup-hover:color-mix(in srgb,var(--ink) 5%,var(--surface));--popup-primary-hover:color-mix(in srgb,var(--accent) 92%,#000)}
+.primary:not(:disabled):hover{background:var(--popup-primary-hover);color:#fff}
+.secondary:not(:disabled):hover{background:var(--popup-hover);color:var(--ink)}
+button:disabled:hover{filter:none;transform:none}
+button:not(:disabled):active{transform:scale(.985)}
+:root[data-motion=reduced] button:active,:root[data-motion=off] button:active{transform:none}

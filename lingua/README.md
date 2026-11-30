@@ -1,6 +1,6 @@
 # Lingua — independent clients
 
-This package is the new client implementation. The V2.0 reference is in ../docs/design/lingua-v2.html. The only existing AI Home dependency is the server translation API under /v0/webui/translation/. No historical client UI modules are imported.
+This package is the new client implementation. The V2.0 reference is in ../docs/design/lingua-v2.html. Lingua connects to the standard inference API (/v1/models and /v1/chat/completions) with an ordinary API Key, never the management API. No historical client UI modules are imported.
 
 ## Build and open
 ```sh
@@ -45,3 +45,18 @@ Regression: `node tools/selection-regression.mjs` with Playwright and Chromium/E
 The native selection page registers Ctrl+Alt+Y through the OS global-hotkey service; shortcut failures never prevent the main workbench from opening. macOS reads the focused Accessibility selection only after explicit invocation and requires user-granted permission; Windows uses UI Automation TextPattern, excluding password controls; X11 reads the explicit primary selection. Wayland is intentionally clipboard-only. No synthetic copy or passive global selection monitor is used.
 
 The pre-created quick window is a separate WebView driven by an in-memory Rust request state. It waits for a rendered presentation acknowledgement, cancels on close, supports retry/stop/partial text, and uses revision checks against stale callbacks. A first-response timeout, idle timeout and configurable total timeout bound native requests. The connection catalog uses a revision-aware refresh so a stale service cannot overwrite the newly configured connection. The selected text is not persisted; the main workbench receives data via explicit IPC. Native permissions and production model access must be verified per machine.
+
+## Inference-only connection (0.8.0)
+
+All clients now use the caller's ordinary API Key with the OpenAI-compatible model
+catalog and streaming Chat Completions endpoints. Server-side settings/provider
+mutation and control-plane credential inheritance have been removed. API model
+selection is local, filtered by advertised text/Chat Completions capabilities;
+the default uses the configured model or the first eligible catalog entry.
+Translation prompts and glossary data are sent through standard inference,
+with no automatic replay after a partially received stream. Desktop and Web
+credentials are session-only; extension credentials use the new
+linguaApiConnection storage record. The obsolete Lingua connection record is
+retired without copying its credential. Re-enter an API Key after upgrading.
+The extension stores no management credential. Profile import/export never
+contains credentials. No server route, quota, or permission change is required.

@@ -186,6 +186,7 @@ async fn start(app:AppHandle,source:String)->Result<(),String>{
     tauri::async_runtime::spawn(run(app,rev,c,source,token));Ok(())
 }
 async fn run(app:AppHandle,rev:u64,c:Config,source:String,token:CancellationToken){
+    if c.key.is_empty(){finish_error(&app,rev,"请先在主工作台配置普通 API Key".into());return;}
     let http=app.state::<crate::Runtime>().http.clone();
     let url=match crate::endpoint(&c.endpoint,"stream"){Ok(u)=>u,Err(e)=>{finish_error(&app,rev,e);return;}};
     let glossary=c.glossary.as_array().map(|a|a.iter().filter(|v|v["targetCode"].as_str().map_or(true,|t|t==c.target||t=="all")).map(|v|json!({"source":v["source"],"target":v["target"]})).collect::<Vec<_>>()).unwrap_or_default();
@@ -227,7 +228,7 @@ pub async fn quick_preview(window:WebviewWindow,app:AppHandle,text:String)->Resu
 #[tauri::command]
 pub fn quick_snapshot(window:WebviewWindow,state:State<'_,Quick>)->Result<Value,String>{
     popup_only(&window)?;let i=state.inner.lock().unwrap();
-    Ok(json!({"revision":i.revision,"visible":i.visible,"status":i.status,"source":i.source,"output":i.output,"message":i.message,"target":i.display.target,"from":i.display.source_lang,"model":i.display.model,"provider":i.display.provider,"models":i.config.models,"expanded":i.expanded,"pinned":i.pinned,"permission":crate::native_selection::permission(),"original":i.display.original,"font":i.display.font,"motion":i.config.motion,"theme":i.config.theme}))
+    Ok(json!({"revision":i.revision,"visible":i.visible,"status":i.status,"source":i.source,"output":i.output,"message":i.message,"target":i.display.target,"from":i.display.source_lang,"model":i.display.model,"defaultModel":i.config.routes[0]["model"],"provider":i.display.provider,"models":i.config.models,"expanded":i.expanded,"pinned":i.pinned,"permission":crate::native_selection::permission(),"original":i.display.original,"font":i.display.font,"motion":i.config.motion,"theme":i.config.theme}))
 }
 #[tauri::command]
 pub fn quick_present(window:WebviewWindow,state:State<'_,Quick>,revision:u64)->Result<(),String>{

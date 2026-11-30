@@ -1,58 +1,8 @@
 'use strict';
 
 const CONTRIBUTION = "aih.translation.libretranslate.translate";
-const descriptor = {
-  "contractVersion": 1,
-  "id": "plugin-libretranslate",
-  "label": "LibreTranslate (Plugin)",
-  "capabilities": {
-    "operations": [
-      "selection",
-      "batch",
-      "page",
-      "replace"
-    ],
-    "streaming": false,
-    "detection": false,
-    "sourceAuto": true,
-    "glossary": false,
-    "formality": false
-  },
-  "auth": {
-    "modes": [
-      "optional-api-key"
-    ],
-    "required": false,
-    "fields": [
-      "apiKey"
-    ]
-  },
-  "config": {
-    "fields": [
-      "apiKey",
-      "endpoint"
-    ],
-    "modelSource": "service",
-    "defaultModel": "default",
-    "fieldDefinitions": {
-      "apiKey": {
-        "label": "API Key",
-        "secret": true
-      },
-      "endpoint": {
-        "label": "服务地址",
-        "format": "url",
-        "required": true,
-        "placeholder": "https://translate.example.com"
-      }
-    }
-  },
-  "metadata": {
-    "accessLabel": "自托管服务",
-    "accessDescription": "服务端插件执行；上游返回完整译文，不模拟流式增量。",
-    "transport": "plugin"
-  }
-};
+const baseDescriptor = require('./descriptor.json');
+const descriptor = { ...baseDescriptor, id: 'plugin-' + baseDescriptor.id, label: baseDescriptor.label + ' (Plugin)' };
 
 function buildRequest(v,c) {
  const lang=code=>normalize(code,{'zh-Hans':'zh','zh-Hant':'zt'});
@@ -98,9 +48,13 @@ async function translate(value,ctx) {
     return result;
   } catch (_) {return ctx.signal.aborted?failure('translation_aborted'):failure('translation_plugin_failed',0,true);}
 }
-module.exports={apply(ctx){ctx.aih.register(CONTRIBUTION,(value,context)=>{
+module.exports={apply(ctx){
+ const identity=ctx.aih.instance().pluginId;
+ const bundled=identity==='aih.bundled.translation.libretranslate';
+ const active = bundled ? baseDescriptor : descriptor;
+ ctx.aih.register(bundled?identity+'.translate':CONTRIBUTION,(value,context)=>{
  if(value?.schemaVersion!==1)return failure('translation_config_invalid');
- if(value.kind==='describe')return descriptor;
- if(value.kind!=='translate'||value.provider!==descriptor.id||value.stream===true)return failure('translation_config_invalid');
+ if(value.kind==='describe')return active;
+ if(value.kind!=='translate'||value.provider!==active.id||value.stream===true)return failure('translation_config_invalid');
  return translate(value,context);
 });}};

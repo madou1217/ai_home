@@ -54,7 +54,16 @@ func (s PluginSnapshot) Statuses(ctx context.Context, path string) ([]ProviderSt
 			descriptors = append(descriptors, s.Providers[id].Descriptor)
 		}
 	}
-	return listProviderStatuses(ctx, path, descriptors)
+	views, err := listProviderStatuses(ctx, path, descriptors)
+	if err != nil {
+		return nil, err
+	}
+	for i := range views {
+		if views[i].ID != "aih-gateway" {
+			_, views[i].Executable = s.Providers[views[i].ID]
+		}
+	}
+	return views, nil
 }
 
 // ValidatePluginDescriptor checks operation and streaming capabilities plus explicit configuration fields.
@@ -62,7 +71,7 @@ func ValidatePluginDescriptor(d ProviderDescriptor) bool {
 	if d.ContractVersion != 1 || d.ID == "" || d.ID == "aih-gateway" || len(d.ID) > 128 || NormalizeProviderID(d.ID) != d.ID || strings.TrimSpace(d.Label) == "" || len(d.Label) > 128 {
 		return false
 	}
-	if len(d.Capabilities.Operations) == 0 || d.Capabilities.Detection {
+	if len(d.Capabilities.Operations) == 0 || d.Capabilities.Detection || (d.Capabilities.StreamOptional && !d.Capabilities.Streaming) {
 		return false
 	}
 	seenOps := map[string]bool{}

@@ -4562,6 +4562,7 @@ export interface TranslationProviderOption {
   capabilities: {
     operations: TranslationRoutePreference['operations'];
     streaming?: boolean;
+    streamOptional?: boolean;
     detection?: boolean;
     glossary?: boolean;
     formality?: boolean;
@@ -4570,10 +4571,10 @@ export interface TranslationProviderOption {
   config: {
     fields: string[];
     fieldDefinitions?: Record<string, TranslationProviderField>;
-    modelSource?: 'gateway' | 'service';
+    modelSource?: 'gateway' | 'service' | 'config';
     defaultModel?: string;
   };
-  metadata: { access?: string; accessLabel?: string; accessDescription?: string };
+  metadata: { access?: string; accessLabel?: string; accessDescription?: string; transport?: string; pluginId?: string; bundled?: string };
   executable: boolean;
   configured: boolean;
   missingFields: string[];

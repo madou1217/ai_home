@@ -58,8 +58,6 @@ type Dependencies struct {
 	DatabasePath string
 	Catalog      translation.CatalogDependencies
 	Gateway      translation.GatewayConfig
-	HTTPClient   translation.AdapterClient
-	AdapterTime  time.Duration
 	Now          func() time.Time
 	// OnSettingsUpdated 在持久化保存翻译设置后触发（可选），用于扩展通知或本地状态刷新。
 	OnSettingsUpdated func(translation.Settings)
@@ -72,8 +70,6 @@ type Handler struct {
 	databasePath      string
 	catalogDeps       translation.CatalogDependencies
 	gateway           translation.GatewayConfig
-	httpClient        translation.AdapterClient
-	adapterTime       time.Duration
 	now               func() time.Time
 	onSettingsUpdated func(translation.Settings)
 }
@@ -105,8 +101,6 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 		databasePath:      dbPath,
 		catalogDeps:       catalogDeps,
 		gateway:           deps.Gateway,
-		httpClient:        deps.HTTPClient,
-		adapterTime:       deps.AdapterTime,
 		now:               nowFn,
 		onSettingsUpdated: deps.OnSettingsUpdated,
 	}, nil
@@ -339,10 +333,6 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 
 	client, publicClient := getClientContext(r.Context())
 	var plugins translation.PluginSnapshot
-	if !publicClient || client.identity.Master {
-		plugins = h.pluginSnapshot(r)
-		defer plugins.Close()
-	}
 	if publicClient {
 		// No caller-supplied provider chain, credential, URL, or routing policy.
 		if _, exists := body["routes"]; exists {
@@ -408,6 +398,15 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !publicClient || client.identity.Master {
+		for _, route := range routes {
+			if route.Enabled && route.Provider != "aih-gateway" {
+				plugins = h.pluginSnapshot(r)
+				defer plugins.Close()
+				break
+			}
+		}
+	}
 	gateway := h.gateway
 	if publicClient {
 		gateway = client.gateway
@@ -580,8 +579,6 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		DatabasePath:  h.databasePath,
 		Gateway:       gateway,
 		HedgeDisabled: publicClient,
-		HTTPClient:    h.httpClient,
-		AdapterTime:   h.adapterTime,
 	}, policy, writeSSE)
 
 	if r.Context().Err() != nil {

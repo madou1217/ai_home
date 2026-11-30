@@ -21,7 +21,7 @@ import (
 // enforces the timeout and records the final status for later watch calls.
 func RunJobRunner(dir string) error {
 	meta, err := readJSONMeta(filepath.Join(dir, "meta.json"))
-	if err != nil || strings.TrimSpace(meta.Command) == "" || strings.TrimSpace(meta.Cwd) == "" {
+	if err != nil || (strings.TrimSpace(meta.Command) == "" && strings.TrimSpace(meta.Executable) == "") || strings.TrimSpace(meta.Cwd) == "" {
 		return errors.New("job metadata is unavailable")
 	}
 	pidPath := filepath.Join(dir, "runner.pid")
@@ -44,8 +44,13 @@ func RunJobRunner(dir string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), remoteconnector.JobTimeout(meta.TimeoutMS))
 	defer cancel()
-	shell, shellArgs := commandShell(meta.Command)
-	process := exec.CommandContext(ctx, shell, shellArgs...)
+	var process *exec.Cmd
+	if meta.Executable != "" {
+		process = exec.CommandContext(ctx, meta.Executable, meta.Args...)
+	} else {
+		shell, shellArgs := commandShell(meta.Command)
+		process = exec.CommandContext(ctx, shell, shellArgs...)
+	}
 	process.Dir = meta.Cwd
 	process.Stdout = stdout
 	process.Stderr = stderr

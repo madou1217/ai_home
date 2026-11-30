@@ -134,6 +134,23 @@ func NewStore(databasePath string) (*Store, error) {
 // CreateEnrollment issues a one-time code. The plaintext code exists only in
 // this return value; the persisted state stores its SHA-256 digest.
 func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, defaultCapabilities())
+}
+
+// CreateExperimentalWriteEnrollment is deliberately not exposed by the
+// production management HTTP API. It is for explicitly isolated integration
+// environments, with no legacy write or remote command grant.
+func (store *Store) CreateExperimentalWriteEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true}))
+}
+
+// CreateExperimentalNativeEnrollment adds separately opted-in command execution
+// to the isolated writable/watch enrollment. No production HTTP route uses it.
+func (store *Store) CreateExperimentalNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemoteExec: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true}))
+}
+
+func (store *Store) createEnrollment(ctx context.Context, label string, ttl time.Duration, capabilities remoteconnector.Capabilities) (Enrollment, error) {
 	if store == nil {
 		return Enrollment{}, errors.New("workspace connector store is nil")
 	}
@@ -153,7 +170,7 @@ func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time
 		ID:           newID("en-"),
 		CodeHash:     hashToken(code),
 		Label:        label,
-		Capabilities: defaultCapabilities(),
+		Capabilities: capabilities,
 		CreatedAt:    now.UnixMilli(),
 		ExpiresAt:    now.Add(ttl).UnixMilli(),
 	}
@@ -520,6 +537,9 @@ func (state *persistedState) normalize(now time.Time) {
 	}
 	for index := range state.Enrollments {
 		state.Enrollments[index].Capabilities = remoteconnector.NormalizeCapabilities(state.Enrollments[index].Capabilities)
+		if state.Enrollments[index].Capabilities.MountWrite {
+			continue
+		}
 		// run_command arrived after the first enrollments. This record is the
 		// Server allow-list, not user consent: the local connector must still
 		// declare the capability (aih workspace connect, on unless --no-command).
@@ -532,6 +552,9 @@ func (state *persistedState) normalize(now time.Time) {
 	}
 	for index := range state.Workspaces {
 		state.Workspaces[index].Capabilities = remoteconnector.NormalizeCapabilities(state.Workspaces[index].Capabilities)
+		if state.Workspaces[index].Capabilities.MountWrite {
+			continue
+		}
 		state.Workspaces[index].Capabilities.RunCommand = true
 		state.Workspaces[index].Capabilities.Approval = true
 		state.Workspaces[index].Capabilities.StartJob = true

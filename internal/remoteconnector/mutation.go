@@ -22,6 +22,7 @@ type MutationRequest struct {
 	ParentIdentity            string         `json:"parentIdentity"`
 	Destination               string         `json:"destination,omitempty"`
 	DestinationParentIdentity string         `json:"destinationParentIdentity,omitempty"`
+	DestinationExpected       *MountMetadata `json:"destinationExpected,omitempty"`
 	Expected                  *MountMetadata `json:"expected,omitempty"`
 	Mode                      uint32         `json:"mode,omitempty"`
 	Offset                    int64          `json:"offset,omitempty"`

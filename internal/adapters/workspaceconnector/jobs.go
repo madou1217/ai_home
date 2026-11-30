@@ -34,11 +34,13 @@ const (
 // no json tags: the spool is private to this package and never crosses the
 // connector protocol.
 type jobMeta struct {
-	ID        string
-	Command   string
-	Cwd       string
-	TimeoutMS int
-	CreatedAt int64
+	ID         string
+	Command    string
+	Executable string
+	Args       []string
+	Cwd        string
+	TimeoutMS  int
+	CreatedAt  int64
 }
 
 type jobStatus struct {

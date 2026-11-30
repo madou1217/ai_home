@@ -74,6 +74,9 @@ func (m *Mutator) namespace(r p.MutationRequest, parent *os.Root, name string, p
 			return m.rootValid() && err == nil && os.SameFile(destInfo, now)
 		}
 		destName := path.Base(r.Destination)
+		if r.DestinationExpected != nil {
+			return m.replace(r, parent, name, srcDir, object, sourceCurrent, destRoot, destName, destCurrent)
+		}
 		if _, err := destRoot.Lstat(destName); err == nil {
 			return reject(p.CodeVersionConflict)
 		} else if !errors.Is(err, fs.ErrNotExist) {

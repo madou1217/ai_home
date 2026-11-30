@@ -16,7 +16,7 @@ const (
 
 func IsMountReadOperation(op string) bool {
 	switch op {
-	case OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
+	case OperationMountWatch, OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
 		return true
 	default:
 		return false

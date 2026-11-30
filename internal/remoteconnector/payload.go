@@ -102,6 +102,12 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 	}
 	for _, name := range capabilities.Names {
 		switch name {
+		case CapabilityRemoteExec:
+			capabilities.RemoteExec = true
+		case CapabilityMountWatch:
+			capabilities.MountWatch = true
+		case CapabilityMountWrite:
+			capabilities.MountWrite = true
 		case CapabilityRemoteFSMount:
 			capabilities.RemoteFSMount = true
 		case CapabilityRemoteFSRead:
@@ -151,6 +157,9 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 		InterruptJob:  allowed.InterruptJob && declared.InterruptJob,
 		AgentACP:      allowed.AgentACP && declared.AgentACP,
 	}
+	result.RemoteExec = allowed.RemoteExec && declared.RemoteExec && result.Approval && result.WatchJob && result.InterruptJob && result.RemoteFSMount
+	result.MountWatch = allowed.MountWatch && declared.MountWatch && result.RemoteFSMount
+	result.MountWrite = allowed.MountWrite && declared.MountWrite && result.RemoteFSMount
 	result.Names = result.NamesOrDerived()
 	return result
 }
@@ -160,6 +169,12 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
 	switch operation {
+	case OperationRemoteExecStart:
+		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount
+	case OperationMountWatch:
+		return capabilities.MountWatch && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
+	case OperationMountMutationOutcome, OperationMountWriteStatus, OperationMountMutate, OperationMountWriteOpen, OperationMountWriteHandle, OperationMountWriteRead, OperationMountWriteStat, OperationMountWriteRelease:
+		return capabilities.MountWrite && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
 	case OperationMountLookup, OperationMountList, OperationMountReadlink, OperationMountOpen, OperationMountRead, OperationMountFstat, OperationMountRelease:
 		return capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
 	case OperationRemoteFSStat, OperationRemoteFSRead:

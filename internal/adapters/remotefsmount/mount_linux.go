@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,12 +26,27 @@ type Client interface {
 }
 
 type volume struct {
-	client    Client
-	workspace string
+	client       Client
+	workspace    string
+	writer       WriteClient
+	mutationMu   sync.Mutex
+	writeBlocked bool
 }
 
 func (v *volume) call(ctx context.Context, op string, in, out any) syscall.Errno {
-	err := v.client.MountRead(ctx, v.workspace, op, in, out)
+	var err error
+	if p.IsMountWriteOperation(op) {
+		if v.writer == nil {
+			return syscall.EROFS
+		}
+		err = v.writer.MountWrite(ctx, v.workspace, op, in, out)
+	} else {
+		err = v.client.MountRead(ctx, v.workspace, op, in, out)
+	}
+	return errnoFor(err)
+}
+
+func errnoFor(err error) syscall.Errno {
 	if err == nil {
 		return 0
 	}
@@ -51,6 +67,8 @@ func (v *volume) call(ctx context.Context, op string, in, out any) syscall.Errno
 			return syscall.ENOTDIR
 		case p.CodeNotAFile, p.CodeInvalidPath, p.CodeInvalidPayload:
 			return syscall.EINVAL
+		case p.CodeMutationUnresolved:
+			return syscall.EIO
 		case p.CodeStaleHandle:
 			return syscall.ESTALE
 		case p.CodeVersionConflict:
@@ -116,13 +134,13 @@ type node struct {
 }
 
 func (n *node) request() p.MountPathRequest {
-	return p.MountPathRequest{Path: n.path, Identity: n.identity}
+	return p.MountPathRequest{Path: n.currentPath(), Identity: n.identity}
 }
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	if name == "" || name == "." || name == ".." || path.Base(name) != name {
 		return nil, syscall.EINVAL
 	}
-	childPath := path.Join(n.path, name)
+	childPath := path.Join(n.currentPath(), name)
 	var m p.MountMetadata
 	if e := n.v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: childPath, ParentIdentity: n.identity}, &m); e != 0 {
 		return nil, e
@@ -138,6 +156,9 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	return child, 0
 }
 func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	if h, ok := f.(*writeHandle); ok {
+		return h.Getattr(ctx, out)
+	}
 	if h, ok := f.(*handle); ok {
 		return h.Getattr(ctx, out)
 	}
@@ -180,6 +201,9 @@ func (n *node) Readlink(ctx context.Context) ([]byte, syscall.Errno) {
 	return []byte(target), 0
 }
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
+	if n.v.writer != nil && (flags&uint32(syscall.O_ACCMODE) != uint32(syscall.O_RDONLY) || flags&uint32(syscall.O_TRUNC) != 0) {
+		return n.openWriter(ctx, flags)
+	}
 	if flags&uint32(syscall.O_ACCMODE) != uint32(syscall.O_RDONLY) || flags&uint32(syscall.O_TRUNC|syscall.O_CREAT|syscall.O_APPEND) != 0 {
 		return nil, 0, syscall.EROFS
 	}
@@ -227,6 +251,27 @@ func (h *handle) Release(ctx context.Context) syscall.Errno {
 // Mount starts a read-only mount only after verifying the workspace capability
 // with a real root lookup. The caller owns unmount and signal handling.
 func Mount(ctx context.Context, client Client, workspace, mountpoint string) (*fuse.Server, error) {
+	return mount(ctx, client, nil, workspace, mountpoint, nil)
+}
+
+// MountExperimentalWritable is deliberately not registered by the production
+// supervisor. Both peers need an explicit experimental grant.
+func MountExperimentalWritable(ctx context.Context, client WriteClient, workspace, mountpoint string) (*fuse.Server, error) {
+	if client == nil {
+		return nil, errors.New("write client required")
+	}
+	var status struct {
+		Ready bool `json:"ready"`
+	}
+	if err := client.MountWrite(ctx, workspace, p.OperationMountWriteStatus, struct{}{}, &status); err != nil {
+		return nil, err
+	}
+	if !status.Ready {
+		return nil, errors.New("experimental write plane not ready")
+	}
+	return mount(ctx, client, client, workspace, mountpoint, nil)
+}
+func mount(ctx context.Context, client Client, writer WriteClient, workspace, mountpoint string, watch *WatchStatus) (*fuse.Server, error) {
 	if client == nil || workspace == "" || mountpoint == "" {
 		return nil, errors.New("client, workspace and mountpoint required")
 	}
@@ -244,7 +289,7 @@ func Mount(ctx context.Context, client Client, workspace, mountpoint string) (*f
 	if len(entries) != 0 {
 		return nil, errors.New("mountpoint must be empty")
 	}
-	v := &volume{client: client, workspace: workspace}
+	v := &volume{client: client, workspace: workspace, writer: writer}
 	var m p.MountMetadata
 	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &m); err != nil {
 		return nil, fmt.Errorf("remote filesystem preflight: %w", err)
@@ -254,8 +299,30 @@ func Mount(ctx context.Context, client Client, workspace, mountpoint string) (*f
 	}
 	root := &node{v: v, path: ".", identity: m.Identity}
 	zero := time.Duration(0)
-	return fs.Mount(mountpoint, root, &fs.Options{
-		MountOptions: fuse.MountOptions{Options: []string{"ro", "nosuid", "nodev", "noexec", "default_permissions"}, FsName: "aih:" + workspace, Name: "aih-remotefs", MaxWrite: p.RemoteFSMaxRead, DisableXAttrs: true, DisableReadDirPlus: true, DisableSplice: true},
+	options := []string{"nosuid", "nodev", "noexec", "default_permissions"}
+	if writer == nil {
+		options = append(options, "ro")
+	}
+	var cursor p.MountWatchResult
+	if watch != nil {
+		if err := client.MountRead(ctx, workspace, p.OperationMountWatch, p.MountWatchRequest{}, &cursor); err != nil {
+			return nil, err
+		}
+		if cursor.Generation == "" || !cursor.Reset {
+			return nil, errors.New("invalid initial watch cursor")
+		}
+	}
+	server, err := fs.Mount(mountpoint, root, &fs.Options{
+		MountOptions: fuse.MountOptions{Options: options, FsName: "aih:" + workspace, Name: "aih-remotefs", MaxWrite: p.RemoteFSMaxRead, DisableXAttrs: true, DisableReadDirPlus: true, DisableSplice: true},
 		EntryTimeout: &zero, AttrTimeout: &zero, NegativeTimeout: &zero, NullPermissions: true,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if watch != nil {
+		watchCtx, cancel := context.WithCancel(ctx)
+		go func() { server.Wait(); cancel() }()
+		go root.watchLoop(watchCtx, cursor, watch)
+	}
+	return server, nil
 }

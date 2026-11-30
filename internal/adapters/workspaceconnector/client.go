@@ -49,6 +49,11 @@ type Config struct {
 	// execution is enabled by default because the connector process is started
 	// by the local machine owner and runs with that user's own authority.
 	DisableCommand bool
+	// ExperimentalWriteStateDir opts in to a separately enrolled laboratory write plane.
+	// No production CLI exposes this option. It must be private and outside Root.
+	ExperimentalWriteStateDir string
+	EnableRemoteWatch         bool
+	EnableRemoteExec          bool
 	// AgentACP enables workspace.agent_acp. The connector, not the Server,
 	// chooses AgentCommand; the Server may only ask for a cwd inside Root.
 	AgentACP     bool
@@ -69,14 +74,17 @@ type Session struct {
 }
 
 type Connector struct {
-	ws        *websocket.Conn
-	fs        *filesystem
-	mount     *remotefs.Authority
-	jobs      *jobManager
-	approvals *approvalManager
-	agentACP  *agentACPManager
-	config    Config
-	session   Session
+	ws         *websocket.Conn
+	fs         *filesystem
+	mount      *remotefs.Authority
+	writePlane writePlane
+	watch      *remotefs.Watch
+	remoteExec *remoteExecPlane
+	jobs       *jobManager
+	approvals  *approvalManager
+	agentACP   *agentACPManager
+	config     Config
+	session    Session
 
 	writeMu sync.Mutex
 }
@@ -129,12 +137,18 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	ws.SetReadLimit(clientReadLimit)
 	closeOnError := func() { _ = ws.CloseNow() }
 
-	commands := !config.DisableCommand
-	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != ""
+	experimental := config.ExperimentalWriteStateDir != ""
+	remoteExecEnabled := config.EnableRemoteExec && experimental && remotefs.MountSupported() && !config.DisableCommand
+	if config.EnableRemoteExec && !remoteExecEnabled {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec requires isolated experimental state and explicit command enablement")
+	}
+	commands := !config.DisableCommand && !experimental
+	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != "" && !experimental
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: true, ListDirectory: true, Search: true,
-		RunCommand: commands, Approval: commands,
-		StartJob: commands, WatchJob: commands, InterruptJob: commands,
+		RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && remotefs.MountSupported(), MountWrite: experimental && remotefs.MountSupported(), RemoteFSMount: remotefs.MountSupported(), RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
+		RunCommand: commands, Approval: commands || remoteExecEnabled,
+		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 		AgentACP: agentACPEnabled,
 	})
 	hello := remoteconnector.Hello{
@@ -198,23 +212,111 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			return nil, fmt.Errorf("open remote filesystem authority: %w", err)
 		}
 	}
+	var writer writePlane
+	if experimental {
+		if !session.Capabilities.MountWrite || mount == nil {
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "experimental mount write enrollment required")
+		}
+		writer, err = newWritePlane(ctx, files.sandbox.root, config.ExperimentalWriteStateDir, session.WorkspaceID)
+		if err != nil {
+			mount.Close()
+			closeOnError()
+			return nil, fmt.Errorf("open experimental write plane: %w", err)
+		}
+	}
+	var watch *remotefs.Watch
+	if config.EnableRemoteWatch {
+		if !session.Capabilities.MountWatch {
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote watch not granted")
+		}
+		watch, err = remotefs.NewWatch(files.sandbox.root)
+		if err != nil {
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+			return nil, fmt.Errorf("open remote watch: %w", err)
+		}
+	}
+	executable, _ := os.Executable()
+	jobs := newJobManager(files, config.StateDir, executable)
+	approvals := newApprovalManager(config.ApprovalMode)
+	var remoteExec *remoteExecPlane
+	if remoteExecEnabled {
+		cleanup := func() {
+			if watch != nil {
+				watch.Close()
+			}
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+		}
+		if !session.Capabilities.RemoteExec || mount == nil {
+			cleanup()
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "experimental remote exec enrollment required")
+		}
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		v, err := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		md, ok := v.(remoteconnector.MountMetadata)
+		if !ok || md.Identity == "" {
+			cleanup()
+			return nil, errors.New("missing root authority identity")
+		}
+		jobs = newJobManager(files, filepath.Join(config.ExperimentalWriteStateDir, "exec-jobs"), executable)
+		approvals = newApprovalManager(remoteconnector.ApprovalModeAll)
+		remoteExec, err = newRemoteExecPlane(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity, jobs, approvals)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
 	if config.OnSession != nil {
 		if err := config.OnSession(session); err != nil {
 			closeOnError()
 			if mount != nil {
 				mount.Close()
 			}
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if watch != nil {
+				watch.Close()
+			}
+			if remoteExec != nil {
+				remoteExec.Close()
+			}
 			return nil, fmt.Errorf("persist workspace connector session: %w", err)
 		}
 	}
-	executable, _ := os.Executable()
 	var agentACP *agentACPManager
 	if agentACPEnabled {
 		agentACP = newAgentACPManager(files.sandbox.root, config.AgentCommand)
 	}
 	return &Connector{
-		ws: ws, fs: files, mount: mount, jobs: newJobManager(files, config.StateDir, executable),
-		approvals: newApprovalManager(config.ApprovalMode), agentACP: agentACP,
+		ws: ws, fs: files, mount: mount, writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
+		approvals: approvals, agentACP: agentACP,
 		config: config, session: session,
 	}, nil
 }
@@ -276,6 +378,15 @@ func (connector *Connector) Serve(ctx context.Context) error {
 	defer func() {
 		cancel()
 		workers.Wait()
+		if connector.remoteExec != nil {
+			connector.remoteExec.Close()
+		}
+		if connector.watch != nil {
+			connector.watch.Close()
+		}
+		if connector.writePlane != nil {
+			_ = connector.writePlane.Close()
+		}
 		if connector.mount != nil {
 			connector.mount.Close()
 		}
@@ -397,6 +508,41 @@ func (connector *Connector) execute(ctx context.Context, request remoteconnector
 }
 
 func (connector *Connector) dispatch(ctx context.Context, request remoteconnector.Message) (any, error) {
+	if connector.config.ExperimentalWriteStateDir != "" && !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "operation is not granted for experimental workspace")
+	}
+	if request.Operation == remoteconnector.OperationRemoteExecStart {
+		if connector.remoteExec == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec not granted")
+		}
+		var in remoteconnector.RemoteExecStartRequest
+		if err := decodePayload(request.Payload, &in); err != nil {
+			return nil, err
+		}
+		// Revalidate the pinned root before resolving a Mac cwd.
+		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
+		if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
+			return nil, remoteFSError(err)
+		}
+		return connector.remoteExec.Start(ctx, in)
+	}
+	if remoteconnector.IsMountWriteOperation(request.Operation) {
+		if connector.writePlane == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "experimental mount write is not granted")
+		}
+		return dispatchWritePlane(ctx, connector.writePlane, request)
+	}
+	if request.Operation == remoteconnector.OperationMountWatch {
+		if connector.watch == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote watch is not granted")
+		}
+		var in remoteconnector.MountWatchRequest
+		if err := decodePayload(request.Payload, &in); err != nil {
+			return nil, err
+		}
+		out, err := connector.watch.Poll(ctx, in)
+		return out, remoteFSError(err)
+	}
 	if remoteconnector.IsMountReadOperation(request.Operation) {
 		if connector.mount == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote mount reads are not granted")
@@ -459,6 +605,15 @@ func (connector *Connector) Close() {
 	_ = connector.ws.Write(writeCtx, websocket.MessageText, goodbye)
 	cancel()
 	_ = connector.ws.Close(websocket.StatusNormalClosure, "client_stop")
+	if connector.remoteExec != nil {
+		connector.remoteExec.Close()
+	}
+	if connector.watch != nil {
+		connector.watch.Close()
+	}
+	if connector.writePlane != nil {
+		_ = connector.writePlane.Close()
+	}
 	if connector.mount != nil {
 		connector.mount.Close()
 	}

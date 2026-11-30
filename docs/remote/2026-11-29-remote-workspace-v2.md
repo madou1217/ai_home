@@ -1,10 +1,11 @@
 # AIH Remote Workspace V2 — native remote development
 
 Date: 2026-11-29
-Status: Phase 1 read RPC and Phase 2 read-only FUSE implementation live-verified on
-Mac + AWS. Native AGY read, production supervisor, low-latency optimization and
-write-plane acceptance remain open. Phase 3 durable journal and authority-local mutation primitives are
-implemented and live-verified; no write RPC or writable mount is exposed.
+Status: phases 1–2 read plane live-verified. Phase 3 experimental writable
+FUSE and phase 4 native watch integrated and live-verified on Mac + AWS.
+Phase 5 explicit structured Mac exec and native AWS AGY file read live-verified.
+Production activation, native AGY write/terminal integration, mount leases,
+cache optimization, and complete failure recovery remain gated.
 
 ## Invariants
 
@@ -187,11 +188,50 @@ read is claimed. Test logs are under .test-artifacts/remote-workspace-v2/
   recovery-inspect-live.log. macOS build and Linux ARM64 cross-build passed;
   Windows read path compiled. No production service was changed.
 
+### Experimental writable FUSE integration (2026-11-30)
+
+- Separate workspace.remotefs.write.experimental.v1 capability. Existing
+  enrollments and production HTTP enrollment paths do not grant it. Only
+  explicitly isolated server-side enrollment and Connector config can use it.
+  Legacy write/command operations are denied for the experimental write-only
+  enrollment. The experimental state directory must be private and outside
+  the exported tree.
+- Actual writable descriptors are bound to a Connector session, expected file
+  identity/version, parent identity and path. Writes, truncation and fsync
+  use the existing open descriptor, not a newly resolved path. Session close
+  closes descriptors; a stale descriptor never silently reopens on reconnect.
+  Renamed/unlinked writable descriptors are conservatively rejected rather
+  than claiming full POSIX semantics.
+- FUSE supports create/mkdir/write/read/truncate/fsync/rename/unlink/rmdir and
+  direct I/O. Replacement rename uses native atomic exchange (Darwin
+  RENAME_SWAP / Linux RENAME_EXCHANGE), verifies both displaced identities
+  before removing the old object, and retains the scene on uncertain outcomes
+  where possible. Exchange plus cleanup is a two-step protocol, not a
+  single atomic POSIX rename, and is not safe against arbitrary independent
+  same-user namespace races. Keep production writes disabled.
+- A failed or ambiguous mutation blocks new writes on that mount. Query the
+  original UUID's durable outcome after a lost response, never issue a fresh
+  mutation. Pending/unknown outcome stays fail closed. A confirmed committed
+  outcome cannot revive a stale descriptor. New mount preflight checks the
+  persistent journal; unresolved intent prohibits mounting writable.
+- Live AWS ARM64 FUSE (rw,nosuid,nodev,noexec): Linux create/mkdir/pwrite/pread,
+  truncate/fsync, os.replace, cross-directory rename/unlink/rmdir; Mac
+  independently verified bytes. Local edit caused EAGAIN; reconnect stale
+  descriptor failed, old mount stopped writes, new mount wrote successfully.
+  The first exercise also established that close may correctly return EIO
+  after an uncertain write; the harness was adjusted to accept that error.
+  Evidence: .test-artifacts/remote-workspace-v2/aws-write-watch-live.log.
+- Missing: per-mount handle leases/expiry, audited operator reconciliation,
+  bounded durable retention, chmod/append/symlink write semantics, process
+  crash injection inside actual mutator, complete safe concurrent namespace
+  policy, and native editor/Git acceptance. No production CLI enables this
+  mount.
+
 ### Remaining mutation implementation
 
-- The current prototype is authority-local and path-oriented. True remote
-  writable handle lifecycle, FUSE callbacks, separately negotiated write grant,
-  per-mount identity/leases and reconnect recovery are still required.
+- The newer experimental mount adds writable handles, FUSE callbacks and a
+  separate grant. Per-mount identity/leases, transparent descriptor recovery
+  and production integration are still required.
 - Same-user local processes can change directories/files between a precheck
   and a syscall; POSIX has no general compare-and-unlink primitive. The
   current checks are not an atomic concurrency guarantee. Namespace operations
@@ -220,6 +260,21 @@ permission until these gates pass.
 
 ## Phase 4 — RemoteWatch
 
+Implemented an opt-in workspace.remotefs.watch.v1 stream with native fsnotify
+(kqueue on Mac), bounded directory registrations, ordered sequence/cursor,
+2048-event ring, generation reset on reconnect, gap/overflow reset, bounded
+long poll and re-registration on directory topology changes. Linux mount
+process polls and calls NotifyEntry/NotifyContent, invalidating known nodes
+on reset. Still direct I/O, zero metadata/negative TTL, no content cache.
+A kernel cache invalidation is not a synthesized inotify event.
+
+Observed joint AWS/Mac exercise: 21 change events, 3 events for Mac-only
+file, 37 successful kernel notifications, 6 resets, 2 watch request failures
+around reconnection; after remount 2 events, 3 invalidations, zero failures.
+Both Mac changes visible in next Linux reads. Evidence:
+.test-artifacts/remote-workspace-v2/aws-write-watch-live.log.
+Do not claim a lossless audit stream or native AGY watcher parity.
+
 Use Mac native change notifications and monotonic sequence/cursor with
 generation. Coalesce notifications but preserve invalidation correctness;
 include old/new parent for rename, drop stale cache on overflow/gap/root
@@ -230,6 +285,45 @@ needed. Reconnect invalidates affected cache; bounded TTL is only a fallback
 for read freshness, never a substitute for write correctness.
 
 ## Phase 5 — RemoteExec and native AGY integration
+
+Implemented foundation: workspace.remote_exec.experimental.v1, requiring a
+separate explicit native enrollment and Connector command opt-in. Legacy
+shell execution/start-job remain denied on this enrollment; every structured
+launch requires approval. PrepareMac explicitly maps marked AWS mount paths
+to relative Mac cwd paths, preserves literal argv, rejects unmarked absolute
+args and refuses an AWS-target request rather than silently executing on Mac.
+Detached job runner supports direct exec.CommandContext(argv), separate
+persistent launch UUID/fingerprint journal, replay of the original Job ID,
+and existing byte-offset output cursor. A launch uncertainty blocks new
+launches instead of resubmitting. Commands retain local user authority;
+cwd checks and approvals are not an OS sandbox.
+
+Fixed a concrete CLI regression: runAGYCommand previously intercepted all
+aih agy invocations and printed session usage. Only session/acp now belong
+to that dispatcher; normal native invocations proceed to the existing
+provider launcher. Linux ARM64 full CLI build succeeded. Native AGY proof
+and actual RemoteExec cross-machine acceptance are recorded separately.
+No claim of automatic terminal interception, PTY or agent session recovery.
+
+Joint cross-machine verification (AWS ARM64 Hub + FUSE, actual Mac Connector
+and APFS): injected loss of one committed write reply; original UUID outcome
+was recovered without reissuing the syscall. Structured Python argv command
+ran on Mac (Darwin proof), mapped an AWS absolute mount path to Mac cwd,
+preserved literal shell metacharacters, required a one-time approval, and
+continued after Connector reconnect. Replay of the same launch UUID returned
+the original Job ID, changed argv was rejected, and Mac independently
+confirmed an append marker existed exactly once. These were real detached
+job/real filesystem operations with an isolated test enrollment. No
+production account, live workspace or service was changed by the file/job
+test. AGY launch verification: the corrected temporary Linux ARM64 AIH binary
+launched native AGY on the AWS FUSE mount, with a synthetic Mac-only nonce
+file. Authority observed one open of the marker; AGY exited successfully and
+returned the exact nonce, which the Mac controller independently matched.
+No replacement MCP file tool was configured. Native read passed; native
+AGY write, terminal interception, interactive PTY, and long-running agent
+session recovery are not verified. No production executable was replaced.
+Evidence: .test-artifacts/remote-workspace-v2/aws-native-full-live.log.
+
 
 Preserve native AGY file tools and inference on AWS. Supervisor attaches only
 after mount ready, chooses explicit local/remote execution target, translates
@@ -269,6 +363,25 @@ reported as observed.
 - Evidence: .test-artifacts/remote-workspace-v2/live.log (ignored by Git).
 - No production process or AWS deployment changed. The working tree contains
   unrelated concurrent changes; scope all further review/commits to this task.
+
+## Current release gates
+
+- All experimental grants require separate server-side enrollment functions
+  and explicit Connector configuration. Normal enrollments are unchanged.
+- Writable mount is not production safe for arbitrary concurrent same-user
+  namespace writers. RemoteWatch is bounded invalidation, not a complete
+  event audit, and caches remain disabled. Native inotify synthesis, mount
+  leases and transparent open-handle recovery are open.
+- Structured RemoteExec is explicit; automatic routing of native AGY shell
+  calls, interactive PTY, OS-level sandboxing, agent supervisor/restart and
+  performance acceptance remain open. Launch approvals and journals are
+  not a sandbox. Durable journal retention and audited reconciliation
+  require their own operational design.
+- The latest local regression run passed MUTATION_LIVE_OK,
+  RECOVERY_INSPECT_LIVE_OK, JOURNAL_LIVE_OK, LIVE_OK and Windows read-path
+  compilation. Isolated AWS native execution and FUSE checks passed.
+- Scoped self-review used as documented fallback; independent reviewer not
+  invoked. No production deployment or security policy modification.
 
 ## Review and delivery boundary
 

@@ -32,6 +32,7 @@ type Mutator struct {
 	rootInfo os.FileInfo
 	log      *journal.Journal
 	poisoned bool
+	writers  map[string]*writeDescriptor
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
@@ -101,7 +102,7 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		root.Close()
 		return nil, err
 	}
-	return &Mutator{root: root, rootInfo: rootInfo, log: log}, nil
+	return &Mutator{root: root, rootInfo: rootInfo, log: log, writers: make(map[string]*writeDescriptor)}, nil
 }
 func (m *Mutator) Close() error {
 	m.mu.Lock()
@@ -109,6 +110,10 @@ func (m *Mutator) Close() error {
 	if m.root == nil {
 		return nil
 	}
+	for _, w := range m.writers {
+		_ = w.file.Close()
+	}
+	m.writers = nil
 	err := errors.Join(m.root.Close(), m.log.Close())
 	m.root = nil
 	return err
@@ -128,7 +133,7 @@ func validateMutation(r p.MutationRequest) error {
 	if !validPath(r.Path) || r.Path == "." || r.ParentIdentity == "" || len(r.Path) > 4096 || len(r.ParentIdentity) > 256 {
 		return fs.ErrInvalid
 	}
-	if r.Operation != p.MutationRename && (r.Destination != "" || r.DestinationParentIdentity != "") {
+	if r.Operation != p.MutationRename && (r.Destination != "" || r.DestinationParentIdentity != "" || r.DestinationExpected != nil) {
 		return fs.ErrInvalid
 	}
 	switch r.Operation {
@@ -138,6 +143,9 @@ func validateMutation(r p.MutationRequest) error {
 		}
 		if r.Operation == p.MutationRename {
 			if !validPath(r.Destination) || r.Destination == "." || r.Destination == r.Path || len(r.Destination) > 4096 || r.DestinationParentIdentity == "" || len(r.DestinationParentIdentity) > 256 {
+				return fs.ErrInvalid
+			}
+			if r.DestinationExpected != nil && (r.Expected.Kind != "file" || r.DestinationExpected.Kind != "file" || r.DestinationExpected.Identity == "" || len(r.DestinationExpected.Identity) > 256 || r.DestinationExpected.Identity == r.Expected.Identity) {
 				return fs.ErrInvalid
 			}
 			if r.Expected.Kind != "file" && r.Expected.Kind != "directory" {
@@ -178,6 +186,7 @@ func validateMutation(r p.MutationRequest) error {
 }
 
 type recoveryEvidence struct {
+	DestinationExpected       *p.MountMetadata `json:"destinationExpected,omitempty"`
 	Destination               string           `json:"destination,omitempty"`
 	DestinationParentIdentity string           `json:"destinationParentIdentity,omitempty"`
 	Path                      string           `json:"path"`
@@ -191,7 +200,7 @@ type recoveryEvidence struct {
 }
 
 func evidence(r p.MutationRequest) recoveryEvidence {
-	e := recoveryEvidence{Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
+	e := recoveryEvidence{DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
 	if len(r.Data) > 0 {
 		sum := sha256.Sum256(r.Data)
 		e.DataSHA256 = hex.EncodeToString(sum[:])
@@ -230,7 +239,11 @@ func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationR
 	if !m.rootValid() {
 		return p.MutationResult{}, stale()
 	}
-	d, err := m.log.BeginWithEvidence(ctx, r.ID, r.Operation, r, evidence(r))
+	return m.runMutation(ctx, r, r, evidence(r), func() p.MutationResult { return m.apply(ctx, r) })
+}
+
+func (m *Mutator) runMutation(ctx context.Context, r p.MutationRequest, fingerprint any, facts recoveryEvidence, apply func() p.MutationResult) (p.MutationResult, error) {
+	d, err := m.log.BeginWithEvidence(ctx, r.ID, r.Operation, fingerprint, facts)
 	if err != nil {
 		return p.MutationResult{}, err
 	}
@@ -244,7 +257,7 @@ func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationR
 		}
 		return out, nil
 	}
-	out := m.apply(ctx, r)
+	out := apply()
 	// A cancelled client cannot cancel recording an outcome after a syscall.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

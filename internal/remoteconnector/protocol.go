@@ -54,6 +54,9 @@ const (
 // Capabilities is a positive declaration. The server must still enforce the
 // operation policy; this field is not an authorization grant by itself.
 type Capabilities struct {
+	RemoteExec    bool     `json:"remoteExec,omitempty"`
+	MountWatch    bool     `json:"mountWatch,omitempty"`
+	MountWrite    bool     `json:"mountWrite,omitempty"`
 	RemoteFSMount bool     `json:"remoteFSMount,omitempty"`
 	RemoteFSRead  bool     `json:"remoteFSRead,omitempty"`
 	ReadFile      bool     `json:"readFile"`
@@ -73,7 +76,16 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 	if len(capabilities.Names) > 0 {
 		return append([]string(nil), capabilities.Names...)
 	}
-	result := make([]string, 0, 11)
+	result := make([]string, 0, 14)
+	if capabilities.RemoteExec {
+		result = append(result, CapabilityRemoteExec)
+	}
+	if capabilities.MountWatch {
+		result = append(result, CapabilityMountWatch)
+	}
+	if capabilities.MountWrite {
+		result = append(result, CapabilityMountWrite)
+	}
 	if capabilities.RemoteFSMount {
 		result = append(result, CapabilityRemoteFSMount)
 	}

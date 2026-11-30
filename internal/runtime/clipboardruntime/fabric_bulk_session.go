@@ -88,8 +88,14 @@ func (s *bulkStreamSession) ping() error {
 // Wait for the bulk gate in the lane itself, preserving exclusive framing
 // ownership. Never open a new channel merely to keep a queued lane alive.
 func (s *bulkStreamSession) waitGate(ctx context.Context, g *BulkGate, validate func() error) error {
+	return s.waitIdle(ctx, g.Wait, validate)
+}
+
+// waitIdle is called by the lane owner only. The supplied wait must
+// return nil on release, or the context error on expiration.
+func (s *bulkStreamSession) waitIdle(ctx context.Context, waitFor func(context.Context) error, validate func() error) error {
 	if !s.idleHeartbeat || s.ch == nil {
-		return g.Wait(ctx)
+		return waitFor(ctx)
 	}
 	for {
 		if e := ctx.Err(); e != nil {
@@ -103,7 +109,7 @@ func (s *bulkStreamSession) waitGate(ctx context.Context, g *BulkGate, validate 
 		due := s.lastHeartbeat.Add(idleHeartbeatInterval)
 
 		wait, cancel := context.WithDeadline(ctx, due)
-		e := g.Wait(wait)
+		e := waitFor(wait)
 		cancel()
 		if e == nil {
 			return nil

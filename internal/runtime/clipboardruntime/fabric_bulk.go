@@ -672,7 +672,37 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		return false, nil
 	}
 	if schedule == BulkScheduleWeighted {
-		windows, e := runWeightedBulk(ctx, cancel, paths, count, result.PathStats, run)
+		waitWindow := func(c n.Candidate, done <-chan struct{}) error {
+			waitFor := func(life context.Context) error {
+				select {
+				case <-done:
+					return nil
+				default:
+				}
+				select {
+				case <-done:
+					return nil
+				case <-life.Done():
+					return life.Err()
+				}
+			}
+			session := sessions[c.ID]
+			if session == nil {
+				return waitFor(ctx)
+			}
+			beforePings, beforeIdle, beforeMs := session.heartbeats, session.idleHeartbeats, session.heartbeatMs
+			err := session.waitIdle(ctx, waitFor, func() error { _, e := d.PinnedSetEpoch(ctx, paths, epoch); return e })
+			mu.Lock()
+			result.SessionHeartbeats += session.heartbeats - beforePings
+			result.SessionIdleHeartbeats += session.idleHeartbeats - beforeIdle
+			result.SessionHeartbeatMs += session.heartbeatMs - beforeMs
+			if errors.Is(err, ErrBulkHeartbeat) {
+				result.SessionHeartbeatFailures++
+			}
+			mu.Unlock()
+			return err
+		}
+		windows, e := runWeightedBulk(ctx, cancel, paths, count, result.PathStats, run, waitWindow)
 		result.WeightWindows = windows
 		if e != nil {
 			return result, e

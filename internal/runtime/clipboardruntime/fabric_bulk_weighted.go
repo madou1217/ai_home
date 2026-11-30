@@ -91,7 +91,7 @@ func ValidateWeightedBulkPaths(paths []n.Candidate) error {
 // Stats are updated by run under the caller's lock. This executor reads
 // them only after all workers of a window have joined. No index is claimed
 // twice. A failed operation cancels both lanes and ends this task.
-func runWeightedBulk(ctx context.Context, cancel context.CancelFunc, paths []n.Candidate, count int, stats map[n.PathID]BulkPathStats, run func(n.Candidate, int, []byte) (bool, error)) ([]BulkWeightAllocation, error) {
+func runWeightedBulk(ctx context.Context, cancel context.CancelFunc, paths []n.Candidate, count int, stats map[n.PathID]BulkPathStats, run func(n.Candidate, int, []byte) (bool, error), waitWindow func(n.Candidate, <-chan struct{}) error) ([]BulkWeightAllocation, error) {
 	weights := [2]int{50, 50}
 	ids := [2]n.PathID{paths[0].ID, paths[1].ID}
 	windows := make([]BulkWeightAllocation, 0, (count+BulkWeightWindow-1)/BulkWeightWindow)
@@ -109,10 +109,8 @@ func runWeightedBulk(ctx context.Context, cancel context.CancelFunc, paths []n.C
 		var wg sync.WaitGroup
 		var once sync.Once
 		var first error
+		done := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
 		for lane := range lanes {
-			if len(lanes[lane]) == 0 {
-				continue
-			}
 			wg.Add(1)
 			go func(lane int) {
 				defer wg.Done()
@@ -125,6 +123,13 @@ func runWeightedBulk(ctx context.Context, cancel context.CancelFunc, paths []n.C
 						once.Do(func() { first = e; cancel() })
 						return
 					}
+				}
+				close(done[lane])
+				// Keep exclusive ownership while waiting for the other
+				// lane's last receipt. Neither lane starts the next window
+				// until both have stopped their idle maintenance.
+				if e := waitWindow(paths[lane], done[1-lane]); e != nil {
+					once.Do(func() { first = e; cancel() })
 				}
 			}(lane)
 		}

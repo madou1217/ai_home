@@ -31,3 +31,10 @@
 - BeginPair 将设备公钥登记为 pending；ConfirmPair 要求通过独立渠道核验完整 Node ID、明确 service scopes、CAS epoch 才批准。仅本机管理方法，未暴露 WebUI/HTTP/CLI；不能把网络声明的指纹当作独立确认。
 - path_candidates 在私有 identity.db 内持久化；OpenRegistry 严格校验本机 source 与所有候选，先持久化再更新内存，冲突拒绝；单 Manager 下只创建一个持久化 Registry。移除只阻止新连接，不等价于撤销已建立会话。拨号结束再次核对候选；不声明实际 P2P。
 - .test-artifacts/network-fabric-next-20261130/persistence.log：真实 SQLite、独立子进程、重启、实际 TCP mTLS，12 项 PASS，race detector 通过。无生产身份数据库修改。
+
+
+## P2 SSH Adapter
+- internal/adapters/networktransport/ssh.go 复用 sshremote.Dial/DialTCP；由可信本机 resolver 提供目标/跳板配置，路径数据库不存 SSH 密码或私钥。仅允许 final SSH host 字面 loopback listener，禁止 remote shell，真实 SSH forward 证据使用独立 ssh-forward mode，不宣称直连、独立带宽或指定出口。
+- 新增 sshremote.Config.StrictHostKeyChecking：Fabric 所有 SSH hop 使用预先核验的 known_hosts，不自动接收/写入新 host key，不允许自定义回调绕开；其他现有 SSH 业务默认不变。
+- 每条通道独占 SSH transport；底层 channel deadline 不支持时，以到期关闭该 SSH transport 实现 fail closed，超时后须重新连接。TLS 仍独立验证目标 AIH Node ID 与 service scope。
+- .test-artifacts/network-fabric-next-20261130/ssh.log：真实临时 SSH server、真实 TCP direct-tcpip、真实嵌套 TLS 1.3、4 项 PASS，race detector 通过。首次临时探针编译错误已修正后重跑。未使用生产 SSH credentials，未执行 remote command。真实 Mac/Windows/AWS 及多跳验收仍待完成。

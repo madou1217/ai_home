@@ -35,6 +35,8 @@ type Config struct {
 	IdentityFile string
 	// KnownHostsPath 为空时用 <home>/.ssh/known_hosts；文件不存在按 accept-new 创建。
 	KnownHostsPath string
+	// StrictHostKeyChecking disables automatic trust-on-first-use.
+	StrictHostKeyChecking bool
 	// HomeDir 用于 ~ 展开与默认 known_hosts 位置；为空时取当前用户家目录。
 	HomeDir string
 	// HostKeyCallback 仅供测试注入；非空时完全不读 known_hosts。

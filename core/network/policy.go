@@ -10,6 +10,7 @@ import (
 type Mode string
 
 const (
+	SSHForward  Mode = "ssh-forward"
 	TCP         Mode = "tcp-endpoint" // Socket endpoint only; not evidence of physical P2P.
 	LAN         Mode = "lan-direct"
 	Direct      Mode = "direct-p2p"
@@ -96,7 +97,7 @@ func Authorize(now time.Time, maxAge time.Duration, req Request, trust TrustReco
 		return ErrEvidence
 	}
 	switch obs.Mode {
-	case TCP, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
+	case TCP, SSHForward, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
 	default:
 		return ErrPathMode
 	}

@@ -16,3 +16,5 @@ P2 现有传输协议适配 → P3 自主 P2P → P4 QoS/multipath → P5 业务
 首个 P2 TCP 适配器已实现，只证明 socket endpoint，不宣称物理直连或 P2P。证据 path.log / mtls-race.log，未部署。
 
 本轮持久化/配对/所有权：12 项真实探针 PASS，race detector 通过。未取得独立 reviewer，按 self-review/plan-check 记录，不部署。
+
+P2 第二个适配器 SSH 已实现并通过真实本地 SSH/mTLS 4 项验证。P2 远程生产 resolver、真实跨设备/多跳、Tailscale/WG/FRP 与 Relay 待验收/实施。

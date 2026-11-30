@@ -4,11 +4,11 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 const root=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(root,'..');
-const shared=['index.html','studio.css','controls.css','workspace.css','interaction.css','studio.js','actions.js','inference.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
+const shared=['index.html','studio.css','controls.css','workspace.css','interaction.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt','studio.js','actions.js','inference.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
 const publish=process.argv.includes('--publish-web');
 async function copy(dir,files,source){
   await mkdir(dir,{recursive:true});
-  for(const name of files){if(name.endsWith('.js'))execFileSync(process.execPath,['--check',join(source,name)],{stdio:'inherit'});await copyFile(join(source,name),join(dir,name));}
+  for(const name of files){if(name.endsWith('.js'))execFileSync(process.execPath,['--check',join(source,name)],{stdio:'inherit'});await mkdir(dirname(join(dir,name)),{recursive:true});await copyFile(join(source,name),join(dir,name));}
 }
 for(const target of ['web','desktop','extension','firefox'])await copy(join(root,'dist',target),shared,join(root,'src'));
 // The real desktop title bar is OS-owned; never render simulated caption buttons in the WebView.

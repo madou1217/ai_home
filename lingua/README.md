@@ -60,3 +60,17 @@ linguaApiConnection storage record. The obsolete Lingua connection record is
 retired without copying its credential. Re-enter an API Key after upgrading.
 The extension stores no management credential. Profile import/export never
 contains credentials. No server route, quota, or permission change is required.
+
+## Typography (0.9.0)
+
+The app uses the same variable Inter and Noto Sans SC faces as Launcher, with
+locally packaged WOFF2 resources and their SIL OFL notices. The workbench,
+native quick popup, extension settings and extension popup share typography.css.
+The browser selection overlay uses app-private FontFace aliases and does not
+change the host document's font family. No system-wide font installation or
+network font service is required. UI text uses 13px, descriptions 12px, metadata
+11px, section titles 16px and page titles 24px; the translation reading surface
+uses 16px, with the quick translation result respecting the user font setting
+(17px default). Weight and line height are defined centrally. Native caption
+fonts remain OS-owned. Uncovered scripts (notably Hangul) use system fallback;
+rasterization and native DPI scaling remain platform-specific.

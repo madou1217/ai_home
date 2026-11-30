@@ -31,9 +31,9 @@ macro_rules! files {
 }
 fn assets(firefox:bool)-> &'static [(&'static str,&'static [u8])] {
     if firefox {
-        files!("firefox";"actions.js","background.js","content.js","controls.css","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
+        files!("firefox";"actions.js","background.js","content.js","controls.css","typography.css","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
     } else {
-        files!("extension";"actions.js","background.js","content.js","controls.css","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
+        files!("extension";"actions.js","background.js","content.js","controls.css","typography.css","font-ready.js","fonts/Inter.woff2","fonts/NotoSansSC.woff2","fonts/Inter-OFL.txt","fonts/NotoSansSC-OFL.txt","icon.png","index.html","inference.js","interaction.css","manifest.json","popup.css","popup.html","popup.js","runtime.js","select.js","studio.css","studio.js","transport.js","workspace.css","workspace.js")
     }
 }
 fn open_folder(path:&Path)->std::io::Result<()>{
@@ -67,7 +67,9 @@ fn extract(path:&Path,firefox:bool)->Result<(),String>{
     for (name,bytes) in &entries {
         let file=path.join(name);
         if fs::read(&file).ok().as_deref()==Some(*bytes){continue;}
-        let tmp=tempfile::NamedTempFile::new_in(path).map_err(|e|e.to_string())?;
+        let parent=file.parent().ok_or("扩展资源路径无效")?;
+        fs::create_dir_all(parent).map_err(|e|e.to_string())?;
+        let tmp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;
         fs::write(tmp.path(),bytes).map_err(|e|e.to_string())?;
         tmp.persist(&file).map_err(|e|e.to_string())?;
     }

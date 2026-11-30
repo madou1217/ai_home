@@ -57,6 +57,7 @@ pub fn install(app:&AppHandle){
         .title("Lingua · 划词翻译").inner_size(420.,305.).min_inner_size(320.,220.)
         .visible(false).focused(false).resizable(true).decorations(true).always_on_top(false).skip_taskbar(true).build() {
         Ok(w)=>{
+            crate::window_icons::install(&w);
             crate::window_corners::install(&w);
             let app=app.clone();
             w.on_window_event(move|e|if let tauri::WindowEvent::CloseRequested{api,..}=e{

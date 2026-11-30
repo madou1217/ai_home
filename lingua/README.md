@@ -90,3 +90,12 @@ design-tokens.css defines common spacing, corner, scrollbar and motion values,
 including reduced/off overrides. The build injects the same tokens into the
 browser selection shadow stylesheet, and computes build-info.json across all
 source UI resources. Native caption controls are unchanged.
+
+## Native icons (0.10.1)
+
+The original Lingua artwork is unchanged. Windows embeds an ICO containing
+16/24/32/48/64/128/256px alpha-aware frames and applies native small/large
+window icons for the current DPI. Linux GTK windows register a full icon list
+(16 through 512px); the Debian package installs matching hicolor assets and
+uses the observed X11 WM_CLASS (Lingua-desktop). Native caption controls and
+macOS artwork remain unchanged.

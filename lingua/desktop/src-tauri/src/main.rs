@@ -13,6 +13,7 @@ mod native_selection;
 mod quick;
 mod ocr;
 mod window_corners;
+mod window_icons;
 
 struct Runtime {
     http: Client,
@@ -227,6 +228,7 @@ fn configure_main_window(window: &WebviewWindow) -> tauri::Result<()> {
         }
     }
     window.center()?;
+    window_icons::install(window);
     window_corners::install(window);
     Ok(())
 }

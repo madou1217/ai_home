@@ -145,7 +145,7 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 		m.mu.Unlock()
 		return nil, network.ErrEpoch
 	}
-	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch}
+	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{})}
 	m.sessions[c] = struct{}{}
 	m.mu.Unlock()
 	if server {

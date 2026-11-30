@@ -19,11 +19,15 @@ type Channel struct {
 	service network.ServiceID
 	epoch   uint64
 	closed  atomic.Bool
+	done    chan struct{}
 }
 
 func (c *Channel) Peer() network.NodeID       { return c.peer }
 func (c *Channel) Service() network.ServiceID { return c.service }
-func (c *Channel) Epoch() uint64              { return c.epoch }
+
+// Done is closed when this authenticated local channel is invalidated.
+func (c *Channel) Done() <-chan struct{} { return c.done }
+func (c *Channel) Epoch() uint64         { return c.epoch }
 func (c *Channel) Read(b []byte) (int, error) {
 	if c.closed.Load() {
 		return 0, net.ErrClosed
@@ -43,6 +47,7 @@ func (c *Channel) SetReadDeadline(t time.Time) error  { return c.tls.SetReadDead
 func (c *Channel) SetWriteDeadline(t time.Time) error { return c.tls.SetWriteDeadline(t) }
 func (c *Channel) abort() {
 	if c.closed.CompareAndSwap(false, true) {
+		close(c.done)
 		_ = c.raw.Close()
 	}
 }

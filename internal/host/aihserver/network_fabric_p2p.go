@@ -47,7 +47,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 	maxBytes := cr.DefaultBulkMaxBytes
 	if o.NetworkFabricBulkMaxMiB != "" {
 		v, e := strconv.Atoi(o.NetworkFabricBulkMaxMiB)
-		if e != nil || v < 32 || v > 128 || o.NetworkFabricClipboardListen == "" {
+		if e != nil || v < 32 || v > cr.MaxBulkBytes/(1<<20) || o.NetworkFabricClipboardListen == "" {
 			return nil, n.ErrPath
 		}
 		maxBytes = v << 20

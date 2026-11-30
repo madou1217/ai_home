@@ -78,3 +78,5 @@ P4 opt-in adaptive-failover 安全 pre-channel 缺块重分配真实11 PASS，�
 P5 bulk长任务、进度、取消、生命周期及受理时信任/内容绑定完成，真实16 PASS，28MiB延迟链路62.65s；磁盘准入、最终确认预算与GB级容量仍开放。
 
 P5 bulk磁盘余量准入与配置完成，真实11 PASS、128MiB回归31 PASS；GB容量扩展前仍需最终确认时间预算和大包实测。
+
+P5 显式1GiB长任务、90秒post-body回执预算已实现，真实adaptive-failover双协议2049块/16.55秒/哈希一致/全回执复用，15 PASS，128MiB回归31 PASS。固定模式大规模QUIC拨号间歇失败仍开放，优先持久连接池和跨设备bulk；无公网性能结论。

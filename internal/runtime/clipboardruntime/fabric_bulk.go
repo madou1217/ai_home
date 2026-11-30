@@ -26,7 +26,9 @@ import (
 
 const FabricBulkService = nf.ClipboardBulkService
 const DefaultBulkMaxBytes = 32 << 20
-const MaxBulkBytes = 128 << 20
+const MaxBulkBytes = 1024 << 20
+const MaxSynchronousBulkBytes = 128 << 20
+const bulkReceiptTimeout = 90 * time.Second
 const DefaultBulkMinFreeBytes int64 = 64 << 20
 const bulkChunk = 512 << 10
 const bulkManifestOverhead = 8192
@@ -350,6 +352,21 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	if s == nil || ch.Service() != FabricBulkService {
 		return n.ErrService
 	}
+	// A local trust change closes this channel and cancels the disk work,
+	// including context-aware SQLite and staged file writes.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-ch.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-watchDone }()
+
 	if e := ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		return e
 	}
@@ -382,7 +399,14 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	if sha256HexBytes(data) != h.ChunkSHA {
 		return ErrSyncSHAMismatch
 	}
-	ack, e = r.store(ctx, s, k, h, data)
+	// The payload is already bounded and verified. Disk finalization can
+	// take longer than an ordinary chunk on a large or slow filesystem.
+	finalize, finishFinalize := context.WithTimeout(ctx, bulkReceiptTimeout)
+	defer finishFinalize()
+	if e = ch.SetDeadline(time.Now().Add(bulkReceiptTimeout)); e != nil {
+		return e
+	}
+	ack, e = r.store(finalize, s, k, h, data)
 	if e != nil {
 		return e
 	}
@@ -523,7 +547,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		ack, sent, unavailable, e := sendBulkChunk(ctx, d, c, h, chunk, epoch)
 		elapsed := time.Since(started).Milliseconds()
 		if e != nil {
-			return unavailable, e
+			return unavailable, fmt.Errorf("bulk path %s chunk %d: %w", c.ID, i, e)
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -601,7 +625,7 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 	var ack bulkReceipt
 	ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
 	if e != nil {
-		return ack, false, nf.IsPathUnavailable(e), e
+		return ack, false, nf.IsPathUnavailable(e), fmt.Errorf("dial: %w", e)
 	}
 	defer ch.Close()
 	if ch.Epoch() != epoch {
@@ -637,13 +661,22 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 		return a, nil
 	}
 	ack, e = read()
-	if e != nil || !ack.Need {
-		return ack, false, false, e
+	if e != nil {
+		return ack, false, false, fmt.Errorf("preflight: %w", e)
+	}
+	if !ack.Need {
+		return ack, false, false, nil
 	}
 	if _, e = io.Copy(ch, bytes.NewReader(chunk)); e != nil {
+		return ack, true, false, fmt.Errorf("write payload: %w", e)
+	}
+	if e = ch.SetReadDeadline(time.Now().Add(bulkReceiptTimeout)); e != nil {
 		return ack, true, false, e
 	}
 	ack, e = read()
+	if e != nil {
+		return ack, true, false, fmt.Errorf("receipt: %w", e)
+	}
 	if e == nil && ack.Need {
 		e = ErrSyncSHAMismatch
 	}

@@ -196,3 +196,8 @@
 ## P5 大容量 bulk 磁盘准入
 - AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB 64..1048576，默认64MiB，P2P/clipboard显式启用；snapshot.p2p.bulkMinFreeBytes 显示实际阈值。darwin/linux Statfs 可用块、Windows GetDiskFreeSpaceEx，其他平台拒绝；平台适配器仅Mac实测，Linux ARM64/Windows AMD64交叉编译。发送固定快照前检查包大小+余量，接收缺块preflight及store前按4倍包长+余量保守检查，最终重组前3倍包长+余量，文件物化前目标目录另查文件大小+余量。复用已有回执无需写入载荷。该检查不是空间预留、跨任务磁盘锁或全盘配额；并发写入/外部磁盘配额/存储错误仍可能导致失败。历史图片沿用既有入库逻辑。
 - 真实隔离Server 11 PASS（space.log）：实际文件系统阈值提高至1TiB，发送/接收两端分别拒绝，数据库无新增块；同步和长任务一致；恢复64MiB后17块物化SHA256一致；63MiB非法配置拒绝，关闭。128MiB全量回归31 PASS（capacity-regression.log），含持久续传、图片、QoS、冲突拒绝，均exit0。完整Server build/vet PASS；未填满磁盘，未测试实际ENOSPC/并发磁盘耗尽，仍128MiB容量限制。未部署/推送；无独立reviewer，self-review/plan-check。
+
+## P5 1GiB 容量与最终回执预算
+- AIH_NETWORK_FABRIC_BULK_MAX_MIB 32..1024、默认32；同步发送仍最多128MiB，超过使用已明确授权的独立长任务。保持512KiB wire chunk、15分钟任务和续传窗口、磁盘余量检查。最大DB逻辑页配额2112MiB（2*1024+64），额外journal/spool/materialization不在该配额内。
+- authenticated bulk payload/header仍10秒I/O限制，读取并验证块后store/finalize独立90秒context与回执deadline；发送端完整写入块后90秒读回执。QUIC仅bulk增加keepalive及120秒认证后服务预算，原握手/probe/text预算不扩张。Channel.Done在本地撤销/关闭时取消context-aware接收工作；不承诺已提交历史的事务回滚或远端断线即时感知。未实际施加超过10秒的最终物化延迟，不宣称90秒极限已实测。
+- 首次1GiB fixed测试5块失败，定位接收watcher cancel变量被后续finalize同名变量覆盖，阻塞4个TCP接收槽；修正独立取消函数。修复后fixed两次真实QUIC拨号阶段失败（一次总1526块，另一次1191块，后者typed network_transport_unavailable），底层原因仍未定位，不放宽认证失败重试。使用既有adaptive-failover完成同物理Mac双Server真实非稀疏随机1GiB，2049块TCP1516/QUIC533，未触发重分配，16.55秒（应用端到端单次、非WAN性能），物化SHA256一致；全2049块完成回执复用零载荷、数据库有效载荷清空、权限/超限/同步接口限制/退出均通过。gib-adaptive.log 15 PASS、capacity-regression.log 31 PASS，均exit0，build/vet PASS。失败证据gib.log/gib-diagnostic*.log/gib-retry.log；未生产部署或推送，未跨设备1GiB、未实际GB级断电验收；无独立reviewer，self-review/plan-check。

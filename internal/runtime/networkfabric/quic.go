@@ -78,6 +78,15 @@ func quicConfig() *quic.Config {
 	return &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 15 * time.Second, MaxIncomingStreams: 1, MaxIncomingUniStreams: -1, InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 256 << 10, InitialConnectionReceiveWindow: 128 << 10, MaxConnectionReceiveWindow: 512 << 10}
 }
 
+// Only the bulk service needs a longer authenticated post-body receipt.
+func quicServiceConfig(service network.ServiceID) *quic.Config {
+	cfg := quicConfig()
+	if service == ClipboardBulkService {
+		cfg.KeepAlivePeriod = 5 * time.Second
+	}
+	return cfg
+}
+
 type quicStreamConn struct {
 	*quic.Stream
 	conn    *quic.Conn
@@ -115,7 +124,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	}
 	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLSService(deadline, c.Target, false, c.Service), quicConfig())
+	conn, e := quic.DialAddr(deadline, a.String(), q.Manager.quicTLSService(deadline, c.Target, false, c.Service), quicServiceConfig(c.Service))
 	if e != nil {
 		return nil, none, classifyQUICDial(ctx, e)
 	}
@@ -153,7 +162,7 @@ func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, se
 		return nil, e
 	}
 	tr := &quic.Transport{Conn: socket, VerifySourceAddress: func(net.Addr) bool { return true }}
-	l, e := tr.Listen(m.quicTLSService(ctx, "", true, service), quicConfig())
+	l, e := tr.Listen(m.quicTLSService(ctx, "", true, service), quicServiceConfig(service))
 	if e != nil {
 		tr.Close()
 		socket.Close()
@@ -241,7 +250,15 @@ func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, ha
 			if e != nil || ch.Peer() != id {
 				return
 			}
-			if e = handle(attempt, ch); e != nil {
+			// Keep the handshake budget short. Only an authenticated bulk
+			// channel receives a separate bounded application budget.
+			serviceCtx := attempt
+			if l.service == ClipboardBulkService {
+				var finish context.CancelFunc
+				serviceCtx, finish = context.WithTimeout(life, 120*time.Second)
+				defer finish()
+			}
+			if e = handle(serviceCtx, ch); e != nil {
 				return
 			}
 			// Wait for peer to consume response and close, instead of closing QUIC

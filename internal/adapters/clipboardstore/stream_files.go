@@ -15,7 +15,7 @@ import (
 	"github.com/zeebo/blake3"
 )
 
-const streamFileLimit int64 = 128 << 20
+const streamFileLimit int64 = 1024 << 20
 
 type streamReader struct {
 	ctx    context.Context

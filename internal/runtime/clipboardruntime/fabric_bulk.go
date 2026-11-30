@@ -73,6 +73,7 @@ type BulkPathStats struct {
 	Unavailable  bool  `json:"unavailable"`
 }
 type BulkResult struct {
+	WeightWindows            []BulkWeightAllocation     `json:"weightWindows,omitempty"`
 	SessionHeartbeats        int                        `json:"sessionHeartbeats"`
 	SessionHeartbeatMs       int64                      `json:"sessionHeartbeatMs"`
 	SessionHeartbeatFailures int                        `json:"sessionHeartbeatFailures"`
@@ -509,11 +510,16 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		schedule = BulkScheduleFixed
 	}
 	result := BulkResult{Schedule: schedule, Paths: map[n.PathID]int{}, PathStats: map[n.PathID]BulkPathStats{}}
-	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive && schedule != BulkScheduleFailover {
+	if schedule != BulkScheduleFixed && schedule != BulkScheduleAdaptive && schedule != BulkScheduleFailover && schedule != BulkScheduleWeighted {
 		return result, n.ErrPathMode
 	}
 	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes || minFree < DefaultBulkMinFreeBytes {
 		return result, n.ErrPath
+	}
+	if schedule == BulkScheduleWeighted {
+		if e := ValidateWeightedBulkPaths(paths); e != nil {
+			return result, e
+		}
 	}
 	epoch, e := d.PinnedSetEpoch(ctx, paths, expectedEpoch)
 	if e != nil {
@@ -643,35 +649,43 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		report()
 		return false, nil
 	}
-	for lane, c := range paths {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			buffer := make([]byte, bulkChunk)
-			for i := lane; i < count; {
-				unavailable, e := run(c, i, buffer)
-				if e != nil {
-					if schedule == BulkScheduleFailover && len(paths) == 2 && unavailable && ctx.Err() == nil {
-						mu.Lock()
-						stats := result.PathStats[c.ID]
-						stats.Unavailable = true
-						result.PathStats[c.ID] = stats
-						missedChunks = append(missedChunks, missed{lane, i, e})
-						mu.Unlock()
+	if schedule == BulkScheduleWeighted {
+		windows, e := runWeightedBulk(ctx, cancel, paths, count, result.PathStats, run)
+		result.WeightWindows = windows
+		if e != nil {
+			return result, e
+		}
+	} else {
+		for lane, c := range paths {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				buffer := make([]byte, bulkChunk)
+				for i := lane; i < count; {
+					unavailable, e := run(c, i, buffer)
+					if e != nil {
+						if schedule == BulkScheduleFailover && len(paths) == 2 && unavailable && ctx.Err() == nil {
+							mu.Lock()
+							stats := result.PathStats[c.ID]
+							stats.Unavailable = true
+							result.PathStats[c.ID] = stats
+							missedChunks = append(missedChunks, missed{lane, i, e})
+							mu.Unlock()
+							return
+						}
+						fail(e)
 						return
 					}
-					fail(e)
-					return
+					if schedule == BulkScheduleFixed {
+						i += len(paths)
+					} else {
+						i = claim()
+					}
 				}
-				if schedule == BulkScheduleFixed {
-					i += len(paths)
-				} else {
-					i = claim()
-				}
-			}
-		}()
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 	if first != nil {
 		return result, first
 	}

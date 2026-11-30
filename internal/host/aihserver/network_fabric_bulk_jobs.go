@@ -74,7 +74,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	if schedule == "" {
 		schedule = cr.BulkScheduleFixed
 	}
-	if schedule != cr.BulkScheduleFixed && schedule != cr.BulkScheduleAdaptive && schedule != cr.BulkScheduleFailover && schedule != healthPreferred {
+	if schedule != cr.BulkScheduleFixed && schedule != cr.BulkScheduleAdaptive && schedule != cr.BulkScheduleFailover && schedule != healthPreferred && schedule != cr.BulkScheduleWeighted {
 		return none, n.ErrPathMode
 	}
 	item, e := f.clipboard.Get(ctx, itemID)
@@ -91,6 +91,12 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
 	if e != nil {
 		return none, e
+	}
+	if schedule == cr.BulkScheduleWeighted {
+		if e := cr.ValidateWeightedBulkPaths(paths); e != nil {
+			pool.Close()
+			return none, e
+		}
 	}
 	requestedSchedule := schedule
 	revision := f.bulkHistory.generation()

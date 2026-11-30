@@ -27,7 +27,7 @@ type Mutator struct {
 	mu                      sync.Mutex
 	root, state, quarantine *winRoot
 	lease                   windows.Handle
-	volumeLease             windows.Handle
+	hierarchy               *winAuthorityLease
 	binding                 string
 	dbIdentity              string
 	log                     *journal.Journal
@@ -85,11 +85,9 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	if strings.SplitN(state.identity, ":", 2)[0] != strings.SplitN(root.identity, ":", 2)[0] {
 		return nil, errors.New("NTFS journal and retained namespace must be on authority volume")
 	}
-	// Until a cross-process hierarchical shared/exclusive NTFS lease is
-	// available, conservatively serialize native writers on the same
-	// volume. Preserve the legacy exact-root mutex during migration.
-	volume := strings.SplitN(root.identity, ":", 2)[0]
-	m.volumeLease, err = acquireWinWriterMutex("volume:" + volume)
+	// All native writers must use the same hierarchy protocol. Refuse a
+	// running previous-generation volume owner; preserve exact-root mutex.
+	m.hierarchy, err = acquireWinAuthorityLease(root)
 	if err != nil {
 		return nil, err
 	}
@@ -180,14 +178,14 @@ func (m *Mutator) Close() error {
 		err = errors.Join(err, windows.CloseHandle(m.lease))
 		m.lease = 0
 	}
-	if m.volumeLease != 0 {
-		err = errors.Join(err, windows.CloseHandle(m.volumeLease))
-		m.volumeLease = 0
+	if m.hierarchy != nil {
+		err = errors.Join(err, m.hierarchy.Close())
+		m.hierarchy = nil
 	}
 	return err
 }
 func (m *Mutator) rootValid() bool {
-	if m.root == nil || !m.root.valid() || m.state == nil || !m.state.valid() || m.lease == 0 || m.volumeLease == 0 {
+	if m.root == nil || !m.root.valid() || m.state == nil || !m.state.valid() || m.lease == 0 || m.hierarchy == nil || !m.hierarchy.valid(m.root) {
 		return false
 	}
 	id, err := winJournalIdentity(filepath.Join(m.state.name, "operations.sqlite3"))

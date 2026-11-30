@@ -780,3 +780,28 @@ log at `.test-artifacts/remote-workspace-v2/implementation-20261130-0711Z/namesp
 Scoped source review and compilation fallback, no independent reviewer.
 No functional acceptance, marker installation, production deployment,
 or soak restart.
+
+### 2026-11-30 — NTFS hierarchical writer lease
+
+Replace the conservative same-volume exclusive native-writer admission
+with identity-based ancestor shared/root exclusive admission. Canonical
+volume GUID paths are resolved from the pinned root handle, including
+DOS alias normalization. A bounded, thread-affine Windows named mutex
+serializes each directory's admission; named event handles act solely as
+kernel reference-counted reader/writer existence markers. They are never
+signalled and are not semaphore counts. A crashed process releases its
+handles. Ancestor directory handles are pinned, and path identities
+are revalidated. Access denied, unexpected objects or identity changes
+fail closed. Disjoint roots on one volume may now coexist in code.
+
+Keep the legacy exact-root mutex and detect an active prior-generation
+volume mutex on admission and subsequent authority checks. Mixed-version
+writers are NOT supported: stop all old writers before activation and
+do not restart old binaries. An old binary cannot be retroactively
+made aware of the new hierarchy. This is a cooperating-writer protocol,
+not an exclusion mechanism for arbitrary Windows applications.
+No runtime acceptance yet, including volume-root access and multi-user
+object DACL behavior. Build-only CLI passed three target platforms,
+with final Windows rebuild logged in
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0722Z/`.
+Independent review unavailable; scoped self-review/compilation fallback.

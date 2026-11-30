@@ -74,6 +74,9 @@ func (a *Authority) open(req p.MountPathRequest, access, options uint32) (*os.Fi
 func (a *Authority) lookup(req p.MountPathRequest) (p.MountMetadata, error) {
 	f, md, err := a.open(req, winAttrAccess, 0)
 	if f != nil {
+		if err == nil {
+			md, err = winMountAttributes(f, md)
+		}
 		_ = f.Close()
 	}
 	return md, err
@@ -192,6 +195,11 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 			f.Close()
 			return nil, p.NewProtocolError(p.CodeNotAFile, "not a regular file")
 		}
+		md, e = winMountAttributes(f, md)
+		if e != nil {
+			f.Close()
+			return nil, e
+		}
 		id := uuid.NewString()
 		a.handles[id] = f
 		return p.MountOpenResult{Handle: id, Metadata: md}, nil
@@ -209,7 +217,10 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 			return struct{}{}, f.Close()
 		}
 		md, _, e := winMeta(f)
-		return md, e
+		if e != nil {
+			return nil, e
+		}
+		return winMountAttributes(f, md)
 	case p.OperationMountRead:
 		var req p.MountReadRequest
 		if err := decode(raw, &req); err != nil {

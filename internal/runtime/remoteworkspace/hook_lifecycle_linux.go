@@ -120,7 +120,7 @@ func (r hookReceipt) valid(workspace string) bool {
 func (h *ManagedHook) lookup(ctx context.Context, name, parent string) (p.MountMetadata, error) {
 	var md p.MountMetadata
 	err := h.client.MountRead(ctx, h.workspace, p.OperationMountLookup, p.MountPathRequest{Path: name, ParentIdentity: parent}, &md)
-	return md, err
+	return md.Version(), err
 }
 func (h *ManagedHook) mutate(ctx context.Context, r p.MutationRequest) (p.MutationResult, error) {
 	var out p.MutationResult
@@ -295,7 +295,7 @@ func (h *ManagedHook) cleanupLocked(ctx context.Context) error {
 		return errors.New("invalid hook path")
 	}
 	actual, err := h.lookup(ctx, name, r.ParentIdentity)
-	if err != nil || actual != *expected {
+	if err != nil || actual.Version() != expected.Version() {
 		return errors.New("managed hook modified or moved; refusing cleanup; receipt retained")
 	}
 	_, err = h.mutate(ctx, p.MutationRequest{ID: r.CleanupID, Operation: p.MutationUnlink, Path: name, ParentIdentity: r.ParentIdentity, Expected: expected})

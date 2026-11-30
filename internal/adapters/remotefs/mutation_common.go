@@ -26,6 +26,9 @@ func validateMutation(r p.MutationRequest) error {
 	if r.Operation != p.MutationRename && (r.Destination != "" || r.DestinationParentIdentity != "" || r.DestinationExpected != nil) {
 		return fs.ErrInvalid
 	}
+	if (r.Operation != p.MutationTimes && r.Times != nil) || (r.Operation == p.MutationTimes && !r.Times.Valid()) {
+		return fs.ErrInvalid
+	}
 	if r.Operation != p.MutationSymlink && r.LinkTarget != "" {
 		return fs.ErrInvalid
 	}
@@ -61,6 +64,10 @@ func validateMutation(r p.MutationRequest) error {
 		if r.Operation == p.MutationMkdir && r.Mode&0700 != 0700 {
 			return fs.ErrInvalid
 		}
+	case p.MutationTimes:
+		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || (r.Expected.Kind != "file" && r.Expected.Kind != "directory") || r.Mode != 0 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
+			return fs.ErrInvalid
+		}
 	case p.MutationChmod:
 		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || (r.Expected.Kind != "file" && r.Expected.Kind != "directory") || r.Mode > 0777 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
 			return fs.ErrInvalid
@@ -87,6 +94,7 @@ func validateMutation(r p.MutationRequest) error {
 }
 
 type recoveryEvidence struct {
+	Times                     *p.FileTimes     `json:"times,omitempty"`
 	LinkTargetSHA256          string           `json:"linkTargetSha256,omitempty"`
 	RetainedID                string           `json:"retainedId,omitempty"`
 	OperatorNote              string           `json:"operatorNote,omitempty"`
@@ -105,7 +113,7 @@ type recoveryEvidence struct {
 }
 
 func evidence(r p.MutationRequest) recoveryEvidence {
-	e := recoveryEvidence{DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
+	e := recoveryEvidence{Times: r.Times, DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
 	if r.Operation == p.MutationSymlink {
 		sum := sha256.Sum256([]byte(r.LinkTarget))
 		e.LinkTargetSHA256 = hex.EncodeToString(sum[:])
@@ -137,7 +145,18 @@ func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationR
 	if !m.rootValid() {
 		return p.MutationResult{}, stale()
 	}
-	return m.runMutation(ctx, r, r, evidence(r), func() p.MutationResult { return m.apply(ctx, r) })
+	wire := r
+	// Preserve the original request fingerprint, but atime must not
+	// participate in the expected content version or retention evidence.
+	if r.Expected != nil {
+		v := r.Expected.Version()
+		r.Expected = &v
+	}
+	if r.DestinationExpected != nil {
+		v := r.DestinationExpected.Version()
+		r.DestinationExpected = &v
+	}
+	return m.runMutation(ctx, r, wire, evidence(r), func() p.MutationResult { return m.apply(ctx, r) })
 }
 
 func (m *Mutator) runMutation(ctx context.Context, r p.MutationRequest, fingerprint any, facts recoveryEvidence, apply func() p.MutationResult) (p.MutationResult, error) {

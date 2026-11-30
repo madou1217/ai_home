@@ -115,6 +115,8 @@ func fillAttr(out *fuse.Attr, m p.MountMetadata) {
 	if m.Size >= 0 {
 		out.Size = uint64(m.Size)
 	}
+	out.Atime = uint64(max(0, m.AccessedNS/int64(time.Second)))
+	out.Atimensec = uint32(max(0, m.AccessedNS%int64(time.Second)))
 	out.Mtime = uint64(max(0, m.ModifiedNS/int64(time.Second)))
 	out.Mtimensec = uint32(max(0, m.ModifiedNS%int64(time.Second)))
 	out.Ctime = out.Mtime
@@ -219,7 +221,7 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if r.Handle == "" || r.Metadata.Identity != n.identity {
 		return nil, 0, syscall.ESTALE
 	}
-	return &handle{v: n.v, id: r.Handle, path: n.currentPath(), expected: r.Metadata}, fuse.FOPEN_DIRECT_IO, 0
+	return &handle{v: n.v, id: r.Handle, path: n.currentPath(), expected: r.Metadata.Version()}, fuse.FOPEN_DIRECT_IO, 0
 }
 
 type handle struct {

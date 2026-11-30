@@ -30,6 +30,7 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out p.MountOpenResult
+	r.Expected = r.Expected.Version()
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
@@ -86,7 +87,7 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	}
 	id := uuid.NewString()
 	m.writers[id] = w
-	return p.MountOpenResult{Handle: id, Metadata: r.Expected}, nil
+	return p.MountOpenResult{Handle: id, Metadata: mountAttributes(before)}, nil
 }
 func (m *Mutator) checkWriter(w *writeDescriptor) (os.FileInfo, error) {
 	if w == nil || w.failed || !m.rootValid() {
@@ -134,13 +135,13 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationChmod && in.Operation != p.MutationAppend {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationChmod && in.Operation != p.MutationTimes && in.Operation != p.MutationAppend {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
 	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
-	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode}
+	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode, Times: in.Times}
 	if in.Operation == p.MutationAppend {
 		r.Offset = w.expected.Size
 	}
@@ -175,6 +176,21 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 				return ambiguous()
 			}
 			out.Written = n
+		case p.MutationTimes:
+			md, attempted, err := setUnixTimes(w.file, r.Times, w.expected)
+			if err != nil {
+				if attempted {
+					return ambiguous()
+				}
+				return reject(rejectionCode(err))
+			}
+			w.expected = md.Version()
+			current, err := m.checkWriter(w)
+			if err != nil || (r.Times.Access != nil && accessTimeNS(current) != md.AccessedNS) {
+				return ambiguous()
+			}
+			out.Metadata = &md
+			return out
 		case p.MutationChmod:
 			if err := w.file.Chmod(os.FileMode(in.Mode)); err != nil {
 				return ambiguous()
@@ -211,7 +227,7 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		if _, err = m.checkWriter(w); err != nil {
 			return ambiguous()
 		}
-		md := w.expected
+		md := mountAttributes(info)
 		out.Metadata = &md
 		return out
 	})
@@ -255,7 +271,7 @@ func (m *Mutator) StatWriteHandle(ctx context.Context, r p.MountHandleRequest) (
 	if err != nil {
 		return p.MountMetadata{}, err
 	}
-	return mountMetadata(info), nil
+	return mountAttributes(info), nil
 }
 func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 	m.mu.Lock()
@@ -288,5 +304,9 @@ func (m *Mutator) WriteReady(ctx context.Context) error {
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	return []string{p.WriteFeatureAppend, p.WriteFeatureChmod, p.WriteFeatureSymlink}
+	features := []string{p.WriteFeatureAppend, p.WriteFeatureChmod, p.WriteFeatureSymlink, p.WriteFeatureTimes}
+	if nativePartialTimes {
+		features = append(features, p.WriteFeatureTimesPartial)
+	}
+	return features
 }

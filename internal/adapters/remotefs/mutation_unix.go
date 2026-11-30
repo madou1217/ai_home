@@ -216,6 +216,10 @@ func (m *Mutator) rootValid() bool {
 	return err == nil && current == m.binding && m.quarantineValid()
 }
 func rejectionCode(err error) string {
+	var protocol *p.ProtocolError
+	if errors.As(err, &protocol) {
+		return protocol.Code
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return p.CodePathNotFound
@@ -269,6 +273,9 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	if r.Operation == p.MutationCreate || r.Operation == p.MutationMkdir {
 		return m.create(r, parent, name, parentStillCurrent)
+	}
+	if r.Operation == p.MutationTimes {
+		return m.changeTimes(ctx, r, parent, name, parentStillCurrent)
 	}
 	if r.Operation == p.MutationChmod {
 		return m.chmod(r, parent, name, parentStillCurrent)
@@ -337,7 +344,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 			return ambiguous()
 		}
 	}
-	md := mountMetadata(after)
+	md := mountAttributes(after)
 	out.Metadata = &md
 	if err = f.Close(); err != nil {
 		return ambiguous()
@@ -396,7 +403,7 @@ func (m *Mutator) create(r p.MutationRequest, parent *os.Root, name string, pare
 	if err = f.Close(); err != nil {
 		return ambiguous()
 	}
-	md := mountMetadata(current)
+	md := mountAttributes(current)
 	out := result(r, journal.Committed, "")
 	out.Metadata = &md
 	return out

@@ -51,6 +51,7 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out p.MountOpenResult
+	r.Expected = r.Expected.Version()
 	if e := ctx.Err(); e != nil {
 		return out, e
 	}
@@ -77,9 +78,14 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 		w.close()
 		return out, e
 	}
+	md, e := winMountAttributes(f, r.Expected)
+	if e != nil {
+		w.close()
+		return out, e
+	}
 	id := uuid.NewString()
 	m.writers[id] = w
-	return p.MountOpenResult{Handle: id, Metadata: r.Expected}, nil
+	return p.MountOpenResult{Handle: id, Metadata: md}, nil
 }
 func (m *Mutator) checkWriter(w *writeDescriptor) (p.MountMetadata, error) {
 	if w == nil || w.failed || !m.rootValid() {
@@ -112,13 +118,13 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend && in.Operation != p.MutationTimes {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
 	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
-	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode}
+	r := p.MutationRequest{ID: in.ID, Operation: in.Operation, Path: w.path, ParentIdentity: w.parentIdentity, Expected: &w.expected, Offset: in.Offset, Size: in.Size, Data: in.Data, Mode: in.Mode, Times: in.Times}
 	if in.Operation == p.MutationAppend {
 		r.Offset = w.expected.Size
 	}
@@ -133,16 +139,43 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 			w.failed = true
 			return result(r, journal.Rejected, p.CodeVersionConflict)
 		}
+		if r.Operation == p.MutationTimes {
+			md, attempted, err := setWinTimes(w.file, r.Times, w.expected)
+			if err != nil {
+				if attempted {
+					w.failed = true
+					return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+				}
+				return result(r, journal.Rejected, rejectionCode(err))
+			}
+			w.expected = md.Version()
+			current, err := m.checkWriter(w)
+			if err == nil {
+				current, err = winMountAttributes(w.file, current)
+			}
+			if err != nil || (r.Times.Access != nil && (!current.AccessTimeKnown || current.AccessedNS != md.AccessedNS)) {
+				w.failed = true
+				return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+			}
+			out := result(r, journal.Committed, "")
+			out.Metadata = &md
+			return out
+		}
 		out := applyWinBytes(r, w.file)
 		if out.State != "committed" || out.Metadata == nil {
 			w.failed = true
 			return out
 		}
-		w.expected = *out.Metadata
-		if _, e := m.checkWriter(w); e != nil {
+		w.expected = out.Metadata.Version()
+		current, e := m.checkWriter(w)
+		if e == nil {
+			current, e = winMountAttributes(w.file, current)
+		}
+		if e != nil {
 			w.failed = true
 			return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
 		}
+		out.Metadata = &current
 		return out
 	})
 }
@@ -177,7 +210,12 @@ func (m *Mutator) StatWriteHandle(ctx context.Context, r p.MountHandleRequest) (
 	if e := ctx.Err(); e != nil {
 		return p.MountMetadata{}, e
 	}
-	return m.checkWriter(m.writers[r.Handle])
+	w := m.writers[r.Handle]
+	md, e := m.checkWriter(w)
+	if e != nil {
+		return md, e
+	}
+	return winMountAttributes(w.file, md)
 }
 func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 	m.mu.Lock()
@@ -190,4 +228,6 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 	return w.close()
 }
 
-func (m *Mutator) WriteFeatures() []string { return []string{p.WriteFeatureAppend} }
+func (m *Mutator) WriteFeatures() []string {
+	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial}
+}

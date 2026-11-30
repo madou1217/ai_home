@@ -59,7 +59,7 @@ func (m *Mutator) chmod(r p.MutationRequest, parent *os.Root, name string, paren
 		return unknown()
 	}
 	out := result(r, journal.Committed, "")
-	md := mountMetadata(after)
+	md := mountAttributes(after)
 	out.Metadata = &md
 	return out
 }

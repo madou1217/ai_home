@@ -27,7 +27,7 @@ func (m *Mutator) observeRetained(id string) Observation {
 	}
 	return out
 }
-func (m *Mutator) observe(name, parentIdentity string, offset int64, length int) Observation {
+func (m *Mutator) observe(name, parentIdentity string, offset int64, length int, observeTimes bool) Observation {
 	out := Observation{Path: name, Status: "unavailable"}
 	if !validPath(name) || name == "." || parentIdentity == "" || offset < 0 || length < 0 || length > p.MaxMutationData || offset > p.MaxMutationFileSize-int64(length) {
 		out.Status = "invalid_evidence"
@@ -59,6 +59,19 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int)
 	out.Metadata = &md
 	out.Status = "present"
 	if length == 0 {
+		if observeTimes {
+			attr, err := winLookupAttributesAt(parent.parent, path.Base(name))
+			if err != nil || attr.Version() != md || !m.rootValid() {
+				out.Status = "changed"
+				return out
+			}
+			if attr.AccessTimeKnown {
+				access := attr.AccessedNS
+				out.AccessedNS = &access
+			} else {
+				out.Status = "access_time_unavailable"
+			}
+		}
 		return out
 	}
 	if md.Kind != "file" {

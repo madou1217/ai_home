@@ -1568,3 +1568,50 @@ Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
 helper compiled at shared tree b995371b. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1102Z/pty-ownership-final-build.log`.
 Scoped self-review and compile fallback; independent review unavailable.
+
+### 2026-11-30 — journaled native file timestamp changes
+
+Added typed timestamps-v1 capability and a journaled times mutation
+for regular files/directories by path and existing writable file
+descriptors. The request distinguishes omitted, explicit nonnegative
+Unix nanoseconds and authority-clock NOW. NOW is resolved once for
+the pair. Validate the existing identity/version and link count,
+pin the descriptor, apply native timestamps, flush, verify the
+result and current namespace, then persist the terminal result.
+An attempted but unverified update remains ambiguous. No path-based
+fallback, no privileged bits or ownership changes, no symlink
+timestamp mutation, no exported-root metadata mutation. Combined
+size/mode/time requests are still rejected before partial application.
+Explicit times before 1970 or beyond signed nanosecond range are
+not accepted by this wire format.
+
+Linux uses fd utimensat AT_EMPTY_PATH (requires supporting kernel,
+Linux 5.8+) and UTIME_OMIT; NTFS uses SetFileTime with nil for omitted
+fields, 100 ns API precision. Both advertise timestamps-partial-v1.
+Darwin uses supported futimes with microsecond precision, both
+fields explicitly supplied; partial updates are refused rather than
+read-modify-writing an omitted timestamp. Requested values are rounded
+down to API resolution; actual filesystem precision and sync failures
+must be detected, not assumed. Windows directory updates require
+a successful native flush preflight. Exact behavior across local
+filesystems, NTFS last-access policy and concurrent noncooperative
+writers requires runtime validation.
+
+Live mount attributes expose access time plus a known flag; the
+content version deliberately excludes both, so reads updating atime
+do not create false conflicts or break managed hook ownership.
+Unknown atime does not make an otherwise readable NTFS file
+unreadable and cannot prove an explicit atime update. The original
+mutation fingerprint remains exact; recovery evidence excludes
+volatile expected atime and records requested times separately.
+Offline inspection of unresolved timestamp changes includes observed
+atime when available; this is not a causal proof or automatic replay.
+Existing old-peer capability negotiation remains fail-closed.
+
+Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 command
+helper final build passed at shared tree 28c32322. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1119Z/timestamps-compat-final-build.log`.
+Scoped self-review and compilation fallback; independent reviewer
+unavailable. No functional tests, production activation or soak.
+NTFS atomic replacement remains a separate open item; its staged
+retain/publish transaction is not an atomic exchange.

@@ -26,7 +26,7 @@ func (h *handle) reopen(ctx context.Context) syscall.Errno {
 	if e := h.v.call(ctx, p.OperationMountOpen, p.MountPathRequest{Path: h.path, Identity: h.expected.Identity}, &r); e != 0 {
 		return e
 	}
-	if r.Handle == "" || r.Metadata != h.expected {
+	if r.Handle == "" || r.Metadata.Version() != h.expected.Version() {
 		if r.Handle != "" {
 			_ = h.v.call(ctx, p.OperationMountRelease, p.MountHandleRequest{Handle: r.Handle}, nil)
 		}

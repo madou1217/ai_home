@@ -258,6 +258,8 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 		}
 	}
 	switch r.Operation {
+	case p.MutationTimes:
+		return m.changeWinTimes(ctx, r, parent, name)
 	case p.MutationCreate, p.MutationMkdir:
 		return m.createWin(r, parent, name)
 	case p.MutationRename, p.MutationUnlink, p.MutationRmdir:
@@ -299,7 +301,11 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 			return ambiguous()
 		}
 	}
-	out.Metadata = &fresh
+	attr, e := winLookupAttributesAt(parent.parent, name)
+	if e != nil || attr.Version() != fresh {
+		return ambiguous()
+	}
+	out.Metadata = &attr
 	return out
 }
 func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
@@ -389,7 +395,7 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 	if e = f.Close(); e != nil {
 		return uncertain()
 	}
-	current, e := winLookupAt(parent.parent, name)
+	current, e := winLookupAttributesAt(parent.parent, name)
 	if e != nil || current.Identity != md.Identity || !m.rootValid() {
 		return uncertain()
 	}

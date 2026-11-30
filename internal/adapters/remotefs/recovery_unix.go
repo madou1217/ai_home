@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-func (m *Mutator) observe(name, parentIdentity string, offset int64, length int) Observation {
+func (m *Mutator) observe(name, parentIdentity string, offset int64, length int, observeTimes bool) Observation {
 	out := Observation{Path: name, Status: "unavailable"}
 	if !validPath(name) || name == "." || parentIdentity == "" || offset < 0 || length < 0 || length > p.MaxMutationData || offset > p.MaxMutationFileSize-int64(length) {
 		out.Status = "invalid_evidence"
@@ -58,6 +58,16 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int)
 		return out
 	}
 	if length == 0 {
+		if observeTimes {
+			current, err := parent.Lstat(base)
+			now, pe := m.root.Stat(path.Dir(name))
+			if err != nil || pe != nil || !os.SameFile(info, current) || mountMetadata(current) != md || !os.SameFile(parentInfo, now) || !m.rootValid() {
+				out.Status = "changed"
+				return out
+			}
+			access := accessTimeNS(current)
+			out.AccessedNS = &access
+		}
 		return out
 	}
 	if !info.Mode().IsRegular() {

@@ -64,12 +64,16 @@ type winBasic struct {
 	_                               uint32
 }
 
-func winTime(v int64) int64 {
+func winTime(v int64) (int64, bool) {
 	const epoch int64 = 116444736000000000
-	if v < epoch || v-epoch > 92233720368547758 {
-		return 0
+	if v <= 0 {
+		return 0, false
 	}
-	return (v - epoch) * 100
+	delta := v - epoch
+	if delta < -92233720368547758 || delta > 92233720368547758 {
+		return 0, false
+	}
+	return delta * 100, true
 }
 func winMeta(f *os.File) (p.MountMetadata, uint32, error) {
 	var out p.MountMetadata
@@ -103,8 +107,9 @@ func winMeta(f *os.File) (p.MountMetadata, uint32, error) {
 	if b.Attributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
 		mode &^= 0222
 	}
-	changed, modified := winTime(b.Change), winTime(b.Write)
-	if changed == 0 || modified == 0 {
+	changed, changeOK := winTime(b.Change)
+	modified, modifiedOK := winTime(b.Write)
+	if !changeOK || !modifiedOK {
 		return out, 0, errors.New("NTFS change timestamp unavailable")
 	}
 	out = p.MountMetadata{Identity: fmt.Sprintf("%016x:%x", id.Volume, id.ID), ChangedNS: changed, RemoteFSMetadata: p.RemoteFSMetadata{Kind: kind, Mode: mode, Size: int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), ModifiedNS: modified}}
@@ -321,4 +326,40 @@ func winRename(source, dest *os.File, name string) error {
 	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
 	// No replace. The exact pinned source handle is renamed, never a fresh pathname.
 	return winError(windows.NtSetInformationFile(windows.Handle(source.Fd()), &windows.IO_STATUS_BLOCK{}, &raw[0], uint32(size), windows.FileRenameInformation))
+}
+
+// Keep the volatile access timestamp outside winMeta's content version.
+func winMountAttributes(f *os.File, md p.MountMetadata) (p.MountMetadata, error) {
+	var b winBasic
+	if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileBasicInfo, (*byte)(unsafe.Pointer(&b)), uint32(unsafe.Sizeof(b))); err != nil {
+		return p.MountMetadata{}, err
+	}
+	changed, changeOK := winTime(b.Change)
+	modified, modifiedOK := winTime(b.Write)
+	access, accessOK := winTime(b.Access)
+	if !changeOK || !modifiedOK || changed != md.ChangedNS || modified != md.ModifiedNS {
+		return p.MountMetadata{}, stale()
+	}
+	// Old/exceptional access timestamps need not make the file unreadable.
+	// An explicit atime mutation still requires a known observation.
+	md.AccessTimeKnown = accessOK
+	if accessOK {
+		md.AccessedNS = access
+	}
+	return md, nil
+}
+
+// Attribute observation for callers that need atime. winLookupAt remains
+// version-only for all identity and durability checks.
+func winLookupAttributesAt(parent *os.File, name string) (p.MountMetadata, error) {
+	f, err := winOpenAt(parent, name, winAttrAccess, winShareAll, windows.FILE_OPEN, 0)
+	if err != nil {
+		return p.MountMetadata{}, err
+	}
+	defer f.Close()
+	md, _, err := winMeta(f)
+	if err != nil {
+		return md, err
+	}
+	return winMountAttributes(f, md)
 }

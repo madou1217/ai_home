@@ -132,7 +132,7 @@ func (a *Authority) open(req p.MountPathRequest) (p.MountOpenResult, error) {
 	}
 	id := uuid.NewString()
 	a.handles[id] = f
-	return p.MountOpenResult{Handle: id, Metadata: mountMetadata(actual)}, nil
+	return p.MountOpenResult{Handle: id, Metadata: mountAttributes(actual)}, nil
 }
 
 func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountListResult, error) {
@@ -217,7 +217,7 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 			if err != nil {
 				return result, err
 			}
-			md := mountMetadata(child)
+			md := mountAttributes(child)
 			if md.Kind != entry.Kind {
 				return result, p.NewProtocolError(p.CodeVersionConflict, "directory entry changed during metadata enumeration")
 			}
@@ -279,7 +279,7 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		return mountMetadata(info), nil
+		return mountAttributes(info), nil
 	case p.OperationMountList:
 		var req p.MountListRequest
 		if err := decode(raw, &req); err != nil {
@@ -315,7 +315,7 @@ func (a *Authority) Execute(ctx context.Context, op string, raw json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		return mountMetadata(info), nil
+		return mountAttributes(info), nil
 	case p.OperationMountRead:
 		var req p.MountReadRequest
 		if err := decode(raw, &req); err != nil {

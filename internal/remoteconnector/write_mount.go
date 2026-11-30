@@ -13,6 +13,8 @@ const (
 	CodeMutationUnresolved        = "mutation_unresolved"
 	WriteFeatureAppend            = "append-v1"
 	WriteFeatureChmod             = "chmod-posix-v1"
+	WriteFeatureTimes             = "timestamps-v1"
+	WriteFeatureTimesPartial      = "timestamps-partial-v1"
 	WriteFeatureSymlink           = "relative-symlink-v1"
 )
 
@@ -36,13 +38,14 @@ type MountWriteOpenRequest struct {
 	Append   bool          `json:"append,omitempty"`
 }
 type MountWriteHandleRequest struct {
-	ID        string `json:"id"`
-	Handle    string `json:"handle"`
-	Operation string `json:"operation"`
-	Mode      uint32 `json:"mode,omitempty"`
-	Offset    int64  `json:"offset,omitempty"`
-	Size      int64  `json:"size,omitempty"`
-	Data      []byte `json:"data,omitempty"`
+	Times     *FileTimes `json:"times,omitempty"`
+	ID        string     `json:"id"`
+	Handle    string     `json:"handle"`
+	Operation string     `json:"operation"`
+	Mode      uint32     `json:"mode,omitempty"`
+	Offset    int64      `json:"offset,omitempty"`
+	Size      int64      `json:"size,omitempty"`
+	Data      []byte     `json:"data,omitempty"`
 }
 
 type MountMutationOutcomeRequest struct {

@@ -29,6 +29,9 @@ type MountPathRequest struct {
 	ParentIdentity string `json:"parentIdentity,omitempty"`
 }
 type MountMetadata struct {
+	// AccessedNS is an observed attribute, never a content version.
+	AccessedNS      int64 `json:"accessedNs,omitempty"`
+	AccessTimeKnown bool  `json:"accessTimeKnown,omitempty"`
 	RemoteFSMetadata
 	Identity  string `json:"identity"`
 	ChangedNS int64  `json:"changedNs,omitempty"`
@@ -63,3 +66,7 @@ type MountReadRequest struct {
 	Offset int64 `json:"offset"`
 	Length int   `json:"length"`
 }
+
+// Version removes volatile observations. Reading a file can update atime
+// without altering its content or invalidating a pinned write descriptor.
+func (m MountMetadata) Version() MountMetadata { m.AccessedNS = 0; m.AccessTimeKnown = false; return m }

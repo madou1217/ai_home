@@ -13,6 +13,7 @@ import (
 )
 
 type Observation struct {
+	AccessedNS       *int64           `json:"accessedNs,omitempty"`
 	Path             string           `json:"path"`
 	ParentMatches    bool             `json:"parentMatches"`
 	Status           string           `json:"status"`
@@ -66,7 +67,7 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 		if (item.Operation == retainedRestore || item.Operation == retainedPurge) && json.Unmarshal(item.Evidence, &e) == nil && validUUID(e.RetainedID) {
 			ob.Source = m.observeRetained(e.RetainedID)
 			if item.Operation == retainedRestore {
-				dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0)
+				dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0, false)
 				ob.Destination = &dst
 			}
 			ob.ObservationSHA256 = observationDigest(ob)
@@ -79,7 +80,7 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			out = append(out, ob)
 			continue
 		}
-		ob.Source = m.observe(e.Path, e.ParentIdentity, e.Offset, e.Length)
+		ob.Source = m.observe(e.Path, e.ParentIdentity, e.Offset, e.Length, item.Operation == p.MutationTimes)
 		if item.Operation == p.MutationSymlink && e.LinkTargetSHA256 != "" && ob.Source.Status == "present" && ob.Source.LinkTargetSHA256 == e.LinkTargetSHA256 {
 			ob.LinkTargetMatches = true
 		}
@@ -91,7 +92,7 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			ob.RangeMatches = true
 		}
 		if item.Operation == p.MutationRename {
-			dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0)
+			dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0, false)
 			ob.Destination = &dst
 		}
 		ob.ObservationSHA256 = observationDigest(ob)

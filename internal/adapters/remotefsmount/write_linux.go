@@ -94,6 +94,14 @@ func (v *volume) mutation(ctx context.Context, op string, in any, id string) (p.
 }
 func (v *volume) mutate(ctx context.Context, r p.MutationRequest) (p.MutationResult, syscall.Errno) {
 	r.ID = uuid.NewString()
+	if r.Expected != nil {
+		md := r.Expected.Version()
+		r.Expected = &md
+	}
+	if r.DestinationExpected != nil {
+		md := r.DestinationExpected.Version()
+		r.DestinationExpected = &md
+	}
 	return v.mutation(ctx, p.OperationMountMutate, r, r.ID)
 }
 func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
@@ -204,14 +212,17 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 }
 func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountMetadata, appendMode bool) (*writeHandle, syscall.Errno) {
 	var r p.MountOpenResult
-	e := v.call(ctx, p.OperationMountWriteOpen, p.MountWriteOpenRequest{MountPathRequest: p.MountPathRequest{Path: name, Identity: md.Identity, ParentIdentity: parent}, Expected: md, Append: appendMode}, &r)
+	e := v.call(ctx, p.OperationMountWriteOpen, p.MountWriteOpenRequest{MountPathRequest: p.MountPathRequest{Path: name, Identity: md.Identity, ParentIdentity: parent}, Expected: md.Version(), Append: appendMode}, &r)
 	if e != 0 {
 		return nil, e
 	}
-	if r.Handle == "" || r.Metadata != md {
+	if r.Handle == "" || r.Metadata.Version() != md.Version() {
+		if r.Handle != "" {
+			_ = v.call(ctx, p.OperationMountWriteRelease, p.MountHandleRequest{Handle: r.Handle}, nil)
+		}
 		return nil, syscall.EIO
 	}
-	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md, appendMode: appendMode}, 0
+	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md.Version(), appendMode: appendMode}, 0
 }
 func (n *node) parentMetadata(ctx context.Context) (p.MountMetadata, syscall.Errno) {
 	var m p.MountMetadata
@@ -248,7 +259,7 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	if n.v.writer == nil {
 		return syscall.EROFS
 	}
-	op, mode, size, e := n.v.setattrOperation(in)
+	op, mode, size, times, e := n.v.setattrOperation(in)
 	if e != 0 {
 		return e
 	}
@@ -266,7 +277,7 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	if e != 0 {
 		return e
 	}
-	r, e := n.v.mutate(ctx, p.MutationRequest{Operation: op, Path: n.currentPath(), ParentIdentity: parent.Identity, Expected: &md, Size: size, Mode: mode})
+	r, e := n.v.mutate(ctx, p.MutationRequest{Operation: op, Path: n.currentPath(), ParentIdentity: parent.Identity, Expected: &md, Size: size, Mode: mode, Times: times})
 	if e != 0 {
 		return e
 	}
@@ -288,12 +299,12 @@ type writeHandle struct {
 }
 
 func (h *writeHandle) mutate(ctx context.Context, op string, offset, size int64, data []byte) (p.MutationResult, syscall.Errno) {
-	return h.mutateMode(ctx, op, offset, size, data, 0)
+	return h.mutateMode(ctx, op, offset, size, data, 0, nil)
 }
-func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size int64, data []byte, mode uint32) (p.MutationResult, syscall.Errno) {
+func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size int64, data []byte, mode uint32, times *p.FileTimes) (p.MutationResult, syscall.Errno) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	r := p.MountWriteHandleRequest{ID: uuid.NewString(), Handle: h.id, Operation: op, Offset: offset, Size: size, Data: data, Mode: mode}
+	r := p.MountWriteHandleRequest{ID: uuid.NewString(), Handle: h.id, Operation: op, Offset: offset, Size: size, Data: data, Mode: mode, Times: times}
 	out, e := h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
 	if e == syscall.ESTALE && h.v.recoverHandles {
 		// ESTALE is returned before mutation admission by the authority.
@@ -309,7 +320,7 @@ func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size in
 		out, e = h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
 	}
 	if e == 0 && out.Metadata != nil {
-		h.expected = *out.Metadata
+		h.expected = out.Metadata.Version()
 	}
 	return out, e
 }
@@ -375,11 +386,11 @@ func (h *writeHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Er
 	return 0
 }
 func (h *writeHandle) Setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
-	op, mode, size, e := h.v.setattrOperation(in)
+	op, mode, size, times, e := h.v.setattrOperation(in)
 	if e != 0 {
 		return e
 	}
-	r, e := h.mutateMode(ctx, op, 0, size, nil, mode)
+	r, e := h.mutateMode(ctx, op, 0, size, nil, mode, times)
 	if e != 0 {
 		return e
 	}
@@ -434,22 +445,62 @@ func (v *volume) resolveMutation(ctx context.Context, id string) (p.MutationResu
 
 // Setattr requests containing multiple independent changes are not partially
 // applied. Only one typed durable operation is admitted.
-func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, syscall.Errno) {
+func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, *p.FileTimes, syscall.Errno) {
 	size, hasSize := in.GetSize()
 	mode, hasMode := in.GetMode()
-	if in.Valid&uint32(fuse.FATTR_UID|fuse.FATTR_GID|fuse.FATTR_ATIME|fuse.FATTR_MTIME) != 0 || hasSize == hasMode {
-		return "", 0, 0, syscall.ENOTSUP
+	hasAtime := in.Valid&fuse.FATTR_ATIME != 0
+	hasMtime := in.Valid&fuse.FATTR_MTIME != 0
+	hasTimes := hasAtime || hasMtime
+	n := 0
+	for _, has := range []bool{hasSize, hasMode, hasTimes} {
+		if has {
+			n++
+		}
+	}
+	if in.Valid&uint32(fuse.FATTR_UID|fuse.FATTR_GID) != 0 || n != 1 || (in.Valid&fuse.FATTR_ATIME_NOW != 0 && !hasAtime) || (in.Valid&fuse.FATTR_MTIME_NOW != 0 && !hasMtime) {
+		return "", 0, 0, nil, syscall.ENOTSUP
+	}
+	if hasTimes {
+		if !v.writeFeatures[p.WriteFeatureTimes] || ((!hasAtime || !hasMtime) && !v.writeFeatures[p.WriteFeatureTimesPartial]) {
+			return "", 0, 0, nil, syscall.ENOTSUP
+		}
+		t := &p.FileTimes{}
+		makeTime := func(sec uint64, ns uint32, now bool) (*p.FileTimestamp, bool) {
+			if now {
+				return &p.FileTimestamp{Now: true}, true
+			}
+			const maxNS = uint64(1<<63 - 1)
+			if ns >= 1e9 || sec > (maxNS-uint64(ns))/1e9 {
+				return nil, false
+			}
+			return &p.FileTimestamp{NS: int64(sec*1e9 + uint64(ns))}, true
+		}
+		if hasAtime {
+			var ok bool
+			t.Access, ok = makeTime(in.Atime, in.Atimensec, in.Valid&fuse.FATTR_ATIME_NOW != 0)
+			if !ok {
+				return "", 0, 0, nil, syscall.EINVAL
+			}
+		}
+		if hasMtime {
+			var ok bool
+			t.Modified, ok = makeTime(in.Mtime, in.Mtimensec, in.Valid&fuse.FATTR_MTIME_NOW != 0)
+			if !ok {
+				return "", 0, 0, nil, syscall.EINVAL
+			}
+		}
+		return p.MutationTimes, 0, 0, t, 0
 	}
 	if hasMode {
 		if !v.writeFeatures[p.WriteFeatureChmod] || mode&^uint32(0777) != 0 {
-			return "", 0, 0, syscall.ENOTSUP
+			return "", 0, 0, nil, syscall.ENOTSUP
 		}
-		return p.MutationChmod, mode, 0, 0
+		return p.MutationChmod, mode, 0, nil, 0
 	}
 	if size > uint64(p.MaxMutationFileSize) {
-		return "", 0, 0, syscall.EFBIG
+		return "", 0, 0, nil, syscall.EFBIG
 	}
-	return p.MutationTruncate, 0, int64(size), 0
+	return p.MutationTruncate, 0, int64(size), nil, 0
 }
 
 func (n *node) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {

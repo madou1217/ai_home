@@ -21,3 +21,10 @@ func decode(raw json.RawMessage, target any) error {
 	}
 	return nil
 }
+
+func mountAttributes(info os.FileInfo) p.MountMetadata {
+	md := mountMetadata(info)
+	md.AccessedNS = accessTimeNS(info)
+	md.AccessTimeKnown = true
+	return md
+}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
+	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
@@ -97,8 +98,16 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				listen = h.f.listener.Addr().String()
 			}
 		}
+		clipboardListen := ""
+		if h.f.clipboardListener != nil {
+			select {
+			case <-h.f.clipboardDone:
+			default:
+				clipboardListen = h.f.clipboardListener.Addr().String()
+			}
+		}
 		paths := h.f.registry.Snapshot()
-		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "peers": peers, "paths": paths})
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "publicKey": h.f.manager.PublicKey(), "probeListen": listen, "clipboardListen": clipboardListen, "peers": peers, "paths": paths})
 		return
 	}
 	if r.Method != "POST" {
@@ -112,18 +121,21 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		PublicKey    []byte   `json:"publicKey"`
-		Node         n.NodeID `json:"nodeId"`
-		Confirmed    n.NodeID `json:"confirmedNodeId"`
-		Epoch        uint64   `json:"epoch"`
-		Path         n.PathID `json:"pathId"`
-		Endpoint     string   `json:"endpoint"`
-		Transport    string   `json:"transport"`
-		InstanceID   string   `json:"instanceId"`
-		Contribution string   `json:"contributionId"`
-		Generation   int64    `json:"generation"`
-		Selector     string   `json:"selector"`
-		Peer         string   `json:"peer"`
+		PublicKey     []byte   `json:"publicKey"`
+		Node          n.NodeID `json:"nodeId"`
+		Confirmed     n.NodeID `json:"confirmedNodeId"`
+		Epoch         uint64   `json:"epoch"`
+		Path          n.PathID `json:"pathId"`
+		Endpoint      string   `json:"endpoint"`
+		Transport     string   `json:"transport"`
+		InstanceID    string   `json:"instanceId"`
+		Contribution  string   `json:"contributionId"`
+		Generation    int64    `json:"generation"`
+		Selector      string   `json:"selector"`
+		Peer          string   `json:"peer"`
+		ClipboardText bool     `json:"clipboardText"`
+		ItemID        string   `json:"itemId"`
+		ConfirmSend   bool     `json:"confirmSend"`
 	}
 	// Keep the administrative body budget independent of long inference uploads.
 	controller := http.NewResponseController(w)
@@ -156,8 +168,76 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": id, "epoch": 1, "state": "pending"})
 		return
 	case "pair-confirm":
-		// Only the currently implemented probe service can be granted here.
-		err = h.f.manager.ConfirmPair(ctx, in.Node, in.Confirmed, []n.ServiceID{nf.ProbeService}, in.Epoch)
+		// Probe is the default scope; clipboard-text requires an explicit opt-in.
+		scopes := []n.ServiceID{nf.ProbeService}
+		if in.ClipboardText {
+			if h.f.clipboardListener == nil || h.f.clipboard == nil {
+				err = n.ErrService
+				break
+			}
+			scopes = append(scopes, cr.FabricTextService)
+		}
+		err = h.f.manager.ConfirmPair(ctx, in.Node, in.Confirmed, scopes, in.Epoch)
+	case "clipboard-authorize":
+		if h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ClipboardText {
+			err = n.ErrService
+			break
+		}
+		if in.Node != in.Confirmed {
+			err = n.ErrIdentity
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted {
+			err = n.ErrTrust
+			break
+		}
+		if peer.Epoch != in.Epoch {
+			err = n.ErrEpoch
+			break
+		}
+		peer.AllowedServices[cr.FabricTextService] = true
+		peer.Epoch++
+		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
+	case "clipboard-path-add":
+		if h.f.clipboardListener == nil || h.f.clipboard == nil {
+			err = n.ErrService
+			break
+		}
+		a, e := netip.ParseAddrPort(in.Endpoint)
+		if e != nil || a.Port() == 0 || !a.Addr().IsLoopback() {
+			err = n.ErrPath
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted || !peer.AllowedServices[cr.FabricTextService] {
+			err = n.ErrTrust
+			break
+		}
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: cr.FabricTextService, Transport: "tcp", Endpoint: a.String(), Mode: n.TCP})
+	case "clipboard-send":
+		if h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ConfirmSend || in.ItemID == "" {
+			err = n.ErrService
+			break
+		}
+		c, e := h.f.registry.Get(in.Path)
+		if e != nil {
+			err = e
+			break
+		}
+		a, e := netip.ParseAddrPort(c.Endpoint)
+		if e != nil || !a.Addr().IsLoopback() || c.Service != cr.FabricTextService || c.Transport != "tcp" || c.Mode != n.TCP {
+			err = n.ErrPath
+			break
+		}
+		e = cr.SendFabricText(ctx, h.f.clipboard, h.f.dialer, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{n.TCP: true}}, in.ItemID)
+		if e != nil {
+			fabricError(w, 409, "fabric_clipboard_send_rejected")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": c.ID, "outcome": "received"})
+		return
+
 	case "revoke":
 		err = h.f.manager.Revoke(ctx, in.Node, in.Epoch)
 	case "path-add":

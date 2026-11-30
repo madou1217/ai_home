@@ -36,3 +36,5 @@ P1 正式 Server opt-in 生命周期、受限管理 API、两个实际 Server �
 P2 活动 network.connector 目录、代次检查和显式 overlay 管理探针已实现；空插件真机 Server 6 项 PASS，正向活动实例、自动读取实际实例配置及热切换待验。
 
 P3 LAN 显式签名 multicast discovery、真实 Mac 收发与发现后配对探针 7 PASS；生产 Server/WebUI 发现集成、跨物理设备及公网协调/NAT 穿透仍待实施。
+
+P5 clipboard-text 显式单条文本业务切片已接入 Server，真实 3 进程 10 PASS；默认关闭，仅 loopback，生产 UI/跨设备/完整同步/图片文件待实施。

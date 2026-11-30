@@ -104,3 +104,9 @@
 - 新增 discover-scan <interface> <private-ip> <seconds>（1–10 秒，最多 512 datagrams/128 candidates）及 discover-serve <interface> <private-ip:port> --announce-node；显式启动才向固定 IPv4 本地组播组发布新鲜签名公告。绑定真实私有 IPv4 网卡/源地址，TTL=1，接收验证入接口、目标组、同前缀源 IP 与公告 endpoint 一致、Ed25519 签名、完整 Node ID 及 15 秒 freshness。公告为公开身份信息，短窗口内可重放；不证明 liveness，不自动信任、不写 registry/identity、无远端命令。
 - discover-serve 持有实际 probe listener，退出任一侧取消另一侧。只提供 fabric-probe；只在用户显式许可后公告，不在生产 Server 自动启用。
 - 初次 Mac multicast 验收未收到候选（discovery.log）；实际 socket 诊断确认 en1 收发可用（multicast-diagnostic.log）；接收要求 FlagInterface + FlagDst 后重跑，7 项 PASS（discovery-retry.log），真实 en1 组播、独立身份/配对、从发现结果手工注册 LAN path，再完成实际 mTLS challenge。仍是本机双进程，不宣称跨物理设备或 NAT 穿透。完整 CLI build、相关 go vet/Linux amd64 包交叉编译通过。未启用生产广播。
+
+## P5 Clipboard 首个真实业务切片：显式单条文本发送
+- 新增 clipboardruntime/fabric_text.go，独立 ALPN/service clipboard-text，复用现有 Clipboard Service、BuildSyncPayload/VerifyAndDecodePayload、SHA256 与历史去重。只发送管理员明确选择的已物化、未删除 KindText item（UTF-8，最多 64 KiB），不自动读系统剪贴板、不发送管理密钥/图片/文件/完整历史，不提供远端读取、粘贴或命令执行接口。
+- AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN 为独立可选 literal loopback listener，依赖 Fabric enabled；默认关闭。接收最多 8 并发，握手和 I/O 有界，frame 上限 400 KiB；接收端根据已认证 peer 标记来源并使用现有 ingest；成功写入后才返回内容摘要 receipt。关闭 Fabric 等待 listener workers 后才关闭 Clipboard Runtime。失败不自动重试/切换路径；已进入存储阶段的 in-flight 请求可能提交，丢失 receipt 不表示未写入；手动重发使用历史去重。
+- 本机管理 API：pair-confirm 可显式 clipboardText:true；已有节点 clipboard-authorize 要求完整独立确认 Node ID 与 CAS epoch；clipboard-path-add 仅 loopback TCP 且目标已授权；clipboard-send 需要 itemId/pathId/confirmSend:true。普通 probe scope、普通 client key、未启用服务均不能发送。现有 legacy sync/HTTP 历史 API 不变，收到记录进入既有历史数据库，并标记 syncedAtMs；不保证对现有已授权历史读取者的额外隔离。未启用自动全量同步或跨设备 listener。
+- 3 个真实 AIH Server 独立临时 HOME/AIH_HOME_DIR，10 项 PASS（clipboard.log）：默认关闭、拒绝授权与 scope、独立指纹、明确确认和管理权限、真实 mTLS 数据 ingest/receipt、来源/摘要、去重、撤销、优雅退出。仅合成测试文本，未读取或修改用户真实剪贴板。完整 aih-server build、host/clipboardruntime vet 通过。WebUI 单条发送、非 loopback 部署、图片/文件/批量同步、分服务撤销仍待实施。

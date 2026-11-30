@@ -180,6 +180,7 @@ type serverHandlers struct {
 	webuiRoutes        []webuiRoute
 	fabricManagement   http.Handler
 	fabricPlugins      *pluginhost.Service
+	fabricClipboard    *clipboardRuntime
 	desktopTranslation *desktoptranslation.Service
 	// webUIChat 是聊天轮次入口：管理前缀与浏览器 /v0/webui/chat/* 均由 Go 应答。
 	webUIChat http.Handler
@@ -512,6 +513,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	leaseTransferred = true
 	if fabric != nil {
 		fabric.plugins = handlers.fabricPlugins
+		if handlers.fabricClipboard != nil {
+			fabric.clipboard = handlers.fabricClipboard.service
+		}
 		handlers.fabricManagement = newFabricManagementHandler(fabric, webuiAccountsAuthorizer)
 		resources = append([]io.Closer{fabric}, resources...)
 		fabricTransferred = true
@@ -1867,6 +1871,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	return serverHandlers{
 		plugins:               pluginBundle.Handlers,
 		fabricPlugins:         pluginBundle.HostService,
+		fabricClipboard:       clipboardRuntimeService,
 		accounts:              accountsHandler,
 		accountAuth:           accountAuthHandler,
 		clientProps:           clientPropsHandler,

@@ -118,7 +118,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     button.toolTip = "翻译选中内容"
     button.setAccessibilityLabel("翻译选中内容")
     button.wantsLayer = true
-    button.layer?.cornerRadius = 10
+    button.layer?.cornerRadius = 16
     button.layer?.masksToBounds = true
     trigger.setContentSize(button.frame.size)
     trigger.isOpaque = false
@@ -224,14 +224,14 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   /// window popping into existence. Skipped under Reduce Motion.
   private func popInTrigger() {
     guard !content.reducedMotion, let layer = trigger.contentView?.layer else { return }
-    let spring = CASpringAnimation(keyPath: "transform.scale")
-    spring.fromValue = 0.96
-    spring.toValue = 1
-    spring.damping = 24
-    spring.stiffness = 260
-    spring.mass = 0.8
-    spring.duration = spring.settlingDuration
-    layer.add(spring, forKey: "pop-in")
+    let scale = CABasicAnimation(keyPath: "transform.scale")
+    scale.fromValue = 0.96; scale.toValue = 1
+    let rise = CABasicAnimation(keyPath: "transform.translation.y")
+    rise.fromValue = -3; rise.toValue = 0
+    let motion = CAAnimationGroup()
+    motion.animations = [scale,rise]; motion.duration = 0.16
+    motion.timingFunction = CAMediaTimingFunction(controlPoints:0.2,0.78,0.24,1)
+    layer.add(motion,forKey:"pop-in")
   }
 
   @objc func acceptOffer() {
@@ -336,7 +336,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     // so a late stream cannot overwrite a newer request, while still surfacing
     // a failed server switch immediately in the panel.
     if eventType != "server-target-error" && eventType != "cancel" && event["id"] as? String != requestID { return }
-    defer { if eventType != "delta" { quickWeb?.refresh() } }
+    defer { quickWeb?.refresh() }
     switch eventType {
     case "confirmation":
       timer?.invalidate()
@@ -363,7 +363,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
       content.model.toolTip = content.model.stringValue
     case "delta":
       output += event["content"] as? String ?? ""
-      content.setOutput(output)
+      if quickWeb == nil { content.setOutput(output) }
       if content.phase != .streaming { content.setPhase(.streaming) }
     case "attempt_start":
       awaitingConfirmation = false
@@ -382,6 +382,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
       content.setPhase(.stopped)
     case "done":
       if let text = event["text"] as? String, !text.isEmpty { output = text; content.setOutput(text) }
+      content.setOutput(output)
       recordHistory()
       finish()
       content.setPhase(.done)
@@ -601,6 +602,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   private func fallbackQuickRenderer() {
     guard quickWeb != nil else { return }
     quickWeb = nil
+    content.setOutput(output)
     panel.contentView = content.root
     if quickVisible { showWindow(panel) }
   }

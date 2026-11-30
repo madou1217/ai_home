@@ -70,6 +70,9 @@ async fn run_stream(http: &Client, url: Url, key: &str, payload: Value, mut emit
         result = tokio::time::timeout(Duration::from_secs(25),builder.timeout(Duration::from_secs(timeout_secs)).send()) => result.map_err(|_|"等待服务响应超时".to_string())?.map_err(|e| e.to_string())?
     };
     if !response.status().is_success() { return Err(error_message(response).await); }
+    if !response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/event-stream")) {
+        return Err("当前模型未返回 SSE 流式响应，请切换支持流式输出的模型".into());
+    }
     emit(serde_json::json!({"type":"start","from":payload["source"],"to":payload["target"]}))?;
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();

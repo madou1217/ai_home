@@ -21,7 +21,7 @@
     p.onMessage.addListener(m=>{
      if(!current())return;
      if(m.type==='event'){
-      if(m.event.type==='start')state.status='streaming';
+      if(m.event.type==='start')state.status='loading';
       if(m.event.type==='delta'){state.output+=String(m.event.content||'');state.status='streaming';}
      }else if(m.type==='done'){
       const output=String(m.text||'');

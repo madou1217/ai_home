@@ -14,7 +14,7 @@ try{
  const source=p.getByRole('combobox',{name:'源语言'});await source.click();await p.locator('.lingua-select-menu:not(.closing)').waitFor();
  ck('menu open',await p.locator('.lingua-select-option').count()>2);
  await p.locator('.lingua-select-option').filter({hasText:'English'}).first().click();await p.waitForTimeout(220);ck('actual source change',await source.inputValue()==='en',await source.inputValue());
- await source.focus();await p.keyboard.press('ArrowDown');await p.locator('.lingua-select-menu:not(.closing)').waitFor();await p.keyboard.press('End');await p.keyboard.press('Enter');await p.waitForTimeout(200);ck('keyboard selection and close',await p.locator('.lingua-select-menu').count()===0&&await source.inputValue()==='ru');
+ await source.focus();await p.keyboard.press('ArrowDown');await p.locator('.lingua-select-menu:not(.closing)').waitFor();await p.keyboard.press('End');await p.keyboard.press('Enter');await p.locator('.lingua-select-menu').waitFor({state:'detached',timeout:3000});ck('keyboard selection and close',await source.inputValue()==='ru',await source.inputValue());
  await source.click();await p.keyboard.press('Escape');await p.waitForTimeout(200);ck('escape restores focus',await source.evaluate(e=>e===document.activeElement)&&await p.locator('.lingua-select-menu').count()===0);
  await source.click();await p.locator('#sourceText').click();await p.waitForTimeout(200);ck('outside click closes',await p.locator('.lingua-select-menu').count()===0);
  // Isolated select fixture exercises a 140-item list without inventing business model IDs.

@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 const root=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(root,'..');
-const shared=['index.html','studio.css','controls.css','studio.js','actions.js','transport.js','runtime.js','select.js','icon.png'];
+const shared=['index.html','studio.css','controls.css','workspace.css','studio.js','actions.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
 const publish=process.argv.includes('--publish-web');
 async function copy(dir,files,source){
   await mkdir(dir,{recursive:true});

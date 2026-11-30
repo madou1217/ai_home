@@ -7,6 +7,7 @@ use std::{collections::HashMap, path::PathBuf, sync::{Mutex, atomic::{AtomicBool
 use tauri::{ipc::Channel, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 use tokio_util::sync::CancellationToken;
 mod instance;
+mod browser_setup;
 mod ocr;
 mod window_corners;
 
@@ -228,6 +229,14 @@ fn configure_main_window(window: &WebviewWindow) -> tauri::Result<()> {
 }
 
 #[tauri::command]
+async fn clipboard_read() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        clipboard.get_text().map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn clipboard_write(text: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
@@ -315,7 +324,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

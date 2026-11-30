@@ -5,7 +5,7 @@
   let config={},rule=null,protectedSite=false,configured=false,generation=0,enabled=false,observer=null,intersection=null;
   const applied=new Map(),queued=new Map(),ids=new Set(),videoState=new Map();
   const pageSelector='p,h1,h2,h3,h4,h5,h6,li,blockquote,dt,dd,figcaption,td,th';
-  let motionPreference='system',leavingOverlay=null,skipped=new WeakMap(),panel=null,anchor=null,selectionTimer=0,mutationTimer=0,selectionId=null;
+  let motionPreference='system',leavingOverlay=null,skipped=new WeakMap(),panel=null,anchor=null,selectionTimer=0,mutationTimer=0,selectionId=null,selectionResize=null;
   const send=async message=>{const response=await api.runtime.sendMessage(message);if(!response?.ok)throw Object.assign(new Error(response?.error||'扩展通信失败'),{status:response?.status,code:response?.code});return response;};
   const css=String.raw, media=matchMedia('(prefers-reduced-motion: reduce)');
   const motionLevel=()=>motionPreference==='system'?(media.matches?'reduced':'full'):motionPreference;
@@ -37,6 +37,15 @@
       :host([data-lingua-motion=off]) *, :host([data-lingua-motion=off]) *::before, :host([data-lingua-motion=off]) *::after{animation:none!important;transition:none!important}
       @keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes fade-out{to{opacity:0}}
       .exit{pointer-events:none!important}
+      .selection-card{padding:13px 14px;width:min(350px,calc(100vw - 24px));overflow:hidden;max-height:min(480px,calc(100vh - 24px));display:flex;flex-direction:column}
+      .selection-card .header{margin-bottom:8px;gap:8px}.selection-card .mark{width:26px;height:26px;font-size:13px;border-radius:8px}.selection-card .header b{font-size:12px}.selection-card .header .close{font-size:15px;padding:3px 7px;color:inherit}
+      .selection-original{font-size:12px;color:#7a8295;white-space:pre-wrap;overflow-wrap:anywhere;max-height:85px;overflow:auto;border-bottom:1px solid #e4e7ef;padding:5px 0 9px;margin-bottom:8px}
+      .selection-card .text{min-height:44px;max-height:240px;overflow:auto;line-height:1.7}
+      .selection-card .foot{margin-top:10px;padding-top:8px;align-items:center}.selection-card .foot .muted{margin-right:auto}
+      .selection-card .text::-webkit-scrollbar,.selection-original::-webkit-scrollbar{width:7px}.selection-card .text::-webkit-scrollbar-thumb,.selection-original::-webkit-scrollbar-thumb{background:#acb5c4;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+      .selection-card .text.loading{color:#7a8295}.selection-card .text.error{color:#ba5151}
+      @media(prefers-color-scheme:dark){.selection-original{color:#a5aabd;border-color:#343c50}.selection-card .text.error{color:#ef9a9a}}
+
 
     `.replaceAll('\\`','`');
     root.append(sheet);document.documentElement.append(host);
@@ -44,6 +53,8 @@
   }
   function place(node,rect){const width=node.getBoundingClientRect().width,height=node.getBoundingClientRect().height;node.style.left=Math.max(12,Math.min(innerWidth-width-12,rect.left))+'px';node.style.top=Math.max(12,Math.min(innerHeight-height-12,rect.bottom+10))+'px';}
   function removeOverlay(){
+    if(selectionId){const id=selectionId;selectionId=null;void send({type:'lingua:cancel',id}).catch(()=>{});}
+    selectionResize?.disconnect();selectionResize=null;
     if(leavingOverlay){leavingOverlay.remove();leavingOverlay=null;}
     if(!panel?.overlay)return;
     const n=panel.overlay;panel.overlay=null;n.inert=true;
@@ -134,28 +145,69 @@
   }
   function selection(){
     const s=getSelection();if(!s||s.isCollapsed||!s.rangeCount)return null;
-    const el=s.anchorNode?.parentElement;
-    if(el?.closest('input,textarea,[contenteditable],[data-lingua-ui],script,style')||config.privacy&&el?.closest('form'))return null;
-    const text=s.toString().trim();if(!text||Array.from(text).length>Math.max(100,Number(config.selectionMax)||5000))return null;
-    return {text,rect:s.getRangeAt(0).getBoundingClientRect()};
+    const nodes=[s.anchorNode?.parentElement,s.focusNode?.parentElement];
+    if(nodes.some(el=>!el||el.closest('input,textarea,[contenteditable],[data-lingua-ui],script,style')||config.privacy&&el.closest('form')))return null;
+    const text=s.toString().trim();if(!text)return null;
+    const max=Math.min(Math.max(100,Number(config.selectionMax)||5000),Math.max(500,Number(config.maxChars)||12000),40000);
+    const range=s.getRangeAt(0);
+    if(config.privacy&&range.cloneContents().querySelector('form,input,textarea,[contenteditable]'))return null;
+    return {text,rect:range.getBoundingClientRect(),tooLong:Array.from(text).length>max};
   }
-  async function translateSelection(text,rect){
-    if(!config.enabled||!config.selection||protectedSite||rule?.action==='从不翻译')return;
-    if(selectionId)void send({type:'lingua:cancel',id:selectionId}).catch(()=>{});
-    const id=crypto.randomUUID();selectionId=id;const v=card('Lingua 划词翻译','正在翻译…',rect);
-    try{const result=await request(text,'selection',config.target,id);if(selectionId!==id||!v.node.isConnected||panel.overlay!==v.node)return;v.text.textContent=result;v.foot.append(btn('复制',async()=>{try{await navigator.clipboard.writeText(result);v.foot.firstChild.textContent='已复制';}catch{v.foot.firstChild.textContent='复制失败';}}));if(config.selectionCopy)void navigator.clipboard.writeText(result).catch(()=>{});}
-    catch(e){if(v.node.isConnected)v.text.textContent=e.message;}
-    finally{if(selectionId===id)selectionId=null;}
+  const selectionTarget=()=>config.selectionTarget&&config.selectionTarget!=='跟随默认语言'?config.selectionTarget:config.target||'简体中文';
+  const allowedSelection=()=>config.enabled&&config.selection&&!protectedSite&&rule?.action!=='从不翻译';
+  function positionSelection(node,rect){
+    const r=rect||{left:innerWidth-375,top:65,bottom:65};
+    const width=node.offsetWidth,height=node.offsetHeight,above=r.top-12,below=innerHeight-r.bottom-12;
+    let up=config.selectionPosition==='优先上方'||config.selectionPosition==='自动避让'&&below<height+10&&above>below;
+    if(up&&above<height&&below>above)up=false;
+    if(!up&&below<height&&above>below)up=true;
+    node.style.left=Math.max(12,Math.min(innerWidth-width-12,r.left))+'px';
+    node.style.top=Math.max(12,Math.min(innerHeight-height-12,up?r.top-height-8:r.bottom+8))+'px';
+  }
+  function selectionCard(text,rect){
+    const v=card('划词翻译','正在翻译…',rect);v.node.classList.add('selection-card');v.node.dataset.selectionCard='true';
+    const head=v.node.querySelector('.header');head.lastElementChild.classList.add('close');head.lastElementChild.setAttribute('aria-label','关闭翻译');
+    const target=document.createElement('span');target.className='muted';target.textContent=selectionTarget();head.insertBefore(target,head.lastElementChild);
+    if(config.selectionOriginal){const source=document.createElement('div');source.className='selection-original';source.textContent=text;v.node.insertBefore(source,v.text);}
+    v.text.style.fontSize=Math.max(12,Math.min(20,Number(config.selectionFont)||14))+'px';v.text.classList.add('loading');v.text.setAttribute('role','status');v.text.setAttribute('aria-live','polite');
+    const status=document.createElement('span');status.className='muted';status.textContent='AIH';v.foot.append(status);
+    positionSelection(v.node,rect);
+    if(typeof ResizeObserver==='function'){selectionResize=new ResizeObserver(()=>positionSelection(v.node,rect));selectionResize.observe(v.node);}
+    return v;
+  }
+  async function translateSelection(text,rect,tooLong=false){
+    if(!allowedSelection())return;
+    const max=Math.min(Math.max(100,Number(config.selectionMax)||5000),Math.max(500,Number(config.maxChars)||12000),40000);
+    if(tooLong||Array.from(text).length>max){const v=selectionCard('选区过长',rect);v.text.textContent='选区超过 '+max+' 字符，请缩小选区或使用工作台。';v.text.classList.remove('loading');return;}
+    const v=selectionCard(text,rect);
+    if(!configured){v.text.textContent='尚未连接 AIH Server，请先打开 Lingua 扩展设置。';v.text.classList.remove('loading');return;}
+    const id=crypto.randomUUID();selectionId=id;
+    try{
+      const result=await request(text,'selection',selectionTarget(),id);
+      if(selectionId!==id||!v.node.isConnected||panel.overlay!==v.node)return;
+      v.text.textContent=result??'';v.text.classList.remove('loading');
+      const copyButton=btn('复制',async()=>{try{await navigator.clipboard.writeText(result);copyButton.textContent='已复制';setTimeout(()=>{if(copyButton.isConnected)copyButton.textContent='复制';},1200);}catch{copyButton.textContent='复制失败';}});
+      v.foot.append(copyButton);if(config.selectionCopy)void navigator.clipboard.writeText(result).catch(()=>{if(v.node.isConnected)v.foot.firstChild.textContent='自动复制失败';});
+    }catch(e){
+      if(selectionId!==id||panel.overlay!==v.node)return;
+      v.text.textContent=e.message;v.text.classList.remove('loading');v.text.classList.add('error');v.foot.append(btn('重试',()=>void translateSelection(text,rect)));
+    }finally{if(selectionId===id)selectionId=null;}
   }
   function showSelection(){
-    if(!config.enabled||!config.selection||protectedSite||rule?.action==='从不翻译'||config.selectionTrigger==='快捷键触发')return;
+    if(!allowedSelection()||config.selectionTrigger==='快捷键触发')return;
     const s=selection();if(!s)return;anchor=s.rect;
-    if(config.selectionTrigger==='选中后自动翻译'){void translateSelection(s.text,s.rect);return;}
-    removeOverlay();const p=ui(),n=document.createElement('div');n.className='bubble';n.append(btn('译 · 翻译',()=>void translateSelection(s.text,s.rect)));p.root.append(n);p.overlay=n;place(n,s.rect);
+    if(config.selectionTrigger==='选中后自动翻译'){if(configured)void translateSelection(s.text,s.rect,s.tooLong);return;}
+    removeOverlay();const p=ui(),n=document.createElement('div');n.className='bubble';
+    const trigger=btn('译 · 翻译选区',()=>void translateSelection(s.text,s.rect,s.tooLong));trigger.setAttribute('aria-label','翻译选区');
+    n.append(trigger);p.root.append(n);p.overlay=n;positionSelection(n,s.rect);
   }
-  document.addEventListener('mouseup',e=>{if(e.target.closest?.('[data-lingua-ui]'))return;clearTimeout(selectionTimer);selectionTimer=setTimeout(showSelection,Math.max(0,Math.min(2000,Number(config.selectionDelay)||0)));});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'){removeOverlay();return;}if(e.key==='Shift')return;});
-  document.addEventListener('mousedown',e=>{if(!e.target.closest?.('[data-lingua-ui]'))removeOverlay();});
+  function scheduleSelection(){clearTimeout(selectionTimer);selectionTimer=setTimeout(showSelection,Math.max(0,Math.min(2000,Number(config.selectionDelay)||0)));}
+  document.addEventListener('pointerup',e=>{if(e.button!==0||e.target.closest?.('[data-lingua-ui]'))return;scheduleSelection();});
+  document.addEventListener('keyup',e=>{if(e.shiftKey&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key))scheduleSelection();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){clearTimeout(selectionTimer);removeOverlay();}});
+  document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('[data-lingua-ui]')){clearTimeout(selectionTimer);removeOverlay();}});
+  window.addEventListener('resize',()=>{clearTimeout(selectionTimer);removeOverlay();});
+  window.addEventListener('scroll',e=>{if(e.target===document||e.target===window){clearTimeout(selectionTimer);removeOverlay();}},{passive:true});
   function eligibleInput(el){
     if(!el||el.disabled||el.readOnly||el.closest?.('[data-lingua-ui]'))return false;
     if(!(el instanceof HTMLTextAreaElement||el instanceof HTMLInputElement&&['text','search'].includes(el.type)||el.isContentEditable))return false;
@@ -192,7 +244,7 @@
   async function refresh(){
     try{const next=await send({type:'lingua:preferences'});const was=enabled,previous=JSON.stringify(config);config=next.config||{};motionPreference=next.motion||'system';updateMotion();rule=next.rule;configured=next.configured===true;protectedSite=next.protected===true;
       if(config.privacy&&document.querySelector('input[type=password]'))protectedSite=true;
-      if(was&&previous!==JSON.stringify(config))stopPage();
+      if(previous!==JSON.stringify(config)){clearTimeout(selectionTimer);removeOverlay();if(was)stopPage();}
       if(!configured||!config.enabled||protectedSite||rule?.action==='从不翻译'){stopPage();removeOverlay();cleanVideos();}
       else if(config.auto&&rule?.action!=='手动翻译'||rule?.action==='总是翻译'||was)startPage();
       syncFloating();scanVideos();
@@ -201,7 +253,7 @@
   api.runtime.onMessage.addListener((m,_s,reply)=>{
     if(m.type==='lingua:toggle-page'){reply({ok:true,enabled:togglePage(),configured});return;}
     if(m.type==='lingua:page-state'){reply({ok:true,enabled,protected:protectedSite,configured});return;}
-    if(m.type==='lingua:select-command'){const s=selection();if(s||m.text)void translateSelection(m.text||s.text,s?.rect||anchor);reply({ok:true});return;}
+    if(m.type==='lingua:select-command'){const s=selection();if(s&&allowedSelection())void translateSelection(s.text,s.rect,s.tooLong);reply({ok:true,started:!!s&&allowedSelection()});return;}
     if(m.type==='lingua:preferences-changed'){void refresh();reply({ok:true});}
   });
   setInterval(()=>{if(config.subtitle)scanVideos();},2000);

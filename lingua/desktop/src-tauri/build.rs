@@ -6,5 +6,7 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Vision");
         println!("cargo:rustc-link-lib=framework=CoreML");
     }
+    println!("cargo:rerun-if-changed=../../dist/extension");
+    println!("cargo:rerun-if-changed=../../dist/firefox");
     tauri_build::build();
 }

@@ -1,0 +1,39 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/remoteworkspace"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(os.Args) == 3 && os.Args[1] == "hook" {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		binary, err := os.Executable()
+		if err != nil {
+			fmt.Println(`{"decision":"deny","reason":"bridge executable unavailable"}`)
+			return
+		}
+		if err = remoteworkspace.RunCommandHook(ctx, binary, os.Args[2], os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "run" {
+		ctx, cancel := context.WithTimeout(ctx, 130*time.Second)
+		defer cancel()
+		os.Exit(remoteworkspace.RunBridgedCommand(ctx, os.Args[2], os.Args[3], os.Stdout, os.Stderr))
+	}
+	fmt.Fprintln(os.Stderr, "usage: aih-remote-command hook SOCKET | run SOCKET TICKET")
+	os.Exit(2)
+}

@@ -1,0 +1,340 @@
+//go:build linux
+
+package remoteworkspace
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"golang.org/x/sys/unix"
+)
+
+const bridgeRequestLimit = 128 * 1024
+const bridgeOutputLimit = 512 * 1024
+const bridgeTicketLimit = 64
+const bridgeLifetime = 2 * time.Minute
+
+// NativeCommandBridge is an opt-in AGY PreToolUse adapter. A ticket only
+// identifies an original command; it is not approval. MacTerminalHost still
+// requests exact human approval before every remote process launch.
+type NativeCommandBridge struct {
+	root, binary, dir, socket string
+	listener                  *net.UnixListener
+	host                      *MacTerminalHost
+	ctx                       context.Context
+	cancel                    context.CancelFunc
+	mu                        sync.Mutex
+	tickets                   map[string]bridgeTicket
+	prepared                  atomic.Uint64
+	run                       atomic.Uint64
+	wg                        sync.WaitGroup
+	once                      sync.Once
+}
+type bridgeTicket struct {
+	command, cwd string
+	expires      time.Time
+}
+type bridgeRequest struct {
+	Action     string   `json:"action"`
+	Ticket     string   `json:"ticket,omitempty"`
+	Command    string   `json:"command,omitempty"`
+	Cwd        string   `json:"cwd,omitempty"`
+	Workspaces []string `json:"workspaces,omitempty"`
+}
+type bridgeResponse struct {
+	Ticket    string `json:"ticket,omitempty"`
+	Output    string `json:"output,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ExitCode  int64  `json:"exitCode"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+func StartNativeCommandBridge(ctx context.Context, root, binary string, host *MacTerminalHost) (*NativeCommandBridge, error) {
+	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) {
+		return nil, errors.New("absolute mount and trusted bridge executable required")
+	}
+	binary, err := filepath.EvalSymlinks(binary)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(binary)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("unsafe bridge executable")
+	}
+	if _, err := relative(root, binary); err == nil {
+		return nil, errors.New("bridge executable cannot reside on exported workspace")
+	}
+	dir, err := os.MkdirTemp("/tmp", "aih-cmd-")
+	if err != nil {
+		return nil, err
+	}
+	sock := filepath.Join(dir, "run.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		_ = os.Remove(dir)
+		return nil, err
+	}
+	if err = os.Chmod(sock, 0600); err != nil {
+		_ = listener.Close()
+		_ = os.Remove(dir)
+		return nil, err
+	}
+	lifetime, cancel := context.WithCancel(ctx)
+	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket)}
+	b.wg.Add(1)
+	go b.serve()
+	return b, nil
+}
+func shellLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+func (b *NativeCommandBridge) HookConfiguration() ([]byte, error) {
+	// No permissionOverrides and no auto-approval. The installer must refuse
+	// to overwrite an existing workspace hooks.json, and own cleanup.
+	hook := map[string]any{"aih-remote-command": map[string]any{"PreToolUse": []any{map[string]any{"matcher": "^run_command$", "hooks": []any{map[string]any{"type": "command", "command": shellLiteral(b.binary) + " hook " + shellLiteral(b.socket), "timeout": 10}}}}}}
+	return json.MarshalIndent(hook, "", "  ")
+}
+func (b *NativeCommandBridge) serve() {
+	defer b.wg.Done()
+	slots := make(chan struct{}, 8)
+	for {
+		c, err := b.listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = c.Close()
+			continue
+		}
+		b.wg.Add(1)
+		go func() { defer b.wg.Done(); defer func() { <-slots; _ = c.Close() }(); b.handle(c) }()
+	}
+}
+func sameUID(c *net.UnixConn) bool {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *unix.Ucred
+	var readErr error
+	err = raw.Control(func(fd uintptr) { cred, readErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
+	return err == nil && readErr == nil && cred != nil && cred.Uid == uint32(os.Getuid())
+}
+func (b *NativeCommandBridge) handle(c *net.UnixConn) {
+	if !sameUID(c) {
+		return
+	}
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	var req bridgeRequest
+	// Consume a complete newline-delimited message before observing
+	// disconnect. A JSON decoder may leave a trailing newline unread on the
+	// socket, which must not be mistaken for helper cancellation.
+	reader := bufio.NewReaderSize(c, bridgeRequestLimit+1)
+	frame, err := reader.ReadSlice('\n')
+	if err != nil || len(frame) > bridgeRequestLimit {
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(frame))
+	d.DisallowUnknownFields()
+	if d.Decode(&req) != nil {
+		return
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return
+	}
+
+	_ = c.SetDeadline(time.Now().Add(bridgeLifetime + 10*time.Second))
+	ctx, cancel := context.WithTimeout(b.ctx, bridgeLifetime)
+	defer cancel()
+	// Detect helper exit so a cancelled native command cannot leave an
+	// unbounded remote job. The helper half-closes neither side while waiting.
+	go func() { var x [1]byte; _, _ = reader.Read(x[:]); cancel() }()
+	out := b.dispatch(ctx, req)
+	_ = json.NewEncoder(c).Encode(out)
+}
+func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bridgeResponse {
+	deny := func(reason string) bridgeResponse { return bridgeResponse{Error: reason, ExitCode: 1} }
+	if ctx.Err() != nil {
+		return deny("command bridge closed")
+	}
+	switch r.Action {
+	case "prepare":
+		b.prepared.Add(1)
+		if len(r.Command) == 0 || len(r.Command) > 32*1024 || strings.ContainsRune(r.Command, 0) || strings.TrimSpace(r.Command) == "" {
+			return deny("invalid remote command")
+		}
+		if strings.Contains(r.Command, b.root) {
+			return deny("embedded AWS mount path requires explicit path mapping")
+		}
+		valid := false
+		for _, root := range r.Workspaces {
+			if filepath.Clean(root) == b.root {
+				valid = true
+			}
+		}
+		if !valid {
+			return deny("hook workspace does not match mounted root")
+		}
+		if r.Cwd == "" {
+			r.Cwd = b.root
+		}
+		if _, err := relative(b.root, r.Cwd); err != nil {
+			return deny("command cwd outside remote workspace")
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		now := time.Now()
+		for id, t := range b.tickets {
+			if !now.Before(t.expires) {
+				delete(b.tickets, id)
+			}
+		}
+		if len(b.tickets) >= bridgeTicketLimit {
+			return deny("pending command ticket limit")
+		}
+		id := uuid.NewString()
+		b.tickets[id] = bridgeTicket{command: r.Command, cwd: r.Cwd, expires: now.Add(bridgeLifetime)}
+		return bridgeResponse{Ticket: id}
+	case "run":
+		b.run.Add(1)
+		b.mu.Lock()
+		t, ok := b.tickets[r.Ticket]
+		delete(b.tickets, r.Ticket)
+		b.mu.Unlock()
+		if !ok || !time.Now().Before(t.expires) {
+			return deny("missing, expired or consumed command ticket")
+		}
+		id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+		if err != nil {
+			return deny("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = b.host.Release(cleanup, id)
+		}()
+		exit, err := b.host.Wait(ctx, id)
+		if err != nil {
+			return deny("Mac command wait failed")
+		}
+		out, err := b.host.Output(ctx, id)
+		if err != nil {
+			return deny("Mac command output unavailable")
+		}
+		if exit.ExitCode == nil || exit.Signal != "" {
+			return deny("Mac command did not exit normally")
+		}
+		return bridgeResponse{Output: out.Output, ExitCode: *exit.ExitCode, Truncated: out.Truncated}
+	default:
+		return deny("unsupported command bridge operation")
+	}
+}
+func (b *NativeCommandBridge) Close() {
+	b.once.Do(func() { b.cancel(); _ = b.listener.Close(); b.wg.Wait(); _ = os.Remove(b.socket); _ = os.Remove(b.dir) })
+}
+func exchangeBridge(ctx context.Context, socket string, req bridgeRequest) (bridgeResponse, error) {
+	var out bridgeResponse
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return out, err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err = json.NewEncoder(conn).Encode(req); err != nil {
+		return out, err
+	}
+	if err = json.NewDecoder(io.LimitReader(conn, bridgeOutputLimit)).Decode(&out); err != nil {
+		return out, err
+	}
+	if out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// RunCommandHook implements only the documented argument-rewrite contract.
+// A malformed event, unsupported persistent terminal, or unavailable bridge
+// returns deny, never the unmodified local command.
+func RunCommandHook(ctx context.Context, binary, socket string, in io.Reader, out io.Writer) error {
+	type response struct {
+		Decision  string         `json:"decision"`
+		Reason    string         `json:"reason,omitempty"`
+		Overwrite map[string]any `json:"overwrite,omitempty"`
+	}
+	result := response{Decision: "deny", Reason: "Mac command route unavailable"}
+	defer func() { _ = json.NewEncoder(out).Encode(result) }()
+	var event struct {
+		ToolCall struct {
+			Name string `json:"name"`
+			Args struct {
+				CommandLine         string
+				Cwd                 string
+				RunPersistent       bool
+				RequestedTerminalID string
+			} `json:"args"`
+		} `json:"toolCall"`
+		Workspaces []string `json:"workspacePaths"`
+	}
+	if err := json.NewDecoder(io.LimitReader(in, bridgeRequestLimit)).Decode(&event); err != nil {
+		return nil
+	}
+	if event.ToolCall.Name != "run_command" || event.ToolCall.Args.RunPersistent || event.ToolCall.Args.RequestedTerminalID != "" {
+		result.Reason = "persistent native terminal is not supported by this bridge"
+		return nil
+	}
+	r, err := exchangeBridge(ctx, socket, bridgeRequest{Action: "prepare", Command: event.ToolCall.Args.CommandLine, Cwd: event.ToolCall.Args.Cwd, Workspaces: event.Workspaces})
+	if err != nil || r.Ticket == "" {
+		return nil
+	}
+	if _, err = uuid.Parse(r.Ticket); err != nil {
+		return nil
+	}
+	result = response{Decision: "force_ask", Reason: "Run original command on Mac; separate Mac approval required", Overwrite: map[string]any{"CommandLine": shellLiteral(binary) + " run " + shellLiteral(socket) + " " + shellLiteral(r.Ticket)}}
+	return nil
+}
+func RunBridgedCommand(ctx context.Context, socket, ticket string, out, stderr io.Writer) int {
+	if _, err := uuid.Parse(ticket); err != nil {
+		fmt.Fprintln(stderr, "invalid remote command ticket")
+		return 1
+	}
+	r, err := exchangeBridge(ctx, socket, bridgeRequest{Action: "run", Ticket: ticket})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_, _ = io.WriteString(out, r.Output)
+	if r.Truncated {
+		fmt.Fprintln(stderr, "[remote output truncated]")
+	}
+	if r.ExitCode < 0 || r.ExitCode > 255 {
+		return 1
+	}
+	return int(r.ExitCode)
+}
+
+// CommandBridgeStats reports received requests, not successful execution.
+func (s *NativeSession) CommandBridgeStats() (prepared, run uint64) {
+	if s == nil || s.bridge == nil {
+		return 0, 0
+	}
+	return s.bridge.prepared.Load(), s.bridge.run.Load()
+}

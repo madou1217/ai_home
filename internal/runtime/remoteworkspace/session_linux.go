@@ -28,10 +28,19 @@ type NativeACPConfig struct {
 	// AccountHome is the already-authorized AWS-local AGY profile. The
 	// caller resolves it using the account provider; no credentials cross
 	// the workspace connector, and the mount never serves as HOME.
-	AccountHome string
-	Approve     Approve
+	AccountHome   string
+	Approve       Approve
+	CommandBridge *NativeBridgeConfig
+}
+
+// NativeBridgeConfig explicitly installs the provider's workspace hook.
+// It must not replace an existing hook or change account-wide settings.
+type NativeBridgeConfig struct {
+	Binary  string
+	Install func(context.Context, []byte) error
 }
 type NativeSession struct {
+	bridge    *NativeCommandBridge
 	Agent     *acpclient.Session
 	Watch     *remotefsmount.WatchStatus
 	terminals *MacTerminalHost
@@ -102,6 +111,22 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 		return nil, err
 	}
 	s.terminals = terminals
+	if cfg.CommandBridge != nil {
+		if cfg.CommandBridge.Install == nil {
+			return nil, errors.New("explicit workspace hook installer required")
+		}
+		s.bridge, err = StartNativeCommandBridge(lifetime, host.Root(), cfg.CommandBridge.Binary, terminals)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := s.bridge.HookConfiguration()
+		if err != nil {
+			return nil, err
+		}
+		if err = cfg.CommandBridge.Install(lifetime, raw); err != nil {
+			return nil, err
+		}
+	}
 	// The Hub is also the FUSE server. Forking a child with Cmd.Dir on
 	// that mount can block Start before exec, outside the ACP timeout.
 	// Enter the mount from an already executed process, with literal argv.
@@ -132,6 +157,9 @@ func (s *NativeSession) Close() error {
 		s.cancel()
 		if s.Agent != nil {
 			s.closeErr = errors.Join(s.closeErr, s.Agent.Close())
+		}
+		if s.bridge != nil {
+			s.bridge.Close()
 		}
 		if s.terminals != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

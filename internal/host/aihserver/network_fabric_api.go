@@ -90,7 +90,9 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.Method == "GET" && path == "sessions" {
-		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "channels": h.f.manager.Sessions()})
+		// Report independent observations, never synthesize an online state.
+		watches := h.f.healthSnapshot(ctx)
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "channels": h.f.manager.Sessions(), "watches": watches})
 		return
 	}
 	if r.Method == "GET" && path == "health" {

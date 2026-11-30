@@ -11,6 +11,7 @@ import './FabricTopologyPanel.css';
 import FabricOperations from './FabricOperations';
 import FabricConnectionPool from './FabricConnectionPool';
 import FabricTransferJobs from './FabricTransferJobs';
+import FabricSessionDashboard from './FabricSessionDashboard';
 
 export type Peer = { Node: string; State: string; Epoch: number; AllowedServices: Record<string, boolean> | null };
 export type Path = { ID: string; Target: string; Service: string; Transport: string; Endpoint: string; Mode: string };
@@ -150,6 +151,7 @@ export default function FabricTopologyPanel() {
           <Button disabled={busy || !pathId.trim() || !endpoint.trim() || !snapshot.peers.some(p => p.Node === targetNode.trim() && p.State === 'trusted')} onClick={() => void request('path-add', { pathId: pathId.trim(), nodeId: targetNode.trim(), endpoint: endpoint.trim() })}>登记 TCP 探针路径</Button>
         </div>
         {probeResult ? <InlineNote tone="success">{probeResult}</InlineNote> : null}
+        <FabricSessionDashboard key={snapshot.nodeId} nodeId={snapshot.nodeId} busy={busy} />
         <FabricConnectionPool p2p={snapshot.p2p} readAt={readAt} />
         <FabricTransferJobs key={snapshot.nodeId} nodeId={snapshot.nodeId} p2p={snapshot.p2p} busy={busy} />
         <FabricOperations snapshot={snapshot} busy={busy} refresh={() => request('snapshot')} />

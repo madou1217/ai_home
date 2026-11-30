@@ -204,6 +204,11 @@ func translationCacheKey(ctx context.Context, input ExecuteRouteInput, opts RunO
 					return ""
 				}
 				cfg = cacheDigest([]string{cfg, plugin.Revision})
+				// Independently installed plugins may implement each operation differently.
+				// Only release-owned providers have the common cross-operation contract.
+				if entry.Descriptor.ConfigOwner != "" {
+					cfg = cacheDigest([]string{cfg, entry.Operation})
+				}
 			} else {
 				return ""
 			}
@@ -329,6 +334,9 @@ func RunCachedRoutes(ctx context.Context, input ExecuteRouteInput, opts RunOptio
 		cacheCtx, cancel := context.WithTimeout(ctx, time.Second)
 		value, generation, hit, err := cacheLookup(cacheCtx, opts.DatabasePath, key, policy.Scope, days)
 		cancel()
+		if ctx.Err() != nil {
+			return abortedRunResult()
+		}
 		if err != nil {
 			return RunRoutes(ctx, input, opts, emit)
 		}
@@ -356,6 +364,9 @@ func RunCachedRoutes(ctx context.Context, input ExecuteRouteInput, opts RunOptio
 			checkCtx, cancel := context.WithTimeout(ctx, time.Second)
 			cached, latest, found, e := cacheLookup(checkCtx, opts.DatabasePath, key, policy.Scope, days)
 			cancel()
+			if ctx.Err() != nil {
+				return abortedRunResult()
+			}
 			if e == nil && found && latest == generation && cached.RouteIndex >= 0 && cached.RouteIndex < len(plan) && strings.TrimSpace(cached.Text) != "" && len(cached.Text) <= maxCacheEntryBytes {
 				route := plan[cached.RouteIndex].Route
 				if emit != nil {

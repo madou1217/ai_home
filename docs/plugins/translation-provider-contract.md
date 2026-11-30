@@ -59,7 +59,7 @@ even before the host is ready, not as an executable adapter registry.
 
 Cache entries bind effective prompt, authorization scope, ordered route chain,
 provider configuration snapshot and package content revision. Cache entries
-remain valid across a host/server restart with the same bytes/configuration.
+remain valid across a host/server restart with the same bytes/configuration. Release-owned providers share equivalent interactive operations; independently installed providers are scoped to the declared operation, since a plugin may interpret page, replace and selection differently. This intentionally invalidates old independently installed provider cache keys.
 A changed package revision or configuration uses a different cache key.
 Standalone native execution has its own local cache scope; it does not borrow
 another server's management credentials. Managed WebUI, Lingua and clients

@@ -134,8 +134,8 @@ func TestTranslationProviderPackages(t *testing.T) {
 			}
 		}
 	}
-	if calls.Load() != 8 {
-		t.Fatalf("upstream calls=%d, expected two per provider (interactive and batch)", calls.Load())
+	if calls.Load() != 16 {
+		t.Fatalf("upstream calls=%d, expected four per independently installed provider (operation-specific cache)", calls.Load())
 	}
 	snap.Close()
 	stop(rt)
@@ -149,7 +149,7 @@ func TestTranslationProviderPackages(t *testing.T) {
 			t.Fatalf("persisted cache miss after restart: %s %+v", id, result.Error)
 		}
 	}
-	if calls.Load() != 8 {
+	if calls.Load() != 16 {
 		t.Fatal("cache issued an upstream request after restart")
 	}
 	p := snap.Providers["plugin-microsoft"]
@@ -160,7 +160,7 @@ func TestTranslationProviderPackages(t *testing.T) {
 	p.Revision += "new"
 	snap.Providers["plugin-microsoft"] = p
 	result := run(snap, "microsoft", "selection")
-	if !result.OK || result.Cached || calls.Load() != 9 {
+	if !result.OK || result.Cached || calls.Load() != 17 {
 		t.Fatalf("revision change did not invalidate: %+v calls=%d", result, calls.Load())
 	}
 }

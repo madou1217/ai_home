@@ -33,19 +33,18 @@ func (s *Service) AcquireTranslationProviders(ctx context.Context) translation.P
 	for _, binding := range lease.Snapshot.TranslationBindings {
 		d, id, revision := binding.Descriptor, binding.ContributionID, binding.Revision
 		snapshot.Providers[d.ID] = translation.PluginProvider{Descriptor: d, Revision: revision, Execute: func(ctx context.Context, in translation.ExecuteRouteInput, cfg map[string]string, emit func(translation.StreamEvent)) translation.RunResult {
-			failure := func(code string) translation.RunResult {
-				return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: "翻译插件执行失败", Retryable: true}}
-			}
 			if ctx.Err() != nil {
-				return failure("translation_aborted")
+				return translationPluginFailure("translation_aborted", false)
 			}
 			value := map[string]any{"schemaVersion": 1, "kind": "translate", "provider": d.ID, "model": in.Route.Model, "operation": in.Operation, "text": in.Text, "source": in.Source, "target": in.Target, "glossary": in.Glossary, "formality": in.Formality, "config": cfg, "messages": in.Messages, "maxTokens": in.MaxTokens, "stream": d.Capabilities.Streaming}
 			if d.Capabilities.Streaming {
 				return s.executeTranslationStream(ctx, lease.Generation, id, value, d.Capabilities.StreamOptional, emit)
 			}
-			raw, err := s.runtime.invokeTranslation(ctx, lease.Generation, id, value, 30*time.Second, nil)
-			if err != nil {
-				return failure("translation_plugin_failed")
+			attemptCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			raw, err := s.runtime.invokeTranslation(attemptCtx, lease.Generation, id, value, 30*time.Second, nil)
+			if err != nil || attemptCtx.Err() != nil {
+				return translationInvocationFailure(ctx, attemptCtx, err, false)
 			}
 			return decodeTranslationResult(raw, false)
 
@@ -117,6 +116,18 @@ type translationPluginResult struct {
 func translationPluginFailure(code string, retryable bool) translation.RunResult {
 	return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: "翻译插件执行失败", Retryable: retryable}}
 }
+
+// Distinguish a caller cancellation from an upstream/transport deadline.
+func translationInvocationFailure(parent, attempt context.Context, err error, partial bool) translation.RunResult {
+	if parent.Err() != nil || errors.Is(attempt.Err(), context.Canceled) {
+		return translationPluginFailure("translation_aborted", false)
+	}
+	if errors.Is(attempt.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errorCode(err) == "plugin_rpc_timeout" {
+		return translationPluginFailure("translation_timeout", !partial)
+	}
+	return translationPluginFailure("translation_plugin_failed", !partial)
+}
+
 func decodeTranslationResult(raw json.RawMessage, stream bool) translation.RunResult {
 	var result translationPluginResult
 	if len(raw) > translation.MaxAdapterResponseBytes || json.Unmarshal(raw, &result) != nil {
@@ -132,7 +143,7 @@ func decodeTranslationResult(raw json.RawMessage, stream bool) translation.RunRe
 		if status < 400 || status > 599 {
 			status = 0
 		}
-		return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: "翻译插件返回错误", Status: status, Retryable: result.Error.Retryable}}
+		return translation.RunResult{Error: &translation.ExecutionError{Code: code, Message: "翻译插件返回错误", Status: status, Retryable: result.Error.Retryable && code != "translation_aborted"}}
 	}
 	if strings.TrimSpace(result.Text) == "" && !(stream && result.Done) {
 		return translationPluginFailure("translation_response_invalid", true)
@@ -143,7 +154,8 @@ func decodeTranslationResult(raw json.RawMessage, stream bool) translation.RunRe
 // executeTranslationStream uses existing protocol-v2 reverse calls. Each delta is
 // acknowledged only after delivery; sequence and byte limits protect the stream.
 func (s *Service) executeTranslationStream(ctx context.Context, generation int64, id string, value map[string]any, allowComplete bool, emit func(translation.StreamEvent)) translation.RunResult {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	var mu sync.Mutex
 	var text strings.Builder
@@ -178,9 +190,9 @@ func (s *Service) executeTranslationStream(ctx context.Context, generation int64
 	bad := invalid
 	mu.Unlock()
 	if err != nil || bad || ctx.Err() != nil {
-		result := translationPluginFailure("translation_stream_failed", partial == "")
-		if ctx.Err() != nil {
-			result = translationPluginFailure("translation_aborted", false)
+		result := translationInvocationFailure(parent, ctx, err, partial != "")
+		if bad && ctx.Err() == nil {
+			result = translationPluginFailure("translation_response_invalid", partial == "")
 		}
 		result.Text = partial
 		return result

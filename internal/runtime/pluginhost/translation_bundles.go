@@ -89,10 +89,17 @@ func materializeTranslationBundles(home string) ([]PluginSpec, string, error) {
 // include the activated release plugins. No Node process is started at server
 // boot just to advertise translation; activation is lazy.
 func (r *Runtime) ensureTranslationBundles(ctx context.Context) (resultErr error) {
+	// Healthy requests must not wait behind an unrelated candidate publication.
+	// The lease acquired afterwards pins whichever healthy generation is active.
+	if r.hasActiveTranslationBundles() {
+		return nil
+	}
 	r.opMu.Lock()
 	defer r.opMu.Unlock()
+	if r.hasActiveTranslationBundles() {
+		return nil
+	}
 	r.mu.Lock()
-	active := r.activeSnapshot
 	stopped := r.stopped
 	pending := r.pending != nil
 	r.mu.Unlock()
@@ -101,11 +108,6 @@ func (r *Runtime) ensureTranslationBundles(ctx context.Context) (resultErr error
 	}
 	if pending {
 		return fmt.Errorf("plugin publication in progress")
-	}
-	for _, owner := range active.TranslationOwners {
-		if owner.BundledProvider != "" {
-			return nil
-		}
 	}
 	fresh := len(r.translationBundles) == 0
 	defer func() {
@@ -144,6 +146,20 @@ func (r *Runtime) ensureTranslationBundles(ctx context.Context) (resultErr error
 		return err
 	}
 	return nil
+}
+
+func (r *Runtime) hasActiveTranslationBundles() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || r.activeSnapshot.Generation == 0 {
+		return false
+	}
+	for _, owner := range r.activeSnapshot.TranslationOwners {
+		if owner.BundledProvider != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func reservedTranslationIdentity(spec PluginSpec) bool {

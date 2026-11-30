@@ -3,6 +3,11 @@ package workspaceconnector
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -25,23 +30,29 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")
 	}
+	seal, sealed, err := e.log.ExecTermination(ctx, r.ID, r)
+	if err != nil {
+		return out, execJournalError(err)
+	}
+	if sealed {
+		return p.RemoteExecCancelResult{ID: r.ID, State: seal.State}, nil
+	}
 	item, found, err := e.log.Lookup(ctx, r.ID, p.OperationRemoteExecStart, r)
 	if err != nil {
 		return out, execJournalError(err)
 	}
 	rejected := p.RemoteExecCancelResult{ID: r.ID, State: p.RemoteExecLaunchCancelled}
 	if !found {
-		d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"cancelBeforeLaunch": "true"})
+		// An orphan spool is not evidence of a never-admitted launch.
+		// Refuse to fence it as absent when journal/spool identity diverge.
+		if _, err = os.Lstat(filepath.Join(e.jobs.stateDir, p.StructuredJobID(r.ID))); !errors.Is(err, os.ErrNotExist) {
+			return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch absence not confirmed")
+		}
+		seal, err := e.log.SealExecTermination(ctx, r.ID, r, false)
 		if err != nil {
 			return out, execJournalError(err)
 		}
-		if d.Execute {
-			if err = e.log.Finish(ctx, d.Ticket, journal.Rejected, rejected); err != nil {
-				return out, execJournalError(err)
-			}
-			return rejected, nil
-		}
-		item = d.Outcome
+		return p.RemoteExecCancelResult{ID: r.ID, State: seal.State}, nil
 	}
 	if item.State == journal.Rejected {
 		var previous p.RemoteExecCancelResult
@@ -57,7 +68,7 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch spool identity is not provable")
 	}
 	meta, dir, err := e.jobs.load(evidence.JobID)
-	if err != nil || meta.LaunchID != r.ID || meta.Executable == "" {
+	if err != nil || meta.LaunchID != r.ID || meta.Executable != r.Executable || !slices.Equal(meta.Args, r.Args) || meta.TimeoutMS != r.TimeoutMS {
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch spool not confirmed")
 	}
 	result, err := e.jobs.interruptStructured(meta, dir)
@@ -69,7 +80,15 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	}
 	switch result.State {
 	case p.JobExited, p.JobFailed, p.JobTimedOut, p.JobInterrupted:
-		return p.RemoteExecCancelResult{ID: r.ID, State: p.RemoteExecTerminationConfirmed}, nil
+		// Finish the exact termination proof even if the RPC caller
+		// disconnected after the runner confirmed exit.
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		seal, err := e.log.SealExecTermination(finish, r.ID, r, true)
+		if err != nil {
+			return out, execJournalError(err)
+		}
+		return p.RemoteExecCancelResult{ID: r.ID, State: seal.State}, nil
 	default:
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch termination unconfirmed")
 	}

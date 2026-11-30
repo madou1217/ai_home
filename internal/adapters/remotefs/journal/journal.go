@@ -154,6 +154,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS pty_termination (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, recorded_ns INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS exec_termination (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('launch_cancelled','termination_confirmed')), recorded_ns INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operation_reconciliation (id TEXT PRIMARY KEY, prior_state TEXT NOT NULL, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, acknowledged_ns INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS journal_compaction (id TEXT PRIMARY KEY, cutoff_ns INTEGER NOT NULL, after_id TEXT NOT NULL, next_after TEXT NOT NULL, scanned INTEGER NOT NULL, compressed INTEGER NOT NULL, saved_bytes INTEGER NOT NULL, note TEXT NOT NULL, recorded_ns INTEGER NOT NULL)",
@@ -277,7 +278,7 @@ func (j *Journal) BeginWithEvidence(ctx context.Context, id, operation string, p
 		return decision, err
 	}
 	var blocked int
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations o WHERE o.state IN ('intent','ambiguous') AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=o.id) AND NOT (o.operation='workspace.remote_pty.open_owned.v1' AND EXISTS(SELECT 1 FROM pty_termination p WHERE p.id=o.id AND p.fingerprint=o.fingerprint)))").Scan(&blocked); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations o WHERE o.state IN ('intent','ambiguous') AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=o.id) AND NOT (o.operation='workspace.remote_pty.open_owned.v1' AND EXISTS(SELECT 1 FROM pty_termination p WHERE p.id=o.id AND p.fingerprint=o.fingerprint)) AND NOT (o.operation='workspace.remote_exec.start' AND EXISTS(SELECT 1 FROM exec_termination x WHERE x.id=o.id AND x.fingerprint=o.fingerprint AND x.state='termination_confirmed')))").Scan(&blocked); err != nil {
 		return decision, err
 	}
 	if blocked != 0 {
@@ -313,7 +314,7 @@ func (j *Journal) Finish(ctx context.Context, ticket Ticket, state State, result
 	if len(raw) > maxResult {
 		return errors.New("mutation result exceeds limit")
 	}
-	res, err := j.db.ExecContext(ctx, "UPDATE operations SET state=?,result=?,updated_ns=? WHERE id=? AND fingerprint=? AND state='intent' AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=operations.id)", state, raw, time.Now().UnixNano(), ticket.id, ticket.fingerprint)
+	res, err := j.db.ExecContext(ctx, "UPDATE operations SET state=?,result=?,updated_ns=? WHERE id=? AND fingerprint=? AND state='intent' AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=operations.id) AND NOT EXISTS(SELECT 1 FROM exec_termination x WHERE x.id=operations.id AND x.fingerprint=operations.fingerprint AND operations.operation='workspace.remote_exec.start')", state, raw, time.Now().UnixNano(), ticket.id, ticket.fingerprint)
 	if err != nil {
 		return err
 	}

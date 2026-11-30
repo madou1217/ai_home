@@ -87,6 +87,17 @@ func InspectBinding(ctx context.Context, dir string) (BindingSnapshot, error) {
 	if present != 0 {
 		query += " AND NOT EXISTS(SELECT 1 FROM operation_reconciliation r WHERE r.id=o.id)"
 	}
+	for _, table := range []struct{ name, clause string }{
+		{"pty_termination", " AND NOT (o.operation='workspace.remote_pty.open_owned.v1' AND EXISTS(SELECT 1 FROM pty_termination p WHERE p.id=o.id AND p.fingerprint=o.fingerprint))"},
+		{"exec_termination", " AND NOT (o.operation='workspace.remote_exec.start' AND EXISTS(SELECT 1 FROM exec_termination x WHERE x.id=o.id AND x.fingerprint=o.fingerprint AND x.state='termination_confirmed'))"},
+	} {
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table.name).Scan(&present); err != nil {
+			return out, err
+		}
+		if present != 0 {
+			query += table.clause
+		}
+	}
 	if err = tx.QueryRowContext(ctx, query).Scan(&out.Unresolved); err != nil {
 		return out, err
 	}

@@ -1682,3 +1682,47 @@ build passed at shared tree dc12e7df. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1132Z/windows-job-final-build.log`.
 Scoped source review and compile fallback; independent reviewer
 unavailable. No runtime execution, deployment, functional test or soak.
+
+### 2026-11-30 — durable structured execution closure and pre-admission
+
+Add a separate exec_termination journal table with immutable launch
+fingerprint, closure state and recording time. CancelLaunch checks
+both the exact original operation and its seal. An absent launch can
+be fenced by an atomic rejected tombstone and closure seal even if
+another UUID is unresolved; refuse when an orphan spool exists or
+absence cannot be established. Preserve the historical rejected
+result format for older readers. For admitted launches require the
+exact full UUID, matching spool executable/argv/timeout and the
+existing runner terminal-status proof before writing a termination
+seal. Persist the proof with a bounded detached context if the caller
+disconnects after confirmed termination. No command replay or PID
+guessing. Repeated cancellation uses the durable seal; Start refuses
+closed UUIDs. A seal exempts only its matching structured execution
+intent from the unresolved admission gate. A stale Finish ticket
+cannot rewrite that sealed outcome. The original launch result,
+fingerprint, evidence and state remain unchanged. Binding inspection
+and pending reporting account for both PTY and exec seals. Old
+databases without seal tables remain inspectable. Older writers
+may still block on sealed ambiguous records; do not downgrade.
+
+Move ordinary job quota, private state validation, durability preflight
+and conflicting-spool checks before one-use approval consumption
+and durable launch intent. Hold the common job admission lock through
+journal admission and spawn. Actual post-intent failures remain
+ambiguous; the runner must prove termination or operator recovery
+is needed. Structured spool publication now uses the platform
+directory durability boundary and writable metadata flush.
+
+This proves the same runner termination boundary as prior code,
+not complete macOS descendant containment. An authority crash
+before sealing, missing/corrupt evidence or a runner that cannot
+publish termination still requires offline reconciliation. This
+change does not implement audited spool reclamation, persistent
+shell reattachment, or a bounded active-job index. No existing
+spools were deleted; no Windows sandbox or native capability gate
+was relaxed. No command, migration, functional test or soak was run.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64
+helper builds passed on shared tree d139f578. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1156Z/exec-seal-orphan-final-build.log`.
+Scoped source review/build fallback; independent reviewer unavailable.

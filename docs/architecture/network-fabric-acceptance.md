@@ -90,3 +90,5 @@
 2026-11-30：Clipboard 首批真实业务迁移（显式单条文本、独立 scope 与 listener），3 个实际 AIH Server、真实 mTLS receipt 与既有 history ingest/去重 10 PASS；证据 .test-artifacts/network-fabric-discovery-20261130/clipboard.log；build/vet PASS。仅合成文本、loopback，无真实剪贴板/生产变更。现有 legacy history API/同步不变，不宣称完整业务迁移或数据隔离。独立 reviewer 不可用，self-review/plan-check；未部署、未推送。
 
 2026-11-30：Server LAN discovery opt-in、scan-only、签名公告、显式信任及真实 LAN probe 8 PASS；证据 .test-artifacts/network-fabric-server-next-20261130/server-lan.log，build/vet PASS。self-review/plan-check（无独立 reviewer）；未部署/推送。
+
+2026-11-30：Server Health Manager 独立周期探针、活/死路径、撤销清理及关闭 8 PASS；证据 .test-artifacts/network-fabric-server-next-20261130/server-health.log，build/vet PASS。无独立 reviewer，self-review/plan-check；未部署/推送。

@@ -84,6 +84,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "connectors": h.f.connectors()})
 		return
 	}
+	if r.Method == "GET" && path == "health" {
+		fabricJSON(w, 200, map[string]any{"ok": true, "watches": h.f.healthSnapshot(ctx)})
+		return
+	}
 	if r.Method == "GET" && path == "snapshot" {
 		peers, err := h.f.store.ListPeers(ctx)
 		if err != nil {
@@ -136,6 +140,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		ClipboardText bool     `json:"clipboardText"`
 		ItemID        string   `json:"itemId"`
 		ConfirmSend   bool     `json:"confirmSend"`
+		Interval      int      `json:"intervalSeconds"`
 	}
 	// Keep the administrative body budget independent of long inference uploads.
 	controller := http.NewResponseController(w)
@@ -155,6 +160,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	}
 	var err error
 	switch path {
+	case "health-start":
+		err = h.f.startWatch(ctx, in.Path, in.Interval)
+	case "health-stop":
+		err = h.f.stopWatch(in.Path)
 	case "discover":
 		found, e := h.f.scanDiscovery(ctx)
 		if e != nil {
@@ -319,6 +328,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": in.Path, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
 		return
 	case "path-remove":
+		_ = h.f.stopWatch(in.Path)
 		err = h.f.registry.RemoveContext(ctx, in.Path)
 	case "probe":
 		c, e := h.f.registry.Get(in.Path)
@@ -349,7 +359,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		code := "fabric_operation_failed"
 		status := 500
-		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode, n.ErrEvidence} {
+		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode, n.ErrEvidence, nf.ErrCapacity} {
 			if errors.Is(err, known) {
 				code = known.Error()
 				status = 409

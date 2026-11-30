@@ -114,3 +114,7 @@
 ## P3 Server LAN 发现生命周期
 - 显式 AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE/IP 选择真实私有 IPv4 网卡，默认关闭；无匹配 probe listener 仅扫描，匹配时随 Server 生命周期签名公告；非 loopback probe 仅允许该配置地址，Clipboard 仍仅 loopback。管理 discover 固定四秒、单并发，排除自身；path-add-lan 需已授权节点，实际拨号绑定配置网卡并校验同前缀。发现不会自动注册/授权，公告状态仅表示请求启动而非可达。
 - 三真实隔离 Server、实际 en1 组播、配对后 LAN mTLS、撤销、资源退出，8 PASS（server-lan.log）。完整 Server build/Go Vet 通过。仍是同一物理 Mac；不宣称跨设备，未部署生产。
+
+## P4 Server 常驻健康管理
+- 管理 health-start/stop、GET health；仅显式选定已登记、已授权私有/loopback TCP probe 路径，5–600 秒周期，最多 8 个记录（包括终止记录，需 stop 清除），无自动启动或恢复。单 worker 不重叠，信任 epoch/完整候选变化或非拨号失败停止；60 秒证据过期不显示，撤销后读取立即隐藏旧观测并取消任务。stop 等待 worker，Server shutdown 等待所有 worker。无后台 Overlay/LAN 自动重试或业务数据发送。
+- 两个实际隔离 Server、两周期活/死路径、鉴权与重复启动拒绝、停止、撤销及删除、退出 8 PASS（server-health.log），完整 Server build/Go Vet 通过。信任变更检查在周期边界及结果读取时执行，未声称分布式即时撤销或持久化 health。

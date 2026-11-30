@@ -21,6 +21,9 @@ import (
 const fabricManagementPrefix = "/v1/management/network-fabric/"
 
 type fabricRuntime struct {
+	healthMu           sync.Mutex
+	healthWG           sync.WaitGroup
+	watches            map[network.PathID]*fabricWatch
 	discoveryInterface string
 	discoveryIP        netip.Addr
 	discoveryDone      chan struct{}
@@ -196,6 +199,7 @@ func (f *fabricRuntime) Close() error {
 			f.clipboardListener.Close()
 		}
 		f.requests.Wait()
+		f.healthWG.Wait()
 		<-f.done
 		<-f.clipboardDone
 		<-f.discoveryDone

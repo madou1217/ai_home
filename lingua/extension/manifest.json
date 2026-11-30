@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Lingua · Translation Studio",
+  "version": "0.3.0",
+  "description": "AIH-powered translation, bilingual reading and selection tools.",
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Lingua 翻译"
+  },
+  "options_ui": {
+    "page": "index.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "translate-selection": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "MacCtrl+Shift+Y"
+      },
+      "description": "翻译选区"
+    },
+    "toggle-page": {
+      "suggested_key": {
+        "default": "Alt+A"
+      },
+      "description": "翻译或还原网页"
+    }
+  }
+}

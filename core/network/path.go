@@ -28,7 +28,7 @@ func (c Candidate) Validate() error {
 		return ErrPath
 	}
 	switch c.Mode {
-	case TCP, SSHForward, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
+	case TCP, SSHForward, TailscaleStream, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
 	default:
 		return ErrPathMode
 	}

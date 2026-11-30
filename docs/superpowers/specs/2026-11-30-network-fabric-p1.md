@@ -63,3 +63,10 @@
 - 每个 Dialer 维护最多 256 条基于完整 Candidate 的短期连接健康记录，60 秒有效；优先最近成功连接，再未知，再近期连接失败；已成功者按连接与认证总耗时排序。authenticated 仅表示连接和认证成功，不代表服务可达、网络 RTT 或吞吐量。拒绝前置策略不污染健康记录。无后台自动探测、无跨进程持久化，不能当作完整调度器。
 - CLI probe-any <node-id> <path-id> <path-id>... 使用显式 TCP 路径集合、真实 32 字节认证挑战，输出选中路径及各次连接证据；认证后挑战失败不回退。没有新增隐式网络路径。
 - 实际 Mac 隔离验证 11 项（selection.log，go run -race）：真实 TCP 拒绝后安全回退、健康观测/排序、全量预检、固定出口与 P2P-only 拒绝、第三节点身份失败不回退、32 个待握手连接后拒绝第 33 个、关闭中断握手、身份租约释放。SSH 4 项 race 回归（ssh-regression.log）；实际新 CLI 双进程故障切换 4 项（cli-failover.log）；完整 CLI build / Go Vet 通过。所有证据位于 .test-artifacts/network-fabric-stage3-20261130。
+
+
+## P2 Tailscale / WireGuard 数据面（本轮源码及负例验收）
+- Tailscale adapter 由可信本机 resolver 提供绝对 CLI 路径、指定 daemon Unix socket、已确认 peer ID；真实 status JSON 校验 Running、在线 peer 与目标 IP 一一对应。通过 tailscale nc 的 stdin/stdout 承载实际 TLS 通信，无 OS TCP fallback。mode tailscale-stream 仅表示 overlay 传输，不是 Direct/DERP 判定。用户态 daemon 无需新增代理端口。调用端持有 stream、关闭进程及 pipe，TLS 完成后才允许业务数据。当前 Darwin/Linux 实现；Windows Tailscale IPC 待适配。
+- WireGuard adapter 由可信 resolver 指定 wg、真实接口名（Mac 实际 utunN）与 peer 公钥；wg allowed-ips 最长前缀映射，接口绑定（Darwin IP_BOUND_IF/IPV6_BOUND_IF、Linux SO_BINDTODEVICE）、实际 remote socket 及近期 peer 握手；前后检查 peer mapping。读取权限或接口绑定失败即拒绝，无 sudo、无路由修改。Windows 暂拒绝绑定。该证据不区分 native UDP 与 WG-over-SSH，不声称物理直连。
+- CLI path-add-overlay / probe-overlay 明确注册 mode 和传输、使用本地提供的 binary/socket/interface/peer selector；仍由节点公钥 mTLS 与服务策略校验，不写入生产 plugin 配置。此处尚未连接 pluginhost 的自动发现/resolver，未在运行 AIH 中部署。
+- Mac 主 daemon Running / 1 online peer，第二 socket status timeout，wg show interfaces 为空；真实 CLI/Go 包编译、Linux amd64 与 Windows amd64 adapter 交叉编译、go vet 通过。overlay-check.log 的 6 个 PASS 是真实 daemon peer 映射/系统接口负向检查，race detector 无报告。无真实已认证 overlay 数据交换，禁止把负例当成正向验收。继续需要第二台设备、受控 peer listener 与 WG 管理员启停。

@@ -28,6 +28,8 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
   revoke <node-id> <epoch>
   path-add <path-id> <node-id> <literal-ip:port>
+  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard>
+  probe-overlay <path-id> <absolute-binary> <socket-or-interface> <peer-id-or-public-key>
   path-remove <path-id>
   probe-listen <literal-ip:port> [--allow-non-loopback]
   probe-dial <path-id>
@@ -52,6 +54,10 @@ Never copy an identity database to another device.`)
 		}
 	case "revoke":
 		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "path-add-overlay", "probe-overlay":
+		if len(args) != 5 {
 			return errInvalidCommand
 		}
 	case "path-add":
@@ -142,12 +148,25 @@ Never copy an identity database to another device.`)
 		return err
 	}
 	switch args[0] {
-	case "path-add":
+	case "path-add", "path-add-overlay":
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
 			return n.ErrPath
 		}
 		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		if args[0] == "path-add-overlay" {
+			if addr.Addr().IsLoopback() {
+				return n.ErrPath
+			}
+			switch args[4] {
+			case "tailscale":
+				c.Transport, c.Mode = "tailscale", n.TailscaleStream
+			case "wireguard":
+				c.Transport, c.Mode = "wireguard", n.WireGuard
+			default:
+				return n.ErrPathMode
+			}
+		}
 		if err = reg.RegisterContext(ctx, c); err != nil {
 			return err
 		}
@@ -177,6 +196,31 @@ Never copy an identity database to another device.`)
 			}
 		}
 		return out.Encode(map[string]any{"ok": true, "nodeId": args[1], "pathId": id, "mode": n.TCP, "connectionAndProbeMs": elapsed.Milliseconds(), "pathHealth": observed})
+	case "probe-overlay":
+		c, err := reg.Get(n.PathID(args[1]))
+		if err != nil {
+			return err
+		}
+		var adapter nf.Transport
+		switch c.Transport {
+		case "tailscale":
+			cfg := nt.TailscaleConfig{Binary: args[2], Socket: args[3], PeerID: args[4]}
+			adapter = nt.Tailscale{Resolve: func(context.Context, n.Candidate) (nt.TailscaleConfig, error) { return cfg, nil }}
+		case "wireguard":
+			cfg := nt.WireGuardConfig{Binary: args[2], Interface: args[3], PeerKey: args[4]}
+			adapter = nt.WireGuard{Resolve: func(context.Context, n.Candidate) (nt.WireGuardConfig, error) { return cfg, nil }}
+		default:
+			return n.ErrPathMode
+		}
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{c.Transport: adapter})
+		if err != nil {
+			return err
+		}
+		elapsed, err := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Service: nf.ProbeService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}})
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
 	case "probe-dial":
 		c, err := reg.Get(n.PathID(args[1]))
 		if err != nil {

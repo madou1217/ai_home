@@ -22,3 +22,5 @@ P2 第二个适配器 SSH 已实现并通过真实本地 SSH/mTLS 4 项验证。
 实验性 aih network CLI 全量编译与真实双进程操作 10 项 PASS；尚未部署，非正式业务服务。
 
 P4 基线：显式候选集合、短期连接健康记录、TCP 建连失败限定回退及 probe-any CLI 实现；不代表自动发现、持续健康采样、多通道或 QoS 已完成。
+
+P2 Tailscale/WireGuard adapter 和 CLI 显式操作入口已落地，真实 Mac 负向 6 项及跨平台相关包编译通过；正向 overlay/mTLS、每 peer 路径证据、pluginhost 自动 resolver 仍待验。

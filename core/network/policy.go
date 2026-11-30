@@ -10,16 +10,17 @@ import (
 type Mode string
 
 const (
-	SSHForward  Mode = "ssh-forward"
-	TCP         Mode = "tcp-endpoint" // Socket endpoint only; not evidence of physical P2P.
-	LAN         Mode = "lan-direct"
-	Direct      Mode = "direct-p2p"
-	PeerRelay   Mode = "peer-relay"
-	DERP        Mode = "derp-relay"
-	Outbound    Mode = "outbound-tunnel"
-	WireGuard   Mode = "wireguard-tunnel"
-	Unknown     Mode = "unknown"
-	Unavailable Mode = "unavailable"
+	TailscaleStream Mode = "tailscale-stream" // Overlay stream; physical route unknown.
+	SSHForward      Mode = "ssh-forward"
+	TCP             Mode = "tcp-endpoint" // Socket endpoint only; not evidence of physical P2P.
+	LAN             Mode = "lan-direct"
+	Direct          Mode = "direct-p2p"
+	PeerRelay       Mode = "peer-relay"
+	DERP            Mode = "derp-relay"
+	Outbound        Mode = "outbound-tunnel"
+	WireGuard       Mode = "wireguard-tunnel"
+	Unknown         Mode = "unknown"
+	Unavailable     Mode = "unavailable"
 )
 
 var (
@@ -97,7 +98,7 @@ func Authorize(now time.Time, maxAge time.Duration, req Request, trust TrustReco
 		return ErrEvidence
 	}
 	switch obs.Mode {
-	case TCP, SSHForward, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
+	case TCP, SSHForward, TailscaleStream, LAN, Direct, PeerRelay, DERP, Outbound, WireGuard:
 	default:
 		return ErrPathMode
 	}

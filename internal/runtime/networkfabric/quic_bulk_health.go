@@ -17,6 +17,11 @@ import (
 const bulkReuseTimeout = 5 * time.Second
 const bulkStreamData byte = 0
 const bulkStreamHealth byte = 1
+const bulkStreamSharedIdle byte = 2
+
+// Combined-protocol idle maintenance is bounded per task and per connection.
+const bulkSharedIdleInterval = 8 * time.Second
+const maxQUICSharedIdleLifetime = 192
 
 var ErrBulkReuseHealth = errors.New("fabric_quic_reuse_health_failed")
 
@@ -37,7 +42,34 @@ func (m *Manager) quicReuseHealth() QUICReuseHealthState {
 	return QUICReuseHealthState{m.bulkHealth.success.Load(), m.bulkHealth.failed.Load(), m.bulkHealth.legacy.Load(), m.bulkHealth.micros.Load()}
 }
 func supportsBulkHealth(conn *quic.Conn) bool {
-	return conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxHealthALPN || supportsBulkIdle(conn)
+	return conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxHealthALPN || supportsBulkSharedIdle(conn) || supportsBulkIdle(conn)
+}
+func supportsBulkSharedIdle(conn *quic.Conn) bool {
+	return conn.ConnectionState().TLS.NegotiatedProtocol == bulkMuxSharedIdleALPN
+}
+
+// Reserved stream IDs for the next task: business budget, plus idle and reuse
+// control streams when the combined protocol is negotiated. Stream IDs are
+// charged as soon as they are opened, so the reservation is derived from the
+// negotiated ALPN rather than from a caller-provided flag.
+func bulkStreamReserve(conn *quic.Conn) int {
+	reserve := bulkCacheReserveStreams + 1
+	if supportsBulkSharedIdle(conn) {
+		reserve += maxQUICIdleChallenges
+	}
+	return reserve
+}
+
+// bulkEntryAdmissible is the shared cache/admission rule. Combined-protocol
+// connections must also retain at least one more task's idle budget.
+func bulkEntryAdmissible(e *bulkMuxEntry) bool {
+	if e == nil || e.conn == nil {
+		return false
+	}
+	if e.streams > maxBulkMuxStreams-bulkStreamReserve(e.conn) {
+		return false
+	}
+	return !supportsBulkSharedIdle(e.conn) || maxQUICSharedIdleLifetime-e.idleLifetime >= maxQUICIdleChallenges
 }
 func writeBulkStreamKind(ctx context.Context, stream *quic.Stream, kind byte) error {
 	end := time.Now().Add(bulkReuseTimeout)
@@ -71,10 +103,10 @@ func (m *Manager) checkBulkReuse(ctx context.Context, c network.Candidate, entry
 			m.bulkHealth.micros.Add(uint64(time.Since(start).Microseconds()))
 		}
 	}()
-	return m.bulkChallenge(ctx, c, entry)
+	return m.bulkChallenge(ctx, c, entry, bulkStreamHealth)
 }
 
-func (m *Manager) bulkChallenge(ctx context.Context, c network.Candidate, entry *bulkMuxEntry) error {
+func (m *Manager) bulkChallenge(ctx context.Context, c network.Candidate, entry *bulkMuxEntry, kind byte) error {
 	life, cancel := context.WithTimeout(ctx, bulkReuseTimeout)
 	defer cancel()
 	stream, e := entry.conn.OpenStreamSync(life)
@@ -86,7 +118,7 @@ func (m *Manager) bulkChallenge(ctx context.Context, c network.Candidate, entry 
 	defer raw.Close()
 	stop := context.AfterFunc(life, func() { raw.Close() })
 	defer stop()
-	if e = writeBulkStreamKind(life, stream, bulkStreamHealth); e != nil {
+	if e = writeBulkStreamKind(life, stream, kind); e != nil {
 		return e
 	}
 	ch, e := m.Dial(life, raw, c.Target, c.Service)

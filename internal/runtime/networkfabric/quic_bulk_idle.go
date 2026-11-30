@@ -19,7 +19,7 @@ func supportsBulkIdle(conn *quic.Conn) bool {
 // MaintainBulkIdle is strictly task-local. No dial, cache access, fallback,
 // or business data is allowed here. The lane must own its inactive entry.
 func (d *Dialer) MaintainBulkIdle(ctx context.Context, c network.Candidate, epoch uint64) (bool, error) {
-	if c.Transport != "quic-mux-idle" || epoch == 0 {
+	if (c.Transport != "quic-mux-idle" && c.Transport != "quic-mux-shared") || epoch == 0 {
 		return false, network.ErrPathMode
 	}
 	if _, e := d.PinnedSetEpoch(ctx, []network.Candidate{c}, epoch); e != nil {
@@ -48,10 +48,25 @@ func (p *QUICBulkPool) maintainIdle(ctx context.Context, c network.Candidate, ep
 	if entry == nil {
 		return false, nil
 	}
-	if entry.epoch != epoch || !supportsBulkIdle(entry.conn) {
+	if entry.epoch != epoch {
 		return false, network.ErrEpoch
 	}
+	combined := supportsBulkSharedIdle(entry.conn)
+	if !combined {
+		// A shared lane that negotiated an older protocol has nothing to
+		// maintain; an explicitly idle lane with an incompatible protocol is
+		// a path-mode failure.
+		if c.Transport == "quic-mux-shared" {
+			return false, nil
+		}
+		if !supportsBulkIdle(entry.conn) {
+			return false, network.ErrEpoch
+		}
+	}
 	if entry.active || entry.streams >= maxBulkMuxStreams || entry.idleChallenges >= maxQUICIdleChallenges {
+		return false, ErrCapacity
+	}
+	if combined && entry.idleLifetime >= maxQUICSharedIdleLifetime {
 		return false, ErrCapacity
 	}
 	if entry.conn.Context().Err() != nil {
@@ -60,10 +75,17 @@ func (p *QUICBulkPool) maintainIdle(ctx context.Context, c network.Candidate, ep
 	if entry.conn.RemoteAddr().String() != c.Endpoint {
 		return false, network.ErrEvidence
 	}
-	if e := p.manager.bulkChallenge(ctx, c, entry); e != nil {
+	kind := bulkStreamHealth
+	if combined {
+		kind = bulkStreamSharedIdle
+	}
+	if e := p.manager.bulkChallenge(ctx, c, entry, kind); e != nil {
 		_ = entry.conn.CloseWithError(0, "")
 		return false, e
 	}
 	entry.idleChallenges++
+	if combined {
+		entry.idleLifetime++
+	}
 	return true, nil
 }

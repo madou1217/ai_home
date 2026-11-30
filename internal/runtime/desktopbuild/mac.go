@@ -62,6 +62,13 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 		}
 		parts = append(parts, content)
 	}
+	quickAssets, err := readQuickAssets(opts.RepoRoot)
+	if err != nil {
+		return LaunchSpec{}, err
+	}
+	for _, asset := range quickAssets {
+		parts = append(parts, []byte(asset.name), asset.data)
+	}
 	fingerprint := hashBytes(parts...)
 	app := filepath.Join(root, "AIH Translation.app")
 	binaryRel := filepath.Join("Contents", "MacOS", "aih-translation")
@@ -69,6 +76,9 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 	logoRel := filepath.Join("Contents", "Resources", "ai-home-app-icon.png")
 	iconRel := filepath.Join("Contents", "Resources", "AppIcon.icns")
 	files := []string{binaryRel, plistRel, logoRel, iconRel, filepath.Join("Contents", "_CodeSignature", "CodeResources")}
+	for _, asset := range quickAssets {
+		files = append(files, filepath.Join("Contents", "Resources", "lingua-quick", filepath.FromSlash(asset.name)))
+	}
 	stampPath := filepath.Join(root, ".mac-go-build.json")
 	if !cachedArtifactAt(app, stampPath, fingerprint, files...) {
 		stageRoot, err := os.MkdirTemp(root, ".mac-build-")
@@ -106,6 +116,9 @@ func buildMac(ctx context.Context, opts Options, root string) (LaunchSpec, error
 			return LaunchSpec{}, err
 		}
 		if err := os.WriteFile(filepath.Join(stage, logoRel), logo, 0o600); err != nil {
+			return LaunchSpec{}, err
+		}
+		if err := writeQuickAssets(filepath.Join(stage, "Contents", "Resources", "lingua-quick"), quickAssets); err != nil {
 			return LaunchSpec{}, err
 		}
 		if err := buildMacIcon(ctx, stageRoot, filepath.Join(stage, logoRel), filepath.Join(stage, iconRel)); err != nil {

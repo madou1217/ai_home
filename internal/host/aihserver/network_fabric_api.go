@@ -99,6 +99,14 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		fabricJSON(w, 200, map[string]any{"ok": true, "watches": h.f.healthSnapshot(ctx)})
 		return
 	}
+	if r.Method == "GET" && path == "clipboard-bulk-path-health" {
+		if h.f.p2p == nil {
+			fabricError(w, 409, "fabric_bulk_disabled")
+			return
+		}
+		fabricJSON(w, 200, map[string]any{"ok": true, "nodeId": h.f.manager.NodeID(), "ttlSeconds": int(bulkEvidenceTTL.Seconds()), "paths": h.f.bulkEvidenceSnapshot(ctx)})
+		return
+	}
 	if r.Method == "GET" && path == "clipboard-bulk-jobs" {
 		if h.f.p2p == nil {
 			fabricError(w, 409, "fabric_bulk_disabled")
@@ -400,7 +408,18 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		defer pool.Close()
-		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, min(h.f.p2p.bulkMaxBytes, cr.MaxSynchronousBulkBytes), h.f.p2p.bulkMinFree, candidates, in.BulkSchedule)
+		epoch, e := d.PinnedSetEpoch(ctx, candidates, 0)
+		if e != nil {
+			err = e
+			break
+		}
+		revision := h.f.bulkHistory.generation()
+		candidates, schedule, selection, e := h.f.chooseBulkPath(candidates, epoch, in.BulkSchedule)
+		if e != nil {
+			err = e
+			break
+		}
+		result, e := cr.SendFabricBulkObserved(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, min(h.f.p2p.bulkMaxBytes, cr.MaxSynchronousBulkBytes), h.f.p2p.bulkMinFree, candidates, schedule, epoch, "", nil)
 		if e != nil {
 			if errors.Is(e, cr.ErrBulkHeartbeat) {
 				fabricError(w, 409, "fabric_bulk_heartbeat_failed")
@@ -412,7 +431,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		result.MuxConnections, result.MuxStreams = pool.Stats()
 		result.MuxReusedConnections = pool.Reused()
 		pool.Finish(ctx.Err() == nil)
-		fabricJSON(w, 200, map[string]any{"ok": true, "outcome": "received", "result": result})
+		h.f.recordBulkEvidence(ctx, candidates, epoch, revision, result)
+		response := map[string]any{"ok": true, "outcome": "received", "result": result}
+		if selection != nil {
+			response["selection"] = selection
+		}
+		fabricJSON(w, 200, response)
 		return
 	case "clipboard-authorize":
 		if h.f.clipboardListener == nil || h.f.clipboard == nil || !in.ClipboardText {
@@ -605,6 +629,9 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	case "path-remove":
 		_ = h.f.stopWatch(in.Path)
 		err = h.f.registry.RemoveContext(ctx, in.Path)
+		if err == nil {
+			h.f.bulkHistory.invalidate(in.Path)
+		}
 	case "probe":
 		c, e := h.f.registry.Get(in.Path)
 		if e != nil {

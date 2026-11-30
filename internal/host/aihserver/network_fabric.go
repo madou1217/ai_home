@@ -22,6 +22,7 @@ const fabricManagementPrefix = "/v1/management/network-fabric/"
 
 type fabricRuntime struct {
 	p2p                *fabricP2P
+	bulkHistory        fabricBulkHistory
 	healthMu           sync.Mutex
 	healthWG           sync.WaitGroup
 	watches            map[network.PathID]*fabricWatch

@@ -26,6 +26,7 @@ type fabricBulkJobState struct {
 	Progress   cr.BulkProgress `json:"progress"`
 	Result     *cr.BulkResult  `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
+	Selection  *bulkSelection  `json:"selection,omitempty"`
 }
 type fabricBulkJob struct {
 	state  fabricBulkJobState
@@ -73,7 +74,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	if schedule == "" {
 		schedule = cr.BulkScheduleFixed
 	}
-	if schedule != cr.BulkScheduleFixed && schedule != cr.BulkScheduleAdaptive && schedule != cr.BulkScheduleFailover {
+	if schedule != cr.BulkScheduleFixed && schedule != cr.BulkScheduleAdaptive && schedule != cr.BulkScheduleFailover && schedule != healthPreferred {
 		return none, n.ErrPathMode
 	}
 	item, e := f.clipboard.Get(ctx, itemID)
@@ -89,6 +90,13 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	}
 	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
 	if e != nil {
+		return none, e
+	}
+	requestedSchedule := schedule
+	revision := f.bulkHistory.generation()
+	paths, schedule, selection, e := f.chooseBulkPath(paths, epoch, schedule)
+	if e != nil {
+		pool.Close()
 		return none, e
 	}
 	// Admission is atomic with Fabric shutdown. A job is owned by the runtime,
@@ -121,7 +129,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 		delete(p.bulkJobs, oldest)
 	}
 	life, cancel := context.WithTimeout(f.ctx, bulkJobTimeout)
-	j := &fabricBulkJob{state: fabricBulkJobState{ID: uuid.NewString(), Target: paths[0].Target, ItemID: itemID, Schedule: schedule, State: "preparing", StartedAt: time.Now()}, cancel: cancel}
+	j := &fabricBulkJob{state: fabricBulkJobState{ID: uuid.NewString(), Target: paths[0].Target, ItemID: itemID, Schedule: requestedSchedule, Selection: selection, State: "preparing", StartedAt: time.Now()}, cancel: cancel}
 	p.bulkJobs[j.state.ID] = j
 	p.wg.Add(1)
 	go func() {
@@ -138,6 +146,9 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 		result.MuxConnections, result.MuxStreams = pool.Stats()
 		result.MuxReusedConnections = pool.Reused()
 		pool.Finish(e == nil && life.Err() == nil)
+		if e == nil && life.Err() == nil {
+			f.recordBulkEvidence(life, paths, epoch, revision, result)
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		now := time.Now()

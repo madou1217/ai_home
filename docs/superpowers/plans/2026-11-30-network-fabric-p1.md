@@ -44,3 +44,5 @@ Server LAN 发现生命周期、管理扫描及接口绑定探针已实现，真
 P4 Server 显式常驻 TCP Health Manager 与 start/stop/snapshot 已实现，两实际 Server 8 PASS；动态 Overlay、自动恢复、QoS 待实施。
 
 WebUI LAN 发现、Health start/stop、Clipboard 显式选择与目的节点/端点绑定确认完成；真实 Chrome/Server 9+1 PASS。完整前端构建与跨设备、图片文件同步、Overlay 自动 resolver、P2P 协调/Relay/QoS 仍开放。
+
+P3 自主协调器及受控 opaque relay 真实三进程 9 PASS；UDP 公网候选、打洞、QUIC、Server 生命周期和 AWS 跨设备部署仍开放。

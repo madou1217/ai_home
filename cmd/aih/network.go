@@ -36,6 +36,10 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
+  relay-serve <literal-ip:port> [--allow-non-loopback]
+  relay-listen <coordinator-node> <source-node> <literal-ip:port>
+  path-add-relay <path-id> <target-node> <literal-ip:port>
+  probe-relay <path-id> <coordinator-node>
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
   probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
@@ -95,7 +99,7 @@ Never copy an identity database to another device.`)
 		if len(args) != 5 {
 			return errInvalidCommand
 		}
-	case "path-add":
+	case "relay-listen", "path-add-relay", "path-add":
 		if len(args) != 4 {
 			return errInvalidCommand
 		}
@@ -103,7 +107,11 @@ Never copy an identity database to another device.`)
 		if len(args) < 5 {
 			return errInvalidCommand
 		}
-	case "probe-listen":
+	case "probe-relay":
+		if len(args) != 3 {
+			return errInvalidCommand
+		}
+	case "relay-serve", "probe-listen":
 		if len(args) != 2 && (len(args) != 3 || args[2] != "--allow-non-loopback") {
 			return errInvalidCommand
 		}
@@ -204,17 +212,41 @@ Never copy an identity database to another device.`)
 		}
 		return m.ServeProbe(ctx, l)
 	}
+	if args[0] == "relay-serve" {
+		addr, e := netip.ParseAddrPort(args[1])
+		if e != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || (!addr.Addr().IsLoopback() && len(args) != 3) {
+			return n.ErrPath
+		}
+		l, e := net.Listen("tcp", addr.String())
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		if e = out.Encode(map[string]any{"nodeId": m.NodeID(), "listen": l.Addr().String(), "mode": n.PeerRelay}); e != nil {
+			return e
+		}
+		return m.ServeRelay(ctx, l)
+	}
+	if args[0] == "relay-listen" {
+		if e := out.Encode(map[string]any{"nodeId": m.NodeID(), "registrationRequested": true}); e != nil {
+			return e
+		}
+		return m.ReceiveRelayProbe(ctx, n.NodeID(args[1]), n.NodeID(args[2]), args[3])
+	}
 	reg, err := nf.OpenRegistry(ctx, m.NodeID(), store)
 	if err != nil {
 		return err
 	}
 	switch args[0] {
-	case "path-add", "path-add-overlay":
+	case "path-add", "path-add-overlay", "path-add-relay":
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
 			return n.ErrPath
 		}
 		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		if args[0] == "path-add-relay" {
+			c.Transport, c.Mode = "relay", n.PeerRelay
+		}
 		if args[0] == "path-add-overlay" {
 			if addr.Addr().IsLoopback() {
 				return n.ErrPath
@@ -324,6 +356,20 @@ Never copy an identity database to another device.`)
 			return err
 		}
 		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": c.Mode, "connectionAndProbeMs": elapsed.Milliseconds()})
+	case "probe-relay":
+		c, e := reg.Get(n.PathID(args[1]))
+		if e != nil {
+			return e
+		}
+		d, e := nf.NewDialer(m, reg, map[string]nf.Transport{"relay": nf.RelayTransport{Manager: m, Coordinator: n.NodeID(args[2])}})
+		if e != nil {
+			return e
+		}
+		elapsed, e := d.ProbePath(ctx, n.Request{Source: m.NodeID(), Target: c.Target, Path: c.ID, Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.PeerRelay: true}})
+		if e != nil {
+			return e
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": c.Target, "pathId": c.ID, "mode": n.PeerRelay, "connectionAndProbeMs": elapsed.Milliseconds()})
 	case "probe-dial":
 		c, err := reg.Get(n.PathID(args[1]))
 		if err != nil {

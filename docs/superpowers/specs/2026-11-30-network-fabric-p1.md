@@ -123,3 +123,8 @@
 - FabricTopologyPanel 增加 FabricOperations，沿用本机管理鉴权与 scope，局域网发现仅显示签名候选、显式待配对、独立指纹确认；授权后手工登记 LAN 路径。TCP 监测需手工 start/stop，显示历史采样及时间，不宣称实时在线。
 - Clipboard 独立授权、专用路径、按需读取本机文本历史并选择单条记录，确认弹窗展示目标 Node ID/endpoint/bytes，发送必须提交 nodeId/endpoint 与当前路径一致；服务端同时保持 mTLS 节点 pin。旧实验 API 仅传 pathId/itemId/confirmSend 不再足够。目标路径 ID 重用不能将确认转移到其他节点。现有 Clipboard 同步与系统粘贴不变，仍仅 loopback。
 - 真实 Chrome + 两隔离实际 AIH Server：LAN 扫描、健康启动/采样/停止、发送前确认、合成文本实际入库、视觉约束及远端 scope 清理 9 PASS；新增错误目标拒绝 1 PASS，最终运行 exit 0（ui-browser-destination-bound.log）。首次功能通过但临时浏览器目录清理失败，第二次选择器尚未加载导致等待超时，调整测试清理和等待后复验通过，失败日志保留。组件 ESLint、隔离 esbuild、完整 Go Server build/vet PASS。全项目 tsc 仍为其他模块错误，无新增组件诊断；没有完整 WebUI 生产构建或部署。
+
+## P3 自主协调及中继数据面（第一切片）
+- 新增 fabric-relay 独立服务授权与 RelayTransport。协调节点与两端使用既有设备 mTLS，各端必须明确受协调器准入、信任协调器及业务对端。双方主动建立外层 TLS，由 coordinator 按已认证 source/target/service 精确配对 dial/accept；仅 fabric-probe，不能指定任意主机转发，业务字节通过内层独立 Fabric mTLS。协调器可见节点/服务/连接元数据与内层 TLS 握手，不获取业务明文；不声称隐藏流量元数据。
+- 限制 32 个连接、16 个待配对、20 秒 rendezvous、120 秒会话时限；退出关闭监听并等待 workers。CLI relay-serve / relay-listen / path-add-relay / probe-relay；默认 loopback，明确 flag 才允许非 loopback listener；receiver 单次主动连接，不需入站监听。协调器 ID 每次显式指定且 TLS pin 校验；路径仍属 peer-relay，不等于直连或 NAT 穿透。未接入 Server 常驻 relay 或实际 AWS。
+- 真实隔离 CLI 四身份（含未准入节点）、三进程数据面、实际双向 TLS challenge、授权拒绝与释放，共 9 PASS（relay-probe.log）；完整 CLI build 和 Go Vet 通过。无独立 reviewer，scoped self-review/plan-check。未部署、未推送。

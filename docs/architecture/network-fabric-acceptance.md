@@ -94,3 +94,5 @@
 2026-11-30：Server Health Manager 独立周期探针、活/死路径、撤销清理及关闭 8 PASS；证据 .test-artifacts/network-fabric-server-next-20261130/server-health.log，build/vet PASS。无独立 reviewer，self-review/plan-check；未部署/推送。
 
 2026-11-30：Fabric WebUI 操作闭环与 Clipboard 目标绑定，实际 Chrome+两个隔离 Server 9 UI PASS+1 目标错误拒绝，最终 exit 0；证据 .test-artifacts/network-fabric-server-next-20261130/ui-browser-destination-bound.log 与 fabric-topology-browser.png；初次 cleanup/二次 UI 等待失败日志保留。组件 lint/bundle、Go build/vet PASS，全局 tsc 既有诊断未清理。无独立 reviewer，self-review/plan-check；不部署、不推送。
+
+2026-11-30：P3 自主 relay 协调与端到端 Fabric mTLS 实际三进程 9 PASS，证据 .test-artifacts/network-p2p-20261130/relay-probe.log；CLI build/vet PASS，peer-relay 非 direct-p2p。无生产部署、无跨设备验收。

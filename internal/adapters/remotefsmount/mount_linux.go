@@ -82,7 +82,7 @@ func errnoFor(err error) syscall.Errno {
 			return syscall.EMFILE
 		case p.CodeRequestTimeout:
 			return syscall.ETIMEDOUT
-		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected:
+		case p.CodeMountNotDispatched, p.CodeWorkspaceOffline, p.CodeConnectorDisconnected:
 			return syscall.ENOTCONN
 		}
 	}

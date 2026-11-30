@@ -165,10 +165,13 @@ func (connection *Connection) CallWithTimeout(ctx context.Context, operation str
 }
 func (connection *Connection) callMessage(ctx context.Context, operation string, payload any, timeout time.Duration) (*remoteconnector.Message, error) {
 	if connection == nil || !connection.Active() {
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
+		return nil, preDispatchUnavailable(operation, "workspace connector is offline")
 	}
 	if !remoteconnector.SupportsOperation(connection.info.Capabilities, operation) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "workspace connector does not grant "+operation)
+	}
+	if ctx != nil && ctx.Err() != nil && remoteconnector.IsMountOperation(operation) {
+		return nil, preDispatchUnavailable(operation, "mount request cancelled before dispatch")
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -179,7 +182,7 @@ func (connection *Connection) callMessage(ctx context.Context, operation string,
 	connection.pendingMu.Lock()
 	if len(connection.pending) >= maxPendingCalls {
 		connection.pendingMu.Unlock()
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "too many pending workspace requests")
+		return nil, preDispatchUnavailable(operation, "too many pending workspace requests")
 	}
 	connection.pending[requestID] = waiter
 	connection.pendingMu.Unlock()
@@ -359,7 +362,7 @@ func decodeCallPayload(payload any, target any) {
 func (hub *Hub) CallWithTimeout(ctx context.Context, workspaceID, operation string, payload any, timeout time.Duration) (json.RawMessage, error) {
 	connection := hub.connection(workspaceID)
 	if connection == nil || !connection.Active() {
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceOffline, "workspace connector is offline")
+		return nil, preDispatchUnavailable(operation, "workspace connector is offline")
 	}
 	return connection.CallWithTimeout(ctx, operation, payload, timeout)
 }
@@ -411,4 +414,12 @@ func (hub *Hub) Close() {
 	for _, connection := range connections {
 		connection.Close("server_shutdown")
 	}
+}
+
+func preDispatchUnavailable(op, message string) error {
+	code := remoteconnector.CodeWorkspaceOffline
+	if remoteconnector.IsMountOperation(op) {
+		code = remoteconnector.CodeMountNotDispatched
+	}
+	return remoteconnector.NewProtocolError(code, message)
 }

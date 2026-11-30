@@ -5,6 +5,7 @@ const (
 	OperationMountLeaseRenew = "workspace.remotefs.mount.lease_renew.v1"
 	OperationMountLeaseClose = "workspace.remotefs.mount.lease_close.v1"
 	CodeMountLeaseExpired    = "mount_lease_expired"
+	CodeMountNotDispatched   = "mount_not_dispatched"
 	MountLeaseTTLMS          = 45000
 )
 
@@ -25,3 +26,7 @@ type MountLeaseResult struct {
 type MountLeaseCloseResult struct {
 	Closed bool `json:"closed"`
 }
+
+// IsMountOperation identifies the complete mount plane. Not-dispatched
+// is a guarantee made only by the trusted Hub before sending a request.
+func IsMountOperation(op string) bool { return IsMountReadOperation(op) || IsMountWriteOperation(op) }

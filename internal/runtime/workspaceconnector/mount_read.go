@@ -33,7 +33,7 @@ func (hub *Hub) MountRead(ctx context.Context, workspaceID, operation string, in
 func (hub *Hub) mountReadBytes(ctx context.Context, workspace, op string, in any, out *p.RemoteFSReadResult) error {
 	connection := hub.connection(workspace)
 	if connection == nil || !connection.Active() {
-		return p.NewProtocolError(p.CodeWorkspaceOffline, "workspace connector is offline")
+		return preDispatchUnavailable(op, "workspace connector is offline")
 	}
 	msg, err := connection.callMessage(ctx, op, in, DefaultCallTimeout)
 	if err != nil {

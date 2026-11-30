@@ -59,6 +59,12 @@ func (v *volume) mutation(ctx context.Context, op string, in any, id string) (p.
 	// operation ID; a persisted terminal result is the only recovery proof.
 	err := v.writer.MountWrite(ctx, v.workspace, op, in, &out)
 	if err != nil {
+		// These explicit codes guarantee the underlying mutation was
+		// never dispatched. Do not poison the mount for a known outage.
+		switch p.ErrorCode(err) {
+		case p.CodeMountNotDispatched, p.CodeMountLeaseExpired:
+			return out, errnoFor(err)
+		}
 		if v.recoverHandles && op == p.OperationMountWriteHandle && errnoFor(err) == syscall.ESTALE {
 			return out, syscall.ESTALE
 		}
@@ -405,7 +411,7 @@ func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
 // Bounded outcome recovery does not wait indefinitely for a dead connector.
 // Even a confirmed result never makes a stale file descriptor usable again.
 func (v *volume) resolveMutation(ctx context.Context, id string) (p.MutationResult, bool) {
-	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	for {
 		var out p.MutationResult

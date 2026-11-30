@@ -66,9 +66,34 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
 		return errors.New("mount payload must be object")
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	// Bound only recovery waiting. Normal calls retain their original
+	// request budget; never turn a transport timeout into a replay.
+	var retryDeadline time.Time
+	delay := 200 * time.Millisecond
+	wait := func() bool {
+		if retryDeadline.IsZero() {
+			retryDeadline = time.Now().Add(10 * time.Second)
+		}
+		remaining := time.Until(retryDeadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			return false
+		}
+		timer := time.NewTimer(min(delay, remaining))
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			delay = min(2*delay, time.Second)
+			return time.Now().Before(retryDeadline) && ctx.Err() == nil
+		}
+	}
+	for {
 		id, e := l.acquire(ctx)
 		if e != nil {
+			if p.ErrorCode(e) == p.CodeMountNotDispatched && wait() {
+				continue
+			}
 			return e
 		}
 		payload["mountLease"], _ = json.Marshal(id)
@@ -86,14 +111,19 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 		} else {
 			err = l.client.MountRead(ctx, workspace, op, payload, out)
 		}
-		// This code is returned ONLY before authority dispatch. Retry
-		// under a fresh lease, never after an uncertain transport error.
-		if p.ErrorCode(err) != p.CodeMountLeaseExpired {
+		switch p.ErrorCode(err) {
+		case p.CodeMountLeaseExpired:
+			l.forget(id)
+		case p.CodeMountNotDispatched:
+			// A live session may reappear after Hub restart. Preserve
+			// the old lease until the authority explicitly rejects it.
+		default:
 			return err
 		}
-		l.forget(id)
+		if !wait() {
+			return err
+		}
 	}
-	return err
 }
 func (l *leasedClient) MountRead(ctx context.Context, w, op string, in, out any) error {
 	return l.call(ctx, w, op, in, out, false)

@@ -1096,3 +1096,23 @@ passed at ca2d2261 shared tree. Logs/hashes:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/hub-readiness-build.log`.
 Scoped self-review and compilation fallback; independent review unavailable.
 No deployment or runtime/soak tests.
+
+### 2026-11-30 — distinguish unavailable before dispatch from uncertain writes
+
+Hub emits mount_not_dispatched exclusively for pre-send unavailability
+(no active connection, pending quota, cancellation before encoding).
+After entering Send, connection loss/timeouts never get that code.
+Managed mounts retry only explicit predispatch and lease-expired errors,
+with bounded ten-second recovery waiting/backoff and the same original
+payload. A definitive unsent mutation does not poison the mount; an
+uncertain response uses the original UUID outcome query with up to
+15 seconds recovery budget. Unknown or unresolved results still close
+the write gate; no guessed replay. Existing handle stale recovery retains
+its independent identity/version checks. Generic network errors or
+proxy failures without the explicit proof are not assumed unsent.
+
+Build-only Darwin ARM64, Linux ARM64, Windows AMD64 and Linux ARM64 helper
+passed at c196b64f shared tree. Logs/hashes:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0905Z/hub-predispatch-build.log`.
+Scoped self-review and compilation fallback; independent review unavailable.
+No runtime, restart, deployment or soak acceptance.

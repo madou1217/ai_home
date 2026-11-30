@@ -1359,3 +1359,34 @@ Linux ARM64 helper final build passed at shared tree 4eb8b2b7.
 Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1016Z/harness-registry-final-build.log`.
 Scoped self-review/build fallback, independent reviewer unavailable.
 No actual launch, credential change, deployment, functional tests or soak.
+
+### 2026-11-30 — acknowledged multi-harness watch subscriptions
+
+NativeWorkspace.SubscribeWatch exposes an independent consumer cursor
+on the same managed, root-bound mount lease as FUSE. A narrow watch
+endpoint, not the management client, is exposed. Limit eight subscriptions
+per workspace instance and one unacknowledged bounded result per subscriber.
+The caller may save a non-secret checkpoint containing workspace ID,
+exact authority root identity, source, generation and acknowledged
+sequence. Reject checkpoints scoped to a different root or required
+source. Each Next validates the protocol cursor and source; a source
+change without reset is rejected. Repeated Next before acknowledgement
+redelivers an immutable copy of the same result. Acknowledge checks the
+opaque receipt against the exact pending delivery and requires explicit
+reset handling before advancing a reset cursor. No prefetch queue,
+implicit cursor advancement, stale data fallback or synthetic inotify.
+On transport failure the cursor stays unchanged; a later Next resumes
+the acknowledged cursor, subject to the authority's bounded ring/reset
+semantics and the managed lease's normal recovery. Cancellation closes
+polling and releases the subscription slot. This is an at-least-once
+consumer API, not a lossless audit log; a caller must persist its
+checkpoint after applying changes and handle duplicate deliveries.
+The FUSE invalidation loop and existing workspace watch CLI retain their
+behavior; individual harness integrations must explicitly consume this
+new API. No claim of complete native kernel event synthesis.
+
+Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+compiled at shared tree 0cbd0557. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1016Z/watch-subscription-build.log`.
+Scoped source review/build fallback; independent reviewer unavailable.
+No deployment, runtime tests or soak.

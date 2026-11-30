@@ -41,6 +41,8 @@ type NativeWorkspace struct {
 	terminals       *AuthorityTerminalHost
 	ptys            *AuthorityPTYHost
 	watch           *remotefsmount.WatchStatus
+	watchEndpoint   remotefsmount.ManagedWatch
+	watchSlots      chan struct{}
 	once            sync.Once
 	closeErr        error
 }
@@ -79,12 +81,12 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 			return nil, err
 		}
 	}
-	server, err := remotefsmount.MountManagedRecovering(lifetime, client, cfg.Workspace, root, watch)
+	server, endpoint, err := remotefsmount.MountManagedWithWatch(lifetime, client, cfg.Workspace, root, watch)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch}
+	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch, watchEndpoint: endpoint, watchSlots: make(chan struct{}, 8)}
 	// Unexpected unmount must signal the harness supervisor too.
 	go func() { server.Wait(); cancel() }()
 	return w, nil
@@ -111,4 +113,20 @@ func (w *NativeWorkspace) Close() error {
 		w.closeErr = errors.Join(w.closeErr, w.server.Unmount())
 	})
 	return w.closeErr
+}
+
+// SubscribeWatch opens an independent, acknowledged event cursor on the
+// exact managed mount lease. At most eight concurrent subscribers; no
+// background queue or separate provider credentials are created.
+func (w *NativeWorkspace) SubscribeWatch(resume *WatchCursor, requiredSource string) (*WatchSubscription, error) {
+	if err := w.ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case w.watchSlots <- struct{}{}:
+	default:
+		return nil, errors.New("native workspace watch subscriber limit")
+	}
+	release := func() { <-w.watchSlots }
+	return newWatchSubscription(w.ctx, WatchScope{WorkspaceID: w.workspace, RootIdentity: w.watchEndpoint.RootIdentity}, resume, requiredSource, w.watchEndpoint.Poll, release)
 }

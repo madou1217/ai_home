@@ -223,20 +223,32 @@ func (l *leasedClient) close() {
 	// If transport is unavailable or active operations are draining, the
 	// independent authority expiry still reaps this lease's handles.
 }
+
+// ManagedWatch exposes only a watch poll on the same root-bound lease as
+// the FUSE mount. It contains no management token or general RPC method.
+type ManagedWatch struct {
+	RootIdentity string
+	Poll         func(context.Context, p.MountWatchRequest) (p.MountWatchResult, error)
+}
+
 func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, error) {
+	server, _, err := MountManagedWithWatch(ctx, client, workspace, mountpoint, status)
+	return server, err
+}
+func MountManagedWithWatch(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, ManagedWatch, error) {
 	if client == nil || status == nil {
-		return nil, errors.New("managed write client and watch status required")
+		return nil, ManagedWatch{}, errors.New("managed write client and watch status required")
 	}
 	var root p.MountMetadata
 	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &root); err != nil {
-		return nil, err
+		return nil, ManagedWatch{}, err
 	}
 	if root.Kind != "directory" || root.Identity == "" {
-		return nil, errors.New("invalid authority root")
+		return nil, ManagedWatch{}, errors.New("invalid authority root")
 	}
 	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, cache: newVerifiedReadCache(status)}
 	if _, err := scoped.acquire(ctx); err != nil {
-		return nil, err
+		return nil, ManagedWatch{}, err
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	scoped.batcher = newLookupBatcher(lifetime, scoped, status)
@@ -248,9 +260,20 @@ func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, 
 		<-renewDone
 		scoped.batcher.wait()
 		scoped.close()
-		return nil, err
+		return nil, ManagedWatch{}, err
 	}
 	go func() { server.Wait(); cancel() }()
 	go func() { <-lifetime.Done(); <-renewDone; scoped.batcher.wait(); scoped.close() }()
-	return server, nil
+	endpoint := ManagedWatch{RootIdentity: root.Identity, Poll: func(ctx context.Context, req p.MountWatchRequest) (p.MountWatchResult, error) {
+		var out p.MountWatchResult
+		if err := lifetime.Err(); err != nil {
+			return out, err
+		}
+		err := scoped.MountRead(ctx, workspace, p.OperationMountWatch, req, &out)
+		if err == nil {
+			err = lifetime.Err()
+		}
+		return out, err
+	}}
+	return server, endpoint, nil
 }

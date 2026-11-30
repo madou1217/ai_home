@@ -74,7 +74,26 @@ func (d *Dialer) ProbePath(ctx context.Context, req network.Request) (time.Durat
 	if err != nil {
 		return 0, err
 	}
+	return finishProbe(ctx, ch, start)
+}
+
+// ProbeAny may fail over before a channel is established, but never repeats
+// the application challenge after an authenticated connection is selected.
+func (d *Dialer) ProbeAny(ctx context.Context, req network.Request, ids []network.PathID) (network.PathID, time.Duration, error) {
+	if req.Service != ProbeService {
+		return "", 0, network.ErrService
+	}
+	start := time.Now()
+	ch, id, err := d.DialAny(ctx, req, ids)
+	if err != nil {
+		return "", 0, err
+	}
+	elapsed, err := finishProbe(ctx, ch, start)
+	return id, elapsed, err
+}
+func finishProbe(ctx context.Context, ch *Channel, start time.Time) (time.Duration, error) {
 	defer ch.Close()
+	var err error
 	deadline := time.Now().Add(5 * time.Second)
 	if t, ok := ctx.Deadline(); ok && t.Before(deadline) {
 		deadline = t

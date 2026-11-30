@@ -60,3 +60,9 @@
 - P2 SSH forward adapter 复用现有 SSH 客户端、每 hop 严格 known_hosts；真实隔离 SSH server + direct-tcpip + mTLS，4 项 PASS（654eba41），race detector 通过；生产 resolver 与多跳跨机验收开放。
 - 新增 aih network 实验性 CLI，完整 cmd/aih build 成功；独立两个 CLI 进程真实 TCP + TLS challenge probe，10 项 PASS；仅临时 identity、受限前台 listener，未部署或开放生产服务。证据 .test-artifacts/network-fabric-next-20261130/{persistence,ssh,cli,build}.log。
 - P0 外部阻塞仍开放：管理员 WireGuard up/down、真实第二端设备、Tailscale/Cloudflared/SOCKS Bridge 签名迁移、生产宿主部署。没有再次尝试被安全检查拒绝的签名操作，没有绕过管理员命令限制。无独立 reviewer，仅 self-review/plan-check；其他 Agent 工作区保留。
+
+
+## 2026-11-30：Windows 存储与安全回退
+- Windows 用户级 DPAPI、NTFS ACL 验证及 LockFileEx 源码提交 861b17d2；amd64/arm64 相关 Go 包交叉编译通过，Mac 真实配对/持久化回归 12 项 PASS（persistence.log，race）；无 Windows 真机，不宣称 DPAPI/ACL/锁通过实机验收。
+- Manager pending 32/active 256 资源门禁及关闭握手等待、显式路径健康排序和 TCP 建连失败回退实现。11 项真实连接/压力探针 PASS（selection.log，race）；真实 SSH 回归 4 项 PASS；新 CLI 全量构建与双进程 probe-any 4 项 PASS（cli-failover.log）；聚焦 go test（无测试文件的包只计编译）/go vet 通过。日志 .test-artifacts/network-fabric-stage3-20261130/。
+- P0 未签名迁移、管理员 WireGuard up/down、跨设备与新版宿主部署仍开放。Mac 当前唯一在线设备；未绕过签名或管理员操作限制。P1 正式 Server 生命周期、WebUI、Windows 真机；P2 现有 overlay adapters；P3–P6 仍有门禁。无独立 reviewer，仅 self-review/plan-check；保留其他 Agent 变更，不 push、不部署。

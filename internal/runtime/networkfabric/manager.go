@@ -21,13 +21,16 @@ type IdentityStore interface {
 }
 
 type Manager struct {
-	store    IdentityStore
-	release  func()
-	id       network.NodeID
-	cert     tls.Certificate
-	mu       sync.Mutex
-	closed   bool
-	sessions map[*Channel]struct{}
+	store      IdentityStore
+	release    func()
+	id         network.NodeID
+	cert       tls.Certificate
+	mu         sync.Mutex
+	closed     bool
+	sessions   map[*Channel]struct{}
+	pending    map[*pendingHandshake]struct{}
+	handshakes sync.WaitGroup
+	closeDone  chan struct{}
 }
 
 func New(ctx context.Context, store IdentityStore) (*Manager, error) {
@@ -60,7 +63,7 @@ func New(ctx context.Context, store IdentityStore) (*Manager, error) {
 		return nil, err
 	}
 	keep = true
-	return &Manager{store: store, release: release, id: id, cert: cert, sessions: make(map[*Channel]struct{})}, nil
+	return &Manager{store: store, release: release, id: id, cert: cert, sessions: make(map[*Channel]struct{}), pending: make(map[*pendingHandshake]struct{}), closeDone: make(chan struct{})}, nil
 }
 func (m *Manager) NodeID() network.NodeID { return m.id }
 func (m *Manager) PublicKey() ed25519.PublicKey {
@@ -110,10 +113,14 @@ func (m *Manager) Revoke(ctx context.Context, peer network.NodeID, expected uint
 	return m.ApplyTrust(ctx, r, expected)
 }
 
+// Close cancels both registered channels and in-flight handshakes before
+// releasing the installation lease. Concurrent Close calls wait for completion.
 func (m *Manager) Close() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
+		done := m.closeDone
+		m.mu.Unlock()
+		<-done
 		return nil
 	}
 	m.closed = true
@@ -121,8 +128,36 @@ func (m *Manager) Close() error {
 		delete(m.sessions, c)
 		c.abort()
 	}
+	for p := range m.pending {
+		_ = p.raw.Close()
+	}
+	m.mu.Unlock()
+	m.handshakes.Wait()
 	m.release()
+	close(m.closeDone)
 	return nil
+}
+
+type pendingHandshake struct{ raw net.Conn }
+
+var ErrCapacity = errors.New("network_fabric_connection_capacity")
+
+const maxPendingHandshakes = 32
+const maxActiveChannels = 256
+
+func (m *Manager) beginHandshake(raw net.Conn) (func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, net.ErrClosed
+	}
+	if len(m.pending) >= maxPendingHandshakes || len(m.sessions) >= maxActiveChannels {
+		return nil, ErrCapacity
+	}
+	p := &pendingHandshake{raw: raw}
+	m.pending[p] = struct{}{}
+	m.handshakes.Add(1)
+	return func() { m.mu.Lock(); delete(m.pending, p); m.mu.Unlock(); m.handshakes.Done() }, nil
 }
 
 func (m *Manager) authorize(ctx context.Context, peer network.NodeID, service network.ServiceID) (network.TrustRecord, error) {

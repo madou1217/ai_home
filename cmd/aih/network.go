@@ -31,6 +31,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   path-remove <path-id>
   probe-listen <literal-ip:port> [--allow-non-loopback]
   probe-dial <path-id>
+  probe-any <node-id> <path-id> <path-id>...
 Stop the foreground listener before editing trust. Only fabric-probe is served.
 Never copy an identity database to another device.`)
 		return err
@@ -43,6 +44,10 @@ Never copy an identity database to another device.`)
 		}
 	case "pair-begin", "path-remove", "probe-dial":
 		if len(args) != 2 {
+			return errInvalidCommand
+		}
+	case "probe-any":
+		if len(args) < 4 || len(args) > 10 {
 			return errInvalidCommand
 		}
 	case "revoke":
@@ -152,6 +157,26 @@ Never copy an identity database to another device.`)
 			return err
 		}
 		return out.Encode(map[string]any{"pathId": args[1], "removed": true})
+	case "probe-any":
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{"tcp": nt.TCP{}})
+		if err != nil {
+			return err
+		}
+		ids := make([]n.PathID, 0, len(args)-2)
+		for _, v := range args[2:] {
+			ids = append(ids, n.PathID(v))
+		}
+		id, elapsed, err := d.ProbeAny(ctx, n.Request{Source: m.NodeID(), Target: n.NodeID(args[1]), Service: nf.ProbeService, AllowedModes: map[n.Mode]bool{n.TCP: true}}, ids)
+		if err != nil {
+			return err
+		}
+		observed := make([]nf.PathHealth, 0, len(ids))
+		for _, v := range ids {
+			if h, ok := d.Health(v); ok {
+				observed = append(observed, h)
+			}
+		}
+		return out.Encode(map[string]any{"ok": true, "nodeId": args[1], "pathId": id, "mode": n.TCP, "connectionAndProbeMs": elapsed.Milliseconds(), "pathHealth": observed})
 	case "probe-dial":
 		c, err := reg.Get(n.PathID(args[1]))
 		if err != nil {

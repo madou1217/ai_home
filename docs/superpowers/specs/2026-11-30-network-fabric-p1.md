@@ -55,3 +55,11 @@
 - Ed25519 私钥以当前用户 DPAPI (CRYPTPROTECT_UI_FORBIDDEN) 加密后写入 SQLite，使用带版本 envelope；不使用 machine scope，不接受明文或损坏 envelope。peer trust/path 数据仍由私有 ACL 保护，不宣称整个 DB 加密。Windows 管理员及同用户进程不属于此隔离边界。
 - Windows 使用 LockFileEx 独占 owner.lock；Mac/Linux 保持 flock。目录所属进程唯一、Manager 独占不变。
 - Windows amd64/arm64 Go 包交叉编译通过；Mac 真实持久化/配对/重启/双进程排斥 12 项 PASS，race detector 通过。日志 .test-artifacts/network-fabric-stage3-20261130/persistence.log。Windows DACL/DPAPI/锁的真实行为尚未验证，不能当作生产支持。必须在 Windows 普通用户与不同用户的独立目录验证后才部署。
+
+
+## 有界生命周期与显式路径回退（P1-F / P4 基线）
+- Manager 跟踪握手中的真实连接，最多 32 个 pending、256 个已认证连接；Close 拒绝新握手、关闭 pending/active sockets，等待握手退出后才释放 identity store 所有权；并发 Close 等待同一完成信号。这是运行核心生命周期，不等于生产 AIH Server 接入。
+- DialAny 仅接受调用者明确枚举的 1–8 条已登记路径，全部核对同 source/target/service/allowed mode 后才连接。固定出口仍无支持 adapter，预先拒绝。20 秒总连接预算；仅 TCP 拨号阶段真实网络错误允许回退；TLS/身份/信任/服务/路径证据/SSH 认证/策略拒绝均立即失败。应用数据不重放，已建立通道断链后的业务恢复仍待实现。
+- 每个 Dialer 维护最多 256 条基于完整 Candidate 的短期连接健康记录，60 秒有效；优先最近成功连接，再未知，再近期连接失败；已成功者按连接与认证总耗时排序。authenticated 仅表示连接和认证成功，不代表服务可达、网络 RTT 或吞吐量。拒绝前置策略不污染健康记录。无后台自动探测、无跨进程持久化，不能当作完整调度器。
+- CLI probe-any <node-id> <path-id> <path-id>... 使用显式 TCP 路径集合、真实 32 字节认证挑战，输出选中路径及各次连接证据；认证后挑战失败不回退。没有新增隐式网络路径。
+- 实际 Mac 隔离验证 11 项（selection.log，go run -race）：真实 TCP 拒绝后安全回退、健康观测/排序、全量预检、固定出口与 P2P-only 拒绝、第三节点身份失败不回退、32 个待握手连接后拒绝第 33 个、关闭中断握手、身份租约释放。SSH 4 项 race 回归（ssh-regression.log）；实际新 CLI 双进程故障切换 4 项（cli-failover.log）；完整 CLI build / Go Vet 通过。所有证据位于 .test-artifacts/network-fabric-stage3-20261130。

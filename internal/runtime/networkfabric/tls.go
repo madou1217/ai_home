@@ -53,6 +53,11 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 			raw.Close()
 		}
 	}()
+	finish, e := m.beginHandshake(raw)
+	if e != nil {
+		return nil, e
+	}
+	defer finish()
 	if !network.ValidServiceID(service) || target == m.id {
 		return nil, network.ErrService
 	}
@@ -126,6 +131,10 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 	if m.closed {
 		m.mu.Unlock()
 		return nil, net.ErrClosed
+	}
+	if len(m.sessions) >= maxActiveChannels {
+		m.mu.Unlock()
+		return nil, ErrCapacity
 	}
 	r, err := m.authorize(ctx, peer, service)
 	if err != nil {

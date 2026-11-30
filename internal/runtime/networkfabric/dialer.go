@@ -2,7 +2,9 @@ package networkfabric
 
 import (
 	"context"
+	"errors"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -17,6 +19,8 @@ type Dialer struct {
 	manager  *Manager
 	registry *Registry
 	adapters map[string]Transport
+	healthMu sync.Mutex
+	health   map[network.Candidate]PathHealth
 }
 
 func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer, error) {
@@ -30,13 +34,13 @@ func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer,
 		}
 		copied[k] = v
 	}
-	return &Dialer{manager: m, registry: r, adapters: copied}, nil
+	return &Dialer{manager: m, registry: r, adapters: copied, health: make(map[network.Candidate]PathHealth)}, nil
 }
 
 // DialPath is the policy-enforcing entry point. It never tries an unapproved
 // fallback. Fixed egress is denied BEFORE dialing until an enforcing adapter
 // can prove its egress policy; no adapter currently claims that capability.
-func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, error) {
+func (d *Dialer) DialPath(ctx context.Context, req network.Request) (channel *Channel, resultErr error) {
 	c, err := d.registry.Get(req.Path)
 	if err != nil {
 		return nil, err
@@ -60,10 +64,18 @@ func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, e
 	if !ok {
 		return nil, network.ErrPath
 	}
+	start := time.Now()
+	defer func() { d.recordHealth(c, time.Since(start), resultErr) }()
 	raw, obs, err := adapter.Dial(ctx, c)
 	if err != nil {
 		if raw != nil {
 			raw.Close()
+		}
+		// Only TCP dial-stage connectivity failures may trigger fallback.
+		// TLS, identity, trust, evidence, SSH auth and policy errors never do.
+		var op *net.OpError
+		if c.Transport == "tcp" && ctx.Err() == nil && errors.As(err, &op) && op.Op == "dial" {
+			return nil, &pathUnavailable{cause: err}
 		}
 		return nil, err
 	}

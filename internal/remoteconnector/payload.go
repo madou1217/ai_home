@@ -177,7 +177,7 @@ func SupportsOperation(capabilities Capabilities, operation string) bool {
 	switch operation {
 	case OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount
-	case OperationRemoteExecStart, OperationRemoteExecCancelLaunch:
+	case OperationRemoteExecStart, OperationRemoteExecStartOwned, OperationRemoteExecInspect, OperationRemoteExecCancelOwned, OperationRemoteExecCancelLaunch:
 		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount
 	case OperationMountWatch:
 		return capabilities.MountWatch && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory

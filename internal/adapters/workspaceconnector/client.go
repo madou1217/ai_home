@@ -711,17 +711,23 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		}
 		return connector.config.ptyLifetime.dispatch(ctx, connector.fs, connector.approvals, request)
 	}
-	if request.Operation == remoteconnector.OperationRemoteExecStart || request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
+	if request.Operation == remoteconnector.OperationRemoteExecInspect || request.Operation == remoteconnector.OperationRemoteExecStartOwned || request.Operation == remoteconnector.OperationRemoteExecStart || request.Operation == remoteconnector.OperationRemoteExecCancelOwned || request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
 		if connector.remoteExec == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec not granted")
+		}
+		if request.Operation == remoteconnector.OperationRemoteExecInspect {
+			return connector.remoteExec.Identity()
 		}
 		var in remoteconnector.RemoteExecStartRequest
 		if err := decodePayload(request.Payload, &in); err != nil {
 			return nil, err
 		}
+		if (request.Operation == remoteconnector.OperationRemoteExecStartOwned || request.Operation == remoteconnector.OperationRemoteExecCancelOwned) && in.AuthorityJournal == "" {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "owned launch requires journal identity")
+		}
 		// Cancellation owns an exact journal fingerprint and spool, not a
 		// pathname in the exported root. It must remain possible after root loss.
-		if request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
+		if request.Operation == remoteconnector.OperationRemoteExecCancelOwned || request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
 			return connector.remoteExec.CancelLaunch(ctx, in)
 		}
 		// Revalidate the pinned root before resolving an authority cwd.

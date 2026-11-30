@@ -30,6 +30,8 @@ var nativePiExtension []byte
 // This first adapter is an explicit no-session RPC mode, not a TUI or
 // a claim of OS isolation or provider session resume.
 type NativePiConfig struct {
+	ExecStateDir                                                string
+	RecoverJobs                                                 bool
 	Workspace, Mountpoint, AccountHome, Binary, Provider, Model string
 	Approve                                                     Approve
 	Output, Diagnostics                                         io.Writer
@@ -61,6 +63,9 @@ func (a piAdapter) Preflight(ctx context.Context, root string) error {
 	if pathsOverlap(root, home) || pathsOverlap(root, binary) {
 		return errors.New("Pi profile and executable must be outside workspace")
 	}
+	if err = validateExecStateOutsideAccount(cfg.ExecStateDir, home); err != nil {
+		return err
+	}
 	// This is a private profile, not the ambient host HOME or a mount.
 	if err = privateProjection(home, root, filepath.Join("/tmp", "aih-pi-reserved")); err != nil {
 		return err
@@ -82,7 +87,7 @@ func StartNativePi(ctx context.Context, client NativeClient, cfg NativePiConfig)
 	if err != nil {
 		return nil, err
 	}
-	managed, err := registry.Start(ctx, client, "pi", NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: cfg.Mountpoint, Approve: cfg.Approve})
+	managed, err := registry.Start(ctx, client, "pi", NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: cfg.Mountpoint, Approve: cfg.Approve, ExecStateDir: cfg.ExecStateDir, RecoverJobs: cfg.RecoverJobs})
 	if err != nil {
 		return nil, err
 	}

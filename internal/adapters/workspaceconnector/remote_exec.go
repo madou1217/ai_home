@@ -16,11 +16,12 @@ import (
 )
 
 type remoteExecPlane struct {
-	mu        sync.Mutex
-	log       *journal.Journal
-	jobs      *jobManager
-	approvals *approvalManager
-	closed    bool
+	rootIdentity string
+	mu           sync.Mutex
+	log          *journal.Journal
+	jobs         *jobManager
+	approvals    *approvalManager
+	closed       bool
 }
 
 func newRemoteExecPlane(ctx context.Context, privateDir, workspace, rootIdentity string, jobs *jobManager, approvals *approvalManager) (*remoteExecPlane, error) {
@@ -32,7 +33,7 @@ func newRemoteExecPlane(ctx context.Context, privateDir, workspace, rootIdentity
 	if err != nil {
 		return nil, err
 	}
-	return &remoteExecPlane{log: log, jobs: jobs, approvals: approvals}, nil
+	return &remoteExecPlane{rootIdentity: rootIdentity, log: log, jobs: jobs, approvals: approvals}, nil
 }
 func (e *remoteExecPlane) Close() {
 	e.mu.Lock()
@@ -94,6 +95,9 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	defer e.mu.Unlock()
 	if e.closed {
 		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed")
+	}
+	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
+		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")
 	}
 	approval := r.ApprovalID
 	r.ApprovalID = ""
@@ -181,4 +185,13 @@ func (manager *jobManager) startStructured(id string, r p.RemoteExecStartRequest
 		return out, err
 	}
 	return p.StartJobResult{JobID: id, State: p.JobRunning, Cwd: displayPath(manager.files.sandbox.root, cwd), StartedAt: meta.CreatedAt}, nil
+}
+
+func (e *remoteExecPlane) Identity() (p.RemoteExecIdentity, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return p.RemoteExecIdentity{}, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed")
+	}
+	return p.RemoteExecIdentity{Journal: e.log.Instance(), RootIdentity: e.rootIdentity}, nil
 }

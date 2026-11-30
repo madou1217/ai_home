@@ -26,7 +26,9 @@ type NativeWorkspaceConfig struct {
 	Approve    Approve
 	EnablePTY  bool
 	// FilesOnly deliberately exposes no command/PTY host.
-	FilesOnly bool
+	FilesOnly    bool
+	ExecStateDir string
+	RecoverJobs  bool
 }
 
 // NativeWorkspace is the provider-neutral infrastructure owned by a
@@ -56,6 +58,19 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		return nil, err
 	}
 	root = filepath.Clean(root)
+	if cfg.RecoverJobs && cfg.ExecStateDir == "" {
+		return nil, errors.New("recovery requires private execution state")
+	}
+	if cfg.ExecStateDir != "" {
+		if cfg.FilesOnly {
+			return nil, errors.New("files-only workspace cannot own execution state")
+		}
+		state, err := filepath.EvalSymlinks(cfg.ExecStateDir)
+		if err != nil || !filepath.IsAbs(cfg.ExecStateDir) || pathsOverlap(root, state) {
+			return nil, errors.New("private execution state must be outside mount")
+		}
+		cfg.ExecStateDir = state
+	}
 	lifetime, cancel := context.WithCancel(ctx)
 	watch := &remotefsmount.WatchStatus{}
 	// Construct command admission before mounting; no remote command is
@@ -85,6 +100,26 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if cfg.ExecStateDir != "" {
+		inspector, ok := client.(AuthorityInspector)
+		if !ok {
+			cancel()
+			return nil, errors.Join(errors.New("live authority identity required"), server.Unmount())
+		}
+		view, e := inspector.InspectAuthority(ctx, cfg.Workspace)
+		if e == nil {
+			if view.WorkspaceID != cfg.Workspace || view.ConnectorID == "" {
+				e = errors.New("invalid authority identity")
+			}
+		}
+		if e == nil {
+			e = terminals.attachExecOwnership(ctx, cfg.ExecStateDir, view.ConnectorID, endpoint.RootIdentity, cfg.RecoverJobs)
+		}
+		if e != nil {
+			cancel()
+			return nil, errors.Join(e, server.Unmount())
+		}
 	}
 	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch, watchEndpoint: endpoint, watchSlots: make(chan struct{}, 8)}
 	// Unexpected unmount must signal the harness supervisor too.

@@ -22,6 +22,9 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	if e.closed {
 		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed")
 	}
+	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
+		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")
+	}
 	item, found, err := e.log.Lookup(ctx, r.ID, p.OperationRemoteExecStart, r)
 	if err != nil {
 		return out, execJournalError(err)

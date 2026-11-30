@@ -1475,3 +1475,49 @@ Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1026Z/
 pi-extension-typecheck.log` and `pi-adapter-typed-final-build.log`.
 Scoped source review/build fallback; independent reviewer unavailable.
 No runtime testing, deployment, account changes or soak.
+
+### 2026-11-30 — durable harness-side structured-job ownership
+
+The native Linux harness CLI now uses a private existing --state-dir
+for both AGY and Pi structured command ownership. Pi additionally
+requires this flag. A separate exclusive flock protects native-exec
+state; the directory must be outside both the mount and account
+projection. Scope binds workspace ID, connector ID, authority root
+identity and the durable execution journal instance. A non-mutating
+inspection RPC verifies the authority journal against the actual
+mount before any command is launched. Owned starts and cancellation
+use distinct versioned RPCs, not a fallback to the historical launch
+operation. This prevents older authorities from accepting a launch
+without the journal-identity contract. A replacement journal cannot
+confirm or cancel a launch recorded against another journal instance.
+
+Before dispatch, record the exact structured request with its UUID
+and journal identity in an exclusive 0600 file, fsync file and
+directory. Do not persist the one-use approval ID or management
+credentials. The exact argv is necessary for the cancellation
+fingerprint and may contain sensitive user-supplied text; this state
+must be treated as private sensitive data, not diagnostic logs.
+Retain ambiguous or failed-to-publish receipts, and stop further
+admission on ownership storage failure. At most 16 tracked launches.
+Normal release of an owned job requires confirmed termination via
+the exact journal-bound cancellation request, then removal and
+directory fsync. Do not treat a lost observation as proof.
+
+Default startup refuses unresolved ownership records. An operator
+who has stopped the prior harness may explicitly add --recover-jobs
+to the native launch command; cancellation is performed against the
+exact stored requests before starting the new harness. An incomplete
+or invalid record, unavailable journal, mismatched scope or
+unconfirmed termination blocks startup and preserves remaining records.
+No command replay or automatic replacement execution. Recovery is
+cancellation, not reattachment to a running job, and covers structured
+commands only; durable PTY ownership and detached process-family
+containment remain separate tasks. Legacy direct embedding APIs
+without ExecStateDir retain their in-memory mode. Same-UID private
+state is not an adversarial OS sandbox. No live recovery was executed.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+build passed at shared tree ef03cea8. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1042Z/exec-ownership-final-build.log`.
+Scoped source review and compilation fallback; independent review and
+runtime validation remain open. No production deployment or soak.

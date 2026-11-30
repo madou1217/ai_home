@@ -115,7 +115,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	harness := fs.String("harness", "agy", "native harness adapter (agy or pi)")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
 	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
-	state := fs.String("state-dir", "", "private AWS hook ownership state directory")
+	state := fs.String("state-dir", "", "private agent-host hook and execution ownership state directory")
 	binary := fs.String("agy", "", "absolute AGY executable")
 	helper := fs.String("bridge-helper", "", "absolute aih-remote-command executable")
 	model := fs.String("model", "", "advertised harness model")
@@ -125,10 +125,11 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	egressHosts := fs.String("agent-egress-hosts", "", "comma-separated exact permitted public HTTPS DNS names (requires --agent-isolation)")
 	agentPTY := fs.Bool("agent-pty", false, "enable isolated Mac PTY bridge for new AGY persistent tasks")
 	mountOnly := fs.Bool("mount-only", false, "mount the authority without launching an agent or installing hooks")
+	recoverJobs := fs.Bool("recover-jobs", false, "explicitly cancel recorded structured jobs from a stopped previous harness before launch")
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
 	acknowledge := fs.Bool("ack-experimental", false, "acknowledge native bridge is not an OS sandbox")
 	fs.Usage = func() {
-		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR (no-session RPC mode).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
+		fmt.Fprintln(runtime.stderr, "aih workspace native --server PROFILE --workspace-id ID --mount DIR --account-home DIR --state-dir DIR --agy PATH --bridge-helper PATH --ack-experimental\nPi: --harness pi --pi PATH --provider ID --model ID --account-home DIR --state-dir DIR (no-session RPC mode).\nUse --recover-hook with --workspace-id, --server, --state-dir after ensuring old session is stopped. No mirror. Explicit one-time approvals; experimental, not OS-isolated.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -141,14 +142,17 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("native harness not registered")
 	}
 	if *harness == "pi" {
-		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || *state != "" || !filepath.IsAbs(*piBinary) || *piProvider == "" || *model == "" || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) {
+		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*piBinary) || *piProvider == "" || *model == "" || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) {
 			return errors.New("Pi native RPC requires explicit Pi executable, provider, model, account and mount; AGY-specific flags are not supported")
 		}
 	} else if *piBinary != "" || *piProvider != "" {
 		return errors.New("--pi and --provider require --harness pi")
 	}
-	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && *harness == "agy" && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
+	if fs.NArg() != 0 || *workspace == "" || (!*mountOnly && !filepath.IsAbs(*state)) || !*acknowledge || (*mountOnly && *recoverHook) || (*agentPTY && (*mountOnly || *recoverHook)) {
 		return errors.New("explicit native workspace, private state and --ack-experimental required")
+	}
+	if *recoverJobs && (*mountOnly || *recoverHook) {
+		return errors.New("--recover-jobs requires a native harness launch")
 	}
 	if (*agentIsolation && (*mountOnly || *recoverHook || strings.TrimSpace(*egressHosts) == "")) || (!*agentIsolation && *egressHosts != "") {
 		return errors.New("--agent-isolation requires explicit --agent-egress-hosts and a native agent session")
@@ -204,12 +208,16 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		}
 	}
 	if *harness == "pi" {
+		resolved, err := validateNativeState(*mount, *state)
+		if err != nil {
+			return err
+		}
 		tty, err := openNativeTTY()
 		if err != nil {
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativePi(runCtx, client, remoteworkspace.NativePiConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *piBinary, Provider: *piProvider, Model: *model, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		session, err := remoteworkspace.StartNativePi(runCtx, client, remoteworkspace.NativePiConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *piBinary, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Provider: *piProvider, Model: *model, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
 		if err != nil {
 			return err
 		}
@@ -273,7 +281,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	}
 	defer tty.Close()
 	cfg := remoteworkspace.NativeACPConfig{
-		Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Approve: tty.approve,
+		Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Approve: tty.approve, ExecStateDir: resolved, RecoverJobs: *recoverJobs,
 		CommandBridge: &remoteworkspace.NativeBridgeConfig{EnablePTY: *agentPTY, Binary: *helper, Install: managed.Install, Cleanup: managed.Recover},
 		Agent: acpclient.Config{Command: *binary, Args: []string{"acp", "--stdio", "--sandbox"}, Model: *model, Effort: *effort, ResumeSessionID: *resume, Permissions: acpclient.FuncBroker(tty.authorize), Events: acpclient.FuncSink(func(_ context.Context, e acpclient.Event) error {
 			if e.Kind == acpclient.EventMessageDelta {

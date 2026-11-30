@@ -31,7 +31,7 @@ func (client *Client) MountWrite(ctx context.Context, workspaceID, operation str
 // Call exposes only the structured command/approval plane used by native ACP.
 func (client *Client) Call(ctx context.Context, workspaceID, operation string, input any) (json.RawMessage, error) {
 	switch operation {
-	case p.OperationRemoteExecStart, p.OperationRemoteExecCancelLaunch, p.OperationListApprovals, p.OperationDecideApproval, p.OperationWatchJob, p.OperationInterruptJob:
+	case p.OperationRemoteExecStart, p.OperationRemoteExecStartOwned, p.OperationRemoteExecInspect, p.OperationRemoteExecCancelOwned, p.OperationRemoteExecCancelLaunch, p.OperationListApprovals, p.OperationDecideApproval, p.OperationWatchJob, p.OperationInterruptJob:
 	default:
 		return nil, errors.New("operation outside native command plane")
 	}

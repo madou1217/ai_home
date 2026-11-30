@@ -25,6 +25,13 @@ type RPC interface {
 // and must never approve automatically on behalf of an untrusted agent.
 type Approve func(context.Context, p.ApprovalRequest) (bool, error)
 
+// execOwnership is optional for historical embedding APIs; the native
+// CLI attaches durable state before exposing the host to a harness.
+type execOwnership interface {
+	Record(p.RemoteExecStartRequest) error
+	Forget(string) error
+	Close() error
+}
 type AuthorityTerminalHost struct {
 	root, workspace string
 	rpc             RPC
@@ -32,11 +39,16 @@ type AuthorityTerminalHost struct {
 	mu              sync.Mutex
 	terminals       map[string]*authorityTerminal
 	pending         map[string]p.RemoteExecStartRequest
+	ownership       execOwnership
+	ownershipFailed bool
+	journalIdentity string
 	closed          bool
 }
 type authorityTerminal struct {
 	mu              sync.Mutex
 	id              string
+	launchID        string
+	request         p.RemoteExecStartRequest
 	stdout, stderr  int64
 	output          []byte
 	limit           int
@@ -67,7 +79,7 @@ func (h *AuthorityTerminalHost) call(ctx context.Context, op string, in, out any
 // Approval decisions are never retried automatically.
 func (h *AuthorityTerminalHost) callRecovering(ctx context.Context, op string, in, out any) error {
 	switch op {
-	case p.OperationRemoteExecStart, p.OperationRemoteExecCancelLaunch, p.OperationWatchJob, p.OperationInterruptJob:
+	case p.OperationRemoteExecStart, p.OperationRemoteExecStartOwned, p.OperationRemoteExecInspect, p.OperationRemoteExecCancelOwned, p.OperationRemoteExecCancelLaunch, p.OperationWatchJob, p.OperationInterruptJob:
 	default:
 		return errors.New("RPC is not eligible for transparent recovery")
 	}
@@ -141,12 +153,12 @@ func (h *AuthorityTerminalHost) Start(ctx context.Context, spec ExecSpec, output
 	}
 	return h.startPrepared(ctx, r, outputByteLimit)
 }
-func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExecStartRequest, outputByteLimit *int64) (string, error) {
+func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExecStartRequest, outputByteLimit *int64) (id string, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	h.mu.Lock()
-	if h.closed || len(h.terminals)+len(h.pending) >= 16 {
+	if h.closed || h.ownershipFailed || len(h.terminals)+len(h.pending) >= 16 {
 		h.mu.Unlock()
 		return "", errors.New("remote terminal host closed or full")
 	}
@@ -154,21 +166,30 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 	// cap and ensures close cannot race an approved launch.
 	defer h.mu.Unlock()
 	var out p.StartJobResult
+	operation := p.OperationRemoteExecStart
+	if h.ownership != nil {
+		operation = p.OperationRemoteExecStartOwned
+		r.AuthorityJournal = h.journalIdentity
+	}
 	// Own the exact request before any launch RPC. On uncertainty cancel
 	// by fingerprint, not by reissuing Start to discover a job ID.
+	if h.ownership != nil {
+		if err := h.ownership.Record(r); err != nil {
+			h.ownershipFailed = true
+			return "", err
+		}
+	}
 	h.pending[r.ID] = r
 	launched := false
 	defer func() {
 		if !launched {
 			cleanup, stop := context.WithTimeout(context.Background(), 8*time.Second)
 			defer stop()
-			_ = h.cancelPendingLocked(cleanup, r.ID)
+			retErr = errors.Join(retErr, h.cancelPendingLocked(cleanup, r.ID))
 		}
 	}()
-	err := h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
-	if p.ErrorCode(err) == p.CodeApprovalRequired {
-		// Explicit prelaunch rejection: no job was admitted. Reinsert
-		// ownership before the approved dispatch below.
+	err := h.callRecovering(ctx, operation, r, &out)
+	if p.ErrorCode(err) == p.CodeApprovalRequired && h.ownership == nil {
 		delete(h.pending, r.ID)
 	}
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
@@ -203,7 +224,7 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 		}
 		r.ApprovalID = request.ID
 		h.pending[r.ID] = r
-		err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
+		err = h.callRecovering(ctx, operation, r, &out)
 	}
 	if err != nil {
 		return "", err
@@ -214,7 +235,7 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 	// Accept the exact legacy prefix only for a positively acknowledged
 	// old connector launch; never use that prefix to recover uncertainty.
 	expected := p.StructuredJobID(r.ID)
-	if out.JobID != expected && out.JobID != expected[:22] {
+	if out.JobID != expected && (h.ownership != nil || out.JobID != expected[:22]) {
 		return "", errors.New("remote command returned mismatched job identity")
 	}
 	if _, exists := h.terminals[out.JobID]; exists {
@@ -224,7 +245,7 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 	if outputByteLimit != nil && *outputByteLimit > 0 && *outputByteLimit < int64(limit) {
 		limit = int(*outputByteLimit)
 	}
-	h.terminals[out.JobID] = &authorityTerminal{id: out.JobID, limit: limit}
+	h.terminals[out.JobID] = &authorityTerminal{id: out.JobID, launchID: r.ID, request: r, limit: limit}
 	delete(h.pending, r.ID)
 	launched = true
 	return out.JobID, nil
@@ -375,8 +396,19 @@ func (h *AuthorityTerminalHost) Wait(ctx context.Context, id string) (workspacee
 	}
 }
 func (h *AuthorityTerminalHost) Kill(ctx context.Context, id string) error {
-	if _, err := h.find(id); err != nil {
+	t, err := h.find(id)
+	if err != nil {
 		return err
+	}
+	if t.request.AuthorityJournal != "" {
+		result, err := h.cancelLaunch(ctx, t.request)
+		if err != nil {
+			return err
+		}
+		if result.State != p.RemoteExecTerminationConfirmed {
+			return p.NewProtocolError(p.CodeRemoteExecUnresolved, "acknowledged job termination not confirmed")
+		}
+		return nil
 	}
 	var result p.InterruptJobResult
 	if err := h.callRecovering(ctx, p.OperationInterruptJob, p.InterruptJobRequest{JobID: id}, &result); err != nil {
@@ -400,14 +432,20 @@ func (h *AuthorityTerminalHost) Release(ctx context.Context, id string) error {
 	t.mu.Lock()
 	done := t.done && t.confirmed
 	t.mu.Unlock()
-	if !done {
+	if !done || t.request.AuthorityJournal != "" {
 		if err = h.Kill(ctx, id); err != nil {
 			return err
 		}
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ownership != nil {
+		if err = h.ownership.Forget(t.launchID); err != nil {
+			h.ownershipFailed = true
+			return err
+		}
+	}
 	delete(h.terminals, id)
-	h.mu.Unlock()
 	return nil
 }
 
@@ -418,16 +456,32 @@ func (h *AuthorityTerminalHost) cancelPendingLocked(ctx context.Context, id stri
 	if !ok {
 		return nil
 	}
-	r.ApprovalID = ""
-	var result p.RemoteExecCancelResult
-	if err := h.callRecovering(ctx, p.OperationRemoteExecCancelLaunch, r, &result); err != nil {
+	if _, err := h.cancelLaunch(ctx, r); err != nil {
 		return err
 	}
-	if result.ID != id || (result.State != p.RemoteExecLaunchCancelled && result.State != p.RemoteExecTerminationConfirmed) {
-		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "remote launch cancellation proof invalid")
+	if h.ownership != nil {
+		if err := h.ownership.Forget(id); err != nil {
+			h.ownershipFailed = true
+			return err
+		}
 	}
 	delete(h.pending, id)
 	return nil
+}
+func (h *AuthorityTerminalHost) cancelLaunch(ctx context.Context, r p.RemoteExecStartRequest) (p.RemoteExecCancelResult, error) {
+	r.ApprovalID = ""
+	op := p.OperationRemoteExecCancelLaunch
+	if r.AuthorityJournal != "" {
+		op = p.OperationRemoteExecCancelOwned
+	}
+	var result p.RemoteExecCancelResult
+	if err := h.callRecovering(ctx, op, r, &result); err != nil {
+		return result, err
+	}
+	if result.ID != r.ID || (result.State != p.RemoteExecLaunchCancelled && result.State != p.RemoteExecTerminationConfirmed) {
+		return result, p.NewProtocolError(p.CodeRemoteExecUnresolved, "remote launch cancellation proof invalid")
+	}
+	return result, nil
 }
 func (h *AuthorityTerminalHost) Close(ctx context.Context) error {
 	h.mu.Lock()
@@ -445,6 +499,12 @@ func (h *AuthorityTerminalHost) Close(ctx context.Context) error {
 		if e := h.Release(ctx, id); e != nil {
 			err = errors.Join(err, fmt.Errorf("release authority terminal: %w", e))
 		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ownership != nil {
+		err = errors.Join(err, h.ownership.Close())
+		h.ownership = nil
 	}
 	return err
 }

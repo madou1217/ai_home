@@ -17,9 +17,11 @@ import (
 )
 
 type NativeACPConfig struct {
-	Workspace  string
-	Mountpoint string
-	Agent      acpclient.Config
+	ExecStateDir string
+	RecoverJobs  bool
+	Workspace    string
+	Mountpoint   string
+	Agent        acpclient.Config
 	// AccountHome is the already-authorized AWS-local AGY profile. The
 	// caller resolves it using the account provider; no credentials cross
 	// the workspace connector, and the mount never serves as HOME.
@@ -76,8 +78,11 @@ func (a agyACPAdapter) Preflight(ctx context.Context, root string) error {
 	if a.cfg.CommandBridge != nil && a.cfg.CommandBridge.Install == nil {
 		return errors.New("explicit workspace hook installer required")
 	}
-	_, err := validateACPAccountHome(root, a.cfg.AccountHome)
-	return err
+	home, err := validateACPAccountHome(root, a.cfg.AccountHome)
+	if err != nil {
+		return err
+	}
+	return validateExecStateOutsideAccount(a.cfg.ExecStateDir, home)
 }
 func validateACPAccountHome(root, home string) (string, error) {
 	if !filepath.IsAbs(home) {
@@ -107,7 +112,7 @@ func StartNativeACP(ctx context.Context, client NativeClient, cfg NativeACPConfi
 	if err != nil {
 		return nil, err
 	}
-	managed, err := registry.Start(ctx, client, "agy", NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: cfg.Mountpoint, Approve: cfg.Approve})
+	managed, err := registry.Start(ctx, client, "agy", NativeWorkspaceConfig{Workspace: cfg.Workspace, Mountpoint: cfg.Mountpoint, Approve: cfg.Approve, ExecStateDir: cfg.ExecStateDir, RecoverJobs: cfg.RecoverJobs})
 	if err != nil {
 		return nil, err
 	}

@@ -156,10 +156,17 @@ final class LauncherPorcelainView: NSView, WKNavigationDelegate {
         r += rr * w; g += gg * w; b += bb * w; weight += w
       }
     }
-    let base = [99.0, 132.0, 185.0]
-    let rgb = weight > 1 ? [r, g, b].enumerated().map { i, v in
-      Int(max(48, min(215, v / weight * 255 * 0.72 + base[i] * 0.28)).rounded())
-    } : base.map { Int($0) }
+    let base: [Double] = [99.0, 132.0, 185.0]
+    var rgb: [Int] = base.map { Int($0) }
+    if weight > 1.0 {
+      let channels: [Double] = [r, g, b]
+      for i in channels.indices {
+        let normalized: Double = channels[i] / weight * 255.0
+        let blended: Double = normalized * 0.72 + base[i] * 0.28
+        let clamped: Double = max(48.0, min(215.0, blended))
+        rgb[i] = Int(clamped.rounded())
+      }
+    }
     return ["url": "data:image/png;base64," + png.base64EncodedString(),
             "tone": rgb.map(String.init).joined(separator: ",")]
   }

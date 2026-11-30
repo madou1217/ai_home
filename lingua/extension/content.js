@@ -37,10 +37,16 @@
       :host([data-lingua-motion=off]) *, :host([data-lingua-motion=off]) *::before, :host([data-lingua-motion=off]) *::after{animation:none!important;transition:none!important}
       @keyframes fade-in{from{opacity:0}to{opacity:1}}@keyframes fade-out{to{opacity:0}}
       .exit{pointer-events:none!important}
-      .selection-card{padding:13px 14px;width:min(350px,calc(100vw - 24px));overflow:hidden;max-height:min(480px,calc(100vh - 24px));display:flex;flex-direction:column}
+      .selection-card{padding:13px 15px;width:min(420px,calc(100vw - 24px));overflow:hidden;max-height:min(480px,calc(100vh - 24px));display:flex;flex-direction:column}
       .selection-card .header{margin-bottom:8px;gap:8px}.selection-card .mark{width:26px;height:26px;font-size:13px;border-radius:8px}.selection-card .header b{font-size:12px}.selection-card .header .close{font-size:15px;padding:3px 7px;color:inherit}
       .selection-original{font-size:12px;color:#7a8295;white-space:pre-wrap;overflow-wrap:anywhere;max-height:85px;overflow:auto;border-bottom:1px solid #e4e7ef;padding:5px 0 9px;margin-bottom:8px}
-      .selection-card .text{min-height:44px;max-height:240px;overflow:auto;line-height:1.7}
+      .selection-card{background:#fcfcff;border-color:#e6e5ed;border-radius:14px;box-shadow:0 20px 54px #29244524,0 4px 12px #29244514;color:#242536;--accent:#7152d6;--ease:cubic-bezier(.2,.78,.24,1)}
+      .selection-card .mark{background:#eee9fc;color:#7152d6;width:22px;height:22px;border-radius:7px}.selection-card .header{padding-bottom:8px;border-bottom:1px solid #e6e5ed}.selection-card .selection-original{background:#f3f2f8;border:0;border-radius:8px;padding:9px 11px;margin-bottom:12px;color:#777b8b}.selection-card .foot{border-color:#e6e5ed}.selection-card button:hover,.bubble button:hover{background:#f1eef7}
+      .selection-card .text{min-height:68px;max-height:220px;overflow:auto;line-height:1.65;font-weight:500}
+      .bubble{padding:5px;border-color:#e6e5ed;border-radius:12px;background:#fcfcff;color:#7152d6;box-shadow:0 7px 22px #2d274c20;gap:3px;animation-duration:160ms;--ease:cubic-bezier(.2,.78,.24,1)}.bubble .primary{background:#eee9fc;color:#7152d6;font-weight:600}.bubble button{font-size:12px;padding:7px 9px;border-radius:8px}.bubble .sep{width:1px;height:20px;background:#e6e5ed}
+      @media(prefers-color-scheme:dark){.selection-card,.bubble{background:#242431;color:#e9e8f2;border-color:#3b394a;--accent:#b7a3ff}.selection-card .selection-original{background:#2c2b3a;color:#a4a1b6}.selection-card .mark,.bubble .primary{background:#39314f;color:#b7a3ff}.selection-card .header,.selection-card .foot{border-color:#3b394a}.selection-card button:hover,.bubble button:hover{background:#353344}.bubble .sep{background:#3b394a}}
+      .bubble.exit,.selection-card.exit{animation-duration:120ms}
+
       .selection-card .foot{margin-top:10px;padding-top:8px;align-items:center}.selection-card .foot .muted{margin-right:auto}
       .selection-card .text::-webkit-scrollbar,.selection-original::-webkit-scrollbar{width:7px}.selection-card .text::-webkit-scrollbar-thumb,.selection-original::-webkit-scrollbar-thumb{background:#acb5c4;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
       .selection-card .text.loading{color:#7a8295}.selection-card .text.error{color:#ba5151}
@@ -169,7 +175,7 @@
     const head=v.node.querySelector('.header');head.lastElementChild.classList.add('close');head.lastElementChild.setAttribute('aria-label','关闭翻译');
     const target=document.createElement('span');target.className='muted';target.textContent=selectionTarget();head.insertBefore(target,head.lastElementChild);
     if(config.selectionOriginal){const source=document.createElement('div');source.className='selection-original';source.textContent=text;v.node.insertBefore(source,v.text);}
-    v.text.style.fontSize=Math.max(12,Math.min(20,Number(config.selectionFont)||14))+'px';v.text.classList.add('loading');v.text.setAttribute('role','status');v.text.setAttribute('aria-live','polite');
+    v.text.style.fontSize=Math.max(12,Math.min(20,Number(config.selectionFont)||17))+'px';v.text.classList.add('loading');v.text.setAttribute('role','status');v.text.setAttribute('aria-live','polite');
     const status=document.createElement('span');status.className='muted';status.textContent='AIH';v.foot.append(status);
     positionSelection(v.node,rect);
     if(typeof ResizeObserver==='function'){selectionResize=new ResizeObserver(()=>positionSelection(v.node,rect));selectionResize.observe(v.node);}
@@ -198,8 +204,8 @@
     const s=selection();if(!s)return;anchor=s.rect;
     if(config.selectionTrigger==='选中后自动翻译'){if(configured)void translateSelection(s.text,s.rect,s.tooLong);return;}
     removeOverlay();const p=ui(),n=document.createElement('div');n.className='bubble';
-    const trigger=btn('译 · 翻译选区',()=>void translateSelection(s.text,s.rect,s.tooLong));trigger.setAttribute('aria-label','翻译选区');
-    n.append(trigger);p.root.append(n);p.overlay=n;positionSelection(n,s.rect);
+    const trigger=btn('译 · 翻译',()=>void translateSelection(s.text,s.rect,s.tooLong),'primary');trigger.setAttribute('aria-label','翻译选区');
+    const sep=document.createElement('span');sep.className='sep';const copySource=btn('复制',async()=>{try{await navigator.clipboard.writeText(s.text);copySource.textContent='已复制';}catch{copySource.textContent='复制失败';}});n.append(trigger,sep,copySource);p.root.append(n);p.overlay=n;positionSelection(n,s.rect);
   }
   function scheduleSelection(){clearTimeout(selectionTimer);selectionTimer=setTimeout(showSelection,Math.max(0,Math.min(2000,Number(config.selectionDelay)||0)));}
   document.addEventListener('pointerup',e=>{if(e.button!==0||e.target.closest?.('[data-lingua-ui]'))return;scheduleSelection();});

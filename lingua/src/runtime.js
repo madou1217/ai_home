@@ -6,7 +6,7 @@
   async function syncQuick(){
     if(!transport.native)return null;
     const c=S.config,target=c.selectionTarget==='跟随默认语言'?c.target:c.selectionTarget;
-    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,glossary:S.glossary.filter(t=>t.on&&(t.lang==='所有语言'||t.lang?.endsWith(' → '+target))).map(t=>({source:t.src,target:t.out}))});}
+    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
     catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
     if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
   }
@@ -52,7 +52,7 @@
         if(!S.routes.length&&Array.isArray(serviceSettings.settings?.routes)){
           S.routes=serviceSettings.settings.routes.filter(r=>r.enabled!==false&&r.provider==='aih-gateway').sort((a,b)=>a.priority-b.priority).map(r=>catalog.find(p=>p.model===r.model&&(!r.modelProvider||r.modelProvider===p.provider))?.name).filter(Boolean);
         }
-        connectionState('AIH Server 已连接',true);if(['translate','providers','extension','selection'].includes(page))render();
+        connectionState('AIH Server 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
         if(show)toast('已读取 '+catalog.length+' 个模型');
       }catch(error){if(!current())return;connectionState('连接失败 · 点击配置',false);if(show)toast('连接失败：'+String(error?.message||error));if(['providers','extension','selection'].includes(page))render();}
     })();

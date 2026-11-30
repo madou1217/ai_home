@@ -330,7 +330,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_workbench, quick::quick_take_workbench, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, quick::quick_workbench, quick::quick_take_workbench, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

@@ -2116,3 +2116,63 @@ Final four builds passed at 7968d709, log:
 Previous commit request timed out without execution; recovered by
 inspecting unchanged scoped worktree before committing. Scoped
 self-review/build fallback; independent review unavailable.
+
+### 2026-11-30 — native committed Codex thread persistence
+
+Optional --codex-session-id UUID creates a native persistent thread;
+--codex-resume requires the same controller UUID and previously
+committed turn. Default remains ephemeral. Use generated installed
+Codex 0.172.0 App Server schemas: thread/start with ephemeral=false
+and legacy history, thread/resume with exact native threadId and
+excludeTurns, thread/read and thread/turns/list for latest turn.
+Resume does not accept dynamicTools or environments overrides;
+do not send unsupported fields or infer that they were applied.
+Only original adapter-created threads may be resumed. Require
+matching model/provider/cwd/sandbox/approval/environment response,
+no parent/fork/attached thread, legacy history, and idle state.
+No silent fallback to fresh thread, history injection, imported
+transcript or automatic prompt replay.
+
+Store private controller manifest under common execution owner
+flock, plus profile-local exclusive persistent-controller flock.
+Bind workspace, connector, root, exec journal, mount, account,
+executable, model, tool definition hash, native thread UUID, native
+CLI version and initialize user agent. Verify profile identity and
+reject common non-local filesystem types for profile/state.
+Publish dirty intent before startup and every turn. Before commit,
+require correlated successful completion, no pending or active
+authority jobs, exact idle thread/read, latest completed turn from
+thread/turns/list, and corresponding successful native task_complete
+record in the actual rollout. Check session_meta identity and saved
+dynamic tool schemas against current definitions, reject catalog
+change records. Validate JSONL boundaries and regular private
+single-link file under canonical CODEX_HOME/sessions, sync file
+and containing directories, then atomically publish manifest with
+exact turn, size and SHA-256. Verify before subsequent turn and
+resume. Unknown server request or active turn event at the
+persistence boundary stops adapter. No unconfirmed close treated
+as safe when direct-child exit was not observed.
+
+Limits: resume is conservative; empty/dirty history, version/tool
+changes, unexpected startup history append, unsupported metadata,
+different loaded environment or missing durable completion proof
+are refused. No migration or dirty-turn reconciliation UI.
+64 MiB total / 8 MiB line limit; O(history size) per verification.
+Actual persisted metadata shapes, asynchronous rollout flush,
+legacy turn listing and loaded environment/tool behavior on
+Linux 0.172.0 still require real-host acceptance. Validating saved
+tool catalog is not proof of effective model-facing catalog.
+Profile lock coordinates cooperating persistent controllers only,
+not arbitrary CLI users or same-UID processes; no OS containment
+or cross-host profile transfer. No credential copying, inference,
+deployment, independent review, functional test or soak.
+
+Protocol references: locally generated 0.172.0 schemas retained at
+implementation-20261130-1359Z/schema; public architecture references
+https://github.com/openai/codex/blob/main/codex-rs/core/src/session/rollout_reconstruction.rs
+and https://github.com/openai/codex/issues/25990 .
+Public main is not asserted identical to installed version.
+
+Four builds passed on shared tree b1b521b8. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1612Z/codex-session-final-build.log`.
+Scoped self-review and compilation fallback.

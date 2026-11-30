@@ -26,6 +26,8 @@ import (
 type NativeCodexConfig struct {
 	Workspace, Mountpoint, AccountHome, Binary, Model, ExecStateDir string
 	RecoverJobs                                                     bool
+	SessionID                                                       string
+	ResumeSession                                                   bool
 	Approve                                                         Approve
 	Output, Diagnostics                                             io.Writer
 }
@@ -39,6 +41,9 @@ func (a codexNativeAdapter) Preflight(ctx context.Context, root string) error {
 		return err
 	}
 	c := a.cfg
+	if (c.SessionID != "" && !validLaunchID(c.SessionID)) || (c.ResumeSession && c.SessionID == "") {
+		return errors.New("explicit canonical Codex session UUID required")
+	}
 	if !filepath.IsAbs(c.AccountHome) || !filepath.IsAbs(c.Binary) || !safePiName(c.Model) || c.ExecStateDir == "" || c.Output == nil || c.Diagnostics == nil {
 		return errors.New("explicit Codex executable, model, private account and execution state required")
 	}
@@ -117,6 +122,7 @@ type codexNativeSession struct {
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	host                *AuthorityTerminalHost
+	persistence         *codexSessionStore
 	files               *os.Root
 	root, thread, model string
 	in, out             *os.File
@@ -176,9 +182,18 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 					s.out.Close()
 				}
 				files.Close()
+				if s.persistence != nil {
+					retErr = errors.Join(retErr, s.persistence.Close())
+				}
 			}
 		}
 	}()
+	if cfg.SessionID != "" {
+		s.persistence, err = openCodexSessionStore(w, cfg, home, binary)
+		if err != nil {
+			return nil, err
+		}
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -219,6 +234,9 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 	if init.CodexHome != filepath.Join(home, ".codex") || init.PlatformOs != "linux" || init.UserAgent == "" {
 		return nil, errors.New("Codex runtime identity mismatch")
 	}
+	if cfg.ResumeSession && s.persistence.record.RuntimeIdentity != init.UserAgent {
+		return nil, errors.New("Codex runtime version changed; explicit session migration required")
+	}
 	if err = s.send(boot, map[string]any{"method": "initialized"}); err != nil {
 		return nil, err
 	}
@@ -228,20 +246,42 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 			Type          string
 			NetworkAccess bool
 		}
-		Thread struct {
-			ID, Cwd      string
-			Ephemeral    bool
-			Environments json.RawMessage
-		}
+		Thread codexThreadState
 	}
 	params := map[string]any{"cwd": s.root, "model": cfg.Model, "modelProvider": "openai", "allowProviderModelFallback": false, "ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only", "environments": []any{}, "runtimeWorkspaceRoots": []string{s.root}, "dynamicTools": codexDynamicTools(), "config": map[string]any{"features.shell_tool": false, "features.unified_exec": false, "project_doc_max_bytes": 0, "web_search": "disabled"}, "developerInstructions": "Use only the supplied authority dynamic tools. Files are on the real mounted workspace, not a mirror. Use read_file, list_directory, create_file, replace_file and run_command; paths must be relative. Do not execute local commands or use local tools. Each remote command needs human approval."}
-	if err = s.request(boot, "thread/start", params, &thread); err != nil {
+	method := "thread/start"
+	if s.persistence != nil {
+		params["ephemeral"] = false
+		params["historyMode"] = "legacy"
+		if cfg.ResumeSession {
+			method = "thread/resume"
+			for _, k := range []string{"ephemeral", "historyMode", "dynamicTools", "environments", "allowProviderModelFallback"} {
+				delete(params, k)
+			}
+			params["threadId"] = s.persistence.record.Thread
+			params["excludeTurns"] = true
+		}
+	}
+	if err = s.request(boot, method, params, &thread); err != nil {
 		return nil, err
 	}
-	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || !thread.Thread.Ephemeral || !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) || !validCodexID(thread.Thread.ID) {
+	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || thread.Thread.Ephemeral != (s.persistence == nil) || !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) || !validCodexID(thread.Thread.ID) {
 		return nil, errors.New("Codex thread policy or environment not confirmed")
 	}
 	s.thread = thread.Thread.ID
+	if s.persistence != nil {
+		if cfg.ResumeSession {
+			if thread.Thread.ID != s.persistence.record.Thread {
+				return nil, errors.New("Codex resume returned another thread")
+			}
+			if err = s.persistentThread(boot, s.persistence.record.LastTurn); err != nil {
+				return nil, err
+			}
+		}
+		if err = s.persistence.boot(thread.Thread, init.UserAgent); err != nil {
+			return nil, err
+		}
+	}
 	success = true
 	return s, nil
 }
@@ -314,6 +354,12 @@ func (s *codexNativeSession) request(ctx context.Context, method string, params 
 			if len(r.ID) != 0 {
 				return errors.New("unexpected Codex server request before admission")
 			}
+			if s.persistence != nil {
+				switch r.Method {
+				case "turn/started", "item/started", "item/agentMessage/delta", "error":
+					return errors.New("unexpected Codex activity during persistence boundary")
+				}
+			}
 			continue
 		}
 		if string(r.ID) != strconv.FormatUint(id, 10) || len(r.Error) != 0 || json.Unmarshal(r.Result, out) != nil {
@@ -338,6 +384,11 @@ func (s *codexNativeSession) prompt(ctx context.Context, text string) (retErr er
 			s.cancel()
 		}
 	}()
+	if s.persistence != nil {
+		if err := s.persistence.begin(); err != nil {
+			return err
+		}
+	}
 	s.next++
 	id := s.next
 	params := map[string]any{"threadId": s.thread, "cwd": s.root, "model": s.model, "approvalPolicy": "never", "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}, "environments": []any{}, "clientUserMessageId": uuid.NewString(), "input": []any{map[string]any{"type": "text", "text": text, "text_elements": []any{}}}}
@@ -461,6 +512,23 @@ func (s *codexNativeSession) prompt(ctx context.Context, text string) (retErr er
 			return errors.New("Codex reported a turn error")
 		}
 	}
+	if err := turnCtx.Err(); err != nil {
+		return err
+	}
+	if s.persistence != nil {
+		s.host.mu.Lock()
+		clean := !s.host.ownershipFailed && len(s.host.pending) == 0 && len(s.host.terminals) == 0
+		s.host.mu.Unlock()
+		if !clean {
+			return errors.New("Codex authority jobs not settled")
+		}
+		if turnID == s.persistence.record.LastTurn {
+			return errors.New("Codex completed turn identity repeated")
+		}
+		if err := s.persistentThread(turnCtx, turnID); err != nil {
+			return err
+		}
+	}
 	return turnCtx.Err()
 }
 func (s *codexNativeSession) Close() error {
@@ -470,8 +538,10 @@ func (s *codexNativeSession) Close() error {
 		_ = s.out.Close()
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		confirmed := false
 		select {
 		case <-s.done:
+			confirmed = true
 		case <-time.After(10 * time.Second):
 			s.closeErr = errors.New("Codex process termination unconfirmed")
 		}
@@ -479,6 +549,12 @@ func (s *codexNativeSession) Close() error {
 		case <-s.readDone:
 		case <-time.After(2 * time.Second):
 			s.closeErr = errors.Join(s.closeErr, errors.New("Codex reader termination unconfirmed"))
+		}
+		if s.persistence != nil {
+			if !confirmed {
+				s.closeErr = errors.Join(s.closeErr, s.persistence.markDirty())
+			}
+			s.closeErr = errors.Join(s.closeErr, s.persistence.Close())
 		}
 		s.closeErr = errors.Join(s.closeErr, s.files.Close())
 	})

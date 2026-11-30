@@ -116,6 +116,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	dshNode := fs.String("dsh-node", "", "absolute Node executable for DSH")
 	dshEntry := fs.String("dsh-entry", "", "absolute audited DSH package lib/bin.js")
 	codexBinary := fs.String("codex", "", "absolute Codex App Server executable")
+	codexSession := fs.String("codex-session-id", "", "explicit persistent Codex controller UUID")
+	codexResume := fs.Bool("codex-resume", false, "resume only exact committed Codex thread")
 	claudeBinary := fs.String("claude", "", "absolute Claude Code executable (restricted mode required)")
 	piBinary := fs.String("pi", "", "absolute Pi executable")
 	piProvider := fs.String("provider", "", "explicit Pi model provider ID")
@@ -165,11 +167,14 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 		return errors.New("--claude requires --harness claude")
 	}
 	if *harness == "codex" {
+		if *codexResume && *codexSession == "" {
+			return errors.New("--codex-resume requires --codex-session-id")
+		}
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*codexBinary) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
 			return errors.New("Codex adapter requires explicit executable, model, account and mount; AGY-only flags unsupported")
 		}
-	} else if *codexBinary != "" {
-		return errors.New("--codex requires --harness codex")
+	} else if *codexBinary != "" || *codexSession != "" || *codexResume {
+		return errors.New("Codex executable and session flags require --harness codex")
 	}
 	if *harness == "dsh" {
 		if *mountOnly || *recoverHook || *agentPTY || *agentIsolation || *egressHosts != "" || *resume != "" || *effort != "" || *binary != "" || *helper != "" || !filepath.IsAbs(*dshNode) || !filepath.IsAbs(*dshEntry) || !filepath.IsAbs(*account) || !filepath.IsAbs(*mount) || *model == "" {
@@ -335,7 +340,7 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return err
 		}
 		defer tty.Close()
-		session, err := remoteworkspace.StartNativeCodex(runCtx, client, remoteworkspace.NativeCodexConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *codexBinary, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
+		session, err := remoteworkspace.StartNativeCodex(runCtx, client, remoteworkspace.NativeCodexConfig{Workspace: *workspace, Mountpoint: *mount, AccountHome: *account, Binary: *codexBinary, Model: *model, ExecStateDir: resolved, RecoverJobs: *recoverJobs, SessionID: *codexSession, ResumeSession: *codexResume, Approve: tty.approve, Output: runtime.stdout, Diagnostics: runtime.stderr})
 		if err != nil {
 			return err
 		}
@@ -343,7 +348,11 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			retErr = errors.Join(retErr, session.Close())
 			printNativeMountStats(runtime.stderr, session.Watch)
 		}()
-		fmt.Fprintln(runtime.stderr, "Native Codex App Server (ephemeral thread, multi-turn); type /exit to close.")
+		if *codexSession == "" {
+			fmt.Fprintln(runtime.stderr, "Native Codex App Server (ephemeral thread, multi-turn); type /exit to close.")
+		} else {
+			fmt.Fprintf(runtime.stderr, "Native Codex persistent controller %s; type /exit to close.\n", *codexSession)
+		}
 		for {
 			prompt, err := tty.ask(session.Context(), "\ncodex> ")
 			if errors.Is(err, io.EOF) || runCtx.Err() != nil {

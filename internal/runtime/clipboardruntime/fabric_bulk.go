@@ -24,9 +24,10 @@ import (
 )
 
 const FabricBulkService = nf.ClipboardBulkService
-const bulkMax = 32 << 20
+const DefaultBulkMaxBytes = 32 << 20
+const MaxBulkBytes = 128 << 20
 const bulkChunk = 512 << 10
-const bulkWireMax = bulkMax + 8192
+const bulkManifestOverhead = 8192
 
 type bulkMember struct {
 	Name string
@@ -92,12 +93,12 @@ func (r bulkContextReader) Read(p []byte) (int, error) {
 // buildBulk validates a snapshot of the selected item before any network
 // dialing. The private spool is unlinked before payload bytes are written;
 // the installation currently requires Unix exclusive identity-directory ownership.
-func buildBulk(ctx context.Context, s *clipboard.Service, id, root string) (result *bulkSource, err error) {
+func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int) (result *bulkSource, err error) {
 	item, e := s.Get(ctx, id)
 	if e != nil {
 		return nil, e
 	}
-	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > bulkMax {
+	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > int64(maxBytes) {
 		return nil, clipboard.ErrInvalidInput
 	}
 	info, e := os.Lstat(root)
@@ -149,7 +150,7 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string) (resu
 			if e != nil || !info.Mode().IsRegular() {
 				return nil, clipboard.ErrInvalidInput
 			}
-			if info.Size() < 0 || info.Size() > int64(bulkMax-total) {
+			if info.Size() < 0 || info.Size() > int64(maxBytes-total) {
 				return nil, clipboard.ErrItemTooLarge
 			}
 			f, e := os.Open(path)
@@ -233,7 +234,7 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string) (resu
 	keep = true
 	return &bulkSource{file: spool, size: 4 + len(meta) + total, digest: hex.EncodeToString(digest.Sum(nil))}, nil
 }
-func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io.Reader, total int) error {
+func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io.Reader, total, maxBytes int) error {
 	if total < 5 {
 		return clipboard.ErrInvalidInput
 	}
@@ -260,7 +261,7 @@ func ingestBulk(ctx context.Context, s *clipboard.Service, peer n.NodeID, raw io
 		return clipboard.ErrInvalidInput
 	}
 	payload := total - 4 - size
-	if payload <= 0 || payload > bulkMax {
+	if payload <= 0 || payload > maxBytes {
 		return clipboard.ErrItemTooLarge
 	}
 	switch m.Kind {
@@ -330,7 +331,7 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	if e = json.Unmarshal(raw, &h); e != nil {
 		return e
 	}
-	if !isSHA256(h.Digest) || !isSHA256(h.ChunkSHA) || h.Total <= 0 || h.Total > bulkWireMax || h.Index < 0 || h.Index >= (h.Total+bulkChunk-1)/bulkChunk {
+	if !isSHA256(h.Digest) || !isSHA256(h.ChunkSHA) || h.Total <= 0 || h.Total > r.maxBytes+bulkManifestOverhead || h.Index < 0 || h.Index >= (h.Total+bulkChunk-1)/bulkChunk {
 		return clipboard.ErrInvalidInput
 	}
 	k := bulkKey{ch.Peer(), ch.Epoch(), h.Digest}
@@ -403,12 +404,12 @@ func ServeBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 
 // One lane per explicitly confirmed path, at most two lanes. No silent
 // reassignment on failure; a new confirmed request reuses verified chunks within the receiver persistent window.
-func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, paths []n.Candidate) (BulkResult, error) {
+func SendFabricBulk(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, paths []n.Candidate) (BulkResult, error) {
 	result := BulkResult{Paths: map[n.PathID]int{}}
-	if len(paths) < 1 || len(paths) > 2 {
+	if len(paths) < 1 || len(paths) > 2 || maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
 		return result, n.ErrPath
 	}
-	source, e := buildBulk(ctx, s, item, root)
+	source, e := buildBulk(ctx, s, item, root, maxBytes)
 	if e != nil {
 		return result, e
 	}

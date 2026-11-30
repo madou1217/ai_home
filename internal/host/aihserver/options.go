@@ -57,6 +57,7 @@ type Options struct {
 	NetworkFabricClipboardQUICListen string
 	NetworkFabricBulkTCPListen       string
 	NetworkFabricBulkQUICListen      string
+	NetworkFabricBulkMaxMiB          string
 	NetworkFabricRelayListen         string
 	NetworkFabricRendezvousListen    string
 

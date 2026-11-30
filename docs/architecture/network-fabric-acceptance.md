@@ -118,3 +118,5 @@
 2026-11-30：发送端磁盘流式快照，真实32MiB边界65块（TCP33/QUIC32），多文件内容/名称与 SHA256 校验、SIGKILL重启续传及优先级回归25 PASS；证据 .test-artifacts/network-bulk-persistent-20261130/stream.log，build/vet PASS。未扩大32MiB边界或改变接收最终内存重组；未生产部署/推送。
 
 2026-11-30：接收端磁盘流式物化，最终29 PASS（stream-in-final.log），前序25 PASS；冲突测试业务29项通过但Provider子进程导致临时清理失败，隔离进程组复验exit0。证据 .test-artifacts/network-bulk-stream-in-20261130/，build/vet PASS；32MiB仍保留，未生产部署/推送。
+
+2026-11-30：显式128MiB扩容，随机文件257块TCP129/QUIC128、SHA256一致，默认32MiB、超限拒绝、DB配额降级拒绝及恢复配置实测通过；证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，build/vet PASS。未生产部署/推送。

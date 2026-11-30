@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ type fabricP2P struct {
 	bulkSend      chan struct{}
 	bulkGate      cr.BulkGate
 	bulkRoot      string
+	bulkMaxBytes  int
 	relay         net.Listener
 	rendezvous    *nf.RendezvousListener
 	wg            sync.WaitGroup
@@ -35,10 +37,18 @@ type fabricP2P struct {
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
+		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
+	}
+	maxBytes := cr.DefaultBulkMaxBytes
+	if o.NetworkFabricBulkMaxMiB != "" {
+		v, e := strconv.Atoi(o.NetworkFabricBulkMaxMiB)
+		if e != nil || v < 32 || v > 128 || o.NetworkFabricClipboardListen == "" {
+			return nil, n.ErrPath
+		}
+		maxBytes = v << 20
 	}
 	local := netip.MustParseAddr("127.0.0.1")
 	if o.NetworkFabricP2PBindIP != "" {
@@ -53,7 +63,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric")}
+	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -90,7 +100,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		}
 	}
 	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkQUICListen != "" {
-		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"))
+		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"), p.bulkMaxBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +231,7 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked()}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)

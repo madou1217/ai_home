@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,11 +23,20 @@ const bulkRetention = 15 * time.Minute
 // The caller owns the exclusive Fabric identity-directory lease for the full
 // lifetime of this database. Plaintext chunks are local private cache data.
 type BulkReceiver struct {
-	db   *sql.DB
-	root string
+	db       *sql.DB
+	root     string
+	maxBytes int
 }
 
-func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
+func OpenBulkReceiver(ctx context.Context, root string, maxBytes int) (*BulkReceiver, error) {
+	if maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes {
+		return nil, clipboard.ErrInvalidInput
+	}
+	// Two incomplete packages plus metadata and page overhead. Journal and
+	// spool files are additional bounded disk consumers, not part of this cap.
+	quota := 2*int64(maxBytes) + (64 << 20)
+	pageLimit := quota / 4096
+
 	info, e := os.Lstat(root)
 	if e != nil {
 		return nil, e
@@ -59,7 +69,7 @@ func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
 	q := u.Query()
 	q.Set("mode", "rw")
 	q.Set("_txlock", "immediate")
-	for _, pragma := range []string{"foreign_keys(1)", "busy_timeout(5000)", "journal_mode(DELETE)", "synchronous(FULL)", "secure_delete(1)", "max_page_count(32768)"} {
+	for _, pragma := range []string{"foreign_keys(1)", "busy_timeout(5000)", "journal_mode(DELETE)", "synchronous(FULL)", "secure_delete(1)", fmt.Sprintf("max_page_count(%d)", pageLimit)} {
 		q.Add("_pragma", pragma)
 	}
 	u.RawQuery = q.Encode()
@@ -68,6 +78,24 @@ func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
+	var pageSize, pageCount, actualLimit int64
+	if e = db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pageCount); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = db.QueryRowContext(ctx, "PRAGMA max_page_count").Scan(&actualLimit); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if pageSize != 4096 || pageCount > pageLimit || actualLimit != pageLimit {
+		db.Close()
+		return nil, fmt.Errorf("fabric bulk database page size or quota mismatch")
+	}
+
 	keep := false
 	defer func() {
 		if !keep {
@@ -88,7 +116,7 @@ func OpenBulkReceiver(ctx context.Context, root string) (*BulkReceiver, error) {
 	if e != nil {
 		return nil, e
 	}
-	r := &BulkReceiver{db: db, root: root}
+	r := &BulkReceiver{db: db, root: root, maxBytes: maxBytes}
 	if e = r.prune(ctx); e != nil {
 		return nil, e
 	}
@@ -254,7 +282,7 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		if _, e = spool.Seek(0, io.SeekStart); e != nil {
 			return ack, e
 		}
-		if e = ingestBulk(ctx, s, k.Peer, spool, h.Total); e != nil {
+		if e = ingestBulk(ctx, s, k.Peer, spool, h.Total, r.maxBytes); e != nil {
 			return ack, e
 		}
 		if _, e = tx.ExecContext(ctx, "UPDATE bulk_chunks SET data=NULL WHERE peer=? AND epoch=? AND digest=?", k.Peer, k.Epoch, k.Digest); e != nil {

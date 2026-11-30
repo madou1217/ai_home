@@ -176,3 +176,7 @@
 - SQLite 顺序读取单块、逐块校验、整包 SHA256 流式写入先 unlink 的私有 spool，完成整包验证后才解析 manifest。文件走新 IngestFileStream/MaterializeStream，不再构造整包 []byte 或 FilePayload；图片仍在8MiB边界内。文件成员精确长度、portable filename、BLAKE3，128KiB复制缓冲，私有暂存目录内 O_EXCL 写入及文件 Sync，内容身份由本地计算，目录 rename 后校验已有/发布的文件集合及哈希，最后写历史。旧 archive/MaterializeFiles 路径不改。已有目标符号链接、冲突内容、不同成员名称/集合均拒绝，不覆盖原内容。相同内容不同文件名在旧身份算法下可能冲突，需要明确处理，不自动重命名。
 - 仍限制32MiB、最多32成员。磁盘明文依赖本地权限，暂存目录在正常成功/失败时清理；若在最终物化期间强制退出，命名 stage 或已发布未入库目录可能遗留，暂未实现启动清扫/跨库原子提交或断电验证。旧服务与本地同权限进程不属于不可信远程威胁边界。
 - 真实双 Server：stream-in.log 25 PASS；stream-in-conflict.log 29业务检查通过但测试 Provider 子进程写入导致临时目录清理失败，退出1；隔离进程组清理后 stream-in-final.log 29 PASS，exit0。32MiB 65块 TCP33/QUIC32，真实文件/多成员校验，符号链接/本地冲突拒绝、无历史记录、正常失败清理、显式重试缺块复用，SIGKILL重启续传与优先级、图片、撤销回归。完整 Server build/scoped vet PASS。无独立 reviewer，self-review/plan-check；未生产部署/推送。
+
+## P4/P5 有界容量扩张
+- AIH_NETWORK_FABRIC_BULK_MAX_MIB 32..128，默认32，P2P 与 clipboard opt-in，sender/receiver 各自限制，snapshot.p2p.bulkMaxBytes 显示实际值。图片仍8MiB。SQLite 4096-byte page，max_page_count 对应 2*maxBytes+64MiB（128..320MiB），启动验证实际页大小/页数/上限，不静默抬高配额。现有超额 DB 拒绝降级启动，未实现自动收缩/VACUUM；journal、spool、物化历史额外占用磁盘，非整机磁盘限额。仍最多2 partial jobs、15分钟窗口、55秒管理请求预算。
+- 实际两 Server 128MiB 随机文件257块，TCP129/QUIC128，物化SHA256一致，单次2.692s（同机，非 WAN 性能）。超上限1字节拒绝；正常32MiB默认与全量续传/图片/QoS/冲突回归；真实大包产生超默认物理页数后降级拒绝、129配置拒绝，恢复128可用原身份。证据 .test-artifacts/network-bulk-capacity-20261130/{capacity,default,downgrade}.log，均 exit0，完整 Server build/vet PASS；无独立 reviewer，self-review/plan-check。未部署/推送。

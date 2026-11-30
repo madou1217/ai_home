@@ -354,7 +354,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = e
 			break
 		}
-		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, candidates)
+		result, e := cr.SendFabricBulk(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, h.f.p2p.bulkMaxBytes, candidates)
 		if e != nil {
 			fabricError(w, 409, "fabric_bulk_send_rejected")
 			return

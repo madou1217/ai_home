@@ -383,7 +383,7 @@ func (t *ptyPlane) input(ctx context.Context, r p.PTYInputRequest) error {
 	if r.Sequence == s.inputSeq && digest == s.inputDigest {
 		return nil
 	}
-	if r.Sequence != s.inputSeq+1 {
+	if s.inputSeq == ^uint64(0) || r.Sequence != s.inputSeq+1 {
 		return p.NewProtocolError(p.CodeVersionConflict, "PTY input sequence mismatch")
 	}
 	literal := false
@@ -423,6 +423,12 @@ func (t *ptyPlane) dispatch(ctx context.Context, files *filesystem, approvals *a
 			return nil, err
 		}
 		return t.open(ctx, files, approvals, req.Operation, r)
+	case p.OperationPTYStatus:
+		var r p.PTYRef
+		if err := decodePayload(req.Payload, &r); err != nil {
+			return nil, err
+		}
+		return t.status(ctx, r)
 	case p.OperationPTYRead:
 		var r p.PTYReadRequest
 		if err := decodePayload(req.Payload, &r); err != nil {

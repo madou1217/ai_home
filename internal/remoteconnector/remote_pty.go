@@ -1,6 +1,11 @@
 package remoteconnector
 
-import "errors"
+import (
+	"encoding/hex"
+	"errors"
+	"github.com/google/uuid"
+	"strings"
+)
 
 const (
 	CapabilityRemotePTY      = "workspace.remote_pty.experimental.v1"
@@ -9,6 +14,7 @@ const (
 	OperationPTYInspectOwned = "workspace.remote_pty.inspect_owned.v1"
 	OperationPTYOpenOwned    = "workspace.remote_pty.open_owned.v1"
 	OperationPTYCancelOwned  = "workspace.remote_pty.cancel_owned.v1"
+	OperationPTYStatus       = "workspace.remote_pty.status.v1"
 	OperationPTYRead         = "workspace.remote_pty.read"
 	OperationPTYInput        = "workspace.remote_pty.input"
 	OperationPTYResize       = "workspace.remote_pty.resize"
@@ -17,7 +23,7 @@ const (
 
 func IsPTYOperation(op string) bool {
 	switch op {
-	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
+	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYStatus, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return true
 	}
 	return false
@@ -75,6 +81,44 @@ func ValidatePTYRead(request PTYReadRequest, result PTYReadResult) error {
 	delta := result.Next - request.Offset
 	if delta < int64(len(result.Data)) || (!result.Dropped && delta != int64(len(result.Data))) {
 		return errors.New("remote PTY output cursor mismatch")
+	}
+	return nil
+}
+
+// PTYStatusResult is a live observation, never a durable termination
+// proof. LastInputSHA256 identifies only the last fully acknowledged input.
+type PTYStatusResult struct {
+	ID                string `json:"id"`
+	Journal           string `json:"journal"`
+	RootIdentity      string `json:"rootIdentity"`
+	Owned             bool   `json:"owned"`
+	Isolated          bool   `json:"isolated"`
+	Floor             int64  `json:"floor"`
+	End               int64  `json:"end"`
+	LastInputSequence uint64 `json:"lastInputSequence"`
+	LastInputSHA256   string `json:"lastInputSha256,omitempty"`
+	InputFailed       bool   `json:"inputFailed"`
+	Closing           bool   `json:"closing"`
+	Exited            bool   `json:"exited"`
+	Incomplete        bool   `json:"incomplete"`
+	ExitCode          int    `json:"exitCode"`
+}
+
+func ValidPTYDigest(v string) bool {
+	if len(v) != 64 || v != strings.ToLower(v) {
+		return false
+	}
+	_, err := hex.DecodeString(v)
+	return err == nil
+}
+func ValidatePTYStatus(ref PTYRef, s PTYStatusResult) error {
+	id, e := uuid.Parse(ref.ID)
+	j, je := uuid.Parse(s.Journal)
+	if e != nil || id == uuid.Nil || id.String() != ref.ID || s.ID != ref.ID || je != nil || j == uuid.Nil || j.String() != s.Journal || s.RootIdentity == "" || s.Floor < 0 || s.End < s.Floor || s.End-s.Floor > PTYOutputLimit || (s.Owned && !s.Isolated) {
+		return errors.New("invalid PTY status identity or cursor")
+	}
+	if (s.LastInputSequence == 0 && s.LastInputSHA256 != "") || (s.LastInputSequence != 0 && !ValidPTYDigest(s.LastInputSHA256)) {
+		return errors.New("invalid PTY input acknowledgement")
 	}
 	return nil
 }

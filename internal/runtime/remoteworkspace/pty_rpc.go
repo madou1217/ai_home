@@ -20,7 +20,7 @@ type PTYRPC interface {
 
 func (h *AuthorityPTYHost) call(ctx context.Context, op string, in, out any) error {
 	switch op {
-	case p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYOpenIsolated, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
+	case p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYOpenIsolated, p.OperationPTYStatus, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose:
 	default:
 		return errors.New("operation outside isolated authority PTY")
 	}

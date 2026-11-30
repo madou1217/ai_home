@@ -1910,3 +1910,70 @@ builds and Node syntax check passed on shared tree 2f3e54e3.
 Evidence: `.test-artifacts/remote-workspace-v2/implementation-20261130-1411Z/dsh-final-build.log`.
 Scoped source review and compilation fallback; independent reviewer
 unavailable.
+
+### 2026-11-30 — standalone persistent authority PTY attachment
+
+Add versioned workspace.remote_pty.status.v1, subject to the existing
+PTY/RemoteExec/approval/mount capability gates and authority root
+validation. The live observation includes exact terminal UUID, authority
+journal and root identity, owned/isolated flags, ring floor/end, last
+acknowledged input sequence and SHA-256, input uncertainty, closing,
+exit and incomplete-output flags. Serialize observation against input,
+release per-terminal locks before rechecking the plane's live object.
+No terminal launch, new input or termination proof is inferred from
+status. A missing terminal is stale; an unknown operation on an old
+peer is not silently downgraded. Prevent input sequence wraparound.
+
+Add portable PTYAttachment and PTYCheckpoint abstractions for trusted
+controllers. Attach only to the original live owned isolated PTY,
+with matching journal/root, acknowledged byte cursor and input digest.
+Persist a pending input hash before dispatch; commit the acknowledgement
+only on successful RPC or matching later authority observation. If
+an input remains pending, explicit RetryPending requires the exact
+same bytes and sequence; no automatic replay, no new input while
+unresolved. Never persist raw input bytes. The digest remains sensitive
+metadata (low-entropy input may be guessable); keep it private.
+Output read is separate from AckOutput, which advances the durable
+byte cursor only after successful local consumption. Crash between
+consumption and cursor commit can redeliver output (at-least-once).
+Reject dropped/incomplete output, stale identity or mismatched input
+state, rather than guessing a new cursor. Detach is local only.
+
+Expose inspect, status, open-owned and cancel-owned through existing
+cross-platform workspace pty management CLI. Owned open/cancel require
+the exact original launch arguments, UUID and journal; human approval
+remains separate and exact. New Linux CLI controller actions:
+attach-init, attach-status, attach-read, attach-input, attach-retry,
+attach-resize. Initial attach requires a pristine live owned terminal
+and explicit prior journal/root. Each action opens one existing private
+local checkpoint directory, verifies the pinned directory identity,
+takes an exclusive flock, loads the validated checkpoint and operates
+on the existing PTY. The checkpoint is replaced by synced exclusive
+temporary file + rename + directory sync; failures preserve evidence.
+Common FUSE/NFS/CIFS/SMB filesystem types rejected; use a local durable
+filesystem. The standalone directory must not share native execution
+ownership state. Linux-only persistent store; other hosts retain
+explicit cursor CLI and portable attachment contract. A successful
+JSON stdout write is the CLI consumption boundary, not proof that a
+downstream pipe consumer committed its own state.
+
+This enables sequential controller processes to reconnect to the
+same still-running authority PTY without replaying prompts or commands.
+It does not yet integrate this standalone attachment into individual
+Harness UIs, transfer existing native-harness launch ownership, or
+implement an authority-enforced exclusive attachment lease. Cooperating
+controllers must use the same locked directory; do not mix raw manual
+input or different controllers. The original isolated terminal timeout
+(maximum 30 min), four-terminal quota, 256 KiB retained output and
+one-minute post-exit retention remain unchanged. Connector process
+restart destroys live PTYs; this is not checkpoint/restore of a
+process. Explicit close or exact owned cancellation remains required;
+no automatic lifetime extension. Existing native harness recovery
+continues to cancel owned terminals rather than automatically adopt.
+No production deployment, functional test or soak was performed.
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper builds passed at shared tree 823d26ab. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1434Z/pty-attachment-final-build.log`.
+Scoped source review and compilation fallback; independent reviewer
+unavailable.

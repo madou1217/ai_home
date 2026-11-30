@@ -20,13 +20,25 @@ import (
 // and exact bytes. Output is JSON/base64, safe to consume without rendering
 // terminal control sequences into the management shell.
 func runWorkspacePTY(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = `aih workspace pty open|read|input|resize|close
-All actions: --workspace-id ID [--server PROFILE] --id UUID
+	const usage = `aih workspace pty inspect|open|open-owned|status|read|input|resize|close|cancel-owned
+All actions: --workspace-id ID [--server PROFILE]; except inspect, --id UUID
+inspect: return owned authority journal and root identity
+status: return live output floor/end, last acknowledged input sequence and hash
+open-owned/cancel-owned: same exact open arguments plus --journal UUID (cancel-owned has no approval-id)
 open: --cwd relative/dir [--rows 24 --cols 80 --timeout-ms 1800000] [--approval-id ID] -- executable [argv...]
 read: [--offset 0 --wait-ms 2000]
 input: --sequence N  (exact bytes from stdin, 1..4096 bytes)
 resize: --rows N --cols N
 close: no additional arguments
+Linux durable controller (all require --state-dir DIR and --id UUID):
+attach-init: --journal UUID --root-identity ID (pristine owned terminal)
+attach-status: reconcile last acknowledged input, never dispatch input
+attach-read: [--wait-ms 2000] (JSON output, then durable cursor commit)
+attach-input: exact bytes from stdin; persist pending digest before dispatch
+attach-retry: explicit exact prior pending bytes from stdin
+attach-resize: --rows N --cols N
+Use one dedicated private local state directory per terminal. Do not mix
+manual input or other controllers with checkpointed input.
 The connector must have an explicit native isolated PTY enrollment.
 Choose a fresh UUID before open; retry the same UUID and exact argv after
 approval. Approve separately with workspace approvals, never auto-approve.
@@ -40,11 +52,15 @@ process restart. Close the terminal explicitly when finished.
 		return nil
 	}
 	action := args[0]
+	if strings.HasPrefix(action, "attach-") {
+		return runWorkspacePTYAttachment(ctx, args, runtime)
+	}
 	f := flag.NewFlagSet("workspace pty "+action, flag.ContinueOnError)
 	f.SetOutput(runtime.stderr)
 	server := f.String("server", "", "server profile")
 	workspace := f.String("workspace-id", "", "enrolled workspace")
 	id := f.String("id", "", "terminal launch UUID")
+	journalID := f.String("journal", "", "owned authority PTY journal UUID")
 	cwd := f.String("cwd", ".", "workspace relative directory")
 	approval := f.String("approval-id", "", "one-use explicit approval")
 	rows := f.Int("rows", 24, "terminal rows (1..200)")
@@ -60,7 +76,7 @@ process restart. Close the terminal explicitly when finished.
 		return err
 	}
 	u, err := uuid.Parse(*id)
-	if err != nil || u == uuid.Nil || u.String() != *id || *workspace == "" {
+	if *workspace == "" || (action != "inspect" && (err != nil || u == uuid.Nil || u.String() != *id)) {
 		return errors.New("workspace and canonical nonzero terminal UUID required")
 	}
 	seen := map[string]bool{}
@@ -77,8 +93,32 @@ process restart. Close the terminal explicitly when finished.
 	ref := p.PTYRef{ID: *id}
 	validSize := func() bool { return *rows >= 1 && *rows <= 200 && *cols >= 2 && *cols <= 500 }
 	switch action {
-	case "open":
-		permit("cwd", "approval-id", "rows", "cols", "timeout-ms")
+	case "inspect":
+		if f.NArg() != 0 || *id != "" {
+			return invalid
+		}
+		op = p.OperationPTYInspectOwned
+		input = struct{}{}
+		output = &p.RemoteExecIdentity{}
+	case "status":
+		if f.NArg() != 0 {
+			return invalid
+		}
+		op = p.OperationPTYStatus
+		input = ref
+		output = &p.PTYStatusResult{}
+	case "open", "open-owned", "cancel-owned":
+		permit("cwd", "rows", "cols", "timeout-ms")
+		if action != "cancel-owned" {
+			permit("approval-id")
+		}
+		if action != "open" {
+			permit("journal")
+			j, e := uuid.Parse(*journalID)
+			if e != nil || j == uuid.Nil || j.String() != *journalID {
+				return invalid
+			}
+		}
 		argv := f.Args()
 		if len(argv) == 0 || len(argv) > 257 || !validSize() || !fs.ValidPath(*cwd) || strings.ContainsAny(*cwd, "\\\x00") || len(*cwd) > 4096 || *timeout <= 0 || int64(*timeout) > p.MaxJobTimeout.Milliseconds() {
 			return invalid
@@ -87,8 +127,15 @@ process restart. Close the terminal explicitly when finished.
 			return invalid
 		}
 		op = p.OperationPTYOpen
-		input = p.PTYOpenRequest{RemoteExecStartRequest: p.RemoteExecStartRequest{ID: *id, Executable: argv[0], Args: append([]string{}, argv[1:]...), Cwd: *cwd, TimeoutMS: *timeout, ApprovalID: *approval}, Rows: uint16(*rows), Cols: uint16(*cols)}
+		input = p.PTYOpenRequest{RemoteExecStartRequest: p.RemoteExecStartRequest{ID: *id, Executable: argv[0], Args: append([]string{}, argv[1:]...), Cwd: *cwd, TimeoutMS: *timeout, ApprovalID: *approval, AuthorityJournal: *journalID}, Rows: uint16(*rows), Cols: uint16(*cols)}
 		output = &p.PTYOpenResult{}
+		if action == "open-owned" {
+			op = p.OperationPTYOpenOwned
+		}
+		if action == "cancel-owned" {
+			op = p.OperationPTYCancelOwned
+			output = &p.RemoteExecCancelResult{}
+		}
 	case "read":
 		permit("offset", "wait-ms")
 		if f.NArg() != 0 || *offset < 0 || *wait < 0 || *wait > 2000 {
@@ -143,8 +190,21 @@ process restart. Close the terminal explicitly when finished.
 		return workspaceCLIError(err)
 	}
 	switch out := output.(type) {
+	case *p.RemoteExecIdentity:
+		j, e := uuid.Parse(out.Journal)
+		if e != nil || j == uuid.Nil || j.String() != out.Journal || out.RootIdentity == "" {
+			return errors.New("invalid owned PTY identity")
+		}
+	case *p.PTYStatusResult:
+		if err = p.ValidatePTYStatus(ref, *out); err != nil {
+			return err
+		}
+	case *p.RemoteExecCancelResult:
+		if out.ID != *id || (out.State != p.RemoteExecLaunchCancelled && out.State != p.RemoteExecTerminationConfirmed) {
+			return errors.New("invalid owned PTY closure proof")
+		}
 	case *p.PTYOpenResult:
-		if out.ID != *id {
+		if out.ID != *id || (action == "open-owned" && !out.Isolated) {
 			return errors.New("remote PTY identity mismatch")
 		}
 	case *p.PTYReadResult:

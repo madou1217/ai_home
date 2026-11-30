@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lingua",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "description": "AIH-powered translation, bilingual reading and selection tools.",
   "permissions": [
     "storage",
@@ -36,6 +36,7 @@
       "js": [
         "selection-ui.js",
         "selection-adapter.js",
+        "page-translation.js",
         "content.js"
       ],
       "run_at": "document_idle"

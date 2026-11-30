@@ -26,7 +26,11 @@ func RunJobRunner(dir string) error {
 		return errors.New("job metadata is unavailable")
 	}
 	structured := meta.Executable != ""
-	if structured {
+	if meta.ControlVersion < 0 || meta.ControlVersion > 1 {
+		return errors.New("unsupported job control version")
+	}
+	owned := structured || meta.ControlVersion == 1
+	if owned {
 		if !validJobID(meta.ID) || filepath.Base(dir) != meta.ID || !filepath.IsAbs(dir) {
 			return errors.New("invalid structured runner scope")
 		}
@@ -46,7 +50,7 @@ func RunJobRunner(dir string) error {
 	watcherDone := make(chan struct{})
 	defer func() { close(stop); <-watcherDone }()
 	requested := func() bool {
-		if !structured {
+		if !owned {
 			return false
 		}
 		// Refuse to launch on an unreadable or malformed cancellation marker:
@@ -89,7 +93,7 @@ func RunJobRunner(dir string) error {
 	stopHeartbeat := startJobHeartbeat(dir)
 	defer stopHeartbeat()
 	publish := func(status jobStatus) error {
-		if structured {
+		if owned {
 			return publishStructuredStatus(dir, status)
 		}
 		return writeJSONFile(filepath.Join(dir, "status.json"), status)
@@ -101,7 +105,7 @@ func RunJobRunner(dir string) error {
 		} else if ctx.Err() == context.DeadlineExceeded {
 			state = remoteconnector.JobTimedOut
 		}
-		return publish(jobStatus{State: state, ExitCode: -1, StartedAt: started, EndedAt: time.Now().UnixMilli()})
+		return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: -1, StartedAt: started, EndedAt: time.Now().UnixMilli()})
 	}
 	if ctx.Err() != nil {
 		return fail(0)
@@ -150,16 +154,20 @@ func RunJobRunner(dir string) error {
 		interrupted.Store(true)
 		cancel()
 	}
-	if err = process.Start(); err != nil {
-		return fail(startedAt)
-	}
-	waitErr := process.Wait()
+	completion := runCommandProcess(ctx, process)
 	// Do not allow an unobserved short write or failed fsync to masquerade
 	// as a complete successful transcript.
 	outputErr := errors.Join(stdout.err, stderr.err, stdout.Sync(), stderr.Sync(), stdout.Close(), stderr.Close())
 	closed = true
-	state, exitCode := remoteconnector.JobExited, 0
-	var exitErr *exec.ExitError
+	// The Windows native runner proves that the entire owned Job Object
+	// is empty. If proof fails, preserve the spool without terminal status.
+	if !completion.Confirmed {
+		return errors.Join(errCommandTerminationUnconfirmed, completion.Err, outputErr)
+	}
+	if !completion.Started {
+		return fail(startedAt)
+	}
+	state, exitCode := remoteconnector.JobExited, completion.ExitCode
 	switch {
 	case interrupted.Load():
 		state, exitCode = remoteconnector.JobInterrupted, -1
@@ -167,12 +175,10 @@ func RunJobRunner(dir string) error {
 		state, exitCode = remoteconnector.JobTimedOut, -1
 	case outputErr != nil:
 		state, exitCode = remoteconnector.JobFailed, -1
-	case errors.As(waitErr, &exitErr):
-		exitCode = exitErr.ExitCode()
-	case waitErr != nil:
+	case completion.Err != nil:
 		state, exitCode = remoteconnector.JobFailed, -1
 	}
-	return publish(jobStatus{State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(), StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(), StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated()})
+	return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(), StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(), StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated()})
 }
 
 func startJobHeartbeat(dir string) func() {

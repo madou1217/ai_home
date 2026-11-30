@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
@@ -30,7 +31,7 @@ func durableJobMarker(dir, name string, allowExisting bool) error {
 		if e != nil || !info.Mode().IsRegular() || info.Size() != 0 {
 			return errors.New("invalid existing job marker")
 		}
-		f, err = os.Open(file)
+		f, err = os.OpenFile(file, os.O_RDWR, 0)
 		if err != nil {
 			return err
 		}
@@ -45,11 +46,7 @@ func durableJobMarker(dir, name string, allowExisting bool) error {
 	if err = errors.Join(f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
+	return syncOwnedJobDir(dir)
 }
 func structuredCancellation(dir string) (bool, error) {
 	info, err := os.Lstat(filepath.Join(dir, cancellationFile))
@@ -85,14 +82,10 @@ func publishStructuredStatus(dir string, status jobStatus) error {
 	}
 	// Only the single-use runner publishes this path. The interrupt client
 	// never fabricates a competing status.
-	if err = os.Rename(temp, filepath.Join(dir, "status.json")); err != nil {
+	if err = publishOwnedJobStatus(temp, filepath.Join(dir, "status.json")); err != nil {
 		return err
 	}
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
+	return syncOwnedJobDir(dir)
 }
 
 func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.InterruptJobResult, error) {
@@ -104,15 +97,15 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	}
 	terminal := func() (p.InterruptJobResult, bool) {
 		status, ok := readJSONStatus(filepath.Join(dir, "status.json"))
-		if !ok || status.EndedAt <= 0 {
+		if !ok || !confirmedJobStatus(status) {
 			return p.InterruptJobResult{}, false
 		}
-		switch status.State {
-		case p.JobExited, p.JobFailed, p.JobTimedOut, p.JobInterrupted:
-			return p.InterruptJobResult{JobID: meta.ID, State: status.State}, true
-		default:
+		// A rename can be visible before its directory barrier succeeds.
+		// Complete that barrier before reporting durable terminal proof.
+		if err := syncOwnedJobDir(dir); err != nil {
 			return p.InterruptJobResult{}, false
 		}
+		return p.InterruptJobResult{JobID: meta.ID, State: status.State}, true
 	}
 	if out, ok := terminal(); ok {
 		return out, nil
@@ -131,5 +124,20 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 			return unresolved()
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func confirmedJobStatus(status jobStatus) bool {
+	if runtime.GOOS == "windows" && !status.FamilyConfirmed {
+		return false
+	}
+	if status.EndedAt <= 0 {
+		return false
+	}
+	switch status.State {
+	case p.JobExited, p.JobFailed, p.JobTimedOut, p.JobInterrupted:
+		return true
+	default:
+		return false
 	}
 }

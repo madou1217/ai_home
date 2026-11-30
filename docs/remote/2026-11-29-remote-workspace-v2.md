@@ -1615,3 +1615,70 @@ Scoped self-review and compilation fallback; independent reviewer
 unavailable. No functional tests, production activation or soak.
 NTFS atomic replacement remains a separate open item; its staged
 retain/publish transaction is not an atomic exchange.
+
+### 2026-11-30 — Windows native command process-family lifetime
+
+Synchronous connector commands and detached runner commands on Windows
+now use a native CreateProcess path rather than exec.Cmd.Start/Wait.
+Require an absolute resolved .exe and absolute cwd; the explicit
+inheritable handle list contains only stdin NUL and two output pipes.
+Create the primary process suspended and assign an unnamed Job Object
+at creation with PROC_THREAD_ATTRIBUTE_JOB_LIST, KILL_ON_JOB_CLOSE,
+and an active process limit of 64. No breakaway flags. Verify the exact
+process handle's job membership before resuming its primary thread.
+The runner owns the non-inheritable job handle. No fallback to
+uncontained execution on unsupported hosts or assignment failure.
+
+Poll both bounded output streams and the exact process handle. After
+normal root exit, timeout, cancellation, or output error, terminate
+remaining job members and query ActiveProcesses==0, then confirm the
+root handle is signalled. Drain buffered output with bounded EOF
+verification; leaked writer handles cannot block indefinitely. Failure
+to confirm termination returns unresolved and does not publish a
+terminal status. Closing the last job handle requests containment on
+runner death but is not by itself durable proof that every process
+has exited. The new abstraction preserves the historical Unix direct
+child wait boundary; macOS detached descendants remain open.
+
+New Windows background shell jobs use ControlVersion 1, require
+private NTFS state/spool directories and a successful native directory
+flush preflight, and reuse the single-use runner claim, durable
+cancellation marker and runner-only terminal publication. Native
+MoveFileEx WRITE_THROUGH without replacement publishes the Windows
+terminal status. The terminal reader completes the directory barrier
+before treating owned status as durable. Windows terminal proof must
+include FamilyConfirmed. Older Windows runner statuses without that
+field are not proof; the old runner might ignore a marker, in which
+case cancellation remains unresolved. Windows no longer signals a
+PID read from disk. No automatic recovery of an unknown old process.
+Legacy ACP remains direct-process-only and is outside this change.
+
+Serialize legacy and structured job admission within one manager;
+count unresolved structured/versioned spools even when the heartbeat
+expires; unreadable or missing metadata is not proof of termination.
+Do not prune structured job evidence through the legacy retention
+path. Windows unresolved legacy spools are not auto-pruned. This is
+conservative and can block new admissions after unresolved launches;
+bounded audited offline recovery/retention is still required. Scanning
+retained spools is not a scalable long-term indexing solution.
+
+This is process-family lifetime control, NOT restricted-token, file,
+credential or network isolation. Legacy commands still run with the
+authorized account's token and environment. Broker-mediated processes
+outside the Job Object and malicious same-UID code are not contained
+by this guarantee. Existing native RemoteExec/RemotePTY Windows
+capability gate and sandboxLauncher refusal remain unchanged.
+The private directory flush preflight may reject Windows background
+jobs on unsupported filesystems/filter drivers; no silent downgrade.
+Windows 10/Server 2016+ creation-time job-list API and the actual
+ConPTY/job/ACL/durability behavior still require real-host validation.
+
+API references:
+https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
+https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute
+
+Final Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64 helper
+build passed at shared tree dc12e7df. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1132Z/windows-job-final-build.log`.
+Scoped source review and compile fallback; independent reviewer
+unavailable. No runtime execution, deployment, functional test or soak.

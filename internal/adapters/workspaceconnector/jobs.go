@@ -11,11 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
@@ -33,6 +36,7 @@ const (
 // no json tags: the spool is private to this package and never crosses the
 // connector protocol.
 type jobMeta struct {
+	ControlVersion    int
 	ID                string
 	Command           string
 	Executable        string
@@ -46,6 +50,7 @@ type jobMeta struct {
 }
 
 type jobStatus struct {
+	FamilyConfirmed bool
 	State           string
 	ExitCode        int
 	StartedAt       int64
@@ -59,6 +64,7 @@ type jobStatus struct {
 // jobManager keeps jobs in a spool directory so they survive connector
 // restarts. The command itself runs in a detached runner process.
 type jobManager struct {
+	admissionMu       sync.Mutex
 	files             *filesystem
 	stateDir          string
 	executable        string
@@ -98,6 +104,8 @@ func (manager *jobManager) execute(ctx context.Context, operation string, raw js
 }
 
 func (manager *jobManager) start(request remoteconnector.StartJobRequest) (remoteconnector.StartJobResult, error) {
+	manager.admissionMu.Lock()
+	defer manager.admissionMu.Unlock()
 	command := request.Command
 	if strings.TrimSpace(command) == "" {
 		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "command is required")
@@ -115,22 +123,55 @@ func (manager *jobManager) start(request remoteconnector.StartJobRequest) (remot
 	if err := os.MkdirAll(manager.stateDir, 0o700); err != nil {
 		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job state directory is unavailable")
 	}
+	if runtime.GOOS == "windows" {
+		if err := journal.ValidatePrivateDirectory(manager.stateDir); err != nil {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodePermissionDenied, "Windows command job requires private state")
+		}
+		if err := syncOwnedJobDir(manager.stateDir); err != nil {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "Windows state durability unavailable")
+		}
+	}
 	manager.prune()
 
 	id := newJobID()
 	dir := filepath.Join(manager.stateDir, id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job state directory is unavailable")
 	}
 	meta := jobMeta{ID: id, Command: command, Cwd: cwd, TimeoutMS: request.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
+	if runtime.GOOS == "windows" {
+		meta.ControlVersion = 1
+		// The new controller has no PID fallback. Require its private
+		// spool and durability primitive before dispatching anything.
+		if err := journal.ValidatePrivateDirectory(dir); err != nil {
+			_ = os.Remove(dir) // exclusively created, unpublished empty directory
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodePermissionDenied, "Windows command job requires private spool")
+		}
+		if err := syncOwnedJobDir(dir); err != nil {
+			_ = os.Remove(dir)
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "Windows spool durability unavailable")
+		}
+	}
 	if err := writeJSONFile(filepath.Join(dir, "meta.json"), meta); err != nil {
 		_ = os.RemoveAll(dir)
 		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot write job metadata")
+	}
+	if meta.ControlVersion == 1 {
+		f, err := os.OpenFile(filepath.Join(dir, "meta.json"), os.O_RDWR, 0)
+		if err != nil {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job metadata unavailable")
+		}
+		if err = errors.Join(f.Sync(), f.Close(), syncOwnedJobDir(dir), syncOwnedJobDir(manager.stateDir)); err != nil {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job metadata durability unavailable")
+		}
 	}
 	// The connector owns the first heartbeat so a just-started job is counted as
 	// running before its detached runner has booted.
 	_ = os.WriteFile(filepath.Join(dir, "heartbeat"), nil, 0o600)
 	if err := manager.spawn(dir); err != nil {
+		if meta.ControlVersion == 1 {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "job runner launch not confirmed; spool retained")
+		}
 		_ = os.RemoveAll(dir)
 		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job runner could not be started")
 	}
@@ -189,7 +230,9 @@ func (manager *jobManager) interrupt(request remoteconnector.InterruptJobRequest
 	if err != nil {
 		return remoteconnector.InterruptJobResult{}, err
 	}
-	if meta.Executable != "" {
+	if meta.Executable != "" || meta.ControlVersion == 1 || runtime.GOOS == "windows" {
+		// Historical Windows runners might not watch a marker. Never
+		// signal a disk PID or fabricate exit proof for those runners.
 		return manager.interruptStructured(meta, dir)
 	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
@@ -227,7 +270,8 @@ func (manager *jobManager) interrupt(request remoteconnector.InterruptJobRequest
 func (manager *jobManager) snapshot(meta jobMeta, dir string, request remoteconnector.WatchJobRequest) (remoteconnector.WatchJobResult, bool, error) {
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
-	if !found || state == "" {
+	if !found || state == "" || (runtime.GOOS == "windows" && !status.FamilyConfirmed) || ((meta.Executable != "" || meta.ControlVersion == 1) && (!confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil)) {
+		status = jobStatus{}
 		if runnerAlive(dir) {
 			state = remoteconnector.JobRunning
 		} else {
@@ -280,8 +324,11 @@ func (manager *jobManager) load(jobID string) (jobMeta, string, error) {
 
 func (manager *jobManager) running() int {
 	entries, err := os.ReadDir(manager.stateDir)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return 0
+	}
+	if err != nil {
+		return maxRunningJobs
 	}
 	count := 0
 	for _, entry := range entries {
@@ -289,11 +336,21 @@ func (manager *jobManager) running() int {
 			continue
 		}
 		dir := filepath.Join(manager.stateDir, entry.Name())
-		status, found := readJSONStatus(filepath.Join(dir, "status.json"))
-		if found && status.State != "" {
+		meta, metaErr := readJSONMeta(filepath.Join(dir, "meta.json"))
+		if metaErr != nil || meta.ID != entry.Name() {
+			// Missing metadata alone cannot prove a previously published
+			// runner never existed. Preserve an unresolved admission slot.
+			count++
 			continue
 		}
-		if runnerAlive(dir) {
+		status, found := readJSONStatus(filepath.Join(dir, "status.json"))
+		if found && confirmedJobStatus(status) {
+			if (meta.Executable == "" && meta.ControlVersion == 0) || syncOwnedJobDir(dir) == nil {
+				continue
+			}
+		}
+		if meta.Executable != "" || meta.ControlVersion == 1 || runnerAlive(dir) {
+			// A stale heartbeat is not proof an owned runner stopped.
 			count++
 		}
 	}
@@ -318,6 +375,17 @@ func (manager *jobManager) prune() {
 		meta, err := readJSONMeta(filepath.Join(dir, "meta.json"))
 		if err != nil {
 			continue
+		}
+		// A structured spool belongs to a durable launch journal.
+		// Legacy pruning must never erase its identity or proof.
+		if meta.Executable != "" {
+			continue
+		}
+		if meta.ControlVersion == 1 || runtime.GOOS == "windows" {
+			status, found := readJSONStatus(filepath.Join(dir, "status.json"))
+			if !found || !confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil {
+				continue
+			}
 		}
 		items = append(items, candidate{dir: dir, created: meta.CreatedAt})
 	}

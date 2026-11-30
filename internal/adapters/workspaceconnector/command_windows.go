@@ -9,9 +9,8 @@ import (
 	"syscall"
 )
 
-// Windows has no portable process-group kill from this layer; the default
-// CommandContext cancel (terminate the direct process) is the documented limit
-// of the connector command channel.
+// Synchronous commands and spooled jobs use runCommandProcess instead.
+// Legacy ACP process creation retains its direct-process-only behavior.
 func configureCommand(command *exec.Cmd) {}
 
 // terminateCommand ends the direct process only.
@@ -31,15 +30,8 @@ func configureDetached(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008 | 0x00000200}
 }
 
-// signalRunner can only terminate the runner process itself on Windows.
+// A disk PID is not durable process identity. Windows interrupts must
+// go through the owning runner's cancellation marker.
 func signalRunner(pid int, force bool) error {
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	err = process.Kill()
-	if errors.Is(err, os.ErrProcessDone) {
-		return nil
-	}
-	return err
+	return errors.New("Windows disk PID signalling disabled")
 }

@@ -144,6 +144,8 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	return out, nil
 }
 func (manager *jobManager) startStructured(id string, r p.RemoteExecStartRequest, cwd string) (p.StartJobResult, error) {
+	manager.admissionMu.Lock()
+	defer manager.admissionMu.Unlock()
 	var out p.StartJobResult
 	if !validJobID(id) {
 		return out, errors.New("invalid job id")

@@ -909,3 +909,33 @@ FUSE mount. Transparent third-party inotify parity is not claimed.
 Build-only check: Darwin ARM64, Linux ARM64 and Windows AMD64 CLI compiled.
 No runtime test, deployment or soak. Scoped source review (no independent
 reviewer available). Build evidence: implementation-20261130-0722Z/native-watch-build.log.
+
+### Explicit offline authority binding migration (2026-11-30)
+
+`aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID`
+acquires the exclusive hierarchical authority lease, observes the root marker,
+state/DB/retained identities, existing SQLite scope, instance and operation
+counts, and returns an observation SHA-256. Inspection opens SQLite read-only:
+no schema upgrade, operation replay, or marker change (SQLite can maintain
+WAL/SHM read sidecars). It is an identity/state summary, not a full backup hash.
+
+`aih workspace recovery adopt-binding` takes the same arguments plus
+`--observation-sha256 HASH --note NOTE --accept-legacy-binding`. Under the
+lease it re-observes the summary, requires matching original scope and
+an absent marker, preserves operations, records an adoption intent durably
+in the journal, then installs the binding using the existing create-only
+and flush barriers. A scoped journal with zero operations and no retained
+directory can complete interrupted first initialization. A missing retained
+directory with history cannot be recreated by adoption. A present,
+mismatching or malformed marker is never overwritten by this command.
+Blank new state initializes as before; existing unbound state now requires
+explicit adoption. A bound writer checks the read-only journal instance and
+object identities before opening the database writable. Unix private journal
+objects must also be current-user-owned and regular files single-link.
+Stop old writers before migration; restore original state from trusted
+backup if binding is mismatched. No unsafe reset/rebind or rollback of history.
+
+Build-only Darwin ARM64/Linux ARM64/Windows AMD64 CLI and Linux ARM64 bridge
+passed, hashes in implementation-20261130-0722Z/binding-adoption-final-build.log.
+No migration executed against any real workspace, no runtime tests or soak.
+Scoped source review and build fallback; independent reviewer unavailable.

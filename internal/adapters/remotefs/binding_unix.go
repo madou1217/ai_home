@@ -62,3 +62,18 @@ func syncBindingState(state, db string) error {
 	}
 	return nil
 }
+
+func unixBindingIdentity(name string, dir bool) (string, error) {
+	i, err := os.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if i.Mode().Perm()&0077 != 0 || (dir && !i.IsDir()) || (!dir && !i.Mode().IsRegular()) {
+		return "", ErrAuthorityBinding
+	}
+	id := fileIdentity(i)
+	if id == "" {
+		return "", ErrAuthorityBinding
+	}
+	return id, nil
+}

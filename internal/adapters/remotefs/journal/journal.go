@@ -150,6 +150,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 	for _, statement := range []string{
 		"CREATE TABLE IF NOT EXISTS journal_scope (singleton INTEGER PRIMARY KEY CHECK(singleton=1), workspace TEXT NOT NULL, authority TEXT NOT NULL, version INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS journal_instance (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS authority_binding_adoption (id TEXT PRIMARY KEY, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, marker TEXT NOT NULL, recorded_ns INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, operation TEXT NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('intent','committed','rejected','ambiguous')), result BLOB NOT NULL, created_ns INTEGER NOT NULL, updated_ns INTEGER NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",

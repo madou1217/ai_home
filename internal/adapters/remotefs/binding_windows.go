@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	"golang.org/x/sys/windows"
 )
 
@@ -144,4 +145,22 @@ func syncWinBindingState(state *winRoot, db string) error {
 		return err
 	}
 	return flushWinDir(state.file)
+}
+
+func winBindingIdentity(name string, dir bool) (string, error) {
+	if _, err := os.Lstat(name); err != nil {
+		return "", err
+	}
+	if !dir {
+		return winJournalIdentity(name)
+	}
+	if err := journal.ValidatePrivateDirectory(name); err != nil {
+		return "", err
+	}
+	r, err := openWinRoot(name)
+	if err != nil {
+		return "", err
+	}
+	defer r.close()
+	return r.identity, nil
 }

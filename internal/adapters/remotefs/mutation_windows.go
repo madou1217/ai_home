@@ -36,6 +36,9 @@ type Mutator struct {
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
+	return newMutator(ctx, rootPath, stateDir, workspaceID, nil)
+}
+func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, review *bindingReview) (*Mutator, error) {
 	if !filepath.IsAbs(stateDir) {
 		return nil, fs.ErrInvalid
 	}
@@ -100,10 +103,8 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		return nil, err
 	}
 	dbPath := filepath.Join(state.name, "operations.sqlite3")
-	if existing != "" {
-		if err = preflightRootBinding(existing, root.identity, state.identity, workspaceID, dbPath); err != nil {
-			return nil, err
-		}
+	if err = reviewAuthorityBinding(ctx, review, root.identity, state.identity, workspaceID, existing, state.name, winBindingIdentity); err != nil {
+		return nil, err
 	}
 	m.log, err = journal.Open(ctx, state.name, workspaceID, root.identity)
 	if err != nil {
@@ -133,6 +134,11 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	}
 	if !root.valid() || !state.valid() {
 		return nil, stale()
+	}
+	if review != nil {
+		if err = m.log.RecordBindingAdoption(ctx, review.digest, review.note, m.binding); err != nil {
+			return nil, err
+		}
 	}
 	// The SQLite transaction is synchronous FULL; additionally flush
 	// the file and pinned containing directory before publishing the ADS.

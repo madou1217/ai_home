@@ -39,6 +39,9 @@ type Mutator struct {
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
+	return newMutator(ctx, rootPath, stateDir, workspaceID, nil)
+}
+func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, review *bindingReview) (*Mutator, error) {
 	rootPath, err := filepath.EvalSymlinks(rootPath)
 	if err != nil {
 		return nil, err
@@ -122,12 +125,10 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 		return nil, err
 	}
 	dbPath := filepath.Join(stateDir, "operations.sqlite3")
-	if binding != "" {
-		if err = preflightRootBinding(binding, identity, fileIdentity(stateInfo), workspaceID, dbPath); err != nil {
-			lease.Close()
-			root.Close()
-			return nil, err
-		}
+	if err = reviewAuthorityBinding(ctx, review, identity, fileIdentity(stateInfo), workspaceID, binding, stateDir, unixBindingIdentity); err != nil {
+		lease.Close()
+		root.Close()
+		return nil, err
 	}
 	log, err := journal.Open(ctx, stateDir, workspaceID, identity)
 	if err != nil {
@@ -153,6 +154,12 @@ func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*M
 	if binding != "" && binding != m.binding {
 		_ = m.Close()
 		return nil, ErrAuthorityBinding
+	}
+	if review != nil {
+		if err = log.RecordBindingAdoption(ctx, review.digest, review.note, m.binding); err != nil {
+			_ = m.Close()
+			return nil, err
+		}
 	}
 	// Persist the state directory before publishing the root marker. No
 	// mutation may be admitted until the marker and directory are durable.

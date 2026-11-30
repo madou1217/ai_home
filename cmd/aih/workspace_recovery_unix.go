@@ -16,7 +16,7 @@ import (
 )
 
 func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = "aih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
+	const usage = "aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery adopt-binding --root DIR --state-dir DIR --workspace-id ID --observation-sha256 HASH --note NOTE --accept-legacy-binding\naih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, usage)
 		return nil
@@ -25,7 +25,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "retained" {
 		return runWorkspaceRetained(ctx, args[1:], runtime)
 	}
-	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" {
+	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -38,12 +38,41 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	note := fs.String("note", "", "operator review note")
 	after := fs.String("after", "", "reconciliation audit cursor")
 	limit := fs.Int("limit", 100, "reconciliation audit page size (1..256)")
+	adopt := fs.Bool("accept-legacy-binding", false, "explicitly adopt existing unbound journal after offline review")
 	accept := fs.Bool("accept-uncertain", false, "explicitly acknowledge that original outcome is uncertain")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || !filepath.IsAbs(*root) || !filepath.IsAbs(*state) || *workspace == "" {
 		return errors.New("absolute root, state dir and original workspace ID required")
+	}
+	if action == "binding" || action == "adopt-binding" {
+		if *id != "" || *after != "" || *limit != 100 || *accept {
+			return errors.New("invalid binding review options")
+		}
+		if action == "binding" {
+			if *digest != "" || *note != "" || *adopt {
+				return errors.New("binding inspection does not accept adoption options")
+			}
+			report, err := remotefs.InspectAuthorityBinding(ctx, *root, *state, *workspace)
+			if err != nil {
+				return err
+			}
+			enc := json.NewEncoder(runtime.stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(report)
+		}
+		if !*adopt || *digest == "" || *note == "" {
+			return errors.New("explicit adoption, fresh binding observation SHA-256 and note required")
+		}
+		if err := remotefs.AdoptAuthorityBinding(ctx, *root, *state, *workspace, *digest, *note); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "Existing journal adopted; original outcomes preserved, no replay performed.")
+		return nil
+	}
+	if *adopt {
+		return errors.New("legacy adoption flag requires adopt-binding")
 	}
 	if action != "audit" && (*after != "" || *limit != 100) {
 		return errors.New("audit cursor and limit require audit action")

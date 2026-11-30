@@ -5,6 +5,7 @@ package journal
 import (
 	"errors"
 	"os"
+	"syscall"
 )
 
 func validatePrivate(path string, dir bool) error {
@@ -12,7 +13,8 @@ func validatePrivate(path string, dir bool) error {
 	if e != nil {
 		return e
 	}
-	if i.Mode().Perm()&0077 != 0 || (dir && !i.IsDir()) || (!dir && !i.Mode().IsRegular()) {
+	stat, ok := i.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || (!dir && stat.Nlink != 1) || i.Mode().Perm()&0077 != 0 || (dir && !i.IsDir()) || (!dir && !i.Mode().IsRegular()) {
 		return errors.New("mutation journal path must be private")
 	}
 	return nil

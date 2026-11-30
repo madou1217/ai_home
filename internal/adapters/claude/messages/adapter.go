@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -176,6 +177,19 @@ func (adapter *Adapter) Execute(
 		return inferencegateway.AttemptResult{}, err
 	}
 	effectiveModel := invocation.Route().EffectiveModel()
+	unsigned := inferencegateway.UnsignedDeepSeekThinking(ctx)
+	if unsigned {
+		endpoint, e := url.Parse(auth.endpoint)
+		if e != nil || auth.officialClient || endpoint.Hostname() == "" || endpoint.User != nil {
+			return inferencegateway.AttemptResult{}, ErrUnsupportedRequest
+		}
+		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+		// No unsigned mode may weaken official Anthropic history validation.
+		if host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com") || host == "claude.ai" || strings.HasSuffix(host, ".claude.ai") || !strings.HasPrefix(strings.ToLower(effectiveModel), "deepseek-") {
+			return inferencegateway.AttemptResult{}, ErrUnsupportedRequest
+		}
+	}
+
 	// 强度对齐必须发生在编码之前：encodeReasoning 只认识 Anthropic 的档位词汇，
 	// 把 Codex 的 xhigh/ultra 交给它会在各条路径各夹一次、方向还可能相反。
 	// 强度档位按**线协议**而不是账号 Provider 对齐：codex 账号走厂商的 Anthropic
@@ -185,6 +199,7 @@ func (adapter *Adapter) Execute(
 		aligned,
 		effectiveModel,
 		auth.officialClient,
+		unsigned,
 	)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
@@ -250,6 +265,7 @@ func (adapter *Adapter) Execute(
 			emit,
 			encoded.toolNames,
 			string(invocation.Account().Ref()),
+			unsigned,
 		)
 	}
 	mediaType, _, err := mime.ParseMediaType(rawMediaType)
@@ -265,6 +281,7 @@ func (adapter *Adapter) Execute(
 			emit,
 			encoded.toolNames,
 			string(invocation.Account().Ref()),
+			unsigned,
 		)
 	case "application/json":
 		return adapter.executeJSONResponse(
@@ -274,6 +291,7 @@ func (adapter *Adapter) Execute(
 			emit,
 			encoded.toolNames,
 			string(invocation.Account().Ref()),
+			unsigned,
 		)
 	default:
 		if isJSONMediaType(mediaType) {
@@ -284,6 +302,7 @@ func (adapter *Adapter) Execute(
 				emit,
 				encoded.toolNames,
 				string(invocation.Account().Ref()),
+				unsigned,
 			)
 		}
 		return malformedAttempt()
@@ -322,11 +341,13 @@ func (adapter *Adapter) executeEventStream(
 	emit inferencegateway.EventSink,
 	toolNames toolNameMapper,
 	accountRef string,
+	unsignedMode ...bool,
 ) (inferencegateway.AttemptResult, error) {
 	decoder, err := newResponseDecoder(effectiveModel, emit, toolNames)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
 	}
+	decoder.unsignedDeepSeek = len(unsignedMode) == 1 && unsignedMode[0]
 	reader, err := sharedsse.NewReader(response.Body)
 	if err != nil {
 		return malformedAttempt()
@@ -391,6 +412,7 @@ func (adapter *Adapter) executeJSONResponse(
 	emit inferencegateway.EventSink,
 	toolNames toolNameMapper,
 	accountRef string,
+	unsignedMode ...bool,
 ) (inferencegateway.AttemptResult, error) {
 	payload, err := readBoundedJSON(response.Body)
 	if err != nil {
@@ -426,6 +448,7 @@ func (adapter *Adapter) executeJSONResponse(
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
 	}
+	decoder.unsignedDeepSeek = len(unsignedMode) == 1 && unsignedMode[0]
 	if err := decoder.DecodeMessage(payload); err != nil {
 		var sinkErr eventSinkError
 		if errors.As(err, &sinkErr) {

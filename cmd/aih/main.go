@@ -43,6 +43,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "__mcp-prefixed" {
 		os.Exit(runPrefixedMCPEntry(os.Args[2:]))
 	}
+	// Local collaboration uses membership credentials only. Do not bootstrap
+	// Management Key or account selection in these subprocesses.
+	if len(os.Args) > 1 && os.Args[1] == "collab" {
+		os.Exit(runLocalCollabEntry(os.Args[2:]))
+	}
 	adoptSudoUserHome(os.Getenv, os.Setenv)
 	ensureManagementKeyEnv()
 	if len(os.Args) > 1 && (os.Args[1] == "codex" || os.Args[1] == "claude") {

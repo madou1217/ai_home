@@ -1,8 +1,7 @@
-// Package agysession 管理「一条需求一个常驻 AGY 会话」的注册表、持久化与 peer 桥接。
+// Package agysession 管理「一条需求一个常驻 AGY 会话」的注册表、持久化与进程生命周期。
 //
-// 分层：sessionhost 只管进程与协议；本包管会话身份、状态机、持久化与 peer 收发；
-// HTTP/CLI 只是它的传输层。peer 通道名固定为 agy-session，因此
-// `aih peer send <会话> "..."` 与 `aih agy session say` 走的是同一套语义。
+// 分层：sessionhost 只管进程与协议；本包管会话身份、状态机与持久化；
+// HTTP/CLI 只是它的传输层，`aih agy session say` 直接投递一轮。
 package agysession
 
 import (
@@ -12,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"runtime"
 	"strings"
@@ -22,14 +20,11 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/agy/sessionhost"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/sshhost"
-	"github.com/madou1217/ai_home/internal/runtime/peer"
 )
 
 const (
 	// StorageKey 是 app_kv 里会话注册表的键。
 	StorageKey = "runtime:agy-sessions"
-	// PeerChannel 是 agy 会话在 peer 里的通道名。
-	PeerChannel = "agy-session"
 )
 
 // 会话状态。
@@ -68,7 +63,6 @@ type Record struct {
 	// Pending* 是已写进远端、尚未拿到结果的一轮；Server 重启后据此接管。
 	PendingTurnID int64  `json:"pendingTurnId,omitempty"`
 	PendingPrompt string `json:"pendingPrompt,omitempty"`
-	PendingPeerID string `json:"pendingPeerId,omitempty"`
 	PendingAtMs   int64  `json:"pendingAtMs,omitempty"`
 	CreatedAt     int64  `json:"createdAt"`
 	UpdatedAt     int64  `json:"updatedAt"`
@@ -84,7 +78,6 @@ type View struct {
 	Record
 	Alive        bool              `json:"alive"`
 	Current      *sessionhost.Turn `json:"current,omitempty"`
-	PeerTarget   string            `json:"peerTarget"`
 	Conversation string            `json:"conversationId,omitempty"`
 }
 
@@ -103,19 +96,15 @@ type CreateInput struct {
 
 // Dependencies 是 manager 的外部端口。
 type Dependencies struct {
-	AIHomeDir     string
-	HostHomeDir   string
-	DatabasePath  string
-	SelfBaseURL   func() string
-	ManagementKey func() string
-	HTTPClient    *http.Client
+	AIHomeDir    string
+	HostHomeDir  string
+	DatabasePath string
 }
 
 type session struct {
-	record   Record
-	proc     *sessionhost.Process
-	cancel   context.CancelFunc
-	turnPeer map[int64]string
+	record Record
+	proc   *sessionhost.Process
+	cancel context.CancelFunc
 }
 
 // Manager 是一组常驻会话。
@@ -145,7 +134,7 @@ func (manager *Manager) Create(ctx context.Context, input CreateInput) (View, er
 	if err != nil {
 		return View{}, err
 	}
-	sess := &session{record: record, proc: proc, turnPeer: map[int64]string{}}
+	sess := &session{record: record, proc: proc}
 	sess.cancel = manager.attach(ctx, sess)
 
 	manager.mu.Lock()
@@ -154,7 +143,7 @@ func (manager *Manager) Create(ctx context.Context, input CreateInput) (View, er
 	manager.persist()
 
 	if strings.TrimSpace(record.Goal) != "" {
-		if _, err := manager.Submit(ctx, record.ID, record.Goal, ""); err != nil {
+		if _, err := manager.Submit(ctx, record.ID, record.Goal); err != nil {
 			return manager.viewOf(sess), err
 		}
 	}
@@ -295,7 +284,6 @@ func (manager *Manager) handleEvent(sess *session, event sessionhost.Event) {
 		sess.record.TurnCount++
 		sess.record.PendingTurnID = 0
 		sess.record.PendingPrompt = ""
-		sess.record.PendingPeerID = ""
 		sess.record.PendingAtMs = 0
 		if offset := sess.proc.RemoteOffset(); offset > 0 {
 			sess.record.RemoteOffset = offset
@@ -309,15 +297,9 @@ func (manager *Manager) handleEvent(sess *session, event sessionhost.Event) {
 			sess.record.LastError = event.Text
 		}
 		sess.record.UpdatedAt = time.Now().UnixMilli()
-		peerID := sess.turnPeer[event.TurnID]
-		delete(sess.turnPeer, event.TurnID)
-		record := sess.record
 		manager.mu.Unlock()
 
 		manager.persist()
-		if peerID != "" {
-			go manager.replyToPeer(context.Background(), record, peerID, event.Text, event.Kind == "result")
-		}
 	case "process":
 		if event.Status == "exited" {
 			manager.mu.Lock()
@@ -333,7 +315,7 @@ func (manager *Manager) handleEvent(sess *session, event sessionhost.Event) {
 }
 
 // Submit 向会话投递一轮；返回轮次 ID。
-func (manager *Manager) Submit(ctx context.Context, id, content, peerMessageID string) (int64, error) {
+func (manager *Manager) Submit(ctx context.Context, id, content string) (int64, error) {
 	if err := manager.load(); err != nil {
 		return 0, err
 	}
@@ -352,12 +334,11 @@ func (manager *Manager) Submit(ctx context.Context, id, content, peerMessageID s
 	if err != nil {
 		return 0, fmt.Errorf("agy_session_restart: %w", err)
 	}
-	turnID, err := sess.proc.Submit(ctx, content, peerMessageID)
+	turnID, err := sess.proc.Submit(ctx, content)
 	if err == nil && sess.proc.IsRemote() {
 		manager.mu.Lock()
 		sess.record.PendingTurnID = turnID
 		sess.record.PendingPrompt = content
-		sess.record.PendingPeerID = peerMessageID
 		sess.record.PendingAtMs = time.Now().UnixMilli()
 		manager.mu.Unlock()
 	}
@@ -368,16 +349,13 @@ func (manager *Manager) Submit(ctx context.Context, id, content, peerMessageID s
 		restartErr := sess.proc.EnsureStarted(retryCtx)
 		retryCancel()
 		if restartErr == nil {
-			turnID, err = sess.proc.Submit(ctx, content, peerMessageID)
+			turnID, err = sess.proc.Submit(ctx, content)
 		}
 		if err != nil {
 			return 0, err
 		}
 	}
 	manager.mu.Lock()
-	if peerMessageID != "" {
-		sess.turnPeer[turnID] = peerMessageID
-	}
 	sess.record.Status = StatusRunning
 	sess.record.UpdatedAt = time.Now().UnixMilli()
 	manager.mu.Unlock()
@@ -481,82 +459,6 @@ func (manager *Manager) Resume(ctx context.Context, id string) (View, error) {
 	return view, nil
 }
 
-// PeerTarget 把会话映射为 peer 目标。
-func PeerTarget(view View) peer.Target {
-	return peer.Target{
-		ID: PeerChannel + ":" + view.ID,
-		RecordParty: peer.RecordParty{
-			Channel: PeerChannel, Provider: "agy", Name: view.Title, Address: view.ID, SessionID: view.ID,
-		},
-		CWD:    view.RemoteRoot,
-		Status: view.Status,
-	}
-}
-
-// ReplyPeerMessage 把一轮结果回写成 peer 回复并尝试立即投递。
-// 投递失败时消息仍留在收件箱，可用 `aih peer flush` 补投。
-func (manager *Manager) replyToPeer(ctx context.Context, record Record, peerMessageID, text string, ok bool) {
-	if strings.TrimSpace(manager.deps.AIHomeDir) == "" {
-		return
-	}
-	store := peer.NewDispatchStore(manager.deps.AIHomeDir, peer.StoreOptions{})
-	original, err := store.Find(peerMessageID)
-	if err != nil || original == nil {
-		return
-	}
-	body := strings.TrimSpace(text)
-	if !ok {
-		body = "AGY 会话执行失败：" + firstNonEmpty(body, record.LastError, "unknown_error")
-	}
-	if body == "" {
-		body = "AGY 会话已完成，但没有可见回复。"
-	}
-	until := time.Now().Add(time.Hour).UnixMilli()
-	reply, err := store.CreateMessageDeduplicated(peer.CreateMessageInput{
-		From: peer.RecordParty{
-			Channel: PeerChannel, Provider: "agy", Name: record.Title, Address: record.ID, SessionID: record.ID,
-		},
-		To:               original.From,
-		Body:             body,
-		Subject:          "[AGY] " + record.Title,
-		Summary:          "常驻 agy 会话回复",
-		Purpose:          "agy.session.reply",
-		Action:           "reply",
-		ReplyPolicy:      "optional",
-		ReplyTo:          original.ID,
-		AutoDeliverUntil: &until,
-		FromMode:         "server",
-		Priority:         peer.PriorityNormal,
-	}, 30*time.Second)
-	if err != nil || reply == nil {
-		return
-	}
-	if reply.State != "pending" || reply.NotificationState != "ready" {
-		return
-	}
-	claimed, claimedOK, err := store.Claim(reply.ID)
-	if err != nil || !claimedOK {
-		return
-	}
-	options := peer.DeliveryOptions{
-		AIHomeDir:     manager.deps.AIHomeDir,
-		HostHomeDir:   manager.deps.HostHomeDir,
-		Getenv:        os.Getenv,
-		HTTPClient:    manager.deps.HTTPClient,
-		ServerBaseURL: manager.deps.SelfBaseURL,
-		ManagementKey: manager.deps.ManagementKey,
-	}
-	result := peer.DeliverRecord(ctx, *claimed, options)
-	switch {
-	case result.OK:
-		_, _ = store.SettleDeliveryResult(claimed, result)
-	case peer.IsTerminalDeliveryError(result.Error):
-		_, _ = store.SettleFailed(claimed, result.Error)
-	default:
-		_, _ = store.SettlePending(claimed, result.Error, peer.BackoffFor(peer.DeliveryFailureCount(*claimed)+1))
-	}
-}
-
 func (manager *Manager) viewOf(sess *session) View {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
@@ -568,7 +470,6 @@ func (manager *Manager) viewOfLocked(sess *session) View {
 		Record:       sess.record,
 		Alive:        sess.proc.Alive(),
 		Current:      sess.proc.CurrentTurn(),
-		PeerTarget:   PeerChannel + ":" + sess.record.ID,
 		Conversation: sess.record.ConversationID,
 	}
 	return view
@@ -596,7 +497,7 @@ func (manager *Manager) load() error {
 		if record.Status == StatusRunning {
 			record.Status = StatusDetached
 		}
-		sess := &session{record: record, turnPeer: map[int64]string{}}
+		sess := &session{record: record}
 		spec := sessionhost.Spec{
 			SessionID: record.ID, Binary: record.Binary, WorkDir: record.RemoteRoot,
 			HomeDir: record.AccountHome, Model: record.Model, Effort: record.Effort,
@@ -611,7 +512,7 @@ func (manager *Manager) load() error {
 		// 重启后恢复的会话同样必须装回事件回调与主循环，否则结果回来了也没人更新状态/回执。
 		sess.cancel = manager.attach(context.Background(), sess)
 		if record.PendingTurnID > 0 && sess.proc.IsRemote() {
-			sess.proc.AdoptPendingTurn(record.PendingTurnID, record.PendingPrompt, record.PendingPeerID, record.PendingAtMs)
+			sess.proc.AdoptPendingTurn(record.PendingTurnID, record.PendingPrompt, record.PendingAtMs)
 			record.Status = StatusRunning
 			// 远端在途回合的结果还在 out.ndjson：重启后立刻接上跟随，不依赖下一次 say。
 			proc := sess.proc

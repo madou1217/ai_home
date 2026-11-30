@@ -38,7 +38,7 @@ restart shared services or replace the standard server binary.
   non-retryable terminal even when the user requested interruption, instead of
   being hidden by an interrupted/success result.
 - Actual start/resume transport and argv support govern eligibility. Unsupported
-  gateway/ACP/Desktop paths fail explicitly rather than falling back to host
+  gateway/desktop paths fail explicitly rather than falling back to host
   credentials or claiming a native capability that is not implemented.
 - Installed AGY 1.5.6 stream-json support is capability-checked with bounded help
   output. Init identity/order, step content, SUCCESS/ERROR and reported usage are
@@ -209,7 +209,7 @@ not a claim that model inventory is constant.
    `/tmp/aih-work-claude-protocol-result-20261116.json`. Reaching the correct
    endpoint does not make this business flow accepted.
 3. **Transport/profile coverage:** currently unsupported cases such as Gemini
-   PTY, Cline ACP resume, ZCode desktop and refreshable Claude OAuthProxy remain
+   PTY, Cline resume, ZCode desktop and refreshable Claude OAuthProxy remain
    separate capability work; explicit rejection is not implementation of them.
 4. **Visual/release:** no current-Edge WORK visual acceptance; no shared WORK
    deployment. The current Chat release does not contain this code. A later

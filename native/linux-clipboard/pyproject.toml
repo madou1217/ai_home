@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aih-lumen-linux"
-version = "7.0.0"
-description = "Paste Lumen V7 — Native Linux GTK4/Adwaita Clipboard Client"
+version = "15.0.0"
+description = "Paste Lumen V15 — Native Linux GTK4/Adwaita Clipboard Client"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

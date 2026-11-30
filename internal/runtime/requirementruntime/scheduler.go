@@ -1,5 +1,5 @@
 // Package requirementruntime 把需求卡片接到真实 AI 工作会话：调度器按顺序征召，
-// 执行器通过 peer 投递任务，并把 chat 事件回写成卡片进度。
+// 执行器直接向 chat 会话派发 turn，并把 chat 事件回写成卡片进度。
 package requirementruntime
 
 import (
@@ -319,7 +319,7 @@ func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
 	return status
 }
 
-// WorkDispatcher 负责创建 chat 工作会话、通过 peer 投递任务并回收事件。
+// WorkDispatcher 负责创建 chat 工作会话、派发执行任务并回收事件。
 type WorkDispatcher struct {
 	Chat          ChatSessionPort
 	Accounts      AccountCandidates
@@ -510,34 +510,25 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 		dispatcher.sessions[session.SessionID] = trace
 		dispatcher.mu.Unlock()
 	}
-	peerID := ""
-	deliveryErr := fmt.Errorf("remote_server_uses_direct_turn")
-	if remoteSession == nil {
-		peerID, deliveryErr = dispatcher.sendPeer(ctx, session.SessionID, provider, request.Title, request.Prompt)
-	}
-	if deliveryErr != nil {
-		// peer 不可用时直接派发 turn，需求仍能执行；失败原因会留在 peer 收件箱。
-		if _, directErr := chat.DispatchCommand(ctx, session.SessionID, map[string]any{
-			"commandId": request.RequirementID + ":turn:" + fmt.Sprintf("%d", time.Now().UnixNano()),
-			"type":      "turn.submit",
-			"payload":   map[string]any{"content": request.Prompt, "model": model},
-		}); directErr != nil {
-			if mirrorID != "" {
-				_ = dispatcher.MirrorClient.Remove(context.WithoutCancel(ctx), mirrorWorkspaceID, mirrorID)
-			}
-			if remoteMirrorID != "" && remoteSession != nil {
-				_ = remoteSession.RemoveMirror(context.WithoutCancel(ctx), remoteMirrorWorkspaceID, remoteMirrorID)
-			}
-			return requirements.WorkHandle{}, fmt.Errorf("派发执行任务失败: %w (peer: %v)", directErr, deliveryErr)
+	if _, directErr := chat.DispatchCommand(ctx, session.SessionID, map[string]any{
+		"commandId": request.RequirementID + ":turn:" + fmt.Sprintf("%d", time.Now().UnixNano()),
+		"type":      "turn.submit",
+		"payload":   map[string]any{"content": request.Prompt, "model": model},
+	}); directErr != nil {
+		if mirrorID != "" {
+			_ = dispatcher.MirrorClient.Remove(context.WithoutCancel(ctx), mirrorWorkspaceID, mirrorID)
 		}
+		if remoteMirrorID != "" && remoteSession != nil {
+			_ = remoteSession.RemoveMirror(context.WithoutCancel(ctx), remoteMirrorWorkspaceID, remoteMirrorID)
+		}
+		return requirements.WorkHandle{}, fmt.Errorf("派发执行任务失败: %w", directErr)
 	}
 	execution := requirements.ExecutionNative
 	if accountRef == chatruntime.GatewayRuntimeScope {
 		execution = requirements.ExecutionGateway
 	}
 	return requirements.WorkHandle{
-		SessionID:     session.SessionID,
-		PeerMessageID: peerID,
+		SessionID: session.SessionID,
 		Assignment: requirements.WorkAssignment{
 			Provider: provider, Harness: provider, Execution: execution,
 			ServerProfileID: serverProfileID, ServerLabel: serverLabel,

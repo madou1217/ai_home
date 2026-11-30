@@ -81,20 +81,20 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 }
 
 type workspaceOptions struct {
-	server       string
-	root         string
-	label        string
-	code         string
-	approval     string
-	jsonOutput   bool
-	noReconnect  bool
-	noCommand    bool
-	agentACP     bool
-	native       bool
-	isolatedPTY  bool
-	stateDir     string
-	agentCommand string
-	help         bool
+	server      string
+	root        string
+	label       string
+	code        string
+	approval    string
+	jsonOutput  bool
+	noReconnect bool
+	noCommand   bool
+
+	native      bool
+	isolatedPTY bool
+	stateDir    string
+
+	help bool
 }
 
 func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
@@ -113,8 +113,6 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 			options.native = true
 		case token == "--isolated-pty":
 			options.isolatedPTY = true
-		case token == "--agent-acp":
-			options.agentACP = true
 		case token == "--help" || token == "-h":
 			options.help = true
 		case strings.HasPrefix(token, "--"):
@@ -136,8 +134,6 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 				options.approval = strings.ToLower(value)
 			case "--state-dir":
 				options.stateDir = value
-			case "--agent-command":
-				options.agentCommand = value
 			default:
 				return workspaceOptions{}, nil, fmt.Errorf("unknown option: %s", name)
 			}
@@ -216,8 +212,8 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		return errors.New("--isolated-pty requires native command execution on macOS or Linux")
 	}
 	if options.native {
-		if options.root == "" || options.agentACP || options.agentCommand != "" || (options.approval != "" && options.approval != "all") {
-			return errors.New("native connector requires explicit root and all-command approval; cannot combine with local agent ACP")
+		if options.root == "" || (options.approval != "" && options.approval != "all") {
+			return errors.New("native connector requires explicit root and all-command approval")
 		}
 		absoluteRoot, err = filepath.EvalSymlinks(absoluteRoot)
 		if err != nil {
@@ -278,10 +274,6 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] workspace enrollment created for %s (expires %s)\n",
 			label, time.UnixMilli(enrollment.ExpiresAt).Format(time.RFC3339))
 	}
-	agentCommand := strings.TrimSpace(options.agentCommand)
-	if agentCommand == "" && options.agentACP {
-		agentCommand = "agy"
-	}
 	config := connectorclient.Config{
 		Endpoint: endpoint, Root: absoluteRoot, Label: label,
 		Token: token, WorkspaceID: workspaceID, ConnectorID: connectorID,
@@ -289,11 +281,10 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		StateDir:       filepath.Join(home, "run", "workspace-jobs"),
 		ApprovalMode:   options.approval,
 		DisableCommand: options.noCommand,
-		// Agent ACP is opt-in; when enabled without a custom binary, use agy.
+
 		ExperimentalWriteStateDir: options.stateDir,
 		EnableRemoteWatch:         options.native, EnableRemoteExec: options.native && !options.noCommand && goruntime.GOOS != "windows", RequireRemoteExecSandbox: options.native && !options.noCommand && goruntime.GOOS != "windows", EnableBinaryRead: options.native, EnableRemotePTY: options.isolatedPTY,
-		AgentACP:     options.agentACP,
-		AgentCommand: agentCommand,
+
 		OnSession: func(session connectorclient.Session) error {
 			return sessions.Save(workspaceSession{
 				ServerProfileID: profileID, Endpoint: endpoint, Root: absoluteRoot,
@@ -485,7 +476,7 @@ func writeWorkspaceJSON(runtime commandRuntime, payload any) error {
 
 func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--approval=destructive|never|all] [--agent-acp] [--agent-command <agy>]")
+	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--approval=destructive|never|all]")
 	_, _ = fmt.Fprintln(output, "  aih workspace ls [--server <profile>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")

@@ -14,7 +14,7 @@ func TestResolveClaudeProjectPathResolvesHyphenatedDirectory(t *testing.T) {
 		t.Skip("sanitized absolute paths are POSIX-shaped")
 	}
 	base := t.TempDir()
-	target := filepath.Join(base, "aih-acp-probe-e2e-work")
+	target := filepath.Join(base, "aih-path-probe-e2e-work")
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestResolveClaudeProjectPathBacktracksPastShorterPrefix(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(base, "aih"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target := filepath.Join(base, "aih-acp-probe-e2e-work")
+	target := filepath.Join(base, "aih-path-probe-e2e-work")
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatal(err)
 	}

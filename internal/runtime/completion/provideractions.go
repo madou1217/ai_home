@@ -92,7 +92,6 @@ var providerActionExtras = map[string][]namedSummary{
 		{Name: "takeover", Summary: "接管卡住的 Codex thread（结束持锁进程）"},
 	},
 	"agy": {
-		{Name: "acp", Summary: "一次性 ACP 提示词交互（可经远程 Connector）"},
 		{Name: "session", Summary: "常驻 AGY 会话：open/ls/show/say/tail/resume/close"},
 	},
 }
@@ -123,7 +122,6 @@ var providerActionFlags = map[string][]string{
 	"delete":        {"--yes"},
 	"deleteall":     {"--yes"},
 	"takeover":      {"--force"},
-	"acp":           {"--cwd", "--command", "--timeout", "--auto-approve", "--connector-url", "--workspace-root", "--connector-token-env"},
 	"session": {
 		"--json", "--no-wait", "--follow", "--after", "--title", "--effort",
 		"--connection", "--root", "--model", "--account-home", "--binary", "--local",

@@ -433,6 +433,19 @@ func (h *Handler) handleItemSubroute(w http.ResponseWriter, r *http.Request, tai
 		}
 		h.handlePinItem(w, r, id)
 
+	case strings.HasSuffix(tail, "/restore"):
+		id := strings.TrimSuffix(tail, "/restore")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "not_found", "没有这个剪贴板路由")
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
+			return
+		}
+		h.handleRestoreItem(w, r, id)
+
 	case strings.Contains(tail, "/"):
 		writeError(w, http.StatusNotFound, "not_found", "没有这个剪贴板路由")
 
@@ -684,6 +697,15 @@ func (h *Handler) handlePinItem(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	item, err := h.Service.SetPinned(r.Context(), id, body.Pinned)
+	if err != nil {
+		h.writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": toItemView(item)})
+}
+
+func (h *Handler) handleRestoreItem(w http.ResponseWriter, r *http.Request, id string) {
+	item, err := h.Service.Restore(r.Context(), id)
 	if err != nil {
 		h.writeDomainError(w, err)
 		return

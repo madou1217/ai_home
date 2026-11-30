@@ -37,8 +37,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\clipboard\windows\*.cs"
+    <Compile Include="..\..\clipboard\windows\**\*.cs"
              Exclude="..\..\clipboard\windows\obj\**;..\..\clipboard\windows\bin\**"
-             Link="Clipboard\%(Filename)%(Extension)" />
+             Link="Clipboard\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Page Include="..\..\clipboard\windows\**\*.xaml"
+          Exclude="..\..\clipboard\windows\obj\**;..\..\clipboard\windows\bin\**"
+          Link="Clipboard\%(RecursiveDir)%(Filename)%(Extension)">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
   </ItemGroup>
 </Project>

@@ -18,22 +18,24 @@ var (
 
 // streamFailure 保存传输层补全失败终态所需的安全公开信息。
 type streamFailure struct {
-	status  int
-	code    string
-	message string
+	status       int
+	code         string
+	message      string
+	nonRetryable bool
 }
 
 // responseStream 组合 Renderer、SSE 背压和缺失终态恢复状态。
 type responseStream struct {
-	response          http.ResponseWriter
-	stream            *inferenceapi.SSEStream
-	renderer          clientprotocol.StreamRenderer
-	lastSequence      uint64
-	observed          bool
-	renderErr         error
-	writeErr          error
-	pendingFailure    inference.ResponseFailure
-	hasPendingFailure bool
+	response            http.ResponseWriter
+	stream              *inferenceapi.SSEStream
+	renderer            clientprotocol.StreamRenderer
+	lastSequence        uint64
+	observed            bool
+	renderErr           error
+	writeErr            error
+	pendingFailure      inference.ResponseFailure
+	hasPendingFailure   bool
+	beforeTerminalWrite func(inference.ResponseCompletedEvent) error
 }
 
 // newResponseStream 创建只在当前请求 goroutine 内使用的流执行状态。
@@ -132,7 +134,7 @@ func (stream *responseStream) Finish(failure streamFailure) {
 	canonicalFailure, err := inference.NewResponseFailure(
 		failure.code,
 		failure.message,
-		true,
+		!failure.nonRetryable,
 	)
 	if err != nil {
 		return

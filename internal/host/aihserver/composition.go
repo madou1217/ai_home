@@ -1361,7 +1361,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	}
 	codexHTTPHandler, err := codexresponseshttp.NewHandler(codexresponseshttp.Dependencies{
 		Authorizer:         clientAuthorizer,
-		Accounts:           codexHTTPAccountSource{catalog: catalog, routes: inference.Routes(), recruiter: inference.recruiter, transport: inference.codexUpstream},
+		Accounts:           codexHTTPAccountSource{accounts: store, catalog: catalog, routes: inference.Routes(), recruiter: inference.recruiter, transport: inference.codexUpstream},
 		Upstream:           inference.codexUpstream,
 		Fallback:           inference.handler,
 		Attempts:           accountRuntime,

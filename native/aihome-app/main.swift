@@ -4,8 +4,8 @@ import CoreGraphics
 
 // AI Home.app is the single macOS TCC owner. In service mode it supervises
 // aih-server (launchd starts it this way); with --lumen / --clipboard / --orbit
-// it opens the standalone native Paste Lumen V7 surfaces (App Management Window
-// and separate Orbit NSPanel) configured from local ~/.ai_home/aih.db; when
+// it opens the standalone native Paste Lumen V15 surfaces (V15LibraryWindow
+// and V15OrbitController) configured from local ~/.ai_home/aih.db; when
 // opened normally it shows the TCC onboarding window with direct Lumen access.
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -97,8 +97,8 @@ func runStandaloneLumen(openOrbitFirst: Bool) -> Never {
 
 final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
   private let openOrbitFirst: Bool
-  private let workspace = ClipboardWorkspaceWindow()
-  private let orbit = QuickOrbitWindow()
+  private let workspace = V15LibraryWindow()
+  private let orbit = V15OrbitController()
 
   init(openOrbitFirst: Bool) {
     self.openOrbitFirst = openOrbitFirst
@@ -113,6 +113,9 @@ final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
     orbit.configure(origin: config.origin, managementKey: config.managementKey, enabled: true, position: pos)
     workspace.onOpenOrbit = { [weak self] in self?.orbit.show() }
     orbit.onOpenWorkspace = { [weak self] in self?.workspace.show() }
+    orbit.onOpenWorkspaceWithSelection = { [weak self] itemID in
+      self?.workspace.show(selectingItemID: itemID)
+    }
 
     if openOrbitFirst {
       orbit.show()
@@ -147,18 +150,21 @@ final class OnboardingDelegate: NSObject, NSApplicationDelegate {
   private var hint: NSTextField!
   private var timer: Timer?
   private var didOpenLumen = false
-  private lazy var lumenWorkspace: ClipboardWorkspaceWindow = {
-    let win = ClipboardWorkspaceWindow()
+  private lazy var lumenWorkspace: V15LibraryWindow = {
+    let win = V15LibraryWindow()
     let cfg = LumenLocalConfigLoader.resolve()
     win.configure(origin: cfg.origin, managementKey: cfg.managementKey, enabled: true)
     win.onOpenOrbit = { [weak self] in self?.lumenOrbit.show() }
     return win
   }()
-  private lazy var lumenOrbit: QuickOrbitWindow = {
-    let orb = QuickOrbitWindow()
+  private lazy var lumenOrbit: V15OrbitController = {
+    let orb = V15OrbitController()
     let cfg = LumenLocalConfigLoader.resolve()
     orb.configure(origin: cfg.origin, managementKey: cfg.managementKey, enabled: true, position: LumenClipboardStore.shared.settings.quickOrbitPosition)
     orb.onOpenWorkspace = { [weak self] in self?.lumenWorkspace.show() }
+    orb.onOpenWorkspaceWithSelection = { [weak self] itemID in
+      self?.lumenWorkspace.show(selectingItemID: itemID)
+    }
     return orb
   }()
 

@@ -67,24 +67,6 @@ func agentSupportOf(level, reason, evidence string) agentSupport {
 
 var agentAdapterCapabilities = []agentAdapterCapability{
 	{
-		Adapter: "acp-stdio", Label: "ACP (stdio)", Transport: "acp-stdio",
-		Interactions: agentInteractions{
-			Approval:         agentSupportOf("native", "", "ACP session/request_permission（lib/server/acp-session-runner.js requestPermissionFromSurface）"),
-			Question:         agentSupportOf("unsupported", "ACP 没有提问方法，只能靠 permission 选项承载", ""),
-			PlanConfirmation: agentSupportOf("unsupported", "ACP 没有计划确认方法", ""),
-		},
-		Note: "NDJSON over stdio；entry 参数由 lib/runtime/acp-layouts.js 决定",
-	},
-	{
-		Adapter: "acp-http-sse", Label: "ACP (HTTP/SSE)", Transport: "acp-http-sse",
-		Interactions: agentInteractions{
-			Approval:         agentSupportOf("native", "", "codebuddy --serve 的 HTTP/SSE 通道承载同一 session/request_permission"),
-			Question:         agentSupportOf("unsupported", "ACP 没有提问方法", ""),
-			PlanConfirmation: agentSupportOf("unsupported", "ACP 没有计划确认方法", ""),
-		},
-		Note: "同一个 ACP 合同，传输换成 HTTP + SSE",
-	},
-	{
 		Adapter: "codex-app-server", Label: "Codex app-server", Transport: "codex-app-server",
 		Interactions: agentInteractions{
 			Approval:         agentSupportOf("native", "", "item/commandExecution|fileChange|permissions/requestApproval（lib/server/codex-app-server-protocol.js）"),
@@ -109,7 +91,7 @@ var agentAdapterCapabilities = []agentAdapterCapability{
 			Question:         agentSupportOf("unsupported", "opencode serve 没有提问端点", ""),
 			PlanConfirmation: agentSupportOf("unsupported", "opencode serve 没有计划确认端点", ""),
 		},
-		Note: "本地 server + SSE；比 ACP 兼容层稳",
+		Note: "本地 server + SSE",
 	},
 	{
 		Adapter: "pty", Label: "PTY 屏幕探测", Transport: "pty",
@@ -125,18 +107,18 @@ var agentAdapterCapabilities = []agentAdapterCapability{
 var agentHarnessRows = []agentHarnessRow{
 	{Provider: "codex", Label: "Codex", Candidates: []string{"codex-app-server", "pty"}, Phase: 2, Note: "app-server 包装器；PTY 兜底"},
 	{Provider: "claude", Label: "Claude Code", Candidates: []string{"claude-stream-mcp", "pty"}, Phase: 3, Note: "permission-prompt-tool 承载 approval/question/plan"},
-	{Provider: "gemini", Label: "Gemini CLI", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "--acp 已验证"},
-	{Provider: "cline", Label: "Cline", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "--acp 已验证，resume 也走 ACP"},
-	{Provider: "codebuddy", Label: "CodeBuddy", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "--acp / --serve 已验证"},
-	{Provider: "codebuddycn", Label: "CodeBuddy CN", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "布局为推断，phase 1 需实测确认"},
-	{Provider: "qoder", Label: "Qoder", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "--acp 已验证；缺 acp_session 能力登记，见计划 §7"},
-	{Provider: "qodercn", Label: "Qoder CN", Candidates: []string{"acp-stdio"}, Phase: 1, Note: "布局为推断，phase 1 需实测确认"},
-	{Provider: "kimi", Label: "Kimi CLI", Candidates: []string{"acp-stdio"}, Phase: 5, Note: "有 ACP 布局与能力，但不在 native session 名单里，需先接线"},
-	{Provider: "opencode", Label: "OpenCode", Candidates: []string{"opencode-serve", "acp-stdio"}, Phase: 4, Note: "serve 优先，ACP 兼容层兜底"},
-	{Provider: "grok", Label: "Grok CLI", Candidates: []string{"pty", "acp-stdio"}, Phase: 5, Note: "当前只有 PTY；ACP 入口待账号通道"},
-	{Provider: "agy", Label: "Antigravity CLI", Candidates: []string{"pty"}, Phase: 6, Note: "无 ACP、无审批通道"},
-	{Provider: "kiro", Label: "Kiro", Candidates: []string{"pty"}, Phase: 6, Note: "无 ACP"},
-	{Provider: "pi", Label: "pi", Candidates: []string{"pty"}, Phase: 7, Note: "外部 harness，无 ACP"},
+	{Provider: "gemini", Label: "Gemini CLI", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "cline", Label: "Cline", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "codebuddy", Label: "CodeBuddy", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "codebuddycn", Label: "CodeBuddy CN", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "qoder", Label: "Qoder", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "qodercn", Label: "Qoder CN", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "kimi", Label: "Kimi CLI", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "opencode", Label: "OpenCode", Candidates: []string{"opencode-serve"}, Phase: 4, Note: "本地 server + SSE"},
+	{Provider: "grok", Label: "Grok CLI", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "agy", Label: "Antigravity CLI", Candidates: []string{"pty"}, Phase: 6, Note: "无审批通道；PTY"},
+	{Provider: "kiro", Label: "Kiro", Candidates: []string{"pty"}, Phase: 6, Note: "无结构化交互通道；PTY"},
+	{Provider: "pi", Label: "pi", Candidates: []string{"pty"}, Phase: 7, Note: "外部 harness；PTY"},
 	{Provider: "dsh-tui", Label: "dsh (TUI)", Candidates: []string{"pty"}, Phase: 7, Note: "外部 harness；dsh 的 web profile 不在范围内"},
 }
 
@@ -149,7 +131,7 @@ var agentExcludedHarnesses = []agentExcluded{
 
 // agentImplementedAdapters 与 lib/agent-session/adapters 的实现文件一致。
 var agentImplementedAdapters = map[string]bool{
-	"acp-stdio": true, "acp-http-sse": true, "codex-app-server": true,
+	"codex-app-server":  true,
 	"claude-stream-mcp": true, "pty": true,
 }
 

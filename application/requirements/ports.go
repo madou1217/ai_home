@@ -8,7 +8,7 @@ type Store interface {
 	GetRequirement(ctx context.Context, id string) (Requirement, error)
 	SaveRequirement(ctx context.Context, requirement Requirement) error
 	// AttachWorkSession 把执行会话身份和实际分配写回卡片；不改写已被事件推进的状态。
-	AttachWorkSession(ctx context.Context, id, sessionID, peerMessageID string, assignment WorkAssignment, at int64) (Requirement, error)
+	AttachWorkSession(ctx context.Context, id, sessionID string, assignment WorkAssignment, at int64) (Requirement, error)
 	DeleteRequirement(ctx context.Context, id string) error
 
 	AppendEvent(ctx context.Context, event Event) error
@@ -63,12 +63,11 @@ type WorkRequest struct {
 
 // WorkHandle 是执行器创建会话后的身份与最终分配。
 type WorkHandle struct {
-	SessionID     string
-	PeerMessageID string
-	Assignment    WorkAssignment
+	SessionID  string
+	Assignment WorkAssignment
 }
 
-// Dispatcher 负责把需求变成真实的 AI 工作会话，并通过 peer 投递任务。
+// Dispatcher 负责把需求变成真实的 AI 工作会话并派发执行任务。
 type Dispatcher interface {
 	Start(ctx context.Context, request WorkRequest) (WorkHandle, error)
 	Interrupt(ctx context.Context, sessionID string) error

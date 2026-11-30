@@ -42,7 +42,8 @@ type requestEncoder struct {
 	// advancedToolUse 表示目标上游接受 advanced-tool-use beta 的工具字段
 	// （type=custom / defer_loading / allowed_callers / input_examples）。
 	// 只有官方订阅端点打开；API Key 的第三方 Anthropic 兼容上游一律发经典形状。
-	advancedToolUse bool
+	advancedToolUse  bool
+	unsignedDeepSeek bool
 }
 
 // encodeRequest 在创建网络请求前完成全部可表达性检查。
@@ -50,6 +51,7 @@ func encodeRequest(
 	request inference.Request,
 	effectiveModel string,
 	officialClient bool,
+	unsignedMode ...bool,
 ) (encodedRequest, error) {
 	if effectiveModel == "" {
 		return encodedRequest{}, ErrUnsupportedRequest
@@ -68,13 +70,14 @@ func encodeRequest(
 		return encodedRequest{}, err
 	}
 	encoder := &requestEncoder{
-		request:         request,
-		effectiveModel:  effectiveModel,
-		maxTokens:       maxTokens,
-		cache:           cache,
-		toolNames:       toolNames,
-		officialClient:  officialClient,
-		advancedToolUse: officialClient,
+		request:          request,
+		effectiveModel:   effectiveModel,
+		maxTokens:        maxTokens,
+		cache:            cache,
+		toolNames:        toolNames,
+		officialClient:   officialClient,
+		advancedToolUse:  officialClient,
+		unsignedDeepSeek: len(unsignedMode) == 1 && unsignedMode[0],
 	}
 	if err := encoder.validateRequest(); err != nil {
 		return encodedRequest{}, err

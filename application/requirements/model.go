@@ -140,7 +140,6 @@ type Requirement struct {
 	Progress                int    `json:"progress"`
 	ProgressNote            string `json:"progressNote"`
 	SessionID               string `json:"sessionId"`
-	PeerMessageID           string `json:"peerMessageId"`
 	TurnID                  string `json:"turnId"`
 	LoopCount               int    `json:"loopCount"`
 	LastError               string `json:"lastError"`
@@ -225,15 +224,14 @@ type RequirementPatch struct {
 
 // ProgressUpdate 是执行器回写的进度。
 type ProgressUpdate struct {
-	Status        string
-	Progress      int
-	Note          string
-	TurnID        string
-	SessionID     string
-	PeerMessageID string
-	LastError     string
-	StepIndex     int
-	StepStatus    string
+	Status     string
+	Progress   int
+	Note       string
+	TurnID     string
+	SessionID  string
+	LastError  string
+	StepIndex  int
+	StepStatus string
 }
 
 // NormalizeStatus 校验并返回规范状态。

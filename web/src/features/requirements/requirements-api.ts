@@ -45,7 +45,6 @@ export interface Requirement {
   progress: number;
   progressNote: string;
   sessionId: string;
-  peerMessageId: string;
   turnId: string;
   loopCount: number;
   lastError: string;

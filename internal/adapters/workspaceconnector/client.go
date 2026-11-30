@@ -63,10 +63,6 @@ type Config struct {
 	ptyLifetime               *ptyPlane
 	writeLifetime             *writeLifetime
 	watchLifetime             *watchLifetime
-	// AgentACP enables workspace.agent_acp. The connector, not the Server,
-	// chooses AgentCommand; the Server may only ask for a cwd inside Root.
-	AgentACP     bool
-	AgentCommand string
 	// OnSession persists the authenticated identity before local plane setup.
 	// It does not imply readiness; use SuperviseOptions.OnReady for that.
 	OnSession func(Session) error
@@ -94,9 +90,9 @@ type Connector struct {
 	remoteExec  *remoteExecPlane
 	jobs        *jobManager
 	approvals   *approvalManager
-	agentACP    *agentACPManager
-	config      Config
-	session     Session
+
+	config  Config
+	session Session
 
 	writeMu sync.Mutex
 }
@@ -192,12 +188,11 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote exec requires isolated experimental state and explicit command enablement")
 	}
 	commands := !config.DisableCommand && !experimental
-	agentACPEnabled := config.AgentACP && strings.TrimSpace(config.AgentCommand) != "" && !experimental
+
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
 		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && mountSupported, RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && mountSupported, MountWrite: experimental && mountSupported, RemoteFSMount: mountSupported, RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
 		RunCommand: commands, Approval: commands || remoteExecEnabled,
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
-		AgentACP: agentACPEnabled,
 	})
 	hello := remoteconnector.Hello{
 		Type:            remoteconnector.MessageHello,
@@ -455,21 +450,14 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			return nil, err
 		}
 	}
-	var agentACP *agentACPManager
-	if agentACPEnabled {
-		agentACP = newAgentACPManager(files.sandbox.root, config.AgentCommand)
-	}
 	connector := &Connector{
 		ws: ws, fs: files, mount: mount, mountLeases: newMountLeasePlane(mount, writer), writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
-		approvals: approvals, agentACP: agentACP,
-		config: config, session: session,
+		approvals: approvals,
+		config:    config, session: session,
 	}
 	if accepted.ReadyHandshake {
 		if err = connector.confirmReady(ctx); err != nil {
 			connector.Close()
-			if agentACP != nil {
-				agentACP.closeAll()
-			}
 			return nil, err
 		}
 	}
@@ -548,9 +536,6 @@ func (connector *Connector) Serve(ctx context.Context) error {
 		}
 		if connector.mount != nil {
 			connector.mount.Close()
-		}
-		if connector.agentACP != nil {
-			connector.agentACP.closeAll()
 		}
 		<-heartbeatDone
 		_ = connector.ws.CloseNow()
@@ -635,8 +620,6 @@ func (connector *Connector) requestBudget(message remoteconnector.Message, fallb
 			_ = json.Unmarshal(message.Payload, &request)
 		}
 		return remoteconnector.JobWait(request.WaitMS) + 10*time.Second
-	case remoteconnector.OperationReadAgentACP:
-		return 35 * time.Second
 	default:
 		return fallback
 	}
@@ -791,21 +774,6 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		return remoteconnector.DecideApprovalResult{Approval: view}, nil
 	case remoteconnector.OperationStartJob, remoteconnector.OperationWatchJob, remoteconnector.OperationInterruptJob:
 		return connector.jobs.execute(ctx, request.Operation, request.Payload)
-	case remoteconnector.OperationStartAgentACP, remoteconnector.OperationWriteAgentACP,
-		remoteconnector.OperationReadAgentACP, remoteconnector.OperationCloseAgentACP:
-		if connector.agentACP == nil {
-			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "agent_acp is not enabled")
-		}
-		switch request.Operation {
-		case remoteconnector.OperationStartAgentACP:
-			return connector.agentACP.start(ctx, request.Payload)
-		case remoteconnector.OperationWriteAgentACP:
-			return nil, connector.agentACP.write(request.Payload)
-		case remoteconnector.OperationReadAgentACP:
-			return connector.agentACP.read(ctx, request.Payload)
-		default:
-			return nil, connector.agentACP.close(request.Payload)
-		}
 	default:
 		return connector.fs.execute(ctx, request.Operation, request.Payload)
 	}

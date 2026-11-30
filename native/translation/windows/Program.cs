@@ -14,6 +14,7 @@ using System.Text.Json.Serialization;
 using System.Windows.Forms;
 using System.Windows.Forms.Integration;
 using AihLumenClipboard;
+using AihLumenClipboard.V15;
 
 namespace AihTranslation;
 
@@ -200,8 +201,8 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private readonly bool fullApp;
     private readonly TranslationWindow window;
     private readonly LauncherWindow launcherWindow;
-    private readonly ClipboardWorkspaceWindow lumenWorkspace;
-    private readonly QuickOrbitWindow lumenOrbit;
+    private readonly V15WinLibraryWindow lumenWorkspace;
+    private readonly V15WinOrbitController lumenOrbit;
     private readonly HotKeyWindow hotKeyWindow;
     private readonly LowLevelLauncherHook launcherHook = new();
     private readonly LowLevelLauncherHook clipboardHook = new();
@@ -228,7 +229,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private string launcherKey = string.Empty;
     private bool launcherEnabled;
     private DesktopHelperLease.State? restoredLauncher;
-    private string clipboardShortcut = "Ctrl+Alt+V";
+    private string clipboardShortcut = "Alt+V";
     private string clipboardOrigin = string.Empty;
     private string clipboardKey = string.Empty;
     private bool clipboardEnabled;
@@ -255,11 +256,13 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             modelessKeyboardInterop: w => ElementHost.EnableModelessKeyboardInterop(w));
         window = new TranslationWindow();
         launcherWindow = new LauncherWindow();
-        lumenWorkspace = new ClipboardWorkspaceWindow();
-        lumenOrbit = new QuickOrbitWindow();
+        lumenWorkspace = new V15WinLibraryWindow();
+        lumenOrbit = new V15WinOrbitController();
         lumenWorkspace.OpenOrbitRequested += ToggleClipboardOrbit;
         lumenOrbit.OpenWorkspaceRequested += ShowClipboardWorkspace;
+        lumenOrbit.OpenWorkspaceWithSelectionRequested += itemId => lumenWorkspace.ShowWorkspace(itemId);
         lumenWorkspace.QuickOrbitPositionChanged += OnWorkspaceOrbitPositionChanged;
+        lumenWorkspace.OrbitHotkeyChanged += OnWorkspaceOrbitHotkeyChanged;
         // Helper mode keeps the window hidden, but protocol messages are
         // marshalled onto the WinForms UI thread through BeginInvoke. Create
         // the hidden form handle eagerly so that hello/configure events are
@@ -718,6 +721,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
         hotKeyWindow.Unregister(ClipboardHotKeyId);
         clipboardHook.Uninstall();
+        lumenOrbit.GlobalAltVHotKeyActive = false;
 
         lumenWorkspace.Configure(clipboardOrigin, clipboardKey, clipboardEnabled);
         lumenOrbit.Configure(clipboardOrigin, clipboardKey, clipboardEnabled, quickOrbitPosition);
@@ -729,18 +733,17 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             return null;
         }
 
-        if (!lumenOrbit.IsAvailable)
-        {
-            return null;
-        }
+        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
 
         if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out var regErr))
         {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
             return null;
         }
 
         if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out var hookErr))
         {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
             return $"剪贴板 {clipboardShortcut} 注册热键失败（错误 {regErr}），已自动启用低级键盘钩子拦截";
         }
 
@@ -754,7 +757,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
     private void ToggleClipboardOrbit()
     {
-        if (lumenOrbit.IsAvailable)
+        if (lumenOrbit.IsEnabled)
         {
             lumenOrbit.Toggle();
         }
@@ -851,6 +854,29 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         launcherWindow.RetireForUpgrade(ExitThread);
     }
 
+    private void OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
+    {
+        if (string.IsNullOrWhiteSpace(nextHotkey)) return;
+        clipboardShortcut = nextHotkey.Trim();
+        hotKeyWindow.Unregister(ClipboardHotKeyId);
+        clipboardHook.Uninstall();
+        lumenOrbit.GlobalAltVHotKeyActive = false;
+        if (trayOrbitItem is not null)
+        {
+            trayOrbitItem.Text = $"Quick Orbit ({clipboardShortcut})";
+        }
+        if (!clipboardEnabled) return;
+        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
+        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+        else if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+    }
+
     private void EnsureClipboardTrayIcon(bool visible)
     {
         if (!visible)
@@ -888,12 +914,12 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             menu.Items.Add(new ToolStripSeparator());
 
             var previewLocalItem = new ToolStripMenuItem("预览本地文件…");
-            previewLocalItem.Click += (_, _) => LumenPreviewWindow.Shared.OpenLocalFilePicker();
+            previewLocalItem.Click += (_, _) => V15WinQuickLookWindow.Shared.OpenLocalFilePicker();
             menu.Items.Add(previewLocalItem);
 
             clipboardTrayIcon = new NotifyIcon
             {
-                Text = "AIH Paste Lumen V7",
+                Text = "AIH Paste Lumen V15",
                 Icon = clipboardTrayGraphic,
                 ContextMenuStrip = menu,
                 Visible = true
@@ -972,7 +998,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             clipboardTrayGraphic.Dispose();
             clipboardTrayGraphic = null;
         }
-        try { LumenPreviewWindow.Shared.Shutdown(); } catch { }
+        try { V15WinQuickLookWindow.Shared.Shutdown(); } catch { }
         try { lumenOrbit.Shutdown(); } catch { }
         try { lumenWorkspace.Shutdown(); } catch { }
         try { LumenPreviewCache.Shared.ClearAll(); } catch { }

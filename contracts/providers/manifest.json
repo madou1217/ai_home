@@ -25,8 +25,7 @@
         "session_runtime",
         "gateway_profile",
         "session_history",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -308,8 +307,7 @@
         "model_catalog",
         "quota_usage",
         "session_history",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -546,8 +544,7 @@
         "session_runtime",
         "gateway_profile",
         "session_history",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -1142,8 +1139,7 @@
         "session_runtime",
         "gateway_profile",
         "session_history",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -1215,6 +1211,16 @@
             ],
             "execNames": [
               "OpenCode.exe"
+            ],
+            "installPaths": [
+              "{localAppData}\\Programs\\@opencodedesktop\\OpenCode.exe",
+              "{localAppData}\\Programs\\OpenCode\\OpenCode.exe",
+              "{localAppData}\\Programs\\opencode-desktop\\OpenCode.exe",
+              "{programFiles}\\OpenCode\\OpenCode.exe"
+            ],
+            "displayNames": [
+              "OpenCode",
+              "opencode-desktop"
             ]
           },
           "linux": {
@@ -1445,7 +1451,8 @@
         "hook": {
           "target": [
             ".grok",
-            "hooks.json"
+            "hooks",
+            "aih-session-hook.json"
           ],
           "timeoutUnit": "seconds",
           "featureFlag": false
@@ -1541,7 +1548,7 @@
         },
         "hooks": {
           "files": [
-            ".grok/hooks.json"
+            ".grok/hooks/aih-session-hook.json"
           ],
           "stopRequiresJsonStdout": true
         },
@@ -2121,8 +2128,7 @@
         "model_catalog",
         "quota_usage",
         "usage_scan",
-        "gateway_profile",
-        "acp_session"
+        "gateway_profile"
       ],
       "authOptions": [
         {
@@ -2792,8 +2798,7 @@
         "model_catalog",
         "session_history",
         "quota_usage",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -3069,8 +3074,7 @@
         "model_catalog",
         "session_history",
         "quota_usage",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -3355,8 +3359,7 @@
         "model_catalog",
         "session_history",
         "quota_usage",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -3614,8 +3617,7 @@
         "model_catalog",
         "session_history",
         "quota_usage",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {
@@ -3875,8 +3877,7 @@
         "session_history",
         "account_session_store",
         "session_runtime",
-        "usage_scan",
-        "acp_session"
+        "usage_scan"
       ],
       "authOptions": [
         {

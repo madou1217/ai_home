@@ -2,7 +2,7 @@
 // vnodes directly instead of expanding them into every child file.
 //
 // fsnotify's kqueue backend opens an fd for every child of a watched directory
-// and does not release those internal fds on Close. A WebUI projects/peer SSE
+// and does not release those internal fds on Close. A WebUI projects SSE
 // reconnect therefore leaks hundreds or thousands of descriptors until the
 // server hits its RLIMIT_NOFILE. This watcher keeps one fd per registered path
 // and re-arms deleted/replaced files explicitly.

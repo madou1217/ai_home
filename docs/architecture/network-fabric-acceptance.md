@@ -148,3 +148,5 @@
 2026-11-30：嵌套Channel锁修复后AWS复验 cross16-retry.log，ARM64二进制SHA256验证通过，但SSH管理端口转发未就绪（forward not ready），未进入业务/撤销阶段；隔离AWS临时目录清理完成，exit1。仍需跨主机活跃撤销复验。Mac只读检查 tailscaled Running/1 online peer，wg show interfaces 0，未改变VPN/路由。
 
 2026-11-30：跨任务 quic-mux-shared 真实15 PASS，两不同8MiB+17文件先1新后0新/1复用、同步重发0新/1复用零载荷，哈希一致，20秒空闲/路径删除/远端信任撤销自动回收，旧128MiB回归32 PASS。证据 .test-artifacts/network-bulk-shared-20261130/{shared-retry,legacy}.log；首次shared.log脚本缩进失败后修正。build/vet PASS，同Mac，未部署/推送。
+
+2026-11-30：WebUI QUIC共享连接池只读快照面板，显示实际空闲数/容量、命中/未命中、LRU淘汰/失效回收、可选逐路径详情及快照时间；旧Server未知字段不显示虚假零值，沿用本机管理权限及远端profile切换清空。真实Chrome单Server空池页面7 PASS、旧Server兼容页面7 PASS，均exit0；组件bundle PASS；全仓tsc exit2（已有其他模块诊断，本次组件无诊断）。证据 .test-artifacts/network-pool-ui-20261130/{browser,legacy-browser,bundle,typecheck}.log 与页面截图。未验证有连接的逐路径列表或LRU行为；上轮LRU真实验收调用被拦截，后端quic_bulk_cache.go保留未提交，未再次执行该操作。本次UI独立兼容旧Server；self-review，无独立reviewer，未部署/推送。

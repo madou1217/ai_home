@@ -9,10 +9,11 @@ import {
 } from '@/services/webui-auth-transport';
 import './FabricTopologyPanel.css';
 import FabricOperations from './FabricOperations';
+import FabricConnectionPool from './FabricConnectionPool';
 
 export type Peer = { Node: string; State: string; Epoch: number; AllowedServices: Record<string, boolean> | null };
 export type Path = { ID: string; Target: string; Service: string; Transport: string; Endpoint: string; Mode: string };
-export type Snapshot = { ok: true; nodeId: string; publicKey: string; probeListen: string; clipboardListen?: string; discoveryState?: string; discoveryInterface?: string; peers: Peer[]; paths: Path[] };
+export type Snapshot = { ok: true; nodeId: string; publicKey: string; probeListen: string; clipboardListen?: string; discoveryState?: string; discoveryInterface?: string; p2p?: unknown; peers: Peer[]; paths: Path[] };
 
 function localScope() {
   const t = resolveActiveTransportTarget();
@@ -30,6 +31,7 @@ const labels: Record<string, string> = { pending: '待确认', trusted: '已信�
 export default function FabricTopologyPanel() {
   const [local, setLocal] = useState(localScope);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [readAt, setReadAt] = useState(0);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [publicKey, setPublicKey] = useState('');
@@ -77,7 +79,7 @@ export default function FabricTopologyPanel() {
       const next = op === 'snapshot' ? result : await call('snapshot');
       if (!isSnapshot(next)) throw new Error('Fabric 返回了无法识别的状态');
       if (seq !== generation.current || !localScope()) return;
-      setSnapshot(next);
+      setSnapshot(next); setReadAt(Date.now());
       if (op === 'pair-begin') setPublicKey('');
       if (op === 'pair-confirm') { setFingerprint(''); setSelected(''); }
       if (op === 'path-add' || op === 'path-add-lan') { setPathId(''); setEndpoint(''); setTargetNode(''); }
@@ -147,6 +149,7 @@ export default function FabricTopologyPanel() {
           <Button disabled={busy || !pathId.trim() || !endpoint.trim() || !snapshot.peers.some(p => p.Node === targetNode.trim() && p.State === 'trusted')} onClick={() => void request('path-add', { pathId: pathId.trim(), nodeId: targetNode.trim(), endpoint: endpoint.trim() })}>登记 TCP 探针路径</Button>
         </div>
         {probeResult ? <InlineNote tone="success">{probeResult}</InlineNote> : null}
+        <FabricConnectionPool p2p={snapshot.p2p} readAt={readAt} />
         <FabricOperations snapshot={snapshot} busy={busy} refresh={() => request('snapshot')} />
       </div> : null}
     </SectionCard>

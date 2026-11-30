@@ -8,3 +8,11 @@
 .fabric-record code, .fabric-confirm code { overflow-wrap: anywhere; min-width: 0; }
 .fabric-controls, .fabric-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .fabric-controls > .ant-input, .fabric-confirm > .ant-input { flex: 1 1 180px; min-width: 0; }
+
+.fabric-pool { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.fabric-pool-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: var(--space-2); margin: 0; }
+.fabric-pool-metrics > div { border: 1px solid var(--color-border); border-radius: 6px; padding: var(--space-3); min-width: 0; }
+.fabric-pool-metrics dt { color: var(--color-muted); font-size: var(--text-sm); }
+.fabric-pool-metrics dd { margin: var(--space-1) 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fabric-pool-path { display: flex; flex-direction: column; align-items: flex-start; }
+.fabric-pool-path span, .fabric-pool-path code { overflow-wrap: anywhere; max-width: 100%; }

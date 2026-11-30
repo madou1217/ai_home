@@ -35,6 +35,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 4 && os.Args[1] == "claude-mcp" {
+		if err := remoteworkspace.RunClaudeAuthorityMCP(ctx, os.Args[2], os.Args[3], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "hook" {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()

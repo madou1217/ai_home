@@ -1726,3 +1726,59 @@ Final Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64
 helper builds passed on shared tree d139f578. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-1156Z/exec-seal-orphan-final-build.log`.
 Scoped source review/build fallback; independent reviewer unavailable.
+
+### 2026-11-30 — Claude restricted CLI adapter
+
+Register Claude as the third concrete native harness adapter. The
+Linux agent-host CLI accepts workspace native --harness claude
+--claude PATH --bridge-helper PATH --model ID --account-home DIR
+--state-dir DIR --mount DIR --workspace-id ID --server PROFILE
+--ack-experimental. Require an existing dedicated authorized private
+home and .claude configuration directory; no account credential
+copy, ambient token projection, or account mutation was performed.
+The account, workspace and private ownership directory must not overlap.
+Each prompt is one independent non-persistent stream-json invocation
+of the actual Claude CLI, with an explicit UUID, restricted mode,
+native Read/Edit/Write/Glob/Grep selection, Bash denied, strict
+explicit MCP configuration and no slash commands. No local shell
+fallback, no new tool protocol on the authority. The provider model
+selector is explicit; the provider's resolved model is observed in
+the init event (aliases may differ).
+
+A private per-turn stdio MCP helper exposes one authority shell tool,
+mcp__aih_authority__shell. It accepts bounded Bash text, relative
+cwd and timeout; invokes the existing same-UID Unix command bridge
+and common structured job host, which still requires exact human
+approval for every launch. No management credentials in the helper.
+The socket remains gated until the host observes a matching Claude
+session, cwd, allowed tool inventory and connected MCP server.
+MCP supports initialization, list, call, ping and cancellation;
+one in-flight call, bounded JSON frames and 256 KiB retained textual
+output. Continue draining to final frame, report truncation, invalid
+UTF-8 or dropped output explicitly rather than claiming completeness.
+Per-turn context cancellation closes the pipe/bridge; invalid or
+unconfirmed result stops the adapter without automatic prompt replay.
+A final successful result plus process exit is required for success.
+Shared streamJob now emits its final completion frame only after
+confirmed owned-job release; on failure the receipt remains recoverable.
+This strengthens AGY and Pi as well.
+
+This is a restricted CLI plus MCP shell adapter, NOT transparent
+replacement of Claude's built-in Bash, a full interactive TUI,
+conversation resume, or OS-level security containment. Built-in file
+tools use the actual FUSE workspace; Claude restricted mode may
+permit access to its own files, and managed policy still applies.
+Init stream observation is not a pre-prompt sandbox proof. Unexpected
+tools/servers stop the adapter; only the authority shell bridge is
+gated before init observation. Same-UID processes are trusted.
+No claim that other Claude modes or versions work. The actual Mac
+installation reports Claude Code 2.1.332 and its --help advertises
+restricted, strict-mcp-config, no-session-persistence and tools flags.
+AWS PATH check did not find Claude or Codex. Real compatible
+installation and authorized account are prerequisites for acceptance.
+Reference: https://code.claude.com/docs/en/cli-reference .
+Final Windows AMD64, Darwin ARM64, Linux ARM64 CLI and Linux ARM64
+helper compiled at shared tree 219de8d3. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-1206Z/claude-final-build.log`.
+Scoped source review and compile fallback; independent review unavailable.
+No inference, deployment, functional test or soak performed.

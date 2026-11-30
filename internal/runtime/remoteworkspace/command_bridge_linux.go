@@ -42,6 +42,7 @@ type NativeCommandBridge struct {
 	pty                       *AuthorityPTYHost
 	ownsPTY                   bool
 	directShell               bool
+	directGate                <-chan struct{}
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	mu                        sync.Mutex
@@ -124,7 +125,10 @@ func startDirectShellBridge(ctx context.Context, root string, host *AuthorityTer
 	}
 	return newCommandBridge(ctx, root, "", host, nil, true)
 }
-func newCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive *AuthorityPTYHost, direct bool) (*NativeCommandBridge, error) {
+func newCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive *AuthorityPTYHost, direct bool, gates ...<-chan struct{}) (*NativeCommandBridge, error) {
+	if len(gates) > 1 || (len(gates) > 0 && !direct) {
+		return nil, errors.New("invalid direct shell gate")
+	}
 	dir, err := os.MkdirTemp("/tmp", "aih-cmd-")
 	if err != nil {
 		return nil, err
@@ -143,6 +147,9 @@ func newCommandBridge(ctx context.Context, root, binary string, host *AuthorityT
 	lifetime, cancel := context.WithCancel(ctx)
 	b := &NativeCommandBridge{root: filepath.Clean(root), binary: binary, dir: dir, socket: sock, listener: listener, host: host, ctx: lifetime, cancel: cancel, tickets: make(map[string]bridgeTicket), directShell: direct}
 	b.pty = interactive
+	if len(gates) == 1 {
+		b.directGate = gates[0]
+	}
 	b.wg.Add(1)
 	go b.serve()
 	return b, nil
@@ -276,6 +283,21 @@ func (b *NativeCommandBridge) streamShell(ctx context.Context, c *net.UnixConn, 
 		fail()
 		return
 	}
+	if b.directGate != nil {
+		select {
+		case <-b.directGate:
+		case <-ctx.Done():
+			fail()
+			return
+		case <-time.After(5 * time.Second):
+			fail()
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		fail()
+		return
+	}
 	b.streamJob(ctx, c, func() (string, error) {
 		return b.host.Start(ctx, ExecSpec{Target: TargetAuthority, Executable: r.Shell, Args: []string{"-c", r.Command}, Cwd: r.Cwd, TimeoutMS: r.TimeoutMS}, nil)
 	})
@@ -293,11 +315,18 @@ func (b *NativeCommandBridge) streamJob(ctx context.Context, c *net.UnixConn, la
 		fail("authority command rejected or launch failed (" + p.ErrorCode(err) + ")")
 		return
 	}
-	defer func() {
+	released := false
+	release := func() error {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_ = b.host.Release(cleanup, id)
+		return b.host.Release(cleanup, id)
+	}
+	defer func() {
+		if !released {
+			_ = release()
+		}
 	}()
+	var terminal *bridgeStreamFrame
 	var total int
 	dropped := false
 	err = b.host.Stream(ctx, id, func(f JobFrame) error {
@@ -321,11 +350,31 @@ func (b *NativeCommandBridge) streamJob(ctx context.Context, c *net.UnixConn, la
 		if len(frame.Stdout) == 0 && len(frame.Stderr) == 0 && !frame.Dropped && !frame.Done {
 			return nil
 		}
+		if frame.Done {
+			// Deliver output immediately, but defer terminal proof until
+			// the exact owned job has been released.
+			final := frame
+			final.Stdout, final.Stderr = nil, nil
+			terminal = &final
+			frame.Done = false
+			frame.Error = ""
+			frame.ExitCode = 0
+			if len(frame.Stdout) == 0 && len(frame.Stderr) == 0 && !frame.Dropped {
+				return nil
+			}
+		}
 		return send(frame)
 	})
-	if err != nil {
+	if err != nil || terminal == nil {
 		fail("authority command stream interrupted or output limit exceeded")
+		return
 	}
+	if err = release(); err != nil {
+		fail("authority termination or ownership release unconfirmed")
+		return
+	}
+	released = true
+	_ = send(*terminal)
 }
 func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bridgeResponse {
 	deny := func(reason string) bridgeResponse { return bridgeResponse{Error: reason, ExitCode: 1} }

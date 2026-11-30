@@ -750,3 +750,33 @@ in shared tree, evidence
 No actual workspace markers installed, no functional tests, no deployment
 or soak restart. Independent reviewer unavailable; scoped self-review and
 compilation fallback recorded.
+
+### 2026-11-30 — NTFS replacement phase evidence
+
+Added a bounded append-only namespace_phases table, recording four ordered
+observations for NTFS replacement: retain_started, retained,
+publish_started, published. Only an active rename intent can append the
+next phase; acknowledged or terminal operations cannot. SQLite FULL
+synchronous commit precedes the next namespace side effect. The final
+publication observation additionally verifies the source identity and
+metadata and the retained original object. A cancellation or conflict
+after retention remains unresolved; neither a started marker nor a
+completed observation automatically authorizes replay or rollback.
+Nonreplacement rename still uses no-replace publication.
+The original transaction intent and final outcome remain authoritative.
+
+Offline `workspace recovery phases --root DIR --state-dir DIR
+--workspace-id ID --operation-id UUID` returns both the original outcome
+and phase records, including for completed operations. Pending recovery
+observations now include the phase ledger in the evidence digest.
+No POSIX atomic exchange or linearizable compare-and-swap is claimed:
+the two NTFS namespace moves can be externally visible between phases.
+The old object stays pinned/retained and a competing destination is never
+overwritten by the publication call. Directory flush support remains a
+strict runtime release gate; no fallback reports a failed flush as success.
+
+Build-only CLI darwin/arm64, linux/arm64, windows/amd64 passed; hashes and
+log at `.test-artifacts/remote-workspace-v2/implementation-20261130-0711Z/namespace-build.log`.
+Scoped source review and compilation fallback, no independent reviewer.
+No functional acceptance, marker installation, production deployment,
+or soak restart.

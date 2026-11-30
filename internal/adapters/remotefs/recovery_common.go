@@ -21,12 +21,13 @@ type Observation struct {
 	RangeBytes    int              `json:"rangeBytes,omitempty"`
 }
 type PendingMutation struct {
-	Quarantine        *Observation    `json:"quarantine,omitempty"`
-	Outcome           journal.Outcome `json:"outcome"`
-	Source            Observation     `json:"source"`
-	Destination       *Observation    `json:"destination,omitempty"`
-	RangeMatches      bool            `json:"rangeMatches"`
-	ObservationSHA256 string          `json:"observationSha256,omitempty"`
+	Quarantine        *Observation             `json:"quarantine,omitempty"`
+	Phases            []journal.NamespacePhase `json:"phases,omitempty"`
+	Outcome           journal.Outcome          `json:"outcome"`
+	Source            Observation              `json:"source"`
+	Destination       *Observation             `json:"destination,omitempty"`
+	RangeMatches      bool                     `json:"rangeMatches"`
+	ObservationSHA256 string                   `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
 	RequiresReconciliation bool `json:"requiresReconciliation"`
 }
@@ -52,6 +53,13 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			return nil, err
 		}
 		ob := PendingMutation{Outcome: item, RequiresReconciliation: true}
+		if item.Operation == p.MutationRename {
+			phases, e := m.log.NamespacePhases(ctx, item.ID)
+			if e != nil {
+				return nil, e
+			}
+			ob.Phases = phases
+		}
 		var e recoveryEvidence
 		if (item.Operation == retainedRestore || item.Operation == retainedPurge) && json.Unmarshal(item.Evidence, &e) == nil && validUUID(e.RetainedID) {
 			ob.Source = m.observeRetained(e.RetainedID)
@@ -130,4 +138,30 @@ func (m *Mutator) InspectReconciliations(ctx context.Context, after string, limi
 		return journal.ReconciliationPage{}, errors.New("close write descriptors before reconciliation audit")
 	}
 	return m.log.Reconciliations(ctx, after, limit)
+}
+
+// InspectNamespacePhases reads immutable phase evidence for both terminal
+// and unresolved mutations. It never asserts that a crash-side effect
+// occurred just because a "started" marker is present.
+func (m *Mutator) InspectNamespacePhases(ctx context.Context, id string) (journal.NamespaceAudit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.rootValid() || m.log == nil {
+		return journal.NamespaceAudit{}, stale()
+	}
+	if len(m.writers) != 0 {
+		return journal.NamespaceAudit{}, errors.New("close active descriptors before namespace audit")
+	}
+	if !validUUID(id) {
+		return journal.NamespaceAudit{}, errors.New("invalid operation UUID")
+	}
+	out, err := m.log.Get(ctx, id)
+	if err != nil {
+		return journal.NamespaceAudit{}, err
+	}
+	phases, err := m.log.NamespacePhases(ctx, id)
+	if err != nil {
+		return journal.NamespaceAudit{}, err
+	}
+	return journal.NamespaceAudit{Outcome: out, Phases: phases}, nil
 }

@@ -16,7 +16,7 @@ import (
 )
 
 func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = "aih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
+	const usage = "aih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, usage)
 		return nil
@@ -25,7 +25,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "retained" {
 		return runWorkspaceRetained(ctx, args[1:], runtime)
 	}
-	if action != "inspect" && action != "ack" && action != "audit" {
+	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -51,6 +51,12 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "audit" && (*id != "" || *digest != "" || *note != "" || *accept || *limit < 1 || *limit > 256) {
 		return errors.New("invalid reconciliation audit options")
 	}
+	if action == "phases" && (*id == "" || *digest != "" || *note != "" || *accept) {
+		return errors.New("namespace audit requires operation UUID only")
+	}
+	if action == "inspect" && (*id != "" || *digest != "" || *note != "" || *accept) {
+		return errors.New("inspect does not accept mutation or acknowledgement options")
+	}
 	if action == "ack" && (!*accept || *id == "" || *digest == "" || *note == "") {
 		return errors.New("explicit acknowledgement, operation ID, observation SHA-256 and note required")
 	}
@@ -63,6 +69,15 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 		return err
 	}
 	defer m.Close()
+	if action == "phases" {
+		out, err := m.InspectNamespacePhases(ctx, *id)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
 	if action == "audit" {
 		out, err := m.InspectReconciliations(ctx, *after, *limit)
 		if err != nil {

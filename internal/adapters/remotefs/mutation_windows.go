@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -253,7 +254,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	case p.MutationCreate, p.MutationMkdir:
 		return m.createWin(r, parent, name)
 	case p.MutationRename, p.MutationUnlink, p.MutationRmdir:
-		return m.namespaceWin(r, parent, name)
+		return m.namespaceWin(ctx, r, parent, name)
 	}
 	f, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
 	if e != nil {
@@ -449,7 +450,7 @@ func (m *Mutator) retainWin(id string, source, parent *os.File, expected p.Mount
 	}
 	return nil
 }
-func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name string) p.MutationResult {
+func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent *winParents, name string) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	options := uint32(windows.FILE_NON_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH)
@@ -530,10 +531,38 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 		if e = m.reserveWinQuarantine(r.ID, oldMD); e != nil {
 			return reject(rejectionCode(e))
 		}
-		// NTFS does not provide POSIX atomic exchange. Retain the exact old
-		// object first, then publish without replacement. A competing publisher
-		// causes an ambiguous result, never destruction of its file.
+		// NTFS does not provide a compare-and-swap atomic exchange. Retain
+		// the old object, then publish without replacement. Persist each
+		// stage separately; a crash does not authorize replay or rollback.
+		if ctx.Err() != nil {
+			return reject(p.CodeRequestTimeout)
+		}
+		if e = m.recordWinNamespacePhase(ctx, r.ID, journal.PhaseRetainStarted, oldMD); e != nil {
+			return reject(p.CodeInternal)
+		}
+		if ctx.Err() != nil {
+			return reject(p.CodeRequestTimeout)
+		}
 		if e = m.retainWin(r.ID, old, dest.parent, oldMD); e != nil {
+			return uncertain()
+		}
+		retained, links, err := winMeta(old)
+		if err != nil || links != 1 || !winSameContent(retained, oldMD) || !m.rootValid() {
+			return uncertain()
+		}
+		if _, err = winLookupAt(dest.parent, dn); !errors.Is(err, fs.ErrNotExist) {
+			return uncertain()
+		}
+		if e = m.recordWinNamespacePhase(ctx, r.ID, journal.PhaseRetained, retained); e != nil {
+			return uncertain()
+		}
+		// Recheck the original source and destination before recording the
+		// publish barrier. A competing publisher is never replaced.
+		src, links, err := winMeta(source)
+		if err != nil || links != 1 || src != md || ctx.Err() != nil || !m.rootValid() {
+			return uncertain()
+		}
+		if e = m.recordWinNamespacePhase(ctx, r.ID, journal.PhasePublishStarted, src); e != nil {
 			return uncertain()
 		}
 	} else {
@@ -543,7 +572,16 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 			return reject(rejectionCode(e))
 		}
 	}
+	if ctx.Err() != nil || !m.rootValid() {
+		if r.DestinationExpected != nil {
+			return uncertain()
+		}
+		return reject(p.CodeRequestTimeout)
+	}
 	if e = winRename(source, dest.parent, dn); e != nil {
+		if r.DestinationExpected == nil && errors.Is(e, fs.ErrExist) {
+			return reject(p.CodeVersionConflict)
+		}
 		return uncertain()
 	}
 	if e = errors.Join(source.Sync(), flushWinDir(parent.parent), flushWinDir(dest.parent)); e != nil {
@@ -556,8 +594,17 @@ func (m *Mutator) namespaceWin(r p.MutationRequest, parent *winParents, name str
 		return uncertain()
 	}
 	current, e := winLookupAt(dest.parent, dn)
-	if e != nil || current.Identity != md.Identity || current.Size != md.Size || !m.rootValid() {
+	if e != nil || !winSameContent(current, md) || !m.rootValid() {
 		return uncertain()
+	}
+	if r.DestinationExpected != nil {
+		retained, e := winLookupAt(m.quarantine.file, r.ID)
+		if e != nil || !winSameContent(retained, *r.DestinationExpected) {
+			return uncertain()
+		}
+		if e = m.recordWinNamespacePhase(ctx, r.ID, journal.PhasePublished, current); e != nil {
+			return uncertain()
+		}
 	}
 	out := result(r, journal.Committed, "")
 	out.Metadata = &current
@@ -592,4 +639,13 @@ func (m *Mutator) ResetSession() error {
 		m.poisoned = true
 	}
 	return err
+}
+
+// Preserve a stage observation even after a request timeout, but never
+// keep a cancelled request alive indefinitely. The enclosing intent
+// remains the only authority to determine terminal outcome.
+func (m *Mutator) recordWinNamespacePhase(ctx context.Context, id string, phase journal.NamespacePhaseName, md p.MountMetadata) error {
+	budget, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return m.log.RecordNamespacePhase(budget, id, phase, md)
 }

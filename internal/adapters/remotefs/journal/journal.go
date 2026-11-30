@@ -154,6 +154,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE INDEX IF NOT EXISTS operations_state ON operations(state)",
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operation_reconciliation (id TEXT PRIMARY KEY, prior_state TEXT NOT NULL, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, acknowledged_ns INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS namespace_phases (id TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq BETWEEN 1 AND 4), phase TEXT NOT NULL, observation BLOB NOT NULL, recorded_ns INTEGER NOT NULL, PRIMARY KEY(id,seq))",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
 			tx.Rollback()

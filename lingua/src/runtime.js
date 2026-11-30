@@ -1,7 +1,7 @@
 /* Production bindings for the shared Lingua V2 visual surface. */
 (() => {
   const transport=window.LinguaTransport;
-  let activeController=null, catalog=[], ready=false, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
+  let activeController=null, catalog=[], ready=false, serverSettings=null, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
   const quickTargets={'简体中文':'zh-Hans','繁體中文':'zh-Hant',English:'en','日本語':'ja','한국어':'ko','Français':'fr',Deutsch:'de','Español':'es'};
   async function syncQuick(){
     if(!transport.native)return null;
@@ -14,14 +14,17 @@
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
   const selectedModel=()=>catalog.find(p=>p.name===S.model);
   const defaultModel=()=>selectedModel()||S.routes.map(name=>catalog.find(p=>p.name===name)).find(Boolean)||catalog[0];
-  const actualRoutes=()=>{const p=defaultModel();return p?[{model:p.model}]:[];};
+  const actualRoutes=()=>{if(transport.managed())return [];const p=defaultModel();return p?[{model:p.model}]:[];};
   const connectionState=(label,online)=>{
     ready=online;const slot=document.querySelector('.service-mini');
     slot.innerHTML='<i class="dot '+(online?'':'gray')+'"></i><button class="textlink" data-lingua-click="openConnection()">'+esc(label)+'</button>';
   };
   function openConnection(){
+    if(transport.managed()){
+      modal('WebUI 授权连接','<div class="connection-form"><p>已复用当前管理中心授权，无需重复输入 API Key。</p><p class="muted small">自动模型使用 Server 已保存的翻译路由；推理凭据留在服务端。授权失效时请返回管理中心处理。</p><a class="btn" href="/ui/studio/translation">管理模型与 Provider</a><p id="connectionStatus" role="status" class="muted small"></p></div>',button('重新验证','refreshCatalog()','refresh','primary'));return;
+    }
     const isWeb=!transport.native&&!transport.extension&&/^https?:$/.test(location.protocol);
-    modal('连接翻译 API','<div class="connection-form"><label for="serverAddress">API Base URL</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint()+'/v1')+'" '+(isWeb?'readonly':'')+'><label for="serverKey">API Key</label><input id="serverKey" type="password" class="field" autocomplete="off" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入普通 API Key')+'"><p class="muted small">使用普通推理 API Key，按其模型权限与额度调用。'+(transport.extension?'密钥仅保存在当前浏览器扩展本地。':'密钥仅保留在当前会话。')+'</p><p class="muted small" id="connectionStatus" role="status"></p></div>',button('验证连接','saveConnection()','plug','primary'));
+    modal('连接翻译 API','<div class="connection-form"><label for="serverAddress">API Base URL</label><input id="serverAddress" class="field" type="url" value="'+esc(transport.endpoint()+'/v1')+'" '+(isWeb?'readonly':'')+'><label for="serverKey">API Key</label><input id="serverKey" type="password" class="field" autocomplete="off" placeholder="'+(transport.hasKey()?'已配置 · 留空保留':'输入普通 API Key')+'"><p class="muted small">使用普通推理 API Key，按其模型权限与额度调用。'+(transport.extension?'密钥仅保存在当前浏览器扩展本地。':isWeb?'密钥保留在当前浏览器标签页会话，刷新无需重填。':'密钥仅保留在当前会话。')+'</p><p class="muted small" id="connectionStatus" role="status"></p></div>',button('验证连接','saveConnection()','plug','primary'));
   }
   async function saveConnection(){
     const status=$('connectionStatus'),buttonEl=document.querySelector('#overlay [data-lingua-click="saveConnection()"]');
@@ -48,15 +51,16 @@
       try{
         const models=await transport.request('models');
         if(!current())return;
-        catalog=models.models.map(m=>({name:JSON.stringify([m.id,'']),label:m.providerLabel||'API',model:m.id,provider:'',type:'OpenAI-compatible API',url:transport.endpoint(),on:true}));
+        serverSettings=models.settings||null;
+        catalog=(models.models||[]).map(m=>({name:JSON.stringify([m.id,m.provider||'']),label:m.providerLabel||'API',model:m.id,provider:m.provider||'',type:transport.managed()?'AIH Server':'OpenAI-compatible API',url:transport.endpoint(),on:true}));
         S.providers=catalog;
         // Migrate older provider-qualified model names by ID, not provider credentials.
-        const remap=name=>{if(catalog.some(p=>p.name===name))return name;try{const id=JSON.parse(name)[0];return catalog.find(p=>p.model===id)?.name||'';}catch{return '';}};
+        const remap=name=>{if(name==='auto')return 'auto';if(catalog.some(p=>p.name===name))return name;try{const id=JSON.parse(name)[0];return catalog.find(p=>p.model===id)?.name||'';}catch{return '';}};
         S.model=remap(S.model)||'auto';S.routes=[...new Set(S.routes.map(remap).filter(Boolean))];
-        if(!catalog.length)throw Error('API Key 没有可用的文本对话模型');
-        await transport.setModel(defaultModel().model);
+        if(!catalog.length&&!transport.managed())throw Error('API Key 没有可用的文本对话模型');
+        if(defaultModel())await transport.setModel(defaultModel().model);
         if(!current())return;
-        connectionState('API 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
+        connectionState(transport.managed()?'WebUI 已授权':'API 已连接',true);if(transport.native)void syncQuick();if(['translate','providers','extension','selection'].includes(page))render();
         if(show)toast('已读取 '+catalog.length+' 个可用模型');
       }catch(error){if(!current())return;catalog=[];S.providers=[];connectionState('连接失败 · 点击配置',false);if(transport.native)void syncQuick();const message='连接失败：'+String(error?.message||error);if($('connectionStatus'))$('connectionStatus').textContent=message;if(show)toast(message);if(['translate','providers','extension','selection'].includes(page))render();}
     })();
@@ -85,13 +89,13 @@
     activeController=controller;busy=true;out='';resultNote='正在准备…';render();
     const from=S.source,to=S.target, model=selectedModel(), routes=actualRoutes();
     const glossary=S.glossary.filter(t=>t.on&&(t.lang==='所有语言'||t.lang===lname(from)+' → '+lname(to)||from==='auto'&&t.lang.endsWith(' → '+lname(to)))).map(t=>({source:t.src,target:t.out}));
-    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',operation:'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
+    const req={text:src,source:languageCode(from),target:languageCode(to),targetPolicy:'explicit',operation:transport.managed()&&S.managedMode==='batch'?'batch':'selection',glossary,...(S.style==='商务正式'?{formality:'formal'}:{}),...(model?{model:model.model,provider:model.provider}:routes.length?{routes}:{} )};
     let completed=false,actualFrom=from,actualTo=to,frame=0,streamError=null;
     const repaint=()=>{if(frame)return;frame=requestAnimationFrame(()=>{frame=0;if(id===translationId)renderOutput();});};
     try{
       await transport.stream(req,controller.signal,event=>{
         if(id!==translationId||controller.signal.aborted)return;
-        if(event.type==='start'){actualFrom=displayCode(event.from);actualTo=displayCode(event.to);resultNote='正在生成…';repaint();}
+        if(event.type==='start'){actualFrom=displayCode(event.from);actualTo=displayCode(event.to);resultNote=req.operation==='batch'?'正在等待完整译文…':'正在生成…';repaint();}
         else if(event.type==='delta'){out+=String(event.content||'');repaint();}
         else if(event.type==='done'){completed=true;out=String(event.text||out);resultNote='翻译完成';}
         else if(event.type==='error'){out=String(event.partialText||out);streamError=event.message||'翻译失败';}
@@ -117,9 +121,15 @@
   function routeLabel(name){const m=catalog.find(p=>p.name===name);return m?m.model+' · '+m.label:name;}
   originalViews.translate=()=>{
     const view=translateView().replace('p.name', 'p.name');
-    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto',defaultModel()?'默认 · '+defaultModel().model:'连接 API 后选择模型'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>').replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
+    const modeControl=transport.managed()?'<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>':'';
+
+    return view.replace(/<select class="modelselect" aria-label="翻译模型"[^>]*>[\s\S]*?<\/select>/, '<select class="modelselect" aria-label="翻译模型" data-lingua-change="set(\'model\',this.value)">'+options([['auto',transport.managed()?'Server 自动路由':defaultModel()?'默认 · '+defaultModel().model:'连接 API 后选择模型'],...catalog.map(p=>[p.name,p.model+' · '+p.label])],S.model)+'</select>'+modeControl).replace('</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>','</div><span class="small muted">'+(out?out.length+' 字符':'')+'</span></div></div></div>');
   };
-  originalViews.providers=()=>head('INTEGRATION / MODELS','模型服务','使用普通 API Key 访问模型；服务商与账号配置由服务端管理。','<div class="flex">'+button('刷新模型','refreshCatalog()','refresh')+button('连接 API','openConnection()','plug','primary')+'</div>')+
+  originalViews.providers=()=>transport.managed()?head('INTEGRATION / MODELS','模型与路由','复用当前 WebUI 授权，Provider 密钥留在 Server。','<a class="btn primary" href="/ui/studio/translation">管理服务商与路由</a>')+
+    '<section class="card settingcard">'+row('连接','使用当前 WebUI 的授权会话，无需普通 API Key。','<span class="tag neutral">'+(ready?'已授权':'等待验证')+'</span>')+
+    row('翻译方式','实时流式使用流式路由；完整结果允许使用非流式 Provider。','<select class="field" aria-label="翻译方式" data-lingua-change="set(&#39;managedMode&#39;,this.value)">'+options([['stream','实时流式'],['batch','完整结果']],S.managedMode||'stream')+'</select>')+
+    row('服务端路由','自动模型使用已保存的路由；手动选择模型会覆盖自动路由。','<span class="muted">'+esc(String(serverSettings?.routes?.filter(r=>r.enabled).length||0))+' 条已启用</span>')+'</section>':
+    head('INTEGRATION / MODELS','模型服务','使用普通 API Key 访问模型；服务商与账号配置由服务端管理。','<div class="flex">'+button('刷新模型','refreshCatalog()','refresh')+button('连接 API','openConnection()','plug','primary')+'</div>')+
     '<section class="card settingcard api-overview"><div class="settingtitle"><h3>推理连接</h3><p>OpenAI 兼容协议 · /v1/models · /v1/chat/completions</p></div>'+
     row('服务地址','当前 API Base URL','<span class="api-endpoint">'+esc(transport.endpoint()+'/v1')+'</span>')+
     row('认证状态',ready?'API Key 已验证 · '+catalog.length+' 个文本模型':transport.hasKey()?'尚未通过验证':'尚未配置 API Key',button(ready?'修改连接':'配置 API Key','openConnection()','plug'))+
@@ -132,7 +142,7 @@
   function downloadResult(){if(!out)return toast('暂无译文');const link=document.createElement('a'),url=URL.createObjectURL(new Blob([S.format==='双语对照'?src+'\n\n'+out:out],{type:'text/plain;charset=utf-8'}));link.href=url;link.download='lingua-translation.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1500);}
   connectExtension=openExtension;
   const prevSettings=originalViews.settings;
-  originalViews.settings=()=>prevSettings()+sc('服务连接','使用普通 API Key 调用标准推理接口。',row('API 连接',ready?'已连接':'未连接',button('配置 API Key','openConnection()','plug')));
+  originalViews.settings=()=>prevSettings()+sc('服务连接',transport.managed()?'复用 WebUI 已授权服务。':'使用普通 API Key 调用标准推理接口。',row('服务连接',ready?'已连接':'未连接',button(transport.managed()?'查看授权':'配置 API Key','openConnection()','plug')));
   const oldView=originalViews.translate;
   originalViews.translate=()=>oldView().replace('<span class="key">Ctrl Enter</span>',button('导出译文','downloadResult()','download')+'<span class="key">Ctrl Enter</span>');
   const oldShowFile=showFile;
@@ -163,12 +173,13 @@
       const control=row.querySelector('[data-lingua-click]');if(/cfg\('(autostart|tray)'/.test(control?.getAttribute('data-lingua-click')||'')){control.disabled=true;row.querySelector('small')?.append(' · 尚未实现系统注册');}
     });
   };
+  if(!transport.native){document.documentElement.dataset.browser='true';}
   if(transport.native){
     document.documentElement.dataset.native='true';
     platformChoice='auto';
     // Browser-only preview controls must not intercept any native window events.
-    document.querySelector('.windowbar').hidden=true;
-    $('windowRecovery').hidden=true;
+    document.querySelector('.windowbar')?.remove();
+    $('windowRecovery')?.remove();
     windowAction=()=>{};
   }
   let upgradeInProgress=false;
@@ -185,7 +196,8 @@
   }
   async function boot(){
     try{await transport.init();if(transport.extension){const saved=await chrome.storage.local.get('linguaPreferences');const prefs=saved.linguaPreferences;if(prefs){S.config={...defaults.config,...prefs.config};S.rules=Array.isArray(prefs.rules)?prefs.rules:[];S.glossary=Array.isArray(prefs.glossary)?prefs.glossary:[];S.theme=prefs.theme||S.theme;motionChoice=prefs.motion||motionChoice;}}}catch(e){toast('初始化失败：'+e.message);}
-    let firstPage=transport.extension?(location.hash==='#selection'?'selection':location.hash==='#translate'?'translate':'extension'):'translate';
+    if(transport.managed()){S.model='auto';S.routes=[];}
+    let firstPage=transport.extension?(location.hash==='#selection'?'selection':location.hash==='#translate'?'translate':'extension'):location.hash==='#extension'?'extension':'translate';
     if(transport.native){
       try{const draft=await transport.invoke('take_upgrade_draft');if(draft){
         src=typeof draft.source==='string'?draft.source:'';
@@ -204,6 +216,7 @@
     if(transport.native)void syncQuick();
     await refresh();
   }
+  if(transport.web){window.addEventListener('storage',e=>{if(['aih:control-plane-profiles:v1','aih:active-control-plane-profile:v1'].includes(e.key)){if(busy)cancel(false);void transport.init().then(()=>{catalog=[];S.model='auto';connectionState('正在连接…',false);return refresh();});}});}
   window.LinguaRuntime={translate,cancel,openConnection,saveConnection,refresh,configChanged,openExtension,clearCache,downloadResult,persist:configChanged,prepareUpgrade,quickUnavailable:()=>toast("浮窗渲染超时，请重新触发或使用工作台"),syncQuick,quickStatus:()=>quickStatus,isReady:()=>ready};
   if(transport.extension)chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.linguaPreferences?.newValue){const p=changes.linguaPreferences.newValue;S.config={...defaults.config,...p.config};S.rules=Array.isArray(p.rules)?p.rules:[];S.glossary=Array.isArray(p.glossary)?p.glossary:[];if(['selection','extension'].includes(page))render();}});
   window.addEventListener('online',()=>{if(!ready)void refresh();});

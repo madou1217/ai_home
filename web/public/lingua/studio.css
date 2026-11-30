@@ -76,3 +76,9 @@ button:not(:disabled):active,[role=button]:active{transform:scale(.97);transitio
 :root[data-native=true] .card{box-shadow:0 1px 3px #18264b05}
 :root.dark[data-native=true] .card{box-shadow:none}
 @media(max-width:760px){:root[data-native=true] .sidebar{padding:8px 5px}:root[data-native=true] .nav{padding:8px 0}:root[data-native=true] .content{padding:15px 12px}:root[data-native=true] .topbar{padding:0 12px}}
+
+/* Browser surfaces are pages, never simulated desktop windows. */
+:root[data-browser=true]{--chrome:0px}
+:root[data-browser=true] .app{height:100dvh;width:100%;margin:0;border:0;border-radius:0;box-shadow:none;transform:none;opacity:1}
+:root[data-browser=true] .topbar{height:52px}
+:root[data-browser=true] .sidebar,:root[data-browser=true] .content{min-height:0}

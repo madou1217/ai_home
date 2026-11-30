@@ -28,7 +28,7 @@ import Reveal from '@/components/ui/Reveal';
 import SectionCard from '@/components/ui/SectionCard';
 import { SettingRow, SettingSection } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
-import { translationAPI } from '@/services/api';
+import { translationAPI, resolveActiveServer } from '@/services/api';
 import type { TranslationDetectionResponse, TranslationRoutePreference, TranslationProviderOption } from '@/types';
 import {
   AUTO_LANGUAGE,
@@ -67,6 +67,11 @@ import styles from './translation.module.css';
 import SystemTranslationControl from './SystemTranslationControl';
 import TranslationProviderSettings, { type TranslationProviderFeedback } from './TranslationProviderSettings';
 
+function openLingua(section = '') {
+  const target=resolveActiveServer();
+  const query=target.serverId?'?server='+encodeURIComponent(target.serverId):'';
+  window.open('/ui/lingua/'+query+section,'_blank','noopener,noreferrer');
+}
 const CONFIDENCE_LABEL: Record<string, string> = {
   high: '高置信',
   medium: '中置信',
@@ -133,7 +138,7 @@ function TranslationRoutesSection({
   return (
     <SettingSection
       title="翻译路由"
-      description="按顺序尝试已启用的路由，每条可限定适用场景。"
+      description="Server 执行已启用的路由；非流式 Provider 仅用于完整结果（批量），浏览器扩展直连 API 时不继承此配置。"
       status={<SettingStatusTag status={routes.length ? 'applied' : 'unset'} label={routes.length ? `已设定 ${routes.length} 条` : '未设定'} compact />}
       extra={(
         <Button appVariant="secondary" icon={<PlusOutlined />} onClick={onAdd}>
@@ -366,6 +371,7 @@ export default function TranslationWorkspace() {
   const sourceInputRef = useRef<TextAreaRef>(null);
 
   const [text, setText] = useState('');
+  const [deliveryMode, setDeliveryMode] = useState<'selection'|'batch'>('selection');
   const [source, setSource] = useState(AUTO_LANGUAGE);
   const [target, setTarget] = useState('zh-Hans');
   const [modelValue, setModelValue] = useState('');
@@ -673,11 +679,12 @@ export default function TranslationWorkspace() {
         source,
         target: intent.target,
         targetPolicy: policy,
+        operation: deliveryMode,
         ...(requestRoutes.length ? { routes: requestRoutes } : { model: selection.model, provider: selection.provider }),
       });
       return true;
     },
-    [bootstrap, languages, requestRoutes, selection.model, selection.provider, source, stream, target, text],
+    [bootstrap, languages, requestRoutes, selection.model, selection.provider, source, stream, target, text, deliveryMode],
   );
 
   const handleTranslate = useCallback(async (policyOverride?: TranslationTargetPolicy) => {
@@ -839,7 +846,7 @@ export default function TranslationWorkspace() {
       title="Lingua 翻译中心"
       code="TRANSLATE"
       subTitle="文本翻译、模型路由与系统服务管理。网页与段落翻译由 Lingua 扩展统一执行。"
-      extra={<Button appVariant="secondary" onClick={() => window.open('/ui/lingua/', '_blank', 'noopener,noreferrer')}>打开 Lingua</Button>}
+      extra={<Button appVariant="secondary" onClick={() => openLingua()}>打开 Lingua</Button>}
     >
       <div className={styles.workspace}>
         {status === 'loading' ? (
@@ -896,6 +903,8 @@ export default function TranslationWorkspace() {
             </div>
           </div>
           <div className={styles.heroMeta}>
+            <Select size="small" aria-label="翻译交付方式" value={deliveryMode} options={[{value:'selection',label:'实时流式'},{value:'batch',label:'完整结果'}]} onChange={value=>{intentSequence.current++;setDetecting(false);stream.reset();setDeliveryMode(value);}} />
+
             <span className={styles.metaReadout} role="status">
               识别：{detectedStatus}
             </span>
@@ -1015,12 +1024,12 @@ export default function TranslationWorkspace() {
                 </div>
               ) : feedback.active ? (
                 <div className={styles.waitingState} role="status" aria-live="polite">
-                  <span>{feedback.hint}</span>
+                  <span>{deliveryMode==='batch'?'等待服务商返回完整译文，可随时停止':feedback.hint}</span>
                 </div>
               ) : (
                 <div className={styles.outputEmpty}>
                   <strong>等待翻译内容</strong>
-                  <span>在左侧输入原文后开始翻译，译文会流式显示在这里。</span>
+                  <span>在左侧输入原文后开始翻译，译文会按选定交付方式显示。</span>
                   <Button appVariant="secondary" size="small" onClick={handleTryQuickExample}>
                     填入示例文本
                   </Button>
@@ -1093,8 +1102,8 @@ export default function TranslationWorkspace() {
           <div className={styles.clientTile}>
             <strong>浏览器扩展</strong>
             <span>网页流式翻译、Ctrl + 左键段落翻译、译文缓存与原文切换。</span>
-            <Button appVariant="secondary" onClick={() => window.open('/ui/lingua/', '_blank', 'noopener,noreferrer')}>安装与连接指南</Button>
-            <small>独立使用普通 API Key；不读取 WebUI 管理密钥。</small>
+            <Button appVariant="secondary" onClick={() => openLingua('#extension')}>安装与连接指南</Button>
+            <small>扩展独立使用普通 API Key；网页版 Lingua 复用当前 WebUI 授权和 Server 路由。</small>
           </div>
           <div className={styles.clientTile}>
             <strong>系统级翻译</strong>
@@ -1114,7 +1123,7 @@ export default function TranslationWorkspace() {
           <div className={styles.advancedSettingsBody}>
             <SettingSection
               title="常规偏好"
-              description="保存至当前 AIH Server；独立客户端需使用自己的连接与偏好。"
+              description="保存至当前 AIH Server；网页版 Lingua 自动路由复用此设置，独立客户端直连 API 不会自动继承。"
               className={styles.generalSettingsSection}
             >
               <SettingRow

@@ -11,9 +11,9 @@
     if ((m=/^windowAction\('(min|max|close)'\)$/.exec(action))) return windowAction(m[1]);
     if ((m=/^(changePlatform|changeMotion)\(this.value\)$/.exec(action))) return (m[1]==='changePlatform'?changePlatform:changeMotion)(el.value);
     if ((m=/^set\('(format|extTab)','([^']+)'\);render\(\)$/.exec(action))) {set(m[1],m[2]);return render();}
-    if ((m=/^set\('(style|source|target|model|prompt|theme)',this.value\)(;applyTheme\(\))?$/.exec(action))) {
-      if (busy && ['source','target','model'].includes(m[1])) cancelTranslation(false);
-      set(m[1],el.value);if(m[1]==='theme')applyTheme();if(['source','target','model'].includes(m[1]))render();return;
+    if ((m=/^set\('(style|source|target|model|prompt|theme|managedMode)',this.value\)(;applyTheme\(\))?$/.exec(action))) {
+      if (busy && ['source','target','model','managedMode'].includes(m[1])) cancelTranslation(false);
+      set(m[1],el.value);if(m[1]==='theme')applyTheme();if(['source','target','model','managedMode'].includes(m[1]))render();return;
     }
     if (action.startsWith('src=this.value;')) {src=el.value;$('count').textContent=Array.from(src).length+' 字符';if(busy)cancelTranslation();return;}
     if (action==='searchHistory=this.value;renderHistoryList()'){searchHistory=el.value;return renderHistoryList();}

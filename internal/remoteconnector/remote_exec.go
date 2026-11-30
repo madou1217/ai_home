@@ -6,7 +6,7 @@ const (
 	CodeRemoteExecUnresolved = "remote_exec_unresolved"
 )
 
-// RemoteExecStartRequest is an explicit Mac-targeted argv invocation. It is
+// RemoteExecStartRequest is an explicit workspace-authority argv invocation. It is
 // never interpreted as a shell command. Request ID persists across retries.
 type RemoteExecStartRequest struct {
 	ID         string   `json:"id"`

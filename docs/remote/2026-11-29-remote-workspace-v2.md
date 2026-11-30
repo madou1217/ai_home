@@ -1262,3 +1262,33 @@ passed at shared tree e7c6d077. Evidence:
 `.test-artifacts/remote-workspace-v2/implementation-20261130-0937Z/enrollment-recovery-build.log`.
 Scoped self-review and compile only; independent review unavailable.
 No actual enrollment, credential change, deployment, runtime or soak test.
+
+### 2026-11-30 — provider/harness-neutral workspace composition
+
+Product scope clarification: AGY is one adapter, not the architecture
+or definition of completion. The workspace authority and native mount
+are independent of provider, model, account, inference protocol and
+agent process. Extract a leaf terminal contract
+`internal/contracts/workspaceexec` (spec/output/exit/host); existing ACP
+names are aliases. `AuthorityTerminalHost` owns structured execution,
+approval and scoped job state, with explicit `TargetAuthority` and
+marked path indices for new harness consumers. Preserve legacy
+`MacTerminalHost` and `PrepareMac` compatibility entry points. An
+explicit local target must never be silently routed to an authority.
+No new operating-system capability is granted by renaming.
+
+`OpenNativeWorkspace` owns the recovering FUSE mount, authority command
+host, watch counters and mount liveness context without selecting or
+starting any provider. A trusted harness supervisor must stop its
+agent, then close this workspace; unmount signals its context.
+`StartNativeACP` is now a consumer of this composition, retaining AGY
+account and hook logic at its adapter boundary. New harnesses can use
+the shared host directly without importing AGY types. The AGY hook
+adapter itself remains AGY-specific; no claim of automatic compatibility
+with all agent binaries. Existing platform safety gates still apply.
+
+Build-only Windows AMD64, Darwin ARM64, Linux ARM64 and Linux ARM64
+command helper passed at shared tree 0a516169. Evidence:
+`.test-artifacts/remote-workspace-v2/implementation-20261130-0949Z/provider-neutral-build.log`.
+Scoped self-review and compilation fallback; independent review unavailable.
+No runtime test, production activation or soak.

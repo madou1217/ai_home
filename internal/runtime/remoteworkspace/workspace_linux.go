@@ -1,0 +1,86 @@
+//go:build linux
+
+package remoteworkspace
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/hanwen/go-fuse/v2/fuse"
+	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
+)
+
+type NativeClient interface {
+	RPC
+	remotefsmount.WriteClient
+}
+
+// NativeWorkspaceConfig selects the authority, not a provider, model,
+// account, agent binary or harness. The caller owns provider configuration.
+type NativeWorkspaceConfig struct {
+	Workspace  string
+	Mountpoint string
+	Approve    Approve
+}
+
+// NativeWorkspace is the provider-neutral infrastructure owned by a
+// trusted host supervisor. Do not expose NativeClient or approval callbacks
+// to an agent process. An adapter must stop its agent before calling Close.
+// Context cancellation signals shutdown, and the owner must call Close.
+type NativeWorkspace struct {
+	workspace, root string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	server          *fuse.Server
+	terminals       *AuthorityTerminalHost
+	watch           *remotefsmount.WatchStatus
+	once            sync.Once
+	closeErr        error
+}
+
+func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWorkspaceConfig) (*NativeWorkspace, error) {
+	if ctx == nil || client == nil || cfg.Workspace == "" || !filepath.IsAbs(cfg.Mountpoint) || cfg.Approve == nil {
+		return nil, errors.New("explicit authority, absolute mount and approval broker required")
+	}
+	root, err := filepath.EvalSymlinks(cfg.Mountpoint)
+	if err != nil {
+		return nil, err
+	}
+	root = filepath.Clean(root)
+	lifetime, cancel := context.WithCancel(ctx)
+	watch := &remotefsmount.WatchStatus{}
+	// Construct command admission before mounting; no remote command is
+	// issued at this stage, and no fallback local process host is created.
+	terminals, err := NewAuthorityTerminalHost(root, cfg.Workspace, client, cfg.Approve)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	server, err := remotefsmount.MountManagedRecovering(lifetime, client, cfg.Workspace, root, watch)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, watch: watch}
+	// Unexpected unmount must signal the harness supervisor too.
+	go func() { server.Wait(); cancel() }()
+	return w, nil
+}
+func (w *NativeWorkspace) ID() string                              { return w.workspace }
+func (w *NativeWorkspace) Root() string                            { return w.root }
+func (w *NativeWorkspace) Context() context.Context                { return w.ctx }
+func (w *NativeWorkspace) Terminals() *AuthorityTerminalHost       { return w.terminals }
+func (w *NativeWorkspace) WatchStatus() *remotefsmount.WatchStatus { return w.watch }
+func (w *NativeWorkspace) Close() error {
+	w.once.Do(func() {
+		w.cancel()
+		cleanup, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		w.closeErr = errors.Join(w.closeErr, w.terminals.Close(cleanup))
+		stop()
+		w.closeErr = errors.Join(w.closeErr, w.server.Unmount())
+	})
+	return w.closeErr
+}

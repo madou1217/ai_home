@@ -3,6 +3,8 @@ package acpclient
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/madou1217/ai_home/internal/contracts/workspaceexec"
 )
 
 // EventKind is the small, stable event vocabulary exposed to callers.
@@ -75,33 +77,12 @@ type FileSystem interface {
 	WriteTextFile(ctx context.Context, path, content string) error
 }
 
-type TerminalSpec struct {
-	Command         string
-	Args            []string
-	Cwd             string
-	Env             []string
-	OutputByteLimit *int64
-}
-
-type TerminalOutput struct {
-	Output    string
-	Truncated bool
-	ExitCode  *int64
-	Signal    string
-}
-
-type TerminalExit struct {
-	ExitCode *int64
-	Signal   string
-}
-
-type TerminalHost interface {
-	Create(ctx context.Context, spec TerminalSpec) (string, error)
-	Output(ctx context.Context, terminalID string) (TerminalOutput, error)
-	Wait(ctx context.Context, terminalID string) (TerminalExit, error)
-	Kill(ctx context.Context, terminalID string) error
-	Release(ctx context.Context, terminalID string) error
-}
+// Compatibility aliases: ACP translates the wire protocol to the shared
+// terminal contract. Other harnesses need not import the AGY adapter.
+type TerminalSpec = workspaceexec.TerminalSpec
+type TerminalOutput = workspaceexec.TerminalOutput
+type TerminalExit = workspaceexec.TerminalExit
+type TerminalHost = workspaceexec.TerminalHost
 
 type PermissionBroker interface {
 	Authorize(ctx context.Context, request PermissionRequest) (PermissionDecision, error)

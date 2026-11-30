@@ -1,5 +1,4 @@
-// Package remoteworkspace contains target-aware orchestration for the native
-// AWS agent and its explicitly remote Mac command plane.
+// Package remoteworkspace owns agent-host mounts and explicit workspace\n// authority execution. Provider and harness adapters consume these planes.
 package remoteworkspace
 
 import (
@@ -15,8 +14,9 @@ import (
 type Target string
 
 const (
-	TargetAWS Target = "aws"
-	TargetMac Target = "mac"
+	TargetAWS       Target = "aws"
+	TargetMac       Target = "mac" // legacy explicit Mac adapter target
+	TargetAuthority Target = "authority"
 )
 
 // ExecSpec requires the execution target, mounted cwd, and explicit path
@@ -45,13 +45,22 @@ func relative(root, name string) (string, error) {
 	return rel, nil
 }
 
-// PrepareMac converts only marked absolute mount paths to paths relative to
-// the chosen Mac cwd. All other argv strings remain literal. No shell string
-// is generated, and a request for AWS execution cannot silently run on Mac.
+// PrepareMac retains the historical explicit Mac-target adapter.
 func PrepareMac(root string, s ExecSpec) (p.RemoteExecStartRequest, error) {
+	if s.Target != TargetMac {
+		return p.RemoteExecStartRequest{}, errors.New("explicit Mac target required")
+	}
+	s.Target = TargetAuthority
+	return PrepareAuthority(root, s)
+}
+
+// PrepareAuthority maps marked absolute mount paths relative to the
+// selected authority cwd. No shell string is generated. Local execution
+// requests are never silently routed to the authority.
+func PrepareAuthority(root string, s ExecSpec) (p.RemoteExecStartRequest, error) {
 	var out p.RemoteExecStartRequest
-	if s.Target != TargetMac || !filepath.IsAbs(root) || s.Executable == "" || strings.ContainsAny(s.Executable, "/\\\x00") {
-		return out, errors.New("explicit Mac target, absolute mount and executable name required")
+	if s.Target != TargetAuthority || !filepath.IsAbs(root) || s.Executable == "" || strings.ContainsAny(s.Executable, "/\\\x00") {
+		return out, errors.New("explicit authority target, absolute mount and executable name required")
 	}
 	root = filepath.Clean(root)
 	cwd, err := relative(root, s.Cwd)

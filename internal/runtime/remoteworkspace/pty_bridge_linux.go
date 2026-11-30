@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	"github.com/madou1217/ai_home/internal/contracts/workspaceexec"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/term"
 )
@@ -29,7 +29,7 @@ type PTYRPC interface {
 	PTY(context.Context, string, string, any, any) error
 }
 type macPTYHost struct {
-	host *MacTerminalHost
+	host *AuthorityTerminalHost
 	rpc  PTYRPC
 }
 
@@ -68,7 +68,7 @@ func (h *macPTYHost) call(ctx context.Context, op string, in, out any) error {
 }
 func (h *macPTYHost) open(ctx context.Context, t bridgeTicket, rows, cols uint16) (p.PTYRef, error) {
 	var ref p.PTYRef
-	r, err := h.host.prepare(acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+	r, err := h.host.prepare(workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
 	if err != nil {
 		return ref, err
 	}

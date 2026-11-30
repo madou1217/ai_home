@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	"github.com/madou1217/ai_home/internal/contracts/workspaceexec"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/unix"
 )
@@ -38,7 +38,7 @@ const bridgeStreamLimit = 16 * 1024 * 1024
 type NativeCommandBridge struct {
 	root, binary, dir, socket string
 	listener                  *net.UnixListener
-	host                      *MacTerminalHost
+	host                      *AuthorityTerminalHost
 	pty                       *macPTYHost
 	ctx                       context.Context
 	cancel                    context.CancelFunc
@@ -72,7 +72,7 @@ type bridgeResponse struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-func StartNativeCommandBridge(ctx context.Context, root, binary string, host *MacTerminalHost, interactive ...PTYRPC) (*NativeCommandBridge, error) {
+func StartNativeCommandBridge(ctx context.Context, root, binary string, host *AuthorityTerminalHost, interactive ...PTYRPC) (*NativeCommandBridge, error) {
 	if host == nil || !filepath.IsAbs(root) || !filepath.IsAbs(binary) || len(interactive) > 1 {
 		return nil, errors.New("absolute mount and trusted bridge executable required")
 	}
@@ -223,7 +223,7 @@ func (b *NativeCommandBridge) stream(ctx context.Context, c *net.UnixConn, r bri
 		fail("missing, expired or consumed command ticket")
 		return
 	}
-	id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+	id, err := b.host.Create(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
 	if err != nil {
 		fail("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
 		return
@@ -314,7 +314,7 @@ func (b *NativeCommandBridge) dispatch(ctx context.Context, r bridgeRequest) bri
 		if !ok || t.persistent {
 			return deny("missing, expired or consumed command ticket")
 		}
-		id, err := b.host.Create(ctx, acpclient.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
+		id, err := b.host.Create(ctx, workspaceexec.TerminalSpec{Command: "sh", Args: []string{"-c", t.command}, Cwd: t.cwd})
 		if err != nil {
 			return deny("Mac command rejected or launch failed (" + p.ErrorCode(err) + ")")
 		}

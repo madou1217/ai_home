@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	"github.com/madou1217/ai_home/internal/contracts/workspaceexec"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
@@ -21,19 +21,19 @@ type RPC interface {
 	Call(context.Context, string, string, any) (json.RawMessage, error)
 }
 
-// Approve is a host-side human approval callback. It is not supplied to AGY,
+// Approve is a host-side human approval callback. It is not supplied to agents,
 // and must never approve automatically on behalf of an untrusted agent.
 type Approve func(context.Context, p.ApprovalRequest) (bool, error)
 
-type MacTerminalHost struct {
+type AuthorityTerminalHost struct {
 	root, workspace string
 	rpc             RPC
 	approve         Approve
 	mu              sync.Mutex
-	terminals       map[string]*macTerminal
+	terminals       map[string]*authorityTerminal
 	closed          bool
 }
-type macTerminal struct {
+type authorityTerminal struct {
 	mu              sync.Mutex
 	id              string
 	stdout, stderr  int64
@@ -44,13 +44,13 @@ type macTerminal struct {
 	signal          string
 }
 
-func NewMacTerminalHost(root, workspace string, rpc RPC, approve Approve) (*MacTerminalHost, error) {
+func NewAuthorityTerminalHost(root, workspace string, rpc RPC, approve Approve) (*AuthorityTerminalHost, error) {
 	if !filepath.IsAbs(root) || workspace == "" || rpc == nil || approve == nil {
 		return nil, errors.New("mounted root, workspace, transport and approval broker required")
 	}
-	return &MacTerminalHost{root: filepath.Clean(root), workspace: workspace, rpc: rpc, approve: approve, terminals: make(map[string]*macTerminal)}, nil
+	return &AuthorityTerminalHost{root: filepath.Clean(root), workspace: workspace, rpc: rpc, approve: approve, terminals: make(map[string]*authorityTerminal)}, nil
 }
-func (h *MacTerminalHost) call(ctx context.Context, op string, in, out any) error {
+func (h *AuthorityTerminalHost) call(ctx context.Context, op string, in, out any) error {
 	raw, err := h.rpc.Call(ctx, h.workspace, op, in)
 	if err != nil {
 		return err
@@ -63,7 +63,7 @@ func (h *MacTerminalHost) call(ctx context.Context, op string, in, out any) erro
 
 // Retry only a read, interruption, or the exact same journaled launch UUID.
 // Approval decisions are never retried automatically.
-func (h *MacTerminalHost) callRecovering(ctx context.Context, op string, in, out any) error {
+func (h *AuthorityTerminalHost) callRecovering(ctx context.Context, op string, in, out any) error {
 	switch op {
 	case p.OperationRemoteExecStart, p.OperationWatchJob, p.OperationInterruptJob:
 	default:
@@ -97,10 +97,10 @@ func (h *MacTerminalHost) callRecovering(ctx context.Context, op string, in, out
 	}
 }
 
-func (h *MacTerminalHost) prepare(spec acpclient.TerminalSpec) (p.RemoteExecStartRequest, error) {
+func (h *AuthorityTerminalHost) prepare(spec workspaceexec.TerminalSpec) (p.RemoteExecStartRequest, error) {
 	cmd := spec.Command
 	// Known portable shell names only; an arbitrary host path is never mapped
-	// by stripping its directory. Mac decides its own PATH resolution.
+	// by stripping its directory. The authority decides its own PATH resolution.
 	switch cmd {
 	case "/bin/sh", "/bin/bash", "/bin/zsh":
 		cmd = filepath.Base(cmd)
@@ -110,21 +110,37 @@ func (h *MacTerminalHost) prepare(spec acpclient.TerminalSpec) (p.RemoteExecStar
 		cwd = h.root
 	}
 	if len(spec.Env) != 0 {
-		return p.RemoteExecStartRequest{}, errors.New("agent environment overrides are not forwarded to Mac")
+		return p.RemoteExecStartRequest{}, errors.New("agent environment overrides are not forwarded to the authority")
 	}
 	indices := []int{}
 	for i, a := range spec.Args {
 		if filepath.IsAbs(a) {
 			indices = append(indices, i)
 		} else if strings.Contains(a, h.root+"/") || a == h.root {
-			return p.RemoteExecStartRequest{}, errors.New("embedded AWS mount path requires explicit path mapping")
+			return p.RemoteExecStartRequest{}, errors.New("embedded agent-host mount path requires explicit path mapping")
 		}
 	}
-	return PrepareMac(h.root, ExecSpec{Target: TargetMac, Cwd: cwd, Executable: cmd, Args: spec.Args, PathArgs: indices})
+	return PrepareAuthority(h.root, ExecSpec{Target: TargetAuthority, Cwd: cwd, Executable: cmd, Args: spec.Args, PathArgs: indices})
 }
-func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpec) (string, error) {
+func (h *AuthorityTerminalHost) Create(ctx context.Context, spec workspaceexec.TerminalSpec) (string, error) {
 	r, err := h.prepare(spec)
 	if err != nil {
+		return "", err
+	}
+	return h.startPrepared(ctx, r, spec.OutputByteLimit)
+}
+
+// Start is the explicit structured command entry for any trusted harness
+// adapter. Unlike ACP Create, path argument indices must be provided.
+func (h *AuthorityTerminalHost) Start(ctx context.Context, spec ExecSpec, outputByteLimit *int64) (string, error) {
+	r, err := PrepareAuthority(h.root, spec)
+	if err != nil {
+		return "", err
+	}
+	return h.startPrepared(ctx, r, outputByteLimit)
+}
+func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExecStartRequest, outputByteLimit *int64) (string, error) {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	h.mu.Lock()
@@ -136,7 +152,7 @@ func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpe
 	// cap and ensures close cannot race an approved launch.
 	defer h.mu.Unlock()
 	var out p.StartJobResult
-	err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
+	err := h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
 	if p.ErrorCode(err) == p.CodeApprovalRequired {
 		var list p.ListApprovalsResult
 		if err = h.call(ctx, p.OperationListApprovals, struct{}{}, &list); err != nil {
@@ -165,7 +181,7 @@ func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpe
 			return "", err
 		}
 		if !approved {
-			return "", p.NewProtocolError(p.CodeApprovalDenied, "Mac command denied")
+			return "", p.NewProtocolError(p.CodeApprovalDenied, "authority command denied")
 		}
 		r.ApprovalID = request.ID
 		err = h.callRecovering(ctx, p.OperationRemoteExecStart, r, &out)
@@ -177,18 +193,18 @@ func (h *MacTerminalHost) Create(ctx context.Context, spec acpclient.TerminalSpe
 		return "", errors.New("remote command returned no job identity")
 	}
 	limit := 256 * 1024
-	if spec.OutputByteLimit != nil && *spec.OutputByteLimit > 0 && *spec.OutputByteLimit < int64(limit) {
-		limit = int(*spec.OutputByteLimit)
+	if outputByteLimit != nil && *outputByteLimit > 0 && *outputByteLimit < int64(limit) {
+		limit = int(*outputByteLimit)
 	}
-	h.terminals[out.JobID] = &macTerminal{id: out.JobID, limit: limit}
+	h.terminals[out.JobID] = &authorityTerminal{id: out.JobID, limit: limit}
 	return out.JobID, nil
 }
-func (h *MacTerminalHost) find(id string) (*macTerminal, error) {
+func (h *AuthorityTerminalHost) find(id string) (*authorityTerminal, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.terminals[id]
 	if t == nil {
-		return nil, errors.New("unknown Mac terminal")
+		return nil, errors.New("unknown authority terminal")
 	}
 	return t, nil
 }
@@ -204,7 +220,7 @@ type JobFrame struct {
 	Signal   string
 }
 
-func (h *MacTerminalHost) pollFrame(ctx context.Context, t *macTerminal, wait int) (JobFrame, error) {
+func (h *AuthorityTerminalHost) pollFrame(ctx context.Context, t *authorityTerminal, wait int) (JobFrame, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.done {
@@ -257,14 +273,13 @@ func (h *MacTerminalHost) pollFrame(ctx context.Context, t *macTerminal, wait in
 	}
 	return JobFrame{Stdout: a, Stderr: b, Dropped: r.Dropped || r.Truncated, Done: t.done, ExitCode: t.exit, Signal: t.signal}, nil
 }
-func (h *MacTerminalHost) poll(ctx context.Context, t *macTerminal, wait int) error {
+func (h *AuthorityTerminalHost) poll(ctx context.Context, t *authorityTerminal, wait int) error {
 	_, err := h.pollFrame(ctx, t, wait)
 	return err
 }
 
-// Stream is used only for bridge-owned jobs whose ID is not exposed to ACP.
-// The caller gets each acknowledged chunk once, with separate streams.
-func (h *MacTerminalHost) Stream(ctx context.Context, id string, emit func(JobFrame) error) error {
+// Stream is for a single exclusive output consumer per job. Do not mix\n// Stream and Output/Wait polling for the same job; they share byte cursors.
+func (h *AuthorityTerminalHost) Stream(ctx context.Context, id string, emit func(JobFrame) error) error {
 	t, err := h.find(id)
 	if err != nil {
 		return err
@@ -290,45 +305,45 @@ func (h *MacTerminalHost) Stream(ctx context.Context, id string, emit func(JobFr
 		}
 	}
 }
-func (h *MacTerminalHost) Output(ctx context.Context, id string) (acpclient.TerminalOutput, error) {
+func (h *AuthorityTerminalHost) Output(ctx context.Context, id string) (workspaceexec.TerminalOutput, error) {
 	t, err := h.find(id)
 	if err != nil {
-		return acpclient.TerminalOutput{}, err
+		return workspaceexec.TerminalOutput{}, err
 	}
 	if err = h.poll(ctx, t, 0); err != nil {
-		return acpclient.TerminalOutput{}, err
+		return workspaceexec.TerminalOutput{}, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := acpclient.TerminalOutput{Output: string(t.output), Truncated: t.truncated, Signal: t.signal}
+	out := workspaceexec.TerminalOutput{Output: string(t.output), Truncated: t.truncated, Signal: t.signal}
 	if t.done {
 		code := t.exit
 		out.ExitCode = &code
 	}
 	return out, nil
 }
-func (h *MacTerminalHost) Wait(ctx context.Context, id string) (acpclient.TerminalExit, error) {
+func (h *AuthorityTerminalHost) Wait(ctx context.Context, id string) (workspaceexec.TerminalExit, error) {
 	t, err := h.find(id)
 	if err != nil {
-		return acpclient.TerminalExit{}, err
+		return workspaceexec.TerminalExit{}, err
 	}
 	for {
 		if err = ctx.Err(); err != nil {
-			return acpclient.TerminalExit{}, err
+			return workspaceexec.TerminalExit{}, err
 		}
 		if err = h.poll(ctx, t, 1000); err != nil {
-			return acpclient.TerminalExit{}, err
+			return workspaceexec.TerminalExit{}, err
 		}
 		t.mu.Lock()
 		if t.done {
 			code, signal := t.exit, t.signal
 			t.mu.Unlock()
-			return acpclient.TerminalExit{ExitCode: &code, Signal: signal}, nil
+			return workspaceexec.TerminalExit{ExitCode: &code, Signal: signal}, nil
 		}
 		t.mu.Unlock()
 	}
 }
-func (h *MacTerminalHost) Kill(ctx context.Context, id string) error {
+func (h *AuthorityTerminalHost) Kill(ctx context.Context, id string) error {
 	if _, err := h.find(id); err != nil {
 		return err
 	}
@@ -346,7 +361,7 @@ func (h *MacTerminalHost) Kill(ctx context.Context, id string) error {
 		return p.NewProtocolError(p.CodeRemoteExecUnresolved, "remote job termination not confirmed")
 	}
 }
-func (h *MacTerminalHost) Release(ctx context.Context, id string) error {
+func (h *AuthorityTerminalHost) Release(ctx context.Context, id string) error {
 	t, err := h.find(id)
 	if err != nil {
 		return err
@@ -364,7 +379,7 @@ func (h *MacTerminalHost) Release(ctx context.Context, id string) error {
 	h.mu.Unlock()
 	return nil
 }
-func (h *MacTerminalHost) Close(ctx context.Context) error {
+func (h *AuthorityTerminalHost) Close(ctx context.Context) error {
 	h.mu.Lock()
 	h.closed = true
 	ids := make([]string, 0, len(h.terminals))
@@ -375,10 +390,18 @@ func (h *MacTerminalHost) Close(ctx context.Context) error {
 	var err error
 	for _, id := range ids {
 		if e := h.Release(ctx, id); e != nil {
-			err = errors.Join(err, fmt.Errorf("release Mac terminal: %w", e))
+			err = errors.Join(err, fmt.Errorf("release authority terminal: %w", e))
 		}
 	}
 	return err
 }
 
-var _ acpclient.TerminalHost = (*MacTerminalHost)(nil)
+var _ workspaceexec.TerminalHost = (*AuthorityTerminalHost)(nil)
+
+// Compatibility for the original AGY/Mac integration and historical probes.
+// New harnesses use AuthorityTerminalHost; the workspace is the destination.
+type MacTerminalHost = AuthorityTerminalHost
+
+func NewMacTerminalHost(root, workspace string, rpc RPC, approve Approve) (*MacTerminalHost, error) {
+	return NewAuthorityTerminalHost(root, workspace, rpc, approve)
+}

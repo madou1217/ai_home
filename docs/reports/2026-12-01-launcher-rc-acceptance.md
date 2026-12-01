@@ -4,14 +4,15 @@
 
 ## 结论
 
-`release/aih-launcher-rc-20261201` 已完成一次不发布的 Release Candidate 验收。最终分支提交 `e8aca6f189133a701c849913d56726727cd05380`（其中产品代码自 `03415758c977086aae3b9f6860c608370c58f217` 后未变，后续为测试确定性/契约修正）对应的六架构原生验收正在 GitHub Actions 复跑；本机 Apple Silicon 候选包使用最终提交重新生成，manifest、校验和、内置 Node/npm、无系统 Node 冒烟及全量 Go 测试全部通过。
+`release/aih-launcher-rc-20261201` 已完成一次不发布的 Release Candidate 验收。产品、打包和六架构原生验收锁定在提交 `e8aca6f189133a701c849913d56726727cd05380`；随后仅追加了验收报告文档提交 `4ace17dcf`。GitHub Actions 六个原生任务全部成功；本机 Apple Silicon 候选包使用产品提交重新生成，manifest、校验和、内置 Node/npm、无系统 Node 冒烟及全量 Go 测试全部通过。
 
 本阶段没有创建公开 tag 或 GitHub Release，也没有重启或替换正在运行的生产 Server。公开发行仍需正式 Windows Authenticode、macOS Developer ID 签名和 notarization；当前工作流中的 macOS `codesign` 是已有构建流程的 ad-hoc 签名验证，Windows 侧验证的是 Microsoft WebView2 安装包签名，不等同于 AI Home 自身发行签名。
 
 ## RC 分支与原生六架构
 
 - 分支：`release/aih-launcher-rc-20261201`
-- 最终提交：`e8aca6f189133a701c849913d56726727cd05380`
+- 产品/验收提交：`e8aca6f189133a701c849913d56726727cd05380`
+- 报告文档提交：`4ace17dcf`
 - 远端分支：[release/aih-launcher-rc-20261201](https://github.com/madou1217/ai_home/tree/release/aih-launcher-rc-20261201)
 - 验收流水线：[GitHub Actions run 46570340785](https://github.com/madou1217/ai_home/actions/runs/46570340785)
 
@@ -59,7 +60,7 @@ node scripts/package/smoke.js \
 
 ## 全量 Go 测试
 
-在最终 RC 分支提交 `e8aca6f189133a701c849913d56726727cd05380` 上执行：
+在产品/验收提交 `e8aca6f189133a701c849913d56726727cd05380` 上执行：
 
 ```bash
 go test ./...

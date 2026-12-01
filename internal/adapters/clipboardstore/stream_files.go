@@ -250,11 +250,17 @@ func verifyExistingStream(ctx context.Context, target string, members []clipboar
 	if e := privateStreamDir(target); e != nil {
 		return e
 	}
-	entries, e := os.ReadDir(target)
-	if e != nil {
-		return e
+	count := 0
+	if err := walkStreamDirectory(ctx, target, func(os.DirEntry) error {
+		count++
+		if count > len(members) {
+			return clipboard.ErrInvalidInput
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if len(entries) != len(members) {
+	if count != len(members) {
 		return clipboard.ErrInvalidInput
 	}
 	for i, v := range members {

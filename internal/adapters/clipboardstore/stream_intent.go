@@ -92,15 +92,12 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		return err
 	}
 	defer lease.release()
-	entries, err := os.ReadDir(root)
+	before, err := os.Lstat(root)
 	if err != nil {
 		return err
 	}
 	pending := make(map[string]bool)
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := walkStreamDirectory(ctx, root, func(entry os.DirEntry) error {
 		name := entry.Name()
 		if strings.HasPrefix(name, streamIntentPrefix) {
 			digest := strings.TrimPrefix(name, streamIntentPrefix)
@@ -108,24 +105,40 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 				pending[digest] = true
 			}
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	s.manifestProgress.prune(pending)
 	if len(pending) == 0 {
+		s.manifestProgress.prune(pending)
 		s.intentSchedule.next(nil)
 		return nil
 	}
 	owners := make(map[string][]string)
-	// Only index owner evidence for currently pending intents, not all
-	// successfully published packages. The extra entry detects truncation.
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	// A second bounded-allocation traversal indexes only pending owners.
+	// Do not reconcile from an incomplete or observably changed root.
+	if err := walkStreamDirectory(ctx, root, func(entry os.DirEntry) error {
 		name := entry.Name()
 		if digest := streamOwnerDigest(name); pending[digest] && len(owners[digest]) <= maxStreamOwnerCandidates {
 			owners[digest] = append(owners[digest], name)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
+	after, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !sameManifestFile(before, after) {
+		return errStageRootUnsafe
+	}
+	if change, ok := streamManifestChange(before); ok {
+		if later, ok := streamManifestChange(after); !ok || later != change {
+			return errStageRootUnsafe
+		}
+	}
+	s.manifestProgress.prune(pending)
 	matchingOwners, unknownOwners, conflictingOwners, deferredOwners := 0, 0, 0, 0
 	budget := streamManifestBudget{Bytes: streamManifestSweepBytes, Files: streamManifestSweepFiles}
 	auditCtx, auditCancel := context.WithTimeout(ctx, time.Second)
@@ -278,13 +291,15 @@ func completeStreamHistory(ctx context.Context, target string, paths []string, b
 	if privateStreamDir(target) != nil || len(paths) == 0 || byteSize < 0 {
 		return false
 	}
-	entries, err := os.ReadDir(target)
-	if err != nil || len(entries) != len(paths) {
-		return false
-	}
-	names := make(map[string]bool, len(entries))
-	for _, entry := range entries {
+	names := make(map[string]bool)
+	if err := walkStreamDirectory(ctx, target, func(entry os.DirEntry) error {
+		if len(names) >= len(paths) {
+			return errStageRootUnsafe
+		}
 		names[entry.Name()] = true
+		return nil
+	}); err != nil || len(names) != len(paths) {
+		return false
 	}
 	var total int64
 	for _, path := range paths {

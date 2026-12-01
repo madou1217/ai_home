@@ -42,22 +42,18 @@ func quarantineOwner(ctx context.Context, root, digest string) (streamOwnerRecor
 	if err != nil || !validStreamIntent(marker) {
 		return zero, "", errStreamQuarantineConflict
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return zero, "", err
-	}
 	var name string
-	for _, e := range entries {
-		if err := ctx.Err(); err != nil {
-			return zero, "", err
-		}
+	if err := walkStreamDirectory(ctx, root, func(e os.DirEntry) error {
 		if streamOwnerDigest(e.Name()) != digest {
-			continue
+			return nil
 		}
 		if name != "" {
-			return zero, "", errStreamQuarantineConflict
+			return errStreamQuarantineConflict
 		}
 		name = e.Name()
+		return nil
+	}); err != nil {
+		return zero, "", err
 	}
 	if name == "" {
 		return zero, "", errStreamQuarantineConflict

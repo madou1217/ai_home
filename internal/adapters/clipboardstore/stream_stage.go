@@ -219,17 +219,41 @@ func (b *BlobStore) recoverStreamStages(ctx context.Context) error {
 	}
 	defer lease.release()
 
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return err
+	// Keep at most one bounded batch of stage candidates. Finish the
+	// directory traversal before removing entries, so readdir offsets are
+	// not affected by our own mutations.
+	type candidate struct {
+		name string
+		info os.FileInfo
 	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
+	candidates := make([]candidate, 0, streamReadDirBatch)
+	if err := walkStreamDirectory(ctx, root, func(entry os.DirEntry) error {
+		if len(candidates) >= streamReadDirBatch || !streamStageV2Pattern.MatchString(entry.Name()) {
+			return nil
+		}
+		info, err := os.Lstat(filepath.Join(root, entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		name := entry.Name()
-		if !streamStageV2Pattern.MatchString(name) {
-			continue
+		if !info.IsDir() {
+			return nil
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			slog.Warn("clipboard_stream_stage_recovery_skip_insecure", "path", filepath.Join(root, entry.Name()))
+			return nil
+		}
+		candidates = append(candidates, candidate{entry.Name(), info})
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, candidate := range candidates {
+		name := candidate.name
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		path := filepath.Join(root, name)
 		info, err := os.Lstat(path)
@@ -239,7 +263,7 @@ func (b *BlobStore) recoverStreamStages(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !os.SameFile(candidate.info, info) {
 			continue
 		}
 		if info.Mode().Perm()&0o077 != 0 {

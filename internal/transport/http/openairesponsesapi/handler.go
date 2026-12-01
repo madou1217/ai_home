@@ -8,6 +8,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/core/inference"
+	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/clientprotocol"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 )
@@ -311,10 +312,6 @@ func (handler *Handler) executeStream(
 			message: "Inference service is unavailable",
 		})
 	default:
-		execution.Finish(streamFailure{
-			status:  http.StatusBadGateway,
-			code:    "stream_disconnected",
-			message: "Upstream response ended unexpectedly",
-		})
+		execution.Finish(streamDisconnectedFailure(requestid.FromContext(request.Context())))
 	}
 }

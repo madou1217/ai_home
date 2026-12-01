@@ -23,6 +23,21 @@ type streamFailure struct {
 	message string
 }
 
+// streamDisconnectedFailure 构造上游没给终态时的失败帧。Codex 只显示
+// response.failed 的 error.message；把网关请求 id 放进去，客户端最终报错里
+// 才看得到，能从服务端日志反查这次上游断流。
+func streamDisconnectedFailure(requestID string) streamFailure {
+	message := "Upstream response ended unexpectedly"
+	if requestID != "" {
+		message += " (request id: " + requestID + ")"
+	}
+	return streamFailure{
+		status:  http.StatusBadGateway,
+		code:    "stream_disconnected",
+		message: message,
+	}
+}
+
 // responseStream 组合 Renderer、SSE 背压和缺失终态恢复状态。
 type responseStream struct {
 	response          http.ResponseWriter

@@ -290,6 +290,9 @@ func attachPersistentSession(
 	row persistent.SessionRow,
 	runtime commandRuntime,
 ) error {
+	// 进入已有会话不会触发 Prepare；先修复被外部删除的宿主共享目录，
+	// 否则活着的 CLI 会继续在悬空链接上 MkdirAll 失败。
+	repairProviderProjectionTargets(row.Provider, runtime)
 	command := exec.CommandContext(ctx, "tmux", persistentAttachArgs(row)...)
 	command.Dir = sessionEnterDirectory(row)
 	command.Env = withoutTmuxClientEnv(os.Environ())

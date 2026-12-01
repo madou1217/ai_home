@@ -29,6 +29,8 @@ type outcome struct {
 	incomplete bool
 	failure    inferencegateway.AttemptFailure
 	usage      inference.Usage
+	// responseID 是上游 response.created 里的响应 id；补终态帧时尽量沿用。
+	responseID string
 	// sawContent 表示已经出现过正文事件（非 response.created/in_progress/queued）。
 	// 提前提交的流在还没有正文时中断，需要补一帧流内错误，而不是静默截断。
 	sawContent bool
@@ -158,9 +160,20 @@ func (handler *Handler) deliver(
 			handler.recordFailure(request.Context(), route, selection, failure)
 		}
 	}
-	// 提前提交的流在还没有正文时中断：客户端已经拿到 200 头，只能补一帧流内错误，
-	// 不能再改写成 HTTP 502。上游自己发过错误帧（observed.failure）时不重复补。
-	if committed && !observed.sawContent && !observed.completed && !observed.incomplete && !observed.failure.IsValid() {
+	// 已提交但上游没有给出终态：客户端只能靠流内终态帧收尾，不能再改写成 HTTP 502。
+	// 上游自己发过错误帧（observed.failure）时不重复补。
+	//
+	// - 还没正文：补 error 帧，客户端按可重试错误处理；
+	// - 已有正文：补 response.failed。Codex 会把 response.error.message 拼进
+	//   “stream disconnected before completion: …”，request id 因此可见；
+	//   只发 error 帧会被客户端重试后丢弃，最终仍显示无 id 的断流文案。
+	switch streamInterruptionFrame(committed, observed) {
+	case streamInterruptionFailed:
+		writeStreamFailedFrame(response, observed.responseID, requestid.FromContext(request.Context()))
+		if trail != nil {
+			trail.finish(http.StatusOK, "upstream_stream_interrupted")
+		}
+	case streamInterruptionError:
 		writeStreamFailureFrame(response, requestid.FromContext(request.Context()))
 		if trail != nil {
 			trail.finish(http.StatusOK, "upstream_stream_interrupted")
@@ -203,20 +216,80 @@ func writeStreamFailureFrame(response http.ResponseWriter, requestID string) {
 	}
 }
 
+type streamInterruption int
+
+const (
+	streamInterruptionNone streamInterruption = iota
+	// streamInterruptionError 用于还没有正文的提前中断：Codex 按可重试错误处理。
+	streamInterruptionError
+	// streamInterruptionFailed 用于已有正文的中断：终态帧的 message 会显示给用户。
+	streamInterruptionFailed
+)
+
+// streamInterruptionFrame 决定已提交的流缺少终态时补哪种帧。
+// 未提交时交给上层换号/HTTP 错误，不在这里补帧。
+func streamInterruptionFrame(committed bool, observed outcome) streamInterruption {
+	if !committed || observed.completed || observed.incomplete || observed.failure.IsValid() {
+		return streamInterruptionNone
+	}
+	if observed.sawContent {
+		return streamInterruptionFailed
+	}
+	return streamInterruptionError
+}
+
+// writeStreamFailedFrame 在已有正文的流中断时补 response.failed 终态帧。
+// Codex 只把 response.failed 的 error.message 拼到断流错误后面；error 帧会被
+// 当成可重试错误并在重试耗尽后丢弃，request id 就丢了。
+func writeStreamFailedFrame(response http.ResponseWriter, responseID string, requestID string) {
+	message := "上游响应流中断"
+	if requestID != "" {
+		message += " (request id: " + requestID + ")"
+	}
+	body := map[string]any{
+		"type": "response.failed",
+		"response": map[string]any{
+			"id":     responseID,
+			"object": "response",
+			"status": "failed",
+			"error": map[string]any{
+				"code":    "upstream_stream_interrupted",
+				"message": message,
+			},
+			"output": []any{},
+		},
+	}
+	if requestID != "" {
+		body["aih_request_id"] = requestID
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	if _, err := response.Write([]byte("event: response.failed\ndata: " + string(payload) + "\n\n")); err != nil {
+		return
+	}
+	if err := http.NewResponseController(response).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return
+	}
+}
+
 func (handler *Handler) observeStream(source io.Reader, header http.Header, accountRef string) outcome {
 	reader, err := sharedsse.NewReader(source)
 	if err != nil {
 		return outcome{}
 	}
 	sawContent := false
+	responseID := ""
 	for {
 		event, err := reader.Next()
 		if err != nil {
-			return outcome{sawContent: sawContent}
+			return outcome{sawContent: sawContent, responseID: responseID}
 		}
 		var envelope struct {
 			Type     string `json:"type"`
 			Response struct {
+				ID    string          `json:"id"`
 				Usage json.RawMessage `json:"usage"`
 			} `json:"response"`
 		}
@@ -226,16 +299,19 @@ func (handler *Handler) observeStream(source io.Reader, header http.Header, acco
 		if envelope.Type == "" {
 			envelope.Type = event.Type()
 		}
+		if envelope.Response.ID != "" {
+			responseID = envelope.Response.ID
+		}
 		switch envelope.Type {
 		case "response.created", "response.in_progress", "response.queued":
 		default:
 			sawContent = true
 		}
 		if envelope.Type == "response.completed" {
-			return outcome{completed: true, usage: decodeUsage(envelope.Response.Usage), sawContent: sawContent}
+			return outcome{completed: true, usage: decodeUsage(envelope.Response.Usage), sawContent: sawContent, responseID: responseID}
 		}
 		if envelope.Type == "response.incomplete" {
-			return outcome{incomplete: true, sawContent: sawContent}
+			return outcome{incomplete: true, sawContent: sawContent, responseID: responseID}
 		}
 		classification, failed, err := configured.ClassifySSEWithRules(
 			handler.Rules,

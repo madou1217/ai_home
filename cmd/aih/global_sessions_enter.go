@@ -6,10 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 // runGlobalSessionTarget 实现 aih ss <名字>：先按名字/前缀/描述匹配，命中且活着
@@ -146,11 +149,12 @@ func launchNativeSession(ctx context.Context, row persistent.SessionRow, runtime
 	if provider == "" || threadID == "" {
 		return fmt.Errorf("%w: 原生会话身份缺失", errInvalidCommand)
 	}
+	row = enrichNativeResumeRow(ctx, runtime, row)
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	command := exec.CommandContext(ctx, executable, provider, "resume", threadID)
+	command := exec.CommandContext(ctx, executable, nativeResumeArguments(row, threadID)...)
 	command.Dir = sessionEnterDirectory(row)
 	command.Stdin = runtime.stdin
 	command.Stdout = runtime.stdout
@@ -160,6 +164,88 @@ func launchNativeSession(ctx context.Context, row persistent.SessionRow, runtime
 		return fmt.Errorf("进入原生会话 %s 失败: %w", threadID, err)
 	}
 	return nil
+}
+
+// enrichNativeResumeRow 在真正启动前补齐权威事实：picker 首帧可能来自旧
+// ss-rows 缓存，缓存行没有模型/推理强度；账号归属则只写在 provider-session-owners。
+// 缺失时现读，不让一次快速 Enter 用默认账号/模型把会话续成另一个身份。
+func enrichNativeResumeRow(ctx context.Context, runtime commandRuntime, row persistent.SessionRow) persistent.SessionRow {
+	if strings.TrimSpace(row.NativeID) == "" {
+		return row
+	}
+	aiHomeDir, err := resolveAIHomeDir(runtime)
+	if err == nil && strings.TrimSpace(aiHomeDir) != "" && strings.TrimSpace(row.AccountRef) == "" && !row.Gateway {
+		if owners := sessionownership.LoadNative(aiHomeDir, row.Provider); owners != nil {
+			row.AccountRef = strings.TrimSpace(owners[strings.TrimSpace(row.NativeID)])
+		}
+	}
+	if !strings.EqualFold(strings.TrimSpace(row.Provider), "codex") {
+		return row
+	}
+	if strings.TrimSpace(row.Model) != "" && strings.TrimSpace(row.Effort) != "" {
+		return row
+	}
+	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
+	if hostHomeDir == "" {
+		hostHomeDir, _ = runtime.userHomeDir()
+	}
+	if strings.TrimSpace(hostHomeDir) == "" {
+		return row
+	}
+	for _, session := range sessionread.ListCodexStateSessions(ctx, hostHomeDir) {
+		if strings.TrimSpace(session.ID) != strings.TrimSpace(row.NativeID) {
+			continue
+		}
+		if strings.TrimSpace(row.Model) == "" {
+			row.Model = strings.TrimSpace(session.Model)
+		}
+		if strings.TrimSpace(row.Effort) == "" {
+			row.Effort = strings.TrimSpace(session.ReasoningEffort)
+		}
+		break
+	}
+	return row
+}
+
+// nativeResumeArguments 复刻会话首次启动时的账号/模型/推理强度，而不是让
+// resume 回落到 Provider 默认账号和 config.toml 的默认值。账号只对 Native
+// Direct 行生效；Gateway 行的账号由服务端池决定，不能把 accountRef 当成
+// 原生账号位。
+func nativeResumeArguments(row persistent.SessionRow, threadID string) []string {
+	provider := strings.TrimSpace(row.Provider)
+	args := make([]string, 0, 10)
+	args = append(args, provider)
+	if !row.Gateway {
+		account := strings.TrimSpace(row.AccountID)
+		if account == "" {
+			account = strings.TrimSpace(row.AccountRef)
+		}
+		if account != "" {
+			args = append(args, account)
+		}
+	}
+	args = append(args, "resume", threadID)
+	if !strings.EqualFold(provider, "codex") {
+		return args
+	}
+	// Codex 的 thread 元数据记录的是该会话最近一轮使用的模型和推理强度；
+	// 只改当前配置不会改变已存在 thread。显式 -c 覆盖必须排在 resume 之后，
+	// 保证统一动词解析仍能识别会话 id，同时让本会话继承原设置。
+	if value, ok := codexConfigOverride("model", row.Model); ok {
+		args = append(args, "-c", value)
+	}
+	if value, ok := codexConfigOverride("model_reasoning_effort", row.Effort); ok {
+		args = append(args, "-c", value)
+	}
+	return args
+}
+
+func codexConfigOverride(key, value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.ContainsAny(value, "\x00\r\n") {
+		return "", false
+	}
+	return key + "=" + strconv.Quote(value), true
 }
 
 // attachPersistentSession 用 tmux attach-session 接回已存在的持久会话；父进程

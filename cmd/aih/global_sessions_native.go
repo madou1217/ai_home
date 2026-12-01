@@ -63,6 +63,8 @@ type nativeSelectedSession struct {
 	ParentID    string
 	Subagent    bool
 	AgentName   string
+	Model       string
+	Effort      string
 }
 
 // bindTmuxNativeStates 把 tmux 行和 hook state 的原生 session id 绑定。
@@ -174,6 +176,12 @@ func applyBoundNativeTitles(ctx context.Context, runtime commandRuntime, rows []
 					}
 					if title := usableSessionTitle(candidate.Title); title != "" {
 						row.Label = title
+					}
+					if model := strings.TrimSpace(candidate.Model); model != "" {
+						row.Model = model
+					}
+					if effort := strings.TrimSpace(candidate.Effort); effort != "" {
+						row.Effort = effort
 					}
 				}
 			}
@@ -287,6 +295,8 @@ func nativeSessionRow(session nativeSelectedSession) persistent.SessionRow {
 		StartPath:        session.CWD,
 		Label:            title,
 		NativeID:         session.ID,
+		Model:            strings.TrimSpace(session.Model),
+		Effort:           strings.TrimSpace(session.Effort),
 		ParentID:         session.ParentID,
 		Subagent:         session.Subagent,
 		AgentName:        session.AgentName,
@@ -451,6 +461,7 @@ func selectNativeSessions(
 		selected = append(selected, nativeSelectedSession{
 			Provider: providerID, ID: id, CWD: cwd, Title: title, TurnState: state.TurnState, LastEventAt: activity,
 			ParentID: candidate.ParentID, Subagent: candidate.Subagent, AgentName: candidate.AgentName,
+			Model: candidate.Model, Effort: candidate.Effort,
 		})
 		used[id] = true
 	}
@@ -465,6 +476,7 @@ func selectNativeSessions(
 		selected = append(selected, nativeSelectedSession{
 			Provider: providerID, ID: id, CWD: cwd, Title: candidate.Title, LastEventAt: candidate.UpdatedAtMS,
 			ParentID: candidate.ParentID, Subagent: candidate.Subagent, AgentName: candidate.AgentName,
+			Model: candidate.Model, Effort: candidate.Effort,
 		})
 		used[id] = true
 	}
@@ -659,6 +671,8 @@ func appendRecentNativeSessionRows(
 					StartPath:        projectPath,
 					Label:            compactGlobalSessionTitle(session.Title),
 					NativeID:         id,
+					Model:            strings.TrimSpace(session.Model),
+					Effort:           strings.TrimSpace(session.Effort),
 					ParentID:         session.ParentID,
 					Subagent:         session.Subagent,
 					AgentName:        session.AgentName,
@@ -729,6 +743,7 @@ func nativeCandidatesForProvider(
 			byPath[key] = append(byPath[key], resolvedCandidate{
 				ID: session.ID, Title: session.Title, UpdatedAtMS: session.UpdatedAtMS,
 				ParentID: session.ParentID, Subagent: session.Subagent, AgentName: session.AgentName,
+				Model: session.Model, Effort: session.ReasoningEffort,
 			})
 		}
 	} else {

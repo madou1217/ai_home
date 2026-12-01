@@ -19,6 +19,10 @@ type CodexStateSession struct {
 	CWD         string
 	Title       string
 	UpdatedAtMS int64
+	// Model 与 ReasoningEffort 是 Codex 为该线程持久化的最近一轮设置；
+	// ss resume 必须沿用它们，而不是当前 config.toml 的默认值。
+	Model           string
+	ReasoningEffort string
 	// ParentID/Subagent 来自 threads.source 的 subagent.thread_spawn；
 	// Exec 为 codex exec 的一次性线程，不属于可交互持久会话。
 	ParentID   string
@@ -117,7 +121,15 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 	if columns["thread_source"] {
 		threadSourceExpr = "thread_source"
 	}
-	query := "SELECT id, cwd, " + titleExpr + ", " + firstUserExpr + ", " + updatedAtMsExpr + ", " + updatedAtExpr + ", " + sourceExpr + ", " + threadSourceExpr + " FROM threads"
+	modelExpr := "NULL"
+	if columns["model"] {
+		modelExpr = "model"
+	}
+	effortExpr := "NULL"
+	if columns["reasoning_effort"] {
+		effortExpr = "reasoning_effort"
+	}
+	query := "SELECT id, cwd, " + titleExpr + ", " + firstUserExpr + ", " + updatedAtMsExpr + ", " + updatedAtExpr + ", " + sourceExpr + ", " + threadSourceExpr + ", " + modelExpr + ", " + effortExpr + " FROM threads"
 	if columns["archived"] {
 		query += " WHERE archived = 0"
 	}
@@ -129,9 +141,9 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 	out := make([]CodexStateSession, 0, 32)
 	for rows.Next() {
 		var id, cwd string
-		var title, firstUser, source, threadSource sql.NullString
+		var title, firstUser, source, threadSource, model, effort sql.NullString
 		var updatedAtMS, updatedAt sql.NullInt64
-		if rows.Scan(&id, &cwd, &title, &firstUser, &updatedAtMS, &updatedAt, &source, &threadSource) != nil {
+		if rows.Scan(&id, &cwd, &title, &firstUser, &updatedAtMS, &updatedAt, &source, &threadSource, &model, &effort) != nil {
 			continue
 		}
 		titleText := strings.TrimSpace(title.String)
@@ -147,15 +159,17 @@ func readCodexStateThreadRows(ctx context.Context, db *sql.DB, columns map[strin
 		}
 		parentID, agentName, subagent := parseCodexSubagentSource(source.String)
 		out = append(out, CodexStateSession{
-			ID:          strings.TrimSpace(id),
-			CWD:         strings.TrimSpace(cwd),
-			Title:       titleText,
-			UpdatedAtMS: updated,
-			ParentID:    parentID,
-			Subagent:    subagent || strings.EqualFold(strings.TrimSpace(threadSource.String), "subagent"),
-			AgentName:   agentName,
-			Exec:        strings.EqualFold(strings.TrimSpace(source.String), "exec"),
-			ThreadKind:  strings.TrimSpace(threadSource.String),
+			ID:              strings.TrimSpace(id),
+			CWD:             strings.TrimSpace(cwd),
+			Title:           titleText,
+			UpdatedAtMS:     updated,
+			Model:           strings.TrimSpace(model.String),
+			ReasoningEffort: strings.TrimSpace(effort.String),
+			ParentID:        parentID,
+			Subagent:        subagent || strings.EqualFold(strings.TrimSpace(threadSource.String), "subagent"),
+			AgentName:       agentName,
+			Exec:            strings.EqualFold(strings.TrimSpace(source.String), "exec"),
+			ThreadKind:      strings.TrimSpace(threadSource.String),
 		})
 	}
 	return out

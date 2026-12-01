@@ -63,9 +63,13 @@ func maybeRunInTmux(
 		return true, err
 	}
 	defer receipt.Close()
+	forwardArgs := []string(nil)
+	if len(commandArgs) > 1 {
+		forwardArgs = append(forwardArgs, commandArgs[1:]...)
+	}
 	if err := registry.Write(ctx, persistent.Entry{
 		Provider: category, RuntimeScope: "gateway", Gateway: true, Socket: socket,
-		Session: name, CWD: cwd, Label: category, CreatedAt: time.Now(),
+		Session: name, CWD: cwd, Label: category, ForwardArgs: forwardArgs, CreatedAt: time.Now(),
 	}); err != nil {
 		_ = os.Remove(receipt.Name())
 		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)

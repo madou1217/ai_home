@@ -213,7 +213,7 @@ func pickerResumeCommand(row persistent.SessionRow) string {
 	if identity == "" {
 		return ""
 	}
-	return "aih " + row.Provider + " resume " + identity
+	return "aih " + strings.Join(nativeResumeArguments(row, identity), " ")
 }
 
 // renderPicker 输出整屏（兼容既有调用方与测试）。

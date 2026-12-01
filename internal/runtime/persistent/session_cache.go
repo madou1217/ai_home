@@ -31,6 +31,8 @@ type SessionCacheEntry struct {
 	NativeOnly      bool   `json:"nativeOnly,omitempty"`
 	AccountRef      string `json:"accountRef,omitempty"`
 	AccountID       string `json:"accountId,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Effort          string `json:"effort,omitempty"`
 	TurnState       string `json:"turnState,omitempty"`
 	LastMessage     string `json:"lastMessage,omitempty"`
 	LastMessageRole string `json:"lastMessageRole,omitempty"`
@@ -104,6 +106,8 @@ func WriteSessionCache(aiHomeDir string, rows []SessionRow, now time.Time) error
 			NativeOnly:      row.NativeOnly,
 			AccountRef:      strings.TrimSpace(row.AccountRef),
 			AccountID:       strings.TrimSpace(row.AccountID),
+			Model:           strings.TrimSpace(row.Model),
+			Effort:          strings.TrimSpace(row.Effort),
 			TurnState:       strings.TrimSpace(row.TurnState),
 			LastMessage:     strings.TrimSpace(row.LastMessage),
 			LastMessageRole: strings.TrimSpace(row.LastMessageRole),

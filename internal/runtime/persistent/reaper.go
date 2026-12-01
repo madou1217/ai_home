@@ -67,6 +67,10 @@ type SessionRow struct {
 	// AccountID 是 Provider CLI 的数字账号位（例如 aih claude 24 的 24）；
 	// 原生进程没有 AccountRef 时用它显示可读的 #24。
 	AccountID string
+	// Model 与 Effort 是会话启动/最近一轮使用的模型和推理强度；resume
+	// 必须沿用它们，不能回落到当前配置默认值。
+	Model  string
+	Effort string
 	// LastMessage 是原生 transcript 尾部最后一条用户/助手文本；只用于
 	// ss 的“最新消息”列，不参与 attach/resume 决策。
 	LastMessage     string

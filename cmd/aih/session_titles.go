@@ -21,6 +21,8 @@ type resolvedCandidate struct {
 	Subagent    bool
 	AgentName   string
 	Exec        bool
+	Model       string
+	Effort      string
 }
 
 // resolveSessionTitles 用 Provider 原生会话库补标题与原生会话 id（aih ss --refresh）。

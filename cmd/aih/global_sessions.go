@@ -16,6 +16,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
@@ -153,6 +154,7 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 	}
 	aiHomeDir, _ := resolveAIHomeDir(runtime)
 	managed := managedNativeIDs(aiHomeDir, *rows)
+	owners := sessionownership.LoadNative(aiHomeDir, "codex")
 	known := make(map[string]bool)
 	for _, row := range *rows {
 		if row.Provider == "codex" && strings.TrimSpace(row.NativeID) != "" {
@@ -184,6 +186,7 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 		if updated == 0 {
 			updated = time.Now().UnixMilli()
 		}
+		accountRef := strings.TrimSpace(owners[id])
 		*rows = append(*rows, persistent.SessionRow{
 			Provider:     "codex",
 			Origin:       origin,
@@ -194,6 +197,9 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 			StartPath:    session.CWD,
 			Title:        compactGlobalSessionTitle(session.Title),
 			NativeID:     id,
+			AccountRef:   accountRef,
+			Model:        strings.TrimSpace(session.Model),
+			Effort:       strings.TrimSpace(session.ReasoningEffort),
 			ParentID:     session.ParentID,
 			Subagent:     session.Subagent,
 			AgentName:    session.AgentName,
@@ -310,6 +316,8 @@ func cachedGlobalRows(aiHomeDir string) []persistent.SessionRow {
 			NativeOnly:       entry.NativeOnly || (entry.Socket == "" && strings.TrimSpace(entry.AgentSessionID) != ""),
 			AccountRef:       strings.TrimSpace(entry.AccountRef),
 			AccountID:        strings.TrimSpace(entry.AccountID),
+			Model:            strings.TrimSpace(entry.Model),
+			Effort:           strings.TrimSpace(entry.Effort),
 			TurnState:        strings.TrimSpace(entry.TurnState),
 			LastMessage:      strings.TrimSpace(entry.LastMessage),
 			LastMessageRole:  strings.TrimSpace(entry.LastMessageRole),

@@ -32,6 +32,7 @@ type PendingMutation struct {
 	Destination       *Observation             `json:"destination,omitempty"`
 	LinkTargetMatches bool                     `json:"linkTargetMatches,omitempty"`
 	RangeMatches      bool                     `json:"rangeMatches"`
+	PrivateACLMatches bool                     `json:"privateAclMatches,omitempty"`
 	StagedReplacement string                   `json:"stagedReplacement,omitempty"`
 	ObservationSHA256 string                   `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
@@ -84,6 +85,13 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 			continue
 		}
 		ob.Source = m.observe(e.Path, e.ParentIdentity, e.Offset, e.Length, item.Operation == p.MutationTimes)
+		if item.Operation == p.MutationPrivateACL && e.Expected != nil && e.Expected.NativeACLVersion != "" && ob.Source.Status == "present" && ob.Source.Metadata != nil &&
+			ob.Source.Metadata.NativeACLVersion != "" && ob.Source.Metadata.NativeACLModel == "private-protected" &&
+			ob.Source.Metadata.Identity == e.Expected.Identity && ob.Source.Metadata.Kind == e.Expected.Kind &&
+			ob.Source.Metadata.Size == e.Expected.Size && ob.Source.Metadata.ModifiedNS == e.Expected.ModifiedNS &&
+			ob.Source.Metadata.Mode&0777 == e.Mode && ((e.Mode == 0600 && ob.Source.Metadata.Kind == "file") || (e.Mode == 0700 && ob.Source.Metadata.Kind == "directory")) {
+			ob.PrivateACLMatches = true
+		}
 		if item.Operation == p.MutationSymlink && e.LinkTargetSHA256 != "" && ob.Source.Status == "present" && ob.Source.LinkTargetSHA256 == e.LinkTargetSHA256 {
 			ob.LinkTargetMatches = true
 		}

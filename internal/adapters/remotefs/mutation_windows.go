@@ -259,7 +259,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	// change. A filesystem/driver that cannot flush this directory must
 	// fail without first creating or retaining an object.
 	switch r.Operation {
-	case p.MutationCreate, p.MutationMkdir, p.MutationRename, p.MutationUnlink, p.MutationRmdir:
+	case p.MutationCreate, p.MutationMkdir, p.MutationRename, p.MutationUnlink, p.MutationRmdir, p.MutationPrivateACL:
 		if e = flushWinDir(parent.parent); e != nil {
 			return reject(p.CodePermissionDenied)
 		}
@@ -267,6 +267,8 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	switch r.Operation {
 	case p.MutationChmod:
 		return m.changeWinReadonly(ctx, r, parent, name)
+	case p.MutationPrivateACL:
+		return m.changeWinPrivateACL(ctx, r, parent, name)
 	case p.MutationTimes:
 		return m.changeWinTimes(ctx, r, parent, name)
 	case p.MutationCreate, p.MutationMkdir:
@@ -373,6 +375,101 @@ func flushWinDir(dir *os.File) error {
 	}
 	return errors.Join(windows.FlushFileBuffers(windows.Handle(h)), windows.CloseHandle(windows.Handle(h)))
 }
+func (m *Mutator) changeWinPrivateACL(ctx context.Context, r p.MutationRequest, parent *winParents, name string) p.MutationResult {
+	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
+	unknown := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	if r.Expected == nil || r.Expected.NativeACLVersion == "" ||
+		!((r.Expected.Kind == "file" && r.Mode == 0600) || (r.Expected.Kind == "directory" && r.Mode == 0700)) {
+		return reject(p.CodeUnsupportedOperation)
+	}
+	if ctx.Err() != nil {
+		return reject(p.CodeRequestTimeout)
+	}
+	if !m.rootValid() {
+		return reject(p.CodeStaleHandle)
+	}
+	options := uint32(windows.FILE_WRITE_THROUGH | windows.FILE_NON_DIRECTORY_FILE)
+	if r.Expected.Kind == "directory" {
+		options = windows.FILE_WRITE_THROUGH | windows.FILE_DIRECTORY_FILE
+	}
+	f, err := winOpenAt(parent.parent, name, winAttrAccess|windows.WRITE_DAC|windows.FILE_WRITE_ATTRIBUTES, windows.FILE_SHARE_READ, windows.FILE_OPEN, options)
+	if err != nil {
+		return reject(rejectionCode(err))
+	}
+	md, links, err := winMeta(f)
+	if err != nil || md != *r.Expected || (md.Kind == "file" && links != 1) {
+		_ = f.Close()
+		return reject(p.CodeVersionConflict)
+	}
+	if ctx.Err() != nil || !m.rootValid() {
+		_ = f.Close()
+		return reject(p.CodeRequestTimeout)
+	}
+	updated, attempted, err := applyWinPrivateACL(f, md.Kind == "directory", r.Mode, md)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		if attempted {
+			return unknown()
+		}
+		return reject(rejectionCode(errors.Join(err, closeErr)))
+	}
+	if attempted {
+		// Reopen with data-write rights only after the READONLY attribute has
+		// been cleared. This is also the durability barrier for directories.
+		checkShare := uint32(windows.FILE_SHARE_READ)
+		if r.Expected.Kind == "directory" {
+			checkShare = winShareAll
+		}
+		check, openErr := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, checkShare, windows.FILE_OPEN, options)
+		if openErr != nil {
+			return unknown()
+		}
+		var syncErr error
+		if r.Expected.Kind == "directory" {
+			syncErr = flushWinDir(check)
+		} else {
+			syncErr = check.Sync()
+		}
+		if syncErr != nil {
+			_ = check.Close()
+			return unknown()
+		}
+		fresh, freshLinks, metaErr := winMeta(check)
+		checkCloseErr := check.Close()
+		if metaErr != nil || checkCloseErr != nil || (fresh.Kind == "file" && freshLinks != 1) || fresh.NativeACLModel != "private-protected" || fresh.Mode&0777 != r.Mode || fresh.NativeACLVersion == "" || fresh.Identity != updated.Identity || fresh.Kind != updated.Kind || fresh.Size != updated.Size || fresh.ModifiedNS != updated.ModifiedNS {
+			return unknown()
+		}
+	}
+	if err = flushWinDir(parent.parent); err != nil {
+		return unknown()
+	}
+	fresh, err := winLookupAt(parent.parent, name)
+	if err != nil || fresh.Identity != updated.Identity || fresh.NativeACLVersion != updated.NativeACLVersion || fresh.NativeACLModel != "private-protected" || fresh.Mode&0777 != r.Mode || fresh.Kind != updated.Kind || fresh.Size != updated.Size || fresh.ModifiedNS != updated.ModifiedNS || !m.rootValid() {
+		return unknown()
+	}
+	attrFile, err := winOpenAt(parent.parent, name, winAttrAccess, winShareAll, windows.FILE_OPEN, options)
+	if err != nil {
+		return unknown()
+	}
+	finalHandle, finalLinks, finalErr := winMeta(attrFile)
+	if finalErr != nil || finalHandle != fresh || (fresh.Kind == "file" && finalLinks != 1) {
+		_ = attrFile.Close()
+		return unknown()
+	}
+	attr, attrErr := winMountAttributes(attrFile, finalHandle)
+	attrCloseErr := attrFile.Close()
+	if attrErr != nil || attrCloseErr != nil {
+		return unknown()
+	}
+	pathFinal, pathErr := winLookupAt(parent.parent, name)
+	if pathErr != nil || pathFinal != finalHandle || !m.rootValid() {
+		return unknown()
+	}
+	out := result(r, journal.Committed, "")
+	out.Metadata = &attr
+	return out
+}
+
 func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }

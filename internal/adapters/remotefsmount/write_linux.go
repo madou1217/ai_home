@@ -285,10 +285,6 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	if n.v.writer == nil {
 		return syscall.EROFS
 	}
-	op, mode, size, times, e := n.v.setattrOperation(in)
-	if e != 0 {
-		return e
-	}
 	if n.IsRoot() {
 		return syscall.ENOTSUP
 	}
@@ -297,6 +293,10 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	}
 	var md p.MountMetadata
 	if e := n.v.call(ctx, p.OperationMountLookup, n.request(), &md); e != 0 {
+		return e
+	}
+	op, mode, size, times, e := n.v.setattrOperation(in, md.Kind)
+	if e != 0 {
 		return e
 	}
 	parent, e := n.parentMetadata(ctx)
@@ -412,7 +412,7 @@ func (h *writeHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Er
 	return 0
 }
 func (h *writeHandle) Setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
-	op, mode, size, times, e := h.v.setattrOperation(in)
+	op, mode, size, times, e := h.v.setattrOperation(in, "file")
 	if e != 0 {
 		return e
 	}
@@ -471,7 +471,7 @@ func (v *volume) resolveMutation(ctx context.Context, id string) (p.MutationResu
 
 // Setattr requests containing multiple independent changes are not partially
 // applied. Only one typed durable operation is admitted.
-func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, *p.FileTimes, syscall.Errno) {
+func (v *volume) setattrOperation(in *fuse.SetAttrIn, kind string) (string, uint32, int64, *p.FileTimes, syscall.Errno) {
 	size, hasSize := in.GetSize()
 	mode, hasMode := in.GetMode()
 	hasAtime := in.Valid&fuse.FATTR_ATIME != 0
@@ -518,10 +518,19 @@ func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, *p
 		return p.MutationTimes, 0, 0, t, 0
 	}
 	if hasMode {
-		if mode&^uint32(0777) != 0 || (!v.writeFeatures[p.WriteFeatureChmod] && !(v.writeFeatures[p.WriteFeatureChmodReadonly] && p.NativeReadonlyMode(mode))) {
+		if mode&^uint32(0777) != 0 {
 			return "", 0, 0, nil, syscall.ENOTSUP
 		}
-		return p.MutationChmod, mode, 0, nil, 0
+		if v.writeFeatures[p.WriteFeatureChmod] {
+			return p.MutationChmod, mode, 0, nil, 0
+		}
+		if ((kind == "file" && mode == 0600) || (kind == "directory" && mode == 0700)) && v.writeFeatures[p.WriteFeaturePrivateACLChange] && v.writeFeatures[p.WriteFeaturePrivateACL] && v.writeFeatures[p.WriteFeatureNativeACLVersion] {
+			return p.MutationPrivateACL, mode, 0, nil, 0
+		}
+		if kind == "file" && v.writeFeatures[p.WriteFeatureChmodReadonly] && p.NativeReadonlyMode(mode) {
+			return p.MutationChmod, mode, 0, nil, 0
+		}
+		return "", 0, 0, nil, syscall.ENOTSUP
 	}
 	if size > uint64(p.MaxMutationFileSize) {
 		return "", 0, 0, nil, syscall.EFBIG

@@ -4,8 +4,10 @@ package remotefsmount
 
 import (
 	"context"
+	"syscall"
 	"testing"
 
+	"github.com/hanwen/go-fuse/v2/fuse"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
@@ -74,5 +76,35 @@ func TestPrivateACLCreateIsDistinctFromInheritance(t *testing.T) {
 				t.Fatalf("unsupported ACL mode %o admitted", c.mode)
 			}
 		}
+	}
+}
+
+func TestPrivateACLChangeSetattrNegotiation(t *testing.T) {
+	features := map[string]bool{
+		p.WriteFeaturePrivateACLChange: true,
+		p.WriteFeaturePrivateACL:       true,
+		p.WriteFeatureNativeACLVersion: true,
+	}
+	v := volume{writeFeatures: features}
+	for _, mode := range []uint32{0600, 0700} {
+		in := &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_MODE, Mode: mode}}
+		op, gotMode, size, times, err := v.setattrOperation(in, map[uint32]string{0600: "file", 0700: "directory"}[mode])
+		if err != 0 || op != p.MutationPrivateACL || gotMode != mode || size != 0 || times != nil {
+			t.Fatalf("mode=%o => op=%q mode=%o size=%d times=%v err=%v", mode, op, gotMode, size, times, err)
+		}
+	}
+	delete(features, p.WriteFeatureNativeACLVersion)
+	in := &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_MODE, Mode: 0600}}
+	if _, _, _, _, err := v.setattrOperation(in, "file"); err != syscall.ENOTSUP {
+		t.Fatalf("private ACL change without version contract: %v", err)
+	}
+	v.writeFeatures = map[string]bool{p.WriteFeatureChmod: true}
+	if op, _, _, _, err := v.setattrOperation(in, "file"); err != 0 || op != p.MutationChmod {
+		t.Fatalf("native POSIX chmod was displaced: op=%q err=%v", op, err)
+	}
+	features[p.WriteFeatureNativeACLVersion] = true
+	v.writeFeatures = features
+	if _, _, _, _, err := v.setattrOperation(in, "directory"); err != syscall.ENOTSUP {
+		t.Fatalf("file mode was accepted for a directory: %v", err)
 	}
 }

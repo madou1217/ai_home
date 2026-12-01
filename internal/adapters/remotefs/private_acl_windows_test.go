@@ -3,6 +3,7 @@
 package remotefs
 
 import (
+	"os"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -72,6 +73,55 @@ func TestNativePrivateACLAtExclusiveCreate(t *testing.T) {
 		fresh, err := winLookupAt(root.file, c.name)
 		if err != nil || fresh.Identity != md.Identity || fresh.Mode&0777 != c.mode {
 			t.Fatalf("private final metadata=%+v err=%v", fresh, err)
+		}
+	}
+}
+
+func TestWindowsPrivateACLChangeIsNarrowAndIdempotent(t *testing.T) {
+	root, err := openWinRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.close()
+	if err = os.WriteFile(root.name+"\\private-target.txt", []byte("preserve-me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(root.name+"\\private-target-dir", 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		name      string
+		directory bool
+		mode      uint32
+		options   uint32
+	}{
+		{"private-target.txt", false, 0600, windows.FILE_NON_DIRECTORY_FILE},
+		{"private-target-dir", true, 0700, windows.FILE_DIRECTORY_FILE},
+	} {
+		f, openErr := winOpenAt(root.file, item.name, winAttrAccess|windows.WRITE_DAC|windows.FILE_WRITE_ATTRIBUTES, windows.FILE_SHARE_READ, windows.FILE_OPEN, item.options)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		before, links, metaErr := winMeta(f)
+		if metaErr != nil || (!item.directory && links != 1) {
+			_ = f.Close()
+			t.Fatalf("before metadata=%+v links=%d err=%v", before, links, metaErr)
+		}
+		updated, attempted, applyErr := applyWinPrivateACL(f, item.directory, item.mode, before)
+		if applyErr != nil || !attempted || updated.NativeACLModel != "private-protected" || updated.Mode&0777 != item.mode {
+			_ = f.Close()
+			t.Fatalf("updated=%+v attempted=%v err=%v", updated, attempted, applyErr)
+		}
+		repeated, attempted, applyErr := applyWinPrivateACL(f, item.directory, item.mode, updated)
+		closeErr := f.Close()
+		if applyErr != nil || attempted || repeated.NativeACLVersion != updated.NativeACLVersion || closeErr != nil {
+			t.Fatalf("idempotent ACL update=%+v attempted=%v err=%v close=%v", repeated, attempted, applyErr, closeErr)
+		}
+		if !item.directory {
+			data, readErr := os.ReadFile(root.name + "\\private-target.txt")
+			if readErr != nil || string(data) != "preserve-me" {
+				t.Fatalf("file data=%q err=%v", data, readErr)
+			}
 		}
 	}
 }

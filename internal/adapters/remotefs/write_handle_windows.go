@@ -23,6 +23,7 @@ type writeDescriptor struct {
 	expected             p.MountMetadata
 	failed               bool
 	appendMode           bool
+	aclWrite             bool
 }
 
 func (w *writeDescriptor) close() error {
@@ -73,12 +74,19 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if e != nil {
 		return out, e
 	}
-	f, e := winOpenAt(parent.parent, path.Base(r.Path), windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+	access := uint32(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.WRITE_DAC)
+	f, e := winOpenAt(parent.parent, path.Base(r.Path), access, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+	aclWrite := e == nil
+	if e != nil {
+		// Ordinary data writes must not depend on WRITE_DAC. Fall back to
+		// the previous access contract and deny only the optional ACL change.
+		f, e = winOpenAt(parent.parent, path.Base(r.Path), windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+	}
 	if e != nil {
 		parent.close()
 		return out, e
 	}
-	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append}
+	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append, aclWrite: aclWrite}
 	if _, e = m.checkWriter(w); e != nil {
 		w.close()
 		return out, e
@@ -126,7 +134,7 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend && in.Operation != p.MutationTimes && in.Operation != p.MutationChmod {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend && in.Operation != p.MutationTimes && in.Operation != p.MutationChmod && in.Operation != p.MutationPrivateACL {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
 	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
@@ -146,6 +154,37 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		if _, e := m.checkWriter(w); e != nil {
 			w.failed = true
 			return result(r, journal.Rejected, p.CodeVersionConflict)
+		}
+		if r.Operation == p.MutationPrivateACL {
+			if !w.aclWrite {
+				return result(r, journal.Rejected, p.CodePermissionDenied)
+			}
+			md, attempted, err := applyWinPrivateACL(w.file, false, r.Mode, w.expected)
+			if err != nil {
+				if attempted {
+					w.failed = true
+					return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+				}
+				return result(r, journal.Rejected, rejectionCode(err))
+			}
+			if attempted {
+				if err = w.file.Sync(); err != nil {
+					w.failed = true
+					return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+				}
+			}
+			w.expected = md.Version()
+			current, err := m.checkWriter(w)
+			if err == nil {
+				current, err = winMountAttributes(w.file, current)
+			}
+			if err != nil || current.NativeACLModel != "private-protected" || current.Mode&0777 != r.Mode {
+				w.failed = true
+				return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+			}
+			out := result(r, journal.Committed, "")
+			out.Metadata = &current
+			return out
 		}
 		if r.Operation == p.MutationChmod {
 			md, attempted, err := setWinReadonly(w.file, r.Mode, w.expected)
@@ -265,7 +304,7 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial, p.WriteFeatureReplaceStaged, p.WriteFeatureExactNames, p.WriteFeatureChmodReadonly, p.WriteFeatureNativeACL, p.WriteFeaturePrivateACL, p.WriteFeatureNativeACLVersion}
+	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial, p.WriteFeatureReplaceStaged, p.WriteFeatureExactNames, p.WriteFeatureChmodReadonly, p.WriteFeatureNativeACL, p.WriteFeaturePrivateACL, p.WriteFeatureNativeACLVersion, p.WriteFeaturePrivateACLChange}
 }
 
 // closeAllWritersLocked is used by final close and transport session reset.

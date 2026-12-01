@@ -74,6 +74,13 @@ func validateMutation(r p.MutationRequest) error {
 		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || (r.Expected.Kind != "file" && r.Expected.Kind != "directory") || r.Mode != 0 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
 			return fs.ErrInvalid
 		}
+	case p.MutationPrivateACL:
+		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 ||
+			len(r.Expected.NativeACLVersion) != 71 || r.Expected.NativeACLVersion[:7] != "sha256:" || (r.Expected.NativeACLModel != "native-opaque" && r.Expected.NativeACLModel != "private-protected") ||
+			!((r.Expected.Kind == "file" && r.Mode == 0600) || (r.Expected.Kind == "directory" && r.Mode == 0700)) ||
+			r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
+			return fs.ErrInvalid
+		}
 	case p.MutationChmod:
 		if r.Expected == nil || r.Expected.Identity == "" || len(r.Expected.Identity) > 256 || (r.Expected.Kind != "file" && r.Expected.Kind != "directory") || r.Mode > 0777 || r.Offset != 0 || r.Size != 0 || len(r.Data) != 0 {
 			return fs.ErrInvalid

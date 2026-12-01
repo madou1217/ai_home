@@ -23,6 +23,7 @@ const (
 	WriteFeatureChmodReadonly            = "chmod-ntfs-readonly-v1"
 	WriteFeatureNativeACL                = "permissions-ntfs-inherited-acl-v1"
 	WriteFeatureNativeACLVersion         = "ntfs-acl-version-v1"
+	WriteFeaturePrivateACLChange         = "chmod-ntfs-private-acl-v1"
 	WriteFeaturePrivateACL               = "permissions-ntfs-private-acl-v1"
 	WriteFeatureNativeLinuxFS            = "native-linux-local-filesystem-v1"
 	WriteFeatureWSL2Native               = "wsl2-native-linux-filesystem-v1"

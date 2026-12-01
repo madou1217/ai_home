@@ -293,6 +293,9 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	if r.Operation == p.MutationChmod {
 		return m.chmod(r, parent, name, parentStillCurrent)
 	}
+	if r.Operation == p.MutationPrivateACL {
+		return reject(p.CodeUnsupportedOperation)
+	}
 	before, err := parent.Lstat(name)
 	if err != nil {
 		return reject(rejectionCode(err))

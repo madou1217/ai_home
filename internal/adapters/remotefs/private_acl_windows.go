@@ -12,6 +12,7 @@ import (
 	"sync"
 	"unsafe"
 
+	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/windows"
 )
 
@@ -188,4 +189,81 @@ func winACLMetadata(f *os.File, directory bool) (string, string, bool, error) {
 		model = "private-protected"
 	}
 	return version, model, private, nil
+}
+
+// applyWinPrivateACL replaces only the DACL with the exact protected
+// current-user private contract. It never changes owner, group, SACL or file
+// contents. Durability and final-path verification belong to the caller.
+func applyWinPrivateACL(f *os.File, directory bool, mode uint32, before p.MountMetadata) (p.MountMetadata, bool, error) {
+	var empty p.MountMetadata
+	expectedKind := "file"
+	if directory {
+		expectedKind = "directory"
+	}
+	if f == nil || (directory && mode != 0700) || (!directory && mode != 0600) ||
+		before.Kind != expectedKind || before.NativeACLVersion == "" {
+		return empty, false, errors.New("unsupported NTFS private ACL request")
+	}
+	current, links, err := winMeta(f)
+	if err != nil {
+		return empty, false, err
+	}
+	if current != before.Version() || (!directory && links != 1) {
+		return empty, false, stale()
+	}
+	sid, err := privateAuthoritySID()
+	if err != nil {
+		return empty, false, err
+	}
+	ownerSD, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil || ownerSD == nil {
+		return empty, false, errors.Join(err, errors.New("NTFS owner descriptor unavailable"))
+	}
+	owner, _, err := ownerSD.Owner()
+	if err != nil || owner == nil || !owner.Equals(sid) {
+		return empty, false, p.NewProtocolError(p.CodePermissionDenied, "NTFS private ACL change requires current-user ownership")
+	}
+	basic, err := winBasicInfo(f)
+	if err != nil {
+		return empty, false, err
+	}
+	nextAttributes := basic.Attributes
+	if !directory && basic.Attributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
+		nextAttributes, err = readonlyAttributes(basic.Attributes, false)
+		if err != nil {
+			return empty, false, err
+		}
+	}
+	if current.NativeACLModel == "private-protected" && current.Mode&0777 == mode && nextAttributes == basic.Attributes {
+		attr, err := winMountAttributes(f, current)
+		return attr, false, err
+	}
+	descriptor, err := winPrivateSecurityDescriptor(directory)
+	if err != nil {
+		return empty, false, err
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil || acl == nil {
+		return empty, false, errors.New("private NTFS DACL construction failed")
+	}
+	// SetSecurityInfo is the only mutating call in this helper. From this
+	// point on any error is ambiguous and must not be retried automatically.
+	err = windows.SetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	runtime.KeepAlive(descriptor)
+	if err != nil {
+		return empty, true, err
+	}
+	if nextAttributes != basic.Attributes {
+		update := winBasic{Attributes: nextAttributes}
+		if err = windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileBasicInfo, (*byte)(unsafe.Pointer(&update)), uint32(unsafe.Sizeof(update))); err != nil {
+			return empty, true, err
+		}
+	}
+	fresh, freshLinks, err := winMeta(f)
+	if err != nil || (!directory && freshLinks != 1) || fresh.Identity != current.Identity || fresh.Kind != current.Kind || fresh.Size != current.Size || fresh.ModifiedNS != current.ModifiedNS || fresh.NativeACLModel != "private-protected" || fresh.NativeACLVersion == "" || fresh.Mode&0777 != mode {
+		return empty, true, errors.New("NTFS private ACL verification failed")
+	}
+	attr, err := winMountAttributes(f, fresh)
+	return attr, true, err
 }

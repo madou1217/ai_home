@@ -3,16 +3,19 @@ package remoteconnector
 // Mutation contracts are authority-local until the writable mount and
 // separately negotiated grant are implemented. They are not V1 RPC operations.
 const (
-	MutationCreate            = "create"
-	MutationMkdir             = "mkdir"
-	MutationWrite             = "write"
-	MutationTruncate          = "truncate"
-	MutationRename            = "rename"
-	MutationUnlink            = "unlink"
-	MutationRmdir             = "rmdir"
-	MutationFsync             = "fsync"
-	MutationAppend            = "append"
-	MutationChmod             = "chmod"
+	MutationCreate   = "create"
+	MutationMkdir    = "mkdir"
+	MutationWrite    = "write"
+	MutationTruncate = "truncate"
+	MutationRename   = "rename"
+	MutationUnlink   = "unlink"
+	MutationRmdir    = "rmdir"
+	MutationFsync    = "fsync"
+	MutationAppend   = "append"
+	MutationChmod    = "chmod"
+	// MutationPrivateACL is a Windows-only, owner-checked DACL tightening
+	// operation; it is not an arbitrary ACL editor or POSIX chmod substitute.
+	MutationPrivateACL        = "private-acl"
 	MutationTimes             = "times"
 	MutationSymlink           = "symlink"
 	MaxMutationData           = 1 << 20

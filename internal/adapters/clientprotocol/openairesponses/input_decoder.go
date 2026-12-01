@@ -77,6 +77,10 @@ var skippedInputItemTypes = map[string]bool{
 	// Canonical 无法投影；跳过而不是整轮 400。
 	"compaction":         true,
 	"compaction_summary": true,
+	// configuration_update 记录会话中途改过推理强度（如 {"reasoning":{"effort":"max"}}），
+	// 当前强度已在请求体 reasoning.effort 里重新下发；作为历史项跳过，
+	// 否则 resume 长会话会在 input[n] 整轮 400 invalid_request。
+	"configuration_update": true,
 }
 
 func (output *decodedInput) appendItem(raw json.RawMessage, field string) error {

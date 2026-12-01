@@ -5,6 +5,7 @@ package clipboardstore
 import (
 	"errors"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/adapters/windowsprivacy"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,7 +91,7 @@ func validateWindowsStreamObject(path string, expected os.FileInfo, dir, protect
 		return err
 	}
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+	if err != nil || owner == nil || !windowsprivacy.OwnerMatches(user.User.Sid, owner, !protected) {
 		return fmt.Errorf("%w: Windows stream owner must be current user", errStageRootUnsafe)
 	}
 	if protected {

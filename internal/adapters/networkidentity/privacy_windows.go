@@ -5,6 +5,7 @@ package networkidentity
 import (
 	"bytes"
 	"errors"
+	"github.com/madou1217/ai_home/internal/adapters/windowsprivacy"
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func validateHandle(h windows.Handle, dir bool) error {
 		return err
 	}
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+	if err != nil || owner == nil || !windowsprivacy.OwnerMatches(user.User.Sid, owner, !dir) {
 		return errors.New("identity object must be owned by current Windows user")
 	}
 	if dir {

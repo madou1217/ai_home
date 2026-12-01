@@ -108,7 +108,7 @@ func winMeta(f *os.File) (p.MountMetadata, uint32, error) {
 	// Directory access is governed by the native ACL instead.
 	// Project only the exact known private DACL shape, never guess an
 	// arbitrary ACL's POSIX permissions. Metadata reads must have READ_CONTROL.
-	private, err := winHasPrivateACL(f, kind == "directory")
+	aclVersion, aclModel, private, err := winACLMetadata(f, kind == "directory")
 	if err != nil {
 		return out, 0, err
 	}
@@ -123,7 +123,12 @@ func winMeta(f *os.File) (p.MountMetadata, uint32, error) {
 	if !changeOK || !modifiedOK {
 		return out, 0, errors.New("NTFS change timestamp unavailable")
 	}
-	out = p.MountMetadata{Identity: fmt.Sprintf("%016x:%x", id.Volume, id.ID), ChangedNS: changed, RemoteFSMetadata: p.RemoteFSMetadata{Kind: kind, Mode: mode, Size: int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), ModifiedNS: modified}}
+	// Reject a security/content observation that raced a metadata change.
+	fresh, err := winBasicInfo(f)
+	if err != nil || fresh.Change != b.Change || fresh.Write != b.Write || fresh.Attributes != b.Attributes {
+		return out, 0, stale()
+	}
+	out = p.MountMetadata{NativeACLVersion: aclVersion, NativeACLModel: aclModel, Identity: fmt.Sprintf("%016x:%x", id.Volume, id.ID), ChangedNS: changed, RemoteFSMetadata: p.RemoteFSMetadata{Kind: kind, Mode: mode, Size: int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), ModifiedNS: modified}}
 	if kind == "directory" {
 		out.Size = 0
 	}

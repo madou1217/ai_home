@@ -37,7 +37,7 @@ func winBasicInfo(f *os.File) (winBasic, error) {
 }
 
 func sameReadonlyContent(after, before p.MountMetadata, mode uint32) bool {
-	return after.Identity == before.Identity && after.Kind == "file" && before.Kind == "file" && after.Size == before.Size && after.ModifiedNS == before.ModifiedNS && after.Mode == mode
+	return winSameACL(after, before) && after.Identity == before.Identity && after.Kind == "file" && before.Kind == "file" && after.Size == before.Size && after.ModifiedNS == before.ModifiedNS && after.Mode == mode
 }
 
 // changeReadonlyAttribute does not claim durability. The caller must flush

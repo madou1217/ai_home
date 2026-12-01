@@ -134,7 +134,7 @@ func (m *Mutator) planRetained(ctx context.Context, id, destination string) (Ret
 	}
 	// A rename changes ctime. Everything else must still match the recorded
 	// object; changed or orphaned evidence needs independent manual review.
-	if md.Identity != expected.Identity || md.RemoteFSMetadata != expected.RemoteFSMetadata {
+	if md.Identity != expected.Identity || md.RemoteFSMetadata != expected.RemoteFSMetadata || md.NativeACLVersion != expected.NativeACLVersion || md.NativeACLModel != expected.NativeACLModel {
 		return out, errors.New("retained object differs from recorded identity/content metadata")
 	}
 	out = RetainedPlan{ID: id, OriginalOperation: original.Operation, OriginalState: original.State, OriginalPath: originalPath, Metadata: md, ContentSHA256: digest, Destination: destination}

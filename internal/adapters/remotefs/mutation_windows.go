@@ -296,7 +296,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	// NTFS may defer timestamps until close: verify fresh metadata after the
 	// exclusive descriptor closes rather than returning a stale expected version.
 	fresh, e := winLookupAt(parent.parent, name)
-	if e != nil || out.Metadata == nil || fresh.Identity != out.Metadata.Identity || fresh.Size != out.Metadata.Size || !m.rootValid() {
+	if e != nil || out.Metadata == nil || fresh.Identity != out.Metadata.Identity || fresh.Size != out.Metadata.Size || !winSameACL(fresh, *out.Metadata) || !m.rootValid() {
 		return ambiguous()
 	}
 	if r.Operation == p.MutationWrite {
@@ -342,7 +342,7 @@ func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
 		return uncertain()
 	}
 	md, links, e := winMeta(f)
-	if e != nil || links != 1 {
+	if e != nil || links != 1 || r.Expected == nil || !winSameACL(md, *r.Expected) {
 		return uncertain()
 	}
 	if r.Operation == p.MutationTruncate && md.Size != r.Size {
@@ -423,7 +423,7 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 		return uncertain()
 	}
 	current, e := winLookupAttributesAt(parent.parent, name)
-	if e != nil || current.Identity != md.Identity || (private && current.Mode&0777 != r.Mode) || !m.rootValid() {
+	if e != nil || current.Identity != md.Identity || !winSameACL(current, md) || (private && current.Mode&0777 != r.Mode) || !m.rootValid() {
 		return uncertain()
 	}
 	out := result(r, journal.Committed, "")
@@ -474,8 +474,11 @@ func (m *Mutator) reserveWinQuarantine(id string, md p.MountMetadata) error {
 	}
 	return nil
 }
+func winSameACL(a, b p.MountMetadata) bool {
+	return a.NativeACLVersion != "" && a.NativeACLVersion == b.NativeACLVersion && a.NativeACLModel == b.NativeACLModel
+}
 func winSameContent(a, b p.MountMetadata) bool {
-	return a.Identity == b.Identity && a.Kind == b.Kind && a.Size == b.Size && a.Mode == b.Mode && a.ModifiedNS == b.ModifiedNS
+	return winSameACL(a, b) && a.Identity == b.Identity && a.Kind == b.Kind && a.Size == b.Size && a.Mode == b.Mode && a.ModifiedNS == b.ModifiedNS
 }
 func (m *Mutator) retainWin(id string, source, parent *os.File, expected p.MountMetadata) error {
 	if !m.quarantineValid() {

@@ -29,6 +29,10 @@ type MountPathRequest struct {
 	ParentIdentity string `json:"parentIdentity,omitempty"`
 }
 type MountMetadata struct {
+	// NativeACLVersion is an opaque owner/group/DACL version, not a POSIX
+	// permission claim. Windows requires it on optimistic mutation versions.
+	NativeACLVersion string `json:"nativeAclVersion,omitempty"`
+	NativeACLModel   string `json:"nativeAclModel,omitempty"`
 	// AccessedNS is an observed attribute, never a content version.
 	AccessedNS      int64 `json:"accessedNs,omitempty"`
 	AccessTimeKnown bool  `json:"accessTimeKnown,omitempty"`

@@ -39,7 +39,7 @@ func setWinTimes(f *os.File, t *p.FileTimes, before p.MountMetadata) (p.MountMet
 		return empty, true, errTimestampMismatch
 	}
 	md, err = winMountAttributes(f, md)
-	if err != nil || !timesMatch(md, before, a, m) {
+	if err != nil || !winSameACL(md, before) || !timesMatch(md, before, a, m) {
 		return empty, true, errTimestampMismatch
 	}
 	return md, true, nil

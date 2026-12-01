@@ -3,8 +3,12 @@
 package remotefs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"unsafe"
 
@@ -97,4 +101,91 @@ func winHasPrivateACL(f *os.File, directory bool) (bool, error) {
 		return false, err
 	}
 	return winPrivateACLShape(sd, sid, directory)
+}
+
+// Hash the ordered ACEs and owner/group/control semantics, excluding allocation
+// padding and SACLs (which require a different security privilege). No raw SID
+// or ACL is sent to the remote agent. NULL and empty DACLs remain distinct.
+func winACLVersion(sd *windows.SECURITY_DESCRIPTOR) (string, error) {
+	if sd == nil || !sd.IsValid() {
+		return "", errors.New("invalid NTFS security descriptor")
+	}
+	control, revision, err := sd.Control()
+	if err != nil {
+		return "", err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return "", errors.New("NTFS owner unavailable")
+	}
+	group, _, err := sd.Group()
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	const mask = windows.SE_OWNER_DEFAULTED | windows.SE_GROUP_DEFAULTED | windows.SE_DACL_PRESENT | windows.SE_DACL_DEFAULTED | windows.SE_DACL_AUTO_INHERIT_REQ | windows.SE_DACL_AUTO_INHERITED | windows.SE_DACL_PROTECTED
+	ownerName := owner.String()
+	if ownerName == "" {
+		return "", errors.New("invalid NTFS owner SID")
+	}
+	groupName := "-"
+	if group != nil {
+		groupName = group.String()
+		if groupName == "" {
+			return "", errors.New("invalid NTFS group SID")
+		}
+	}
+	fmt.Fprintf(h, "aih-ntfs-acl-v1:%d:%d:%s:%s:", revision, control&mask, ownerName, groupName)
+	if control&windows.SE_DACL_PRESENT == 0 {
+		h.Write([]byte("absent"))
+	} else {
+		acl, _, err := sd.DACL()
+		if err != nil {
+			return "", err
+		}
+		if acl == nil {
+			h.Write([]byte("null"))
+		} else {
+			fmt.Fprintf(h, "acl:%d:%d:", *(*byte)(unsafe.Pointer(acl)), acl.AceCount)
+			total := 8
+			for i := uint32(0); i < uint32(acl.AceCount); i++ {
+				var ace *windows.ACCESS_ALLOWED_ACE
+				if err = windows.GetAce(acl, i, &ace); err != nil {
+					return "", err
+				}
+				if ace == nil || ace.Header.AceSize < 4 || total+int(ace.Header.AceSize) > 65535 {
+					return "", errors.New("invalid NTFS ACE size")
+				}
+				total += int(ace.Header.AceSize)
+				fmt.Fprintf(h, "%d:", ace.Header.AceSize)
+				h.Write(unsafe.Slice((*byte)(unsafe.Pointer(ace)), int(ace.Header.AceSize)))
+			}
+		}
+	}
+	runtime.KeepAlive(sd)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func winACLMetadata(f *os.File, directory bool) (string, string, bool, error) {
+	sid, err := privateAuthoritySID()
+	if err != nil {
+		return "", "", false, err
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return "", "", false, err
+	}
+	version, err := winACLVersion(sd)
+	if err != nil {
+		return "", "", false, err
+	}
+	private, err := winPrivateACLShape(sd, sid, directory)
+	if err != nil {
+		return "", "", false, err
+	}
+	model := "native-opaque"
+	if private {
+		model = "private-protected"
+	}
+	return version, model, private, nil
 }

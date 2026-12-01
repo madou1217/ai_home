@@ -196,7 +196,7 @@ func stagedReplacementState(ob PendingMutation, e recoveryEvidence) string {
 	}
 	missing := func(o *Observation) bool { return o.Status == "missing" && o.Metadata == nil }
 	sameContent := func(a, b p.MountMetadata) bool {
-		return a.Identity == b.Identity && a.RemoteFSMetadata == b.RemoteFSMetadata
+		return a.Identity == b.Identity && a.RemoteFSMetadata == b.RemoteFSMetadata && a.NativeACLVersion == b.NativeACLVersion && a.NativeACLModel == b.NativeACLModel
 	}
 	source, dest := e.Expected.Version(), e.DestinationExpected.Version()
 	var stage [4]p.MountMetadata

@@ -231,8 +231,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "${RELEASE_TAG}" >/dev/null 2>&1 \
-            || gh release create "${RELEASE_TAG}" --title "${RELEASE_TAG}" --notes "AI Home ${RELEASE_TAG}"
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            release_args=(--title "${RELEASE_TAG}" --notes "AI Home ${RELEASE_TAG}")
+            if [[ "${RELEASE_TAG}" == *-* ]]; then release_args+=(--prerelease); fi
+            gh release create "${RELEASE_TAG}" "${release_args[@]}"
+          fi
           gh release upload "${RELEASE_TAG}" \
             dist/release/*.run \
             dist/release/*.exe \

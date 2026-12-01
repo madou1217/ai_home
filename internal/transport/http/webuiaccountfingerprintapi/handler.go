@@ -65,27 +65,23 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 	providers := make([]providerView, 0, 2)
-	if version := current(handler.codex); version != "" {
-		providers = append(providers, providerView{
-			Provider: "codex",
-			Version:  version,
-			Client:   "codex_cli_rs/" + version,
-			TLS:      "go-stdlib-http2",
-			Headers:  "official-codex-latest",
-			Session:  "client-session",
-			Hop:      "api-key-relay-only",
-		})
-	}
-	if version := current(handler.claude); version != "" {
-		providers = append(providers, providerView{
-			Provider: "claude",
-			Version:  version,
-			Client:   "claude-cli/" + version + " (external, sdk-cli)",
-			TLS:      "go-stdlib-http2",
-			Headers:  "official-claude-code",
-			Session:  "client-session",
-		})
-	}
+	providers = append(providers, providerView{
+		Provider: "codex",
+		Version:  current(handler.codex),
+		Client:   codexClient(current(handler.codex)),
+		TLS:      "go-stdlib-http2",
+		Headers:  "official-codex-latest",
+		Session:  "client-session",
+		Hop:      "api-key-relay-only",
+	})
+	providers = append(providers, providerView{
+		Provider: "claude",
+		Version:  current(handler.claude),
+		Client:   claudeClient(current(handler.claude)),
+		TLS:      "go-stdlib-http2",
+		Headers:  "official-claude-code",
+		Session:  "client-session",
+	})
 	writeJSON(response, http.StatusOK, responseView{OK: true, Providers: providers})
 }
 
@@ -94,6 +90,20 @@ func current(version func() string) string {
 		return ""
 	}
 	return strings.TrimSpace(version())
+}
+
+func codexClient(version string) string {
+	if version == "" {
+		return ""
+	}
+	return "codex_cli_rs/" + version
+}
+
+func claudeClient(version string) string {
+	if version == "" {
+		return ""
+	}
+	return "claude-cli/" + version + " (external, sdk-cli)"
 }
 
 func writeJSON(response http.ResponseWriter, status int, payload any) {

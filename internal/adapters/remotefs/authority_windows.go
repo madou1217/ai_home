@@ -12,18 +12,22 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/windows"
 )
 
 type Authority struct {
-	mu      sync.RWMutex
-	root    *winRoot
-	handles map[string]*os.File
+	mu         sync.RWMutex
+	root       *winRoot
+	quarantine *winRoot
+	handles    map[string]*os.File
 }
 
 func NewAuthority(rootPath string) (*Authority, error) {
@@ -33,6 +37,70 @@ func NewAuthority(rootPath string) (*Authority, error) {
 	}
 	return &Authority{root: root, handles: make(map[string]*os.File)}, nil
 }
+
+// NewAuthorityWithState additionally pins the private retained namespace so
+// readers can distinguish the one temporary internal hard link used by an
+// atomic NTFS replacement from arbitrary hard links outside the workspace.
+func NewAuthorityWithState(rootPath, stateDir string) (*Authority, error) {
+	a, err := NewAuthority(rootPath)
+	if err != nil || stateDir == "" {
+		return a, err
+	}
+	fail := func(e error) (*Authority, error) { a.Close(); return nil, e }
+	if !filepath.IsAbs(stateDir) {
+		return fail(fs.ErrInvalid)
+	}
+	if err = journal.ValidatePrivateDirectory(stateDir); err != nil {
+		return fail(err)
+	}
+	state, err := openWinRoot(stateDir)
+	if err != nil {
+		return fail(err)
+	}
+	defer state.close()
+	rel, err := filepath.Rel(a.root.name, state.name)
+	if err != nil {
+		return fail(err)
+	}
+	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+		return fail(fs.ErrPermission)
+	}
+	for ancestor := state.name; ; ancestor = filepath.Dir(ancestor) {
+		f, openErr := winOpenAbsolute(ancestor, winAttrAccess, winShareAll)
+		if openErr != nil {
+			return fail(openErr)
+		}
+		md, _, metaErr := winMeta(f)
+		closeErr := f.Close()
+		if metaErr != nil || closeErr != nil {
+			return fail(errors.Join(metaErr, closeErr))
+		}
+		if md.Identity == a.root.identity {
+			return fail(fs.ErrPermission)
+		}
+		if filepath.Dir(ancestor) == ancestor {
+			break
+		}
+	}
+	if strings.SplitN(state.identity, ":", 2)[0] != strings.SplitN(a.root.identity, ":", 2)[0] {
+		return fail(errors.New("workspace journal must share the NTFS authority volume"))
+	}
+	qPath := filepath.Join(state.name, "namespace-retained")
+	if err = os.Mkdir(qPath, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fail(err)
+	}
+	if err = journal.ValidatePrivateDirectory(qPath); err != nil {
+		return fail(err)
+	}
+	a.quarantine, err = openWinRoot(qPath)
+	if err != nil {
+		return fail(err)
+	}
+	if strings.SplitN(a.quarantine.identity, ":", 2)[0] != strings.SplitN(a.root.identity, ":", 2)[0] {
+		return fail(fs.ErrPermission)
+	}
+	return a, nil
+}
 func (a *Authority) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -40,6 +108,10 @@ func (a *Authority) Close() {
 		_ = f.Close()
 	}
 	a.handles = nil
+	if a.quarantine != nil {
+		_ = a.quarantine.close()
+		a.quarantine = nil
+	}
 	if a.root != nil {
 		_ = a.root.close()
 		a.root = nil
@@ -66,7 +138,7 @@ func (a *Authority) open(req p.MountPathRequest, access, options uint32) (*os.Fi
 	}
 	// A hard link can alias an NTFS object outside the selected workspace.
 	// Reject it for reads and metadata too, not merely for mutations.
-	if md.Kind == "file" && links != 1 {
+	if md.Kind == "file" && links != 1 && !(links == 2 && winQuarantineLinkMatches(a.quarantine, md.Identity)) {
 		return fail(p.NewProtocolError(p.CodePathOutsideWorkspace, "hard-linked NTFS files are outside the native authority boundary"))
 	}
 	if req.Identity != "" && req.Identity != md.Identity {

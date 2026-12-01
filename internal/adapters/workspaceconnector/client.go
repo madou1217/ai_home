@@ -340,7 +340,11 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 	}
 	var mount *remotefs.Authority
 	if session.Capabilities.RemoteFSMount {
-		mount, err = remotefs.NewAuthority(files.sandbox.root)
+		if experimental {
+			mount, err = remotefs.NewAuthorityWithState(files.sandbox.root, config.ExperimentalWriteStateDir)
+		} else {
+			mount, err = remotefs.NewAuthority(files.sandbox.root)
+		}
 		if err != nil {
 			closeOnError()
 			return nil, fmt.Errorf("open remote filesystem authority: %w", err)

@@ -5,6 +5,7 @@ package remotefs
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -52,7 +53,7 @@ func platformPathValid(name string) bool {
 const winShareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 const winSharePinned = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 const winAttrAccess = windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
-const winDirAccess = windows.FILE_GENERIC_READ
+const winDirAccess = windows.FILE_GENERIC_READ | windows.FILE_TRAVERSE
 
 type winFileID struct {
 	Volume uint64
@@ -389,6 +390,104 @@ func winRename(source, dest *os.File, name string) error {
 	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
 	// No replace. The exact pinned source handle is renamed, never a fresh pathname.
 	return winError(windows.NtSetInformationFile(windows.Handle(source.Fd()), &windows.IO_STATUS_BLOCK{}, &raw[0], uint32(size), windows.FileRenameInformation))
+}
+
+// winLink creates one hard link to the exact opened file handle in a pinned
+// directory. The target name must not already exist; no pathname is reopened.
+func winLink(source, dest *os.File, name string) error {
+	if source == nil || dest == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
+		return fs.ErrInvalid
+	}
+	chars, err := windows.UTF16FromString(name)
+	if err != nil {
+		return err
+	}
+	chars = chars[:len(chars)-1]
+	var dummy winRenameInfo
+	size := int(unsafe.Offsetof(dummy.Name)) + len(chars)*2
+	raw := make([]byte, max(size, int(unsafe.Sizeof(dummy))))
+	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
+	x.Root = windows.Handle(dest.Fd())
+	x.Length = uint32(len(chars) * 2)
+	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
+	return winError(windows.NtSetInformationFile(windows.Handle(source.Fd()), &windows.IO_STATUS_BLOCK{}, &raw[0], uint32(size), windows.FileLinkInformation))
+}
+
+// winRenameReplace publishes a source handle over an existing regular file
+// in one handle-relative NTFS rename. POSIX semantics keep existing read
+// handles valid; the caller separately retains the displaced object first.
+func winRenameReplace(source, dest *os.File, name string) error {
+	if source == nil || dest == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
+		return fs.ErrInvalid
+	}
+	chars, err := windows.UTF16FromString(name)
+	if err != nil {
+		return err
+	}
+	chars = chars[:len(chars)-1]
+	var dummy winRenameInfo
+	size := int(unsafe.Offsetof(dummy.Name)) + len(chars)*2
+	raw := make([]byte, max(size, int(unsafe.Sizeof(dummy))))
+	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
+	x.Replace = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	x.Root = windows.Handle(dest.Fd())
+	x.Length = uint32(len(chars) * 2)
+	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
+	return winError(windows.SetFileInformationByHandle(windows.Handle(source.Fd()), windows.FileRenameInfoEx, &raw[0], uint32(size)))
+}
+
+// FileRenameInfoEx and FILE_RENAME_POSIX_SEMANTICS are available from
+// Windows 10, version 1607 (build 14393). Older hosts retain staged opt-in.
+func winSupportsRenameInfoExVersion(major, build uint32) bool {
+	return major > 10 || (major == 10 && build >= 14393)
+}
+func winAtomicReplaceSupported() bool {
+	major, _, build := windows.RtlGetNtVersionNumbers()
+	return winSupportsRenameInfoExVersion(major, build)
+}
+
+// winQuarantineLinkMatches permits the one temporary extra NTFS hard link
+// created by an active atomic replacement. The private quarantine directory
+// must contain exactly one UUID entry for this identity, and the kernel link
+// count must be exactly two; external or multiply-linked files remain denied.
+func winQuarantineLinkMatches(q *winRoot, identity string) bool {
+	if q == nil || identity == "" || !q.valid() {
+		return false
+	}
+	dir, _, err := q.open(".", winDirAccess, winShareAll, windows.FILE_DIRECTORY_FILE)
+	if err != nil {
+		return false
+	}
+	entries, readErr := dir.ReadDir(maxRetainedInspectionEntries + 1)
+	closeErr := dir.Close()
+	if len(entries) > maxRetainedInspectionEntries || (readErr != nil && !errors.Is(readErr, io.EOF)) || closeErr != nil {
+		return false
+	}
+	matches := 0
+	for _, entry := range entries {
+		if !validUUID(entry.Name()) {
+			return false
+		}
+		if entry.IsDir() {
+			continue
+		}
+		f, openErr := winOpenAt(q.file, entry.Name(), winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+		if openErr != nil {
+			return false
+		}
+		md, links, metaErr := winMeta(f)
+		fileCloseErr := f.Close()
+		if metaErr != nil || fileCloseErr != nil {
+			return false
+		}
+		if md.Identity == identity {
+			if md.Kind != "file" || links != 2 {
+				return false
+			}
+			matches++
+		}
+	}
+	return matches == 1 && q.valid()
 }
 
 // Keep the volatile access timestamp outside winMeta's content version.

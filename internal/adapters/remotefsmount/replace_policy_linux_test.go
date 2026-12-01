@@ -20,6 +20,7 @@ func TestReplacementPolicyNegotiation(t *testing.T) {
 		{"legacy-unknown", nil, false, "", false},
 		{"legacy-not-opt-in", nil, true, "", false},
 		{"unix", map[string]bool{p.WriteFeatureReplaceAtomicDestination: true}, false, p.ReplaceAtomicDestination, true},
+		{"ntfs-atomic", map[string]bool{p.WriteFeatureReplaceAtomicDestination: true, p.WriteFeatureReplaceStaged: true}, false, p.ReplaceAtomicDestination, true},
 		{"ntfs-default", map[string]bool{p.WriteFeatureReplaceStaged: true}, false, "", false},
 		{"ntfs-explicit", map[string]bool{p.WriteFeatureReplaceStaged: true}, true, p.ReplaceRetainedStaged, true},
 		{"prefer-atomic", map[string]bool{p.WriteFeatureReplaceAtomicDestination: true, p.WriteFeatureReplaceStaged: true}, true, p.ReplaceAtomicDestination, true},

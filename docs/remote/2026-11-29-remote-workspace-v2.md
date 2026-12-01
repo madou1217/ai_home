@@ -3095,3 +3095,59 @@ this increment. The remaining Windows/WSL acceptance gates remain open.
 - Direct path and open-writer paths use handle-based `SetSecurityInfo`, verify the resulting native DACL fingerprint and file identity, and flush before committing. Writer handles request `WRITE_DAC` opportunistically; ordinary data writes retain their previous access fallback if that right is unavailable.
 - The FUSE Setattr path emits this operation only when private ACL, ACL-version, and change capabilities are all negotiated. Unix authorities explicitly reject this Windows-only operation. Recovery inspection reports `privateAclMatches` when the current object matches the requested private result; it does not automatically acknowledge or replay an interrupted ACL change.
 - This is a one-way privacy-tightening primitive, not arbitrary ACL editing, ACL restoration, POSIX chmod equivalence, or effective-access evaluation. Existing child objects are not recursively rewritten; directory inheritance applies to future descendants according to NTFS inheritance rules. Windows runtime acceptance remains pending.
+
+
+### 2026-12-01 — NTFS atomic destination replacement (implementation increment)
+
+The Windows native writer now has a distinct `atomic-destination` path. On
+Windows 10 RS1 (build 14393) and later, it uses handle-relative
+`FileRenameInfoEx` with `FILE_RENAME_REPLACE_IF_EXISTS` and
+`FILE_RENAME_POSIX_SEMANTICS`. NTFS performs the public destination switch as
+one namespace operation; existing read handles to the displaced destination
+remain valid, while subsequent opens of the destination resolve to the new
+file. The source and destination parent handles remain pinned, and the
+operation rejects unsupported Windows builds, non-regular files, multiply
+linked inputs, metadata/version conflicts, read-only destinations and sharing
+conflicts. The private state/quarantine directory must be on the same NTFS
+volume as the workspace.
+
+Before publication, the old destination is given one private hard-link name
+under its operation UUID. The public destination remains present during this
+preparation. The native authority permits a regular file with exactly two
+links only when the private quarantine contains exactly one matching UUID
+entry for that identity; unrelated or multiply-linked files remain outside
+the authority boundary. The backup link is reduced to one link after the
+atomic rename. Existing readers are preserved by POSIX rename semantics; new
+readers see the replacement. The old object remains available in quarantine
+for the existing retained-object recovery workflow.
+
+The journal records the four immutable phases: `retain_started`, `retained`,
+`publish_started`, and `published`. Offline recovery now distinguishes a
+pre-backup observation, a linked backup with the original destination still
+present, an atomic publication observed without a final receipt, a fully
+published finalizable receipt, a deliberately discarded backup with the
+original destination unchanged, and conflicting/unavailable evidence. A
+matching live layout alone never proves that publication happened. The
+existing `finalize-published` command may repair only a complete four-phase
+receipt with matching live identities and a fresh observation digest. The new
+Windows-only `discard-atomic-backup` command removes only a verified duplicate
+private link when the original destination is still present and the source is
+untouched; it requires explicit acceptance, a fresh digest and an operator
+note, then verifies and acknowledges the post-cleanup state. Neither recovery
+path replays or rolls back the rename.
+
+`replace-atomic-destination-v1` is advertised only when the running Windows
+kernel meets the FileRenameInfoEx version gate. The Linux FUSE replacement
+policy prefers the atomic mode when the capability is present and retains the
+existing explicit staged fallback for older Windows peers. The Unix authority
+keeps its native exchange implementation and does not change semantics.
+
+Source formatting, Windows/Linux AMD64 package builds and Windows/Linux test
+binary compilation passed on the Mac development host. The Windows-specific
+NTFS tests cover version gating, existing-reader continuity, old/new pathname
+visibility, retained backup identity, journal phases and explicit backup
+discard, but they have only been cross-compiled. No Windows runtime, real NTFS,
+crash-injection, WSL FUSE/Bubblewrap or end-to-end acceptance has run yet.
+This is an implementation milestone, not a production certification; those
+runtime gates remain open. The implementation does not claim a compare-and-swap
+guarantee against privileged local actors or complete POSIX ACL/mode parity.

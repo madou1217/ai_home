@@ -275,6 +275,11 @@ func (manager *jobManager) snapshot(meta jobMeta, dir string, request remoteconn
 	if meta.Backend == "wsl" {
 		return manager.snapshotWSL(meta, dir, request)
 	}
+	if recovered, err := recoverNativeNoLaunch(meta, dir, false); err != nil {
+		return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "runner admission evidence invalid")
+	} else if recovered && (request.StdoutOffset != 0 || request.StderrOffset != 0) {
+		return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "job cursor exceeds no-launch output")
+	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
 	if !found || state == "" || (runtime.GOOS == "windows" && !status.FamilyConfirmed) || ((meta.Executable != "" || meta.ControlVersion == 1) && (!confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil)) {
@@ -349,6 +354,14 @@ func (manager *jobManager) running() int {
 			// runner never existed. Preserve an unresolved admission slot.
 			count++
 			continue
+		}
+		if meta.Backend == "" {
+			if recovered, err := recoverNativeNoLaunch(meta, dir, false); err != nil {
+				count++
+				continue
+			} else if recovered {
+				continue
+			}
 		}
 		status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 		if meta.Backend == "wsl" {

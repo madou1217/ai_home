@@ -439,6 +439,11 @@ func (manager *jobManager) cancelWSL(meta jobMeta, dir string) (remoteconnector.
 			return unresolved()
 		}
 	}
+	// Block a delayed runner before sending the canonical guest cancellation.
+	// An existing regular-file runner claim simply means it won admission.
+	if _, err = fenceUnclaimedRunner(meta, dir, true); err != nil {
+		return unresolved()
+	}
 	// Persist host intent even before the guest directory exists.
 	if err = durableJobMarker(dir, cancellationFile, true); err != nil {
 		return unresolved()

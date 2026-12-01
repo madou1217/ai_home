@@ -21,7 +21,7 @@ func claimStructuredRunner(dir string) error {
 	if err := journal.ValidatePrivateDirectory(dir); err != nil {
 		return err
 	}
-	return durableJobMarker(dir, "runner.claim", false)
+	return durableJobMarker(dir, runnerClaimName, false)
 }
 func durableJobMarker(dir, name string, allowExisting bool) error {
 	file := filepath.Join(dir, name)
@@ -109,6 +109,11 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	}
 	if meta.Backend == "wsl" {
 		return manager.cancelWSL(meta, dir)
+	}
+	if recovered, err := recoverNativeNoLaunch(meta, dir, true); err != nil {
+		return unresolved()
+	} else if recovered {
+		return p.InterruptJobResult{JobID: meta.ID, State: p.JobInterrupted}, nil
 	}
 	if out, ok := terminal(); ok {
 		return out, nil

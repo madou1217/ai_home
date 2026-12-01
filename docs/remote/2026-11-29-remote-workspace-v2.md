@@ -3243,3 +3243,24 @@ seal prevents replay. Existing published malformed spools remain fail-closed.
 A crash before the staging directory is created, or after final publication
 but before the runner claims the job, still needs a separate recovery proof.
 No Windows or WSL acceptance tests have been run for this increment.
+
+### Host runner admission arbitration (2026-12-02)
+
+The owned runner uses the existing exclusive regular-file `runner.claim` as
+its execution right. Cancellation may instead create an empty private
+**directory at that exact pathname**, then sync the directory and its parent.
+The two namespace operations are mutually exclusive; even an older delayed
+runner using the original O_EXCL file claim cannot enter a cancelled job.
+For native owned jobs, a valid directory claim without contradictory runner
+or output evidence is sufficient to materialize a stable interrupted terminal
+receipt. Cancellation, Watch and capacity accounting can recover this receipt
+if the canceller crashes before status publication. Existing regular-file
+claims are never stolen. Legacy unowned shell jobs are not covered.
+
+WSL cancellation also attempts this host claim before calling the guest, but
+continues to require the canonical guest terminal receipt rather than inventing
+a competing host terminal timestamp. Claimed runner loss and a guest that
+cannot be reached still fail closed. This does not yet close the journal-intent
+before-stage creation gap. The implementation and regression sources compile
+on macOS, Windows AMD64 and Linux AMD64; Windows test binary compilation passed.
+No runtime fault injection or acceptance tests were run in this increment.

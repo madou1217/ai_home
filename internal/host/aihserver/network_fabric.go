@@ -142,7 +142,7 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(context.Background())
-	p2p, err := openFabricP2P(life, m, options)
+	p2p, err := openFabricP2P(life, m, options, store.Get)
 	if err != nil {
 		cancel()
 		return nil, err

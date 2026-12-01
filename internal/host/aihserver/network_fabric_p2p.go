@@ -40,7 +40,7 @@ type fabricP2P struct {
 	receivers        map[string]*fabricReceiver
 }
 
-func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabricP2P, err error) {
+func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(context.Context, n.NodeID) (n.TrustRecord, error)) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
 		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
 			return nil, n.ErrPath
@@ -113,7 +113,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options) (result *fabri
 		}
 	}
 	if o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkRelayEnabled {
-		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"), p.bulkMaxBytes, p.bulkMinFree)
+		p.bulk, err = cr.OpenBulkReceiver(ctx, filepath.Join(o.AIHomeDir, "network-fabric"), p.bulkMaxBytes, p.bulkMinFree, trust)
 		if err != nil {
 			return nil, err
 		}

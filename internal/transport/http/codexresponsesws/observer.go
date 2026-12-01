@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/accountcredentials"
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
+	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	codexfailure "github.com/madou1217/ai_home/internal/adapters/codex/upstreamfailure"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
@@ -238,13 +239,14 @@ func (observer *turnObserver) ObserveUpstream(payload []byte) (bool, error) {
 		// 不可重试时原样转发。把分类与去向写进日志，否则 unclassified 的
 		// 容量错误在服务端完全不可见。
 		log.Printf(
-			"codex responses ws upstream failure model=%s account=%s kind=%s code=%s committed=%t action=%s",
+			"codex responses ws upstream failure model=%s account=%s kind=%s code=%s committed=%t action=%s request_id=%s",
 			observer.model,
 			observer.route.AccountRef(),
 			failure.RuntimeKind(),
 			failure.ResponseFailure().Code(),
 			committed,
 			action,
+			requestid.FromContext(observer.ctx),
 		)
 		return true, nil
 	case "response.incomplete":

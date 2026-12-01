@@ -38,11 +38,27 @@ type webuiOpsMiscPorts struct {
 	OnResetConfirmed   func(ctx context.Context, accountRef string)
 }
 
+func activityCatalogFor(dependencies webuiRouteDependencies) *accountactivity.Catalog {
+	catalog := accountactivity.BuiltinCatalog()
+	if dependencies.PluginHostService != nil {
+		return catalog.WithPlugins(dependencies.PluginHostService.ListAccountActivities)
+	}
+	return catalog
+}
+
 func newNativeActivityExecutor(dependencies webuiRouteDependencies) accountactivity.Executor {
+	broker := accountactivity.NewAccountRequestBroker(dependencies.AIHomeDir, dependencies.HostHomeDir, runtimeegress.NewAccountResolver(dependencies.AIHomeDir))
+	var pluginExecutor accountactivity.Executor
+	if host := dependencies.PluginHostService; host != nil {
+		pluginExecutor = accountactivity.ExecutorFunc(func(ctx context.Context, req accountactivity.ExecutionRequest) (map[string]any, error) {
+			return host.RunAccountActivity(ctx, req, broker)
+		})
+	}
 	return accountactivity.NewNativeExecutor(accountactivity.NativeExecutorOptions{
 		AIHomeDir:      dependencies.AIHomeDir,
 		HostHomeDir:    dependencies.HostHomeDir,
-		Catalog:        accountactivity.BuiltinCatalog(),
+		Catalog:        activityCatalogFor(dependencies),
+		PluginExecutor: pluginExecutor,
 		EgressResolver: runtimeegress.NewAccountResolver(dependencies.AIHomeDir),
 		OnClaimed: func(_ context.Context, _ string, accountRef string, result map[string]any) {
 			usageSvc := dependencies.UsageService
@@ -133,7 +149,7 @@ func buildWebUIOpsMiscRoutesWithPorts(
 	} else if activityAccounts != nil {
 		activityJobs := accountactivity.NewJobManager(time.Now, taskhub.AccountActivityChangedHandler(hub))
 		createdActivitySvc, svcErr := accountactivity.NewService(accountactivity.ServiceDependencies{
-			Catalog:  accountactivity.BuiltinCatalog(),
+			Catalog:  activityCatalogFor(dependencies),
 			Accounts: activityAccounts,
 			Executor: newNativeActivityExecutor(dependencies),
 			Jobs:     activityJobs,
@@ -192,9 +208,13 @@ func buildWebUIOpsMiscRoutesWithPorts(
 
 	scheduledSvc := ports.ScheduledTasks
 	if scheduledSvc == nil && aiHome != "" {
+		activityCatalog := activityCatalogFor(dependencies)
+		if activitySvc != nil {
+			activityCatalog = activitySvc.Catalog()
+		}
 		createdScheduledSvc, schedErr := scheduledtasks.NewService(scheduledtasks.ServiceDependencies{
 			AIHomeDir:        aiHome,
-			Catalog:          accountactivity.BuiltinCatalog(),
+			Catalog:          activityCatalog,
 			ActivityService:  activitySvc,
 			ActivityAccounts: activityAccounts,
 			PluginTasks:      dependencies.PluginHostService,

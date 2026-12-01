@@ -72,10 +72,11 @@ type GenerationSnapshot struct {
 	CatalogAliases []CatalogAlias
 	Descriptors    DescriptorCollectResult
 	// ProcessContributions 是交给 Go process 后端承载的贡献项集合。
-	ProcessContributions  map[string]bool
-	TranslationOwners     map[string]translationPluginOwner
-	TranslationBindings   map[string]translationBinding
-	ScheduledTaskBindings map[string]scheduledTaskBinding
+	ProcessContributions    map[string]bool
+	TranslationOwners       map[string]translationPluginOwner
+	TranslationBindings     map[string]translationBinding
+	ScheduledTaskBindings   map[string]scheduledTaskBinding
+	AccountActivityBindings map[string]accountActivityBinding
 }
 
 // Lease 固定当前活跃代次，保证请求期间代次不会被释放。Release 幂等。
@@ -136,7 +137,8 @@ type Runtime struct {
 	backoffSchedule         []time.Duration
 	maxConsecutiveFailures  int
 
-	hookMu sync.RWMutex
+	hookMu          sync.RWMutex
+	changeListeners []func()
 	// opMu 串行化 Start/Stop/Prepare/Activate/Discard/Publish/Recover 等代次状态转换。
 	opMu                 sync.Mutex
 	translationBundles   []PluginSpec
@@ -461,19 +463,32 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		r.mu.Unlock()
 		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
 	}
+	accountActivityBindings, err := collectAccountActivityBindings(ctx, draft, plugins, host.Invoke)
+	if err != nil {
+		_, _ = host.Dispose(context.Background(), candidateGen)
+		diag := PrepareDiagnostic{Code: "account_activity_descriptor_invalid", Detail: err.Error()}
+		r.mu.Lock()
+		r.diagnostics = []PrepareDiagnostic{diag}
+		if r.activeSnapshot.Generation == 0 {
+			r.state = StateDegraded
+		}
+		r.mu.Unlock()
+		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
+	}
 	processContributions := make(map[string]bool, len(prepared.ProcessContributions))
 	for _, contributionID := range prepared.ProcessContributions {
 		processContributions[contributionID] = true
 	}
 	snap := GenerationSnapshot{
-		Generation:            candidateGen,
-		Projection:            draft,
-		CatalogAliases:        aliases,
-		Descriptors:           descResult,
-		ProcessContributions:  processContributions,
-		TranslationOwners:     translationOwners,
-		TranslationBindings:   translationBindings,
-		ScheduledTaskBindings: scheduledTaskBindings,
+		Generation:              candidateGen,
+		Projection:              draft,
+		CatalogAliases:          aliases,
+		Descriptors:             descResult,
+		ProcessContributions:    processContributions,
+		TranslationOwners:       translationOwners,
+		TranslationBindings:     translationBindings,
+		ScheduledTaskBindings:   scheduledTaskBindings,
+		AccountActivityBindings: accountActivityBindings,
 	}
 	ticketID := newTicketID()
 	contribs := append([]string(nil), prepared.Contributions...)
@@ -1254,12 +1269,25 @@ func (r *Runtime) desiredPluginsFunc() func(context.Context) ([]PluginSpec, erro
 	return fn
 }
 
+func (r *Runtime) AddRuntimeChangeListener(fn func()) {
+	if fn == nil {
+		return
+	}
+	r.hookMu.Lock()
+	r.changeListeners = append(r.changeListeners, fn)
+	r.hookMu.Unlock()
+}
+
 func (r *Runtime) notifyChange() {
 	r.hookMu.RLock()
 	fn := r.options.OnRuntimeChange
+	listeners := append([]func(){}, r.changeListeners...)
 	r.hookMu.RUnlock()
 	if fn != nil {
 		fn()
+	}
+	for _, listener := range listeners {
+		listener()
 	}
 }
 

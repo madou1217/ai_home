@@ -83,6 +83,7 @@ var accountCapabilities = map[string]bool{
 	"account.login":       true,
 	"account.refresh":     true,
 	"account.materialize": true,
+	"account.activity":    true,
 }
 
 // installCapabilities 会下载并运行安装程序，权限声明必须显式包含 installers。
@@ -264,11 +265,15 @@ func validatePermissions(manifest map[string]any) error {
 	contributesAccount := false
 	contributesInstall := false
 	contributesTranslation := false
+	contributesActivity := false
 	for _, item := range contributes {
 		contribution, _ := item.(map[string]any)
 		capability, _ := contribution["capability"].(string)
 		if accountCapabilities[capability] {
 			contributesAccount = true
+		}
+		if capability == "account.activity" {
+			contributesActivity = true
 		}
 		if capability == "translation.provider" {
 			contributesTranslation = true
@@ -298,6 +303,9 @@ func validatePermissions(manifest map[string]any) error {
 			return pluginerr.New(codeCapabilityRequiresInstallers,
 				"app.install 插件必须显式声明 permissions.installers=true")
 		}
+	}
+	if boolValue(object["accountRequest"]) && !contributesActivity {
+		return pluginerr.New(codePermissionsRequired, "accountRequest 仅适用于账号活动插件")
 	}
 	if boolValue(object["translationEndpoint"]) && !contributesTranslation {
 		return pluginerr.New(codePermissionsRequired, "translationEndpoint 仅适用于翻译插件")
@@ -354,6 +362,7 @@ type normalizedPermissions struct {
 	// 声明了安装能力的插件会得到新指纹并触发重新确认。
 	Installers          bool `json:"installers,omitempty"`
 	TranslationEndpoint bool `json:"translationEndpoint,omitempty"`
+	AccountRequest      bool `json:"accountRequest,omitempty"`
 }
 
 func normalizeManifest(input map[string]any) map[string]any {
@@ -392,6 +401,7 @@ func permissionDocument(value any) (normalizedPermissions, bool) {
 			Environment:         stringValues(typed["environment"]),
 			Installers:          boolValue(typed["installers"]),
 			TranslationEndpoint: boolValue(typed["translationEndpoint"]),
+			AccountRequest:      boolValue(typed["accountRequest"]),
 		}, true
 	}
 	return normalizedPermissions{}, false

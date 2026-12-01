@@ -1,6 +1,6 @@
 package accountactivity
 
-// WorkBuddy / CodeBuddy 每日签到执行器（对齐 lib/account/activity-claim/workbuddy-daily.js）。
+// WorkBuddyCN 内置每日签到执行器（对齐 lib/account/activity-claim/workbuddy-daily.js）。
 
 import (
 	"context"
@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/cliversion"
 )
 
 const (
@@ -78,35 +76,6 @@ func readWorkbuddyCheckinState(payload map[string]any) workbuddyCheckinState {
 	}
 }
 
-func buildWorkbuddyCheckinHeaders(credential *CodebuddySharedCredential, record AccountRecord) map[string]string {
-	headers := map[string]string{
-		"Accept":        "application/json",
-		"Authorization": "Bearer " + strings.TrimSpace(credential.AccessToken),
-		"Content-Type":  "application/json",
-		"X-User-Id":     strings.TrimSpace(credential.UID),
-	}
-	// 只用真实观测到的官方 UA：拿不到就不发，绝不带 aih 自有标识去敲官方端点。
-	if userAgent := cliversion.UserAgent(cliversion.Current()); userAgent != "" {
-		headers["User-Agent"] = userAgent
-	}
-	if dom := strings.TrimSpace(credential.Domain); dom != "" {
-		headers["X-Domain"] = dom
-	}
-	entID := strings.TrimSpace(credential.EnterpriseID)
-	if entID == "" {
-		if credMap := unwrapCodebuddyCredMap(record.NativeAuth); credMap != nil {
-			if acct, ok := credMap["account"].(map[string]any); ok && acct != nil {
-				entID = firstMapText(acct, "enterpriseId", "enterprise_id")
-			}
-		}
-	}
-	if entID != "" {
-		headers["X-Enterprise-Id"] = entID
-		headers["X-Tenant-Id"] = entID
-	}
-	return headers
-}
-
 func (e *NativeExecutor) runWorkbuddyDailyClaim(
 	ctx context.Context,
 	request ExecutionRequest,
@@ -124,7 +93,7 @@ func (e *NativeExecutor) runWorkbuddyDailyClaim(
 	}
 
 	defaultEndpoint, valid := codebuddyBillingEndpoints[provider]
-	if !valid {
+	if !valid || provider == "codebuddycn" {
 		result["error"] = "workbuddy_provider_unsupported:" + firstNonEmptyString(provider, "unknown")
 		return result
 	}
@@ -168,7 +137,7 @@ func (e *NativeExecutor) runWorkbuddyDailyClaim(
 		return result
 	}
 
-	headers := buildWorkbuddyCheckinHeaders(cred, record)
+	headers := buildCodebuddyAccountHeaders(cred, record)
 	statusResp := FetchClaimJSON(ctx, client, http.MethodPost, endpoint+workbuddyCheckinStatusPath, headers, []byte("{}"), timeout)
 	if statusResp.Error != "" {
 		result["error"] = statusResp.Error

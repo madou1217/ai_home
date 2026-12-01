@@ -346,6 +346,8 @@ export type AccountUsageSnapshot =
  * 由服务端从 provider 描述符的 `activity` 能力下发，前端只渲染，不判断 provider。
  */
 export interface AccountActivityAction {
+  pluginId?: string;
+  readOnly?: boolean;
   id: string;
   label: string;
   description?: string;
@@ -430,6 +432,7 @@ export interface AccountActivityPlan {
 
 /** 一次领取的执行结果（服务端 / CLI 同一形状）。 */
 export interface AccountActivityResult {
+  metadata?: Record<string, unknown>;
   provider: string;
   accountRef: string;
   actionId?: string;
@@ -457,6 +460,7 @@ export interface AccountActivityResult {
 /** 批量领取的汇总计数。 */
 export interface AccountActivitySummary {
   accounts: number;
+  completed?: number;
   claimed: number;
   alreadyClaimed: number;
   nothingClaimable: number;

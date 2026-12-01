@@ -40,6 +40,12 @@ type ExecutionRequest struct {
 }
 
 // Executor 执行单账号动作并返回结构化结果。
+type ExecutorFunc func(context.Context, ExecutionRequest) (map[string]any, error)
+
+func (f ExecutorFunc) Execute(ctx context.Context, req ExecutionRequest) (map[string]any, error) {
+	return f(ctx, req)
+}
+
 type Executor interface {
 	Execute(ctx context.Context, request ExecutionRequest) (map[string]any, error)
 }

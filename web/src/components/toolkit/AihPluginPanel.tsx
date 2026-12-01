@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { history } from '@umijs/max';
 import { Card, Collapse, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message } from 'antd';
 import {
   ApiOutlined,
@@ -72,9 +73,42 @@ export default function AihPluginPanel() {
       await load();
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'AIH 插件操作失败');
+      await load();
     } finally {
       setBusy('');
     }
+  };
+
+  const confirmEnable = (plugin: AihPluginInstalled, instance?: AihPluginInstance) => {
+    const upgrade = Boolean(instance && instance.version !== plugin.version);
+    const inspected = doctor?.installed?.find(item => item.pluginId === plugin.pluginId && item.version === plugin.version && item.digest === plugin.digest);
+    const permissions = plugin.permissions ?? inspected?.permissions ?? null;
+    if (!inspected || doctor?.revision !== report?.revision) {
+      message.warning('无法核对插件权限，请重新探测后再启用。');
+      return;
+    }
+    Modal.confirm({
+      title: upgrade ? '确认切换插件版本' : '确认启用插件',
+      content: (
+        <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Typography.Text strong>{plugin.pluginId}@{plugin.version}</Typography.Text>
+          {plugin.signature?.status !== 'signed' ? <Typography.Text type="warning">此制品未验证发布者签名，请确认来源可信。</Typography.Text> : null}
+          {permissions?.accountRequest === true ? <Typography.Text>账号请求：允许该插件通过宿主使用当前账号的认证请求能力。</Typography.Text> : null}
+          <Typography.Text type="secondary">完整权限声明（不包含凭据值）</Typography.Text>
+          <pre style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{JSON.stringify(permissions || {}, null, 2)}</pre>
+          <Typography.Text type="secondary">确认后按所示权限启用当前版本。</Typography.Text>
+        </Space>
+      ),
+      okText: '同意权限并启用',
+      cancelText: '取消',
+      onOk: () => operate('enable', {
+        pluginId: plugin.pluginId,
+        version: plugin.version,
+        instanceId: instance?.instanceId || plugin.pluginId,
+        expectedRevision: report?.revision,
+        acceptPermissions: true
+      })
+    });
   };
 
   const installed = report?.installed || [];
@@ -126,8 +160,9 @@ export default function AihPluginPanel() {
   }, [contributionCatalog]);
   const contributionsFor = (pluginId: string) => (doctor?.contributions || []).filter((item) => item.pluginId === pluginId);
   const hasInstanceManager = (pluginId: string) => contributionsFor(pluginId).some((item) => item.capability === 'app.instances' && item.active);
+  const directContributions = (pluginId: string) => contributionsFor(pluginId).filter(item => item.active && item.capability !== 'account.activity');
   const openInvoke = (pluginId: string) => {
-    const list = contributionsFor(pluginId);
+    const list = directContributions(pluginId);
     setInvokePluginId(pluginId);
     setInvokeContributionId(list[0]?.contributionId || '');
     setInvokeValue(list[0]?.capability === 'app.instances' ? '{\n  "kind": "list"\n}' : '{\n  "action": "describe"\n}');
@@ -181,7 +216,9 @@ export default function AihPluginPanel() {
           const plugin = group.active;
           const instance = group.instance;
           const enabled = Boolean(instance?.enabled);
-          const stateLabel = instance ? (enabled ? '运行中' : '已停用') : '未运行';
+          const running = enabled && contributionsFor(group.pluginId).some(item => item.active);
+          const stateLabel = instance ? (enabled ? (running ? '运行中' : '已启用 · 未激活') : '已停用') : '未启用';
+          const activityContributions = contributionsFor(group.pluginId).filter(item => item.capability === 'account.activity' && item.active);
           return (
             <Card
               key={group.pluginId}
@@ -201,21 +238,32 @@ export default function AihPluginPanel() {
                   贡献项：{plugin?.contributes?.length ? plugin.contributes.join(' · ') : '未声明'}
                 </Typography.Text>
                 <Space wrap>
-                  <Tag icon={<CheckCircleOutlined />} color={enabled ? 'success' : 'default'}>{stateLabel}</Tag>
+                  <Tag icon={<CheckCircleOutlined />} color={running ? 'success' : 'default'}>{stateLabel}</Tag>
                   <Typography.Text type="secondary">revision {report?.revision ?? '-'}</Typography.Text>
-                  {instance ? (
+                  {enabled && instance ? (
+                    <Button key="disable" size="small" disabled={Boolean(busy)} icon={<PauseCircleOutlined />} loading={busy === 'disable'} onClick={() => operate('disable', { instanceId: instance.instanceId, expectedRevision: report?.revision })}>停用</Button>
+                  ) : plugin ? (
+                    <Button key="enable" size="small" type="primary" disabled={Boolean(busy)} icon={<PlayCircleOutlined />} loading={busy === 'enable'} onClick={() => confirmEnable(plugin, instance)}>启用</Button>
+                  ) : null}
+                  {!enabled && plugin ? (
+                    <Button size="small" danger disabled={Boolean(busy)} icon={<DeleteOutlined />} loading={busy === 'uninstall'} onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: plugin.version, expectedRevision: report?.revision })}>卸载</Button>
+                  ) : null}
+                  {activityContributions.length ? (
                     <>
-                      <Button size="small" icon={enabled ? <PauseCircleOutlined /> : <PlayCircleOutlined />} loading={busy === (enabled ? 'disable' : 'enable')} onClick={() => void operate(enabled ? 'disable' : 'enable', { instanceId: instance.instanceId })}>{enabled ? '停用' : '启用'}</Button>
-                      <Button size="small" danger icon={<DeleteOutlined />} loading={busy === 'uninstall'} onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: instance.version })}>卸载</Button>
+                      <Button size="small" icon={<ApiOutlined />} onClick={() => history.push('/accounts')}>账号活动</Button>
+                      <Button size="small" icon={<SettingOutlined />} onClick={() => history.push('/scheduled-tasks')}>计划任务</Button>
                     </>
                   ) : null}
-                  {contributionsFor(group.pluginId).length ? (
+                  {directContributions(group.pluginId).length ? (
                     <Button size="small" icon={<ApiOutlined />} onClick={() => openInvoke(group.pluginId)}>调用</Button>
                   ) : null}
                   {hasInstanceManager(group.pluginId) ? (
                     <Button size="small" icon={<SettingOutlined />} onClick={() => setManagePluginId(group.pluginId)}>管理</Button>
                   ) : null}
                 </Space>
+                {activityContributions.length ? (
+                  <Typography.Text type="secondary">账号活动在账号管理与计划任务中执行；宿主负责账号范围、认证与请求限制。</Typography.Text>
+                ) : null}
                 {group.others.length ? (
                   <Collapse
                     ghost
@@ -229,6 +277,7 @@ export default function AihPluginPanel() {
                             <Space key={item.version} wrap size={6}>
                               <Tag>{item.version}</Tag>
                               {signatureTag(item.signature)}
+                              <Button size="small" disabled={Boolean(busy)} icon={<PlayCircleOutlined />} loading={busy === 'enable'} onClick={() => confirmEnable(item, instance)}>切换到此版本</Button>
                               <Button
                                 size="small"
                                 danger
@@ -281,7 +330,7 @@ export default function AihPluginPanel() {
             style={{ width: '100%' }}
             value={invokeContributionId || undefined}
             placeholder="选择 contributionId"
-            options={contributionsFor(invokePluginId).map((item) => ({
+            options={directContributions(invokePluginId).map((item) => ({
               value: item.contributionId,
               label: `${item.contributionId} · ${item.capability}${item.active ? '' : ' · 未激活'}`
             }))}

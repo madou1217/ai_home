@@ -96,7 +96,7 @@ func (handler *Handler) upload(response http.ResponseWriter, request *http.Reque
 	}
 	options := plugincontrol.AcceptOptions{
 		HostVersion:    headerOr(request, HostVersionHeader, "1.0.0"),
-		NodeVersion:    firstHeader(request, RuntimeVersionHeader),
+		NodeVersion:    handler.installNodeVersion(request),
 		RequireSigned:  requireSigned,
 		AllowUntrusted: !requireSigned,
 	}

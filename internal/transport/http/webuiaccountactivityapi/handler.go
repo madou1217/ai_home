@@ -20,6 +20,7 @@ package webuiaccountactivityapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -172,13 +173,32 @@ func (handler *Handler) handleAccountAction(response http.ResponseWriter, reques
 		writeError(response, http.StatusBadRequest, "invalid_account_path", "")
 		return
 	}
-	writeOutcome(response, handler.service.RunForAccount(request.Context(), provider, accountRef, actionID))
+	var body struct {
+		Params map[string]any `json:"params"`
+	}
+	if request.Body != nil && request.Body != http.NoBody {
+		decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, maxSelectionBytes))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&body); err != nil && err != io.EOF {
+			writeError(response, 400, "invalid_activity_selection", "")
+			return
+		}
+		var extra any
+		if decoder.Decode(&extra) != io.EOF {
+			writeError(response, 400, "invalid_activity_selection", "")
+			return
+		}
+	}
+	writeOutcome(response, handler.service.RunForAccountWithParams(request.Context(), provider, accountRef, actionID, body.Params))
 }
 
 func readSelection(response http.ResponseWriter, request *http.Request) (accountactivity.Selection, bool) {
 	limited := http.MaxBytesReader(response, request.Body, maxSelectionBytes)
 	var payload selectionRequest
-	if err := json.NewDecoder(limited).Decode(&payload); err != nil {
+	decoder := json.NewDecoder(limited)
+	decoder.DisallowUnknownFields()
+	var extra any
+	if err := decoder.Decode(&payload); err != nil || decoder.Decode(&extra) != io.EOF {
 		// 缺字段 / 空数组 / 非法 JSON 一律按非法选择处理，绝不解释成「全部 Provider」。
 		writeError(response, http.StatusBadRequest, "invalid_activity_selection", "")
 		return accountactivity.Selection{}, false

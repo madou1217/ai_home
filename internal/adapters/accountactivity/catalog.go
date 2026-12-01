@@ -55,11 +55,14 @@ type Kind struct {
 
 // Action 是一个可执行的活动动作。
 type Action struct {
-	ID          string
-	Label       string
-	Handler     string
-	Description string
-	Schedulable bool
+	PluginID       string
+	ContributionID string
+	ReadOnly       bool
+	ID             string
+	Label          string
+	Handler        string
+	Description    string
+	Schedulable    bool
 	// ScheduleDebounce 是同一动作两次触发之间的最小间隔（描述符 scheduleDebounceMs）。
 	ScheduleDebounce time.Duration
 	SupportsProbe    bool
@@ -70,6 +73,7 @@ type Action struct {
 // Catalog 是按 Provider 索引的动作目录。
 type Catalog struct {
 	byProvider map[string][]Action
+	dynamic    func() map[string][]Action
 }
 
 // NewCatalog 用声明数据构建目录；Provider 名按小写去空白归一。
@@ -85,8 +89,40 @@ func NewCatalog(declarations map[string][]Action) *Catalog {
 	return &Catalog{byProvider: normalized}
 }
 
+// WithPlugins creates a live view of built-ins plus the active plugin generation.
+func (catalog *Catalog) WithPlugins(source func() map[string][]Action) *Catalog {
+	return &Catalog{byProvider: catalog.byProvider, dynamic: source}
+}
+
+// Snapshot captures a consistent action directory for one discovery/validation operation.
+func (catalog *Catalog) Snapshot() *Catalog {
+	if catalog == nil || catalog.dynamic == nil {
+		return catalog
+	}
+	merged := map[string][]Action{}
+	for provider, actions := range catalog.byProvider {
+		merged[provider] = append([]Action(nil), actions...)
+	}
+	for provider, actions := range catalog.dynamic() {
+		for _, action := range actions {
+			duplicate := false
+			for _, a := range merged[provider] {
+				if a.ID == action.ID {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				merged[provider] = append(merged[provider], action)
+			}
+		}
+	}
+	return NewCatalog(merged)
+}
+
 // Providers 返回目录中已声明动作的全部 Provider（按名称排序）。
 func (catalog *Catalog) Providers() []string {
+	catalog = catalog.Snapshot()
 	if catalog == nil || len(catalog.byProvider) == 0 {
 		return nil
 	}
@@ -100,6 +136,7 @@ func (catalog *Catalog) Providers() []string {
 
 // Actions 返回该 Provider 声明的动作清单（副本）。
 func (catalog *Catalog) Actions(provider string) []Action {
+	catalog = catalog.Snapshot()
 	if catalog == nil {
 		return nil
 	}
@@ -131,7 +168,7 @@ func (catalog *Catalog) Find(provider string, actionID string) (Action, bool) {
 // BuiltinCatalog 返回与 Node 描述符一一对应的活动目录。
 //
 // 三个 handler 的语义见 lib/account/activity-claim/index.js：
-//   - workbuddy-daily-checkin：CN 站（workbuddycn / codebuddycn）每日签到，幂等；
+//   - workbuddy-daily-checkin：CN 站（workbuddycn）每日签到；codebuddycn 由外部插件提供，幂等；
 //   - qoder-daily-checkin：Qoder 国际站/国内站每日签到，幂等；
 //   - zcode-plan-claim：周末/试用套餐领取，需要时过无痕验证码。
 func BuiltinCatalog() *Catalog {
@@ -174,7 +211,6 @@ func builtinDeclarations() map[string][]Action {
 	return map[string][]Action{
 		// CN 站独有：国际站两支的 checkin-activity-status 恒返回 active:false。
 		"workbuddycn": {dailyCheckin()},
-		"codebuddycn": {dailyCheckin()},
 		"qoder":       {qoderCheckin()},
 		"qodercn":     {qoderCheckin()},
 		"zcode":       {zcodePlanClaim()},

@@ -8,6 +8,8 @@ import type { ActivityInstallHint } from '@/features/accounts/activity-app-insta
 // 状态与请求都留在页面（Accounts.tsx），这里只按结果渲染，符合「弹窗状态留页面」的拆分约定。
 
 const STATUS_TEXT: Record<string, string> = {
+  completed: '已完成',
+  skipped: '已跳过',
   claimed: '已领取',
   already_claimed: '已领过',
   nothing_claimable: '暂无可领',
@@ -17,6 +19,8 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 const STATUS_COLOR: Record<string, string> = {
+  completed: 'success',
+  skipped: 'default',
   claimed: 'success',
   already_claimed: 'processing',
   nothing_claimable: 'default',
@@ -75,6 +79,7 @@ export function AccountActivityModal({
 }: AccountActivityModalProps) {
   const counts = countByStatus(results);
   const summary = [
+    counts.completed ? `完成 ${counts.completed}` : '',
     counts.claimed ? `领取 ${counts.claimed}` : '',
     counts.already_claimed ? `已领 ${counts.already_claimed}` : '',
     counts.nothing_claimable ? `无可领 ${counts.nothing_claimable}` : '',

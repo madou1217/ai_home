@@ -278,8 +278,8 @@ func (s *Service) List() ListResult {
 		known[event.ID] = true
 	}
 	for _, task := range state.Tasks {
-		if IsPluginEventID(task.EventID) && !known[task.EventID] {
-			events = append(events, EventDescriptor{ID: task.EventID, Kind: "plugin", Label: SerializeTask(task).EventLabel, Description: "插件当前未启用或不可用", Available: false})
+		if parsed := ParseEventID(task.EventID); parsed != nil && (parsed.Kind == "plugin" || parsed.Kind == "activity") && !known[task.EventID] {
+			events = append(events, EventDescriptor{ID: task.EventID, Kind: parsed.Kind, Provider: parsed.Provider, ActionID: parsed.ActionID, Label: SerializeTask(task).EventLabel, Description: "任务能力当前不可用", Available: false})
 			known[task.EventID] = true
 		}
 	}

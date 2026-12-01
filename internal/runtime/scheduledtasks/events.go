@@ -124,6 +124,7 @@ func ParseEventID(eventID string) *ParsedEventID {
 
 // ListScheduledEvents 基于活动目录声明动态生成可调度事件清单。
 func ListScheduledEvents(catalog *accountactivity.Catalog) []EventDescriptor {
+	catalog = catalog.Snapshot()
 	events := make([]EventDescriptor, 0, 8)
 	if catalog != nil {
 		for _, provider := range catalog.Providers() {
@@ -142,16 +143,18 @@ func ListScheduledEvents(catalog *accountactivity.Catalog) []EventDescriptor {
 				}
 				params := buildParamViews(action.Params)
 				events = append(events, EventDescriptor{
-					ID:            "activity:" + provider + ":" + action.ID,
-					Kind:          "activity",
-					Provider:      provider,
-					ActionID:      action.ID,
-					Label:         pLabel + " · " + action.Label,
-					Description:   desc,
-					DebounceMS:    debounce.Milliseconds(),
-					Params:        params,
-					SupportsProbe: action.SupportsProbe,
-					Available:     true,
+					ID:             "activity:" + provider + ":" + action.ID,
+					Kind:           "activity",
+					PluginID:       action.PluginID,
+					ContributionID: action.ContributionID,
+					Provider:       provider,
+					ActionID:       action.ID,
+					Label:          pLabel + " · " + action.Label,
+					Description:    desc,
+					DebounceMS:     debounce.Milliseconds(),
+					Params:         params,
+					SupportsProbe:  action.SupportsProbe,
+					Available:      true,
 				})
 			}
 		}
@@ -216,7 +219,7 @@ func DescribeEventAvailability(catalog *accountactivity.Catalog, eventID string)
 	if catalog == nil {
 		return false, "event_action_not_declared"
 	}
-	if _, ok := catalog.Find(parsed.Provider, parsed.ActionID); !ok {
+	if action, ok := catalog.Find(parsed.Provider, parsed.ActionID); !ok || !action.Schedulable {
 		return false, "event_action_not_declared"
 	}
 	return true, ""
@@ -263,6 +266,9 @@ func FormatActivitySummary(summary accountactivity.Summary) string {
 		}
 	}
 	head := fmt.Sprintf("领取 %d/%d 成功", summary.Succeeded, summary.Accounts)
+	if summary.Completed > 0 {
+		head = fmt.Sprintf("执行 %d/%d 成功", summary.Succeeded, summary.Accounts)
+	}
 	if len(parts) > 0 {
 		return head + "（" + strings.Join(parts, "、") + "）"
 	}

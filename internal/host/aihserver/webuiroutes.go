@@ -953,7 +953,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	}
 	opsHub := taskhub.NewHub()
 	activityService, activityErr := accountactivityadapter.NewService(accountactivityadapter.ServiceDependencies{
-		Catalog:  accountactivityadapter.BuiltinCatalog(),
+		Catalog:  activityCatalogFor(dependencies),
 		Accounts: activityLister,
 		Executor: newNativeActivityExecutor(dependencies),
 		Jobs:     accountactivityadapter.NewJobManager(time.Now, taskhub.AccountActivityChangedHandler(opsHub)),
@@ -972,16 +972,20 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 
 	// 账号实时视图：快照装配、revision 与增量 diff 都在 Go；Node 只做 SSE 外壳。
 	accountLive, liveErr := webuiaccountliveapi.NewHandler(webuiaccountliveapi.Dependencies{
-		Authorizer: authorizer,
-		Rows:       dependencies.AccountRows,
-		Runtime:    accountRuntimeSnapshotter(dependencies.AccountRuntime),
-		States:     dependencies.Store,
-		TokenUsage: dependencies.Store,
-		Catalog:    dependencies.Catalog,
-		AIHomeDir:  dependencies.AIHomeDir,
+		Authorizer:      authorizer,
+		Rows:            dependencies.AccountRows,
+		Runtime:         accountRuntimeSnapshotter(dependencies.AccountRuntime),
+		States:          dependencies.Store,
+		TokenUsage:      dependencies.Store,
+		Catalog:         dependencies.Catalog,
+		ActivityCatalog: activityService.Catalog(),
+		AIHomeDir:       dependencies.AIHomeDir,
 	})
 	if liveErr != nil {
 		return nil, fmt.Errorf("创建账号实时视图接口失败: %w", liveErr)
+	}
+	if dependencies.PluginHostService != nil {
+		dependencies.PluginHostService.Runtime().AddRuntimeChangeListener(accountLive.RefreshActivityCapabilities)
 	}
 	if dependencies.TokenEvents != nil {
 		dependencies.TokenEvents.SetPublisher(accountLive.Publish)

@@ -14,6 +14,7 @@ import (
 
 // 活动结果状态。
 const (
+	StatusCompleted        = "completed"
 	StatusClaimed          = "claimed"
 	StatusAlreadyClaimed   = "already_claimed"
 	StatusNothingClaimable = "nothing_claimable"
@@ -30,6 +31,7 @@ const (
 )
 
 var activityOutcomes = map[string]bool{
+	StatusCompleted:        true,
 	StatusClaimed:          true,
 	StatusAlreadyClaimed:   true,
 	StatusNothingClaimable: true,
@@ -127,6 +129,7 @@ type ClaimGroup struct {
 // Summary 是结果汇总（job.summary）。
 type Summary struct {
 	Accounts         int            `json:"accounts"`
+	Completed        int            `json:"completed,omitempty"`
 	Claimed          int            `json:"claimed"`
 	AlreadyClaimed   int            `json:"alreadyClaimed"`
 	NothingClaimable int            `json:"nothingClaimable"`
@@ -158,6 +161,8 @@ func Summarize(results []map[string]any) Summary {
 		}
 		summary.ByStatus[bucket]++
 		switch bucket {
+		case StatusCompleted:
+			summary.Completed++
 		case StatusClaimed:
 			summary.Claimed++
 		case StatusAlreadyClaimed:

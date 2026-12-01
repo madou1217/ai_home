@@ -261,6 +261,11 @@
       "id": "scheduled.task",
       "version": 1,
       "mode": "collect"
+    },
+    {
+      "id": "account.activity",
+      "version": 1,
+      "mode": "collect"
     }
   ],
   "wireTypes": {

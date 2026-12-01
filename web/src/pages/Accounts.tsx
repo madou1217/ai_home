@@ -592,7 +592,7 @@ export default function Accounts() {
         return;
       }
       presentRewards([result], action?.label);
-      if (result.status === 'claimed') {
+      if (result.status === 'claimed' || result.status === 'completed') {
         message.success(`${getAccountPrimaryLabel(record)}：${action?.label || '领取'}成功`);
       } else if (result.status === 'error') {
         message.warning(`${getAccountPrimaryLabel(record)}：${result.error || result.message || '领取失败'}`);

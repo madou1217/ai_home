@@ -128,4 +128,5 @@ var Capabilities = []Capability{
 	{ID: "translation.provider", Version: 1, Mode: "collect"},
 	{ID: "app.instances", Version: 1, Mode: "collect"},
 	{ID: "scheduled.task", Version: 1, Mode: "collect"},
+	{ID: "account.activity", Version: 1, Mode: "collect"},
 }

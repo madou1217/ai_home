@@ -16,17 +16,19 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/core/usageledger"
+	"github.com/madou1217/ai_home/internal/adapters/accountactivity"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountsapi"
 )
 
 // hubOptions 是 Hub 的装配输入。
 type hubOptions struct {
-	rows       RowSource
-	runtime    RuntimeSource
-	states     StateSource
-	tokenUsage TokenUsageSource
-	catalog    *providers.Catalog
+	rows            RowSource
+	runtime         RuntimeSource
+	states          StateSource
+	tokenUsage      TokenUsageSource
+	catalog         *providers.Catalog
+	activityCatalog *accountactivity.Catalog
 	// aiHomeDir 是 aih.db 所在的数据根：事件源只监听这里的数据库文件。
 	aiHomeDir string
 	// sourceFactory 是测试注入点；nil 时使用 fsnotify。
@@ -64,14 +66,15 @@ type tokenUsageEntry struct {
 // 前端的显式快照请求。没有周期轮询：第一路订阅建立前不创建 watcher，最后一路
 // 订阅离开后立即释放。
 type Hub struct {
-	rows          RowSource
-	runtime       RuntimeSource
-	states        StateSource
-	tokenUsage    TokenUsageSource
-	catalog       *providers.Catalog
-	aiHomeDir     string
-	sourceFactory func() (accountWatchSource, error)
-	now           func() time.Time
+	rows            RowSource
+	runtime         RuntimeSource
+	states          StateSource
+	tokenUsage      TokenUsageSource
+	catalog         *providers.Catalog
+	activityCatalog *accountactivity.Catalog
+	aiHomeDir       string
+	sourceFactory   func() (accountWatchSource, error)
+	now             func() time.Time
 
 	mu          sync.Mutex
 	subs        map[*subscriber]struct{}
@@ -113,18 +116,19 @@ func newHub(options hubOptions) *Hub {
 		now = time.Now
 	}
 	hub := &Hub{
-		rows:          options.rows,
-		runtime:       options.runtime,
-		states:        options.states,
-		tokenUsage:    options.tokenUsage,
-		catalog:       options.catalog,
-		aiHomeDir:     options.aiHomeDir,
-		sourceFactory: options.sourceFactory,
-		now:           now,
-		subs:          make(map[*subscriber]struct{}),
-		tokenCache:    make(map[string]tokenUsageEntry),
-		wake:          make(chan struct{}, 1),
-		done:          make(chan struct{}),
+		rows:            options.rows,
+		runtime:         options.runtime,
+		states:          options.states,
+		tokenUsage:      options.tokenUsage,
+		catalog:         options.catalog,
+		activityCatalog: options.activityCatalog,
+		aiHomeDir:       options.aiHomeDir,
+		sourceFactory:   options.sourceFactory,
+		now:             now,
+		subs:            make(map[*subscriber]struct{}),
+		tokenCache:      make(map[string]tokenUsageEntry),
+		wake:            make(chan struct{}, 1),
+		done:            make(chan struct{}),
 	}
 	if hub.catalog != nil {
 		hub.capabilityMap = buildCapabilityMap(hub.catalog)

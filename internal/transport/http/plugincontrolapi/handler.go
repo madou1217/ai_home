@@ -74,6 +74,8 @@ type Dependencies struct {
 	Installer  Installer
 	// AIHomeDir 是服务端插件数据根；安装时登记发布公钥需要它。
 	AIHomeDir string
+	// RuntimeVersion resolves the server-owned Node version for browser installs.
+	RuntimeVersion func() string
 	// Committer 为空时只关闭 state/commit 路由；install/uninstall 不受影响。
 	Committer StateCommitter
 	// Operator 为空时只关闭实例启停路由；Node 代理会得到 404（不回落到本地写）。
@@ -84,12 +86,13 @@ type Dependencies struct {
 
 // Handler 处理安装、卸载与状态提交。
 type Handler struct {
-	authorizer Authorizer
-	installer  Installer
-	committer  StateCommitter
-	operator   InstanceOperator
-	onAudit    func(operation string, details map[string]any)
-	aiHomeDir  string
+	authorizer     Authorizer
+	installer      Installer
+	committer      StateCommitter
+	operator       InstanceOperator
+	onAudit        func(operation string, details map[string]any)
+	aiHomeDir      string
+	runtimeVersion func() string
 }
 
 // NewHandler 创建管理接口；依赖缺失时拒绝装配。
@@ -98,12 +101,13 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, errors.New("插件安装接口依赖无效")
 	}
 	return &Handler{
-		authorizer: dependencies.Authorizer,
-		installer:  dependencies.Installer,
-		committer:  dependencies.Committer,
-		operator:   dependencies.Operator,
-		onAudit:    dependencies.OnAudit,
-		aiHomeDir:  dependencies.AIHomeDir,
+		authorizer:     dependencies.Authorizer,
+		installer:      dependencies.Installer,
+		committer:      dependencies.Committer,
+		operator:       dependencies.Operator,
+		onAudit:        dependencies.OnAudit,
+		aiHomeDir:      dependencies.AIHomeDir,
+		runtimeVersion: dependencies.RuntimeVersion,
 	}, nil
 }
 
@@ -180,12 +184,21 @@ func (handler *Handler) install(response http.ResponseWriter, request *http.Requ
 	}
 	options := plugincontrol.AcceptOptions{
 		HostVersion:    headerOr(request, HostVersionHeader, "1.0.0"),
-		NodeVersion:    firstHeader(request, RuntimeVersionHeader),
+		NodeVersion:    handler.installNodeVersion(request),
 		RequireSigned:  payload.RequireSigned,
 		AllowUntrusted: !payload.RequireSigned,
 	}
 	result, err := handler.installer.Install(request.Context(), file, options)
 	handler.respondInstall(response, result, err)
+}
+
+// Use the host runtime fact when the composition root provides it. The header
+// remains available to callers of the isolated handler with no runtime resolver.
+func (handler *Handler) installNodeVersion(request *http.Request) string {
+	if handler.runtimeVersion != nil {
+		return strings.TrimSpace(handler.runtimeVersion())
+	}
+	return firstHeader(request, RuntimeVersionHeader)
 }
 
 // respondInstall 统一安装成功后的审计与响应，JSON 安装与上传安装共用。

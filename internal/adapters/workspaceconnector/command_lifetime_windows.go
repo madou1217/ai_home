@@ -4,6 +4,9 @@ package workspaceconnector
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +18,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
+	"github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/windows"
 )
 
@@ -24,10 +29,352 @@ const commandJobListAttribute = 0x0002000D
 const commandJobProcessLimit = 64
 
 var (
-	commandKernel   = windows.NewLazySystemDLL("kernel32.dll")
-	commandPeekPipe = commandKernel.NewProc("PeekNamedPipe")
-	commandIsInJob  = commandKernel.NewProc("IsProcessInJob")
+	commandKernel     = windows.NewLazySystemDLL("kernel32.dll")
+	commandPeekPipe   = commandKernel.NewProc("PeekNamedPipe")
+	commandIsInJob    = commandKernel.NewProc("IsProcessInJob")
+	commandOpenJob    = commandKernel.NewProc("OpenJobObjectW")
+	commandSetLastErr = commandKernel.NewProc("SetLastError")
 )
+
+const commandJobObjectQuery = 0x0004
+
+type runnerProcessIdentity struct {
+	Version int
+	PID     int
+	Created uint64
+}
+
+func writeRunnerClaim(dir string, protocolVersion int) error {
+	if protocolVersion != 1 {
+		return durableJobMarker(dir, runnerClaimName, false)
+	}
+	var creation, exit, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(windows.CurrentProcess(), &creation, &exit, &kernel, &user); err != nil {
+		return err
+	}
+	created := uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime)
+	if created == 0 {
+		return errors.New("invalid runner process creation time")
+	}
+	return writeDurableRunnerJSON(dir, runnerClaimName, runnerProcessIdentity{Version: 1, PID: os.Getpid(), Created: created})
+}
+
+func readWindowsRunnerIdentity(dir string) (runnerProcessIdentity, error) {
+	path := filepath.Join(dir, runnerClaimName)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return runnerProcessIdentity{}, errors.New("runner process identity claim is unavailable")
+	}
+	if err = journal.ValidatePrivateFile(path); err != nil {
+		return runnerProcessIdentity{}, err
+	}
+	raw, err := os.ReadFile(path)
+	var identity runnerProcessIdentity
+	if err != nil || len(raw) == 0 || len(raw) > 4096 || json.Unmarshal(raw, &identity) != nil || identity.Version != 1 || identity.PID <= 0 || identity.Created == 0 {
+		return runnerProcessIdentity{}, errors.New("runner process identity claim is invalid")
+	}
+	pidPath := filepath.Join(dir, "runner.pid")
+	if pidInfo, pidErr := os.Lstat(pidPath); pidErr == nil {
+		if !pidInfo.Mode().IsRegular() || journal.ValidatePrivateFile(pidPath) != nil || readRunnerPID(dir) != identity.PID {
+			return runnerProcessIdentity{}, errors.New("runner PID marker conflicts with process identity")
+		}
+	} else if !errors.Is(pidErr, os.ErrNotExist) {
+		return runnerProcessIdentity{}, pidErr
+	}
+	return identity, nil
+}
+
+func windowsRunnerExited(dir string, identity runnerProcessIdentity) (bool, error) {
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(identity.PID))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(process)
+	var creation, exit, kernel, user windows.Filetime
+	if err = windows.GetProcessTimes(process, &creation, &exit, &kernel, &user); err != nil {
+		return false, err
+	}
+	current := uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime)
+	if current != identity.Created {
+		return true, nil
+	} // PID has been reused by another process.
+	wait, err := windows.WaitForSingleObject(process, 0)
+	if err != nil {
+		return false, err
+	}
+	if wait == windows.WAIT_OBJECT_0 {
+		return true, nil
+	}
+	if wait == uint32(windows.WAIT_TIMEOUT) {
+		return false, nil
+	}
+	return false, errors.New("unexpected runner process wait state")
+}
+
+// terminateWindowsRunner is used only after an explicit interrupt request has
+// been durably recorded and the graceful cancellation window has expired.
+// The creation-time check prevents a stale PID file from killing a reused PID.
+func terminateWindowsRunner(dir string) (bool, error) {
+	identity, err := readWindowsRunnerIdentity(dir)
+	if err != nil {
+		return false, err
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(identity.PID))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(process)
+	var creation, exit, kernel, user windows.Filetime
+	if err = windows.GetProcessTimes(process, &creation, &exit, &kernel, &user); err != nil {
+		return false, err
+	}
+	current := uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime)
+	if current != identity.Created {
+		return false, nil
+	}
+	wait, err := windows.WaitForSingleObject(process, 0)
+	if err != nil {
+		return false, err
+	}
+	if wait == windows.WAIT_OBJECT_0 {
+		return false, nil
+	}
+	if wait != uint32(windows.WAIT_TIMEOUT) {
+		return false, errors.New("unexpected runner process wait state")
+	}
+	if err = windows.TerminateProcess(process, 1); err != nil {
+		// The process may have exited between the wait and TerminateProcess.
+		wait, waitErr := windows.WaitForSingleObject(process, uint32(jobInterruptWait.Milliseconds()))
+		if waitErr == nil && wait == windows.WAIT_OBJECT_0 {
+			return false, nil
+		}
+		return false, errors.Join(err, waitErr)
+	}
+	wait, err = windows.WaitForSingleObject(process, uint32(jobInterruptWait.Milliseconds()))
+	if err != nil {
+		return false, err
+	}
+	if wait != windows.WAIT_OBJECT_0 {
+		return false, errCommandTerminationUnconfirmed
+	}
+	return true, nil
+}
+
+func newCommandJobObject(jobID string) (windows.Handle, string, error) {
+	if !validJobID(jobID) {
+		return 0, "", errors.New("invalid command job identity")
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return 0, "", err
+	}
+	name := "Global\\AIH-Workspace-" + jobID + "-" + hex.EncodeToString(nonce[:])
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, "", err
+	}
+	// CreateJobObject reports ERROR_ALREADY_EXISTS through the thread's last
+	// error even when it returns a valid handle. Pin the OS thread and clear
+	// that slot so an existing object can never be reused accidentally.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	commandSetLastErr.Call(0)
+	job, err := windows.CreateJobObject(nil, ptr)
+	lastErr := windows.GetLastError()
+	if err != nil {
+		return 0, "", err
+	}
+	if errors.Is(lastErr, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(job)
+		return 0, "", errors.New("command job object name already exists")
+	}
+	if lastErr != nil {
+		_ = windows.CloseHandle(job)
+		return 0, "", lastErr
+	}
+	return job, name, nil
+}
+
+func openCommandJobObject(name string) (windows.Handle, bool, error) {
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, false, err
+	}
+	h, _, callErr := commandOpenJob.Call(commandJobObjectQuery, 0, uintptr(unsafe.Pointer(ptr)))
+	if h == 0 {
+		if errors.Is(callErr, windows.ERROR_FILE_NOT_FOUND) {
+			return 0, false, nil
+		}
+		if callErr == windows.ERROR_SUCCESS {
+			callErr = windows.GetLastError()
+		}
+		if callErr == windows.ERROR_SUCCESS || callErr == nil {
+			callErr = errors.New("OpenJobObjectW failed without an error code")
+		}
+		return 0, false, callErr
+	}
+	return windows.Handle(h), true, nil
+}
+
+func syncRunnerOutput(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > jobSpoolBytes {
+		return 0, errors.New("invalid runner output spool")
+	}
+	if err = journal.ValidatePrivateFile(path); err != nil {
+		return 0, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return 0, err
+	}
+	actual, statErr := f.Stat()
+	if statErr != nil || !os.SameFile(info, actual) {
+		_ = f.Close()
+		return 0, errors.New("runner output spool changed")
+	}
+	err = errors.Join(f.Sync(), f.Close())
+	return info.Size(), err
+}
+
+// recoverWindowsRunnerCrash acquires the durable runner lease before examining
+// claim and family evidence. KILL_ON_JOB_CLOSE turns runner death into
+// kernel-owned family termination; the named Job Object remains queryable
+// until its members exit.
+func recoverWindowsRunnerCrash(meta jobMeta, dir string) (bool, bool, error) {
+	if meta.Backend != "" || meta.RunnerProtocolVersion != 1 || (!validJobID(meta.ID)) {
+		return false, false, nil
+	}
+	if status, found := readJSONStatus(filepath.Join(dir, "status.json")); found {
+		if !confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil {
+			return false, false, errors.New("runner terminal receipt is not durable")
+		}
+		return false, false, nil
+	}
+	release, err := acquireRunnerLease(dir, true)
+	if errors.Is(err, errRunnerLeaseHeld) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	defer release()
+	claim := filepath.Join(dir, runnerClaimName)
+	info, err := os.Lstat(claim)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, evidenceErr := os.Lstat(filepath.Join(dir, "runner.family.json")); !errors.Is(evidenceErr, os.ErrNotExist) {
+			return false, false, errors.New("runner family exists without admission claim")
+		}
+		heartbeatPath := filepath.Join(dir, "heartbeat")
+		heartbeat, heartbeatErr := os.Lstat(heartbeatPath)
+		if heartbeatErr != nil || !heartbeat.Mode().IsRegular() || heartbeat.Size() != 0 || journal.ValidatePrivateFile(heartbeatPath) != nil {
+			return false, false, errors.New("runner startup heartbeat is invalid")
+		}
+		if time.Since(heartbeat.ModTime()) >= jobHeartbeat {
+			recovered, recoverErr := recoverNativeNoLaunch(meta, dir, true)
+			return recovered, false, recoverErr
+		}
+		return false, false, nil // Runner may still be pending OS scheduling.
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if info.IsDir() {
+		return false, false, nil // The no-launch cancellation fence owns this path.
+	}
+	if !info.Mode().IsRegular() {
+		return false, false, errors.New("invalid runner admission claim")
+	}
+	identity, identityErr := readWindowsRunnerIdentity(dir)
+	if identityErr != nil {
+		return false, false, identityErr
+	}
+	exited, err := windowsRunnerExited(dir, identity)
+	if err != nil {
+		return false, false, err
+	}
+	if !exited {
+		return false, true, nil
+	}
+	familyPath := filepath.Join(dir, "runner.family.json")
+	family, familyErr := os.Lstat(familyPath)
+	launched := familyErr == nil
+	if familyErr != nil && !errors.Is(familyErr, os.ErrNotExist) {
+		return false, false, familyErr
+	}
+	if launched {
+		if !family.Mode().IsRegular() || journal.ValidatePrivateFile(familyPath) != nil {
+			return false, false, errors.New("invalid runner family record")
+		}
+		var record runnerFamilyRecord
+		raw, readErr := os.ReadFile(familyPath)
+		if readErr != nil || len(raw) == 0 || len(raw) > 4096 || json.Unmarshal(raw, &record) != nil || record.Version != 1 || record.Policy != "kill-on-job-close" ||
+			!strings.HasPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-") || len(strings.TrimPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-")) != 32 {
+			return false, false, errors.New("runner family identity is invalid")
+		}
+		for _, c := range strings.TrimPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-") {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return false, false, errors.New("runner family nonce is invalid")
+			}
+		}
+		job, exists, openErr := openCommandJobObject(record.Name)
+		if openErr != nil {
+			return false, false, openErr
+		}
+		if exists {
+			defer windows.CloseHandle(job)
+			deadline := time.Now().Add(jobInterruptWait)
+			for {
+				empty, queryErr := commandJobEmpty(job)
+				if queryErr != nil {
+					return false, false, queryErr
+				}
+				if empty {
+					break
+				}
+				if !time.Now().Before(deadline) {
+					return false, false, errCommandTerminationUnconfirmed
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+	}
+	stdoutBytes, err := syncRunnerOutput(filepath.Join(dir, "stdout.log"))
+	if err != nil {
+		return false, false, err
+	}
+	stderrBytes, err := syncRunnerOutput(filepath.Join(dir, "stderr.log"))
+	if err != nil {
+		return false, false, err
+	}
+	state := remoteconnector.JobFailed
+	cancelled, cancelErr := structuredCancellation(dir)
+	if cancelErr != nil {
+		return false, false, cancelErr
+	}
+	if cancelled {
+		state = remoteconnector.JobInterrupted
+	}
+	status := jobStatus{FamilyConfirmed: true, State: state, ExitCode: -1, StartedAt: meta.CreatedAt,
+		EndedAt: max(meta.CreatedAt, time.Now().UnixMilli()), StdoutBytes: stdoutBytes, StderrBytes: stderrBytes,
+		StdoutTruncated: launched || stdoutBytes > 0, StderrTruncated: launched || stderrBytes > 0}
+	if err = publishStructuredStatus(dir, status); err != nil {
+		existing, ok := readJSONStatus(filepath.Join(dir, "status.json"))
+		if !ok || existing != status || !confirmedJobStatus(existing) {
+			return false, false, err
+		}
+	}
+	return true, false, nil
+}
 
 type commandJobAccounting struct {
 	TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime int64
@@ -141,6 +488,14 @@ func (p *commandPipe) drain(buf []byte) (bool, error) {
 // and spooled job execution. This does NOT change the caller's security
 // token or turn the legacy command grant into an OS sandbox.
 func runCommandProcess(ctx context.Context, cmd *exec.Cmd) commandCompletion {
+	return runCommandProcessWithFamily(ctx, cmd, "", "")
+}
+
+func runJobCommandProcess(ctx context.Context, cmd *exec.Cmd, jobID, dir string) commandCompletion {
+	return runCommandProcessWithFamily(ctx, cmd, jobID, dir)
+}
+
+func runCommandProcessWithFamily(ctx context.Context, cmd *exec.Cmd, jobID, dir string) commandCompletion {
 	rejected := func(err error) commandCompletion { return commandCompletion{Confirmed: true, ExitCode: -1, Err: err} }
 	if err := ctx.Err(); err != nil {
 		return rejected(err)
@@ -172,7 +527,13 @@ func runCommandProcess(ctx context.Context, cmd *exec.Cmd) commandCompletion {
 	if err = commandIsInJob.Find(); err != nil {
 		return rejected(err)
 	}
-	job, err := windows.CreateJobObject(nil, nil)
+	var job windows.Handle
+	jobName := ""
+	if jobID != "" {
+		job, jobName, err = newCommandJobObject(jobID)
+	} else {
+		job, err = windows.CreateJobObject(nil, nil)
+	}
 	if err != nil {
 		return rejected(err)
 	}
@@ -182,6 +543,11 @@ func runCommandProcess(ctx context.Context, cmd *exec.Cmd) commandCompletion {
 	limits.BasicLimitInformation.ActiveProcessLimit = commandJobProcessLimit
 	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		return rejected(err)
+	}
+	if jobID != "" {
+		if err = writeRunnerFamilyRecord(dir, runnerFamilyRecord{Version: 1, Name: jobName, Policy: "kill-on-job-close"}); err != nil {
+			return rejected(err)
+		}
 	}
 	stdout, err := newCommandPipe(cmd.Stdout)
 	if err != nil {

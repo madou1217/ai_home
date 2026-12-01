@@ -29,7 +29,20 @@ func RunJobRunner(dir string) error {
 	if meta.ControlVersion < 0 || meta.ControlVersion > 1 {
 		return errors.New("unsupported job control version")
 	}
+	if meta.RunnerProtocolVersion < 0 || meta.RunnerProtocolVersion > 1 {
+		return errors.New("unsupported runner lease protocol")
+	}
 	owned := structured || meta.ControlVersion == 1
+	// New spools carry a persistent OS lock file. Acquiring it before the
+	// runner claim closes the startup/recovery race; legacy spools remain
+	// readable without the new lease protocol.
+	releaseLease, leaseErr := acquireRunnerLease(dir, meta.RunnerProtocolVersion == 1)
+	if leaseErr != nil {
+		return leaseErr
+	}
+	if releaseLease != nil {
+		defer releaseLease()
+	}
 	if owned {
 		if !validJobID(meta.ID) || filepath.Base(dir) != meta.ID || !filepath.IsAbs(dir) {
 			return errors.New("invalid structured runner scope")
@@ -160,7 +173,7 @@ func RunJobRunner(dir string) error {
 		interrupted.Store(true)
 		cancel()
 	}
-	completion := runCommandProcess(ctx, process)
+	completion := runJobCommandProcess(ctx, process, meta.ID, dir)
 	// Do not allow an unobserved short write or failed fsync to masquerade
 	// as a complete successful transcript.
 	outputErr := errors.Join(stdout.err, stderr.err, stdout.Sync(), stderr.Sync(), stdout.Close(), stderr.Close())

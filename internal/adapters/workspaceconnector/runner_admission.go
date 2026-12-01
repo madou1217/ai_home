@@ -1,6 +1,7 @@
 package workspaceconnector
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,6 +12,12 @@ import (
 )
 
 const runnerClaimName = "runner.claim"
+
+type runnerFamilyRecord struct {
+	Version int
+	Name    string
+	Policy  string
+}
 
 // A runner exclusively creates a regular file at runner.claim. Cancellation
 // can instead exclusively create an empty directory at that SAME pathname.
@@ -77,6 +84,11 @@ func fenceUnclaimedRunner(meta jobMeta, dir string, create bool) (bool, error) {
 	if err = journal.ValidatePrivateDirectory(name); err != nil {
 		return false, err
 	}
+	for _, evidence := range []string{"runner.family.json"} {
+		if _, evidenceErr := os.Lstat(filepath.Join(dir, evidence)); !errors.Is(evidenceErr, fs.ErrNotExist) {
+			return false, errors.New("no-launch claim conflicts with runner execution evidence")
+		}
+	}
 	entries, err := os.ReadDir(name)
 	if err != nil {
 		return false, err
@@ -141,4 +153,40 @@ func recoverNativeNoLaunch(meta jobMeta, dir string, create bool) (bool, error) 
 		return false, err
 	}
 	return true, nil
+}
+
+func writeRunnerFamilyRecord(dir string, record runnerFamilyRecord) error {
+	if record.Version != 1 || record.Name == "" || record.Policy != "kill-on-job-close" {
+		return errors.New("invalid runner family record")
+	}
+	return writeDurableRunnerJSON(dir, "runner.family.json", record)
+}
+
+func writeDurableRunnerJSON(dir, name string, value any) error {
+	if filepath.Base(name) != name || name == "." || name == ".." {
+		return fs.ErrInvalid
+	}
+	if err := journal.ValidatePrivateDirectory(dir); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	n, writeErr := f.Write(raw)
+	if writeErr != nil || n != len(raw) {
+		return errors.Join(writeErr, f.Close(), errors.New("short runner record write"))
+	}
+	if err = errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err = journal.ValidatePrivateFile(path); err != nil {
+		return err
+	}
+	return syncOwnedJobDir(dir)
 }

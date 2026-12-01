@@ -3240,9 +3240,11 @@ its exact still-private stage, absence of the final directory, expected stage
 entries and durable directory barriers. It never relies on a missing spool
 alone or on an old-format journal record. The existing immutable termination
 seal prevents replay. Existing published malformed spools remain fail-closed.
-A crash before the staging directory is created, or after final publication
-but before the runner claims the job, still needs a separate recovery proof.
-No Windows or WSL acceptance tests have been run for this increment.
+A crash before the pre-intent reservation is created leaves no journal intent.
+For Windows runner protocol v1, a stale startup heartbeat plus a released
+runner lease can now fence a delayed runner after final publication; legacy
+spools and native Unix runners remain fail-closed. No Windows or WSL acceptance
+tests have been run for this increment.
 
 ### Host runner admission arbitration (2026-12-02)
 
@@ -3255,7 +3257,8 @@ For native owned jobs, a valid directory claim without contradictory runner
 or output evidence is sufficient to materialize a stable interrupted terminal
 receipt. Cancellation, Watch and capacity accounting can recover this receipt
 if the canceller crashes before status publication. Existing regular-file
-claims are never stolen. Legacy unowned shell jobs are not covered.
+claims are never stolen. Legacy unowned shell jobs are not covered. The v2
+pre-intent reservation below separately closes the journal-before-stage gap.
 
 WSL cancellation also attempts this host claim before calling the guest, but
 continues to require the canonical guest terminal receipt rather than inventing
@@ -3279,3 +3282,42 @@ Version 1 stages retain their separate recovery contract. Conflicting v1/v2
 stages, unexpected entries, and nonempty orphan reservations are rejected.
 Old v1 intents with no positive staging evidence remain unresolved. No
 unowned legacy shell execution or claimed-runner crash behavior changes.
+
+### Windows detached runner crash recovery (2026-12-02)
+
+New spools use `RunnerProtocolVersion=1` and contain a private, persistent
+`runner.lock` file. The detached runner acquires an exclusive OS byte-range
+lock before it can claim the runner slot. The Windows `runner.claim` itself
+atomically contains the runner PID and process creation FILETIME, so there is
+no separate PID-to-identity publication gap before command dispatch. Recovery
+must acquire the same lock and wait until that exact process identity is
+signaled; a stale heartbeat or a reused PID is never sufficient.
+
+Before creating the native command process, the runner creates a uniquely
+named Global Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and a bounded
+active-process limit. It durably records the object name and policy before
+`CreateProcess` can dispatch user code. The child is atomically assigned to
+that Job Object while suspended, and only the three stdio handles are
+inherited. If the runner crashes, Windows closes its last Job Object handle
+and kills the entire non-breakaway process family. Recovery waits for the
+runner process to exit before opening the named Job Object (so recovery does
+not keep the last handle alive), verifies `ActiveProcesses == 0` or that the
+named object has been destroyed, flushes output spools, and only then writes a
+terminal `failed` or requested `interrupted` receipt. Missing family metadata
+is accepted only because the runner protocol persists it before process
+creation. Conflicting evidence remains unresolved.
+
+WSL jobs do not use the Windows native Job Object recovery path: their Linux
+guest supervisor retains its own worker lock, PID-namespace witness and
+parent-death cleanup protocol. Legacy spools without runner protocol v1 remain
+readable but are not retroactively declared recoverable. Native Unix detached
+process-family crash recovery is still fail-closed and remains outstanding.
+No runtime acceptance tests were run for this increment.
+
+On an explicit Windows interrupt, the connector first gives the runner the
+normal cancellation-marker grace period. If it remains unresponsive, the
+connector may terminate only the runner process whose PID and creation FILETIME
+match the durable identity record. That closes the runner's last Job Object
+handle; recovery still waits for the process handle to signal and for the Job
+Object family to become empty before publishing the forced-interrupt receipt.
+It never terminates a PID based on the PID file alone.

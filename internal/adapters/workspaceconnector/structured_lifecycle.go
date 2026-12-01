@@ -21,7 +21,11 @@ func claimStructuredRunner(dir string) error {
 	if err := journal.ValidatePrivateDirectory(dir); err != nil {
 		return err
 	}
-	return durableJobMarker(dir, runnerClaimName, false)
+	meta, err := readJSONMeta(filepath.Join(dir, "meta.json"))
+	if err != nil || !validJobID(meta.ID) || filepath.Base(dir) != meta.ID {
+		return errors.New("runner claim metadata is invalid")
+	}
+	return writeRunnerClaim(dir, meta.RunnerProtocolVersion)
 }
 func durableJobMarker(dir, name string, allowExisting bool) error {
 	file := filepath.Join(dir, name)
@@ -115,6 +119,18 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	} else if recovered {
 		return p.InterruptJobResult{JobID: meta.ID, State: p.JobInterrupted}, nil
 	}
+	if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
+		recovered, _, err := recoverWindowsRunnerCrash(meta, dir)
+		if err != nil {
+			return unresolved()
+		}
+		if recovered {
+			if out, ok := terminal(); ok {
+				return out, nil
+			}
+			return unresolved()
+		}
+	}
 	if out, ok := terminal(); ok {
 		return out, nil
 	}
@@ -123,16 +139,60 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	if err := durableJobMarker(dir, cancellationFile, true); err != nil {
 		return unresolved()
 	}
+	forced := false
 	deadline := time.Now().Add(jobInterruptWait)
 	for {
+		if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
+			recovered, _, recoverErr := recoverWindowsRunnerCrash(meta, dir)
+			if recoverErr != nil {
+				return unresolved()
+			}
+			if recovered {
+				if out, ok := terminal(); ok {
+					return out, nil
+				}
+				return unresolved()
+			}
+		}
 		if out, ok := terminal(); ok {
+			out.Forced = forced
 			return out, nil
 		}
 		if !time.Now().Before(deadline) {
-			return unresolved()
+			break
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
+		// Explicit cancellation has already been persisted. If the runner is
+		// stuck and cannot observe it, terminate that exact runner identity;
+		// KILL_ON_JOB_CLOSE then terminates its complete native process family.
+		var terminateErr error
+		forced, terminateErr = terminateWindowsRunner(dir)
+		if terminateErr != nil {
+			return unresolved()
+		}
+		deadline = time.Now().Add(jobInterruptWait)
+		for time.Now().Before(deadline) {
+			recovered, _, err := recoverWindowsRunnerCrash(meta, dir)
+			if err != nil {
+				return unresolved()
+			}
+			if recovered {
+				if out, ok := terminal(); ok {
+					out.Forced = forced
+					return out, nil
+				}
+				return unresolved()
+			}
+			if out, ok := terminal(); ok {
+				out.Forced = forced
+				return out, nil
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return unresolved()
 }
 
 func confirmedJobStatus(status jobStatus) bool {

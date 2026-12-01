@@ -133,6 +133,7 @@ func (manager *jobManager) publishPreparedJobSpool(meta jobMeta, stage string) (
 	if len(entries) != 0 {
 		return "", errors.New("job spool reservation is not empty")
 	}
+	meta.RunnerProtocolVersion = 1
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		return "", err
@@ -153,6 +154,12 @@ func (manager *jobManager) publishPreparedJobSpool(meta jobMeta, stage string) (
 		return "", err
 	}
 	if err = durableJobMarker(stage, "heartbeat", false); err != nil {
+		return "", err
+	}
+	if err = durableJobMarker(stage, runnerLeaseName, false); err != nil {
+		return "", err
+	}
+	if err = journal.ValidatePrivateFile(filepath.Join(stage, runnerLeaseName)); err != nil {
 		return "", err
 	}
 	if err = syncOwnedJobDir(stage); err != nil {
@@ -210,11 +217,18 @@ func (manager *jobManager) jobStageNeverPublished(id, contract string) (bool, er
 		return false, err
 	}
 	for _, entry := range entries {
-		if entry.Name() != "meta.json" && entry.Name() != "heartbeat" {
+		if entry.Name() != "meta.json" && entry.Name() != "heartbeat" && entry.Name() != runnerLeaseName {
 			return false, errors.New("unexpected staged job evidence")
 		}
-		if err = journal.ValidatePrivateFile(filepath.Join(stage, entry.Name())); err != nil {
+		entryPath := filepath.Join(stage, entry.Name())
+		if err = journal.ValidatePrivateFile(entryPath); err != nil {
 			return false, err
+		}
+		if entry.Name() == runnerLeaseName {
+			info, statErr := os.Lstat(entryPath)
+			if statErr != nil || info.Size() != 0 {
+				return false, errors.New("invalid staged runner lease")
+			}
 		}
 	}
 	if err = errors.Join(syncOwnedJobDir(stage), syncOwnedJobDir(manager.stateDir)); err != nil {

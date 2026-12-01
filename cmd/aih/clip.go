@@ -75,6 +75,10 @@ func runClip(ctx context.Context, arguments []string, runtime commandRuntime) er
 	}
 	defer func() { _ = store.Close() }()
 
+	if subcommand == "quarantine" || subcommand == "restore" {
+		return runClipQuarantine(ctx, store, subcommand, rest, runtime)
+	}
+
 	service, err := clipboard.NewService(store, store.Blobs(), time.Now)
 	if err != nil {
 		return err
@@ -874,6 +878,8 @@ func writeClipUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  aih clip shortcut install | print")
 	_, _ = fmt.Fprintln(w, "  aih clip vim install | print")
 	_, _ = fmt.Fprintln(w, "  aih clip status [--json]")
+	_, _ = fmt.Fprintln(w, "  aih clip quarantine|restore <sha256> --offline --confirm <sha256> (离线维护；不删除文件)")
+
 }
 
 func writeClipJSON(w io.Writer, payload any) error {

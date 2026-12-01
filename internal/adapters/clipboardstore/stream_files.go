@@ -183,6 +183,13 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 	if e := ctx.Err(); e != nil {
 		return false, e
 	}
+	restored, err := restoreStreamQuarantine(ctx, root, target, members, hashes, buf)
+	if err != nil {
+		return false, err
+	}
+	if restored {
+		return false, nil
+	}
 	_, e := os.Lstat(target)
 	switch {
 	case errors.Is(e, os.ErrNotExist):
@@ -219,45 +226,49 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 	case e != nil:
 		return false, e
 	}
+	return false, verifyExistingStream(ctx, target, members, hashes, buf)
+}
+
+func verifyExistingStream(ctx context.Context, target string, members []clipboard.StreamMember, hashes []string, buf []byte) error {
 	// Existing identity might have been materialized by the old service.
 	// Never replace another package, follow a symlink, or accept stale bytes.
-	if e = privateStreamDir(target); e != nil {
-		return false, e
+	if e := privateStreamDir(target); e != nil {
+		return e
 	}
 	entries, e := os.ReadDir(target)
 	if e != nil {
-		return false, e
+		return e
 	}
 	if len(entries) != len(members) {
-		return false, clipboard.ErrInvalidInput
+		return clipboard.ErrInvalidInput
 	}
 	for i, v := range members {
 		path := filepath.Join(target, v.Name)
 		info, e := os.Lstat(path)
 		if e != nil {
-			return false, e
+			return e
 		}
 		if !info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm()&0077 != 0 {
-			return false, clipboard.ErrInvalidInput
+			return clipboard.ErrInvalidInput
 		}
 		f, e := os.Open(path)
 		if e != nil {
-			return false, e
+			return e
 		}
 		actual, e := f.Stat()
 		if e != nil || !os.SameFile(info, actual) {
 			f.Close()
-			return false, clipboard.ErrInvalidInput
+			return clipboard.ErrInvalidInput
 		}
 		h := blake3.New()
 		n, e := io.CopyBuffer(h, io.LimitReader(streamReader{ctx, f}, v.Size+1), buf)
 		e = errors.Join(e, f.Close())
 		if e != nil {
-			return false, e
+			return e
 		}
 		if n != v.Size || hex.EncodeToString(h.Sum(nil)) != hashes[i] {
-			return false, clipboard.ErrInvalidInput
+			return clipboard.ErrInvalidInput
 		}
 	}
-	return false, nil
+	return nil
 }

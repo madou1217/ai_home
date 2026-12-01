@@ -2,6 +2,7 @@ package clipboardstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,14 @@ func (r streamReferences) blocksMissing(digest string) bool {
 // clipboard state. It never reads referenced paths from the filesystem; only
 // the supplied stream root is resolved for alias comparison.
 func (s *Store) scanStreamReferences(ctx context.Context, root string) (streamReferences, error) {
+	return scanStreamReferencesWith(ctx, root, s.db)
+}
+
+type streamReferenceQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func scanStreamReferencesWith(ctx context.Context, root string, q streamReferenceQuerier) (streamReferences, error) {
 	refs := streamReferences{ByDigest: make(map[string]streamReferenceCount)}
 
 	aliases := make([]string, 0, 2)
@@ -68,7 +77,7 @@ func (s *Store) scanStreamReferences(ctx context.Context, root string) (streamRe
 
 	const query = `SELECT sha256, substr(CAST(files_json AS BLOB), 1, 8388609), length(CAST(files_json AS BLOB)), deleted FROM clipboard_items WHERE files_json IS NULL OR files_json <> '[]' LIMIT 10001`
 
-	rows, err := s.db.QueryContext(ctx, query)
+	rows, err := q.QueryContext(ctx, query)
 	if err != nil {
 		return streamReferences{}, err
 	}

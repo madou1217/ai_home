@@ -48,16 +48,20 @@ type ParamFieldView struct {
 
 // EventDescriptor 描述一条可供调度的事件目录项。
 type EventDescriptor struct {
-	ID            string           `json:"id"`
-	Kind          string           `json:"kind"`
-	Provider      string           `json:"provider,omitempty"`
-	ActionID      string           `json:"actionId,omitempty"`
-	Label         string           `json:"label"`
-	Description   string           `json:"description"`
-	DebounceMS    int64            `json:"debounceMs"`
-	Params        []ParamFieldView `json:"params,omitempty"`
-	SupportsProbe bool             `json:"supportsProbe,omitempty"`
-	Available     bool             `json:"available"`
+	PluginID       string           `json:"pluginId,omitempty"`
+	InstanceID     string           `json:"instanceId,omitempty"`
+	ContributionID string           `json:"contributionId,omitempty"`
+	TimeoutMS      int64            `json:"timeoutMs,omitempty"`
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Provider       string           `json:"provider,omitempty"`
+	ActionID       string           `json:"actionId,omitempty"`
+	Label          string           `json:"label"`
+	Description    string           `json:"description"`
+	DebounceMS     int64            `json:"debounceMs"`
+	Params         []ParamFieldView `json:"params,omitempty"`
+	SupportsProbe  bool             `json:"supportsProbe,omitempty"`
+	Available      bool             `json:"available"`
 }
 
 // ParsedEventID 是解析后的事件标识符。
@@ -70,6 +74,7 @@ type ParsedEventID struct {
 
 // EventResult 表示单次事件执行的结构化结果。
 type EventResult struct {
+	RunID        string `json:"-"`
 	Status       string `json:"status"`
 	Summary      string `json:"summary"`
 	Error        string `json:"error"`
@@ -93,6 +98,9 @@ func ParseEventID(eventID string) *ParsedEventID {
 	raw := strings.TrimSpace(eventID)
 	if raw == "" {
 		return nil
+	}
+	if IsPluginEventID(raw) {
+		return &ParsedEventID{ID: raw, Kind: "plugin"}
 	}
 	if raw == CustomCommandEventID {
 		return &ParsedEventID{ID: raw, Kind: "custom"}

@@ -11,6 +11,20 @@ export interface Manifest {
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
   permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean };
 }
+/** scheduled.task v1: one contribution exposes one executable task. */
+export type ScheduledTaskParam = {
+  key: string; label: string; description?: string; required?: boolean;
+} & ({ type: 'string' | 'boolean' } | { type: 'enum'; options: Array<{value: string; label: string; description?: string}> });
+export interface ScheduledTaskDescriptor {
+  schemaVersion: 1; label: string; description?: string; timeoutMs?: number; params?: ScheduledTaskParam[];
+}
+export type ScheduledTaskInvocation = { schemaVersion: 1; kind: 'describe' } | {
+  schemaVersion: 1; kind: 'run'; taskId: string; runId: string; trigger: 'manual' | 'schedule';
+  scheduledAt?: number; startedAt: number; params: Record<string, string | boolean>;
+};
+export type ScheduledTaskResult = { schemaVersion: 1; status: 'ok' | 'error' | 'skipped'; summary?: string; error?: string };
+export type ScheduledTaskHandler = (value: ScheduledTaskInvocation, context: InvocationContext) =>
+  ScheduledTaskDescriptor | ScheduledTaskResult | Promise<ScheduledTaskDescriptor | ScheduledTaskResult>;
 export interface InvocationContext {
   invocationId: string; instanceId: string; generation: number; deadline: number; signal: AbortSignal;
   payload: Uint8Array;

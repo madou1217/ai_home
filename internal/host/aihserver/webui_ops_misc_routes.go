@@ -197,6 +197,7 @@ func buildWebUIOpsMiscRoutesWithPorts(
 			Catalog:          accountactivity.BuiltinCatalog(),
 			ActivityService:  activitySvc,
 			ActivityAccounts: activityAccounts,
+			PluginTasks:      dependencies.PluginHostService,
 			Now:              time.Now,
 		})
 		if schedErr != nil {

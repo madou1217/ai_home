@@ -2659,7 +2659,11 @@ export interface ScheduledTaskSchedulePreview {
 
 export interface ScheduledTaskEvent {
   id: string;
-  kind: 'activity' | 'custom' | string;
+  kind: 'activity' | 'custom' | 'plugin' | string;
+  pluginId?: string;
+  instanceId?: string;
+  contributionId?: string;
+  timeoutMs?: number;
   label: string;
   description?: string;
   provider?: string;

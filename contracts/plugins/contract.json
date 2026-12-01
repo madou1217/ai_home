@@ -256,6 +256,11 @@
       "id": "app.instances",
       "version": 1,
       "mode": "collect"
+    },
+    {
+      "id": "scheduled.task",
+      "version": 1,
+      "mode": "collect"
     }
   ],
   "wireTypes": {

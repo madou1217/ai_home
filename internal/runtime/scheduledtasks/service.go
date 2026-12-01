@@ -37,6 +37,7 @@ type ServiceDependencies struct {
 	ActivityService  *accountactivity.Service
 	ActivityAccounts accountactivity.AccountLister
 	CustomRunner     CustomCommandRunner
+	PluginTasks      PluginTaskPort
 	Guard            *accountactivity.Guard
 	Now              func() time.Time
 	Location         *time.Location
@@ -106,6 +107,7 @@ type Service struct {
 	activity         *accountactivity.Service
 	activityAccounts accountactivity.AccountLister
 	customRunner     CustomCommandRunner
+	pluginTasks      PluginTaskPort
 	guard            *accountactivity.Guard
 	now              func() time.Time
 	loc              *time.Location
@@ -161,6 +163,7 @@ func NewService(deps ServiceDependencies) (*Service, error) {
 		activity:         deps.ActivityService,
 		activityAccounts: deps.ActivityAccounts,
 		customRunner:     customRunner,
+		pluginTasks:      deps.PluginTasks,
 		guard:            guard,
 		now:              now,
 		loc:              loc,
@@ -269,7 +272,17 @@ func (s *Service) List() ListResult {
 	for _, task := range state.Tasks {
 		tasks = append(tasks, SerializeTask(task))
 	}
-	events := ListScheduledEvents(s.catalog)
+	events := s.listEvents()
+	known := make(map[string]bool, len(events))
+	for _, event := range events {
+		known[event.ID] = true
+	}
+	for _, task := range state.Tasks {
+		if IsPluginEventID(task.EventID) && !known[task.EventID] {
+			events = append(events, EventDescriptor{ID: task.EventID, Kind: "plugin", Label: SerializeTask(task).EventLabel, Description: "插件当前未启用或不可用", Available: false})
+			known[task.EventID] = true
+		}
+	}
 
 	s.runMu.Lock()
 	schedulerRunning := s.tickCancel != nil
@@ -308,7 +321,7 @@ func (s *Service) PreviewSchedule(input *ScheduleInput) PreviewResult {
 // Upsert 新建或更新一条计划任务。
 func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 	eventID := strings.TrimSpace(input.EventID)
-	events := ListScheduledEvents(s.catalog)
+	events := s.listEvents()
 	var descriptor *EventDescriptor
 	for i := range events {
 		if events[i].ID == eventID {
@@ -319,7 +332,11 @@ func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 	if descriptor == nil {
 		return TaskView{}, "event_unknown"
 	}
-	if ok, reason := DescribeEventAvailability(s.catalog, eventID); !ok {
+	if descriptor.Kind == "plugin" {
+		if !descriptor.Available {
+			return TaskView{}, "plugin_task_unavailable"
+		}
+	} else if ok, reason := DescribeEventAvailability(s.catalog, eventID); !ok {
 		return TaskView{}, reason
 	}
 	schedule := NormalizeSchedule(input.Schedule)
@@ -338,6 +355,10 @@ func (s *Service) Upsert(input UpsertInput) (TaskView, string) {
 	if descriptor.Kind == "custom" {
 		if strings.TrimSpace(stringValue(rawParams["command"])) == "" {
 			return TaskView{}, "custom_command_missing"
+		}
+	} else if descriptor.Kind == "plugin" {
+		if err := ValidatePluginParams(descriptor.Params, rawParams); err != nil {
+			return TaskView{}, "event_params_invalid:" + err.Error()
 		}
 	} else if descriptor.Kind == "activity" {
 		parsed := ParseEventID(eventID)
@@ -556,6 +577,10 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		return RunTaskResult{OK: false, Error: "task_not_found"}
 	}
 	target = state.Tasks[idx]
+	if normalizedTrigger == TriggerSchedule && (!target.Enabled || target.NextRunAt <= 0 || target.NextRunAt > s.now().UnixMilli()) {
+		s.stateMu.Unlock()
+		return RunTaskResult{OK: true, Skipped: true, Reason: "task_not_due"}
+	}
 	s.stateMu.Unlock()
 
 	s.runMu.Lock()
@@ -578,6 +603,11 @@ func (s *Service) RunTask(ctx context.Context, taskID string, trigger string) Ru
 		releaseRunning()
 		rec := s.finalizeTaskExecution(target, normalizedTrigger, startedAt, EventResult{Status: "error", Error: "event_unknown"})
 		return RunTaskResult{OK: true, Record: &rec}
+	}
+
+	if parsed.Kind == "plugin" {
+		defer releaseRunning()
+		return s.runPluginTask(ctx, target, normalizedTrigger, startedAt)
 	}
 
 	if parsed.Kind == "custom" {
@@ -824,15 +854,19 @@ func (s *Service) finalizeTaskExecution(fallback Task, trigger string, startedAt
 	if status == "" {
 		status = "error"
 	}
-	label := current.EventLabel
+	label := fallback.EventLabel
 	if label == "" {
-		label = s.eventLabelFor(current.EventID)
+		label = s.eventLabelFor(fallback.EventID)
+	}
+	recordID := outcome.RunID
+	if recordID == "" {
+		recordID = "srec-" + newUUID()
 	}
 	rec := Record{
-		ID:           "srec-" + newUUID(),
+		ID:           recordID,
 		TaskID:       current.ID,
-		TaskName:     current.Name,
-		EventID:      current.EventID,
+		TaskName:     fallback.Name,
+		EventID:      fallback.EventID,
 		EventLabel:   label,
 		Trigger:      trigger,
 		Status:       status,
@@ -905,7 +939,7 @@ func (s *Service) Tick(ctx context.Context) {
 }
 
 func (s *Service) eventLabelFor(eventID string) string {
-	for _, ev := range ListScheduledEvents(s.catalog) {
+	for _, ev := range s.listEvents() {
 		if ev.ID == eventID {
 			return ev.Label
 		}

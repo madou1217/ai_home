@@ -198,7 +198,7 @@ function TaskEditorModal({
   onCancel,
   onSubmit
 }: TaskEditorModalProps) {
-  const canSave = Boolean(editor.eventId) && !previewError;
+  const canSave = Boolean(editor.eventId) && selectedEvent?.available !== false && !previewError;
 
   return (
     <Modal
@@ -305,15 +305,15 @@ function TaskEditorModal({
           </SettingSection>
         </Reveal>
 
-        <Reveal open={selectedEvent?.kind === 'activity'}>
+        <Reveal open={selectedEvent?.kind === 'activity' || selectedEvent?.kind === 'plugin'}>
           {selectedEvent ? (
             <SettingSection
-              title="活动参数"
-              description="限定本次签到或活动作业的账号与类型范围；留空表示不限。"
+              title={selectedEvent.kind === 'plugin' ? '插件任务参数' : '活动参数'}
+              description={selectedEvent.kind === 'plugin' ? '由插件契约声明，执行时传入插件。' : '限定本次签到或活动作业的账号与类型范围；留空表示不限。'}
             >
               <div className="scheduled-tasks-activity-wrap">
                 <ActivityParamFields
-                  fields={paramFields}
+                  fields={selectedEvent.kind === 'plugin' ? selectedEvent.params || [] : paramFields}
                   value={editor.activityParams}
                   onChange={(next) => onChangeEditor((prev) => ({ ...prev, activityParams: next }))}
                   accountOptions={accountOptions}
@@ -688,7 +688,7 @@ export default function ScheduledTasks() {
     const rawParams = task.eventParams || {};
     const activityParams: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(rawParams)) {
-      if (key === 'command' || key === 'cwd') continue;
+      if (task.eventId === 'custom-command' && (key === 'command' || key === 'cwd')) continue;
       activityParams[key] = value;
     }
     setProbe(null);
@@ -713,6 +713,11 @@ export default function ScheduledTasks() {
 
   const buildActivityEventParams = () => {
     const params: Record<string, unknown> = {};
+    if (selectedEvent?.kind === 'plugin') {
+      for (const field of selectedEvent.params || []) {
+        if (field.type === 'boolean' && field.required) params[field.key] = false;
+      }
+    }
     for (const [key, value] of Object.entries(editor.activityParams)) {
       if (value === undefined || value === null || value === '') continue;
       if (Array.isArray(value) && value.length === 0) continue;
@@ -735,7 +740,7 @@ export default function ScheduledTasks() {
           : { kind: 'daily', at: editor.at };
     const eventParams = selectedEvent?.kind === 'custom'
       ? { command: editor.command.trim(), ...(editor.cwd.trim() ? { cwd: editor.cwd.trim() } : {}) }
-      : selectedEvent?.kind === 'activity'
+      : selectedEvent?.kind === 'activity' || selectedEvent?.kind === 'plugin'
         ? buildActivityEventParams()
         : {};
     setSavingEditor(true);

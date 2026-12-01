@@ -72,9 +72,10 @@ type GenerationSnapshot struct {
 	CatalogAliases []CatalogAlias
 	Descriptors    DescriptorCollectResult
 	// ProcessContributions 是交给 Go process 后端承载的贡献项集合。
-	ProcessContributions map[string]bool
-	TranslationOwners    map[string]translationPluginOwner
-	TranslationBindings  map[string]translationBinding
+	ProcessContributions  map[string]bool
+	TranslationOwners     map[string]translationPluginOwner
+	TranslationBindings   map[string]translationBinding
+	ScheduledTaskBindings map[string]scheduledTaskBinding
 }
 
 // Lease 固定当前活跃代次，保证请求期间代次不会被释放。Release 幂等。
@@ -448,18 +449,31 @@ func (r *Runtime) prepareLocked(ctx context.Context, plugins []PluginSpec) (Runt
 		r.mu.Unlock()
 		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
 	}
+	scheduledTaskBindings, err := collectScheduledTaskBindings(ctx, draft, plugins, host.Invoke)
+	if err != nil {
+		_, _ = host.Dispose(context.Background(), candidateGen)
+		diag := PrepareDiagnostic{Code: "scheduled_task_descriptor_invalid", Detail: err.Error()}
+		r.mu.Lock()
+		r.diagnostics = []PrepareDiagnostic{diag}
+		if r.activeSnapshot.Generation == 0 {
+			r.state = StateDegraded
+		}
+		r.mu.Unlock()
+		return RuntimeTicket{}, newCandidateRejectedError(err.Error(), []PrepareDiagnostic{diag})
+	}
 	processContributions := make(map[string]bool, len(prepared.ProcessContributions))
 	for _, contributionID := range prepared.ProcessContributions {
 		processContributions[contributionID] = true
 	}
 	snap := GenerationSnapshot{
-		Generation:           candidateGen,
-		Projection:           draft,
-		CatalogAliases:       aliases,
-		Descriptors:          descResult,
-		ProcessContributions: processContributions,
-		TranslationOwners:    translationOwners,
-		TranslationBindings:  translationBindings,
+		Generation:            candidateGen,
+		Projection:            draft,
+		CatalogAliases:        aliases,
+		Descriptors:           descResult,
+		ProcessContributions:  processContributions,
+		TranslationOwners:     translationOwners,
+		TranslationBindings:   translationBindings,
+		ScheduledTaskBindings: scheduledTaskBindings,
 	}
 	ticketID := newTicketID()
 	contribs := append([]string(nil), prepared.Contributions...)

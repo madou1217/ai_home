@@ -492,6 +492,33 @@ func (s *Service) ingestLazy(ctx context.Context, input IngestInput, nowMs int64
 	return IngestResult{Item: persisted, Deduplicated: deduplicated}, nil
 }
 
+// legacyPublicationLeaser coordinates older materializers that write directly
+// into the same namespace as prepared streams. The production disk adapter
+// implements this optional capability; independent blob implementations need not.
+type legacyPublicationLeaser interface {
+	AcquireLegacyPublication(context.Context) (func(), error)
+}
+
+func (s *Service) acquireLegacyPublication(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if leaser, ok := s.blobs.(legacyPublicationLeaser); ok {
+		return leaser.AcquireLegacyPublication(ctx)
+	}
+	return func() {}, nil
+}
+
+type legacyStreamPreparer interface {
+	PrepareLegacyFiles(context.Context, string, []MaterializedFile) (PreparedStream, error)
+	PrepareLegacyArchive(context.Context, string, string) (PreparedStream, error)
+}
+
+func validLegacyPreparation(p PreparedStream) bool {
+	return len(p.Paths) > 0 && len(p.Paths) == len(p.Hashes) && p.Total >= 0 &&
+		p.Publish != nil && p.Cleanup != nil && p.Committed != nil
+}
+
 func (s *Service) ingestMaterializedFiles(ctx context.Context, input IngestInput, nowMs int64, sourceDevice string) (IngestResult, error) {
 	payload := make([]MaterializedFile, 0, len(input.FilePayload))
 	for _, file := range input.FilePayload {
@@ -522,13 +549,41 @@ func (s *Service) ingestMaterializedFiles(ctx context.Context, input IngestInput
 			input.FileHashes = append(input.FileHashes, filehash.Blake3Hex(file.Data))
 		}
 	}
-	paths, total, err := s.blobs.MaterializeFiles(sha, input.FilePayload)
-	if err != nil {
-		return IngestResult{}, err
+	var paths []string
+	var total int64
+	var prepared *PreparedStream
+	if preparer, ok := s.blobs.(legacyStreamPreparer); ok {
+		if _, ok := s.store.(streamUpserter); !ok {
+			return IngestResult{}, ErrInvalidInput
+		}
+		p, err := preparer.PrepareLegacyFiles(ctx, sha, input.FilePayload)
+		if err != nil {
+			return IngestResult{}, err
+		}
+		if p.Cleanup != nil {
+			defer p.Cleanup()
+		}
+		if !validLegacyPreparation(p) {
+			return IngestResult{}, ErrInvalidInput
+		}
+		prepared = &p
+		paths, total = p.Paths, p.Total
+		input.FileHashes = p.Hashes
+	} else {
+		release, err := s.acquireLegacyPublication(ctx)
+		if err != nil {
+			return IngestResult{}, err
+		}
+		defer release()
+		paths, total, err = s.blobs.MaterializeFiles(sha, input.FilePayload)
+		if err != nil {
+			return IngestResult{}, err
+		}
 	}
 	if len(paths) == 0 {
 		return IngestResult{}, ErrEmptyContent
 	}
+
 	mime := limitClipText(strings.TrimSpace(input.MIME), 200)
 	if mime == "" {
 		mime = "text/uri-list"
@@ -551,10 +606,11 @@ func (s *Service) ingestMaterializedFiles(ctx context.Context, input IngestInput
 		SeenCount:    1,
 		Materialized: true,
 	}
-	persisted, deduplicated, err := s.store.UpsertItem(ctx, item)
+	persisted, deduplicated, err := s.upsertLegacyPrepared(ctx, item, prepared)
 	if err != nil {
 		return IngestResult{}, err
 	}
+
 	if err := s.store.ClearContentRequest(ctx, sha); err != nil {
 		return IngestResult{}, err
 	}
@@ -580,13 +636,41 @@ func (s *Service) IngestArchive(ctx context.Context, stub Item, archivePath stri
 	if !ok {
 		return Item{}, fmt.Errorf("%w: blob store cannot extract archives", ErrInvalidInput)
 	}
-	paths, total, err := materializer.MaterializeArchive(sha, archivePath)
-	if err != nil {
-		return Item{}, err
+	var paths []string
+	var total int64
+	var prepared *PreparedStream
+	if preparer, ok := s.blobs.(legacyStreamPreparer); ok {
+		if _, ok := s.store.(streamUpserter); !ok {
+			return Item{}, ErrInvalidInput
+		}
+		p, err := preparer.PrepareLegacyArchive(ctx, sha, archivePath)
+		if err != nil {
+			return Item{}, err
+		}
+		if p.Cleanup != nil {
+			defer p.Cleanup()
+		}
+		if !validLegacyPreparation(p) {
+			return Item{}, ErrInvalidInput
+		}
+		prepared = &p
+		paths, total = p.Paths, p.Total
+		stub.FileHashes = p.Hashes
+	} else {
+		release, err := s.acquireLegacyPublication(ctx)
+		if err != nil {
+			return Item{}, err
+		}
+		defer release()
+		paths, total, err = materializer.MaterializeArchive(sha, archivePath)
+		if err != nil {
+			return Item{}, err
+		}
 	}
 	if len(paths) == 0 {
 		return Item{}, ErrEmptyContent
 	}
+
 	mime := limitClipText(strings.TrimSpace(stub.MIME), 200)
 	if mime == "" {
 		mime = "text/uri-list"
@@ -612,7 +696,7 @@ func (s *Service) IngestArchive(ctx context.Context, stub Item, archivePath stri
 	if item.CreatedAtMs <= 0 {
 		item.CreatedAtMs = item.LastSeenAtMs
 	}
-	persisted, _, err := s.store.UpsertItem(ctx, item)
+	persisted, _, err := s.upsertLegacyPrepared(ctx, item, prepared)
 	if err != nil {
 		return Item{}, err
 	}
@@ -621,6 +705,22 @@ func (s *Service) IngestArchive(ctx context.Context, stub Item, archivePath stri
 	}
 	s.notifyChanged()
 	return persisted, nil
+}
+
+// Only a successful history transaction may settle the publication intent.
+func (s *Service) upsertLegacyPrepared(ctx context.Context, item Item, p *PreparedStream) (Item, bool, error) {
+	if p == nil {
+		return s.store.UpsertItem(ctx, item)
+	}
+	store, ok := s.store.(streamUpserter)
+	if !ok {
+		return Item{}, false, ErrInvalidInput
+	}
+	persisted, dedup, err := store.UpsertStreamItem(ctx, item, p.Publish)
+	if err == nil {
+		p.Committed()
+	}
+	return persisted, dedup, err
 }
 
 func isSHA256Hex(value string) bool {

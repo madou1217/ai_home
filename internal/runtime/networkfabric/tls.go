@@ -127,23 +127,48 @@ func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.No
 			return nil, network.ErrTrust
 		}
 	}
+	// Snapshot the mutation revision before reading trust outside the
+	// global session lock. A racing trust update cannot register stale
+	// authorization: an in-flight update of this peer or changed revision
+	// invalidates the result before we publish the channel.
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return nil, net.ErrClosed
 	}
+	if m.trustUpdating == peer {
+		m.mu.Unlock()
+		return nil, network.ErrEpoch
+	}
+	revision := m.trustRevision
+	m.mu.Unlock()
+	r, err := m.authorize(ctx, peer, service)
+	if err != nil {
+		return nil, err
+	}
+	if r.Epoch != epoch {
+		return nil, network.ErrEpoch
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if m.trustUpdating == peer || m.trustRevision != revision {
+		m.mu.Unlock()
+		return nil, network.ErrEpoch
+	}
 	if len(m.sessions) >= maxActiveChannels {
 		m.mu.Unlock()
 		return nil, ErrCapacity
 	}
-	r, err := m.authorize(ctx, peer, service)
-	if err != nil {
+	if outer, ok := raw.(*Channel); ok && outer.closed.Load() {
 		m.mu.Unlock()
-		return nil, err
-	}
-	if r.Epoch != epoch {
-		m.mu.Unlock()
-		return nil, network.ErrEpoch
+		return nil, net.ErrClosed
 	}
 	m.sessionSequence++
 	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{}), sequence: m.sessionSequence, incoming: server}

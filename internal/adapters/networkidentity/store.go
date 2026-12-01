@@ -7,11 +7,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
@@ -20,6 +23,7 @@ import (
 
 type Store struct {
 	db      *sql.DB
+	readers *sql.DB
 	lease   *os.File
 	mu      sync.Mutex
 	manager bool
@@ -31,6 +35,22 @@ CREATE TABLE IF NOT EXISTS device_identity (id INTEGER PRIMARY KEY CHECK(id=1), 
 CREATE TABLE IF NOT EXISTS peer_trust (node_id TEXT PRIMARY KEY, record BLOB NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>0));
 CREATE TABLE IF NOT EXISTS path_candidates (id TEXT PRIMARY KEY, record BLOB NOT NULL);
 `
+
+const (
+	// busyTimeoutDefault mirrors the busy_timeout applied to every pooled
+	// connection by the connection string.
+	busyTimeoutDefault = 5000 * time.Millisecond
+	// busyTimeoutCleanupTimeout bounds restoring the connection-local busy
+	// timeout independently of the caller's cancellation.
+	busyTimeoutCleanupTimeout = time.Second
+)
+
+const trustQuery = "SELECT record,epoch FROM peer_trust WHERE node_id=?"
+
+// trustQuerier is satisfied by both the pool and a dedicated connection.
+type trustQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
 
 // Open requires a private installation directory and exclusive ownership.
 func Open(ctx context.Context, root string) (*Store, error) {
@@ -87,7 +107,7 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	q := u.Query()
 	q.Set("mode", "rw")
 	q.Set("_txlock", "immediate")
-	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutDefault.Milliseconds()))
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -98,8 +118,26 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// A bounded read-only pool avoids head-of-line blocking behind a
+	// writer waiting for SQLite's reserved lock. Keep the existing journal
+	// and durability policy; exclusive SQLite locks may still block readers.
+	q.Set("mode", "ro")
+	q.Del("_txlock")
+	u.RawQuery = q.Encode()
+	readers, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readers.SetMaxOpenConns(4)
+	readers.SetMaxIdleConns(4)
+	if err = readers.PingContext(ctx); err != nil {
+		readers.Close()
+		db.Close()
+		return nil, err
+	}
 	keep = true
-	return &Store{db: db, lease: lease}, nil
+	return &Store{db: db, readers: readers, lease: lease}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -123,7 +161,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.db.Close(), s.lease.Close())
+	return errors.Join(s.readers.Close(), s.db.Close(), s.lease.Close())
 }
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.
@@ -166,27 +204,127 @@ func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {
 	}
 	return append(ed25519.PrivateKey(nil), key...), nil
 }
-func (s *Store) Get(ctx context.Context, id network.NodeID) (network.TrustRecord, error) {
+
+// Get returns the approved trust record for id. A read carrying a deadline runs
+// on a dedicated connection whose lock wait is bounded by the remaining
+// deadline, so SQLite lock waiting follows the remaining budget rather than the default.
+func (s *Store) Get(ctx context.Context, id network.NodeID) (record network.TrustRecord, err error) {
+	// Run after connection restoration and release as well as the query itself.
+	defer func() {
+		if e := ctx.Err(); e != nil {
+			err = e
+		}
+		if err != nil {
+			record = network.TrustRecord{}
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return network.TrustRecord{}, err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return queryTrust(ctx, s.readers, id)
+	}
+	conn, err := s.readers.Conn(ctx)
+	if err != nil {
+		return network.TrustRecord{}, fmt.Errorf("network identity: acquire connection: %w", err)
+	}
+	defer conn.Close()
+	// Compute the remaining budget only after the connection was acquired.
+	if wait, bound := deadlineBusyTimeout(ctx); bound {
+		defer func() {
+			if e := restoreBusyTimeout(conn); e != nil && err == nil {
+				err = e
+			}
+		}()
+		if err = setBusyTimeout(ctx, conn, wait); err != nil {
+			return network.TrustRecord{}, fmt.Errorf("network identity: bound lock wait: %w", err)
+		}
+	}
+	return queryTrust(ctx, conn, id)
+}
+
+// queryTrust reads and validates one record, refusing to report success once
+// ctx is done.
+func queryTrust(ctx context.Context, q trustQuerier, id network.NodeID) (network.TrustRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return network.TrustRecord{}, err
+	}
+	record, err := scanTrust(q.QueryRowContext(ctx, trustQuery, id), id)
+	if err != nil {
+		return record, err
+	}
+	if err := ctx.Err(); err != nil {
+		return network.TrustRecord{}, err
+	}
+	return record, nil
+}
+
+func scanTrust(row *sql.Row, id network.NodeID) (network.TrustRecord, error) {
 	var raw []byte
 	var epoch uint64
-	err := s.db.QueryRowContext(ctx, "SELECT record,epoch FROM peer_trust WHERE node_id=?", id).Scan(&raw, &epoch)
+	err := row.Scan(&raw, &epoch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return network.TrustRecord{}, network.ErrTrust
 	}
 	if err != nil {
 		return network.TrustRecord{}, err
 	}
-	var r network.TrustRecord
-	if err = json.Unmarshal(raw, &r); err != nil {
-		return r, err
+	var record network.TrustRecord
+	if err = json.Unmarshal(raw, &record); err != nil {
+		return record, err
 	}
-	if r.Node != id || r.Epoch != epoch {
-		return r, network.ErrEpoch
+	if record.Node != id || record.Epoch != epoch {
+		return record, network.ErrEpoch
 	}
-	if err = network.ValidateTrustRecord(r); err != nil {
-		return r, err
+	if err = network.ValidateTrustRecord(record); err != nil {
+		return record, err
 	}
-	return r, nil
+	return record, nil
+}
+
+// deadlineBusyTimeout reports the connection-local lock wait that fits inside
+// ctx's deadline. It reports false when the deadline still accommodates the
+// default busy timeout, where the pooled setting is already safe.
+func deadlineBusyTimeout(ctx context.Context) (time.Duration, bool) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0, false
+	}
+	remaining := time.Until(deadline)
+	if remaining >= busyTimeoutDefault {
+		return 0, false
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	return remaining, true
+}
+
+// setBusyTimeout applies max(0, floor(wait)) milliseconds capped at the default.
+func setBusyTimeout(ctx context.Context, conn *sql.Conn, wait time.Duration) error {
+	ms := wait.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	}
+	if ms > busyTimeoutDefault.Milliseconds() {
+		ms = busyTimeoutDefault.Milliseconds()
+	}
+	_, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", ms))
+	return err
+}
+
+// restoreBusyTimeout resets the connection-local busy timeout using a cleanup
+// context independent of the caller's cancellation. If the reset fails the
+// physical connection is discarded so an altered timeout can never leak back
+// into the shared pool.
+func restoreBusyTimeout(conn *sql.Conn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), busyTimeoutCleanupTimeout)
+	defer cancel()
+	if err := setBusyTimeout(ctx, conn, busyTimeoutDefault); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		return fmt.Errorf("network identity: restore lock wait: %w", err)
+	}
+	return nil
 }
 
 // Put is compare-and-swap. Every change increments the trust epoch.

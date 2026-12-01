@@ -32,6 +32,11 @@ type QUICBulkPool struct {
 	manager              *Manager
 	mu                   sync.Mutex
 	closed               bool
+	busy                 map[network.Candidate]bool
+	operations           sync.WaitGroup
+	life                 context.Context
+	cancel               context.CancelFunc
+	finished             chan struct{}
 	entries              map[network.Candidate]*bulkMuxEntry
 	connections, streams int
 	reused               int
@@ -39,7 +44,8 @@ type QUICBulkPool struct {
 }
 
 func NewQUICBulkPool(m *Manager) *QUICBulkPool {
-	return &QUICBulkPool{manager: m, entries: map[network.Candidate]*bulkMuxEntry{}}
+	life, cancel := context.WithCancel(context.Background())
+	return &QUICBulkPool{manager: m, entries: map[network.Candidate]*bulkMuxEntry{}, busy: make(map[network.Candidate]bool), life: life, cancel: cancel, finished: make(chan struct{})}
 }
 func NewSharedQUICBulkPool(m *Manager, cache *QUICBulkCache) *QUICBulkPool {
 	p := NewQUICBulkPool(m)
@@ -52,20 +58,39 @@ func (p *QUICBulkPool) Reused() int { p.mu.Lock(); defer p.mu.Unlock(); return p
 // Failure or cancellation always discards the operation's connections.
 func (p *QUICBulkPool) Finish(success bool) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		done := p.finished
+		p.mu.Unlock()
+		<-done
 		return
 	}
 	p.closed = true
-	for c, e := range p.entries {
-		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && bulkEntryAdmissible(e) {
+	if len(p.busy) > 0 {
+		success = false
+	}
+	p.cancel()
+	p.mu.Unlock()
+	p.operations.Wait()
+	p.mu.Lock()
+	entries := p.entries
+	p.entries = nil
+	// Only idle entries transfer ownership. Active entries may still
+	// have a stream release callback, so inspect active under the mutex.
+	reusable := make(map[network.Candidate]bool, len(entries))
+	for c, e := range entries {
+		reusable[c] = success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && bulkEntryAdmissible(e)
+	}
+	p.mu.Unlock()
+	defer close(p.finished)
+	for c, e := range entries {
+		if reusable[c] {
 			p.cache.put(c, e)
 		} else {
 			_ = e.conn.CloseWithError(0, "")
 		}
 	}
-	clear(p.entries)
 }
+
 func (p *QUICBulkPool) Stats() (connections, streams int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -106,24 +131,28 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" {
 		return nil, none, network.ErrPath
 	}
-	trust, e := p.manager.authorize(ctx, c.Target, c.Service)
+	ctx, stop := p.laneContext(ctx)
+	defer stop()
+	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	entry, release, e := p.reserveLane(c, false)
 	if e != nil {
 		return nil, none, e
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return nil, none, net.ErrClosed
+	defer release()
+	trust, e := p.manager.authorize(deadline, c.Target, c.Service)
+	if e != nil {
+		return nil, none, e
 	}
-	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	entry := p.entries[c]
 	if entry == nil {
-		if len(p.entries) >= 2 {
-			return nil, none, ErrCapacity
-		}
 		if c.Transport == "quic-mux-shared" {
-			entry = p.cache.take(c, trust.Epoch)
+			entry = p.cache.take(deadline, c, trust.Epoch)
+			if err := deadline.Err(); err != nil {
+				if entry != nil {
+					_ = entry.conn.CloseWithError(0, "")
+				}
+				return nil, none, err
+			}
 			if entry != nil {
 				// Reserve business, idle-control and reuse-control streams for
 				// the next maximum task before accepting exclusive handoff.
@@ -138,7 +167,9 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 					// Idle challenge accounting is per task and restarts on a
 					// successful borrow. The lifetime counter is separate.
 					entry.idleChallenges = 0
+					p.mu.Lock()
 					p.reused++
+					p.mu.Unlock()
 				}
 			}
 		}
@@ -154,13 +185,17 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 				return nil, none, classifyQUICDial(ctx, e)
 			}
 			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, created: time.Now()}
+			p.mu.Lock()
 			p.connections++
+			p.mu.Unlock()
 			if c.Transport == "quic-mux-shared" && !supportsBulkHealth(conn) {
 				p.manager.bulkHealth.legacy.Add(1)
 			}
 
 		}
+		p.mu.Lock()
 		p.entries[c] = entry
+		p.mu.Unlock()
 	}
 	if entry.epoch != trust.Epoch {
 		return nil, none, network.ErrEpoch
@@ -192,8 +227,20 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 			return nil, none, e
 		}
 	}
+	p.mu.Lock()
+	if p.closed || deadline.Err() != nil {
+		p.mu.Unlock()
+		stream.CancelRead(0)
+		stream.CancelWrite(0)
+		_ = entry.conn.CloseWithError(0, "")
+		if err := deadline.Err(); err != nil {
+			return nil, none, err
+		}
+		return nil, none, net.ErrClosed
+	}
 	entry.active = true
 	p.streams++
+	p.mu.Unlock()
 	raw := &muxStreamConn{Stream: stream, conn: entry.conn, release: func() { p.mu.Lock(); entry.active = false; p.mu.Unlock() }}
 	now := time.Now()
 	return raw, network.Observation{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, Mode: c.Mode, Observed: true, ObservedAt: now, ExpiresAt: now.Add(30 * time.Second), EvidenceSource: "authenticated QUIC bulk multiplexed UDP stream"}, nil

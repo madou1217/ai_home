@@ -531,6 +531,8 @@ func TestGatewayNetworkGuardAndTrafficEvidenceObserver(t *testing.T) {
 	guard.Invalidate()
 	otherRef := "acct_guard_denied_002"
 	seedTestAccountRef(t, ctx, dir, otherRef, "claude", nowMS)
+	// CI/开发机可能注入 HTTP(S)_PROXY；该断言验证“直连”出口，因此显式绕过环境代理，保持测试确定性。
+	_ = writeJSONKV(ctx, dir, serverConfigKey, map[string]any{"noProxy": "*"}, nowMS)
 	deniedRefs := guard.ListNetworkDeniedRefs(ctx)
 	if !deniedRefs[otherRef] {
 		t.Fatalf("ListNetworkDeniedRefs 应包含 HK 直连被拒账号 %q，实际: %+v", otherRef, deniedRefs)

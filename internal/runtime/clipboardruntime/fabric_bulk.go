@@ -632,7 +632,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 				result.SessionHeartbeatFailures++
 			}
 			mu.Unlock()
-		} else if c.Transport == "quic-mux-idle" {
+		} else if c.Transport == "quic-mux-idle" || c.Transport == "quic-mux-shared" {
 			waitErr = waitQUIC(c, gate.Wait)
 		} else {
 			waitErr = gate.Wait(ctx)
@@ -723,7 +723,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			}
 			session := sessions[c.ID]
 			if session == nil {
-				if c.Transport == "quic-mux-idle" {
+				if c.Transport == "quic-mux-idle" || c.Transport == "quic-mux-shared" {
 					return waitQUIC(c, waitFor)
 				}
 				return waitFor(ctx)

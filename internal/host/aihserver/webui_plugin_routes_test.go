@@ -108,8 +108,8 @@ func TestBuildWebUIPluginRoutes_ServeMuxAndFailClosedDoctorWithHostService(t *te
 	if err != nil {
 		t.Fatalf("buildWebUIPluginRoutes failed: %v", err)
 	}
-	if len(failClosedRoutes) != 15 {
-		t.Fatalf("expected 15 plugin routes, got %d", len(failClosedRoutes))
+	if len(failClosedRoutes) != 20 {
+		t.Fatalf("expected 20 plugin routes, got %d", len(failClosedRoutes))
 	}
 
 	muxFail := http.NewServeMux()
@@ -189,8 +189,18 @@ func TestBuildWebUIPluginRoutes_ServeMuxAndFailClosedDoctorWithHostService(t *te
 		t.Fatalf("expected pricing doctor report in /doctor payload: %v", payload)
 	}
 	auditItems, _ := payload["audit"].([]any)
-	if len(auditItems) != 1 {
-		t.Fatalf("expected 1 audit item in /doctor payload, got %v", payload["audit"])
+	if len(auditItems) < 1 {
+		t.Fatalf("expected at least one audit item in /doctor payload, got %v", payload["audit"])
+	}
+	trustAudit := false
+	for _, item := range auditItems {
+		if record, ok := item.(map[string]any); ok && record["event"] == "trust" {
+			trustAudit = true
+			break
+		}
+	}
+	if !trustAudit {
+		t.Fatalf("expected trust audit item in /doctor payload, got %v", payload["audit"])
 	}
 }
 

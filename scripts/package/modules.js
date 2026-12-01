@@ -31,7 +31,8 @@ const NPM_FLAGS = Object.freeze([
   '--fetch-retry-maxtimeout=20000'
 ]);
 
-function npmCommand() {
+function npmCommand(options = {}) {
+  if (options.npmBinary) return options.npmBinary;
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
@@ -79,7 +80,7 @@ function prepareManifest(repositoryRoot, staging) {
 }
 
 function runNpm(staging, args, options = {}) {
-  const result = spawnSync(npmCommand(), args, {
+  const result = spawnSync(npmCommand(options), args, {
     cwd: staging,
     env: { ...process.env, npm_config_loglevel: 'warn', npm_config_fund: 'false', npm_config_audit: 'false' },
     stdio: 'inherit',

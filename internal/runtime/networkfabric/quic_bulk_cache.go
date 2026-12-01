@@ -75,7 +75,7 @@ func bulkEntryLocallyUsable(e *bulkMuxEntry, idleSince time.Time) bool {
 		e.conn.Context().Err() == nil &&
 		time.Since(idleSince) < bulkCacheIdle &&
 		time.Since(e.created) < bulkCacheMaxAge &&
-		e.streams <= maxBulkMuxStreams-bulkCacheReserveStreams-1
+		bulkEntryAdmissible(e)
 }
 func (c *QUICBulkCache) validLocked(ctx context.Context, k network.Candidate, v cachedBulkMux) bool {
 	e := v.entry

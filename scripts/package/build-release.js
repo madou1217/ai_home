@@ -31,6 +31,9 @@ const { computeWebFingerprint, readWebStamp, writeWebStamp } = require('./web-fi
 
 const REPOSITORY_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUT = path.join(REPOSITORY_ROOT, 'dist', 'release');
+// The application contract is Node 22 (see package.json engines). Do not silently
+// embed an unrelated host Node major such as Homebrew's current Node 26.
+const DEFAULT_NODE_RUNTIME_VERSION = '22.21.0';
 
 function usage() {
   console.log(`AI Home release builder
@@ -41,7 +44,7 @@ function usage() {
 选项:
   --targets <list>        host（默认）| all | darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64,win32-arm64
   --version <version>     包版本，默认 package.json
-  --node-version <v>      内置 Node 版本，默认当前运行时
+  --node-version <v>      内置 Node 版本，默认项目锁定的 Node 22.21.0
   --node-runtime-dir <d>  直接使用指定的 Node 运行时目录（仅单目标）
   --out <dir>             输出目录，默认 dist/release
   --build-web             强制构建 WebUI（默认按源码指纹决定是否复用 web/dist）
@@ -60,7 +63,7 @@ function parseArgs(argv) {
   const options = {
     targets: 'host',
     version: '',
-    nodeVersion: normalizeVersion(process.versions.node),
+    nodeVersion: normalizeVersion(process.env.AIH_PKG_NODE_VERSION || DEFAULT_NODE_RUNTIME_VERSION),
     out: DEFAULT_OUT,
     buildWeb: false,
     skipWebBuild: false,
@@ -109,6 +112,17 @@ function readVersion(repositoryRoot) {
 
 function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
+}
+
+function runtimeNpmCommand(runtime, target) {
+  // npm must run under the same supported Node major used in the bundle. For
+  // cross-target builds the target runtime cannot execute on this host, so CI's
+  // Node 22 npm remains the correct build tool.
+  if (target.platform !== process.platform || target.arch !== process.arch) return npmCommand();
+  const candidate = isWindows(target)
+    ? path.join(runtime.root, 'npm.cmd')
+    : path.join(runtime.root, 'bin', 'npm');
+  return fs.existsSync(candidate) ? candidate : npmCommand();
 }
 
 function runWebBuild(repositoryRoot, fingerprint) {
@@ -186,6 +200,7 @@ async function buildTarget(options) {
     workDir: targetWork,
     cacheDir: path.join(targetWork, 'cache'),
     npmRegistry: options.npmRegistry,
+    npmBinary: runtimeNpmCommand(runtime, target),
     log
   });
   copyTree(modules, path.join(bundleRoot, 'node_modules'), { dereference: true });

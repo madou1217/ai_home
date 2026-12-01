@@ -199,13 +199,14 @@ else
   sandbox=0
 fi
 printf 'sandbox=%s\n' "$sandbox"
-if /usr/bin/python3 -I -S -c 'import os,signal; f=os.pidfd_open(os.getpid()); os.close(f); assert hasattr(signal,"pidfd_send_signal")' >/dev/null 2>&1 &&
+if /usr/bin/python3 -I -S -c 'import ctypes,os,signal; f=os.pidfd_open(os.getpid()); os.close(f); assert hasattr(signal,"pidfd_send_signal"); l=ctypes.CDLL(None,use_errno=True); assert l.prctl(38,1,0,0,0)==0; assert l.prctl(1,signal.SIGKILL,0,0,0)==0' >/dev/null 2>&1 &&
   /usr/bin/bwrap --help | /usr/bin/grep -q -- --json-status-fd &&
   /usr/bin/bwrap --help | /usr/bin/grep -q -- --disable-userns &&
+  /usr/bin/bwrap --help | /usr/bin/grep -q -- --die-with-parent &&
   /usr/bin/bwrap --help | /usr/bin/grep -q -- --clearenv; then
-  printf 'supervisor_v3=1\n'
+  printf 'supervisor_v4=1\n'
 else
-  printf 'supervisor_v3=0\n'
+  printf 'supervisor_v4=0\n'
 fi
 if /usr/bin/python3 -I -S -c 'import fcntl,os,pty,selectors,signal,termios; m,s=pty.openpty(); fcntl.ioctl(m,termios.TIOCGWINSZ,b"\0"*8); assert os.isatty(m) and os.isatty(s) and hasattr(os,"pidfd_open") and hasattr(signal,"pidfd_send_signal"); os.close(m); os.close(s)' >/dev/null 2>&1; then
   printf 'pty_ready=1\n'
@@ -279,7 +280,7 @@ func parseInspectOutput(raw []byte, dist Distribution) (RuntimeInfo, error) {
 			requiredTools[parts[0]] = true
 		}
 	}
-	info.ProcessGroupControl = fields["supervisor_v3"] == "1"
+	info.ProcessGroupControl = fields["supervisor_v4"] == "1"
 	info.PTYReady = fields["pty_ready"] == "1"
 	if !info.PTYReady {
 		info.PTYBlocker = "WSL PTY, termios or pidfd runtime is unavailable"
@@ -463,6 +464,52 @@ print(target)
 print(mountpoint)
 `
 
+// Retire only the exact private mount generation. A missing directory is
+// success on retry; never recursively remove data or follow a symlink.
+const retireMountpointScript = `import os, stat, sys
+root, mountpoint = sys.argv[1:3]
+name = os.path.basename(mountpoint)
+if os.path.dirname(mountpoint) != root or not name.startswith("mount-") or len(name) != 38 or any(c not in "0123456789abcdef" for c in name[6:]):
+    raise SystemExit("invalid mount generation")
+st = os.lstat(root)
+if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or os.path.realpath(root) != root:
+    raise SystemExit("invalid supervisor root")
+fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    try:
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        st = None
+    if st is not None:
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or os.path.ismount(mountpoint):
+            raise SystemExit("mount generation still active or invalid")
+        # rmdir also rejects a mounted or nonempty directory. No fallback.
+        os.rmdir(name, dir_fd=fd)
+    health = name + ".health"
+    try:
+        st = os.stat(health, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        st = None
+    if st is not None:
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_mode & 0o077:
+            raise SystemExit("invalid mount health receipt")
+        os.unlink(health, dir_fd=fd)
+    os.fsync(fd)
+finally:
+    os.close(fd)
+print("RETIRED")
+`
+
+func retireMountpoint(distribution, stateRoot, mountpoint string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	raw, err := runInputTimeout(ctx, nil, 10*time.Second, "--distribution", distribution, "--exec", "/usr/bin/python3", "-I", "-S", "-c", retireMountpointScript, stateRoot, mountpoint)
+	if err != nil || strings.TrimSpace(decodeOutput(raw)) != "RETIRED" {
+		return errors.Join(errors.New("WSL FUSE mountpoint retirement could not be confirmed"), err)
+	}
+	return nil
+}
+
 func StartMountHelper(ctx context.Context, distribution, endpoint, workspace, stateRoot, token, certificatePin string) (*MountProcess, error) {
 	if ctx == nil || workspace == "" || stateRoot == "" || token == "" {
 		return nil, errors.New("WSL mount helper requires an authenticated authority")
@@ -497,29 +544,34 @@ func StartMountHelper(ctx context.Context, distribution, endpoint, workspace, st
 	if len(lines) != 2 || lines[0] != helperPath || lines[1] != mountpoint {
 		return nil, ErrInvalidOutput
 	}
+	// Installation has completed, but the helper has not started. Retain a
+	// cleanup handle even if native pipe setup or process creation fails.
+	unstarted := &MountProcess{Root: mountpoint, closeFn: func() error {
+		return retireMountpoint(distribution, stateRoot, mountpoint)
+	}}
 	wsl, err := wslExecutable()
 	if err != nil {
-		return nil, err
+		return unstarted, err
 	}
 	cmd := exec.Command(wsl, "--distribution", distribution, "--exec", helperPath, "--broker", endpoint, "--broker-pin", certificatePin, "--workspace", workspace, "--mount", mountpoint, "--execution")
 	cmd.SysProcAttr = &windows.SysProcAttr{HideWindow: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return unstarted, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
-		return nil, err
+		return unstarted, err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdin.Close()
-		return nil, err
+		return unstarted, err
 	}
 	if err = cmd.Start(); err != nil {
 		_ = stdin.Close()
-		return nil, errors.New("cannot start WSL FUSE helper")
+		return unstarted, errors.New("cannot start WSL FUSE helper")
 	}
 	reader := bufio.NewReader(stdout)
 	ready := make(chan error, 1)
@@ -558,13 +610,8 @@ func StartMountHelper(ctx context.Context, distribution, endpoint, workspace, st
 		case <-time.After(15 * time.Second):
 			return errors.New("WSL FUSE helper did not confirm unmount")
 		}
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cleanupCancel()
-		if _, err := runInputTimeout(cleanupCtx, nil, 10*time.Second, "--distribution", distribution, "--exec", "/usr/bin/rm", "-f", "--", mountpoint+".health"); err != nil {
-			return errors.New("WSL FUSE health receipt cleanup failed")
-		}
-		if _, err := runInputTimeout(cleanupCtx, nil, 10*time.Second, "--distribution", distribution, "--exec", "/usr/bin/rmdir", "--", mountpoint); err != nil {
-			return errors.New("WSL FUSE mountpoint removal could not be confirmed")
+		if err := retireMountpoint(distribution, stateRoot, mountpoint); err != nil {
+			return err
 		}
 		retired = true
 		return nil
@@ -585,6 +632,12 @@ func StartMountHelper(ctx context.Context, distribution, endpoint, workspace, st
 		return process, errors.New("WSL FUSE authority mount readiness timed out")
 	case <-ctx.Done():
 		return process, ctx.Err()
+	}
+	// Readiness and exit can become observable simultaneously.
+	select {
+	case <-done:
+		return process, errors.New("WSL FUSE authority helper exited at mount readiness")
+	default:
 	}
 	return process, nil
 }

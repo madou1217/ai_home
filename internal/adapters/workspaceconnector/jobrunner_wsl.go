@@ -14,9 +14,25 @@ func runWSLJobRunner(ctx context.Context, meta jobMeta, dir string, interrupted 
 	if err != nil {
 		return errors.Join(errCommandTerminationUnconfirmed, err)
 	}
+	if spec.ProtocolVersion != 0 && spec.ProtocolVersion != wslReceiptVersionLegacy && spec.ProtocolVersion != wslReceiptVersion {
+		return errCommandTerminationUnconfirmed
+	}
 	expected, err := wslhost.ExecutionFingerprint(spec, spec.AuthorityIdentity)
 	if err != nil || expected != spec.Fingerprint {
 		return errCommandTerminationUnconfirmed
+	}
+	if spec.ProtocolVersion == 0 || spec.ProtocolVersion == wslReceiptVersionLegacy {
+		// A queued/recovered v3 job must never be replayed by the v4 runner.
+		// Route only through the legacy cancel/snapshot protocol, which keeps
+		// its witness-only recovery rule and closes pre-dispatch jobs safely.
+		spec.ProtocolVersion = wslReceiptVersionLegacy
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		snapshot, cancelErr := wslhost.Cancel(cleanupCtx, spec)
+		if cancelErr != nil || !snapshot.Confirmed {
+			return errors.Join(errCommandTerminationUnconfirmed, cancelErr)
+		}
+		return publishWSLTerminal(meta, dir, wslTerminalStatus(meta, snapshot))
 	}
 	// Use the guest admission lock even for cancellation before dispatch.
 	// A host-only receipt would race a concurrent recovery cancellation.

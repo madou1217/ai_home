@@ -4,19 +4,20 @@ A natural exit receipt is authored only by its worker. Recovery may publish
 a failed receipt only after a durable launch fence and kernel lifetime proof.
 """
 import base64
+import ctypes
 import fcntl
 import json
 import os
 import selectors
 import signal
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 import uuid
 
-VERSION = 3
+VERSION = 4
+MOUNT_HEALTH_VERSION = 3  # Independent FUSE mount-health schema.
 LIMIT = 8 * 1024 * 1024
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"}
 TERMINAL = {"exited", "interrupted", "timed_out", "failed"}
@@ -110,6 +111,23 @@ def pidfd_exited(fd):
     return bool(p.poll(0))
 
 
+def parent_death_kill(expected_parent):
+    # The launcher is forked behind a closed gate. PR_SET_PDEATHSIG closes
+    # the worker-crash window after release; the parent check closes the
+    # race where the worker dies before prctl takes effect.
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Keep the death signal across exec even if the installed bwrap binary
+    # carries set-id bits or file capabilities. Execution is already inside
+    # the dedicated unprivileged user namespace.
+    if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:  # PR_SET_PDEATHSIG
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    if os.getppid() != expected_parent:
+        raise RuntimeError("supervisor worker retired before launcher release")
+
 
 def kernel_epoch():
     with open("/proc/sys/kernel/random/boot_id", "rt", encoding="ascii") as f:
@@ -180,28 +198,62 @@ def recovery_status(job, fingerprint):
         if not isinstance(old_boot, str) or str(uuid.UUID(old_boot)) != old_boot or type(old_namespace) is not int or old_namespace <= 0:
             raise RuntimeError("invalid worker epoch")
         launched = os.path.lexists(os.path.join(job, "launch-intent.json"))
-        if launched:
-            recovery_record(job, "launch-intent.json", fingerprint)
         proof = None
-        if current["boot_id"] != old_boot:
-            proof = "kernel-restarted"
-        elif not launched:
-            # The guard was acquired before the fork and the worker writes
-            # and syncs its launch intent before Popen. No launch is possible.
-            proof = "never-dispatched"
-        elif current["pid_namespace"] == old_namespace:
-            try:
-                witness = recovery_record(job, "namespace-witness.json", fingerprint)
-            except FileNotFoundError:
-                return  # Crash between dispatch and verified child receipt.
-            if (witness.get("boot_id") != old_boot or witness.get("pid_namespace") != old_namespace or
-                    type(witness.get("init_namespace")) is not int or witness["init_namespace"] <= 0 or
-                    witness["init_namespace"] == old_namespace):
-                raise RuntimeError("invalid namespace witness")
-            # Linux destroys a PID namespace's process family when its init
-            # terminates. Also require the original bwrap launcher to be gone.
-            if process_gone(witness.get("init_pid"), witness.get("init_ticks")) and process_gone(witness.get("launcher_pid"), witness.get("launcher_ticks")):
-                proof = "namespace-retired"
+        if VERSION == 3:
+            # Read/cancel compatibility for already-running v3 jobs only.
+            # The old launch record has no gated-launcher identity, so keep
+            # its stricter namespace-witness requirement unchanged.
+            if launched:
+                recovery_record(job, "launch-intent.json", fingerprint)
+            if current["boot_id"] != old_boot:
+                proof = "kernel-restarted"
+            elif not launched:
+                proof = "never-dispatched"
+            elif current["pid_namespace"] == old_namespace:
+                try:
+                    witness = recovery_record(job, "namespace-witness.json", fingerprint)
+                except FileNotFoundError:
+                    return
+                if (witness.get("boot_id") != old_boot or witness.get("pid_namespace") != old_namespace or
+                        type(witness.get("init_namespace")) is not int or witness["init_namespace"] <= 0 or
+                        witness["init_namespace"] == old_namespace):
+                    raise RuntimeError("invalid legacy namespace witness")
+                if process_gone(witness.get("init_pid"), witness.get("init_ticks")) and process_gone(witness.get("launcher_pid"), witness.get("launcher_ticks")):
+                    proof = "namespace-retired"
+        else:
+            launch = recovery_record(job, "launch-intent.json", fingerprint) if launched else None
+            if current["boot_id"] != old_boot:
+                proof = "kernel-restarted"
+            elif not launched:
+                # The launcher is held behind a pipe gate until its PID/start-time
+                # identity is durably recorded. Worker death closes the gate, so
+                # no bwrap process can have been dispatched without this record.
+                proof = "never-dispatched"
+            elif current["pid_namespace"] == old_namespace:
+                launcher_pid = launch.get("launcher_pid")
+                launcher_ticks = launch.get("launcher_ticks")
+                if (type(launcher_pid) is not int or launcher_pid <= 1 or
+                        type(launcher_ticks) is not int or launcher_ticks <= 0 or
+                        launch.get("boot_id") != old_boot or launch.get("pid_namespace") != old_namespace):
+                    raise RuntimeError("invalid durable launcher identity")
+                # The worker installed PR_SET_PDEATHSIG before releasing the
+                # launcher gate. If the worker is gone, Linux kills bwrap; its
+                # --die-with-parent contract retires the sandbox namespace too.
+                if process_gone(launcher_pid, launcher_ticks):
+                    try:
+                        witness = recovery_record(job, "namespace-witness.json", fingerprint)
+                    except FileNotFoundError:
+                        witness = None
+                    if witness is not None:
+                        if (witness.get("boot_id") != old_boot or witness.get("pid_namespace") != old_namespace or
+                                type(witness.get("init_namespace")) is not int or witness["init_namespace"] <= 0 or
+                                witness["init_namespace"] == old_namespace or
+                                witness.get("launcher_pid") != launcher_pid or
+                                witness.get("launcher_ticks") != launcher_ticks):
+                            raise RuntimeError("invalid namespace witness")
+                        if not process_gone(witness.get("init_pid"), witness.get("init_ticks")):
+                            return
+                    proof = "launcher-retired"
         if proof is None:
             return
         # The worker may have died before draining output. Preserve available
@@ -246,7 +298,7 @@ def authority_mount(root, workspace):
 def mount_health(root, workspace):
     try:
         receipt=read_json(root+".health")
-        return (receipt.get("version")==VERSION and receipt.get("workspace_id")==workspace and
+        return (receipt.get("version")==MOUNT_HEALTH_VERSION and receipt.get("workspace_id")==workspace and
                 receipt.get("state")=="running" and type(receipt.get("updated_at")) is int and
                 0 <= now_ms()-receipt["updated_at"] <= 5000)
     except (OSError,ValueError,KeyError,TypeError):
@@ -270,11 +322,19 @@ def worker(job, request):
         status.update(state="failed", ended_at=max(started, now_ms()), confirmed=True)
         atomic_json(job, "status.json", status)
         return
-    rfd, wfd = os.pipe()
-    launcher = None
+    rfd, wfd = os.pipe2(os.O_CLOEXEC)
+    stdout_r, stdout_w = os.pipe2(os.O_CLOEXEC)
+    stderr_r, stderr_w = os.pipe2(os.O_CLOEXEC)
+    gate_r, gate_w = os.pipe2(os.O_CLOEXEC)
+    launcher_pid = None
+    launcher_ticks = None
+    launcher_pidfd = None
+    launcher_status = None
     nsfd = None
     sel = selectors.DefaultSelector()
     output = []
+    stdout_stream = None
+    stderr_stream = None
     try:
         # All stdio is drained by the supervisor. The output cap must not
         # become RLIMIT_FSIZE on the user's actual workspace files.
@@ -292,13 +352,68 @@ def worker(job, request):
                 "--setenv", "TMPDIR", "/tmp", "--setenv", "PATH", ENV["PATH"],
                 "--setenv", "LANG", "C.UTF-8", "--json-status-fd", str(wfd),
                 "--", request["executable"]] + request["args"]
-        atomic_json(job, "launch-intent.json", {"version": 1, "fingerprint": fingerprint})
-        launcher = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, close_fds=True, pass_fds=(wfd,),
-                                    start_new_session=True, env=ENV, cwd="/")
+
+        # Fork the launcher while it is blocked on gate_r. The parent can
+        # persist an exact PID/start-time identity before the first execve.
+        # If this worker dies before release, EOF closes the gate and bwrap
+        # is never executed. After release, PDEATHSIG kills bwrap if the
+        # worker disappears unexpectedly.
+        parent_pid = os.getpid()
+        launcher_pid = os.fork()
+        if launcher_pid == 0:
+            try:
+                for fd in (gate_w, stdout_r, stderr_r, rfd):
+                    os.close(fd)
+                for f in output:
+                    os.close(f.fileno())
+                sel.close()
+                os.setsid()
+                parent_death_kill(parent_pid)
+                token = os.read(gate_r, 1)
+                os.close(gate_r)
+                if token != b"1":
+                    os._exit(125)
+                os.dup2(stdout_w, 1)
+                os.dup2(stderr_w, 2)
+                os.close(stdout_w)
+                os.close(stderr_w)
+                os.set_inheritable(wfd, True)
+                os.execve(args[0], args, ENV)
+            except BaseException as exc:
+                try:
+                    os.write(2, ("aih WSL launcher exec failed: %s\n" % exc).encode("utf-8", "replace"))
+                except BaseException:
+                    pass
+                os._exit(127)
+
+        os.close(gate_r)
+        gate_r = -1
+        os.close(stdout_w)
+        stdout_w = -1
+        os.close(stderr_w)
+        stderr_w = -1
+        identity = proc_identity(launcher_pid)
+        if identity[0] != parent_pid or identity[2] != launcher_pid or identity[3] != os.stat("/proc/self/ns/pid").st_ino:
+            raise RuntimeError("forked bwrap launcher identity not proven")
+        launcher_ticks = identity[1]
+        launcher_pidfd = os.pidfd_open(launcher_pid, 0)
+        if proc_identity(launcher_pid) != identity:
+            raise RuntimeError("forked bwrap launcher changed before release")
+        epoch = kernel_epoch()
+        atomic_json(job, "launch-intent.json", {"version": 1, "fingerprint": fingerprint,
+                    "launcher_pid": launcher_pid, "launcher_ticks": launcher_ticks, **epoch})
+        if os.write(gate_w, b"1") != 1:
+            raise RuntimeError("could not release bwrap launch gate")
+        os.close(gate_w)
+        gate_w = -1
         os.close(wfd)
         wfd = -1
-        for stream, index in ((launcher.stdout, 0), (launcher.stderr, 1)):
+
+        stdout_stream = os.fdopen(stdout_r, "rb", buffering=0)
+        stdout_r = -1
+        stderr_stream = os.fdopen(stderr_r, "rb", buffering=0)
+        stderr_r = -1
+        for stream, index in ((stdout_stream, 0), (stderr_stream, 1)):
             os.set_blocking(stream.fileno(), False)
             sel.register(stream, selectors.EVENT_READ, index)
         os.set_blocking(rfd, False)
@@ -312,12 +427,16 @@ def worker(job, request):
         stop_deadline = None
         namespace_signal = False
         next_health_check = time.monotonic() + 1
-        while sel.get_map() or launcher.poll() is None:
+        while sel.get_map() or launcher_status is None:
             for key, _ in sel.select(0.1):
                 fd = key.fd
                 data = os.read(fd, 65536)
                 if not data:
                     sel.unregister(key.fileobj)
+                    if key.data == 0:
+                        key.fileobj.close()
+                    elif key.data == 1:
+                        key.fileobj.close()
                     continue
                 if key.data < 2:
                     index = key.data
@@ -343,7 +462,7 @@ def worker(job, request):
                             raise RuntimeError("invalid bwrap child receipt")
                         child_seen = True
                         try:
-                            nsfd, identity = init_pidfd(event["child-pid"], launcher.pid)
+                            nsfd, identity = init_pidfd(event["child-pid"], launcher_pid)
                         except (OSError, RuntimeError, StopIteration, IndexError):
                             # A very short command may already have exited.
                             # Natural termination still requires bwrap's own
@@ -352,12 +471,10 @@ def worker(job, request):
                         if nsfd is not None:
                             # Keep the live pidfd if witness persistence fails,
                             # so finally can still terminate this namespace.
-                            launcher_ticks = start_ticks(launcher.pid)
-                            epoch = kernel_epoch()
                             atomic_json(job, "namespace-witness.json", {"version": 1,
                                 "fingerprint": fingerprint, **epoch,
                                 "init_pid": event["child-pid"], "init_ticks": identity[1],
-                                "init_namespace": identity[3], "launcher_pid": launcher.pid,
+                                "init_namespace": identity[3], "launcher_pid": launcher_pid,
                                 "launcher_ticks": launcher_ticks})
                         status["state"] = "running"
                         atomic_json(job, "status.json", status)
@@ -365,6 +482,16 @@ def worker(job, request):
                         if not child_seen or exit_seen is not None or type(event["exit-code"]) is not int:
                             raise RuntimeError("invalid bwrap exit receipt")
                         exit_seen = event["exit-code"]
+            if launcher_status is None and pidfd_exited(launcher_pidfd):
+                waited, raw_status = os.waitpid(launcher_pid, 0)
+                if waited != launcher_pid:
+                    raise RuntimeError("bwrap launcher wait identity changed")
+                if os.WIFEXITED(raw_status):
+                    launcher_status = os.WEXITSTATUS(raw_status)
+                elif os.WIFSIGNALED(raw_status):
+                    launcher_status = -os.WTERMSIG(raw_status)
+                else:
+                    raise RuntimeError("invalid bwrap launcher wait status")
             if stop_reason is None:
                 if os.path.exists(os.path.join(job, "cancel.json")):
                     stop_reason = "interrupted"
@@ -381,7 +508,7 @@ def worker(job, request):
                 namespace_signal = True
             if stop_deadline is not None and time.monotonic() > stop_deadline:
                 raise RuntimeError("namespace termination not confirmed")
-        rc = launcher.wait()
+        rc = launcher_status
         if control.strip():
             raise RuntimeError("incomplete bwrap control record")
         if nsfd is not None and not pidfd_exited(nsfd):
@@ -400,8 +527,9 @@ def worker(job, request):
                       ended_at=max(started, now_ms()), confirmed=True)
         atomic_json(job, "status.json", status)
     finally:
-        # No disk PID signalling, no terminal receipt on exception.
-        # If the exact namespace init is still live, stop it by pidfd.
+        # The parent holds a pidfd for the exact launcher it created. On an
+        # exceptional exit, terminate that pinned process, never a PID read
+        # back from disk. On worker death the kernel PDEATHSIG does this.
         if nsfd is not None:
             try:
                 if not pidfd_exited(nsfd):
@@ -409,10 +537,34 @@ def worker(job, request):
             except OSError:
                 pass
             os.close(nsfd)
+        if launcher_pidfd is not None:
+            try:
+                if not pidfd_exited(launcher_pidfd):
+                    signal.pidfd_send_signal(launcher_pidfd, signal.SIGKILL)
+                    deadline = time.monotonic() + 2
+                    while not pidfd_exited(launcher_pidfd) and time.monotonic() < deadline:
+                        time.sleep(0.025)
+            except OSError:
+                pass
+            os.close(launcher_pidfd)
+        if launcher_pid is not None:
+            try:
+                os.waitpid(launcher_pid, os.WNOHANG)
+            except (ChildProcessError, OSError):
+                pass
         sel.close()
-        if wfd >= 0:
-            os.close(wfd)
-        os.close(rfd)
+        for fd in (gate_r, gate_w, stdout_r, stdout_w, stderr_r, stderr_w, wfd, rfd):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        for stream in (stdout_stream, stderr_stream):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
         for f in output:
             f.close()
 
@@ -435,6 +587,40 @@ def check_identity(job, fingerprint):
 
 def cancellation_tombstone(base, job):
     return os.path.join(base, "." + os.path.basename(job) + ".no-launch.json")
+
+
+def creation_marker(base, job):
+    return os.path.join(base, "." + os.path.basename(job) + ".creating.json")
+
+
+def recover_creation(base, job, fingerprint):
+    # v4 reserves the creation before mkdir. The reservation is removed and
+    # synced only after the worker epoch and guard exist, before fork.
+    # A surviving reservation therefore proves no worker was dispatched.
+    if VERSION != 4:
+        return False
+    marker = creation_marker(base, job)
+    if not os.path.lexists(marker):
+        return False
+    if os.path.lexists(cancellation_tombstone(base, job)):
+        raise RuntimeError("conflicting creation and cancellation fences")
+    if os.path.lexists(job):
+        private_dir(job)
+        for name in ("launch-intent.json", "namespace-witness.json"):
+            if os.path.lexists(os.path.join(job, name)):
+                raise RuntimeError("creation fence contradicts launch evidence")
+        guard_path = os.path.join(job, "worker.lock")
+        if os.path.lexists(guard_path):
+            with open_private(guard_path, os.O_WRONLY) as guard:
+                fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                complete_no_launch(base, job, fingerprint, marker)
+        else:
+            complete_no_launch(base, job, fingerprint, marker)
+    else:
+        complete_no_launch(base, job, fingerprint, marker)
+    # Keep the reservation as a permanent replay fence. A recovered creation
+    # must never become a second execution, even if Start is retried.
+    return True
 
 
 def complete_no_launch(base, job, fingerprint, marker):
@@ -479,6 +665,8 @@ def cancel_job(base, job, request):
     # can be resumed without guessing whether a worker ever existed.
     with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if recover_creation(base, job, fingerprint):
+            return {"state": "requested"}
         marker = cancellation_tombstone(base, job)
         if not os.path.lexists(marker) and not os.path.lexists(job):
             atomic_json(base, os.path.basename(marker), {"version": VERSION, "fingerprint": fingerprint, "at": now_ms()})
@@ -496,6 +684,8 @@ def start(base, job, request):
     lock_name = os.path.join(base, ".admission.lock")
     with open_private(lock_name, os.O_WRONLY | os.O_CREAT) as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if recover_creation(base, job, fingerprint):
+            return {"state": "existing"}
         marker = cancellation_tombstone(base, job)
         if os.path.lexists(marker):
             complete_no_launch(base, job, fingerprint, marker)
@@ -503,6 +693,10 @@ def start(base, job, request):
         if os.path.lexists(job):
             check_identity(job, fingerprint)
             return {"state": "existing"}
+        if VERSION != 4:
+            raise RuntimeError("legacy WSL protocol cannot start new jobs")
+        creating = creation_marker(base, job)
+        atomic_json(base, os.path.basename(creating), {"version": VERSION, "fingerprint": fingerprint, "at": now_ms()})
         create_job(base, job, fingerprint)
         # The parent owns this lock before fork. The child inherits the same
         # open file description; closing the parent's copy is not an unlock.
@@ -511,6 +705,10 @@ def start(base, job, request):
             os.fsync(guard.fileno())
             atomic_json(job, "worker-epoch.json", {"version": 1, "fingerprint": fingerprint,
                         "at": now_ms(), **kernel_epoch()})
+            # The epoch is now durable. A crash after removing the creation
+            # reservation is covered by the worker guard and launch gate.
+            os.unlink(creating)
+            sync_dir(base)
             pid = os.fork()
             if pid == 0:
                 try:
@@ -554,19 +752,26 @@ def snapshot(job, request):
 
 
 def main():
+    global VERSION
     os.umask(0o077)
     raw = sys.stdin.buffer.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise RuntimeError("oversized management request")
     request = json.loads(raw)
+    protocol_version = request.get("protocol_version", VERSION)
+    if type(protocol_version) is not int or protocol_version not in (3, 4):
+        raise RuntimeError("unsupported supervisor protocol version")
+    VERSION = protocol_version
     base, ident, fingerprint = request["base"], request["id"], request["fingerprint"]
+    action = request["action"]
+    if action == "start" and VERSION != 4:
+        raise RuntimeError("legacy WSL protocol cannot start new jobs")
     if (len(ident) != 36 or not ident.startswith("job-") or
             any(c not in "0123456789abcdef" for c in ident[4:]) or
             len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint)):
         raise RuntimeError("invalid execution identity")
     private_dir(base)
     job = os.path.join(base, ident)
-    action = request["action"]
     if action == "start":
         if (not isinstance(request.get("root"),str) or not request["root"].startswith("/") or
                 not isinstance(request.get("cwd"),str) or not request["cwd"].startswith("/workspace") or
@@ -581,8 +786,13 @@ def main():
     elif action == "snapshot":
         with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            check_identity(job, fingerprint)
-            recovery_status(job, fingerprint)
+            if not recover_creation(base, job, fingerprint):
+                marker = cancellation_tombstone(base, job)
+                if os.path.lexists(marker):
+                    complete_no_launch(base, job, fingerprint, marker)
+                else:
+                    check_identity(job, fingerprint)
+                    recovery_status(job, fingerprint)
         result = snapshot(job, request)
     else:
         raise RuntimeError("invalid operation")

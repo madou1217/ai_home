@@ -23,6 +23,7 @@ type remoteExecPlane struct {
 	jobs         *jobManager
 	approvals    *approvalManager
 	closed       bool
+	retiring     bool
 }
 
 func newRemoteExecPlane(ctx context.Context, privateDir, workspace, connectorID, rootIdentity string, jobs *jobManager, approvals *approvalManager) (*remoteExecPlane, error) {
@@ -39,6 +40,15 @@ func newRemoteExecPlane(ctx context.Context, privateDir, workspace, connectorID,
 	}
 	return &remoteExecPlane{connectorID: connectorID, rootIdentity: rootIdentity, log: log, jobs: jobs, approvals: approvals}, nil
 }
+
+// quiesce stops new launches without releasing journal ownership. Retirement
+// can still inspect/cancel jobs while the old mount remains available.
+func (e *remoteExecPlane) quiesce() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.retiring = true
+}
+
 func (e *remoteExecPlane) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -97,8 +107,8 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closed {
-		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed")
+	if e.closed || e.retiring {
+		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed to new launches")
 	}
 	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")

@@ -48,6 +48,7 @@ type jobMeta struct {
 	IsolationIdentity    string
 	LaunchID             string
 	Backend              string
+	WSLProtocolVersion   int
 	WSLDistribution      string
 	WSLStateRoot         string
 	WSLWorkspaceRoot     string

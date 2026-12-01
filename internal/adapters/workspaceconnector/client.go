@@ -950,6 +950,9 @@ func (connector *Connector) cleanup() error {
 	if connector.cleanupDone {
 		return connector.cleanupErr
 	}
+	if connector.remoteExec != nil {
+		connector.remoteExec.quiesce()
+	}
 	if connector.config.WSLDistribution != "" && connector.config.ptyLifetime != nil {
 		if err := connector.config.ptyLifetime.disconnectWSL(); err != nil {
 			return errors.Join(errWSLRetirementUnconfirmed, err)

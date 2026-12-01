@@ -3151,3 +3151,75 @@ crash-injection, WSL FUSE/Bubblewrap or end-to-end acceptance has run yet.
 This is an implementation milestone, not a production certification; those
 runtime gates remain open. The implementation does not claim a compare-and-swap
 guarantee against privileged local actors or complete POSIX ACL/mode parity.
+
+### 2026-12-01 — WSL2 supervisor crash-fenced launch protocol v4
+
+The WSL guest supervisor now uses protocol/state version 4. The previous v3
+launch sequence wrote `launch-intent.json` and then called `Popen`; a worker
+could die after the kernel created bubblewrap but before the worker persisted
+a PID/namespace witness. Recovery correctly refused to infer termination,
+but that crash window could leave a job permanently unresolved.
+
+Version 4 closes the dispatch gap with a gated fork/exec sequence:
+
+1. The worker forks the bubblewrap launcher while it is blocked on a private
+   pipe gate. No command can be dispatched while the gate is closed.
+2. The parent verifies the child's PPID, PID namespace and start-time identity,
+   opens a pidfd for that exact child, and durably publishes the launcher PID,
+   start time, boot ID and PID-namespace identity.
+3. Only after the launch-intent file and its containing directory are synced
+   does the worker release the one-byte gate. The child sets
+   `PR_SET_NO_NEW_PRIVS` and `PR_SET_PDEATHSIG(SIGKILL)` before the gate and
+   verifies its parent is still the expected worker. The no-new-privileges
+   setting keeps the death signal across exec even if bubblewrap has file
+   privilege metadata; the execution still requires the already-probed
+   unprivileged user-namespace path.
+4. If the worker dies before the intent, the gate closes and exec never occurs.
+   If it dies after release, the kernel kills the exact bubblewrap launcher;
+   bubblewrap's `--die-with-parent` contract retires the sandbox process tree.
+   The live worker itself retains a pidfd and uses that pinned handle for
+   exceptional cleanup; recovery never sends a signal to a numeric PID read
+   from disk.
+
+Recovery now requires a kernel-confirmed launcher exit in the same boot and
+PID namespace. If a namespace witness was already recorded, it additionally
+requires the namespace-init process to be gone. A live or inaccessible PID,
+PID-namespace mismatch, malformed witness or uncertain identity remains
+unresolved. A kernel reboot remains a separate retirement proof. The new
+protocol therefore converts the old missing-witness crash window into a
+verifiable launcher-lifetime record without weakening the fail-closed rule.
+
+The Windows host now advertises supervisor v4 only after probing pidfd,
+`pidfd_send_signal`, `PR_SET_NO_NEW_PRIVS`, `PR_SET_PDEATHSIG` and the required
+bubblewrap options. The shared WSL state root deliberately remains at its v3
+path because the independent PTY v1 supervisor still stores its state there.
+Only non-interactive execution state moves into a private `execution-v4`
+subdirectory. New job metadata carries an explicit protocol version 4, and the
+protocol version is included in v4 execution fingerprints while omitted for
+legacy v3 fingerprints. Old v3 jobs are never routed into the new subdirectory:
+the host retains a read/cancel-only v3 compatibility path against the original
+state root. That path keeps the original stricter witness-only crash recovery;
+a missing v3 namespace witness remains unresolved, and no new v3 jobs can be
+started. Existing v3 terminal receipts can also be read locally when their
+NTFS stdout/stderr spools exactly match the receipt and the persisted execution
+fingerprint still matches the current authority identity. The PTY v1 state
+path and independent mount-health receipt schema remain unchanged.
+
+Added Linux-only Python tests for pre-dispatch crash recovery, live-launcher
+non-interference, v3/v4 recovery predicates, namespace-witness retirement and
+parent-death signal survival across exec. Added Go tests for v3/v4 fingerprint
+separation, metadata-bound receipts, legacy read/cancel routing and local-only
+terminal draining. Python syntax and unittest discovery passed on the Mac host
+(the Linux-only repository tests were skipped there). Separate Linux 6.18
+kernel harnesses exercised the v4 launcher recovery predicates, the v3
+witness-only compatibility predicate, and parent-death signal survival across
+exec. This is not a WSL2 acceptance run: no connected Windows/WSL machine is
+currently available, and real WSL bubblewrap, FUSE, cancellation, crash
+injection and end-to-end tests remain required before production certification.
+
+### WSL v4 creation and mount retirement fences (2026-12-01)
+
+- Before creating a v4 guest job directory, persist a fingerprint-bound creation reservation under the guest admission lock. Remove and sync that reservation only after the private spool, worker lock and epoch are durable, before fork. If interrupted at any earlier point, Start/Cancel/Snapshot complete a deterministic no-launch terminal receipt, retain the reservation as a replay fence, and refuse contradictory launch evidence. The old v3 protocol is unchanged. A partial cancellation tombstone can also be completed by Snapshot.
+- Connector cleanup quiesces RemoteExec admission before retiring PTY and structured jobs, while retaining journal ownership and the live mount for cancellation. Retirement retries cannot reopen command admission.
+- WSL mount retirement now uses one exact-generation cleanup operation: validate the private supervisor root and mountpoint, remove only an unmounted empty directory, remove a validated health file, sync the parent, and require a retirement receipt. Absent files are accepted on replay. A successful installer response followed by a native helper-start failure retains a cleanup handle. A helper exit observed at readiness is rejected.
+- Regression cases were added for partial guest creation, contradictory launch evidence, and RemoteExec quiescence. This increment is source implementation only; live Windows/WSL fault injection and acceptance remain pending. A failed or lost installer response before helper dispatch may still leave an unused mountpoint directory; no helper is started in that case.

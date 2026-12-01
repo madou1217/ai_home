@@ -136,6 +136,7 @@ type PTYSnapshot struct {
 // authority-backed FUSE mount; DrvFSRoot is used only to map a Windows cwd
 // into a relative path. The command sandbox never binds DrvFSRoot.
 type ExecutionSpec struct {
+	ProtocolVersion   int
 	Distribution      string
 	ID                string
 	Fingerprint       string
@@ -193,11 +194,16 @@ func ExecutionFingerprint(spec ExecutionSpec, authorityIdentity string) (string,
 	if authorityIdentity == "" {
 		return "", ErrInvalidOutput
 	}
+	protocolVersion := 0
+	if spec.ProtocolVersion == 4 {
+		protocolVersion = spec.ProtocolVersion
+	}
 	payload := struct {
 		Distribution, ID, StateRoot, WorkspaceRoot, DrvFSRoot, WorkspaceID, WindowsRoot, WindowsState, StateDirLinux, WindowsCwd, Cwd, Executable, Authority string
 		Args                                                                                                                                                 []string
 		TimeoutMS                                                                                                                                            int
-	}{spec.Distribution, spec.ID, spec.StateRoot, spec.WorkspaceRoot, spec.DrvFSRoot, spec.WorkspaceID, spec.WindowsRoot, spec.WindowsState, spec.StateDirLinux, spec.WindowsCwd, spec.Cwd, spec.Executable, authorityIdentity, spec.Args, spec.TimeoutMS}
+		ProtocolVersion                                                                                                                                      int `json:"ProtocolVersion,omitempty"`
+	}{spec.Distribution, spec.ID, spec.StateRoot, spec.WorkspaceRoot, spec.DrvFSRoot, spec.WorkspaceID, spec.WindowsRoot, spec.WindowsState, spec.StateDirLinux, spec.WindowsCwd, spec.Cwd, spec.Executable, authorityIdentity, spec.Args, spec.TimeoutMS, protocolVersion}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", err

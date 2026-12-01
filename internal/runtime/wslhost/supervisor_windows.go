@@ -31,6 +31,19 @@ base="$home/.local/state/aih-wsl-supervisor-v3"
 [ "$(/usr/bin/stat -c %a -- "$base")" = 700 ] || exit 76
 [ "$(/usr/bin/stat -f -c %T -- "$base")" = "$fs" ] || exit 77
 /usr/bin/sync -f "$base"
+# Keep the shared supervisor root stable for the independent PTY v1
+# controller; isolate the v4 non-interactive execution protocol below it.
+execbase="$base/execution-v4"
+[ ! -L "$execbase" ] || exit 78
+if [ ! -e "$execbase" ]; then /usr/bin/mkdir -- "$execbase"; fi
+[ -d "$execbase" ] || exit 79
+[ "$(/usr/bin/stat -c %u -- "$execbase")" = "$uid" ] || exit 80
+/usr/bin/chmod 700 -- "$execbase"
+[ "$(/usr/bin/stat -c %a -- "$execbase")" = 700 ] || exit 81
+[ "$(/usr/bin/stat -f -c %T -- "$execbase")" = "$fs" ] || exit 82
+[ "$(/usr/bin/stat -c %d -- "$execbase")" = "$(/usr/bin/stat -c %d -- "$base")" ] || exit 83
+/usr/bin/sync -f "$execbase"
+/usr/bin/sync -f "$base"
 printf '%s\n' "$base"
 `
 
@@ -38,26 +51,35 @@ printf '%s\n' "$base"
 var guestSupervisorSource string
 
 // Versioned state prevents older shell supervisor receipts from being trusted.
-const guestProtocolVersion = 3
+const (
+	guestProtocolVersion       = 4
+	guestLegacyProtocolVersion = 3
+)
 
 type guestRequest struct {
-	Action         string   `json:"action"`
-	Base           string   `json:"base"`
-	ID             string   `json:"id"`
-	Fingerprint    string   `json:"fingerprint"`
-	Root           string   `json:"root,omitempty"`
-	WorkspaceID    string   `json:"workspace_id,omitempty"`
-	Cwd            string   `json:"cwd,omitempty"`
-	Executable     string   `json:"executable,omitempty"`
-	Args           []string `json:"args"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
-	StdoutOffset   int64    `json:"stdout_offset"`
-	StderrOffset   int64    `json:"stderr_offset"`
-	Limit          int      `json:"limit,omitempty"`
+	Action          string   `json:"action"`
+	ProtocolVersion int      `json:"protocol_version"`
+	Base            string   `json:"base"`
+	ID              string   `json:"id"`
+	Fingerprint     string   `json:"fingerprint"`
+	Root            string   `json:"root,omitempty"`
+	WorkspaceID     string   `json:"workspace_id,omitempty"`
+	Cwd             string   `json:"cwd,omitempty"`
+	Executable      string   `json:"executable,omitempty"`
+	Args            []string `json:"args"`
+	TimeoutSeconds  int      `json:"timeout_seconds,omitempty"`
+	StdoutOffset    int64    `json:"stdout_offset"`
+	StderrOffset    int64    `json:"stderr_offset"`
+	Limit           int      `json:"limit,omitempty"`
 }
 
 func guestCall(ctx context.Context, spec ExecutionSpec, request guestRequest) ([]byte, error) {
-	request.Base = spec.StateRoot
+	request.ProtocolVersion = spec.ProtocolVersion
+	if spec.ProtocolVersion == guestLegacyProtocolVersion {
+		request.Base = spec.StateRoot
+	} else {
+		request.Base = path.Join(spec.StateRoot, "execution-v4")
+	}
 	request.ID = spec.ID
 	request.Fingerprint = spec.Fingerprint
 	raw, err := json.Marshal(request)
@@ -68,6 +90,13 @@ func guestCall(ctx context.Context, spec ExecutionSpec, request guestRequest) ([
 }
 
 func validateExecutionSpec(spec ExecutionSpec) error {
+	if spec.ProtocolVersion != guestProtocolVersion && spec.ProtocolVersion != guestLegacyProtocolVersion {
+		return errors.New("unsupported WSL execution protocol version")
+	}
+	if spec.ProtocolVersion == guestLegacyProtocolVersion &&
+		(path.Clean(spec.StateRoot) != spec.StateRoot || !strings.HasSuffix(spec.StateRoot, "/.local/state/aih-wsl-supervisor-v3")) {
+		return errors.New("invalid legacy WSL supervisor state root")
+	}
 	if strings.TrimSpace(spec.Distribution) == "" || !validGuestJobID(spec.ID) || len(spec.Fingerprint) != 64 || strings.ToLower(spec.Fingerprint) != spec.Fingerprint || spec.AuthorityIdentity == "" {
 		return ErrInvalidOutput
 	}
@@ -136,6 +165,9 @@ func Prepare(ctx context.Context, distribution string) (string, error) {
 }
 
 func Start(ctx context.Context, spec ExecutionSpec) (StartResult, error) {
+	if spec.ProtocolVersion != guestProtocolVersion {
+		return StartResult{}, errors.New("legacy WSL execution protocol cannot start new jobs")
+	}
 	if err := validateExecutionSpec(spec); err != nil {
 		return StartResult{}, err
 	}
@@ -224,7 +256,7 @@ type guestSnapshot struct {
 func parseSupervisorSnapshot(raw []byte, spec ExecutionSpec, stdoutOffset, stderrOffset int64, limit int) (ExecutionSnapshot, error) {
 	var out ExecutionSnapshot
 	var reply guestSnapshot
-	if json.Unmarshal(raw, &reply) != nil || reply.Version != guestProtocolVersion || reply.Fingerprint != spec.Fingerprint || reply.Confirmed == nil || reply.Truncated == nil || reply.ExitCode == nil || reply.StartedAt == nil || reply.EndedAt == nil || reply.StdoutSize == nil || reply.StderrSize == nil || reply.StdoutNext == nil || reply.StderrNext == nil {
+	if json.Unmarshal(raw, &reply) != nil || reply.Version != spec.ProtocolVersion || reply.Fingerprint != spec.Fingerprint || reply.Confirmed == nil || reply.Truncated == nil || reply.ExitCode == nil || reply.StartedAt == nil || reply.EndedAt == nil || reply.StdoutSize == nil || reply.StderrSize == nil || reply.StdoutNext == nil || reply.StderrNext == nil {
 		return out, ErrInvalidOutput
 	}
 	terminal := false

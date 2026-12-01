@@ -140,7 +140,8 @@ func (dialer *Dialer) Connect(
 	) {
 		return nil, nil, ErrSelfLoop
 	}
-	header := projectHandshakeHeaders(clientHeader, dialer.versions.Current())
+	_, relay := credential.(*codexauth.APIKeyAuth)
+	header := projectHandshakeHeaders(clientHeader, dialer.versions.Current(), relay)
 	for name, values := range authHeader {
 		header[name] = append([]string(nil), values...)
 	}
@@ -226,40 +227,34 @@ func websocketEndpoint(baseURL string) (string, error) {
 	return parsed.String(), nil
 }
 
-// projectHandshakeHeaders 只转发官方源码确认的低敏关联头；认证由 Server 覆盖，
-// 客户端身份只在可信 Codex 客户端时跟随客户端，避免注入其它逐跳或上游权限头。
+// projectHandshakeHeaders 只转发官方 Codex 客户端会发送的低敏关联头；认证由
+// Server 覆盖。版本/UA/Originator 统一用网关的最新版本，不再跟随入站客户端，
+// 避免同一账号池出现多套可读指纹。
 //
-// fallbackVersion 是无法识别真实 Codex 客户端时自报的版本（来自版本解析器）。
-func projectHandshakeHeaders(source http.Header, fallbackVersion string) http.Header {
+// relay 为 true 时才写 hop 头（另一台 aih 的环检测）；官方 OAuth 上游不带。
+func projectHandshakeHeaders(source http.Header, fallbackVersion string, relay bool) http.Header {
 	destination := make(http.Header)
+	destination.Set("OpenAI-Beta", BetaHeaderValue)
 	for _, name := range []string{
-		"x-client-request-id",
-		"session-id",
-		"thread-id",
-		"x-codex-routing-hint",
-		"traceparent",
-		"tracestate",
+		"x-client-request-id", "session-id", "thread-id",
+		"x-codex-routing-hint", "traceparent", "tracestate",
+		"x-codex-turn-metadata", "x-codex-beta-features", "x-codex-window-id",
+		"x-openai-internal-codex-responses-lite",
 	} {
 		values := source.Values(name)
-		if len(values) == 1 {
+		if len(values) == 1 && values[0] != "" {
 			destination.Set(name, values[0])
 		}
 	}
-	destination.Set("OpenAI-Beta", BetaHeaderValue)
-	if identity, ok := codexClientIdentity(source); ok {
-		// 帧由真实 Codex 客户端生成，握手身份与会话元数据跟随它，见 client_identity.go。
-		for name, values := range identity {
-			destination[name] = values
-		}
-	} else {
-		// 版本只能来自真实观测；拿不到就不下发身份头，绝不自报写死的版本。
-		if version := strings.TrimSpace(fallbackVersion); version != "" {
-			destination.Set("Originator", codexidentity.Originator)
-			destination.Set("User-Agent", codexidentity.UserAgent(version))
-			destination.Set("Version", version)
-		}
+	// 版本只能来自真实观测；拿不到就不下发身份头，绝不自报写死的版本。
+	if version := strings.TrimSpace(fallbackVersion); version != "" {
+		destination.Set("Originator", codexidentity.Originator)
+		destination.Set("User-Agent", codexidentity.UserAgent(version))
+		destination.Set("Version", version)
 	}
-	// 递增而不是写死 1：对端据此判断这条链还能不能再往下转（见 MaxRelayHops）。
-	destination.Set(HopHeader, strconv.Itoa(RelayHop(source)+1))
+	if relay {
+		// 递增而不是写死 1：对端据此判断这条链还能不能再往下转（见 MaxRelayHops）。
+		destination.Set(HopHeader, strconv.Itoa(RelayHop(source)+1))
+	}
 	return destination
 }

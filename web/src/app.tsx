@@ -25,6 +25,7 @@ import {
 } from "@/components/chat/account-model-catalog-cache";
 import { resolveActiveServer } from "@/services/api";
 import { bootstrapLocalControlPlaneProfile } from "@/services/control-plane-profiles";
+import { installWebUiUpdateCheck } from "@/services/webui-update";
 
 // 账号模型目录的失效订阅装在**应用入口**：它必须在任何页面都生效 —— 用户是在
 // 账号模型页增删模型的，而 chat 的模型缓存要在那时就被清掉（2026-10-23 用户反馈
@@ -143,10 +144,13 @@ export async function getInitialState(): Promise<{
   // 必须在首次渲染前完成：Server 门禁读的是 localStorage，晚一步就会先闪「未连接」。
   await bootstrapLocalControlPlaneProfile().catch(() => null);
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/ui/sw.js').catch(() => {});
-    });
+    const register = () => {
+      navigator.serviceWorker.register('/ui/sw.js', { updateViaCache: 'none' }).catch(() => {});
+    };
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register, { once: true });
   }
+  installWebUiUpdateCheck();
   return {
     settings: {
       // mix：通栏 HUD 顶栏（品牌 / 实时遥测 / CRT·音效开关）+ 左侧编号导航。

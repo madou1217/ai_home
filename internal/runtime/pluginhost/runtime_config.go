@@ -38,6 +38,11 @@ func (s *Service) RuntimeInstanceConfig(ctx context.Context, pluginID, instanceI
 		return RuntimeInstanceConfig{}, err
 	}
 	instance := findInstanceRecord(doc.instances, instanceID)
+	if instance == nil && instanceID != pluginID {
+		// 运行态实例 ID 是插件自己的账号 ID（如 primary），配置属于插件实例
+		// （如 desktop-commander.multi）；找不到账号级记录时回落到插件实例。
+		instance = findInstanceRecord(doc.instances, pluginID)
+	}
 	version := ""
 	if instance != nil {
 		version = stringField(instance, "version")

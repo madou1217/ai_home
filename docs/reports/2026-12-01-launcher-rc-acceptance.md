@@ -84,6 +84,7 @@ go test ./...
 本项目只通过 GitHub Release 分发，不做 Microsoft Store、App Store 或其他商店发行。最终公开候选为 [`AI Home v1.0.17-rc.1`](https://github.com/madou1217/ai_home/releases/tag/v1.0.17-rc.1)，状态为 prerelease，Release 页面共 35 个资产（六目标 launcher 包、服务器兼容资产、manifest 与 `.sha256` sidecar）。
 
 - 发布 workflow：[run 46578268505](https://github.com/madou1217/ai_home/actions/runs/46578268505)，结论 `success`
+- 以该 tag 的干净 worktree、发布内置 Node `22.21.0` 和锁定根依赖执行 `go test -p=1 ./...`，结果 `go_test_exit=0`
 - tag：`v1.0.17-rc.1`，产品源提交：`409f1fd6653b2d7858c3592d6a496b644f0995e1`
 - Linux ARM64 的真实 WebKit/Bubblewrap/AppArmor 前置已在发布 workflow 中调用生产 `EnsureLauncherSandbox` 入口；此前的 `dbus-proxy` 崩溃已复现、修复并在重跑中通过。
 - 17 个 `.sha256` sidecar 已与 GitHub API 对应资产 digest 逐项核对；manifest 的六个目标、每个 artifact hash、版本和 source commit 均已核对。

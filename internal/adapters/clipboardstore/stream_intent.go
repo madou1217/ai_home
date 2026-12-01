@@ -92,6 +92,8 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	unresolved := 0
+	var firstUnresolved string
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -146,8 +148,14 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 				return err
 			}
 		} else {
-			slog.Warn("clipboard_stream_publication_unresolved", "digest", digest, "history_present", found, "target_present", !missing)
+			unresolved++
+			if firstUnresolved == "" {
+				firstUnresolved = digest
+			}
 		}
+	}
+	if unresolved > 0 {
+		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved)
 	}
 	return nil
 }

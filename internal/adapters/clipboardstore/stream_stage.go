@@ -252,3 +252,25 @@ func (b *BlobStore) recoverStreamStages(ctx context.Context) error {
 	}
 	return nil
 }
+
+// AcquireLegacyPublication holds an exclusive namespace lease through the
+// service's legacy materialization AND history commit. It prevents old-style
+// overwrites from racing prepared stream verification or recovery. It does not
+// establish exclusive ownership of any final directory after release.
+func (b *BlobStore) AcquireLegacyPublication(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root := filepath.Join(b.aiHomeDir, "clipboard", "materialized")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	if err := privateStreamDir(root); err != nil {
+		return nil, err
+	}
+	lease, err := acquireStageLease(ctx, root, true)
+	if err != nil {
+		return nil, err
+	}
+	return lease.release, nil
+}

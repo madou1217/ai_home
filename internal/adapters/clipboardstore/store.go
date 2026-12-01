@@ -134,15 +134,25 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("升级剪贴板表列失败: %w", err)
 	}
-	// Best-effort crash recovery for private v2 stages. Failures never block
-	// opening the store; a live publisher is skipped via the exclusive lease.
-	if err := blobs.recoverStreamStages(ctx); err != nil {
-		slog.Warn("clipboard_stream_stage_recovery_failed", "error", err)
-	}
-	if err := store.reconcileStreamIntents(ctx); err != nil {
-		slog.Warn("clipboard_stream_intent_recovery_failed", "error", err)
+	// CLI-only hosts and short-lived stores also recover on open.
+	if err := store.RecoverStreamPublication(ctx); err != nil {
+		slog.Warn("clipboard_stream_recovery_failed", "error", err)
 	}
 	return store, nil
+}
+
+// RecoverStreamPublication retries non-destructive publication recovery.
+// Each sweep takes a nonblocking exclusive lease and skips active writers.
+// Only owned v2 stages and settled markers may be removed, never final files.
+func (s *Store) RecoverStreamPublication(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stageErr := s.blobs.recoverStreamStages(ctx)
+	if err := ctx.Err(); err != nil {
+		return errors.Join(stageErr, err)
+	}
+	return errors.Join(stageErr, s.reconcileStreamIntents(ctx))
 }
 
 // Blobs returns the paired on-disk BlobStore.

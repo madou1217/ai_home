@@ -492,6 +492,23 @@ func (s *Service) ingestLazy(ctx context.Context, input IngestInput, nowMs int64
 	return IngestResult{Item: persisted, Deduplicated: deduplicated}, nil
 }
 
+// legacyPublicationLeaser coordinates older materializers that write directly
+// into the same namespace as prepared streams. The production disk adapter
+// implements this optional capability; independent blob implementations need not.
+type legacyPublicationLeaser interface {
+	AcquireLegacyPublication(context.Context) (func(), error)
+}
+
+func (s *Service) acquireLegacyPublication(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if leaser, ok := s.blobs.(legacyPublicationLeaser); ok {
+		return leaser.AcquireLegacyPublication(ctx)
+	}
+	return func() {}, nil
+}
+
 func (s *Service) ingestMaterializedFiles(ctx context.Context, input IngestInput, nowMs int64, sourceDevice string) (IngestResult, error) {
 	payload := make([]MaterializedFile, 0, len(input.FilePayload))
 	for _, file := range input.FilePayload {
@@ -522,6 +539,11 @@ func (s *Service) ingestMaterializedFiles(ctx context.Context, input IngestInput
 			input.FileHashes = append(input.FileHashes, filehash.Blake3Hex(file.Data))
 		}
 	}
+	release, err := s.acquireLegacyPublication(ctx)
+	if err != nil {
+		return IngestResult{}, err
+	}
+	defer release()
 	paths, total, err := s.blobs.MaterializeFiles(sha, input.FilePayload)
 	if err != nil {
 		return IngestResult{}, err
@@ -580,6 +602,11 @@ func (s *Service) IngestArchive(ctx context.Context, stub Item, archivePath stri
 	if !ok {
 		return Item{}, fmt.Errorf("%w: blob store cannot extract archives", ErrInvalidInput)
 	}
+	release, err := s.acquireLegacyPublication(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	defer release()
 	paths, total, err := materializer.MaterializeArchive(sha, archivePath)
 	if err != nil {
 		return Item{}, err

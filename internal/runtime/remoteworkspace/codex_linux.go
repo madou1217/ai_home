@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
 )
 
@@ -57,7 +58,7 @@ func (a codexNativeAdapter) Preflight(ctx context.Context, root string) error {
 	if err = validateExecStateOutsideAccount(c.ExecStateDir, home); err != nil {
 		return err
 	}
-	profile := filepath.Join(home, ".codex")
+	profile := filepath.Join(home, providerroot.ConfigDir("codex"))
 	info, err := os.Lstat(profile)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return errors.New("existing private Codex configuration directory required")
@@ -210,7 +211,7 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 	cmd := exec.CommandContext(lifetime, binary, args...)
 	// No workspace instructions or ambient account tokens in process startup.
 	cmd.Dir = home
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "CODEX_HOME=" + filepath.Join(home, ".codex"), "LANG=C.UTF-8"}
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "CODEX_HOME=" + filepath.Join(home, providerroot.ConfigDir("codex")), "LANG=C.UTF-8"}
 	cmd.Stdin = read
 	cmd.Stdout = writeOut
 	cmd.Stderr = cfg.Diagnostics
@@ -231,7 +232,7 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 	if err = s.request(boot, "initialize", map[string]any{"clientInfo": map[string]any{"name": "aih-native-workspace", "version": "1.0.0"}, "capabilities": map[string]any{"experimentalApi": true, "explicitGatewayOauth": true}}, &init); err != nil {
 		return nil, err
 	}
-	if init.CodexHome != filepath.Join(home, ".codex") || init.PlatformOs != "linux" || init.UserAgent == "" {
+	if init.CodexHome != filepath.Join(home, providerroot.ConfigDir("codex")) || init.PlatformOs != "linux" || init.UserAgent == "" {
 		return nil, errors.New("Codex runtime identity mismatch")
 	}
 	if cfg.ResumeSession && s.persistence.record.RuntimeIdentity != init.UserAgent {

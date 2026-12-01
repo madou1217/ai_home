@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"golang.org/x/sys/unix"
 )
 
@@ -52,7 +53,7 @@ func openCodexSessionStore(w *NativeWorkspace, c NativeCodexConfig, home, binary
 	if !ok {
 		return nil, errors.New("durable execution ownership required")
 	}
-	path := filepath.Join(home, ".codex")
+	path := filepath.Join(home, providerroot.ConfigDir("codex"))
 	profile, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err

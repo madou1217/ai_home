@@ -216,6 +216,9 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	if err = ensureLauncherRuntime(ctx, o, build); err != nil {
 		return result, err
 	}
+	if err = ensureLauncherSandbox(ctx, o); err != nil {
+		return result, err
+	}
 	if err = checkSpace(o); err != nil {
 		return result, err
 	}

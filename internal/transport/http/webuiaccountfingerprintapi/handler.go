@@ -71,7 +71,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		Client:   codexClient(current(handler.codex)),
 		TLS:      "go-stdlib-http2",
 		Headers:  "official-codex-latest",
-		Session:  "client-session",
+		Session:  "account-scoped",
 		Hop:      "api-key-relay-only",
 	})
 	providers = append(providers, providerView{

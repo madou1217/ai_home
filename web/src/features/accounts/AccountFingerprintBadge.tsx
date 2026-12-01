@@ -6,6 +6,7 @@ import { describeAccountEgress } from '@/features/egress-upstream/egress-upstrea
 import type { AccountEgressEntry } from '@/features/egress-upstream/use-account-egress-summary';
 
 interface AccountFingerprintBadgeProps {
+  accountRef: string;
   policy: ProviderFingerprintPolicy | undefined;
   entry: AccountEgressEntry | undefined;
   onOpen: () => void;
@@ -34,6 +35,7 @@ function shortFingerprint(value: string): string {
  * 出口不同会得到不同指纹 hash。点击展开因素清单。
  */
 export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
+  accountRef,
   policy,
   entry,
   onOpen,
@@ -43,6 +45,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
   const egressValue = egress
     ? [egress.label, egress.detail].filter(Boolean).join(' · ')
     : '未设置 · 默认网络';
+  const accountSession = policy.session === 'account-scoped' ? accountRef : '';
   const fingerprint = shortFingerprint([
     policy.provider,
     policy.version,
@@ -50,6 +53,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
     policy.tls,
     policy.headers,
     policy.session,
+    accountSession,
     egressValue,
   ].join('|'));
   const factors: FingerprintFactor[] = [
@@ -59,7 +63,12 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
     { label: 'TLS', value: policy.tls || '未知' },
     { label: '请求头', value: policy.headers || '未知' },
     { label: '出口', value: egressValue },
-    { label: '会话', value: policy.session || '未知' },
+    {
+      label: '会话',
+      value: policy.session === 'account-scoped'
+        ? 'account-scoped · ' + accountRef.slice(-6)
+        : (policy.session || '未知'),
+    },
   ];
   if (policy.hop) factors.push({ label: 'Hop', value: policy.hop });
   const tone = entry?.account.network?.status === 'denied' ? 'error' : entry?.account.egress ? 'processing' : 'default';

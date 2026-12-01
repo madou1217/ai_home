@@ -296,6 +296,7 @@ export default function Accounts() {
 
   const renderFingerprintBadge = (record: Account) => (
     <AccountFingerprintBadge
+      accountRef={getAccountRef(record)}
       policy={fingerprints.byProvider.get(record.provider)}
       entry={egressSummary.byAccount.get(getAccountRef(record))}
       onOpen={() => setRuntimeSettingsAccount(record)}

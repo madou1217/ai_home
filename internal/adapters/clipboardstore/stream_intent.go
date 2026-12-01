@@ -92,8 +92,11 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	unresolved := 0
+	unresolved, referencedMissing, otherSHAMissing, softDeletedMissing, incompleteAudit := 0, 0, 0, 0, false
 	var firstUnresolved string
+	// Lazily inspect all path references only when an absent target might
+	// otherwise lose its last publication intent. No external paths are read.
+	var refs *streamReferences
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -116,7 +119,8 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		target := filepath.Join(root, digest)
 		var kind, filesJSON string
 		var materialized int
-		err = s.db.QueryRowContext(ctx, `SELECT kind, files_json, materialized FROM clipboard_items WHERE sha256 = ?`, digest).Scan(&kind, &filesJSON, &materialized)
+		var byteSize int64
+		err = s.db.QueryRowContext(ctx, `SELECT kind, CASE WHEN length(CAST(files_json AS BLOB)) <= 8388608 THEN files_json ELSE 'null' END, materialized, byte_size FROM clipboard_items WHERE sha256 = ?`, digest).Scan(&kind, &filesJSON, &materialized, &byteSize)
 		found := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -128,20 +132,31 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		if err != nil && !missing {
 			return err
 		}
-		settled := missing && !found
-		if !missing && validPaths && privateStreamDir(target) == nil {
-			settled = true
-			for _, path := range paths {
-				if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) != target {
-					settled = false
-					break
+		settled := false
+		if missing && !found {
+			if refs == nil {
+				scan, err := s.scanStreamReferences(ctx, root)
+				if err != nil {
+					return err
 				}
-				info, err := os.Lstat(path)
-				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-					settled = false
-					break
+				refs = &scan
+			}
+			incompleteAudit = refs.Incomplete
+			settled = !refs.blocksMissing(digest)
+			if !settled && (refs.AncestorRows > 0 || refs.ByDigest[digest].Rows > 0) {
+				referencedMissing++
+				if refs.ByDigest[digest].OtherSHA > 0 {
+					otherSHAMissing++
+				}
+				if refs.ByDigest[digest].SoftDeleted > 0 {
+					softDeletedMissing++
 				}
 			}
+		} else if !missing && validPaths {
+			settled = completeStreamHistory(ctx, target, paths, byteSize)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if settled {
 			if err := settleStreamIntent(root, digest); err != nil {
@@ -155,7 +170,39 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		}
 	}
 	if unresolved > 0 {
-		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved)
+		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit)
 	}
 	return nil
+}
+
+// A committed history row must account for the whole package, not just a
+// subset of files. This is metadata reconciliation, not a payload rehash.
+func completeStreamHistory(ctx context.Context, target string, paths []string, byteSize int64) bool {
+	if privateStreamDir(target) != nil || len(paths) == 0 || byteSize < 0 {
+		return false
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil || len(entries) != len(paths) {
+		return false
+	}
+	names := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	var total int64
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return false
+		}
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) != target || !names[filepath.Base(path)] {
+			return false
+		}
+		delete(names, filepath.Base(path))
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() < 0 || info.Size() > byteSize-total {
+			return false
+		}
+		total += info.Size()
+	}
+	return len(names) == 0 && total == byteSize
 }

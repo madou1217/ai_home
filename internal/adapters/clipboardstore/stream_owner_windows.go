@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// renameStreamNoReplace renames from to to. MoveFile does not overwrite an
+// renameStreamNoReplace renames from to to. MoveFileEx with only WRITE_THROUGH does not overwrite an
 // existing destination, so an existing publication target causes a failure.
 func renameStreamNoReplace(from, to string) error {
 	fromPtr, err := windows.UTF16PtrFromString(from)
@@ -20,7 +20,7 @@ func renameStreamNoReplace(from, to string) error {
 	if err != nil {
 		return fmt.Errorf("clipboardstore: encode rename target %q: %w", to, err)
 	}
-	if err := windows.MoveFile(fromPtr, toPtr); err != nil {
+	if err := windows.MoveFileEx(fromPtr, toPtr, windows.MOVEFILE_WRITE_THROUGH); err != nil {
 		return fmt.Errorf("clipboardstore: rename %q to %q without replacement: %w", from, to, err)
 	}
 	return nil

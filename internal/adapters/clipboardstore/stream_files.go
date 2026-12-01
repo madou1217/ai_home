@@ -203,6 +203,14 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 		if err != nil {
 			return false, err
 		}
+		// Member files were synced during preparation. Persist their directory
+		// entries and the root's intent/owner entries before publication.
+		if e = syncStreamDirectory(stage); e != nil {
+			return false, e
+		}
+		if e = syncStreamDirectory(root); e != nil {
+			return false, e
+		}
 		if e = ctx.Err(); e != nil {
 			discardStreamOwnerAttempt(ownerPath)
 			return false, e
@@ -217,7 +225,7 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 			if id != stageID {
 				return true, errStageRootUnsafe
 			}
-			return true, nil
+			return true, syncStreamDirectory(root)
 		}
 		discardStreamOwnerAttempt(ownerPath)
 		if _, statErr := os.Lstat(target); statErr != nil {
@@ -226,7 +234,14 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 	case e != nil:
 		return false, e
 	}
-	return false, verifyExistingStream(ctx, target, members, hashes, buf)
+	if err := verifyExistingStream(ctx, target, members, hashes, buf); err != nil {
+		return false, err
+	}
+	// Also repair a prior rename whose post-rename sync failed.
+	if err := syncStreamDirectory(target); err != nil {
+		return false, err
+	}
+	return false, syncStreamDirectory(root)
 }
 
 func verifyExistingStream(ctx context.Context, target string, members []clipboard.StreamMember, hashes []string, buf []byte) error {

@@ -145,7 +145,7 @@ func (s *Store) QuarantineStreamPublication(ctx context.Context, digest string) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return renameStreamNoReplace(target, streamQuarantinePath(root, digest))
+	return moveStreamQuarantine(ctx, root, target, streamQuarantinePath(root, digest))
 }
 
 // RestoreStreamPublication restores a named quarantine explicitly, with no
@@ -207,8 +207,29 @@ func restoreStreamQuarantine(ctx context.Context, root, target string, members [
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if err := renameStreamNoReplace(q, target); err != nil {
+	if err := moveStreamQuarantine(ctx, root, q, target); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// Both names are siblings; a post-rename sync failure is explicitly
+// ambiguous durability, not permission to undo or remove either directory.
+func moveStreamQuarantine(ctx context.Context, root, from, to string) error {
+	if err := syncStreamDirectory(from); err != nil {
+		return err
+	}
+	if err := syncStreamDirectory(root); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := renameStreamNoReplace(from, to); err != nil {
+		return err
+	}
+	if err := syncStreamDirectory(root); err != nil {
+		return fmt.Errorf("clipboard_stream_namespace_moved_sync_unconfirmed: %w", err)
+	}
+	return nil
 }

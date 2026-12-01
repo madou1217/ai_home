@@ -65,7 +65,10 @@ func settleStreamIntent(root, digest string) error {
 	if !validStreamIntent(info) {
 		return errStageLockUnsafe
 	}
-	return os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	return syncStreamDirectory(root)
 }
 
 // reconcileStreamIntents deliberately does not infer exclusive ownership from

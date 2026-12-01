@@ -236,7 +236,16 @@ func (s *Store) upsertItem(ctx context.Context, item clipboard.Item, publish fun
 	if err != nil {
 		return clipboard.Item{}, false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var tx *sql.Tx
+	if publish != nil {
+		var release func()
+		tx, release, err = s.beginPublicationTx(ctx)
+		if err == nil {
+			defer release()
+		}
+	} else {
+		tx, err = s.db.BeginTx(ctx, nil)
+	}
 	if err != nil {
 		return clipboard.Item{}, false, err
 	}

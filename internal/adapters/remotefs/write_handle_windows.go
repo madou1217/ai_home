@@ -304,7 +304,11 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial, p.WriteFeatureReplaceStaged, p.WriteFeatureExactNames, p.WriteFeatureChmodReadonly, p.WriteFeatureNativeACL, p.WriteFeaturePrivateACL, p.WriteFeatureNativeACLVersion, p.WriteFeaturePrivateACLChange}
+	features := []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial, p.WriteFeatureReplaceStaged, p.WriteFeatureExactNames, p.WriteFeatureChmodReadonly, p.WriteFeatureNativeACL, p.WriteFeaturePrivateACL, p.WriteFeatureNativeACLVersion, p.WriteFeaturePrivateACLChange}
+	if winAtomicReplaceSupported() {
+		features = append(features, p.WriteFeatureReplaceAtomicDestination)
+	}
+	return features
 }
 
 // closeAllWritersLocked is used by final close and transport session reset.

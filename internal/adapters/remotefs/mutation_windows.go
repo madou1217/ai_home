@@ -247,9 +247,10 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	defer parent.close()
 	name := path.Base(r.Path)
-	if r.Operation == p.MutationRename && r.DestinationExpected != nil && r.ReplaceMode != p.ReplaceRetainedStaged {
-		// A POSIX atomic destination replacement cannot silently become
-		// the NTFS retain/publish sequence. Require explicit wire consent.
+	if r.Operation == p.MutationRename && r.DestinationExpected != nil && r.ReplaceMode != p.ReplaceRetainedStaged && r.ReplaceMode != p.ReplaceAtomicDestination {
+		return reject(p.CodeUnsupportedOperation)
+	}
+	if r.Operation == p.MutationRename && r.DestinationExpected != nil && r.ReplaceMode == p.ReplaceAtomicDestination && !winAtomicReplaceSupported() {
 		return reject(p.CodeUnsupportedOperation)
 	}
 	if r.Operation == p.MutationSymlink || (r.Expected != nil && r.Expected.Kind == "symlink") {
@@ -665,6 +666,9 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 	if e = flushWinDir(dest.parent); e != nil {
 		return reject(p.CodePermissionDenied)
 	}
+	if r.DestinationExpected != nil && r.ReplaceMode == p.ReplaceAtomicDestination {
+		return m.atomicReplaceWin(ctx, r, source, parent, name, dest, dn, md)
+	}
 	if r.DestinationExpected != nil {
 		if !m.quarantineValid() || flushWinDir(m.quarantine.file) != nil {
 			return reject(p.CodePermissionDenied)
@@ -765,6 +769,176 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 	}
 	out := result(r, journal.Committed, "")
 	out.Metadata = &current
+	return out
+}
+
+// atomicReplaceWin preserves the old destination with a handle-relative NTFS
+// hard link in the private quarantine, then publishes the source with one
+// FileRenameInfoEx(REPLACE_IF_EXISTS|POSIX_SEMANTICS) operation. The public
+// destination is never unlinked or absent between these steps.
+func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, source *os.File, sourceParent *winParents, sourceName string, dest *winParents, destName string, sourceExpected p.MountMetadata) p.MutationResult {
+	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
+	uncertain := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
+	if r.Expected == nil || r.DestinationExpected == nil || r.ReplaceMode != p.ReplaceAtomicDestination ||
+		r.Expected.Kind != "file" || r.DestinationExpected.Kind != "file" || sourceExpected != *r.Expected ||
+		!m.quarantineValid() || ctx.Err() != nil || !m.rootValid() {
+		return reject(p.CodeUnsupportedOperation)
+	}
+	if err := flushWinDir(dest.parent); err != nil {
+		return reject(p.CodePermissionDenied)
+	}
+	// Attribute-only access lets existing readers continue, while the
+	// share-read-only contract excludes pre-existing/new writers and deleters.
+	// POSIX rename semantics below permits this exact pinned handle to survive
+	// the replacement and remain the retained backup.
+	old, err := winOpenAt(dest.parent, destName, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE,
+		windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+	if err != nil {
+		return reject(rejectionCode(err))
+	}
+	defer old.Close()
+	oldMD, oldLinks, err := winMeta(old)
+	if err != nil || oldLinks != 1 || oldMD != *r.DestinationExpected || oldMD.Identity == sourceExpected.Identity {
+		return reject(p.CodeVersionConflict)
+	}
+	if oldMD.Mode&0222 == 0 {
+		return reject(p.CodePermissionDenied)
+	}
+	if err = m.reserveWinQuarantine(r.ID, oldMD); err != nil {
+		return reject(rejectionCode(err))
+	}
+	// Flush both objects before the first namespace side effect. The old
+	// handle is write-capable but share-read-only, excluding concurrent
+	// writers/deleters while preserving existing and new readers.
+	if err = errors.Join(source.Sync(), old.Sync()); err != nil {
+		return reject(p.CodeInternal)
+	}
+	if ctx.Err() != nil || !m.rootValid() {
+		return reject(p.CodeRequestTimeout)
+	}
+	if err = m.recordWinNamespacePhase(ctx, r.ID, journal.PhaseRetainStarted, oldMD); err != nil {
+		return reject(p.CodeInternal)
+	}
+	if ctx.Err() != nil || !m.rootValid() {
+		return reject(p.CodeRequestTimeout)
+	}
+	// From this call onward, an error is ambiguous: the hard link may have
+	// been created even if the native status or later observation is lost.
+	if err = winLink(old, m.quarantine.file, r.ID); err != nil {
+		return uncertain()
+	}
+	if err = errors.Join(old.Sync(), flushWinDir(dest.parent), flushWinDir(m.quarantine.file)); err != nil {
+		return uncertain()
+	}
+	backup, err := winOpenAt(m.quarantine.file, r.ID, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	backupMD, backupLinks, backupMetaErr := winMeta(backup)
+	backupCloseErr := backup.Close()
+	if backupMetaErr != nil || backupCloseErr != nil || backupLinks != 2 || !winSameContent(backupMD, oldMD) || !winQuarantineLinkMatches(m.quarantine, oldMD.Identity) {
+		return uncertain()
+	}
+	currentOld, currentLinks, err := winMeta(old)
+	if err != nil || currentLinks != 2 || !winSameContent(currentOld, oldMD) {
+		return uncertain()
+	}
+	pathOld, err := winOpenAt(dest.parent, destName, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	pathOldMD, pathOldLinks, pathOldMetaErr := winMeta(pathOld)
+	pathOldCloseErr := pathOld.Close()
+	if pathOldMetaErr != nil || pathOldCloseErr != nil || pathOldLinks != 2 || pathOldMD.Identity != oldMD.Identity {
+		return uncertain()
+	}
+	if err = m.recordWinNamespacePhase(ctx, r.ID, journal.PhaseRetained, backupMD); err != nil {
+		return uncertain()
+	}
+	srcMD, srcLinks, err := winMeta(source)
+	if err != nil || srcLinks != 1 || srcMD != sourceExpected || ctx.Err() != nil || !m.rootValid() {
+		return uncertain()
+	}
+	if err = m.recordWinNamespacePhase(ctx, r.ID, journal.PhasePublishStarted, srcMD); err != nil {
+		return uncertain()
+	}
+	if ctx.Err() != nil || !m.rootValid() {
+		return uncertain()
+	}
+	// One kernel namespace operation replaces the existing destination. Do
+	// not fall back to unlink+rename or the retained staged sequence.
+	if err = winRenameReplace(source, dest.parent, destName); err != nil {
+		return uncertain()
+	}
+	if err = errors.Join(source.Sync(), flushWinDir(sourceParent.parent), flushWinDir(dest.parent), flushWinDir(m.quarantine.file)); err != nil {
+		return uncertain()
+	}
+	newMD, newLinks, newErr := winMeta(source)
+	oldAfter, oldAfterLinks, oldErr := winMeta(old)
+	if newErr != nil || oldErr != nil || newLinks != 1 || oldAfterLinks != 1 || !winSameContent(newMD, sourceExpected) || !winSameContent(oldAfter, oldMD) {
+		return uncertain()
+	}
+	if err = errors.Join(source.Close(), old.Close()); err != nil {
+		return uncertain()
+	}
+	if _, err = winLookupAt(sourceParent.parent, sourceName); !errors.Is(err, fs.ErrNotExist) {
+		return uncertain()
+	}
+	published, err := winOpenAt(dest.parent, destName, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	publishedMD, publishedN, publishedMetaErr := winMeta(published)
+	publishedCloseErr := published.Close()
+	if publishedMetaErr != nil || publishedCloseErr != nil || publishedN != 1 || !winSameContent(publishedMD, sourceExpected) {
+		return uncertain()
+	}
+	retained, err := winOpenAt(m.quarantine.file, r.ID, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	retainedMD, retainedN, retainedMetaErr := winMeta(retained)
+	retainedCloseErr := retained.Close()
+	if retainedMetaErr != nil || retainedCloseErr != nil || retainedN != 1 || !winSameContent(retainedMD, oldMD) {
+		return uncertain()
+	}
+	if err = errors.Join(flushWinDir(sourceParent.parent), flushWinDir(dest.parent), flushWinDir(m.quarantine.file)); err != nil {
+		return uncertain()
+	}
+	if _, err = winLookupAt(sourceParent.parent, sourceName); !errors.Is(err, fs.ErrNotExist) {
+		return uncertain()
+	}
+	finalDestination, err := winOpenAt(dest.parent, destName, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	finalMD, finalLinks, finalMetaErr := winMeta(finalDestination)
+	finalCloseErr := finalDestination.Close()
+	if finalMetaErr != nil || finalCloseErr != nil || finalLinks != 1 || finalMD != publishedMD {
+		return uncertain()
+	}
+	finalRetained, err := winOpenAt(m.quarantine.file, r.ID, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return uncertain()
+	}
+	finalRetainedMD, finalRetainedLinks, finalRetainedMetaErr := winMeta(finalRetained)
+	finalRetainedCloseErr := finalRetained.Close()
+	if finalRetainedMetaErr != nil || finalRetainedCloseErr != nil || finalRetainedLinks != 1 || !winSameContent(finalRetainedMD, oldMD) {
+		return uncertain()
+	}
+	sourceParentMD, _, sourceParentErr := winMeta(sourceParent.parent)
+	destParentMD, _, destParentErr := winMeta(dest.parent)
+	if sourceParentErr != nil || destParentErr != nil || sourceParentMD.Identity != r.ParentIdentity || destParentMD.Identity != r.DestinationParentIdentity {
+		return uncertain()
+	}
+	if !m.rootValid() {
+		return uncertain()
+	}
+	if err = m.recordWinNamespacePhase(ctx, r.ID, journal.PhasePublished, publishedMD); err != nil {
+		return uncertain()
+	}
+	out := result(r, journal.Committed, "")
+	out.Metadata = &publishedMD
 	return out
 }
 

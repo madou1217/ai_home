@@ -116,7 +116,7 @@ func (j *Journal) FinalizePublishedRename(ctx context.Context, id string, eviden
 	var contract struct {
 		ReplaceMode string `json:"replaceMode"`
 	}
-	if json.Unmarshal(evidence, &contract) != nil || contract.ReplaceMode != "retained-staged" {
+	if json.Unmarshal(evidence, &contract) != nil || (contract.ReplaceMode != "retained-staged" && contract.ReplaceMode != "atomic-destination") {
 		return ErrInvalidTicket
 	}
 	for i, phase := range phases {

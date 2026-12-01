@@ -48,6 +48,12 @@ func NewAuthority(rootPath string) (*Authority, error) {
 	return &Authority{root: root, rootInfo: info, handles: make(map[string]*os.File)}, nil
 }
 
+// NewAuthorityWithState is equivalent to NewAuthority on Unix; the state
+// argument is used by the Windows authority to validate internal retained links.
+func NewAuthorityWithState(rootPath, stateDir string) (*Authority, error) {
+	return NewAuthority(rootPath)
+}
+
 func (a *Authority) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

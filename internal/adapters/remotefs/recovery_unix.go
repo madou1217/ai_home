@@ -3,6 +3,7 @@
 package remotefs
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -132,4 +133,10 @@ func (m *Mutator) observeRetained(id string) Observation {
 		}
 	}
 	return q
+}
+
+// DiscardAtomicBackup is Windows/NTFS-specific. Unix rename exchange does not
+// create a retained hard-link backup and therefore has nothing to discard.
+func (m *Mutator) DiscardAtomicBackup(ctx context.Context, id, digest, note string, accept bool) (PendingMutation, error) {
+	return PendingMutation{}, p.NewProtocolError(p.CodeUnsupportedOperation, "atomic NTFS backup discard is Windows-only")
 }

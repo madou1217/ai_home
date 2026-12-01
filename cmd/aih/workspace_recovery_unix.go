@@ -28,7 +28,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "retained" {
 		return runWorkspaceRetained(ctx, args[1:], runtime)
 	}
-	if action != "finalize-published" && action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" && action != "writers" && action != "writer-ack" && action != "writer-audit" {
+	if action != "finalize-published" && action != "discard-atomic-backup" && action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" && action != "writers" && action != "writer-ack" && action != "writer-audit" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -43,12 +43,20 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	limit := fs.Int("limit", 100, "reconciliation audit page size (1..256)")
 	adopt := fs.Bool("accept-legacy-binding", false, "explicitly adopt existing unbound journal after offline review")
 	accept := fs.Bool("accept-uncertain", false, "explicitly acknowledge that original outcome is uncertain")
-	acceptPublished := fs.Bool("accept-published-receipt", false, "explicitly finalize a fully published staged replacement without filesystem replay")
+	acceptPublished := fs.Bool("accept-published-receipt", false, "explicitly finalize a fully published atomic or staged replacement without filesystem replay")
+	acceptBackupDiscard := fs.Bool("accept-backup-discard", false, "explicitly remove only a verified duplicate NTFS backup link while preserving the original destination")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || !filepath.IsAbs(*root) || !filepath.IsAbs(*state) || *workspace == "" {
 		return errors.New("absolute root, state dir and original workspace ID required")
+	}
+	if action == "discard-atomic-backup" {
+		if !*acceptBackupDiscard || *accept || *acceptPublished || *adopt || *id == "" || *digest == "" || *note == "" || *after != "" || *limit != 100 {
+			return errors.New("explicit backup-discard acceptance, operation UUID, fresh observation SHA-256 and note required")
+		}
+	} else if *acceptBackupDiscard {
+		return errors.New("backup-discard flag requires discard-atomic-backup")
 	}
 	if action == "finalize-published" {
 		if !*acceptPublished || *accept || *adopt || *id == "" || *digest == "" || *note != "" || *after != "" || *limit != 100 {
@@ -110,6 +118,14 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	}
 	defer m.Close()
 	switch action {
+	case "discard-atomic-backup":
+		out, err := m.DiscardAtomicBackup(ctx, *id, *digest, *note, *acceptBackupDiscard)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
 	case "finalize-published":
 		out, err := m.FinalizePublishedReplacement(ctx, *id, *digest)
 		if err != nil {

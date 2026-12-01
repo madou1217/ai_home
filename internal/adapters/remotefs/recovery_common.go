@@ -23,6 +23,7 @@ type Observation struct {
 	RangeSHA256      string           `json:"rangeSha256,omitempty"`
 	LinkTargetSHA256 string           `json:"linkTargetSha256,omitempty"`
 	RangeBytes       int              `json:"rangeBytes,omitempty"`
+	LinkCount        uint32           `json:"linkCount,omitempty"`
 }
 type PendingMutation struct {
 	Quarantine        *Observation             `json:"quarantine,omitempty"`
@@ -34,6 +35,7 @@ type PendingMutation struct {
 	RangeMatches      bool                     `json:"rangeMatches"`
 	PrivateACLMatches bool                     `json:"privateAclMatches,omitempty"`
 	StagedReplacement string                   `json:"stagedReplacement,omitempty"`
+	AtomicReplacement string                   `json:"atomicReplacement,omitempty"`
 	ObservationSHA256 string                   `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
 	RequiresReconciliation bool `json:"requiresReconciliation"`
@@ -105,8 +107,13 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 		if item.Operation == p.MutationRename {
 			dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0, false)
 			ob.Destination = &dst
-			if e.ReplaceMode == p.ReplaceRetainedStaged {
+			switch e.ReplaceMode {
+			case p.ReplaceRetainedStaged:
 				ob.StagedReplacement = stagedReplacementState(ob, e)
+			case p.ReplaceAtomicDestination:
+				if runtime.GOOS == "windows" {
+					ob.AtomicReplacement = atomicReplacementState(ob, e)
+				}
 			}
 		}
 		ob.ObservationSHA256 = observationDigest(ob)
@@ -255,13 +262,87 @@ func stagedReplacementState(ob PendingMutation, e recoveryEvidence) string {
 	return conflict
 }
 
+const atomicPublishedFinalizable = "published_finalizable"
+
+// atomicReplacementState verifies the hard-link backup and one-step NTFS
+// publication receipts. A matching live layout is observation only; only a
+// complete four-phase receipt may repair a lost terminal journal write.
+func atomicReplacementState(ob PendingMutation, e recoveryEvidence) string {
+	const conflict = "conflicting_or_unavailable_evidence"
+	if ob.Outcome.Operation != p.MutationRename || e.ReplaceMode != p.ReplaceAtomicDestination || e.Expected == nil || e.DestinationExpected == nil ||
+		validateMutation(p.MutationRequest{ID: ob.Outcome.ID, Operation: p.MutationRename, Path: e.Path, ParentIdentity: e.ParentIdentity, Destination: e.Destination, DestinationParentIdentity: e.DestinationParentIdentity, Expected: e.Expected, DestinationExpected: e.DestinationExpected, ReplaceMode: e.ReplaceMode}) != nil ||
+		ob.Destination == nil || ob.Quarantine == nil || !ob.Source.ParentMatches || !ob.Destination.ParentMatches || len(ob.Phases) > 4 {
+		return conflict
+	}
+	exact := func(o *Observation, expected p.MountMetadata) bool {
+		return o.Status == "present" && o.Metadata != nil && o.Metadata.Version() == expected.Version()
+	}
+	missing := func(o *Observation) bool { return o.Status == "missing" && o.Metadata == nil }
+	sameContent := func(o *Observation, expected p.MountMetadata) bool {
+		return o.Status == "present" && o.Metadata != nil && o.Metadata.Identity == expected.Identity &&
+			o.Metadata.Kind == expected.Kind && o.Metadata.Size == expected.Size && o.Metadata.Mode == expected.Mode &&
+			o.Metadata.ModifiedNS == expected.ModifiedNS && o.Metadata.NativeACLVersion == expected.NativeACLVersion &&
+			o.Metadata.NativeACLModel == expected.NativeACLModel
+	}
+	source, dest := e.Expected.Version(), e.DestinationExpected.Version()
+	var stage [4]p.MountMetadata
+	order := [4]journal.NamespacePhaseName{journal.PhaseRetainStarted, journal.PhaseRetained, journal.PhasePublishStarted, journal.PhasePublished}
+	for i, phase := range ob.Phases {
+		if phase.Sequence != i+1 || phase.Phase != order[i] || phase.RecordedNS <= 0 || json.Unmarshal(phase.Observation, &stage[i]) != nil || stage[i].Identity == "" || stage[i].Kind != "file" {
+			return conflict
+		}
+		stage[i] = stage[i].Version()
+		switch i {
+		case 0:
+			if stage[i] != dest {
+				return conflict
+			}
+		case 1:
+			if stage[i].Identity != dest.Identity || stage[i].Kind != dest.Kind || stage[i].Size != dest.Size || stage[i].Mode != dest.Mode || stage[i].ModifiedNS != dest.ModifiedNS || stage[i].NativeACLVersion != dest.NativeACLVersion || stage[i].NativeACLModel != dest.NativeACLModel {
+				return conflict
+			}
+		case 2:
+			if stage[i] != source {
+				return conflict
+			}
+		case 3:
+			if stage[i].Identity != source.Identity || stage[i].Kind != source.Kind || stage[i].Size != source.Size || stage[i].Mode != source.Mode || stage[i].ModifiedNS != source.ModifiedNS || stage[i].NativeACLVersion != source.NativeACLVersion || stage[i].NativeACLModel != source.NativeACLModel {
+				return conflict
+			}
+		}
+	}
+	n := len(ob.Phases)
+	if n >= 2 && exact(&ob.Source, source) && sameContent(ob.Destination, dest) && ob.Destination.LinkCount == 1 && missing(ob.Quarantine) {
+		return "backup_discarded_destination_unchanged"
+	}
+	if n <= 1 && exact(&ob.Source, source) && exact(ob.Destination, dest) && missing(ob.Quarantine) {
+		return "pre_backup_observed"
+	}
+	if n >= 1 && n <= 3 && exact(&ob.Source, source) && sameContent(ob.Destination, dest) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 2 && ob.Quarantine.LinkCount == 2 {
+		if n >= 2 && (stage[1].Identity != ob.Quarantine.Metadata.Identity || stage[1].Size != ob.Quarantine.Metadata.Size || stage[1].ModifiedNS != ob.Quarantine.Metadata.ModifiedNS) {
+			return conflict
+		}
+		return "backup_linked_destination_present"
+	}
+	if n == 3 && missing(&ob.Source) && sameContent(ob.Destination, source) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 1 && ob.Quarantine.LinkCount == 1 {
+		return "atomic_publication_observed_unconfirmed"
+	}
+	if n == 4 && missing(&ob.Source) && sameContent(ob.Destination, stage[3]) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 1 && ob.Quarantine.LinkCount == 1 {
+		if ob.Outcome.State == journal.Intent {
+			return atomicPublishedFinalizable
+		}
+		return "published_receipt_requires_review"
+	}
+	return conflict
+}
+
 // FinalizePublishedReplacement repairs the lost terminal journal write of a
-// fully published Windows staged replacement. No filesystem mutation, replay,
-// rollback, purge or ambiguous-to-committed conversion is performed.
+// fully published Windows atomic or staged replacement. No filesystem
+// mutation, replay, rollback, purge or ambiguous-to-committed conversion occurs.
 func (m *Mutator) FinalizePublishedReplacement(ctx context.Context, id, digest string) (p.MutationResult, error) {
 	var out p.MutationResult
 	if runtime.GOOS != "windows" {
-		return out, errors.New("staged replacement finalization is Windows-only")
+		return out, errors.New("retained replacement finalization is Windows-only")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -282,7 +363,8 @@ func (m *Mutator) FinalizePublishedReplacement(ctx context.Context, id, digest s
 		if digest == "" || digest != item.ObservationSHA256 {
 			return out, errors.New("observation changed; inspect again")
 		}
-		if item.StagedReplacement != stagedPublishedFinalizable || len(item.Phases) != 4 {
+		finalizable := item.StagedReplacement == stagedPublishedFinalizable || item.AtomicReplacement == atomicPublishedFinalizable
+		if !finalizable || len(item.Phases) != 4 {
 			return out, journal.ErrUnresolved
 		}
 		if err = ctx.Err(); err != nil {

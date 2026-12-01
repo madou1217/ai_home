@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/application/providerlaunch"
+	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
@@ -67,8 +69,18 @@ func maybeRunInTmux(
 	if len(commandArgs) > 1 {
 		forwardArgs = append(forwardArgs, commandArgs[1:]...)
 	}
+	// Persist an explicitly pinned account before the process starts. Without this,
+	// an ss reconnect sees a generic gateway row and may resume with the provider
+	// default/account pool instead of the account selected for this session.
+	accountRef := tmuxPinnedAccountRef(ctx, runtime, category, commandArgs)
+	runtimeScope := "gateway"
+	gateway := true
+	if accountRef != "" {
+		runtimeScope = accountRef
+		gateway = false
+	}
 	if err := registry.Write(ctx, persistent.Entry{
-		Provider: category, RuntimeScope: "gateway", Gateway: true, Socket: socket,
+		Provider: category, RuntimeScope: runtimeScope, AccountRef: accountRef, Gateway: gateway, Socket: socket,
 		Session: name, CWD: cwd, Label: category, ForwardArgs: forwardArgs, CreatedAt: time.Now(),
 	}); err != nil {
 		_ = os.Remove(receipt.Name())
@@ -87,6 +99,33 @@ func maybeRunInTmux(
 		";", "respawn-pane", "-k", "-t", pane, "exec "+shellJoin(inner),
 		";", "attach-session", "-t", "="+name)
 	return true, runTmuxClient(command, runtime, registry, socket, name, receipt)
+}
+
+// tmuxPinnedAccountRef resolves only an explicitly pinned numeric account. Bare
+// gateway launches intentionally remain account-pool sessions and must not be
+// silently pinned to whichever account happens to be the current default.
+func tmuxPinnedAccountRef(ctx context.Context, runtime commandRuntime, category string, commandArgs []string) string {
+	if len(commandArgs) == 0 || ctx == nil {
+		return ""
+	}
+	catalog, err := providers.NewCatalog(providers.BuiltinManifest())
+	if err != nil {
+		return ""
+	}
+	intent, err := providerlaunch.ParseLaunchIntent(catalog, category, commandArgs[1:])
+	if err != nil || !intent.HasPinnedAccount() {
+		return ""
+	}
+	view, err := resolveProviderAccountView(
+		ctx,
+		intent.RelayProviderID(),
+		strconv.FormatInt(intent.CLIAccountID().Int64(), 10),
+		runtime,
+	)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(view.AccountRef.String())
 }
 
 func shouldWrapInTmux(runtime commandRuntime, category string, commandArgs []string) bool {

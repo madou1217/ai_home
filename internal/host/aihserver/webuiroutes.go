@@ -134,7 +134,10 @@ type webuiRoute struct {
 type webuiRouteDependencies struct {
 	DesktopSettingsChanged func()
 	Authorizer             interface{ Authorized(*http.Request) bool }
-	AIHomeDir              string
+	// CodexVersion / ClaudeVersion 是进程内客户端版本解析器的最新值，供账号指纹展示。
+	CodexVersion  func() string
+	ClaudeVersion func() string
+	AIHomeDir     string
 	// ManagementKeyRotated 让轮换接口把新 Key 推回进程内鉴权。
 	ManagementKeyRotated func(string)
 	Catalog              *providers.Catalog

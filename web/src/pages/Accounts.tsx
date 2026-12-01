@@ -129,6 +129,7 @@ import { canRetryActivityJobAfterInstall, getActivityInstallHint, installActivit
 import type { ActivityInstallHint } from '@/features/accounts/activity-app-install';
 import { AccountEgressBadge } from '@/features/egress-upstream/AccountEgressBadge';
 import { AccountFingerprintBadge } from '@/features/accounts/AccountFingerprintBadge';
+import { useAccountFingerprints } from '@/features/accounts/use-account-fingerprints';
 import AccountEgressBulkPicker from '@/features/egress-upstream/AccountEgressBulkPicker';
 import { useAccountEgressSummary } from '@/features/egress-upstream/use-account-egress-summary';
 import {
@@ -270,6 +271,7 @@ export default function Accounts() {
 
   // 账号出口摘要：列表 / 卡片上的出口徽标与「批量设置出口」共用（见 features/egress-upstream）。
   const egressSummary = useAccountEgressSummary();
+  const fingerprints = useAccountFingerprints();
   const [bulkEgressOpen, setBulkEgressOpen] = useState(false);
   const [routingWeightsOpen, setRoutingWeightsOpen] = useState(false);
   // 账号活动（签到 / 领臭鸡蛋）：入口只在声明了该动作的供应商 tab 出现；
@@ -294,7 +296,7 @@ export default function Accounts() {
 
   const renderFingerprintBadge = (record: Account) => (
     <AccountFingerprintBadge
-      account={record}
+      policy={fingerprints.byProvider.get(record.provider)}
       entry={egressSummary.byAccount.get(getAccountRef(record))}
       onOpen={() => setRuntimeSettingsAccount(record)}
     />

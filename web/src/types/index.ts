@@ -704,6 +704,21 @@ export interface ProviderNativeCapability {
 
 export type ProviderNativeCapabilityMap = Partial<Record<Provider, ProviderNativeCapability>>;
 
+export interface ProviderFingerprintPolicy {
+  provider: string;
+  version: string;
+  client: string;
+  tls: string;
+  headers: string;
+  session: string;
+  hop?: string;
+}
+
+export interface AccountFingerprintPolicyResponse {
+  ok: boolean;
+  providers: ProviderFingerprintPolicy[];
+}
+
 export interface AccountsListResponse {
   accounts: Account[];
   hydrating: boolean;

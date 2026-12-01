@@ -24,6 +24,11 @@ func appendWebUIFeatureRoutes(routes []webuiRoute, dependencies webuiRouteDepend
 		return nil, err
 	}
 	routes = append(routes, refreshRoutes...)
+	fingerprintRoutes, err := buildWebUIAccountFingerprintRoutes(dependencies)
+	if err != nil {
+		return nil, err
+	}
+	routes = append(routes, fingerprintRoutes...)
 	clientKeyRoutes, err := buildWebUIClientKeyRoutes(dependencies)
 	if err != nil {
 		return nil, err

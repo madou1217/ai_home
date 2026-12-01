@@ -77,6 +77,7 @@ func (Sink) RecordFailureProvenance(
 		HTTPStatus:      provenance.HTTPStatus(),
 		ErrorType:       provenance.ErrorType(),
 		ErrorCode:       provenance.ErrorCode(),
+		ProviderMessage: truncate(failure.ProviderMessage(), 512),
 		Semantic:        string(kind),
 		Action:          action,
 		Recorded:        recorded,

@@ -128,6 +128,7 @@ import { AccountActivityModal } from '@/features/accounts/AccountActivityModal';
 import { canRetryActivityJobAfterInstall, getActivityInstallHint, installActivityClient } from '@/features/accounts/activity-app-install';
 import type { ActivityInstallHint } from '@/features/accounts/activity-app-install';
 import { AccountEgressBadge } from '@/features/egress-upstream/AccountEgressBadge';
+import { AccountFingerprintBadge } from '@/features/accounts/AccountFingerprintBadge';
 import AccountEgressBulkPicker from '@/features/egress-upstream/AccountEgressBulkPicker';
 import { useAccountEgressSummary } from '@/features/egress-upstream/use-account-egress-summary';
 import {
@@ -286,6 +287,14 @@ export default function Accounts() {
 
   const renderEgressBadge = (record: Account) => (
     <AccountEgressBadge
+      entry={egressSummary.byAccount.get(getAccountRef(record))}
+      onOpen={() => setRuntimeSettingsAccount(record)}
+    />
+  );
+
+  const renderFingerprintBadge = (record: Account) => (
+    <AccountFingerprintBadge
+      account={record}
       entry={egressSummary.byAccount.get(getAccountRef(record))}
       onOpen={() => setRuntimeSettingsAccount(record)}
     />
@@ -797,6 +806,7 @@ export default function Accounts() {
               {renderAccountVendorTag(record)}
               {renderAccountLoginTypeTag(record)}
               {renderEgressBadge(record)}
+              {renderFingerprintBadge(record)}
               {/* 操作按钮必须保持语义化图标（DesktopOutlined / CodeOutlined），禁止替换为 ProviderIcon，避免与行首厂商主图标混淆 */}
               {appEntries && desktopSupported ? (
                 <Tooltip title={requiresReauth ? '需要重新登录后才能打开 Desktop' : !record.configured ? '账号未配置，完成授权后可打开 Desktop' : runningAccounts.includes(getAccountRef(record)) ? 'Desktop 运行中（点击关闭）' : desktopInstalled ? '打开 Desktop' : '未安装 Desktop，点击后确认安装'}>
@@ -1307,7 +1317,7 @@ export default function Accounts() {
                   drops={tokenDrops}
                 />
               )}
-              renderExtraTags={renderEgressBadge}
+              renderExtraTags={(account) => (<>{renderEgressBadge(account)}{renderFingerprintBadge(account)}</>)}
               getMenuItems={buildAccountMenuItems}
               onMenuClick={handleAccountMenuClick}
               onConfirmSubscription={handleRefreshUsage}

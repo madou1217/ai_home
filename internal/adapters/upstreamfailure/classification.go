@@ -110,10 +110,12 @@ func (response Response) RetryAfter() time.Duration {
 
 // Classification 是 Provider 语义映射后的不可变运行态分类。
 type Classification struct {
-	kind                       runtimecore.FailureKind
-	retryAfter                 time.Duration
-	blockDirective             runtimecore.BlockDirective
-	provenance                 failureprovenance.Provenance
+	kind           runtimecore.FailureKind
+	retryAfter     time.Duration
+	blockDirective runtimecore.BlockDirective
+	provenance     failureprovenance.Provenance
+	// providerMessage 只用于失败日志，不进入客户端响应；由适配器截断后写入。
+	providerMessage            string
 	observedHTTPStatus         int
 	hasExplicitRetryAfter      bool
 	explicitRetryAfter         time.Duration
@@ -217,6 +219,18 @@ func (classification Classification) Provenance() failureprovenance.Provenance {
 // RetryAfter 返回不超过领域上限的有限恢复提示。
 func (classification Classification) RetryAfter() time.Duration {
 	return classification.retryAfter
+}
+
+// WithProviderMessage 保存上游可读 message，仅供失败日志使用。
+// 该字段不进入客户端响应，也不参与分类合法性判定。
+func (classification Classification) WithProviderMessage(message string) Classification {
+	classification.providerMessage = message
+	return classification
+}
+
+// ProviderMessage 返回上游可读 message（未截断）。
+func (classification Classification) ProviderMessage() string {
+	return classification.providerMessage
 }
 
 // BlockDirective 返回硬阻塞作用域和解除信号；非阻塞分类返回零值。

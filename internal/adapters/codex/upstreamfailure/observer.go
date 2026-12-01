@@ -115,6 +115,7 @@ func ObserveHTTP(
 	if err != nil {
 		return classification, err
 	}
+	classification = classification.WithProviderMessage(codexMessage(envelope))
 	return sharedfailure.AttachExplicitRetryAfter(classification, response.Header, observedAt), nil
 }
 
@@ -150,6 +151,9 @@ func ObserveSSE(
 		input.ObservedAt,
 		envelope,
 	))
+	if err == nil {
+		classification = classification.WithProviderMessage(codexMessage(envelope))
+	}
 	return classification, true, err
 }
 
@@ -214,6 +218,9 @@ func ObserveWebSocket(
 		ErrorCode:  errorCode,
 		RetryAfter: retryAfter,
 	})
+	if err == nil {
+		classification = classification.WithProviderMessage(strings.TrimSpace(fields.Message))
+	}
 	return classification, true, err
 }
 
@@ -379,6 +386,11 @@ func matchesModelMissingSignature(
 		signature.suffix,
 	)
 	return modelID != "" && !strings.ContainsAny(modelID, " \t\r\n")
+}
+
+// codexMessage 返回错误帧的可读 message，供失败日志使用。
+func codexMessage(envelope codexErrorEnvelope) string {
+	return strings.TrimSpace(selectCodexErrorFields(envelope).Message)
 }
 
 // selectCodexErrorFields 按 Responses、标准 error、detail、顶层字段顺序取值。

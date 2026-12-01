@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { history } from '@umijs/max';
 import { Card, Collapse, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message } from 'antd';
 import {
   ApiOutlined,
@@ -12,7 +11,8 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
-import { toolkitAPI } from '@/services/api';
+import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
+import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginRuntimePanel from './PluginRuntimePanel';
 import type {
@@ -20,7 +20,7 @@ import type {
   AihPluginDoctorReport,
   AihPluginInstalled,
   AihPluginInstance,
-  AihPluginReport
+  AihPluginReport, Account, ScheduledTaskEvent
 } from '@/types';
 
 interface AihPluginGroup {
@@ -46,6 +46,22 @@ export default function AihPluginPanel() {
   const [invokeValue, setInvokeValue] = useState('{}');
   const [invokeResult, setInvokeResult] = useState('');
   const [invokeBusy, setInvokeBusy] = useState(false);
+  const [activityAccounts,setActivityAccounts] = useState<Account[]>([]);
+  const [activityEvents,setActivityEvents] = useState<ScheduledTaskEvent[]>([]);
+  const [activityLoading,setActivityLoading] = useState(false);
+  const [activityError,setActivityError] = useState('');
+  const loadActivities = useCallback(async()=>{
+    setActivityLoading(true);setActivityError('');
+    try {
+      const [accounts,tasks] = await Promise.all([accountsAPI.list(),listScheduledTasks()]);
+      setActivityAccounts(accounts.accounts || []);
+      setActivityEvents(tasks.events || []);
+    } catch(error) {
+      setActivityAccounts([]);setActivityEvents([]);
+      setActivityError(error instanceof Error?error.message:'读取插件操作失败');
+    } finally {setActivityLoading(false);}
+  },[]);
+
 
   const load = useCallback(async () => {
     setBusy('load');
@@ -64,6 +80,7 @@ export default function AihPluginPanel() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
 
   const operate = async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
     setBusy(action);
@@ -203,7 +220,7 @@ export default function AihPluginPanel() {
         <div>
           <div className="toolkit-panel-kicker">AIH CAPABILITY PLUGINS</div>
           <h2 id="toolkit-aih-plugins">AIH 能力插件</h2>
-          <Typography.Text type="secondary">运行在 AIH 宿主内的签名插件，通过 contributes 声明能力槽；与 Provider / Harness 内执行的原生插件不是同一平面。</Typography.Text>
+          <Typography.Text type="secondary">安装并管理 AIH 插件，直接使用已启用插件提供的功能。</Typography.Text>
         </div>
         <Space>
           <Button icon={<PlusOutlined />} type="primary" onClick={() => setInstallOpen(true)}>安装</Button>
@@ -234,12 +251,10 @@ export default function AihPluginPanel() {
               )}
             >
               <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                <Typography.Text type="secondary">
-                  贡献项：{plugin?.contributes?.length ? plugin.contributes.join(' · ') : '未声明'}
-                </Typography.Text>
+                {!activityContributions.length ? <Typography.Text type="secondary">贡献项：{plugin?.contributes?.length ? plugin.contributes.join(' · ') : '未声明'}</Typography.Text> : null}
                 <Space wrap>
                   <Tag icon={<CheckCircleOutlined />} color={running ? 'success' : 'default'}>{stateLabel}</Tag>
-                  <Typography.Text type="secondary">revision {report?.revision ?? '-'}</Typography.Text>
+
                   {enabled && instance ? (
                     <Button key="disable" size="small" disabled={Boolean(busy)} icon={<PauseCircleOutlined />} loading={busy === 'disable'} onClick={() => operate('disable', { instanceId: instance.instanceId, expectedRevision: report?.revision })}>停用</Button>
                   ) : plugin ? (
@@ -247,12 +262,6 @@ export default function AihPluginPanel() {
                   ) : null}
                   {!enabled && plugin ? (
                     <Button size="small" danger disabled={Boolean(busy)} icon={<DeleteOutlined />} loading={busy === 'uninstall'} onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: plugin.version, expectedRevision: report?.revision })}>卸载</Button>
-                  ) : null}
-                  {activityContributions.length ? (
-                    <>
-                      <Button size="small" icon={<ApiOutlined />} onClick={() => history.push('/accounts')}>账号活动</Button>
-                      <Button size="small" icon={<SettingOutlined />} onClick={() => history.push('/scheduled-tasks')}>计划任务</Button>
-                    </>
                   ) : null}
                   {directContributions(group.pluginId).length ? (
                     <Button size="small" icon={<ApiOutlined />} onClick={() => openInvoke(group.pluginId)}>调用</Button>
@@ -262,7 +271,10 @@ export default function AihPluginPanel() {
                   ) : null}
                 </Space>
                 {activityContributions.length ? (
-                  <Typography.Text type="secondary">账号活动在账号管理与计划任务中执行；宿主负责账号范围、认证与请求限制。</Typography.Text>
+                  <>
+                    {activityError ? <Typography.Text type="danger">{activityError}</Typography.Text> : null}
+                    <PluginAccountActions pluginId={group.pluginId} actions={collectPluginActions(group.pluginId,activityAccounts,activityEvents)} loading={activityLoading} onRefresh={()=>void loadActivities()}/>
+                  </>
                 ) : null}
                 {group.others.length ? (
                   <Collapse

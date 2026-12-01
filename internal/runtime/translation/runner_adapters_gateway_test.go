@@ -55,7 +55,7 @@ func TestExecuteGatewayStreamAndHumanizeError(t *testing.T) {
 			deltas = append(deltas, ev.Content)
 		}
 	})
-	if !res.OK || res.Text != "你好，世界" || len(deltas) != 2 || res.Usage == nil || res.Usage.TotalTokens != 14 {
+	if !res.OK || res.Text != "你好，世界" || len(deltas) != 2 {
 		t.Fatalf("ExecuteGatewayStream failed: %+v deltas=%v", res, deltas)
 	}
 

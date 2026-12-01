@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 // CanonicalName 是真源文件名，位于 host home 根目录。
@@ -21,11 +23,11 @@ const CanonicalName = "AGENTS.md"
 // DefaultTargets 是各 CLI 的全局指令文件，相对 host home。
 // 只有父目录已存在时才处理：说明该 CLI 装过，不给没装的工具造目录。
 var DefaultTargets = []string{
-	".codebuddy/CODEBUDDY.md",    // CodeBuddy
-	".codebuddy-cn/CODEBUDDY.md", // CodeBuddy CN
-	".claude/CLAUDE.md",          // Claude Code
-	".codex/AGENTS.md",           // Codex
-	".gemini/GEMINI.md",          // Gemini CLI
+	strings.Join(providerroot.ConfigPath("codebuddy", "CODEBUDDY.md"), "/"),   // CodeBuddy
+	strings.Join(providerroot.ConfigPath("codebuddycn", "CODEBUDDY.md"), "/"), // CodeBuddy CN
+	strings.Join(providerroot.ConfigPath("claude", "CLAUDE.md"), "/"),         // Claude Code
+	strings.Join(providerroot.ConfigPath("codex", "AGENTS.md"), "/"),          // Codex
+	strings.Join(providerroot.ConfigPath("gemini", "GEMINI.md"), "/"),         // Gemini CLI
 }
 
 const seedContent = `# AGENTS.md — 全局规则（所有项目 / 所有 AI）

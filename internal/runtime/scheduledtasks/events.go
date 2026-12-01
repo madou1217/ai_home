@@ -48,16 +48,20 @@ type ParamFieldView struct {
 
 // EventDescriptor 描述一条可供调度的事件目录项。
 type EventDescriptor struct {
-	ID            string           `json:"id"`
-	Kind          string           `json:"kind"`
-	Provider      string           `json:"provider,omitempty"`
-	ActionID      string           `json:"actionId,omitempty"`
-	Label         string           `json:"label"`
-	Description   string           `json:"description"`
-	DebounceMS    int64            `json:"debounceMs"`
-	Params        []ParamFieldView `json:"params,omitempty"`
-	SupportsProbe bool             `json:"supportsProbe,omitempty"`
-	Available     bool             `json:"available"`
+	PluginID       string           `json:"pluginId,omitempty"`
+	InstanceID     string           `json:"instanceId,omitempty"`
+	ContributionID string           `json:"contributionId,omitempty"`
+	TimeoutMS      int64            `json:"timeoutMs,omitempty"`
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Provider       string           `json:"provider,omitempty"`
+	ActionID       string           `json:"actionId,omitempty"`
+	Label          string           `json:"label"`
+	Description    string           `json:"description"`
+	DebounceMS     int64            `json:"debounceMs"`
+	Params         []ParamFieldView `json:"params,omitempty"`
+	SupportsProbe  bool             `json:"supportsProbe,omitempty"`
+	Available      bool             `json:"available"`
 }
 
 // ParsedEventID 是解析后的事件标识符。
@@ -70,6 +74,7 @@ type ParsedEventID struct {
 
 // EventResult 表示单次事件执行的结构化结果。
 type EventResult struct {
+	RunID        string `json:"-"`
 	Status       string `json:"status"`
 	Summary      string `json:"summary"`
 	Error        string `json:"error"`
@@ -94,6 +99,9 @@ func ParseEventID(eventID string) *ParsedEventID {
 	if raw == "" {
 		return nil
 	}
+	if IsPluginEventID(raw) {
+		return &ParsedEventID{ID: raw, Kind: "plugin"}
+	}
 	if raw == CustomCommandEventID {
 		return &ParsedEventID{ID: raw, Kind: "custom"}
 	}
@@ -116,6 +124,7 @@ func ParseEventID(eventID string) *ParsedEventID {
 
 // ListScheduledEvents 基于活动目录声明动态生成可调度事件清单。
 func ListScheduledEvents(catalog *accountactivity.Catalog) []EventDescriptor {
+	catalog = catalog.Snapshot()
 	events := make([]EventDescriptor, 0, 8)
 	if catalog != nil {
 		for _, provider := range catalog.Providers() {
@@ -134,16 +143,18 @@ func ListScheduledEvents(catalog *accountactivity.Catalog) []EventDescriptor {
 				}
 				params := buildParamViews(action.Params)
 				events = append(events, EventDescriptor{
-					ID:            "activity:" + provider + ":" + action.ID,
-					Kind:          "activity",
-					Provider:      provider,
-					ActionID:      action.ID,
-					Label:         pLabel + " · " + action.Label,
-					Description:   desc,
-					DebounceMS:    debounce.Milliseconds(),
-					Params:        params,
-					SupportsProbe: action.SupportsProbe,
-					Available:     true,
+					ID:             "activity:" + provider + ":" + action.ID,
+					Kind:           "activity",
+					PluginID:       action.PluginID,
+					ContributionID: action.ContributionID,
+					Provider:       provider,
+					ActionID:       action.ID,
+					Label:          pLabel + " · " + action.Label,
+					Description:    desc,
+					DebounceMS:     debounce.Milliseconds(),
+					Params:         params,
+					SupportsProbe:  action.SupportsProbe,
+					Available:      true,
 				})
 			}
 		}
@@ -208,7 +219,7 @@ func DescribeEventAvailability(catalog *accountactivity.Catalog, eventID string)
 	if catalog == nil {
 		return false, "event_action_not_declared"
 	}
-	if _, ok := catalog.Find(parsed.Provider, parsed.ActionID); !ok {
+	if action, ok := catalog.Find(parsed.Provider, parsed.ActionID); !ok || !action.Schedulable {
 		return false, "event_action_not_declared"
 	}
 	return true, ""
@@ -255,6 +266,9 @@ func FormatActivitySummary(summary accountactivity.Summary) string {
 		}
 	}
 	head := fmt.Sprintf("领取 %d/%d 成功", summary.Succeeded, summary.Accounts)
+	if summary.Completed > 0 {
+		head = fmt.Sprintf("执行 %d/%d 成功", summary.Succeeded, summary.Accounts)
+	}
 	if len(parts) > 0 {
 		return head + "（" + strings.Join(parts, "、") + "）"
 	}

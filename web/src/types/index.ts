@@ -346,6 +346,8 @@ export type AccountUsageSnapshot =
  * 由服务端从 provider 描述符的 `activity` 能力下发，前端只渲染，不判断 provider。
  */
 export interface AccountActivityAction {
+  pluginId?: string;
+  readOnly?: boolean;
   id: string;
   label: string;
   description?: string;
@@ -430,6 +432,7 @@ export interface AccountActivityPlan {
 
 /** 一次领取的执行结果（服务端 / CLI 同一形状）。 */
 export interface AccountActivityResult {
+  metadata?: Record<string, unknown>;
   provider: string;
   accountRef: string;
   actionId?: string;
@@ -457,6 +460,7 @@ export interface AccountActivityResult {
 /** 批量领取的汇总计数。 */
 export interface AccountActivitySummary {
   accounts: number;
+  completed?: number;
   claimed: number;
   alreadyClaimed: number;
   nothingClaimable: number;
@@ -699,6 +703,22 @@ export interface ProviderNativeCapability {
 }
 
 export type ProviderNativeCapabilityMap = Partial<Record<Provider, ProviderNativeCapability>>;
+
+export interface ProviderFingerprintPolicy {
+  provider: string;
+  version: string;
+  client: string;
+  tls: string;
+  tlsProfiles?: string[];
+  headers: string;
+  session: string;
+  hop?: string;
+}
+
+export interface AccountFingerprintPolicyResponse {
+  ok: boolean;
+  providers: ProviderFingerprintPolicy[];
+}
 
 export interface AccountsListResponse {
   accounts: Account[];
@@ -2659,7 +2679,11 @@ export interface ScheduledTaskSchedulePreview {
 
 export interface ScheduledTaskEvent {
   id: string;
-  kind: 'activity' | 'custom' | string;
+  kind: 'activity' | 'custom' | 'plugin' | string;
+  pluginId?: string;
+  instanceId?: string;
+  contributionId?: string;
+  timeoutMs?: number;
   label: string;
   description?: string;
   provider?: string;
@@ -4658,7 +4682,7 @@ export type TranslationStreamEvent =
     provider: string;
   }
   | { type: 'delta'; content: string }
-  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
+  | { type: 'done'; text: string; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
   | {
     type: 'error';
     code: string;

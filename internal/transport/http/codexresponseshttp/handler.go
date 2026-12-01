@@ -31,6 +31,7 @@ import (
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
+	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
 	"github.com/madou1217/ai_home/internal/adapters/codex/relayhop"
 	"github.com/madou1217/ai_home/internal/adapters/codex/responses"
 	codexfailure "github.com/madou1217/ai_home/internal/adapters/codex/upstreamfailure"
@@ -599,7 +600,8 @@ func (handler *Handler) nativeRoundTrip(
 			return nil, lastFailure, time.Time{}, admitErr
 		}
 		started := trail.now()
-		upstream, err := handler.Upstream.RoundTripNative(ctx, selection.Credential, payload, request.Header, request.Host)
+		callCtx := accountscope.With(ctx, selection.AccountRef)
+		upstream, err := handler.Upstream.RoundTripNative(callCtx, selection.Credential, payload, request.Header, request.Host)
 		if err == nil && upstream != nil && upstream.Body != nil {
 			upstream.Body = &admissionBody{ReadCloser: upstream.Body, release: lease.Release}
 			return upstream, inferencegateway.AttemptFailure{}, started, nil

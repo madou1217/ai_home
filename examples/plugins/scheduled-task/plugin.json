@@ -1,0 +1,14 @@
+{
+  "manifestVersion": 1,
+  "kind": "capability",
+  "protocolVersion": 1,
+  "pluginId": "example.scheduled-task",
+  "version": "1.0.0",
+  "engines": {"aih": ">=1.0.0"},
+  "runtime": "node",
+  "entry": "index.js",
+  "permissions": {"network": [], "filesystem": {"read": [], "write": []}, "secrets": [], "environment": []},
+  "contributes": [
+    {"id": "example.scheduled-task.echo", "capability": "scheduled.task", "version": 1, "failurePolicy": "deny"}
+  ]
+}

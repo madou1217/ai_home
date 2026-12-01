@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/core/inference"
+	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
+	"github.com/madou1217/ai_home/internal/adapters/codex/accounttls"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 )
 
@@ -64,48 +67,71 @@ func (resolver inferenceEgressResolver) ResolveAccountProxy(
 // egressAwareInferenceClient 按请求 Context 中的账号出口 URL 选择上游代理。
 // 没有出口约束时完全复用原客户端，保持测试注入与连接池语义。
 type egressAwareInferenceClient struct {
-	base       InferenceHTTPClient
+	base InferenceHTTPClient
+	// profiles 只在组合根使用真实推理客户端时开启；测试注入的客户端保持原样。
+	profiles   bool
 	mu         sync.Mutex
 	transports map[string]InferenceHTTPClient
 }
 
-func newEgressAwareInferenceClient(base InferenceHTTPClient) InferenceHTTPClient {
+func newEgressAwareInferenceClient(base InferenceHTTPClient, profiles bool) InferenceHTTPClient {
 	if base == nil {
 		return nil
 	}
-	return &egressAwareInferenceClient{base: base, transports: map[string]InferenceHTTPClient{}}
+	return &egressAwareInferenceClient{
+		base:       base,
+		profiles:   profiles,
+		transports: map[string]InferenceHTTPClient{},
+	}
 }
 
 func (client *egressAwareInferenceClient) Do(request *http.Request) (*http.Response, error) {
 	proxyURL := inferencegateway.AccountProxyURL(request.Context())
-	if proxyURL == "" {
+	profile := -1
+	if client.profiles {
+		if ref := accountscope.From(request.Context()); ref != "" {
+			profile = accounttls.Index(ref)
+		}
+	}
+	if profile < 0 && proxyURL == "" {
 		return client.base.Do(request)
 	}
-	return client.clientFor(proxyURL).Do(request)
+	return client.clientFor(proxyURL, profile).Do(request)
 }
 
-func (client *egressAwareInferenceClient) clientFor(proxyURL string) InferenceHTTPClient {
+func (client *egressAwareInferenceClient) clientFor(proxyURL string, profile int) InferenceHTTPClient {
+	key := fmt.Sprintf("%d|%s", profile, proxyURL)
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if existing := client.transports[proxyURL]; existing != nil {
+	if existing := client.transports[key]; existing != nil {
 		return existing
 	}
-	parsed, err := url.Parse(proxyURL)
-	if err != nil {
-		// 非法出口 URL 交给 base 处理会绕过代理；这里显式失败关闭。
-		client.transports[proxyURL] = failingHTTPClient{err: err}
-		return client.transports[proxyURL]
-	}
 	transport := newUpstreamTransport()
-	transport.Proxy = http.ProxyURL(parsed)
-	// 账号出口是显式选择：代理不可达必须失败关闭，不能沿用环境代理的
-	// 「连不上就直连」回退，否则请求会静默换出口 IP。与 newOAuthEgressClient 一致。
+	if tlsConfig := accounttls.Config(profile); tlsConfig != nil {
+		transport.TLSClientConfig = tlsConfig
+		log.Printf("inference tls profile=%s proxy=%t", accounttls.Names[profile], proxyURL != "")
+	}
+	var roundTripper http.RoundTripper = transport
+	if proxyURL != "" {
+		parsed, err := url.Parse(proxyURL)
+		if err != nil {
+			// 非法出口 URL 交给 base 处理会绕过代理；这里显式失败关闭。
+			client.transports[key] = failingHTTPClient{err: err}
+			return client.transports[key]
+		}
+		transport.Proxy = http.ProxyURL(parsed)
+		// 账号出口是显式选择：代理不可达必须失败关闭，不能沿用环境代理的
+		// 「连不上就直连」回退，否则请求会静默换出口 IP。与 newOAuthEgressClient 一致。
+	} else {
+		// 未绑定出口时保留环境代理不可达回落直连的语义。
+		roundTripper = wrapOutboundTransport(transport)
+	}
 	wrapped := &http.Client{
-		Transport:     transport,
+		Transport:     roundTripper,
 		Timeout:       inferenceHTTPTimeout,
 		CheckRedirect: rejectOAuthRedirect,
 	}
-	client.transports[proxyURL] = wrapped
+	client.transports[key] = wrapped
 	return wrapped
 }
 

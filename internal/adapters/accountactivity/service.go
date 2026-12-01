@@ -90,6 +90,8 @@ func NewService(dependencies ServiceDependencies) (*Service, error) {
 }
 
 // Guard 暴露运行守卫（单账号路由与探测互斥都要用）。
+func (service *Service) Catalog() *Catalog { return service.catalog }
+
 func (service *Service) Guard() *Guard {
 	return service.guard
 }
@@ -101,6 +103,7 @@ func (service *Service) Jobs() *JobManager {
 
 // Run 开始一个批量领取任务。
 func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
+	catalog := service.catalog.Snapshot()
 	providers := normalizeProviders(selection.Providers)
 	actionID := strings.ToLower(strings.TrimSpace(selection.ActionID))
 	if len(providers) == 0 || actionID == "" {
@@ -110,7 +113,7 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 	actionLabel := ""
 	var primary Action
 	for _, provider := range providers {
-		action, ok := service.catalog.Find(provider, actionID)
+		action, ok := catalog.Find(provider, actionID)
 		if !ok {
 			// 请求里混入了不支持该动作的 Provider 时整体拒绝，不做「跳过一部分」。
 			return failure(400, "activity_action_unknown:"+provider+":"+actionID)
@@ -126,14 +129,20 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 		return failure(400, "activity_params_invalid:"+paramError)
 	}
 
+	paramsByProvider := make(map[string]map[string]any, len(providers))
 	targets := make([]Target, 0, 16)
 	for _, provider := range providers {
 		refs, err := service.accounts.ListByProvider(ctx, provider)
 		if err != nil {
 			return failure(503, "account_list_failed:"+errorText(err))
 		}
-		action, _ := service.catalog.Find(provider, actionID)
-		resolved, unknown := ResolveTargets(action, params, refs)
+		action, _ := catalog.Find(provider, actionID)
+		providerParams, validationError := NormalizeParams(action, selection.Params)
+		if validationError != "" {
+			return failure(400, "activity_params_invalid:"+validationError)
+		}
+		paramsByProvider[provider] = providerParams
+		resolved, unknown := ResolveTargets(action, providerParams, refs)
 		for _, accountRef := range resolved {
 			targets = append(targets, Target{Provider: provider, AccountRef: accountRef})
 		}
@@ -169,7 +178,7 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 	guardKey = RunKey(guardKey, params)
 	debounce := time.Duration(0)
 	for _, provider := range providers {
-		action, _ := service.catalog.Find(provider, actionID)
+		action, _ := catalog.Find(provider, actionID)
 		candidate := action.ScheduleDebounce
 		if candidate <= 0 {
 			candidate = DefaultDebounce
@@ -192,7 +201,7 @@ func (service *Service) Run(ctx context.Context, selection Selection) Outcome {
 		Execute: func(jobContext context.Context, target Target) map[string]any {
 			callContext, cancel := context.WithTimeout(jobContext, JobExecutionTimeout)
 			defer cancel()
-			return service.execute(callContext, target, actionID, params, selection.DryRun)
+			return service.execute(callContext, target, actionID, paramsByProvider[target.Provider], selection.DryRun)
 		},
 		OnSettled: func(settled *Job) {
 			release()
@@ -235,6 +244,7 @@ func jobOnlyHasInstallRequiredFailures(job *Job) bool {
 
 // Probe 只读探测：先看清「有什么可领、是什么类型」，再决定领什么。
 func (service *Service) Probe(ctx context.Context, selection Selection) Outcome {
+	catalog := service.catalog.Snapshot()
 	providers := normalizeProviders(selection.Providers)
 	actionID := strings.ToLower(strings.TrimSpace(selection.ActionID))
 	if len(providers) == 0 || actionID == "" {
@@ -245,7 +255,7 @@ func (service *Service) Probe(ctx context.Context, selection Selection) Outcome 
 		return failure(400, "activity_probe_single_provider")
 	}
 	provider := providers[0]
-	action, ok := service.catalog.Find(provider, actionID)
+	action, ok := catalog.Find(provider, actionID)
 	if !ok {
 		return Outcome{Status: 404, Payload: map[string]any{
 			"ok": false, "provider": provider, "error": "activity_action_unknown:" + provider,
@@ -255,6 +265,14 @@ func (service *Service) Probe(ctx context.Context, selection Selection) Outcome 
 		return Outcome{Status: 404, Payload: map[string]any{
 			"ok": false, "provider": provider, "actionId": action.ID, "error": "activity_probe_unsupported",
 		}}
+	}
+	var probeParams map[string]any
+	if action.PluginID != "" {
+		normalized, code := NormalizeParams(action, selection.Params)
+		if code != "" {
+			return failure(400, "activity_params_invalid:"+code)
+		}
+		probeParams = normalized
 	}
 	if service.guard.IsClaimRunning(provider, action.ID) {
 		return Outcome{Status: 409, Payload: map[string]any{
@@ -276,6 +294,13 @@ func (service *Service) Probe(ctx context.Context, selection Selection) Outcome 
 	if err != nil {
 		return failure(503, "account_list_failed:"+errorText(err))
 	}
+	if action.PluginID != "" {
+		selected, unknown := ResolveTargets(action, probeParams, refs)
+		if len(unknown) > 0 {
+			return failure(400, "account_not_found")
+		}
+		refs = selected
+	}
 	capped := refs
 	truncated := 0
 	if len(capped) > ProbeMaxAccounts {
@@ -289,7 +314,7 @@ func (service *Service) Probe(ctx context.Context, selection Selection) Outcome 
 			break
 		}
 		callContext, cancel := context.WithTimeout(ctx, ProbeCallTimeout)
-		result := service.execute(callContext, Target{Provider: provider, AccountRef: accountRef}, action.ID, nil, true)
+		result := service.execute(callContext, Target{Provider: provider, AccountRef: accountRef}, action.ID, probeParams, true)
 		cancel()
 		results = append(results, result)
 	}
@@ -306,6 +331,11 @@ func (service *Service) Probe(ctx context.Context, selection Selection) Outcome 
 		}
 		if errorCode := textOf(result["error"]); errorCode != "" {
 			account["error"] = errorCode
+		}
+		for _, key := range []string{"message", "metadata", "activity", "claimable", "credits", "streakDays"} {
+			if v, ok := result[key]; ok {
+				account[key] = v
+			}
 		}
 		if discovery, ok := result["discovery"]; ok {
 			account["discovery"] = discovery
@@ -382,11 +412,12 @@ func (service *Service) Job(jobID string) Outcome {
 
 // Params 返回某个动作的参数候选值。
 func (service *Service) Params(ctx context.Context, provider string, actionID string) Outcome {
+	catalog := service.catalog.Snapshot()
 	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
 	if normalizedProvider == "" {
 		return failure(400, "activity_provider_missing")
 	}
-	action, ok := service.catalog.Find(normalizedProvider, actionID)
+	action, ok := catalog.Find(normalizedProvider, actionID)
 	if !ok {
 		return Outcome{Status: 404, Payload: map[string]any{
 			"ok":     false,
@@ -468,14 +499,19 @@ func (service *Service) Params(ctx context.Context, provider string, actionID st
 
 // RunForAccount 是账号菜单里的单账号单动作。
 func (service *Service) RunForAccount(ctx context.Context, provider string, accountRef string, actionID string) Outcome {
+	return service.RunForAccountWithParams(ctx, provider, accountRef, actionID, nil)
+}
+
+func (service *Service) RunForAccountWithParams(ctx context.Context, provider string, accountRef string, actionID string, supplied map[string]any) Outcome {
+	catalog := service.catalog.Snapshot()
 	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
 	normalizedAction := strings.ToLower(strings.TrimSpace(actionID))
 	normalizedRef := strings.TrimSpace(accountRef)
-	actions := service.catalog.Actions(normalizedProvider)
+	actions := catalog.Actions(normalizedProvider)
 	if len(actions) == 0 {
 		return failure(400, "activity_unsupported:"+normalizedProvider)
 	}
-	action, ok := service.catalog.Find(normalizedProvider, normalizedAction)
+	action, ok := catalog.Find(normalizedProvider, normalizedAction)
 	if !ok {
 		return failure(404, "activity_action_unknown:"+normalizedAction)
 	}
@@ -485,6 +521,17 @@ func (service *Service) RunForAccount(ctx context.Context, provider string, acco
 	}
 	if !containsString(refs, normalizedRef) {
 		return failure(404, "account_not_found")
+	}
+	var params map[string]any
+	if action.PluginID != "" {
+		if _, present := supplied["accountRefs"]; present {
+			return failure(400, "activity_account_scope_invalid")
+		}
+		normalized, code := NormalizeParams(action, supplied)
+		if code != "" {
+			return failure(400, "activity_params_invalid:"+code)
+		}
+		params = normalized
 	}
 	// 批量任务在跑时不再插入单账号领取：同一上游端点的并发就是自造 429。
 	if service.guard.IsClaimRunning(normalizedProvider, action.ID) {
@@ -500,7 +547,7 @@ func (service *Service) RunForAccount(ctx context.Context, provider string, acco
 
 	callContext, cancel := context.WithTimeout(ctx, JobExecutionTimeout)
 	defer cancel()
-	result := service.execute(callContext, Target{Provider: normalizedProvider, AccountRef: normalizedRef}, action.ID, nil, false)
+	result := service.execute(callContext, Target{Provider: normalizedProvider, AccountRef: normalizedRef}, action.ID, params, false)
 	payload := map[string]any{"ok": strings.ToLower(strings.TrimSpace(textOf(result["status"]))) != StatusError}
 	for key, value := range result {
 		payload[key] = value

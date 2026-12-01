@@ -2,7 +2,7 @@
 //
 // 只写浏览器 localStorage：这是一份「我看过什么」的本机便利记录，不是服务端审计数据。
 // 记录原文 / 译文 / 目标语言 / 模型 / 时间，桌面、移动端与划词浮层共用同一份存储，
-// 因此任意入口完成的翻译都能在翻译页看到。刻意不记录 provider 凭据、usage 等运行信息。
+// 因此任意入口完成的翻译都能在翻译页看到。刻意不记录 provider 凭据等运行信息。
 
 export interface TranslationHistoryEntry {
   id: string;

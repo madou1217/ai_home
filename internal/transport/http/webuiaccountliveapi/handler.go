@@ -28,6 +28,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/core/usageledger"
+	"github.com/madou1217/ai_home/internal/adapters/accountactivity"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountsapi"
 )
 
@@ -96,12 +97,13 @@ type TokenUsageSource interface {
 // Dependencies 汇总实时视图的依赖。Runtime / States / TokenUsage 可以为空：
 // 缺省时对应字段留空，不影响事件流本身。
 type Dependencies struct {
-	Authorizer Authorizer
-	Rows       RowSource
-	Runtime    RuntimeSource
-	States     StateSource
-	TokenUsage TokenUsageSource
-	Catalog    *providers.Catalog
+	Authorizer      Authorizer
+	Rows            RowSource
+	Runtime         RuntimeSource
+	States          StateSource
+	TokenUsage      TokenUsageSource
+	Catalog         *providers.Catalog
+	ActivityCatalog *accountactivity.Catalog
 	// AIHomeDir 是 aih.db 所在的数据根，事件源只监听这里的数据库文件。
 	AIHomeDir string
 	// Heartbeat / Now 是测试时钟；空值时使用生产默认。
@@ -130,13 +132,14 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		heartbeat = DefaultHeartbeat
 	}
 	hub := newHub(hubOptions{
-		rows:       dependencies.Rows,
-		runtime:    dependencies.Runtime,
-		states:     dependencies.States,
-		tokenUsage: dependencies.TokenUsage,
-		catalog:    dependencies.Catalog,
-		aiHomeDir:  dependencies.AIHomeDir,
-		now:        now,
+		rows:            dependencies.Rows,
+		runtime:         dependencies.Runtime,
+		states:          dependencies.States,
+		tokenUsage:      dependencies.TokenUsage,
+		catalog:         dependencies.Catalog,
+		activityCatalog: dependencies.ActivityCatalog,
+		aiHomeDir:       dependencies.AIHomeDir,
+		now:             now,
 	})
 	return &Handler{authorizer: dependencies.Authorizer, hub: hub, heartbeat: heartbeat}, nil
 }
@@ -177,6 +180,12 @@ func (handler *Handler) Close() {
 // 账号页上的瞬时作业（例如导入作业的 queued/running/终态）不在快照里，也不该
 // 让浏览器另开轮询：它们和账号增量共用一条 SSE，浏览器只需要一个订阅。
 // 没有订阅者时广播是空操作，不会为「没人看」的作业保留任何队列。
+func (handler *Handler) RefreshActivityCapabilities() {
+	if handler != nil && handler.hub != nil {
+		handler.hub.requestRefresh()
+	}
+}
+
 func (handler *Handler) Publish(payload any) {
 	if handler == nil || handler.hub == nil {
 		return

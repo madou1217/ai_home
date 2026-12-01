@@ -38,6 +38,7 @@ import type {
   ManagementAccountActivity,
   AccountRemovedEvent,
   AccountsSnapshotRequestResponse,
+  AccountFingerprintPolicyResponse,
   AccountsListResponse,
   AddAccountRequest,
   AddAccountResponse,
@@ -708,6 +709,12 @@ export const accountsAPI = {
     };
   },
 
+  // 各 OAuth Provider 的出站客户端指纹策略（版本由服务端解析器下发）
+  fingerprints: async (): Promise<AccountFingerprintPolicyResponse> => {
+    const response = await api.get<AccountFingerprintPolicyResponse>('/webui/account-fingerprints');
+    return response.data;
+  },
+
   watch: (handlers: {
     onSnapshot?: (payload: AccountsListResponse) => void;
     onSnapshotRequested?: (payload: { requestedAt?: number; hydrating?: boolean }) => void;
@@ -1229,11 +1236,12 @@ export const accountsAPI = {
   runAccountActivity: async (
     provider: string,
     accountRef: string,
-    actionId: string
+    actionId: string,
+    params?: Record<string, unknown>
   ): Promise<AccountActivityResult & { ok: boolean }> => {
     const response = await api.post<AccountActivityResult & { ok: boolean }>(
       buildAccountActivityPath(provider, accountRef, actionId),
-      undefined,
+      params === undefined ? undefined : { params },
       // 领取可能包含无痕验证码（本机 Chrome 打开约 10–20s），不能吃默认 30s 超时。
       { timeout: 180000 }
     );
@@ -3210,6 +3218,21 @@ export interface ToolkitProxyCandidate {
   error?: string;
 }
 
+// Lifecycle writes go directly to the Go management control plane, never the
+// legacy Node proxy. Authentication and selected-server routing stay centralized.
+async function requestAihPluginMutation(path: string, body: string | ArrayBuffer, contentType: string, headers: Record<string, string> = {}) {
+  const response = await fetchAuthorizedWebUiResource(path, {
+    method: 'POST',
+    headers: { 'Content-Type': contentType, ...headers },
+    body
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload?.ok === false) {
+    throw new Error(payload?.message || payload?.error || `插件操作失败（HTTP ${response.status}）`);
+  }
+  return payload;
+}
+
 export const toolkitAPI = {
   getAihPlugins: async (): Promise<import('@/types').AihPluginReport> => {
     const response = await api.get<import('@/types').AihPluginReport>('/plugins');
@@ -3298,22 +3321,17 @@ export const toolkitAPI = {
     return response.json();
   },
   operateAihPlugin: async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
-    const response = await api.post(`/plugins/${action}`, input);
-    return response.data;
+    const path = action === 'uninstall'
+      ? '/v1/management/plugins/uninstall'
+      : `/v1/management/plugins/instances/${encodeURIComponent(String(input.instanceId || input.pluginId || ''))}/${action}`;
+    return requestAihPluginMutation(path, JSON.stringify(input), 'application/json');
   },
   installAihPluginUrl: async (url: string, requireSigned: boolean) => {
-    const response = await api.post('/plugins/install', { url, requireSigned });
-    return response.data;
+    return requestAihPluginMutation('/v1/management/plugins/install', JSON.stringify({ url, requireSigned }), 'application/json');
   },
   uploadAihPlugin: async (file: File, requireSigned: boolean) => {
-    const buffer = await file.arrayBuffer();
-    const response = await api.post('/plugins/install-upload', buffer, {
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        ...(requireSigned ? { 'X-Aih-Require-Signed': 'true' } : {})
-      }
-    });
-    return response.data;
+    return requestAihPluginMutation('/v1/management/plugins/install-upload', await file.arrayBuffer(), 'application/octet-stream',
+      requireSigned ? { 'X-Aih-Require-Signed': 'true' } : {});
   },
   getNetworkConnectors: async (): Promise<import('@/types').NetworkConnectorView[]> => {
     const response = await api.get<{ ok: boolean; connectors: import('@/types').NetworkConnectorView[] }>('/webui/plugins/network-connectors');

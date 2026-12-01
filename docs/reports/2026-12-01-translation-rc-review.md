@@ -1,6 +1,6 @@
 # Translation RC engineering review — 2026-12-01
 
-Scope: commercial Provider online calls and Firefox runtime excluded by user request. No separate billing or quota/rate-limit subsystem. Existing shared working tree has unrelated peer changes; only translation paths are owned by this task. Independent reviewer unavailable; documented bypass: local source review, existing regression groups and isolated actual process/HTTP/RPC fault injection, no production mutation.
+Scope: commercial Provider online calls and Firefox runtime excluded by user request. Existing shared working tree has unrelated peer changes; only translation paths are owned by this task. Independent reviewer unavailable; documented bypass: local source review, existing regression groups and isolated actual process/HTTP/RPC fault injection, no production mutation.
 
 ## Reliability fixes and verification
 
@@ -42,7 +42,7 @@ All three optimized Release builds report Lingua 0.15.0 / UI revision 8046c76e1c
 
 ## RC disposition
 
-Engineering and tested local-package gates pass in the above environments; public production release is not authorized as passed. Outstanding: shared main integration, distribution signing/notarization, cross-version upgrade and rollback with a known prior release, system-wide Linux install/remove and independent review. The commercial Provider and Firefox checks are explicitly excluded. No separate billing, metering or rate-limit subsystem added.
+Engineering and tested local-package gates pass in the above environments; public production release is not authorized as passed. Outstanding: shared main integration, distribution signing/notarization, cross-version upgrade and rollback with a known prior release, system-wide Linux install/remove and independent review. The commercial Provider and Firefox checks are explicitly excluded.
 
 ## Follow-up: integration and cross-version acceptance (2026-12-01)
 

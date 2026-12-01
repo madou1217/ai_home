@@ -771,7 +771,7 @@ func hasDeclaredPermissions(manifest map[string]any) bool {
 		s, ok := m[key].([]any)
 		return ok && len(s) > 0
 	}
-	if truthyField(perms, "installers") || truthyField(perms, "translationEndpoint") || hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
+	if truthyField(perms, "accountRequest") || truthyField(perms, "installers") || truthyField(perms, "translationEndpoint") || hasSlice(perms, "network") || hasSlice(perms, "secrets") || hasSlice(perms, "environment") {
 		return true
 	}
 	if fsMap, ok := perms["filesystem"].(map[string]any); ok {

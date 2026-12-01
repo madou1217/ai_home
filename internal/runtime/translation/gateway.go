@@ -185,7 +185,6 @@ func ExecuteGatewayStream(
 					Content string `json:"content"`
 				} `json:"message"`
 			} `json:"choices"`
-			Usage *UsageSummary `json:"usage"`
 		}
 		_ = json.Unmarshal(rawJSON, &doc)
 		text := ""
@@ -198,10 +197,10 @@ func ExecuteGatewayStream(
 		if emit != nil {
 			emit(StreamEvent{Type: "delta", Content: text})
 		}
-		return RunResult{OK: true, Text: text, Usage: doc.Usage}
+		return RunResult{OK: true, Text: text}
 	}
 
-	text, usage, streamErr := pumpGatewaySSE(ctx, cancelReq, resp.Body, idleTimeout, emit)
+	text, streamErr := pumpGatewaySSE(ctx, cancelReq, resp.Body, idleTimeout, emit)
 	if streamErr != nil {
 		if ctx.Err() != nil {
 			return RunResult{
@@ -232,9 +231,8 @@ func ExecuteGatewayStream(
 		}
 	}
 	return RunResult{
-		OK:    true,
-		Text:  text,
-		Usage: usage,
+		OK:   true,
+		Text: text,
 	}
 }
 
@@ -246,11 +244,10 @@ func pumpGatewaySSE(
 	body io.Reader,
 	idleTimeout time.Duration,
 	emit func(StreamEvent),
-) (string, *UsageSummary, error) {
+) (string, error) {
 	reader := bufio.NewReaderSize(body, 16*1024)
 	var blockBuf strings.Builder
 	var fullText strings.Builder
-	var usage *UsageSummary
 	var idleTimedOut atomic.Bool
 	var finished bool
 
@@ -285,7 +282,6 @@ func pumpGatewaySSE(
 		}
 		var parsed struct {
 			Error   json.RawMessage `json:"error"`
-			Usage   *UsageSummary   `json:"usage"`
 			Choices []struct {
 				Delta *struct {
 					Content string `json:"content"`
@@ -298,9 +294,6 @@ func pumpGatewaySSE(
 		}
 		if len(parsed.Error) > 0 && string(parsed.Error) != "null" {
 			return errors.New(HumanizeUpstreamError(payloadText, 0, "", ""))
-		}
-		if parsed.Usage != nil {
-			usage = parsed.Usage
 		}
 		if len(parsed.Choices) > 0 {
 			choice := parsed.Choices[0]
@@ -333,7 +326,7 @@ func pumpGatewaySSE(
 			normalized := strings.ReplaceAll(line, "\r\n", "\n")
 			if normalized == "\n" {
 				if blockErr := handleBlock(blockBuf.String()); blockErr != nil {
-					return fullText.String(), usage, blockErr
+					return fullText.String(), blockErr
 				}
 				blockBuf.Reset()
 			} else {
@@ -342,21 +335,21 @@ func pumpGatewaySSE(
 		}
 		if err != nil {
 			if idleTimedOut.Load() && ctx.Err() == nil {
-				return fullText.String(), usage, errStreamIdleTimeout
+				return fullText.String(), errStreamIdleTimeout
 			}
 			if errors.Is(err, io.EOF) {
 				if blockErr := handleBlock(blockBuf.String()); blockErr != nil {
-					return fullText.String(), usage, blockErr
+					return fullText.String(), blockErr
 				}
 				if !finished {
-					return fullText.String(), usage, errors.New("翻译连接提前结束，已保留部分结果")
+					return fullText.String(), errors.New("翻译连接提前结束，已保留部分结果")
 				}
-				return fullText.String(), usage, nil
+				return fullText.String(), nil
 			}
 			if ctx.Err() != nil {
-				return fullText.String(), usage, ctx.Err()
+				return fullText.String(), ctx.Err()
 			}
-			return fullText.String(), usage, err
+			return fullText.String(), err
 		}
 	}
 }

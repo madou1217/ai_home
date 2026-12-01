@@ -167,7 +167,7 @@ func newInferenceComposition(
 		}
 	}
 	if dependencies.accountEgress != nil {
-		client = newEgressAwareInferenceClient(client)
+		client = newEgressAwareInferenceClient(client, dependencies.httpClient == nil)
 	}
 	// 没有编译期兜底版本：未注入解析器时 Current 为空，适配器不下发身份头。
 	var codexVersions clientversion.Source = clientversion.Static("")

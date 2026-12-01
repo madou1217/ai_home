@@ -58,9 +58,7 @@ async function readComplete(response) {
   if (choice?.finish_reason && choice.finish_reason !== 'stop') return failure('translation_response_invalid', 0, true);
   const text = choice?.message?.content;
   if (typeof text !== 'string' || !text.trim()) return failure('translation_response_invalid', 0, true);
-  const u = result.usage;
-  const valid = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
-  return {text, ...(u ? {usage:{inputTokens:valid(u.prompt_tokens),outputTokens:valid(u.completion_tokens),total_tokens:valid(u.total_tokens)}} : {})};
+  return {text};
 }
 
 async function translate(value, context) {
@@ -94,16 +92,11 @@ async function translate(value, context) {
       await response.body?.cancel();
       return failure('translation_response_invalid', 0, true);
     }
-    let bytes = 0, usage, complete = false;
+    let bytes = 0, complete = false;
     for await (const data of readSSE(response.body)) {
       if (data === '[DONE]') { complete = true; break; }
       const event = JSON.parse(data);
       if (event.error) return failure('translation_plugin_failed', 0, true);
-      if (event.usage) {
-        const u = event.usage;
-        const valid = (n) => Number.isSafeInteger(n) && n >= 0 ? n : 0;
-        usage = { inputTokens: valid(u.prompt_tokens), outputTokens: valid(u.completion_tokens), total_tokens: valid(u.total_tokens) };
-      }
       const choice = event.choices?.[0];
       if (choice?.finish_reason && choice.finish_reason !== 'stop') return failure('translation_response_invalid', 0, true);
       const content = choice?.delta?.content;
@@ -119,7 +112,7 @@ async function translate(value, context) {
       }
       if (part) await context.emitTranslationDelta(part);
     }
-    return complete && bytes ? { done: true, usage } : failure('translation_response_invalid', 0, true);
+    return complete && bytes ? { done: true } : failure('translation_response_invalid', 0, true);
   } catch (_) {
     return context.signal.aborted ? failure('translation_aborted') : failure('translation_plugin_failed', 0, true);
   }

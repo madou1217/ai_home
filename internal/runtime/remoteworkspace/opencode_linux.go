@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/agy/acpclient"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
 	"golang.org/x/sys/unix"
 )
@@ -229,8 +230,8 @@ func validateNoProjectOpenCodeConfig(root string) error {
 	for dir := root; ; dir = filepath.Dir(dir) {
 		for _, name := range []string{
 			"opencode.json", "opencode.jsonc",
-			filepath.Join(".opencode", "opencode.json"),
-			filepath.Join(".opencode", "opencode.jsonc"),
+			filepath.Join(providerroot.InstallDir("opencode"), "opencode.json"),
+			filepath.Join(providerroot.InstallDir("opencode"), "opencode.jsonc"),
 		} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Lstat(path); err == nil {
@@ -240,7 +241,7 @@ func validateNoProjectOpenCodeConfig(root string) error {
 			}
 		}
 		for _, name := range []string{"plugins", "mcp", "agents", "references", "integrations", "tools"} {
-			path := filepath.Join(dir, ".opencode", name)
+			path := filepath.Join(dir, providerroot.InstallDir("opencode"), name)
 			info, err := os.Lstat(path)
 			if errors.Is(err, os.ErrNotExist) {
 				continue

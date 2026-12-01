@@ -200,7 +200,7 @@ async fn run(app:AppHandle,rev:u64,c:Config,source:String,token:CancellationToke
         match event["type"].as_str().unwrap_or(""){
             "start"=>i.status="streaming".into(),
             "delta"=>{let delta=event["content"].as_str().unwrap_or("");if i.output.len()+delta.len()>1_000_000{return Err("译文过长".into());}i.output.push_str(delta);i.status="streaming".into();}
-            "done"=>{if let Some(t)=event["text"].as_str(){if t.len()>1_000_000{return Err("译文过长".into());}i.output=t.into();}if event["cached"]==true{i.message="缓存命中 · 无新增 Token".into();}done=true;}
+            "done"=>{if let Some(t)=event["text"].as_str(){if t.len()>1_000_000{return Err("译文过长".into());}i.output=t.into();}if event["cached"]==true{i.message="缓存命中".into();}done=true;}
             "error"=>{stream_error=Some(text(&event,"message","翻译失败"));}
             _=>{}
         }

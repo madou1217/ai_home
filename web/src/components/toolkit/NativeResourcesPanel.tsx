@@ -51,7 +51,11 @@ export default function NativeResourcesPanel() {
   const [report, setReport] = useState<NativeResourceReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [activeKind, setActiveKind] = useState<ResourceTab>('plugin');
+  const [activeKind, setActiveKind] = useState<ResourceTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const resource = params.get('resource') || (params.get('panel') === 'aih-plugins' ? 'aih' : null);
+    return resource === 'aih' || resource === 'plugin' || resource === 'skill' || resource === 'mcp' ? resource : 'plugin';
+  });
   const [busy, setBusy] = useState('');
   const [bulkBusy, setBulkBusy] = useState('');
   const [installOpen, setInstallOpen] = useState(false);
@@ -185,7 +189,12 @@ export default function NativeResourcesPanel() {
         <Tabs
           className="toolkit-native-resource-tabs"
           activeKey={activeKind}
-          onChange={(value) => setActiveKind(value as ResourceTab)}
+          onChange={(value) => {
+            setActiveKind(value as ResourceTab);
+            const url = new URL(window.location.href);
+            url.searchParams.set('resource', value);
+            window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+          }}
           items={[
             ...RESOURCE_KINDS.map((kind) => ({
               key: kind,

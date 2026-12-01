@@ -4,7 +4,7 @@ package accountactivity
 //
 // 实现 Executor 接口，直接分派三个 builtin handler：
 //   - qoder-daily-checkin     → Qoder / Qoder CN 每日签到
-//   - workbuddy-daily-checkin → WorkBuddy / CodeBuddy 每日签到
+//   - workbuddy-daily-checkin → WorkBuddy CN 内置签到（CodeBuddy CN 已插件化）
 //   - zcode-plan-claim        → ZCode 活动套餐领取（仅 3007 兜底触发阿里云验证码）
 
 import (
@@ -24,7 +24,8 @@ type NativeExecutorOptions struct {
 	// HostHomeDir 覆盖宿主 HOME（读 umid-cache.json / 安装应用版本等）。
 	HostHomeDir string
 	// Catalog 提供 Provider/Action 元数据；为空时回退 BuiltinCatalog()。
-	Catalog *Catalog
+	Catalog        *Catalog
+	PluginExecutor Executor
 	// EgressResolver 是账号出口解析器，必须由组合根注入；为空时账号出口
 	// 解析 fail-closed（account_egress_unavailable:resolver_missing）。
 	EgressResolver *agyegress.Resolver
@@ -87,6 +88,20 @@ func (e *NativeExecutor) Execute(ctx context.Context, request ExecutionRequest) 
 	actionID := strings.ToLower(strings.TrimSpace(request.ActionID))
 
 	action, foundAction := e.catalog.Find(provider, actionID)
+	if foundAction && action.PluginID != "" {
+		if e.options.PluginExecutor == nil {
+			return nil, ErrExecutorUnavailable
+		}
+		result, err := e.options.PluginExecutor.Execute(ctx, request)
+		if err == nil && e.options.OnClaimed != nil && !request.DryRun && !action.ReadOnly {
+			e.options.OnClaimed(ctx, provider, accountRef, result)
+		}
+		return result, err
+	}
+	// No legacy fallback for migrated CodeBuddy CN actions, including old aliases.
+	if provider == "codebuddycn" {
+		return failureResult(Target{Provider: provider, AccountRef: accountRef}, actionID, "activity_action_unavailable"), nil
+	}
 	handler := strings.ToLower(strings.TrimSpace(action.Handler))
 	resolvedActionID := action.ID
 	if resolvedActionID == "" {

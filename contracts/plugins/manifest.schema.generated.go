@@ -94,7 +94,8 @@ const ManifestSchemaJSON = `{
           "items": { "type": "string", "maxLength": 128, "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
         },
         "installers": { "type": "boolean" },
-        "translationEndpoint": { "type": "boolean" }
+        "translationEndpoint": { "type": "boolean" },
+        "accountRequest": { "type": "boolean" }
       }
     },
     "service": {

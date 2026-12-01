@@ -1,5 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 export * from './wire.generated';
+export * from './account-activity';
+import type { AccountActivityAccount } from './account-activity';
 
 export interface ContributionScope { providers?: string[]; hosts?: string[]; models?: string[]; }
 export interface Contribution { id: string; capability: string; version: number; order?: number; failurePolicy?: 'deny' | 'delegate'; scope?: ContributionScope; }
@@ -9,11 +11,27 @@ export interface Manifest {
   contributes: Contribution[]; requires?: { name: string; versionRange: string }[];
   provides?: { name: string; version: string }[];
   configSchema?: object; secretsSchema?: object; stateSchemaVersion?: number;
-  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean };
+  permissions?: { network: string[]; filesystem: {read:string[];write:string[]}; secrets:string[]; environment?:string[]; installers?:boolean; translationEndpoint?:boolean; accountRequest?:boolean };
 }
+/** scheduled.task v1: one contribution exposes one executable task. */
+export type ScheduledTaskParam = {
+  key: string; label: string; description?: string; required?: boolean;
+} & ({ type: 'string' | 'boolean' } | { type: 'enum'; options: Array<{value: string; label: string; description?: string}> });
+export interface ScheduledTaskDescriptor {
+  schemaVersion: 1; label: string; description?: string; timeoutMs?: number; params?: ScheduledTaskParam[];
+}
+export type ScheduledTaskInvocation = { schemaVersion: 1; kind: 'describe' } | {
+  schemaVersion: 1; kind: 'run'; taskId: string; runId: string; trigger: 'manual' | 'schedule';
+  scheduledAt?: number; startedAt: number; params: Record<string, string | boolean>;
+};
+export type ScheduledTaskResult = { schemaVersion: 1; status: 'ok' | 'error' | 'skipped'; summary?: string; error?: string };
+export type ScheduledTaskHandler = (value: ScheduledTaskInvocation, context: InvocationContext) =>
+  ScheduledTaskDescriptor | ScheduledTaskResult | Promise<ScheduledTaskDescriptor | ScheduledTaskResult>;
 export interface InvocationContext {
   invocationId: string; instanceId: string; generation: number; deadline: number; signal: AbortSignal;
   payload: Uint8Array;
+  /** account.activity only: bound to the current account and invocation. */
+  account?: AccountActivityAccount;
   /** 仅 gateway.attempt：让网关执行本次尝试（或内层中间件），在提交点返回摘要；至多调用一次。 */
   next?: (value?: unknown) => Promise<AttemptSummary>;
   /** translation.provider 流式翻译专用。必须按上游顺序 await；禁止伪造增量。 */
@@ -37,7 +55,7 @@ export interface AttemptSummary {
 export type ContributionHandler = (value: unknown, context: InvocationContext) => unknown | Promise<unknown>;
 export interface PluginHostService {
   /** 为清单中声明的贡献项注册 handler；随插件卸载自动注销。 */
-  register(contributionId: string, handler: ContributionHandler): () => Promise<void>;
+  register<T = unknown>(contributionId: string, handler: (value: T, context: InvocationContext) => unknown | Promise<unknown>): () => Promise<void>;
   /** 提供清单 provides 中声明过的服务；依赖它的插件按 Cordis inject 等待。 */
   provide(name: string, value: unknown): () => void;
   instance(): Readonly<{ instanceId: string; pluginId: string; generation: number }>;

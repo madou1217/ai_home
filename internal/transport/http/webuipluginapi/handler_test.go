@@ -226,8 +226,19 @@ func TestWebUIPluginAPIDoctorInvokePricingAndAccounts(t *testing.T) {
 	if status != http.StatusOK || doc["healthy"] != true || doc["revision"] != float64(7) {
 		t.Fatalf("doctor 响应异常: %d %+v", status, doc)
 	}
-	if auditList, _ := doc["audit"].([]any); len(auditList) != 1 {
-		t.Fatalf("doctor 应包含 1 条审计记录，实际 %+v", doc["audit"])
+	auditList, _ := doc["audit"].([]any)
+	if len(auditList) < 1 {
+		t.Fatalf("doctor 至少应包含显式 trust 审计记录，实际 %+v", doc["audit"])
+	}
+	trustAudit := false
+	for _, item := range auditList {
+		if record, ok := item.(map[string]any); ok && record["event"] == "trust" {
+			trustAudit = true
+			break
+		}
+	}
+	if !trustAudit {
+		t.Fatalf("doctor 审计记录缺少 trust 事件，实际 %+v", doc["audit"])
 	}
 	if doc["pricing"] == nil {
 		t.Fatalf("doctor 应包含 pricing 字段: %+v", doc)

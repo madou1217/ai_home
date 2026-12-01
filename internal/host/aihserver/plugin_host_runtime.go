@@ -138,12 +138,13 @@ func newLocalPluginControlHandler(
 		return nil
 	}
 	handler, err := plugincontrolapi.NewHandler(plugincontrolapi.Dependencies{
-		Authorizer: authorizer,
-		Installer:  installer,
-		AIHomeDir:  aiHomeDir,
-		Committer:  store,
-		Operator:   operator,
-		OnAudit:    hostService.Audit,
+		Authorizer:     authorizer,
+		Installer:      installer,
+		AIHomeDir:      aiHomeDir,
+		Committer:      store,
+		Operator:       operator,
+		OnAudit:        hostService.Audit,
+		RuntimeVersion: func() string { return pluginhost.ResolveNodeVersion(os.LookupEnv) },
 	})
 	if err != nil {
 		return nil

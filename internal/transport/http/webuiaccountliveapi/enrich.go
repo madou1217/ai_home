@@ -22,6 +22,8 @@ var builtinActivityCatalog = accountactivity.BuiltinCatalog()
 
 type activityActionView struct {
 	ID                 string `json:"id"`
+	PluginID           string `json:"pluginId,omitempty"`
+	ReadOnly           bool   `json:"readOnly,omitempty"`
 	Label              string `json:"label"`
 	Description        string `json:"description"`
 	Schedulable        bool   `json:"schedulable"`
@@ -56,6 +58,11 @@ func (hub *Hub) enrichExtras(ctx context.Context, rows []webuiaccountsapi.Row) {
 	}
 
 	activityCache := make(map[string][]any, 8)
+	catalog := hub.activityCatalog
+	if catalog == nil {
+		catalog = builtinActivityCatalog
+	}
+	catalog = catalog.Snapshot()
 	for index := range rows {
 		row := &rows[index]
 		ref := strings.TrimSpace(row.AccountRef)
@@ -67,7 +74,7 @@ func (hub *Hub) enrichExtras(ctx context.Context, rows []webuiaccountsapi.Row) {
 
 		actions, cached := activityCache[provider]
 		if !cached {
-			actions = buildActivityActionViews(provider)
+			actions = buildActivityActionViewsFrom(catalog, provider)
 			activityCache[provider] = actions
 		}
 		row.ActivityActions = actions
@@ -107,7 +114,11 @@ func (hub *Hub) enrichExtras(ctx context.Context, rows []webuiaccountsapi.Row) {
 }
 
 func buildActivityActionViews(provider string) []any {
-	actions := builtinActivityCatalog.Actions(provider)
+	return buildActivityActionViewsFrom(builtinActivityCatalog, provider)
+}
+
+func buildActivityActionViewsFrom(catalog *accountactivity.Catalog, provider string) []any {
+	actions := catalog.Actions(provider)
 	if len(actions) == 0 {
 		return []any{}
 	}
@@ -115,6 +126,8 @@ func buildActivityActionViews(provider string) []any {
 	for _, action := range actions {
 		view := activityActionView{
 			ID:            action.ID,
+			PluginID:      action.PluginID,
+			ReadOnly:      action.ReadOnly,
 			Label:         action.Label,
 			Description:   action.Description,
 			Schedulable:   action.Schedulable,

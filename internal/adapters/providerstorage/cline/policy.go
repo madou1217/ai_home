@@ -39,10 +39,10 @@ func Policy() accountprojection.Policy {
 		// 会话不属于账号（Node 同口径：宿主 `cline /history` 与 `aih cline` 看到同一批）；
 		// 凭据库 settings/providers.json 与 secrets.json 仍保持账号私有。
 		SharedHostDataRoots: []accountprojection.SharedLink{
-			{Projection: []string{".cline", "data", "sessions"}, Host: []string{".cline", "data", "sessions"}},
-			{Projection: []string{".cline", "data", "db", "sessions.db"}, Host: []string{".cline", "data", "db", "sessions.db"}},
-			{Projection: []string{".cline", "data", "db", "session-search.db"}, Host: []string{".cline", "data", "db", "session-search.db"}},
-			{Projection: []string{".cline", "data", "checkpoint-scratch"}, Host: []string{".cline", "data", "checkpoint-scratch"}},
+			{Projection: providerroot.NativePath(ProviderID, "data", "sessions"), Host: providerroot.NativePath(ProviderID, "data", "sessions")},
+			{Projection: providerroot.NativePath(ProviderID, "data", "db", "sessions.db"), Host: providerroot.NativePath(ProviderID, "data", "db", "sessions.db")},
+			{Projection: providerroot.NativePath(ProviderID, "data", "db", "session-search.db"), Host: providerroot.NativePath(ProviderID, "data", "db", "session-search.db")},
+			{Projection: providerroot.NativePath(ProviderID, "data", "checkpoint-scratch"), Host: providerroot.NativePath(ProviderID, "data", "checkpoint-scratch")},
 		},
 		Env: []accountprojection.EnvBinding{
 			{Key: "CLINE_DIR", Base: accountprojection.EnvBaseProjectionRoot, Path: providerroot.NativeRoot(ProviderID)},

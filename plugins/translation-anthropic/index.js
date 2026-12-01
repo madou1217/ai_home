@@ -57,9 +57,7 @@ async function readComplete(response) {
   if (result.stop_reason && result.stop_reason !== 'end_turn' && result.stop_reason !== 'stop_sequence') return failure('translation_response_invalid',0,true);
   const text = (result.content || []).filter(b=>b.type==='text').map(b=>b.text||'').join('');
   if (!text.trim()) return failure('translation_response_invalid',0,true);
-  const u=result.usage;
-  const valid=n=>Number.isSafeInteger(n)&&n>=0?n:0;
-  return {text,...(u?{usage:{inputTokens:valid(u.input_tokens),outputTokens:valid(u.output_tokens)}}:{})};
+  return {text};
 }
 
 async function translate(value, context) {
@@ -94,18 +92,12 @@ async function translate(value, context) {
       await response.body?.cancel();
       return failure('translation_response_invalid', 0, true);
     }
-    let bytes = 0, usage, complete = false;
+    let bytes = 0, complete = false;
     for await (const data of readSSE(response.body)) {
       const event=JSON.parse(data);
       if (event.type==='error') return failure('translation_plugin_failed',0,true);
       if (event.type==='message_stop') {complete=true;break;}
       if (event.type==='message_start' || event.type==='message_delta') {
-        const u=event.message?.usage || event.usage;
-        if (u) {
-          usage ||= {};
-          if(Number.isSafeInteger(u.input_tokens)&&u.input_tokens>=0) usage.inputTokens=u.input_tokens;
-          if(Number.isSafeInteger(u.output_tokens)&&u.output_tokens>=0) usage.outputTokens=u.output_tokens;
-        }
         const reason=event.delta?.stop_reason;
         if(reason && reason!=='end_turn' && reason!=='stop_sequence') return failure('translation_response_invalid',0,true);
       }
@@ -122,7 +114,7 @@ async function translate(value, context) {
       }
       if (part) await context.emitTranslationDelta(part);
     }
-    return complete && bytes ? { done: true, usage } : failure('translation_response_invalid', 0, true);
+    return complete && bytes ? { done: true } : failure('translation_response_invalid', 0, true);
   } catch (_) {
     return context.signal.aborted ? failure('translation_aborted') : failure('translation_plugin_failed', 0, true);
   }

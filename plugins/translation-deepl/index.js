@@ -6,14 +6,14 @@ const descriptor = { ...baseDescriptor, id: 'plugin-' + baseDescriptor.id, label
 
 function buildRequest(v,c) {
  const target=normalize(v.target,{'zh-Hans':'ZH-HANS','zh-Hant':'ZH-HANT','en':'EN-US','pt':'PT-PT'}).toUpperCase();
- const body={text:[v.text],target_lang:target,show_billed_characters:true,formality:({'formal':'prefer_more','casual':'prefer_less'})[v.formality]||'default'};
+ const body={text:[v.text],target_lang:target,formality:({'formal':'prefer_more','casual':'prefer_less'})[v.formality]||'default'};
  if(!automatic(v.source))body.source_lang=normalize(v.source,{'zh-Hans':'ZH','zh-Hant':'ZH'}).toUpperCase();
  return {url:endpoint(c.endpoint,c.apiKey.endsWith(':fx')?'https://api-free.deepl.com':'https://api.deepl.com','/v2/translate'),headers:{Authorization:'DeepL-Auth-Key '+c.apiKey},body};
 }
 function parseResult(r) {
  if(r?.translations?.length!==1)return null;
- const t=r.translations[0],n=t.billed_characters;
- return {text:t.text,...(Number.isSafeInteger(n)&&n>=0?{usage:{billedCharacters:n}}:{})};
+ const t=r.translations[0];
+ return {text:t.text};
 }
 
 const MAX_OUTPUT = 2 * 1024 * 1024;

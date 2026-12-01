@@ -775,6 +775,29 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         UpdateTrayPositionChecks();
     }
 
+    private void OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
+    {
+        if (string.IsNullOrWhiteSpace(nextHotkey)) return;
+        clipboardShortcut = nextHotkey.Trim();
+        hotKeyWindow.Unregister(ClipboardHotKeyId);
+        clipboardHook.Uninstall();
+        lumenOrbit.GlobalAltVHotKeyActive = false;
+        if (trayOrbitItem is not null)
+        {
+            trayOrbitItem.Text = $"Quick Orbit ({clipboardShortcut})";
+        }
+        if (!clipboardEnabled) return;
+        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
+        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+        else if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out _))
+        {
+            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
+        }
+    }
+
     // The launcher lives in the notification area; no console, no splash,
     // no foreground activation until the user explicitly opens it.
     private void EnsureLauncherTray(bool visible)
@@ -852,29 +875,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         hotKeyWindow.Unregister(LauncherHotKeyId);
         launcherHook.Uninstall();
         launcherWindow.RetireForUpgrade(ExitThread);
-    }
-
-    private void OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
-    {
-        if (string.IsNullOrWhiteSpace(nextHotkey)) return;
-        clipboardShortcut = nextHotkey.Trim();
-        hotKeyWindow.Unregister(ClipboardHotKeyId);
-        clipboardHook.Uninstall();
-        lumenOrbit.GlobalAltVHotKeyActive = false;
-        if (trayOrbitItem is not null)
-        {
-            trayOrbitItem.Text = $"Quick Orbit ({clipboardShortcut})";
-        }
-        if (!clipboardEnabled) return;
-        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
-        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out _))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-        }
-        else if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out _))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-        }
     }
 
     private void EnsureClipboardTrayIcon(bool visible)

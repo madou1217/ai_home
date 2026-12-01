@@ -128,6 +128,8 @@ import { AccountActivityModal } from '@/features/accounts/AccountActivityModal';
 import { canRetryActivityJobAfterInstall, getActivityInstallHint, installActivityClient } from '@/features/accounts/activity-app-install';
 import type { ActivityInstallHint } from '@/features/accounts/activity-app-install';
 import { AccountEgressBadge } from '@/features/egress-upstream/AccountEgressBadge';
+import { AccountFingerprintBadge } from '@/features/accounts/AccountFingerprintBadge';
+import { useAccountFingerprints } from '@/features/accounts/use-account-fingerprints';
 import AccountEgressBulkPicker from '@/features/egress-upstream/AccountEgressBulkPicker';
 import { useAccountEgressSummary } from '@/features/egress-upstream/use-account-egress-summary';
 import {
@@ -269,6 +271,7 @@ export default function Accounts() {
 
   // 账号出口摘要：列表 / 卡片上的出口徽标与「批量设置出口」共用（见 features/egress-upstream）。
   const egressSummary = useAccountEgressSummary();
+  const fingerprints = useAccountFingerprints();
   const [bulkEgressOpen, setBulkEgressOpen] = useState(false);
   const [routingWeightsOpen, setRoutingWeightsOpen] = useState(false);
   // 账号活动（签到 / 领臭鸡蛋）：入口只在声明了该动作的供应商 tab 出现；
@@ -286,6 +289,15 @@ export default function Accounts() {
 
   const renderEgressBadge = (record: Account) => (
     <AccountEgressBadge
+      entry={egressSummary.byAccount.get(getAccountRef(record))}
+      onOpen={() => setRuntimeSettingsAccount(record)}
+    />
+  );
+
+  const renderFingerprintBadge = (record: Account) => (
+    <AccountFingerprintBadge
+      accountRef={getAccountRef(record)}
+      policy={fingerprints.byProvider.get(record.provider)}
       entry={egressSummary.byAccount.get(getAccountRef(record))}
       onOpen={() => setRuntimeSettingsAccount(record)}
     />
@@ -592,7 +604,7 @@ export default function Accounts() {
         return;
       }
       presentRewards([result], action?.label);
-      if (result.status === 'claimed') {
+      if (result.status === 'claimed' || result.status === 'completed') {
         message.success(`${getAccountPrimaryLabel(record)}：${action?.label || '领取'}成功`);
       } else if (result.status === 'error') {
         message.warning(`${getAccountPrimaryLabel(record)}：${result.error || result.message || '领取失败'}`);
@@ -797,6 +809,7 @@ export default function Accounts() {
               {renderAccountVendorTag(record)}
               {renderAccountLoginTypeTag(record)}
               {renderEgressBadge(record)}
+              {renderFingerprintBadge(record)}
               {/* 操作按钮必须保持语义化图标（DesktopOutlined / CodeOutlined），禁止替换为 ProviderIcon，避免与行首厂商主图标混淆 */}
               {appEntries && desktopSupported ? (
                 <Tooltip title={requiresReauth ? '需要重新登录后才能打开 Desktop' : !record.configured ? '账号未配置，完成授权后可打开 Desktop' : runningAccounts.includes(getAccountRef(record)) ? 'Desktop 运行中（点击关闭）' : desktopInstalled ? '打开 Desktop' : '未安装 Desktop，点击后确认安装'}>
@@ -1307,7 +1320,7 @@ export default function Accounts() {
                   drops={tokenDrops}
                 />
               )}
-              renderExtraTags={renderEgressBadge}
+              renderExtraTags={(account) => (<>{renderEgressBadge(account)}{renderFingerprintBadge(account)}</>)}
               getMenuItems={buildAccountMenuItems}
               onMenuClick={handleAccountMenuClick}
               onConfirmSubscription={handleRefreshUsage}

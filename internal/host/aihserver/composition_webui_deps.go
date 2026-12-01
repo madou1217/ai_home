@@ -43,6 +43,8 @@ type webuiDependenciesInputs struct {
 
 	// 鉴权、地址与监控
 	authorizer      interface{ Authorized(*http.Request) bool }
+	codexVersion    func() string
+	claudeVersion   func() string
 	aiHomeDir       string
 	catalog         *providers.Catalog
 	nodeBaseURL     string
@@ -108,6 +110,8 @@ type webuiDependenciesInputs struct {
 func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies {
 	return webuiRouteDependencies{
 		Authorizer:         inputs.authorizer,
+		CodexVersion:       inputs.codexVersion,
+		ClaudeVersion:      inputs.claudeVersion,
 		AIHomeDir:          inputs.aiHomeDir,
 		Catalog:            inputs.catalog,
 		ModelModalities:    inputs.modelModalities,

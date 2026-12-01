@@ -65,6 +65,9 @@ func enumValuesOf(field ParamField, action Action) []string {
 
 // NormalizeParams 按声明归一参数；返回的错误码与 Node 完全同形。
 func NormalizeParams(action Action, raw map[string]any) (map[string]any, string) {
+	if action.PluginID != "" {
+		return normalizePluginParams(action, raw)
+	}
 	if len(action.Params) == 0 {
 		return map[string]any{}, ""
 	}

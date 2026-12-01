@@ -348,7 +348,7 @@ func (handler *Handler) ServeHTTP(
 		session.Context(),
 		upstream,
 		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, firstRequest.Model, route.ModelID().String()),
+		handler.prepareClientFrame(sendFrame, firstRequest.Model, route.ModelID().String(), route.AccountRef().String()),
 	); err != nil {
 		handler.recordTransportFailure(
 			route,
@@ -593,7 +593,7 @@ func (handler *Handler) switchModel(
 		session.Context(),
 		upstream,
 		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel()),
+		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel(), selection.AccountRef().String()),
 	); err != nil {
 		handler.recordTransportFailure(route, selection.CredentialObservation(), err)
 		_ = upstream.CloseNow()
@@ -767,8 +767,8 @@ func parseClientFrame(payload []byte, boundModel ...string) (clientRequestEnvelo
 // prepareClientFrame retains the existing fresh-upstream sanitization policy.
 // Later turns use prepareBoundClientFrame: connection-local response references
 // and same-account encrypted reasoning must survive on that existing peer.
-func (handler *Handler) prepareClientFrame(payload []byte, model string, effectiveModel string) []byte {
-	return codexwire.SanitizeRequestPayload(handler.prepareBoundClientFrame(payload, model, effectiveModel))
+func (handler *Handler) prepareClientFrame(payload []byte, model string, effectiveModel string, accountRef string) []byte {
+	return codexwire.SanitizeRequestPayload(handler.prepareBoundClientFrame(payload, model, effectiveModel, accountRef))
 }
 
 // normalizeClientFrameModel restores the connection-bound model for later turns

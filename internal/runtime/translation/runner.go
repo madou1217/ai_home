@@ -16,33 +16,33 @@ var DefaultHedgeSchedule = []time.Duration{
 
 // StreamEvent 表示翻译执行过程中发向客户端的 SSE 事件。
 type StreamEvent struct {
-	Type                string        `json:"type"`
-	From                string        `json:"from,omitempty"`
-	FromLabel           string        `json:"fromLabel,omitempty"`
-	Detected            string        `json:"detected,omitempty"`
-	DetectedLabel       string        `json:"detectedLabel,omitempty"`
-	DetectionConfidence string        `json:"detectionConfidence,omitempty"`
-	To                  string        `json:"to,omitempty"`
-	ToLabel             string        `json:"toLabel,omitempty"`
-	Model               string        `json:"model,omitempty"`
-	Provider            string        `json:"provider,omitempty"`
-	Attempt             int           `json:"attempt,omitempty"`
-	RouteID             string        `json:"routeId,omitempty"`
-	ModelProvider       string        `json:"modelProvider,omitempty"`
-	Operation           string        `json:"operation,omitempty"`
-	Content             string        `json:"content,omitempty"`
-	OK                  *bool         `json:"ok,omitempty"`
-	Retryable           *bool         `json:"retryable,omitempty"`
-	Code                string        `json:"code,omitempty"`
-	Message             string        `json:"message,omitempty"`
-	Status              int           `json:"status,omitempty"`
-	Route               *Route        `json:"route,omitempty"`
-	Text                string        `json:"text,omitempty"`
-	PartialText         string        `json:"partialText,omitempty"`
-	Usage               *UsageSummary `json:"usage,omitempty"`
-	CacheExpiresAt      int64         `json:"cacheExpiresAt,omitempty"`
-	Cached              bool          `json:"cached,omitempty"`
-	ElapsedMS           int64         `json:"elapsedMs,omitempty"`
+	Type                string `json:"type"`
+	From                string `json:"from,omitempty"`
+	FromLabel           string `json:"fromLabel,omitempty"`
+	Detected            string `json:"detected,omitempty"`
+	DetectedLabel       string `json:"detectedLabel,omitempty"`
+	DetectionConfidence string `json:"detectionConfidence,omitempty"`
+	To                  string `json:"to,omitempty"`
+	ToLabel             string `json:"toLabel,omitempty"`
+	Model               string `json:"model,omitempty"`
+	Provider            string `json:"provider,omitempty"`
+	Attempt             int    `json:"attempt,omitempty"`
+	RouteID             string `json:"routeId,omitempty"`
+	ModelProvider       string `json:"modelProvider,omitempty"`
+	Operation           string `json:"operation,omitempty"`
+	Content             string `json:"content,omitempty"`
+	OK                  *bool  `json:"ok,omitempty"`
+	Retryable           *bool  `json:"retryable,omitempty"`
+	Code                string `json:"code,omitempty"`
+	Message             string `json:"message,omitempty"`
+	Status              int    `json:"status,omitempty"`
+	Route               *Route `json:"route,omitempty"`
+	Text                string `json:"text,omitempty"`
+	PartialText         string `json:"partialText,omitempty"`
+
+	CacheExpiresAt int64 `json:"cacheExpiresAt,omitempty"`
+	Cached         bool  `json:"cached,omitempty"`
+	ElapsedMS      int64 `json:"elapsedMs,omitempty"`
 }
 
 // ExecutionError 描述单条路由或整体链路的失败原因。
@@ -72,10 +72,10 @@ type RunResult struct {
 	Cached         bool
 	OK             bool
 	Text           string
-	Usage          *UsageSummary
-	Error          *ExecutionError
-	Route          *Route
-	Attempts       []AttemptRecord
+
+	Error    *ExecutionError
+	Route    *Route
+	Attempts []AttemptRecord
 }
 
 // PlanEntry 是经过能力过滤与优先级排序后的待执行路由。

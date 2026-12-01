@@ -9,11 +9,22 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
 )
+
+// OverlaySupported reports compiled platform support only, not installation,
+// authorization, or reachability. Both current overlay adapters require
+// platform-specific local daemon or interface semantics.
+func OverlaySupported(transport string) bool {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return false
+	}
+	return transport == "tailscale" || transport == "wireguard"
+}
 
 func overlayEndpoint(c network.Candidate) (netip.AddrPort, error) {
 	a, e := netip.ParseAddrPort(c.Endpoint)

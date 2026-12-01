@@ -38,10 +38,10 @@ func (f *fabricRuntime) connectors() []fabricConnector {
 		switch item.ID {
 		case "network.tailscale.connector":
 			v.Transport = "tailscale"
-			v.AdapterSupported = true
+			v.AdapterSupported = nt.OverlaySupported(v.Transport)
 		case "network.wireguard.connector":
 			v.Transport = "wireguard"
-			v.AdapterSupported = true
+			v.AdapterSupported = nt.OverlaySupported(v.Transport)
 		}
 		result = append(result, v)
 	}

@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -35,7 +34,7 @@ func (t Tailscale) validate(ctx context.Context, c network.Candidate) (Tailscale
 	if c.Transport != "tailscale" || c.Mode != network.TailscaleStream {
 		return empty, zero, network.ErrPathMode
 	}
-	if t.Resolve == nil || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
+	if t.Resolve == nil || !OverlaySupported("tailscale") {
 		return empty, zero, network.ErrPath
 	}
 	a, e := overlayEndpoint(c)

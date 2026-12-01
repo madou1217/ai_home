@@ -73,7 +73,7 @@ func (w WireGuard) Dial(ctx context.Context, c network.Candidate) (net.Conn, net
 	if c.Transport != "wireguard" || c.Mode != network.WireGuard {
 		return nil, none, network.ErrPathMode
 	}
-	if w.Resolve == nil {
+	if w.Resolve == nil || !OverlaySupported("wireguard") {
 		return nil, none, network.ErrPath
 	}
 	a, e := overlayEndpoint(c)

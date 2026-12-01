@@ -129,6 +129,10 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 	defer auditCancel()
 	unresolved, referencedMissing, otherSHAMissing, softDeletedMissing, incompleteAudit := 0, 0, 0, 0, false
 	var firstUnresolved string
+	orphanCandidates, orphanGrace, orphanReferenced, orphanBlocked := 0, 0, 0, 0
+	orphanMetadataLeft := streamManifestSweepFiles
+	var firstOrphanCandidate string
+
 	// Lazily inspect all path references only when an absent target might
 	// otherwise lose its last publication intent. No external paths are read.
 	var refs *streamReferences
@@ -193,6 +197,27 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 				settled = false
 			}
 		}
+		if !found && !missing && ownerState == "matching" {
+			eligibility, err := s.classifyStreamOrphan(auditCtx, root, target, info, owners[digest], &refs, &orphanMetadataLeft)
+			if err != nil {
+				// A reference scan error must not turn into eligibility.
+				// Preserve the intent and continue other non-destructive checks.
+				slog.Warn("clipboard_stream_orphan_audit_failed", "error", err)
+			}
+			switch eligibility {
+			case "candidate":
+				orphanCandidates++
+				if firstOrphanCandidate == "" {
+					firstOrphanCandidate = digest
+				}
+			case "grace":
+				orphanGrace++
+			case "referenced":
+				orphanReferenced++
+			default:
+				orphanBlocked++
+			}
+		}
 		if settled || ownerState != "deferred" {
 			s.manifestProgress.forget(digest)
 		}
@@ -223,7 +248,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		}
 	}
 	if unresolved > 0 {
-		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit, "owner_matching", matchingOwners, "owner_unknown", unknownOwners, "owner_conflict", conflictingOwners, "owner_deferred", deferredOwners)
+		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit, "owner_matching", matchingOwners, "owner_unknown", unknownOwners, "owner_conflict", conflictingOwners, "owner_deferred", deferredOwners, "orphan_candidates", orphanCandidates, "first_orphan_candidate", firstOrphanCandidate, "orphan_grace", orphanGrace, "orphan_referenced", orphanReferenced, "orphan_blocked", orphanBlocked)
 	}
 	return nil
 }

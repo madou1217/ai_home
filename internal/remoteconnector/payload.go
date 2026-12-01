@@ -2,6 +2,8 @@ package remoteconnector
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -96,10 +98,6 @@ func IsPermanent(code string) bool {
 // NormalizeCapabilities converts a name-only declaration into the boolean form
 // used by dispatch. Bools remain authoritative when both are present.
 func NormalizeCapabilities(capabilities Capabilities) Capabilities {
-	if len(capabilities.Names) == 0 {
-		capabilities.Names = capabilities.NamesOrDerived()
-		return capabilities
-	}
 	for _, name := range capabilities.Names {
 		switch name {
 		case CapabilityRemotePTY:
@@ -112,6 +110,8 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 			capabilities.MountWatch = true
 		case CapabilityMountWrite:
 			capabilities.MountWrite = true
+		case CapabilityMountLeaseProtocol:
+			capabilities.MountLeaseProtocol = true
 		case CapabilityRemoteFSMount:
 			capabilities.RemoteFSMount = true
 		case CapabilityRemoteFSRead:
@@ -137,15 +137,68 @@ func NormalizeCapabilities(capabilities Capabilities) Capabilities {
 		}
 	}
 	capabilities.Names = capabilities.NamesOrDerived()
+	if capabilities.MountLeaseProtocol && !slices.Contains(capabilities.Names, CapabilityMountLeaseProtocol) {
+		capabilities.Names = append(capabilities.Names, CapabilityMountLeaseProtocol)
+	}
+	if capabilities.Operations != nil {
+		canonical := true
+		for i, operation := range capabilities.Operations {
+			if operation == "" || strings.TrimSpace(operation) != operation ||
+				(i > 0 && capabilities.Operations[i-1] >= operation) {
+				canonical = false
+				break
+			}
+		}
+		if !canonical {
+			normalized := make([]string, 0, len(capabilities.Operations))
+			seen := make(map[string]struct{}, len(capabilities.Operations))
+			for _, operation := range capabilities.Operations {
+				operation = strings.TrimSpace(operation)
+				if operation == "" {
+					continue
+				}
+				if _, exists := seen[operation]; exists {
+					continue
+				}
+				seen[operation] = struct{}{}
+				normalized = append(normalized, operation)
+			}
+			slices.Sort(normalized)
+			capabilities.Operations = normalized
+		}
+	}
 	return capabilities
 }
 
-// IntersectCapabilities keeps only capabilities both sides declare. The Server
-// uses this to enforce the enrollment grant even when a connector claims more.
+func intersectOperationAllowlist(allowed, declared []string) []string {
+	switch {
+	case allowed == nil && declared == nil:
+		return nil // legacy coarse-grained capability contract
+	case allowed == nil:
+		return slices.Clone(declared)
+	case declared == nil:
+		return slices.Clone(allowed)
+	default:
+		result := make([]string, 0, min(len(allowed), len(declared)))
+		for _, operation := range allowed {
+			if _, found := slices.BinarySearch(declared, operation); found {
+				result = append(result, operation)
+			}
+		}
+		return result
+	}
+}
+
+// IntersectCapabilities keeps only positive features both sides declare.
+// MountLeaseRequired is a server-owned policy: it survives only when the
+// allowed grant requires leases and the connector declares MountLeaseProtocol.
+// An explicit operation allowlist is intersected independently; nil means the
+// older coarse-grained contract.
 func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 	allowed = NormalizeCapabilities(allowed)
 	declared = NormalizeCapabilities(declared)
 	result := Capabilities{
+		Operations:    intersectOperationAllowlist(allowed.Operations, declared.Operations),
 		RemoteFSMount: allowed.RemoteFSMount && declared.RemoteFSMount && allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile && allowed.ListDirectory && declared.ListDirectory,
 		RemoteFSRead:  allowed.RemoteFSRead && declared.RemoteFSRead && allowed.ReadFile && declared.ReadFile,
 		ReadFile:      allowed.ReadFile && declared.ReadFile,
@@ -163,6 +216,8 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 	result.RemotePTY = allowed.RemotePTY && declared.RemotePTY && result.RemoteExec
 	result.MountWatch = allowed.MountWatch && declared.MountWatch && result.RemoteFSMount
 	result.MountWrite = allowed.MountWrite && declared.MountWrite && result.RemoteFSMount
+	result.MountLeaseProtocol = allowed.MountLeaseProtocol && declared.MountLeaseProtocol && result.RemoteFSMount
+	result.MountLeaseRequired = allowed.MountLeaseRequired && result.MountLeaseProtocol && result.RemoteFSMount
 	result.Names = result.NamesOrDerived()
 	return result
 }
@@ -171,6 +226,11 @@ func IntersectCapabilities(allowed, declared Capabilities) Capabilities {
 // one operation. Unknown operations are never allowed.
 func SupportsOperation(capabilities Capabilities, operation string) bool {
 	capabilities = NormalizeCapabilities(capabilities)
+	if capabilities.Operations != nil {
+		if _, allowed := slices.BinarySearch(capabilities.Operations, operation); !allowed {
+			return false
+		}
+	}
 	switch operation {
 	case OperationPTYInspectOwned, OperationPTYOpenOwned, OperationPTYCancelOwned, OperationPTYOpen, OperationPTYOpenIsolated, OperationPTYStatus, OperationPTYLeaseAcquire, OperationPTYLeaseRelease, OperationPTYLeaseStatus, OperationPTYLeaseRead, OperationPTYLeaseInput, OperationPTYLeaseResize, OperationPTYRead, OperationPTYInput, OperationPTYResize, OperationPTYClose:
 		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount

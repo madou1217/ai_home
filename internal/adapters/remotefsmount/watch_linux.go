@@ -51,7 +51,7 @@ func MountExperimentalWatched(ctx context.Context, client Client, writer WriteCl
 			return nil, errors.New("experimental write plane not ready")
 		}
 	}
-	return mount(ctx, client, writer, workspace, mountpoint, status, false)
+	return mount(ctx, client, writer, workspace, mountpoint, status, false, false)
 }
 func (root *node) watchLoop(ctx context.Context, cursor p.MountWatchResult, status *WatchStatus) {
 	reset := func() {
@@ -202,5 +202,5 @@ func MountExperimentalRecovering(ctx context.Context, client WriteClient, worksp
 	if !ready.Ready {
 		return nil, errors.New("experimental write plane not ready")
 	}
-	return mount(ctx, client, client, workspace, mountpoint, status, true)
+	return mount(ctx, client, client, workspace, mountpoint, status, true, false)
 }

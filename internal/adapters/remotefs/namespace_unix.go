@@ -20,7 +20,7 @@ import (
 // authority-local prototype must not be remotely enabled on that basis.
 func (m *Mutator) namespace(r p.MutationRequest, parent *os.Root, name string, parentStillCurrent func() bool) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
-	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, "mutation_outcome_uncertain") }
+	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	info, err := parent.Lstat(name)
 	if err != nil {
 		return reject(rejectionCode(err))
@@ -77,6 +77,9 @@ func (m *Mutator) namespace(r p.MutationRequest, parent *os.Root, name string, p
 		}
 		destName := path.Base(r.Destination)
 		if r.DestinationExpected != nil {
+			if r.ReplaceMode == p.ReplaceRetainedStaged {
+				return reject(p.CodeUnsupportedOperation)
+			}
 			return m.replace(r, parent, name, srcDir, object, sourceCurrent, destRoot, destName, destCurrent)
 		}
 		if _, err := destRoot.Lstat(destName); err == nil {

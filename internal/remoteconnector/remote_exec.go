@@ -5,10 +5,10 @@ import "strings"
 const (
 	CapabilityRemoteExec            = "workspace.remote_exec.experimental.v1"
 	OperationRemoteExecStart        = "workspace.remote_exec.start"
-	OperationRemoteExecStartOwned   = "workspace.remote_exec.start_owned.v1"
-	OperationRemoteExecInspect      = "workspace.remote_exec.inspect.v1"
+	OperationRemoteExecStartOwned   = "workspace.remote_exec.start_owned.v2"
+	OperationRemoteExecInspect      = "workspace.remote_exec.inspect.v2"
 	OperationRemoteExecCancelLaunch = "workspace.remote_exec.cancel_launch.v1"
-	OperationRemoteExecCancelOwned  = "workspace.remote_exec.cancel_owned.v1"
+	OperationRemoteExecCancelOwned  = "workspace.remote_exec.cancel_owned.v2"
 	CodeRemoteExecCancelled         = "remote_exec_cancelled"
 	CodeRemoteExecUnresolved        = "remote_exec_unresolved"
 )
@@ -17,6 +17,8 @@ const (
 // never interpreted as a shell command. Request ID persists across retries.
 type RemoteExecStartRequest struct {
 	AuthorityJournal string   `json:"authorityJournal,omitempty"`
+	ConnectorID      string   `json:"connectorId,omitempty"`
+	RootIdentity     string   `json:"rootIdentity,omitempty"`
 	ID               string   `json:"id"`
 	Executable       string   `json:"executable"`
 	Args             []string `json:"args"`
@@ -39,6 +41,7 @@ const RemoteExecTerminationConfirmed = "termination_confirmed"
 
 // The identity is a non-secret, durable journal instance, not a grant.
 type RemoteExecIdentity struct {
+	ConnectorID  string `json:"connectorId"`
 	Journal      string `json:"journal"`
 	RootIdentity string `json:"rootIdentity"`
 }

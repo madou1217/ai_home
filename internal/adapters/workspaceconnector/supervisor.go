@@ -12,6 +12,10 @@ import (
 // retained only in Config and the existing OnSession persistence hook.
 var errSessionPersistence = errors.New("durable connector session could not be saved")
 
+// Require two default heartbeat intervals before resetting backoff; a
+// handshake that immediately flaps must not keep reconnecting at minimum delay.
+const stableConnectorSession = 30 * time.Second
+
 type SuperviseOptions struct {
 	OnReady     func(Session)
 	OnRetry     func(error, time.Duration)
@@ -33,7 +37,7 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		config.watchLifetime = &watchLifetime{}
 		defer config.watchLifetime.Close()
 	}
-	if config.EnableRemotePTY {
+	if config.EnableRemotePTY || config.WSLDistribution != "" {
 		config.ptyLifetime = newPTYPlane(config.RequireRemoteExecSandbox)
 		defer config.ptyLifetime.Close()
 	}
@@ -41,8 +45,11 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 	if minDelay <= 0 {
 		minDelay = 250 * time.Millisecond
 	}
-	if maxDelay < minDelay {
+	if maxDelay <= 0 {
 		maxDelay = 10 * time.Second
+	}
+	if maxDelay < minDelay {
+		maxDelay = minDelay
 	}
 	delay := minDelay
 	established := config.WorkspaceID != ""
@@ -78,12 +85,21 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 			established = true
 			config.EnrollmentToken = ""
 			config.ResumeEnrollment = false
-			delay = minDelay
 			if options.OnReady != nil {
 				options.OnReady(sess)
 			}
+			connectedAt := time.Now()
 			err = c.Serve(ctx)
-			c.Close()
+			if closeErr := c.Close(); closeErr != nil {
+				// Never admit a new mount generation with an unresolved old one.
+				return errors.Join(err, closeErr)
+			}
+			if time.Since(connectedAt) >= stableConnectorSession {
+				delay = minDelay
+			}
+		} else if errors.Is(err, errWSLRetirementUnconfirmed) {
+			// A failed Dial has no successfully returned connector to retry.
+			return err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -101,9 +117,10 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 			return ctx.Err()
 		case <-timer.C:
 		}
-		delay *= 2
-		if delay > maxDelay {
+		if delay > maxDelay/2 {
 			delay = maxDelay
+		} else {
+			delay *= 2
 		}
 	}
 }

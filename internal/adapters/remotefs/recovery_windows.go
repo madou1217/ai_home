@@ -48,7 +48,13 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int,
 		out.Status = "parent_changed"
 		return out
 	}
-	md, e := winLookupAt(parent.parent, path.Base(name))
+	base := path.Base(name)
+	current := func(expected p.MountMetadata) bool {
+		latest, err := winLookupAt(parent.parent, base)
+		pinned, _, parentErr := winMeta(parent.parent)
+		return err == nil && latest == expected && parentErr == nil && pinned.Identity == parentIdentity && m.rootValid()
+	}
+	md, e := winLookupAt(parent.parent, base)
 	if errors.Is(e, fs.ErrNotExist) {
 		out.Status = "missing"
 		return out
@@ -72,6 +78,9 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int,
 				out.Status = "access_time_unavailable"
 			}
 		}
+		if !current(md) {
+			out.Status = "changed"
+		}
 		return out
 	}
 	if md.Kind != "file" {
@@ -84,8 +93,8 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int,
 		return out
 	}
 	defer f.Close()
-	before, _, e := winMeta(f)
-	if e != nil || before != md {
+	before, links, e := winMeta(f)
+	if e != nil || links != 1 || before != md {
 		out.Status = "changed"
 		return out
 	}
@@ -95,8 +104,9 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int,
 		out.Status = "unavailable"
 		return out
 	}
-	after, _, e := winMeta(f)
-	if e != nil || after != before {
+	after, afterLinks, e := winMeta(f)
+	closeErr := f.Close()
+	if e != nil || after != before || afterLinks != 1 || closeErr != nil || !current(md) {
 		out.Status = "changed"
 		return out
 	}

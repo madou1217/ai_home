@@ -30,6 +30,14 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")
 	}
+	// Older persisted ownership records predate explicit connector/root
+	// fields. They remain cancellable by their journal identity, but every
+	// newly admitted launch carries and validates both identities.
+	if r.ConnectorID != "" {
+		if err := e.validateAuthorityScope(r); err != nil {
+			return out, err
+		}
+	}
 	seal, sealed, err := e.log.ExecTermination(ctx, r.ID, r)
 	if err != nil {
 		return out, execJournalError(err)

@@ -20,19 +20,23 @@ function buildGoCLIPlan(options = {}) {
   const arch = options.arch || process.arch;
   const goos = GOOS_BY_PLATFORM[platform];
   const goarch = GOARCH_BY_ARCH[arch];
-  if (!goos || !goarch) {
-    throw new Error(`unsupported Go CLI target: ${platform}-${arch}`);
-  }
-  const directory = path.join(repositoryRoot, 'bin', 'native', `${platform}-${arch}`);
+  if (!goos || !goarch) throw new Error('unsupported Go CLI target: ' + platform + '-' + arch);
+  const directory = path.join(repositoryRoot, 'bin', 'native', platform + '-' + arch);
   const output = path.join(directory, platform === 'win32' ? 'aih-go.exe' : 'aih-go');
   const revision = options.desktopRevision || String(Date.now());
-  const version = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8")).version;
-  const temporaryOutput = `${output}.build-${process.pid}`;
+  const version = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')).version;
+  const temporaryOutput = output + '.build-' + process.pid;
+  const wslHelpers = platform === 'win32' ? ['amd64', 'arm64'].map((helperArch) => {
+    const helperOutput = path.join(directory, 'aih-wsl-mount-linux-' + helperArch);
+    const helperTemporary = helperOutput + '.build-' + process.pid;
+    return {
+      arch: helperArch, output: helperOutput, temporaryOutput: helperTemporary,
+      args: ['build', '-trimpath', '-ldflags', '-s -w', '-o', helperTemporary, './cmd/aih-remotefs'],
+      env: { ...(options.baseEnv || process.env), GOOS: 'linux', GOARCH: helperArch, CGO_ENABLED: '0' }
+    };
+  }) : [];
   return {
-    repositoryRoot,
-    output,
-    temporaryOutput,
-    // 与 aih-server 一致：发布用二进制一律 strip（-s -w）。
+    repositoryRoot, target: platform + '-' + arch, output, temporaryOutput, wslHelpers,
     args: ['build', '-trimpath', '-ldflags', '-s -w -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedRevision=' + revision + ' -X github.com/madou1217/ai_home/internal/runtime/desktopversion.EmbeddedVersion=' + version, '-o', temporaryOutput, './cmd/aih'],
     env: { ...(options.baseEnv || process.env), GOOS: goos, GOARCH: goarch, CGO_ENABLED: '0' }
   };
@@ -41,19 +45,23 @@ function buildGoCLIPlan(options = {}) {
 function buildGoCLI(options = {}) {
   const plan = buildGoCLIPlan(options);
   fs.mkdirSync(path.dirname(plan.output), { recursive: true });
-  const result = spawnSync('go', plan.args, {
-    cwd: plan.repositoryRoot,
-    env: plan.env,
-    stdio: options.stdio || 'inherit'
-  });
-  if (result.error || result.status !== 0) {
-    fs.rmSync(plan.temporaryOutput, { force: true });
+  const temporaryOutputs = [plan.temporaryOutput, ...plan.wslHelpers.map((item) => item.temporaryOutput)];
+  const runGoBuild = (args, env) => {
+    const result = spawnSync('go', args, { cwd: plan.repositoryRoot, env, stdio: options.stdio || 'inherit' });
     if (result.error) throw result.error;
-    throw new Error(`go build exited with ${result.status}`);
+    if (result.status !== 0) throw new Error('go build exited with ' + result.status);
+  };
+  try {
+    runGoBuild(plan.args, plan.env);
+    for (const helper of plan.wslHelpers) runGoBuild(helper.args, helper.env);
+    fs.renameSync(plan.temporaryOutput, plan.output);
+    for (const helper of plan.wslHelpers) fs.renameSync(helper.temporaryOutput, helper.output);
+  } catch (error) {
+    for (const temporary of temporaryOutputs) fs.rmSync(temporary, { force: true });
+    throw error;
   }
-  fs.renameSync(plan.temporaryOutput, plan.output);
   buildManPage(plan.repositoryRoot);
-  return { output: plan.output, target: `${options.platform || process.platform}-${options.arch || process.arch}` };
+  return { output: plan.output, target: plan.target, wslHelpers: plan.wslHelpers.map((item) => ({ arch: item.arch, output: item.output })) };
 }
 
 // buildManPage 把命令手册生成为发布产物 dist/man/index.html。

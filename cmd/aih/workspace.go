@@ -14,9 +14,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/remotefs"
 	connectorclient "github.com/madou1217/ai_home/internal/adapters/workspaceconnector"
 	connectorapi "github.com/madou1217/ai_home/internal/adapters/workspaceconnectorapi"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/wslhost"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 )
 
@@ -40,6 +42,10 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 		return true, runWorkspaceNative(ctx, arguments[2:], runtime)
 	case "recovery":
 		return true, runWorkspaceRecovery(ctx, arguments[2:], runtime)
+	case "storage":
+		return true, runWorkspaceStorage(arguments[2:], runtime)
+	case "wsl":
+		return true, runWorkspaceWSL(ctx, arguments[2:], runtime)
 	case "connect", "ls", "list", "revoke", "enroll", "status", "approvals":
 	case "__job-runner":
 		if len(arguments) < 3 || strings.TrimSpace(arguments[2]) == "" {
@@ -90,9 +96,13 @@ type workspaceOptions struct {
 	noReconnect bool
 	noCommand   bool
 
-	native      bool
-	isolatedPTY bool
-	stateDir    string
+	native                bool
+	isolatedPTY           bool
+	stateDir              string
+	wslDistribution       string
+	wslWorkspaceRootLinux string
+	wslStateDirLinux      string
+	wslSupervisorRoot     string
 
 	help bool
 }
@@ -134,6 +144,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 				options.approval = strings.ToLower(value)
 			case "--state-dir":
 				options.stateDir = value
+			case "--wsl-distribution":
+				options.wslDistribution = value
 			default:
 				return workspaceOptions{}, nil, fmt.Errorf("unknown option: %s", name)
 			}
@@ -208,8 +220,8 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	if err != nil {
 		return errors.New("workspace root is invalid")
 	}
-	if options.isolatedPTY && (!options.native || options.noCommand || (goruntime.GOOS != "darwin" && goruntime.GOOS != "linux")) {
-		return errors.New("--isolated-pty requires native command execution on macOS or Linux")
+	if options.isolatedPTY && (!options.native || options.noCommand) {
+		return errors.New("--isolated-pty requires native command execution")
 	}
 	if options.native {
 		if options.root == "" || (options.approval != "" && options.approval != "all") {
@@ -223,6 +235,11 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		if err != nil {
 			return err
 		}
+		storage, err := remotefs.InspectNativeStorage(absoluteRoot, options.stateDir)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] native storage runtime=%s backend=%s filesystem=%s\n", storage.Runtime, storage.Backend, storage.Filesystem)
 	} else if options.stateDir != "" {
 		return errors.New("--state-dir requires --native")
 	}
@@ -243,9 +260,39 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 	workspaceID := ""
 	connectorID := ""
 	if token == "" {
-		if saved, found := sessions.FindMode(profileID, endpoint, absoluteRoot, options.native, options.stateDir); found {
+		if saved, found := sessions.FindModeWSL(profileID, endpoint, absoluteRoot, options.native, options.stateDir, options.wslDistribution); found {
 			token, workspaceID, connectorID = saved.Token, saved.WorkspaceID, saved.ConnectorID
+			if options.wslDistribution == "" {
+				options.wslDistribution = saved.WSLDistribution
+			}
 		}
+	}
+	isolatedPTYHostSupported := goruntime.GOOS == "darwin" || goruntime.GOOS == "linux" ||
+		(goruntime.GOOS == "windows" && strings.TrimSpace(options.wslDistribution) != "")
+	if options.isolatedPTY && !isolatedPTYHostSupported {
+		return errors.New("--isolated-pty requires macOS/Linux or Windows with --wsl-distribution")
+	}
+	if options.wslDistribution != "" {
+		if goruntime.GOOS != "windows" || !options.native || options.noCommand {
+			return errors.New("--wsl-distribution requires a Windows native connector with command execution enabled")
+		}
+		info, inspectErr := wslhost.InspectWorkspace(connectCtx, options.wslDistribution, absoluteRoot, options.stateDir)
+		if inspectErr != nil {
+			return fmt.Errorf("WSL2 preflight failed: %w", inspectErr)
+		}
+		if !info.ExecutionReady || !info.DrvFSVerified || !info.WorkspaceBindProbe {
+			return errors.New("selected WSL distribution does not satisfy the isolated execution preflight")
+		}
+		if !info.ExecutionBoundaryReady {
+			return errors.New("selected WSL distribution cannot grant RemoteExec: " + info.ExecutionBoundaryBlocker)
+		}
+		options.wslWorkspaceRootLinux = info.WorkspaceRootLinux
+		options.wslStateDirLinux = info.StateDirLinux
+		options.wslSupervisorRoot, err = wslhost.Prepare(connectCtx, options.wslDistribution)
+		if err != nil {
+			return fmt.Errorf("prepare WSL ext4 supervisor state: %w", err)
+		}
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] WSL2 backend distribution=%s workspace=%s filesystem=%s supervisor=%s\n", options.wslDistribution, options.wslWorkspaceRootLinux, info.WorkspaceFilesystem, options.wslSupervisorRoot)
 	}
 	enrollmentToken := ""
 	resumeEnrollment := false
@@ -283,14 +330,19 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		DisableCommand: options.noCommand,
 
 		ExperimentalWriteStateDir: options.stateDir,
-		EnableRemoteWatch:         options.native, EnableRemoteExec: options.native && !options.noCommand && goruntime.GOOS != "windows", RequireRemoteExecSandbox: options.native && !options.noCommand && goruntime.GOOS != "windows", EnableBinaryRead: options.native, EnableRemotePTY: options.isolatedPTY,
+		EnableRemoteWatch:         options.native,
+		EnableRemoteExec:          options.native && !options.noCommand && (goruntime.GOOS != "windows" || options.wslDistribution != ""),
+		RequireRemoteExecSandbox:  options.native && !options.noCommand && (goruntime.GOOS != "windows" || options.wslDistribution != ""),
+		EnableBinaryRead:          options.native, EnableRemotePTY: options.isolatedPTY,
+		WSLDistribution: options.wslDistribution, WSLWorkspaceRootLinux: options.wslWorkspaceRootLinux,
+		WSLStateDirLinux: options.wslStateDirLinux, WSLSupervisorRoot: options.wslSupervisorRoot,
 
 		OnSession: func(session connectorclient.Session) error {
 			return sessions.Save(workspaceSession{
 				ServerProfileID: profileID, Endpoint: endpoint, Root: absoluteRoot,
 				Label: session.Label, WorkspaceID: session.WorkspaceID,
 				ConnectorID: session.ConnectorID, Token: session.SessionToken,
-				UpdatedAt: time.Now().UnixMilli(), Native: options.native, StateDir: options.stateDir,
+				UpdatedAt: time.Now().UnixMilli(), Native: options.native, StateDir: options.stateDir, WSLDistribution: options.wslDistribution,
 			})
 		},
 	}
@@ -476,7 +528,7 @@ func writeWorkspaceJSON(runtime commandRuntime, payload any) error {
 
 func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--approval=destructive|never|all]")
+	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
 	_, _ = fmt.Fprintln(output, "  aih workspace ls [--server <profile>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")
@@ -485,6 +537,9 @@ func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih workspace watch --help  (JSON cursor stream, rescan on reset)")
 	_, _ = fmt.Fprintln(output, "  aih workspace native --help  (explicit AWS native AGY session)")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll --native; connect --native --root DIR --state-dir PRIVATE_DIR --code CODE [--isolated-pty]")
+	_, _ = fmt.Fprintln(output, "  Windows WSL2 RemoteExec/RemotePTY: connect --native --root DIR --state-dir PRIVATE_DIR --wsl-distribution Ubuntu --isolated-pty --code CODE")
+	_, _ = fmt.Fprintln(output, "  aih workspace storage --root DIR --state-dir PRIVATE_DIR  (local native storage preflight; WSL2/DrvFS detection)")
+	writeWorkspaceWSLUsage(output)
 	_, _ = fmt.Fprintln(output, "  aih workspace recovery --help  (local offline uncertain-mutation recovery)")
 	_, _ = fmt.Fprintln(output, "说明:")
 	_, _ = fmt.Fprintln(output, "  connect 只暴露显式选中的本地目录；不启动任何 Provider、模型或 Agent。")

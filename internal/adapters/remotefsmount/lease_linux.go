@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"sync"
 	"time"
 
@@ -16,11 +18,18 @@ import (
 
 // Managed native mounts require a lease-aware authority. Compatibility
 // experimental entry points remain available for explicit legacy probes.
+type mountAuthorityInspector interface {
+	InspectAuthority(context.Context, string) (p.AuthorityView, error)
+}
+
 type leasedClient struct {
 	client           WriteClient
 	workspace, root  string
+	connectorID      string
 	mu               sync.Mutex
 	lease, requestID string
+	terminalErr      error
+	cancel           context.CancelFunc
 	closed           bool
 	lookupBatch      bool
 	batcher          *lookupBatcher
@@ -29,28 +38,86 @@ type leasedClient struct {
 }
 
 func (l *leasedClient) acquire(ctx context.Context) (string, error) {
+	// Serialize lease opens for this mount. The request is idempotent, but
+	// one in-flight admission avoids a late duplicate recreating a lease
+	// after a concurrent close has already retired it.
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.closed {
+		l.mu.Unlock()
 		return "", errors.New("mount lease client closed")
 	}
+	if l.terminalErr != nil {
+		err := l.terminalErr
+		l.mu.Unlock()
+		return "", err
+	}
 	if l.lease != "" {
-		return l.lease, nil
+		id := l.lease
+		l.mu.Unlock()
+		return id, nil
 	}
 	if l.requestID == "" {
 		l.requestID = uuid.NewString()
 	}
+	requestID := l.requestID
+	connectorID, root := l.connectorID, l.root
+
 	var result p.MountLeaseResult
-	if err := l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseOpen, p.MountLeaseOpenRequest{RequestID: l.requestID, RootIdentity: l.root, Writable: true}, &result); err != nil {
+	err := l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseOpen, p.MountLeaseOpenRequest{
+		RequestID: requestID, ConnectorID: connectorID, RootIdentity: root, Writable: true,
+	}, &result)
+	if err != nil {
+		code := p.ErrorCode(err)
+		// The authority explicitly rejected a retired admission UUID. A
+		// subsequent attempt needs a new UUID, not a replay of the old one.
+		// On ambiguous transport errors retain the original UUID.
+		if code == p.CodeMountLeaseExpired {
+			l.requestID = ""
+		}
+		if code == p.CodeStaleHandle || p.IsPermanent(code) {
+			l.terminalErr = err
+			lease := l.lease
+			l.lease = ""
+			l.requestID = ""
+			l.lookupBatch = false
+			l.conditionalRead = false
+			if l.cache != nil {
+				l.cache.clear()
+			}
+			cancel := l.cancel
+			l.mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			l.closeLease(lease)
+			return "", err
+		}
+		l.mu.Unlock()
 		return "", err
 	}
-	if result.Lease == "" || result.RootIdentity != l.root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS {
-		return "", errors.New("invalid mount lease response")
+	if result.Lease == "" || result.ConnectorID != connectorID || result.RootIdentity != root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS {
+		err = errors.New("invalid mount lease response")
+		l.terminalErr = err
+		l.requestID = ""
+		l.lookupBatch = false
+		l.conditionalRead = false
+		if l.cache != nil {
+			l.cache.clear()
+		}
+		cancel := l.cancel
+		l.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		l.closeLease(result.Lease)
+		return "", err
 	}
 	l.lease = result.Lease
 	l.lookupBatch = result.LookupBatch
 	l.conditionalRead = result.ConditionalRead
-	return l.lease, nil
+	id := l.lease
+	l.mu.Unlock()
+	return id, nil
 }
 func (l *leasedClient) forget(id string) {
 	l.mu.Lock()
@@ -102,7 +169,7 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	for {
 		id, e := l.acquire(ctx)
 		if e != nil {
-			if p.ErrorCode(e) == p.CodeMountNotDispatched && wait() {
+			if retryableLeaseOpen(e) && wait() {
 				continue
 			}
 			return e
@@ -192,18 +259,34 @@ func (l *leasedClient) renew(ctx context.Context) {
 			return
 		case <-tick.C:
 			budget, cancel := context.WithTimeout(ctx, 5*time.Second)
-			id, err := l.acquire(budget)
+			id, err := l.acquireRecovering(budget)
 			if err == nil {
 				var result p.MountLeaseResult
 				err = l.client.MountRead(budget, l.workspace, p.OperationMountLeaseRenew, p.MountLeaseRef{Lease: id}, &result)
-				if p.ErrorCode(err) == p.CodeMountLeaseExpired || (err == nil && (result.Lease != id || result.RootIdentity != l.root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS)) {
+				code := p.ErrorCode(err)
+				switch {
+				case code == p.CodeMountLeaseExpired:
 					l.forget(id)
+				case err != nil && (code == p.CodeStaleHandle || p.IsPermanent(code)):
+					l.failTerminal(err)
+				case err == nil && (result.Lease != id || result.ConnectorID != l.connectorID || result.RootIdentity != l.root || !result.Writable || result.TTLMS != p.MountLeaseTTLMS):
+					l.failTerminal(errors.New("invalid mount lease renewal response"))
 				}
 			}
 			cancel()
 		}
 	}
 }
+func (l *leasedClient) closeLease(id string) {
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var result p.MountLeaseCloseResult
+	_ = l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseClose, p.MountLeaseRef{Lease: id}, &result)
+}
+
 func (l *leasedClient) close() {
 	l.mu.Lock()
 	l.closed = true
@@ -216,10 +299,7 @@ func (l *leasedClient) close() {
 	if id == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var result p.MountLeaseCloseResult
-	_ = l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseClose, p.MountLeaseRef{Lease: id}, &result)
+	l.closeLease(id)
 	// If transport is unavailable or active operations are draining, the
 	// independent authority expiry still reaps this lease's handles.
 }
@@ -227,17 +307,57 @@ func (l *leasedClient) close() {
 // ManagedWatch exposes only a watch poll on the same root-bound lease as
 // the FUSE mount. It contains no management token or general RPC method.
 type ManagedWatch struct {
+	ConnectorID  string
 	RootIdentity string
+	Done         <-chan struct{}
+	Closed       <-chan struct{}
 	Poll         func(context.Context, p.MountWatchRequest) (p.MountWatchResult, error)
 }
 
 func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, error) {
-	server, _, err := MountManagedWithWatch(ctx, client, workspace, mountpoint, status)
-	return server, err
+	server, endpoint, err := MountManagedWithWatch(ctx, client, workspace, mountpoint, status)
+	if err != nil {
+		return nil, err
+	}
+	// This compatibility entry point has no NativeWorkspace supervisor to
+	// observe endpoint.Done. Unmount directly on terminal authority loss.
+	go func() {
+		<-endpoint.Done
+		_ = server.Unmount()
+	}()
+	return server, nil
 }
 func MountManagedWithWatch(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, ManagedWatch, error) {
+	return mountManagedWithWatch(ctx, client, workspace, mountpoint, status, false)
+}
+
+// MountManagedExecutionWithWatch is reserved for the WSL sandbox bridge.
+// The authority-backed FUSE view is executable only inside the mandatory
+// Bubblewrap namespace; ordinary managed mounts remain noexec.
+func MountManagedExecutionWithWatch(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, ManagedWatch, error) {
+	return mountManagedWithWatch(ctx, client, workspace, mountpoint, status, true)
+}
+
+func mountManagedWithWatch(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus, allowExec bool) (*fuse.Server, ManagedWatch, error) {
 	if client == nil || status == nil {
 		return nil, ManagedWatch{}, errors.New("managed write client and watch status required")
+	}
+	inspector, ok := client.(mountAuthorityInspector)
+	if !ok {
+		return nil, ManagedWatch{}, errors.New("managed mount requires live connector identity inspection")
+	}
+	authority, err := inspector.InspectAuthority(ctx, workspace)
+	if err != nil {
+		return nil, ManagedWatch{}, err
+	}
+	if authority.WorkspaceID != workspace || authority.ConnectorID == "" || authority.SessionID == "" {
+		return nil, ManagedWatch{}, errors.New("invalid live connector identity")
+	}
+	if !authority.Capabilities.MountLeaseProtocol || !authority.Capabilities.MountLeaseRequired ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseOpen) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseRenew) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseClose) {
+		return nil, ManagedWatch{}, errors.New("managed mount requires a lease-v2 native enrollment with server-enforced admission, renewal and close")
 	}
 	var root p.MountMetadata
 	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &root); err != nil {
@@ -246,15 +366,21 @@ func MountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 	if root.Kind != "directory" || root.Identity == "" {
 		return nil, ManagedWatch{}, errors.New("invalid authority root")
 	}
-	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, cache: newVerifiedReadCache(status)}
-	if _, err := scoped.acquire(ctx); err != nil {
+	lifetime, cancel := context.WithCancel(ctx)
+	scoped := &leasedClient{
+		client: client, workspace: workspace, root: root.Identity,
+		connectorID: authority.ConnectorID, cancel: cancel,
+		cache: newVerifiedReadCache(status),
+	}
+	if _, err := scoped.acquireRecovering(lifetime); err != nil {
+		cancel()
+		scoped.close()
 		return nil, ManagedWatch{}, err
 	}
-	lifetime, cancel := context.WithCancel(ctx)
 	scoped.batcher = newLookupBatcher(lifetime, scoped, status)
 	renewDone := make(chan struct{})
 	go func() { defer close(renewDone); scoped.renew(lifetime) }()
-	server, err := MountExperimentalRecovering(lifetime, scoped, workspace, mountpoint, status)
+	server, err := mount(lifetime, scoped, scoped, workspace, mountpoint, status, true, allowExec)
 	if err != nil {
 		cancel()
 		<-renewDone
@@ -263,8 +389,9 @@ func MountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 		return nil, ManagedWatch{}, err
 	}
 	go func() { server.Wait(); cancel() }()
-	go func() { <-lifetime.Done(); <-renewDone; scoped.batcher.wait(); scoped.close() }()
-	endpoint := ManagedWatch{RootIdentity: root.Identity, Poll: func(ctx context.Context, req p.MountWatchRequest) (p.MountWatchResult, error) {
+	closed := make(chan struct{})
+	go func() { <-lifetime.Done(); <-renewDone; scoped.batcher.wait(); scoped.close(); close(closed) }()
+	endpoint := ManagedWatch{ConnectorID: authority.ConnectorID, RootIdentity: root.Identity, Done: lifetime.Done(), Closed: closed, Poll: func(ctx context.Context, req p.MountWatchRequest) (p.MountWatchResult, error) {
 		var out p.MountWatchResult
 		if err := lifetime.Err(); err != nil {
 			return out, err
@@ -276,4 +403,69 @@ func MountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 		return out, err
 	}}
 	return server, endpoint, nil
+}
+
+func (l *leasedClient) failTerminal(err error) {
+	l.mu.Lock()
+	if l.terminalErr == nil {
+		l.terminalErr = err
+	}
+	lease := l.lease
+	l.lease = ""
+	l.requestID = ""
+	l.lookupBatch = false
+	l.conditionalRead = false
+	if l.cache != nil {
+		l.cache.clear()
+	}
+	cancel := l.cancel
+	l.mu.Unlock()
+	// A terminal authority mismatch invalidates the whole mount, not just
+	// the next RPC. Propagate it to the NativeWorkspace supervisor.
+	if cancel != nil {
+		cancel()
+	}
+	// Retire a still-valid lease immediately when possible. A stale-root
+	// renewal may already have retired it; close is intentionally idempotent.
+	l.closeLease(lease)
+}
+
+func (l *leasedClient) acquireRecovering(ctx context.Context) (string, error) {
+	budget, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	delay := 200 * time.Millisecond
+	var last error
+	for {
+		id, err := l.acquire(budget)
+		if err == nil {
+			return id, nil
+		}
+		last = err
+		if !retryableLeaseOpen(err) {
+			return "", err
+		}
+		// Lease open is idempotent by RequestID, including when the response
+		// was lost after dispatch. No filesystem mutation is replayed here.
+		timer := time.NewTimer(delay)
+		select {
+		case <-budget.Done():
+			timer.Stop()
+			if last != nil {
+				return "", last
+			}
+			return "", budget.Err()
+		case <-timer.C:
+		}
+		delay = min(2*delay, time.Second)
+	}
+}
+
+func retryableLeaseOpen(err error) bool {
+	switch p.ErrorCode(err) {
+	case p.CodeMountNotDispatched, p.CodeMountLeaseExpired,
+		p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
+		return true
+	}
+	var network net.Error
+	return errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }

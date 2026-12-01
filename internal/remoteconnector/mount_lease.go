@@ -1,9 +1,9 @@
 package remoteconnector
 
 const (
-	OperationMountLeaseOpen  = "workspace.remotefs.mount.lease_open.v1"
-	OperationMountLeaseRenew = "workspace.remotefs.mount.lease_renew.v1"
-	OperationMountLeaseClose = "workspace.remotefs.mount.lease_close.v1"
+	OperationMountLeaseOpen  = "workspace.remotefs.mount.lease_open.v2"
+	OperationMountLeaseRenew = "workspace.remotefs.mount.lease_renew.v2"
+	OperationMountLeaseClose = "workspace.remotefs.mount.lease_close.v2"
 	CodeMountLeaseExpired    = "mount_lease_expired"
 	CodeMountNotDispatched   = "mount_not_dispatched"
 	MountLeaseTTLMS          = 45000
@@ -11,6 +11,7 @@ const (
 
 type MountLeaseOpenRequest struct {
 	RequestID    string `json:"requestId"`
+	ConnectorID  string `json:"connectorId"`
 	RootIdentity string `json:"rootIdentity"`
 	Writable     bool   `json:"writable"`
 }
@@ -21,6 +22,7 @@ type MountLeaseResult struct {
 	ConditionalRead bool `json:"conditionalRead,omitempty"`
 	LookupBatch     bool `json:"lookupBatch,omitempty"`
 	MountLeaseRef
+	ConnectorID  string `json:"connectorId"`
 	RootIdentity string `json:"rootIdentity"`
 	Writable     bool   `json:"writable"`
 	TTLMS        int    `json:"ttlMs"`

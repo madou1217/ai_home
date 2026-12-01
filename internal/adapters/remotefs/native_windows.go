@@ -51,7 +51,7 @@ func platformPathValid(name string) bool {
 
 const winShareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 const winSharePinned = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
-const winAttrAccess = windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE
+const winAttrAccess = windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
 const winDirAccess = windows.FILE_GENERIC_READ
 
 type winFileID struct {
@@ -104,7 +104,18 @@ func winMeta(f *os.File) (p.MountMetadata, uint32, error) {
 	if b.Attributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
 		mode, kind = uint32(os.ModeDir|0777), "directory"
 	}
-	if b.Attributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
+	// READONLY does not enforce directory permissions on NTFS.
+	// Directory access is governed by the native ACL instead.
+	// Project only the exact known private DACL shape, never guess an
+	// arbitrary ACL's POSIX permissions. Metadata reads must have READ_CONTROL.
+	private, err := winHasPrivateACL(f, kind == "directory")
+	if err != nil {
+		return out, 0, err
+	}
+	if private {
+		mode = (mode &^ 0777) | (mode & 0700)
+	}
+	if kind == "file" && b.Attributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
 		mode &^= 0222
 	}
 	changed, changeOK := winTime(b.Change)
@@ -149,6 +160,14 @@ func winOpenAbsolute(name string, access, share uint32) (*os.File, error) {
 	return f, nil
 }
 func winOpenAt(parent *os.File, name string, access, share, disposition, options uint32) (*os.File, error) {
+	return winOpenAtSecurity(parent, name, access, share, disposition, options, nil)
+}
+
+// A supplied SD is used only at exclusive creation, never on existing objects.
+func winOpenAtSecurity(parent *os.File, name string, access, share, disposition, options uint32, sd *windows.SECURITY_DESCRIPTOR) (*os.File, error) {
+	if sd != nil && disposition != windows.FILE_CREATE {
+		return nil, fs.ErrInvalid
+	}
 	if parent == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
 		return nil, fs.ErrInvalid
 	}
@@ -156,7 +175,7 @@ func winOpenAt(parent *os.File, name string, access, share, disposition, options
 	if err != nil {
 		return nil, err
 	}
-	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: n, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+	oa := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(parent.Fd()), ObjectName: n, Attributes: windows.OBJ_DONT_REPARSE, SecurityDescriptor: sd}
 	oa.Length = uint32(unsafe.Sizeof(oa))
 	var h windows.Handle
 	err = windows.NtCreateFile(&h, access|windows.SYNCHRONIZE, &oa, &windows.IO_STATUS_BLOCK{}, nil, windows.FILE_ATTRIBUTE_NORMAL, share, disposition, options|windows.FILE_SYNCHRONOUS_IO_NONALERT|windows.FILE_OPEN_REPARSE_POINT, 0, 0)
@@ -168,7 +187,40 @@ func winOpenAt(parent *os.File, name string, access, share, disposition, options
 		windows.CloseHandle(h)
 		return nil, fs.ErrInvalid
 	}
+	// Windows case-insensitive lookup and 8.3 aliases must not create
+	// two independent Linux dentries for one native object. Ask the
+	// kernel for the normalized name of the pinned handle, not a second
+	// pathname lookup. A case-only rename can still target an absent exact
+	// spelling and is verified using this same function after publication.
+	if err = winExactLeaf(f, name); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
 	return f, nil
+}
+
+// FILE_NAME_NORMALIZED (zero flags) expands short names. The returned path
+// never leaves this function; only the final UTF-16 component is compared.
+func winExactLeaf(f *os.File, expected string) error {
+	buf := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return winError(err)
+		}
+		if n == 0 || n > 32768 {
+			return fs.ErrInvalid
+		}
+		if n >= uint32(len(buf)) {
+			buf = make([]uint16, int(n)+1)
+			continue
+		}
+		actual := windows.UTF16ToString(buf[:n])
+		leaf := actual[strings.LastIndexByte(actual, '\\')+1:]
+		if leaf != expected {
+			return fs.ErrNotExist
+		}
+		return nil
+	}
 }
 
 type winRoot struct {
@@ -236,10 +288,17 @@ type winParents struct {
 	held   []*os.File
 }
 
-func (c *winParents) close() {
-	for i := len(c.held) - 1; i >= 0; i-- {
-		_ = c.held[i].Close()
+func (c *winParents) close() error {
+	if c == nil {
+		return nil
 	}
+	var err error
+	for i := len(c.held) - 1; i >= 0; i-- {
+		err = errors.Join(err, c.held[i].Close())
+	}
+	c.held = nil
+	c.parent = nil
+	return err
 }
 func (r *winRoot) parent(name string) (*winParents, error) {
 	if !validPath(name) || name == "." {
@@ -296,9 +355,8 @@ func winLookupAt(parent *os.File, name string) (p.MountMetadata, error) {
 	if e != nil {
 		return p.MountMetadata{}, e
 	}
-	defer f.Close()
 	md, _, e := winMeta(f)
-	return md, e
+	return md, errors.Join(e, f.Close())
 }
 
 type winRenameInfo struct {

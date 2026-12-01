@@ -147,6 +147,24 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		return fail(err)
 	}
 	defer tx.Rollback()
+	var scopePresent, guardsPresent int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='journal_scope'").Scan(&scopePresent); err != nil {
+		tx.Rollback()
+		return fail(err)
+	}
+	if scopePresent != 0 {
+		var priorVersion int
+		if err = tx.QueryRowContext(ctx, "SELECT version FROM journal_scope WHERE singleton=1").Scan(&priorVersion); err != nil {
+			tx.Rollback()
+			return fail(err)
+		}
+		if priorVersion == 3 {
+			if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='writer_guards'").Scan(&guardsPresent); err != nil || guardsPresent != 1 {
+				tx.Rollback()
+				return fail(errors.Join(ErrScopeConflict, err))
+			}
+		}
+	}
 	for _, statement := range []string{
 		"CREATE TABLE IF NOT EXISTS journal_scope (singleton INTEGER PRIMARY KEY CHECK(singleton=1), workspace TEXT NOT NULL, authority TEXT NOT NULL, version INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS journal_instance (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)",
@@ -158,6 +176,8 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		"CREATE TABLE IF NOT EXISTS operation_evidence (id TEXT PRIMARY KEY, evidence BLOB NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS operation_reconciliation (id TEXT PRIMARY KEY, prior_state TEXT NOT NULL, observation_sha256 TEXT NOT NULL, note TEXT NOT NULL, acknowledged_ns INTEGER NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS journal_compaction (id TEXT PRIMARY KEY, cutoff_ns INTEGER NOT NULL, after_id TEXT NOT NULL, next_after TEXT NOT NULL, scanned INTEGER NOT NULL, compressed INTEGER NOT NULL, saved_bytes INTEGER NOT NULL, note TEXT NOT NULL, recorded_ns INTEGER NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS writer_guards (id TEXT PRIMARY KEY, path TEXT NOT NULL, parent_identity TEXT NOT NULL, file_identity TEXT NOT NULL, opened_ns INTEGER NOT NULL, acknowledged_ns INTEGER, observation_sha256 TEXT, note TEXT)",
+		"CREATE INDEX IF NOT EXISTS writer_guards_pending ON writer_guards(acknowledged_ns,id)",
 		"CREATE TABLE IF NOT EXISTS namespace_phases (id TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq BETWEEN 1 AND 4), phase TEXT NOT NULL, observation BLOB NOT NULL, recorded_ns INTEGER NOT NULL, PRIMARY KEY(id,seq))",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {
@@ -175,7 +195,7 @@ func Open(ctx context.Context, dir, workspace, authority string) (*Journal, erro
 		tx.Rollback()
 		return fail(err)
 	}
-	if storedWorkspace != workspace || storedAuthority != authority || (version != 1 && version != 2) {
+	if storedWorkspace != workspace || storedAuthority != authority || (version != 1 && version != 2 && version != 3) {
 		tx.Rollback()
 		return fail(ErrScopeConflict)
 	}

@@ -26,6 +26,13 @@ function copyNativeComponents(repositoryRoot, bundleRoot, target) {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`required_native_component_missing:${key}/${name}`);
     return { name, file, sha256: sha256File(file) };
   });
+  const wslHelpers = isWindows(target) ? ['amd64','arm64'].map((arch) => {
+    const name='aih-wsl-mount-linux-'+arch;
+    const file=path.join(sourceDir,name);
+    if(!fs.existsSync(file)||!fs.statSync(file).isFile()) throw new Error('required_native_component_missing:'+key+'/'+name);
+    return {name,file};
+  }) : [];
+
   const stampPath = path.join(sourceDir, `${names[0]}.build.json`);
   if (!fs.existsSync(stampPath)) throw new Error('required_server_build_stamp_missing');
   const verified = verifyBuildStamp(fs, {
@@ -40,6 +47,7 @@ function copyNativeComponents(repositoryRoot, bundleRoot, target) {
     copyTree(item.file, path.join(destination, item.name), { dereference: true });
     if (!isWindows(target)) fs.chmodSync(path.join(destination, item.name), 0o755);
   }
+  for (const helper of wslHelpers) copyTree(helper.file,path.join(destination,helper.name),{dereference:true});
   copyTree(stampPath, path.join(destination, `${names[0]}.build.json`));
   const desktop = launcherNative.verify(repositoryRoot, target);
   let launcher, macDesktop;
@@ -67,6 +75,7 @@ function copyNativeComponents(repositoryRoot, bundleRoot, target) {
     launcher,
     mac_desktop: macDesktop,
     webview2,
+    wsl_mount_helpers: wslHelpers.map((helper)=>({binary:'bin/native/'+key+'/'+helper.name,sha256:sha256File(helper.file)})),
     engines: files.slice(engineStart).map((file) => ({
       binary: `bin/native/${key}/${file.name}`,
       sha256: file.sha256

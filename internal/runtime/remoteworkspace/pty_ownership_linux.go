@@ -27,7 +27,8 @@ type diskPTYOwnership struct {
 func ptyOwnerFile(id string) string { return ptyOwnerPrefix + id + ".json" }
 func (s *diskPTYOwnership) RecordPTY(r p.PTYOpenRequest) error {
 	r.ApprovalID = ""
-	if !validOwnedRequest(r.RemoteExecStartRequest) || r.AuthorityJournal != s.scope.Journal || r.Rows < 1 || r.Rows > 200 || r.Cols < 2 || r.Cols > 500 {
+	if !validOwnedRequest(r.RemoteExecStartRequest) || r.ConnectorID != s.scope.Connector || r.RootIdentity != s.scope.RootIdentity ||
+		r.AuthorityJournal != s.scope.Journal || r.Rows < 1 || r.Rows > 200 || r.Cols < 2 || r.Cols > 500 {
 		return errors.New("invalid owned PTY launch")
 	}
 	return s.store.publish(ptyOwnerFile(r.ID), ptyOwnerRecord{Scope: s.scope, Request: r})
@@ -66,7 +67,7 @@ func (s *diskExecOwnership) readPTYRecords() ([]ptyOwnerRecord, error) {
 		if err = s.read(name, &r); err != nil {
 			return nil, err
 		}
-		if r.Scope.Version != s.scope.Version || r.Scope.Workspace != s.scope.Workspace || r.Scope.Connector != s.scope.Connector || r.Scope.RootIdentity != s.scope.RootIdentity || !validLaunchID(r.Scope.Journal) || r.Request.AuthorityJournal != r.Scope.Journal || !validOwnedRequest(r.Request.RemoteExecStartRequest) || name != ptyOwnerFile(r.Request.ID) || r.Request.Rows < 1 || r.Request.Rows > 200 || r.Request.Cols < 2 || r.Request.Cols > 500 {
+		if r.Scope.Version != s.scope.Version || r.Scope.Workspace != s.scope.Workspace || r.Scope.Connector != s.scope.Connector || r.Scope.RootIdentity != s.scope.RootIdentity || !validLaunchID(r.Scope.Journal) || r.Request.AuthorityJournal != r.Scope.Journal || !validOwnedRequest(r.Request.RemoteExecStartRequest) || !ownedRequestScopeMatches(r.Request.RemoteExecStartRequest, r.Scope) || name != ptyOwnerFile(r.Request.ID) || r.Request.Rows < 1 || r.Request.Rows > 200 || r.Request.Cols < 2 || r.Request.Cols > 500 {
 			return nil, errors.New("PTY ownership record scope or identity differs")
 		}
 		records = append(records, r)
@@ -98,7 +99,7 @@ func attachPTYOwnership(ctx context.Context, terminals *AuthorityTerminalHost, h
 	if err = h.call(ctx, p.OperationPTYInspectOwned, struct{}{}, &identity); err != nil {
 		return fmt.Errorf("owned PTY protocol required: %w", err)
 	}
-	if identity.RootIdentity != store.scope.RootIdentity || !validLaunchID(identity.Journal) {
+	if identity.ConnectorID != store.scope.Connector || identity.RootIdentity != store.scope.RootIdentity || !validLaunchID(identity.Journal) {
 		return errors.New("PTY journal does not match mounted authority")
 	}
 	scope := store.scope

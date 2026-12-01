@@ -26,6 +26,12 @@ func validateMutation(r p.MutationRequest) error {
 	if r.Operation != p.MutationRename && (r.Destination != "" || r.DestinationParentIdentity != "" || r.DestinationExpected != nil) {
 		return fs.ErrInvalid
 	}
+	if r.CreatePermissionMode != "" && ((r.Operation != p.MutationCreate && r.Operation != p.MutationMkdir) || (r.CreatePermissionMode != p.CreateInheritNativeACL && r.CreatePermissionMode != p.CreatePrivateNativeACL)) {
+		return fs.ErrInvalid
+	}
+	if r.ReplaceMode != "" && (r.Operation != p.MutationRename || r.DestinationExpected == nil || (r.ReplaceMode != p.ReplaceAtomicDestination && r.ReplaceMode != p.ReplaceRetainedStaged)) {
+		return fs.ErrInvalid
+	}
 	if (r.Operation != p.MutationTimes && r.Times != nil) || (r.Operation == p.MutationTimes && !r.Times.Valid()) {
 		return fs.ErrInvalid
 	}
@@ -94,26 +100,28 @@ func validateMutation(r p.MutationRequest) error {
 }
 
 type recoveryEvidence struct {
-	Times                     *p.FileTimes     `json:"times,omitempty"`
-	LinkTargetSHA256          string           `json:"linkTargetSha256,omitempty"`
-	RetainedID                string           `json:"retainedId,omitempty"`
-	OperatorNote              string           `json:"operatorNote,omitempty"`
-	ObservationSHA256         string           `json:"observationSha256,omitempty"`
-	DestinationExpected       *p.MountMetadata `json:"destinationExpected,omitempty"`
-	Destination               string           `json:"destination,omitempty"`
-	DestinationParentIdentity string           `json:"destinationParentIdentity,omitempty"`
-	Path                      string           `json:"path"`
-	ParentIdentity            string           `json:"parentIdentity"`
-	Expected                  *p.MountMetadata `json:"expected,omitempty"`
-	Mode                      uint32           `json:"mode,omitempty"`
-	Offset                    int64            `json:"offset,omitempty"`
-	Size                      int64            `json:"size,omitempty"`
-	Length                    int              `json:"length,omitempty"`
-	DataSHA256                string           `json:"dataSha256,omitempty"`
+	CreatePermissionMode      p.CreatePermissionMode `json:"createPermissionMode,omitempty"`
+	ReplaceMode               p.ReplaceMode          `json:"replaceMode,omitempty"`
+	Times                     *p.FileTimes           `json:"times,omitempty"`
+	LinkTargetSHA256          string                 `json:"linkTargetSha256,omitempty"`
+	RetainedID                string                 `json:"retainedId,omitempty"`
+	OperatorNote              string                 `json:"operatorNote,omitempty"`
+	ObservationSHA256         string                 `json:"observationSha256,omitempty"`
+	DestinationExpected       *p.MountMetadata       `json:"destinationExpected,omitempty"`
+	Destination               string                 `json:"destination,omitempty"`
+	DestinationParentIdentity string                 `json:"destinationParentIdentity,omitempty"`
+	Path                      string                 `json:"path"`
+	ParentIdentity            string                 `json:"parentIdentity"`
+	Expected                  *p.MountMetadata       `json:"expected,omitempty"`
+	Mode                      uint32                 `json:"mode,omitempty"`
+	Offset                    int64                  `json:"offset,omitempty"`
+	Size                      int64                  `json:"size,omitempty"`
+	Length                    int                    `json:"length,omitempty"`
+	DataSHA256                string                 `json:"dataSha256,omitempty"`
 }
 
 func evidence(r p.MutationRequest) recoveryEvidence {
-	e := recoveryEvidence{Times: r.Times, DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
+	e := recoveryEvidence{CreatePermissionMode: r.CreatePermissionMode, ReplaceMode: r.ReplaceMode, Times: r.Times, DestinationExpected: r.DestinationExpected, Destination: r.Destination, DestinationParentIdentity: r.DestinationParentIdentity, Path: r.Path, ParentIdentity: r.ParentIdentity, Expected: r.Expected, Mode: r.Mode, Offset: r.Offset, Size: r.Size, Length: len(r.Data)}
 	if r.Operation == p.MutationSymlink {
 		sum := sha256.Sum256([]byte(r.LinkTarget))
 		e.LinkTargetSHA256 = hex.EncodeToString(sum[:])
@@ -139,7 +147,7 @@ func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationR
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return p.MutationResult{}, journal.ErrUnresolved
 	}
 	if !m.rootValid() {

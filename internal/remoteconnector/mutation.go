@@ -19,21 +19,63 @@ const (
 	MaxMutationFileSize int64 = 1 << 40
 )
 
+// ReplaceMode describes the required destination publication semantics, not
+// an authorization to overwrite an unchecked file. Empty is legacy only.
+type ReplaceMode string
+
+const (
+	ReplaceAtomicDestination ReplaceMode = "atomic-destination"
+	ReplaceRetainedStaged    ReplaceMode = "retained-staged"
+)
+
+// NativeReadonlyMode is an exact attribute projection for regular files,
+// not a POSIX owner/group/other ACL translation. Private 0400/0600
+// transitions require an already verified private ACL.
+func NativeReadonlyMode(mode uint32) bool {
+	return mode == 0444 || mode == 0666 || mode == 0400 || mode == 0600
+}
+
+type CreatePermissionMode string
+
+const (
+	CreateInheritNativeACL CreatePermissionMode = "inherit-native-acl"
+	CreatePrivateNativeACL CreatePermissionMode = "private-native-acl"
+)
+
+func NativeACLPrivateCreateAllowed(directory bool, mode uint32) bool {
+	if directory {
+		return mode == 0700
+	}
+	return mode == 0600
+}
+
+// NativeACLCreateAllowed permits the broad native projection by default.
+// Explicit opt-in permits common shared/project modes, but never a private
+// or group-only mode: native inheritance cannot guarantee that privacy.
+func NativeACLCreateAllowed(directory bool, mode uint32, optIn bool) bool {
+	if directory {
+		return mode == 0777 || (optIn && (mode == 0755 || mode == 0775))
+	}
+	return mode == 0666 || (optIn && (mode == 0644 || mode == 0664))
+}
+
 type MutationRequest struct {
-	Times                     *FileTimes     `json:"times,omitempty"`
-	ID                        string         `json:"id"`
-	Operation                 string         `json:"operation"`
-	Path                      string         `json:"path"`
-	ParentIdentity            string         `json:"parentIdentity"`
-	Destination               string         `json:"destination,omitempty"`
-	DestinationParentIdentity string         `json:"destinationParentIdentity,omitempty"`
-	DestinationExpected       *MountMetadata `json:"destinationExpected,omitempty"`
-	Expected                  *MountMetadata `json:"expected,omitempty"`
-	LinkTarget                string         `json:"linkTarget,omitempty"`
-	Mode                      uint32         `json:"mode,omitempty"`
-	Offset                    int64          `json:"offset,omitempty"`
-	Data                      []byte         `json:"data,omitempty"`
-	Size                      int64          `json:"size,omitempty"`
+	CreatePermissionMode      CreatePermissionMode `json:"createPermissionMode,omitempty"`
+	ReplaceMode               ReplaceMode          `json:"replaceMode,omitempty"`
+	Times                     *FileTimes           `json:"times,omitempty"`
+	ID                        string               `json:"id"`
+	Operation                 string               `json:"operation"`
+	Path                      string               `json:"path"`
+	ParentIdentity            string               `json:"parentIdentity"`
+	Destination               string               `json:"destination,omitempty"`
+	DestinationParentIdentity string               `json:"destinationParentIdentity,omitempty"`
+	DestinationExpected       *MountMetadata       `json:"destinationExpected,omitempty"`
+	Expected                  *MountMetadata       `json:"expected,omitempty"`
+	LinkTarget                string               `json:"linkTarget,omitempty"`
+	Mode                      uint32               `json:"mode,omitempty"`
+	Offset                    int64                `json:"offset,omitempty"`
+	Data                      []byte               `json:"data,omitempty"`
+	Size                      int64                `json:"size,omitempty"`
 }
 
 // Rejected means no mutation was attempted (or an exclusive creation failed

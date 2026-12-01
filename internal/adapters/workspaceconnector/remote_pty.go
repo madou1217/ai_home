@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,18 +21,32 @@ const ptyOutputLimit = p.PTYOutputLimit
 const ptyChunkLimit = p.PTYChunkLimit
 const ptyInputLimit = p.PTYInputLimit
 
-// ptyPlane belongs to Supervise, not a WebSocket session. Reconnecting
-// preserves the terminal and output cursor while a process restart does not.
+// ptyPlane belongs to Supervise, not a WebSocket session. Native-host PTYs
+// survive a transport reconnect; WSL PTYs are retired with their per-session
+// FUSE authority lease and rebound to a fresh mount after reconnect. Keep the
+// durable journal operation stable across wire RPC versions.
+const ownedPTYJournalOperation = "workspace.remote_pty.open_owned.v1"
+
 type ptyPlane struct {
 	mu           sync.Mutex
 	scope        string
+	connectorID  string
 	rootIdentity string
 	log          *journal.Journal
 	service      *terminalsession.Service
 	items        map[string]*remotePTY
 	closed       bool
 	isolated     bool
+	wsl          bool
+	wslMountRoot string
+	wslStarter   wslPTYCanceller
+	wslPending   map[string]pendingWSLPTY
 }
+type pendingWSLPTY struct {
+	spec  pty.Spec
+	owned *p.PTYOpenRequest
+}
+
 type remotePTY struct {
 	mu              sync.Mutex
 	inputMu         sync.Mutex
@@ -55,42 +70,170 @@ type remotePTY struct {
 	leaseGeneration uint64
 	leaseToken      string
 	leaseUntil      time.Time
+	pumpDone        chan struct{}
+}
+
+var (
+	errWSLPTYStateAbsent      = errors.New("WSL PTY guest launch record is absent")
+	errWSLPTYLaunchTerminated = errors.New("WSL PTY launch was terminated before attach")
+)
+
+type wslPTYCanceller interface {
+	CancelID(context.Context, string) error
+}
+
+func recoverWSLPTYs(ctx context.Context, log *journal.Journal, canceller wslPTYCanceller) error {
+	if log == nil {
+		return errors.New("WSL PTY recovery journal unavailable")
+	}
+	if canceller == nil {
+		return errors.New("WSL PTY recovery cancellation authority unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+	defer cancel()
+	unsealed, err := log.UnsealedOwnedPTY(recoveryCtx)
+	if err != nil {
+		return err
+	}
+	for _, item := range unsealed {
+		if item.Operation != ownedPTYJournalOperation {
+			return errors.New("unexpected operation in owned PTY recovery set")
+		}
+		if item.State == journal.Rejected {
+			if err = log.SealOwnedPTYByID(recoveryCtx, item.ID, false); err != nil {
+				return errors.Join(errors.New("rejected WSL PTY recovery seal failed"), err)
+			}
+			continue
+		}
+		if err = canceller.CancelID(recoveryCtx, item.ID); err != nil {
+			if item.State == journal.Intent && errors.Is(err, errWSLPTYStateAbsent) {
+				if sealErr := log.SealOwnedPTYByID(recoveryCtx, item.ID, false); sealErr != nil {
+					return errors.Join(errors.New("undispatched WSL PTY intent seal failed"), sealErr)
+				}
+				continue
+			}
+			return errors.Join(errors.New("unsealed WSL PTY process family termination is unconfirmed"), err)
+		}
+		sealCtx, sealCancel := context.WithTimeout(context.WithoutCancel(recoveryCtx), 5*time.Second)
+		err = log.SealOwnedPTYByID(sealCtx, item.ID, true)
+		sealCancel()
+		if err != nil {
+			return errors.Join(errors.New("confirmed WSL PTY recovery journal seal failed"), err)
+		}
+	}
+	return nil
 }
 
 func newPTYPlane(isolated bool) *ptyPlane {
-	return &ptyPlane{items: make(map[string]*remotePTY), isolated: isolated}
+	return &ptyPlane{items: make(map[string]*remotePTY), wslPending: make(map[string]pendingWSLPTY), isolated: isolated}
 }
-func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, root, rootPath string) error {
+func (t *ptyPlane) recoverWSLBeforeMount(ctx context.Context, stateDir, workspace, connectorID, root, rootPath string, canceller wslPTYCanceller) error {
+	if ctx == nil || canceller == nil || strings.TrimSpace(stateDir) == "" {
+		return errors.New("invalid pre-mount WSL PTY recovery context")
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	scope := workspace + "\x00" + root + "\x00" + rootPath
-	if t.closed {
-		return errors.New("PTY supervisor closed")
+	if t.closed || t.service != nil {
+		return errors.New("WSL PTY plane is still bound to a previous session")
 	}
-	if t.log != nil {
-		if t.scope != scope {
-			return errors.New("PTY workspace/root identity changed")
-		}
-		return nil
+	scope := workspace + "\x00" + connectorID + "\x00" + root + "\x00" + rootPath
+	if t.log != nil && t.scope != scope {
+		return errors.New("WSL PTY recovery workspace/root identity changed")
 	}
 	dir := filepath.Join(stateDir, "pty-intents")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	log, err := journal.Open(ctx, dir, workspace, root)
-	if err != nil {
+	if err := journal.ValidatePrivateDirectory(dir); err != nil {
 		return err
 	}
-	var starter pty.Starter = pty.NewNativeStarter()
-	if t.isolated {
-		starter, err = newIsolatedPTYStarter(rootPath, root, stateDir)
+	log := t.log
+	if log == nil {
+		var err error
+		log, err = journal.Open(context.WithoutCancel(ctx), dir, workspace, root)
 		if err != nil {
-			_ = log.Close()
 			return err
 		}
 	}
+	t.log, t.scope, t.connectorID, t.rootIdentity = log, scope, connectorID, root
+	t.wsl, t.wslMountRoot, t.wslStarter = true, "recovery\x00"+scope, canceller
+	return recoverWSLPTYs(ctx, log, canceller)
+}
+
+func (t *ptyPlane) bind(ctx context.Context, stateDir, workspace, connectorID, root, rootPath string) error {
+	return t.bindWithStarter(ctx, stateDir, workspace, connectorID, root, rootPath, nil)
+}
+
+func (t *ptyPlane) bindWithStarter(ctx context.Context, stateDir, workspace, connectorID, root, rootPath string, external pty.Starter) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	scope := workspace + "\x00" + connectorID + "\x00" + root + "\x00" + rootPath
+	if t.closed {
+		return errors.New("PTY supervisor closed")
+	}
+	externalScope := ""
+	var canceller wslPTYCanceller
+	if external != nil {
+		scoped, ok := external.(interface{ Scope() string })
+		var cancelOK bool
+		canceller, cancelOK = external.(wslPTYCanceller)
+		if !ok || !cancelOK || scoped.Scope() == "" {
+			return errors.New("external PTY starter must expose a stable authority scope and guest cancellation")
+		}
+		externalScope = scoped.Scope()
+	}
+	if t.log != nil {
+		if t.scope != scope {
+			return errors.New("PTY workspace/root identity changed")
+		}
+		if t.service != nil {
+			if t.wsl != (external != nil) || t.wslMountRoot != externalScope {
+				return errors.New("PTY execution backend or WSL mount identity changed while sessions are retained")
+			}
+			return nil
+		}
+	}
+	dir := filepath.Join(stateDir, "pty-intents")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	log := t.log
+	if log == nil {
+		var err error
+		log, err = journal.Open(context.WithoutCancel(ctx), dir, workspace, root)
+		if err != nil {
+			return err
+		}
+	}
+	if external != nil {
+		t.log, t.scope, t.connectorID, t.rootIdentity = log, scope, connectorID, root
+		t.wsl, t.wslMountRoot, t.wslStarter = true, externalScope, canceller
+		if err := recoverWSLPTYs(ctx, log, t.wslStarter); err != nil {
+			return err
+		}
+	}
+	var starter pty.Starter = external
+	var err error
+	if starter == nil {
+		starter = pty.NewNativeStarter()
+		if t.isolated {
+			starter, err = newIsolatedPTYStarter(rootPath, root, stateDir)
+			if err != nil {
+				if t.log == nil {
+					_ = log.Close()
+				}
+				return err
+			}
+		}
+	}
 	t.service = terminalsession.NewService(starter, terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})
-	t.log, t.scope, t.rootIdentity = log, scope, root
+	if external == nil {
+		t.log, t.scope, t.connectorID, t.rootIdentity = log, scope, connectorID, root
+		t.wsl, t.wslMountRoot, t.wslStarter = false, "", nil
+	}
 	return nil
 }
 func (t *ptyPlane) Close() {
@@ -104,7 +247,11 @@ func (t *ptyPlane) Close() {
 		// Preserve proof before the service removes its session objects.
 		for _, item := range t.items {
 			if item.owned != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				timeout := 5 * time.Second
+				if t.wsl {
+					timeout = 45 * time.Second
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				if t.closeConfirmed(ctx, item) == nil {
 					_ = t.log.SealOwnedPTY(ctx, item.owned.ID, *item.owned, true)
 				}
@@ -113,11 +260,76 @@ func (t *ptyPlane) Close() {
 		}
 		t.service.Shutdown()
 	}
+	if t.wsl && t.log != nil {
+		_ = recoverWSLPTYs(context.Background(), t.log, t.wslStarter)
+	}
+
 	if t.log != nil {
 		_ = t.log.Close()
 	}
 	t.mu.Unlock()
 }
+
+// disconnectWSL retires WSL PTYs before their authority FUSE helper and broker
+// are closed. The guest supervisor must confirm its PID-namespace receipt;
+// otherwise cleanup leaves the mount and broker intact rather than pretending
+// that terminating wsl.exe killed the Linux process family. The journal stays
+// open across connector reconnects, while the next session supplies a fresh
+// mount-bound starter.
+func (t *ptyPlane) disconnectWSL() error {
+	t.mu.Lock()
+	if !t.wsl {
+		t.mu.Unlock()
+		return nil
+	}
+	service := t.service
+	items := make([]*remotePTY, 0, len(t.items))
+	for _, item := range t.items {
+		items = append(items, item)
+	}
+	log := t.log
+	starter := t.wslStarter
+	t.mu.Unlock()
+
+	for _, item := range items {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		err := t.closeConfirmed(ctx, item)
+		if err == nil && item.pumpDone != nil {
+			select {
+			case <-item.pumpDone:
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+		}
+		if err == nil && item.owned != nil && log != nil {
+			err = log.SealOwnedPTY(ctx, item.owned.ID, *item.owned, true)
+		}
+		cancel()
+		if err != nil {
+			return errors.Join(errors.New("WSL PTY termination could not be confirmed before authority unmount"), err)
+		}
+	}
+
+	if err := recoverWSLPTYs(context.Background(), log, starter); err != nil {
+		return err
+	}
+
+	if service != nil {
+		service.Shutdown()
+	}
+	t.mu.Lock()
+	if t.service == service {
+		t.service = nil
+		t.items = make(map[string]*remotePTY)
+		t.wslPending = make(map[string]pendingWSLPTY)
+		t.wsl = false
+		t.wslMountRoot = ""
+		t.wslStarter = nil
+	}
+	t.mu.Unlock()
+	return nil
+}
+
 func (r *remotePTY) signal() { close(r.notify); r.notify = make(chan struct{}) }
 func (r *remotePTY) pump(sub *terminalsession.Subscription, terminate func()) {
 	defer sub.Close()
@@ -199,12 +411,18 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || t.log == nil {
+	if t.closed || t.log == nil || t.service == nil {
 		return out, p.NewProtocolError(p.CodeConnectorDisconnected, "PTY supervisor closed")
+	}
+	if t.wsl && op != p.OperationPTYOpenOwned {
+		return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "WSL PTY requires durable owned-process identity")
 	}
 	if op == p.OperationPTYOpenOwned {
 		if r.AuthorityJournal != t.log.Instance() {
 			return out, p.NewProtocolError(p.CodeVersionConflict, "PTY journal identity differs")
+		}
+		if r.ConnectorID != t.connectorID || r.RootIdentity != t.rootIdentity {
+			return out, p.NewProtocolError(p.CodeStaleHandle, "PTY authority identity differs")
 		}
 		sealed, _, err := t.log.PTYTerminated(ctx, r.ID, r)
 		if err != nil {
@@ -216,7 +434,11 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	} else if r.AuthorityJournal != "" {
 		return out, p.NewProtocolError(p.CodeInvalidPayload, "owned PTY requires versioned operation")
 	}
-	if item, found, err := t.log.Lookup(ctx, r.ID, op, r); err != nil {
+	journalOperation := op
+	if op == p.OperationPTYOpenOwned {
+		journalOperation = ownedPTYJournalOperation
+	}
+	if item, found, err := t.log.Lookup(ctx, r.ID, journalOperation, r); err != nil {
 		return out, execJournalError(err)
 	} else if found {
 		if item.State != journal.Committed || json.Unmarshal(item.Result, &out) != nil || t.items[out.ID] == nil {
@@ -256,7 +478,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	d, err := t.log.BeginWithEvidence(ctx, r.ID, op, r, map[string]string{"cwd": r.Cwd})
+	d, err := t.log.BeginWithEvidence(ctx, r.ID, journalOperation, r, map[string]string{"cwd": r.Cwd})
 	if err != nil {
 		return out, execJournalError(err)
 	}
@@ -265,9 +487,32 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	snap, err := t.service.Create(ctx, terminalsession.Spec{Key: r.ID, Path: r.Executable, Args: r.Args, Dir: cwd, Size: pty.Size{Rows: r.Rows, Cols: r.Cols}, Persistent: true})
+	snap, err := t.service.Create(ctx, terminalsession.Spec{Key: r.ID, TimeoutMS: r.TimeoutMS, Path: r.Executable, Args: r.Args, Dir: cwd, Size: pty.Size{Rows: r.Rows, Cols: r.Cols}, Persistent: true})
 	if err != nil {
+		if t.wsl && errors.Is(err, errWSLPTYStateAbsent) {
+			_ = t.log.Finish(finish, d.Ticket, journal.Rejected, struct{}{})
+			if sealErr := t.log.SealOwnedPTYByID(finish, r.ID, false); sealErr != nil {
+				return out, execJournalError(sealErr)
+			}
+			return out, p.NewProtocolError(p.CodeRemoteExecCancelled, "PTY launch was rejected before guest dispatch")
+		}
+		if t.wsl && errors.Is(err, errWSLPTYLaunchTerminated) {
+			_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
+			if sealErr := t.log.SealOwnedPTYByID(finish, r.ID, true); sealErr != nil {
+				return out, execJournalError(sealErr)
+			}
+			return out, p.NewProtocolError(p.CodeRemoteExecCancelled, "PTY launch was terminated before attach")
+		}
 		_ = t.log.Finish(finish, d.Ticket, journal.Ambiguous, struct{}{})
+		if t.wsl && errors.Is(err, pty.ErrTerminationUnconfirmed) {
+			if t.wslPending == nil {
+				t.wslPending = make(map[string]pendingWSLPTY)
+			}
+			pending := pty.Spec{Identity: r.ID, TimeoutMS: r.TimeoutMS, Path: r.Executable,
+				Args: append([]string(nil), r.Args...), Dir: cwd, Size: pty.Size{Rows: r.Rows, Cols: r.Cols}}
+			owned := r
+			t.wslPending[r.ID] = pendingWSLPTY{spec: pending, owned: &owned}
+		}
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY launch failed")
 	}
 	item := &remotePTY{id: snap.ID, created: time.Now(), notify: make(chan struct{})}
@@ -302,7 +547,12 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	// Publish the timer before starting the pump. Natural exit cancels it;
 	// the absolute deadline remains independent of reconnect and polling.
 	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { t.stopPTY(item) })
-	go func() { item.pump(sub, func() { t.stopPTY(item) }); t.recordOwnedExit(item) }()
+	item.pumpDone = make(chan struct{})
+	go func() {
+		defer close(item.pumpDone)
+		item.pump(sub, func() { t.stopPTY(item) })
+		t.recordOwnedExit(item)
+	}()
 	if err = t.log.Finish(finish, d.Ticket, journal.Committed, out); err != nil {
 		t.stopPTY(item)
 		return p.PTYOpenResult{}, execJournalError(err)
@@ -554,7 +804,11 @@ func (t *ptyPlane) closeConfirmed(ctx context.Context, s *remotePTY) error {
 	s.incomplete = true
 	s.signal()
 	s.mu.Unlock()
-	budget, cancel := context.WithTimeout(ctx, 5*time.Second)
+	confirmationWindow := 5 * time.Second
+	if t.wsl {
+		confirmationWindow = 40 * time.Second
+	}
+	budget, cancel := context.WithTimeout(ctx, confirmationWindow)
 	defer cancel()
 	err := t.service.KillConfirmed(budget, s.id)
 	s.mu.Lock()

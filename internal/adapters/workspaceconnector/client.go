@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/remotefs"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/wslhost"
 )
 
 const (
@@ -59,10 +60,17 @@ type Config struct {
 	EnableBinaryRead          bool
 	EnableRemoteExec          bool
 	RequireRemoteExecSandbox  bool
-	EnableRemotePTY           bool
-	ptyLifetime               *ptyPlane
-	writeLifetime             *writeLifetime
-	watchLifetime             *watchLifetime
+	// WSL fields are required to enable isolated RemoteExec on a Windows
+	// NTFS authority. WSL only receives a DrvFS execution view; it never owns
+	// the authoritative file or journal handles.
+	WSLDistribution       string
+	WSLWorkspaceRootLinux string
+	WSLStateDirLinux      string
+	WSLSupervisorRoot     string
+	EnableRemotePTY       bool
+	ptyLifetime           *ptyPlane
+	writeLifetime         *writeLifetime
+	watchLifetime         *watchLifetime
 	// OnSession persists the authenticated identity before local plane setup.
 	// It does not imply readiness; use SuperviseOptions.OnReady for that.
 	OnSession func(Session) error
@@ -85,6 +93,8 @@ type Connector struct {
 	fs          *filesystem
 	mount       *remotefs.Authority
 	mountLeases *mountLeasePlane
+	wslBroker   *wslMountBroker
+	wslMount    *wslhost.MountProcess
 	writePlane  writePlane
 	watch       watchPlane
 	remoteExec  *remoteExecPlane
@@ -95,6 +105,15 @@ type Connector struct {
 	session Session
 
 	writeMu sync.Mutex
+
+	lifecycleMu sync.Mutex
+	serving     bool
+	closed      bool
+	serveDone   chan struct{}
+	serveCancel context.CancelFunc
+	cleanupMu   sync.Mutex
+	cleanupDone bool
+	cleanupErr  error
 }
 
 // ConnectURL derives the WebSocket endpoint from a Server profile endpoint.
@@ -124,7 +143,7 @@ func ConnectURL(endpoint string) (string, error) {
 
 // Dial performs the hello handshake once. Call Serve to keep the session open;
 // reconnects are the caller's decision so token rotation stays explicit.
-func Dial(ctx context.Context, config Config) (*Connector, error) {
+func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 	root := strings.TrimSpace(config.Root)
 	files, err := newFilesystem(root)
 	if err != nil {
@@ -158,12 +177,39 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	closeOnError := func() { _ = ws.CloseNow() }
 
 	experimental := config.ExperimentalWriteStateDir != ""
-	mountSupported := remotefs.MountSupported() && (runtime.GOOS != "windows" || experimental)
-	if runtime.GOOS == "windows" && experimental && (config.EnableRemoteExec || config.EnableRemotePTY) {
+	wslBackend := runtime.GOOS == "windows" && strings.TrimSpace(config.WSLDistribution) != ""
+	if config.WSLDistribution != "" && runtime.GOOS != "windows" {
 		closeOnError()
-		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "Windows native authority does not grant Mac-targeted command or PTY capability")
+		return nil, errors.New("WSL execution backend is only available on Windows")
 	}
-	remoteExecEnabled := config.EnableRemoteExec && experimental && mountSupported && !config.DisableCommand
+	if runtime.GOOS == "windows" && experimental && config.EnableRemoteExec && !wslBackend {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "Windows RemoteExec requires an explicitly selected WSL2 sandbox")
+	}
+	if wslBackend && (!experimental || !config.EnableRemoteExec || !config.RequireRemoteExecSandbox || config.DisableCommand) {
+		closeOnError()
+		return nil, errors.New("WSL execution requires native write authority and mandatory sandboxing")
+	}
+	mountSupported := remotefs.MountSupported() && (runtime.GOOS != "windows" || experimental)
+	remoteExecEnabled := config.EnableRemoteExec && experimental && mountSupported && !config.DisableCommand && (runtime.GOOS != "windows" || wslBackend)
+	var wslInfo wslhost.RuntimeInfo
+	if wslBackend {
+		var inspectErr error
+		wslInfo, inspectErr = wslhost.InspectWorkspace(ctx, config.WSLDistribution, config.Root, config.ExperimentalWriteStateDir)
+		if inspectErr != nil || !wslInfo.ExecutionReady || !wslInfo.DrvFSVerified || !wslInfo.WorkspaceBindProbe || wslInfo.WorkspaceRootLinux != config.WSLWorkspaceRootLinux || wslInfo.StateDirLinux != config.WSLStateDirLinux {
+			closeOnError()
+			return nil, errors.New("WSL2 execution preflight or NTFS path mapping is not ready")
+		}
+		if !wslInfo.ExecutionBoundaryReady {
+			closeOnError()
+			return nil, errors.New("WSL2 authority execution boundary is not ready: " + wslInfo.ExecutionBoundaryBlocker)
+		}
+		stateRoot, prepareErr := wslhost.Prepare(ctx, config.WSLDistribution)
+		if prepareErr != nil || stateRoot != config.WSLSupervisorRoot {
+			closeOnError()
+			return nil, errors.New("WSL private ext4 supervisor state is unavailable or changed")
+		}
+	}
 	if config.RequireRemoteExecSandbox {
 		if !remoteExecEnabled {
 			closeOnError()
@@ -173,13 +219,15 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			closeOnError()
 			return nil, errors.New("isolated execution cannot use an unrestricted PTY supervisor")
 		}
-		if _, err := sandboxLauncher(); err != nil {
-			closeOnError()
-			return nil, err
+		if !wslBackend {
+			if _, err := sandboxLauncher(); err != nil {
+				closeOnError()
+				return nil, err
+			}
 		}
 	}
-	ptyEnabled := config.EnableRemotePTY && remoteExecEnabled && config.ptyLifetime != nil
-	if config.EnableRemotePTY && !ptyEnabled {
+	ptyEnabled := config.EnableRemotePTY && remoteExecEnabled && config.ptyLifetime != nil && (!wslBackend || wslInfo.PTYReady)
+	if config.EnableRemotePTY && !ptyEnabled && !(wslBackend && !wslInfo.PTYReady) {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY requires explicit native supervisor")
 	}
@@ -190,7 +238,7 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	commands := !config.DisableCommand && !experimental
 
 	capabilities := remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{
-		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && mountSupported, RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && mountSupported, MountWrite: experimental && mountSupported, RemoteFSMount: mountSupported, RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
+		RemotePTY: ptyEnabled, MountBinaryRead: config.EnableBinaryRead && mountSupported, RemoteExec: remoteExecEnabled, MountWatch: config.EnableRemoteWatch && mountSupported, MountWrite: experimental && mountSupported, MountLeaseProtocol: experimental && mountSupported, RemoteFSMount: mountSupported, RemoteFSRead: true, ReadFile: true, WriteFile: !experimental, ListDirectory: true, Search: !experimental,
 		RunCommand: commands, Approval: commands || remoteExecEnabled,
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 	})
@@ -250,10 +298,14 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	if connectorID == "" {
 		connectorID = strings.TrimSpace(config.ConnectorID)
 	}
-	// The local declaration is also an authorization ceiling: a remote
-	// server cannot re-enable legacy shell/write or ACP on a native-only
-	// connector by returning a broader hello acceptance.
-	granted := remoteconnector.IntersectCapabilities(capabilities, accepted.Capabilities)
+	// The local declaration is an authorization ceiling for positive feature
+	// flags and operation support. Server-owned lease enforcement is carried
+	// forward from the accepted grant and cannot be downgraded by the client.
+	granted := remoteconnector.IntersectCapabilities(accepted.Capabilities, capabilities)
+	if accepted.Capabilities.MountLeaseRequired && (!granted.MountLeaseProtocol || !granted.MountLeaseRequired) {
+		closeOnError()
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "server requires managed mount lease v2 but the connector grant is incomplete")
+	}
 	if len(granted.NamesOrDerived()) == 0 {
 		closeOnError()
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "no locally authorized connector capability")
@@ -310,6 +362,28 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 			mount.Close()
 			closeOnError()
 			return nil, errors.Join(errWriteAuthorityChanged, lookupErr)
+		}
+		if wslBackend {
+			if config.ptyLifetime == nil {
+				mount.Close()
+				closeOnError()
+				return nil, errors.New("WSL PTY recovery plane is unavailable")
+			}
+			canceller, cancelErr := newWSLPTYRecoveryCanceller(config.WSLDistribution, config.WSLSupervisorRoot)
+			if cancelErr == nil {
+				cancelErr = config.ptyLifetime.recoverWSLBeforeMount(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, session.ConnectorID, md.Identity, files.sandbox.root, canceller)
+			}
+			if cancelErr != nil {
+				mount.Close()
+				closeOnError()
+				return nil, fmt.Errorf("recover prior WSL PTY process families before mounting: %w", cancelErr)
+			}
+			if config.EnableRemotePTY && !wslInfo.PTYReady {
+				recoveryErr := config.ptyLifetime.disconnectWSL()
+				mount.Close()
+				closeOnError()
+				return nil, errors.Join(errors.New("WSL2 PTY preflight is not ready: "+wslInfo.PTYBlocker), recoveryErr)
+			}
 		}
 		if config.writeLifetime != nil {
 			writer, err = config.writeLifetime.bind(ctx, files.sandbox.root, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity)
@@ -374,90 +448,102 @@ func Dial(ctx context.Context, config Config) (*Connector, error) {
 	executable, _ := os.Executable()
 	jobs := newJobManager(files, config.StateDir, executable)
 	approvals := newApprovalManager(config.ApprovalMode)
+	connector := &Connector{
+		ws: ws, fs: files, mount: mount,
+		mountLeases: newMountLeasePlane(mount, writer, session.ConnectorID, session.Capabilities.MountLeaseRequired),
+		writePlane:  writer, watch: watch, jobs: jobs, approvals: approvals,
+		config: config, session: session,
+	}
+	defer func() {
+		if dialErr != nil {
+			dialErr = errors.Join(dialErr, connector.Close())
+		}
+	}()
 	var remoteExec *remoteExecPlane
 	if remoteExecEnabled {
-		cleanup := func() {
-			if watch != nil {
-				watch.Close()
-			}
-			if writer != nil {
-				_ = writer.Close()
-			}
-			if mount != nil {
-				mount.Close()
-			}
-			closeOnError()
-		}
 		if !session.Capabilities.RemoteExec || mount == nil {
-			cleanup()
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "experimental remote exec enrollment required")
 		}
 		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
 		v, err := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
 		if err != nil {
-			cleanup()
 			return nil, err
 		}
 		md, ok := v.(remoteconnector.MountMetadata)
 		if !ok || md.Identity == "" {
-			cleanup()
 			return nil, errors.New("missing root authority identity")
 		}
 		jobs = newJobManager(files, filepath.Join(config.ExperimentalWriteStateDir, "exec-jobs"), executable)
 		if config.RequireRemoteExecSandbox {
 			jobs.isolationIdentity = md.Identity
 		}
+		connector.jobs = jobs
+		if wslBackend {
+			jobs.wsl = &wslExecutionConfig{Distribution: config.WSLDistribution, StateRoot: config.WSLSupervisorRoot, WorkspaceRootLinux: config.WSLWorkspaceRootLinux, WorkspaceID: session.WorkspaceID, StateDirLinux: config.WSLStateDirLinux, WindowsRoot: config.Root, WindowsState: config.ExperimentalWriteStateDir, AuthorityIdentity: md.Identity}
+		}
+
 		approvals = newApprovalManager(remoteconnector.ApprovalModeAll)
-		remoteExec, err = newRemoteExecPlane(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity, jobs, approvals)
+		connector.approvals = approvals
+		remoteExec, err = newRemoteExecPlane(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, session.ConnectorID, md.Identity, jobs, approvals)
 		if err != nil {
-			cleanup()
 			return nil, err
 		}
+		connector.remoteExec = remoteExec
+		if wslBackend {
+			// Hold the execution journal's ownership lock while recovering
+			// previous jobs, before publishing any new mount generation.
+			if err = jobs.retireWSLJobs(); err != nil {
+				return nil, errors.Join(errWSLRetirementUnconfirmed, err)
+			}
+		}
+	}
+	if wslBackend {
+		broker, brokerErr := newWSLMountBroker(connector, wslInfo.WSLGateway)
+		if brokerErr != nil {
+			return nil, brokerErr
+		}
+		connector.wslBroker = broker
+		mountHelper, helperErr := wslhost.StartMountHelper(ctx, config.WSLDistribution, broker.endpoint(), session.WorkspaceID, config.WSLSupervisorRoot, broker.credential(), broker.certificatePin())
+		connector.wslMount = mountHelper
+		if helperErr != nil {
+			return nil, helperErr
+		}
+		jobs.wsl.ExecutionRootLinux = mountHelper.Root
 	}
 	if ptyEnabled {
-		cleanup := func() {
-			if remoteExec != nil {
-				remoteExec.Close()
-			}
-			if watch != nil {
-				watch.Close()
-			}
-			if writer != nil {
-				_ = writer.Close()
-			}
-			if mount != nil {
-				mount.Close()
-			}
-			closeOnError()
-		}
 		if !session.Capabilities.RemotePTY {
-			cleanup()
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "PTY not granted")
 		}
 		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
 		v, err := mount.Execute(ctx, remoteconnector.OperationMountLookup, raw)
 		if err != nil {
-			cleanup()
 			return nil, err
 		}
 		md, ok := v.(remoteconnector.MountMetadata)
 		if !ok || md.Identity == "" {
-			cleanup()
 			return nil, errors.New("missing PTY root identity")
 		}
-		if err = config.ptyLifetime.bind(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, md.Identity, files.sandbox.root); err != nil {
-			cleanup()
+		if wslBackend {
+			starter, starterErr := newWSLPTYStarter(wslPTYConfig{
+				Distribution: config.WSLDistribution, StateRoot: config.WSLSupervisorRoot,
+				WorkspaceRoot: connector.wslMount.Root, DrvFSRoot: config.WSLWorkspaceRootLinux,
+				WorkspaceID: session.WorkspaceID, WindowsRoot: config.Root,
+				WindowsState: config.ExperimentalWriteStateDir, StateDirLinux: config.WSLStateDirLinux,
+				AuthorityIdentity: md.Identity,
+			})
+			if starterErr != nil {
+				return nil, starterErr
+			}
+			err = config.ptyLifetime.bindWithStarter(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, session.ConnectorID, md.Identity, files.sandbox.root, starter)
+		} else {
+			err = config.ptyLifetime.bind(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, session.ConnectorID, md.Identity, files.sandbox.root)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
-	connector := &Connector{
-		ws: ws, fs: files, mount: mount, mountLeases: newMountLeasePlane(mount, writer), writePlane: writer, watch: watch, remoteExec: remoteExec, jobs: jobs,
-		approvals: approvals,
-		config:    config, session: session,
-	}
 	if accepted.ReadyHandshake {
 		if err = connector.confirmReady(ctx); err != nil {
-			connector.Close()
 			return nil, err
 		}
 	}
@@ -469,14 +555,24 @@ func (connector *Connector) Session() Session { return connector.session }
 // Serve owns the connected session. It returns ctx.Err() on cancellation, a
 // permanent protocol error when reconnecting cannot help, and a transport error
 // otherwise.
-func (connector *Connector) Serve(ctx context.Context) error {
+func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 	if connector == nil || connector.ws == nil {
 		return errors.New("workspace connector is not connected")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	connector.lifecycleMu.Lock()
+	if connector.closed || connector.serving {
+		connector.lifecycleMu.Unlock()
+		return errors.New("workspace connector is closed or already serving")
+	}
 	connCtx, cancel := context.WithCancel(ctx)
+	connector.serving = true
+	connector.serveDone = make(chan struct{})
+	connector.serveCancel = cancel
+	serveDone := connector.serveDone
+	connector.lifecycleMu.Unlock()
 	defer cancel()
 
 	heartbeat := connector.config.Heartbeat
@@ -502,6 +598,7 @@ func (connector *Connector) Serve(ctx context.Context) error {
 				return
 			case <-ticker.C:
 				if err := connector.send(connCtx, remoteconnector.Message{Type: remoteconnector.MessageHeartbeat}); err != nil {
+					cancel()
 					_ = connector.ws.CloseNow()
 					return
 				}
@@ -509,6 +606,7 @@ func (connector *Connector) Serve(ctx context.Context) error {
 				err := connector.ws.Ping(pingCtx)
 				pingCancel()
 				if err != nil {
+					cancel()
 					_ = connector.ws.CloseNow()
 					return
 				}
@@ -518,27 +616,28 @@ func (connector *Connector) Serve(ctx context.Context) error {
 
 	semaphore := make(chan struct{}, maxConcurrent)
 	leaseDone := make(chan struct{})
-	go func() { defer close(leaseDone); connector.mountLeases.reapLoop(connCtx) }()
+	if connector.mountLeases != nil {
+		go func() { defer close(leaseDone); connector.mountLeases.reapLoop(connCtx) }()
+	} else {
+		close(leaseDone)
+	}
 	var workers sync.WaitGroup
 	defer func() {
 		cancel()
 		workers.Wait()
 		<-leaseDone
-		connector.mountLeases.Close()
-		if connector.remoteExec != nil {
-			connector.remoteExec.Close()
-		}
-		if connector.watch != nil {
-			connector.watch.Close()
-		}
-		if connector.writePlane != nil {
-			_ = connector.writePlane.Close()
-		}
-		if connector.mount != nil {
-			connector.mount.Close()
-		}
 		<-heartbeatDone
+		cleanupErr := connector.cleanup()
 		_ = connector.ws.CloseNow()
+		if cleanupErr != nil {
+			serveErr = errors.Join(serveErr, fmt.Errorf("workspace connector cleanup: %w", cleanupErr))
+		}
+		connector.lifecycleMu.Lock()
+		connector.serving = false
+		connector.closed = true
+		connector.serveCancel = nil
+		close(serveDone)
+		connector.lifecycleMu.Unlock()
 	}()
 
 	for {
@@ -546,6 +645,9 @@ func (connector *Connector) Serve(ctx context.Context) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if connector.isClosed() {
+				return nil
 			}
 			return errors.New("workspace connector session disconnected")
 		}
@@ -557,7 +659,13 @@ func (connector *Connector) Serve(ctx context.Context) error {
 			select {
 			case semaphore <- struct{}{}:
 			case <-connCtx.Done():
-				return connCtx.Err()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if connector.isClosed() {
+					return nil
+				}
+				return errors.New("workspace connector session disconnected")
 			}
 			workers.Add(1)
 			go func(message remoteconnector.Message) {
@@ -565,6 +673,9 @@ func (connector *Connector) Serve(ctx context.Context) error {
 				defer func() { <-semaphore }()
 				requestCtx, requestCancel := context.WithTimeout(connCtx, connector.requestBudget(message, requestTimeout))
 				defer requestCancel()
+				if requestCtx.Err() != nil {
+					return
+				}
 				if connector.session.Capabilities.MountBinaryRead && remoteconnector.BinaryReadOperation(message.Operation) && !jsonOnlyRead(message.Payload) {
 					out, err := connector.dispatch(requestCtx, message)
 					if err == nil {
@@ -576,6 +687,7 @@ func (connector *Connector) Serve(ctx context.Context) error {
 								cancel()
 								connector.writeMu.Unlock()
 								if err != nil {
+									cancel()
 									_ = connector.ws.CloseNow()
 								}
 								return
@@ -584,11 +696,17 @@ func (connector *Connector) Serve(ctx context.Context) error {
 						err = remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode binary read result")
 					}
 					code := remoteconnector.ErrorCode(err)
-					_ = connector.send(connCtx, remoteconnector.Message{Type: remoteconnector.MessageError, ID: message.ID, Error: &remoteconnector.Error{Code: code, Message: "binary read failed"}})
+					if err := connector.send(connCtx, remoteconnector.Message{Type: remoteconnector.MessageError, ID: message.ID, Error: &remoteconnector.Error{Code: code, Message: "binary read failed"}}); err != nil {
+						cancel()
+						_ = connector.ws.CloseNow()
+					}
 					return
 				}
 				response := connector.execute(requestCtx, message)
-				_ = connector.send(connCtx, response)
+				if err := connector.send(connCtx, response); err != nil {
+					cancel()
+					_ = connector.ws.CloseNow()
+				}
 			}(frame)
 		case remoteconnector.MessageError:
 			// A Server-side error frame is only terminal when it invalidates the
@@ -598,7 +716,7 @@ func (connector *Connector) Serve(ctx context.Context) error {
 				return remoteconnector.NewProtocolError(frame.Error.Code, frame.Error.Message)
 			}
 		case remoteconnector.MessageGoodbye:
-			return nil
+			return errors.New("workspace connector server requested session close")
 		}
 	}
 }
@@ -680,6 +798,23 @@ func (connector *Connector) dispatch(ctx context.Context, request remoteconnecto
 	}
 	return connector.dispatchCore(ctx, request)
 }
+
+// New native command/PTY launches may write the authority tree outside the
+// RemoteFS mutation API. They must not bypass an already-known recovery block.
+// Existing process cancellation and status remain independent of this gate.
+func (connector *Connector) executionWriteReady(ctx context.Context) error {
+	if connector.config.ExperimentalWriteStateDir == "" {
+		return nil
+	}
+	if connector.writePlane == nil {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "native write authority unavailable")
+	}
+	if err := connector.writePlane.WriteReady(ctx); err != nil {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeMutationUnresolved, "native write recovery blocks new execution")
+	}
+	return nil
+}
+
 func (connector *Connector) dispatchCore(ctx context.Context, request remoteconnector.Message) (any, error) {
 	if connector.config.ExperimentalWriteStateDir != "" && !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "operation is not granted for experimental workspace")
@@ -692,6 +827,12 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 			raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
 			if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
 				return nil, remoteFSError(err)
+			}
+		}
+		switch request.Operation {
+		case remoteconnector.OperationPTYOpen, remoteconnector.OperationPTYOpenOwned, remoteconnector.OperationPTYOpenIsolated:
+			if err := connector.executionWriteReady(ctx); err != nil {
+				return nil, err
 			}
 		}
 		return connector.config.ptyLifetime.dispatch(ctx, connector.fs, connector.approvals, request)
@@ -719,6 +860,9 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
 		if _, err := connector.mount.Execute(ctx, remoteconnector.OperationMountLookup, raw); err != nil {
 			return nil, remoteFSError(err)
+		}
+		if err := connector.executionWriteReady(ctx); err != nil {
+			return nil, err
 		}
 		return connector.remoteExec.Start(ctx, in)
 	}
@@ -783,15 +927,47 @@ func (connector *Connector) send(ctx context.Context, message remoteconnector.Me
 	return writeMessage(ctx, connector.ws, message, &connector.writeMu)
 }
 
-func (connector *Connector) Close() {
-	if connector == nil || connector.ws == nil {
-		return
+func (connector *Connector) isClosed() bool {
+	connector.lifecycleMu.Lock()
+	defer connector.lifecycleMu.Unlock()
+	return connector.closed
+}
+
+// A failed WSL retirement is not a completed cleanup. Keep the broker and
+// authority alive until the guest process and mount retirement are confirmed.
+var errWSLRetirementUnconfirmed = errors.New("WSL authority retirement unconfirmed")
+
+func (connector *Connector) cleanup() error {
+	if connector == nil {
+		return nil
 	}
-	goodbye, _ := json.Marshal(remoteconnector.Message{Type: remoteconnector.MessageGoodbye})
-	writeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-	_ = connector.ws.Write(writeCtx, websocket.MessageText, goodbye)
-	cancel()
-	_ = connector.ws.Close(websocket.StatusNormalClosure, "client_stop")
+	connector.cleanupMu.Lock()
+	defer connector.cleanupMu.Unlock()
+	if connector.cleanupDone {
+		return connector.cleanupErr
+	}
+	if connector.config.WSLDistribution != "" && connector.config.ptyLifetime != nil {
+		if err := connector.config.ptyLifetime.disconnectWSL(); err != nil {
+			return errors.Join(errWSLRetirementUnconfirmed, err)
+		}
+	}
+	if connector.remoteExec != nil && connector.jobs != nil && connector.jobs.wsl != nil {
+		if err := connector.jobs.retireWSLJobs(); err != nil {
+			return errors.Join(errWSLRetirementUnconfirmed, err)
+		}
+	}
+	if connector.wslMount != nil {
+		if err := connector.wslMount.Close(); err != nil {
+			return errors.Join(errWSLRetirementUnconfirmed, err)
+		}
+		connector.wslMount = nil
+	}
+	if connector.wslBroker != nil {
+		connector.cleanupErr = errors.Join(connector.cleanupErr, connector.wslBroker.Close())
+	}
+	if connector.mountLeases != nil {
+		connector.cleanupErr = errors.Join(connector.cleanupErr, connector.mountLeases.Close())
+	}
 	if connector.remoteExec != nil {
 		connector.remoteExec.Close()
 	}
@@ -799,11 +975,52 @@ func (connector *Connector) Close() {
 		connector.watch.Close()
 	}
 	if connector.writePlane != nil {
-		_ = connector.writePlane.Close()
+		connector.cleanupErr = errors.Join(connector.cleanupErr, connector.writePlane.Close())
 	}
 	if connector.mount != nil {
 		connector.mount.Close()
 	}
+	connector.cleanupDone = true
+	return connector.cleanupErr
+}
+
+// Close cancels admission and terminates the transport. When Serve owns the session, Serve
+// drains all admitted workers and performs the authoritative cleanup pass.
+// A pre-Serve close performs cleanup directly. Repeated/concurrent Close calls
+// wait for the same shutdown instead of closing backing planes under active RPCs.
+func (connector *Connector) Close() error {
+	if connector == nil {
+		return nil
+	}
+	connector.lifecycleMu.Lock()
+	if connector.closed {
+		done, serving := connector.serveDone, connector.serving
+		connector.lifecycleMu.Unlock()
+		if serving && done != nil {
+			<-done
+		}
+		return connector.cleanup()
+	}
+	connector.closed = true
+	serving, done, cancelServe := connector.serving, connector.serveDone, connector.serveCancel
+	connector.lifecycleMu.Unlock()
+
+	// A full request semaphore can leave Serve waiting outside socket Read.
+	// Cancel its context explicitly rather than relying on transport closure.
+	if cancelServe != nil {
+		cancelServe()
+	}
+	if connector.ws != nil {
+		writeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = writeMessage(writeCtx, connector.ws, remoteconnector.Message{Type: remoteconnector.MessageGoodbye}, &connector.writeMu)
+		cancel()
+		_ = connector.ws.Close(websocket.StatusNormalClosure, "client_stop")
+	}
+	if serving && done != nil {
+		<-done
+		return connector.cleanup()
+	}
+	return connector.cleanup()
 }
 
 func writeMessage(ctx context.Context, ws *websocket.Conn, message remoteconnector.Message, mutex *sync.Mutex) error {

@@ -43,7 +43,18 @@ func validLaunchID(id string) bool {
 	return e == nil && u != uuid.Nil && u.String() == id
 }
 func validOwnedRequest(r p.RemoteExecStartRequest) bool {
-	return validLaunchID(r.ID) && r.ApprovalID == "" && r.Executable != "" && r.Cwd != "" && len(r.Args) <= 256
+	return validLaunchID(r.ID) && r.ApprovalID == "" && r.Executable != "" && r.Cwd != "" && len(r.Args) <= 256 &&
+		len(r.ConnectorID) <= 256 && len(r.RootIdentity) <= 256 && ((r.ConnectorID == "") == (r.RootIdentity == ""))
+}
+
+// Older ownership receipts predate explicit request-level connector/root
+// fields. Their enclosing scope remains authoritative; every new Record call
+// below requires both fields to match exactly.
+func ownedRequestScopeMatches(r p.RemoteExecStartRequest, scope execOwnerScope) bool {
+	if r.ConnectorID == "" && r.RootIdentity == "" {
+		return true
+	}
+	return r.ConnectorID == scope.Connector && r.RootIdentity == scope.RootIdentity
 }
 func checkPrivateOwnerFile(f *os.File) error {
 	i, e := f.Stat()
@@ -169,7 +180,7 @@ func openDiskExecOwnership(state, mount string, scope execOwnerScope) (*diskExec
 		if e = s.read(name, &record); e != nil {
 			return fail(e)
 		}
-		if record.Scope != scope || !validOwnedRequest(record.Request) || record.Request.AuthorityJournal != scope.Journal || name != execOwnerFile(record.Request.ID) {
+		if record.Scope != scope || !validOwnedRequest(record.Request) || !ownedRequestScopeMatches(record.Request, scope) || record.Request.AuthorityJournal != scope.Journal || name != execOwnerFile(record.Request.ID) {
 			return fail(errors.New("execution ownership record scope or identity differs"))
 		}
 		requests = append(requests, record.Request)
@@ -190,8 +201,9 @@ func openDiskExecOwnership(state, mount string, scope execOwnerScope) (*diskExec
 }
 func (s *diskExecOwnership) Record(r p.RemoteExecStartRequest) error {
 	r.ApprovalID = ""
-	if !validOwnedRequest(r) || r.AuthorityJournal != s.scope.Journal {
-		return errors.New("invalid owned launch")
+	if !validOwnedRequest(r) || r.AuthorityJournal != s.scope.Journal ||
+		r.ConnectorID != s.scope.Connector || r.RootIdentity != s.scope.RootIdentity {
+		return errors.New("invalid owned launch authority scope")
 	}
 	return s.publish(execOwnerFile(r.ID), execOwnerRecord{Scope: s.scope, Request: r})
 }
@@ -214,7 +226,7 @@ func (h *AuthorityTerminalHost) attachExecOwnership(ctx context.Context, dir, co
 	if err := h.callRecovering(ctx, p.OperationRemoteExecInspect, struct{}{}, &identity); err != nil {
 		return fmt.Errorf("owned execution protocol required: %w", err)
 	}
-	if identity.RootIdentity != rootIdentity || !validLaunchID(identity.Journal) {
+	if identity.ConnectorID != connector || identity.RootIdentity != rootIdentity || !validLaunchID(identity.Journal) {
 		return errors.New("execution journal identity does not match mounted authority")
 	}
 	s, requests, e := openDiskExecOwnership(dir, h.root, execOwnerScope{Version: 1, Workspace: h.workspace, Connector: connector, RootIdentity: rootIdentity, Journal: identity.Journal})
@@ -225,6 +237,8 @@ func (h *AuthorityTerminalHost) attachExecOwnership(ctx context.Context, dir, co
 		return errors.Join(fmt.Errorf("%d unresolved execution ownership record(s); use explicit --recover-jobs after stopping the previous harness", len(requests)), s.Close())
 	}
 	h.ownership = s
+	h.connectorID = connector
+	h.rootIdentity = rootIdentity
 	h.journalIdentity = identity.Journal
 	for _, r := range requests {
 		h.pending[r.ID] = r

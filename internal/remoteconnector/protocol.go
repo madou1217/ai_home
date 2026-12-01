@@ -49,27 +49,34 @@ const (
 	CapabilityInterruptJob  = "workspace.interrupt_job"
 )
 
-// Capabilities is a positive declaration. The server must still enforce the
-// operation policy; this field is not an authorization grant by itself.
+// Capabilities is a positive declaration. The server enforces both the
+// coarse feature flags and, when non-nil, the explicit operation allowlist.
+// MountLeaseProtocol declares connector support for the v2 lease contract.
+// MountLeaseRequired is a server-owned policy and is activated only when the
+// grant requires leases and the connector declares that protocol. A nil
+// Operations field preserves the legacy coarse-grained operation contract.
 type Capabilities struct {
-	RemotePTY       bool `json:"remotePTY,omitempty"`
-	MountBinaryRead bool `json:"mountBinaryRead,omitempty"`
-	RemoteExec      bool `json:"remoteExec,omitempty"`
-	MountWatch      bool `json:"mountWatch,omitempty"`
-	MountWrite      bool `json:"mountWrite,omitempty"`
-	RemoteFSMount   bool `json:"remoteFSMount,omitempty"`
-	RemoteFSRead    bool `json:"remoteFSRead,omitempty"`
-	ReadFile        bool `json:"readFile"`
-	WriteFile       bool `json:"writeFile"`
-	ListDirectory   bool `json:"listDirectory"`
-	Search          bool `json:"search"`
-	RunCommand      bool `json:"runCommand"`
-	Approval        bool `json:"approval"`
-	StartJob        bool `json:"startJob"`
-	WatchJob        bool `json:"watchJob"`
-	InterruptJob    bool `json:"interruptJob"`
+	RemotePTY          bool `json:"remotePTY,omitempty"`
+	MountBinaryRead    bool `json:"mountBinaryRead,omitempty"`
+	RemoteExec         bool `json:"remoteExec,omitempty"`
+	MountWatch         bool `json:"mountWatch,omitempty"`
+	MountWrite         bool `json:"mountWrite,omitempty"`
+	MountLeaseProtocol bool `json:"mountLeaseProtocol,omitempty"`
+	MountLeaseRequired bool `json:"mountLeaseRequired,omitempty"`
+	RemoteFSMount      bool `json:"remoteFSMount,omitempty"`
+	RemoteFSRead       bool `json:"remoteFSRead,omitempty"`
+	ReadFile           bool `json:"readFile"`
+	WriteFile          bool `json:"writeFile"`
+	ListDirectory      bool `json:"listDirectory"`
+	Search             bool `json:"search"`
+	RunCommand         bool `json:"runCommand"`
+	Approval           bool `json:"approval"`
+	StartJob           bool `json:"startJob"`
+	WatchJob           bool `json:"watchJob"`
+	InterruptJob       bool `json:"interruptJob"`
 
-	Names []string `json:"names,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	Operations []string `json:"operations"`
 }
 
 func (capabilities Capabilities) NamesOrDerived() []string {
@@ -91,6 +98,9 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 	}
 	if capabilities.MountWrite {
 		result = append(result, CapabilityMountWrite)
+	}
+	if capabilities.MountLeaseProtocol {
+		result = append(result, CapabilityMountLeaseProtocol)
 	}
 	if capabilities.RemoteFSMount {
 		result = append(result, CapabilityRemoteFSMount)

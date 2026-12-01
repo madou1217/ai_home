@@ -3,10 +3,11 @@ package networktransport
 import (
 	"context"
 	"net"
-	"os"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/processpipe"
 )
 
 type streamAddress string
@@ -15,7 +16,7 @@ func (a streamAddress) Network() string { return "tailscale-stream" }
 func (a streamAddress) String() string  { return string(a) }
 
 type processStream struct {
-	in, out *os.File
+	in, out processpipe.Parent
 	cmd     *exec.Cmd
 	remote  string
 	once    sync.Once
@@ -25,11 +26,11 @@ func startStream(ctx context.Context, binary, remote string, args ...string) (ne
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	childIn, in, e := os.Pipe()
+	in, childIn, e := processpipe.New(false)
 	if e != nil {
 		return nil, e
 	}
-	out, childOut, e := os.Pipe()
+	out, childOut, e := processpipe.New(true)
 	if e != nil {
 		childIn.Close()
 		in.Close()

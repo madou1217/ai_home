@@ -3223,3 +3223,23 @@ injection and end-to-end tests remain required before production certification.
 - Connector cleanup quiesces RemoteExec admission before retiring PTY and structured jobs, while retaining journal ownership and the live mount for cancellation. Retirement retries cannot reopen command admission.
 - WSL mount retirement now uses one exact-generation cleanup operation: validate the private supervisor root and mountpoint, remove only an unmounted empty directory, remove a validated health file, sync the parent, and require a retirement receipt. Absent files are accepted on replay. A successful installer response followed by a native helper-start failure retains a cleanup handle. A helper exit observed at readiness is rejected.
 - Regression cases were added for partial guest creation, contradictory launch evidence, and RemoteExec quiescence. This increment is source implementation only; live Windows/WSL fault injection and acceptance remain pending. A failed or lost installer response before helper dispatch may still leave an unused mountpoint directory; no helper is started in that case.
+
+### Host spool admission publication (2026-12-02)
+
+Structured RemoteExec and owned Windows shell jobs now initialize metadata and
+heartbeat in a private `.creating-job-<id>` directory. Only after the files,
+ACLs and directory barriers have been verified is the directory published to
+its final job ID, before any runner dispatch. Windows publication uses the
+existing no-replacement WRITE_THROUGH native rename. Stages are not runnable
+(the owned runner requires its final job directory name), do not consume live
+job slots, and are retained for review rather than automatically removed.
+
+New structured launch journal evidence names `private-stage-v1`. CancelLaunch
+may close an interrupted intent or ambiguous launch using positive evidence of
+its exact still-private stage, absence of the final directory, expected stage
+entries and durable directory barriers. It never relies on a missing spool
+alone or on an old-format journal record. The existing immutable termination
+seal prevents replay. Existing published malformed spools remain fail-closed.
+A crash before the staging directory is created, or after final publication
+but before the runner claims the job, still needs a separate recovery proof.
+No Windows or WSL acceptance tests have been run for this increment.

@@ -71,9 +71,25 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	}
 	// Never signal a guessed PID or a prefix-matched historical spool.
 	// New spools carry the entire launch identity, even if commit failed.
-	var evidence struct{ JobID string }
+	var evidence struct{ JobID, SpoolAdmission string }
 	if json.Unmarshal(item.Evidence, &evidence) != nil || evidence.JobID != p.StructuredJobID(r.ID) {
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch spool identity is not provable")
+	}
+	// Only a positive private staging witness from the new admission
+	// contract can prove a journaled launch never reached the runner.
+	if evidence.SpoolAdmission == stagedSpoolAdmission && (item.State == journal.Intent || item.State == journal.Ambiguous) {
+		e.jobs.admissionMu.Lock()
+		neverPublished, proofErr := e.jobs.stagedJobNeverPublished(evidence.JobID)
+		e.jobs.admissionMu.Unlock()
+		if proofErr == nil && neverPublished {
+			finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			seal, sealErr := e.log.SealExecTermination(finish, r.ID, r, true)
+			if sealErr != nil {
+				return out, execJournalError(sealErr)
+			}
+			return p.RemoteExecCancelResult{ID: r.ID, State: seal.State}, nil
+		}
 	}
 	meta, dir, err := e.jobs.load(evidence.JobID)
 	if err != nil || meta.LaunchID != r.ID || meta.Executable != r.Executable || !slices.Equal(meta.Args, r.Args) || meta.TimeoutMS != r.TimeoutMS {

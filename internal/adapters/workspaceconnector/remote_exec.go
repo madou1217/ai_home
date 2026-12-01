@@ -182,7 +182,7 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"jobId": jobID, "cwd": r.Cwd})
+	d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"jobId": jobID, "cwd": r.Cwd, "spoolAdmission": stagedSpoolAdmission})
 	if err != nil {
 		return out, execJournalError(err)
 	}
@@ -211,26 +211,8 @@ func (manager *jobManager) startStructuredLocked(meta jobMeta) (p.StartJobResult
 	if !validJobID(id) {
 		return out, errors.New("invalid job id")
 	}
-	dir := filepath.Join(manager.stateDir, id)
-	if err := os.Mkdir(dir, 0700); err != nil {
-		return out, err
-	}
-	if err := journal.ValidatePrivateDirectory(dir); err != nil {
-		return out, err
-	}
-	metaPath := filepath.Join(dir, "meta.json")
-	if err := writeJSONFile(metaPath, meta); err != nil {
-		return out, err
-	}
-	// Publish spool identity before the detached child can run.
-	f, err := os.OpenFile(metaPath, os.O_RDWR, 0)
+	dir, err := manager.publishJobSpool(meta)
 	if err != nil {
-		return out, err
-	}
-	if err = errors.Join(f.Sync(), f.Close(), syncOwnedJobDir(dir), syncOwnedJobDir(manager.stateDir)); err != nil {
-		return out, err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "heartbeat"), nil, 0600); err != nil {
 		return out, err
 	}
 	if err := manager.spawn(dir); err != nil {

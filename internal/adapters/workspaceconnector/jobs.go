@@ -153,40 +153,25 @@ func (manager *jobManager) start(request remoteconnector.StartJobRequest) (remot
 	manager.prune()
 
 	id := newJobID()
-	dir := filepath.Join(manager.stateDir, id)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job state directory is unavailable")
-	}
 	meta := jobMeta{ID: id, Command: command, Cwd: cwd, TimeoutMS: request.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
+	var dir string
 	if runtime.GOOS == "windows" {
 		meta.ControlVersion = 1
-		// The new controller has no PID fallback. Require its private
-		// spool and durability primitive before dispatching anything.
-		if err := journal.ValidatePrivateDirectory(dir); err != nil {
-			_ = os.Remove(dir) // exclusively created, unpublished empty directory
-			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodePermissionDenied, "Windows command job requires private spool")
-		}
-		if err := syncOwnedJobDir(dir); err != nil {
-			_ = os.Remove(dir)
-			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "Windows spool durability unavailable")
-		}
-	}
-	if err := writeJSONFile(filepath.Join(dir, "meta.json"), meta); err != nil {
-		_ = os.RemoveAll(dir)
-		return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot write job metadata")
-	}
-	if meta.ControlVersion == 1 {
-		f, err := os.OpenFile(filepath.Join(dir, "meta.json"), os.O_RDWR, 0)
+		dir, err = manager.publishJobSpool(meta)
 		if err != nil {
-			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job metadata unavailable")
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "Windows private job spool publication not confirmed")
 		}
-		if err = errors.Join(f.Sync(), f.Close(), syncOwnedJobDir(dir), syncOwnedJobDir(manager.stateDir)); err != nil {
-			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job metadata durability unavailable")
+	} else {
+		dir = filepath.Join(manager.stateDir, id)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "job state directory is unavailable")
 		}
+		if err := writeJSONFile(filepath.Join(dir, "meta.json"), meta); err != nil {
+			_ = os.RemoveAll(dir)
+			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot write job metadata")
+		}
+		_ = os.WriteFile(filepath.Join(dir, "heartbeat"), nil, 0600)
 	}
-	// The connector owns the first heartbeat so a just-started job is counted as
-	// running before its detached runner has booted.
-	_ = os.WriteFile(filepath.Join(dir, "heartbeat"), nil, 0o600)
 	if err := manager.spawn(dir); err != nil {
 		if meta.ControlVersion == 1 {
 			return remoteconnector.StartJobResult{}, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "job runner launch not confirmed; spool retained")

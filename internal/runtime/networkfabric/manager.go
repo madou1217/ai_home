@@ -26,6 +26,10 @@ type Manager struct {
 	id                network.NodeID
 	cert              tls.Certificate
 	mu                sync.Mutex
+	trustWriters      registryWriteGate
+	trustUpdating     network.NodeID
+	trustRevision     uint64
+	trustMutations    sync.WaitGroup
 	closed            bool
 	sessions          map[*Channel]struct{}
 	sessionSequence   uint64
@@ -66,7 +70,7 @@ func New(ctx context.Context, store IdentityStore) (*Manager, error) {
 		return nil, err
 	}
 	keep = true
-	return &Manager{store: store, release: release, id: id, cert: cert, sessions: make(map[*Channel]struct{}), pending: make(map[*pendingHandshake]struct{}), closeDone: make(chan struct{})}, nil
+	return &Manager{store: store, release: release, id: id, cert: cert, trustWriters: newRegistryWriteGate(), sessions: make(map[*Channel]struct{}), pending: make(map[*pendingHandshake]struct{}), closeDone: make(chan struct{})}, nil
 }
 func (m *Manager) NodeID() network.NodeID { return m.id }
 func (m *Manager) PublicKey() ed25519.PublicKey {
@@ -85,15 +89,18 @@ func (m *Manager) ApplyTrust(ctx context.Context, r network.TrustRecord, expecte
 	if err := network.ValidateTrustRecord(r); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return net.ErrClosed
-	}
-	if err := m.store.Put(ctx, r, expected); err != nil {
-		m.mu.Unlock()
+	finish, err := m.beginTrustMutation(ctx, r.Node)
+	if err != nil {
 		return err
 	}
+	defer finish()
+	// The write guard excludes new registrations for this peer, not
+	// unrelated sessions or state readers. Existing channels stay live
+	// until the durable CAS succeeds, as before.
+	if err := m.store.Put(ctx, r, expected); err != nil {
+		return err
+	}
+	m.mu.Lock()
 	// Mark affected channels closed under the registration lock. In particular,
 	// an inner relay channel depends on its authenticated outer coordinator.
 	// Never close a transport while holding m.mu: its raw net.Conn may itself
@@ -170,6 +177,7 @@ func (m *Manager) Close() error {
 		_ = raw.Close()
 	}
 	m.handshakes.Wait()
+	m.trustMutations.Wait()
 	m.transportClosures.Wait()
 	m.release()
 	close(m.closeDone)

@@ -732,7 +732,7 @@ func nativeCandidatesForProvider(
 		if strings.TrimSpace(hostHomeDir) == "" {
 			return byPath
 		}
-		for _, session := range sessionread.ListCodexStateSessions(ctx, hostHomeDir) {
+		for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
 			if session.Exec {
 				continue
 			}

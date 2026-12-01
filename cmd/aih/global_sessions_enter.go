@@ -192,7 +192,7 @@ func enrichNativeResumeRow(ctx context.Context, runtime commandRuntime, row pers
 	if strings.TrimSpace(hostHomeDir) == "" {
 		return row
 	}
-	for _, session := range sessionread.ListCodexStateSessions(ctx, hostHomeDir) {
+	for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
 		if strings.TrimSpace(session.ID) != strings.TrimSpace(row.NativeID) {
 			continue
 		}

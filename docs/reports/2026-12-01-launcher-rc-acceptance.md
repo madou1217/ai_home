@@ -6,7 +6,7 @@
 
 `release/aih-launcher-rc-20261201` 已完成一次不发布的 Release Candidate 验收。产品、打包和六架构原生验收锁定在提交 `e8aca6f189133a701c849913d56726727cd05380`；随后仅追加了验收报告文档提交 `4ace17dcf`。GitHub Actions 六个原生任务全部成功；本机 Apple Silicon 候选包使用产品提交重新生成，manifest、校验和、内置 Node/npm、无系统 Node 冒烟及全量 Go 测试全部通过。
 
-本阶段没有创建公开 tag 或 GitHub Release，也没有重启或替换正在运行的生产 Server。公开发行仍需正式 Windows Authenticode、macOS Developer ID 签名和 notarization；当前工作流中的 macOS `codesign` 是已有构建流程的 ad-hoc 签名验证，Windows 侧验证的是 Microsoft WebView2 安装包签名，不等同于 AI Home 自身发行签名。
+本阶段没有创建公开 tag 或 GitHub Release，也没有重启或替换正在运行的生产 Server。本项目发行目标限定为 GitHub Release，不做 Microsoft Store、App Store 或其他商店发行，因此商店审核、商店专用安装包和商店公证不属于发布门槛。Windows Authenticode 与 macOS Developer ID/notarization 保留为降低 SmartScreen/Gatekeeper 首次警告的可选质量增强；GitHub 归档、校验和、Release notes 与多架构构建本身不依赖商店发行。
 
 ## RC 分支与原生六架构
 
@@ -76,9 +76,11 @@ go test ./...
 2. 同平台构建时，生产依赖安装使用将被打进包内的同一 Node 22 npm；跨平台构建继续使用 CI 的宿主 Node 22。
 3. 若 runtime 缺少 npm，打包器继续拒绝产出，不允许静默生成残缺发行包。
 
-## 正式发行前剩余事项
+## GitHub Release 剩余事项
 
-1. 配置 Windows Authenticode 证书并签署 AI Home 自身的 EXE/安装包。
-2. 配置 macOS Developer ID Application/Installer 证书，完成 notarization 和 stapling。
-3. 将版本提升为下一个正式版本的 `1.0.17-rc.1`，同步 `package.json` 与 `web/package.json`。
-4. 在签名、公证和升级/回滚演练通过后，再创建匹配的 `v1.0.17-rc.1` tag；现有 `release-artifacts.yml` 会在 tag 上自动创建/上传 GitHub Release，因此不会提前打 tag。
+本项目只通过 GitHub Release 分发，不做 Microsoft Store、App Store 或其他商店发行。当前代码、构建和六架构验收已经完成，剩余发布动作是：
+
+1. 将版本提升为 `1.0.17-rc.1`，同步 `package.json` 与 `web/package.json`，让版本号与 GitHub tag 严格一致。
+2. 在干净提交上创建匹配的 `v1.0.17-rc.1` tag。现有 `release-artifacts.yml` 会按 tag 构建 Linux、macOS、Windows 全部目标，执行 artifact checksum 校验，并自动附加到 GitHub Release。
+3. Release notes 中发布各平台归档、`.sha256` 文件、运行要求、Windows/macOS 首次启动提示和升级/回滚说明。
+4. Windows Authenticode、macOS Developer ID/notarization 可以作为后续降低首次启动警告的增强，不再作为 GitHub Release 的硬阻塞。

@@ -25,6 +25,12 @@ func attachCodexTmuxIfRunning(ctx context.Context, runtime commandRuntime, threa
 	}
 	socket, name, found := findCodexTmuxSession(aiHomeDir, threadID)
 	if !found {
+		// 注册表/缓存可能把 thread 绑到别的 tmux 行（首次绑定猜错，或 TUI
+		// 里 /resume 换过 thread）。写锁持有者的父链里能直接读到承载它的
+		// __tmux-pane，命中就 attach，不要启动第二个 writer。
+		socket, name, found = tmuxPaneLocationForCodexThread(threadID, runtime)
+	}
+	if !found {
 		return false, nil
 	}
 	tmuxPath, err := exec.LookPath("tmux")

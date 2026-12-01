@@ -81,6 +81,25 @@ func bindTmuxNativeStates(aiHomeDir string, rows []persistent.SessionRow) {
 			used[strings.ToLower(strings.TrimSpace(row.Provider))+"\x00"+id] = true
 		}
 	}
+	// Codex tmux 行的 thread 归属以 pane 实际持有的写锁为准。注册表里的
+	// native_id 可能是首次绑定时的猜测，TUI 里 /resume 或 /new 换了 thread
+	// 后不会自动更新；继续沿用会把活会话显示成已结束，恢复时撞上写锁。
+	for index := range rows {
+		row := &rows[index]
+		if !strings.EqualFold(strings.TrimSpace(row.Provider), "codex") ||
+			strings.TrimSpace(row.Socket) == "" || row.PanePID <= 0 {
+			continue
+		}
+		bound := codexThreadForPane(row.PanePID, states, row.Path)
+		if bound == "" || strings.TrimSpace(row.NativeID) == bound {
+			continue
+		}
+		if previous := strings.TrimSpace(row.NativeID); previous != "" {
+			delete(used, "codex\x00"+previous)
+		}
+		row.NativeID = bound
+		used["codex\x00"+bound] = true
+	}
 	for index := range rows {
 		row := &rows[index]
 		if strings.TrimSpace(row.Socket) == "" || strings.TrimSpace(row.NativeID) != "" {
@@ -805,14 +824,9 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 	if err != nil {
 		return nil
 	}
-	type processInfo struct {
-		pid     int
-		ppid    int
-		command string
-	}
 	linePattern := regexp.MustCompile("^\\s*(\\d+)\\s+(\\d+)\\s+(.*)$")
-	byPID := make(map[int]processInfo)
-	processes := make([]processInfo, 0, 256)
+	byPID := make(map[int]nativeProcessInfo)
+	processes := make([]nativeProcessInfo, 0, 256)
 	for _, line := range strings.Split(string(output), "\n") {
 		matches := linePattern.FindStringSubmatch(line)
 		if len(matches) != 4 {
@@ -823,7 +837,7 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		if pidErr != nil || ppidErr != nil || pid <= 0 {
 			continue
 		}
-		info := processInfo{pid: pid, ppid: ppid, command: strings.TrimSpace(matches[3])}
+		info := nativeProcessInfo{pid: pid, ppid: ppid, command: strings.TrimSpace(matches[3])}
 		byPID[pid] = info
 		processes = append(processes, info)
 	}
@@ -838,6 +852,11 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 		if binary == "" || nativeCLIHeadless(args[execIndex+1:]) {
 			continue
 		}
+		// tmux pane 里的进程由 tmux 行承载。父链中途先遇到 aih-go codex
+		// 就会 break，不能只看紧邻父进程是否 __tmux-pane。
+		if nativeProcessInsideTmuxPane(process, byPID) {
+			continue
+		}
 		providerID := ""
 		accountToken := ""
 		nativeManaged := false
@@ -848,7 +867,11 @@ func liveNativeCLIProcesses(ctx context.Context) []nativeCLIProcess {
 				break
 			}
 			if nativeAIHCommand(parent.command) {
-				if strings.Contains(parent.command, "__native-terminal") {
+				// tmux 里的 Provider 进程已经由 tmux 行承载；再当成原生进程
+				// 会按 cwd 猜一个 NativeID，和 tmux 行抢同一个会话或造出
+				// 幽灵行。原生行只收没有 pane 的直启进程。
+				if strings.Contains(parent.command, "__native-terminal") ||
+					strings.Contains(parent.command, "__tmux-pane") {
 					nativeManaged = true
 					break
 				}
@@ -948,6 +971,28 @@ func nativeCLIHeadless(args []string) bool {
 	default:
 		return false
 	}
+}
+
+type nativeProcessInfo struct {
+	pid     int
+	ppid    int
+	command string
+}
+
+// nativeProcessInsideTmuxPane 沿父链确认进程是否由 aih 的 tmux pane 承载。
+func nativeProcessInsideTmuxPane(process nativeProcessInfo, byPID map[int]nativeProcessInfo) bool {
+	current := process
+	for depth := 0; depth < 12; depth++ {
+		if strings.Contains(current.command, "__tmux-pane") {
+			return true
+		}
+		parent, found := byPID[current.ppid]
+		if !found {
+			return false
+		}
+		current = parent
+	}
+	return false
 }
 
 func nativeAIHCommand(command string) bool {

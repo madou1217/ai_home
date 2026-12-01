@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -132,6 +133,11 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 	if err := store.ensureColumns(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("升级剪贴板表列失败: %w", err)
+	}
+	// Best-effort crash recovery for private v2 stages. Failures never block
+	// opening the store; a live publisher is skipped via the exclusive lease.
+	if err := blobs.recoverStreamStages(ctx); err != nil {
+		slog.Warn("clipboard_stream_stage_recovery_failed", "error", err)
 	}
 	return store, nil
 }

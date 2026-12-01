@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/internal/adapters/diskspace"
@@ -83,14 +85,25 @@ func (b *BlobStore) PrepareStream(ctx context.Context, members []clipboard.Strea
 	if e := diskspace.Require(root, total, minFree); e != nil {
 		return fail(e)
 	}
-	stage, e := os.MkdirTemp(root, ".fabric-stage-")
+	// The shared lease blocks recovery from removing this stage while it is
+	// being written. It is held through Cleanup, including after the rename,
+	// so a concurrent sweep cannot remove a live private stage.
+	lease, e := acquireStageLease(ctx, root, false)
 	if e != nil {
+		return fail(e)
+	}
+	stage, e := os.MkdirTemp(root, streamStageV2Prefix)
+	if e != nil {
+		lease.release()
 		return fail(e)
 	}
 	staged := false
 	defer func() {
 		if !staged {
-			_ = os.RemoveAll(stage)
+			if e := os.RemoveAll(stage); e != nil {
+				slog.Warn("clipboard_stream_stage_cleanup_failed", "error", e)
+			}
+			lease.release()
 		}
 	}()
 	names, hashes := make([]string, 0, len(members)), make([]string, 0, len(members))
@@ -130,80 +143,96 @@ func (b *BlobStore) PrepareStream(ctx context.Context, members []clipboard.Strea
 		paths = append(paths, filepath.Join(target, v.Name))
 	}
 	staged = true
+	var cleanupOnce sync.Once
+	moved := false
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			// A successful rename releases the old name. Never remove a
+			// directory that another preparer could subsequently create there.
+			if !moved {
+				if e := os.RemoveAll(stage); e != nil && !errors.Is(e, os.ErrNotExist) {
+					slog.Warn("clipboard_stream_stage_cleanup_failed", "error", e)
+				}
+			}
+			lease.release()
+		})
+	}
 	return clipboard.PreparedStream{
-		Paths:   paths,
-		Hashes:  hashes,
-		Total:   total,
-		Publish: func(ctx context.Context) error { return publishStream(ctx, root, stage, target, members, hashes, buf) },
-		Cleanup: func() { _ = os.RemoveAll(stage) },
+		Paths: paths, Hashes: hashes, Total: total,
+		Publish: func(ctx context.Context) error {
+			renamed, err := publishStream(ctx, root, stage, target, members, hashes, buf)
+			moved = moved || renamed
+			return err
+		},
+		Cleanup: cleanup,
 	}, nil
 }
 
 // publishStream renames the stage onto its content identity, or verifies the
 // already materialized package. It never truncates, replaces, or removes an
 // existing shared directory.
-func publishStream(ctx context.Context, root, stage, target string, members []clipboard.StreamMember, hashes []string, buf []byte) error {
+func publishStream(ctx context.Context, root, stage, target string, members []clipboard.StreamMember, hashes []string, buf []byte) (bool, error) {
 	if e := privateStreamDir(root); e != nil {
-		return e
+		return false, e
 	}
 	if e := ctx.Err(); e != nil {
-		return e
+		return false, e
 	}
 	_, e := os.Lstat(target)
 	switch {
 	case errors.Is(e, os.ErrNotExist):
 		if e = ctx.Err(); e != nil {
-			return e
+			return false, e
 		}
 		if e = os.Rename(stage, target); e == nil {
 			// The private stage was validated and synced before publication.
-			return nil
+			return true, nil
 		}
 		if _, statErr := os.Lstat(target); statErr != nil {
-			return e
+			return false, e
 		}
 	case e != nil:
-		return e
+		return false, e
 	}
 	// Existing identity might have been materialized by the old service.
 	// Never replace another package, follow a symlink, or accept stale bytes.
 	if e = privateStreamDir(target); e != nil {
-		return e
+		return false, e
 	}
 	entries, e := os.ReadDir(target)
 	if e != nil {
-		return e
+		return false, e
 	}
 	if len(entries) != len(members) {
-		return clipboard.ErrInvalidInput
+		return false, clipboard.ErrInvalidInput
 	}
 	for i, v := range members {
 		path := filepath.Join(target, v.Name)
 		info, e := os.Lstat(path)
 		if e != nil {
-			return e
+			return false, e
 		}
 		if !info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm()&0077 != 0 {
-			return clipboard.ErrInvalidInput
+			return false, clipboard.ErrInvalidInput
 		}
 		f, e := os.Open(path)
 		if e != nil {
-			return e
+			return false, e
 		}
 		actual, e := f.Stat()
 		if e != nil || !os.SameFile(info, actual) {
 			f.Close()
-			return clipboard.ErrInvalidInput
+			return false, clipboard.ErrInvalidInput
 		}
 		h := blake3.New()
 		n, e := io.CopyBuffer(h, io.LimitReader(streamReader{ctx, f}, v.Size+1), buf)
 		e = errors.Join(e, f.Close())
 		if e != nil {
-			return e
+			return false, e
 		}
 		if n != v.Size || hex.EncodeToString(h.Sum(nil)) != hashes[i] {
-			return clipboard.ErrInvalidInput
+			return false, clipboard.ErrInvalidInput
 		}
 	}
-	return nil
+	return false, nil
 }

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Button, Popover, Tag } from 'antd';
-import { IdcardOutlined } from '@ant-design/icons';
+import { FingerprintIcon } from './FingerprintIcon';
 import type { ProviderFingerprintPolicy } from '@/types';
 import { describeAccountEgress } from '@/features/egress-upstream/egress-upstream-presentation';
 import type { AccountEgressEntry } from '@/features/egress-upstream/use-account-egress-summary';
@@ -88,7 +88,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
     <Popover content={content} trigger="click" placement="bottomLeft">
       <Tag
         color={tone}
-        icon={<IdcardOutlined />}
+        icon={<FingerprintIcon />}
         className="account-fingerprint-badge"
         role="button"
         tabIndex={0}
@@ -100,9 +100,7 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
           event.preventDefault();
           event.stopPropagation();
         }}
-      >
-        指纹 {fingerprint}
-      </Tag>
+      />
     </Popover>
   );
 });

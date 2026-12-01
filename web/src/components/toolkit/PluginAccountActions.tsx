@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Checkbox, Drawer, Empty, Form, Modal, Progress, Select, Space, Tag, Typography } from 'antd';
-import { ClockCircleOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Checkbox, Drawer, Empty, Form, Input, Modal, Progress, Space, Tag, Typography } from 'antd';
+import { ClockCircleOutlined, PlayCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { accountsAPI } from '@/services/api';
 import { ActivityParamFields } from '@/features/accounts/ActivityParamFields';
-import { getAccountPrimaryLabel } from '@/features/accounts/AccountBadges';
+import { getAccountPrimaryLabel, getAccountSecondaryLabel } from '@/features/accounts/AccountBadges';
 import ScheduledTasks from '@/pages/ScheduledTasks';
-import type { Account, AccountActivityAction, AccountActivityJob, ActivityParamField, ScheduledTaskEvent } from '@/types';
+import type { Account, AccountActivityAction, AccountActivityJob, ActivityParamField, ScheduledTaskEvent, ScheduledTask } from '@/types';
 
 export interface PluginAction {
   provider: string;
   action: AccountActivityAction;
   accounts: Account[];
   event?: ScheduledTaskEvent;
+  tasks?: ScheduledTask[];
 }
 
-export function collectPluginActions(pluginId: string, accounts: Account[], events: ScheduledTaskEvent[]): PluginAction[] {
+export function collectPluginActions(pluginId: string, accounts: Account[], events: ScheduledTaskEvent[], tasks: ScheduledTask[] = []): PluginAction[] {
   const found = new Map<string, PluginAction>();
   for (const account of accounts) {
     for (const action of account.activityActions || []) {
@@ -31,6 +32,7 @@ export function collectPluginActions(pluginId: string, accounts: Account[], even
     const key = event.provider + ':' + event.actionId;
     const current = found.get(key) || { provider: event.provider, action: { id: event.actionId, label: event.label, description: event.description, pluginId }, accounts: [] };
     current.event = event;
+    current.tasks = tasks.filter(task=>task.eventId===event.id);
     found.set(key, current);
   }
   return Array.from(found.values()).sort((a,b) => Number(Boolean(b.action.readOnly))-Number(Boolean(a.action.readOnly)) || a.action.label.localeCompare(b.action.label));
@@ -48,6 +50,8 @@ function errorText(error: unknown) {
 
 function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
   const [selected,setSelected] = useState<string[]>([]);
+  const [search,setSearch] = useState('');
+  const [maxAccounts,setMaxAccounts] = useState<number>(Infinity);
   const [fields,setFields] = useState<ActivityParamField[]>([]);
   const [params,setParams] = useState<Record<string,unknown>>({});
   const [ready,setReady] = useState(false);
@@ -55,13 +59,24 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
   const [job,setJob] = useState<AccountActivityJob|null>(null);
   const [error,setError] = useState('');
   const running = starting || Boolean(job && !terminal(job));
-  const options = useMemo(()=>item.accounts.map(account=>({value:account.accountRef,label:getAccountPrimaryLabel(account)})),[item.accounts]);
+  const options = useMemo(()=>item.accounts.map(account=>({value:account.accountRef,label:getAccountPrimaryLabel(account),secondary:getAccountSecondaryLabel(account)})),[item.accounts]);
+  const visibleOptions=options.filter(option=>[option.label,option.secondary].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const requiredMissing=fields.some(field=>field.required && field.type!=='boolean' && (params[field.key]===undefined || params[field.key]===null || params[field.key]===''));
+  const close=()=>{if(!running)onClose();};
+  const toggleVisible=(checked:boolean)=>{
+    const refs=visibleOptions.map(option=>option.value);
+    setSelected(previous=>checked?Array.from(new Set([...previous,...refs])).slice(0,maxAccounts):previous.filter(ref=>!refs.includes(ref)));
+  };
   useEffect(()=>{
     let cancelled=false;
     accountsAPI.listActivityParamOptions({provider:item.provider,actionId:item.action.id}).then(result=>{
       if(cancelled)return;
       if(!result.ok){setError(result.error || '读取动作参数失败');return;}
-      setFields((result.params || []).filter(field=>field.type!=='account-refs'));
+      const schema=result.params || [];
+      const limit=schema.find(field=>field.type==='account-refs')?.maxItems;
+      if(limit && limit>0){setMaxAccounts(limit);setSelected(previous=>previous.slice(0,limit));}
+      setFields(schema.filter(field=>field.type!=='account-refs'));
+      setParams(Object.fromEntries(schema.filter(field=>field.type==='boolean'&&field.required).map(field=>[field.key,false])));
       setReady(true);
     }).catch(e=>{if(!cancelled)setError(errorText(e));});
     return ()=>{cancelled=true};
@@ -74,7 +89,7 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
         const result=await accountsAPI.getAccountActivityJob(job.id);
         if(cancelled)return;
         if(!result.ok || !result.job)throw Error('执行任务不可用');
-        setJob(result.job);
+        setJob(result.job);setError('');
         if(!terminal(result.job))timer=setTimeout(poll,1000);
       }catch(e){if(!cancelled){setError('进度读取失败：'+errorText(e)+'；将继续查询。');timer=setTimeout(poll,3000);}}
     };
@@ -82,7 +97,7 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
     return ()=>{cancelled=true;clearTimeout(timer)};
   },[job?.id,job?.status]);
   const run=async()=>{
-    if(!selected.length||!ready||running)return;
+    if(!selected.length||!ready||running||requiredMissing)return;
     setStarting(true);setError('');setJob(null);
     try{
       const response=await accountsAPI.startAccountActivityJob({providers:[item.provider],actionId:item.action.id,params:{...params,accountRefs:[...selected]}});
@@ -91,28 +106,42 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
     }catch(e){setError(errorText(e));}finally{setStarting(false);}
   };
   return <Modal title={item.provider.toUpperCase()+' · '+item.action.label}
-    open width={740} onCancel={onClose} maskClosable={!running} closable={!starting}
-    footer={<Space><Button onClick={onClose}>{running?'关闭面板（任务继续）':'关闭'}</Button>
-      <Button type="primary" disabled={!ready||!selected.length||running} loading={starting}
+    open width="min(840px, calc(100vw - 24px))" onCancel={close} maskClosable={!running} keyboard={!running} closable={!running}
+    footer={<Space><Button disabled={running} onClick={close}>关闭</Button>
+      <Button type="primary" disabled={!ready||!selected.length||running||requiredMissing} loading={starting}
         onClick={()=>void run()}>{item.action.readOnly?'查询所选账号':'执行'+item.action.label}（{selected.length}）</Button></Space>}>
     <Space direction="vertical" size={14} style={{width:'100%'}}>
       <Typography.Text type="secondary">{item.action.description || '选择要执行此动作的账号。'} {item.action.readOnly?'仅查询，不会领取积分。':''}</Typography.Text>
-      <div>
-        <Space style={{marginBottom:8}} wrap><strong>执行账号</strong><Tag>{selected.length} / {options.length}</Tag>
-          <Checkbox checked={options.length>0&&selected.length===options.length}
-            indeterminate={selected.length>0&&selected.length<options.length}
-            disabled={running||!options.length}
-            onChange={e=>setSelected(e.target.checked?options.map(o=>o.value):[])}>全选</Checkbox></Space>
-        <Select mode="multiple" showSearch optionFilterProp="label" allowClear disabled={running}
-          style={{width:'100%'}} placeholder="请选择账号（不选不会执行）" options={options} value={selected} onChange={setSelected} />
+      <div className="apw-execution-picker">
+        <div className="apw-picker-title"><strong>执行账号</strong><span>已选 {selected.length} / {options.length}{Number.isFinite(maxAccounts)&&maxAccounts<options.length?' · 上限 '+maxAccounts:''}</span></div>
+        <Input prefix={<SearchOutlined/>} placeholder="搜索账号" aria-label="搜索执行账号" value={search} onChange={e=>setSearch(e.target.value)} allowClear disabled={running}/>
+        <div className="apw-picker-toolbar">
+          <Checkbox checked={visibleOptions.length>0&&visibleOptions.every(o=>selected.includes(o.value))}
+            indeterminate={visibleOptions.some(o=>selected.includes(o.value))&&!visibleOptions.every(o=>selected.includes(o.value))}
+            disabled={running||!ready||!visibleOptions.length}
+            onChange={e=>toggleVisible(e.target.checked)}>全选{search.trim()?'搜索结果':''}</Checkbox>
+          <Button type="link" size="small" disabled={running||!selected.length} onClick={()=>setSelected([])}>清空选择</Button>
+        </div>
+        <div className="apw-account-list">
+          {visibleOptions.map(option=><label key={option.value} className={'apw-account-row'+(selected.includes(option.value)?' is-selected':'')}>
+            <Checkbox aria-label={option.label} checked={selected.includes(option.value)} disabled={running||!ready||(!selected.includes(option.value)&&selected.length>=maxAccounts)}
+              onChange={e=>setSelected(previous=>e.target.checked?[...previous,option.value]:previous.filter(ref=>ref!==option.value))}/>
+            <div><strong>{option.label}</strong>{option.secondary&&option.secondary!==option.label?<small>{option.secondary}</small>:null}</div>
+          </label>)}
+          {!visibleOptions.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的账号"/>:null}
+        </div>
+        {!selected.length?<div className="apw-picker-hint">请先选择账号；空选不会执行。</div>:null}
       </div>
       {fields.length>0?<Form layout="vertical" disabled={running}><ActivityParamFields fields={fields} value={params} onChange={setParams}/></Form>:null}
       {error?<Typography.Text type="danger">{error}</Typography.Text>:null}
-      {job?<div>
+      {job?<div className="apw-result-panel">
         <Space wrap style={{marginBottom:8}}><strong>执行结果</strong><Tag color={terminal(job)?'default':'processing'}>{terminal(job)?'已结束':'执行中'}</Tag><span>{job.progress?.completed||0} / {job.progress?.total||selected.length}</span></Space>
         <Progress percent={job.progress?.percent||0} status={job.status==='failed'?'exception':undefined}/>
-        {job.summary?<Typography.Text type="secondary">完成 {job.summary.completed||0} · 领取 {job.summary.claimed||0} · 已领取 {job.summary.alreadyClaimed||0} · 失败 {job.summary.failed||0}</Typography.Text>:null}
-        <div style={{maxHeight:360,overflowY:'auto'}}>
+        {job.summary?<div className="apw-result-summary">
+          {(item.action.readOnly?[['完成',job.summary.completed||0],['失败',job.summary.failed||0]]:[['完成',job.summary.completed||0],['领取',job.summary.claimed||0],['已领取',job.summary.alreadyClaimed||0],['失败',job.summary.failed||0]]).map(([label,count])=><div key={label}><span>{label}</span><strong>{count}</strong></div>)}
+        </div>:null}
+        {job.errorSummary?<Typography.Text type="danger">{job.errorSummary}</Typography.Text>:null}
+        <div className="apw-result-list">
           {(job.results||[]).map(result=>{
             const meta=result.metadata || (result as typeof result & {activity?:Record<string,unknown>}).activity || {};
             const facts=[
@@ -122,7 +151,7 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
               typeof meta.totalCredits==='number'?'累计 '+meta.totalCredits+' 积分':'',
               typeof result.credits==='number'&&result.credits>0?'本次 +'+result.credits:''
             ].filter(Boolean);
-            return <div key={result.accountRef} style={{padding:'10px 0',borderBottom:'1px solid var(--ant-color-border-secondary, #8883)'}}>
+            return <div key={result.accountRef} className="apw-result-row">
               <Space wrap><strong>{options.find(o=>o.value===result.accountRef)?.label || result.displayName || result.accountRef}</strong><Tag color={result.status==='error'?'error':result.status==='claimed'||result.status==='completed'?'success':'default'}>{resultLabels[result.status]||result.status}</Tag></Space>
               <div><Typography.Text type="secondary">{[result.message,result.error,...facts].filter(Boolean).join(' · ')||'—'}</Typography.Text></div>
             </div>;
@@ -136,6 +165,14 @@ function ExecuteActivity({item,onClose}:{item:PluginAction;onClose:()=>void}) {
 export default function PluginAccountActions({pluginId,actions,loading,onRefresh}:{pluginId:string;actions:PluginAction[];loading:boolean;onRefresh:()=>void}) {
   const [execute,setExecute]=useState<PluginAction|null>(null);
   const [schedule,setSchedule]=useState<PluginAction|null>(null);
+  const scheduleInfo=(item:PluginAction)=>{
+    if(!item.event)return '不支持定时执行';
+    const tasks=item.tasks||[];
+    const enabled=tasks.filter(task=>task.enabled);
+    if(!tasks.length)return '尚未配置定时任务';
+    const next=enabled.map(task=>task.nextRunAt).filter(value=>value>Date.now()).sort((a,b)=>a-b)[0];
+    return tasks.length+' 项任务 · '+enabled.length+' 项启用'+(next?' · 下次 '+new Date(next).toLocaleString([], {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'');
+  };
   return <>
     <div>
       <div className="apw-action-heading"><div><h4>可用功能</h4><span className="apw-muted">选择账号执行操作，或创建定时任务。</span></div><Button size="small" icon={<ReloadOutlined/>} loading={loading} onClick={onRefresh}>刷新账号</Button></div>
@@ -144,6 +181,7 @@ export default function PluginAccountActions({pluginId,actions,loading,onRefresh
         {actions.map(item=><div key={item.provider+':'+item.action.id} className="apw-action-card">
           <div className="apw-action-title"><span className="apw-plugin-icon">{item.action.readOnly?<ReloadOutlined/>:<PlayCircleOutlined/>}</span><div><strong>{item.action.label}</strong>{item.action.readOnly?<div className="apw-muted">只读查询</div>:null}</div></div>
           <p className="apw-action-desc">{item.action.description||item.event?.description||'对所选账号执行此操作'}</p>
+          <div className="apw-action-schedule"><ClockCircleOutlined/> <span>{scheduleInfo(item)}</span></div>
           <div className="apw-action-foot"><span className="apw-action-count">{item.provider.toUpperCase()} · {item.accounts.length} 个账号</span><Space wrap size={8}>
             <Button type="primary" size="small" disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
             {item.event?<Button size="small" icon={<ClockCircleOutlined/>} onClick={()=>setSchedule(item)}>设置定时{item.action.readOnly?'查询':item.action.label}</Button>:null}
@@ -152,7 +190,7 @@ export default function PluginAccountActions({pluginId,actions,loading,onRefresh
       </div>
     </div>
     {execute?<ExecuteActivity key={execute.provider+':'+execute.action.id} item={execute} onClose={()=>setExecute(null)}/>:null}
-    <Drawer title={schedule?schedule.provider.toUpperCase()+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>setSchedule(null)} destroyOnClose>
+    <Drawer title={schedule?schedule.provider.toUpperCase()+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>{setSchedule(null);onRefresh();}} destroyOnClose>
       {schedule?.event?<ScheduledTasks key={schedule.event.id} scopePluginId={pluginId} scopeEventId={schedule.event.id} autoCreate />:null}
     </Drawer>
   </>;

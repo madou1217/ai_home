@@ -25,7 +25,7 @@ import type {
   AihPluginDoctorReport,
   AihPluginInstalled,
   AihPluginInstance,
-  AihPluginReport, Account, ScheduledTaskEvent
+  AihPluginReport, Account, ScheduledTaskEvent, ScheduledTask
 } from '@/types';
 
 interface AihPluginGroup {
@@ -59,6 +59,7 @@ export default function AihPluginPanel() {
   const [invokeBusy, setInvokeBusy] = useState(false);
   const [activityAccounts,setActivityAccounts] = useState<Account[]>([]);
   const [activityEvents,setActivityEvents] = useState<ScheduledTaskEvent[]>([]);
+  const [activityTasks,setActivityTasks] = useState<ScheduledTask[]>([]);
   const [activityLoading,setActivityLoading] = useState(false);
   const [activityError,setActivityError] = useState('');
   const loadActivities = useCallback(async()=>{
@@ -67,8 +68,9 @@ export default function AihPluginPanel() {
       const [accounts,tasks] = await Promise.all([accountsAPI.list(),listScheduledTasks()]);
       setActivityAccounts(accounts.accounts || []);
       setActivityEvents(tasks.events || []);
+      setActivityTasks(tasks.tasks || []);
     } catch(error) {
-      setActivityAccounts([]);setActivityEvents([]);
+      setActivityAccounts([]);setActivityEvents([]);setActivityTasks([]);
       setActivityError(error instanceof Error?error.message:'读取插件操作失败');
     } finally {setActivityLoading(false);}
   },[]);
@@ -233,12 +235,12 @@ export default function AihPluginPanel() {
   };
   const runningCount = groups.filter(g=>stateOf(g)==='running').length;
   const visibleGroups = groups.filter(g=>(filter==='all'||stateOf(g)===filter) && (!search.trim() || [displayName(g.pluginId),g.pluginId,category(g.pluginId)].join(' ').toLowerCase().includes(search.trim().toLowerCase())));
-  const selected = visibleGroups.find(g=>g.pluginId===selectedId) || visibleGroups[0];
+  const selected = visibleGroups.find(g=>g.pluginId===selectedId) || visibleGroups.find(g=>contributionsFor(g.pluginId).some(c=>c.active && c.capability==='account.activity')) || visibleGroups[0];
   const plugin = selected?.active;
   const instance = selected?.instance;
   const selectedContributions = selected ? contributionsFor(selected.pluginId) : [];
   const selectedPermissions = plugin?.permissions ?? doctor?.installed?.find(item=>item.pluginId===selected?.pluginId && item.version===plugin?.version)?.permissions ?? null;
-  const activeActions = selected ? collectPluginActions(selected.pluginId,activityAccounts,activityEvents) : [];
+  const activeActions = selected ? collectPluginActions(selected.pluginId,activityAccounts,activityEvents,activityTasks) : [];
   const hasActivity = selectedContributions.some(item=>item.capability==='account.activity' && item.active);
   const enabled = Boolean(instance?.enabled);
   const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);

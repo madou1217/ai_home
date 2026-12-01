@@ -328,7 +328,7 @@ func (w *leaseTestWriter) ReadWriteHandle(context.Context, p.MountReadRequest) (
 	return p.RemoteFSReadResult{}, nil
 }
 func (w *leaseTestWriter) StatWriteHandle(context.Context, p.MountHandleRequest) (p.MountMetadata, error) {
-	return p.MountMetadata{Kind: "file"}, nil
+	return p.MountMetadata{RemoteFSMetadata: p.RemoteFSMetadata{Kind: "file"}}, nil
 }
 func (w *leaseTestWriter) ReleaseWriteHandle(request p.MountHandleRequest) error {
 	if w.releaseStarted != nil {

@@ -107,6 +107,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		}
 	}
 	if len(pending) == 0 {
+		s.intentSchedule.next(nil)
 		return nil
 	}
 	owners := make(map[string][]string)
@@ -130,18 +131,11 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 	// Lazily inspect all path references only when an absent target might
 	// otherwise lose its last publication intent. No external paths are read.
 	var refs *streamReferences
-	for _, entry := range entries {
+	for _, digest := range s.intentSchedule.next(pending) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		name := entry.Name()
-		if !strings.HasPrefix(name, streamIntentPrefix) {
-			continue
-		}
-		digest := strings.TrimPrefix(name, streamIntentPrefix)
-		if !isValidSHA256Hex(digest) {
-			continue
-		}
+		name := streamIntentPrefix + digest
 		info, err := os.Lstat(filepath.Join(root, name))
 		if err != nil {
 			return err

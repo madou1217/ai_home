@@ -396,6 +396,14 @@ button.lumen-pill-btn.lumen-code-pill {
   color: #dbe6f9;
   border-color: rgba(255, 255, 255, 0.16);
 }
+button.lumen-pill-btn.lumen-code-pill:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+button.lumen-pill-btn.lumen-code-pill.lumen-code-pill-active {
+  background-color: rgba(82, 121, 223, 0.36);
+  color: #ffffff;
+  border-color: rgba(132, 168, 255, 0.72);
+}
 
 /* History List Rows & Gallery Cards (rounded fill + full border, NO left bar) */
 .lumen-history-row {
@@ -900,8 +908,10 @@ class SyntaxTokenizer:
     @classmethod
     def tokenize(cls, source: str, language: str) -> list[tuple[int, int, str]]:
         clamped = source[:48_000]
-        lang = (language or "js").lower()
-        keywords = cls.KEYWORDS_BY_LANG.get(lang, cls.KEYWORDS_BY_LANG["js"])
+        lang = (language or "unknown").strip().lower()
+        if lang in ("unknown", "csv", "md"):
+            return []
+        keywords = cls.KEYWORDS_BY_LANG.get(lang, frozenset())
         spans: list[tuple[int, int, str]] = []
         n = len(clamped)
         for m in cls.TOKEN_RE.finditer(clamped):
@@ -910,8 +920,14 @@ class SyntaxTokenizer:
             if tok.startswith("//") or tok.startswith("/*") or (lang in ("py", "sh", "yaml", "toml") and tok.startswith("#")):
                 spans.append((start, end, "comment"))
             elif tok[0] in ('"', "'", "`"):
-                spans.append((start, end, "string"))
-            elif tok.startswith("$"):
+                if lang == "json" and tok.startswith('"'):
+                    k = end
+                    while k < n and clamped[k] in " \t":
+                        k += 1
+                    spans.append((start, end, "func" if (k < n and clamped[k] == ":") else "string"))
+                else:
+                    spans.append((start, end, "string"))
+            elif tok.startswith("$") and lang == "php":
                 spans.append((start, end, "var"))
             elif tok[0].isdigit():
                 spans.append((start, end, "number"))

@@ -322,19 +322,21 @@ class OfficeRendererView(PreviewRendererView):
 
     def _render_docx(self, doc: DocumentPreview) -> None:
         scroll = Gtk.ScrolledWindow()
+        scroll.set_propagate_natural_width(False)
+        scroll.set_propagate_natural_height(False)
         scroll.set_hexpand(True)
         scroll.set_vexpand(True)
 
         center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         center.set_halign(Gtk.Align.CENTER)
-        center.set_margin_top(22)
-        center.set_margin_bottom(28)
-        center.set_margin_start(20)
-        center.set_margin_end(20)
+        center.set_margin_top(16)
+        center.set_margin_bottom(22)
+        center.set_margin_start(14)
+        center.set_margin_end(14)
 
         paper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         paper.add_css_class("lumen-doc-paper")
-        paper.set_size_request(int(580 * self._zoom_percent / 100.0), -1)
+        paper.set_size_request(int(500 * self._zoom_percent / 100.0), -1)
         self._paper_box = paper
 
         for block in doc.blocks:
@@ -477,6 +479,8 @@ class OfficeRendererView(PreviewRendererView):
             )
 
             scroll = Gtk.ScrolledWindow()
+            scroll.set_propagate_natural_width(False)
+            scroll.set_propagate_natural_height(False)
             scroll.set_hexpand(True)
             scroll.set_vexpand(True)
             scroll.set_child(col_view)
@@ -547,19 +551,21 @@ class OfficeRendererView(PreviewRendererView):
         self._presentation = pres
         self._slide_index = 0
 
-        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        wrap.set_halign(Gtk.Align.CENTER)
-        wrap.set_valign(Gtk.Align.CENTER)
+        wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        wrap.set_halign(Gtk.Align.FILL)
+        wrap.set_valign(Gtk.Align.FILL)
         wrap.set_hexpand(True)
         wrap.set_vexpand(True)
-        wrap.set_margin_top(20)
-        wrap.set_margin_bottom(20)
-        wrap.set_margin_start(24)
-        wrap.set_margin_end(24)
+        wrap.set_margin_top(10)
+        wrap.set_margin_bottom(10)
+        wrap.set_margin_start(12)
+        wrap.set_margin_end(12)
 
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         card.add_css_class("lumen-slide-card")
-        card.set_size_request(620, 380)
+        card.set_hexpand(True)
+        card.set_vexpand(True)
+        card.set_size_request(340, 220)
 
         title = Gtk.Label(label="")
         title.set_xalign(0.0)
@@ -572,6 +578,8 @@ class OfficeRendererView(PreviewRendererView):
         self._slide_title = title
 
         body_scroll = Gtk.ScrolledWindow()
+        body_scroll.set_propagate_natural_width(False)
+        body_scroll.set_propagate_natural_height(False)
         body_scroll.set_hexpand(True)
         body_scroll.set_vexpand(True)
         body = Gtk.Label(label="")
@@ -614,6 +622,8 @@ class OfficeRendererView(PreviewRendererView):
 
     def _render_plain_text(self, text: str) -> None:
         scroll = Gtk.ScrolledWindow()
+        scroll.set_propagate_natural_width(False)
+        scroll.set_propagate_natural_height(False)
         scroll.set_hexpand(True)
         scroll.set_vexpand(True)
         tv = Gtk.TextView()
@@ -648,19 +658,19 @@ class OfficeRendererView(PreviewRendererView):
         self._zoom_percent = min(180.0, self._zoom_percent + 20.0)
         self._zoom_label.set_text(f"{int(self._zoom_percent)}%")
         if self._paper_box is not None:
-            self._paper_box.set_size_request(int(580 * self._zoom_percent / 100.0), -1)
+            self._paper_box.set_size_request(int(500 * self._zoom_percent / 100.0), -1)
 
     def zoom_out(self) -> None:
         self._zoom_percent = max(60.0, self._zoom_percent - 20.0)
         self._zoom_label.set_text(f"{int(self._zoom_percent)}%")
         if self._paper_box is not None:
-            self._paper_box.set_size_request(int(580 * self._zoom_percent / 100.0), -1)
+            self._paper_box.set_size_request(int(500 * self._zoom_percent / 100.0), -1)
 
     def reset_zoom(self) -> None:
         self._zoom_percent = 100.0
         self._zoom_label.set_text("100%")
         if self._paper_box is not None:
-            self._paper_box.set_size_request(580, -1)
+            self._paper_box.set_size_request(500, -1)
 
 
 class OfficeRenderer:

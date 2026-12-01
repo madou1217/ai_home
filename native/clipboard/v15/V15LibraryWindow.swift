@@ -317,24 +317,533 @@ private struct V15PaneTrackAnimation {
   var targetExpanded: Bool = true
 }
 
+// MARK: - V15 Custom macOS Titlebar (.native-title under data-platform=mac)
+
+/// Non-interactive titlebar text field (`pointer-events: none`) so dragging or double-clicking
+/// over `"Lumen"` passes straight through to `V15LibraryTitlebarView`.
+private final class V15TitlebarPassthroughLabel: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Single macOS traffic light control (`12×12` circle, `1px` `#00000018` border, `9×9` vector glyph
+/// hidden by default and revealed when the traffic light group is hovered or focused).
+/// Source: `docs/design/v15/paste-lumen-v15.html` L129, L307, L573.
+private final class V15MacTrafficLightButton: NSView {
+  enum Kind {
+    case close
+    case minimize
+    case zoom
+
+    var activeColor: NSColor {
+      switch self {
+      case .close: return V15LibTokens.Titlebar.lightCloseColor
+      case .minimize: return V15LibTokens.Titlebar.lightMinColor
+      case .zoom: return V15LibTokens.Titlebar.lightMaxColor
+      }
+    }
+
+    var accessibilityLabelText: String {
+      switch self {
+      case .close: return "关闭"
+      case .minimize: return "最小化"
+      case .zoom: return "缩放"
+      }
+    }
+
+    var accessibilitySubroleValue: NSAccessibility.Subrole {
+      switch self {
+      case .close: return .closeButton
+      case .minimize: return .minimizeButton
+      case .zoom: return .zoomButton
+      }
+    }
+  }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override var acceptsFirstResponder: Bool { true }
+
+  let kind: Kind
+  private let circleLayer = CALayer()
+  private let glyphLayer = CAShapeLayer()
+  private let focusLayer = CALayer()
+
+  private var isDark = false
+  private var isWindowKey = true
+  private var isGlyphVisible = false
+  private var isPressed = false
+
+  var onAction: (() -> Void)?
+  var onFocusChanged: ((Bool) -> Void)?
+
+  static let hitSize: CGFloat = 16
+  static let hitInset: CGFloat = 2 // (16 - 12) / 2 -> renders exact 12×12 circle
+
+  init(kind: Kind) {
+    self.kind = kind
+    super.init(frame: NSRect(x: 0, y: 0, width: Self.hitSize, height: Self.hitSize))
+    wantsLayer = true
+    layer?.masksToBounds = false
+
+    let d = V15LibTokens.Titlebar.lightDiameter
+    let inset = Self.hitInset
+
+    focusLayer.frame = CGRect(x: inset - 2, y: inset - 2, width: d + 4, height: d + 4)
+    focusLayer.cornerRadius = (d + 4) * 0.5
+    focusLayer.borderWidth = 1.5
+    focusLayer.borderColor = V15Color.hex("#6c9eff").cgColor
+    focusLayer.backgroundColor = NSColor.clear.cgColor
+    focusLayer.opacity = 0
+    layer?.addSublayer(focusLayer)
+
+    circleLayer.frame = CGRect(x: inset, y: inset, width: d, height: d)
+    circleLayer.cornerRadius = d * 0.5
+    circleLayer.borderWidth = 1
+    circleLayer.borderColor = V15LibTokens.Titlebar.lightBorderColor.cgColor
+    circleLayer.backgroundColor = kind.activeColor.cgColor
+    layer?.addSublayer(circleLayer)
+
+    let glyphS = V15LibTokens.Titlebar.lightGlyphSize
+    let glyphOrigin = (d - glyphS) * 0.5
+    let scale = glyphS / 24.0
+    glyphLayer.frame = CGRect(x: glyphOrigin, y: glyphOrigin, width: glyphS, height: glyphS)
+    glyphLayer.path = Self.makeGlyphPath(for: kind, scale: scale)
+    glyphLayer.strokeColor = V15LibTokens.Titlebar.lightGlyphColor.cgColor
+    glyphLayer.fillColor = NSColor.clear.cgColor
+    glyphLayer.lineWidth = V15LibTokens.Titlebar.lightGlyphStrokeWidth * scale
+    glyphLayer.lineCap = .round
+    glyphLayer.lineJoin = .round
+    glyphLayer.opacity = 0
+    let backingScale = NSScreen.main?.backingScaleFactor ?? 2.0
+    focusLayer.contentsScale = backingScale
+    circleLayer.contentsScale = backingScale
+    glyphLayer.contentsScale = backingScale
+    circleLayer.addSublayer(glyphLayer)
+
+    setAccessibilityRole(.button)
+    setAccessibilitySubrole(kind.accessibilitySubroleValue)
+    setAccessibilityElement(true)
+    setAccessibilityLabel(kind.accessibilityLabelText)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    focusLayer.contentsScale = backingScale
+    circleLayer.contentsScale = backingScale
+    glyphLayer.contentsScale = backingScale
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    frame.contains(point) ? self : nil
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let ok = super.becomeFirstResponder()
+    if ok {
+      focusLayer.opacity = 1
+      onFocusChanged?(true)
+    }
+    return ok
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let ok = super.resignFirstResponder()
+    focusLayer.opacity = 0
+    onFocusChanged?(false)
+    return ok
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76 {
+      onAction?()
+      return
+    }
+    super.keyDown(with: event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    V15LibraryTooltipController.shared.hideImmediate()
+    isPressed = true
+    applyVisualState(animated: true)
+  }
+
+  override func mouseDragged(with event: NSEvent) {}
+
+  override func mouseUp(with event: NSEvent) {
+    let wasPressed = isPressed
+    isPressed = false
+    applyVisualState(animated: true)
+    guard wasPressed else { return }
+    let local = convert(event.locationInWindow, from: nil)
+    if bounds.insetBy(dx: -3, dy: -3).contains(local) {
+      onAction?()
+    }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    onAction?()
+    return true
+  }
+
+  func updateAppearance(isDark: Bool, isWindowKey: Bool, showGlyph: Bool, animated: Bool) {
+    self.isDark = isDark
+    self.isWindowKey = isWindowKey
+    self.isGlyphVisible = showGlyph
+    applyVisualState(animated: animated)
+  }
+
+  func resetPressedState() {
+    guard isPressed else { return }
+    isPressed = false
+    applyVisualState(animated: false)
+  }
+
+  private func applyVisualState(animated: Bool) {
+    let showColor = isWindowKey || isGlyphVisible || isPressed
+    let baseFill: NSColor = showColor
+      ? kind.activeColor
+      : (isDark ? V15LibTokens.Titlebar.lightInactiveDarkColor : V15LibTokens.Titlebar.lightInactiveLightColor)
+    let fill = isPressed ? V15Color.mix(baseFill, with: .black, ratio: 0.14) : baseFill
+
+    let useAnim = animated && V15Motion.isEnabled
+    CATransaction.begin()
+    CATransaction.setDisableActions(!useAnim)
+    CATransaction.setAnimationDuration(V15LibTokens.Titlebar.lightGlyphFadeDuration)
+    circleLayer.backgroundColor = fill.cgColor
+    glyphLayer.opacity = isGlyphVisible ? 1.0 : 0.0
+    let scale: CGFloat = isPressed ? V15LibTokens.Titlebar.lightPressScale : 1.0
+    circleLayer.transform = abs(scale - 1.0) > 0.001
+      ? CATransform3DMakeScale(scale, scale, 1)
+      : CATransform3DIdentity
+    CATransaction.commit()
+  }
+
+  private static func makeGlyphPath(for kind: Kind, scale s: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    switch kind {
+    case .close:
+      // `paste-lumen-v15.html` L573 `paths.close`: M7 7 L17 17 M17 7 L7 17
+      path.move(to: CGPoint(x: 7 * s, y: 7 * s))
+      path.addLine(to: CGPoint(x: 17 * s, y: 17 * s))
+      path.move(to: CGPoint(x: 17 * s, y: 7 * s))
+      path.addLine(to: CGPoint(x: 7 * s, y: 17 * s))
+    case .minimize:
+      // `paste-lumen-v15.html` L307 `paths.min`: M5 12 H19
+      path.move(to: CGPoint(x: 5 * s, y: 12 * s))
+      path.addLine(to: CGPoint(x: 19 * s, y: 12 * s))
+    case .zoom:
+      // `paste-lumen-v15.html` L307 `paths.max`: <rect x="5" y="5" width="14" height="14" rx="2"/>
+      path.addRoundedRect(
+        in: CGRect(x: 5 * s, y: 5 * s, width: 14 * s, height: 14 * s),
+        cornerWidth: 2 * s,
+        cornerHeight: 2 * s
+      )
+    }
+    return path
+  }
+}
+
+/// Whole traffic-lights hover group (`body[data-platform=mac] .window-actions`).
+/// Hovering or focusing any button reveals all 3 `9px` glyphs together (`opacity 0 → 1`, `160ms`).
+private final class V15MacTrafficLightsView: NSView {
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  private let closeButton = V15MacTrafficLightButton(kind: .close)
+  private let minButton = V15MacTrafficLightButton(kind: .minimize)
+  private let maxButton = V15MacTrafficLightButton(kind: .zoom)
+
+  private var isDark = false
+  private var isWindowKey = true
+  private var isGroupHovered = false
+  private var focusedCount = 0
+
+  var onClose: (() -> Void)?
+  var onMinimize: (() -> Void)?
+  var onZoom: (() -> Void)?
+
+  static var visualWidth: CGFloat {
+    V15LibTokens.Titlebar.lightDiameter * 3 + V15LibTokens.Titlebar.lightGap * 2
+  }
+
+  static var containerSize: NSSize {
+    NSSize(
+      width: visualWidth + V15MacTrafficLightButton.hitInset * 2,
+      height: V15LibTokens.Titlebar.lightDiameter + V15MacTrafficLightButton.hitInset * 2
+    )
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: NSRect(origin: .zero, size: Self.containerSize))
+    wantsLayer = true
+    layer?.masksToBounds = false
+
+    let step = V15LibTokens.Titlebar.lightDiameter + V15LibTokens.Titlebar.lightGap
+    let hitS = V15MacTrafficLightButton.hitSize
+    closeButton.frame = NSRect(x: 0, y: 0, width: hitS, height: hitS)
+    minButton.frame = NSRect(x: step, y: 0, width: hitS, height: hitS)
+    maxButton.frame = NSRect(x: step * 2, y: 0, width: hitS, height: hitS)
+
+    closeButton.onAction = { [weak self] in self?.onClose?() }
+    minButton.onAction = { [weak self] in self?.onMinimize?() }
+    maxButton.onAction = { [weak self] in self?.onZoom?() }
+
+    let focusHandler: (Bool) -> Void = { [weak self] focused in
+      guard let self else { return }
+      self.focusedCount = max(0, self.focusedCount + (focused ? 1 : -1))
+      self.updateButtons(animated: true)
+    }
+    closeButton.onFocusChanged = focusHandler
+    minButton.onFocusChanged = focusHandler
+    maxButton.onFocusChanged = focusHandler
+
+    addSubview(closeButton)
+    addSubview(minButton)
+    addSubview(maxButton)
+
+    addTrackingArea(NSTrackingArea(
+      rect: .zero,
+      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+      owner: self,
+      userInfo: nil
+    ))
+    updateButtons(animated: false)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func mouseEntered(with event: NSEvent) {
+    isGroupHovered = true
+    updateButtons(animated: true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    isGroupHovered = false
+    updateButtons(animated: true)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    // Absorb clicks in the 8px gap between traffic lights so aiming for a dot never drags the window.
+  }
+
+  func applyTheme(isDark: Bool) {
+    self.isDark = isDark
+    updateButtons(animated: false)
+  }
+
+  func setWindowKeyState(_ isKey: Bool) {
+    guard isWindowKey != isKey else { return }
+    isWindowKey = isKey
+    updateButtons(animated: false)
+  }
+
+  func resetInteractionState() {
+    isGroupHovered = false
+    focusedCount = 0
+    closeButton.resetPressedState()
+    minButton.resetPressedState()
+    maxButton.resetPressedState()
+    updateButtons(animated: false)
+  }
+
+  private func updateButtons(animated: Bool) {
+    let showGlyph = isGroupHovered || focusedCount > 0
+    closeButton.updateAppearance(isDark: isDark, isWindowKey: isWindowKey, showGlyph: showGlyph, animated: animated)
+    minButton.updateAppearance(isDark: isDark, isWindowKey: isWindowKey, showGlyph: showGlyph, animated: animated)
+    maxButton.updateAppearance(isDark: isDark, isWindowKey: isWindowKey, showGlyph: showGlyph, animated: animated)
+  }
+}
+
+/// Custom 48px macOS Library titlebar:
+/// - Visual order: traffic lights (`order: -3`, leftmost) → `"Lumen"` wordmark (no `.mark` square) → sidebar toggle (`28×28`, radius `9`)
+/// - Center & right side: strictly empty (no visible centered title text, zero right-side buttons)
+/// - Native drag via `window.performDrag(with:)` and macOS double-click zoom (`AppleActionOnDoubleClick`).
+private final class V15LibraryTitlebarView: NSView {
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  private let gradientLayer = CAGradientLayer()
+  private let bottomBorderLayer = CALayer()
+  private let trafficLightsView = V15MacTrafficLightsView()
+  private let wordmarkLabel = V15TitlebarPassthroughLabel(labelWithString: "")
+
+  let sidebarToggleButton = V15LibraryIconButton(
+    glyph: .sidebarToggle,
+    glyphSize: V15LibTokens.Titlebar.sidebarGlyphSize,
+    size: NSSize(width: V15LibTokens.Titlebar.sidebarButtonSize, height: V15LibTokens.Titlebar.sidebarButtonSize),
+    cornerRadius: V15LibTokens.Titlebar.sidebarButtonRadius,
+    tooltip: "切换侧边栏 (⌘⌥S)"
+  )
+
+  private var isDark = false
+
+  var onCloseWindow: (() -> Void)? {
+    get { trafficLightsView.onClose }
+    set { trafficLightsView.onClose = newValue }
+  }
+  var onMinimizeWindow: (() -> Void)? {
+    get { trafficLightsView.onMinimize }
+    set { trafficLightsView.onMinimize = newValue }
+  }
+  var onZoomWindow: (() -> Void)? {
+    get { trafficLightsView.onZoom }
+    set { trafficLightsView.onZoom = newValue }
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: NSRect(x: 0, y: 0, width: 960, height: V15LibTokens.Titlebar.height))
+    wantsLayer = true
+    layer?.masksToBounds = false
+
+    // Exact CSS `linear-gradient(90deg, start, var(--a-bg))` (left → right)
+    gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
+    gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+    layer?.addSublayer(gradientLayer)
+
+    layer?.addSublayer(bottomBorderLayer)
+
+    // macOS titlebar keeps only: traffic lights (leftmost) → "Lumen" wordmark → sidebar toggle
+    wordmarkLabel.isBordered = false
+    wordmarkLabel.drawsBackground = false
+    wordmarkLabel.isEditable = false
+    wordmarkLabel.isSelectable = false
+    wordmarkLabel.maximumNumberOfLines = 1
+    wordmarkLabel.lineBreakMode = .byClipping
+    addSubview(wordmarkLabel)
+
+    addSubview(sidebarToggleButton)
+    addSubview(trafficLightsView)
+
+    applyTheme(isDark: V15Motion.isDarkTheme)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gradientLayer.frame = bounds
+    bottomBorderLayer.frame = CGRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+    CATransaction.commit()
+
+    let padH = V15LibTokens.Titlebar.paddingH
+    let gap = V15LibTokens.Titlebar.gap
+    let hitInset = V15MacTrafficLightButton.hitInset
+    let lightD = V15LibTokens.Titlebar.lightDiameter
+    let lightsSize = V15MacTrafficLightsView.containerSize
+
+    // 1. Traffic lights (`order: -3`): visual circles start at `x = 15`, vertically centered (`y = 18`)
+    trafficLightsView.frame = NSRect(
+      x: padH - hitInset,
+      y: floor((bounds.height - lightD) * 0.5) - hitInset,
+      width: lightsSize.width,
+      height: lightsSize.height
+    )
+
+    // 2. Wordmark ("Lumen", no `.mark` logo square on mac): right of traffic lights by `margin-right(5) + gap(13)`
+    wordmarkLabel.sizeToFit()
+    let wordmarkX = padH + V15MacTrafficLightsView.visualWidth + V15LibTokens.Titlebar.lightGroupMarginRight + gap
+    let wordmarkW = ceil(wordmarkLabel.frame.width)
+    let wordmarkH = ceil(wordmarkLabel.frame.height)
+    wordmarkLabel.frame = NSRect(
+      x: wordmarkX,
+      y: floor((bounds.height - wordmarkH) * 0.5),
+      width: wordmarkW,
+      height: wordmarkH
+    )
+
+    // 3. Sidebar toggle button (`28×28`, radius `9`) immediately right of wordmark (`gap: 13`)
+    let btnS = V15LibTokens.Titlebar.sidebarButtonSize
+    let sideBtnX = wordmarkX + wordmarkW + gap
+    sidebarToggleButton.frame = NSRect(
+      x: sideBtnX,
+      y: floor((bounds.height - btnS) * 0.5),
+      width: btnS,
+      height: btnS
+    )
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    V15LibraryTooltipController.shared.hideImmediate()
+    guard let win = window else { return }
+    if event.clickCount == 2 {
+      let pref = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+      switch pref {
+      case "Minimize":
+        win.miniaturize(nil)
+      case "None":
+        break
+      default:
+        win.zoom(nil)
+      }
+      return
+    }
+    win.performDrag(with: event)
+  }
+
+  func applyTheme(isDark: Bool) {
+    self.isDark = isDark
+    let p = V15LibTokens.palette(isDark: isDark)
+    let gradStart = isDark ? V15LibTokens.Titlebar.darkGradStart : V15LibTokens.Titlebar.lightGradStart
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    gradientLayer.colors = [gradStart.cgColor, p.bg.cgColor]
+    bottomBorderLayer.backgroundColor = p.line.cgColor
+    CATransaction.commit()
+
+    wordmarkLabel.attributedStringValue = NSAttributedString(
+      string: V15LibTokens.Titlebar.wordmarkText,
+      attributes: [
+        .font: NSFont.systemFont(
+          ofSize: V15LibTokens.Titlebar.wordmarkFontSize,
+          weight: V15LibTokens.Titlebar.wordmarkFontWeight
+        ),
+        .foregroundColor: p.ink,
+        .kern: V15LibTokens.Titlebar.wordmarkKern
+      ]
+    )
+
+    trafficLightsView.applyTheme(isDark: isDark)
+    sidebarToggleButton.applyTheme(isDark: isDark)
+    needsLayout = true
+  }
+
+  func setWindowKeyState(_ isKey: Bool) {
+    trafficLightsView.setWindowKeyState(isKey)
+  }
+
+  func resetInteractionState() {
+    trafficLightsView.resetInteractionState()
+  }
+}
+
 // MARK: - V15 Native Library Window Controller (Strict V15 Phase B Rewrite)
 
 /// Strict Paste Lumen V15 macOS Native Library (App Management Window).
 /// Zero reuse of V7 view implementations (`ClipboardWorkspaceWindow`, `LumenWorkspaceViews`, `LumenTheme`).
 /// Reuses only the data & capability layer (`LumenClipboardStore`, `LumenClipboardAPI`, `LumenModels`,
 /// `LumenContentIdentity`, `LumenFormatters`, `LumenClassifier`, and `V15QuickLookWindow`).
-final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
+final class V15LibraryWindow: NSObject, NSWindowDelegate {
   let window: NSWindow
   var onOpenOrbit: (() -> Void)?
   var onQuickOrbitPositionChanged: ((String) -> Void)?
   var onOrbitHotkeyChanged: ((String) -> Void)?
   private var lastReportedOrbitPosition: String?
 
-  private static let toolbarSidebarID = NSToolbarItem.Identifier("v15.library.sidebar")
-  private static let toolbarInspectorID = NSToolbarItem.Identifier("v15.library.inspector")
-
   private let hostWindow: V15LibraryHostWindow
   private let rootView = V15LibraryRootView()
+  private let titlebarView = V15LibraryTitlebarView()
   private let sidebarView = V15LibrarySidebarView()
   private let appTopView = V15LibraryAppTopView()
   private let historyView = V15LibraryHistoryContainerView()
@@ -343,51 +852,17 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private let inspectorView = V15LibraryInspectorView()
   private let toastView = V15ToastBannerView()
 
-  // Native titlebar pane-collapse controls (§17.3: leading sidebar toggle + trailing inspector toggle, 28×28 hit)
-  private let sidebarToggleButton: V15LibraryIconButton = {
-    let btn = V15LibraryIconButton(
-      glyph: .sidebarToggle,
-      glyphSize: 16,
-      size: NSSize(width: 28, height: 28),
-      cornerRadius: 7,
-      tooltip: "切换侧边栏 (⌘⌥S)"
-    )
-    btn.translatesAutoresizingMaskIntoConstraints = false
-    btn.setContentHuggingPriority(.required, for: .horizontal)
-    btn.setContentHuggingPriority(.required, for: .vertical)
-    btn.setContentCompressionResistancePriority(.required, for: .horizontal)
-    btn.setContentCompressionResistancePriority(.required, for: .vertical)
-    NSLayoutConstraint.activate([
-      btn.widthAnchor.constraint(equalToConstant: 28),
-      btn.heightAnchor.constraint(equalToConstant: 28)
-    ])
-    return btn
-  }()
-  private let inspectorToggleButton: V15LibraryIconButton = {
-    let btn = V15LibraryIconButton(
-      glyph: .inspectorToggle,
-      glyphSize: 16,
-      size: NSSize(width: 28, height: 28),
-      cornerRadius: 7,
-      tooltip: "切换预览面板 (⌘⌥I)"
-    )
-    btn.translatesAutoresizingMaskIntoConstraints = false
-    btn.setContentHuggingPriority(.required, for: .horizontal)
-    btn.setContentHuggingPriority(.required, for: .vertical)
-    btn.setContentCompressionResistancePriority(.required, for: .horizontal)
-    btn.setContentCompressionResistancePriority(.required, for: .vertical)
-    NSLayoutConstraint.activate([
-      btn.widthAnchor.constraint(equalToConstant: 28),
-      btn.heightAnchor.constraint(equalToConstant: 28)
-    ])
-    return btn
-  }()
+  private var sidebarToggleButton: V15LibraryIconButton { titlebarView.sidebarToggleButton }
   private var didInstallViewMenu = false
   private var viewMenuOrbitItem: NSMenuItem?
+  private var viewMenuSidebarItem: NSMenuItem?
+  private var viewMenuInspectorItem: NSMenuItem?
 
   private let store = LumenClipboardStore.shared
   private var storeObserverID: UUID?
   private var prefsObserver: NSObjectProtocol?
+  private var iconResolveObserver: NSObjectProtocol?
+  private var iconRefreshWork: DispatchWorkItem?
   private var activeSheet: V15NewTextSheetController?
 
   // Navigation, filter, sort, selection state
@@ -420,8 +895,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private var isDark: Bool { V15Motion.isDarkTheme }
 
   override init() {
-    // Real macOS window shell with native system titlebar + traffic lights (§16.5 / §19.2)
-    // Content view begins strictly BELOW the system titlebar (no `.fullSizeContentView`).
+    // Full-size content view lets our exact 48px `.native-title` span the full top chrome
+    // while keeping native macOS window framing, drag, double-click zoom, and resizing.
     hostWindow = V15LibraryHostWindow(
       contentRect: NSRect(
         x: 0,
@@ -429,16 +904,19 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         width: V15LibTokens.Layout.defaultWindowWidth,
         height: V15LibTokens.Layout.defaultWindowHeight
       ),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
     window = hostWindow
     super.init()
 
-    hostWindow.title = "Lumen"
+    hostWindow.title = V15LibTokens.Titlebar.windowTitle
+    hostWindow.titleVisibility = .hidden
     hostWindow.titlebarAppearsTransparent = true
-    hostWindow.toolbarStyle = .unified
+    hostWindow.titlebarSeparatorStyle = .none
+    hostWindow.toolbar = nil
+    hostWindow.isMovableByWindowBackground = false
     hostWindow.isReleasedWhenClosed = false
     hostWindow.minSize = NSSize(
       width: V15LibTokens.Layout.minWindowWidth,
@@ -448,13 +926,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     hostWindow.onKeyEvent = { [weak self] event in
       self?.handleKeyEvent(event) ?? false
     }
-
-    let nativeToolbar = NSToolbar(identifier: "V15LibraryWindowToolbar")
-    nativeToolbar.delegate = self
-    nativeToolbar.displayMode = .iconOnly
-    nativeToolbar.showsBaselineSeparator = false
-    nativeToolbar.allowsUserCustomization = false
-    hostWindow.toolbar = nativeToolbar
+    hideSystemWindowButtons()
     hostWindow.center()
 
     rootView.wantsLayer = true
@@ -464,6 +936,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
     hostWindow.contentView = rootView
 
+    rootView.addSubview(titlebarView)
     rootView.addSubview(sidebarView)
     rootView.addSubview(appTopView)
     rootView.addSubview(historyView)
@@ -476,7 +949,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     toastView.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       toastView.centerXAnchor.constraint(equalTo: rootView.centerXAnchor),
-      toastView.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 14)
+      toastView.topAnchor.constraint(equalTo: rootView.topAnchor, constant: V15LibTokens.Titlebar.height + 14)
     ])
 
     let initialBodyW = max(600, hostWindow.contentRect(forFrameRect: hostWindow.frame).width - sidebarWidthCurrent)
@@ -487,7 +960,6 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     inspectorView.setLockedLayoutWidth(inspectorWidthCurrent)
 
     sidebarToggleButton.setExpandedState(true)
-    inspectorToggleButton.setExpandedState(true)
 
     bindCallbacks()
     bindObservers()
@@ -502,10 +974,14 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   deinit {
     stopPaneTimer()
+    iconRefreshWork?.cancel()
     if let id = storeObserverID {
       store.removeObserver(id)
     }
     if let obs = prefsObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    if let obs = iconResolveObserver {
       NotificationCenter.default.removeObserver(obs)
     }
   }
@@ -550,48 +1026,24 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
 
     installViewMenuIfNeeded()
+    hideSystemWindowButtons()
     applyTheme()
     layoutPanes()
     hostWindow.makeKeyAndOrderFront(nil)
+    titlebarView.setWindowKeyState(true)
     NSApp.activate(ignoringOtherApps: true)
   }
 
-  // MARK: NSToolbarDelegate (Native Titlebar Pane Toggles)
-
-  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [Self.toolbarSidebarID, .flexibleSpace, Self.toolbarInspectorID]
-  }
-
-  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [Self.toolbarSidebarID, .flexibleSpace, Self.toolbarInspectorID]
-  }
-
-  func toolbar(
-    _ toolbar: NSToolbar,
-    itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-    willBeInsertedIntoToolbar flag: Bool
-  ) -> NSToolbarItem? {
-    if itemIdentifier == Self.toolbarSidebarID {
-      let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-      item.label = "切换侧边栏"
-      item.paletteLabel = "切换侧边栏"
-      item.visibilityPriority = .high
-      // macOS 11+ unified toolbar: `isNavigational = true` anchors the item to the
-      // leading area immediately to the right of the traffic lights (left of window title).
-      item.isNavigational = true
-      item.view = sidebarToggleButton
-      return item
+  /// Keeps AppKit's default 28px-zone traffic lights hidden so our 48px `.native-title` traffic light
+  /// group sits at exact `x = 15, y = 18` without duplicate dots while keeping `⌘W` / `⌘M` enabled.
+  private func hideSystemWindowButtons() {
+    for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      if let button = hostWindow.standardWindowButton(type) {
+        button.isEnabled = true
+        button.isHidden = true
+        button.alphaValue = 0
+      }
     }
-    if itemIdentifier == Self.toolbarInspectorID {
-      let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-      item.label = "切换预览面板"
-      item.paletteLabel = "切换预览面板"
-      item.visibilityPriority = .high
-      item.isNavigational = false
-      item.view = inspectorToggleButton
-      return item
-    }
-    return nil
   }
 
   private func installViewMenuIfNeeded() {
@@ -599,6 +1051,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     didInstallViewMenu = true
     let viewItem = NSMenuItem()
     let viewMenu = NSMenu(title: "视图")
+    viewMenu.autoenablesItems = false
 
     let orbitItem = NSMenuItem(title: "打开 Orbit 轨道", action: #selector(handleMenuOpenOrbit), keyEquivalent: "v")
     orbitItem.target = self
@@ -616,22 +1069,32 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let sideItem = NSMenuItem(title: "切换侧边栏", action: #selector(handleMenuToggleSidebar), keyEquivalent: "s")
     sideItem.keyEquivalentModifierMask = [.command, .option]
     sideItem.target = self
+    viewMenuSidebarItem = sideItem
     viewMenu.addItem(sideItem)
 
     let inspItem = NSMenuItem(title: "切换预览面板", action: #selector(handleMenuToggleInspector), keyEquivalent: "i")
     inspItem.keyEquivalentModifierMask = [.command, .option]
     inspItem.target = self
+    viewMenuInspectorItem = inspItem
     viewMenu.addItem(inspItem)
 
     viewMenu.addItem(.separator())
 
-    let settingsItem = NSMenuItem(title: "高级设置…", action: #selector(handleMenuOpenSettings), keyEquivalent: ",")
+    let settingsItem = NSMenuItem(title: "偏好设置…", action: #selector(handleMenuOpenSettings), keyEquivalent: ",")
     settingsItem.keyEquivalentModifierMask = [.command]
     settingsItem.target = self
     viewMenu.addItem(settingsItem)
 
     viewItem.submenu = viewMenu
     mainMenu.addItem(viewItem)
+    syncViewMenuStates()
+  }
+
+  private func syncViewMenuStates() {
+    viewMenuSidebarItem?.state = isSidebarExpanded ? .on : .off
+    let canUseInspector = (activeSection != .settings)
+    viewMenuInspectorItem?.isEnabled = canUseInspector
+    viewMenuInspectorItem?.state = (canUseInspector && isInspectorExpanded) ? .on : .off
   }
 
   private func syncOrbitMenuShortcut() {
@@ -661,8 +1124,17 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     sidebarToggleButton.onAction = { [weak self] in
       self?.toggleSidebar()
     }
-    inspectorToggleButton.onAction = { [weak self] in
-      self?.toggleInspector()
+    titlebarView.onCloseWindow = { [weak self] in
+      guard let self else { return }
+      if self.hostWindow.delegate?.windowShouldClose?(self.hostWindow) ?? true {
+        self.hostWindow.close()
+      }
+    }
+    titlebarView.onMinimizeWindow = { [weak self] in
+      self?.hostWindow.miniaturize(nil)
+    }
+    titlebarView.onZoomWindow = { [weak self] in
+      self?.hostWindow.zoom(nil)
     }
 
     appTopView.onSearchChanged = { [weak self] query in
@@ -824,11 +1296,27 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       self.settingsView.syncFromStore(animated: true)
       self.rebuildDataAndUI(animateGalleryFLIP: false)
     }
+
+    iconResolveObserver = NotificationCenter.default.addObserver(
+      forName: LumenSourceAppIconCache.didResolveIconNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.hostWindow.isVisible else { return }
+      self.iconRefreshWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, self.hostWindow.isVisible else { return }
+        self.syncSelectionToViews(animateGalleryFLIP: false)
+      }
+      self.iconRefreshWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+    }
   }
 
   // MARK: NSWindowDelegate
 
   func windowDidResize(_ notification: Notification) {
+    hideSystemWindowButtons()
     if !isDraggingSplitter && !inspectorAnim.isRunning && isInspectorExpanded && activeSection != .settings {
       let bodyW = max(320, rootView.bounds.width - sidebarWidthCurrent)
       inspectorWidthCurrent = V15LibTokens.Layout.clampedInspectorWidth(
@@ -840,8 +1328,33 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     layoutPanes()
   }
 
+  func windowDidBecomeKey(_ notification: Notification) {
+    hideSystemWindowButtons()
+    titlebarView.setWindowKeyState(true)
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    hideSystemWindowButtons()
+    titlebarView.setWindowKeyState(false)
+  }
+
+  func windowDidEndSheet(_ notification: Notification) {
+    hideSystemWindowButtons()
+  }
+
+  func windowWillMiniaturize(_ notification: Notification) {
+    V15LibraryTooltipController.shared.hideImmediate()
+    titlebarView.resetInteractionState()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    hideSystemWindowButtons()
+    layoutPanes()
+  }
+
   func windowWillClose(_ notification: Notification) {
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
+    titlebarView.resetInteractionState()
     if V15QuickLookWindow.shared.isVisible && V15QuickLookWindow.shared.currentSource == .library {
       V15QuickLookWindow.shared.closeAnimated(restoreSourceFocus: false)
     }
@@ -862,6 +1375,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
     sidebarView.setCollapsedAccessibility(!targetExpanded)
     sidebarToggleButton.setExpandedState(isSidebarExpanded)
+    syncViewMenuStates()
 
     let targetW: CGFloat = targetExpanded ? V15LibTokens.Layout.sidebarWidth : 0
     let targetProgress: CGFloat = targetExpanded ? 1.0 : 0.0
@@ -897,11 +1411,11 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     isInspectorExpanded = targetExpanded
 
     if !targetExpanded, let first = hostWindow.firstResponder as? NSView, first.isDescendant(of: inspectorView) {
-      hostWindow.makeFirstResponder(inspectorToggleButton)
+      hostWindow.makeFirstResponder(historyView)
     }
     inspectorView.setCollapsedAccessibility(!targetExpanded)
     splitterView.setCollapsedOut(!targetExpanded)
-    inspectorToggleButton.setExpandedState(isInspectorExpanded)
+    syncViewMenuStates()
 
     let bodyW = max(320, rootView.bounds.width - sidebarWidthCurrent)
     let expandedTargetW = V15LibTokens.Layout.clampedInspectorWidth(
@@ -999,19 +1513,25 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   private func layoutPanes() {
+    hideSystemWindowButtons()
     let totalW = rootView.bounds.width
     let totalH = rootView.bounds.height
     guard totalW > 0, totalH > 0 else { return }
 
+    // 48px macOS `.native-title` spans full window width (`grid-column: 1 / -1; grid-template-rows: 48px minmax(0,1fr)`)
+    let titleH = V15LibTokens.Titlebar.height
+    titlebarView.frame = NSRect(x: 0, y: 0, width: totalW, height: titleH)
+    let contentH = max(80, totalH - titleH)
+
     let sideW = max(0, min(V15LibTokens.Layout.sidebarWidth, round(sidebarWidthCurrent)))
-    sidebarView.frame = NSRect(x: 0, y: 0, width: sideW, height: totalH)
+    sidebarView.frame = NSRect(x: 0, y: titleH, width: sideW, height: contentH)
     sidebarView.isHidden = (sideW <= 0.5 && !sidebarAnim.isRunning)
 
     let remainingW = max(120, totalW - sideW)
     // Workspace `.app-top` spans full workspace width above `.app-body` (history|splitter|inspector) and `.settings`
     let topH = V15LibraryAppTopView.preferredHeight
-    appTopView.frame = NSRect(x: sideW, y: 0, width: remainingW, height: topH)
-    let bodyY = topH
+    appTopView.frame = NSRect(x: sideW, y: titleH, width: remainingW, height: topH)
+    let bodyY = titleH + topH
     let bodyH = max(80, totalH - bodyY)
 
     if activeSection == .settings {
@@ -1051,7 +1571,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
     sidebarView.setActiveSection(section, animated: true)
     appTopView.setSection(section)
-    inspectorToggleButton.setEnabled(section != .settings)
+    syncViewMenuStates()
 
     if section == .settings {
       settingsView.syncFromStore(animated: false)
@@ -1067,11 +1587,12 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   private func switchViewMode(_ mode: V15LibraryViewMode) {
     guard viewMode != mode else { return }
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     viewMode = mode
     V15LibraryPrefs.viewMode = mode
     historyView.sectionHead.setViewMode(mode)
     rebuildDataAndUI(animateGalleryFLIP: true)
+    historyView.layoutSubtreeIfNeeded()
     if let id = primarySelectedID {
       historyView.scrollToItem(id: id)
     }
@@ -1711,10 +2232,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     rootView.layer?.backgroundColor = p.bg.cgColor
     CATransaction.commit()
 
+    titlebarView.applyTheme(isDark: dark)
     sidebarView.applyTheme(isDark: dark)
     appTopView.applyTheme(isDark: dark)
-    sidebarToggleButton.applyTheme(isDark: dark)
-    inspectorToggleButton.applyTheme(isDark: dark)
     historyView.applyTheme(isDark: dark)
     splitterView.applyTheme(isDark: dark)
     inspectorView.applyTheme(isDark: dark)

@@ -31,7 +31,8 @@ class LumenPreviewWindow(Gtk.Window):
     def __init__(self, application: Optional[Gtk.Application] = None) -> None:
         super().__init__(application=application, title="Lumen Quick Look")
         self.add_css_class("lumen-window")
-        self.set_default_size(1040, 740)
+        self.set_size_request(420, 286)
+        self.set_default_size(640, 560)
         self.set_hide_on_close(True)
 
         self._store = ClipboardStore.shared()
@@ -77,10 +78,15 @@ class LumenPreviewWindow(Gtk.Window):
         self._title_lbl.add_css_class("lumen-heading")
         self._title_lbl.set_xalign(0.0)
         self._title_lbl.set_ellipsize(3)
+        self._title_lbl.set_width_chars(1)
+        self._title_lbl.set_max_width_chars(44)
 
         self._sub_lbl = Gtk.Label(label="QUICK LOOK")
         self._sub_lbl.add_css_class("lumen-subheading")
         self._sub_lbl.set_xalign(0.0)
+        self._sub_lbl.set_ellipsize(3)
+        self._sub_lbl.set_width_chars(1)
+        self._sub_lbl.set_max_width_chars(44)
         identity.append(self._title_lbl)
         identity.append(self._sub_lbl)
 
@@ -121,6 +127,8 @@ class LumenPreviewWindow(Gtk.Window):
 
         queue_scroll = Gtk.ScrolledWindow()
         queue_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        queue_scroll.set_propagate_natural_width(False)
+        queue_scroll.set_propagate_natural_height(False)
         queue_scroll.set_vexpand(True)
         self._queue_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self._queue_list.set_margin_top(4)
@@ -144,6 +152,9 @@ class LumenPreviewWindow(Gtk.Window):
         self._footer_left = Gtk.Label(label="")
         self._footer_left.set_xalign(0.0)
         self._footer_left.set_hexpand(True)
+        self._footer_left.set_ellipsize(3)
+        self._footer_left.set_width_chars(1)
+        self._footer_left.set_max_width_chars(44)
 
         import_local = Gtk.Button(label="＋ 本地文件预览")
         import_local.add_css_class("lumen-icon-btn")
@@ -257,6 +268,10 @@ class LumenPreviewWindow(Gtk.Window):
         was_visible = self.get_visible()
         motion_ok = LumenMotion.is_enabled(self._store.preferences.motion)
         if not was_visible:
+            if self.is_maximized():
+                self.unmaximize()
+            self._maximized = False
+            self.set_default_size(640, 560)
             self.set_opacity(0.0 if motion_ok else 1.0)
             self._fade_anim.value = 0.0 if motion_ok else 1.0
         self.present()

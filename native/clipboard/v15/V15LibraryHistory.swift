@@ -265,6 +265,13 @@ private final class V15PrimaryActionButton: NSView {
     return NSSize(width: ceil(w), height: V15LibTokens.Toolbar.primaryHeight)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     CATransaction.begin()
@@ -365,18 +372,16 @@ private final class V15PrimaryActionButton: NSView {
 
 // MARK: - V15 Library App-Top Header (.app-top)
 
-/// Top workspace page header strictly matching `paste-lumen-v15.html` `.app-top`:
+/// Top workspace page header strictly matching V15 native mode (`paste-lumen-v15.html` `.app-top`):
 /// - `padding: 23 27 18`, `gap: 12`
-/// - Left: `<h1>` (`23px`, weight `650`, `letter-spacing: -.055em`, `line-height: 1.1`)
-///   + `<div class="sub">` (`12px`, `var(--muted)`, `margin-top: 6px`).
-/// - Right (`.actions`, `gap: 9px`, hidden on Settings): `.search` (`218px`, placeholder `"搜索剪贴板…"`,
+/// - Left: `<h1>` (`23px`, weight `650`, `letter-spacing: -.055em`, `line-height: 1.1`), ZERO marketing tagline.
+/// - Right (`.actions`, `gap: 9px`, hidden on Settings): ONLY `.search` (`218px`, placeholder `"搜索剪贴板…"`,
 ///   `<kbd>/</kbd>`) + `.primary` (`"新建记录"`).
 /// - Zero extra unapproved toolbar buttons (theme/Orbit/settings stay in menu, shortcuts & sidebar).
 final class V15LibraryAppTopView: NSView {
   override var isFlipped: Bool { true }
 
   private let titleLabel = NSTextField(labelWithString: "")
-  private let subtitleLabel = NSTextField(labelWithString: "")
   private let searchBox = V15LibrarySearchBox()
   private let newRecordButton = V15PrimaryActionButton()
 
@@ -387,10 +392,8 @@ final class V15LibraryAppTopView: NSView {
   var onNewText: (() -> Void)?
 
   static let preferredHeight: CGFloat = V15LibTokens.Toolbar.paddingTop
-    + 26 // 23pt * 1.1 line-height
-    + V15LibTokens.Toolbar.subMarginTop
-    + 15 // 12pt subtitle
-    + V15LibTokens.Toolbar.paddingBottom // total 88pt
+    + 34 // vertically aligned with 34pt primary button / search box (no tagline)
+    + V15LibTokens.Toolbar.paddingBottom // total 75pt
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -404,15 +407,6 @@ final class V15LibraryAppTopView: NSView {
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.maximumNumberOfLines = 1
     addSubview(titleLabel)
-
-    subtitleLabel.font = .systemFont(ofSize: V15LibTokens.Toolbar.subFontSize, weight: .regular)
-    subtitleLabel.isBordered = false
-    subtitleLabel.drawsBackground = false
-    subtitleLabel.isEditable = false
-    subtitleLabel.isSelectable = false
-    subtitleLabel.lineBreakMode = .byTruncatingTail
-    subtitleLabel.maximumNumberOfLines = 1
-    addSubview(subtitleLabel)
 
     searchBox.onQueryChanged = { [weak self] q in self?.onSearchChanged?(q) }
     addSubview(searchBox)
@@ -464,19 +458,13 @@ final class V15LibraryAppTopView: NSView {
     }
 
     let titleW = max(80, titleMaxX - padLeft)
-    titleLabel.frame = NSRect(x: padLeft, y: padTop, width: titleW, height: 26)
-    subtitleLabel.frame = NSRect(
-      x: padLeft,
-      y: padTop + 26 + V15LibTokens.Toolbar.subMarginTop,
-      width: titleW,
-      height: 16
-    )
+    let titleH: CGFloat = 28
+    titleLabel.frame = NSRect(x: padLeft, y: floor(contentMidY - titleH * 0.5), width: titleW, height: titleH)
   }
 
   func setSection(_ section: V15LibraryNavSection) {
     currentSection = section
     updateTitleAttributedString()
-    subtitleLabel.stringValue = section.pageSubtitle
     needsLayout = true
   }
 
@@ -490,9 +478,7 @@ final class V15LibraryAppTopView: NSView {
 
   func applyTheme(isDark: Bool) {
     self.isDark = isDark
-    let p = V15LibTokens.palette(isDark: isDark)
     updateTitleAttributedString()
-    subtitleLabel.textColor = p.muted
     searchBox.applyTheme(isDark: isDark)
   }
 
@@ -831,6 +817,13 @@ private final class V15BatchActionButton: NSView {
     return NSSize(width: ceil(label.frame.width) + 34, height: 24)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     CATransaction.begin()
@@ -1113,11 +1106,13 @@ private final class V15LibraryRowView: NSView {
     let srcName = item.sourceLabel
     sourceNameLabel.stringValue = srcName
     sourceNameLabel.textColor = p.muted
-    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
       sourceIconView.image = appIcon
+      sourceIconView.layer?.cornerRadius = 0
       sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
     } else {
       sourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+      sourceIconView.layer?.cornerRadius = 4
       sourceIconView.layer?.backgroundColor = p.panel.cgColor
     }
 
@@ -1168,36 +1163,83 @@ private final class V15LibraryRowView: NSView {
     )
   }
 
+  /// Builds concise `"类型 · 元数据"` secondary row metadata (`README-Lumen-V15.md` §18.3,
+  /// `paste-lumen-v15.html` line 710 `v14RowMeta`), strictly NEVER repeating `displayTitle`.
   private static func buildSubtitle(for item: LumenClipboardItem, identity: LumenContentIdentity) -> String {
+    let title = item.displayTitle
     var parts: [String] = [identity.displayName]
+
     switch identity.family {
     case .image:
       if item.width > 0 && item.height > 0 {
-        parts.append("\(item.width) × \(item.height)")
+        let dims = "\(item.width)×\(item.height)"
+        if !title.contains(dims) && !title.contains("\(item.width) × \(item.height)") {
+          parts.append(dims)
+        }
       }
       if item.byteSize > 0 {
         parts.append(LumenFormatters.byteCount(item.byteSize))
+      } else if item.kind == "file" {
+        let sz = item.formattedSize
+        if !sz.isEmpty { parts.append(sz) }
       }
+
     case .link:
       let raw = item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let host = URL(string: raw)?.host, !host.isEmpty, !item.displayTitle.hasPrefix(host) {
-        parts.append(host)
+      if let url = URL(string: raw) {
+        if let host = url.host, !host.isEmpty,
+           !title.lowercased().contains(host.lowercased()) {
+          parts.append(host)
+        } else if let scheme = url.scheme?.uppercased(), !scheme.isEmpty {
+          parts.append(scheme)
+        }
       }
+
     case .color:
       if let c = LumenColorMath.parseAnyColor(item.effectiveText) {
-        parts.append(LumenColorMath.rgbString(from: c))
+        let trimmed = item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let alt = trimmed.hasPrefix("#")
+          ? LumenColorMath.rgbString(from: c)
+          : LumenColorMath.hexString(from: c)
+        if alt.caseInsensitiveCompare(title) != .orderedSame {
+          parts.append(alt)
+        }
       }
-    case .text, .code:
-      let text = item.effectiveText
-      let lineCount = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count)
-      if lineCount > 1 {
+
+    case .code:
+      if item.kind == "file" && item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let sz = item.formattedSize
+        if !sz.isEmpty { parts.append(sz) }
+      } else {
+        let text = item.effectiveText.replacingOccurrences(of: "\r\n", with: "\n")
+        let lineCount = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count)
         parts.append("\(lineCount) 行")
       }
-      parts.append("\(text.count) 字符")
+
+    case .text:
+      if item.kind == "file" {
+        let sz = item.formattedSize
+        if !sz.isEmpty { parts.append(sz) }
+      } else {
+        let text = item.effectiveText.replacingOccurrences(of: "\r\n", with: "\n")
+        let lineCount = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count)
+        if lineCount > 1 {
+          parts.append("\(lineCount) 行")
+        }
+        parts.append("\(text.count) 字符")
+      }
+
+    case .collection:
+      parts.append("\(item.files.count) 项")
+
     default:
-      let sizeStr = item.formattedSize
-      if !sizeStr.isEmpty {
-        parts.append(sizeStr)
+      if item.files.count > 1 {
+        parts.append("\(item.files.count) 项")
+      } else {
+        let sizeStr = item.formattedSize
+        if !sizeStr.isEmpty && !title.contains(sizeStr) {
+          parts.append(sizeStr)
+        }
       }
     }
     return parts.joined(separator: " · ")
@@ -1305,6 +1347,10 @@ final class V15LibraryListView: NSView {
     isDark: Bool,
     showSource: Bool
   ) {
+    if scrollView.frame.size != bounds.size && bounds.width > 1 {
+      scrollView.frame = bounds
+      scrollView.tile()
+    }
     let savedY = scrollView.contentView.bounds.origin.y
     self.currentItems = items
     self.selectedIDs = selectedIDs
@@ -1349,6 +1395,19 @@ final class V15LibraryListView: NSView {
     guard let row = rowViewsByID[id] else { return }
     let targetRect = row.frame.insetBy(dx: 0, dy: -8)
     docView.scrollToVisible(targetRect)
+  }
+
+  var currentScrollFraction: CGFloat {
+    let maxScroll = max(0, docView.frame.height - scrollView.contentView.bounds.height)
+    guard maxScroll > 1 else { return 0 }
+    return max(0, min(1, scrollView.contentView.bounds.origin.y / maxScroll))
+  }
+
+  func applyScrollFraction(_ fraction: CGFloat) {
+    let maxScroll = max(0, docView.frame.height - scrollView.contentView.bounds.height)
+    let y = max(0, min(maxScroll, round(maxScroll * max(0, min(1, fraction)))))
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
   }
 
   private func relayoutRows() {
@@ -1619,27 +1678,66 @@ private final class V15LibraryGalleryCardView: NSView {
     bodyTextLabel.isHidden = true
     bodyHost.layer?.backgroundColor = NSColor.clear.cgColor
 
-    if identity.family == .image,
-       let img = LumenPreviewCache.shared.image(for: "clip:\(item.id)") ?? item.decodedThumbnailImage() {
-      imagePreview.isHidden = false
-      imagePreview.image = img
+    if identity.family == .image {
+      let resolvedImg = LumenPreviewCache.shared.image(for: "clip:\(item.id)")
+        ?? item.decodedThumbnailImage()
+        ?? item.primaryFilePath.flatMap { path -> NSImage? in
+          guard FileManager.default.fileExists(atPath: path) else { return nil }
+          return NSImage(contentsOfFile: path)
+        }
+      if let img = resolvedImg {
+        imagePreview.isHidden = false
+        imagePreview.imageScaling = .scaleProportionallyUpOrDown
+        imagePreview.image = img
+      } else {
+        bodyHost.layer?.backgroundColor = p.panel.withAlphaComponent(0.65).cgColor
+        bodyTitleLabel.isHidden = false
+        bodyTitleLabel.textColor = p.ink
+        bodyTitleLabel.stringValue = item.displayTitle
+        imagePreview.isHidden = false
+        imagePreview.imageScaling = .scaleProportionallyDown
+        imagePreview.image = V15Glyphs.identityImage(for: identity, size: 32, isDark: isDark)
+      }
     } else if identity.family == .color, let color = LumenColorMath.parseAnyColor(item.effectiveText) {
       colorSwatch.isHidden = false
       colorSwatch.layer?.backgroundColor = color.cgColor
-      colorCodeLabel.stringValue = LumenColorMath.hexString(from: color)
+      let raw = item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines)
+      colorCodeLabel.stringValue = raw.hasPrefix("#") ? raw.uppercased() : LumenColorMath.hexString(from: color)
       colorCodeLabel.textColor = V15Color.relativeLuminance(of: color) > 0.5 ? V15Color.hex("#202634") : .white
     } else if identity.family == .code {
-      bodyHost.layer?.backgroundColor = p.codeWellBg.cgColor
+      let codeText: String
+      if item.kind == "file", item.effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+         let path = item.primaryFilePath, let cached = LumenPreviewCache.shared.text(for: "v15codepreview:\(path)") {
+        codeText = cached
+      } else {
+        codeText = item.effectiveText
+      }
+      if !codeText.isEmpty {
+        bodyHost.layer?.backgroundColor = p.codeWellBg.cgColor
+        bodyTextLabel.isHidden = false
+        bodyTextLabel.attributedStringValue = V15LibraryCodeHighlighter.attributedCode(
+          raw: codeText,
+          language: identity.language ?? "unknown",
+          fontSize: 10.5,
+          lineHeightMultiple: 1.45,
+          maxLines: 5,
+          showLineNumbers: false
+        )
+      } else {
+        bodyHost.layer?.backgroundColor = p.panel.withAlphaComponent(0.65).cgColor
+        bodyTitleLabel.isHidden = false
+        bodyTitleLabel.textColor = p.ink
+        bodyTitleLabel.stringValue = item.displayTitle
+        imagePreview.isHidden = false
+        imagePreview.imageScaling = .scaleProportionallyDown
+        imagePreview.image = V15Glyphs.identityImage(for: identity, size: 32, isDark: isDark)
+      }
+    } else if identity.family == .link {
       bodyTextLabel.isHidden = false
-      bodyTextLabel.attributedStringValue = V15LibraryCodeHighlighter.attributedCode(
-        raw: item.effectiveText,
-        language: identity.language ?? "unknown",
-        fontSize: 10.5,
-        lineHeightMultiple: 1.45,
-        maxLines: 5,
-        showLineNumbers: false
-      )
-    } else if identity.family == .text || identity.family == .link {
+      bodyTextLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+      bodyTextLabel.textColor = p.ink
+      bodyTextLabel.stringValue = item.displayTitle
+    } else if identity.family == .text {
       bodyTextLabel.isHidden = false
       bodyTextLabel.font = .systemFont(ofSize: 12, weight: .regular)
       bodyTextLabel.textColor = p.ink
@@ -1656,10 +1754,14 @@ private final class V15LibraryGalleryCardView: NSView {
 
     sourceLabel.stringValue = item.sourceLabel
     sourceLabel.textColor = p.muted
-    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+    if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
       sourceIconView.image = appIcon
+      sourceIconView.layer?.cornerRadius = 0
+      sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
     } else {
       sourceIconView.image = V15Glyphs.actionImage(.more, size: 10, color: p.muted, strokeWidth: 1.7)
+      sourceIconView.layer?.cornerRadius = 3
+      sourceIconView.layer?.backgroundColor = p.panel.cgColor
     }
 
     pinIconView.isHidden = !item.pinned
@@ -1757,6 +1859,13 @@ final class V15LibraryGalleryView: NSView {
     showSource: Bool,
     animateFLIP: Bool
   ) {
+    if scrollView.frame.size != bounds.size && bounds.width > 1 {
+      scrollView.frame = bounds
+      scrollView.tile()
+    }
+    if bounds.width > 1 {
+      lastLayoutWidth = bounds.width
+    }
     let savedY = scrollView.contentView.bounds.origin.y
     self.currentItems = items
     self.selectedIDs = selectedIDs
@@ -1798,6 +1907,19 @@ final class V15LibraryGalleryView: NSView {
   func scrollToItem(id: String) {
     guard let card = cardViewsByID[id] else { return }
     docView.scrollToVisible(card.frame.insetBy(dx: 0, dy: -10))
+  }
+
+  var currentScrollFraction: CGFloat {
+    let maxScroll = max(0, docView.frame.height - scrollView.contentView.bounds.height)
+    guard maxScroll > 1 else { return 0 }
+    return max(0, min(1, scrollView.contentView.bounds.origin.y / maxScroll))
+  }
+
+  func applyScrollFraction(_ fraction: CGFloat) {
+    let maxScroll = max(0, docView.frame.height - scrollView.contentView.bounds.height)
+    let y = max(0, min(maxScroll, round(maxScroll * max(0, min(1, fraction)))))
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
   }
 
   private func relayoutCards(animateFLIP: Bool) {
@@ -1955,6 +2077,11 @@ final class V15LibraryHistoryContainerView: NSView {
     showSource: Bool,
     animateGalleryFLIP: Bool
   ) {
+    let previousMode = self.viewMode
+    let modeChanged = (previousMode != viewMode)
+    let outgoingScrollFraction: CGFloat = modeChanged
+      ? (previousMode == .list ? listView.currentScrollFraction : galleryView.currentScrollFraction)
+      : 0
     self.viewMode = viewMode
     self.isDark = isDark
     self.isEmpty = items.isEmpty
@@ -1981,16 +2108,42 @@ final class V15LibraryHistoryContainerView: NSView {
           isDark: isDark,
           showSource: showSource
         )
+        if modeChanged {
+          listView.applyScrollFraction(outgoingScrollFraction)
+        }
       } else {
         galleryView.update(
           items: items,
           selectedIDs: selectedIDs,
           isDark: isDark,
           showSource: showSource,
-          animateFLIP: animateGalleryFLIP
+          animateFLIP: animateGalleryFLIP && !modeChanged
         )
+        if modeChanged {
+          galleryView.applyScrollFraction(outgoingScrollFraction)
+        }
       }
     }
+
+    if modeChanged && !isEmpty && V15Motion.isEnabled {
+      let incoming: NSView = (viewMode == .list) ? listView : galleryView
+      incoming.wantsLayer = true
+      if let layer = incoming.layer {
+        layer.removeAnimation(forKey: "v15ViewModeSwap")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.0
+        fade.toValue = 1.0
+        let glide = CABasicAnimation(keyPath: "transform.translation.y")
+        glide.fromValue = 8.0
+        glide.toValue = 0.0
+        let group = CAAnimationGroup()
+        group.animations = [fade, glide]
+        group.duration = V15LibTokens.History.galleryFlipDuration
+        group.timingFunction = V15LibTokens.History.galleryFlipCurve.timingFunction
+        layer.add(group, forKey: "v15ViewModeSwap")
+      }
+    }
+
     needsLayout = true
   }
 

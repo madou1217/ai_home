@@ -429,6 +429,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   private var storeObserverID: UUID?
   private var screenObserver: NSObjectProtocol?
   private var prefsObserver: NSObjectProtocol?
+  private var iconResolveObserver: NSObjectProtocol?
 
   private var hoveredCardID: String?
   private var hoverClearWork: DispatchWorkItem?
@@ -506,6 +507,14 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
       guard let self else { return }
       self.syncMountedCardSlices(animated: false)
     }
+    iconResolveObserver = NotificationCenter.default.addObserver(
+      forName: LumenSourceAppIconCache.didResolveIconNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.state.visible else { return }
+      self.syncMountedCardSlices(animated: false)
+    }
   }
 
   deinit {
@@ -521,6 +530,9 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     }
     if let prefsObserver {
       NotificationCenter.default.removeObserver(prefsObserver)
+    }
+    if let iconResolveObserver {
+      NotificationCenter.default.removeObserver(iconResolveObserver)
     }
     for vp in viewports {
       vp.teardown()

@@ -33,18 +33,21 @@ class ImageRendererView(PreviewRendererView):
         self.append(toolbar)
 
         self._scroll = Gtk.ScrolledWindow()
+        self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
+        self._scroll.set_propagate_natural_width(False)
+        self._scroll.set_propagate_natural_height(False)
         self._scroll.set_hexpand(True)
         self._scroll.set_vexpand(True)
 
         self._picture = Gtk.Picture()
         self._picture.set_can_shrink(True)
         self._picture.set_content_fit(Gtk.ContentFit.CONTAIN)
-        self._picture.set_halign(Gtk.Align.CENTER)
-        self._picture.set_valign(Gtk.Align.CENTER)
-        self._picture.set_margin_top(16)
-        self._picture.set_margin_bottom(16)
-        self._picture.set_margin_start(16)
-        self._picture.set_margin_end(16)
+        self._picture.set_halign(Gtk.Align.FILL)
+        self._picture.set_valign(Gtk.Align.FILL)
+        self._picture.set_margin_top(12)
+        self._picture.set_margin_bottom(12)
+        self._picture.set_margin_start(12)
+        self._picture.set_margin_end(12)
 
         self._scroll.set_child(self._picture)
         self.append(self._scroll)
@@ -124,11 +127,17 @@ class ImageRendererView(PreviewRendererView):
         if self._texture is None:
             return
         if self._fit_mode:
+            self._scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
+            self._picture.set_halign(Gtk.Align.FILL)
+            self._picture.set_valign(Gtk.Align.FILL)
             self._picture.set_size_request(-1, -1)
             self._picture.set_hexpand(True)
             self._picture.set_vexpand(True)
             self._picture.set_content_fit(Gtk.ContentFit.CONTAIN)
             return
+        self._scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self._picture.set_halign(Gtk.Align.CENTER)
+        self._picture.set_valign(Gtk.Align.CENTER)
         w = max(64, int(round(self._texture.get_width() * self._zoom_factor)))
         h = max(64, int(round(self._texture.get_height() * self._zoom_factor)))
         self._picture.set_hexpand(False)

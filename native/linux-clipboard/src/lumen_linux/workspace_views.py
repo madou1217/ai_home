@@ -70,25 +70,22 @@ class SidebarView(Gtk.Box):
         self._buttons: dict[NavDestination, tuple[Gtk.Button, Optional[Gtk.Label]]] = {}
         self._active: NavDestination = NAV_ALL
 
-        # Brand header
+        # Brand header (V15: 29px mark + "Lumen" only; tagline strictly hidden)
         brand_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         brand_row.set_margin_top(16)
         brand_row.set_margin_bottom(14)
         brand_row.set_margin_start(14)
         brand_row.set_margin_end(12)
+        brand_row.set_valign(Gtk.Align.CENTER)
 
-        brand_mark = BrandMarkWidget(size=32)
-        brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        brand_mark = BrandMarkWidget(size=29)
+        brand_mark.set_valign(Gtk.Align.CENTER)
         b_title = Gtk.Label(label="Lumen")
         b_title.add_css_class("lumen-brand-title")
         b_title.set_xalign(0.0)
-        b_sub = Gtk.Label(label="Clipboard, reimagined.")
-        b_sub.add_css_class("lumen-brand-sub")
-        b_sub.set_xalign(0.0)
-        brand_text.append(b_title)
-        brand_text.append(b_sub)
+        b_title.set_valign(Gtk.Align.CENTER)
         brand_row.append(brand_mark)
-        brand_row.append(brand_text)
+        brand_row.append(b_title)
         self.append(brand_row)
 
         # Scrollable nav list
@@ -116,40 +113,19 @@ class SidebarView(Gtk.Box):
         scroll.set_child(nav_box)
         self.append(scroll)
 
-        # Bottom settings button + live connection status
+        # Bottom pinned: ONLY "高级设置" (V15 §17.3 / A54: no global status block)
         sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         sep.set_margin_start(10)
         sep.set_margin_end(10)
         self.append(sep)
 
-        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         bottom.set_margin_top(8)
         bottom.set_margin_bottom(12)
         bottom.set_margin_start(8)
         bottom.set_margin_end(8)
 
         self._add_nav_row(bottom, NAV_SETTINGS, "emblem-system-symbolic", show_count=False)
-
-        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        status_row.set_margin_start(6)
-        status_row.set_margin_end(6)
-        self._status_dot = Gtk.Box()
-        self._status_dot.add_css_class("lumen-status-dot")
-        self._status_dot.add_css_class("lumen-dot-off")
-        self._status_dot.set_valign(Gtk.Align.CENTER)
-
-        status_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        self._status_title = Gtk.Label(label="本地资料库")
-        self._status_title.set_xalign(0.0)
-        self._status_sub = Gtk.Label(label="0 条记录 · 0 固定")
-        self._status_sub.add_css_class("lumen-subheading")
-        self._status_sub.set_xalign(0.0)
-        status_text.append(self._status_title)
-        status_text.append(self._status_sub)
-
-        status_row.append(self._status_dot)
-        status_row.append(status_text)
-        bottom.append(status_row)
         self.append(bottom)
 
     @staticmethod
@@ -195,17 +171,6 @@ class SidebarView(Gtk.Box):
         counts: dict[DisplayCategory, int] = {}
         for it in items:
             counts[it.display_category] = counts.get(it.display_category, 0) + 1
-
-        capturing = bool(status and status.capture.running)
-        for cls in ("lumen-dot-ok", "lumen-dot-warn", "lumen-dot-off"):
-            self._status_dot.remove_css_class(cls)
-        if connected:
-            self._status_dot.add_css_class("lumen-dot-ok" if capturing else "lumen-dot-warn")
-            self._status_title.set_text("本机实时采集" if capturing else "本地资料库")
-        else:
-            self._status_dot.add_css_class("lumen-dot-off")
-            self._status_title.set_text("未连接服务")
-        self._status_sub.set_text(f"{len(items)} 条记录 · {pinned_count} 固定")
 
         for dest, (btn, count_lbl) in self._buttons.items():
             if dest == active:

@@ -1314,7 +1314,9 @@ final class LumenURLRendererView: LumenPreviewRendererView, WKNavigationDelegate
     progressObservation = nil
     guard let wv = webView else { return }
     let dataStore = wv.configuration.websiteDataStore
+    wv.pauseAllMediaPlayback(completionHandler: nil)
     wv.stopLoading()
+    wv.loadHTMLString("", baseURL: nil)
     wv.navigationDelegate = nil
     wv.uiDelegate = nil
     wv.removeFromSuperview()

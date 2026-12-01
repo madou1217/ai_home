@@ -12,6 +12,7 @@ type ProbeSample struct {
 	Path                 network.PathID `json:"pathId"`
 	Mode                 network.Mode   `json:"mode"`
 	Outcome              string         `json:"outcome"`
+	FailureReason        string         `json:"failureReason,omitempty"`
 	ObservedAt           time.Time      `json:"observedAt"`
 	ConnectionAndProbeMs int64          `json:"connectionAndProbeMs,omitempty"`
 }
@@ -89,6 +90,7 @@ func (d *Dialer) WatchProbes(ctx context.Context, req network.Request, ids []net
 			if err == nil {
 				sample.ConnectionAndProbeMs = elapsed.Milliseconds()
 			} else {
+				sample.FailureReason = TransportFailureReason(err)
 				var unavailable *pathUnavailable
 				if errors.As(err, &unavailable) {
 					sample.Outcome = "unavailable"

@@ -2,7 +2,6 @@ package networkfabric
 
 import (
 	"context"
-	"errors"
 	"net"
 	"sync"
 	"time"
@@ -85,9 +84,8 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 		}
 		// Only TCP dial-stage connectivity failures may trigger fallback.
 		// TLS, identity, trust, evidence, SSH auth and policy errors never do.
-		var op *net.OpError
-		if (c.Transport == "tcp" || c.Transport == "tcp-session" || c.Transport == "tcp-session-heartbeat" || c.Transport == "tcp-session-idle") && ctx.Err() == nil && errors.As(err, &op) && op.Op == "dial" {
-			return nil, &pathUnavailable{cause: err}
+		if c.Transport == "tcp" || c.Transport == "tcp-session" || c.Transport == "tcp-session-heartbeat" || c.Transport == "tcp-session-idle" {
+			return nil, classifyTCPDial(ctx, err)
 		}
 		return nil, err
 	}

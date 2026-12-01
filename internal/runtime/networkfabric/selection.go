@@ -17,6 +17,7 @@ func (e *pathUnavailable) Unwrap() error { return e.cause }
 type PathHealth struct {
 	Path           network.PathID
 	Outcome        string
+	FailureReason  string `json:",omitempty"`
 	ObservedAt     time.Time
 	ConnectionTime time.Duration
 }
@@ -54,7 +55,7 @@ func (d *Dialer) recordHealth(c network.Candidate, elapsed time.Duration, err er
 		}
 		delete(d.health, oldest)
 	}
-	d.health[c] = PathHealth{Path: c.ID, Outcome: outcome, ObservedAt: now, ConnectionTime: elapsed}
+	d.health[c] = PathHealth{Path: c.ID, Outcome: outcome, FailureReason: TransportFailureReason(err), ObservedAt: now, ConnectionTime: elapsed}
 }
 func (d *Dialer) Health(id network.PathID) (PathHealth, bool) {
 	c, err := d.registry.Get(id)

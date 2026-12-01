@@ -312,7 +312,7 @@ func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, ha
 func classifyQUICDial(ctx context.Context, err error) error {
 	var timeout *quic.HandshakeTimeoutError
 	var idle *quic.IdleTimeoutError
-	if ctx.Err() == nil && (errors.As(err, &timeout) || errors.As(err, &idle)) {
+	if ctx.Err() == nil && !transportAccessDenied(err) && (errors.As(err, &timeout) || errors.As(err, &idle)) {
 		return &pathUnavailable{cause: err}
 	}
 	return err

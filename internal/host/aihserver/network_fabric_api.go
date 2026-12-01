@@ -35,6 +35,11 @@ func fabricJSON(w http.ResponseWriter, status int, v any) {
 func fabricError(w http.ResponseWriter, status int, code string) {
 	fabricJSON(w, status, map[string]any{"ok": false, "error": map[string]string{"code": code}})
 }
+
+// Only fixed failure categories are exposed; never serialize raw OS errors.
+func fabricProbeError(w http.ResponseWriter, code string, err error) {
+	fabricJSON(w, 409, map[string]any{"ok": false, "error": map[string]string{"code": code, "failureReason": nf.TransportFailureReason(err)}})
+}
 func fabricLoopback(s string) bool {
 	host, _, err := net.SplitHostPort(s)
 	if err != nil {
@@ -294,7 +299,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	case "p2p-probe":
 		selected, mode, elapsed, e := h.f.p2pProbe(ctx, in.Path, in.Alternate, in.Node, in.Coordinator)
 		if e != nil {
-			fabricError(w, 409, "fabric_p2p_probe_rejected")
+			fabricProbeError(w, "fabric_p2p_probe_rejected", e)
 			return
 		}
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": selected, "mode": mode, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
@@ -650,7 +655,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	case "probe-connector":
 		elapsed, e := h.f.probeConnector(ctx, in.Path, in.InstanceID, in.Contribution, in.Generation, in.Selector, in.Peer)
 		if e != nil {
-			fabricError(w, 409, "fabric_connector_probe_rejected")
+			fabricProbeError(w, "fabric_connector_probe_rejected", e)
 			return
 		}
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": in.Path, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})
@@ -678,7 +683,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		elapsed, e := h.f.dialer.ProbePath(ctx, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Path: c.ID, Service: c.Service, AllowedModes: map[n.Mode]bool{c.Mode: true}})
 		if e != nil {
-			fabricError(w, 409, "fabric_probe_failed")
+			fabricProbeError(w, "fabric_probe_failed", e)
 			return
 		}
 		fabricJSON(w, 200, map[string]any{"ok": true, "pathId": c.ID, "outcome": "reachable", "connectionAndProbeMs": elapsed.Milliseconds()})

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -71,8 +72,10 @@ CREATE TABLE IF NOT EXISTS clipboard_requests (
 
 // Store implements clipboard.Store on top of aih.db.
 type Store struct {
-	db    *sql.DB
-	blobs *BlobStore
+	db               *sql.DB
+	blobs            *BlobStore
+	intentSchedule   streamIntentSchedule
+	manifestProgress streamManifestProgress
 }
 
 // Open opens aih.db in WAL mode, initializes clipboard_* tables, and prepares the blob store.
@@ -133,7 +136,25 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("升级剪贴板表列失败: %w", err)
 	}
+	// CLI-only hosts and short-lived stores also recover on open.
+	if err := store.RecoverStreamPublication(ctx); err != nil {
+		slog.Warn("clipboard_stream_recovery_failed", "error", err)
+	}
 	return store, nil
+}
+
+// RecoverStreamPublication retries non-destructive publication recovery.
+// Each sweep takes a nonblocking exclusive lease and skips active writers.
+// Only owned v2 stages and settled markers may be removed, never final files.
+func (s *Store) RecoverStreamPublication(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stageErr := s.blobs.recoverStreamStages(ctx)
+	if err := ctx.Err(); err != nil {
+		return errors.Join(stageErr, err)
+	}
+	return errors.Join(stageErr, s.reconcileStreamIntents(ctx))
 }
 
 // Blobs returns the paired on-disk BlobStore.
@@ -192,6 +213,21 @@ func (s *Store) ensureColumns(ctx context.Context) error {
 
 // UpsertItem atomically inserts a new item or updates an existing SHA-256 entry.
 func (s *Store) UpsertItem(ctx context.Context, item clipboard.Item) (clipboard.Item, bool, error) {
+	return s.upsertItem(ctx, item, nil)
+}
+
+// UpsertStreamItem publishes a prepared file package only after the history row
+// write succeeds and the context is still live, while the write transaction is
+// still open. A blocked history writer cannot expose a final package.
+// Filesystem rename and SQLite commit are not a cross-store atomic operation.
+func (s *Store) UpsertStreamItem(ctx context.Context, item clipboard.Item, publish func(context.Context) error) (clipboard.Item, bool, error) {
+	if publish == nil {
+		return clipboard.Item{}, false, errors.New("clipboard_stream_publish_required")
+	}
+	return s.upsertItem(ctx, item, publish)
+}
+
+func (s *Store) upsertItem(ctx context.Context, item clipboard.Item, publish func(context.Context) error) (clipboard.Item, bool, error) {
 	filesJSON, err := encodeFilesJSON(item.Files)
 	if err != nil {
 		return clipboard.Item{}, false, err
@@ -200,7 +236,16 @@ func (s *Store) UpsertItem(ctx context.Context, item clipboard.Item) (clipboard.
 	if err != nil {
 		return clipboard.Item{}, false, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var tx *sql.Tx
+	if publish != nil {
+		var release func()
+		tx, release, err = s.beginPublicationTx(ctx)
+		if err == nil {
+			defer release()
+		}
+	} else {
+		tx, err = s.db.BeginTx(ctx, nil)
+	}
 	if err != nil {
 		return clipboard.Item{}, false, err
 	}
@@ -272,6 +317,17 @@ ON CONFLICT(sha256) DO UPDATE SET
 	}
 	if !found {
 		return clipboard.Item{}, false, errors.New("clipboard_upsert_missing_row")
+	}
+	if publish != nil {
+		if err := ctx.Err(); err != nil {
+			return clipboard.Item{}, false, err
+		}
+		if err := publish(ctx); err != nil {
+			return clipboard.Item{}, false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return clipboard.Item{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return clipboard.Item{}, false, err

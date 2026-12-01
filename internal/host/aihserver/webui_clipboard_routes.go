@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -175,7 +176,27 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	}
 	handler.OnSettingsChanged = applySettings
 
-	runtime.wg.Add(3)
+	runtime.wg.Add(4)
+	// Startup recovery can skip while another process owns a shared lease.
+	// Retry on a bounded cadence, tied to the runtime's shutdown lifecycle.
+	go func() {
+		defer runtime.wg.Done()
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				sweep, cancel := context.WithTimeout(runCtx, 5*time.Second)
+				err := store.RecoverStreamPublication(sweep)
+				cancel()
+				if err != nil && runCtx.Err() == nil {
+					slog.Warn("clipboard_stream_periodic_recovery_failed", "error", err)
+				}
+			}
+		}
+	}()
 	go func() {
 		defer runtime.wg.Done()
 		capture.Run(runCtx)

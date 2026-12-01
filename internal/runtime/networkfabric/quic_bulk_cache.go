@@ -64,20 +64,39 @@ func (c *QUICBulkCache) State() QUICBulkCacheState {
 	sort.Slice(s.Paths, func(i, j int) bool { return s.Paths[i].Path < s.Paths[j].Path })
 	return s
 }
-func (c *QUICBulkCache) dropLocked(k network.Candidate) {
+
+// detachLocked transfers ownership; callers close after unlocking.
+func (c *QUICBulkCache) detachLocked(k network.Candidate) *bulkMuxEntry {
 	if v, ok := c.entries[k]; ok {
 		delete(c.entries, k)
-		_ = v.entry.conn.CloseWithError(0, "")
+		return v.entry
+	}
+	return nil
+}
+func closeBulkEntries(entries []*bulkMuxEntry) {
+	for _, e := range entries {
+		if e != nil && e.conn != nil {
+			_ = e.conn.CloseWithError(0, "")
+		}
 	}
 }
+func (c *QUICBulkCache) pruneLocalLocked() (removed []*bulkMuxEntry) {
+	for k, v := range c.entries {
+		if !bulkEntryLocallyUsable(v.entry, v.idleSince) {
+			removed = append(removed, c.detachLocked(k))
+			c.invalidations++
+		}
+	}
+	return
+}
 func bulkEntryLocallyUsable(e *bulkMuxEntry, idleSince time.Time) bool {
-	return e != nil && !e.active &&
+	return e != nil && e.conn != nil && !e.active &&
 		e.conn.Context().Err() == nil &&
 		time.Since(idleSince) < bulkCacheIdle &&
 		time.Since(e.created) < bulkCacheMaxAge &&
 		bulkEntryAdmissible(e)
 }
-func (c *QUICBulkCache) validLocked(ctx context.Context, k network.Candidate, v cachedBulkMux) bool {
+func (c *QUICBulkCache) valid(ctx context.Context, k network.Candidate, v cachedBulkMux) bool {
 	e := v.entry
 	if !bulkEntryLocallyUsable(e, v.idleSince) {
 		return false
@@ -103,64 +122,60 @@ func (c *QUICBulkCache) validLocked(ctx context.Context, k network.Candidate, v 
 	}
 	return trust.Epoch == e.epoch && e.conn.RemoteAddr().String() == k.Endpoint
 }
-func (c *QUICBulkCache) pruneLocked(ctx context.Context) {
-	for k, v := range c.entries {
-		if !c.validLocked(ctx, k, v) {
-			c.dropLocked(k)
-			c.invalidations++
-		}
-	}
-}
-func (c *QUICBulkCache) take(k network.Candidate, epoch uint64) *bulkMuxEntry {
+
+// Only the requested generation is detached and validated on the critical
+// path. Other paths are checked by periodic pruning, never under the mutex.
+func (c *QUICBulkCache) take(ctx context.Context, k network.Candidate, epoch uint64) *bulkMuxEntry {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return nil
 	}
-	// Per-entry authorization bounds itself in validLocked; no shared timeout.
-	c.pruneLocked(context.Background())
+	removed := c.pruneLocalLocked()
 	v, ok := c.entries[k]
+	if ok {
+		c.detachLocked(k)
+	} else {
+		c.misses++
+	}
+	c.mu.Unlock()
+	closeBulkEntries(removed)
 	if !ok {
-		c.misses++
 		return nil
 	}
-	if v.entry.epoch != epoch {
-		c.dropLocked(k)
+	valid := v.entry.epoch == epoch && c.valid(ctx, k, v) && ctx.Err() == nil
+	c.mu.Lock()
+	if !valid || c.closed || !bulkEntryLocallyUsable(v.entry, v.idleSince) {
 		c.invalidations++
 		c.misses++
+		c.mu.Unlock()
+		closeBulkEntries([]*bulkMuxEntry{v.entry})
 		return nil
 	}
-	// A candidate may expire while pruneLocked scans other entries; re-check
-	// local state and the registry immediately before exclusive handoff.
-	current, err := c.registry.Get(k.ID)
-	if err != nil || current != k || !bulkEntryLocallyUsable(v.entry, v.idleSince) {
-		c.dropLocked(k)
-		c.invalidations++
-		c.misses++
-		return nil
-	}
-	delete(c.entries, k)
 	c.hits++
+	c.mu.Unlock()
 	return v.entry
 }
+
 func (c *QUICBulkCache) put(k network.Candidate, e *bulkMuxEntry) {
+	v := cachedBulkMux{entry: e, idleSince: time.Now()}
+	// The incoming entry is exclusively owned until inserted.
+	valid := c.valid(context.Background(), k, v)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		_ = e.conn.CloseWithError(0, "")
+	if c.closed || !valid || !bulkEntryLocallyUsable(e, v.idleSince) {
+		if !c.closed {
+			c.invalidations++
+		}
+		c.mu.Unlock()
+		closeBulkEntries([]*bulkMuxEntry{e})
 		return
 	}
-	// Per-entry authorization bounds itself in validLocked; no shared timeout.
-	pruneCtx := context.Background()
-	c.pruneLocked(pruneCtx)
+	removed := c.pruneLocalLocked()
 	c.sequence++
-	v := cachedBulkMux{entry: e, idleSince: time.Now(), order: c.sequence}
-	if !c.validLocked(pruneCtx, k, v) {
-		_ = e.conn.CloseWithError(0, "")
-		c.invalidations++
-		return
+	v.order = c.sequence
+	if prior := c.detachLocked(k); prior != nil {
+		removed = append(removed, prior)
 	}
-	c.dropLocked(k)
 	if len(c.entries) >= bulkCacheCapacity {
 		var oldest network.Candidate
 		var order uint64
@@ -170,10 +185,12 @@ func (c *QUICBulkCache) put(k network.Candidate, e *bulkMuxEntry) {
 				order = entry.order
 			}
 		}
-		c.dropLocked(oldest)
+		removed = append(removed, c.detachLocked(oldest))
 		c.evictions++
 	}
 	c.entries[k] = v
+	c.mu.Unlock()
+	closeBulkEntries(removed)
 }
 
 // Run only checks local state; existing QUIC keepalive is transport-level.
@@ -186,17 +203,17 @@ func (c *QUICBulkCache) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			c.mu.Lock()
-			c.pruneLocked(ctx)
-			c.mu.Unlock()
+			c.prune(ctx)
 		}
 	}
 }
 func (c *QUICBulkCache) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
+	removed := make([]*bulkMuxEntry, 0, len(c.entries))
 	for k := range c.entries {
-		c.dropLocked(k)
+		removed = append(removed, c.detachLocked(k))
 	}
+	c.mu.Unlock()
+	closeBulkEntries(removed)
 }

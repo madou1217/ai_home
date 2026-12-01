@@ -47,6 +47,7 @@ func New(
 			ExplicitRetryAfterRaw:      explicitRetryAfterRaw,
 			BlockDirective:             classification.BlockDirective(),
 			Provenance:                 classification.Provenance(),
+			ProviderMessage:            classification.ProviderMessage(),
 		},
 	)
 	if err != nil {

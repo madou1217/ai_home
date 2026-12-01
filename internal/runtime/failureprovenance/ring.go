@@ -25,6 +25,7 @@ type Event struct {
 	HTTPStatus      int    `json:"httpStatus,omitempty"`
 	ErrorType       string `json:"errorType,omitempty"`
 	ErrorCode       string `json:"errorCode,omitempty"`
+	ProviderMessage string `json:"providerMessage,omitempty"`
 	Semantic        string `json:"semantic"`
 	Action          string `json:"action"`
 	Recorded        bool   `json:"recorded"`

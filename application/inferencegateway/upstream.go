@@ -181,6 +181,7 @@ type AttemptFailure struct {
 	explicitRetryAfterRaw                  string
 	blockDirective                         runtimecore.BlockDirective
 	provenance                             failureprovenance.Provenance
+	providerMessage                        string
 	deferAccountFailureUntilRequestOutcome bool
 }
 
@@ -210,6 +211,8 @@ type AttemptFailureInput struct {
 	BlockDirective runtimecore.BlockDirective
 	// Provenance 记录这次分类命中的规则层与信号；零值表示未提供。
 	Provenance failureprovenance.Provenance
+	// ProviderMessage 是上游可读错误文案，仅供日志汇点截断后输出。
+	ProviderMessage string
 	// DeferAccountFailureUntilRequestOutcome 表示当前失败可能属于请求或共享资源，
 	// Coordinator 必须等待同一请求的其他账号证据后再决定是否写账号运行态。
 	DeferAccountFailureUntilRequestOutcome bool
@@ -252,6 +255,7 @@ func NewAttemptFailure(
 		explicitRetryAfterRaw:                  input.ExplicitRetryAfterRaw,
 		blockDirective:                         input.BlockDirective,
 		provenance:                             input.Provenance,
+		providerMessage:                        input.ProviderMessage,
 		deferAccountFailureUntilRequestOutcome: input.DeferAccountFailureUntilRequestOutcome,
 	}, nil
 }
@@ -269,6 +273,11 @@ func (failure AttemptFailure) RuntimeKind() runtimecore.FailureKind {
 // ObservedHTTPStatus 返回真实 HTTP 状态及其是否已知，不改变客户端响应。
 func (failure AttemptFailure) ObservedHTTPStatus() (int, bool) {
 	return failure.observedHTTPStatus, failure.observedHTTPStatus != 0
+}
+
+// ProviderMessage 返回上游可读错误文案；只供日志汇点截断后输出。
+func (failure AttemptFailure) ProviderMessage() string {
+	return failure.providerMessage
 }
 
 // RetryAfter 返回不超过领域上限的有限恢复提示。

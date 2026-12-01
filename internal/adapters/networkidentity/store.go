@@ -23,6 +23,7 @@ import (
 
 type Store struct {
 	db      *sql.DB
+	readers *sql.DB
 	lease   *os.File
 	mu      sync.Mutex
 	manager bool
@@ -117,8 +118,26 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// A bounded read-only pool avoids head-of-line blocking behind a
+	// writer waiting for SQLite's reserved lock. Keep the existing journal
+	// and durability policy; exclusive SQLite locks may still block readers.
+	q.Set("mode", "ro")
+	q.Del("_txlock")
+	u.RawQuery = q.Encode()
+	readers, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	readers.SetMaxOpenConns(4)
+	readers.SetMaxIdleConns(4)
+	if err = readers.PingContext(ctx); err != nil {
+		readers.Close()
+		db.Close()
+		return nil, err
+	}
 	keep = true
-	return &Store{db: db, lease: lease}, nil
+	return &Store{db: db, readers: readers, lease: lease}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -142,7 +161,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.db.Close(), s.lease.Close())
+	return errors.Join(s.readers.Close(), s.db.Close(), s.lease.Close())
 }
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.
@@ -203,9 +222,9 @@ func (s *Store) Get(ctx context.Context, id network.NodeID) (record network.Trus
 		return network.TrustRecord{}, err
 	}
 	if _, ok := ctx.Deadline(); !ok {
-		return queryTrust(ctx, s.db, id)
+		return queryTrust(ctx, s.readers, id)
 	}
-	conn, err := s.db.Conn(ctx)
+	conn, err := s.readers.Conn(ctx)
 	if err != nil {
 		return network.TrustRecord{}, fmt.Errorf("network identity: acquire connection: %w", err)
 	}

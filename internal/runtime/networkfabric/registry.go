@@ -18,14 +18,15 @@ type PathStore interface {
 }
 
 type Registry struct {
-	store  PathStore
-	source network.NodeID
-	mu     sync.RWMutex
-	paths  map[network.PathID]network.Candidate
+	store   PathStore
+	source  network.NodeID
+	mu      sync.RWMutex
+	writers registryWriteGate
+	paths   map[network.PathID]network.Candidate
 }
 
 func NewRegistry(source network.NodeID) *Registry {
-	return &Registry{source: source, paths: make(map[network.PathID]network.Candidate)}
+	return &Registry{source: source, writers: newRegistryWriteGate(), paths: make(map[network.PathID]network.Candidate)}
 }
 
 // OpenRegistry restores only validated candidates for this installation.
@@ -58,9 +59,15 @@ func (r *Registry) RegisterContext(ctx context.Context, c network.Candidate) err
 	if c.Source != r.source {
 		return network.ErrIdentity
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if existing, ok := r.paths[c.ID]; ok && existing != c {
+	release, err := r.writers.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	r.mu.RLock()
+	existing, ok := r.paths[c.ID]
+	r.mu.RUnlock()
+	if ok && existing != c {
 		return network.ErrPath
 	}
 	if r.store != nil {
@@ -68,7 +75,11 @@ func (r *Registry) RegisterContext(ctx context.Context, c network.Candidate) err
 			return err
 		}
 	}
+	// Publish only after persistence succeeds. Readers continue to see
+	// the previous committed snapshot while storage is blocked.
+	r.mu.Lock()
 	r.paths[c.ID] = c
+	r.mu.Unlock()
 	return nil
 }
 func (r *Registry) Get(id network.PathID) (network.Candidate, error) {
@@ -86,14 +97,19 @@ func (r *Registry) Remove(id network.PathID) error {
 	return r.RemoveContext(ctx, id)
 }
 func (r *Registry) RemoveContext(ctx context.Context, id network.PathID) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	release, err := r.writers.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if r.store != nil {
 		if err := r.store.DeletePath(ctx, id); err != nil {
 			return err
 		}
 	}
+	r.mu.Lock()
 	delete(r.paths, id)
+	r.mu.Unlock()
 	return nil
 }
 func (r *Registry) List(target network.NodeID, service network.ServiceID) []network.Candidate {

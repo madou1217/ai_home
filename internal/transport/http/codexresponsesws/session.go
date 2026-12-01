@@ -467,6 +467,13 @@ func pumpUpstreamToClient(
 	for {
 		messageType, payload, err := upstream.Read(session.Context())
 		if err != nil {
+			// 已交付正文后上游才断开：客户端拿不到终态帧，只会显示
+			// “stream disconnected before completion” 且没有 request id。
+			// 这里补一帧 response.failed；它的 error.message 会出现在客户端
+			// 最终报错里。未交付正文时保持 1011 关闭，让 Codex 换号重试。
+			if shouldWriteInterruptedFrame(observer) {
+				writeUpstreamInterruptedFrame(session, requestid.FromContext(session.Context()))
+			}
 			results <- resultFromRead(pumpSourceUpstream, err, true)
 			return
 		}
@@ -545,6 +552,43 @@ func pumpUpstreamToClient(
 			return
 		}
 	}
+}
+
+// shouldWriteInterruptedFrame 只在「已交付正文且本轮仍在生成」时补终态失败帧。
+// 未交付正文的断开要保持 1011，让 Codex 新开连接换号重试。
+func shouldWriteInterruptedFrame(observer *turnObserver) bool {
+	return observer != nil && observer.Committed() && observer.ActiveGenerating()
+}
+
+// writeUpstreamInterruptedFrame 给已经交了正文的客户端补一个终态失败帧。
+// 只写低敏文案与网关 request id，不透传上游正文。
+func writeUpstreamInterruptedFrame(session *managedSession, requestID string) {
+	if session == nil {
+		return
+	}
+	message := "上游响应流中断"
+	if requestID != "" {
+		message += " (request id: " + requestID + ")"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"type": "response.failed",
+		"response": map[string]any{
+			"id":     "",
+			"object": "response",
+			"status": "failed",
+			"error": map[string]any{
+				"code":    "upstream_stream_interrupted",
+				"message": message,
+			},
+			"output": []any{},
+		},
+		"aih_request_id": requestID,
+	})
+	if err != nil {
+		return
+	}
+	log.Printf("codex responses ws upstream interrupted request_id=%s", requestID)
+	_ = writeMessage(session.Context(), session.Client(), websocket.MessageText, payload)
 }
 
 // resultFromRead 提取可安全对称传播的 Close code/reason。

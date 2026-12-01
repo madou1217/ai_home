@@ -51,6 +51,9 @@ type codexErrorFields struct {
 	Type    string `json:"type"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Headers 是错误对象内嵌的恢复提示（retry-after / retry-after-ms）。
+	// SSE 的错误帧常把 Retry-After 放在这里，而 HTTP 200 响应头为空。
+	Headers map[string]json.RawMessage `json:"headers"`
 }
 
 // codexResponseFields 是 Responses 流内 response.failed 的最小投影。
@@ -64,10 +67,11 @@ type codexErrorEnvelope struct {
 	Code string `json:"code"`
 	// Message 是扁平 envelope（error 帧直接带 code/message）的唯一可读文案。
 	// 漏掉它会让容量错误只剩 server_is_overloaded，客户端却仍显示 “at capacity”。
-	Message  string               `json:"message"`
-	Error    *codexErrorFields    `json:"error"`
-	Detail   *codexErrorFields    `json:"detail"`
-	Response *codexResponseFields `json:"response"`
+	Message  string                     `json:"message"`
+	Headers  map[string]json.RawMessage `json:"headers"`
+	Error    *codexErrorFields          `json:"error"`
+	Detail   *codexErrorFields          `json:"detail"`
+	Response *codexResponseFields       `json:"response"`
 }
 
 // codexWebSocketErrorEnvelope 是官方 Responses WS 包装错误的最小投影。
@@ -200,10 +204,10 @@ func ObserveWebSocket(
 		)
 		return classification, true, classifyErr
 	}
-	retryAfter, _ := sharedfailure.ParseRetryAfter(
-		webSocketHeader(envelope.Headers, "Retry-After"),
-		input.ObservedAt,
-	)
+	retryAfter := retryAfterFromHeaders(fields.Headers, input.ObservedAt)
+	if retryAfter == 0 {
+		retryAfter = retryAfterFromHeaders(envelope.Headers, input.ObservedAt)
+	}
 	classification, err := Classify(Input{
 		StatusCode: statusCode,
 		ErrorType:  errorType,
@@ -213,8 +217,39 @@ func ObserveWebSocket(
 	return classification, true, err
 }
 
-// webSocketHeader 只接受一个可安全表示为 HTTP Header 的字符串。
-func webSocketHeader(
+// retryAfterFromHeaders 读取错误帧内嵌 headers 的恢复提示；retry-after-ms 优先。
+func retryAfterFromHeaders(
+	headers map[string]json.RawMessage,
+	observedAt time.Time,
+) time.Duration {
+	if len(headers) == 0 {
+		return 0
+	}
+	if raw := headerValue(headers, "retry-after-ms"); raw != "" {
+		if millis, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && millis > 0 {
+			return clampRetryAfter(time.Duration(millis) * time.Millisecond)
+		}
+	}
+	if raw := headerValue(headers, "retry-after"); raw != "" {
+		if delay, ok := sharedfailure.ParseRetryAfter(strings.TrimSpace(raw), observedAt); ok {
+			return clampRetryAfter(delay)
+		}
+	}
+	return 0
+}
+
+func clampRetryAfter(delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return 0
+	}
+	if delay > runtimecore.MaxCooldownHint {
+		return runtimecore.MaxCooldownHint
+	}
+	return delay
+}
+
+// headerValue 只接受一个可安全表示为 HTTP Header 的字符串。
+func headerValue(
 	headers map[string]json.RawMessage,
 	name string,
 ) string {
@@ -275,6 +310,13 @@ func codexInputFromEnvelope(
 		strings.TrimSpace(header.Get("Retry-After")),
 		observedAt,
 	)
+	// 200 流式响应的恢复提示通常在错误帧内嵌 headers 里；HTTP 响应头往往为空。
+	// error.headers 优先于顶层 headers，其次才是 HTTP 响应头。
+	if delay := retryAfterFromHeaders(fields.Headers, observedAt); delay > 0 {
+		retryAfter = delay
+	} else if delay := retryAfterFromHeaders(envelope.Headers, observedAt); delay > 0 {
+		retryAfter = delay
+	}
 	return Input{
 		StatusCode: statusCode,
 		ErrorType:  errorType,

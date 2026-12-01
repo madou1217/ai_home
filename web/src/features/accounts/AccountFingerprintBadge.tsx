@@ -19,6 +19,16 @@ interface FingerprintFactor {
 
 // 稳定展示用短 hash：同一组因素得到同一值，换出口/版本会变化。
 // 只用于列表对比，不是安全哈希。
+function fnvIndex(value: string, count: number): number {
+  if (count <= 0) return -1;
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % count;
+}
+
 function shortFingerprint(value: string): string {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -46,6 +56,9 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
     ? [egress.label, egress.detail].filter(Boolean).join(' · ')
     : '未设置 · 默认网络';
   const accountSession = policy.session === 'account-scoped' ? accountRef : '';
+  const tlsIndex = policy.tlsProfiles?.length ? fnvIndex(accountRef, policy.tlsProfiles.length) : -1;
+  const tlsProfile = tlsIndex >= 0 ? (policy.tlsProfiles?.[tlsIndex] || '') : '';
+  const tlsValue = tlsProfile ? policy.tls + ' · ' + tlsProfile : (policy.tls || '未知');
   const fingerprint = shortFingerprint([
     policy.provider,
     policy.version,
@@ -54,13 +67,14 @@ export const AccountFingerprintBadge = memo(function AccountFingerprintBadge({
     policy.headers,
     policy.session,
     accountSession,
+    tlsProfile,
     egressValue,
   ].join('|'));
   const factors: FingerprintFactor[] = [
     { label: '指纹值', value: fingerprint },
     { label: '客户端', value: policy.client || '未知' },
     { label: '版本', value: policy.version || '未知' },
-    { label: 'TLS', value: policy.tls || '未知' },
+    { label: 'TLS', value: tlsValue },
     { label: '请求头', value: policy.headers || '未知' },
     { label: '出口', value: egressValue },
     {

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/adapters/codex/accounttls"
 )
 
 const Path = "/v1/management/webui/account-fingerprints"
@@ -30,13 +32,14 @@ type Handler struct {
 }
 
 type providerView struct {
-	Provider string `json:"provider"`
-	Version  string `json:"version"`
-	Client   string `json:"client"`
-	TLS      string `json:"tls"`
-	Headers  string `json:"headers"`
-	Session  string `json:"session"`
-	Hop      string `json:"hop,omitempty"`
+	Provider    string   `json:"provider"`
+	Version     string   `json:"version"`
+	Client      string   `json:"client"`
+	TLS         string   `json:"tls"`
+	TLSProfiles []string `json:"tlsProfiles,omitempty"`
+	Headers     string   `json:"headers"`
+	Session     string   `json:"session"`
+	Hop         string   `json:"hop,omitempty"`
 }
 
 type responseView struct {
@@ -66,13 +69,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 	providers := make([]providerView, 0, 2)
 	providers = append(providers, providerView{
-		Provider: "codex",
-		Version:  current(handler.codex),
-		Client:   codexClient(current(handler.codex)),
-		TLS:      "go-stdlib-http2",
-		Headers:  "official-codex-latest",
-		Session:  "account-scoped",
-		Hop:      "api-key-relay-only",
+		Provider:    "codex",
+		Version:     current(handler.codex),
+		Client:      codexClient(current(handler.codex)),
+		TLS:         "go-tls/account-profile",
+		TLSProfiles: accounttls.Names,
+		Headers:     "official-codex-latest",
+		Session:     "account-scoped",
+		Hop:         "api-key-relay-only",
 	})
 	providers = append(providers, providerView{
 		Provider: "claude",

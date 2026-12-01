@@ -1664,14 +1664,14 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 			// `stream disconnected before completion: error sending request`。
 			// 修复：明文 ws:// 直连，不交给代理；wss:// 仍按环境代理走 CONNECT。
 			// 只影响 WS 拨号，HTTP 推理路径仍走既有的代理/账号出口配置。
-			Transport: &http.Transport{
+			Transport: newAccountTLSRoundTripper(&http.Transport{
 				Proxy: func(request *http.Request) (*url.URL, error) {
 					if request != nil && request.URL != nil && request.URL.Scheme == "http" {
 						return nil, nil
 					}
 					return http.ProxyFromEnvironment(request)
 				},
-			},
+			}),
 		}
 	}
 	webSocketDialer, err := responseswebsocket.NewDialerWithClientVersion(webSocketHTTPClient, codexVersions)

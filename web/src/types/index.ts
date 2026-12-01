@@ -709,6 +709,7 @@ export interface ProviderFingerprintPolicy {
   version: string;
   client: string;
   tls: string;
+  tlsProfiles?: string[];
   headers: string;
   session: string;
   hop?: string;

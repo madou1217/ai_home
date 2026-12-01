@@ -507,6 +507,10 @@ func pumpUpstreamToClient(
 			}
 			return
 		}
+		if terminal {
+			// 已提交后只能原样转发上游终态帧；补上网关 id，客户端才可回查。
+			payload = codexwire.InjectStreamRequestID(payload, requestid.FromContext(session.Context()))
+		}
 		if !terminal && !observer.Committed() && codexwire.IsPreambleEvent(payload, "") &&
 			len(held) < maxHeldPreambleFrames {
 			held = append(held, payload)

@@ -15,6 +15,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/inference"
+	"github.com/madou1217/ai_home/core/requestid"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
 	codexfailure "github.com/madou1217/ai_home/internal/adapters/codex/upstreamfailure"
 	sharedsse "github.com/madou1217/ai_home/internal/adapters/sse"
@@ -81,7 +82,12 @@ func (handler *Handler) deliver(
 			result <- handler.observeStream(reader, upstream.Header, string(selection.AccountRef))
 			_ = reader.Close()
 		}()
-		upstreamErr, downstreamErr = copyBody(response, io.TeeReader(upstream.Body, &observationTap{writer: writer}), streamHeartbeatInterval)
+		source := io.TeeReader(upstream.Body, &observationTap{writer: writer})
+		// 观察者读原始字节；客户端拿到的终态错误帧补上网关 request id。
+		if id := requestid.FromContext(request.Context()); id != "" {
+			source = newStreamRequestIDReader(source, id)
+		}
+		upstreamErr, downstreamErr = copyBody(response, source, streamHeartbeatInterval)
 		_ = writer.CloseWithError(upstreamErr)
 		observed = <-result
 	} else {
@@ -155,7 +161,7 @@ func (handler *Handler) deliver(
 	// 提前提交的流在还没有正文时中断：客户端已经拿到 200 头，只能补一帧流内错误，
 	// 不能再改写成 HTTP 502。上游自己发过错误帧（observed.failure）时不重复补。
 	if committed && !observed.sawContent && !observed.completed && !observed.incomplete && !observed.failure.IsValid() {
-		writeStreamFailureFrame(response)
+		writeStreamFailureFrame(response, requestid.FromContext(request.Context()))
 		if trail != nil {
 			trail.finish(http.StatusOK, "upstream_stream_interrupted")
 		}
@@ -173,13 +179,19 @@ func flushResponse(response http.ResponseWriter) {
 //
 // Responses 的流内错误既可以是 error，也可以是 response.failed；这里选 error，
 // 因为它不要求完整的 response 对象，形状更稳定，上游失败分类器也按同一语义识别。
-func writeStreamFailureFrame(response http.ResponseWriter) {
-	payload, err := json.Marshal(map[string]any{
+func writeStreamFailureFrame(response http.ResponseWriter, requestID string) {
+	message := "上游响应流中断"
+	body := map[string]any{
 		"type":    "error",
 		"code":    "upstream_stream_interrupted",
-		"message": "上游响应流中断",
+		"message": message,
 		"param":   nil,
-	})
+	}
+	if requestID != "" {
+		body["aih_request_id"] = requestID
+		body["message"] = message + " (request id: " + requestID + ")"
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return
 	}

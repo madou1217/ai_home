@@ -60,8 +60,11 @@ type codexResponseFields struct {
 
 // codexErrorEnvelope 覆盖已确认的 OpenAI、Codex detail 和 Responses 错误形状。
 type codexErrorEnvelope struct {
-	Type     string               `json:"type"`
-	Code     string               `json:"code"`
+	Type string `json:"type"`
+	Code string `json:"code"`
+	// Message 是扁平 envelope（error 帧直接带 code/message）的唯一可读文案。
+	// 漏掉它会让容量错误只剩 server_is_overloaded，客户端却仍显示 “at capacity”。
+	Message  string               `json:"message"`
 	Error    *codexErrorFields    `json:"error"`
 	Detail   *codexErrorFields    `json:"detail"`
 	Response *codexResponseFields `json:"response"`
@@ -351,8 +354,9 @@ func selectCodexErrorFields(
 		return *envelope.Detail
 	}
 	return codexErrorFields{
-		Type: envelope.Type,
-		Code: envelope.Code,
+		Type:    envelope.Type,
+		Code:    envelope.Code,
+		Message: envelope.Message,
 	}
 }
 

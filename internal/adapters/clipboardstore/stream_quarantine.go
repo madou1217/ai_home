@@ -39,7 +39,7 @@ func quarantineOwner(ctx context.Context, root, digest string) (streamOwnerRecor
 		return zero, "", errStreamQuarantineConflict
 	}
 	marker, err := os.Lstat(filepath.Join(root, streamIntentPrefix+digest))
-	if err != nil || !validStreamIntent(marker) {
+	if err != nil || !validStreamIntent(filepath.Join(root, streamIntentPrefix+digest), marker) {
 		return zero, "", errStreamQuarantineConflict
 	}
 	var name string
@@ -120,7 +120,7 @@ func (s *Store) QuarantineStreamPublication(ctx context.Context, digest string) 
 	}
 	refs := &scan
 	marker, err := os.Lstat(filepath.Join(root, streamIntentPrefix+digest))
-	if err != nil || !validStreamIntent(marker) {
+	if err != nil || !validStreamIntent(filepath.Join(root, streamIntentPrefix+digest), marker) {
 		return errStreamQuarantineConflict
 	}
 	left := streamManifestSweepFiles

@@ -31,7 +31,7 @@ func walkStreamDirectory(ctx context.Context, path string, visit func(os.DirEntr
 	if !before.IsDir() {
 		return fmt.Errorf("clipboardstore: stream path %q is not a directory", path)
 	}
-	if !streamDirPrivatePerms(before.Mode()) {
+	if !streamPrivateObject(path, before, true) {
 		return fmt.Errorf("clipboardstore: stream directory %q has non-private permissions %v", path, before.Mode().Perm())
 	}
 
@@ -53,7 +53,7 @@ func walkStreamDirectory(ctx context.Context, path string, visit func(os.DirEntr
 	if !os.SameFile(before, opened) {
 		return fmt.Errorf("clipboardstore: stream directory %q changed identity while opening", path)
 	}
-	if !streamDirPrivatePerms(opened.Mode()) {
+	if !streamPrivateObject(path, opened, true) {
 		return fmt.Errorf("clipboardstore: opened stream directory %q has non-private permissions %v", path, opened.Mode().Perm())
 	}
 
@@ -90,15 +90,9 @@ func walkStreamDirectory(ctx context.Context, path string, visit func(os.DirEntr
 	if !os.SameFile(opened, after) {
 		return fmt.Errorf("clipboardstore: stream directory %q changed identity during walk", path)
 	}
-	if !streamDirPrivatePerms(after.Mode()) {
+	if !streamPrivateObject(path, after, true) {
 		return fmt.Errorf("clipboardstore: stream directory %q lost private permissions during walk", path)
 	}
 
 	return ctx.Err()
-}
-
-// streamDirPrivatePerms reports whether a directory mode grants no access to
-// group or other, which is required for stream stage directories.
-func streamDirPrivatePerms(mode os.FileMode) bool {
-	return mode.IsDir() && mode.Perm()&0o077 == 0
 }

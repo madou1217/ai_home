@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -79,7 +80,7 @@ func verifyStreamManifest(ctx context.Context, target string, r streamOwnerRecor
 	if err != nil {
 		return statusFor(err)
 	}
-	if !dirLstat.IsDir() || dirLstat.Mode().Perm()&0077 != 0 {
+	if !streamPrivateObject(target, dirLstat, true) {
 		return conflict
 	}
 	// Use a confined directory handle for member operations rather than
@@ -99,7 +100,7 @@ func verifyStreamManifest(ctx context.Context, target string, r streamOwnerRecor
 	if err != nil {
 		return statusFor(err)
 	}
-	if !sameManifestFile(dirLstat, dirStat) || !dirStat.IsDir() {
+	if !sameManifestFile(dirLstat, dirStat) || !streamPrivateObject(target, dirStat, true) {
 		return conflict
 	}
 
@@ -155,7 +156,7 @@ func verifyStreamManifest(ctx context.Context, target string, r streamOwnerRecor
 		if err != nil {
 			return statusFor(err)
 		}
-		if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 {
+		if !streamPrivateObject(filepath.Join(target, name), before, false) {
 			return conflict
 		}
 
@@ -176,7 +177,7 @@ func verifyStreamManifest(ctx context.Context, target string, r streamOwnerRecor
 			if err != nil {
 				return streamOwnerMember{}, statusFor(err)
 			}
-			if !sameManifestFile(before, opened) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0077 != 0 {
+			if !sameManifestFile(before, opened) || !streamPrivateObject(filepath.Join(target, name), opened, false) {
 				return streamOwnerMember{}, conflict
 			}
 

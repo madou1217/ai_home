@@ -47,7 +47,7 @@ func privateStreamDir(path string) error {
 	if e != nil {
 		return e
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if !streamPrivateObject(path, info, true) {
 		return clipboard.ErrInvalidInput
 	}
 	return nil
@@ -76,7 +76,7 @@ func (b *BlobStore) PrepareStream(ctx context.Context, members []clipboard.Strea
 		return fail(clipboard.ErrEmptyContent)
 	}
 	root := filepath.Join(b.aiHomeDir, "clipboard", "materialized")
-	if e := os.MkdirAll(root, 0700); e != nil {
+	if e := makePrivateStreamRoot(root); e != nil {
 		return fail(e)
 	}
 	if e := privateStreamDir(root); e != nil {
@@ -269,7 +269,7 @@ func verifyExistingStream(ctx context.Context, target string, members []clipboar
 		if e != nil {
 			return e
 		}
-		if !info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm()&0077 != 0 {
+		if !streamPrivateObject(path, info, false) || info.Size() != v.Size {
 			return clipboard.ErrInvalidInput
 		}
 		f, e := os.Open(path)
@@ -277,7 +277,7 @@ func verifyExistingStream(ctx context.Context, target string, members []clipboar
 			return e
 		}
 		actual, e := f.Stat()
-		if e != nil || !os.SameFile(info, actual) {
+		if e != nil || !os.SameFile(info, actual) || !streamPrivateObject(path, actual, false) {
 			f.Close()
 			return clipboard.ErrInvalidInput
 		}

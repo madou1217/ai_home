@@ -76,7 +76,7 @@ func readStreamDirectoryID(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !actual.IsDir() || actual.Mode().Perm()&0077 != 0 || !os.SameFile(before, actual) {
+	if !streamPrivateObject(path, actual, true) || !os.SameFile(before, actual) {
 		return "", errStageRootUnsafe
 	}
 	return streamDirectoryIdentity(f)
@@ -146,7 +146,7 @@ func readStreamOwner(path string) (streamOwnerRecord, error) {
 	if err != nil {
 		return r, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() <= 0 || info.Size() > maxStreamOwnerBytes {
+	if !streamPrivateObject(path, info, false) || info.Size() <= 0 || info.Size() > maxStreamOwnerBytes {
 		return r, errStageLockUnsafe
 	}
 	f, err := os.Open(path)
@@ -158,7 +158,7 @@ func readStreamOwner(path string) (streamOwnerRecord, error) {
 	if err != nil {
 		return r, err
 	}
-	if !actual.Mode().IsRegular() || actual.Mode().Perm()&0077 != 0 || actual.Size() <= 0 || actual.Size() > maxStreamOwnerBytes || !os.SameFile(info, actual) {
+	if !streamPrivateObject(path, actual, false) || actual.Size() <= 0 || actual.Size() > maxStreamOwnerBytes || !os.SameFile(info, actual) {
 		return r, errStageLockUnsafe
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxStreamOwnerBytes+1))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -122,7 +123,7 @@ func (p *streamManifestProgress) verify(ctx context.Context, target string, r st
 	if err != nil {
 		return fail(err)
 	}
-	if !stamp.matches(opened) || !opened.IsDir() || opened.Mode().Perm()&0077 != 0 {
+	if !stamp.matches(opened) || !streamPrivateObject(target, opened, true) {
 		return "conflict"
 	}
 	id, err := streamDirectoryIdentity(dir)
@@ -157,7 +158,7 @@ func (p *streamManifestProgress) verify(ctx context.Context, target string, r st
 		if err != nil {
 			return fail(err)
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() < 0 || info.Size() > r.Bytes-total {
+		if !streamPrivateObject(filepath.Join(target, name), info, false) || info.Size() < 0 || info.Size() > r.Bytes-total {
 			return "conflict"
 		}
 		s, ok := makeStreamStamp(info)

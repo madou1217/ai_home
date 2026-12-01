@@ -125,7 +125,7 @@ func openStageLock(root string) (*os.File, error) {
 	}
 	path := filepath.Join(root, streamStageLockName)
 	if info, err := os.Lstat(path); err == nil {
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		if !streamPrivateObject(path, info, false) {
 			return nil, errStageLockUnsafe
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -152,14 +152,14 @@ func validateStageLock(root, path string, file *os.File) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	if !streamPrivateObject(path, info, false) {
 		return errStageLockUnsafe
 	}
 	actual, err := file.Stat()
 	if err != nil {
 		return err
 	}
-	if !actual.Mode().IsRegular() || actual.Mode().Perm()&0o077 != 0 || !os.SameFile(info, actual) {
+	if !streamPrivateObject(path, actual, false) || !os.SameFile(info, actual) {
 		return errStageLockUnsafe
 	}
 	return nil
@@ -184,7 +184,7 @@ func validateStageRoot(root string) error {
 	if err != nil {
 		return err
 	}
-	if !actual.IsDir() || !os.SameFile(info, actual) {
+	if !streamPrivateRoot(root, actual) || !os.SameFile(info, actual) {
 		return errStageRootUnsafe
 	}
 	return nil
@@ -241,7 +241,7 @@ func (b *BlobStore) recoverStreamStages(ctx context.Context) error {
 		if !info.IsDir() {
 			return nil
 		}
-		if info.Mode().Perm()&0o077 != 0 {
+		if !streamPrivateObject(filepath.Join(root, entry.Name()), info, true) {
 			slog.Warn("clipboard_stream_stage_recovery_skip_insecure", "path", filepath.Join(root, entry.Name()))
 			return nil
 		}
@@ -266,7 +266,7 @@ func (b *BlobStore) recoverStreamStages(ctx context.Context) error {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !os.SameFile(candidate.info, info) {
 			continue
 		}
-		if info.Mode().Perm()&0o077 != 0 {
+		if !streamPrivateObject(path, info, true) {
 			slog.Warn("clipboard_stream_stage_recovery_skip_insecure", "path", path)
 			continue
 		}
@@ -286,7 +286,7 @@ func (b *BlobStore) AcquireLegacyPublication(ctx context.Context) (func(), error
 		return nil, err
 	}
 	root := filepath.Join(b.aiHomeDir, "clipboard", "materialized")
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := makePrivateStreamRoot(root); err != nil {
 		return nil, err
 	}
 	if err := privateStreamDir(root); err != nil {

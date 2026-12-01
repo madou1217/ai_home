@@ -14,8 +14,8 @@ import (
 
 const streamIntentPrefix = ".fabric-publish-v1-"
 
-func validStreamIntent(info os.FileInfo) bool {
-	return info.Mode().IsRegular() && info.Mode().Perm()&0077 == 0 && info.Size() == 0
+func validStreamIntent(path string, info os.FileInfo) bool {
+	return streamPrivateObject(path, info, false) && info.Size() == 0
 }
 
 // markStreamIntent records that publication may have reached the shared
@@ -35,7 +35,7 @@ func markStreamIntent(root, target string) error {
 		if e != nil {
 			return e
 		}
-		if !validStreamIntent(info) {
+		if !validStreamIntent(path, info) {
 			return errStageLockUnsafe
 		}
 		return nil
@@ -62,7 +62,7 @@ func settleStreamIntent(root, digest string) error {
 	if err != nil {
 		return err
 	}
-	if !validStreamIntent(info) {
+	if !validStreamIntent(path, info) {
 		return errStageLockUnsafe
 	}
 	if err := os.Remove(path); err != nil {
@@ -162,7 +162,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !validStreamIntent(info) {
+		if !validStreamIntent(filepath.Join(root, name), info) {
 			continue
 		}
 		// A quarantined generation (even a malformed object at that exact
@@ -311,7 +311,7 @@ func completeStreamHistory(ctx context.Context, target string, paths []string, b
 		}
 		delete(names, filepath.Base(path))
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() < 0 || info.Size() > byteSize-total {
+		if err != nil || !streamPrivateObject(path, info, false) || info.Size() < 0 || info.Size() > byteSize-total {
 			return false
 		}
 		total += info.Size()

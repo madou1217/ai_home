@@ -98,7 +98,7 @@ func (s *Store) classifyStreamOrphan(ctx context.Context, root, target string, m
 			return "blocked", nil
 		}
 		info, err := confined.Lstat(name)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || !streamSingleLink(info) || info.Size() < 0 || info.Size() > r.Bytes-total {
+		if err != nil || !streamPrivateObject(filepath.Join(target, name), info, false) || !streamSingleLink(filepath.Join(target, name), info) || info.Size() < 0 || info.Size() > r.Bytes-total {
 			return "blocked", nil
 		}
 		if info.ModTime().After(cutoff) {

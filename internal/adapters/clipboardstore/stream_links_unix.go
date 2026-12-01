@@ -15,7 +15,7 @@ import (
 // change between the stat and any later use, and it says nothing about
 // reflinks, snapshots, open file descriptors, or names outside the observed
 // filesystem metadata.
-func streamSingleLink(info os.FileInfo) bool {
+func streamSingleLink(_ string, info os.FileInfo) bool {
 	if info == nil || !info.Mode().IsRegular() {
 		return false
 	}

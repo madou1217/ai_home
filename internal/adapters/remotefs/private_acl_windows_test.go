@@ -3,7 +3,6 @@
 package remotefs
 
 import (
-	"os"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -75,5 +74,4 @@ func TestNativePrivateACLAtExclusiveCreate(t *testing.T) {
 			t.Fatalf("private final metadata=%+v err=%v", fresh, err)
 		}
 	}
-	_ = os.Getuid // keep platform test limited to native handles; no UID mapping.
 }

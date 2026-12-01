@@ -133,15 +133,24 @@ def start_ticks(pid):
 
 
 def process_gone(pid, ticks):
-    # Never signal a recovered numeric PID. A missing PID or a different
-    # start time in the same boot and observer namespace proves that this
-    # exact process no longer occupies its original identity.
+    # Do not signal a recovered numeric PID. An inaccessible procfs entry
+    # is not evidence of exit; require a kernel-confirmed absence or exit.
     if type(pid) is not int or pid <= 1 or type(ticks) is not int or ticks <= 0:
         raise RuntimeError("invalid persisted process identity")
     try:
-        return start_ticks(pid) != ticks
-    except FileNotFoundError:
+        fd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
         return True
+    try:
+        if pidfd_exited(fd):
+            return True
+        try:
+            current_ticks = start_ticks(pid)
+        except FileNotFoundError:
+            return pidfd_exited(fd)
+        return pidfd_exited(fd) or current_ticks != ticks
+    finally:
+        os.close(fd)
 
 
 def recovery_status(job, fingerprint):
@@ -335,6 +344,14 @@ def worker(job, request):
                         child_seen = True
                         try:
                             nsfd, identity = init_pidfd(event["child-pid"], launcher.pid)
+                        except (OSError, RuntimeError, StopIteration, IndexError):
+                            # A very short command may already have exited.
+                            # Natural termination still requires bwrap's own
+                            # exit receipt, wait, and complete stream drain.
+                            nsfd = None
+                        if nsfd is not None:
+                            # Keep the live pidfd if witness persistence fails,
+                            # so finally can still terminate this namespace.
                             launcher_ticks = start_ticks(launcher.pid)
                             epoch = kernel_epoch()
                             atomic_json(job, "namespace-witness.json", {"version": 1,
@@ -342,13 +359,6 @@ def worker(job, request):
                                 "init_pid": event["child-pid"], "init_ticks": identity[1],
                                 "init_namespace": identity[3], "launcher_pid": launcher.pid,
                                 "launcher_ticks": launcher_ticks})
-                        except (OSError, RuntimeError, StopIteration, IndexError):
-                            # A very short command may already have exited.
-                            # Natural termination still requires bwrap's own
-                            # exit receipt, wait, and complete stream drain.
-                            if nsfd is not None:
-                                os.close(nsfd)
-                            nsfd = None
                         status["state"] = "running"
                         atomic_json(job, "status.json", status)
                     if "exit-code" in event:

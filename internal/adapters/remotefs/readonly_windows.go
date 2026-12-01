@@ -5,7 +5,6 @@ package remotefs
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"unsafe"
 

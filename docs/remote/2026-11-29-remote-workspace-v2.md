@@ -3068,3 +3068,9 @@ this increment. The remaining Windows/WSL acceptance gates remain open.
 - Guest cancellation and start share the admission lock. Cancellation before dispatch writes a persistent fingerprint-bound no-launch fence before materializing its terminal spool, with idempotent reconstruction after interruption. Delayed starts cannot bypass the fence.
 - The detached Windows runner reconciles ambiguous Start errors by cancellation, never redispatch. Guest workers publish confirmed failure for pre-launch mount/health rejection; missing worker proof after possible dispatch remains unresolved.
 - Output remains in the guest spool until normal watch/drain; no output is synthesized. Existing malformed spools and guest-worker loss after dispatch remain fail-closed and require further recovery work. No runtime tests executed.
+
+### Recovery checkpoint and durable integration (2026-12-01)
+
+- Reconstructed the lost worktree from baseline `552a91a80` and original source-edit logs. Recovery commit `5a157bb83` is retained independently. Integrated on the current main baseline in a persistent worktree, not a temporary directory.
+- Guest recovery now uses pidfd-confirmed absence or exit rather than assuming missing procfs entries are proof. A witness-write failure retains the live pidfd for the worker's final cleanup.
+- Each coherent development change should be committed before further work, with frequent integration against main and no deletion of unmerged or dirty worktrees. The reconstructed baseline is not a runtime acceptance result.

@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/application/clipboard"
 	n "github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/diskspace"
+	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	_ "modernc.org/sqlite"
@@ -44,12 +45,8 @@ func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree in
 	quota := 2*int64(maxBytes) + (64 << 20)
 	pageLimit := quota / 4096
 
-	info, e := os.Lstat(root)
-	if e != nil {
+	if e := networkidentity.ValidatePrivateStorageObject(root, true); e != nil {
 		return nil, e
-	}
-	if !filepath.IsAbs(root) || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, clipboard.ErrInvalidInput
 	}
 	path := filepath.Join(root, "clipboard-bulk.db")
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -61,15 +58,12 @@ func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree in
 		return nil, e
 	}
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
-		info, e = os.Lstat(path + suffix)
+		e = networkidentity.ValidatePrivateStorageObject(path+suffix, false)
 		if e != nil && suffix != "" && errors.Is(e, os.ErrNotExist) {
 			continue
 		}
 		if e != nil {
 			return nil, e
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return nil, clipboard.ErrInvalidInput
 		}
 	}
 	u := sqlitefile.URL(path)
@@ -383,18 +377,12 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		if e != nil {
 			return ack, e
 		}
-		spool, e := os.CreateTemp(r.root, "bulk-in-*.tmp")
+		spool, e := networkidentity.CreatePrivateSpool(r.root)
 		if e != nil {
 			rows.Close()
 			return ack, e
 		}
 		defer spool.Close()
-		if e = os.Remove(spool.Name()); e != nil {
-			rows.Close()
-			spool.Close()
-			_ = os.Remove(spool.Name())
-			return ack, e
-		}
 		digest := sha256.New()
 		out := io.MultiWriter(spool, digest)
 		written := 0

@@ -21,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/application/clipboard"
 	n "github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/diskspace"
+	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"github.com/zeebo/blake3"
 )
@@ -132,8 +133,8 @@ func (r bulkContextReader) Read(p []byte) (int, error) {
 }
 
 // buildBulk validates a snapshot of the selected item before any network
-// dialing. The private spool is unlinked before payload bytes are written;
-// the installation currently requires Unix exclusive identity-directory ownership.
+// dialing. The private spool is anonymous or delete-on-close before payload
+// bytes are written, under the installation identity-directory lease.
 func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBytes int, minFree int64, expectedSHA string) (result *bulkSource, err error) {
 	item, e := s.Get(ctx, id)
 	if e != nil {
@@ -145,12 +146,8 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBy
 	if item.Deleted || !item.Materialized || item.ByteSize <= 0 || item.ByteSize > int64(maxBytes) {
 		return nil, clipboard.ErrInvalidInput
 	}
-	info, e := os.Lstat(root)
-	if e != nil {
+	if e := networkidentity.ValidatePrivateStorageObject(root, true); e != nil {
 		return nil, e
-	}
-	if !filepath.IsAbs(root) || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, clipboard.ErrInvalidInput
 	}
 	manifest := bulkManifest{Kind: item.Kind, MIME: item.MIME}
 	var files []*os.File
@@ -222,7 +219,7 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBy
 	if e = diskspace.Require(root, int64(total)+int64(len(meta))+4, minFree); e != nil {
 		return nil, e
 	}
-	spool, e := os.CreateTemp(root, "bulk-out-*.tmp")
+	spool, e := networkidentity.CreatePrivateSpool(root)
 	if e != nil {
 		return nil, e
 	}
@@ -232,11 +229,6 @@ func buildBulk(ctx context.Context, s *clipboard.Service, id, root string, maxBy
 			spool.Close()
 		}
 	}()
-	if e = os.Remove(spool.Name()); e != nil {
-		spool.Close()
-		_ = os.Remove(spool.Name())
-		return nil, e
-	}
 	digest := sha256.New()
 	out := io.MultiWriter(spool, digest)
 	var size [4]byte

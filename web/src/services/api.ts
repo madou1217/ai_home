@@ -38,6 +38,7 @@ import type {
   ManagementAccountActivity,
   AccountRemovedEvent,
   AccountsSnapshotRequestResponse,
+  AccountFingerprintPolicyResponse,
   AccountsListResponse,
   AddAccountRequest,
   AddAccountResponse,
@@ -706,6 +707,12 @@ export const accountsAPI = {
       hydrating: Boolean(response.data.hydrating),
       providerNativeCapabilities: response.data.providerNativeCapabilities || {}
     };
+  },
+
+  // 各 OAuth Provider 的出站客户端指纹策略（版本由服务端解析器下发）
+  fingerprints: async (): Promise<AccountFingerprintPolicyResponse> => {
+    const response = await api.get<AccountFingerprintPolicyResponse>('/webui/account-fingerprints');
+    return response.data;
   },
 
   watch: (handlers: {

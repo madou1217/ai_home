@@ -1529,6 +1529,8 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	webuiDeps := newWebUIDependencies(webuiDependenciesInputs{
 		host:                  dependencies,
 		authorizer:            authorizer,
+		codexVersion:          codexVersions.Current,
+		claudeVersion:         claudeVersions.Current,
 		aiHomeDir:             aiHomeDir,
 		catalog:               catalog,
 		nodeBaseURL:           nodeBaseURL,

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
+	"runtime"
+	"time"
 )
 
 type Observation struct {
@@ -30,6 +32,7 @@ type PendingMutation struct {
 	Destination       *Observation             `json:"destination,omitempty"`
 	LinkTargetMatches bool                     `json:"linkTargetMatches,omitempty"`
 	RangeMatches      bool                     `json:"rangeMatches"`
+	StagedReplacement string                   `json:"stagedReplacement,omitempty"`
 	ObservationSHA256 string                   `json:"observationSha256,omitempty"`
 	// A failed inspection or matching observation never opens the write gate.
 	RequiresReconciliation bool `json:"requiresReconciliation"`
@@ -94,6 +97,9 @@ func (m *Mutator) inspectUnresolvedLocked(ctx context.Context) ([]PendingMutatio
 		if item.Operation == p.MutationRename {
 			dst := m.observe(e.Destination, e.DestinationParentIdentity, 0, 0, false)
 			ob.Destination = &dst
+			if e.ReplaceMode == p.ReplaceRetainedStaged {
+				ob.StagedReplacement = stagedReplacementState(ob, e)
+			}
 		}
 		ob.ObservationSHA256 = observationDigest(ob)
 		out = append(out, ob)
@@ -170,4 +176,123 @@ func (m *Mutator) InspectNamespacePhases(ctx context.Context, id string) (journa
 		return journal.NamespaceAudit{}, err
 	}
 	return journal.NamespaceAudit{Outcome: out, Phases: phases}, nil
+}
+
+const stagedPublishedFinalizable = "published_finalizable"
+
+// Current observations alone never prove causality. A missing destination
+// may be a retained intermediate state, not permission to publish or undo.
+// Only all four durable receipts plus matching live identities can repair a
+// lost final acknowledgement. Other states remain explicitly unresolved.
+func stagedReplacementState(ob PendingMutation, e recoveryEvidence) string {
+	const conflict = "conflicting_or_unavailable_evidence"
+	if ob.Outcome.Operation != p.MutationRename || e.ReplaceMode != p.ReplaceRetainedStaged || e.Expected == nil || e.DestinationExpected == nil ||
+		validateMutation(p.MutationRequest{ID: ob.Outcome.ID, Operation: p.MutationRename, Path: e.Path, ParentIdentity: e.ParentIdentity, Destination: e.Destination, DestinationParentIdentity: e.DestinationParentIdentity, Expected: e.Expected, DestinationExpected: e.DestinationExpected, ReplaceMode: e.ReplaceMode}) != nil ||
+		ob.Destination == nil || ob.Quarantine == nil || !ob.Source.ParentMatches || !ob.Destination.ParentMatches || len(ob.Phases) > 4 {
+		return conflict
+	}
+	exact := func(o *Observation, expected p.MountMetadata) bool {
+		return o.Status == "present" && o.Metadata != nil && o.Metadata.Version() == expected.Version()
+	}
+	missing := func(o *Observation) bool { return o.Status == "missing" && o.Metadata == nil }
+	sameContent := func(a, b p.MountMetadata) bool {
+		return a.Identity == b.Identity && a.RemoteFSMetadata == b.RemoteFSMetadata
+	}
+	source, dest := e.Expected.Version(), e.DestinationExpected.Version()
+	var stage [4]p.MountMetadata
+	order := [4]journal.NamespacePhaseName{journal.PhaseRetainStarted, journal.PhaseRetained, journal.PhasePublishStarted, journal.PhasePublished}
+	for i, phase := range ob.Phases {
+		if phase.Sequence != i+1 || phase.Phase != order[i] || phase.RecordedNS <= 0 || json.Unmarshal(phase.Observation, &stage[i]) != nil || stage[i].Identity == "" || stage[i].Kind != "file" {
+			return conflict
+		}
+		stage[i] = stage[i].Version()
+		switch i {
+		case 0:
+			if stage[i] != dest {
+				return conflict
+			}
+		case 1:
+			if !sameContent(stage[i], dest) {
+				return conflict
+			}
+		case 2:
+			if stage[i] != source {
+				return conflict
+			}
+		case 3:
+			if !sameContent(stage[i], source) {
+				return conflict
+			}
+		}
+	}
+	n := len(ob.Phases)
+	if n <= 1 && exact(&ob.Source, source) && exact(ob.Destination, dest) && missing(ob.Quarantine) {
+		return "pre_retain_observed"
+	}
+	if n >= 1 && n <= 3 && exact(&ob.Source, source) && missing(ob.Destination) && ob.Quarantine.Status == "present" && ob.Quarantine.Metadata != nil && sameContent(*ob.Quarantine.Metadata, dest) {
+		if n >= 2 && !exact(ob.Quarantine, stage[1]) {
+			return conflict
+		}
+		return "retained_destination_missing"
+	}
+	if n == 3 && missing(&ob.Source) && ob.Destination.Status == "present" && ob.Destination.Metadata != nil && sameContent(*ob.Destination.Metadata, source) && exact(ob.Quarantine, stage[1]) {
+		return "publication_observed_unconfirmed"
+	}
+	if n == 4 && missing(&ob.Source) && exact(ob.Destination, stage[3]) && exact(ob.Quarantine, stage[1]) {
+		if ob.Outcome.State == journal.Intent {
+			return stagedPublishedFinalizable
+		}
+		return "published_receipt_requires_review"
+	}
+	return conflict
+}
+
+// FinalizePublishedReplacement repairs the lost terminal journal write of a
+// fully published Windows staged replacement. No filesystem mutation, replay,
+// rollback, purge or ambiguous-to-committed conversion is performed.
+func (m *Mutator) FinalizePublishedReplacement(ctx context.Context, id, digest string) (p.MutationResult, error) {
+	var out p.MutationResult
+	if runtime.GOOS != "windows" {
+		return out, errors.New("staged replacement finalization is Windows-only")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !validUUID(id) || m.poisoned || m.recoveryRequired || len(m.writers) != 0 {
+		return out, journal.ErrUnresolved
+	}
+	if !m.rootValid() || !m.quarantineValid() {
+		return out, stale()
+	}
+	items, err := m.inspectUnresolvedLocked(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, item := range items {
+		if item.Outcome.ID != id {
+			continue
+		}
+		if digest == "" || digest != item.ObservationSHA256 {
+			return out, errors.New("observation changed; inspect again")
+		}
+		if item.StagedReplacement != stagedPublishedFinalizable || len(item.Phases) != 4 {
+			return out, journal.ErrUnresolved
+		}
+		if err = ctx.Err(); err != nil {
+			return out, err
+		}
+		if !m.rootValid() || !m.quarantineValid() {
+			return out, stale()
+		}
+		var published p.MountMetadata
+		if err = json.Unmarshal(item.Phases[3].Observation, &published); err != nil {
+			return out, err
+		}
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err = m.log.FinalizePublishedRename(finish, id, item.Outcome.Evidence, item.Phases); err != nil {
+			return out, errors.Join(journal.ErrUnresolved, err)
+		}
+		return p.MutationResult{ID: id, State: string(journal.Committed), Metadata: &published}, nil
+	}
+	return out, errors.New("operation is not pending finalization")
 }

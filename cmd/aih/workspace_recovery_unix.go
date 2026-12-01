@@ -16,7 +16,7 @@ import (
 )
 
 func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = "aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery adopt-binding --root DIR --state-dir DIR --workspace-id ID --observation-sha256 HASH --note NOTE --accept-legacy-binding\naih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writers --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery writer-ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writer-audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\naih workspace recovery journal --help (offline lossless compaction and space reclamation)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
+	const usage = "aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery adopt-binding --root DIR --state-dir DIR --workspace-id ID --observation-sha256 HASH --note NOTE --accept-legacy-binding\naih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery finalize-published --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --accept-published-receipt\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writers --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery writer-ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writer-audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\naih workspace recovery journal --help (offline lossless compaction and space reclamation)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, usage)
 		return nil
@@ -28,7 +28,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "retained" {
 		return runWorkspaceRetained(ctx, args[1:], runtime)
 	}
-	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" && action != "writers" && action != "writer-ack" && action != "writer-audit" {
+	if action != "finalize-published" && action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" && action != "writers" && action != "writer-ack" && action != "writer-audit" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -43,11 +43,19 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	limit := fs.Int("limit", 100, "reconciliation audit page size (1..256)")
 	adopt := fs.Bool("accept-legacy-binding", false, "explicitly adopt existing unbound journal after offline review")
 	accept := fs.Bool("accept-uncertain", false, "explicitly acknowledge that original outcome is uncertain")
+	acceptPublished := fs.Bool("accept-published-receipt", false, "explicitly finalize a fully published staged replacement without filesystem replay")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 || !filepath.IsAbs(*root) || !filepath.IsAbs(*state) || *workspace == "" {
 		return errors.New("absolute root, state dir and original workspace ID required")
+	}
+	if action == "finalize-published" {
+		if !*acceptPublished || *accept || *adopt || *id == "" || *digest == "" || *note != "" || *after != "" || *limit != 100 {
+			return errors.New("explicit published receipt acceptance, UUID and fresh observation SHA-256 required")
+		}
+	} else if *acceptPublished {
+		return errors.New("published receipt flag requires finalize-published")
 	}
 	if action == "binding" || action == "adopt-binding" {
 		if *id != "" || *after != "" || *limit != 100 || *accept {
@@ -102,6 +110,14 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	}
 	defer m.Close()
 	switch action {
+	case "finalize-published":
+		out, err := m.FinalizePublishedReplacement(ctx, *id, *digest)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
 	case "writers":
 		out, err := m.InspectWriterRecovery(ctx)
 		if err != nil {

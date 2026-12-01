@@ -8,20 +8,36 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path"
 
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/windows"
 )
 
+// Recovery metadata must retain the same single-link boundary as mutation
+// admission. Recheck actual handles rather than trusting path metadata alone.
+func winRecoveryLookupAt(parent *os.File, name string) (p.MountMetadata, error) {
+	f, err := winOpenAt(parent, name, winAttrAccess, winShareAll, windows.FILE_OPEN, 0)
+	if err != nil {
+		return p.MountMetadata{}, err
+	}
+	md, links, err := winMeta(f)
+	err = errors.Join(err, f.Close())
+	if err == nil && md.Kind == "file" && links != 1 {
+		err = stale()
+	}
+	return md, err
+}
+
 func (m *Mutator) observeRetained(id string) Observation {
 	out := Observation{Path: id, Status: "unavailable"}
 	if m.quarantineValid() {
-		md, e := winLookupAt(m.quarantine.file, id)
-		if e == nil {
+		md, e := winRecoveryLookupAt(m.quarantine.file, id)
+		if e == nil && m.quarantineValid() {
 			out.Metadata = &md
 			out.Status = "present"
-		} else if errors.Is(e, fs.ErrNotExist) {
+		} else if errors.Is(e, fs.ErrNotExist) && m.quarantineValid() {
 			out.Status = "missing"
 		}
 	}
@@ -50,13 +66,19 @@ func (m *Mutator) observe(name, parentIdentity string, offset int64, length int,
 	}
 	base := path.Base(name)
 	current := func(expected p.MountMetadata) bool {
-		latest, err := winLookupAt(parent.parent, base)
+		latest, err := winRecoveryLookupAt(parent.parent, base)
 		pinned, _, parentErr := winMeta(parent.parent)
 		return err == nil && latest == expected && parentErr == nil && pinned.Identity == parentIdentity && m.rootValid()
 	}
-	md, e := winLookupAt(parent.parent, base)
+	md, e := winRecoveryLookupAt(parent.parent, base)
 	if errors.Is(e, fs.ErrNotExist) {
-		out.Status = "missing"
+		_, again := winRecoveryLookupAt(parent.parent, base)
+		pinned, _, parentErr := winMeta(parent.parent)
+		if errors.Is(again, fs.ErrNotExist) && parentErr == nil && pinned.Identity == parentIdentity && m.rootValid() {
+			out.Status = "missing"
+		} else {
+			out.Status = "changed"
+		}
 		return out
 	}
 	if e != nil {

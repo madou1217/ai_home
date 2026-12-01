@@ -92,6 +92,35 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	pending := make(map[string]bool)
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, streamIntentPrefix) {
+			digest := strings.TrimPrefix(name, streamIntentPrefix)
+			if isValidSHA256Hex(digest) {
+				pending[digest] = true
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	owners := make(map[string][]string)
+	// Only index owner evidence for currently pending intents, not all
+	// successfully published packages. The extra entry detects truncation.
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		if digest := streamOwnerDigest(name); pending[digest] && len(owners[digest]) <= maxStreamOwnerCandidates {
+			owners[digest] = append(owners[digest], name)
+		}
+	}
+	matchingOwners, unknownOwners, conflictingOwners := 0, 0, 0
 	unresolved, referencedMissing, otherSHAMissing, softDeletedMissing, incompleteAudit := 0, 0, 0, 0, false
 	var firstUnresolved string
 	// Lazily inspect all path references only when an absent target might
@@ -164,13 +193,23 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 			}
 		} else {
 			unresolved++
+			if !missing {
+				switch auditStreamOwner(ctx, root, target, owners[digest]) {
+				case "matching":
+					matchingOwners++
+				case "conflict":
+					conflictingOwners++
+				default:
+					unknownOwners++
+				}
+			}
 			if firstUnresolved == "" {
 				firstUnresolved = digest
 			}
 		}
 	}
 	if unresolved > 0 {
-		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit)
+		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit, "owner_matching", matchingOwners, "owner_unknown", unknownOwners, "owner_conflict", conflictingOwners)
 	}
 	return nil
 }

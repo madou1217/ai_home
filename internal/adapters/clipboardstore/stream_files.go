@@ -192,13 +192,27 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 		if e = markStreamIntent(root, target); e != nil {
 			return false, e
 		}
+		ownerPath, stageID, err := recordStreamOwner(ctx, root, stage, target, members, hashes)
+		if err != nil {
+			return false, err
+		}
 		if e = ctx.Err(); e != nil {
+			discardStreamOwnerAttempt(ownerPath)
 			return false, e
 		}
-		if e = os.Rename(stage, target); e == nil {
-			// The private stage was validated and synced before publication.
+		if e = renameStreamNoReplace(stage, target); e == nil {
+			// Keep the creation record even if the subsequent history write
+			// fails. Never attribute an existing target to this attempt.
+			id, err := readStreamDirectoryID(target)
+			if err != nil {
+				return true, err
+			}
+			if id != stageID {
+				return true, errStageRootUnsafe
+			}
 			return true, nil
 		}
+		discardStreamOwnerAttempt(ownerPath)
 		if _, statErr := os.Lstat(target); statErr != nil {
 			return false, e
 		}

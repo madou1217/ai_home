@@ -80,8 +80,9 @@ private enum V15QLTokens {
   }
 
   // Container geometry (`.modal` + `.peek-modal .modal`):
-  // Window content frame == card itself (width 640, height 391 compact / 560 rich, native system window shadow).
+  // Window content frame == card itself (`640 × 560` across all item types, native system window shadow).
   static let defaultCardWidth: CGFloat = 640
+  static let defaultCardHeight: CGFloat = 560
   static let maxScreenWidthRatio: CGFloat = 0.90
   static let minCardWidth: CGFloat = 420
   static let minCardHeight: CGFloat = 286 // chrome(151) + contentMinHeight(135)
@@ -288,6 +289,13 @@ private final class V15QLNavIconButton: NSView {
 
   required init?(coder: NSCoder) { nil }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, isEnabled else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     layoutParts()
@@ -357,24 +365,25 @@ private final class V15QLNavIconButton: NSView {
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
-    isPressed = false
     applyVisualState(animated: true)
-    V15LibraryTooltipController.shared.hide(for: self)
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
   }
 
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     isPressed = true
-    V15LibraryTooltipController.shared.hide(for: self)
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     applyVisualState(animated: true)
   }
+
+  override func mouseDragged(with event: NSEvent) {}
 
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
     applyVisualState(animated: true)
     guard isEnabled, wasPressed else { return }
-    if bounds.contains(convert(event.locationInWindow, from: nil)) {
+    if bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
       onAction?()
     }
   }
@@ -482,6 +491,13 @@ private final class V15QLSecondaryButton: NSView {
     return NSSize(width: w, height: h)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     layoutParts()
@@ -544,11 +560,13 @@ private final class V15QLSecondaryButton: NSView {
     applyVisualState(animated: true)
   }
 
+  override func mouseDragged(with event: NSEvent) {}
+
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
     applyVisualState(animated: true)
-    if wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) {
+    if wasPressed, bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
       onAction?()
     }
   }
@@ -662,6 +680,13 @@ private final class V15QLPrimaryButton: NSView {
     return NSSize(width: w, height: h)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     layoutParts()
@@ -760,11 +785,13 @@ private final class V15QLPrimaryButton: NSView {
     applyVisualState(animated: true)
   }
 
+  override func mouseDragged(with event: NSEvent) {}
+
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
     applyVisualState(animated: true)
-    if wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) {
+    if wasPressed, bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
       onAction?()
     }
   }
@@ -967,6 +994,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private let stageContainer = V15QLFlippedView()
 
   // Bottom action row (`.modal-actions`: right-aligned `.secondary` 关闭 + `.primary` 复制/粘贴)
+  private let footerSourceIconView = NSImageView()
   private let footerMetaLabel = NSTextField(labelWithString: "")
   private let closeButton = V15QLSecondaryButton(title: "关闭", accessibleName: "关闭预览")
   private let primaryButton = V15QLPrimaryButton(title: "复制", glyph: .copy)
@@ -989,6 +1017,9 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private var orbitDismissWork: DispatchWorkItem?
   private var activeErrorMessage: String?
   private var themeObserverID: UUID?
+  private var prefsObserver: NSObjectProtocol?
+  private var iconResolveObserver: NSObjectProtocol?
+  private var hasFooterSourceIcon = false
 
   private var onToastCallback: ((String) -> Void)?
   private var onOrbitPasteSucceededCallback: ((String) -> Void)?
@@ -998,7 +1029,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
 
   private override init() {
     let initW = V15QLTokens.defaultCardWidth
-    let initH: CGFloat = 391 // chrome(151) + compact(240)
+    let initH = V15QLTokens.defaultCardHeight // exact 640×560 default card size
     panel = V15QuickLookPanel(
       contentRect: NSRect(x: 0, y: 0, width: initW, height: initH),
       styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
@@ -1036,6 +1067,22 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
         self?.applyTheme(reloadRenderer: true)
       }
     }
+    prefsObserver = NotificationCenter.default.addObserver(
+      forName: V15LibraryPrefs.didChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.activeIndex >= 0, self.activeIndex < self.queue.count else { return }
+      self.updateFooterMetaLabel(for: self.queue[self.activeIndex])
+    }
+    iconResolveObserver = NotificationCenter.default.addObserver(
+      forName: LumenSourceAppIconCache.didResolveIconNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self, self.panel.isVisible, self.activeIndex >= 0, self.activeIndex < self.queue.count else { return }
+      self.updateFooterMetaLabel(for: self.queue[self.activeIndex])
+    }
   }
 
   deinit {
@@ -1043,6 +1090,12 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     teardownActiveRenderer(clearSessionCache: true)
     if let id = themeObserverID {
       LumenClipboardStore.shared.removeObserver(id)
+    }
+    if let prefsObserver {
+      NotificationCenter.default.removeObserver(prefsObserver)
+    }
+    if let iconResolveObserver {
+      NotificationCenter.default.removeObserver(iconResolveObserver)
     }
   }
 
@@ -1079,7 +1132,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   }
 
   func closeAnimated(restoreSourceFocus: Bool = true) {
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     cancelTransientTimers()
     teardownActiveRenderer(clearSessionCache: true)
 
@@ -1160,6 +1213,12 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
     stageContainer.wantsLayer = true
     stageContainer.layer?.masksToBounds = true
     contentWellView.addSubview(stageContainer)
+
+    footerSourceIconView.imageScaling = .scaleProportionallyUpOrDown
+    footerSourceIconView.wantsLayer = true
+    footerSourceIconView.layer?.masksToBounds = true
+    footerSourceIconView.isHidden = true
+    surface.addSubview(footerSourceIconView)
 
     footerMetaLabel.isBordered = false
     footerMetaLabel.drawsBackground = false
@@ -1265,11 +1324,24 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       height: closeSize.height
     )
 
-    let metaW = max(0, closeX - 12 - pad)
     let metaH: CGFloat = 17
+    let iconSize: CGFloat = 16
+    let iconGap: CGFloat = 6
+    let showIcon = hasFooterSourceIcon && (closeX - 12 - pad) >= 64
+    footerSourceIconView.isHidden = !showIcon
+    if showIcon {
+      footerSourceIconView.frame = NSRect(
+        x: pad,
+        y: footerY + floor((footerH - iconSize) * 0.5),
+        width: iconSize,
+        height: iconSize
+      )
+    }
+    let metaX = showIcon ? (pad + iconSize + iconGap) : pad
+    let metaW = max(0, closeX - 12 - metaX)
     footerMetaLabel.isHidden = metaW < 48
     footerMetaLabel.frame = NSRect(
-      x: pad,
+      x: metaX,
       y: footerY + floor((footerH - metaH) * 0.5),
       width: metaW,
       height: metaH
@@ -1294,7 +1366,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   // MARK: Presentation, Sizing & Interruptible Entrance
 
   private func present(queue nextQueue: [LumenPreviewItem], startIndex: Int) {
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     cancelTransientTimers()
     activeErrorMessage = nil
     hasUserResized = false
@@ -1412,26 +1484,11 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       ?? NSScreen.screens.first
   }
 
-  /// Determines target `.detail-preview` well height:
-  /// - Compact items (text / code / generic non-folder file): `240pt` (exact HTML `.detail-preview` ceiling).
-  /// - Rich / media / interactive renderers (audio / video / image / PDF / Office / ZIP / folder / URL / CSV / color / collection):
-  ///   `420pt` (documented native deviation per README so real previews remain legible & usable).
+  /// Unified `640 × 560` Quick Look well height (`chrome 151 + 409 = 560pt`) across all item types
+  /// so Quick Look opens at exact `640 × 560` and never jumps vertically when stepping through queues.
   private func preferredContentHeight(for item: LumenPreviewItem) -> CGFloat {
-    if item.identity.subtype == "folder" || item.identity.subtype == "package" {
-      return V15QLTokens.contentRichHeight
-    }
-    if let url = item.localURL {
-      var isDir: ObjCBool = false
-      if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-        return V15QLTokens.contentRichHeight
-      }
-    }
-    switch item.kind {
-    case .text, .code, .file:
-      return V15QLTokens.contentCompactHeight
-    case .audio, .video, .image, .pdf, .office, .csv, .archive, .link, .color, .collection:
-      return V15QLTokens.contentRichHeight
-    }
+    _ = item
+    return V15QLTokens.contentRichHeight
   }
 
   private func defaultCardSize(for item: LumenPreviewItem, visibleFrame: NSRect) -> NSSize {
@@ -1539,6 +1596,8 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   private func updateFooterMetaLabel(for item: LumenPreviewItem) {
     let p = V15QLTokens.palette(isDark: V15Motion.isDarkTheme)
     if let err = activeErrorMessage, !err.isEmpty {
+      hasFooterSourceIcon = false
+      footerSourceIconView.isHidden = true
       footerMetaLabel.attributedStringValue = NSAttributedString(
         string: err,
         attributes: [
@@ -1546,13 +1605,27 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
           .foregroundColor: p.danger
         ]
       )
+      layoutCardContents(in: hostView.cardSurfaceView.bounds.size)
       return
     }
     var parts: [String] = [item.identity.displayName]
     if let clip = item.clipboardItem,
        V15LibraryPrefs.showSource,
        !clip.sourceLabel.isEmpty {
+      hasFooterSourceIcon = true
+      if let appIcon = LumenSourceAppIconCache.shared.icon(for: clip, size: 16) {
+        footerSourceIconView.image = appIcon
+        footerSourceIconView.layer?.cornerRadius = 0
+        footerSourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
+      } else {
+        footerSourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+        footerSourceIconView.layer?.cornerRadius = 4
+        footerSourceIconView.layer?.backgroundColor = p.base.cgColor
+      }
       parts.append(clip.sourceLabel)
+    } else {
+      hasFooterSourceIcon = false
+      footerSourceIconView.isHidden = true
     }
     let sizeStr = item.sizeLabel
     if !sizeStr.isEmpty && sizeStr != "未知" {
@@ -1565,6 +1638,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
         .foregroundColor: p.muted
       ]
     )
+    layoutCardContents(in: hostView.cardSurfaceView.bounds.size)
   }
 
   // MARK: Renderer Mounting, Queue Navigation & Teardown
@@ -1633,9 +1707,9 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
 
     let stageChild: NSView
     if rendererView is LumenAudioRendererView {
-      stageChild = V15QLStackScrollHost(wrapping: rendererView, minContentHeight: 468)
+      stageChild = V15QLStackScrollHost(wrapping: rendererView, minContentHeight: 376)
     } else if rendererView is LumenColorRendererView {
-      stageChild = V15QLStackScrollHost(wrapping: rendererView, minContentHeight: 382)
+      stageChild = V15QLStackScrollHost(wrapping: rendererView, minContentHeight: 376)
     } else {
       stageChild = rendererView
     }
@@ -1688,13 +1762,21 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
 
   private func selectQueueIndex(_ idx: Int, autoPlay: Bool = false) {
     guard idx >= 0, idx < queue.count, idx != activeIndex else { return }
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     primaryResetWork?.cancel()
     primaryResetWork = nil
     resetPrimaryButtonToIdle(animated: false)
 
-    activeIndex = idx
     let nextItem = queue[idx]
+    // Immediately stop active audio/video/nested-folder media BEFORE switching or resizing.
+    let canReuseAudioPlayer = (nextItem.kind == .audio && activeRendererView is LumenAudioRendererView)
+    if !canReuseAudioPlayer {
+      teardownActiveRenderer(clearSessionCache: nextItem.kind != .audio)
+    } else if let existingAudio = activeRendererView as? LumenAudioRendererView {
+      existingAudio.teardown()
+    }
+
+    activeIndex = idx
     resizeKeepingCenter(for: nextItem, animated: V15Motion.isEnabled)
     mountActiveRenderer(animated: true, autoPlay: autoPlay)
   }
@@ -1977,7 +2059,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
-    V15LibraryTooltipController.shared.hide()
+    V15LibraryTooltipController.shared.hideImmediate()
     cancelTransientTimers()
     teardownActiveRenderer(clearSessionCache: true)
   }

@@ -22,7 +22,7 @@ func New() Resolver { return &darwinResolver{} }
 
 func (r *darwinResolver) Frontmost(ctx context.Context) (App, bool) {
 	r.mu.Lock()
-	if time.Now().Before(r.expires) && r.cached.DisplayName() != "" {
+	if time.Now().Before(r.expires) && r.cached.AttributionValue() != "" {
 		cached := r.cached
 		r.mu.Unlock()
 		return cached, true
@@ -62,11 +62,35 @@ func (r *darwinResolver) query(parent context.Context) (App, bool) {
 	}
 	text := string(raw)
 	// lsappinfo prints the display name as the leading quoted token
-	// (e.g. "Warp" ASN:0x0-...:), then key="value" pairs on later lines.
+	// (e.g. "Warp" ASN:0x0-...:), and depending on macOS version prints bundle id
+	// as `"CFBundleIdentifier"="..."`, `"LSBundleIdentifier"="..."`, or `bundleID="..."`.
+	name := firstNonEmpty(
+		quotedValue(text, `"LSDisplayName"`),
+		quotedValue(text, `"CFBundleDisplayName"`),
+		quotedValue(text, `"CFBundleName"`),
+		leadingQuoted(text),
+	)
+	bundleID := firstNonEmpty(
+		quotedValue(text, `"CFBundleIdentifier"`),
+		quotedValue(text, `"LSBundleIdentifier"`),
+		quotedValue(text, "CFBundleIdentifier"),
+		quotedValue(text, "LSBundleIdentifier"),
+		quotedValue(text, `"bundleID"`),
+		quotedValue(text, "bundleID"),
+	)
 	return App{
-		Name:     leadingQuoted(text),
-		BundleID: quotedValue(text, "bundleID"),
+		Name:     name,
+		BundleID: bundleID,
 	}, true
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // leadingQuoted returns the first double-quoted token of the output.

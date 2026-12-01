@@ -12,24 +12,19 @@ enum V15LibraryNavSection: Equatable, Hashable {
   case category(LumenLogicalCategory)
   case settings
 
-  /// Source: `paste-lumen-v15.html` `$('appTop')` `<h1>` page title
+  /// Source: `paste-lumen-v15.html` `$('appTop')` `<h1>` page title (`libName`)
   var pageTitle: String {
     switch self {
     case .all: return "剪贴板历史"
     case .pinned: return "已固定"
     case .recent: return "最近记录"
     case .category(let cat): return cat.label
-    case .settings: return "高级设置"
+    case .settings: return "偏好设置"
     }
   }
 
-  /// Source: `paste-lumen-v15.html` `$('appTop')` `<div class="sub">`
-  var pageSubtitle: String {
-    switch self {
-    case .settings: return "让每一次呼出，都符合你的习惯。"
-    default: return "所有灵感，触手可及。"
-    }
-  }
+  /// V15 native mode removes V5 marketing taglines (no tagline under `<h1>`).
+  var pageSubtitle: String { "" }
 
   /// Source: `paste-lumen-v15.html` `.section-head h2`
   var sectionHeading: String {
@@ -38,7 +33,7 @@ enum V15LibraryNavSection: Equatable, Hashable {
     case .pinned: return "固定收藏"
     case .recent: return "近期内容"
     case .category(let cat): return cat.label
-    case .settings: return "高级设置"
+    case .settings: return "偏好设置"
     }
   }
 }
@@ -406,14 +401,59 @@ enum V15LibTokens {
     }
   }
 
+  // MARK: macOS Custom Titlebar Tokens (.native-title under data-platform=mac)
+
+  /// Exact 1:1 visual tokens from `docs/design/v15/paste-lumen-v15.html` L29 & L127–L129:
+  /// `body[data-platform=mac] .native-title` / `.wordmark` / `.title-center` / `.window-actions`.
+  enum Titlebar {
+    static let height: CGFloat = 48
+    static let paddingH: CGFloat = 15
+    static let gap: CGFloat = 13
+
+    /// Light: `linear-gradient(90deg, #e5eaf3, var(--a-bg))`
+    static let lightGradStart = V15Color.hex("#e5eaf3")
+    /// Dark: `linear-gradient(90deg, #293242, var(--a-bg))`
+    static let darkGradStart = V15Color.hex("#293242")
+
+    /// `.native-title .wordmark`: mac hides `.mark`, text `"Lumen"` 14px / weight 720 / -0.04em
+    static let wordmarkText = "Lumen"
+    static let wordmarkFontSize: CGFloat = 14
+    static let wordmarkFontWeight = NSFont.Weight(rawValue: 0.43) // CSS 720 on SF Pro
+    static let wordmarkKern: CGFloat = -0.56 // -0.04em * 14pt
+
+    /// Sidebar toggle button (`panel` icon) placed immediately right of wordmark
+    static let sidebarButtonSize: CGFloat = 28
+    static let sidebarButtonRadius: CGFloat = 9
+    static let sidebarGlyphSize: CGFloat = 17
+
+    /// Window accessibility / Window-menu title (never rendered visually inside the titlebar)
+    static let windowTitle = "剪贴板资料库"
+
+    /// `body[data-platform=mac] .window-actions` traffic lights (`order: -3; gap: 8px; margin-right: 5px`)
+    static let lightDiameter: CGFloat = 12
+    static let lightGap: CGFloat = 8
+    static let lightGroupMarginRight: CGFloat = 5
+    static let lightBorderColor = V15Color.hex("#00000018")
+    static let lightCloseColor = V15Color.hex("#ff6059")
+    static let lightMinColor = V15Color.hex("#ffbd44")
+    static let lightMaxColor = V15Color.hex("#28c840")
+    static let lightInactiveLightColor = V15Color.hex("#d3d8e2")
+    static let lightInactiveDarkColor = V15Color.hex("#3b4252")
+    static let lightGlyphSize: CGFloat = 9
+    static let lightGlyphColor = V15Color.hex("#39251c")
+    static let lightGlyphStrokeWidth: CGFloat = 2.2
+    static let lightGlyphFadeDuration: TimeInterval = 0.16
+    static let lightPressScale: CGFloat = 0.91
+  }
+
   // MARK: Sidebar Tokens
 
   enum Sidebar {
-    /// Source: `lumen-v15-exact-tokens.md` `.sidebar { padding: 23px 15px 15px 17px }`
-    static let paddingTop: CGFloat = 23
-    static let paddingRight: CGFloat = 15
-    static let paddingBottom: CGFloat = 15
-    static let paddingLeft: CGFloat = 17
+    /// Source: `paste-lumen-v15.html` L30 `.sidebar { padding: 19px 10px 12px }` (native mode, no `.brand`)
+    static let paddingTop: CGFloat = 19
+    static let paddingRight: CGFloat = 12
+    static let paddingBottom: CGFloat = 12
+    static let paddingLeft: CGFloat = 12
     /// Source: `lumen-v15-exact-tokens.md` `.nav { gap: 3px; margin-bottom: 25px }`
     static let navGap: CGFloat = 3
     static let navGroupBottomSpacing: CGFloat = 25
@@ -432,31 +472,6 @@ enum V15LibTokens {
     static let groupLabelPaddingH: CGFloat = 10
     static let groupLabelPaddingBottom: CGFloat = 8
     static let groupLabelKern: CGFloat = 0.8 // 0.08em * 10pt
-
-    /// Source: `paste-lumen-v15.html` `.brand` / `.brand .mark` / `.brand strong`
-    /// `.brand { display: flex; gap: 11px; align-items: center; padding: 0 4px 20px }`
-    /// `.brand .mark { width: 29px; height: 29px; border-radius: 13px; background: linear-gradient(145deg,#bce9ff,#8199fa 55%,#b9a0fd); box-shadow: 0 4px 16px #84b5ff50 }`
-    /// `.brand strong { font-size: 15px; font-weight: 660; letter-spacing: -.045em }` (tagline `.brand small` is `display: none`)
-    static let brandMarkSize: CGFloat = 29
-    static let brandMarkCornerRadius: CGFloat = 13
-    static let brandMarkGlyphSize: CGFloat = 19
-    static let brandMarkGradDegrees: CGFloat = 145
-    static let brandMarkGradStops: [(CGFloat, NSColor)] = [
-      (0.00, V15Color.hex("#bce9ff")),
-      (0.55, V15Color.hex("#8199fa")),
-      (1.00, V15Color.hex("#b9a0fd"))
-    ]
-    static let brandMarkShadow = V15ShadowSpec(
-      offsetX: 0,
-      offsetY: 4,
-      blurRadius: 16,
-      color: V15Color.hex("#84b5ff50")
-    )
-    static let brandGap: CGFloat = 11
-    static let brandPaddingH: CGFloat = 4
-    static let brandPaddingBottom: CGFloat = 20
-    static let brandTitleFontSize: CGFloat = 15
-    static let brandTitleKern: CGFloat = -0.675 // -0.045em * 15pt
   }
 
   // MARK: App-Top, Search, Primary Button & Section-Head Tokens
@@ -626,7 +641,8 @@ enum V15LibTokens {
     static let codeLineHeightMultiple: CGFloat = 1.75
     static let metaLabelFontSize: CGFloat = 10.5
     static let metaValueFontSize: CGFloat = 12
-    static let bottomBarHeight: CGFloat = 58
+    /// Source: `paste-lumen-v15.html` line 112 `.native-bottom { min-height: 56px; padding: 12px 18px 13px }`
+    static let bottomBarHeight: CGFloat = 56
   }
 
   // MARK: Tooltip Tokens (§13.1 `.v11-tooltip`)
@@ -721,22 +737,11 @@ enum V15LibraryGlyphs {
   private static func draw(_ glyph: V15LibGlyph, in ctx: CGContext, filled: Bool) {
     switch glyph {
     case .sidebarToggle:
-      // Left sidebar split icon (outer frame + left column divider + nav bars)
-      ctx.addPath(CGPath(roundedRect: CGRect(x: 3.5, y: 4.5, width: 17, height: 15), cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
-      ctx.move(to: CGPoint(x: 9.5, y: 4.5))
-      ctx.addLine(to: CGPoint(x: 9.5, y: 19.5))
-      ctx.strokePath()
-      if filled {
-        ctx.saveGState()
-        ctx.setAlpha(0.28)
-        ctx.fill(CGRect(x: 4.4, y: 5.4, width: 4.6, height: 13.2))
-        ctx.restoreGState()
-      }
-      ctx.setLineWidth(1.35)
-      for y in [8.5, 12.0, 15.5] {
-        ctx.move(to: CGPoint(x: 5.6, y: y))
-        ctx.addLine(to: CGPoint(x: 7.7, y: y))
-      }
+      // Exact `paste-lumen-v15.html` L307 `paths.panel`:
+      // `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`
+      ctx.addPath(CGPath(roundedRect: CGRect(x: 3, y: 4, width: 18, height: 16), cornerWidth: 2, cornerHeight: 2, transform: nil))
+      ctx.move(to: CGPoint(x: 9, y: 4))
+      ctx.addLine(to: CGPoint(x: 9, y: 20))
       ctx.strokePath()
 
     case .inspectorToggle:
@@ -887,12 +892,15 @@ enum V15LibraryGlyphs {
       ctx.strokePath()
 
     case .eye:
-      // Preview eye / Quick Look expand
-      ctx.move(to: CGPoint(x: 2.8, y: 12))
-      ctx.addCurve(to: CGPoint(x: 21.2, y: 12), control1: CGPoint(x: 6.2, y: 6.2), control2: CGPoint(x: 17.8, y: 6.2))
-      ctx.addCurve(to: CGPoint(x: 2.8, y: 12), control1: CGPoint(x: 17.8, y: 17.8), control2: CGPoint(x: 6.2, y: 17.8))
+      // Fixed Preview eye glyph (24×24 optical grid: outer almond + centered pupil circle)
+      ctx.move(to: CGPoint(x: 2.2, y: 12))
+      ctx.addCurve(to: CGPoint(x: 12, y: 5.2), control1: CGPoint(x: 4.9, y: 7.1), control2: CGPoint(x: 8.2, y: 5.2))
+      ctx.addCurve(to: CGPoint(x: 21.8, y: 12), control1: CGPoint(x: 15.8, y: 5.2), control2: CGPoint(x: 19.1, y: 7.1))
+      ctx.addCurve(to: CGPoint(x: 12, y: 18.8), control1: CGPoint(x: 19.1, y: 16.9), control2: CGPoint(x: 15.8, y: 18.8))
+      ctx.addCurve(to: CGPoint(x: 2.2, y: 12), control1: CGPoint(x: 8.2, y: 18.8), control2: CGPoint(x: 4.9, y: 16.9))
+      ctx.closePath()
       ctx.strokePath()
-      ctx.strokeEllipse(in: CGRect(x: 9.2, y: 9.2, width: 5.6, height: 5.6))
+      ctx.strokeEllipse(in: CGRect(x: 9, y: 9, width: 6, height: 6))
 
     case .pin:
       // V12 `paths.pin`
@@ -1381,6 +1389,16 @@ final class V15LibraryIconButton: NSView {
 
   override var intrinsicContentSize: NSSize { buttonSize }
 
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Capture the entire hit rect directly so child `NSImageView` (`NSControl`) never swallows clicks.
+    guard !isHidden, isEnabled else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     layoutSublayersAndIcon()
@@ -1419,8 +1437,10 @@ final class V15LibraryIconButton: NSView {
   }
 
   func setExpandedState(_ expanded: Bool) {
+    // Source: `paste-lumen-v15.html` L678 `v13PaneState`:
+    // `aria-expanded = expanded`, `.nicon.on` active when pane is collapsed (`!expanded`).
     setAccessibilityExpanded(expanded)
-    setActive(expanded, animated: true)
+    setActive(!expanded, animated: true)
   }
 
   func setEnabled(_ enabled: Bool) {
@@ -1472,7 +1492,6 @@ final class V15LibraryIconButton: NSView {
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
-    isPressed = false
     applyVisualState(animated: true)
     V15LibraryTooltipController.shared.hide(for: self)
   }
@@ -1480,9 +1499,11 @@ final class V15LibraryIconButton: NSView {
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     isPressed = true
-    V15LibraryTooltipController.shared.hide(for: self)
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     applyVisualState(animated: true)
   }
+
+  override func mouseDragged(with event: NSEvent) {}
 
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
@@ -1490,7 +1511,7 @@ final class V15LibraryIconButton: NSView {
     applyVisualState(animated: true)
     guard isEnabled, wasPressed else { return }
     let local = convert(event.locationInWindow, from: nil)
-    if bounds.contains(local) {
+    if bounds.insetBy(dx: -4, dy: -4).contains(local) {
       onAction?()
     }
   }
@@ -1709,21 +1730,8 @@ final class V15LibraryToggleSwitch: NSView {
 // MARK: - V15 Library Language-Aware Code Highlighter (§18.2 / §18.3)
 
 enum V15LibraryCodeHighlighter {
-  private static let keywordSets: [String: Set<String>] = [
-    "js": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "for", "while", "import", "export", "from", "default", "class", "new", "try", "catch", "true", "false", "null"],
-    "ts": ["async", "await", "function", "const", "let", "var", "return", "if", "else", "interface", "type", "enum", "export", "import", "from", "class", "public", "private", "readonly", "string", "number", "boolean", "void", "true", "false"],
-    "go": ["package", "import", "func", "type", "struct", "interface", "return", "if", "else", "for", "range", "go", "defer", "chan", "select", "case", "var", "const", "map", "nil", "true", "false"],
-    "py": ["def", "async", "await", "class", "import", "from", "return", "if", "elif", "else", "for", "in", "while", "with", "as", "try", "except", "None", "True", "False", "lambda", "yield"],
-    "rs": ["fn", "pub", "let", "mut", "struct", "enum", "impl", "trait", "use", "mod", "match", "if", "else", "for", "in", "return", "async", "await", "Self", "self", "true", "false"],
-    "swift": ["struct", "class", "enum", "let", "var", "func", "return", "import", "if", "else", "guard", "for", "in", "switch", "case", "async", "await", "public", "private", "final", "true", "false", "nil"],
-    "php": ["function", "class", "public", "private", "protected", "return", "if", "else", "foreach", "as", "namespace", "use", "new", "echo", "true", "false", "null"],
-    "sql": ["SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "CREATE", "TABLE", "JOIN", "LEFT", "ON", "GROUP", "BY", "ORDER", "LIMIT", "AS", "AND", "OR", "NULL"],
-    "sh": ["if", "then", "else", "fi", "for", "in", "do", "done", "export", "local", "return", "set", "echo", "case", "esac"],
-    "css": ["display", "position", "transition", "transform", "background", "color", "border", "padding", "margin", "flex", "grid", "opacity", "width", "height"],
-    "json": ["true", "false", "null"],
-    "yaml": ["true", "false", "null"]
-  ]
-
+  /// Delegates lexical highlighting to the shared 47-language `LumenSyntaxHighlighter`
+  /// (strictly neutral for `"unknown"`, zero JS fallback, ligatures disabled).
   static func attributedCode(
     raw: String,
     language: String,
@@ -1732,87 +1740,76 @@ enum V15LibraryCodeHighlighter {
     maxLines: Int? = nil,
     showLineNumbers: Bool = true
   ) -> NSAttributedString {
-    var lines = raw.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let normalizedSource = raw.replacingOccurrences(of: "\r\n", with: "\n")
+    var lines = normalizedSource.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     if let limit = maxLines, lines.count > limit {
       lines = Array(lines.prefix(limit))
     }
+    let snippet = lines.joined(separator: "\n")
+
+    let normLang = LumenContentIdentityRegistry.shared.normalizeLanguageID(language)
+    let highlighted = LumenSyntaxHighlighter.highlight(
+      snippet,
+      language: normLang,
+      fontSize: fontSize,
+      darkCanvas: true,
+      lineHeightMultiple: lineHeightMultiple
+    )
 
     let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineHeightMultiple = lineHeightMultiple
     paragraph.lineBreakMode = maxLines != nil ? .byTruncatingTail : .byClipping
 
+    if !showLineNumbers {
+      let out = NSMutableAttributedString(attributedString: highlighted)
+      let full = NSRange(location: 0, length: out.length)
+      out.addAttribute(.paragraphStyle, value: paragraph, range: full)
+      out.addAttribute(.ligature, value: 0, range: full)
+      return out
+    }
+
     let baseColor = V15Color.hex("#e2ecff")
     let numColor = V15Color.hex("#6a7d9d")
-    let lang = language.lowercased()
     let gutterWidth = max(2, String(lines.count).count)
+    let gutterAttrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: numColor,
+      .paragraphStyle: paragraph,
+      .ligature: 0
+    ]
+    let newlineAttr = NSAttributedString(string: "\n", attributes: [
+      .font: font,
+      .foregroundColor: baseColor,
+      .paragraphStyle: paragraph,
+      .ligature: 0
+    ])
 
     let result = NSMutableAttributedString()
+    var cursor = 0
     for (idx, line) in lines.enumerated() {
       if idx > 0 {
-        result.append(NSAttributedString(string: "\n", attributes: [
+        result.append(newlineAttr)
+      }
+      let numStr = String(format: "%\(gutterWidth)d  ", idx + 1)
+      result.append(NSAttributedString(string: numStr, attributes: gutterAttrs))
+
+      let lineLen = (line as NSString).length
+      if cursor + lineLen <= highlighted.length {
+        let sub = NSMutableAttributedString(attributedString: highlighted.attributedSubstring(from: NSRange(location: cursor, length: lineLen)))
+        sub.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: sub.length))
+        sub.addAttribute(.ligature, value: 0, range: NSRange(location: 0, length: sub.length))
+        result.append(sub)
+      } else {
+        result.append(NSAttributedString(string: line, attributes: [
           .font: font,
           .foregroundColor: baseColor,
           .paragraphStyle: paragraph,
           .ligature: 0
         ]))
       }
-      if showLineNumbers {
-        let numStr = String(format: "%\(gutterWidth)d  ", idx + 1)
-        result.append(NSAttributedString(string: numStr, attributes: [
-          .font: font,
-          .foregroundColor: numColor,
-          .paragraphStyle: paragraph,
-          .ligature: 0
-        ]))
-      }
-      let lineAttr = NSMutableAttributedString(string: line, attributes: [
-        .font: font,
-        .foregroundColor: baseColor,
-        .paragraphStyle: paragraph,
-        .ligature: 0 // §18.3: disable programming ligatures
-      ])
-
-      // §18.2 / A60: Never color unrecognized snippets as JavaScript
-      if lang != "unknown" && !line.isEmpty {
-        let nsLine = line as NSString
-        let range = NSRange(location: 0, length: nsLine.length)
-        applyRegex(#"\b\d+(?:\.\d+)?\b"#, in: nsLine, range: range, color: V15Color.hex("#f2c897"), to: lineAttr)
-
-        if let kws = keywordSets[lang], !kws.isEmpty {
-          let kwColor: NSColor
-          switch lang {
-          case "go": kwColor = V15Color.hex("#88d7f7")
-          case "py": kwColor = V15Color.hex("#a4c8ff")
-          case "rs": kwColor = V15Color.hex("#f3a982")
-          default: kwColor = V15Color.hex("#9ab9ff")
-          }
-          let pat = lang == "sql"
-            ? "(?i)\\b(" + kws.joined(separator: "|") + ")\\b"
-            : "\\b(" + kws.joined(separator: "|") + ")\\b"
-          applyRegex(pat, in: nsLine, range: range, color: kwColor, to: lineAttr)
-        }
-        if lang == "php" {
-          applyRegex(#"\$[A-Za-z_]\w*"#, in: nsLine, range: range, color: V15Color.hex("#d9a9ff"), to: lineAttr)
-        }
-        applyRegex(#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#, in: nsLine, range: range, color: V15Color.hex("#a8e5c0"), to: lineAttr)
-        applyRegex(#"//.*$|#.*$|--.*$"#, in: nsLine, range: range, color: V15Color.hex("#7c8ea8"), to: lineAttr)
-      }
-      result.append(lineAttr)
+      cursor += lineLen + 1
     }
     return result
-  }
-
-  private static func applyRegex(
-    _ pattern: String,
-    in text: NSString,
-    range: NSRange,
-    color: NSColor,
-    to attr: NSMutableAttributedString
-  ) {
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else { return }
-    for match in regex.matches(in: text as String, options: [], range: range) {
-      attr.addAttribute(.foregroundColor, value: color, range: match.range)
-    }
   }
 }

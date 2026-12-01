@@ -240,6 +240,33 @@ class Formatters:
         return f"{mins}:{secs:02d}"
 
 
+def format_link_host(raw: str, *, assume_scheme: bool = False) -> Optional[str]:
+    cleaned = (raw or "").strip()
+    if not cleaned or "\n" in cleaned or "\r" in cleaned or " " in cleaned:
+        return None
+    candidate = cleaned if "://" in cleaned else (f"https://{cleaned}" if assume_scheme else cleaned)
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    host = re.sub(r"^www\.", "", parsed.netloc, flags=re.I)
+    return host or parsed.netloc
+
+
+def format_link_display_title(raw: str, *, assume_scheme: bool = False) -> Optional[str]:
+    cleaned = (raw or "").strip()
+    if not cleaned or "\n" in cleaned or "\r" in cleaned or " " in cleaned:
+        return None
+    candidate = cleaned if "://" in cleaned else (f"https://{cleaned}" if assume_scheme else cleaned)
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    host = re.sub(r"^www\.", "", parsed.netloc, flags=re.I) or parsed.netloc
+    path_part = (parsed.path or "").rstrip("/")
+    if path_part and path_part != "/":
+        return f"{host}{path_part}"
+    return host
+
+
 def decode_data_url_texture(data_url: str) -> Optional[Gdk.Texture]:
     if not data_url or "," not in data_url:
         return None
@@ -355,10 +382,10 @@ class ClipboardItem:
     def display_title(self) -> str:
         if self.kind == "file":
             if len(self.files) > 1:
-                first = os.path.basename(self.files[0])
+                first = os.path.basename(self.files[0].rstrip("/")) or self.files[0]
                 return f"{len(self.files)} 个文件 · {first}"
             if self.primary_file_path:
-                return os.path.basename(self.primary_file_path)
+                return os.path.basename(self.primary_file_path.rstrip("/")) or self.primary_file_path
             return self.preview or "文件引用"
         if self.kind == "image":
             if self.width > 0 and self.height > 0:
@@ -366,14 +393,16 @@ class ClipboardItem:
             return self.preview or "剪贴板图片"
         if self.kind == "link":
             raw = self.effective_text.strip()
-            parsed = urlparse(raw)
-            if parsed.netloc:
-                path_part = "" if parsed.path in ("", "/") else parsed.path
-                return parsed.netloc + path_part
+            link_title = format_link_display_title(raw, assume_scheme=True)
+            if link_title:
+                return link_title
             return (raw[:72] if raw else "链接")
         trimmed = self.effective_text.strip()
         if Classifier.parse_hex_color(trimmed) is not None:
             return trimmed.upper()
+        link_title = format_link_display_title(trimmed, assume_scheme=False)
+        if link_title:
+            return link_title
         for line in trimmed.splitlines():
             clean = line.strip()
             if clean:

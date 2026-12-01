@@ -590,6 +590,7 @@ class V15Tokens:
         GAP = 5.0
 
         TITLE_FONT_SIZE = 12.5
+        TITLE_FONT_WEIGHT = 590
         TITLE_LINE_HEIGHT = 1.35
         TITLE_KERN = -0.15
 
@@ -598,12 +599,14 @@ class V15Tokens:
         TEXT_KERN = -0.07
         TEXT_MAX_LINES = 6
 
+        # Prototype `.v10card .v10code`: bg #1f2b3e, fg #cfdeef, 10.5px mono,
+        # line-height 1.5-1.6 (1.55), radius 8, padding 10, white-space pre, overflow hidden, flex 1.
         CODE_FONT_SIZE = 10.5
-        CODE_LINE_HEIGHT = 1.50
-        CODE_BACKGROUND = V15Color.hex("#24344c")
-        CODE_CORNER_RADIUS = 9.0
-        CODE_PADDING = 9.0
-        CODE_TEXT_COLOR = V15Color.hex("#d3e8fa")
+        CODE_LINE_HEIGHT = 1.55
+        CODE_BACKGROUND = V15Color.hex("#1f2b3e")
+        CODE_CORNER_RADIUS = 8.0
+        CODE_PADDING = 10.0
+        CODE_TEXT_COLOR = V15Color.hex("#cfdeef")
         CODE_MAX_LINES = 9
 
         CODE_KEYWORD = V15Color.hex("#c5a4ff")
@@ -826,7 +829,9 @@ window.v15-orbit-window.background {{
 
 .v15-card-title {{
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 590;
+  line-height: 1.35;
+  letter-spacing: -0.15px;
   color: #20324b;
 }}
 .v15-dark .v15-card-title {{
@@ -836,6 +841,8 @@ window.v15-orbit-window.background {{
 .v15-card-text {{
   font-size: 13px;
   font-weight: 400;
+  line-height: 1.56;
+  letter-spacing: -0.07px;
   color: #20324b;
 }}
 .v15-dark .v15-card-text {{
@@ -853,8 +860,9 @@ window.v15-orbit-window.background {{
 .v15-card-code {{
   font-family: {V15Tokens.PlatformGNOME.MONO_FONT_FAMILY};
   font-size: 10.5px;
+  line-height: 1.55;
   font-feature-settings: "liga" 0, "calt" 0;
-  color: #d3e8fa;
+  color: #cfdeef;
 }}
 
 .v15-card-source {{

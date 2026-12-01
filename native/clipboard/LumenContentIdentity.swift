@@ -2120,8 +2120,14 @@ final class LumenIdentityGlyphView: NSView {
 enum LumenSourceAppResolver {
   static let unknownLabel = "来源未知"
 
+  private struct CachedName {
+    let value: String
+    let expiresAt: TimeInterval? // nil = resolved from real installed/running app; non-nil = retryable fallback
+  }
+
+  private static let fallbackTTL: TimeInterval = 60.0
   private static let lock = NSLock()
-  private static var nameCache: [String: String] = [:]
+  private static var nameCache: [String: CachedName] = [:]
 
   static func isUnknown(_ rawSourceApp: String) -> Bool {
     rawSourceApp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2144,40 +2150,55 @@ enum LumenSourceAppResolver {
     guard !clean.isEmpty else { return unknownLabel }
     if clean == unknownLabel { return unknownLabel }
 
+    let now = Date().timeIntervalSinceReferenceDate
     lock.lock()
-    if let cached = nameCache[clean] {
+    if let cached = nameCache[clean], (cached.expiresAt == nil || now < cached.expiresAt!) {
       lock.unlock()
-      return cached
+      return cached.value
     }
     lock.unlock()
 
     let resolved: String
+    let isAuthoritative: Bool
     if looksLikeBundleIdentifier(clean) {
-      resolved = resolveBundleIdentifierName(clean)
+      let result = resolveBundleIdentifierName(clean)
+      resolved = result.name
+      isAuthoritative = result.authoritative
     } else {
       resolved = clean
+      isAuthoritative = true
     }
 
     lock.lock()
-    nameCache[clean] = resolved
+    nameCache[clean] = CachedName(value: resolved, expiresAt: isAuthoritative ? nil : (now + fallbackTTL))
     lock.unlock()
     return resolved
   }
 
-  private static func resolveBundleIdentifierName(_ bundleID: String) -> String {
+  static func invalidateFallbackCache(for bundleID: String) {
+    let clean = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return }
+    lock.lock()
+    if let cached = nameCache[clean], cached.expiresAt != nil {
+      nameCache.removeValue(forKey: clean)
+    }
+    lock.unlock()
+  }
+
+  private static func resolveBundleIdentifierName(_ bundleID: String) -> (name: String, authoritative: Bool) {
     // 1. Fast path: currently running application matching bundle identifier
     for app in NSWorkspace.shared.runningApplications {
       if let appBundleID = app.bundleIdentifier,
          appBundleID.caseInsensitiveCompare(bundleID) == .orderedSame,
          let name = normalizedAppName(app.localizedName) {
-        return name
+        return (name, true)
       }
     }
 
     // 2. Installed application bundle lookup via LaunchServices / NSWorkspace
     if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
        let localized = localizedAppName(at: appURL) {
-      return localized
+      return (localized, true)
     }
 
     // 3. Fallback: last dot-separated segment (guarding bare "Foo.app" / "Foo.exe")
@@ -2185,10 +2206,10 @@ enum LumenSourceAppResolver {
     if segments.count == 2 {
       let ext = segments[1].lowercased()
       if ext == "app" || ext == "exe" {
-        return segments[0]
+        return (segments[0], false)
       }
     }
-    return segments.last ?? bundleID
+    return (segments.last ?? bundleID, false)
   }
 
   private static func localizedAppName(at appURL: URL) -> String? {
@@ -2233,101 +2254,512 @@ enum LumenSourceAppResolver {
   }
 }
 
-/// Resolves real macOS application icons via NSWorkspace / running applications,
-/// caching by normalized source app identifier/name and falling back cleanly when unknown.
+/// Resolves authentic macOS application icons directly from installed/running apps:
+/// 1. Direct `.app` path (when present)
+/// 2. Bundle identifier via `NSWorkspace.urlForApplication(withBundleIdentifier:)` + running bundleID match
+/// 3. Running applications exact & safe-contains match (`app.icon` / `NSWorkspace.icon(forFile:)`)
+/// 4. Standard application directories (`/Applications`, `~/Applications`, `/System/Applications`,
+///    `/System/Applications/Utilities`, `/System/Library/CoreServices`, `/Applications/Utilities`)
+///    including localized `FileManager.displayName` & `Info.plist` display/bundle name index
+/// 5. Background Spotlight (`mdfind` on `kMDItemDisplayName` / `kMDItemFSName`) fallback with async refresh
+/// Scales crisply to 16 / 20 / 28 pt buckets, caches hits, and expires misses (60s TTL + app launch hook).
 final class LumenSourceAppIconCache {
   static let shared = LumenSourceAppIconCache()
 
+  /// Posted on the main queue when an async Spotlight lookup or newly launched app resolves an icon.
+  static let didResolveIconNotification = Notification.Name("LumenSourceAppIconDidResolve")
+
+  private static let missTTL: TimeInterval = 60.0
+  private static let appIndexTTL: TimeInterval = 120.0
+  private static let spotlightTimeout: TimeInterval = 1.5
+
   private let lock = NSLock()
-  private var iconCache: [String: NSImage] = [:]
-  private var misses: Set<String> = []
+  private let spotlightQueue = DispatchQueue(label: "com.meadeo.lumen.sourceapp.spotlight", qos: .utility)
 
-  private init() {}
+  private var baseIconCache: [String: NSImage] = [:]
+  private var scaledIconCache: [String: NSImage] = [:]
+  private var missExpiry: [String: TimeInterval] = [:]
+  private var inFlightSpotlight: Set<String> = []
+  private var appBundleIndex: [String: String] = [:] // lowercased name/localizedName/bundleID -> .app path
+  private var appBundleIndexExpiry: TimeInterval = 0
+  private var launchObserver: NSObjectProtocol?
 
-  func icon(for item: LumenClipboardItem) -> NSImage? {
+  private init() {
+    launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didLaunchApplicationNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] notification in
+      self?.handleApplicationLaunched(notification)
+    }
+  }
+
+  deinit {
+    if let launchObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(launchObserver)
+    }
+  }
+
+  func icon(for item: LumenClipboardItem, size: CGFloat = 16) -> NSImage? {
     guard item.hasKnownSourceApp else { return nil }
-    if let icon = icon(forSourceApp: item.sourceApp) {
+    if let icon = icon(forSourceApp: item.sourceApp, size: size) {
       return icon
     }
     let resolved = item.sourceLabel
-    if resolved != item.sourceApp {
-      return icon(forSourceApp: resolved)
+    if resolved != item.sourceApp, resolved != LumenSourceAppResolver.unknownLabel {
+      return icon(forSourceApp: resolved, size: size)
     }
     return nil
   }
 
-  func icon(forSourceApp name: String) -> NSImage? {
+  func icon(forSourceApp name: String, size: CGFloat = 16) -> NSImage? {
     let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !clean.isEmpty, clean != "本机", clean != LumenSourceAppResolver.unknownLabel, clean != "Unknown" else {
       return nil
     }
     let key = clean.lowercased()
+    let bucket = Self.normalizedBucketSize(size)
+    let scaledKey = "\(key)@\(Int(bucket))"
+    let now = Date().timeIntervalSinceReferenceDate
 
     lock.lock()
-    if let cached = iconCache[key] {
+    if let cachedScaled = scaledIconCache[scaledKey] {
       lock.unlock()
-      return cached
+      return cachedScaled
     }
-    if misses.contains(key) {
+    if let cachedBase = baseIconCache[key] {
+      lock.unlock()
+      return cacheScaled(cachedBase, forKey: key, bucket: bucket)
+    }
+    if let expiry = missExpiry[key], now < expiry {
       lock.unlock()
       return nil
     }
     lock.unlock()
 
-    // 1. Direct bundle identifier lookup via NSWorkspace (works even when app is not running)
-    if LumenSourceAppResolver.looksLikeBundleIdentifier(clean),
-       let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clean) {
-      let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-      cacheHit(icon, forKey: key)
-      return icon
+    // 1. Direct `.app` filesystem path
+    if clean.hasPrefix("/"), FileManager.default.fileExists(atPath: clean) {
+      let rawIcon = NSWorkspace.shared.icon(forFile: clean)
+      cacheHit(rawIcon, forKey: key)
+      return cacheScaled(rawIcon, forKey: key, bucket: bucket)
     }
 
-    // 2. Check currently running applications (fast & exact for localized names and bundle IDs)
+    // 2. Priority path: Bundle ID lookup via LaunchServices / NSWorkspace
+    if LumenSourceAppResolver.looksLikeBundleIdentifier(clean) {
+      if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clean) {
+        let rawIcon = NSWorkspace.shared.icon(forFile: appURL.path)
+        cacheHit(rawIcon, forKey: key)
+        return cacheScaled(rawIcon, forKey: key, bucket: bucket)
+      }
+      if let runningIcon = findRunningAppIcon(exactBundleID: key) {
+        cacheHit(runningIcon, forKey: key)
+        return cacheScaled(runningIcon, forKey: key, bucket: bucket)
+      }
+    }
+
+    let stemClean = Self.stripAppSuffix(clean)
+    let stemKey = stemClean.lowercased()
+
+    // 3. Running applications: exact then safe-contains match (`app.icon` / `icon(forFile:)`)
+    if let runningIcon = findRunningAppIcon(queryKey: key, stemKey: stemKey) {
+      cacheHit(runningIcon, forKey: key)
+      return cacheScaled(runningIcon, forKey: key, bucket: bucket)
+    }
+
+    // 4. Standard macOS application directories (direct path + localized/Info.plist shallow index)
+    if let bundlePath = findInstalledAppPath(clean: clean, stemClean: stemClean, key: key, stemKey: stemKey) {
+      let rawIcon = NSWorkspace.shared.icon(forFile: bundlePath)
+      cacheHit(rawIcon, forKey: key)
+      return cacheScaled(rawIcon, forKey: key, bucket: bucket)
+    }
+
+    // 5. Async Spotlight (`mdfind` kMDItemDisplayName / kMDItemFSName) fallback (never blocks UI thread)
+    scheduleSpotlightLookup(clean: clean, stemClean: stemClean, key: key)
+    return nil
+  }
+
+  // MARK: Resolution Helpers
+
+  private func findRunningAppIcon(exactBundleID lowerBundleID: String) -> NSImage? {
+    for app in NSWorkspace.shared.runningApplications {
+      guard let bid = app.bundleIdentifier?.lowercased(), bid == lowerBundleID else { continue }
+      if let icon = extractIcon(from: app) {
+        return icon
+      }
+    }
+    return nil
+  }
+
+  private func findRunningAppIcon(queryKey: String, stemKey: String) -> NSImage? {
     let running = NSWorkspace.shared.runningApplications
+
+    // Pass A: Exact match on localizedName, bundle filename stem, or bundleIdentifier
     for app in running {
-      let localized = app.localizedName?.lowercased() ?? ""
+      let localized = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+      let bundleStem = app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() ?? ""
       let bundleID = app.bundleIdentifier?.lowercased() ?? ""
-      if localized == key || bundleID == key {
-        if let icon = app.icon {
-          cacheHit(icon, forKey: key)
+      if localized == queryKey || localized == stemKey || bundleStem == stemKey || bundleID == queryKey {
+        if let icon = extractIcon(from: app) {
           return icon
         }
       }
     }
+
+    // Pass B: Safe contains match (>= 2 chars to prevent spurious single-character collisions)
+    guard stemKey.count >= 2 else { return nil }
     for app in running {
-      let localized = app.localizedName?.lowercased() ?? ""
-      if !localized.isEmpty && localized.contains(key), let icon = app.icon {
-        cacheHit(icon, forKey: key)
-        return icon
+      let localized = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+      let bundleStem = app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() ?? ""
+      let matchLocalized = localized.count >= 2 && (localized.contains(stemKey) || stemKey.contains(localized))
+      let matchBundle = bundleStem.count >= 2 && (bundleStem.contains(stemKey) || stemKey.contains(bundleStem))
+      if matchLocalized || matchBundle {
+        if let icon = extractIcon(from: app) {
+          return icon
+        }
+      }
+    }
+    return nil
+  }
+
+  private func extractIcon(from app: NSRunningApplication) -> NSImage? {
+    if let url = app.bundleURL, FileManager.default.fileExists(atPath: url.path) {
+      return NSWorkspace.shared.icon(forFile: url.path)
+    }
+    return app.icon
+  }
+
+  private func findInstalledAppPath(clean: String, stemClean: String, key: String, stemKey: String) -> String? {
+    let fm = FileManager.default
+    let roots = Self.standardApplicationDirectories()
+
+    // 4a. Fast direct `<dir>/<name>.app` probes
+    for dir in roots {
+      let direct = "\(dir)/\(stemClean).app"
+      if fm.fileExists(atPath: direct) {
+        return direct
       }
     }
 
-    // 3. Check standard macOS application bundles
+    // 4b. Cached shallow `.app` index covering localized display names (e.g. "微信" -> WeChat.app, "访达" -> Finder.app)
+    let index = currentAppBundleIndex()
+    if let exact = index[key] ?? index[stemKey] {
+      if fm.fileExists(atPath: exact) {
+        return exact
+      }
+    }
+    if stemKey.count >= 2 {
+      var bestPath: String?
+      var bestLen = Int.max
+      for (indexedName, path) in index {
+        guard indexedName.count >= 2 else { continue }
+        if indexedName.contains(stemKey) || stemKey.contains(indexedName) {
+          if indexedName.count < bestLen, fm.fileExists(atPath: path) {
+            bestLen = indexedName.count
+            bestPath = path
+          }
+        }
+      }
+      if let bestPath {
+        return bestPath
+      }
+    }
+    return nil
+  }
+
+  private func currentAppBundleIndex() -> [String: String] {
+    let now = Date().timeIntervalSinceReferenceDate
+    lock.lock()
+    if now < appBundleIndexExpiry, !appBundleIndex.isEmpty {
+      let snapshot = appBundleIndex
+      lock.unlock()
+      return snapshot
+    }
+    lock.unlock()
+
+    let built = Self.scanStandardApplicationDirectories()
+    lock.lock()
+    appBundleIndex = built
+    appBundleIndexExpiry = Date().timeIntervalSinceReferenceDate + Self.appIndexTTL
+    lock.unlock()
+    return built
+  }
+
+  private static func standardApplicationDirectories() -> [String] {
     let homeApps = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Applications", isDirectory: true)
       .path
-    let candidates: [String] = [
-      "/Applications/\(clean).app",
-      "\(homeApps)/\(clean).app",
-      "/System/Applications/\(clean).app",
-      "/System/Applications/Utilities/\(clean).app",
-      "/System/Library/CoreServices/\(clean).app"
+    return [
+      "/Applications",
+      homeApps,
+      "/System/Applications",
+      "/System/Applications/Utilities",
+      "/System/Library/CoreServices",
+      "/Applications/Utilities"
     ]
-    for path in candidates where FileManager.default.fileExists(atPath: path) {
-      let icon = NSWorkspace.shared.icon(forFile: path)
-      cacheHit(icon, forKey: key)
-      return icon
+  }
+
+  private static func scanStandardApplicationDirectories() -> [String: String] {
+    let fm = FileManager.default
+    var map: [String: String] = [:]
+
+    func indexAppBundle(at url: URL) {
+      let path = url.path
+      let fsStem = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+      let displayName = stripAppSuffix(fm.displayName(atPath: path))
+      var names: [String] = [fsStem, displayName]
+
+      if let bundle = Bundle(url: url) {
+        if let bid = bundle.bundleIdentifier { names.append(bid) }
+        if let v = bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String { names.append(v) }
+        if let v = bundle.localizedInfoDictionary?["CFBundleName"] as? String { names.append(v) }
+        if let v = bundle.infoDictionary?["CFBundleDisplayName"] as? String { names.append(v) }
+        if let v = bundle.infoDictionary?["CFBundleName"] as? String { names.append(v) }
+      }
+
+      for raw in names {
+        let normalized = stripAppSuffix(raw).lowercased()
+        guard !normalized.isEmpty else { continue }
+        if map[normalized] == nil {
+          map[normalized] = path
+        }
+      }
     }
 
+    func scan(dirURL: URL, depth: Int) {
+      guard let entries = try? fm.contentsOfDirectory(
+        at: dirURL,
+        includingPropertiesForKeys: [.isDirectoryKey],
+        options: [.skipsHiddenFiles]
+      ) else { return }
+
+      for entry in entries {
+        let ext = entry.pathExtension.lowercased()
+        if ext == "app" {
+          indexAppBundle(at: entry)
+        } else if depth < 1, ext.isEmpty {
+          let isDir = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+          if isDir {
+            scan(dirURL: entry, depth: depth + 1)
+          }
+        }
+      }
+    }
+
+    for dir in standardApplicationDirectories() {
+      var isDir: ObjCBool = false
+      if fm.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
+        scan(dirURL: URL(fileURLWithPath: dir, isDirectory: true), depth: 0)
+      }
+    }
+    return map
+  }
+
+  // MARK: Spotlight (`mdfind`) Async Fallback
+
+  private func scheduleSpotlightLookup(clean: String, stemClean: String, key: String) {
     lock.lock()
-    misses.insert(key)
+    if inFlightSpotlight.contains(key) {
+      lock.unlock()
+      return
+    }
+    inFlightSpotlight.insert(key)
     lock.unlock()
-    return nil
+
+    spotlightQueue.async { [weak self] in
+      guard let self else { return }
+      let resolvedPath = Self.spotlightFindAppBundle(clean: clean, stemClean: stemClean)
+      var didHit = false
+
+      if let path = resolvedPath, FileManager.default.fileExists(atPath: path) {
+        let rawIcon = NSWorkspace.shared.icon(forFile: path)
+        self.lock.lock()
+        self.baseIconCache[key] = rawIcon
+        self.missExpiry.removeValue(forKey: key)
+        self.inFlightSpotlight.remove(key)
+        self.lock.unlock()
+        didHit = true
+      } else {
+        let expiry = Date().timeIntervalSinceReferenceDate + Self.missTTL
+        self.lock.lock()
+        self.missExpiry[key] = expiry
+        self.inFlightSpotlight.remove(key)
+        self.lock.unlock()
+      }
+
+      if didHit {
+        DispatchQueue.main.async {
+          NotificationCenter.default.post(name: Self.didResolveIconNotification, object: key)
+        }
+      }
+    }
+  }
+
+  private static func spotlightFindAppBundle(clean: String, stemClean: String) -> String? {
+    let escaped = escapeSpotlightLiteral(stemClean)
+    guard !escaped.isEmpty else { return nil }
+
+    let predicate: String
+    if LumenSourceAppResolver.looksLikeBundleIdentifier(clean) {
+      let escapedBid = escapeSpotlightLiteral(clean)
+      predicate = "kMDItemContentType == 'com.apple.application-bundle' && (kMDItemCFBundleIdentifier == '\(escapedBid)'cd || kMDItemDisplayName == '\(escaped)'cd || kMDItemFSName == '\(escaped).app'cd)"
+    } else {
+      predicate = "kMDItemContentType == 'com.apple.application-bundle' && (kMDItemDisplayName == '\(escaped)'cd || kMDItemFSName == '\(escaped).app'cd || kMDItemDisplayName == '*\(escaped)*'cd)"
+    }
+
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+    process.arguments = [predicate]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+
+    let done = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in done.signal() }
+
+    do {
+      try process.run()
+    } catch {
+      return nil
+    }
+
+    if done.wait(timeout: .now() + spotlightTimeout) == .timedOut {
+      process.terminate()
+      return nil
+    }
+
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    guard let output = String(data: data, encoding: .utf8), !output.isEmpty else { return nil }
+
+    let candidates = output
+      .split(whereSeparator: \.isNewline)
+      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { path in
+        guard path.lowercased().hasSuffix(".app"),
+              !path.contains("/.Trash/"),
+              !path.contains("/DerivedData/") else { return false }
+        return FileManager.default.fileExists(atPath: path)
+      }
+
+    guard !candidates.isEmpty else { return nil }
+    let targetLower = stemClean.lowercased()
+    return candidates.min { lhs, rhs in
+      spotlightRank(path: lhs, targetLower: targetLower) < spotlightRank(path: rhs, targetLower: targetLower)
+    }
+  }
+
+  private static func spotlightRank(path: String, targetLower: String) -> Int {
+    let url = URL(fileURLWithPath: path)
+    let stem = url.deletingPathExtension().lastPathComponent.lowercased()
+    let display = stripAppSuffix(FileManager.default.displayName(atPath: path)).lowercased()
+    var score = 100
+    if stem == targetLower || display == targetLower {
+      score -= 60
+    } else if stem.hasPrefix(targetLower) || display.hasPrefix(targetLower) {
+      score -= 30
+    }
+    if path.hasPrefix("/Applications/") {
+      score -= 20
+    } else if path.hasPrefix("/System/Applications/") {
+      score -= 18
+    } else if path.hasPrefix("/System/Library/CoreServices/") {
+      score -= 15
+    } else if path.contains("/Applications/") {
+      score -= 12
+    }
+    return score
+  }
+
+  private static func escapeSpotlightLiteral(_ raw: String) -> String {
+    raw
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "'", with: "\\'")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private func handleApplicationLaunched(_ notification: Notification) {
+    guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+      return
+    }
+    let bid = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let localized = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !bid.isEmpty {
+      LumenSourceAppResolver.invalidateFallbackCache(for: bid)
+    }
+
+    let keys = [bid.lowercased(), localized.lowercased()].filter { !$0.isEmpty }
+    guard !keys.isEmpty else { return }
+
+    let launchedIcon = extractIcon(from: app)
+    var updated = false
+    lock.lock()
+    appBundleIndexExpiry = 0 // refresh app directory index on next lookup
+    for k in keys {
+      if missExpiry.removeValue(forKey: k) != nil {
+        updated = true
+      }
+      if let launchedIcon, baseIconCache[k] == nil {
+        baseIconCache[k] = launchedIcon
+        updated = true
+      }
+    }
+    lock.unlock()
+
+    if updated {
+      DispatchQueue.main.async {
+        NotificationCenter.default.post(name: Self.didResolveIconNotification, object: keys.first)
+      }
+    }
+  }
+
+  // MARK: Scaling & Cache Helpers
+
+  private static func normalizedBucketSize(_ requested: CGFloat) -> CGFloat {
+    if requested <= 16 { return 16 }
+    if requested <= 20 { return 20 }
+    if requested <= 28 { return 28 }
+    return max(16, min(64, ceil(requested)))
+  }
+
+  private static func scaledIcon(_ source: NSImage, bucket: CGFloat) -> NSImage {
+    let outSize = NSSize(width: bucket, height: bucket)
+    let img = NSImage(size: outSize, flipped: false) { rect in
+      NSGraphicsContext.current?.imageInterpolation = .high
+      source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+      return true
+    }
+    img.isTemplate = false
+    return img
+  }
+
+  private static func stripAppSuffix(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.lowercased().hasSuffix(".app"), trimmed.count > 4 {
+      return String(trimmed.dropLast(4))
+    }
+    return trimmed
   }
 
   private func cacheHit(_ icon: NSImage, forKey key: String) {
     lock.lock()
-    iconCache[key] = icon
+    baseIconCache[key] = icon
+    missExpiry.removeValue(forKey: key)
     lock.unlock()
+  }
+
+  private func cacheScaled(_ baseIcon: NSImage, forKey key: String, bucket: CGFloat) -> NSImage {
+    let scaledKey = "\(key)@\(Int(bucket))"
+    lock.lock()
+    if let existing = scaledIconCache[scaledKey] {
+      lock.unlock()
+      return existing
+    }
+    lock.unlock()
+
+    let scaled = Self.scaledIcon(baseIcon, bucket: bucket)
+    lock.lock()
+    scaledIconCache[scaledKey] = scaled
+    lock.unlock()
+    return scaled
   }
 }

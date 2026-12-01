@@ -105,6 +105,13 @@ final class V15InspectorCopyButton: NSView {
     return NSSize(width: w, height: V15LibTokens.Inspector.copyHeight)
   }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !isHidden, isEnabled else { return nil }
+    return frame.contains(point) ? self : nil
+  }
+
   override func layout() {
     super.layout()
     CATransaction.begin()
@@ -147,6 +154,14 @@ final class V15InspectorCopyButton: NSView {
     invalidateIntrinsicContentSize()
     needsLayout = true
     applyState(animated: true)
+    if V15Motion.isEnabled, let l = layer {
+      let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+      pop.values = [1.0, 1.04, 1.0]
+      pop.keyTimes = [0.0, 0.45, 1.0]
+      pop.duration = 0.26
+      pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 0.85, 0.25, 1.0)
+      l.add(pop, forKey: "v15CopySuccessPop")
+    }
     scheduleReset()
   }
 
@@ -185,13 +200,17 @@ final class V15InspectorCopyButton: NSView {
 
   override func becomeFirstResponder() -> Bool {
     let ok = super.becomeFirstResponder()
-    if ok { focusLayer.opacity = 1 }
+    if ok {
+      focusLayer.opacity = 1
+      V15LibraryTooltipController.shared.schedule(text: "复制到剪贴板 (Enter)", for: self)
+    }
     return ok
   }
 
   override func resignFirstResponder() -> Bool {
     let ok = super.resignFirstResponder()
     focusLayer.opacity = 0
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     return ok
   }
 
@@ -199,26 +218,30 @@ final class V15InspectorCopyButton: NSView {
     guard isEnabled else { return }
     isHovered = true
     applyState(animated: true)
+    V15LibraryTooltipController.shared.schedule(text: "复制到剪贴板 (Enter)", for: self)
   }
 
   override func mouseExited(with event: NSEvent) {
     isHovered = false
-    isPressed = false
     applyState(animated: true)
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
   }
 
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     isPressed = true
+    V15LibraryTooltipController.shared.hideImmediate(for: self)
     applyState(animated: true)
   }
+
+  override func mouseDragged(with event: NSEvent) {}
 
   override func mouseUp(with event: NSEvent) {
     let wasPressed = isPressed
     isPressed = false
     applyState(animated: true)
     guard isEnabled, wasPressed else { return }
-    if bounds.contains(convert(event.locationInWindow, from: nil)) {
+    if bounds.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) {
       onCopy?()
     }
   }
@@ -729,7 +752,8 @@ final class V15LibraryInspectorView: NSView {
     bottomLineLayer.frame = CGRect(x: 0, y: 0, width: w, height: 1)
     CATransaction.commit()
 
-    let padRight: CGFloat = 16
+    // Source: `paste-lumen-v15.html` line 112 `.native-bottom { padding: 12px 18px 13px; min-height: 56px }`
+    let padRight: CGFloat = 18
     let copySize = copyButton.intrinsicContentSize
     let cy = h * 0.5
     copyButton.frame = NSRect(
@@ -788,6 +812,7 @@ final class V15LibraryInspectorView: NSView {
     statusOverlay.isHidden = false
 
     let hasSelection = !items.isEmpty
+    previewButton.setGlyph(.eye)
     previewButton.setEnabled(hasSelection)
     pinButton.setEnabled(hasSelection)
     pinButton.setActive(hasSelection && items.allSatisfy(\.pinned), animated: false)
@@ -824,6 +849,7 @@ final class V15LibraryInspectorView: NSView {
     typeLabel.stringValue = identity.displayName
     typeLabel.textColor = p.ink
 
+    previewButton.setGlyph(.eye)
     previewButton.setEnabled(true)
     pinButton.setEnabled(true)
     pinButton.setActive(item.pinned, animated: false)
@@ -843,10 +869,14 @@ final class V15LibraryInspectorView: NSView {
     // Single source & time line (§5.1: source appears ONLY ONCE in Inspector)
     if showSource {
       sourceIconView.isHidden = false
-      if let appIcon = LumenSourceAppIconCache.shared.icon(for: item) {
+      if let appIcon = LumenSourceAppIconCache.shared.icon(for: item, size: 16) {
         sourceIconView.image = appIcon
+        sourceIconView.layer?.cornerRadius = 0
+        sourceIconView.layer?.backgroundColor = NSColor.clear.cgColor
       } else {
         sourceIconView.image = V15Glyphs.actionImage(.more, size: 11, color: p.muted, strokeWidth: 1.7)
+        sourceIconView.layer?.cornerRadius = 4
+        sourceIconView.layer?.backgroundColor = p.panel.cgColor
       }
       sourceMetaLabel.stringValue = "\(item.sourceLabel) · \(item.relativeTime)"
     } else {
@@ -956,6 +986,33 @@ final class V15LibraryInspectorView: NSView {
         iv.imageScaling = .scaleProportionallyDown
         iv.autoresizingMask = [.width, .height]
         well.addSubview(iv)
+      } else if let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path) {
+        let placeholder = NSTextField(labelWithString: "正在加载图片预览…")
+        placeholder.font = .systemFont(ofSize: 12)
+        placeholder.textColor = p.muted
+        placeholder.alignment = .center
+        placeholder.frame = NSRect(x: 16, y: 100, width: stageW - 32, height: 20)
+        well.addSubview(placeholder)
+
+        let token = hydrationToken
+        let targetID = item.id
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          let img = NSImage(contentsOfFile: path)
+          DispatchQueue.main.async {
+            guard let self, self.hydrationToken == token, self.currentItem?.id == targetID else { return }
+            if let img {
+              LumenPreviewCache.shared.storeImage(img, for: "clip:\(targetID)")
+              placeholder.removeFromSuperview()
+              let iv = NSImageView(frame: well.bounds.insetBy(dx: 8, dy: 8))
+              iv.image = img
+              iv.imageScaling = .scaleProportionallyDown
+              iv.autoresizingMask = [.width, .height]
+              well.addSubview(iv)
+            } else {
+              placeholder.stringValue = "无法读取该图片文件"
+            }
+          }
+        }
       } else {
         let placeholder = NSTextField(labelWithString: "正在加载图片预览…")
         placeholder.font = .systemFont(ofSize: 12)
@@ -991,14 +1048,50 @@ final class V15LibraryInspectorView: NSView {
       tv.isHorizontallyResizable = true
       tv.textContainer?.widthTracksTextView = false
       tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-      let attr = V15LibraryCodeHighlighter.attributedCode(
-        raw: item.effectiveText,
-        language: identity.language ?? "unknown",
-        fontSize: V15LibTokens.Inspector.codeFontSize,
-        lineHeightMultiple: V15LibTokens.Inspector.codeLineHeightMultiple,
-        showLineNumbers: true
-      )
-      tv.textStorage?.setAttributedString(attr)
+      let langID = identity.language ?? "unknown"
+      let initialCode = item.effectiveText
+      if item.kind == "file", initialCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+         let path = item.primaryFilePath, FileManager.default.fileExists(atPath: path) {
+        let cacheKey = "v15inspectorcode:\(path)"
+        if let cached = LumenPreviewCache.shared.text(for: cacheKey) {
+          tv.textStorage?.setAttributedString(V15LibraryCodeHighlighter.attributedCode(
+            raw: cached,
+            language: langID,
+            fontSize: V15LibTokens.Inspector.codeFontSize,
+            lineHeightMultiple: V15LibTokens.Inspector.codeLineHeightMultiple,
+            showLineNumbers: true
+          ))
+        } else {
+          let token = hydrationToken
+          let targetID = item.id
+          DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let handle = FileHandle(forReadingAtPath: path) else { return }
+            defer { try? handle.close() }
+            let chunk = handle.readData(ofLength: 65_536)
+            guard let loaded = String(data: chunk, encoding: .utf8), !loaded.isEmpty else { return }
+            LumenPreviewCache.shared.storeText(loaded, for: cacheKey)
+            DispatchQueue.main.async {
+              guard let self, self.hydrationToken == token, self.currentItem?.id == targetID else { return }
+              tv.textStorage?.setAttributedString(V15LibraryCodeHighlighter.attributedCode(
+                raw: loaded,
+                language: langID,
+                fontSize: V15LibTokens.Inspector.codeFontSize,
+                lineHeightMultiple: V15LibTokens.Inspector.codeLineHeightMultiple,
+                showLineNumbers: true
+              ))
+            }
+          }
+        }
+      } else {
+        let attr = V15LibraryCodeHighlighter.attributedCode(
+          raw: initialCode,
+          language: langID,
+          fontSize: V15LibTokens.Inspector.codeFontSize,
+          lineHeightMultiple: V15LibTokens.Inspector.codeLineHeightMultiple,
+          showLineNumbers: true
+        )
+        tv.textStorage?.setAttributedString(attr)
+      }
       codeScroll.documentView = tv
       previewStage.addSubview(codeScroll)
       previewStage.frame = NSRect(x: 0, y: 0, width: stageW, height: 240)
@@ -1155,14 +1248,17 @@ final class V15LibraryInspectorView: NSView {
     switch identity.family {
     case .image:
       if item.width > 0 && item.height > 0 {
-        pairs.append(("尺寸", "\(item.width) × \(item.height)"))
+        pairs.append(("尺寸", "\(item.width)×\(item.height)"))
       }
     case .code:
-      if let lang = identity.language, !lang.isEmpty {
-        pairs.append(("语言", LumenClassifier.languageDisplayName(lang)))
+      // Type/language is already shown in the Inspector toolbar header (§13.1: do not repeat in metadata).
+      let raw = item.effectiveText.replacingOccurrences(of: "\r\n", with: "\n")
+      if !raw.isEmpty {
+        let lines = max(1, raw.split(separator: "\n", omittingEmptySubsequences: false).count)
+        pairs.append(("统计", "\(lines) 行 · \(raw.count) 字符"))
       }
     case .text:
-      let raw = item.effectiveText
+      let raw = item.effectiveText.replacingOccurrences(of: "\r\n", with: "\n")
       let lines = max(1, raw.split(separator: "\n", omittingEmptySubsequences: false).count)
       pairs.append(("统计", "\(lines) 行 · \(raw.count) 字符"))
     case .collection:

@@ -3,9 +3,6 @@ package responses
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,48 +53,7 @@ func accountNamespace(ctx context.Context, credential accountapp.Credential) str
 	if ref == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(ref))
-	return hex.EncodeToString(sum[:8])
-}
-
-func namespacedUUID(value string, namespace string) string {
-	sum := sha256.Sum256([]byte(namespace + "|" + value))
-	b := sum[:16]
-	b[6] = (b[6] & 0x0f) | 0x50
-	b[8] = (b[8] & 0x3f) | 0x80
-	return hex.EncodeToString(b[0:4]) + "-" +
-		hex.EncodeToString(b[4:6]) + "-" +
-		hex.EncodeToString(b[6:8]) + "-" +
-		hex.EncodeToString(b[8:10]) + "-" +
-		hex.EncodeToString(b[10:16])
-}
-
-func namespacePromptCacheKey(payload []byte, namespace string) []byte {
-	if namespace == "" || !bytes.Contains(payload, []byte("\"prompt_cache_key\"")) {
-		return payload
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(payload, &object) != nil {
-		return payload
-	}
-	raw, ok := object["prompt_cache_key"]
-	if !ok {
-		return payload
-	}
-	var key string
-	if json.Unmarshal(raw, &key) != nil || strings.TrimSpace(key) == "" {
-		return payload
-	}
-	encoded, err := json.Marshal(key + "-" + namespace)
-	if err != nil {
-		return payload
-	}
-	object["prompt_cache_key"] = encoded
-	rewritten, err := json.Marshal(object)
-	if err != nil {
-		return payload
-	}
-	return rewritten
+	return accountscope.Namespace(ref)
 }
 
 func (adapter *Adapter) RoundTripNative(ctx context.Context, credential accountapp.Credential, payload []byte, header http.Header, localAuthority string) (*http.Response, error) {
@@ -112,7 +68,7 @@ func (adapter *Adapter) RoundTripNative(ctx context.Context, credential accounta
 	// 账号级会话命名：同一客户端会话换号后不再复用上游 Session/Thread/缓存键，
 	// 避免同一会话标识跨账号出现。拿不到账号引用时保持原值。
 	namespace := accountNamespace(ctx, credential)
-	payload = namespacePromptCacheKey(payload, namespace)
+	payload = accountscope.PromptCacheKey(payload, namespace)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil || request.URL.User != nil || (request.URL.Scheme != "https" && request.URL.Scheme != "http") || strings.EqualFold(request.URL.Host, localAuthority) {
 		return nil, ErrInvalidInvocation
@@ -139,7 +95,7 @@ func (adapter *Adapter) RoundTripNative(ctx context.Context, credential accounta
 	}
 	for _, name := range []string{"Session-Id", "Thread-Id", "X-Client-Request-Id"} {
 		if value := request.Header.Get(name); value != "" && namespace != "" {
-			request.Header.Set(name, namespacedUUID(value, namespace))
+			request.Header.Set(name, accountscope.NamespacedUUID(value, namespace))
 		}
 	}
 	// 中继 hop 头只用于另一台 aih 的环检测；官方 OAuth 上游不带。

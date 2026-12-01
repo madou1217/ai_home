@@ -396,7 +396,7 @@ func (handler *Handler) pumpClientToUpstream(
 						session.Context(),
 						upstream,
 						messageType,
-						handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String()),
+						handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String(), observer.route.AccountRef().String()),
 					); writeErr != nil {
 						results <- resultFromRead(pumpSourceUpstream, writeErr, true)
 						return
@@ -446,7 +446,7 @@ func (handler *Handler) pumpClientToUpstream(
 			session.Context(),
 			upstream,
 			messageType,
-			handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String()),
+			handler.prepareBoundClientFrame(payload, observer.model, observer.route.ModelID().String(), observer.route.AccountRef().String()),
 		); err != nil {
 			results <- resultFromRead(pumpSourceUpstream, err, true)
 			return

@@ -17,6 +17,7 @@ import (
 	"github.com/madou1217/ai_home/application/codexcontext"
 	codexauth "github.com/madou1217/ai_home/core/accounts/codex"
 	"github.com/madou1217/ai_home/internal/adapters/clientversion"
+	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
 	"github.com/madou1217/ai_home/internal/adapters/codex/codexidentity"
 )
 
@@ -141,7 +142,8 @@ func (dialer *Dialer) Connect(
 		return nil, nil, ErrSelfLoop
 	}
 	_, relay := credential.(*codexauth.APIKeyAuth)
-	header := projectHandshakeHeaders(clientHeader, dialer.versions.Current(), relay)
+	namespace := accountscope.From(ctx)
+	header := projectHandshakeHeaders(clientHeader, dialer.versions.Current(), relay, namespace)
 	for name, values := range authHeader {
 		header[name] = append([]string(nil), values...)
 	}
@@ -232,7 +234,7 @@ func websocketEndpoint(baseURL string) (string, error) {
 // 避免同一账号池出现多套可读指纹。
 //
 // relay 为 true 时才写 hop 头（另一台 aih 的环检测）；官方 OAuth 上游不带。
-func projectHandshakeHeaders(source http.Header, fallbackVersion string, relay bool) http.Header {
+func projectHandshakeHeaders(source http.Header, fallbackVersion string, relay bool, namespace string) http.Header {
 	destination := make(http.Header)
 	destination.Set("OpenAI-Beta", BetaHeaderValue)
 	for _, name := range []string{
@@ -242,9 +244,17 @@ func projectHandshakeHeaders(source http.Header, fallbackVersion string, relay b
 		"x-openai-internal-codex-responses-lite",
 	} {
 		values := source.Values(name)
-		if len(values) == 1 && values[0] != "" {
-			destination.Set(name, values[0])
+		if len(values) != 1 || values[0] == "" {
+			continue
 		}
+		value := values[0]
+		switch name {
+		case "x-client-request-id", "session-id", "thread-id":
+			if namespace != "" {
+				value = accountscope.NamespacedUUID(value, namespace)
+			}
+		}
+		destination.Set(name, value)
 	}
 	// 版本只能来自真实观测；拿不到就不下发身份头，绝不自报写死的版本。
 	if version := strings.TrimSpace(fallbackVersion); version != "" {

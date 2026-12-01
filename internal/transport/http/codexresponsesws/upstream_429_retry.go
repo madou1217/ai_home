@@ -20,6 +20,7 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/core/inference"
 	"github.com/madou1217/ai_home/internal/adapters/attemptfailure"
+	"github.com/madou1217/ai_home/internal/adapters/codex/accountscope"
 	"github.com/madou1217/ai_home/internal/adapters/codex/relayhop"
 	"github.com/madou1217/ai_home/internal/adapters/codex/responseswebsocket"
 	codexfailure "github.com/madou1217/ai_home/internal/adapters/codex/upstreamfailure"
@@ -430,6 +431,7 @@ func (handler *Handler) connectUpstreamLegacy(
 		return nil, codexwebsocket.Selection{}, runtimecore.ModelRoute{}, false
 	}
 	dialCtx, cancelDial := context.WithTimeout(session.Context(), upstreamDialTimeout)
+	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
 	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
 		dialCtx,
 		selection.Credential(),
@@ -852,6 +854,7 @@ func (handler *Handler) dialAndRecordHandshake(
 	localAuthority string,
 ) wsDialOutcome {
 	dialCtx, cancelDial := context.WithTimeout(parentCtx, upstreamDialTimeout)
+	dialCtx = accountscope.With(dialCtx, selection.AccountRef())
 	upstream, upstreamResponse, dialErr := handler.upstream.Connect(
 		dialCtx,
 		selection.Credential(),

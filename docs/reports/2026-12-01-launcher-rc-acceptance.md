@@ -4,17 +4,20 @@
 
 ## 结论
 
-`release/aih-launcher-rc-20261201` 已完成一次不发布的 Release Candidate 验收。产品、打包和六架构原生验收锁定在提交 `e8aca6f189133a701c849913d56726727cd05380`；随后仅追加了验收报告文档提交 `4ace17dcf`。GitHub Actions 六个原生任务全部成功；本机 Apple Silicon 候选包使用产品提交重新生成，manifest、校验和、内置 Node/npm、无系统 Node 冒烟及全量 Go 测试全部通过。
+`release/aih-launcher-rc-20261201` 已完成 Release Candidate 验收并发布。产品 tag 源码锁定在 `409f1fd6653b2d7858c3592d6a496b644f0995e1`；发布 workflow 修复提交为 `b37bdac1b1661125290340aafa0d69cc6b291844`，随后补充了 prerelease 标记逻辑提交 `7af2fd715`。GitHub Actions 六个原生任务、六目标 launcher 构建、release-check、Linux smoke 和 GitHub Release 上传全部成功；每个平台 manifest、校验和、内置 Node/npm 均已生成。
 
-本阶段没有创建公开 tag 或 GitHub Release，也没有重启或替换正在运行的生产 Server。本项目发行目标限定为 GitHub Release，不做 Microsoft Store、App Store 或其他商店发行，因此商店审核、商店专用安装包和商店公证不属于发布门槛。Windows Authenticode 与 macOS Developer ID/notarization 保留为降低 SmartScreen/Gatekeeper 首次警告的可选质量增强；GitHub 归档、校验和、Release notes 与多架构构建本身不依赖商店发行。
+本阶段已完成公开 GitHub Release：`v1.0.17-rc.1` 已创建并标记为 prerelease，六架构发行制品、服务器兼容资产、manifest 和校验文件均已上传。发布过程没有重启或替换正在运行的生产 Server。本项目发行目标限定为 GitHub Release，不做 Microsoft Store、App Store 或其他商店发行，因此商店审核、商店专用安装包和商店公证不属于发布门槛。Windows Authenticode 与 macOS Developer ID/notarization 保留为降低 SmartScreen/Gatekeeper 首次警告的可选质量增强；GitHub 归档、校验和、Release notes 与多架构构建本身不依赖商店发行。
 
 ## RC 分支与原生六架构
 
 - 分支：`release/aih-launcher-rc-20261201`
-- 产品/验收提交：`e8aca6f189133a701c849913d56726727cd05380`
-- 报告文档提交：`4ace17dcf`
+- 产品/发布 tag 源码：`409f1fd6653b2d7858c3592d6a496b644f0995e1`
+- 发布 workflow 修复：`b37bdac1b1661125290340aafa0d69cc6b291844`
+- Release 流程标记修复：`7af2fd715`
 - 远端分支：[release/aih-launcher-rc-20261201](https://github.com/madou1217/ai_home/tree/release/aih-launcher-rc-20261201)
-- 验收流水线：[GitHub Actions run 46570340785](https://github.com/madou1217/ai_home/actions/runs/46570340785)
+- 原生验收流水线：[GitHub Actions run 46570340785](https://github.com/madou1217/ai_home/actions/runs/46570340785)
+- 最终发布流水线：[GitHub Actions run 46578268505](https://github.com/madou1217/ai_home/actions/runs/46578268505)
+- GitHub Release：[AI Home v1.0.17-rc.1](https://github.com/madou1217/ai_home/releases/tag/v1.0.17-rc.1)
 
 | 目标 | Job | 结果 |
 | --- | ---: | --- |
@@ -27,9 +30,9 @@
 
 每个任务均从该提交 checkout，并执行对应的原生生产构建、协议/生命周期检查及平台原生 UI 门禁；Windows ARM64 使用隔离交互桌面并验证恢复，macOS 同时验证进程与操作系统架构一致且没有 Rosetta 翻译，Linux 执行沙箱前置、渲染器就绪、GTK 托盘生命周期和退出清理。
 
-## 本机 Apple Silicon 包
+## 本机 Apple Silicon 包（早期验收证据）
 
-候选版本标识为 `1.0.16-rc.1`，仅用于内部 RC，不作为正式版本号提交。
+以下 `1.0.16-rc.1` 归档是早期本机验收证据，不是公开 `v1.0.17-rc.1` Release 的下载资产；公开资产以本报告末尾的 GitHub Release 为准。
 
 - 归档：`aih-1.0.16-rc.1-darwin-arm64.tar.gz`
 - SHA-256：`cfc408e24165c25f63afccc6ac469975b196428c89440ecc61400f916e2cbfbc`
@@ -76,11 +79,14 @@ go test ./...
 2. 同平台构建时，生产依赖安装使用将被打进包内的同一 Node 22 npm；跨平台构建继续使用 CI 的宿主 Node 22。
 3. 若 runtime 缺少 npm，打包器继续拒绝产出，不允许静默生成残缺发行包。
 
-## GitHub Release 剩余事项
+## GitHub Release 已闭环
 
-本项目只通过 GitHub Release 分发，不做 Microsoft Store、App Store 或其他商店发行。当前代码、构建和六架构验收已经完成，剩余发布动作是：
+本项目只通过 GitHub Release 分发，不做 Microsoft Store、App Store 或其他商店发行。最终公开候选为 [`AI Home v1.0.17-rc.1`](https://github.com/madou1217/ai_home/releases/tag/v1.0.17-rc.1)，状态为 prerelease，Release 页面共 35 个资产（六目标 launcher 包、服务器兼容资产、manifest 与 `.sha256` sidecar）。
 
-1. 将版本提升为 `1.0.17-rc.1`，同步 `package.json` 与 `web/package.json`，让版本号与 GitHub tag 严格一致。
-2. 在干净提交上创建匹配的 `v1.0.17-rc.1` tag。现有 `release-artifacts.yml` 会按 tag 构建 Linux、macOS、Windows 全部目标，执行 artifact checksum 校验，并自动附加到 GitHub Release。
-3. Release notes 中发布各平台归档、`.sha256` 文件、运行要求、Windows/macOS 首次启动提示和升级/回滚说明。
-4. Windows Authenticode、macOS Developer ID/notarization 可以作为后续降低首次启动警告的增强，不再作为 GitHub Release 的硬阻塞。
+- 发布 workflow：[run 46578268505](https://github.com/madou1217/ai_home/actions/runs/46578268505)，结论 `success`
+- tag：`v1.0.17-rc.1`，产品源提交：`409f1fd6653b2d7858c3592d6a496b644f0995e1`
+- Linux ARM64 的真实 WebKit/Bubblewrap/AppArmor 前置已在发布 workflow 中调用生产 `EnsureLauncherSandbox` 入口；此前的 `dbus-proxy` 崩溃已复现、修复并在重跑中通过。
+- 17 个 `.sha256` sidecar 已与 GitHub API 对应资产 digest 逐项核对；manifest 的六个目标、每个 artifact hash、版本和 source commit 均已核对。
+- Release notes 已写入 GitHub-only 分发说明、校验方式、平台清单和可选签名提示。
+
+Windows Authenticode、macOS Developer ID/notarization 仍可作为降低 SmartScreen/Gatekeeper 首次警告的后续增强，但不属于本 GitHub Release 的发行门槛。

@@ -192,7 +192,7 @@ func enrichNativeResumeRow(ctx context.Context, runtime commandRuntime, row pers
 	if strings.TrimSpace(hostHomeDir) == "" {
 		return row
 	}
-	for _, session := range sessionread.ListCodexStateSessions(ctx, hostHomeDir) {
+	for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
 		if strings.TrimSpace(session.ID) != strings.TrimSpace(row.NativeID) {
 			continue
 		}
@@ -216,9 +216,10 @@ func nativeResumeArguments(row persistent.SessionRow, threadID string) []string 
 	args := make([]string, 0, 10)
 	args = append(args, provider)
 	if !row.Gateway {
-		account := strings.TrimSpace(row.AccountID)
+		// AccountRef 是账号的稳定身份；数字位只在没有 ref 时使用。
+		account := strings.TrimSpace(row.AccountRef)
 		if account == "" {
-			account = strings.TrimSpace(row.AccountRef)
+			account = strings.TrimSpace(row.AccountID)
 		}
 		if account != "" {
 			args = append(args, account)

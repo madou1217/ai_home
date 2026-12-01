@@ -161,7 +161,7 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 			known[strings.TrimSpace(row.NativeID)] = true
 		}
 	}
-	for _, session := range sessionread.ListCodexStateSessions(ctx, hostHome) {
+	for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHome) {
 		id := strings.TrimSpace(session.ID)
 		// ss is a live/persistent-session view, not a second Codex history
 		// command. State rows without a held writer lock are historical rows.

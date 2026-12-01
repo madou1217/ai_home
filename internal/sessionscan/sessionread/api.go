@@ -272,7 +272,14 @@ func ReadLastTranscriptModel(ctx context.Context, opts Options, provider, sessio
 		if filePath == "" {
 			return ""
 		}
-		return extractLastModelFromFileTail(filePath, 96*1024)
+		// Claude 的 transcript 尾部常有 file-history-snapshot / cost-state，
+		// 会把最后的 assistant model 推到 96KB 之外；用更大的尾部窗口，
+		// 仍然只读文件尾，不重扫整份会话。
+		tailBytes := int64(96 * 1024)
+		if norm == "claude" {
+			tailBytes = 2 * 1024 * 1024
+		}
+		return extractLastModelFromFileTail(filePath, tailBytes)
 	}
 }
 

@@ -179,32 +179,56 @@ func enrichNativeResumeRow(ctx context.Context, runtime commandRuntime, row pers
 			row.AccountRef = strings.TrimSpace(owners[strings.TrimSpace(row.NativeID)])
 		}
 	}
-	if !strings.EqualFold(strings.TrimSpace(row.Provider), "codex") {
-		return row
-	}
-	if strings.TrimSpace(row.Model) != "" && strings.TrimSpace(row.Effort) != "" {
-		return row
-	}
 	hostHomeDir := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOST_HOME"))
 	if hostHomeDir == "" {
 		hostHomeDir, _ = runtime.userHomeDir()
 	}
-	if strings.TrimSpace(hostHomeDir) == "" {
-		return row
-	}
-	for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
-		if strings.TrimSpace(session.ID) != strings.TrimSpace(row.NativeID) {
-			continue
+	switch {
+	case strings.EqualFold(strings.TrimSpace(row.Provider), "codex"):
+		if strings.TrimSpace(row.Model) != "" && strings.TrimSpace(row.Effort) != "" {
+			return row
 		}
+		if strings.TrimSpace(hostHomeDir) == "" {
+			return row
+		}
+		for _, session := range sessionread.ListCodexStateSessionsAcrossAccounts(ctx, aiHomeDir, hostHomeDir) {
+			if strings.TrimSpace(session.ID) != strings.TrimSpace(row.NativeID) {
+				continue
+			}
+			if strings.TrimSpace(row.Model) == "" {
+				row.Model = strings.TrimSpace(session.Model)
+			}
+			if strings.TrimSpace(row.Effort) == "" {
+				row.Effort = strings.TrimSpace(session.ReasoningEffort)
+			}
+			break
+		}
+	case strings.EqualFold(strings.TrimSpace(row.Provider), "claude"):
 		if strings.TrimSpace(row.Model) == "" {
-			row.Model = strings.TrimSpace(session.Model)
+			row.Model = claudeSessionModel(ctx, aiHomeDir, hostHomeDir, row.AccountRef, row.NativeID)
 		}
-		if strings.TrimSpace(row.Effort) == "" {
-			row.Effort = strings.TrimSpace(session.ReasoningEffort)
-		}
-		break
 	}
 	return row
+}
+
+// claudeSessionModel 从 Claude transcript 尾部读取最近使用的模型。Claude
+// resume 不会自动沿用会话里的 --model；必须显式补回。Linux 的账号会话可能
+// 落在 auth-projections/claude/<ref> 而不是宿主 ~/.claude。
+func claudeSessionModel(ctx context.Context, aiHomeDir, hostHomeDir, accountRef, sessionID string) string {
+	if strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	if model := sessionread.ReadLastTranscriptModel(ctx, sessionread.Options{
+		AIHomeDir: aiHomeDir, HostHomeDir: hostHomeDir,
+	}, "claude", sessionID, ""); model != "" {
+		return model
+	}
+	if runtimeDir := sessionread.ResolveAccountRuntimeDir(aiHomeDir, "claude", accountRef); runtimeDir != "" {
+		return sessionread.ReadLastTranscriptModel(ctx, sessionread.Options{
+			AIHomeDir: aiHomeDir, HostHomeDir: runtimeDir,
+		}, "claude", sessionID, "")
+	}
+	return ""
 }
 
 // nativeResumeArguments 复刻会话首次启动时的账号/模型/推理强度，而不是让
@@ -226,6 +250,16 @@ func nativeResumeArguments(row persistent.SessionRow, threadID string) []string 
 		}
 	}
 	args = append(args, "resume", threadID)
+	if strings.EqualFold(provider, "claude") {
+		// Claude resume 不继承会话里的 --model；必须显式带回原模型。
+		if value := strings.TrimSpace(row.Model); value != "" {
+			args = append(args, "--model", value)
+		}
+		if value := strings.TrimSpace(row.Effort); value != "" {
+			args = append(args, "--effort", value)
+		}
+		return args
+	}
 	if !strings.EqualFold(provider, "codex") {
 		return args
 	}

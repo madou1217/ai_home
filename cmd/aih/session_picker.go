@@ -216,6 +216,12 @@ func pickerResumeCommand(row persistent.SessionRow) string {
 	return "aih " + strings.Join(nativeResumeArguments(row, identity), " ")
 }
 
+// pickerResumeCommandEnriched 在复制前补齐账号/模型；缓存行可能没有这些
+// 字段，直接用 pickerResumeCommand 会复制出会丢失身份的续接命令。
+func pickerResumeCommandEnriched(ctx context.Context, runtime commandRuntime, row persistent.SessionRow) string {
+	return pickerResumeCommand(enrichNativeResumeRow(ctx, runtime, row))
+}
+
 // renderPicker 输出整屏（兼容既有调用方与测试）。
 func renderPicker(
 	output io.Writer,
@@ -762,7 +768,7 @@ func runSessionPicker(
 				if row == nil {
 					continue
 				}
-				state.toast = copyToClipboard(pickerResumeCommand(*row))
+				state.toast = copyToClipboard(pickerResumeCommandEnriched(ctx, runtime, *row))
 			case pickerClose:
 				row := state.current()
 				if row == nil {

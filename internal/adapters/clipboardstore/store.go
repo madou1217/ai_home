@@ -72,9 +72,10 @@ CREATE TABLE IF NOT EXISTS clipboard_requests (
 
 // Store implements clipboard.Store on top of aih.db.
 type Store struct {
-	db             *sql.DB
-	blobs          *BlobStore
-	intentSchedule streamIntentSchedule
+	db               *sql.DB
+	blobs            *BlobStore
+	intentSchedule   streamIntentSchedule
+	manifestProgress streamManifestProgress
 }
 
 // Open opens aih.db in WAL mode, initializes clipboard_* tables, and prepares the blob store.

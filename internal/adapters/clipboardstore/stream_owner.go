@@ -186,7 +186,7 @@ func discardStreamOwnerAttempt(path string) {
 
 // auditStreamOwner compares provenance and a bounded content manifest.
 // A match is not an authorization to delete or proof against external writers.
-func auditStreamOwner(ctx context.Context, root, target string, names []string, budget *streamManifestBudget) string {
+func auditStreamOwner(ctx context.Context, root, target string, names []string, budget *streamManifestBudget, progress *streamManifestProgress) string {
 	if len(names) == 0 {
 		return "unknown"
 	}
@@ -216,7 +216,7 @@ func auditStreamOwner(ctx context.Context, root, target string, names []string, 
 		}
 	}
 	if matched == 1 {
-		return verifyStreamManifest(ctx, target, candidate, budget)
+		return progress.verify(ctx, target, candidate, budget)
 	}
 	if matched > 1 {
 		return "conflict"

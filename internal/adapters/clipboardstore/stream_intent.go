@@ -106,6 +106,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 			}
 		}
 	}
+	s.manifestProgress.prune(pending)
 	if len(pending) == 0 {
 		s.intentSchedule.next(nil)
 		return nil
@@ -123,7 +124,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		}
 	}
 	matchingOwners, unknownOwners, conflictingOwners, deferredOwners := 0, 0, 0, 0
-	budget := streamManifestBudget{Bytes: 64 << 20, Files: 1024}
+	budget := streamManifestBudget{Bytes: streamManifestSweepBytes, Files: streamManifestSweepFiles}
 	auditCtx, auditCancel := context.WithTimeout(ctx, time.Second)
 	defer auditCancel()
 	unresolved, referencedMissing, otherSHAMissing, softDeletedMissing, incompleteAudit := 0, 0, 0, 0, false
@@ -187,10 +188,13 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		// content verification before its pending intent can be settled.
 		ownerState := "unknown"
 		if !missing && (!settled || len(owners[digest]) > 0) {
-			ownerState = auditStreamOwner(auditCtx, root, target, owners[digest], &budget)
+			ownerState = auditStreamOwner(auditCtx, root, target, owners[digest], &budget, &s.manifestProgress)
 			if len(owners[digest]) > 0 && ownerState != "matching" {
 				settled = false
 			}
+		}
+		if settled || ownerState != "deferred" {
+			s.manifestProgress.forget(digest)
 		}
 		if err := ctx.Err(); err != nil {
 			return err

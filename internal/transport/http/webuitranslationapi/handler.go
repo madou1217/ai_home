@@ -422,8 +422,7 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 		}
 		filtered := make([]translation.Route, 0, len(routes))
 		for _, route := range routes {
-			// Non-master keys must remain inside the canonical inference admission and
-			// accounting path. Direct adapters do not yet have per-key quota accounting.
+			// Direct providers use server-owned credentials and remain master-only.
 			if route.Provider == "aih-gateway" || client.identity.Master {
 				filtered = append(filtered, route)
 			}
@@ -599,7 +598,6 @@ func (h *Handler) handlePostStream(w http.ResponseWriter, r *http.Request) {
 			CacheExpiresAt: result.CacheExpiresAt,
 			Route:          result.Route,
 			Text:           finalText,
-			Usage:          result.Usage,
 			ElapsedMS:      elapsedMS,
 		})
 		return

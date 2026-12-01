@@ -103,9 +103,8 @@ func collectTranslationBindings(ctx context.Context, projection appplugins.Proje
 }
 
 type translationPluginResult struct {
-	Done  bool                      `json:"done,omitempty"`
-	Text  string                    `json:"text"`
-	Usage *translation.UsageSummary `json:"usage,omitempty"`
+	Done  bool   `json:"done,omitempty"`
+	Text  string `json:"text"`
 	Error *struct {
 		Code      string `json:"code"`
 		Status    int    `json:"status"`
@@ -148,7 +147,7 @@ func decodeTranslationResult(raw json.RawMessage, stream bool) translation.RunRe
 	if strings.TrimSpace(result.Text) == "" && !(stream && result.Done) {
 		return translationPluginFailure("translation_response_invalid", true)
 	}
-	return translation.RunResult{OK: true, Text: result.Text, Usage: result.Usage}
+	return translation.RunResult{OK: true, Text: result.Text}
 }
 
 // executeTranslationStream uses existing protocol-v2 reverse calls. Each delta is

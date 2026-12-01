@@ -4658,7 +4658,7 @@ export type TranslationStreamEvent =
     provider: string;
   }
   | { type: 'delta'; content: string }
-  | { type: 'done'; text: string; usage: Record<string, unknown> | null; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
+  | { type: 'done'; text: string; elapsedMs: number; route?: TranslationRoutePreference | null; cached?: boolean; cacheExpiresAt?: number }
   | {
     type: 'error';
     code: string;

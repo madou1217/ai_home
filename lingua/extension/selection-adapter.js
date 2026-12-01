@@ -26,7 +26,7 @@
      }else if(m.type==='done'){
       const output=String(m.text||'');
       if(!output.trim()){fail('服务没有返回完整译文');endPort();return;}
-      state.output=output;state.status='done';state.message=m.cached?'缓存命中 · 无新增 Token':'';endPort();
+      state.output=output;state.status='done';state.message=m.cached?'缓存命中':'';endPort();
       if(config.selectionCopy)void navigator.clipboard.writeText(output).catch(()=>{if(!closed&&state.revision===revision){state.message='自动复制失败，请手动复制';refresh();}});
      }else if(m.type==='error'){fail(m.message||'翻译未完成');endPort();}
      refresh();

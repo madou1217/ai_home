@@ -160,7 +160,6 @@ func (e *Executor) Execute(ctx context.Context, request TranslationRequest, emit
 			}
 			terminal = true
 			result.OK = true
-			result.Usage = event.Usage
 			result.Cached = event.Cached
 			result.CacheExpiresAt = event.CacheExpiresAt
 			if event.Text != "" {

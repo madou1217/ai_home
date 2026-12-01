@@ -239,10 +239,10 @@ func (s *Service) execute(op *operation) {
 					s.emit(op, map[string]any{"type": "error", "code": "translation_final_mismatch", "message": "完整译文与已接收内容不一致，请重试"})
 					return
 				}
-				s.emit(op, map[string]any{"type": "done", "text": final, "usage": result.Usage})
+				s.emit(op, map[string]any{"type": "done", "text": final})
 				return
 			}
-			s.emit(op, map[string]any{"type": "done", "usage": result.Usage})
+			s.emit(op, map[string]any{"type": "done"})
 		}
 	} else if !errorSent {
 		code, message := "translation_failed", "翻译失败"

@@ -97,7 +97,7 @@
         if(id!==translationId||controller.signal.aborted)return;
         if(event.type==='start'){actualFrom=displayCode(event.from);actualTo=displayCode(event.to);resultNote=req.operation==='batch'?'正在等待完整译文…':'正在生成…';repaint();}
         else if(event.type==='delta'){out+=String(event.content||'');repaint();}
-        else if(event.type==='done'){completed=true;out=String(event.text||out);resultNote=event.cached?'缓存命中 · 无新增 Token':'翻译完成';}
+        else if(event.type==='done'){completed=true;out=String(event.text||out);resultNote=event.cached?'缓存命中':'翻译完成';}
         else if(event.type==='error'){out=String(event.partialText||out);streamError=event.message||'翻译失败';}
       });
       if(id!==translationId)return;

@@ -1063,8 +1063,7 @@ export default function TranslationWorkspace() {
                   </span>
                 ) : null}
                 {stream.state.firstDeltaMs !== null && <span className={styles.paneHint}>首段 {(stream.state.firstDeltaMs/1000).toFixed(2)}s</span>}
-                {stream.state.status === 'done' && stream.state.cached && <span className={styles.paneHint}>缓存命中 · 0 新增 Token</span>}
-                {stream.state.status === 'done' && typeof stream.state.usage?.total_tokens === 'number' && <span className={styles.paneHint}>{stream.state.usage.total_tokens.toLocaleString()} Token</span>}
+                {stream.state.status === 'done' && stream.state.cached && <span className={styles.paneHint}>缓存命中</span>}
                 {stream.state.status === 'done' && stream.state.elapsedMs ? (
                   <span className={styles.paneHint}>
                     {(stream.state.elapsedMs / 1000).toFixed(1)}s

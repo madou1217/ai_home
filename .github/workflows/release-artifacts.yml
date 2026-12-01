@@ -47,8 +47,11 @@ jobs:
       - name: Build native launcher
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjson-glib-dev libgdk-pixbuf-2.0-dev libx11-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjson-glib-dev libgdk-pixbuf-2.0-dev libx11-dev bubblewrap xdg-dbus-proxy apparmor apparmor-profiles xvfb xauth dbus-x11
           node scripts/package/launcher-native.js ${{ matrix.target }}
+      - name: Prepare Linux WebKit sandbox
+        run: |
+          CGO_ENABLED=0 go run ./scripts/package/linux-launcher-sandbox
       - name: Verify dependency and prebuilt launcher regression tests
         run: |
           go test ./internal/runtime/launcherd ./internal/runtime/distributioninstall
@@ -228,8 +231,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "${RELEASE_TAG}" >/dev/null 2>&1 \
-            || gh release create "${RELEASE_TAG}" --title "${RELEASE_TAG}" --notes "AI Home ${RELEASE_TAG}"
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            release_args=(--title "${RELEASE_TAG}" --notes "AI Home ${RELEASE_TAG}")
+            if [[ "${RELEASE_TAG}" == *-* ]]; then release_args+=(--prerelease); fi
+            gh release create "${RELEASE_TAG}" "${release_args[@]}"
+          fi
           gh release upload "${RELEASE_TAG}" \
             dist/release/*.run \
             dist/release/*.exe \

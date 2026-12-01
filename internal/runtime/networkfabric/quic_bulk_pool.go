@@ -25,6 +25,7 @@ type bulkMuxEntry struct {
 	active         bool
 	streams        int
 	idleChallenges int
+	idleLifetime   int
 	created        time.Time
 }
 type QUICBulkPool struct {
@@ -57,7 +58,7 @@ func (p *QUICBulkPool) Finish(success bool) {
 	}
 	p.closed = true
 	for c, e := range p.entries {
-		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && e.streams <= maxBulkMuxStreams-bulkCacheReserveStreams-1 {
+		if success && p.cache != nil && c.Transport == "quic-mux-shared" && !e.active && supportsBulkHealth(e.conn) && bulkEntryAdmissible(e) {
 			p.cache.put(c, e)
 		} else {
 			_ = e.conn.CloseWithError(0, "")
@@ -124,8 +125,9 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		if c.Transport == "quic-mux-shared" {
 			entry = p.cache.take(c, trust.Epoch)
 			if entry != nil {
-				// Reserve a control stream in addition to the next maximum task.
-				if !supportsBulkHealth(entry.conn) || entry.streams > maxBulkMuxStreams-bulkCacheReserveStreams-1 {
+				// Reserve business, idle-control and reuse-control streams for
+				// the next maximum task before accepting exclusive handoff.
+				if !supportsBulkHealth(entry.conn) || !bulkEntryAdmissible(entry) {
 					_ = entry.conn.CloseWithError(0, "")
 					entry = nil
 				} else {
@@ -133,6 +135,9 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 						_ = entry.conn.CloseWithError(0, "")
 						return nil, none, e
 					}
+					// Idle challenge accounting is per task and restarts on a
+					// successful borrow. The lifetime counter is separate.
+					entry.idleChallenges = 0
 					p.reused++
 				}
 			}
@@ -219,6 +224,8 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 	previousHealth := false
 	idleCount := 0
 	var lastIdle time.Time
+	sharedIdleCount := 0
+	var lastSharedIdle time.Time
 	for i := 0; i < maxBulkMuxStreams; i++ {
 		// Recheck the pinned outer trust while idle, not only after the next
 		// stream arrives. A revoked peer must not hold an idle worker slot.
@@ -253,14 +260,19 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 				return
 			}
 			kind = tag[0]
-			if kind != bulkStreamData && kind != bulkStreamHealth {
-				return
-			}
-			if kind == bulkStreamHealth {
+			switch kind {
+			case bulkStreamData:
+			case bulkStreamHealth:
 				if i == 0 {
 					return
 				}
-				if supportsBulkIdle(conn) {
+				if supportsBulkSharedIdle(conn) {
+					// At most one reuse challenge between business streams. Idle
+					// controls are tracked separately and never reset this flag.
+					if previousHealth {
+						return
+					}
+				} else if supportsBulkIdle(conn) {
 					if idleCount >= maxQUICIdleChallenges || (previousHealth && time.Since(lastIdle) < 8*time.Second) {
 						return
 					}
@@ -269,16 +281,34 @@ func (m *Manager) serveBulkMux(ctx context.Context, conn *quic.Conn, handle func
 				} else if previousHealth {
 					return
 				}
+			case bulkStreamSharedIdle:
+				// Only the combined protocol may carry idle controls, and never
+				// before the first business stream.
+				if !supportsBulkSharedIdle(conn) || i == 0 {
+					return
+				}
+				now := time.Now()
+				if sharedIdleCount >= maxQUICSharedIdleLifetime || (!lastSharedIdle.IsZero() && now.Sub(lastSharedIdle) < bulkSharedIdleInterval) {
+					return
+				}
+				sharedIdleCount++
+				lastSharedIdle = now
+			default:
+				return
 			}
 		}
 		selected := handle
-		if kind == bulkStreamHealth {
+		if kind == bulkStreamHealth || kind == bulkStreamSharedIdle {
 			selected = serveBulkHealthChallenge
 		}
 		if !m.serveBulkMuxStream(ctx, conn, stream, peer, epoch, selected) {
 			return
 		}
-		previousHealth = kind == bulkStreamHealth
+		// Idle controls do not change the reuse flag, so an immediate borrow is
+		// legal after a task-local idle challenge.
+		if kind != bulkStreamSharedIdle {
+			previousHealth = kind == bulkStreamHealth
+		}
 	}
 }
 func (m *Manager) serveBulkMuxStream(ctx context.Context, conn *quic.Conn, stream *quic.Stream, peer network.NodeID, epoch uint64, handle func(context.Context, *Channel) error) bool {

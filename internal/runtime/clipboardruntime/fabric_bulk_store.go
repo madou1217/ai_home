@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	n "github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/diskspace"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
@@ -20,18 +21,22 @@ import (
 )
 
 const bulkRetention = 15 * time.Minute
+const bulkTrustLookupTimeout = time.Second
 
 // The caller owns the exclusive Fabric identity-directory lease for the full
 // lifetime of this database. Plaintext chunks are local private cache data.
+// trust reads current persisted peer trust for admission and reclamation; it
+// is bounded per call, never consults manager state, and nil fails closed.
 type BulkReceiver struct {
 	db       *sql.DB
 	root     string
 	maxBytes int
 	minFree  int64
+	trust    func(context.Context, n.NodeID) (n.TrustRecord, error)
 }
 
-func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree int64) (*BulkReceiver, error) {
-	if maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes || minFree < DefaultBulkMinFreeBytes {
+func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree int64, trust func(context.Context, n.NodeID) (n.TrustRecord, error)) (*BulkReceiver, error) {
+	if maxBytes < DefaultBulkMaxBytes || maxBytes > MaxBulkBytes || minFree < DefaultBulkMinFreeBytes || trust == nil {
 		return nil, clipboard.ErrInvalidInput
 	}
 	// Two incomplete packages plus metadata and page overhead. Journal and
@@ -118,7 +123,7 @@ func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree in
 	if e != nil {
 		return nil, e
 	}
-	r := &BulkReceiver{db: db, root: root, maxBytes: maxBytes, minFree: minFree}
+	r := &BulkReceiver{db: db, root: root, maxBytes: maxBytes, minFree: minFree, trust: trust}
 	if e = r.prune(ctx); e != nil {
 		return nil, e
 	}
@@ -126,9 +131,130 @@ func OpenBulkReceiver(ctx context.Context, root string, maxBytes int, minFree in
 	return r, nil
 }
 func (r *BulkReceiver) Close() error { return r.db.Close() }
+
+// prune is the startup and periodic sweep: expiry and stale incomplete receipt
+// reclamation share one transaction so a reclaimed slot is observable at once.
 func (r *BulkReceiver) prune(ctx context.Context) error {
-	_, e := r.db.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE updated < ?", time.Now().Add(-bulkRetention).UnixMilli())
-	return e
+	tx, e := r.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE updated < ?", time.Now().Add(-bulkRetention).UnixMilli()); e != nil {
+		return e
+	}
+	if e = r.reconcileIncomplete(ctx, tx); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// reconcileIncomplete reclaims incomplete receipts whose persisted epoch is no
+// longer the peer's current authorized channel. Only complete=0 rows are ever
+// selected or deleted, so completed receipts and published history survive.
+// The persisted epoch is the cached admission epoch: a higher current epoch, or
+// the same epoch without trusted Fabric bulk scope, means the old channel can
+// no longer resume that receipt. A regression (current epoch below the cached
+// one) is an inconsistency, not a revocation. The distinct rows are closed
+// before any trust lookup or delete, and storage failures or invalid records
+// return an error rather than being read as revocation.
+func (r *BulkReceiver) reconcileIncomplete(ctx context.Context, tx *sql.Tx) error {
+	if r.trust == nil {
+		return n.ErrTrust
+	}
+	type peerEpoch struct {
+		peer  n.NodeID
+		epoch uint64
+	}
+	// Admission permits at most two incomplete packages, hence at most two
+	// distinct (peer, epoch) pairs. Reject unexpected extra pairs rather than
+	// silently ignoring them.
+	rows, e := tx.QueryContext(ctx, "SELECT DISTINCT peer,epoch FROM bulk_jobs WHERE complete=0 LIMIT 3")
+	if e != nil {
+		return e
+	}
+	var jobs []peerEpoch
+	for rows.Next() {
+		var peer string
+		var epoch uint64
+		if e = rows.Scan(&peer, &epoch); e != nil {
+			rows.Close()
+			return e
+		}
+		jobs = append(jobs, peerEpoch{peer: n.NodeID(peer), epoch: epoch})
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if len(jobs) > 2 {
+		return nf.ErrCapacity
+	}
+	for _, job := range jobs {
+		record, e := r.readReceiptTrust(ctx, job.peer)
+		if e != nil {
+			return e
+		}
+		switch {
+		case record.Epoch < job.epoch:
+			return n.ErrEpoch
+		case record.Epoch > job.epoch:
+			// The cached channel epoch was superseded.
+		case record.State != n.Trusted || !record.AllowedServices[FabricBulkService]:
+			// Same epoch no longer authorizes Fabric bulk.
+		default:
+			continue
+		}
+		if _, e = tx.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE peer=? AND epoch=? AND complete=0", string(job.peer), job.epoch); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// readReceiptTrust treats an unavailable or invalid record as an error, never
+// as evidence for deleting a receipt.
+func (r *BulkReceiver) readReceiptTrust(ctx context.Context, peer n.NodeID) (n.TrustRecord, error) {
+	if r.trust == nil {
+		return n.TrustRecord{}, n.ErrTrust
+	}
+	life, cancel := context.WithTimeout(ctx, bulkTrustLookupTimeout)
+	defer cancel()
+	record, e := r.trust(life, peer)
+	if e != nil {
+		return n.TrustRecord{}, e
+	}
+	if e = life.Err(); e != nil {
+		return n.TrustRecord{}, e
+	}
+	if e = n.ValidateTrustRecord(record); e != nil {
+		return n.TrustRecord{}, e
+	}
+	if record.Node != peer {
+		return n.TrustRecord{}, n.ErrIdentity
+	}
+	return record, nil
+}
+
+// authorize checks the channel's pinned peer, epoch and scope against current
+// persisted trust before a receipt is created or extended. Ordinary disconnects
+// on the current trusted epoch keep their partial receipt and may resume.
+func (r *BulkReceiver) authorize(ctx context.Context, peer n.NodeID, epoch uint64) error {
+	record, e := r.readReceiptTrust(ctx, peer)
+	if e != nil {
+		return e
+	}
+	if record.Epoch != epoch {
+		return n.ErrEpoch
+	}
+	if record.State != n.Trusted {
+		return n.ErrTrust
+	}
+	if !record.AllowedServices[FabricBulkService] {
+		return n.ErrService
+	}
+	return nil
 }
 func (r *BulkReceiver) RunCleanup(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
@@ -149,6 +275,12 @@ func (r *BulkReceiver) preflight(ctx context.Context, k bulkKey, h bulkHeader) (
 	}
 	defer tx.Rollback()
 	if _, e = tx.ExecContext(ctx, "DELETE FROM bulk_jobs WHERE updated < ?", time.Now().Add(-bulkRetention).UnixMilli()); e != nil {
+		return bulkReceipt{}, e
+	}
+	if e = r.reconcileIncomplete(ctx, tx); e != nil {
+		return bulkReceipt{}, e
+	}
+	if e = r.authorize(ctx, k.Peer, k.Epoch); e != nil {
 		return bulkReceipt{}, e
 	}
 	ack, e := bulkPreflight(ctx, tx, k, h)
@@ -213,6 +345,15 @@ func (r *BulkReceiver) store(ctx context.Context, s *clipboard.Service, k bulkKe
 		return bulkReceipt{}, e
 	}
 	defer tx.Rollback()
+	// Reclaim stale incomplete slots first, then prove the current channel is
+	// still the peer's authorized epoch before any write. A revoked old channel
+	// can therefore neither recreate nor extend a reclaimed receipt.
+	if e = r.reconcileIncomplete(ctx, tx); e != nil {
+		return bulkReceipt{}, e
+	}
+	if e = r.authorize(ctx, k.Peer, k.Epoch); e != nil {
+		return bulkReceipt{}, e
+	}
 	ack, e := bulkPreflight(ctx, tx, k, h)
 	if e != nil || !ack.Need {
 		return ack, e

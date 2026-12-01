@@ -34,11 +34,14 @@ const bulkMuxALPN = "aih-fabric-quic-clipboard-bulk-mux/1"
 const bulkMuxHealthALPN = "aih-fabric-quic-clipboard-bulk-mux-health/1"
 const bulkMuxIdleALPN = "aih-fabric-quic-clipboard-bulk-mux-idle/1"
 
-// Only shared clients advertise the health-capable protocol. Negotiation
-// with an older server preserves ordinary bulk transfer, not idle reuse.
+// The combined protocol adds task-local idle maintenance on top of reuse
+// authentication. Only shared clients offer it; older servers negotiate one of
+// the remaining protocols and preserve ordinary bulk transfer without idle.
+const bulkMuxSharedIdleALPN = "aih-fabric-quic-clipboard-bulk-mux-shared-idle/1"
+
 func (m *Manager) quicTLSBulkShared(ctx context.Context, target network.NodeID) *tls.Config {
 	cfg := m.quicTLSConfig(ctx, target, false, ClipboardBulkService, true)
-	cfg.NextProtos = []string{bulkMuxHealthALPN, bulkMuxALPN}
+	cfg.NextProtos = []string{bulkMuxSharedIdleALPN, bulkMuxHealthALPN, bulkMuxALPN}
 	return cfg
 }
 
@@ -56,7 +59,7 @@ func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, serv
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{m.cert}, NextProtos: []string{alpn}, SessionTicketsDisabled: true}
 	if server && service == ClipboardBulkService {
-		cfg.NextProtos = []string{bulkMuxIdleALPN, bulkMuxHealthALPN, bulkMuxALPN, alpn}
+		cfg.NextProtos = []string{bulkMuxSharedIdleALPN, bulkMuxIdleALPN, bulkMuxHealthALPN, bulkMuxALPN, alpn}
 	}
 
 	if server {
@@ -65,7 +68,8 @@ func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, serv
 		cfg.InsecureSkipVerify = true
 	}
 	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		bulkMuxOK := service == ClipboardBulkService && ((server && (cs.NegotiatedProtocol == bulkMuxALPN || cs.NegotiatedProtocol == bulkMuxHealthALPN || cs.NegotiatedProtocol == bulkMuxIdleALPN)) || (mux && (cs.NegotiatedProtocol == bulkMuxHealthALPN || cs.NegotiatedProtocol == bulkMuxIdleALPN)))
+		bulkMuxProto := cs.NegotiatedProtocol == bulkMuxALPN || cs.NegotiatedProtocol == bulkMuxHealthALPN || cs.NegotiatedProtocol == bulkMuxIdleALPN || cs.NegotiatedProtocol == bulkMuxSharedIdleALPN
+		bulkMuxOK := service == ClipboardBulkService && ((server && bulkMuxProto) || (mux && (cs.NegotiatedProtocol == bulkMuxHealthALPN || cs.NegotiatedProtocol == bulkMuxIdleALPN || cs.NegotiatedProtocol == bulkMuxSharedIdleALPN)))
 		if (cs.NegotiatedProtocol != alpn && !bulkMuxOK) || len(cs.PeerCertificates) != 1 {
 			return network.ErrIdentity
 		}

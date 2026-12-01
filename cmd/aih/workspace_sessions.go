@@ -27,6 +27,7 @@ type workspaceSession struct {
 	UpdatedAt       int64  `json:"updatedAt"`
 	Native          bool   `json:"native,omitempty"`
 	StateDir        string `json:"stateDir,omitempty"`
+	WSLDistribution string `json:"wslDistribution,omitempty"`
 }
 
 type workspaceSessionFile struct {
@@ -69,6 +70,9 @@ func (store *workspaceSessionStore) Find(profileID, endpoint, root string) (work
 	return store.FindMode(profileID, endpoint, root, false, "")
 }
 func (store *workspaceSessionStore) FindMode(profileID, endpoint, root string, native bool, state string) (workspaceSession, bool) {
+	return store.FindModeWSL(profileID, endpoint, root, native, state, "")
+}
+func (store *workspaceSessionStore) FindModeWSL(profileID, endpoint, root string, native bool, state, wslDistribution string) (workspaceSession, bool) {
 	if store == nil {
 		return workspaceSession{}, false
 	}
@@ -78,7 +82,7 @@ func (store *workspaceSessionStore) FindMode(profileID, endpoint, root string, n
 		if session.ServerProfileID == strings.TrimSpace(profileID) &&
 			equalWorkspaceEndpoint(session.Endpoint, endpoint) &&
 			session.Root == strings.TrimSpace(root) && session.Native == native && session.StateDir == state &&
-			session.Token != "" {
+			(wslDistribution == "" || session.WSLDistribution == wslDistribution) && session.Token != "" {
 			return session, true
 		}
 	}
@@ -106,7 +110,7 @@ func (store *workspaceSessionStore) Save(session workspaceSession) error {
 	for _, existing := range store.sessions {
 		if existing.ServerProfileID == session.ServerProfileID &&
 			equalWorkspaceEndpoint(existing.Endpoint, session.Endpoint) &&
-			existing.Root == session.Root && existing.Native == session.Native && existing.StateDir == session.StateDir {
+			existing.Root == session.Root && existing.Native == session.Native && existing.StateDir == session.StateDir && existing.WSLDistribution == session.WSLDistribution {
 			continue
 		}
 		next = append(next, existing)

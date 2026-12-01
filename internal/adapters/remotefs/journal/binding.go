@@ -17,12 +17,13 @@ import (
 // BindingSnapshot reads existing logical state without schema migration or
 // creating a database. SQLite may maintain WAL/SHM sidecars for a read view.
 type BindingSnapshot struct {
-	Workspace  string `json:"workspace"`
-	Authority  string `json:"authority"`
-	Version    int    `json:"version"`
-	Instance   string `json:"instance,omitempty"`
-	Operations int64  `json:"operations"`
-	Unresolved int64  `json:"unresolved"`
+	Workspace       string `json:"workspace"`
+	Authority       string `json:"authority"`
+	Version         int    `json:"version"`
+	Instance        string `json:"instance,omitempty"`
+	Operations      int64  `json:"operations"`
+	Unresolved      int64  `json:"unresolved"`
+	UnclosedWriters int64  `json:"unclosedWriters,omitempty"`
 }
 
 func InspectBinding(ctx context.Context, dir string) (BindingSnapshot, error) {
@@ -61,7 +62,7 @@ func InspectBinding(ctx context.Context, dir string) (BindingSnapshot, error) {
 	if err = tx.QueryRowContext(ctx, "SELECT workspace,authority,version FROM journal_scope WHERE singleton=1").Scan(&out.Workspace, &out.Authority, &out.Version); err != nil {
 		return out, err
 	}
-	if (out.Version != 1 && out.Version != 2) || out.Workspace == "" || out.Authority == "" {
+	if (out.Version != 1 && out.Version != 2 && out.Version != 3) || out.Workspace == "" || out.Authority == "" {
 		return out, ErrScopeConflict
 	}
 	var present int
@@ -100,6 +101,11 @@ func InspectBinding(ctx context.Context, dir string) (BindingSnapshot, error) {
 	}
 	if err = tx.QueryRowContext(ctx, query).Scan(&out.Unresolved); err != nil {
 		return out, err
+	}
+	if out.Version == 3 {
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM writer_guards WHERE acknowledged_ns IS NULL").Scan(&out.UnclosedWriters); err != nil {
+			return out, err
+		}
 	}
 	return out, tx.Commit()
 }

@@ -26,7 +26,13 @@ func run() error {
 	endpoint := flag.String("endpoint", "http://127.0.0.1:8080", "local Server endpoint")
 	workspace := flag.String("workspace", "", "enrolled workspace ID")
 	mountpoint := flag.String("mount", "", "existing empty mount directory")
+	broker := flag.String("broker", "", "private WSL authority broker endpoint")
+	brokerPin := flag.String("broker-pin", "", "pinned ephemeral WSL broker certificate digest")
+	execution := flag.Bool("execution", false, "mount the authority view executable for a mandatory Bubblewrap sandbox")
 	flag.Parse()
+	if *broker != "" {
+		return runBrokerMount(*broker, *brokerPin, *workspace, *mountpoint, *execution)
+	}
 	u, err := url.Parse(*endpoint)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil {
 		return errors.New("phase 2 helper requires a loopback HTTP endpoint")

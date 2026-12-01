@@ -16,6 +16,7 @@ import (
 )
 
 type remoteExecPlane struct {
+	connectorID  string
 	rootIdentity string
 	mu           sync.Mutex
 	log          *journal.Journal
@@ -24,7 +25,10 @@ type remoteExecPlane struct {
 	closed       bool
 }
 
-func newRemoteExecPlane(ctx context.Context, privateDir, workspace, rootIdentity string, jobs *jobManager, approvals *approvalManager) (*remoteExecPlane, error) {
+func newRemoteExecPlane(ctx context.Context, privateDir, workspace, connectorID, rootIdentity string, jobs *jobManager, approvals *approvalManager) (*remoteExecPlane, error) {
+	if strings.TrimSpace(connectorID) == "" || rootIdentity == "" {
+		return nil, errors.New("connector and root identity required for remote execution")
+	}
 	dir := filepath.Join(privateDir, "exec-intents")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
@@ -33,7 +37,7 @@ func newRemoteExecPlane(ctx context.Context, privateDir, workspace, rootIdentity
 	if err != nil {
 		return nil, err
 	}
-	return &remoteExecPlane{rootIdentity: rootIdentity, log: log, jobs: jobs, approvals: approvals}, nil
+	return &remoteExecPlane{connectorID: connectorID, rootIdentity: rootIdentity, log: log, jobs: jobs, approvals: approvals}, nil
 }
 func (e *remoteExecPlane) Close() {
 	e.mu.Lock()
@@ -45,7 +49,7 @@ func (e *remoteExecPlane) Close() {
 }
 func validateExec(r p.RemoteExecStartRequest) error {
 	id, err := uuid.Parse(r.ID)
-	if err != nil || id == uuid.Nil || id.String() != r.ID || r.Executable == "" || r.Executable == "." || r.Executable == ".." || strings.ContainsAny(r.Executable, "/\\\x00") || len(r.Executable) > 256 || len(r.Args) > 256 || r.Cwd == "" || len(r.Cwd) > 4096 {
+	if err != nil || id == uuid.Nil || id.String() != r.ID || r.Executable == "" || r.Executable == "." || r.Executable == ".." || strings.ContainsAny(r.Executable, "/\\\x00") || len(r.Executable) > 256 || len(r.Args) > 256 || r.Cwd == "" || len(r.Cwd) > 4096 || len(r.ConnectorID) > 256 || len(r.RootIdentity) > 256 || ((r.ConnectorID == "") != (r.RootIdentity == "")) {
 		return p.NewProtocolError(p.CodeInvalidPayload, "invalid structured command")
 	}
 	size := len(r.Executable)
@@ -99,6 +103,12 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if r.AuthorityJournal != "" && r.AuthorityJournal != e.log.Instance() {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "execution authority journal identity differs")
 	}
+	if r.AuthorityJournal != "" && r.ConnectorID == "" {
+		return out, p.NewProtocolError(p.CodeInvalidPayload, "owned execution requires connector and root identity")
+	}
+	if err := e.validateAuthorityScope(r); err != nil {
+		return out, err
+	}
 	approval := r.ApprovalID
 	r.ApprovalID = ""
 	// The approval binds every field, including request ID and timeout.
@@ -143,6 +153,19 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return out, p.NewProtocolError(p.CodeInternal, "job spool identity unavailable")
 	}
+	// Mapping and executable resolution do not dispatch a guest command.
+	// Complete these before consuming approval or recording a launch intent,
+	// so an ordinary preflight rejection cannot occupy an unresolved slot.
+	meta := jobMeta{ID: jobID, LaunchID: r.ID, Executable: r.Executable, Args: r.Args, Cwd: cwd, TimeoutMS: r.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
+	if e.jobs.isolationIdentity != "" {
+		meta.IsolationRoot = e.jobs.files.sandbox.root
+		meta.IsolationIdentity = e.jobs.isolationIdentity
+	}
+	if e.jobs.wsl != nil {
+		if err = e.jobs.prepareWSLMeta(ctx, &meta, cwd); err != nil {
+			return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "WSL execution preflight rejected the command")
+		}
+	}
 	if err = e.approvals.Require("RemoteExec argv: "+string(raw), r.Cwd, approval); err != nil {
 		return out, err
 	}
@@ -156,7 +179,7 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if !d.Execute {
 		return replayExec(d.Outcome)
 	}
-	out, err = e.jobs.startStructuredLocked(jobID, r, cwd)
+	out, err = e.jobs.startStructuredLocked(meta)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err != nil {
@@ -172,8 +195,9 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 }
 
 // startStructuredLocked requires admissionMu and a successful preflight.
-func (manager *jobManager) startStructuredLocked(id string, r p.RemoteExecStartRequest, cwd string) (p.StartJobResult, error) {
+func (manager *jobManager) startStructuredLocked(meta jobMeta) (p.StartJobResult, error) {
 	var out p.StartJobResult
+	id, cwd := meta.ID, meta.Cwd
 	if !validJobID(id) {
 		return out, errors.New("invalid job id")
 	}
@@ -183,11 +207,6 @@ func (manager *jobManager) startStructuredLocked(id string, r p.RemoteExecStartR
 	}
 	if err := journal.ValidatePrivateDirectory(dir); err != nil {
 		return out, err
-	}
-	meta := jobMeta{ID: id, LaunchID: r.ID, Executable: r.Executable, Args: r.Args, Cwd: cwd, TimeoutMS: r.TimeoutMS, CreatedAt: time.Now().UnixMilli()}
-	if manager.isolationIdentity != "" {
-		meta.IsolationRoot = manager.files.sandbox.root
-		meta.IsolationIdentity = manager.isolationIdentity
 	}
 	metaPath := filepath.Join(dir, "meta.json")
 	if err := writeJSONFile(metaPath, meta); err != nil {
@@ -216,5 +235,14 @@ func (e *remoteExecPlane) Identity() (p.RemoteExecIdentity, error) {
 	if e.closed {
 		return p.RemoteExecIdentity{}, p.NewProtocolError(p.CodeConnectorDisconnected, "remote execution closed")
 	}
-	return p.RemoteExecIdentity{Journal: e.log.Instance(), RootIdentity: e.rootIdentity}, nil
+	return p.RemoteExecIdentity{ConnectorID: e.connectorID, Journal: e.log.Instance(), RootIdentity: e.rootIdentity}, nil
+}
+func (e *remoteExecPlane) validateAuthorityScope(r p.RemoteExecStartRequest) error {
+	if r.ConnectorID == "" && r.RootIdentity == "" {
+		return nil // compatibility for the explicit legacy unowned operation
+	}
+	if r.ConnectorID != e.connectorID || r.RootIdentity != e.rootIdentity {
+		return p.NewProtocolError(p.CodeStaleHandle, "remote execution authority identity differs")
+	}
+	return nil
 }

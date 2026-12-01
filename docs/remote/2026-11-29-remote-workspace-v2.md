@@ -1,11 +1,17 @@
 # AIH Remote Workspace V2 — native remote development
 
-Date: 2026-11-29
-Status: phases 1–2 read plane live-verified. Phase 3 experimental writable
-FUSE and phase 4 native watch integrated and live-verified on Mac + AWS.
-Phase 5 explicit structured Mac exec and native AWS AGY file read live-verified.
-Production activation, native AGY write/terminal integration, mount leases,
-cache optimization, and complete failure recovery remain gated.
+Date: 2026-11-29 (rolling implementation record; latest update 2026-12-01)
+Status: phases 1–2 read plane live-verified. Phase 3 durable mutation journal
+and experimental writable FUSE, phase 4 native watch and bounded verified-read
+cache, and phase 5 structured Mac execution are implemented; the documented
+Mac + AWS evidence remains historical acceptance evidence, not a current release
+sign-off. Managed per-mount leases and authenticated reconnect/recovery are now
+implemented in code, including root-identity revalidation and connector-session
+fencing. Latest lease/reconnect changes have not been tested or built by operator
+instruction. Native AGY direct file-read acceptance remains unproven; end-to-end
+AGY write/terminal acceptance, Ubuntu Desktop guest validation, integrated
+regression, 48-hour soak, comparative latency benchmark and production activation
+remain gated.
 
 ## Invariants
 
@@ -31,14 +37,14 @@ cache optimization, and complete failure recovery remain gated.
 
 | Module | Responsibility |
 |---|---|
-| internal/remoteconnector | Versioned wire contracts and capability negotiation |
-| internal/adapters/remotefs | Authority-side confined filesystem primitives |
-| internal/adapters/workspaceconnector | Existing authenticated transport and operation dispatch |
-| internal/adapters/remotefsmount | Linux FUSE requests, handles, cache, errno mapping |
-| RemoteWatch (planned) | Authority change stream and client invalidation |
-| RemoteExec (planned) | Target-aware command invocation, persistent Job and output cursors |
-| internal/adapters/remotefs/journal | Durable intent/outcome and fail-closed admission; operation-specific reconciliation planned |
-| Remote Workspace supervisor (planned) | Mount readiness, lifecycle, admission, AGY launch and doctor |
+| internal/remoteconnector | Versioned wire contracts, capabilities, lease and recovery contracts |
+| internal/adapters/remotefs | Platform-native confined filesystem authority, descriptors and mutations |
+| internal/adapters/workspaceconnector | Authenticated transport, session supervisor, lease admission and operation dispatch |
+| internal/adapters/remotefsmount | Linux FUSE requests, managed leases, descriptor rebinding, watch/cache and errno mapping |
+| RemoteWatch | Bounded authority event stream, generation/cursor recovery and client invalidation |
+| RemoteExec | Target-aware command invocation, owned jobs, approvals and output cursors |
+| internal/adapters/remotefs/journal | Durable mutation intent/outcome, replay protection and fail-closed recovery |
+| Remote Workspace supervisor | Connector reconnect, authority lifetime, mount readiness, Harness launch and lifecycle |
 
 ## Phase 1 — implemented read plane
 
@@ -55,10 +61,11 @@ cache optimization, and complete failure recovery remain gated.
   without backslash or NUL. Arbitrary POSIX filename bytes and mount-specific
   path rules are deferred.
 - Descriptor size/mode/mtime are compared before and after read. These are
-  advisory change signals, not an authoritative revision, snapshot, lease,
-  or protection from all concurrent local writes. Root identity is not pinned
-  across separate RPCs yet; future authority instance must hold a stable root
-  descriptor and validate root replacement.
+  advisory change signals, not an authoritative revision or snapshot, and do
+  not protect against all concurrent local writes. The original Phase-1
+  implementation did not pin root identity across RPCs; the later managed
+  mount lease now binds to the exact root identity and retires on replacement.
+  Neither mechanism provides a filesystem-wide snapshot.
 
 ## Phase 2 — read-only mount (implemented core)
 
@@ -86,9 +93,11 @@ cache optimization, and complete failure recovery remain gated.
   loopback-only diagnostic client, not the production supervisor.
 - Disable splice on this read plane to avoid kernel pipe-size warnings for
   1 MiB frames. The mount remains single logical RPC per read.
-- Open handle admission is bounded at 1024 per Connector session. A crashed
-  mount while the Connector remains online still needs per-mount lease/cleanup
-  before production activation; reconnect closes old session handles.
+- Open handle admission remains bounded at 1024 per Connector session. The
+  later managed per-mount lease implementation adds a separate 16-lease / 256
+  descriptor scope, renewal, explicit close and expiry cleanup; it supersedes
+  the earlier per-mount cleanup gap. Connector-session teardown still closes
+  remaining session descriptors after request workers drain.
 - Mount file-tools integration is not the same as remote exec. Native AGY must
   be validated with an authorized account and no replacement MCP file tools.
 
@@ -221,17 +230,20 @@ read is claimed. Test logs are under .test-artifacts/remote-workspace-v2/
   The first exercise also established that close may correctly return EIO
   after an uncertain write; the harness was adjusted to accept that error.
   Evidence: .test-artifacts/remote-workspace-v2/aws-write-watch-live.log.
-- Missing: per-mount handle leases/expiry, audited operator reconciliation,
-  bounded durable retention, chmod/append/symlink write semantics, process
-  crash injection inside actual mutator, complete safe concurrent namespace
-  policy, and native editor/Git acceptance. No production CLI enables this
+- At the time of this 2026-11-30 evidence entry, per-mount handle
+  leases/expiry were still missing. The 2026-12-01 managed lease sections below
+  supersede that item. Audited operator reconciliation, bounded durable
+  retention, chmod/append/symlink write semantics, process crash injection
+  inside the actual mutator, complete safe concurrent namespace policy, and
+  native editor/Git acceptance remain open. No production CLI enables this
   mount.
 
 ### Remaining mutation implementation
 
 - The newer experimental mount adds writable handles, FUSE callbacks and a
-  separate grant. Per-mount identity/leases, transparent descriptor recovery
-  and production integration are still required.
+  separate grant. Per-mount identity/leases are implemented in code as of
+  2026-12-01; transparent descriptor recovery still requires focused review
+  and acceptance, and production integration remains gated.
 - Same-user local processes can change directories/files between a precheck
   and a syscall; POSIX has no general compare-and-unlink primitive. The
   current checks are not an atomic concurrency guarantee. Namespace operations
@@ -415,8 +427,10 @@ reported as observed.
   and explicit Connector configuration. Normal enrollments are unchanged.
 - Writable mount is not production safe for arbitrary concurrent same-user
   namespace writers. Retention needs audited reconciliation and cleanup;
-  no automatic pruning. Mount leases, durable agent/process restart,
-  full watch/inotify synthesis, and production wiring remain open.
+  no automatic pruning. Managed mount leases are implemented in code but the
+  latest identity-bound reconnect changes remain unverified. Durable
+  agent/process restart, full watch/inotify synthesis, integrated regression,
+  and production wiring remain open.
 - Automatic routing of actual native AGY tool calls and native agent edit
   remain unverified. The ACP composition API and actual Mac terminal host
   are not proof of native agent interception. No OS-level execution sandbox
@@ -2399,3 +2413,658 @@ warning remains mandatory.
 
 References: https://opencode.ai/docs/cli/acp/ and
 https://opencode.ai/docs/config/.
+
+
+### 2026-12-01 — Mount Lease root-identity renewal hardening
+
+The connector-side Mount Lease renewal path now revalidates the pinned
+root identity before extending the TTL. A lease is bound to the enrolled
+directory identity, not just its pathname; if the directory at that path
+is replaced, renewal retires the lease and releases its owned read/write
+descriptors instead of allowing heartbeats to retain stale authority.
+Writable leases also revalidate the independent write authority before
+renewal. Transient/context errors do not silently retire a live lease.
+
+A dedicated `mount_lease_test.go` specification suite has been added
+for idempotent open and scope binding, read/write descriptor ownership,
+close while dispatches are draining, expiry cleanup, root replacement,
+and connector shutdown. Per the current development gate, these tests
+have been authored and formatted but have not yet been executed.
+No functional test, cross-build, deployment, or soak is claimed for
+this increment.
+
+
+### 2026-12-01 — reconnect renewal admission isolation
+
+Lease renewal no longer holds the connector-wide lease mutex while validating
+native read-root and independent write-authority identities. It snapshots the
+immutable lease scope, performs filesystem/writer validation without the global
+admission lock, then rechecks that the same lease is still present, open and
+unexpired before extending its TTL. Concurrent close, expiry, connector shutdown
+or another renewal cannot resurrect a retired lease. This prevents one slow
+volume validation from serializing unrelated mounts' reads, writes and closes.
+This is a source-level change only; no tests/builds have been run.
+
+
+### 2026-12-01 — connector-identity-bound managed mount generation
+
+Managed lease negotiation is now a v2 contract. The Linux managed mount first
+obtains the live non-secret AuthorityView, pins its stable ConnectorID, then
+opens a lease with both that ConnectorID and the exact authority RootIdentity.
+The connector constructs its lease plane with its authenticated ConnectorID and
+rejects an open request from any other connector. The lease response echoes the
+ConnectorID and the mount client verifies it before admitting the mount.
+
+The binding deliberately uses ConnectorID, not SessionID: ordinary reconnects
+of the same enrolled connector may change SessionID and recover through a new
+lease, while a different connector replacing the authority cannot be silently
+adopted even if its root path or filesystem identity happens to collide. Old
+v1 lease peers fail closed; there is no downgrade path. Existing file handles
+still require exact object/version revalidation before rebinding. No tests,
+builds or runtime reconnects have been run for this change.
+
+
+### 2026-12-01 — reconnect failure propagation and native capability minimization
+
+The managed lease client now performs lease-open recovery with the same bounded
+backoff used for proven-not-dispatched/expired admission responses. The lease
+request UUID remains stable across a retry, and concurrent lease-open responses
+are reconciled without allowing an older in-flight response to overwrite a
+newer lease generation. Unused lease responses are explicitly closed.
+
+A terminal connector/root identity mismatch now clears verified-read state,
+retires the current lease when possible, cancels the managed mount lifetime and
+propagates cancellation to NativeWorkspace. This prevents a stale FUSE mount
+from remaining apparently alive while every subsequent request is guaranteed
+to fail. Ordinary transport loss and explicit not-dispatched responses remain
+recoverable; ambiguous writes are still never replayed.
+
+Native HarnessRegistry preflight and adapter APIs now use only journal-owned
+command start/inspect/cancel and the required job/approval operations.
+FeaturePTY adapters use owned admission/cancel, initial status, and
+generation-bound leased I/O. Managed harnesses receive terminal/PTY host
+interfaces, not the raw RPC client, so legacy unowned launch and unleased PTY
+routes are not exposed through NativeWorkspace. The versioned capability
+contract now also carries an optional explicit operation allowlist. New
+experimental write/native enrollment records persist exact mount, owned-exec,
+approval, job and leased-PTY operations; both Hub and Connector enforce the
+intersection. Legacy enrollments with a nil allowlist retain their historical
+coarse-grained behavior, while new experimental grants no longer expose legacy
+direct-file RPCs, unowned execution routes or unleased PTY routes.
+
+Persistent execution and PTY receipts now validate connector/root identity on
+new writes. Older receipts with no request-level identity remain recoverable
+only under their already-persisted enclosing workspace/connector/root/journal
+scope. No tests or builds have been run.
+
+The connector/root-bound owned execution and PTY wire operations are explicitly
+versioned as v2 so an older peer cannot silently ignore the new identity fields.
+Mount lease open/renew/close are also v2. The PTY journal's persisted operation
+key deliberately remains its original v1 value; wire-version changes must not
+invalidate existing durable termination receipts or pending-record filtering.
+
+The server-owned `MountLeaseRequired` policy is carried from the enrollment
+grant into both Hub and Connector session state, but is activated only after the
+connector positively declares `MountLeaseProtocol` v2. Claim and WebSocket
+connect both reject a client that omits this declaration; the server never
+silently downgrades a new native grant to legacy unleased dispatch. For accepted
+grants, the Hub rejects unleased mount RPCs before dispatch, and the authority-
+side lease plane repeats the check. The sole unleased exception is the
+metadata-only `MountLookup(".")` bootstrap used to obtain the root identity for
+lease admission. This also prevents an older connector that merely ignores the
+`mountLease` JSON field from being attached to a lease-required workspace.
+Existing grants without this policy remain in compatibility mode and must be
+re-enrolled before they can start a managed native mount.
+
+### 2026-12-01 — lease retirement and reconnect lifecycle hardening
+
+Lease retirement now has an explicit closing/retiring phase. The global lease
+mutex protects admission and ownership bookkeeping only; native descriptor
+release runs outside it, so a slow volume cannot serialize unrelated workspace
+operations. A failed release remains in the lease's ownership map and is retried
+by the one-second reaper. A lease is removed only after all owned descriptors
+are released or independently confirmed stale. Explicit close waits for an
+already-running retirement and reports unresolved cleanup instead of claiming
+success.
+
+Connector shutdown drains request workers and the reaper before closing the
+lease plane, then resets the writer and read authority. Cleanup errors are
+returned through Serve so reconnect supervision can observe them. Direct
+Connector.Close also retires the lease plane before resetting its backing
+authorities. Expired leases cannot be resurrected by a slow renewal or by a
+duplicate idempotent open that crosses the expiry deadline.
+
+Leases remain intentionally session-scoped and ephemeral. A replacement
+Connector never rebinds old descriptor IDs: the old session retires its lease,
+and the managed mount reacquires a fresh root-bound lease on the new session.
+For ordinary mounted operations, only explicit pre-dispatch rejection and
+lease-expired rejection permit retry; ambiguous transport failures and request
+timeouts are not replayed. Lease open is the deliberate exception: it is
+idempotent by a stable request UUID and may retry after transport loss or
+timeout without replaying a filesystem operation.
+The experimental native operation grant now includes the complete PTY lease
+release lifecycle as well as owned open/inspect/cancel and leased I/O.
+
+Regression specifications were added for failed-release retention/retry,
+slow-close isolation from unrelated lease admission, and the complete PTY
+lease allowlist. They have not been executed; builds and runtime acceptance
+remain deliberately deferred until development is complete.
+
+The final connector lifetime audit also closed a shutdown race: calling
+Connector.Close while Serve is active now closes the transport, lets Serve stop
+admission, cancels and drains its workers, stops the lease reaper, and only then
+runs the shared idempotent cleanup barrier. A pre-Serve close performs the same
+cleanup directly; repeated and concurrent closes cannot reset the write plane
+under active requests. An open handler that returns an allocated descriptor
+alongside an error now records that descriptor under the lease and retires the
+lease, rather than losing an untracked handle.
+
+### 2026-12-01 — reconnect backoff stability threshold
+
+The supervisor no longer resets exponential reconnect backoff immediately after
+a successful handshake. Repeated short-lived sessions now continue increasing
+the bounded backoff; it resets to the minimum only after the authenticated
+Serve session remains stable for at least 30 seconds. This avoids a flapping
+Connector repeatedly hammering the Hub at the minimum interval.
+
+### 2026-12-01 — lease replay window, shutdown cancellation, native close errors
+
+A retired admission request UUID is retained for two lease TTLs (90 seconds)
+within the current connector session. The combined active-lease and receipt
+budget is 4096; admission fails rather than evict an unexpired receipt.
+The mount client rotates its request UUID only on explicit lease-expired
+rejection, preserving the UUID across ambiguous network failures. This
+is bounded replay protection, not a durable cross-session receipt log.
+
+Ordinary admission marks expired leases for retirement without waiting for
+their descriptor close. The periodic reaper joins all its scheduled workers
+before connector cleanup resets backing authorities. Close now cancels the
+Serve context explicitly, including when the request semaphore is full;
+heartbeat and response-write failures cancel that same context. Native calls
+that ignore cancellation can still delay draining; no runtime deadline
+guarantee is claimed.
+
+Unix and Windows write descriptor close failures poison the write gate for
+the lifetime of the current authority. Windows includes errors from closing
+pinned parent handles, and both native mutators aggregate writer-close errors
+during final close. The Go file descriptor is consumed even on Close error;
+the implementation does not retry the underlying OS handle. This in-memory
+fence does not add durable recovery evidence across authority process restart.
+
+Added regression source for late duplicate admission, expiry cleanup
+isolation, and receipt pruning. Formatting and diff whitespace inspection
+only; compilation, tests, deployment and live recovery remain deferred.
+
+### 2026-12-01 — durable writable-descriptor recovery
+
+Mac/Linux and Windows Mutators now persist a private WriterGuard record before
+returning each writable descriptor ID. It records the exact descriptor UUID,
+relative file path, parent identity, file identity and opening time, never
+file contents. A successful native close permits deleting its guard; a native
+close error or uncertain journal commit fences further mutation admission.
+Session reset and authority teardown close their native descriptors first,
+then retire the successfully closed subset in one bounded SQLite transaction.
+Failed descriptors retain their evidence. No consumed native handle is retried.
+
+On authority restart, unacknowledged guards from the previous process block
+new writable descriptors, file mutations, retained restore/purge and journal
+maintenance. Ordinary read access and recovery inspection remain separate.
+The existing operation-intent gate is independent: resolving a writer guard
+does not acknowledge an uncertain mutation or establish write durability.
+
+The first guard insertion upgrades the journal scope to format v3 in the same
+FULL-synchronous transaction. Earlier v1/v2 journals remain readable; older
+binaries refuse a v3 scope. Do not downgrade after the first guard is created.
+A missing guard table in a v3 journal is rejected rather than recreated.
+Binding inspection reports the count of unacknowledged writer records.
+
+The offline CLI now supports recovery writers, writer-ack and writer-audit.
+Stop the connector before taking the exclusive authority lease for recovery.
+The acknowledgement requires the exact descriptor UUID, a fresh metadata
+observation SHA-256, an explicit accept-uncertain flag and an operator note.
+It preserves the original record and review, and never replays a write.
+The observation identifies current path/parent/file metadata; it does not
+hash the entire file or establish that data reached stable storage.
+
+Per-descriptor durable admission adds SQLite commit overhead; session reset
+uses one bounded batch completion to reduce that cost. Performance, Windows
+NTFS execution and actual crash/restart fault injection remain unverified.
+Three Unix regression specifications cover clean close/reset, interrupted
+completion/restart with offline acknowledgement, and injected close failure.
+No tests, builds, deployments or production database migrations were run.
+
+### 2026-12-01 — cross-platform namespace semantics and explicit replacement
+
+The write-status feature set now distinguishes atomic destination exchange
+(Mac/Linux) from NTFS retained staged replacement. The latter can expose
+an absent destination between the retain and publish stages. The protocol
+requires explicit replaceMode=retained-staged on Windows; an unspecified
+legacy or atomic-destination replacement is rejected before side effects.
+Unix rejects requests for the staged mode rather than silently changing
+the requested contract. This is atomic destination publication, not a
+general compare-and-swap guarantee against independent local processes.
+
+The shared Linux FUSE mount selects an advertised replacement mode and
+defaults to atomic destination semantics. Older peers that advertise neither
+feature cannot replace existing destinations through the new mount.
+The native mount owner may explicitly opt into staged semantics with
+--allow-staged-replace; the policy is carried through the native workspace
+context for every harness, not an AGY-specific switch. Explicit atomic
+capability always takes precedence. Existing Windows clients that relied
+on implicit staged replacement need upgrading and explicit opt-in.
+
+Windows native opens no longer request case-insensitive object lookup;
+each opened component is also verified against its kernel-normalized
+handle name (including expansion of short names). A Linux pathname alias
+must not be accepted as a separate directory entry for the same native
+object. A case-only rename may proceed only through exact-name/no-replace
+handling, and native success is subject to final spelling and identity
+checks. Do not report an unverified same-identity rename as success.
+Actual NTFS case-only rename support and per-directory case-sensitive
+behavior are still subject to Windows validation.
+
+Windows namespace retention now requires checked native close and fresh
+retained-object observation before acknowledgement/publication. Directory
+flush handle close errors are propagated. Windows offline recovery checks
+the pinned parent and root again, and file/range observations verify link
+count, fresh metadata and close outcome. Unix namespace ambiguity uses the
+canonical protocol error code.
+
+Regression source covers replacement policy selection and inheritance,
+request validation and NTFS exact-name lookup. No tests, builds or
+deployments were performed. NTFS true atomic overwrite, POSIX-mode/ACL
+mapping, supported symlink semantics and Windows durability primitives
+remain separate gaps. The stricter replacement defaults can affect apps
+that require atomic save on Windows; do not advertise complete compatibility.
+
+### 2026-12-01 — NTFS readonly attribute and explicit creation permission contract
+
+The native Windows writer advertises chmod-ntfs-readonly-v1 separately
+from chmod-posix-v1. Only regular single-link files and exact projected
+0444/0666 modes are admitted. The implementation modifies the readonly
+flag on the pinned handle using FileBasicInfo; it does not rewrite any
+DACL or claim POSIX UID/GID equivalence. Ordinary hidden, system, archive
+and indexing flags are preserved; other special NTFS attributes are
+rejected before mutation. Directory readonly flags do not determine
+directory write permissions. Existing open writable handles are also
+prevented from writing/truncating while their current mode is readonly.
+
+The pathname clear operation uses native attribute rights when a readonly
+file cannot be opened with data-write access. After clearing it must
+reopen the same identity with an exclusive writable handle and flush
+it, flush the pinned parent, and verify the final identity, link count,
+size, mtime, creation time and attribute flags. An unsuccessful post-change
+durability or verification step is ambiguous and retains the journal gate;
+it is never retried or treated as success. A driver that refuses these
+flush primitives remains unsupported.
+
+Windows creation previously inherited parent ACLs for requests that could
+specify private POSIX modes, which cannot guarantee privacy. Now creation
+requires an explicit createPermissionMode=inherit-native-acl contract.
+The managed FUSE mount permits broad native projections (0666/0777)
+by default and common shared project modes (0644/0664/0755/0775) only
+when its trusted owner supplies --allow-native-acl-inherit. The latter
+explicitly accepts inherited ACLs rather than exact POSIX mode enforcement.
+Private or group-only creation such as 0600/0640/0700/0750 remains rejected
+even when the inheritance option is enabled. Unix continues its ordinary
+POSIX create path and rejects the NTFS inheritance contract. Unknown
+legacy permission models fail closed rather than silently inherit ACLs.
+Both replacement and creation semantics are now retained in the journal
+recovery evidence.
+
+This is a deliberate compatibility restriction pending a separate native
+private-creation ACL contract and verified permission projection. Some
+Windows tools and editors requiring private temporary files remain
+unsupported. Actual ACL inheritance and readonly round-trip behavior
+require NTFS acceptance; no full POSIX ACL parity is claimed.
+
+Microsoft API references:
+- https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info
+- https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers
+- https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants
+- https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights
+- https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+
+Atomic Windows replacement still requires a design that preserves the
+displaced object's identity and excludes unsafe competing publication.
+FileRenameInformationEx replacement alone is not a compare-and-swap or
+retention primitive; ReplaceFile is path based. Do not claim either is
+an equivalent of the existing retained Unix exchange. Staged NTFS
+replacement remains explicitly opt-in.
+
+Regression source covers readonly flag preservation, rejection of special
+attributes, an actual NTFS handle/DACL round-trip specification, and
+native ACL creation policy/default/context inheritance. No test, build,
+deployment or database migration was performed.
+
+### 2026-12-01 — native NTFS private creation and WSL authority boundary
+
+The explicit private-native-acl create contract supersedes the preceding
+restriction on 0600 files and 0700 directories. Windows creates the object
+with a protected DACL and current authority SID in the NtCreateFile
+OBJECT_ATTRIBUTES, using FILE_CREATE only. There is no post-creation
+permission repair or permissive intermediate object. The file has one
+current-user full-access ACE; a private directory's ACE has OI/CI
+inheritance. No arbitrary SID or caller-supplied security descriptor
+is accepted through the remote protocol. Native owner, protected DACL,
+ACE count/type/rights/flags and SID are checked through the handle; the
+fresh pathname observation after flush/close must still project the
+requested mode. Other ACLs retain the existing synthetic mode projection
+and native access checks; no general POSIX ACL equivalence is claimed.
+The privacy contract is for nonprivileged access to the object, not
+administrative bypass or independent parent-directory deletion rights.
+Readonly toggles 0400/0600 preserve the verified private DACL; requests
+that cross between private and shared permission shapes are rejected.
+Explicit private creation is negotiated independently of shared-mode
+inheritance; 0640/0750 and arbitrary ACL/chown mapping remain unsupported.
+Existing NTFS metadata handles now request READ_CONTROL; denied security
+descriptor inspection fails closed.
+
+WSL is a distinct deployment topology, not a Windows path conversion
+trick. For a WSL2 project on Linux-native storage, run the Linux Connector
+inside the owning distro, with its private state on the same native
+mount outside the project. Existing Linux command/PTY sandbox admission
+is still required and is not certified by a filesystem preflight. For
+a Windows-hosted project (including one accessed by WSL through /mnt/c
+or another automount), run the Windows NTFS Connector over the native
+Windows path. Do not independently enroll the DrvFS/9P view as a POSIX
+writer, or use a Windows UNC WSL share as a native NTFS authority.
+WSL1 is not certified as a native Linux writer. WSL2 kernel identification
+is based on kernel release hints; custom kernels without these hints
+are classified by the native Linux filesystem checks, not by environment
+variables that a launcher can spoof.
+
+Linux writable admission now requires statx mount identity, a matching
+local ext4/xfs/btrfs filesystem type and magic, and a common mount ID for
+the root and private journal. Other filesystems (including 9P, DrvFS,
+FUSE, overlayfs, SMB and tmpfs) are not admitted under this strict
+initial profile. The mount table is checked for nested/stacked mounts
+and overlapping same-device backing roots in the current mount namespace.
+The guard is rechecked during authority validity checks, not only at
+startup. It does not claim to exclude arbitrary privileged mount races
+or inspect other mount namespaces; postcondition failures remain
+uncertain rather than successful. Local mount table inspection adds
+overhead that must be measured later. Older kernels without STATX_MNT_ID,
+unsupported filesystems and separate Btrfs subvolume mounts for root
+and journal are deliberately rejected pending a separately verified
+profile.
+
+New read-only local diagnostic, independent of Server profile or token:
+  aih workspace storage --root DIR --state-dir PRIVATE_DIR
+The directories must already exist; private state remains outside the
+exported root. It reports runtime, backend, filesystem and Linux mount
+ID. Native connect runs the same diagnostic before saving an enrollment
+receipt or sending an enrollment request; the Mutator independently
+checks again before journal/lease initialization. The new feature
+wsl2-native-linux-filesystem-v1 is advertised through writable status
+only when the runtime/storage checks identify WSL2.
+
+Separate remaining deliverables: WSL distro discovery and lifecycle
+supervision from Windows; native Windows structured execution, sandbox
+and PTY (currently not enabled by native connect); WSL2-as-agent-host
+FUSE/namespace prerequisites and end-to-end launch; Windows retained
+atomic overwrite, general effective ACL mapping and reparse/symlink
+semantics. A successful storage preflight does not certify any of them.
+
+References:
+- https://learn.microsoft.com/en-us/windows/wsl/file-permissions
+- https://learn.microsoft.com/en-us/windows/wsl/interop
+- https://learn.microsoft.com/en-us/windows/wsl/compare-versions
+- https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors-for-new-objects
+- https://learn.microsoft.com/en-us/windows/win32/api/ntdef/ns-ntdef-_object_attributes
+
+Regression source covers private descriptor shape and exclusive native
+creation, mount type/magic allowlist, malformed mountinfo, nested and
+external bind aliases, private vs inherited creation policy. No tests,
+builds, deployments, actual Windows ACL mutations or WSL installations
+were performed in this development round.
+
+### 2026-12-01 — WSL host inventory and sandbox preflight
+
+A Windows-only WSL host discovery package now provides:
+- `aih workspace wsl list`: bounded, read-only `wsl.exe --list --verbose`
+  inventory; UTF-16LE output is decoded and distro names are parsed without
+  assuming English header labels.
+- `aih workspace wsl inspect --distribution NAME [--json]`: explicit
+  read-only guest inspection. It may start a stopped distro, and reports
+  WSL1/WSL2 kernel identity, architecture, unprivileged user namespace
+  availability, trusted root-owned process-group tools, merged-/usr system
+  layout, Bubblewrap path ownership/mode checks, and a real
+  `bwrap --unshare-all` probe.
+- Execution readiness is a strict conjunction: WSL distro version 2,
+  Microsoft WSL2 kernel, user namespaces, root-owned non-group/world-writable
+  `/`, `/usr`, `/usr/bin`, `/usr/bin/bwrap`, and a successful isolation probe.
+  This is only an execution preflight, not an enabled remote-exec capability.
+
+The WSL inventory path uses the Windows system-directory `wsl.exe`, a
+bounded output buffer, command deadlines, hidden-window process creation,
+exact installed-distro matching and no arbitrary shell input. Inspection
+uses a fixed read-only guest script and does not install packages, change
+distro configuration, or terminate a user's distro. If inspection starts
+a stopped distro, the CLI explicitly reports that side effect and leaves
+its lifetime under the user's control.
+
+CLI:
+  aih workspace wsl list
+  aih workspace wsl inspect --distribution Ubuntu --json
+
+The Windows Connector still does not advertise RemoteExec or RemotePTY.
+The next integration is a separate, explicit WSL execution backend that
+uses the Windows Connector as the sole NTFS authority and WSL2+bwrap only
+as a command sandbox. It must map and verify NTFS paths into DrvFS, keep
+the workspace read/write and host home/credentials/network outside the
+sandbox, and persist/confirm Linux process-group termination even if the
+Windows `wsl.exe` bridge disconnects. A WSL process must never be mistaken
+for a Windows Job Object descendant merely because `wsl.exe` itself is in
+a Windows Job Object. No capability is enabled until those lifetime and
+path-boundary guarantees exist.
+
+WSL path preflight can now additionally verify the exact Windows workspace
+and private state directory:
+  aih workspace wsl inspect --distribution Ubuntu --root D:\\Projects\\app --state-dir D:\\aih-state\\app --json
+
+The helper converts each canonical Windows path with the selected distro's
+wslpath, requires the result to be an existing canonical Linux directory,
+requires both paths to be on the same 9p/DrvFS device, and rejects overlap
+between exported root and private state. This is specifically an execution
+view of the Windows NTFS authority. It does not open a Linux write authority
+on DrvFS, and it does not grant command execution yet.
+
+The WSL2 preflight has been tightened for the planned process supervisor:
+the guest must provide trusted root-owned `setsid`, `awk`, `realpath`,
+`stat`, `unshare`, and `readlink` tools. It also accepts only the
+merged-/usr `/bin`, `/sbin`, `/lib`, and optional `/lib64` aliases
+that can be reconstructed safely inside Bubblewrap. `SystemLayoutArgs`
+returns only those verified aliases for the future WSL sandbox command.
+
+### 2026-12-01: WSL guest execution supervisor V3 (development, not enabled)
+
+The initial shell supervisor draft has been replaced by a versioned, private
+ext4 guest controller, embedded in the Windows Go binary as
+internal/runtime/wslhost/supervisor_guest.py. It requires a trusted Python 3
+interpreter with pidfd support and Bubblewrap's JSON status FD and user
+namespace restriction options. The bridge submits bounded JSON via stdin
+rather than shell-concatenating argv. WSL bridge errors no longer include
+command arguments or guest stderr.
+
+The guest creates a durable, single-use admission record under an exclusive
+admission lock, using the full launch UUID and canonical execution
+fingerprint. A detached worker owns the sandbox, drains stdout/stderr
+independently (8 MiB retained per stream, excess drained), and observes
+Bubblewrap's private structured control pipe. Cancellation only writes a
+durable marker; the live worker validates the namespace init's parent,
+PID-namespace identity and process start identity before acquiring a pidfd.
+It signals only the verified live pidfd, not a disk PID or a guessed process
+group. Terminal publication requires the original launcher to be reaped,
+control/output pipes to drain and either the trusted exit receipt or the
+verified namespace cancellation evidence. Missing guest state or a lost
+worker cannot create terminal evidence. The worker does not infer success
+from heartbeat age or Windows bridge lifetime.
+
+The host uses versioned, fingerprint-bound immutable NTFS terminal receipts.
+Runner, watch and cancel reconcile only identical receipts; pre-dispatch
+cancellation is publishable only by the single-use runner before its first
+bridge invocation. Cancellation intent is persisted on NTFS before contacting
+the guest. Output cursors resume from the durable host spool and the caller
+receives terminal state only after both streams reach the sealed byte counts.
+Admission counts unresolved jobs without contacting every historical guest.
+Preflight mapping and executable resolution now precede journal admission.
+Existing non-WSL job-lost semantics are unchanged.
+
+Native command and PTY launch dispatch additionally checks the write plane's
+recovery readiness. This blocks new launches when writer/mutation recovery is
+already required; it does not terminate existing processes or provide a global
+transaction lock across file writes and processes. Cancellation and inspection
+remain available.
+
+**Capability gate:** WSL runtime preflight is intentionally distinct from
+ExecutionBoundaryReady. The latter is false in this revision. A DrvFS bind
+does not establish a safe Windows authority boundary for reparse points,
+hard links or WSL Windows interoperability. The CLI, connector and guest
+launch bridge all reject new WSL remote execution while this boundary is
+unimplemented. The next implementation must provide an authority-mediated
+execution view (reuse the native RemoteFS mount/lease protocol, not a mirror)
+and exclude direct DrvFS/Windows interop access from the command sandbox.
+The WSL PTY implementation is now wired to the same lifetime/authority
+contract (see the 2026-12-01 section below). The WSL guest runtime has not been
+installed, built, or exercised; production readiness remains unproven.
+
+Public interface references:
+- https://manpages.debian.org/unstable/bubblewrap/bwrap.1.en.html
+- https://man7.org/linux/man-pages/man7/pid_namespaces.7.html
+
+Only source edits, gofmt and git diff --check were performed in this
+development pass; no unit/integration tests, cross-compilation or deployment.
+
+
+### 2026-12-01: WSL authority-backed FUSE view (V3, development)
+
+The Windows Connector now starts a per-session WSL mount broker on the WSL
+virtual gateway address. The broker is bound only to that host-side address,
+uses an ephemeral TLS 1.3 certificate pinned by the guest helper, and requires
+a 256-bit bearer delivered over the helper's stdin pipe (never command-line
+arguments). Its RPC allowlist is limited to existing RemoteFS mount operations;
+all calls dispatch through the same Windows mount-lease plane and native NTFS
+authority used by the regular remote mount.
+
+The packaged Linux FUSE helper is built alongside the Windows CLI for the
+matching WSL architecture. Windows verifies its SHA-256, installs it into the
+private ext4 supervisor root using an atomic write, then starts it with the
+per-session broker endpoint. The helper acquires the ordinary writable
+Mount Lease and mounts the existing RemoteFS view. Its mountpoint is unique
+per Connector session and lives on ext4; it is not a DrvFS project mirror.
+
+Bubblewrap now binds this FUSE mountpoint as `/workspace`. DrvFS is retained
+only for validating Windows paths and converting the requested working
+directory to a relative path; it is never bound into the command sandbox.
+The guest verifies the mountinfo filesystem, source workspace ID, read-write
+state, and executable mount flags before starting a command. The FUSE mount
+is executable only for this managed WSL execution path; ordinary mounts remain
+`noexec`.
+
+The Windows authority now rejects regular files with more than one NTFS hard
+link on lookup/open/read as well as on mutation. This deliberately rejects
+even links that may be wholly inside the workspace because Windows cannot
+prove that every alias remains inside the authority root. Reparse points
+remain rejected by the native handle path. The sandbox has no `/mnt`, no `/run/WSL`,
+no Windows interop environment, no network namespace access, and no inherited
+environment; the selected WSL distribution must explicitly set
+`[interop] enabled=false` and be restarted before the capability gate opens.
+
+The WSL supervisor state directory, guest receipt protocol and NTFS receipt
+version are bumped to V3. V2 receipts and state are not reinterpreted. The
+helper waits for the managed FUSE lease-close completion before exiting, so
+the Windows broker is not retired ahead of its lease close request.
+
+**Still outstanding:** packaging/release verification on Windows, validation
+of the actual WSL kernel/FUSE and Bubblewrap combination, and the full
+integration/chaos acceptance. The current pass intentionally did not run tests,
+cross-builds, or deployment. WSL RemoteExec remains gated by the static
+FUSE/interoperability preflight and by successful per-session broker + FUSE
+mount readiness.
+
+### 2026-12-01: WSL interactive PTY (implementation wired, not validated)
+
+The Windows Connector's isolated RemotePTY path is now wired to a dedicated
+WSL2 guest PTY supervisor instead of rejecting the capability or falling back
+to a Windows shell. The Windows host starts `wsl.exe` through the native
+ConPTY/Job Object adapter. A private Python supervisor in the selected WSL2
+distro creates a Linux PTY, attaches the requested command inside Bubblewrap,
+and bridges input, output and window-size changes through the ConPTY stream.
+
+The launch fingerprint binds the terminal UUID, distro, private ext4 state,
+per-session authority FUSE mount, workspace ID, NTFS/DrvFS mapping, authority
+identity, cwd, executable, argv, timeout and initial dimensions. The guest
+revalidates the FUSE mount source and live health receipt before launch and
+while the terminal is active. The sandbox sees the authority FUSE workspace at
+`/workspace`; DrvFS is used only to map the Windows cwd. No local execution
+fallback is permitted.
+
+Termination is deliberately dual-plane: the guest records a fingerprint-bound
+receipt only after the Bubblewrap launcher and PID-namespace init are reaped;
+the Windows side separately waits for the ConPTY `wsl.exe` process family.
+Closing or killing `wsl.exe` alone is never accepted as proof that Linux
+processes exited. Output overflow, loss of the authority mount lease, timeout
+and explicit cancellation stop the guest process family; incomplete output
+remains marked incomplete rather than being reported as a clean exit.
+
+Before a WSL Connector session retires its FUSE helper, the PTY plane cancels
+all WSL terminals, waits for their guest receipts, seals owned-terminal journal
+records and only then closes the mount and broker. If termination cannot be
+confirmed, cleanup refuses to unmount the authority view. The durable PTY
+journal survives connector reconnects and process restarts. Recovery runs before
+any new WSL mount helper is created, even when RemotePTY is disabled for the
+new connection. Every unsealed owned-PTY entry is reconciled by immutable guest
+UUID: the guest PID namespace and any retained Windows ConPTY Job Object must
+both be reaped before the journal is sealed. A pre-dispatch Intent with no guest
+UUID record is atomically reconciled to Rejected; ambiguous/committed records
+with missing or unconfirmed guest state fail closed. The old WSL PTYs are
+intentionally retired with their per-session FUSE lease; a reconnect creates a
+new mount-bound starter. This avoids claiming continuity for a process whose
+authority lease has been retired.
+
+The WSL PTY preflight separately checks Python PTY/termios support, `/dev/ptmx`,
+window-size ioctls and pidfd signalling. RemotePTY is withheld when that probe
+fails, while UUID cancellation/recovery remains available without opening a
+new PTY.
+
+**Validation status:** implementation and host/guest wiring only. No Go tests,
+Windows cross-build, WSL runtime launch, real ConPTY interaction, FUSE/Bubblewrap
+validation, packaging or deployment has been run in this pass. These remain
+explicit acceptance gates; RemotePTY must not be advertised as production-ready
+until the Windows + WSL2 runtime path passes them.
+
+### 2026-12-01 — WSL launch and recovery closure
+
+PTY preparation now sends the sandbox-relative cwd under `/workspace`,
+not the host-side FUSE mount path, and serializes empty argv as an array.
+The fingerprint continues to bind the resolved host-side mount generation.
+Both fingerprint-based cancellation and UUID recovery check the retained
+Windows bridge termination before accepting a guest terminal receipt.
+The host validates the receipt version, explicit proof flags, state, exit
+code and timestamp consistency before accepting termination.
+
+Structured WSL job snapshot/cancellation retain the original mount generation
+from the fingerprint-bound job metadata after connector reconnect. They do
+not replace that generation with the new session mount. All stable authority
+identities remain required and the recorded mount path is validated. New
+launches still use the current session mount. This enables reconciliation,
+not resumption of a process whose original mount was retired.
+
+Source changes formatted; no build, runtime test, deployment or commit in
+this increment. The remaining Windows/WSL acceptance gates remain open.
+
+### WSL authority retirement and receipt hardening (2026-12-01)
+
+- Connector cleanup is serialized and retryable until guest PTY retirement and FUSE helper exit/mountpoint removal are confirmed. The broker and authority stay live through this gate.
+- A dispatched helper retains an owned cleanup handle even if startup/readiness fails. The helper completion notification is reusable across cleanup attempts.
+- Dial propagates cleanup failures; Supervise refuses to reconnect on unresolved retirement, and retries cleanup once after Serve. WSL journal recovery is initialized even when PTY admission is disabled.
+- PTY and structured execution receipts require explicit timestamps and exit codes; structured output receipts also require explicit stream sizes and cursors. Missing numeric values are not silently interpreted as zero.
+- Source development only; cross-platform build, runtime fault injection, and end-to-end acceptance remain outstanding.
+
+### WSL structured-job retirement (2026-12-01)
+
+- Reconcile durable WSL jobs under the execution journal ownership and job admission lock before a new mount is created and before an existing mount is retired. Valid terminal receipts are reused; unresolved spools block admission.
+- Guest cancellation and start share the admission lock. Cancellation before dispatch writes a persistent fingerprint-bound no-launch fence before materializing its terminal spool, with idempotent reconstruction after interruption. Delayed starts cannot bypass the fence.
+- The detached Windows runner reconciles ambiguous Start errors by cancellation, never redispatch. Guest workers publish confirmed failure for pre-launch mount/health rejection; missing worker proof after possible dispatch remains unresolved.
+- Output remains in the guest spool until normal watch/drain; no output is synthesized. Existing malformed spools and guest-worker loss after dispatch remain fail-closed and require further recovery work. No runtime tests executed.

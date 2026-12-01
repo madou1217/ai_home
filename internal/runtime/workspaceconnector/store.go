@@ -139,16 +139,16 @@ func (store *Store) CreateEnrollment(ctx context.Context, label string, ttl time
 }
 
 // CreateExperimentalWriteEnrollment is deliberately not exposed by the
-// production management HTTP API. It is for explicitly isolated integration
-// environments, with no legacy write or remote command grant.
+// production management HTTP API. It grants only the lease-bound mount plane,
+// with no legacy direct-file, write-file or remote command operations.
 func (store *Store) CreateExperimentalWriteEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
-	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountBinaryRead: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true}))
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{MountBinaryRead: true, MountWatch: true, MountWrite: true, MountLeaseProtocol: true, MountLeaseRequired: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Operations: experimentalMountOperations()}))
 }
 
-// CreateExperimentalNativeEnrollment adds separately opted-in command execution
-// to the isolated writable/watch enrollment. No production HTTP route uses it.
+// CreateExperimentalNativeEnrollment is used only by the explicitly enabled
+// native enrollment option. The default enrollment path retains legacy grants.
 func (store *Store) CreateExperimentalNativeEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
-	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemotePTY: true, MountBinaryRead: true, RemoteExec: true, MountWatch: true, MountWrite: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true}))
+	return store.createEnrollment(ctx, label, ttl, remoteconnector.NormalizeCapabilities(remoteconnector.Capabilities{RemotePTY: true, MountBinaryRead: true, RemoteExec: true, MountWatch: true, MountWrite: true, MountLeaseProtocol: true, MountLeaseRequired: true, RemoteFSMount: true, RemoteFSRead: true, ReadFile: true, ListDirectory: true, Approval: true, WatchJob: true, InterruptJob: true, Operations: experimentalNativeOperations()}))
 }
 
 func (store *Store) createEnrollment(ctx context.Context, label string, ttl time.Duration, capabilities remoteconnector.Capabilities) (Enrollment, error) {
@@ -252,6 +252,9 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceLimit, "workspace limit reached")
 		}
 		capabilities := remoteconnector.IntersectCapabilities(enrollment.Capabilities, hello.Capabilities)
+		if enrollment.Capabilities.MountLeaseRequired && !capabilities.MountLeaseRequired {
+			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector does not satisfy the required managed mount lease v2 grant")
+		}
 		if recoverable && !capabilities.MountWrite {
 			return remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "recoverable enrollment requires native grant")
 		}
@@ -698,4 +701,53 @@ func utf8RuneCount(value string) int {
 		count++
 	}
 	return count
+}
+
+func experimentalMountOperations() []string {
+	return []string{
+		remoteconnector.OperationMountReadConditional,
+		remoteconnector.OperationMountLookupBatch,
+		remoteconnector.OperationMountLeaseOpen,
+		remoteconnector.OperationMountLeaseRenew,
+		remoteconnector.OperationMountLeaseClose,
+		remoteconnector.OperationMountWatch,
+		remoteconnector.OperationMountLookup,
+		remoteconnector.OperationMountList,
+		remoteconnector.OperationMountReadlink,
+		remoteconnector.OperationMountOpen,
+		remoteconnector.OperationMountRead,
+		remoteconnector.OperationMountFstat,
+		remoteconnector.OperationMountRelease,
+		remoteconnector.OperationMountWriteStatus,
+		remoteconnector.OperationMountMutate,
+		remoteconnector.OperationMountWriteOpen,
+		remoteconnector.OperationMountWriteHandle,
+		remoteconnector.OperationMountWriteRead,
+		remoteconnector.OperationMountWriteStat,
+		remoteconnector.OperationMountWriteRelease,
+		remoteconnector.OperationMountMutationOutcome,
+	}
+}
+
+func experimentalNativeOperations() []string {
+	operations := experimentalMountOperations()
+	return append(operations,
+		remoteconnector.OperationRemoteExecStartOwned,
+		remoteconnector.OperationRemoteExecInspect,
+		remoteconnector.OperationRemoteExecCancelOwned,
+		remoteconnector.OperationListApprovals,
+		remoteconnector.OperationDecideApproval,
+		remoteconnector.OperationWatchJob,
+		remoteconnector.OperationInterruptJob,
+		remoteconnector.OperationPTYInspectOwned,
+		remoteconnector.OperationPTYOpenOwned,
+		remoteconnector.OperationPTYCancelOwned,
+		remoteconnector.OperationPTYStatus,
+		remoteconnector.OperationPTYLeaseAcquire,
+		remoteconnector.OperationPTYLeaseRelease,
+		remoteconnector.OperationPTYLeaseStatus,
+		remoteconnector.OperationPTYLeaseRead,
+		remoteconnector.OperationPTYLeaseInput,
+		remoteconnector.OperationPTYLeaseResize,
+	)
 }

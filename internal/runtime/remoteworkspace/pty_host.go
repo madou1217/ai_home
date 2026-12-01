@@ -115,6 +115,8 @@ func (h *AuthorityPTYHost) openPrepared(ctx context.Context, r p.RemoteExecStart
 		h.mu.Unlock()
 		return nil, p.NewProtocolError(p.CodeMountLimit, "owned PTY limit")
 	}
+	r.ConnectorID = h.host.connectorID
+	r.RootIdentity = h.host.rootIdentity
 	if h.ptyJournal != "" {
 		r.AuthorityJournal = h.ptyJournal
 	}

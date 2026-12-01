@@ -16,7 +16,7 @@ import (
 )
 
 func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRuntime) error {
-	const usage = "aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery adopt-binding --root DIR --state-dir DIR --workspace-id ID --observation-sha256 HASH --note NOTE --accept-legacy-binding\naih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\naih workspace recovery journal --help (offline lossless compaction and space reclamation)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
+	const usage = "aih workspace recovery binding --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery adopt-binding --root DIR --state-dir DIR --workspace-id ID --observation-sha256 HASH --note NOTE --accept-legacy-binding\naih workspace recovery inspect --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery phases --root DIR --state-dir DIR --workspace-id ID --operation-id UUID\naih workspace recovery ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writers --root DIR --state-dir DIR --workspace-id ID\naih workspace recovery writer-ack --root DIR --state-dir DIR --workspace-id ID --operation-id UUID --observation-sha256 HASH --note NOTE --accept-uncertain\naih workspace recovery writer-audit --root DIR --state-dir DIR --workspace-id ID [--after UUID] [--limit 100]\naih workspace recovery retained --help (offline retained-object inspection, restore, and explicit purge)\naih workspace recovery journal --help (offline lossless compaction and space reclamation)\nStop the write connector before recovery. Ack preserves the original uncertain outcome and never replays the operation.\n"
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		_, _ = io.WriteString(runtime.stdout, usage)
 		return nil
@@ -28,7 +28,7 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if action == "retained" {
 		return runWorkspaceRetained(ctx, args[1:], runtime)
 	}
-	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" {
+	if action != "inspect" && action != "ack" && action != "audit" && action != "phases" && action != "binding" && action != "adopt-binding" && action != "writers" && action != "writer-ack" && action != "writer-audit" {
 		return errors.New("unknown workspace recovery action")
 	}
 	fs := flag.NewFlagSet("workspace recovery", flag.ContinueOnError)
@@ -77,19 +77,19 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 	if *adopt {
 		return errors.New("legacy adoption flag requires adopt-binding")
 	}
-	if action != "audit" && (*after != "" || *limit != 100) {
+	if action != "audit" && action != "writer-audit" && (*after != "" || *limit != 100) {
 		return errors.New("audit cursor and limit require audit action")
 	}
-	if action == "audit" && (*id != "" || *digest != "" || *note != "" || *accept || *limit < 1 || *limit > 256) {
+	if (action == "audit" || action == "writer-audit") && (*id != "" || *digest != "" || *note != "" || *accept || *limit < 1 || *limit > 256) {
 		return errors.New("invalid reconciliation audit options")
 	}
 	if action == "phases" && (*id == "" || *digest != "" || *note != "" || *accept) {
 		return errors.New("namespace audit requires operation UUID only")
 	}
-	if action == "inspect" && (*id != "" || *digest != "" || *note != "" || *accept) {
+	if (action == "inspect" || action == "writers") && (*id != "" || *digest != "" || *note != "" || *accept) {
 		return errors.New("inspect does not accept mutation or acknowledgement options")
 	}
-	if action == "ack" && (!*accept || *id == "" || *digest == "" || *note == "") {
+	if (action == "ack" || action == "writer-ack") && (!*accept || *id == "" || *digest == "" || *note == "") {
 		return errors.New("explicit acknowledgement, operation ID, observation SHA-256 and note required")
 	}
 	info, err := os.Lstat(filepath.Join(*state, "operations.sqlite3"))
@@ -101,6 +101,30 @@ func runWorkspaceRecovery(ctx context.Context, args []string, runtime commandRun
 		return err
 	}
 	defer m.Close()
+	switch action {
+	case "writers":
+		out, err := m.InspectWriterRecovery(ctx)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	case "writer-audit":
+		out, err := m.InspectWriterRecoveryAudit(ctx, *after, *limit)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(runtime.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	case "writer-ack":
+		if err := m.AcknowledgeWriterRecovery(ctx, *id, *digest, *note); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "Uncertain descriptor acknowledged; original evidence retained, no writes replayed. Other unresolved records still block admission.")
+		return nil
+	}
 	if action == "phases" {
 		out, err := m.InspectNamespacePhases(ctx, *id)
 		if err != nil {

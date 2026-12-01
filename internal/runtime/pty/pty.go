@@ -20,11 +20,13 @@ type Size struct {
 }
 
 type Spec struct {
-	Path string
-	Args []string
-	Env  []string
-	Dir  string
-	Size Size
+	Identity  string
+	TimeoutMS int
+	Path      string
+	Args      []string
+	Env       []string
+	Dir       string
+	Size      Size
 }
 
 type Session interface {

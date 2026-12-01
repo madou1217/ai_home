@@ -53,6 +53,9 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 	if ctx == nil || client == nil || cfg.Workspace == "" || !filepath.IsAbs(cfg.Mountpoint) || (!cfg.FilesOnly && cfg.Approve == nil) || (cfg.FilesOnly && cfg.EnablePTY) {
 		return nil, errors.New("explicit authority, absolute mount and approval broker required")
 	}
+	if !cfg.FilesOnly && cfg.ExecStateDir == "" {
+		return nil, errors.New("native authority execution requires private persistent execution state")
+	}
 	root, err := filepath.EvalSymlinks(cfg.Mountpoint)
 	if err != nil {
 		return nil, err
@@ -84,34 +87,41 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		}
 	}
 	var ptys *AuthorityPTYHost
+	cleanupHosts := func(cause error) error {
+		cancel()
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if ptys != nil {
+			cause = errors.Join(cause, ptys.Close(cleanup))
+		}
+		if terminals != nil {
+			cause = errors.Join(cause, terminals.Close(cleanup))
+		}
+		return cause
+	}
 	if cfg.EnablePTY {
 		transport, ok := client.(PTYRPC)
 		if !ok {
-			cancel()
-			return nil, errors.New("explicit isolated PTY transport required")
+			return nil, cleanupHosts(errors.New("explicit isolated PTY transport required"))
 		}
 		ptys, err = NewAuthorityPTYHost(lifetime, terminals, transport)
 		if err != nil {
-			cancel()
-			return nil, err
+			return nil, cleanupHosts(err)
 		}
 	}
 	server, endpoint, err := remotefsmount.MountManagedWithWatch(lifetime, client, cfg.Workspace, root, watch)
 	if err != nil {
-		cancel()
-		return nil, err
+		return nil, cleanupHosts(err)
 	}
-	if cfg.ExecStateDir != "" {
+	if terminals != nil {
 		inspector, ok := client.(AuthorityInspector)
 		if !ok {
-			cancel()
-			return nil, errors.Join(errors.New("live authority identity required"), server.Unmount())
+			cleanupErr := cleanupHosts(errors.New("live authority identity required"))
+			return nil, errors.Join(cleanupErr, server.Unmount())
 		}
 		view, e := inspector.InspectAuthority(ctx, cfg.Workspace)
-		if e == nil {
-			if view.WorkspaceID != cfg.Workspace || view.ConnectorID == "" {
-				e = errors.New("invalid authority identity")
-			}
+		if e == nil && (view.WorkspaceID != cfg.Workspace || view.ConnectorID == "" || view.SessionID == "" || view.ConnectorID != endpoint.ConnectorID) {
+			e = errors.New("connector identity changed while binding native execution authority")
 		}
 		if e == nil {
 			e = terminals.attachExecOwnership(ctx, cfg.ExecStateDir, view.ConnectorID, endpoint.RootIdentity, cfg.RecoverJobs)
@@ -120,17 +130,21 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 			e = attachPTYOwnership(ctx, terminals, ptys, cfg.RecoverJobs)
 		}
 		if e != nil {
-			cancel()
 			// Do not issue implicit recovery after failed admission.
-			// No adapter has been started. Retain records and release lock.
-			if terminals.ownership != nil {
-				e = errors.Join(e, terminals.ownership.Close())
-				terminals.ownership = nil
-			}
-			return nil, errors.Join(e, server.Unmount())
+			// Retain unresolved records and release every host-owned lock.
+			return nil, errors.Join(cleanupHosts(e), server.Unmount())
 		}
 	}
 	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch, watchEndpoint: endpoint, watchSlots: make(chan struct{}, 8)}
+	// A terminal lease/authority mismatch must stop the whole workspace,
+	// not leave a mounted FUSE shell whose every request is doomed.
+	go func() {
+		select {
+		case <-endpoint.Done:
+			cancel()
+		case <-lifetime.Done():
+		}
+	}()
 	// Unexpected unmount must signal the harness supervisor too.
 	go func() { server.Wait(); cancel() }()
 	return w, nil

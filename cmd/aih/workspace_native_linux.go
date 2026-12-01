@@ -143,6 +143,8 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	agentIsolation := fs.Bool("agent-isolation", false, "strict AWS namespace, executable allowlist and HTTPS CONNECT egress")
 	egressHosts := fs.String("agent-egress-hosts", "", "comma-separated exact permitted public HTTPS DNS names (requires --agent-isolation)")
 	agentPTY := fs.Bool("agent-pty", false, "enable isolated Mac PTY bridge for new AGY persistent tasks")
+	allowNativeACLInherit := fs.Bool("allow-native-acl-inherit", false, "permit common shared/project creation modes with inherited NTFS ACLs (not POSIX mode enforcement)")
+	allowStagedReplace := fs.Bool("allow-staged-replace", false, "explicitly permit non-atomic retained NTFS replacement (destination may briefly be absent)")
 	mountOnly := fs.Bool("mount-only", false, "mount the authority without launching an agent or installing hooks")
 	recoverJobs := fs.Bool("recover-jobs", false, "explicitly cancel recorded structured jobs from a stopped previous harness before launch")
 	recoverHook := fs.Bool("recover-hook", false, "explicitly clean up a previous journal-proven managed hook")
@@ -224,6 +226,14 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 	}
 	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *allowNativeACLInherit {
+		runCtx = remotefsmount.WithNativeACLInheritance(runCtx)
+		_, _ = fmt.Fprintln(runtime.stderr, "Warning: inherited native NTFS ACLs may differ from requested shared POSIX modes; private modes require the separately negotiated private ACL contract.")
+	}
+	if *allowStagedReplace {
+		runCtx = remotefsmount.WithStagedReplacement(runCtx)
+		_, _ = fmt.Fprintln(runtime.stderr, "Warning: non-atomic retained replacement explicitly enabled for this workspace.")
+	}
 	client, profile, _, err := newWorkspaceClient(runCtx, runtime, *server)
 	if err != nil {
 		return err

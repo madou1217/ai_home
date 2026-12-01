@@ -37,7 +37,7 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if !m.rootValid() {
 		return out, stale()
 	}
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return out, journal.ErrUnresolved
 	}
 	pending, err := m.log.Pending(ctx)
@@ -86,6 +86,9 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 		return out, err
 	}
 	id := uuid.NewString()
+	if err = m.registerWriterGuard(ctx, id, r); err != nil {
+		return out, errors.Join(err, w.file.Close())
+	}
 	m.writers[id] = w
 	return p.MountOpenResult{Handle: id, Metadata: mountAttributes(before)}, nil
 }
@@ -128,7 +131,7 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if !m.rootValid() {
 		return p.MutationResult{}, stale()
 	}
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return p.MutationResult{}, journal.ErrUnresolved
 	}
 	w := m.writers[in.Handle]
@@ -281,7 +284,7 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 		return stale()
 	}
 	delete(m.writers, r.Handle)
-	return w.file.Close()
+	return m.finishWriterClose(r.Handle, w.file.Close())
 }
 
 func (m *Mutator) WriteReady(ctx context.Context) error {
@@ -290,7 +293,7 @@ func (m *Mutator) WriteReady(ctx context.Context) error {
 	if !m.rootValid() {
 		return stale()
 	}
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return journal.ErrUnresolved
 	}
 	pending, err := m.log.Pending(ctx)
@@ -304,9 +307,27 @@ func (m *Mutator) WriteReady(ctx context.Context) error {
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	features := []string{p.WriteFeatureAppend, p.WriteFeatureChmod, p.WriteFeatureSymlink, p.WriteFeatureTimes}
+	features := []string{p.WriteFeatureAppend, p.WriteFeatureChmod, p.WriteFeatureSymlink, p.WriteFeatureTimes, p.WriteFeatureReplaceAtomicDestination}
 	if nativePartialTimes {
 		features = append(features, p.WriteFeatureTimesPartial)
 	}
-	return features
+	return append(features, m.mountGuard.features()...)
+}
+
+// closeAllWritersLocked is used by final close and transport session reset.
+// Each durable guard is cleared only after its own native close succeeds.
+func (m *Mutator) closeAllWritersLocked() error {
+	var err error
+	clean := make([]string, 0, len(m.writers))
+	for id, w := range m.writers {
+		if closeErr := w.file.Close(); closeErr != nil {
+			m.poisoned = true
+			err = errors.Join(err, journal.ErrUnresolved, closeErr)
+		} else {
+			clean = append(clean, id)
+		}
+		delete(m.writers, id)
+	}
+	// One bounded FULL-synchronous transaction for the clean subset.
+	return errors.Join(err, m.finishWriterGuards(clean))
 }

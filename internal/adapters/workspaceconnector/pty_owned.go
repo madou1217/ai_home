@@ -13,7 +13,7 @@ func (t *ptyPlane) ownedIdentity() (p.RemoteExecIdentity, error) {
 	if t.closed || t.log == nil || !t.isolated {
 		return p.RemoteExecIdentity{}, p.NewProtocolError(p.CodeCapabilityNotAllowed, "isolated owned PTY unavailable")
 	}
-	return p.RemoteExecIdentity{Journal: t.log.Instance(), RootIdentity: t.rootIdentity}, nil
+	return p.RemoteExecIdentity{ConnectorID: t.connectorID, Journal: t.log.Instance(), RootIdentity: t.rootIdentity}, nil
 }
 func (t *ptyPlane) cancelOwned(ctx context.Context, r p.PTYOpenRequest) (p.RemoteExecCancelResult, error) {
 	var out p.RemoteExecCancelResult
@@ -32,6 +32,11 @@ func (t *ptyPlane) cancelOwned(ctx context.Context, r p.PTYOpenRequest) (p.Remot
 	if r.AuthorityJournal != t.log.Instance() {
 		return out, p.NewProtocolError(p.CodeVersionConflict, "PTY journal identity differs")
 	}
+	// Persisted pre-binding requests may be cancelled by journal identity;
+	// every new launch carries connector and root identities.
+	if r.ConnectorID != "" && (r.ConnectorID != t.connectorID || r.RootIdentity != t.rootIdentity) {
+		return out, p.NewProtocolError(p.CodeStaleHandle, "PTY authority identity differs")
+	}
 	sealed, launched, err := t.log.PTYTerminated(ctx, r.ID, r)
 	if err != nil {
 		return out, execJournalError(err)
@@ -43,7 +48,7 @@ func (t *ptyPlane) cancelOwned(ctx context.Context, r p.PTYOpenRequest) (p.Remot
 		}
 		return p.RemoteExecCancelResult{ID: r.ID, State: state}, nil
 	}
-	_, found, err := t.log.Lookup(ctx, r.ID, p.OperationPTYOpenOwned, r)
+	_, found, err := t.log.Lookup(ctx, r.ID, ownedPTYJournalOperation, r)
 	if err != nil {
 		return out, execJournalError(err)
 	}
@@ -55,6 +60,30 @@ func (t *ptyPlane) cancelOwned(ctx context.Context, r p.PTYOpenRequest) (p.Remot
 	}
 	item := t.items[r.ID]
 	if item == nil || item.owned == nil {
+		if pending, ok := t.wslPending[r.ID]; ok && t.wsl {
+			if t.wslStarter == nil {
+				return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "WSL PTY pending launch has no cancellation authority")
+			}
+			if err = t.wslStarter.CancelID(ctx, pending.spec.Identity); err != nil {
+				if errors.Is(err, errWSLPTYStateAbsent) {
+					finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					defer stop()
+					if sealErr := t.log.SealOwnedPTYByID(finish, r.ID, false); sealErr != nil {
+						return out, execJournalError(sealErr)
+					}
+					delete(t.wslPending, r.ID)
+					return p.RemoteExecCancelResult{ID: r.ID, State: p.RemoteExecLaunchCancelled}, nil
+				}
+				return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "WSL PTY launch termination remains unconfirmed")
+			}
+			finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			if err = t.log.SealOwnedPTY(finish, r.ID, r, true); err != nil {
+				return out, execJournalError(err)
+			}
+			delete(t.wslPending, r.ID)
+			return p.RemoteExecCancelResult{ID: r.ID, State: p.RemoteExecTerminationConfirmed}, nil
+		}
 		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "PTY launch exists but termination proof unavailable")
 	}
 	if err = t.closeConfirmed(ctx, item); err != nil {

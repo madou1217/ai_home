@@ -25,12 +25,14 @@ type writeDescriptor struct {
 	appendMode           bool
 }
 
-func (w *writeDescriptor) close() error { e := w.file.Close(); w.parents.close(); return e }
+func (w *writeDescriptor) close() error {
+	return errors.Join(w.file.Close(), w.parents.close())
+}
 func (m *Mutator) readyLocked(ctx context.Context) error {
 	if !m.rootValid() {
 		return stale()
 	}
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return journal.ErrUnresolved
 	}
 	pending, e := m.log.Pending(ctx)
@@ -64,6 +66,9 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if !validPath(r.Path) || r.Path == "." || r.ParentIdentity == "" || r.Identity == "" || r.Expected.Identity != r.Identity || r.Expected.Kind != "file" {
 		return out, fs.ErrInvalid
 	}
+	if r.Expected.Mode&0222 == 0 {
+		return out, fs.ErrPermission
+	}
 	parent, e := m.parent(r.Path, r.ParentIdentity)
 	if e != nil {
 		return out, e
@@ -84,6 +89,9 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 		return out, e
 	}
 	id := uuid.NewString()
+	if e = m.registerWriterGuard(ctx, id, r); e != nil {
+		return out, errors.Join(e, w.close())
+	}
 	m.writers[id] = w
 	return p.MountOpenResult{Handle: id, Metadata: md}, nil
 }
@@ -111,14 +119,14 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if !m.rootValid() {
 		return p.MutationResult{}, stale()
 	}
-	if m.poisoned {
+	if m.poisoned || m.recoveryRequired {
 		return p.MutationResult{}, journal.ErrUnresolved
 	}
 	w := m.writers[in.Handle]
 	if w == nil {
 		return p.MutationResult{}, stale()
 	}
-	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend && in.Operation != p.MutationTimes {
+	if in.Operation != p.MutationWrite && in.Operation != p.MutationTruncate && in.Operation != p.MutationFsync && in.Operation != p.MutationAppend && in.Operation != p.MutationTimes && in.Operation != p.MutationChmod {
 		return p.MutationResult{}, fs.ErrInvalid
 	}
 	if (in.Operation == p.MutationAppend && (!w.appendMode || in.Offset != 0)) || (in.Operation == p.MutationWrite && w.appendMode) {
@@ -138,6 +146,34 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		if _, e := m.checkWriter(w); e != nil {
 			w.failed = true
 			return result(r, journal.Rejected, p.CodeVersionConflict)
+		}
+		if r.Operation == p.MutationChmod {
+			md, attempted, err := setWinReadonly(w.file, r.Mode, w.expected)
+			if err != nil {
+				if attempted {
+					w.failed = true
+					return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+				}
+				return result(r, journal.Rejected, rejectionCode(err))
+			}
+			w.expected = md.Version()
+			current, err := m.checkWriter(w)
+			if err == nil {
+				current, err = winMountAttributes(w.file, current)
+			}
+			if err != nil || current.Mode != r.Mode {
+				w.failed = true
+				return result(r, journal.Ambiguous, p.CodeMutationUnresolved)
+			}
+			out := result(r, journal.Committed, "")
+			out.Metadata = &current
+			return out
+		}
+		// A previously opened NTFS handle may retain data-write rights
+		// after the READONLY flag changes. Enforce the negotiated attribute
+		// projection on all later data writes through that descriptor.
+		if w.expected.Mode&0222 == 0 && (r.Operation == p.MutationWrite || r.Operation == p.MutationAppend || r.Operation == p.MutationTruncate) {
+			return result(r, journal.Rejected, p.CodePermissionDenied)
 		}
 		if r.Operation == p.MutationTimes {
 			md, attempted, err := setWinTimes(w.file, r.Times, w.expected)
@@ -225,9 +261,27 @@ func (m *Mutator) ReleaseWriteHandle(r p.MountHandleRequest) error {
 		return stale()
 	}
 	delete(m.writers, r.Handle)
-	return w.close()
+	return m.finishWriterClose(r.Handle, w.close())
 }
 
 func (m *Mutator) WriteFeatures() []string {
-	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial}
+	return []string{p.WriteFeatureAppend, p.WriteFeatureTimes, p.WriteFeatureTimesPartial, p.WriteFeatureReplaceStaged, p.WriteFeatureExactNames, p.WriteFeatureChmodReadonly, p.WriteFeatureNativeACL, p.WriteFeaturePrivateACL}
+}
+
+// closeAllWritersLocked is used by final close and transport session reset.
+// Each durable guard is cleared only after its own native close succeeds.
+func (m *Mutator) closeAllWritersLocked() error {
+	var err error
+	clean := make([]string, 0, len(m.writers))
+	for id, w := range m.writers {
+		if closeErr := w.close(); closeErr != nil {
+			m.poisoned = true
+			err = errors.Join(err, journal.ErrUnresolved, closeErr)
+		} else {
+			clean = append(clean, id)
+		}
+		delete(m.writers, id)
+	}
+	// One bounded FULL-synchronous transaction for the clean subset.
+	return errors.Join(err, m.finishWriterGuards(clean))
 }

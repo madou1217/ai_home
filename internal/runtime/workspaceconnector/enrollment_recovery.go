@@ -14,12 +14,23 @@ func validateRecoveredEnrollment(record workspaceRecord, hello p.Hello) error {
 	if record.ClaimCodeHash == "" || !record.Capabilities.MountWrite || !hello.Capabilities.MountWrite || record.RootLabel != sanitizeText(hello.RootLabel, "", maxRootLabelRunes) || record.Platform != sanitizeText(hello.Platform, "", maxPlatformRunes) {
 		return p.NewProtocolError(p.CodeInvalidToken, "enrollment recovery scope differs")
 	}
+	intersected := p.IntersectCapabilities(record.Capabilities, hello.Capabilities)
 	stored := record.Capabilities.NamesOrDerived()
-	requested := p.IntersectCapabilities(record.Capabilities, hello.Capabilities).NamesOrDerived()
+	requested := intersected.NamesOrDerived()
 	slices.Sort(stored)
 	slices.Sort(requested)
 	if !slices.Equal(stored, requested) {
 		return p.NewProtocolError(p.CodeCapabilityNotAllowed, "enrollment recovery capability differs")
+	}
+	storedOperations := slices.Clone(record.Capabilities.Operations)
+	requestedOperations := slices.Clone(intersected.Operations)
+	slices.Sort(storedOperations)
+	slices.Sort(requestedOperations)
+	if record.Capabilities.MountLeaseProtocol != intersected.MountLeaseProtocol ||
+		record.Capabilities.MountLeaseRequired != intersected.MountLeaseRequired ||
+		(record.Capabilities.Operations == nil) != (intersected.Operations == nil) ||
+		!slices.Equal(storedOperations, requestedOperations) {
+		return p.NewProtocolError(p.CodeCapabilityNotAllowed, "enrollment recovery operation grant differs")
 	}
 	return nil
 }

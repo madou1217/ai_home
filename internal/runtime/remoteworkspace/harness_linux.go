@@ -118,9 +118,13 @@ func featureOperations(f HarnessFeature) []string {
 	case FeatureWatch:
 		return []string{p.OperationMountWatch}
 	case FeatureExec:
-		return []string{p.OperationRemoteExecStart, p.OperationListApprovals, p.OperationDecideApproval, p.OperationWatchJob, p.OperationInterruptJob}
+		// Harness preflight requires durable, authority-scoped operations.
+		// The adapter API exposes no raw RPC or legacy unowned launch path.
+		return []string{p.OperationRemoteExecStartOwned, p.OperationRemoteExecInspect, p.OperationRemoteExecCancelOwned, p.OperationListApprovals, p.OperationDecideApproval, p.OperationWatchJob, p.OperationInterruptJob}
 	case FeaturePTY:
-		return []string{p.OperationPTYOpenIsolated, p.OperationPTYRead, p.OperationPTYInput, p.OperationPTYResize, p.OperationPTYClose}
+		// PTY adapters use journal-owned admission and generation-bound I/O;
+		// the raw legacy PTY routes are not exposed through NativeWorkspace.
+		return []string{p.OperationPTYInspectOwned, p.OperationPTYOpenOwned, p.OperationPTYCancelOwned, p.OperationPTYStatus, p.OperationPTYLeaseAcquire, p.OperationPTYLeaseStatus, p.OperationPTYLeaseRead, p.OperationPTYLeaseInput, p.OperationPTYLeaseResize}
 	default:
 		return nil
 	}
@@ -178,8 +182,12 @@ func (r *HarnessRegistry) Start(ctx context.Context, client NativeClient, id str
 	}
 	// No implicit fallbacks, and no permission expansion based on a
 	// manifest. Reject before touching the mount or provider process.
-	if _, err := inspectHarness(ctx, client, cfg.Workspace, entry.manifest); err != nil {
+	initialAuthority, err := inspectHarness(ctx, client, cfg.Workspace, entry.manifest)
+	if err != nil {
 		return nil, err
+	}
+	if slices.Contains(entry.manifest.Required, FeatureExec) && cfg.ExecStateDir == "" {
+		return nil, errors.New("native authority execution requires private persistent execution state")
 	}
 	if !filepath.IsAbs(cfg.Mountpoint) {
 		return nil, errors.New("absolute native mountpoint required")
@@ -200,6 +208,14 @@ func (r *HarnessRegistry) Start(ctx context.Context, client NativeClient, id str
 	workspace, err := OpenNativeWorkspace(ctx, client, cfg)
 	if err != nil {
 		return nil, err
+	}
+	currentAuthority, err := inspectHarness(ctx, client, cfg.Workspace, entry.manifest)
+	if err != nil {
+		return nil, errors.Join(err, workspace.Close())
+	}
+	if currentAuthority.ConnectorID != initialAuthority.ConnectorID ||
+		currentAuthority.ConnectorID != workspace.watchEndpoint.ConnectorID {
+		return nil, errors.Join(p.NewProtocolError(p.CodeStaleHandle, "connector identity changed during harness admission"), workspace.Close())
 	}
 	lifetime, cancel := context.WithCancel(workspace.Context())
 	handle, err := entry.adapter.Start(lifetime, workspace)

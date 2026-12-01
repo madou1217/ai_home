@@ -39,15 +39,16 @@ func (d *Dialer) MaintainBulkIdle(ctx context.Context, c network.Candidate, epoc
 	return confirmed, nil
 }
 func (p *QUICBulkPool) maintainIdle(ctx context.Context, c network.Candidate, epoch uint64) (bool, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return false, net.ErrClosed
+	ctx, stop := p.laneContext(ctx)
+	defer stop()
+	entry, release, e := p.reserveLane(c, true)
+	if e != nil {
+		return false, e
 	}
-	entry := p.entries[c]
 	if entry == nil {
 		return false, nil
 	}
+	defer release()
 	if entry.epoch != epoch {
 		return false, network.ErrEpoch
 	}

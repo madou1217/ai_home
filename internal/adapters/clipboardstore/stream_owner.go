@@ -184,11 +184,14 @@ func discardStreamOwnerAttempt(path string) {
 	}
 }
 
-// auditStreamOwner is deliberately a metadata comparison, not a deletion
-// authorization or proof that a matching directory's content is unchanged.
-func auditStreamOwner(ctx context.Context, root, target string, names []string) string {
+// auditStreamOwner compares provenance and a bounded content manifest.
+// A match is not an authorization to delete or proof against external writers.
+func auditStreamOwner(ctx context.Context, root, target string, names []string, budget *streamManifestBudget) string {
 	if len(names) == 0 {
 		return "unknown"
+	}
+	if ctx.Err() != nil {
+		return "deferred"
 	}
 	if len(names) > maxStreamOwnerCandidates {
 		return "conflict"
@@ -198,9 +201,10 @@ func auditStreamOwner(ctx context.Context, root, target string, names []string) 
 		return "conflict"
 	}
 	matched := 0
+	var candidate streamOwnerRecord
 	for _, name := range names {
 		if ctx.Err() != nil {
-			return "conflict"
+			return "deferred"
 		}
 		r, err := readStreamOwner(filepath.Join(root, name))
 		if err != nil {
@@ -208,10 +212,11 @@ func auditStreamOwner(ctx context.Context, root, target string, names []string) 
 		}
 		if r.DirectoryID == id {
 			matched++
+			candidate = r
 		}
 	}
 	if matched == 1 {
-		return "matching"
+		return verifyStreamManifest(ctx, target, candidate, budget)
 	}
 	if matched > 1 {
 		return "conflict"

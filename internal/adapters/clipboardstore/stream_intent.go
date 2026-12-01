@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const streamIntentPrefix = ".fabric-publish-v1-"
@@ -120,7 +121,10 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 			owners[digest] = append(owners[digest], name)
 		}
 	}
-	matchingOwners, unknownOwners, conflictingOwners := 0, 0, 0
+	matchingOwners, unknownOwners, conflictingOwners, deferredOwners := 0, 0, 0, 0
+	budget := streamManifestBudget{Bytes: 64 << 20, Files: 1024}
+	auditCtx, auditCancel := context.WithTimeout(ctx, time.Second)
+	defer auditCancel()
 	unresolved, referencedMissing, otherSHAMissing, softDeletedMissing, incompleteAudit := 0, 0, 0, 0, false
 	var firstUnresolved string
 	// Lazily inspect all path references only when an absent target might
@@ -184,6 +188,16 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		} else if !missing && validPaths {
 			settled = completeStreamHistory(ctx, target, paths, byteSize)
 		}
+		// Previously committed old directories without creation evidence keep
+		// metadata-only reconciliation. A recorded generation must also pass
+		// content verification before its pending intent can be settled.
+		ownerState := "unknown"
+		if !missing && (!settled || len(owners[digest]) > 0) {
+			ownerState = auditStreamOwner(auditCtx, root, target, owners[digest], &budget)
+			if len(owners[digest]) > 0 && ownerState != "matching" {
+				settled = false
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -194,11 +208,13 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		} else {
 			unresolved++
 			if !missing {
-				switch auditStreamOwner(ctx, root, target, owners[digest]) {
+				switch ownerState {
 				case "matching":
 					matchingOwners++
 				case "conflict":
 					conflictingOwners++
+				case "deferred":
+					deferredOwners++
 				default:
 					unknownOwners++
 				}
@@ -209,7 +225,7 @@ func (s *Store) reconcileStreamIntents(ctx context.Context) error {
 		}
 	}
 	if unresolved > 0 {
-		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit, "owner_matching", matchingOwners, "owner_unknown", unknownOwners, "owner_conflict", conflictingOwners)
+		slog.Warn("clipboard_stream_publication_unresolved", "count", unresolved, "first_digest", firstUnresolved, "referenced_missing", referencedMissing, "other_sha_missing", otherSHAMissing, "soft_deleted_missing", softDeletedMissing, "reference_audit_incomplete", incompleteAudit, "owner_matching", matchingOwners, "owner_unknown", unknownOwners, "owner_conflict", conflictingOwners, "owner_deferred", deferredOwners)
 	}
 	return nil
 }

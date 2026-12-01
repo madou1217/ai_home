@@ -53,8 +53,18 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	if !found {
 		// An orphan spool is not evidence of a never-admitted launch.
 		// Refuse to fence it as absent when journal/spool identity diverge.
-		if _, err = os.Lstat(filepath.Join(e.jobs.stateDir, p.StructuredJobID(r.ID))); !errors.Is(err, os.ErrNotExist) {
-			return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch absence not confirmed")
+		jobID := p.StructuredJobID(r.ID)
+		e.jobs.admissionMu.Lock()
+		defer e.jobs.admissionMu.Unlock()
+		for _, name := range []string{filepath.Join(e.jobs.stateDir, jobID), stagedJobDir(e.jobs.stateDir, jobID)} {
+			if _, err = os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+				return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "launch absence not confirmed")
+			}
+		}
+		if _, err = os.Lstat(reservedJobDir(e.jobs.stateDir, jobID)); !errors.Is(err, os.ErrNotExist) {
+			if err != nil || e.jobs.validateEmptyReservation(jobID) != nil {
+				return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "pre-intent reservation is inconsistent")
+			}
 		}
 		seal, err := e.log.SealExecTermination(ctx, r.ID, r, false)
 		if err != nil {
@@ -77,9 +87,9 @@ func (e *remoteExecPlane) CancelLaunch(ctx context.Context, r p.RemoteExecStartR
 	}
 	// Only a positive private staging witness from the new admission
 	// contract can prove a journaled launch never reached the runner.
-	if evidence.SpoolAdmission == stagedSpoolAdmission && (item.State == journal.Intent || item.State == journal.Ambiguous) {
+	if (evidence.SpoolAdmission == stagedSpoolAdmission || evidence.SpoolAdmission == reservedSpoolAdmission) && (item.State == journal.Intent || item.State == journal.Ambiguous) {
 		e.jobs.admissionMu.Lock()
-		neverPublished, proofErr := e.jobs.stagedJobNeverPublished(evidence.JobID)
+		neverPublished, proofErr := e.jobs.jobStageNeverPublished(evidence.JobID, evidence.SpoolAdmission)
 		e.jobs.admissionMu.Unlock()
 		if proofErr == nil && neverPublished {
 			finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

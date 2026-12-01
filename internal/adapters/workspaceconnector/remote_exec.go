@@ -182,14 +182,20 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"jobId": jobID, "cwd": r.Cwd, "spoolAdmission": stagedSpoolAdmission})
+	// The reservation is durable BEFORE the intent. If Begin commits but
+	// its response is lost, recovery still has positive no-publication evidence.
+	stage, err := e.jobs.reserveStructuredSpool(jobID)
+	if err != nil {
+		return out, p.NewProtocolError(p.CodeRemoteExecUnresolved, "private job reservation not confirmed")
+	}
+	d, err := e.log.BeginWithEvidence(ctx, r.ID, p.OperationRemoteExecStart, r, map[string]string{"jobId": jobID, "cwd": r.Cwd, "spoolAdmission": reservedSpoolAdmission})
 	if err != nil {
 		return out, execJournalError(err)
 	}
 	if !d.Execute {
 		return replayExec(d.Outcome)
 	}
-	out, err = e.jobs.startStructuredLocked(meta)
+	out, err = e.jobs.startStructuredLocked(meta, stage)
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err != nil {
@@ -205,13 +211,13 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 }
 
 // startStructuredLocked requires admissionMu and a successful preflight.
-func (manager *jobManager) startStructuredLocked(meta jobMeta) (p.StartJobResult, error) {
+func (manager *jobManager) startStructuredLocked(meta jobMeta, stage string) (p.StartJobResult, error) {
 	var out p.StartJobResult
 	id, cwd := meta.ID, meta.Cwd
 	if !validJobID(id) {
 		return out, errors.New("invalid job id")
 	}
-	dir, err := manager.publishJobSpool(meta)
+	dir, err := manager.publishPreparedJobSpool(meta, stage)
 	if err != nil {
 		return out, err
 	}

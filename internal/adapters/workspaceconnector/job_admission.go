@@ -10,9 +10,64 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 )
 
-const stagedSpoolAdmission = "private-stage-v1"
+const (
+	stagedSpoolAdmission   = "private-stage-v1"
+	reservedSpoolAdmission = "private-stage-before-intent-v2"
+)
 
-func stagedJobDir(root, id string) string { return filepath.Join(root, ".creating-"+id) }
+func stagedJobDir(root, id string) string   { return filepath.Join(root, ".creating-"+id) }
+func reservedJobDir(root, id string) string { return filepath.Join(root, ".reserved-"+id) }
+
+// reserveStructuredSpool runs under admission and journal ownership, before
+// BeginWithEvidence. An empty reservation may be reused only after Lookup
+// confirmed that there is no admitted launch. No runner can use this name.
+func (manager *jobManager) reserveStructuredSpool(id string) (string, error) {
+	if !validJobID(id) || !filepath.IsAbs(manager.stateDir) {
+		return "", fs.ErrInvalid
+	}
+	if err := journal.ValidatePrivateDirectory(manager.stateDir); err != nil {
+		return "", err
+	}
+	for _, name := range []string{filepath.Join(manager.stateDir, id), stagedJobDir(manager.stateDir, id)} {
+		if _, err := os.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			return "", errors.Join(err, fs.ErrExist)
+		}
+	}
+	stage := reservedJobDir(manager.stateDir, id)
+	if err := os.Mkdir(stage, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	if err := manager.validateEmptyReservation(id); err != nil {
+		return "", err
+	}
+	return stage, nil
+}
+
+func (manager *jobManager) validateEmptyReservation(id string) error {
+	if !validJobID(id) || !filepath.IsAbs(manager.stateDir) {
+		return fs.ErrInvalid
+	}
+	if err := journal.ValidatePrivateDirectory(manager.stateDir); err != nil {
+		return err
+	}
+	stage := reservedJobDir(manager.stateDir, id)
+	if err := journal.ValidatePrivateDirectory(stage); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 0 {
+		return errors.New("pre-intent reservation contains unexpected job evidence")
+	}
+	for _, name := range []string{filepath.Join(manager.stateDir, id), stagedJobDir(manager.stateDir, id)} {
+		if _, err = os.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			return errors.Join(err, fs.ErrExist)
+		}
+	}
+	return errors.Join(syncOwnedJobDir(stage), syncOwnedJobDir(manager.stateDir))
+}
 
 // publishJobSpool prepares a private, non-runnable directory before exposing
 // the final job identity. The caller holds admissionMu (and, for structured
@@ -29,6 +84,9 @@ func (manager *jobManager) publishJobSpool(meta jobMeta) (string, error) {
 	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
 		return "", errors.Join(err, fs.ErrExist)
 	}
+	if _, err := os.Lstat(reservedJobDir(manager.stateDir, meta.ID)); !errors.Is(err, fs.ErrNotExist) {
+		return "", errors.Join(err, fs.ErrExist)
+	}
 	stage := stagedJobDir(manager.stateDir, meta.ID)
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return "", err
@@ -38,6 +96,42 @@ func (manager *jobManager) publishJobSpool(meta jobMeta) (string, error) {
 	}
 	if err := syncOwnedJobDir(manager.stateDir); err != nil {
 		return "", err
+	}
+	return manager.publishPreparedJobSpool(meta, stage)
+}
+
+// Only a caller holding an execution ticket may initialize a v2 reservation.
+// Legacy owned shell jobs use the v1 staging path under admissionMu.
+func (manager *jobManager) publishPreparedJobSpool(meta jobMeta, stage string) (string, error) {
+	if !validJobID(meta.ID) || !filepath.IsAbs(manager.stateDir) {
+		return "", fs.ErrInvalid
+	}
+	if stage != stagedJobDir(manager.stateDir, meta.ID) && stage != reservedJobDir(manager.stateDir, meta.ID) {
+		return "", fs.ErrInvalid
+	}
+	other := reservedJobDir(manager.stateDir, meta.ID)
+	if stage == other {
+		other = stagedJobDir(manager.stateDir, meta.ID)
+	}
+	if _, err := os.Lstat(other); !errors.Is(err, fs.ErrNotExist) {
+		return "", errors.Join(err, fs.ErrExist)
+	}
+	if err := journal.ValidatePrivateDirectory(manager.stateDir); err != nil {
+		return "", err
+	}
+	if err := journal.ValidatePrivateDirectory(stage); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(manager.stateDir, meta.ID)
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return "", errors.Join(err, fs.ErrExist)
+	}
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return "", err
+	}
+	if len(entries) != 0 {
+		return "", errors.New("job spool reservation is not empty")
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -83,13 +177,27 @@ func (manager *jobManager) publishJobSpool(meta jobMeta) (string, error) {
 // both admission and execution journal ownership. A stage cannot coexist with
 // its final name after our single namespace publication.
 func (manager *jobManager) stagedJobNeverPublished(id string) (bool, error) {
+	return manager.jobStageNeverPublished(id, stagedSpoolAdmission)
+}
+
+func (manager *jobManager) jobStageNeverPublished(id, contract string) (bool, error) {
 	if !validJobID(id) || !filepath.IsAbs(manager.stateDir) {
 		return false, fs.ErrInvalid
 	}
 	if err := journal.ValidatePrivateDirectory(manager.stateDir); err != nil {
 		return false, err
 	}
-	stage := stagedJobDir(manager.stateDir, id)
+	stage, other := stagedJobDir(manager.stateDir, id), reservedJobDir(manager.stateDir, id)
+	switch contract {
+	case stagedSpoolAdmission:
+	case reservedSpoolAdmission:
+		stage, other = other, stage
+	default:
+		return false, fs.ErrInvalid
+	}
+	if _, err := os.Lstat(other); !errors.Is(err, fs.ErrNotExist) {
+		return false, errors.Join(err, errors.New("conflicting job reservation"))
+	}
 	if err := journal.ValidatePrivateDirectory(stage); err != nil {
 		return false, err
 	}

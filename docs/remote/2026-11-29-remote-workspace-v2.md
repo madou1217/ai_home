@@ -3264,3 +3264,18 @@ cannot be reached still fail closed. This does not yet close the journal-intent
 before-stage creation gap. The implementation and regression sources compile
 on macOS, Windows AMD64 and Linux AMD64; Windows test binary compilation passed.
 No runtime fault injection or acceptance tests were run in this increment.
+
+### Pre-intent host spool reservation (2026-12-02)
+
+Structured RemoteExec now durably creates an empty private `.reserved-job-ID`
+namespace before committing the launch intent, with journal evidence
+`private-stage-before-intent-v2`. Only an admitted ticket may initialize and
+publish that reservation. A crash before intent leaves an empty reservation:
+a fresh approved request may reuse it only after journal lookup proves no
+admitted launch, or cancellation may seal it as never admitted. A crash after
+intent always retains positive staging evidence until atomic publication;
+CancelLaunch can seal it without assuming missing files mean termination.
+Version 1 stages retain their separate recovery contract. Conflicting v1/v2
+stages, unexpected entries, and nonempty orphan reservations are rejected.
+Old v1 intents with no positive staging evidence remain unresolved. No
+unowned legacy shell execution or claimed-runner crash behavior changes.

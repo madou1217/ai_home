@@ -439,7 +439,8 @@ function TaskEditorModal({
   );
 }
 
-export default function ScheduledTasks() {
+export default function ScheduledTasks({scopePluginId,scopeEventId,autoCreate=false}:{scopePluginId?:string;scopeEventId?:string;autoCreate?:boolean} = {}) {
+  const [autoOpened,setAutoOpened]=useState(false);
   const [loading, setLoading] = useState(false);
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [events, setEvents] = useState<ScheduledTaskEvent[]>([]);
@@ -465,13 +466,16 @@ export default function ScheduledTasks() {
     try {
       const [tasksResponse, recordsResponse] = await Promise.all([
         listScheduledTasks(),
-        listScheduledTaskRecords(recordDays, '', {
+        scopePluginId ? Promise.resolve({records:[],total:0}) : listScheduledTaskRecords(recordDays, '', {
           limit: recordPageSize,
           offset: (recordPage - 1) * recordPageSize
         })
       ]);
-      setTasks(Array.isArray(tasksResponse.tasks) ? tasksResponse.tasks : []);
-      setEvents(Array.isArray(tasksResponse.events) ? tasksResponse.events : []);
+      const nextEvents=(tasksResponse.events || []).filter(event=>!scopePluginId || (event.pluginId===scopePluginId && (!scopeEventId || event.id===scopeEventId)));
+      const eventIds=new Set(nextEvents.map(event=>event.id));
+      const nextTasks=(tasksResponse.tasks || []).filter(task=>!scopePluginId || eventIds.has(task.eventId));
+      setTasks(nextTasks);
+      setEvents(nextEvents);
       setSchedulerRunning(Boolean(tasksResponse.schedulerRunning));
       setRecords(Array.isArray(recordsResponse.records) ? recordsResponse.records : []);
       setRecordTotal(Number(recordsResponse.total || 0));
@@ -480,7 +484,7 @@ export default function ScheduledTasks() {
     } finally {
       setLoading(false);
     }
-  }, [recordDays, recordPage, recordPageSize]);
+  }, [recordDays, recordPage, recordPageSize,scopePluginId,scopeEventId]);
 
   useEffect(() => {
     void load();
@@ -545,7 +549,8 @@ export default function ScheduledTasks() {
   const isActivityEvent = selectedEvent?.kind === 'activity';
 
   useEffect(() => {
-    if (!editor.open || !isActivityEvent || accountOptions.length > 0) return undefined;
+    if (!editor.open || !isActivityEvent) return undefined;
+    setAccountOptions([]);
     let cancelled = false;
     void accountsAPI.list()
       .then((result) => {
@@ -563,7 +568,7 @@ export default function ScheduledTasks() {
       })
       .catch(() => { /* 账号列表拉不到时仍可留空 = 全部账号 */ });
     return () => { cancelled = true; };
-  }, [editor.open, isActivityEvent, accountOptions.length, selectedEvent?.provider]);
+  }, [editor.open, isActivityEvent, selectedEvent?.provider]);
 
   useEffect(() => {
     if (!editor.open || !isActivityEvent || !selectedEvent?.provider || !selectedEvent.actionId) {
@@ -679,9 +684,16 @@ export default function ScheduledTasks() {
       ...EMPTY_EDITOR,
       open: true,
       eventId: first ? first.id : '',
-      name: first ? first.label : ''
+      name: first ? first.label : '',
+      enabled: scopePluginId ? false : EMPTY_EDITOR.enabled
     });
   };
+
+  useEffect(()=>{
+    if(!autoCreate || autoOpened || loading || loadError || !events.length) return;
+    setAutoOpened(true);
+    if(!tasks.length && events.some(event=>event.available!==false)) openCreate();
+  },[autoCreate,autoOpened,loading,loadError,events,tasks.length]);
 
   const openEdit = (task: ScheduledTask) => {
     const schedule = task.schedule || { kind: 'daily', at: '20:00' };
@@ -895,8 +907,8 @@ export default function ScheduledTasks() {
       ghost
       code="SCHEDULE"
       className="scheduled-tasks-page"
-      title="计划任务"
-      subTitle="统一编排定时活动签到与自动化命令，并跟踪执行结果。"
+      title={scopePluginId ? "此操作的定时任务" : "计划任务"}
+      subTitle={scopePluginId ? "选择执行账号、触发时间及启用状态；只管理当前插件动作。" : "统一编排定时活动签到与自动化命令，并跟踪执行结果。"}
       extra={(
         <Space size={8} wrap>
           <SettingStatusTag
@@ -1006,7 +1018,7 @@ export default function ScheduledTasks() {
         )}
       </SectionCard>
 
-      <SectionCard
+      {!scopePluginId ? <SectionCard
         title="运行记录"
         extra={(
           <Space size={8} wrap>
@@ -1063,7 +1075,7 @@ export default function ScheduledTasks() {
             />
           )}
         </div>
-      </SectionCard>
+      </SectionCard> : null}
 
       <TaskEditorModal
         editor={editor}

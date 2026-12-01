@@ -123,7 +123,13 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 			return nil, none, ErrCapacity
 		}
 		if c.Transport == "quic-mux-shared" {
-			entry = p.cache.take(c, trust.Epoch)
+			entry = p.cache.take(deadline, c, trust.Epoch)
+			if err := deadline.Err(); err != nil {
+				if entry != nil {
+					_ = entry.conn.CloseWithError(0, "")
+				}
+				return nil, none, err
+			}
 			if entry != nil {
 				// Reserve business, idle-control and reuse-control streams for
 				// the next maximum task before accepting exclusive handoff.

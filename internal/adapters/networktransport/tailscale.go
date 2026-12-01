@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -45,11 +43,7 @@ func (t Tailscale) validate(ctx context.Context, c network.Candidate) (Tailscale
 	if e != nil {
 		return empty, zero, e
 	}
-	if checkBinary(cfg.Binary) != nil || !filepath.IsAbs(cfg.Socket) || strings.TrimSpace(cfg.PeerID) == "" {
-		return empty, zero, network.ErrPath
-	}
-	info, e := os.Lstat(cfg.Socket)
-	if e != nil || info.Mode()&os.ModeSocket == 0 {
+	if checkBinary(cfg.Binary) != nil || !TailscaleSocketSupported(cfg.Socket) || strings.TrimSpace(cfg.PeerID) == "" {
 		return empty, zero, network.ErrPath
 	}
 	raw, e := commandOutput(ctx, cfg.Binary, "--socket", cfg.Socket, "status", "--json")

@@ -20,10 +20,14 @@ import (
 // authorization, or reachability. Both current overlay adapters require
 // platform-specific local daemon or interface semantics.
 func OverlaySupported(transport string) bool {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	switch transport {
+	case "tailscale":
+		return runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows"
+	case "wireguard":
+		return runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+	default:
 		return false
 	}
-	return transport == "tailscale" || transport == "wireguard"
 }
 
 func overlayEndpoint(c network.Candidate) (netip.AddrPort, error) {

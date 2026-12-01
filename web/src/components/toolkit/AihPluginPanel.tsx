@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { history } from '@umijs/max';
-import { Card, Collapse, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message } from 'antd';
+import { Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message, Tabs, Spin } from 'antd';
 import {
   ApiOutlined,
-  CheckCircleOutlined,
+  AppstoreOutlined,
+  SafetyCertificateOutlined,
+  SearchOutlined,
+  InfoCircleOutlined,
+  ThunderboltOutlined,
   DeleteOutlined,
   SettingOutlined,
   PauseCircleOutlined,
@@ -12,15 +15,17 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
-import { toolkitAPI } from '@/services/api';
+import { accountsAPI, listScheduledTasks, toolkitAPI } from '@/services/api';
+import PluginAccountActions, { collectPluginActions } from './PluginAccountActions';
 import AihPluginInstallModal from './AihPluginInstallModal';
 import PluginRuntimePanel from './PluginRuntimePanel';
+import './AihPluginWorkspace.css';
 import type {
   AihPluginDoctorContribution,
   AihPluginDoctorReport,
   AihPluginInstalled,
   AihPluginInstance,
-  AihPluginReport
+  AihPluginReport, Account, ScheduledTaskEvent
 } from '@/types';
 
 interface AihPluginGroup {
@@ -39,6 +44,12 @@ export default function AihPluginPanel() {
   const [report, setReport] = useState<AihPluginReport | null>(null);
   const [doctor, setDoctor] = useState<AihPluginDoctorReport | null>(null);
   const [busy, setBusy] = useState('');
+  const [loadError,setLoadError] = useState('');
+  const [selectedId,setSelectedId] = useState('');
+  const [search,setSearch] = useState('');
+  const [filter,setFilter] = useState<'all'|'running'|'inactive'>('all');
+  const [detailTab,setDetailTab] = useState('features');
+  const [diagnosticsOpen,setDiagnosticsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [managePluginId, setManagePluginId] = useState('');
   const [invokePluginId, setInvokePluginId] = useState('');
@@ -46,9 +57,26 @@ export default function AihPluginPanel() {
   const [invokeValue, setInvokeValue] = useState('{}');
   const [invokeResult, setInvokeResult] = useState('');
   const [invokeBusy, setInvokeBusy] = useState(false);
+  const [activityAccounts,setActivityAccounts] = useState<Account[]>([]);
+  const [activityEvents,setActivityEvents] = useState<ScheduledTaskEvent[]>([]);
+  const [activityLoading,setActivityLoading] = useState(false);
+  const [activityError,setActivityError] = useState('');
+  const loadActivities = useCallback(async()=>{
+    setActivityLoading(true);setActivityError('');
+    try {
+      const [accounts,tasks] = await Promise.all([accountsAPI.list(),listScheduledTasks()]);
+      setActivityAccounts(accounts.accounts || []);
+      setActivityEvents(tasks.events || []);
+    } catch(error) {
+      setActivityAccounts([]);setActivityEvents([]);
+      setActivityError(error instanceof Error?error.message:'读取插件操作失败');
+    } finally {setActivityLoading(false);}
+  },[]);
+
 
   const load = useCallback(async () => {
     setBusy('load');
+    setLoadError('');
     try {
       const [nextReport, nextDoctor] = await Promise.all([
         toolkitAPI.getAihPlugins(),
@@ -57,13 +85,14 @@ export default function AihPluginPanel() {
       setReport(nextReport);
       setDoctor(nextDoctor);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : 'AIH 插件状态读取失败');
+      setLoadError(error instanceof Error ? error.message : '插件状态读取失败');
     } finally {
       setBusy('');
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if(doctor?.contributions?.some(item=>item.capability==='account.activity' && item.active)) void loadActivities(); }, [doctor?.revision, loadActivities]);
 
   const operate = async (action: 'enable' | 'disable' | 'uninstall', input: Record<string, unknown>) => {
     setBusy(action);
@@ -151,13 +180,6 @@ export default function AihPluginPanel() {
       return `${left.pluginId}:${left.contributionId}`.localeCompare(`${right.pluginId}:${right.contributionId}`);
     });
   }, [doctor]);
-  const capabilityCatalog = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of contributionCatalog) {
-      counts.set(item.capability, (counts.get(item.capability) || 0) + 1);
-    }
-    return Array.from(counts.entries()).sort(([left], [right]) => left.localeCompare(right));
-  }, [contributionCatalog]);
   const contributionsFor = (pluginId: string) => (doctor?.contributions || []).filter((item) => item.pluginId === pluginId);
   const hasInstanceManager = (pluginId: string) => contributionsFor(pluginId).some((item) => item.capability === 'app.instances' && item.active);
   const directContributions = (pluginId: string) => contributionsFor(pluginId).filter(item => item.active && item.capability !== 'account.activity');
@@ -192,208 +214,121 @@ export default function AihPluginPanel() {
       setInvokeBusy(false);
     }
   };
-  const signatureTag = (signature?: { status?: string; keyId?: string }) => {
-    if (signature?.status === 'signed') return <Tag color="success">已签名</Tag>;
-    if (signature?.status === 'untrusted') return <Tag color="warning">签名未验证</Tag>;
-    return <Tag>未签名</Tag>;
+  const signatureLabel = (plugin?: AihPluginInstalled) => plugin?.signature?.status === 'signed' ? '已签名' : plugin?.signature?.status === 'untrusted' ? '签名未验证' : '未签名';
+  const stateOf = (group: AihPluginGroup) => group.instance?.enabled
+    ? contributionsFor(group.pluginId).some(item=>item.active) ? 'running' : 'inactive'
+    : 'inactive';
+  const stateText = (group:AihPluginGroup) => stateOf(group)==='running'?'运行中':group.instance?.enabled?'待激活':group.instance?'已停用':'未启用';
+  const displayName = (id:string) => {
+    const names:Record<string,string> = {
+      'aih.codebuddycn.checkin':'CodeBuddyCN 签到',
+      'network.socks-http-bridge':'SOCKS / HTTP 代理桥接',
+      'network.tailscale':'Tailscale 网络连接'
+    };
+    return names[id] || id.split('.').filter(Boolean).slice(-2).join(' · ');
   };
+  const category = (id:string) => {
+    const capabilities = new Set(contributionsFor(id).map(item=>item.capability));
+    return capabilities.has('account.activity')?'账号工具':capabilities.has('app.instances')?'应用管理':id.startsWith('network.')?'网络连接':capabilities.has('scheduled.task')?'自动化':'扩展能力';
+  };
+  const runningCount = groups.filter(g=>stateOf(g)==='running').length;
+  const visibleGroups = groups.filter(g=>(filter==='all'||stateOf(g)===filter) && (!search.trim() || [displayName(g.pluginId),g.pluginId,category(g.pluginId)].join(' ').toLowerCase().includes(search.trim().toLowerCase())));
+  const selected = visibleGroups.find(g=>g.pluginId===selectedId) || visibleGroups[0];
+  const plugin = selected?.active;
+  const instance = selected?.instance;
+  const selectedContributions = selected ? contributionsFor(selected.pluginId) : [];
+  const selectedPermissions = plugin?.permissions ?? doctor?.installed?.find(item=>item.pluginId===selected?.pluginId && item.version===plugin?.version)?.permissions ?? null;
+  const activeActions = selected ? collectPluginActions(selected.pluginId,activityAccounts,activityEvents) : [];
+  const hasActivity = selectedContributions.some(item=>item.capability==='account.activity' && item.active);
+  const enabled = Boolean(instance?.enabled);
+  const issueCount = (doctor?.issues?.length||0)+(doctor?.warnings?.length||0);
+  const selectedIssues = (doctor?.issues||[]).filter(item=>item.pluginId===selected?.pluginId);
+  const selectedWarnings = (doctor?.warnings||[]).filter(item=>item.pluginId===selected?.pluginId);
+  const confirmRemove = (item:AihPluginInstalled) => Modal.confirm({
+    title:'卸载 '+displayName(item.pluginId)+'？', content:'仅移除此插件的 '+item.version+' 版本。', okText:'卸载',okButtonProps:{danger:true},cancelText:'取消',
+    onOk:()=>operate('uninstall',{pluginId:item.pluginId,version:item.version,expectedRevision:report?.revision})
+  });
   return (
-    <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-aih-plugins">
-      <header className="toolkit-panel-header">
-        <div>
-          <div className="toolkit-panel-kicker">AIH CAPABILITY PLUGINS</div>
-          <h2 id="toolkit-aih-plugins">AIH 能力插件</h2>
-          <Typography.Text type="secondary">运行在 AIH 宿主内的签名插件，通过 contributes 声明能力槽；与 Provider / Harness 内执行的原生插件不是同一平面。</Typography.Text>
-        </div>
-        <Space>
-          <Button icon={<PlusOutlined />} type="primary" onClick={() => setInstallOpen(true)}>安装</Button>
-          <Button icon={<ReloadOutlined />} loading={busy === 'load'} onClick={() => void load()}>重新探测</Button>
+    <section className="aih-plugin-workspace" aria-labelledby="toolkit-aih-plugins">
+      <header className="apw-header">
+        <div><h2 id="toolkit-aih-plugins">AIH 能力插件</h2><p>管理扩展功能、运行状态和授权。选中插件即可使用它提供的功能。</p></div>
+        <Space wrap size={8}>
+          <Button icon={<ReloadOutlined />} loading={busy==='load'} onClick={()=>{void load();if(hasActivity)void loadActivities();}}>刷新</Button>
+          <Button icon={<PlusOutlined/>} type="primary" onClick={()=>setInstallOpen(true)}>安装插件</Button>
         </Space>
       </header>
-      {!groups.length ? <Empty description="当前没有已安装的 AIH 插件" /> : null}
-      <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        {groups.map((group) => {
-          const plugin = group.active;
-          const instance = group.instance;
-          const enabled = Boolean(instance?.enabled);
-          const running = enabled && contributionsFor(group.pluginId).some(item => item.active);
-          const stateLabel = instance ? (enabled ? (running ? '运行中' : '已启用 · 未激活') : '已停用') : '未启用';
-          const activityContributions = contributionsFor(group.pluginId).filter(item => item.capability === 'account.activity' && item.active);
-          return (
-            <Card
-              key={group.pluginId}
-              size="small"
-              title={(
-                <Space wrap>
-                  <strong>{group.pluginId}</strong>
-                  {plugin ? <Tag>{plugin.version}</Tag> : instance ? <Tag>{instance.version}</Tag> : null}
-                  <Tag color="processing">{plugin?.kind || 'capability'}</Tag>
-                  {plugin ? signatureTag(plugin.signature) : null}
-                  {group.others.length ? <Tag>{group.others.length} 个旧版本</Tag> : null}
-                </Space>
-              )}
-            >
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                <Typography.Text type="secondary">
-                  贡献项：{plugin?.contributes?.length ? plugin.contributes.join(' · ') : '未声明'}
-                </Typography.Text>
-                <Space wrap>
-                  <Tag icon={<CheckCircleOutlined />} color={running ? 'success' : 'default'}>{stateLabel}</Tag>
-                  <Typography.Text type="secondary">revision {report?.revision ?? '-'}</Typography.Text>
-                  {enabled && instance ? (
-                    <Button key="disable" size="small" disabled={Boolean(busy)} icon={<PauseCircleOutlined />} loading={busy === 'disable'} onClick={() => operate('disable', { instanceId: instance.instanceId, expectedRevision: report?.revision })}>停用</Button>
-                  ) : plugin ? (
-                    <Button key="enable" size="small" type="primary" disabled={Boolean(busy)} icon={<PlayCircleOutlined />} loading={busy === 'enable'} onClick={() => confirmEnable(plugin, instance)}>启用</Button>
-                  ) : null}
-                  {!enabled && plugin ? (
-                    <Button size="small" danger disabled={Boolean(busy)} icon={<DeleteOutlined />} loading={busy === 'uninstall'} onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: plugin.version, expectedRevision: report?.revision })}>卸载</Button>
-                  ) : null}
-                  {activityContributions.length ? (
-                    <>
-                      <Button size="small" icon={<ApiOutlined />} onClick={() => history.push('/accounts')}>账号活动</Button>
-                      <Button size="small" icon={<SettingOutlined />} onClick={() => history.push('/scheduled-tasks')}>计划任务</Button>
-                    </>
-                  ) : null}
-                  {directContributions(group.pluginId).length ? (
-                    <Button size="small" icon={<ApiOutlined />} onClick={() => openInvoke(group.pluginId)}>调用</Button>
-                  ) : null}
-                  {hasInstanceManager(group.pluginId) ? (
-                    <Button size="small" icon={<SettingOutlined />} onClick={() => setManagePluginId(group.pluginId)}>管理</Button>
-                  ) : null}
-                </Space>
-                {activityContributions.length ? (
-                  <Typography.Text type="secondary">账号活动在账号管理与计划任务中执行；宿主负责账号范围、认证与请求限制。</Typography.Text>
-                ) : null}
-                {group.others.length ? (
-                  <Collapse
-                    ghost
-                    size="small"
-                    items={[{
-                      key: 'versions',
-                      label: `其他已安装版本（${group.others.length}）`,
-                      children: (
-                        <Space direction="vertical" size={4}>
-                          {group.others.map((item) => (
-                            <Space key={item.version} wrap size={6}>
-                              <Tag>{item.version}</Tag>
-                              {signatureTag(item.signature)}
-                              <Button size="small" disabled={Boolean(busy)} icon={<PlayCircleOutlined />} loading={busy === 'enable'} onClick={() => confirmEnable(item, instance)}>切换到此版本</Button>
-                              <Button
-                                size="small"
-                                danger
-                                icon={<DeleteOutlined />}
-                                loading={busy === 'uninstall'}
-                                onClick={() => void operate('uninstall', { pluginId: group.pluginId, version: item.version })}
-                              >移除</Button>
-                            </Space>
-                          ))}
-                        </Space>
-                      )
-                    }]}
-                  />
-                ) : null}
+      <div className="apw-summary">
+        <div><span>已安装</span><strong>{report?groups.length:'—'}</strong></div>
+        <div><span>运行中</span><strong>{report?runningCount:'—'}</strong></div>
+        <div><span>未运行</span><strong>{report?groups.length-runningCount:'—'}</strong></div>
+        <button className="apw-health" type="button" onClick={()=>setDiagnosticsOpen(true)}>
+          <span><SafetyCertificateOutlined/> 运行诊断</span><strong className={issueCount?'apw-attention':''}>{doctor?(issueCount?issueCount+' 项待检查':'正常'):'未检查'}</strong>
+        </button>
+      </div>
+      {loadError?<div className="apw-error" role="alert">{loadError} <Button size="small" onClick={()=>void load()}>重试</Button></div>:null}
+      <div className="apw-layout">
+        <aside className="apw-library">
+          <div className="apw-library-head"><h3>已安装插件</h3><span>{visibleGroups.length} / {groups.length}</span></div>
+          <Input aria-label="搜索插件" prefix={<SearchOutlined/>} placeholder="搜索名称或标识" value={search} onChange={e=>setSearch(e.target.value)} allowClear/>
+          <div className="apw-filters" aria-label="插件状态筛选">
+            {([['all','全部'],['running','运行中'],['inactive','未运行']] as const).map(([key,label])=><button key={key} type="button" className={filter===key?'is-active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
+          </div>
+          <div className="apw-list">
+            {visibleGroups.map(group=><button key={group.pluginId} type="button" aria-pressed={selected?.pluginId===group.pluginId} className={'apw-plugin-row'+(selected?.pluginId===group.pluginId?' is-selected':'')} onClick={()=>{setSelectedId(group.pluginId);setDetailTab('features');}}>
+              <span className="apw-plugin-icon">{category(group.pluginId)==='账号工具'?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
+              <span className="apw-plugin-row-copy"><strong>{displayName(group.pluginId)}</strong><small>{category(group.pluginId)} · v{group.active?.version||group.instance?.version||'—'}</small></span>
+              <span title={stateText(group)} aria-label={stateText(group)} className={'apw-state-dot '+stateOf(group)}/>
+            </button>)}
+            {!visibleGroups.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={busy==='load'?'正在读取插件…':groups.length?'没有匹配的插件':'暂无已安装插件'}/>:null}
+          </div>
+        </aside>
+        <main className="apw-detail">
+          {selected?<div key={selected.pluginId}>
+            <div className="apw-detail-header">
+              <div className="apw-detail-identity"><span className="apw-plugin-icon large">{hasActivity?<ThunderboltOutlined/>:<AppstoreOutlined/>}</span>
+                <div><h3>{displayName(selected.pluginId)}</h3><div className="apw-meta">{category(selected.pluginId)} <span>·</span> v{plugin?.version||instance?.version||'—'} <span>·</span> <span className={'apw-status '+stateOf(selected)}>{stateText(selected)}</span></div></div>
+              </div>
+              <Space wrap size={8}>
+                {enabled&&instance?<Button key="disable" icon={<PauseCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>operate('disable',{instanceId:instance.instanceId,expectedRevision:report?.revision})}>停用</Button>:plugin?<Button key="enable" type="primary" icon={<PlayCircleOutlined/>} disabled={Boolean(busy)} onClick={()=>confirmEnable(plugin,instance)}>启用</Button>:null}
               </Space>
-            </Card>
-          );
-        })}
-      </Space>
-      {capabilityCatalog.length ? (
-        <Card size="small" title="声明的能力槽">
-          <Space wrap size={[6, 6]}>
-            {capabilityCatalog.map(([capability, count]) => (
-              <Tag key={capability}>{capability} × {count}</Tag>
-            ))}
-          </Space>
-        </Card>
-      ) : null}
-      <Drawer
-        title={managePluginId ? `${managePluginId} · 管理` : '插件管理'}
-        width={1120}
-        open={Boolean(managePluginId)}
-        onClose={() => setManagePluginId('')}
-        destroyOnClose
-      >
-        {managePluginId ? <PluginRuntimePanel pluginId={managePluginId} embedded /> : null}
+            </div>
+            <Tabs activeKey={detailTab} onChange={setDetailTab} className="apw-detail-tabs" items={[
+              {key:'features',label:'功能',children:<div className="apw-content">
+                {!enabled?<div className="apw-empty"><AppstoreOutlined/><h4>启用后使用插件功能</h4><p>启用时会显示插件的权限声明，确认后才会加载。</p></div>:hasActivity?<>{activityError?<div className="apw-error">{activityError}</div>:null}<PluginAccountActions pluginId={selected.pluginId} actions={activeActions} loading={activityLoading} onRefresh={()=>void loadActivities()}/></>:hasInstanceManager(selected.pluginId)?<div className="apw-feature-entry"><h4>应用实例</h4><p>查看并管理此插件提供的应用实例。</p><Button type="primary" icon={<SettingOutlined/>} onClick={()=>setManagePluginId(selected.pluginId)}>管理实例</Button></div>:<div className="apw-empty"><AppstoreOutlined/><h4>{stateOf(selected)==='running'?'此插件在后台运行':'等待宿主加载'}</h4><p>{stateOf(selected)==='running'?'该插件没有独立的业务操作界面。可在运行诊断中查看它的能力与调用情况。':'插件已启用但尚未发现活跃能力，请检查运行诊断。'}</p><Button onClick={()=>setDetailTab('diagnostics')}>查看运行诊断</Button></div>}
+              </div>},
+              {key:'settings',label:'管理与权限',children:<div className="apw-content">
+                <h4>基本信息</h4>
+                <dl className="apw-definition"><dt>插件标识</dt><dd className="apw-code">{selected.pluginId}</dd><dt>当前版本</dt><dd>{plugin?.version||'—'}</dd><dt>发布者签名</dt><dd>{signatureLabel(plugin)}</dd><dt>授权状态</dt><dd>{instance?.permissionsAcceptedAt?'已确认权限':'尚无授权记录'}</dd></dl>
+                <h4>权限声明</h4>
+                <p className="apw-muted">以下权限来自已安装制品；未展示任何凭据值。</p>
+                {selectedPermissions?.accountRequest===true?<div className="apw-permission"><SafetyCertificateOutlined/> 受控账号认证请求</div>:null}
+                {Array.isArray(selectedPermissions?.network) && selectedPermissions.network.length?<div className="apw-permission-list"><strong>允许访问的服务</strong>{selectedPermissions.network.map((origin:string)=><div className="apw-code" key={origin}>{origin}</div>)}</div>:null}
+                {selectedPermissions ? <details className="apw-permission-details"><summary>查看完整权限声明</summary><pre className="apw-codeblock">{JSON.stringify(selectedPermissions,null,2)}</pre></details>:<p className="apw-muted">无可用权限声明。</p>}
+                <h4>已安装版本</h4>
+                <div className="apw-versions">{selected.versions.map(item=><div key={item.version} className="apw-version-row"><span>v{item.version} {item.version===plugin?.version?'· 当前版本':''}</span><span>{signatureLabel(item)}</span><Space wrap>{item.version!==plugin?.version?<Button size="small" disabled={Boolean(busy)} onClick={()=>confirmEnable(item,instance)}>切换版本</Button>:null}{(!enabled||item.version!==instance?.version)?<Button size="small" danger disabled={Boolean(busy)} onClick={()=>confirmRemove(item)}>卸载</Button>:null}</Space></div>)}</div>
+              </div>},
+              {key:'diagnostics',label:'运行诊断',children:<div className="apw-content">
+                <h4>插件运行情况</h4>
+                <p className="apw-muted">{selectedIssues.length+selectedWarnings.length? '检测到 '+(selectedIssues.length+selectedWarnings.length)+' 项需检查的问题。':'当前未发现该插件的诊断问题。'}</p>
+                {[...selectedIssues,...selectedWarnings].map((item,i)=><div className="apw-error" key={i}>{item.code}{item.detail?' · '+item.detail:''}</div>)}
+                <h4>能力与调用记录</h4>
+                {selectedContributions.map(item=><div className="apw-diagnostic-row" key={item.contributionId+':'+item.active}><span className={'apw-status '+(item.active?'running':'inactive')}>{item.active?'活跃':'未激活'}</span><div><strong>{item.capability}</strong><small className="apw-code">{item.contributionId}</small><small>调用 {item.calls||0} · 失败 {item.failures||0} · 拒绝 {item.rejections||0}{item.lastDurationMs?' · 最近 '+item.lastDurationMs+'ms':''}</small>{item.lastError?<small className="apw-attention">{item.lastError}</small>:null}</div></div>)}
+                {directContributions(selected.pluginId).length?<Button icon={<ApiOutlined/>} onClick={()=>openInvoke(selected.pluginId)}>开发者调试</Button>:null}
+              </div>}
+            ]}/>
+          </div>:<div className="apw-empty">{busy==='load'?<Spin/>:<AppstoreOutlined/>}<h4>{busy==='load'?'正在加载插件':'选择一个插件'}</h4><p>{groups.length?'在左侧选择插件，查看其功能和设置。':'安装插件后，功能将在此处展示。'}</p></div>}
+        </main>
+      </div>
+      <Drawer title="宿主运行诊断" width="min(680px, 100vw)" open={diagnosticsOpen} onClose={()=>setDiagnosticsOpen(false)} destroyOnClose>
+        <p>已发现 {contributionCatalog.length} 项能力，其中 {contributionCatalog.filter(c=>c.active).length} 项活跃。</p>
+        {[...(doctor?.issues||[]),...(doctor?.warnings||[])].map((item,i)=><div className="apw-diagnostic-row" key={i}><InfoCircleOutlined/><div><strong>{item.pluginId?displayName(item.pluginId):'宿主'}</strong><small>{item.code}</small><small>{item.detail}</small></div></div>)}
+        {!issueCount?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无诊断问题"/>:null}
       </Drawer>
-      <Modal
-        title={invokePluginId ? `调用 ${invokePluginId}` : '调用插件'}
-        open={Boolean(invokePluginId)}
-        width={760}
-        onCancel={() => setInvokePluginId('')}
-        footer={[
-          <Button key="close" onClick={() => setInvokePluginId('')}>关闭</Button>,
-          <Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={() => void runInvoke()}>调用</Button>
-        ]}
-      >
-        <Space direction="vertical" size={10} style={{ width: '100%' }}>
-          <Select
-            style={{ width: '100%' }}
-            value={invokeContributionId || undefined}
-            placeholder="选择 contributionId"
-            options={directContributions(invokePluginId).map((item) => ({
-              value: item.contributionId,
-              label: `${item.contributionId} · ${item.capability}${item.active ? '' : ' · 未激活'}`
-            }))}
-            onChange={(value) => setInvokeContributionId(value)}
-          />
-          <Input.TextArea
-            rows={7}
-            value={invokeValue}
-            onChange={(event) => setInvokeValue(event.target.value)}
-            spellCheck={false}
-          />
-          {invokeResult ? <pre className="plugin-runtime-log">{invokeResult}</pre> : null}
-        </Space>
+      <Drawer title="应用实例管理" width="min(1120px, 100vw)" open={Boolean(managePluginId)} onClose={()=>setManagePluginId('')} destroyOnClose>{managePluginId?<PluginRuntimePanel pluginId={managePluginId} embedded/>:null}</Drawer>
+      <Modal title="开发者调试" open={Boolean(invokePluginId)} width={760} onCancel={()=>setInvokePluginId('')} footer={[<Button key="close" onClick={()=>setInvokePluginId('')}>关闭</Button>,<Button key="run" type="primary" loading={invokeBusy} disabled={!invokeContributionId} onClick={()=>void runInvoke()}>调用</Button>]}>
+        <Space direction="vertical" style={{width:'100%'}}><Select style={{width:'100%'}} value={invokeContributionId||undefined} options={directContributions(invokePluginId).map(item=>({value:item.contributionId,label:item.contributionId}))} onChange={setInvokeContributionId}/><Input.TextArea rows={7} value={invokeValue} onChange={event=>setInvokeValue(event.target.value)} spellCheck={false}/>{invokeResult?<pre className="apw-codeblock">{invokeResult}</pre>:null}</Space>
       </Modal>
-      {contributionCatalog.length ? (
-        <Card size="small" title="贡献项目录">
-          <Space direction="vertical" size={6} style={{ width: '100%' }}>
-            {contributionCatalog.map((item) => {
-              const scope = item.scope
-                ? (Object.entries(item.scope) as Array<[string, string[]]>)
-                  .flatMap(([key, values]) => (values?.length ? [`${key}:${values.join('|')}`] : []))
-                  .join(' ')
-                : '';
-              return (
-                <Space wrap key={`${item.pluginId}:${item.contributionId}`} size={6}>
-                  <Tag color="processing">{item.capability}</Tag>
-                  {item.reserved ? <Tag color="warning">预留</Tag> : null}
-                  <Tag color={item.active ? 'success' : 'default'}>{item.active ? '活跃' : '未激活'}</Tag>
-                  <Typography.Text code>{item.contributionId}</Typography.Text>
-                  <Typography.Text type="secondary">
-                    {item.pluginId} · order {item.order} · {item.failurePolicy}
-                    {scope ? ` · scope ${scope}` : ''}
-                    {item.calls > 0
-                      ? ` · 调用 ${item.calls} · 失败 ${item.failures} · 拒绝 ${item.rejections} · 最近 ${item.lastDurationMs}ms`
-                      : ' · 尚未调用'}
-                  </Typography.Text>
-                  {item.lastError ? <Tag color="error">{item.lastError}</Tag> : null}
-                  {item.lastRejectReason ? <Tag color="warning">拒绝：{item.lastRejectReason}</Tag> : null}
-                </Space>
-              );
-            })}
-          </Space>
-        </Card>
-      ) : null}
-      {doctor?.warnings?.length ? (
-        <Card size="small" title="Doctor 警告">
-          <Space direction="vertical" size={4} style={{ width: '100%' }}>
-            {doctor.warnings.map((warning, index) => (
-              <Typography.Text type="secondary" key={`${warning.code}:${warning.pluginId || ''}:${index}`}>
-                {warning.code}
-                {warning.pluginId ? ` · ${warning.pluginId}` : ''}
-                {warning.detail ? ` · ${warning.detail}` : ''}
-              </Typography.Text>
-            ))}
-          </Space>
-        </Card>
-      ) : null}
-      {doctor ? <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>Doctor：{doctor.ok ? '健康' : `${doctor.issues?.length || 0} 个问题`}；runtime {String(doctor.runtime?.state || 'unknown')}</Typography.Text> : null}
-      <AihPluginInstallModal
-        open={installOpen}
-        onClose={() => setInstallOpen(false)}
-        onInstalled={() => void load()}
-      />
+      <AihPluginInstallModal open={installOpen} onClose={()=>setInstallOpen(false)} onInstalled={()=>void load()}/>
     </section>
   );
 }

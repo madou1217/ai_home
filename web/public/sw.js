@@ -21,7 +21,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          if (key.startsWith('aih-hos6-pwa-') && key !== CACHE_NAME) {
             return caches.delete(key);
           }
         })
@@ -38,6 +38,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
     return;
   }
+
+  // A version check must always go to the current server, never cached HTML.
+  if (url.origin !== self.location.origin || url.searchParams.has('_aih_version_check')) return;
 
   // API 请求与 SSE 流式请求直连，不走缓存
   if (url.pathname.startsWith('/v0/') || url.pathname.startsWith('/v1/') || event.request.headers.get('accept')?.includes('text/event-stream')) {
@@ -71,7 +74,7 @@ self.addEventListener('fetch', (event) => {
   // HTML 导航页采用 Network First + Fallback to Cache
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).then((res) => {
+      fetch(event.request, { cache: 'no-store' }).then((res) => {
         if (res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((c) => c.put(event.request, clone)).catch(() => {});

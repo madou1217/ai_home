@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,9 +175,11 @@ func (t *ptyPlane) bindWithStarter(ctx context.Context, stateDir, workspace, con
 		return errors.New("PTY supervisor closed")
 	}
 	externalScope := ""
+	var canceller wslPTYCanceller
 	if external != nil {
 		scoped, ok := external.(interface{ Scope() string })
-		canceller, cancelOK := external.(wslPTYCanceller)
+		var cancelOK bool
+		canceller, cancelOK = external.(wslPTYCanceller)
 		if !ok || !cancelOK || scoped.Scope() == "" {
 			return errors.New("external PTY starter must expose a stable authority scope and guest cancellation")
 		}

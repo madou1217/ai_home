@@ -2,6 +2,7 @@ package workspaceconnector
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	p "github.com/madou1217/ai_home/internal/remoteconnector"

@@ -165,6 +165,11 @@ func (b *BlobStore) PrepareStream(ctx context.Context, members []clipboard.Strea
 			return err
 		},
 		Cleanup: cleanup,
+		Committed: func() {
+			if e := settleStreamIntent(root, filepath.Base(target)); e != nil {
+				slog.Warn("clipboard_stream_intent_settle_failed", "error", e)
+			}
+		},
 	}, nil
 }
 
@@ -181,6 +186,12 @@ func publishStream(ctx context.Context, root, stage, target string, members []cl
 	_, e := os.Lstat(target)
 	switch {
 	case errors.Is(e, os.ErrNotExist):
+		if e = ctx.Err(); e != nil {
+			return false, e
+		}
+		if e = markStreamIntent(root, target); e != nil {
+			return false, e
+		}
 		if e = ctx.Err(); e != nil {
 			return false, e
 		}

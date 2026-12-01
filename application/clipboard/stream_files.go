@@ -17,13 +17,15 @@ type StreamMember struct {
 
 // PreparedStream holds a fully validated file package staged outside the shared
 // content namespace. Publish moves it into place; Cleanup removes only the
-// staging directory, never a published package.
+// staging directory, never a published package. Committed settles the
+// publication intent only after history commit succeeds, before Cleanup.
 type PreparedStream struct {
-	Paths   []string
-	Hashes  []string
-	Total   int64
-	Publish func(context.Context) error
-	Cleanup func()
+	Paths     []string
+	Hashes    []string
+	Total     int64
+	Publish   func(context.Context) error
+	Cleanup   func()
+	Committed func()
 }
 
 type streamPreparer interface {
@@ -59,7 +61,7 @@ func (s *Service) IngestFileStream(ctx context.Context, members []StreamMember, 
 	if prepared.Cleanup != nil {
 		defer prepared.Cleanup()
 	}
-	if len(prepared.Paths) != len(members) || len(prepared.Hashes) != len(prepared.Paths) || prepared.Total <= 0 || prepared.Publish == nil || prepared.Cleanup == nil {
+	if len(prepared.Paths) != len(members) || len(prepared.Hashes) != len(prepared.Paths) || prepared.Total <= 0 || prepared.Publish == nil || prepared.Cleanup == nil || prepared.Committed == nil {
 		return IngestResult{}, ErrInvalidInput
 	}
 	if e = ctx.Err(); e != nil {
@@ -72,6 +74,7 @@ func (s *Service) IngestFileStream(ctx context.Context, members []StreamMember, 
 	if e != nil {
 		return IngestResult{}, e
 	}
+	prepared.Committed()
 	if e = s.store.ClearContentRequest(ctx, sha); e != nil {
 		return IngestResult{}, e
 	}

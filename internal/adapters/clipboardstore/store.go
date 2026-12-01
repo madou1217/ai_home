@@ -139,6 +139,9 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 	if err := blobs.recoverStreamStages(ctx); err != nil {
 		slog.Warn("clipboard_stream_stage_recovery_failed", "error", err)
 	}
+	if err := store.reconcileStreamIntents(ctx); err != nil {
+		slog.Warn("clipboard_stream_intent_recovery_failed", "error", err)
+	}
 	return store, nil
 }
 

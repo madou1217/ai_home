@@ -476,6 +476,8 @@ func isRegisteredProvider(providerID string) bool {
 // runProviderLaunch composes the same native/relay execution path for both the
 // explicit escape and normal parsed commands; it never dispatches management verbs.
 func runProviderLaunch(ctx context.Context, providerID string, arguments []string, runtime commandRuntime) error {
+	// 启动/恢复前修复投影结构，避免宿主共享目录被外部删除后链接悬空。
+	repairProviderProjectionTargets(providerID, runtime)
 	if providerID == "codex" {
 		if threadID, ok := codexResumeThreadID(append([]string{providerID}, arguments...)); ok {
 			if handled, err := attachCodexTmuxIfRunning(ctx, runtime, threadID); handled {

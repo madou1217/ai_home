@@ -19,6 +19,7 @@ func attachCodexTmuxIfRunning(ctx context.Context, runtime commandRuntime, threa
 	if threadID == "" {
 		return false, nil
 	}
+	repairProviderProjectionTargets("codex", runtime)
 	aiHomeDir, err := resolveAIHomeDir(runtime)
 	if err != nil || strings.TrimSpace(aiHomeDir) == "" {
 		return false, nil

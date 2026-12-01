@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
 )
@@ -77,7 +76,7 @@ func (s *Store) QuarantineStreamPublication(ctx context.Context, digest string) 
 	if !validQuarantineDigest(digest) {
 		return errStreamQuarantineConflict
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, streamMaintenanceTimeout)
 	defer cancel()
 	root := filepath.Join(s.blobs.aiHomeDir, "clipboard", "materialized")
 	if err := validateStageRoot(root); err != nil {
@@ -100,7 +99,7 @@ func (s *Store) QuarantineStreamPublication(ctx context.Context, digest string) 
 	if err != nil {
 		return err
 	}
-	budget := streamManifestBudget{Bytes: streamManifestSweepBytes, Files: streamManifestSweepFiles}
+	budget := streamMaintenanceManifestBudget()
 	if status := verifyStreamManifest(ctx, target, r, &budget); status != "matching" {
 		return fmt.Errorf("clipboard_stream_quarantine_manifest_%s", status)
 	}
@@ -137,8 +136,9 @@ func (s *Store) QuarantineStreamPublication(ctx context.Context, digest string) 
 		return fmt.Errorf("clipboard_stream_quarantine_%s", state)
 	}
 	// Reverify after the reference scan before moving; no earlier success
-	// verdict authorizes a namespace change. Keep the explicit size limit.
-	budget = streamManifestBudget{Bytes: streamManifestSweepBytes, Files: streamManifestSweepFiles}
+	// verdict authorizes a namespace change. Rehash continuously under the
+	// maintenance deadline and full-package limit.
+	budget = streamMaintenanceManifestBudget()
 	if status := verifyStreamManifest(ctx, target, r, &budget); status != "matching" {
 		return fmt.Errorf("clipboard_stream_quarantine_manifest_%s", status)
 	}
@@ -154,7 +154,7 @@ func (s *Store) RestoreStreamPublication(ctx context.Context, digest string) err
 	if !validQuarantineDigest(digest) {
 		return errStreamQuarantineConflict
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, streamMaintenanceTimeout)
 	defer cancel()
 	root := filepath.Join(s.blobs.aiHomeDir, "clipboard", "materialized")
 	if err := validateStageRoot(root); err != nil {
@@ -187,6 +187,8 @@ func restoreStreamQuarantine(ctx context.Context, root, target string, members [
 	if err != nil || !exists {
 		return false, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, streamMaintenanceTimeout)
+	defer cancel()
 	if _, err = os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		return false, errStreamQuarantineConflict
 	}
@@ -195,7 +197,7 @@ func restoreStreamQuarantine(ctx context.Context, root, target string, members [
 		return false, err
 	}
 	q := streamQuarantinePath(root, digest)
-	budget := streamManifestBudget{Bytes: streamManifestSweepBytes, Files: streamManifestSweepFiles}
+	budget := streamMaintenanceManifestBudget()
 	if status := verifyStreamManifest(ctx, q, r, &budget); status != "matching" {
 		return false, fmt.Errorf("clipboard_stream_quarantine_manifest_%s", status)
 	}

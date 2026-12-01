@@ -192,6 +192,21 @@ func (s *Store) ensureColumns(ctx context.Context) error {
 
 // UpsertItem atomically inserts a new item or updates an existing SHA-256 entry.
 func (s *Store) UpsertItem(ctx context.Context, item clipboard.Item) (clipboard.Item, bool, error) {
+	return s.upsertItem(ctx, item, nil)
+}
+
+// UpsertStreamItem publishes a prepared file package only after the history row
+// write succeeds and the context is still live, while the write transaction is
+// still open. A blocked history writer cannot expose a final package.
+// Filesystem rename and SQLite commit are not a cross-store atomic operation.
+func (s *Store) UpsertStreamItem(ctx context.Context, item clipboard.Item, publish func(context.Context) error) (clipboard.Item, bool, error) {
+	if publish == nil {
+		return clipboard.Item{}, false, errors.New("clipboard_stream_publish_required")
+	}
+	return s.upsertItem(ctx, item, publish)
+}
+
+func (s *Store) upsertItem(ctx context.Context, item clipboard.Item, publish func(context.Context) error) (clipboard.Item, bool, error) {
 	filesJSON, err := encodeFilesJSON(item.Files)
 	if err != nil {
 		return clipboard.Item{}, false, err
@@ -272,6 +287,17 @@ ON CONFLICT(sha256) DO UPDATE SET
 	}
 	if !found {
 		return clipboard.Item{}, false, errors.New("clipboard_upsert_missing_row")
+	}
+	if publish != nil {
+		if err := ctx.Err(); err != nil {
+			return clipboard.Item{}, false, err
+		}
+		if err := publish(ctx); err != nil {
+			return clipboard.Item{}, false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return clipboard.Item{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return clipboard.Item{}, false, err

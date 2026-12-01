@@ -51,11 +51,12 @@ func privateStreamDir(path string) error {
 	return nil
 }
 
-// MaterializeStream stages all validated files in a private sibling directory.
-// Publication is a directory rename; an existing content identity is verified
-// and reused, never truncated or overwritten. Legacy callers are unchanged.
-func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.StreamMember, source io.Reader, minFree int64) ([]string, []string, int64, error) {
-	fail := func(e error) ([]string, []string, int64, error) { return nil, nil, 0, e }
+// PrepareStream stages all validated files in a private sibling directory
+// without touching the shared materialized namespace. Publication is a later
+// directory rename; an existing content identity is verified and reused, never
+// truncated or overwritten. Cleanup only removes this stage.
+func (b *BlobStore) PrepareStream(ctx context.Context, members []clipboard.StreamMember, source io.Reader, minFree int64) (clipboard.PreparedStream, error) {
+	fail := func(e error) (clipboard.PreparedStream, error) { return clipboard.PreparedStream{}, e }
 	if source == nil || len(members) == 0 || len(members) > 32 {
 		return fail(clipboard.ErrInvalidInput)
 	}
@@ -86,7 +87,12 @@ func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.S
 	if e != nil {
 		return fail(e)
 	}
-	defer os.RemoveAll(stage)
+	staged := false
+	defer func() {
+		if !staged {
+			_ = os.RemoveAll(stage)
+		}
+	}()
 	names, hashes := make([]string, 0, len(members)), make([]string, 0, len(members))
 	buf := make([]byte, 128<<10)
 	reader := streamReader{ctx, source}
@@ -119,57 +125,85 @@ func (b *BlobStore) MaterializeStream(ctx context.Context, members []clipboard.S
 	}
 	digest := sha256.Sum256(clipboard.FilePackageIdentity(names, hashes, total))
 	target := filepath.Join(root, hex.EncodeToString(digest[:]))
-	if _, e = os.Lstat(target); errors.Is(e, os.ErrNotExist) {
-		e = os.Rename(stage, target)
-		if e != nil {
-			if _, statErr := os.Lstat(target); statErr != nil {
-				return fail(e)
-			}
+	paths := make([]string, 0, len(members))
+	for _, v := range members {
+		paths = append(paths, filepath.Join(target, v.Name))
+	}
+	staged = true
+	return clipboard.PreparedStream{
+		Paths:   paths,
+		Hashes:  hashes,
+		Total:   total,
+		Publish: func(ctx context.Context) error { return publishStream(ctx, root, stage, target, members, hashes, buf) },
+		Cleanup: func() { _ = os.RemoveAll(stage) },
+	}, nil
+}
+
+// publishStream renames the stage onto its content identity, or verifies the
+// already materialized package. It never truncates, replaces, or removes an
+// existing shared directory.
+func publishStream(ctx context.Context, root, stage, target string, members []clipboard.StreamMember, hashes []string, buf []byte) error {
+	if e := privateStreamDir(root); e != nil {
+		return e
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	_, e := os.Lstat(target)
+	switch {
+	case errors.Is(e, os.ErrNotExist):
+		if e = ctx.Err(); e != nil {
+			return e
 		}
-	} else if e != nil {
-		return fail(e)
+		if e = os.Rename(stage, target); e == nil {
+			// The private stage was validated and synced before publication.
+			return nil
+		}
+		if _, statErr := os.Lstat(target); statErr != nil {
+			return e
+		}
+	case e != nil:
+		return e
 	}
 	// Existing identity might have been materialized by the old service.
 	// Never replace another package, follow a symlink, or accept stale bytes.
 	if e = privateStreamDir(target); e != nil {
-		return fail(e)
+		return e
 	}
 	entries, e := os.ReadDir(target)
 	if e != nil {
-		return fail(e)
+		return e
 	}
 	if len(entries) != len(members) {
-		return fail(clipboard.ErrInvalidInput)
+		return clipboard.ErrInvalidInput
 	}
-	paths := make([]string, 0, len(members))
 	for i, v := range members {
 		path := filepath.Join(target, v.Name)
 		info, e := os.Lstat(path)
 		if e != nil {
-			return fail(e)
+			return e
 		}
 		if !info.Mode().IsRegular() || info.Size() != v.Size || info.Mode().Perm()&0077 != 0 {
-			return fail(clipboard.ErrInvalidInput)
+			return clipboard.ErrInvalidInput
 		}
 		f, e := os.Open(path)
 		if e != nil {
-			return fail(e)
+			return e
 		}
 		actual, e := f.Stat()
 		if e != nil || !os.SameFile(info, actual) {
 			f.Close()
-			return fail(clipboard.ErrInvalidInput)
+			return clipboard.ErrInvalidInput
 		}
 		h := blake3.New()
 		n, e := io.CopyBuffer(h, io.LimitReader(streamReader{ctx, f}, v.Size+1), buf)
 		e = errors.Join(e, f.Close())
 		if e != nil {
-			return fail(e)
+			return e
 		}
 		if n != v.Size || hex.EncodeToString(h.Sum(nil)) != hashes[i] {
-			return fail(clipboard.ErrInvalidInput)
+			return clipboard.ErrInvalidInput
 		}
-		paths = append(paths, path)
 	}
-	return paths, hashes, total, nil
+	return nil
 }

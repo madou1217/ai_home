@@ -137,22 +137,19 @@ export default function PluginAccountActions({pluginId,actions,loading,onRefresh
   const [execute,setExecute]=useState<PluginAction|null>(null);
   const [schedule,setSchedule]=useState<PluginAction|null>(null);
   return <>
-    <div style={{width:'100%',borderTop:'1px solid var(--ant-color-border-secondary, #8883)',paddingTop:10}}>
-      <Space style={{display:'flex',justifyContent:'space-between',marginBottom:8}} wrap>
-        <strong>可用操作</strong>
-        <Button size="small" icon={<ReloadOutlined/>} loading={loading} onClick={onRefresh}>刷新账号</Button>
-      </Space>
-      {!actions.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading?'正在读取可用操作…':'未发现此插件可执行的账号或定时事件'} />:null}
-      {actions.map(item=><div key={item.provider+':'+item.action.id} style={{padding:'12px 0',borderTop:'1px solid var(--ant-color-border-secondary, #8883)',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:12}}>
-        <div style={{flex:'1 1 230px',minWidth:0}}>
-          <Space wrap><strong>{item.action.label}</strong><Tag>{item.provider.toUpperCase()}</Tag><Tag>{item.accounts.length} 个账号</Tag>{item.action.readOnly?<Tag>只读</Tag>:null}</Space>
-          <div><Typography.Text type="secondary">{item.action.description||item.event?.description||'对所选账号执行此操作'}</Typography.Text></div>
-        </div>
-        <Space wrap>
-          <Button type="primary" size="small" icon={<PlayCircleOutlined/>} disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
-          {item.event?<Button size="small" icon={<ClockCircleOutlined/>} onClick={()=>setSchedule(item)}>设置定时{item.action.readOnly?'查询':item.action.label}</Button>:null}
-        </Space>
-      </div>)}
+    <div>
+      <div className="apw-action-heading"><div><h4>可用功能</h4><span className="apw-muted">选择账号执行操作，或创建定时任务。</span></div><Button size="small" icon={<ReloadOutlined/>} loading={loading} onClick={onRefresh}>刷新账号</Button></div>
+      {!actions.length?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading?'正在读取可用功能…':'未发现此插件可执行的账号或定时事件'}/>:null}
+      <div className="apw-action-grid">
+        {actions.map(item=><div key={item.provider+':'+item.action.id} className="apw-action-card">
+          <div className="apw-action-title"><span className="apw-plugin-icon">{item.action.readOnly?<ReloadOutlined/>:<PlayCircleOutlined/>}</span><div><strong>{item.action.label}</strong>{item.action.readOnly?<div className="apw-muted">只读查询</div>:null}</div></div>
+          <p className="apw-action-desc">{item.action.description||item.event?.description||'对所选账号执行此操作'}</p>
+          <div className="apw-action-foot"><span className="apw-action-count">{item.provider.toUpperCase()} · {item.accounts.length} 个账号</span><Space wrap size={8}>
+            <Button type="primary" size="small" disabled={!item.accounts.length||loading} onClick={()=>setExecute(item)}>{item.action.readOnly?'查询状态':'立即'+item.action.label}</Button>
+            {item.event?<Button size="small" icon={<ClockCircleOutlined/>} onClick={()=>setSchedule(item)}>设置定时{item.action.readOnly?'查询':item.action.label}</Button>:null}
+          </Space></div>
+        </div>)}
+      </div>
     </div>
     {execute?<ExecuteActivity key={execute.provider+':'+execute.action.id} item={execute} onClose={()=>setExecute(null)}/>:null}
     <Drawer title={schedule?schedule.provider.toUpperCase()+' · 定时'+schedule.action.label:'定时设置'} open={Boolean(schedule)} width="min(1060px, 100vw)" onClose={()=>setSchedule(null)} destroyOnClose>

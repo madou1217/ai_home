@@ -53,8 +53,8 @@ export default function NativeResourcesPanel() {
   const [loadError, setLoadError] = useState('');
   const [activeKind, setActiveKind] = useState<ResourceTab>(() => {
     const params = new URLSearchParams(window.location.search);
-    const resource = params.get('resource') || (params.get('panel') === 'aih-plugins' ? 'aih' : null);
-    return resource === 'aih' || resource === 'plugin' || resource === 'skill' || resource === 'mcp' ? resource : 'plugin';
+    const resource = params.get('resource');
+    return resource === 'aih' || resource === 'plugin' || resource === 'skill' || resource === 'mcp' ? resource : 'aih';
   });
   const [busy, setBusy] = useState('');
   const [bulkBusy, setBulkBusy] = useState('');
@@ -173,7 +173,7 @@ export default function NativeResourcesPanel() {
         ) : null}
       />
 
-      {loadError ? (
+      {loadError && activeKind !== 'aih' ? (
         <InlineNote
           tone="error"
           description={loadError}
@@ -183,9 +183,7 @@ export default function NativeResourcesPanel() {
         </InlineNote>
       ) : null}
 
-      {loading && !report ? (
-        <HudStateView variant="loading" code="RESOURCES // PROBE" title="正在探测已安装资源..." compact />
-      ) : (
+      {(
         <Tabs
           className="toolkit-native-resource-tabs"
           activeKey={activeKind}
@@ -196,6 +194,7 @@ export default function NativeResourcesPanel() {
             window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
           }}
           items={[
+            {key:'aih',label:<span><ExperimentOutlined /> AIH 能力插件</span>,children:<AihPluginPanel/>},
             ...RESOURCE_KINDS.map((kind) => ({
               key: kind,
               label: (
@@ -222,7 +221,7 @@ export default function NativeResourcesPanel() {
                     <NativeResourceSkillRepo report={report} onChanged={load} />
                   ) : null}
                   <div style={{ padding: '12px 0' }}>
-                    {visibleGroups.length ? (
+                    {loading && !report ? <HudStateView variant="loading" code="RESOURCES // PROBE" title="正在探测已安装资源..." compact/> : visibleGroups.length ? (
                       <div className="toolkit-native-grid">
                         {visibleGroups.map((group) => (
                           <NativeResourceGroupCard
@@ -250,12 +249,7 @@ export default function NativeResourcesPanel() {
                   </div>
                 </SettingSection>
               )
-            })),
-            {
-              key: 'aih',
-              label: <span><ExperimentOutlined /> AIH 能力插件</span>,
-              children: <AihPluginPanel />
-            }
+            }))
           ]}
         />
       )}

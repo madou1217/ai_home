@@ -26,14 +26,16 @@ type Client interface {
 }
 
 type volume struct {
-	client         Client
-	workspace      string
-	writer         WriteClient
-	mutationMu     sync.Mutex
-	writeBlocked   bool
-	recoverHandles bool
-	rootIdentity   string
-	writeFeatures  map[string]bool
+	client                Client
+	workspace             string
+	writer                WriteClient
+	mutationMu            sync.Mutex
+	writeBlocked          bool
+	recoverHandles        bool
+	rootIdentity          string
+	writeFeatures         map[string]bool
+	allowStagedReplace    bool
+	allowNativeACLInherit bool
 }
 
 func (v *volume) call(ctx context.Context, op string, in, out any) syscall.Errno {
@@ -284,7 +286,7 @@ func (h *handle) Release(ctx context.Context) syscall.Errno {
 // Mount starts a read-only mount only after verifying the workspace capability
 // with a real root lookup. The caller owns unmount and signal handling.
 func Mount(ctx context.Context, client Client, workspace, mountpoint string) (*fuse.Server, error) {
-	return mount(ctx, client, nil, workspace, mountpoint, nil, false)
+	return mount(ctx, client, nil, workspace, mountpoint, nil, false, false)
 }
 
 // MountExperimentalWritable is deliberately not registered by the production
@@ -302,9 +304,9 @@ func MountExperimentalWritable(ctx context.Context, client WriteClient, workspac
 	if !status.Ready {
 		return nil, errors.New("experimental write plane not ready")
 	}
-	return mount(ctx, client, client, workspace, mountpoint, nil, false)
+	return mount(ctx, client, client, workspace, mountpoint, nil, false, false)
 }
-func mount(ctx context.Context, client Client, writer WriteClient, workspace, mountpoint string, watch *WatchStatus, recoverHandles bool) (*fuse.Server, error) {
+func mount(ctx context.Context, client Client, writer WriteClient, workspace, mountpoint string, watch *WatchStatus, recoverHandles, allowExec bool) (*fuse.Server, error) {
 	if client == nil || workspace == "" || mountpoint == "" {
 		return nil, errors.New("client, workspace and mountpoint required")
 	}
@@ -322,7 +324,7 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 	if len(entries) != 0 {
 		return nil, errors.New("mountpoint must be empty")
 	}
-	v := &volume{client: client, workspace: workspace, writer: writer, recoverHandles: recoverHandles}
+	v := &volume{client: client, workspace: workspace, writer: writer, recoverHandles: recoverHandles, allowStagedReplace: stagedReplacementAllowed(ctx), allowNativeACLInherit: nativeACLInheritanceAllowed(ctx)}
 	var m p.MountMetadata
 	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &m); err != nil {
 		return nil, fmt.Errorf("remote filesystem preflight: %w", err)
@@ -346,7 +348,10 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 	}
 	root := &node{v: v, path: ".", identity: m.Identity}
 	zero := time.Duration(0)
-	options := []string{"nosuid", "nodev", "noexec", "default_permissions"}
+	options := []string{"nosuid", "nodev", "default_permissions"}
+	if !allowExec {
+		options = append(options, "noexec")
+	}
 	if writer == nil {
 		options = append(options, "ro")
 	}

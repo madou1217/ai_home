@@ -57,6 +57,10 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		return
 	}
 	capabilities := remoteconnector.IntersectCapabilities(workspace.Capabilities, hello.Capabilities)
+	if workspace.Capabilities.MountLeaseRequired && !capabilities.MountLeaseRequired {
+		closeWithProtocolError(ws, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector does not satisfy the required managed mount lease v2 grant"))
+		return
+	}
 	if len(capabilities.NamesOrDerived()) == 0 {
 		closeWithProtocolError(ws, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector declared no granted capability"))
 		return

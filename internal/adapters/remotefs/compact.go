@@ -20,7 +20,7 @@ func (m *Mutator) JournalStorage(ctx context.Context) (journal.StorageStats, err
 func (m *Mutator) CompactJournal(ctx context.Context, r journal.CompactRequest) (journal.CompactResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.rootValid() || m.log == nil || m.poisoned || len(m.writers) != 0 {
+	if !m.rootValid() || m.log == nil || m.poisoned || m.recoveryRequired || len(m.writers) != 0 {
 		return journal.CompactResult{}, errors.New("offline bound authority required")
 	}
 	out, err := m.log.CompactTerminal(ctx, r)
@@ -36,7 +36,7 @@ func (m *Mutator) CompactJournal(ctx context.Context, r journal.CompactRequest) 
 func (m *Mutator) ReclaimJournal(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.rootValid() || m.log == nil || m.poisoned || len(m.writers) != 0 {
+	if !m.rootValid() || m.log == nil || m.poisoned || m.recoveryRequired || len(m.writers) != 0 {
 		return errors.New("offline bound authority required")
 	}
 	err := m.log.ReclaimSpace(ctx)

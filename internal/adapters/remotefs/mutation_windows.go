@@ -32,6 +32,7 @@ type Mutator struct {
 	dbIdentity              string
 	log                     *journal.Journal
 	poisoned                bool
+	recoveryRequired        bool
 	writers                 map[string]*writeDescriptor
 }
 
@@ -155,6 +156,10 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 	if !m.rootValid() || !m.quarantineValid() {
 		return nil, stale()
 	}
+	m.recoveryRequired, err = m.log.HasWriterGuards(ctx)
+	if err != nil {
+		return nil, err
+	}
 	success = true
 	return m, nil
 }
@@ -164,11 +169,8 @@ func (m *Mutator) Close() error {
 	if m.root == nil {
 		return nil
 	}
-	for _, w := range m.writers {
-		w.close()
-	}
+	err := m.closeAllWritersLocked()
 	m.writers = nil
-	var err error
 	if m.log != nil {
 		err = errors.Join(err, m.log.Close())
 	}
@@ -245,7 +247,12 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	}
 	defer parent.close()
 	name := path.Base(r.Path)
-	if r.Operation == p.MutationChmod || r.Operation == p.MutationSymlink || (r.Expected != nil && r.Expected.Kind == "symlink") {
+	if r.Operation == p.MutationRename && r.DestinationExpected != nil && r.ReplaceMode != p.ReplaceRetainedStaged {
+		// A POSIX atomic destination replacement cannot silently become
+		// the NTFS retain/publish sequence. Require explicit wire consent.
+		return reject(p.CodeUnsupportedOperation)
+	}
+	if r.Operation == p.MutationSymlink || (r.Expected != nil && r.Expected.Kind == "symlink") {
 		return reject(p.CodeUnsupportedOperation)
 	}
 	// Preflight the namespace durability primitive before any irreversible
@@ -258,12 +265,17 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 		}
 	}
 	switch r.Operation {
+	case p.MutationChmod:
+		return m.changeWinReadonly(ctx, r, parent, name)
 	case p.MutationTimes:
 		return m.changeWinTimes(ctx, r, parent, name)
 	case p.MutationCreate, p.MutationMkdir:
 		return m.createWin(r, parent, name)
 	case p.MutationRename, p.MutationUnlink, p.MutationRmdir:
 		return m.namespaceWin(ctx, r, parent, name)
+	}
+	if r.Expected != nil && r.Expected.Mode&0222 == 0 && (r.Operation == p.MutationWrite || r.Operation == p.MutationTruncate) {
+		return reject(p.CodePermissionDenied)
 	}
 	f, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
 	if e != nil {
@@ -359,8 +371,7 @@ func flushWinDir(dir *os.File) error {
 	if windows.Handle(h) == windows.InvalidHandle {
 		return fmt.Errorf("reopen NTFS directory for flush: %w", e)
 	}
-	defer windows.CloseHandle(windows.Handle(h))
-	return windows.FlushFileBuffers(windows.Handle(h))
+	return errors.Join(windows.FlushFileBuffers(windows.Handle(h)), windows.CloseHandle(windows.Handle(h)))
 }
 func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
@@ -369,12 +380,25 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 	if r.Operation == p.MutationMkdir {
 		options = windows.FILE_DIRECTORY_FILE | windows.FILE_WRITE_THROUGH
 	}
-	// Native ACLs are inherited from the authority parent; POSIX mode is not
-	// an ACL translation. Reject an explicitly read-only requested mode.
-	if r.Mode&0200 == 0 {
-		return reject(p.CodeInvalidPayload)
+	// Inheriting a native ACL is not POSIX mode creation. Require an
+	// explicit wire contract; never silently inherit for private modes.
+	// The trusted mount owner controls shared-mode opt-in on the client.
+	directory := r.Operation == p.MutationMkdir
+	var sd *windows.SECURITY_DESCRIPTOR
+	private := r.CreatePermissionMode == p.CreatePrivateNativeACL
+	if private {
+		if !p.NativeACLPrivateCreateAllowed(directory, r.Mode) {
+			return reject(p.CodeUnsupportedOperation)
+		}
+		var err error
+		sd, err = winPrivateSecurityDescriptor(directory)
+		if err != nil {
+			return reject(rejectionCode(err))
+		}
+	} else if r.CreatePermissionMode != p.CreateInheritNativeACL || !p.NativeACLCreateAllowed(directory, r.Mode, true) {
+		return reject(p.CodeUnsupportedOperation)
 	}
-	f, e := winOpenAt(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_CREATE, options)
+	f, e := winOpenAtSecurity(parent.parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_CREATE, options, sd)
 	if errors.Is(e, fs.ErrExist) {
 		return reject(p.CodeVersionConflict)
 	}
@@ -384,6 +408,9 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 	defer f.Close()
 	md, links, e := winMeta(f)
 	if e != nil || links != 1 || (r.Operation == p.MutationMkdir && md.Kind != "directory") || (r.Operation == p.MutationCreate && md.Kind != "file") {
+		return uncertain()
+	}
+	if private && md.Mode&0777 != r.Mode {
 		return uncertain()
 	}
 	if e = f.Sync(); e != nil {
@@ -396,7 +423,7 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 		return uncertain()
 	}
 	current, e := winLookupAttributesAt(parent.parent, name)
-	if e != nil || current.Identity != md.Identity || !m.rootValid() {
+	if e != nil || current.Identity != md.Identity || (private && current.Mode&0777 != r.Mode) || !m.rootValid() {
 		return uncertain()
 	}
 	out := result(r, journal.Committed, "")
@@ -517,7 +544,14 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 				return uncertain()
 			}
 		}
-		if !m.rootValid() {
+		if e = source.Close(); e != nil {
+			return uncertain()
+		}
+		retained, e := winLookupAt(m.quarantine.file, r.ID)
+		if e != nil || !winSameContent(retained, md) || !m.rootValid() {
+			return uncertain()
+		}
+		if _, e = winLookupAt(parent.parent, name); !errors.Is(e, fs.ErrNotExist) {
 			return uncertain()
 		}
 		return result(r, journal.Committed, "")
@@ -567,6 +601,13 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 			return uncertain()
 		}
 		if _, err = winLookupAt(dest.parent, dn); !errors.Is(err, fs.ErrNotExist) {
+			return uncertain()
+		}
+		if e = old.Close(); e != nil {
+			return uncertain()
+		}
+		retained, err = winLookupAt(m.quarantine.file, r.ID)
+		if err != nil || !winSameContent(retained, oldMD) || !m.rootValid() {
 			return uncertain()
 		}
 		if e = m.recordWinNamespacePhase(ctx, r.ID, journal.PhaseRetained, retained); e != nil {
@@ -646,10 +687,7 @@ func (m *Mutator) ResetSession() error {
 	if m.root == nil {
 		return fs.ErrClosed
 	}
-	var err error
-	for _, w := range m.writers {
-		err = errors.Join(err, w.close())
-	}
+	err := m.closeAllWritersLocked()
 	m.writers = make(map[string]*writeDescriptor)
 	if err != nil {
 		m.poisoned = true

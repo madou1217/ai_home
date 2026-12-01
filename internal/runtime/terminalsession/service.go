@@ -69,6 +69,7 @@ const (
 // 底层是 tmux 等外层客户端，回放时需要剥掉过期的终端能力查询。
 type Spec struct {
 	Key        string
+	TimeoutMS  int
 	Path       string
 	Args       []string
 	Env        []string
@@ -264,6 +265,7 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 		terminal, err = service.options.RemoteStarter(startContext, *spec.Remote, size)
 	} else {
 		terminal, err = service.starter.Start(startContext, pty.Spec{
+			Identity: key, TimeoutMS: spec.TimeoutMS,
 			Path: strings.TrimSpace(spec.Path),
 			Args: append([]string(nil), spec.Args...),
 			Env:  terminalEnvironment(spec.Env),

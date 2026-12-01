@@ -98,6 +98,12 @@ func RunJobRunner(dir string) error {
 		}
 		return writeJSONFile(filepath.Join(dir, "status.json"), status)
 	}
+	if meta.Backend == "wsl" {
+		return runWSLJobRunner(ctx, meta, dir, &interrupted)
+	}
+	if meta.Backend != "" {
+		return errors.New("unsupported job execution backend")
+	}
 	fail := func(started int64) error {
 		state := remoteconnector.JobFailed
 		if interrupted.Load() {

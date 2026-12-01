@@ -59,9 +59,15 @@ func (a *Authority) open(req p.MountPathRequest, access, options uint32) (*os.Fi
 			return fail(stale())
 		}
 	}
-	md, _, err = winMeta(f)
+	var links uint32
+	md, links, err = winMeta(f)
 	if err != nil {
 		return fail(err)
+	}
+	// A hard link can alias an NTFS object outside the selected workspace.
+	// Reject it for reads and metadata too, not merely for mutations.
+	if md.Kind == "file" && links != 1 {
+		return fail(p.NewProtocolError(p.CodePathOutsideWorkspace, "hard-linked NTFS files are outside the native authority boundary"))
 	}
 	if req.Identity != "" && req.Identity != md.Identity {
 		return fail(stale())

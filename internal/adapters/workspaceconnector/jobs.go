@@ -36,17 +36,30 @@ const (
 // no json tags: the spool is private to this package and never crosses the
 // connector protocol.
 type jobMeta struct {
-	ControlVersion    int
-	ID                string
-	Command           string
-	Executable        string
-	Args              []string
-	Cwd               string
-	TimeoutMS         int
-	CreatedAt         int64
-	IsolationRoot     string
-	IsolationIdentity string
-	LaunchID          string
+	ControlVersion       int
+	ID                   string
+	Command              string
+	Executable           string
+	Args                 []string
+	Cwd                  string
+	TimeoutMS            int
+	CreatedAt            int64
+	IsolationRoot        string
+	IsolationIdentity    string
+	LaunchID             string
+	Backend              string
+	WSLDistribution      string
+	WSLStateRoot         string
+	WSLWorkspaceRoot     string
+	WSLExecutionRoot     string
+	WSLWorkspaceID       string
+	WSLStateDirLinux     string
+	WSLWindowsRoot       string
+	WSLWindowsState      string
+	WSLAuthorityIdentity string
+	WSLCwd               string
+	WSLExecutable        string
+	WSLFingerprint       string
 }
 
 type jobStatus struct {
@@ -59,6 +72,9 @@ type jobStatus struct {
 	StderrBytes     int64
 	StdoutTruncated bool
 	StderrTruncated bool
+	WSLProofVersion int
+	WSLFingerprint  string
+	WSLNoLaunch     bool
 }
 
 // jobManager keeps jobs in a spool directory so they survive connector
@@ -69,6 +85,8 @@ type jobManager struct {
 	stateDir          string
 	executable        string
 	isolationIdentity string
+	wsl               *wslExecutionConfig
+	wslOutputMu       sync.Mutex
 }
 
 func newJobManager(files *filesystem, stateDir, executable string) *jobManager {
@@ -268,6 +286,9 @@ func (manager *jobManager) interrupt(request remoteconnector.InterruptJobRequest
 }
 
 func (manager *jobManager) snapshot(meta jobMeta, dir string, request remoteconnector.WatchJobRequest) (remoteconnector.WatchJobResult, bool, error) {
+	if meta.Backend == "wsl" {
+		return manager.snapshotWSL(meta, dir, request)
+	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
 	if !found || state == "" || (runtime.GOOS == "windows" && !status.FamilyConfirmed) || ((meta.Executable != "" || meta.ControlVersion == 1) && (!confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil)) {
@@ -344,6 +365,13 @@ func (manager *jobManager) running() int {
 			continue
 		}
 		status, found := readJSONStatus(filepath.Join(dir, "status.json"))
+		if meta.Backend == "wsl" {
+			// Do not probe every guest under the admission lock.
+			if !found || !confirmedWSLStatus(meta, status) || syncOwnedJobDir(dir) != nil {
+				count++
+			}
+			continue
+		}
 		if found && confirmedJobStatus(status) {
 			if (meta.Executable == "" && meta.ControlVersion == 0) || syncOwnedJobDir(dir) == nil {
 				continue

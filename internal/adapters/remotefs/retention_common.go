@@ -231,6 +231,9 @@ func (m *Mutator) ResolveRetained(ctx context.Context, r RetainedRequest) (Retai
 		return out, errors.New("retained observation changed; inspect again")
 	}
 	evidence := recoveryEvidence{RetainedID: r.RetainedID, Path: plan.OriginalPath, Destination: r.Destination, DestinationParentIdentity: plan.DestinationParentIdentity, Expected: &plan.Metadata, DataSHA256: plan.ContentSHA256, OperatorNote: r.Note, ObservationSHA256: r.ObservationSHA256}
+	if m.recoveryRequired {
+		return out, journal.ErrUnresolved
+	}
 	decision, err := m.log.BeginWithEvidence(ctx, r.ActionID, op, r, evidence)
 	if err != nil {
 		return out, err

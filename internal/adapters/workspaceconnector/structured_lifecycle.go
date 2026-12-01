@@ -107,6 +107,9 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 		}
 		return p.InterruptJobResult{JobID: meta.ID, State: status.State}, true
 	}
+	if meta.Backend == "wsl" {
+		return manager.cancelWSL(meta, dir)
+	}
 	if out, ok := terminal(); ok {
 		return out, nil
 	}

@@ -23,19 +23,21 @@ import (
 // writable FUSE registration. Its private journal must be outside the root.
 // It serializes its own mutations, not independent Mac processes.
 type Mutator struct {
-	mu             sync.Mutex
-	root           *os.Root
-	rootInfo       os.FileInfo
-	statePath      string
-	stateInfo      os.FileInfo
-	lease          *authorityLease
-	binding        string
-	dbInfo         os.FileInfo
-	quarantine     *os.Root
-	quarantineInfo os.FileInfo
-	log            *journal.Journal
-	poisoned       bool
-	writers        map[string]*writeDescriptor
+	mu               sync.Mutex
+	root             *os.Root
+	rootInfo         os.FileInfo
+	mountGuard       writeMountGuard
+	statePath        string
+	stateInfo        os.FileInfo
+	lease            *authorityLease
+	binding          string
+	dbInfo           os.FileInfo
+	quarantine       *os.Root
+	quarantineInfo   os.FileInfo
+	log              *journal.Journal
+	poisoned         bool
+	recoveryRequired bool
+	writers          map[string]*writeDescriptor
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {
@@ -108,6 +110,11 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 		root.Close()
 		return nil, errors.New("journal and retained namespace must share the authority volume")
 	}
+	mountGuard, err := newWriteMountGuard(rootPath, stateDir)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
 	identity := fileIdentity(rootInfo)
 	if identity == "" {
 		root.Close()
@@ -143,7 +150,7 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 		root.Close()
 		return nil, err
 	}
-	m := &Mutator{root: root, rootInfo: rootInfo, statePath: stateDir, stateInfo: stateInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}
+	m := &Mutator{root: root, rootInfo: rootInfo, mountGuard: mountGuard, statePath: stateDir, stateInfo: stateInfo, lease: lease, quarantine: q, quarantineInfo: qInfo, log: log, writers: make(map[string]*writeDescriptor)}
 	dbInfo, err := os.Lstat(dbPath)
 	if err != nil || !dbInfo.Mode().IsRegular() || fileIdentity(dbInfo) == "" {
 		_ = m.Close()
@@ -180,6 +187,11 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 		_ = m.Close()
 		return nil, stale()
 	}
+	m.recoveryRequired, err = m.log.HasWriterGuards(ctx)
+	if err != nil {
+		_ = m.Close()
+		return nil, err
+	}
 	return m, nil
 }
 func (m *Mutator) Close() error {
@@ -188,16 +200,14 @@ func (m *Mutator) Close() error {
 	if m.root == nil {
 		return nil
 	}
-	for _, w := range m.writers {
-		_ = w.file.Close()
-	}
+	err := m.closeAllWritersLocked()
 	m.writers = nil
-	err := errors.Join(m.root.Close(), m.quarantine.Close(), m.log.Close(), m.lease.Close())
+	err = errors.Join(err, m.root.Close(), m.quarantine.Close(), m.log.Close(), m.lease.Close())
 	m.root = nil
 	return err
 }
 func (m *Mutator) rootValid() bool {
-	if m.root == nil {
+	if m.root == nil || !m.mountGuard.valid() {
 		return false
 	}
 	info, err := os.Lstat(m.root.Name())
@@ -236,7 +246,7 @@ func rejectionCode(err error) string {
 
 func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
-	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, "mutation_outcome_uncertain") }
+	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	if ctx.Err() != nil {
 		return reject(p.CodeRequestTimeout)
 	}
@@ -272,6 +282,9 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 		return m.namespace(r, parent, name, parentStillCurrent)
 	}
 	if r.Operation == p.MutationCreate || r.Operation == p.MutationMkdir {
+		if r.CreatePermissionMode != "" {
+			return reject(p.CodeUnsupportedOperation)
+		}
 		return m.create(r, parent, name, parentStillCurrent)
 	}
 	if r.Operation == p.MutationTimes {
@@ -352,7 +365,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 	return out
 }
 func (m *Mutator) create(r p.MutationRequest, parent *os.Root, name string, parentStillCurrent func() bool) p.MutationResult {
-	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, "mutation_outcome_uncertain") }
+	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	var f *os.File
 	var err error
@@ -428,10 +441,7 @@ func (m *Mutator) ResetSession() error {
 	if m.root == nil {
 		return fs.ErrClosed
 	}
-	var err error
-	for _, w := range m.writers {
-		err = errors.Join(err, w.file.Close())
-	}
+	err := m.closeAllWritersLocked()
 	m.writers = make(map[string]*writeDescriptor)
 	if err != nil {
 		m.poisoned = true

@@ -33,16 +33,17 @@ type execOwnership interface {
 	Close() error
 }
 type AuthorityTerminalHost struct {
-	root, workspace string
-	rpc             RPC
-	approve         Approve
-	mu              sync.Mutex
-	terminals       map[string]*authorityTerminal
-	pending         map[string]p.RemoteExecStartRequest
-	ownership       execOwnership
-	ownershipFailed bool
-	journalIdentity string
-	closed          bool
+	root, workspace           string
+	connectorID, rootIdentity string
+	rpc                       RPC
+	approve                   Approve
+	mu                        sync.Mutex
+	terminals                 map[string]*authorityTerminal
+	pending                   map[string]p.RemoteExecStartRequest
+	ownership                 execOwnership
+	ownershipFailed           bool
+	journalIdentity           string
+	closed                    bool
 }
 type authorityTerminal struct {
 	mu              sync.Mutex
@@ -166,6 +167,8 @@ func (h *AuthorityTerminalHost) startPrepared(ctx context.Context, r p.RemoteExe
 	// cap and ensures close cannot race an approved launch.
 	defer h.mu.Unlock()
 	var out p.StartJobResult
+	r.ConnectorID = h.connectorID
+	r.RootIdentity = h.rootIdentity
 	operation := p.OperationRemoteExecStart
 	if h.ownership != nil {
 		operation = p.OperationRemoteExecStartOwned

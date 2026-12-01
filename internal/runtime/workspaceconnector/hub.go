@@ -177,6 +177,9 @@ func (connection *Connection) callMessage(ctx context.Context, operation string,
 	if err != nil {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "cannot encode operation payload")
 	}
+	if missingRequiredMountLease(connection.info.Capabilities, operation, encoded) {
+		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeMountLeaseExpired, "server policy requires a managed mount lease")
+	}
 	requestID := newID("rq-")
 	waiter := make(chan callResult, 1)
 	connection.pendingMu.Lock()
@@ -422,4 +425,22 @@ func preDispatchUnavailable(op, message string) error {
 		code = remoteconnector.CodeMountNotDispatched
 	}
 	return remoteconnector.NewProtocolError(code, message)
+}
+
+func missingRequiredMountLease(capabilities remoteconnector.Capabilities, operation string, payload json.RawMessage) bool {
+	if !capabilities.MountLeaseRequired || !remoteconnector.IsMountOperation(operation) {
+		return false
+	}
+	if operation == remoteconnector.OperationMountLeaseOpen {
+		return false
+	}
+	if operation == remoteconnector.OperationMountLookup {
+		var request remoteconnector.MountPathRequest
+		if json.Unmarshal(payload, &request) == nil &&
+			request.Path == "." && request.Identity == "" && request.ParentIdentity == "" {
+			return false
+		}
+	}
+	var lease remoteconnector.MountLeaseRef
+	return json.Unmarshal(payload, &lease) != nil || lease.Lease == ""
 }

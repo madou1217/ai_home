@@ -112,7 +112,14 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	if !validName(name) || (appendMode && !n.v.writeFeatures[p.WriteFeatureAppend]) {
 		return nil, nil, 0, syscall.ENOTSUP
 	}
-	r := p.MutationRequest{Operation: p.MutationCreate, Path: path.Join(n.currentPath(), name), ParentIdentity: n.identity, Mode: mode & 0777}
+	if mode&07000 != 0 {
+		return nil, nil, 0, syscall.ENOTSUP
+	}
+	createMode, ok := n.v.createPermissionMode(false, mode&0777)
+	if !ok {
+		return nil, nil, 0, syscall.ENOTSUP
+	}
+	r := p.MutationRequest{Operation: p.MutationCreate, Path: path.Join(n.currentPath(), name), ParentIdentity: n.identity, Mode: mode & 0777, CreatePermissionMode: createMode}
 	res, e := n.v.mutate(ctx, r)
 	if e != 0 {
 		if e == syscall.EAGAIN {
@@ -138,7 +145,14 @@ func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.En
 	if !validName(name) {
 		return nil, syscall.EINVAL
 	}
-	res, e := n.v.mutate(ctx, p.MutationRequest{Operation: p.MutationMkdir, Path: path.Join(n.currentPath(), name), ParentIdentity: n.identity, Mode: mode & 0777})
+	if mode&07000 != 0 {
+		return nil, syscall.ENOTSUP
+	}
+	createMode, ok := n.v.createPermissionMode(true, mode&0777)
+	if !ok {
+		return nil, syscall.ENOTSUP
+	}
+	res, e := n.v.mutate(ctx, p.MutationRequest{Operation: p.MutationMkdir, Path: path.Join(n.currentPath(), name), ParentIdentity: n.identity, Mode: mode & 0777, CreatePermissionMode: createMode})
 	if e != 0 {
 		if e == syscall.EAGAIN {
 			e = syscall.EEXIST
@@ -196,6 +210,7 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 		return syscall.ENOTSUP
 	}
 	var target *p.MountMetadata
+	var replaceMode p.ReplaceMode
 	if existing, err := dest.childMetadata(ctx, newName); err == 0 {
 		if flags != 0 {
 			return syscall.EEXIST
@@ -203,11 +218,22 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 		if md.Kind != "file" || existing.Kind != "file" {
 			return syscall.ENOTSUP
 		}
+		if existing.Identity == md.Identity {
+			// An identity match can also be a case-only rename on a
+			// case-insensitive volume, not necessarily a hard-link no-op.
+			// Never report success without proving the spelling changed.
+			return syscall.ENOTSUP
+		}
+		var supported bool
+		replaceMode, supported = selectReplaceMode(n.v.writeFeatures, n.v.allowStagedReplace)
+		if !supported {
+			return syscall.ENOTSUP
+		}
 		target = &existing
 	} else if err != syscall.ENOENT {
 		return err
 	}
-	_, e = n.v.mutate(ctx, p.MutationRequest{Operation: p.MutationRename, Path: srcPath, ParentIdentity: n.identity, Expected: &md, Destination: dstPath, DestinationParentIdentity: dest.identity, DestinationExpected: target})
+	_, e = n.v.mutate(ctx, p.MutationRequest{Operation: p.MutationRename, Path: srcPath, ParentIdentity: n.identity, Expected: &md, Destination: dstPath, DestinationParentIdentity: dest.identity, DestinationExpected: target, ReplaceMode: replaceMode})
 	return e
 }
 func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountMetadata, appendMode bool) (*writeHandle, syscall.Errno) {
@@ -492,7 +518,7 @@ func (v *volume) setattrOperation(in *fuse.SetAttrIn) (string, uint32, int64, *p
 		return p.MutationTimes, 0, 0, t, 0
 	}
 	if hasMode {
-		if !v.writeFeatures[p.WriteFeatureChmod] || mode&^uint32(0777) != 0 {
+		if mode&^uint32(0777) != 0 || (!v.writeFeatures[p.WriteFeatureChmod] && !(v.writeFeatures[p.WriteFeatureChmodReadonly] && p.NativeReadonlyMode(mode))) {
 			return "", 0, 0, nil, syscall.ENOTSUP
 		}
 		return p.MutationChmod, mode, 0, nil, 0

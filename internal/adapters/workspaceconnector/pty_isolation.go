@@ -63,7 +63,7 @@ func (s *isolatedPTYStarter) Start(ctx context.Context, spec pty.Spec) (pty.Sess
 		return nil, err
 	}
 	// Do not call terminalEnvironment again. It merges os.Environ.
-	session, err := s.underlying.Start(ctx, pty.Spec{Path: cmd.Path, Args: cmd.Args[1:], Dir: cmd.Dir, Env: cmd.Env, Size: spec.Size})
+	session, err := s.underlying.Start(ctx, pty.Spec{Identity: spec.Identity, TimeoutMS: spec.TimeoutMS, Path: cmd.Path, Args: cmd.Args[1:], Dir: cmd.Dir, Env: cmd.Env, Size: spec.Size})
 	if err != nil {
 		return nil, err
 	}

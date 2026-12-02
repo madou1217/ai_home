@@ -23,6 +23,9 @@ func DeriveNodeID(key ed25519.PublicKey) (NodeID, error) {
 	return NodeID("aih:n1:" + hex.EncodeToString(sum[:])), nil
 }
 
+// ValidNodeID checks the canonical device identifier syntax, not its trust.
+func ValidNodeID(id NodeID) bool { return validNodeID(id) }
+
 func validNodeID(id NodeID) bool {
 	s := string(id)
 	if !strings.HasPrefix(s, "aih:n1:") || len(s) != 71 || s != strings.ToLower(s) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultClipAgentPort 是 SSH RemoteForward 剪贴板代理的默认端口。
@@ -28,6 +29,26 @@ func parsePositive(value string, fallback int) int {
 		return fallback
 	}
 	return number
+}
+
+// validateClipAgentHost keeps the clipboard provider local to the machine.
+//
+// The agent exposes the current user's clipboard and is normally reached
+// through SSH RemoteForward. Binding it to a wildcard address would make that
+// data available to every host that can reach the listening port, so only
+// literal loopback addresses are accepted. Hostnames are deliberately not
+// resolved here: a hosts-file or DNS change must never turn this into a
+// network-facing listener after validation.
+func validateClipAgentHost(host string) error {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return fmt.Errorf("clipboard agent must listen on loopback; an empty host would expose it on all interfaces")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("clipboard agent must listen on a literal loopback address (127.0.0.1 or ::1), got %q", host)
+	}
+	return nil
 }
 
 // ParseClipAgentArgs 解析 `clip-agent` 之后的参数（首个非选项词是动作）。
@@ -73,6 +94,10 @@ func ClipAgentHelpText() string {
 \x1b[33mUsage:\x1b[0m
   aih clip-agent start [--host 127.0.0.1] [--port %d]
 
+\x1b[33mSecurity:\x1b[0m
+  The agent only accepts loopback hosts. It serves the current user's clipboard
+  and is intended to be reached through SSH RemoteForward, never from a LAN.
+
 \x1b[33mSSH config example:\x1b[0m
   Host my-aih-host
     RemoteForward /tmp/aih-clip-%%r.sock 127.0.0.1:%d
@@ -114,6 +139,7 @@ func NewClipAgentHandler(maxBytes int) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
+			writer.Header().Set("Allow", http.MethodGet)
 			writeAgentNotFound(writer)
 			return
 		}
@@ -121,9 +147,16 @@ func NewClipAgentHandler(maxBytes int) http.Handler {
 	})
 	mux.HandleFunc("/image", func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet {
+			writer.Header().Set("Allow", http.MethodGet)
 			writeAgentNotFound(writer)
 			return
 		}
+		// Clipboard images can contain secrets. Never let an intermediary or a
+		// browser cache retain the response, even when the agent is reached
+		// through a local forwarding layer.
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("Pragma", "no-cache")
+		writer.Header().Set("X-Content-Type-Options", "nosniff")
 		limit := maxBytes
 		if requested := parsePositive(request.Header.Get("x-aih-clip-max-bytes"), 0); requested > 0 && requested < limit {
 			limit = requested
@@ -170,6 +203,10 @@ func RunClipAgentCommand(arguments []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprint(stderr, ClipAgentHelpText())
 		return 1
 	}
+	if err := validateClipAgentHost(options.Host); err != nil {
+		_, _ = fmt.Fprintf(stderr, "\x1b[31m[aih clip-agent]\x1b[0m failed: %v\n", err)
+		return 1
+	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(options.Host, strconv.Itoa(options.Port)))
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "\x1b[31m[aih clip-agent]\x1b[0m failed: %v\n", err)
@@ -180,7 +217,14 @@ func RunClipAgentCommand(arguments []string, stdout, stderr io.Writer) int {
 	port := address.Port
 	_, _ = fmt.Fprintf(stdout, "\x1b[36m[aih clip-agent]\x1b[0m listening on %s:%d\n", host, port)
 	_, _ = fmt.Fprintf(stdout, "\x1b[90m[aih clip-agent]\x1b[0m non-zero-client ssh config: RemoteForward /tmp/aih-clip-%%r.sock %s:%d\n", host, port)
-	server := &http.Server{Handler: NewClipAgentHandler(options.MaxBytes)}
+	server := &http.Server{
+		Handler:           NewClipAgentHandler(options.MaxBytes),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    8 << 10,
+	}
 	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		_, _ = fmt.Fprintf(stderr, "\x1b[31m[aih clip-agent]\x1b[0m failed: %v\n", err)
 		return 1

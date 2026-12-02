@@ -21,7 +21,7 @@ type Config struct {
 	Args    []string
 	Dir     string
 	// ProcessDir overrides the OS child's starting directory, not the ACP
-	// session cwd. A launcher may enter a userspace mount after exec.
+	// session cwd. This is useful when the session cwd is a remote FUSE mount.
 	ProcessDir string
 	Env        []string
 	// ExactEnvironment is for a preconfigured OS isolation launcher. No

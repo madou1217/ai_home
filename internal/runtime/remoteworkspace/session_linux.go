@@ -184,7 +184,7 @@ func startACPOnWorkspace(ctx context.Context, workspace *NativeWorkspace, cfg Na
 	}
 	// The Hub is also the FUSE server. Forking a child with Cmd.Dir on
 	// that mount can block Start before exec, outside the ACP timeout.
-	// Enter the mount from an already executed process, with literal argv.
+	// Pass the mounted directory to ACP separately from the OS process cwd.
 	binary, err := exec.LookPath(cfg.Agent.Command)
 	if err != nil {
 		return nil, err
@@ -199,9 +199,19 @@ func startACPOnWorkspace(ctx context.Context, workspace *NativeWorkspace, cfg Na
 			return nil, err
 		}
 	} else {
-		cfg.Agent.Args = append([]string{"-C", host.Root(), "--", binary}, cfg.Agent.Args...)
-		cfg.Agent.Command = "/usr/bin/env"
+		// Keep the AGY process on the local filesystem. The Mac workspace is
+		// supplied separately as ACP session/new Cwd (cfg.Agent.Dir below).
+		// Even an already-exec'd env -C launcher can block while chdir'ing
+		// into a FUSE mount; the ACP session contract does not require the
+		// agent process itself to have that mount as its OS working directory.
+		cfg.Agent.Command = binary
 		cfg.Agent.ProcessDir = "/"
+	}
+	// Remote metadata probes can require many sequential WAN round trips.
+	// Keep the ordinary local ACP timeout unchanged and respect an explicit
+	// caller budget; only native sessions need a larger default.
+	if cfg.Agent.Handshake <= 0 {
+		cfg.Agent.Handshake = 120 * time.Second
 	}
 	cfg.Agent.Dir = host.Root()
 	cfg.Agent.Files = host

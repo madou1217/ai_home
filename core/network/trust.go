@@ -5,6 +5,9 @@ import (
 	"regexp"
 )
 
+// ClipboardSyncKeyService grants only the explicitly paired device key service.
+const ClipboardSyncKeyService ServiceID = "clipboard-sync-key"
+
 var servicePattern = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,95}$")
 
 func ValidServiceID(id ServiceID) bool { return servicePattern.MatchString(string(id)) }

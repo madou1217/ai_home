@@ -11,7 +11,7 @@ import (
 // ClipboardSyncKeyService is a separate, explicitly granted device-to-device
 // service. It is not a legacy server sync scope or a management credential.
 // No production listener or automatic scope grant is introduced here.
-const ClipboardSyncKeyService network.ServiceID = "clipboard-sync-key"
+const ClipboardSyncKeyService = network.ClipboardSyncKeyService
 
 // ClipboardSyncSessionKeys contains direction-specific, connection-local keys.
 // Send on one endpoint equals Receive on its authenticated peer. These keys

@@ -34,6 +34,14 @@ const schema = `
 CREATE TABLE IF NOT EXISTS device_identity (id INTEGER PRIMARY KEY CHECK(id=1), private_key BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS peer_trust (node_id TEXT PRIMARY KEY, record BLOB NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>0));
 CREATE TABLE IF NOT EXISTS path_candidates (id TEXT PRIMARY KEY, record BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS clipboard_peer_keys (
+ node_id TEXT PRIMARY KEY,
+ generation INTEGER NOT NULL CHECK(generation>0),
+ trust_epoch INTEGER NOT NULL CHECK(trust_epoch>0),
+ exchange_id TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ sealed_key BLOB NOT NULL
+);
 `
 
 const (

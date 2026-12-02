@@ -3,18 +3,25 @@ package sshproxy
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/runtime/managedproxy"
-	"net"
 )
 
-// Ready means both SSH authentication and a real public HTTPS download route.
-// This metadata-only request does not use provider credentials or run inference.
+var outletProbeURLs = []string{
+	"https://registry.npmjs.org/-/ping",
+	"https://www.cloudflare.com/cdn-cgi/trace",
+	"https://example.com/",
+}
+
+// Ready means SSH authentication and at least one independent public HTTPS
+// route both work. A single registry/CDN outage must not mark the whole outlet
+// unavailable.
 func probeOutlet(ctx context.Context, client *sshremote.Client) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 36*time.Second)
 	defer cancel()
 	resolver := managedproxy.NewResolver(client.DialTCP)
 	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -23,16 +30,40 @@ func probeOutlet(ctx context.Context, client *sshremote.Client) error {
 			return nil, err
 		}
 		return client.DialTCP(ctx, network, literal)
-	}, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
+	}, DisableKeepAlives: true, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second}
 	defer transport.CloseIdleConnections()
-	request, _ := http.NewRequestWithContext(ctx, http.MethodHead, "https://registry.npmjs.org/", nil)
-	response, err := (&http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(request)
-	if err != nil {
-		return fmt.Errorf("SSH 已连接，但外网 HTTPS 探测未通过")
+	return probeHTTP(ctx, &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, outletProbeURLs)
+}
+
+func probeHTTP(ctx context.Context, client *http.Client, targets []string) error {
+	var lastErr error
+	for _, target := range targets {
+		requestCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target, nil)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		status := response.StatusCode
+		_ = response.Body.Close()
+		cancel()
+		if status >= http.StatusOK && status < http.StatusBadRequest {
+			return nil
+		}
+		lastErr = fmt.Errorf("HTTP %d", status)
 	}
-	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 400 {
-		return fmt.Errorf("SSH 外网探测返回 HTTP %d", response.StatusCode)
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no public HTTPS probe targets configured")
 	}
-	return nil
+	return fmt.Errorf("SSH 已连接，但所有公共 HTTPS 探测均未通过: %w", lastErr)
 }

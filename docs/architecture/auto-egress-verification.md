@@ -330,3 +330,48 @@ after=true
 - `internal/adapters/managementproxy/client.go` — 管理面租约与 loopback 入口
 - `internal/runtime/sshproxy/leases.go` — 候选排序、`Rotation`、auto 回落
 - `internal/runtime/egress/health_select.go` — 出口偏好分（唯一实现）
+
+## 2026-12-02 SSH managed-outlet availability and revocation closure
+
+The SSH-managed outlet now has an explicit, continuously refreshed egress-ready
+state rather than treating an authenticated SSH transport as proof of usable
+internet egress.
+
+- DNS remains certificate-verified DNS-over-HTTPS through the selected outlet.
+  Cloudflare (1.1.1.1:443, cloudflare-dns.com) is primary and Google
+  (8.8.8.8:443, dns.google) and AliDNS (223.5.5.5:443, dns.alidns.com)
+  are fallback providers. If all providers fail, name
+  resolution fails closed; there is no plaintext/system-resolver fallback.
+- An outlet is ready only after at least one independent public HTTPS probe
+  succeeds: npm Registry ping, Cloudflare trace, or example.com. The probe
+  runs at initial connection and refreshes every 90 seconds. SSH keepalive
+  remains independent and runs every 25 seconds.
+- A failed egress refresh marks the outlet unavailable without discarding a
+  healthy SSH transport. A later successful probe restores availability.
+- Every SSH outlet instance receives a monotonically increasing generation.
+  Lease acquisition and subsequent SSH dials are bound to the selected generation and revalidate it
+  before publishing the lease, preventing a same-ID connection replacement
+  from inheriting an in-flight acquisition.
+- Removing or replacing a configured SSH connection revokes all associated
+  task leases: authenticated and anonymous listeners, active ingress sockets,
+  and pending acquisitions. Replacement startup is ordered after old-generation
+  revocation completes. A transient transport reconnect under unchanged
+  configuration does not revoke leases.
+
+Acceptance scope: the Linux host returned HTTPS 200 for public targets and
+successfully queried AliDNS using the fixed IP and certificate verification;
+Cloudflare and Google fixed IP requests timed out. This host-level probe is
+not equivalent to an end-to-end managed SSH lease acceptance.
+
+Real Linux host acceptance (isolated loopback SSH server, generated temporary
+credentials, actual direct-tcpip channels to the public internet): 11 PASS,
+exit 0. Public HTTPS returned 200 via authenticated and anonymous task
+listeners; same-ID replacement denied old renewal/connect and closed both
+active ingress sockets without timeout; new generation acquired a fresh
+lease and returned HTTP 200; removal revoked the replacement lease.
+Evidence: .test-artifacts/native-runner-closure-20261202/ssh-egress-live-linux.log.
+Not a production deployment or a cross-host managed SSH transport test.
+No production configuration or credential changed. Independent reviewer
+unavailable; self_review and plan_check (generation check before/after dial,
+generation-scoped cancellation, explicit listener close, existing TLS and
+public-IP gate retained). The new DNS provider may receive queried hostnames.

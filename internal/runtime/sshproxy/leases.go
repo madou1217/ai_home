@@ -26,16 +26,17 @@ const LeaseTTL = 3 * time.Hour
 
 // LeaseManager owns task ingress, never changes a pool's selected global node.
 type LeaseManager struct {
-	ssh      *Supervisor
-	home     string
-	pool     *egress.Manager
-	mu       sync.Mutex
-	leases   map[string]*lease
-	closed   bool
-	root     context.Context
-	cancel   context.CancelFunc
-	pending  map[uint64]context.CancelFunc
-	sequence uint64
+	ssh        *Supervisor
+	home       string
+	pool       *egress.Manager
+	mu         sync.Mutex
+	leases     map[string]*lease
+	closed     bool
+	root       context.Context
+	cancel     context.CancelFunc
+	pending    map[uint64]context.CancelFunc
+	pendingSSH map[uint64]sshLeaseIdentity
+	sequence   uint64
 }
 type LeaseView struct {
 	ID       string `json:"id"`
@@ -48,6 +49,10 @@ type LeaseView struct {
 	// 只监听 127.0.0.1，作用域与系统代理入口相同。
 	AnonymousProxyURL string `json:"-"`
 }
+type sshLeaseIdentity struct {
+	connectionID string
+	generation   uint64
+}
 type lease struct {
 	view     LeaseView
 	listener net.Listener
@@ -58,6 +63,7 @@ type lease struct {
 	sockets      map[net.Conn]bool
 	timer        *time.Timer
 	cleanup      func()
+	sshIdentity  sshLeaseIdentity
 	closing      bool
 }
 
@@ -71,8 +77,9 @@ func (m *LeaseManager) engineProvider() proxypoollease.EngineProvider {
 
 func NewLeaseManager(ssh *Supervisor, home string, pool *egress.Manager) *LeaseManager {
 	root, cancel := context.WithCancel(context.Background())
-	manager := &LeaseManager{ssh: ssh, home: home, pool: pool, leases: map[string]*lease{}, root: root, cancel: cancel, pending: map[uint64]context.CancelFunc{}}
+	manager := &LeaseManager{ssh: ssh, home: home, pool: pool, leases: map[string]*lease{}, root: root, cancel: cancel, pending: map[uint64]context.CancelFunc{}, pendingSSH: map[uint64]sshLeaseIdentity{}}
 	if ssh != nil {
+		ssh.onOutletClose(manager.releaseSSHConnection)
 		ssh.onClose(manager.Close)
 	}
 	return manager
@@ -281,7 +288,7 @@ func (m *LeaseManager) recordOutcome(name string, ok bool, reason string) {
 	}
 	m.pool.RecordEgressOutcome(name, ok, reason)
 }
-func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedproxy.Dialer, string, func(), error) {
+func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedproxy.Dialer, string, string, uint64, func(), error) {
 	// auto 的含义是「给我一个能用的出口」，不是「只试排第一的那个」。
 	// 排在首位的候选可能只是「可用」标记为真、实际内核/SSH 通道启动失败
 	// （实测 AWS 出口未就绪时 auto 直接 409，而池里有 100+ 个可用出口）。
@@ -292,16 +299,16 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 			if !candidate.Available || candidate.ID == "" {
 				continue
 			}
-			dial, name, cleanup, retryErr := m.dialer(ctx, candidate.ID)
+			dial, name, selected, generation, cleanup, retryErr := m.dialer(ctx, candidate.ID)
 			if retryErr == nil {
-				return dial, name, cleanup, nil
+				return dial, name, selected, generation, cleanup, nil
 			}
 			lastErr = retryErr
 		}
 		if lastErr != nil {
-			return nil, "", func() {}, fmt.Errorf("没有成功建立的可用出口（最后一次失败：%w）", lastErr)
+			return nil, "", "", 0, func() {}, fmt.Errorf("没有成功建立的可用出口（最后一次失败：%w）", lastErr)
 		}
-		return nil, "", func() {}, fmt.Errorf("代理池中没有可用出口；请在 SSH 主机中启用作为代理并等待连接")
+		return nil, "", "", 0, func() {}, fmt.Errorf("代理池中没有可用出口；请在 SSH 主机中启用作为代理并等待连接")
 	}
 	candidates := m.Candidates()
 	var item *Candidate
@@ -312,17 +319,22 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 		}
 	}
 	if item == nil || !item.Available {
-		return nil, "", func() {}, fmt.Errorf("指定代理不存在或未就绪")
+		return nil, "", "", 0, func() {}, fmt.Errorf("指定代理不存在或未就绪")
 	}
 	if strings.HasPrefix(selector, "ssh:") {
 		id := strings.TrimPrefix(selector, "ssh:")
-		return func(ctx context.Context, _, address string) (net.Conn, error) { return m.ssh.Dial(ctx, id, address) }, item.Name, func() {}, nil
+		if m.ssh == nil || !m.ssh.IsReadyGeneration(id, item.Generation) {
+			return nil, "", "", 0, func() {}, fmt.Errorf("SSH proxy not ready")
+		}
+		return func(ctx context.Context, _, address string) (net.Conn, error) {
+			return m.ssh.dialGeneration(ctx, id, item.Generation, address)
+		}, item.Name, selector, item.Generation, func() {}, nil
 	}
 	var proxy *url.URL
 	if selector == "pool" {
 		state, _ := egress.ReadLivePoolState(m.home, nil)
 		if state == nil {
-			return nil, "", func() {}, fmt.Errorf("代理池未就绪")
+			return nil, "", "", 0, func() {}, fmt.Errorf("代理池未就绪")
 		}
 		proxy, _ = url.Parse(state.ProxyURL)
 	} else {
@@ -332,12 +344,12 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 				if node.Protocol != "http" && node.Protocol != "https" && node.Protocol != "socks5" && node.Protocol != "socks5h" {
 					runtime, err := proxypoollease.Start(ctx, m.home, node, m.engineProvider())
 					if err != nil {
-						return nil, "", func() {}, fmt.Errorf("所选代理内核启动失败")
+						return nil, "", "", 0, func() {}, fmt.Errorf("所选代理内核启动失败")
 					}
 					proxy, _ = url.Parse(runtime.ProxyURL())
 					return func(ctx context.Context, _, address string) (net.Conn, error) {
 						return managedproxy.ProxyDial(ctx, proxy, address)
-					}, item.Name, func() { _ = runtime.Close() }, nil
+					}, item.Name, selector, 0, func() { _ = runtime.Close() }, nil
 				}
 				proxy = &url.URL{Scheme: node.Protocol, Host: net.JoinHostPort(node.Server, fmt.Sprint(node.Port))}
 				if node.Username != "" || node.Password != "" {
@@ -348,14 +360,14 @@ func (m *LeaseManager) dialer(ctx context.Context, selector string) (managedprox
 		}
 	}
 	if proxy == nil {
-		return nil, "", func() {}, fmt.Errorf("代理入口不可用")
+		return nil, "", "", 0, func() {}, fmt.Errorf("代理入口不可用")
 	}
 	return func(ctx context.Context, _, address string) (net.Conn, error) {
 		if proxy.Scheme == "socks5" || proxy.Scheme == "socks5h" {
 			return managedproxy.SOCKSDial(ctx, proxy, address)
 		}
 		return managedproxy.ProxyDial(ctx, proxy, address)
-	}, item.Name, func() {}, nil
+	}, item.Name, selector, 0, func() {}, nil
 }
 func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView, error) {
 	m.mu.Lock()
@@ -367,6 +379,7 @@ func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView,
 	m.sequence++
 	reservation := m.sequence
 	m.pending[reservation] = cancel
+	m.pendingSSH[reservation] = sshLeaseIdentity{}
 	m.mu.Unlock()
 	stopRequestCancellation := context.AfterFunc(ctx, cancel)
 	accepted := false
@@ -374,15 +387,25 @@ func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView,
 		stopRequestCancellation()
 		m.mu.Lock()
 		delete(m.pending, reservation)
+		delete(m.pendingSSH, reservation)
 		m.mu.Unlock()
 		if !accepted {
 			cancel()
 		}
 	}()
-	dial, name, cleanup, err := m.dialer(lifetime, selector)
+	dial, name, selected, selectedGeneration, cleanup, err := m.dialer(lifetime, selector)
 	if err != nil {
 		return LeaseView{}, err
 	}
+	sshConnectionID := ""
+	if strings.HasPrefix(selected, "ssh:") {
+		sshConnectionID = strings.TrimPrefix(selected, "ssh:")
+	}
+	m.mu.Lock()
+	if _, exists := m.pending[reservation]; exists {
+		m.pendingSSH[reservation] = sshLeaseIdentity{sshConnectionID, selectedGeneration}
+	}
+	m.mu.Unlock()
 	retained := false
 	defer func() {
 		if !retained {
@@ -402,7 +425,7 @@ func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView,
 		return LeaseView{}, err
 	}
 	id := hex.EncodeToString(token)
-	entry := &lease{cleanup: func() { cancel(); cleanup() }, view: LeaseView{ID: id, Name: name, ProxyURL: "http://" + listener.Addr().String()}, listener: listener, sockets: map[net.Conn]bool{}}
+	entry := &lease{cleanup: func() { cancel(); cleanup() }, sshIdentity: sshLeaseIdentity{sshConnectionID, selectedGeneration}, view: LeaseView{ID: id, Name: name, ProxyURL: "http://" + listener.Addr().String()}, listener: listener, sockets: map[net.Conn]bool{}}
 	// Lease ingress is only reachable through authenticated management Upgrade.
 	// A random Proxy-Authorization token also protects same-host local access.
 	ingressToken := id
@@ -432,23 +455,38 @@ func (m *LeaseManager) Acquire(ctx context.Context, selector string) (LeaseView,
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		listener.Close()
+		_ = listener.Close()
+		if anonListener != nil {
+			_ = anonListener.Close()
+		}
 		return LeaseView{}, fmt.Errorf("proxy manager closed")
 	}
-	if ctx.Err() != nil || lifetime.Err() != nil || !stopRequestCancellation() {
+	if ctx.Err() != nil || lifetime.Err() != nil || !stopRequestCancellation() || (sshConnectionID != "" && (m.ssh == nil || !m.ssh.IsReadyGeneration(sshConnectionID, selectedGeneration))) {
 		m.mu.Unlock()
-		listener.Close()
-		return LeaseView{}, fmt.Errorf("代理任务已取消")
+		_ = listener.Close()
+		if anonListener != nil {
+			_ = anonListener.Close()
+		}
+		return LeaseView{}, fmt.Errorf("代理任务已取消或 SSH 出口已撤销")
 	}
 	delete(m.pending, reservation)
+	delete(m.pendingSSH, reservation)
 	m.leases[id] = entry
 	entry.timer = time.AfterFunc(LeaseTTL, func() { m.Release(id) })
+	// Ownership has transferred to the lease map. A concurrent outlet
+	// revocation now performs the one authoritative cleanup through Release.
+	retained = true
 	m.mu.Unlock()
 	go entry.server.Serve(listener)
 	if entry.anonServer != nil && entry.anonListener != nil {
 		go entry.anonServer.Serve(entry.anonListener)
 	}
-	retained = true
+	m.mu.Lock()
+	active := m.leases[id] == entry && !entry.closing
+	m.mu.Unlock()
+	if !active {
+		return LeaseView{}, fmt.Errorf("SSH 出口在租约建立期间已撤销")
+	}
 	accepted = true
 	return entry.view, nil
 }
@@ -497,7 +535,11 @@ func (m *LeaseManager) Release(id string) bool {
 		sockets = append(sockets, c)
 	}
 	m.mu.Unlock()
-	entry.server.Close()
+	_ = entry.listener.Close()
+	_ = entry.server.Close()
+	if entry.anonListener != nil {
+		_ = entry.anonListener.Close()
+	}
 	if entry.anonServer != nil {
 		_ = entry.anonServer.Close()
 	}
@@ -509,6 +551,35 @@ func (m *LeaseManager) Release(id string) bool {
 	}
 	return true
 }
+
+// releaseSSHConnection invalidates all task leases and in-flight acquisitions
+// tied to a removed or replaced SSH connection. A transient transport
+// disconnect does not call this hook; the outlet may reconnect under the same
+// configured identity.
+func (m *LeaseManager) releaseSSHConnection(connectionID string, generation uint64) {
+	if m == nil || connectionID == "" {
+		return
+	}
+	m.mu.Lock()
+	ids := make([]string, 0)
+	for id, entry := range m.leases {
+		if entry.sshIdentity == (sshLeaseIdentity{connectionID, generation}) {
+			ids = append(ids, id)
+		}
+	}
+	for reservation, selected := range m.pendingSSH {
+		if selected == (sshLeaseIdentity{connectionID, generation}) {
+			if cancel := m.pending[reservation]; cancel != nil {
+				cancel()
+			}
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Release(id)
+	}
+}
+
 func (m *LeaseManager) Close() {
 	m.mu.Lock()
 	m.closed = true

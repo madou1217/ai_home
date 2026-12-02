@@ -5,7 +5,7 @@
 | 门禁 | 期望 | 状态 |
 |---|---|---|
 | A01 | 原始需求与 ADR/计划 | 文档落地，含 5 个 ADR |
-| B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | 纯策略源码落地；生成真实 Ed25519 key，允许授权及撤销拒绝通过；其他字段组合未在本轮 Mac 探针中逐项覆盖 |
+| B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | Mac 真实TCP注册表/持久信任/拨号准入18 PASS：错误身份、服务、路径及pin、pending/revoked、旧epoch、模式/出口拒绝，负例零连接，合法mTLS数据成功；证据时效及其他transport专项仍开放 |
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | Mac/Windows/AWS 三平台独立真实身份库、mTLS双活动通道撤销、重启拒绝旧信任54/54 PASS；AWS→Mac真实bulk session撤销10 PASS；其他连接类型、跨设备密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
@@ -341,3 +341,7 @@ Mac WG工具1.0.20260223、wireguard-go 0.0.20250522，真实 wg show interfaces
 ## 2026-12-02：B02 three-platform identity persistence and revocation
 
 基线125e0632，确认至16ecf404 identity/networkfabric/networktransport/core network源码无变动。复用原persistence-probe（独立临时身份目录，禁止生产密钥读取），扩展实际双TCP mTLS通道及接收端撤销后重启、重新握手拒绝；三平台真实运行，各18 PASS（核心共54），均验证跨OS进程独占、重复manager拒绝、活动manager阻止store关闭、指纹/epoch拒绝、信任/identity/path重启持久化、实际socket认证、双活动通道撤销、本端写入与远端读失败、撤销epoch3和空授权重启保持、重新握手拒绝、路径删除持久化。Mac Darwin ARM64 SHA256 0f9c9c76090212c67ddda5be1ed970c8138ff7f98e3b13ab8abd663fbf3dce7e；AWS Linux ARM64 747eeaa92448ceb216766a9773a469a8d27ff7cce385bc2a98e45bab3c77043e；Windows AMD64 59df52cd1bd97289f6627cd2747a574bcb3b3e8e673da7d9eaaf8e3092ce0c2a。AWS/Windows制品实际传输摘要通过，远端进程均exit0，并行远端流程27.63s（含上传，不代表网络吞吐），Windows上传回环隧道已关闭、远端上传目录确认清理，AWS使用自有临时目录trap清理。Windows额外2 PASS为制品校验和退出确认，不混入54核心计数。每个平台分别运行本地两manager和真实回环socket，不是三物理节点互连或同时持续负载。旧探针只读运行和本轮隔离临时探针不进入版本控制，未改产品源码、生产密钥/注册表/路由。证据.test-artifacts/network-bulk-tailnet-20261202/identity-closeout/{mac-live.log,aws-live.log,windows-live.log}。B02仍不宣称全部连接类型、密钥轮换或生产准入通过。仅文档自审，未取得独立review。
+
+## 2026-12-02：B01 live policy admission closeout
+
+基线79e91362，复用原path-probe并扩大真实准入观察；独立私有SQLite身份库，真实Ed25519 key和TCP监听器，使用现有Registry、Manager、Dialer、TCP adapter，无伪造transport或观察数据。18 PASS：节点服务注册及冲突拒绝、独立密钥派生不同NodeID、错误source/target/service、未知路径及pin不一致拒绝、已登记但未授权service、pending peer拒绝、旧epoch写入拒绝、固定egress与不允许TCP模式拒绝，拒绝批次监听器零连接；合法路径真实mTLS认证并传输准确数据；撤销后的新拨号拒绝且监听器零新连接、删除路径拒绝。相关core/network、networkfabric、networktransport Go Vet通过。实际运行exit0，3.27s含Go构建及vet；非吞吐指标。证据.test-artifacts/network-bulk-tailnet-20261202/policy-closeout/{live-policy.log,vet.log}。本轮仅TCP实际准入及epoch变更验证，未将纯Authorize所有证据/加密字段组合、其他transport、正向固定egress、生产部署计为通过；无正式测试用例、产品源码或生产信任改动。仅文档自审，独立review未取得。

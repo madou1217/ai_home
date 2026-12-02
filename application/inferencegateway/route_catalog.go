@@ -281,6 +281,12 @@ func (collector *routeCollector) addRules(
 		if !rule.matches(model, protocolID, modelProviders) {
 			continue
 		}
+		// Canonical 请求只允许落到同协议上游：跨协议候选在 adapter 侧才报
+		// 「无法无损表达」，但请求已经打到了对方账号，既制造 503 又会触发上游风控。
+		// 没有同协议路由时直接 model_not_found，由调用方换模型/账号。
+		if collector.preferred != "" && rule.Route().ProtocolID() != collector.preferred {
+			continue
+		}
 		collector.matched = true
 		route := rule.Route()
 		if !route.Supports(collector.required) ||

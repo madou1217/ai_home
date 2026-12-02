@@ -6,7 +6,7 @@
 |---|---|---|
 | A01 | 原始需求与 ADR/计划 | 文档落地，含 5 个 ADR |
 | B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | 纯策略源码落地；生成真实 Ed25519 key，允许授权及撤销拒绝通过；其他字段组合未在本轮 Mac 探针中逐项覆盖 |
-| B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 部分验收：本机mTLS/私有身份持久化及活动会话撤销已有证据；AWS→Mac真实bulk session活动撤销、旧peer拒绝、其他授权peer不受影响 PASS；其他连接类型、跨设备密钥生命周期、生产准入仍开放 |
+| B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | Mac/Windows/AWS 三平台独立真实身份库、mTLS双活动通道撤销、重启拒绝旧信任54/54 PASS；AWS→Mac真实bulk session撤销10 PASS；其他连接类型、跨设备密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
@@ -337,3 +337,7 @@ Mac WG工具1.0.20260223、wireguard-go 0.0.20250522，真实 wg show interfaces
 ## 2026-12-02：B02 cross-host active bulk session revocation
 
 三台真实设备Tailscale 1.104.7，Running、health 0、互相online；Mac/AWS userspace、Windows native TUN，采样时未活跃。原三节点持续负载220s超时门禁仍失败，本轮没有重跑原三节点负载或更改网络模式。复用已验收AWS隔离sender实验制品 SHA256 479a9b0d889a38956561807bab024563bf1fe28c3b162c87ee0ff12c9216960a，Mac通用修复receiver制品 SHA256 a4588fd9707fdc2c67fdece315f8e7ff84a7f074a8981647b20b5c1442eb4651；确认85d80c6d至当前main相关networkfabric/host fabric/clipboardruntime无源码变化。实际管理API临时身份、独立双端Server、Mac临时Serve，非生产环境。首轮2MiB带限速代理任务在首块确认前失败，未获明确failure phase，不计撤销通过；AWS进程退出0、Mac Serve为空、Mac关闭无异常。对照采用原实际session监听器、不加人为限速，8MiB+17字节随机合成文件（包8388720字节、17块），sender sending已确认1块524288字节时receiver epoch3 revoke。之后failed，receipt/unexpected_eof，仍1/17已确认，观察终止2.678s（含远程管理轮询，不是精确连接关闭延迟）；残缺文件未发布。被撤销peer再次显式新任务failed/dial/rejected、0确认、0发送，无历史或缓存发布；独立授权的Mac本地peer成功发送1048593字节，文件SHA256一致、历史存在。10 PASS，40.62s exit0，AWS sender正常退出、Mac Serve空、两本地Server关闭无异常。证据 .test-artifacts/network-bulk-tailnet-20261202/physical-closeout/{aws-state.log,windows-state.log,aws-mac-revoke-live.log,aws-mac-revoke-direct-live.log}。混合版本、单方向真实跨机及本地第三授权peer，不等价于所有活动连接、Windows/AWS直连、三物理节点并发或生产验收。未更改产品源码、未新增正式测试用例、未放宽信任或TLS。仅证据文档自审，独立review未取得。
+
+## 2026-12-02：B02 three-platform identity persistence and revocation
+
+基线125e0632，确认至16ecf404 identity/networkfabric/networktransport/core network源码无变动。复用原persistence-probe（独立临时身份目录，禁止生产密钥读取），扩展实际双TCP mTLS通道及接收端撤销后重启、重新握手拒绝；三平台真实运行，各18 PASS（核心共54），均验证跨OS进程独占、重复manager拒绝、活动manager阻止store关闭、指纹/epoch拒绝、信任/identity/path重启持久化、实际socket认证、双活动通道撤销、本端写入与远端读失败、撤销epoch3和空授权重启保持、重新握手拒绝、路径删除持久化。Mac Darwin ARM64 SHA256 0f9c9c76090212c67ddda5be1ed970c8138ff7f98e3b13ab8abd663fbf3dce7e；AWS Linux ARM64 747eeaa92448ceb216766a9773a469a8d27ff7cce385bc2a98e45bab3c77043e；Windows AMD64 59df52cd1bd97289f6627cd2747a574bcb3b3e8e673da7d9eaaf8e3092ce0c2a。AWS/Windows制品实际传输摘要通过，远端进程均exit0，并行远端流程27.63s（含上传，不代表网络吞吐），Windows上传回环隧道已关闭、远端上传目录确认清理，AWS使用自有临时目录trap清理。Windows额外2 PASS为制品校验和退出确认，不混入54核心计数。每个平台分别运行本地两manager和真实回环socket，不是三物理节点互连或同时持续负载。旧探针只读运行和本轮隔离临时探针不进入版本控制，未改产品源码、生产密钥/注册表/路由。证据.test-artifacts/network-bulk-tailnet-20261202/identity-closeout/{mac-live.log,aws-live.log,windows-live.log}。B02仍不宣称全部连接类型、密钥轮换或生产准入通过。仅文档自审，未取得独立review。

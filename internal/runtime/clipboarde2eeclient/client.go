@@ -66,12 +66,28 @@ func (e StatusError) Error() string { return fmt.Sprintf("clipboard_e2ee_http_st
 
 var ErrTransport = errors.New("clipboard_e2ee_transport_failed")
 
+// Preserve authorization/TLS identity failures so an automatic poller
+// cannot treat a bad pinned issuer or invalid certificate as an outage.
+// Do not return raw URL, response body or credentials.
+func transportError(err error) error {
+	for _, known := range []error{network.ErrIdentity, network.ErrEncryption, network.ErrTrust, network.ErrRevoked, network.ErrService, network.ErrEpoch, network.ErrUnsafeEndpoint, network.ErrClipboardServiceToken, network.ErrEgress, network.ErrPathMode, network.ErrPath, network.ErrEvidence, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return network.ErrIdentity
+	}
+	return ErrTransport
+}
+
 func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	ch, e := c.dial(ctx, c.issuer)
 	if e != nil {
-		return ErrTransport
+		return transportError(e)
 	}
 	if ch == nil {
 		return ErrTransport
@@ -83,6 +99,10 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	epoch := ch.Epoch()
 	token, expires, e := ch.RequestClipboardServiceToken(ctx, op)
 	if e != nil {
+		var nerr net.Error
+		if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) || errors.As(e, &nerr) {
+			return transportError(e)
+		}
 		return e
 	}
 	if expires <= time.Now().Unix() {
@@ -128,7 +148,7 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	}
 	resp, e := httpClient.Do(req)
 	if e != nil {
-		return ErrTransport
+		return transportError(e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

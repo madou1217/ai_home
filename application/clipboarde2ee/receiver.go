@@ -41,6 +41,9 @@ func NewReceiver(source InboxPageSource, store InboxStore, codec *Codec) (*Recei
 	return &Receiver{source: source, store: store, codec: codec, issuer: issuer}, nil
 }
 
+func (r *Receiver) Local() network.NodeID  { return r.codec.local }
+func (r *Receiver) Issuer() network.NodeID { return r.issuer }
+
 type ReceiveResult struct {
 	Cursor     int64
 	Imported   int
@@ -55,12 +58,12 @@ type ReceiveResult struct {
 func (r *Receiver) PullOnce(ctx context.Context) (result ReceiveResult, err error) {
 	p, err := r.store.ClipboardInboxProgress(ctx, r.issuer)
 	if err != nil {
-		return result, err
+		return result, &ReceiveError{Phase: ReceiveProgress, Cause: err}
 	}
 	result.Cursor = p.Cursor
 	items, epoch, err := r.source.PullWithEpoch(ctx, p.Cursor)
 	if err != nil {
-		return result, err
+		return result, &ReceiveError{Phase: ReceiveFetch, Cause: err}
 	}
 	if epoch != p.IssuerEpoch || r.source.Issuer() != r.issuer {
 		return result, network.ErrEpoch
@@ -74,7 +77,7 @@ func (r *Receiver) PullOnce(ctx context.Context) (result ReceiveResult, err erro
 		}
 		receipt, e := r.store.ImportClipboardInboxItem(ctx, r.issuer, epoch, result.Cursor, item)
 		if e != nil {
-			return result, e
+			return result, &ReceiveError{Phase: ReceiveImport, Cause: e}
 		}
 		if receipt.Cursor != item.Cursor {
 			return result, wire.ErrInboxCursor

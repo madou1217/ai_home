@@ -74,3 +74,36 @@ func TestAtomicReplacementRecoveryClassification(t *testing.T) {
 		t.Fatalf("discarded backup state=%q", got)
 	}
 }
+
+func TestAtomicReplacementRecoveryRejectsContradictoryVersions(t *testing.T) {
+	ob, e, src, dst := atomicFixture()
+	// A crash after cleanup, before retained receipt, legitimately changes ctime.
+	changed := dst
+	changed.ChangedNS++
+	ob.Phases = []journal.NamespacePhase{phase(t, 1, journal.PhaseRetainStarted, dst)}
+	ob.Destination.Metadata = &changed
+	if got := atomicReplacementState(ob, e); got != "backup_discarded_destination_unchanged" {
+		t.Fatalf("phase-one cleanup=%q", got)
+	}
+	ob.Source.LinkCount = 2
+	if got := atomicReplacementState(ob, e); got != "conflicting_or_unavailable_evidence" {
+		t.Fatalf("multiply linked source=%q", got)
+	}
+	ob.Source.LinkCount = 1
+	ob.Phases = append(ob.Phases, phase(t, 2, journal.PhaseRetained, changed), phase(t, 3, journal.PhasePublishStarted, src), phase(t, 4, journal.PhasePublished, src))
+	if got := atomicReplacementState(ob, e); got != "conflicting_or_unavailable_evidence" {
+		t.Fatalf("published receipt contradicted by old layout=%q", got)
+	}
+	ob.Source.Status, ob.Source.Metadata, ob.Source.LinkCount = "missing", nil, 0
+	modified := src
+	modified.ChangedNS++
+	ob.Destination.Metadata = &modified
+	ob.Quarantine = &Observation{Status: "present", Metadata: &changed, LinkCount: 1}
+	if got := atomicReplacementState(ob, e); got != "conflicting_or_unavailable_evidence" {
+		t.Fatalf("changed publication version=%q", got)
+	}
+	ob.Destination.Metadata = &src
+	if got := atomicReplacementState(ob, e); got != atomicPublishedFinalizable {
+		t.Fatalf("exact published receipt=%q", got)
+	}
+}

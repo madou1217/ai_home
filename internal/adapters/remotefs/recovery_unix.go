@@ -140,3 +140,11 @@ func (m *Mutator) observeRetained(id string) Observation {
 func (m *Mutator) DiscardAtomicBackup(ctx context.Context, id, digest, note string, accept bool) (PendingMutation, error) {
 	return PendingMutation{}, p.NewProtocolError(p.CodeUnsupportedOperation, "atomic NTFS backup discard is Windows-only")
 }
+
+func (m *Mutator) ackAtomicReplacementLocked(ctx context.Context, item PendingMutation, facts recoveryEvidence, note string) error {
+	return p.NewProtocolError(p.CodeUnsupportedOperation, "NTFS replacement reconciliation is Windows-only")
+}
+
+func (m *Mutator) withAtomicRecoveryLayoutLocked(ctx context.Context, item PendingMutation, facts recoveryEvidence, apply func() error) error {
+	return p.NewProtocolError(p.CodeUnsupportedOperation, "NTFS replacement reconciliation is Windows-only")
+}

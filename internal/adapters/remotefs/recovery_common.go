@@ -148,6 +148,15 @@ func (m *Mutator) AcknowledgeUnresolved(ctx context.Context, id, digest, note st
 		if item.ObservationSHA256 != digest {
 			return errors.New("observation changed; inspect again")
 		}
+		if runtime.GOOS == "windows" && item.Outcome.Operation == p.MutationRename {
+			var facts recoveryEvidence
+			if err := json.Unmarshal(item.Outcome.Evidence, &facts); err != nil {
+				return errors.New("rename evidence is unavailable; cannot acknowledge safely")
+			}
+			if facts.ReplaceMode == p.ReplaceAtomicDestination {
+				return m.ackAtomicReplacementLocked(ctx, item, facts, note)
+			}
+		}
 		return m.log.AcknowledgeUncertain(ctx, id, digest, note)
 	}
 	return errors.New("operation is not pending reconciliation")
@@ -277,7 +286,7 @@ func atomicReplacementState(ob PendingMutation, e recoveryEvidence) string {
 	exact := func(o *Observation, expected p.MountMetadata) bool {
 		return o.Status == "present" && o.Metadata != nil && o.Metadata.Version() == expected.Version()
 	}
-	missing := func(o *Observation) bool { return o.Status == "missing" && o.Metadata == nil }
+	missing := func(o *Observation) bool { return o.Status == "missing" && o.Metadata == nil && o.LinkCount == 0 }
 	sameContent := func(o *Observation, expected p.MountMetadata) bool {
 		return o.Status == "present" && o.Metadata != nil && o.Metadata.Identity == expected.Identity &&
 			o.Metadata.Kind == expected.Kind && o.Metadata.Size == expected.Size && o.Metadata.Mode == expected.Mode &&
@@ -312,13 +321,16 @@ func atomicReplacementState(ob PendingMutation, e recoveryEvidence) string {
 		}
 	}
 	n := len(ob.Phases)
-	if n >= 2 && exact(&ob.Source, source) && sameContent(ob.Destination, dest) && ob.Destination.LinkCount == 1 && missing(ob.Quarantine) {
-		return "backup_discarded_destination_unchanged"
-	}
-	if n <= 1 && exact(&ob.Source, source) && exact(ob.Destination, dest) && missing(ob.Quarantine) {
+	if n <= 1 && exact(&ob.Source, source) && ob.Source.LinkCount == 1 && exact(ob.Destination, dest) && ob.Destination.LinkCount == 1 && missing(ob.Quarantine) {
 		return "pre_backup_observed"
 	}
-	if n >= 1 && n <= 3 && exact(&ob.Source, source) && sameContent(ob.Destination, dest) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 2 && ob.Quarantine.LinkCount == 2 {
+	// A crash after deleting the duplicate link can precede its retained
+	// receipt (phase 1), and link removal changes NTFS ChangeTime. Do not
+	// infer that a recorded publication was undone: phase 4 contradicts it.
+	if n >= 1 && n <= 3 && exact(&ob.Source, source) && ob.Source.LinkCount == 1 && sameContent(ob.Destination, dest) && ob.Destination.LinkCount == 1 && missing(ob.Quarantine) {
+		return "backup_discarded_destination_unchanged"
+	}
+	if n >= 1 && n <= 3 && exact(&ob.Source, source) && ob.Source.LinkCount == 1 && sameContent(ob.Destination, dest) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 2 && ob.Quarantine.LinkCount == 2 {
 		if n >= 2 && (stage[1].Identity != ob.Quarantine.Metadata.Identity || stage[1].Size != ob.Quarantine.Metadata.Size || stage[1].ModifiedNS != ob.Quarantine.Metadata.ModifiedNS) {
 			return conflict
 		}
@@ -327,7 +339,7 @@ func atomicReplacementState(ob PendingMutation, e recoveryEvidence) string {
 	if n == 3 && missing(&ob.Source) && sameContent(ob.Destination, source) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 1 && ob.Quarantine.LinkCount == 1 {
 		return "atomic_publication_observed_unconfirmed"
 	}
-	if n == 4 && missing(&ob.Source) && sameContent(ob.Destination, stage[3]) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 1 && ob.Quarantine.LinkCount == 1 {
+	if n == 4 && missing(&ob.Source) && exact(ob.Destination, stage[3]) && sameContent(ob.Quarantine, dest) && ob.Destination.LinkCount == 1 && ob.Quarantine.LinkCount == 1 {
 		if ob.Outcome.State == journal.Intent {
 			return atomicPublishedFinalizable
 		}
@@ -379,7 +391,17 @@ func (m *Mutator) FinalizePublishedReplacement(ctx context.Context, id, digest s
 		}
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if err = m.log.FinalizePublishedRename(finish, id, item.Outcome.Evidence, item.Phases); err != nil {
+		finalize := func() error { return m.log.FinalizePublishedRename(finish, id, item.Outcome.Evidence, item.Phases) }
+		if item.AtomicReplacement == atomicPublishedFinalizable {
+			var facts recoveryEvidence
+			if err = json.Unmarshal(item.Outcome.Evidence, &facts); err != nil {
+				return out, err
+			}
+			err = m.withAtomicRecoveryLayoutLocked(finish, item, facts, finalize)
+		} else {
+			err = finalize()
+		}
+		if err != nil {
 			return out, errors.Join(journal.ErrUnresolved, err)
 		}
 		return p.MutationResult{ID: id, State: string(journal.Committed), Metadata: &published}, nil

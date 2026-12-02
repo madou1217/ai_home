@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -181,6 +182,30 @@ func (m *Mutator) DiscardAtomicBackup(ctx context.Context, id, digest, note stri
 	if err = json.Unmarshal(before.Outcome.Evidence, &evidence); err != nil || evidence.ReplaceMode != p.ReplaceAtomicDestination || evidence.Expected == nil || evidence.DestinationExpected == nil {
 		return out, errors.New("atomic replacement evidence is incomplete")
 	}
+	// Pin the untouched source throughout duplicate-link cleanup, and
+	// preflight the namespace barriers before the first side effect.
+	src, err := m.parent(evidence.Path, evidence.ParentIdentity)
+	if err != nil {
+		return out, err
+	}
+	defer src.close()
+	dst, err := m.parent(evidence.Destination, evidence.DestinationParentIdentity)
+	if err != nil {
+		return out, err
+	}
+	defer dst.close()
+	source, err := winOpenAt(src.parent, path.Base(evidence.Path), windows.FILE_GENERIC_READ, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return out, err
+	}
+	defer source.Close()
+	sourceMD, sourceLinks, sourceErr := winMeta(source)
+	if sourceErr != nil || sourceLinks != 1 || sourceMD != evidence.Expected.Version() {
+		return out, stale()
+	}
+	if err = errors.Join(flushWinDir(src.parent), flushWinDir(dst.parent), flushWinDir(m.quarantine.file)); err != nil {
+		return out, err
+	}
 	f, err := winOpenAt(m.quarantine.file, id, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_WRITE_THROUGH|windows.FILE_NON_DIRECTORY_FILE)
 	if err != nil {
 		return out, err
@@ -210,12 +235,22 @@ func (m *Mutator) DiscardAtomicBackup(ctx context.Context, id, digest, note stri
 		_ = f.Close()
 		return out, err
 	}
-	flag := byte(1)
-	if err = windows.NtSetInformationFile(windows.Handle(f.Fd()), &windows.IO_STATUS_BLOCK{}, &flag, 1, windows.FileDispositionInformation); err != nil {
+	// POSIX disposition removes only the exact opened link on close even
+	// with compatible reader handles alive. Never fall back to a delayed
+	// delete-pending operation or clear the file's READONLY attribute.
+	const fileDispositionDelete = 0x00000001
+	const fileDispositionPosixSemantics = 0x00000002
+	flags := uint32(fileDispositionDelete | fileDispositionPosixSemantics)
+	if !m.rootValid() || !m.quarantineValid() {
 		_ = f.Close()
-		return out, err
+		return out, stale()
 	}
-	if err = errors.Join(f.Close(), flushWinDir(m.quarantine.file)); err != nil {
+	if err = windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags))); err != nil {
+		_ = f.Close()
+		m.poisoned = true
+		return out, errors.Join(journal.ErrUnresolved, err)
+	}
+	if err = errors.Join(f.Close(), flushWinDir(dst.parent), flushWinDir(m.quarantine.file)); err != nil {
 		m.poisoned = true
 		return out, err
 	}
@@ -241,9 +276,106 @@ func (m *Mutator) DiscardAtomicBackup(ctx context.Context, id, digest, note stri
 		m.poisoned = true
 		return PendingMutation{}, errors.New("backup link was removed but destination/source verification did not converge; offline review required")
 	}
-	if err = m.log.AcknowledgeUncertain(finishCtx, id, out.ObservationSHA256, strings.TrimSpace(note)); err != nil {
+	if err = m.ackAtomicReplacementLocked(finishCtx, out, evidence, strings.TrimSpace(note)); err != nil {
 		m.poisoned = true
 		return out, errors.Join(journal.ErrUnresolved, err)
 	}
 	return out, nil
+}
+
+// A generic acknowledgement must never reopen the authority over a live
+// duplicate quarantine link or contradictory publication evidence. Only a
+// coherent single-link layout can be acknowledged. This is an operator's
+// uncertain-outcome record, NOT an inferred successful rename.
+func (m *Mutator) ackAtomicReplacementLocked(ctx context.Context, item PendingMutation, facts recoveryEvidence, note string) error {
+	return m.withAtomicRecoveryLayoutLocked(ctx, item, facts, func() error {
+		return m.log.AcknowledgeUncertain(ctx, item.Outcome.ID, item.ObservationSHA256, note)
+	})
+}
+
+// Keep the verified live handles until the durable journal transaction ends.
+// The callback is restricted to the original reviewed journal operation.
+func (m *Mutator) withAtomicRecoveryLayoutLocked(ctx context.Context, item PendingMutation, facts recoveryEvidence, apply func() error) error {
+	if m.recoveryRequired || m.poisoned || len(m.writers) != 0 || !m.rootValid() || !m.quarantineValid() {
+		return journal.ErrUnresolved
+	}
+	switch item.AtomicReplacement {
+	case "pre_backup_observed", "backup_discarded_destination_unchanged", "atomic_publication_observed_unconfirmed", "published_receipt_requires_review", atomicPublishedFinalizable:
+	default:
+		return errors.New("NTFS replacement requires coherent single-link evidence; use discard-atomic-backup for a verified duplicate link")
+	}
+	src, err := m.parent(facts.Path, facts.ParentIdentity)
+	if err != nil {
+		return err
+	}
+	defer src.close()
+	dst, err := m.parent(facts.Destination, facts.DestinationParentIdentity)
+	if err != nil {
+		return err
+	}
+	defer dst.close()
+	// Share-read-only opens pin the existing files against ordinary writes
+	// and deletion. The private authority lease excludes another connector.
+	var pins []*os.File
+	defer func() {
+		for _, f := range pins {
+			_ = f.Close()
+		}
+	}()
+	pin := func(parent *os.File, name string, ob *Observation) error {
+		if ob == nil {
+			return journal.ErrUnresolved
+		}
+		if ob.Status == "missing" && ob.Metadata == nil && ob.LinkCount == 0 {
+			if _, err := winLookupAt(parent, name); !errors.Is(err, fs.ErrNotExist) {
+				return stale()
+			}
+			return nil
+		}
+		if ob.Status != "present" || ob.Metadata == nil || ob.LinkCount != 1 {
+			return journal.ErrUnresolved
+		}
+		f, err := winOpenAt(parent, name, windows.FILE_GENERIC_READ, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+		if err != nil {
+			return err
+		}
+		pins = append(pins, f)
+		md, links, err := winMeta(f)
+		if err != nil || links != 1 || md != ob.Metadata.Version() {
+			return stale()
+		}
+		return nil
+	}
+	if err = pin(src.parent, path.Base(facts.Path), &item.Source); err != nil {
+		return err
+	}
+	if err = pin(dst.parent, path.Base(facts.Destination), item.Destination); err != nil {
+		return err
+	}
+	if err = pin(m.quarantine.file, item.Outcome.ID, item.Quarantine); err != nil {
+		return err
+	}
+	if err = errors.Join(flushWinDir(src.parent), flushWinDir(dst.parent), flushWinDir(m.quarantine.file)); err != nil {
+		return err
+	}
+	// Reinspect after obtaining all handles and directory durability barriers.
+	// An absent name cannot be exclusively locked by this contract; privileged
+	// noncooperative local actors are not covered by the authority lease.
+	fresh, err := m.inspectUnresolvedLocked(ctx)
+	if err != nil {
+		return err
+	}
+	for _, current := range fresh {
+		if current.Outcome.ID != item.Outcome.ID {
+			continue
+		}
+		if current.ObservationSHA256 != item.ObservationSHA256 || current.AtomicReplacement != item.AtomicReplacement || !m.rootValid() || !m.quarantineValid() {
+			return errors.New("NTFS replacement observation changed; inspect again")
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		return apply()
+	}
+	return journal.ErrUnresolved
 }

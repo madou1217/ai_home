@@ -3421,3 +3421,41 @@ permanently stuck tasks, or contradictory/missing legacy evidence remain
 fail-closed; no unrelated distribution is stopped. Before command release the
 supervisor verifies the namespace pidfd is live and the inherited sandbox lock
 is still held, and new witnessed recovery also requires that lock to retire.
+
+### NTFS atomic replacement recovery admission closure (2026-12-02)
+
+Windows atomic replacement already uses native handle-relative FileRenameInfoEx
+with a retained private hard-link backup; this increment does not reimplement
+that mechanism. It closes recovery admission gaps. Generic `recovery ack`
+for an atomic destination replacement now rejects a surviving duplicate link
+or conflicting/unavailable observations, and directs the operator to
+`discard-atomic-backup` where the reviewed pre-publication layout permits it.
+Acknowledgement of coherent single-link layouts retains the original intent or
+ambiguous outcome, rather than manufacturing causality or replaying a rename.
+The Windows recovery path pins every present file with share-read-only handles,
+validates the exact metadata and link count, flushes the pinned parent and
+quarantine directories, and rechecks the reviewed observation digest before
+committing the reconciliation. Atomic four-phase `finalize-published` uses the
+same live-layout guards and requires the exact published metadata version,
+including ChangeTime, rather than a same-size/mtime approximation.
+
+Duplicate backup discard now pins the untouched source, preflights directory
+flushes, and applies FileDispositionInfoEx DELETE|POSIX_SEMANTICS to the exact
+private link handle. Compatible reader handles remain readable. No legacy
+delete-pending fallback, READONLY override, rename replay, or deletion of the
+public destination is introduced. After closing the deletion handle, both the
+destination parent and quarantine are flushed, the original source and
+single-link destination are re-observed, and the same guarded acknowledgement
+commits. A crash after deletion but before acknowledgement (even before the
+phase-2 retained receipt was recorded) is recognized as a coherent observed
+layout, and can be acknowledged after a fresh inspection. Phase-4 publication
+followed by the old layout is contradictory, never an inferred rollback.
+
+Regression sources cover phase-1 cleanup, multiply linked source rejection,
+contradictory published receipt, modified ChangeTime, generic-ack rejection of
+an active duplicate backup, and reader continuity during native link discard.
+macOS/Windows source builds and Windows/Linux test binary compilation passed;
+no runtime tests, deployment, or production NTFS acceptance were performed.
+This contract is cooperative-authority scoped: it does not establish an
+exclusive kernel lock on absent pathnames or arbitrary privileged local actors.
+Arbitrary NTFS ACL editing and full POSIX mode parity remain separate work.

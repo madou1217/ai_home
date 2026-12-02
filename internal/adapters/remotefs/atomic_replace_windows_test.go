@@ -276,12 +276,23 @@ func TestWindowsDiscardAtomicBackupPreservesOriginalAndAcknowledges(t *testing.T
 	if err != nil || len(pending) != 1 || pending[0].AtomicReplacement != "backup_linked_destination_present" {
 		t.Fatalf("pending=%+v err=%v", pending, err)
 	}
+	if err := m.AcknowledgeUnresolved(context.Background(), id, pending[0].ObservationSHA256, "must not reopen with live duplicate link"); err == nil {
+		t.Fatal("generic ack reopened authority with a live duplicate backup")
+	}
+	reader, err := winOpenAt(root.file, "target.txt", windows.FILE_GENERIC_READ, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
 	out, err := m.DiscardAtomicBackup(context.Background(), id, pending[0].ObservationSHA256, "discard only the duplicate NTFS backup link; original target is unchanged", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.AtomicReplacement != "backup_discarded_destination_unchanged" || out.Quarantine == nil || out.Quarantine.Status != "missing" || out.Destination == nil || out.Destination.LinkCount != 1 {
 		t.Fatalf("post-discard observation=%+v", out)
+	}
+	if raw, err := io.ReadAll(reader); err != nil || string(raw) != "old" {
+		t.Fatalf("existing reader after backup discard=%q err=%v", raw, err)
 	}
 	acknowledged, err := m.log.IsAcknowledged(context.Background(), id)
 	if err != nil || !acknowledged {

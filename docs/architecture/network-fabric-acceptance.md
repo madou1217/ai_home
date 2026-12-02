@@ -12,11 +12,11 @@
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
-| E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
+| E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
 | E02 | Tailscale 多 peer 不汇总直连 | 源码分类验收 PASS：真实 Running、2 online peers、2 active direct peers，返回 unknown；正式签名插件发布及宿主部署仍待验 |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
 | E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
-| E05 | 旧已启用插件、所有恢复/安装入口一致 | Go 宿主恢复与候选代次重验签源码已落地；真实注册表只读检查隔离两未签名实例，保留两签名网络插件；旧制品迁移与部署待完成 |
+| E05 | 旧已启用插件、所有恢复/安装入口一致 | 实际注册表恢复候选、Doctor、显式启用负例一致 PASS；Tailscale 0.3.1、SOCKS Bridge 1.1.1 未签名；Tailscale/Cloudflared 已装 connector.py 与最新提交不一致；正式迁移与生产部署仍开放 |
 | F01 | 主仓库聚焦测试、真实隔离负例、独立评审 | 6 个 Go 包聚焦 go test 成功；同范围 go vet 成功；隔离探针 17 项 PASS；3 插件语法通过。独立 reviewer 不可用，仅自审 |
 | F02 | 三插件签名发布、生产跨设备验收 | 未发布/未部署 |
 
@@ -325,3 +325,7 @@ Review resolution：独立AIH Codex因managed preferences同步失败（-32600�
 ## 2026-12-02：D02 Windows managed WSS final isolated acceptance
 
 基线79bcc377，Windows NT 10.0.26300.0 AMD64，经已有固定主机密钥的受管SSH连接。真实Windows Hub及Mac Connector，独立私有临时目录；制品 SHA256 Windows 9af6d4144e1f0f0f7540df8ad1cadf047497969699e98dfecc434c1a06f24e5f，Mac最终控制端94f4e2f11f066a42746189d1d74a31faa3bad8e2a4f644772d05afe6a4b9a363。首次标准输入上传107.50s exit1、未启动Hub、留下空目录，原因未确定；次轮自动分配反向端口被现有OpenSSH版本检查拒绝，未建立隧道、清理成功；最终使用原接口支持的显式回环端口模式（保留主机密钥和正常SSH转发准入），压缩制品完整SHA256验证、上传隧道关闭后才运行Hub。独立短期TLS证书仅探针进程信任，未知证书拒绝；真实HTTPS enrollment、Mac WSS attach、Windows读取Mac随机64KiB文件并校验SHA256、使用原session token重连相同workspace、再次读取及SHA256校验、Hub完成，8 PASS exit0，8.54s含构建后运行与上传，非吞吐指标；本轮远端临时目录清理成功，先前失败留下的唯一已核对空目录以非递归方式清理成功。D02本机4项、Mac/AWS8项、Mac/Windows8项合计20 PASS，分别隔离运行，不宣称Windows/AWS直接连接、三节点同时负载或生产部署通过。证据.test-artifacts/network-bulk-tailnet-20261202/d02-closeout/{windows-wss-live.log,windows-wss-http-live.log,windows-wss-explicit-live.log,windows-empty-dir-cleanup.log,windows-wss-build.log,windows-http-explicit-build.log}。无产品源码变更、无新增正式测试用例、无系统信任/防火墙/路由调整。Review resolution：仅文档证据，自审范围与日志；未取得独立review结论，不扩大生产放行。
+
+## 2026-12-02：E01/E05 live verification and release inventory
+
+基线3d8255da，合入6f4131bc前确认pluginhost、pluginartifact、plugincontrol源码不变。实际生产注册表只读获取并在内存固定同一revision，未输出配置/凭据。Tailscale 0.3.1及SOCKS HTTP Bridge 1.1.1当前启用意图对应unsigned，恢复候选均以plugin_signature_required隔离，Doctor明确报告同一拒绝原因，显式Prepare(Enable)对两unsigned记录均在空Runtime预热前拒绝；WireGuard 0.1.3、Cloudflared 0.1.5 signed通过当前信任、归档及解包复验，保留为恢复候选；读取前后真实控制文档逐字节一致。18 PASS。复用原WireGuard已签名制品校验探针：实际已安装制品验证、独立接受同一签名包、篡改隔离解包connector.py拒绝，3 PASS。合计21 PASS，相关三包Go Vet通过。只读比对已安装connector.py与各插件HEAD的SHA256：Tailscale 0.3.1 false（59a4068），Cloudflared 0.1.5 false（33ff020），WireGuard 0.1.3 true（0c834a6）；仅证明入口文件，不等于完整发布包一致。SOCKS Bridge未定位源码仓库，不猜测版本。首次比对远程调用超时无落盘结果，重新连接后只读探针成功。证据.test-artifacts/network-bulk-tailnet-20261202/e01-e05-closeout/{registry-live.log,verify-installed-live.log,source-comparison.log,vet.log}。原正式签名发布操作曾受限，本轮未重复尝试，未读取或改变发布私钥、信任根、生产注册表或现有进程，未启动新宿主。正式受信任制品发布/迁移、运行代次信任撤销即时传播、生产实际恢复及F02仍开放。仅文档自审，未取得独立review结论。

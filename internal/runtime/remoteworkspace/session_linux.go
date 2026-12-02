@@ -36,7 +36,7 @@ type NativeACPConfig struct {
 type NativeBridgeConfig struct {
 	EnablePTY bool
 	Binary    string
-	Install   func(context.Context, []byte) error
+	Install   func(context.Context, []byte, string, string) error
 	Cleanup   func(context.Context) error
 }
 
@@ -178,7 +178,7 @@ func startACPOnWorkspace(ctx context.Context, workspace *NativeWorkspace, cfg Na
 			return nil, err
 		}
 		s.cleanupHook = cfg.CommandBridge.Cleanup
-		if err = cfg.CommandBridge.Install(lifetime, raw); err != nil {
+		if err = cfg.CommandBridge.Install(lifetime, raw, workspace.watchEndpoint.ConnectorID, workspace.watchEndpoint.RootIdentity); err != nil {
 			return nil, err
 		}
 	}

@@ -304,6 +304,67 @@ func (l *leasedClient) close() {
 	// independent authority expiry still reaps this lease's handles.
 }
 
+// ManagedOperations owns a short-lived, independent writable lease for trusted
+// controller operations which are not FUSE requests (for example hook
+// installation or recovery). It exposes only mount RPCs, not management or
+// command authority. A caller must Close it before leaving the operation.
+type ManagedOperations struct {
+	client *leasedClient
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
+}
+
+func OpenManagedOperations(ctx context.Context, client WriteClient, workspace, expectedConnector, expectedRoot string) (*ManagedOperations, error) {
+	inspector, ok := client.(mountAuthorityInspector)
+	if !ok || workspace == "" {
+		return nil, errors.New("managed operations require live connector identity")
+	}
+	authority, err := inspector.InspectAuthority(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if authority.WorkspaceID != workspace || authority.ConnectorID == "" || authority.SessionID == "" ||
+		(expectedConnector != "" && authority.ConnectorID != expectedConnector) {
+		return nil, errors.New("managed operation connector identity differs")
+	}
+	if !authority.Capabilities.MountLeaseProtocol || !authority.Capabilities.MountLeaseRequired ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseOpen) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseRenew) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseClose) {
+		return nil, errors.New("managed operations require a lease-v2 native enrollment")
+	}
+	var root p.MountMetadata
+	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &root); err != nil {
+		return nil, err
+	}
+	if root.Kind != "directory" || root.Identity == "" || (expectedRoot != "" && root.Identity != expectedRoot) {
+		return nil, errors.New("managed operation authority root differs")
+	}
+	lifetime, cancel := context.WithCancel(ctx)
+	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, connectorID: authority.ConnectorID, cancel: cancel}
+	if _, err := scoped.acquireRecovering(lifetime); err != nil {
+		cancel()
+		scoped.close()
+		return nil, err
+	}
+	m := &ManagedOperations{client: scoped, cancel: cancel, done: make(chan struct{})}
+	go func() { defer close(m.done); scoped.renew(lifetime) }()
+	return m, nil
+}
+
+func (m *ManagedOperations) ConnectorID() string  { return m.client.connectorID }
+func (m *ManagedOperations) RootIdentity() string { return m.client.root }
+func (m *ManagedOperations) MountRead(ctx context.Context, w, op string, in, out any) error {
+	return m.client.MountRead(ctx, w, op, in, out)
+}
+func (m *ManagedOperations) MountWrite(ctx context.Context, w, op string, in, out any) error {
+	return m.client.MountWrite(ctx, w, op, in, out)
+}
+func (m *ManagedOperations) Close() {
+	m.once.Do(func() { m.cancel(); <-m.done; m.client.close() })
+}
+
 // ManagedWatch exposes only a watch poll on the same root-bound lease as
 // the FUSE mount. It contains no management token or general RPC method.
 type ManagedWatch struct {

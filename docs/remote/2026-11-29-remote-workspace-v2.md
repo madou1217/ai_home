@@ -3571,3 +3571,39 @@ reviewer unavailable. No claim of a native AGY/Claude/Codex provider
 inference run, full Linux inotify fidelity, hostile-code sandboxing,
 WSL guest supervisor fault-injection, desktop VM validation, soak or
 comparative performance acceptance. Those remain separate runtime gates.
+
+### 2026-12-02 — AGY managed hook and failed-start retirement
+
+The native AGY controller formerly issued hook lookup/mutation/outcome RPCs
+without a mount lease, although new native grants require lease-v2 admission.
+Managed hook installation and recovery now open a short-lived independent
+lease through the same root- and connector-bound lease implementation as the
+FUSE mount, with renewal and explicit close. Install receives the exact
+identity of the already-admitted mount. New hook receipts also persist
+ConnectorID; legacy receipts retain the existing workspace/root/parent
+journal checks. No permission expansion or blind mutation replay.
+
+A real AWS ARM64 / Mac APFS exercise exposed a separate registry bug:
+returning a typed nil HarnessHandle from a failed adapter startup caused
+Close to panic and obscure the original failure. The registry rejects both
+ordinary and typed nil adapters/handles, while still closing nonnil partial
+handles and the workspace on error.
+
+Actual rerun using enabled AGY account #1 and gemini-3-flash: authenticated
+Mac authority and mandatory lease admitted; the managed hook installed;
+AGY ACP startup failed; recovery completed; Mac independently confirmed
+the hook was removed. The original failure was returned without the
+registry panic. A separate AWS-local ACP diagnostic using the same
+existing projection and binary completed initialize and session/new,
+without model inference. The mounted ACP startup failure is still open;
+do not count AGY file edit, terminal routing, or session resume as passed.
+The first upload attempt was interrupted by SSH reset; failure logs kept.
+
+Evidence (ignored local artifacts):
+.test-artifacts/native-runner-closure-20261202/harness/agy-live.log,
+agy-typed-nil-failure.log and agy-transfer-failed.log. Final Linux ARM64
+and AMD64 CLI builds, Linux arm64 vet for native modules and CLI, and
+existing Hub/Connector/Server regression passed. No new versioned test
+cases. Scoped self_review (lease scope, cleanup ordering, typed nil,
+account and mount separation), independent reviewer unavailable. No
+credentials copied, production deployment or provider configuration change.

@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/unix"
 )
@@ -26,17 +27,19 @@ const hookReceiptName = "native-hook-receipt.json"
 // All project changes go through the authority journal, including cleanup.
 // A durable private receipt allows explicit offline recovery after a crash.
 type ManagedHook struct {
-	mu        sync.Mutex
-	client    NativeClient
-	workspace string
-	state     *os.Root
-	lock      *os.File
-	receipt   *hookReceipt
-	closed    bool
+	mu         sync.Mutex
+	client     NativeClient
+	operations *remotefsmount.ManagedOperations
+	workspace  string
+	state      *os.Root
+	lock       *os.File
+	receipt    *hookReceipt
+	closed     bool
 }
 type hookReceipt struct {
 	Workspace      string `json:"workspace"`
 	RootIdentity   string `json:"rootIdentity"`
+	ConnectorID    string `json:"connectorId,omitempty"`
 	ParentIdentity string `json:"parentIdentity"`
 	Stage          string `json:"stage"`
 	CreateID       string `json:"createId"`
@@ -119,12 +122,12 @@ func (r hookReceipt) valid(workspace string) bool {
 }
 func (h *ManagedHook) lookup(ctx context.Context, name, parent string) (p.MountMetadata, error) {
 	var md p.MountMetadata
-	err := h.client.MountRead(ctx, h.workspace, p.OperationMountLookup, p.MountPathRequest{Path: name, ParentIdentity: parent}, &md)
+	err := h.operations.MountRead(ctx, h.workspace, p.OperationMountLookup, p.MountPathRequest{Path: name, ParentIdentity: parent}, &md)
 	return md.Version(), err
 }
 func (h *ManagedHook) mutate(ctx context.Context, r p.MutationRequest) (p.MutationResult, error) {
 	var out p.MutationResult
-	if err := h.client.MountWrite(ctx, h.workspace, p.OperationMountMutate, r, &out); err != nil {
+	if err := h.operations.MountWrite(ctx, h.workspace, p.OperationMountMutate, r, &out); err != nil {
 		return out, err
 	}
 	if out.ID != r.ID || out.State != "committed" {
@@ -156,15 +159,35 @@ func (h *ManagedHook) persist(r hookReceipt) error {
 	}
 	return errors.Join(err, f.Sync(), f.Close(), h.syncState())
 }
-func (h *ManagedHook) Install(ctx context.Context, raw []byte) error {
+
+// openOperations runs under h.mu. It pins the exact durable connector and
+// root while retaining the existing mutation journal and recovery checks.
+func (h *ManagedHook) openOperations(ctx context.Context, connector, root string) (func(), error) {
+	if h.receipt != nil {
+		connector, root = h.receipt.ConnectorID, h.receipt.RootIdentity
+	}
+	operations, err := remotefsmount.OpenManagedOperations(ctx, h.client, h.workspace, connector, root)
+	if err != nil {
+		return nil, err
+	}
+	h.operations = operations
+	return func() { operations.Close(); h.operations = nil }, nil
+}
+
+func (h *ManagedHook) Install(ctx context.Context, raw []byte, connectorID, rootIdentity string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || h.receipt != nil {
 		return errors.New("native hook recovery required before another install")
 	}
-	if len(raw) == 0 || len(raw) > p.MaxMutationData || !json.Valid(raw) {
+	if connectorID == "" || rootIdentity == "" || len(raw) == 0 || len(raw) > p.MaxMutationData || !json.Valid(raw) {
 		return errors.New("invalid managed hook configuration")
 	}
+	closeOperations, err := h.openOperations(ctx, connectorID, rootIdentity)
+	if err != nil {
+		return err
+	}
+	defer closeOperations()
 	root, err := h.lookup(ctx, ".", "")
 	if err != nil {
 		return err
@@ -193,7 +216,7 @@ func (h *ManagedHook) Install(ctx context.Context, raw []byte) error {
 	} else if p.ErrorCode(err) != p.CodePathNotFound {
 		return err
 	}
-	r := hookReceipt{Workspace: h.workspace, RootIdentity: root.Identity, ParentIdentity: parent.Identity, CreateID: uuid.NewString(), WriteID: uuid.NewString(), RenameID: uuid.NewString(), CleanupID: uuid.NewString()}
+	r := hookReceipt{Workspace: h.workspace, RootIdentity: root.Identity, ConnectorID: h.operations.ConnectorID(), ParentIdentity: parent.Identity, CreateID: uuid.NewString(), WriteID: uuid.NewString(), RenameID: uuid.NewString(), CleanupID: uuid.NewString()}
 	r.Stage = ".agents/aih-hook-" + r.CreateID + ".tmp"
 	if err = h.persist(r); err != nil {
 		return err
@@ -227,7 +250,7 @@ func (h *ManagedHook) Install(ctx context.Context, raw []byte) error {
 }
 func (h *ManagedHook) outcome(ctx context.Context, id string) (p.MutationResult, error) {
 	var out p.MutationResult
-	if err := h.client.MountWrite(ctx, h.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: id}, &out); err != nil {
+	if err := h.operations.MountWrite(ctx, h.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: id}, &out); err != nil {
 		return out, err
 	}
 	if out.ID != id {
@@ -322,6 +345,14 @@ func (h *ManagedHook) Recover(ctx context.Context) error {
 	if h.closed {
 		return errors.New("managed hook closed")
 	}
+	if h.receipt == nil {
+		return nil
+	}
+	closeOperations, err := h.openOperations(ctx, "", "")
+	if err != nil {
+		return err
+	}
+	defer closeOperations()
 	return h.cleanupLocked(ctx)
 }
 func (h *ManagedHook) Pending() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.receipt != nil }

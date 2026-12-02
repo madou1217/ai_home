@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -50,6 +51,21 @@ type HarnessRegistry struct {
 	entries map[string]registeredHarness
 }
 
+// Interfaces containing a nil concrete pointer are not equal to nil.
+// A failed adapter may return such a pointer through HarnessHandle; never
+// call Close on it or obscure the original startup failure.
+func nilHarnessValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch value := reflect.ValueOf(v); value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
+
 func validHarnessName(s string) bool {
 	if len(s) == 0 || len(s) > 64 {
 		return false
@@ -64,7 +80,7 @@ func validHarnessName(s string) bool {
 func NewHarnessRegistry(adapters ...HarnessAdapter) (*HarnessRegistry, error) {
 	registry := &HarnessRegistry{entries: make(map[string]registeredHarness)}
 	for _, a := range adapters {
-		if a == nil {
+		if nilHarnessValue(a) {
 			return nil, errors.New("nil harness adapter")
 		}
 		m := a.Manifest()
@@ -219,12 +235,12 @@ func (r *HarnessRegistry) Start(ctx context.Context, client NativeClient, id str
 	}
 	lifetime, cancel := context.WithCancel(workspace.Context())
 	handle, err := entry.adapter.Start(lifetime, workspace)
-	if err != nil || handle == nil {
+	if err != nil || nilHarnessValue(handle) {
 		cancel()
 		if err == nil {
 			err = errors.New("harness adapter returned no session")
 		}
-		if handle != nil {
+		if !nilHarnessValue(handle) {
 			err = errors.Join(err, handle.Close())
 		}
 		return nil, errors.Join(err, workspace.Close())

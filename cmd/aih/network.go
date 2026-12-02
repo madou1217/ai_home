@@ -22,8 +22,12 @@ import (
 // The offline administrative CLI owns the installation lease exclusively.
 // Stop probe-listen before changing its trust; no remote management API exists.
 func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
+	if len(args) > 0 && args[0] == "clipboard-e2ee" {
+		return runNetworkClipboardE2EE(ctx, args[1:], r)
+	}
 	if len(args) == 0 || isRootHelp(args[0]) {
 		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux; Windows pending native acceptance)
+  clipboard-e2ee --help (explicit experimental E2EE foreground commands)
   identity
   pair-begin <base64-public-key>
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
@@ -50,7 +54,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
   probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
-Stop the foreground listener before editing trust. Only fabric-probe is served.
+Stop the foreground listener before editing trust. E2EE commands are separate explicit foreground roles.
 Never copy an identity database to another device.`)
 		return err
 	}

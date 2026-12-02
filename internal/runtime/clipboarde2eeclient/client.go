@@ -30,6 +30,7 @@ type Client struct {
 	local, issuer network.NodeID
 	manager       *networkfabric.Manager
 	cert          tls.Certificate
+	certificate   func() (tls.Certificate, error)
 	roots         *x509.CertPool
 	dial          DialTokenChannel
 }
@@ -60,6 +61,26 @@ func New(origin string, manager *networkfabric.Manager, issuer network.NodeID, c
 	return &Client{endpoint: "https://" + u.Host + wire.ItemsPath, local: id, issuer: issuer, manager: manager, cert: cert, roots: roots.Clone(), dial: dial}, nil
 }
 
+// NewReloading is the explicit certificate lifecycle entry. The supplier
+// must return a validated certificate for the same device, and remain alive
+// until all requests have joined. Invalid replacement denies new requests.
+func NewReloading(origin string, m *networkfabric.Manager, issuer network.NodeID, supplier func() (tls.Certificate, error), roots *x509.CertPool, dial DialTokenChannel) (*Client, error) {
+	if supplier == nil {
+		return nil, network.ErrIdentity
+	}
+	cert, err := supplier()
+	if err != nil {
+		return nil, err
+	}
+	c, err := New(origin, m, issuer, cert, roots, dial)
+	if err != nil {
+		return nil, err
+	}
+	c.certificate = supplier
+	c.cert = tls.Certificate{}
+	return c, nil
+}
+
 type StatusError struct{ Code int }
 
 func (e StatusError) Error() string { return fmt.Sprintf("clipboard_e2ee_http_status_%d", e.Code) }
@@ -85,6 +106,29 @@ func transportError(err error) error {
 func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64, expectedEpoch uint64, preflight func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	cert := c.cert
+	if c.certificate != nil {
+		var e error
+		cert, e = c.certificate()
+		if e != nil {
+			return network.ErrIdentity
+		}
+		if len(cert.Certificate) == 0 {
+			return network.ErrIdentity
+		}
+		leaf, e := x509.ParseCertificate(cert.Certificate[0])
+		if e != nil {
+			return network.ErrIdentity
+		}
+		pub, ok := leaf.PublicKey.(ed25519.PublicKey)
+		if !ok {
+			return network.ErrIdentity
+		}
+		id, e := network.DeriveNodeID(pub)
+		if e != nil || id != c.local {
+			return network.ErrIdentity
+		}
+	}
 	ch, e := c.dial(ctx, c.issuer)
 	if e != nil {
 		return transportError(e)
@@ -114,7 +158,7 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	if e = c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); e != nil {
 		return e
 	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: c.roots, Certificates: []tls.Certificate{c.cert}, SessionTicketsDisabled: true,
+	tc := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: c.roots, Certificates: []tls.Certificate{cert}, SessionTicketsDisabled: true,
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.PeerCertificates) == 0 || len(s.VerifiedChains) == 0 {
 				return network.ErrIdentity

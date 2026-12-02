@@ -1,0 +1,347 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	app "github.com/madou1217/ai_home/application/clipboarde2ee"
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
+	ec "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/adapters/clipboardmailbox"
+	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
+	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	"golang.org/x/term"
+)
+
+func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) error {
+	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
+		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — experimental, explicit foreground operation
+  csr <private-ip>
+  relay <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
+  console <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
+  enqueue-text <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <recipient-node-id> (UTF-8 stdin, 1h expiry)
+  send-once <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
+  send-watch <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
+  key-listen <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
+  key-dial   <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
+Use a separate installation identity for the opaque relay. Pair and verify NodeIDs first.
+Certificates must be issued by an explicit external CA for the existing Ed25519 identity.
+Replace leaf PEM atomically to renew; restart to change CA roots. No private key export.
+The console requires an interactive local terminal. Do not forward its loopback port.
+Stop any other Fabric owner before use. No production auto-start or legacy sync migration.`)
+		return e
+	}
+	var ip netip.Addr
+	var https, token netip.AddrPort
+	var issuer, recipient network.NodeID
+	var ca, leaf, phase, param string
+	var generation uint64
+	var err error
+	switch args[0] {
+	case "csr":
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+		ip, err = netip.ParseAddr(args[1])
+		if err != nil || !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || !ip.IsLoopback() && !ip.IsPrivate() {
+			return rt.ErrEndpoint
+		}
+	case "relay", "console", "enqueue-text", "send-once", "send-watch":
+		offset := 1
+		if args[0] != "relay" {
+			size := 6
+			if args[0] == "enqueue-text" {
+				size = 7
+			}
+			if len(args) != size {
+				return errInvalidCommand
+			}
+			issuer = network.NodeID(args[1])
+			if !network.ValidNodeID(issuer) {
+				return network.ErrIdentity
+			}
+			if args[0] == "enqueue-text" {
+				recipient = network.NodeID(args[6])
+				if !network.ValidNodeID(recipient) || recipient == issuer {
+					return network.ErrIdentity
+				}
+			}
+			if args[0] == "console" {
+				if r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd())) {
+					return errors.New("clipboard console requires an interactive terminal")
+				}
+			}
+			offset = 2
+		} else if len(args) != 5 {
+			return errInvalidCommand
+		}
+		https, err = rt.Endpoint(args[offset])
+		if err != nil {
+			return err
+		}
+		token, err = rt.Endpoint(args[offset+1])
+		if err != nil {
+			return err
+		}
+		if https.Addr() != token.Addr() || https == token {
+			return rt.ErrEndpoint
+		}
+		ca, leaf = args[offset+2], args[offset+3]
+		if !filepath.IsAbs(ca) || !filepath.IsAbs(leaf) {
+			return rt.ErrCertificate
+		}
+		ip = https.Addr()
+	case "key-listen", "key-dial":
+		if len(args) != 5 {
+			return errInvalidCommand
+		}
+		issuer = network.NodeID(args[1])
+		if !network.ValidNodeID(issuer) {
+			return network.ErrIdentity
+		}
+		token, err = rt.Endpoint(args[2])
+		if err != nil {
+			return err
+		}
+		phase, param = args[3], args[4]
+		switch phase {
+		case "stage":
+			generation, err = strconv.ParseUint(param, 10, 62)
+			if err != nil || strconv.FormatUint(generation, 10) != param {
+				return errInvalidCommand
+			}
+		case "confirm", "commit":
+			d, e := hex.DecodeString(param)
+			if e != nil || len(d) != 16 || hex.EncodeToString(d) != param || param == "00000000000000000000000000000000" {
+				return errInvalidCommand
+			}
+		default:
+			return errInvalidCommand
+		}
+	default:
+		return errInvalidCommand
+	}
+	home, err := resolveAIHomeDir(r)
+	if err != nil {
+		return err
+	}
+	s, err := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	m, err := nf.New(ctx, s)
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	switch args[0] {
+	case "csr":
+		b, e := rt.CSR(ctx, s, m.NodeID(), ip)
+		if e != nil {
+			return e
+		}
+		_, e = r.stdout.Write(b)
+		return e
+	case "key-listen", "key-dial":
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, args[0] == "key-listen", phase, param, generation)
+	}
+	certs, err := rt.OpenCertificates(ctx, s, m.NodeID(), ca, leaf, ip, args[0] == "relay")
+	if err != nil {
+		return err
+	}
+	defer certs.Close()
+	if args[0] == "relay" {
+		db, e := s.ClipboardMailboxDB(ctx)
+		if e != nil {
+			return e
+		}
+		mb, e := clipboardmailbox.New(ctx, db, m.NodeID())
+		if e != nil {
+			return e
+		}
+		relay, e := rt.OpenRelay(ctx, m, mb, certs, https, token)
+		if e != nil {
+			return e
+		}
+		_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
+		e = relay.Wait(ctx)
+		// Shutdown must join before clearing keys/closing store; the listener
+		// and operation deadlines bound normal shutdown. No premature release.
+		closeErr := relay.Close(context.Background())
+		if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
+			e = nil
+		}
+		return errors.Join(e, closeErr)
+	}
+	if args[0] != "console" {
+		c, e := rt.NewDeviceClient(ctx, m, s, issuer, https, token, certs)
+		if e != nil {
+			return e
+		}
+		sender, e := ec.NewSender(c, s)
+		if e != nil {
+			return e
+		}
+		switch args[0] {
+		case "enqueue-text":
+			if recipient == m.NodeID() {
+				return network.ErrIdentity
+			}
+			p, e := io.ReadAll(io.LimitReader(r.stdin, wire.MaxPlaintext+1))
+			defer clear(p)
+			if e != nil {
+				return e
+			}
+			if len(p) == 0 || len(p) > wire.MaxPlaintext || !utf8.Valid(p) {
+				return wire.ErrEnvelope
+			}
+			codec, e := app.New(m.NodeID(), s)
+			if e != nil {
+				return e
+			}
+			envelope, e := codec.Seal(ctx, recipient, p, time.Hour)
+			if e != nil {
+				return e
+			}
+			st, e := sender.Enqueue(ctx, envelope)
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(r.stdout).Encode(st)
+		case "send-once":
+			st, e := sender.SendOnce(ctx)
+			if e != nil {
+				return e
+			}
+			if e = json.NewEncoder(r.stdout).Encode(st); e != nil {
+				return e
+			}
+			if st.State == wire.OutboxBlocked {
+				return wire.ErrOutboxBlocked
+			}
+			return nil
+		case "send-watch":
+			e = sender.Run(ctx)
+			if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
+				return nil
+			}
+			return e
+		}
+	}
+	c, access, e := rt.OpenConsole(ctx, m, s, issuer, https, token, certs)
+	if e != nil {
+		return e
+	}
+	_, e = fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops the console.\n", access.Origin, access.Secret)
+	access.Secret = ""
+	if e == nil {
+		e = c.Wait(ctx)
+	}
+	closeErr := c.Close(context.Background())
+	if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
+		e = nil
+	}
+	return errors.Join(e, closeErr)
+}
+
+func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store, m *nf.Manager, peer network.NodeID, endpoint netip.AddrPort, listen bool, phase, id string, generation uint64) error {
+	if peer == m.NodeID() {
+		return network.ErrIdentity
+	}
+	trust, err := s.Get(parent, peer)
+	if err != nil {
+		return err
+	}
+	if trust.State != network.Trusted || !trust.AllowedServices[network.ClipboardSyncKeyService] {
+		return network.ErrTrust
+	}
+	if phase == "stage" {
+		g, e := s.ClipboardPeerKeyGeneration(parent, peer, trust.Epoch)
+		if e != nil {
+			return e
+		}
+		if g != generation {
+			return network.ErrEpoch
+		}
+	} else if phase == "confirm" {
+		k, e := s.GetStagedClipboardPeerKey(parent, peer, trust.Epoch)
+		defer clear(k.Secret[:])
+		if e != nil {
+			return e
+		}
+		if k.ExchangeID != id {
+			return network.ErrEpoch
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	var ch *nf.Channel
+	if listen {
+		l, e := (&net.ListenConfig{}).Listen(ctx, "tcp", endpoint.String())
+		if e != nil {
+			return e
+		}
+		defer l.Close()
+		stop := context.AfterFunc(ctx, func() { l.Close() })
+		defer stop()
+		_, _ = fmt.Fprintf(r.stdout, "clipboard key %s listening on %s\n", phase, endpoint)
+		raw, e := l.Accept()
+		if e != nil {
+			return e
+		}
+		ch, e = m.Accept(ctx, raw, network.ClipboardSyncKeyService)
+		if e != nil {
+			return e
+		}
+	} else {
+		raw, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", endpoint.String())
+		if e != nil {
+			return e
+		}
+		ch, e = m.Dial(ctx, raw, peer, network.ClipboardSyncKeyService)
+		if e != nil {
+			return e
+		}
+	}
+	defer ch.Close()
+	if ch.Peer() != peer || ch.Epoch() != trust.Epoch {
+		return network.ErrEpoch
+	}
+	switch phase {
+	case "stage":
+		p, e := ch.NegotiateClipboardKeyProposal(ctx, generation)
+		defer clear(p.Secret[:])
+		if e != nil {
+			return e
+		}
+		k := p.Stage()
+		defer clear(k.Secret[:])
+		if e = s.StageClipboardPeerKey(ctx, k); e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(map[string]any{"state": "staged", "exchangeId": k.ExchangeID, "generation": k.LocalGeneration})
+	case "confirm":
+		if e := ch.ConfirmClipboardKeyStage(ctx); e != nil {
+			return e
+		}
+	case "commit":
+		if e := ch.CommitClipboardKeyStage(ctx, id); e != nil {
+			return e
+		}
+	}
+	return json.NewEncoder(r.stdout).Encode(map[string]any{"state": phase + "-complete", "exchangeId": id})
+}

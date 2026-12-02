@@ -83,6 +83,18 @@ func Open(ctx context.Context, r *app.Receiver) (*Console, Access, error) {
 	go func() { defer close(c.done); defer stop(); defer cancel(); _ = srv.Serve(l) }()
 	return c, Access{Origin: origin, Secret: secret}, nil
 }
+
+// Wait joins the listener lifecycle, or returns on caller cancellation.
+// Close must still be called to join active HTTP handlers.
+func (c *Console) Wait(ctx context.Context) error {
+	select {
+	case <-c.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (c *Console) Close(ctx context.Context) error {
 	c.cancel()
 	if err := c.server.Shutdown(ctx); err != nil {

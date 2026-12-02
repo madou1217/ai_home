@@ -22,6 +22,8 @@ import (
 )
 
 type Store struct {
+	root    string
+	mailbox *sql.DB
 	db      *sql.DB
 	readers *sql.DB
 	lease   *os.File
@@ -249,7 +251,7 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		return nil, err
 	}
 	keep = true
-	return &Store{db: db, readers: readers, lease: lease}, nil
+	return &Store{root: root, db: db, readers: readers, lease: lease}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -273,7 +275,11 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.readers.Close(), s.db.Close(), s.lease.Close())
+	var e error
+	if s.mailbox != nil {
+		e = s.mailbox.Close()
+	}
+	return errors.Join(e, s.readers.Close(), s.db.Close(), s.lease.Close())
 }
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.

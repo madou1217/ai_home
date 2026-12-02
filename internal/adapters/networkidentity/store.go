@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS clipboard_key_recoveries (
  prior_epoch INTEGER NOT NULL CHECK(prior_epoch>0),
  exchange_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS clipboard_service_tokens (
+ digest BLOB PRIMARY KEY CHECK(length(digest)=32),
+ issuer TEXT NOT NULL,
+ subject TEXT NOT NULL,
+ epoch INTEGER NOT NULL CHECK(epoch>0),
+ operation INTEGER NOT NULL CHECK(operation IN (1,2)),
+ expires_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS clipboard_service_tokens_subject ON clipboard_service_tokens(subject);
+CREATE INDEX IF NOT EXISTS clipboard_service_tokens_expiry ON clipboard_service_tokens(expires_at);
 `
 
 const (

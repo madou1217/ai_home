@@ -9,7 +9,7 @@
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
-| C03 | 服务器同步加密与密钥归属 | exporter54、持久密钥72核心PASS；候选19/暂存38 PASS；提交激活129+19 PASS；持久ID历史及pre-prepare中止99+21 PASS；显式epoch冲突恢复三平台120核心+Mac14 PASS、前序173回归；备份回退保护、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
+| C03 | 服务器同步加密与密钥归属 | exporter54、持久密钥72核心PASS；候选19/暂存38 PASS；提交激活129+19 PASS；持久ID历史及pre-prepare中止99+21 PASS；显式epoch冲突恢复120+14 PASS；独立服务令牌及隔离HTTPS鉴权三平台96 PASS、前序227回归；实际业务权限接入、服务器无密钥同步、备份回退保护、跨物理主机、独立审查及生产迁移仍开放 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
@@ -413,3 +413,14 @@ Review resolution：Claude25 deepseek-v4.1-flash独立审查45秒超时，无独
 三平台各40核心PASS共120：Mac SHA256 a398a600e03454c61e4817c26bf53433bb3f2c1ba11cb0c1cb7371c60ec3bc25，AWS ARM64 1ec58dac40e5362ed3913d0560fdf69a1e2d8d7c790a19f6e8ebffd7362a3a57，Windows AMD64 daf0dd1920cb72b634b745e0b25b9d9404d931af94410980551ac5ca6a205210；远端SHA校验与exit0，AWS自有临时目录trap清理，Windows上传隧道关闭与临时目录清理确认（额外2 PASS不计120）。真实独立SQLite和TCP/mTLS，Prepared/Aborted及Committed/未提交冲突、精确恢复、scope/pin保留、旧通道关闭、旧secret及ID失效、代次不回退、收据重启与幂等、故障后事务回滚、撤销拒绝。Mac extra 14 PASS（63781bcd1dac979f7603c335c90fb91b78a5f426e06ce4f89fa60922f7d642cc）：过期pending/候选恢复、旧中止记录不影响新候选、陈旧收据不推进新epoch、缺失scope拒绝。前序history33+extra21+commit43+extra19+stage38+proposal19回归173 PASS，合计307项执行检查（非307个独立性质）。三平台分别本地真实网络，不等于跨物理主机互联。Go Build/Vet及两平台交叉编译通过。证据.test-artifacts/network-bulk-tailnet-20261202/c03-recovery/{recovery-live.go,recovery-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-*.log,build-vet.log,review.log}。无版本化测试用例、生产DB及配置变更。
 
 Review resolution：Claude25 deepseek-v4.1-flash 45秒超时，未取得独立结论。限定self_review/plan_check例外仅用于无生产调用入口的恢复基础层，复核事务原子性、精确ID/epoch、scope不扩大、原信任通道失效逻辑、单调代次及三平台证据。独立安全审查、备份回退防护、服务令牌、服务器无密钥同步、跨物理主机验收及生产迁移仍是开放发布门禁。
+
+
+## 2026-12-02：C03 independent short-lived service token authorization foundation
+
+开发基线f943eef7，提交前主线4d354dcd（并行提交未修改本轮相关路径）。独立clipboard-e2ee-sync显式服务scope与clipboard-sync-key及Management Key分离，不自动授权。新增随机256bit、独立aih-cs1_格式、120秒一次性服务令牌；SQLite仅保存SHA256摘要、issuer/subject/epoch、精确Push/Pull operation、expiry。每subject最多64个未消费记录、全局4096，签发事务清理过期记录并核对当前Trusted/scope/epoch，原子消费事务核对issuer、经认证subject、操作、期限及当前持久信任后删除准确记录；失败检查不消费，已提交消费即使响应丢失也不能重用。取消或信任竞争可能消费后不交付grant，客户端须重新签发；应用请求本身的幂等性是独立问题。令牌不是内容key，未改变旧版SyncKey与管理认证。
+
+独立专用mTLS TLS1.3通道签发协议，固定版本、operation、expiry和长度的请求/响应；channel一次使用、15秒预算、结束关闭、前后当前信任核对，使用Manager实际issuer及authenticated peer，客户端不得把token发给不匹配的issuer。新增clipboarde2eeapi.Authorizer，仅准确/v1/clipboard/e2ee/items GET/Pull或POST/Push，拒绝旧管理路由、公共别名、附加路径、query、重复Authorization和不支持方法；要求TLS1.3已验证客户端证书链且Ed25519证书派生NodeID，结合Store已批准身份及scope，不接受客户端自报身份或管理凭据回退。实际listener必须要求并验证设备客户端证书，客户端必须pin issuer且拒绝跳转；当前仅独立auth组件与runtime端口，未接入生产路由、listener、client transport、mailbox业务或迁移。后续handler必须将grant.Subject作为可信principal、按operation隔离并在不可逆业务写入前复核授权；此处不宣称应用级原子授权、完整数据库回退保护或E2EE业务完成。旧管理授权器本身未修改。
+
+三平台真实独立SQLite、TCP mTLS签发、隔离CA与客户端证书HTTPS鉴权，各32核心PASS共96：Mac SHA256 a6070f98a18c5435a011237dddc61249911425e9ceb54d1a709c7fe17b27a7e9，AWS ARM64 3436f78ce362e501951b564b0ad6f24afba7c17daff7fcdae19e516402c84f65，Windows AMD64 ebd1ba5b616826292f80c21c7468075d0288527840a5f4a4ffebe7556aef2505。两远端SHA256验证、exit0；AWS自有临时目录清理命令、Windows上传隧道关闭与临时目录清理确认（额外2 PASS不计96）。包括独立scope/方向、真实签发、错设备/错操作/无证书、旧路径/alias/query、重复header、一次性消费重启、数据库摘要、期限/epoch/revoke、8并发消费仅1成功、每subject64容量及过期清理、取消。前序recovery40+extra14+history33+extra21+commit43+extra19+stage38+proposal19回归227 PASS，合计323执行检查。Go Build/Vet及交叉编译通过。补充实际旧管理鉴权器、全局容量、SQLite消费触发器故障及明文HTTP探针请求被安全检查拦截，未执行、不计PASS；仍需独立补验。三平台分别本地实际网络，不等于跨物理主机协议互联。证据.test-artifacts/network-bulk-tailnet-20261202/c03-service-token/{token-live.go,mac-live.log,aws-live.log,windows-live.log,regression-*.log,build-vet.log,review.log}。无版本化测试用例、生产密钥/DB/配置变更。
+
+Review resolution：Claude25 deepseek-v4.1-flash独立审查45秒超时，无独立结论。限定self_review/plan_check例外仅用于无生产调用入口的服务令牌基础层，复核随机性、摘要持久化、一次性事务、scope/epoch/issuer/subject/operation、证书来源、精确路由及三平台证据。不以自审代替正式发布门禁。独立审查、生产双向权限隔离实测、设备E2EE信封与无密钥mailbox、跨物理主机、备份回退保护、生产迁移仍开放。

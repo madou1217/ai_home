@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexappconfig"
 	"github.com/madou1217/ai_home/internal/runtime/codexappserverws"
 	"github.com/madou1217/ai_home/internal/runtime/codexexecintent"
+	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
 )
 
@@ -51,6 +52,16 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 	forwardArgs := append([]string{}, args[separator+1:]...)
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// Codex's upstream `update` command only knows how to update installations
+	// created by its own bootstrap installer. An AIH-managed CLI is installed
+	// side-by-side under the managed runtime root, so forwarding this subcommand
+	// makes the upstream CLI report that it cannot detect an installation method.
+	// Keep the update on the same AIH lifecycle path as `aih codex update`, which
+	// stages, verifies and activates a new runtime without touching the current
+	// one until validation succeeds.
+	if updateArgs, ok := codexUpdateCommandArgs(forwardArgs); ok {
+		return runProviderUpdate(ctx, "codex", updateArgs, runtime)
 	}
 
 	envMap := environmentSliceMap(os.Environ())
@@ -174,6 +185,44 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 		os.Exit(exitErr.ExitCode())
 	}
 	return err
+}
+
+// codexUpdateCommandArgs detects the upstream update subcommand while honoring
+// Codex global options that consume a following value. Global options are
+// intentionally omitted from the AIH lifecycle call because they configure a
+// normal Codex invocation, not the package manager operation.
+func codexUpdateCommandArgs(args []string) ([]string, bool) {
+	expectValue := false
+	for index, argument := range args {
+		if expectValue {
+			expectValue = false
+			continue
+		}
+		if argument == "--" {
+			return nil, false
+		}
+		if isCodexGlobalValueOption(argument) {
+			expectValue = true
+			continue
+		}
+		if strings.HasPrefix(argument, "-") {
+			continue
+		}
+		if argument != "update" {
+			return nil, false
+		}
+		return append([]string(nil), args[index+1:]...), true
+	}
+	return nil, false
+}
+
+func isCodexGlobalValueOption(argument string) bool {
+	for _, option := range codexhooks.CodexGlobalValueOptions {
+		if argument == option {
+			return true
+		}
+	}
+	return false
 }
 
 // repairProjectedRollouts 复刻 Node 启动前的最佳努力修复：把指向已删除投影目录的

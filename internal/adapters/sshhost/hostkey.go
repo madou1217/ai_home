@@ -6,11 +6,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var ErrHostKeyMismatch = errors.New("ssh host key mismatch")
 
 // FingerprintSHA256 生成 OpenSSH 风格的指纹：SHA256:base64（去掉尾部 =）。
 func FingerprintSHA256(hostKey []byte) string {
@@ -23,7 +27,11 @@ func HostID(host string, port int) string {
 	if port == 0 {
 		port = 22
 	}
-	return strings.ToLower(strings.TrimSpace(host)) + ":" + strconv.Itoa(port)
+	normalized := strings.TrimSpace(host)
+	if strings.HasPrefix(normalized, "[") && strings.HasSuffix(normalized, "]") {
+		normalized = strings.TrimSuffix(strings.TrimPrefix(normalized, "["), "]")
+	}
+	return net.JoinHostPort(strings.ToLower(normalized), strconv.Itoa(port))
 }
 
 // HostKeyRecord 是首次信任时记下的主机指纹。
@@ -203,9 +211,12 @@ func ParseKnownHosts(data []byte) ([]KnownHostEntry, error) {
 //
 // 返回的 Revoked / CA 供调用方决定拒绝还是当作 CA 校验；被 @revoked 命中同样返回。
 func MatchKnownHost(entries []KnownHostEntry, host string, port int, keyType string, key []byte) (KnownHostMatch, bool) {
-	candidate := host
+	candidate := strings.TrimSpace(host)
+	if strings.HasPrefix(candidate, "[") && strings.HasSuffix(candidate, "]") {
+		candidate = strings.TrimSuffix(strings.TrimPrefix(candidate, "["), "]")
+	}
 	if port != 0 && port != 22 {
-		candidate = fmt.Sprintf("[%s]:%d", host, port)
+		candidate = net.JoinHostPort(candidate, strconv.Itoa(port))
 	}
 	for _, entry := range entries {
 		if !matchHostPatterns(entry.Patterns, candidate) {

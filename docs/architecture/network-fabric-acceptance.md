@@ -9,7 +9,7 @@
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
-| C03 | 服务器同步加密与密钥归属 | TLS 1.3 exporter三平台54 PASS；独立设备持久密钥存储72核心PASS及Windows DPAPI PASS；双端确认交换/分布式轮换与重放保护、服务令牌、服务器不持密钥同步、生产迁移仍开放 |
+| C03 | 服务器同步加密与密钥归属 | exporter三平台54 PASS、独立持久密钥72核心PASS；候选协商19/暂存38 PASS；提交与激活门禁三平台129核心PASS、Mac并发/异常19 PASS；完整持久防重放、协调中止、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
@@ -382,3 +382,14 @@ Review resolution：正常AIH_HOME_DIR的Claude25独立审查45秒超时，未�
 Mac ARM64真实独立私有SQLite身份库、TCP+mTLS，首轮31 PASS、最终扩展38 PASS（不重复累加）：候选与不同真实active代次、错误CAS/epoch、预确认拒绝、幂等、竞争、JSON排除、probe拒绝、缺少远端候选、真实关闭重开、主动断开首个proof后的单侧持久标记与重启恢复、反向重连、旧active不变、错误远端元数据、撤销/重启、active generation推进、过期重放拒绝、新候选替代过期候选、隔离SQLite确认字段篡改拒绝。最终Mac probe SHA256 371915162ea864a470c5d57cf965620f936249d7b7aa29308d18baf466a1e416；Linux ARM64和Windows AMD64交叉构建通过（8535eeca44d50dbdfa3b2626fbae300f75d1ee7fe0626c4ca541654a660d2b7d、5f5ca2a5a7b67a96df9805fdac4afd8ad4816611d7aa4adefdc3dddf7242834d），尚未本轮远端运行。相关Go Build/Vet通过；证据.test-artifacts/network-bulk-tailnet-20261202/c03-stage/{stage-live.go,mac-live.log,mac-live-v2.log,build-vet.log,probe-build-v2.log,linux-build-v2.log,windows-build-v2.log,review.log}。无版本化测试用例，未改生产DB或生产配置。
 
 Review resolution：Claude25独立review 45秒超时，未取得独立结论。限定self_review/plan_check例外仅用于无生产激活入口的暂存及确认基础层提交；复核单事务CAS、不可覆盖的同代次候选、状态envelope绑定、fresh exporter/phase绑定、零值错误、回复不确定性及真实负例。不宣称正式分布式commit、完整抗重放、跨主机验收或发布通过。独立review继续为发布门禁。
+
+
+## 2026-12-02：C03 durable commit journal, gated activation and recovery
+
+开发基线870b0e32，提交前吸收并行b9220e3c且相关源码无变化。新增ClipboardKeyCommit状态与独立clipboard_key_commits表；明确选择exchange ID，只有当前scope/epoch、未过期、CAS匹配且已确认的stage可进入Prepared。Prepared持久化后旧active读取拒绝；Promote在同一SQLite immediate事务写入新active及Committed日志，Committed继续拒绝读取，验证对端提交证明后才进入Confirmed。已确认读取还核对日志与实际active记录完整一致。已进入协议的peer禁止旧Put绕过日志；同epoch未完成的journal拒绝竞争候选，过期不自动回退/覆盖；显式信任epoch更新后可协商新的候选，generation不重置。提交日志独立envelope绑定stage metadata及state，Windows继承current-user DPAPI，Darwin/Linux仅私有文件保护。旧版无journal的active行为保留，无生产调用者、listener或自动授权/迁移。
+
+CommitClipboardKeyStage使用新的专用内层mTLS通道及方向exporter、exchange ID、双端epoch/generation、expiry与phase独立domain HMAC；两端先准备，responder原子提交后证明，initiator提交及记录对端证明后回复，responder记录后最终回执。15s预算、单次连接、局部信任复核、同ID重试幂等、无自动回滚。回执丢失可能造成不对称可读状态，但已确认端观察到对端已安装相同key，未确认端保持门禁；不能将证明当作恶意对端实际磁盘写入证明、全球原子事务或持续在线保证。已交付caller的secret无法撤回，未来业务必须绑定exchange ID并持续核对trust/expiry，禁止旧key缓存/降级；不同未完成候选、过期pending及撤销后的恢复需明确epoch变更或未来协调中止，不声称任意分布式故障自动恢复。完整持久exchange ID历史、备份回退保护、服务令牌、E2EE业务与正式迁移仍开放。
+
+三平台独立真实SQLite、回环TCP+mTLS，每平台43核心PASS，合计129；Mac SHA256 64851cb8abf1ae081c526018dc6834ee9bbc1e68af78f212b21e48724a5565b5，AWS ARM64 775ceeeb3a9839e59e64b01d00c96482edb23b0ca5b1f5953cdc2f582cb5e337，Windows AMD64 171257d251dd580066698f763b1ac7066661d86efea2d911d274a84ea45c49d5。AWS通过已有严格host key SSH，远端SHA与exit0验证、临时目录trap清理；Windows通过已有受管连接固定host key与回环短时上传，SHA校验通过、上传隧道关闭、exit0及远端目录清理确认（两个额外PASS不计入129）。含无确认拒绝、prepare fence、legacy bypass拒绝、真实关闭重开、单侧提交/回执丢失恢复、fresh channel旧证明拒绝、轮换、撤销/regrant、真实SQLite trigger故障原子回滚及journal篡改拒绝。Mac额外19 PASS（extra probe SHA256 cfc64f2cfed1157dbedebda9db55cdc08b32b71ded591644d40b8c566f8cda2c）：8并发promotion仅推进一次CAS、最终回执丢失不对称状态及重连、过期pending不解锁/覆盖。前序stage 38、proposal 19真实回归均PASS。相关Go Build/Vet及两平台交叉编译PASS。三台设备分别本地真实网络，不等于跨物理设备交换。证据.test-artifacts/network-bulk-tailnet-20261202/c03-commit/{commit-live.go,commit-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-stage.log,regression-proposal.log,build-vet.log,review.log}。无版本化测试用例、无生产DB或配置变动。
+
+Review resolution：Claude25独立审查45s超时，未获独立结论。限定self_review/plan_check例外仅用于未接入生产的C03基础层提交；核对事务、门禁、状态单调、重连幂等、旧API阻断、信任代次、真实故障回滚及三平台证据。独立安全审查仍是正式发布门禁，不以退出码或自审替代。

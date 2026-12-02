@@ -153,6 +153,9 @@ func (s *Store) StageClipboardPeerKey(ctx context.Context, k network.ClipboardKe
 	if err = currentClipboardStageCAS(ctx, tx, k); err != nil {
 		return err
 	}
+	if err = clipboardCommitGuardStage(ctx, tx, k); err != nil {
+		return err
+	}
 	old, err := readClipboardStage(ctx, tx, k.Peer)
 	defer clear(old.Secret[:])
 	if err == nil {

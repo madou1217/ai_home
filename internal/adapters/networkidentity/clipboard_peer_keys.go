@@ -133,6 +133,9 @@ func (s *Store) PutClipboardPeerKey(ctx context.Context, k ClipboardPeerKey, exp
 	if err = clipboardKeyTrust(ctx, tx, k.Peer, k.TrustEpoch); err != nil {
 		return err
 	}
+	if err = clipboardCommitRejectLegacyPut(ctx, tx, k.Peer); err != nil {
+		return err
+	}
 	var prior uint64
 	var priorID string
 	err = tx.QueryRowContext(ctx, "SELECT generation,exchange_id FROM clipboard_peer_keys WHERE node_id=?", k.Peer).Scan(&prior, &priorID)
@@ -204,6 +207,9 @@ func (s *Store) GetClipboardPeerKey(ctx context.Context, peer network.NodeID) (r
 		return result, ErrClipboardPeerKeyExpired
 	}
 	if err = openClipboardPeerKey(&k, sealed); err != nil {
+		return result, err
+	}
+	if err = clipboardCommitGuardRead(ctx, tx, k); err != nil {
 		return result, err
 	}
 	if err = tx.Commit(); err != nil {

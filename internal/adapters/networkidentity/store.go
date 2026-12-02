@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS clipboard_key_stages (
  peer_confirmed INTEGER NOT NULL CHECK(peer_confirmed IN (0,1)),
  sealed_key BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS clipboard_key_commits (
+ node_id TEXT PRIMARY KEY,
+ local_epoch INTEGER NOT NULL CHECK(local_epoch>0),
+ peer_epoch INTEGER NOT NULL CHECK(peer_epoch>0),
+ local_generation INTEGER NOT NULL CHECK(local_generation>0),
+ peer_generation INTEGER NOT NULL CHECK(peer_generation>0),
+ exchange_id TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ state INTEGER NOT NULL CHECK(state IN (1,2,3)),
+ sealed_key BLOB NOT NULL
+);
 `
 
 const (

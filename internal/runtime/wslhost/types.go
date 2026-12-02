@@ -129,6 +129,7 @@ type PTYSnapshot struct {
 	Confirmed      bool   "json:\"confirmed\""
 	NoLaunch       bool   "json:\"no_launch\""
 	OutputComplete bool   "json:\"output_complete\""
+	RecoveryProof  string "json:\"recovery_proof,omitempty\""
 }
 
 // ExecutionSpec binds a guest command to the Windows-authorized workspace.

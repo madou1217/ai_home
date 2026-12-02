@@ -68,6 +68,8 @@ const ptySupervisorBaseName = "pty-supervisor-v1"
 //go:embed pty_supervisor_guest.py
 var ptySupervisorGuestSource string
 
+var encodedPTYGuest = sync.OnceValues(func() (string, error) { return encodeGuestSource(ptySupervisorGuestSource) })
+
 func validPTYExecutionSpec(s PTYExecutionSpec) error {
 	id, err := uuid.Parse(s.ID)
 	if err != nil || id == uuid.Nil || id.String() != s.ID ||
@@ -178,8 +180,12 @@ func ptyGuestCall(ctx context.Context, s PTYExecutionSpec, input guestPTYManagem
 	if err != nil {
 		return nil, err
 	}
+	script, err := encodedPTYGuest()
+	if err != nil {
+		return nil, err
+	}
 	return runInputTimeout(ctx, raw, 15*time.Second,
-		"--distribution", s.Distribution, "--exec", "/usr/bin/python3", "-I", "-S", "-c", ptySupervisorGuestSource)
+		"--distribution", s.Distribution, "--exec", "/usr/bin/python3", "-I", "-S", "-c", script)
 }
 
 type ptyManagementResult struct {
@@ -242,15 +248,23 @@ func snapshotPTY(ctx context.Context, s PTYExecutionSpec, fingerprint string) (P
 	}
 	switch out.State {
 	case "prepared", "starting", "running":
-		if out.Confirmed || out.NoLaunch || out.EndedAt != 0 || out.ExitCode != -1 ||
+		if out.RecoveryProof != "" || out.Confirmed || out.NoLaunch || out.EndedAt != 0 || out.ExitCode != -1 ||
 			(out.State == "prepared" && (out.StartedAt != 0 || out.PID != 0)) ||
 			(out.State == "starting" && (out.StartedAt <= 0 || out.PID != 0)) ||
 			(out.State == "running" && (out.StartedAt <= 0 || out.PID <= 1)) {
 			return PTYSnapshot{}, ErrInvalidOutput
 		}
 	case "exited", "interrupted", "timed_out", "failed":
-		if !out.Confirmed || out.EndedAt <= 0 || out.EndedAt < out.StartedAt ||
-			(!out.NoLaunch && (out.StartedAt <= 0 || out.PID <= 1)) ||
+		if out.RecoveryProof != "" {
+			validProof := out.RecoveryProof == "kernel-restarted" || out.RecoveryProof == "never-dispatched" || out.RecoveryProof == "launcher-retired"
+			if !validProof || (out.NoLaunch && (out.State != "interrupted" || out.RecoveryProof == "launcher-retired")) ||
+				(!out.NoLaunch && (out.State != "failed" || out.OutputComplete || out.RecoveryProof == "never-dispatched")) {
+				return PTYSnapshot{}, ErrInvalidOutput
+			}
+		}
+		if !out.Confirmed || out.PID < 0 || out.EndedAt <= 0 || out.EndedAt < out.StartedAt ||
+			(!out.NoLaunch && (out.StartedAt <= 0 ||
+				(out.PID <= 1 && !(out.PID == 0 && out.RecoveryProof != "")))) ||
 			(out.NoLaunch && (out.PID != 0 || out.State == "exited" || out.State == "timed_out" || !out.OutputComplete)) ||
 			(out.State == "exited" && (out.ExitCode < 0 || out.ExitCode > 255)) ||
 			(out.State != "exited" && out.ExitCode != -1) {
@@ -530,9 +544,16 @@ func StartPTY(ctx context.Context, spec PTYExecutionSpec) (pty.Session, error) {
 	if err != nil {
 		return nil, errors.Join(err, cleanupPrepared())
 	}
+	script, err := encodedPTYGuest()
+	if err != nil {
+		return nil, errors.Join(err, cleanupPrepared())
+	}
 	args := []string{
 		"--distribution", spec.Distribution, "--exec", "/usr/bin/python3", "-I", "-S",
-		"-c", ptySupervisorGuestSource, "run-pty", base, spec.ID, fingerprint,
+		"-c", script, "run-pty", base, spec.ID, fingerprint,
+	}
+	if err = validateWSLCommandLine(executable, args); err != nil {
+		return nil, errors.Join(err, cleanupPrepared())
 	}
 	starter := pty.NewNativeStarter()
 	session, err := starter.Start(ctx, pty.Spec{

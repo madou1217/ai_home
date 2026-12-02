@@ -5,7 +5,9 @@ import os
 import signal
 import stat
 import sys
+import tempfile
 import time
+import uuid
 
 VERSION = 1
 MAX_REQUEST = 1024 * 1024
@@ -13,6 +15,26 @@ OUTPUT_QUEUE_LIMIT = 1024 * 1024
 INPUT_QUEUE_LIMIT = 256 * 1024
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"}
 TERMINAL = {"exited", "interrupted", "timed_out", "failed"}
+
+# Executed as a short-lived Python shim, then replaced by bwrap. The durable
+# launch record is written while this process is blocked on its private gate.
+# If its PTY supervisor dies, PDEATHSIG kills bwrap; --die-with-parent then
+# retires PID 1 and every remaining process in the sandbox namespace.
+LAUNCHER_SHIM = r'''import ctypes, fcntl, os, signal, sys, termios
+parent = int(sys.argv[1])
+gate = int(sys.argv[2])
+argv = sys.argv[3:]
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(38, 1, 0, 0, 0) != 0: os._exit(125)
+if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0: os._exit(125)
+if os.getppid() != parent: os._exit(125)
+token = os.read(gate, 1)
+os.close(gate)
+if token != b"1": os._exit(125)
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.tcsetpgrp(0, os.getpgrp())
+os.execve(argv[0], argv, {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"})
+'''
 
 
 def now_ms():
@@ -44,6 +66,16 @@ def read_json(name):
     return json.loads(raw)
 
 
+def cancellation_requested(job, fingerprint):
+    path = os.path.join(job, "cancel.json")
+    if not os.path.lexists(path):
+        return False
+    record = read_json(path)
+    if record != {"fingerprint": fingerprint}:
+        raise RuntimeError("PTY cancellation identity changed")
+    return True
+
+
 def sync_dir(directory):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -53,12 +85,22 @@ def sync_dir(directory):
 
 
 def atomic_json(directory, name, value):
-    tmp = os.path.join(directory, "." + name + "." + str(os.getpid()))
-    with open_private(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as f:
-        f.write(json.dumps(value, separators=(",", ":")).encode())
-        os.fsync(f.fileno())
-    os.replace(tmp, os.path.join(directory, name))
-    sync_dir(directory)
+    # A crashed writer may leave a temporary file. Never let PID reuse or a
+    # stale temp name prevent a later recovery writer from publishing.
+    fd, tmp = tempfile.mkstemp(prefix="." + name + ".", dir=directory)
+    try:
+        with os.fdopen(fd, "wb", buffering=0) as f:
+            raw = json.dumps(value, separators=(",", ":")).encode()
+            if f.write(raw) != len(raw):
+                raise RuntimeError("short private PTY record write")
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(directory, name))
+        sync_dir(directory)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def valid_id(value):
@@ -154,26 +196,295 @@ def init_pidfd(pid, launcher):
     except BaseException:
         os.close(fd)
         raise
-    return fd
+    return fd, before
 
 
 def pidfd_exited(fd):
     import select
     p = select.poll()
     p.register(fd, select.POLLIN)
-    return bool(p.poll(0))
+    events = p.poll(0)
+    if any(mask & (select.POLLNVAL | select.POLLERR) for _, mask in events):
+        raise RuntimeError("invalid PTY pidfd poll result")
+    return any(mask & (select.POLLIN | select.POLLHUP) for _, mask in events)
+
+
+def start_ticks(pid):
+    with open("/proc/%d/stat" % pid, "rb") as f:
+        return int(f.read().rsplit(b") ", 1)[1].split()[19])
+
+
+def kernel_epoch():
+    with open("/proc/sys/kernel/random/boot_id", "rt", encoding="ascii") as f:
+        boot = str(uuid.UUID(f.read().strip()))
+    if os.readlink("/proc/self") != str(os.getpid()):
+        raise RuntimeError("inconsistent procfs PID view")
+    return {"boot_id": boot, "pid_namespace": os.stat("/proc/self/ns/pid").st_ino,
+            "observer_init_ticks": start_ticks(1)}
+
+
+def process_gone(pid, ticks):
+    # A persisted PID is evidence, never authority to signal. Re-open it as a
+    # pidfd and compare start time so PID reuse cannot satisfy the proof.
+    if type(pid) is not int or pid <= 1 or type(ticks) is not int or ticks <= 0:
+        raise RuntimeError("invalid persisted PTY process identity")
+    try:
+        fd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        if pidfd_exited(fd):
+            return True
+        try:
+            current = start_ticks(pid)
+        except FileNotFoundError:
+            return pidfd_exited(fd)
+        return pidfd_exited(fd) or current != ticks
+    finally:
+        os.close(fd)
+
+
+def recovery_record(job, name, fingerprint):
+    record = read_json(os.path.join(job, name))
+    if record.get("version") != 1 or record.get("fingerprint") != fingerprint:
+        raise RuntimeError("invalid PTY recovery record identity")
+    return record
+
+
+def recovery_status(job, fingerprint):
+    """Recover only after the worker's kernel lifetime lock is released."""
+    try:
+        epoch = recovery_record(job, "worker-epoch.json", fingerprint)
+    except FileNotFoundError:
+        return  # Legacy jobs and jobs not yet dispatched remain fail-closed.
+    try:
+        guard = open_private(os.path.join(job, "worker.lock"), os.O_WRONLY)
+    except FileNotFoundError as exc:
+        raise RuntimeError("PTY worker epoch has no lifetime lock") from exc
+    with guard:
+        lock_stat = os.fstat(guard.fileno())
+        current = kernel_epoch()
+        if (type(epoch.get("worker_lock_dev")) is not int or
+                type(epoch.get("worker_lock_ino")) is not int or
+                lock_stat.st_ino != epoch["worker_lock_ino"] or
+                (current["boot_id"] == epoch.get("boot_id") and
+                 lock_stat.st_dev != epoch["worker_lock_dev"])):
+            raise RuntimeError("PTY worker lifetime lock identity changed")
+        try:
+            fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # The original PTY supervisor still owns the lifetime.
+        status = read_json(os.path.join(job, "status.json"))
+        if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
+            raise RuntimeError("invalid PTY status identity during recovery")
+        if status.get("confirmed") is True:
+            return
+        old_boot, old_namespace = epoch.get("boot_id"), epoch.get("pid_namespace")
+        if (type(epoch.get("at")) is not int or epoch["at"] <= 0 or
+                not isinstance(old_boot, str) or str(uuid.UUID(old_boot)) != old_boot or
+                type(old_namespace) is not int or old_namespace <= 0 or
+                type(epoch.get("observer_init_ticks")) is not int or epoch["observer_init_ticks"] <= 0):
+            raise RuntimeError("invalid PTY worker epoch")
+        worker_pid, worker_ticks = epoch.get("worker_pid"), epoch.get("worker_ticks")
+        if (type(worker_pid) is not int or worker_pid <= 1 or
+                type(worker_ticks) is not int or worker_ticks <= 0):
+            raise RuntimeError("invalid PTY worker process identity")
+        state = status.get("state")
+        if state not in ("prepared", "starting", "running"):
+            raise RuntimeError("invalid nonterminal PTY state during recovery")
+        launched = os.path.lexists(os.path.join(job, "launch-intent.json"))
+        witness_exists = os.path.lexists(os.path.join(job, "namespace-witness.json"))
+        if ((state == "prepared" and launched) or (state == "running" and not launched) or
+                (witness_exists and not launched)):
+            raise RuntimeError("PTY status contradicts durable launch evidence")
+        proof = None
+        if current["boot_id"] != old_boot:
+            proof = "kernel-restarted"
+        elif (current["pid_namespace"] != old_namespace or
+              current["observer_init_ticks"] != epoch["observer_init_ticks"]):
+            # A different live PID namespace in the same kernel cannot see or
+            # prove retirement of the original worker's process identities.
+            return
+        elif not process_gone(worker_pid, worker_ticks):
+            return
+        elif not launched:
+            # The bwrap shim cannot exec until launch-intent is durable.
+            proof = "never-dispatched"
+        else:
+            launch = recovery_record(job, "launch-intent.json", fingerprint)
+            launcher_pid, launcher_ticks = launch.get("launcher_pid"), launch.get("launcher_ticks")
+            if (type(launcher_pid) is not int or launcher_pid <= 1 or
+                    type(launcher_ticks) is not int or launcher_ticks <= 0 or
+                    launch.get("boot_id") != old_boot or
+                    launch.get("pid_namespace") != old_namespace or
+                    launch.get("observer_init_ticks") != epoch["observer_init_ticks"]):
+                raise RuntimeError("invalid durable PTY launcher identity")
+            if process_gone(launcher_pid, launcher_ticks):
+                try:
+                    witness = recovery_record(job, "namespace-witness.json", fingerprint)
+                except FileNotFoundError:
+                    # Launcher death alone does not prove that asynchronous
+                    # namespace teardown completed. Without a witness, only
+                    # a different kernel boot can resolve this dispatch.
+                    return
+                if witness is not None:
+                    if (witness.get("boot_id") != old_boot or
+                            witness.get("pid_namespace") != old_namespace or
+                            witness.get("observer_init_ticks") != epoch["observer_init_ticks"] or
+                            type(witness.get("init_namespace")) is not int or
+                            witness["init_namespace"] <= 0 or
+                            witness["init_namespace"] == old_namespace or
+                            witness.get("launcher_pid") != launcher_pid or
+                            witness.get("launcher_ticks") != launcher_ticks):
+                        raise RuntimeError("invalid PTY namespace witness")
+                    if not process_gone(witness.get("init_pid"), witness.get("init_ticks")):
+                        return
+                # PID namespace init exit follows kernel namespace teardown.
+                # Do not scan unrelated /proc entries: permissions and hidden
+                # processes make a global enumeration an unreliable witness.
+                proof = "launcher-retired"
+        if proof is None:
+            return
+        launched = launched or proof == "launcher-retired"
+        started = status.get("started_at") or epoch["at"]
+        if type(started) is not int or started <= 0:
+            raise RuntimeError("invalid recovered PTY start time")
+        recovered = status_record(fingerprint, "failed" if launched else "interrupted")
+        recovered.update(pid=status.get("pid", 0), exit_code=-1,
+                         started_at=started, ended_at=max(started, now_ms()),
+                         confirmed=True, no_launch=not launched,
+                         output_complete=not launched, recovery_proof=proof)
+        if not launched:
+            recovered["pid"] = 0
+        atomic_json(job, "recovery-proof.json", {
+            "version": 1, "fingerprint": fingerprint, "proof": proof})
+        atomic_json(job, "status.json", recovered)
 
 
 def status_record(fingerprint, state="prepared"):
     return {"version": VERSION, "fingerprint": fingerprint, "state": state,
             "pid": 0, "exit_code": -1, "started_at": 0, "ended_at": 0,
-            "confirmed": False, "no_launch": False, "output_complete": True}
+            "confirmed": False, "no_launch": False, "output_complete": True,
+            "recovery_proof": ""}
 
 
 def job_path(base, ident):
     if not valid_id(ident):
         raise RuntimeError("invalid PTY identity")
     return os.path.join(base, "pty-" + ident)
+
+
+def ensure_base(base):
+    private_dir(os.path.dirname(base))
+    try:
+        os.mkdir(base, 0o700)
+    except FileExistsError:
+        pass
+    private_dir(base)
+    sync_dir(os.path.dirname(base))
+
+
+def absent_marker(base, ident):
+    if not valid_id(ident):
+        raise RuntimeError("invalid PTY cancellation identity")
+    return os.path.join(base, ".pty-" + ident + ".absent.json")
+
+
+def absent_fenced(base, ident):
+    marker = absent_marker(base, ident)
+    if not os.path.lexists(marker):
+        return False
+    record = read_json(marker)
+    if record != {"version": VERSION, "id": ident}:
+        raise RuntimeError("invalid PTY absence fence")
+    if os.path.lexists(job_path(base, ident)) or os.path.lexists(creation_marker(base, ident)):
+        raise RuntimeError("PTY absence fence contradicts creation evidence")
+    sync_dir(base)
+    return True
+
+
+def creation_marker(base, ident):
+    if not valid_id(ident):
+        raise RuntimeError("invalid PTY creation identity")
+    return os.path.join(base, ".pty-" + ident + ".creating.json")
+
+
+def recover_creation(base, ident, fingerprint):
+    """Recover a partial prepare transaction under the admission lock."""
+    marker = creation_marker(base, ident)
+    if not os.path.lexists(marker):
+        return None
+    proof = recovery_record(base, os.path.basename(marker), fingerprint)
+    if type(proof.get("at")) is not int or proof["at"] <= 0:
+        raise RuntimeError("invalid PTY creation reservation")
+    job = job_path(base, ident)
+    if os.path.lexists(job):
+        private_dir(job)
+    elif os.path.lexists(os.path.join(base, os.path.basename(marker))):
+        os.mkdir(job, 0o700)
+        private_dir(job)
+    for name in ("worker.lock", "worker-epoch.json", "launch-intent.json", "namespace-witness.json"):
+        if os.path.lexists(os.path.join(job, name)):
+            raise RuntimeError("PTY creation reservation contradicts worker evidence")
+
+    prepared_path = os.path.join(job, "prepared.json")
+    if os.path.lexists(prepared_path):
+        prepared = recovery_record(job, "prepared.json", fingerprint)
+        identity = read_json(os.path.join(job, "identity.json"))
+        request = read_json(os.path.join(job, "request.json"))
+        status = read_json(os.path.join(job, "status.json"))
+        if (type(prepared.get("at")) is not int or prepared["at"] != proof["at"] or
+                identity != {"version": VERSION, "fingerprint": fingerprint} or
+                not valid_request(request, fingerprint) or
+                status.get("version") != VERSION or status.get("fingerprint") != fingerprint or
+                status.get("state") != "prepared" or status.get("confirmed") is not False or
+                status.get("no_launch") is not False or status.get("recovery_proof", "") != "" or
+                status.get("pid") != 0 or
+                status.get("started_at") != 0 or status.get("ended_at") != 0 or
+                status.get("exit_code") != -1 or status.get("output_complete") is not True):
+            raise RuntimeError("PTY prepared receipt contradicts creation reservation")
+        os.unlink(marker)
+        sync_dir(base)
+        return "prepared"
+
+    identity_path = os.path.join(job, "identity.json")
+    if os.path.lexists(identity_path):
+        if read_json(identity_path) != {"version": VERSION, "fingerprint": fingerprint}:
+            raise RuntimeError("partial PTY identity contradicts creation reservation")
+    else:
+        atomic_json(job, "identity.json", {"version": VERSION, "fingerprint": fingerprint})
+    request_path = os.path.join(job, "request.json")
+    if os.path.lexists(request_path) and not valid_request(read_json(request_path), fingerprint):
+        raise RuntimeError("partial PTY request is invalid")
+    status_path = os.path.join(job, "status.json")
+    if os.path.lexists(status_path):
+        status = read_json(status_path)
+        if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
+            raise RuntimeError("partial PTY status identity changed")
+        if status.get("confirmed") is True:
+            if (status.get("state") == "interrupted" and status.get("no_launch") is True and
+                    type(status.get("pid")) is int and status["pid"] == 0 and
+                    type(status.get("exit_code")) is int and status["exit_code"] == -1 and
+                    type(status.get("started_at")) is int and status["started_at"] == 0 and
+                    type(status.get("ended_at")) is int and status["ended_at"] > 0 and
+                    status.get("output_complete") is True):
+                return "interrupted"
+            raise RuntimeError("partial PTY creation has a contradictory terminal status")
+        if (status.get("state") != "prepared" or status.get("confirmed") is not False or
+                status.get("no_launch") is not False or type(status.get("pid")) is not int or status["pid"] != 0 or
+                type(status.get("started_at")) is not int or status["started_at"] != 0 or
+                type(status.get("ended_at")) is not int or status["ended_at"] != 0 or
+                type(status.get("exit_code")) is not int or status["exit_code"] != -1 or
+                status.get("output_complete") is not True):
+            raise RuntimeError("partial PTY creation has already advanced to dispatch")
+    interrupted = status_record(fingerprint, "interrupted")
+    interrupted.update(ended_at=max(proof["at"], now_ms()),
+                       confirmed=True, no_launch=True, output_complete=True)
+    atomic_json(job, "status.json", interrupted)
+    sync_dir(job)
+    sync_dir(base)
+    # Keep the reservation as a permanent replay fence for an incomplete create.
+    return "interrupted"
 
 
 def prepare(request):
@@ -187,15 +498,18 @@ def prepare(request):
     if (os.path.dirname(payload["root"]) != parent
             or not os.path.basename(payload["root"]).startswith("mount-")):
         raise RuntimeError("PTY workspace is not the current session FUSE mount")
-    private_dir(parent)
-    if not os.path.lexists(base):
-        os.mkdir(base, 0o700)
-        sync_dir(parent)
-    private_dir(base)
+    ensure_base(base)
     lock_name = os.path.join(base, ".admission.lock")
     with open_private(lock_name, os.O_WRONLY | os.O_CREAT) as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if absent_fenced(base, ident):
+            return {"state": "rejected"}
         job = job_path(base, ident)
+        marker = creation_marker(base, ident)
+        if os.path.lexists(marker):
+            recovered_state = recover_creation(base, ident, fingerprint)
+            if recovered_state != "prepared":
+                return {"state": recovered_state or "unresolved"}
         if os.path.lexists(job):
             private_dir(job)
             identity = read_json(os.path.join(job, "identity.json"))
@@ -205,12 +519,24 @@ def prepare(request):
             status = read_json(os.path.join(job, "status.json"))
             if status.get("fingerprint") != fingerprint or status.get("version") != VERSION:
                 raise RuntimeError("PTY status identity changed")
+            recovery_status(job, fingerprint)
+            status = read_json(os.path.join(job, "status.json"))
             return {"state": status.get("state", "unresolved")}
+        created_at = now_ms()
+        atomic_json(base, os.path.basename(marker), {
+            "version": VERSION, "fingerprint": fingerprint, "at": created_at})
         os.mkdir(job, 0o700)
         atomic_json(job, "identity.json", {"version": VERSION, "fingerprint": fingerprint})
         atomic_json(job, "request.json", payload)
         atomic_json(job, "status.json", status_record(fingerprint))
         sync_dir(job)
+        sync_dir(base)
+        # This receipt is written only after the complete prepared spool is
+        # durable. A surviving creation marker can then distinguish complete
+        # preparation from an interrupted partial directory build.
+        atomic_json(job, "prepared.json", {
+            "version": VERSION, "fingerprint": fingerprint, "at": created_at})
+        os.unlink(marker)
         sync_dir(base)
         return {"state": "prepared"}
 
@@ -239,7 +565,7 @@ def worker(job, request):
     if not mount_health(request["root"], request["workspace_id"]):
         publish_no_launch(job, fingerprint, "failed")
         return
-    if os.path.exists(os.path.join(job, "cancel.json")):
+    if cancellation_requested(job, fingerprint):
         publish_no_launch(job, fingerprint, "interrupted")
         return
     if not os.isatty(0) or not os.isatty(1):
@@ -250,8 +576,9 @@ def worker(job, request):
     old_term = termios.tcgetattr(stdin_fd)
     old_in_flags = fcntl.fcntl(stdin_fd, fcntl.F_GETFL)
     old_out_flags = fcntl.fcntl(stdout_fd, fcntl.F_GETFL)
-    master = slave = rfd = wfd = -1
-    nsfd = None
+    master = slave = rfd = wfd = gate_r = gate_w = -1
+    nsfd = launcher_pidfd = None
+    namespace_inode = None
     launcher = None
     sel = selectors.DefaultSelector()
     control = bytearray()
@@ -266,10 +593,12 @@ def worker(job, request):
     stop_reason = None
     stop_deadline = None
     signal_seen = []
-    started = now_ms()
-    status = status_record(fingerprint, "starting")
-    status.update(started_at=started)
-    atomic_json(job, "status.json", status)
+    status = read_json(os.path.join(job, "status.json"))
+    if status.get("state") != "starting" or status.get("fingerprint") != fingerprint:
+        raise RuntimeError("PTY worker admission state changed")
+    started = status.get("started_at")
+    if type(started) is not int or started <= 0:
+        raise RuntimeError("PTY worker start time is invalid")
 
     def on_signal(signum, _frame):
         signal_seen.append(signum)
@@ -284,10 +613,6 @@ def worker(job, request):
         except KeyError:
             if events:
                 sel.register(fd, events, data)
-
-    def child_tty():
-        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-        os.tcsetpgrp(0, os.getpgrp())
 
     try:
         signal.signal(signal.SIGINT, on_signal)
@@ -314,11 +639,61 @@ def worker(job, request):
                 "--setenv", "TMPDIR", "/tmp", "--setenv", "PATH", ENV["PATH"],
                 "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "xterm-256color",
                 "--json-status-fd", str(wfd), "--", request["executable"]] + request["args"]
-        launcher = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave,
-                                    close_fds=True, pass_fds=(wfd,), start_new_session=True,
-                                    env=ENV, cwd="/", preexec_fn=child_tty)
+        gate_r, gate_w = os.pipe2(os.O_CLOEXEC)
+        parent_pid = os.getpid()
+        shim_args = [sys.executable, "-I", "-S", "-c", LAUNCHER_SHIM,
+                     str(parent_pid), str(gate_r)] + args
+        launcher = subprocess.Popen(shim_args, stdin=slave, stdout=slave, stderr=slave,
+                                    close_fds=True, pass_fds=(wfd, gate_r), start_new_session=True,
+                                    env=ENV, cwd="/")
+        os.close(gate_r)
+        gate_r = -1
         os.close(slave)
         slave = -1
+        # Popen has exec'd the shim, which remains blocked until the exact
+        # process identity is durable. It is the same PID after execve(bwrap).
+        identity = pid_identity(launcher.pid)
+        current_namespace = os.stat("/proc/self/ns/pid").st_ino
+        if (identity[0] != parent_pid or identity[2] != launcher.pid or
+                identity[3] != current_namespace):
+            raise RuntimeError("gated bwrap launcher identity not proven")
+        launcher_ticks = identity[1]
+        launcher_pidfd = os.pidfd_open(launcher.pid, 0)
+        if pidfd_exited(launcher_pidfd) or pid_identity(launcher.pid) != identity:
+            raise RuntimeError("gated bwrap launcher changed before release")
+        epoch = kernel_epoch()
+        worker_epoch = recovery_record(job, "worker-epoch.json", fingerprint)
+        if (epoch["boot_id"] != worker_epoch.get("boot_id") or
+                epoch["pid_namespace"] != worker_epoch.get("pid_namespace") or
+                epoch["observer_init_ticks"] != worker_epoch.get("observer_init_ticks") or
+                worker_epoch.get("worker_pid") != parent_pid or
+                worker_epoch.get("worker_ticks") != start_ticks(parent_pid)):
+            raise RuntimeError("PTY worker identity or kernel epoch changed before launch")
+        cancelled_before_launch = False
+        # Serialize the final launch gate with cancel(). If cancellation wins
+        # this lock, the shim sees EOF and bwrap is never exec'd. If launch
+        # wins, the durable intent precedes the gate token.
+        with open_private(os.path.join(os.path.dirname(job), ".admission.lock"),
+                          os.O_WRONLY | os.O_CREAT) as admission:
+            fcntl.flock(admission.fileno(), fcntl.LOCK_EX)
+            if cancellation_requested(job, fingerprint):
+                os.close(gate_w)
+                gate_w = -1
+                cancelled_before_launch = True
+            else:
+                atomic_json(job, "launch-intent.json", {
+                    "version": 1, "fingerprint": fingerprint,
+                    "launcher_pid": launcher.pid, "launcher_ticks": launcher_ticks, **epoch})
+                if os.write(gate_w, b"1") != 1:
+                    raise RuntimeError("could not release bwrap launch gate")
+                os.close(gate_w)
+                gate_w = -1
+        if cancelled_before_launch:
+            os.close(wfd)
+            wfd = -1
+            launcher.wait(timeout=5)
+            publish_no_launch(job, fingerprint, "interrupted")
+            return
         os.close(wfd)
         wfd = -1
         for fd in (master, rfd, stdin_fd):
@@ -442,9 +817,20 @@ def worker(job, request):
                             child_seen = True
                             status["pid"] = event["child-pid"]
                             try:
-                                nsfd = init_pidfd(event["child-pid"], launcher.pid)
-                            except (OSError, RuntimeError, StopIteration, IndexError):
+                                nsfd, init_identity = init_pidfd(event["child-pid"], launcher.pid)
+                            except (ProcessLookupError, FileNotFoundError):
+                                # A very short command may retire PID 1 before
+                                # the pidfd can be opened. Identity mismatches,
+                                # permission failures, and unsupported pidfds
+                                # are not treated as successful observation.
                                 nsfd = None
+                            else:
+                                namespace_inode = init_identity[3]
+                                atomic_json(job, "namespace-witness.json", {
+                                    "version": 1, "fingerprint": fingerprint, **epoch,
+                                    "init_pid": event["child-pid"], "init_ticks": init_identity[1],
+                                    "init_namespace": namespace_inode,
+                                    "launcher_pid": launcher.pid, "launcher_ticks": launcher_ticks})
                             status["state"] = "running"
                             atomic_json(job, "status.json", status)
                         if "exit-code" in event:
@@ -466,7 +852,7 @@ def worker(job, request):
                     pass
 
             if stop_reason is None:
-                if os.path.exists(os.path.join(job, "cancel.json")):
+                if cancellation_requested(job, fingerprint):
                     stop_reason = "interrupted"
                 elif time.monotonic() >= deadline:
                     stop_reason = "timed_out"
@@ -511,8 +897,10 @@ def worker(job, request):
             except OSError:
                 pass
             os.close(nsfd)
+        if launcher_pidfd is not None:
+            os.close(launcher_pidfd)
         sel.close()
-        for fd in (rfd, wfd, master, slave):
+        for fd in (rfd, wfd, master, slave, gate_r, gate_w):
             if fd >= 0:
                 try:
                     os.close(fd)
@@ -532,29 +920,55 @@ def run_pty(base, ident, fingerprint):
     private_dir(os.path.dirname(base))
     private_dir(base)
     job = job_path(base, ident)
-    private_dir(job)
-    with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        identity = read_json(os.path.join(job, "identity.json"))
-        if identity != {"version": VERSION, "fingerprint": fingerprint}:
-            raise RuntimeError("PTY run identity changed")
-        status = read_json(os.path.join(job, "status.json"))
-        if status.get("fingerprint") != fingerprint or status.get("version") != VERSION:
-            raise RuntimeError("PTY status identity changed")
-        if status.get("state") in TERMINAL:
-            return
-        if status.get("state") != "prepared":
-            raise RuntimeError("PTY worker already dispatched or unresolved")
-        request = read_json(os.path.join(job, "request.json"))
-        if not valid_request(request, fingerprint):
-            raise RuntimeError("PTY request identity changed")
-        if (os.path.dirname(request["root"]) != os.path.dirname(base)
-                or not os.path.basename(request["root"]).startswith("mount-")):
-            raise RuntimeError("PTY workspace mount identity changed")
-        status.update(state="starting", started_at=now_ms(), ended_at=0,
-                      confirmed=False, no_launch=False, output_complete=True)
-        atomic_json(job, "status.json", status)
-    worker(job, request)
+    guard = None
+    try:
+        with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as admission:
+            fcntl.flock(admission.fileno(), fcntl.LOCK_EX)
+            if absent_fenced(base, ident):
+                return
+            marker = creation_marker(base, ident)
+            if os.path.lexists(marker):
+                recovered_state = recover_creation(base, ident, fingerprint)
+                if recovered_state != "prepared":
+                    return
+            private_dir(job)
+            identity = read_json(os.path.join(job, "identity.json"))
+            if identity != {"version": VERSION, "fingerprint": fingerprint}:
+                raise RuntimeError("PTY run identity changed")
+            recovery_status(job, fingerprint)
+            status = read_json(os.path.join(job, "status.json"))
+            if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
+                raise RuntimeError("PTY status identity changed")
+            if status.get("state") in TERMINAL:
+                return
+            if status.get("state") != "prepared":
+                raise RuntimeError("PTY worker already dispatched or unresolved")
+            request = read_json(os.path.join(job, "request.json"))
+            if not valid_request(request, fingerprint):
+                raise RuntimeError("PTY request identity changed")
+            if (os.path.dirname(request["root"]) != os.path.dirname(base) or
+                    not os.path.basename(request["root"]).startswith("mount-")):
+                raise RuntimeError("PTY workspace mount identity changed")
+            guard = open_private(os.path.join(job, "worker.lock"), os.O_WRONLY | os.O_CREAT)
+            try:
+                fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("PTY worker lifetime is already owned")
+            lock_stat = os.fstat(guard.fileno())
+            epoch = {"version": 1, "fingerprint": fingerprint,
+                     "at": now_ms(), "worker_pid": os.getpid(),
+                     "worker_ticks": start_ticks(os.getpid()),
+                     "worker_lock_dev": lock_stat.st_dev,
+                     "worker_lock_ino": lock_stat.st_ino, **kernel_epoch()}
+            atomic_json(job, "worker-epoch.json", epoch)
+            status.update(state="starting", pid=0, exit_code=-1,
+                          started_at=epoch["at"], ended_at=0, confirmed=False,
+                          no_launch=False, output_complete=True, recovery_proof="")
+            atomic_json(job, "status.json", status)
+        worker(job, request)
+    finally:
+        if guard is not None:
+            guard.close()
 
 
 def snapshot(request):
@@ -564,13 +978,51 @@ def snapshot(request):
     private_dir(os.path.dirname(base))
     private_dir(base)
     job = job_path(base, ident)
+    with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        marker = creation_marker(base, ident)
+        if os.path.lexists(marker):
+            recover_creation(base, ident, fingerprint)
+        if not os.path.lexists(job):
+            raise FileNotFoundError("PTY state not found")
+        private_dir(job)
+        if read_json(os.path.join(job, "identity.json")) != {"version": VERSION, "fingerprint": fingerprint}:
+            raise RuntimeError("PTY snapshot identity changed")
+        recovery_status(job, fingerprint)
+        status = read_json(os.path.join(job, "status.json"))
+        if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
+            raise RuntimeError("PTY snapshot receipt changed")
+        if status.get("confirmed") is True:
+            sync_dir(job)
+            sync_dir(base)
+        return status
+
+
+def cancel_locked(base, ident, fingerprint):
+    job = job_path(base, ident)
+    marker = creation_marker(base, ident)
+    if os.path.lexists(marker):
+        recover_creation(base, ident, fingerprint)
+    if not os.path.lexists(job):
+        raise FileNotFoundError("PTY state not found")
     private_dir(job)
     if read_json(os.path.join(job, "identity.json")) != {"version": VERSION, "fingerprint": fingerprint}:
-        raise RuntimeError("PTY snapshot identity changed")
+        raise RuntimeError("PTY cancellation identity changed")
     status = read_json(os.path.join(job, "status.json"))
     if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
-        raise RuntimeError("PTY snapshot receipt changed")
-    return status
+        raise RuntimeError("PTY cancellation receipt changed")
+    if status.get("state") == "prepared":
+        status.update(state="interrupted", exit_code=-1, ended_at=now_ms(),
+                      confirmed=True, no_launch=True, output_complete=True,
+                      recovery_proof="")
+        atomic_json(job, "status.json", status)
+        return {"state": "interrupted"}
+    if status.get("state") in TERMINAL:
+        return {"state": status["state"]}
+    atomic_json(job, "cancel.json", {"fingerprint": fingerprint})
+    recovery_status(job, fingerprint)
+    status = read_json(os.path.join(job, "status.json"))
+    return {"state": status["state"] if status.get("confirmed") else "requested"}
 
 
 def cancel(request):
@@ -579,44 +1031,46 @@ def cancel(request):
         raise RuntimeError("invalid PTY cancellation identity")
     private_dir(os.path.dirname(base))
     private_dir(base)
-    job = job_path(base, ident)
-    private_dir(job)
     with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if read_json(os.path.join(job, "identity.json")) != {"version": VERSION, "fingerprint": fingerprint}:
-            raise RuntimeError("PTY cancellation identity changed")
-        status = read_json(os.path.join(job, "status.json"))
-        if status.get("version") != VERSION or status.get("fingerprint") != fingerprint:
-            raise RuntimeError("PTY cancellation receipt changed")
-        if status.get("state") == "prepared":
-            status.update(state="interrupted", exit_code=-1, ended_at=now_ms(),
-                          confirmed=True, no_launch=True, output_complete=True)
-            atomic_json(job, "status.json", status)
-            return {"state": "interrupted"}
-        if status.get("state") in TERMINAL:
-            return {"state": status["state"]}
-        atomic_json(job, "cancel.json", {"fingerprint": fingerprint})
-        return {"state": "requested"}
+        return cancel_locked(base, ident, fingerprint)
 
 
 def cancel_by_id(request):
     base, ident = request.get("base"), request.get("id")
     if not isinstance(base, str) or not os.path.isabs(base) or not valid_id(ident):
         raise RuntimeError("invalid PTY cancellation lookup")
-    private_dir(os.path.dirname(base))
-    if not os.path.lexists(base):
-        return {"state": "absent", "fingerprint": ""}
-    private_dir(base)
-    job = job_path(base, ident)
-    if not os.path.lexists(job):
-        return {"state": "absent", "fingerprint": ""}
-    private_dir(job)
-    identity = read_json(os.path.join(job, "identity.json"))
-    fingerprint = identity.get("fingerprint")
-    if identity.get("version") != VERSION or not valid_fingerprint(fingerprint):
-        raise RuntimeError("PTY cancellation identity unavailable")
-    result = cancel({"base": base, "id": ident, "fingerprint": fingerprint})
-    return {"state": result["state"], "fingerprint": fingerprint}
+    ensure_base(base)
+    with open_private(os.path.join(base, ".admission.lock"), os.O_WRONLY | os.O_CREAT) as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        job = job_path(base, ident)
+        marker = creation_marker(base, ident)
+        if absent_fenced(base, ident):
+            return {"state": "absent", "fingerprint": ""}
+        if not os.path.lexists(job) and not os.path.lexists(marker):
+            # The cancellation response may outlive a delayed prepare call.
+            # Fence the UUID durably before reporting absence to the host.
+            atomic_json(base, os.path.basename(absent_marker(base, ident)),
+                        {"version": VERSION, "id": ident})
+            return {"state": "absent", "fingerprint": ""}
+        if os.path.lexists(job):
+            private_dir(job)
+        identity_path = os.path.join(job, "identity.json")
+        if os.path.lexists(identity_path):
+            identity = read_json(identity_path)
+            fingerprint = identity.get("fingerprint")
+            if identity.get("version") != VERSION or not valid_fingerprint(fingerprint):
+                raise RuntimeError("PTY cancellation identity unavailable")
+        elif os.path.lexists(marker):
+            reservation = read_json(marker)
+            fingerprint = reservation.get("fingerprint")
+            if (reservation.get("version") != VERSION or not valid_fingerprint(fingerprint) or
+                    type(reservation.get("at")) is not int or reservation["at"] <= 0):
+                raise RuntimeError("PTY creation reservation identity unavailable")
+        else:
+            raise RuntimeError("PTY cancellation identity unavailable")
+        result = cancel_locked(base, ident, fingerprint)
+        return {"state": result["state"], "fingerprint": fingerprint}
 
 
 def main():

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,6 +51,8 @@ printf '%s\n' "$base"
 //go:embed supervisor_guest.py
 var guestSupervisorSource string
 
+var encodedExecutionGuest = sync.OnceValues(func() (string, error) { return encodeGuestSource(guestSupervisorSource) })
+
 // Versioned state prevents older shell supervisor receipts from being trusted.
 const (
 	guestProtocolVersion       = 4
@@ -86,7 +89,11 @@ func guestCall(ctx context.Context, spec ExecutionSpec, request guestRequest) ([
 	if err != nil {
 		return nil, err
 	}
-	return runInput(ctx, raw, "--distribution", spec.Distribution, "--exec", "/usr/bin/python3", "-I", "-S", "-c", guestSupervisorSource)
+	script, err := encodedExecutionGuest()
+	if err != nil {
+		return nil, err
+	}
+	return runInput(ctx, raw, "--distribution", spec.Distribution, "--exec", "/usr/bin/python3", "-I", "-S", "-c", script)
 }
 
 func validateExecutionSpec(spec ExecutionSpec) error {

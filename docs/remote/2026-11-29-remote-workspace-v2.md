@@ -3321,3 +3321,58 @@ match the durable identity record. That closes the runner's last Job Object
 handle; recovery still waits for the process handle to signal and for the Job
 Object family to become empty before publishing the forced-interrupt receipt.
 It never terminates a PID based on the PID file alone.
+
+### 2026-12-02 — WSL PTY supervisor crash recovery (implementation wired, not validated)
+
+PTY preparation now starts with a fingerprint-bound creation reservation
+outside the job directory and publishes a `prepared` receipt only after the
+identity, request, and initial status are durable. Recovery can finish a
+fully-prepared transaction or fence an interrupted partial spool as
+`interrupted/no_launch`; it never replays an ambiguous partial creation.
+Cancellation by UUID also durably fences a missing UUID under the same admission
+lock before returning absent, so a delayed prepare cannot revive a sealed intent.
+
+The WSL PTY guest now holds a per-terminal `worker.lock` for the complete
+lifetime of its supervisor and persists a fingerprint-bound `worker-epoch`
+containing the WSL boot ID, PID-namespace identity and its observer init start
+ticks, worker PID/start ticks,
+and the worker-lock device/inode before dispatch. Snapshot, cancellation, and
+idempotent preparation run recovery under the same admission lock. Recovery
+must acquire that exact worker lock non-blockingly and prove the recorded worker
+process retired; a replaced lock file or a different live PID namespace in the
+same kernel remains unresolved rather than being guessed dead.
+
+The bwrap launcher is now started behind a private pipe gate. A short-lived
+Python shim installs `PR_SET_NO_NEW_PRIVS` and `PR_SET_PDEATHSIG(SIGKILL)`,
+checks its expected supervisor parent, and waits for the gate. The supervisor
+persists the exact launcher PID, `/proc` start ticks, boot ID, and PID namespace
+before releasing the gate. Thus a missing launch intent proves bwrap was never
+executed; after release, supervisor death kills bwrap, and bwrap's
+`--die-with-parent` contract retires its isolated PID namespace. Cancellation
+and launch-gate release are serialized by the admission lock, so a cancellation
+that wins admission cannot race into command execution.
+
+When bwrap reports the namespace init, the guest opens a pidfd and persists a
+fingerprint-bound namespace witness. Normal completion requires the launcher receipt and stream drain, and the
+observed namespace init pidfd must report exit. Crash recovery requires the
+worker lock to be released, then either a changed WSL boot ID, proof of no
+launch intent, or retirement of both the exact launcher and witnessed namespace
+init. A missing namespace witness after dispatch remains unresolved within the
+same boot: parent death alone is not a teardown receipt. Global procfs scans
+are not used as proof because visibility and permissions vary. PID reuse is checked with pidfds and start ticks;
+no recovered numeric PID is ever signalled. Recovery publishes an auditable
+`recovery-proof.json` and a terminal receipt. A recovered launched PTY is
+reported as failed with incomplete output, never as a clean exit. Legacy PTY
+records without the new worker epoch and lock remain unresolved rather than
+being guessed dead.
+
+**Validation status:** source and protocol changes only. Python syntax
+compilation, Go builds, Windows cross-builds, WSL runtime execution, real
+ConPTY interaction, FUSE/Bubblewrap crash injection, and deployment are still
+acceptance gates. Full tests remain intentionally deferred until implementation
+work is complete.
+
+Both embedded WSL supervisors now use a cached zlib/base64 source argument
+with an explicit size budget, and the Windows bridge checks the full quoted
+UTF-16 command line before starting wsl.exe. This avoids the CreateProcessW
+32767-unit limit without a guest-side installation or altering PTY stdin.

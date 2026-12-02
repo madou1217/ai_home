@@ -60,6 +60,14 @@ func wslExecutable() (string, error) {
 	return name, nil
 }
 
+func validateWSLCommandLine(exe string, args []string) error {
+	line := windows.ComposeCommandLine(append([]string{exe}, args...))
+	if len(utf16.Encode([]rune(line)))+1 > 32767 {
+		return errors.New("WSL bridge command line exceeds Windows limit")
+	}
+	return nil
+}
+
 func run(ctx context.Context, args ...string) ([]byte, error) { return runInput(ctx, nil, args...) }
 
 func runInput(ctx context.Context, input []byte, args ...string) ([]byte, error) {
@@ -74,6 +82,9 @@ func runInputTimeout(ctx context.Context, input []byte, timeout time.Duration, a
 	defer cancel()
 	exe, err := wslExecutable()
 	if err != nil {
+		return nil, err
+	}
+	if err = validateWSLCommandLine(exe, args); err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)

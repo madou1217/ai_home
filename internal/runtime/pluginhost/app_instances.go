@@ -28,11 +28,16 @@ var appInstanceStatePattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
 var runtimeSecretPattern = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*)|((?:access|refresh|id)_token\s*["'=:]\s*[^\s"',}]+)|(authorization\s*[:=]\s*(?:bearer\s+)?[^\s"',}]+)`)
 
 // RuntimeInstanceAction 是插件声明的运行态动作，宿主只按声明渲染。
+//
+// 全局动作（例如“添加账号”）不属于某个实例，PluginID/ContributionID 让
+// 管理面在没有实例时也能把动作路由回声明它的插件。
 type RuntimeInstanceAction struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Kind    string `json:"kind,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"`
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Kind           string `json:"kind,omitempty"`
+	Confirm        bool   `json:"confirm,omitempty"`
+	PluginID       string `json:"pluginId,omitempty"`
+	ContributionID string `json:"contributionId,omitempty"`
 }
 
 // RuntimeInstance 是跨插件的通用运行态账号/实例。
@@ -49,19 +54,24 @@ type RuntimeInstance struct {
 }
 
 // RuntimeInstanceList 是 GET /plugin-instances 的结果。
+//
+// Actions 是不依赖具体实例的全局动作；实例动作仍在每个 Instance.Actions 里。
 type RuntimeInstanceList struct {
-	Instances []RuntimeInstance `json:"instances"`
-	Warnings  []string          `json:"warnings,omitempty"`
+	Instances []RuntimeInstance       `json:"instances"`
+	Actions   []RuntimeInstanceAction `json:"actions,omitempty"`
+	Warnings  []string                `json:"warnings,omitempty"`
 }
 
 // RuntimeOperationResult 是一次运行态动作的结果。
 type RuntimeOperationResult struct {
-	OK       bool             `json:"ok"`
-	Changed  bool             `json:"changed"`
-	Message  string           `json:"message,omitempty"`
-	Instance *RuntimeInstance `json:"instance,omitempty"`
-	Output   []string         `json:"output,omitempty"`
-	Warnings []string         `json:"warnings,omitempty"`
+	OK              bool             `json:"ok"`
+	Changed         bool             `json:"changed"`
+	Message         string           `json:"message,omitempty"`
+	VerificationURI string           `json:"verificationUri,omitempty"`
+	UserCode        string           `json:"userCode,omitempty"`
+	Instance        *RuntimeInstance `json:"instance,omitempty"`
+	Output          []string         `json:"output,omitempty"`
+	Warnings        []string         `json:"warnings,omitempty"`
 }
 
 // RuntimeLogs 是插件返回的脱敏日志尾。
@@ -71,19 +81,26 @@ type RuntimeLogs struct {
 	Lines      []string `json:"lines"`
 }
 
+type rawRuntimeAction struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Kind    string `json:"kind"`
+	Confirm bool   `json:"confirm"`
+}
+
 type rawRuntimeInstance struct {
-	InstanceID string            `json:"instanceId"`
-	Label      string            `json:"label"`
-	State      string            `json:"state"`
-	Online     bool              `json:"online"`
-	Identity   map[string]string `json:"identity"`
-	Actions    []struct {
-		ID      string `json:"id"`
-		Label   string `json:"label"`
-		Kind    string `json:"kind"`
-		Confirm bool   `json:"confirm"`
-	} `json:"actions"`
-	UpdatedAt string `json:"updatedAt"`
+	InstanceID string             `json:"instanceId"`
+	Label      string             `json:"label"`
+	State      string             `json:"state"`
+	Online     bool               `json:"online"`
+	Identity   map[string]string  `json:"identity"`
+	Actions    []rawRuntimeAction `json:"actions"`
+	UpdatedAt  string             `json:"updatedAt"`
+}
+
+type rawRuntimeInstanceList struct {
+	Instances []rawRuntimeInstance `json:"instances"`
+	Actions   []rawRuntimeAction   `json:"actions"`
 }
 
 // ListRuntimeInstances 汇总所有 app.instances 插件返回的实例。
@@ -107,7 +124,7 @@ func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList
 			result.Warnings = append(result.Warnings, "插件 "+item.ID+" 运行态读取失败")
 			continue
 		}
-		instances, parseErr := parseRuntimeInstances(raw)
+		instances, actions, parseErr := parseRuntimeInstances(raw)
 		if parseErr != nil {
 			result.Warnings = append(result.Warnings, "插件 "+item.ID+" 返回的运行态不合法")
 			continue
@@ -116,7 +133,22 @@ func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList
 			instances[index].PluginID = item.InstanceID
 			instances[index].ContributionID = item.ID
 		}
+		for index := range actions {
+			actions[index].PluginID = item.InstanceID
+			actions[index].ContributionID = item.ID
+		}
 		result.Instances = append(result.Instances, instances...)
+		result.Actions = append(result.Actions, actions...)
+	}
+	for index := range result.Instances {
+		for actionIndex := range result.Instances[index].Actions {
+			if result.Instances[index].Actions[actionIndex].PluginID == "" {
+				result.Instances[index].Actions[actionIndex].PluginID = result.Instances[index].PluginID
+			}
+			if result.Instances[index].Actions[actionIndex].ContributionID == "" {
+				result.Instances[index].Actions[actionIndex].ContributionID = result.Instances[index].ContributionID
+			}
+		}
 	}
 	sort.SliceStable(result.Instances, func(left, right int) bool {
 		if result.Instances[left].PluginID != result.Instances[right].PluginID {
@@ -127,12 +159,10 @@ func (s *Service) ListRuntimeInstances(ctx context.Context) (RuntimeInstanceList
 	return result, nil
 }
 
-func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, error) {
-	var payload struct {
-		Instances []rawRuntimeInstance `json:"instances"`
-	}
+func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, []RuntimeInstanceAction, error) {
+	var payload rawRuntimeInstanceList
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(payload.Instances) > maxAppInstances {
 		payload.Instances = payload.Instances[:maxAppInstances]
@@ -149,19 +179,11 @@ func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, error) {
 		}
 		actions := make([]RuntimeInstanceAction, 0, len(item.Actions))
 		for _, action := range item.Actions {
-			actionID := strings.ToLower(strings.TrimSpace(action.ID))
-			if !appInstanceActionPattern.MatchString(actionID) || len(actions) >= maxAppInstanceActions {
+			parsed, ok := parseRuntimeAction(action)
+			if !ok || len(actions) >= maxAppInstanceActions {
 				continue
 			}
-			label := sanitizeRuntimeText(action.Label)
-			if label == "" {
-				label = actionID
-			}
-			kind := strings.ToLower(strings.TrimSpace(action.Kind))
-			if kind != "primary" && kind != "danger" {
-				kind = "default"
-			}
-			actions = append(actions, RuntimeInstanceAction{ID: actionID, Label: label, Kind: kind, Confirm: action.Confirm})
+			actions = append(actions, parsed)
 		}
 		identity := map[string]string{}
 		for key, value := range item.Identity {
@@ -182,7 +204,31 @@ func parseRuntimeInstances(raw json.RawMessage) ([]RuntimeInstance, error) {
 			UpdatedAt:  sanitizeRuntimeText(item.UpdatedAt),
 		})
 	}
-	return instances, nil
+	actions := make([]RuntimeInstanceAction, 0, len(payload.Actions))
+	for _, action := range payload.Actions {
+		parsed, ok := parseRuntimeAction(action)
+		if !ok || len(actions) >= maxAppInstanceActions {
+			continue
+		}
+		actions = append(actions, parsed)
+	}
+	return instances, actions, nil
+}
+
+func parseRuntimeAction(action rawRuntimeAction) (RuntimeInstanceAction, bool) {
+	actionID := strings.ToLower(strings.TrimSpace(action.ID))
+	if !appInstanceActionPattern.MatchString(actionID) {
+		return RuntimeInstanceAction{}, false
+	}
+	label := sanitizeRuntimeText(action.Label)
+	if label == "" {
+		label = actionID
+	}
+	kind := strings.ToLower(strings.TrimSpace(action.Kind))
+	if kind != "primary" && kind != "danger" {
+		kind = "default"
+	}
+	return RuntimeInstanceAction{ID: actionID, Label: label, Kind: kind, Confirm: action.Confirm}, true
 }
 
 // OperateRuntimeInstance 调用指定贡献项的运行态动作。
@@ -195,15 +241,18 @@ func (s *Service) OperateRuntimeInstance(
 	contributionID = strings.TrimSpace(contributionID)
 	instanceID = strings.TrimSpace(instanceID)
 	action = strings.ToLower(strings.TrimSpace(action))
-	if contributionID == "" || instanceID == "" || !appInstanceActionPattern.MatchString(action) {
-		return RuntimeOperationResult{}, pluginerr.New("app_instance_action_invalid", "contributionId、instanceId 与 action 必填")
+	// 全局动作（例如“添加账号”）没有 instanceId；插件负责判断动作是否需要实例。
+	if contributionID == "" || !appInstanceActionPattern.MatchString(action) {
+		return RuntimeOperationResult{}, pluginerr.New("app_instance_action_invalid", "contributionId 与 action 必填")
 	}
 	payload := map[string]any{
 		"schemaVersion": 1,
 		"kind":          "operate",
-		"instanceId":    instanceID,
 		"action":        action,
 		"confirmed":     confirmed,
+	}
+	if instanceID != "" {
+		payload["instanceId"] = instanceID
 	}
 	for key, value := range values {
 		if key == "schemaVersion" || key == "kind" || key == "instanceId" || key == "action" || key == "confirmed" {
@@ -216,25 +265,30 @@ func (s *Service) OperateRuntimeInstance(
 		return RuntimeOperationResult{}, err
 	}
 	var decoded struct {
-		OK       bool                `json:"ok"`
-		Changed  bool                `json:"changed"`
-		Message  string              `json:"message"`
-		Output   []string            `json:"output"`
-		Warnings []string            `json:"warnings"`
-		Instance *rawRuntimeInstance `json:"instance"`
+		OK              bool                `json:"ok"`
+		Changed         bool                `json:"changed"`
+		Message         string              `json:"message"`
+		VerificationURI string              `json:"verificationUri"`
+		UserCode        string              `json:"userCode"`
+		Output          []string            `json:"output"`
+		Warnings        []string            `json:"warnings"`
+		Instance        *rawRuntimeInstance `json:"instance"`
 	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return RuntimeOperationResult{}, pluginerr.New("app_instance_result_invalid", "插件返回的运行态动作结果不合法")
 	}
 	result := RuntimeOperationResult{
 		OK: decoded.OK, Changed: decoded.Changed,
-		Message: sanitizeRuntimeText(decoded.Message), Warnings: sanitizeRuntimeList(decoded.Warnings),
+		Message:         sanitizeRuntimeText(decoded.Message),
+		VerificationURI: sanitizeRuntimeText(decoded.VerificationURI),
+		UserCode:        sanitizeRuntimeText(decoded.UserCode),
+		Warnings:        sanitizeRuntimeList(decoded.Warnings),
 	}
 	if len(decoded.Output) > 0 {
 		result.Output = sanitizeRuntimeList(decoded.Output)
 	}
 	if decoded.Instance != nil {
-		instances, parseErr := parseRuntimeInstances(json.RawMessage(`{"instances":[` + mustJSON(decoded.Instance) + `]}`))
+		instances, _, parseErr := parseRuntimeInstances(json.RawMessage(`{"instances":[` + mustJSON(decoded.Instance) + `]}`))
 		if parseErr == nil && len(instances) == 1 {
 			instances[0].ContributionID = contributionID
 			result.Instance = &instances[0]

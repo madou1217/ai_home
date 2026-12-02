@@ -86,6 +86,7 @@ func (h *Handler) list(response http.ResponseWriter, request *http.Request) {
 	}
 	filter := strings.TrimSpace(request.URL.Query().Get("pluginId"))
 	instances := result.Instances
+	actions := result.Actions
 	if filter != "" {
 		filtered := make([]pluginhost.RuntimeInstance, 0, len(instances))
 		for _, item := range instances {
@@ -94,8 +95,17 @@ func (h *Handler) list(response http.ResponseWriter, request *http.Request) {
 			}
 		}
 		instances = filtered
+		filteredActions := make([]pluginhost.RuntimeInstanceAction, 0, len(actions))
+		for _, item := range actions {
+			if item.PluginID == filter {
+				filteredActions = append(filteredActions, item)
+			}
+		}
+		actions = filteredActions
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "instances": instances, "warnings": result.Warnings})
+	writeJSON(response, http.StatusOK, map[string]any{
+		"ok": true, "instances": instances, "actions": actions, "warnings": result.Warnings,
+	})
 }
 
 func (h *Handler) operate(response http.ResponseWriter, request *http.Request) {

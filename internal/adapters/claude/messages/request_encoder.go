@@ -2,6 +2,7 @@ package messages
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/madou1217/ai_home/core/inference"
 )
@@ -160,24 +161,24 @@ func (encoder *requestEncoder) validateRequest() error {
 func (encoder *requestEncoder) encode() (requestDTO, error) {
 	system, messages, err := encoder.encodeMessages()
 	if err != nil {
-		return requestDTO{}, err
+		return requestDTO{}, fmt.Errorf("encode messages: %w", err)
 	}
 	tools, err := encoder.encodeTools()
 	if err != nil {
-		return requestDTO{}, err
+		return requestDTO{}, fmt.Errorf("encode tools: %w", err)
 	}
 	toolChoice, err := encoder.encodeToolChoice()
 	if err != nil {
-		return requestDTO{}, err
+		return requestDTO{}, fmt.Errorf("encode tool_choice: %w", err)
 	}
 	thinking, outputConfig, err := encoder.encodeReasoningAndOutput()
 	if err != nil {
-		return requestDTO{}, err
+		return requestDTO{}, fmt.Errorf("encode reasoning/output: %w", err)
 	}
 	metadata := encoder.encodeMetadata()
 	contextManagement, err := encoder.encodeContextManagement()
 	if err != nil {
-		return requestDTO{}, err
+		return requestDTO{}, fmt.Errorf("encode context_management: %w", err)
 	}
 	rootCache := encodeCacheControl(encoder.cache.request)
 	if rootCache != nil && rootCache.Scope != "" {
@@ -298,7 +299,7 @@ func (encoder *requestEncoder) encodeToolDefinition(
 ) (json.RawMessage, error) {
 	wireName, err := encoder.toolNames.encode(tool.Identity())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("map tool %q: %w", tool.Identity(), err)
 	}
 	wire := toolDTO{
 		Name:         wireName,
@@ -358,11 +359,16 @@ func (encoder *requestEncoder) encodeTools() ([]json.RawMessage, error) {
 	for index, tool := range tools {
 		encoded, err := encoder.encodeToolDefinition(tool, encoder.cache.toolCacheControlAt(uint32(index)))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("tool[%d] %q: %w", index, tool.Identity(), err)
 		}
 		wireTools = append(wireTools, encoded)
 	}
 	if webSearch, found := encoder.request.WebSearch(); found {
+		// 客户端明确禁止外部搜索时，Claude 的 web_search 没有等价语义；
+		// 不向上游声明该工具即可保持「不走外部搜索」的约束，而不是整轮 400。
+		if external, specified := webSearch.ExternalWebAccess(); specified && !external {
+			return wireTools, nil
+		}
 		wire, err := encodeWebSearchTool(webSearch)
 		if err != nil {
 			return nil, err

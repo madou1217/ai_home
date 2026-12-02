@@ -3266,7 +3266,7 @@ export const toolkitAPI = {
     action: string;
     confirmed?: boolean;
     values?: Record<string, unknown>;
-  }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; instance?: import('@/types').PluginRuntimeInstance } }> => {
+  }): Promise<{ ok: boolean; result: { ok: boolean; changed: boolean; message?: string; output?: string[]; verificationUri?: string; userCode?: string; instance?: import('@/types').PluginRuntimeInstance } }> => {
     const response = await fetchAuthorizedWebUiResource('/v1/management/webui/runtime-instances/operate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

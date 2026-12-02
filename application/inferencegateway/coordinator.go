@@ -153,7 +153,6 @@ type Coordinator struct {
 	accountEgress        AccountEgressResolver
 	accountHints         AccountHintResolver
 	routeCursor          atomic.Uint64
-	routeSourceCursor    atomic.Uint64
 }
 
 // routeExecution 描述单个候选是否已经终止请求或留下可延迟提交的失败。
@@ -336,6 +335,8 @@ func (coordinator *Coordinator) executePlan(
 		coordinator.attempts,
 	)
 	supported := false
+	notRepresentable := false
+	var notRepresentableErr error
 	// 先遍历所有路由寻找钉选账号；不能在第一个不属于该账号的 Provider
 	// 路由上提前放弃钉选，否则用户指定 Codex 也可能被交给 Claude。
 	plans := []RoutePlan{plan}
@@ -381,6 +382,12 @@ func (coordinator *Coordinator) executePlan(
 			}
 			if execution.admissionRejection != nil {
 				admissionRejection = execution.admissionRejection
+			}
+			if errors.Is(err, ErrRequestNotRepresentable) {
+				// 预检失败是候选级的客户端错误：不记账号失败，继续试其它协议候选。
+				notRepresentable = true
+				notRepresentableErr = err
+				continue
 			}
 			if err != nil {
 				if finalizeErr := accountFailures.FinalizeFailure(ctx); finalizeErr != nil {
@@ -430,6 +437,12 @@ func (coordinator *Coordinator) executePlan(
 	if !supported {
 		return ErrUnsupportedRouteCapabilities
 	}
+	if notRepresentable && pendingFailure == nil {
+		if notRepresentableErr != nil {
+			return notRepresentableErr
+		}
+		return ErrRequestNotRepresentable
+	}
 	if err := accountFailures.FinalizeFailure(ctx); err != nil {
 		return fmt.Errorf("提交请求级上游失败状态失败: %w", err)
 	}
@@ -467,22 +480,22 @@ func shouldFallBackFromPin(ctx context.Context, execution routeExecution, err er
 	return execution.pendingFailure == nil || !execution.pendingFailure.Visible()
 }
 
-// orderRoutePlan 在不改变 alias chain 内部优先级的前提下，公平选择 alias
-// source 或请求模型的原生 source。同一真实模型的跨 Provider routes 继续独立
-// 轮转；两个 cursor 都属于长生命周期 Coordinator，不随目录刷新重置。
+// orderRoutePlan 优先使用请求模型的原生 source；只有没有原生 source 时才走
+// 别名 fallback。同一真实模型的跨 Provider routes 继续独立轮转，但别名不得
+// 静默替换一个已经存在的精确模型（例如 claude-* 不能把真实 Claude 模型换成
+// deepseek-flash）。
 func (coordinator *Coordinator) orderRoutePlan(
 	request inference.Request,
 	plan RoutePlan,
 ) RoutePlan {
 	preferred := preferredUpstreamProtocol(request.ClientProtocol())
-	aliasRoutes, nativeRoutes := partitionRouteSources(plan, request.Model())
-	if len(aliasRoutes) > 0 && len(nativeRoutes) > 0 {
+	_, nativeRoutes := partitionRouteSources(plan, request.Model())
+	if len(nativeRoutes) > 0 {
 		if len(nativeRoutes) > 1 {
 			start := (coordinator.routeCursor.Add(1) - 1) % uint64(len(nativeRoutes))
 			nativeRoutes = rotateRoutesWithinTiers(nativeRoutes, preferred, int(start))
 		}
-		nativeFirst := (coordinator.routeSourceCursor.Add(1)-1)%2 == 1
-		return joinRouteSources(aliasRoutes, nativeRoutes, nativeFirst)
+		return joinRouteSources(nil, nativeRoutes, true)
 	}
 	if plan.hasEquivalentModelRoutes() {
 		start := (coordinator.routeCursor.Add(1) - 1) % uint64(plan.count)
@@ -985,6 +998,34 @@ func (coordinator *Coordinator) newRecruitmentRequest(
 	), nil
 }
 
+// preflightCrossProtocol 在跨协议候选派发前做纯本地 encode 预检。
+//
+// 预检失败不记账号失败、不冷却、不占用准入名额；调用方会把候选跳过并继续
+// 其它协议路由。没有预检能力的 adapter 不能承接跨协议请求（fail closed）。
+func (coordinator *Coordinator) preflightCrossProtocol(
+	ctx context.Context,
+	invocation Invocation,
+	upstream UpstreamAdapter,
+) error {
+	native := nativeUpstreamProtocol(invocation.Request().ClientProtocol())
+	if native != "" && invocation.Route().ProtocolID() == native {
+		return nil
+	}
+	preflighter, ok := upstream.(RequestPreflighter)
+	if !ok {
+		return ErrRequestNotRepresentable
+	}
+	err := preflighter.Preflight(ctx, invocation)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrRequestNotRepresentable) {
+		// 保留底层字段信息给服务端日志；HTTP 客户端仍收到固定的安全文案。
+		return fmt.Errorf("%w: %v", ErrRequestNotRepresentable, err)
+	}
+	return fmt.Errorf("上游请求预检失败: %w", err)
+}
+
 // executeAttempt 执行单账号调用并返回尚未对客户端可见的可重试失败。
 //
 // 请求固定的插件代次有 gateway.attempt 贡献项时，真实尝试被包在该中间件里面（插件可以
@@ -1026,6 +1067,9 @@ func (coordinator *Coordinator) runUpstreamAttempt(
 	// 在途，若在复核前获取，账号上限为 1 时会把「自己」判成饱和而误拒。
 	invocation, err := coordinator.refreshAdmittedInvocationForAttempt(ctx, invocation, upstream)
 	if err != nil {
+		return outcome, err
+	}
+	if err := coordinator.preflightCrossProtocol(ctx, invocation, upstream); err != nil {
 		return outcome, err
 	}
 	lease, err := coordinator.acquireAttemptSlots(ctx, invocation)

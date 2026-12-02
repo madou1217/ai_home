@@ -28,6 +28,8 @@ type Channel struct {
 	writtenBytes atomic.Uint64
 	lastRead     atomic.Int64
 	lastWrite    atomic.Int64
+
+	clipboardExchangeUsed atomic.Bool
 }
 
 func (c *Channel) Peer() network.NodeID       { return c.peer }

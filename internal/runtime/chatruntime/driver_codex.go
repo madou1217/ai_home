@@ -46,6 +46,7 @@ type CodexDriverOptions struct {
 	ReconnectGraceWait    time.Duration
 	ReleaseFailureSink    func(map[string]any)
 	ReleaseLaunch         func(context.Context) error
+	AllowRequestedModel   bool
 	RemoteTools           CodexRemoteToolExecutor
 	IsModelEnabled        func(string) bool
 }
@@ -235,6 +236,7 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		drv.nativeCatalog = opts.NativeCatalog
 	} else if !IsGatewayRuntimeScope(opts.Runtime.RuntimeScope) {
 		drv.nativeCatalog = NewCodexNativeModelCatalog(client, opts.IsModelEnabled)
+		drv.nativeCatalog.allowRequestedModel = opts.AllowRequestedModel
 	}
 	return drv, nil
 }

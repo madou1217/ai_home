@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import {
   FileTextOutlined,
+  PlusOutlined,
   ReloadOutlined,
   SettingOutlined
 } from '@ant-design/icons';
@@ -68,12 +69,16 @@ function buildDefinition(schema: Record<string, unknown> | undefined) {
 
 export default function PluginRuntimePanel({ pluginId, embedded = false }: { pluginId?: string; embedded?: boolean }) {
   const [instances, setInstances] = useState<PluginRuntimeInstance[]>([]);
+  const [actions, setActions] = useState<PluginRuntimeAction[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<PluginRuntimeConfig | null>(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [logs, setLogs] = useState<{ instance?: PluginRuntimeInstance; text: string; path?: string } | null>(null);
+  const [createAction, setCreateAction] = useState<PluginRuntimeAction | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [verification, setVerification] = useState<{ uri: string; code?: string; label?: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +86,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
     try {
       const report = await toolkitAPI.getPluginRuntimeInstances(pluginId);
       setInstances(Array.isArray(report.instances) ? report.instances : []);
+      setActions(Array.isArray(report.actions) ? report.actions : []);
       if (report.warnings?.length) setError(report.warnings.join('；'));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '插件实例读取失败');
@@ -111,6 +117,22 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
     }
   }, []);
 
+  const handleResult = useCallback((label: string, actionLabel: string, result: Awaited<ReturnType<typeof toolkitAPI.operatePluginRuntimeInstance>>) => {
+    if (!result.ok || result.result?.ok === false) {
+      message.error(result.result?.message || `${actionLabel}失败`);
+      return;
+    }
+    if (result.result?.verificationUri) {
+      setVerification({
+        uri: result.result.verificationUri,
+        code: result.result.userCode,
+        label
+      });
+      return;
+    }
+    message.success(`${label} · ${actionLabel}完成`);
+  }, []);
+
   const runAction = useCallback(async (instance: PluginRuntimeInstance, action: PluginRuntimeAction) => {
     if (action.id === 'logs') {
       await openLogs(instance);
@@ -125,11 +147,7 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
           action: action.id,
           confirmed: Boolean(action.confirm)
         });
-        if (!result.ok || result.result?.ok === false) {
-          message.error(result.result?.message || `${action.label}失败`);
-        } else {
-          message.success(`${instance.label} · ${action.label}完成`);
-        }
+        handleResult(instance.label, action.label, result);
         await load();
       } catch (reason) {
         message.error(reason instanceof Error ? reason.message : `${action.label}失败`);
@@ -151,7 +169,64 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
       return;
     }
     await execute();
-  }, [load, openLogs]);
+  }, [handleResult, load, openLogs]);
+
+  const runGlobalAction = useCallback((action: PluginRuntimeAction) => {
+    if (action.id === 'create') {
+      setCreateName('');
+      setCreateAction(action);
+      return;
+    }
+    Modal.confirm({
+      title: action.label,
+      content: '确认执行该插件动作？',
+      okText: action.label,
+      cancelText: '取消',
+      onOk: async () => {
+        setBusy(`global:${action.id}`);
+        try {
+          const result = await toolkitAPI.operatePluginRuntimeInstance({
+            contributionId: action.contributionId || instances[0]?.contributionId || '',
+            instanceId: '',
+            action: action.id,
+            confirmed: Boolean(action.confirm)
+          });
+          handleResult(pluginId || '实例', action.label, result);
+          await load();
+        } catch (reason) {
+          message.error(reason instanceof Error ? reason.message : `${action.label}失败`);
+        } finally {
+          setBusy('');
+        }
+      }
+    });
+  }, [handleResult, instances, load, pluginId]);
+
+  const submitCreate = useCallback(async () => {
+    const action = createAction;
+    if (!action) return;
+    setBusy('global:create');
+    try {
+      const result = await toolkitAPI.operatePluginRuntimeInstance({
+        contributionId: action.contributionId || instances[0]?.contributionId || '',
+        instanceId: '',
+        action: 'create',
+        values: createName.trim() ? { label: createName.trim() } : {}
+      });
+      if (!result.ok || result.result?.ok === false) {
+        message.error(result.result?.message || '添加账号失败');
+        return;
+      }
+      setCreateAction(null);
+      const created = result.result?.instance;
+      handleResult(created?.label || createName.trim() || '新账号', '添加账号', result);
+      await load();
+    } catch (reason) {
+      message.error(reason instanceof Error ? reason.message : '添加账号失败');
+    } finally {
+      setBusy('');
+    }
+  }, [createAction, createName, handleResult, instances, load]);
 
   const openSettings = useCallback(async (instance: PluginRuntimeInstance) => {
     setBusy(`${instance.instanceId}:settings`);
@@ -220,10 +295,17 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
         const identity = instance.identity || {};
         const email = identity.email || '';
         const device = identity.deviceId || '';
+        const verifyUri = identity.verificationUri || '';
+        const userCode = identity.userCode || '';
         return (
           <Space direction="vertical" size={0}>
             <Typography.Text>{email || '—'}</Typography.Text>
             {device ? <Typography.Text type="secondary">{device.slice(0, 18)}…</Typography.Text> : null}
+            {verifyUri ? (
+              <Typography.Link href={verifyUri} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>
+                {userCode || '等待授权'} · 打开授权页
+              </Typography.Link>
+            ) : null}
           </Space>
         );
       }
@@ -267,6 +349,19 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-plugin-runtime">
       {embedded ? (
         <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          {actions.map((action) => (
+            <Button
+              key={action.id}
+              size="small"
+              type={actionType(action)}
+              danger={actionDanger(action)}
+              icon={action.id === 'create' ? <PlusOutlined /> : undefined}
+              loading={busy === `global:${action.id}`}
+              onClick={() => runGlobalAction(action)}
+            >
+              {action.label}
+            </Button>
+          ))}
           <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
             刷新
           </Button>
@@ -277,9 +372,23 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
           title="插件管理"
           subtitle="账号实例与插件设置；动作由插件声明，配置写入走插件实例 CAS。"
           extra={(
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
-              刷新
-            </Button>
+            <Space>
+              {actions.map((action) => (
+                <Button
+                  key={action.id}
+                  type={actionType(action)}
+                  danger={actionDanger(action)}
+                  icon={action.id === 'create' ? <PlusOutlined /> : undefined}
+                  loading={busy === `global:${action.id}`}
+                  onClick={() => runGlobalAction(action)}
+                >
+                  {action.label}
+                </Button>
+              ))}
+              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+                刷新
+              </Button>
+            </Space>
           )}
         />
       )}
@@ -378,6 +487,53 @@ export default function PluginRuntimePanel({ pluginId, embedded = false }: { plu
           </Form>
         ) : null}
       </Drawer>
+
+      <Modal
+        title="添加账号"
+        open={Boolean(createAction)}
+        confirmLoading={busy === 'global:create'}
+        okText="开始登录"
+        cancelText="取消"
+        onOk={() => void submitCreate()}
+        onCancel={() => setCreateAction(null)}
+        destroyOnClose
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            会新建一个独立账号并启动设备码登录；随后在浏览器完成授权即可上线。
+          </Typography.Text>
+          <Input
+            placeholder="账号名称（可选，默认使用登录邮箱）"
+            value={createName}
+            maxLength={64}
+            onChange={(event) => setCreateName(event.target.value)}
+          />
+        </Space>
+      </Modal>
+
+      <Modal
+        title="完成设备授权"
+        open={Boolean(verification)}
+        okText="我已授权，刷新状态"
+        cancelText="稍后"
+        onOk={() => { setVerification(null); void load(); }}
+        onCancel={() => setVerification(null)}
+        destroyOnClose
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          {verification?.label ? <Typography.Text strong>{verification.label}</Typography.Text> : null}
+          <Typography.Text>在浏览器打开下面的地址完成授权：</Typography.Text>
+          {verification?.uri ? (
+            <Typography.Link href={verification.uri} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>
+              {verification.uri}
+            </Typography.Link>
+          ) : null}
+          {verification?.code ? <Typography.Text code strong>{verification.code}</Typography.Text> : null}
+          <Typography.Text type="secondary">
+            设备会保持等待授权状态；授权完成后点击下方按钮刷新。
+          </Typography.Text>
+        </Space>
+      </Modal>
     </section>
   );
 }

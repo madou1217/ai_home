@@ -4831,6 +4831,8 @@ export interface PluginRuntimeAction {
   label: string;
   kind?: 'default' | 'primary' | 'danger';
   confirm?: boolean;
+  pluginId?: string;
+  contributionId?: string;
 }
 
 export interface PluginRuntimeInstance {
@@ -4848,6 +4850,7 @@ export interface PluginRuntimeInstance {
 export interface PluginRuntimeInstanceList {
   ok: boolean;
   instances: PluginRuntimeInstance[];
+  actions?: PluginRuntimeAction[];
   warnings?: string[];
 }
 

@@ -9,7 +9,7 @@
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
-| C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
+| C03 | 服务器同步加密与密钥归属 | TLS 1.3 exporter三平台54 PASS；独立设备持久密钥存储72核心PASS及Windows DPAPI PASS；双端确认交换/分布式轮换与重放保护、服务令牌、服务器不持密钥同步、生产迁移仍开放 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
@@ -350,3 +350,24 @@ Mac WG工具1.0.20260223、wireguard-go 0.0.20250522，真实 wg show interfaces
 
 基线072f8f3b。四独立Manager和临时SQLite身份库、真实回环UDP QUIC、TCP relay与内层Fabric TLS；三活动业务通道实际随机数据回显。撤销协调器使依赖的内层通道Done关闭、读拒绝、接收handler退出、新relay拒绝，两个QUIC保持可用；接收端撤销业务peer使活动QUIC读取产生非timeout错误、新握手拒绝，其他peer继续准确传输。三listener关闭后四Manager注册通道及待握手均零。首次探针给已关闭通道设置期限错误退出，第二轮处理net.ErrClosed后13 PASS。证据.test-artifacts/network-bulk-tailnet-20261202/mixed-revoke-closeout/{live.log,live-v2.log}。本机多节点非跨物理设备，不代表全部连接类型。无产品源码、生产配置或正式测试用例变更；仅证据文档自审，未获独立review。
 C03复核：原P0 ADR-004明确Clipboard AES-GCM是受信任服务器模式，服务端拥有密钥，P1设计独立设备密钥交换与服务令牌。现有application/clipboard/service.go持久化SyncKey，runtime/clipboardruntime/sync.go执行pairSyncKey和AES-256-GCM封装。Fabric内层mTLS不能等价为服务器同步E2EE；独立设备密钥交换与生产迁移仍未完成，本轮未改变协议。
+
+## 2026-12-02：C03 connection-local device key foundation
+
+基线9dbb7954，吸收9beb73af且相关源码无变化。新增internal/runtime/networkfabric/clipboard_sync_keys.go：专用clipboard-sync-key显式服务scope，内层已认证TLS 1.3标准Exporter固定v1标签，实际TLS客户端/服务端NodeID顺序上下文，64字节分离两方向32字节材料；独立本地epoch无需相等。读取持久信任核对通道epoch，前后核对Manager注册/ready/closed/context/trust revision/进行中信任变更（包括可能的外层协调器，保守拒绝）；数据库和TLS调用不持Manager锁，错误返回零值，临时exporter buffer清理。调用者须在Done后停止使用，不得持久化/跨连接复用/日志输出，撤销不能擦除已交付key。无生产listener、自动授权、新HTTP入口；旧sync/key、AES-GCM与生产密钥保持不变。并非持久设备密钥交换、离线信封、服务令牌或完整E2EE。
+三平台独立临时身份库及真实本地TCP+mTLS，各18 PASS（共54）：无授权拨号零socket、probe拒绝导出、不同本地epoch双端方向互补、同连接一致、新连接隔离、既有AES-GCM合成payload实际加解密、反向/新连接/篡改AAD拒绝、取消/关闭/撤销拒绝导出零值、新握手拒绝、通道清理。AWS/Windows远端制品摘要和退出0，Windows上传隧道关闭及远端目录清理成功；AWS私有上传目录trap清理。Windows附加2 PASS不计入54。Mac探针SHA256 2e967f7add66579d703f1741b38b4c34455862e3f02d07e68ed84aac89d41054，Linux 99ae4819da3862681c131757f4c03483d52e51056c1d631fb372c39ffce25d01，Windows 1a22e70ab0ee833c07666ad0241cfba5c4ba3b7111a27a0d6f1b5fddb699d686。聚焦Build/Vet、Mac完整Server Build及吸收新main后Build PASS，后者SHA256 d884c6cdc2d344e0a7a647f94613dff029d04f55e63ad038525b0efc9954644f。三平台本地实际连接并非跨主机交换或生产验收。证据.test-artifacts/network-bulk-tailnet-20261202/c03-session-keys/{mac-live.log,aws-live.log,windows-live.log,build.log,vet.log,server-build.log,integrated-build.log,independent-review.log,independent-review-configured.log}。无正式测试用例新增。
+Review resolution：首次Claude25因未设置正常AIH_HOME_DIR账号不存在；确认账号enabled并按正常配置重试45秒超时，未取得独立结论。限定self_review/plan_check例外仅用于无生产调用入口的基础源码提交：标准exporter、无自定义密钥协议、无权限放宽、错误零值、锁外I/O及锁内复核、方向与epoch语义经实测。独立评审、专用scope管理/路径接入、持久配对key交换及版本确认、撤销/轮换/重放保护、服务器不持密钥的离线信封与迁移仍为发布门禁。
+
+## 2026-12-02：C03 durable local peer-key storage
+
+基线1b73258f（此前afc9b87b基础层相关源码不变）。新增clipboard_peer_keys.go、identity.db附加表clipboard_peer_keys、core独立scope常量及现有runtime兼容别名。Put/Get/Generation在现有单连接immediate事务内核对当前持久化peer信任、scope及本地epoch；持久单调generation CAS、16字节hex exchange ID、最长90天有效期、当前exchange ID重复拒绝、过期/撤销/重新授权旧epoch拒绝，授权后可读取非秘密generation显式轮换。独立32字节调用者提供秘密，不持久TLS exporter；Windows复用现有64字节输入current-user DPAPI（32字节secret+32字节绑定metadata摘要）并独立版本前缀，Darwin/Linux仍是私有目录/文件权限下的明文，绑定摘要用于发现记录不匹配而非防同UID篡改。JSON不输出secret，Get失败返回零值；不得记录或持久复制调用者秘密。撤销逻辑失效并不保证旧DB字节或已返回密钥安全擦除，当前exchange ID重复拒绝及本地CAS不等价分布式抗重放；未来协议必须绑定双端身份、版本、确认与恢复状态，并在每次使用时复核通道/信任。读取使用同一writer事务，未宣称新的严格锁等待SLA。无生产调用者、无新网络入口、无自动scope授权，未改旧同步密钥与接口；新增表仅在新版Store.Open时创建，未打开生产库实施迁移。
+真实临时身份库Mac/Windows/AWS各24核心PASS，共72；Windows额外验证实际DPAPI envelope中无原始秘密字节（非不同用户攻击验收）及远端制品校验/退出2 PASS。真实重启、过期轮换、旧generation/当前exchange重放拒绝、撤销/重启/重新授权不恢复旧key、合成DB元数据变更拒绝。AWS与Windows均exit0，制品SHA验证、Windows上传隧道关闭和远端临时目录清理，AWS临时上传目录trap清理。Mac探针SHA256 9400f5a5b39aa907e22b37cda234768c5cb3fde9aaa1b7559fb07dac294aa144；Linux 16ec7dbe732c1574bc6e4a560ad53e5aad194694e881398b7e07332575ef111f；Windows 86348885c2a052a86280bcbd9965ebb3689db2fb15e25dfc253b7479a6c42514；完整Mac Server 87e48eed3f14a26699d8df259aaf364abe473627ee72e54e33757cc51921dc05。新Desktop Commander设备重新连接后隔离HOME未命中模块缓存，首次GOPROXY=off构建失败；明确使用已有Go模块缓存后相关Build/Vet/完整Server Build均通过，未改全局配置或降低TLS。证据.test-artifacts/network-bulk-tailnet-20261202/c03-durable-store/{build.log,build-v2.log,vet-v2.log,mac-live.log,aws-live.log,windows-live.log,server-build.log,review.log}。真实运行探针未进入版本控制，未新增正式测试用例。
+Review resolution：正常AIH_HOME_DIR的Claude25独立审查45秒超时。限定self_review/plan_check例外仅用于无生产调用者的存储基础层与兼容附加表；核对事务串行化、当前scope/epoch、单调CAS、过期重查、平台保护与错误零值。独立安全审查、双端持久交换确认及故障恢复、服务令牌、分布式轮换与防重放、服务器不持密钥同步、正式迁移及生产放行仍为独立门禁。
+
+
+## 2026-12-02：C03 authenticated candidate-key negotiation
+
+基线f9fbc836。新增clipboard_key_proposal.go及Channel单次交换guard，复用专用clipboard-sync-key内层TLS1.3 exporter和当前持久信任复核。发起端crypto/rand生成独立32字节候选secret和16字节exchange ID；固定长度v1 offer/response及3阶段HMAC-SHA256确认，绑定方向exporter、两端本地epoch/下一CAS generation、exchange ID、expiry及协议phase。通道拥有者一次使用、15秒预算、结束关闭；失败返回零值，临时secret/proof尽力清理，JSON排除secret。远端声明的epoch/generation只是认证声明，不证明远端数据库状态；最终receipt丢失可能造成非对称结果。候选不等于激活，未写入任何持久key、未新增listener/API/自动授权或修改旧同步，不允许用该返回值直接激活。持久staging/双端提交与恢复、跨连接重放持久门禁、服务令牌和E2EE同步仍开放。
+
+Mac ARM64真实独立私有SQLite身份库、TCP+mTLS探针19 PASS：双端secret/exchange ID/expiry一致，独立epoch和CAS generation方向互补，认证节点pin，JSON排除secret，双端无激活记录，单连接不可复用，新连接fresh proposal，probe scope拒绝，真实wire证明接受，旧连接proof replay、错误版本、篡改proof、最终receipt缺失、取消、generation越界及交换中撤销均拒绝并零值。Mac probe SHA256 981a632ae3d179a53f254eb464a0c8ae71dab8f49cee148b8f70e0044225e78c；Linux ARM64及Windows AMD64 probe交叉构建通过（830cb6cf3cda3591668c9b7c5b8d2499d212c97ba89f60aaec0de038a7d434ba、11dfebb3ec979cad59a1021c2dd4815bd2945abb19eac98e6a4b8fc81298f915），本轮未远端执行，不计三平台真机或跨物理设备交换通过。最终聚焦Build/Vet及diff check通过。证据.test-artifacts/network-bulk-tailnet-20261202/c03-proposal/{proposal-live.go,mac-live.log,build.log,linux-build.log,windows-build.log,final-build-vet.log,review.log}。真实运行探针未进入版本控制，无正式测试用例新增。
+
+Review resolution：正常AIH_HOME_DIR的Claude25独立审查45秒超时，未获得独立结论。限定self_review/plan_check例外仅用于无生产调用者、无持久激活入口的候选协商基础层 scoped commit；核对固定frame/有限deadline、TLS方向绑定、HMAC phase/版本/ID/代次/expiry、scope/epoch前后复核、单次guard、错误零值与receipt不确定性，真实负例覆盖。独立安全审查、持久提交恢复、三平台实际运行与跨主机验收仍为后续独立门禁。未修改生产配置、部署或真实密钥。

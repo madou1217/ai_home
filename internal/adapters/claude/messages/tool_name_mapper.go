@@ -3,6 +3,7 @@ package messages
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 
 	"github.com/madou1217/ai_home/core/inference"
 )
@@ -25,7 +26,7 @@ func newToolNameMapper(request inference.Request) (toolNameMapper, error) {
 		for _, identity := range identities {
 			if _, namespaced := identity.Namespace(); !namespaced &&
 				identity.Name() == "web_search" {
-				return toolNameMapper{}, ErrUnsupportedRequest
+				return toolNameMapper{}, fmt.Errorf("tool %q conflicts with hosted web_search: %w", identity, ErrUnsupportedRequest)
 			}
 		}
 	}
@@ -92,10 +93,10 @@ func requestToolIdentities(request inference.Request) []inference.ToolIdentity {
 func (mapper *toolNameMapper) bind(identity inference.ToolIdentity, wireName string) error {
 	if mapper == nil || !identity.IsValid() || wireName == "" ||
 		len(wireName) > maxClaudeToolNameBytes {
-		return ErrUnsupportedRequest
+		return fmt.Errorf("tool %q -> %q invalid or too long: %w", identity, wireName, ErrUnsupportedRequest)
 	}
 	if _, exists := mapper.toWire[identity]; exists || mapper.containsWire(wireName) {
-		return ErrUnsupportedRequest
+		return fmt.Errorf("tool %q -> %q duplicate wire name: %w", identity, wireName, ErrUnsupportedRequest)
 	}
 	mapper.toWire[identity] = wireName
 	mapper.fromWire[wireName] = identity

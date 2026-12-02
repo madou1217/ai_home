@@ -191,6 +191,13 @@ func (s *Store) PrepareClipboardKeyCommit(ctx context.Context, peer network.Node
 			}
 			return old, nil
 		}
+		// Preserve authenticated confirmed metadata before replacing the
+		// journal, including existing pre-upgrade confirmed records.
+		if old.State == network.ClipboardKeyCommitConfirmed {
+			if err = archiveClipboardConfirmed(ctx, tx, old); err != nil {
+				return result, err
+			}
+		}
 		if old.Stage.LocalEpoch == epoch && old.State != network.ClipboardKeyCommitConfirmed {
 			return result, ErrClipboardKeyCommitPending
 		}
@@ -289,11 +296,13 @@ func (s *Store) RecordClipboardKeyCommitPeer(ctx context.Context, k network.Clip
 	if err = checkClipboardCommit(ctx, tx, c); err != nil {
 		return err
 	}
-	if c.State == network.ClipboardKeyCommitConfirmed {
-		return tx.Commit()
+	if c.State != network.ClipboardKeyCommitConfirmed {
+		c.State = network.ClipboardKeyCommitConfirmed
+		if err = writeClipboardCommit(ctx, tx, c); err != nil {
+			return err
+		}
 	}
-	c.State = network.ClipboardKeyCommitConfirmed
-	if err = writeClipboardCommit(ctx, tx, c); err != nil {
+	if err = archiveClipboardConfirmed(ctx, tx, c); err != nil {
 		return err
 	}
 	return tx.Commit()

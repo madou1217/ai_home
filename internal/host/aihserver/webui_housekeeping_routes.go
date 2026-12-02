@@ -14,6 +14,7 @@ import (
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage"
 	"github.com/madou1217/ai_home/internal/runtime/distributioninstall"
 	"github.com/madou1217/ai_home/internal/runtime/housekeeping"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
@@ -75,10 +76,11 @@ type housekeepingDaemonsPorts struct {
 
 // HousekeepingDaemons 统一托管 Go 远程备份调度器与持久会话空闲清理器的生命周期。
 type HousekeepingDaemons struct {
-	scheduler      *remotebackup.Scheduler
-	janitor        *persistent.Janitor
-	distributionGC *housekeeping.DistributionGC
-	closeOnce      sync.Once
+	scheduler         *remotebackup.Scheduler
+	janitor           *persistent.Janitor
+	distributionGC    *housekeeping.DistributionGC
+	projectionTargets *housekeeping.ProjectionTargetGuard
+	closeOnce         sync.Once
 }
 
 // runStartupHousekeeping 在 Go Core 启动时执行一次陈旧运行时投影与 codex app-server 状态清理；
@@ -281,16 +283,27 @@ func startHousekeepingDaemonsWithPorts(
 		Now:    ports.Now,
 	})
 
+	// 投影宿主目标自愈：长驻 CLI 不会在宿主共享目录被外部删除后重新 Prepare，
+	// 周期巡检把缺失的空目录补回来，让已有会话的链接重新解析。
+	projectionTargets := housekeeping.NewProjectionTargetGuard(housekeeping.ProjectionTargetGuardOptions{
+		AIHomeDir: absAIHomeDir,
+		HostHome:  deps.HostHomeDir,
+		Policies:  providerstorage.New(),
+		Logger:    logger,
+	})
+
 	if !ports.DisableStart {
 		scheduler.Start(ctx)
 		janitor.Start(ctx)
 		distributionGC.Start(ctx)
+		projectionTargets.Start(ctx)
 	}
 
 	return &HousekeepingDaemons{
-		scheduler:      scheduler,
-		janitor:        janitor,
-		distributionGC: distributionGC,
+		scheduler:         scheduler,
+		janitor:           janitor,
+		distributionGC:    distributionGC,
+		projectionTargets: projectionTargets,
 	}, nil
 }
 
@@ -370,6 +383,9 @@ func (d *HousekeepingDaemons) Close() error {
 		}
 		if d.distributionGC != nil {
 			d.distributionGC.Stop()
+		}
+		if d.projectionTargets != nil {
+			d.projectionTargets.Stop()
 		}
 	})
 	return nil

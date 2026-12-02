@@ -48,7 +48,7 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	if !res.OK {
 		return fail("Codex 安装或更新未完成；当前版本和配置未变。" + formatExecFailure(res))
 	}
-	binary, err := codexruntime.NativeFromPrefix(tx.Prefix)
+	binary, err := tx.PrepareNative()
 	if err != nil {
 		return fail("Codex 安装校验失败：" + err.Error())
 	}

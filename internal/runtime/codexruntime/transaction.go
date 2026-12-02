@@ -46,6 +46,27 @@ func Begin(home string) (*Transaction, error) {
 	return &Transaction{Root: root, Prefix: prefix, lock: lock}, nil
 }
 
+// PrepareNative resolves and hardens only the fresh, uncommitted official
+// npm candidate. Do this before version and app-server verification so the
+// exact verified executable can also pass the native workspace trust policy.
+func (tx *Transaction) PrepareNative() (string, error) {
+	if tx == nil || tx.lock == nil || tx.committed {
+		return "", errors.New("Codex runtime transaction is not active")
+	}
+	binary, err := NativeFromPrefix(tx.Prefix)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(tx.Prefix, binary)
+	if err != nil || !safeRelative(rel) {
+		return "", errors.New("Codex candidate escapes managed prefix")
+	}
+	if err = prepareNativeMode(tx.Prefix, rel); err != nil {
+		return "", err
+	}
+	return binary, nil
+}
+
 func (tx *Transaction) Activate(binary, version string) error {
 	if tx == nil || tx.lock == nil || tx.committed {
 		return errors.New("Codex runtime transaction is not active")
@@ -57,6 +78,9 @@ func (tx *Transaction) Activate(binary, version string) error {
 	actual, err := confinedExecutable(tx.Prefix, rel)
 	if err != nil || !NativeExecutable(actual) {
 		return errors.New("Codex candidate is not a managed native executable")
+	}
+	if err = validateNativeMode(actual); err != nil {
+		return err
 	}
 	f, err := os.Open(actual)
 	if err != nil {

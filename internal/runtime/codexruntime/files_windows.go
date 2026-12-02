@@ -22,3 +22,7 @@ func replaceFile(source, target string) error {
 	}
 	return windows.MoveFileEx(a, b, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
+
+// Unix executable mode hardening does not apply to Windows ACLs.
+func prepareNativeMode(prefix, rel string) error { return nil }
+func validateNativeMode(path string) error       { return nil }

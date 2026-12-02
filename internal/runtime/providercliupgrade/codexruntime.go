@@ -37,7 +37,7 @@ func (d *RealDeps) runCodexRuntime(ctx context.Context, version, phase string) P
 	if !result.OK {
 		return result
 	}
-	binary, err := codexruntime.NativeFromPrefix(tx.Prefix)
+	binary, err := tx.PrepareNative()
 	if err != nil {
 		return PlanResult{Error: err.Error()}
 	}

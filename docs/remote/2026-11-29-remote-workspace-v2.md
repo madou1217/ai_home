@@ -3675,3 +3675,37 @@ Windows in this exercise. Scoped self_review, independent reviewer
 unavailable; no production changes. Evidence:
 .test-artifacts/native-session-cwd-20261202/shutdown/live.log and
 regression.log. No WAN performance improvement claimed.
+
+### 2026-12-03 — managed Codex executable admission and native protocol
+
+Existing AWS ARM64 Codex 0.172.0 and 0.173.0 installations both executed
+--version, but their binaries had mode 0775 and failed native executable
+trust admission. The manual install and automatic upgrade paths now call
+Transaction.PrepareNative before candidate version/app-server verification.
+It limits Unix permission hardening to the transaction's private, owner-
+controlled staging generation and single-link regular executable, rejects
+setuid/setgid, and removes group/other write bits via the opened file.
+Activation validates the hardened mode again; original selections and
+rollback generations are not modified. Windows ACL behavior is unchanged.
+
+Real AWS/Mac fixture: copied only the existing public package manifests and
+actual 0.173.0 executable into a new isolated managed transaction. Verified
+0775 before and 0755 after preparation, real --version and app-server boot,
+scratch activation and digest-verified Current selection, original executable
+unchanged. No fresh npm download or production activation claimed.
+The real native Codex adapter admitted a Mac-backed FUSE thread with the
+gpt-6.2-astra model parameter, read-only sandbox and no local environments.
+Startup 10082ms; Mac-only marker readable through the admitted FUSE mount;
+lease acknowledged closed; connector stopped. CODEX_NATIVE_PROTOCOL_LIVE_PASS
+and MAC_AUTHORITY_LIVE_PASS, outer exit 0, 49.90s.
+The thread used a dedicated empty profile without authentication; this is
+protocol admission, not real model inference or Codex-directed file mutation.
+Existing account #2 projection resolves but has nonempty config.toml
+including project trust settings; the native adapter continues to reject
+it. No credentials copied, no production config cleared, no trust relaxation.
+
+Existing providercliupgrade/toolkit regression and Linux ARM64/Windows AMD64
+vet passed. No new committed test cases. Scoped self_review; independent
+reviewer unavailable. Evidence in ignored .test-artifacts/native-session-cwd-20261202/
+codex-protocol/hardened-live.log and unsafe-executable.log. WAN metadata
+performance was not changed.

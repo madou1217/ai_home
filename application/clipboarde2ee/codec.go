@@ -155,6 +155,47 @@ func (c *Codec) Open(ctx context.Context, e wire.Envelope) (plaintext []byte, er
 		return nil, err
 	}
 	defer clear(k.Secret[:])
+	plaintext, err = openWithConfirmedKey(ctx, c.local, k, e)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.recheck(ctx, k); err != nil {
+		return plaintext, err
+	}
+	if h.ExpiresAt <= time.Now().Unix() {
+		return plaintext, wire.ErrEnvelope
+	}
+	return plaintext, nil
+}
+
+// VerifyInboxEnvelope authenticates an envelope without retaining plaintext.
+// The caller must hold a transaction fencing key and trust changes and
+// must supply only a currently confirmed key from that transaction.
+func VerifyInboxEnvelope(ctx context.Context, local network.NodeID, k network.ClipboardKeyStage, e wire.Envelope) error {
+	defer clear(k.Secret[:])
+	plaintext, err := openWithConfirmedKey(ctx, local, k, e)
+	defer clear(plaintext)
+	return err
+}
+
+func openWithConfirmedKey(ctx context.Context, local network.NodeID, k network.ClipboardKeyStage, e wire.Envelope) (plaintext []byte, err error) {
+	defer clear(k.Secret[:])
+	defer func() {
+		if x := ctx.Err(); x != nil {
+			err = x
+		}
+		if err != nil {
+			clear(plaintext)
+			plaintext = nil
+		}
+	}()
+	if err = e.Validate(time.Now()); err != nil {
+		return nil, err
+	}
+	h := e.Header
+	if h.Recipient != local || k.Peer != h.Sender || !k.PeerConfirmed || k.Secret == [32]byte{} || k.ExpiresAt <= time.Now().Unix() {
+		return nil, wire.ErrEnvelope
+	}
 	if h.ExchangeID != k.ExchangeID || h.SenderEpoch != k.PeerEpoch || h.RecipientEpoch != k.LocalEpoch || h.SenderGeneration != k.PeerGeneration || h.RecipientGeneration != k.LocalGeneration || h.ExpiresAt > k.ExpiresAt {
 		return nil, wire.ErrEnvelope
 	}
@@ -171,9 +212,7 @@ func (c *Codec) Open(ctx context.Context, e wire.Envelope) (plaintext []byte, er
 	if err != nil {
 		return nil, wire.ErrEnvelope
 	}
-	if err = c.recheck(ctx, k); err != nil {
-		return plaintext, err
-	}
+
 	if h.ExpiresAt <= time.Now().Unix() {
 		return plaintext, wire.ErrEnvelope
 	}

@@ -86,6 +86,21 @@ CREATE TABLE IF NOT EXISTS clipboard_service_tokens (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS clipboard_service_tokens_subject ON clipboard_service_tokens(subject);
 CREATE INDEX IF NOT EXISTS clipboard_service_tokens_expiry ON clipboard_service_tokens(expires_at);
+CREATE TABLE IF NOT EXISTS clipboard_inbox_receipts (
+ sender TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ digest BLOB NOT NULL CHECK(length(digest)=32),
+ expires_at INTEGER NOT NULL,
+ envelope BLOB,
+ PRIMARY KEY(sender,message_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS clipboard_inbox_expiry ON clipboard_inbox_receipts(expires_at);
+CREATE TABLE IF NOT EXISTS clipboard_inbox_cursors (
+ issuer TEXT PRIMARY KEY,
+ cursor INTEGER NOT NULL CHECK(cursor>0),
+ digest BLOB NOT NULL CHECK(length(digest)=32)
+);
+
 `
 
 const (

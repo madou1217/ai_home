@@ -66,7 +66,7 @@ func (e StatusError) Error() string { return fmt.Sprintf("clipboard_e2ee_http_st
 
 var ErrTransport = errors.New("clipboard_e2ee_transport_failed")
 
-func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any) error {
+func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	ch, e := c.dial(ctx, c.issuer)
@@ -150,7 +150,13 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	if e = dec.Decode(&extra); e != io.EOF {
 		return wire.ErrEnvelope
 	}
-	return c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch)
+	if e = c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); e != nil {
+		return e
+	}
+	if acceptedEpoch != nil {
+		*acceptedEpoch = epoch
+	}
+	return nil
 }
 
 func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
@@ -165,7 +171,7 @@ func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
 		return 0, wire.ErrEnvelope
 	}
 	var receipt wire.PushReceipt
-	if err = c.request(ctx, network.ClipboardSyncPush, raw, 0, &receipt); err != nil {
+	if err = c.request(ctx, network.ClipboardSyncPush, raw, 0, &receipt, nil); err != nil {
 		return 0, err
 	}
 	if receipt.Cursor <= 0 {
@@ -173,22 +179,32 @@ func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
 	}
 	return receipt.Cursor, nil
 }
+func (c *Client) Issuer() network.NodeID { return c.issuer }
+
 func (c *Client) Pull(ctx context.Context, after int64) ([]wire.Item, error) {
+	items, _, err := c.PullWithEpoch(ctx, after)
+	return items, err
+}
+
+// PullWithEpoch returns the local issuer trust epoch of the actual
+// authenticated request for the device inbox transaction.
+func (c *Client) PullWithEpoch(ctx context.Context, after int64) ([]wire.Item, uint64, error) {
 	if after < 0 {
-		return nil, wire.ErrEnvelope
+		return nil, 0, wire.ErrEnvelope
 	}
 	var page wire.PullPage
-	if err := c.request(ctx, network.ClipboardSyncPull, nil, after, &page); err != nil {
-		return nil, err
+	var epoch uint64
+	if err := c.request(ctx, network.ClipboardSyncPull, nil, after, &page, &epoch); err != nil {
+		return nil, 0, err
 	}
 	if page.Items == nil || len(page.Items) > wire.MaxPageItems {
-		return nil, wire.ErrEnvelope
+		return nil, 0, wire.ErrEnvelope
 	}
 	for _, item := range page.Items {
 		if item.Cursor <= after || item.Envelope.Header.Recipient != c.local || item.Envelope.Validate(time.Now()) != nil {
-			return nil, wire.ErrEnvelope
+			return nil, 0, wire.ErrEnvelope
 		}
 		after = item.Cursor
 	}
-	return page.Items, nil
+	return page.Items, epoch, nil
 }

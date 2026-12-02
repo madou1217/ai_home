@@ -67,7 +67,7 @@ function splitMarkdownBlocks(source: string): MarkdownBlock[] {
 
   let cursor = 0;
   while (cursor < lines.length) {
-    const fence = lines[cursor].match(/^\s*(`{3,}|~{3,})\s*([^\s]*)\s*$/);
+    const fence = lines[cursor].match(/^\s*(`{3,}|~{3,})(?:\s*([^\s]+)(?:\s+.*)?)?\s*$/);
     if (!fence) {
       cursor += 1;
       continue;
@@ -86,7 +86,7 @@ function splitMarkdownBlocks(source: string): MarkdownBlock[] {
       end: end - 1,
       text: lines.slice(cursor, end).join('\n'),
       fenced: true,
-      language: fence[2].toLowerCase()
+      language: (fence[2] || '').toLowerCase()
     });
     cursor = end;
     segmentStart = cursor;

@@ -30,6 +30,7 @@ type leasedClient struct {
 	lease, requestID string
 	terminalErr      error
 	cancel           context.CancelFunc
+	lifetime         context.Context
 	closed           bool
 	lookupBatch      bool
 	batcher          *lookupBatcher
@@ -133,6 +134,18 @@ func (l *leasedClient) forget(id string) {
 	}
 }
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
+	// FUSE request contexts can outlive the managed mount. Cancel outstanding
+	// data RPCs before retiring the lease; control-plane close uses its own
+	// bounded context and must not inherit this cancellation.
+	if l.lifetime != nil {
+		requestCtx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(l.lifetime, cancel)
+		defer func() { stop(); cancel() }()
+		if err := l.lifetime.Err(); err != nil {
+			return err
+		}
+		ctx = requestCtx
+	}
 	if workspace != l.workspace {
 		return errors.New("mount lease workspace mismatch")
 	}
@@ -277,17 +290,34 @@ func (l *leasedClient) renew(ctx context.Context) {
 		}
 	}
 }
-func (l *leasedClient) closeLease(id string) {
+func (l *leasedClient) closeLease(id string) error {
 	if id == "" {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	var result p.MountLeaseCloseResult
-	_ = l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseClose, p.MountLeaseRef{Lease: id}, &result)
+	for {
+		var result p.MountLeaseCloseResult
+		if err := l.client.MountRead(ctx, l.workspace, p.OperationMountLeaseClose, p.MountLeaseRef{Lease: id}, &result); err != nil {
+			return err
+		}
+		if result.Closed {
+			return nil
+		}
+		// The authority marked the lease closing but its admitted operations
+		// are still draining. Close is idempotent; wait for retirement rather
+		// than counting an HTTP success as a confirmed close.
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(errors.New("mount lease retirement unconfirmed"), ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
-func (l *leasedClient) close() {
+func (l *leasedClient) close() error {
 	l.mu.Lock()
 	l.closed = true
 	if l.cache != nil {
@@ -296,12 +326,10 @@ func (l *leasedClient) close() {
 	id := l.lease
 	l.lease = ""
 	l.mu.Unlock()
-	if id == "" {
-		return
-	}
-	l.closeLease(id)
 	// If transport is unavailable or active operations are draining, the
-	// independent authority expiry still reaps this lease's handles.
+	// independent authority expiry still reaps this lease's handles. Return
+	// the transport error rather than claiming acknowledged retirement.
+	return l.closeLease(id)
 }
 
 // ManagedOperations owns a short-lived, independent writable lease for trusted
@@ -309,10 +337,11 @@ func (l *leasedClient) close() {
 // installation or recovery). It exposes only mount RPCs, not management or
 // command authority. A caller must Close it before leaving the operation.
 type ManagedOperations struct {
-	client *leasedClient
-	cancel context.CancelFunc
-	done   chan struct{}
-	once   sync.Once
+	client   *leasedClient
+	cancel   context.CancelFunc
+	done     chan struct{}
+	once     sync.Once
+	closeErr error
 }
 
 func OpenManagedOperations(ctx context.Context, client WriteClient, workspace, expectedConnector, expectedRoot string) (*ManagedOperations, error) {
@@ -342,7 +371,7 @@ func OpenManagedOperations(ctx context.Context, client WriteClient, workspace, e
 		return nil, errors.New("managed operation authority root differs")
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, connectorID: authority.ConnectorID, cancel: cancel}
+	scoped := &leasedClient{client: client, workspace: workspace, root: root.Identity, connectorID: authority.ConnectorID, cancel: cancel, lifetime: lifetime}
 	if _, err := scoped.acquireRecovering(lifetime); err != nil {
 		cancel()
 		scoped.close()
@@ -361,8 +390,9 @@ func (m *ManagedOperations) MountRead(ctx context.Context, w, op string, in, out
 func (m *ManagedOperations) MountWrite(ctx context.Context, w, op string, in, out any) error {
 	return m.client.MountWrite(ctx, w, op, in, out)
 }
-func (m *ManagedOperations) Close() {
-	m.once.Do(func() { m.cancel(); <-m.done; m.client.close() })
+func (m *ManagedOperations) Close() error {
+	m.once.Do(func() { m.cancel(); <-m.done; m.closeErr = m.client.close() })
+	return m.closeErr
 }
 
 // ManagedWatch exposes only a watch poll on the same root-bound lease as
@@ -372,7 +402,23 @@ type ManagedWatch struct {
 	RootIdentity string
 	Done         <-chan struct{}
 	Closed       <-chan struct{}
+	closeErr     *error
 	Poll         func(context.Context, p.MountWatchRequest) (p.MountWatchResult, error)
+}
+
+// WaitClosed waits for renewal, lookup workers and the bounded lease-close
+// RPC to finish. A successful idempotent close response also covers an already
+// retired lease. A lost response is reported, not treated as confirmed cleanup.
+func (m ManagedWatch) WaitClosed(ctx context.Context) error {
+	if m.Closed == nil || m.closeErr == nil {
+		return errors.New("managed mount close receipt unavailable")
+	}
+	select {
+	case <-m.Closed:
+		return *m.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func MountManagedRecovering(ctx context.Context, client WriteClient, workspace, mountpoint string, status *WatchStatus) (*fuse.Server, error) {
@@ -430,7 +476,7 @@ func mountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 	lifetime, cancel := context.WithCancel(ctx)
 	scoped := &leasedClient{
 		client: client, workspace: workspace, root: root.Identity,
-		connectorID: authority.ConnectorID, cancel: cancel,
+		connectorID: authority.ConnectorID, cancel: cancel, lifetime: lifetime,
 		cache: newVerifiedReadCache(status),
 	}
 	if _, err := scoped.acquireRecovering(lifetime); err != nil {
@@ -451,8 +497,15 @@ func mountManagedWithWatch(ctx context.Context, client WriteClient, workspace, m
 	}
 	go func() { server.Wait(); cancel() }()
 	closed := make(chan struct{})
-	go func() { <-lifetime.Done(); <-renewDone; scoped.batcher.wait(); scoped.close(); close(closed) }()
-	endpoint := ManagedWatch{ConnectorID: authority.ConnectorID, RootIdentity: root.Identity, Done: lifetime.Done(), Closed: closed, Poll: func(ctx context.Context, req p.MountWatchRequest) (p.MountWatchResult, error) {
+	var closeErr error
+	go func() {
+		defer close(closed)
+		<-lifetime.Done()
+		<-renewDone
+		scoped.batcher.wait()
+		closeErr = scoped.close()
+	}()
+	endpoint := ManagedWatch{ConnectorID: authority.ConnectorID, RootIdentity: root.Identity, Done: lifetime.Done(), Closed: closed, closeErr: &closeErr, Poll: func(ctx context.Context, req p.MountWatchRequest) (p.MountWatchResult, error) {
 		var out p.MountWatchResult
 		if err := lifetime.Err(); err != nil {
 			return out, err

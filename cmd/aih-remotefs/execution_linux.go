@@ -61,8 +61,9 @@ func runBrokerMount(endpoint, certificatePin, workspace, mountpoint string, exec
 			unmountErr = errors.Join(unmountErr, errors.New("WSL FUSE server did not stop after failed health publication"))
 		}
 		<-lease.Done
-		<-lease.Closed
-		return errors.Join(errors.New("cannot establish WSL authority health receipt"), unmountErr)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return errors.Join(errors.New("cannot establish WSL authority health receipt"), unmountErr, lease.WaitClosed(closeCtx))
 	}
 	healthDone := make(chan struct{})
 	go func() {
@@ -104,8 +105,9 @@ func runBrokerMount(endpoint, certificatePin, workspace, mountpoint string, exec
 		}
 		<-lease.Done
 		<-healthDone
-		<-lease.Closed
-		return shutdownErr
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return errors.Join(shutdownErr, lease.WaitClosed(closeCtx))
 	}
 	select {
 	case <-lease.Done:

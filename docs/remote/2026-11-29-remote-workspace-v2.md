@@ -3642,3 +3642,36 @@ this is not low-latency or VS Code Remote SSH comparative acceptance.
 Strict isolation, independent provider harnesses, native Windows/WSL2
 and Ubuntu Desktop runtime, longer soak and comparative performance
 remain distinct gates. Scoped self_review, independent reviewer unavailable.
+
+### 2026-12-03 — acknowledged managed mount retirement
+
+Native workspace shutdown previously canceled and unmounted FUSE without
+joining its asynchronous lease retirement. The owner could close the
+transport before the final cleanup RPC. Managed data RPCs now inherit
+mount cancellation; lease-close keeps an independent bounded context.
+An authority response with closed=false means draining, not retirement.
+The client polls the idempotent close within its three-second budget and
+returns errors instead of declaring an unacknowledged retirement.
+Native workspace (including failed admission), mount-only CLI, and WSL
+broker shutdown now wait for the close result with a bounded deadline.
+Short-lived hook operation leases propagate close errors as well.
+
+Live AWS ARM64 / Mac APFS acceptance on isolated scratch root, mandatory
+lease and existing authenticated SSH transport: actual read/write/sync,
+native watch delivery, structured uname -s on Mac, hook install/recover
+independently verified by Mac, three distinct lease opens and three
+confirmed closes before return, and subsequent lookup with each retired
+lease rejected as mount_lease_expired. Workspace.Close took 1056ms.
+The fixture stopped the connector before terminating the Hub, and both
+MANAGED_SHUTDOWN_LIVE_PASS and MAC_AUTHORITY_LIVE_PASS were emitted;
+exit 0 in 52.48 seconds. This validates normal retirement, not every
+possible transport loss or ambiguous-open expiry path.
+
+Existing ACP/connector/Hub regressions passed; Linux arm64 vet of native
+mount, workspace, CLI and WSL broker passed; four CLI/RemoteFS builds
+(arm64/amd64) passed. No new committed tests. No TTL, security or
+authority consistency changes. WSL broker was compiled, not rerun on
+Windows in this exercise. Scoped self_review, independent reviewer
+unavailable; no production changes. Evidence:
+.test-artifacts/native-session-cwd-20261202/shutdown/live.log and
+regression.log. No WAN performance improvement claimed.

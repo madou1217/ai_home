@@ -268,19 +268,24 @@ func runWorkspaceNative(ctx context.Context, args []string, runtime commandRunti
 			return errors.New("absolute mount directory required")
 		}
 		status := &remotefsmount.WatchStatus{}
-		m, err := remotefsmount.MountManagedRecovering(runCtx, client, *workspace, *mount, status)
+		m, lease, err := remotefsmount.MountManagedWithWatch(runCtx, client, *workspace, *mount, status)
 		if err != nil {
 			return err
 		}
 		defer printNativeMountStats(runtime.stderr, status)
 		done := make(chan struct{})
 		go func() { m.Wait(); close(done) }()
+		var unmountErr error
 		select {
 		case <-done:
-			return nil
 		case <-runCtx.Done():
-			return m.Unmount()
+			unmountErr = m.Unmount()
+		case <-lease.Done:
+			unmountErr = m.Unmount()
 		}
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return errors.Join(unmountErr, lease.WaitClosed(closeCtx))
 	}
 	if *harness == "pi" {
 		resolved, err := validateNativeState(*mount, *state)

@@ -162,7 +162,7 @@ func (h *ManagedHook) persist(r hookReceipt) error {
 
 // openOperations runs under h.mu. It pins the exact durable connector and
 // root while retaining the existing mutation journal and recovery checks.
-func (h *ManagedHook) openOperations(ctx context.Context, connector, root string) (func(), error) {
+func (h *ManagedHook) openOperations(ctx context.Context, connector, root string) (func() error, error) {
 	if h.receipt != nil {
 		connector, root = h.receipt.ConnectorID, h.receipt.RootIdentity
 	}
@@ -171,10 +171,10 @@ func (h *ManagedHook) openOperations(ctx context.Context, connector, root string
 		return nil, err
 	}
 	h.operations = operations
-	return func() { operations.Close(); h.operations = nil }, nil
+	return func() error { err := operations.Close(); h.operations = nil; return err }, nil
 }
 
-func (h *ManagedHook) Install(ctx context.Context, raw []byte, connectorID, rootIdentity string) error {
+func (h *ManagedHook) Install(ctx context.Context, raw []byte, connectorID, rootIdentity string) (retErr error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || h.receipt != nil {
@@ -187,7 +187,7 @@ func (h *ManagedHook) Install(ctx context.Context, raw []byte, connectorID, root
 	if err != nil {
 		return err
 	}
-	defer closeOperations()
+	defer func() { retErr = errors.Join(retErr, closeOperations()) }()
 	root, err := h.lookup(ctx, ".", "")
 	if err != nil {
 		return err
@@ -339,7 +339,7 @@ func (h *ManagedHook) removeReceipt() error {
 }
 
 // Recover is explicit and only touches a journal-proven, unchanged object.
-func (h *ManagedHook) Recover(ctx context.Context) error {
+func (h *ManagedHook) Recover(ctx context.Context) (retErr error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -352,7 +352,7 @@ func (h *ManagedHook) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer closeOperations()
+	defer func() { retErr = errors.Join(retErr, closeOperations()) }()
 	return h.cleanupLocked(ctx)
 }
 func (h *ManagedHook) Pending() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.receipt != nil }

@@ -117,7 +117,7 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		inspector, ok := client.(AuthorityInspector)
 		if !ok {
 			cleanupErr := cleanupHosts(errors.New("live authority identity required"))
-			return nil, errors.Join(cleanupErr, server.Unmount())
+			return nil, errors.Join(cleanupErr, closeManagedMount(server, endpoint))
 		}
 		view, e := inspector.InspectAuthority(ctx, cfg.Workspace)
 		if e == nil && (view.WorkspaceID != cfg.Workspace || view.ConnectorID == "" || view.SessionID == "" || view.ConnectorID != endpoint.ConnectorID) {
@@ -132,7 +132,7 @@ func OpenNativeWorkspace(ctx context.Context, client NativeClient, cfg NativeWor
 		if e != nil {
 			// Do not issue implicit recovery after failed admission.
 			// Retain unresolved records and release every host-owned lock.
-			return nil, errors.Join(cleanupHosts(e), server.Unmount())
+			return nil, errors.Join(cleanupHosts(e), closeManagedMount(server, endpoint))
 		}
 	}
 	w := &NativeWorkspace{workspace: cfg.Workspace, root: root, ctx: lifetime, cancel: cancel, server: server, terminals: terminals, ptys: ptys, watch: watch, watchEndpoint: endpoint, watchSlots: make(chan struct{}, 8)}
@@ -168,9 +168,19 @@ func (w *NativeWorkspace) Close() error {
 			w.closeErr = errors.Join(w.closeErr, w.terminals.Close(cleanup))
 		}
 		stop()
-		w.closeErr = errors.Join(w.closeErr, w.server.Unmount())
+		w.closeErr = errors.Join(w.closeErr, closeManagedMount(w.server, w.watchEndpoint))
 	})
 	return w.closeErr
+}
+
+// The transport must outlive lease retirement. The caller has already
+// canceled the managed workspace; wait for its final close RPC even when
+// unmount fails so a normal return cannot race transport shutdown.
+func closeManagedMount(server *fuse.Server, endpoint remotefsmount.ManagedWatch) error {
+	err := server.Unmount()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return errors.Join(err, endpoint.WaitClosed(ctx))
 }
 
 // SubscribeWatch opens an independent, acknowledged event cursor on the

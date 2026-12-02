@@ -6,13 +6,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/core/network"
 )
 
-const ItemsPath = "/v1/clipboard/e2ee/items"
+const ItemsPath = wire.ItemsPath
 
 type TokenConsumer interface {
 	ConsumeClipboardServiceToken(context.Context, network.NodeID, string, network.ClipboardSyncOperation) (network.ClipboardServiceGrant, error)
@@ -49,6 +51,10 @@ func (a *Authorizer) Authorize(r *http.Request) (network.ClipboardServiceGrant, 
 	t := r.TLS
 	if t == nil || !t.HandshakeComplete || t.Version != tls.VersionTLS13 || len(t.PeerCertificates) == 0 || len(t.VerifiedChains) == 0 || len(t.VerifiedChains[0]) == 0 || !t.PeerCertificates[0].Equal(t.VerifiedChains[0][0]) {
 		return zero, network.ErrEncryption
+	}
+	now := time.Now()
+	if now.Before(t.PeerCertificates[0].NotBefore) || !now.Before(t.PeerCertificates[0].NotAfter) {
+		return zero, network.ErrIdentity
 	}
 	pub, ok := t.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
 	if !ok {

@@ -1,0 +1,194 @@
+// Package clipboarde2eeclient is a pinned, opt-in HTTP transport for opaque
+// envelopes. It does not access clipboard content or legacy management keys.
+package clipboarde2eeclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
+	"github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/runtime/networkfabric"
+)
+
+type DialTokenChannel func(context.Context, network.NodeID) (*networkfabric.Channel, error)
+
+type Client struct {
+	endpoint      string
+	local, issuer network.NodeID
+	manager       *networkfabric.Manager
+	cert          tls.Certificate
+	roots         *x509.CertPool
+	dial          DialTokenChannel
+}
+
+// New requires an explicit HTTPS origin and separately provisioned TLS client
+// certificate for this device, CA roots and pinned server NodeID. No implicit
+// system proxy, trust-on-first-use, URL credentials or legacy fallback.
+func New(origin string, manager *networkfabric.Manager, issuer network.NodeID, cert tls.Certificate, roots *x509.CertPool, dial DialTokenChannel) (*Client, error) {
+	if manager == nil || roots == nil || dial == nil || !network.ValidNodeID(issuer) || issuer == manager.NodeID() || len(cert.Certificate) == 0 {
+		return nil, network.ErrIdentity
+	}
+	u, e := url.Parse(origin)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.RawPath != "" || (u.Path != "" && u.Path != "/") {
+		return nil, network.ErrUnsafeEndpoint
+	}
+	leaf, e := x509.ParseCertificate(cert.Certificate[0])
+	if e != nil {
+		return nil, network.ErrIdentity
+	}
+	pub, ok := leaf.PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return nil, network.ErrIdentity
+	}
+	id, e := network.DeriveNodeID(pub)
+	if e != nil || id != manager.NodeID() {
+		return nil, network.ErrIdentity
+	}
+	return &Client{endpoint: "https://" + u.Host + wire.ItemsPath, local: id, issuer: issuer, manager: manager, cert: cert, roots: roots.Clone(), dial: dial}, nil
+}
+
+type StatusError struct{ Code int }
+
+func (e StatusError) Error() string { return fmt.Sprintf("clipboard_e2ee_http_status_%d", e.Code) }
+
+var ErrTransport = errors.New("clipboard_e2ee_transport_failed")
+
+func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any) error {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	ch, e := c.dial(ctx, c.issuer)
+	if e != nil {
+		return ErrTransport
+	}
+	if ch == nil {
+		return ErrTransport
+	}
+	defer ch.Close()
+	if ch.Peer() != c.issuer || ch.Service() != network.ClipboardE2EESyncService {
+		return network.ErrIdentity
+	}
+	epoch := ch.Epoch()
+	token, expires, e := ch.RequestClipboardServiceToken(ctx, op)
+	if e != nil {
+		return e
+	}
+	if expires <= time.Now().Unix() {
+		return network.ErrClipboardServiceToken
+	}
+	if e = c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); e != nil {
+		return e
+	}
+	tc := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: c.roots, Certificates: []tls.Certificate{c.cert}, SessionTicketsDisabled: true,
+		VerifyConnection: func(s tls.ConnectionState) error {
+			if len(s.PeerCertificates) == 0 || len(s.VerifiedChains) == 0 {
+				return network.ErrIdentity
+			}
+			pub, ok := s.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+			if !ok {
+				return network.ErrIdentity
+			}
+			id, e := network.DeriveNodeID(pub)
+			if e != nil || id != c.issuer {
+				return network.ErrIdentity
+			}
+			return c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch)
+		}}
+	transport := &http.Transport{TLSClientConfig: tc, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
+	defer transport.CloseIdleConnections()
+	httpClient := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	method := http.MethodGet
+	var reader io.Reader
+	if op == network.ClipboardSyncPush {
+		method = http.MethodPost
+		reader = bytes.NewReader(body)
+	}
+	req, e := http.NewRequestWithContext(ctx, method, c.endpoint, reader)
+	if e != nil {
+		return ErrTransport
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if op == network.ClipboardSyncPush {
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req.Header.Set(wire.CursorHeader, strconv.FormatInt(after, 10))
+	}
+	resp, e := httpClient.Do(req)
+	if e != nil {
+		return ErrTransport
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return StatusError{resp.StatusCode}
+	}
+	if resp.Header.Get("Content-Type") != "application/json" || resp.Header.Get("Content-Encoding") != "" || resp.ContentLength > wire.MaxPageJSON {
+		return wire.ErrEnvelope
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, wire.MaxPageJSON+1))
+	if e != nil || len(b) > wire.MaxPageJSON {
+		return ErrTransport
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(dst); e != nil {
+		return wire.ErrEnvelope
+	}
+	var extra any
+	if e = dec.Decode(&extra); e != io.EOF {
+		return wire.ErrEnvelope
+	}
+	return c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch)
+}
+
+func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
+	if e.Header.Sender != c.local || e.Header.Recipient == c.issuer {
+		return 0, wire.ErrEnvelope
+	}
+	if err := e.Validate(time.Now()); err != nil {
+		return 0, err
+	}
+	raw, err := json.Marshal(e)
+	if err != nil || len(raw) > wire.MaxEnvelopeJSON {
+		return 0, wire.ErrEnvelope
+	}
+	var receipt wire.PushReceipt
+	if err = c.request(ctx, network.ClipboardSyncPush, raw, 0, &receipt); err != nil {
+		return 0, err
+	}
+	if receipt.Cursor <= 0 {
+		return 0, wire.ErrEnvelope
+	}
+	return receipt.Cursor, nil
+}
+func (c *Client) Pull(ctx context.Context, after int64) ([]wire.Item, error) {
+	if after < 0 {
+		return nil, wire.ErrEnvelope
+	}
+	var page wire.PullPage
+	if err := c.request(ctx, network.ClipboardSyncPull, nil, after, &page); err != nil {
+		return nil, err
+	}
+	if page.Items == nil || len(page.Items) > wire.MaxPageItems {
+		return nil, wire.ErrEnvelope
+	}
+	for _, item := range page.Items {
+		if item.Cursor <= after || item.Envelope.Header.Recipient != c.local || item.Envelope.Validate(time.Now()) != nil {
+			return nil, wire.ErrEnvelope
+		}
+		after = item.Cursor
+	}
+	return page.Items, nil
+}

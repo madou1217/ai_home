@@ -1175,6 +1175,11 @@ func (r *defaultDriverRegistry) resolveCodexEntry(ctx context.Context, sess *Ses
 			opts.Env = env
 		}
 	}
+	if !IsGatewayRuntimeScope(rt.RuntimeScope) && opts.Client == nil && s.opts.CodexDriverFactory == nil {
+		if err := s.prepareCodexAccountLaunch(ctx, &opts); err != nil {
+			return nil, err
+		}
+	}
 	var entry *DriverEntry
 	var err error
 	if s.opts.CodexDriverFactory != nil {
@@ -1183,6 +1188,9 @@ func (r *defaultDriverRegistry) resolveCodexEntry(ctx context.Context, sess *Ses
 		entry, err = CreateCodexDriverEntry(opts)
 	}
 	if err != nil {
+		if opts.ReleaseLaunch != nil {
+			err = errors.Join(err, opts.ReleaseLaunch(ctx))
+		}
 		return nil, err
 	}
 	wrapped := WithRuntimePrewarmLifecycle(*entry)

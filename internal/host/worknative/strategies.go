@@ -18,7 +18,7 @@ import (
 )
 
 func registeredStrategies() (map[string]providerlaunch.Strategy, map[string]providerlaunch.GatewayStrategy, error) {
-	all := []providerlaunch.Strategy{agycli.NewStrategy(), claudecli.NewStrategy(), clinecli.NewStrategy(), geminicli.NewStrategy(), grokcli.NewStrategy(), kimicli.NewStrategy(), kirocli.NewStrategy(), opencodecli.NewStrategy(), zcodecli.NewStrategy()}
+	all := []providerlaunch.Strategy{agycli.NewStrategy(), claudecli.NewStrategy(), clinecli.NewStrategy(), codexcli.NewStrategy(), geminicli.NewStrategy(), grokcli.NewStrategy(), kimicli.NewStrategy(), kirocli.NewStrategy(), opencodecli.NewStrategy(), zcodecli.NewStrategy()}
 	for _, provider := range familystorage.ProviderIDs() {
 		s, err := codebuddycli.NewStrategy(provider, familystorage.SiteInternal(provider))
 		if err != nil {

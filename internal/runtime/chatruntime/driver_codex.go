@@ -45,6 +45,7 @@ type CodexDriverOptions struct {
 	CleanupTimeout        time.Duration
 	ReconnectGraceWait    time.Duration
 	ReleaseFailureSink    func(map[string]any)
+	ReleaseLaunch         func(context.Context) error
 	RemoteTools           CodexRemoteToolExecutor
 	IsModelEnabled        func(string) bool
 }
@@ -180,7 +181,7 @@ func NewCodexSessionDriver(opts CodexDriverOptions) (*CodexSessionDriver, error)
 		} else {
 			raw := NewCodexAppServerClient(clientOpts)
 			client = raw
-			releaseFn = func() { _ = raw.Close() }
+			releaseFn = func() { closePreparedCodexClient(raw, opts.ReleaseLaunch, opts.ReleaseFailureSink) }
 		}
 	}
 

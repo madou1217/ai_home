@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AIH · 设备加密收件箱</title><link rel="stylesheet" href="/console.css"><script src="/console.js" defer></script></head>
+<body><main>
+<header><p class="eyebrow">AIH / 设备本地控制台</p><h1>加密收件箱</h1><p class="muted">独立 E2EE 历史 · 不与旧版剪贴板同步混用</p></header>
+<section id="login"><label for="secret">本地会话凭据</label><div class="actions"><input id="secret" type="password" autocomplete="off" spellcheck="false" maxlength="43"><button id="connect" class="primary">连接</button></div><p class="muted">由本机启动者提供，仅在此页面内存使用。</p></section>
+<section id="workspace" hidden>
+<div class="actions toolbar"><button id="refresh">刷新</button><button id="pull" class="primary">手动拉取</button><button id="preview">检查阻塞消息</button><button id="logout">断开</button></div>
+<div id="approval" class="section" hidden><h2>旧密文处置</h2><p id="approval-info" class="mono"></p><p>此历史信封无法重新认证。确认处置会丢弃本次观察到的阻塞消息，不恢复内容，不代表已读取。</p><label class="check"><input type="checkbox" id="agree">我确认接受该消息可能永久丢失</label><div class="actions"><button id="retire" disabled>确认处置</button><button id="cancel">取消</button></div></div>
+<div class="section"><h2>本机已接收</h2><p class="muted">按设备与消息 ID 分页，仅列出未过期的认证收据。轮换后内容可能不可读。</p><div id="entries" class="entries"></div><div class="actions"><button id="first">第一页</button><button id="next" disabled>下一页</button></div></div>
+<div id="content" class="section" hidden><div class="heading"><h2>按需解密内容</h2><button id="hide">关闭内容</button></div><p class="muted">仅显示 UTF-8 文本，30 秒后清除页面显示。不自动复制或粘贴。</p><pre id="plaintext"></pre></div>
+</section><p id="status" role="status" aria-live="polite"></p>
+</main></body></html>

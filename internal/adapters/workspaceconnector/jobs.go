@@ -282,25 +282,18 @@ func (manager *jobManager) snapshot(meta jobMeta, dir string, request remoteconn
 		return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "job cursor exceeds no-launch output")
 	}
 	leaseAlive := false
-	if meta.RunnerProtocolVersion == 1 {
-		if runtime.GOOS == "windows" {
-			recovered, alive, recoverErr := recoverWindowsRunnerCrash(meta, dir)
-			if recoverErr != nil {
-				return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "Windows runner family termination is unconfirmed")
-			}
-			leaseAlive = alive
-			_ = recovered // The durable receipt is read below after recovery.
-		} else {
-			var leaseErr error
-			leaseAlive, leaseErr = runnerLeaseHeld(dir)
-			if leaseErr != nil {
-				return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "runner lease evidence is unavailable")
-			}
+	if meta.RunnerProtocolVersion >= 1 {
+		recovered, alive, recoverErr := recoverNativeRunnerCrash(meta, dir)
+		if recoverErr != nil {
+			return remoteconnector.WatchJobResult{}, false, remoteconnector.NewProtocolError(remoteconnector.CodeRemoteExecUnresolved, "native runner family termination is unconfirmed")
 		}
+		leaseAlive = alive
+		_ = recovered
 	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
-	if !found || state == "" || (runtime.GOOS == "windows" && !status.FamilyConfirmed) || ((meta.Executable != "" || meta.ControlVersion == 1) && (!confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil)) {
+	requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1
+	if !found || state == "" || (requiresOwnedStatus && (!confirmedRunnerJobStatus(meta, status) || syncOwnedJobDir(dir) != nil)) {
 		status = jobStatus{}
 		if leaseAlive || runnerAlive(dir) {
 			state = remoteconnector.JobRunning
@@ -380,22 +373,14 @@ func (manager *jobManager) running() int {
 			} else if recovered {
 				continue
 			}
-			if meta.RunnerProtocolVersion == 1 {
-				if runtime.GOOS == "windows" {
-					recovered, alive, err := recoverWindowsRunnerCrash(meta, dir)
-					if err != nil || alive {
-						count++
-						continue
-					}
-					if recovered {
-						continue
-					}
-				} else {
-					alive, err := runnerLeaseHeld(dir)
-					if err != nil || alive {
-						count++
-						continue
-					}
+			if meta.RunnerProtocolVersion >= 1 {
+				recovered, alive, err := recoverNativeRunnerCrash(meta, dir)
+				if err != nil || alive {
+					count++
+					continue
+				}
+				if recovered {
+					continue
 				}
 			}
 		}
@@ -407,12 +392,13 @@ func (manager *jobManager) running() int {
 			}
 			continue
 		}
-		if found && confirmedJobStatus(status) {
+		requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1
+		if found && ((requiresOwnedStatus && confirmedRunnerJobStatus(meta, status)) || (!requiresOwnedStatus && confirmedJobStatus(status))) {
 			if (meta.Executable == "" && meta.ControlVersion == 0) || syncOwnedJobDir(dir) == nil {
 				continue
 			}
 		}
-		if meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion == 1 || runnerAlive(dir) {
+		if meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1 || runnerAlive(dir) {
 			// A stale heartbeat is not proof an owned runner stopped.
 			count++
 		}
@@ -446,7 +432,7 @@ func (manager *jobManager) prune() {
 		}
 		if meta.ControlVersion == 1 || runtime.GOOS == "windows" {
 			status, found := readJSONStatus(filepath.Join(dir, "status.json"))
-			if !found || !confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil {
+			if !found || !confirmedRunnerJobStatus(meta, status) || syncOwnedJobDir(dir) != nil {
 				continue
 			}
 		}

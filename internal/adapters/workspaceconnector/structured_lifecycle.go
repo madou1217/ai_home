@@ -101,7 +101,7 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	}
 	terminal := func() (p.InterruptJobResult, bool) {
 		status, ok := readJSONStatus(filepath.Join(dir, "status.json"))
-		if !ok || !confirmedJobStatus(status) {
+		if !ok || !confirmedRunnerJobStatus(meta, status) {
 			return p.InterruptJobResult{}, false
 		}
 		// A rename can be visible before its directory barrier succeeds.
@@ -119,8 +119,8 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	} else if recovered {
 		return p.InterruptJobResult{JobID: meta.ID, State: p.JobInterrupted}, nil
 	}
-	if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
-		recovered, _, err := recoverWindowsRunnerCrash(meta, dir)
+	if meta.RunnerProtocolVersion >= 1 {
+		recovered, _, err := recoverNativeRunnerCrash(meta, dir)
 		if err != nil {
 			return unresolved()
 		}
@@ -142,8 +142,8 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 	forced := false
 	deadline := time.Now().Add(jobInterruptWait)
 	for {
-		if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
-			recovered, _, recoverErr := recoverWindowsRunnerCrash(meta, dir)
+		if meta.RunnerProtocolVersion >= 1 {
+			recovered, _, recoverErr := recoverNativeRunnerCrash(meta, dir)
 			if recoverErr != nil {
 				return unresolved()
 			}
@@ -164,9 +164,8 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 		time.Sleep(100 * time.Millisecond)
 	}
 	if meta.RunnerProtocolVersion == 1 && runtime.GOOS == "windows" {
-		// Explicit cancellation has already been persisted. If the runner is
-		// stuck and cannot observe it, terminate that exact runner identity;
-		// KILL_ON_JOB_CLOSE then terminates its complete native process family.
+		// Windows may terminate only the exact runner process identity. The
+		// Job Object then owns descendant termination.
 		var terminateErr error
 		forced, terminateErr = terminateWindowsRunner(dir)
 		if terminateErr != nil {
@@ -174,8 +173,35 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 		}
 		deadline = time.Now().Add(jobInterruptWait)
 		for time.Now().Before(deadline) {
-			recovered, _, err := recoverWindowsRunnerCrash(meta, dir)
+			recovered, _, err := recoverNativeRunnerCrash(meta, dir)
 			if err != nil {
+				return unresolved()
+			}
+			if recovered {
+				if out, ok := terminal(); ok {
+					out.Forced = forced
+					return out, nil
+				}
+				return unresolved()
+			}
+			if out, ok := terminal(); ok {
+				out.Forced = forced
+				return out, nil
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	} else if meta.RunnerProtocolVersion >= 2 {
+		// Linux cgroup-v2 and macOS process-group receipts allow the caller to
+		// stop the exact command family without signalling a reused PID.
+		var terminateErr error
+		forced, terminateErr = terminateNativeRunnerFamily(meta, dir)
+		if terminateErr != nil {
+			return unresolved()
+		}
+		deadline = time.Now().Add(jobInterruptWait)
+		for time.Now().Before(deadline) {
+			recovered, _, recoverErr := recoverNativeRunnerCrash(meta, dir)
+			if recoverErr != nil {
 				return unresolved()
 			}
 			if recovered {
@@ -196,9 +222,6 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 }
 
 func confirmedJobStatus(status jobStatus) bool {
-	if runtime.GOOS == "windows" && !status.FamilyConfirmed {
-		return false
-	}
 	if status.EndedAt <= 0 {
 		return false
 	}
@@ -208,4 +231,15 @@ func confirmedJobStatus(status jobStatus) bool {
 	default:
 		return false
 	}
+}
+
+// New native containment protocols require durable process-family proof.
+// Protocol 1 predates the Darwin/Linux native family receipts; Windows v1
+// already carried Job Object proof. Keep old terminal spools readable.
+func confirmedRunnerJobStatus(meta jobMeta, status jobStatus) bool {
+	if !confirmedJobStatus(status) {
+		return false
+	}
+	requiresFamilyProof := meta.RunnerProtocolVersion >= 2 || (runtime.GOOS == "windows" && (meta.RunnerProtocolVersion >= 1 || meta.ControlVersion == 1))
+	return !requiresFamilyProof || status.FamilyConfirmed
 }

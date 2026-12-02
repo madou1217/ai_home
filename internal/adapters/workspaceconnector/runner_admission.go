@@ -14,9 +14,19 @@ import (
 const runnerClaimName = "runner.claim"
 
 type runnerFamilyRecord struct {
-	Version int
-	Name    string
-	Policy  string
+	Version      int
+	Name         string
+	Policy       string
+	Backend      string
+	Root         string
+	BootID       string
+	Device       uint64
+	Inode        uint64
+	Phase        string
+	PID          int
+	ProcessGroup int
+	StartSec     int64
+	StartUsec    int64
 }
 
 // A runner exclusively creates a regular file at runner.claim. Cancellation

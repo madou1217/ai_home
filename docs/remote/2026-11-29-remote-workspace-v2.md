@@ -3459,3 +3459,77 @@ no runtime tests, deployment, or production NTFS acceptance were performed.
 This contract is cooperative-authority scoped: it does not establish an
 exclusive kernel lock on absent pathnames or arbitrary privileged local actors.
 Arbitrary NTFS ACL editing and full POSIX mode parity remain separate work.
+
+### Native host runner lifecycle protocol v2 (2026-12-02)
+
+Native Linux and macOS structured jobs now select runner protocol v2. Windows
+continues to use its existing protocol-v1 Job Object implementation. WSL jobs
+remain a separate guest-owned lifecycle and must be confirmed by the guest
+supervisor receipt; a Windows Job Object around `wsl.exe` is never accepted as
+proof that the Linux guest family exited.
+
+- **Linux:** native jobs require a delegated cgroup-v2 subtree with writable
+  `cgroup.kill` and `cgroup.procs`. The runner first checks the current process
+  cgroup for a usable delegated subtree; `AIH_RUNNER_CGROUP_ROOT` can select an
+  explicit delegated path. Admission fails closed when neither is available.
+  A per-job cgroup is created before user code is released from its launch
+  gate. The durable family receipt binds the cgroup name, root, boot ID, device
+  and inode. Cancellation and crash recovery use `cgroup.kill` and wait for
+  `cgroup.events populated=0`. A `reserved` receipt without a durable inode is
+  never used to remove a cgroup path; ambiguous paths remain unresolved.
+- **macOS:** native jobs use a dedicated process group, a gate that withholds
+  user-code dispatch until the process identity receipt is durable, the
+  `kern.bootsessionuuid` boot identity, and the process leader start time from
+  `KERN_PROC_PID`. Recovery verifies the exact group leader when present and
+  waits until the group has no live members. Zombie entries are treated as
+  non-executing. The process-group receipt survives runner termination and is
+  reconciled before a terminal status is published.
+- **Windows:** native jobs retain the suspended `CreateProcess` + Job Object
+  assignment path with `KILL_ON_JOB_CLOSE`, exact runner creation-time
+  identity, and active-process accounting. No fallback to an uncontained
+  `exec.Start` is permitted.
+- **WSL:** guest process-family authority remains in the Linux supervisor
+  protocol. Host bridge loss, guest recovery, and guest terminal receipts are
+  not inferred from the Windows host runner's lifetime.
+
+The macOS process-group implementation is a lifecycle boundary, **not** a
+kernel-enforced sandbox. A command that deliberately creates a new session or
+otherwise escapes its process group can outlive that group. If an escaped
+process retains inherited output pipes, the runner returns unresolved after
+`WaitDelay`; a daemon that deliberately redirects its streams may not be
+observable from the process-group boundary. Do not use this mechanism as a
+security boundary for hostile code. Linux cgroup-v2 and Windows Job Objects
+provide the stronger kernel-owned family containment available on those
+platforms.
+
+The local macOS runtime harness exercises normal completion with a background
+child, timeout cancellation, runner-crash recovery, PID-reuse rejection, a
+reserved/no-dispatch receipt, and a crash before the family receipt exists.
+The local Linux harness covers `/proc` runner identity, cgroup event parsing,
+delegated-cgroup crash recovery, and the reserved-cgroup inode gap, but has not
+been executed on a Linux host in this session. These harness files are kept
+local and are not added as versioned test cases under the repository policy.
+Cross-compilation is not runtime acceptance: Linux delegated-cgroup runtime,
+Windows Job Object execution, and real Windows/WSL2 guest fault injection
+remain required on their respective hosts.
+
+#### 2026-12-02 local validation and review record
+
+- macOS: `go test -count=1` and `go test -race -count=1`
+  for `internal/adapters/workspaceconnector`; `go vet` for that package;
+  `go test -count=1` and `go vet` for `internal/host/aihserver` — all passed.
+- Full `cmd/aih-server` builds passed for macOS ARM64, Linux AMD64, Linux
+  ARM64, and Windows AMD64.
+- The lifecycle package test binaries cross-compiled for Linux AMD64, Linux
+  ARM64, and Windows AMD64. These binaries were not executed on those targets.
+- Review corrections: Windows spool pruning now requires the platform-aware
+  terminal proof; Windows `ControlVersion=1` retains Job Object proof even
+  with legacy protocol metadata; macOS protocol-v0 jobs do not claim the v2
+  process-family proof.
+- Runtime gates still open: Linux cgroup-v2 delegated-subtree execution and
+  crash recovery; Windows Job Object cancellation/recovery on a real host;
+  WSL2 guest supervisor disconnect/restart/fault-injection acceptance.
+
+Evidence logs and build hashes are retained locally under
+`.test-artifacts/remote-runner-lifecycle-20261202/final-review/`. No production
+service was deployed and no Windows/Linux/WSL2 runtime acceptance is claimed.

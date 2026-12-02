@@ -29,14 +29,14 @@ func RunJobRunner(dir string) error {
 	if meta.ControlVersion < 0 || meta.ControlVersion > 1 {
 		return errors.New("unsupported job control version")
 	}
-	if meta.RunnerProtocolVersion < 0 || meta.RunnerProtocolVersion > 1 {
+	if meta.RunnerProtocolVersion < 0 || meta.RunnerProtocolVersion > 2 {
 		return errors.New("unsupported runner lease protocol")
 	}
 	owned := structured || meta.ControlVersion == 1
 	// New spools carry a persistent OS lock file. Acquiring it before the
 	// runner claim closes the startup/recovery race; legacy spools remain
 	// readable without the new lease protocol.
-	releaseLease, leaseErr := acquireRunnerLease(dir, meta.RunnerProtocolVersion == 1)
+	releaseLease, leaseErr := acquireRunnerLease(dir, meta.RunnerProtocolVersion >= 1)
 	if leaseErr != nil {
 		return leaseErr
 	}
@@ -117,6 +117,7 @@ func RunJobRunner(dir string) error {
 	if meta.Backend != "" {
 		return errors.New("unsupported job execution backend")
 	}
+	familyProof := nativeCommandFamilyProof || meta.RunnerProtocolVersion == 2
 	fail := func(started int64) error {
 		state := remoteconnector.JobFailed
 		if interrupted.Load() {
@@ -124,7 +125,7 @@ func RunJobRunner(dir string) error {
 		} else if ctx.Err() == context.DeadlineExceeded {
 			state = remoteconnector.JobTimedOut
 		}
-		return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: -1, StartedAt: started, EndedAt: time.Now().UnixMilli()})
+		return publish(jobStatus{FamilyConfirmed: familyProof, State: state, ExitCode: -1, StartedAt: started, EndedAt: time.Now().UnixMilli()})
 	}
 	if ctx.Err() != nil {
 		return fail(0)
@@ -197,7 +198,7 @@ func RunJobRunner(dir string) error {
 	case completion.Err != nil:
 		state, exitCode = remoteconnector.JobFailed, -1
 	}
-	return publish(jobStatus{FamilyConfirmed: nativeCommandFamilyProof, State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(), StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(), StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated()})
+	return publish(jobStatus{FamilyConfirmed: familyProof, State: state, ExitCode: exitCode, StartedAt: startedAt, EndedAt: time.Now().UnixMilli(), StdoutBytes: stdout.Stored(), StderrBytes: stderr.Stored(), StdoutTruncated: stdout.Truncated(), StderrTruncated: stderr.Truncated()})
 }
 
 func startJobHeartbeat(dir string) func() {

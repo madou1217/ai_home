@@ -133,7 +133,7 @@ func (manager *jobManager) publishPreparedJobSpool(meta jobMeta, stage string) (
 	if len(entries) != 0 {
 		return "", errors.New("job spool reservation is not empty")
 	}
-	meta.RunnerProtocolVersion = 1
+	meta.RunnerProtocolVersion = runnerProtocolVersionForBackend(meta.Backend)
 	raw, err := json.Marshal(meta)
 	if err != nil {
 		return "", err

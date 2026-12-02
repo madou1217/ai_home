@@ -255,7 +255,7 @@ func recoverWindowsRunnerCrash(meta jobMeta, dir string) (bool, bool, error) {
 		return false, false, nil
 	}
 	if status, found := readJSONStatus(filepath.Join(dir, "status.json")); found {
-		if !confirmedJobStatus(status) || syncOwnedJobDir(dir) != nil {
+		if !confirmedRunnerJobStatus(meta, status) || syncOwnedJobDir(dir) != nil {
 			return false, false, errors.New("runner terminal receipt is not durable")
 		}
 		return false, false, nil
@@ -369,7 +369,7 @@ func recoverWindowsRunnerCrash(meta jobMeta, dir string) (bool, bool, error) {
 		StdoutTruncated: launched || stdoutBytes > 0, StderrTruncated: launched || stderrBytes > 0}
 	if err = publishStructuredStatus(dir, status); err != nil {
 		existing, ok := readJSONStatus(filepath.Join(dir, "status.json"))
-		if !ok || existing != status || !confirmedJobStatus(existing) {
+		if !ok || existing != status || !confirmedRunnerJobStatus(meta, existing) {
 			return false, false, err
 		}
 	}
@@ -744,4 +744,9 @@ func publishOwnedJobStatus(from, to string) error {
 	}
 	// No replacement: only the single-use runner may publish once.
 	return windows.MoveFileEx(a, b, windows.MOVEFILE_WRITE_THROUGH)
+}
+
+func runnerProtocolVersionForBackend(string) int { return 1 }
+func preflightLinuxRunnerCgroup() error {
+	return errors.New("Linux cgroup backend is unavailable on Windows")
 }

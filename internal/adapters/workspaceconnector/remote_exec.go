@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -170,6 +171,11 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 	if e.jobs.isolationIdentity != "" {
 		meta.IsolationRoot = e.jobs.files.sandbox.root
 		meta.IsolationIdentity = e.jobs.isolationIdentity
+	}
+	if runtime.GOOS == "linux" && meta.Backend == "" {
+		if err = preflightLinuxRunnerCgroup(); err != nil {
+			return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "Linux native execution requires a delegated cgroup-v2 subtree with cgroup.kill")
+		}
 	}
 	if e.jobs.wsl != nil {
 		if err = e.jobs.prepareWSLMeta(ctx, &meta, cwd); err != nil {

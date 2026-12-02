@@ -11,7 +11,7 @@
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
-| D02 | WSS/受管隧道与实际远程工作区回归 | Mac/AWS 隔离实机验收 PASS：最新主线本机 TLS/WSS 4 项、跨主机受管 SSH 内 HTTPS/WSS 8 项、证书拒绝、64 KiB RemoteFS SHA256及会话重连；Windows 同拓扑及生产部署未验 |
+| D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
 | E02 | Tailscale 多 peer 不汇总直连 | 源码分类验收 PASS：真实 Running、2 online peers、2 active direct peers，返回 unknown；正式签名插件发布及宿主部署仍待验 |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
@@ -321,3 +321,7 @@ Review resolution：独立AIH Codex因managed preferences同步失败（-32600�
 ## 2026-12-02：D02 managed SSH / HTTPS / WSS cross-device closeout
 
 源码基线26b42a1e。复用原wss-probe，最新主线真实隔离Handler/Store/Hub/Connector、本机TLS enrollment、WSS attach、RemoteFS read及持久会话重连4 PASS exit0。跨主机使用已授权AWS受管连接、现有严格host-key校验、sshremote.DialTCP，临时回环转发到真实AWS ARM64 Hub，Mac Connector走HTTPS/WSS；独立随机短期证书（IP SAN 127.0.0.1），仅探针进程RootCAs信任，未知证书负例拒绝。Linux ARM64制品SHA256 cf58ff6852020587afa82d4201889e7e7537bb7abe41013af702ebf40af0e854 上传校验一致；Mac制品SHA256 00408985b34bb83fb6f5f3bfeb2ed3c484522218506f6be5e3f9b64f4b2bcf1a。真实HTTPS enrollment、Mac WSS attach、AWS读取Mac独立64KiB随机文件并校验SHA256、使用原session token重连相同workspace、再次读取及SHA256验证、Hub正常完成、远端临时目录清理确认。跨机8 PASS exit0，42.45s含上传，合计12 PASS；此耗时不是传输吞吐或RTT。首次临时探针构建字符串转义和连接变量错误已修正，未启动远端服务，不计通过。证据.test-artifacts/network-bulk-tailnet-20261202/d02-closeout/{wss-local-live.log,cross-wss-live.log,cross-build-aws.log,cross-build-mac.log}。仅隔离真实运行，未开放公网监听、未改系统证书/代理/VPN/信任库、未使用真实工作区/生产管理token、未部署或改产品源码、未新增版本化测试用例。D02 Mac/AWS受管WSS验证闭环；不宣称Windows同拓扑、直接WSS公网、三节点原生负载或F02生产放行。Review resolution：仅文档，自审复核实际输出、严格TLS与SSH校验、scope和清理；独立reviewer不可用，未声称独立review通过。
+
+## 2026-12-02：D02 Windows managed WSS final isolated acceptance
+
+基线79bcc377，Windows NT 10.0.26300.0 AMD64，经已有固定主机密钥的受管SSH连接。真实Windows Hub及Mac Connector，独立私有临时目录；制品 SHA256 Windows 9af6d4144e1f0f0f7540df8ad1cadf047497969699e98dfecc434c1a06f24e5f，Mac最终控制端94f4e2f11f066a42746189d1d74a31faa3bad8e2a4f644772d05afe6a4b9a363。首次标准输入上传107.50s exit1、未启动Hub、留下空目录，原因未确定；次轮自动分配反向端口被现有OpenSSH版本检查拒绝，未建立隧道、清理成功；最终使用原接口支持的显式回环端口模式（保留主机密钥和正常SSH转发准入），压缩制品完整SHA256验证、上传隧道关闭后才运行Hub。独立短期TLS证书仅探针进程信任，未知证书拒绝；真实HTTPS enrollment、Mac WSS attach、Windows读取Mac随机64KiB文件并校验SHA256、使用原session token重连相同workspace、再次读取及SHA256校验、Hub完成，8 PASS exit0，8.54s含构建后运行与上传，非吞吐指标；本轮远端临时目录清理成功，先前失败留下的唯一已核对空目录以非递归方式清理成功。D02本机4项、Mac/AWS8项、Mac/Windows8项合计20 PASS，分别隔离运行，不宣称Windows/AWS直接连接、三节点同时负载或生产部署通过。证据.test-artifacts/network-bulk-tailnet-20261202/d02-closeout/{windows-wss-live.log,windows-wss-http-live.log,windows-wss-explicit-live.log,windows-empty-dir-cleanup.log,windows-wss-build.log,windows-http-explicit-build.log}。无产品源码变更、无新增正式测试用例、无系统信任/防火墙/路由调整。Review resolution：仅文档证据，自审范围与日志；未取得独立review结论，不扩大生产放行。

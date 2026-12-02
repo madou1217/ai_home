@@ -18,20 +18,22 @@ import (
 //	queued   调度器已领取，正在创建执行会话
 //	running  AI 正在执行
 //	waiting  执行中等待用户输入或审批
-//	review   执行完成，等待人工验收
-//	done     已验收完成
+//	completed 执行已完成，等待进入 Review
+//	review   已进入 Review，等待提交
+//	done     已提交并关闭
 //	blocked  执行失败或缺少必要条件
 //	archived 归档，不参与调度
 const (
-	StatusIdea     = "idea"
-	StatusReady    = "ready"
-	StatusQueued   = "queued"
-	StatusRunning  = "running"
-	StatusWaiting  = "waiting"
-	StatusReview   = "review"
-	StatusDone     = "done"
-	StatusBlocked  = "blocked"
-	StatusArchived = "archived"
+	StatusIdea      = "idea"
+	StatusReady     = "ready"
+	StatusQueued    = "queued"
+	StatusRunning   = "running"
+	StatusWaiting   = "waiting"
+	StatusCompleted = "completed"
+	StatusReview    = "review"
+	StatusDone      = "done"
+	StatusBlocked   = "blocked"
+	StatusArchived  = "archived"
 )
 
 // 执行模式：plan 先计划再执行；goal 以目标为标准推进；loop 每轮检查目标并续跑。
@@ -148,6 +150,11 @@ type Requirement struct {
 	UpdatedAt               int64  `json:"updatedAt"`
 	StartedAt               int64  `json:"startedAt"`
 	CompletedAt             int64  `json:"completedAt"`
+	CommitSHA               string `json:"commitSha"`
+	CommitMessage           string `json:"commitMessage"`
+	CommitMode              string `json:"commitMode"`
+	CommitError             string `json:"commitError"`
+	SubmittedAt             int64  `json:"submittedAt"`
 }
 
 // SchedulerSettings 是调度器的 AI 执行目标配置。
@@ -238,7 +245,7 @@ type ProgressUpdate struct {
 func NormalizeStatus(raw string) (string, error) {
 	status := strings.ToLower(strings.TrimSpace(raw))
 	switch status {
-	case StatusIdea, StatusReady, StatusQueued, StatusRunning, StatusWaiting, StatusReview, StatusDone, StatusBlocked, StatusArchived:
+	case StatusIdea, StatusReady, StatusQueued, StatusRunning, StatusWaiting, StatusCompleted, StatusReview, StatusDone, StatusBlocked, StatusArchived:
 		return status, nil
 	default:
 		return "", fmt.Errorf("%w: 未知需求状态 %q", ErrInvalid, raw)
@@ -323,15 +330,16 @@ func Transition(current, next string) error {
 		return nil
 	}
 	allowed := map[string]map[string]struct{}{
-		StatusIdea:     {StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
-		StatusReady:    {StatusIdea: {}, StatusQueued: {}, StatusBlocked: {}, StatusArchived: {}},
-		StatusQueued:   {StatusRunning: {}, StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
-		StatusRunning:  {StatusWaiting: {}, StatusReview: {}, StatusBlocked: {}, StatusDone: {}, StatusArchived: {}},
-		StatusWaiting:  {StatusRunning: {}, StatusReview: {}, StatusBlocked: {}, StatusDone: {}, StatusArchived: {}},
-		StatusReview:   {StatusDone: {}, StatusRunning: {}, StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
-		StatusBlocked:  {StatusReady: {}, StatusArchived: {}},
-		StatusDone:     {StatusReady: {}, StatusArchived: {}},
-		StatusArchived: {StatusReady: {}},
+		StatusIdea:      {StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusReady:     {StatusIdea: {}, StatusQueued: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusQueued:    {StatusRunning: {}, StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusRunning:   {StatusWaiting: {}, StatusCompleted: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusWaiting:   {StatusRunning: {}, StatusCompleted: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusCompleted: {StatusReview: {}, StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusReview:    {StatusDone: {}, StatusRunning: {}, StatusReady: {}, StatusBlocked: {}, StatusArchived: {}},
+		StatusBlocked:   {StatusReady: {}, StatusArchived: {}},
+		StatusDone:      {StatusReady: {}, StatusArchived: {}},
+		StatusArchived:  {StatusReady: {}},
 	}
 	if _, ok := allowed[current][next]; !ok {
 		return fmt.Errorf("%w: 不允许从 %s 迁移到 %s", ErrConflict, current, next)

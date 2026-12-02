@@ -67,6 +67,19 @@ type WorkHandle struct {
 	Assignment WorkAssignment
 }
 
+// Submission 是一次 Review 通过后的工作区提交凭证。提交使用隔离的 Git
+// 检查点，不会直接改写当前分支；Commit 是可审计、可回滚的提交对象哈希。
+type Submission struct {
+	Commit  string
+	Mode    string
+	Message string
+}
+
+// Submitter 负责把已通过 Review 的工作区变成可审计的提交凭证。
+type Submitter interface {
+	Submit(ctx context.Context, requirement Requirement, message string) (Submission, error)
+}
+
 // Dispatcher 负责把需求变成真实的 AI 工作会话并派发执行任务。
 type Dispatcher interface {
 	Start(ctx context.Context, request WorkRequest) (WorkHandle, error)

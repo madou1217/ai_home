@@ -7,6 +7,7 @@
 //	POST   /v1/management/webui/requirements/{id}/refine  AI 拆解（必须指定工作区）
 //	POST   /v1/management/webui/requirements/{id}/dispatch 手动调度
 //	POST   /v1/management/webui/requirements/{id}/cancel  取消执行
+//	POST   /v1/management/webui/requirements/{id}/submit  Review 通过后创建提交凭证
 //	GET    /v1/management/webui/requirements/{id}/events  需求时间线
 //	POST   /v1/management/webui/requirements/import      导入 TodoList
 //	POST   /v1/management/webui/requirements/reorder     人工排序
@@ -106,6 +107,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleDispatch(response, request, strings.TrimSuffix(rest, "/dispatch"))
 	case strings.HasSuffix(rest, "/cancel"):
 		handler.handleCancel(response, request, strings.TrimSuffix(rest, "/cancel"))
+	case strings.HasSuffix(rest, "/submit"):
+		handler.handleSubmit(response, request, strings.TrimSuffix(rest, "/submit"))
 	case strings.HasSuffix(rest, "/events"):
 		handler.handleEvents(response, request, strings.TrimSuffix(rest, "/events"))
 	case strings.Contains(rest, "/"):
@@ -216,6 +219,27 @@ func (handler *Handler) handleCancel(response http.ResponseWriter, request *http
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
+}
+
+func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http.Request, id string) {
+	if request.Method != http.MethodPost {
+		methodNotAllowed(response, "POST")
+		return
+	}
+	var input struct {
+		Message string `json:"message"`
+	}
+	if request.ContentLength != 0 {
+		if !decodeJSON(response, request, handler.MaxBody, &input) {
+			return
+		}
+	}
+	submitted, err := handler.Service.Submit(request.Context(), id, input.Message)
+	if err != nil {
+		writeServiceError(response, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": submitted})
 }
 
 func (handler *Handler) handleEvents(response http.ResponseWriter, request *http.Request, id string) {

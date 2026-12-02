@@ -12,10 +12,12 @@ import (
 
 // Service 是需求管理的应用服务：所有写操作在这里校验状态机与工作区约束。
 type Service struct {
-	store Store
-	model ModelClient
-	clock func() time.Time
-	newID func(prefix string) string
+	store     Store
+	model     ModelClient
+	submitter Submitter
+	clock     func() time.Time
+	newID     func(prefix string) string
+	submitMu  sync.Mutex
 
 	subscribersMu sync.Mutex
 	subscribers   map[int]chan struct{}
@@ -212,13 +214,31 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		if status == StatusReady && strings.TrimSpace(next.Description) == "" && len(next.Steps) == 0 {
 			return Requirement{}, fmt.Errorf("%w: 进入排期前需要描述或已拆解步骤", ErrInvalid)
 		}
+		if status == StatusDone && current.Status != StatusDone {
+			return Requirement{}, fmt.Errorf("%w: 请在 Review 阶段使用提交操作", ErrConflict)
+		}
 		if err := Transition(current.Status, status); err != nil {
 			return Requirement{}, err
 		}
 		next.Status = status
+		if status == StatusCompleted {
+			if next.Progress < 92 {
+				next.Progress = 92
+			}
+			if next.ProgressNote == "" {
+				next.ProgressNote = "执行完成，等待进入 Review"
+			}
+		}
+		if status == StatusReview {
+			if next.Progress < 95 {
+				next.Progress = 95
+			}
+			next.CommitError = ""
+		}
 		if status == StatusDone {
 			now := service.Now()
 			next.CompletedAt = now
+			next.SubmittedAt = now
 			next.Progress = 100
 		}
 		if status == StatusReady {
@@ -230,7 +250,18 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if err := service.store.SaveRequirement(ctx, next); err != nil {
 		return Requirement{}, err
 	}
-	service.appendEvent(ctx, next.ID, "updated", "更新需求")
+	eventKind, eventMessage := "updated", "更新需求"
+	if current.Status != next.Status {
+		switch next.Status {
+		case StatusCompleted:
+			eventKind, eventMessage = "completed", "执行完成，等待进入 Review"
+		case StatusReview:
+			eventKind, eventMessage = "review.started", "已进入 Review"
+		case StatusReady:
+			eventKind, eventMessage = "scheduled", "已进入待排期"
+		}
+	}
+	service.appendEvent(ctx, next.ID, eventKind, eventMessage)
 	service.Notify()
 	return next, nil
 }
@@ -558,7 +589,25 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 // 不再用固定 5 轮强行截断。
 func (service *Service) ContinueLoop(ctx context.Context, id, finalMessage string, hadWork bool) {
 	requirement, err := service.store.GetRequirement(ctx, id)
-	if err != nil || requirement.Mode != ModeLoop || requirement.Status != StatusReview {
+	if err != nil || requirement.Mode != ModeLoop {
+		return
+	}
+	// 非人工 loop 在执行完成后自动进入 Review，再由判定器决定继续或结束；
+	// 普通 plan/goal 则保留 completed 状态，等待用户显式开始 Review。
+	if requirement.Status == StatusCompleted {
+		requirement.Status = StatusReview
+		if requirement.Progress < 95 {
+			requirement.Progress = 95
+		}
+		requirement.ProgressNote = "自动进入 Review，正在判断目标是否完成"
+		requirement.UpdatedAt = service.Now()
+		if saveErr := service.store.SaveRequirement(ctx, requirement); saveErr != nil {
+			return
+		}
+		service.appendEvent(ctx, requirement.ID, "review.started", requirement.ProgressNote)
+		service.Notify()
+	}
+	if requirement.Status != StatusReview {
 		return
 	}
 	if requirement.LoopCount >= LoopSafetyLimit {
@@ -681,9 +730,65 @@ func (service *Service) continueLoop(ctx context.Context, requirement Requiremen
 	service.Notify()
 }
 
-// MarkDone 由用户验收完成。
+// SetSubmitter 注入工作区提交适配器；服务本身不依赖 Git 或远程 SSH。
+func (service *Service) SetSubmitter(submitter Submitter) { service.submitter = submitter }
+
+// Submit 在 Review 通过后创建隔离的工作区提交凭证，并把需求推进到 done。
+// 重复提交是幂等的：已提交需求直接返回已有记录。
+func (service *Service) Submit(ctx context.Context, id, message string) (Requirement, error) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+	current, err := service.store.GetRequirement(ctx, id)
+	if err != nil {
+		return Requirement{}, err
+	}
+	if current.Status == StatusDone {
+		return current, nil
+	}
+	if current.Status != StatusReview {
+		return Requirement{}, fmt.Errorf("%w: 只有 Review 状态才能提交", ErrConflict)
+	}
+	if service.submitter == nil {
+		return Requirement{}, fmt.Errorf("%w: 提交器未就绪", ErrUnavailable)
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		message = current.Title
+	}
+	submission, submitErr := service.submitter.Submit(ctx, current, message)
+	if submitErr != nil {
+		current.CommitError = submitErr.Error()
+		current.LastError = submitErr.Error()
+		current.ProgressNote = "提交失败，可在 Review 中重试"
+		current.UpdatedAt = service.Now()
+		_ = service.store.SaveRequirement(ctx, current)
+		service.appendEvent(ctx, current.ID, "commit_failed", submitErr.Error())
+		service.Notify()
+		return Requirement{}, submitErr
+	}
+	now := service.Now()
+	current.Status = StatusDone
+	current.CommitSHA = strings.TrimSpace(submission.Commit)
+	current.CommitMessage = message
+	current.CommitMode = strings.TrimSpace(submission.Mode)
+	current.CommitError = ""
+	current.LastError = ""
+	current.SubmittedAt = now
+	current.CompletedAt = now
+	current.Progress = 100
+	current.ProgressNote = "已提交，需求闭环完成"
+	current.UpdatedAt = now
+	if err := service.store.SaveRequirement(ctx, current); err != nil {
+		return Requirement{}, err
+	}
+	service.appendEvent(ctx, current.ID, "submitted", fmt.Sprintf("提交完成：%s", current.CommitSHA))
+	service.Notify()
+	return current, nil
+}
+
+// MarkDone 保留兼容入口；新流程应调用 Submit。
 func (service *Service) MarkDone(ctx context.Context, id string) (Requirement, error) {
-	return service.UpdateRequirement(ctx, id, RequirementPatch{Status: strPtr(StatusDone)})
+	return service.Submit(ctx, id, "")
 }
 
 // Settings 返回调度器设置。

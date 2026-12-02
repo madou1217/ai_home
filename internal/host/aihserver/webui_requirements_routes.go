@@ -54,6 +54,7 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 		ClientKey: dependencies.ClientKey,
 	}
 	service := requirements.NewService(store, modelClient, time.Now)
+	service.SetSubmitter(requirementruntime.NewCheckpointSubmitter(dependencies.AIHomeDir, dependencies.HostHomeDir))
 	dispatcher := requirementruntime.NewWorkDispatcher(
 		chat,
 		dependencies.Store,

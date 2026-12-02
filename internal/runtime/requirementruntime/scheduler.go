@@ -266,8 +266,11 @@ func (scheduler *Scheduler) reconcileActive(ctx context.Context) {
 		}
 		if len(state.Timeline) > 0 {
 			scheduler.service.ApplyProgress(ctx, item.ID, requirements.ProgressUpdate{
-				Status: requirements.StatusReview, Progress: 92, Note: "执行完成，等待验收", SessionID: item.SessionID,
+				Status: requirements.StatusCompleted, Progress: 92, Note: "执行完成，等待进入 Review", SessionID: item.SessionID,
 			})
+			if item.Mode == requirements.ModeLoop {
+				go scheduler.service.ContinueLoop(ctx, item.ID, "", true)
+			}
 			continue
 		}
 		_, _ = scheduler.service.ResetToReady(ctx, item.ID, "执行会话未启动，重新排期")
@@ -684,11 +687,11 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 			}
 			synced = true
 		}
-		note := "执行完成，等待验收"
+		note := "执行完成，等待进入 Review"
 		if synced {
 			note = "执行完成，改动已同步到本地工作区"
 		}
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusReview, Progress: 92, Note: note, TurnID: event.TurnID, SessionID: sessionID})
+		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusCompleted, Progress: 92, Note: note, TurnID: event.TurnID, SessionID: sessionID})
 		if dispatcher.OnLoopTurnCompleted != nil {
 			go dispatcher.OnLoopTurnCompleted(requirementID, finalMessage, hadWork)
 		}

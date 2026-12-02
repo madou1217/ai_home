@@ -6,6 +6,7 @@ export type RequirementStatus =
   | 'queued'
   | 'running'
   | 'waiting'
+  | 'completed'
   | 'review'
   | 'done'
   | 'blocked'
@@ -53,6 +54,11 @@ export interface Requirement {
   updatedAt: number;
   startedAt: number;
   completedAt: number;
+  commitSha: string;
+  commitMessage: string;
+  commitMode: string;
+  commitError: string;
+  submittedAt: number;
 }
 
 export interface RequirementSchedulerSettings {
@@ -198,6 +204,10 @@ export const requirementsAPI = {
   },
   cancel: async (id: string): Promise<Requirement> => {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/cancel`, {});
+    return response.data.requirement as Requirement;
+  },
+  submit: async (id: string, message?: string): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/submit`, { message: message || '' });
     return response.data.requirement as Requirement;
   },
   events: async (id: string): Promise<RequirementEvent[]> => {

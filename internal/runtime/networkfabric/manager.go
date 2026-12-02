@@ -100,6 +100,12 @@ func (m *Manager) ApplyTrust(ctx context.Context, r network.TrustRecord, expecte
 	if err := m.store.Put(ctx, r, expected); err != nil {
 		return err
 	}
+	m.invalidateTrustChannels(r.Node)
+	return nil
+}
+
+// invalidateTrustChannels must run while the trust mutation gate is held.
+func (m *Manager) invalidateTrustChannels(peer network.NodeID) {
 	m.mu.Lock()
 	// Mark affected channels closed under the registration lock. In particular,
 	// an inner relay channel depends on its authenticated outer coordinator.
@@ -107,7 +113,7 @@ func (m *Manager) ApplyTrust(ctx context.Context, r network.TrustRecord, expecte
 	// be a Channel whose Close reenters this manager.
 	affected := map[*Channel]bool{}
 	for c := range m.sessions {
-		if c.peer == r.Node {
+		if c.peer == peer {
 			affected[c] = true
 		}
 	}
@@ -130,7 +136,6 @@ func (m *Manager) ApplyTrust(ctx context.Context, r network.TrustRecord, expecte
 	for _, c := range closing {
 		m.closeTransport(c)
 	}
-	return nil
 }
 
 func (m *Manager) Revoke(ctx context.Context, peer network.NodeID, expected uint64) error {

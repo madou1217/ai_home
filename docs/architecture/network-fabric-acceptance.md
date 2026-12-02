@@ -9,7 +9,7 @@
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
-| C03 | 服务器同步加密与密钥归属 | exporter三平台54 PASS、持久密钥72核心PASS；候选19/暂存38 PASS；提交激活三平台129核心PASS、Mac异常19 PASS；持久ID历史及pre-prepare中止三平台99核心PASS、Mac补充21 PASS及前序119回归；备份回退保护、Prepared冲突恢复、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
+| C03 | 服务器同步加密与密钥归属 | exporter54、持久密钥72核心PASS；候选19/暂存38 PASS；提交激活129+19 PASS；持久ID历史及pre-prepare中止99+21 PASS；显式epoch冲突恢复三平台120核心+Mac14 PASS、前序173回归；备份回退保护、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
@@ -404,3 +404,12 @@ AbortClipboardKeyStage要求当前专用scope/local epoch及明确本地ID，原
 三平台各33核心PASS共99：Mac SHA256 118a8f6c812dc286c00d013d1b7e9610f4696455cd6d4207ea99cba6d749360b、AWS ARM64 722d018b2ee999ae8f3aae344857dd90d9495d58cbab452d0bcc378326762a45、Windows AMD64 88ac7d799c96765cf41ae32a4469501a3330f12c60f094d9f53c97e3f7ef122c；两远端制品SHA验证及exit0，AWS自有临时目录trap清理，Windows上传隧道关闭、临时目录清理确认（附加2 PASS不计99）。独立真实SQLite与TCP/mTLS、不同候选协调中止、单侧断线重启及重试、旧中止不删除新候选、旧代次ID重放与撤销重授拒绝、准备/确认阶段拒绝中止、后续提交/轮换、实际SQLite触发器故障原子回滚、一次升级补录、每peer容量门禁。Mac extra 21 PASS（SHA256 f6d3a779533c2a8eb4860c1d47163c5835dfc33392d44e27129d0f005fb715f4）：8次并发Prepare/Abort均Prepare先成功且Abort拒绝，保持读fence及journal；确认记录迁移、迁移后缺失history不自动重建、全局65536容量拒绝新ID；非双方向竞态覆盖。Mac前序commit43、extra19、stage38、proposal19回归均通过，共119。核心99+补充21+回归119=239 PASS（非239个独立安全性质）。三平台独立回环实际运行，不等于物理跨主机协议互联。Go Build/Vet、Linux/Windows交叉构建通过。证据.test-artifacts/network-bulk-tailnet-20261202/c03-history-abort/{history-live.go,history-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-commit-live.log,regression-commit-extra.log,regression-stage-live.log,regression-proposal-live.log,build-vet-final.log,review.log}。无版本化测试用例、生产DB及配置变更。
 
 Review resolution：Claude25 deepseek-v4.1-flash独立审查45秒超时，无独立结论；限定self_review/plan_check例外，仅未接入生产的账本和pre-prepare中止基础层，复核原子预留/删除、单次迁移、容量fail closed、旧ID不复用、当前scope/epoch、Prepared不可回滚、真实故障和三平台证据。独立安全审查、跨物理主机、备份回退防护、服务令牌、服务器不持密钥同步、生产迁移仍为发布门禁。
+
+
+## 2026-12-02：C03 explicit conflict recovery by retiring local trust epoch
+
+基线b0c63843。新增RecoverClipboardKeyConflict（adapter与Manager）和clipboard_key_recoveries收据表。仅显式本地管理调用，当前Trusted、专用scope、精确peer/epoch/exchange ID以及本地匹配pending journal、stage或同epoch已中止记录为准入条件；当前其他候选/未完成journal或匹配已确认journal拒绝。恢复只在同一SQLite immediate事务推进既有信任epoch及写入收据，保留原pin、服务scope、active generation、旧stage/journal及历史ID，不删除、不回退、不恢复旧key，不自动授权。精确收据重试只在 resulting epoch 幂等；后续epoch变化/撤销拒绝旧请求。已过期pending仍可显式退役，不要求旧secret继续有效。Manager复用原信任写门禁与通道失效逻辑（包括依赖relay），新epoch成功后关闭受影响旧channel，精确幂等重试不关闭新channel。无远端恢复指令或生产API；双方需独立明确同意本地恢复再协商，非全局原子事务，不保证单侧恢复后对端立即撤销其旧key，也不防完整数据库备份回退。调用者不得缓存旧key；未来业务须按当前epoch、exchange ID和失效门禁核对。
+
+三平台各40核心PASS共120：Mac SHA256 a398a600e03454c61e4817c26bf53433bb3f2c1ba11cb0c1cb7371c60ec3bc25，AWS ARM64 1ec58dac40e5362ed3913d0560fdf69a1e2d8d7c790a19f6e8ebffd7362a3a57，Windows AMD64 daf0dd1920cb72b634b745e0b25b9d9404d931af94410980551ac5ca6a205210；远端SHA校验与exit0，AWS自有临时目录trap清理，Windows上传隧道关闭与临时目录清理确认（额外2 PASS不计120）。真实独立SQLite和TCP/mTLS，Prepared/Aborted及Committed/未提交冲突、精确恢复、scope/pin保留、旧通道关闭、旧secret及ID失效、代次不回退、收据重启与幂等、故障后事务回滚、撤销拒绝。Mac extra 14 PASS（63781bcd1dac979f7603c335c90fb91b78a5f426e06ce4f89fa60922f7d642cc）：过期pending/候选恢复、旧中止记录不影响新候选、陈旧收据不推进新epoch、缺失scope拒绝。前序history33+extra21+commit43+extra19+stage38+proposal19回归173 PASS，合计307项执行检查（非307个独立性质）。三平台分别本地真实网络，不等于跨物理主机互联。Go Build/Vet及两平台交叉编译通过。证据.test-artifacts/network-bulk-tailnet-20261202/c03-recovery/{recovery-live.go,recovery-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-*.log,build-vet.log,review.log}。无版本化测试用例、生产DB及配置变更。
+
+Review resolution：Claude25 deepseek-v4.1-flash 45秒超时，未取得独立结论。限定self_review/plan_check例外仅用于无生产调用入口的恢复基础层，复核事务原子性、精确ID/epoch、scope不扩大、原信任通道失效逻辑、单调代次及三平台证据。独立安全审查、备份回退防护、服务令牌、服务器无密钥同步、跨物理主机验收及生产迁移仍是开放发布门禁。

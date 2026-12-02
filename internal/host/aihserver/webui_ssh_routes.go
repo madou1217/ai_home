@@ -87,7 +87,7 @@ func buildWebUISSHExtraRoutesWithPorts(
 		Authorizer:  dependencies.Authorizer,
 		Connections: sshSource,
 		HostHomeDir: hostHome,
-		Prober:      sshremote.Prober{HomeDir: hostHome},
+		Prober:      sshremote.Prober{HomeDir: hostHome, HostKeyCallback: webuisshapi.AppStateHostKeyCallback(aiHome, hostHome)},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 SSH POST 探测接口失败: %w", err)
@@ -96,7 +96,7 @@ func buildWebUISSHExtraRoutesWithPorts(
 	sshBrowse, err := webuisshhostbrowseapi.NewHandler(webuisshhostbrowseapi.Dependencies{
 		Authorizer:  dependencies.Authorizer,
 		Connections: sshSource,
-		Runner:      sshhostbrowse.Runner{HomeDir: hostHome},
+		Runner:      sshhostbrowse.Runner{HomeDir: hostHome, HostKeyCallback: webuisshapi.AppStateHostKeyCallback(aiHome, hostHome)},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建 SSH POST 浏览接口失败: %w", err)

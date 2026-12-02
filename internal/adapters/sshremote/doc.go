@@ -9,7 +9,7 @@
 // 列目录命令与解析、探测脚本与事实归类都来自那个包；本包只负责真正的拨号与
 // 会话生命周期。
 //
-// 主机密钥跟随系统 ssh 的 known_hosts（accept-new：未知主机记录后放行，指纹变化
-// 一律拒绝），与 Node 运行时的 StrictHostKeyChecking=accept-new 一致。sshhost 里
-// 基于 app_kv ssh_known_hosts 的 TOFU 记录是另一套视图，等 WebUI 切流时再统一。
+// 独立调用默认跟随系统 ssh 的 known_hosts（accept-new：未知主机记录后放行，指纹变化
+// 一律拒绝）。AIH 管理的 WebUI 探测、目录浏览与远程工具显式注入 app-state
+// ssh_known_hosts 回调，首次信任原子落库，后续指纹变化拒绝。
 package sshremote

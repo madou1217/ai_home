@@ -17,18 +17,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/remotepath"
 	"github.com/madou1217/ai_home/internal/adapters/sshhost"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -218,49 +215,8 @@ func loadRemoteToolHost(ctx context.Context, options RemoteToolOptions) (sshremo
 	if err := validateSSHConfigChain(config); err != nil {
 		return sshremote.Config{}, "", err
 	}
-	config.HostKeyCallback = appStateHostKeyCallback(options.AIHomeDir)
+	config = sshremote.WithHostKeyPolicy(config, AppStateHostKeyCallback(options.AIHomeDir, options.HostHomeDir))
 	return config, asString(workspace["remoteRoot"]), nil
-}
-
-// appStateHostKeyCallback 用 app-state 的 ssh_known_hosts 做 TOFU 校验。
-// Node 维护的指纹与 ~/.ssh/known_hosts 可能是两套（远端换过 key 时更常见），
-// 工具执行必须与 WebUI 的 SSH 面板看同一份记录。
-func appStateHostKeyCallback(aiHomeDir string) ssh.HostKeyCallback {
-	records := map[string]string{}
-	if databasePath, err := appstate.DatabasePath(aiHomeDir); err == nil {
-		if raw, found, readErr := appstate.ReadKV(context.Background(), databasePath, "ssh_known_hosts"); readErr == nil && found {
-			var stored map[string]struct {
-				Fingerprint string `json:"fingerprint"`
-			}
-			if json.Unmarshal([]byte(raw), &stored) == nil {
-				for id, record := range stored {
-					if strings.TrimSpace(record.Fingerprint) != "" {
-						records[strings.ToLower(id)] = record.Fingerprint
-					}
-				}
-			}
-		}
-	}
-	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-		port := 22
-		if remote != nil {
-			if _, portText, err := net.SplitHostPort(remote.String()); err == nil {
-				if parsed, convErr := strconv.Atoi(portText); convErr == nil {
-					port = parsed
-				}
-			}
-		}
-		identifier := sshhost.HostID(hostname, port)
-		actual := sshhost.FingerprintSHA256(key.Marshal())
-		expected, found := records[identifier]
-		if !found {
-			return nil
-		}
-		if expected != actual {
-			return fmt.Errorf("SSH 主机密钥与 ssh_known_hosts 记录不一致: %s", identifier)
-		}
-		return nil
-	}
 }
 
 func remoteToolText(value string) map[string]any {

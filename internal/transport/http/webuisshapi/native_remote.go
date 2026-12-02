@@ -87,6 +87,7 @@ func RunNativeRemoteWorkspace(ctx context.Context, options NativeRemoteOptions) 
 	if err := validateSSHConfigChain(config); err != nil {
 		return err
 	}
+	config = sshremote.WithHostKeyPolicy(config, AppStateHostKeyCallback(options.AIHomeDir, options.HostHomeDir))
 	remoteRoot := trimmedString(workspace["remoteRoot"])
 	command := sshhost.BuildRemoteCommand(remoteRoot, sessionKey)
 

@@ -216,7 +216,9 @@ func MatchKnownHost(entries []KnownHostEntry, host string, port int, keyType str
 		candidate = strings.TrimSuffix(strings.TrimPrefix(candidate, "["), "]")
 	}
 	if port != 0 && port != 22 {
-		candidate = net.JoinHostPort(candidate, strconv.Itoa(port))
+		// OpenSSH known_hosts always brackets non-default-port host tokens,
+		// including DNS names and IPv4 addresses (not only IPv6 literals).
+		candidate = fmt.Sprintf("[%s]:%d", candidate, port)
 	}
 	for _, entry := range entries {
 		if !matchHostPatterns(entry.Patterns, candidate) {

@@ -265,6 +265,9 @@ func QuoteArgv(argv []string) (string, error) {
 
 // classifyDialError 把网络/握手/认证错误归到稳定的错误码。
 func classifyDialError(ctx context.Context, err error) error {
+	if errors.Is(err, sshhost.ErrHostKeyMismatch) {
+		return newError(CodeHostKeyMismatch, "远端主机密钥与 AIH 信任记录不一致，请确认主机身份后重新信任", err)
+	}
 	var keyErr *knownhosts.KeyError
 	if errors.As(err, &keyErr) {
 		if len(keyErr.Want) > 0 {

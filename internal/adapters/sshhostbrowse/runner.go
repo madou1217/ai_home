@@ -15,13 +15,15 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/sshhost"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshhostbrowseapi"
+	"golang.org/x/crypto/ssh"
 )
 
 const detectAndHomeCommand = `uname -s 2>/dev/null && printf 'AIH_POSIX\n%s\n' "$HOME" || powershell -NoProfile -NonInteractive -Command "Write-Output AIH_WINDOWS; Write-Output ([Environment]::GetFolderPath(UserProfile))"`
 
 // Runner 实现 webuisshhostbrowseapi.Runner 与 webuisshhostbrowseapi.DirectoryBrowser。
 type Runner struct {
-	HomeDir string
+	HomeDir         string
+	HostKeyCallback ssh.HostKeyCallback
 }
 
 // Run 在指定连接上执行 argv，返回远端 stdout。
@@ -32,7 +34,7 @@ func (runner Runner) Run(ctx context.Context, connection webuisshhostbrowseapi.C
 			Message: "该连接的出口连接不存在或跳板链无效。",
 		}
 	}
-	client, err := sshremote.Dial(ctx, configFor(connection, runner.HomeDir), 0)
+	client, err := sshremote.Dial(ctx, configForWithHostKeyPolicy(connection, runner.HomeDir, runner.HostKeyCallback), 0)
 	if err != nil {
 		return nil, translate(err)
 	}
@@ -61,7 +63,7 @@ func (runner Runner) BrowseDirectory(
 			Message: "该连接的出口连接不存在或跳板链无效。",
 		}
 	}
-	client, err := sshremote.Dial(ctx, configFor(connection, runner.HomeDir), 0)
+	client, err := sshremote.Dial(ctx, configForWithHostKeyPolicy(connection, runner.HomeDir, runner.HostKeyCallback), 0)
 	if err != nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, translate(err)
 	}
@@ -213,6 +215,10 @@ func parseDetectAndHome(stdout string) (dialect string, home string, ok bool) {
 }
 
 func configFor(connection webuisshhostbrowseapi.Conn, homeDir string) sshremote.Config {
+	return configForWithHostKeyPolicy(connection, homeDir, nil)
+}
+
+func configForWithHostKeyPolicy(connection webuisshhostbrowseapi.Conn, homeDir string, hostKeyCallback ssh.HostKeyCallback) sshremote.Config {
 	config := sshremote.Config{
 		Host:         connection.Host,
 		Port:         connection.Port,
@@ -224,10 +230,10 @@ func configFor(connection webuisshhostbrowseapi.Conn, homeDir string) sshremote.
 		HomeDir:      homeDir,
 	}
 	if connection.Jump != nil {
-		jump := configFor(*connection.Jump, homeDir)
+		jump := configForWithHostKeyPolicy(*connection.Jump, homeDir, hostKeyCallback)
 		config.Jump = &jump
 	}
-	return config
+	return sshremote.WithHostKeyPolicy(config, hostKeyCallback)
 }
 
 var identityMessages = map[string]string{

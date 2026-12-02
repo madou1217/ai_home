@@ -39,7 +39,7 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 	sshProbe, err := webuisshprobeapi.NewHandler(webuisshprobeapi.Dependencies{
 		Authorizer:  authorizer,
 		Connections: sshSource,
-		Prober:      sshremote.Prober{HomeDir: dependencies.HostHomeDir},
+		Prober:      sshremote.Prober{HomeDir: dependencies.HostHomeDir, HostKeyCallback: webuisshapi.AppStateHostKeyCallback(dependencies.AIHomeDir, dependencies.HostHomeDir)},
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 探测接口失败: %w", err)
@@ -49,7 +49,7 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 	sshBrowse, err := webuisshhostbrowseapi.NewHandler(webuisshhostbrowseapi.Dependencies{
 		Authorizer:  authorizer,
 		Connections: sshSource,
-		Runner:      sshhostbrowse.Runner{HomeDir: dependencies.HostHomeDir},
+		Runner:      sshhostbrowse.Runner{HomeDir: dependencies.HostHomeDir, HostKeyCallback: webuisshapi.AppStateHostKeyCallback(dependencies.AIHomeDir, dependencies.HostHomeDir)},
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("创建 SSH 目录浏览接口失败: %w", err)

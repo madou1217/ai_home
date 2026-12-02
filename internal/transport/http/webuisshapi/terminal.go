@@ -387,6 +387,7 @@ func (handler *WorkspaceTerminalHandler) openRemoteSSHTerminal(
 		return
 	}
 
+	sshCfg = sshremote.WithHostKeyPolicy(sshCfg, AppStateHostKeyCallback(handler.aiHomeDir, handler.hostHomeDir))
 	remoteCommand := sshhost.BuildRemoteCommand(remoteRoot, sessionKey)
 	res, launchErr := handler.launcher.LaunchTerminal(request.Context(), TerminalLaunchRequest{
 		SessionKey: sessionKey,

@@ -1,6 +1,7 @@
 package sshremote
 
 import (
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ type Config struct {
 	StrictHostKeyChecking bool
 	// HomeDir 用于 ~ 展开与默认 known_hosts 位置；为空时取当前用户家目录。
 	HomeDir string
-	// HostKeyCallback 仅供测试注入；非空时完全不读 known_hosts。
+	// HostKeyCallback 覆盖系统 known_hosts；AIH 管理的 SSH 入口注入共享 app-state 信任策略。
 	HostKeyCallback ssh.HostKeyCallback
 	// Jump 非空时先连接跳板，再通过跳板的 SSH 通道拨号到 Host:Port（多跳）。
 	// 跳板有自己的认证与 known_hosts；关闭目标客户端会一并关闭跳板。
@@ -97,7 +98,11 @@ func (config Config) port() int {
 
 // address 返回 host:port 形式的目标地址。
 func (config Config) address() string {
-	return strings.TrimSpace(config.Host) + ":" + strconv.Itoa(config.port())
+	host := strings.TrimSpace(config.Host)
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(config.port()))
 }
 
 // userName 返回登录用户名；空值回落到当前系统用户，与系统 ssh 的行为一致。

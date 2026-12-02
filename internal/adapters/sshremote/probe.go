@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/sshhost"
+	"golang.org/x/crypto/ssh"
 )
 
 const maxProbeOutputBytes = 256 << 10
@@ -47,6 +48,9 @@ type ProbeRepo struct {
 
 // Prober 是管理接口的探测端口实现；零值可用。
 type Prober struct {
+	// HostKeyCallback overrides the standalone OpenSSH known_hosts default when AIH
+	// owns the connection and must share its persistent host-key ledger.
+	HostKeyCallback ssh.HostKeyCallback
 	// HomeDir 用于 ~ 展开与 known_hosts 默认位置；空值取当前用户家目录。
 	HomeDir string
 	// KnownHostsPath 覆盖 known_hosts 路径；空值用 <HomeDir>/.ssh/known_hosts。
@@ -70,6 +74,7 @@ func (prober Prober) Probe(ctx context.Context, config Config, timeout time.Dura
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	config = WithHostKeyPolicy(config, prober.HostKeyCallback)
 	result := baseProbeResult(config)
 	client, err := Dial(runCtx, config, timeout)
 	if err != nil {

@@ -298,6 +298,15 @@ func (handler *Handler) executeStream(
 			message: "Invalid upstream response",
 		})
 	case executionErr != nil:
+		// 协议无法表达请求是客户端错误，不能报成 503 让客户端反复重试同一请求体。
+		if inferenceapi.IsRequestNotRepresentable(executionErr) {
+			if !execution.stream.Committed() {
+				writeExecutionError(response, request.Context(), executionErr)
+				return
+			}
+			execution.Finish(streamFailure{status: http.StatusBadRequest, code: "unsupported_parameter", message: "Request contains a parameter the upstream protocol does not support"})
+			return
+		}
 		if rejection, ok := inferenceapi.PluginRejectionOf(executionErr); ok {
 			execution.Finish(streamFailure{status: rejection.Status, code: rejection.Code, message: rejection.Message})
 			return

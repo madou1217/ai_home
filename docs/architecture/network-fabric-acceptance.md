@@ -11,7 +11,7 @@
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
-| D02 | WSS/受管隧道与实际远程工作区回归 | 本机真实 TLS/WSS enrollment、实际 Handler/Hub/RemoteFS 读文件 RPC、会话重连 4 项通过；跨设备、真实受管隧道仍待验 |
+| D02 | WSS/受管隧道与实际远程工作区回归 | Mac/AWS 隔离实机验收 PASS：最新主线本机 TLS/WSS 4 项、跨主机受管 SSH 内 HTTPS/WSS 8 项、证书拒绝、64 KiB RemoteFS SHA256及会话重连；Windows 同拓扑及生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
 | E02 | Tailscale 多 peer 不汇总直连 | 源码分类验收 PASS：真实 Running、2 online peers、2 active direct peers，返回 unknown；正式签名插件发布及宿主部署仍待验 |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
@@ -317,3 +317,7 @@ Review resolution：独立AIH Codex因managed preferences同步失败（-32600�
 ## 2026-12-02：C02/E02 remaining gate closeout
 
 基线 f82afb7c。C02：复用原 P0 隔离 HTTP 探针，仅运行现有 Clipboard Syncer 和 Workspace enrollment 客户端路径（合成 token、临时私有存储、回环 httptest Server），分别返回307及308；每种状态码两个认证 POST 确实到达 primary，alternate 收到零请求，共18 PASS、exit0。共享HTTP client配置不变、非回环明文拒绝。首轮探针放在worktree外违反 Go internal 导入范围，移入同一worktree忽略目录后成功；无产品代码或正式测试用例变更。E02：原Mac daemon Running，两台已授权 peer ping exit0，实际 status 两个Online且两个Active/CurAddr均存在；从插件源码提交59a4068提取并执行原纯 connectivity_from_status 函数，返回mode=unknown/confidence=observed。未执行插件入口、未加载unsigned制品、未修改系统路由或生产信任。仅证明原源码分类逻辑，不能替代签名制品/宿主运行验收。证据 .test-artifacts/network-bulk-tailnet-20261202/p0-closeout/{redirect-live-v2.log,multi-peer-live.json}。Review resolution：仅证据文档，自审原源码、实际输出及门禁范围；独立reviewer此前不可用，未声称独立review通过。F02及其他生产门禁保持开放。
+
+## 2026-12-02：D02 managed SSH / HTTPS / WSS cross-device closeout
+
+源码基线26b42a1e。复用原wss-probe，最新主线真实隔离Handler/Store/Hub/Connector、本机TLS enrollment、WSS attach、RemoteFS read及持久会话重连4 PASS exit0。跨主机使用已授权AWS受管连接、现有严格host-key校验、sshremote.DialTCP，临时回环转发到真实AWS ARM64 Hub，Mac Connector走HTTPS/WSS；独立随机短期证书（IP SAN 127.0.0.1），仅探针进程RootCAs信任，未知证书负例拒绝。Linux ARM64制品SHA256 cf58ff6852020587afa82d4201889e7e7537bb7abe41013af702ebf40af0e854 上传校验一致；Mac制品SHA256 00408985b34bb83fb6f5f3bfeb2ed3c484522218506f6be5e3f9b64f4b2bcf1a。真实HTTPS enrollment、Mac WSS attach、AWS读取Mac独立64KiB随机文件并校验SHA256、使用原session token重连相同workspace、再次读取及SHA256验证、Hub正常完成、远端临时目录清理确认。跨机8 PASS exit0，42.45s含上传，合计12 PASS；此耗时不是传输吞吐或RTT。首次临时探针构建字符串转义和连接变量错误已修正，未启动远端服务，不计通过。证据.test-artifacts/network-bulk-tailnet-20261202/d02-closeout/{wss-local-live.log,cross-wss-live.log,cross-build-aws.log,cross-build-mac.log}。仅隔离真实运行，未开放公网监听、未改系统证书/代理/VPN/信任库、未使用真实工作区/生产管理token、未部署或改产品源码、未新增版本化测试用例。D02 Mac/AWS受管WSS验证闭环；不宣称Windows同拓扑、直接WSS公网、三节点原生负载或F02生产放行。Review resolution：仅文档，自审复核实际输出、严格TLS与SSH校验、scope和清理；独立reviewer不可用，未声称独立review通过。

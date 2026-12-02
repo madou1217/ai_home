@@ -31,6 +31,7 @@ type OutboxStatus struct {
 	MessageID   string
 	State       OutboxState
 	Attempts    int
+	Revision    int64
 	NextAttempt int64
 	Cursor      int64
 	Reason      string

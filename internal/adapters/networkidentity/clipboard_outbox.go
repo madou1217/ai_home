@@ -45,6 +45,9 @@ func outboxVerify(ctx context.Context, tx *sql.Tx, local, issuer network.NodeID,
 // the current local issuer epoch prohibits automatic rerouting or regrant.
 func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeID, e wire.Envelope) (st wire.OutboxStatus, err error) {
 	defer func() {
+		if e := ctx.Err(); e != nil {
+			err = e
+		}
 		if err != nil {
 			st = wire.OutboxStatus{}
 		}
@@ -77,7 +80,7 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 	st.MessageID = e.Header.ID
 	var old []byte
 	var epoch uint64
-	err = tx.QueryRowContext(ctx, "SELECT state,attempts,next_attempt,cursor,reason,digest,issuer_epoch FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, st.MessageID).Scan(&st.State, &st.Attempts, &st.NextAttempt, &st.Cursor, &st.Reason, &old, &epoch)
+	err = tx.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason,digest,issuer_epoch FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, st.MessageID).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason, &old, &epoch)
 	if err == nil {
 		if !bytes.Equal(old, digest[:]) || epoch != r.Epoch {
 			return st, wire.ErrOutboxConflict
@@ -104,6 +107,7 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 		}
 	}
 	st.State = wire.OutboxPending
+	st.Revision = 1
 	_, err = tx.ExecContext(ctx, "INSERT INTO clipboard_outbox(issuer,message_id,issuer_epoch,expires_at,digest,envelope,state) VALUES(?,?,?,?,?,?,?)", issuer, st.MessageID, r.Epoch, e.Header.ExpiresAt, digest[:], raw, st.State)
 	if err != nil {
 		return st, err
@@ -127,6 +131,9 @@ func readOutboxEnvelope(raw, digest []byte, id string, expiry int64) (e wire.Env
 // Attempts and lease are committed before any network request.
 func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID) (claim wire.OutboxClaim, err error) {
 	defer func() {
+		if e := ctx.Err(); e != nil {
+			err = e
+		}
 		if err != nil {
 			claim = wire.OutboxClaim{}
 		}
@@ -147,7 +154,7 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 	st.Issuer = issuer
 	var raw, digest []byte
 	var expiry int64
-	err = tx.QueryRowContext(ctx, "SELECT message_id,issuer_epoch,expires_at,digest,envelope,state,attempts,next_attempt,cursor,reason,lease,lease_until FROM clipboard_outbox WHERE issuer=? AND state IN ('pending','blocked') ORDER BY seq LIMIT 1", issuer).Scan(&st.MessageID, &claim.IssuerEpoch, &expiry, &digest, &raw, &st.State, &st.Attempts, &st.NextAttempt, &st.Cursor, &st.Reason, &claim.Lease, &claim.LeaseUntil)
+	err = tx.QueryRowContext(ctx, "SELECT message_id,issuer_epoch,expires_at,digest,envelope,state,attempts,revision,next_attempt,cursor,reason,lease,lease_until FROM clipboard_outbox WHERE issuer=? AND state IN ('pending','blocked') ORDER BY seq LIMIT 1", issuer).Scan(&st.MessageID, &claim.IssuerEpoch, &expiry, &digest, &raw, &st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason, &claim.Lease, &claim.LeaseUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wire.OutboxClaim{}, tx.Commit()
 	}
@@ -168,7 +175,8 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 		st.State = state
 		st.Reason = reason
 		st.NextAttempt = 0
-		_, e := tx.ExecContext(ctx, "UPDATE clipboard_outbox SET state=?,reason=?,next_attempt=0,lease='',lease_until=0,envelope=CASE WHEN ? THEN NULL ELSE envelope END WHERE issuer=? AND message_id=?", state, reason, drop, issuer, st.MessageID)
+		st.Revision++
+		_, e := tx.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,state=?,reason=?,next_attempt=0,lease='',lease_until=0,envelope=CASE WHEN ? THEN NULL ELSE envelope END WHERE issuer=? AND message_id=?", state, reason, drop, issuer, st.MessageID)
 		if e != nil {
 			return e
 		}
@@ -200,9 +208,10 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 	claim.Lease = hex.EncodeToString(nonce[:])
 	claim.LeaseUntil = now + int64(wire.OutboxLeaseDuration/time.Second)
 	st.Attempts++
+	st.Revision++
 	st.Reason = ""
 	st.NextAttempt = 0
-	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET attempts=?,next_attempt=0,reason='',lease=?,lease_until=? WHERE issuer=? AND message_id=?", st.Attempts, claim.Lease, claim.LeaseUntil, issuer, st.MessageID)
+	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,attempts=?,next_attempt=0,reason='',lease=?,lease_until=? WHERE issuer=? AND message_id=?", st.Attempts, claim.Lease, claim.LeaseUntil, issuer, st.MessageID)
 	if err != nil {
 		return claim, err
 	}
@@ -226,14 +235,14 @@ func (s *Store) CheckClipboardOutboxClaim(ctx context.Context, c wire.OutboxClai
 	}
 	defer tx.Rollback()
 	var lease string
-	var until int64
+	var until, revision int64
 	var epoch uint64
 	var digest []byte
-	err = tx.QueryRowContext(ctx, "SELECT lease,lease_until,issuer_epoch,digest FROM clipboard_outbox WHERE issuer=? AND message_id=? AND state='pending'", c.Status.Issuer, c.Status.MessageID).Scan(&lease, &until, &epoch, &digest)
+	err = tx.QueryRowContext(ctx, "SELECT lease,lease_until,issuer_epoch,digest,revision FROM clipboard_outbox WHERE issuer=? AND message_id=? AND state='pending'", c.Status.Issuer, c.Status.MessageID).Scan(&lease, &until, &epoch, &digest, &revision)
 	if err != nil {
 		return err
 	}
-	if lease == "" || lease != c.Lease || until != c.LeaseUntil || until <= time.Now().Unix() || epoch != c.IssuerEpoch {
+	if lease == "" || lease != c.Lease || until != c.LeaseUntil || until <= time.Now().Unix() || epoch != c.IssuerEpoch || revision != c.Status.Revision {
 		return wire.ErrOutboxLease
 	}
 	raw, err := json.Marshal(c.Envelope)
@@ -255,6 +264,9 @@ func (s *Store) CheckClipboardOutboxClaim(ctx context.Context, c wire.OutboxClai
 // Accepted means server storage, not recipient delivery.
 func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, outcome wire.OutboxOutcome, cursor int64) (st wire.OutboxStatus, err error) {
 	defer func() {
+		if e := ctx.Err(); e != nil {
+			err = e
+		}
 		if err != nil {
 			st = wire.OutboxStatus{}
 		}
@@ -269,12 +281,21 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 	var lease string
 	var until int64
 	var epoch uint64
-	err = tx.QueryRowContext(ctx, "SELECT attempts,lease,lease_until,issuer_epoch FROM clipboard_outbox WHERE issuer=? AND message_id=? AND state='pending'", st.Issuer, st.MessageID).Scan(&st.Attempts, &lease, &until, &epoch)
+	var digest []byte
+	err = tx.QueryRowContext(ctx, "SELECT attempts,revision,lease,lease_until,issuer_epoch,digest FROM clipboard_outbox WHERE issuer=? AND message_id=? AND state='pending'", st.Issuer, st.MessageID).Scan(&st.Attempts, &st.Revision, &lease, &until, &epoch, &digest)
 	if err != nil {
 		return st, err
 	}
-	if lease == "" || lease != c.Lease || until != c.LeaseUntil || until <= time.Now().Unix() || epoch != c.IssuerEpoch || st.Attempts != c.Status.Attempts {
+	if lease == "" || lease != c.Lease || until != c.LeaseUntil || until <= time.Now().Unix() || epoch != c.IssuerEpoch || st.Attempts != c.Status.Attempts || st.Revision != c.Status.Revision {
 		return st, wire.ErrOutboxLease
+	}
+	raw, e := json.Marshal(c.Envelope)
+	if e != nil {
+		return st, e
+	}
+	d := sha256.Sum256(raw)
+	if !bytes.Equal(digest, d[:]) || c.Envelope.Header.ID != st.MessageID {
+		return st, wire.ErrOutboxConflict
 	}
 	switch outcome {
 	case wire.OutboxSuccess:
@@ -308,7 +329,8 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 	default:
 		return st, wire.ErrEnvelope
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET state=?,reason=?,next_attempt=?,cursor=?,lease='',lease_until=0,envelope=CASE WHEN ? THEN NULL ELSE envelope END WHERE issuer=? AND message_id=?", st.State, st.Reason, st.NextAttempt, st.Cursor, st.State == wire.OutboxAccepted, st.Issuer, st.MessageID)
+	st.Revision++
+	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,state=?,reason=?,next_attempt=?,cursor=?,lease='',lease_until=0,envelope=CASE WHEN ? THEN NULL ELSE envelope END WHERE issuer=? AND message_id=?", st.State, st.Reason, st.NextAttempt, st.Cursor, st.State == wire.OutboxAccepted, st.Issuer, st.MessageID)
 	if err != nil {
 		return st, err
 	}
@@ -317,7 +339,7 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 func (s *Store) ClipboardOutboxStatus(ctx context.Context, issuer network.NodeID, id string) (st wire.OutboxStatus, err error) {
 	st.Issuer = issuer
 	st.MessageID = id
-	err = s.readers.QueryRowContext(ctx, "SELECT state,attempts,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &st.NextAttempt, &st.Cursor, &st.Reason)
+	err = s.readers.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason)
 	if err != nil {
 		return wire.OutboxStatus{}, err
 	}

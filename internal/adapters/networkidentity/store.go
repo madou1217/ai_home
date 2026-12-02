@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS clipboard_outbox (
  envelope BLOB,
  state TEXT NOT NULL CHECK(state IN ('pending','accepted','blocked','expired','retired')),
  attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0 AND attempts<=8),
+ revision INTEGER NOT NULL DEFAULT 1 CHECK(typeof(revision)='integer' AND revision>=1),
  next_attempt INTEGER NOT NULL DEFAULT 0,
  cursor INTEGER NOT NULL DEFAULT 0,
  reason TEXT NOT NULL DEFAULT '',
@@ -204,6 +205,10 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		return nil, err
 	}
 	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = migrateClipboardOutboxRevision(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}

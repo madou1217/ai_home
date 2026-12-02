@@ -9,12 +9,15 @@ import (
 )
 
 // ResolveClipboardOutbox is an explicit local administrative action, never
-// a remote directive. Exact blocked item + attempts guard prevents a stale
+// a remote directive. Exact blocked item + monotonic revision guard prevents a stale
 // operator request changing a later attempt. Resume preserves the envelope
 // and issuer epoch and rechecks current pair key. Retire records uncertainty,
 // never claims the server did not receive the item.
-func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeID, id string, expectedAttempts int, resume bool) (st wire.OutboxStatus, err error) {
+func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeID, id string, expectedRevision int64, resume bool) (st wire.OutboxStatus, err error) {
 	defer func() {
+		if e := ctx.Err(); e != nil {
+			err = e
+		}
 		if err != nil {
 			st = wire.OutboxStatus{}
 		}
@@ -36,11 +39,11 @@ func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeI
 	var epoch uint64
 	var expiry, until int64
 	var raw, digest []byte
-	err = tx.QueryRowContext(ctx, "SELECT state,attempts,issuer_epoch,expires_at,lease_until,envelope,digest FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &epoch, &expiry, &until, &raw, &digest)
+	err = tx.QueryRowContext(ctx, "SELECT state,attempts,revision,issuer_epoch,expires_at,lease_until,envelope,digest FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &st.Revision, &epoch, &expiry, &until, &raw, &digest)
 	if err != nil {
 		return st, err
 	}
-	if st.State != wire.OutboxBlocked || st.Attempts != expectedAttempts || until > time.Now().Unix() {
+	if st.State != wire.OutboxBlocked || expectedRevision <= 0 || st.Revision != expectedRevision || until > time.Now().Unix() {
 		return st, wire.ErrOutboxConflict
 	}
 	if resume {
@@ -57,7 +60,8 @@ func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeI
 		st.State = wire.OutboxRetired
 		st.Reason = "retired_unconfirmed"
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET state=?,attempts=?,reason=?,next_attempt=0,lease='',lease_until=0,envelope=CASE WHEN ? THEN envelope ELSE NULL END WHERE issuer=? AND message_id=?", st.State, st.Attempts, st.Reason, resume, issuer, id)
+	st.Revision++
+	_, err = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,state=?,attempts=?,reason=?,next_attempt=0,lease='',lease_until=0,envelope=CASE WHEN ? THEN envelope ELSE NULL END WHERE issuer=? AND message_id=?", st.State, st.Attempts, st.Reason, resume, issuer, id)
 	if err != nil {
 		return st, err
 	}
@@ -68,7 +72,7 @@ func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeI
 // preserving durable terminal receipts. Never touch a live attempt.
 func (s *Store) PruneClipboardOutboxExpired(ctx context.Context) (int64, error) {
 	now := time.Now().Unix()
-	r, err := s.db.ExecContext(ctx, "UPDATE clipboard_outbox SET state='expired',reason='expired_unconfirmed',envelope=NULL,lease='',lease_until=0,next_attempt=0 WHERE state IN ('pending','blocked') AND expires_at<=? AND lease_until<=?", now, now)
+	r, err := s.db.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,state='expired',reason='expired_unconfirmed',envelope=NULL,lease='',lease_until=0,next_attempt=0 WHERE state IN ('pending','blocked') AND expires_at<=? AND lease_until<=?", now, now)
 	if err != nil {
 		return 0, err
 	}

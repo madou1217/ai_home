@@ -1628,8 +1628,9 @@ type CodexModelEntry struct {
 
 // CodexNativeModelCatalog 管理按 client 共享缓存的 model/list 与思考档位解析。
 type CodexNativeModelCatalog struct {
-	client         CodexRPCClient
-	isModelEnabled func(model string) bool
+	client              CodexRPCClient
+	isModelEnabled      func(model string) bool
+	allowRequestedModel bool
 
 	mu     sync.Mutex
 	cached []CodexModelEntry
@@ -1702,6 +1703,13 @@ func (c *CodexNativeModelCatalog) ResolveTurnSettings(ctx context.Context, reque
 		}
 	}
 	if len(catalog) == 0 || (reqModel != "" && chosen == nil) {
+		if c.allowRequestedModel && reqModel != "" {
+			// Custom account providers may expose models through their upstream API
+			// without listing them in Codex app-server's built-in catalog. The
+			// account-scoped launch has already bound the upstream credentials;
+			// let that provider validate the explicit requested model at turn time.
+			return TurnModelSettings{Model: reqModel, ReasoningEffort: strings.ToLower(strings.TrimSpace(requestedEffort))}, nil
+		}
 		avail := make([]string, 0, len(catalog))
 		for _, entry := range catalog {
 			avail = append(avail, entry.Model)

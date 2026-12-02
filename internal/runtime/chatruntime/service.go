@@ -1179,6 +1179,7 @@ func (r *defaultDriverRegistry) resolveCodexEntry(ctx context.Context, sess *Ses
 		if err := s.prepareCodexAccountLaunch(ctx, &opts); err != nil {
 			return nil, err
 		}
+		opts.AllowRequestedModel = true
 	}
 	var entry *DriverEntry
 	var err error

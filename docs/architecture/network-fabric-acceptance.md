@@ -307,3 +307,9 @@
 | 生产签名迁移、管理员WG握手、真实Cloudflare edge/origin与部署 | 未放行，仍需签名发布与网络管理员授权，不能绕过原安全拒绝 |
 
 证据：.test-artifacts/network-three-node-soak-20261201/{soak.go,build.sha256,aws-build.log,ring.py,ring.log,route-samples.jsonl,raw-control.log,raw-windows.log,restore-current.log,warm-aws-cleanup.log,final-owned-cleanup.log}；network-three-node-soak-warm-20261201/{ring-v2.py,ring-v2.log,send-aws.log,recv-win.log,send-mac.log,send-win.log,route-samples.jsonl}；network-three-node-native-control-20261201/{native-tcp.go,native-control.log,raw-windows.log}。本轮不宣称全量闭环，不降低门禁，不自动重放业务，无产品源码变更。自审实际日志及清理、文档scoped commit；无独立reviewer，不部署。
+
+## 2026-12-02：Independent generic bulk fix release closeout
+
+限定发布范围：基于main 55a2af20，源自已有修复07cd42e2及85d80c6d，5个源码文件（bulk job admission、failure classifier、payload progress、TCP session），不包含实验Tailscale注册、传输选择、信任/签名、插件或部署配置。Mac实际build/vet和Windows AMD64/Linux ARM64交叉构建通过；真实隔离Server HTTP/TCP/QUIC共36项检查通过，无新增版本化测试用例。TCP/TCP-session真实慢传17.236/17.334s成功且SHA一致；停滞10.038/10.115s失败、无发布；持续进度60.077s硬截止、无发布；12次HTTP429不破坏活跃任务或闲置QUIC；取消0.072s、已确认1/5 chunk，新显式任务复用1 chunk，重复发送0载荷、唯一接收历史，全部正常退出。证据目录 .test-artifacts/network-bulk-tailnet-20261202/generic-release/。
+
+Review resolution：独立AIH Codex因managed preferences同步失败（-32600）未执行审查，既有AIH Claude 25指定模型50s超时，无审查意见；按AGENTS.md能力降级规则记录self_review作为本次限定源码合入main的review例外，不能视为独立review通过。自审核查请求与任务pool所有权、锁释放顺序、10s idle/60s绝对截止、150s sender receipt上限、原context取消、认证与摘要、固定枚举及errors.Is；不更改信任或协议，不自动重放；实测覆盖上述核心行为。仅允许本次5文件通用修复源码快进，不授权实验分支或生产部署，未通过的跨物理设备负载、原生TUN、签名迁移、WG/Cloudflare等门禁仍开放。

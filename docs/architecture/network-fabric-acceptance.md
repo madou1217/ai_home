@@ -14,8 +14,8 @@
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
 | E02 | Tailscale 多 peer 不汇总直连 | 源码分类验收 PASS：真实 Running、2 online peers、2 active direct peers，返回 unknown；正式签名插件发布及宿主部署仍待验 |
-| E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
-| E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
+| E03 | WG 接口无近期握手不宣称隧道 | Mac 实际无接口，原状态源码返回 unavailable，负例 PASS；已签名制品及工具可用；有接口无近期握手、真实 peer 握手仍待管理员实测 |
+| E04 | Cloudflare PID 不宣称 edge 可达 | AWS 真实 Quick Tunnel Edge 注册及 /ready 200 PASS、实际 PID 分类 unknown PASS；公网 Origin 字节验证未通过，复测创建限流429；Mac TLS 验证失败；正式制品发布仍开放 |
 | E05 | 旧已启用插件、所有恢复/安装入口一致 | 实际注册表恢复候选、Doctor、显式启用负例一致 PASS；Tailscale 0.3.1、SOCKS Bridge 1.1.1 未签名；Tailscale/Cloudflared 已装 connector.py 与最新提交不一致；正式迁移与生产部署仍开放 |
 | F01 | 主仓库聚焦测试、真实隔离负例、独立评审 | 6 个 Go 包聚焦 go test 成功；同范围 go vet 成功；隔离探针 17 项 PASS；3 插件语法通过。独立 reviewer 不可用，仅自审 |
 | F02 | 三插件签名发布、生产跨设备验收 | 未发布/未部署 |
@@ -329,3 +329,7 @@ Review resolution：独立AIH Codex因managed preferences同步失败（-32600�
 ## 2026-12-02：E01/E05 live verification and release inventory
 
 基线3d8255da，合入6f4131bc前确认pluginhost、pluginartifact、plugincontrol源码不变。实际生产注册表只读获取并在内存固定同一revision，未输出配置/凭据。Tailscale 0.3.1及SOCKS HTTP Bridge 1.1.1当前启用意图对应unsigned，恢复候选均以plugin_signature_required隔离，Doctor明确报告同一拒绝原因，显式Prepare(Enable)对两unsigned记录均在空Runtime预热前拒绝；WireGuard 0.1.3、Cloudflared 0.1.5 signed通过当前信任、归档及解包复验，保留为恢复候选；读取前后真实控制文档逐字节一致。18 PASS。复用原WireGuard已签名制品校验探针：实际已安装制品验证、独立接受同一签名包、篡改隔离解包connector.py拒绝，3 PASS。合计21 PASS，相关三包Go Vet通过。只读比对已安装connector.py与各插件HEAD的SHA256：Tailscale 0.3.1 false（59a4068），Cloudflared 0.1.5 false（33ff020），WireGuard 0.1.3 true（0c834a6）；仅证明入口文件，不等于完整发布包一致。SOCKS Bridge未定位源码仓库，不猜测版本。首次比对远程调用超时无落盘结果，重新连接后只读探针成功。证据.test-artifacts/network-bulk-tailnet-20261202/e01-e05-closeout/{registry-live.log,verify-installed-live.log,source-comparison.log,vet.log}。原正式签名发布操作曾受限，本轮未重复尝试，未读取或改变发布私钥、信任根、生产注册表或现有进程，未启动新宿主。正式受信任制品发布/迁移、运行代次信任撤销即时传播、生产实际恢复及F02仍开放。仅文档自审，未取得独立review结论。
+
+## 2026-12-02：E03/E04 bounded live environment checks
+
+Mac WG工具1.0.20260223、wireguard-go 0.0.20250522，真实 wg show interfaces exit0且空；执行0c834a6原状态分类函数（初次临时探针缺executable依赖，补齐后通过），installed=true/running=false/mode=unavailable。只证明无接口负例，不证明存在接口但无握手或真实握手。未运行管理员命令。Cloudflared Mac 2026.10.3，默认配置及相关Token环境不存在。仅临时私有目录、回环合成随机数据origin、隔离进程、正常TLS信任；首次启动失败未获得Edge，补诊断重试确认Quick Tunnel申请TLS x509 OSStatus -26276 exit1（日志URL_ALLOCATED误匹配提示中的服务域名，不计分配成功）。未关闭TLS校验。AWS ARM64已有官方cloudflared 2026.11.1；独立正常Quick Tunnel第一轮真实Edge注册及/ready HTTP200，33ff020原状态源码真实PID运行仍mode=unknown，公网HTTPS未取回正确Origin字节，失败退出；第二轮独立回环origin原始字节校验通过，Quick Tunnel申请HTTP429 [10000] Tunnelstore request failed，停止继续创建，不规避限流。三次诊断均确认自有临时cloudflared及origin停止。未暴露AIH/工作区/真实数据，未改生产域名、信任、配置或路由。E04仅Edge/PID部分验收通过，公网Origin和Mac环境仍开放；不是三节点负载或正式插件发布验收。证据.test-artifacts/network-bulk-tailnet-20261202/e03-e04-closeout/{wg-negative-live.log,cf-quick-live-v2.log,aws-cf-preflight.log,aws-cf-quick-live.log,aws-cf-quick-live-v2.log}。仅文档自审，未获得独立review。

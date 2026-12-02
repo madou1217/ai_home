@@ -103,6 +103,9 @@ function progressOf(requirement: Requirement): number {
 function stepsDone(requirement: Requirement): number {
   return (requirement.steps || []).filter((step) => step.status === 'done').length;
 }
+function stepsRemaining(requirement: Requirement): number {
+  return (requirement.steps || []).length - stepsDone(requirement);
+}
 
 interface RequirementFormValues {
   title: string; description?: string; status?: RequirementStatus; priority?: number;
@@ -489,6 +492,10 @@ export default function RequirementsBoard() {
       return;
     }
     if (action === 'submit') {
+      const remaining = stepsRemaining(requirement);
+      if (remaining > 0) {
+        message.warning(`还有 ${remaining} 项步骤待验收，请确认完成后再提交`); return;
+      }
       const confirmed = await new Promise<boolean>((resolve) => {
         Modal.confirm({
           title: '确认提交这张需求？',
@@ -525,6 +532,7 @@ export default function RequirementsBoard() {
   }
 
   async function toggleStep(requirement: Requirement, index: number) {
+    if (requirement.status === 'done') return;
     const steps = requirement.steps.map((step, stepIndex) => stepIndex === index
       ? { ...step, status: step.status === 'done' ? 'pending' as const : 'done' as const } : step);
     try { await requirementsAPI.update(requirement.id, { steps }); await refresh({ silent: true }); }
@@ -628,7 +636,7 @@ export default function RequirementsBoard() {
     ) },
     { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? statusTag(row.requirement.status) : <Tag color={row.status === 'done' ? 'success' : row.status === 'running' ? 'processing' : 'default'}>{row.status === 'done' ? '完成' : row.status === 'running' ? '执行中' : '待办'}</Tag> },
     { title: '需求流转', key: 'requirementStatus', width: 110, render: (_value, row) => statusTag(row.requirement.status) },
-    { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 ? <Button size="small" onClick={() => openDetail(row.requirement)}>打开需求</Button> : <Button size="small" icon={<CheckCircleOutlined />} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
+    { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 ? <Button size="small" onClick={() => openDetail(row.requirement)}>打开需求</Button> : <Button size="small" icon={<CheckCircleOutlined />} disabled={row.requirement.status === 'done'} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
   ];
 
   const columns: ColumnsType<Requirement> = [
@@ -648,7 +656,7 @@ export default function RequirementsBoard() {
       <Space size={4} wrap>
         <Button size="small" icon={<ArrowUpOutlined />} onClick={() => void moveRequirement(record, -1)} />
         <Button size="small" icon={<ArrowDownOutlined />} onClick={() => void moveRequirement(record, 1)} />
-        <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(record)} />
+        <Button size="small" icon={<EditOutlined />} disabled={record.status === 'done'} onClick={() => openEdit(record)} />
         <Popconfirm title="删除这张需求？" onConfirm={() => void mutate(record, 'delete')}><Button size="small" danger icon={<DeleteOutlined />} /></Popconfirm>
       </Space>
     ) }
@@ -687,11 +695,11 @@ export default function RequirementsBoard() {
           <div className={styles.cardProgress}><Progress percent={progressOf(requirement)} size="small" status={requirement.status === 'blocked' ? 'exception' : undefined} /><span>{requirement.progressNote || '等待执行'}</span></div>
         ) : null}
         <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
-          <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip>
+          <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath || requirement.status === 'done'} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip>
           {requirement.status === 'idea' ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
           {requirement.status === 'ready' ? <Tooltip title="立即执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'dispatch')} /></Tooltip> : null}
           {requirement.status === 'completed' ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')} /></Tooltip> : null}
-          {requirement.status === 'review' ? <Tooltip title="提交"><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'submit')} /></Tooltip> : null}
+          {requirement.status === 'review' ? <Tooltip title={stepsRemaining(requirement) ? '逐项验收后可提交' : '提交'}><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} disabled={stepsRemaining(requirement) > 0} onClick={() => void mutate(requirement, 'submit')}>{stepsRemaining(requirement) ? `待验收 ${stepsRemaining(requirement)} 项` : '提交'}</Button></Tooltip> : null}
           {requirement.status === 'blocked' ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
           {isActive ? <Tooltip title="取消执行"><Button size="small" icon={<PauseCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')} /></Tooltip> : null}
           <span className={styles.cardTime}>{new Date(requirement.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
@@ -769,12 +777,12 @@ export default function RequirementsBoard() {
         title={detail ? <span className={styles.drawerTitle}><span className={styles.drawerTitleText}>{detail.title}</span>{statusTag(detail.status)}</span> : '需求详情'}
         extra={detail ? (
           <Space size={4} wrap>
-            <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button>
-            <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(detail)}>编辑</Button>
+            <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} disabled={detail.status === 'done'} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button>
+            <Button size="small" icon={<EditOutlined />} disabled={detail.status === 'done'} onClick={() => openEdit(detail)}>编辑</Button>
             {detail.status === 'idea' ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'confirm')}>确认排期</Button> : null}
             {detail.status === 'ready' ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => void mutate(detail, 'dispatch')}>立即执行</Button> : null}
             {detail.status === 'completed' ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'review')}>开始 Review</Button> : null}
-            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} onClick={() => void mutate(detail, 'submit')}>提交</Button> : null}
+            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} disabled={stepsRemaining(detail) > 0} onClick={() => void mutate(detail, 'submit')}>{stepsRemaining(detail) ? `待验收 ${stepsRemaining(detail)} 项` : '提交'}</Button> : null}
             {detail.status === 'blocked' ? <Button size="small" icon={<ReloadOutlined />} onClick={() => void mutate(detail, 'confirm')}>重新排期</Button> : null}
             {['queued', 'running', 'waiting'].includes(detail.status) ? <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button> : null}
           </Space>
@@ -791,7 +799,7 @@ export default function RequirementsBoard() {
             <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{detail.progressNote || '等待调度'}</span></div>
             {detail.lastError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> {detail.lastError}</div> : null}
             {detail.commitError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> 提交失败：{detail.commitError}</div> : null}
-            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> 已完成执行，请在 Work 的 Review 面板检查改动差异，确认后点击提交。</div> : null}
+            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> 请在 Work 中检查改动差异与验证结果，再逐项标记验收。{stepsRemaining(detail) ? `剩余 ${stepsRemaining(detail)} 项待验收。` : '步骤已全部验收，可以提交。'}</div> : null}
             {detail.commitSha ? (
               <section className={styles.detailSection}>
                 <h3>提交凭证</h3>
@@ -821,12 +829,12 @@ export default function RequirementsBoard() {
             </section>
             <section className={styles.detailSection}><h3>描述</h3><pre className={styles.description}>{detail.description || '暂无描述'}</pre></section>
             <section className={styles.detailSection}>
-              <div className={styles.sectionHead}><h3>执行步骤</h3><Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button></div>
-              <div className={styles.muted}>手动触发；必须已绑定 Work 工作区。AI 会把模糊描述整理成 1..n 步和验收标准。</div>
+              <div className={styles.sectionHead}><h3>执行步骤</h3><Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} disabled={detail.status === 'done'} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button></div>
+              <div className={styles.muted}>AI 优化需手动触发；执行结束后，请在 Review 中核对结果并逐项标记完成。全部步骤验收后才能提交。</div>
               {detail.steps?.length ? (
                 <ul className={styles.steps}>{detail.steps.map((step, index) => (
                   <li key={`${detail.id}-${index}`} data-done={step.status === 'done'}>
-                    <button type="button" onClick={() => void toggleStep(detail, index)} aria-label={step.status === 'done' ? '标记未完成' : '标记完成'}><CheckCircleOutlined /></button>
+                    <button type="button" disabled={detail.status === 'done'} onClick={() => void toggleStep(detail, index)} aria-label={step.status === 'done' ? '标记未完成' : '标记完成'}><CheckCircleOutlined /></button>
                     <span>{step.text}</span>
                   </li>
                 ))}</ul>

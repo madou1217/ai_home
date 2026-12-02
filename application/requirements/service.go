@@ -186,6 +186,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		next.Parallel = *patch.Parallel
 	}
 	if patch.Steps != nil {
+		if current.Status == StatusDone {
+			return Requirement{}, fmt.Errorf("%w: 已提交需求不能修改验收步骤", ErrConflict)
+		}
 		next.Steps = normalizeSteps(*patch.Steps)
 	}
 	if patch.WorkspacePath != nil {
@@ -317,6 +320,9 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	if err != nil {
 		return Requirement{}, err
 	}
+	if requirement.Status == StatusDone {
+		return Requirement{}, fmt.Errorf("%w: 已提交需求不能重新优化验收步骤", ErrConflict)
+	}
 	workspacePath, err = NormalizeWorkspacePath(workspacePath)
 	if err != nil {
 		return Requirement{}, err
@@ -359,15 +365,24 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	if len(steps) == 0 {
 		return Requirement{}, fmt.Errorf("%w: 模型没有返回可执行步骤", ErrInvalid)
 	}
-	requirement.Title = title
-	requirement.Description = composeRefinedDescription(requirement.Description, summary, steps, acceptance)
-	requirement.Steps = steps
-	requirement.RefinedAt = service.Now()
-	requirement.UpdatedAt = service.Now()
-	if requirement.Status == StatusIdea {
-		// 优化不等于确认：保持 idea，用户仍需显式确认进入排期。
-		requirement.Status = StatusIdea
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+	current, err := service.store.GetRequirement(ctx, id)
+	if err != nil {
+		return Requirement{}, err
 	}
+	if current.Status == StatusDone {
+		return Requirement{}, fmt.Errorf("%w: 已提交需求不能重新优化验收步骤", ErrConflict)
+	}
+	current.WorkspacePath = requirement.WorkspacePath
+	current.WorkspaceLabel = requirement.WorkspaceLabel
+	current.WorkspaceKind = requirement.WorkspaceKind
+	current.Title = title
+	current.Description = composeRefinedDescription(current.Description, summary, steps, acceptance)
+	current.Steps = steps
+	current.RefinedAt = service.Now()
+	current.UpdatedAt = service.Now()
+	requirement = current
 	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
 		return Requirement{}, err
 	}
@@ -761,6 +776,9 @@ func (service *Service) Submit(ctx context.Context, id, message string) (Require
 	}
 	if current.Status != StatusReview {
 		return Requirement{}, fmt.Errorf("%w: 只有 Review 状态才能提交", ErrConflict)
+	}
+	if remaining := len(current.Steps) - StepsDone(current.Steps); remaining > 0 {
+		return Requirement{}, fmt.Errorf("%w: 还有 %d 项步骤待验收，请确认完成后再提交", ErrConflict, remaining)
 	}
 	if service.submitter == nil {
 		return Requirement{}, fmt.Errorf("%w: 提交器未就绪", ErrUnavailable)

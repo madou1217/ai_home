@@ -3607,3 +3607,38 @@ existing Hub/Connector/Server regression passed. No new versioned test
 cases. Scoped self_review (lease scope, cleanup ordering, typed nil,
 account and mount separation), independent reviewer unavailable. No
 credentials copied, production deployment or provider configuration change.
+
+
+### 2026-12-03 — live AWS AGY on Mac native workspace
+
+The isolated native ACP startup fix is c94e9b73. It separates the
+non-isolated OS process cwd from the ACP workspace cwd and defaults only
+native ACP handshake budgets to 120 seconds (explicit budgets unchanged).
+No mount metadata TTL, lease, filesystem trust, permission broker or
+strict isolation policy was relaxed. Existing local ACP defaults are unchanged.
+
+Real AWS ARM64 / Mac APFS acceptance used the authorized existing AGY
+account projection and a scratch Mac-only workspace, mandatory mount
+lease, real FUSE and managed command bridge. The first bounded run
+reached model selection but rejected the unavailable gemini-3-flash;
+AGY advertised gemini-4-hydrogen. The second run used that advertised
+model for the fixture only. Native startup completed in 23.290 seconds.
+AGY read a freshly generated Mac-only marker, edited the target file
+with exact matching bytes independently checked by the Mac authority,
+and ran uname -s through one owned remote execution call, returning
+Darwin. The prompt ended with end_turn. Hook recovery cleared the
+receipt and the Mac independently confirmed hook removal. Both
+AGY_NATIVE_E2E_PASS and MAC_AUTHORITY_LIVE_PASS were emitted; the outer
+runner exited 0 (139.39 seconds including transfer and teardown).
+The SSH forwarding channel reported connection refused during teardown
+after the Hub closed; this is not a claim of fault-free shutdown.
+
+Existing ACP, workspace connector and Hub regression suites passed;
+Linux ARM64 vet passed. No new committed tests or production deployment.
+Evidence: .test-artifacts/native-session-cwd-20261202/harness/agy-native-hydrogen.log,
+hydrogen-rpc-summary.txt and native-start-review.txt in the isolated worktree.
+Metadata RPC median was approximately 0.3s over the existing SSH relay;
+this is not low-latency or VS Code Remote SSH comparative acceptance.
+Strict isolation, independent provider harnesses, native Windows/WSL2
+and Ubuntu Desktop runtime, longer soak and comparative performance
+remain distinct gates. Scoped self_review, independent reviewer unavailable.

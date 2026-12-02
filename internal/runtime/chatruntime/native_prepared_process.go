@@ -49,6 +49,14 @@ func (r *execNativeTurnRunner) startPreparedNativeProcess(
 	binPath := launch.Path
 	launchArgs := append(append([]string(nil), launch.PrefixArgs...), plan.Args...)
 	launchEnv := providercli.ApplyLaunchEnv(plan.Env, launch.Env)
+	if plan.Target.Provider == "claude" {
+		// Pin the selected account in session settings, as the CLI launcher does.
+		// Otherwise user-level settings.env can override this prepared environment.
+		launchArgs, err = providercli.PrepareClaudeLaunchSettings(r.aiHomeDir, launchArgs, launchEnv)
+		if err != nil {
+			return nil, err
+		}
+	}
 	workDir := strings.TrimSpace(req.Session.ProjectPath)
 	if workDir == "" {
 		if dir, err := ChatWorkingDirectory(r.aiHomeDir, req.Session.SessionID); err == nil {

@@ -696,7 +696,14 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 			go dispatcher.OnLoopTurnCompleted(requirementID, finalMessage, hadWork)
 		}
 	case "turn.failed":
-		message := strings.TrimSpace(fmt.Sprintf("%v", event.Payload["message"]))
+		failure, _ := event.Payload["error"].(map[string]any)
+		message := ""
+		for _, candidate := range []any{failure["message"], event.Payload["message"], event.Payload["error"], failure["code"]} {
+			if value, ok := candidate.(string); ok && strings.TrimSpace(value) != "" {
+				message = strings.TrimSpace(value)
+				break
+			}
+		}
 		if message == "" {
 			message = "执行失败"
 		}

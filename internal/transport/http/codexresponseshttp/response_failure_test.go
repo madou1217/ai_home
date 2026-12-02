@@ -36,7 +36,7 @@ func TestStreamInterruptionFrame(t *testing.T) {
 		{"completed", true, outcome{completed: true, sawContent: true}, streamInterruptionNone},
 		{"incomplete", true, outcome{incomplete: true, sawContent: true}, streamInterruptionNone},
 		{"upstream error frame", true, failureOutcome(), streamInterruptionNone},
-		{"no content", true, outcome{}, streamInterruptionError},
+		{"no content", true, outcome{}, streamInterruptionFailed},
 		{"content delivered", true, outcome{sawContent: true}, streamInterruptionFailed},
 	}
 	for _, testCase := range cases {

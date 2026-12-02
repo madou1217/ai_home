@@ -153,6 +153,8 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 
 // UpdateRequirement 局部更新需求，并校验确认与工作区绑定。
 func (service *Service) UpdateRequirement(ctx context.Context, id string, patch RequirementPatch) (Requirement, error) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
 	current, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err
@@ -184,6 +186,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		next.Parallel = *patch.Parallel
 	}
 	if patch.Steps != nil {
+		if current.Status == StatusDone {
+			return Requirement{}, fmt.Errorf("%w: 已提交需求不能修改验收步骤", ErrConflict)
+		}
 		next.Steps = normalizeSteps(*patch.Steps)
 	}
 	if patch.WorkspacePath != nil {
@@ -315,6 +320,9 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	if err != nil {
 		return Requirement{}, err
 	}
+	if requirement.Status == StatusDone {
+		return Requirement{}, fmt.Errorf("%w: 已提交需求不能重新优化验收步骤", ErrConflict)
+	}
 	workspacePath, err = NormalizeWorkspacePath(workspacePath)
 	if err != nil {
 		return Requirement{}, err
@@ -357,15 +365,24 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	if len(steps) == 0 {
 		return Requirement{}, fmt.Errorf("%w: 模型没有返回可执行步骤", ErrInvalid)
 	}
-	requirement.Title = title
-	requirement.Description = composeRefinedDescription(requirement.Description, summary, steps, acceptance)
-	requirement.Steps = steps
-	requirement.RefinedAt = service.Now()
-	requirement.UpdatedAt = service.Now()
-	if requirement.Status == StatusIdea {
-		// 优化不等于确认：保持 idea，用户仍需显式确认进入排期。
-		requirement.Status = StatusIdea
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+	current, err := service.store.GetRequirement(ctx, id)
+	if err != nil {
+		return Requirement{}, err
 	}
+	if current.Status == StatusDone {
+		return Requirement{}, fmt.Errorf("%w: 已提交需求不能重新优化验收步骤", ErrConflict)
+	}
+	current.WorkspacePath = requirement.WorkspacePath
+	current.WorkspaceLabel = requirement.WorkspaceLabel
+	current.WorkspaceKind = requirement.WorkspaceKind
+	current.Title = title
+	current.Description = composeRefinedDescription(current.Description, summary, steps, acceptance)
+	current.Steps = steps
+	current.RefinedAt = service.Now()
+	current.UpdatedAt = service.Now()
+	requirement = current
 	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
 		return Requirement{}, err
 	}
@@ -543,8 +560,10 @@ func (service *Service) Cancel(ctx context.Context, dispatcher Dispatcher, id st
 
 // ApplyProgress 由执行器回写执行进度。
 func (service *Service) ApplyProgress(ctx context.Context, requirementID string, update ProgressUpdate) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
 	requirement, err := service.store.GetRequirement(ctx, requirementID)
-	if err != nil {
+	if err != nil || !requirement.IsActive() {
 		return
 	}
 	if update.SessionID != "" && requirement.SessionID != "" && update.SessionID != requirement.SessionID {
@@ -571,7 +590,10 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 		requirement.LastError = update.LastError
 	}
 	if update.StepIndex >= 0 && update.StepIndex < len(requirement.Steps) {
-		requirement.Steps[update.StepIndex].Status = update.StepStatus
+		switch update.StepStatus {
+		case "pending", "running", "done":
+			requirement.Steps[update.StepIndex].Status = update.StepStatus
+		}
 	}
 	if requirement.Status == StatusDone {
 		requirement.Progress = 100
@@ -588,34 +610,14 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 // 无标记 → AI 验收员判断；连续两轮回复完全相同 → 自动停止等待人工确认。
 // 不再用固定 5 轮强行截断。
 func (service *Service) ContinueLoop(ctx context.Context, id, finalMessage string, hadWork bool) {
-	requirement, err := service.store.GetRequirement(ctx, id)
-	if err != nil || requirement.Mode != ModeLoop {
-		return
-	}
-	// 非人工 loop 在执行完成后自动进入 Review，再由判定器决定继续或结束；
-	// 普通 plan/goal 则保留 completed 状态，等待用户显式开始 Review。
-	if requirement.Status == StatusCompleted {
-		requirement.Status = StatusReview
-		if requirement.Progress < 95 {
-			requirement.Progress = 95
-		}
-		requirement.ProgressNote = "自动进入 Review，正在判断目标是否完成"
-		requirement.UpdatedAt = service.Now()
-		if saveErr := service.store.SaveRequirement(ctx, requirement); saveErr != nil {
-			return
-		}
-		service.appendEvent(ctx, requirement.ID, "review.started", requirement.ProgressNote)
-		service.Notify()
-	}
-	if requirement.Status != StatusReview {
+	requirement, ok := service.beginLoopReview(ctx, id)
+	if !ok {
 		return
 	}
 	if requirement.LoopCount >= LoopSafetyLimit {
-		requirement.ProgressNote = fmt.Sprintf("循环已达到安全上限 %d 轮，请人工确认", LoopSafetyLimit)
-		requirement.UpdatedAt = service.Now()
-		_ = service.store.SaveRequirement(ctx, requirement)
-		service.appendEvent(ctx, requirement.ID, "loop.blocked", requirement.ProgressNote)
-		service.Notify()
+		service.updateLoopReview(ctx, requirement, "loop.blocked", func(current *Requirement) {
+			current.ProgressNote = fmt.Sprintf("循环已达到安全上限 %d 轮，请人工确认", LoopSafetyLimit)
+		})
 		return
 	}
 	normalizedMessage := strings.TrimSpace(finalMessage)
@@ -669,30 +671,65 @@ func (service *Service) ContinueLoop(ctx context.Context, id, finalMessage strin
 		return
 	}
 	if !hadWork && normalizedMessage == "" {
-		reason := "loop 自动停止：本轮没有回复也没有工具事件，无法判断进展"
-		requirement.Status = StatusReview
-		requirement.ProgressNote = reason
-		requirement.UpdatedAt = service.Now()
-		_ = service.store.SaveRequirement(ctx, requirement)
-		service.appendEvent(ctx, requirement.ID, "loop.stalled", reason)
-		service.Notify()
-		service.clearLoopMessage(requirement.ID)
+		service.updateLoopReview(ctx, requirement, "loop.stalled", func(current *Requirement) {
+			current.ProgressNote = "loop 自动停止：本轮没有回复也没有工具事件，无法判断进展"
+			service.clearLoopMessage(current.ID)
+		})
 		return
 	}
 	service.continueLoop(ctx, requirement, "未获得明确完成信号，继续下一轮")
 }
 
+// beginLoopReview 只在短写锁内推进状态，模型验收在释放锁后执行。
+func (service *Service) beginLoopReview(ctx context.Context, id string) (Requirement, bool) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+	requirement, err := service.store.GetRequirement(ctx, id)
+	if err != nil || requirement.Mode != ModeLoop {
+		return Requirement{}, false
+	}
+	// 普通 plan/goal 保留 completed，loop 自动进入 Review。
+	if requirement.Status == StatusCompleted {
+		requirement.Status = StatusReview
+		if requirement.Progress < 95 {
+			requirement.Progress = 95
+		}
+		requirement.ProgressNote = "自动进入 Review，正在判断目标是否完成"
+		requirement.UpdatedAt = service.Now()
+		if err := service.store.SaveRequirement(ctx, requirement); err != nil {
+			return Requirement{}, false
+		}
+		service.appendEvent(ctx, requirement.ID, "review.started", requirement.ProgressNote)
+		service.Notify()
+	}
+	return requirement, requirement.Status == StatusReview
+}
+
+// updateLoopReview 丢弃已经过期的验收结果，避免覆盖提交或另一轮执行。
+func (service *Service) updateLoopReview(ctx context.Context, expected Requirement, eventKind string, update func(*Requirement)) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+	current, err := service.store.GetRequirement(ctx, expected.ID)
+	if err != nil || current.Mode != ModeLoop || current.Status != StatusReview ||
+		current.SessionID != expected.SessionID || current.TurnID != expected.TurnID {
+		return
+	}
+	update(&current)
+	current.UpdatedAt = service.Now()
+	if err := service.store.SaveRequirement(ctx, current); err != nil {
+		return
+	}
+	service.appendEvent(ctx, current.ID, eventKind, current.ProgressNote)
+	service.Notify()
+}
+
 // stopLoopStalled 在连续两轮回复完全相同时停止，避免模型空转。
 func (service *Service) stopLoopStalled(ctx context.Context, requirement Requirement) {
-	reason := "连续两轮回复没有新进展，循环已自动停止，请人工确认"
-	requirement.Status = StatusReview
-	requirement.Progress = 90
-	requirement.ProgressNote = reason
-	requirement.UpdatedAt = service.Now()
-	_ = service.store.SaveRequirement(ctx, requirement)
-	service.appendEvent(ctx, requirement.ID, "loop.stalled", reason)
-	service.Notify()
-	service.clearLoopMessage(requirement.ID)
+	service.updateLoopReview(ctx, requirement, "loop.stalled", func(current *Requirement) {
+		current.Progress = 90
+		current.ProgressNote = "连续两轮回复没有新进展，循环已自动停止，请人工确认"
+		service.clearLoopMessage(current.ID)
+	})
 }
 
 func (service *Service) clearLoopMessage(id string) {
@@ -702,32 +739,24 @@ func (service *Service) clearLoopMessage(id string) {
 }
 
 func (service *Service) finishLoop(ctx context.Context, requirement Requirement, reason string) {
-	service.clearLoopMessage(requirement.ID)
-	requirement.Progress = 95
-	requirement.ProgressNote = "目标已完成：" + reason
-	requirement.LastError = ""
-	requirement.UpdatedAt = service.Now()
-	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
-		return
-	}
-	service.appendEvent(ctx, requirement.ID, "loop.completed", requirement.ProgressNote)
-	service.Notify()
+	service.updateLoopReview(ctx, requirement, "loop.completed", func(current *Requirement) {
+		current.Progress = 95
+		current.ProgressNote = "目标已完成：" + reason
+		current.LastError = ""
+		service.clearLoopMessage(current.ID)
+	})
 }
 
 func (service *Service) continueLoop(ctx context.Context, requirement Requirement, next string) {
-	requirement.Status = StatusReady
-	requirement.Progress = 5
-	requirement.LoopCount++
-	requirement.ProgressNote = fmt.Sprintf("循环第 %d 轮：%s", requirement.LoopCount, strings.TrimSpace(next))
-	requirement.SessionID = ""
-	requirement.TurnID = ""
-	requirement.LastError = ""
-	requirement.UpdatedAt = service.Now()
-	if err := service.store.SaveRequirement(ctx, requirement); err != nil {
-		return
-	}
-	service.appendEvent(ctx, requirement.ID, "loop.continue", requirement.ProgressNote)
-	service.Notify()
+	service.updateLoopReview(ctx, requirement, "loop.continue", func(current *Requirement) {
+		current.Status = StatusReady
+		current.Progress = 5
+		current.LoopCount++
+		current.ProgressNote = fmt.Sprintf("循环第 %d 轮：%s", current.LoopCount, strings.TrimSpace(next))
+		current.SessionID = ""
+		current.TurnID = ""
+		current.LastError = ""
+	})
 }
 
 // SetSubmitter 注入工作区提交适配器；服务本身不依赖 Git 或远程 SSH。
@@ -747,6 +776,9 @@ func (service *Service) Submit(ctx context.Context, id, message string) (Require
 	}
 	if current.Status != StatusReview {
 		return Requirement{}, fmt.Errorf("%w: 只有 Review 状态才能提交", ErrConflict)
+	}
+	if remaining := len(current.Steps) - StepsDone(current.Steps); remaining > 0 {
+		return Requirement{}, fmt.Errorf("%w: 还有 %d 项步骤待验收，请确认完成后再提交", ErrConflict, remaining)
 	}
 	if service.submitter == nil {
 		return Requirement{}, fmt.Errorf("%w: 提交器未就绪", ErrUnavailable)

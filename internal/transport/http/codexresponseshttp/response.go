@@ -163,18 +163,12 @@ func (handler *Handler) deliver(
 	// 已提交但上游没有给出终态：客户端只能靠流内终态帧收尾，不能再改写成 HTTP 502。
 	// 上游自己发过错误帧（observed.failure）时不重复补。
 	//
-	// - 还没正文：补 error 帧，客户端按可重试错误处理；
-	// - 已有正文：补 response.failed。Codex 会把 response.error.message 拼进
-	//   “stream disconnected before completion: …”，request id 因此可见；
-	//   只发 error 帧会被客户端重试后丢弃，最终仍显示无 id 的断流文案。
-	switch streamInterruptionFrame(committed, observed) {
-	case streamInterruptionFailed:
+	// 无论是否已出现正文都补 response.failed：Codex 0.172 会忽略不认识的
+	// 原生 error 事件，随后按 EOF 报出“stream closed before response.completed”，
+	// 并用掉本次可关联的 request id；response.failed 的 error.message 会进入
+	// 客户端最终报错，id 因此可见。
+	if streamInterruptionFrame(committed, observed) == streamInterruptionFailed {
 		writeStreamFailedFrame(response, observed.responseID, requestid.FromContext(request.Context()))
-		if trail != nil {
-			trail.finish(http.StatusOK, "upstream_stream_interrupted")
-		}
-	case streamInterruptionError:
-		writeStreamFailureFrame(response, requestid.FromContext(request.Context()))
 		if trail != nil {
 			trail.finish(http.StatusOK, "upstream_stream_interrupted")
 		}
@@ -188,41 +182,12 @@ func flushResponse(response http.ResponseWriter) {
 	}
 }
 
-// writeStreamFailureFrame 在已经提交的 SSE 流里补一帧协议级 error 事件。
-//
-// Responses 的流内错误既可以是 error，也可以是 response.failed；这里选 error，
-// 因为它不要求完整的 response 对象，形状更稳定，上游失败分类器也按同一语义识别。
-func writeStreamFailureFrame(response http.ResponseWriter, requestID string) {
-	message := "上游响应流中断"
-	body := map[string]any{
-		"type":    "error",
-		"code":    "upstream_stream_interrupted",
-		"message": message,
-		"param":   nil,
-	}
-	if requestID != "" {
-		body["aih_request_id"] = requestID
-		body["message"] = message + " (request id: " + requestID + ")"
-	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return
-	}
-	if _, err := response.Write([]byte("event: error\ndata: " + string(payload) + "\n\n")); err != nil {
-		return
-	}
-	if err := http.NewResponseController(response).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		return
-	}
-}
-
 type streamInterruption int
 
 const (
 	streamInterruptionNone streamInterruption = iota
-	// streamInterruptionError 用于还没有正文的提前中断：Codex 按可重试错误处理。
-	streamInterruptionError
-	// streamInterruptionFailed 用于已有正文的中断：终态帧的 message 会显示给用户。
+	// streamInterruptionFailed 用于已提交但缺少终态的中断：response.failed
+	// 的 error.message 会出现在客户端最终报错里。
 	streamInterruptionFailed
 )
 
@@ -232,10 +197,7 @@ func streamInterruptionFrame(committed bool, observed outcome) streamInterruptio
 	if !committed || observed.completed || observed.incomplete || observed.failure.IsValid() {
 		return streamInterruptionNone
 	}
-	if observed.sawContent {
-		return streamInterruptionFailed
-	}
-	return streamInterruptionError
+	return streamInterruptionFailed
 }
 
 // writeStreamFailedFrame 在已有正文的流中断时补 response.failed 终态帧。

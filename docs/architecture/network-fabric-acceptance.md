@@ -8,12 +8,12 @@
 | B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | 纯策略源码落地；生成真实 Ed25519 key，允许授权及撤销拒绝通过；其他字段组合未在本轮 Mac 探针中逐项覆盖 |
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 未实现；P1 依赖，不能当生产准入 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
-| C02 | 307/308 不重放 key 或 bearer | 真实 307 探针通过；308 由同一全重定向拒绝策略覆盖，未单独实测 |
+| C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 本机真实 TLS/WSS enrollment、实际 Handler/Hub/RemoteFS 读文件 RPC、会话重连 4 项通过；跨设备、真实受管隧道仍待验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 临时实际制品验签：无签名/不受信任发布者拒绝、受信任签名接受；WireGuard 0.1.3 真实安装及启用成功；新增显式启用前重新核验当前信任根、制品摘要与解包文件；真实只读制品探针通过，新宿主源码尚未部署 |
-| E02 | Tailscale 多 peer 不汇总直连 | 真实 tailscale status：Backend Running、1 个 online peer、mode unknown；本轮未覆盖多在线 peer |
+| E02 | Tailscale 多 peer 不汇总直连 | 源码分类验收 PASS：真实 Running、2 online peers、2 active direct peers，返回 unknown；正式签名插件发布及宿主部署仍待验 |
 | E03 | WG 接口无近期握手不宣称隧道 | WireGuard 0.1.3 签名制品已安装且插件实例已启用；wg/wg-quick/wireguard-go 实际可执行，未启动隧道；真实握手待验 |
 | E04 | Cloudflare PID 不宣称 edge 可达 | Python 语法通过；实际已安装但未运行；临时真实 sleep 进程 PID 拒绝通过；真实 edge/origin 待验 |
 | E05 | 旧已启用插件、所有恢复/安装入口一致 | Go 宿主恢复与候选代次重验签源码已落地；真实注册表只读检查隔离两未签名实例，保留两签名网络插件；旧制品迁移与部署待完成 |
@@ -313,3 +313,7 @@
 限定发布范围：基于main 55a2af20，源自已有修复07cd42e2及85d80c6d，5个源码文件（bulk job admission、failure classifier、payload progress、TCP session），不包含实验Tailscale注册、传输选择、信任/签名、插件或部署配置。Mac实际build/vet和Windows AMD64/Linux ARM64交叉构建通过；真实隔离Server HTTP/TCP/QUIC共36项检查通过，无新增版本化测试用例。TCP/TCP-session真实慢传17.236/17.334s成功且SHA一致；停滞10.038/10.115s失败、无发布；持续进度60.077s硬截止、无发布；12次HTTP429不破坏活跃任务或闲置QUIC；取消0.072s、已确认1/5 chunk，新显式任务复用1 chunk，重复发送0载荷、唯一接收历史，全部正常退出。证据目录 .test-artifacts/network-bulk-tailnet-20261202/generic-release/。
 
 Review resolution：独立AIH Codex因managed preferences同步失败（-32600）未执行审查，既有AIH Claude 25指定模型50s超时，无审查意见；按AGENTS.md能力降级规则记录self_review作为本次限定源码合入main的review例外，不能视为独立review通过。自审核查请求与任务pool所有权、锁释放顺序、10s idle/60s绝对截止、150s sender receipt上限、原context取消、认证与摘要、固定枚举及errors.Is；不更改信任或协议，不自动重放；实测覆盖上述核心行为。仅允许本次5文件通用修复源码快进，不授权实验分支或生产部署，未通过的跨物理设备负载、原生TUN、签名迁移、WG/Cloudflare等门禁仍开放。
+
+## 2026-12-02：C02/E02 remaining gate closeout
+
+基线 f82afb7c。C02：复用原 P0 隔离 HTTP 探针，仅运行现有 Clipboard Syncer 和 Workspace enrollment 客户端路径（合成 token、临时私有存储、回环 httptest Server），分别返回307及308；每种状态码两个认证 POST 确实到达 primary，alternate 收到零请求，共18 PASS、exit0。共享HTTP client配置不变、非回环明文拒绝。首轮探针放在worktree外违反 Go internal 导入范围，移入同一worktree忽略目录后成功；无产品代码或正式测试用例变更。E02：原Mac daemon Running，两台已授权 peer ping exit0，实际 status 两个Online且两个Active/CurAddr均存在；从插件源码提交59a4068提取并执行原纯 connectivity_from_status 函数，返回mode=unknown/confidence=observed。未执行插件入口、未加载unsigned制品、未修改系统路由或生产信任。仅证明原源码分类逻辑，不能替代签名制品/宿主运行验收。证据 .test-artifacts/network-bulk-tailnet-20261202/p0-closeout/{redirect-live-v2.log,multi-peer-live.json}。Review resolution：仅证据文档，自审原源码、实际输出及门禁范围；独立reviewer此前不可用，未声称独立review通过。F02及其他生产门禁保持开放。

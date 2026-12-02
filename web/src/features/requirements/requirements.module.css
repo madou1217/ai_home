@@ -194,7 +194,7 @@
 
 .board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(150px, 1fr));
+  grid-template-columns: repeat(6, minmax(150px, 1fr));
   gap: 12px;
   align-items: start;
   overflow-x: auto;
@@ -630,6 +630,15 @@
   color: var(--color-muted);
 }
 
+.monoValue {
+  display: block;
+  overflow: hidden;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pathCode {
   display: block;
   padding: 8px 10px;
@@ -748,7 +757,7 @@
     width: 100%;
   }
   .board {
-    grid-template-columns: repeat(5, minmax(150px, 1fr));
+    grid-template-columns: repeat(6, minmax(150px, 1fr));
   }
 }
 

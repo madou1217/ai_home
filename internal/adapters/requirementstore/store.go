@@ -51,7 +51,12 @@ CREATE TABLE IF NOT EXISTS requirements (
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL,
     started_at_ms INTEGER NOT NULL DEFAULT 0,
-    completed_at_ms INTEGER NOT NULL DEFAULT 0
+    completed_at_ms INTEGER NOT NULL DEFAULT 0,
+    commit_sha TEXT NOT NULL DEFAULT '',
+    commit_message TEXT NOT NULL DEFAULT '',
+    commit_mode TEXT NOT NULL DEFAULT '',
+    commit_error TEXT NOT NULL DEFAULT '',
+    submitted_at_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS requirements_status_position ON requirements(status, priority, position);
 CREATE TABLE IF NOT EXISTS requirement_events (
@@ -152,6 +157,11 @@ func (store *Store) migrateLegacyWorkspace(ctx context.Context) error {
 		{"assigned_model", "assigned_model TEXT NOT NULL DEFAULT ''"},
 		{"assigned_effort", "assigned_effort TEXT NOT NULL DEFAULT ''"},
 		{"assigned_at_ms", "assigned_at_ms INTEGER NOT NULL DEFAULT 0"},
+		{"commit_sha", "commit_sha TEXT NOT NULL DEFAULT ''"},
+		{"commit_message", "commit_message TEXT NOT NULL DEFAULT ''"},
+		{"commit_mode", "commit_mode TEXT NOT NULL DEFAULT ''"},
+		{"commit_error", "commit_error TEXT NOT NULL DEFAULT ''"},
+		{"submitted_at_ms", "submitted_at_ms INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, addition := range additions {
 		if columns[addition.name] {
@@ -232,7 +242,8 @@ const requirementSelect = `
 	       assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
 	       assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
 	       mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
-	       loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms
+	       loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms,
+	       commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms
 	FROM requirements`
 
 type scanner interface {
@@ -250,7 +261,8 @@ func scanRequirement(row scanner) (requirements.Requirement, error) {
 		&requirement.AssignedAccountRef, &requirement.AssignedModel, &requirement.AssignedEffort, &requirement.AssignedAt,
 		&requirement.Mode, &parallel, &steps, &requirement.RefinedAt, &requirement.Progress, &requirement.ProgressNote, &requirement.SessionID,
 		&requirement.TurnID, &requirement.LoopCount, &requirement.LastError,
-		&requirement.Source, &requirement.CreatedAt, &requirement.UpdatedAt, &requirement.StartedAt, &requirement.CompletedAt)
+		&requirement.Source, &requirement.CreatedAt, &requirement.UpdatedAt, &requirement.StartedAt, &requirement.CompletedAt,
+		&requirement.CommitSHA, &requirement.CommitMessage, &requirement.CommitMode, &requirement.CommitError, &requirement.SubmittedAt)
 	if err != nil {
 		return requirements.Requirement{}, err
 	}
@@ -287,8 +299,9 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 			assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
 			assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
 			mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
-			loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms,
+			commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title, description=excluded.description, status=excluded.status,
 			priority=excluded.priority, position=excluded.position, workspace_path=excluded.workspace_path,
@@ -302,7 +315,9 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 			refined_at_ms=excluded.refined_at_ms, progress=excluded.progress, progress_note=excluded.progress_note,
 			session_id=excluded.session_id, turn_id=excluded.turn_id,
 			loop_count=excluded.loop_count, last_error=excluded.last_error, source=excluded.source,
-			updated_at_ms=excluded.updated_at_ms, started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms`,
+			updated_at_ms=excluded.updated_at_ms, started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms,
+			commit_sha=excluded.commit_sha, commit_message=excluded.commit_message, commit_mode=excluded.commit_mode,
+			commit_error=excluded.commit_error, submitted_at_ms=excluded.submitted_at_ms`,
 		requirement.ID, requirement.Title, requirement.Description, requirement.Status, requirement.Priority,
 		requirement.Position, requirement.WorkspacePath, requirement.WorkspaceLabel, requirement.WorkspaceKind,
 		requirement.AssignedProvider, requirement.AssignedHarness, requirement.AssignedExecution,
@@ -311,7 +326,8 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 		requirement.Mode, parallel, string(steps),
 		requirement.RefinedAt, requirement.Progress, requirement.ProgressNote, requirement.SessionID,
 		requirement.TurnID, requirement.LoopCount, requirement.LastError,
-		requirement.Source, requirement.CreatedAt, requirement.UpdatedAt, requirement.StartedAt, requirement.CompletedAt)
+		requirement.Source, requirement.CreatedAt, requirement.UpdatedAt, requirement.StartedAt, requirement.CompletedAt,
+		requirement.CommitSHA, requirement.CommitMessage, requirement.CommitMode, requirement.CommitError, requirement.SubmittedAt)
 	return err
 }
 

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -375,11 +376,11 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	defer func() { cancel(); <-watchDone }()
 
 	if e := ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
-		return e
+		return bulkPhase("header-read", e)
 	}
 	raw, e := readTextFrame(ch)
 	if e != nil {
-		return e
+		return bulkPhase("header-read", e)
 	}
 	var h bulkHeader
 	if e = json.Unmarshal(raw, &h); e != nil {
@@ -393,18 +394,18 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	// Missing chunks request a body; known chunks return a bound receipt.
 	ack, e := r.preflight(ctx, k, h)
 	if e != nil {
-		return e
+		return bulkPhase("preflight", e)
 	}
 	if e = writeBulkReceipt(ch, ack); e != nil || !ack.Need {
-		return e
+		return bulkPhase("preflight-write", e)
 	}
 	length := min(bulkChunk, h.Total-h.Index*bulkChunk)
 	data := make([]byte, length)
-	if _, e = io.ReadFull(ch, data); e != nil {
-		return e
+	if e = readBulkPayload(ch, data); e != nil {
+		return bulkPhase("payload-read", e)
 	}
 	if sha256HexBytes(data) != h.ChunkSHA {
-		return ErrSyncSHAMismatch
+		return bulkPhase("payload-verify", ErrSyncSHAMismatch)
 	}
 	// The payload is already bounded and verified. Disk finalization can
 	// take longer than an ordinary chunk on a large or slow filesystem.
@@ -415,9 +416,9 @@ func (r *BulkReceiver) Receive(ctx context.Context, s *clipboard.Service, ch *nf
 	}
 	ack, e = r.store(finalize, s, k, h, data)
 	if e != nil {
-		return e
+		return bulkPhase("persist", e)
 	}
-	return writeBulkReceipt(ch, ack)
+	return bulkPhase("receipt-write", writeBulkReceipt(ch, ack))
 }
 func writeBulkReceipt(ch *nf.Channel, ack bulkReceipt) error {
 	raw, e := json.Marshal(ack)
@@ -466,7 +467,7 @@ func serveBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 			}
 			defer ch.Close()
 			if session {
-				_ = r.ReceiveSession(life, s, ch, func() bool {
+				e = r.ReceiveSession(life, s, ch, func() bool {
 					select {
 					case <-ch.Done():
 						return false
@@ -475,7 +476,11 @@ func serveBulkTCP(ctx context.Context, l net.Listener, m *nf.Manager, s *clipboa
 					}
 				})
 			} else {
-				_ = r.Receive(life, s, ch)
+				e = r.Receive(life, s, ch)
+			}
+			if e != nil && life.Err() == nil {
+				phase, reason := BulkFailureDetails(e)
+				log.Printf("fabric bulk receiver failure phase=%s reason=%s", phase, reason)
 			}
 		}()
 	}
@@ -803,7 +808,7 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 	var ack bulkReceipt
 	ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
 	if e != nil {
-		return ack, false, nf.IsPathUnavailable(e), fmt.Errorf("dial: %w", e)
+		return ack, false, nf.IsPathUnavailable(e), bulkPhase("dial", e)
 	}
 	defer ch.Close()
 	if ch.Epoch() != epoch {
@@ -819,14 +824,14 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
 	if e := ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
-		return ack, false, false, e
+		return ack, false, false, bulkPhase("header", e)
 	}
 	meta, e := json.Marshal(h)
 	if e != nil {
 		return ack, false, false, e
 	}
 	if e = writeTextFrame(ch, meta); e != nil {
-		return ack, false, false, e
+		return ack, false, false, bulkPhase("header", e)
 	}
 	read := func() (bulkReceipt, error) {
 		var a bulkReceipt
@@ -844,20 +849,20 @@ func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt,
 	}
 	ack, e = read()
 	if e != nil {
-		return ack, false, false, fmt.Errorf("preflight: %w", e)
+		return ack, false, false, bulkPhase("preflight", e)
 	}
 	if !ack.Need {
 		return ack, false, false, nil
 	}
-	if _, e = io.Copy(ch, bytes.NewReader(chunk)); e != nil {
-		return ack, true, false, fmt.Errorf("write payload: %w", e)
+	if e = writeBulkPayload(ch, chunk); e != nil {
+		return ack, true, false, bulkPhase("payload-write", e)
 	}
-	if e = ch.SetReadDeadline(time.Now().Add(bulkReceiptTimeout)); e != nil {
-		return ack, true, false, e
+	if e = ch.SetReadDeadline(time.Now().Add(bulkPayloadLimit + bulkReceiptTimeout)); e != nil {
+		return ack, true, false, bulkPhase("receipt", e)
 	}
 	ack, e = read()
 	if e != nil {
-		return ack, true, false, fmt.Errorf("receipt: %w", e)
+		return ack, true, false, bulkPhase("receipt", e)
 	}
 	if e == nil && ack.Need {
 		e = ErrSyncSHAMismatch

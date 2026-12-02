@@ -134,7 +134,7 @@ func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidat
 	if s.ch == nil {
 		ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
 		if e != nil {
-			return ack, false, nf.IsPathUnavailable(e), e
+			return ack, false, nf.IsPathUnavailable(e), bulkPhase("dial", e)
 		}
 		s.ch = ch
 		s.stop = context.AfterFunc(ctx, func() { ch.Close() })
@@ -154,10 +154,10 @@ func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidat
 		}
 	}
 	if e := s.ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
-		return ack, false, false, e
+		return ack, false, false, bulkPhase("session-frame", e)
 	}
 	if _, e := s.ch.Write([]byte{1}); e != nil {
-		return ack, false, false, e
+		return ack, false, false, bulkPhase("session-frame", e)
 	}
 	ack, sent, _, e := exchangeBulkChunk(s.ch, h, chunk)
 	if e == nil {
@@ -170,20 +170,20 @@ func (s *bulkStreamSession) finish(ctx context.Context) error {
 		return nil
 	}
 	if e := ctx.Err(); e != nil {
-		return e
+		return bulkPhase("session-finish", e)
 	}
 	if e := s.ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
-		return e
+		return bulkPhase("session-finish", e)
 	}
 	if _, e := s.ch.Write([]byte{0}); e != nil {
-		return e
+		return bulkPhase("session-finish", e)
 	}
 	var ack [1]byte
 	if _, e := io.ReadFull(s.ch, ack[:]); e != nil {
-		return e
+		return bulkPhase("session-finish", e)
 	}
 	if ack[0] != 0 {
-		return n.ErrService
+		return bulkPhase("session-finish", n.ErrService)
 	}
 	return nil
 }
@@ -210,11 +210,11 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 			return n.ErrEpoch
 		}
 		if e := ch.SetDeadline(time.Now().Add(bulkSessionIdle)); e != nil {
-			return e
+			return bulkPhase("session-frame", e)
 		}
 		var op [1]byte
 		if _, e := io.ReadFull(ch, op[:]); e != nil {
-			return e
+			return bulkPhase("session-frame", e)
 		}
 		if !valid() {
 			return n.ErrEpoch
@@ -222,7 +222,7 @@ func (r *BulkReceiver) ReceiveSession(ctx context.Context, s *clipboard.Service,
 		switch op[0] {
 		case 0:
 			_, e := ch.Write([]byte{0})
-			return e
+			return bulkPhase("session-finish", e)
 		case 1:
 			if chunks >= maxBulkSessionChunks {
 				return nf.ErrCapacity

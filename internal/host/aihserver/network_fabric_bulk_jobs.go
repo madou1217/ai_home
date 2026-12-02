@@ -16,17 +16,19 @@ const maxBulkJobs = 32
 const bulkJobTimeout = 15 * time.Minute
 
 type fabricBulkJobState struct {
-	ID         string          `json:"id"`
-	Target     n.NodeID        `json:"nodeId"`
-	ItemID     string          `json:"itemId"`
-	Schedule   cr.BulkSchedule `json:"schedule"`
-	State      string          `json:"state"`
-	StartedAt  time.Time       `json:"startedAt"`
-	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
-	Progress   cr.BulkProgress `json:"progress"`
-	Result     *cr.BulkResult  `json:"result,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Selection  *bulkSelection  `json:"selection,omitempty"`
+	ID            string          `json:"id"`
+	Target        n.NodeID        `json:"nodeId"`
+	ItemID        string          `json:"itemId"`
+	Schedule      cr.BulkSchedule `json:"schedule"`
+	State         string          `json:"state"`
+	StartedAt     time.Time       `json:"startedAt"`
+	FinishedAt    *time.Time      `json:"finishedAt,omitempty"`
+	Progress      cr.BulkProgress `json:"progress"`
+	Result        *cr.BulkResult  `json:"result,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	FailurePhase  string          `json:"failurePhase,omitempty"`
+	FailureReason string          `json:"failureReason,omitempty"`
+	Selection     *bulkSelection  `json:"selection,omitempty"`
 }
 type fabricBulkJob struct {
 	state  fabricBulkJobState
@@ -167,6 +169,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 		now := time.Now()
 		j.state.FinishedAt = &now
 		j.state.Result = &result
+		j.state.FailurePhase, j.state.FailureReason = cr.BulkFailureDetails(e)
 		switch {
 		case e == nil:
 			j.state.State = "received"

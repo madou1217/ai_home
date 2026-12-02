@@ -336,6 +336,7 @@ func (coordinator *Coordinator) executePlan(
 		coordinator.attempts,
 	)
 	supported := false
+	notRepresentable := false
 	// 先遍历所有路由寻找钉选账号；不能在第一个不属于该账号的 Provider
 	// 路由上提前放弃钉选，否则用户指定 Codex 也可能被交给 Claude。
 	plans := []RoutePlan{plan}
@@ -381,6 +382,11 @@ func (coordinator *Coordinator) executePlan(
 			}
 			if execution.admissionRejection != nil {
 				admissionRejection = execution.admissionRejection
+			}
+			if errors.Is(err, ErrRequestNotRepresentable) {
+				// 预检失败是候选级的客户端错误：不记账号失败，继续试其它协议候选。
+				notRepresentable = true
+				continue
 			}
 			if err != nil {
 				if finalizeErr := accountFailures.FinalizeFailure(ctx); finalizeErr != nil {
@@ -429,6 +435,9 @@ func (coordinator *Coordinator) executePlan(
 	}
 	if !supported {
 		return ErrUnsupportedRouteCapabilities
+	}
+	if notRepresentable && pendingFailure == nil {
+		return ErrRequestNotRepresentable
 	}
 	if err := accountFailures.FinalizeFailure(ctx); err != nil {
 		return fmt.Errorf("提交请求级上游失败状态失败: %w", err)
@@ -985,6 +994,33 @@ func (coordinator *Coordinator) newRecruitmentRequest(
 	), nil
 }
 
+// preflightCrossProtocol 在跨协议候选派发前做纯本地 encode 预检。
+//
+// 预检失败不记账号失败、不冷却、不占用准入名额；调用方会把候选跳过并继续
+// 其它协议路由。没有预检能力的 adapter 不能承接跨协议请求（fail closed）。
+func (coordinator *Coordinator) preflightCrossProtocol(
+	ctx context.Context,
+	invocation Invocation,
+	upstream UpstreamAdapter,
+) error {
+	native := nativeUpstreamProtocol(invocation.Request().ClientProtocol())
+	if native != "" && invocation.Route().ProtocolID() == native {
+		return nil
+	}
+	preflighter, ok := upstream.(RequestPreflighter)
+	if !ok {
+		return ErrRequestNotRepresentable
+	}
+	err := preflighter.Preflight(ctx, invocation)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrRequestNotRepresentable) {
+		return ErrRequestNotRepresentable
+	}
+	return fmt.Errorf("上游请求预检失败: %w", err)
+}
+
 // executeAttempt 执行单账号调用并返回尚未对客户端可见的可重试失败。
 //
 // 请求固定的插件代次有 gateway.attempt 贡献项时，真实尝试被包在该中间件里面（插件可以
@@ -1026,6 +1062,9 @@ func (coordinator *Coordinator) runUpstreamAttempt(
 	// 在途，若在复核前获取，账号上限为 1 时会把「自己」判成饱和而误拒。
 	invocation, err := coordinator.refreshAdmittedInvocationForAttempt(ctx, invocation, upstream)
 	if err != nil {
+		return outcome, err
+	}
+	if err := coordinator.preflightCrossProtocol(ctx, invocation, upstream); err != nil {
 		return outcome, err
 	}
 	lease, err := coordinator.acquireAttemptSlots(ctx, invocation)

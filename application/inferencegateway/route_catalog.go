@@ -267,6 +267,23 @@ func preferredUpstreamProtocol(
 	}
 }
 
+// nativeUpstreamProtocol 返回客户端协议真正原生对应的上游协议。
+//
+// 它与 preferredUpstreamProtocol 不同：后者是「优先尝试」策略，可能把 Chat 客户端
+// 优先导向 Codex Responses；预检必须按真正的原生身份判断，不能把策略当原生。
+func nativeUpstreamProtocol(
+	clientProtocol inference.ClientProtocolID,
+) inference.ProtocolID {
+	switch clientProtocol {
+	case inference.ClientProtocolOpenAIResponses:
+		return inference.ProtocolCodexResponses
+	case inference.ClientProtocolAnthropicMessages:
+		return inference.ProtocolClaudeMessages
+	default:
+		return ""
+	}
+}
+
 // addRules 按目录顺序收集当前模型可用的路由。
 func (collector *routeCollector) addRules(
 	rules []RouteRule,
@@ -279,12 +296,6 @@ func (collector *routeCollector) addRules(
 			return
 		}
 		if !rule.matches(model, protocolID, modelProviders) {
-			continue
-		}
-		// Canonical 请求只允许落到同协议上游：跨协议候选在 adapter 侧才报
-		// 「无法无损表达」，但请求已经打到了对方账号，既制造 503 又会触发上游风控。
-		// 没有同协议路由时直接 model_not_found，由调用方换模型/账号。
-		if collector.preferred != "" && rule.Route().ProtocolID() != collector.preferred {
 			continue
 		}
 		collector.matched = true

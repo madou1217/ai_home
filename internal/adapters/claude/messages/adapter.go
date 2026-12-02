@@ -172,38 +172,11 @@ func (adapter *Adapter) Execute(
 		observedAt.Year() > 9999 {
 		return inferencegateway.AttemptResult{}, ErrInvalidDependencies
 	}
-	auth, err := projectAuth(invocation.Credential())
+	auth, encoded, unsigned, err := adapter.encodeInvocation(ctx, invocation)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
 	}
 	effectiveModel := invocation.Route().EffectiveModel()
-	unsigned := inferencegateway.UnsignedDeepSeekThinking(ctx)
-	if unsigned {
-		endpoint, e := url.Parse(auth.endpoint)
-		if e != nil || auth.officialClient || endpoint.Hostname() == "" || endpoint.User != nil {
-			return inferencegateway.AttemptResult{}, ErrUnsupportedRequest
-		}
-		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
-		// No unsigned mode may weaken official Anthropic history validation.
-		if host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com") || host == "claude.ai" || strings.HasSuffix(host, ".claude.ai") || !strings.HasPrefix(strings.ToLower(effectiveModel), "deepseek-") {
-			return inferencegateway.AttemptResult{}, ErrUnsupportedRequest
-		}
-	}
-
-	// 强度对齐必须发生在编码之前：encodeReasoning 只认识 Anthropic 的档位词汇，
-	// 把 Codex 的 xhigh/ultra 交给它会在各条路径各夹一次、方向还可能相反。
-	// 强度档位按**线协议**而不是账号 Provider 对齐：codex 账号走厂商的 Anthropic
-	// 端点时，上游认识的是 Anthropic 的档位词汇。
-	aligned := adapter.aligner.Apply(invocation.Request(), inference.ProviderClaude, effectiveModel)
-	encoded, err := encodeRequest(
-		aligned,
-		effectiveModel,
-		auth.officialClient,
-		unsigned,
-	)
-	if err != nil {
-		return inferencegateway.AttemptResult{}, err
-	}
 	request, err := buildHTTPRequest(ctx, auth, encoded, adapter.versions.Current())
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
@@ -310,6 +283,60 @@ func (adapter *Adapter) Execute(
 }
 
 // validateInvocation 拒绝跨 Provider、跨协议或零值调用。
+// encodeInvocation 只做本地 auth 投影、强度对齐和请求编码，不建 HTTP 请求、
+// 不访问网络。Execute 与 Preflight 共用这条路径，保证预检结果和执行一致。
+func (adapter *Adapter) encodeInvocation(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) (authProfile, encodedRequest, bool, error) {
+	auth, err := projectAuth(invocation.Credential())
+	if err != nil {
+		return authProfile{}, encodedRequest{}, false, err
+	}
+	effectiveModel := invocation.Route().EffectiveModel()
+	unsigned := inferencegateway.UnsignedDeepSeekThinking(ctx)
+	if unsigned {
+		endpoint, e := url.Parse(auth.endpoint)
+		if e != nil || auth.officialClient || endpoint.Hostname() == "" || endpoint.User != nil {
+			return authProfile{}, encodedRequest{}, false, ErrUnsupportedRequest
+		}
+		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+		// No unsigned mode may weaken official Anthropic history validation.
+		if host == "anthropic.com" || strings.HasSuffix(host, ".anthropic.com") || host == "claude.ai" || strings.HasSuffix(host, ".claude.ai") || !strings.HasPrefix(strings.ToLower(effectiveModel), "deepseek-") {
+			return authProfile{}, encodedRequest{}, false, ErrUnsupportedRequest
+		}
+	}
+
+	// 强度对齐必须发生在编码之前：encodeReasoning 只认识 Anthropic 的档位词汇，
+	// 把 Codex 的 xhigh/ultra 交给它会在各条路径各夹一次、方向还可能相反。
+	// 强度档位按**线协议**而不是账号 Provider 对齐：codex 账号走厂商的 Anthropic
+	// 端点时，上游认识的是 Anthropic 的档位词汇。
+	aligned := adapter.aligner.Apply(invocation.Request(), inference.ProviderClaude, effectiveModel)
+	encoded, err := encodeRequest(
+		aligned,
+		effectiveModel,
+		auth.officialClient,
+		unsigned,
+	)
+	if err != nil {
+		return authProfile{}, encodedRequest{}, false, err
+	}
+	return auth, encoded, unsigned, nil
+}
+
+// Preflight 在跨协议派发前做纯本地编码预检。
+func (adapter *Adapter) Preflight(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) error {
+	noop := func(inference.StreamEvent) error { return nil }
+	if err := adapter.validateInvocation(ctx, invocation, noop); err != nil {
+		return err
+	}
+	_, _, _, err := adapter.encodeInvocation(ctx, invocation)
+	return err
+}
+
 func (adapter *Adapter) validateInvocation(
 	ctx context.Context,
 	invocation inferencegateway.Invocation,

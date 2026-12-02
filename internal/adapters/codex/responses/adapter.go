@@ -116,25 +116,11 @@ func (adapter *Adapter) Execute(
 		observedAt.Year() > 9999 {
 		return inferencegateway.AttemptResult{}, ErrInvalidDependencies
 	}
-	auth, err := projectAuth(invocation.Credential())
-	auth.clientVersion = adapter.versions.Current()
+	auth, payload, profile, err := adapter.encodeInvocation(ctx, invocation)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
 	}
 	effectiveModel := invocation.Route().EffectiveModel()
-	profile := requestProfileForModel(effectiveModel)
-	// 强度对齐在 profile 默认值之前：profile 只负责「请求没要求强度时给默认档」，
-	// 而用户显式要求的档位必须按目标模型阶梯映射，不能被 profile 的就地夹取改写。
-	aligned := adapter.aligner.Apply(invocation.Request(), invocation.Route().ProviderID(), effectiveModel)
-	payload, err := encodeRequest(
-		aligned,
-		effectiveModel,
-		auth.kind,
-		profile,
-	)
-	if err != nil {
-		return inferencegateway.AttemptResult{}, err
-	}
 	request, err := buildHTTPRequest(ctx, auth, payload, profile)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
@@ -224,6 +210,47 @@ func (adapter *Adapter) Execute(
 		}
 		return malformedAttempt()
 	}
+}
+
+// encodeInvocation 只做本地 auth 投影、强度对齐和请求编码，不建 HTTP 请求、
+// 不访问网络。Execute 与 Preflight 共用这条路径，保证预检结果和执行一致。
+func (adapter *Adapter) encodeInvocation(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) (authProjection, []byte, requestProfile, error) {
+	auth, err := projectAuth(invocation.Credential())
+	if err != nil {
+		return authProjection{}, nil, requestProfile{}, err
+	}
+	auth.clientVersion = adapter.versions.Current()
+	effectiveModel := invocation.Route().EffectiveModel()
+	profile := requestProfileForModel(effectiveModel)
+	// 强度对齐在 profile 默认值之前：profile 只负责「请求没要求强度时给默认档」，
+	// 而用户显式要求的档位必须按目标模型阶梯映射，不能被 profile 的就地夹取改写。
+	aligned := adapter.aligner.Apply(invocation.Request(), invocation.Route().ProviderID(), effectiveModel)
+	payload, err := encodeRequest(
+		aligned,
+		effectiveModel,
+		auth.kind,
+		profile,
+	)
+	if err != nil {
+		return authProjection{}, nil, requestProfile{}, err
+	}
+	return auth, payload, profile, nil
+}
+
+// Preflight 在跨协议派发前做纯本地编码预检。
+func (adapter *Adapter) Preflight(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) error {
+	noop := func(inference.StreamEvent) error { return nil }
+	if err := adapter.validateInvocation(ctx, invocation, noop); err != nil {
+		return err
+	}
+	_, _, _, err := adapter.encodeInvocation(ctx, invocation)
+	return err
 }
 
 // validateInvocation 拒绝跨 Provider、跨协议或零值调用。

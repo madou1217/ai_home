@@ -436,6 +436,14 @@ type UpstreamAdapter interface {
 	) (AttemptResult, error)
 }
 
+// RequestPreflighter 在跨协议派发前做纯本地 encode 预检。
+//
+// 预检必须无网络、无凭据副作用、无账号状态变更；失败返回
+// ErrRequestNotRepresentable 时调用方应跳过该候选并继续其它路由。
+type RequestPreflighter interface {
+	Preflight(ctx context.Context, invocation Invocation) error
+}
+
 // UpstreamRegistry 保存按真实线协议注册的不可变 Adapter 集合。
 type UpstreamRegistry struct {
 	adapters map[inference.ProtocolID]UpstreamAdapter

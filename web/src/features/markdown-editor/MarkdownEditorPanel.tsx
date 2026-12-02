@@ -107,6 +107,7 @@ function extractFenceCode(block: MarkdownBlock): string {
 function findFenceAtLine(lines: string[], target: number): { start: number; end: number } | null {
   let start = -1;
   let marker = '';
+  let markerLength = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (start < 0) {
@@ -114,13 +115,15 @@ function findFenceAtLine(lines: string[], target: number): { start: number; end:
       if (opening) {
         start = index;
         marker = opening[1][0];
+        markerLength = opening[1].length;
       }
       continue;
     }
-    if (new RegExp(`^\\s*${marker}{3,}\\s*$`).test(line)) {
+    if (new RegExp(`^\\s*${marker}{${markerLength},}\\s*$`).test(line)) {
       if (target >= start && target <= index) return { start, end: index };
       start = -1;
       marker = '';
+      markerLength = 0;
     }
   }
   return start >= 0 && target >= start ? { start, end: lines.length - 1 } : null;

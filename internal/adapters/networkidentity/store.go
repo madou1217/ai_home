@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS clipboard_key_commits (
  state INTEGER NOT NULL CHECK(state IN (1,2,3)),
  sealed_key BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS clipboard_exchange_history (
+ node_id TEXT NOT NULL,
+ exchange_id TEXT NOT NULL,
+ aborted_epoch INTEGER NOT NULL DEFAULT 0 CHECK(aborted_epoch>=0),
+ PRIMARY KEY(node_id,exchange_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS clipboard_exchange_history_migration (id INTEGER PRIMARY KEY CHECK(id=1));
 `
 
 const (
@@ -145,6 +152,10 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, err = db.ExecContext(ctx, schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}

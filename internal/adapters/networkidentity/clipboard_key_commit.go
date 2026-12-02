@@ -59,6 +59,9 @@ func readClipboardCommit(ctx context.Context, tx *sql.Tx, peer network.NodeID) (
 	if !validClipboardCommit(c) || !bytes.HasPrefix(sealed, []byte(clipboardCommitEnvelope)) || len(sealed) > 65536+len(clipboardCommitEnvelope) {
 		return c, ErrClipboardPeerKeyInvalid
 	}
+	if err = checkClipboardExchangeHistory(ctx, tx, peer, k.ExchangeID); err != nil {
+		return c, err
+	}
 	raw, e := unprotectKey(bytes.Clone(sealed[len(clipboardCommitEnvelope):]))
 	if e != nil {
 		return c, ErrClipboardPeerKeyInvalid

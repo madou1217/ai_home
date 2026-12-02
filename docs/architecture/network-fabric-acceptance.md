@@ -9,7 +9,7 @@
 | B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
-| C03 | 服务器同步加密与密钥归属 | exporter三平台54 PASS、独立持久密钥72核心PASS；候选协商19/暂存38 PASS；提交与激活门禁三平台129核心PASS、Mac并发/异常19 PASS；完整持久防重放、协调中止、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
+| C03 | 服务器同步加密与密钥归属 | exporter三平台54 PASS、持久密钥72核心PASS；候选19/暂存38 PASS；提交激活三平台129核心PASS、Mac异常19 PASS；持久ID历史及pre-prepare中止三平台99核心PASS、Mac补充21 PASS及前序119回归；备份回退保护、Prepared冲突恢复、跨物理主机、服务令牌、服务器无密钥同步、独立审查及生产迁移仍开放 |
 | D01 | 公网 HTTP/WS 拒绝且不发送凭据 | 真实隔离探针验证通过；Workspace enrollment 和连接 URL 拒绝非 loopback 明文，HTTP redirect 拒绝 |
 | D02 | WSS/受管隧道与实际远程工作区回归 | 隔离实机验收 PASS：本机 TLS/WSS 4 项，Mac/AWS 与 Mac/Windows 分别8项跨主机受管SSH内HTTPS/WSS，证书拒绝、64 KiB RemoteFS SHA256、会话重连及清理；生产部署未验 |
 | E01 | 网络插件可信签名、启用拒绝未签名 | 实际签名校验、未签名显式启用拒绝、可信制品完整性及篡改拒绝 PASS；WireGuard 0.1.3 已签名且 connector.py 与最新提交一致；旧制品签名发布与新宿主部署待完成 |
@@ -393,3 +393,14 @@ CommitClipboardKeyStage使用新的专用内层mTLS通道及方向exporter、exc
 三平台独立真实SQLite、回环TCP+mTLS，每平台43核心PASS，合计129；Mac SHA256 64851cb8abf1ae081c526018dc6834ee9bbc1e68af78f212b21e48724a5565b5，AWS ARM64 775ceeeb3a9839e59e64b01d00c96482edb23b0ca5b1f5953cdc2f582cb5e337，Windows AMD64 171257d251dd580066698f763b1ac7066661d86efea2d911d274a84ea45c49d5。AWS通过已有严格host key SSH，远端SHA与exit0验证、临时目录trap清理；Windows通过已有受管连接固定host key与回环短时上传，SHA校验通过、上传隧道关闭、exit0及远端目录清理确认（两个额外PASS不计入129）。含无确认拒绝、prepare fence、legacy bypass拒绝、真实关闭重开、单侧提交/回执丢失恢复、fresh channel旧证明拒绝、轮换、撤销/regrant、真实SQLite trigger故障原子回滚及journal篡改拒绝。Mac额外19 PASS（extra probe SHA256 cfc64f2cfed1157dbedebda9db55cdc08b32b71ded591644d40b8c566f8cda2c）：8并发promotion仅推进一次CAS、最终回执丢失不对称状态及重连、过期pending不解锁/覆盖。前序stage 38、proposal 19真实回归均PASS。相关Go Build/Vet及两平台交叉编译PASS。三台设备分别本地真实网络，不等于跨物理设备交换。证据.test-artifacts/network-bulk-tailnet-20261202/c03-commit/{commit-live.go,commit-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-stage.log,regression-proposal.log,build-vet.log,review.log}。无版本化测试用例、无生产DB或配置变动。
 
 Review resolution：Claude25独立审查45s超时，未获独立结论。限定self_review/plan_check例外仅用于未接入生产的C03基础层提交；核对事务、门禁、状态单调、重连幂等、旧API阻断、信任代次、真实故障回滚及三平台证据。独立安全审查仍是正式发布门禁，不以退出码或自审替代。
+
+
+## 2026-12-02：C03 persistent exchange replay ledger and explicit pre-prepare abort
+
+基线7bc19744。新增clipboard_exchange_history无secret账本及一次性事务迁移标记：仅补录升级时仍存在的active/stage/commit ID，不推测旧版本已覆盖的历史。每peer+exchange ID永久保留，撤销/重授、过期、轮换和中止不删除；每peer4096、全局65536容量，新ID超限fail closed，不自动淘汰。新stage/legacy active与ID预留在同一immediate事务，精确在位stage重试仍幂等；历史ID不得以新generation/epoch重新预留，active/stage/commit读取检查历史存在及未中止。迁移完成后缺失历史不自动补录。不提供恶意本机DB写入、完整备份回退、旧版降级或历史表删除后的抗回退保证；容量耗尽需后续受审生命周期策略，不能通过删除历史绕过。
+
+AbortClipboardKeyStage要求当前专用scope/local epoch及明确本地ID，原子写入aborted_epoch tombstone并删除对应stage；旧active及generation不变，已中止同epoch同ID幂等重试且不触碰新stage。允许过期stage显式退役。匹配prepared/committed/confirmed journal及同epoch未完成journal拒绝中止，绝不自动回滚/解锁。与Prepare同一writer事务互斥。runtime新专用mTLS通道，两端独立明确localID及expected peerID（可不同），各先本地持久中止，再交换固定34字节v1方向/phase/ID收据；TLS认证与完整性提供连接级防重放，无候选secret进入abort frame。远端消息不得选择本地中止目标；错误可能已经本地中止，重连重试相同IDs。恶意peer收据不证明磁盘；若一端prepared而另一端已中止，不能安全自动恢复旧key，需保留门禁并明确更新信任epoch/重配对；本轮不宣称完成任意故障分布式原子中止。无生产调用入口、listener、自动授权或修改旧同步。
+
+三平台各33核心PASS共99：Mac SHA256 118a8f6c812dc286c00d013d1b7e9610f4696455cd6d4207ea99cba6d749360b、AWS ARM64 722d018b2ee999ae8f3aae344857dd90d9495d58cbab452d0bcc378326762a45、Windows AMD64 88ac7d799c96765cf41ae32a4469501a3330f12c60f094d9f53c97e3f7ef122c；两远端制品SHA验证及exit0，AWS自有临时目录trap清理，Windows上传隧道关闭、临时目录清理确认（附加2 PASS不计99）。独立真实SQLite与TCP/mTLS、不同候选协调中止、单侧断线重启及重试、旧中止不删除新候选、旧代次ID重放与撤销重授拒绝、准备/确认阶段拒绝中止、后续提交/轮换、实际SQLite触发器故障原子回滚、一次升级补录、每peer容量门禁。Mac extra 21 PASS（SHA256 f6d3a779533c2a8eb4860c1d47163c5835dfc33392d44e27129d0f005fb715f4）：8次并发Prepare/Abort均Prepare先成功且Abort拒绝，保持读fence及journal；确认记录迁移、迁移后缺失history不自动重建、全局65536容量拒绝新ID；非双方向竞态覆盖。Mac前序commit43、extra19、stage38、proposal19回归均通过，共119。核心99+补充21+回归119=239 PASS（非239个独立安全性质）。三平台独立回环实际运行，不等于物理跨主机协议互联。Go Build/Vet、Linux/Windows交叉构建通过。证据.test-artifacts/network-bulk-tailnet-20261202/c03-history-abort/{history-live.go,history-extra.go,mac-live.log,aws-live.log,windows-live.log,extra-live.log,regression-commit-live.log,regression-commit-extra.log,regression-stage-live.log,regression-proposal-live.log,build-vet-final.log,review.log}。无版本化测试用例、生产DB及配置变更。
+
+Review resolution：Claude25 deepseek-v4.1-flash独立审查45秒超时，无独立结论；限定self_review/plan_check例外，仅未接入生产的账本和pre-prepare中止基础层，复核原子预留/删除、单次迁移、容量fail closed、旧ID不复用、当前scope/epoch、Prepared不可回滚、真实故障和三平台证据。独立安全审查、跨物理主机、备份回退防护、服务令牌、服务器不持密钥同步、生产迁移仍为发布门禁。

@@ -80,6 +80,9 @@ func readClipboardStage(ctx context.Context, tx *sql.Tx, peer network.NodeID) (k
 	if !validClipboardStage(k) {
 		return k, ErrClipboardPeerKeyInvalid
 	}
+	if err = checkClipboardExchangeHistory(ctx, tx, peer, k.ExchangeID); err != nil {
+		return k, err
+	}
 	err = openClipboardStage(&k, sealed)
 	return k, err
 }
@@ -166,6 +169,9 @@ func (s *Store) StageClipboardPeerKey(ctx context.Context, k network.ClipboardKe
 			return ErrClipboardKeyStageConflict
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err = reserveClipboardExchange(ctx, tx, k.Peer, k.ExchangeID); err != nil {
 		return err
 	}
 	return writeClipboardStage(ctx, tx, k)

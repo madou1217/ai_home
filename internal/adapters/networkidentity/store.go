@@ -42,6 +42,17 @@ CREATE TABLE IF NOT EXISTS clipboard_peer_keys (
  expires_at INTEGER NOT NULL,
  sealed_key BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS clipboard_key_stages (
+ node_id TEXT PRIMARY KEY,
+ local_epoch INTEGER NOT NULL CHECK(local_epoch>0),
+ peer_epoch INTEGER NOT NULL CHECK(peer_epoch>0),
+ local_generation INTEGER NOT NULL CHECK(local_generation>0),
+ peer_generation INTEGER NOT NULL CHECK(peer_generation>0),
+ exchange_id TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ peer_confirmed INTEGER NOT NULL CHECK(peer_confirmed IN (0,1)),
+ sealed_key BLOB NOT NULL
+);
 `
 
 const (

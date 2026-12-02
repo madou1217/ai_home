@@ -98,7 +98,8 @@ func managedEntries(spec Spec) []entry {
 		{"wire_api", strconv.Quote(wireAPI)},
 		{"env_key", strconv.Quote(spec.EnvKey)},
 		{"request_max_retries", "0"},
-		{"stream_max_retries", "0"},
+		// 已提交正文的流无法由网关换号重放，保留少量客户端重试承接上游瞬断。
+		{"stream_max_retries", "2"},
 	}
 }
 

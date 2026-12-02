@@ -26,7 +26,7 @@ func TestPatchCreatesManagedKeysOnEmptyFile(t *testing.T) {
 		"wire_api = \"responses\"\n" +
 		"env_key = \"OPENAI_API_KEY\"\n" +
 		"request_max_retries = 0\n" +
-		"stream_max_retries = 0\n"
+		"stream_max_retries = 2\n"
 	if patched != want {
 		t.Fatalf("unexpected output:\n%s", patched)
 	}

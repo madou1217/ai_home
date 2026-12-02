@@ -60,8 +60,10 @@ func (strategy *GatewayStrategy) Build(
 	arguments = append(arguments,
 		managedProviderArguments(endpoint.BaseURL()+"/v1", auth)...)
 	arguments = append(arguments,
+		// 非流式请求重试由网关换号负责；流式在交付正文后无法由网关无损重放，
+		// 只保留少量客户端重试，避免一次上游断流就丢掉整轮。
 		"-c", fmt.Sprintf("model_providers.%s.request_max_retries=0", apiProviderKey),
-		"-c", fmt.Sprintf("model_providers.%s.stream_max_retries=0", apiProviderKey),
+		"-c", fmt.Sprintf("model_providers.%s.stream_max_retries=2", apiProviderKey),
 	)
 	if accountRef, pinned := target.PinnedAccount(); pinned {
 		// AccountRef 是公开稳定哈希，不是凭据。与 Node buildCodexProviderArgs

@@ -10,6 +10,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
+	"golang.org/x/crypto/ssh"
 )
 
 var (
@@ -28,8 +29,10 @@ var (
 type ResolverOptions struct {
 	// Connections 是 ssh_connections 的原始 JSON 数组；空值表示没有连接。
 	Connections []byte
-	// KnownHosts 是 "host:port" -> SHA256 指纹；键会按小写归一，空值忽略。
+	// KnownHosts 是 "host:port" -> SHA256 指纹；非 nil 快照只允许已保存指纹。
 	KnownHosts map[string]string
+	// HostKeyCallback is the live trust policy; it takes precedence over the legacy snapshot.
+	HostKeyCallback ssh.HostKeyCallback
 	// HomeDir 用于 ~ 展开与身份文件定位；空值交给 sshremote 取当前用户家目录。
 	HomeDir string
 	// DialTimeout <= 0 时使用 sshremote.DefaultTimeout。
@@ -39,10 +42,11 @@ type ResolverOptions struct {
 // Resolver 把已保存的 SSH 记录解析成可拨号的 sshremote.Config。
 // 构造完成后只读，可并发使用；凭据只保留在内存中，不落盘。
 type Resolver struct {
-	byID    map[string]map[string]any
-	known   map[string]string
-	homeDir string
-	timeout time.Duration
+	byID          map[string]map[string]any
+	known         map[string]string
+	hostKeyPolicy ssh.HostKeyCallback
+	homeDir       string
+	timeout       time.Duration
 }
 
 // NewResolver 解析 ssh_connections 原文并按 ID 建立索引。
@@ -63,16 +67,19 @@ func NewResolver(options ResolverOptions) (*Resolver, error) {
 			}
 		}
 	}
-	known := make(map[string]string, len(options.KnownHosts))
+	var known map[string]string
+	if options.KnownHosts != nil {
+		known = make(map[string]string, len(options.KnownHosts))
+	}
 	for key, value := range options.KnownHosts {
-		key = strings.ToLower(strings.TrimSpace(key))
+		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		if key == "" || value == "" {
+		if key == "" {
 			continue
 		}
 		known[key] = value
 	}
-	return &Resolver{byID: byID, known: known, homeDir: options.HomeDir, timeout: options.DialTimeout}, nil
+	return &Resolver{byID: byID, known: known, hostKeyPolicy: options.HostKeyCallback, homeDir: options.HomeDir, timeout: options.DialTimeout}, nil
 }
 
 // Record 返回指定连接 ID 的原始记录，作为只读视图使用。
@@ -101,6 +108,9 @@ func (resolver *Resolver) Config(connectionID string) (sshremote.Config, error) 
 	config, err := sshtunnel.ConfigFromRecord(record, resolver.byID, resolver.homeDir)
 	if err != nil {
 		return sshremote.Config{}, err
+	}
+	if resolver.hostKeyPolicy != nil {
+		return sshremote.WithHostKeyPolicy(config, resolver.hostKeyPolicy), nil
 	}
 	return sshtunnel.ApplyHostKeys(config, resolver.known), nil
 }

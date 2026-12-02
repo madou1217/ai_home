@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"github.com/madou1217/ai_home/internal/adapters/sshtrust"
 	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
 )
 
@@ -31,9 +31,9 @@ func loadSSHResolver(ctx context.Context, runtime commandRuntime) (*proxytranspo
 		return nil, errors.New("无法解析本机用户目录")
 	}
 	return proxytransport.NewResolver(proxytransport.ResolverOptions{
-		Connections: []byte(raw),
-		KnownHosts:  readSSHKnownHosts(ctx, databasePath),
-		HomeDir:     hostHome,
+		Connections:     []byte(raw),
+		HostKeyCallback: sshtrust.AppStateHostKeyCallback(home, hostHome),
+		HomeDir:         hostHome,
 	})
 }
 
@@ -77,24 +77,4 @@ func openSSHTransport(ctx context.Context, runtime commandRuntime, connectionID,
 		RemoteAddress: remoteAddress,
 		ListenAddress: listenAddress,
 	})
-}
-
-func readSSHKnownHosts(ctx context.Context, databasePath string) map[string]string {
-	records := map[string]string{}
-	raw, found, err := appstate.ReadKV(ctx, databasePath, "ssh_known_hosts")
-	if err != nil || !found {
-		return records
-	}
-	var stored map[string]struct {
-		Fingerprint string `json:"fingerprint"`
-	}
-	if json.Unmarshal([]byte(raw), &stored) != nil {
-		return records
-	}
-	for id, record := range stored {
-		if value := strings.TrimSpace(record.Fingerprint); value != "" {
-			records[strings.ToLower(id)] = value
-		}
-	}
-	return records
 }

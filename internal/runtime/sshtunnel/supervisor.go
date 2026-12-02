@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"golang.org/x/crypto/ssh"
 )
 
 var backoff = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second, 60 * time.Second}
@@ -54,10 +55,11 @@ type Opener func(context.Context, sshremote.Config, int, int) (Tunnel, error)
 
 // Supervisor 按 connectionId 维护隧道集合。
 type Supervisor struct {
-	homeDir  string
-	hostKeys map[string]string
-	opener   Opener
-	now      func() time.Time
+	homeDir       string
+	hostKeys      map[string]string
+	hostKeyPolicy ssh.HostKeyCallback
+	opener        Opener
+	now           func() time.Time
 
 	mutex    sync.Mutex
 	entries  map[string]*entry
@@ -94,9 +96,16 @@ func NewWithOpener(homeDir string, opener Opener) *Supervisor {
 }
 
 // NewWithHostKeys 注入 app-state ssh_known_hosts 的指纹（host:port → SHA256）；
-// 未知主机仍按 TOFU 放行，指纹不一致拒绝。
+// 非 nil 快照拒绝未知主机；持久化 TOFU 使用 NewWithHostKeyPolicy。
 func NewWithHostKeys(homeDir string, hostKeys map[string]string, opener Opener) *Supervisor {
 	return &Supervisor{homeDir: homeDir, hostKeys: hostKeys, opener: opener, now: time.Now, entries: make(map[string]*entry), watchers: make(map[chan struct{}]struct{})}
+}
+
+// NewWithHostKeyPolicy verifies the current durable policy on every handshake.
+func NewWithHostKeyPolicy(homeDir string, policy ssh.HostKeyCallback, opener Opener) *Supervisor {
+	s := NewWithOpener(homeDir, opener)
+	s.hostKeyPolicy = policy
+	return s
 }
 
 // Reconcile 从 ssh_connections 原文解析并应用；不阻塞等待连接建立。
@@ -187,7 +196,10 @@ func (supervisor *Supervisor) connect(id string, entry *entry) {
 	entry.cancel = cancel
 	supervisor.mutex.Unlock()
 
-	config := ApplyHostKeys(spec.Config, supervisor.hostKeys)
+	config := sshremote.WithHostKeyPolicy(spec.Config, supervisor.hostKeyPolicy)
+	if supervisor.hostKeyPolicy == nil {
+		config = ApplyHostKeys(config, supervisor.hostKeys)
+	}
 	tunnel, err := supervisor.opener(ctx, config, spec.RemotePort, spec.LocalPort)
 	supervisor.mutex.Lock()
 	if entry.stopped || supervisor.closed || entry.generation != generation {

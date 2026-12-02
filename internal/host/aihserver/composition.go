@@ -3,7 +3,6 @@ package aihserver
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/madou1217/ai_home/application/accountoutcomes"
@@ -49,6 +48,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/modelmetadata/aliasdisplay"
 	modelsdevpricing "github.com/madou1217/ai_home/internal/adapters/modelpricing/modelsdev"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
+	"github.com/madou1217/ai_home/internal/adapters/sshtrust"
 	"github.com/madou1217/ai_home/internal/adapters/upstreamfailure/configured"
 	"github.com/madou1217/ai_home/internal/adapters/usagepricing"
 	"github.com/madou1217/ai_home/internal/host/inferenceruntime"
@@ -836,22 +836,9 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	if startupContext == nil {
 		startupContext = context.Background()
 	}
-	appStateDatabasePath, _ := appstate.DatabasePath(aiHomeDir)
-	knownHostKeys := make(map[string]string)
-	if raw, found, readErr := appstate.ReadKV(startupContext, appStateDatabasePath, "ssh_known_hosts"); readErr == nil && found {
-		var records map[string]struct {
-			Fingerprint string `json:"fingerprint"`
-		}
-		if json.Unmarshal([]byte(raw), &records) == nil {
-			for id, record := range records {
-				if strings.TrimSpace(record.Fingerprint) != "" {
-					knownHostKeys[strings.ToLower(id)] = record.Fingerprint
-				}
-			}
-		}
-	}
-	sshProxySupervisor := sshproxy.New(aiHomeDir, dependencies.HostHomeDir, knownHostKeys)
-	sshTunnelSupervisor := sshtunnel.NewWithHostKeys(dependencies.HostHomeDir, knownHostKeys, func(ctx context.Context, config sshremote.Config, remotePort, localPort int) (sshtunnel.Tunnel, error) {
+	sshHostKeyPolicy := sshtrust.AppStateHostKeyCallback(aiHomeDir, dependencies.HostHomeDir)
+	sshProxySupervisor := sshproxy.NewWithHostKeyPolicy(aiHomeDir, dependencies.HostHomeDir, sshHostKeyPolicy)
+	sshTunnelSupervisor := sshtunnel.NewWithHostKeyPolicy(dependencies.HostHomeDir, sshHostKeyPolicy, func(ctx context.Context, config sshremote.Config, remotePort, localPort int) (sshtunnel.Tunnel, error) {
 		return sshremote.OpenReverseTunnel(ctx, config, remotePort, localPort)
 	})
 	if sshSource, sourceErr := webuisshapi.OpenSource(dependencies.AIHomeDir); sourceErr == nil {

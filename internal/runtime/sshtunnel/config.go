@@ -1,6 +1,7 @@
 package sshtunnel
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -10,25 +11,22 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/madou1217/ai_home/internal/adapters/sshhost"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 )
 
-// ApplyHostKeys 保留 app-state 指纹校验与所有跳板的算法顺序。
+// ApplyHostKeys applies an explicitly supplied legacy pin snapshot. Unknown hosts
+// fail closed because this path cannot persist new trust. A nil snapshot leaves
+// the standalone OpenSSH policy intact.
 func ApplyHostKeys(config sshremote.Config, known map[string]string) sshremote.Config {
 	if known == nil {
 		return config
 	}
-	config.HostKeyCallback = hostKeyCallback(config.Host, config.Port, known)
-	// app-state 的存量指纹按 Node/ssh2 的 ED25519 优先口径记录；固定顺序避免
-	// 服务端同时提供 ECDSA 时 Go 选了另一把 key 导致“指纹变了”的假告警。
-	config.HostKeyAlgorithms = []string{
-		ssh.KeyAlgoED25519,
-		ssh.KeyAlgoRSASHA512,
-		ssh.KeyAlgoRSASHA256,
-		ssh.KeyAlgoRSA,
-		ssh.KeyAlgoECDSA256,
-		ssh.KeyAlgoECDSA384,
-		ssh.KeyAlgoECDSA521,
+	if config.HostKeyCallback == nil {
+		config.HostKeyCallback = hostKeyCallback(config.Host, config.Port, known)
+		if len(config.HostKeyAlgorithms) == 0 {
+			config.HostKeyAlgorithms = sshremote.PreferredHostKeyAlgorithms()
+		}
 	}
 	if config.Jump != nil {
 		jump := ApplyHostKeys(*config.Jump, known)
@@ -41,15 +39,22 @@ func hostKeyCallback(host string, port int, known map[string]string) ssh.HostKey
 	if port == 0 {
 		port = 22
 	}
-	id := strings.ToLower(strings.TrimSpace(host)) + ":" + strconv.Itoa(port)
-	expected := strings.TrimSpace(known[id])
+	id := sshhost.HostID(host, port)
+	legacyID := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]")) + ":" + strconv.Itoa(port)
 	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		if expected == "" {
-			return nil
-		}
 		actual := ssh.FingerprintSHA256(key)
-		if actual != expected {
-			return fmt.Errorf("远端 %s 主机指纹变了（expected %s actual %s）", id, expected, actual)
+		matched := false
+		for storedID, expected := range known {
+			if !strings.EqualFold(storedID, id) && !strings.EqualFold(storedID, legacyID) {
+				continue
+			}
+			matched = true
+			if subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) != 1 {
+				return fmt.Errorf("%w: %s", sshhost.ErrHostKeyMismatch, id)
+			}
+		}
+		if !matched {
+			return fmt.Errorf("%w: no saved host key for %s", sshhost.ErrHostKeyMismatch, id)
 		}
 		return nil
 	}

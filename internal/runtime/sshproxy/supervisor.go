@@ -15,6 +15,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
 	"github.com/madou1217/ai_home/internal/runtime/managedproxy"
+	"golang.org/x/crypto/ssh"
 )
 
 type Candidate struct {
@@ -47,17 +48,25 @@ type outlet struct {
 	sockets  map[net.Conn]bool
 }
 type Supervisor struct {
-	home, aiHome string
-	known        map[string]string
-	mu           sync.Mutex
-	entries      map[string]*outlet
-	closed       bool
-	publishMu    sync.Mutex
-	closeHooks   []func()
+	home, aiHome  string
+	known         map[string]string
+	hostKeyPolicy ssh.HostKeyCallback
+	mu            sync.Mutex
+	entries       map[string]*outlet
+	closed        bool
+	publishMu     sync.Mutex
+	closeHooks    []func()
 }
 
 func New(aiHome, home string, known map[string]string) *Supervisor {
 	return &Supervisor{home: home, aiHome: aiHome, known: known, entries: map[string]*outlet{}}
+}
+
+// NewWithHostKeyPolicy verifies the current durable policy on every handshake.
+func NewWithHostKeyPolicy(aiHome, home string, policy ssh.HostKeyCallback) *Supervisor {
+	s := New(aiHome, home, nil)
+	s.hostKeyPolicy = policy
+	return s
 }
 
 func (s *Supervisor) Reconcile(raw []byte) error {
@@ -67,6 +76,7 @@ func (s *Supervisor) Reconcile(raw []byte) error {
 	}
 	wanted := map[string]spec{}
 	for _, item := range items {
+		item.Config = sshremote.WithHostKeyPolicy(item.Config, s.hostKeyPolicy)
 		wanted[item.ID] = item
 	}
 	s.mu.Lock()

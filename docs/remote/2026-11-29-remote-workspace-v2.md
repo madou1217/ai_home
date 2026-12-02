@@ -3533,3 +3533,41 @@ remain required on their respective hosts.
 Evidence logs and build hashes are retained locally under
 `.test-artifacts/remote-runner-lifecycle-20261202/final-review/`. No production
 service was deployed and no Windows/Linux/WSL2 runtime acceptance is claimed.
+
+### 2026-12-02 — current managed Mac authority / AWS FUSE acceptance
+
+Source baseline 4d354dcd2edaddb229778ee684629734a05e0f79. The native runner
+and SSH proxy closure was integrated into main and pushed. The separate
+Mac authority and AWS ARM64 Hub acceptance binaries were rebuilt from
+that baseline. The test used the existing authenticated SSH connection
+with strict host-key checking and an isolated temporary workspace,
+enrollment, Hub database and execution state. No production service or
+provider account was changed.
+
+The first run reached live authority admission and mandatory mount lease
+negotiation, but AppArmor denied a mount under /var/tmp. Kernel audit
+identified failed mntpnt match for the fusermount3 profile. The same
+isolated acceptance was rerun using /tmp, an existing explicitly allowed
+mount location. AppArmor, mount flags, permissions and authority checks
+were unchanged; no elevated execution or policy exception was used.
+
+Second run: 10 PASS, both completion markers, exit 0, 97.32 seconds.
+AWS mounted the Mac root with the managed native workspace API and
+read Mac-only bytes. Exclusive create, write, sync and close were
+independently verified against Mac APFS. A Mac-side edit generated a
+Darwin native watch delivery acknowledged on AWS; AWS read the new
+bytes. A structured terminal launched uname -s on the Mac and returned
+Darwin with exit 0. The Hub disconnected the connector; a new
+authenticated session retained the same connector identity. The
+existing FUSE mount recovered reads and admitted a new write that the
+Mac independently verified. No mirror or fallback filesystem was used.
+
+Evidence (local, ignored): .test-artifacts/native-runner-closure-20261202/
+cross-machine/live.log and live-apparmor-denied.log, hub.go and mac.go.
+Standalone real-machine acceptance programs are not committed test cases.
+Scoped self_review: matched the ten PASS lines and both completion
+markers, confirmed exit 0 and checked the code baseline. Independent
+reviewer unavailable. No claim of a native AGY/Claude/Codex provider
+inference run, full Linux inotify fidelity, hostile-code sandboxing,
+WSL guest supervisor fault-injection, desktop VM validation, soak or
+comparative performance acceptance. Those remain separate runtime gates.

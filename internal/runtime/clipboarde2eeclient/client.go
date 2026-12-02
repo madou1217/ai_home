@@ -70,7 +70,7 @@ var ErrTransport = errors.New("clipboard_e2ee_transport_failed")
 // cannot treat a bad pinned issuer or invalid certificate as an outage.
 // Do not return raw URL, response body or credentials.
 func transportError(err error) error {
-	for _, known := range []error{network.ErrIdentity, network.ErrEncryption, network.ErrTrust, network.ErrRevoked, network.ErrService, network.ErrEpoch, network.ErrUnsafeEndpoint, network.ErrClipboardServiceToken, network.ErrEgress, network.ErrPathMode, network.ErrPath, network.ErrEvidence, context.Canceled, context.DeadlineExceeded} {
+	for _, known := range []error{network.ErrIdentity, network.ErrEncryption, network.ErrTrust, network.ErrRevoked, network.ErrService, network.ErrEpoch, network.ErrUnsafeEndpoint, network.ErrClipboardServiceToken, network.ErrEgress, network.ErrPathMode, network.ErrPath, network.ErrEvidence, wire.ErrEnvelope, wire.ErrOutboxLease, wire.ErrOutboxConflict, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, known) {
 			return known
 		}
@@ -82,7 +82,7 @@ func transportError(err error) error {
 	return ErrTransport
 }
 
-func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64) error {
+func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64, expectedEpoch uint64, preflight func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	ch, e := c.dial(ctx, c.issuer)
@@ -97,6 +97,9 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 		return network.ErrIdentity
 	}
 	epoch := ch.Epoch()
+	if expectedEpoch != 0 && epoch != expectedEpoch {
+		return network.ErrEpoch
+	}
 	token, expires, e := ch.RequestClipboardServiceToken(ctx, op)
 	if e != nil {
 		var nerr net.Error
@@ -124,7 +127,13 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 			if e != nil || id != c.issuer {
 				return network.ErrIdentity
 			}
-			return c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch)
+			if err := c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); err != nil {
+				return err
+			}
+			if preflight != nil {
+				return preflight(ctx)
+			}
+			return nil
 		}}
 	transport := &http.Transport{TLSClientConfig: tc, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
 	defer transport.CloseIdleConnections()
@@ -145,6 +154,11 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 		req.Header.Set("Content-Type", "application/json")
 	} else {
 		req.Header.Set(wire.CursorHeader, strconv.FormatInt(after, 10))
+	}
+	if preflight != nil {
+		if e = preflight(ctx); e != nil {
+			return e
+		}
 	}
 	resp, e := httpClient.Do(req)
 	if e != nil {
@@ -191,7 +205,7 @@ func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
 		return 0, wire.ErrEnvelope
 	}
 	var receipt wire.PushReceipt
-	if err = c.request(ctx, network.ClipboardSyncPush, raw, 0, &receipt, nil); err != nil {
+	if err = c.request(ctx, network.ClipboardSyncPush, raw, 0, &receipt, nil, 0, nil); err != nil {
 		return 0, err
 	}
 	if receipt.Cursor <= 0 {
@@ -214,7 +228,7 @@ func (c *Client) PullWithEpoch(ctx context.Context, after int64) ([]wire.Item, u
 	}
 	var page wire.PullPage
 	var epoch uint64
-	if err := c.request(ctx, network.ClipboardSyncPull, nil, after, &page, &epoch); err != nil {
+	if err := c.request(ctx, network.ClipboardSyncPull, nil, after, &page, &epoch, 0, nil); err != nil {
 		return nil, 0, err
 	}
 	if page.Items == nil || len(page.Items) > wire.MaxPageItems {

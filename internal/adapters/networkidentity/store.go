@@ -95,6 +95,24 @@ CREATE TABLE IF NOT EXISTS clipboard_inbox_receipts (
  PRIMARY KEY(sender,message_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS clipboard_inbox_expiry ON clipboard_inbox_receipts(expires_at);
+CREATE TABLE IF NOT EXISTS clipboard_outbox (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ issuer TEXT NOT NULL,
+ message_id TEXT NOT NULL,
+ issuer_epoch INTEGER NOT NULL CHECK(issuer_epoch>0),
+ expires_at INTEGER NOT NULL,
+ digest BLOB NOT NULL CHECK(length(digest)=32),
+ envelope BLOB,
+ state TEXT NOT NULL CHECK(state IN ('pending','accepted','blocked','expired','retired')),
+ attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0 AND attempts<=8),
+ next_attempt INTEGER NOT NULL DEFAULT 0,
+ cursor INTEGER NOT NULL DEFAULT 0,
+ reason TEXT NOT NULL DEFAULT '',
+ lease TEXT NOT NULL DEFAULT '',
+ lease_until INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(issuer,message_id)
+);
+CREATE INDEX IF NOT EXISTS clipboard_outbox_head ON clipboard_outbox(issuer,state,seq);
 CREATE TABLE IF NOT EXISTS clipboard_inbox_cursors (
  issuer TEXT PRIMARY KEY,
  cursor INTEGER NOT NULL CHECK(cursor>0),

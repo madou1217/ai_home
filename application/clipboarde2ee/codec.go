@@ -178,6 +178,23 @@ func VerifyInboxEnvelope(ctx context.Context, local network.NodeID, k network.Cl
 	return err
 }
 
+// VerifyOutboxEnvelope validates the sender direction against a confirmed
+// local key inside the caller's durable trust/key transaction.
+func VerifyOutboxEnvelope(ctx context.Context, local network.NodeID, k network.ClipboardKeyStage, e wire.Envelope) error {
+	defer clear(k.Secret[:])
+	if e.Header.Sender != local || e.Header.Recipient != k.Peer {
+		return wire.ErrEnvelope
+	}
+	// Express the same authenticated header in recipient orientation.
+	recipient := k.Peer
+	k.Peer = local
+	k.LocalEpoch, k.PeerEpoch = k.PeerEpoch, k.LocalEpoch
+	k.LocalGeneration, k.PeerGeneration = k.PeerGeneration, k.LocalGeneration
+	plaintext, err := openWithConfirmedKey(ctx, recipient, k, e)
+	defer clear(plaintext)
+	return err
+}
+
 func openWithConfirmedKey(ctx context.Context, local network.NodeID, k network.ClipboardKeyStage, e wire.Envelope) (plaintext []byte, err error) {
 	defer clear(k.Secret[:])
 	defer func() {

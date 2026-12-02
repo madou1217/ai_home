@@ -88,13 +88,20 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	if e != nil {
 		return none, e
 	}
+	// Until admission succeeds the request owns the pool. Every early
+	// rejection (including epoch, shutdown and capacity) releases it.
+	admitted := false
+	defer func() {
+		if !admitted {
+			pool.Close()
+		}
+	}()
 	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
 	if e != nil {
 		return none, e
 	}
 	if schedule == cr.BulkScheduleWeighted {
 		if e := cr.ValidateWeightedBulkPaths(paths); e != nil {
-			pool.Close()
 			return none, e
 		}
 	}
@@ -102,7 +109,6 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	revision := f.bulkHistory.generation()
 	paths, schedule, selection, e := f.chooseBulkPath(paths, epoch, schedule)
 	if e != nil {
-		pool.Close()
 		return none, e
 	}
 	// Admission is atomic with Fabric shutdown. A job is owned by the runtime,
@@ -138,6 +144,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	j := &fabricBulkJob{state: fabricBulkJobState{ID: uuid.NewString(), Target: paths[0].Target, ItemID: itemID, Schedule: requestedSchedule, Selection: selection, State: "preparing", StartedAt: time.Now()}, cancel: cancel}
 	p.bulkJobs[j.state.ID] = j
 	p.wg.Add(1)
+	admitted = true
 	go func() {
 		defer p.wg.Done()
 		defer cancel()

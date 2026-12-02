@@ -256,8 +256,8 @@ func snapshotPTY(ctx context.Context, s PTYExecutionSpec, fingerprint string) (P
 		}
 	case "exited", "interrupted", "timed_out", "failed":
 		if out.RecoveryProof != "" {
-			validProof := out.RecoveryProof == "kernel-restarted" || out.RecoveryProof == "never-dispatched" || out.RecoveryProof == "launcher-retired"
-			if !validProof || (out.NoLaunch && (out.State != "interrupted" || out.RecoveryProof == "launcher-retired")) ||
+			validProof := out.RecoveryProof == "kernel-restarted" || out.RecoveryProof == "never-dispatched" || out.RecoveryProof == "launcher-retired" || out.RecoveryProof == "sandbox-not-admitted"
+			if !validProof || (out.NoLaunch && (out.State != "interrupted" || (out.RecoveryProof == "launcher-retired" || out.RecoveryProof == "sandbox-not-admitted"))) ||
 				(!out.NoLaunch && (out.State != "failed" || out.OutputComplete || out.RecoveryProof == "never-dispatched")) {
 				return PTYSnapshot{}, ErrInvalidOutput
 			}

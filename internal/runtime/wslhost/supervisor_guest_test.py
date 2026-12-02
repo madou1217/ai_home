@@ -126,18 +126,40 @@ class SupervisorRecoveryTests(unittest.TestCase):
             process.kill()
             process.wait(timeout=5)
 
-    def test_retired_launcher_without_namespace_witness_is_recoverable(self):
+    def test_old_v4_retired_launcher_without_namespace_witness_remains_unresolved(self):
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], close_fds=True)
         self.launch_record(process)
         process.kill()
         process.wait(timeout=5)
         guest.recovery_status(self.job, self.fingerprint)
-        status = self.status()
-        self.assertTrue(status["confirmed"])
-        self.assertEqual(status["state"], "failed")
-        self.assertTrue(status["truncated"])
+        self.assertFalse(self.status()["confirmed"])
+
+    def test_gated_launch_without_witness_requires_retired_sandbox_lock(self):
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], close_fds=True)
+        directory, guard = guest.prepare_command_gate(self.job)
+        try:
+            ticks = guest.start_ticks(process.pid)
+            guest.atomic_json(self.job, "launch-intent.json", {
+                "version": 1, "fingerprint": self.fingerprint,
+                "launcher_pid": process.pid, "launcher_ticks": ticks,
+                **guest.kernel_epoch(), **guest.gate_evidence(guard, directory),
+            })
+            process.kill()
+            process.wait(timeout=5)
+            guest.recovery_status(self.job, self.fingerprint)
+            self.assertFalse(self.status()["confirmed"], "sandbox lifetime lock still held")
+        finally:
+            guard.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        guest.recovery_status(self.job, self.fingerprint)
+        self.assertTrue(self.status()["confirmed"])
+        self.assertEqual(self.status()["state"], "failed")
+        self.assertTrue(self.status()["truncated"])
         proof = guest.read_json(os.path.join(self.job, "recovery-proof.json"))
-        self.assertEqual(proof["proof"], "launcher-retired")
+        self.assertEqual(proof["proof"], "sandbox-not-admitted")
+        self.assertFalse(os.path.lexists(os.path.join(directory, "release.json")))
 
     def test_legacy_v3_without_namespace_witness_remains_unresolved(self):
         original = guest.VERSION

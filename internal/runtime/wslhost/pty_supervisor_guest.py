@@ -251,6 +251,237 @@ def recovery_record(job, name, fingerprint):
     return record
 
 
+# The command is not executable until its namespace witness is durable.
+# Never use bwrap --block-fd as a positive-token gate: EOF can unblock it.
+COMMAND_GATE = r'''import json, os, sys, time
+fingerprint = sys.argv[1]
+deadline = time.monotonic() + 60
+while True:
+    try:
+        with open("/run/aih-command-gate/release.json", "rb") as f:
+            record = json.loads(f.read(4096))
+    except FileNotFoundError:
+        if time.monotonic() >= deadline: os._exit(125)
+        time.sleep(0.025)
+        continue
+    if record != {"version": 1, "fingerprint": fingerprint}: os._exit(125)
+    os.execv(sys.argv[2], sys.argv[2:])
+'''
+
+
+def prepare_command_gate(job):
+    directory = os.path.join(job, "command-gate")
+    os.mkdir(directory, 0o700)
+    private_dir(directory)
+    guard = open_private(os.path.join(job, "sandbox.lock"), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    try:
+        fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.fsync(guard.fileno())
+        sync_dir(directory)
+        sync_dir(job)
+        return directory, guard
+    except BaseException:
+        guard.close()
+        raise
+
+
+def gate_evidence(guard, directory):
+    st = os.fstat(guard.fileno())
+    ds = os.stat(directory, follow_symlinks=False)
+    return {"command_gate_version": 1, "sandbox_lock_dev": st.st_dev,
+            "sandbox_lock_ino": st.st_ino, "gate_dir_dev": ds.st_dev,
+            "gate_dir_ino": ds.st_ino}
+
+
+def bwrap_launch_evidence(guard, directory):
+    result = gate_evidence(guard, directory)
+    binary = os.stat("/usr/bin/bwrap")
+    result.update(sandbox_lock_fd=guard.fileno(), bwrap_dev=binary.st_dev,
+                  bwrap_ino=binary.st_ino)
+    return result
+
+
+def inspect_owned_bwrap(pid, job, launch, namespace_init):
+    # This is positive identification only. An unreadable proc entry or a
+    # scan without a match is NEVER a process-family termination receipt.
+    if launch.get("command_gate_version") != 1 or any(
+            type(launch.get(key)) is not int or launch[key] <= 0 for key in
+            ("sandbox_lock_fd", "bwrap_dev", "bwrap_ino")):
+        return None
+    try:
+        identity = pid_identity(pid)
+        if namespace_init:
+            if identity[2] != 1 or identity[3] == launch["pid_namespace"]:
+                return None
+        elif (pid != launch["launcher_pid"] or identity[1] != launch["launcher_ticks"] or
+              identity[3] != launch["pid_namespace"] or identity[2] != pid):
+            return None
+        exe = os.stat("/proc/%d/exe" % pid)
+        if (exe.st_dev, exe.st_ino) != (launch["bwrap_dev"], launch["bwrap_ino"]):
+            return None
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            raw = f.read(262145)
+        if len(raw) > 262144 or not raw.endswith(b"\0"):
+            return None
+        argv = raw[:-1].split(b"\0")
+        if not argv or argv[0] != b"/usr/bin/bwrap" or b"--" not in argv:
+            return None
+        options = argv[1:argv.index(b"--")]
+        expected = os.fsencode(os.path.join(job, "command-gate"))
+        if options.count(b"--sync-fd") != 1:
+            return None
+        idx = options.index(b"--sync-fd")
+        if options[idx+1:idx+2] != [str(launch["sandbox_lock_fd"]).encode()]:
+            return None
+        if not any(options[i:i+3] == [b"--ro-bind", expected, b"/run/aih-command-gate"]
+                   for i in range(len(options))):
+            return None
+        if b"--unshare-pid" not in options or b"--die-with-parent" not in options:
+            return None
+        if namespace_init:
+            fd_path = "/proc/%d/fd/%d" % (pid, launch["sandbox_lock_fd"])
+            st = os.stat(fd_path)
+            if (st.st_dev, st.st_ino) != (launch["sandbox_lock_dev"], launch["sandbox_lock_ino"]):
+                return None
+        return identity
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def pin_owned_bwrap(pid, job, launch, namespace_init):
+    before = inspect_owned_bwrap(pid, job, launch, namespace_init)
+    if before is None:
+        return None
+    try:
+        fd = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return None
+    try:
+        if pidfd_exited(fd) or inspect_owned_bwrap(pid, job, launch, namespace_init) != before:
+            os.close(fd)
+            return None
+        return fd, before
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def retire_owned_launcher(job, launch):
+    pinned = pin_owned_bwrap(launch["launcher_pid"], job, launch, False)
+    if pinned is not None:
+        fd, _ = pinned
+        try:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def retire_owned_init(job, fingerprint, launch, witness=None):
+    if launch.get("command_gate_version") != 1:
+        return
+    directory = validate_gate_directory(job, launch)
+    if witness is None and os.path.lexists(os.path.join(directory, "release.json")):
+        return  # Contradictory/missing release evidence must not be guessed.
+    # Without a witness, find a unique PID 1 holding the recorded inherited
+    # lock, running the exact original bwrap binary with this job's gate argv.
+    candidates = []
+    try:
+        pids = [witness["init_pid"]] if witness is not None else [
+            int(name) for name in os.listdir("/proc") if name.isdigit() and int(name) > 1]
+        for pid in pids:
+            pinned = pin_owned_bwrap(pid, job, launch, True)
+            if pinned is None:
+                continue
+            fd, identity = pinned
+            if witness is not None and (identity[1] != witness["init_ticks"] or identity[3] != witness["init_namespace"]):
+                os.close(fd)
+                continue
+            candidates.append((pid, fd, identity))
+            if len(candidates) > 1:
+                return
+        if len(candidates) != 1:
+            return
+        pid, fd, identity = candidates[0]
+        if witness is None:
+            atomic_json(job, "namespace-witness.json", {"version": 1, "fingerprint": fingerprint,
+                **{key: launch[key] for key in ("boot_id", "pid_namespace", "observer_init_ticks", "launcher_pid", "launcher_ticks")},
+                "init_pid": pid, "init_ticks": identity[1], "init_namespace": identity[3]})
+        # Signal only the pinned and revalidated kernel identity, never a
+        # numeric PID. A subsequent recovery must still observe retirement.
+        try:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    finally:
+        for _, fd, _ in candidates:
+            os.close(fd)
+
+
+def validate_gate_directory(job, launch):
+    directory = os.path.join(job, "command-gate")
+    private_dir(directory)
+    ds = os.stat(directory, follow_symlinks=False)
+    if (type(launch.get("gate_dir_dev")) is not int or
+            type(launch.get("gate_dir_ino")) is not int or
+            ds.st_dev != launch["gate_dir_dev"] or ds.st_ino != launch["gate_dir_ino"]):
+        raise RuntimeError("sandbox command gate identity changed")
+    return directory
+
+
+def release_command_gate(job, fingerprint, init_fd):
+    # Caller holds the admission lock and an exact, live namespace init pidfd.
+    launch = recovery_record(job, "launch-intent.json", fingerprint)
+    witness = recovery_record(job, "namespace-witness.json", fingerprint)
+    if launch.get("command_gate_version") != 1 or any(
+            witness.get(key) != launch.get(key) for key in
+            ("boot_id", "pid_namespace", "observer_init_ticks", "launcher_pid", "launcher_ticks")):
+        raise RuntimeError("sandbox command gate requires matching namespace witness")
+    for key in ("init_pid", "init_ticks", "init_namespace"):
+        if type(witness.get(key)) is not int or witness[key] <= 0:
+            raise RuntimeError("invalid command gate namespace witness")
+    if witness["init_pid"] <= 1 or witness["init_namespace"] == launch.get("pid_namespace"):
+        raise RuntimeError("invalid command gate namespace identity")
+    directory = validate_gate_directory(job, launch)
+    if init_fd is None or pidfd_exited(init_fd) or sandbox_lock_retired(job, launch):
+        raise RuntimeError("sandbox lifetime not owned at command release")
+    if os.path.lexists(os.path.join(directory, "release.json")):
+        raise RuntimeError("sandbox command gate was already released")
+    atomic_json(directory, "release.json", {"version": 1, "fingerprint": fingerprint})
+
+
+def sandbox_lock_retired(job, launch):
+    validate_gate_directory(job, launch)
+    with open_private(os.path.join(job, "sandbox.lock"), os.O_WRONLY) as guard:
+        st = os.fstat(guard.fileno())
+        if (type(launch.get("sandbox_lock_dev")) is not int or
+                type(launch.get("sandbox_lock_ino")) is not int or
+                st.st_dev != launch["sandbox_lock_dev"] or st.st_ino != launch["sandbox_lock_ino"]):
+            raise RuntimeError("sandbox lifetime lock identity changed")
+        try:
+            fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+def sandbox_not_admitted(job, fingerprint, launch):
+    # Old jobs may have executed the command without a witness.
+    if type(launch.get("command_gate_version")) is not int or launch["command_gate_version"] != 1:
+        return False
+    directory = validate_gate_directory(job, launch)
+    release = os.path.join(directory, "release.json")
+    if os.path.lexists(release):
+        if read_json(release) != {"version": 1, "fingerprint": fingerprint}:
+            raise RuntimeError("invalid sandbox command release")
+        return False
+    # The caller holds admission, the worker is retired, and bwrap retained
+    # the same open file description throughout namespace setup. With no
+    # release and no surviving lock holder, no user command was admitted.
+    return sandbox_lock_retired(job, launch) and not os.path.lexists(release)
+
+
 def recovery_status(job, fingerprint):
     """Recover only after the worker's kernel lifetime lock is released."""
     try:
@@ -283,7 +514,7 @@ def recovery_status(job, fingerprint):
         if (type(epoch.get("at")) is not int or epoch["at"] <= 0 or
                 not isinstance(old_boot, str) or str(uuid.UUID(old_boot)) != old_boot or
                 type(old_namespace) is not int or old_namespace <= 0 or
-                type(epoch.get("observer_init_ticks")) is not int or epoch["observer_init_ticks"] <= 0):
+                type(epoch.get("observer_init_ticks")) is not int or epoch["observer_init_ticks"] < 0):
             raise RuntimeError("invalid PTY worker epoch")
         worker_pid, worker_ticks = epoch.get("worker_pid"), epoch.get("worker_ticks")
         if (type(worker_pid) is not int or worker_pid <= 1 or
@@ -295,7 +526,7 @@ def recovery_status(job, fingerprint):
         launched = os.path.lexists(os.path.join(job, "launch-intent.json"))
         witness_exists = os.path.lexists(os.path.join(job, "namespace-witness.json"))
         if ((state == "prepared" and launched) or (state == "running" and not launched) or
-                (witness_exists and not launched)):
+                (not launched and (witness_exists or os.path.lexists(os.path.join(job, "command-gate", "release.json"))))):
             raise RuntimeError("PTY status contradicts durable launch evidence")
         proof = None
         if current["boot_id"] != old_boot:
@@ -319,14 +550,18 @@ def recovery_status(job, fingerprint):
                     launch.get("pid_namespace") != old_namespace or
                     launch.get("observer_init_ticks") != epoch["observer_init_ticks"]):
                 raise RuntimeError("invalid durable PTY launcher identity")
+            if not process_gone(launcher_pid, launcher_ticks):
+                retire_owned_launcher(job, launch)
+                return
             if process_gone(launcher_pid, launcher_ticks):
                 try:
                     witness = recovery_record(job, "namespace-witness.json", fingerprint)
                 except FileNotFoundError:
-                    # Launcher death alone does not prove that asynchronous
-                    # namespace teardown completed. Without a witness, only
-                    # a different kernel boot can resolve this dispatch.
-                    return
+                    if not sandbox_not_admitted(job, fingerprint, launch):
+                        retire_owned_init(job, fingerprint, launch)
+                        return
+                    proof = "sandbox-not-admitted"
+                    witness = None
                 if witness is not None:
                     if (witness.get("boot_id") != old_boot or
                             witness.get("pid_namespace") != old_namespace or
@@ -338,11 +573,12 @@ def recovery_status(job, fingerprint):
                             witness.get("launcher_ticks") != launcher_ticks):
                         raise RuntimeError("invalid PTY namespace witness")
                     if not process_gone(witness.get("init_pid"), witness.get("init_ticks")):
+                        retire_owned_init(job, fingerprint, launch, witness)
                         return
-                # PID namespace init exit follows kernel namespace teardown.
-                # Do not scan unrelated /proc entries: permissions and hidden
-                # processes make a global enumeration an unreliable witness.
-                proof = "launcher-retired"
+                    if launch.get("command_gate_version") == 1 and not sandbox_lock_retired(job, launch):
+                        return
+                    # PID namespace init exit follows kernel namespace teardown.
+                    proof = "launcher-retired"
         if proof is None:
             return
         launched = launched or proof == "launcher-retired"
@@ -423,7 +659,7 @@ def recover_creation(base, ident, fingerprint):
     elif os.path.lexists(os.path.join(base, os.path.basename(marker))):
         os.mkdir(job, 0o700)
         private_dir(job)
-    for name in ("worker.lock", "worker-epoch.json", "launch-intent.json", "namespace-witness.json"):
+    for name in ("worker.lock", "worker-epoch.json", "launch-intent.json", "namespace-witness.json", "sandbox.lock", "command-gate"):
         if os.path.lexists(os.path.join(job, name)):
             raise RuntimeError("PTY creation reservation contradicts worker evidence")
 
@@ -579,6 +815,7 @@ def worker(job, request):
     master = slave = rfd = wfd = gate_r = gate_w = -1
     nsfd = launcher_pidfd = None
     namespace_inode = None
+    sandbox_guard = None
     launcher = None
     sel = selectors.DefaultSelector()
     control = bytearray()
@@ -628,6 +865,7 @@ def worker(job, request):
         cols = cols if 2 <= cols <= 500 else request["cols"]
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         rfd, wfd = os.pipe()
+        command_gate, sandbox_guard = prepare_command_gate(job)
         args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--unshare-pid",
                 "--unshare-net", "--die-with-parent", "--clearenv", "--cap-drop", "ALL",
                 "--disable-userns", "--ro-bind", "/usr", "/usr", "--proc", "/proc",
@@ -638,13 +876,16 @@ def worker(job, request):
                 "--chdir", request["cwd"], "--setenv", "HOME", "/tmp/home",
                 "--setenv", "TMPDIR", "/tmp", "--setenv", "PATH", ENV["PATH"],
                 "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "xterm-256color",
-                "--json-status-fd", str(wfd), "--", request["executable"]] + request["args"]
+                "--sync-fd", str(sandbox_guard.fileno()),
+                "--dir", "/run", "--ro-bind", command_gate, "/run/aih-command-gate",
+                "--json-status-fd", str(wfd), "--", "/usr/bin/python3", "-I", "-S", "-c",
+                COMMAND_GATE, fingerprint, request["executable"]] + request["args"]
         gate_r, gate_w = os.pipe2(os.O_CLOEXEC)
         parent_pid = os.getpid()
         shim_args = [sys.executable, "-I", "-S", "-c", LAUNCHER_SHIM,
                      str(parent_pid), str(gate_r)] + args
         launcher = subprocess.Popen(shim_args, stdin=slave, stdout=slave, stderr=slave,
-                                    close_fds=True, pass_fds=(wfd, gate_r), start_new_session=True,
+                                    close_fds=True, pass_fds=(wfd, gate_r, sandbox_guard.fileno()), start_new_session=True,
                                     env=ENV, cwd="/")
         os.close(gate_r)
         gate_r = -1
@@ -683,11 +924,14 @@ def worker(job, request):
             else:
                 atomic_json(job, "launch-intent.json", {
                     "version": 1, "fingerprint": fingerprint,
-                    "launcher_pid": launcher.pid, "launcher_ticks": launcher_ticks, **epoch})
+                    "launcher_pid": launcher.pid, "launcher_ticks": launcher_ticks, **epoch,
+                    **bwrap_launch_evidence(sandbox_guard, command_gate)})
                 if os.write(gate_w, b"1") != 1:
                     raise RuntimeError("could not release bwrap launch gate")
                 os.close(gate_w)
                 gate_w = -1
+        sandbox_guard.close()
+        sandbox_guard = None
         if cancelled_before_launch:
             os.close(wfd)
             wfd = -1
@@ -831,6 +1075,10 @@ def worker(job, request):
                                     "init_pid": event["child-pid"], "init_ticks": init_identity[1],
                                     "init_namespace": namespace_inode,
                                     "launcher_pid": launcher.pid, "launcher_ticks": launcher_ticks})
+                                with open_private(os.path.join(os.path.dirname(job), ".admission.lock"), os.O_WRONLY | os.O_CREAT) as admission:
+                                    fcntl.flock(admission.fileno(), fcntl.LOCK_EX)
+                                    if not cancellation_requested(job, fingerprint) and stop_reason is None:
+                                        release_command_gate(job, fingerprint, nsfd)
                             status["state"] = "running"
                             atomic_json(job, "status.json", status)
                         if "exit-code" in event:
@@ -884,12 +1132,15 @@ def worker(job, request):
                      and pidfd_exited(nsfd))
         if not natural and not cancelled:
             raise RuntimeError("WSL PTY termination receipt not confirmed")
-        final_state = stop_reason if cancelled else "exited"
-        status.update(state=final_state, exit_code=-1 if cancelled else exit_seen,
+        admitted = os.path.lexists(os.path.join(command_gate, "release.json"))
+        final_state = stop_reason if cancelled else ("exited" if admitted else "failed")
+        status.update(state=final_state, exit_code=exit_seen if final_state == "exited" else -1,
                       ended_at=max(started, now_ms()), confirmed=True,
                       output_complete=output_complete)
         atomic_json(job, "status.json", status)
     finally:
+        if sandbox_guard is not None:
+            sandbox_guard.close()
         if nsfd is not None:
             try:
                 if not pidfd_exited(nsfd):

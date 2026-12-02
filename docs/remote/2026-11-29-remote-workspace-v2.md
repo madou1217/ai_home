@@ -3376,3 +3376,48 @@ Both embedded WSL supervisors now use a cached zlib/base64 source argument
 with an explicit size budget, and the Windows bridge checks the full quoted
 UTF-16 command line before starting wsl.exe. This avoids the CreateProcessW
 32767-unit limit without a guest-side installation or altering PTY stdin.
+
+### WSL command admission after namespace witness (2026-12-02)
+
+Both structured execution v4 and PTY v1 now use two launch gates. The existing
+launcher pipe controls bwrap dispatch. A second trusted Python entry point
+inside the sandbox waits for a fingerprint-bound release record in a dedicated
+read-only mounted directory; it refuses missing or invalid records and times
+out without invoking the user's executable. The supervisor writes the release
+only after validating and durably publishing the namespace-init witness, under
+the same admission lock as cancellation. No shell evaluation is introduced.
+
+The bwrap invocation carries a separate exclusive open-file-description flock
+through `--sync-fd`, retained by bwrap's namespace setup/reaper rather than the
+user command. New launch records bind the lock and command-gate directory to
+their original device/inode identities. For a missing witness in the same boot,
+recovery must establish the exact launcher has retired, the original sandbox
+lock can be acquired, and no release record exists. Only then may it publish
+`sandbox-not-admitted` (failed, conservative incomplete-output receipt). This
+proves no user command was admitted, not a clean exit of the trusted setup.
+If a release exists, recovery still requires the actual namespace witness and
+init retirement. Older launch records lacking both witness and gate evidence
+remain unresolved; they are not retroactively assigned the new proof.
+
+The structured worker epoch also now binds the original worker-lock inode and
+the observer PID namespace init start ticks for newly admitted jobs. Both
+supervisors reject invalid pidfd poll results. Regression sources cover lock
+inheritance, replacement, a release without witness, old v4 fail-closed and new
+gated recovery. The runtime contract relies on bwrap's `--sync-fd` behavior
+(e.g. Debian bubblewrap 0.8.0 source, PID 1 keeps the fd and command closes it).
+Real WSL2 crash injection and ConPTY/FUSE acceptance remain mandatory before
+production certification. No forced WSL distribution restart is introduced.
+
+If a setup process survives the original worker and launcher, the new recovery
+path may reconstruct a missing namespace witness using positive kernel evidence:
+original bwrap binary device/inode, exact per-job gate argv, sandbox-lock fd
+identity, nested namespace PID 1, and identity revalidation around pidfd_open.
+Only a unique matching process may be signalled through its pinned pidfd;
+existing witnesses are also checked against the original bwrap contract before
+active retirement. Launcher retirement uses its persisted start time, namespace,
+binary and exact gate argv. No process is signalled by numeric PID. A missing
+or unreadable proc entry is never absence proof. Kernel access restrictions,
+permanently stuck tasks, or contradictory/missing legacy evidence remain
+fail-closed; no unrelated distribution is stopped. Before command release the
+supervisor verifies the namespace pidfd is live and the inherited sandbox lock
+is still held, and new witnessed recovery also requires that lock to retire.

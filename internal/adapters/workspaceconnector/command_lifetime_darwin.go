@@ -278,6 +278,8 @@ func runDarwinProcessGroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir
 		return rejected(err)
 	}
 	originalArgs := append([]string(nil), cmd.Args...)
+	// The launch gate must execute the resolved executable, not re-resolve argv[0].
+	originalArgs[0] = cmd.Path
 	cmd.Path = "/bin/sh"
 	cmd.Args = append([]string{"/bin/sh", "-c", "IFS= read -r _ <&3 || exit 125; \"$@\" 3<&- 4>&- & child=$!; wait \"$child\"; rc=$?; printf '%s\\n' \"$rc\" >&4; kill -KILL -- -$$ 2>/dev/null; exit 137", "aih-darwin-gate"}, originalArgs...)
 	cmd.ExtraFiles = []*os.File{gateRead, resultWrite}

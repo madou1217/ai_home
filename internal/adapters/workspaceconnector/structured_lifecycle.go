@@ -222,6 +222,11 @@ func (manager *jobManager) interruptStructured(meta jobMeta, dir string) (p.Inte
 }
 
 func confirmedJobStatus(status jobStatus) bool {
+	// Windows has always required positive proof that the Job Object is empty.
+	// A legacy spool cannot weaken that guarantee.
+	if runtime.GOOS == "windows" && !status.FamilyConfirmed {
+		return false
+	}
 	if status.EndedAt <= 0 {
 		return false
 	}
@@ -234,12 +239,12 @@ func confirmedJobStatus(status jobStatus) bool {
 }
 
 // New native containment protocols require durable process-family proof.
-// Protocol 1 predates the Darwin/Linux native family receipts; Windows v1
-// already carried Job Object proof. Keep old terminal spools readable.
+// Protocol 1 predates the Darwin/Linux native family receipts. Windows
+// requires family proof even for legacy spools via confirmedJobStatus.
 func confirmedRunnerJobStatus(meta jobMeta, status jobStatus) bool {
 	if !confirmedJobStatus(status) {
 		return false
 	}
-	requiresFamilyProof := meta.RunnerProtocolVersion >= 2 || (runtime.GOOS == "windows" && (meta.RunnerProtocolVersion >= 1 || meta.ControlVersion == 1))
+	requiresFamilyProof := meta.RunnerProtocolVersion >= 2
 	return !requiresFamilyProof || status.FamilyConfirmed
 }

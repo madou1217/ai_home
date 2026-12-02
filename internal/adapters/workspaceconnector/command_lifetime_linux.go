@@ -5,10 +5,12 @@ package workspaceconnector
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 )
 
 func runJobCommandProcess(ctx context.Context, cmd *exec.Cmd, jobID, dir string) commandCompletion {
@@ -22,7 +24,7 @@ func runJobCommandProcess(ctx context.Context, cmd *exec.Cmd, jobID, dir string)
 	return runLinuxCgroupCommand(ctx, cmd, jobID, dir)
 }
 
-func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string) commandCompletion {
+func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string) (completion commandCompletion) {
 	rejected := func(err error) commandCompletion {
 		return commandCompletion{Confirmed: !errors.Is(err, errCommandTerminationUnconfirmed), ExitCode: -1, Err: err}
 	}
@@ -45,6 +47,19 @@ func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string
 		return failBeforeDispatch(err)
 	}
 	defer pinned.Close()
+	outputs, err := newLinuxCommandOutputPipes(cmd)
+	if err != nil {
+		return failBeforeDispatch(err)
+	}
+	defer func() {
+		outputErr := errors.Join(outputs.closeWriters(), outputs.wait(commandKillGrace))
+		if outputErr != nil {
+			completion.Err = errors.Join(completion.Err, outputErr)
+			if errors.Is(outputErr, errCommandTerminationUnconfirmed) {
+				completion.Confirmed = false
+			}
+		}
+	}()
 	gateRead, gateWrite, err := os.Pipe()
 	if err != nil {
 		return failBeforeDispatch(err)
@@ -59,8 +74,6 @@ func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string
 		*attrs = *cmd.SysProcAttr
 	}
 	attrs.Pdeathsig = syscall.SIGKILL
-	attrs.UseCgroupFD = true
-	attrs.CgroupFD = int(pinned.Fd())
 	cmd.SysProcAttr = attrs
 	var launchMu sync.Mutex
 	armed, released, cancelled := false, false, false
@@ -89,6 +102,13 @@ func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string
 		return failBeforeDispatch(err)
 	}
 	_ = gateRead.Close()
+	if err = outputs.closeWriters(); err != nil {
+		_ = gateWrite.Close()
+		_ = cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		cleanup := finishLinuxJobCgroup(dir, cgroup)
+		return commandCompletion{Started: false, Confirmed: cleanup == nil, ExitCode: -1, Err: errors.Join(err, waitErr, cleanup)}
+	}
 	if err = ctx.Err(); err != nil {
 		_ = gateWrite.Close()
 		_ = cmd.Process.Kill()
@@ -96,8 +116,16 @@ func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string
 		cleanup := finishLinuxJobCgroup(dir, cgroup)
 		return commandCompletion{Started: false, Confirmed: cleanup == nil, ExitCode: -1, Err: errors.Join(err, waitErr, cleanup)}
 	}
-	// clone3(CLONE_INTO_CGROUP) placed the gate process into the pinned
-	// cgroup before its first instruction. No numeric PID migration race.
+	// The gate shell is blocked on a pipe and has not dispatched user code.
+	// Move that live child into the exact cgroup, verify its start-time identity
+	// and /proc membership, then durably arm the family receipt before release.
+	if err = linuxAttachProcessToPinnedCgroup(cmd.Process.Pid, pinned, cgroup.path, cgroup.record); err != nil {
+		_ = gateWrite.Close()
+		_ = cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		cleanup := finishLinuxJobCgroup(dir, cgroup)
+		return commandCompletion{Started: false, Confirmed: cleanup == nil, ExitCode: -1, Err: errors.Join(err, waitErr, cleanup)}
+	}
 
 	cgroup.record.Phase = "armed"
 	if err = replaceDurableRunnerJSON(dir, "runner.family.json", cgroup.record); err != nil {
@@ -148,6 +176,113 @@ func runLinuxCgroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir string
 		result.Err = waitErr
 	}
 	return result
+}
+
+type linuxCommandOutputPipe struct {
+	reader    *os.File
+	writer    *os.File
+	done      chan error
+	closeOnce sync.Once
+	closeErr  error
+}
+
+type linuxCommandOutputPipes struct {
+	stdout *linuxCommandOutputPipe
+	stderr *linuxCommandOutputPipe
+}
+
+func newLinuxCommandOutputPipe(destination io.Writer) (*linuxCommandOutputPipe, error) {
+	if destination == nil {
+		return nil, nil
+	}
+	if _, direct := destination.(*os.File); direct {
+		return nil, nil
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	pipe := &linuxCommandOutputPipe{reader: reader, writer: writer, done: make(chan error, 1)}
+	go func() {
+		_, copyErr := io.Copy(destination, reader)
+		pipe.done <- errors.Join(copyErr, reader.Close())
+	}()
+	return pipe, nil
+}
+
+func newLinuxCommandOutputPipes(cmd *exec.Cmd) (*linuxCommandOutputPipes, error) {
+	pipes := &linuxCommandOutputPipes{}
+	stdout, err := newLinuxCommandOutputPipe(cmd.Stdout)
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := newLinuxCommandOutputPipe(cmd.Stderr)
+	if err != nil {
+		if stdout != nil {
+			_ = stdout.closeWriter()
+			_ = stdout.wait(commandKillGrace)
+		}
+		return nil, err
+	}
+	pipes.stdout, pipes.stderr = stdout, stderr
+	if stdout != nil {
+		cmd.Stdout = stdout.writer
+	}
+	if stderr != nil {
+		cmd.Stderr = stderr.writer
+	}
+	return pipes, nil
+}
+
+func (pipe *linuxCommandOutputPipe) closeWriter() error {
+	if pipe == nil {
+		return nil
+	}
+	pipe.closeOnce.Do(func() { pipe.closeErr = pipe.writer.Close() })
+	return pipe.closeErr
+}
+
+func (pipe *linuxCommandOutputPipe) wait(timeout time.Duration) error {
+	if pipe == nil {
+		return nil
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-pipe.done:
+		return err
+	case <-timer.C:
+		_ = pipe.reader.Close()
+		return errCommandTerminationUnconfirmed
+	}
+}
+
+func (pipes *linuxCommandOutputPipes) closeWriters() error {
+	if pipes == nil {
+		return nil
+	}
+	var stdoutErr, stderrErr error
+	if pipes.stdout != nil {
+		stdoutErr = pipes.stdout.closeWriter()
+	}
+	if pipes.stderr != nil {
+		stderrErr = pipes.stderr.closeWriter()
+	}
+	return errors.Join(stdoutErr, stderrErr)
+}
+
+func (pipes *linuxCommandOutputPipes) wait(timeout time.Duration) error {
+	if pipes == nil {
+		return nil
+	}
+	var stdoutErr, stderrErr error
+	if pipes.stdout != nil {
+		stdoutErr = pipes.stdout.wait(timeout)
+	}
+	if pipes.stderr != nil {
+		stderrErr = pipes.stderr.wait(timeout)
+	}
+	return errors.Join(stdoutErr, stderrErr)
 }
 
 func writeRunnerClaim(dir string, protocol int) error {

@@ -229,15 +229,115 @@ func preflightLinuxRunnerCgroup() (retErr error) {
 		return err
 	}
 	defer pinned.Close()
-	probe := exec.Command("/bin/true")
-	probe.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(pinned.Fd())}
-	if err = probe.Run(); err != nil {
-		return errors.Join(errors.New("Linux clone3 into delegated cgroup is unavailable"), err)
+	if err = writeCgroupControl(filepath.Join(path, "cgroup.kill"), "1\n"); err != nil {
+		return errors.Join(errors.New("Linux cgroup.kill is not writable"), err)
+	}
+	f, err = os.OpenFile(filepath.Join(path, "cgroup.procs"), os.O_WRONLY, 0)
+	if err != nil {
+		return errors.Join(errors.New("Linux cgroup.procs is not writable"), err)
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	gateRead, gateWrite, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	probe := exec.Command("/bin/sh", "-c", "IFS= read -r _ <&3 || exit 125")
+	probe.ExtraFiles = []*os.File{gateRead}
+	probe.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if err = probe.Start(); err != nil {
+		_ = gateRead.Close()
+		_ = gateWrite.Close()
+		return errors.Join(errors.New("Linux gated cgroup probe could not start"), err)
+	}
+	_ = gateRead.Close()
+	if err = linuxAttachProcessToPinnedCgroup(probe.Process.Pid, pinned, path, identity); err != nil {
+		_ = gateWrite.Close()
+		_ = probe.Process.Kill()
+		return errors.Join(errors.New("Linux delegated cgroup cannot admit a gated process"), err, probe.Wait())
+	}
+	if _, err = gateWrite.Write([]byte("\n")); err != nil {
+		_ = gateWrite.Close()
+		_ = probe.Process.Kill()
+		return errors.Join(err, probe.Wait())
+	}
+	if err = gateWrite.Close(); err != nil {
+		_ = probe.Process.Kill()
+		return errors.Join(err, probe.Wait())
+	}
+	if err = probe.Wait(); err != nil {
+		return errors.Join(errors.New("Linux gated cgroup probe did not exit cleanly"), err)
 	}
 	if populated, e := linuxCgroupPopulatedAt(pinned); e != nil || populated {
 		return errors.Join(errors.New("Linux cgroup preflight did not retire"), e)
 	}
 	return nil
+}
+
+// linuxAttachProcessToPinnedCgroup moves a gated helper into a delegated cgroup
+// before the command gate is released. Unlike clone3(CLONE_INTO_CGROUP), this
+// works on kernels or sandboxes that allow cgroup.procs writes but kill or
+// reject CLONE_INTO_CGROUP. The child can execute only the shell's blocking
+// read until its PID is confirmed inside the exact cgroup.
+func linuxAttachProcessToPinnedCgroup(pid int, cgroupDir *os.File, cgroupPath string, identity runnerFamilyRecord) error {
+	before, state, err := linuxStartTicks(pid)
+	if err != nil || state == 'Z' || state == 'X' {
+		return errors.Join(errors.New("Linux gated process is not alive"), err)
+	}
+	control, err := linuxCgroupControlAt(cgroupDir, "cgroup.procs", unix.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	value := strconv.Itoa(pid) + "\n"
+	n, writeErr := control.Write([]byte(value))
+	if writeErr == nil && n != len(value) {
+		writeErr = io.ErrShortWrite
+	}
+	if err = errors.Join(writeErr, control.Close()); err != nil {
+		return err
+	}
+	after, state, err := linuxStartTicks(pid)
+	if err != nil || after != before || state == 'Z' || state == 'X' {
+		return errors.Join(errors.New("Linux gated process identity changed during cgroup admission"), err)
+	}
+	inCgroup, err := linuxProcessInCgroup(pid, cgroupPath)
+	if err != nil {
+		return err
+	}
+	if !inCgroup {
+		return errors.New("Linux gated process was not admitted to the requested cgroup")
+	}
+	populated, err := linuxCgroupPopulatedAt(cgroupDir)
+	if err != nil || !populated {
+		return errors.Join(errors.New("Linux pinned cgroup does not contain the gated process"), err)
+	}
+	if err = linuxVerifyCgroupIdentity(cgroupPath, identity); err != nil {
+		return err
+	}
+	return nil
+}
+
+func linuxProcessInCgroup(pid int, cgroupPath string) (bool, error) {
+	rel, err := filepath.Rel("/sys/fs/cgroup", filepath.Clean(cgroupPath))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return false, errors.New("Linux cgroup path is outside the unified hierarchy")
+	}
+	want := "/" + filepath.ToSlash(rel)
+	if rel == "." {
+		want = "/"
+	}
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.SplitN(line, ":", 3)
+		if len(fields) == 3 && fields[0] == "0" && fields[1] == "" {
+			return filepath.Clean(fields[2]) == filepath.Clean(want), nil
+		}
+	}
+	return false, errors.New("process has no unified cgroup membership")
 }
 
 func writeCgroupControl(path, value string) error {

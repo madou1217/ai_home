@@ -292,7 +292,7 @@ func (manager *jobManager) snapshot(meta jobMeta, dir string, request remoteconn
 	}
 	status, found := readJSONStatus(filepath.Join(dir, "status.json"))
 	state := status.State
-	requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1
+	requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1 || runtime.GOOS == "windows"
 	if !found || state == "" || (requiresOwnedStatus && (!confirmedRunnerJobStatus(meta, status) || syncOwnedJobDir(dir) != nil)) {
 		status = jobStatus{}
 		if leaseAlive || runnerAlive(dir) {
@@ -392,13 +392,13 @@ func (manager *jobManager) running() int {
 			}
 			continue
 		}
-		requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1
+		requiresOwnedStatus := meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1 || runtime.GOOS == "windows"
 		if found && ((requiresOwnedStatus && confirmedRunnerJobStatus(meta, status)) || (!requiresOwnedStatus && confirmedJobStatus(status))) {
-			if (meta.Executable == "" && meta.ControlVersion == 0) || syncOwnedJobDir(dir) == nil {
+			if !requiresOwnedStatus || syncOwnedJobDir(dir) == nil {
 				continue
 			}
 		}
-		if meta.Executable != "" || meta.ControlVersion == 1 || meta.RunnerProtocolVersion >= 1 || runnerAlive(dir) {
+		if requiresOwnedStatus || runnerAlive(dir) {
 			// A stale heartbeat is not proof an owned runner stopped.
 			count++
 		}

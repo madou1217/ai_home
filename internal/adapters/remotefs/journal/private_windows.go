@@ -36,14 +36,6 @@ func validatePrivate(path string, dir bool) error {
 		return e
 	}
 	me := token.User.Sid
-	owner, _, e := sd.Owner()
-	if e != nil || owner == nil || !owner.Equals(me) {
-		return errors.New("NTFS journal must be owned by current user")
-	}
-	acl, _, e := sd.DACL()
-	if e != nil || acl == nil || acl.AceCount == 0 {
-		return errors.New("NTFS journal requires a restrictive DACL")
-	}
 	sys, e := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if e != nil {
 		return e
@@ -51,6 +43,17 @@ func validatePrivate(path string, dir bool) error {
 	admins, e := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if e != nil {
 		return e
+	}
+	owner, _, e := sd.Owner()
+	// Elevated Windows tokens commonly select BUILTIN\Administrators as
+	// the default owner. This is safe only because the DACL below is still
+	// restricted to this user, SYSTEM and Administrators.
+	if e != nil || owner == nil || (!owner.Equals(me) && !owner.Equals(admins)) {
+		return errors.New("NTFS journal must be owned by current user or Administrators")
+	}
+	acl, _, e := sd.DACL()
+	if e != nil || acl == nil || acl.AceCount == 0 {
+		return errors.New("NTFS journal requires a restrictive DACL")
 	}
 	mine := false
 	for i := uint32(0); i < uint32(acl.AceCount); i++ {

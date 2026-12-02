@@ -6,7 +6,7 @@
 |---|---|---|
 | A01 | 原始需求与 ADR/计划 | 文档落地，含 5 个 ADR |
 | B01 | NodeID 派生、信任、epoch、service/path/egress 拒绝 | Mac 真实TCP注册表/持久信任/拨号准入18 PASS：错误身份、服务、路径及pin、pending/revoked、旧epoch、模式/出口拒绝，负例零连接，合法mTLS数据成功；证据时效及其他transport专项仍开放 |
-| B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | Mac/Windows/AWS 三平台独立真实身份库、mTLS双活动通道撤销、重启拒绝旧信任54/54 PASS；AWS→Mac真实bulk session撤销10 PASS；其他连接类型、跨设备密钥轮换/生命周期、生产准入仍开放 |
+| B02 | 真实设备握手、密钥安全存储、撤销所有活跃连接 | 三平台身份持久化及双活动TCP撤销54 PASS；AWS→Mac bulk撤销10 PASS；Mac实际QUIC及嵌套relay撤销13 PASS；其他连接类型、密钥轮换/生命周期、生产准入仍开放 |
 | C01 | 未验证备用地址零凭据 | 代码门禁；真实隔离 HTTP 验证通过 |
 | C02 | 307/308 不重放 key 或 bearer | PASS：两种状态码分别实际认证 POST 到原服务器，Clipboard 与 Workspace enrollment 拒绝重定向，备用地址零请求；见 2026-12-02 补充 |
 | C03 | 服务器同步加密与密钥归属 | 受信任服务器模式；独立端到端密钥交换未实现 |
@@ -345,3 +345,8 @@ Mac WG工具1.0.20260223、wireguard-go 0.0.20250522，真实 wg show interfaces
 ## 2026-12-02：B01 live policy admission closeout
 
 基线79e91362，复用原path-probe并扩大真实准入观察；独立私有SQLite身份库，真实Ed25519 key和TCP监听器，使用现有Registry、Manager、Dialer、TCP adapter，无伪造transport或观察数据。18 PASS：节点服务注册及冲突拒绝、独立密钥派生不同NodeID、错误source/target/service、未知路径及pin不一致拒绝、已登记但未授权service、pending peer拒绝、旧epoch写入拒绝、固定egress与不允许TCP模式拒绝，拒绝批次监听器零连接；合法路径真实mTLS认证并传输准确数据；撤销后的新拨号拒绝且监听器零新连接、删除路径拒绝。相关core/network、networkfabric、networktransport Go Vet通过。实际运行exit0，3.27s含Go构建及vet；非吞吐指标。证据.test-artifacts/network-bulk-tailnet-20261202/policy-closeout/{live-policy.log,vet.log}。本轮仅TCP实际准入及epoch变更验证，未将纯Authorize所有证据/加密字段组合、其他transport、正向固定egress、生产部署计为通过；无正式测试用例、产品源码或生产信任改动。仅文档自审，独立review未取得。
+
+## 2026-12-02：B02 mixed QUIC/relay active revocation
+
+基线072f8f3b。四独立Manager和临时SQLite身份库、真实回环UDP QUIC、TCP relay与内层Fabric TLS；三活动业务通道实际随机数据回显。撤销协调器使依赖的内层通道Done关闭、读拒绝、接收handler退出、新relay拒绝，两个QUIC保持可用；接收端撤销业务peer使活动QUIC读取产生非timeout错误、新握手拒绝，其他peer继续准确传输。三listener关闭后四Manager注册通道及待握手均零。首次探针给已关闭通道设置期限错误退出，第二轮处理net.ErrClosed后13 PASS。证据.test-artifacts/network-bulk-tailnet-20261202/mixed-revoke-closeout/{live.log,live-v2.log}。本机多节点非跨物理设备，不代表全部连接类型。无产品源码、生产配置或正式测试用例变更；仅证据文档自审，未获独立review。
+C03复核：原P0 ADR-004明确Clipboard AES-GCM是受信任服务器模式，服务端拥有密钥，P1设计独立设备密钥交换与服务令牌。现有application/clipboard/service.go持久化SyncKey，runtime/clipboardruntime/sync.go执行pairSyncKey和AES-256-GCM封装。Fabric内层mTLS不能等价为服务器同步E2EE；独立设备密钥交换与生产迁移仍未完成，本轮未改变协议。

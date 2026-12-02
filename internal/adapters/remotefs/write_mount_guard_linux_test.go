@@ -39,6 +39,8 @@ func TestNativeMountTableScope(t *testing.T) {
 	}{
 		{"native", "", true},
 		{"unrelated-drvfs", "26 25 0:43 / /mnt/c rw - 9p C: rw\n", true},
+		{"unrelated-nsfs-opaque-root", "26 25 0:5 net:[4026532614] /run/docker/netns/feddec498f9e rw shared:470 - nsfs nsfs rw\n", true},
+		{"same-device-opaque-root", "26 25 8:1 net:[4026532614] /other rw - ext4 /dev/sda rw\n", false},
 		{"nested-drvfs", "26 25 0:43 / /home/user/project/vendor rw - 9p C: rw\n", false},
 		{"state-mount", "26 25 0:44 / /home/user/state/db rw - tmpfs tmpfs rw\n", false},
 		{"external-bind-alias", "26 25 8:1 /home/user/project /other rw - ext4 /dev/sda rw\n", false},
@@ -56,6 +58,18 @@ func TestNativeMountTableScope(t *testing.T) {
 				t.Fatalf("allowed=%v want=%v", got, c.allowed)
 			}
 		})
+	}
+}
+
+func TestOpaqueSelectedMountRootRejected(t *testing.T) {
+	raw := "25 1 8:1 net:[4026532614] / rw - ext4 /dev/sda rw\n"
+	entries, err := readLinuxMountEntries(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := writeMountGuard{root: "/home/user/project", state: "/home/user/state", mountID: 25, filesystem: "ext4"}
+	if err := g.verifyEntries(entries); err == nil {
+		t.Fatal("opaque selected mount root accepted")
 	}
 }
 

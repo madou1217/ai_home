@@ -337,6 +337,7 @@ func (coordinator *Coordinator) executePlan(
 	)
 	supported := false
 	notRepresentable := false
+	var notRepresentableErr error
 	// 先遍历所有路由寻找钉选账号；不能在第一个不属于该账号的 Provider
 	// 路由上提前放弃钉选，否则用户指定 Codex 也可能被交给 Claude。
 	plans := []RoutePlan{plan}
@@ -386,6 +387,7 @@ func (coordinator *Coordinator) executePlan(
 			if errors.Is(err, ErrRequestNotRepresentable) {
 				// 预检失败是候选级的客户端错误：不记账号失败，继续试其它协议候选。
 				notRepresentable = true
+				notRepresentableErr = err
 				continue
 			}
 			if err != nil {
@@ -437,6 +439,9 @@ func (coordinator *Coordinator) executePlan(
 		return ErrUnsupportedRouteCapabilities
 	}
 	if notRepresentable && pendingFailure == nil {
+		if notRepresentableErr != nil {
+			return notRepresentableErr
+		}
 		return ErrRequestNotRepresentable
 	}
 	if err := accountFailures.FinalizeFailure(ctx); err != nil {
@@ -1016,7 +1021,8 @@ func (coordinator *Coordinator) preflightCrossProtocol(
 		return nil
 	}
 	if errors.Is(err, ErrRequestNotRepresentable) {
-		return ErrRequestNotRepresentable
+		// 保留底层字段信息给服务端日志；HTTP 客户端仍收到固定的安全文案。
+		return fmt.Errorf("%w: %v", ErrRequestNotRepresentable, err)
 	}
 	return fmt.Errorf("上游请求预检失败: %w", err)
 }

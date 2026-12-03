@@ -15,7 +15,7 @@ if str(SRC) not in sys.path:
 # Ensure consistent Wayland/X11 startup and prevent accidental WebKit loading.
 os.environ.setdefault("GTK_A11Y", "none")
 
-from lumen_linux.app import main  # noqa: E402
+from lumen_linux.entrypoint import main  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(main())

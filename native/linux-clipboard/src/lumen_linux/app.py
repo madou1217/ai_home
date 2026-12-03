@@ -13,12 +13,16 @@ import argparse
 import json
 import os
 import sys
+import socket
 import threading
+from pathlib import Path
 from typing import Any, Optional
 
 from . import APP_ID, __version__
+from .instance import listen
+from .entrypoint import main
 from .api import ClipboardStore
-from .capabilities import Adw, CAPABILITIES, Gio, GLib, Gtk
+from .capabilities import Adw, CAPABILITIES, Gdk, Gio, GLib, Gtk
 from .theme import CssThemeManager
 from .v15.library_tokens import V15LibCssProvider
 from .v15.library_window import V15LibraryWindow
@@ -44,27 +48,31 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--position", choices=["bottom", "left", "right"], help="Override Orbit edge anchor")
     parser.add_argument("--origin", default="", help="AIH Server origin URL (key read from env/IPC/aih.db)")
     parser.add_argument("--ipc", action="store_true", help="Read NDJSON control commands from stdin")
-    parser.add_argument("--non-unique", action="store_true", help="Allow parallel isolated process instance")
+    parser.add_argument("--non-unique", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--capabilities", action="store_true", help="Print detected GTK4/Linux capabilities and exit")
     parser.add_argument("--version", action="version", version=f"aih-lumen {__version__}")
     return parser
 
 
 class LumenLinuxApplication(_BaseApplication):
-    def __init__(self, non_unique: bool = False) -> None:
-        flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE
-        if non_unique:
-            flags |= Gio.ApplicationFlags.NON_UNIQUE
-        super().__init__(application_id=APP_ID, flags=flags)
+    def __init__(self, listener: socket.socket) -> None:
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self._listener = listener
         self._store = ClipboardStore.shared()
         self._workspace: Optional[V15LibraryWindow] = None
         self._orbit: Optional[V15OrbitController] = None
         self._preview: Optional[V15QuickLookWindow] = None
+        self._retiring = False
         self._ipc_started = False
         self._holding = False
 
     def do_startup(self) -> None:
         _BaseApplication.do_startup(self)
+        display = Gdk.Display.get_default()
+        if display:
+            Gtk.IconTheme.get_for_display(display).add_search_path(str(Path(__file__).parent / "icons"))
+        Gtk.Window.set_default_icon_name(APP_ID)
+        listen(self._listener, lambda request, result: GLib.idle_add(self._receive, request, result))
         CssThemeManager.ensure_installed()
         V15CssProvider.ensure_installed()
         V15LibCssProvider.ensure_installed()
@@ -142,7 +150,38 @@ class LumenLinuxApplication(_BaseApplication):
         self.show_app()
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
-        argv = command_line.get_arguments()[1:]
+        return self._activate_args(command_line.get_arguments()[1:], command_line.get_cwd() or os.getcwd(), local=True)
+
+    def _receive(self, request, result) -> bool:
+        events = []
+        try:
+            args = request.get("argv")
+            if isinstance(args, list) and all(isinstance(arg, str) for arg in args):
+                version = str(request.get("version") or "").split(".")
+                newer = len(version) == 3 and all(v.isdecimal() and len(v) <= 6 for v in version) and (
+                    tuple(map(int, version)) > tuple(map(int, __version__.split(".")))
+                )
+                editing = any(w.get_modal() and w.get_visible() for w in self.get_windows())
+                if self._retiring or (newer and not editing):
+                    result.set_result({"handoff": True})
+                    if not self._retiring:
+                        self._retiring = True
+                        GLib.timeout_add(150, self._request_quit)
+                    return False
+                code = self._activate_args(args, str(request.get("cwd") or ""), local=False)
+                if code == 0 and "--ipc" in args:
+                    events.append(self._ready())
+            elif isinstance(request.get("message"), dict):
+                self._handle_ipc_message(request["message"], events.append)
+                code = 0
+            else:
+                code = 1
+            result.set_result({"code": code, "events": events})
+        except Exception as err:
+            result.set_result({"code": 1, "events": [{"event": "error", "message": str(err)}]})
+        return False
+
+    def _activate_args(self, argv: list[str], cwd: str, local: bool) -> int:
         parser = _build_arg_parser()
         try:
             args = parser.parse_args(argv)
@@ -158,7 +197,7 @@ class LumenLinuxApplication(_BaseApplication):
         if args.position and self._orbit is not None:
             self._orbit.set_edge_position(args.position)
 
-        if args.ipc and not self._ipc_started:
+        if args.ipc and local and not self._ipc_started:
             self._ipc_started = True
             if not self._holding:
                 self.hold()
@@ -167,7 +206,7 @@ class LumenLinuxApplication(_BaseApplication):
 
         if args.preview:
             assert self._preview is not None
-            self._preview.present_local_files(args.preview)
+            self._preview.present_local_files([os.path.join(cwd, path) for path in args.preview])
             return 0
 
         if args.both:
@@ -191,17 +230,7 @@ class LumenLinuxApplication(_BaseApplication):
             except OSError:
                 pass
 
-        orbit_cap = (
-            self._orbit.capability_report.to_dict()
-            if self._orbit is not None
-            else V15LinuxPlatformOrbitHelper.probe_capability_summary().to_dict()
-        )
-        _emit({
-            "event": "ready",
-            "version": __version__,
-            "capabilities": CAPABILITIES.summary_lines(),
-            "v15_orbit": orbit_cap,
-        })
+        _emit(self._ready())
 
         def _reader() -> None:
             for raw in sys.stdin:
@@ -217,6 +246,19 @@ class LumenLinuxApplication(_BaseApplication):
             GLib.idle_add(self._request_quit, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=_reader, name="lumen-ipc", daemon=True).start()
+
+    def _ready(self) -> dict:
+        orbit_cap = (
+            self._orbit.capability_report.to_dict()
+            if self._orbit is not None
+            else V15LinuxPlatformOrbitHelper.probe_capability_summary().to_dict()
+        )
+        return {
+            "event": "ready",
+            "version": __version__,
+            "capabilities": CAPABILITIES.summary_lines(),
+            "v15_orbit": orbit_cap,
+        }
 
     def _request_quit(self) -> bool:
         for win in (self._preview, self._workspace):
@@ -287,8 +329,7 @@ class LumenLinuxApplication(_BaseApplication):
         _BaseApplication.do_shutdown(self)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
+def run(raw_argv: list[str], listener: Optional[socket.socket] = None) -> int:
     # Fast-path flags that do not need a display server
     if "--capabilities" in raw_argv:
         orbit_report = V15LinuxPlatformOrbitHelper.probe_capability_summary()
@@ -304,8 +345,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         _build_arg_parser().parse_args(raw_argv)
         return 0
 
-    non_unique = "--non-unique" in raw_argv or "--ipc" in raw_argv or bool(os.environ.get("LUMEN_NON_UNIQUE"))
-    app = LumenLinuxApplication(non_unique=non_unique)
+    if listener is None:
+        raise RuntimeError("Paste Lumen has no activation socket")
+    app = LumenLinuxApplication(listener)
     return int(app.run([sys.argv[0], *raw_argv]))
 
 

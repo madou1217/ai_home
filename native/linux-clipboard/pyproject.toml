@@ -4,14 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aih-lumen-linux"
-version = "15.0.0"
+version = "15.1.0"
 description = "Paste Lumen V15 — Native Linux GTK4/Adwaita Clipboard Client"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]
-aih-lumen = "lumen_linux.app:main"
+aih-lumen = "lumen_linux.entrypoint:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+lumen_linux = ["icons/hicolor/128x128/apps/*.png"]
+
+[tool.setuptools.data-files]
+"share/applications" = ["packaging/io.meadeo.AIHome.Lumen.desktop"]
+"share/icons/hicolor/128x128/apps" = ["src/lumen_linux/icons/hicolor/128x128/apps/io.meadeo.AIHome.Lumen.png"]

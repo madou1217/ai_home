@@ -100,3 +100,8 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### Confirmed History 共享逻辑归档（实验、离线）
 
 `confirmed-archive-status` / `confirmed-archive` 在同一 Exchange ledger 上做已确认子集投影/归档，无新列、新表、独立配额。全部确认元组必须精确关联非aborted永久ID，原字段类型与协议边界有效；缺失/异常含已归档记录拒绝。确认写入前复核永久ID。候选沿用当前四类引用排除，只修改Exchange archived分类；两端epoch/generation/expiry、旧审批查询和防重放不变。每批最多256，共享归档16384/peer、262144/安装；既有Exchange归档即时可见。参见[使用指南](../remote/clipboard-e2ee-guide.md#12-已确认历史confirmed-history安全归档离线实验功能)。
+
+
+#### Inbox Receipts 永久去重逻辑归档（实验、离线）
+
+`receipt-archive-status` / `receipt-archive` 复用独立见证离线维护门禁。原表增加默认0的archived分类及活跃部分索引，CHECK要求已归档密文NULL；原sender/message_id、digest、expiry、issuer cursor、全量去重查询不变。仅分类已经清除密文的回执；按sender余量最多256条，归档16384/sender、262144/安装。活跃行数准入/统计过滤archived=0，字节计数始终覆盖全部密文；旧版仍读全部永久回执，可能触发旧容量限制。不能用于恢复密文、物理缩容、外部历史轮换或产品降级。参见[使用指南](../remote/clipboard-e2ee-guide.md#13-收件回执inbox-receipts长期去重治理离线实验功能)。

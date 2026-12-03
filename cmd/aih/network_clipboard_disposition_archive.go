@@ -39,6 +39,10 @@ func runClipboardMetadataArchive(ctx context.Context, args []string, r commandRu
 		result, err = store.ConfirmedArchiveStatus(ctx)
 	case "confirmed-archive":
 		result, err = store.ArchiveClipboardConfirmedHistory(ctx)
+	case "receipt-archive-status":
+		result, err = store.ReceiptArchiveStatus(ctx)
+	case "receipt-archive":
+		result, err = store.ArchiveClipboardReceipts(ctx)
 	default:
 		err = errInvalidCommand
 	}

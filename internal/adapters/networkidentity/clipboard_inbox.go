@@ -172,8 +172,8 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 			args         []any
 			count, bytes int64
 		}{
-			{"SELECT count(*),coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts WHERE sender=?", []any{h.Sender}, inboxReceiptsPerSender, inboxBytesPerSender},
-			{"SELECT count(*),coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts", nil, inboxReceiptsTotal, inboxBytesTotal},
+			{"SELECT coalesce(sum(CASE WHEN archived=0 THEN 1 ELSE 0 END),0),coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts WHERE sender=?", []any{h.Sender}, inboxReceiptsPerSender, inboxBytesPerSender},
+			{"SELECT coalesce(sum(CASE WHEN archived=0 THEN 1 ELSE 0 END),0),coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts", nil, inboxReceiptsTotal, inboxBytesTotal},
 		} {
 			if err = tx.QueryRowContext(ctx, q.sql, q.args...).Scan(&n, &total); err != nil {
 				return receipt, err

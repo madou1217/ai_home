@@ -92,3 +92,21 @@ type ConfirmedArchiveResult struct {
 	Moved  int64                  `json:"moved"`
 	Status ConfirmedArchiveStatus `json:"status"`
 }
+
+// ReceiptArchiveStatus counts active and archived rows of the same permanent
+// sender/message receipt namespace. No message IDs or digests are returned.
+type ReceiptArchiveStatus struct {
+	Total              int64 `json:"total"`
+	Active             int64 `json:"active"`
+	Archived           int64 `json:"archived"`
+	Candidates         int64 `json:"candidates"`
+	ArchivePeakSender  int64 `json:"archivePeakSender"`
+	ArchiveLimit       int64 `json:"archiveLimit"`
+	ArchiveSenderLimit int64 `json:"archiveSenderLimit"`
+	BatchLimit         int64 `json:"batchLimit"`
+	PayloadBytes       int64 `json:"payloadBytes"`
+}
+type ReceiptArchiveResult struct {
+	Moved  int64                `json:"moved"`
+	Status ReceiptArchiveStatus `json:"status"`
+}

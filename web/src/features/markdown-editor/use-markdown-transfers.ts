@@ -35,6 +35,17 @@ function previewOffset(target: Element, x: number, y: number) {
   return field ? Number(field.dataset.sourceStart) : undefined;
 }
 
+async function readClipboardImages(): Promise<File[]> {
+  const items = await navigator.clipboard.read();
+  const images = await Promise.all(items.map(async item => {
+    const mime = item.types.find(type => type.startsWith('image/'));
+    if (!mime) return;
+    const blob = await item.getType(mime);
+    return new File([blob], 'image.' + mime.slice(6), { type: mime });
+  }));
+  return images.filter((file): file is File => file !== undefined);
+}
+
 export default function useMarkdownTransfers(options: TransferOptions) {
   const latest = useRef(options);
   latest.current = options;
@@ -62,21 +73,26 @@ export default function useMarkdownTransfers(options: TransferOptions) {
       // Local files arrive via text/uri-list on some desktops and plain paths on others.
       const lines = raw.length <= 65536 ? raw.trim().split(/\r?\n/).filter(line => line && !line.startsWith('#')) : [];
       const paths = lines.map(localFilePath);
-      if (!files.length && (!paths.length || paths.some(path => !path))) return;
+      // WebKitGTK may expose a native PNG only via the async clipboard API during
+      // the trusted paste gesture. Capture the original insertion range before awaiting it.
+      const readSystemImage = !drop && event.isTrusted && !files.length && !data.types.length && !raw
+        && navigator.platform.startsWith('Linux') && typeof navigator.clipboard?.read === 'function';
+      if (!readSystemImage && !files.length && (!paths.length || paths.some(path => !path))) return;
       event.preventDefault(); event.stopPropagation();
       const api = latest.current;
       const point = event as DragEvent;
       const offset = drop ? api.sourceAt(point.clientX, point.clientY) ??
         previewOffset(event.target as Element, point.clientX, point.clientY) : undefined;
       const pastedIntoProse = event.target instanceof Element && !!event.target.closest('[data-md-prose]');
-      const insert = api.capture(offset, offset, pastedIntoProse && files.some(file => file.type.startsWith('image/')));
-      if (!files.length) {
+      const insert = api.capture(offset, offset, pastedIntoProse && (readSystemImage || files.some(file => file.type.startsWith('image/'))));
+      if (!readSystemImage && !files.length) {
         if (paths.length === 1) api.notePath(paths[0]!);
         insert(markdownFileLinks(paths as string[]));
         return;
       }
-      void Promise.all(files.map(file => markdownAttachment(file, file.name, controller.signal)))
-        .then(parts => { if (!controller.signal.aborted) insert(parts.join('\n\n')); })
+      const attachments = readSystemImage ? readClipboardImages() : Promise.resolve(files);
+      void attachments.then(items => Promise.all(items.map(file => markdownAttachment(file, file.name, controller.signal))))
+        .then(parts => { if (parts.length && !controller.signal.aborted) insert(parts.join('\n\n')); })
         .catch(error => { if (!controller.signal.aborted) api.report(error instanceof Error ? error.message : '附件读取失败'); });
     };
     const dragOver = (event: DragEvent) => {

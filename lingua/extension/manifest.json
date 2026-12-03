@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lingua",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "AIH-powered translation, bilingual reading and selection tools.",
   "permissions": [
     "storage",

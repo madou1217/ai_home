@@ -43,6 +43,7 @@ import styles from './MarkdownEditorPanel.module.css';
 const MarkdownSourceEditor = lazy(() => import('./MarkdownSourceEditor'));
 
 interface Props {
+  releaseControl?: React.ReactNode;
   desktop?: typeof desktopMarkdown;
   services?: MarkdownToolServices;
   launcher?: MarkdownLauncherServices;
@@ -56,7 +57,7 @@ function download(content: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function explain(error: unknown) { message.error(error instanceof Error ? error.message : String(error)); }
-export default function MarkdownEditorPanel({ desktop, services, launcher }: Props) {
+export default function MarkdownEditorPanel({ desktop, services, launcher, releaseControl }: Props) {
   const { state, content, selection, select, change, reset, step } = useMarkdownBuffer();
   const [meta, setMeta] = useState({ name: emptyDraft.fileName, path: '', id: '', savedAt: '' });
   const [baseline, setBaseline] = useState({ text: '', name: emptyDraft.fileName, inherited: false });
@@ -515,6 +516,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     const key = event.key.toLowerCase();
     if (surface === 'tasks' && !['o', 'n', 'k'].includes(key)) return;
     const target = event.target as Element | null;
+    if (target?.closest('.find-widget') && !['s', 'f', 'h'].includes(key)) return;
     if (['z','y','f','h','b','i'].includes(key) && target?.closest('input,textarea,select') && !target.closest('.monaco-editor,[data-source-start]')) return;
     switch (key) {
       case 's': void save(event.shiftKey); break;
@@ -580,6 +582,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         <MarkdownSurfaceSwitch value={surface} select={selectSurface} />
         <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse} select={selectDocument} busy={switching || saving} />
         {surface === 'document' && <MarkdownExamples create={newDoc} />}
+        {releaseControl && <div className={styles.about}>{releaseControl}</div>}
       </aside>
       <div className={styles.main} ref={element => { if (element) element.inert = compact && railOpen; }}>
         {surface === 'tasks' && <div className={styles.view}>

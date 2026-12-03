@@ -16,7 +16,10 @@ for(const target of ['web','desktop','extension','firefox'])await copy(join(root
 // The real desktop title bar is OS-owned; never render simulated caption buttons in the WebView.
 const desktopIndex=join(root,'dist/desktop/index.html');
 await copy(join(root,'dist','desktop'),['quick.html','quick.css','quick.js'],join(root,'src'));
-await writeFile(desktopIndex,(await readFile(desktopIndex,'utf8')).replace('<html lang="zh-CN">','<html lang="zh-CN" data-native="true">'));
+await copyFile(join(repo,'native/desktop/release-control.js'),join(root,'dist/desktop/release-control.js'));
+await writeFile(desktopIndex,(await readFile(desktopIndex,'utf8'))
+  .replace('<div class="sidebar-bottom">','<div class="sidebar-bottom"><aih-release-control product="Lingua"></aih-release-control>')
+  .replace('</body>','<script src="release-control.js"></script></body>').replace('<html lang="zh-CN">','<html lang="zh-CN" data-native="true">'));
 const extension=(await readdir(join(root,'extension'))).filter(n=>/\.(html|css|js|json|svg|png)$/.test(n));
 for(const target of ['extension','firefox'])await copy(join(root,'dist',target),extension,join(root,'extension'));
 const quickHtml=await readFile(join(root,'src/quick.html'),'utf8');

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import '../../native/desktop/release-control.js';
+import { createElement, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider, theme } from 'antd';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
@@ -25,7 +26,7 @@ function Desktop() {
   }, []);
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
   return <ConfigProvider theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}>
-    <MarkdownEditorPanel desktop={desktopMarkdown} services={desktopMarkdown && services} launcher={desktopMarkdown && launcher} />
+    <MarkdownEditorPanel releaseControl={desktopMarkdown && createElement('aih-release-control', { product: 'AIH Markdown' })} desktop={desktopMarkdown} services={desktopMarkdown && services} launcher={desktopMarkdown && launcher} />
   </ConfigProvider>;
 }
 createRoot(document.getElementById('root')!).render(<Desktop />);

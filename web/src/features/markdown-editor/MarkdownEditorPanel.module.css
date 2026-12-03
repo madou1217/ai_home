@@ -293,3 +293,38 @@
   .view { animation: none; }
   .surfaceSwitch::before, .compactSwitch::before { transition: none; }
 }
+
+.editorFrame { container: md-source / inline-size; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget) {
+  border: 1px solid var(--md-line);
+  border-radius: 10px;
+  box-shadow: 0 5px 16px rgb(25 45 34 / 14%);
+}
+@container md-source (max-width: 455px) {
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget) {
+    right: 5px !important;
+    max-width: calc(100% - 10px) !important;
+    height: auto !important;
+    padding-block: 3px 6px;
+  }
+  .editorFrame :global(.find-widget > .find-part),
+  .editorFrame :global(.find-widget.replaceToggled > .replace-part) { flex-wrap: wrap; row-gap: 2px; }
+  .editorFrame :global(.find-widget > .find-part .monaco-findInput),
+  .editorFrame :global(.find-widget > .replace-part .monaco-findInput) {
+    flex: 0 0 100%; min-width: 0; width: 100% !important;
+  }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .matchesCount) { display: block; margin-inline-end: auto; }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .monaco-findInput .controls) { display: flex; }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-actions .button),
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .replace-actions .button) { display: flex; }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .input) { padding-right: 72px !important; }
+}
+
+@container md-source (max-width: 455px) {
+.editorFrame :global(.find-widget .replace-actions .button) { width: auto; gap: 3px; padding-inline: 4px; }
+.editorFrame :global(.find-widget .replace-actions .button)::after { font: 11px/1.2 var(--md-font-ui); white-space: nowrap; }
+.editorFrame :global(.find-widget .codicon-find-replace)::after { content: '替换'; }
+.editorFrame :global(.find-widget .codicon-find-replace-all)::after { content: '全部替换'; }
+}
+
+.about { flex: none; margin: 0 10px 8px; color: var(--md-rail-text); }

@@ -8,6 +8,9 @@ use tauri::{ipc::Channel, Manager, PhysicalPosition, PhysicalSize, State, Webvie
 use tokio_util::sync::CancellationToken;
 mod instance;
 mod inference;
+
+#[path = "../../../../native/desktop/app_release.rs"]
+mod app_release;
 mod browser_setup;
 mod native_selection;
 mod quick;
@@ -345,7 +348,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

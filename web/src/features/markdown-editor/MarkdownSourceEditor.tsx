@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import 'monaco-editor/nls/lang/zh-cn';
+import '../../../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/markdown/register';
@@ -30,6 +32,10 @@ function defineSourceThemes() {
       ],
       colors: {
         'editor.background': color.paper, 'editor.foreground': color.ink,
+        'editorWidget.background': color.paper, 'editorWidget.foreground': color.ink,
+        'widget.border': color.selection, 'focusBorder': color.accent,
+        'input.background': color.active, 'input.foreground': color.ink, 'input.placeholderForeground': color.muted,
+        'inputOption.activeBorder': color.accent, 'toolbar.hoverBackground': color.selection,
         'editorGutter.background': color.paper, 'editorLineNumber.foreground': color.muted,
         'editorLineNumber.activeForeground': color.accent, 'editorCursor.foreground': color.accent,
         'editor.lineHighlightBackground': color.active, 'editor.selectionBackground': color.selection,
@@ -124,5 +130,5 @@ export default function MarkdownSourceEditor(props: Props) {
       fontFamily: '"SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace', fontSize: 14, lineHeight: 23,
       lineNumbersMinChars: 3, lineDecorationsWidth: 12, overviewRulerLanes: 0, renderLineHighlight: 'line',
       scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 },
-      minimap: { enabled: false }, padding: { top: 18, bottom: 18 }, scrollBeyondLastLine: false, wordWrap: 'on' }} />;
+      find: { addExtraSpaceOnTop: false }, minimap: { enabled: false }, padding: { top: 18, bottom: 18 }, scrollBeyondLastLine: false, wordWrap: 'on' }} />;
 }

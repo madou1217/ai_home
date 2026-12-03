@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "../../../native/desktop/app_release.rs"]
+mod app_release;
+
 mod current_clipboard;
 mod document_library;
 mod documents;
@@ -57,7 +60,7 @@ fn main() {
         .manage(documents::Documents::default())
         .manage(windows::EditorWindows::default())
         .on_window_event(windows::handle_window)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,
             #[cfg(target_os = "macos")]
             titlebar::set_titlebar_regions,
             document_library::reopen_library_file,

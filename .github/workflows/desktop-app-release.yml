@@ -1,0 +1,87 @@
+name: Desktop app release
+# Dispatch against the app's existing release tag (gh workflow run ... --ref markdown-vX.Y.Z).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-15, bundle: app, target: macOS-arm64.zip }
+          - { runner: windows-2022, bundle: nsis, target: windows-x64.exe }
+          - { runner: ubuntu-24.04, bundle: deb, target: linux-x64.deb }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - name: Identify app and verify version
+        run: |
+          case "$GITHUB_REF_NAME" in
+            markdown-v*) root=markdown-desktop; name=AIH-Markdown ;;
+            lingua-v*) root=lingua/desktop; name=Lingua ;;
+            *) exit 1 ;;
+          esac
+          version=${GITHUB_REF_NAME#*-v}
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(node -p "require('./$root/src-tauri/tauri.conf.json').version")" == "$version" ]]
+          echo "APP_ROOT=$root" >> "$GITHUB_ENV"
+          echo "ASSET=$name-$version-${{ matrix.target }}" >> "$GITHUB_ENV"
+      - name: Install Linux desktop development files
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Build desktop UI
+        run: |
+          if [[ "$APP_ROOT" == markdown-desktop ]]; then
+            pnpm --dir web install --frozen-lockfile
+            pnpm --dir web run build:markdown-desktop
+          else
+            node lingua/build.mjs
+          fi
+      - name: Bundle installer
+        run: |
+          cd "$APP_ROOT"
+          npx --yes --package @tauri-apps/cli@2.13.0 tauri build --bundles "${{ matrix.bundle }}" --config '{"build":{"beforeBuildCommand":""}}' -- --locked
+          cd src-tauri/target/release/bundle
+          mkdir -p "$GITHUB_WORKSPACE/packages"
+          case "${{ matrix.bundle }}" in
+            app) [[ "$(uname -m)" == arm64 ]]; items=(macos/*.app); [[ ${#items[@]} -eq 1 ]]; ditto -c -k --keepParent "${items[0]}" "$GITHUB_WORKSPACE/packages/$ASSET" ;;
+            nsis) items=(nsis/*-setup.exe); [[ ${#items[@]} -eq 1 ]]; cp "${items[0]}" "$GITHUB_WORKSPACE/packages/$ASSET" ;;
+            deb) items=(deb/*_amd64.deb); [[ ${#items[@]} -eq 1 ]]; cp "${items[0]}" "$GITHUB_WORKSPACE/packages/$ASSET" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: packages/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: packages
+      - name: Publish all three installers together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum -- *.zip *.deb *.exe > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$GITHUB_REF_NAME" --generate-notes -- *

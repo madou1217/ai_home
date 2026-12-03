@@ -161,6 +161,7 @@ func run(
 	fabricDiscoveryIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_IP")
 	p2pEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_ENABLED")
 	p2pBindIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IP")
+	p2pBindIPv6, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IPV6")
 	quicListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_QUIC_LISTEN")
 	clipboardQUICListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_QUIC_LISTEN")
 	bulkTCP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_LISTEN")
@@ -171,11 +172,13 @@ func run(
 	bulkRelayEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED")
 	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
 	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
+	rendezvousListenIPv6, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6")
 	server, err := aihserver.New(ctx, aihserver.Options{
 		EnableNetworkFabric:               fabricEnabled == "1",
 		NetworkFabricWitnessDirectory:     witnessDirectory,
 		NetworkFabricP2PEnabled:           p2pEnabled == "1",
 		NetworkFabricP2PBindIP:            p2pBindIP,
+		NetworkFabricP2PBindIPv6:          p2pBindIPv6,
 		NetworkFabricQUICListen:           quicListen,
 		NetworkFabricClipboardQUICListen:  clipboardQUICListen,
 		NetworkFabricBulkTCPListen:        bulkTCP,
@@ -186,6 +189,7 @@ func run(
 		NetworkFabricBulkRelayEnabled:     bulkRelayEnabled == "1",
 		NetworkFabricRelayListen:          relayListen,
 		NetworkFabricRendezvousListen:     rendezvousListen,
+		NetworkFabricRendezvousListenIPv6: rendezvousListenIPv6,
 		NetworkFabricProbeListen:          fabricListen,
 		NetworkFabricClipboardListen:      fabricClipboardListen,
 		NetworkFabricDiscoveryInterface:   fabricDiscoveryInterface,

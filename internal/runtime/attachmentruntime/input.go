@@ -57,7 +57,7 @@ func (b *InputBridge) Write(p []byte) (int, error) {
 	// only gesture we intercept. Text, partial escape sequences and control
 	// characters inside an existing bracketed paste stay byte-for-byte intact.
 	gesture := !b.inPaste && b.match == 0 &&
-		(bytes.Equal(p, []byte{0x16}) || bytes.Equal(p, []byte(bracketedPasteStart+bracketedPasteEnd)))
+		(IsCtrlVClipboardTrigger(p) || bytes.Equal(p, []byte(bracketedPasteStart+bracketedPasteEnd)))
 	if gesture {
 		if payload := b.capture(); len(payload) != 0 {
 			n, err := b.target.Write(payload)

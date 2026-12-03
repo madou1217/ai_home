@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 
@@ -31,13 +32,14 @@ var (
 
 // Config 是一次前台 Provider CLI 会话的全部宿主输入。
 type Config struct {
-	Path    string
-	Args    []string
-	Env     []string
-	Dir     string
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Starter pty.Starter
+	ExtraFiles []*os.File
+	Path       string
+	Args       []string
+	Env        []string
+	Dir        string
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Starter    pty.Starter
 	// InitialSize 可选；为零值时从 Stdout/Stdin 探测，失败回退 80x24。
 	InitialSize pty.Size
 	// WrapInputWriter optionally decorates only the child input writer. The
@@ -88,11 +90,12 @@ func Run(ctx context.Context, config Config) (int, error) {
 
 	size := initialSize(config)
 	session, err := config.Starter.Start(ctx, pty.Spec{
-		Path: config.Path,
-		Args: append([]string(nil), config.Args...),
-		Env:  append([]string(nil), config.Env...),
-		Dir:  config.Dir,
-		Size: size,
+		ExtraFiles: append([]*os.File(nil), config.ExtraFiles...),
+		Path:       config.Path,
+		Args:       append([]string(nil), config.Args...),
+		Env:        append([]string(nil), config.Env...),
+		Dir:        config.Dir,
+		Size:       size,
 	})
 	if err != nil {
 		return 0, err

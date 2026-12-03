@@ -2,13 +2,12 @@
 
 package attachmentruntime
 
-import "os"
+import (
+	"github.com/madou1217/ai_home/internal/runtime/leasedtemp"
+	"os"
+)
 
-// Retain the original private-directory lifecycle on other platforms until
-// crash-recovery locking and file deletion semantics are verified there.
 func createSessionDirectory(prefix string) (string, *os.File, error) {
-	dir, err := os.MkdirTemp("", prefix)
-	return dir, nil, err
+	return leasedtemp.Create(leasedtemp.Attachments, prefix)
 }
-
-func releaseSessionDirectory(dir string, _ *os.File) error { return os.RemoveAll(dir) }
+func releaseSessionDirectory(dir string, lease *os.File) error { return leasedtemp.Release(dir, lease) }

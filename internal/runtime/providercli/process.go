@@ -9,12 +9,13 @@ import (
 
 // processSpec 是操作系统进程适配器的完整输入，不实现格式化以避免环境值进入日志。
 type processSpec struct {
-	path   string
-	args   []string
-	env    []string
-	stdin  io.Reader
-	stdout io.Writer
-	stderr io.Writer
+	extraFiles []*os.File
+	path       string
+	args       []string
+	env        []string
+	stdin      io.Reader
+	stdout     io.Writer
+	stderr     io.Writer
 }
 
 // processHandle 暴露组合进程生命周期所需的最小能力。
@@ -36,6 +37,7 @@ type execProcessFactory struct{}
 func (execProcessFactory) Start(ctx context.Context, spec processSpec) (processHandle, error) {
 	command := exec.CommandContext(ctx, spec.path, spec.args...)
 	command.Env = append([]string(nil), spec.env...)
+	command.ExtraFiles = append([]*os.File(nil), spec.extraFiles...)
 	command.Stdin = spec.stdin
 	command.Stdout = spec.stdout
 	command.Stderr = spec.stderr

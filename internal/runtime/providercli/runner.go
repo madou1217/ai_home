@@ -106,6 +106,8 @@ type Runner struct {
 	extraArgs []string
 	// extraUnsetEnv 是本次启动需要清除的宿主环境（如 direct 出口要丢掉宿主代理）。
 	extraUnsetEnv []string
+	// Inherit only the private Gemini directory lease, never credentials.
+	inheritedFiles []*os.File
 }
 
 // NewRunner 创建只依赖标准库操作系统边界的生产 Runtime。
@@ -270,11 +272,17 @@ func (runner *Runner) runDirect(
 	resolvedEnvironment = applySharedCodexConfigRoot(providerID, runner.codexHomeDir, resolvedEnvironment)
 	if providerID == "gemini" {
 		var release func()
-		resolvedEnvironment, release, err = prepareGeminiGatewaySettings(resolvedEnvironment, runner.platform, runner.hostHomeDir)
+		var lease *os.File
+		resolvedEnvironment, release, lease, err = prepareGeminiGatewaySettings(resolvedEnvironment, runner.platform, runner.hostHomeDir)
 		if err != nil {
 			return err
 		}
 		defer release()
+		if lease != nil {
+			clone := *runner
+			clone.inheritedFiles = []*os.File{lease}
+			runner = &clone
+		}
 	}
 	launchArguments := append(append([]string(nil), launch.PrefixArgs...), arguments...)
 	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, resolvedEnvironment)
@@ -404,12 +412,13 @@ func (runner *Runner) runProviderProcess(
 		return runner.runInteractiveDirect(ctx, path, arguments, environment)
 	}
 	process, err := runner.processes.Start(ctx, processSpec{
-		path:   path,
-		args:   append([]string(nil), arguments...),
-		env:    append([]string(nil), environment...),
-		stdin:  runner.stdin,
-		stdout: runner.stdout,
-		stderr: runner.stderr,
+		path:       path,
+		extraFiles: runner.inheritedFiles,
+		args:       append([]string(nil), arguments...),
+		env:        append([]string(nil), environment...),
+		stdin:      runner.stdin,
+		stdout:     runner.stdout,
+		stderr:     runner.stderr,
 	})
 	if err != nil {
 		return err
@@ -440,6 +449,7 @@ func (runner *Runner) runInteractiveDirectWithInput(
 		Path: path, Args: arguments, Env: environment,
 		Stdin: runner.stdin, Stdout: runner.stdout, Starter: runner.ptyStarter,
 		WrapInputWriter: wrap,
+		ExtraFiles:      runner.inheritedFiles,
 	})
 	return err
 }

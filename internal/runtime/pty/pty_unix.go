@@ -36,6 +36,7 @@ func (unixStarter) Start(ctx context.Context, spec Spec) (Session, error) {
 	}
 	command := exec.CommandContext(ctx, spec.Path, spec.Args...)
 	command.Env = append([]string(nil), spec.Env...)
+	command.ExtraFiles = append([]*os.File(nil), spec.ExtraFiles...)
 	if spec.Dir != "" {
 		command.Dir = spec.Dir
 	}

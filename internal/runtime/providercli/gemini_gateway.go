@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	projection "github.com/madou1217/ai_home/internal/runtime/accountprojection"
+	"github.com/madou1217/ai_home/internal/runtime/leasedtemp"
 )
 
 const geminiGatewayAuth = "gemini-api-key"
@@ -17,9 +18,9 @@ const geminiGatewayAuth = "gemini-api-key"
 // gateway enum. Use a private user settings projection with the managed
 // endpoint and key. Never impersonate root-owned system settings or mutate
 // the user's original authentication configuration.
-func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]string, func(), error) {
-	fail := func(err error) ([]string, func(), error) {
-		return nil, nil, fmt.Errorf("Gemini Gateway authentication settings: %w", err)
+func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]string, func(), *os.File, error) {
+	fail := func(err error) ([]string, func(), *os.File, error) {
+		return nil, nil, nil, fmt.Errorf("Gemini Gateway authentication settings: %w", err)
 	}
 	system, _ := environmentValue(env, "GEMINI_CLI_SYSTEM_SETTINGS_PATH")
 	if system == "" {
@@ -89,11 +90,15 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 	if err != nil {
 		return fail(err)
 	}
-	dir, err := os.MkdirTemp("", "aih-gemini-gateway-")
+	dir, lease, err := leasedtemp.Create(leasedtemp.GeminiGateway, "")
 	if err != nil {
 		return fail(err)
 	}
-	release := func() { _ = os.RemoveAll(dir) }
+	release := func() {
+		if err := leasedtemp.Release(dir, lease); err != nil && lease != nil {
+			_ = lease.Close()
+		}
+	}
 	complete := false
 	defer func() {
 		if !complete {
@@ -136,7 +141,7 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 	env = setEnvironmentValue(env, "GEMINI_CLI_SYSTEM_SETTINGS_PATH", system)
 	env = setEnvironmentValue(env, "GEMINI_CLI_SYSTEM_DEFAULTS_PATH", defaults)
 	complete = true
-	return env, release, nil
+	return env, release, lease, nil
 }
 
 func readGeminiSettings(path string) (map[string]any, error) {

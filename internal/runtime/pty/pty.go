@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 )
 
 // ErrTerminationUnconfirmed means Wait could not prove the owned process family exited.
@@ -20,13 +21,15 @@ type Size struct {
 }
 
 type Spec struct {
-	Identity  string
-	TimeoutMS int
-	Path      string
-	Args      []string
-	Env       []string
-	Dir       string
-	Size      Size
+	// ExtraFiles are optional Unix-only inherited lifetime handles.
+	ExtraFiles []*os.File
+	Identity   string
+	TimeoutMS  int
+	Path       string
+	Args       []string
+	Env        []string
+	Dir        string
+	Size       Size
 }
 
 type Session interface {

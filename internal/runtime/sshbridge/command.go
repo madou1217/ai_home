@@ -120,6 +120,7 @@ func HelpText() string {
   aih ssh [ssh args...] -- aih <cli> [args...]
   aih ssh --clip-frames user@host -- aih agy [args...]
   aih ssh --clip-tmux user@host -- aih agy [args...]
+  aih ssh --clip-tmux user@host -- aih codex [args...]
   aih ssh --clip-tmux user@host -- aih ss <session>
   aih ssh --watch-clipboard user@host -- aih claude
 
@@ -129,8 +130,8 @@ func HelpText() string {
   and injects the remote image file path into the active aih PTY.
 
 \x1b[33mOptions:\x1b[0m
-  --clip-frames           Negotiated image paste for remote AGY (direct PTY, no tmux, 10 MiB)
-  --clip-tmux             Pane-bound image paste for persistent AGY sessions (10 MiB)
+  --clip-frames           Negotiated image paste for remote AGY/Codex (direct PTY, no tmux, 10 MiB)
+  --clip-tmux             Pane-bound image paste for persistent AGY/Codex sessions (10 MiB)
   --watch-clipboard       Cache changed clipboard images while the SSH session is open
   --no-watch-clipboard    Disable clipboard watch
   --clip-max-bytes N      Max raw image bytes (default: %d)
@@ -169,9 +170,9 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	var ready *frameReadyWriter
 	if parsed.ClipFrames || parsed.ClipTmux {
 		validRemote := len(parsed.RemoteArgs) >= 2 && (path.Base(parsed.RemoteArgs[0]) == "aih" || path.Base(parsed.RemoteArgs[0]) == "aih-go")
-		validProvider := validRemote && (parsed.RemoteArgs[1] == "agy" || (parsed.ClipTmux && parsed.RemoteArgs[1] == "ss" && len(parsed.RemoteArgs) >= 3))
+		validProvider := validRemote && (SupportsNegotiatedProvider(parsed.RemoteArgs[1]) || (parsed.ClipTmux && parsed.RemoteArgs[1] == "ss" && len(parsed.RemoteArgs) >= 3))
 		if !interactive || !validProvider || parsed.WatchClipboard || (parsed.ClipFrames && parsed.ClipTmux) {
-			_, _ = fmt.Fprintln(stderr, "[aih ssh] negotiated clipboard requires an interactive remote aih agy (or --clip-tmux with aih ss <session>) without clipboard watch")
+			_, _ = fmt.Fprintln(stderr, "[aih ssh] negotiated clipboard requires an interactive remote aih agy/codex (or --clip-tmux with aih ss <session>) without clipboard watch")
 			return 1
 		}
 		for _, arg := range parsed.SSHArgs {

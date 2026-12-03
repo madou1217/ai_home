@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { taskFromHref } from './markdown-task-links';
 import { remarkCallouts } from './markdown-callouts';
 import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/file-preview-utils';
 import { fetchAuthorizedWebUiBlob } from '@/services/webui-auth-transport';
@@ -32,7 +33,7 @@ async function article(doc: Publication, rich: boolean) {
   const main = document.createElement('article');
   main.innerHTML = renderToStaticMarkup(createElement(Markdown, {
     skipHtml: true, remarkPlugins: [remarkGfm, remarkMath, remarkCallouts],
-    urlTransform: (url, key) => key === 'src' && raster.test(url) ? url : defaultUrlTransform(url),
+    urlTransform: (url, key) => (key === 'src' && raster.test(url)) || (key === 'href' && taskFromHref(url)) ? url : defaultUrlTransform(url),
     children: doc.source,
   }));
   for (const box of main.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) box.replaceWith(box.checked ? '☑' : '☐');

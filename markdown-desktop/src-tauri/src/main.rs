@@ -8,8 +8,10 @@ mod export;
 mod file_menu;
 mod instance;
 mod integrations;
+mod task_requirements;
 #[cfg(target_os = "macos")]
 mod titlebar;
+mod task_link;
 mod windows;
 #[cfg(windows)]
 mod windows_shortcut;
@@ -70,6 +72,10 @@ fn main() {
             windows::toggle_markdown_fullscreen,
             windows::markdown_dirty,
             current_clipboard::current_markdown_path,
+            task_requirements::task_requirement_scope,
+            task_requirements::task_requirement_create,
+            task_requirements::task_requirement_list,
+            task_requirements::task_requirement_open,
             integrations::clipboard_list,
             integrations::clipboard_text,
             integrations::clipboard_materialize,
@@ -82,7 +88,7 @@ fn main() {
         ])
         .setup(move |app| {
             for file in files {
-                windows::open_external(app.handle(), file);
+                file.open(app.handle());
             }
             instance::receive(app.handle().clone(), incoming);
             Ok(())
@@ -92,8 +98,8 @@ fn main() {
     app.run(|app, event| match event {
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
-            for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {
-                windows::open_external(app, path);
+            for target in urls.iter().filter_map(task_link::LaunchTarget::from_url) {
+                target.open(app);
             }
         }
         RunEvent::ExitRequested {

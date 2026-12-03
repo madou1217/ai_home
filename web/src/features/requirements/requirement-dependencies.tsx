@@ -3,11 +3,9 @@ import { LinkOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 import styles from './requirement-execution.module.css';
 
-export function hasReviewedSubmission(requirement?: Requirement): boolean {
-  return Boolean(requirement && ['done', 'archived'].includes(requirement.status)
-    && requirement.commitSha && requirement.reviewedCommitSha === requirement.commitSha
-    && requirement.reviewedAt && requirement.reviewedRevision === (requirement.executionRevision || 1));
-}
+import { hasReviewedSubmission } from './requirement-review-status';
+export { hasReviewedSubmission } from './requirement-review-status';
+
 export function needsHistoricalReview(requirement: Requirement): boolean {
   return ['done', 'archived'].includes(requirement.status) && !hasReviewedSubmission(requirement);
 }

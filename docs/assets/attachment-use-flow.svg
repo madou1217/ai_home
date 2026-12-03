@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="306" viewBox="0 0 960 306" role="img" aria-labelledby="title desc">
+<title id="title">图片粘贴三步流程</title><desc id="desc">复制截图，打开 AI 输入框，粘贴并确认附件数量后发送。</desc>
+<rect width="960" height="306" rx="20" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#152334">
+<text x="32" y="42" font-size="22" font-weight="700">三步，把图片交给 AI</text>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="64" width="274" height="190" rx="14"/><rect x="343" y="64" width="274" height="190" rx="14"/><rect x="656" y="64" width="274" height="190" rx="14"/></g>
+<g font-size="15" font-weight="700" fill="#2455bd"><text x="50" y="92">01 / 复制</text><text x="363" y="92">02 / 粘贴</text><text x="676" y="92">03 / 确认</text></g>
+<g stroke="#526eae" stroke-width="2.5" fill="none" stroke-linejoin="round"><rect x="111" y="108" width="112" height="70" rx="7"/><circle cx="196" cy="127" r="6"/><path d="M112 164l34-29 22 18 16-10 38 31"/><rect x="411" y="110" width="137" height="64" rx="8"/><path d="M425 124l10 8-10 8m20 4h25"/><rect x="752" y="112" width="84" height="60" rx="8"/><path d="M770 142l15 14 32-33" stroke="#248153" stroke-width="4"/></g>
+<g font-size="21" font-weight="600"><text x="50" y="211">复制截图或图片</text><text x="363" y="211">在 AI 输入框粘贴</text><text x="676" y="211">看到附件，再发送</text></g>
+<g font-size="14" fill="#526175"><text x="50" y="235">不必先保存文件</text><text x="363" y="235">终端 Ctrl+V / 原生 ⌘V</text><text x="676" y="235">不会自动提交消息</text></g>
+<g stroke="#8193aa" stroke-width="2" fill="none"><path d="M309 158h28m-8-8 8 8-8 8M622 158h28m-8-8 8 8-8 8"/></g>
+<text x="32" y="283" fill="#526175" font-size="14">远程 SSH：先等待 remote attachment transport ready，再粘贴。</text></g></svg>

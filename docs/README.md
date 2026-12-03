@@ -10,6 +10,11 @@
 - [P2P 双机实测](./remote/2026-12-03-p2p-macbook-macmini-probe.md)
 - [Master Closure Ledger](./architecture/remote-network-master-closure-ledger.md)
 
+## 图片与附件
+
+- [图片粘贴使用指南（含图解）](./attachments/README.md)
+- [附件运行时、开发流程与验收](./architecture/attachment-runtime.md)
+
 ## 技术设计与验收
 
 - [Remote Execution Target](./superpowers/specs/2026-11-22-remote-execution-target-design.md)

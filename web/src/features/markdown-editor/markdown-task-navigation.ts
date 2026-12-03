@@ -1,0 +1,25 @@
+import { desktopMarkdown } from '../../../../markdown-desktop/bridge';
+import { buildAppHref } from '../../services/app-navigation';
+import { taskHref } from './markdown-task-links';
+
+function taskParams(id: string, workspace: string) {
+  const params = new URLSearchParams({ panel: 'markdown-editor', markdownView: 'tasks', markdownWorkspace: workspace });
+  if (id) params.set('markdownTask', id);
+  return params;
+}
+
+export function shareTaskUrl(id: string, workspace: string) {
+  return desktopMarkdown ? taskHref({ id, workspace }) :
+    new URL(buildAppHref('/toolkit', taskParams(id, workspace).toString()), location.origin).href;
+}
+
+export function openTaskWindow(id: string, workspace: string) {
+  if (desktopMarkdown) return desktopMarkdown.newTaskWindow(id, workspace);
+  const url = new URL(location.href);
+  for (const key of ['markdownPath', 'markdownWindow', 'markdownTask']) url.searchParams.delete(key);
+  taskParams(id, workspace).forEach((value, key) => url.searchParams.set(key, value));
+  const child = window.open(url, '_blank', 'popup,width=1160,height=820');
+  if (!child) return Promise.reject(new Error('请允许此页面打开新窗口'));
+  child.opener = null;
+  return Promise.resolve();
+}

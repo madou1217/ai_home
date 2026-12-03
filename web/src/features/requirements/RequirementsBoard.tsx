@@ -11,6 +11,7 @@ import {
   ExclamationCircleOutlined,
   FolderOpenOutlined,
   ImportOutlined,
+  LinkOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -47,6 +48,7 @@ import styles from './requirements.module.css';
 import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence } from './requirement-execution-detail';
 import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
 import RequirementReviewSubmit from './requirement-review-submit';
+import { taskBacklink } from '../markdown-editor/markdown-requirement-source';
 import RequirementSourcePublication from './requirement-source-publication';
 import { canPublishSource, hasPublishedSource, SourcePublicationReceipt } from './requirement-publication-details';
 import RequirementManagementActions, { canArchiveRequirement, requirementDeletionBlock } from './requirement-management-actions';
@@ -171,6 +173,7 @@ export default function RequirementsBoard() {
   const [form] = Form.useForm<RequirementFormValues>();
   const [importForm] = Form.useForm<{ format: string; workspacePath?: string; content: string }>();
   const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; serviceTier?: string; maxParallel?: number }>();
+  const linkedId = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('requirement'));
   const detailRef = useRef<string>('');
   const editorWorkspacePath = Form.useWatch('workspacePath', form);
   const schedulerProvider = Form.useWatch('provider', schedulerForm);
@@ -507,6 +510,14 @@ export default function RequirementsBoard() {
     finally { if (detailRef.current === id && !silent) setEventsLoading(false); }
   }
   function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); setEvents([]); void loadEvents(requirement.id); }
+  useEffect(() => {
+    if (!snapshot || !linkedId.current) return;
+    const found = snapshot.requirements.find(item => item.id === linkedId.current);
+    linkedId.current = null;
+    if (found) openDetail(found);
+    else message.info('当前服务中找不到这条需求');
+  }, [snapshot]);
+  const todoHref = detail && taskBacklink(detail.source, detail.id);
   function closeDetail() { setDetail(null); setEvents([]); detailRef.current = ''; }
   useEffect(() => {
     if (!detail?.id) return;
@@ -1012,7 +1023,8 @@ export default function RequirementsBoard() {
               {needsHistoricalReview(detail) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(detail.status)}{modeTag(detail.mode)}<Tag icon={<FolderOpenOutlined />}>{workspaceName(detail)}</Tag>
               <Tag color={detail.parallel ? 'green' : 'default'}>{detail.parallel ? '可并行' : '顺序执行'}</Tag>
               {detail.refinedAt ? <Tag color="purple">AI 已优化 · {(detail.steps || []).length} 步</Tag> : null}
-              {detail.source !== 'manual' ? <Tag color="gold">{detail.source}</Tag> : null}
+              {todoHref ? <Button size="small" type="link" icon={<LinkOutlined />} href={todoHref}>返回 Markdown 待办</Button>
+                : detail.source !== 'manual' ? <Tag color="gold">{detail.source}</Tag> : null}
             </div>
             {detail.workspacePath ? <code className={styles.pathCode}>{detail.workspaceKind === 'connector' ? `本地工作区 · ${workspaceDetail(detail)}（执行时镜像，完成后写回）` : detail.workspacePath}</code> : <div className={styles.inlineNote}><FolderOpenOutlined /> 还没有绑定 Work 工作区。请编辑并选择 AI 会话 → Work 里的项目或远程工作区。</div>}
             <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{needsHistoricalReview(detail) ? '历史完成标记；尚无本轮复核结果' : detail.progressNote || '等待调度'}</span></div>

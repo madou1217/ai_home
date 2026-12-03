@@ -40,7 +40,8 @@ type providerAttachmentRegistration struct {
 // provider without an adapter is intercepted; it retains original native I/O.
 // Chat model vision capability is a separate concern.
 var providerAttachmentRegistry = map[string]providerAttachmentRegistration{
-	"agy": {adapter: agyImageInput{}, decide: agyClipboardDecision},
+	"agy":   {adapter: bracketedImagePathInput{}, decide: agyClipboardDecision},
+	"codex": {adapter: bracketedImagePathInput{}, decide: codexClipboardDecision},
 }
 
 // AttachmentInputCapability is a resolved launch-time capability. Passthrough
@@ -73,7 +74,7 @@ func ResolveAttachmentInputCapability(providerID, platform string, hostEnv, chil
 	endpoint, _ := environmentValue(hostEnv, sshbridge.PaneEndpointEnv)
 	pane, _ := environmentValue(hostEnv, "TMUX_PANE")
 	wrapped, _ := environmentValue(hostEnv, "AIH_TMUX_WRAPPED")
-	if id == "agy" && endpoint != "" && pane != "" && wrapped == "1" && (platform == "darwin" || platform == "linux") {
+	if sshbridge.SupportsNegotiatedProvider(id) && endpoint != "" && pane != "" && wrapped == "1" && (platform == "darwin" || platform == "linux") {
 		result.Mode, result.Reason, result.MaxImageBytes = string(attachmentInputPane), "explicit_persistent_pane_transport", chatattachments.MaxImageBytes
 		return result
 	}

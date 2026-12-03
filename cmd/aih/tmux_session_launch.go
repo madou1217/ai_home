@@ -26,7 +26,7 @@ func maybeRunInTmux(
 	commandArgs []string,
 ) (bool, error) {
 	transport, _ := runtime.lookupEnv("AIH_SSH_CLIPBOARD")
-	explicitClipboard := transport == "tmux" && category == "agy"
+	explicitClipboard := transport == "tmux" && sshbridge.SupportsNegotiatedProvider(category)
 	wrapped, _ := runtime.lookupEnv("AIH_TMUX_WRAPPED")
 	if !shouldWrapInTmux(runtime, category, commandArgs) {
 		if explicitClipboard && wrapped != "1" {

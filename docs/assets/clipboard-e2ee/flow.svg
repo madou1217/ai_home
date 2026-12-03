@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-labelledby="title desc">
+<title id="title">跨设备加密文本流程（示意图）</title><desc id="desc">设备A输入并加密，中继只保存密文，设备B接收后手动解密。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#47617d"/></marker></defs>
+<rect width="640" height="400" rx="14" fill="#f6f8fb"/>
+<g font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif" fill="#1e293b" text-anchor="middle">
+<text x="320" y="33" font-size="20" font-weight="700">跨设备加密文本 · 示意图</text>
+<rect x="75" y="54" width="490" height="72" rx="12" fill="#fff" stroke="#91a5bd"/>
+<text x="320" y="80" font-size="18" font-weight="700">① 电脑 A · 输入文字</text><text x="320" y="107" font-size="16">本机加密 → 生成消息 ID → 持久入队</text>
+<path d="M320 126v40" stroke="#47617d" stroke-width="2.5" marker-end="url(#arrow)"/><text x="405" y="150" font-size="14">只发送密文</text>
+<rect x="75" y="170" width="490" height="72" rx="12" fill="#e9eff7" stroke="#91a5bd"/>
+<text x="320" y="196" font-size="18" font-weight="700">② 独立中继 R</text><text x="320" y="223" font-size="16">保存密文，回执“已接收” ≠ 对方已读</text>
+<path d="M320 242v40" stroke="#47617d" stroke-width="2.5" marker-end="url(#arrow)"/><text x="405" y="266" font-size="14">后台接收</text>
+<rect x="75" y="286" width="490" height="72" rx="12" fill="#fff" stroke="#91a5bd"/>
+<text x="320" y="312" font-size="18" font-weight="700">③ 电脑 B · 收件箱</text><text x="320" y="339" font-size="16">刷新列表 → 选择消息 → 本机解密读取</text>
+<text x="320" y="382" font-size="13" fill="#526174">前提：设备互信、已确认密钥、可信证书及已登记路径</text>
+</g></svg>

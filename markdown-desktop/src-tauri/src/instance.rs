@@ -1,3 +1,4 @@
+use crate::task_link::LaunchTarget;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
@@ -5,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-    path::{Path, PathBuf},
+    path::Path,
     sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
@@ -25,28 +26,25 @@ struct Endpoint {
 struct LaunchRequest {
     secret: String,
     id: String,
-    files: Vec<PathBuf>,
+    files: Vec<LaunchTarget>,
 }
 
 // Keep the lock until the entire event loop has exited, including shutdown prompts.
 pub struct Primary {
     pub lease: File,
-    pub incoming: Receiver<Vec<PathBuf>>,
+    pub incoming: Receiver<Vec<LaunchTarget>>,
 }
 
-pub fn file_arguments(args: impl Iterator<Item = OsString>, cwd: &Path) -> Vec<PathBuf> {
+pub fn file_arguments(args: impl Iterator<Item = OsString>, cwd: &Path) -> Vec<LaunchTarget> {
     let mut paths_only = false;
     let mut files = Vec::new();
     for arg in args {
         if !paths_only && arg == "--" {
             paths_only = true;
         } else if paths_only || !arg.to_string_lossy().starts_with('-') {
-            let path = arg
-                .to_str()
-                .filter(|s| s.starts_with("file:"))
-                .and_then(|s| tauri::Url::parse(s).ok()?.to_file_path().ok())
-                .unwrap_or_else(|| cwd.join(arg));
-            files.push(path);
+            if let Some(target) = LaunchTarget::argument(arg, cwd) {
+                files.push(target);
+            }
         }
     }
     files
@@ -67,7 +65,7 @@ fn frame(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-fn listen(listener: TcpListener, secret: String) -> io::Result<Receiver<Vec<PathBuf>>> {
+fn listen(listener: TcpListener, secret: String) -> io::Result<Receiver<Vec<LaunchTarget>>> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("markdown-open".into())
@@ -101,7 +99,7 @@ fn listen(listener: TcpListener, secret: String) -> io::Result<Receiver<Vec<Path
     Ok(rx)
 }
 
-fn hand_off(state: &Path, files: &[PathBuf], id: &str) -> io::Result<()> {
+fn hand_off(state: &Path, files: &[LaunchTarget], id: &str) -> io::Result<()> {
     let file = File::open(state)?;
     let ep: Endpoint = serde_json::from_reader(file.take(4096)).map_err(io::Error::other)?;
     let mut stream = TcpStream::connect_timeout(
@@ -123,7 +121,7 @@ fn hand_off(state: &Path, files: &[PathBuf], id: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn acquire(files: &[PathBuf]) -> io::Result<Option<Primary>> {
+pub fn acquire(files: &[LaunchTarget]) -> io::Result<Option<Primary>> {
     let dir = dirs::data_local_dir()
         .ok_or_else(|| io::Error::other("无法定位用户目录"))?
         .join("com.aihome.markdown")
@@ -171,14 +169,14 @@ pub fn acquire(files: &[PathBuf]) -> io::Result<Option<Primary>> {
     }
 }
 
-pub fn receive(app: AppHandle, requests: Receiver<Vec<PathBuf>>) {
+pub fn receive(app: AppHandle, requests: Receiver<Vec<LaunchTarget>>) {
     thread::spawn(move || {
         for paths in requests {
             if paths.is_empty() {
                 crate::windows::open_another(&app, None);
             } else {
                 for path in paths {
-                    crate::windows::open_external(&app, path);
+                    path.open(&app);
                 }
             }
         }

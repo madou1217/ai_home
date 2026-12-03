@@ -16,7 +16,10 @@ export interface MarkdownTask {
   workspace: string;
   title: string;
   done: boolean;
+  /** Indexed union of explicit attachments and links in saved Markdown. */
   documentKeys: string[];
+  explicitDocumentKeys?: string[];
+  inlineDocumentKeys?: string[];
   createdAt: number;
   updatedAt: number;
   /** Original row order when a Markdown checklist was imported in one operation. */

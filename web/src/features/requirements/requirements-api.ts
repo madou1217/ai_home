@@ -1,4 +1,5 @@
-import api, { guardedWebUiEventSource } from '@/services/api';
+import api from '@/services/api';
+import { watchRequirementSnapshots } from './requirement-snapshot-stream';
 
 export type RequirementStatus =
   | 'idea'
@@ -348,16 +349,8 @@ export const requirementsAPI = {
     onConnected?: () => void;
     onError?: () => void;
   }) => {
-    const source = guardedWebUiEventSource('/v0/webui/requirements/watch');
-    source.addEventListener('snapshot', (event: MessageEvent) => {
-      try {
-        handlers.onSnapshot?.(snapshotFrom(JSON.parse(String(event.data || '{}'))));
-      } catch {
-        handlers.onError?.();
-      }
-    });
+    const source = watchRequirementSnapshots(value => handlers.onSnapshot?.(snapshotFrom(value)), () => handlers.onError?.());
     source.onopen = () => handlers.onConnected?.();
-    source.onerror = () => handlers.onError?.();
     return source;
   }
 };

@@ -9,7 +9,15 @@ use tauri::{
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Opened {
+    Document(Document),
+    Task(crate::task_link::TaskLink),
+}
+
 pub enum Incoming {
+    Task(crate::task_link::TaskLink),
     File(PathBuf),
     Draft(Document),
 }
@@ -59,19 +67,19 @@ fn create_window(app: &AppHandle, label: String, incoming: Option<Incoming>) -> 
     }
 }
 
-pub fn open_external(app: &AppHandle, file: PathBuf) {
+pub fn open_external(app: &AppHandle, incoming: Incoming) {
     let state = app.state::<EditorWindows>();
     let mut windows = state.0.lock().unwrap();
     if !windows.main_claimed {
         windows.main_claimed = true;
-        windows.pending.insert("main".into(), Incoming::File(file));
+        windows.pending.insert("main".into(), incoming);
         drop(windows);
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.emit("markdown-open", ());
         }
     } else {
         drop(windows);
-        open_another(app, Some(Incoming::File(file)));
+        open_another(app, Some(incoming));
     }
 }
 
@@ -94,7 +102,7 @@ pub async fn take_markdown(
     window: WebviewWindow,
     windows: State<'_, EditorWindows>,
     docs: State<'_, Documents>,
-) -> Result<Option<Document>, String> {
+) -> Result<Option<Opened>, String> {
     let (pending, label) = {
         let mut state = windows.0.lock().unwrap();
         let label = window.label();
@@ -104,13 +112,14 @@ pub async fn take_markdown(
         (state.pending.remove(label), label.to_owned())
     };
     let document = match pending {
+        Some(Incoming::Task(link)) => return Ok(Some(Opened::Task(link))),
         Some(Incoming::File(file)) => docs.open(&label, &file)?,
         Some(Incoming::Draft(draft)) => draft,
         None => return Ok(None),
     };
     crate::document_library::remember(&window, &document.path)?;
     document.show_title(&window);
-    Ok(Some(document))
+    Ok(Some(Opened::Document(document)))
 }
 
 #[tauri::command]
@@ -118,8 +127,15 @@ pub async fn new_markdown_window(
     window: WebviewWindow,
     docs: State<'_, Documents>,
     draft: Option<Draft>,
+    task: Option<crate::task_link::TaskLink>,
 ) -> Result<(), String> {
     let label = format!("document-{}", next_id());
+    if let Some(link) = task {
+        if !link.valid_view() {
+            return Err("无效的待办视图".into());
+        }
+        return create_window(window.app_handle(), label, Some(Incoming::Task(link)));
+    }
     let incoming = draft
         .map(|data| docs.duplicate(window.label(), &label, data))
         .transpose()?

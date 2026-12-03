@@ -1,0 +1,116 @@
+# 跨设备加密文本：从发送到接收
+
+把一段文字从电脑 A 安全地送到电脑 B。正文加密后经中继传递，解密密钥留在配对设备上；中继仍保存投递所需元数据。
+
+**当前为实验功能**：已验证 Mac、Linux、Windows 前台运行。手工输入、手工解密；不自动同步系统剪贴板，也未完成开机自启和生产发布。
+
+![加密文本传递流程示意图](../assets/clipboard-e2ee/flow.svg)
+
+## 1. 已配对？三步开始
+
+前提：管理员已完成设备配对、密钥交换并成功 commit、证书签发、私有网络及中继路径登记，且中继已启动（初次部署见下方）。
+
+先正常停止占用同一安装的其他 Fabric 进程，确认退出、租约释放。在发送或接收电脑的**本机交互终端**运行：
+
+```text
+aih network clipboard-e2ee sync-console-path <中继NodeID> mail-https mail-token <CA绝对路径> <本机证书绝对路径>
+```
+
+替换尖括号内的值；这里假设登记的路径名是 `mail-https` 和 `mail-token`。证书路径有空格时加引号。
+
+1. 打开终端显示的本机网页地址，输入该终端里的会话凭据。
+2. 填对方的 NodeID 和文字（最多 1 MiB），点击 **确认入队**。记下消息 ID。
+3. 对方打开自己的控制台，刷新收件箱，选择对应消息并读取。
+
+不要分享终端凭据、转发控制台端口或关闭 TLS 验证。保持两端及中继进程运行；Ctrl+C 正常停止（Windows 使用原生交互控制台）。
+
+![真实发送控制台：入队、消息ID与回执](../assets/clipboard-e2ee/console.png)
+
+*真实界面：Mac mini、Chrome、ab43ddfe 功能基线，2026-12-03；使用独立演示身份。上方查询状态比尚未刷新的下方列表更新。*
+
+![真实收件箱：选择并读取文本](../assets/clipboard-e2ee/inbox.png)
+
+*同一次真实演示，内容是示例文字。*
+
+## 2. 看懂发送状态
+
+| 页面状态 | 你需要做什么 |
+|---|---|
+| 已入队 / pending | 等待发送 |
+| 中继已接收 / accepted | 对方刷新收件箱；不代表已读 |
+| 提交结果未知 | 用原消息 ID 查询，或点击刷新回执；不要重发 |
+| blocked | 正常停止同步，检查阻塞原因 |
+| expired | 消息过期，不再尝试发送；核对该回执 |
+| retired | 已人工终止，不再尝试发送；不代表对方一定未收到 |
+
+## 3. 第一次部署（管理员）
+
+准备 A、B 和独立中继 R；每个角色设置自己的 `AIH_HOME_DIR`，后续命令始终使用该目录（不要复用正在运行的生产身份）。示例使用已经可达的私有 TCP 网络，不是自动组网教程。
+
+**① 交换身份。** 在三个角色上运行 `aih network identity`。通过可信渠道核对并交换公开的 NodeID、publicKey，绝不交换私钥。对每一条双向关系，在两端分别执行：
+
+```text
+aih network pair-begin <对方publicKey>
+aih network pair-confirm <对方NodeID> <独立核对的对方NodeID> <待确认epoch> <权限>
+```
+
+| 关系（双向） | 权限 |
+|---|---|
+| A ↔ B | clipboard-sync-key |
+| A ↔ R、B ↔ R | clipboard-e2ee-sync |
+
+新配对的 epoch 通常为 1；以当前待确认记录为准。不要照抄未经核对的 NodeID。
+
+**② A、B 建立加密密钥。** B 先监听，A 再连接；按 stage → confirm → commit 顺序每阶段各建一次连接。
+
+```text
+# B：监听；A：拨号（B 的私有 IP 和同一个可用端口）
+aih network clipboard-e2ee key-listen <A的NodeID> <B私有IP:端口> stage 0
+aih network clipboard-e2ee key-dial <B的NodeID> <B私有IP:端口> stage 0
+```
+
+初次 generation 为 0。核对两端返回同一 exchangeId 后，把两条命令的 `stage 0` 先换为 `confirm <exchangeId>`，再换为 `commit <exchangeId>`。各阶段都成功才能继续；不是把六条命令在一台机器上运行。
+
+**③ 签发证书。** 各角色运行 `aih network clipboard-e2ee csr <本机私有IP>`，将 CSR 交给管理员的受信 CA。外部 CA 为各角色现有 Ed25519 身份签发证书；A、B 用 clientAuth，R 用 serverAuth，各证书包含本机私有 IP 的 SAN。把公开 CA 和本机签发的 PEM 证书链部署到本机私有目录；CA 私钥留在签发方。
+
+**④ 启动中继并登记两条路径。** 在 R 的终端运行：
+
+```text
+aih network clipboard-e2ee relay <R私有IP:HTTPS端口> <R私有IP:Token端口> <CA绝对路径> <R证书绝对路径>
+```
+
+在 A、B 各自运行：
+
+```text
+aih network clipboard-e2ee mailbox-path-add mail-https <R的NodeID> <R私有IP:HTTPS端口> tcp
+aih network clipboard-e2ee mailbox-path-add mail-token <R的NodeID> <R私有IP:Token端口> tcp
+```
+
+**⑤ 回到第 1 节**，分别在 A、B 打开控制台，互发一条示例文字，确认真实读取成功。若使用 Tailscale，不套用 TCP 示例；先核对 [注册路径和证书运维](../architecture/clipboard-e2ee-resident-operations.md) 与 CLI help 的 daemon、socket、peer 参数。
+
+## 4. 日常维护
+
+先正常停止占用同一 AIH_HOME_DIR 的所有 Fabric 进程，确认退出及租约释放，再运行：
+
+```text
+aih network clipboard-e2ee capacity-status
+aih network clipboard-e2ee capacity-prune-expired
+```
+
+第一条看容量；第二条明确清理已过期且未被发送进程占用的密文。释放的是逻辑密文容量，保留的历史 ID 仍计入记录数。80% 提前计划维护；95% 尽快排查。不要删除数据库或锁来腾空间。
+
+需要审批启动、证书更新或查看阻塞原因？见 [运维命令与限制](../architecture/clipboard-e2ee-resident-operations.md)。技术验收详见 [Network Fabric 验收记录](../architecture/network-fabric-acceptance.md)。
+
+## 5. 备份恢复前：先核对指纹
+
+1. 正常停止可信原安装，确认租约释放，在原安装执行：
+   ```text
+   aih network clipboard-e2ee backup-checkpoint
+   ```
+2. 将输出的 `digest` 单独保存在可信位置（不能和备份一起回退）。原安装从生成指纹到备份复制完成须持续离线。管理员按受控备份流程保存私有数据库；如有中继邮箱数据库也须保存。原安装之后若继续工作，旧指纹不能代表最新状态。
+3. 保持隔离恢复候选安装离线，设置对应 `AIH_HOME_DIR`，核对原来独立保管的指纹：
+   ```text
+   aih network clipboard-e2ee backup-verify <可信digest>
+   ```
+
+**match:true** 仅表示所覆盖的数据库文件字节及存在性相同，不能验证 SQLite 完整性。若不匹配、存在 SQLite 日志或权限不安全，停止恢复并联系管理员；不要删除日志、重建指纹来绕过拒绝。即使匹配，也不能直接批准启动旧备份。自动防回退、历史安全轮换及正式灾难恢复仍未完成。

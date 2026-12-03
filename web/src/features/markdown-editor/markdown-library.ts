@@ -1,5 +1,7 @@
 import { committed, database, result } from './markdown-library-db';
 import { defaultWorkspace } from './markdown-workspaces';
+import { inlineTaskIds } from './markdown-inline-task-index';
+import { syncDocumentTaskLinks } from './markdown-tasks';
 import { emptyDraft, legacyDrafts, type Draft } from './markdown-drafts';
 
 export interface LibraryItem {
@@ -9,6 +11,7 @@ export interface LibraryItem {
   updatedAt: number;
   revision: number;
   aliasOf?: string;
+  inlineTaskIds?: string[];
   workspace?: string;
 }
 export interface LibraryDraft extends Draft {
@@ -42,6 +45,10 @@ export async function createLibraryDraft(): Promise<LibraryDraft> {
   await done;
   return { ...emptyDraft, fileName: '未命名 ' + counter + '.md' };
 }
+async function indexTaskLinks(row: LibraryItem, ids: string[]) {
+  try { await syncDocumentTaskLinks(row.key, ids, row.revision); }
+  catch { window.dispatchEvent(new Event('aih-markdown-task-index-error')); }
+}
 export async function readLibrary(key: string): Promise<LibraryDocument | undefined> {
   const db = await database();
   const tx = db.transaction(['items', 'bodies']);
@@ -50,7 +57,11 @@ export async function readLibrary(key: string): Promise<LibraryDocument | undefi
     const original = await readLibrary(meta.aliasOf);
     return original ? { ...original, openedVia: meta.path } : undefined;
   }
-  return meta && draft ? { ...meta, draft } : undefined;
+  if (!meta || !draft) return undefined;
+  // A document is durable before its derived index. Replay interrupted indexing when it opens.
+  const ids = meta.inlineTaskIds ?? inlineTaskIds(draft.content);
+  if (meta.inlineTaskIds || ids.length) await indexTaskLinks(meta, ids);
+  return { ...meta, draft };
 }
 export async function findLibraryPath(path: string): Promise<LibraryItem | undefined> {
   const db = await database();
@@ -124,11 +135,14 @@ export async function storeLibrary(key: string, revision: number, draft: Library
     revision = 0;
   }
   const row: LibraryItem = { key, workspace: previous?.workspace || workspace, revision: revision + 1, name: draft.fileName, path: draft.documentPath || '', updatedAt: Date.now() };
+  const ids = inlineTaskIds(draft.content);
+  if (ids.length || previous?.inlineTaskIds) row.inlineTaskIds = ids;
   items.put(row);
   bodies.put(draft, key);
   await done;
   channel()?.postMessage(key);
   subscribers.forEach((notify) => notify());
+  if (row.inlineTaskIds) await indexTaskLinks(row, row.inlineTaskIds);
   return { ...row, draft };
 }
 

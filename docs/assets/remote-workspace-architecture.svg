@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500" viewBox="0 0 1000 500" role="img" aria-labelledby="title desc">
+<title id="title">Remote Workspace 架构示意图</title><desc id="desc">AWS 上的 Agent 通过授权连接访问 Mac 上的权威项目目录，文件不复制成镜像。</desc>
+<defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0 L9 3 L0 6" fill="none" stroke="#2563eb" stroke-width="1.5"/></marker><marker id="green" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0 L9 3 L0 6" fill="none" stroke="#059669" stroke-width="1.5"/></marker></defs>
+<rect width="1000" height="500" rx="18" fill="#f8fafc"/>
+<text x="500" y="42" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">Remote Workspace：项目不搬家，Agent 远程访问</text>
+<rect x="45" y="90" width="390" height="320" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="240" y="126" text-anchor="middle" font-family="Arial,sans-serif" font-size="21" font-weight="700" fill="#1e3a8a">AWS AIH Server</text>
+<rect x="90" y="155" width="300" height="72" rx="10" fill="#fff" stroke="#93c5fd"/>
+<text x="240" y="184" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" font-weight="700" fill="#0f172a">Agent / Harness</text>
+<text x="240" y="207" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#475569">模型、账号和会话留在 AWS</text>
+<rect x="90" y="270" width="300" height="86" rx="10" fill="#fff" stroke="#93c5fd"/>
+<text x="240" y="301" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" font-weight="700" fill="#0f172a">Linux FUSE 挂载点</text>
+<text x="240" y="325" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#475569">Agent 像访问普通目录一样操作</text>
+<text x="240" y="345" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">不是本地副本</text>
+<rect x="565" y="90" width="390" height="320" rx="16" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="760" y="126" text-anchor="middle" font-family="Arial,sans-serif" font-size="21" font-weight="700" fill="#065f46">Mac 项目电脑</text>
+<rect x="610" y="155" width="300" height="72" rx="10" fill="#fff" stroke="#6ee7b7"/>
+<text x="760" y="184" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" font-weight="700" fill="#0f172a">Workspace Connector</text>
+<text x="760" y="207" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#475569">只开放用户授权的项目目录</text>
+<rect x="610" y="270" width="300" height="86" rx="10" fill="#fff" stroke="#6ee7b7"/>
+<text x="760" y="301" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" font-weight="700" fill="#0f172a">Mac APFS 项目目录</text>
+<text x="760" y="325" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#475569">唯一权威文件和本地工具链</text>
+<text x="760" y="345" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#64748b">文件始终留在这里</text>
+<path d="M435 192 H565" stroke="#2563eb" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<text x="500" y="177" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#1d4ed8">读写请求</text>
+<path d="M565 210 H435" stroke="#059669" stroke-width="3" fill="none" marker-end="url(#green)"/>
+<text x="500" y="232" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#047857">变更通知 / 结果</text>
+<path d="M240 227 V270" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M760 227 V270" stroke="#059669" stroke-width="2" marker-end="url(#green)"/>
+<rect x="45" y="435" width="910" height="42" rx="9" fill="#0f172a"/>
+<text x="500" y="462" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#fff">没有整目录同步 · 没有双份文件 · 远程写入由 Mac 权威端执行</text>
+</svg>

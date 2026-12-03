@@ -70,16 +70,20 @@ func normalizeDependencies(ids []string) []string {
 // ensureExecutionCapacity is called while holding submitMu, for automatic,
 // manual and resumed work alike. Paused work reserves its workspace but no CPU slot.
 func (service *Service) ensureExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings) error {
+	all, err := service.store.ListRequirements(ctx)
+	if err != nil {
+		return err
+	}
+	return service.checkExecutionCapacity(ctx, item, settings, all)
+}
+
+func (service *Service) checkExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings, all []Requirement) error {
 	blockers, err := service.DependencyBlockers(ctx, item)
 	if err != nil {
 		return err
 	}
 	if len(blockers) > 0 {
 		return fmt.Errorf("%w: 前置需求未完成：%s", ErrConflict, strings.Join(blockers, "；"))
-	}
-	all, err := service.store.ListRequirements(ctx)
-	if err != nil {
-		return err
 	}
 	active := 0
 	for _, other := range all {

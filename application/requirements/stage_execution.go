@@ -43,21 +43,39 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	var baseline workspaceStartCheck
 	var err error
+	claimNote := "已领取，准备建立本地原生会话"
 	if stage != "review" {
 		if previous != nil && parentSHA != "" {
-			err = s.verifyStageBoundary(ctx, item, parentSHA, parentVersion)
+			all, readErr := s.store.ListRequirements(ctx)
+			if readErr != nil {
+				return Requirement{}, readErr
+			}
+			// Busy workspaces are ordinary scheduler skips. Check them before
+			// a Git scan or a native quiescence call, then recheck on claim.
+			if stage == "do" {
+				settings, e := s.store.GetSchedulerSettings(ctx)
+				if e != nil {
+					return Requirement{}, e
+				}
+				if e = s.checkExecutionCapacity(ctx, item, settings, all); e != nil {
+					return Requirement{}, e
+				}
+			}
+			latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath)
 			baseline = workspaceStartCheck{item: item, path: item.WorkspacePath, checkBaseline: true}
-			if err == nil {
-				all, readErr := s.store.ListRequirements(ctx)
-				if readErr != nil {
-					return Requirement{}, readErr
+			if latest != nil {
+				baseline.baselineID, baseline.baselineSHA = latest.ID, latest.CommitSHA
+			}
+			if stage == "do" && latest != nil && latest.CommitSHA != parentVersion {
+				parentSHA, err = s.planBoundaryAfterSibling(ctx, item, *previous, *latest)
+				if err == nil {
+					stage, parentVersion = "plan", latest.CommitSHA
+					claimNote = fmt.Sprintf("同工作区需求 %s 已验收，基于 %s 重新规划", latest.ID, parentVersion)
 				}
-				if latest := latestReviewedWorkspaceVersion(all, item.WorkspacePath); latest != nil {
-					baseline.baselineID, baseline.baselineSHA = latest.ID, latest.CommitSHA
-				}
-				if baseline.baselineSHA != parentVersion {
-					err = fmt.Errorf("%w: 验收基线已变化", ErrConflict)
-				}
+			} else if baseline.baselineSHA != parentVersion {
+				err = fmt.Errorf("%w: 工作区验收基线已变化，请核对后交接", ErrConflict)
+			} else {
+				err = s.verifyStageWorkspace(ctx, item, parentSHA)
 			}
 		} else {
 			baseline, err = s.verifyWorkspaceBeforeStart(ctx, item.ID, item.WorkspacePath, item.WorkspaceKind, false)
@@ -79,7 +97,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	}
 	s.submitMu.Lock()
 	current, err := s.store.GetRequirement(ctx, item.ID)
-	if err == nil && (item.UpdatedAt != current.UpdatedAt || current.Workflow == nil || item.ExecutionRevision != current.ExecutionRevision) {
+	if err == nil && (item.UpdatedAt != current.UpdatedAt || current.Workflow == nil || item.ExecutionRevision != current.ExecutionRevision || current.ActiveStageRunID != item.ActiveStageRunID || current.Status != item.Status) {
 		err = fmt.Errorf("%w: 阶段领取前需求已变化", ErrConflict)
 	}
 	if err == nil && stage != "review" {
@@ -128,7 +146,7 @@ func (s *Service) startNextStage(ctx context.Context, item Requirement, path, ki
 	current.StageRuns = append(current.StageRuns, run)
 	current.Status = StatusQueued
 	current.LastError = ""
-	err = s.saveStage(ctx, &current, &current.StageRuns[len(current.StageRuns)-1], "claimed", "已领取，准备建立本地原生会话")
+	err = s.saveStage(ctx, &current, &current.StageRuns[len(current.StageRuns)-1], "claimed", claimNote)
 	s.submitMu.Unlock()
 	if err != nil {
 		return Requirement{}, err
@@ -168,6 +186,14 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 	}
 	switch run.Stage {
 	case "plan":
+		// Always identify what the planner is actually looking at. A sibling
+		// can deliver a newer base without becoming a declared dependency.
+		if run.InputBoundarySHA != "" {
+			fmt.Fprintf(&b, "\n本轮规划的固定工作区检查点：%s。\n", run.InputBoundarySHA)
+		}
+		if run.InputBoundaryParent != "" {
+			fmt.Fprintf(&b, "同工作区最近验收的提交：%s。请只读检查该提交的实际变更及其对既定步骤的影响。\n", run.InputBoundaryParent)
+		}
 		for _, id := range item.DependsOn {
 			p, e := s.store.GetRequirement(ctx, id)
 			if e != nil {
@@ -182,6 +208,18 @@ func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRu
 			return "", e
 		}
 		b.WriteString(text)
+		// A first Do has a direct Plan parent, including a refreshed Plan.
+		// Resumed and looped Do runs retain the latest completed Plan in
+		// their revision; their direct parent is another Do.
+		parent := slices.IndexFunc(item.StageRuns, func(r StageRun) bool { return r.ID == run.ParentRunID })
+		if parent >= 0 && item.StageRuns[parent].Stage == "plan" {
+			r := item.StageRuns[parent]
+			if r.Status != "completed" || r.Revision != run.Revision {
+				return "", fmt.Errorf("%w: 本次执行的父规划尚未完成或修订已变化", ErrConflict)
+			}
+			b.WriteString("\n已接受的执行方案：\n" + r.OutputSummary)
+			break
+		}
 		for i := len(item.StageRuns) - 1; i >= 0; i-- {
 			r := item.StageRuns[i]
 			if r.Stage == "plan" && r.Status == "completed" && r.Revision == run.Revision {

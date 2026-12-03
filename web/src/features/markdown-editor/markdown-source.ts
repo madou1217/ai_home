@@ -81,6 +81,7 @@ function project(parent: Parent, source: string, window?: LineWindow, taskStart?
       return [field(pos.start.offset, pos.end.offset, child.value)];
     }
     if (child.type !== 'element') return [child];
+    if (/^h[1-6]$/.test(child.tagName) && pos) child.properties['data-md-heading-line'] = pos.start.line;
     const range = nodeRange(child);
     if (child.tagName === 'input' && child.properties.type === 'checkbox' && taskStart !== undefined) {
       return [field(taskStart, taskStart + 1, source[taskStart], true)];
@@ -88,6 +89,7 @@ function project(parent: Parent, source: string, window?: LineWindow, taskStart?
     // Pre owns its source, including languages Mermaid needs to render. Inline
     // code owns its content but leaves the opening and closing ticks in place.
     if (child.tagName === 'pre') return [child];
+    if (child.tagName === 'code' && Array.isArray(child.properties.className) && child.properties.className.includes('math-inline')) return [child];
     if (child.tagName === 'code' && range) {
       const raw = source.slice(range.start, range.end);
       const ticks = /^`+/.exec(raw)?.[0].length || 0;

@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useMemo } from 'react';
+import { memo, useState, useCallback, useMemo, type ReactNode } from 'react';
 import { CopyOutlined, CheckOutlined } from '@ant-design/icons';
 import { message } from 'antd';
 import styles from './message-bubble.module.css';
@@ -8,12 +8,14 @@ interface Props {
   code: string;
   language?: string;
   className?: string;
+  children?: ReactNode;
 }
 
 export const CodeBlock = memo(function CodeBlock({
   code,
   language = '',
   className = '',
+  children,
 }: Props) {
   const [copied, setCopied] = useState(false);
   const cleanCode = useMemo(() => String(code || '').trimEnd(), [code]);
@@ -60,7 +62,7 @@ export const CodeBlock = memo(function CodeBlock({
         </button>
       </div>
       <pre className={styles.codeBlockContent}>
-        <code>{cleanCode}</code>
+        <code>{children ?? cleanCode}</code>
       </pre>
     </div>
   );

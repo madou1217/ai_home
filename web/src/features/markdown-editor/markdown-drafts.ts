@@ -4,6 +4,7 @@ export interface Draft {
   fileName: string;
   savedAt: string;
   documentPath?: string;
+  libraryKey?: string;
   mode?: EditorMode;
   dirty?: boolean;
 }
@@ -34,7 +35,8 @@ export async function readDraft(): Promise<Draft> {
     });
     if (result) return result;
     if (key === 'main') {
-      const legacy = JSON.parse(localStorage.getItem(legacyKey) || 'null');
+      let legacy: Draft | undefined;
+      try { legacy = JSON.parse(localStorage.getItem(legacyKey) || 'null'); } catch { /* Invalid legacy drafts can be skipped. */ }
       if (typeof legacy?.content === 'string') return { ...emptyDraft, ...legacy };
     }
     return emptyDraft;
@@ -51,7 +53,7 @@ export async function writeDraft(draft: Draft, key = draftKey()): Promise<void> 
     });
   } finally { db.close(); }
 }
-export async function openDraftWindow(draft: Draft) {
+export async function openDraftWindow(draft: Draft, ready?: Promise<void>) {
   const url = new URL(window.location.href);
   const id = crypto.randomUUID();
   url.searchParams.set('markdownWindow', id);
@@ -61,10 +63,40 @@ export async function openDraftWindow(draft: Draft) {
   if (!child) throw new Error('请允许此页面打开新窗口');
   child.opener = null;
   try {
-    await writeDraft(draft, id);
+    await ready;
+    await writeDraft(draft.libraryKey ? { ...emptyDraft, libraryKey: draft.libraryKey } : draft, id);
     child.location.replace(url.href);
   } catch (error) {
     child.close();
     throw error;
   }
+}
+
+// Read legacy entries one at a time; an older window can contain a large file.
+export async function* legacyDrafts(): AsyncGenerator<{ key: string; draft: Draft }> {
+  const db = await database();
+  let last: IDBValidKey | undefined;
+  let main = false;
+  try {
+    while (true) {
+      const row = await new Promise<IDBCursorWithValue | null>((resolve, reject) => {
+        const cursor = db.transaction('drafts').objectStore('drafts').openCursor(last === undefined ? undefined : IDBKeyRange.lowerBound(last, true));
+        cursor.onsuccess = () => resolve(cursor.result);
+        cursor.onerror = () => reject(cursor.error);
+      });
+      if (!row) break;
+      last = row.key;
+      const draft = row.value as Draft;
+      if (row.key === 'main') main = true;
+      if (typeof row.key === 'string' && !draft.libraryKey && typeof draft.content === 'string') yield { key: row.key, draft };
+    }
+    if (!main) {
+      const stored = localStorage.getItem(legacyKey);
+      if (stored) {
+        let entry: Draft | undefined;
+        try { entry = JSON.parse(stored); } catch { /* Skip an invalid legacy record. */ }
+        if (entry && typeof entry.content === 'string') yield { key: 'main', draft: { ...emptyDraft, ...entry } };
+      }
+    }
+  } finally { db.close(); }
 }

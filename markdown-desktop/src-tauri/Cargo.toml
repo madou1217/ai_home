@@ -1,6 +1,6 @@
 [package]
 name = "aih-markdown"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "AIH Markdown desktop editor"
 license = "MIT"
@@ -25,6 +25,8 @@ getrandom = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 clipboard-win = "5.4"
+dunce = "1"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"

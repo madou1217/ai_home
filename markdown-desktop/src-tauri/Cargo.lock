@@ -32,12 +32,13 @@ dependencies = [
 
 [[package]]
 name = "aih-markdown"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
  "clipboard-win",
  "dirs",
+ "dunce",
  "getrandom 0.4.3",
  "gtk",
  "reqwest 0.12.28",
@@ -49,6 +50,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "windows",
 ]
 
 [[package]]

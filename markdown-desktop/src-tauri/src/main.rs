@@ -1,14 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod current_clipboard;
+mod document_library;
 mod documents;
+mod export;
 #[cfg(target_os = "macos")]
 mod file_menu;
-mod integrations;
 mod instance;
+mod integrations;
 #[cfg(target_os = "macos")]
 mod titlebar;
 mod windows;
+#[cfg(windows)]
+mod windows_shortcut;
 
 use tauri::RunEvent;
 
@@ -54,6 +58,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             titlebar::set_titlebar_regions,
+            document_library::reopen_library_file,
+            export::export_document,
+            export::print_markdown,
             documents::open_markdown,
             documents::save_markdown,
             documents::save_markdown_as,

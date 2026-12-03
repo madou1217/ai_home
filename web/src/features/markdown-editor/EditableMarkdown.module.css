@@ -179,3 +179,10 @@
   .document .task [role="checkbox"] { color: ButtonText; font-size: 16px; }
   .task [role="checkbox"]::before, .task [role="checkbox"]::after { display: none; }
 }
+.document [data-md-callout] { margin: 1em 0; padding: .65em 1em; border: 1px solid var(--md-line); border-radius: 8px; color: var(--md-ink); background: var(--reading-soft); }
+.document [data-md-callout-label] { color: var(--md-accent); }
+.document :global(.md-formula) { font-family: math, 'Cambria Math', serif; }
+.document :global(.md-formula) math[display='block'] { margin: .8em auto; overflow-x: auto; }
+.document :global(.md-highlight .hljs-keyword), .document :global(.md-highlight .hljs-selector-tag) { color: var(--md-accent); font-weight: 650; }
+.document :global(.md-highlight .hljs-string), .document :global(.md-highlight .hljs-number) { color: light-dark(#904c32, #edb397); }
+.document :global(.md-highlight .hljs-comment) { color: var(--md-muted); font-style: italic; }

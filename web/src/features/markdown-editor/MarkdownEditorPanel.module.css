@@ -94,51 +94,6 @@
 .brand strong { font: 600 21px/1.05 var(--md-font-ui); letter-spacing: -.055em; }
 .drawerClose { display: grid; place-items: center; flex: none; width: 26px; height: 26px; margin-inline-start: auto; padding: 0; border: 0; border-radius: 6px; color: var(--md-rail-text); background: transparent; cursor: pointer; }
 .drawerClose:is(:hover,:focus-visible) { background: var(--md-rail-line); }
-.sidebar > :is(nav, div) > h2 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 9px 8px;
-  color: var(--md-rail-muted);
-  font: 570 11px/1.4 var(--md-font-ui);
-  letter-spacing: .055em;
-}
-.fileNav, .toolNav, .outline { margin: 0 12px; padding: 0 0 17px; }
-.fileNav { flex: none; border-bottom: 1px solid var(--md-rail-line); }
-.fileNav > button, .toolNav [data-md-tools] > button, .toolNav [data-md-launcher] > button, .outlineScroll > button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  box-sizing: border-box;
-  margin: 1px 0;
-  padding: 5px 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--md-rail-text);
-  font: 450 13px/1.35 var(--md-font-ui);
-  text-align: start;
-  transition: background 150ms, color 150ms, transform 130ms;
-}
-.fileNav > button:hover, .toolNav [data-md-tools] > button:hover, .toolNav [data-md-launcher] > button:hover, .outlineScroll > button:hover { background: rgb(173 204 181 / 11%); color: #fff; }
-.fileNav > button:active, .toolNav button:active { transform: translateY(1px); }
-.fileNav > button :global(.anticon), .toolNav button > :global(.anticon) { flex: none; width: 17px; text-align: center; font-size: 15px; color: #afc9b6; }
-.fileNav kbd { margin-left: auto; color: #aac1b1; font: 10px/1.4 var(--md-font-ui); white-space: nowrap; }
-.outline { display: flex; flex: 1 0 auto; flex-direction: column; min-height: 68px; padding: 18px 0 16px; }
-.outline h2 :global(.anticon) { font-size: 13px; color: #8da997; }
-.outlineScroll { flex: 1 1 0; min-height: 25px; overflow: auto; scrollbar-width: thin; }
-.outlineScroll > button { min-height: 28px; gap: 8px; padding-block: 4px; padding-left: calc(10px + 9px * var(--md-depth)); color: #bed0c2; font-size: 12px; }
-.outlineScroll > button[aria-current] { color: #e9f8e9; background: rgb(172 215 179 / 14%); }
-.outlineScroll > button > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.outlineMark { flex: none; width: 7px; height: 1px; border-radius: 1px; background: #708f78; }
-.outlineScroll > button[aria-current] .outlineMark { background: #b0dbb8; }
-.noHeadings { padding-inline: 9px; color: #9daf9f; font-size: 11px; line-height: 25px; }
-.toolNav { flex: none; padding: 16px 0; border-top: 1px solid var(--md-rail-line); }
-.toolNav [data-md-tools], .toolNav [data-md-launcher] { display: block; width: 100%; }
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .appBar, .editBar, .paneHeading, .statusBar { display: flex; align-items: center; flex: none; box-sizing: border-box; }
 .appBar { min-height: 76px; gap: 13px; padding: 11px 20px; background: var(--md-raised); border-bottom: 1px solid var(--md-line); }
@@ -227,7 +182,8 @@
 .workspace[data-mode='preview'] { grid-template-columns: minmax(0, 1fr); }
 .sourcePane, .previewPane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .sourcePane { background: var(--md-raised); animation: source-in 250ms var(--md-ease); }
-.previewPane { background: var(--md-paper); }
+.previewPane { position: relative; background: var(--md-paper); }
+.editorLoading { display: block; padding: 18px; color: var(--md-muted); font-size: 12px; }
 .paneHeading { justify-content: space-between; gap: 6px; height: 36px; padding: 0 17px; border-bottom: 1px solid var(--md-line); color: var(--md-muted); font: 560 11px/1 var(--md-font-ui); }
 .paneHeading > span { display: inline-flex; align-items: center; gap: 7px; }
 .paneHeading small { color: var(--md-muted); font: 10px/1.4 var(--md-font-ui); }

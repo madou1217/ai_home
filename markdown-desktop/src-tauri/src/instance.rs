@@ -10,7 +10,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const MAX_FRAME: usize = 512 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -175,17 +175,7 @@ pub fn receive(app: AppHandle, requests: Receiver<Vec<PathBuf>>) {
     thread::spawn(move || {
         for paths in requests {
             if paths.is_empty() {
-                if let Some(window) = app
-                    .webview_windows()
-                    .values()
-                    .find(|w| w.is_focused().unwrap_or(false))
-                    .cloned()
-                    .or_else(|| app.webview_windows().into_values().next())
-                {
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                crate::windows::open_another(&app, None);
             } else {
                 for path in paths {
                     crate::windows::open_external(&app, path);

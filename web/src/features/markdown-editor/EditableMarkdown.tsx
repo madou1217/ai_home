@@ -1,15 +1,22 @@
-import { Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, memo, Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { remarkCallouts } from './markdown-callouts';
 import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import CodeBlock from '@/components/chat/CodeBlock';
+
 import AuthorizedMarkdownImage from '@/components/chat/AuthorizedMarkdownImage';
 import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/file-preview-utils';
 import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
 import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
+
+const Formula = lazy(() => import('./MarkdownMath'));
+const HighlightedCode = lazy(() => import('./MarkdownHighlightedCode'));
+const markdownPlugins = [remarkGfm, remarkMath, remarkCallouts];
 
 interface Props {
   source: string;
@@ -23,13 +30,15 @@ interface Props {
 interface Editing {
   source: string;
   last: string;
+  plain?: boolean;
   range: SourceRange;
   cursorLine?: number;
 }
 
 interface EditorContext {
   source: string;
-  begin: (range: SourceRange) => void;
+  newline: string;
+  begin: (range: SourceRange, plain?: boolean) => void;
   end: () => void;
   replace: (range: SourceRange, raw: string) => void;
   current: (range: SourceRange) => string;
@@ -69,7 +78,7 @@ function TextField({ range, displayed, append, leading = '' }: { range: SourceRa
   const ref = useRef<HTMLSpanElement>(null);
   const composing = useRef(false);
   const raw = editor.source.slice(range.start, range.end);
-  const newline = editor.source.includes('\r\n') ? '\r\n' : '\n';
+  const newline = editor.newline;
   let prefix = leading;
   if (append && editor.source && !editor.source.endsWith(newline + newline)) {
     prefix = editor.source.endsWith(newline) ? newline : newline + newline;
@@ -94,7 +103,7 @@ function TextField({ range, displayed, append, leading = '' }: { range: SourceRa
     role="textbox" aria-multiline="true" aria-label={append ? '插入段落' : '编辑文字'} data-source-start={range.start}
     data-placeholder={append ? '输入 Markdown…' : undefined}
     onFocus={(event) => {
-      editor.begin(range);
+      editor.begin(range, true);
       const element = event.currentTarget;
       // Entities/escapes have more source characters than their display. While
       // editing this one run expose its literal spelling and keep its siblings.
@@ -136,7 +145,7 @@ function SourceEditor({ range, label }: { range: SourceRange; label: string }) {
       const offset = (index: number) => index + (value.includes('\r\n') ? normalized.slice(0, index).split('\n').length - 1 : 0);
       editor.select?.(range.start + offset(input.selectionStart), range.start + offset(input.selectionEnd));
     }}
-    onChange={(event) => editor.replace(range, editor.source.includes('\r\n') ? event.target.value.replace(/\n/g, '\r\n') : event.target.value)} />;
+    onChange={(event) => editor.replace(range, editor.newline === '\r\n' ? event.target.value.replace(/\n/g, '\r\n') : event.target.value)} />;
 }
 
 function EditSource({ range, label }: { range: SourceRange; label: string }) {
@@ -188,11 +197,12 @@ function CodeView({ node }: ExtraProps) {
   const marker = /^\s*(`{3,}|~{3,})/.exec(lines[0])?.[1];
   const body = value === editor.source.slice(range.start, range.end) || !marker ? parsed :
     lines.slice(1, new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`).test(lines[lines.length - 1]) ? -1 : undefined).join('\n');
+  const isMath = language === 'math';
   const editRenderedText = (event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target;
     if (!(target instanceof Element) || !details.current) return;
     const graphLabel = target.closest('svg g.node');
-    if (!graphLabel && !target.closest('pre code')) return;
+    if (!graphLabel && !target.closest('pre code, .md-formula')) return;
     const label = graphLabel?.querySelector('.label')?.textContent?.trim() || window.getSelection()?.toString().trim();
     details.current.open = true;
     const input = details.current.querySelector('textarea');
@@ -204,8 +214,8 @@ function CodeView({ node }: ExtraProps) {
     if (label && index >= 0 && index === input.value.lastIndexOf(label)) input.setSelectionRange(index, index + label.length);
   };
   return <div className={styles.code}>
-    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <CodeBlock code={body} language={language} />}</div>
-    <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : '代码块源码'} /></details>
+    <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : <CodeBlock code={body} language={language}><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
+    <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
   </div>;
 }
 
@@ -265,6 +275,14 @@ const components: Components = {
     if (props['data-task']) return <TaskField range={range} checked={displayed.toLowerCase() === 'x'} />;
     return <TextField range={range} displayed={displayed} append={Boolean(props['data-append'])} leading={String(props['data-prefix'] || '')} />;
   },
+  code({ node, children, ...rest }) {
+    const range = nodeRange(node);
+    if (range && Array.isArray(node?.properties.className) && node.properties.className.includes('math-inline')) {
+      const formula = node.children[0]?.type === 'text' ? node.children[0].value : '';
+      return <span><Suspense fallback={formula}><Formula formula={formula} /></Suspense><EditSource range={range} label="编辑公式" /></span>;
+    }
+    return <code {...rest}>{children}</code>;
+  },
   pre: CodeView,
   img: ImageView,
   a({ node, href, children }) {
@@ -280,7 +298,7 @@ const components: Components = {
   }
 };
 
-export default function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documentPath, resolveImage }: Props) {
+function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documentPath, resolveImage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const active = useRef<Editing | null>(null);
   const [, refresh] = useState(0);
@@ -292,7 +310,7 @@ export default function EditableMarkdown({ source, onChange, cursorLine, onSelec
   const renderSource = ownsSource ? session.source : source;
   const renderLine = ownsSource ? session.cursorLine : cursorLine;
   const plugins = useMemo(() => [editableProjection(renderSource, renderLine)], [renderSource, renderLine]);
-  const view = useMemo(() => <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{renderSource}</ReactMarkdown>, [renderSource, plugins]);
+  const view = useMemo(() => <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{renderSource}</ReactMarkdown>, [renderSource, plugins]);
   useLayoutEffect(() => {
     if (!active.current || active.current.last === source) return;
     active.current = null;
@@ -312,19 +330,28 @@ export default function EditableMarkdown({ source, onChange, cursorLine, onSelec
     document.addEventListener('selectionchange', changed);
     return () => document.removeEventListener('selectionchange', changed);
   }, [onSelectRange]);
-  const context: EditorContext = {
-    source: renderSource, select: onSelectRange, documentPath, resolveImage,
-    begin(range) { active.current = { source: renderSource, last: source, range, cursorLine: renderLine }; },
+  // The focused plain-text field owns its DOM while typing. Its siblings still
+  // render the same AST, so only publish a new context for source-controlled fields.
+  const observedSource = ownsSource && session.plain ? renderSource : source;
+  const latestSource = useRef(source);
+  latestSource.current = source;
+  const newline = useMemo(() => renderSource.includes('\r\n') ? '\r\n' : '\n', [renderSource]);
+  const context = useMemo<EditorContext>(() => ({
+    source: renderSource, newline, select: onSelectRange, documentPath, resolveImage,
+    begin(range, plain) { active.current = { source: renderSource, last: latestSource.current, range, cursorLine: renderLine, plain }; },
     end() { if (active.current) { active.current = null; refresh(n => n + 1); } },
     current(range) {
-      if (!ownsSource || range.start > session.range.start || range.end < session.range.end) return renderSource.slice(range.start, range.end);
-      return source.slice(range.start, range.end + source.length - renderSource.length);
+      const editing = active.current;
+      if (!editing || observedSource !== editing.last || range.start > editing.range.start || range.end < editing.range.end) return renderSource.slice(range.start, range.end);
+      return observedSource.slice(range.start, range.end + observedSource.length - renderSource.length);
     },
     replace(range, raw) {
       const next = renderSource.slice(0, range.start) + raw + renderSource.slice(range.end);
       if (active.current) active.current.last = next;
-      if (next !== source) onChange(next);
+      if (next !== latestSource.current) onChange(next);
     }
-  };
+  }), [renderSource, observedSource, renderLine, newline, onSelectRange, documentPath, resolveImage, onChange]);
   return <Context.Provider value={context}><div ref={host} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div></Context.Provider>;
 }
+
+export default memo(EditableMarkdown);

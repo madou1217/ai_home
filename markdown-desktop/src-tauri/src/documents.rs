@@ -26,7 +26,11 @@ pub fn next_id() -> String {
 pub struct Document {
     id: String,
     name: String,
-    path: String,
+    pub(crate) path: String,
+    #[serde(rename = "linkedPath", skip_serializing_if = "Option::is_none")]
+    linked_path: Option<String>,
+    #[serde(rename = "libraryKey", skip_serializing_if = "Option::is_none")]
+    library_key: Option<String>,
     content: String,
     dirty: bool,
 }
@@ -39,6 +43,8 @@ impl Document {
 
 #[derive(Deserialize)]
 pub struct Draft {
+    #[serde(default, rename = "libraryKey")]
+    library_key: Option<String>,
     id: Option<String>,
     name: String,
     content: String,
@@ -122,6 +128,8 @@ impl Grant {
                 .to_string_lossy()
                 .into_owned(),
             path: self.path.to_string_lossy().into_owned(),
+            linked_path: None,
+            library_key: None,
             content,
             dirty: false,
         }
@@ -151,6 +159,12 @@ impl Grant {
         if output.len() > MAX_TEXT {
             return Err("Markdown 文档超过 32 MiB".into());
         }
+        if !create && output == self.original {
+            if read_regular(&self.path, MAX_TEXT)? != self.original {
+                return Err("磁盘上的文件已经改变，请重新打开或另存为".into());
+            }
+            return Ok(self.document(content));
+        }
         let parent = self.path.parent().ok_or("文件缺少目录")?;
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
         temp.write_all(&output).map_err(io)?;
@@ -179,7 +193,11 @@ impl Grant {
 
 impl Documents {
     pub fn open(&self, label: &str, selected: &Path) -> Result<Document, String> {
-        let path = markdown_path(&selected.canonicalize().map_err(io)?)?;
+        let path = markdown_path(
+            &crate::document_library::source_path(selected)?
+                .canonicalize()
+                .map_err(io)?,
+        )?;
         let bytes = read_regular(&path, MAX_TEXT)?;
         let content = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
             .map_err(|_| "请选择 UTF-8 编码的 Markdown 文件")?
@@ -209,6 +227,7 @@ impl Documents {
             };
             let mut document = grant.document(draft.content);
             document.dirty = draft.dirty;
+            document.library_key = draft.library_key;
             grants.insert(target.into(), grant);
             return Ok(document);
         }
@@ -216,6 +235,8 @@ impl Documents {
             id: String::new(),
             name: suggested_name(&draft.name),
             path: String::new(),
+            linked_path: None,
+            library_key: draft.library_key,
             content: draft.content,
             dirty: draft.dirty,
         })
@@ -238,7 +259,15 @@ pub async fn open_markdown(
             if !path.is_absolute() {
                 return Err("请输入 Markdown 文件的绝对路径".into());
             }
-            markdown_path(&path)?;
+            #[cfg(windows)]
+            let shortcut = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+            #[cfg(not(windows))]
+            let shortcut = false;
+            if !shortcut {
+                markdown_path(&path)?;
+            }
             // A webview can propose a path. Only a native user gesture grants access.
             let approved = window
                 .dialog()
@@ -259,13 +288,15 @@ pub async fn open_markdown(
             path
         }
         None => {
-            let selection = window
+            let picker = window
                 .dialog()
                 .file()
                 .set_parent(&window)
                 .set_title("打开 Markdown")
-                .add_filter("Markdown", EXTENSIONS)
-                .blocking_pick_file();
+                .add_filter("Markdown", EXTENSIONS);
+            #[cfg(windows)]
+            let picker = picker.add_filter("Windows 快捷方式 (.lnk)", &["lnk"]);
+            let selection = picker.blocking_pick_file();
             let Some(file) = selection else {
                 return Ok(None);
             };
@@ -273,6 +304,7 @@ pub async fn open_markdown(
         }
     };
     let document = docs.open(window.label(), &path)?;
+    crate::document_library::remember(&window, &document.path)?;
     document.show_title(&window);
     Ok(Some(document))
 }
@@ -292,21 +324,38 @@ pub async fn save_markdown(
     grant.save(content, false)
 }
 
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SaveAsMode {
+    Copy,
+    Link,
+}
+
 #[tauri::command]
 pub async fn save_markdown_as(
     window: WebviewWindow,
     docs: State<'_, Documents>,
     name: String,
     content: String,
+    mode: Option<SaveAsMode>,
+    id: Option<String>,
 ) -> Result<Option<Document>, String> {
     check_size(&content)?;
     let mut dialog = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("另存 Markdown")
+        .set_title(if mode == Some(SaveAsMode::Link) {
+            "创建共享文件链接"
+        } else {
+            "另存 Markdown"
+        })
         .add_filter("Markdown", EXTENSIONS)
         .set_file_name(suggested_name(&name));
+    #[cfg(windows)]
+    if mode == Some(SaveAsMode::Link) {
+        dialog = dialog.add_filter("Windows 快捷方式 (.lnk)", &["lnk"]);
+    }
     if let Some(dir) = docs
         .0
         .lock()
@@ -323,7 +372,53 @@ pub async fn save_markdown_as(
     if path.extension().is_none() {
         path.set_extension("md");
     }
-    markdown_path(&path)?;
+    let windows_shortcut = cfg!(windows)
+        && mode == Some(SaveAsMode::Link)
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
+    if !windows_shortcut {
+        markdown_path(&path)?;
+    }
+    if mode == Some(SaveAsMode::Link) {
+        let original_path = {
+            let grants = docs.0.lock().unwrap();
+            let grant = grants
+                .get(window.label())
+                .filter(|g| Some(&g.id) == id.as_ref())
+                .ok_or("请先将当前文档保存到磁盘")?;
+            if read_regular(&grant.path, MAX_TEXT)? != grant.original {
+                return Err("磁盘上的文件已经改变，请重新打开或另存独立副本".into());
+            }
+            grant.path.clone()
+        };
+        let Some(created) = crate::document_library::link_file(&window, &original_path, &path)?
+        else {
+            return Ok(None);
+        };
+        let saved = {
+            let mut grants = docs.0.lock().unwrap();
+            grants
+                .get_mut(window.label())
+                .filter(|g| Some(&g.id) == id.as_ref())
+                .ok_or_else(|| "当前文档已切换".to_owned())
+                .and_then(|g| g.save(content, false))
+        };
+        let mut document = match saved {
+            Ok(doc) => doc,
+            Err(error) => {
+                let linked = crate::document_library::source_path(&created)
+                    .and_then(|p| p.canonicalize().map_err(io));
+                if linked.as_ref() == Ok(&original_path) {
+                    let _ = fs::remove_file(&created);
+                }
+                return Err(error);
+            }
+        };
+        crate::document_library::remember_alias(&window, &created, &original_path)?;
+        document.linked_path = Some(created.to_string_lossy().into_owned());
+        return Ok(Some(document));
+    }
     let create = !path.try_exists().map_err(io)?;
     let original = if create {
         Vec::new()
@@ -331,8 +426,16 @@ pub async fn save_markdown_as(
         path = markdown_path(&path.canonicalize().map_err(io)?)?;
         read_regular(&path, MAX_TEXT)?
     };
+    if create {
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            path = parent.canonicalize().map_err(io)?.join(name);
+        }
+    }
     let mut grants = docs.0.lock().unwrap();
     if let Some(current) = grants.get_mut(window.label()).filter(|g| g.path == path) {
+        if id.as_deref() == Some(&current.id) && mode == Some(SaveAsMode::Copy) {
+            return Err("独立副本请选择不同的文件路径".into());
+        }
         return current.save(content, false).map(Some);
     }
     let mut grant = Grant {
@@ -343,6 +446,7 @@ pub async fn save_markdown_as(
     let document = grant.save(content, create)?;
     grants.insert(window.label().into(), grant);
     drop(grants);
+    crate::document_library::remember(&window, &document.path)?;
     document.show_title(&window);
     Ok(Some(document))
 }

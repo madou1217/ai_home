@@ -71,22 +71,22 @@ pub fn open_external(app: &AppHandle, file: PathBuf) {
         }
     } else {
         drop(windows);
-        // WebView2 window construction must run outside the system open-file callback.
-        let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = create_window(
-                &handle,
-                format!("document-{}", next_id()),
-                Some(Incoming::File(file)),
-            ) {
-                handle
-                    .dialog()
-                    .message(error)
-                    .title("无法打开文档窗口")
-                    .show(|_| {});
-            }
-        });
+        open_another(app, Some(Incoming::File(file)));
     }
+}
+
+// WebView2 window construction must run outside the system open-file callback.
+pub fn open_another(app: &AppHandle, incoming: Option<Incoming>) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = create_window(&handle, format!("document-{}", next_id()), incoming) {
+            handle
+                .dialog()
+                .message(error)
+                .title("无法打开文档窗口")
+                .show(|_| {});
+        }
+    });
 }
 
 #[tauri::command]
@@ -108,6 +108,7 @@ pub async fn take_markdown(
         Some(Incoming::Draft(draft)) => draft,
         None => return Ok(None),
     };
+    crate::document_library::remember(&window, &document.path)?;
     document.show_title(&window);
     Ok(Some(document))
 }
@@ -134,7 +135,20 @@ pub fn toggle_markdown_fullscreen(window: WebviewWindow) -> Result<bool, String>
 }
 
 #[tauri::command]
-pub fn markdown_dirty(window: WebviewWindow, windows: State<'_, EditorWindows>, dirty: bool) {
+pub fn markdown_dirty(
+    window: WebviewWindow,
+    windows: State<'_, EditorWindows>,
+    dirty: bool,
+    title: Option<String>,
+) {
+    if let Some(title) = title {
+        let title: String = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect();
+        let _ = window.set_title(&title);
+    }
     let mut state = windows.0.lock().unwrap();
     if dirty {
         state.dirty.insert(window.label().into());

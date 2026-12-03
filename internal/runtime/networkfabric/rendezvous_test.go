@@ -49,6 +49,12 @@ func TestRendezvousEndpointWireRoundTrip(t *testing.T) {
 			size: 12,
 		},
 		{
+			name: "legacy-ipv4-magic-prefix-remains-valid",
+			own:  netip.MustParseAddrPort("65.73.72.82:518"),
+			peer: netip.MustParseAddrPort("198.51.100.20:42002"),
+			size: 12,
+		},
+		{
 			name: "ipv6-v2",
 			own:  netip.MustParseAddrPort("[2001:db8::10]:41001"),
 			peer: netip.MustParseAddrPort("[2001:db8::20]:42002"),

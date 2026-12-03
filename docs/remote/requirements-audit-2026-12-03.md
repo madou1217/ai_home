@@ -50,7 +50,7 @@
 | R09 | 跨设备 SSH、正向/反向、跳板和自动重连 | 已通过（限定范围） | 12-03 Mac mini→Windows、实体 Ubuntu MacBook、WSL2 跳板及临时反向隧道实测；跨私网直接 LAN 反向连接失败，永久反向部署和其他拓扑不在已通过范围 |
 | R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；三平台双 TCP、AWS→Mac bulk、Mac QUIC/嵌套 relay 活跃连接撤销已有专项通过记录。生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
 | R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；这是独立探针，不是 AIH 原生公网 P2P。AIH 原生多机公网 Rendezvous/QUIC 仍未验 |
-| R12 | IPv4/IPv6 双栈 | 外部阻塞 + 待开发 | Mini 有公网 IPv6 出站；Book 只有 link-local、无默认路由（errno 101）；AIH Rendezvous 源码仍有 tcp4/udp4 与 IPv4 候选编码限制 |
+| R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | 用户 12-03 明确公网 IPv6 双机直连不强求；Book 无 IPv6 默认路由，不阻塞闭环。双栈 Rendezvous 实现及 Mac/AWS 自动化证据见 [PR #14](https://github.com/madou1217/ai_home/pull/14)，尚未合并；本地双栈能力保留 |
 | R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
 | R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 预分配 ID、丢失回执恢复和过期密文逻辑容量维护已验（原生 runtime 129、Mac CLI 52、隔离 Chrome 26；限定源码独立审查通过）；离线精确备份指纹原生63+Mac CLI9通过，实验性独立见证启动拒绝原生57+Mac CLI/server13及限定GPT复审通过，[新手图文指南](./clipboard-e2ee-guide.md)。自动采集/粘贴、headless 在线操作、宿主开机服务、证书自动运维、长期 metadata 安全轮换/归档、更强防回退/异常恢复和全链路独立审查仍未完成 |
@@ -127,12 +127,12 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 2. 把 AIH Rendezvous 的 IPv4-only 实现升级为双栈候选协议，并保留版本兼容。
 3. 修复 Fake-IP DNS/数值地址路径识别，候选绑定真实 socket 和设备身份。
 4. 完成真实 Mac mini↔MacBook AIH 原生 IPv4 UDP/QUIC 打洞；协调器只交换候选，不转发业务数据。
-5. 为 Book 恢复公网 IPv6 路由后，单独完成 IPv6 双机验收；网络未提供路由时记录外部阻塞，不伪造通过。
+5. 公网 IPv6 双机直连为可选增强，不阻塞闭环；Book 无默认路由时不修改用户网络。保留本地双栈实现和回归验证。
 6. 覆盖不同 NAT、防火墙、CGNAT、双重 NAT；证明哪些环境可直连，哪些必须 Relay。
 7. 完成 direct→Relay→direct 的自动切换，路径证据、数据完整性和任务幂等必须保持。
 8. 让 RemoteFS、RemoteExec、PTY、Proxy、Clipboard 使用同一受控路径管理。
 
-**阶段退出条件：** 每条路径都能证明 direct 或 relay；双向 QUIC 数据经过认证；故障后可恢复；不会把中继冒充直连。
+**阶段退出条件：** 原生 IPv4 P2P 与 Relay 路径有真实设备证据；双向 QUIC 数据经过认证；故障后可恢复；不会把中继冒充直连。公网 IPv6 双机直连为可选增强，不阻塞阶段退出。
 
 ### 阶段 3：跨平台和多 Harness 完整接入
 

@@ -29,7 +29,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
 | B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 及服务器 opt-in 已有；物理公网链路未验 |
 | B03 | R12 | IPv6 native Rendezvous | 待开发 | tcp4/udp4、IPv4 6-byte 地址编码限制；双栈版本化、兼容和 family 校验 |
-| B04 | R12 | Book 公网 IPv6 | 阻塞 | 只有 link-local、无默认路由，errno101；Mini IPv6 STUN 两端点通过；检查 netplan/networkd RA、上游 RA/PD（变更需授权） |
+| B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由；公网 IPv6 双机直连不作为验收门禁，不修改用户网络 |
 | B05 | R11 | Fake-IP/DNS 与物理出站 | 待开发 | 域名返回198.18/虚拟IPv6，数字真实 STUN 地址成功；可信解析、显式路由、错误诊断 |
 | B06 | R11 | 公网协调器 | 阻塞 | AWS 临时 TCP/UDP 监听探针被执行安全检查拒绝，未重试；合法现有/授权协调端待提供 |
 | B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |

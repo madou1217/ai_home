@@ -25,6 +25,7 @@ import (
 	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	ui "github.com/madou1217/ai_home/internal/transport/http/clipboardlocalui"
 	"golang.org/x/term"
 )
 
@@ -53,8 +54,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
 		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   resident-status
   resident-disarm <revision>
-  resident-approve <revision> <relay|relay-tailnet|sync-watch-path|send-watch-path> <role-arguments...>
-  resident-run <relay|relay-tailnet|sync-watch-path|send-watch-path> <role-arguments...>
+  resident-approve <revision> <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
+  resident-run <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
   csr <private-ip>
   csr-tailnet <local-tailnet-ip> <absolute-tailscale> <socket>
   relay-tailnet <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <absolute-tailscale> <socket>
@@ -63,6 +64,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   enqueue-text-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> <recipient-node-id> [<absolute-tailscale> <socket> <peer-id>]
   send-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   send-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  sync-console-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   sync-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   pull-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   relay <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
@@ -143,7 +145,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 			args = args[1:]
 		}
 		switch args[0] {
-		case "relay", "relay-tailnet", "sync-watch-path", "send-watch-path":
+		case "relay", "relay-tailnet", "sync-watch-path", "sync-console-path", "send-watch-path":
 		default:
 			return errInvalidCommand
 		}
@@ -203,7 +205,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 			return e
 		}
 		operation = "relay"
-	case "console-path", "enqueue-text-path", "send-once-path", "send-watch-path", "pull-once-path", "sync-watch-path":
+	case "console-path", "enqueue-text-path", "send-once-path", "send-watch-path", "pull-once-path", "sync-watch-path", "sync-console-path":
 		registered = true
 		operation = strings.TrimSuffix(args[0], "-path")
 		size := 6
@@ -231,7 +233,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 				return network.ErrIdentity
 			}
 		}
-		if operation == "console" && (r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd()))) {
+		if (operation == "console" || operation == "sync-console" && mode != "approve") && (r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd()))) {
 			return errors.New("clipboard console requires an interactive terminal")
 		}
 		if len(args) == size+3 {
@@ -487,6 +489,16 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	}
 	if err != nil {
 		return err
+	}
+	if operation == "sync-console" {
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			return runClipboardResident(ctx, r.stderr, certs, "sync-console", func(life context.Context) error {
+				return rt.RunDeviceConsoleWatch(life, m, s, client, func(access ui.Access) error {
+					_, e := fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops synchronization and console.\n", access.Origin, access.Secret)
+					return e
+				})
+			})
+		})
 	}
 	if operation == "sync-watch" {
 		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {

@@ -70,7 +70,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - 本轮已建立 R01–R18 原始需求追踪、普通用户入口、使用指南、文档流程及三张 SVG 示意图。
 - 已记录 12 月 3 日 Mac mini↔Ubuntu MacBook 的独立 IPv4 UDP 直连探针；不将它计为 AIH 原生公网 P2P。
-- AIH 双栈 Rendezvous 最新分支同步 main 后，Mac mini M4 测试/race/vet 通过；networkfabric 测试二进制在实体 Ubuntu MacBook x86_64 与 AWS Ubuntu ARM64 实际执行通过；Linux AMD64/ARM64 测试包交叉构建与 vet 通过。aihserver Linux 真机测试未执行。Fake-IP `198.18.0.0/15` 已 fail-closed。AWS 当前运行旧制品 `1.0.17-rc.1`，仅 loopback 监听且未启用 Fabric/P2P；安全组 `sg-015eb6d7f7274f60e` 经 IMDS + `DescribeSecurityGroups` 只读检查，入站仅 TCP22（`0.0.0.0/0`），没有 Rendezvous TCP/UDP 端口，未修改。SSH 来源过宽列为独立加固项。Mini 的 STUN 必须显式绑定物理接口；AIH 原生公网 IPv4 双机 QUIC、NAT 矩阵和 Relay 自动回退仍未闭环。公网 IPv6 双机直连由用户明确降为可选项，不得阻塞 Remote Workspace 原始目标。
+- AIH 双栈 Rendezvous 最新分支同步 main 后，Mac mini M4 测试/race/vet 通过；networkfabric 测试二进制在实体 Ubuntu MacBook x86_64 与 AWS Ubuntu ARM64 实际执行通过；完整 Rendezvous/QUIC identity/channel/challenge loopback 集成测试在 Mac mini、Book、AWS 的 IPv4/IPv6 各 3 轮通过（不等于跨设备 P2P）；Linux AMD64/ARM64 测试包交叉构建与 vet 通过。aihserver Linux 真机测试未执行。Fake-IP `198.18.0.0/15` 已 fail-closed。AWS 当前运行旧制品 `1.0.17-rc.1`，仅 loopback 监听且未启用 Fabric/P2P；安全组 `sg-015eb6d7f7274f60e` 经 IMDS + `DescribeSecurityGroups` 只读检查，入站仅 TCP22（`0.0.0.0/0`），没有 Rendezvous TCP/UDP 端口，未修改。SSH 来源过宽列为独立加固项。Mini 的 STUN 必须显式绑定物理接口；AIH 原生公网 IPv4 双机 QUIC、NAT 矩阵和 Relay 自动回退仍未闭环。公网 IPv6 双机直连由用户明确降为可选项，不得阻塞 Remote Workspace 原始目标。
 - 本轮没有新增运行时代码，没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
 - 具体状态和新计划以[原始需求核对表](../remote/requirements-audit-2026-12-03.md)为准。
 

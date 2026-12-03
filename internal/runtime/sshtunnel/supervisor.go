@@ -219,8 +219,13 @@ func (supervisor *Supervisor) connect(id string, entry *entry) {
 		entry.status = "error"
 		entry.lastError = err.Error()
 		entry.attempt++
-		delay := backoffDelay(entry.attempt - 1)
-		entry.timer = time.AfterFunc(delay, func() { supervisor.connect(id, entry) })
+		// This is a configuration incompatibility, not a transient outage.
+		// An explicit Reconnect or changed Spec can retry after remediation.
+		// Never silently replace the operator's fixed remote endpoint.
+		if sshremote.ErrorCode(err) != sshremote.CodeReverseFixedPortUnsupported {
+			delay := backoffDelay(entry.attempt - 1)
+			entry.timer = time.AfterFunc(delay, func() { supervisor.connect(id, entry) })
+		}
 		supervisor.notifyLocked()
 		supervisor.mutex.Unlock()
 		return

@@ -49,7 +49,18 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 	if err != nil {
 		return nil, err
 	}
-	if remotePort == 0 && !supportsAtomicReversePort(string(client.client.ServerVersion())) {
+	banner := string(client.client.ServerVersion())
+	// Windows OpenSSH has been observed acknowledging a fixed loopback port
+	// already owned by an independent SSH session. SSH success is not an
+	// exclusive-bind proof. Do not try a probe-then-bind, a local lock, or
+	// silently switch a requested fixed endpoint to a different port.
+	// The final authenticated target banner, not the client OS or jump host,
+	// selects this compatibility policy. It is not general OS attestation.
+	if remotePort != 0 && windowsOpenSSH(banner) {
+		_ = client.Close()
+		return nil, newError(CodeReverseFixedPortUnsupported, "Windows OpenSSH 不保证固定反向端口独占，请在连接设置中显式启用自动分配模式（remotePort=0）后重连", nil)
+	}
+	if remotePort == 0 && !supportsAtomicReversePort(banner) {
 		_ = client.Close()
 		return nil, newError("tunnel_forward_refused", "远端 OpenSSH 版本不支持安全自动分配反向隧道端口", nil)
 	}
@@ -84,6 +95,11 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 		tunnel.markDone()
 	}()
 	return tunnel, nil
+}
+
+// Recognize Microsoft's banner even when its version is malformed.
+func windowsOpenSSH(banner string) bool {
+	return strings.Contains(strings.ToLower(banner), "openssh_for_windows")
 }
 
 // supportsAtomicReversePort keeps the pre-6.0 OpenSSH guard, including

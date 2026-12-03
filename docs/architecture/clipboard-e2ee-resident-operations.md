@@ -43,3 +43,9 @@ aih network clipboard-e2ee resident-disarm <当前revision>
 role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
 
 宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。尚未安装或验收生产原生服务定义，也未实测整机重启。
+
+## 2026-12-03 原生产品验收边界
+
+持久审批命令及常驻组合已在同一干净9b5b33c4完整产品制品上通过Mac49、Linux49、Windows44核心原生运行检查；四次Win32 Ctrl+C130、Linux/macOS SIGINT130与持久预算释放均有记录。Windows的此次完整CLI检查不包含独立端口冲突和正向console解密（前序验收范围分开记录）。
+
+宿主服务注册/重启实验请求被执行环境安全检查拒绝，未重试，未进行任何生产或隔离宿主服务安装。不要将前台CLI正常退出、人工重新运行或durable crash budget等同于systemd、launchd、SCM自动启动/异常恢复，更不能等同于实际整机重启。生产宿主设计仍需明确启动身份与绝对制品、有限异常重启与普通拒绝不重试、日志健康、受控停止和重启后真正业务可达等门禁，不能用仅文档或静态配置替代现场验收。

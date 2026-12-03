@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	_ "modernc.org/sqlite"
@@ -25,7 +26,7 @@ type Store struct {
 	root           string
 	witness        *witnessOwner
 	mailbox        *sql.DB
-	db             *sql.DB
+	db             *identityWriter
 	readers        *sql.DB
 	lease          *os.File
 	mu             sync.Mutex
@@ -170,14 +171,24 @@ type trustQuerier interface {
 
 // Open requires a private installation directory and exclusive ownership.
 func Open(ctx context.Context, root string) (*Store, error) {
-	return openStore(ctx, root, nil)
+	return openStore(ctx, root, nil, false)
 }
 
 // OpenWithRequiredWitness refuses missing or mismatched enrollment.
 func OpenWithRequiredWitness(ctx context.Context, root, path string) (*Store, error) {
-	return openStore(ctx, root, &path)
+	return openStore(ctx, root, &path, false)
 }
-func openStore(ctx context.Context, root string, required *string) (result *Store, retErr error) {
+
+// OpenWithRuntimeWitness requires enrolled, independently witnessed storage.
+// Startup and offline maintenance remain dormant until explicit activation.
+func OpenWithRuntimeWitness(ctx context.Context, root, path string) (*Store, error) {
+	if !filepath.IsAbs(path) {
+		return nil, wire.ErrBackupWitness
+	}
+	return openStore(ctx, root, &path, true)
+}
+
+func openStore(ctx context.Context, root string, required *string, runtime bool) (result *Store, retErr error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
@@ -215,13 +226,30 @@ func openStore(ctx context.Context, root string, required *string) (result *Stor
 		}
 	}()
 	path := filepath.Join(root, "identity.db")
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err == nil {
-		if err = f.Close(); err != nil {
+	var image *os.File
+	if runtime {
+		image, err = openRuntimeIdentityImage(path)
+		if err != nil {
 			return nil, err
 		}
-	} else if !errors.Is(err, os.ErrExist) {
-		return nil, err
+		defer func() {
+			if !keep {
+				if e := image.Close(); e != nil {
+					cleanupOK = false
+					retErr = errors.Join(retErr, e)
+				}
+			}
+		}()
+	} else {
+		f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e == nil {
+			e = f.Close()
+		} else if errors.Is(e, os.ErrExist) {
+			e = nil
+		}
+		if e != nil {
+			return nil, e
+		}
 	}
 	info, err = os.Lstat(path)
 	if err != nil {
@@ -245,6 +273,9 @@ func openStore(ctx context.Context, root string, required *string) (result *Stor
 	q.Set("mode", "rw")
 	q.Set("_txlock", "immediate")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutDefault.Milliseconds()))
+	if runtime {
+		q.Add("_pragma", "synchronous(FULL)")
+	}
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -259,6 +290,11 @@ func openStore(ctx context.Context, root string, required *string) (result *Stor
 		}
 	}()
 	db.SetMaxOpenConns(1)
+	if runtime {
+		if err = verifyDurableSQLite(ctx, db); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = db.ExecContext(ctx, schema); err != nil {
 		return nil, err
 	}
@@ -294,8 +330,21 @@ func openStore(ctx context.Context, root string, required *string) (result *Stor
 	if err = readers.PingContext(ctx); err != nil {
 		return nil, err
 	}
+	writer := &identityWriter{pool: db}
+	if runtime {
+		conn, e := db.Conn(ctx)
+		if e != nil {
+			return nil, e
+		}
+		if e = verifyDurableSQLite(ctx, conn); e != nil {
+			closeErr := conn.Close()
+			cleanupOK = closeErr == nil
+			return nil, errors.Join(e, closeErr)
+		}
+		writer.runtime = &runtimeWriter{conn: conn, image: image, witness: witness, lease: lease, root: root, gate: make(chan struct{}, 1)}
+	}
 	keep = true
-	return &Store{root: root, db: db, readers: readers, lease: lease, witness: witness}, nil
+	return &Store{root: root, db: writer, readers: readers, lease: lease, witness: witness}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -309,6 +358,37 @@ func (s *Store) AcquireManager() (func(), error) {
 	var once sync.Once
 	return func() { once.Do(func() { s.mu.Lock(); s.manager = false; s.mu.Unlock() }) }, nil
 }
+
+// ActivateRuntimeWitness must be called by the owner after Manager startup
+// succeeds. Legacy stores have no runtime gate to activate.
+func (s *Store) ActivateRuntimeWitness(ctx context.Context) error {
+	w := s.db.runtime
+	if w == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !s.manager {
+		return wire.ErrBackupWitnessRunning
+	}
+	return w.activate(ctx)
+}
+
+// Retain a read lease around complete SQLite operations so Close can join
+// pinned readers as well as the writer before approving the offline image.
+func (s *Store) acquireRead() (func(), error) {
+	w := s.db.runtime
+	if w == nil {
+		return func() {}, nil
+	}
+	w.readers.RLock()
+	if w.closing.Load() {
+		w.readers.RUnlock()
+		return nil, sql.ErrConnDone
+	}
+	return w.readers.RUnlock, nil
+}
+
 func (s *Store) Close() error {
 	return s.close(false)
 }
@@ -329,15 +409,24 @@ func (s *Store) close(aborted bool) error {
 		return nil
 	}
 	s.closed = true
+	if w := s.db.runtime; w != nil {
+		w.closing.Store(true)
+		w.readers.Lock()
+		defer w.readers.Unlock()
+	}
 	var e error
 	if s.mailbox != nil {
 		e = s.mailbox.Close()
 	}
-	e = errors.Join(e, s.readers.Close(), s.db.Close())
+	e = errors.Join(e, s.readers.Close())
+	latest, writeCloseErr := s.db.close()
+	e = errors.Join(e, writeCloseErr)
 	if s.witness != nil {
 		if e == nil {
 			if aborted {
 				e = s.witness.abortOpen(s.root, s.lease)
+			} else if latest != "" {
+				e = s.witness.finishRuntime(s.root, s.lease, latest)
 			} else {
 				e = s.witness.finish(s.root, s.lease)
 			}
@@ -349,7 +438,7 @@ func (s *Store) close(aborted bool) error {
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.
 func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +493,11 @@ func (s *Store) Get(ctx context.Context, id network.NodeID) (record network.Trus
 	if err = ctx.Err(); err != nil {
 		return network.TrustRecord{}, err
 	}
+	release, err := s.acquireRead()
+	if err != nil {
+		return network.TrustRecord{}, err
+	}
+	defer release()
 	if _, ok := ctx.Deadline(); !ok {
 		return queryTrust(ctx, s.readers, id)
 	}

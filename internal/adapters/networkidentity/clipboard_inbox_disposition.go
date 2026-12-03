@@ -3,7 +3,6 @@ package networkidentity
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -17,7 +16,7 @@ const inboxDispositionsTotal = 65536
 // Archive only a locally confirmed journal, previously authenticated by
 // readClipboardCommit or transitioned after a matching peer proof. No key
 // material is copied. Old history not present at upgrade is not reconstructed.
-func archiveClipboardConfirmed(ctx context.Context, tx *sql.Tx, c network.ClipboardKeyCommit) error {
+func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.ClipboardKeyCommit) error {
 	defer clear(c.Stage.Secret[:])
 	if c.State != network.ClipboardKeyCommitConfirmed || !c.Stage.PeerConfirmed {
 		return ErrClipboardKeyCommitPending
@@ -40,7 +39,7 @@ func archiveClipboardConfirmed(ctx context.Context, tx *sql.Tx, c network.Clipbo
 	return nil
 }
 
-func inspectClipboardStaleHead(ctx context.Context, tx *sql.Tx, local, issuer network.NodeID, epoch uint64, after int64, item wire.Item) (wire.StaleInboxApproval, error) {
+func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer network.NodeID, epoch uint64, after int64, item wire.Item) (wire.StaleInboxApproval, error) {
 	h := item.Envelope.Header
 	if !network.ValidNodeID(issuer) || issuer == local || issuer == h.Sender || h.Recipient != local || after < 0 || item.Cursor <= after || item.Envelope.Validate(time.Now()) != nil {
 		return wire.StaleInboxApproval{}, wire.ErrInboxDisposition
@@ -106,7 +105,7 @@ func (s *Store) PreviewClipboardStaleHead(ctx context.Context, issuer network.No
 	if err != nil {
 		return a, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return a, err
 	}
@@ -127,7 +126,7 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

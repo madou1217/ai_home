@@ -93,6 +93,9 @@ func run(
 	if err := validateCommandRuntime(runtime); err != nil {
 		return err
 	}
+	if enabled, _ := runtime.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS"); enabled != "" && enabled != "0" {
+		return errors.New("aih-server: AIH_NETWORK_RUNTIME_WITNESS is unsupported")
+	}
 	config, err := loadCommandConfig(args, runtime)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil

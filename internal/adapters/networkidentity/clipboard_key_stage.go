@@ -63,7 +63,7 @@ func openClipboardStage(k *network.ClipboardKeyStage, sealed []byte) error {
 	return nil
 }
 
-func readClipboardStage(ctx context.Context, tx *sql.Tx, peer network.NodeID) (k network.ClipboardKeyStage, err error) {
+func readClipboardStage(ctx context.Context, tx identityTx, peer network.NodeID) (k network.ClipboardKeyStage, err error) {
 	defer func() {
 		if err != nil {
 			clear(k.Secret[:])
@@ -87,7 +87,7 @@ func readClipboardStage(ctx context.Context, tx *sql.Tx, peer network.NodeID) (k
 	return k, err
 }
 
-func currentClipboardStageCAS(ctx context.Context, tx *sql.Tx, k network.ClipboardKeyStage) error {
+func currentClipboardStageCAS(ctx context.Context, tx identityTx, k network.ClipboardKeyStage) error {
 	if err := clipboardKeyTrust(ctx, tx, k.Peer, k.LocalEpoch); err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func sameClipboardStage(a, b network.ClipboardKeyStage) bool {
 	b.PeerConfirmed = false
 	return sameSecret && a == b
 }
-func writeClipboardStage(ctx context.Context, tx *sql.Tx, k network.ClipboardKeyStage) error {
+func writeClipboardStage(ctx context.Context, tx identityTx, k network.ClipboardKeyStage) error {
 	sealed, err := sealClipboardStage(k)
 	if err != nil {
 		return err
@@ -148,7 +148,7 @@ func (s *Store) StageClipboardPeerKey(ctx context.Context, k network.ClipboardKe
 	if k.ExpiresAt > time.Now().Add(clipboardPeerKeyMaxLifetime).Unix() {
 		return ErrClipboardPeerKeyExpired
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *Store) GetStagedClipboardPeerKey(ctx context.Context, peer network.Node
 			result = network.ClipboardKeyStage{}
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -228,7 +228,7 @@ func (s *Store) RecordClipboardStagePeerConfirmation(ctx context.Context, k netw
 	if !validClipboardStage(k) || k.Secret == [32]byte{} {
 		return ErrClipboardPeerKeyInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

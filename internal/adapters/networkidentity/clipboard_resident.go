@@ -43,6 +43,11 @@ func readResident(ctx context.Context, q trustQuerier) (wire.ResidentApproval, e
 }
 
 func (s *Store) ClipboardResidentStatus(ctx context.Context) (wire.ResidentApproval, error) {
+	release, err := s.acquireRead()
+	if err != nil {
+		return wire.ResidentApproval{}, err
+	}
+	defer release()
 	return readResident(ctx, s.readers)
 }
 
@@ -60,7 +65,7 @@ func (s *Store) changeResident(ctx context.Context, fp [32]byte, expected int64,
 	if s.residentActive != 0 || expected < 0 || arm && fp == ([32]byte{}) {
 		return wire.ResidentApproval{}, wire.ErrResidentApproval
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return wire.ResidentApproval{}, e
 	}
@@ -103,7 +108,7 @@ func (s *Store) BeginClipboardResident(ctx context.Context, fp [32]byte) (wire.R
 	if s.residentActive != 0 || fp == ([32]byte{}) {
 		return wire.ResidentApproval{}, wire.ErrResidentApproval
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return wire.ResidentApproval{}, e
 	}
@@ -138,7 +143,7 @@ func (s *Store) FinishClipboardResident(ctx context.Context, claim wire.Resident
 	if claim.Revision <= 0 || s.residentActive != claim.Revision {
 		return wire.ErrResidentApproval
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return e
 	}

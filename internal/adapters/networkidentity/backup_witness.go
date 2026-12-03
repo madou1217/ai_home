@@ -228,16 +228,8 @@ func openWitness(ctx context.Context, root, path string, create bool) (result *w
 	}
 	w.db.SetMaxOpenConns(1)
 	w.db.SetMaxIdleConns(1)
-	var journal string
-	var synchronous int
-	if e = w.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); e != nil {
+	if e = verifyDurableSQLite(ctx, w.db); e != nil {
 		return nil, e
-	}
-	if e = w.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); e != nil {
-		return nil, e
-	}
-	if journal != "delete" || synchronous != 2 {
-		return nil, wire.ErrBackupWitness
 	}
 	if !create {
 		var actual string
@@ -253,6 +245,21 @@ func openWitness(ctx context.Context, root, path string, create bool) (result *w
 		return nil, e
 	}
 	return w, nil
+}
+
+func verifyDurableSQLite(ctx context.Context, q trustQuerier) error {
+	var journal string
+	if err := q.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		return err
+	}
+	var synchronous int
+	if err := q.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return err
+	}
+	if journal != "delete" || synchronous != 2 {
+		return wire.ErrBackupWitness
+	}
+	return nil
 }
 
 // Refuse to acknowledge a transaction against a detached witness.
@@ -369,16 +376,8 @@ func (w *witnessOwner) transition(ctx context.Context, state, digest string, rec
 			return e
 		}
 	}
-	r, e := tx.ExecContext(ctx, "UPDATE witness SET revision=revision+1,state=?,digest=? WHERE id=1 AND binding=? AND revision=? AND state=? AND digest=?", state, digest, w.binding, w.record.Revision, w.record.State, w.record.Digest)
-	if e != nil {
+	if e = w.updateRecordTx(ctx, tx, state, digest); e != nil {
 		return e
-	}
-	n, e := r.RowsAffected()
-	if e != nil {
-		return e
-	}
-	if n != 1 {
-		return wire.ErrBackupWitness
 	}
 	if state == "running" {
 		if e = w.prepareAdmissionTx(ctx, tx, digest); e != nil {
@@ -400,6 +399,21 @@ func (w *witnessOwner) transition(ctx context.Context, state, digest string, rec
 	}
 	// The validated, FULL synchronous clean commit is the publication point.
 	// A later path/lease cleanup failure is not a rollback of that commit.
+	return nil
+}
+
+func (w *witnessOwner) updateRecordTx(ctx context.Context, tx *sql.Tx, state, digest string) error {
+	r, err := tx.ExecContext(ctx, "UPDATE witness SET revision=revision+1,state=?,digest=? WHERE id=1 AND binding=? AND revision=? AND state=? AND digest=?", state, digest, w.binding, w.record.Revision, w.record.State, w.record.Digest)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return wire.ErrBackupWitness
+	}
 	return nil
 }
 

@@ -45,7 +45,7 @@ func (k ClipboardPeerKey) valid() bool {
 		k.TrustEpoch > 0 && k.TrustEpoch <= 1<<62 && k.ExpiresAt > 0
 }
 
-func clipboardKeyTrust(ctx context.Context, tx *sql.Tx, peer network.NodeID, epoch uint64) error {
+func clipboardKeyTrust(ctx context.Context, tx identityTx, peer network.NodeID, epoch uint64) error {
 	r, err := queryTrust(ctx, tx, peer)
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (s *Store) PutClipboardPeerKey(ctx context.Context, k ClipboardPeerKey, exp
 	if k.ExpiresAt <= now.Unix() || k.ExpiresAt > now.Add(clipboardPeerKeyMaxLifetime).Unix() {
 		return ErrClipboardPeerKeyExpired
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (s *Store) GetClipboardPeerKey(ctx context.Context, peer network.NodeID) (r
 			result = ClipboardPeerKey{}
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -240,7 +240,7 @@ func (s *Store) ClipboardPeerKeyGeneration(ctx context.Context, peer network.Nod
 			generation = 0
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return 0, err
 	}

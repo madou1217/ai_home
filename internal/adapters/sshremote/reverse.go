@@ -49,17 +49,9 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 	if err != nil {
 		return nil, err
 	}
-	if remotePort == 0 {
-		// x/crypto 对 OpenSSH < 6 会猜测固定端口；自动模式必须由 sshd 原子分配。
-		_, version, openSSH := strings.Cut(string(client.client.ServerVersion()), "OpenSSH_")
-		if openSSH {
-			major, _, _ := strings.Cut(version, ".")
-			number, parseErr := strconv.Atoi(major)
-			if parseErr != nil || number < 6 {
-				_ = client.Close()
-				return nil, newError("tunnel_forward_refused", "远端 OpenSSH 版本不支持安全自动分配反向隧道端口", nil)
-			}
-		}
+	if remotePort == 0 && !supportsAtomicReversePort(string(client.client.ServerVersion())) {
+		_ = client.Close()
+		return nil, newError("tunnel_forward_refused", "远端 OpenSSH 版本不支持安全自动分配反向隧道端口", nil)
 	}
 	// tcpip-forward 没有 context 参数；取消时关闭本隧道的独立 SSH 连接。
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
@@ -74,7 +66,7 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 		return nil, ctx.Err()
 	}
 	address, ok := listener.Addr().(*net.TCPAddr)
-	if !ok || address.Port < 1 || address.Port > 65535 {
+	if !ok || !address.IP.Equal(net.IPv4(127, 0, 0, 1)) || address.Port < 1 || address.Port > 65535 || (remotePort != 0 && address.Port != remotePort) {
 		_ = client.Close()
 		return nil, newError("tunnel_forward_refused", "远端未返回有效的反向隧道端口", nil)
 	}
@@ -92,6 +84,29 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 		tunnel.markDone()
 	}()
 	return tunnel, nil
+}
+
+// supportsAtomicReversePort keeps the pre-6.0 OpenSSH guard, including
+// Microsoft's OpenSSH_for_Windows_<major>.<minor> banner. Do not treat an
+// unparseable OpenSSH version as a modern implementation. The actual Listen
+// call remains the protocol-level admission (no guessed port fallback).
+func supportsAtomicReversePort(banner string) bool {
+	_, version, openSSH := strings.Cut(banner, "OpenSSH_")
+	if !openSSH {
+		return true // other SSH implementations must return the allocated port
+	}
+	version = strings.TrimPrefix(version, "for_Windows_")
+	major, rest, ok := strings.Cut(version, ".")
+	if !ok || len(major) == 0 || len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
+		return false
+	}
+	for _, c := range major {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(major)
+	return err == nil && n >= 6
 }
 
 func (tunnel *ReverseTunnel) acceptLoop(listener net.Listener) {

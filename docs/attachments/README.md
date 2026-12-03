@@ -110,6 +110,16 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 
 目前 Gemini 和 Claude Canonical 路径已通过原生 CLI 联合验收；Codex 44 原生直连文本、图片及 max 推理已通过；Codex HTTP 网关的原生客户端联动仍需单独验收。Codex 原生 Responses HTTP / WebSocket 网关入口已接入归因，WebSocket 本地协议联合验收通过。Claude OAuth Relay（当前没有此类账号）以及各 Provider 原生直连暂不计入网关归因。注意：`aih claude 25`、`aih codex 44` 是指定账号直连，而非 `relay` 网关启动；不能用直连用量推定网关用量。
 
+## 11. 如何查看 Codex / Claude 直连用量？
+
+打开「模型用量 → Agent Run」，切换 Codex 会话或 Claude 会话，输入原生 Session ID（UUID），点击查询。没有记录时，按需使用模型用量页的扫描功能。
+
+![桌面原生会话查询](../assets/attachment-native-session-desktop.png)
+
+[移动端实际界面](../assets/attachment-native-session-mobile.png)
+
+原生会话可能跨多次启动，也可能包含 Gateway 请求的镜像。这里显示已有扫描记录，按模型拆分；没有账号归属时明确显示未归属。不要与 Gateway Run 用量相加。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

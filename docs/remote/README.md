@@ -25,6 +25,7 @@ AIH 这部分功能解决三件事：
 - [原始需求核对与完成情况](./requirements-audit-2026-12-03.md)：以最初目标为准，查看完成项和遗留项。
 - [98 项实施子项索引](./implementation-checklist.md)：保留全部历史编号，映射原始需求。
 - [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。
+- [RemoteFS 断线恢复与租约退休](./2026-12-03-remotefs-recovery-validation.md)：说明只读请求的恢复边界、租约身份保留和真实 FUSE 测试范围。
 - [文档维护流程](./documentation-process.md)：以后每次开发、测试、合并必须怎样更新文档。
 
 ## 看图理解

@@ -2,7 +2,7 @@ package providercli
 
 import "strings"
 
-// bracketedImagePathInput is the verified AGY, Codex and OpenCode interactive
+// bracketedImagePathInput is the verified AGY, Codex, Claude and OpenCode interactive
 // file-drop contract. It never appends Enter or submits a prompt.
 type bracketedImagePathInput struct{}
 

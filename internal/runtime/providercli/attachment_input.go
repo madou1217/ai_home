@@ -42,6 +42,7 @@ type providerAttachmentRegistration struct {
 var providerAttachmentRegistry = map[string]providerAttachmentRegistration{
 	"agy":      {adapter: bracketedImagePathInput{}, decide: agyClipboardDecision},
 	"codex":    {adapter: bracketedImagePathInput{}, decide: nativeClipboardDecision},
+	"claude":   {adapter: bracketedImagePathInput{}, decide: nativeClipboardDecision},
 	"opencode": {adapter: bracketedImagePathInput{}, decide: nativeClipboardDecision},
 }
 

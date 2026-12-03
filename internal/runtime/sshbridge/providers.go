@@ -4,7 +4,7 @@ package sshbridge
 // contracts exposed by the explicit SSH modes. Native local paste is separate.
 func SupportsNegotiatedProvider(provider string) bool {
 	switch provider {
-	case "agy", "codex", "opencode":
+	case "agy", "codex", "claude", "opencode":
 		return true
 	default:
 		return false

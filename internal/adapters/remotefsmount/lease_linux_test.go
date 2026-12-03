@@ -25,6 +25,7 @@ type reconnectMountClient struct {
 	expected          p.MountMetadata
 	disconnectOnRead  bool
 	disconnectOnOpen  bool
+	disconnectCode    string
 	disconnected      bool
 	readAttempts      int
 	openAttempts      int
@@ -53,8 +54,12 @@ func decodeReconnectPayload(in any, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-func reconnectOffline() error {
-	return p.NewProtocolError(p.CodeWorkspaceOffline, "test connector temporarily offline")
+func (c *reconnectMountClient) offlineError() error {
+	code := c.disconnectCode
+	if code == "" {
+		code = p.CodeWorkspaceOffline
+	}
+	return p.NewProtocolError(code, "test connector temporarily offline")
 }
 
 func (c *reconnectMountClient) reconnectAfter(delay time.Duration) {
@@ -84,7 +89,7 @@ func (c *reconnectMountClient) MountRead(ctx context.Context, workspace, op stri
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.connected {
-		return reconnectOffline()
+		return c.offlineError()
 	}
 	switch op {
 	case p.OperationMountLeaseOpen:
@@ -128,7 +133,7 @@ func (c *reconnectMountClient) MountRead(ctx context.Context, workspace, op stri
 		if c.disconnectOnOpen {
 			c.disconnectOnOpen = false
 			c.connected = false
-			return reconnectOffline()
+			return c.offlineError()
 		}
 		var request p.MountPathRequest
 		if err := decodeReconnectPayload(in, &request); err != nil {
@@ -152,7 +157,7 @@ func (c *reconnectMountClient) MountRead(ctx context.Context, workspace, op stri
 			c.connected = false
 			c.currentLease = ""
 			go c.reconnectAfter(350 * time.Millisecond)
-			return reconnectOffline()
+			return c.offlineError()
 		}
 		if lease.Lease != c.currentLease {
 			return p.NewProtocolError(p.CodeMountLeaseExpired, "old lease expired")
@@ -175,7 +180,7 @@ func (c *reconnectMountClient) MountWrite(ctx context.Context, workspace, op str
 	c.mu.Lock()
 	c.writeAttempts++
 	c.mu.Unlock()
-	return reconnectOffline()
+	return c.offlineError()
 }
 
 func newReconnectLeaseClient(ctx context.Context, client *reconnectMountClient) *leasedClient {
@@ -186,32 +191,44 @@ func newReconnectLeaseClient(ctx context.Context, client *reconnectMountClient) 
 }
 
 func TestLeasedClientRecoversReadAndRebindsHandleAfterConnectorReconnect(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	transport := newReconnectMountClient()
-	transport.disconnectOnRead = true
-	client := newReconnectLeaseClient(ctx, transport)
-	volume := &volume{client: client, workspace: "workspace", rootIdentity: "root-identity", recoverHandles: true}
-	handle := &handle{v: volume, id: "handle-before-reconnect", path: "file.txt", expected: transport.expected.Version()}
+	for _, code := range []string{p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout} {
+		t.Run(code, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			transport := newReconnectMountClient()
+			transport.disconnectOnRead = true
+			transport.disconnectCode = code
+			client := newReconnectLeaseClient(ctx, transport)
+			volume := &volume{client: client, workspace: "workspace", rootIdentity: "root-identity", recoverHandles: true}
+			handle := &handle{v: volume, id: "handle-before-reconnect", path: "file.txt", expected: transport.expected.Version()}
 
-	result, errno := handle.Read(ctx, make([]byte, 32), 0)
-	if errno != 0 || result == nil {
-		t.Fatalf("read after reconnect = (%v, %v), want successful data", result, errno)
-	}
-	if handle.id == "handle-before-reconnect" {
-		t.Fatal("stale file handle was not rebound to the replacement connector session")
-	}
+			result, errno := handle.Read(ctx, make([]byte, 32), 0)
+			if errno != 0 || result == nil {
+				t.Fatalf("read after reconnect = (%v, %v), want successful data", result, errno)
+			}
+			data, status := result.Bytes(make([]byte, result.Size()))
+			if status != fuse.OK || string(data) != "resumed-data" {
+				t.Fatalf("read bytes after reconnect = (%q, %v), want resumed-data", data, status)
+			}
+			if handle.id == "handle-before-reconnect" {
+				t.Fatal("stale file handle was not rebound to the replacement connector session")
+			}
 
-	transport.mu.Lock()
-	defer transport.mu.Unlock()
-	if transport.leaseOpenAttempts < 2 {
-		t.Fatalf("lease opens=%d, want initial and recovered lease", transport.leaseOpenAttempts)
-	}
-	if len(transport.leaseRequestIDs) < 2 || transport.leaseRequestIDs[0] == "" || transport.leaseRequestIDs[0] != transport.leaseRequestIDs[1] {
-		t.Fatalf("recovery did not reuse the idempotent lease request ID: %#v", transport.leaseRequestIDs)
-	}
-	if transport.openAttempts != 1 {
-		t.Fatalf("file open attempts=%d, want one safe rebind", transport.openAttempts)
+			transport.mu.Lock()
+			defer transport.mu.Unlock()
+			if transport.leaseOpenAttempts < 2 {
+				t.Fatalf("lease opens=%d, want initial and recovered lease", transport.leaseOpenAttempts)
+			}
+			if len(transport.leaseRequestIDs) < 2 || transport.leaseRequestIDs[0] == "" || transport.leaseRequestIDs[0] != transport.leaseRequestIDs[1] {
+				t.Fatalf("recovery did not reuse the idempotent lease request ID: %#v", transport.leaseRequestIDs)
+			}
+			if transport.readAttempts < 3 {
+				t.Fatalf("read attempts=%d, want disconnect, stale-handle check, and rebound read", transport.readAttempts)
+			}
+			if transport.openAttempts != 1 {
+				t.Fatalf("file open attempts=%d, want one safe rebind", transport.openAttempts)
+			}
+		})
 	}
 }
 

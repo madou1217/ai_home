@@ -28,6 +28,7 @@ type leasedClient struct {
 	connectorID      string
 	mu               sync.Mutex
 	lease, requestID string
+	revalidate       bool
 	terminalErr      error
 	cancel           context.CancelFunc
 	lifetime         context.Context
@@ -52,7 +53,7 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		l.mu.Unlock()
 		return "", err
 	}
-	if l.lease != "" {
+	if l.lease != "" && !l.revalidate {
 		id := l.lease
 		l.mu.Unlock()
 		return id, nil
@@ -73,7 +74,9 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		// subsequent attempt needs a new UUID, not a replay of the old one.
 		// On ambiguous transport errors retain the original UUID.
 		if code == p.CodeMountLeaseExpired {
+			l.lease = ""
 			l.requestID = ""
+			l.revalidate = false
 		}
 		if code == p.CodeStaleHandle || p.IsPermanent(code) {
 			l.terminalErr = err
@@ -114,22 +117,22 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		return "", err
 	}
 	l.lease = result.Lease
+	l.revalidate = false
 	l.lookupBatch = result.LookupBatch
 	l.conditionalRead = result.ConditionalRead
 	id := l.lease
 	l.mu.Unlock()
 	return id, nil
 }
-func (l *leasedClient) invalidateLease(id string, resetRequestID bool) {
+func (l *leasedClient) forget(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.lease != id {
 		return
 	}
 	l.lease = ""
-	if resetRequestID {
-		l.requestID = ""
-	}
+	l.requestID = ""
+	l.revalidate = false
 	l.lookupBatch = false
 	l.conditionalRead = false
 	if l.cache != nil {
@@ -137,13 +140,24 @@ func (l *leasedClient) invalidateLease(id string, resetRequestID bool) {
 	}
 }
 
-func (l *leasedClient) forget(id string) { l.invalidateLease(id, true) }
+// revalidateLease preserves both the last acknowledged lease and the
+// idempotent admission request. A transient outage may leave that lease
+// alive. Re-admit before the next RPC, but retain its ID so shutdown can
+// request confirmed retirement even if re-admission never succeeds.
+func (l *leasedClient) revalidateLease(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.lease != id {
+		return
+	}
+	l.revalidate = true
+	l.lookupBatch = false
+	l.conditionalRead = false
+	if l.cache != nil {
+		l.cache.clear()
+	}
+}
 
-// dropLease preserves the idempotent open request ID. A transient connector
-// outage may leave the old authority lease alive; reopening with the same ID
-// returns that lease instead of allocating a duplicate. If the connector was
-// replaced, the new authority can create a fresh lease under the same request.
-func (l *leasedClient) dropLease(id string) { l.invalidateLease(id, false) }
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
 	// FUSE request contexts can outlive the managed mount. Cancel outstanding
 	// data RPCs before retiring the lease; control-plane close uses its own
@@ -168,8 +182,8 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
 		return errors.New("mount payload must be object")
 	}
-	// Bound only recovery waiting. Normal calls retain their original
-	// request budget; never turn a transport timeout into a replay.
+	// Bound recovery waiting. After an ambiguous transport failure, only
+	// operations with an explicit read-only/idempotent contract are replayed.
 	var retryDeadline time.Time
 	delay := 200 * time.Millisecond
 	wait := func() bool {
@@ -236,7 +250,7 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 				// These errors may follow a lost response. Only replay operations
 				// whose contract is read-only; mutation/open/release operations
 				// retain their existing ambiguous-outcome handling.
-				l.dropLease(id)
+				l.revalidateLease(id)
 				retry = true
 			}
 		default:

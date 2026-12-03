@@ -3,14 +3,13 @@ package providercli
 import (
 	"bytes"
 	"context"
-	"image"
 	"io"
 	"os"
 	"runtime"
 	"strings"
 
-	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/contracts/chatattachments"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
 )
 
@@ -40,14 +39,14 @@ type agyClipboardInput struct {
 	ctx     context.Context
 	source  clipboardio.Reader
 	target  io.Writer
-	dir     string
+	store   *attachmentruntime.SessionStore
 	inPaste bool
 	match   int
 	closing bool
 }
 
 func newAGYClipboardInput(ctx context.Context) *agyClipboardInput {
-	return &agyClipboardInput{ctx: ctx, source: clipboardio.NewSystem()}
+	return &agyClipboardInput{ctx: ctx, source: clipboardio.NewSystem(), store: attachmentruntime.NewSessionStore("aih-agy-image-")}
 }
 
 func (b *agyClipboardInput) wrap(target io.Writer) io.Writer {
@@ -56,9 +55,7 @@ func (b *agyClipboardInput) wrap(target io.Writer) io.Writer {
 }
 
 func (b *agyClipboardInput) close() {
-	if b.dir != "" {
-		_ = os.RemoveAll(b.dir)
-	}
+	_ = b.store.Close()
 }
 
 func (b *agyClipboardInput) Write(p []byte) (int, error) {
@@ -127,47 +124,16 @@ func (b *agyClipboardInput) capture() string {
 		return ""
 	}
 	data, mime, ok, err := b.source.ReadImage(b.ctx, chatattachments.MaxImageBytes)
-	if err != nil || !ok || len(data) == 0 || len(data) > chatattachments.MaxImageBytes {
+	if err != nil || !ok {
 		return ""
 	}
-	ext, actual, ok := clipboardio.DetectImageMIME(data)
-	if !ok || actual != mime {
-		return ""
-	}
-	// These are the image formats covered by the common chat attachment
-	// contract and supported by Go's image decoders in clipboardio.
-	switch actual {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		return ""
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
-		int64(cfg.Width)*int64(cfg.Height) > clipboard.MaxImagePixels {
-		return ""
-	}
-	if b.dir == "" {
-		dir, err := os.MkdirTemp("", "aih-agy-image-")
-		if err != nil {
-			return ""
-		}
-		// A native terminal file drop must be a single unambiguous path. Do
-		// not inject control characters or shell quoting into AGY's input.
-		if strings.ContainsAny(dir, " \t\r\n\x1b'\"\\") {
-			_ = os.Remove(dir)
-			return ""
-		}
-		b.dir = dir
-	}
-	f, err := os.CreateTemp(b.dir, "image-*."+ext)
+	path, err := b.store.PutImage(data, mime)
 	if err != nil {
 		return ""
 	}
-	path := f.Name()
-	_, err = f.Write(data)
-	closeErr := f.Close()
-	if err != nil || closeErr != nil {
-		_ = os.Remove(path)
+	// AGY accepts a native file-drop path; never inject control characters
+	// or shell quoting into its input. The private store is cleaned on exit.
+	if strings.ContainsAny(path, " \t\r\n\x1b'\"\\") {
 		return ""
 	}
 	return path

@@ -140,3 +140,5 @@
   .surface, .detail, .layout[data-closing] .detail, .rows li, .rows li[data-leaving], .check[aria-checked=true] :global(.anticon) { animation: none; }
   .surface * { transition: none !important; }
 }
+
+.copyLink { composes: icon; margin-inline-start: auto; }

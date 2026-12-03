@@ -269,3 +269,30 @@
 
 .pathDialog .readClipboard { align-self: flex-start; background: transparent; border: 0; color: var(--md-accent); cursor: pointer; padding: 4px 0; font: inherit; font-size: 12px; }
 .pathDialog .readClipboard span { margin-inline-end: 5px; }
+
+.view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; animation: md-view-in 190ms var(--md-ease) both; }
+.view[hidden] { display: none; }
+@keyframes md-view-in { from { opacity: .6; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.surfaceSwitch, .compactSwitch { position: relative; isolation: isolate; display: flex; flex: none; padding: 3px; border-radius: 10px; }
+.surfaceSwitch { margin: 7px 12px 12px; color: var(--md-rail-muted); background: rgb(2 16 10 / 35%); }
+.surfaceSwitch::before, .compactSwitch::before { content: ''; position: absolute; inset: 3px auto 3px 3px; width: calc(50% - 3px); border-radius: 7px; z-index: -1; transition: transform 220ms var(--md-ease); }
+.surfaceSwitch::before { background: #3b5748; box-shadow: 0 1px 3px rgb(0 0 0 / 18%); }
+.surfaceSwitch[data-tasks]::before, .compactSwitch[data-tasks]::before { transform: translateX(100%); }
+.surfaceSwitch button, .compactSwitch button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 31px; border: 0; background: transparent; color: inherit; font: 550 12px var(--md-font-ui); white-space: nowrap; }
+.surfaceSwitch button[aria-pressed='true'] { color: #f4fbf4; }
+.compactSwitch { background: var(--md-canvas); }
+.compactSwitch::before { background: var(--md-raised); box-shadow: 0 1px 4px rgb(24 45 30 / 12%); }
+.compactSwitch button { width: 29px; height: 28px; color: var(--md-muted); }
+.compactSwitch button > span:last-child { display: none; }
+.compactSwitch button[aria-pressed='true'] { color: var(--md-accent); }
+.taskBar { flex: none; display: flex; align-items: center; min-height: 52px; padding: 0 18px; gap: 12px; background: var(--md-raised); border-bottom: 1px solid var(--md-line); }
+.taskBar .fileActions { margin-inline-start: auto; }
+.taskCrumb { display: flex; align-items: center; gap: 7px; color: var(--md-muted); font-weight: 550; }
+:global(html[data-md-platform='macos']) .panel[data-desktop]:not([data-rail]) .taskBar { padding-inline-start: 82px; }
+.panel a.inlineTask { display: inline-flex; align-items: baseline; gap: .35em; color: var(--md-accent); background: var(--md-accent-soft); font: inherit; text-decoration: none; padding: 0 .35em; border-radius: 5px; }
+.panel a.inlineTask[data-done] { text-decoration: line-through; }
+.syncNotice { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--md-accent); }
+@media (prefers-reduced-motion: reduce) {
+  .view { animation: none; }
+  .surfaceSwitch::before, .compactSwitch::before { transition: none; }
+}

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckOutlined, CloseOutlined, EditOutlined, RightOutlined } from '@ant-design/icons';
+import { CheckOutlined, CopyOutlined, CloseOutlined, EditOutlined, RightOutlined } from '@ant-design/icons';
 import { subscribeLibrary, type LibraryItem } from './markdown-library';
 import { renameTask, taskDocuments, type MarkdownTask } from './markdown-tasks';
+import { shareTaskUrl } from './markdown-task-navigation';
+import { message } from 'antd';
 import MarkdownTaskDocuments from './MarkdownTaskDocuments';
 import MarkdownTaskRequirement from './MarkdownTaskRequirement';
 import styles from './MarkdownTaskList.module.css';
@@ -55,7 +57,12 @@ export default function MarkdownTaskDetail({ task, openDocument, close, intent, 
     if (editing) finishEdit(); else close();
     e.stopPropagation();
   }}>
-    <div className={styles.detailTop}><span>待办详情</span><button type="button" ref={closeButton} className={styles.icon} title="返回清单" aria-label="返回待办清单" onClick={close}><CloseOutlined aria-hidden="true" /></button></div>
+    <div className={styles.detailTop}><span>待办详情</span><button type="button" className={styles.copyLink} title="复制待办链接" aria-label="复制待办链接"
+      onClick={() => {
+        const url = shareTaskUrl(task.id, task.workspace);
+        if (!navigator.clipboard) { setError('待办链接：' + url); return; }
+        void navigator.clipboard.writeText(url).then(() => message.success('已复制待办链接')).catch(() => setError('无法访问剪贴板。待办链接：' + url));
+      }}><CopyOutlined aria-hidden="true" /></button><button type="button" ref={closeButton} className={styles.icon} title="返回清单" aria-label="返回待办清单" onClick={close}><CloseOutlined aria-hidden="true" /></button></div>
     {editing ? <form className={styles.rename} onSubmit={e => { e.preventDefault(); void persistTitle(); }}>
       <label>待办名称<input value={title} autoFocus disabled={saving} onChange={e => setTitle(e.target.value)} /></label>
       <button className={styles.primary} disabled={saving || !title.trim()}><CheckOutlined aria-hidden="true" />保存名称</button>

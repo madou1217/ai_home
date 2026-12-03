@@ -12,6 +12,8 @@ import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/f
 import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
+import InlineTaskReference from './InlineTaskReference';
+import { taskFromHref } from './markdown-task-links';
 import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
 
 const Formula = lazy(() => import('./MarkdownMath'));
@@ -59,7 +61,7 @@ const downloadData = /^data:application\/octet-stream;base64,[A-Za-z0-9+/=]*$/i;
 
 function urlTransform(url: string, key: string) {
   if (key === 'src' && rasterData.test(url)) return url;
-  if (key === 'href' && (downloadData.test(url) || applicationId(url))) return url;
+  if (key === 'href' && (downloadData.test(url) || applicationId(url) || taskFromHref(url))) return url;
   if (/^file:\/\//i.test(url)) return url;
   return defaultUrlTransform(url);
 }
@@ -288,6 +290,9 @@ const components: Components = {
   a({ node, href, children }) {
     const range = nodeRange(node);
     const label = node?.children.flatMap(c => c.type === 'text' ? [c.value] : c.type === 'element' && c.children[0]?.type === 'text' ? [c.children[0].value] : []).join('') || '附件';
+    const task = href && taskFromHref(href);
+    if (task && href) return <span className={styles.link}><InlineTaskReference id={task.id} workspace={task.workspace} href={href} label={label} />
+      {range && <EditSource range={range} label="编辑引用" />}</span>;
     const embedded = Boolean(href && downloadData.test(href));
     const object = href && (applicationId(href) ? 'application' : markdownClipboardPath(href) ? 'document' : undefined);
     return <span className={styles.link}>{children}

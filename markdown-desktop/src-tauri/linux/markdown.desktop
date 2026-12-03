@@ -2,9 +2,9 @@
 Type=Application
 Name={{name}}
 Comment={{comment}}
-Exec={{exec}} %F
+Exec={{exec}} %U
 Icon={{icon}}
 StartupWMClass={{exec}}
 Terminal=false
 Categories={{categories}}
-MimeType=text/markdown;
+MimeType=text/markdown;x-scheme-handler/aih-markdown;

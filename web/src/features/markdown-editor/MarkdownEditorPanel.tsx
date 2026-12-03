@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import {
-  CheckCircleOutlined, CloseOutlined, CodeOutlined, CopyOutlined, EditOutlined, ExportOutlined,
+  CheckCircleOutlined, CheckSquareOutlined, CloseOutlined, CodeOutlined, CopyOutlined, EditOutlined, ExportOutlined,
   FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined, FullscreenExitOutlined, FullscreenOutlined,
   LoadingOutlined, MenuOutlined, SaveOutlined,
 } from '@ant-design/icons';
@@ -17,6 +17,14 @@ import MarkdownOutlineAnchor from './MarkdownOutlineAnchor';
 import { MarkdownExamples, MarkdownExport } from './MarkdownPublicationActions';
 import MarkdownTools from './MarkdownTools';
 import { draftKey, emptyDraft, openDraftWindow, readDraft, type EditorMode } from './markdown-drafts';
+import MarkdownSurfaceSwitch, { type MarkdownSurface } from './MarkdownSurfaceSwitch';
+import MarkdownTaskList from './MarkdownTaskList';
+import MarkdownTaskReferences from './MarkdownTaskReferences';
+import { InlineTasksContext, OpenTaskContext } from './InlineTaskReference';
+import { openTaskWindow } from './markdown-task-navigation';
+import { readTask } from './markdown-tasks';
+import { useTaskRequirementSync } from './use-task-requirement-sync';
+import type { TaskRequirementIntent } from './MarkdownTaskDetail';
 import MarkdownDocumentLibrary from './MarkdownDocumentLibrary';
 import MarkdownSaveAsDialog from './MarkdownSaveAsDialog';
 import { createLibraryDraft, findLibraryPath, listLibrary, migrateLibrary, moveLibraryDocument, readLibrary, storeLibraryAlias, type LibraryDocument, type LibraryDraft } from './markdown-library';
@@ -70,6 +78,15 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const [switching, setSwitching] = useState(false);
   const switchingRef = useRef(false);
   const [workspace, setWorkspace] = useState(activeWorkspace);
+  const [surface, setSurface] = useState<MarkdownSurface>(() => sessionStorage.getItem('aih.markdown.view') === 'tasks' ? 'tasks' : 'document');
+  const [selectedTask, setSelectedTask] = useState('');
+  const [intent, setIntent] = useState<TaskRequirementIntent>();
+  const selectSurface = useCallback((next: MarkdownSurface) => {
+    setSurface(next);
+    sessionStorage.setItem('aih.markdown.view', next);
+    setRailChoice(null);
+  }, []);
+  const taskArrival = useRef<(id: string, workspace?: string) => Promise<void>>(async () => {});
   const scope = useRef(workspace);
   const activate = useCallback((id: string) => {
     scope.current = id; setWorkspace(id); rememberWorkspace(id);
@@ -80,6 +97,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     setDiskIssue('');
     message.info('另一窗口已编辑同一文档，当前内容已保留为冲突副本');
   });
+  const taskSync = useTaskRequirementSync(workspace, library.key);
   useMarkdownPosition(library.key, preview, selection, select);
   const busy = useRef(false);
   const loading = useRef(0);
@@ -120,7 +138,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     const match = doc.libraryKey || (doc.path && (await findLibraryPath(doc.path))?.key);
     const row = match ? await readLibrary(match) : undefined;
     applyDisk(doc, row);
-  }, [applyDisk]);
+    selectSurface('document');
+  }, [applyDisk, selectSurface]);
   const restore = useCallback(async (row: LibraryDocument) => {
     if (desktop && row.path) {
       try { applyDisk(await desktop.reopenSaved(row.openedVia || row.path), row); }
@@ -135,6 +154,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const keep = useCallback(async (deferred = false) => {
     if (library.active.current || dirty) await library.write(currentSnapshot(), deferred);
   }, [library.active, library.write, currentSnapshot, dirty]);
+  useEffect(() => {
+    const warn = () => message.warning('正文已保存，待办反向引用将在重新打开文档时重试');
+    window.addEventListener('aih-markdown-task-index-error', warn);
+    return () => window.removeEventListener('aih-markdown-task-index-error', warn);
+  }, []);
   const keepRef = useRef(keep);
   keepRef.current = keep;
   useEffect(() => { void keep(true).catch(explain); }, [keep]);
@@ -149,7 +173,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         const dispose = await desktop.onOpen((doc) => {
           incoming = true;
           if (live) void keepRef.current().then(() => acceptNative(doc)).catch(explain);
-        }, explain);
+        }, explain, (id, destination) => {
+          incoming = true;
+          if (live) void taskArrival.current(id, destination).catch(explain);
+        });
         if (!live) { dispose(); return; }
         stop = dispose;
         if (incoming) return;
@@ -168,6 +195,13 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       if (!live || incoming || state.current.version !== version) return;
       if (row) await restore(row);
       else if ((scope.current === defaultWorkspace || draftKey() !== 'main') && (legacy.content || legacy.savedAt || legacy.fileName !== emptyDraft.fileName)) accept(legacy);
+      if (!desktop) {
+        const params = new URLSearchParams(location.search);
+        if (params.has('markdownTask') || params.get('markdownView') === 'tasks') {
+          await taskArrival.current(params.get('markdownTask') || '', params.get('markdownWorkspace') || undefined);
+          return;
+        }
+      }
       const linked = !desktop && new URLSearchParams(location.search).get('markdownPath')?.trim();
       if (linked) { setPathInput(linked); setLinkedPath(linked); setPathOpen(true); }
     }
@@ -177,7 +211,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const lastWindowState = useRef<{ title: string; protect: boolean }>();
   useEffect(() => {
     if (desktop) {
-      const title = (dirty ? '● ' : '') + meta.name + ' — AIH Markdown';
+      const title = (surface === 'tasks' ? '待办清单' : (dirty ? '● ' : '') + meta.name) + ' — AIH Markdown';
       const protect = dirty && !library.durable;
       const previous = lastWindowState.current;
       if (previous?.title === title && previous.protect === protect) return;
@@ -185,7 +219,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       lastWindowState.current = { title, protect };
       void desktop.setDirty(protect, previous?.title === title ? undefined : title).catch(explain);
     }
-  }, [desktop, dirty, meta.name, library.durable]);
+  }, [desktop, dirty, meta.name, library.durable, surface]);
   useEffect(() => {
     if (desktop) {
       let live = true;
@@ -296,7 +330,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         if (ticket === loading.current) {
           const match = draft.documentPath && await findLibraryPath(draft.documentPath);
           const row = match ? await readLibrary(match.key) : undefined;
-          if (ticket === loading.current) accept(row?.draft.dirty ? row.draft : draft, '', row);
+          if (ticket === loading.current) { accept(row?.draft.dirty ? row.draft : draft, '', row); selectSurface('document'); }
         }
       }
     } catch (error) {
@@ -331,13 +365,15 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     setPathLoading(false);
     const draft = template ? { ...emptyDraft, ...template, dirty: true, baseText: '' } : await createLibraryDraft();
     accept(draft);
+    selectSurface('document');
     await library.write(draft);
   });
   const selectDocument = (key: string) => {
-    if (key === library.active.current?.key) return;
+    if (key === library.active.current?.key) { selectSurface('document'); return; }
     void switchDocument(async () => {
       const row = await readLibrary(key);
-      if (row) await restore(row);
+      if (row) { await restore(row); selectSurface('document'); }
+      else throw new Error('文档已从当前资料库移除');
     });
   };
   const switchWorkspace = async (id: string, moving = false) => {
@@ -351,7 +387,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         const first = (await listLibrary(1, '', id)).rows[0];
         row = first ? await readLibrary(first.key) : undefined;
       }
-      activate(id);
+      activate(id); setSelectedTask(''); setIntent(undefined);
       if (row) await restore(row);
       else {
         accept({ ...emptyDraft, mode: 'preview' });
@@ -359,15 +395,43 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       }
     });
   };
+  const ensureDocument = async () => {
+    const session = library.active.current ?? library.begin();
+    await library.write(currentSnapshot());
+    if (session !== library.active.current) throw new Error('当前文档已切换，请重新选择');
+    return session.key;
+  };
+  const openTask = async (id: string, destination?: string, promote = false, documentKey?: string) => {
+    const task = id ? await readTask(id) : undefined;
+    if (id && !task) throw new Error('当前资料库找不到这项待办，请在创建它的设备和应用中打开');
+    const target = task?.workspace || destination || scope.current;
+    if (target !== scope.current) await switchWorkspace(target);
+    if (scope.current !== target) return;
+    if (!library.active.current && !dirty) {
+      const recent = localStorage.getItem(recentDocumentKey(target));
+      const previous = recent ? await readLibrary(recent) : undefined;
+      if (scope.current !== target) return;
+      if (previous && !library.active.current && (previous.workspace || defaultWorkspace) === target) await restore(previous);
+    }
+    setSelectedTask(id);
+    setIntent(promote ? { taskId: id, nonce: Date.now(), documentKey } : undefined);
+    selectSurface('tasks');
+  };
+  taskArrival.current = openTask;
+  const followTask = useCallback((id: string) => { void taskArrival.current(id).catch(explain); }, []);
   const browse = () => { if (desktop) void open(); else picker.current?.click(); };
   const newWindow = () => {
+    if (surface === 'tasks') {
+      void openTaskWindow(selectedTask, workspace).catch(explain);
+      return;
+    }
     const session = library.active.current ?? library.begin();
     const draft = { ...currentSnapshot(), libraryKey: session.key };
     const ready = library.write(draft);
     const next = desktop ? ready.then(() => desktop.newWindow({ name: meta.name, content, id: meta.id || undefined, dirty, libraryKey: session.key })) : openDraftWindow(draft, ready);
     void next.catch(explain);
   };
-  const commands = { new: newDoc, open: browse, path: showPath, save: () => void save(), 'save-as': () => void save(true), 'new-window': newWindow };
+  const commands = { new: newDoc, open: browse, path: showPath, save: () => surface === 'document' && void save(), 'save-as': () => surface === 'document' && void save(true), 'new-window': newWindow };
   const fileCommands = useRef(commands);
   fileCommands.current = commands;
   useEffect(() => {
@@ -390,9 +454,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     const { id, version } = state.current;
     return (text: string) => {
       const s = state.current;
-      if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return; }
+      if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return false; }
       change(s.text.slice(0, start) + text + s.text.slice(end));
       select(start + text.length, start + text.length);
+      return true;
     };
   };
   const withSourceEditor = (act: (instance: SourceEditor) => void) => {
@@ -429,6 +494,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     }
     if (nativePickerOpen.current || !(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
+    if (surface === 'tasks' && !['o', 'n', 'k'].includes(key)) return;
     const target = event.target as Element | null;
     if (['z','y','f','h','b','i'].includes(key) && target?.closest('input,textarea,select') && !target.closest('.monaco-editor,[data-source-start]')) return;
     switch (key) {
@@ -484,18 +550,35 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
           {compact && <button className={styles.drawerClose} type="button" aria-label="关闭侧栏" title="关闭侧栏"
             ref={drawerClose} onClick={closeDrawer}><CloseOutlined /></button>}
         </div>
-        <MarkdownWorkspacePicker active={workspace} disabled={switching || saving} documentName={library.key ? meta.name : undefined}
+        <MarkdownWorkspacePicker active={workspace} disabled={switching || saving} documentName={surface === 'document' && library.key ? meta.name : undefined}
           select={switchWorkspace} move={id => switchWorkspace(id, true)} />
+        <MarkdownSurfaceSwitch value={surface} select={selectSurface} />
         <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse} select={selectDocument} busy={switching || saving} />
-        <MarkdownExamples create={newDoc} />
+        {surface === 'document' && <MarkdownExamples create={newDoc} />}
       </aside>
       <div className={styles.main} ref={element => { if (element) element.inert = compact && railOpen; }}>
+        {surface === 'tasks' && <div className={styles.view}>
+          <header className={styles.taskBar} data-tauri-drag-region="">
+            <SidebarToggle open={railOpen} toggle={() => setRailChoice(!railOpen)} />
+            {!railOpen && <MarkdownSurfaceSwitch compact value={surface} select={selectSurface} />}
+            <span className={styles.taskCrumb}><CheckSquareOutlined />工作区待办</span>
+            <div className={styles.fileActions}>
+              <IconButton label="新窗口打开待办" onClick={newWindow}><ExportOutlined /></IconButton>
+              <IconButton label={fullscreen ? '退出全屏' : '全屏待办'} onClick={() => void toggleFullscreen()}>
+                {fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}</IconButton>
+            </div>
+          </header>
+          <MarkdownTaskList workspace={workspace} selectedTaskId={selectedTask} onSelectTask={id => { setSelectedTask(id); setIntent(undefined); }}
+            onOpenDocument={selectDocument} sync={taskSync} requirementIntent={intent} />
+        </div>}
+        <div className={styles.view} hidden={surface !== 'document'}>
         <header className={styles.appBar} data-tauri-drag-region="">
           <SidebarToggle open={railOpen} toggle={() => setRailChoice(!railOpen)} />
+          {!railOpen && <MarkdownSurfaceSwitch compact value={surface} select={selectSurface} />}
           <span className={styles.fileGlyph} aria-hidden="true"><FileMarkdownOutlined /></span>
           <div className={styles.fileInfo}>
             <label className={styles.fileTitle}>
-              <input aria-label="文件名" title={meta.path || name} readOnly={!!(desktop && meta.id)} value={meta.name}
+              <input aria-label="文件名" title={meta.path || name} readOnly={switching || pathLoading || !!(desktop && meta.id)} value={meta.name}
                 onChange={(event) => setMeta({ ...meta, name: event.target.value })} />
             </label>
             <span className={styles.location} title={meta.path || undefined}><FolderOutlined />{parent || (desktop ? '本机文档' : '浏览器草稿')}</span>
@@ -514,16 +597,18 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         <div className={styles.editBar}>
           <FormattingBar insert={(prefix, placeholder, suffix) => capture()(prefix + (content.slice(selection.start, selection.end) || placeholder) + suffix)}
             undo={() => step(false)} redo={() => step(true)} canUndo={!!state.current.past.length} canRedo={!!state.current.future.length} find={() => find(true)} />
+          <MarkdownTaskReferences documentKey={library.key} workspace={workspace} tasks={taskSync.tasks} selectedText={selectedText}
+            ensureDocument={ensureDocument} capture={capture} onOpenTask={(id, promote, key) => void openTask(id, undefined, promote, key).catch(explain)} />
           <ModeSwitch mode={mode} setMode={setMode} />
         </div>
-        <MarkdownTools region={panel} documentPath={meta.path} selectedText={selectedText} mention={mention} capture={capture}
+        {surface === 'document' && <MarkdownTools region={panel} documentPath={meta.path} selectedText={selectedText} mention={mention} capture={capture}
           sourceAt={(x, y) => {
             const instance = editor.current;
             const pos = instance?.getTargetAtClientPoint(x, y)?.position;
             return pos ? instance?.getModel()?.getOffsetAt(pos) : undefined;
           }}
           services={services} launcher={launcher} readPath={desktop?.clipboardPath}
-          openPath={path => { setPathInput(path); setPathOpen(true); void open(path); }} />
+          openPath={path => { setPathInput(path); setPathOpen(true); void open(path); }} />}
         <div className={styles.workspace} data-md-workspace="" data-mode={mode} style={{
           '--md-source-share': share + 'fr', '--md-preview-share': (100 - share) + 'fr',
         } as CSSProperties}>
@@ -554,8 +639,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
                 <img src={brand} alt="" width="58" height="58" /><h2>开始写作</h2>
                 <div><button type="button" onClick={browse}><FolderOpenOutlined />打开文件</button></div>
               </div>}
-              <EditableMarkdown key={state.current.id} source={content} onChange={change} cursorLine={mode === 'editor' ? cursorLine : undefined}
-                onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} />
+              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} cursorLine={mode === 'editor' ? cursorLine : undefined}
+                onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
             </div>
           </div>
         </div>
@@ -563,9 +648,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
           <span className={styles.status} data-dirty={dirty && (!!meta.id || !library.durable) || undefined} title={diskIssue || (meta.savedAt ? new Date(meta.savedAt).toLocaleString() : undefined)}>
             {dirty ? <i /> : <CheckCircleOutlined />}{status}</span>
           {diskIssue && <small role="status">{diskIssue}</small>}
+          {taskSync.notice && <span role="status" className={styles.syncNotice} title={taskSync.notice}>{taskSync.notice}</span>}
           <span className={styles.statusType}><FileMarkdownOutlined />Markdown</span>
           <span className={styles.metrics}><MenuOutlined />{lineCount} 行<span className={styles.dot}>·</span>{content.length.toLocaleString()} 字符</span>
         </footer>
+        </div>
       </div>
     </div>
     {asDialog && <MarkdownSaveAsDialog close={() => setAsDialog(false)} choose={(choice) => { setAsDialog(false); void save(true, choice); }} />}

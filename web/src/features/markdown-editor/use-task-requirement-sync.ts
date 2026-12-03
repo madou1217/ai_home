@@ -36,6 +36,7 @@ export function useTaskRequirementSync(workspace: string, documentKey?: string) 
 
   const current = snapshot.workspace === workspace && snapshot.documentKey === documentKey;
   const observed = current ? snapshot.observed : emptyTasks;
+  const tasksById = useMemo(() => new Map(observed.map(task => [task.id, task] as const)), [observed]);
   const lookup = useMemo(() => new Map(observed.flatMap(task => task.requirement ?
     [[JSON.stringify([task.requirement.server, task.requirement.id]), task] as const] : [])), [observed]);
   const latest = useRef(lookup);
@@ -72,7 +73,7 @@ export function useTaskRequirementSync(workspace: string, documentKey?: string) 
     const timer = window.setTimeout(() => setNotice(''), 6500);
     return () => window.clearTimeout(timer);
   }, [notice]);
-  return { tasks: snapshot.workspace === workspace ? snapshot.tasks : emptyTasks,
+  return { tasksById, tasks: snapshot.workspace === workspace ? snapshot.tasks : emptyTasks,
     loading: snapshot.workspace !== workspace && !storageError, error: storageError || networkError, refreshing, refresh, notice };
 }
 

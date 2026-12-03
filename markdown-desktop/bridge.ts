@@ -48,6 +48,7 @@ function createBridge(runtime: NativeRuntime) {
     saveAs: (name: string, content: string, mode: 'copy' | 'link' = 'copy', id?: string) =>
       invoke<DesktopMarkdownDocument | null>('save_markdown_as', { name, content, mode, id }),
     image: (id: string, relativePath: string) => invoke<string>('markdown_image', { id, relativePath: imagePath(relativePath) }),
+    newTaskWindow: (id: string, workspace: string) => invoke<void>('new_markdown_window', { task: { task: id, workspace } }),
     newWindow: (draft?: { name: string; content: string; id?: string; dirty?: boolean; libraryKey?: string }) => invoke<void>('new_markdown_window', { draft }),
     toggleFullscreen: () => invoke<boolean>('toggle_markdown_fullscreen'),
     async onFullscreenChange(receive: (fullscreen: boolean) => void) {
@@ -60,11 +61,12 @@ function createBridge(runtime: NativeRuntime) {
     setDirty: (dirty: boolean, title?: string) => invoke<void>('markdown_dirty', { dirty, title }),
     onFileCommand: (receive: (command: MarkdownFileCommand) => void) =>
       runtime.event.listen<MarkdownFileCommand>('markdown-file-command', ({ payload }) => receive(payload)),
-    async onOpen(receive: (doc: DesktopMarkdownDocument) => void, onError?: (message: string) => void) {
+    async onOpen(receive: (doc: DesktopMarkdownDocument) => void, onError?: (message: string) => void, onTask?: (id: string, workspace: string) => void) {
       const consume = async () => {
         try {
-          const doc = await invoke<DesktopMarkdownDocument | null>('take_markdown');
-          if (doc) receive(doc);
+          const doc = await invoke<DesktopMarkdownDocument | { task: string; workspace: string } | null>('take_markdown');
+          if (doc && 'task' in doc) onTask?.(doc.task, doc.workspace);
+          else if (doc) receive(doc);
         } catch (error) {
           onError?.(String(error));
         }

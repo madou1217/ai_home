@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	projection "github.com/madou1217/ai_home/internal/runtime/accountprojection"
 	"github.com/madou1217/ai_home/internal/runtime/leasedtemp"
 )
@@ -49,7 +50,7 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 	if err != nil {
 		return fail(err)
 	}
-	for _, path := range []string{system, defaults, filepath.Join(cwd, ".gemini", "settings.json")} {
+	for _, path := range []string{system, defaults, filepath.Join(cwd, providerroot.ConfigDir("gemini"), "settings.json")} {
 		config, err := readGeminiSettings(path)
 		if err != nil {
 			return fail(err)
@@ -58,7 +59,7 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 			return fail(err)
 		}
 	}
-	hostRoot := filepath.Join(home, ".gemini")
+	hostRoot := filepath.Join(home, providerroot.ConfigDir("gemini"))
 	config, err := readGeminiSettings(filepath.Join(hostRoot, "settings.json"))
 	if err != nil {
 		return fail(err)
@@ -105,7 +106,7 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 			release()
 		}
 	}()
-	root := filepath.Join(dir, ".gemini")
+	root := filepath.Join(dir, providerroot.ConfigDir("gemini"))
 	if err := os.Mkdir(root, 0700); err != nil {
 		return fail(err)
 	}

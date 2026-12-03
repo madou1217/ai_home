@@ -16,7 +16,6 @@ import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
 import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
-import { ToolkitMarkdownSlot } from '@/features/toolkit/ToolkitMarkdownWorkspace';
 import ToolkitNavigationShell from '@/features/toolkit/ToolkitNavigationShell';
 import {
   DEFAULT_TOOLKIT_SECONDARY,
@@ -36,8 +35,6 @@ function renderPanel(panelId: string) {
       return <AppDeskPanel />;
     case 'session-runtimes':
       return <ManagedToolsPanel category="session-runtimes" />;
-    case 'markdown-editor':
-      return <ToolkitMarkdownSlot />;
     case 'native-resources':
       return <NativeResourcesPanel />;
     case 'terminals':

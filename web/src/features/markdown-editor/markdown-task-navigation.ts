@@ -1,16 +1,17 @@
+import { MARKDOWN_STUDIO_PATH } from './markdown-route';
 import { desktopMarkdown } from '../../../../markdown-desktop/bridge';
 import { buildAppHref } from '../../services/app-navigation';
 import { taskHref } from './markdown-task-links';
 
 function taskParams(id: string, workspace: string) {
-  const params = new URLSearchParams({ panel: 'markdown-editor', markdownView: 'tasks', markdownWorkspace: workspace });
+  const params = new URLSearchParams({ markdownView: 'tasks', markdownWorkspace: workspace });
   if (id) params.set('markdownTask', id);
   return params;
 }
 
 export function shareTaskUrl(id: string, workspace: string) {
   return desktopMarkdown ? taskHref({ id, workspace }) :
-    new URL(buildAppHref('/toolkit', taskParams(id, workspace).toString()), location.origin).href;
+    new URL(buildAppHref(MARKDOWN_STUDIO_PATH, taskParams(id, workspace).toString()), location.origin).href;
 }
 
 export function openTaskWindow(id: string, workspace: string) {

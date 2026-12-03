@@ -135,6 +135,12 @@ const nodeRoutes = [
         component: "./Translation",
         icon: "translation",
       },
+      {
+        name: "Markdown 编辑器",
+        path: "/studio/markdown-editor",
+        component: "./StudioMarkdown",
+        icon: "fileMarkdown",
+      },
     ]
   },
   {

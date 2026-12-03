@@ -42,20 +42,20 @@
 | R01 | 统一远程执行目标：Server、Workspace、Harness、Provider、账号、模型 | 部分完成 | Target resolver、API、CLI、WebUI 已实现；所有组合的真实启动和模型推理仍需验收 |
 | R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
 | R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
-| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；AWS/Mac 实测 3 个租约均获关闭确认，关闭后 lookup 被拒绝；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；任意同用户并发写入、完整 POSIX/NTFS 语义、异常掉线、操作员对账和掉电恢复未闭环 |
+| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | AWS/Mac APFS-backed FUSE 已实测读写、fsync、watch 和重连后新读写；3 个租约均获关闭确认；Linux nsfs 修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 验证。PR #17 的读句柄重绑、租约身份保留和三类传输错误回归通过，三项 CI 均通过，尚未合并；实体 MacBook 内核 FUSE 测试采用 fake Client，不是跨机 Connector。持有同一文件句柄跨真实断线、断线期间退休确认、任意同用户并发写入、完整 POSIX/NTFS、掉电恢复仍未闭环 |
 | R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；不能宣称完整 inotify/FSEvents 语义等价或无损审计事件流 |
 | R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
 | R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；AGY 真模型读写/命令已验；Codex 0.173.0 已验原生协议及 Mac-backed FUSE 线程（空认证配置，无真实推理）；其他 Harness 的真实模型驱动跨机读写/执行、跨 Agent ACK/持久会话、Thinking-on 与历史压缩恢复仍需逐项验收（F01–F09） |
 | R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Linux RemoteFS 写入保护已补实体 Ubuntu MacBook x86_64 真机回归；完整 Remote Workspace 仍集中于 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 完整链路缺口保留 |
 | R09 | 跨设备 SSH、正向/反向、跳板和自动重连 | 已通过（限定范围） | 12-03 Mac mini→Windows、实体 Ubuntu MacBook、WSL2 跳板及临时反向隧道实测；跨私网直接 LAN 反向连接失败，永久反向部署和其他拓扑不在已通过范围 |
 | R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；三平台双 TCP、AWS→Mac bulk、Mac QUIC/嵌套 relay 活跃连接撤销已有专项通过记录。生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
-| R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；这是独立探针，不是 AIH 原生公网 P2P。AIH 原生多机公网 Rendezvous/QUIC 仍未验 |
-| R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | 用户 12-03 明确公网 IPv6 双机直连不强求；Book 无 IPv6 默认路由，不阻塞闭环。双栈 Rendezvous 实现及 Mac/AWS 自动化证据见 [PR #14](https://github.com/madou1217/ai_home/pull/14)，尚未合并；本地双栈能力保留 |
+| R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | Mini↔Book 独立数值 IPv4 UDP 探针各收到 241 个认证包，不是 AIH 原生链路。PR #19 的双栈 Rendezvous/Fake-IP 防误路由有 Mac、AWS ARM64、实体 Ubuntu x86_64 的 networkfabric 回归证据；Linux aihserver 实体执行未完成，PR 未合并。AWS 实例 IAM 直接 DescribeSecurityGroups 只读查询成功：已查安全组仅开放入站 TCP 22，无入站 UDP；未修改规则。原生公网 QUIC、NAT 矩阵、Relay 自动恢复待验 |
+| R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | 用户 12-03 明确公网 IPv6 双机直连不强求；Book 无 IPv6 默认路由，不阻塞闭环。双栈实现及分层真机证据见 [PR #19](https://github.com/madou1217/ai_home/pull/19)，替代旧 PR #14/#18，尚未合并；保留本地双栈能力 |
 | R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
 | R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 预分配 ID、丢失回执恢复和过期密文逻辑容量维护已验（原生 runtime 129、Mac CLI 52、隔离 Chrome 26；限定源码独立审查通过）；离线精确备份指纹原生63+Mac CLI9通过，实验性独立见证启动拒绝原生57+Mac CLI/server13及限定GPT复审通过，[新手图文指南](./clipboard-e2ee-guide.md)。自动采集/粘贴、headless 在线操作、宿主开机服务、证书自动运维、长期 metadata 安全轮换/归档、更强防回退/异常恢复和全链路独立审查仍未完成 |
 | R16 | 低延迟、高吞吐、QoS、多路径并超越 VS Code Remote SSH | 待验收 | RemoteFS 历史 4 KiB p50 约272ms、p95约345ms，6 MiB约0.94 MiB/s；AGY metadata RPC 约0.3s（SSH Relay）。尚无同条件 VS Code 对照、WAN p99 和可重复性能结论 |
-| R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；Wi-Fi切换、整机休眠、24/48小时 soak、磁盘满和完整灾难恢复未验 |
+| R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；PR #17 三类传输错误、读句柄恢复回归及三项 CI 通过，未合并；本轮系统 SSH 因 UID 501 无对应用户失败，新的跨机持有文件句柄故障验收未完成。Wi-Fi 切换、整机休眠、24/48 小时 soak、磁盘满和完整灾难恢复未验 |
 | R18 | 安全生产化：OS 沙箱、服务常驻、签名、部署、回滚和审查 | 待验收 | 部分身份、审批、ACL、签名和三平台前台 resident 已验；交互 Console、回执/逻辑容量、离线精确备份指纹及限定 GPT 审查有证据。完整 OS 隔离、launchd/systemd/Windows SCM 开机恢复、证书运维、更强防回退/异常恢复（实验启动拒绝已验）、全链路独立安全审查、正式迁移发布未通过 |
 
 ## 4. 原始计划逐阶段对照

@@ -204,6 +204,28 @@ func TestCreateStoresTunnelAndValidEgress(t *testing.T) {
 	}
 }
 
+func TestCreateAcceptsWSLLogicalHostWithWindowsJump(t *testing.T) {
+	handler, databasePath := newTestHandler(t)
+	windowsResponse := doRequest(handler, http.MethodPost, CollectionPath, `{"label":"Windows jump","host":"windows.example","user":"madou","authType":"agent"}`)
+	if windowsResponse.Code != http.StatusOK {
+		t.Fatalf("Windows status = %d body = %s", windowsResponse.Code, windowsResponse.Body.String())
+	}
+	stored := readStoredConnections(t, databasePath)
+	if len(stored) != 1 {
+		t.Fatalf("Windows connection not stored: %#v", stored)
+	}
+	windowsID, _ := stored[0]["id"].(string)
+	wslBody := fmt.Sprintf(`{"label":"WSL Debian","host":"wsl://Debian","user":"model","authType":"agent","egressConnectionId":%q}`, windowsID)
+	wslResponse := doRequest(handler, http.MethodPost, CollectionPath, wslBody)
+	if wslResponse.Code != http.StatusOK {
+		t.Fatalf("WSL status = %d body = %s", wslResponse.Code, wslResponse.Body.String())
+	}
+	stored = readStoredConnections(t, databasePath)
+	if len(stored) != 2 || stored[1]["host"] != "wsl://Debian" || stored[1]["egressConnectionId"] != windowsID {
+		t.Fatalf("WSL connection = %#v", stored)
+	}
+}
+
 func TestCreateRejectsInvalidFields(t *testing.T) {
 	handler, databasePath := newTestHandler(t)
 	cases := []struct {
@@ -216,6 +238,8 @@ func TestCreateRejectsInvalidFields(t *testing.T) {
 		{"missing user", `{"label":"l","host":"h","user":""}`, "missing_fields"},
 		{"option injection", `{"label":"l","host":"-oProxyCommand=id","user":"dev"}`, "invalid_host"},
 		{"shell char in host", `{"label":"l","host":"h;id","user":"dev"}`, "invalid_host"},
+		{"invalid WSL distribution", `{"label":"l","host":"wsl://Debian;id","user":"dev"}`, "invalid_host"},
+		{"empty WSL distribution", `{"label":"l","host":"wsl://","user":"dev"}`, "invalid_host"},
 		{"user at sign", `{"label":"l","host":"h","user":"a@b"}`, "invalid_user"},
 		{"bad auth type", `{"label":"l","host":"h","user":"dev","authType":"root"}`, "invalid_auth_type"},
 		{"bad port", `{"label":"l","host":"h","user":"dev","port":70000}`, "invalid_port"},

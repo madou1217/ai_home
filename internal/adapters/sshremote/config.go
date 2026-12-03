@@ -59,6 +59,11 @@ func (config Config) Validate() error {
 	if strings.ContainsAny(config.Host, " \t\r\n\x00") {
 		return newError(CodeInvalidConfig, "SSH 主机不能包含空白或控制字符", nil)
 	}
+	if _, isWSL, err := parseWSLDistribution(config.Host); err != nil {
+		return err
+	} else if isWSL && config.Jump == nil {
+		return newError(CodeInvalidConfig, "WSL SSH 目标必须通过 Windows SSH 跳板连接", nil)
+	}
 	if config.Port < 0 || config.Port > 65535 {
 		return newError(CodeInvalidConfig, "SSH 端口必须在 1-65535 之间", nil)
 	}

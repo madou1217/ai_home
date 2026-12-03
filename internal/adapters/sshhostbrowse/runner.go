@@ -18,7 +18,123 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const detectAndHomeCommand = `uname -s 2>/dev/null && printf 'AIH_POSIX\n%s\n' "$HOME" || powershell -NoProfile -NonInteractive -Command "Write-Output AIH_WINDOWS; Write-Output ([Environment]::GetFolderPath(UserProfile))"`
+const (
+	posixDetectAndHomeCommand   = `uname -s && printf 'AIH_POSIX\n%s\n' "$HOME"`
+	windowsDetectAndHomeCommand = `cmd.exe /d /c "echo AIH_WINDOWS & echo %USERPROFILE%"`
+)
+
+type remoteCommandRunner interface {
+	Run(context.Context, string, int) (sshremote.Result, error)
+	RunArgv(context.Context, []string, int) (sshremote.Result, error)
+}
+
+// detectRemoteHome probes POSIX first, then uses cmd.exe as a shell-neutral
+// Windows fallback. Do not invoke PowerShell with a POSIX `&&` / `||` chain:
+// Windows OpenSSH commonly starts cmd.exe, and the old fallback also used an
+// invalid Environment.GetFolderPath(UserProfile) expression.
+func detectRemoteHome(ctx context.Context, runner remoteCommandRunner) (dialect, home string, ok bool, err error) {
+	result, err := runner.Run(ctx, posixDetectAndHomeCommand, 64*1024)
+	if err != nil {
+		return "", "", false, err
+	}
+	if result.Code == 0 {
+		dialect, home, ok = parseDetectAndHome(string(result.Stdout))
+		if ok && dialect == sshhost.DialectPOSIX {
+			if strings.TrimSpace(home) == "" {
+				home = "/"
+			}
+			return dialect, home, true, nil
+		}
+	}
+	result, err = runner.Run(ctx, windowsDetectAndHomeCommand, 64*1024)
+	if err != nil {
+		return "", "", false, err
+	}
+	if result.Code != 0 {
+		return "", "", false, nil
+	}
+	dialect, home, ok = parseDetectAndHome(string(result.Stdout))
+	if !ok || dialect != sshhost.DialectPowerShell || strings.TrimSpace(home) == "" {
+		return "", "", false, nil
+	}
+	return dialect, home, true, nil
+}
+
+func powerShellArgvScript(argv []string, marker string) (string, error) {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return "", errors.New("远端命令不能为空")
+	}
+	if strings.TrimSpace(marker) == "" {
+		return "", errors.New("PowerShell 执行标记不能为空")
+	}
+	commandTokens := make([]string, 0, len(argv))
+	commandTokens = append(commandTokens, sshhost.PSQuote(argv[0]))
+	for _, argument := range argv[1:] {
+		if isPowerShellParameterToken(argument) {
+			commandTokens = append(commandTokens, argument)
+		} else {
+			commandTokens = append(commandTokens, sshhost.PSQuote(argument))
+		}
+	}
+	invocation := "& " + strings.Join(commandTokens, " ")
+	return "[Console]::Error.WriteLine(" + sshhost.PSQuote(marker) + ")\n" +
+		"$ErrorActionPreference = 'Stop'\n" +
+		"$aihInvocation = " + sshhost.PSQuote(invocation) + "\n" +
+		"Invoke-Expression $aihInvocation\n" +
+		"$aihSucceeded = $?\n" +
+		"$aihExitCode = $LASTEXITCODE\n" +
+		"if ($null -ne $aihExitCode) { exit $aihExitCode }\n" +
+		"if (-not $aihSucceeded) { exit 1 }\n" +
+		"exit 0\n", nil
+}
+
+func isPowerShellParameterToken(argument string) bool {
+	if len(argument) < 2 || argument[0] != '-' {
+		return false
+	}
+	index := 0
+	for index < len(argument) && argument[index] == '-' {
+		index++
+	}
+	if index == len(argument) || !isASCIIAlpha(argument[index]) {
+		return false
+	}
+	for ; index < len(argument); index++ {
+		character := argument[index]
+		if !isASCIIAlpha(character) && !isASCIIDigit(character) && character != '-' && character != '_' && character != ':' && character != '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlpha(character byte) bool {
+	return character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z'
+}
+
+func isASCIIDigit(character byte) bool {
+	return character >= '0' && character <= '9'
+}
+
+const powerShellExecMarker = "AIH_POWERSHELL_EXEC_MARKER_9F2C1B8A"
+
+// runRemoteArgv tries PowerShell first. Its stderr marker distinguishes a
+// started PowerShell process from a POSIX "powershell not found" error, so
+// Windows command execution avoids a separate OS-detection round trip.
+func runRemoteArgv(ctx context.Context, runner remoteCommandRunner, argv []string, maxOutputBytes int) (sshremote.Result, error) {
+	script, err := powerShellArgvScript(argv, powerShellExecMarker)
+	if err != nil {
+		return sshremote.Result{}, err
+	}
+	result, err := runner.Run(ctx, sshhost.EncodePowerShellScript(script), maxOutputBytes)
+	if err != nil {
+		return sshremote.Result{}, err
+	}
+	if strings.Contains(string(result.Stderr), powerShellExecMarker) {
+		return result, nil
+	}
+	return runner.RunArgv(ctx, argv, maxOutputBytes)
+}
 
 // Runner 实现 webuisshhostbrowseapi.Runner 与 webuisshhostbrowseapi.DirectoryBrowser。
 type Runner struct {
@@ -39,7 +155,7 @@ func (runner Runner) Run(ctx context.Context, connection webuisshhostbrowseapi.C
 		return nil, translate(err)
 	}
 	defer func() { _ = client.Close() }()
-	result, err := client.RunArgv(ctx, argv, 0)
+	result, err := runRemoteArgv(ctx, client, argv, 0)
 	if err != nil {
 		return nil, translate(err)
 	}
@@ -74,19 +190,15 @@ func (runner Runner) BrowseDirectory(
 		return runPOSIXListing(ctx, client, cleanDir, maxOutputBytes)
 	}
 
-	probe, err := client.Run(ctx, detectAndHomeCommand, 64*1024)
+	dialect, home, ok, err := detectRemoteHome(ctx, client)
 	if err != nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, translate(err)
 	}
-	dialect, home, ok := parseDetectAndHome(string(probe.Stdout))
 	if !ok {
 		return webuisshhostbrowseapi.DirectoryResult{}, &webuisshhostbrowseapi.RemoteFailure{
 			Code:    "remote_io_error",
 			Message: "无法识别远端操作系统或读取用户家目录。",
 		}
-	}
-	if dialect == sshhost.DialectPOSIX && strings.TrimSpace(home) == "" {
-		home = "/"
 	}
 	currentDir := sshhost.ResolveBrowsePath(subDir, home, dialect)
 	if dialect == sshhost.DialectPowerShell {

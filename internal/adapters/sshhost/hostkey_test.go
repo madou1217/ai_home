@@ -32,6 +32,8 @@ func TestHostID(t *testing.T) {
 		{host: "Example.COM", port: 22, want: "example.com:22"},
 		{host: " example.com ", port: 0, want: "example.com:22"},
 		{host: "example.com", port: 2222, want: "example.com:2222"},
+		{host: "2001:db8::1", port: 22, want: "[2001:db8::1]:22"},
+		{host: "[2001:db8::1]", port: 22009, want: "[2001:db8::1]:22009"},
 	}
 	for _, testCase := range cases {
 		testCase := testCase

@@ -262,9 +262,10 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
             <Form.Item
               name="host"
               label="主机名 / IP"
+              help="WSL 2 可填写 wsl://Debian，并在高级设置中选择对应 Windows SSH 连接作为跳板。"
               rules={[{ required: true, message: '请输入主机名或 IP' }]}
             >
-              <Input placeholder="例如：192.168.1.120" />
+              <Input placeholder="例如：192.168.1.120 或 wsl://Debian" />
             </Form.Item>
 
             <Form.Item
@@ -357,7 +358,7 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
             ghost
             items={[{
               key: 'advanced',
-              label: '网络角色与隧道（高级）',
+              label: '跳板、代理与隧道（高级）',
               forceRender: true,
               children: (
                 <>
@@ -379,8 +380,8 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
                   </Form.Item>
                   <Form.Item
                     name="egressConnectionId"
-                    label="出网代理"
-                    help="本机直连外网受限时，在安装任务期间临时借用另一台连接的出网通道。"
+                    label="SSH 跳板 / 出网代理"
+                    help="SSH 多跳连接会先经过此设备；WSL 目标请选择对应 Windows 连接。安装任务也可借用其出网通道。"
                   >
                     <Select
                       options={[

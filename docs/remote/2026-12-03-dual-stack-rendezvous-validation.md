@@ -6,10 +6,11 @@
 
 双栈实现已在 Mac mini M4、实体 Ubuntu MacBook x86_64、AWS Ubuntu ARM64 完成分层验证：
 
-- Mac mini：networkfabric、aihserver、CLI、Race、Vet 通过。
-- 两台实体 Linux：最新 networkfabric 测试二进制实际执行通过。
+- Mac mini：networkfabric、aihserver、两个 CLI 测试、Race、Vet 通过；新增完整 Rendezvous/QUIC 集成测试的 IPv4/IPv6 loopback 各执行 3 轮通过。
+- 实体 Ubuntu MacBook x86_64、AWS Ubuntu ARM64：最新 networkfabric 测试二进制在设备本机执行通过；新增完整 Rendezvous/QUIC IPv4/IPv6 loopback 集成测试各执行 3 轮通过。
 - Linux AMD64/ARM64：networkfabric 与 aihserver 测试二进制交叉构建、Vet 通过。
 - aihserver 测试包在 Linux 实体设备尚未执行；不能把交叉构建算作真机通过。
+- 上述新增 Rendezvous 集成测试在每台设备本机的 loopback 上运行，验证协议完整性，不是 Mac mini↔Book 的公网跨设备链路。
 
 **AIH 原生公网双机 P2P 仍未闭环。** 独立 UDP 探针成功不等于 AIH Rendezvous/QUIC 成功；AWS 当前没有公网 Rendezvous 监听，安全组也没有被修改。
 
@@ -27,12 +28,13 @@
 |---|---|---|---|
 | Mac mini M4 | macOS / arm64 | networkfabric、aihserver、cmd/aih、cmd/aih-server 测试 | PASS |
 | Mac mini M4 | macOS / arm64 | networkfabric + aihserver Race；相关包与两个 CLI Vet | PASS |
-| 实体 Ubuntu MacBook | Ubuntu 26.04.1 / x86_64 | networkfabric 测试二进制 | PASS |
-| AWS EC2 | Ubuntu 26.04.1 / arm64 | networkfabric 测试二进制 | PASS |
+| Mac mini M4 | macOS / arm64 | 完整 Rendezvous→UDP punch→QUIC TLS 身份→Fabric 握手→32-byte challenge echo；IPv4/IPv6 loopback 各 3 轮 | PASS |
+| 实体 Ubuntu MacBook | Ubuntu 26.04.1 / x86_64 | networkfabric 测试二进制；完整 Rendezvous/QUIC IPv4/IPv6 loopback 各 3 轮 | PASS |
+| AWS EC2 | Ubuntu 26.04.1 / arm64 | networkfabric 测试二进制；完整 Rendezvous/QUIC IPv4/IPv6 loopback 各 3 轮 | PASS |
 | Linux AMD64 | 交叉目标 | networkfabric、aihserver 测试二进制构建与 Vet | PASS |
 | Linux ARM64 | 交叉目标 | networkfabric、aihserver 测试二进制构建与 Vet | PASS |
 
-Linux 真机执行使用 Mac mini 构建的对应架构测试二进制，通过现有 SSH 管理连接传输后在目标设备本机运行。AWS/Book 的 aihserver 测试二进制较大，本轮没有完成传输执行；其 Linux 结果只记交叉构建/Vet，不记真机 PASS。
+Linux 真机执行使用 Mac mini 构建的对应架构测试二进制，通过现有 SSH 管理连接传输后在目标设备本机运行。新增集成测试在每台设备自己的 loopback 内创建三个独立 Manager（source、target、coordinator），完成 IPv4/IPv6 Rendezvous、同 socket UDP punch、QUIC TLS 节点身份验证、Fabric channel 握手及挑战回显；不经过公网，不证明跨设备 NAT 穿透。AWS/Book 的 aihserver 测试二进制本轮没有执行；其 Linux 结果只记交叉构建/Vet，不记真机 PASS。
 
 ## 网络环境事实
 
@@ -60,6 +62,7 @@ Mac mini 到 MacBook 的私网地址不在同一子网，直接 TCP 探测超时
 
 ~~~bash
 go test -count=1 -timeout=5m ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih
+ go test -run TestRendezvousQUICIdentityAndDataPlaneIPv4IPv6 -count=3 -v ./internal/runtime/networkfabric
 go test -count=1 -timeout=5m ./cmd/aih-server
 go test -race -count=1 -timeout=10m ./internal/runtime/networkfabric ./internal/host/aihserver
 go vet ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih ./cmd/aih-server
@@ -87,6 +90,12 @@ Mac mini 本地忽略目录：.test-artifacts/p2p-pr19-current-main-20261203/
 | aihserver-linux-amd64.test | 7b22e96159536d0eb9dca1b1c8f6b3ee3603c414dcd0172eb5b0c870c999010d |
 | networkfabric-linux-arm64.test | c1b103a2c0b8b93ca2b9c79e10b0cbe44f5048e00516a5f3f218aa3295c773d5 |
 | aihserver-linux-arm64.test | 198e6c92a46b5efbc4b89fe26ade3761a254b14e669c10e741b9d73031cabb8d |
+
+## 2026-12-04：Rendezvous / QUIC 完整集成回归
+
+新增 `TestRendezvousQUICIdentityAndDataPlaneIPv4IPv6`：每台设备独立启动三个内存身份 Manager，在 loopback 上运行真实 TCP/UDP Rendezvous listener，随后执行 UDP token observation、同 socket punch、QUIC TLS peer certificate identity、Network Fabric channel authentication 和 32-byte challenge echo。Mac mini Race 下 3 轮通过；实体 Ubuntu MacBook x86_64 和 AWS Ubuntu ARM64 各 3 轮通过；IPv4 与 IPv6 loopback 均覆盖。
+
+**边界：** 这是协议/实现集成验收，不是跨物理设备网络验收。真实 Mini↔Book AIH 公网 P2P 仍需公网协调器入站 TCP+UDP 3478；当前 AWS 安全组未开放该端口，未作任何规则修改。
 
 ## 尚未闭环
 

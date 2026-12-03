@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"path/filepath"
+	"time"
 
 	"github.com/madou1217/ai_home/core/network"
 	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
@@ -48,7 +49,10 @@ func NewKeyPathDial(m *nf.Manager, reg *nf.Registry, peer network.NodeID, id net
 	if m == nil || reg == nil {
 		return nil, network.ErrIdentity
 	}
-	c, e := reg.Get(id)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	version, e := reg.Version(ctx, id)
+	c := version.Candidate
 	if e != nil {
 		return nil, e
 	}
@@ -91,5 +95,5 @@ func NewKeyPathDial(m *nf.Manager, reg *nf.Registry, peer network.NodeID, id net
 		return nil, e
 	}
 	req := network.Request{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[network.Mode]bool{c.Mode: true}}
-	return func(ctx context.Context) (*nf.Channel, error) { return d.DialPathPinned(ctx, req, c) }, nil
+	return func(ctx context.Context) (*nf.Channel, error) { return d.DialPathVersion(ctx, req, version) }, nil
 }

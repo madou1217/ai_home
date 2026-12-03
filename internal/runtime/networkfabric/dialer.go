@@ -19,7 +19,7 @@ type Dialer struct {
 	registry *Registry
 	adapters map[string]Transport
 	healthMu sync.Mutex
-	health   map[network.Candidate]PathHealth
+	health   map[network.PathVersion]PathHealth
 }
 
 func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer, error) {
@@ -33,27 +33,33 @@ func NewDialer(m *Manager, r *Registry, adapters map[string]Transport) (*Dialer,
 		}
 		copied[k] = v
 	}
-	return &Dialer{manager: m, registry: r, adapters: copied, health: make(map[network.Candidate]PathHealth)}, nil
+	return &Dialer{manager: m, registry: r, adapters: copied, health: make(map[network.PathVersion]PathHealth)}, nil
 }
 
 // DialPath is the policy-enforcing entry point. It never tries an unapproved
 // fallback. Fixed egress is denied BEFORE dialing until an enforcing adapter
 // can prove its egress policy; no adapter currently claims that capability.
 func (d *Dialer) DialPath(ctx context.Context, req network.Request) (*Channel, error) {
-	return d.dialPath(ctx, req, nil)
+	return d.dialPath(ctx, req, nil, nil)
 }
 
-// DialPathPinned binds an operator-confirmed candidate to the exact dial.
-// The existing post-handshake registry check still rejects removal/replacement.
+// DialPathPinned is the legacy value-only entry point: it captures the current
+// incarnation at invocation. Long-lived approvals must use DialPathVersion.
 func (d *Dialer) DialPathPinned(ctx context.Context, req network.Request, expected network.Candidate) (*Channel, error) {
-	return d.dialPath(ctx, req, &expected)
+	return d.dialPath(ctx, req, &expected, nil)
 }
-func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *network.Candidate) (channel *Channel, resultErr error) {
-	c, err := d.registry.Get(req.Path)
+
+// DialPathVersion pins the originally selected registration incarnation.
+func (d *Dialer) DialPathVersion(ctx context.Context, req network.Request, expected network.PathVersion) (*Channel, error) {
+	return d.dialPath(ctx, req, nil, &expected)
+}
+func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *network.Candidate, version *network.PathVersion) (channel *Channel, resultErr error) {
+	v, err := d.registry.Version(ctx, req.Path)
 	if err != nil {
 		return nil, err
 	}
-	if expected != nil && c != *expected {
+	c := v.Candidate
+	if (expected != nil && c != *expected) || (version != nil && v != *version) {
 		return nil, network.ErrPath
 	}
 	if req.Source != d.manager.NodeID() || c.Source != req.Source || c.Target != req.Target {
@@ -75,12 +81,18 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 	if !ok {
 		return nil, network.ErrPath
 	}
+	if e := d.registry.CheckVersions(ctx, v); e != nil {
+		return nil, e
+	}
 	start := time.Now()
-	defer func() { d.recordHealth(c, time.Since(start), resultErr) }()
+	defer func() { d.recordHealth(v, time.Since(start), resultErr) }()
 	raw, obs, err := adapter.Dial(ctx, c)
 	if err != nil {
 		if raw != nil {
 			raw.Close()
+		}
+		if e := d.registry.CheckVersions(ctx, v); e != nil {
+			return nil, e
 		}
 		// Only TCP dial-stage connectivity failures may trigger fallback.
 		// TLS, identity, trust, evidence, SSH auth and policy errors never do.
@@ -96,6 +108,10 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 		raw.Close()
 		return nil, network.ErrEvidence
 	}
+	if e := d.registry.CheckVersions(ctx, v); e != nil {
+		raw.Close()
+		return nil, e
+	}
 	ch, err := d.manager.Dial(ctx, raw, c.Target, c.Service)
 	if err != nil {
 		return nil, err
@@ -110,8 +126,7 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 		return nil, err
 	}
 	// Reject a candidate removed or replaced while the network handshake ran.
-	current, e := d.registry.Get(c.ID)
-	if e != nil || current != c {
+	if e := d.registry.CheckVersions(ctx, v); e != nil {
 		ch.Close()
 		return nil, network.ErrPath
 	}

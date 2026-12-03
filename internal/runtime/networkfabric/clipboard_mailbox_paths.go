@@ -18,6 +18,7 @@ import (
 type ClipboardMailboxPaths struct {
 	d            *Dialer
 	https, token network.Candidate
+	versions     [2]network.PathVersion
 	address      netip.AddrPort
 }
 
@@ -28,14 +29,31 @@ func NewClipboardMailboxPaths(d *Dialer, issuer network.NodeID, httpsID, tokenID
 	if httpsID == tokenID {
 		return nil, network.ErrPath
 	}
-	h, e := d.registry.Get(httpsID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	versions, e := d.registry.Versions(ctx, httpsID, tokenID)
 	if e != nil {
 		return nil, e
 	}
-	t, e := d.registry.Get(tokenID)
-	if e != nil {
+	return newClipboardMailboxPaths(ctx, d, issuer, versions)
+}
+
+// NewClipboardMailboxPathsVersioned binds the original adapter configuration
+// and captured pair to the same registration incarnations.
+func NewClipboardMailboxPathsVersioned(d *Dialer, issuer network.NodeID, h, t network.PathVersion) (*ClipboardMailboxPaths, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if d == nil || !network.ValidNodeID(issuer) || issuer == d.manager.NodeID() || h.Candidate.ID == t.Candidate.ID {
+		return nil, network.ErrPath
+	}
+	return newClipboardMailboxPaths(ctx, d, issuer, []network.PathVersion{h, t})
+}
+func newClipboardMailboxPaths(ctx context.Context, d *Dialer, issuer network.NodeID, versions []network.PathVersion) (*ClipboardMailboxPaths, error) {
+	if e := d.registry.CheckVersions(ctx, versions...); e != nil {
 		return nil, e
 	}
+	h, t := versions[0].Candidate, versions[1].Candidate
+	var e error
 	for _, c := range []network.Candidate{h, t} {
 		if c.Source != d.manager.NodeID() || c.Target != issuer {
 			return nil, network.ErrIdentity
@@ -74,8 +92,8 @@ func NewClipboardMailboxPaths(d *Dialer, issuer network.NodeID, httpsID, tokenID
 	default:
 		return nil, network.ErrPathMode
 	}
-	p := &ClipboardMailboxPaths{d: d, https: h, token: t, address: ha}
-	if e = p.checkRegistry(); e != nil {
+	p := &ClipboardMailboxPaths{d: d, https: h, token: t, address: ha, versions: [2]network.PathVersion{versions[0], versions[1]}}
+	if e = p.checkRegistry(ctx); e != nil {
 		return nil, e
 	}
 	return p, nil
@@ -85,19 +103,8 @@ func (p *ClipboardMailboxPaths) HTTPSAddress() netip.AddrPort { return p.address
 func (p *ClipboardMailboxPaths) OwnedBy(m *Manager) bool {
 	return m != nil && p != nil && p.d != nil && p.d.manager == m
 }
-func (p *ClipboardMailboxPaths) checkRegistry() error {
-	// Check both snapshots at one registry read boundary. Do not hold its
-	// lock across network I/O. Identical remove/re-add is not a new revision.
-	r := p.d.registry
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if h, ok := r.paths[p.https.ID]; !ok || h != p.https {
-		return network.ErrPath
-	}
-	if t, ok := r.paths[p.token.ID]; !ok || t != p.token {
-		return network.ErrPath
-	}
-	return nil
+func (p *ClipboardMailboxPaths) checkRegistry(ctx context.Context) error {
+	return p.d.registry.CheckVersions(ctx, p.versions[:]...)
 }
 
 // Check revalidates both paths and the service trust epoch. Zero epoch
@@ -106,7 +113,7 @@ func (p *ClipboardMailboxPaths) Check(ctx context.Context, epoch uint64) error {
 	if p == nil || p.d == nil {
 		return network.ErrPath
 	}
-	if e := p.checkRegistry(); e != nil {
+	if e := p.checkRegistry(ctx); e != nil {
 		return e
 	}
 	if epoch == 0 {
@@ -119,7 +126,7 @@ func (p *ClipboardMailboxPaths) Check(ctx context.Context, epoch uint64) error {
 	if e := p.d.manager.CheckClipboardServicePeer(ctx, p.Issuer(), epoch); e != nil {
 		return e
 	}
-	return p.checkRegistry()
+	return p.checkRegistry(ctx)
 }
 func mailboxPathRequest(c network.Candidate) network.Request {
 	return network.Request{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[network.Mode]bool{c.Mode: true}}
@@ -131,7 +138,7 @@ func (p *ClipboardMailboxPaths) DialToken(ctx context.Context, target network.No
 	if e := p.Check(ctx, 0); e != nil {
 		return nil, e
 	}
-	ch, e := p.d.DialPathPinned(ctx, mailboxPathRequest(p.token), p.token)
+	ch, e := p.d.DialPathVersion(ctx, mailboxPathRequest(p.token), p.versions[1])
 	if e != nil {
 		return nil, e
 	}
@@ -167,7 +174,7 @@ func (p *ClipboardMailboxPaths) DialHTTPS(ctx context.Context, addr string, epoc
 	}
 	c := p.https
 	start := time.Now()
-	defer func() { p.d.recordHealth(c, time.Since(start), resultErr) }()
+	defer func() { p.d.recordHealth(p.versions[0], time.Since(start), resultErr) }()
 	raw, obs, e := p.d.adapters[c.Transport].Dial(ctx, c)
 	if e != nil {
 		if raw != nil {

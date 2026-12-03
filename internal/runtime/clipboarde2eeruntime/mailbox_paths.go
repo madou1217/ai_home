@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"path/filepath"
+	"time"
 
 	"github.com/madou1217/ai_home/core/network"
 	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
@@ -26,14 +27,13 @@ func NewMailboxPaths(m *nf.Manager, reg *nf.Registry, issuer network.NodeID, htt
 	if m == nil || reg == nil {
 		return nil, network.ErrIdentity
 	}
-	h, e := reg.Get(httpsID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	versions, e := reg.Versions(ctx, httpsID, tokenID)
 	if e != nil {
 		return nil, e
 	}
-	t, e := reg.Get(tokenID)
-	if e != nil {
-		return nil, e
-	}
+	h, t := versions[0].Candidate, versions[1].Candidate
 	for _, c := range []network.Candidate{h, t} {
 		if c.Source != m.NodeID() || c.Target != issuer {
 			return nil, network.ErrIdentity
@@ -77,7 +77,7 @@ func NewMailboxPaths(m *nf.Manager, reg *nf.Registry, issuer network.NodeID, htt
 	if e != nil {
 		return nil, e
 	}
-	return nf.NewClipboardMailboxPaths(d, issuer, httpsID, tokenID)
+	return nf.NewClipboardMailboxPathsVersioned(d, issuer, versions[0], versions[1])
 }
 
 // OpenMailboxPathCertificates admits a client certificate for the validated

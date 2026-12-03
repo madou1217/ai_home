@@ -2,10 +2,14 @@ package network
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
 var ErrPath = errors.New("network_path_not_registered_or_conflicting")
+
+// ErrPathMissing distinguishes an absent registration from corrupt storage.
+var ErrPathMissing = fmt.Errorf("%w: absent", ErrPath)
 
 // Candidate is an explicitly registered address, not observed route evidence.
 type Candidate struct {
@@ -33,4 +37,11 @@ func (c Candidate) Validate() error {
 		return ErrPathMode
 	}
 	return nil
+}
+
+// PathVersion is the local registration incarnation, not peer-provided route
+// evidence. An identical candidate recreated after deletion has a new version.
+type PathVersion struct {
+	Candidate Candidate
+	Revision  uint64
 }

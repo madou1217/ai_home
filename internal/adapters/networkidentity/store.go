@@ -224,6 +224,10 @@ func Open(ctx context.Context, root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = migratePathVersions(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
 		db.Close()
 		return nil, err

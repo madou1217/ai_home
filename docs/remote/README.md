@@ -39,6 +39,10 @@ AIH 这部分功能解决三件事：
 
 ![工作区连接步骤图](../assets/workspace-connect-flow.svg)
 
+### 每轮开发闭环
+
+![需求优先的开发闭环流程图](../assets/documentation-closure-flow.svg)
+
 ## 设计原则
 
 - Mac 项目目录是权威数据源；不以 Mirror、整目录复制或后台 rsync 作为默认方案。

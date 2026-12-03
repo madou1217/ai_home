@@ -83,7 +83,7 @@ export default function MarkdownSourceEditor(props: Props) {
       const task = taskAt(line, pos.column);
       if (!task) return false;
       const left = line.slice(0, task.column - 2);
-      if (/(?:^|[^\\])(?:\\\\)*\\$/.test(left) || /^[(\[]/.test(line.slice(task.column + 1))) return false;
+      if (/(?:^|[^\\])(?:\\\\)*\\$/.test(left) || /^[([]/.test(line.slice(task.column + 1))) return false;
       // A bracket in an inline code span or fenced example is literal Markdown.
       let ticks = '';
       for (const token of left.matchAll(/`+/g)) {

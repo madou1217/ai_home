@@ -321,7 +321,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     }
   }, [cursorLine, headings]);
   const selectedText = content.slice(selection.start, selection.end);
-  const token = /(?:^|\s)@([^\s@\[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
+  const token = /(?:^|\s)@([^\s@[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
   const mention = token && (selection.start === selection.end || selectedText === '@' + token[1])
     ? { query: token[1], start: selection.end - token[1].length - 1, end: selection.end } : undefined;
   const blank = !content && !meta.path && !meta.id && !meta.savedAt;

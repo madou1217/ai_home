@@ -2,14 +2,14 @@
 // current item. Never look up clipboard history to infer what the user copied.
 export function localFilePath(value: string): string | undefined {
   let text = value.trim();
-  if (!text || text.length > 32768 || /[\u0000-\u001f]/.test(text)) return;
+  if (!text || text.length > 32768 || /\p{Cc}/u.test(text)) return;
   if ((text[0] === '"' || text[0] === "'") && text.at(-1) === text[0]) text = text.slice(1, -1);
   if (/^file:\/\//i.test(text)) {
     try {
       const uri = new URL(text);
       if (uri.search || uri.hash || uri.username || uri.password || uri.port) return;
       const path = decodeURIComponent(uri.pathname);
-      if (/[\u0000-\u001f]/.test(path)) return;
+      if (/\p{Cc}/u.test(path)) return;
       if (uri.hostname && uri.hostname !== 'localhost') return '\\\\' + uri.hostname + path.replace(/\//g, '\\');
       if (/^\/[a-z]:\//i.test(path)) return path.slice(1).replace(/\//g, '\\');
       return path;
@@ -41,6 +41,6 @@ export function applicationId(href: string): string | undefined {
   if (!match) return;
   try {
     const id = decodeURIComponent(match[1]);
-    if (id && id.length <= 2048 && !/[\u0000-\u001f]/.test(id)) return id;
+    if (id && id.length <= 2048 && !/\p{Cc}/u.test(id)) return id;
   } catch { /* A malformed escape has no corresponding catalog entry. */ }
 }

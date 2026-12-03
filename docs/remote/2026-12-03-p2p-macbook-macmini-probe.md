@@ -88,3 +88,28 @@ AIH 当前 Rendezvous 源码仍有 IPv4-only socket 和候选地址编码限制�
 - `route-dns-ipv6.log`
 
 日志没有提交公网 IP、认证 token 或设备凭据。此文档只保存必要的脱敏测试结论。
+
+## 后续工程实现：双栈 Rendezvous（代码分支，待验证）
+
+在独立分支 `feat/networkfabric-dualstack-rendezvous-20261203` 中开始实现 AIH 原生双栈：
+
+- Rendezvous TCP/UDP 控制与观测 socket 按地址族分别绑定；可同时配置 IPv4 与 IPv6 监听。
+- IPv4 保留现有 12-byte v1 地址帧，兼容已有 IPv4 客户端。
+- IPv6 使用显式 v2 帧：`AIHR` magic、版本、地址族、地址长度及两个 16-byte 地址/端口。
+- 参与配对的两端必须使用相同地址族；跨 IPv4/IPv6 端点直接拒绝，不做伪转换。
+- 保留原有节点授权、服务授权、同 socket 打洞、QUIC TLS 身份验证及路径证据要求。
+
+服务端双栈配置（均为显式 opt-in）：
+
+```text
+AIH_NETWORK_FABRIC_P2P_ENABLED=1
+AIH_NETWORK_FABRIC_P2P_BIND_IP=<本机 IPv4>
+AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN=<IPv4>:<port>
+AIH_NETWORK_FABRIC_P2P_BIND_IPV6=<本机 IPv6>
+AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6=[<IPv6>]:<port>
+```
+
+IPv6 只接受本机实际拥有的非 link-local 地址；不得把 `fe80::/10` 当作公网候选。没有 IPv6 地址时不配置 IPv6 监听。
+
+**当前状态：实现尚未完成构建、自动化测试或双物理机验收。** 本分支新增了 wire/socket/host 配置回归测试，必须等真实编译与测试通过后才能合并。实体 Ubuntu MacBook 当前没有 IPv6 默认路由，因此公网 IPv6 真机验收仍受外部网络条件阻塞；不得未经授权修改其 netplan、路由器 RA 或上游网络。
+

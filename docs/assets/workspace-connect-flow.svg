@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="410" viewBox="0 0 1000 410" role="img" aria-labelledby="title desc">
+<title id="title">Workspace Connector 使用流程</title><desc id="desc">用户选择本地项目目录、连接 AWS Server、检查工作区、让 Agent 使用并可随时撤销。</desc>
+<rect width="1000" height="410" rx="18" fill="#f8fafc"/>
+<text x="500" y="42" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">把一个本地项目安全地交给远程 Agent 使用</text>
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0 L9 3 L0 6" fill="none" stroke="#2563eb" stroke-width="1.5"/></marker></defs>
+<g font-family="Arial,sans-serif">
+<g><rect x="35" y="100" width="270" height="90" rx="12" fill="#fff" stroke="#64748b" stroke-width="2"/><circle cx="65" cy="130" r="17" fill="#e2e8f0"/><text x="65" y="136" text-anchor="middle" font-size="16" font-weight="700" fill="#0f172a">1</text><text x="170" y="135" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">选择项目目录</text><text x="170" y="163" text-anchor="middle" font-size="14" fill="#475569">在项目所在电脑操作</text></g>
+<path d="M305 145 H360" stroke="#2563eb" stroke-width="2.5" marker-end="url(#a)"/>
+<g><rect x="365" y="100" width="270" height="90" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/><circle cx="395" cy="130" r="17" fill="#bfdbfe"/><text x="395" y="136" text-anchor="middle" font-size="16" font-weight="700" fill="#1e3a8a">2</text><text x="500" y="135" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">连接 AWS Server</text><text x="500" y="163" text-anchor="middle" font-size="14" fill="#475569">一次性授权，安全长连接</text></g>
+<path d="M635 145 H690" stroke="#2563eb" stroke-width="2.5" marker-end="url(#a)"/>
+<g><rect x="695" y="100" width="270" height="90" rx="12" fill="#fff" stroke="#64748b" stroke-width="2"/><circle cx="725" cy="130" r="17" fill="#e2e8f0"/><text x="725" y="136" text-anchor="middle" font-size="16" font-weight="700" fill="#0f172a">3</text><text x="830" y="135" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">检查工作区</text><text x="830" y="163" text-anchor="middle" font-size="14" fill="#475569">确认在线和目标正确</text></g>
+<path d="M830 190 V235 H635" stroke="#2563eb" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<g><rect x="365" y="235" width="270" height="90" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="2"/><circle cx="395" cy="265" r="17" fill="#a7f3d0"/><text x="395" y="271" text-anchor="middle" font-size="16" font-weight="700" fill="#065f46">4</text><text x="500" y="270" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">Agent 使用项目</text><text x="500" y="298" text-anchor="middle" font-size="14" fill="#475569">读写文件，按权限执行命令</text></g>
+<path d="M365 280 H305" stroke="#2563eb" stroke-width="2.5" marker-end="url(#a)"/>
+<g><rect x="35" y="235" width="270" height="90" rx="12" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/><circle cx="65" cy="265" r="17" fill="#fed7aa"/><text x="65" y="271" text-anchor="middle" font-size="16" font-weight="700" fill="#9a3412">5</text><text x="170" y="270" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">完成后撤销授权</text><text x="170" y="298" text-anchor="middle" font-size="14" fill="#475569">不再需要时关闭访问</text></g>
+<text x="500" y="375" text-anchor="middle" font-size="15" font-weight="700" fill="#334155">本地文件不整份复制到 AWS；Connector 只开放你选定的目录</text>
+</g></svg>

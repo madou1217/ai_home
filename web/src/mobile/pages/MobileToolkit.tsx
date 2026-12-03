@@ -7,7 +7,6 @@ import {
   CloudSyncOutlined,
   CodeOutlined,
   DesktopOutlined,
-  FileMarkdownOutlined,
   ForkOutlined,
   GatewayOutlined,
   GlobalOutlined,
@@ -15,7 +14,6 @@ import {
 } from '@ant-design/icons';
 import type { MobilePageProps } from '../mobile-routes';
 import { HudChips, MobilePage } from '@/mobile/ui';
-import { ToolkitMarkdownSlot } from '@/features/toolkit/ToolkitMarkdownWorkspace';
 import { subscribeToolkitPanel, writeToolkitPanel } from '@/pages/toolkit-url-state';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
 import AppsPanel from './toolkit/AppsPanel';
@@ -50,7 +48,6 @@ const SECTION_ITEMS: Record<ToolkitSection, SecondaryItem[]> = {
     { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
     { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },
     { id: 'session-runtimes', label: '持久化工具', icon: <ToolOutlined /> },
-    { id: 'markdown-editor', label: 'Markdown 编辑器', icon: <FileMarkdownOutlined /> }
   ],
   runtime: [
     { id: 'environment', label: '语言运行时', icon: <CodeOutlined /> },
@@ -82,8 +79,6 @@ function resolveInitialPanel(): { section: ToolkitSection; panel: string } {
 
 function renderPanel(panelId: string) {
   switch (panelId) {
-    case 'markdown-editor':
-      return <ToolkitMarkdownSlot />;
     case 'apps':
       return <AppsPanel />;
     case 'app-desk':

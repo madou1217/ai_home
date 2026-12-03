@@ -1,12 +1,20 @@
-import { useLocation } from '@umijs/max';
+import { history, useLocation } from '@umijs/max';
 import { Suspense, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import MobileBoot from './MobileBoot';
+import HudChips from './ui/HudChips';
+import { MARKDOWN_STUDIO_PATH } from '@/features/markdown-editor/markdown-route';
 import { resolveMobileRoute } from './mobile-routes';
 import { MOBILE_PAGES } from './pages';
 import MobileHudShell from './shell/MobileHudShell';
 import { useMobileMode } from './use-mobile-mode';
 import './styles/mobile-hud.css';
+
+const studioTools = [
+  { key: '/studio/image', label: 'AI 生图' },
+  { key: '/studio/translation', label: 'AI 翻译' },
+  { key: MARKDOWN_STUDIO_PATH, label: 'Markdown 编辑器' },
+];
 
 interface Props {
   /** 桌面端（或未登记路由）渲染的原页面；已经过 workspace gate */
@@ -45,6 +53,8 @@ export default function MobileApp({ children, workspaceEnabled, dataPlaneReady }
       telemetryEnabled={dataPlaneReady && !isSetup}
       navEnabled={dataPlaneReady && !isSetup}
     >
+      {resolved?.entry.pattern.startsWith('/studio/') && <HudChips items={studioTools} value={resolved.entry.pattern}
+        ariaLabel="灵感工坊" onChange={path => { if (path !== resolved.entry.pattern) history.push(path); }} />}
       {Page && resolved ? (
         <Suspense fallback={<MobileBoot />}>
           <Page key={resolved.entry.pattern} params={resolved.params} />

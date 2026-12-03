@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlignLeftOutlined, BoldOutlined, CloseOutlined, CodeOutlined, ColumnWidthOutlined, DownOutlined,
-  EnterOutlined, FileTextOutlined, ItalicOutlined, LinkOutlined, LoadingOutlined, MenuFoldOutlined,
+  EnterOutlined, EyeOutlined, ItalicOutlined, LinkOutlined, LoadingOutlined, MenuFoldOutlined,
   MenuUnfoldOutlined, RedoOutlined, SearchOutlined, SnippetsOutlined, UndoOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import type { FileRequestError, FileTrustScope } from '@/services/api';
@@ -17,7 +17,7 @@ const formats = [
   ['表格', '| ', '列名', ' |\n| --- |\n| 内容 |'],
 ];
 const modes = [
-  { value: 'preview', label: '写作', title: '全文预览', icon: <FileTextOutlined /> },
+  { value: 'preview', label: '预览', title: '全文预览', icon: <EyeOutlined /> },
   { value: 'split', label: '双栏', title: '编辑 + 预览', icon: <ColumnWidthOutlined /> },
   { value: 'editor', label: '局部', title: '局部渲染', icon: <AlignLeftOutlined /> },
 ] as const;

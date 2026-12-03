@@ -92,11 +92,13 @@ Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正
 
 一次 CLI 调用不等于一次模型请求。实际四色图测试产生 12 条同模型用量记录，累计 113,134 Token；本地协议诊断也证实，`@file` 可经文件读取工具再次发送上下文。简单识图优先使用支持视觉的模型直接请求；需要编程、读文件和工具协作时再使用完整 CLI。不要按图片大小估算整个 Agent 的成本。
 
-## 10. 如何查询一次 Gemini CLI 启动的用量？
+## 10. 如何查询一次 CLI 网关启动的用量？
 
 ![Agent Run 用量归因流程](../assets/attachment-agent-run.svg)
 
-新版 Gemini 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新。WebUI 打开「模型用量统计 → Agent Run」，粘贴完整 ID 并点击查询即可；桌面和移动端入口一致。相同 ID 的不同客户端归属分别展示。切换 Server 后重新查询。
+新版 Gemini、Codex、Claude 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新。WebUI 打开「模型用量统计 → Agent Run」，粘贴完整 ID 并点击查询即可；桌面和移动端入口一致。相同 ID 的不同客户端归属分别展示。切换 Server 后重新查询。
+
+目前 Gemini 和 Claude Canonical 路径已通过原生 CLI 联合验收；Codex HTTP 已接入，原生启动验收受本机配置服务异常阻塞。Codex 原生 Responses HTTP / WebSocket 网关入口已接入归因，WebSocket 本地协议联合验收通过。Claude OAuth Relay（当前没有此类账号）以及各 Provider 原生直连暂不计入网关归因。注意：`aih claude 25`、`aih codex 44` 是指定账号直连，而非 `relay` 网关启动；不能用直连用量推定网关用量。
 
 ## 粘贴失败怎么办？
 

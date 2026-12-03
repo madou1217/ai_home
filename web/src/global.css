@@ -188,6 +188,8 @@ body {
   transition: transform var(--motion-instant, 90ms) var(--ease-snappy, ease);
 }
 
+.ant-pro-sider a[href*="/studio/markdown-editor"] .hud-nav-item { gap: 2px; }
+
 .ant-pro-sider .ant-menu-item:active .hud-nav-item,
 .ant-pro-sider .ant-menu-submenu-title:active .hud-nav-item,
 :is(.hud-sider-submenu-popup, .ant-menu-submenu-popup:has(.hud-nav-item)) .ant-menu-item:active .hud-nav-item {

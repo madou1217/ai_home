@@ -83,6 +83,21 @@ function project(parent: Parent, source: string, window?: LineWindow, taskStart?
     if (child.type !== 'element') return [child];
     if (/^h[1-6]$/.test(child.tagName) && pos) child.properties['data-md-heading-line'] = pos.start.line;
     const range = nodeRange(child);
+    const complete = !window || !!pos && pos.start.line >= window.first && pos.end.line <= window.last;
+    if (complete && range && /^(?:p|h[1-6]|li|blockquote|table|hr)$/.test(child.tagName)) {
+      child.properties['data-md-block-start'] = range.start;
+      child.properties['data-md-block-end'] = range.end;
+    }
+    if (complete && range && ['strong', 'em', 'del', 'code'].includes(child.tagName)) {
+      child.properties['data-md-mark-start'] = range.start;
+      child.properties['data-md-mark-end'] = range.end;
+    }
+    if (range && child.tagName === 'hr') {
+      child.properties['data-md-atom'] = '';
+      child.properties['data-source-start'] = range.start;
+      child.properties['data-source-end'] = range.end;
+      child.properties.contentEditable = 'false';
+    }
     if (child.tagName === 'input' && child.properties.type === 'checkbox' && taskStart !== undefined) {
       return [field(taskStart, taskStart + 1, source[taskStart], true)];
     }
@@ -111,7 +126,18 @@ function project(parent: Parent, source: string, window?: LineWindow, taskStart?
       if (start === range.end && /#/.test(source[start - 1] || '')) empty.properties['data-prefix'] = ' ';
       child.children = [empty];
     } else {
+      // CommonMark omits outer spaces from rendered paragraphs. Keep them addressable while editing.
+      const first = child.children[0]?.position?.start.offset;
+      const last = child.children.at(-1)?.position?.end.offset;
       project(child, source, window, task);
+      if (range && child.tagName === 'p') {
+        if (first !== undefined && first > range.start && /^[ \t]+$/.test(source.slice(range.start, first))) {
+          child.children.unshift(field(range.start, first, source.slice(range.start, first)));
+        }
+        if (last !== undefined && last < range.end && /^[ \t]+$/.test(source.slice(last, range.end))) {
+          child.children.push(field(last, range.end, source.slice(last, range.end)));
+        }
+      }
     }
     return [child];
   });

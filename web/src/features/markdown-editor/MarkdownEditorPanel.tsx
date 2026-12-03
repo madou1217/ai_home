@@ -34,6 +34,7 @@ import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace
 import { useLibraryDocument } from './use-library-document';
 import type { MarkdownToolServices } from './markdown-insert-contract';
 import { markdownOutline } from './markdown-outline';
+import { focusAfterPreviewImage, previewRange } from './markdown-preview-selection';
 import { useMarkdownPosition } from './use-markdown-position';
 import { useMarkdownBuffer } from './use-markdown-buffer';
 import styles from './MarkdownEditorPanel.module.css';
@@ -124,7 +125,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     setCursorLine(1);
     setPathOpen(false);
     setRailChoice(null);
-    if (draft.content) requestAnimationFrame(() => preview.current?.focus({ preventScroll: true }));
+    if (draft.content) requestAnimationFrame(() => preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus({ preventScroll: true }));
   }, [activate, library.begin, reset]);
   const applyDisk = useCallback((doc: DesktopMarkdownDocument, row?: LibraryDocument) => {
     if (row?.draft.dirty && !doc.dirty) {
@@ -452,8 +453,14 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       else await panel.current?.requestFullscreen();
     } catch (error) { explain(error); }
   };
-  const capture = (start = state.current.start, end = state.current.end, focusImage = false) => {
-    const { id, version } = state.current;
+  const capture = (from?: number, to?: number, focusImage = false) => {
+    const current = state.current;
+    const { id, version } = current;
+    const selection = focusImage && from === undefined ? document.getSelection() : null;
+    const host = preview.current?.querySelector<HTMLElement>('[data-md-prose]');
+    const range = selection?.rangeCount && host ? previewRange(host, current.text, selection.getRangeAt(0)) : undefined;
+    const start = from ?? range?.first.offset ?? current.start;
+    const end = to ?? range?.last.offset ?? current.end;
     return (text: string) => {
       const s = state.current;
       if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return false; }
@@ -469,10 +476,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     if (!pending || !root) return;
     if (state.current.id !== pending.id || state.current.version !== pending.version) { pastedImage.current = undefined; return; }
     const focus = () => {
-      const button = root.querySelector<HTMLButtonElement>('[data-md-image-end="' + pending.end + '"] > button');
-      if (!button) return false;
+      const image = root.querySelector<HTMLElement>('[data-md-image-end="' + pending.end + '"]');
+      if (!image) return false;
       pastedImage.current = undefined;
-      if (document.activeElement === document.body || root.contains(document.activeElement)) button.focus({ preventScroll: true });
+      if (document.activeElement === document.body || root.contains(document.activeElement)) focusAfterPreviewImage(image);
       return true;
     };
     if (focus()) return;
@@ -543,7 +550,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     if (content || mode !== 'preview' || surface !== 'document') return;
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body || document.activeElement === preview.current) {
-        preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus({ preventScroll: true });
+        preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -650,10 +657,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
             </div>}
             <div ref={preview} className={styles.previewSurface} tabIndex={-1} onClick={e => {
               if (!content && !(e.target as Element).closest('button,a,input,textarea,[contenteditable]')) {
-                preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus();
+                preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus();
               }
             }}>
-              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} cursorLine={mode === 'editor' ? cursorLine : undefined}
+              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} onHistory={step} cursorLine={mode === 'editor' ? cursorLine : undefined}
                 onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
             </div>
           </div>

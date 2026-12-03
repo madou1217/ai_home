@@ -16,6 +16,7 @@ export const MOBILE_PAGES: Record<string, MobilePageComponent> = {
   '/models': lazy(() => import('./MobileModels')),
   '/toolkit/install-guide': lazy(() => import('./MobileInstallGuide')),
   '/toolkit': lazy(() => import('./MobileToolkit')),
+  '/studio/markdown-editor': lazy(() => import('@/pages/StudioMarkdown')),
   '/studio/image': lazy(() => import('./MobileStudio')),
   '/servers': lazy(() => import('./MobileServers')),
   '/ssh-hosts': lazy(() => import('./MobileSshHosts')),

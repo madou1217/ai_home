@@ -41,6 +41,11 @@ const NAV_CODES: Record<string, HudNavCode> = {
   '/settings': { no: '13', code: 'CONFIG', order: 13 },
 };
 
+const studio = NAV_CODES['/studio'];
+NAV_CODES['/studio/markdown-editor'] = {
+  no: studio.no + '.03', code: 'MD', parentPath: '/studio', order: studio.order + 0.03,
+};
+
 function normalizeNavPath(path: string | undefined): string {
   if (!path) return '';
   const withoutQuery = path.split(/[?#]/, 1)[0].trim();

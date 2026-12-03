@@ -25,6 +25,7 @@ function previewOffset(target: Element, x: number, y: number) {
   const node = position?.offsetNode || range?.startContainer;
   const owner = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-source-start]');
   if (owner && node && targetRegion(owner)) {
+    if (owner.hasAttribute('data-md-atom')) return Number(owner.dataset.sourceStart);
     const before = document.createRange();
     before.selectNodeContents(owner);
     before.setEnd(node, position?.offset ?? range?.startOffset ?? 0);

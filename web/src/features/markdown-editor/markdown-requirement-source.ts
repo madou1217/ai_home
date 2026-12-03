@@ -1,3 +1,4 @@
+import { MARKDOWN_STUDIO_PATH } from './markdown-route';
 import { buildAppHref } from '../../services/app-navigation';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,7 +28,7 @@ export function taskBacklink(source: string, requirementId: string) {
   const target = readTaskSource(source, requirementId);
   if (!target) return undefined;
   if (target.client === 'desktop') return 'aih-markdown://todo/' + target.taskId + '?workspace=' + target.workspace;
-  return buildAppHref('/toolkit', new URLSearchParams({
-    panel: 'markdown-editor', markdownTask: target.taskId, markdownWorkspace: target.workspace,
+  return buildAppHref(MARKDOWN_STUDIO_PATH, new URLSearchParams({
+    markdownTask: target.taskId, markdownWorkspace: target.workspace,
   }).toString());
 }

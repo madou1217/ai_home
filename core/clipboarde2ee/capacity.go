@@ -61,3 +61,34 @@ type DispositionArchiveResult struct {
 	Deferred int64                    `json:"deferred"`
 	Status   DispositionArchiveStatus `json:"status"`
 }
+
+// ExchangeArchiveStatus reports local logical capacity only; Total includes
+// both classes in the permanent replay ledger. No IDs are exposed.
+type ExchangeArchiveStatus struct {
+	Total            int64 `json:"total"`
+	Active           int64 `json:"active"`
+	Archived         int64 `json:"archived"`
+	Candidates       int64 `json:"candidates"`
+	ArchivePeakPeer  int64 `json:"archivePeakPeer"`
+	ArchiveLimit     int64 `json:"archiveLimit"`
+	ArchivePeerLimit int64 `json:"archivePeerLimit"`
+	BatchLimit       int64 `json:"batchLimit"`
+}
+type ExchangeArchiveResult struct {
+	Moved  int64                 `json:"moved"`
+	Status ExchangeArchiveStatus `json:"status"`
+}
+
+// ConfirmedArchiveStatus is the confirmed subset of the Exchange ledger.
+// Exchange reports the shared quota; there is no independent confirmed quota.
+type ConfirmedArchiveStatus struct {
+	Total      int64                 `json:"total"`
+	Active     int64                 `json:"active"`
+	Archived   int64                 `json:"archived"`
+	Candidates int64                 `json:"candidates"`
+	Exchange   ExchangeArchiveStatus `json:"exchange"`
+}
+type ConfirmedArchiveResult struct {
+	Moved  int64                  `json:"moved"`
+	Status ConfirmedArchiveStatus `json:"status"`
+}

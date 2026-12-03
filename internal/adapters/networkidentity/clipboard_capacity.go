@@ -54,8 +54,8 @@ func (s *Store) ClipboardCapacity(ctx context.Context) (result wire.CapacitySnap
 		{"inbox.issuers", "SELECT count(*) FROM clipboard_inbox_cursors", inboxIssuersTotal},
 		{"dispositions.records", "SELECT count(*) FROM clipboard_inbox_dispositions", inboxDispositionsTotal},
 		{"dispositions.peakIssuerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_inbox_dispositions GROUP BY issuer)", inboxDispositionsPerIssuer},
-		{"exchange.records", "SELECT count(*) FROM clipboard_exchange_history", clipboardExchangeHistoryTotal},
-		{"exchange.peakPeerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_exchange_history GROUP BY node_id)", clipboardExchangeHistoryPerPeer},
+		{"exchange.records", "SELECT count(*) FROM clipboard_exchange_history WHERE archived=0", clipboardExchangeHistoryTotal},
+		{"exchange.peakPeerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_exchange_history WHERE archived=0 GROUP BY node_id)", clipboardExchangeHistoryPerPeer},
 	} {
 		m := wire.CapacityMetric{Name: q.name, Limit: q.limit}
 		if e = tx.QueryRowContext(ctx, q.query).Scan(&m.Used); e != nil {

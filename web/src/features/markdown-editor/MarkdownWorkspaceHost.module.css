@@ -1,0 +1,15 @@
+:global(.aih-route-stage):has(> .slot),
+:global(.mhud-main):has(> .slot),
+.slot,
+.slot > div {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+:global(.mhud-main):has(> .slot) {
+  box-sizing: border-box;
+  height: calc(100dvh - var(--mhud-topbar-h) - env(safe-area-inset-top));
+}
+.slot > div > section { flex: 1 1 0; min-height: min(340px, 55dvh); }

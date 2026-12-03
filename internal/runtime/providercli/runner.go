@@ -211,12 +211,25 @@ func (runner *Runner) run(
 		if err := validateManagedArguments(spec.ClientProviderID(), arguments); err != nil {
 			return err
 		}
-		resolved, err := spec.ResolveArgumentsWithOverrides(arguments, runner.extraArgs)
+		overrides := runner.extraArgs
+		runID := ""
+		if spec.ClientProviderID() == "codex" {
+			var err error
+			runID, err = newAgentRunID()
+			if err != nil {
+				return err
+			}
+			overrides = append(append([]string(nil), overrides...), codexRunArguments(runID)...)
+		}
+		resolved, err := spec.ResolveArgumentsWithOverrides(arguments, overrides)
 		if err != nil {
 			return err
 		}
 		if spec.ClientProviderID() == "claude" {
 			return runner.runClaudeGateway(ctx, spec, resolved)
+		}
+		if runID != "" {
+			_, _ = fmt.Fprintf(runner.stderr, "[aih] agent run: %s (HTTP usage)\n", runID)
 		}
 		return runner.runDirect(
 			ctx,

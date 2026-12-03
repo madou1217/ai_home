@@ -22,6 +22,11 @@ func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.Cli
 		return ErrClipboardKeyCommitPending
 	}
 	k := c.Stage
+	// A confirmation must belong to a reserved, non-aborted permanent ID.
+	// Do not create a confirmed-history row disconnected from its ledger.
+	if err := checkClipboardExchangeHistory(ctx, tx, k.Peer, k.ExchangeID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO clipboard_confirmed_history(node_id,exchange_id,local_epoch,peer_epoch,local_generation,peer_generation,expires_at)
  VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,exchange_id) DO NOTHING`, k.Peer, k.ExchangeID, k.LocalEpoch, k.PeerEpoch, k.LocalGeneration, k.PeerGeneration, k.ExpiresAt)
 	if err != nil {

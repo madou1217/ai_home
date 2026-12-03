@@ -1,9 +1,10 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { history } from '@umijs/max';
+import type { HistoryLike } from '@/services/route-view-transition';
 import AppErrorBoundary from '@/components/ui/AppErrorBoundary';
 import { resolveAppRoutePathname } from '@/services/app-navigation';
-import { readToolkitPanel } from '@/pages/toolkit-url-state';
+import { MARKDOWN_STUDIO_PATH } from './markdown-route';
+import styles from './MarkdownWorkspaceHost.module.css';
 
 const MarkdownEditorPanel = lazy(() => import('@/features/markdown-editor/MarkdownEditorPanel'));
 type Attach = (slot: HTMLElement) => () => void;
@@ -51,7 +52,7 @@ function moveHost(parent: ParentWithMove, host: HTMLElement) {
 // The outer route tree is replaced at the mobile breakpoint. Move the live
 // workspace through a connected parking slot so focus, composition and Monaco
 // stay in the document while the new route shell loads.
-export function ToolkitMarkdownProvider({ children }: { children: ReactNode }) {
+export function MarkdownWorkspaceProvider({ children, history }: { children: ReactNode; history?: HistoryLike }) {
   const parking = useRef<HTMLDivElement>(null);
   const persistentHost = useRef<HTMLDivElement | null>(null);
   const [openedHost, setOpenedHost] = useState<HTMLDivElement | null>(null);
@@ -63,10 +64,10 @@ export function ToolkitMarkdownProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     if (!openedHost) return;
-    return history.listen(({ location }) => {
-      if (resolveAppRoutePathname(location.pathname) !== '/toolkit') release();
+    return history?.listen(({ location }) => {
+      if (resolveAppRoutePathname(location.pathname) !== MARKDOWN_STUDIO_PATH) release();
     });
-  }, [openedHost, release]);
+  }, [history, openedHost, release]);
   const attach = useCallback<Attach>((slot) => {
     const host = persistentHost.current ?? document.createElement('div');
     persistentHost.current = host;
@@ -84,7 +85,7 @@ export function ToolkitMarkdownProvider({ children }: { children: ReactNode }) {
     }) : undefined;
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
-      if (!parking.current || resolveAppRoutePathname(window.location.pathname) !== '/toolkit' || readToolkitPanel() !== 'markdown-editor') {
+      if (!parking.current || resolveAppRoutePathname(window.location.pathname) !== MARKDOWN_STUDIO_PATH) {
         release();
         return;
       }
@@ -114,11 +115,11 @@ export function ToolkitMarkdownProvider({ children }: { children: ReactNode }) {
   </Workspace.Provider>;
 }
 
-export function ToolkitMarkdownSlot() {
+export function MarkdownWorkspaceSlot() {
   const attach = useContext(Workspace);
   const slot = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (attach && slot.current) return attach(slot.current);
   }, [attach]);
-  return <div ref={slot} />;
+  return <div ref={slot} className={styles.slot} />;
 }

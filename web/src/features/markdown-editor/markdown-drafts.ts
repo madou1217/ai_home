@@ -57,7 +57,6 @@ export async function openDraftWindow(draft: Draft, ready?: Promise<void>) {
   const url = new URL(window.location.href);
   const id = crypto.randomUUID();
   url.searchParams.set('markdownWindow', id);
-  url.searchParams.set('panel', 'markdown-editor');
   for (const key of ['markdownPath', 'markdownTask', 'markdownWorkspace', 'markdownView']) url.searchParams.delete(key);
   const child = window.open('about:blank', '_blank', 'popup,width=1160,height=820');
   if (!child) throw new Error('请允许此页面打开新窗口');

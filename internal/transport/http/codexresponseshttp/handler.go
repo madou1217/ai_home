@@ -143,6 +143,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeError(response, "unauthorized")
 		return
 	}
+	// Correlate usage after auth, preserving the original routing/session scope.
+	request = request.WithContext(inferenceapi.ContextWithAgentRun(request.Context(), request.Header))
 	// 跳数上限（不是「有头即拒」）：跨机中转（本机网关 → 远程 server 网关）是正常拓扑，
 	// 只有超过上限才说明出现了 A→B→A 的环。见 responses.MaxNativeRelayHops。
 	if responses.NativeRelayHop(request.Header) > responses.MaxNativeRelayHops {

@@ -131,6 +131,7 @@ P2P 的目标是两台设备直接交换数据；协调服务器只交换连接�
 | SSH 连不上 | 地址、端口、远端 SSH Server、跳板配置和主机密钥 |
 | 工作区显示离线 | 本地 `aih workspace connect` 是否仍运行；再执行 `aih workspace ls --server aws` |
 | Agent 看不到项目 | 工作区是否授权、路径是否选对、`aih remote target doctor` 是否通过 |
+| Linux 运行 Docker 时工作区报 `invalid mount source root/device` | 使用包含 12-03 D11 修复的版本；不要为了连接而关闭挂载安全检查。若仍失败，确认项目与私有状态目录位于同一受支持的本地文件系统 |
 | 命令没有执行 | 是否用了 `--no-command`，或是否有待处理审批 |
 | IPv6 不通 | 先检查设备是否有全局 IPv6 地址和默认路由；仅启用 IPv6 协议栈不代表公网可达 |
 | P2P 显示 Relay | 数据经过中继，不是直连；这是路径类型，不一定是故障 |

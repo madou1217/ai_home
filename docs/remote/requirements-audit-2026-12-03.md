@@ -49,8 +49,8 @@
 | R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Linux RemoteFS 写入保护已补实体 Ubuntu MacBook x86_64 真机回归；完整 Remote Workspace 仍集中于 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 完整链路缺口保留 |
 | R09 | 跨设备 SSH、正向/反向、跳板和自动重连 | 已通过（限定范围） | 12-03 Mac mini→Windows、实体 Ubuntu MacBook、WSL2 跳板及临时反向隧道实测；跨私网直接 LAN 反向连接失败，永久反向部署和其他拓扑不在已通过范围 |
 | R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；三平台双 TCP、AWS→Mac bulk、Mac QUIC/嵌套 relay 活跃连接撤销已有专项通过记录。生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
-| R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；这是独立探针，不是 AIH 原生公网 P2P。AIH 原生多机公网 Rendezvous/QUIC 仍未验 |
-| R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | 用户 12-03 明确公网 IPv6 双机直连不强求；Book 无 IPv6 默认路由，不阻塞闭环。双栈 Rendezvous 实现及 Mac/AWS 自动化证据见 [PR #14](https://github.com/madou1217/ai_home/pull/14)，尚未合并；本地双栈能力保留 |
+| R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；AIH 原生公网 Rendezvous/QUIC 双物理机链路仍未验。双栈分支同步最新 main 后，Mac mini M4 的 networkfabric/aihserver/cmd 测试、race、vet 通过；Linux AMD64/ARM64 测试包交叉构建及 vet 通过。Fake-IP 的 198.18.0.0/15 已 fail-closed 并有明确诊断；最新代码尚未在 AWS/Ubuntu 实体 Linux 重跑。AWS 当前 aih-server 未启用 P2P，公网协调器/双机验收仍待完成 |
+| R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | AIH 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对和 Host 配置已在 Mac mini M4 与 AWS Linux ARM64 通过测试。Book 只有 link-local、无 IPv6 默认路由；用户明确确认公网 IPv6 双机直连不强求，因此不作为闭环阻塞项，保留为可选增强 |
 | R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
 | R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 预分配 ID、丢失回执恢复和过期密文逻辑容量维护已验（原生 runtime 129、Mac CLI 52、隔离 Chrome 26；限定源码独立审查通过）；离线精确备份指纹原生63+Mac CLI9通过，实验性独立见证启动拒绝原生57+Mac CLI/server13及限定GPT复审通过，[新手图文指南](./clipboard-e2ee-guide.md)。自动采集/粘贴、headless 在线操作、宿主开机服务、证书自动运维、长期 metadata 安全轮换/归档、更强防回退/异常恢复和全链路独立审查仍未完成 |

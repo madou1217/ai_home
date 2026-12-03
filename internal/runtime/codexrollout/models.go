@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 )
 
@@ -11,6 +12,17 @@ import (
 // The first model seen per ID is the last assignment in forward history. One
 // block plus a bounded split-line assembly replaces a full decoded file/map.
 func ReadModels(ctx context.Context, path string, ids []string) (map[string]string, error) {
+	return readModels(ctx, path, nil, ids)
+}
+
+// ReadFileModel reads the same open file whose session_meta the caller verified.
+// The caller retains ownership. All rollout size and snapshot checks still apply.
+func ReadFileModel(ctx context.Context, file *os.File, id string) (string, error) {
+	models, err := readModels(ctx, file.Name(), file, []string{id})
+	return models[id], err
+}
+
+func readModels(ctx context.Context, path string, file *os.File, ids []string) (map[string]string, error) {
 	if len(ids) > 1024 {
 		return nil, ErrReadBudget
 	}
@@ -28,15 +40,22 @@ func ReadModels(ctx context.Context, path string, ids []string) (map[string]stri
 	if len(wanted) == 0 {
 		return result, nil
 	}
-	file, size, err := openRegular(path)
-	if err != nil {
-		return nil, err
+	if file == nil {
+		var err error
+		file, _, err = openRegular(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
 	}
-	defer file.Close()
 	original, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
+	if !original.Mode().IsRegular() {
+		return nil, ErrReadBudget
+	}
+	size := original.Size()
 	block := make([]byte, 128<<10)
 	var pieces [][]byte
 	pieceBytes := 0

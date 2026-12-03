@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/application/requirements"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
+	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
 )
 
 func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Requirement, r requirements.StageRun) (requirements.StageObservation, error) {
@@ -73,7 +75,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			identity.NetworkAccess = &v
 		}
 		if str(s.RuntimeBinding["stageCanonicalTurnId"]) == o.TurnID {
-			model := stageRolloutModel(ctx, observed, str(s.RuntimeBinding["stageNativeTurnId"]))
+			model := d.stageRolloutModel(ctx, r.Requested.AccountRef, observed, str(s.RuntimeBinding["stageNativeTurnId"]))
 			if model != "" {
 				identity.Model = model
 				identity.EvidenceSource += " + rollout.turn_context"
@@ -198,7 +200,7 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 			o.State = "completed"
 			break
 		}
-		facts, e := recordedTurnFacts(ctx, c, snap, o.TurnID)
+		facts, e := readTurnFacts(ctx, c, snap, o.TurnID, r.Stage == "plan" || r.Stage == "review")
 		if e != nil {
 			return o, e
 		}
@@ -208,27 +210,76 @@ func (d *WorkDispatcher) ObserveStage(ctx context.Context, item requirements.Req
 		if r.Stage == "do" {
 			o.Summary = summaryText(facts.final)
 		} else {
-			var v struct {
-				Summary      string `json:"summary"`
-				CandidateSHA string `json:"candidateSha"`
-				Verdict      string `json:"verdict"`
-			}
-			raw := strings.TrimSpace(facts.final)
-			raw = strings.TrimPrefix(raw, "\x60\x60\x60json")
-			raw = strings.TrimSuffix(raw, "\x60\x60\x60")
-			if json.Unmarshal([]byte(strings.TrimSpace(raw)), &v) != nil || strings.TrimSpace(v.Summary) == "" || r.Stage == "review" && v.CandidateSHA != r.CandidateSHA {
+			summary, verdict, err := parseStageReport(r.Stage, r.CandidateSHA, facts.final)
+			if err != nil {
 				o.State = "blocked"
-				o.Reason = "原生最终输出缺少有效结构化方案、结论或匹配的固定 SHA"
-			} else if sensitiveText.MatchString(v.Summary) {
-				o.State = "blocked"
-				o.Reason = "阶段报告包含敏感信息，无法作为交接证据，请提供脱敏结论"
+				o.Reason = err.Error()
 			} else {
-				o.Summary = stageSummary(v.Summary)
-				o.Verdict = v.Verdict
+				o.Summary = summary
+				o.Verdict = verdict
 			}
 		}
 	}
 	return o, nil
+}
+
+// Reports consist of one terminal JSON object. Reject duplicate, unknown or
+// non-string fields so a candidate hash or verdict cannot be reinterpreted.
+func parseStageReport(stage, candidate, content string) (string, string, error) {
+	invalid := fmt.Errorf("原生最终输出缺少有效结构化方案、结论或匹配的固定 SHA")
+	raw := strings.TrimSpace(content)
+	if strings.HasPrefix(raw, "```json") && strings.HasSuffix(raw, "```") {
+		raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	opening, err := dec.Token()
+	if err != nil || opening != json.Delim('{') {
+		return "", "", invalid
+	}
+	fields := map[string]string{}
+	for dec.More() {
+		token, err := dec.Token()
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return "", "", invalid
+		}
+		if _, seen := fields[key]; seen {
+			return "", "", invalid
+		}
+		if key != "summary" && (stage != "review" || (key != "candidateSha" && key != "verdict")) {
+			return "", "", invalid
+		}
+		value, err := dec.Token()
+		str, ok := value.(string)
+		if err != nil || !ok {
+			return "", "", invalid
+		}
+		fields[key] = str
+	}
+	closing, err := dec.Token()
+	if err != nil || closing != json.Delim('}') {
+		return "", "", invalid
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return "", "", invalid
+	}
+	summary, verdict := strings.TrimSpace(fields["summary"]), fields["verdict"]
+	switch stage {
+	case "plan":
+		if len(fields) != 1 || summary == "" {
+			return "", "", invalid
+		}
+	case "review":
+		if len(fields) != 3 || summary == "" || candidate == "" || fields["candidateSha"] != candidate || (verdict != "approve" && verdict != "changes_requested") {
+			return "", "", invalid
+		}
+	default:
+		return "", "", invalid
+	}
+	if sensitiveText.MatchString(summary) {
+		return "", "", fmt.Errorf("阶段报告包含敏感信息，无法作为交接证据，请提供脱敏结论")
+	}
+	return stageSummary(summary), verdict, nil
 }
 func stageSummary(s string) string {
 	if sensitiveText.MatchString(s) {
@@ -236,38 +287,97 @@ func stageSummary(s string) string {
 	}
 	return clip(strings.TrimSpace(s), 12000)
 }
-func stageRolloutModel(ctx context.Context, b map[string]any, nativeID string) string {
-	if nativeID == "" {
+
+// A managed account's sessions link is created by accountprojection and points
+// to the host Codex sessions directory. No other symlink target may extend the
+// evidence boundary. Open relative to the accepted root so a nested link cannot
+// escape it between validation and reading the header or model.
+func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File, error) {
+	if !filepath.IsAbs(home) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, os.ErrInvalid
+	}
+	rel, err := filepath.Rel(home, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, os.ErrPermission
+	}
+	tree, name, ok := strings.Cut(rel, string(os.PathSeparator))
+	if !ok || (tree != "sessions" && tree != "archived_sessions") || !filepath.IsLocal(name) || name == "." || filepath.Ext(name) != ".jsonl" {
+		return nil, os.ErrPermission
+	}
+	rootDir := filepath.Join(home, tree)
+	info, err := os.Lstat(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		projection := sessionread.ResolveAccountRuntimeDir(d.AIHomeDir, "codex", account)
+		if tree != "sessions" || projection == "" || !chatruntime.IsPublicAccountRef(account) || filepath.Clean(home) != filepath.Join(projection, ".codex") || !filepath.IsAbs(d.HostHomeDir) {
+			return nil, os.ErrPermission
+		}
+		host, err := filepath.EvalSymlinks(d.HostHomeDir)
+		if err != nil {
+			return nil, err
+		}
+		target, err := filepath.EvalSymlinks(rootDir)
+		if err != nil || target != filepath.Join(host, ".codex", "sessions") {
+			return nil, os.ErrPermission
+		}
+		rootDir = target
+		info, err = os.Lstat(target)
+		if err != nil || !info.IsDir() {
+			return nil, os.ErrPermission
+		}
+	} else if !info.IsDir() {
+		return nil, os.ErrPermission
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	openedRoot, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, openedRoot) {
+		return nil, os.ErrPermission
+	}
+	info, err = root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, os.ErrPermission
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := f.Stat()
+	if err != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
+		f.Close()
+		return nil, os.ErrPermission
+	}
+	return f, nil
+}
+func (d *WorkDispatcher) stageRolloutModel(ctx context.Context, account string, b map[string]any, nativeID string) string {
+	thread := str(b["threadId"])
+	if thread == "" || nativeID == "" || str(b["accountRef"]) != account {
 		return ""
 	}
-	home, e := filepath.EvalSymlinks(str(b["codexHome"]))
-	if e != nil {
+	file, err := d.openStageRollout(account, str(b["codexHome"]), str(b["rolloutPath"]))
+	if err != nil {
 		return ""
 	}
-	path, e := filepath.EvalSymlinks(str(b["rolloutPath"]))
-	if e != nil || !strings.HasPrefix(path, home+string(os.PathSeparator)) {
-		return ""
-	}
-	f, e := os.Open(path)
-	if e != nil {
-		return ""
-	}
-	sc := bufio.NewScanner(f)
+	defer file.Close()
+	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 4096), 1<<20)
 	var h struct {
 		Type    string
 		Payload struct{ ID string }
 	}
-	valid := sc.Scan() && json.Unmarshal(sc.Bytes(), &h) == nil && h.Type == "session_meta" && h.Payload.ID == str(b["threadId"])
-	f.Close()
-	if !valid {
+	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &h) != nil || h.Type != "session_meta" || h.Payload.ID != thread {
 		return ""
 	}
-	models, e := codexrollout.ReadModels(ctx, path, []string{nativeID})
-	if e != nil {
+	model, err := codexrollout.ReadFileModel(ctx, file, nativeID)
+	if err != nil {
 		return ""
 	}
-	return models[nativeID]
+	return model
 }
 func stageSubagents(snap *chatruntime.Snapshot, turnID, parent string, history []requirements.StageSubagent) []requirements.StageSubagent {
 	if parent == "" {

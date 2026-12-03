@@ -40,8 +40,9 @@ type providerAttachmentRegistration struct {
 // provider without an adapter is intercepted; it retains original native I/O.
 // Chat model vision capability is a separate concern.
 var providerAttachmentRegistry = map[string]providerAttachmentRegistration{
-	"agy":   {adapter: bracketedImagePathInput{}, decide: agyClipboardDecision},
-	"codex": {adapter: bracketedImagePathInput{}, decide: codexClipboardDecision},
+	"agy":      {adapter: bracketedImagePathInput{}, decide: agyClipboardDecision},
+	"codex":    {adapter: bracketedImagePathInput{}, decide: nativeClipboardDecision},
+	"opencode": {adapter: bracketedImagePathInput{}, decide: nativeClipboardDecision},
 }
 
 // AttachmentInputCapability is a resolved launch-time capability. Passthrough

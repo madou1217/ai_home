@@ -1,8 +1,8 @@
 package providercli
 
-// Preserve Codex native local image paste. Only negotiated SSH explicitly
+// Preserve the provider native local image paste. Only negotiated SSH explicitly
 // opts in to materialization and the verified interactive path-drop contract.
-func codexClipboardDecision(facts attachmentInputFacts) (attachmentInputMode, string) {
+func nativeClipboardDecision(facts attachmentInputFacts) (attachmentInputMode, string) {
 	if facts.hostSSH && facts.sshFrames && (facts.platform == "darwin" || facts.platform == "linux") {
 		return attachmentInputSSHFrames, "explicit_ssh_frame_transport"
 	}

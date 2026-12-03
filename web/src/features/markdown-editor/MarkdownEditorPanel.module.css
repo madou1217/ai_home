@@ -178,6 +178,7 @@
 .modes button { min-height: 25px; gap: 5px; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
 .modes :global(.anticon) { font-size: 13px; }
 .modes [aria-pressed='true'] { color: var(--md-accent); font-weight: 650; }
+.documentBody { display: flex; flex: 1; min-width: 0; min-height: 0; container-type: inline-size; }
 .workspace { position: relative; display: grid; flex: 1; grid-template-columns: minmax(0, var(--md-source-share)) 7px minmax(0, var(--md-preview-share)); min-height: 0; min-width: 0; background: var(--md-paper); }
 .workspace[data-mode='preview'] { grid-template-columns: minmax(0, 1fr); }
 .sourcePane, .previewPane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }

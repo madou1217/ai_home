@@ -33,7 +33,8 @@ import MarkdownWorkspacePicker from './MarkdownWorkspacePicker';
 import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace } from './markdown-workspaces';
 import { useLibraryDocument } from './use-library-document';
 import type { MarkdownToolServices } from './markdown-insert-contract';
-import { markdownOutline } from './markdown-outline';
+import type { MarkdownHeading } from './markdown-outline';
+import { useOutlineLocation } from './use-outline-location';
 import { focusAfterPreviewImage, previewRange } from './markdown-preview-selection';
 import { useMarkdownPosition } from './use-markdown-position';
 import { useMarkdownBuffer } from './use-markdown-buffer';
@@ -109,7 +110,13 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const picker = useRef<HTMLInputElement>(null);
   const editor = useRef<SourceEditor | null>(null);
   const pendingEditorAction = useRef<((instance: SourceEditor) => void) | null>(null);
-  const headings = useMemo(() => markdownOutline(content), [content]);
+  const [headings, setHeadings] = useState<MarkdownHeading[]>([]);
+  const outline = useOutlineLocation(headings, preview, mode, state.current.id, state);
+  const pointOutline = outline.point;
+  const selectPreview = useCallback((start: number, end: number, focus = end) => {
+    select(start, end);
+    pointOutline('offset', focus);
+  }, [select, pointOutline]);
   const dirty = baseline.inherited || content !== baseline.text || meta.name !== baseline.name;
   const accept = useCallback((draft: LibraryDraft, id = '', row?: LibraryDocument, issue = '') => {
     const target = row ? row.workspace || defaultWorkspace : scope.current;
@@ -492,19 +499,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     else { pendingEditorAction.current = act; setMode('split'); }
   };
   const find = (replace = false) => withSourceEditor(instance => instance.find(replace));
-  const goToHeading = (lineNumber: number) => {
-    setCursorLine(lineNumber);
-    if (compact) setRailChoice(false);
-    if (mode !== 'preview') {
-      withSourceEditor(instance => instance.goToLine(lineNumber));
-    }
-    if (mode !== 'editor') {
-      const target = preview.current?.querySelector<HTMLElement>(`[data-md-heading-line="${lineNumber}"]`);
-      if (target && preview.current) {
-        const top = target.getBoundingClientRect().top - preview.current.getBoundingClientRect().top + preview.current.scrollTop - 16;
-        preview.current.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      }
-    }
+  const goToHeading = (heading: MarkdownHeading) => {
+    outline.jump(heading);
+    select(heading.offset, heading.offset);
+    setCursorLine(heading.line);
+    if (mode !== 'preview') withSourceEditor(instance => instance.goToLine(heading.line));
   };
   const keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
   keyboard.current = (event) => {
@@ -559,11 +558,6 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const parent = meta.path.split(/[\\/]/).slice(0, -1).filter(Boolean).slice(-2).join(' / ');
   const status = diskIssue ? '磁盘文件待处理' : saving ? '正在保存' : dirty && !library.durable ? '正在保存草稿'
     : dirty && meta.id ? '等待写入文件' : meta.id ? '文件已保存' : library.durable ? '已存文档库' : '草稿';
-  const selectedHeading = useMemo(() => {
-    for (let index = headings.length - 1; index >= 0; index--) {
-      if (headings[index].line <= cursorLine) return headings[index].line;
-    }
-  }, [cursorLine, headings]);
   const selectedSource = content.slice(selection.start, selection.end);
   const selectedText = /data:image\/[^;]+;base64,/i.test(selectedSource) ? '' : selectedSource;
   const token = /(?:^|\s)@([^\s@[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
@@ -637,33 +631,44 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
           sourceAt={(x, y) => editor.current?.offsetAt(x, y)}
           services={services} launcher={launcher} readPath={desktop?.clipboardPath}
           openPath={path => { setPathInput(path); setPathOpen(true); void open(path); }} />}
-        <div className={styles.workspace} data-md-workspace="" data-mode={mode} style={{
-          '--md-source-share': share + 'fr', '--md-preview-share': (100 - share) + 'fr',
-        } as CSSProperties}>
-          {mode !== 'preview' && <div className={styles.sourcePane}>
-            <div className={styles.paneHeading}><span><CodeOutlined />Markdown 源码</span></div>
-            <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor content={content} project={project} change={change} select={select} cursor={setCursorLine} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
-              editor.current = instance;
-              if (!instance) return;
-              if (pendingEditorAction.current) { pendingEditorAction.current(instance); pendingEditorAction.current = null; }
-              else instance.restore();
-            }} /></Suspense></div>
-          </div>}
-          {mode !== 'preview' && <SplitHandle share={share} resize={setShare} />}
-          <div className={styles.previewPane}>
-            <MarkdownOutlineAnchor headings={headings} selected={selectedHeading} preview={preview} local={mode === 'editor'} go={goToHeading} />
-            {mode !== 'preview' && <div className={styles.paneHeading}>
-              <span><EditOutlined />{mode === 'editor' ? '局部渲染' : '实时预览'}</span><small>点击正文编辑</small>
+        <div className={styles.documentBody}>
+          <div className={styles.workspace} data-md-workspace="" data-mode={mode} style={{
+            '--md-source-share': share + 'fr', '--md-preview-share': (100 - share) + 'fr',
+          } as CSSProperties}>
+            {mode !== 'preview' && <div className={styles.sourcePane}
+              onWheelCapture={() => outline.beginScroll('source')} onTouchMoveCapture={() => outline.beginScroll('source')}
+              onPointerDownCapture={e => { if ((e.target as Element).closest('.scrollbar')) outline.beginScroll('source'); }}>
+              <div className={styles.paneHeading}><span><CodeOutlined />Markdown 源码</span></div>
+              <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor content={content} project={project} change={change} select={select} cursor={line => { setCursorLine(line); pointOutline('line', line); }} scroll={outline.sourceScroll} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
+                editor.current = instance;
+                if (!instance) return;
+                if (pendingEditorAction.current) { pendingEditorAction.current(instance); pendingEditorAction.current = null; }
+                else instance.restore();
+              }} /></Suspense></div>
             </div>}
-            <div ref={preview} className={styles.previewSurface} tabIndex={-1} onClick={e => {
-              if (!content && !(e.target as Element).closest('button,a,input,textarea,[contenteditable]')) {
-                preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus();
-              }
-            }}>
-              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} onHistory={step} cursorLine={mode === 'editor' ? cursorLine : undefined}
-                onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
+            {mode !== 'preview' && <SplitHandle share={share} resize={setShare} />}
+            <div className={styles.previewPane}>
+              {mode !== 'preview' && <div className={styles.paneHeading}>
+                <span><EditOutlined />{mode === 'editor' ? '局部渲染' : '实时预览'}</span><small>点击正文编辑</small>
+              </div>}
+              <div ref={preview} className={styles.previewSurface} tabIndex={-1}
+                onWheelCapture={() => outline.beginScroll('preview')} onTouchMoveCapture={() => outline.beginScroll('preview')}
+                onPointerDownCapture={e => {
+                  const field = (e.target as Element).closest<HTMLElement>('[data-source-start], [data-md-block-start]');
+                  if (field) pointOutline('offset', Number(field.dataset.sourceStart ?? field.dataset.mdBlockStart));
+                  else if (e.target === e.currentTarget) outline.beginScroll('preview');
+                }}
+                onClick={e => {
+                  if (!content && !(e.target as Element).closest('button,a,input,textarea,[contenteditable]')) {
+                    preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus();
+                  }
+                }}>
+                <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} onHistory={step} cursorLine={mode === 'editor' ? cursorLine : undefined}
+                  onSelectRange={selectPreview} onOutline={setHeadings} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
+              </div>
             </div>
           </div>
+          {outline.current && <MarkdownOutlineAnchor key={state.current.id} headings={headings} current={outline.current} go={goToHeading} />}
         </div>
         <footer className={styles.statusBar}>
           <span className={styles.status} data-dirty={dirty && (!!meta.id || !library.durable) || undefined} title={diskIssue || (meta.savedAt ? new Date(meta.savedAt).toLocaleString() : undefined)}>

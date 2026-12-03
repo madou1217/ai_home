@@ -7,7 +7,7 @@ interface Options {
   whole: boolean;
   change: (text: string) => void;
   history: (redo: boolean) => void;
-  select?: (start: number, end: number) => void;
+  select?: (start: number, end: number, focus?: number) => void;
 }
 
 export function usePreviewEditing(options: Options) {
@@ -156,12 +156,18 @@ export function usePreviewEditing(options: Options) {
       if (!copyAcrossImage(range, event.clipboardData)) event.clipboardData.setData('text/plain', range.toString());
       event.preventDefault(); apply(edit);
     }, listen);
-    document.addEventListener('selectionchange', () => {
-      if (composition) return;
+    const reportSelection = () => {
+      if (composition || document.activeElement !== root) return;
       const range = selection();
       const bounds = range && previewRange(root, latest.current.source, range);
-      if (bounds) latest.current.select?.(bounds.first.offset, bounds.last.offset);
-    }, listen);
+      if (bounds && range) {
+        const sel = document.getSelection();
+        const backwards = sel?.focusNode === range.startContainer && sel.focusOffset === range.startOffset;
+        latest.current.select?.(bounds.first.offset, bounds.last.offset, backwards ? bounds.first.offset : bounds.last.offset);
+      }
+    };
+    document.addEventListener('selectionchange', reportSelection, listen);
+    root.addEventListener('pointerup', reportSelection, listen);
     root.addEventListener('focus', () => {
       if (latest.current.source || selection()) return;
       const field = previewLeaves(root)[0];

@@ -53,6 +53,7 @@ interface Props {
   change: (text: string) => void;
   select: (start: number, end: number) => void;
   cursor: (line: number) => void;
+  scroll: (line: number) => void;
   selection: () => { start: number; end: number };
   undo: (redo: boolean) => string;
   ready: (editor: SourceEditor | null) => void;

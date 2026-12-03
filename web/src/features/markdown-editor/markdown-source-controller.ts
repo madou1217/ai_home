@@ -8,6 +8,7 @@ interface Callbacks {
   change: (text: string) => void;
   select: (start: number, end: number) => void;
   cursor: (line: number) => void;
+  scroll: (line: number) => void;
   selection: () => { start: number; end: number };
   undo: (redo: boolean) => string;
 }
@@ -75,15 +76,32 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
       sync(view.source, true);
     });
   });
+  function rawLine(pos: monaco.IPosition) {
+    const offset = model.getOffsetAt(pos);
+    return pos.lineNumber + view.images.reduce((count, image) =>
+      count + (image.at < offset ? image.hiddenLines : 0), 0);
+  }
+  const focus = editor.onDidFocusEditorText(() => {
+    const pos = editor.getPosition();
+    if (!updating && pos) callbacks().cursor(rawLine(pos));
+  });
+  const click = editor.onMouseUp(({ target }) => {
+    if (target.position && editor.hasTextFocus()) {
+      const pos = editor.getPosition();
+      if (pos) callbacks().cursor(rawLine(pos));
+    }
+  });
+  const scroll = editor.onDidScrollChange(event => {
+    const visible = event.scrollTopChanged && editor.getVisibleRanges()[0];
+    if (visible && !updating) callbacks().scroll(rawLine(visible.getStartPosition()));
+  });
   const cursor = editor.onDidChangeCursorSelection(({ selection }) => {
     if (updating || !editor.hasTextFocus()) return;
     const pos = selection.getPosition();
-    const offset = view.toRaw(model.getOffsetAt(pos));
     const start = model.getOffsetAt(selection.getStartPosition()), end = model.getOffsetAt(selection.getEndPosition());
     const selected = end === start + 1 && view.images.some(image => image.at === start) ? start : -1;
     if (selected !== selectedImage) { selectedImage = selected; decorate(); }
-    const hiddenLines = view.images.reduce((count, image) => count + (image.end <= offset ? image.hiddenLines : 0), 0);
-    callbacks().cursor(pos.lineNumber + hiddenLines);
+    callbacks().cursor(rawLine(pos));
     callbacks().select(view.toRaw(start), view.toRaw(end));
   });
   const dom = editor.getDomNode()!;
@@ -142,7 +160,7 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
         visibleLine -= Math.min(image.hiddenLines, visibleLine - at);
       }
       const pos = { lineNumber: visibleLine, column: 1 };
-      editor.focus(); editor.setPosition(pos); editor.revealPositionInCenter(pos);
+      editor.setPosition(pos); editor.revealPositionInCenter(pos);
     },
     offsetAt(x: number, y: number) {
       const pos = editor.getTargetAtClientPoint(x, y)?.position;
@@ -153,6 +171,6 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
       selectRaw(start, end);
       if (start) editor.revealPositionInCenterIfOutsideViewport(model.getPositionAt(view.toView(start)));
     },
-    dispose() { revision++; events.abort(); changed.dispose(); cursor.dispose(); decorations.clear(); },
+    dispose() { revision++; events.abort(); changed.dispose(); cursor.dispose(); scroll.dispose(); focus.dispose(); click.dispose(); decorations.clear(); },
   };
 }

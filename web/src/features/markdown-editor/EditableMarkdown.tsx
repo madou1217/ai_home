@@ -2,6 +2,7 @@ import { lazy, Suspense, memo, Children, createContext, useContext, useEffect, u
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { collectOutline, type MarkdownHeading } from './markdown-outline';
 import { remarkCallouts } from './markdown-callouts';
 import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
@@ -31,7 +32,8 @@ interface Props {
   onChange: (source: string) => void;
   onHistory: (redo: boolean) => void;
   cursorLine?: number;
-  onSelectRange?: (start: number, end: number) => void;
+  onOutline?: (headings: MarkdownHeading[]) => void;
+  onSelectRange?: (start: number, end: number, focus?: number) => void;
   documentPath?: string;
   resolveImage?: (src: string) => Promise<string>;
 }
@@ -284,7 +286,7 @@ const components: Components = {
   }
 };
 
-function EditableMarkdown({ source, onChange, onHistory, cursorLine, onSelectRange, documentPath, resolveImage }: Props) {
+function EditableMarkdown({ source, onChange, onHistory, cursorLine, onOutline, onSelectRange, documentPath, resolveImage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const active = useRef<Editing | null>(null);
   const [, refresh] = useState(0);
@@ -296,8 +298,9 @@ function EditableMarkdown({ source, onChange, onHistory, cursorLine, onSelectRan
   const renderSource = ownsSource ? session.source : source;
   const renderLine = ownsSource ? session.cursorLine : cursorLine;
   const plugins = useMemo(() => [editableProjection(renderSource, renderLine)], [renderSource, renderLine]);
-  const input = useMemo(() => compactPreviewImages(renderSource), [renderSource]);
-  const remarkPlugins = useMemo(() => input.plugin ? [input.plugin, ...markdownPlugins] : markdownPlugins, [input]);
+  const input = useMemo(() => ({ ...compactPreviewImages(renderSource), outline: collectOutline() }), [renderSource]);
+  const remarkPlugins = useMemo(() => [...(input.plugin ? [input.plugin] : []), ...markdownPlugins, input.outline.plugin], [input]);
+  useLayoutEffect(() => { if (input.outline.headings) onOutline?.(input.outline.headings); }, [input, onOutline]);
   const { revision, apply } = usePreviewEditing({ host, source, whole: cursorLine === undefined, change: onChange, history: onHistory, select: onSelectRange });
   const view = useMemo(() => <ReactMarkdown key={revision} remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{input.text}</ReactMarkdown>, [input, remarkPlugins, plugins, revision]);
   useLayoutEffect(() => {

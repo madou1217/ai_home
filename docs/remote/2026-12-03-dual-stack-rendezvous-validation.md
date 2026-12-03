@@ -52,7 +52,7 @@ Mac mini 到 MacBook 的私网地址不在同一子网，直接 TCP 探测超时
 - 通过 AWS IMDS 取得实例与安全组 ID，再用实例角色 + Boto3 `DescribeSecurityGroups` 完成只读检查。安全组 `sg-015eb6d7f7274f60e` 当前仅允许 TCP 22 入站（`0.0.0.0/0`），没有 TCP/UDP 3478；出站 IPv4 全允许。
 - 对 TCP+UDP 3478、来源仅限两台设备当前公网 IPv4 `/32` 的 `AuthorizeSecurityGroupIngress(DryRun=True)` 检查返回 `UnauthorizedOperation`；当前 EC2 实例角色没有 `ec2:AuthorizeSecurityGroupIngress` 权限。没有更改安全组、系统防火墙或生产服务。
 - 当前运行的 AWS `aih-server` 来自 `1.0.17-rc.1-linux-arm64-22f290d0` 制品目录，启动参数为 `--host 127.0.0.1`；进程环境没有任何 `AIH_NETWORK_FABRIC_*` 变量，Fabric/P2P 未启用。9527/9528 仅监听 loopback。
-- 此前临时公网监听探针被执行安全检查拒绝；没有绕过限制重试。
+- 此前临时公网监听探针被执行安全检查拒绝；没有绕过限制重试。安全组只允许 TCP 22 入站（`0.0.0.0/0`），TCP/UDP 3478 均无规则。
 - 下一步需要已有且获准的公网协调器，或由有权限的 AWS 管理角色明确授权临时协调器端口（建议 TCP+UDP 3478，并将来源限制为两台设备当前公网出口 `/32`）。当前实例角色不能执行安全组变更；授权与规则确认前不启动公网监听。
 
 ## 独立 UDP 探针（不是 AIH 原生 P2P）
@@ -76,7 +76,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/aihserver-arm64.test ./
 
 ## 证据日志与 SHA-256
 
-Mac mini 本地忽略目录：.test-artifacts/p2p-pr19-current-main-20261203/
+Mac mini 本地忽略目录：旧日志 `.test-artifacts/p2p-pr19-current-main-20261203/`；本轮日志与二进制 `.test-artifacts/p2p-pr19-current-main-20261204/`。
 
 | 证据 | SHA-256 |
 |---|---|
@@ -88,9 +88,18 @@ Mac mini 本地忽略目录：.test-artifacts/p2p-pr19-current-main-20261203/
 | book-amd64-tests.log | f3d117b8e785220ab06d232b8b148c4ef5f3b5a558e62d43a334a9148ecbc1e3 |
 | aws-arm64-tests.log | 547d10780301a096aad74ee3319a9c5cf173f8c15a1f257e021b2c683d1ac761 |
 | networkfabric-linux-amd64.test | aff3db50703a7a211d5857270426ed810eee3c0ef09045d35fba763cbeba9452 |
-| aihserver-linux-amd64.test | 7b22e96159536d0eb9dca1b1c8f6b3ee3603c414dcd0172eb5b0c870c999010d |
+| aihserver-linux-amd64.test（main 同步后） | 00c49134a33cd3c41cd55dcc189b5100bd742e475e159d7de8dfa1433a8edff5 |
 | networkfabric-linux-arm64.test | c1b103a2c0b8b93ca2b9c79e10b0cbe44f5048e00516a5f3f218aa3295c773d5 |
-| aihserver-linux-arm64.test | 198e6c92a46b5efbc4b89fe26ade3761a254b14e669c10e741b9d73031cabb8d |
+| aihserver-linux-arm64.test（main 同步后） | 69f9c4a154efcc8a448143d222dd19a1169704dbdecc05de4f5d60631305441d |
+| rendezvous_integration_test.go | c42324f731296435fab4132ded028a702b618fdfb5ab67ba1a0b549aa2357ec1 |
+| mac-rendezvous-integration-race.log（3 轮） | 0e43baa382cb9bd831298da470151c60fdf4c093a18c7940b0ce1230f435df66 |
+| mac-networkfabric-full.log | aa189a8b2db42abf064966e153de053c89782fec38a47248f87af8b1c0d0b64d |
+| book-rendezvous-integration.log（3 轮） | ef841b1f0011bd33d67c5aeef193aae40afda22c89c2f98ab9a5b3b6dfc8cbb0 |
+| aws-rendezvous-integration.log（3 轮） | 7422f4e5d72e2e2afc105efc7f50094c9baec2992b9e404002651efa9b157382 |
+| mac-tests-after-integration.log | 9499c72efcd3e8269b87bd67a35b6e75d3719b1eeedca6e8af31ddb8e146c84f |
+| mac-vet-after-integration.log | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| networkfabric-rendezvous-linux-amd64.test | c290bfba0b0a071930a5c791f63d2f2edbba3bb8dd701a94da0811cf8506a1ec |
+| networkfabric-rendezvous-linux-arm64.test | e5f27fdc26f24230b02887038d59fba2f6cc3e3bc6c11954b7004bb115c8128e |
 
 ## 2026-12-04：Rendezvous / QUIC 完整集成回归
 

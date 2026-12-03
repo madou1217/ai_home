@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api';
-import { DownloadOutlined, FileAddOutlined, FolderOpenOutlined, SaveOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  ExportOutlined,
+  FileAddOutlined,
+  FolderOpenOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  SaveOutlined
+} from '@ant-design/icons';
 import { Button, Segmented, Space, message } from 'antd';
 import MessageMarkdown from '@/components/chat/MessageMarkdown';
 import MermaidBlock from '@/components/chat/MermaidBlock';
@@ -341,6 +349,8 @@ export default function MarkdownEditorPanel() {
   const [pathLoading, setPathLoading] = useState(false);
   const [pathError, setPathError] = useState<FileRequestError | null>(null);
   const [pathTrusting, setPathTrusting] = useState<FileTrustScope | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<() => void>(() => {});
 
@@ -364,6 +374,14 @@ export default function MarkdownEditorPanel() {
   useEffect(() => {
     saveRef.current = saveDraft;
   }, [saveDraft]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(document.fullscreenElement === panelRef.current);
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
 
   const handleMount: OnMount = (editor, monacoInstance) => {
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => saveRef.current());
@@ -439,13 +457,50 @@ export default function MarkdownEditorPanel() {
     URL.revokeObjectURL(url);
   };
 
+  const toggleFullscreen = async () => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    try {
+      if (document.fullscreenElement === panel) {
+        await document.exitFullscreen();
+      } else {
+        await panel.requestFullscreen();
+      }
+    } catch {
+      message.warning('当前浏览器不允许全屏编辑');
+    }
+  };
+
+  const openNewWindow = () => {
+    try {
+      const savedAt = new Date().toISOString();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ content, fileName, savedAt } satisfies DraftRecord));
+      setLastSavedAt(savedAt);
+      setDirty(false);
+    } catch {
+      message.error('无法为新窗口准备当前草稿');
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('panel', 'markdown-editor');
+    const opened = window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    if (!opened) message.warning('新窗口被浏览器拦截，请允许此页面打开新窗口');
+  };
+
   const headerActions = (
     <PageHeaderActions
       actions={[
         { key: 'new', label: '新建', icon: <FileAddOutlined />, onClick: createNew },
         { key: 'open', label: '打开', icon: <FolderOpenOutlined />, onClick: () => fileInputRef.current?.click() },
         { key: 'save', label: '保存草稿', icon: <SaveOutlined />, primary: true, onClick: saveDraft },
-        { key: 'export', label: '导出 Markdown', icon: <DownloadOutlined />, onClick: exportFile }
+        { key: 'export', label: '导出 Markdown', icon: <DownloadOutlined />, onClick: exportFile },
+        {
+          key: 'fullscreen',
+          label: isFullscreen ? '退出全屏' : '全屏编辑',
+          icon: isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />,
+          onClick: () => void toggleFullscreen()
+        },
+        { key: 'new-window', label: '新窗口打开', icon: <ExportOutlined />, onClick: openNewWindow }
       ]}
     />
   );
@@ -454,7 +509,7 @@ export default function MarkdownEditorPanel() {
   const savedLabel = lastSavedAt ? `上次保存 ${new Date(lastSavedAt).toLocaleTimeString()}` : '尚未保存本地草稿';
 
   return (
-    <section className={styles.panel} aria-label="Markdown 编辑器插件">
+    <section ref={panelRef} className={styles.panel} aria-label="Markdown 编辑器插件">
       <div className={styles.toolbar}>
         <div className={styles.toolbarIdentity}>
           <span className="hud-led hud-led--info" aria-hidden="true" />
@@ -561,8 +616,8 @@ export default function MarkdownEditorPanel() {
 
         {mode === 'split' ? (
           <div className={`${styles.surface} ${styles.previewSurface}`}>
-            <div className={styles.surfaceHeader}><span>实时渲染预览</span><span>GFM · Mermaid</span></div>
-            <MarkdownPreview source={content} />
+            <div className={styles.surfaceHeader}><span>实时渲染预览</span><span>点击正文直接编辑 · GFM · Mermaid</span></div>
+            <EditablePreviewDocument source={content} onChange={changeContent} />
           </div>
         ) : null}
 

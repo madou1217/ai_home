@@ -6,7 +6,7 @@ import 'antd/dist/reset.css';
 import '@/styles/design-tokens.css';
 import MarkdownEditorPanel from '@/features/markdown-editor/MarkdownEditorPanel';
 import { desktopMarkdown } from '../../markdown-desktop/bridge';
-import { openLauncher, services } from './services';
+import { launcher, services } from './services';
 import './window.css';
 
 Object.assign(self, { MonacoEnvironment: { getWorker: () => new EditorWorker() } });
@@ -20,7 +20,7 @@ function Desktop() {
   }, []);
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
   return <ConfigProvider theme={{ algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm }}>
-    <MarkdownEditorPanel desktop={desktopMarkdown} services={desktopMarkdown && services} openLauncher={desktopMarkdown && openLauncher} />
+    <MarkdownEditorPanel desktop={desktopMarkdown} services={desktopMarkdown && services} launcher={desktopMarkdown && launcher} />
   </ConfigProvider>;
 }
 createRoot(document.getElementById('root')!).render(<Desktop />);

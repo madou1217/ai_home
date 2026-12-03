@@ -3,7 +3,8 @@ import { DownloadOutlined, ExportOutlined, FileAddOutlined, FolderOpenOutlined, 
 import { Button, Segmented, message } from 'antd';
 import PageHeaderActions from '@/components/ui/PageHeaderActions';
 import { fsAPI, parseFileRequestError, type FileRequestError, type FileTrustScope } from '@/services/api';
-import { fetchAuthorizedWebUiResource } from '@/services/webui-auth-transport';
+import MarkdownLauncher from './MarkdownLauncher';
+import type { MarkdownLauncherServices } from './markdown-launcher';
 import type { desktopMarkdown, DesktopMarkdownDocument } from '../../../../markdown-desktop/bridge';
 import EditableMarkdown from './EditableMarkdown';
 import MarkdownSourceEditor, { type SourceEditor } from './MarkdownSourceEditor';
@@ -17,7 +18,7 @@ import styles from './MarkdownEditorPanel.module.css';
 interface Props {
   desktop?: typeof desktopMarkdown;
   services?: MarkdownToolServices;
-  openLauncher?: () => Promise<void>;
+  launcher?: MarkdownLauncherServices;
 }
 function download(content: string, name: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
@@ -28,10 +29,6 @@ function download(content: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function explain(error: unknown) { message.error(error instanceof Error ? error.message : String(error)); }
-async function showWebLauncher() {
-  const res = await fetchAuthorizedWebUiResource('/v1/management/launcher/show', { method: 'POST' });
-  if (!res.ok) throw new Error('当前 AIH 服务无法打开启动器（HTTP ' + res.status + '）');
-}
 const formats = [
   ['标题', '## ', '标题', ''], ['粗体', '**', '文字', '**'], ['斜体', '*', '文字', '*'],
   ['删除线', '~~', '文字', '~~'], ['引用', '> ', '引用', ''], ['无序列表', '- ', '条目', ''],
@@ -40,7 +37,7 @@ const formats = [
   ['表格', '| ', '列名', ' |\n| --- |\n| 内容 |']
 ];
 
-export default function MarkdownEditorPanel({ desktop, services, openLauncher = showWebLauncher }: Props) {
+export default function MarkdownEditorPanel({ desktop, services, launcher }: Props) {
   const { state, content, selection, select, change, reset, step } = useMarkdownBuffer();
   const [meta, setMeta] = useState({ name: emptyDraft.fileName, path: '', id: '', savedAt: '' });
   const [baseline, setBaseline] = useState({ text: '', name: emptyDraft.fileName, inherited: false });
@@ -274,7 +271,7 @@ export default function MarkdownEditorPanel({ desktop, services, openLauncher = 
         <option value="">大纲</option>{headings.map((h) => <option key={h.line} value={h.line}>{'　'.repeat(h.depth - 1) + h.title}</option>)}
       </select>}
       <MarkdownTools selectedText={content.slice(selection.start, selection.end)} onInsert={(text) => capture()(text)} captureInsertion={capture} services={services} />
-      <button type="button" onClick={() => void openLauncher().catch(explain)}>启动器</button>
+      <MarkdownLauncher services={launcher} />
     </div>
     <div className={[styles.workspace, mode === 'preview' ? styles.workspacePreview : styles.workspaceSplit].join(' ')}>
       {mode !== 'preview' && <div className={styles.surface}>

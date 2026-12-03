@@ -36,6 +36,8 @@ fn main() {
             integrations::clipboard_image,
             integrations::translation_options,
             integrations::translate_selection,
+            integrations::launcher_apps,
+            integrations::launcher_open,
             integrations::open_companion
         ])
         .setup(|app| {

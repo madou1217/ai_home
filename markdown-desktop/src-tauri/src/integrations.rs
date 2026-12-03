@@ -329,6 +329,36 @@ pub async fn translate_selection(
 }
 
 #[tauri::command]
+pub async fn launcher_apps(window: WebviewWindow, q: String) -> Result<Value, String> {
+    let response = read_json(
+        LocalService::new(&window)?
+            .request(Method::GET, "/v1/management/launcher/apps")
+            .query(&[("q", q.as_str()), ("limit", "40")]),
+    )
+    .await?;
+    let items = response["apps"].as_array().ok_or("启动器未返回应用目录")?;
+    Ok(Value::Array(
+        items
+            .iter()
+            .filter_map(|app| {
+                Some(json!({"id": app["id"].as_str()?, "name": app["name"].as_str()?}))
+            })
+            .collect(),
+    ))
+}
+
+#[tauri::command]
+pub async fn launcher_open(window: WebviewWindow, id: String) -> Result<(), String> {
+    send(
+        LocalService::new(&window)?
+            .request(Method::POST, "/v1/management/launcher/open")
+            .json(&json!({"id": id})),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn open_companion(window: WebviewWindow, target: String) -> Result<(), String> {
     match target.as_str() {
         "launcher" => {

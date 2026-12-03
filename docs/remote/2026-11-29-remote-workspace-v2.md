@@ -1,17 +1,17 @@
 # AIH Remote Workspace V2 — native remote development
 
-Date: 2026-11-29 (rolling implementation record; latest update 2026-12-01)
-Status: phases 1–2 read plane live-verified. Phase 3 durable mutation journal
-and experimental writable FUSE, phase 4 native watch and bounded verified-read
-cache, and phase 5 structured Mac execution are implemented; the documented
-Mac + AWS evidence remains historical acceptance evidence, not a current release
-sign-off. Managed per-mount leases and authenticated reconnect/recovery are now
-implemented in code, including root-identity revalidation and connector-session
-fencing. Latest lease/reconnect changes have not been tested or built by operator
-instruction. Native AGY direct file-read acceptance remains unproven; end-to-end
-AGY write/terminal acceptance, Ubuntu Desktop guest validation, integrated
-regression, 48-hour soak, comparative latency benchmark and production activation
-remain gated.
+Date: 2026-11-29 (rolling implementation record; latest update 2026-12-03)
+
+Status: phases 1–2 read plane and FUSE core are live-verified. Phase 3 mutation journal and experimental writable FUSE, phase 4 native watch/invalidation, and phase 5 structured Mac execution have implementation and partial real-machine evidence.
+
+**2026-12-03 status correction:**
+- A real AWS ARM64 + Mac APFS scratch-workspace AGY run using the advertised `gemini-4-hydrogen` model completed a Mac-only marker read, exact file edit independently checked by the Mac authority, a Mac-side `uname -s` command returning `Darwin`, and native `end_turn`. This closes that exact isolated AGY read/edit/command scenario; it does not prove all AGY models, every native tool path, production deployment, or all Harness adapters.
+- Managed mount retirement passed a live AWS/Mac run: three distinct leases were opened and explicitly closed; each retired lease was subsequently rejected. This verifies normal retirement, not every ambiguous-open, transport-loss, or crash boundary.
+- Codex native protocol admission passed against a Mac-backed FUSE mount, but the test used an empty unauthenticated profile. It is protocol admission only, not authenticated Codex inference or Codex-directed file mutation.
+
+Still open: production-safe concurrent namespace mutation against arbitrary local writers; full editor atomic-save/POSIX/NTFS semantics and audited ambiguous-write reconciliation; complete native event semantics (including Linux inotify consumer behavior); strict OS-level execution isolation; full Windows/WSL2 and Ubuntu Desktop Remote Workspace runtime acceptance; all-provider/all-Harness real tool loops; whole-system fault recovery; integrated regression; 24/48-hour soak; same-workload VS Code Remote SSH performance comparison; independent security review and production activation.
+
+No Mirror, full-tree replica, or background rsync is the intended architecture. A bounded verified-read cache is not a replica. Treat every PASS as limited to its named platform, model, code baseline and fixture. This rolling engineering record is not by itself a production release sign-off.
 
 ## Invariants
 

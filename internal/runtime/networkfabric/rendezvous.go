@@ -193,6 +193,9 @@ func readRendezvousEndpoints(r io.Reader, family netip.Addr) (netip.AddrPort, ne
 		if _, err := io.ReadFull(r, b[:]); err != nil {
 			return own, peer, err
 		}
+		if string(b[:4]) == "AIHR" {
+			return own, peer, network.ErrEvidence
+		}
 		var a, p [4]byte
 		copy(a[:], b[:4])
 		copy(p[:], b[6:10])

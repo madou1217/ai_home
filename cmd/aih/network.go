@@ -39,10 +39,10 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
-  rendezvous-serve <literal-ip:port> [--allow-non-loopback]
-  rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ip>
-  path-add-rendezvous <path-id> <target-node> <coordinator-ip:port>
-  probe-rendezvous <path-id> <coordinator-node> <local-ip>
+  rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
+  rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ipv4-or-ipv6>
+  path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port>
+  probe-rendezvous <path-id> <coordinator-node> <local-ipv4-or-ipv6>
   quic-listen <literal-ip:port> [--allow-non-loopback]
   path-add-quic <path-id> <node-id> <literal-ip:port>
   probe-quic <path-id>
@@ -300,6 +300,11 @@ Never copy an identity database to another device.`)
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
 			return n.ErrPath
+		}
+		if args[0] == "path-add-rendezvous" {
+			if err := nf.ValidateRendezvousIP(addr.Addr()); err != nil {
+				return err
+			}
 		}
 		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
 		if args[0] == "path-add-rendezvous" {

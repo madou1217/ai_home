@@ -3,7 +3,7 @@
 R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于防止遗漏。未在本轮复验的状态沿用 2026-12-03 V1 历史证据，不代表最新全量回归。
 状态：闭环=限定范围已合并并验收；局部=部分证据；待验=仍需验收；待开发=功能缺失；阻塞=外部条件；复核=证据不足。每轮更新变更项，其他项保留。
 
-来源： [V1 原始记录（固定提交）](https://github.com/madou1217/ai_home/blob/48430d56c657b7a25a43a5b6fb2926e41c3c69b9/docs/architecture/remote-network-master-closure-ledger.md) · [原始需求 R01–R18](requirements-audit-2026-12-03.md)。 · [12-04 Tailscale Overlay AIH Fabric 双栈验收](./2026-12-04-tailscale-overlay-aihfabric-validation.md)。
+来源： [V1 原始记录（固定提交）](https://github.com/madou1217/ai_home/blob/48430d56c657b7a25a43a5b6fb2926e41c3c69b9/docs/architecture/remote-network-master-closure-ledger.md) · [原始需求 R01–R18](requirements-audit-2026-12-03.md) · [12-04 Tailscale Overlay AIH Fabric 双栈验收](./2026-12-04-tailscale-overlay-aihfabric-validation.md)。
 
 ## A — SSH
 
@@ -156,4 +156,4 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | K02 | R18 | 前端全仓 ESLint/tsc 技术债 | 待验 | PR12 基线828 errors，增量 gate 通过不等于全量 lint clean；最新错误数需复核 |
 | K03 | R01–R18 | 统一总台账与证据 | 局部 | R01–R18 主线 + 本表完整 98 个历史实施编号；后续持续核对原始计划 |
 | K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 12-04 清理 6 个已合并且 clean 的历史 worktree、2 个失效 worktree 注册和本轮临时测试文件；保留 dirty、未合并及其他 Agent 工作树，不擅自删除 |
-| K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |\n
+| K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |

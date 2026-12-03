@@ -14,14 +14,13 @@ import (
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
-	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
 
 // The offline administrative CLI owns the installation lease exclusively.
 // Stop probe-listen before changing its trust; no remote management API exists.
-func runNetwork(ctx context.Context, args []string, r commandRuntime) error {
+func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr error) {
 	if len(args) > 0 && args[0] == "clipboard-e2ee" {
 		return runNetworkClipboardE2EE(ctx, args[1:], r)
 	}
@@ -133,11 +132,15 @@ Never copy an identity database to another device.`)
 	if err != nil {
 		return err
 	}
-	store, err := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+	store, err := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() {
+		if e := store.Close(); e != nil {
+			retErr = errors.Join(retErr, e)
+		}
+	}()
 	m, err := nf.New(ctx, store)
 	if err != nil {
 		return err

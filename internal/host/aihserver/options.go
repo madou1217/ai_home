@@ -47,6 +47,7 @@ var (
 type Options struct {
 	// Experimental Fabric is opt-in; the zero value creates no identity or listener.
 	EnableNetworkFabric               bool
+	NetworkFabricWitnessDirectory     *string
 	NetworkFabricProbeListen          string
 	NetworkFabricClipboardListen      string
 	NetworkFabricDiscoveryInterface   string

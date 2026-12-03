@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 430" role="img" aria-labelledby="title desc">
+<title id="title">独立见证防回退流程（示意）</title><desc id="desc">启动前核对独立见证和数据库，匹配才登记运行中并打开数据库，正常关闭后更新见证，异常退出后拒绝再次启动。</desc>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#52667f"/></marker></defs>
+<rect width="640" height="430" rx="12" fill="#f6f8fb"/>
+<g font-family="system-ui,PingFang SC,Microsoft YaHei,sans-serif" fill="#1e293b" text-anchor="middle">
+<text x="320" y="31" font-size="20" font-weight="700">独立见证 · 启动门禁示意</text>
+<rect x="120" y="48" width="400" height="58" rx="8" fill="white" stroke="#91a5bd"/>
+<text x="320" y="71" font-size="17" font-weight="700">① 核对数据库和独立见证</text><text x="320" y="92" font-size="14">可信见证与启动配置不随备份回退</text>
+<path d="M320 106v33" stroke="#52667f" stroke-width="2" marker-end="url(#a)"/>
+<rect x="120" y="143" width="400" height="62" rx="8" fill="#e9eff7" stroke="#91a5bd"/>
+<text x="320" y="167" font-size="17" font-weight="700">② 匹配：登记 running，再打开数据库</text><text x="320" y="189" font-size="14">不匹配 / 缺失 / 上次未收尾：拒绝启动</text>
+<path d="M320 205v30" stroke="#52667f" stroke-width="2" marker-end="url(#a)"/>
+<rect x="185" y="239" width="270" height="45" rx="8" fill="white" stroke="#91a5bd"/>
+<text x="320" y="267" font-size="17" font-weight="700">③ 正常运行</text>
+<path d="M320 284v17H162v22M320 301H478v22" stroke="#52667f" fill="none" stroke-width="2" marker-end="url(#a)"/>
+<rect x="24" y="327" width="276" height="68" rx="8" fill="#e7f0e9" stroke="#78947d"/><rect x="340" y="327" width="276" height="68" rx="8" fill="#f5e9e7" stroke="#b88d88"/>
+<text x="162" y="351" font-size="17" font-weight="700">正常关闭</text><text x="162" y="375" font-size="14">更新指纹 · clean</text>
+<text x="478" y="351" font-size="17" font-weight="700">异常中断</text><text x="478" y="375" font-size="14">保留 running · 阻止再次启动</text>
+<text x="320" y="416" font-size="12" fill="#526174">实验功能：拒绝可疑启动，不自动修复数据库</text>
+</g></svg>

@@ -79,3 +79,9 @@ aih network clipboard-e2ee capacity-prune-expired
 见 [新手操作步骤](../remote/clipboard-e2ee-guide.md#5-备份恢复前先核对指纹)。正常停止后，在私有原安装运行 `backup-checkpoint`，将最新可信digest独立保管；在隔离恢复候选运行 `backup-verify <可信digest>`。固定哈希identity.db及可选clipboard-mailbox.db（含存在性），每文件最多1 GiB，无任何SQLite sidecar才允许，使用原排他租约，不打开或迁移数据库。Unix需当前owner、单链接、无额外ACL；Windows沿用私有DACL并可能创建owner.lock。不得删除sidecar以获得匹配。只检查SQLite文件头与精确字节，不保证数据库语义有效、Windows DPAPI可迁移、指纹最新或运行安全。外部指纹与备份一同回退会失去保护；verify不安装、不恢复、不启动。不能对同一身份的两个副本同时运行。
 
 后续安全轮换必须先落实独立、不可随DB回退的可信见证：绑定安装身份与所有安全相关状态，定义状态提交/见证持久化的崩溃恢复和歧义拒绝，再将校验纳入启动门禁。历史归档须保持旧ID/世代/游标拒绝能力，验证跨归档查重和容量耗尽；无证明前不得删除永久防重放历史。需要真实旧备份、见证不可用、共同回退和中途崩溃负向验收。此为待实现门禁，非现有能力。
+
+## 独立见证启动门禁（实验）
+
+操作见 [新手指南](../remote/clipboard-e2ee-guide.md#6-自动拒绝旧数据库实验门禁)。独立保管 `AIH_NETWORK_WITNESS_DIR` 启动配置与外部私有见证目录；目录路径不同并不证明独立故障域。一次性 witness-init 使用可信离线digest，创建 sibling policy 和外部 witness.db；不允许覆盖既有登记。Store.Open 在排他租约下校验clean精确指纹，外部SQLite FULL事务先写running，再打开本机数据库；正常释放全部store连接后，在同一租约内更新指纹和clean。失败不自动重建见证。强制配置缺失policy/路径不符拒绝，不回退旧无保护模式；未登记且未指定配置的旧安装仍允许原行为。
+
+witness-status只显示离线记录，不代表实际数据库已通过比对。running状态禁止自动恢复，不能删除policy、重建见证或重新登记绕过。保护范围限同一安装路径、遵守租约的进程和独立保留且未回退的配置/见证；不保护共同回退、同权限恶意写入、挂载别名迁移、整机断电或所有文件系统的持久性。Windows未承诺目录项断电持久化；每个数据库精确hash仍有1GiB上限。没有自动灾难恢复或安全历史归档，生产发布门禁保留。

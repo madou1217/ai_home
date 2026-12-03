@@ -113,4 +113,26 @@ aih network clipboard-e2ee capacity-prune-expired
    aih network clipboard-e2ee backup-verify <可信digest>
    ```
 
-**match:true** 仅表示所覆盖的数据库文件字节及存在性相同，不能验证 SQLite 完整性。若不匹配、存在 SQLite 日志或权限不安全，停止恢复并联系管理员；不要删除日志、重建指纹来绕过拒绝。即使匹配，也不能直接批准启动旧备份。自动防回退、历史安全轮换及正式灾难恢复仍未完成。
+**match:true** 仅表示所覆盖的数据库文件字节及存在性相同，不能验证 SQLite 完整性。若不匹配、存在 SQLite 日志或权限不安全，停止恢复并联系管理员；不要删除日志、重建指纹来绕过拒绝。即使匹配，也不能直接批准启动旧备份。下一节介绍可选的实验性启动校验；历史安全轮换及正式灾难恢复仍未完成。
+
+## 6. 自动拒绝旧数据库（实验门禁）
+
+![独立见证启动检查流程](../assets/clipboard-e2ee/witness.svg)
+
+管理员先停止所有 Fabric 进程。为每个安装准备一个**独立的私有见证目录**：不得位于 AIH_HOME_DIR 内，也不得与数据库一起恢复旧备份。
+
+```text
+aih network clipboard-e2ee backup-checkpoint
+aih network clipboard-e2ee witness-init <见证目录绝对路径> <核对过的digest>
+aih network clipboard-e2ee witness-status
+```
+
+在独立保管的启动配置中设置 `AIH_NETWORK_WITNESS_DIR`，值为该见证目录。Mac/Linux 终端使用 `export AIH_NETWORK_WITNESS_DIR="/绝对路径"`；Windows PowerShell 使用 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\绝对路径'`。每次运行 CLI 或启用 Fabric 的服务端都必须带上这项配置；不能随旧安装目录一起回退。
+
+| 离线状态 | 如何处理 |
+|---|---|
+| clean | 可尝试正常启动；仍须通过实际指纹比对 |
+| running | 上次未正常收尾；停止并联系管理员 |
+| disabled / 查询失败 | 未登记或保护不可用；不要启动受保护安装 |
+
+正常退出后会更新见证；旧数据库或缺失见证会拒绝启动。**不要删除保护目录或重新登记来绕过拒绝。** 这是实验性的拒绝门禁，不是崩溃自动恢复；同时回退见证和启动配置、恶意本机写入、断电持久化等仍不在已验收范围。见证状态本身也不是数据库完整性检查。

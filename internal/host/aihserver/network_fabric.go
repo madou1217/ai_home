@@ -108,7 +108,14 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 			l.Close()
 		}
 	}()
-	store, err := networkidentity.Open(ctx, filepath.Join(options.AIHomeDir, "network-fabric"))
+	var store *networkidentity.Store
+	var err error
+	root := filepath.Join(options.AIHomeDir, "network-fabric")
+	if options.NetworkFabricWitnessDirectory != nil {
+		store, err = networkidentity.OpenWithRequiredWitness(ctx, root, *options.NetworkFabricWitnessDirectory)
+	} else {
+		store, err = networkidentity.Open(ctx, root)
+	}
 	if err != nil {
 		return nil, err
 	}

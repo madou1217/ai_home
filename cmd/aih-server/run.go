@@ -151,6 +151,10 @@ func run(
 	go outboundproxy.Watch(ctx, proxyPool, config.aiHomeDir, config.proxyURL, 0)
 	desktopOwner, _ := runtime.lookupEnv("AIH_DESKTOP_TRANSLATION_OWNER")
 	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
+	var witnessDirectory *string
+	if path, found := runtime.lookupEnv("AIH_NETWORK_WITNESS_DIR"); found {
+		witnessDirectory = &path
+	}
 	fabricListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_PROBE_LISTEN")
 	fabricClipboardListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN")
 	fabricDiscoveryInterface, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE")
@@ -169,6 +173,7 @@ func run(
 	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	server, err := aihserver.New(ctx, aihserver.Options{
 		EnableNetworkFabric:               fabricEnabled == "1",
+		NetworkFabricWitnessDirectory:     witnessDirectory,
 		NetworkFabricP2PEnabled:           p2pEnabled == "1",
 		NetworkFabricP2PBindIP:            p2pBindIP,
 		NetworkFabricQUICListen:           quicListen,

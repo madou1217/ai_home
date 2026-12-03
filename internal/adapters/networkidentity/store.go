@@ -23,6 +23,7 @@ import (
 
 type Store struct {
 	root           string
+	witness        *witnessOwner
 	mailbox        *sql.DB
 	db             *sql.DB
 	readers        *sql.DB
@@ -169,6 +170,14 @@ type trustQuerier interface {
 
 // Open requires a private installation directory and exclusive ownership.
 func Open(ctx context.Context, root string) (*Store, error) {
+	return openStore(ctx, root, nil)
+}
+
+// OpenWithRequiredWitness refuses missing or mismatched enrollment.
+func OpenWithRequiredWitness(ctx context.Context, root, path string) (*Store, error) {
+	return openStore(ctx, root, &path)
+}
+func openStore(ctx context.Context, root string, required *string) (result *Store, retErr error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
@@ -189,7 +198,20 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	keep := false
 	defer func() {
 		if !keep {
-			lease.Close()
+			retErr = errors.Join(retErr, lease.Close())
+		}
+	}()
+	witness, err := beginGuardedOpen(ctx, root, info, lease, required)
+	if err != nil {
+		return nil, err
+	}
+	cleanupOK := true
+	defer func() {
+		if !keep && witness != nil {
+			if cleanupOK {
+				retErr = errors.Join(retErr, witness.abortOpen(root, lease))
+			}
+			retErr = errors.Join(retErr, witness.close())
 		}
 	}()
 	path := filepath.Join(root, "identity.db")
@@ -228,21 +250,25 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if !keep {
+			if e := db.Close(); e != nil {
+				cleanupOK = false
+				retErr = errors.Join(retErr, e)
+			}
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	if _, err = db.ExecContext(ctx, schema); err != nil {
-		db.Close()
 		return nil, err
 	}
 	if err = migratePathVersions(ctx, db); err != nil {
-		db.Close()
 		return nil, err
 	}
 	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
-		db.Close()
 		return nil, err
 	}
 	if err = migrateClipboardOutboxRevision(ctx, db); err != nil {
-		db.Close()
 		return nil, err
 	}
 	// A bounded read-only pool avoids head-of-line blocking behind a
@@ -253,18 +279,23 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	u.RawQuery = q.Encode()
 	readers, err := sql.Open("sqlite", u.String())
 	if err != nil {
-		db.Close()
 		return nil, err
 	}
+	defer func() {
+		if !keep {
+			if e := readers.Close(); e != nil {
+				cleanupOK = false
+				retErr = errors.Join(retErr, e)
+			}
+		}
+	}()
 	readers.SetMaxOpenConns(4)
 	readers.SetMaxIdleConns(4)
 	if err = readers.PingContext(ctx); err != nil {
-		readers.Close()
-		db.Close()
 		return nil, err
 	}
 	keep = true
-	return &Store{root: root, db: db, readers: readers, lease: lease}, nil
+	return &Store{root: root, db: db, readers: readers, lease: lease, witness: witness}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -292,7 +323,14 @@ func (s *Store) Close() error {
 	if s.mailbox != nil {
 		e = s.mailbox.Close()
 	}
-	return errors.Join(e, s.readers.Close(), s.db.Close(), s.lease.Close())
+	e = errors.Join(e, s.readers.Close(), s.db.Close())
+	if s.witness != nil {
+		if e == nil {
+			e = s.witness.finish(s.root, s.lease)
+		}
+		e = errors.Join(e, s.witness.close())
+	}
+	return errors.Join(e, s.lease.Close())
 }
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.

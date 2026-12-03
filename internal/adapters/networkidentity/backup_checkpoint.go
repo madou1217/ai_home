@@ -49,6 +49,21 @@ func ExactBackupCheckpoint(ctx context.Context, root string) (result wire.Backup
 		return result, e
 	}
 	defer func() { err = errors.Join(err, lease.Close()) }()
+	return checkpointWithLease(ctx, root, info, lease)
+}
+
+// checkpointWithLease never releases the installation lease; the caller
+// must hold it until any associated witness transition is durable.
+func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lease *os.File) (result wire.BackupCheckpoint, err error) {
+	defer func() {
+		if err != nil {
+			result = wire.BackupCheckpoint{}
+		}
+	}()
+	if e := ctx.Err(); e != nil {
+		return result, e
+	}
+	var e error
 	if e = backupPrivateHandle(lease, true); e != nil {
 		return result, e
 	}

@@ -49,11 +49,13 @@ func clipboardOverlayConfig(binary, socket, peer string) (*nt.TailscaleConfig, e
 	return &nt.TailscaleConfig{Binary: binary, Socket: socket, PeerID: peer}, nil
 }
 
-func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) error {
+func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) (retErr error) {
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
 		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   resident-status
   capacity-status
+  witness-init <absolute-independent-private-directory> <trusted-sha256>
+  witness-status
   backup-checkpoint  (offline exact DB fingerprint; retain externally)
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
@@ -94,6 +96,9 @@ Resident roles emit local certificate status; a changed CA requires explicit res
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
+	if args[0] == "witness-init" || args[0] == "witness-status" {
+		return runClipboardWitness(ctx, args, r)
+	}
 	if args[0] == "backup-checkpoint" || args[0] == "backup-verify" {
 		return runClipboardBackupCheckpoint(ctx, args, r)
 	}
@@ -112,11 +117,15 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		if e != nil {
 			return e
 		}
-		store, e := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+		store, e := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 		if e != nil {
 			return e
 		}
-		defer store.Close()
+		defer func() {
+			if e := store.Close(); e != nil {
+				retErr = errors.Join(retErr, e)
+			}
+		}()
 		var result any
 		switch args[0] {
 		case "capacity-status":
@@ -153,11 +162,15 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		if e != nil {
 			return e
 		}
-		store, e := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+		store, e := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 		if e != nil {
 			return e
 		}
-		defer store.Close()
+		defer func() {
+			if e := store.Close(); e != nil {
+				retErr = errors.Join(retErr, e)
+			}
+		}()
 		if args[0] == "resident-disarm" {
 			v, e := store.DisarmClipboardResident(ctx, expectedRevision)
 			if e != nil {
@@ -413,11 +426,15 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	if err != nil {
 		return err
 	}
-	s, err := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+	s, err := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer func() {
+		if e := s.Close(); e != nil {
+			retErr = errors.Join(retErr, e)
+		}
+	}()
 	m, err := nf.New(ctx, s)
 	if err != nil {
 		return err

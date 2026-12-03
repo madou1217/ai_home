@@ -91,6 +91,8 @@ RTT 每方向 20 个样本：
 
 ## 后续工程实现：双栈 Rendezvous（代码分支，待验证）
 
+![AIH 双栈 Rendezvous 与设备直连流程](../assets/network-rendezvous-dual-stack.svg)
+
 在独立分支 `feat/networkfabric-dualstack-rendezvous-20261203` 中开始实现 AIH 原生双栈：
 
 - Rendezvous TCP/UDP 控制与观测 socket 按地址族分别绑定；可同时配置 IPv4 与 IPv6 监听。

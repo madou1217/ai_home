@@ -1,0 +1,19 @@
+.document {
+  padding: var(--hos-space-5);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+.document > small { color: var(--color-muted); font-family: var(--font-mono); }
+.text { cursor: text; white-space: pre-wrap; border-radius: 2px; }
+.text:focus-visible, .text:focus { outline: 1px solid var(--color-accent); outline-offset: 2px; }
+.text:empty { display: inline-block; min-width: .8em; min-height: 1em; vertical-align: text-bottom; }
+.text:empty[data-placeholder]::before { content: attr(data-placeholder); color: var(--color-muted); }
+.task { display: inline-flex; position: relative; align-items: center; }
+.task button, .sourceButton { border: none; background: transparent; color: var(--color-accent); font: inherit; cursor: pointer; padding: 0 var(--hos-space-1); }
+.task .choice { position: absolute; z-index: 2; inset-block-start: 100%; inset-inline-start: 0; white-space: nowrap; font-size: var(--text-xs); padding: var(--hos-space-1) var(--hos-space-2); border: 1px solid var(--color-border); background: var(--color-surface-raised); }
+.source { display: block; width: 100%; min-width: 12ch; padding: var(--hos-space-2); font: inherit; font-family: var(--font-mono); resize: vertical; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); }
+.code summary { width: fit-content; cursor: pointer; font-size: var(--text-xs); color: var(--color-muted-strong); }
+.image img { max-width: 100%; max-height: 60vh; height: auto; object-fit: contain; }
+.link { color: var(--color-accent); }
+.link > a, .sourceButton { color: var(--color-muted); padding: 0 .2em; font-size: .85em; }

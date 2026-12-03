@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "PORT=5180 max dev",
+    "build:markdown-desktop": "vite build --config markdown-desktop/vite.config.ts",
     "build": "node scripts/build-locked.cjs",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",

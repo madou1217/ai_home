@@ -1,0 +1,73 @@
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+}
+.tools button,
+.dialog select,
+.dialog input,
+.dialog textarea {
+  color: var(--color-text, #e6edf3);
+  background: var(--color-surface, #17202c);
+  border: 1px solid var(--color-border, #44505d);
+  border-radius: 5px;
+  font: inherit;
+}
+.tools button {
+  padding: 4px 9px;
+  cursor: pointer;
+}
+.tools button:hover:enabled,
+.tools button:focus-visible {
+  border-color: var(--color-accent, #78b6d9);
+}
+.tools button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(80vh, 720px);
+  margin: auto;
+  overflow: auto;
+  padding: 18px;
+  color: var(--color-text, #e6edf3);
+  background: var(--color-surface, #17202c);
+  border: 1px solid var(--color-border, #44505d);
+  border-radius: 10px;
+  box-shadow: 0 14px 54px #0005;
+}
+.dialog::backdrop { background: #09101980; }
+.dialog header, .filters, .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dialog header { justify-content: space-between; margin-bottom: 14px; }
+.dialog h2 { margin: 0; color: inherit; font-size: 17px; }
+.dialog label { display: block; margin: 8px 0; }
+.dialog select, .dialog input, .dialog textarea { padding: 6px 8px; }
+.dialog textarea { display: block; box-sizing: border-box; width: 100%; min-height: 92px; margin-top: 6px; resize: vertical; }
+.filters input { flex: 1 1 12em; min-width: 0; }
+.actions { margin-top: 12px; justify-content: flex-end; }
+.results { max-height: 48vh; overflow: auto; margin-top: 10px; }
+.tools .clip {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  margin: 3px 0;
+  padding: 7px;
+}
+.kind, .description small, .insert, .status { color: var(--color-muted, #aeb9c6); font-size: 12px; }
+.kind { flex: 0 0 5em; }
+.description { flex: 1; min-width: 0; }
+.description span, .description small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip img { width: 34px; height: 34px; object-fit: contain; }
+.status, .error { margin: 8px 0; }
+.error { color: var(--color-danger, #efa79e); }

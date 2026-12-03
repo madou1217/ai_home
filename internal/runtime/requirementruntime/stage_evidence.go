@@ -297,13 +297,18 @@ func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File,
 	if !filepath.IsAbs(home) || !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, os.ErrInvalid
 	}
+	// thread/start reports a projected path; thread/resume can return the same
+	// rollout's physical path. Only the verified managed sessions link below
+	// entitles either spelling to resolve to the configured host sessions root.
 	rel, err := filepath.Rel(home, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, os.ErrPermission
-	}
-	tree, name, ok := strings.Cut(rel, string(os.PathSeparator))
-	if !ok || (tree != "sessions" && tree != "archived_sessions") || !filepath.IsLocal(name) || name == "." || filepath.Ext(name) != ".jsonl" {
-		return nil, os.ErrPermission
+	physical := err != nil || !filepath.IsLocal(rel)
+	tree, name := "sessions", ""
+	if !physical {
+		var ok bool
+		tree, name, ok = strings.Cut(rel, string(os.PathSeparator))
+		if !ok || (tree != "sessions" && tree != "archived_sessions") {
+			return nil, os.ErrPermission
+		}
 	}
 	rootDir := filepath.Join(home, tree)
 	info, err := os.Lstat(rootDir)
@@ -324,12 +329,21 @@ func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File,
 		if err != nil || target != filepath.Join(host, nativeConfigDir, "sessions") {
 			return nil, os.ErrPermission
 		}
+		if physical {
+			name, err = filepath.Rel(target, path)
+			if err != nil {
+				return nil, os.ErrPermission
+			}
+		}
 		rootDir = target
 		info, err = os.Lstat(target)
 		if err != nil || !info.IsDir() {
 			return nil, os.ErrPermission
 		}
-	} else if !info.IsDir() {
+	} else if physical || !info.IsDir() {
+		return nil, os.ErrPermission
+	}
+	if !filepath.IsLocal(name) || name == "." || filepath.Ext(name) != ".jsonl" {
 		return nil, os.ErrPermission
 	}
 	root, err := os.OpenRoot(rootDir)

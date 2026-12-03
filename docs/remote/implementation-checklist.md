@@ -72,7 +72,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |
-| D11 | R04/R08 | Linux nsfs mountinfo 修复 | 闭环 | 24e2d4e9：AWS ARM64、实体 Ubuntu MacBook x86_64 实际 ext4 与 nsfs；Mac 回归，三项 writer recovery 通过；不等于 WSL2 原生验收 |
+| D11 | R04/R08 | Linux nsfs mountinfo 修复 | 闭环 | 24e2d4e9：AWS ARM64、实体 Ubuntu MacBook x86_64 实际 ext4 与 nsfs；三项 writer recovery 通过；新增 3 项 opaque-root 回归在 AWS ARM64 原生执行 PASS；不等于 WSL2 原生验收 |
 | D12 | R04/R16 | 真实大仓库/多 Agent 并发/冲突 | 待验 | Shalou 等实际负载，权威端非受管写、原子覆盖、锁及恢复；不以 scratch 代替 |
 
 ## E — RemoteExec/PTY
@@ -156,5 +156,4 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | K02 | R18 | 前端全仓 ESLint/tsc 技术债 | 待验 | PR12 基线828 errors，增量 gate 通过不等于全量 lint clean；最新错误数需复核 |
 | K03 | R01–R18 | 统一总台账与证据 | 局部 | R01–R18 主线 + 本表完整 98 个历史实施编号；后续持续核对原始计划 |
 | K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 本轮 D11 自有工作树合并后按归属与 clean 检查清理；其余历史未合并/dirty/其他 Agent 工作树不擅动；见本轮记录 |
-| K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |
-
+| K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |\n

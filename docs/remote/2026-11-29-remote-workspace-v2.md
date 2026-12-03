@@ -3743,3 +3743,17 @@ mac-regression.log,aws-regression.log,macbook-environment.log,
 macbook-native-regression.log,macbook-artifact.sha256}.
 Original side-branch evidence remains historical; this entry supersedes
 the open D11 integration gate when merged into main.
+
+D11 regression follow-up: the tracked Linux RemoteFS tests now explicitly
+cover (1) an unrelated nsfs mount with an opaque `net:[...]` root being
+ignored, (2) a same-device opaque-root alias being rejected, and (3) an
+opaque root on the selected authority mount being rejected. The complete
+`internal/adapters/remotefs` Linux ARM64 test binary was cross-built on the
+Mac mini, copied to the real AWS ARM64 host, and executed natively; all
+package tests passed, including all three new cases and writer recovery.
+Evidence: `.test-artifacts/linux-mountinfo-closure-20261203/
+aws-nsfs-regression.log` (SHA-256
+`c481ed383aba955819fe4857114e66c278d99f9dab6b9fce29ff2de2152b6d0b`).
+The earlier physical Ubuntu MacBook run validates the mountinfo parser and
+writer regressions on x86_64; this follow-up's three newly tracked cases
+were executed on AWS ARM64, not claimed as separately rerun on the MacBook.

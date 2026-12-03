@@ -67,8 +67,8 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | native watch、journal 实测；跨机 inotify/FSEvents/ReadDirectoryChangesW、溢出/rename顺序及重扫 |
-| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；PR #17 三类传输错误恢复在 AWS ARM64 原生复验 PASS、go vet PASS；异常退休、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #17 读句柄重绑回归通过；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
+| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |
@@ -97,7 +97,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | F04 | R07 | Pi/DSH/Claude/OpenCode 原生远程工作区 | 局部 | 适配/部分持久会话证据；统一真实跨机 agent 读写/exec/recovery |
 | F05 | R07 | 跨 Agent mailbox/ACK/幂等/持久/Canonical | 局部 | 既有 Pi/Codex/DSH 协议与 native session/ACK；所有 Harness 跨设备真实互调及不重复 |
 | F06 | R07 | 真实 BYOK 多 Agent 推理 | 局部 | #25 多客户端真实消息账本；Qoder/Kiro 授权、DSH 503/限流、严格账号钉选仍开放 |
-| F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 上游 #25 6/6，四原生客户端隔离 fixture 重启恢复；共享真实 Gateway 及自动压缩终态未验 |
+| F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 上游 #25 6/6，四原生客户端隔离 fixture 重启恢复；AWS `com.meadeo.ai_home.service` 已启用且运行，`Restart=always`/`RestartSec=5s`、`NRestarts=0`，journal 有一次 stop/start 后恢复监听记录；只证明监督配置，不证明真实 Gateway 状态/历史压缩/无签名推理恢复 |
 | F08 | R07/R17 | 会话压缩/持久恢复/跨设备消息 | 局部 | 手动压缩与部分历史重组；全部自动压缩、跨设备及真实 provider 连续性 |
 | F09 | R07 | 完整 Agent UI、拓扑及可观测 | 复核 | 独立 collaboration 工作线最新状态需复核，不能从协议 PASS 推断 UI |
 
@@ -132,7 +132,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | I01 | R17 | transport 重连/路径中断 | 局部 | SSH故障注入、原生reverse close恢复、Fabric fallback；公网 P2P 与物理断网 |
 | I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；in-flight 真实任务断网恢复 |
-| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权；跨平台全链路 kill/重启/re-enroll |
+| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，尚未对生产进程做 crash injection；跨平台全链路 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
 | I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
 | I05 | R17 | 24h/48h soak | 待验 | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定 |
 | I06 | R17 | 数据持久化/备份/灾难恢复 | 待验 | SQLite/lease/revision已有；正式备份回退、磁盘满、容量及一致性 |

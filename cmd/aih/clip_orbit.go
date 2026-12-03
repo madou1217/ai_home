@@ -90,14 +90,13 @@ func runClipOrbit(args []string, cmdRuntime commandRuntime) error {
 		_, _ = fmt.Fprintln(cmdRuntime.stdout, name+" "+strings.Join(launchArgs, " "))
 		return nil
 	}
-	// Windows: the V15 rail is its own process; a toggle closes the running
-	// instance instead of spawning a second overlapping rail.
-	if options.toggle && native && runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(name), "aih-lumen.exe") {
-		kill := exec.Command("taskkill", "/IM", "aih-lumen.exe", "/F")
-		hideChildWindow(kill)
-		if kill.Run() == nil {
-			return nil
+	if native {
+		// The native client forwards this exact intent to its running instance.
+		cmd := exec.Command(name, launchArgs...)
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("打开 Paste Lumen 失败: %w", err)
 		}
+		return cmd.Process.Release()
 	}
 	release, locked := acquireOrbitLaunchLock(cmdRuntime)
 	if locked {
@@ -131,15 +130,14 @@ func clipOrbitNativeCommand(options clipOrbitOptions) (string, []string, bool) {
 	mode := "--orbit"
 	if options.workspace {
 		mode = "--lumen"
-	}
-	home, _ := os.UserHomeDir()
-	if runtime.GOOS == "darwin" {
-		// LaunchServices reuses a running instance instead of spawning a copy.
-		app := filepath.Join(home, ".ai_home", "apps", "AI Home.app")
-		if info, err := os.Stat(app); err == nil && info.IsDir() {
-			return "/usr/bin/open", []string{"-a", app, "--args", mode}, true
+		if runtime.GOOS == "linux" {
+			mode = "--app"
 		}
 	}
+	if options.toggle && !options.workspace {
+		mode = "--toggle-orbit"
+	}
+	home, _ := os.UserHomeDir()
 	candidates := func() []string {
 		switch runtime.GOOS {
 		case "darwin":

@@ -43,7 +43,17 @@ type Adapter struct {
 	wires  ModelWireReader
 }
 
-var _ inferencegateway.UpstreamAdapter = (*Adapter)(nil)
+var (
+	_ inferencegateway.UpstreamAdapter    = (*Adapter)(nil)
+	_ inferencegateway.RequestPreflighter = (*Adapter)(nil)
+)
+
+// 预检占位身份只满足 Code Assist envelope 的非空约束，不会发往网络。
+const (
+	preflightProjectID = "aih-preflight-project"
+	preflightSessionID = "aih-preflight-session"
+	preflightRequestID = "aih-preflight-request"
+)
 
 func NewAdapter(client HTTPClient, clock Clock) (*Adapter, error) {
 	return NewAdapterWithWireModels(client, clock, nil)
@@ -70,14 +80,8 @@ func (adapter *Adapter) Execute(
 	invocation inferencegateway.Invocation,
 	emit inferencegateway.EventSink,
 ) (inferencegateway.AttemptResult, error) {
-	auth, valid := invocation.Credential().(*agy.OAuthAuth)
-	if adapter == nil || adapter.client == nil || adapter.clock == nil ||
-		ctx == nil || emit == nil || !valid || auth == nil ||
-		invocation.Route().ProviderID() != inference.ProviderAgy ||
-		invocation.Route().ProtocolID() != inference.ProtocolAgyCodeAssist {
-		return inferencegateway.AttemptResult{}, ErrInvalidDependencies
-	}
-	if err := ctx.Err(); err != nil {
+	auth, err := adapter.validateInvocation(ctx, invocation, emit)
+	if err != nil {
 		return inferencegateway.AttemptResult{}, err
 	}
 	project, err := loadProject(ctx, adapter.client, auth)
@@ -88,23 +92,11 @@ func (adapter *Adapter) Execute(
 	if err != nil {
 		return inferencegateway.AttemptResult{}, ErrInvalidDependencies
 	}
-	// 征召、冷却与记账使用公开模型 ID；只在 AGY 线协议边界应用该账号的转发表。
-	model := invocation.Route().EffectiveModel()
-	wireModel := model
-	if adapter.wires != nil {
-		credentialRef, identityErr := accountcore.DeriveAccountRef(auth)
-		if identityErr != nil {
-			return inferencegateway.AttemptResult{}, ErrInvalidDependencies
-		}
-		wireModel = adapter.wires.Resolve(credentialRef, model)
-	}
-	payload, err := encodeRequest(
-		invocation.Request(),
-		wireModel,
+	wireModel, payload, err := adapter.encodePayload(
+		invocation,
 		project,
 		sessionID,
 		requestID,
-		agyThinkingLevel(model, wireModel),
 	)
 	if err != nil {
 		return inferencegateway.AttemptResult{}, err
@@ -173,6 +165,82 @@ func (adapter *Adapter) Execute(
 			return inferencegateway.CompletedAttempt(), nil
 		}
 	}
+}
+
+// Preflight 在跨协议派发前做纯本地编码预检。
+//
+// Code Assist 没有独立的「原生客户端协议」：Chat/Responses/Messages 都必须
+// 经 Canonical 编码成 agent envelope。预检复用同一份编码逻辑，用占位身份
+// 验证请求可表达性；网络项目发现留到 Execute，避免预检产生任何上游访问。
+func (adapter *Adapter) Preflight(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) error {
+	noop := func(inference.StreamEvent) error { return nil }
+	if _, err := adapter.validateInvocation(ctx, invocation, noop); err != nil {
+		return err
+	}
+	_, _, err := adapter.encodePayload(
+		invocation,
+		preflightProjectID,
+		preflightSessionID,
+		preflightRequestID,
+	)
+	return err
+}
+
+// validateInvocation 拒绝零值依赖、跨 Provider/协议或缺失凭据的调用。
+func (adapter *Adapter) validateInvocation(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+	emit inferencegateway.EventSink,
+) (*agy.OAuthAuth, error) {
+	auth, valid := invocation.Credential().(*agy.OAuthAuth)
+	if adapter == nil || adapter.client == nil || adapter.clock == nil ||
+		ctx == nil || emit == nil || !valid || auth == nil ||
+		invocation.Route().ProviderID() != inference.ProviderAgy ||
+		invocation.Route().ProtocolID() != inference.ProtocolAgyCodeAssist {
+		return nil, ErrInvalidDependencies
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return auth, nil
+}
+
+// encodePayload 把 Canonical 请求编码成携带真实/占位身份的 agent envelope。
+func (adapter *Adapter) encodePayload(
+	invocation inferencegateway.Invocation,
+	project string,
+	sessionID string,
+	requestID string,
+) (string, []byte, error) {
+	// 征召、冷却与记账使用公开模型 ID；只在 AGY 线协议边界应用该账号的转发表。
+	model := invocation.Route().EffectiveModel()
+	wireModel := model
+	if adapter.wires != nil {
+		auth, valid := invocation.Credential().(*agy.OAuthAuth)
+		if !valid || auth == nil {
+			return "", nil, ErrInvalidDependencies
+		}
+		credentialRef, err := accountcore.DeriveAccountRef(auth)
+		if err != nil {
+			return "", nil, ErrInvalidDependencies
+		}
+		wireModel = adapter.wires.Resolve(credentialRef, model)
+	}
+	payload, err := encodeRequest(
+		invocation.Request(),
+		wireModel,
+		project,
+		sessionID,
+		requestID,
+		agyThinkingLevel(model, wireModel),
+	)
+	if err != nil {
+		return "", nil, err
+	}
+	return wireModel, payload, nil
 }
 
 // agyThinkingLevel 把档位公开 id 映射成上游 thinkingLevel。

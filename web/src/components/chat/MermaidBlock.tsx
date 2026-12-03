@@ -27,7 +27,7 @@ function isDarkTheme(): boolean {
   return readThemeMode() === 'dark' || document.body.classList.contains('dark');
 }
 
-async function renderMermaid(code: string, dark: boolean): Promise<string> {
+export async function renderMermaid(code: string, dark: boolean): Promise<string> {
   const mermaid = await loadMermaid();
   mermaid.initialize({
     startOnLoad: false,

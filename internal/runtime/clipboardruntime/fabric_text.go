@@ -77,8 +77,25 @@ func decodeFabricText(data []byte) (fabricTextMessage, error) {
 // SendFabricText sends exactly one explicitly selected, materialized text item.
 // No automatic retry, no remote management key, no read or paste capability.
 func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.Dialer, req network.Request, itemID string, expected ...network.Candidate) error {
+	if d == nil || len(expected) > 1 {
+		return network.ErrPath
+	}
+	v, e := d.CapturePathVersion(ctx, req.Path)
+	if e != nil {
+		return e
+	}
+	if len(expected) == 1 && v.Candidate != expected[0] {
+		return network.ErrPath
+	}
+	return SendFabricTextVersioned(ctx, s, d, req, itemID, v)
+}
+func SendFabricTextVersioned(ctx context.Context, s *clipboard.Service, d *networkfabric.Dialer, req network.Request, itemID string, v network.PathVersion) error {
 	if s == nil || d == nil || req.Service != FabricTextService {
 		return network.ErrService
+	}
+	epoch, e := d.PinnedVersionsEpoch(ctx, []network.PathVersion{v}, 0)
+	if e != nil {
+		return e
 	}
 	item, e := s.Get(ctx, itemID)
 	if e != nil {
@@ -99,22 +116,21 @@ func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.
 	if _, e = decodeFabricText(raw); e != nil {
 		return e
 	}
-	var ch *networkfabric.Channel
-	if len(expected) > 1 {
-		return network.ErrPath
-	}
-	if len(expected) == 1 {
-		ch, e = d.DialPathPinned(ctx, req, expected[0])
-	} else {
-		ch, e = d.DialPath(ctx, req)
-	}
+	ch, e := d.DialPathVersion(ctx, req, v)
 	if e != nil {
 		return e
 	}
 	defer ch.Close()
+	if ch.Epoch() != epoch {
+		return network.ErrEpoch
+	}
+	validate := func() error { _, e := d.PinnedVersionsEpoch(ctx, []network.PathVersion{v}, epoch); return e }
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
 	if e = ch.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+		return e
+	}
+	if e = validate(); e != nil {
 		return e
 	}
 	if e = writeTextFrame(ch, raw); e != nil {
@@ -128,7 +144,7 @@ func SendFabricText(ctx context.Context, s *clipboard.Service, d *networkfabric.
 	if string(ack) != msg.SHA {
 		return errors.New("clipboard_fabric_receipt_mismatch")
 	}
-	return nil
+	return validate()
 }
 
 // ServeFabricText accepts only the service-specific TLS ALPN and peer scope.

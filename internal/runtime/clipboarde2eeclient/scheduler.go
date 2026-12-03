@@ -127,6 +127,25 @@ func (s *PullSupervisor) Status(issuer network.NodeID) (PullStatus, bool) {
 	return r.status, true
 }
 
+// Wait observes the run that is current at invocation. Unlike Close, it
+// does not cancel it. A canceled wait does not prove the run has stopped.
+func (s *PullSupervisor) Wait(ctx context.Context, issuer network.NodeID) (PullStatus, error) {
+	s.mu.Lock()
+	r := s.runs[issuer]
+	s.mu.Unlock()
+	if r == nil {
+		return PullStatus{}, network.ErrPath
+	}
+	select {
+	case <-ctx.Done():
+		return PullStatus{}, ctx.Err()
+	case <-r.done:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return r.status, nil
+}
+
 // Trigger expedites only an idle poll. It cannot bypass the minimum poll
 // interval, a retry deadline, an active attempt or a blocked state.
 func (s *PullSupervisor) Trigger(issuer network.NodeID) bool {

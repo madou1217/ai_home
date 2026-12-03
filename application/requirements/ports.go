@@ -7,6 +7,7 @@ type Store interface {
 	ListRequirements(ctx context.Context) ([]Requirement, error)
 	GetRequirement(ctx context.Context, id string) (Requirement, error)
 	SaveRequirement(ctx context.Context, requirement Requirement) error
+	SaveRequirementWithEvent(ctx context.Context, requirement Requirement, event Event) error
 	// AttachWorkSession 把执行会话身份和实际分配写回卡片；不改写已被事件推进的状态。
 	AttachWorkSession(ctx context.Context, id, sessionID string, assignment WorkAssignment, at int64) (Requirement, error)
 	DeleteRequirement(ctx context.Context, id string) error
@@ -42,6 +43,7 @@ type WorkAssignment struct {
 	AccountRef      string
 	Model           string
 	Effort          string
+	ServiceTier     string
 }
 
 // WorkRequest 描述一次执行会话的创建参数。
@@ -59,6 +61,8 @@ type WorkRequest struct {
 	AccountRef      string
 	Effort          string
 	GoalObjective   string
+	Steps           []Step
+	ServiceTier     string
 }
 
 // WorkHandle 是执行器创建会话后的身份与最终分配。
@@ -84,6 +88,27 @@ type Submitter interface {
 type Dispatcher interface {
 	Start(ctx context.Context, request WorkRequest) (WorkHandle, error)
 	Interrupt(ctx context.Context, sessionID string) error
+}
+
+// ResumeRequest 描述在同一执行会话上继续需求所需的最小上下文。
+type ResumeRequest struct {
+	RequirementID   string
+	SessionID       string
+	Prompt          string
+	Model           string
+	Effort          string
+	Steps           []Step
+	ServerProfileID string
+	WorkspaceKind   string
+	PreviousTurnID  string
+	ServiceTier     string
+}
+
+// PausableDispatcher 是可选的执行器暂停/继续能力。保留为扩展接口，避免
+// 影响只实现基础 Dispatcher 的测试替身与第三方执行器。
+type PausableDispatcher interface {
+	Pause(ctx context.Context, sessionID string) error
+	Resume(ctx context.Context, request ResumeRequest) error
 }
 
 // Scheduler 是调度循环的最小生命周期。
@@ -113,6 +138,7 @@ type SchedulerStatus struct {
 	Model           string `json:"model"`
 	AccountRef      string `json:"accountRef"`
 	ReasoningEffort string `json:"reasoningEffort"`
+	ServiceTier     string `json:"serviceTier,omitempty"`
 	MaxParallel     int    `json:"maxParallel"`
 	Running         int    `json:"running"`
 	Queued          int    `json:"queued"`

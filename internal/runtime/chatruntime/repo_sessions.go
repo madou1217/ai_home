@@ -324,7 +324,19 @@ func (r *SessionRepository) Delete(ctx context.Context, sessionID string) (*Sess
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT file_path FROM chat_runtime_attachments WHERE session_id = ?`, sess.SessionID)
+		// Branches clone attachment metadata, not the underlying file. Only
+		// release paths whose final session reference is being deleted.
+		// Determine this within the same transaction as session deletion.
+		rows, err := tx.QueryContext(ctx, `
+			SELECT DISTINCT owned.file_path
+			FROM chat_runtime_attachments AS owned
+			WHERE owned.session_id = ?
+			  AND NOT EXISTS (
+			    SELECT 1 FROM chat_runtime_attachments AS other
+			    WHERE other.file_path = owned.file_path
+			      AND other.session_id <> owned.session_id
+			  )
+		`, sess.SessionID)
 		if err != nil {
 			return err
 		}
@@ -338,7 +350,13 @@ func (r *SessionRepository) Delete(ctx context.Context, sessionID string) (*Sess
 				paths = append(paths, t)
 			}
 		}
-		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM chat_runtime_sessions WHERE session_id = ?`, sess.SessionID); err != nil {
 			return err
 		}

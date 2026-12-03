@@ -1,6 +1,6 @@
-# Paste Lumen V7 — Linux Native Client (GTK4 / Adwaita)
+# Paste Lumen V15 — Linux Native Client (GTK4 / Adwaita)
 
-100% native Linux GTK4/Adwaita implementation of Paste Lumen V7 (Phase 3), with zero WebKitGTK, WebView, or HTML rendering.
+100% native Linux GTK4/Adwaita implementation of Paste Lumen V15 (Phase 3), with zero WebKitGTK, WebView, or HTML rendering.
 
 ## Surfaces
 1. **App Management Window** (`aih-lumen --app`): Sidebar, List & Gallery history views, single & batch multi-select Inspector, 3-tab Settings (Orbit / Appearance / Sync & Data), New Clip dialog, and full keyboard navigation.

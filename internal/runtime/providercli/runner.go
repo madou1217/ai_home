@@ -389,6 +389,10 @@ func (runner *Runner) runProviderProcess(
 		runner.applyClaudePreflight()
 	}
 	if runner.interactive && runner.ptyStarter != nil {
+		if bridge := newProviderClipboardInput(ctx, providerID, runtime.GOOS, runner.environ(), environment, runner.stdout, runner.stderr); bridge != nil {
+			defer bridge.Close()
+			return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, bridge.Wrap)
+		}
 		return runner.runInteractiveDirect(ctx, path, arguments, environment)
 	}
 	process, err := runner.processes.Start(ctx, processSpec{
@@ -411,16 +415,23 @@ func (runner *Runner) runInteractiveDirect(
 	arguments []string,
 	environment []string,
 ) error {
+	return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, nil)
+}
+
+func (runner *Runner) runInteractiveDirectWithInput(
+	ctx context.Context,
+	path string,
+	arguments []string,
+	environment []string,
+	wrap func(io.Writer) io.Writer,
+) error {
 	if runner == nil || runner.ptyStarter == nil || ctx == nil || path == "" {
 		return ErrInvalidRunRequest
 	}
 	_, err := ptyhost.Run(ctx, ptyhost.Config{
-		Path:    path,
-		Args:    arguments,
-		Env:     environment,
-		Stdin:   runner.stdin,
-		Stdout:  runner.stdout,
-		Starter: runner.ptyStarter,
+		Path: path, Args: arguments, Env: environment,
+		Stdin: runner.stdin, Stdout: runner.stdout, Starter: runner.ptyStarter,
+		WrapInputWriter: wrap,
 	})
 	return err
 }

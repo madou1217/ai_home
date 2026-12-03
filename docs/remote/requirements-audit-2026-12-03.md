@@ -1,0 +1,175 @@
+# 原始需求核对：完成了什么，还缺什么
+
+**基准：2026-12-03 · 对照原始设计、主分支文档和真实验收记录**
+
+本报告先看最初要解决的问题，再检查代码和测试。不是按最近写了多少代码来计算完成度。
+
+## 1. 最初的目标
+
+### 远程开发（2026-11-22、2026-11-29）
+
+- 项目文件留在 Mac；AWS 上运行 AIH、Provider 账号、模型和 Agent。
+- AWS Agent 直接访问 Mac 的真实项目目录。
+- 不以 Mirror、整目录复制、后台 rsync 或双端冲突合并作为默认实现。
+- Agent 原生文件工具能读写项目；需要 Mac 工具链的命令在 Mac 执行。
+- 文件变化双向可见；网络中断后可以恢复，不重复执行不确定的写操作。
+- 这套能力必须是多 Agent / Multi-Harness 通用基础设施，不能只为 AGY 定制。
+
+### 网络基础设施（2026-11-22 至 2026-11-30）
+
+- 复用 Mac、Windows、Linux、AWS 已有网络和 SSH 连接。
+- 统一设备身份、配对、授权、传输路径和路径证据。
+- 供应商无关的 P2P；区分真正直连、对等中继、DERP、中继隧道和未知路径。
+- 代理借用必须保护远端管理密钥，连接失败时安全失败。
+- 跨设备加密剪贴板，支持 LAN、跨协议传输、文本优先和大文件分块。
+- 逐步接入 SSH、Tailscale、WireGuard、LAN、QUIC 和受控 Relay；不能把 SSH 隧道冒充原生 UDP P2P。
+
+## 2. 状态说明
+
+- **已通过（限定范围）**：对应设备、版本和场景有真实测试证据。
+- **部分完成**：核心代码或部分真机流程通过，但仍有明确缺口。
+- **待开发**：原始能力尚未完整实现。
+- **待验收**：代码存在，但缺少目标平台/故障场景的真实验证。
+- **外部阻塞**：缺少设备网络、管理员权限或上游条件。
+- **待复核**：有历史记录，但并行开发后尚未对当前主线复验。
+
+“编译通过”只证明代码可构建；“同机多进程通过”不等于跨物理设备；“经过 SSH/Relay”不等于 P2P；“Agent 协议启动”不等于真实模型推理。
+
+## 3. 原始需求追踪表
+
+| ID | 原始需求 | 当前结论 | 证据与未完成事项 |
+|---|---|---|---|
+| R01 | 统一远程执行目标：Server、Workspace、Harness、Provider、账号、模型 | 部分完成 | Target resolver、API、CLI、WebUI 已实现；所有组合的真实启动和模型推理仍需验收 |
+| R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
+| R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
+| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；任意同用户并发写入、完整 POSIX/NTFS 语义、操作员对账和掉电恢复未闭环 |
+| R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；不能宣称完整 inotify/FSEvents 语义等价或无损审计事件流 |
+| R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
+| R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；并非每个 Harness 都完成真实模型驱动的跨机读写/执行 |
+| R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Remote Workspace 完整真机覆盖仍集中在 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 缺口保留 |
+| R09 | 跨设备 SSH、正向/反向、跳板和自动重连 | 已通过（限定范围） | 12-03 Mac mini→Windows、实体 Ubuntu MacBook、WSL2 跳板及临时反向隧道实测；跨私网直接 LAN 反向连接失败，永久反向部署和其他拓扑不在已通过范围 |
+| R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
+| R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；这是独立探针，不是 AIH 原生公网 P2P。AIH 原生多机公网 Rendezvous/QUIC 仍未验 |
+| R12 | IPv4/IPv6 双栈 | 外部阻塞 + 待开发 | Mini 有公网 IPv6 出站；Book 只有 link-local、无默认路由（errno 101）；AIH Rendezvous 源码仍有 tcp4/udp4 与 IPv4 候选编码限制 |
+| R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
+| R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
+| R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 Mac 本机交互 Console 和隔离 Chrome UI 也已验。自动采集/粘贴、远程管理、宿主开机服务、证书自动运维、容量治理和独立审查仍未完成 |
+| R16 | 低延迟、高吞吐、QoS、多路径并超越 VS Code Remote SSH | 待验收 | RemoteFS 历史 4 KiB p50 约272ms、p95约345ms，6 MiB约0.94 MiB/s；AGY metadata RPC 约0.3s（SSH Relay）。尚无同条件 VS Code 对照、WAN p99 和可重复性能结论 |
+| R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；Wi-Fi切换、整机休眠、24/48小时 soak、磁盘满和完整灾难恢复未验 |
+| R18 | 安全生产化：OS 沙箱、服务常驻、签名、部署、回滚和审查 | 待验收 | 部分身份、审批、ACL、签名和三平台前台 resident 已验；Mac 本机交互 Console/隔离 Chrome UI 有专项证据。完整 OS 隔离、launchd/systemd/Windows SCM 开机恢复、证书运维、独立安全审查、正式迁移发布未通过 |
+
+## 4. 原始计划逐阶段对照
+
+### A. Remote Execution Target（11 月 22 日）
+
+| 原计划 | 当前情况 |
+|---|---|
+| Task 1：Target domain / resolver | 已实现；继续验证所有目标组合 |
+| Task 2：Server 管理 API | 已实现；生产部署边界另验 |
+| Task 3：`aih remote target` CLI | 已实现 |
+| Task 4：WebUI 目标面板 | 已实现；完整交互和错误场景仍需复核 |
+| Task 5：真实 Agent 启动和交接 | 部分完成；真实 AWS AGY 有单一隔离配置通过，所有 Harness 不等价 |
+
+Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实现；不能把 Connector 本身可用当作所有 Agent 原生工具已接通。
+
+### B. Remote Workspace V2（11 月 29 日）
+
+| 原计划阶段 | 当前情况 |
+|---|---|
+| Phase 1：RemoteFS read plane | 核心已实现，AWS/Mac 真机读验证 |
+| Phase 2：Linux FUSE 只读挂载 | 核心已实现，非 Mirror |
+| Phase 3：写入和恢复 | 写入/journal/lease 已实现并部分真机验；生产并发安全与完整原子语义未完成 |
+| Phase 4：RemoteWatch | Mac 原生事件和 FUSE invalidation 已验；完整事件兼容未完成 |
+| Phase 5：RemoteExec / AGY | 一项真实 AGY 隔离 E2E 已通过；通用终端接管和多 Harness 未完成 |
+| Phase 6：故障、性能、48h 和 VS Code 对照 | 未闭环 |
+
+### C. Network Fabric（11 月 30 日）
+
+原计划依赖顺序：
+
+1. **P0 安全契约**：身份、授权、凭据边界、插件信任和路径证据。
+2. **P1 节点与认证**：持久设备身份、配对、mTLS、撤销和生命周期。
+3. **P2 现有传输适配**：TCP、SSH、LAN、Tailscale、WireGuard 等。
+4. **P3 原生 P2P**：协调、候选交换、UDP/QUIC 打洞和 Relay。
+5. **P4 网络质量**：健康探测、回退、QoS 和多路径。
+6. **P5 业务迁移**：Workspace、Proxy、Clipboard 等走统一 Fabric。
+7. **P6 生产验收**：跨平台、签名、部署、恢复和独立审查。
+
+截至基准日：P0/P1 有大量实现和隔离验收；P2 适配器已有多项证据；P3 的本地/隔离测试和部分 Relay 数据面已完成，但 AIH 原生公网 P2P 未闭环；P4/P5 局部完成；P6 未通过。
+
+## 5. 新的推进计划（回到原始目标）
+
+这不是新增功能清单，而是原始计划剩余工作的依赖排序。
+
+### 阶段 0：需求和文档基线（当前）
+
+- 固定 R01–R18 原始需求编号。
+- 每项关联设计、代码、真实测试和剩余门禁。
+- 建立用户入口、操作指南、流程图和文档更新规则。
+- 任何新开发先判断它属于哪个原始需求；没有归属先补需求，不直接开工。
+
+### 阶段 1：完成 Remote Workspace 原始业务目标（最高优先级）
+
+1. 完成 mount/connector/Hub 的异常断线和重启恢复边界。
+2. 完成 Journal 未决操作的可审计恢复，不盲目重放写入。
+3. 明确并落实本地应用与远端 Agent 并发修改冲突策略。
+4. 完成编辑器原子保存、Git、权限、链接和 NTFS 替换语义。
+5. 补齐 RemoteWatch 事件代次、cursor、overflow、重扫及实际 Agent watcher 行为。
+6. 完成 RemoteExec/PTY 的真实工具调用、进程所有权、取消和崩溃恢复。
+7. 对 Windows、WSL2、Ubuntu Desktop 做完整权威端和客户端真机验收。
+8. 每个支持的 Harness 做真实 Agent 文件读写、命令和终端测试。
+
+**阶段退出条件：** Agent 在 AWS 上真实修改 Mac 项目；Mac 独立核对字节；双向文件变化可见；无 Mirror；断线恢复不重复写入；安全边界和不支持操作明确。
+
+### 阶段 2：完成 Network Fabric 和原生 P2P
+
+1. 保持现有 SSH 作为稳定可用路径，不为等待 P2P 阻断 Remote Workspace。
+2. 把 AIH Rendezvous 的 IPv4-only 实现升级为双栈候选协议，并保留版本兼容。
+3. 修复 Fake-IP DNS/数值地址路径识别，候选绑定真实 socket 和设备身份。
+4. 完成真实 Mac mini↔MacBook AIH 原生 IPv4 UDP/QUIC 打洞；协调器只交换候选，不转发业务数据。
+5. 为 Book 恢复公网 IPv6 路由后，单独完成 IPv6 双机验收；网络未提供路由时记录外部阻塞，不伪造通过。
+6. 覆盖不同 NAT、防火墙、CGNAT、双重 NAT；证明哪些环境可直连，哪些必须 Relay。
+7. 完成 direct→Relay→direct 的自动切换，路径证据、数据完整性和任务幂等必须保持。
+8. 让 RemoteFS、RemoteExec、PTY、Proxy、Clipboard 使用同一受控路径管理。
+
+**阶段退出条件：** 每条路径都能证明 direct 或 relay；双向 QUIC 数据经过认证；故障后可恢复；不会把中继冒充直连。
+
+### 阶段 3：跨平台和多 Harness 完整接入
+
+- 以同一 Remote Workspace 契约接入 AGY、Codex、Claude、Pi、DSH、OpenCode 等。
+- 对每个 Harness 分别验证原生文件工具、命令工具、终端、会话恢复和审批。
+- Windows、WSL2、Ubuntu Desktop 和 macOS 按各自原生文件系统/进程模型验收，不以交叉编译代替运行。
+
+### 阶段 4：性能与长期可靠性
+
+- 同一项目、同一设备、同一链路、同一负载对照 VS Code Remote SSH。
+- 测冷/热 metadata、目录枚举、4 KiB/6 MiB/大文件、并发读写、PTY 首字节、重连时间。
+- 记录 p50/p95/p99、goodput、loss、jitter、CPU、内存、网络流量。
+- 解释上下行不对称瓶颈；测试 Wi-Fi 切换、睡眠、地址变化、断网、进程崩溃。
+- 完成 24h 与 48h 真机 soak，保留故障和恢复日志。
+
+### 阶段 5：生产放行
+
+- 独立安全审查。
+- 完整 OS 级隔离和权限边界。
+- 插件签名、证书运维、launchd/systemd/Windows SCM 服务和开机恢复。
+- 迁移、升级、回滚、备份恢复和容量治理。
+- 固定 release SHA，完整跨平台回归后再部署。
+
+## 6. 本次核对依据
+
+- [Remote Execution Target 原始设计](../superpowers/specs/2026-11-22-remote-execution-target-design.md)
+- [Remote Execution Target 原始实施计划](../superpowers/plans/2026-11-22-remote-execution-target.md)
+- [Workspace Connector](./2026-11-22-workspace-connector.md)
+- [Remote Workspace V2](./2026-11-29-remote-workspace-v2.md)
+- [Network Fabric P0 契约](../superpowers/specs/2026-11-30-network-fabric-p0.md)
+- [Network Fabric P1 设计](../superpowers/specs/2026-11-30-network-fabric-p1.md)
+- [Network Fabric P1 实施台账](../superpowers/plans/2026-11-30-network-fabric-p1.md)
+- [Network Fabric 验收记录](../architecture/network-fabric-acceptance.md)
+- [代理借用与 P2P 原始设计](../architecture/proxy-borrowing-and-p2p.md)
+- [SSH / WSL 真机验收](./2026-12-03-cross-platform-ssh-wsl-closure.md)
+- [P2P 双机独立探针](./2026-12-03-p2p-macbook-macmini-probe.md)
+
+## 7. 审计边界
+
+本次只核对原始目标、设计文档、主分支记录和已有真机证据，并整理文档；没有新增运行时代码、没有更改生产网络或凭据。部分历史验收日志位于本地忽略目录，不是 Git 跟踪文件；文中只保留必要的可复核摘要。当前 Mac mini 工作区存在其他并行任务的未提交改动，本次未修改或清理它们。

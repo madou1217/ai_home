@@ -58,7 +58,10 @@ def _current_workarea_size() -> Optional[tuple[int, int]]:
     monitor = monitors.get_item(0)
     if monitor is None:
         return None
-    workarea = monitor.get_workarea()
+    # GTK4 exposes the reserved work area only on X11. Wayland reports
+    # logical monitor geometry and the compositor applies its reserved areas.
+    get_workarea = getattr(monitor, "get_workarea", None)
+    workarea = get_workarea() if get_workarea else monitor.get_geometry()
     if workarea.width <= 0 or workarea.height <= 0:
         geometry = monitor.get_geometry()
         workarea = geometry

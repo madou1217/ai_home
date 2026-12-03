@@ -40,6 +40,10 @@ type Config struct {
 	Starter pty.Starter
 	// InitialSize 可选；为零值时从 Stdout/Stdin 探测，失败回退 80x24。
 	InitialSize pty.Size
+	// WrapInputWriter optionally decorates only the child input writer. The
+	// original stdin remains a terminal fd for raw mode, resize and cancellation.
+	// Provider-specific input interpretation belongs in the caller, not ptyhost.
+	WrapInputWriter func(io.Writer) io.Writer
 }
 
 // ExitError 是子进程非零退出的可静默传递结果；cmd 层用它保留退出码，
@@ -152,11 +156,14 @@ func Run(ctx context.Context, config Config) (int, error) {
 		cleanupTerminal(config.Stdin, config.Stdout)
 	}()
 
-	// 输入原样透传。raw mode 已关闭行缓冲，括号粘贴/方向键由 TUI 自己解释；
-	// 这里不做分帧，避免把跨 chunk 的转义序列改写成另一种字节流。
+	// 默认输入原样透传。Provider 可以显式装饰写入端，但不改变 stdin 的 fd 生命周期。
+	var inputWriter io.Writer = session
+	if config.WrapInputWriter != nil {
+		inputWriter = config.WrapInputWriter(inputWriter)
+	}
 	go func() {
 		defer close(inputDone)
-		copyInputUntilStopped(session, config.Stdin, inputStop)
+		copyInputUntilStopped(inputWriter, config.Stdin, inputStop)
 	}()
 
 	_, outputErr := io.Copy(config.Stdout, session)

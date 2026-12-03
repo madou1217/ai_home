@@ -79,6 +79,7 @@ type HousekeepingDaemons struct {
 	scheduler         *remotebackup.Scheduler
 	janitor           *persistent.Janitor
 	distributionGC    *housekeeping.DistributionGC
+	codexRuntimeGC    *housekeeping.CodexRuntimeGC
 	projectionTargets *housekeeping.ProjectionTargetGuard
 	closeOnce         sync.Once
 }
@@ -283,6 +284,13 @@ func startHousekeepingDaemonsWithPorts(
 		Now:    ports.Now,
 	})
 
+	// Codex runtime 清理守护：只删除不在 current/previous、且没有进程引用的旧
+	// generation；安装事务持锁或进程枚举失败时自动跳过。
+	codexRuntimeGC := housekeeping.NewCodexRuntimeGC(housekeeping.CodexRuntimeGCOptions{
+		HostHome: deps.HostHomeDir,
+		Logger:   logger,
+	})
+
 	// 投影宿主目标自愈：长驻 CLI 不会在宿主共享目录被外部删除后重新 Prepare，
 	// 周期巡检把缺失的空目录补回来，让已有会话的链接重新解析。
 	projectionTargets := housekeeping.NewProjectionTargetGuard(housekeeping.ProjectionTargetGuardOptions{
@@ -296,6 +304,7 @@ func startHousekeepingDaemonsWithPorts(
 		scheduler.Start(ctx)
 		janitor.Start(ctx)
 		distributionGC.Start(ctx)
+		codexRuntimeGC.Start(ctx)
 		projectionTargets.Start(ctx)
 	}
 
@@ -303,6 +312,7 @@ func startHousekeepingDaemonsWithPorts(
 		scheduler:         scheduler,
 		janitor:           janitor,
 		distributionGC:    distributionGC,
+		codexRuntimeGC:    codexRuntimeGC,
 		projectionTargets: projectionTargets,
 	}, nil
 }
@@ -383,6 +393,9 @@ func (d *HousekeepingDaemons) Close() error {
 		}
 		if d.distributionGC != nil {
 			d.distributionGC.Stop()
+		}
+		if d.codexRuntimeGC != nil {
+			d.codexRuntimeGC.Stop()
 		}
 		if d.projectionTargets != nil {
 			d.projectionTargets.Stop()

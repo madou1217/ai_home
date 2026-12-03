@@ -3,12 +3,14 @@
 package clipboardlocalui
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,6 +23,7 @@ import (
 
 	app "github.com/madou1217/ai_home/application/clipboarde2ee"
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
+	"github.com/madou1217/ai_home/core/network"
 )
 
 //go:embed index.html console.js console.css
@@ -30,15 +33,25 @@ type Access struct {
 	Origin string
 	Secret string `json:"-"` // display locally once; never log or put into a URL
 }
+
+// OnlineActions is available only for the explicitly composed single-owner
+// resident console. Neither action sends directly or changes trust.
+type OnlineActions struct {
+	Enqueue func(context.Context, network.NodeID, []byte) (wire.OutboxStatus, error)
+	Status  func(context.Context, string) (wire.OutboxStatus, error)
+}
+
 type Console struct {
-	server *http.Server
-	cancel context.CancelFunc
-	done   chan struct{}
+	server   *http.Server
+	cancel   context.CancelFunc
+	done     chan struct{}
+	serveErr error
 }
 type operator struct {
 	origin, host  string
 	digest        [32]byte
 	receiver      *app.Receiver
+	online        *OnlineActions
 	slot          chan struct{} // serialize local actions and approval lifecycle
 	pending       wire.StaleInboxApproval
 	approvalID    string
@@ -59,6 +72,15 @@ func randomID() (string, error) {
 // must Close successfully before closing the receiver dependencies. No
 // automatic production startup or use of a management key.
 func Open(ctx context.Context, r *app.Receiver) (*Console, Access, error) {
+	return open(ctx, r, nil)
+}
+func OpenOnline(ctx context.Context, r *app.Receiver, actions OnlineActions) (*Console, Access, error) {
+	if actions.Enqueue == nil || actions.Status == nil {
+		return nil, Access{}, wire.ErrEnvelope
+	}
+	return open(ctx, r, &actions)
+}
+func open(ctx context.Context, r *app.Receiver, online *OnlineActions) (*Console, Access, error) {
 	if r == nil {
 		return nil, Access{}, wire.ErrEnvelope
 	}
@@ -76,11 +98,21 @@ func Open(ctx context.Context, r *app.Receiver) (*Console, Access, error) {
 	life, cancel := context.WithCancel(ctx)
 	host := l.Addr().String()
 	origin := "http://" + host
-	h := &operator{host: host, origin: origin, digest: sha256.Sum256([]byte(secret)), receiver: r, slot: make(chan struct{}, 1)}
+	h := &operator{host: host, origin: origin, digest: sha256.Sum256([]byte(secret)), receiver: r, online: online, slot: make(chan struct{}, 1)}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 42 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return life }}
 	c := &Console{server: srv, cancel: cancel, done: make(chan struct{})}
-	stop := context.AfterFunc(life, func() { _ = l.Close() })
-	go func() { defer close(c.done); defer stop(); defer cancel(); _ = srv.Serve(l) }()
+	// Shutdown owns listener closure; do not independently close its raw
+	// socket and cause a false double-close failure during clean cancellation.
+	stop := context.AfterFunc(life, func() { _ = srv.Shutdown(context.Background()) })
+	go func() {
+		defer close(c.done)
+		defer stop()
+		defer cancel()
+		e := srv.Serve(l)
+		if e != nil && !errors.Is(e, http.ErrServerClosed) {
+			c.serveErr = e
+		}
+	}()
 	return c, Access{Origin: origin, Secret: secret}, nil
 }
 
@@ -89,7 +121,7 @@ func Open(ctx context.Context, r *app.Receiver) (*Console, Access, error) {
 func (c *Console) Wait(ctx context.Context) error {
 	select {
 	case <-c.done:
-		return nil
+		return c.serveErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -97,14 +129,12 @@ func (c *Console) Wait(ctx context.Context) error {
 
 func (c *Console) Close(ctx context.Context) error {
 	c.cancel()
-	if err := c.server.Shutdown(ctx); err != nil {
-		return err
-	}
+	e := c.server.Shutdown(ctx)
 	select {
 	case <-c.done:
-		return nil
+		return errors.Join(e, c.serveErr)
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(e, ctx.Err())
 	}
 }
 func (h *operator) resetApproval() {
@@ -192,6 +222,16 @@ func (h *operator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
+	if r.URL.Path == "/api/enqueue" || r.URL.Path == "/api/outbox-status" {
+		h.resetApproval()
+		h.onlineRequest(ctx, w, r)
+		return
+	}
+	if h.online != nil && (r.URL.Path == "/api/pull" || r.URL.Path == "/api/preview" || r.URL.Path == "/api/retire") {
+		h.resetApproval()
+		http.Error(w, "operation blocked", 409)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	defer r.Body.Close()
 	var input struct {
@@ -219,6 +259,12 @@ func (h *operator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var result any
 	switch r.URL.Path {
+	case "/api/capabilities":
+		if input.After != nil || input.Position != nil || input.Approval != "" {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		result = map[string]bool{"online": h.online != nil}
 	case "/api/list":
 		if input.Position != nil || input.Approval != "" {
 			http.Error(w, "invalid request", 400)
@@ -311,4 +357,87 @@ func (h *operator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	// JSON encoder HTML-escapes by default; the UI renders exclusively text.
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Keep online input separate from the inbox/retirement schema. JSON can
+// escape each UTF-8 byte into several characters; both raw and decoded
+// sizes are bounded. Never expose transport errors or submitted plaintext.
+func (h *operator) onlineRequest(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if h.online == nil {
+		http.NotFound(w, r)
+		return
+	}
+	limit := int64(8192)
+	if r.URL.Path == "/api/enqueue" {
+		limit = 6*wire.MaxPlaintext + 1024
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	defer r.Body.Close()
+	raw, e := io.ReadAll(r.Body)
+	defer clear(raw)
+	if e != nil || !utf8.Valid(raw) {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var st wire.OutboxStatus
+	if r.URL.Path == "/api/enqueue" {
+		var in struct {
+			Recipient network.NodeID `json:"recipient"`
+			Text      string         `json:"text"`
+		}
+		if dec.Decode(&in) != nil || !network.ValidNodeID(in.Recipient) || in.Recipient == h.receiver.Local() || in.Recipient == h.receiver.Issuer() || len(in.Text) == 0 || len(in.Text) > wire.MaxPlaintext || !utf8.ValidString(in.Text) {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		if ctx.Err() != nil {
+			http.Error(w, "expired", 408)
+			return
+		}
+		text := []byte(in.Text)
+		defer clear(text)
+		st, e = h.online.Enqueue(ctx, in.Recipient, text)
+	} else {
+		var in struct {
+			MessageID string `json:"messageId"`
+		}
+		if dec.Decode(&in) != nil || len(in.MessageID) != 32 || strings.ToLower(in.MessageID) != in.MessageID {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		if _, e := hex.DecodeString(in.MessageID); e != nil {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		st, e = h.online.Status(ctx, in.MessageID)
+	}
+	if e != nil {
+		http.Error(w, "operation blocked", 409)
+		return
+	}
+	if ctx.Err() != nil {
+		http.Error(w, "expired", 408)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	// Cursor/revision are strings for safe display without JavaScript rounding.
+	_ = json.NewEncoder(w).Encode(struct {
+		MessageID   string           `json:"messageId"`
+		State       wire.OutboxState `json:"state"`
+		Attempts    int              `json:"attempts"`
+		Revision    int64            `json:"revision,string"`
+		Cursor      int64            `json:"cursor,string"`
+		NextAttempt int64            `json:"nextAttempt"`
+	}{st.MessageID, st.State, st.Attempts, st.Revision, st.Cursor, st.NextAttempt})
 }

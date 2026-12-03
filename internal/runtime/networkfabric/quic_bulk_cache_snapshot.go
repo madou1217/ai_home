@@ -11,7 +11,7 @@ import (
 // prevents stale pruning from closing a borrowed or reinserted connection.
 func (c *QUICBulkCache) prune(ctx context.Context) {
 	type snapshot struct {
-		key   network.Candidate
+		key   network.PathVersion
 		value cachedBulkMux
 	}
 	c.mu.Lock()

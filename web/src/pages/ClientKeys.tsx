@@ -173,6 +173,7 @@ const ClientKeysPanel: React.FC = () => {
 
   const {
     modelsByProvider,
+    providersWithAccounts,
     modelLabels,
     modelsLoading,
     modelsLoaded,
@@ -233,10 +234,13 @@ const ClientKeysPanel: React.FC = () => {
   const editNameValid = Boolean(draftEdit.name);
   const createDirty = Boolean(String(watchedCreateName || '').trim());
 
-  const createProviderOptions = useMemo(() => buildAccountPoolSelectOptions(), []);
+  const createProviderOptions = useMemo(
+    () => buildAccountPoolSelectOptions(createProviders, providersWithAccounts),
+    [createProviders, providersWithAccounts]
+  );
   const editProviderOptions = useMemo(
-    () => buildAccountPoolSelectOptions(persistedEdit.allowedProviders),
-    [persistedEdit.allowedProviders]
+    () => buildAccountPoolSelectOptions(persistedEdit.allowedProviders, providersWithAccounts),
+    [persistedEdit.allowedProviders, providersWithAccounts]
   );
 
   const createModelGroups = useMemo(

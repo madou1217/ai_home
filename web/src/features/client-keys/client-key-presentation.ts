@@ -124,27 +124,49 @@ export function getClientKeyProviderName(provider: string): string {
 
 /**
  * 构建账号池（Provider）多选下拉选项：复用产品族/站点分组，并兜底保留已保存但不在内置目录中的 Provider ID。
+ *
+ * availableProviders 给出「当前确有账号的 Provider」时，选项收窄到这些 Provider：
+ * 账号池白名单按路由层的真实 account Provider 执行，列出零账号的 Provider 只会
+ * 产生一个永远为空的选择。已保存的历史值仍会以「当前无账号」保留，避免编辑时
+ * 静默丢失。
  */
-export function buildAccountPoolSelectOptions(extraProviders: readonly string[] = []): DefaultOptionType[] {
-  const base: DefaultOptionType[] = buildProviderSelectOptions().map((option): DefaultOptionType => (
-    'options' in option
-      ? {
-        label: option.label,
-        options: option.options.map((child) => ({
-          label: child.label,
-          value: child.value
-        }))
+export function buildAccountPoolSelectOptions(
+  extraProviders: readonly string[] = [],
+  availableProviders?: readonly string[]
+): DefaultOptionType[] {
+  const available = normalizeStringList(availableProviders ?? [], 'provider');
+  const allowed = available.length > 0 ? new Set(available) : null;
+  const base: DefaultOptionType[] = buildProviderSelectOptions()
+    .map((option): DefaultOptionType | null => {
+      if ('options' in option) {
+        const children = option.options
+          .filter((child) => !allowed || allowed.has(String(child.value)))
+          .map((child) => ({
+            label: child.label,
+            value: child.value
+          }));
+        return children.length > 0 ? { label: option.label, options: children } : null;
       }
-      : {
-        label: option.label,
-        value: option.value
-      }
-  ));
-  const extras = normalizeStringList(extraProviders, 'provider').filter(
-    (provider) => !PROVIDER_ORDER_INDEX.has(provider)
-  );
-  extras.forEach((provider) => {
-    base.push({ label: provider, value: provider });
+      if (allowed && !allowed.has(String(option.value))) return null;
+      return { label: option.label, value: option.value };
+    })
+    .filter((option): option is DefaultOptionType => option !== null);
+
+  const present = new Set<string>();
+  base.forEach((option) => {
+    if ('options' in option) {
+      (option.options || []).forEach((child: DefaultOptionType) => present.add(String(child.value)));
+      return;
+    }
+    present.add(String(option.value));
+  });
+  normalizeStringList(extraProviders, 'provider').forEach((provider) => {
+    if (present.has(provider)) return;
+    const label = getClientKeyProviderName(provider);
+    base.push({
+      label: allowed && !allowed.has(provider) ? `${label}（当前无账号）` : label,
+      value: provider
+    });
   });
   return base;
 }

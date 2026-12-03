@@ -6,6 +6,7 @@ export type RequirementStatus =
   | 'queued'
   | 'running'
   | 'waiting'
+  | 'paused'
   | 'completed'
   | 'review'
   | 'done'
@@ -15,8 +16,66 @@ export type RequirementStatus =
 export type RequirementMode = 'plan' | 'goal' | 'loop';
 
 export interface RequirementStep {
+  id?: string;
+  index?: number;
   text: string;
-  status: 'pending' | 'running' | 'done';
+  status: 'pending' | 'running' | 'done' | 'blocked';
+  startedAt?: number;
+  completedAt?: number;
+  inputSummary?: string;
+  outputSummary?: string;
+  blockedReason?: string;
+}
+
+export type RequirementInterventionType = 'clarify' | 'correct' | 'rework';
+
+export interface RequirementIntervention {
+  id?: string;
+  requestId?: string;
+  previousSteps?: RequirementStep[];
+  type: RequirementInterventionType;
+  message: string;
+  targetStepIndex: number;
+  revision?: number;
+  at?: number;
+  createdAt?: number;
+  actor?: string;
+  status?: string;
+  appliedAt?: number;
+  fromRevision?: number;
+  toRevision?: number;
+  author?: string;
+}
+
+export interface RequirementInterventionInput {
+  requestId: string;
+  type: RequirementInterventionType;
+  message: string;
+  targetStepIndex: number;
+}
+
+export interface RequirementReviewSnapshot {
+  commitSha: string;
+  treeSha: string;
+  baseSha: string;
+  message: string;
+  mode: string;
+  revision: number;
+  createdAt: number;
+  files: Array<{ status: string; path: string }>;
+  totalFiles: number;
+  filesTruncated: boolean;
+}
+
+export interface SourcePublication {
+  sourceRef: string;
+  sourceCommit: string;
+  sourceTree: string;
+  candidateSha: string;
+  revision: number;
+  operationId: string;
+  receiptRef: string;
+  publishedAt: number;
 }
 
 export interface Requirement {
@@ -38,6 +97,7 @@ export interface Requirement {
 	assignedAccountRef: string;
 	assignedModel: string;
 	assignedEffort: string;
+  assignedServiceTier?: string;
 	assignedAt: number;
 	mode: RequirementMode;
   parallel: boolean;
@@ -59,6 +119,19 @@ export interface Requirement {
   commitMode: string;
   commitError: string;
   submittedAt: number;
+  reviewSummary?: string;
+  reviewedAt?: number;
+  reviewedRevision?: number;
+  reviewedCommitSha?: string;
+  reviewedCommitMode?: string;
+  reviewSnapshot?: RequirementReviewSnapshot;
+  publication?: SourcePublication;
+  currentStepIndex?: number;
+  currentAction?: string;
+  nextAction?: string;
+  executionRevision?: number;
+  interventions?: RequirementIntervention[];
+  dependsOn?: string[];
 }
 
 export interface RequirementSchedulerSettings {
@@ -69,6 +142,7 @@ export interface RequirementSchedulerSettings {
   model: string;
 	accountRef: string;
 	reasoningEffort: string;
+  serviceTier?: string;
 	maxParallel: number;
 	updatedAt: number;
 }
@@ -81,6 +155,7 @@ export interface RequirementSchedulerStatus {
   model: string;
 	accountRef: string;
 	reasoningEffort: string;
+  serviceTier?: string;
 	maxParallel: number;
 	running: number;
   queued: number;
@@ -109,6 +184,11 @@ export interface RequirementEvent {
   kind: string;
   message: string;
   at: number;
+  stepIndex?: number;
+  stepStatus?: RequirementStep['status'];
+  progress?: number;
+  revision?: number;
+  actor?: string;
 }
 
 export interface RequirementInput {
@@ -122,6 +202,7 @@ export interface RequirementInput {
   mode?: RequirementMode;
   parallel?: boolean;
   steps?: RequirementStep[];
+  dependsOn?: string[];
 }
 
 export interface RequirementPatch {
@@ -136,6 +217,14 @@ export interface RequirementPatch {
   mode?: RequirementMode;
   parallel?: boolean;
   steps?: RequirementStep[];
+  dependsOn?: string[];
+}
+
+export interface RequirementSubmitInput {
+  message: string;
+  reviewSummary: string;
+  expectedRevision: number;
+  expectedSnapshotSha: string;
 }
 
 export interface RequirementImportInput {
@@ -206,8 +295,32 @@ export const requirementsAPI = {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/cancel`, {});
     return response.data.requirement as Requirement;
   },
-  submit: async (id: string, message?: string): Promise<Requirement> => {
-    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/submit`, { message: message || '' });
+  pause: async (id: string): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/pause`, {});
+    return response.data.requirement as Requirement;
+  },
+  resume: async (id: string): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/resume`, {});
+    return response.data.requirement as Requirement;
+  },
+  intervene: async (id: string, input: RequirementInterventionInput): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/interventions`, input);
+    return response.data.requirement as Requirement;
+  },
+  prepareReviewSnapshot: async (id: string, input: { expectedRevision: number; message?: string }): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/review-snapshot`, input);
+    return response.data.requirement as Requirement;
+  },
+  submit: async (id: string, input: RequirementSubmitInput): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/submit`, input);
+    return response.data.requirement as Requirement;
+  },
+  getPublication: async (id: string): Promise<{ publication: SourcePublication; existing: boolean }> => {
+    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/publication`);
+    return { publication: response.data.publication as SourcePublication, existing: Boolean(response.data.existing) };
+  },
+  publishSource: async (id: string, input: { expectedRevision: number; expectedSnapshotSha: string }): Promise<Requirement> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/publication`, input);
     return response.data.requirement as Requirement;
   },
   events: async (id: string): Promise<RequirementEvent[]> => {

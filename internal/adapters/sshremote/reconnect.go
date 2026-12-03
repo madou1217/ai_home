@@ -36,6 +36,7 @@ type ReconnectingPTY struct {
 	pendingSize *pty.Size
 	closed      bool
 	done        chan struct{}
+	doneOnce    sync.Once
 	waitErr     error
 }
 
@@ -76,7 +77,11 @@ func (session *ReconnectingPTY) supervise(current *PTYSession) {
 		if closed {
 			return
 		}
-		if !shouldReconnect(err) {
+		reconnect := shouldReconnect(err)
+		if !reconnect && requiresTransportProbe(err) {
+			reconnect = !current.transportAlive(2 * time.Second)
+		}
+		if !reconnect {
 			session.finish(err)
 			return
 		}
@@ -150,12 +155,19 @@ func (session *ReconnectingPTY) attach(next *PTYSession) {
 
 func (session *ReconnectingPTY) finish(err error) {
 	session.mu.Lock()
-	defer session.mu.Unlock()
 	if session.closed {
+		session.mu.Unlock()
 		return
 	}
+	session.closed = true
 	session.waitErr = err
-	close(session.done)
+	current := session.current
+	session.current = nil
+	session.mu.Unlock()
+	if current != nil {
+		_ = current.Close()
+	}
+	session.doneOnce.Do(func() { close(session.done) })
 }
 
 // Read 在断线期间等待重连完成；终端关闭后返回 EOF。
@@ -259,11 +271,11 @@ func (session *ReconnectingPTY) Close() error {
 	session.closed = true
 	current := session.current
 	session.current = nil
-	close(session.done)
 	session.mu.Unlock()
 	if current != nil {
 		_ = current.Close()
 	}
+	session.doneOnce.Do(func() { close(session.done) })
 	return nil
 }
 
@@ -278,13 +290,29 @@ func (session *ReconnectingPTY) Wait() error {
 	return session.waitErr
 }
 
+// requiresTransportProbe marks ambiguous SSH exit packets. A remote process
+// can legitimately finish with status 255 or without an exit-status packet;
+// reconnect only when the underlying SSH transport is also gone.
+func requiresTransportProbe(err error) bool {
+	var exitError *ssh.ExitError
+	if errors.As(err, &exitError) {
+		return exitError.ExitStatus() == 255
+	}
+	var missingExitStatus *ssh.ExitMissingError
+	return errors.As(err, &missingExitStatus)
+}
+
 func shouldReconnect(err error) bool {
 	if err == nil {
 		return false
 	}
 	var exitError *ssh.ExitError
 	if errors.As(err, &exitError) {
-		return exitError.ExitStatus() == 255
+		return false
+	}
+	var missingExitStatus *ssh.ExitMissingError
+	if errors.As(err, &missingExitStatus) {
+		return false
 	}
 	message := strings.ToLower(err.Error())
 	return errors.Is(err, io.EOF) ||

@@ -37,3 +37,17 @@ func TestFindConnectionLeavesJumpNilOnCycleOrMissing(t *testing.T) {
 		t.Fatalf("missing: ok=%v err=%v jump=%+v", ok, err, missing.Jump)
 	}
 }
+
+func TestFindConnectionResolvesWSLLogicalHostThroughWindowsJump(t *testing.T) {
+	raw := `[
+	  {"id":"windows","host":"windows.example","user":"madou","port":22009,"authType":"agent"},
+	  {"id":"wsl-debian","host":"wsl://Debian","user":"model","port":22,"authType":"agent","egressConnectionId":"windows"}
+	]`
+	connection, ok, err := findConnection(raw, true, "wsl-debian")
+	if err != nil || !ok {
+		t.Fatalf("findConnection: ok=%v err=%v", ok, err)
+	}
+	if connection.Host != "wsl://Debian" || connection.Jump == nil || connection.Jump.Host != "windows.example" {
+		t.Fatalf("WSL connection = %+v jump=%+v", connection, connection.Jump)
+	}
+}

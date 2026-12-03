@@ -22,14 +22,16 @@ import (
 )
 
 type Store struct {
-	root    string
-	mailbox *sql.DB
-	db      *sql.DB
-	readers *sql.DB
-	lease   *os.File
-	mu      sync.Mutex
-	manager bool
-	closed  bool
+	root           string
+	mailbox        *sql.DB
+	db             *sql.DB
+	readers        *sql.DB
+	lease          *os.File
+	mu             sync.Mutex
+	manager        bool
+	residentMu     sync.Mutex
+	residentActive int64
+	closed         bool
 }
 
 const schema = `
@@ -134,6 +136,13 @@ CREATE TABLE IF NOT EXISTS clipboard_outbox (
  UNIQUE(issuer,message_id)
 );
 CREATE INDEX IF NOT EXISTS clipboard_outbox_head ON clipboard_outbox(issuer,state,seq);
+CREATE TABLE IF NOT EXISTS clipboard_resident_approval (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0),
+ state TEXT NOT NULL CHECK(state IN ('armed','running','blocked','disarmed')),
+ starts INTEGER NOT NULL CHECK(starts>=0 AND starts<=3)
+);
 CREATE TABLE IF NOT EXISTS clipboard_inbox_cursors (
  issuer TEXT PRIMARY KEY,
  cursor INTEGER NOT NULL CHECK(cursor>0),
@@ -221,6 +230,10 @@ func Open(ctx context.Context, root string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, err = db.ExecContext(ctx, schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = migratePathVersions(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}

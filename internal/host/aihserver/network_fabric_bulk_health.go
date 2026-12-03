@@ -15,16 +15,16 @@ const bulkEvidenceTTL = 60 * time.Second
 const maxBulkEvidence = 64
 
 type bulkPathEvidence struct {
-	Candidate    n.Candidate `json:"-"`
-	Path         n.PathID    `json:"pathId"`
-	Node         n.NodeID    `json:"nodeId"`
-	Transport    string      `json:"transport"`
-	Epoch        uint64      `json:"epoch"`
-	ObservedAt   time.Time   `json:"observedAt"`
-	Outcome      string      `json:"outcome"`
-	PayloadBytes int         `json:"payloadBytes"`
-	Chunks       int         `json:"chunks"`
-	OperationMs  int64       `json:"operationMs"`
+	Version      n.PathVersion `json:"-"`
+	Path         n.PathID      `json:"pathId"`
+	Node         n.NodeID      `json:"nodeId"`
+	Transport    string        `json:"transport"`
+	Epoch        uint64        `json:"epoch"`
+	ObservedAt   time.Time     `json:"observedAt"`
+	Outcome      string        `json:"outcome"`
+	PayloadBytes int           `json:"payloadBytes"`
+	Chunks       int           `json:"chunks"`
+	OperationMs  int64         `json:"operationMs"`
 }
 type bulkSelection struct {
 	Path   n.PathID `json:"pathId"`
@@ -33,7 +33,7 @@ type bulkSelection struct {
 type fabricBulkHistory struct {
 	mu       sync.Mutex
 	revision uint64
-	rows     map[n.Candidate]bulkPathEvidence
+	rows     map[n.PathVersion]bulkPathEvidence
 }
 
 func (h *fabricBulkHistory) generation() uint64 { h.mu.Lock(); defer h.mu.Unlock(); return h.revision }
@@ -42,12 +42,12 @@ func (h *fabricBulkHistory) invalidate(id n.PathID) {
 	defer h.mu.Unlock()
 	h.revision++
 	for c := range h.rows {
-		if c.ID == id {
+		if c.Candidate.ID == id {
 			delete(h.rows, c)
 		}
 	}
 }
-func (h *fabricBulkHistory) lookup(c n.Candidate, epoch uint64) (bulkPathEvidence, bool) {
+func (h *fabricBulkHistory) lookup(c n.PathVersion, epoch uint64) (bulkPathEvidence, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	v, ok := h.rows[c]
@@ -60,12 +60,13 @@ func bulkEvidenceEligible(c n.Candidate) bool {
 // Only a completed transfer supplies evidence. A typed unavailable lane
 // from successful adaptive failover is negative evidence; generic failure,
 // cancellation and cached receipt latency do not score the network.
-func (f *fabricRuntime) recordBulkEvidence(ctx context.Context, paths []n.Candidate, epoch, revision uint64, result cr.BulkResult) {
+func (f *fabricRuntime) recordBulkEvidence(ctx context.Context, paths []n.PathVersion, epoch, revision uint64, result cr.BulkResult) {
 	if ctx.Err() != nil {
 		return
 	}
 	h := &f.bulkHistory
-	for _, c := range paths {
+	for _, version := range paths {
+		c := version.Candidate
 		if !bulkEvidenceEligible(c) {
 			continue
 		}
@@ -79,7 +80,7 @@ func (f *fabricRuntime) recordBulkEvidence(ctx context.Context, paths []n.Candid
 		} else if stats.PayloadBytes < 1<<20 || stats.ReusedChunks != 0 || stats.Chunks == 0 {
 			continue
 		}
-		v := bulkPathEvidence{Candidate: c, Path: c.ID, Node: c.Target, Transport: c.Transport, Epoch: epoch, ObservedAt: time.Now().UTC(), Outcome: outcome, PayloadBytes: stats.PayloadBytes, Chunks: stats.Chunks, OperationMs: stats.OperationMs}
+		v := bulkPathEvidence{Version: version, Path: c.ID, Node: c.Target, Transport: c.Transport, Epoch: epoch, ObservedAt: time.Now().UTC(), Outcome: outcome, PayloadBytes: stats.PayloadBytes, Chunks: stats.Chunks, OperationMs: stats.OperationMs}
 		if !f.bulkEvidenceValid(ctx, v) {
 			continue
 		}
@@ -89,15 +90,15 @@ func (f *fabricRuntime) recordBulkEvidence(ctx context.Context, paths []n.Candid
 			return
 		}
 		if h.rows == nil {
-			h.rows = make(map[n.Candidate]bulkPathEvidence)
+			h.rows = make(map[n.PathVersion]bulkPathEvidence)
 		}
 		for k, row := range h.rows {
 			if time.Since(row.ObservedAt) > bulkEvidenceTTL {
 				delete(h.rows, k)
 			}
 		}
-		if _, exists := h.rows[c]; !exists && len(h.rows) >= maxBulkEvidence {
-			var oldest n.Candidate
+		if _, exists := h.rows[version]; !exists && len(h.rows) >= maxBulkEvidence {
+			var oldest n.PathVersion
 			var when time.Time
 			for k, row := range h.rows {
 				if when.IsZero() || row.ObservedAt.Before(when) {
@@ -107,13 +108,13 @@ func (f *fabricRuntime) recordBulkEvidence(ctx context.Context, paths []n.Candid
 			}
 			delete(h.rows, oldest)
 		}
-		h.rows[c] = v
+		h.rows[version] = v
 		h.mu.Unlock()
 	}
 }
 func (f *fabricRuntime) bulkEvidenceValid(ctx context.Context, v bulkPathEvidence) bool {
-	c, e := f.registry.Get(v.Path)
-	if e != nil || c != v.Candidate || time.Since(v.ObservedAt) > bulkEvidenceTTL {
+	c := v.Version.Candidate
+	if e := f.registry.CheckVersions(ctx, v.Version); e != nil || time.Since(v.ObservedAt) > bulkEvidenceTTL {
 		return false
 	}
 	peer, e := f.store.Get(ctx, c.Target)
@@ -139,11 +140,11 @@ func (f *fabricRuntime) bulkEvidenceSnapshot(ctx context.Context) []bulkPathEvid
 
 // This opt-in policy chooses one path once, before any file bytes. No
 // speculative dialing, automatic fallback, or switching during a task.
-func (f *fabricRuntime) chooseBulkPath(paths []n.Candidate, epoch uint64, schedule cr.BulkSchedule) ([]n.Candidate, cr.BulkSchedule, *bulkSelection, error) {
+func (f *fabricRuntime) chooseBulkPath(paths []n.PathVersion, epoch uint64, schedule cr.BulkSchedule) ([]n.PathVersion, cr.BulkSchedule, *bulkSelection, error) {
 	if schedule != healthPreferred {
 		return paths, schedule, nil, nil
 	}
-	if len(paths) != 2 || paths[0].Mode == paths[1].Mode || !bulkEvidenceEligible(paths[0]) || !bulkEvidenceEligible(paths[1]) {
+	if len(paths) != 2 || paths[0].Candidate.Mode == paths[1].Candidate.Mode || !bulkEvidenceEligible(paths[0].Candidate) || !bulkEvidenceEligible(paths[1].Candidate) {
 		return nil, "", nil, n.ErrPathMode
 	}
 	a, okA := f.bulkHistory.lookup(paths[0], epoch)
@@ -172,5 +173,5 @@ func (f *fabricRuntime) chooseBulkPath(paths []n.Candidate, epoch uint64, schedu
 			idx = 1
 		}
 	}
-	return []n.Candidate{paths[idx]}, cr.BulkScheduleFixed, &bulkSelection{Path: paths[idx].ID, Reason: reason}, nil
+	return []n.PathVersion{paths[idx]}, cr.BulkScheduleFixed, &bulkSelection{Path: paths[idx].Candidate.ID, Reason: reason}, nil
 }

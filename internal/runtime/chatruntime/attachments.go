@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -17,20 +18,22 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/madou1217/ai_home/contracts/chatattachments"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
 )
 
 const (
 	// MaxAttachmentFiles 单次上传及单轮最大附件数量（对齐 chat-attachments.json）。
-	MaxAttachmentFiles = 8
+	MaxAttachmentFiles = chatattachments.MaxFiles
 	// MaxImageBytes 单个图片附件字节上限（10 MiB）。
-	MaxImageBytes = 10 * 1024 * 1024
+	MaxImageBytes = chatattachments.MaxImageBytes
 	// MaxDocumentBytes 单个文本/文档附件字节上限（16 MiB）。
-	MaxDocumentBytes = 16 * 1024 * 1024
+	MaxDocumentBytes = chatattachments.MaxDocumentBytes
 	// MaxVideoBytes 单个视频附件字节上限（100 MiB）。
-	MaxVideoBytes = 100 * 1024 * 1024
+	MaxVideoBytes = chatattachments.MaxVideoBytes
 	// MaxTotalAttachmentBytes 单批上传附件解码后总字节上限（128 MiB）。
-	MaxTotalAttachmentBytes = 128 * 1024 * 1024
+	MaxTotalAttachmentBytes = chatattachments.MaxTotalBytes
 	// MaxAttachmentHTTPBodyBytes HTTP 上传附件 JSON 请求体上限（192 MiB）。
 	MaxAttachmentHTTPBodyBytes = 192 * 1024 * 1024
 
@@ -87,12 +90,13 @@ type AttachmentUploadInput struct {
 
 // NormalizedUpload 表示已完整校验并解码待落盘的附件。
 type NormalizedUpload struct {
-	Kind     string
-	Name     string
-	MimeType string
-	DataURL  string
-	Buffer   []byte
-	Size     int
+	Kind           string
+	Name           string
+	MimeType       string
+	DataURL        string
+	Buffer         []byte
+	Size           int
+	imageExtension string
 }
 
 // VideoPreparationResult 描述视频探测与关键帧抽取结果。
@@ -178,7 +182,10 @@ func (s *AttachmentService) Upload(ctx context.Context, sessionID string, upload
 
 	for _, item := range normalized {
 		targetPath := buildUniqueAttachmentPath(rootDir, item.Kind, item.Name)
-		if err := atomicWriteFile(targetPath, item.Buffer, 0o600); err != nil {
+		if item.Kind == attachmentKindImage && GuessImageMimeType(targetPath) != item.MimeType {
+			targetPath += "." + item.imageExtension
+		}
+		if err := attachmentruntime.WriteAtomic(targetPath, item.Buffer); err != nil {
 			rollback()
 			return nil, err
 		}
@@ -329,13 +336,26 @@ func NormalizeChatUpload(u AttachmentUploadInput) (NormalizedUpload, error) {
 	if err := assertAttachmentSize(name, kind, len(rawBytes), false); err != nil {
 		return NormalizedUpload{}, err
 	}
+	var imageExtension string
+	if kind == attachmentKindImage {
+		img, err := attachmentruntime.ValidateImage(rawBytes, mimeType)
+		if errors.Is(err, attachmentruntime.ErrImageTooLarge) {
+			return NormalizedUpload{}, NewErrorWithMessage("chat_attachment_size_exceeded", http.StatusUnprocessableEntity, fmt.Sprintf("%s：图片超过大小或像素上限", name), nil)
+		}
+		if err != nil {
+			return NormalizedUpload{}, NewErrorWithMessage("chat_attachment_data_invalid", http.StatusUnprocessableEntity, fmt.Sprintf("%s：图片格式或内容无效", name), nil)
+		}
+		mimeType = img.MIME()
+		imageExtension = img.Extension()
+	}
 	return NormalizedUpload{
-		Kind:     kind,
-		Name:     name,
-		MimeType: mimeType,
-		DataURL:  strings.TrimSpace(u.DataURL),
-		Buffer:   rawBytes,
-		Size:     len(rawBytes),
+		Kind:           kind,
+		Name:           name,
+		MimeType:       mimeType,
+		DataURL:        strings.TrimSpace(u.DataURL),
+		Buffer:         rawBytes,
+		Size:           len(rawBytes),
+		imageExtension: imageExtension,
 	}, nil
 }
 
@@ -549,7 +569,7 @@ func defaultPrepareChatVideo(ctx context.Context, filePath string) VideoPreparat
 	record["frames"] = frameNames
 	record["ready"] = ready
 	rawRecord, err := json.Marshal(record)
-	if err != nil || atomicWriteFile(filepath.Join(stagingDir, "metadata.json"), rawRecord, 0o600) != nil {
+	if err != nil || attachmentruntime.WriteAtomic(filepath.Join(stagingDir, "metadata.json"), rawRecord) != nil {
 		cleanup()
 		return VideoPreparationResult{FilePath: filePath, Metadata: meta}
 	}

@@ -1,0 +1,16 @@
+.examples { margin-top: auto; flex: none; padding: 9px 12px; border-top: 1px solid var(--md-rail-line); }
+.sampleTrigger, .export, .sheet button { cursor: pointer; background: transparent; color: inherit; border: 0; }
+.sampleTrigger { width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 9px; border-radius: 7px; text-align: start; font: 500 13px/1.4 var(--md-font-ui); }
+.sampleTrigger:hover { background: var(--md-rail-line); }
+.export { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; font-size: 15px; }
+.export:hover { background: var(--md-accent-soft); }
+.sheet { margin: auto; padding: 12px; width: min(378px, calc(100vw - 28px)); max-height: 78dvh; overflow: auto; background: var(--md-raised); color: var(--md-ink); border: 1px solid var(--md-line); border-radius: 16px; box-shadow: 0 24px 75px #122b242c; }
+.sheet::backdrop { background: #15282055; }
+.sheet header { display: flex; justify-content: space-between; align-items: center; margin: 3px 2px 6px 8px; }
+.sheet header h2 { font: 600 17px/1.4 var(--md-font-ui); margin: 0; }
+.sheet header button { width: 32px; height: 32px; border-radius: 7px; }
+.rows > button { width: 100%; display: flex; gap: 14px; align-items: center; padding: 9px; border-radius: 8px; text-align: start; font: 550 14px/1.5 var(--md-font-ui); }
+.rows > button > :first-child { width: 31px; color: var(--md-accent); font-size: 18px; }
+.rows small { display: block; color: var(--md-muted); font: 12px/1.45 var(--md-font-ui); }
+.sheet button:hover, .sheet button:focus-visible { background: var(--md-accent-soft); }
+.rows p { margin: 8px; font-size: 12px; }

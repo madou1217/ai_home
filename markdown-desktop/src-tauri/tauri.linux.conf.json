@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": { "desktopTemplate": "linux/markdown.desktop" },
+      "rpm": { "desktopTemplate": "linux/markdown.desktop" }
+    }
+  }
+}

@@ -3,6 +3,7 @@ import {
   AppstoreOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
+  BranchesOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
@@ -10,7 +11,6 @@ import {
   ExclamationCircleOutlined,
   FolderOpenOutlined,
   ImportOutlined,
-  LinkOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -18,12 +18,13 @@ import {
   RobotOutlined,
   SendOutlined,
   SettingOutlined,
+  StopOutlined,
   ThunderboltOutlined,
   UnorderedListOutlined
 } from '@ant-design/icons';
 import {
-  Badge, Button, Card, Drawer, Empty, Form, Input, InputNumber, Modal, Popconfirm,
-  Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
+  Button, Card, Drawer, Empty, Form, Input, InputNumber, Modal,
+  Pagination, Progress, Segmented, Select, Space, Switch, Table, Tag, Tooltip, message
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { accountsAPI, modelsAPI, sessionsAPI, sshHostsAPI, workspaceConnectorsAPI } from '@/services/api';
@@ -43,15 +44,26 @@ import {
   type WorkWorkspaceOption
 } from './requirements-api';
 import styles from './requirements.module.css';
+import RequirementExecutionDetail, { canEditPlannedSteps, executionStepIndex, hasExecutionEvidence } from './requirement-execution-detail';
+import RequirementDependencies, { hasReviewedSubmission, needsHistoricalReview, unmetDependencies } from './requirement-dependencies';
+import RequirementReviewSubmit from './requirement-review-submit';
+import RequirementSourcePublication from './requirement-source-publication';
+import { canPublishSource, hasPublishedSource, SourcePublicationReceipt } from './requirement-publication-details';
+import RequirementManagementActions, { canArchiveRequirement, requirementDeletionBlock } from './requirement-management-actions';
 
 type ViewMode = 'kanban' | 'todos' | 'list';
+function initialWorkspaceFilter(): string {
+  if (typeof window === 'undefined') return 'all';
+  return new URLSearchParams(window.location.search).get('workspace') || 'all';
+}
 
 const STATUS_LABEL: Record<RequirementStatus, string> = {
-  idea: '想法', ready: '待排期', queued: '已领取', running: '执行中', waiting: '等待输入',
-  completed: '已完成', review: 'Review', done: '已提交', blocked: '受阻', archived: '归档'
+  idea: '想法', ready: '待排期', queued: '已领取', running: '执行中', waiting: '等待输入', paused: '已暂停',
+  completed: '已完成', review: 'Review', done: '已验收快照', blocked: '受阻', archived: '归档'
 };
+const STAGE_LABEL: Record<RequirementStatus, string> = { ...STATUS_LABEL, done: '完成记录' };
 const STATUS_TONE: Record<RequirementStatus, string> = {
-  idea: 'default', ready: 'blue', queued: 'gold', running: 'processing', waiting: 'orange',
+  idea: 'default', ready: 'blue', queued: 'gold', running: 'processing', waiting: 'orange', paused: 'warning',
   completed: 'cyan', review: 'purple', done: 'success', blocked: 'error', archived: 'default'
 };
 const MODE_LABEL: Record<RequirementMode, string> = { plan: 'plan', goal: 'goal', loop: 'loop' };
@@ -66,15 +78,22 @@ function effortFromModel(model: string): string {
   const match = /-(low|medium|high|xhigh)$/.exec(String(model || '').toLowerCase());
   return match ? match[1] : '';
 }
-const COLUMNS: Array<{ key: string; title: string; statuses: RequirementStatus[] }> = [
-  { key: 'idea', title: '想法池', statuses: ['idea'] },
-  { key: 'ready', title: '待排期', statuses: ['ready'] },
-  { key: 'running', title: '执行中', statuses: ['queued', 'running', 'waiting'] },
-  { key: 'completed', title: '已完成', statuses: ['completed'] },
-  { key: 'review', title: 'Review', statuses: ['review'] },
-  { key: 'closed', title: '已提交 / 受阻', statuses: ['done', 'blocked', 'archived'] }
+type StageFilter = 'overview' | RequirementStatus;
+
+const STAGE_ORDER: RequirementStatus[] = [
+  'idea', 'ready', 'queued', 'running', 'waiting', 'paused', 'completed', 'review', 'done', 'blocked', 'archived'
 ];
 
+const STAGE_GROUP: Record<RequirementStatus, string> = {
+  idea: '需求池', ready: '需求池',
+  queued: '调度执行', running: '调度执行', waiting: '调度执行', paused: '调度执行',
+  completed: '验收交付', review: '验收交付', done: '验收交付', blocked: '验收交付', archived: '历史归档'
+};
+
+
+function canEditRequirementPlan(requirement: Requirement): boolean {
+  return !requirement.sessionId && ['idea', 'ready', 'blocked'].includes(requirement.status);
+}
 function sortRequirements(items: Requirement[]): Requirement[] {
   return [...items].sort((left, right) => {
     if (left.priority !== right.priority) return left.priority - right.priority;
@@ -103,13 +122,10 @@ function progressOf(requirement: Requirement): number {
 function stepsDone(requirement: Requirement): number {
   return (requirement.steps || []).filter((step) => step.status === 'done').length;
 }
-function stepsRemaining(requirement: Requirement): number {
-  return (requirement.steps || []).length - stepsDone(requirement);
-}
 
 interface RequirementFormValues {
   title: string; description?: string; status?: RequirementStatus; priority?: number;
-  workspacePath?: string; mode?: RequirementMode; parallel?: boolean; steps?: Array<{ text?: string }>;
+  workspacePath?: string; mode?: RequirementMode; parallel?: boolean; steps?: Array<{ text?: string }>; dependsOn?: string[];
 }
 
 interface TodoRow {
@@ -126,13 +142,18 @@ export default function RequirementsBoard() {
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
   const [view, setView] = useState<ViewMode>('kanban');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('overview');
+  const [collapsedStages, setCollapsedStages] = useState<Partial<Record<RequirementStatus, boolean>>>({ archived: true });
+  const [stagePage, setStagePage] = useState(1);
   const [query, setQuery] = useState('');
-  const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
+  const [workspaceFilter, setWorkspaceFilter] = useState<string>(initialWorkspaceFilter);
   const [detail, setDetail] = useState<Requirement | null>(null);
   const [events, setEvents] = useState<RequirementEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<Requirement | null>(null);
+  const [reviewing, setReviewing] = useState<Requirement | null>(null);
+  const [sourcePublishing, setSourcePublishing] = useState<Requirement | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
   const [busyId, setBusyId] = useState<string>('');
@@ -149,8 +170,9 @@ export default function RequirementsBoard() {
   const [serverProfiles, setServerProfiles] = useState<ServerProfileView[]>([]);
   const [form] = Form.useForm<RequirementFormValues>();
   const [importForm] = Form.useForm<{ format: string; workspacePath?: string; content: string }>();
-  const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; maxParallel?: number }>();
+  const [schedulerForm] = Form.useForm<{ enabled: boolean; serverProfileId?: string; serverLabel?: string; provider: string; model: string; accountRef?: string; reasoningEffort?: string; serviceTier?: string; maxParallel?: number }>();
   const detailRef = useRef<string>('');
+  const editorWorkspacePath = Form.useWatch('workspacePath', form);
   const schedulerProvider = Form.useWatch('provider', schedulerForm);
   const schedulerModel = Form.useWatch('model', schedulerForm);
   const schedulerAccountRef = Form.useWatch('accountRef', schedulerForm);
@@ -222,6 +244,17 @@ export default function RequirementsBoard() {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (workspaceFilter === 'all') url.searchParams.delete('workspace');
+    else url.searchParams.set('workspace', workspaceFilter);
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [workspaceFilter]);
+  useEffect(() => {
+    const onPopState = () => setWorkspaceFilter(initialWorkspaceFilter());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   useEffect(() => {
     void requirementsAPI.listServers().then(setServerProfiles).catch(() => setServerProfiles([]));
   }, []);
@@ -305,6 +338,10 @@ export default function RequirementsBoard() {
       value: workspace.path
     };
   }), [workWorkspaces]);
+  const dependencyOptions = useMemo(() => requirements
+    .filter((item) => item.id !== editing?.id && item.workspacePath === editorWorkspacePath && item.status !== 'archived')
+    .map((item) => ({ label: item.title + ' · ' + (needsHistoricalReview(item) ? '历史待复核' : hasReviewedSubmission(item) ? '已验收快照' : STATUS_LABEL[item.status]), value: item.id })),
+  [requirements, editing?.id, editorWorkspacePath]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return sortRequirements(requirements).filter((item) => {
@@ -313,9 +350,24 @@ export default function RequirementsBoard() {
       return `${item.title} ${item.description} ${workspaceName(item)} ${item.workspacePath}`.toLowerCase().includes(needle);
     });
   }, [requirements, query, workspaceFilter, workspaceName]);
+  const visibleRequirements = useMemo(() => (
+    stageFilter === 'overview' ? filtered.filter((item) => item.status !== 'archived') : filtered.filter((item) => item.status === stageFilter)
+  ), [filtered, stageFilter]);
+  const workspaceSummary = useMemo(() => {
+    const items = requirements.filter((item) => item.status !== 'archived' && (workspaceFilter === 'all' || item.workspacePath === workspaceFilter));
+    return {
+      total: items.length,
+      active: items.filter((item) => ['queued', 'running', 'waiting', 'paused'].includes(item.status)).length,
+      review: items.filter((item) => item.status === 'review' || item.status === 'completed').length,
+      done: items.filter(hasReviewedSubmission).length,
+      source: items.filter(hasPublishedSource).length,
+      historical: items.filter(needsHistoricalReview).length,
+      blocked: items.filter((item) => item.status === 'blocked').length
+    };
+  }, [requirements, workspaceFilter]);
   const todoRows = useMemo<TodoRow[]>(() => {
     const rows: TodoRow[] = [];
-    for (const requirement of filtered) {
+    for (const requirement of visibleRequirements) {
       if (requirement.steps?.length) {
         requirement.steps.forEach((step, index) => rows.push({ key: `${requirement.id}:${index}`, requirement, index, text: step.text, status: step.status }));
       } else {
@@ -323,20 +375,39 @@ export default function RequirementsBoard() {
       }
     }
     return rows;
+  }, [visibleRequirements]);
+
+  const stageCounts = useMemo<Record<RequirementStatus, number>>(() => {
+    const result = Object.fromEntries(STAGE_ORDER.map((status) => [status, 0])) as Record<RequirementStatus, number>;
+    for (const item of filtered) result[item.status] = (result[item.status] || 0) + 1;
+    return result;
   }, [filtered]);
 
-  const counts = useMemo(() => {
-    const result = { idea: 0, ready: 0, running: 0, completed: 0, review: 0, done: 0 };
-    for (const item of requirements) {
-      if (item.status === 'idea') result.idea += 1;
-      else if (item.status === 'ready') result.ready += 1;
-      else if (item.status === 'queued' || item.status === 'running' || item.status === 'waiting') result.running += 1;
-      else if (item.status === 'completed') result.completed += 1;
-      else if (item.status === 'review') result.review += 1;
-      else if (item.status === 'done') result.done += 1;
-    }
-    return result;
-  }, [requirements]);
+  const counts = useMemo(() => ({
+    idea: stageCounts.idea,
+    ready: stageCounts.ready,
+    running: stageCounts.queued + stageCounts.running + stageCounts.waiting,
+    paused: stageCounts.paused,
+    completed: stageCounts.completed,
+    review: stageCounts.review,
+    done: filtered.filter(hasReviewedSubmission).length
+  }), [stageCounts, filtered]);
+
+  const activeStage = useMemo<RequirementStatus>(() => {
+    if (stageFilter !== 'overview') return stageFilter;
+    return STAGE_ORDER.find((status) => stageCounts[status] > 0) || 'idea';
+  }, [stageCounts, stageFilter]);
+
+  const stageItems = useMemo(() => (
+    filtered.filter((item) => item.status === activeStage)
+  ), [activeStage, filtered]);
+  const stagePageSize = 8;
+  const stagePageItems = useMemo(() => {
+    const start = (stagePage - 1) * stagePageSize;
+    return stageItems.slice(start, start + stagePageSize);
+  }, [stageItems, stagePage]);
+  useEffect(() => { setStagePage(1); }, [activeStage, stageFilter, query, workspaceFilter]);
+  useEffect(() => { setStagePage((page) => Math.min(page, Math.max(1, Math.ceil(stageItems.length / stagePageSize)))); }, [stageItems.length]);
 
   const schedulerProviderOptions = useMemo(() => {
     const providers = new Set(schedulerProviders);
@@ -427,15 +498,48 @@ export default function RequirementsBoard() {
     });
   }
 
-  async function loadEvents(id: string) {
-    detailRef.current = id; setEventsLoading(true);
-    try { setEvents(await requirementsAPI.events(id)); } catch { setEvents([]); } finally { setEventsLoading(false); }
+  async function loadEvents(id: string, silent = false) {
+    if (!silent) setEventsLoading(true);
+    try {
+      const next = await requirementsAPI.events(id);
+      if (detailRef.current === id) setEvents(next);
+    } catch { if (detailRef.current === id && !silent) setEvents([]); }
+    finally { if (detailRef.current === id && !silent) setEventsLoading(false); }
   }
-  function openDetail(requirement: Requirement) { setDetail(requirement); setEvents([]); void loadEvents(requirement.id); }
+  function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); setEvents([]); void loadEvents(requirement.id); }
   function closeDetail() { setDetail(null); setEvents([]); detailRef.current = ''; }
+  useEffect(() => {
+    if (!detail?.id) return;
+    const id = detail.id;
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void loadEvents(id, true); }, 2500);
+    return () => window.clearInterval(timer);
+  }, [detail?.id]);
+  async function onExecutionChanged(updated: Requirement) {
+    detailRef.current = updated.id;
+    setDetail(updated);
+    await refresh({ silent: true });
+    await loadEvents(updated.id);
+  }
+  function openSourcePublication(requirement: Requirement) {
+    const current = requirements.find((item) => item.id === requirement.id) || requirement;
+    if (!canPublishSource(current)) { message.warning('此需求尚无完整且匹配的 Review 验收凭证'); return; }
+    setSourcePublishing(current);
+  }
   function openCreate() {
     setEditing(null); form.resetFields();
-    form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, steps: [] });
+    form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, workspacePath: workspaceFilter === 'all' ? undefined : workspaceFilter, steps: [], dependsOn: [] });
+    setEditorOpen(true);
+  }
+  function openHistoricalReview(requirement: Requirement) {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue({
+      title: ('复核 · ' + requirement.title).slice(0, 200),
+      description: '来源需求 ID：' + requirement.id + '\n历史提交记录：' + (requirement.commitSha || '无') + '\n\n请重新核实来源需求的目标、实际改动与验证证据，记录本次复核结果及遗留风险。历史完成标记不代表本轮已验收。\n\n原需求说明：\n' + (requirement.description || requirement.title),
+      status: 'idea', priority: requirement.priority, workspacePath: requirement.workspacePath || undefined,
+      mode: 'plan', parallel: false, dependsOn: [],
+      steps: requirement.steps?.map((step) => ({ text: step.text })) || []
+    });
     setEditorOpen(true);
   }
   function openEdit(requirement: Requirement) {
@@ -443,7 +547,7 @@ export default function RequirementsBoard() {
     form.setFieldsValue({
       title: requirement.title, description: requirement.description, status: requirement.status,
       priority: requirement.priority, workspacePath: requirement.workspacePath || undefined,
-      mode: requirement.mode, parallel: requirement.parallel,
+      mode: requirement.mode, parallel: requirement.parallel, dependsOn: requirement.dependsOn || [],
       steps: requirement.steps?.map((step) => ({ text: step.text })) || []
     });
     setEditorOpen(true);
@@ -460,19 +564,22 @@ export default function RequirementsBoard() {
         message.warning('进入排期前必须在 Work 中选择工作区'); return;
       }
       const workspace = selectedWorkWorkspace(values.workspacePath);
-      const steps: RequirementStep[] = (values.steps || []).map((step) => String(step?.text || '').trim()).filter(Boolean).map((text) => ({ text, status: 'pending' as const }));
+      const steps: RequirementStep[] = (values.steps || []).map((step) => String(step?.text || '').trim()).filter(Boolean).map((text, index) => {
+        const existing = editing?.steps?.[index];
+        return existing?.text === text ? { ...existing } : { text, status: 'pending' as const };
+      });
       if (editing) {
         const updated = await requirementsAPI.update(editing.id, {
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
-          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps
+          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || []
         });
         setDetail(updated); message.success('需求已更新');
       } else {
         await requirementsAPI.create({
           title: values.title, description: values.description || '', status: values.status || 'idea', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
-          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps
+          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || []
         });
         message.success('需求已创建');
       }
@@ -480,8 +587,24 @@ export default function RequirementsBoard() {
     } catch (submitError) { if (submitError instanceof Error) message.error(submitError.message); }
   }
 
-  async function mutate(requirement: Requirement, action: 'confirm' | 'refine' | 'dispatch' | 'cancel' | 'review' | 'submit' | 'delete') {
+  async function mutate(requirement: Requirement, action: 'confirm' | 'refine' | 'dispatch' | 'cancel' | 'pause' | 'resume' | 'review' | 'submit' | 'archive' | 'delete') {
+    if (action === 'archive') {
+      const current = requirements.find((item) => item.id === requirement.id) || requirement;
+      if (!canArchiveRequirement(current)) { message.warning('活动任务需要先取消执行，才能归档'); return; }
+      setBusyId(requirement.id);
+      try {
+        const updated = await requirementsAPI.update(requirement.id, { status: 'archived' });
+        if (detail?.id === requirement.id) setDetail(updated);
+        message.success('需求已归档');
+        await refresh({ silent: true });
+      } catch (archiveError) { message.error(archiveError instanceof Error ? archiveError.message : '归档失败'); }
+      finally { setBusyId(''); }
+      return;
+    }
     if (action === 'delete') {
+      const current = requirements.find((item) => item.id === requirement.id) || requirement;
+      const reason = requirementDeletionBlock(current, requirements);
+      if (reason) { message.warning(reason); return; }
       setBusyId(requirement.id);
       try {
         await requirementsAPI.remove(requirement.id);
@@ -491,27 +614,17 @@ export default function RequirementsBoard() {
       finally { setBusyId(''); }
       return;
     }
+    if ((action === 'review' || action === 'submit') && !hasExecutionEvidence(requirement)) {
+      message.warning('缺少完整的真实执行证据，请查看步骤输出并通过纠偏补齐'); return;
+    }
     if (action === 'submit') {
-      const remaining = stepsRemaining(requirement);
-      if (remaining > 0) {
-        message.warning(`还有 ${remaining} 项步骤待验收，请确认完成后再提交`); return;
-      }
-      const confirmed = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
-          title: '确认提交这张需求？',
-          content: '系统会先把 Review 通过后的工作区写入 AIH 隔离提交凭证，不会直接改写当前分支。',
-          okText: '确认提交',
-          cancelText: '返回 Review',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false)
-        });
-      });
-      if (!confirmed) return;
+      setReviewing(requirement);
+      return;
     }
     setBusyId(requirement.id);
     try {
       const workspace = selectedWorkWorkspace(requirement.workspacePath);
-      if ((action === 'confirm' || action === 'refine' || action === 'dispatch' || action === 'submit') && !workspace) {
+      if ((action === 'confirm' || action === 'refine' || action === 'dispatch') && !workspace) {
         message.warning('请先在编辑里选择 AI 会话 → Work 中的工作区'); return;
       }
       if (action === 'confirm') { await requirementsAPI.update(requirement.id, { status: 'ready' }); message.success('已确认进入排期'); }
@@ -521,8 +634,9 @@ export default function RequirementsBoard() {
         message.success({ content: '需求已拆解', key: 'refine' });
       } else if (action === 'dispatch') { await requirementsAPI.dispatch(requirement.id, workspace); message.success('已派发给执行会话'); }
       else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
+      else if (action === 'pause') { await requirementsAPI.pause(requirement.id); message.success('需求已暂停'); }
+      else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
       else if (action === 'review') { await requirementsAPI.update(requirement.id, { status: 'review' }); message.success('已进入 Review'); }
-      else if (action === 'submit') { await requirementsAPI.submit(requirement.id); message.success('需求已提交'); }
       await refresh({ silent: true });
       if (detail?.id === requirement.id) await loadEvents(requirement.id);
     } catch (actionError) {
@@ -532,7 +646,7 @@ export default function RequirementsBoard() {
   }
 
   async function toggleStep(requirement: Requirement, index: number) {
-    if (requirement.status === 'done') return;
+    if (!canEditPlannedSteps(requirement)) return;
     const steps = requirement.steps.map((step, stepIndex) => stepIndex === index
       ? { ...step, status: step.status === 'done' ? 'pending' as const : 'done' as const } : step);
     try { await requirementsAPI.update(requirement.id, { steps }); await refresh({ silent: true }); }
@@ -570,6 +684,7 @@ export default function RequirementsBoard() {
       model: model || undefined,
       accountRef: settings?.accountRef || '',
       reasoningEffort: effectiveSchedulerEffort(provider, model, settings?.reasoningEffort || ''),
+      serviceTier: settings?.serviceTier || '',
       maxParallel: settings?.maxParallel || 2
     });
     setSchedulerOpen(true);
@@ -600,7 +715,7 @@ export default function RequirementsBoard() {
     try {
       const values = await schedulerForm.validateFields();
       const selected = serverProfiles.find((profile) => profile.id === values.serverProfileId);
-      await requirementsAPI.updateScheduler({ ...values, serverLabel: selected?.label || '' });
+      await requirementsAPI.updateScheduler({ ...values, serviceTier: values.provider === 'codex' ? values.serviceTier || '' : '', serverLabel: selected?.label || '' });
       setSchedulerOpen(false);
       message.success('调度器配置已保存');
       await refresh({ silent: true });
@@ -612,7 +727,7 @@ export default function RequirementsBoard() {
       const values = await importForm.validateFields();
       const workspace = selectedWorkWorkspace(values.workspacePath);
       const result = await requirementsAPI.import({ format: values.format, content: values.content, workspacePath: workspace?.path, workspaceLabel: workspace?.label, workspaceKind: workspace?.kind });
-      message.success(`已导入 ${result.count} 条需求`);
+      message.success(`已导入 ${result.count} 条需求；来源完成标记需重新验收`);
       setImportOpen(false); importForm.resetFields(); await refresh({ silent: true });
     } catch (submitError) { if (submitError instanceof Error) message.error(submitError.message); }
   }
@@ -634,9 +749,9 @@ export default function RequirementsBoard() {
         <span>{row.text}</span><span className={styles.titleMeta}>{row.requirement.title}</span>
       </button>
     ) },
-    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? statusTag(row.requirement.status) : <Tag color={row.status === 'done' ? 'success' : row.status === 'running' ? 'processing' : 'default'}>{row.status === 'done' ? '完成' : row.status === 'running' ? '执行中' : '待办'}</Tag> },
-    { title: '需求流转', key: 'requirementStatus', width: 110, render: (_value, row) => statusTag(row.requirement.status) },
-    { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 ? <Button size="small" onClick={() => openDetail(row.requirement)}>打开需求</Button> : <Button size="small" icon={<CheckCircleOutlined />} disabled={row.requirement.status === 'done'} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
+    { title: '状态', key: 'status', width: 110, render: (_value, row) => row.index < 0 ? needsHistoricalReview(row.requirement) ? <Tag color="orange">待复核</Tag> : statusTag(row.requirement.status) : <Tag color={row.status === 'done' ? 'success' : row.status === 'running' ? 'processing' : row.status === 'blocked' ? 'error' : 'default'}>{row.status === 'done' ? '完成' : row.status === 'running' ? '执行中' : row.status === 'blocked' ? '受阻' : '待办'}</Tag> },
+    { title: '需求流转', key: 'requirementStatus', width: 110, render: (_value, row) => needsHistoricalReview(row.requirement) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(row.requirement.status) },
+    { title: '操作', key: 'action', width: 140, render: (_value, row) => row.index < 0 || !canEditPlannedSteps(row.requirement) ? <Button size="small" onClick={() => openDetail(row.requirement)}>查看详情</Button> : <Button size="small" icon={<CheckCircleOutlined />} onClick={() => void toggleStep(row.requirement, row.index)}>{row.status === 'done' ? '撤销完成' : '标记完成'}</Button> }
   ];
 
   const columns: ColumnsType<Requirement> = [
@@ -645,7 +760,7 @@ export default function RequirementsBoard() {
         <span>{record.title}</span><span className={styles.titleMeta}>{workspaceName(record)} · {record.parallel ? '可并行' : '顺序'}</span>
       </button>
     ) },
-    { title: '状态', dataIndex: 'status', key: 'status', width: 110, render: (status: RequirementStatus) => statusTag(status) },
+    { title: '状态', dataIndex: 'status', key: 'status', width: 110, render: (status: RequirementStatus, record: Requirement) => needsHistoricalReview(record) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(status) },
     { title: '优先级', dataIndex: 'priority', key: 'priority', width: 90, render: (priority: number) => <Tag color={priority === 0 ? 'red' : priority === 1 ? 'default' : 'blue'}>{PRIORITY_LABEL[priority] || '普通'}</Tag> },
     { title: '模式', dataIndex: 'mode', key: 'mode', width: 90, render: (mode: RequirementMode) => modeTag(mode) },
     { title: '进度', dataIndex: 'progress', key: 'progress', width: 180, render: (_value, record) => (
@@ -656,30 +771,40 @@ export default function RequirementsBoard() {
       <Space size={4} wrap>
         <Button size="small" icon={<ArrowUpOutlined />} onClick={() => void moveRequirement(record, -1)} />
         <Button size="small" icon={<ArrowDownOutlined />} onClick={() => void moveRequirement(record, 1)} />
-        <Button size="small" icon={<EditOutlined />} disabled={record.status === 'done'} onClick={() => openEdit(record)} />
-        <Popconfirm title="删除这张需求？" onConfirm={() => void mutate(record, 'delete')}><Button size="small" danger icon={<DeleteOutlined />} /></Popconfirm>
+        {canEditRequirementPlan(record) ? <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(record)} /> : null}
+        {renderManagementActions(record)}
       </Space>
     ) }
   ];
 
+  function renderManagementActions(requirement: Requirement) {
+    return <RequirementManagementActions requirement={requirement} requirements={requirements} busy={busyId === requirement.id}
+      onArchive={() => mutate(requirement, 'archive')} onDelete={() => mutate(requirement, 'delete')} />;
+  }
+
   function renderCard(requirement: Requirement) {
     const isBusy = busyId === requirement.id;
     const isActive = ['queued', 'running', 'waiting'].includes(requirement.status);
+    const isPaused = requirement.status === 'paused';
     return (
       <article key={requirement.id} className={styles.card} data-status={requirement.status} onClick={() => openDetail(requirement)} role="button" tabIndex={0}
-        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') openDetail(requirement); }}>
+        onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openDetail(requirement); } }}>
         <div className={styles.cardHead}>
           <span className={styles.priorityDot} data-priority={requirement.priority} />
           <h3>{requirement.title}</h3>
-          <span className={styles.cardStatus}>{statusTag(requirement.status)}</span>
+          <span className={styles.cardStatus}>{needsHistoricalReview(requirement) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(requirement.status)}</span>
         </div>
         {requirement.description ? <p className={styles.cardDescription}>{requirement.description}</p> : null}
+        {executionStepIndex(requirement) >= 0 ? <div className={styles.cardCurrentStep}>步骤 {executionStepIndex(requirement) + 1} · {requirement.steps[executionStepIndex(requirement)].text}</div> : null}
+        {requirement.currentAction ? <p className={styles.cardCurrentAction}>{requirement.currentAction}</p> : null}
         <div className={styles.cardMeta}>
           <Tag icon={<FolderOpenOutlined />}>{workspaceName(requirement)}</Tag>
           {modeTag(requirement.mode)}
+          {hasPublishedSource(requirement) ? <Tag color="blue">源码分支已创建</Tag> : null}
           {requirement.parallel ? <Tag color="green">并行</Tag> : null}
           {requirement.refinedAt ? <Tag color="purple">AI 已优化</Tag> : null}
           {requirement.steps?.length ? <span className={styles.cardSteps}>{stepsDone(requirement)}/{requirement.steps.length} 步</span> : null}
+          {requirement.dependsOn?.length ? <Tag color={unmetDependencies(requirement, requirements).length ? 'orange' : 'green'}>前置 {requirement.dependsOn.length - unmetDependencies(requirement, requirements).length}/{requirement.dependsOn.length}</Tag> : null}
         </div>
         {requirement.assignedAt ? (
           <div className={styles.cardAssignment} title={`harness: ${requirement.assignedHarness || requirement.assignedProvider}`}>
@@ -688,20 +813,28 @@ export default function RequirementsBoard() {
             <Tag color="geekblue">{requirement.assignedProvider || '—'}</Tag>
             <Tag>{requirement.assignedModel || '—'}</Tag>
             <Tag color="cyan">{requirement.assignedEffort || '默认'}</Tag>
+            {requirement.assignedServiceTier ? <Tag color="gold">{requirement.assignedServiceTier}</Tag> : null}
             <span className={styles.assignmentExecution}>{executionLabel(requirement.assignedExecution)}</span>
           </div>
         ) : null}
-        {(isActive || requirement.status === 'completed' || requirement.status === 'review' || requirement.status === 'done') ? (
+        {(isActive || isPaused || requirement.status === 'completed' || requirement.status === 'review' || requirement.status === 'done') ? (
           <div className={styles.cardProgress}><Progress percent={progressOf(requirement)} size="small" status={requirement.status === 'blocked' ? 'exception' : undefined} /><span>{requirement.progressNote || '等待执行'}</span></div>
         ) : null}
         <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
-          <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath || requirement.status === 'done'} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip>
-          {requirement.status === 'idea' ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
-          {requirement.status === 'ready' ? <Tooltip title="立即执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'dispatch')} /></Tooltip> : null}
+          {canEditRequirementPlan(requirement) ? <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip> : null}
+          {needsHistoricalReview(requirement) ? <Button size="small" icon={<PlusOutlined />} onClick={() => openHistoricalReview(requirement)}>创建复核需求</Button> : null}
+          {requirement.status === 'idea' && !requirement.sessionId ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {requirement.status === 'ready' && !requirement.sessionId ? <Tooltip title={unmetDependencies(requirement, requirements).length ? '等待前置需求验收快照' : '立即执行'}><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} disabled={unmetDependencies(requirement, requirements).length > 0} onClick={() => void mutate(requirement, 'dispatch')} /></Tooltip> : null}
           {requirement.status === 'completed' ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')} /></Tooltip> : null}
-          {requirement.status === 'review' ? <Tooltip title={stepsRemaining(requirement) ? '逐项验收后可提交' : '提交'}><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} disabled={stepsRemaining(requirement) > 0} onClick={() => void mutate(requirement, 'submit')}>{stepsRemaining(requirement) ? `待验收 ${stepsRemaining(requirement)} 项` : '提交'}</Button></Tooltip> : null}
-          {requirement.status === 'blocked' ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
-          {isActive ? <Tooltip title="取消执行"><Button size="small" icon={<PauseCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')} /></Tooltip> : null}
+          {requirement.status === 'review' ? <Tooltip title={hasExecutionEvidence(requirement) ? 'Review 通过后保存验收快照' : '缺少执行证据，请退回返工'}><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} disabled={!hasExecutionEvidence(requirement)} onClick={() => void mutate(requirement, 'submit')}>{hasExecutionEvidence(requirement) ? '验收并保存快照' : '缺少执行证据'}</Button></Tooltip> : null}
+          {canPublishSource(requirement) ? <Button size="small" icon={<BranchesOutlined />} disabled={isBusy} onClick={() => openSourcePublication(requirement)}>{hasPublishedSource(requirement) ? '查看源码分支' : '提交到源码分支'}</Button> : null}
+          {requirement.status === 'blocked' && !requirement.sessionId ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {isActive ? <>
+            <Tooltip title="暂停执行"><Button size="small" icon={<PauseCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'pause')}>暂停</Button></Tooltip>
+            <Tooltip title="取消执行"><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></Tooltip>
+          </> : null}
+          {isPaused ? <><Tooltip title="继续执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'resume')}>继续</Button></Tooltip><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></> : null}
+          {renderManagementActions(requirement)}
           <span className={styles.cardTime}>{new Date(requirement.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
         </div>
       </article>
@@ -717,14 +850,14 @@ export default function RequirementsBoard() {
           <p>想法池、排期与 AI 执行进度在同一条流水线上。工作区直接复用 AI 会话 → Work 里的项目和远程工作区。</p>
           <div className={styles.metrics}>
             <span><strong>{counts.idea}</strong><em>想法</em></span><span><strong>{counts.ready}</strong><em>待排期</em></span>
-            <span><strong>{counts.running}</strong><em>执行中</em></span><span><strong>{counts.completed}</strong><em>已完成</em></span>
-            <span><strong>{counts.review}</strong><em>Review</em></span><span><strong>{counts.done}</strong><em>已提交</em></span>
+            <span><strong>{counts.running}</strong><em>执行中</em></span><span><strong>{counts.paused}</strong><em>已暂停</em></span>
+            <span><strong>{counts.completed}</strong><em>已完成</em></span><span><strong>{counts.review}</strong><em>Review</em></span><span><strong>{counts.done}</strong><em>已验收快照</em></span>
           </div>
         </div>
         <div className={styles.heroActions}>
           <div className={styles.schedulerCard}>
             <div className={styles.schedulerHead}><span className={styles.schedulerTitle}><RobotOutlined /> 调度器</span><Switch size="small" checked={Boolean(snapshot?.settings?.enabled)} onChange={(checked) => void toggleScheduler(checked)} /></div>
-            <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag><span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
+            <div className={styles.schedulerMeta}><Tag color="purple">{scheduler?.serverLabel || '本地'}</Tag><Tag color="geekblue">{scheduler?.provider || '未配置'} / {scheduler?.model || '未配置'} / {scheduler?.reasoningEffort || '—'}</Tag>{scheduler?.serviceTier ? <Tag color="gold">{scheduler.serviceTier}</Tag> : null}<span className={styles.liveDot} data-live={live ? 'on' : 'off'}>{live ? '实时同步' : '连接断开'}</span></div>
             <div className={styles.schedulerStats}><span>运行 {scheduler?.running ?? 0}</span><span>并行 {scheduler?.maxParallel ?? 2}</span><span>上次 {scheduler?.lastRun ? new Date(scheduler.lastRun).toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span></div>
             <Space size={4} wrap><Button size="small" icon={<ThunderboltOutlined />} onClick={() => void runScheduler()}>运行调度</Button><Button size="small" icon={<SettingOutlined />} onClick={openSchedulerSettings}>配置</Button></Space>
           </div>
@@ -740,9 +873,25 @@ export default function RequirementsBoard() {
       {scheduler?.lastError ? <div className={styles.inlineNote} role="status"><ClockCircleOutlined /> 调度器：{scheduler.lastError}</div> : null}
       {!workspacesLoading && workWorkspaces.length === 0 ? <div className={styles.inlineNote} role="status"><FolderOpenOutlined /> 还没有 Work 工作区。请先在 AI 会话 → Work 打开一个本地项目或远程工作区，需求才能绑定和执行。</div> : null}
 
+      <section className={styles.workspaceSummary} aria-label="当前工作区概览">
+        <div className={styles.workspaceSummaryIdentity}>
+          <span><FolderOpenOutlined /> {workspaceFilter === 'all' ? '全部工作区' : workspaceOption(workspaceFilter)?.label || pathLabel(workspaceFilter)}</span>
+          <code>{workspaceFilter === 'all' ? '选择 workspace，聚焦一个项目的需求、执行和验收' : workspaceFilter}</code>
+        </div>
+        <div className={styles.workspaceSummaryStats}>
+          <span><strong>{workspaceSummary.total}</strong>需求</span>
+          <span><strong>{workspaceSummary.active}</strong>执行 / 暂停</span>
+          <span><strong>{workspaceSummary.review}</strong>待验收</span>
+          <span><strong>{workspaceSummary.blocked}</strong>受阻</span>
+          <span><strong>{workspaceSummary.done}</strong>已验收快照</span>
+          <span><strong>{workspaceSummary.source}</strong>已建源码分支</span>
+          {workspaceSummary.historical ? <span><strong>{workspaceSummary.historical}</strong>历史待复核</span> : null}
+        </div>
+      </section>
+
       <section className={styles.toolbar}>
         <Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索需求、描述或工作区" className={styles.search} />
-        <Select value={workspaceFilter} onChange={setWorkspaceFilter} options={workspaceOptions} className={styles.workspaceFilter} showSearch />
+        <Select value={workspaceFilter} onChange={setWorkspaceFilter} options={workspaceOptions} className={styles.workspaceFilter} showSearch optionFilterProp="label" aria-label="筛选工作区" />
         <Segmented value={view} onChange={(value) => setView(value as ViewMode)} options={[
           { label: '看板', value: 'kanban', icon: <AppstoreOutlined /> },
           { label: '待办', value: 'todos', icon: <CheckCircleOutlined /> },
@@ -751,68 +900,147 @@ export default function RequirementsBoard() {
         <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { void refresh(); void loadWorkWorkspaces(activeServerProfileId); }}>刷新</Button>
       </section>
 
+      <section className={styles.stageRail} aria-label="需求阶段">
+        <button type="button" className={styles.stageOverview} data-active={stageFilter === 'overview'} onClick={() => setStageFilter('overview')}>
+          <span className={styles.stageOverviewLabel}>当前活动</span>
+          <strong>{filtered.length - stageCounts.archived}</strong>
+          <small>{stageCounts.archived ? `历史归档 ${stageCounts.archived} 条 · 点击阶段查看` : '点击阶段查看完整流转'}</small>
+        </button>
+        <div className={styles.stageRailScroll}>
+          {STAGE_ORDER.map((status) => (
+            <button
+              type="button"
+              key={status}
+              className={styles.stageChip}
+              data-active={stageFilter === status || (stageFilter === 'overview' && activeStage === status)}
+              data-empty={stageCounts[status] === 0}
+              onClick={() => setStageFilter(status)}
+              title={`${STAGE_GROUP[status]} · ${STAGE_LABEL[status]}`}
+            >
+              <span className={styles.stageChipGroup}>{STAGE_GROUP[status]}</span>
+              <span className={styles.stageChipLabel}>{STAGE_LABEL[status]}</span>
+              <strong>{stageCounts[status]}</strong>
+            </button>
+          ))}
+        </div>
+      </section>
+
       {view === 'kanban' ? (
-        <section className={styles.board}>
-          {COLUMNS.map((column) => {
-            const items = filtered.filter((item) => column.statuses.includes(item.status));
-            return (
-              <div key={column.key} className={styles.column}>
-                <div className={styles.columnHead}><span>{column.title}</span><Badge count={items.length} showZero color="var(--color-muted)" /></div>
-                <div className={styles.columnBody}>{items.length === 0 ? <div className={styles.columnEmpty}>暂无需求</div> : items.map((item) => renderCard(item))}</div>
-              </div>
-            );
-          })}
+        stageFilter === 'overview' ? (
+          <section className={styles.stageOverviewBoard} aria-label="全部需求阶段">
+            <div className={styles.stageOverviewHead}>
+              <div><span className={styles.stageBoardEyebrow}>全阶段视图</span><h2>需求流程总览</h2><p>每个阶段都可见；需求过多时在阶段内部滚动或折叠。</p></div>
+              <Tag color="blue">{filtered.length - stageCounts.archived} 条活动 · 归档 {stageCounts.archived}</Tag>
+            </div>
+            <div className={styles.stageLaneGrid}>
+              {STAGE_ORDER.map((status) => {
+                const items = filtered.filter((item) => item.status === status);
+                const collapsed = Boolean(collapsedStages[status]);
+                return (
+                  <section key={status} className={styles.stageLane} data-empty={items.length === 0} data-collapsed={collapsed}>
+                    <button type="button" className={styles.stageLaneHead} onClick={() => setCollapsedStages((current) => ({ ...current, [status]: !current[status] }))} aria-expanded={!collapsed}>
+                      <span><small>{STAGE_GROUP[status]}</small><strong>{STAGE_LABEL[status]}</strong></span><span className={styles.stageLaneCount}>{items.length}</span>
+                    </button>
+                    {!collapsed ? <div className={styles.stageLaneBody}>{items.length ? items.slice(0, 12).map((item) => renderCard(item)) : <span className={styles.stageLaneEmpty}>暂无需求</span>}{items.length > 12 ? <button type="button" className={styles.stageLaneMore} onClick={() => setStageFilter(status)}>还有 {items.length - 12} 条，查看全部</button> : null}</div> : null}
+                  </section>
+                );
+              })}
+            </div>
+          </section>
+        ) : (
+        <section className={styles.stageBoard}>
+          <div className={styles.stageBoardHead}>
+            <div>
+              <span className={styles.stageBoardEyebrow}>{STAGE_GROUP[activeStage]}</span>
+              <h2>{STAGE_LABEL[activeStage]}</h2>
+              <p>{stageItems.length ? `${stageItems.length} 条需求处于此阶段` : '当前阶段没有需求，可点击上方阶段查看其它卡片'}</p>
+            </div>
+            <Tag color={STATUS_TONE[activeStage]}>{STAGE_LABEL[activeStage]} · {stageCounts[activeStage]}</Tag>
+          </div>
+          <div className={styles.stageCardGrid}>
+            {stageItems.length ? stagePageItems.map((item) => renderCard(item)) : <div className={styles.stageEmpty}>当前阶段暂无需求</div>}
+          </div>
+          {stageItems.length > stagePageSize ? (
+            <div className={styles.stagePagination}>
+              <span>显示 {(stagePage - 1) * stagePageSize + 1}–{Math.min(stagePage * stagePageSize, stageItems.length)} / {stageItems.length}</span>
+              <Pagination
+                size="small"
+                current={stagePage}
+                pageSize={stagePageSize}
+                total={stageItems.length}
+                showSizeChanger={false}
+                onChange={setStagePage}
+              />
+            </div>
+          ) : null}
         </section>
+        )
       ) : view === 'todos' ? (
         <Card className={styles.tableCard} bordered={false}>
-          <Table<TodoRow> rowKey="key" size="small" columns={todoColumns} dataSource={todoRows} pagination={false} scroll={{ x: 760 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有待办" /> }} />
+          <Table<TodoRow> rowKey="key" size="small" columns={todoColumns} dataSource={todoRows} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 760 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有待办" /> }} />
         </Card>
       ) : (
         <Card className={styles.tableCard} bordered={false}>
-          <Table<Requirement> rowKey="id" size="small" columns={columns} dataSource={filtered} pagination={false} scroll={{ x: 980 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有需求" /> }} />
+          <Table<Requirement> rowKey="id" size="small" columns={columns} dataSource={visibleRequirements} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }} scroll={{ x: 980 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有需求" /> }} />
         </Card>
       )}
 
-      <Drawer open={Boolean(detail)} onClose={closeDetail} width={620}
-        title={detail ? <span className={styles.drawerTitle}><span className={styles.drawerTitleText}>{detail.title}</span>{statusTag(detail.status)}</span> : '需求详情'}
+      <Drawer rootClassName={styles.detailDrawer} open={Boolean(detail)} onClose={closeDetail} width={620}
+        title={detail ? <span className={styles.drawerTitle}><span className={styles.drawerTitleText} title={detail.title}>{detail.title}</span>{needsHistoricalReview(detail) ? <Tag color="orange">待复核</Tag> : statusTag(detail.status)}</span> : '需求详情'}
         extra={detail ? (
           <Space size={4} wrap>
-            <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} disabled={detail.status === 'done'} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button>
-            <Button size="small" icon={<EditOutlined />} disabled={detail.status === 'done'} onClick={() => openEdit(detail)}>编辑</Button>
-            {detail.status === 'idea' ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'confirm')}>确认排期</Button> : null}
-            {detail.status === 'ready' ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => void mutate(detail, 'dispatch')}>立即执行</Button> : null}
+            {canEditRequirementPlan(detail) ? <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button> : null}
+            {canEditRequirementPlan(detail) ? <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(detail)}>编辑</Button> : null}
+            {needsHistoricalReview(detail) ? <Button size="small" icon={<PlusOutlined />} onClick={() => openHistoricalReview(detail)}>创建复核需求</Button> : null}
+            {detail.status === 'idea' && !detail.sessionId ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'confirm')}>确认排期</Button> : null}
+            {detail.status === 'ready' && !detail.sessionId ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={unmetDependencies(detail, requirements).length > 0} onClick={() => void mutate(detail, 'dispatch')}>{unmetDependencies(detail, requirements).length ? '等待前置需求' : '立即执行'}</Button> : null}
             {detail.status === 'completed' ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'review')}>开始 Review</Button> : null}
-            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} disabled={stepsRemaining(detail) > 0} onClick={() => void mutate(detail, 'submit')}>{stepsRemaining(detail) ? `待验收 ${stepsRemaining(detail)} 项` : '提交'}</Button> : null}
-            {detail.status === 'blocked' ? <Button size="small" icon={<ReloadOutlined />} onClick={() => void mutate(detail, 'confirm')}>重新排期</Button> : null}
-            {['queued', 'running', 'waiting'].includes(detail.status) ? <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button> : null}
+            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} disabled={!hasExecutionEvidence(detail)} onClick={() => void mutate(detail, 'submit')}>{hasExecutionEvidence(detail) ? '验收并保存快照' : '缺少执行证据'}</Button> : null}
+            {canPublishSource(detail) ? <Button size="small" icon={<BranchesOutlined />} disabled={busyId === detail.id} onClick={() => openSourcePublication(detail)}>{hasPublishedSource(detail) ? '查看源码分支' : '提交到源码分支'}</Button> : null}
+            {detail.status === 'blocked' && !detail.sessionId ? <Button size="small" icon={<ReloadOutlined />} onClick={() => void mutate(detail, 'confirm')}>重新排期</Button> : null}
+            {['queued', 'running', 'waiting'].includes(detail.status) ? <>
+              <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void mutate(detail, 'pause')}>暂停</Button>
+              <Button size="small" danger icon={<StopOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button>
+            </> : null}
+            {detail.status === 'paused' ? <><Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => void mutate(detail, 'resume')}>继续</Button><Button size="small" danger icon={<StopOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button></> : null}
+            {renderManagementActions(detail)}
           </Space>
         ) : null}>
         {detail ? (
           <div className={styles.detail}>
             <div className={styles.detailTags}>
-              {statusTag(detail.status)}{modeTag(detail.mode)}<Tag icon={<FolderOpenOutlined />}>{workspaceName(detail)}</Tag>
+              {needsHistoricalReview(detail) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(detail.status)}{modeTag(detail.mode)}<Tag icon={<FolderOpenOutlined />}>{workspaceName(detail)}</Tag>
               <Tag color={detail.parallel ? 'green' : 'default'}>{detail.parallel ? '可并行' : '顺序执行'}</Tag>
               {detail.refinedAt ? <Tag color="purple">AI 已优化 · {(detail.steps || []).length} 步</Tag> : null}
               {detail.source !== 'manual' ? <Tag color="gold">{detail.source}</Tag> : null}
             </div>
             {detail.workspacePath ? <code className={styles.pathCode}>{detail.workspaceKind === 'connector' ? `本地工作区 · ${workspaceDetail(detail)}（执行时镜像，完成后写回）` : detail.workspacePath}</code> : <div className={styles.inlineNote}><FolderOpenOutlined /> 还没有绑定 Work 工作区。请编辑并选择 AI 会话 → Work 里的项目或远程工作区。</div>}
-            <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{detail.progressNote || '等待调度'}</span></div>
+            <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{needsHistoricalReview(detail) ? '历史完成标记；尚无本轮复核结果' : detail.progressNote || '等待调度'}</span></div>
             {detail.lastError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> {detail.lastError}</div> : null}
-            {detail.commitError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> 提交失败：{detail.commitError}</div> : null}
-            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> 请在 Work 中检查改动差异与验证结果，再逐项标记验收。{stepsRemaining(detail) ? `剩余 ${stepsRemaining(detail)} 项待验收。` : '步骤已全部验收，可以提交。'}</div> : null}
+            {detail.commitError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> 快照保存失败：{detail.commitError}</div> : null}
+            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> 请在 Work 中检查实际改动与验证结果。执行步骤由会话证据更新；如有偏差，请从对应步骤退回返工。{hasExecutionEvidence(detail) ? '确认 Review 通过后保存验收快照。' : '当前执行证据不完整，暂不能验收。'}</div> : null}
+            {needsHistoricalReview(detail) ? <div className={styles.inlineNote}>此历史记录缺少完整的 Review 验收快照凭证，不能满足前置依赖。可以创建后续复核需求，重新检查实际改动与验证结果；原始记录会保留。</div> : null}
+            {detail.reviewSummary ? <section className={styles.detailSection}>
+              <h3>Review 结论</h3>
+              <div className={styles.detailTags}><Tag>第 {detail.reviewedRevision || 1} 轮</Tag><span className={styles.muted}>{formatTime(detail.reviewedAt || 0)}</span></div>
+              <pre className={styles.description}>{detail.reviewSummary}</pre>
+            </section> : null}
             {detail.commitSha ? (
               <section className={styles.detailSection}>
-                <h3>提交凭证</h3>
+                <h3>{needsHistoricalReview(detail) ? '历史凭证记录' : '验收快照'}</h3>
+                {!needsHistoricalReview(detail) ? <p className={styles.muted}>快照固定本轮验收结果；验收后可提交到独立源码分支，远程推送与部署由后续发布步骤完成。</p> : null}
                 <div className={styles.assignmentGrid}>
-                  <div><span>检查点 SHA</span><strong className={styles.monoValue}>{detail.commitSha}</strong></div>
-                  <div><span>提交方式</span><strong>{detail.commitMode || 'workspace checkpoint'}</strong></div>
-                  <div><span>提交时间</span><strong>{formatTime(detail.submittedAt)}</strong></div>
-                  <div><span>提交说明</span><strong>{detail.commitMessage || detail.title}</strong></div>
+                  <div><span>验收快照 SHA</span><strong className={styles.monoValue}>{detail.commitSha}</strong></div>
+                  {detail.reviewedCommitSha ? <div><span>Review 固定 SHA</span><strong className={styles.monoValue}>{detail.reviewedCommitSha}</strong></div> : null}
+                  <div><span>保存方式</span><strong>工作区验收快照</strong></div>
+                  <div><span>保存时间</span><strong>{formatTime(detail.submittedAt)}</strong></div>
+                  <div><span>快照说明</span><strong>{detail.commitMessage || detail.title}</strong></div>
                 </div>
               </section>
             ) : null}
-            <section className={styles.detailSection}>
-              <h3>调度安排</h3>
+            <SourcePublicationReceipt requirement={detail} />
+            <details className={styles.detailSection}>
+              <summary>调度安排{detail.assignedAt ? <span className={styles.muted}> · {detail.assignedProvider} · {detail.assignedAccountRef || '自动选号'}</span> : null}</summary>
               {detail.assignedAt ? (
                 <div className={styles.assignmentGrid}>
                   <div><span>执行 Server</span><strong>{detail.assignedServerLabel || '本地（当前 Server）'}</strong></div>
@@ -822,62 +1050,54 @@ export default function RequirementsBoard() {
                   <div><span>账号</span><strong>{detail.assignedAccountRef || '自动选号'}</strong></div>
                   <div><span>模型</span><strong>{detail.assignedModel || '—'}</strong></div>
                   <div><span>思考强度</span><strong>{detail.assignedEffort || '默认（由模型决定）'}</strong></div>
+                  <div><span>服务模式</span><strong>{detail.assignedServiceTier === 'fast' ? 'fast · 快速模式' : detail.assignedServiceTier || '标准模式'}</strong></div>
                   <div><span>分配时间</span><strong>{formatTime(detail.assignedAt)}</strong></div>
                   <div><span>会话</span><strong>{detail.sessionId || '—'}</strong></div>
                 </div>
               ) : <div className={styles.muted}>尚未调度。确认排期并执行后，这里会显示实际 provider/harness、原生账号或 Relay、模型与思考强度。</div>}
-            </section>
-            <section className={styles.detailSection}><h3>描述</h3><pre className={styles.description}>{detail.description || '暂无描述'}</pre></section>
-            <section className={styles.detailSection}>
-              <div className={styles.sectionHead}><h3>执行步骤</h3><Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} disabled={detail.status === 'done'} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button></div>
-              <div className={styles.muted}>AI 优化需手动触发；执行结束后，请在 Review 中核对结果并逐项标记完成。全部步骤验收后才能提交。</div>
-              {detail.steps?.length ? (
-                <ul className={styles.steps}>{detail.steps.map((step, index) => (
-                  <li key={`${detail.id}-${index}`} data-done={step.status === 'done'}>
-                    <button type="button" disabled={detail.status === 'done'} onClick={() => void toggleStep(detail, index)} aria-label={step.status === 'done' ? '标记未完成' : '标记完成'}><CheckCircleOutlined /></button>
-                    <span>{step.text}</span>
-                  </li>
-                ))}</ul>
-              ) : <div className={styles.muted}>还没有拆解步骤。绑定 Work 工作区后可以让 AI 生成 1..n 步。</div>}
-            </section>
-            {detail.sessionId ? (
-              <section className={styles.detailSection}>
-                <h3>执行会话</h3>
-                <div className={styles.sessionRow}>
-                  <Tag color="geekblue">{detail.sessionId}</Tag>
-                  {detail.workspaceKind === 'connector'
-                    ? <span className={styles.muted}>本地 Connector 工作区；执行和同步都在 Server 端完成</span>
-                    : <Button size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(detail.sessionId)}&projectPath=${encodeURIComponent(detail.workspacePath)}`}>在 Work 打开</Button>}
-                </div>
-              </section>
-            ) : null}
-            <section className={styles.detailSection}>
-              <h3>时间线</h3>
-              {eventsLoading ? <div className={styles.muted}>加载中…</div> : events.length ? (
-                <ul className={styles.timeline}>{events.map((event) => (
-                  <li key={event.id}><span className={styles.timelineDot} /><div><strong>{event.message}</strong><span>{formatTime(event.at)} · {event.kind}</span></div></li>
-                ))}</ul>
-              ) : <div className={styles.muted}>暂无记录</div>}
-            </section>
+            </details>
+            <details className={styles.detailSection} open={!detail.sessionId}><summary>需求说明与验收标准</summary><pre className={styles.description}>{detail.description || '暂无描述'}</pre></details>
+            <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
+            <RequirementExecutionDetail
+              requirement={detail}
+              events={events}
+              eventsLoading={eventsLoading}
+              onChanged={onExecutionChanged}
+              onToggleStep={(index) => void toggleStep(detail, index)}
+            />
+
+
           </div>
         ) : null}
       </Drawer>
 
+      <RequirementReviewSubmit
+        requirement={reviewing}
+        onCancel={() => setReviewing(null)}
+        onSubmitted={async (updated) => { setReviewing(null); await onExecutionChanged(updated); }}
+      />
+
+      <RequirementSourcePublication requirement={sourcePublishing} onCancel={() => setSourcePublishing(null)}
+        onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} />
+
       <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'} width={640} destroyOnClose>
         <Form form={form} layout="vertical" className={styles.form}>
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：把需求管理接入项目办公室" /></Form.Item>
-          <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder="可以很短、很模糊；确认后可用 AI 拆解成 1..n 步。" /></Form.Item>
+          <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder="说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。" /></Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="status" label="状态" initialValue="idea"><Select options={[{ label: '想法（未确认）', value: 'idea' }, { label: '待排期（已确认）', value: 'ready' }]} disabled={Boolean(editing)} /></Form.Item>
             <Form.Item name="priority" label="优先级" initialValue={1}><Select options={[{ label: '高', value: 0 }, { label: '普通', value: 1 }, { label: '低', value: 2 }]} /></Form.Item>
           </div>
           <Form.Item name="workspacePath" label="Work 工作区" extra="与 AI 会话 → Work 的工作区同一概念；远程工作区会自动使用影子路径，本地 Connector 工作区会在执行时镜像并在完成后写回。">
-            <Select allowClear showSearch options={requirementWorkspaceOptions} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
+            <Select allowClear showSearch options={requirementWorkspaceOptions} onChange={() => form.setFieldsValue({ dependsOn: [] })} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
           </Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="mode" label="执行模式" initialValue="plan"><Select options={[{ label: 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
             <Form.Item name="parallel" label="允许并行" valuePropName="checked" initialValue={false}><Switch checkedChildren="并行" unCheckedChildren="顺序" /></Form.Item>
           </div>
+          <Form.Item name="dependsOn" label="前置需求" extra="只列出当前工作区的需求；前置需求必须经过 Review 并保存验收快照，后续任务才会执行。">
+            <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={dependencyOptions} disabled={!editorWorkspacePath} placeholder={editorWorkspacePath ? '选择必须先完成的需求' : '先选择工作区'} />
+          </Form.Item>
           <Form.Item label="步骤（可留空，由 AI 拆解）">
             <Form.List name="steps">{(fields, { add, remove }) => (
               <div className={styles.stepEditor}>
@@ -957,6 +1177,9 @@ export default function RequirementsBoard() {
               <Select disabled={schedulerEffortDisabled} options={schedulerEffortOptions} />
             </Form.Item>
           </div>
+          <Form.Item name="serviceTier" label="服务模式" extra="Codex 执行时传入此模式；保存后用于后续新调度，不改变正在运行的会话。">
+            <Select disabled={schedulerProvider !== 'codex'} options={[{ label: '标准模式', value: '' }, { label: 'fast · 快速模式', value: 'fast' }]} />
+          </Form.Item>
           <Form.Item name="maxParallel" label="全局最大并行数"><InputNumber min={1} max={8} style={{ width: '100%' }} /></Form.Item>
           <div className={styles.muted}>Provider / 模型 / 执行账号均来自当前服务器的可用账号与模型目录；执行账号留空即自动选号。AGY 的思考强度编码在模型变体（如 -low / -high / -xhigh）中，选中模型即选中强度。</div>
         </Form>

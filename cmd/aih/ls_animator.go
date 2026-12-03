@@ -20,19 +20,11 @@ const (
 	lsRefreshInterval   = time.Second
 	lsActivityReadEvery = 500 * time.Millisecond
 	lsEscapeDelay       = 500 * time.Millisecond
-	lsDominoFrameEvery  = 250 * time.Millisecond
-	lsDominoSteps       = 5
-	lsDominoMaxLines    = 5
-	lsDominoMinWidth    = 8
 	lsPrefixWidth       = 4
 	lsMaxFrameStep      = 4
 )
 
-var (
-	lsBrailleFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	lsASCIIFrames   = []string{"|", "/", "-", "\\"}
-	lsDominoGlyphs  = []string{"\\", "/", "|"}
-)
+var lsBrailleFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // lsExitCode 是交互列表透传的静默退出码（Ctrl+C=130）。
 type lsExitCode int
@@ -40,12 +32,6 @@ type lsExitCode int
 func (code lsExitCode) Error() string { return "" }
 func (code lsExitCode) ExitCode() int { return int(code) }
 func (code lsExitCode) SilentExit()   {}
-
-type lsDomino struct {
-	target string
-	frame  int
-	step   int
-}
 
 type lsRowLayout struct {
 	text   string
@@ -66,8 +52,6 @@ type lsAnimation struct {
 	query       string
 	editing     bool
 	data        *lsData
-	targets     []string
-	rowKeys     []string
 	layouts     []lsRowLayout
 	lastQuery   string
 	offset      int
@@ -77,8 +61,6 @@ type lsAnimation struct {
 	screen      terminalui.Frame
 	paintErr    error
 	frameIdx    []int
-	dominoes    map[int]*lsDomino
-	lastAdv     time.Time
 	activities  map[string]lsActivity
 	activityAt  time.Time
 	escPending  bool
@@ -124,7 +106,6 @@ func runLSAnimated(
 		rows:      height,
 		load:      load,
 		data:      data,
-		dominoes:  make(map[int]*lsDomino),
 		start:     time.Now(),
 		aiHomeDir: aiHomeDir,
 	}
@@ -385,7 +366,7 @@ func (animation *lsAnimation) render(static bool) {
 	if animation.data == nil || animation.paintErr != nil {
 		return
 	}
-	resized := animation.refreshSize()
+	animation.refreshSize()
 	if animation.lastQuery != animation.query {
 		animation.offset = 0
 	}
@@ -398,26 +379,8 @@ func (animation *lsAnimation) render(static bool) {
 		animation.frameIdx = make([]int, len(rows))
 	}
 	targets := make([]string, len(rows))
-	rowKeys := make([]string, len(rows))
-	newSnapshot := static || animation.lastQuery != animation.query || len(animation.rowKeys) != len(rows)
 	for index, row := range rows {
-		rowKeys[index] = row.kind + ":" + row.provider
-		if row.account != nil {
-			rowKeys[index] += ":" + row.account.Account.AccountRef
-		}
-		if !newSnapshot && rowKeys[index] != animation.rowKeys[index] {
-			newSnapshot = true
-		}
 		targets[index] = row.render(animation.prefixFor(row, index, static))
-	}
-	if newSnapshot || resized || len(targets) != len(animation.targets) {
-		animation.dominoes = make(map[int]*lsDomino)
-	} else {
-		for index := range targets {
-			if animation.dominoes[index] == nil && targets[index] != animation.targets[index] && shouldLSAnimate(targets[index], animation.targets[index]) {
-				animation.startDomino(index, targets[index])
-			}
-		}
 	}
 	if animation.cols < 4 || animation.rows < 3 {
 		animation.renderSizeHint()
@@ -473,26 +436,21 @@ func (animation *lsAnimation) render(static bool) {
 		visible = append(visible, line.Text)
 	}
 	animation.paintErr = animation.screen.Present(animation.stdout, visible, animation.cols, animation.rows, static)
-	animation.targets = targets
-	animation.rowKeys = rowKeys
 	animation.lastQuery = animation.query
-	animation.advanceDominoes()
 }
 
 // Polling on the existing 100ms tick also covers terminals without SIGWINCH
 // forwarding and keeps the rendering path portable to Windows.
-func (animation *lsAnimation) refreshSize() bool {
+func (animation *lsAnimation) refreshSize() {
 	fd := int(animation.stdin.Fd())
 	if output, ok := animation.stdout.(interface{ Fd() uintptr }); ok {
 		fd = int(output.Fd())
 	}
 	width, height, err := term.GetSize(fd)
 	if err != nil || width <= 0 || height <= 0 {
-		return false
+		return
 	}
-	changed := width != animation.cols || height != animation.rows
 	animation.cols, animation.rows = width, height
-	return changed
 }
 
 func (animation *lsAnimation) prefixFor(row lsRow, index int, static bool) string {
@@ -506,15 +464,11 @@ func (animation *lsAnimation) prefixFor(row lsRow, index int, static bool) strin
 	if static {
 		return "  ● "
 	}
-	frames := lsBrailleFrames
-	if isWindowsPlatform() {
-		frames = lsASCIIFrames
-	}
 	step := lsFrameStep(activity)
 	if step > 0 {
-		animation.frameIdx[index] = (animation.frameIdx[index] + step) % len(frames)
+		animation.frameIdx[index] = (animation.frameIdx[index] + step) % len(lsBrailleFrames)
 	}
-	return "  " + frames[animation.frameIdx[index]] + " "
+	return "  " + lsBrailleFrames[animation.frameIdx[index]] + " "
 }
 
 func (animation *lsAnimation) maxWidth() int {
@@ -524,23 +478,6 @@ func (animation *lsAnimation) maxWidth() int {
 	return 0
 }
 
-func (animation *lsAnimation) startDomino(index int, target string) {
-	if animation.dominoes[index] == nil && len(animation.dominoes) >= lsDominoMaxLines {
-		return
-	}
-	width := lsVisibleWidth(target) - lsPrefixWidth
-	if width < 0 {
-		width = 0
-	}
-	animation.dominoes[index] = &lsDomino{
-		target: target,
-		frame:  0,
-		step:   maxInt(2, (width+lsDominoSteps-1)/lsDominoSteps),
-	}
-}
-
-// layoutRows fixes physical boundaries before applying animation glyphs, so
-// replacing a wide grapheme with ASCII cannot create a new word-wrap point.
 func (animation *lsAnimation) layoutRows(rows []lsRow, targets []string) ([]string, error) {
 	lines := make([]string, 0, len(targets)+1)
 	if len(animation.layouts) != len(targets) {
@@ -559,25 +496,8 @@ func (animation *lsAnimation) layoutRows(rows []lsRow, targets []string) ([]stri
 			}
 			*layout = lsRowLayout{text: target, width: animation.maxWidth(), indent: indent, lines: wrapped}
 		}
-		state := animation.dominoes[index]
-		if state != nil && stripLSPrefix(state.target) != stripLSPrefix(target) {
-			delete(animation.dominoes, index)
-			animation.startDomino(index, target)
-			state = animation.dominoes[index]
-		}
-		offset, glyph := 0, 0
 		for _, part := range layout.lines {
-			line, padding, width := part.Text, part.Indent, part.Width
-			if state != nil && state.frame < lsDominoSteps && glyph < len(lsDominoGlyphs) {
-				start := max(padding, lsPrefixWidth+state.frame*state.step-offset+padding)
-				if start < width {
-					var used int
-					line, used = terminalui.ReplaceCells(line, start, lsDominoGlyphs[glyph:])
-					glyph += used
-				}
-			}
-			lines = append(lines, line)
-			offset += width - padding
+			lines = append(lines, part.Text)
 		}
 	}
 	return lines, nil
@@ -589,45 +509,6 @@ func (animation *lsAnimation) renderSizeHint() {
 		hint = "!"
 	}
 	animation.paintErr = animation.screen.Present(animation.stdout, []string{hint}, animation.cols, animation.rows, false)
-	animation.dominoes = make(map[int]*lsDomino)
-}
-
-func stripLSPrefix(value string) string {
-	// 前缀是 4 个显示列：两个空格、一个转圈 glyph（Braille 是 3 字节/1 个 rune）、
-	// 一个空格。必须按 rune 切，不能按 byte 切，否则会把 Braille 劈成半个。
-	runes := []rune(value)
-	if len(runes) <= lsPrefixWidth {
-		return ""
-	}
-	return string(runes[lsPrefixWidth:])
-}
-
-func (animation *lsAnimation) advanceDominoes() {
-	if len(animation.dominoes) == 0 {
-		animation.lastAdv = time.Time{}
-		return
-	}
-	now := time.Now()
-	if !animation.lastAdv.IsZero() && now.Sub(animation.lastAdv) < lsDominoFrameEvery {
-		return
-	}
-	animation.lastAdv = now
-	for index, state := range animation.dominoes {
-		state.frame++
-		if state.frame > lsDominoSteps {
-			delete(animation.dominoes, index)
-		}
-	}
-}
-
-func shouldLSAnimate(target string, previous string) bool {
-	if previous == "" {
-		return false
-	}
-	if stripLSPrefix(target) == stripLSPrefix(previous) {
-		return false
-	}
-	return lsVisibleWidth(target) >= lsDominoMinWidth
 }
 
 func lsFrameStep(activity lsActivity) int {
@@ -640,9 +521,3 @@ func lsFrameStep(activity lsActivity) int {
 	}
 	return step
 }
-
-func isWindowsPlatform() bool {
-	return os.PathSeparator == '\\'
-}
-
-func lsVisibleWidth(value string) int { return terminalui.Width(value) }

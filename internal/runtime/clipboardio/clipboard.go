@@ -19,6 +19,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 )
 
 // ErrUnsupported indicates that the current host environment cannot access an OS clipboard.
@@ -73,26 +74,8 @@ func DetectImageMIME(data []byte) (ext string, mime string, ok bool) {
 	if len(data) < 4 {
 		return "", "", false
 	}
-	if len(data) >= 8 &&
-		data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47 &&
-		data[4] == 0x0d && data[5] == 0x0a && data[6] == 0x1a && data[7] == 0x0a {
-		return "png", "image/png", true
-	}
-	if data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
-		return "jpg", "image/jpeg", true
-	}
-	if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-		return "webp", "image/webp", true
-	}
-	if len(data) >= 6 && (string(data[0:6]) == "GIF87a" || string(data[0:6]) == "GIF89a") {
-		return "gif", "image/gif", true
-	}
-	if data[0] == 0x42 && data[1] == 0x4d {
-		return "bmp", "image/bmp", true
-	}
-	if (data[0] == 0x49 && data[1] == 0x49 && data[2] == 0x2a && data[3] == 0x00) ||
-		(data[0] == 0x4d && data[1] == 0x4d && data[2] == 0x00 && data[3] == 0x2a) {
-		return "tiff", "image/tiff", true
+	if ext, mime, ok := attachmentruntime.DetectImageSignature(data); ok {
+		return ext, mime, true
 	}
 	detected := http.DetectContentType(data)
 	if strings.HasPrefix(detected, "image/") {

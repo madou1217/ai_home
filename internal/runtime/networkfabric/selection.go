@@ -27,7 +27,7 @@ const maxHealthRecords = 256
 
 // Health records authenticated connection setup, not RTT or service throughput.
 // Policy rejections before dialing do not poison reachability measurements.
-func (d *Dialer) recordHealth(c network.Candidate, elapsed time.Duration, err error) {
+func (d *Dialer) recordHealth(c network.PathVersion, elapsed time.Duration, err error) {
 	outcome := "authenticated"
 	if err != nil {
 		outcome = "rejected"
@@ -45,7 +45,7 @@ func (d *Dialer) recordHealth(c network.Candidate, elapsed time.Duration, err er
 		}
 	}
 	if len(d.health) >= maxHealthRecords {
-		var oldest network.Candidate
+		var oldest network.PathVersion
 		var when time.Time
 		for k, v := range d.health {
 			if when.IsZero() || v.ObservedAt.Before(when) {
@@ -55,16 +55,21 @@ func (d *Dialer) recordHealth(c network.Candidate, elapsed time.Duration, err er
 		}
 		delete(d.health, oldest)
 	}
-	d.health[c] = PathHealth{Path: c.ID, Outcome: outcome, FailureReason: TransportFailureReason(err), ObservedAt: now, ConnectionTime: elapsed}
+	d.health[c] = PathHealth{Path: c.Candidate.ID, Outcome: outcome, FailureReason: TransportFailureReason(err), ObservedAt: now, ConnectionTime: elapsed}
 }
 func (d *Dialer) Health(id network.PathID) (PathHealth, bool) {
-	c, err := d.registry.Get(id)
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	v, e := d.registry.Version(ctx, id)
+	if e != nil {
 		return PathHealth{}, false
 	}
+	return d.healthVersion(v)
+}
+func (d *Dialer) healthVersion(v network.PathVersion) (PathHealth, bool) {
 	d.healthMu.Lock()
 	defer d.healthMu.Unlock()
-	h, ok := d.health[c]
+	h, ok := d.health[v]
 	return h, ok && time.Since(h.ObservedAt) <= healthTTL
 }
 
@@ -86,20 +91,17 @@ func (d *Dialer) DialAny(ctx context.Context, req network.Request, ids []network
 	}
 	type choice struct {
 		c       network.Candidate
+		version network.PathVersion
 		rank    int
 		latency time.Duration
 	}
 	choices := make([]choice, 0, len(ids))
-	seen := map[network.PathID]bool{}
-	for _, id := range ids {
-		if seen[id] {
-			return nil, "", network.ErrPath
-		}
-		seen[id] = true
-		c, err := d.registry.Get(id)
-		if err != nil {
-			return nil, "", err
-		}
+	versions, e := d.registry.Versions(ctx, ids...)
+	if e != nil {
+		return nil, "", e
+	}
+	for _, vrs := range versions {
+		c := vrs.Candidate
 		if c.Source != req.Source || c.Target != req.Target {
 			return nil, "", network.ErrIdentity
 		}
@@ -112,8 +114,8 @@ func (d *Dialer) DialAny(ctx context.Context, req network.Request, ids []network
 		if _, ok := d.adapters[c.Transport]; !ok {
 			return nil, "", network.ErrPath
 		}
-		v := choice{c: c, rank: 1}
-		if h, ok := d.Health(id); ok {
+		v := choice{c: c, version: vrs, rank: 1}
+		if h, ok := d.healthVersion(vrs); ok {
 			switch h.Outcome {
 			case "authenticated":
 				v.rank = 0
@@ -138,13 +140,16 @@ func (d *Dialer) DialAny(ctx context.Context, req network.Request, ids []network
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
-		current, err := d.registry.Get(v.c.ID)
-		if err != nil || current != v.c {
+		if err := d.registry.CheckVersions(ctx, versions...); err != nil {
 			return nil, "", network.ErrPath
 		}
 		req.Path = v.c.ID
-		ch, err := d.DialPath(ctx, req)
+		ch, err := d.DialPathVersion(ctx, req, v.version)
 		if err == nil {
+			if e := d.registry.CheckVersions(ctx, versions...); e != nil {
+				ch.Close()
+				return nil, "", e
+			}
 			return ch, v.c.ID, nil
 		}
 		var unavailable *pathUnavailable
@@ -164,29 +169,52 @@ func IsPathUnavailable(err error) bool {
 	return errors.As(err, &unavailable)
 }
 
-// PinnedSetEpoch validates the entire explicitly approved path set and its
-// current target trust. A nonzero expected epoch refuses any trust update.
-func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+// CapturePathVersions captures an exact value-approved set at admission.
+// Callers carrying an earlier approval must retain these versions.
+func (d *Dialer) CapturePathVersions(ctx context.Context, paths []network.Candidate) ([]network.PathVersion, error) {
+	ids := make([]network.PathID, len(paths))
+	for i, c := range paths {
+		ids[i] = c.ID
+	}
+	vs, e := d.registry.Versions(ctx, ids...)
+	if e != nil {
+		return nil, e
+	}
+	for i, v := range vs {
+		if v.Candidate != paths[i] {
+			return nil, network.ErrPath
+		}
+	}
+	return vs, nil
+}
+func (d *Dialer) CapturePathVersion(ctx context.Context, id network.PathID) (network.PathVersion, error) {
+	return d.registry.Version(ctx, id)
+}
+
+// PinnedVersionsEpoch checks the original set and the current durable trust,
+// including a second coherent version check after trust I/O.
+func (d *Dialer) PinnedVersionsEpoch(ctx context.Context, paths []network.PathVersion, expected uint64) (uint64, error) {
 	if len(paths) == 0 || len(paths) > 8 {
 		return 0, network.ErrPath
 	}
-	first := paths[0]
+	first := paths[0].Candidate
 	if first.Source != d.manager.NodeID() {
 		return 0, network.ErrIdentity
 	}
-	seen := map[network.PathID]bool{}
-	for _, c := range paths {
+	for _, v := range paths {
+		c := v.Candidate
 		if c.Source != first.Source || c.Target != first.Target {
 			return 0, network.ErrIdentity
 		}
 		if c.Service != first.Service {
 			return 0, network.ErrService
 		}
-		current, e := d.registry.Get(c.ID)
-		if e != nil || current != c || seen[c.ID] || d.adapters[c.Transport] == nil {
+		if d.adapters[c.Transport] == nil {
 			return 0, network.ErrPath
 		}
-		seen[c.ID] = true
+	}
+	if e := d.registry.CheckVersions(ctx, paths...); e != nil {
+		return 0, e
 	}
 	trust, e := d.manager.authorize(ctx, first.Target, first.Service)
 	if e != nil {
@@ -195,5 +223,17 @@ func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, 
 	if expected != 0 && trust.Epoch != expected {
 		return 0, network.ErrEpoch
 	}
+	if e = d.registry.CheckVersions(ctx, paths...); e != nil {
+		return 0, e
+	}
 	return trust.Epoch, nil
+}
+
+// PinnedSetEpoch is a compatibility check of values at invocation only.
+func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+	vs, e := d.CapturePathVersions(ctx, paths)
+	if e != nil {
+		return 0, e
+	}
+	return d.PinnedVersionsEpoch(ctx, vs, expected)
 }

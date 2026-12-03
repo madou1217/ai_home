@@ -1,0 +1,67 @@
+.execution { display: flex; flex-direction: column; gap: 24px; min-width: 0; overflow-wrap: anywhere; }
+.execution h3 { margin: 0 0 10px; color: var(--color-heading); font-size: 14px; }
+.current { display: flex; flex-direction: column; gap: 8px; }
+.current > strong { font-size: 15px; line-height: 1.6; color: var(--color-heading); }
+.current p, .stepEvidence p, .interventions p, .timeline p { margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.7; color: var(--color-muted-strong); font-size: 13px; }
+.current small, .muted { color: var(--color-muted); font-size: 12px; line-height: 1.6; }
+.nextAction { display: flex; flex-direction: column; gap: 3px; padding-block: 8px; }
+.nextAction > span { font-size: 11px; color: var(--color-muted); }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.sectionHead h3 { margin: 0; }
+.sectionHead > span { font-size: 11px; color: var(--color-muted); }
+.steps, .interventions, .timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.steps > li { padding: 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-sunken); display: flex; flex-direction: column; gap: 8px; }
+.steps > li[data-current='true'] { border-color: color-mix(in srgb, var(--color-accent) 65%, var(--color-border)); background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-sunken)); }
+.stepHead { display: flex; align-items: flex-start; gap: 9px; }
+.stepHead strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; color: var(--color-heading); }
+.stepHead :global(.ant-tag) { margin: 0; flex: none; }
+.stepNumber { display: inline-flex; width: 23px; height: 23px; align-items: center; justify-content: center; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-accent); font-size: 11px; flex: none; }
+.stepTime { color: var(--color-muted); font-size: 11px; }
+.stepEvidence { display: flex; flex-direction: column; gap: 3px; padding-block: 4px; }
+.stepEvidence > span { font-size: 11px; color: var(--color-muted); }
+.stepEvidence[data-error] > span { color: #f87171; }
+.interventions > li { display: flex; flex-direction: column; gap: 7px; padding: 12px 0; border-bottom: 1px solid var(--color-border); }
+.interventions strong { font-size: 13px; color: var(--color-heading); }
+.interventions small { font-size: 11px; color: var(--color-muted); }
+.timeline > li { padding: 10px 0; border-bottom: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 6px; }
+.eventHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.eventHeading :global(.ant-tag) { margin: 0; }
+.eventHeading > span, .timeline time { color: var(--color-muted); font-size: 11px; }
+@media (max-width: 600px) { .sectionHead { align-items: flex-start; flex-wrap: wrap; } .stepHead { flex-wrap: wrap; } }
+
+.previousSteps { margin-top: 10px; color: var(--color-muted); font-size: 12px; }
+.previousSteps summary { cursor: pointer; }
+.previousSteps ol { padding-left: 20px; }
+.previousSteps li { margin-top: 8px; }
+.previousSteps p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.dependencies { border: 1px solid var(--color-border); border-radius: 10px; padding: 14px; }
+.dependencies h3 { margin: 0; font-size: 14px; }
+.dependencies ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.dependencies li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dependencies li :global(.ant-btn) { min-width: 0; height: auto; white-space: normal; text-align: left; padding: 2px 0; }
+
+.timeline { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; scrollbar-gutter: stable; }
+.timeline:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: 4px; }
+
+.snapshotActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.reviewSnapshot { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-block: 16px; margin: 12px 0 20px; border-block: 1px solid var(--color-border); }
+.reviewSnapshot h3 { margin: 0; color: var(--color-heading); font-size: 14px; }
+.snapshotMeta { display: grid; gap: 8px; margin: 0; }
+.snapshotMeta > div { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 8px; }
+.snapshotMeta dt { color: var(--color-muted); font-size: 12px; }
+.snapshotMeta dd { margin: 0; color: var(--color-heading); font-size: 12px; overflow-wrap: anywhere; }
+.snapshotMeta code, .snapshotFiles code { font-size: 11px; line-height: 1.7; overflow-wrap: anywhere; }
+.snapshotFiles { list-style: none; display: flex; flex-direction: column; gap: 8px; max-height: 200px; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0 6px 0 0; scrollbar-gutter: stable; }
+.snapshotFiles li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; }
+.snapshotFiles li > span { color: var(--color-muted); font-size: 12px; }
+.snapshotFiles:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.reviewError { color: #f87171; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; margin-block: 10px; }
+@media (max-width: 600px) { .snapshotMeta > div { grid-template-columns: 1fr; gap: 3px; } }
+
+.publicationRecord { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-block: 14px; border-block: 1px solid var(--color-border); }
+.publicationRecord h3 { margin: 0; font-size: 14px; color: var(--color-heading); }
+.publicationTitle { margin: 0 0 12px; color: var(--color-heading); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.7; }
+.publicationAudit { color: var(--color-muted); font-size: 12px; }
+.publicationAudit summary { cursor: pointer; padding-block: 4px; }
+.publicationAudit[open] summary { margin-bottom: 10px; }
+.publicationAudit summary:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }

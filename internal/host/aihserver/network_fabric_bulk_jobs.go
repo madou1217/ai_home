@@ -67,8 +67,13 @@ func (f *fabricRuntime) bulkJobState(id string, cancel bool) (fabricBulkJobState
 	}
 	return j.state, nil
 }
-func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths []n.Candidate, schedule cr.BulkSchedule, coordinator n.NodeID) (fabricBulkJobState, error) {
+func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, versions []n.PathVersion, schedule cr.BulkSchedule, coordinator n.NodeID) (fabricBulkJobState, error) {
 	var none fabricBulkJobState
+	versions = append([]n.PathVersion(nil), versions...)
+	paths := make([]n.Candidate, len(versions))
+	for i, v := range versions {
+		paths[i] = v.Candidate
+	}
 	p := f.p2p
 	if p == nil || f.clipboard == nil || f.clipboardListener == nil || len(paths) < 1 || len(paths) > 2 {
 		return none, n.ErrService
@@ -98,7 +103,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 			pool.Close()
 		}
 	}()
-	epoch, e := d.PinnedSetEpoch(ctx, paths, 0)
+	epoch, e := d.PinnedVersionsEpoch(ctx, versions, 0)
 	if e != nil {
 		return none, e
 	}
@@ -109,8 +114,11 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	}
 	requestedSchedule := schedule
 	revision := f.bulkHistory.generation()
-	paths, schedule, selection, e := f.chooseBulkPath(paths, epoch, schedule)
+	selected, schedule, selection, e := f.chooseBulkPath(versions, epoch, schedule)
 	if e != nil {
+		return none, e
+	}
+	if _, e = d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
 		return none, e
 	}
 	// Admission is atomic with Fabric shutdown. A job is owned by the runtime,
@@ -150,7 +158,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 	go func() {
 		defer p.wg.Done()
 		defer cancel()
-		result, e := cr.SendFabricBulkObserved(life, f.clipboard, d, &p.bulkGate, itemID, p.bulkRoot, p.bulkMaxBytes, p.bulkMinFree, paths, schedule, epoch, item.SHA256, func(progress cr.BulkProgress) {
+		result, e := cr.SendFabricBulkVersioned(life, f.clipboard, d, &p.bulkGate, itemID, p.bulkRoot, p.bulkMaxBytes, p.bulkMinFree, selected, schedule, epoch, item.SHA256, func(progress cr.BulkProgress) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			j.state.Progress = progress
@@ -162,7 +170,7 @@ func (f *fabricRuntime) startBulkJob(ctx context.Context, itemID string, paths [
 		result.MuxReusedConnections = pool.Reused()
 		pool.Finish(e == nil && life.Err() == nil)
 		if e == nil && life.Err() == nil {
-			f.recordBulkEvidence(life, paths, epoch, revision, result)
+			f.recordBulkEvidence(life, selected, epoch, revision, result)
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()

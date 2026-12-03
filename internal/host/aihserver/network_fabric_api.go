@@ -363,12 +363,20 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = n.ErrService
 			break
 		}
-		candidates := make([]n.Candidate, 0, len(in.BulkPaths))
-		seen := map[n.PathID]bool{}
+		ids := make([]n.PathID, len(in.BulkPaths))
+		for i, v := range in.BulkPaths {
+			ids[i] = v.ID
+		}
+		versions, e := h.f.registry.Versions(ctx, ids...)
+		if e != nil {
+			err = e
+			break
+		}
+		candidates := make([]n.Candidate, 0, len(versions))
 		modes := map[n.Mode]bool{}
-		for _, v := range in.BulkPaths {
-			c, e := h.f.registry.Get(v.ID)
-			if e != nil || c.Endpoint != v.Endpoint || seen[v.ID] || modes[c.Mode] {
+		for i, v := range in.BulkPaths {
+			c := versions[i].Candidate
+			if c.Endpoint != v.Endpoint || modes[c.Mode] {
 				err = n.ErrPath
 				break
 			}
@@ -381,7 +389,6 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				err = n.ErrPath
 				break
 			}
-			seen[v.ID] = true
 			modes[c.Mode] = true
 			candidates = append(candidates, c)
 		}
@@ -399,17 +406,17 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				break
 			}
 			defer pool.Close()
-			epoch, e := d.PinnedSetEpoch(ctx, candidates, 0)
+			epoch, e := d.PinnedVersionsEpoch(ctx, versions, 0)
 			if e != nil {
 				err = e
 				break
 			}
-			plan, e := h.f.planBulkWeights(candidates, epoch)
+			plan, e := h.f.planBulkWeights(versions, epoch)
 			if e != nil {
 				err = e
 				break
 			}
-			if _, e = d.PinnedSetEpoch(ctx, candidates, epoch); e != nil {
+			if _, e = d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
 				err = e
 				break
 			}
@@ -417,7 +424,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if path == "clipboard-bulk-job-start" {
-			state, e := h.f.startBulkJob(ctx, in.ItemID, candidates, in.BulkSchedule, in.Coordinator)
+			state, e := h.f.startBulkJob(ctx, in.ItemID, versions, in.BulkSchedule, in.Coordinator)
 			if errors.Is(e, nf.ErrCapacity) {
 				fabricError(w, 429, "fabric_bulk_capacity")
 				return
@@ -442,18 +449,22 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		defer pool.Close()
-		epoch, e := d.PinnedSetEpoch(ctx, candidates, 0)
+		epoch, e := d.PinnedVersionsEpoch(ctx, versions, 0)
 		if e != nil {
 			err = e
 			break
 		}
 		revision := h.f.bulkHistory.generation()
-		candidates, schedule, selection, e := h.f.chooseBulkPath(candidates, epoch, in.BulkSchedule)
+		selected, schedule, selection, e := h.f.chooseBulkPath(versions, epoch, in.BulkSchedule)
 		if e != nil {
 			err = e
 			break
 		}
-		result, e := cr.SendFabricBulkObserved(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, min(h.f.p2p.bulkMaxBytes, cr.MaxSynchronousBulkBytes), h.f.p2p.bulkMinFree, candidates, schedule, epoch, "", nil)
+		if _, e = d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
+			err = e
+			break
+		}
+		result, e := cr.SendFabricBulkVersioned(ctx, h.f.clipboard, d, &h.f.p2p.bulkGate, in.ItemID, h.f.p2p.bulkRoot, min(h.f.p2p.bulkMaxBytes, cr.MaxSynchronousBulkBytes), h.f.p2p.bulkMinFree, selected, schedule, epoch, "", nil)
 		if e != nil {
 			if errors.Is(e, cr.ErrBulkHeartbeat) {
 				fabricError(w, 409, "fabric_bulk_heartbeat_failed")
@@ -465,7 +476,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		result.MuxConnections, result.MuxStreams = pool.Stats()
 		result.MuxReusedConnections = pool.Reused()
 		pool.Finish(ctx.Err() == nil)
-		h.f.recordBulkEvidence(ctx, candidates, epoch, revision, result)
+		h.f.recordBulkEvidence(ctx, selected, epoch, revision, result)
 		response := map[string]any{"ok": true, "outcome": "received", "result": result}
 		if selection != nil {
 			response["selection"] = selection
@@ -548,7 +559,8 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			err = n.ErrService
 			break
 		}
-		c, e := h.f.registry.Get(in.Path)
+		version, e := h.f.registry.Version(ctx, in.Path)
+		c := version.Candidate
 		if e != nil {
 			err = e
 			break
@@ -592,7 +604,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			h.f.p2p.bulkGate.BeginPriority()
 			defer h.f.p2p.bulkGate.EndPriority()
 		}
-		e = cr.SendFabricText(ctx, h.f.clipboard, d, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, in.ItemID, c)
+		e = cr.SendFabricTextVersioned(ctx, h.f.clipboard, d, n.Request{Source: h.f.manager.NodeID(), Target: c.Target, Service: c.Service, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, in.ItemID, version)
 		if e != nil {
 			fabricError(w, 409, "fabric_clipboard_send_rejected")
 			return

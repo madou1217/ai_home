@@ -557,6 +557,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   func toggle() {
+    guard isAvailable || LumenInstance.shared.isOpeningExplicitly, LumenInstance.shared.isLocal(LumenOpenIntent(kind: .toggle)) else { return }
     if state.visible {
       hide(restoreFocus: true)
     } else {
@@ -566,7 +567,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
 
   func show() {
     store.ensureConfiguredFromLocalConfig()
-    guard isAvailable else { return }
+    guard isAvailable || LumenInstance.shared.isOpeningExplicitly, LumenInstance.shared.isLocal(LumenOpenIntent(kind: .orbit)) else { return }
 
     let wasVisible = isAnyPanelVisible
     if !wasVisible {

@@ -85,8 +85,17 @@ func runTranslationProtocolOnly() {
   else if !line.isEmpty { _ = receive(line) }
 }
 
+// Finder and ordinary desktop launches have no protocol input. The supervisor
+// supplies a pipe; a redirected regular file can also carry protocol messages.
+private let interactiveTranslationLaunch: Bool = {
+  if CommandLine.arguments.contains("--full-app") { return true }
+  var info = stat()
+  if fstat(STDIN_FILENO, &info) != 0 { return true }
+  return (info.st_mode & S_IFMT) == S_IFCHR
+}()
+
 final class TranslationApp: NSObject, NSApplicationDelegate {
-  let fullApp = CommandLine.arguments.contains("--full-app")
+  let fullApp = interactiveTranslationLaunch
   let reader = SelectionReader()
   let panel = TranslationPanel(emit: emit)
   let chatPanel = ChatPanel(emit: emit)
@@ -281,7 +290,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     NSApp.setActivationPolicy(fullApp ? .regular : .accessory)
     installApplicationMenu()
     installClipboardStatusItem()
-    helperLease?.monitor(launcherPanel)
+    LumenInstance.shared.bind(workspace: { [weak self] in self?.workspaceWindow }, orbit: { [weak self] in self?.quickOrbit })
+    helperLease?.monitor(launcherPanel) { [weak self] in self?.panel.openSettings() }
     workspaceWindow.onOpenOrbit = { [weak self] in
       self?.quickOrbit.show()
     }
@@ -706,7 +716,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
 final class DesktopHelperLease {
   // Bump this source revision for every distinct development/release build.
   // A later committed bundle revision also participates in the ordering.
-  static let releaseFloor: Int64 = 20261130134300
+  static let releaseFloor: Int64 = 20261203170000
 
   struct Owner: Codable {
     let pid: Int32
@@ -716,6 +726,10 @@ final class DesktopHelperLease {
   }
   struct Request: Codable {
     let candidate: Owner
+    let ownerToken: String
+    let expiresAt: TimeInterval
+  }
+  struct Activation: Codable {
     let ownerToken: String
     let expiresAt: TimeInterval
   }
@@ -843,11 +857,39 @@ final class DesktopHelperLease {
     return nil
   }
 
-  func monitor(_ launcher: LauncherPanel) {
+  // A supervisor still receives the original protocol rejection. An interactive
+  // caller instead waits until the running UI has actually handled its request.
+  static func activateTranslation() -> Bool {
+    let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ai_home/run/desktop-translation")
+    guard let owner = read(Owner.self, dir.appendingPathComponent("helper-owner.json")), alive(owner.pid) else { return false }
+    let url = dir.appendingPathComponent("helper-activate-\(UUID().uuidString).json")
+    let ack = url.appendingPathExtension("ack")
+    let until = Date().timeIntervalSince1970 + 3
+    defer {
+      try? FileManager.default.removeItem(at: url)
+      try? FileManager.default.removeItem(at: ack)
+    }
+    do { try write(Activation(ownerToken: owner.token, expiresAt: until), url) } catch { return false }
+    repeat {
+      if FileManager.default.fileExists(atPath: ack.path) { return true }
+      Thread.sleep(forTimeInterval: 0.05)
+    } while Date().timeIntervalSince1970 < until
+    return false
+  }
+
+  func monitor(_ launcher: LauncherPanel, activateTranslation: @escaping () -> Void) {
     timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self, weak launcher] _ in
       guard let self, let launcher, !self.retiring else { return }
       let now = Date().timeIntervalSince1970
       let files = (try? FileManager.default.contentsOfDirectory(at: self.directory, includingPropertiesForKeys: nil)) ?? []
+      for url in files where url.lastPathComponent.hasPrefix("helper-activate-") && url.pathExtension == "json" {
+        guard let request = Self.read(Activation.self, url) else { continue }
+        if request.expiresAt > now && request.ownerToken == self.identity.token {
+          activateTranslation()
+          try? Self.write(true, url.appendingPathExtension("ack"))
+        }
+        try? FileManager.default.removeItem(at: url)
+      }
       var candidates: [Request] = []
       for url in files where url.lastPathComponent.hasPrefix("helper-request-") && url.pathExtension == "json" {
         guard let request = Self.read(Request.self, url) else { continue }
@@ -889,6 +931,7 @@ if CommandLine.arguments.contains("--protocol-only") {
   runTranslationProtocolOnly()
 } else {
   guard let lease = DesktopHelperLease.acquire() else {
+    if interactiveTranslationLaunch && DesktopHelperLease.activateTranslation() { exit(0) }
     emit(["version": 1, "type": "error", "code": "desktop_helper_singleton_rejected", "message": "同版本或较新桌面实例已运行，或交接未获批准", "retryable": false])
     exit(0)
   }

@@ -1,8 +1,6 @@
 package chatruntime
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -382,32 +380,6 @@ func SessionAttachmentTurnInput(session *Session, content string, attachmentPath
 			VideoBlock:     videoBlock,
 		},
 	}, nil
-}
-
-func atomicWriteFile(filePath string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(filePath)
-	base := filepath.Base(filePath)
-	buf := make([]byte, 8)
-	_, _ = rand.Read(buf)
-	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.%s.tmp", base, hex.EncodeToString(buf)))
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
 }
 
 func cleanupPersistedAttachments(paths []string) {

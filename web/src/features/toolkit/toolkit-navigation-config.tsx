@@ -10,6 +10,7 @@ import {
   ForkOutlined,
   GatewayOutlined,
   GlobalOutlined,
+  FileMarkdownOutlined,
   ToolOutlined
 } from '@ant-design/icons';
 import { resolveToolkitPanelAlias } from '@/pages/toolkit-url-state';
@@ -47,6 +48,7 @@ export const TOOLKIT_SECTION_ITEMS: Record<ToolkitSection, ToolkitSecondaryItem[
     { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
     { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },
     { id: 'session-runtimes', label: '持久会话', icon: <ToolOutlined /> },
+    { id: 'markdown-editor', label: 'Markdown 编辑器', icon: <FileMarkdownOutlined /> },
     { id: 'native-resources', label: '插件与资源', icon: <CodeOutlined /> }
   ],
   runtime: [

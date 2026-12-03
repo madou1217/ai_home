@@ -1,9 +1,8 @@
 package webuiterminalapi
 
 import (
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/madou1217/ai_home/contracts/chatattachments"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 )
 
 const (
@@ -83,23 +82,16 @@ func persistClipboardImage(dataURL string, cwd string, now time.Time) (string, *
 	if err != nil {
 		return "", &terminalError{code: "terminal_image_invalid", message: "图片 base64 解码失败"}
 	}
-	if int64(len(buffer)) > chatattachments.MaxImageBytes {
-		return "", &terminalError{code: "terminal_image_size_exceeded", message: "图片超过大小上限"}
+	image, err := attachmentruntime.ValidateImage(buffer, mimeType)
+	if errors.Is(err, attachmentruntime.ErrImageTooLarge) {
+		return "", &terminalError{code: "terminal_image_size_exceeded", message: "图片超过大小或像素上限"}
 	}
-	declared := normalizeImageMime(mimeType)
-	actual := detectImageMime(buffer)
-	if declared == "" || actual == "" || declared != actual {
-		return "", &terminalError{code: "terminal_image_invalid", message: "图片格式与内容不匹配"}
+	if err != nil {
+		return "", &terminalError{code: "terminal_image_invalid", message: "图片格式与内容不匹配或图片无效"}
 	}
-	extension := imageExtension(actual)
-
 	root := clipboardRootDir(cwd)
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", &terminalError{code: "terminal_image_persist_failed", message: err.Error()}
-	}
-	name := "clipboard-" + strconv.FormatInt(now.UnixMilli(), 10) + "-" + randomHex(3) + "-1." + extension
-	path := filepath.Join(root, name)
-	if err := writeFileAtomic(path, buffer, 0o600); err != nil {
+	path, err := attachmentruntime.PersistImage(root, "clipboard-"+strconv.FormatInt(now.UnixMilli(), 10)+"-", image)
+	if err != nil {
 		return "", &terminalError{code: "terminal_image_persist_failed", message: err.Error()}
 	}
 	return path, nil
@@ -153,78 +145,6 @@ func decodeBase64(value string) ([]byte, error) {
 		cleaned += strings.Repeat("=", 4-remainder)
 	}
 	return base64.StdEncoding.DecodeString(cleaned)
-}
-
-func normalizeImageMime(value string) string {
-	normalized := strings.ToLower(strings.TrimSpace(value))
-	switch normalized {
-	case "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif":
-		if normalized == "image/jpg" {
-			return "image/jpeg"
-		}
-		return normalized
-	}
-	return ""
-}
-
-func detectImageMime(buffer []byte) string {
-	if len(buffer) >= 8 && buffer[0] == 0x89 && buffer[1] == 'P' && buffer[2] == 'N' && buffer[3] == 'G' {
-		return "image/png"
-	}
-	if len(buffer) >= 3 && buffer[0] == 0xFF && buffer[1] == 0xD8 && buffer[2] == 0xFF {
-		return "image/jpeg"
-	}
-	if len(buffer) >= 12 && string(buffer[0:4]) == "RIFF" && string(buffer[8:12]) == "WEBP" {
-		return "image/webp"
-	}
-	if len(buffer) >= 4 && string(buffer[0:4]) == "GIF8" {
-		return "image/gif"
-	}
-	return ""
-}
-
-func imageExtension(mimeType string) string {
-	switch mimeType {
-	case "image/png":
-		return "png"
-	case "image/jpeg":
-		return "jpg"
-	case "image/webp":
-		return "webp"
-	case "image/gif":
-		return "gif"
-	}
-	return "bin"
-}
-
-func randomHex(size int) string {
-	buffer := make([]byte, size)
-	if _, err := rand.Read(buffer); err != nil {
-		return "000000"
-	}
-	return hex.EncodeToString(buffer)
-}
-
-func writeFileAtomic(path string, content []byte, mode os.FileMode) error {
-	directory := filepath.Dir(path)
-	temp, err := os.CreateTemp(directory, ".clipboard-*")
-	if err != nil {
-		return err
-	}
-	tempName := temp.Name()
-	defer func() { _ = os.Remove(tempName) }()
-	if err := temp.Chmod(mode); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if _, err := temp.Write(content); err != nil {
-		_ = temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tempName, path)
 }
 
 // formatClipboardPath 与 Node 一致：路径含特殊字符时加 shell 引用，

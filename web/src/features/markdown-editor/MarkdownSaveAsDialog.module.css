@@ -1,0 +1,9 @@
+.dialog { width: min(360px, calc(100% - 32px)); box-sizing: border-box; padding: 19px; margin: auto; background: var(--md-raised); color: var(--md-ink); border: 1px solid var(--md-line); border-radius: 13px; box-shadow: 0 18px 60px rgb(18 38 27 / 20%); }
+.dialog::backdrop { background: rgb(15 30 21 / 32%); backdrop-filter: blur(3px); }
+.dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.dialog h2 { color: inherit; margin: 0; font-size: 18px; }
+.dialog button { border: none; border-radius: 7px; background: transparent; color: inherit; font: inherit; }
+.dialog > button { display: flex; align-items: center; width: 100%; gap: 14px; padding: 10px; text-align: left; }
+.dialog button:hover { color: var(--md-accent); background: var(--md-accent-soft); }
+.dialog strong,.dialog small { display: block; }
+.dialog small { color: var(--md-muted); margin-top: 3px; }

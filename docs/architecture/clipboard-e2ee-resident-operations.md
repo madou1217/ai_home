@@ -1,0 +1,59 @@
+# C03 显式常驻运行与证书运维
+
+本文件是实验性产品能力的操作契约及上线门禁，不是生产安装授权。当前不自动注册系统服务、不切换现有Fabric owner、不触碰操作系统剪贴板。
+
+## 角色与所有权
+
+- Relay：独立安装identity及数据目录，只持有opaque mailbox，无设备pair key。使用既有relay或relay-tailnet命令、明确私有地址和双端口。
+- Device：使用已授权的本机identity及成对注册HTTPS/token路径。sync-watch-path同时发送已持久入队的密文并pull到独立密文收件箱。命令参数见aih network clipboard-e2ee help。send-watch-path仍为仅出站模式。
+- 同一安装的identity/store是排他的；常驻运行时不能另起同一owner执行enqueue、管理或console。先通过正常停止确认原进程已退出，再执行本地离线管理，然后明确重启。不得删除lease、绕过owner、重复启动或复制identity来规避独占。
+- Worker终止错误会取消另一worker并等待退出。恢复前检查阻塞原因，尤其是旧世代head、授权变化、队列或receipt容量；不自动跳过或重置。
+- 前台终止使用宿主可验证的正常取消机制（POSIX SIGINT/SIGTERM；Windows原生交互console Ctrl+C）。超时不等于已释放owner。不要将Windows TerminateProcess、SSH断开或非交互ConPTY的退出能力视作已验证的优雅停止。
+
+## 证书与状态
+
+设备/relay使用既有identity生成CSR，明确IP、正确用途，由独立受信CA签发。CA私钥留在签发方；本机只部署公开CA与leaf链。验证签发身份、用途、IP、有效期、chain及相同identity，准备同目录临时文件并原子替换leaf PEM；禁止先截断在线文件。保持目录与文件权限，禁止链接/共享可写目录。
+
+常驻角色向本地stderr发JSON事件clipboard_e2ee_certificate；role区分relay/sync-watch/send-watch。初次、变化及每5分钟heartbeat，检查间隔30秒。字段：
+
+- state：valid（剩余有效期超过7日）、expiring（不超过7日）、critical（不超过24小时）、invalid（不通过本地验证）。
+- leafSha256、leafExpiresAt、chainExpiresAt：公开证书摘要、Unix秒有效期。本地当前可用最长验证路径的最早到期时间；不是peer验证或业务成功证明。
+- rootFile：unchanged、restart_required（磁盘集合不同）、invalid（磁盘文件无法读取或不满足根检查）。当前已加载根集合仍固定，不能依靠修改磁盘立即撤销CA。
+- reason：固定错误类别，不输出证书文件路径、消息、token或私钥。
+
+建议运维系统对critical/invalid/rootFile不为unchanged及heartbeat超过10分钟未到达告警；此为外部运维配置建议，尚未部署。不能只依靠进程存在或单一证书日志判断可用性，另需经授权真实业务probe验证端到端。
+
+leaf续期不改变identity、不需要主动重启relay；验证新指纹、有效期和实际授权业务。relay异常leaf拒绝新认证，保持进程以便合法替换恢复；device发现无效本地证书停止，检查持久队列及阻塞后明确恢复。CA集合变更需独立审核停机重启：先审查预期根及双方兼容性、停止owner并确认退出，再替换批准的根、必要leaf和显式重启；拒绝未知CA的负向验证与原信任撤销确认不可省略。没有自动签发、CA reload或自动撤销运维。
+
+## 宿主上线门禁
+
+目前只提供显式前台角色；尚未安装生产systemd/launchd/Windows service，不声称系统重启恢复或宿主服务停止已通过。生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。新增CLI完整原生产品验收、在线本地业务操作接口、容量与备份回退防护、独立安全审查和生产迁移均为未完成门禁。
+
+## 持久常驻启动审批
+
+使用明确的安装目录（AIH_HOME_DIR）和绝对制品路径，在同一设备及同一owner账户下离线管理。先确认旧服务已正常停止，再读取当前receipt：
+
+```text
+aih network clipboard-e2ee resident-status
+aih network clipboard-e2ee resident-approve <当前revision> <role> <该role原始参数...>
+aih network clipboard-e2ee resident-run <role> <完全相同的原始参数...>
+aih network clipboard-e2ee resident-disarm <当前revision>
+```
+
+role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
+
+宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。尚未安装或验收生产原生服务定义，也未实测整机重启。
+
+## 2026-12-03 原生产品验收边界
+
+持久审批命令及常驻组合已在同一干净9b5b33c4完整产品制品上通过Mac49、Linux49、Windows44核心原生运行检查；四次Win32 Ctrl+C130、Linux/macOS SIGINT130与持久预算释放均有记录。Windows的此次完整CLI检查不包含独立端口冲突和正向console解密（前序验收范围分开记录）。
+
+宿主服务注册/重启实验请求被执行环境安全检查拒绝，未重试，未进行任何生产或隔离宿主服务安装。不要将前台CLI正常退出、人工重新运行或durable crash budget等同于systemd、launchd、SCM自动启动/异常恢复，更不能等同于实际整机重启。生产宿主设计仍需明确启动身份与绝对制品、有限异常重启与普通拒绝不重试、日志健康、受控停止和重启后真正业务可达等门禁，不能用仅文档或静态配置替代现场验收。
+
+## 显式在线交互同步角色
+
+`sync-console-path` 使用与 `sync-watch-path` 相同的注册双路径及证书参数，另提供同一owner内的本机在线控制台。可人工直接启动，或明确按角色使用resident-approve / resident-run（审批角色不同，不能沿用旧sync-watch-path批准）。批准可在离线时进行；实际启动需真实本地交互stdin/stderr，控制台地址/随机凭据只显示在该私有终端，不能用重定向日志的headless服务安装代替，不转发端口。没有新增持久凭据文件或远程管理API。证书状态仍按现有机制输出公开元数据。
+
+通过本地认证页面人工输入已经配对并授权的设备NodeID和UTF-8文本（不超过1 MiB），确认入队；原durable sender处理，按返回message ID查询状态。accepted只说明中继已接收，不代表对端读取；若没收到入队响应，可能已经提交，不直接自动重复发送。当前没有客户端幂等请求ID及完整在线队列列表可用于恢复丢失的回执。收件箱由同owner的pull scheduler自动更新，手动刷新列表/明确解密；不允许在线手动拉取、旧密文处置、信任或路径变更。发生阻塞须正常停止、确认owner释放后离线检查并明确恢复/重新审批。Ctrl+C停止整个在线角色，等待控制台、发送和接收退出；清除页面显示或注销不等同于安全内存擦除或撤销整个运行中console的凭据。
+
+本轮完整Mac/Linux/Windows原生在线CLI 42+42+32核心PASS，真实隔离Chrome24 PASS及既有284回归。当前支持显式本地交互在线操作，不等于已完成headless生产在线接口或宿主服务/开机恢复。仍保留正式发布门禁。

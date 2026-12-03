@@ -39,11 +39,16 @@ function normalizeByProviderMap(raw: Record<string, string[]> | undefined | null
 }
 
 /**
- * 加载客户端 API Key 模型池所需的「按 Provider 分组模型目录 + 显示名」。
- * 优先使用 OpenAI 兼容聚合目录（与网关可路由模型一致），若结果为空或失败则回退到 /webui/models 目录。
+ * 加载客户端 API Key 模型池所需的「按账号池（Provider）分组模型目录 + 显示名」。
+ *
+ * 分组必须使用**实际承载行** `data[*].providers`：服务端的 `byProvider` 同时包含
+ * 厂商前缀分组（`gemini-*` → `gemini`），而 Key 的账号池白名单按路由层的真实
+ * account Provider（如 `agy`）执行。直接采用厂商分组会让一个没有任何账号的
+ * Provider 看起来可选，选中后目录/路由均为空。
  */
 export function useClientKeyModelCatalog() {
   const [modelsByProvider, setModelsByProvider] = useState<Record<string, string[]>>({});
+  const [providersWithAccounts, setProvidersWithAccounts] = useState<string[]>([]);
   const [modelLabels, setModelLabels] = useState<Record<string, Record<string, string>>>({});
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -54,9 +59,9 @@ export function useClientKeyModelCatalog() {
     setModelsError('');
     try {
       const openAICatalog = await modelsAPI.listOpenAICompatible();
-      let byProvider = normalizeByProviderMap(openAICatalog.byProvider);
-      if (Object.keys(byProvider).length === 0 && Array.isArray(openAICatalog.data) && openAICatalog.data.length > 0) {
-        byProvider = deriveByProviderFromOpenAIItems(openAICatalog.data);
+      let byProvider = deriveByProviderFromOpenAIItems(openAICatalog.data);
+      if (Object.keys(byProvider).length === 0) {
+        byProvider = normalizeByProviderMap(openAICatalog.byProvider);
       }
       let labels: Record<string, Record<string, string>> = openAICatalog.labels || {};
 
@@ -76,6 +81,9 @@ export function useClientKeyModelCatalog() {
       }
 
       setModelsByProvider(byProvider);
+      setProvidersWithAccounts(
+        normalizeStringList((openAICatalog.accounts || []).map((account) => account.provider), 'provider')
+      );
       setModelLabels(labels);
       setModelsLoaded(true);
     } catch (primaryError: unknown) {
@@ -98,6 +106,7 @@ export function useClientKeyModelCatalog() {
 
   return {
     modelsByProvider,
+    providersWithAccounts,
     modelLabels,
     modelsLoading,
     modelsLoaded,

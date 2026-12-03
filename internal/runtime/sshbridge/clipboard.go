@@ -2,91 +2,15 @@ package sshbridge
 
 import (
 	"context"
-	"encoding/base64"
-	"fmt"
+	"errors"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
-	"unicode/utf16"
+
+	"github.com/madou1217/ai_home/application/clipboard"
+	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
 )
-
-func readExistingImage(file string, mimeType string, maxBytes int) (Image, bool) {
-	if strings.TrimSpace(file) == "" {
-		return Image{}, false
-	}
-	buffer, err := os.ReadFile(file)
-	if err != nil {
-		return Image{}, false
-	}
-	image, err := ValidateImage(buffer, mimeType, maxBytes)
-	if err != nil {
-		return Image{}, false
-	}
-	return image, true
-}
-
-func tempClipboardPath(extension string) (string, func()) {
-	directory, err := os.MkdirTemp("", "aih-ssh-clipboard-")
-	if err != nil {
-		return "", func() {}
-	}
-	file := filepath.Join(directory, "clipboard."+extension)
-	cleanup := func() { _ = os.RemoveAll(directory) }
-	return file, cleanup
-}
-
-func readMacClipboard(maxBytes int) (Image, bool) {
-	pngpastePath, cleanup := tempClipboardPath("png")
-	defer cleanup()
-	if pngpastePath != "" {
-		command := exec.Command("pngpaste", pngpastePath)
-		command.Stdout = nil
-		command.Stderr = nil
-		if err := command.Run(); err == nil {
-			if image, ok := readExistingImage(pngpastePath, "image/png", maxBytes); ok {
-				return image, true
-			}
-		}
-	}
-	osascriptPath, cleanupScript := tempClipboardPath("png")
-	defer cleanupScript()
-	if osascriptPath == "" {
-		return Image{}, false
-	}
-	quotedPath := strings.ReplaceAll(strings.ReplaceAll(osascriptPath, `\`, `\\`), `"`, `\"`)
-	script := []string{
-		`set outPath to POSIX file "` + quotedPath + `"`,
-		"try",
-		"  set pngData to the clipboard as «class PNGf»",
-		"  set fileRef to open for access outPath with write permission",
-		"  set eof fileRef to 0",
-		"  write pngData to fileRef",
-		"  close access fileRef",
-		"on error",
-		"  try",
-		"    close access outPath",
-		"  end try",
-		"  error number -128",
-		"end try",
-	}
-	args := make([]string, 0, len(script)*2)
-	for _, line := range script {
-		args = append(args, "-e", line)
-	}
-	command := exec.Command("osascript", args...)
-	command.Stdout = nil
-	command.Stderr = nil
-	if err := command.Run(); err == nil {
-		if image, ok := readExistingImage(osascriptPath, "image/png", maxBytes); ok {
-			return image, true
-		}
-	}
-	return Image{}, false
-}
 
 type clipboardCandidate struct {
 	command  string
@@ -106,8 +30,14 @@ func readCommandClipboard(candidate clipboardCandidate, maxBytes int) (Image, bo
 	if err := command.Start(); err != nil {
 		return Image{}, false
 	}
-	// 与历史实现一致：最多读 maxBytes+1024，超限即当作无图片，绝不无界缓冲。
-	output, readErr := io.ReadAll(io.LimitReader(pipe, int64(maxBytes)+1024))
+	// 与历史实现一致：最多读 maxBytes+1，超限即当作无图片，绝不无界缓冲。
+	output, readErr := io.ReadAll(io.LimitReader(pipe, int64(maxBytes)+1))
+	if len(output) > maxBytes {
+		cancel()
+		_ = pipe.Close()
+		_ = command.Wait()
+		return Image{}, false
+	}
 	waitErr := command.Wait()
 	if readErr != nil || waitErr != nil || len(output) == 0 {
 		return Image{}, false
@@ -140,68 +70,26 @@ func readLinuxClipboard(maxBytes int) (Image, bool) {
 	return Image{}, false
 }
 
-func readWindowsClipboard(maxBytes int) (Image, bool) {
-	imagePath, cleanup := tempClipboardPath("png")
-	defer cleanup()
-	if imagePath == "" {
-		return Image{}, false
-	}
-	escapedPath := strings.ReplaceAll(strings.ReplaceAll(imagePath, "`", "``"), `"`, "`\"")
-	script := strings.Join([]string{
-		"$ErrorActionPreference = 'Stop'",
-		"Add-Type -AssemblyName System.Windows.Forms",
-		"Add-Type -AssemblyName System.Drawing",
-		"if (-not [System.Windows.Forms.Clipboard]::ContainsImage()) { exit 3 }",
-		"$img = [System.Windows.Forms.Clipboard]::GetImage()",
-		"if ($null -eq $img) { exit 4 }",
-		fmt.Sprintf(`$file = "%s"`, escapedPath),
-		"$img.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)",
-		"Write-Output $file",
-	}, "; ")
-	encoded := base64.StdEncoding.EncodeToString(utf16LE(script))
-	for _, commandName := range []string{"powershell.exe", "powershell", "pwsh.exe", "pwsh"} {
-		command := exec.Command(commandName, "-NoProfile", "-STA", "-EncodedCommand", encoded)
-		if err := command.Run(); err != nil {
-			continue
-		}
-		if image, ok := readExistingImage(imagePath, "image/png", maxBytes); ok {
-			return image, true
-		}
-	}
-	return Image{}, false
-}
-
-func utf16LE(text string) []byte {
-	units := utf16.Encode([]rune(text))
-	bytes := make([]byte, 0, len(units)*2)
-	for _, unit := range units {
-		bytes = append(bytes, byte(unit), byte(unit>>8))
-	}
-	return bytes
-}
-
-// ReadClipboardImage 读取本机剪贴板图片；没有图片返回 (_, false)。
+// ReadClipboardImage shares native clipboard I/O with the local CLI runtime.
+// Linux retains its legacy fallback for TIFF and read-only Wayland installations.
 func ReadClipboardImage(maxBytes int) (Image, bool, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
-	var image Image
-	var ok bool
-	switch runtime.GOOS {
-	case "darwin":
-		image, ok = readMacClipboard(maxBytes)
-	case "windows":
-		image, ok = readWindowsClipboard(maxBytes)
-	default:
-		image, ok = readLinuxClipboard(maxBytes)
-	}
-	if !ok {
+	data, mime, ok, err := clipboardio.NewSystem().ReadImage(context.Background(), maxBytes)
+	if errors.Is(err, clipboard.ErrItemTooLarge) {
 		return Image{}, false, nil
 	}
-	_, detectedMime, detected := DetectImageType(image.Buffer)
-	if !detected {
-		return Image{}, false, fmt.Errorf("ssh_clip_clipboard_image_unsupported")
+	if err == nil && ok {
+		img, validationErr := ValidateImage(data, mime, maxBytes)
+		if validationErr != nil {
+			return Image{}, false, validationErr
+		}
+		return img, true, nil
 	}
-	image.MimeType = detectedMime
-	return image, true, nil
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		img, found := readLinuxClipboard(maxBytes)
+		return img, found, nil
+	}
+	return Image{}, false, nil
 }

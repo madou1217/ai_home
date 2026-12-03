@@ -4,15 +4,16 @@ import "errors"
 
 // 结构化错误码；调用方按码区分认证失败、主机密钥变化与超时。
 const (
-	CodeInvalidConfig    = "ssh_config_invalid"
-	CodeAuthFailed       = "ssh_auth_failed"
-	CodeHostKeyMismatch  = "ssh_host_key_mismatch"
-	CodeHostKeyRevoked   = "ssh_host_key_revoked"
-	CodeTimeout          = "ssh_timeout"
-	CodeDialFailed       = "ssh_dial_failed"
-	CodeAgentUnavailable = "ssh_agent_unavailable"
-	CodeKeyInvalid       = "ssh_key_invalid"
-	CodeInvalidPath      = "ssh_path_invalid"
+	CodeInvalidConfig               = "ssh_config_invalid"
+	CodeAuthFailed                  = "ssh_auth_failed"
+	CodeHostKeyMismatch             = "ssh_host_key_mismatch"
+	CodeHostKeyRevoked              = "ssh_host_key_revoked"
+	CodeTimeout                     = "ssh_timeout"
+	CodeDialFailed                  = "ssh_dial_failed"
+	CodeAgentUnavailable            = "ssh_agent_unavailable"
+	CodeKeyInvalid                  = "ssh_key_invalid"
+	CodeInvalidPath                 = "ssh_path_invalid"
+	CodeReverseFixedPortUnsupported = "ssh_reverse_fixed_port_unsupported"
 )
 
 // Error 是 SSH 传输层的结构化错误，Code 与调用方的错误分类一一对应。

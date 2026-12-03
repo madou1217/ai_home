@@ -16,6 +16,7 @@ export interface ClipboardItem {
   sourceDevice?: string;
   sourceApp?: string;
   pinned: boolean;
+  materialized?: boolean;
   deleted: boolean;
   seenCount: number;
   createdAtMs: number;
@@ -91,6 +92,7 @@ export interface ClipboardServerProfile {
 export interface ListClipboardItemsParams {
   limit?: number;
   before?: number;
+  after?: Pick<ClipboardItem, 'id' | 'pinned' | 'lastSeenAtMs'>;
   kind?: ClipboardKind;
   q?: string;
   includeDeleted?: boolean;
@@ -126,8 +128,9 @@ export function extractClipboardErrorMessage(error: unknown, fallback: string): 
 }
 
 export const clipboardAPI = {
-  listItems: async (params: ListClipboardItemsParams = {}): Promise<ClipboardItem[]> => {
-    const response = await api.get<{ items?: ClipboardItem[] }>(`${BASE}/items`, { params });
+  listItems: async ({ after, ...params }: ListClipboardItemsParams = {}, signal?: AbortSignal): Promise<ClipboardItem[]> => {
+    const cursor = after && { afterId: after.id, afterSeen: after.lastSeenAtMs, afterPinned: after.pinned };
+    const response = await api.get<{ items?: ClipboardItem[] }>(`${BASE}/items`, { params: { ...params, ...cursor }, signal });
     return Array.isArray(response.data?.items) ? response.data.items : [];
   },
 
@@ -138,18 +141,26 @@ export const clipboardAPI = {
     return response.data.item;
   },
 
-  getItemContentText: async (id: string): Promise<string> => {
+  materialize: async (id: string, signal?: AbortSignal) => {
+    const response = await api.post<{ state: 'pending' | 'ready'; item: ClipboardItem }>(
+      `${BASE}/items/${encodeURIComponent(id)}/materialize`, {}, { signal }
+    );
+    return response.data;
+  },
+
+  getItemContentText: async (id: string, signal?: AbortSignal): Promise<string> => {
     const response = await api.get<string>(`${BASE}/items/${encodeURIComponent(id)}/content`, {
       responseType: 'text',
+      signal,
       // Prevent axios from JSON.parse-ing clipboard text that happens to be valid JSON.
       transformResponse: [(data: unknown) => (typeof data === 'string' ? data : String(data ?? ''))]
     });
     return response.data;
   },
 
-  getItemContentBlob: async (id: string): Promise<{ blob: Blob; contentType: string }> => {
+  getItemContentBlob: async (id: string, signal?: AbortSignal): Promise<{ blob: Blob; contentType: string }> => {
     const response = await api.get<Blob>(`${BASE}/items/${encodeURIComponent(id)}/content`, {
-      responseType: 'blob'
+      responseType: 'blob', signal
     });
     const rawHeader = response.headers['content-type'];
     const raw = response.data;

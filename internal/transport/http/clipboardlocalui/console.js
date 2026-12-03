@@ -1,5 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
+let online = false;
 let secret = '', active = null, next = null, approval = '', clearTimer = null;
 const status = text => { $('status').textContent = text; };
 function clearContent() {
@@ -12,9 +13,10 @@ function clearApproval() {
   approval = ''; $('approval-info').textContent = '';
   $('agree').checked = false; $('retire').disabled = true; $('approval').hidden = true;
 }
+function clearDraft() { $('draft').value = ''; }
 function reset() {
   if (active) active.abort();
-  active = null; secret = ''; next = null;
+  active = null; secret = ''; next = null; online=false; clearDraft(); $('recipient').value=''; $('message-id').value=''; $('outbox-result').textContent=''; $('online').hidden=true; $('pull').hidden=false; $('preview').hidden=false;
   clearContent(); clearApproval(); $('entries').replaceChildren();
   $('secret').value = ''; $('workspace').hidden = true; $('login').hidden = false; busy(false);
 }
@@ -75,16 +77,22 @@ $('connect').addEventListener('click',async()=>{
   if(active)return;
   secret=$('secret').value.trim();$('secret').value='';
   if(!/^[A-Za-z0-9_-]{43}$/.test(secret)){secret='';status('请输入有效本地会话凭据');return;}
+  const caps=await request('capabilities');
+  if(!caps||!secret){reset();return;}
+  online=caps.online===true;
+  $('online').hidden=!online;$('pull').hidden=online;$('preview').hidden=online;
   $('login').hidden=true;$('workspace').hidden=false;await list();
 });
 $('refresh').addEventListener('click',()=>list());
 $('first').addEventListener('click',()=>list());
 $('next').addEventListener('click',()=>{if(next)void list(next);});
 $('pull').addEventListener('click',async()=>{
+  if(online)return;
   clearApproval();const v=await request('pull');
   if(v){await list();status('新增 '+v.imported+' 条，重复 '+v.duplicates+' 条。');}
 });
 $('preview').addEventListener('click',async()=>{
+  if(online)return;
   clearApproval();const v=await request('preview');
   if(!v||v.unauthenticated!==true)return;
   approval=v.approval;$('approval-info').textContent='消息 '+v.messageId+'\n声称发送方 '+v.sender+'\n历史交换 '+v.exchangeId;
@@ -97,7 +105,28 @@ $('retire').addEventListener('click',async()=>{
   if(v)status('已明确处置该历史消息。请手动拉取继续。');
 });
 $('cancel').addEventListener('click',()=>{clearApproval();void request('clear');});
+function displayOutbox(v) {
+  $('message-id').value=v.messageId;
+  const names={pending:'已入队，等待发送',accepted:'中继已接收（不代表对端已读取）',blocked:'发送阻塞，请离线检查',expired:'已过期',retired:'已处置'};
+  $('outbox-result').textContent=(names[v.state]||'未知状态')+' · 尝试 '+v.attempts;
+}
+$('enqueue').addEventListener('click',async()=>{
+  if(!online||!secret||active)return;
+  const recipient=$('recipient').value.trim(), text=$('draft').value;
+  if(!recipient||!text||new TextEncoder().encode(text).length>1048576){status('请填写有效设备 ID 和不超过 1 MiB 的文本');return;}
+  clearDraft();$('outbox-result').textContent='';
+  const v=await request('enqueue',{recipient,text});
+  if(v&&secret&&online){displayOutbox(v);status('消息已持久入队；请查询消息 ID，不要重复发送。');}
+  else if(secret&&online){status('未取得入队回执；可能已提交，请先核实，不要直接重复发送。');}
+});
+$('outbox-status').addEventListener('click',async()=>{
+  if(!online)return;
+  const messageId=$('message-id').value.trim();
+  if(!/^[a-f0-9]{32}$/.test(messageId)){status('请输入 32 位小写十六进制消息 ID');return;}
+  const v=await request('outbox-status',{messageId});
+  if(v&&secret&&online)displayOutbox(v);
+});
 $('hide').addEventListener('click',clearContent);
 $('logout').addEventListener('click',()=>{reset();busy(false);status('本地会话已从页面清除');});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearContent();clearApproval();if(active){active.abort();active=null;busy(false);}}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearContent();clearApproval();clearDraft();if(active){active.abort();active=null;busy(false);}}});
 window.addEventListener('pagehide',reset);

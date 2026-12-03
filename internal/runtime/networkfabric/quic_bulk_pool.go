@@ -22,6 +22,7 @@ const maxBulkMuxStreams = 4096
 type bulkMuxEntry struct {
 	conn           *quic.Conn
 	epoch          uint64
+	version        network.PathVersion
 	active         bool
 	streams        int
 	idleChallenges int
@@ -122,7 +123,18 @@ func (c *muxStreamConn) Close() error {
 
 var _ net.Conn = (*muxStreamConn)(nil)
 
+// Shared connections may only be obtained through the version-aware Dialer.
 func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
+	if c.Transport == "quic-mux-shared" {
+		return nil, network.Observation{}, network.ErrPath
+	}
+	return p.dialVersion(ctx, network.PathVersion{Candidate: c})
+}
+func (p *QUICBulkPool) dialVersion(ctx context.Context, v network.PathVersion) (net.Conn, network.Observation, error) {
+	c := v.Candidate
+	if c.Transport == "quic-mux-shared" && v.Revision == 0 {
+		return nil, network.Observation{}, network.ErrPath
+	}
 	var none network.Observation
 	if p.manager == nil || c.Source != p.manager.NodeID() || c.Service != ClipboardBulkService || (c.Transport != "quic-mux" && c.Transport != "quic-mux-idle" && !(c.Transport == "quic-mux-shared" && p.cache != nil)) || c.Mode != network.QUICEndpoint {
 		return nil, none, network.ErrPathMode
@@ -146,7 +158,7 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 	}
 	if entry == nil {
 		if c.Transport == "quic-mux-shared" {
-			entry = p.cache.take(deadline, c, trust.Epoch)
+			entry = p.cache.take(deadline, v, trust.Epoch)
 			if err := deadline.Err(); err != nil {
 				if entry != nil {
 					_ = entry.conn.CloseWithError(0, "")
@@ -184,7 +196,7 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 			if e != nil {
 				return nil, none, classifyQUICDial(ctx, e)
 			}
-			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, created: time.Now()}
+			entry = &bulkMuxEntry{conn: conn, epoch: trust.Epoch, version: v, created: time.Now()}
 			p.mu.Lock()
 			p.connections++
 			p.mu.Unlock()
@@ -196,6 +208,9 @@ func (p *QUICBulkPool) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		p.mu.Lock()
 		p.entries[c] = entry
 		p.mu.Unlock()
+	}
+	if entry.version != v {
+		return nil, none, network.ErrPath
 	}
 	if entry.epoch != trust.Epoch {
 		return nil, none, network.ErrEpoch

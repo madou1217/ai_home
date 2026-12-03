@@ -13,6 +13,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/accountlistread"
+	agyusage "github.com/madou1217/ai_home/internal/adapters/agy/usage"
 )
 
 // lsAccount 是 `aih ls` 一行消费的完整视图。
@@ -211,6 +212,28 @@ var lsPlanLabelers = map[string]lsPlanLabeler{
 	"codebuddycn": familyPlanLabel,
 	"workbuddy":   familyPlanLabel,
 	"workbuddycn": familyPlanLabel,
+	"agy":         agyPlanLabel,
+}
+
+// agyPlanLabel 展示 Google AI 套餐；未知档位按 token 转标题，不维护白名单。
+func agyPlanLabel(planType string, _ lsIdentityFacts) string {
+	if label := map[string]string{
+		"ultra": "Ultra", "pro": "Pro", "starter": "Starter",
+	}[planType]; label != "" {
+		return label
+	}
+	return titleCaseLSToken(planType)
+}
+
+func titleCaseLSToken(token string) string {
+	parts := strings.Split(strings.TrimSpace(token), "_")
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		parts[index] = strings.ToUpper(part[:1]) + part[1:]
+	}
+	return strings.Join(parts, " ")
 }
 
 func codexPlanLabel(planType string, _ lsIdentityFacts) string {
@@ -271,10 +294,17 @@ func lsUsage(
 	}
 
 	shape := lsUsageShape(account, doc)
-	switch shape {
-	case "window":
+	switch {
+	case strings.EqualFold(account.Provider, "agy") && len(doc.Models) > 0:
+		// agy 上游按模型池统计额度，逐模型展示会把同一个池重复成十几条。
+		variants, label, remaining = lsAgyPoolUsage(account, doc, remaining)
+		if len(variants) == 0 {
+			// 旧版/异构快照解析失败时退回逐模型视图，不把整行额度吞掉。
+			variants, label, remaining = lsModelUsage(account, doc, remaining)
+		}
+	case shape == "window":
 		variants, label, remaining = lsWindowUsage(account, doc, remaining)
-	case "models":
+	case shape == "models":
 		variants, label, remaining = lsModelUsage(account, doc, remaining)
 	default:
 		variants, label, remaining = lsBucketUsage(account, doc, remaining)
@@ -496,6 +526,123 @@ func lsModelUsage(
 		}
 	}
 	return capLSVariants(variants), strings.Join(parts, " / "), minValue
+}
+
+// lsAgyPoolUsage 把 agy 的按模型额度收敛成两个模型池的窗口视图。
+//
+// agy 上游把模型分成 Gemini 与 Claude & GPT 两个池，每个池各有 5h 与 Weekly
+// 两个窗口；逐模型展示只会把同一个池的十几个模型重复成十几条互不相干的数字。
+// 池与窗口优先用展示文档的 quotaGroups（完整 5h + week），旧快照或摘要失败时
+// 回退到额度统计的 BuildQuotaObservations（逐模型只带当前生效窗口）。
+func lsAgyPoolUsage(
+	account accountlistread.Account,
+	doc lsUsageDocument,
+	fallback *float64,
+) ([]string, string, *float64) {
+	type pool struct {
+		key   string
+		label string
+	}
+	pools := []pool{
+		{key: "gemini", label: "gemini"},
+		{key: "claude_gpt", label: "claude&codex"},
+	}
+	windows := make(map[string]map[string]float64, len(pools))
+	minValue := fallback
+	merge := func(poolKey string, windowKey string, pct float64) {
+		if windowKey != "5h" && windowKey != "week" {
+			return
+		}
+		if windows[poolKey] == nil {
+			windows[poolKey] = make(map[string]float64, 2)
+		}
+		windows[poolKey][windowKey] = pct
+		if minValue == nil || pct < *minValue {
+			value := pct
+			minValue = &value
+		}
+	}
+	// 展示文档里的 quotaGroups 是完整口径（5h + week）；旧快照没有这个字段，
+	// 下面是拿 fetchAvailableModels 的逐模型观测兜底。
+	for _, group := range doc.QuotaGroups {
+		poolKey := strings.ToLower(strings.TrimSpace(group.Key))
+		if poolKey != "gemini" && poolKey != "claude_gpt" {
+			continue
+		}
+		for _, bucket := range group.Buckets {
+			if bucket.RemainingPct == nil {
+				continue
+			}
+			windowKey := normalizeLSAgyWindow(bucket.Window)
+			if windowKey == "" {
+				continue
+			}
+			if existing, ok := windows[poolKey][windowKey]; ok && existing <= *bucket.RemainingPct {
+				continue
+			}
+			merge(poolKey, windowKey, *bucket.RemainingPct)
+		}
+	}
+	if account.Snapshot != nil && len(account.Snapshot.Payload) > 0 {
+		observations := agyusage.BuildQuotaObservations(account.Snapshot.Payload, account.Snapshot.CapturedAtMS)
+		for _, observation := range observations {
+			if observation.RemainingPct == nil {
+				continue
+			}
+			poolKey := ""
+			switch {
+			case strings.HasPrefix(observation.QuotaKey, "rate_limit:gemini_"):
+				poolKey = "gemini"
+			case strings.HasPrefix(observation.QuotaKey, "rate_limit:claude_gpt_"):
+				poolKey = "claude_gpt"
+			default:
+				continue
+			}
+			windowKey := "5h"
+			if observation.WindowMinutes > 360 {
+				windowKey = "week"
+			}
+			if _, exists := windows[poolKey][windowKey]; exists {
+				continue
+			}
+			merge(poolKey, windowKey, *observation.RemainingPct)
+		}
+	}
+	variants := make([]string, 0, len(pools))
+	for _, pool := range pools {
+		poolWindows := windows[pool.key]
+		if len(poolWindows) == 0 {
+			continue
+		}
+		parts := make([]string, 0, 2)
+		for _, windowKey := range []string{"5h", "week"} {
+			pct, ok := poolWindows[windowKey]
+			if !ok {
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("%s: %.1f%%", windowKey, pct))
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		variants = append(variants, pool.label+" ["+strings.Join(parts, ", ")+"]")
+	}
+	if len(variants) == 0 {
+		return nil, "", fallback
+	}
+	return variants, strings.Join(variants, " / "), minValue
+}
+
+func normalizeLSAgyWindow(window string) string {
+	normalized := strings.ToLower(strings.TrimSpace(window))
+	switch {
+	case strings.Contains(normalized, "week"):
+		return "week"
+	case strings.Contains(normalized, "5"):
+		return "5h"
+	default:
+		return ""
+	}
 }
 
 func capLSVariants(values []string) []string {

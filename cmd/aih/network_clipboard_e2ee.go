@@ -15,21 +15,58 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/clipboardmailbox"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	ui "github.com/madou1217/ai_home/internal/transport/http/clipboardlocalui"
 	"golang.org/x/term"
 )
 
+// CLI daemon selectors are local explicit inputs. The runtime repeats the
+// live daemon/peer validation at dial or bind; no PATH/default socket lookup.
+func validateClipboardDaemon(binary, socket string) error {
+	if !filepath.IsAbs(binary) || strings.TrimSpace(binary) != binary || strings.TrimSpace(socket) != socket || binary == socket || !nt.TailscaleSocketSupported(socket) {
+		return network.ErrPath
+	}
+	return nil
+}
+func clipboardOverlayConfig(binary, socket, peer string) (*nt.TailscaleConfig, error) {
+	if e := validateClipboardDaemon(binary, socket); e != nil {
+		return nil, e
+	}
+	// Tailscale's stable peer ID (or node-key map key) is NOT an AIH NodeID.
+	// The adapter must match it to exactly one live peer/address.
+	if peer == "" || len(peer) > 256 || strings.ContainsAny(peer, " \t\r\n\x00") {
+		return nil, network.ErrPath
+	}
+	return &nt.TailscaleConfig{Binary: binary, Socket: socket, PeerID: peer}, nil
+}
+
 func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) error {
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
-		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — experimental, explicit foreground operation
+		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
+  resident-status
+  resident-disarm <revision>
+  resident-approve <revision> <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
+  resident-run <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
   csr <private-ip>
+  csr-tailnet <local-tailnet-ip> <absolute-tailscale> <socket>
+  relay-tailnet <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <absolute-tailscale> <socket>
+  mailbox-path-add <path-id> <issuer-node-id> <literal-ip:port> <tcp|tailscale>
+  console-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  enqueue-text-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> <recipient-node-id> [<absolute-tailscale> <socket> <peer-id>]
+  send-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  send-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  sync-console-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  sync-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  pull-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   relay <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
   console <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
   enqueue-text <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <recipient-node-id> (UTF-8 stdin, 1h expiry)
@@ -37,18 +74,93 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   send-watch <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
   key-listen <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
   key-dial   <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
+  key-path-add <path-id> <peer-node-id> <literal-ip:port> <tcp|tailscale>
+  key-dial-path <peer-node-id> <path-id> <stage|confirm|commit> <generation|exchange-id> [<absolute-tailscale> <socket> <peer-id>]
+  key-listen-tailnet <peer-node-id> <tailnet-ip:port> <stage|confirm|commit> <generation|exchange-id> <absolute-tailscale> <socket>
+Registered paths do not grant trust. Tailnet paths require explicit daemon and live peer ID.
+Tailnet listeners require a native local IP bind. Foreground roles do not mount management routes.
+No Serve/Funnel or system route changes; no automatic fallback.
 Use a separate installation identity for the opaque relay. Pair and verify NodeIDs first.
 Certificates must be issued by an explicit external CA for the existing Ed25519 identity.
 Replace leaf PEM atomically to renew; restart to change CA roots. No private key export.
 The console requires an interactive local terminal. Do not forward its loopback port.
-Stop any other Fabric owner before use. No production auto-start or legacy sync migration.`)
+Stop any other Fabric owner before use. sync-watch-path owns both durable send and pull; stop it before offline administration.
+Resident roles emit local certificate status; a changed CA requires explicit restart.
+No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
+	}
+	// Only these explicit local operations can arm or consume managed starts.
+	mode := ""
+	var expectedRevision int64
+	if args[0] == "resident-status" || args[0] == "resident-disarm" {
+		if args[0] == "resident-status" && len(args) != 1 || args[0] == "resident-disarm" && len(args) != 2 {
+			return errInvalidCommand
+		}
+		if args[0] == "resident-disarm" {
+			v, e := strconv.ParseInt(args[1], 10, 64)
+			if e != nil || v <= 0 || strconv.FormatInt(v, 10) != args[1] {
+				return errInvalidCommand
+			}
+			expectedRevision = v
+		}
+		home, e := resolveAIHomeDir(r)
+		if e != nil {
+			return e
+		}
+		store, e := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+		if e != nil {
+			return e
+		}
+		defer store.Close()
+		if args[0] == "resident-disarm" {
+			v, e := store.DisarmClipboardResident(ctx, expectedRevision)
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(r.stdout).Encode(v)
+		}
+		v, e := store.ClipboardResidentStatus(ctx)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(v)
+	}
+	if args[0] == "resident-approve" || args[0] == "resident-run" {
+		if args[0] == "resident-approve" {
+			if len(args) < 3 {
+				return errInvalidCommand
+			}
+			v, e := strconv.ParseInt(args[1], 10, 64)
+			if e != nil || v < 0 || strconv.FormatInt(v, 10) != args[1] {
+				return errInvalidCommand
+			}
+			expectedRevision = v
+			mode = "approve"
+			args = args[2:]
+		} else {
+			if len(args) < 2 {
+				return errInvalidCommand
+			}
+			mode = "run"
+			args = args[1:]
+		}
+		switch args[0] {
+		case "relay", "relay-tailnet", "sync-watch-path", "sync-console-path", "send-watch-path":
+		default:
+			return errInvalidCommand
+		}
 	}
 	var ip netip.Addr
 	var https, token netip.AddrPort
 	var issuer, recipient network.NodeID
 	var ca, leaf, phase, param string
 	var generation uint64
+	var pathID, httpsPathID, tokenPathID network.PathID
+	var registered bool
+	operation := args[0]
+	var pathTransport string
+	var overlay *nt.TailscaleConfig
+	var localBinary, localSocket string
 	var err error
 	switch args[0] {
 	case "csr":
@@ -58,6 +170,77 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 		ip, err = netip.ParseAddr(args[1])
 		if err != nil || !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || !ip.IsLoopback() && !ip.IsPrivate() {
 			return rt.ErrEndpoint
+		}
+	case "csr-tailnet":
+		if len(args) != 4 {
+			return errInvalidCommand
+		}
+		ip, err = netip.ParseAddr(args[1])
+		if err != nil || !nt.IsTailscaleIP(ip) {
+			return rt.ErrEndpoint
+		}
+		localBinary, localSocket = args[2], args[3]
+		if e := validateClipboardDaemon(localBinary, localSocket); e != nil {
+			return e
+		}
+	case "relay-tailnet":
+		if len(args) != 7 {
+			return errInvalidCommand
+		}
+		https, err = netip.ParseAddrPort(args[1])
+		if err != nil || https.Port() == 0 || !nt.IsTailscaleIP(https.Addr()) {
+			return rt.ErrEndpoint
+		}
+		token, err = netip.ParseAddrPort(args[2])
+		if err != nil || token.Port() == 0 || https == token || https.Addr() != token.Addr() {
+			return rt.ErrEndpoint
+		}
+		ca, leaf = args[3], args[4]
+		if !filepath.IsAbs(ca) || !filepath.IsAbs(leaf) {
+			return rt.ErrCertificate
+		}
+		ip = https.Addr()
+		localBinary, localSocket = args[5], args[6]
+		if e := validateClipboardDaemon(localBinary, localSocket); e != nil {
+			return e
+		}
+		operation = "relay"
+	case "console-path", "enqueue-text-path", "send-once-path", "send-watch-path", "pull-once-path", "sync-watch-path", "sync-console-path":
+		registered = true
+		operation = strings.TrimSuffix(args[0], "-path")
+		size := 6
+		if operation == "enqueue-text" {
+			size = 7
+		}
+		if len(args) != size && len(args) != size+3 {
+			return errInvalidCommand
+		}
+		issuer = network.NodeID(args[1])
+		if !network.ValidNodeID(issuer) {
+			return network.ErrIdentity
+		}
+		httpsPathID, tokenPathID = network.PathID(args[2]), network.PathID(args[3])
+		if !network.ValidServiceID(network.ServiceID(httpsPathID)) || !network.ValidServiceID(network.ServiceID(tokenPathID)) || httpsPathID == tokenPathID {
+			return network.ErrPath
+		}
+		ca, leaf = args[4], args[5]
+		if !filepath.IsAbs(ca) || !filepath.IsAbs(leaf) {
+			return rt.ErrCertificate
+		}
+		if operation == "enqueue-text" {
+			recipient = network.NodeID(args[6])
+			if !network.ValidNodeID(recipient) || recipient == issuer {
+				return network.ErrIdentity
+			}
+		}
+		if (operation == "console" || operation == "sync-console" && mode != "approve") && (r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd()))) {
+			return errors.New("clipboard console requires an interactive terminal")
+		}
+		if len(args) == size+3 {
+			overlay, err = clipboardOverlayConfig(args[size], args[size+1], args[size+2])
+			if err != nil {
+				return err
+			}
 		}
 	case "relay", "console", "enqueue-text", "send-once", "send-watch":
 		offset := 1
@@ -104,17 +287,63 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			return rt.ErrCertificate
 		}
 		ip = https.Addr()
-	case "key-listen", "key-dial":
+	case "key-path-add", "mailbox-path-add":
 		if len(args) != 5 {
 			return errInvalidCommand
+		}
+		pathID = network.PathID(args[1])
+		issuer = network.NodeID(args[2])
+		if !network.ValidServiceID(network.ServiceID(pathID)) || !network.ValidNodeID(issuer) {
+			return network.ErrPath
+		}
+		token, err = netip.ParseAddrPort(args[3])
+		if err != nil || token.Port() == 0 {
+			return network.ErrPath
+		}
+		pathTransport = args[4]
+		if pathTransport != "tcp" && pathTransport != "tailscale" {
+			return network.ErrPathMode
+		}
+	case "key-listen", "key-dial", "key-dial-path", "key-listen-tailnet":
+		switch args[0] {
+		case "key-dial-path":
+			if len(args) != 5 && len(args) != 8 {
+				return errInvalidCommand
+			}
+			pathID = network.PathID(args[2])
+			if !network.ValidServiceID(network.ServiceID(pathID)) {
+				return network.ErrPath
+			}
+			if len(args) == 8 {
+				overlay, err = clipboardOverlayConfig(args[5], args[6], args[7])
+				if err != nil {
+					return err
+				}
+			}
+		case "key-listen-tailnet":
+			if len(args) != 7 {
+				return errInvalidCommand
+			}
+			token, err = netip.ParseAddrPort(args[2])
+			if err != nil || token.Port() == 0 || !nt.IsTailscaleIP(token.Addr()) {
+				return network.ErrPath
+			}
+			localBinary, localSocket = args[5], args[6]
+			if e := validateClipboardDaemon(localBinary, localSocket); e != nil {
+				return e
+			}
+		default:
+			if len(args) != 5 {
+				return errInvalidCommand
+			}
+			token, err = rt.Endpoint(args[2])
+			if err != nil {
+				return err
+			}
 		}
 		issuer = network.NodeID(args[1])
 		if !network.ValidNodeID(issuer) {
 			return network.ErrIdentity
-		}
-		token, err = rt.Endpoint(args[2])
-		if err != nil {
-			return err
 		}
 		phase, param = args[3], args[4]
 		switch phase {
@@ -149,22 +378,83 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 	}
 	defer m.Close()
 	switch args[0] {
-	case "csr":
-		b, e := rt.CSR(ctx, s, m.NodeID(), ip)
+	case "csr", "csr-tailnet":
+		var b []byte
+		var e error
+		if args[0] == "csr-tailnet" {
+			b, e = rt.TailnetCSR(ctx, s, m.NodeID(), ip, localBinary, localSocket)
+		} else {
+			b, e = rt.CSR(ctx, s, m.NodeID(), ip)
+		}
 		if e != nil {
 			return e
 		}
 		_, e = r.stdout.Write(b)
 		return e
+	case "key-path-add", "mailbox-path-add":
+		candidate := rt.KeyPathCandidate
+		if args[0] == "mailbox-path-add" {
+			candidate = rt.MailboxPathCandidate
+		}
+		c, e := candidate(m.NodeID(), issuer, pathID, token.String(), pathTransport)
+		if e != nil {
+			return e
+		}
+		reg, e := nf.OpenRegistry(ctx, m.NodeID(), s)
+		if e != nil {
+			return e
+		}
+		if e = reg.RegisterContext(ctx, c); e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(c)
+	case "key-dial-path":
+		reg, e := nf.OpenRegistry(ctx, m.NodeID(), s)
+		if e != nil {
+			return e
+		}
+		dial, e := rt.NewKeyPathDial(m, reg, issuer, pathID, overlay)
+		if e != nil {
+			return e
+		}
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, netip.AddrPort{}, false, phase, param, generation, dial)
+	case "key-listen-tailnet":
+		if e := nt.ValidateLocalTailscaleIP(ctx, localBinary, localSocket, token.Addr()); e != nil {
+			return e
+		}
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, true, phase, param, generation, nil)
 	case "key-listen", "key-dial":
-		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, args[0] == "key-listen", phase, param, generation)
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, args[0] == "key-listen", phase, param, generation, nil)
 	}
-	certs, err := rt.OpenCertificates(ctx, s, m.NodeID(), ca, leaf, ip, args[0] == "relay")
+	var paths *nf.ClipboardMailboxPaths
+	var certs *rt.Certificates
+	if registered {
+		reg, e := nf.OpenRegistry(ctx, m.NodeID(), s)
+		if e != nil {
+			return e
+		}
+		paths, e = rt.NewMailboxPaths(m, reg, issuer, httpsPathID, tokenPathID, overlay)
+		if e != nil {
+			return e
+		}
+		certs, err = rt.OpenMailboxPathCertificates(ctx, s, m, paths, ca, leaf)
+	} else if args[0] == "relay-tailnet" {
+		certs, err = rt.OpenTailnetRelayCertificates(ctx, s, m.NodeID(), ca, leaf, ip, localBinary, localSocket)
+	} else {
+		certs, err = rt.OpenCertificates(ctx, s, m.NodeID(), ca, leaf, ip, operation == "relay")
+	}
 	if err != nil {
 		return err
 	}
 	defer certs.Close()
-	if args[0] == "relay" {
+	var fp [32]byte
+	if mode != "" {
+		fp, err = residentFingerprint(ctx, s, m, certs, paths, home, args)
+		if err != nil {
+			return err
+		}
+	}
+	if operation == "relay" {
 		db, e := s.ClipboardMailboxDB(ctx)
 		if e != nil {
 			return e
@@ -173,30 +463,69 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 		if e != nil {
 			return e
 		}
-		relay, e := rt.OpenRelay(ctx, m, mb, certs, https, token)
-		if e != nil {
-			return e
-		}
-		_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
-		e = relay.Wait(ctx)
-		// Shutdown must join before clearing keys/closing store; the listener
-		// and operation deadlines bound normal shutdown. No premature release.
-		closeErr := relay.Close(context.Background())
-		if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
-			e = nil
-		}
-		return errors.Join(e, closeErr)
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			var relay *rt.Relay
+			if args[0] == "relay-tailnet" {
+				relay, e = rt.OpenTailnetRelay(ctx, m, mb, certs, https, token, localBinary, localSocket)
+			} else {
+				relay, e = rt.OpenRelay(ctx, m, mb, certs, https, token)
+			}
+			if e != nil {
+				return e
+			}
+			_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
+			e = runClipboardResident(ctx, r.stderr, certs, "relay", relay.Wait)
+			// Shutdown must join before clearing keys/closing store; the listener
+			// and operation deadlines bound normal shutdown. No premature release.
+			closeErr := relay.Close(context.Background())
+			return errors.Join(e, closeErr)
+		})
 	}
-	if args[0] != "console" {
-		c, e := rt.NewDeviceClient(ctx, m, s, issuer, https, token, certs)
+	var client *ec.Client
+	if registered {
+		client, err = rt.NewRegisteredDeviceClient(ctx, m, paths, certs)
+	} else {
+		client, err = rt.NewDeviceClient(ctx, m, s, issuer, https, token, certs)
+	}
+	if err != nil {
+		return err
+	}
+	if operation == "sync-console" {
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			return runClipboardResident(ctx, r.stderr, certs, "sync-console", func(life context.Context) error {
+				return rt.RunDeviceConsoleWatch(life, m, s, client, func(access ui.Access) error {
+					_, e := fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops synchronization and console.\n", access.Origin, access.Secret)
+					return e
+				})
+			})
+		})
+	}
+	if operation == "sync-watch" {
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			return runClipboardResident(ctx, r.stderr, certs, "sync-watch", func(life context.Context) error { return rt.RunDeviceWatch(life, m, s, client) })
+		})
+	}
+	if operation == "pull-once" {
+		codec, e := app.New(m.NodeID(), s)
 		if e != nil {
 			return e
 		}
-		sender, e := ec.NewSender(c, s)
+		recv, e := app.NewReceiver(client, s, codec)
 		if e != nil {
 			return e
 		}
-		switch args[0] {
+		result, e := recv.PullOnce(ctx)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(result)
+	}
+	if operation != "console" {
+		sender, e := ec.NewSender(client, s)
+		if e != nil {
+			return e
+		}
+		switch operation {
 		case "enqueue-text":
 			if recipient == m.NodeID() {
 				return network.ErrIdentity
@@ -235,14 +564,11 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			}
 			return nil
 		case "send-watch":
-			e = sender.Run(ctx)
-			if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
-				return nil
-			}
+			e = withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error { return runClipboardResident(ctx, r.stderr, certs, "send-watch", sender.Run) })
 			return e
 		}
 	}
-	c, access, e := rt.OpenConsole(ctx, m, s, issuer, https, token, certs)
+	c, access, e := rt.OpenDeviceConsole(ctx, m, s, client)
 	if e != nil {
 		return e
 	}
@@ -258,7 +584,7 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 	return errors.Join(e, closeErr)
 }
 
-func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store, m *nf.Manager, peer network.NodeID, endpoint netip.AddrPort, listen bool, phase, id string, generation uint64) error {
+func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store, m *nf.Manager, peer network.NodeID, endpoint netip.AddrPort, listen bool, phase, id string, generation uint64, pathDial func(context.Context) (*nf.Channel, error)) error {
 	if peer == m.NodeID() {
 		return network.ErrIdentity
 	}
@@ -306,6 +632,11 @@ func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store,
 		ch, e = m.Accept(ctx, raw, network.ClipboardSyncKeyService)
 		if e != nil {
 			return e
+		}
+	} else if pathDial != nil {
+		ch, err = pathDial(ctx)
+		if err != nil {
+			return err
 		}
 	} else {
 		raw, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", endpoint.String())

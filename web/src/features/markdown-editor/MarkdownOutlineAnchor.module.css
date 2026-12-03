@@ -1,0 +1,14 @@
+.anchor { position: absolute; z-index: 2; inset-block-start: clamp(46px, 16%, 140px); inset-inline-end: 5px; }
+.trigger { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 3px; width: 29px; min-height: 44px; padding: 10px 5px; border: 0; border-radius: 9px; background: color-mix(in srgb, var(--md-paper) 90%, transparent); cursor: pointer; }
+.trigger i { display: block; width: 10px; height: 3px; border-radius: 4px; background: var(--md-muted); opacity: .65; transition: width 160ms, background-color 160ms; }
+.trigger i[data-current] { width: 18px; opacity: 1; background: #478eaf; }
+.trigger:hover, .trigger:focus-visible, .anchor[data-open] .trigger { background: var(--md-accent-soft); }
+.popover { position: absolute; inset-block-start: 0; inset-inline-end: 34px; width: min(240px, 62vw); padding: 6px; border-radius: 12px; border: 1px solid var(--md-line); background: var(--md-raised); box-shadow: 0 8px 32px #0a241b24; transform-origin: right top; animation: open 155ms var(--md-ease); }
+.popover header { display: flex; align-items: center; justify-content: space-between; margin: 0 3px 4px 9px; font: 600 12px/1.4 var(--md-font-ui); color: var(--md-muted); }
+.popover button { border: 0; background: transparent; color: inherit; cursor: pointer; }
+.popover header button { width: 28px; height: 28px; border-radius: 6px; }
+.items { max-height: min(42dvh, 360px); overflow-y: auto; }
+.items button { display: block; width: 100%; text-align: start; padding: 7px 9px; border-radius: 6px; font: 13px/1.4 var(--md-font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.items button:hover, .popover header button:hover, .items button[aria-current] { background: var(--md-accent-soft); color: var(--md-accent); }
+@keyframes open { from { opacity: 0; transform: translateX(4px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .trigger i { transition: none; } .popover { animation: none; } }

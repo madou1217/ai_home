@@ -4,6 +4,7 @@ package requirementruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -127,6 +128,7 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		return summary, settingsErr
 	}
 	summary.LastRun = requirements.NowMillis(scheduler.clock)
+	scheduler.maybeReconcile(ctx)
 	if !settings.Enabled {
 		return summary, nil
 	}
@@ -134,24 +136,19 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		summary.LastError = "调度器未配置 Provider/Model"
 		return summary, nil
 	}
-	scheduler.maybeReconcile(ctx)
 	snapshot, err := scheduler.service.List(ctx)
 	if err != nil {
 		return summary, err
 	}
 	summary.Scanned = len(snapshot.Requirements)
 	byWorkspace := map[string][]requirements.Requirement{}
-	activeByWorkspace := map[string]int{}
-	activeNonParallel := map[string]bool{}
+	globalActive := 0
 	for _, item := range snapshot.Requirements {
-		if item.WorkspacePath == "" {
-			continue
+		switch item.Status {
+		case requirements.StatusQueued, requirements.StatusRunning, requirements.StatusWaiting:
+			globalActive++
 		}
-		if item.IsActive() {
-			activeByWorkspace[item.WorkspacePath]++
-			if !item.Parallel {
-				activeNonParallel[item.WorkspacePath] = true
-			}
+		if item.WorkspacePath == "" {
 			continue
 		}
 		if item.Status == requirements.StatusReady {
@@ -167,30 +164,41 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	if capacity <= 0 {
 		capacity = 2
 	}
+	// Service.Dispatch rechecks workspace reservations and capacity under its write lock.
 	for _, path := range paths {
 		ready := byWorkspace[path]
 		if len(ready) == 0 {
 			continue
 		}
 		requirements.SortRequirements(ready)
-		active := activeByWorkspace[path]
 		for _, item := range ready {
-			if active >= capacity || (active > 0 && (activeNonParallel[path] || !item.Parallel)) {
+			if globalActive >= capacity {
+				summary.Skipped++
+				continue
+			}
+			blockers, dependencyErr := scheduler.service.DependencyBlockers(ctx, item)
+			if dependencyErr != nil {
+				summary.Failed++
+				summary.LastError = dependencyErr.Error()
+				continue
+			}
+			if len(blockers) > 0 {
 				summary.Skipped++
 				continue
 			}
 			dispatched, dispatchErr := scheduler.service.Dispatch(ctx, scheduler.dispatcher, item.ID, item.WorkspacePath, item.WorkspaceLabel, item.WorkspaceKind)
 			if dispatchErr != nil {
+				if errors.Is(dispatchErr, requirements.ErrConflict) {
+					summary.Skipped++
+					continue
+				}
 				summary.Failed++
 				summary.LastError = dispatchErr.Error()
 				continue
 			}
 			if dispatched.Status == requirements.StatusRunning {
 				summary.Started++
-				active++
-				if !item.Parallel {
-					activeNonParallel[path] = true
-				}
+				globalActive++
 			}
 			if !item.Parallel {
 				break
@@ -225,11 +233,15 @@ func (scheduler *Scheduler) reconcileActive(ctx context.Context) {
 		return
 	}
 	for _, item := range snapshot.Requirements {
-		if !item.IsActive() {
+		legacyLoop, legacyErr := scheduler.service.NeedsLoopSettlement(ctx, item)
+		if legacyErr != nil || (!item.IsActive() && !legacyLoop) || item.Status == requirements.StatusPaused {
 			continue
 		}
 		if item.SessionID == "" {
-			_, _ = scheduler.service.ResetToReady(ctx, item.ID, "执行会话未建立，重新排期")
+			if item.Status == requirements.StatusQueued && item.AssignedAt > 0 && requirements.NowMillis(scheduler.clock)-item.AssignedAt > 60000 && !scheduler.service.ExecutionInFlight(item.ID) {
+				note := "派发后没有可确认的执行会话，请核对原任务后恢复"
+				scheduler.service.ApplyProgress(ctx, item.ID, requirements.ProgressUpdate{Kind: "dispatch.orphaned", Status: requirements.StatusBlocked, Note: note, LastError: note, CurrentAction: note})
+			}
 			continue
 		}
 		inspector := scheduler.Inspector
@@ -245,39 +257,144 @@ func (scheduler *Scheduler) reconcileActive(ctx context.Context) {
 			inspector = remote
 		}
 		state, snapErr := inspector.GetSnapshot(ctx, item.SessionID)
-		if snapErr != nil {
-			_, _ = scheduler.service.ResetToReady(ctx, item.ID, "执行会话不存在，重新排期")
+		if snapErr != nil || state == nil {
 			continue
 		}
-		switch state.State {
-		case "running", "starting", "waiting_input", "interrupting":
+		worker, ok := scheduler.dispatcher.(*WorkDispatcher)
+		if !ok || scheduler.service.ExecutionInFlight(item.ID) {
 			continue
 		}
-		if state.FailedTurn != nil {
-			message := "执行失败"
-			if value, ok := state.FailedTurn.Error["message"].(string); ok && strings.TrimSpace(value) != "" {
-				message = strings.TrimSpace(value)
-			}
-			scheduler.service.ApplyProgress(ctx, item.ID, requirements.ProgressUpdate{
-				Status: requirements.StatusBlocked, Note: message, LastError: message,
-				SessionID: item.SessionID, TurnID: state.FailedTurn.TurnID,
-			})
-			continue
-		}
-		if len(state.Timeline) > 0 {
-			scheduler.service.ApplyProgress(ctx, item.ID, requirements.ProgressUpdate{
-				Status: requirements.StatusCompleted, Progress: 92, Note: "执行完成，等待进入 Review", SessionID: item.SessionID,
-			})
-			if item.Mode == requirements.ModeLoop {
-				go scheduler.service.ContinueLoop(ctx, item.ID, "", true)
+		if legacyLoop {
+			// Historical completed/review states may lack a verified loop receipt. Only
+			// replay the native verdict: no mirror rewrite, new subscription or turn.
+			if item.TurnID != "" && state.State == "idle" && state.ActiveTurn == nil {
+				if terminal, found := recordedTerminal(ctx, inspector, item, state); found && terminal.Type == "turn.completed" {
+					if facts, err := recordedTurnFacts(ctx, inspector, state, item.TurnID); err == nil {
+						scheduler.service.SettleLoopTurn(ctx, item.ID, item.SessionID, item.TurnID, facts.final, facts.hadWork, true)
+					}
+				}
 			}
 			continue
 		}
-		_, _ = scheduler.service.ResetToReady(ctx, item.ID, "执行会话未启动，重新排期")
+		if worker.trace(item.SessionID) == nil {
+			if err := worker.Restore(ctx, item); err != nil {
+				continue
+			}
+		}
+		if item.TurnID == "" || state.State != "idle" || state.ActiveTurn != nil {
+			continue
+		}
+		// A trace is an observer, not proof that its callback committed the terminal update.
+		// Retry reads on subsequent scans, including after transient replay/storage failures.
+		terminal, found := recordedTerminal(ctx, inspector, item, state)
+		if !found {
+			continue
+		}
+		if trace := worker.trace(item.SessionID); trace != nil {
+			facts, err := recordedTurnFacts(ctx, inspector, state, item.TurnID)
+			if err == nil {
+				worker.processEvent(item.ID, item.SessionID, terminal, trace.chat, &terminalReplay{steps: missingStepReports(item, state), facts: facts})
+			}
+		}
 	}
 	scheduler.mu.Lock()
 	scheduler.lastReconcile = requirements.NowMillis(scheduler.clock)
 	scheduler.mu.Unlock()
+}
+
+// recordedTerminal accepts only a persisted terminal event for the bound turn.
+func recordedTerminal(ctx context.Context, inspector SessionInspector, item requirements.Requirement, state *chatruntime.Snapshot) (chatruntime.EventEnvelope, bool) {
+	var terminal chatruntime.EventEnvelope
+	matches := func(ev chatruntime.EventEnvelope) bool {
+		return ev.SessionID == item.SessionID && ev.TurnID == item.TurnID &&
+			(ev.Type == "turn.completed" || ev.Type == "turn.interrupted" || ev.Type == "turn.failed")
+	}
+	after := state.ThroughSeq - 128
+	if after < 0 {
+		after = 0
+	}
+	if reader, ok := inspector.(interface {
+		ReadEvents(context.Context, string, int64) (*chatruntime.ReadEventsResult, error)
+	}); ok {
+		replay, err := reader.ReadEvents(ctx, item.SessionID, after)
+		if err != nil {
+			return terminal, false
+		}
+		if replay != nil {
+			for i := len(replay.Events) - 1; i >= 0; i-- {
+				if matches(replay.Events[i]) {
+					return replay.Events[i], true
+				}
+			}
+		}
+	} else if remote, ok := inspector.(*RemoteChatSession); ok {
+		// Read the same canonical SSE window without dispatching a command or creating a turn.
+		read, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		remote.streamOnce(read, item.SessionID, after, func(ev chatruntime.EventEnvelope) {
+			if matches(ev) {
+				terminal = ev
+				cancel()
+			} else if ev.Seq >= state.ThroughSeq {
+				cancel()
+			}
+		})
+		if terminal.Type != "" {
+			return terminal, true
+		}
+	}
+	if failed := state.FailedTurn; failed != nil && failed.TurnID == item.TurnID {
+		return chatruntime.EventEnvelope{Type: "turn.failed", SessionID: item.SessionID, TurnID: item.TurnID,
+			Payload: map[string]any{"error": failed.Error}}, true
+	}
+	return terminal, false
+}
+
+// Rebuild missing step evidence from committed assistant reports for this turn.
+// Existing outputs and completed steps survive a repeated reconciliation.
+func missingStepReports(item requirements.Requirement, state *chatruntime.Snapshot) []requirements.ProgressUpdate {
+	work := newWorkSteps(item.Steps)
+	facts := make(map[int]requirements.ProgressUpdate)
+	for _, entry := range state.Timeline {
+		if entry.TurnID != item.TurnID || entry.Kind != "message" || entry.Status != "completed" || str(entry.Detail["role"]) != "assistant" || entry.Content == nil {
+			continue
+		}
+		for _, u := range work.reports(*entry.Content) {
+			previous := facts[u.StepIndex]
+			if previous.StepStatus == "done" && u.StepStatus != "done" {
+				continue
+			}
+			if u.OutputSummary == "" {
+				u.OutputSummary = previous.OutputSummary
+			}
+			if u.InputSummary == "" {
+				u.InputSummary = previous.InputSummary
+			}
+			facts[u.StepIndex] = u
+		}
+	}
+	missing := make([]requirements.ProgressUpdate, 0, len(facts))
+	for i, step := range item.Steps {
+		fact, found := facts[i]
+		if !found || (step.Status == "done" && fact.StepStatus != "done") {
+			continue
+		}
+		if step.InputSummary != "" {
+			fact.InputSummary = ""
+		}
+		if step.OutputSummary != "" && fact.StepStatus == step.Status {
+			fact.OutputSummary = ""
+		}
+		if step.BlockedReason != "" {
+			fact.BlockedReason = ""
+		}
+		if fact.StepStatus == step.Status && fact.InputSummary == "" && fact.OutputSummary == "" && fact.BlockedReason == "" &&
+			!(fact.StepStatus == "done" && step.CompletedAt == 0) {
+			continue
+		}
+		missing = append(missing, fact)
+	}
+	return missing
 }
 
 // Status 返回调度器当前状态。
@@ -297,6 +414,7 @@ func (scheduler *Scheduler) Status() requirements.SchedulerStatus {
 		status.Model = settings.Model
 		status.AccountRef = settings.AccountRef
 		status.ReasoningEffort = settings.ReasoningEffort
+		status.ServiceTier = settings.ServiceTier
 		status.MaxParallel = settings.MaxParallel
 	}
 	snapshot, listErr := scheduler.service.List(ctx)
@@ -333,23 +451,12 @@ type WorkDispatcher struct {
 	SelfBaseURL   func() string
 	ManagementKey func() string
 	OnProgress    func(requirementID string, update requirements.ProgressUpdate)
-	// OnLoopTurnCompleted 在 loop 模式一轮结束后交给 AI 判定是否继续。
-	OnLoopTurnCompleted func(requirementID, finalMessage string, hadWork bool)
+	// OnLoopTurnCompleted atomically settles loop turns before the ordinary completion path.
+	// A verified continuation runs only after the old subscription has been removed.
+	OnLoopTurnCompleted func(requirementID, sessionID, turnID, finalMessage string, hadWork, recovery bool) (bool, func())
 
 	mu       sync.Mutex
-	sessions map[string]sessionTrace
-}
-
-type sessionTrace struct {
-	requirementID  string
-	cancel         func()
-	chat           ChatSessionPort
-	completed      int
-	work           int
-	mirrorID       string
-	mirrorWSID     string
-	remoteMirrorID string
-	remoteMirrorWS string
+	sessions map[string]*sessionTrace
 }
 
 // ChatSessionPort 是执行器需要的 chat 运行时子集。
@@ -375,7 +482,7 @@ func NewWorkDispatcher(chat ChatSessionPort, accounts AccountCandidates, aiHomeD
 		SelfBaseURL:   selfBaseURL,
 		ManagementKey: managementKey,
 		OnProgress:    onProgress,
-		sessions:      map[string]sessionTrace{},
+		sessions:      map[string]*sessionTrace{},
 	}
 }
 
@@ -435,6 +542,9 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 		"reasoningEffort": effort,
 		"approvalMode":    "bypass",
 	}
+	if request.ServiceTier != "" {
+		policy["serviceTier"] = request.ServiceTier
+	}
 	if strings.TrimSpace(request.WorkspacePath) == "" {
 		return requirements.WorkHandle{}, fmt.Errorf("work_workspace_path_required")
 	}
@@ -470,6 +580,12 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 			mirrorWorkspaceID = workspaceID
 		}
 	}
+	if mirrorID != "" {
+		policy["requirementMirror"] = map[string]any{"workspaceId": mirrorWorkspaceID, "id": mirrorID}
+	}
+	if remoteMirrorID != "" {
+		policy["requirementMirror"] = map[string]any{"workspaceId": remoteMirrorWorkspaceID, "id": remoteMirrorID}
+	}
 	session, err := chat.CreateSession(ctx, chatruntime.CreateSessionInput{
 		Provider:            provider,
 		ExecutionAccountRef: accountRef,
@@ -486,16 +602,17 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 		return requirements.WorkHandle{}, fmt.Errorf("创建执行会话失败: %w", err)
 	}
 	// 先登记 trace 再订阅：订阅回调可能在 Subscribe 返回前就投递事件。
-	dispatcher.mu.Lock()
-	dispatcher.sessions[session.SessionID] = sessionTrace{
-		requirementID:  request.RequirementID,
-		chat:           chat,
-		mirrorID:       mirrorID,
-		mirrorWSID:     mirrorWorkspaceID,
-		remoteMirrorID: remoteMirrorID,
-		remoteMirrorWS: remoteMirrorWorkspaceID,
+	trace := &sessionTrace{requirementID: request.RequirementID, chat: chat, steps: newWorkSteps(request.Steps), mirrorID: mirrorID, mirrorWSID: mirrorWorkspaceID,
+		remoteMirrorID: remoteMirrorID, remoteMirrorWS: remoteMirrorWorkspaceID}
+	if err := dispatcher.watch(session.SessionID, trace); err != nil {
+		if mirrorID != "" {
+			_ = dispatcher.MirrorClient.Remove(context.WithoutCancel(ctx), mirrorWorkspaceID, mirrorID)
+		}
+		if remoteMirrorID != "" {
+			_ = remoteSession.RemoveMirror(context.WithoutCancel(ctx), remoteMirrorWorkspaceID, remoteMirrorID)
+		}
+		return requirements.WorkHandle{}, err
 	}
-	dispatcher.mu.Unlock()
 	// 目标/循环模式先写入会话目标，模型在每轮都能看到完成标准。
 	if request.Mode == requirements.ModeGoal || request.Mode == requirements.ModeLoop {
 		_, _ = chat.DispatchCommand(ctx, session.SessionID, map[string]any{
@@ -504,20 +621,12 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 			"payload":   map[string]any{"objective": request.GoalObjective},
 		})
 	}
-	if cancel, subscribeErr := chat.Subscribe(session.SessionID, func(event chatruntime.EventEnvelope) {
-		dispatcher.handleEvent(request.RequirementID, session.SessionID, event, chat)
-	}); subscribeErr == nil {
-		dispatcher.mu.Lock()
-		trace := dispatcher.sessions[session.SessionID]
-		trace.cancel = cancel
-		dispatcher.sessions[session.SessionID] = trace
-		dispatcher.mu.Unlock()
-	}
 	if _, directErr := chat.DispatchCommand(ctx, session.SessionID, map[string]any{
 		"commandId": request.RequirementID + ":turn:" + fmt.Sprintf("%d", time.Now().UnixNano()),
 		"type":      "turn.submit",
-		"payload":   map[string]any{"content": request.Prompt, "model": model},
+		"payload":   turnPayload(request.Prompt, model, effort, request.ServiceTier),
 	}); directErr != nil {
+		dispatcher.unwatch(session.SessionID, trace)
 		if mirrorID != "" {
 			_ = dispatcher.MirrorClient.Remove(context.WithoutCancel(ctx), mirrorWorkspaceID, mirrorID)
 		}
@@ -535,31 +644,9 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 		Assignment: requirements.WorkAssignment{
 			Provider: provider, Harness: provider, Execution: execution,
 			ServerProfileID: serverProfileID, ServerLabel: serverLabel,
-			AccountRef: accountRef, Model: model, Effort: effort,
+			AccountRef: accountRef, Model: model, Effort: effort, ServiceTier: request.ServiceTier,
 		},
 	}, nil
-}
-
-// Interrupt 中断执行会话。
-func (dispatcher *WorkDispatcher) Interrupt(ctx context.Context, sessionID string) error {
-	if dispatcher == nil || strings.TrimSpace(sessionID) == "" {
-		return nil
-	}
-	chat := dispatcher.Chat
-	dispatcher.mu.Lock()
-	if trace, found := dispatcher.sessions[sessionID]; found && trace.chat != nil {
-		chat = trace.chat
-	}
-	dispatcher.mu.Unlock()
-	if chat == nil {
-		return nil
-	}
-	_, err := chat.DispatchCommand(ctx, sessionID, map[string]any{
-		"commandId": sessionID + ":interrupt:" + fmt.Sprintf("%d", time.Now().UnixNano()),
-		"type":      "turn.interrupt",
-		"payload":   map[string]any{},
-	})
-	return err
 }
 
 func connectorWorkspaceIDFromPath(projectPath string) string {
@@ -593,71 +680,136 @@ func (dispatcher *WorkDispatcher) resolveAccount(ctx context.Context, provider, 
 }
 
 func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, event chatruntime.EventEnvelope, chat ChatSessionPort) {
+	dispatcher.processEvent(requirementID, sessionID, event, chat, nil)
+}
+
+// A non-nil recovery slice is supplied only after an idle snapshot and durable turn identity agree.
+func (dispatcher *WorkDispatcher) processEvent(requirementID, sessionID string, event chatruntime.EventEnvelope, chat ChatSessionPort, recovery *terminalReplay) {
 	if dispatcher.OnProgress == nil {
 		return
 	}
-	switch event.Type {
-	case "turn.started":
-		dispatcher.mu.Lock()
-		trace := dispatcher.sessions[sessionID]
-		trace.completed = 0
-		trace.work = 0
-		dispatcher.sessions[sessionID] = trace
-		dispatcher.mu.Unlock()
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusRunning, Progress: 18, Note: "AI 开始执行", TurnID: event.TurnID, SessionID: sessionID})
-	case "timeline.item.completed":
-		item, _ := event.Payload["item"].(map[string]any)
-		kind := strings.TrimSpace(fmt.Sprintf("%v", item["kind"]))
-		status := strings.TrimSpace(fmt.Sprintf("%v", item["status"]))
-		if status != "completed" {
+	trace := dispatcher.trace(sessionID)
+	if trace == nil {
+		return
+	}
+	trace.events.Lock()
+	defer trace.events.Unlock()
+	if dispatcher.trace(sessionID) != trace {
+		return
+	}
+	trace.mu.Lock()
+	if recovery != nil {
+		if trace.paused || trace.pausing || trace.turnID != event.TurnID || (trace.terminal != "" && trace.terminal != event.Type) {
+			trace.mu.Unlock()
 			return
 		}
-		dispatcher.mu.Lock()
-		trace := dispatcher.sessions[sessionID]
-		trace.completed++
-		if kind == "tool" || kind == "shell" || kind == "file_change" {
+		trace.terminal = event.Type
+	} else if !trace.accept(event) {
+		trace.mu.Unlock()
+		return
+	}
+	var updates []requirements.ProgressUpdate
+	if recovery != nil {
+		updates = recovery.steps
+	}
+	switch event.Type {
+	case "turn.started":
+		updates = append(updates, requirements.ProgressUpdate{Status: requirements.StatusRunning, Note: "AI 开始执行"})
+	case "timeline.item.started", "timeline.item.updated", "timeline.item.completed":
+		var work bool
+		updates, work = trace.steps.timeline(event)
+		if work {
 			trace.work++
 		}
-		dispatcher.sessions[sessionID] = trace
-		completed := trace.completed
-		dispatcher.mu.Unlock()
-		progress := 20 + completed*7
-		if progress > 85 {
-			progress = 85
-		}
-		note := "AI 正在执行"
-		switch kind {
-		case "plan":
-			note = "已生成执行计划"
-		case "tool", "shell", "file_change":
-			note = "正在执行：" + kind
-		}
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusRunning, Progress: progress, Note: note, TurnID: event.TurnID, SessionID: sessionID})
 	case "interaction.requested":
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusWaiting, Progress: 60, Note: "等待用户输入或审批", TurnID: event.TurnID, SessionID: sessionID})
+		note := "等待用户输入或审批"
+		u := requirements.ProgressUpdate{Kind: event.Type, Status: requirements.StatusWaiting, Note: note, CurrentAction: note, StepIndex: trace.steps.active}
+		if u.StepIndex >= 0 {
+			u.StepStatus = "blocked"
+			u.BlockedReason = note
+		}
+		updates = append(updates, u)
+	case "interaction.resolved":
+		u := requirements.ProgressUpdate{Kind: event.Type, Status: requirements.StatusRunning, Note: "已收到用户输入", StepIndex: trace.steps.active}
+		if u.StepIndex >= 0 {
+			u.StepStatus = "running"
+			u.CurrentAction = trace.steps.steps[u.StepIndex].Text
+		}
+		updates = append(updates, u)
+	}
+	hadWork := trace.work > 0
+	restored := trace.restored
+	mirrorID, mirrorWorkspaceID := trace.mirrorID, trace.mirrorWSID
+	remoteMirrorID, remoteMirrorWorkspaceID := trace.remoteMirrorID, trace.remoteMirrorWS
+	active := trace.steps.active
+	paused := trace.pausing && event.Type == "turn.interrupted"
+	if paused {
+		trace.paused = true
+	}
+	trace.mu.Unlock()
+	var afterTerminal func()
+	if !paused && (event.Type == "turn.completed" || event.Type == "turn.failed" || event.Type == "turn.interrupted") {
+		defer func() {
+			dispatcher.unwatch(sessionID, trace)
+			if afterTerminal != nil {
+				go afterTerminal()
+			}
+		}()
+	}
+	emit := func(update requirements.ProgressUpdate) {
+		if update.Actor == "" {
+			update.Actor = "runtime"
+		}
+		if update.Kind == "" && update.StepStatus == "" {
+			update.Kind = event.Type
+		}
+		update.TurnID = event.TurnID
+		update.SessionID = sessionID
+		update.Note = summaryText(update.Note)
+		update.CurrentAction = summaryText(update.CurrentAction)
+		update.NextAction = summaryText(update.NextAction)
+		update.InputSummary = summaryText(update.InputSummary)
+		update.OutputSummary = summaryText(update.OutputSummary)
+		update.BlockedReason = summaryText(update.BlockedReason)
+		update.LastError = summaryText(update.LastError)
+		dispatcher.OnProgress(requirementID, update)
+	}
+	for _, u := range updates {
+		emit(u)
+	}
+	switch event.Type {
 	case "turn.completed":
-		dispatcher.mu.Lock()
-		trace := dispatcher.sessions[sessionID]
-		hadWork := trace.work > 0
-		mirrorID := trace.mirrorID
-		mirrorWorkspaceID := trace.mirrorWSID
-		remoteMirrorID := trace.remoteMirrorID
-		remoteMirrorWorkspaceID := trace.remoteMirrorWS
-		dispatcher.mu.Unlock()
-		finalMessage := dispatcher.finalAssistantMessage(chat, sessionID)
+		var facts turnFacts
+		var factsErr error
+		if recovery != nil {
+			facts = recovery.facts
+		} else {
+			facts, factsErr = liveTurnFacts(chat, sessionID, event.TurnID)
+		}
+		finalMessage := facts.final
+		// Some providers finish the assistant item during terminal settlement. Read its committed report before advancing the card.
+		trace.mu.Lock()
+		var reports []requirements.ProgressUpdate
+		if recovery == nil {
+			reports = trace.steps.reports(finalMessage)
+		}
+		trace.mu.Unlock()
+		for _, report := range reports {
+			emit(report)
+		}
 		synced := false
 		if remoteMirrorID != "" {
-			dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusRunning, Progress: 90, Note: "正在把目标 Server 的改动同步回本地工作区", TurnID: event.TurnID, SessionID: sessionID})
+			emit(requirements.ProgressUpdate{Kind: "workspace.sync.started", Status: requirements.StatusRunning, Progress: 90, Note: "正在把目标 Server 的改动同步回本地工作区"})
 			remote, ok := chat.(*RemoteChatSession)
 			if !ok {
 				message := "目标 Server 镜像通道不可用"
-				dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+				emit(requirements.ProgressUpdate{Kind: "workspace.sync.failed", Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message})
 				return
 			}
 			syncResult, syncErr := syncRemoteMirror(remote, remoteMirrorWorkspaceID, remoteMirrorID)
 			if syncErr != nil {
 				message := "同步目标 Server 工作区失败: " + syncErr.Error()
-				dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+				emit(requirements.ProgressUpdate{Kind: "workspace.sync.failed", Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message})
 				return
 			}
 			if syncResult.Conflicts > 0 || syncResult.Errors > 0 {
@@ -665,16 +817,16 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 				if len(syncResult.Messages) > 0 {
 					message += "；" + strings.Join(syncResult.Messages, "；")
 				}
-				dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+				emit(requirements.ProgressUpdate{Kind: "workspace.sync.failed", Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message})
 				return
 			}
 			synced = true
 		} else if mirrorID != "" {
-			dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusRunning, Progress: 90, Note: "正在把改动同步回本地工作区", TurnID: event.TurnID, SessionID: sessionID})
+			emit(requirements.ProgressUpdate{Kind: "workspace.sync.started", Status: requirements.StatusRunning, Progress: 90, Note: "正在把改动同步回本地工作区"})
 			syncResult, syncErr := dispatcher.syncMirror(mirrorWorkspaceID, mirrorID)
 			if syncErr != nil {
 				message := "同步到本地工作区失败: " + syncErr.Error()
-				dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+				emit(requirements.ProgressUpdate{Kind: "workspace.sync.failed", Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message})
 				return
 			}
 			if syncResult.Conflicts > 0 || syncResult.Errors > 0 {
@@ -682,7 +834,7 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 				if len(syncResult.Messages) > 0 {
 					message += "；" + strings.Join(syncResult.Messages, "；")
 				}
-				dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+				emit(requirements.ProgressUpdate{Kind: "workspace.sync.failed", Status: requirements.StatusBlocked, Progress: 90, Note: message, LastError: message})
 				return
 			}
 			synced = true
@@ -691,10 +843,16 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 		if synced {
 			note = "执行完成，改动已同步到本地工作区"
 		}
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusCompleted, Progress: 92, Note: note, TurnID: event.TurnID, SessionID: sessionID})
-		if dispatcher.OnLoopTurnCompleted != nil {
-			go dispatcher.OnLoopTurnCompleted(requirementID, finalMessage, hadWork)
+		if factsErr == nil && dispatcher.OnLoopTurnCompleted != nil {
+			handled, resume := dispatcher.OnLoopTurnCompleted(requirementID, sessionID, event.TurnID, finalMessage, hadWork || facts.hadWork, recovery != nil || restored)
+			if handled {
+				afterTerminal = resume
+				return
+			}
 		}
+		// ApplyProgress rejects ordinary completion for loop cards. A transient
+		// evidence read can therefore be retried by terminal reconciliation.
+		emit(requirements.ProgressUpdate{Status: requirements.StatusCompleted, Progress: 92, Note: note})
 	case "turn.failed":
 		failure, _ := event.Payload["error"].(map[string]any)
 		message := ""
@@ -707,9 +865,19 @@ func (dispatcher *WorkDispatcher) handleEvent(requirementID, sessionID string, e
 		if message == "" {
 			message = "执行失败"
 		}
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusBlocked, Note: message, LastError: message, TurnID: event.TurnID, SessionID: sessionID})
+		u := requirements.ProgressUpdate{Kind: event.Type, Status: requirements.StatusBlocked, Note: message, LastError: message, BlockedReason: message, StepIndex: active}
+		if active >= 0 {
+			u.StepStatus = "blocked"
+		}
+		emit(u)
 	case "turn.interrupted":
-		dispatcher.OnProgress(requirementID, requirements.ProgressUpdate{Status: requirements.StatusReady, Progress: 0, Note: "执行已中断", TurnID: event.TurnID, SessionID: sessionID})
+		status := requirements.StatusBlocked
+		note := "原执行轮次已中断，等待确认后继续"
+		if paused {
+			status = requirements.StatusPaused
+			note = "已暂停，等待继续"
+		}
+		emit(requirements.ProgressUpdate{Status: status, Progress: 0, Note: note})
 	}
 }
 
@@ -726,28 +894,4 @@ func (dispatcher *WorkDispatcher) syncMirror(workspaceID, mirrorID string) (Mirr
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	return dispatcher.MirrorClient.Sync(ctx, workspaceID, mirrorID)
-}
-
-// finalAssistantMessage 读取本轮最终 assistant 文本。
-func (dispatcher *WorkDispatcher) finalAssistantMessage(chat ChatSessionPort, sessionID string) string {
-	if dispatcher == nil || chat == nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	snapshot, err := chat.GetSnapshot(ctx, sessionID)
-	if err != nil || snapshot == nil {
-		return ""
-	}
-	for index := len(snapshot.Timeline) - 1; index >= 0; index-- {
-		item := snapshot.Timeline[index]
-		if item.Kind != "message" || item.Content == nil {
-			continue
-		}
-		role := strings.TrimSpace(fmt.Sprintf("%v", item.Detail["role"]))
-		if role == "assistant" {
-			return *item.Content
-		}
-	}
-	return ""
 }

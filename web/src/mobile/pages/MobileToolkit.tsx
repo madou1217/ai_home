@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLocation } from '@umijs/max';
 import type { ReactNode } from 'react';
 import {
   ApiOutlined,
@@ -6,6 +7,7 @@ import {
   CloudSyncOutlined,
   CodeOutlined,
   DesktopOutlined,
+  FileMarkdownOutlined,
   ForkOutlined,
   GatewayOutlined,
   GlobalOutlined,
@@ -13,6 +15,8 @@ import {
 } from '@ant-design/icons';
 import type { MobilePageProps } from '../mobile-routes';
 import { HudChips, MobilePage } from '@/mobile/ui';
+import { ToolkitMarkdownSlot } from '@/features/toolkit/ToolkitMarkdownWorkspace';
+import { subscribeToolkitPanel, writeToolkitPanel } from '@/pages/toolkit-url-state';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
 import AppsPanel from './toolkit/AppsPanel';
 import DiagnosticsPanel from './toolkit/DiagnosticsPanel';
@@ -45,7 +49,8 @@ const SECTION_ITEMS: Record<ToolkitSection, SecondaryItem[]> = {
     { id: 'app-desk', label: '应用看台', icon: <DesktopOutlined /> },
     { id: 'terminals', label: '终端管理', icon: <ToolOutlined /> },
     { id: 'edge-forwarding', label: '入口与转发', icon: <GatewayOutlined /> },
-    { id: 'session-runtimes', label: '持久化工具', icon: <ToolOutlined /> }
+    { id: 'session-runtimes', label: '持久化工具', icon: <ToolOutlined /> },
+    { id: 'markdown-editor', label: 'Markdown 编辑器', icon: <FileMarkdownOutlined /> }
   ],
   runtime: [
     { id: 'environment', label: '语言运行时', icon: <CodeOutlined /> },
@@ -77,6 +82,8 @@ function resolveInitialPanel(): { section: ToolkitSection; panel: string } {
 
 function renderPanel(panelId: string) {
   switch (panelId) {
+    case 'markdown-editor':
+      return <ToolkitMarkdownSlot />;
     case 'apps':
       return <AppsPanel />;
     case 'app-desk':
@@ -107,6 +114,7 @@ function renderPanel(panelId: string) {
  * （与桌面 destroyInactiveTabPane 一致，只请求当前面板的数据）。
  */
 export default function MobileToolkit(_props: MobilePageProps) {
+  const location = useLocation();
   const initial = resolveInitialPanel();
   const [section, setSection] = useState<ToolkitSection>(initial.section);
   const [selection, setSelection] = useState<Record<ToolkitSection, string>>({
@@ -114,20 +122,46 @@ export default function MobileToolkit(_props: MobilePageProps) {
     [initial.section]: initial.panel
   });
   const panelId = selection[section];
+  const navigation = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const chips = navigation.current?.lastElementChild;
+    const tab = chips?.querySelector('[aria-selected="true"]');
+    if (!chips || !tab) return;
+    const rail = chips.getBoundingClientRect();
+    const active = tab.getBoundingClientRect();
+    if (active.right > rail.right) chips.scrollLeft += active.right - rail.right;
+    else if (active.left < rail.left) chips.scrollLeft -= rail.left - active.left;
+  }, [panelId]);
+  useEffect(() => {
+    const sync = () => {
+      const next = resolveInitialPanel();
+      setSection(next.section);
+      setSelection((current) => ({ ...current, [next.section]: next.panel }));
+    };
+    sync();
+    return subscribeToolkitPanel(sync);
+  }, [location.search]);
 
   return (
     <MobilePage lead="管理应用集成、运行环境与网络诊断工具。">
-      <div className={styles.nav}>
+      <div className={styles.nav} ref={navigation}>
         <HudChips
           ariaLabel="开发工具分区"
           value={section}
-          onChange={(key) => setSection(key as ToolkitSection)}
+          onChange={(key) => {
+            const next = key as ToolkitSection;
+            writeToolkitPanel(selection[next]);
+            setSection(next);
+          }}
           items={SECTIONS.map((item) => ({ key: item.key, label: item.label, icon: item.icon }))}
         />
         <HudChips
           ariaLabel={`${SECTIONS.find((item) => item.key === section)?.label || ''}二级导航`}
           value={panelId}
-          onChange={(key) => setSelection((current) => ({ ...current, [section]: key }))}
+          onChange={(key) => {
+            writeToolkitPanel(key);
+            setSelection((current) => ({ ...current, [section]: key }));
+          }}
           items={SECTION_ITEMS[section].map((item) => ({
             key: item.id,
             label: item.label,

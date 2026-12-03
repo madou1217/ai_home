@@ -2,11 +2,14 @@ package providercli
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"strings"
 
 	"github.com/madou1217/ai_home/contracts/chatattachments"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
+	"github.com/madou1217/ai_home/internal/runtime/sshbridge"
 )
 
 type attachmentInputMode string
@@ -14,15 +17,17 @@ type attachmentInputMode string
 const (
 	attachmentInputPassthrough attachmentInputMode = "passthrough"
 	attachmentInputBridge      attachmentInputMode = "clipboard_bridge"
+	attachmentInputSSHFrames   attachmentInputMode = "ssh_frames"
 )
 
 // attachmentInputFacts describes the actual launch, not model-level image
 // capability or account credentials. A provider may require different handling
 // depending on its platform and projected environment.
 type attachmentInputFacts struct {
-	platform string
-	hostSSH  bool
-	childSSH bool
+	platform  string
+	hostSSH   bool
+	childSSH  bool
+	sshFrames bool
 }
 
 type providerAttachmentRegistration struct {
@@ -65,19 +70,40 @@ func ResolveAttachmentInputCapability(providerID, platform string, hostEnv, chil
 		return result
 	}
 	childSSH, _ := environmentValue(childEnv, "SSH_CONNECTION")
-	mode, reason := entry.decide(attachmentInputFacts{platform: platform, hostSSH: hasSSHMarker(hostEnv), childSSH: strings.TrimSpace(childSSH) != ""})
+	transport, _ := environmentValue(hostEnv, "AIH_SSH_CLIPBOARD")
+	tmux, _ := environmentValue(hostEnv, "TMUX")
+	mode, reason := entry.decide(attachmentInputFacts{platform: platform, hostSSH: hasSSHMarker(hostEnv), childSSH: strings.TrimSpace(childSSH) != "", sshFrames: transport == "frames" && strings.TrimSpace(tmux) == ""})
 	result.Mode, result.Reason = string(mode), reason
-	if mode == attachmentInputBridge {
+	if mode == attachmentInputBridge || mode == attachmentInputSSHFrames {
 		result.MaxImageBytes = chatattachments.MaxImageBytes
 	}
 	return result
 }
 
-func newProviderClipboardInput(ctx context.Context, providerID, platform string, hostEnv, childEnv []string) *attachmentruntime.InputBridge {
+type providerInputBridge interface {
+	Wrap(io.Writer) io.Writer
+	Close() error
+}
+
+func newProviderClipboardInput(ctx context.Context, providerID, platform string, hostEnv, childEnv []string, stdout, stderr io.Writer) providerInputBridge {
 	capability := ResolveAttachmentInputCapability(providerID, platform, hostEnv, childEnv)
-	if capability.Mode != string(attachmentInputBridge) {
+	entry, ok := providerAttachmentRegistry[capability.ProviderID]
+	if !ok {
 		return nil
 	}
-	entry := providerAttachmentRegistry[capability.ProviderID]
-	return attachmentruntime.NewInputBridge(ctx, clipboardio.NewSystem(), entry.adapter, "aih-"+capability.ProviderID+"-image-")
+	prefix := "aih-" + capability.ProviderID + "-image-"
+	switch attachmentInputMode(capability.Mode) {
+	case attachmentInputBridge:
+		return attachmentruntime.NewInputBridge(ctx, clipboardio.NewSystem(), entry.adapter, prefix)
+	case attachmentInputSSHFrames:
+		receiver := sshbridge.NewFrameReceiver(ctx, entry.adapter, prefix, func(err error) {
+			if stderr != nil {
+				_, _ = fmt.Fprintf(stderr, "\r\n[aih clipboard] %v\r\n", err)
+			}
+		})
+		receiver.SetReadyOutput(stdout)
+		return receiver
+	default:
+		return nil
+	}
 }

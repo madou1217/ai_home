@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +14,9 @@ import (
 	"time"
 
 	"golang.org/x/term"
+
+	"github.com/madou1217/ai_home/contracts/chatattachments"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 )
 
 // DefaultWatchInterval 是剪贴板监视的轮询间隔。
@@ -23,6 +27,7 @@ type ParsedArgs struct {
 	SSHArgs        []string
 	RemoteArgs     []string
 	WatchClipboard bool
+	ClipFrames     bool
 	MaxBytes       int
 	ChunkSize      int
 }
@@ -48,6 +53,8 @@ func ParseArgs(arguments []string) ParsedArgs {
 		switch token {
 		case "--":
 			afterSeparator = true
+		case "--clip-frames":
+			parsed.ClipFrames = true
 		case "--watch-clipboard", "--aih-watch-clipboard":
 			parsed.WatchClipboard = true
 		case "--no-watch-clipboard", "--aih-no-watch-clipboard":
@@ -83,11 +90,19 @@ func BuildSpawnArgs(parsed ParsedArgs) []string {
 	if len(parsed.RemoteArgs) == 0 {
 		return append([]string{}, parsed.SSHArgs...)
 	}
-	quoted := make([]string, 0, len(parsed.RemoteArgs))
-	for _, value := range parsed.RemoteArgs {
+	remote := parsed.RemoteArgs
+	sshArgs := append([]string{}, parsed.SSHArgs...)
+	if parsed.ClipFrames {
+		// Explicit negotiated mode requires a remote PTY and bypasses only
+		// this invocation's unverified tmux receive path.
+		sshArgs = append([]string{"-tt"}, sshArgs...)
+		remote = append([]string{"env", "AIH_SSH_CLIPBOARD=frames", "AIH_NO_TMUX=1"}, remote...)
+	}
+	quoted := make([]string, 0, len(remote))
+	for _, value := range remote {
 		quoted = append(quoted, shellQuoteRemoteArg(value))
 	}
-	return append(append([]string{}, parsed.SSHArgs...), strings.Join(quoted, " "))
+	return append(sshArgs, strings.Join(quoted, " "))
 }
 
 // HelpText 是 `aih ssh --help` 的输出。
@@ -97,6 +112,7 @@ func HelpText() string {
 
 \x1b[33mUsage:\x1b[0m
   aih ssh [ssh args...] -- aih <cli> [args...]
+  aih ssh --clip-frames user@host -- aih agy [args...]
   aih ssh --watch-clipboard user@host -- aih claude
 
 \x1b[33mImage Paste:\x1b[0m
@@ -105,6 +121,7 @@ func HelpText() string {
   and injects the remote image file path into the active aih PTY.
 
 \x1b[33mOptions:\x1b[0m
+  --clip-frames           Negotiated image paste for remote AGY (direct PTY, no tmux, 10 MiB)
   --watch-clipboard       Cache changed clipboard images while the SSH session is open
   --no-watch-clipboard    Disable clipboard watch
   --clip-max-bytes N      Max raw image bytes (default: %d)
@@ -139,10 +156,31 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	interactive := stdin != nil && term.IsTerminal(int(stdin.Fd())) && isTerminalWriter(stdout)
+	var ready *frameReadyWriter
+	if parsed.ClipFrames {
+		if !interactive || len(parsed.RemoteArgs) < 2 || (path.Base(parsed.RemoteArgs[0]) != "aih" && path.Base(parsed.RemoteArgs[0]) != "aih-go") || parsed.RemoteArgs[1] != "agy" || parsed.WatchClipboard {
+			_, _ = fmt.Fprintln(stderr, "[aih ssh] --clip-frames requires an interactive remote aih agy command without clipboard watch")
+			return 1
+		}
+		for _, arg := range parsed.SSHArgs {
+			if arg == "-T" {
+				_, _ = fmt.Fprintln(stderr, "[aih ssh] --clip-frames requires a remote PTY")
+				return 1
+			}
+		}
+		if parsed.MaxBytes > chatattachments.MaxImageBytes {
+			parsed.MaxBytes = chatattachments.MaxImageBytes
+		}
+		ready = newFrameReadyWriter(stdout)
+	}
 	child := exec.Command("ssh", BuildSpawnArgs(parsed)...)
 	child.Env = os.Environ()
 	child.Stdin = nil
 	child.Stdout = stdout
+	if ready != nil {
+		child.Stdout = ready
+	}
 	child.Stderr = stderr
 	childInput, err := child.StdinPipe()
 	if err != nil {
@@ -154,7 +192,6 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	interactive := stdin != nil && term.IsTerminal(int(stdin.Fd())) && isTerminalWriter(stdout)
 	var previousState *term.State
 	if interactive {
 		if state, stateErr := term.MakeRaw(int(stdin.Fd())); stateErr == nil {
@@ -206,20 +243,31 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	if interactive {
 		go func() {
 			buffer := make([]byte, 32*1024)
+			var gestures attachmentruntime.PasteGestureTracker
 			for {
 				count, readErr := stdin.Read(buffer)
 				if count > 0 {
 					chunk := buffer[:count]
-					if IsAltVClipboardTrigger(chunk) || IsCtrlVClipboardTrigger(chunk) {
+					paste := IsAltVClipboardTrigger(chunk) || IsCtrlVClipboardTrigger(chunk)
+					if ready != nil {
+						paste = gestures.Observe(chunk, true) && ready.Ready()
+					}
+					if paste {
 						image, sent, sendErr := sendClipboard("paste", "")
 						if sendErr != nil {
 							writeStatus(stderr, "image paste failed: "+sendErr.Error())
-						} else if sent {
-							writeStatus(stderr, fmt.Sprintf("sent clipboard image (%d bytes)", image.Bytes))
-						} else {
-							writeStatus(stderr, "clipboard image unavailable on the SSH client")
+							continue
 						}
-						continue
+						if sent {
+							writeStatus(stderr, fmt.Sprintf("sent clipboard image (%d bytes)", image.Bytes))
+							continue
+						}
+						if ready == nil {
+							writeStatus(stderr, "clipboard image unavailable on the SSH client")
+							continue
+						}
+						// No image in negotiated mode: preserve the original
+						// terminal gesture instead of swallowing native input.
 					}
 					writeMutex.Lock()
 					_, _ = childInput.Write(chunk)
@@ -259,6 +307,9 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 
 	waitErr := child.Wait()
+	if ready != nil {
+		_ = ready.Flush()
+	}
 	stopWatching()
 	if interactive && previousState != nil {
 		_ = term.Restore(int(stdin.Fd()), previousState)

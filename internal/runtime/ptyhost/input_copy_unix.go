@@ -45,6 +45,13 @@ func copyFileInputUntilStopped(destination io.Writer, source *os.File, stop <-ch
 			if err != nil {
 				return
 			}
+			// Optional transport writers can release a partially matched
+			// control prefix on idle; ordinary PTY writers are unchanged.
+			if flusher, ok := destination.(interface{ FlushInputIdle() error }); ok {
+				if flusher.FlushInputIdle() != nil {
+					return
+				}
+			}
 			continue
 		}
 		if pollFD[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) == 0 {

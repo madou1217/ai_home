@@ -1,7 +1,6 @@
 package attachmentruntime
 
 import (
-	"bytes"
 	"context"
 	"io"
 
@@ -27,14 +26,12 @@ type ImageInputAdapter interface {
 // only isolated image-paste gestures trigger capture. Each bridge owns a
 // private session store, and Close releases that session's files.
 type InputBridge struct {
-	ctx     context.Context
-	source  ImageSource
-	adapter ImageInputAdapter
-	target  io.Writer
-	store   *SessionStore
-	inPaste bool
-	match   int
-	closing bool
+	ctx      context.Context
+	source   ImageSource
+	adapter  ImageInputAdapter
+	target   io.Writer
+	store    *SessionStore
+	gestures PasteGestureTracker
 }
 
 // NewInputBridge composes an explicit image source with the provider's input
@@ -53,11 +50,7 @@ func (b *InputBridge) Close() error {
 }
 
 func (b *InputBridge) Write(p []byte) (int, error) {
-	// An isolated Ctrl+V, or an explicitly empty bracketed paste, is the
-	// only gesture we intercept. Text, partial escape sequences and control
-	// characters inside an existing bracketed paste stay byte-for-byte intact.
-	gesture := !b.inPaste && b.match == 0 &&
-		(IsCtrlVClipboardTrigger(p) || bytes.Equal(p, []byte(bracketedPasteStart+bracketedPasteEnd)))
+	gesture := b.gestures.Observe(p, false)
 	if gesture {
 		if payload := b.capture(); len(payload) != 0 {
 			n, err := b.target.Write(payload)
@@ -70,46 +63,7 @@ func (b *InputBridge) Write(p []byte) (int, error) {
 			return len(p), nil
 		}
 	}
-	b.trackPaste(p)
 	return b.target.Write(p)
-}
-
-// Track bracketed-paste boundaries even when their escape sequences straddle
-// input reads. This does not buffer or delay any of the original bytes.
-func (b *InputBridge) trackPaste(p []byte) {
-	for _, c := range p {
-		switch b.match {
-		case 0:
-			if c == 0x1b {
-				b.match = 1
-			}
-		case 1, 2, 3:
-			if c == bracketedPasteStart[b.match] {
-				b.match++
-			} else if c == 0x1b {
-				b.match = 1
-			} else {
-				b.match = 0
-			}
-		case 4:
-			if c == '0' || c == '1' {
-				b.closing = c == '1'
-				b.match = 5
-			} else if c == 0x1b {
-				b.match = 1
-			} else {
-				b.match = 0
-			}
-		case 5:
-			if c == '~' {
-				b.inPaste = !b.closing
-			}
-			b.match = 0
-			if c == 0x1b {
-				b.match = 1
-			}
-		}
-	}
 }
 
 func (b *InputBridge) capture() []byte {

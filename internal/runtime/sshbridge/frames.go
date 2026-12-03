@@ -162,6 +162,13 @@ type ConsumeResult struct {
 	Passthrough []byte
 	Images      []ParsedImage
 	Errors      []error
+	// Events preserves the byte/image ordering for a receiving PTY.
+	Events []FrameEvent
+}
+
+type FrameEvent struct {
+	Bytes []byte
+	Image *ParsedImage
 }
 
 type pendingTransfer struct {
@@ -172,6 +179,7 @@ type pendingTransfer struct {
 	sha256    string
 	mimeType  string
 	chunks    map[int]string
+	buffered  int
 	updatedAt time.Time
 }
 
@@ -309,13 +317,24 @@ func (p *FrameParser) acceptFrame(fields map[string]string) (*ParsedImage, error
 	}
 	item := p.pending[id]
 	if item == nil {
+		// The authenticated terminal peer is still untrusted input. Bound
+		// concurrent incomplete images as well as each image's encoded size.
+		if len(p.pending) >= 4 {
+			return nil, fmt.Errorf("ssh_clip_too_many_pending_images")
+		}
 		item = &pendingTransfer{id: id, action: normalizeAction(fields["action"]), total: total, bytes: bytesCount, sha256: sha, mimeType: mimeType, chunks: map[int]string{}, updatedAt: time.Now()}
 		p.pending[id] = item
 	}
-	if item.total != total || item.bytes != bytesCount || item.sha256 != sha || item.mimeType != mimeType {
+	if item.total != total || item.bytes != bytesCount || item.sha256 != sha || item.mimeType != mimeType || item.action != normalizeAction(fields["action"]) {
 		delete(p.pending, id)
 		return nil, nil
 	}
+	nextSize := item.buffered - len(item.chunks[seq]) + len(data)
+	if nextSize > base64.StdEncoding.EncodedLen(item.bytes) {
+		delete(p.pending, id)
+		return nil, fmt.Errorf("ssh_clip_frame_size_exceeded")
+	}
+	item.buffered = nextSize
 	item.updatedAt = time.Now()
 	item.chunks[seq] = data
 	if len(item.chunks) != item.total {
@@ -356,21 +375,28 @@ func (p *FrameParser) Consume(data []byte) ConsumeResult {
 	p.resetOversizedBuffer()
 	result := ConsumeResult{}
 	var passthrough bytes.Buffer
+	emitBytes := func(text string) {
+		if text == "" {
+			return
+		}
+		passthrough.WriteString(text)
+		result.Events = append(result.Events, FrameEvent{Bytes: []byte(text)})
+	}
 	for len(p.buffer) > 0 {
 		start := strings.Index(p.buffer, OSCPrefix)
 		if start < 0 {
 			suffix := longestPrefixSuffix(p.buffer, OSCPrefix)
 			if suffix > 0 {
-				passthrough.WriteString(p.buffer[:len(p.buffer)-suffix])
+				emitBytes(p.buffer[:len(p.buffer)-suffix])
 				p.buffer = p.buffer[len(p.buffer)-suffix:]
 			} else {
-				passthrough.WriteString(p.buffer)
+				emitBytes(p.buffer)
 				p.buffer = ""
 			}
 			break
 		}
 		if start > 0 {
-			passthrough.WriteString(p.buffer[:start])
+			emitBytes(p.buffer[:start])
 			p.buffer = p.buffer[start:]
 		}
 		bodyStart := len(OSCPrefix)
@@ -408,10 +434,24 @@ func (p *FrameParser) Consume(data []byte) ConsumeResult {
 			result.Errors = append(result.Errors, err)
 		} else if image != nil {
 			result.Images = append(result.Images, *image)
+			result.Events = append(result.Events, FrameEvent{Image: image})
 		}
 	}
 	if passthrough.Len() > 0 {
 		result.Passthrough = passthrough.Bytes()
 	}
 	return result
+}
+
+// TakeIdlePrefix releases a lone Escape or other incomplete protocol prefix
+// after a terminal idle boundary. A recognized frame is never released into
+// the child input. Only callers with an idle-aware input pump use this method.
+func (p *FrameParser) TakeIdlePrefix() []byte {
+	p.pruneExpired()
+	if p.buffer == "" || len(p.buffer) >= len(OSCPrefix) || !strings.HasPrefix(OSCPrefix, p.buffer) {
+		return nil
+	}
+	raw := []byte(p.buffer)
+	p.buffer = ""
+	return raw
 }

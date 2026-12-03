@@ -389,7 +389,7 @@ func (runner *Runner) runProviderProcess(
 		runner.applyClaudePreflight()
 	}
 	if runner.interactive && runner.ptyStarter != nil {
-		if bridge := newProviderClipboardInput(ctx, providerID, runtime.GOOS, runner.environ(), environment); bridge != nil {
+		if bridge := newProviderClipboardInput(ctx, providerID, runtime.GOOS, runner.environ(), environment, runner.stdout, runner.stderr); bridge != nil {
 			defer bridge.Close()
 			return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, bridge.Wrap)
 		}

@@ -192,7 +192,7 @@ func inspectQueue(ctx context.Context, tx *sql.Tx, table, host string, now int64
 }
 func inspectionReason(s string) string {
 	switch strings.TrimSpace(s) {
-	case "snapshot_unverified", "snapshot_invalid", "file_identity_changed", "filesystem_retry", "upload_record_invalid", "upload_has_reference", "upload_identity_changed", "upload_active":
+	case "snapshot_unverified", "snapshot_invalid", "file_identity_changed", "filesystem_retry", "upload_record_invalid", "upload_has_reference", "upload_identity_changed", "upload_active", "upload_reservation_exists":
 		return strings.TrimSpace(s)
 	default:
 		return "other"

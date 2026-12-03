@@ -18,3 +18,5 @@ func identity(_ *os.Root, _ string, info os.FileInfo) (string, error) {
 	}
 	return fmt.Sprintf("%d:%d:%d:%d", s.Dev, s.Ino, s.Birthtimespec.Sec, s.Birthtimespec.Nsec), nil
 }
+
+func removeEmptyDirectory(path string) error { return syscall.Rmdir(path) }

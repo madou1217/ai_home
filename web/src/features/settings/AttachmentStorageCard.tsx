@@ -13,7 +13,7 @@ const labels: Record<string, string> = {
   snapshot_unverified: '文件身份未确认', snapshot_invalid: '回收记录无效', file_identity_changed: '文件身份已变化',
   filesystem_retry: '文件系统操作失败，等待重试', upload_record_invalid: '上传记录无效',
   upload_has_reference: '上传目录仍有附件引用', upload_identity_changed: '上传目录身份已变化',
-  upload_active: '上传仍在运行', other: '其他原因',
+  upload_active: '上传仍在运行', upload_reservation_exists: '仍有上传预约，暂缓附件清理', other: '其他原因',
   reference_coverage_incomplete: '数据库引用覆盖不足', root_unavailable: '附件目录不可用',
   directory_unreadable: '目录无法读取', entry_unreadable: '目录项无法读取',
   unknown_directory: '未知目录未扫描', nonregular_entry: '非普通文件未扫描',

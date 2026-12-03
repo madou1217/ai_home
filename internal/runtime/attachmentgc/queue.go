@@ -166,7 +166,20 @@ func collectReleased(ctx context.Context, tx *sql.Tx) (Stats, error) {
 		case referenced(refs, t.path, snap):
 			stats.Referenced++
 		default:
+			// A concurrent upload owns the entire private batch, including
+			// any pathname a compatibility caller has registered early.
+			reserved, err := hasUploadReservation(ctx, tx, snap.Root)
+			if err != nil {
+				return stats, err
+			}
+			if reserved {
+				state, reason = "pending", "upload_reservation_exists"
+				break
+			}
 			e = remove(snap)
+			if e == nil {
+				e = removeEmptyReleasedBatch(ctx, refs, snap)
+			}
 			switch {
 			case e == nil:
 				stats.Removed++

@@ -11,6 +11,13 @@ export function useLibraryDocument(scope: string, fork: (row: LibraryDocument) =
   scopeRef.current = scope;
   const forkRef = useRef(fork);
   forkRef.current = fork;
+  const remembered = useRef('');
+  const remember = useCallback((session: LibrarySession) => {
+    const identity = session.workspace + '/' + session.key;
+    if (remembered.current === identity) return;
+    localStorage.setItem(recentDocumentKey(session.workspace), session.key);
+    remembered.current = identity;
+  }, []);
   const begin = useCallback((existing?: LibraryDocument, workspace = existing ? existing.workspace || defaultWorkspace : scopeRef.current) => {
     const session = new LibrarySession(existing, (row) => {
       if (active.current !== session) return;
@@ -21,18 +28,21 @@ export function useLibraryDocument(scope: string, fork: (row: LibraryDocument) =
     revision.current++;
     setKey(session.key);
     setDurable(!!existing);
+    if (existing) remember(session);
     return session;
-  }, []);
+  }, [remember]);
   const clear = useCallback(() => { active.current = null; revision.current++; setKey(''); setDurable(false); }, []);
-  const write = useCallback(async (draft: LibraryDraft) => {
+  const write = useCallback(async (draft: LibraryDraft, deferred = false) => {
     const session = active.current ?? begin();
+    const operation = session.write(draft, deferred);
+    if (!operation) return;
     const version = ++revision.current;
     setDurable(false);
-    await session.write(draft);
+    await operation;
     if (active.current !== session || revision.current !== version) return;
     setDurable(true);
-    localStorage.setItem(recentDocumentKey(session.workspace), session.key);
-  }, [begin]);
+    remember(session);
+  }, [begin, remember]);
   const protect = useRef(false);
   protect.current = !!key && !durable;
   useEffect(() => {

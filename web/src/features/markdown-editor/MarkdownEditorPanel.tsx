@@ -132,12 +132,12 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     ...(dirty ? { baseText: baseline.inherited ? undefined : baseline.text, baseName: baseline.name } : {}),
     libraryKey: library.active.current?.key,
   }), [content, meta, mode, dirty, baseline, library.active]);
-  const keep = useCallback(async () => {
-    if (library.active.current || dirty) await library.write(currentSnapshot());
+  const keep = useCallback(async (deferred = false) => {
+    if (library.active.current || dirty) await library.write(currentSnapshot(), deferred);
   }, [library.active, library.write, currentSnapshot, dirty]);
   const keepRef = useRef(keep);
   keepRef.current = keep;
-  useEffect(() => { void keep().catch(explain); }, [keep]);
+  useEffect(() => { void keep(true).catch(explain); }, [keep]);
   useEffect(() => {
     let live = true;
     let incoming = false;
@@ -174,10 +174,16 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     void startup().catch(explain);
     return () => { live = false; stop?.(); };
   }, [accept, acceptNative, restore, desktop, state]);
+  const lastWindowState = useRef<{ title: string; protect: boolean }>();
   useEffect(() => {
     if (desktop) {
-      document.title = (dirty ? '● ' : '') + meta.name + ' — AIH Markdown';
-      void desktop.setDirty(dirty && !library.durable, document.title).catch(explain);
+      const title = (dirty ? '● ' : '') + meta.name + ' — AIH Markdown';
+      const protect = dirty && !library.durable;
+      const previous = lastWindowState.current;
+      if (previous?.title === title && previous.protect === protect) return;
+      if (document.title !== title) document.title = title;
+      lastWindowState.current = { title, protect };
+      void desktop.setDirty(protect, previous?.title === title ? undefined : title).catch(explain);
     }
   }, [desktop, dirty, meta.name, library.durable]);
   useEffect(() => {

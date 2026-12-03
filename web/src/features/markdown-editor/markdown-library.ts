@@ -138,20 +138,34 @@ export class LibrarySession {
   private last?: LibraryDraft;
   private pending?: LibraryDraft;
   private running?: Promise<void>;
+  private flushDelay?: () => void;
   private forkName?: string;
   constructor(row?: LibraryDocument, private readonly fork?: (row: LibraryDocument) => void, readonly workspace = row?.workspace || defaultWorkspace) {
     this.key = row?.key ?? crypto.randomUUID();
     this.revision = row?.revision ?? 0;
     this.last = row?.draft;
   }
-  write(next: LibraryDraft) {
+  write(next: LibraryDraft, deferred = false) {
+    if (!deferred) this.flushDelay?.();
     if (this.forkName === next.fileName) this.forkName = undefined;
     if (this.forkName) next = { ...next, fileName: this.forkName, documentPath: '', baseText: '', savedAt: '', dirty: true };
     const prev = this.pending ?? this.last;
     if (prev?.content === next.content && prev.fileName === next.fileName && prev.documentPath === next.documentPath &&
-        prev.mode === next.mode && prev.dirty === next.dirty && prev.savedAt === next.savedAt && prev.baseText === next.baseText) return this.running ?? Promise.resolve();
+        prev.mode === next.mode && prev.dirty === next.dirty && prev.savedAt === next.savedAt && prev.baseText === next.baseText) {
+      // An aborted write can leave a newer edit queued. An explicit retry must restart it.
+      if (this.running || !this.pending) return this.running;
+    }
     this.pending = next;
-    if (!this.running) this.running = this.drain().finally(() => { this.running = undefined; });
+    if (!this.running) {
+      // Bound the write delay from the first input. A file operation or switch
+      // can flush immediately, even while a continuous typing burst is active.
+      const ready = deferred ? new Promise<void>(resolve => {
+        const flush = () => { window.clearTimeout(timer); this.flushDelay = undefined; resolve(); };
+        const timer = window.setTimeout(flush, 120);
+        this.flushDelay = flush;
+      }) : Promise.resolve();
+      this.running = ready.then(() => this.drain()).finally(() => { this.running = undefined; });
+    }
     return this.running;
   }
   private async drain() {

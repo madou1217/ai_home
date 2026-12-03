@@ -9,21 +9,44 @@ import (
 // ApplyProgress accepts actual runtime events, fencing paused work and stale turns.
 // A model's finishing turn does not by itself prove that a requirement is complete.
 func (service *Service) ApplyProgress(ctx context.Context, requirementID string, update ProgressUpdate) {
+	_ = service.applyProgressUpdate(ctx, requirementID, update)
+}
+func (service *Service) applyProgressUpdate(ctx context.Context, requirementID string, update ProgressUpdate) error {
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
 	item, err := service.store.GetRequirement(ctx, requirementID)
-	if err != nil || !item.IsActive() || item.Status == StatusPaused {
-		return
+	if err != nil {
+		return err
 	}
+	if !item.IsActive() || item.Status == StatusPaused {
+		return nil
+	}
+	if item.Workflow != nil {
+		return nil
+	}
+	event := service.projectProgress(&item, update)
+	if event == nil {
+		return nil
+	}
+	if err := service.store.SaveRequirementWithEvent(ctx, item, *event); err != nil {
+		return err
+	}
+	service.Notify()
+	return nil
+}
+
+// projectProgress produces an event without performing I/O. Stage replay uses the
+// same semantics as legacy execution and commits a whole canonical page atomically.
+func (service *Service) projectProgress(item *Requirement, update ProgressUpdate) *Event {
 	// Loop completion is settled atomically with a receipt bound to its turn and revision.
 	if item.Mode == ModeLoop && update.Status == StatusCompleted {
-		return
+		return nil
 	}
 	if update.SessionID != "" && item.SessionID != "" && update.SessionID != item.SessionID {
-		return
+		return nil
 	}
 	if update.TurnID != "" && item.TurnID != "" && update.TurnID != item.TurnID && update.Kind != "turn.started" {
-		return
+		return nil
 	}
 	delivered := 0
 	if update.Kind == "turn.started" {
@@ -130,7 +153,7 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 		status, statusErr := NormalizeStatus(update.Status)
 		if statusErr == nil && status != StatusDone && status != StatusReady && status != StatusReview && (status != StatusPaused || update.Kind == "turn.interrupted") {
 			if status == StatusCompleted {
-				if evidenceErr := executionEvidence(item); evidenceErr != nil {
+				if evidenceErr := executionEvidence(*item); evidenceErr != nil {
 					status = StatusBlocked
 					item.LastError = evidenceErr.Error()
 					item.ProgressNote = "本轮已结束，但需求验收证据不完整：" + evidenceErr.Error()
@@ -152,7 +175,7 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 	}
 	// Suppress repeated generic heartbeats; semantic tool/step events stay auditable.
 	if eventKind == "progress" && !stepChanged && beforeNote == item.ProgressNote && beforeAction == item.CurrentAction && beforeStatus == item.Status && beforeProgress == item.Progress {
-		return
+		return nil
 	}
 	item.UpdatedAt = service.Now()
 	message := strings.TrimSpace(update.Note)
@@ -178,15 +201,12 @@ func (service *Service) ApplyProgress(ctx context.Context, requirementID string,
 	if actor == "" {
 		actor = "runtime"
 	}
-	event := Event{ID: service.newID("evt"), RequirementID: item.ID, Kind: eventKind, Message: message,
+	event := Event{StageRunID: update.StageRunID, TurnID: update.TurnID, ID: service.newID("evt"), RequirementID: item.ID, Kind: eventKind, Message: message,
 		At: service.Now(), StepIndex: eventStep, Progress: item.Progress, Revision: item.ExecutionRevision, Actor: actor}
 	if eventStep >= 0 && eventStep < len(item.Steps) {
 		event.StepStatus = item.Steps[eventStep].Status
 	}
-	if err := service.store.SaveRequirementWithEvent(ctx, item, event); err != nil {
-		return
-	}
-	service.Notify()
+	return &event
 }
 
 func executionEvidence(item Requirement) error {

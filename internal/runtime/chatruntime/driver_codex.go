@@ -558,6 +558,12 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 		pending = nil
 	}
 	active.serviceTier = strings.TrimSpace(asString(d.getSessionPolicy()["serviceTier"]))
+	if stage := requirementStage(d.currentSession(ctx)); stage != nil {
+		active.model = asString(stage["model"])
+		active.reasoningEffort = asString(stage["reasoningEffort"])
+		active.serviceTier = asString(stage["serviceTier"])
+	}
+
 	d.bridge.ExpectReplays(pending)
 	if err := d.bind(ctx, active); err != nil {
 		d.bridge.CancelExpectedReplays()
@@ -849,6 +855,11 @@ func (d *CodexSessionDriver) resolveSettings(ctx context.Context, active *codexA
 	if err != nil {
 		return err
 	}
+	if stage := requirementStage(d.currentSession(ctx)); stage != nil {
+		if d.nativeCatalog == nil || settings.Model != asString(stage["model"]) || settings.ReasoningEffort != asString(stage["reasoningEffort"]) || active.serviceTier != asString(stage["serviceTier"]) {
+			return NewError("stage_native_settings_mismatch", http.StatusConflict, nil)
+		}
+	}
 	active.model = settings.Model
 	active.reasoningEffort = settings.ReasoningEffort
 	active.threadConfig = settings.ThreadConfig
@@ -1053,7 +1064,14 @@ func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexAct
 	if active.serviceTier != "" && active.model != "" {
 		params["model"] = active.model
 	}
+	stage := requirementStage(d.currentSession(ctx))
+	params = stageThreadParams(params, stage)
 	result, err := d.client.Request(ctx, method, active.withServiceTier(params))
+	if err == nil && stage != nil {
+		if err = d.verifyStageThread(ctx, active, stage, result, d.client); err != nil {
+			return nil, err
+		}
+	}
 	if err != nil || active.serviceTier == "" {
 		return result, err
 	}
@@ -1072,7 +1090,7 @@ func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexAct
 }
 
 func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexActiveTurn, params map[string]any) error {
-	res, err := d.client.Request(ctx, "turn/start", active.withServiceTier(params))
+	res, err := d.client.Request(ctx, "turn/start", active.withServiceTier(stageTurnParams(params, d.currentSession(ctx))))
 	if err != nil {
 		var chatErr *Error
 		if errors.As(err, &chatErr) && chatErr.Code == "codex_app_server_disconnected" {
@@ -1132,6 +1150,11 @@ func (d *CodexSessionDriver) anchorNativeTurn(ctx context.Context, active *codex
 	if _, err := d.store.UpdateActiveTurnAnchor(ctx, d.session.SessionID, active.tc.RunID, nativeTurnID, active.tc.RunID); err != nil {
 		return err
 	}
+	if requirementStage(d.currentSession(ctx)) != nil {
+		if _, err := d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{"stageNativeTurnId": nativeTurnID, "stageCanonicalTurnId": active.tc.TurnID}, nil); err != nil {
+			return err
+		}
+	}
 	active.persistedNativeTurnId = nativeTurnID
 	return nil
 }
@@ -1139,7 +1162,7 @@ func (d *CodexSessionDriver) anchorNativeTurn(ctx context.Context, active *codex
 func (d *CodexSessionDriver) bind(ctx context.Context, active *codexActiveTurn) error {
 	resumeFull, _ := d.resumeParams(ctx, active.approvalMode, active.nativeThreadId, false)
 	binding := CodexTurnBinding{
-		ResumeParams: active.withServiceTier(resumeFull),
+		ResumeParams: active.withServiceTier(stageThreadParams(resumeFull, requirementStage(d.currentSession(ctx)))),
 		OnDisconnected: func(err error) {
 			active.mu.Lock()
 			uncertain := active.submissionUncertain
@@ -1171,6 +1194,11 @@ func (d *CodexSessionDriver) bind(ctx context.Context, active *codexActiveTurn) 
 			return d.bridge.BeginReconnect(ctx)
 		},
 		RecoverHistory: func(ctx context.Context, resp map[string]any, historyClient CodexHistoryClient) error {
+			if stage := requirementStage(d.currentSession(ctx)); stage != nil {
+				if err := d.verifyStageThread(ctx, active, stage, resp, historyClient); err != nil {
+					return err
+				}
+			}
 			return d.reconnectRecovery(ctx, active, resp, historyClient)
 		},
 		OnReconnectReady: func(ctx context.Context) error {

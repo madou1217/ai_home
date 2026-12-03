@@ -89,6 +89,10 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	switch {
 	case rest == "":
 		handler.handleCollection(response, request)
+	case rest == "stage-catalog":
+		handler.stageCatalog(response, request)
+	case strings.Contains(rest, "/stage-runs"):
+		handler.stageRuns(response, request, rest)
 	case rest == "watch":
 		handler.handleWatch(response, request)
 	case rest == "import":

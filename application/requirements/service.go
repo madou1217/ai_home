@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 
 // Service 是需求管理的应用服务：所有写操作在这里校验状态机与工作区约束。
 type Service struct {
+	stageRuntime   StageRuntime
+	liveStageTurns sync.Map
 	store          Store
 	model          ModelClient
 	submitter      Submitter
@@ -116,6 +119,9 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 	if requirement.Status == StatusReady && requirement.WorkspacePath == "" {
 		return Requirement{}, fmt.Errorf("%w: 进入排期前必须在 Work 中绑定工作区路径", ErrInvalid)
 	}
+	if requirement.Workflow != nil && requirement.Status == StatusReady && len(requirement.Steps) == 0 {
+		return Requirement{}, fmt.Errorf("%w: 阶段排期前需至少一条验收步骤", ErrInvalid)
+	}
 	if requirement.Status == StatusReady && requirement.Description == "" && len(requirement.Steps) == 0 {
 		return Requirement{}, fmt.Errorf("%w: 进入排期前需要描述或已拆解步骤", ErrInvalid)
 	}
@@ -143,8 +149,12 @@ func (service *Service) CreateRequirement(ctx context.Context, requirement Requi
 	if err := service.validateDependencies(ctx, requirement); err != nil {
 		return Requirement{}, err
 	}
+	if err := validateWorkflow(requirement.Workflow, requirement.WorkspaceKind); err != nil {
+		return Requirement{}, err
+	}
 	requirement = Requirement{
-		ID: requirement.ID, Title: requirement.Title, Description: requirement.Description, Status: requirement.Status,
+		Workflow: requirement.Workflow,
+		ID:       requirement.ID, Title: requirement.Title, Description: requirement.Description, Status: requirement.Status,
 		Priority: requirement.Priority, Mode: requirement.Mode, Parallel: requirement.Parallel, Source: requirement.Source,
 		WorkspacePath: requirement.WorkspacePath, WorkspaceLabel: requirement.WorkspaceLabel, WorkspaceKind: requirement.WorkspaceKind,
 		DependsOn: requirement.DependsOn, Steps: requirement.Steps,
@@ -192,6 +202,22 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 		return Requirement{}, err
 	}
 	next := current
+	if len(patch.Workflow) > 0 {
+		if current.ActiveStageRunID != "" || current.SessionID != "" || current.StartedAt != 0 || current.AssignedAt != 0 || current.Status != StatusIdea && current.Status != StatusReady {
+			return Requirement{}, fmt.Errorf("%w: 执行后不能更换阶段配置", ErrConflict)
+		}
+		var config *WorkflowConfig
+		if err := json.Unmarshal(patch.Workflow, &config); err != nil {
+			return Requirement{}, fmt.Errorf("%w: 阶段配置格式无效", ErrInvalid)
+		}
+		next.Workflow = config
+	}
+	if current.ActiveStageRunID != "" && (patch.Description != nil || patch.Steps != nil || patch.Mode != nil || patch.WorkspaceKind != nil || patch.WorkspacePath != nil || patch.DependsOn != nil || patch.Title != nil) {
+		return Requirement{}, fmt.Errorf("%w: 使用阶段纠偏调整已执行工作流", ErrConflict)
+	}
+	if current.ActiveStageRunID != "" && patch.Status != nil && *patch.Status != current.Status && !(*patch.Status == StatusArchived && (current.Status == StatusDone || current.Status == StatusBlocked)) {
+		return Requirement{}, fmt.Errorf("%w: 请使用阶段专用操作", ErrConflict)
+	}
 	if current.SessionID != "" && ((patch.WorkspacePath != nil && strings.TrimSpace(*patch.WorkspacePath) != current.WorkspacePath) || (patch.WorkspaceKind != nil && strings.TrimSpace(*patch.WorkspaceKind) != current.WorkspaceKind)) {
 		return Requirement{}, fmt.Errorf("%w: 已执行需求的工作区不能更换；请创建后续需求", ErrConflict)
 	}
@@ -258,6 +284,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 	if patch.WorkspaceKind != nil {
 		next.WorkspaceKind = strings.TrimSpace(*patch.WorkspaceKind)
 	}
+	if err := validateWorkflow(next.Workflow, next.WorkspaceKind); err != nil {
+		return Requirement{}, err
+	}
 	service.clearLoopMessage(current.ID)
 	if patch.Status != nil {
 		status, err := NormalizeStatus(*patch.Status)
@@ -318,6 +347,9 @@ func (service *Service) UpdateRequirement(ctx context.Context, id string, patch 
 			next.LastError = ""
 		}
 	}
+	if next.Workflow != nil && next.Status == StatusReady && len(next.Steps) == 0 {
+		return Requirement{}, fmt.Errorf("%w: 阶段排期前需至少一条验收步骤", ErrInvalid)
+	}
 	next.UpdatedAt = service.Now()
 	if err := service.store.SaveRequirement(ctx, next); err != nil {
 		return Requirement{}, err
@@ -363,7 +395,7 @@ func (service *Service) DeleteRequirement(ctx context.Context, id string) error 
 	if requirement.IsActive() {
 		return fmt.Errorf("%w: 执行中的需求不能删除，请先取消", ErrConflict)
 	}
-	if requirement.SessionID != "" || requirement.StartedAt != 0 || requirement.AssignedAt != 0 || requirement.CommitSHA != "" || requirement.ReviewedAt != 0 || requirement.ReviewSnapshot != nil || requirement.Publication != nil {
+	if requirement.ActiveStageRunID != "" || requirement.SessionID != "" || requirement.StartedAt != 0 || requirement.AssignedAt != 0 || requirement.CommitSHA != "" || requirement.ReviewedAt != 0 || requirement.ReviewSnapshot != nil || requirement.Publication != nil {
 		return fmt.Errorf("%w: 已产生执行或验收记录的需求请归档，保留审计链", ErrConflict)
 	}
 	all, err := service.store.ListRequirements(ctx)
@@ -418,6 +450,9 @@ func (service *Service) Refine(ctx context.Context, id, workspacePath, workspace
 	requirement, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err
+	}
+	if requirement.Workflow != nil {
+		return Requirement{}, fmt.Errorf("%w: 已启用独立规划阶段", ErrConflict)
 	}
 	if requirement.SessionID != "" || (requirement.Status != StatusIdea && requirement.Status != StatusReady) {
 		return Requirement{}, fmt.Errorf("%w: 需求已执行或已被修改，请通过纠偏调整", ErrConflict)

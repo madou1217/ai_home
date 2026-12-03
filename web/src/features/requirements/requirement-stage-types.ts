@@ -1,0 +1,110 @@
+export type RequirementStage = 'plan' | 'do' | 'review';
+export type RequirementStageStatus = 'queued' | 'running' | 'paused' | 'blocked' | 'completed' | 'failed' | 'cancelled';
+
+export interface StageAgentSpec {
+  name: string;
+  description?: string;
+  developerInstructions?: string;
+  provider: string;
+  accountRef: string;
+  model: string;
+  reasoningEffort: string;
+  serviceTier: string;
+}
+
+export interface RequirementWorkflow {
+  plan: StageAgentSpec;
+  do: StageAgentSpec;
+  review: StageAgentSpec;
+}
+
+export interface StageIdentity {
+  provider?: string;
+  accountRef?: string;
+  model?: string;
+  reasoningEffort?: string;
+  serviceTier?: string;
+  evidenceSource?: string;
+  sandbox?: 'readOnly' | 'workspaceWrite';
+  approvalPolicy?: string;
+  networkAccess?: boolean;
+}
+
+export interface StageSubagent {
+  parentThreadId: string;
+  threadId: string;
+  role?: string;
+  status?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+export interface RequirementStageRun {
+  id: string;
+  stage: RequirementStage;
+  revision: number;
+  attempt: number;
+  status: RequirementStageStatus;
+  parentRunId?: string;
+  candidateSha?: string;
+  requested: StageAgentSpec;
+  resolved?: StageIdentity;
+  observed?: StageIdentity;
+  sessionId?: string;
+  turnId?: string;
+  nativeThreadId?: string;
+  outputSummary?: string;
+  instruction?: string;
+  currentAction?: string;
+  nextAction?: string;
+  lastActivityAt?: number;
+  verdict?: 'approve' | 'changes_requested';
+  blockedReason?: string;
+  createdAt: number;
+  updatedAt: number;
+  subagents?: StageSubagent[];
+}
+
+export interface RequirementStageCatalog {
+  provider: string;
+  accountRef: string;
+  models: Array<{ id: string; label: string; supportedEfforts: string[]; defaultEffort?: string }>;
+  serviceTiers: string[];
+  source: string;
+}
+
+export interface RequirementStageControlInput {
+  expectedRevision: number;
+  requestId: string;
+  instruction?: string;
+}
+
+export function stageRequestId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'stage-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+export const REQUIREMENT_STAGES: RequirementStage[] = ['plan', 'do', 'review'];
+export const STAGE_NAME: Record<RequirementStage, string> = { plan: 'Plan · 规划', do: 'Do · 实施', review: 'Review · 独立审查' };
+export const STAGE_STATUS: Record<RequirementStageStatus, string> = {
+  queued: '等待执行', running: '执行中', paused: '已暂停', blocked: '受阻',
+  completed: '阶段完成', failed: '执行失败', cancelled: '已取消'
+};
+export const STAGE_COLOR: Record<RequirementStageStatus, string> = {
+  queued: 'gold', running: 'processing', paused: 'warning', blocked: 'error',
+  completed: 'success', failed: 'error', cancelled: 'default'
+};
+
+export function stageError(error: unknown): { status?: number; message: string } {
+  const value = error as { response?: { status?: number; data?: { error?: string | { message?: string }; message?: string } }; status?: number };
+  const detail = value?.response?.data;
+  const serverMessage = typeof detail?.error === 'string' ? detail.error : detail?.error?.message;
+  return {
+    status: value?.response?.status || value?.status,
+    message: serverMessage || detail?.message || (error instanceof Error ? error.message : '请求失败，请重试读取当前状态')
+  };
+}
+
+export function stageTime(value?: number): string {
+  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未记录';
+}

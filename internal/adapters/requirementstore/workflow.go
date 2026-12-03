@@ -13,6 +13,9 @@ import (
 // The step index is deliberately not omitted: zero is the first step; -1 means
 // no step has been reported, including records created before this schema.
 type requirementWorkflow struct {
+	Workflow            *requirements.WorkflowConfig    `json:"workflow,omitempty"`
+	ActiveStageRunID    string                          `json:"activeStageRunId,omitempty"`
+	StageRuns           []requirements.StageRun         `json:"stageRuns,omitempty"`
 	CurrentStepIndex    int                             `json:"currentStepIndex"`
 	CurrentAction       string                          `json:"currentAction,omitempty"`
 	NextAction          string                          `json:"nextAction,omitempty"`
@@ -31,6 +34,7 @@ type requirementWorkflow struct {
 
 func encodeRequirementWorkflow(requirement requirements.Requirement) ([]byte, error) {
 	return json.Marshal(requirementWorkflow{
+		Workflow: requirement.Workflow, ActiveStageRunID: requirement.ActiveStageRunID, StageRuns: requirement.StageRuns,
 		CurrentStepIndex:    requirement.CurrentStepIndex,
 		CurrentAction:       requirement.CurrentAction,
 		NextAction:          requirement.NextAction,
@@ -55,6 +59,13 @@ func decodeRequirementWorkflow(raw string, requirement *requirements.Requirement
 			return fmt.Errorf("decode requirement %q workflow: %w", requirement.ID, err)
 		}
 	}
+	requirement.Workflow, requirement.ActiveStageRunID, requirement.StageRuns = workflow.Workflow, workflow.ActiveStageRunID, workflow.StageRuns
+	for _, r := range workflow.StageRuns {
+		if r.ID == workflow.ActiveStageRunID {
+			requirement.ActiveStage, requirement.ActiveStageStatus = r.Stage, r.Status
+			break
+		}
+	}
 	requirement.CurrentStepIndex = workflow.CurrentStepIndex
 	requirement.CurrentAction = workflow.CurrentAction
 	requirement.NextAction = workflow.NextAction
@@ -73,6 +84,8 @@ func decodeRequirementWorkflow(raw string, requirement *requirements.Requirement
 }
 
 type eventMetadata struct {
+	StageRunID string `json:"stageRunId,omitempty"`
+	TurnID     string `json:"turnId,omitempty"`
 	StepIndex  int    `json:"stepIndex"`
 	StepStatus string `json:"stepStatus,omitempty"`
 	Progress   int    `json:"progress,omitempty"`
@@ -82,6 +95,7 @@ type eventMetadata struct {
 
 func encodeEventMetadata(event requirements.Event) ([]byte, error) {
 	return json.Marshal(eventMetadata{
+		StageRunID: event.StageRunID, TurnID: event.TurnID,
 		StepIndex: event.StepIndex, StepStatus: event.StepStatus,
 		Progress: event.Progress, Revision: event.Revision, Actor: event.Actor,
 	})
@@ -94,6 +108,7 @@ func decodeEventMetadata(raw string, event *requirements.Event) error {
 			return fmt.Errorf("decode requirement event %q metadata: %w", event.ID, err)
 		}
 	}
+	event.StageRunID, event.TurnID = metadata.StageRunID, metadata.TurnID
 	event.StepIndex = metadata.StepIndex
 	event.StepStatus = metadata.StepStatus
 	event.Progress = metadata.Progress

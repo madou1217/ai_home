@@ -31,6 +31,9 @@ func (service *Service) RecordReview(ctx context.Context, id, summary string, ex
 	if expectedRevision < 1 || expectedRevision != current.ExecutionRevision {
 		return Requirement{}, fmt.Errorf("%w: 需求修订已变化，请重新检查当前产物后 Review", ErrConflict)
 	}
+	if err := stageApproval(&current, expectedSHA); err != nil {
+		return Requirement{}, err
+	}
 	if current.ReviewSummary == summary && current.ReviewedRevision == current.ExecutionRevision &&
 		current.ReviewedCommitSHA == expectedSHA && (current.Status == StatusReview || current.Status == StatusDone) {
 		return current, nil
@@ -76,6 +79,9 @@ func (service *Service) Submit(ctx context.Context, id, message string) (Require
 		return current, nil
 	}
 	if err := service.requireReviewable(ctx, current, current.ExecutionRevision); err != nil {
+		return Requirement{}, err
+	}
+	if err := stageApproval(&current, current.ReviewedCommitSHA); err != nil {
 		return Requirement{}, err
 	}
 	if current.ReviewedAt == 0 || current.ReviewedRevision != current.ExecutionRevision ||

@@ -441,6 +441,12 @@ func (s *Service) CreateSession(ctx context.Context, in CreateSessionInput) (*Se
 	defer prepared.Dispose()
 
 	rtBinding := RuntimeBindingPatch(draft, prepared.Runtime)
+	if stage, ok := draft.Policy["requirementStage"].(map[string]any); ok {
+		if rtBinding == nil {
+			rtBinding = map[string]any{}
+		}
+		rtBinding["requirementStage"] = CloneMap(stage)
+	}
 	capSnap := EntryCapabilities(prepared.Entry, draft)
 	if capSnap == nil {
 		capSnap = map[string]any{}
@@ -610,6 +616,14 @@ func (s *Service) Subscribe(sessionID string, listener EventListener) (func(), e
 
 // DispatchCommand 向目标会话 Actor 派发一条幂等命令并按需同步模型能力快照。
 func (s *Service) DispatchCommand(ctx context.Context, sessionID string, input map[string]any) (map[string]any, error) {
+	return s.dispatchOwnedCommand(ctx, sessionID, input, false)
+}
+
+// DispatchRequirementStageCommand is called only by the internal stage executor.
+func (s *Service) DispatchRequirementStageCommand(ctx context.Context, sessionID string, input map[string]any) (map[string]any, error) {
+	return s.dispatchOwnedCommand(ctx, sessionID, input, true)
+}
+func (s *Service) dispatchOwnedCommand(ctx context.Context, sessionID string, input map[string]any, stageCommand bool) (map[string]any, error) {
 	if s.recovery != nil {
 		if err := s.recovery.WaitForSession(ctx, sessionID); err != nil {
 			return nil, err
@@ -621,6 +635,15 @@ func (s *Service) DispatchCommand(ctx context.Context, sessionID string, input m
 	}
 	cmdID := strings.TrimSpace(asString(input["commandId"]))
 	cmdType := strings.TrimSpace(asString(input["type"]))
+	if requirementStage(sess) != nil && !stageCommand {
+		switch cmdType {
+		case "approval.decide", "interaction.answer", "runtime.prewarm", "session.goal.get":
+		default:
+			return nil, NewError("requirement_stage_owned_session", http.StatusConflict, nil)
+		}
+	} else if stageCommand && requirementStage(sess) == nil {
+		return nil, NewError("requirement_stage_session_mismatch", http.StatusConflict, nil)
+	}
 	trace := s.traceLifecycle.Start(map[string]any{
 		"provider":  sess.Provider,
 		"sessionId": sessionID,
@@ -628,7 +651,7 @@ func (s *Service) DispatchCommand(ctx context.Context, sessionID string, input m
 	})
 	trace.Mark("actorDequeued", nil)
 
-	if cmdType == "turn.submit" {
+	if stage := requirementStage(sess); cmdType == "turn.submit" && (stage == nil || stage["stage"] == "do") {
 		s.checkpointBeforeTurn(ctx, sess, cmdID)
 	}
 

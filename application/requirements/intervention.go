@@ -9,6 +9,11 @@ import (
 // AddIntervention records an operator instruction without starting work.
 // Corrections preserve earlier verified work and snapshot the superseded steps.
 func (service *Service) AddIntervention(ctx context.Context, dispatcher Dispatcher, id string, input InterventionInput) (Requirement, error) {
+	if i, e := service.store.GetRequirement(ctx, id); e != nil {
+		return Requirement{}, e
+	} else if i.Workflow != nil {
+		return Requirement{}, fmt.Errorf("%w: 请使用阶段重新规划操作", ErrConflict)
+	}
 	input.RequestID = strings.TrimSpace(input.RequestID)
 	message := strings.TrimSpace(input.Message)
 	if message == "" || len([]rune(message)) > 20000 {

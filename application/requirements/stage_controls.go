@@ -1,0 +1,284 @@
+package requirements
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type StageControlInput struct {
+	Workflow         *WorkflowConfig `json:"workflow,omitempty"`
+	TargetStepIndex  *int            `json:"targetStepIndex,omitempty"`
+	ExpectedRevision int             `json:"expectedRevision"`
+	Instruction      string          `json:"instruction,omitempty"`
+	RequestID        string          `json:"requestId,omitempty"`
+}
+
+func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in StageControlInput) (Requirement, StageRun, error) {
+	if s.stageRuntime == nil {
+		return Requirement{}, StageRun{}, ErrUnavailable
+	}
+	unlock := s.lockExecution(id)
+	defer unlock()
+	s.submitMu.Lock()
+	item, err := s.store.GetRequirement(ctx, id)
+	if err != nil {
+		s.submitMu.Unlock()
+		return item, StageRun{}, err
+	}
+	if len(in.RequestID) > 160 {
+		s.submitMu.Unlock()
+		return item, StageRun{}, ErrInvalid
+	}
+	payload, _ := json.Marshal(in)
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	requestID := strings.TrimSpace(in.RequestID)
+	if requestID == "" {
+		requestID = action + "_" + digest
+	}
+	r := item.activeRun()
+	for _, prior := range item.StageRuns {
+		if prior.ID != runID || prior.Revision != in.ExpectedRevision {
+			continue
+		}
+		for _, receipt := range prior.ControlReceipts {
+			if receipt.RequestID != requestID {
+				continue
+			}
+			if receipt.Digest != digest || receipt.Action != action {
+				s.submitMu.Unlock()
+				return item, prior, fmt.Errorf("%w: 操作标识已用于其他请求", ErrConflict)
+			}
+			if r != nil && r.ID == prior.ID && r.ControlIntent == action {
+				break
+			}
+			for _, result := range item.StageRuns {
+				if result.ID == receipt.ResultRunID {
+					s.submitMu.Unlock()
+					return item, result, nil
+				}
+			}
+		}
+	}
+	record := func(source *StageRun, result string) {
+		source.ControlReceipts = append(source.ControlReceipts, StageControlReceipt{RequestID: requestID, Action: action, Digest: digest, ResultRunID: result})
+	}
+	if r == nil || r.ID != runID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision || item.Status == StatusDone || item.Status == StatusArchived {
+		s.submitMu.Unlock()
+		return item, StageRun{}, fmt.Errorf("%w: 阶段或修订已变化", ErrConflict)
+	}
+	fail := func(message string) (Requirement, StageRun, error) {
+		s.submitMu.Unlock()
+		return item, *r, fmt.Errorf("%w: %s", ErrConflict, message)
+	}
+	switch action {
+	case "replan":
+		if r.Status != "paused" && r.Status != "cancelled" && r.Status != "blocked" && r.Status != "failed" && !(r.Stage == "review" && r.Status == "completed") {
+			return fail("请先暂停执行或等待审核结论")
+		}
+		instruction := strings.TrimSpace(in.Instruction)
+		if instruction == "" || len([]rune(instruction)) > 8000 {
+			s.submitMu.Unlock()
+			return item, *r, fmt.Errorf("%w: 重新规划需要 1–8000 字指导", ErrInvalid)
+		}
+		target := 0
+		if in.TargetStepIndex != nil {
+			target = *in.TargetStepIndex
+		}
+		if target < 0 || target >= len(item.Steps) {
+			return fail("纠偏目标步骤不存在")
+		}
+		for i := 0; i < target; i++ {
+			if item.Steps[i].Status != "done" || item.Steps[i].OutputSummary == "" || item.Steps[i].CompletedAt <= 0 {
+				return fail("保留的步骤缺少完成产出")
+			}
+		}
+		if r.Stage == "review" && item.ReviewSnapshot != nil {
+			r.BoundarySHA = item.ReviewSnapshot.CommitSHA
+		}
+		old := *r
+		s.submitMu.Unlock()
+		if err = s.stageRuntime.VerifyStageStopped(ctx, old); err != nil {
+			return item, old, err
+		}
+		sha, parent, be := old.continuationBoundary()
+		if be != nil {
+			return item, old, be
+		}
+		if sha != "" {
+			if err = s.verifyStageBoundary(ctx, item, sha, parent); err != nil {
+				return item, old, err
+			}
+		}
+		if in.Workflow != nil {
+			if err = validateWorkflow(in.Workflow, item.WorkspaceKind); err != nil {
+				return item, old, err
+			}
+		}
+
+		s.submitMu.Lock()
+		item, err = s.store.GetRequirement(ctx, id)
+		if err != nil {
+			s.submitMu.Unlock()
+			return item, old, err
+		}
+		r = item.activeRun()
+		if r == nil || r.ID != old.ID || r.Revision != item.ExecutionRevision || r.Status != old.Status || item.Status == StatusDone || item.Status == StatusArchived {
+			s.submitMu.Unlock()
+			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
+		}
+		record(r, r.ID)
+		r.BoundarySHA, r.BoundaryParent = old.BoundarySHA, old.BoundaryParent
+		item.Interventions = append(item.Interventions, Intervention{ID: s.newID("guidance"), RequestID: in.RequestID, Type: "rework", Message: instruction, TargetStepIndex: target, Status: "pending", PreviousSteps: append([]Step(nil), item.Steps...), CreatedAt: s.Now(), FromRevision: item.ExecutionRevision, ToRevision: item.ExecutionRevision + 1, Author: "user"})
+		if in.Workflow != nil {
+			item.Workflow = in.Workflow
+		}
+		item.ExecutionRevision++
+		item.Status, item.SessionID, item.TurnID = StatusReady, "", ""
+		item.AssignedProvider, item.AssignedModel, item.AssignedHarness, item.AssignedEffort, item.AssignedServiceTier, item.AssignedAccountRef, item.AssignedExecution = "", "", "", "", "", "", ""
+		item.AssignedAt, item.StartedAt, item.CompletedAt, item.LoopCount = 0, 0, 0, 0
+		item.CurrentStepIndex, item.Progress = target, target*90/len(item.Steps)
+		item.ReviewSnapshot, item.Publication = nil, nil
+		item.ReviewSummary, item.ReviewedCommitSHA, item.ReviewedCommitMode = "", "", ""
+		item.ReviewedAt, item.ReviewedRevision = 0, 0
+		item.CommitMessage, item.CommitError, item.LastError = "", "", ""
+		for i, step := range item.Steps {
+			if i < target {
+				continue
+			}
+			item.Steps[i] = Step{ID: step.ID, Index: i, Text: step.Text, Status: "pending", InputSummary: step.InputSummary}
+		}
+		err = s.saveStage(ctx, &item, r, "replan", "已保存用户指导，下一修订已排队重新规划")
+		s.submitMu.Unlock()
+		return item, old, err
+	case "resume":
+		if len([]rune(in.Instruction)) > 8000 {
+			return fail("补充指导过长")
+		}
+		if r.Status != "paused" || r.ControlIntent != "" || r.SessionID == "" {
+			return fail("仅可继续已确认暂停的原生会话")
+		}
+		old := *r
+		s.submitMu.Unlock()
+		if err = s.stageRuntime.VerifyStageStopped(ctx, old); err != nil {
+			return item, old, err
+		}
+		sha, parent, be := old.continuationBoundary()
+		if be != nil {
+			return item, old, be
+		}
+		if sha != "" && old.Stage != "review" {
+			if err = s.verifyStageBoundary(ctx, item, sha, parent); err != nil {
+				return item, old, err
+			}
+		}
+		s.submitMu.Lock()
+		item, err = s.store.GetRequirement(ctx, id)
+		if err != nil {
+			s.submitMu.Unlock()
+			return item, old, err
+		}
+		r = item.activeRun()
+		if r == nil || r.ID != old.ID || r.Status != "paused" || r.Revision != item.ExecutionRevision || r.ControlIntent != "" {
+			s.submitMu.Unlock()
+			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
+		}
+		settings, e := s.store.GetSchedulerSettings(ctx)
+		if e == nil {
+			e = s.ensureExecutionCapacity(ctx, item, settings)
+		}
+		if e != nil {
+			s.submitMu.Unlock()
+			return item, *r, e
+		}
+		next := StageRun{ID: s.newID("stage"), Stage: r.Stage, Revision: r.Revision, Requested: r.Requested, CandidateSHA: r.CandidateSHA, ParentRunID: r.ID, Attempt: r.Attempt + 1, Generation: r.Generation + 1, Instruction: strings.TrimSpace(in.Instruction), Status: "queued", CreatedAt: s.Now(), SessionID: r.SessionID, Cursor: r.Cursor}
+		next.InputBoundarySHA, next.InputBoundaryParent = sha, parent
+		if old.Stage == "review" {
+			next.BoundarySHA, next.BoundaryParent = sha, parent
+		}
+		prompt, e := s.stagePrompt(ctx, item, next)
+		if e != nil {
+			s.submitMu.Unlock()
+			return item, *r, e
+		}
+		record(r, next.ID)
+		item.StageRuns = append(item.StageRuns, next)
+		item.Status = StatusQueued
+		e = s.saveStage(ctx, &item, &item.StageRuns[len(item.StageRuns)-1], "resume", "准备在原会话继续")
+		s.submitMu.Unlock()
+		if e != nil {
+			return item, next, e
+		}
+		updated, e := s.launchStage(ctx, item, next, prompt)
+		if result := updated.activeRun(); result != nil {
+			return updated, *result, e
+		}
+		return updated, next, e
+	case "pause", "cancel":
+		if (action == "pause" && r.Status == "paused") || (action == "cancel" && r.Status == "cancelled") {
+			s.submitMu.Unlock()
+			return item, *r, nil
+		}
+		if action == "cancel" && r.Status == "paused" {
+			record(r, r.ID)
+			r.Status = "cancelled"
+			item.Status = StatusBlocked
+			err = s.saveStage(ctx, &item, r, "cancelled", "已取消已确认停止的阶段")
+			s.submitMu.Unlock()
+			return item, *r, err
+		}
+		if r.Status != "running" && r.Status != "queued" {
+			return fail("当前阶段没有可中断的活动轮次")
+		}
+		if r.ControlIntent != "" && r.ControlIntent != action {
+			return fail("已有停止请求待原生确认")
+		}
+		if r.ControlIntent == "" {
+			record(r, r.ID)
+			r.ControlIntent = action
+			err = s.saveStage(ctx, &item, r, "control.requested", "等待原生确认中断")
+		}
+		claim := *r
+		s.submitMu.Unlock()
+		if err != nil {
+			return item, claim, err
+		}
+		obs, e := s.stageRuntime.StopStage(ctx, claim)
+		if e != nil {
+			return item, claim, e
+		}
+		// StopStage confirms native quiescence, then replay the exact turn through
+		// its terminal before acknowledging the user's pause or advancing its cursor.
+		for {
+			obs, e = s.stageRuntime.ObserveStage(ctx, item, claim)
+			if e != nil {
+				return item, claim, e
+			}
+			if claim.Stage == "do" && (obs.State == "interrupted" || obs.State == "failed" || obs.State == "completed") {
+				obs.BoundarySHA, obs.BoundaryParent, e = s.stageBoundary(ctx, item)
+				if e != nil {
+					return item, claim, e
+				}
+			}
+			updated, applyErr := s.applyStage(ctx, id, claim, obs)
+			if applyErr != nil {
+				return updated, claim, applyErr
+			}
+			result := updated.activeRun()
+			if result == nil {
+				return updated, claim, ErrConflict
+			}
+			if result.ControlIntent == "" {
+				return updated, *result, nil
+			}
+			if obs.Cursor <= claim.Cursor {
+				return updated, *result, fmt.Errorf("%w: 等待核对本轮原生事件", ErrConflict)
+			}
+			item, claim = updated, *result
+		}
+	default:
+		return fail("未知阶段操作")
+	}
+}

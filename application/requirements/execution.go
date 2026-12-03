@@ -19,6 +19,13 @@ func (service *Service) lockExecution(id string) func() {
 func (service *Service) Dispatch(ctx context.Context, dispatcher Dispatcher, id, workspacePath, workspaceLabel, workspaceKind string) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
+	item, err := service.store.GetRequirement(ctx, id)
+	if err != nil {
+		return Requirement{}, err
+	}
+	if item.Workflow != nil {
+		return service.startNextStage(ctx, item, workspacePath, workspaceKind)
+	}
 	return service.startExecution(ctx, dispatcher, id, workspacePath, workspaceLabel, workspaceKind, false)
 }
 

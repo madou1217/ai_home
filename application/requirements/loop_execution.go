@@ -148,11 +148,32 @@ func (service *Service) SettleLoopTurn(ctx context.Context, id, sessionID, turnI
 		if shouldContinue {
 			eventID = continuationID
 			item.LoopCount++
-			item.ExecutionRevision++
+			if item.Workflow == nil {
+				item.ExecutionRevision++
+			}
 			item.CurrentAction = "正在准备原会话的下一轮"
 		}
 	}
-	event := Event{ID: eventID, RequirementID: id, Kind: kind, Message: note, Actor: "runtime",
+	stageID := ""
+	if item.Workflow != nil {
+		run := item.activeRun()
+		if run == nil || run.Stage != "do" || run.SessionID != sessionID || run.TurnID != turnID || run.ControlIntent != "" {
+			return true, 0
+		}
+		stageID = run.ID
+		switch {
+		case shouldContinue:
+			run.Status, run.OutputSummary, run.UpdatedAt = "completed", note, now
+			next := StageRun{ID: service.newID("stage"), ParentRunID: run.ID, Stage: "do", Revision: item.ExecutionRevision, Attempt: run.Attempt + 1, Generation: run.Generation + 1, Requested: run.Requested, Status: "queued", SessionID: sessionID, InputBoundarySHA: run.BoundarySHA, InputBoundaryParent: run.BoundaryParent, Cursor: run.Cursor, CreatedAt: now, UpdatedAt: now}
+			item.StageRuns = append(item.StageRuns, next)
+			item.ActiveStageRunID, item.ActiveStage, item.ActiveStageStatus = next.ID, next.Stage, next.Status
+			item.TurnID, item.Status = "", StatusQueued
+		case kind != "loop.completed":
+			run.Status, run.BlockedReason, run.UpdatedAt = "paused", note, now
+			item.ActiveStageStatus = "paused"
+		}
+	}
+	event := Event{StageRunID: stageID, TurnID: turnID, ID: eventID, RequirementID: id, Kind: kind, Message: note, Actor: "runtime",
 		StepIndex: item.CurrentStepIndex, Progress: item.Progress, Revision: item.ExecutionRevision, At: now}
 	if err := service.store.SaveRequirementWithEvent(ctx, item, event); err != nil {
 		return true, 0

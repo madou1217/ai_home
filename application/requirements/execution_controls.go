@@ -13,6 +13,11 @@ type executionRestorer interface {
 func (service *Service) Pause(ctx context.Context, dispatcher Dispatcher, id string) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
+	if i, e := service.store.GetRequirement(ctx, id); e != nil {
+		return Requirement{}, e
+	} else if i.Workflow != nil {
+		return Requirement{}, fmt.Errorf("%w: 请指定当前阶段运行 ID 控制工作流", ErrConflict)
+	}
 	return service.pauseExecution(ctx, dispatcher, id)
 }
 
@@ -87,6 +92,11 @@ func (service *Service) pauseExecution(ctx context.Context, dispatcher Dispatche
 func (service *Service) Resume(ctx context.Context, dispatcher Dispatcher, id string) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
+	if i, e := service.store.GetRequirement(ctx, id); e != nil {
+		return Requirement{}, e
+	} else if i.Workflow != nil {
+		return Requirement{}, fmt.Errorf("%w: 请指定当前阶段运行 ID 控制工作流", ErrConflict)
+	}
 	return service.resumeExecution(ctx, dispatcher, id)
 }
 
@@ -165,6 +175,11 @@ func (service *Service) resumeExecution(ctx context.Context, dispatcher Dispatch
 func (service *Service) Cancel(ctx context.Context, dispatcher Dispatcher, id string) (Requirement, error) {
 	unlock := service.lockExecution(id)
 	defer unlock()
+	if i, e := service.store.GetRequirement(ctx, id); e != nil {
+		return Requirement{}, e
+	} else if i.Workflow != nil {
+		return Requirement{}, fmt.Errorf("%w: 请指定当前阶段运行 ID 控制工作流", ErrConflict)
+	}
 	current, err := service.store.GetRequirement(ctx, id)
 	if err != nil {
 		return Requirement{}, err

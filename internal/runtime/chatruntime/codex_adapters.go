@@ -382,8 +382,9 @@ func codexItemDetail(item map[string]any, kind string, completed bool, userInput
 	case "subagent":
 		agentID := firstNonNil(item["agentId"], item["id"])
 		return map[string]any{
-			"agentId": agentID,
-			"state":   item["status"],
+			"agentId":        agentID,
+			"state":          item["status"],
+			"senderThreadId": item["senderThreadId"], "receiverThreadIds": cloneSliceValue(item["receiverThreadIds"]), "agentsStates": item["agentsStates"], "tool": item["tool"],
 		}
 	case "notice":
 		return map[string]any{

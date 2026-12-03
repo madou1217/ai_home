@@ -33,7 +33,7 @@ func (h *codexRecoveryHistory) Request(ctx context.Context, method string, param
 	if !h.active.Load() || !h.owner.currentRecoveryBinding(h.cmd, h.threadID, h.binding) {
 		return nil, NewError("codex_recovery_port_expired", http.StatusConflict, nil)
 	}
-	if method != "thread/turns/list" && method != "thread/items/list" && method != "thread/goal/get" {
+	if method != "thread/turns/list" && method != "thread/items/list" && method != "thread/goal/get" && method != "mcpServerStatus/list" {
 		return nil, NewError("codex_recovery_request_invalid", http.StatusForbidden, nil)
 	}
 	object, ok := params.(map[string]any)

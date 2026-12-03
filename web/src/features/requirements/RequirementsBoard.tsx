@@ -52,6 +52,9 @@ import { taskBacklink } from '../markdown-editor/markdown-requirement-source';
 import RequirementSourcePublication from './requirement-source-publication';
 import { canPublishSource, hasPublishedSource, SourcePublicationReceipt } from './requirement-publication-details';
 import RequirementManagementActions, { canArchiveRequirement, requirementDeletionBlock } from './requirement-management-actions';
+import RequirementStageConfig, { createStageWorkflow, validateStageWorkflow } from './requirement-stage-config';
+import RequirementStageRuns, { RequirementStageSummary } from './requirement-stage-runs';
+import type { RequirementStageCatalog, RequirementWorkflow } from './requirement-stage-types';
 
 type ViewMode = 'kanban' | 'todos' | 'list';
 function initialWorkspaceFilter(): string {
@@ -94,7 +97,13 @@ const STAGE_GROUP: Record<RequirementStatus, string> = {
 
 
 function canEditRequirementPlan(requirement: Requirement): boolean {
-  return !requirement.sessionId && ['idea', 'ready', 'blocked'].includes(requirement.status);
+  return !requirement.sessionId && !requirement.activeStageRunId && ['idea', 'ready', 'blocked'].includes(requirement.status);
+}
+function canOpenRequirementReview(requirement: Requirement): boolean {
+  return hasExecutionEvidence(requirement) && (!requirement.workflow || (requirement.activeStage === 'review' && requirement.activeStageStatus === 'completed'));
+}
+function hasRequirementSteps(requirement: Requirement): boolean {
+  return (requirement.steps || []).some((step) => Boolean(step.text?.trim()));
 }
 function sortRequirements(items: Requirement[]): Requirement[] {
   return [...items].sort((left, right) => {
@@ -128,6 +137,7 @@ function stepsDone(requirement: Requirement): number {
 interface RequirementFormValues {
   title: string; description?: string; status?: RequirementStatus; priority?: number;
   workspacePath?: string; mode?: RequirementMode; parallel?: boolean; steps?: Array<{ text?: string }>; dependsOn?: string[];
+  workflow?: RequirementWorkflow | null;
 }
 
 interface TodoRow {
@@ -153,6 +163,7 @@ export default function RequirementsBoard() {
   const [events, setEvents] = useState<RequirementEvent[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [stageCatalog, setStageCatalog] = useState<RequirementStageCatalog | null>(null);
   const [editing, setEditing] = useState<Requirement | null>(null);
   const [reviewing, setReviewing] = useState<Requirement | null>(null);
   const [sourcePublishing, setSourcePublishing] = useState<Requirement | null>(null);
@@ -176,6 +187,7 @@ export default function RequirementsBoard() {
   const linkedId = useRef(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('requirement'));
   const detailRef = useRef<string>('');
   const editorWorkspacePath = Form.useWatch('workspacePath', form);
+  const editorWorkflow = Form.useWatch('workflow', form);
   const schedulerProvider = Form.useWatch('provider', schedulerForm);
   const schedulerModel = Form.useWatch('model', schedulerForm);
   const schedulerAccountRef = Form.useWatch('accountRef', schedulerForm);
@@ -317,6 +329,11 @@ export default function RequirementsBoard() {
   }, [projects, requirements, sshWorkspaces, connectorWorkspaces]);
 
   const workspaceOption = useCallback((path: string) => workWorkspaces.find((workspace) => workspace.path === path), [workWorkspaces]);
+  const stageUnsupportedReason = activeServerProfileId
+    ? '阶段模型流程目前只支持当前 AI Home 本机的 native Codex，不支持远程执行 Server。'
+    : editorWorkspacePath && workspaceOption(editorWorkspacePath)?.kind !== 'local'
+      ? '阶段模型流程目前只支持本地项目，不支持 SSH 或 Connector 工作区。'
+      : '';
   const workspaceDetail = useCallback((requirement: Requirement) => (
     workspaceOption(requirement.workspacePath)?.detail || requirement.workspacePath
   ), [workspaceOption]);
@@ -538,7 +555,7 @@ export default function RequirementsBoard() {
   }
   function openCreate() {
     setEditing(null); form.resetFields();
-    form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, workspacePath: workspaceFilter === 'all' ? undefined : workspaceFilter, steps: [], dependsOn: [] });
+    form.setFieldsValue({ status: 'idea', priority: 1, mode: 'plan', parallel: false, workspacePath: workspaceFilter === 'all' ? undefined : workspaceFilter, steps: [], dependsOn: [], workflow: createStageWorkflow(snapshot?.settings) });
     setEditorOpen(true);
   }
   function openHistoricalReview(requirement: Requirement) {
@@ -548,17 +565,18 @@ export default function RequirementsBoard() {
       title: ('复核 · ' + requirement.title).slice(0, 200),
       description: '来源需求 ID：' + requirement.id + '\n历史提交记录：' + (requirement.commitSha || '无') + '\n\n请重新核实来源需求的目标、实际改动与验证证据，记录本次复核结果及遗留风险。历史完成标记不代表本轮已验收。\n\n原需求说明：\n' + (requirement.description || requirement.title),
       status: 'idea', priority: requirement.priority, workspacePath: requirement.workspacePath || undefined,
-      mode: 'plan', parallel: false, dependsOn: [],
+      mode: 'plan', parallel: false, dependsOn: [], workflow: createStageWorkflow(snapshot?.settings),
       steps: requirement.steps?.map((step) => ({ text: step.text })) || []
     });
     setEditorOpen(true);
   }
   function openEdit(requirement: Requirement) {
     setEditing(requirement);
+    form.resetFields();
     form.setFieldsValue({
       title: requirement.title, description: requirement.description, status: requirement.status,
       priority: requirement.priority, workspacePath: requirement.workspacePath || undefined,
-      mode: requirement.mode, parallel: requirement.parallel, dependsOn: requirement.dependsOn || [],
+      mode: requirement.mode, parallel: requirement.parallel, dependsOn: requirement.dependsOn || [], workflow: requirement.workflow || null,
       steps: requirement.steps?.map((step) => ({ text: step.text })) || []
     });
     setEditorOpen(true);
@@ -583,14 +601,14 @@ export default function RequirementsBoard() {
         const updated = await requirementsAPI.update(editing.id, {
           title: values.title, description: values.description || '', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
-          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || []
+          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
         });
         setDetail(updated); message.success('需求已更新');
       } else {
         await requirementsAPI.create({
           title: values.title, description: values.description || '', status: values.status || 'idea', priority: values.priority ?? 1,
           workspacePath: workspace?.path || '', workspaceLabel: workspace?.label || '', workspaceKind: workspace?.kind || '',
-          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || []
+          mode: values.mode || 'plan', parallel: Boolean(values.parallel), steps, dependsOn: values.dependsOn || [], workflow: values.workflow || null
         });
         message.success('需求已创建');
       }
@@ -599,6 +617,16 @@ export default function RequirementsBoard() {
   }
 
   async function mutate(requirement: Requirement, action: 'confirm' | 'refine' | 'dispatch' | 'cancel' | 'pause' | 'resume' | 'review' | 'submit' | 'archive' | 'delete') {
+    if (requirement.workflow && ['confirm', 'dispatch'].includes(action) && !hasRequirementSteps(requirement)) {
+      if (canEditRequirementPlan(requirement)) {
+        openEdit(requirement);
+        form.setFields([{ name: ['steps'], errors: ['阶段流程进入排期前，至少填写一条明确的验收步骤。'] }]);
+      }
+      message.warning('请先补充验收步骤；Plan 会基于既定验收要求制定实施方案。'); return;
+    }
+    if (requirement.workflow && ['refine', 'cancel', 'pause', 'resume', 'review'].includes(action)) {
+      openDetail(requirement); message.info('请使用详情中的具体阶段操作，独立 Review 由流程自动推进。'); return;
+    }
     if (action === 'archive') {
       const current = requirements.find((item) => item.id === requirement.id) || requirement;
       if (!canArchiveRequirement(current)) { message.warning('活动任务需要先取消执行，才能归档'); return; }
@@ -629,6 +657,7 @@ export default function RequirementsBoard() {
       message.warning('缺少完整的真实执行证据，请查看步骤输出并通过纠偏补齐'); return;
     }
     if (action === 'submit') {
+      if (!canOpenRequirementReview(requirement)) { message.warning('请等待当前候选的独立 Review 完成后，再核对并验收。'); return; }
       setReviewing(requirement);
       return;
     }
@@ -643,7 +672,7 @@ export default function RequirementsBoard() {
         message.loading({ content: 'AI 正在拆解需求…', key: 'refine', duration: 0 });
         await requirementsAPI.refine(requirement.id, workspace);
         message.success({ content: '需求已拆解', key: 'refine' });
-      } else if (action === 'dispatch') { await requirementsAPI.dispatch(requirement.id, workspace); message.success('已派发给执行会话'); }
+      } else if (action === 'dispatch') { await requirementsAPI.dispatch(requirement.id, workspace); message.success(requirement.workflow ? '阶段流程已进入执行' : '已派发给执行会话'); }
       else if (action === 'cancel') { await requirementsAPI.cancel(requirement.id); message.success('已取消执行'); }
       else if (action === 'pause') { await requirementsAPI.pause(requirement.id); message.success('需求已暂停'); }
       else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
@@ -769,6 +798,7 @@ export default function RequirementsBoard() {
     { title: '需求', dataIndex: 'title', key: 'title', render: (_value, record) => (
       <button type="button" className={styles.titleLink} onClick={() => openDetail(record)}>
         <span>{record.title}</span><span className={styles.titleMeta}>{workspaceName(record)} · {record.parallel ? '可并行' : '顺序'}</span>
+        <RequirementStageSummary requirement={record} />
       </button>
     ) },
     { title: '状态', dataIndex: 'status', key: 'status', width: 110, render: (status: RequirementStatus, record: Requirement) => needsHistoricalReview(record) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(status) },
@@ -806,6 +836,7 @@ export default function RequirementsBoard() {
           <span className={styles.cardStatus}>{needsHistoricalReview(requirement) ? <Tag color="orange">历史记录 · 待复核</Tag> : statusTag(requirement.status)}</span>
         </div>
         {requirement.description ? <p className={styles.cardDescription}>{requirement.description}</p> : null}
+        <RequirementStageSummary requirement={requirement} />
         {executionStepIndex(requirement) >= 0 ? <div className={styles.cardCurrentStep}>步骤 {executionStepIndex(requirement) + 1} · {requirement.steps[executionStepIndex(requirement)].text}</div> : null}
         {requirement.currentAction ? <p className={styles.cardCurrentAction}>{requirement.currentAction}</p> : null}
         <div className={styles.cardMeta}>
@@ -817,7 +848,7 @@ export default function RequirementsBoard() {
           {requirement.steps?.length ? <span className={styles.cardSteps}>{stepsDone(requirement)}/{requirement.steps.length} 步</span> : null}
           {requirement.dependsOn?.length ? <Tag color={unmetDependencies(requirement, requirements).length ? 'orange' : 'green'}>前置 {requirement.dependsOn.length - unmetDependencies(requirement, requirements).length}/{requirement.dependsOn.length}</Tag> : null}
         </div>
-        {requirement.assignedAt ? (
+        {requirement.assignedAt && !requirement.workflow ? (
           <div className={styles.cardAssignment} title={`harness: ${requirement.assignedHarness || requirement.assignedProvider}`}>
             <span className={styles.assignmentArrow}>→</span>
             <Tag color="purple">{requirement.assignedServerLabel || '本地'}</Tag>
@@ -832,19 +863,20 @@ export default function RequirementsBoard() {
           <div className={styles.cardProgress}><Progress percent={progressOf(requirement)} size="small" status={requirement.status === 'blocked' ? 'exception' : undefined} /><span>{requirement.progressNote || '等待执行'}</span></div>
         ) : null}
         <div className={styles.cardActions} onClick={(event) => event.stopPropagation()}>
-          {canEditRequirementPlan(requirement) ? <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip> : null}
+          {canEditRequirementPlan(requirement) && !requirement.workflow ? <Tooltip title="AI 优化需求（手动触发）"><Button size="small" className={styles.cardOptimize} icon={<RobotOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'refine')}>优化</Button></Tooltip> : null}
           {needsHistoricalReview(requirement) ? <Button size="small" icon={<PlusOutlined />} onClick={() => openHistoricalReview(requirement)}>创建复核需求</Button> : null}
-          {requirement.status === 'idea' && !requirement.sessionId ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
-          {requirement.status === 'ready' && !requirement.sessionId ? <Tooltip title={unmetDependencies(requirement, requirements).length ? '等待前置需求验收快照' : '立即执行'}><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} disabled={unmetDependencies(requirement, requirements).length > 0} onClick={() => void mutate(requirement, 'dispatch')} /></Tooltip> : null}
-          {requirement.status === 'completed' ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')} /></Tooltip> : null}
-          {requirement.status === 'review' ? <Tooltip title={hasExecutionEvidence(requirement) ? 'Review 通过后保存验收快照' : '缺少执行证据，请退回返工'}><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} disabled={!hasExecutionEvidence(requirement)} onClick={() => void mutate(requirement, 'submit')}>{hasExecutionEvidence(requirement) ? '验收并保存快照' : '缺少执行证据'}</Button></Tooltip> : null}
+          {requirement.status === 'idea' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="确认进入排期"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} disabled={!requirement.workspacePath} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {requirement.status === 'ready' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title={unmetDependencies(requirement, requirements).length ? '等待前置需求验收快照' : requirement.workflow ? '启动 Plan 阶段' : '立即执行'}><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} disabled={unmetDependencies(requirement, requirements).length > 0} onClick={() => void mutate(requirement, 'dispatch')} /></Tooltip> : null}
+          {requirement.status === 'completed' && !requirement.workflow ? <Tooltip title="开始 Review"><Button size="small" icon={<CheckCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'review')} /></Tooltip> : null}
+          {requirement.status === 'review' ? <Tooltip title={canOpenRequirementReview(requirement) ? '核对当前候选的 Review 后保存验收快照' : requirement.workflow ? '等待当前阶段的独立 Review 结果' : '缺少执行证据，请退回返工'}><Button size="small" type="primary" icon={<SendOutlined />} loading={isBusy} disabled={!canOpenRequirementReview(requirement)} onClick={() => void mutate(requirement, 'submit')}>{canOpenRequirementReview(requirement) ? '验收并保存快照' : requirement.workflow ? '等待独立 Review' : '缺少执行证据'}</Button></Tooltip> : null}
           {canPublishSource(requirement) ? <Button size="small" icon={<BranchesOutlined />} disabled={isBusy} onClick={() => openSourcePublication(requirement)}>{hasPublishedSource(requirement) ? '查看源码分支' : '提交到源码分支'}</Button> : null}
-          {requirement.status === 'blocked' && !requirement.sessionId ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
-          {isActive ? <>
+          {requirement.status === 'blocked' && !requirement.sessionId && !requirement.activeStageRunId ? <Tooltip title="重新排期"><Button size="small" icon={<ReloadOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'confirm')} /></Tooltip> : null}
+          {requirement.workflow && requirement.activeStageRunId ? <Button size="small" onClick={() => openDetail(requirement)}>查看阶段与控制</Button> : null}
+          {isActive && !requirement.workflow ? <>
             <Tooltip title="暂停执行"><Button size="small" icon={<PauseCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'pause')}>暂停</Button></Tooltip>
             <Tooltip title="取消执行"><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></Tooltip>
           </> : null}
-          {isPaused ? <><Tooltip title="继续执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'resume')}>继续</Button></Tooltip><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></> : null}
+          {isPaused && !requirement.workflow ? <><Tooltip title="继续执行"><Button size="small" type="primary" icon={<PlayCircleOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'resume')}>继续</Button></Tooltip><Button size="small" danger icon={<StopOutlined />} loading={isBusy} onClick={() => void mutate(requirement, 'cancel')}>取消</Button></> : null}
           {renderManagementActions(requirement)}
           <span className={styles.cardTime}>{new Date(requirement.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
         </div>
@@ -1000,20 +1032,20 @@ export default function RequirementsBoard() {
         title={detail ? <span className={styles.drawerTitle}><span className={styles.drawerTitleText} title={detail.title}>{detail.title}</span>{needsHistoricalReview(detail) ? <Tag color="orange">待复核</Tag> : statusTag(detail.status)}</span> : '需求详情'}
         extra={detail ? (
           <Space size={4} wrap>
-            {canEditRequirementPlan(detail) ? <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button> : null}
+            {canEditRequirementPlan(detail) && !detail.workflow ? <Button size="small" icon={<RobotOutlined />} loading={busyId === detail.id} onClick={() => void mutate(detail, 'refine')}>AI 优化</Button> : null}
             {canEditRequirementPlan(detail) ? <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(detail)}>编辑</Button> : null}
             {needsHistoricalReview(detail) ? <Button size="small" icon={<PlusOutlined />} onClick={() => openHistoricalReview(detail)}>创建复核需求</Button> : null}
-            {detail.status === 'idea' && !detail.sessionId ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'confirm')}>确认排期</Button> : null}
-            {detail.status === 'ready' && !detail.sessionId ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={unmetDependencies(detail, requirements).length > 0} onClick={() => void mutate(detail, 'dispatch')}>{unmetDependencies(detail, requirements).length ? '等待前置需求' : '立即执行'}</Button> : null}
-            {detail.status === 'completed' ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'review')}>开始 Review</Button> : null}
-            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} disabled={!hasExecutionEvidence(detail)} onClick={() => void mutate(detail, 'submit')}>{hasExecutionEvidence(detail) ? '验收并保存快照' : '缺少执行证据'}</Button> : null}
+            {detail.status === 'idea' && !detail.sessionId && !detail.activeStageRunId ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'confirm')}>确认排期</Button> : null}
+            {detail.status === 'ready' && !detail.sessionId && !detail.activeStageRunId ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={unmetDependencies(detail, requirements).length > 0} onClick={() => void mutate(detail, 'dispatch')}>{unmetDependencies(detail, requirements).length ? '等待前置需求' : detail.workflow ? '启动 Plan' : '立即执行'}</Button> : null}
+            {detail.status === 'completed' && !detail.workflow ? <Button size="small" type="primary" icon={<CheckCircleOutlined />} onClick={() => void mutate(detail, 'review')}>开始 Review</Button> : null}
+            {detail.status === 'review' ? <Button size="small" type="primary" icon={<SendOutlined />} disabled={!canOpenRequirementReview(detail)} onClick={() => void mutate(detail, 'submit')}>{canOpenRequirementReview(detail) ? '验收并保存快照' : detail.workflow ? '等待独立 Review' : '缺少执行证据'}</Button> : null}
             {canPublishSource(detail) ? <Button size="small" icon={<BranchesOutlined />} disabled={busyId === detail.id} onClick={() => openSourcePublication(detail)}>{hasPublishedSource(detail) ? '查看源码分支' : '提交到源码分支'}</Button> : null}
-            {detail.status === 'blocked' && !detail.sessionId ? <Button size="small" icon={<ReloadOutlined />} onClick={() => void mutate(detail, 'confirm')}>重新排期</Button> : null}
-            {['queued', 'running', 'waiting'].includes(detail.status) ? <>
+            {detail.status === 'blocked' && !detail.sessionId && !detail.activeStageRunId ? <Button size="small" icon={<ReloadOutlined />} onClick={() => void mutate(detail, 'confirm')}>重新排期</Button> : null}
+            {['queued', 'running', 'waiting'].includes(detail.status) && !detail.workflow ? <>
               <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void mutate(detail, 'pause')}>暂停</Button>
               <Button size="small" danger icon={<StopOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button>
             </> : null}
-            {detail.status === 'paused' ? <><Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => void mutate(detail, 'resume')}>继续</Button><Button size="small" danger icon={<StopOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button></> : null}
+            {detail.status === 'paused' && !detail.workflow ? <><Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => void mutate(detail, 'resume')}>继续</Button><Button size="small" danger icon={<StopOutlined />} onClick={() => void mutate(detail, 'cancel')}>取消</Button></> : null}
             {renderManagementActions(detail)}
           </Space>
         ) : null}>
@@ -1030,7 +1062,7 @@ export default function RequirementsBoard() {
             <div className={styles.detailProgress}><Progress percent={progressOf(detail)} status={detail.status === 'blocked' ? 'exception' : undefined} /><span>{needsHistoricalReview(detail) ? '历史完成标记；尚无本轮复核结果' : detail.progressNote || '等待调度'}</span></div>
             {detail.lastError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> {detail.lastError}</div> : null}
             {detail.commitError ? <div className={styles.inlineError}><ExclamationCircleOutlined /> 快照保存失败：{detail.commitError}</div> : null}
-            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> 请在 Work 中检查实际改动与验证结果。执行步骤由会话证据更新；如有偏差，请从对应步骤退回返工。{hasExecutionEvidence(detail) ? '确认 Review 通过后保存验收快照。' : '当前执行证据不完整，暂不能验收。'}</div> : null}
+            {detail.status === 'review' ? <div className={styles.inlineNote}><CheckCircleOutlined /> {detail.workflow ? '独立 AI Review 绑定固定候选 SHA。请核对阶段结果与真实差异；需要修改时使用阶段纠偏，最终人工验收必须批准同一候选。' : '请在 Work 中检查实际改动与验证结果。执行步骤由会话证据更新；如有偏差，请从对应步骤退回返工。'}{hasExecutionEvidence(detail) ? '确认 Review 通过后保存验收快照。' : '当前执行证据不完整，暂不能验收。'}</div> : null}
             {needsHistoricalReview(detail) ? <div className={styles.inlineNote}>此历史记录缺少完整的 Review 验收快照凭证，不能满足前置依赖。可以创建后续复核需求，重新检查实际改动与验证结果；原始记录会保留。</div> : null}
             {detail.reviewSummary ? <section className={styles.detailSection}>
               <h3>Review 结论</h3>
@@ -1051,8 +1083,9 @@ export default function RequirementsBoard() {
               </section>
             ) : null}
             <SourcePublicationReceipt requirement={detail} />
+            <RequirementStageRuns requirement={detail} onChanged={onExecutionChanged} />
             <details className={styles.detailSection}>
-              <summary>调度安排{detail.assignedAt ? <span className={styles.muted}> · {detail.assignedProvider} · {detail.assignedAccountRef || '自动选号'}</span> : null}</summary>
+              <summary>{detail.workflow ? 'Do 调度请求记录' : '调度请求记录'}{detail.assignedAt ? <span className={styles.muted}> · {detail.assignedProvider} · {detail.assignedAccountRef || '自动选号'}</span> : null}</summary>
               {detail.assignedAt ? (
                 <div className={styles.assignmentGrid}>
                   <div><span>执行 Server</span><strong>{detail.assignedServerLabel || '本地（当前 Server）'}</strong></div>
@@ -1066,7 +1099,7 @@ export default function RequirementsBoard() {
                   <div><span>分配时间</span><strong>{formatTime(detail.assignedAt)}</strong></div>
                   <div><span>会话</span><strong>{detail.sessionId || '—'}</strong></div>
                 </div>
-              ) : <div className={styles.muted}>尚未调度。确认排期并执行后，这里会显示实际 provider/harness、原生账号或 Relay、模型与思考强度。</div>}
+              ) : <div className={styles.muted}>尚未调度实施会话。这里记录分配给执行器的 provider/harness、账号、模型与思考强度；原生实际观测请查看阶段证据。</div>}
             </details>
             <details className={styles.detailSection} open={!detail.sessionId}><summary>需求说明与验收标准</summary><pre className={styles.description}>{detail.description || '暂无描述'}</pre></details>
             <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
@@ -1085,6 +1118,7 @@ export default function RequirementsBoard() {
 
       <RequirementReviewSubmit
         requirement={reviewing}
+        currentRequirement={reviewing ? requirements.find((item) => item.id === reviewing.id) || reviewing : null}
         onCancel={() => setReviewing(null)}
         onSubmitted={async (updated) => { setReviewing(null); await onExecutionChanged(updated); }}
       />
@@ -1092,10 +1126,10 @@ export default function RequirementsBoard() {
       <RequirementSourcePublication requirement={sourcePublishing} onCancel={() => setSourcePublishing(null)}
         onPublished={async (updated) => { setSourcePublishing(null); await onExecutionChanged(updated); }} />
 
-      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'} width={640} destroyOnClose>
+      <Modal open={editorOpen} title={editing ? '编辑需求' : '新建需求'} onCancel={() => setEditorOpen(false)} onOk={() => void submitEditor()} okText={editing ? '保存' : '创建'} width={editorWorkflow ? 860 : 640} destroyOnClose>
         <Form form={form} layout="vertical" className={styles.form}>
           <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入需求标题' }]}><Input placeholder="例如：把需求管理接入项目办公室" /></Form.Item>
-          <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder="说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。" /></Form.Item>
+          <Form.Item name="description" label="描述"><Input.TextArea rows={5} placeholder={editorWorkflow ? '说明目标、范围、约束与验收标准，并在下方填写验收步骤；Plan 将据此制定实施方案。' : '说明目标、范围、约束与验收标准；执行前可用 AI 协助拆解步骤。'} /></Form.Item>
           <div className={styles.formRow}>
             <Form.Item name="status" label="状态" initialValue="idea"><Select options={[{ label: '想法（未确认）', value: 'idea' }, { label: '待排期（已确认）', value: 'ready' }]} disabled={Boolean(editing)} /></Form.Item>
             <Form.Item name="priority" label="优先级" initialValue={1}><Select options={[{ label: '高', value: 0 }, { label: '普通', value: 1 }, { label: '低', value: 2 }]} /></Form.Item>
@@ -1104,14 +1138,25 @@ export default function RequirementsBoard() {
             <Select allowClear showSearch options={requirementWorkspaceOptions} onChange={() => form.setFieldsValue({ dependsOn: [] })} placeholder={requirementWorkspaceOptions.length ? '选择 Work 中的项目或远程工作区' : '还没有 Work 工作区，请先去 AI 会话 → Work 打开项目'} />
           </Form.Item>
           <div className={styles.formRow}>
-            <Form.Item name="mode" label="执行模式" initialValue="plan"><Select options={[{ label: 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
+            <Form.Item name="mode" label={editorWorkflow ? 'Do 执行模式' : '执行模式'} initialValue="plan"><Select options={[{ label: editorWorkflow ? 'plan · 单轮实施' : 'plan · 先计划', value: 'plan' }, { label: 'goal · 目标驱动', value: 'goal' }, { label: 'loop · 自动验收循环', value: 'loop' }]} /></Form.Item>
             <Form.Item name="parallel" label="允许并行" valuePropName="checked" initialValue={false}><Switch checkedChildren="并行" unCheckedChildren="顺序" /></Form.Item>
           </div>
+          <Form.Item name="workflow" rules={[{ validator: async (_rule, value) => {
+            const reason = validateStageWorkflow(value, stageCatalog, snapshot?.settings.accountRef || '', stageUnsupportedReason);
+            if (reason) throw new Error(reason);
+          } }]}>
+            <RequirementStageConfig settings={snapshot?.settings} unsupportedReason={stageUnsupportedReason} onCatalog={setStageCatalog} />
+          </Form.Item>
           <Form.Item name="dependsOn" label="前置需求" extra="只列出当前工作区的需求；前置需求必须经过 Review 并保存验收快照，后续任务才会执行。">
             <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={dependencyOptions} disabled={!editorWorkspacePath} placeholder={editorWorkspacePath ? '选择必须先完成的需求' : '先选择工作区'} />
           </Form.Item>
-          <Form.Item label="步骤（可留空，由 AI 拆解）">
-            <Form.List name="steps">{(fields, { add, remove }) => (
+          <Form.Item label={editorWorkflow ? '验收步骤（排期前至少一条）' : '步骤（可留空，由 AI 拆解）'} extra={editorWorkflow ? '想法阶段可暂留空。进入排期或执行前须填写明确验收步骤；Plan 为既定验收要求制定实施方案，步骤完成状态由实际执行证据更新。' : undefined}>
+            <Form.List name="steps" rules={[{ validator: async (_rule, values) => {
+              if (form.getFieldValue('workflow') && form.getFieldValue('status') === 'ready'
+                && !(values || []).some((step: { text?: string }) => Boolean(step.text?.trim()))) {
+                throw new Error('阶段流程进入排期前，至少填写一条明确的验收步骤。');
+              }
+            } }]}>{(fields, { add, remove }, { errors }) => (
               <div className={styles.stepEditor}>
                 {fields.map((field, index) => (
                   <div key={field.key} className={styles.stepEditorRow}>
@@ -1121,6 +1166,7 @@ export default function RequirementsBoard() {
                   </div>
                 ))}
                 <Button size="small" icon={<PlusOutlined />} onClick={() => add({ text: '' })}>添加步骤</Button>
+                <Form.ErrorList errors={errors} />
               </div>
             )}</Form.List>
           </Form.Item>

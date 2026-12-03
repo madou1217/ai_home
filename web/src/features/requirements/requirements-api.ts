@@ -1,5 +1,6 @@
 import api from '@/services/api';
 import { watchRequirementSnapshots } from './requirement-snapshot-stream';
+import type { RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
 
 export type RequirementStatus =
   | 'idea'
@@ -133,6 +134,10 @@ export interface Requirement {
   executionRevision?: number;
   interventions?: RequirementIntervention[];
   dependsOn?: string[];
+  workflow?: RequirementWorkflow | null;
+  activeStageRunId?: string;
+  activeStage?: RequirementStage;
+  activeStageStatus?: RequirementStageStatus;
 }
 
 export interface RequirementSchedulerSettings {
@@ -190,6 +195,9 @@ export interface RequirementEvent {
   progress?: number;
   revision?: number;
   actor?: string;
+  stage?: RequirementStage;
+  stageRunId?: string;
+  turnId?: string;
 }
 
 export interface RequirementInput {
@@ -204,6 +212,7 @@ export interface RequirementInput {
   parallel?: boolean;
   steps?: RequirementStep[];
   dependsOn?: string[];
+  workflow?: RequirementWorkflow | null;
 }
 
 export interface RequirementPatch {
@@ -219,6 +228,7 @@ export interface RequirementPatch {
   parallel?: boolean;
   steps?: RequirementStep[];
   dependsOn?: string[];
+  workflow?: RequirementWorkflow | null;
 }
 
 export interface RequirementSubmitInput {
@@ -257,6 +267,22 @@ function snapshotFrom(payload: any): RequirementSnapshot {
 }
 
 export const requirementsAPI = {
+  stageCatalog: async (accountRef: string): Promise<RequirementStageCatalog> => {
+    const response = await api.get(`${BASE}/stage-catalog`, { params: { provider: 'codex', accountRef } });
+    return response.data as RequirementStageCatalog;
+  },
+  stageRuns: async (id: string, signal?: AbortSignal): Promise<RequirementStageRun[]> => {
+    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/stage-runs`, { signal });
+    return Array.isArray(response.data?.runs) ? response.data.runs : [];
+  },
+  controlStage: async (id: string, runId: string, action: 'pause' | 'resume' | 'cancel', input: RequirementStageControlInput): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/${action}`, input);
+    return response.data;
+  },
+  replanStage: async (id: string, runId: string, input: RequirementStageControlInput & { instruction: string; targetStepIndex: number; workflow?: RequirementWorkflow }): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
+    const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/replan`, input);
+    return response.data;
+  },
   load: async (): Promise<RequirementSnapshot> => {
     const response = await api.get(BASE);
     return snapshotFrom(response.data);

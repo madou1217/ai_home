@@ -3,12 +3,13 @@ import { DeleteOutlined, InboxOutlined, MoreOutlined } from '@ant-design/icons';
 import type { Requirement } from './requirements-api';
 
 export function canArchiveRequirement(requirement: Requirement): boolean {
+  if (requirement.workflow && ['queued', 'running', 'paused'].includes(requirement.activeStageStatus || '')) return false;
   return ['idea', 'ready', 'completed', 'review', 'blocked', 'done'].includes(requirement.status);
 }
 
 export function requirementDeletionBlock(requirement: Requirement, requirements: Requirement[]): string {
   if (['queued', 'running', 'waiting', 'paused'].includes(requirement.status)) return '任务处于活动状态，请先取消执行。';
-  if (requirement.sessionId || requirement.startedAt || requirement.assignedAt || requirement.commitSha
+  if (requirement.activeStageRunId || requirement.sessionId || requirement.startedAt || requirement.assignedAt || requirement.commitSha
     || requirement.reviewedAt || requirement.reviewSnapshot || requirement.publication) return '已有执行、验收或源码交付记录，请归档保留。';
   if (requirements.some((item) => item.id !== requirement.id && item.dependsOn?.includes(requirement.id))) return '被其他需求作为前置依赖，请先调整依赖。';
   return '';

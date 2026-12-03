@@ -129,16 +129,20 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	}
 	summary.LastRun = requirements.NowMillis(scheduler.clock)
 	scheduler.maybeReconcile(ctx)
-	if !settings.Enabled {
-		return summary, nil
-	}
-	if strings.TrimSpace(settings.Provider) == "" || strings.TrimSpace(settings.Model) == "" {
-		summary.LastError = "调度器未配置 Provider/Model"
-		return summary, nil
-	}
+
 	snapshot, err := scheduler.service.List(ctx)
 	if err != nil {
 		return summary, err
+	}
+	for _, item := range snapshot.Requirements {
+		if item.Workflow != nil {
+			if e := scheduler.service.ReconcileStage(ctx, item.ID, settings.Enabled); e != nil {
+				summary.LastError = e.Error()
+			}
+		}
+	}
+	if !settings.Enabled {
+		return summary, nil
 	}
 	summary.Scanned = len(snapshot.Requirements)
 	byWorkspace := map[string][]requirements.Requirement{}
@@ -172,6 +176,10 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 		}
 		requirements.SortRequirements(ready)
 		for _, item := range ready {
+			if item.Workflow == nil && (settings.Provider == "" || settings.Model == "") {
+				summary.Skipped++
+				continue
+			}
 			if globalActive >= capacity {
 				summary.Skipped++
 				continue
@@ -233,6 +241,9 @@ func (scheduler *Scheduler) reconcileActive(ctx context.Context) {
 		return
 	}
 	for _, item := range snapshot.Requirements {
+		if item.Workflow != nil {
+			continue
+		}
 		legacyLoop, legacyErr := scheduler.service.NeedsLoopSettlement(ctx, item)
 		if legacyErr != nil || (!item.IsActive() && !legacyLoop) || item.Status == requirements.StatusPaused {
 			continue

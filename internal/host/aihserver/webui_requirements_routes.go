@@ -68,6 +68,7 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 			service.ApplyProgress(progressCtx, requirementID, update)
 		},
 	)
+	service.SetStageRuntime(dispatcher)
 	dispatcher.OnLoopTurnCompleted = func(requirementID, sessionID, turnID, final string, hadWork, recovery bool) (bool, func()) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		handled, revision := service.SettleLoopTurn(ctx, requirementID, sessionID, turnID, final, hadWork, recovery)

@@ -4,6 +4,7 @@ import { Button, Form, Input, Modal, Segmented, Select, Space, Tag, message } fr
 import { requirementsAPI, type Requirement, type RequirementEvent, type RequirementInterventionType, type RequirementStep } from './requirements-api';
 import styles from './requirement-execution.module.css';
 import { needsHistoricalReview } from './requirement-dependencies';
+import { STAGE_NAME } from './requirement-stage-types';
 
 const STEP_LABEL: Record<RequirementStep['status'], string> = { pending: '待执行', running: '执行中', done: '已完成', blocked: '受阻' };
 const STEP_TONE: Record<RequirementStep['status'], string> = { pending: 'default', running: 'processing', done: 'success', blocked: 'error' };
@@ -32,7 +33,11 @@ const EVENT_LABEL: Record<string, string> = {
   'turn.started': '执行轮次开始', 'turn.completed': '执行轮次完成', 'turn.failed': '执行轮次失败', 'turn.interrupted': '执行已中断',
   'interaction.requested': '等待用户输入', 'interaction.resolved': '用户输入已处理',
   'tool.started': '工具开始', 'tool.completed': '工具完成', 'tool.failed': '工具失败',
-  'plan.updated': '执行计划更新', 'step.progress': '步骤进展'
+  'plan.updated': '执行计划更新', 'step.progress': '步骤进展',
+  'stage.queued': '阶段进入队列', 'stage.started': '阶段开始', 'stage.completed': '阶段完成',
+  'stage.paused': '阶段暂停', 'stage.resumed': '阶段继续', 'stage.cancelled': '阶段取消',
+  'stage.blocked': '阶段受阻', 'stage.failed': '阶段失败', 'stage.replanned': '已重新规划',
+  'stage.observed': '原生模型观测', 'stage.resolved': '阶段配置已解析'
 };
 
 function interventionRequestId(): string {
@@ -44,7 +49,7 @@ function formatTime(value?: number): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 }
 export function canEditPlannedSteps(requirement: Requirement): boolean {
-  return !requirement.sessionId && ['idea', 'ready'].includes(requirement.status);
+  return !requirement.workflow && !requirement.sessionId && !requirement.activeStageRunId && ['idea', 'ready'].includes(requirement.status);
 }
 export function missingExecutionEvidence(requirement: Requirement): number {
   return (requirement.steps || []).filter((step) => step.status !== 'done' || !step.outputSummary?.trim()).length;
@@ -63,7 +68,7 @@ function stepDuration(step: RequirementStep): string {
   return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
 }
 function labelEvent(event: RequirementEvent): string {
-  return EVENT_LABEL[event.kind] || (event.kind.startsWith('intervention.') ? '补充与纠偏' : event.kind.startsWith('step.') ? '步骤更新' : '执行记录');
+  return EVENT_LABEL[event.kind] || (event.kind.startsWith('stage.') ? '阶段记录' : event.kind.startsWith('subagent.') ? '原生子代理事件' : event.kind.startsWith('intervention.') ? '补充与纠偏' : event.kind.startsWith('step.') ? '步骤更新' : '执行记录');
 }
 
 interface Props {
@@ -83,7 +88,7 @@ export default function RequirementExecutionDetail({ requirement, events, events
   const interventionType = Form.useWatch('type', form);
   const steps = requirement.steps || [];
   const activeIndex = executionStepIndex(requirement);
-  const canIntervene = EDITABLE_STATES.includes(requirement.status) || (Boolean(requirement.sessionId) && ['idea', 'ready'].includes(requirement.status));
+  const canIntervene = !requirement.workflow && (EDITABLE_STATES.includes(requirement.status) || (Boolean(requirement.sessionId) && ['idea', 'ready'].includes(requirement.status)));
   const stageContext = needsHistoricalReview(requirement) ? ['历史记录尚待复核', '创建后续复核需求，重新检查改动与验证证据'] : STAGE_CONTEXT[requirement.status] || ['等待执行报告', '等待执行计划'];
   const nextStep = steps.find((step) => step.status === 'pending');
   const visibleEvents = useMemo(() => events.filter((event) => {
@@ -97,6 +102,7 @@ export default function RequirementExecutionDetail({ requirement, events, events
     setInterventionOpen(true);
   }
   async function submitIntervention() {
+    if (requirement.workflow) return;
     try {
       const values = await form.validateFields();
       setSaving(true);
@@ -114,7 +120,7 @@ export default function RequirementExecutionDetail({ requirement, events, events
 
   return (
     <div className={styles.execution}>
-      <section className={styles.current}>
+      {!requirement.workflow || requirement.activeStage === 'do' ? <section className={styles.current}>
         <div className={styles.sectionHead}><h3>当前执行</h3><Space size={6}><Tag>第 {requirement.executionRevision || 1} 轮</Tag>{requirement.sessionId && requirement.workspaceKind !== 'connector' ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(requirement.sessionId)}&projectPath=${encodeURIComponent(requirement.workspacePath)}`}>在 Work 打开</Button> : null}</Space></div>
         <strong>{activeIndex >= 0 ? '步骤 ' + (activeIndex + 1) + '：' + steps[activeIndex].text : stageContext[0]}</strong>
         <p>{requirement.currentAction || requirement.progressNote || '尚无执行进展'}</p>
@@ -122,11 +128,11 @@ export default function RequirementExecutionDetail({ requirement, events, events
         {canIntervene ? <Space wrap>
           <Button icon={<EditOutlined />} onClick={() => openIntervention('clarify')}>补充说明</Button>
           <Button icon={<ReloadOutlined />} onClick={() => openIntervention(requirement.status === 'review' || requirement.status === 'completed' ? 'rework' : 'correct')}>{requirement.status === 'review' || requirement.status === 'completed' ? '退回返工' : '从指定步骤纠偏'}</Button>
-        </Space> : ['running', 'queued'].includes(requirement.status) ? <small>先暂停执行，即可补充说明或从指定步骤调整方向。</small> : null}
-      </section>
+        </Space> : requirement.workflow ? <small>补充、暂停和纠偏请使用上方当前阶段的控制。</small> : ['running', 'queued'].includes(requirement.status) ? <small>先暂停执行，即可补充说明或从指定步骤调整方向。</small> : null}
+      </section> : null}
 
       <section>
-        <div className={styles.sectionHead}><h3>执行步骤</h3><span>{steps.filter((step) => step.status === 'done').length} / {steps.length} 已完成</span></div>
+        <div className={styles.sectionHead}><h3>{requirement.workflow ? 'Do 实施步骤' : '执行步骤'}</h3><span>{steps.filter((step) => step.status === 'done').length} / {steps.length} 已完成</span></div>
         {steps.length ? <ol className={styles.steps}>{steps.map((step, index) => (
           <li key={step.id || index} data-current={index === activeIndex} data-status={step.status}>
             <div className={styles.stepHead}><span className={styles.stepNumber}>{index + 1}</span><strong>{step.text}</strong><Tag color={STEP_TONE[step.status]}>{STEP_LABEL[step.status]}</Tag></div>
@@ -159,8 +165,9 @@ export default function RequirementExecutionDetail({ requirement, events, events
         <div className={styles.sectionHead}><h3>执行时间线</h3><Segmented size="small" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[{ label: '全部', value: 'all' }, { label: '步骤', value: 'steps' }, { label: '决策', value: 'decisions' }]} /></div>
         {eventsLoading ? <p className={styles.muted}>加载中…</p> : visibleEvents.length ? <ol className={styles.timeline} tabIndex={0} aria-label="执行时间线记录">{visibleEvents.map((event) => (
           <li key={event.id}>
-            <div className={styles.eventHeading}><Tag>{labelEvent(event)}</Tag>{event.stepIndex != null && event.stepIndex >= 0 ? <Tag color="blue">步骤 {event.stepIndex + 1}</Tag> : null}{event.revision ? <Tag>第 {event.revision} 轮</Tag> : null}{event.actor ? <span>{event.actor === 'user' ? '用户' : event.actor === 'ai' ? 'AI 执行器' : event.actor === 'system' ? '系统' : event.actor}</span> : null}</div>
+            <div className={styles.eventHeading}><Tag>{labelEvent(event)}</Tag>{event.stage ? <Tag color="purple">{STAGE_NAME[event.stage] || event.stage}</Tag> : null}{event.stepIndex != null && event.stepIndex >= 0 ? <Tag color="blue">步骤 {event.stepIndex + 1}</Tag> : null}{event.revision ? <Tag>第 {event.revision} 轮</Tag> : null}{event.actor ? <span>{event.actor === 'user' ? '用户' : event.actor === 'ai' ? 'AI 执行器' : event.actor === 'system' ? '系统' : event.actor}</span> : null}</div>
             <p>{event.message || '状态已更新'}</p>
+            {event.stageRunId || event.turnId ? <details><summary>阶段与轮次来源</summary><p>{event.stageRunId ? '阶段运行：' + event.stageRunId : '阶段运行未记录'}{event.turnId ? ' · Turn：' + event.turnId : ''}</p></details> : null}
             <time>{formatTime(event.at)}</time>
           </li>
         ))}</ol> : <p className={styles.muted}>当前筛选没有记录。</p>}

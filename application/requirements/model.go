@@ -3,6 +3,7 @@
 package requirements
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -176,12 +177,17 @@ type SourcePublication struct {
 
 // Requirement 是需求卡片。
 type Requirement struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Status      string `json:"status"`
-	Priority    int    `json:"priority"`
-	Position    int    `json:"position"`
+	Workflow          *WorkflowConfig `json:"workflow,omitempty"`
+	ActiveStageRunID  string          `json:"activeStageRunId,omitempty"`
+	ActiveStage       string          `json:"activeStage,omitempty"`
+	ActiveStageStatus string          `json:"activeStageStatus,omitempty"`
+	StageRuns         []StageRun      `json:"-"`
+	ID                string          `json:"id"`
+	Title             string          `json:"title"`
+	Description       string          `json:"description"`
+	Status            string          `json:"status"`
+	Priority          int             `json:"priority"`
+	Position          int             `json:"position"`
 	// WorkspacePath 直接引用 /ui/chat（Work）里的项目/远程工作区路径。
 	WorkspacePath  string `json:"workspacePath"`
 	WorkspaceLabel string `json:"workspaceLabel"`
@@ -290,6 +296,8 @@ func (settings SchedulerSettings) Normalized() SchedulerSettings {
 
 // Event 是需求时间线事件。
 type Event struct {
+	StageRunID    string `json:"stageRunId,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
 	ID            string `json:"id"`
 	RequirementID string `json:"requirementId"`
 	Kind          string `json:"kind"`
@@ -304,22 +312,25 @@ type Event struct {
 
 // RequirementPatch 是局部更新；nil 表示不修改。
 type RequirementPatch struct {
-	Title          *string   `json:"title,omitempty"`
-	Description    *string   `json:"description,omitempty"`
-	Status         *string   `json:"status,omitempty"`
-	Priority       *int      `json:"priority,omitempty"`
-	Position       *int      `json:"position,omitempty"`
-	WorkspacePath  *string   `json:"workspacePath,omitempty"`
-	WorkspaceLabel *string   `json:"workspaceLabel,omitempty"`
-	WorkspaceKind  *string   `json:"workspaceKind,omitempty"`
-	Mode           *string   `json:"mode,omitempty"`
-	Parallel       *bool     `json:"parallel,omitempty"`
-	Steps          *[]Step   `json:"steps,omitempty"`
-	DependsOn      *[]string `json:"dependsOn,omitempty"`
+	Workflow       json.RawMessage `json:"workflow,omitempty"`
+	Title          *string         `json:"title,omitempty"`
+	Description    *string         `json:"description,omitempty"`
+	Status         *string         `json:"status,omitempty"`
+	Priority       *int            `json:"priority,omitempty"`
+	Position       *int            `json:"position,omitempty"`
+	WorkspacePath  *string         `json:"workspacePath,omitempty"`
+	WorkspaceLabel *string         `json:"workspaceLabel,omitempty"`
+	WorkspaceKind  *string         `json:"workspaceKind,omitempty"`
+	Mode           *string         `json:"mode,omitempty"`
+	Parallel       *bool           `json:"parallel,omitempty"`
+	Steps          *[]Step         `json:"steps,omitempty"`
+	DependsOn      *[]string       `json:"dependsOn,omitempty"`
 }
 
 // ProgressUpdate 是执行器回写的进度。
 type ProgressUpdate struct {
+	StageEventSeq int64
+	StageRunID    string
 	Kind          string
 	Actor         string
 	Status        string

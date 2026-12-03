@@ -214,3 +214,19 @@ func TestRendezvousObserveIPv6Token(t *testing.T) {
 		t.Fatal("IPv6 observation loop did not stop after listener close")
 	}
 }
+
+func TestRendezvousTransportSelectsLocalAddressFamily(t *testing.T) {
+	v4 := netip.MustParseAddr("192.0.2.10")
+	v6 := netip.MustParseAddr("2001:db8::10")
+	transport := RendezvousTransport{LocalIP: v4, LocalIPv6: v6}
+	if got := transport.localFor(netip.MustParseAddr("198.51.100.20")); got != v4 {
+		t.Fatalf("IPv4 candidate selected %s, want %s", got, v4)
+	}
+	if got := transport.localFor(netip.MustParseAddr("2001:db8::20")); got != v6 {
+		t.Fatalf("IPv6 candidate selected %s, want %s", got, v6)
+	}
+	if got := (RendezvousTransport{LocalIP: v4}).localFor(netip.MustParseAddr("2001:db8::20")); got.IsValid() {
+		t.Fatalf("IPv6 candidate unexpectedly selected without local IPv6 bind: %s", got)
+	}
+}
+

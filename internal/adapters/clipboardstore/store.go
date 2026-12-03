@@ -352,6 +352,10 @@ func (s *Store) ListItems(ctx context.Context, filter clipboard.ListFilter) ([]c
 		where = append(where, "last_seen_at_ms < ?")
 		args = append(args, filter.BeforeMs)
 	}
+	if cursor := filter.After; cursor != nil {
+		where = append(where, "(pinned < ? OR (pinned = ? AND (last_seen_at_ms < ? OR (last_seen_at_ms = ? AND id > ?))))")
+		args = append(args, cursor.Pinned, cursor.Pinned, cursor.LastSeenAtMs, cursor.LastSeenAtMs, cursor.ID)
+	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		pattern := "%" + escapeLike(strings.ToLower(q)) + "%"
 		where = append(where, `(LOWER(preview) LIKE ? ESCAPE '\' OR LOWER(files_json) LIKE ? ESCAPE '\')`)

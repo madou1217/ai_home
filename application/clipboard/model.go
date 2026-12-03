@@ -270,10 +270,18 @@ type IngestResult struct {
 	Deduplicated bool `json:"deduplicated"`
 }
 
+// ListCursor follows the pinned, last seen, ID ordering used by the item list.
+type ListCursor struct {
+	Pinned       bool
+	LastSeenAtMs int64
+	ID           string
+}
+
 // ListFilter filters list queries.
 type ListFilter struct {
 	Limit          int
 	BeforeMs       int64
+	After          *ListCursor
 	Kind           Kind
 	Query          string
 	IncludeDeleted bool

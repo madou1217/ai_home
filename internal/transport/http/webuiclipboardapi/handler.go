@@ -226,6 +226,16 @@ func (h *Handler) handleListItems(w http.ResponseWriter, r *http.Request) {
 		}
 		filter.BeforeMs = parsed
 	}
+	if q.Has("afterId") || q.Has("afterSeen") || q.Has("afterPinned") {
+		id := strings.TrimSpace(q.Get("afterId"))
+		seen, seenErr := strconv.ParseInt(q.Get("afterSeen"), 10, 64)
+		pinned, pinErr := strconv.ParseBool(q.Get("afterPinned"))
+		if id == "" || seenErr != nil || seen < 0 || pinErr != nil || q.Has("before") {
+			writeError(w, http.StatusBadRequest, "invalid_cursor", "剪贴板分页位置无效")
+			return
+		}
+		filter.After = &clipboard.ListCursor{ID: id, LastSeenAtMs: seen, Pinned: pinned}
+	}
 	if rawKind := strings.TrimSpace(q.Get("kind")); rawKind != "" {
 		kind, err := clipboard.ParseKind(rawKind)
 		if err != nil {

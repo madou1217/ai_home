@@ -68,6 +68,8 @@ aih ssh --clip-tmux user@host -- aih ss --all
 
 [移动端验收截图](../assets/attachment-storage-mobile.png)（独立测试数据，非生产统计）。
 
+[完整 WebUI 设置页验收截图](../assets/attachment-storage-full-settings.png)（实际 Server 上传两个附件后的统计，独立测试数据）。
+
 只读检查，不提供删除按钮；候选不等于可删除文件。结果不完整时会明确提醒。管理接口：`GET /v1/management/webui/chat/sessions/storage/attachments`。
 
 ## 粘贴失败怎么办？

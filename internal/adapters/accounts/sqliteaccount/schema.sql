@@ -239,6 +239,14 @@ CREATE TABLE IF NOT EXISTS usage_ledger (
   FOREIGN KEY (account_ref) REFERENCES accounts(account_ref) ON DELETE CASCADE
 ) STRICT;
 
+-- Correlation only; the original ledger is the sole token fact source.
+CREATE TABLE IF NOT EXISTS usage_agent_runs (
+  usage_id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL CHECK (length(run_id)=35 AND substr(run_id,1,3)='ar_' AND substr(run_id,4) NOT GLOB '*[^0-9a-f]*'),
+  client_scope TEXT NOT NULL CHECK (length(client_scope)=64 AND client_scope NOT GLOB '*[^0-9a-f]*'),
+  FOREIGN KEY (usage_id) REFERENCES usage_ledger(usage_id) ON DELETE CASCADE
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS account_tombstones (
   tombstone_key TEXT NOT NULL PRIMARY KEY
     CHECK (length(tombstone_key) BETWEEN 1 AND 256),

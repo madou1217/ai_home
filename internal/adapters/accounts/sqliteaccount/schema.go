@@ -66,6 +66,7 @@ var requiredTableColumns = map[string][]string{
 		"cache_write_input_tokens", "reasoning_tokens", "total_tokens",
 		"source_key", "quota_bucket",
 	},
+	"usage_agent_runs": {"usage_id", "run_id", "client_scope"},
 	"usage_ledger_daily": {
 		"day_ms", "account_ref", "provider_id", "model_id", "quota_bucket",
 		"calls", "input_tokens", "output_tokens", "cached_input_tokens",
@@ -199,6 +200,7 @@ var requiredIndexNames = []string{
 	"idx_account_outcomes_bucket",
 	"idx_account_runtime_state_cooldown",
 	"idx_usage_ledger_time",
+	"idx_usage_agent_runs_id",
 	"idx_usage_ledger_provider_model_time",
 	"idx_usage_ledger_account_time",
 	"idx_usage_ledger_source_key",

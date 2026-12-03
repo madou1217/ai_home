@@ -141,3 +141,5 @@ CREATE INDEX IF NOT EXISTS idx_client_key_attempt_hour_account
   ON client_key_attempt_hour(account_ref, hour_ms);
 CREATE INDEX IF NOT EXISTS idx_client_key_attempt_hour_model
   ON client_key_attempt_hour(provider_id, model_id, hour_ms);
+
+CREATE INDEX IF NOT EXISTS idx_usage_agent_runs_id ON usage_agent_runs(run_id,client_scope,usage_id);

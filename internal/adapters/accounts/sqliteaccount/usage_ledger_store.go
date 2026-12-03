@@ -64,6 +64,15 @@ func (store *Store) appendUsageRecord(
 	if err != nil {
 		return fmt.Errorf("写入 token 用量事实失败: %w", err)
 	}
+	if run := record.AgentRun(); run.IsValid() {
+		id, err := result.LastInsertId()
+		if err != nil || id <= 0 {
+			return errors.New("usage_agent_run_identity_invalid")
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_agent_runs(usage_id,run_id,client_scope) VALUES(?,?,?)`, id, run.ID, run.Scope); err != nil {
+			return fmt.Errorf("usage_agent_run_write: %w", err)
+		}
+	}
 	if project != nil {
 		id, err := result.LastInsertId()
 		if err != nil || id <= 0 {

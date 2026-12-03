@@ -61,11 +61,22 @@ func validHex(s string, n int) bool {
 }
 func validCounter(v uint64) bool { return v > 0 && v <= 1<<62 }
 
-func (h Header) Validate(now time.Time) error {
+// ValidateStructure checks the immutable wire fields only. It does not
+// establish freshness, authentication or the original lifetime of a record.
+// All live envelope callers must still use Validate(now).
+func (h Header) ValidateStructure() error {
 	if h.Version != Version || !validHex(h.ID, 16) || !validHex(h.ExchangeID, 16) ||
 		!network.ValidNodeID(h.Sender) || !network.ValidNodeID(h.Recipient) || h.Sender == h.Recipient ||
-		!validCounter(h.SenderEpoch) || !validCounter(h.RecipientEpoch) || !validCounter(h.SenderGeneration) || !validCounter(h.RecipientGeneration) ||
-		h.ExpiresAt <= now.Unix() || h.ExpiresAt > now.Add(MaxLifetime).Unix() {
+		!validCounter(h.SenderEpoch) || !validCounter(h.RecipientEpoch) || !validCounter(h.SenderGeneration) || !validCounter(h.RecipientGeneration) {
+		return ErrEnvelope
+	}
+	return nil
+}
+func (h Header) Validate(now time.Time) error {
+	if err := h.ValidateStructure(); err != nil {
+		return err
+	}
+	if h.ExpiresAt <= now.Unix() || h.ExpiresAt > now.Add(MaxLifetime).Unix() {
 		return ErrEnvelope
 	}
 	return nil

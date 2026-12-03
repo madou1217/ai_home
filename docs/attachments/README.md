@@ -86,6 +86,18 @@ AIH Server 的 `gemini-2.5-flash` 已实际识别出橙、蓝、红、黄，顺�
 
 Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正确。非交互式验证使用 `aih gemini --model gemini-2.5-flash --output-format json --prompt "@图片.png 请按顺序识别颜色"`；这不代表交互式粘贴发送已完成实际推理验收。
 
+## 9. 为什么图片任务会消耗很多 Token？
+
+![Gemini CLI 多轮上下文开销](../assets/attachment-context-cost.svg)
+
+一次 CLI 调用不等于一次模型请求。实际四色图测试产生 12 条同模型用量记录，累计 113,134 Token；本地协议诊断也证实，`@file` 可经文件读取工具再次发送上下文。简单识图优先使用支持视觉的模型直接请求；需要编程、读文件和工具协作时再使用完整 CLI。不要按图片大小估算整个 Agent 的成本。
+
+## 10. 如何查询一次 Gemini CLI 启动的用量？
+
+![Agent Run 用量归因流程](../assets/attachment-agent-run.svg)
+
+新版 Gemini 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新。WebUI 打开「模型用量统计 → Agent Run」，粘贴完整 ID 并点击查询即可；桌面和移动端入口一致。相同 ID 的不同客户端归属分别展示。切换 Server 后重新查询。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

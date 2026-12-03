@@ -23,17 +23,20 @@ import (
 )
 
 type Store struct {
-	root           string
-	witness        *witnessOwner
-	mailbox        *identityWriter
-	db             *identityWriter
-	readers        *sql.DB
-	lease          *os.File
-	mu             sync.Mutex
-	manager        bool
-	residentMu     sync.Mutex
-	residentActive int64
-	closed         bool
+	root              string
+	witness           *witnessOwner
+	mailbox           *identityWriter
+	db                *identityWriter
+	readers           *sql.DB
+	lease             *os.File
+	mu                sync.Mutex
+	manager           bool
+	managerEverOwned  bool
+	maintenanceUnsafe bool
+	residentMu        sync.Mutex
+	residentActive    int64
+	closed            bool
+	closeErr          error
 }
 
 const schema = `
@@ -108,6 +111,15 @@ CREATE TABLE IF NOT EXISTS clipboard_inbox_dispositions (
  digest BLOB NOT NULL CHECK(length(digest)=32),
  approval BLOB NOT NULL,
  retired_at INTEGER NOT NULL,
+ PRIMARY KEY(issuer,cursor)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS clipboard_inbox_disposition_archive (
+ issuer TEXT NOT NULL,
+ cursor INTEGER NOT NULL CHECK(cursor>0),
+ digest BLOB NOT NULL CHECK(length(digest)=32),
+ approval BLOB NOT NULL,
+ retired_at INTEGER NOT NULL,
+ archived_at INTEGER NOT NULL CHECK(archived_at>=retired_at),
  PRIMARY KEY(issuer,cursor)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS clipboard_inbox_receipts (
@@ -352,10 +364,11 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 func (s *Store) AcquireManager() (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.manager {
-		return nil, errors.New("network identity manager already owned or closed")
+	if s.closed || s.manager || s.maintenanceUnsafe {
+		return nil, errors.New("network identity manager already owned, closed or maintenance outcome uncertain")
 	}
 	s.manager = true
+	s.managerEverOwned = true
 	var once sync.Once
 	return func() { once.Do(func() { s.mu.Lock(); s.manager = false; s.mu.Unlock() }) }, nil
 }
@@ -407,7 +420,7 @@ func (s *Store) close(aborted bool) error {
 		return errors.New("close network manager before identity store")
 	}
 	if s.closed {
-		return nil
+		return s.closeErr
 	}
 	s.closed = true
 	if w := s.db.runtime; w != nil {
@@ -418,6 +431,9 @@ func (s *Store) close(aborted bool) error {
 	e := s.readers.Close()
 	latest, writeCloseErr := s.db.close(s.mailbox)
 	e = errors.Join(e, writeCloseErr)
+	if s.maintenanceUnsafe {
+		e = errors.Join(e, wire.ErrBackupWitnessRunning)
+	}
 	if s.witness != nil {
 		if e == nil {
 			if aborted {
@@ -430,7 +446,8 @@ func (s *Store) close(aborted bool) error {
 		}
 		e = errors.Join(e, s.witness.close())
 	}
-	return errors.Join(e, s.lease.Close())
+	s.closeErr = errors.Join(e, s.lease.Close())
+	return s.closeErr
 }
 
 // Identity creates one key transactionally, never silently replacing a corrupt key.

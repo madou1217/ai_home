@@ -85,3 +85,8 @@ aih network clipboard-e2ee capacity-prune-expired
 操作见 [新手指南](../remote/clipboard-e2ee-guide.md#6-自动拒绝旧数据库实验门禁)。独立保管 `AIH_NETWORK_WITNESS_DIR` 启动配置与外部私有见证目录；目录路径不同并不证明独立故障域。一次性 witness-init 使用可信离线digest，创建 sibling policy 和外部 witness.db；不允许覆盖既有登记。Store.Open 在排他租约下校验clean精确指纹，外部SQLite FULL事务先写running，再打开本机数据库；正常释放全部store连接后，在同一租约内更新指纹和clean。失败不自动重建见证。强制配置缺失policy/路径不符拒绝，不回退旧无保护模式；未登记且未指定配置的旧安装仍允许原行为。
 
 witness-status只显示离线记录，不代表实际数据库已通过比对。running状态禁止自动恢复，不能删除policy、重建见证或重新登记绕过。保护范围限同一安装路径、遵守租约的进程和独立保留且未回退的配置/见证；不保护共同回退、同权限恶意写入、挂载别名迁移、整机断电或所有文件系统的持久性。Windows未承诺目录项断电持久化；每个数据库精确hash仍有1GiB上限。没有自动灾难恢复或安全历史归档，生产发布门禁保留。
+
+
+#### 收件处置归档（实验、离线）
+
+使用独立见证的安装，先停止全部 owner，再用 `disposition-archive-status` 查询和 `disposition-archive` 显式分批移动已退役历史审批。每批最多256条；独立归档容量每 issuer 16,384、全安装262,144，有限、非自动删除。原审批及摘要逐字节保留在 identity.db，同事务复制并核验后移出活跃表，cursor、回执和交换历史不改。候选仅为年龄/游标匹配，未过期有效审批延期、满额 issuer 保留；容量不足、历史冲突或校验失败拒绝；仅明确业务错误且确认回滚可 clean，意外SQL/事务/见证异常保留阻断。CLI 关闭见证成功才报告移动结果。离线维护无运行期恢复保证，不承诺物理缩容或其他 metadata 类型的轮换。参见[使用指南](../remote/clipboard-e2ee-guide.md#10-安全释放历史收件处置容量离线实验功能)。

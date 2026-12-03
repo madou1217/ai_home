@@ -43,6 +43,7 @@ import UsageKpiRow from '@/features/model-usage/UsageKpiRow';
 import UsageFilterToolbar from '@/features/model-usage/UsageFilterToolbar';
 import UsageEmptyState from '@/features/model-usage/UsageEmptyState';
 import RequestDetailsSection from '@/features/model-usage/RequestDetailsSection';
+import AgentRunUsage from '@/features/model-usage/AgentRunUsage';
 import UsageBreakdownDrawer, {
   type UsageBreakdownTarget
 } from '@/features/model-usage/UsageBreakdownDrawer';
@@ -965,6 +966,10 @@ export default function ModelUsage() {
           </>
         )}
       </div>
+
+      <SectionCard title="Agent Run" className="usage-results-card">
+        <AgentRunUsage />
+      </SectionCard>
 
       <RequestDetailsSection
         usage={requestUsage}

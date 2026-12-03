@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="310" viewBox="0 0 960 310" role="img" aria-labelledby="title desc">
+<title id="title">一次 CLI 调用不等于一次模型请求</title><desc id="desc">真实用量账本有十二条记录。独立的本地诊断证明文件读取工具会导致上下文重复发送。两组数据不是同一次请求。</desc>
+<rect width="960" height="310" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="40" font-size="22" font-weight="700">一次 CLI 调用，不等于一次模型请求</text>
+<rect x="30" y="62" width="900" height="66" rx="10" fill="#fff" stroke="#d4deea"/>
+<text x="50" y="90" font-size="17" font-weight="600">真实测试用量</text>
+<text x="50" y="111" font-size="13" fill="#526175">1 次 CLI 调用 · 同模型 12 条用量记录 · 输入 111,697 · 总计 113,134 Token</text>
+<text x="30" y="157" font-size="15" font-weight="600">独立本地诊断（没有真实推理费用）</text>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="175" width="264" height="76" rx="10"/><rect x="348" y="175" width="264" height="76" rx="10"/><rect x="666" y="175" width="264" height="76" rx="10"/></g>
+<path d="M294 213h54m-8-7 8 7-8 7M612 213h54m-8-7 8 7-8 7" fill="none" stroke="#8294aa" stroke-width="2"/>
+<g font-size="16" font-weight="600"><text x="49" y="203">首轮：系统提示 + 工具</text><text x="367" y="203">工具读取测试图片</text><text x="685" y="203">下一轮：重复上下文</text></g>
+<g font-size="13" fill="#526175"><text x="49" y="229">文件引用，尚无图片字节</text><text x="367" y="229">附带图片及工具结果</text><text x="685" y="229">再次发送系统提示与工具</text><text x="30" y="284">简单识图优先直接使用视觉模型；编程任务保留完整 CLI 能力。字节数不是 Token 数。</text></g>
+</g></svg>

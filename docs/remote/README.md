@@ -15,7 +15,7 @@ AIH 这部分功能解决三件事：
 | 连接 Windows、Linux、Mac 或 WSL 主机 | SSH 开发机 | 已通过指定真机组合 |
 | 让 AWS 上的 Agent 操作 Mac 项目 | Remote Workspace | 核心链路已通过，完整产品验收未完成 |
 | 借用另一台机器的网络出口 | 代理借用 | 指定 SSH 拓扑已通过 |
-| 两台设备不经中继直接传数据 | P2P | 独立 UDP 探针通过；AIH 原生公网 P2P 未闭环 |
+| 两台设备不经中继直接传数据 | P2P | 独立 IPv4 UDP 探针通过；AIH 原生公网 IPv4 双机 P2P 待验；公网 IPv6 双机直连为可选项 |
 | 跨设备加密剪贴板 | Network Fabric / Clipboard | 三台物理设备的数据面已验；生产运维仍未闭环 |
 
 ## 快速开始
@@ -24,7 +24,7 @@ AIH 这部分功能解决三件事：
 - [普通用户使用指南](./user-guide.md)：按步骤连接 SSH、共享工作目录、检查状态和撤销授权。
 - [原始需求核对与完成情况](./requirements-audit-2026-12-03.md)：以最初目标为准，查看完成项和遗留项。
 - [98 项实施子项索引](./implementation-checklist.md)：保留全部历史编号，映射原始需求。
-- [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。
+- [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。\n- [双栈 Rendezvous 验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)：Mac mini M4 与 AWS Linux ARM64 的真实测试结果。
 - [文档维护流程](./documentation-process.md)：以后每次开发、测试、合并必须怎样更新文档。
 
 ## 看图理解

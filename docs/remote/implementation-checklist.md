@@ -67,8 +67,8 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | native watch、journal 实测；跨机 inotify/FSEvents/ReadDirectoryChangesW、溢出/rename顺序及重扫 |
-| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；PR #17 三类传输错误恢复在 AWS ARM64 原生复验 PASS、go vet PASS；异常退休、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #17 读句柄重绑回归通过；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
+| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |

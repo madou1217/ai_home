@@ -12,14 +12,14 @@ const CLIPS: &str = "/v1/management/webui/clipboard/items";
 const TRANSLATION: &str = "/v1/management/webui/translation";
 const MAX_BLOB: usize = 32 * 1024 * 1024;
 
-struct LocalService {
+pub(crate) struct LocalService {
     http: Client,
     origin: Url,
     key: String,
 }
 
 impl LocalService {
-    fn new(window: &WebviewWindow) -> Result<Self, String> {
+    pub(crate) fn new(window: &WebviewWindow) -> Result<Self, String> {
         let mut config = Value::Null;
         let home = window
             .app_handle()
@@ -76,7 +76,11 @@ impl LocalService {
         Ok(Self { http, origin, key })
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    pub(crate) fn origin(&self) -> &Url {
+        &self.origin
+    }
+
+    pub(crate) fn request(&self, method: Method, path: &str) -> RequestBuilder {
         let mut url = self.origin.clone();
         url.set_path(path);
         self.http.request(method, url).bearer_auth(&self.key)
@@ -107,7 +111,7 @@ async fn send(request: RequestBuilder) -> Result<Response, String> {
     Ok(response)
 }
 
-async fn bounded_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn bounded_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "AIH 响应中断")? {
         if chunk.len() > max - bytes.len() {
@@ -118,7 +122,7 @@ async fn bounded_bytes(mut response: Response, max: usize) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
-async fn read_json(request: RequestBuilder) -> Result<Value, String> {
+pub(crate) async fn read_json(request: RequestBuilder) -> Result<Value, String> {
     let bytes = bounded_bytes(send(request).await?, MAX_BLOB).await?;
     serde_json::from_slice(&bytes).map_err(|_| "AIH 服务未返回有效 JSON".into())
 }

@@ -491,6 +491,9 @@ func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.
 		return e
 	}
 	if sess == nil {
+		if r.TurnID != "" || r.NativeThreadID != "" || len(r.Subagents) != 0 {
+			return fmt.Errorf("%w: 缺少已有原生轮次的会话，无法确认静止", requirements.ErrConflict)
+		}
 		return nil
 	}
 	if sess.ActiveTurn != nil || sess.State != "idle" && sess.State != "closed" {
@@ -501,15 +504,21 @@ func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.
 		return e
 	}
 	if cmd == nil {
+		if r.TurnID != "" || r.NativeThreadID != "" || len(r.Subagents) != 0 {
+			return fmt.Errorf("%w: 已有原生轮次缺少对应命令", requirements.ErrConflict)
+		}
 		return nil
 	}
 	if cmd.SessionID != sid {
 		return fmt.Errorf("%w: 原生命令绑定不一致", requirements.ErrConflict)
 	}
-	if cmd.Status == "failed" {
+	turn := str(cmd.Result["turnId"])
+	if cmd.Status == "failed" && turn == "" && r.TurnID == "" && r.NativeThreadID == "" && len(r.Subagents) == 0 {
 		return nil
 	}
-	turn := str(cmd.Result["turnId"])
+	if r.TurnID != "" && r.TurnID != turn {
+		return fmt.Errorf("%w: 静止检查的原生轮次不匹配", requirements.ErrConflict)
+	}
 	if turn == "" {
 		return fmt.Errorf("%w: 原生命令结果待确认", requirements.ErrConflict)
 	}

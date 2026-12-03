@@ -9,11 +9,12 @@ import (
 )
 
 type StageControlInput struct {
-	Workflow         *WorkflowConfig `json:"workflow,omitempty"`
-	TargetStepIndex  *int            `json:"targetStepIndex,omitempty"`
-	ExpectedRevision int             `json:"expectedRevision"`
-	Instruction      string          `json:"instruction,omitempty"`
-	RequestID        string          `json:"requestId,omitempty"`
+	Workflow            *WorkflowConfig `json:"workflow,omitempty"`
+	TargetStepIndex     *int            `json:"targetStepIndex,omitempty"`
+	ExpectedRevision    int             `json:"expectedRevision"`
+	ExpectedSnapshotSHA string          `json:"expectedSnapshotSha,omitempty"`
+	Instruction         string          `json:"instruction,omitempty"`
+	RequestID           string          `json:"requestId,omitempty"`
 }
 
 func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in StageControlInput) (Requirement, StageRun, error) {
@@ -153,14 +154,13 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		err = s.saveStage(ctx, &item, r, "replan", "已保存用户指导，下一修订已排队重新规划")
 		s.submitMu.Unlock()
 		return item, old, err
-	case "resume":
-		if len([]rune(in.Instruction)) > 8000 {
-			return fail("补充指导过长")
-		}
-		if r.Status != "paused" || r.ControlIntent != "" || r.SessionID == "" {
-			return fail("仅可继续已确认暂停的原生会话")
+	case "resume", "retry-review":
+		if err = validateStageRestart(item, r, action, in); err != nil {
+			s.submitMu.Unlock()
+			return item, *r, err
 		}
 		old := *r
+		previousUpdate := item.UpdatedAt
 		s.submitMu.Unlock()
 		if err = s.stageRuntime.VerifyStageStopped(ctx, old); err != nil {
 			return item, old, err
@@ -181,9 +181,13 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			return item, old, err
 		}
 		r = item.activeRun()
-		if r == nil || r.ID != old.ID || r.Status != "paused" || r.Revision != item.ExecutionRevision || r.ControlIntent != "" {
+		if r == nil || r.ID != old.ID || r.Revision != in.ExpectedRevision || r.Revision != item.ExecutionRevision || item.Status == StatusDone || item.Status == StatusArchived || (action == "retry-review" && item.UpdatedAt != previousUpdate) {
 			s.submitMu.Unlock()
 			return item, old, fmt.Errorf("%w: 阶段已变化", ErrConflict)
+		}
+		if err = validateStageRestart(item, r, action, in); err != nil {
+			s.submitMu.Unlock()
+			return item, old, err
 		}
 		settings, e := s.store.GetSchedulerSettings(ctx)
 		if e == nil {
@@ -193,7 +197,12 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 			s.submitMu.Unlock()
 			return item, *r, e
 		}
-		next := StageRun{ID: s.newID("stage"), Stage: r.Stage, Revision: r.Revision, Requested: r.Requested, CandidateSHA: r.CandidateSHA, ParentRunID: r.ID, Attempt: r.Attempt + 1, Generation: r.Generation + 1, Instruction: strings.TrimSpace(in.Instruction), Status: "queued", CreatedAt: s.Now(), SessionID: r.SessionID, Cursor: r.Cursor}
+		next := StageRun{ID: s.newID("stage"), Stage: r.Stage, Revision: r.Revision, Requested: r.Requested, CandidateSHA: r.CandidateSHA, ParentRunID: r.ID, Attempt: r.Attempt + 1, Generation: r.Generation + 1, Instruction: strings.TrimSpace(in.Instruction), Status: "queued", CreatedAt: s.Now()}
+		note := "为同一固定候选创建新的独立审核"
+		if action == "resume" {
+			next.SessionID, next.Cursor = r.SessionID, r.Cursor
+			note = "准备在原会话继续"
+		}
 		next.InputBoundarySHA, next.InputBoundaryParent = sha, parent
 		if old.Stage == "review" {
 			next.BoundarySHA, next.BoundaryParent = sha, parent
@@ -206,7 +215,7 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		record(r, next.ID)
 		item.StageRuns = append(item.StageRuns, next)
 		item.Status = StatusQueued
-		e = s.saveStage(ctx, &item, &item.StageRuns[len(item.StageRuns)-1], "resume", "准备在原会话继续")
+		e = s.saveStage(ctx, &item, &item.StageRuns[len(item.StageRuns)-1], action, note)
 		s.submitMu.Unlock()
 		if e != nil {
 			return item, next, e
@@ -281,4 +290,28 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 	default:
 		return fail("未知阶段操作")
 	}
+}
+
+func validateStageRestart(item Requirement, run *StageRun, action string, in StageControlInput) error {
+	if action == "resume" {
+		if len([]rune(in.Instruction)) > 8000 {
+			return fmt.Errorf("%w: 补充指导过长", ErrConflict)
+		}
+		if run.Status != "paused" || run.ControlIntent != "" || run.SessionID == "" {
+			return fmt.Errorf("%w: 仅可继续已确认暂停的原生会话", ErrConflict)
+		}
+		return nil
+	}
+
+	if in.ExpectedSnapshotSHA == "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil {
+		return fmt.Errorf("%w: 重试审核需指定原候选 SHA，不能变更执行指导、阶段配置或步骤", ErrInvalid)
+	}
+	if item.Workflow == nil || item.Status != StatusBlocked || run.Stage != "review" || (run.Status != "failed" && run.Status != "blocked") || run.ControlIntent != "" {
+		return fmt.Errorf("%w: 仅可重试已受阻或失败的独立审核", ErrConflict)
+	}
+	snapshot := item.ReviewSnapshot
+	if snapshot == nil || snapshot.Revision != in.ExpectedRevision || snapshot.CommitSHA != in.ExpectedSnapshotSHA || run.CandidateSHA != snapshot.CommitSHA {
+		return fmt.Errorf("%w: 固定审核候选或修订已变化", ErrConflict)
+	}
+	return executionEvidence(item)
 }

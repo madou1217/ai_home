@@ -138,12 +138,23 @@ func (scheduler *Scheduler) RunOnce(ctx context.Context) (summary requirements.D
 	if err != nil {
 		return summary, err
 	}
+	reconciledStages := false
 	for _, item := range snapshot.Requirements {
 		if item.Workflow != nil {
+			reconciledStages = true
 			if e := scheduler.service.ReconcileStage(ctx, item.ID, settings.Enabled); e != nil {
 				summary.LastError = e.Error()
 			}
 		}
+	}
+	// Reconciliation can finish a Plan or start a Review. Rank ready work and
+	// count occupied slots from the state those transitions actually saved.
+	if reconciledStages && settings.Enabled {
+		snapshot, err = scheduler.service.List(ctx)
+		if err != nil {
+			return summary, err
+		}
+		settings = snapshot.Settings
 	}
 	if !settings.Enabled {
 		return summary, nil

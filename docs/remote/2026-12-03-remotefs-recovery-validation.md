@@ -41,9 +41,29 @@ flowchart TD
 
 最新日志（Mac mini 独立 worktree）：`.test-artifacts/recovery-20261203/aws-lease-revalidation.log`，SHA-256 `54ee5c788dd00ec3610946958bd953099bd31e44419e1e2437d5ee8f3cf673db`。
 
+
+## 实体 Linux 内核 FUSE 验收（2026-12-03）
+
+- 设备：实体 MacBookPro12,1，Ubuntu 26.04.1 LTS，Linux 7.0.0-28-generic x86_64；/dev/fuse 存在，fusermount3 可用。
+- 使用已保存且已验证 host key 的 AIH SSH 连接传输并执行 Linux AMD64 测试二进制；没有复制 SSH 私钥。
+- 完整 remotefsmount 测试包在实体 MacBook 上执行，所有测试通过，包括 opt-in 的真实内核 FUSE 挂载测试。
+- FUSE 测试实际经过目录读取、lookup、open、fstat、分段 positional read、release；读取内容一致；写入被内核拒绝并返回 EROFS。
+- **范围边界：** FUSE 测试使用内存 fake Client，验证 Linux 内核与 FUSE 适配层，不是 AWS ↔ MacBook 的真实 Workspace Connector 数据面验收。当前生产 Mount 仍为只读；MountExperimentalWritable 是实验入口，未注册为生产挂载路径。
+
+复现命令（Linux 主机）：
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o remotefsmount.test ./internal/adapters/remotefsmount
+AIH_TEST_FUSE_MOUNT=1 ./remotefsmount.test -test.v
+```
+
+- 测试二进制 SHA-256：310f4e4bfdcc320da47ab4d22dfce29871afedf428f6f2a83ba766552bc84ff6
+- 实体 MacBook 完整测试日志 SHA-256：a6970fdfba65d0f05d5008970fad3c0ce1257208d808f6648c9dd468827eec4c
+
 ## 尚未通过的验收
 
-- 物理设备之间的活跃 FUSE 文件句柄在断线/恢复期间继续读取。
+- AWS ↔ 实体 MacBook 的真实 Workspace Connector/FUSE 数据面，以及活跃 FUSE 文件句柄在断线/恢复期间继续读取。
+- 生产可写 FUSE 挂载尚未启用；实验写平面尚需安全审查、生产授权和真实写入验收。
 - 断线期间关闭租约、远端退休确认和不确定写入恢复的真实故障注入。
 - Hub 重启、掉电、Windows/WSL2 权威端及长时间稳定性。
 

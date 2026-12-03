@@ -62,6 +62,12 @@ RTT 每方向 20 个样本：
 3. MacBook 只有 IPv6 link-local 地址，没有 IPv6 默认路由；IPv6 Socket 返回 `Network is unreachable`。
 4. Mac mini 有 IPv6 默认路由并可访问 IPv6 STUN；两端 IPv6 P2P 因 MacBook 网络条件不足未能测试。
 
+## 后续代码防误路由修复（2026-12-03）
+
+- AIH Rendezvous 现在拒绝 `198.18.0.0/15` 代理 Fake-IP，并在 `path-add-rendezvous` 登记阶段给出明确错误。
+- 这是 fail-closed 保护，不是 DNS 代理绕过或完整 Fake-IP 识别；目前仍要求使用已验证的物理数值 IP。
+- 该修复已在 Mac mini M4 单测/race/vet 通过，并完成 Linux AMD64/ARM64 交叉构建与 vet；最新版本的 Linux 实体执行和 AIH 原生双机 QUIC 仍待验。
+
 ## 对 AIH 项目的意义
 
 | 能力 | 本次结论 |
@@ -69,12 +75,12 @@ RTT 每方向 20 个样本：
 | 设备间 IPv4 UDP 直连 | 通过，限本次两台设备和网络 |
 | AIH 自研 Rendezvous | 未通过公网双机验收 |
 | AIH 原生 QUIC P2P | 未通过公网双机验收 |
-| IPv6 双机直连 | 外部网络条件阻塞 |
+| IPv6 双机直连 | 未测试；可选增强，不阻塞闭环 |
 | CGNAT / 对称 NAT / 双重 NAT | 未测试 |
 | Relay 自动回退与恢复直连 | 未测试 |
 | 长时间吞吐与稳定性 | 未测试 |
 
-AIH 当前 Rendezvous 源码仍有 IPv4-only socket 和候选地址编码限制。后续应先实现双栈协议和可信候选交换，再用同样两台物理设备完成 AIH 原生 QUIC 直连验收。
+本次独立 UDP 探针证明两台设备在当时网络条件下可双向 IPv4 UDP 直连，但不是 AIH 原生链路。后续双栈 Rendezvous 已在独立分支实现，并在 Mac mini M4 与 AWS Linux ARM64 完成自动化测试；AIH 原生公网 IPv4 双机 QUIC 验收仍需真实协调器。公网 IPv6 双机直连由用户确认不强求，不阻塞闭环。
 
 ## 原始日志
 
@@ -88,3 +94,29 @@ AIH 当前 Rendezvous 源码仍有 IPv4-only socket 和候选地址编码限制�
 - `route-dns-ipv6.log`
 
 日志没有提交公网 IP、认证 token 或设备凭据。此文档只保存必要的脱敏测试结论。
+
+## 后续工程实现：双栈 Rendezvous（实现与本地验收已完成）
+
+![AIH 双栈 Rendezvous 与设备直连流程](../assets/network-rendezvous-dual-stack.svg)
+
+在独立分支 `feat/networkfabric-dualstack-rendezvous-20261203` 中开始实现 AIH 原生双栈：
+
+- Rendezvous TCP/UDP 控制与观测 socket 按地址族分别绑定；可同时配置 IPv4 与 IPv6 监听。
+- IPv4 保留现有 12-byte v1 地址帧，兼容已有 IPv4 客户端。
+- IPv6 使用 48-byte v2 帧：4-byte `0.0.0.0` 无效 IPv4 sentinel、`AIHR` magic、版本/地址族/地址长度及两个 16-byte 地址/端口；旧 IPv4 解码器会因 sentinel 被拒绝，且不牺牲任何有效 IPv4 地址。
+- 参与配对的两端必须使用相同地址族；跨 IPv4/IPv6 端点直接拒绝，不做伪转换。
+- 保留原有节点授权、服务授权、同 socket 打洞、QUIC TLS 身份验证及路径证据要求。
+
+服务端双栈配置（均为显式 opt-in）：
+
+```text
+AIH_NETWORK_FABRIC_P2P_ENABLED=1
+AIH_NETWORK_FABRIC_P2P_BIND_IP=<本机 IPv4>
+AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN=<IPv4>:<port>
+AIH_NETWORK_FABRIC_P2P_BIND_IPV6=<本机 IPv6>
+AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6=[<IPv6>]:<port>
+```
+
+IPv6 只接受本机实际拥有的非 link-local 地址；不得把 `fe80::/10` 当作公网候选。没有 IPv6 地址时不配置 IPv6 监听。
+
+**本地自动化验收：通过。** Mac mini M4（Darwin/arm64）通过两个目标 Go 包测试、race 与 vet；AWS Linux ARM64 实际执行交叉编译测试二进制，两个包均 PASS。详见[双栈验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)。公网 IPv6 双机直连为可选项；不修改 Book 的 netplan、路由器 RA 或上游网络。AIH 原生公网 IPv4 双机链路仍待验。

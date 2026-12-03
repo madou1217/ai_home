@@ -325,6 +325,9 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 	if err = migrateClipboardOutboxRevision(ctx, db); err != nil {
 		return nil, err
 	}
+	if err = migrateClipboardOutboxArchive(ctx, db); err != nil {
+		return nil, err
+	}
 	// A bounded read-only pool avoids head-of-line blocking behind a
 	// writer waiting for SQLite's reserved lock. Keep the existing journal
 	// and durability policy; exclusive SQLite locks may still block readers.

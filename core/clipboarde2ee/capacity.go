@@ -110,3 +110,21 @@ type ReceiptArchiveResult struct {
 	Moved  int64                `json:"moved"`
 	Status ReceiptArchiveStatus `json:"status"`
 }
+
+// OutboxArchiveStatus counts active and archived rows of the same permanent
+// issuer/message terminal receipt namespace. No message IDs or digests are returned.
+type OutboxArchiveStatus struct {
+	Total              int64 `json:"total"`
+	Active             int64 `json:"active"`
+	Archived           int64 `json:"archived"`
+	Candidates         int64 `json:"candidates"`
+	ArchivePeakIssuer  int64 `json:"archivePeakIssuer"`
+	ArchiveLimit       int64 `json:"archiveLimit"`
+	ArchiveIssuerLimit int64 `json:"archiveIssuerLimit"`
+	BatchLimit         int64 `json:"batchLimit"`
+	PayloadBytes       int64 `json:"payloadBytes"`
+}
+type OutboxArchiveResult struct {
+	Moved  int64               `json:"moved"`
+	Status OutboxArchiveStatus `json:"status"`
+}

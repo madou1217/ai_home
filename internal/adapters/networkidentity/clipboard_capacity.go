@@ -43,8 +43,8 @@ func (s *Store) ClipboardCapacity(ctx context.Context) (result wire.CapacitySnap
 		name, query string
 		limit       int64
 	}{
-		{"outbox.records", "SELECT count(*) FROM clipboard_outbox", outboxRows},
-		{"outbox.peakIssuerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_outbox GROUP BY issuer)", outboxIssuerRows},
+		{"outbox.records", "SELECT count(*) FROM clipboard_outbox WHERE archived=0", outboxRows},
+		{"outbox.peakIssuerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_outbox WHERE archived=0 GROUP BY issuer)", outboxIssuerRows},
 		{"outbox.bytes", "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox", outboxBytes},
 		{"outbox.peakIssuerBytes", "SELECT coalesce(max(n),0) FROM (SELECT sum(length(envelope)) n FROM clipboard_outbox GROUP BY issuer)", outboxIssuerBytes},
 		{"inbox.records", "SELECT count(*) FROM clipboard_inbox_receipts WHERE archived=0", inboxReceiptsTotal},
@@ -109,7 +109,7 @@ func (s *Store) ClipboardIssuerCapacity(ctx context.Context, issuer network.Node
 		name, query string
 		limit       int64
 	}{
-		{"outbox.issuerRecords", "SELECT count(*) FROM clipboard_outbox WHERE issuer=?", outboxIssuerRows},
+		{"outbox.issuerRecords", "SELECT count(*) FROM clipboard_outbox WHERE issuer=? AND archived=0", outboxIssuerRows},
 		{"outbox.issuerBytes", "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE issuer=?", outboxIssuerBytes},
 		{"dispositions.issuerRecords", "SELECT count(*) FROM clipboard_inbox_dispositions WHERE issuer=?", inboxDispositionsPerIssuer},
 	} {

@@ -95,8 +95,8 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 		args         []any
 		count, limit int64
 	}{
-		{"SELECT count(*),coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE issuer=?", []any{issuer}, outboxIssuerRows, outboxIssuerBytes},
-		{"SELECT count(*),coalesce(sum(length(envelope)),0) FROM clipboard_outbox", nil, outboxRows, outboxBytes},
+		{"SELECT coalesce(sum(CASE WHEN archived=0 THEN 1 ELSE 0 END),0),coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE issuer=?", []any{issuer}, outboxIssuerRows, outboxIssuerBytes},
+		{"SELECT coalesce(sum(CASE WHEN archived=0 THEN 1 ELSE 0 END),0),coalesce(sum(length(envelope)),0) FROM clipboard_outbox", nil, outboxRows, outboxBytes},
 	} {
 		var n, b int64
 		if err = tx.QueryRowContext(ctx, q.query, q.args...).Scan(&n, &b); err != nil {

@@ -105,3 +105,8 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### Inbox Receipts 永久去重逻辑归档（实验、离线）
 
 `receipt-archive-status` / `receipt-archive` 复用独立见证离线维护门禁。原表增加默认0的archived分类及活跃部分索引，CHECK要求已归档密文NULL；原sender/message_id、digest、expiry、issuer cursor、全量去重查询不变。仅分类已经清除密文的回执；按sender余量最多256条，归档16384/sender、262144/安装。活跃行数准入/统计过滤archived=0，字节计数始终覆盖全部密文；旧版仍读全部永久回执，可能触发旧容量限制。不能用于恢复密文、物理缩容、外部历史轮换或产品降级。参见[使用指南](../remote/clipboard-e2ee-guide.md#13-收件回执inbox-receipts长期去重治理离线实验功能)。
+
+
+#### Outbox 终态逻辑归档（实验、离线）
+
+`outbox-archive-status` / `outbox-archive` 复用独立见证离线维护门禁。原表新增默认0的archived分类、活跃部分索引及归档终态无密文、空lease、零lease_until和next_attempt的CHECK。仅accepted/expired/retired且字段有效可归档；保留原seq、issuer/message_id、digest、expiry、epoch、attempts、cursor、reason，原Revision触发器不变，每次分类Revision+1，溢出拒绝。所有发送去重/claim/CAS/状态及线上线下分页仍查原表；只有活跃行数容量过滤分类，字节数不变。每批256，归档16384/issuer、262144/安装，满额拒绝。见[使用指南](../remote/clipboard-e2ee-guide.md#14-发件终态outbox安全归档离线实验功能)。

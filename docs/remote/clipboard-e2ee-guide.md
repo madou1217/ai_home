@@ -335,3 +335,30 @@ aih network clipboard-e2ee receipt-archive
 `total=active+archived`；`candidates` 是密文已清除的活跃回执数量；`payloadBytes` 统计全部仍存密文字节。活跃额度每 sender 4,096、全安装65,536；归档额度每 sender 16,384、全安装262,144。每批最多256条；满额 sender 不阻塞其他有余量 sender，全部满额拒绝。归档不改变原始摘要、有效期、密文、issuer 游标，不重新推断过去时钟。即使时钟回拨，已经清除的密文也不会因归档或精确重复消息恢复。旧二进制仍能看到所有回执，可能因原容量上限拒绝新消息；不代表允许整个产品降级。
 
 已知业务拒绝且确认回滚才可 clean；SQL/事务/见证不确定时保持阻断，先按第10节核对见证状态，不盲目重试。成功 JSON 只在独立见证成功关闭后输出。归档释放的是活跃行数额度，不额外释放密文字节、不物理缩容、不承诺无限历史或自动删除。
+
+
+### 14. 发件终态（Outbox）安全归档（离线实验功能）
+
+先按第10节停止全部 Fabric owner、备份并核对独立见证，设置已登记的绝对见证路径。归档不发送消息、不处理阻塞队列、不清除密文。
+
+```bash
+aih network clipboard-e2ee outbox-archive-status
+aih network clipboard-e2ee outbox-archive
+```
+
+```text
+永久 Outbox：issuer + message_id + seq + digest + 发送结果
+       │
+       ├─ pending / blocked / 仍存密文 / 租约或重试 → 保持原样
+       └─ accepted / expired / retired 且无密文、租约、重试
+                    ↓ 校验终态元组，每批最多256条
+            同一行 archived=1，Revision+1
+                    ↓
+       原发送结果、顺序、分页锚点、永久去重均保留
+```
+
+`total=active+archived`；`candidates` 是满足终态与无密文/租约/重试的活跃记录，仍需通过字段校验。每 issuer 活跃4,096、归档16,384；全安装活跃65,536、归档262,144。每批最多256条，满额 issuer 不阻塞其他有余量 issuer；全部满额拒绝。 `moved` 是本次分类数量，`payloadBytes` 是所有仍存密文字节数。
+
+归档只改变分类和一次 Revision（保留原 CAS 触发器，Revision 溢出拒绝），不改变原 seq、摘要、有效期、issuer epoch、尝试次数、服务端 cursor 或原因。已有分页锚点继续有效，旧版仍看见所有历史，可能因原容量上限拒绝新发送。accepted 仅表示服务端存储，不等于收件方已收到；expired/retired 不表示未送达，不能自动重发。已归档终态不会重新进入发送队列。
+
+错误处理沿用第10节；仅已知业务拒绝且确认回滚可 clean，SQL/事务/见证不确定保持阻断，成功关闭后才输出 JSON。不承诺无限历史、物理缩容、自动删历史或完整产品降级。

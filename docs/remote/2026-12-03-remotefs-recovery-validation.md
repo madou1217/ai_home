@@ -59,6 +59,8 @@ AIH_TEST_FUSE_MOUNT=1 ./remotefsmount.test -test.v
 
 - 测试二进制 SHA-256：310f4e4bfdcc320da47ab4d22dfce29871afedf428f6f2a83ba766552bc84ff6
 - 实体 MacBook 完整测试日志 SHA-256：a6970fdfba65d0f05d5008970fad3c0ce1257208d808f6648c9dd468827eec4c
+- AWS Linux ARM64 完整测试包（FUSE opt-in 未开启，故该单测按预期 SKIP）测试二进制 SHA-256：14492410326dafe04e0d68aaf222f07b70270e4725670a248702e6d0642174de
+- AWS Linux ARM64 完整测试日志 SHA-256：3fe857019187bd2cac266a9d5f97b9d65ecf4d031dfe4f64e0ec02abf4b7bbf5
 
 ## 尚未通过的验收
 

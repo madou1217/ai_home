@@ -1,5 +1,3 @@
-[Reading 197 lines from start (total: 197 lines, 0 remaining)]
-
 package networkfabric
 
 import (
@@ -197,5 +195,7 @@ func TestRendezvousQUICIdentityAndDataPlaneIPv4IPv6(t *testing.T) {
 		})
 	}
 }
+
+[executed on device: modeldeMac-mini.local (878d2116-7bb1-476b-b8aa-b18f097567e4)]
 
 [executed on device: modeldeMac-mini.local (878d2116-7bb1-476b-b8aa-b18f097567e4)]

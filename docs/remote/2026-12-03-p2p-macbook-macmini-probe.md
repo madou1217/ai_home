@@ -114,4 +114,3 @@ AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6=[<IPv6>]:<port>
 IPv6 只接受本机实际拥有的非 link-local 地址；不得把 `fe80::/10` 当作公网候选。没有 IPv6 地址时不配置 IPv6 监听。
 
 **本地自动化验收：通过。** Mac mini M4（Darwin/arm64）通过两个目标 Go 包测试、race 与 vet；AWS Linux ARM64 实际执行交叉编译测试二进制，两个包均 PASS。详见[双栈验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)。公网 IPv6 双机直连为可选项；不修改 Book 的 netplan、路由器 RA 或上游网络。AIH 原生公网 IPv4 双机链路仍待验。
-

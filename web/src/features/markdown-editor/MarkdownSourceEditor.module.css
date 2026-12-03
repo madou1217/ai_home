@@ -1,0 +1,12 @@
+.imageGlyph, .imageLabel {
+  color: var(--md-accent) !important;
+  background: var(--md-accent-soft);
+  cursor: pointer;
+}
+.imageGlyph { border-radius: 4px 0 0 4px; }
+.imageLabel { border-radius: 0 4px 4px 0; }
+
+.selected {
+  color: var(--md-on-accent) !important;
+  background: var(--md-accent);
+}

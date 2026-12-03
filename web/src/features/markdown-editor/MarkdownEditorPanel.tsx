@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import {
   CheckCircleOutlined, CheckSquareOutlined, CloseOutlined, CodeOutlined, CopyOutlined, EditOutlined, ExportOutlined,
   FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined, FullscreenExitOutlined, FullscreenOutlined,
@@ -12,6 +12,7 @@ import { browserClipboardPath, markdownClipboardPath } from './markdown-clipboar
 import type { MarkdownLauncherServices } from './markdown-launcher';
 import type { desktopMarkdown, DesktopMarkdownDocument } from '../../../../markdown-desktop/bridge';
 import EditableMarkdown from './EditableMarkdown';
+import { sourceProjector } from './markdown-image-projection';
 import type { SourceEditor } from './MarkdownSourceEditor';
 import MarkdownOutlineAnchor from './MarkdownOutlineAnchor';
 import { MarkdownExamples, MarkdownExport } from './MarkdownPublicationActions';
@@ -69,6 +70,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
   const drawerClose = useRef<HTMLButtonElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const previousMode = useRef(mode);
+  const pastedImage = useRef<{ id: number; version: number; end: number }>();
   const [pathLoading, setPathLoading] = useState(false);
   const [pathError, setPathError] = useState<FileRequestError | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -450,33 +452,44 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       else await panel.current?.requestFullscreen();
     } catch (error) { explain(error); }
   };
-  const capture = (start = state.current.start, end = state.current.end) => {
+  const capture = (start = state.current.start, end = state.current.end, focusImage = false) => {
     const { id, version } = state.current;
     return (text: string) => {
       const s = state.current;
       if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return false; }
+      if (focusImage) pastedImage.current = { id, version: version + 1, end: start + text.length };
       change(s.text.slice(0, start) + text + s.text.slice(end));
       select(start + text.length, start + text.length);
       return true;
     };
   };
+  useLayoutEffect(() => {
+    const pending = pastedImage.current;
+    const root = preview.current;
+    if (!pending || !root) return;
+    if (state.current.id !== pending.id || state.current.version !== pending.version) { pastedImage.current = undefined; return; }
+    const focus = () => {
+      const button = root.querySelector<HTMLButtonElement>('[data-md-image-end="' + pending.end + '"] > button');
+      if (!button) return false;
+      pastedImage.current = undefined;
+      if (document.activeElement === document.body || root.contains(document.activeElement)) button.focus({ preventScroll: true });
+      return true;
+    };
+    if (focus()) return;
+    const observer = new MutationObserver(() => { if (focus()) observer.disconnect(); });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [content, state]);
   const withSourceEditor = (act: (instance: SourceEditor) => void) => {
     if (editor.current && mode !== 'preview') act(editor.current);
     else { pendingEditorAction.current = act; setMode('split'); }
   };
-  const find = (replace = false) => withSourceEditor((instance) => {
-    instance.focus();
-    instance.trigger('markdown', replace ? 'editor.action.startFindReplaceAction' : 'actions.find', {});
-  });
+  const find = (replace = false) => withSourceEditor(instance => instance.find(replace));
   const goToHeading = (lineNumber: number) => {
     setCursorLine(lineNumber);
     if (compact) setRailChoice(false);
     if (mode !== 'preview') {
-      withSourceEditor((instance) => {
-        instance.focus();
-        instance.setPosition({ lineNumber, column: 1 });
-        instance.revealLineInCenter(lineNumber);
-      });
+      withSourceEditor(instance => instance.goToLine(lineNumber));
     }
     if (mode !== 'editor') {
       const target = preview.current?.querySelector<HTMLElement>(`[data-md-heading-line="${lineNumber}"]`);
@@ -523,7 +536,18 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     return () => window.removeEventListener('keydown', listener, true);
   }, []);
   const nativeImage = useCallback((src: string) => desktop!.image(meta.id, src), [desktop, meta.id]);
+  const project = useMemo(sourceProjector, []);
+  const sourceView = useMemo(() => project(content), [project, content]);
   const lineCount = useMemo(() => content.split(/\r\n?|\n/).length, [content]);
+  useEffect(() => {
+    if (content || mode !== 'preview' || surface !== 'document') return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement === preview.current) {
+        preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [content, mode, surface]);
   const name = meta.name || emptyDraft.fileName;
   const parent = meta.path.split(/[\\/]/).slice(0, -1).filter(Boolean).slice(-2).join(' / ');
   const status = diskIssue ? '磁盘文件待处理' : saving ? '正在保存' : dirty && !library.durable ? '正在保存草稿'
@@ -533,11 +557,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       if (headings[index].line <= cursorLine) return headings[index].line;
     }
   }, [cursorLine, headings]);
-  const selectedText = content.slice(selection.start, selection.end);
+  const selectedSource = content.slice(selection.start, selection.end);
+  const selectedText = /data:image\/[^;]+;base64,/i.test(selectedSource) ? '' : selectedSource;
   const token = /(?:^|\s)@([^\s@[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
   const mention = token && (selection.start === selection.end || selectedText === '@' + token[1])
     ? { query: token[1], start: selection.end - token[1].length - 1, end: selection.end } : undefined;
-  const blank = !content && !meta.path && !meta.id && !meta.savedAt;
   return <section ref={panel} className={styles.panel} aria-label="Markdown 编辑器" data-rail={railOpen || undefined}
     data-compact={compact || undefined} data-desktop={desktop ? 'true' : undefined}>
     <div className={styles.shell}>
@@ -584,6 +608,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
             <span className={styles.location} title={meta.path || undefined}><FolderOutlined />{parent || (desktop ? '本机文档' : '浏览器草稿')}</span>
           </div>
           <div className={styles.fileActions}>
+            {!railOpen && <IconButton label="打开 Markdown 文件" onClick={browse}><FolderOpenOutlined /></IconButton>}
             <button type="button" className={styles.save} disabled={saving || switching || !canSave} aria-label={desktop ? '保存文件' : '保存草稿'} title={'保存 (' + commandKey + ' S)'}
               onClick={() => void save()}>{saving ? <LoadingOutlined /> : <SaveOutlined />}<span>保存</span></button>
             {desktop && <IconButton label="另存为" onClick={() => void save(true)}><CopyOutlined /></IconButton>}
@@ -602,11 +627,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
           <ModeSwitch mode={mode} setMode={setMode} />
         </div>
         {surface === 'document' && <MarkdownTools region={panel} documentPath={meta.path} selectedText={selectedText} mention={mention} capture={capture}
-          sourceAt={(x, y) => {
-            const instance = editor.current;
-            const pos = instance?.getTargetAtClientPoint(x, y)?.position;
-            return pos ? instance?.getModel()?.getOffsetAt(pos) : undefined;
-          }}
+          sourceAt={(x, y) => editor.current?.offsetAt(x, y)}
           services={services} launcher={launcher} readPath={desktop?.clipboardPath}
           openPath={path => { setPathInput(path); setPathOpen(true); void open(path); }} />}
         <div className={styles.workspace} data-md-workspace="" data-mode={mode} style={{
@@ -614,18 +635,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         } as CSSProperties}>
           {mode !== 'preview' && <div className={styles.sourcePane}>
             <div className={styles.paneHeading}><span><CodeOutlined />Markdown 源码</span></div>
-            <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor content={content} change={change} select={select} cursor={setCursorLine} ready={(instance) => {
+            <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor content={content} project={project} change={change} select={select} cursor={setCursorLine} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
               editor.current = instance;
               if (!instance) return;
               if (pendingEditorAction.current) { pendingEditorAction.current(instance); pendingEditorAction.current = null; }
-              else {
-                const model = instance.getModel();
-                if (!model) return;
-                const start = model.getPositionAt(state.current.start);
-                const end = model.getPositionAt(state.current.end);
-                instance.setSelection({ startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column });
-                if (start.lineNumber > 1) instance.revealLineInCenter(start.lineNumber);
-              }
+              else instance.restore();
             }} /></Suspense></div>
           </div>}
           {mode !== 'preview' && <SplitHandle share={share} resize={setShare} />}
@@ -634,11 +648,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
             {mode !== 'preview' && <div className={styles.paneHeading}>
               <span><EditOutlined />{mode === 'editor' ? '局部渲染' : '实时预览'}</span><small>点击正文编辑</small>
             </div>}
-            <div ref={preview} className={styles.previewSurface} tabIndex={-1}>
-              {blank && mode === 'preview' && <div className={styles.welcome}>
-                <img src={brand} alt="" width="58" height="58" /><h2>开始写作</h2>
-                <div><button type="button" onClick={browse}><FolderOpenOutlined />打开文件</button></div>
-              </div>}
+            <div ref={preview} className={styles.previewSurface} tabIndex={-1} onClick={e => {
+              if (!content && !(e.target as Element).closest('button,a,input,textarea,[contenteditable]')) {
+                preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus();
+              }
+            }}>
               <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} cursorLine={mode === 'editor' ? cursorLine : undefined}
                 onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
             </div>
@@ -650,7 +664,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
           {diskIssue && <small role="status">{diskIssue}</small>}
           {taskSync.notice && <span role="status" className={styles.syncNotice} title={taskSync.notice}>{taskSync.notice}</span>}
           <span className={styles.statusType}><FileMarkdownOutlined />Markdown</span>
-          <span className={styles.metrics}><MenuOutlined />{lineCount} 行<span className={styles.dot}>·</span>{content.length.toLocaleString()} 字符</span>
+          <span className={styles.metrics}><MenuOutlined />{lineCount} 行<span className={styles.dot}>·</span>{(sourceView.text.length - sourceView.images.length).toLocaleString()} 字符
+            {sourceView.images.length > 0 && <><span className={styles.dot}>·</span>{sourceView.images.length} 张内嵌图</>}</span>
         </footer>
         </div>
       </div>

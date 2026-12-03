@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/markdown/register';
@@ -7,6 +7,9 @@ import 'monaco-editor/features/suggest/register';
 import 'monaco-editor/features/snippet/register';
 import 'monaco-editor/features/folding/register';
 import { readThemeMode, subscribeThemeMode } from '@/services/theme-mode';
+
+import type { SourceProjection } from './markdown-image-projection';
+import { bindSourceEditor } from './markdown-source-controller';
 
 loader.config({ monaco });
 // Match the editor paper and sidebar palette in both system appearances.
@@ -35,7 +38,7 @@ function defineSourceThemes() {
   }
 }
 defineSourceThemes();
-export type SourceEditor = monaco.editor.IStandaloneCodeEditor;
+export type SourceEditor = ReturnType<typeof bindSourceEditor>;
 // Source columns are one-based. A task can be a list item or a marker inside a table cell.
 function taskAt(line: string, column: number) {
   for (let i = Math.max(0, column - 3); i < Math.min(column, line.length); i++) {
@@ -46,16 +49,21 @@ function taskAt(line: string, column: number) {
 }
 interface Props {
   content: string;
+  project: (source: string) => SourceProjection;
   change: (text: string) => void;
   select: (start: number, end: number) => void;
   cursor: (line: number) => void;
+  selection: () => { start: number; end: number };
+  undo: (redo: boolean) => string;
   ready: (editor: SourceEditor | null) => void;
 }
 export default function MarkdownSourceEditor(props: Props) {
   const [themeMode, setThemeMode] = useState(readThemeMode);
   useEffect(() => subscribeThemeMode(setThemeMode), []);
+  const binding = useRef<SourceEditor>();
   const latest = useRef(props);
   latest.current = props;
+  useLayoutEffect(() => { binding.current?.sync(props.content); }, [props.content]);
   useEffect(() => {
     const provider = monaco.languages.registerCompletionItemProvider('markdown', {
       provideCompletionItems(model, pos) {
@@ -66,16 +74,11 @@ export default function MarkdownSourceEditor(props: Props) {
         })) };
       }
     });
-    return () => { provider.dispose(); latest.current.ready(null); };
+    return () => { provider.dispose(); binding.current?.dispose(); binding.current = undefined; latest.current.ready(null); };
   }, []);
   const mount: OnMount = (editor) => {
-    latest.current.ready(editor);
-    editor.onDidChangeCursorSelection(({ selection }) => {
-      const model = editor.getModel();
-      if (!model || !editor.hasTextFocus()) return;
-      latest.current.cursor(editor.getPosition()?.lineNumber || 1);
-      latest.current.select(model.getOffsetAt(selection.getStartPosition()), model.getOffsetAt(selection.getEndPosition()));
-    });
+    binding.current = bindSourceEditor(editor, latest.current.content, () => latest.current);
+    latest.current.ready(binding.current);
     const toggleTask = (pos: monaco.IPosition) => {
       const model = editor.getModel();
       if (!model) return false;
@@ -115,7 +118,7 @@ export default function MarkdownSourceEditor(props: Props) {
     });
   };
   return <Editor height="100%" language="markdown" theme={'aih-markdown-' + themeMode}
-    value={props.content} onChange={(next) => props.change(next ?? '')} onMount={mount}
+    defaultValue="" onMount={mount}
     options={{ ariaLabel: 'Markdown 源码编辑器', automaticLayout: true, folding: true,
       fontFamily: '"SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace', fontSize: 14, lineHeight: 23,
       lineNumbersMinChars: 3, lineDecorationsWidth: 12, overviewRulerLanes: 0, renderLineHighlight: 'line',

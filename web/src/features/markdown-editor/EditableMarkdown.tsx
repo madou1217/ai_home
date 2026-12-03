@@ -12,6 +12,7 @@ import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/f
 import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
+import MarkdownImageFrame from './MarkdownImageFrame';
 import InlineTaskReference from './InlineTaskReference';
 import { taskFromHref } from './markdown-task-links';
 import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
@@ -177,11 +178,32 @@ function ImageView({ src, alt = '', node }: ExtraProps & { src?: string; alt?: s
   const base = getFileParentPath(editor.documentPath || '');
   const url = native ? resolved : buildMarkdownImageSource(original, { baseDirectory: base, projectPath: base });
   const range = nodeRange(node);
-  return <span className={styles.image}>
-    {url && (url.startsWith('/v0/webui/fs/media?') ? <AuthorizedMarkdownImage source={url} alt={alt} /> : <img src={url} alt={alt} loading="lazy" />)}
-    {native && !url && <span>{failure || alt || '读取图片…'}</span>}
-    {range && <EditSource range={range} label="编辑图片说明和地址" />}
-  </span>;
+  const image = url ? (url.startsWith('/v0/webui/fs/media?') ? <AuthorizedMarkdownImage source={url} alt={alt} /> : <img src={url} alt={alt} loading="lazy" />)
+    : <span>{failure || alt || (native ? '读取图片…' : '图片')}</span>;
+  if (!range) return image;
+  const embedded = rasterData.test(original);
+  // Change only the alt text of an inline image. Reference labels can also identify a definition.
+  const markup = editor.source.slice(range.start, range.end);
+  let destination = -1;
+  if (embedded && markup.startsWith('![')) {
+    let depth = 1;
+    for (let i = 2; i < markup.length; i++) {
+      if (markup[i] === '\\') i++;
+      else if (markup[i] === '[') depth++;
+      else if (markup[i] === ']' && --depth === 0) {
+        if (markup[i + 1] === '(') destination = i;
+        break;
+      }
+    }
+  }
+  return <MarkdownImageFrame alt={alt} start={range.start} end={range.end}
+    select={() => editor.select?.(range.start, range.end)}
+    remove={() => { editor.replace(range, ''); editor.select?.(range.start, range.start); }}
+    rename={destination < 0 ? undefined : name => {
+      const escaped = name.replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+      editor.replace(range, '![' + escaped + markup.slice(destination));
+    }}
+    edit={!embedded && <EditSource range={range} label="编辑图片说明和地址" />}>{image}</MarkdownImageFrame>;
 }
 
 function CodeView({ node }: ExtraProps) {
@@ -356,7 +378,7 @@ function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documen
       if (next !== latestSource.current) onChange(next);
     }
   }), [renderSource, observedSource, renderLine, newline, onSelectRange, documentPath, resolveImage, onChange]);
-  return <Context.Provider value={context}><div ref={host} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div></Context.Provider>;
+  return <Context.Provider value={context}><div ref={host} data-md-prose="" data-empty={!source || undefined} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div></Context.Provider>;
 }
 
 export default memo(EditableMarkdown);

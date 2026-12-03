@@ -96,14 +96,14 @@
 .drawerClose:is(:hover,:focus-visible) { background: var(--md-rail-line); }
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .appBar, .editBar, .paneHeading, .statusBar { display: flex; align-items: center; flex: none; box-sizing: border-box; }
-.appBar { min-height: 76px; gap: 13px; padding: 11px 20px; background: var(--md-raised); border-bottom: 1px solid var(--md-line); }
+.appBar { min-height: 52px; gap: 10px; padding: 5px 16px; background: var(--md-raised); border-bottom: 1px solid var(--md-line); }
 :global(html[data-md-platform='macos']) .panel[data-desktop]:not([data-rail]) .appBar { padding-inline-start: 82px; }
 .fileGlyph, .pathGlyph {
   display: grid;
   flex: none;
   place-items: center;
-  width: 39px;
-  height: 42px;
+  width: 33px;
+  height: 36px;
   border-radius: 11px;
   color: var(--md-accent);
   background: var(--md-accent-soft);
@@ -165,7 +165,7 @@
 .save:disabled { opacity: .5; }
 .save :global(.anticon) { font-size: 14px; }
 .rule { flex: none; width: 1px; height: 15px; margin: 0 5px; background: var(--md-line); }
-.editBar { min-height: 51px; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 7px 19px; border-bottom: 1px solid var(--md-line); background: var(--md-paper); }
+.editBar { min-height: 39px; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 3px 14px; border-bottom: 1px solid var(--md-line); background: var(--md-paper); }
 .formatting { gap: 1px; }
 .formatMenu { position: relative; gap: 4px; min-width: 41px; height: 30px; color: var(--md-ink); }
 .formatMenu > span:first-child { font: 600 15px/1 Georgia, serif; }
@@ -190,8 +190,9 @@
 .editorFrame, .previewSurface { flex: 1; min-height: 0; }
 .previewSurface { overflow: auto; overscroll-behavior: contain; scrollbar-color: color-mix(in srgb, var(--md-muted) 35%, transparent) transparent; scrollbar-width: thin; }
 .previewSurface:focus { outline: none; }
-.previewSurface > [aria-label] { box-sizing: border-box; width: 100%; max-width: 920px; margin-inline: auto; padding: clamp(29px, 4.2cqw, 60px) clamp(24px, 5.8cqw, 78px) 88px; }
+.previewSurface > [aria-label] { box-sizing: border-box; width: 100%; max-width: 920px; margin-inline: auto; padding: clamp(16px, 2.1cqw, 26px) clamp(20px, 4cqw, 54px) 48px; }
 .workspace:not([data-mode='preview']) .previewSurface > [aria-label] { padding: 20px clamp(16px, 2.35cqw, 36px) 55px; }
+.previewSurface > [data-md-prose][data-empty] { padding-block-start: 14px; }
 .previewSurface th { white-space: nowrap; }
 .previewSurface td { min-width: 4em; }
 .splitHandle { position: relative; z-index: 1; cursor: col-resize; touch-action: none; background: var(--md-canvas); }
@@ -206,13 +207,8 @@
 .statusType { margin-left: auto; }
 .metrics { font-variant-numeric: tabular-nums; }
 .dot { opacity: .55; }
-.welcome { box-sizing: border-box; width: 100%; max-width: 920px; margin: 0 auto; padding: clamp(36px, 8vh, 86px) clamp(24px, 5.8cqw, 78px) 0; animation: source-in 330ms var(--md-ease); }
-.welcome img { display: block; filter: drop-shadow(0 5px 8px rgb(26 50 35 / 13%)); }
-.welcome h2 { margin: 19px 0 14px; color: var(--md-ink); font: 600 clamp(28px, 3.2cqw, 36px)/1.28 var(--md-font-ui); letter-spacing: -.035em; }
-.welcome > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.welcome button, .pathError button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--md-line); border-radius: 7px; color: var(--md-accent); background: var(--md-raised); font: 500 12px/1.5 var(--md-font-ui); }
-.welcome button:hover, .pathError button:hover { background: var(--md-accent-soft); }
-.welcome + [aria-label] { padding-top: 23px; }
+.pathError button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--md-line); border-radius: 7px; color: var(--md-accent); background: var(--md-raised); font: 500 12px/1.5 var(--md-font-ui); }
+.pathError button:hover { background: var(--md-accent-soft); }
 .pathDialog { box-sizing: border-box; width: min(490px, calc(100% - 32px)); max-height: calc(100% - 40px); margin: auto; overflow: auto; padding: 21px; border: 1px solid var(--md-line); border-radius: 17px; background: var(--md-raised); color: var(--md-ink); box-shadow: 0 22px 80px rgb(12 28 19 / 24%); font: 13px/1.5 var(--md-font-ui); animation: dialog-in 225ms var(--md-ease); }
 .pathDialog::backdrop { background: rgb(17 31 24 / 30%); backdrop-filter: blur(3px); animation: fade-in 180ms ease-out; }
 .pathDialog header, .pathDialog footer { display: flex; align-items: center; gap: 10px; }
@@ -235,10 +231,10 @@
 @keyframes dialog-in { from { opacity: 0; transform: translateY(9px) scale(.975); } to { opacity: 1; transform: none; } }
 @container (max-width: 1090px) { .formatGroup .iconButton:nth-last-child(-n + 2) { display: none; } }
 @container (max-width: 660px) {
-  .appBar { min-height: 62px; gap: 8px; padding: 8px 10px; }
+  .appBar { min-height: 48px; gap: 8px; padding: 4px 10px; }
   .fileGlyph { width: 31px; height: 35px; font-size: 18px; }
   .fileTitle input { font-size: 14px; }
-  .editBar { min-height: 46px; padding: 6px 10px; }
+  .editBar { min-height: 38px; padding: 3px 10px; }
   .workspace:not([data-mode='preview']) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, var(--md-source-share)) 7px minmax(0, var(--md-preview-share)); }
   .splitHandle { cursor: row-resize; }
   .splitHandle::before { inset: 50% 0 auto; width: auto; height: 1px; }
@@ -264,7 +260,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .shell, .sidebar, .panel button, .modes::before, .splitHandle::after { transition: none !important; }
-  .sourcePane, .welcome, .scrim, .pathDialog, .pathDialog::backdrop { animation: none; }
+  .sourcePane, .scrim, .pathDialog, .pathDialog::backdrop { animation: none; }
 }
 
 .pathDialog .readClipboard { align-self: flex-start; background: transparent; border: 0; color: var(--md-accent); cursor: pointer; padding: 4px 0; font: inherit; font-size: 12px; }

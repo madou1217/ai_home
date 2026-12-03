@@ -92,8 +92,9 @@
 .document .text:focus { background: var(--reading-soft); outline: 1px dashed var(--md-accent, #356552); outline-offset: 2px; }
 .text:empty { display: inline-block; min-width: .8em; min-height: 1em; vertical-align: text-bottom; }
 .text:empty[data-placeholder] { min-width: min(100%, 13em); }
+.document .text:empty[data-placeholder]:focus { outline: none; background: transparent; }
 .text:empty[data-placeholder]::before { content: attr(data-placeholder); color: var(--md-muted, #5c695f); }
-.document > p:only-child > .text:empty[data-placeholder] { display: block; min-height: 52px; padding-block: 2px; font: 500 25px/1.6 var(--reading-serif); }
+.document > p:only-child > .text:empty[data-placeholder] { display: block; min-height: 30px; padding-block: 0; font: inherit; }
 .task { display: inline-flex; max-inline-size: 100%; flex-wrap: wrap; align-items: center; gap: 4px; vertical-align: middle; }
 .document .task button { padding: 0; font: inherit; cursor: pointer; }
 .document .task [role="checkbox"] {
@@ -186,3 +187,20 @@
 .document :global(.md-highlight .hljs-keyword), .document :global(.md-highlight .hljs-selector-tag) { color: var(--md-accent); font-weight: 650; }
 .document :global(.md-highlight .hljs-string), .document :global(.md-highlight .hljs-number) { color: light-dark(#904c32, #edb397); }
 .document :global(.md-highlight .hljs-comment) { color: var(--md-muted); font-style: italic; }
+
+.image { position: relative; display: inline-block; max-width: 100%; vertical-align: middle; }
+.picture { display: block; max-width: 100%; padding: 0; border: 0; border-radius: 7px; background: transparent; color: inherit; }
+.picture img { display: block; margin: 0; }
+.picture:focus { outline: 2px solid var(--md-accent); outline-offset: 2px; }
+.imageActions { position: absolute; z-index: 1; top: 3px; right: 3px; display: flex; align-items: center; padding: 2px; gap: 1px;
+  border: 1px solid var(--md-line); border-radius: 7px; background: var(--md-raised); box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+  opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.image:is(:hover, :focus-within) .imageActions { opacity: 1; pointer-events: auto; }
+.imageActions button, .imageCaption button { display: inline-grid; place-items: center; width: 27px; height: 27px; padding: 0;
+  border: 0; border-radius: 4px; color: var(--md-ink); background: transparent; }
+.imageActions button:hover, .imageCaption button:hover { background: var(--md-accent-soft); }
+.imageActions > button:last-child:hover { color: #b83d34; }
+.imageCaption { position: relative; display: flex; align-items: center; gap: 3px; margin-block-start: 6px; }
+.imageCaption input { flex: 1; min-width: 0; padding: 4px 7px; border: 1px solid var(--md-line); border-radius: 5px; color: var(--md-ink); background: var(--md-raised); }
+@media (hover: none) { .imageActions { opacity: 1; pointer-events: auto; } }
+@media (prefers-reduced-motion: reduce) { .imageActions { transition: none; } }

@@ -28,27 +28,34 @@ func PersistImage(root, prefix string, img Image) (string, error) {
 		return "", err
 	}
 	name := prefix + hex.EncodeToString(nonce[:]) + "." + img.ext
-	f, err := os.CreateTemp(root, ".attachment-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(f.Name())
-	n, writeErr := f.Write(img.data)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return "", writeErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	if n != len(img.data) {
-		return "", io.ErrShortWrite
-	}
 	path := filepath.Join(root, name)
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := WriteAtomic(path, img.data); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// WriteAtomic is the shared private file materialization primitive. The caller
+// chooses the authorized root and final filename and creates its directory.
+// The temporary file is always private and adjacent to the final path.
+func WriteAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".attachment-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	n, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // SessionStore holds private temporary attachments for one live consumer.

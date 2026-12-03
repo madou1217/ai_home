@@ -36,6 +36,7 @@ type Image struct {
 	digest [sha256.Size]byte
 }
 
+func (i Image) Extension() string         { return i.ext }
 func (i Image) MIME() string              { return i.mime }
 func (i Image) Size() int                 { return len(i.data) }
 func (i Image) Dimensions() (int, int)    { return i.width, i.height }

@@ -64,6 +64,7 @@ type SessionStore struct {
 	mu     sync.Mutex
 	prefix string
 	dir    string
+	lease  *os.File
 	closed bool
 	paths  map[[32]byte]string
 }
@@ -89,11 +90,11 @@ func (s *SessionStore) PutImage(data []byte, mime string) (string, error) {
 		delete(s.paths, img.digest)
 	}
 	if s.dir == "" {
-		dir, err := os.MkdirTemp("", s.prefix)
+		dir, lease, err := createSessionDirectory(s.prefix)
 		if err != nil {
 			return "", err
 		}
-		s.dir = dir
+		s.dir, s.lease = dir, lease
 	}
 	path, err := PersistImage(s.dir, "image-", img)
 	if err != nil {
@@ -113,9 +114,9 @@ func (s *SessionStore) Close() error {
 	if s.dir == "" {
 		return nil
 	}
-	if err := os.RemoveAll(s.dir); err != nil {
+	if err := releaseSessionDirectory(s.dir, s.lease); err != nil {
 		return err
 	}
-	s.dir = ""
+	s.dir, s.lease = "", nil
 	return nil
 }

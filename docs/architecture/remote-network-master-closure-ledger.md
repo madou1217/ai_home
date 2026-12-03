@@ -15,6 +15,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [普通用户使用指南](../remote/user-guide.md)：SSH、Workspace Connector、代理借用的实际操作。
 - [文档维护流程](../remote/documentation-process.md)：需求优先、测试后更新、流程图/截图要求和每轮汇报规则。
 - [P2P 双机实测](../remote/2026-12-03-p2p-macbook-macmini-probe.md)：独立 UDP 直连证据和 AIH 原生 P2P 的边界。
+- [双栈 Rendezvous 验收报告](../remote/2026-12-03-dual-stack-rendezvous-validation.md)：Mac mini M4 与 AWS Linux ARM64 的真实测试结果；公网 IPv6 双机直连为可选项。
 
 ## 原始目标优先级
 
@@ -69,6 +70,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - 本轮已建立 R01–R18 原始需求追踪、普通用户入口、使用指南、文档流程及三张 SVG 示意图。
 - 已记录 12 月 3 日 Mac mini↔Ubuntu MacBook 的独立 IPv4 UDP 直连探针；不将它计为 AIH 原生公网 P2P。
+- AIH 双栈 Rendezvous 已在独立分支完成实现，并在 Mac mini M4 与 AWS Linux ARM64 通过自动化测试；AIH 原生公网 IPv4 双机 P2P、NAT 矩阵和 Relay 自动回退仍未闭环。公网 IPv6 双机直连由用户明确降为可选项，不得阻塞 Remote Workspace 原始目标。
 - 本轮没有新增运行时代码，没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
 - 具体状态和新计划以[原始需求核对表](../remote/requirements-audit-2026-12-03.md)为准。
 

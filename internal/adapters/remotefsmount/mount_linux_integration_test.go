@@ -92,6 +92,14 @@ func TestReadOnlyFUSEMountRoundTrip(t *testing.T) {
 		server.Wait()
 	}()
 
+	entries, err := os.ReadDir(mountpoint)
+	if err != nil {
+		t.Fatalf("read directory through kernel FUSE: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "hello.txt" {
+		t.Fatalf("FUSE directory entries = %v, want [hello.txt]", entries)
+	}
+
 	got, err := os.ReadFile(filepath.Join(mountpoint, "hello.txt"))
 	if err != nil {
 		client.mu.Lock()

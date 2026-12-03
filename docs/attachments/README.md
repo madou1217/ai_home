@@ -80,7 +80,11 @@ macOS ARM64 的 `1.0.17-rc.1` 附件功能候选包已通过单文件版和便�
 
 ![实际视觉验收使用的四色测试图](../assets/attachment-vision-fixture.png)
 
-AIH Server 的 `gemini-2.5-flash` 已实际识别出橙、蓝、红、黄，顺序完全正确。能添加附件不代表每个模型都支持视觉；请选择支持图片输入的模型。五个 CLI 的粘贴能力已验收，实际推理仍需逐个验证。
+AIH Server 的 `gemini-2.5-flash` 已实际识别出橙、蓝、红、黄，顺序完全正确。能添加附件不代表每个模型都支持视觉；请选择支持图片输入的模型。五个 CLI 的粘贴能力已验收；Gemini 原生 CLI 的非交互式图片推理也已通过，其他 CLI 的实际推理仍需分别验证。
+
+![Gemini CLI 实际识别的四色测试图](../assets/attachment-gemini-vision-fixture.png)
+
+Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正确。非交互式验证使用 `aih gemini --model gemini-2.5-flash --output-format json --prompt "@图片.png 请按顺序识别颜色"`；这不代表交互式粘贴发送已完成实际推理验收。
 
 ## 粘贴失败怎么办？
 

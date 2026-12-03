@@ -52,7 +52,7 @@ func (service *Service) projectProgress(item *Requirement, update ProgressUpdate
 	if update.Kind == "turn.started" {
 		for index := range item.Interventions {
 			entry := &item.Interventions[index]
-			if entry.Status == "pending" {
+			if entry.Status == "pending" && entry.appliesToRevision(item.ExecutionRevision) {
 				entry.Status = "applied"
 				entry.AppliedAt = service.Now()
 				delivered++

@@ -42,7 +42,7 @@
 | R01 | 统一远程执行目标：Server、Workspace、Harness、Provider、账号、模型 | 部分完成 | Target resolver、API、CLI、WebUI 已实现；所有组合的真实启动和模型推理仍需验收 |
 | R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
 | R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
-| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；AWS/Mac 实测 3 个租约均获关闭确认，关闭后 lookup 被拒绝；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；PR #16 的幂等读恢复、重绑句柄和保留租约身份修复已在 AWS ARM64 运行回归，尚未合并或完成跨机故障验收；任意同用户并发写入、完整 POSIX/NTFS 语义、异常掉线、操作员对账和掉电恢复未闭环 |
+| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；AWS/Mac 实测 3 个租约均获关闭确认，关闭后 lookup 被拒绝；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；实体 Ubuntu MacBook x86_64 的内核 FUSE 只读挂载、lookup/open/fstat/分段读取/release 与 EROFS 写拒绝通过（D02/D07，fake Client，不是跨设备 Connector）；PR #16 幂等读恢复、重绑句柄和租约身份修复已在 AWS ARM64 与实体 MacBook x86_64 回归；生产可写 FUSE 尚未启用，MountExperimentalWritable 仍为实验入口；任意同用户并发写入、完整 POSIX/NTFS 语义、真实跨机故障、操作员对账和掉电恢复未闭环 |
 | R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；不能宣称完整 inotify/FSEvents 语义等价或无损审计事件流 |
 | R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
 | R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；AGY 真模型读写/命令已验；Codex 0.173.0 已验原生协议及 Mac-backed FUSE 线程（空认证配置，无真实推理）；其他 Harness 的真实模型驱动跨机读写/执行、跨 Agent ACK/持久会话、Thinking-on 与历史压缩恢复仍需逐项验收（F01–F09） |

@@ -435,11 +435,26 @@ func validLabel(label string) bool {
 	return !strings.ContainsFunc(label, unicode.IsControl)
 }
 
-// validHost 只放行主机名 / IPv4 / IPv6（含 [ ] 与 %zone）；拒绝空白、控制字符、
-// @ / 斜杠 / shell 元字符，避免 user@host 歧义与参数注入。
+// validHost 放行主机名 / IPv4 / IPv6（含 [ ] 与 %zone），以及受限的 wsl://<distro>
+// 逻辑主机。除 WSL 前缀外拒绝 @ / 斜杠 / shell 元字符，避免 user@host 歧义与参数注入。
 func validHost(host string) bool {
 	if host == "" || len(host) > maxHostBytes || strings.HasPrefix(host, "-") {
 		return false
+	}
+	const wslPrefix = "wsl://"
+	if len(host) >= len(wslPrefix) && strings.EqualFold(host[:len(wslPrefix)], wslPrefix) {
+		distribution := host[len(wslPrefix):]
+		if distribution == "" || strings.HasPrefix(distribution, "-") {
+			return false
+		}
+		for _, character := range distribution {
+			if character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
+				character >= '0' && character <= '9' || character == '.' || character == '-' || character == '_' {
+				continue
+			}
+			return false
+		}
+		return true
 	}
 	for _, character := range host {
 		switch {

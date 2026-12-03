@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -131,6 +132,33 @@ func (terminal *PTYSession) wait() {
 		terminal.waitErr = terminal.session.Wait()
 		close(terminal.done)
 	})
+}
+
+// transportAlive distinguishes a normal PTY channel close without an exit-status
+// packet from a lost SSH transport. Windows OpenSSH can omit exit-status for a
+// completed PTY command, while a broken TCP transport cannot answer this probe.
+func (terminal *PTYSession) transportAlive(timeout time.Duration) bool {
+	if terminal == nil || terminal.client == nil || terminal.client.client == nil {
+		return false
+	}
+	if timeout <= 0 {
+		timeout = 2 * time.Second
+	}
+	probe := make(chan error, 1)
+	go func() {
+		_, _, err := terminal.client.client.SendRequest("keepalive@openssh.com", true, nil)
+		probe <- err
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-probe:
+		return err == nil
+	case <-timer.C:
+		// Do not leave a blocked keepalive goroutine holding a dead transport.
+		_ = terminal.Close()
+		return false
+	}
 }
 
 // Read 读取远端 PTY 输出。

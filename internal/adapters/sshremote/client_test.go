@@ -264,6 +264,28 @@ func TestDialCancellation(t *testing.T) {
 	}
 }
 
+func TestConfigAddressSupportsIPv6(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		host string
+		port int
+		want string
+	}{
+		{host: "2001:db8::1", port: 22, want: "[2001:db8::1]:22"},
+		{host: "[2001:db8::1]", port: 22009, want: "[2001:db8::1]:22009"},
+	}
+	for _, testCase := range cases {
+		testCase := testCase
+		t.Run(testCase.want, func(t *testing.T) {
+			t.Parallel()
+			got := (Config{Host: testCase.host, Port: testCase.port}).address()
+			if got != testCase.want {
+				t.Fatalf("address() = %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}
+
 func TestConfigValidation(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

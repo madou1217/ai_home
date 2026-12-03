@@ -61,6 +61,7 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 	}
 
 	address := config.address()
+	dialAddress := address
 	var connection net.Conn
 	if config.Jump != nil {
 		jump, jumpErr := dial(ctx, *config.Jump, timeout, depth+1)
@@ -69,7 +70,17 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 			return nil, jumpErr
 		}
 		closers = append(closers, jump)
-		connection, err = jump.client.DialContext(ctx, "tcp", address)
+		if distribution, isWSL, parseErr := parseWSLDistribution(config.Host); parseErr != nil {
+			closeAll(closers)
+			return nil, parseErr
+		} else if isWSL {
+			dialAddress, err = resolveWSLAddress(ctx, jump.Run, distribution, config.port())
+			if err != nil {
+				closeAll(closers)
+				return nil, err
+			}
+		}
+		connection, err = jump.client.DialContext(ctx, "tcp", dialAddress)
 	} else {
 		dialer := net.Dialer{Timeout: timeout}
 		connection, err = dialer.DialContext(ctx, "tcp", address)

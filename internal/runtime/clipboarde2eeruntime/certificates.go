@@ -110,6 +110,10 @@ func OpenCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 	if !privateIP(ip) {
 		return nil, network.ErrUnsafeEndpoint
 	}
+	return openCertificates(ctx, store, id, caPath, leafPath, ip, server)
+}
+
+func openCertificates(ctx context.Context, store Identity, id network.NodeID, caPath, leafPath string, ip netip.Addr, server bool) (*Certificates, error) {
 	ca, err := readCerts(caPath)
 	if err != nil {
 		return nil, err

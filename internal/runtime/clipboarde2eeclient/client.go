@@ -33,6 +33,7 @@ type Client struct {
 	certificate   func() (tls.Certificate, error)
 	roots         *x509.CertPool
 	dial          DialTokenChannel
+	paths         *networkfabric.ClipboardMailboxPaths
 }
 
 // New requires an explicit HTTPS origin and separately provisioned TLS client
@@ -81,6 +82,21 @@ func NewReloading(origin string, m *networkfabric.Manager, issuer network.NodeID
 	return c, nil
 }
 
+// NewRegisteredReloading is the paired-registry mode. Both the token and
+// HTTPS connections must use the selected path snapshots; there is no direct
+// TCP fallback. The existing explicit direct constructor is unchanged.
+func NewRegisteredReloading(m *networkfabric.Manager, paths *networkfabric.ClipboardMailboxPaths, supplier func() (tls.Certificate, error), roots *x509.CertPool) (*Client, error) {
+	if m == nil || !paths.OwnedBy(m) {
+		return nil, network.ErrIdentity
+	}
+	c, e := NewReloading("https://"+paths.HTTPSAddress().String(), m, paths.Issuer(), supplier, roots, paths.DialToken)
+	if e != nil {
+		return nil, e
+	}
+	c.paths = paths
+	return c, nil
+}
+
 type StatusError struct{ Code int }
 
 func (e StatusError) Error() string { return fmt.Sprintf("clipboard_e2ee_http_status_%d", e.Code) }
@@ -106,6 +122,11 @@ func transportError(err error) error {
 func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation, body []byte, after int64, dst any, acceptedEpoch *uint64, expectedEpoch uint64, preflight func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	if c.paths != nil {
+		if e := c.paths.Check(ctx, expectedEpoch); e != nil {
+			return e
+		}
+	}
 	cert := c.cert
 	if c.certificate != nil {
 		var e error
@@ -144,6 +165,11 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	if expectedEpoch != 0 && epoch != expectedEpoch {
 		return network.ErrEpoch
 	}
+	if c.paths != nil {
+		if e := c.paths.Check(ctx, epoch); e != nil {
+			return e
+		}
+	}
 	token, expires, e := ch.RequestClipboardServiceToken(ctx, op)
 	if e != nil {
 		var nerr net.Error
@@ -180,6 +206,27 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 			return nil
 		}}
 	transport := &http.Transport{TLSClientConfig: tc, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16384}
+	if c.paths != nil {
+		// Never let net/http dial a raw TCP fallback when using registered paths.
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, network.ErrPath }
+		transport.DialTLSContext = func(dialCtx context.Context, netw, addr string) (net.Conn, error) {
+			if netw != "tcp" {
+				return nil, network.ErrPath
+			}
+			conn, e := c.paths.DialHTTPS(dialCtx, addr, epoch, c.roots, cert)
+			if e != nil {
+				return nil, e
+			}
+			if e = c.paths.Check(dialCtx, epoch); e == nil && preflight != nil {
+				e = preflight(dialCtx)
+			}
+			if e != nil {
+				conn.Close()
+				return nil, e
+			}
+			return conn, nil
+		}
+	}
 	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	method := http.MethodGet
@@ -201,6 +248,11 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	}
 	if preflight != nil {
 		if e = preflight(ctx); e != nil {
+			return e
+		}
+	}
+	if c.paths != nil {
+		if e = c.paths.Check(ctx, epoch); e != nil {
 			return e
 		}
 	}
@@ -230,6 +282,11 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	}
 	if e = c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); e != nil {
 		return e
+	}
+	if c.paths != nil {
+		if e = c.paths.Check(ctx, epoch); e != nil {
+			return e
+		}
 	}
 	if acceptedEpoch != nil {
 		*acceptedEpoch = epoch

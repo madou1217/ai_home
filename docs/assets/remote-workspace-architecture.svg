@@ -28,5 +28,5 @@
 <path d="M240 227 V270" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow)"/>
 <path d="M760 227 V270" stroke="#059669" stroke-width="2" marker-end="url(#green)"/>
 <rect x="45" y="435" width="910" height="42" rx="9" fill="#0f172a"/>
-<text x="500" y="462" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#fff">没有整目录同步 · 没有双份文件 · 远程写入由 Mac 权威端执行</text>
+<text x="500" y="462" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#fff">不建立整目录镜像 · Mac 是唯一权威文件源 · 远程写入由 Mac 权威端执行</text>
 </svg>

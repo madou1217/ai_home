@@ -53,10 +53,10 @@
 | R12 | IPv4/IPv6 双栈 | 外部阻塞 + 待开发 | Mini 有公网 IPv6 出站；Book 只有 link-local、无默认路由（errno 101）；AIH Rendezvous 源码仍有 tcp4/udp4 与 IPv4 候选编码限制 |
 | R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
-| R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；生产常驻/开机服务、证书自动运维、正式 UI、容量治理和独立审查未完成 |
+| R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 Mac 本机交互 Console 和隔离 Chrome UI 也已验。自动采集/粘贴、远程管理、宿主开机服务、证书自动运维、容量治理和独立审查仍未完成 |
 | R16 | 低延迟、高吞吐、QoS、多路径并超越 VS Code Remote SSH | 待验收 | RemoteFS 历史 4 KiB p50 约272ms、p95约345ms，6 MiB约0.94 MiB/s；AGY metadata RPC 约0.3s（SSH Relay）。尚无同条件 VS Code 对照、WAN p99 和可重复性能结论 |
 | R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；Wi-Fi切换、整机休眠、24/48小时 soak、磁盘满和完整灾难恢复未验 |
-| R18 | 安全生产化：OS 沙箱、服务常驻、签名、部署、回滚和审查 | 待验收 | 部分身份、审批、ACL、签名和前台 resident 已验；完整 OS 隔离、launchd/systemd/Windows SCM 开机恢复、独立安全审查、正式迁移发布未通过 |
+| R18 | 安全生产化：OS 沙箱、服务常驻、签名、部署、回滚和审查 | 待验收 | 部分身份、审批、ACL、签名和三平台前台 resident 已验；Mac 本机交互 Console/隔离 Chrome UI 有专项证据。完整 OS 隔离、launchd/systemd/Windows SCM 开机恢复、证书运维、独立安全审查、正式迁移发布未通过 |
 
 ## 4. 原始计划逐阶段对照
 

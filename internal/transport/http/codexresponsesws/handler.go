@@ -221,6 +221,8 @@ func (handler *Handler) ServeHTTP(
 		)
 		return
 	}
+	// Correlate usage after auth, preserving the original routing/session scope.
+	request = request.WithContext(inferenceapi.ContextWithAgentRun(request.Context(), request.Header))
 	// HTTP Server 的普通请求 deadline 不适用于可跨多轮复用的 WS。Upgrade 前
 	// 显式清除底层连接 deadline，后续首帧、建连和每次写入仍由独立 context 有界。
 	controller := http.NewResponseController(response)

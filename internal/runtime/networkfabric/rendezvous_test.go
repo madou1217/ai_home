@@ -111,6 +111,9 @@ func TestRendezvousEndpointWireRejectsInvalidFrames(t *testing.T) {
 	if _, _, err := readRendezvousEndpoints(bytes.NewReader(legacy.Bytes()), v6.Addr()); err == nil {
 		t.Fatal("IPv4 frame accepted for IPv6 socket")
 	}
+	if _, _, err := readRendezvousEndpoints(bytes.NewReader(frame.Bytes()), v4.Addr()); err == nil {
+		t.Fatal("IPv6 v2 frame accepted by a legacy IPv4 decoder")
+	}
 }
 
 func TestRendezvousJoinRejectsDifferentAddressFamilies(t *testing.T) {

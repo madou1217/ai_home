@@ -57,6 +57,8 @@ aih ssh --clip-tmux user@host -- aih ss --all
 | 图片无法读取 | 确认剪贴板里是图片而不是文件路径或文字；试试 PNG/JPEG |
 | 图片太大 | 单张限制 10 MiB、5000 万像素；聊天每次最多 8 个附件 |
 
+同一会话重复粘贴相同图片会复用有效临时文件；如果文件损坏，则重新保存，不影响之前的附件路径。
+
 正常退出会清理临时图片和 Gemini 网关临时配置。macOS/Linux 异常退出后，超过 24 小时且确认已失效的受管临时目录和连接文件会在后续使用时回收。仍在运行的 Gemini 子进程会保留配置；聊天历史不会因此删除。
 
 本机 AGY 已由用户确认可用；AGY、Codex、Claude Code、Gemini、OpenCode 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。

@@ -84,7 +84,7 @@ func (s *SessionStore) PutImage(data []byte, mime string) (string, error) {
 		return "", ErrSessionClosed
 	}
 	if path := s.paths[img.digest]; path != "" {
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		if matchesStoredImage(path, img) {
 			return path, nil
 		}
 		delete(s.paths, img.digest)

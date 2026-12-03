@@ -430,9 +430,6 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	if err != nil {
 		return err
 	}
-	if enabled, _ := r.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS"); enabled == "1" && operation == "relay" {
-		return wire.ErrBackupRuntimeMailbox
-	}
 	s, err := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 	if err != nil {
 		return err
@@ -441,15 +438,24 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	if err != nil {
 		return errors.Join(err, s.AbortOpen())
 	}
-	if err = s.ActivateRuntimeWitness(ctx); err != nil {
-		return errors.Join(err, m.Close(), s.AbortOpen())
+	runtimeMode, _ := r.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS")
+	relayStartup := runtimeMode == "1" && operation == "relay"
+	if !relayStartup {
+		if err = s.ActivateRuntimeWitness(ctx); err != nil {
+			return errors.Join(err, m.Close(), s.AbortOpen())
+		}
 	}
+
 	defer func() {
 		if e := m.Close(); e != nil {
 			retErr = errors.Join(retErr, e)
 			return
 		}
-		retErr = errors.Join(retErr, s.Close())
+		if relayStartup {
+			retErr = errors.Join(retErr, s.AbortOpen())
+		} else {
+			retErr = errors.Join(retErr, s.Close())
+		}
 	}()
 	switch args[0] {
 	case "csr", "csr-tailnet":
@@ -533,9 +539,15 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		if e != nil {
 			return e
 		}
-		mb, e := clipboardmailbox.New(ctx, db, m.NodeID())
+		mb, e := clipboardmailbox.NewWithTransactions(ctx, db, m.NodeID())
 		if e != nil {
 			return e
+		}
+		if relayStartup {
+			if e = s.ActivateRuntimeWitness(ctx); e != nil {
+				return e
+			}
+			relayStartup = false
 		}
 		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
 			var relay *rt.Relay

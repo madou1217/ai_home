@@ -72,6 +72,12 @@ func stageTurnParams(params map[string]any, s *Session) map[string]any {
 		}
 		return p
 	}
+	if stage["stage"] == "review" {
+		// A reviewer must deliver its verdict even when the saved session uses plan approval mode.
+		if collaboration, ok := p["collaborationMode"].(map[string]any); ok {
+			collaboration["mode"] = "default"
+		}
+	}
 	p["approvalPolicy"] = "never"
 	p["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	return p

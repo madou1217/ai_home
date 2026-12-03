@@ -12,6 +12,7 @@ import (
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
+	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 )
 
 const (
@@ -47,33 +48,38 @@ CREATE INDEX IF NOT EXISTS clipboard_e2ee_expiry ON clipboard_e2ee_mailbox(expir
 // run as single transactions; caller owns the database lifecycle. No
 // production composition or credential handling is included.
 type Store struct {
-	db     *sql.DB
+	db     sqlitefile.TransactionDB
 	issuer network.NodeID
 }
 
 func New(ctx context.Context, db *sql.DB, issuer network.NodeID) (*Store, error) {
+	if db == nil {
+		return nil, wire.ErrEnvelope
+	}
+	return NewWithTransactions(ctx, sqlitefile.PoolTransactions{DB: db}, issuer)
+}
+
+func NewWithTransactions(ctx context.Context, db sqlitefile.TransactionDB, issuer network.NodeID) (*Store, error) {
 	if db == nil || !network.ValidNodeID(issuer) {
 		return nil, wire.ErrEnvelope
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	err := db.Initialize(ctx, func(tx sqlitefile.Initialization) error {
+		if _, e := tx.ExecContext(ctx, schema); e != nil {
+			return e
+		}
+		if _, e := tx.ExecContext(ctx, "INSERT INTO clipboard_e2ee_mailbox_owner(id,issuer) VALUES(1,?) ON CONFLICT(id) DO NOTHING", issuer); e != nil {
+			return e
+		}
+		var actual network.NodeID
+		if e := tx.QueryRowContext(ctx, "SELECT issuer FROM clipboard_e2ee_mailbox_owner WHERE id=1").Scan(&actual); e != nil {
+			return e
+		}
+		if actual != issuer {
+			return network.ErrIdentity
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
-		return nil, err
-	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO clipboard_e2ee_mailbox_owner(id,issuer) VALUES(1,?) ON CONFLICT(id) DO NOTHING", issuer); err != nil {
-		return nil, err
-	}
-	var actual network.NodeID
-	if err = tx.QueryRowContext(ctx, "SELECT issuer FROM clipboard_e2ee_mailbox_owner WHERE id=1").Scan(&actual); err != nil {
-		return nil, err
-	}
-	if actual != issuer {
-		return nil, network.ErrIdentity
-	}
-	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &Store{db: db, issuer: issuer}, nil
@@ -84,7 +90,7 @@ func (s *Store) mailboxGrant(g network.ClipboardServiceGrant, op network.Clipboa
 	}
 	return nil
 }
-func checkQuota(ctx context.Context, tx *sql.Tx, query string, arg []any, size int, limit, byteLimit int64) error {
+func checkQuota(ctx context.Context, tx sqlitefile.Transaction, query string, arg []any, size int, limit, byteLimit int64) error {
 	var count, total int64
 	if err := tx.QueryRowContext(ctx, query, arg...).Scan(&count, &total); err != nil {
 		return err
@@ -127,7 +133,7 @@ func (s *Store) Put(ctx context.Context, g network.ClipboardServiceGrant, e wire
 	if len(raw) > maxWire {
 		return 0, wire.ErrEnvelope
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -200,47 +206,48 @@ func (s *Store) List(ctx context.Context, g network.ClipboardServiceGrant, after
 	if after < 0 {
 		return nil, wire.ErrEnvelope
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT cursor,sender,message_id,expires_at,envelope FROM clipboard_e2ee_mailbox WHERE recipient=? AND cursor>? AND expires_at>? ORDER BY cursor LIMIT ?", g.Subject, after, time.Now().Unix(), pageLimit)
+	err = s.db.Query(ctx, "SELECT cursor,sender,message_id,expires_at,envelope FROM clipboard_e2ee_mailbox WHERE recipient=? AND cursor>? AND expires_at>? ORDER BY cursor LIMIT ?", []any{g.Subject, after, time.Now().Unix(), pageLimit}, func(rows *sql.Rows) error {
+		total := 0
+		for rows.Next() {
+			var item wire.Item
+			var raw []byte
+			var sender network.NodeID
+			var id string
+			var expiry int64
+			if err = rows.Scan(&item.Cursor, &sender, &id, &expiry, &raw); err != nil {
+				return err
+			}
+			if len(raw) > maxWire || len(raw) == 0 {
+				return wire.ErrEnvelope
+			}
+			if total+len(raw) > pageBytes {
+				break
+			}
+			if err = json.Unmarshal(raw, &item.Envelope); err != nil {
+				return wire.ErrEnvelope
+			}
+			h := item.Envelope.Header
+			if h.Sender != sender || h.Recipient != g.Subject || h.ID != id || h.ExpiresAt != expiry {
+				return wire.ErrEnvelope
+			}
+			if expiry <= time.Now().Unix() {
+				continue
+			}
+			if err = item.Envelope.Validate(time.Now()); err != nil {
+				return err
+			}
+			total += len(raw)
+			items = append(items, item)
+		}
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		if err = s.mailboxGrant(g, network.ClipboardSyncPull); err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	total := 0
-	for rows.Next() {
-		var item wire.Item
-		var raw []byte
-		var sender network.NodeID
-		var id string
-		var expiry int64
-		if err = rows.Scan(&item.Cursor, &sender, &id, &expiry, &raw); err != nil {
-			return nil, err
-		}
-		if len(raw) > maxWire || len(raw) == 0 {
-			return nil, wire.ErrEnvelope
-		}
-		if total+len(raw) > pageBytes {
-			break
-		}
-		if err = json.Unmarshal(raw, &item.Envelope); err != nil {
-			return nil, wire.ErrEnvelope
-		}
-		h := item.Envelope.Header
-		if h.Sender != sender || h.Recipient != g.Subject || h.ID != id || h.ExpiresAt != expiry {
-			return nil, wire.ErrEnvelope
-		}
-		if expiry <= time.Now().Unix() {
-			continue
-		}
-		if err = item.Envelope.Validate(time.Now()); err != nil {
-			return nil, err
-		}
-		total += len(raw)
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if err = s.mailboxGrant(g, network.ClipboardSyncPull); err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -250,7 +257,7 @@ func (s *Store) List(ctx context.Context, g network.ClipboardServiceGrant, after
 // It logically removes expired rows even when there is no write traffic.
 // SQLite free pages/backups may retain ciphertext; this is not secure erase.
 func (s *Store) PruneExpired(ctx context.Context) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return 0, err
 	}

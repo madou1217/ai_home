@@ -274,25 +274,3 @@ func avoidOrphanPunctuation(cells []Cell, start, end, width, indent int) int {
 	}
 	return last
 }
-
-// ReplaceCells preserves styles and column positions while an animation passes
-// over text. Each replacement consumes one whole grapheme, never half of one.
-func ReplaceCells(value string, start int, glyphs []string) (string, int) {
-	var b strings.Builder
-	column, next := 0, 0
-	for _, cell := range Cells(value) {
-		if cell.Width > 0 && column >= start && next < len(glyphs) {
-			_, styles := displayText(cell.Text)
-			for _, event := range styles {
-				b.WriteString(event.code)
-			}
-			b.WriteString(glyphs[next])
-			b.WriteString(strings.Repeat(" ", max(0, cell.Width-Width(glyphs[next]))))
-			next++
-		} else {
-			b.WriteString(cell.Text)
-		}
-		column += cell.Width
-	}
-	return b.String(), next
-}

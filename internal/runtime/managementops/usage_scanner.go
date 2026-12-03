@@ -1633,6 +1633,7 @@ func scanCodexFile(
 	startedAtMS := contextInt64(activeCtx, "startedAtMs")
 	updatedAtMS := contextInt64(activeCtx, "updatedAtMs")
 	tracker := newCodexUsageTracker(activeCtx)
+	turnEvidence := codexTurnEvidence{id: contextString(activeCtx, "codexNativeTurnID"), confirmed: contextBool(activeCtx, "codexNativeTurnConfirmed")}
 	sessionMetaSeen := contextBool(activeCtx, "codexSessionMetaSeen") || sessionID != ""
 	forkSession := contextBool(activeCtx, "codexForkSession")
 	forkReplayPending := contextBool(activeCtx, "codexForkReplayPending")
@@ -1649,6 +1650,7 @@ func scanCodexFile(
 		model = strings.TrimSpace(fallbackModel)
 		forkPendingModel = ""
 		tracker.reset()
+		turnEvidence = codexTurnEvidence{}
 	}
 
 	budget := maxBytes
@@ -1718,6 +1720,7 @@ func scanCodexFile(
 			return
 		}
 
+		turnEvidence.observe(entryType, payload)
 		if tsMS > 0 {
 			if startedAtMS == 0 || tsMS < startedAtMS {
 				startedAtMS = tsMS
@@ -1760,6 +1763,7 @@ func scanCodexFile(
 		}
 		ek := buildFileEventKey("codex", filePath, lineOffset, "usage")
 		records = append(records, UsageRecordInput{
+			nativeTurnID:          turnEvidence.usageTurn(mapVal(info, "last_token_usage"), usage),
 			EventKey:              ek,
 			Provider:              "codex",
 			AccountRef:            attributeUsageLine(tsMS, ek),
@@ -1846,6 +1850,8 @@ func scanCodexFile(
 			"codexForkCanonicalSessionId":   forkSess,
 			"codexForkCanonicalCwd":         forkCWD,
 			"codexForkCanonicalProject":     forkProj,
+			"codexNativeTurnID":             turnEvidence.id,
+			"codexNativeTurnConfirmed":      turnEvidence.confirmed,
 			"codexUsageBaselines":           tracker.Baselines,
 			"codexUsageEventSignatures":     tracker.RecentEvents,
 		},

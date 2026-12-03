@@ -1,10 +1,12 @@
 package usagestatsapi
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
@@ -12,13 +14,18 @@ import (
 
 const NativeRunsPath = "/v1/management/usage/native-runs"
 
+type NativeTurnUsageSource interface {
+	QueryNativeRunTurnUsage(context.Context, string, string) (usageledger.NativeRunTurnUsage, error)
+}
+
 type NativeRunsHandler struct {
+	turns      NativeTurnUsageSource
 	authorizer Authorizer
 	home       string
 }
 
-func NewNativeRunsHandler(a Authorizer, home string) *NativeRunsHandler {
-	return &NativeRunsHandler{a, home}
+func NewNativeRunsHandler(a Authorizer, home string, turns NativeTurnUsageSource) *NativeRunsHandler {
+	return &NativeRunsHandler{authorizer: a, home: home, turns: turns}
 }
 func (h *NativeRunsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.authorizer == nil || !h.authorizer.Authorized(r) {
@@ -46,5 +53,16 @@ func (h *NativeRunsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]any{"error": "native_run_unavailable"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "scope": "native_launch_session_association", "run": report})
+	body := map[string]any{"ok": true, "scope": "native_launch_session_association", "run": report}
+	if report.Launch.Provider == "codex" && h.turns != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		usage, err := h.turns.QueryNativeRunTurnUsage(ctx, report.Launch.RunID, report.Launch.AccountRef)
+		if err != nil {
+			writeJSON(w, 503, map[string]any{"error": "native_run_turn_usage_unavailable"})
+			return
+		}
+		body["codex_turn_observations"] = usage
+	}
+	writeJSON(w, 200, body)
 }

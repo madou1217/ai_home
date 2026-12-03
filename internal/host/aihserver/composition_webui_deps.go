@@ -109,6 +109,7 @@ type webuiDependenciesInputs struct {
 // 启动时间），不产生新语义。主流水线因此只保留一行构造调用。
 func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies {
 	return webuiRouteDependencies{
+		NativeTurns:        inputs.host.NativeTurnRecorder,
 		Authorizer:         inputs.authorizer,
 		CodexVersion:       inputs.codexVersion,
 		ClaudeVersion:      inputs.claudeVersion,

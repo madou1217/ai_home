@@ -13,6 +13,7 @@
 package webuisessionhookapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +47,12 @@ type Authorizer interface {
 }
 
 // Dependencies 汇总 provider hook handler 依赖。
+type NativeTurnRecorder interface {
+	RecordNativeTurnClaim(context.Context, string, string, string, string, string) error
+}
+
 type Dependencies struct {
+	NativeTurns      NativeTurnRecorder
 	Authorizer       Authorizer
 	Bus              *sessionevents.Bus
 	StateStore       *sessionevents.StateStore
@@ -61,6 +67,7 @@ type Dependencies struct {
 
 // Handler 处理 POST /v1/management/webui/session-events/provider-hook。
 type Handler struct {
+	nativeTurns      NativeTurnRecorder
 	authorizer       Authorizer
 	bus              *sessionevents.Bus
 	stateStore       *sessionevents.StateStore
@@ -83,6 +90,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		nowFn = time.Now
 	}
 	return &Handler{
+		nativeTurns:      dependencies.NativeTurns,
 		authorizer:       dependencies.Authorizer,
 		bus:              dependencies.Bus,
 		stateStore:       dependencies.StateStore,
@@ -230,6 +238,18 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			nativeRunBound = nativeagentrun.Bind(handler.aiHomeDir, id, normalized.Session.Provider, normalized.Session.SessionID, accountRef) == nil
 		}
 	}
+	nativeTurnBound := false
+	if nativeRunBound && handler.nativeTurns != nil && normalized.Session.Provider == "codex" &&
+		(normalized.Event.EventName == "UserPromptSubmit" || normalized.Event.EventName == "AppServerTurnStarted") {
+		turn := anyText(rawEvent["turn_id"])
+		camel := anyText(rawEvent["turnId"])
+		if turn == "" {
+			turn = camel
+		}
+		if camel == "" || camel == turn {
+			nativeTurnBound = handler.nativeTurns.RecordNativeTurnClaim(request.Context(), anyText(body["nativeRunId"]), "codex", normalized.Session.SessionID, turn, accountRef) == nil
+		}
+	}
 	handler.applyAccountSideEffects(request, normalized, accountRef, gateway)
 
 	published := handler.bus.Publish(sessionevents.Session{
@@ -266,6 +286,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		"published":        published,
 		"runtimeRecovered": runtimeRecovered,
 		"nativeRunBound":   nativeRunBound,
+		"nativeTurnBound":  nativeTurnBound,
 		"event": map[string]any{
 			"type":           normalized.Event.Type,
 			"provider":       normalized.Session.Provider,

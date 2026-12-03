@@ -126,7 +126,13 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 
 新版指定账号启动 Codex / Claude 时显示 `[aih] native run: ar_…`。复制该 ID，使用管理接口 `GET /v1/management/usage/native-runs?run_id=ar_…` 查询绑定的原生 Session ID；需要更新 CLI、Server 和托管 Hook。没有绑定时表示尚未收到对应 Hook，不表示没有消耗。
 
-恢复同一会话会生成新 Run ID。当前只记录关联，不将整个会话的旧 Token 算进新 Run；精确增量统计及 Native Run 的 WebUI 查询入口尚待接入。
+恢复同一会话会生成新 Run ID。Codex 查询新增 `codex_turn_observations`，只统计 Hook 明确声明、且原生转写中有匹配 Turn ID 和增量证据的记录。先按需扫描用量，再查询；缺少证据或出现冲突时不计入，不表示零消耗。
+
+- `claimed_turns`：已声明轮次；`observed_turns`：存在可归因观测的轮次。
+- `conflicted_turns`：多个 Run 声明同一轮；`ambiguous_turns`：转写来源重复或账号归属冲突。两类均排除。
+- `models`：已匹配观测的分模型 Token，不代表完整账单，不与 Gateway Run 直接相加。
+
+Claude 目前只返回启动关联；Native Run 的 WebUI 查询入口仍待接入。
 
 ## 粘贴失败怎么办？
 

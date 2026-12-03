@@ -53,6 +53,7 @@ var (
 
 // UsageRecordInput 表示待入库的一条模型用量记录。
 type UsageRecordInput struct {
+	nativeTurnID             string
 	EventKey                 string
 	Provider                 string
 	AccountRef               string
@@ -74,6 +75,7 @@ type UsageRecordInput struct {
 }
 
 type normalizedUsageRecord struct {
+	nativeTurnID             string
 	EventKey                 string
 	Provider                 string
 	AccountRef               string
@@ -387,6 +389,7 @@ func (s *UsageStore) ensureSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_model_usage_request_time ON model_usage_records(request_id, timestamp_ms DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_model_usage_prompt_timestamp ON model_usage_prompt_events(timestamp_ms)`,
 	}
+	statements = append(statements, nativeTurnSchema...)
 	for _, stmt := range statements {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("初始化用量数据库表结构失败: %w", err)
@@ -697,6 +700,7 @@ func normalizeUsageRecordInput(in UsageRecordInput, idx *usagepricing.Attributio
 		}
 	}
 	return &normalizedUsageRecord{
+		nativeTurnID:             in.nativeTurnID,
 		EventKey:                 eventKey,
 		Provider:                 provider,
 		AccountRef:               accountRef,
@@ -839,6 +843,9 @@ func insertNormalizedUsageTx(ctx context.Context, tx *sql.Tx, items []*normalize
 			return inserted, execErr
 		}
 		if rows, _ := res.RowsAffected(); rows > 0 {
+			if err := insertNativeTurnEvidence(ctx, tx, res, r); err != nil {
+				return inserted, err
+			}
 			inserted++
 		}
 	}

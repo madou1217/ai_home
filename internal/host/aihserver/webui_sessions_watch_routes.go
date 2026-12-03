@@ -90,6 +90,7 @@ func buildWebUISessionsWatchRoutes(dependencies webuiRouteDependencies) ([]webui
 		AccountActivity: dependencies.AccountActivity,
 		OutcomeRecorder: sideEffects,
 		OwnerRecorder:   sideEffects,
+		NativeTurns:     dependencies.NativeTurns,
 		// Hook 成功不证明凭据或阻塞代次，暂不接自动恢复。
 	})
 	if err != nil {

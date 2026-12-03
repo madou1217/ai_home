@@ -103,6 +103,7 @@ import (
 	upstreammappingapi "github.com/madou1217/ai_home/internal/transport/http/upstreammappingapi"
 	"github.com/madou1217/ai_home/internal/transport/http/usagestatsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountsapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisessionhookapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiterminalapi"
 	"io"
@@ -440,6 +441,8 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		Catalog:                    catalog,
 		Store:                      store,
 		NativeSessionUsage:         usageProjection,
+		NativeTurnUsage:            usageProjection,
+		NativeTurnRecorder:         usageProjection,
 		AIHomeDir:                  options.AIHomeDir,
 		ProxyPool:                  options.ProxyPool,
 		NodeBaseURL:                options.NodeBaseURL,
@@ -566,6 +569,8 @@ type handlerDependencies struct {
 	Catalog            *providers.Catalog
 	Store              *sqliteaccount.Store
 	NativeSessionUsage usagestatsapi.NativeSessionsSource
+	NativeTurnUsage    usagestatsapi.NativeTurnUsageSource
+	NativeTurnRecorder webuisessionhookapi.NativeTurnRecorder
 	// AIHomeDir 供宿主事实读取（如 zcode 官方 harness）；不参与账号存储。
 	AIHomeDir string
 	// ProxyPool 是进程级上游代理池，WebUI 保存后热更新。
@@ -1903,7 +1908,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		usageSessions:         usageSessionsHandler,
 		usageAgentRuns:        usageAgentRunsHandler,
 		usageNativeSessions:   usageNativeSessionsHandler,
-		usageNativeRuns:       usagestatsapi.NewNativeRunsHandler(authorizer, dependencies.AIHomeDir),
+		usageNativeRuns:       usagestatsapi.NewNativeRunsHandler(authorizer, dependencies.AIHomeDir, dependencies.NativeTurnUsage),
 		usageImport:           usageImportHandler,
 		usageBuckets:          usageBucketsHandler,
 		usageQuotaBuckets:     usageQuotaBucketsHandler,

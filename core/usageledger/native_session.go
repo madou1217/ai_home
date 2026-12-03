@@ -27,3 +27,14 @@ type NativeSessionUsage struct {
 	AccountCount             uint64 `json:"account_count"`
 	UnattributedObservations uint64 `json:"unattributed_observations"`
 }
+
+// NativeRunTurnUsage includes only uniquely claimed, explicitly evidenced
+// Codex turn observations. It is a partial observation, never a bill or a
+// guarantee of complete run usage.
+type NativeRunTurnUsage struct {
+	ClaimedTurns    uint64               `json:"claimed_turns"`
+	ConflictedTurns uint64               `json:"conflicted_turns"`
+	AmbiguousTurns  uint64               `json:"ambiguous_turns"`
+	ObservedTurns   uint64               `json:"observed_turns"`
+	Models          []NativeSessionUsage `json:"models"`
+}

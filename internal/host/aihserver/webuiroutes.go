@@ -212,6 +212,7 @@ type webuiRouteDependencies struct {
 	// OutcomeRecorder 与 AccountActivity 供原生会话轮询与 provider hook 共用。
 	OutcomeRecorder *accountoutcomes.Recorder
 	AccountActivity webuisessionhookapi.AccountActivityTracker
+	NativeTurns     webuisessionhookapi.NativeTurnRecorder
 	// AccountImporter、ClientKey 与 TranslationGateway 供原生账号探测与翻译预热/转发复用。
 	AccountImporter    *accountapp.AccountImporter
 	ClientKey          func() string

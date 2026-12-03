@@ -120,19 +120,30 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 	l.mu.Unlock()
 	return id, nil
 }
-func (l *leasedClient) forget(id string) {
+func (l *leasedClient) invalidateLease(id string, resetRequestID bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.lease == id {
-		l.lease = ""
+	if l.lease != id {
+		return
+	}
+	l.lease = ""
+	if resetRequestID {
 		l.requestID = ""
-		l.lookupBatch = false
-		l.conditionalRead = false
-		if l.cache != nil {
-			l.cache.clear()
-		}
+	}
+	l.lookupBatch = false
+	l.conditionalRead = false
+	if l.cache != nil {
+		l.cache.clear()
 	}
 }
+
+func (l *leasedClient) forget(id string) { l.invalidateLease(id, true) }
+
+// dropLease preserves the idempotent open request ID. A transient connector
+// outage may leave the old authority lease alive; reopening with the same ID
+// returns that lease instead of allocating a duplicate. If the connector was
+// replaced, the new authority can create a fresh lease under the same request.
+func (l *leasedClient) dropLease(id string) { l.invalidateLease(id, false) }
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
 	// FUSE request contexts can outlive the managed mount. Cancel outstanding
 	// data RPCs before retiring the lease; control-plane close uses its own
@@ -211,16 +222,27 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 		} else {
 			err = l.client.MountRead(ctx, workspace, op, payload, out)
 		}
+		retry := false
 		switch p.ErrorCode(err) {
 		case p.CodeMountLeaseExpired:
 			l.forget(id)
+			retry = true
 		case p.CodeMountNotDispatched:
-			// A live session may reappear after Hub restart. Preserve
-			// the old lease until the authority explicitly rejects it.
+			// The Hub guarantees this request never reached the connector.
+			// Reusing the same lease and operation is therefore safe.
+			retry = true
+		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
+			if retryableMountReadOperation(op) {
+				// These errors may follow a lost response. Only replay operations
+				// whose contract is read-only; mutation/open/release operations
+				// retain their existing ambiguous-outcome handling.
+				l.dropLease(id)
+				retry = true
+			}
 		default:
 			return err
 		}
-		if !wait() {
+		if !retry || !wait() {
 			return err
 		}
 	}
@@ -571,6 +593,19 @@ func (l *leasedClient) acquireRecovering(ctx context.Context) (string, error) {
 		case <-timer.C:
 		}
 		delay = min(2*delay, time.Second)
+	}
+}
+
+func retryableMountReadOperation(op string) bool {
+	switch op {
+	case p.OperationMountLookup, p.OperationMountList, p.OperationMountReadlink,
+		p.OperationMountRead, p.OperationMountFstat, p.OperationMountReadConditional,
+		p.OperationMountLookupBatch, p.OperationMountWatch,
+		p.OperationMountWriteRead, p.OperationMountWriteStat,
+		p.OperationMountWriteStatus, p.OperationMountMutationOutcome:
+		return true
+	default:
+		return false
 	}
 }
 

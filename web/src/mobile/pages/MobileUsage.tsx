@@ -4,6 +4,7 @@ import { Button, Input, Select, Spin, message } from 'antd';
 import { CopyOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import ProviderIcon, { providerIds, providerNames } from '@/components/chat/ProviderIcon';
+import AgentRunUsage from '@/features/model-usage/AgentRunUsage';
 import type { UsageBreakdownTarget } from '@/features/model-usage/UsageBreakdownDrawer';
 import {
   formatAccountScope,
@@ -312,6 +313,10 @@ export default function MobileUsage(_props: MobilePageProps) {
             </MonoList>
           )}
           </div>
+        </HudSection>
+
+        <HudSection title="Agent Run" code="RUN">
+          <AgentRunUsage />
         </HudSection>
 
         <UsageRequestDetails

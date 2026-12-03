@@ -96,7 +96,7 @@ Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正
 
 ![Agent Run 用量归因流程](../assets/attachment-agent-run.svg)
 
-新版 Gemini 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新；WebUI 展示尚待接入。
+新版 Gemini 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新。WebUI 打开「模型用量统计 → Agent Run」，粘贴完整 ID 并点击查询即可；桌面和移动端入口一致。相同 ID 的不同客户端归属分别展示。切换 Server 后重新查询。
 
 ## 粘贴失败怎么办？
 

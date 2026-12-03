@@ -5,6 +5,7 @@ import ControlPlaneProfileSelect from "@/components/control-plane/ControlPlanePr
 import AppErrorBoundary from "@/components/ui/AppErrorBoundary";
 import AntdThemeProvider from "@/components/theme/AntdThemeProvider";
 import MobileApp from "@/mobile/MobileApp";
+import { ToolkitMarkdownProvider } from "@/features/toolkit/ToolkitMarkdownWorkspace";
 import AppInstallTaskQueue from "@/components/task-queue/AppInstallTaskQueue";
 import ChatMiniWindow from "@/features/chat-runtime/ChatMiniWindow";
 import HudEffects from "@/components/hud/HudEffects";
@@ -180,7 +181,7 @@ export function rootContainer(
   return (
     <AntdThemeProvider>
       <WebTerminalManagerProvider>
-        {container}
+        <ToolkitMarkdownProvider>{container}</ToolkitMarkdownProvider>
         <GlobalWebTerminalHost />
       </WebTerminalManagerProvider>
       {/* CRT 扫描线 + Web Audio 微反馈：全局一次挂载，含 Server 配置页 */}

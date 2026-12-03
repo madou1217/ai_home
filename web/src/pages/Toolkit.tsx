@@ -16,7 +16,7 @@ import NetworkConnectorPanel from '@/components/toolkit/NetworkConnectorPanel';
 import EgressUpstreamPanel from '@/features/egress-upstream/EgressUpstreamPanel';
 import ProxyServePanel from '@/features/proxy-serve/ProxyServePanel';
 import AppDeskPanel from '@/features/app-desk/AppDeskPanel';
-import MarkdownEditorPanel from '@/features/markdown-editor/MarkdownEditorPanel';
+import { ToolkitMarkdownSlot } from '@/features/toolkit/ToolkitMarkdownWorkspace';
 import ToolkitNavigationShell from '@/features/toolkit/ToolkitNavigationShell';
 import {
   DEFAULT_TOOLKIT_SECONDARY,
@@ -37,7 +37,7 @@ function renderPanel(panelId: string) {
     case 'session-runtimes':
       return <ManagedToolsPanel category="session-runtimes" />;
     case 'markdown-editor':
-      return <MarkdownEditorPanel />;
+      return <ToolkitMarkdownSlot />;
     case 'native-resources':
       return <NativeResourcesPanel />;
     case 'terminals':
@@ -74,7 +74,7 @@ function renderPanel(panelId: string) {
 
 export default function Toolkit() {
   const location = useLocation();
-  const deepLink = resolveToolkitDeepLink(location.search);
+  const deepLink = resolveToolkitDeepLink(typeof window === 'undefined' ? location.search : window.location.search);
   const [activeSection, setActiveSection] = useState<ToolkitSection>(deepLink?.section || 'integration');
   const [secondarySelection, setSecondarySelection] = useState<Record<ToolkitSection, string>>(
     deepLink ? { ...DEFAULT_TOOLKIT_SECONDARY, [deepLink.section]: deepLink.panel } : DEFAULT_TOOLKIT_SECONDARY
@@ -89,7 +89,7 @@ export default function Toolkit() {
   }), []);
 
   useEffect(() => {
-    const next = resolveToolkitDeepLink(location.search);
+    const next = resolveToolkitDeepLink(window.location.search);
     if (!next) return;
     setActiveSection(next.section);
     setSecondarySelection((current) => ({ ...current, [next.section]: next.panel }));

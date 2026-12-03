@@ -24,3 +24,10 @@ type BackupRecoveryInspection struct {
 	FreshnessProven     bool   `json:"freshnessProven"`
 	StartupBlocked      bool   `json:"startupBlocked"`
 }
+
+// BackupAdmissionRecovery confirms only cancellation of a proven pre-write
+// admission, not approval of any interrupted business session.
+type BackupAdmissionRecovery struct {
+	Revision int64  `json:"revision,string"`
+	State    string `json:"state"`
+}

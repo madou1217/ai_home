@@ -51,7 +51,7 @@
 | R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；三平台双 TCP、AWS→Mac bulk、Mac QUIC/嵌套 relay 活跃连接撤销已有专项通过记录。生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
 | R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | Mini↔Book 独立数值 IPv4 UDP 探针各收到 241 个认证包，不是 AIH 原生链路。PR #19 的双栈 Rendezvous/Fake-IP 防误路由有 Mac、AWS ARM64、实体 Ubuntu x86_64 的 networkfabric 回归证据；Linux aihserver 实体执行未完成，PR 未合并。AWS 实例 IAM 直接 DescribeSecurityGroups 只读查询成功：已查安全组仅开放入站 TCP 22，无入站 UDP；未修改规则。原生公网 QUIC、NAT 矩阵、Relay 自动恢复待验 |
 | R12 | IPv4/IPv6 双栈 | 部分完成（公网 IPv6 双机可选） | 用户 12-03 明确公网 IPv6 双机直连不强求；Book 无 IPv6 默认路由，不阻塞闭环。双栈实现及分层真机证据见 [PR #19](https://github.com/madou1217/ai_home/pull/19)，替代旧 PR #14/#18，尚未合并；保留本地双栈能力 |
-| R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | SSH/Relay 与三物理机 Tailnet Clipboard 数据面有真实证据；通用 direct→relay→direct 自动恢复、WireGuard 实际 peer 握手和所有平台 Overlay 仍未完成 |
+| R13 | Relay、Tailscale、WireGuard、LAN 和自动路径回退 | 部分完成 | 12-04 Mac mini M4→AWS Ubuntu ARM64：AIH Fabric Tailscale adapter 经 tailnet-only Serve 的 IPv4/IPv6 endpoint probe 均 PASS；只证明单向 Overlay TCP adapter，不证明 AIH 原生 P2P 或每条 stream 的 direct/DERP 路由。反向、MacBook、WireGuard、direct→relay→direct 自动恢复仍未完成 |
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
 | R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 预分配 ID、丢失回执恢复和过期密文逻辑容量维护已验（原生 runtime 129、Mac CLI 52、隔离 Chrome 26；限定源码独立审查通过）；离线精确备份指纹原生63+Mac CLI9通过，实验性独立见证启动拒绝原生57+Mac CLI/server13及限定GPT复审通过，[新手图文指南](./clipboard-e2ee-guide.md)。自动采集/粘贴、headless 在线操作、宿主开机服务、证书自动运维、长期 metadata 安全轮换/归档、更强防回退/异常恢复和全链路独立审查仍未完成 |
 | R16 | 低延迟、高吞吐、QoS、多路径并超越 VS Code Remote SSH | 待验收 | RemoteFS 历史 4 KiB p50 约272ms、p95约345ms，6 MiB约0.94 MiB/s；AGY metadata RPC 约0.3s（SSH Relay）。尚无同条件 VS Code 对照、WAN p99 和可重复性能结论 |
@@ -174,3 +174,11 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 ## 7. 审计边界
 
 本次只核对原始目标、设计文档、主分支记录和已有真机证据，并整理文档；没有新增运行时代码、没有更改生产网络或凭据。部分历史验收日志位于本地忽略目录，不是 Git 跟踪文件；文中只保留必要的可复核摘要。当前 Mac mini 工作区存在其他并行任务的未提交改动，本次未修改或清理它们。
+
+
+## 8. 2026-12-04 补充验收
+
+- Mac mini M4 → AWS Ubuntu ARM64 的 AIH Fabric Tailscale adapter，IPv4 与 IPv6 tailnet endpoint mTLS probe 均通过；不计为 AIH 原生 UDP P2P。
+- 测试信任已双向撤销，临时 path candidate、Tailscale Serve 配置、systemd 测试服务和临时日志已清理；持久设备身份数据库保留。
+- 清理了 6 个已合并且干净的历史 worktree、2 个失效 worktree 注册；未触碰 dirty、未合并或其他 Agent 的工作树。
+- 详细记录：[2026-12-04 Tailscale Overlay AIH Fabric 双栈验收](./2026-12-04-tailscale-overlay-aihfabric-validation.md)。

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="title desc">
+  <title id="title">AIH IPv4 and IPv6 Rendezvous direct connection flow</title>
+  <desc id="desc">Two devices connect to an authorized rendezvous coordinator over TCP and UDP. The coordinator exchanges observed endpoints only. Devices then punch UDP directly and establish authenticated QUIC. IPv4 and IPv6 pairs are kept separate.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#526477"/></marker>
+    <marker id="direct" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#16845b"/></marker>
+    <style>
+      text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC",sans-serif;fill:#182433}
+      .muted{fill:#586779}.small{font-size:17px}.body{font-size:20px}.heading{font-size:26px;font-weight:650}
+      .card{fill:#fff;stroke:#cbd5df;stroke-width:2}.v4{fill:#eef5ff;stroke:#80a7da;stroke-width:2}.v6{fill:#f0f8f4;stroke:#83b49a;stroke-width:2}
+      .flow{fill:none;stroke:#526477;stroke-width:3;marker-end:url(#arrow)}.direct{fill:none;stroke:#16845b;stroke-width:4;marker-end:url(#direct)}
+      .dashed{stroke-dasharray:9 8}
+    </style>
+  </defs>
+  <rect width="1280" height="760" rx="24" fill="#f5f7fa"/>
+  <text x="54" y="62" font-size="34" font-weight="700">AIH 双栈 Rendezvous：先协调，再设备直连</text>
+  <text x="56" y="96" class="small muted">Rendezvous（会合协调）只交换经过观测的地址；业务数据不经过协调器。</text>
+
+  <rect x="48" y="138" width="280" height="280" rx="18" class="card"/>
+  <text x="78" y="181" class="heading">设备 A · 发起端</text>
+  <rect x="76" y="207" width="224" height="72" rx="12" class="v4"/>
+  <text x="96" y="238" class="body" font-weight="650">IPv4 socket</text>
+  <text x="96" y="263" class="small muted">UDP 映射 / 打洞</text>
+  <rect x="76" y="296" width="224" height="88" rx="12" class="v6"/>
+  <text x="96" y="329" class="body" font-weight="650">IPv6 socket</text>
+  <text x="96" y="355" class="small muted">全球/ULA 路由地址</text>
+  <text x="76" y="404" class="small muted">同一条尝试只使用一个地址族</text>
+
+  <rect x="500" y="138" width="280" height="280" rx="18" class="card"/>
+  <text x="532" y="181" class="heading">协调器 · Rendezvous</text>
+  <rect x="528" y="207" width="224" height="72" rx="12" class="v4"/>
+  <text x="548" y="238" class="body" font-weight="650">TCP4 + UDP4</text>
+  <text x="548" y="263" class="small muted">IPv4 v1 · 12 bytes</text>
+  <rect x="528" y="296" width="224" height="88" rx="12" class="v6"/>
+  <text x="548" y="329" class="body" font-weight="650">TCP6 + UDP6</text>
+  <text x="548" y="355" class="small muted">IPv6 v2 · 48 bytes</text>
+  <text x="528" y="404" class="small muted">授权 · 同族配对 · 交换端点</text>
+
+  <rect x="952" y="138" width="280" height="280" rx="18" class="card"/>
+  <text x="982" y="181" class="heading">设备 B · 接收端</text>
+  <rect x="980" y="207" width="224" height="72" rx="12" class="v4"/>
+  <text x="1000" y="238" class="body" font-weight="650">IPv4 socket</text>
+  <text x="1000" y="263" class="small muted">UDP 映射 / 打洞</text>
+  <rect x="980" y="296" width="224" height="88" rx="12" class="v6"/>
+  <text x="1000" y="329" class="body" font-weight="650">IPv6 socket</text>
+  <text x="1000" y="355" class="small muted">全球/ULA 路由地址</text>
+  <text x="980" y="404" class="small muted">同一条尝试只使用一个地址族</text>
+
+  <path d="M328 244 H500" class="flow"/>
+  <path d="M780 244 H952" class="flow"/>
+  <path d="M328 338 H500" class="flow dashed"/>
+  <path d="M780 338 H952" class="flow dashed"/>
+  <text x="356" y="220" class="small muted">受信控制通道</text>
+  <text x="806" y="220" class="small muted">受信控制通道</text>
+  <text x="356" y="316" class="small muted">IPv6 控制通道</text>
+  <text x="806" y="316" class="small muted">IPv6 控制通道</text>
+
+  <rect x="48" y="462" width="1184" height="228" rx="18" class="card"/>
+  <text x="78" y="504" class="heading">协调完成后：业务数据走设备间直连</text>
+  <rect x="78" y="530" width="240" height="58" rx="12" class="v4"/>
+  <text x="100" y="566" class="body" font-weight="650">IPv4 · UDP 打洞</text>
+  <path d="M318 559 H918" class="direct"/>
+  <rect x="930" y="530" width="270" height="58" rx="12" class="v4"/>
+  <text x="952" y="566" class="body" font-weight="650">QUIC + TLS 身份验证</text>
+  <text x="340" y="548" class="small muted">同一个 UDP socket</text>
+
+  <rect x="78" y="608" width="240" height="58" rx="12" class="v6"/>
+  <text x="100" y="644" class="body" font-weight="650">IPv6 · UDP 直连</text>
+  <path d="M318 637 H918" class="direct"/>
+  <rect x="930" y="608" width="270" height="58" rx="12" class="v6"/>
+  <text x="952" y="644" class="body" font-weight="650">QUIC + TLS 身份验证</text>
+  <text x="340" y="626" class="small muted">v2 地址帧 · 同族端点</text>
+
+  <text x="52" y="727" class="small muted">安全边界：IPv4/IPv6 不混配；link-local IPv6 不作为公网候选；UDP 打洞成功本身不是身份或可达性证明。</text>
+</svg>

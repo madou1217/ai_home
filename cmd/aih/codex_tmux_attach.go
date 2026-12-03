@@ -52,7 +52,7 @@ func attachCodexTmuxIfRunning(ctx context.Context, runtime commandRuntime, threa
 	_, _ = fmt.Fprintf(runtime.stderr, "[aih] thread %s 已在 tmux 会话 %s/%s 中运行，正在 attach\n", threadID, socket, name)
 	command := exec.CommandContext(ctx, tmuxPath, "-L", socket, "attach-session", "-t", "="+name)
 	command.Env = withoutTmuxClientEnv(os.Environ())
-	return true, attachTmuxWithReceipt(command, runtime, socket, name)
+	return true, attachTmuxWithReceipt(ctx, command, runtime, socket, name)
 }
 
 func findCodexTmuxSession(aiHomeDir, threadID string) (string, string, bool) {

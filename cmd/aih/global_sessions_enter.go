@@ -296,7 +296,7 @@ func attachPersistentSession(
 	command := exec.CommandContext(ctx, "tmux", persistentAttachArgs(row)...)
 	command.Dir = sessionEnterDirectory(row)
 	command.Env = withoutTmuxClientEnv(os.Environ())
-	return attachTmuxWithReceipt(command, runtime, row.Socket, row.Name)
+	return attachTmuxWithReceipt(ctx, command, runtime, row.Socket, row.Name)
 }
 
 // sessionEnterDirectory 让进入动作先落到会话所属项目：从 $HOME 选中会话

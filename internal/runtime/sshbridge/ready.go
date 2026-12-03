@@ -14,6 +14,7 @@ type frameReadyWriter struct {
 	target  io.Writer
 	pending []byte
 	ready   atomic.Bool
+	onReady func()
 }
 
 func newFrameReadyWriter(target io.Writer) *frameReadyWriter {
@@ -49,6 +50,9 @@ func (w *frameReadyWriter) Write(p []byte) (int, error) {
 			return 0, err
 		}
 		w.ready.Store(true)
+		if w.onReady != nil {
+			w.onReady()
+		}
 		if err := w.forward(data[i+len(marker):]); err != nil {
 			return 0, err
 		}

@@ -53,6 +53,9 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
 		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   resident-status
+  capacity-status
+  capacity-prune-expired
+  outbox-list <issuer-node-id> [<before-local-sequence>] (offline local operator: any explicitly selected retained issuer)
   resident-disarm <revision>
   resident-approve <revision> <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
   resident-run <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
@@ -88,6 +91,44 @@ Stop any other Fabric owner before use. sync-watch-path owns both durable send a
 Resident roles emit local certificate status; a changed CA requires explicit restart.
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
+	}
+	// Offline-only local maintenance. The same store lease fences a running
+	// owner; no operation deletes history or modifies trust. Offline operator
+	// may explicitly inspect any retained issuer; online console is pinned.
+	if args[0] == "capacity-status" || args[0] == "capacity-prune-expired" || args[0] == "outbox-list" {
+		if args[0] == "outbox-list" {
+			if len(args) < 2 || len(args) > 3 || !network.ValidNodeID(network.NodeID(args[1])) {
+				return errInvalidCommand
+			}
+		} else if len(args) != 1 {
+			return errInvalidCommand
+		}
+		home, e := resolveAIHomeDir(r)
+		if e != nil {
+			return e
+		}
+		store, e := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+		if e != nil {
+			return e
+		}
+		defer store.Close()
+		var result any
+		switch args[0] {
+		case "capacity-status":
+			result, e = store.ClipboardCapacity(ctx)
+		case "capacity-prune-expired":
+			result, e = store.PruneClipboardExpired(ctx)
+		case "outbox-list":
+			before := ""
+			if len(args) == 3 {
+				before = args[2]
+			}
+			result, e = store.ListClipboardOutbox(ctx, network.NodeID(args[1]), before)
+		}
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(result)
 	}
 	// Only these explicit local operations can arm or consume managed starts.
 	mode := ""

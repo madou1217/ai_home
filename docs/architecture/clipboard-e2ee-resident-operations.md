@@ -57,3 +57,17 @@ role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次r
 通过本地认证页面人工输入已经配对并授权的设备NodeID和UTF-8文本（不超过1 MiB），确认入队；原durable sender处理，按返回message ID查询状态。accepted只说明中继已接收，不代表对端读取；若没收到入队响应，可能已经提交，不直接自动重复发送。当前没有客户端幂等请求ID及完整在线队列列表可用于恢复丢失的回执。收件箱由同owner的pull scheduler自动更新，手动刷新列表/明确解密；不允许在线手动拉取、旧密文处置、信任或路径变更。发生阻塞须正常停止、确认owner释放后离线检查并明确恢复/重新审批。Ctrl+C停止整个在线角色，等待控制台、发送和接收退出；清除页面显示或注销不等同于安全内存擦除或撤销整个运行中console的凭据。
 
 本轮完整Mac/Linux/Windows原生在线CLI 42+42+32核心PASS，真实隔离Chrome24 PASS及既有284回归。当前支持显式本地交互在线操作，不等于已完成headless生产在线接口或宿主服务/开机恢复。仍保留正式发布门禁。
+
+## 回执恢复与逻辑容量维护
+
+在线交互控制台在提交前生成独立随机消息ID。若请求结果未知，保留该ID，使用查询状态或持久回执列表确认；不要直接重复发送。显式ID重复且密文不同会被原持久队列拒绝；不是按文本内容去重或跨中继幂等。列表32条分页、倒序显示所有保留终态，在线游标仅为同一中继可见消息ID（不能输入SQLite全局序号），容量仅展示当前中继三项限额及可清理过期发送密文。accepted仍仅表示中继接收。
+
+停止常驻owner并确认租约释放后，本机离线操作者可使用：
+
+```text
+aih network clipboard-e2ee capacity-status
+aih network clipboard-e2ee outbox-list <issuer-node-id> [<before-local-sequence>]
+aih network clipboard-e2ee capacity-prune-expired
+```
+
+离线列表可以明确选择任一保留issuer；仅离线游标为本地十进制seq。全局容量报告包括13项record/serialized ciphertext byte指标及可清理的过期密文；建议在80%预警、95%临近耗尽时规划维护。清理是显式操作，单事务仅释放过期inbox及无live lease的过期outbox密文，保留全部receipt、cursor、digest、disposition、exchange history与approval；不承诺缩小SQLite文件、擦除历史备份或恢复已耗尽的metadata行预算。不要删除DB/历史或换身份来规避限制。安全长期metadata轮换/归档与备份回退防护仍为上线门禁。

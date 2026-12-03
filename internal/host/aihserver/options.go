@@ -65,7 +65,7 @@ type Options struct {
 	NetworkFabricBulkRelayEnabled     bool
 	NetworkFabricRelayListen          string
 	NetworkFabricRendezvousListen     string
-	NetworkFabricRendezvousListenIPv6  string
+	NetworkFabricRendezvousListenIPv6 string
 
 	// AIHomeDir 是唯一业务数据库 aih.db 所在的数据根目录。
 	AIHomeDir string

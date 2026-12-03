@@ -126,6 +126,7 @@ func (h *rendezvousHub) withdraw(k relayKey, w *rendezvousWaiter) {
 		delete(h.waiting, k)
 	}
 }
+
 // IPv4 keeps the original fixed 12-byte frame for mixed-version compatibility.
 // IPv6 uses an explicit v2 header: "AIHR", version 2, family 6, address size 16,
 // reserved zero, followed by two (16-byte address, 2-byte port) endpoints.

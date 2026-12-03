@@ -15,8 +15,8 @@ func TestOpenFabricP2PIPv6RendezvousListener(t *testing.T) {
 	_ = probe.Close()
 
 	p, err := openFabricP2P(context.Background(), nil, Options{
-		NetworkFabricP2PEnabled:          true,
-		NetworkFabricP2PBindIPv6:         "::1",
+		NetworkFabricP2PEnabled:           true,
+		NetworkFabricP2PBindIPv6:          "::1",
 		NetworkFabricRendezvousListenIPv6: "[::1]:0",
 	}, nil)
 	if err != nil {

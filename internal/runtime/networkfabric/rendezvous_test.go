@@ -232,4 +232,3 @@ func TestRendezvousTransportSelectsLocalAddressFamily(t *testing.T) {
 		t.Fatalf("IPv6 candidate unexpectedly selected without local IPv6 bind: %s", got)
 	}
 }
-

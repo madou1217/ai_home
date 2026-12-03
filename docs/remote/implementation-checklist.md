@@ -27,11 +27,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
-| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 及服务器 opt-in 已有；物理公网链路未验 |
-| B03 | R12 | IPv6 native Rendezvous | 待开发 | tcp4/udp4、IPv4 6-byte 地址编码限制；双栈版本化、兼容和 family 校验 |
+| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 与服务器 opt-in 已有；PR #19 的 networkfabric 在 AWS ARM64 与实体 Ubuntu x86_64 回归通过；原生公网双机未验，PR 未合并 |
+| B03 | R12 | IPv6 native Rendezvous | 局部 | PR #19 实现版本化 IPv6 地址帧、分地址族监听与兼容；Mac、AWS ARM64、实体 Ubuntu x86_64 的 networkfabric 回归通过；未合并，公网 IPv6 双机可选 |
 | B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由；公网 IPv6 双机直连不作为验收门禁，不修改用户网络 |
-| B05 | R11 | Fake-IP/DNS 与物理出站 | 待开发 | 域名返回198.18/虚拟IPv6，数字真实 STUN 地址成功；可信解析、显式路由、错误诊断 |
-| B06 | R11 | 公网协调器 | 阻塞 | AWS 临时 TCP/UDP 监听探针被执行安全检查拒绝，未重试；合法现有/授权协调端待提供 |
+| B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | PR #19 对 198.18.0.0/15 Fake-IP fail-closed；可信解析、其他 Fake-IP 地址和物理出口选择仍待开发 |
+| B06 | R11 | 公网协调器 | 阻塞 | AWS IAM DescribeSecurityGroups 直接只读查询已成功；已查安全组仅入站 TCP 22、无入站 UDP，未修改规则。临时公网监听此前被安全检查拒绝；已有合法协调端或管理员配置后才能进行原生公网验收 |
 | B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验 |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 待开发 | bounded retry、rebinding、路由切换，严格身份和端点证据 |
@@ -63,12 +63,12 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | D01 | R03 | Mac 权威端/AWS FUSE 非 mirror | 局部 | 实际读写、AGY访问 Mac-only marker；其他平台/大项目 |
-| D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；全平台语义矩阵 |
+| D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；实体 MacBook 内核 FUSE 只读回归使用 fake Client，非跨机数据面；全平台语义矩阵待验 |
 | D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端及 Mac-backed FUSE 真机；Windows 全量真机 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | native watch、journal 实测；跨机 inotify/FSEvents/ReadDirectoryChangesW、溢出/rename顺序及重扫 |
-| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；异常/模糊open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读cache、write descriptor恢复、namespace见证；掉电及任意并发写入一致性 |
+| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；PR #17 三类传输错误回归、三项 CI 通过，尚未合并；异常退休、模糊 open/崩溃待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #17 读句柄重绑回归通过；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |

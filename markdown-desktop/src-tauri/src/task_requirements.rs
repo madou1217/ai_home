@@ -155,7 +155,9 @@ pub async fn task_requirement_open(
     let service = service(&window, &server)?;
     let mut url = service.origin().clone();
     url.set_path("/ui/projects/requirements");
-    url.query_pairs_mut().append_pair("requirement", &id);
+    url.query_pairs_mut()
+        .append_pair("requirement", &id)
+        .append_pair("markdownHost", "local");
     #[cfg(target_os = "macos")]
     let mut command = Command::new("open");
     #[cfg(target_os = "linux")]

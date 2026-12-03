@@ -18,6 +18,7 @@ const (
 	attachmentInputPassthrough attachmentInputMode = "passthrough"
 	attachmentInputBridge      attachmentInputMode = "clipboard_bridge"
 	attachmentInputSSHFrames   attachmentInputMode = "ssh_frames"
+	attachmentInputPane        attachmentInputMode = "tmux_pane"
 )
 
 // attachmentInputFacts describes the actual launch, not model-level image
@@ -69,6 +70,13 @@ func ResolveAttachmentInputCapability(providerID, platform string, hostEnv, chil
 	if !ok {
 		return result
 	}
+	endpoint, _ := environmentValue(hostEnv, sshbridge.PaneEndpointEnv)
+	pane, _ := environmentValue(hostEnv, "TMUX_PANE")
+	wrapped, _ := environmentValue(hostEnv, "AIH_TMUX_WRAPPED")
+	if id == "agy" && endpoint != "" && pane != "" && wrapped == "1" && (platform == "darwin" || platform == "linux") {
+		result.Mode, result.Reason, result.MaxImageBytes = string(attachmentInputPane), "explicit_persistent_pane_transport", chatattachments.MaxImageBytes
+		return result
+	}
 	childSSH, _ := environmentValue(childEnv, "SSH_CONNECTION")
 	transport, _ := environmentValue(hostEnv, "AIH_SSH_CLIPBOARD")
 	tmux, _ := environmentValue(hostEnv, "TMUX")
@@ -95,6 +103,14 @@ func newProviderClipboardInput(ctx context.Context, providerID, platform string,
 	switch attachmentInputMode(capability.Mode) {
 	case attachmentInputBridge:
 		return attachmentruntime.NewInputBridge(ctx, clipboardio.NewSystem(), entry.adapter, prefix)
+	case attachmentInputPane:
+		endpoint, _ := environmentValue(hostEnv, sshbridge.PaneEndpointEnv)
+		pane, _ := environmentValue(hostEnv, "TMUX_PANE")
+		return sshbridge.NewPaneInput(ctx, endpoint, pane, entry.adapter, func(err error) {
+			if stderr != nil {
+				_, _ = fmt.Fprintf(stderr, "\r\n[aih clipboard] %v\r\n", err)
+			}
+		})
 	case attachmentInputSSHFrames:
 		receiver := sshbridge.NewFrameReceiver(ctx, entry.adapter, prefix, func(err error) {
 			if stderr != nil {

@@ -28,6 +28,7 @@ type ParsedArgs struct {
 	RemoteArgs     []string
 	WatchClipboard bool
 	ClipFrames     bool
+	ClipTmux       bool
 	MaxBytes       int
 	ChunkSize      int
 }
@@ -55,6 +56,8 @@ func ParseArgs(arguments []string) ParsedArgs {
 			afterSeparator = true
 		case "--clip-frames":
 			parsed.ClipFrames = true
+		case "--clip-tmux":
+			parsed.ClipTmux = true
 		case "--watch-clipboard", "--aih-watch-clipboard":
 			parsed.WatchClipboard = true
 		case "--no-watch-clipboard", "--aih-no-watch-clipboard":
@@ -92,7 +95,10 @@ func BuildSpawnArgs(parsed ParsedArgs) []string {
 	}
 	remote := parsed.RemoteArgs
 	sshArgs := append([]string{}, parsed.SSHArgs...)
-	if parsed.ClipFrames {
+	if parsed.ClipTmux {
+		sshArgs = append([]string{"-tt"}, sshArgs...)
+		remote = append([]string{"env", "AIH_SSH_CLIPBOARD=tmux"}, remote...)
+	} else if parsed.ClipFrames {
 		// Explicit negotiated mode requires a remote PTY and bypasses only
 		// this invocation's unverified tmux receive path.
 		sshArgs = append([]string{"-tt"}, sshArgs...)
@@ -113,6 +119,8 @@ func HelpText() string {
 \x1b[33mUsage:\x1b[0m
   aih ssh [ssh args...] -- aih <cli> [args...]
   aih ssh --clip-frames user@host -- aih agy [args...]
+  aih ssh --clip-tmux user@host -- aih agy [args...]
+  aih ssh --clip-tmux user@host -- aih ss <session>
   aih ssh --watch-clipboard user@host -- aih claude
 
 \x1b[33mImage Paste:\x1b[0m
@@ -122,6 +130,7 @@ func HelpText() string {
 
 \x1b[33mOptions:\x1b[0m
   --clip-frames           Negotiated image paste for remote AGY (direct PTY, no tmux, 10 MiB)
+  --clip-tmux             Pane-bound image paste for persistent AGY sessions (10 MiB)
   --watch-clipboard       Cache changed clipboard images while the SSH session is open
   --no-watch-clipboard    Disable clipboard watch
   --clip-max-bytes N      Max raw image bytes (default: %d)
@@ -158,14 +167,16 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 
 	interactive := stdin != nil && term.IsTerminal(int(stdin.Fd())) && isTerminalWriter(stdout)
 	var ready *frameReadyWriter
-	if parsed.ClipFrames {
-		if !interactive || len(parsed.RemoteArgs) < 2 || (path.Base(parsed.RemoteArgs[0]) != "aih" && path.Base(parsed.RemoteArgs[0]) != "aih-go") || parsed.RemoteArgs[1] != "agy" || parsed.WatchClipboard {
-			_, _ = fmt.Fprintln(stderr, "[aih ssh] --clip-frames requires an interactive remote aih agy command without clipboard watch")
+	if parsed.ClipFrames || parsed.ClipTmux {
+		validRemote := len(parsed.RemoteArgs) >= 2 && (path.Base(parsed.RemoteArgs[0]) == "aih" || path.Base(parsed.RemoteArgs[0]) == "aih-go")
+		validProvider := validRemote && (parsed.RemoteArgs[1] == "agy" || (parsed.ClipTmux && parsed.RemoteArgs[1] == "ss" && len(parsed.RemoteArgs) >= 3))
+		if !interactive || !validProvider || parsed.WatchClipboard || (parsed.ClipFrames && parsed.ClipTmux) {
+			_, _ = fmt.Fprintln(stderr, "[aih ssh] negotiated clipboard requires an interactive remote aih agy (or --clip-tmux with aih ss <session>) without clipboard watch")
 			return 1
 		}
 		for _, arg := range parsed.SSHArgs {
 			if arg == "-T" {
-				_, _ = fmt.Fprintln(stderr, "[aih ssh] --clip-frames requires a remote PTY")
+				_, _ = fmt.Fprintln(stderr, "[aih ssh] negotiated clipboard requires a remote PTY")
 				return 1
 			}
 		}
@@ -173,6 +184,7 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 			parsed.MaxBytes = chatattachments.MaxImageBytes
 		}
 		ready = newFrameReadyWriter(stdout)
+		ready.onReady = func() { writeStatus(stderr, "remote attachment transport ready") }
 	}
 	child := exec.Command("ssh", BuildSpawnArgs(parsed)...)
 	child.Env = os.Environ()

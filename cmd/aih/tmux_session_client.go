@@ -16,7 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 )
 
-func attachTmuxWithReceipt(cmd *exec.Cmd, runtime commandRuntime, socket, name string) error {
+func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, socket, name string) error {
 	home, err := resolveAIHomeDir(runtime)
 	if err != nil {
 		return err
@@ -35,20 +35,25 @@ func attachTmuxWithReceipt(cmd *exec.Cmd, runtime commandRuntime, socket, name s
 		return err
 	}
 	defer file.Close()
-	return runTmuxClient(cmd, runtime, registry, socket, name, file)
+	return runTmuxClient(ctx, cmd, runtime, registry, home, socket, name, file)
 }
 
-func runTmuxClient(cmd *exec.Cmd, runtime commandRuntime, registry *persistent.Registry, socket, name string, receipt *os.File) error {
+func runTmuxClient(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, registry *persistent.Registry, home, socket, name string, receipt *os.File) error {
 	var tmuxError bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = runtime.stdin, runtime.stdout, &tmuxError
-	attachErr := cmd.Run()
+	var attachErr error
+	if useTmuxClipboard(runtime, socket) {
+		attachErr = runTmuxClipboardClient(ctx, cmd, runtime, home, socket, name)
+	} else {
+		attachErr = cmd.Run()
+	}
 	if result, ok := readTmuxResult(receipt); ok {
 		return result.report(runtime, socket)
 	}
 	// No result + live session = detached, not an instruction to kill it.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	checkCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	check := exec.CommandContext(ctx, cmd.Path, "-L", socket, "has-session", "-t", "="+name)
+	check := exec.CommandContext(checkCtx, cmd.Path, "-L", socket, "has-session", "-t", "="+name)
 	var exited *exec.ExitError
 	if err := check.Run(); errors.As(err, &exited) && exited.ExitCode() == 1 {
 		// A detach and the child's exit may cross during has-session.
@@ -56,7 +61,7 @@ func runTmuxClient(cmd *exec.Cmd, runtime commandRuntime, registry *persistent.R
 			return result.report(runtime, socket)
 		}
 		_ = os.Remove(receipt.Name())
-		_ = registry.Remove(ctx, socket, name)
+		_ = registry.Remove(checkCtx, socket, name)
 		if attachErr == nil {
 			return fmt.Errorf("tmux 会话 %s 已结束，未取得退出状态", name)
 		}

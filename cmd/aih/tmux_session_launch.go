@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
+	"github.com/madou1217/ai_home/internal/runtime/sshbridge"
 )
 
 // maybeRunInTmux 把交互式 provider/harness 启动包进一个 tmux 持久会话。
@@ -24,7 +25,13 @@ func maybeRunInTmux(
 	category string,
 	commandArgs []string,
 ) (bool, error) {
+	transport, _ := runtime.lookupEnv("AIH_SSH_CLIPBOARD")
+	explicitClipboard := transport == "tmux" && category == "agy"
+	wrapped, _ := runtime.lookupEnv("AIH_TMUX_WRAPPED")
 	if !shouldWrapInTmux(runtime, category, commandArgs) {
+		if explicitClipboard && wrapped != "1" {
+			return true, fmt.Errorf("--clip-tmux requires a new interactive managed tmux session; use --clip-frames for direct PTY")
+		}
 		return false, nil
 	}
 	if _, found := runtime.lookupEnv("AIH_TMUX_DRY_RUN"); found {
@@ -33,6 +40,9 @@ func maybeRunInTmux(
 	}
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
+		if explicitClipboard {
+			return true, fmt.Errorf("--clip-tmux: tmux is not available in the remote PATH: %w", err)
+		}
 		return false, nil
 	}
 	exe, err := os.Executable()
@@ -91,6 +101,12 @@ func maybeRunInTmux(
 	// short-lived provider can race a second tmux client. Never set -g.
 	pane := "=" + name + ":"
 	inner := append([]string{exe, tmuxPaneCommand, aiHomeDir, socket, name}, commandArgs...)
+	if explicitClipboard {
+		inner = append([]string{"env", sshbridge.PaneEndpointEnv + "=" + sshbridge.PaneEndpointID(aiHomeDir, socket, name)}, inner...)
+	} else {
+		// A long-lived tmux server may have inherited an earlier launch's env.
+		inner = append([]string{"env", "-u", sshbridge.PaneEndpointEnv}, inner...)
+	}
 	command := exec.CommandContext(ctx, tmuxPath, "-L", socket,
 		"new-session", "-d", "-s", name, "-c", cwd, "",
 		";", "set-option", "-p", "-t", pane, "remain-on-exit", "off",
@@ -98,7 +114,7 @@ func maybeRunInTmux(
 		";", "set-option", "-t", pane, "destroy-unattached", "off",
 		";", "respawn-pane", "-k", "-t", pane, "exec "+shellJoin(inner),
 		";", "attach-session", "-t", "="+name)
-	return true, runTmuxClient(command, runtime, registry, socket, name, receipt)
+	return true, runTmuxClient(ctx, command, runtime, registry, aiHomeDir, socket, name, receipt)
 }
 
 // tmuxPinnedAccountRef resolves only an explicitly pinned numeric account. Bare

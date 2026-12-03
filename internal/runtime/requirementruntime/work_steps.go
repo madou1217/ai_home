@@ -168,7 +168,7 @@ var (
 	testCommand   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.-])(go test|npm (?:run )?test|pnpm (?:run )?test|yarn test|cargo test|python(?:[0-9]+(?:\.[0-9]+)*)?\s+-m\s+unittest|pytest|vitest|jest|xcodebuild test|swift test|mvn test|gradle test)\b`)
 	testCount     = regexp.MustCompile(`(?i)\b(?:[0-9]+ (?:passed|failed|skipped|errors?)|Ran [0-9]+ tests?|(?:failures|errors|skipped)=[0-9]+)\b`)
 	toolID        = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,100}$`)
-	sensitiveText = regexp.MustCompile(`(?i)(?:authorization\s*[:=]|bearer\s+|(?:api[_-]?key|management[_-]?key|password|secret|access[_-]?token)\s*[:=]|\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[a-z0-9_-]{10})`)
+	sensitiveText = regexp.MustCompile(`(?i)(?:authorization\s*[:=]|bearer\s+[\p{P}\p{S}\s]*(?-i:[A-Za-z0-9._~+/-]+=*)|(?:api[_-]?key|management[_-]?key|password|secret|access[_-]?token)\s*[:=]|\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[a-z0-9_-]{10})`)
 )
 
 func summaryText(value string) string {

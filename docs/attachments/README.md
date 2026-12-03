@@ -62,7 +62,13 @@ aih ssh --clip-tmux user@host -- aih ss --all
 
 ![附件健康检查的四类存储状态](../assets/attachment-inspection.svg)
 
-管理员可使用只读接口 `GET /v1/management/webui/chat/sessions/storage/attachments`（现有管理鉴权）。统计当前 Server 的聊天附件引用、待清理任务、未完成上传和自有聊天附件目录；原生 CLI 目录不扫描。候选文件只是未观察到引用，不能直接删除。若结果不完整，请以标明的覆盖范围为准。图形管理入口尚待接入。
+打开 **设置 → 基础设置 → 附件存储**，点击「检查附件」。查看占用、待回收任务和异常原因；点击「查看清单」可查看历史孤立文件候选。切换 Server 后重新检查。
+
+![桌面端真实浏览器验收](../assets/attachment-storage-desktop.png)
+
+[移动端验收截图](../assets/attachment-storage-mobile.png)（独立测试数据，非生产统计）。
+
+只读检查，不提供删除按钮；候选不等于可删除文件。结果不完整时会明确提醒。管理接口：`GET /v1/management/webui/chat/sessions/storage/attachments`。
 
 ## 粘贴失败怎么办？
 

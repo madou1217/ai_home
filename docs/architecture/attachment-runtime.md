@@ -167,3 +167,14 @@ Registered files and video frames, tracked release/upload work, aged unreference
 Actual isolated Mac HTTP acceptance: missing authentication 401, POST 405, arbitrary root query 400, no-store response, shared reference counts, byte totals including video sidecars and symlink alias target, queued release and active upload exclusions, aged candidate vs fresh unknown classification, ambiguous legacy references suppressing candidates, unchanged queue attempts and files, other-host count, 50-row preview limit, skipped unknown subtree and 4,096-entry cap. Existing attachment, canonical runtime and HTTP deletion regressions passed; Linux/Windows cross-builds passed. No production storage inspection or frontend page deployment performed.
 
 [中文图解](../assets/attachment-inspection.svg)
+
+
+### WebUI attachment storage panel (2026-12-03)
+
+Settings → Basic Settings → Attachment Storage embeds the existing SettingSection, AppButton, InlineNote, SettingStatusTag and Reveal components. It reads the public alias `GET /v0/webui/chat/sessions/storage/attachments` through the existing authenticated WebUI transport. Scans are explicit, not a polling loop. Request targets are bound to the selected Server scope; changes abort the request and discard the report, and late responses are checked before delivery. Request failures clear stale results. The DTO validates counts, flags, scope and bounded relative-path candidates; no raw host paths, deletion operations or unsupported controls are introduced.
+
+The panel displays logical bytes, observed file counts, global reference/path counts, separate release and upload queues, translated failure reasons, incomplete coverage and the expandable candidate preview. The design uses existing tokens; the mobile layout reflows queue metrics into two columns.
+
+Actual Chrome acceptance used the real React panel bundled independently, the real authenticated Go public-alias handler, isolated SQLite and file data. No background scan on mount; actual byte totals, blocked reason, partial coverage and candidate list; 390px viewport without horizontal overflow; switch while a genuine HTTP response is delayed prevents stale data; real 401 displays an error without old totals. No uncaught browser exceptions. Local ESLint passed; full-repository TypeScript check remains blocked by unrelated reported errors (including UmiHistory typing); none of the three changed TS/TSX files appeared in the error output. The component bundle passed. Full application production build, remote-to-remote proxy round trip and deployment were not run. Screenshots are real browser captures of the isolated component harness, not screenshots of a production installation.
+
+[Desktop capture](../assets/attachment-storage-desktop.png) · [Mobile capture](../assets/attachment-storage-mobile.png).

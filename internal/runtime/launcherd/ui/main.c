@@ -2749,6 +2749,7 @@ static void build_window(LauncherState *st) {
   apply_css_theme();
 
   st->window = gtk_application_window_new(st->app);
+  g_signal_connect_after(st->window, "map", G_CALLBACK(apply_launcher_icon), NULL);
   gtk_widget_add_css_class(st->window, "launcher-window");
   gtk_window_set_title(GTK_WINDOW(st->window), "AIH Launch");
   gtk_window_set_decorated(GTK_WINDOW(st->window), FALSE);
@@ -2941,11 +2942,12 @@ static void on_app_activate(GtkApplication *app, gpointer user_data) {
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   /* Desktop-owned shortcut launches a tiny socket client, not another UI. */
-  if (argc == 3 && strcmp(argv[1], "--toggle-socket") == 0) {
+  if (argc == 3 && (!strcmp(argv[1], "--toggle-socket") || !strcmp(argv[1], "--show-socket"))) {
     struct stat sb;
     if (lstat(argv[2], &sb) != 0 || !S_ISSOCK(sb.st_mode) || sb.st_uid != getuid())
       return 1;
-    return notify_existing_socket(argv[2], "toggle\n") ? 0 : 1;
+    const char *message = !strcmp(argv[1], "--show-socket") ? "show\n" : "toggle\n";
+    return notify_existing_socket(argv[2], message) ? 0 : 1;
   }
 
 

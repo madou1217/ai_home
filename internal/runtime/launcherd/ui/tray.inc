@@ -64,17 +64,46 @@ static void tray_active(GObject *obj,GParamSpec *ps,gpointer data){
     else st->tray_focus_check=g_timeout_add(250,tray_check_focus,st);
   }
 }
-static void tray_brand_draw(GtkDrawingArea *a,cairo_t *cr,int width,int height,gpointer data){
-  (void)a;(void)data;
-  cairo_scale(cr,width/26.0,height/26.0);
-  cairo_set_source_rgb(cr,229/255.0,236/255.0,247/255.0);
-  cairo_arc(cr,7,7,7,3.14159265,4.71238898);cairo_arc(cr,19,7,7,4.71238898,6.28318531);
-  cairo_arc(cr,19,19,7,0,1.57079633);cairo_arc(cr,7,19,7,1.57079633,3.14159265);cairo_close_path(cr);cairo_fill(cr);
-  cairo_set_source_rgb(cr,57/255.0,94/255.0,155/255.0);cairo_set_line_width(cr,1.7);
-  cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
-  cairo_move_to(cr,5,20);cairo_line_to(cr,13,5);cairo_line_to(cr,21,20);
-  cairo_move_to(cr,9,20);cairo_line_to(cr,17,20);cairo_move_to(cr,11,16);cairo_line_to(cr,13,12);cairo_stroke(cr);
+static GdkPixbuf *launcher_brand_icon(void) {
+  static GdkPixbuf *icon;
+  static gboolean loaded;
+  if (!loaded) {
+    loaded = TRUE;
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (exe) {
+      char *dir = g_path_get_dirname(exe);
+      char *file = g_build_filename(dir, "launcher-porcelain", "app-icon.png", NULL);
+      icon = gdk_pixbuf_new_from_file(file, NULL);
+      g_free(file); g_free(dir); g_free(exe);
+    }
+  }
+  return icon;
 }
+
+static void tray_brand_draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+  (void)area; (void)data;
+  GdkPixbuf *icon = launcher_brand_icon();
+  if (!icon) return;
+  cairo_save(cr);
+  cairo_scale(cr, (double)width / gdk_pixbuf_get_width(icon), (double)height / gdk_pixbuf_get_height(icon));
+  gdk_cairo_set_source_pixbuf(cr, icon, 0, 0);
+  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+  cairo_paint(cr);
+  cairo_restore(cr);
+}
+
+static void apply_launcher_icon(GtkWidget *window, gpointer data) {
+  (void)data;
+  GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+  GdkPixbuf *icon = launcher_brand_icon();
+  if (!icon || !GDK_IS_TOPLEVEL(surface)) return;
+  GdkTexture *texture = gdk_texture_new_for_pixbuf(icon);
+  GList *icons = g_list_append(NULL, texture);
+  gdk_toplevel_set_icon_list(GDK_TOPLEVEL(surface), icons);
+  g_list_free(icons);
+  g_object_unref(texture);
+}
+
 typedef enum {TRAY_ICON_SEARCH,TRAY_ICON_QUIT} TrayIcon;
 static void tray_icon_draw(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer data){
   GdkRGBA color;gtk_widget_get_color(GTK_WIDGET(area),&color);

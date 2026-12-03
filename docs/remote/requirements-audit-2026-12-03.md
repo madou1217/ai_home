@@ -42,7 +42,7 @@
 | R01 | 统一远程执行目标：Server、Workspace、Harness、Provider、账号、模型 | 部分完成 | Target resolver、API、CLI、WebUI 已实现；所有组合的真实启动和模型推理仍需验收 |
 | R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
 | R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
-| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；AWS/Mac 实测 3 个租约均获关闭确认，关闭后 lookup 被拒绝；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；任意同用户并发写入、完整 POSIX/NTFS 语义、异常掉线、操作员对账和掉电恢复未闭环 |
+| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；AWS/Mac 实测 3 个租约均获关闭确认，关闭后 lookup 被拒绝；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；实体 Ubuntu MacBook x86_64 的内核 FUSE 只读挂载、lookup/open/fstat/分段读取/release 与 EROFS 写拒绝通过（D02/D07，fake Client，不是跨设备 Connector）；PR #16 幂等读恢复、重绑句柄和租约身份修复已在 AWS ARM64 与实体 MacBook x86_64 回归；生产可写 FUSE 尚未启用，MountExperimentalWritable 仍为实验入口；任意同用户并发写入、完整 POSIX/NTFS 语义、真实跨机故障、操作员对账和掉电恢复未闭环 |
 | R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；不能宣称完整 inotify/FSEvents 语义等价或无损审计事件流 |
 | R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
 | R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；AGY 真模型读写/命令已验；Codex 0.173.0 已验原生协议及 Mac-backed FUSE 线程（空认证配置，无真实推理）；其他 Harness 的真实模型驱动跨机读写/执行、跨 Agent ACK/持久会话、Thinking-on 与历史压缩恢复仍需逐项验收（F01–F09） |
@@ -55,7 +55,7 @@
 | R14 | 远端代理借用：不泄露对端管理密钥 | 已通过（限定范围） | Mac→Windows、Mac→AWS→Windows 的 SSH/peer 出口借用真实通过；不是原生 P2P，也不代表所有出口插件已通过 |
 | R15 | 跨设备 Clipboard E2EE、文本优先、分块、恢复和撤销 | 部分完成 | Mac/AWS/Windows 三物理机 Tailnet mailbox 双向加密、持久投递、恢复、撤销及三平台 CLI 有证据；12-03 预分配 ID、丢失回执恢复和过期密文逻辑容量维护已验（原生 runtime 129、Mac CLI 52、隔离 Chrome 26；限定源码独立审查通过）；离线精确备份指纹原生63+Mac CLI9通过，实验性独立见证启动拒绝原生57+Mac CLI/server13及限定GPT复审通过，[新手图文指南](./clipboard-e2ee-guide.md)。自动采集/粘贴、headless 在线操作、宿主开机服务、证书自动运维、长期 metadata 安全轮换/归档、更强防回退/异常恢复和全链路独立审查仍未完成 |
 | R16 | 低延迟、高吞吐、QoS、多路径并超越 VS Code Remote SSH | 待验收 | RemoteFS 历史 4 KiB p50 约272ms、p95约345ms，6 MiB约0.94 MiB/s；AGY metadata RPC 约0.3s（SSH Relay）。尚无同条件 VS Code 对照、WAN p99 和可重复性能结论 |
-| R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；Wi-Fi切换、整机休眠、24/48小时 soak、磁盘满和完整灾难恢复未验 |
+| R17 | 断网、进程崩溃、睡眠、IP 变化后的可靠恢复 | 部分完成 | SSH 重连、Connector reconnect、mount lease 正常退休、Job/Journal 部分恢复有证据；PR #16 的三类断线错误恢复已通过 Linux ARM64 回归；断线时租约退休的真实确认、跨机挂载恢复、Wi-Fi切换、整机休眠、24/48小时 soak、磁盘满和完整灾难恢复未验 |
 | R18 | 安全生产化：OS 沙箱、服务常驻、签名、部署、回滚和审查 | 待验收 | 部分身份、审批、ACL、签名和三平台前台 resident 已验；交互 Console、回执/逻辑容量、离线精确备份指纹及限定 GPT 审查有证据。完整 OS 隔离、launchd/systemd/Windows SCM 开机恢复、证书运维、更强防回退/异常恢复（实验启动拒绝已验）、全链路独立安全审查、正式迁移发布未通过 |
 
 ## 4. 原始计划逐阶段对照

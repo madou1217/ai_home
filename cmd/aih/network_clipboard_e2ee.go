@@ -21,6 +21,7 @@ import (
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/clipboardmailbox"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"golang.org/x/term"
@@ -37,6 +38,11 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   send-watch <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
   key-listen <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
   key-dial   <peer-node-id> <private-ip:port> <stage|confirm|commit> <generation|exchange-id>
+  key-path-add <path-id> <peer-node-id> <literal-ip:port> <tcp|tailscale>
+  key-dial-path <peer-node-id> <path-id> <stage|confirm|commit> <generation|exchange-id> [<absolute-tailscale> <socket> <peer-id>]
+  key-listen-tailnet <peer-node-id> <tailnet-ip:port> <stage|confirm|commit> <generation|exchange-id> <absolute-tailscale> <socket>
+Registered key paths do not grant trust. Tailnet listeners require a native local IP bind.
+No Serve/Funnel or system route changes; no automatic fallback.
 Use a separate installation identity for the opaque relay. Pair and verify NodeIDs first.
 Certificates must be issued by an explicit external CA for the existing Ed25519 identity.
 Replace leaf PEM atomically to renew; restart to change CA roots. No private key export.
@@ -49,6 +55,10 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 	var issuer, recipient network.NodeID
 	var ca, leaf, phase, param string
 	var generation uint64
+	var pathID network.PathID
+	var pathTransport string
+	var overlay *nt.TailscaleConfig
+	var localBinary, localSocket string
 	var err error
 	switch args[0] {
 	case "csr":
@@ -104,17 +114,57 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			return rt.ErrCertificate
 		}
 		ip = https.Addr()
-	case "key-listen", "key-dial":
+	case "key-path-add":
 		if len(args) != 5 {
 			return errInvalidCommand
+		}
+		pathID = network.PathID(args[1])
+		issuer = network.NodeID(args[2])
+		if !network.ValidServiceID(network.ServiceID(pathID)) || !network.ValidNodeID(issuer) {
+			return network.ErrPath
+		}
+		token, err = netip.ParseAddrPort(args[3])
+		if err != nil || token.Port() == 0 {
+			return network.ErrPath
+		}
+		pathTransport = args[4]
+		if pathTransport != "tcp" && pathTransport != "tailscale" {
+			return network.ErrPathMode
+		}
+	case "key-listen", "key-dial", "key-dial-path", "key-listen-tailnet":
+		switch args[0] {
+		case "key-dial-path":
+			if len(args) != 5 && len(args) != 8 {
+				return errInvalidCommand
+			}
+			pathID = network.PathID(args[2])
+			if !network.ValidServiceID(network.ServiceID(pathID)) {
+				return network.ErrPath
+			}
+			if len(args) == 8 {
+				overlay = &nt.TailscaleConfig{Binary: args[5], Socket: args[6], PeerID: args[7]}
+			}
+		case "key-listen-tailnet":
+			if len(args) != 7 {
+				return errInvalidCommand
+			}
+			token, err = netip.ParseAddrPort(args[2])
+			if err != nil || token.Port() == 0 || !nt.IsTailscaleIP(token.Addr()) {
+				return network.ErrPath
+			}
+			localBinary, localSocket = args[5], args[6]
+		default:
+			if len(args) != 5 {
+				return errInvalidCommand
+			}
+			token, err = rt.Endpoint(args[2])
+			if err != nil {
+				return err
+			}
 		}
 		issuer = network.NodeID(args[1])
 		if !network.ValidNodeID(issuer) {
 			return network.ErrIdentity
-		}
-		token, err = rt.Endpoint(args[2])
-		if err != nil {
-			return err
 		}
 		phase, param = args[3], args[4]
 		switch phase {
@@ -156,8 +206,36 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 		}
 		_, e = r.stdout.Write(b)
 		return e
+	case "key-path-add":
+		c, e := rt.KeyPathCandidate(m.NodeID(), issuer, pathID, token.String(), pathTransport)
+		if e != nil {
+			return e
+		}
+		reg, e := nf.OpenRegistry(ctx, m.NodeID(), s)
+		if e != nil {
+			return e
+		}
+		if e = reg.RegisterContext(ctx, c); e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(c)
+	case "key-dial-path":
+		reg, e := nf.OpenRegistry(ctx, m.NodeID(), s)
+		if e != nil {
+			return e
+		}
+		dial, e := rt.NewKeyPathDial(m, reg, issuer, pathID, overlay)
+		if e != nil {
+			return e
+		}
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, netip.AddrPort{}, false, phase, param, generation, dial)
+	case "key-listen-tailnet":
+		if e := nt.ValidateLocalTailscaleIP(ctx, localBinary, localSocket, token.Addr()); e != nil {
+			return e
+		}
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, true, phase, param, generation, nil)
 	case "key-listen", "key-dial":
-		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, args[0] == "key-listen", phase, param, generation)
+		return runClipboardKeyPhase(ctx, r, s, m, issuer, token, args[0] == "key-listen", phase, param, generation, nil)
 	}
 	certs, err := rt.OpenCertificates(ctx, s, m.NodeID(), ca, leaf, ip, args[0] == "relay")
 	if err != nil {
@@ -258,7 +336,7 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 	return errors.Join(e, closeErr)
 }
 
-func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store, m *nf.Manager, peer network.NodeID, endpoint netip.AddrPort, listen bool, phase, id string, generation uint64) error {
+func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store, m *nf.Manager, peer network.NodeID, endpoint netip.AddrPort, listen bool, phase, id string, generation uint64, pathDial func(context.Context) (*nf.Channel, error)) error {
 	if peer == m.NodeID() {
 		return network.ErrIdentity
 	}
@@ -306,6 +384,11 @@ func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store,
 		ch, e = m.Accept(ctx, raw, network.ClipboardSyncKeyService)
 		if e != nil {
 			return e
+		}
+	} else if pathDial != nil {
+		ch, err = pathDial(ctx)
+		if err != nil {
+			return err
 		}
 	} else {
 		raw, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", endpoint.String())

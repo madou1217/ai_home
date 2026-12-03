@@ -62,6 +62,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   backup-checkpoint  (offline exact DB fingerprint; retain externally)
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
+  disposition-archive-status  (offline, independent witness required)
+  disposition-archive         (offline, at most 256 old approvals)
   outbox-list <issuer-node-id> [<before-local-sequence>] (offline local operator: any explicitly selected retained issuer)
   resident-disarm <revision>
   resident-approve <revision> <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
@@ -100,6 +102,8 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	switch args[0] {
+	case "disposition-archive-status", "disposition-archive":
+		return runClipboardDispositionArchive(ctx, args, r)
 	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)
 	}

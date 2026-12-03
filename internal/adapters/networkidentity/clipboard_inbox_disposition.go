@@ -159,6 +159,14 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if n >= inboxDispositionsTotal {
 		return wire.ErrInboxCapacity
 	}
+	// Preserve the historical primary-key fence across the archive boundary.
+	// A normally monotonic cursor already excludes an archived position.
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_inbox_disposition_archive WHERE issuer=? AND cursor=?", a.Issuer, a.Cursor).Scan(&n); err != nil {
+		return err
+	}
+	if n != 0 {
+		return wire.ErrInboxDisposition
+	}
 	// The exact preview is retained as metadata, not a sender-authentication
 	// receipt. It cannot poison global (sender,message_id) deduplication.
 	audit, err := json.Marshal(a)

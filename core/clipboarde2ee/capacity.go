@@ -43,3 +43,21 @@ type OutboxPage struct {
 }
 
 func ValidMessageID(id string) bool { return validHex(id, 16) }
+
+// DispositionArchiveStatus reports offline logical capacity only. Candidates
+// are age/cursor matches, not a promise that a batch will pass validation.
+type DispositionArchiveStatus struct {
+	Active             int64 `json:"active"`
+	Archived           int64 `json:"archived"`
+	Candidates         int64 `json:"candidates"`
+	ArchivePeakIssuer  int64 `json:"archivePeakIssuer"`
+	ArchiveLimit       int64 `json:"archiveLimit"`
+	ArchiveIssuerLimit int64 `json:"archiveIssuerLimit"`
+	BatchLimit         int64 `json:"batchLimit"`
+}
+type DispositionArchiveResult struct {
+	Moved int64 `json:"moved"`
+	// Deferred counts inspected, valid approvals whose envelope is still live.
+	Deferred int64                    `json:"deferred"`
+	Status   DispositionArchiveStatus `json:"status"`
+}

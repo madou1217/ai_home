@@ -7,6 +7,10 @@ import (
 
 var ErrInboxDisposition = errors.New("clipboard_e2ee_inbox_disposition_invalid")
 
+// ErrDispositionArchiveClock means the archive clock moved backward before
+// commit. A confirmed rollback makes this a retryable maintenance rejection.
+var ErrDispositionArchiveClock = errors.New("clipboard_e2ee_disposition_archive_clock_changed")
+
 // StaleInboxApproval describes one exact observed server head. Header is
 // UNAUTHENTICATED historical envelope metadata, not proof of sender/content.
 // Only a deliberate local user action may submit it to the receiver.

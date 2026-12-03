@@ -19,6 +19,8 @@ const RendezvousService network.ServiceID = "fabric-rendezvous"
 const rendezvousWait = 20 * time.Second
 
 var rendezvousRejected = errors.New("fabric_rendezvous_rejected")
+var rendezvousFakeIPv4Prefix = netip.MustParsePrefix("198.18.0.0/15")
+var ErrRendezvousFakeIP = errors.New("fabric_rendezvous_proxy_fake_ip: endpoint is in 198.18.0.0/15; use a verified physical numeric address")
 
 type RendezvousListener struct {
 	tcp  net.Listener
@@ -27,10 +29,18 @@ type RendezvousListener struct {
 }
 
 func OpenRendezvous(addr netip.AddrPort) (*RendezvousListener, error) {
-	if !addr.IsValid() || !addr.Addr().Is4() || !usableRendezvousIP(addr.Addr()) {
+	if !addr.IsValid() {
 		return nil, network.ErrPath
 	}
-	tcp, e := net.Listen("tcp4", addr.String())
+	if err := ValidateRendezvousIP(addr.Addr()); err != nil {
+		return nil, err
+	}
+	addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+	tcpNetwork, udpNetwork := "tcp4", "udp4"
+	if addr.Addr().Is6() {
+		tcpNetwork, udpNetwork = "tcp6", "udp6"
+	}
+	tcp, e := net.Listen(tcpNetwork, addr.String())
 	if e != nil {
 		return nil, e
 	}
@@ -39,7 +49,7 @@ func OpenRendezvous(addr netip.AddrPort) (*RendezvousListener, error) {
 		tcp.Close()
 		return nil, e
 	}
-	udp, e := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(actual))
+	udp, e := net.ListenUDP(udpNetwork, net.UDPAddrFromAddrPort(actual))
 	if e != nil {
 		tcp.Close()
 		return nil, e
@@ -51,8 +61,29 @@ func (l *RendezvousListener) Close() error {
 	l.once.Do(func() { l.tcp.Close(); l.udp.Close() })
 	return nil
 }
+// ValidateRendezvousIP rejects addresses that cannot be used as a physical
+// rendezvous endpoint. In particular, 198.18.0.0/15 is reserved for network
+// benchmarking and is commonly used by proxy clients as a synthetic Fake-IP
+// pool; sending rendezvous traffic there silently selects the proxy tunnel.
+func ValidateRendezvousIP(a netip.Addr) error {
+	if a.IsValid() && a.Unmap().Is4() && rendezvousFakeIPv4Prefix.Contains(a.Unmap()) {
+		return ErrRendezvousFakeIP
+	}
+	if !usableRendezvousIP(a) {
+		return network.ErrPath
+	}
+	return nil
+}
+
 func usableRendezvousIP(a netip.Addr) bool {
-	return a.Is4() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast() && a != netip.MustParseAddr("255.255.255.255")
+	if !a.IsValid() || a.Zone() != "" {
+		return false
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return !rendezvousFakeIPv4Prefix.Contains(a) && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast() && a != netip.MustParseAddr("255.255.255.255")
+	}
+	return a.Is6() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast()
 }
 
 type rendezvousWaiter struct {
@@ -99,7 +130,7 @@ func (h *rendezvousHub) join(k relayKey, w *rendezvousWaiter) (bool, error) {
 		h.waiting[k] = w
 		return false, nil
 	}
-	if other.role == w.role || other.observed == w.observed {
+	if other.role == w.role || other.observed == w.observed || other.observed.Addr().Unmap().Is4() != w.observed.Addr().Unmap().Is4() {
 		return false, rendezvousRejected
 	}
 	delete(h.waiting, k)
@@ -114,15 +145,106 @@ func (h *rendezvousHub) withdraw(k relayKey, w *rendezvousWaiter) {
 		delete(h.waiting, k)
 	}
 }
-func addrBytes(dst []byte, a netip.AddrPort) {
+
+// IPv4 keeps the original fixed 12-byte frame for mixed-version compatibility.
+// IPv6 uses an explicit v2 header: "AIHR", version 2, family 6, address size 16,
+// reserved zero, followed by two (16-byte address, 2-byte port) endpoints.
+const rendezvousIPv6WireVersion = 2
+
+func rendezvousEndpointPairValid(own, peer netip.AddrPort) bool {
+	own = netip.AddrPortFrom(own.Addr().Unmap(), own.Port())
+	peer = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())
+	return own.IsValid() && peer.IsValid() && own.Port() != 0 && peer.Port() != 0 && own != peer &&
+		usableRendezvousIP(own.Addr()) && usableRendezvousIP(peer.Addr()) &&
+		own.Addr().Is4() == peer.Addr().Is4()
+}
+
+func writeRendezvousFull(w io.Writer, b []byte) error {
+	for len(b) > 0 {
+		n, err := w.Write(b)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+func writeRendezvousEndpointV4(dst []byte, a netip.AddrPort) {
 	v := a.Addr().As4()
 	copy(dst[:4], v[:])
 	binary.BigEndian.PutUint16(dst[4:6], a.Port())
 }
-func bytesAddr(b []byte) netip.AddrPort {
-	var a [4]byte
-	copy(a[:], b[:4])
-	return netip.AddrPortFrom(netip.AddrFrom4(a), binary.BigEndian.Uint16(b[4:6]))
+
+func writeRendezvousEndpointV6(dst []byte, a netip.AddrPort) {
+	v := a.Addr().As16()
+	copy(dst[:16], v[:])
+	binary.BigEndian.PutUint16(dst[16:18], a.Port())
+}
+
+func writeRendezvousEndpoints(w io.Writer, own, peer netip.AddrPort) error {
+	own = netip.AddrPortFrom(own.Addr().Unmap(), own.Port())
+	peer = netip.AddrPortFrom(peer.Addr().Unmap(), peer.Port())
+	if !rendezvousEndpointPairValid(own, peer) {
+		return network.ErrEvidence
+	}
+	if own.Addr().Is4() {
+		var b [12]byte
+		writeRendezvousEndpointV4(b[:6], own)
+		writeRendezvousEndpointV4(b[6:], peer)
+		return writeRendezvousFull(w, b[:])
+	}
+	var b [48]byte
+	// The zero IPv4 sentinel is invalid by the endpoint policy, so a legacy
+	// IPv4 reader rejects this v2 frame without sacrificing a valid IPv4 address.
+	copy(b[4:8], "AIHR")
+	b[8], b[9], b[10], b[11] = rendezvousIPv6WireVersion, 6, 16, 0
+	writeRendezvousEndpointV6(b[12:30], own)
+	writeRendezvousEndpointV6(b[30:48], peer)
+	return writeRendezvousFull(w, b[:])
+}
+
+func readRendezvousEndpoints(r io.Reader, family netip.Addr) (netip.AddrPort, netip.AddrPort, error) {
+	family = family.Unmap()
+	var own, peer netip.AddrPort
+	if family.Is4() {
+		var b [12]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return own, peer, err
+		}
+		var a, p [4]byte
+		copy(a[:], b[:4])
+		copy(p[:], b[6:10])
+		own = netip.AddrPortFrom(netip.AddrFrom4(a), binary.BigEndian.Uint16(b[4:6]))
+		peer = netip.AddrPortFrom(netip.AddrFrom4(p), binary.BigEndian.Uint16(b[10:12]))
+	} else if family.Is6() {
+		var header [12]byte
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			return own, peer, err
+		}
+		if header[0] != 0 || header[1] != 0 || header[2] != 0 || header[3] != 0 ||
+			string(header[4:8]) != "AIHR" || header[8] != rendezvousIPv6WireVersion || header[9] != 6 || header[10] != 16 || header[11] != 0 {
+			return own, peer, network.ErrEvidence
+		}
+		var b [36]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return own, peer, err
+		}
+		var a, p [16]byte
+		copy(a[:], b[:16])
+		copy(p[:], b[18:34])
+		own = netip.AddrPortFrom(netip.AddrFrom16(a), binary.BigEndian.Uint16(b[16:18]))
+		peer = netip.AddrPortFrom(netip.AddrFrom16(p), binary.BigEndian.Uint16(b[34:36]))
+	} else {
+		return own, peer, network.ErrEvidence
+	}
+	if !rendezvousEndpointPairValid(own, peer) || own.Addr().Is4() != family.Is4() {
+		return netip.AddrPort{}, netip.AddrPort{}, network.ErrEvidence
+	}
+	return own, peer, nil
 }
 
 func (h *rendezvousHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
@@ -200,10 +322,9 @@ func (h *rendezvousHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 	if e = ch.SetWriteDeadline(time.Now().Add(3 * time.Second)); e != nil {
 		return
 	}
-	var b [12]byte
-	addrBytes(b[:6], addr)
-	addrBytes(b[6:], peer)
-	_, _ = ch.Write(b[:])
+	if e = writeRendezvousEndpoints(ch, addr, peer); e != nil {
+		return
+	}
 }
 
 // ServeRendezvous matches admitted source/target roles and exchanges actual UDP
@@ -244,7 +365,21 @@ type RendezvousObservation struct{ Local, Observed, Peer netip.AddrPort }
 func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.NodeID, endpoint string, local netip.Addr, role string) (*net.UDPConn, RendezvousObservation, error) {
 	var none RendezvousObservation
 	addr, e := netip.ParseAddrPort(endpoint)
-	if e != nil || addr.Port() == 0 || !usableRendezvousIP(addr.Addr()) || !usableRendezvousIP(local) || coordinator == peer || coordinator == m.id {
+	if e != nil {
+		return nil, none, network.ErrPath
+	}
+	addr = netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
+	local = local.Unmap()
+	if addr.Port() == 0 || coordinator == peer || coordinator == m.id {
+		return nil, none, network.ErrPath
+	}
+	if err := ValidateRendezvousIP(addr.Addr()); err != nil {
+		return nil, none, err
+	}
+	if err := ValidateRendezvousIP(local); err != nil {
+		return nil, none, err
+	}
+	if addr.Addr().Is4() != local.Is4() {
 		return nil, none, network.ErrPath
 	}
 	if _, e = m.authorize(ctx, peer, ProbeService); e != nil {
@@ -253,7 +388,11 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 	if _, e = m.authorize(ctx, coordinator, RendezvousService); e != nil {
 		return nil, none, e
 	}
-	udp, e := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
+	udpNetwork, tcpNetwork := "udp4", "tcp4"
+	if local.Is6() {
+		udpNetwork, tcpNetwork = "udp6", "tcp6"
+	}
+	udp, e := net.ListenUDP(udpNetwork, net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
 	if e != nil {
 		return nil, none, e
 	}
@@ -263,7 +402,7 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 			udp.Close()
 		}
 	}()
-	raw, e := (&net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IP(local.AsSlice())}}).DialContext(ctx, "tcp4", addr.String())
+	raw, e := (&net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.IP(local.AsSlice())}}).DialContext(ctx, tcpNetwork, addr.String())
 	if e != nil {
 		return nil, none, e
 	}
@@ -297,12 +436,11 @@ func (m *Manager) rendezvous(ctx context.Context, coordinator, peer network.Node
 		case <-time.After(60 * time.Millisecond):
 		}
 	}
-	var b [12]byte
-	if _, e = io.ReadFull(ch, b[:]); e != nil {
+	own, remote, e := readRendezvousEndpoints(ch, local)
+	if e != nil {
 		return nil, none, e
 	}
-	own, remote := bytesAddr(b[:6]), bytesAddr(b[6:])
-	if own.Port() == 0 || remote.Port() == 0 || own == remote || !usableRendezvousIP(own.Addr()) || !usableRendezvousIP(remote.Addr()) || remote == addr {
+	if remote == addr {
 		return nil, none, network.ErrEvidence
 	}
 	if local.IsLoopback() != remote.Addr().IsLoopback() {
@@ -345,7 +483,18 @@ func punch(ctx context.Context, udp *net.UDPConn, peer netip.AddrPort) error {
 type RendezvousTransport struct {
 	Manager     *Manager
 	Coordinator network.NodeID
-	LocalIP     netip.Addr
+	LocalIP     netip.Addr // local endpoint for the candidate's family (legacy field)
+	LocalIPv6   netip.Addr // optional second local endpoint for dual-stack hosts
+}
+
+func (r RendezvousTransport) localFor(endpoint netip.Addr) netip.Addr {
+	endpoint = endpoint.Unmap()
+	for _, candidate := range []netip.Addr{r.LocalIP, r.LocalIPv6} {
+		if candidate.IsValid() && candidate.Unmap().Is4() == endpoint.Is4() {
+			return candidate.Unmap()
+		}
+	}
+	return netip.Addr{}
 }
 
 func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Observation, error) {
@@ -353,7 +502,15 @@ func (r RendezvousTransport) Dial(ctx context.Context, c network.Candidate) (net
 	if r.Manager == nil || c.Source != r.Manager.NodeID() || c.Service != ProbeService || c.Transport != "rendezvous" || c.Mode != network.QUICRendezvous {
 		return nil, none, network.ErrPathMode
 	}
-	udp, obs, e := r.Manager.rendezvous(ctx, r.Coordinator, c.Target, c.Endpoint, r.LocalIP, "dial")
+	endpoint, e := netip.ParseAddrPort(c.Endpoint)
+	if e != nil {
+		return nil, none, network.ErrPath
+	}
+	local := r.localFor(endpoint.Addr())
+	if !local.IsValid() {
+		return nil, none, network.ErrPath
+	}
+	udp, obs, e := r.Manager.rendezvous(ctx, r.Coordinator, c.Target, c.Endpoint, local, "dial")
 	if e != nil {
 		return nil, none, e
 	}

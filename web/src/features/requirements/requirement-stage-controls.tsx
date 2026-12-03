@@ -40,7 +40,10 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
   const editable = active && !['done', 'archived'].includes(requirement.status);
   const canPause = editable && ['queued', 'running'].includes(run.status);
   const canResume = editable && run.status === 'paused';
-  const canCancel = editable && ['queued', 'running', 'paused', 'blocked'].includes(run.status);
+  const canCancel = editable && ['queued', 'running', 'paused'].includes(run.status);
+  const candidate = requirement.reviewSnapshot;
+  const canRetryReview = editable && run.stage === 'review' && ['blocked', 'failed'].includes(run.status)
+    && !run.verdict && candidate?.revision === run.revision && Boolean(candidate?.commitSha) && candidate?.commitSha === run.candidateSha;
   const canReplan = editable && (['paused', 'blocked', 'failed', 'cancelled'].includes(run.status) || (run.stage === 'review' && run.status === 'completed'));
   const prefixLength = completePrefix(dialogTarget?.steps || []);
   const staleTarget = Boolean(dialogTarget && (dialogTarget.id !== requirement.activeStageRunId || dialogTarget.revision !== (requirement.executionRevision || 1)));
@@ -58,17 +61,24 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     return requestRef.current.id;
   }
 
-  async function control(action: 'pause' | 'cancel') {
-    if (busy || !editable) return;
+  async function control(action: 'pause' | 'cancel' | 'retry-review') {
+    if (busy || !editable || (action === 'retry-review' && !canRetryReview)) return;
     const target = { id: run.id, revision: run.revision };
     setBusy(action); setFailure('');
     try {
-      const result = await requirementsAPI.controlStage(requirement.id, target.id, action, {
-        expectedRevision: target.revision, requestId: requestFor(action, target)
-      });
+      const result = action === 'retry-review'
+        ? await requirementsAPI.retryReview(requirement.id, target.id, {
+          expectedRevision: target.revision, expectedSnapshotSha: run.candidateSha!,
+          requestId: requestFor(action, target, { expectedSnapshotSha: run.candidateSha })
+        })
+        : await requirementsAPI.controlStage(requirement.id, target.id, action, {
+          expectedRevision: target.revision, requestId: requestFor(action, target)
+        });
       await onChanged(result.requirement); await onRefresh();
       requestRef.current = null;
-      if (result.run.status === (action === 'pause' ? 'paused' : 'cancelled')) {
+      if (action === 'retry-review') {
+        message.info('固定候选的独立审核状态为“' + (STAGE_STATUS[result.run.status] || result.run.status) + '”');
+      } else if (result.run.status === (action === 'pause' ? 'paused' : 'cancelled')) {
         message.success(action === 'pause' ? '此阶段已暂停' : '此阶段已取消，后续阶段不会自动启动');
       } else {
         message.info((action === 'pause' ? '暂停' : '取消') + '请求后，当前状态为“' + (STAGE_STATUS[result.run.status] || result.run.status) + '”，请查看阶段结果与原因。');
@@ -124,6 +134,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
     <Space wrap>
       {canPause ? <Button size="small" icon={<PauseCircleOutlined />} loading={busy === 'pause'} disabled={Boolean(busy)} onClick={() => void control('pause')}>暂停此阶段</Button> : null}
       {canResume ? <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('resume')}>继续并补充约束</Button> : null}
+      {canRetryReview ? <Button size="small" type="primary" icon={<ReloadOutlined />} loading={busy === 'retry-review'} disabled={Boolean(busy)} onClick={() => void control('retry-review')}>重新审核同一候选</Button> : null}
       {canReplan ? <Button size="small" icon={<ReloadOutlined />} disabled={Boolean(busy)} onClick={() => openDialog('replan')}>纠偏并重新规划</Button> : null}
       {canCancel ? <Button size="small" danger icon={<StopOutlined />} loading={busy === 'cancel'} disabled={Boolean(busy)} onClick={() => void control('cancel')}>取消此阶段</Button> : null}
     </Space>

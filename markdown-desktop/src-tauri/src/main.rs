@@ -4,6 +4,7 @@ mod documents;
 #[cfg(target_os = "macos")]
 mod file_menu;
 mod integrations;
+mod instance;
 #[cfg(target_os = "macos")]
 mod titlebar;
 mod windows;
@@ -11,6 +12,20 @@ mod windows;
 use tauri::RunEvent;
 
 fn main() {
+    let cwd = std::env::current_dir().expect("无法定位启动目录");
+    let files = instance::file_arguments(std::env::args_os().skip(1), &cwd);
+    let primary = match instance::acquire(&files) {
+        Ok(Some(primary)) => primary,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("AIH Markdown: {error}");
+            std::process::exit(1);
+        }
+    };
+    let instance::Primary {
+        lease: _lease,
+        incoming,
+    } = primary;
     let local_pages = tauri::plugin::Builder::<tauri::Wry>::new("editor-navigation")
         .on_navigation(|_, url| {
             matches!(
@@ -56,25 +71,11 @@ fn main() {
             integrations::launcher_open,
             integrations::open_companion
         ])
-        .setup(|app| {
-            let mut paths_only = false;
-            for arg in std::env::args_os().skip(1) {
-                // Finder can supply process-serial-number arguments.
-                if !paths_only && arg == "--" {
-                    paths_only = true;
-                    continue;
-                }
-                if !paths_only && arg.to_string_lossy().starts_with('-') {
-                    continue;
-                }
-                let selected = arg
-                    .to_str()
-                    .filter(|s| s.starts_with("file:"))
-                    .and_then(|s| tauri::Url::parse(s).ok())
-                    .and_then(|url| url.to_file_path().ok())
-                    .unwrap_or_else(|| arg.into());
-                windows::open_external(app.handle(), selected);
+        .setup(move |app| {
+            for file in files {
+                windows::open_external(app.handle(), file);
             }
+            instance::receive(app.handle().clone(), incoming);
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -35,7 +35,10 @@ func EnsureSchema(ctx context.Context, tx *sql.Tx) error {
  CREATE INDEX IF NOT EXISTS idx_chat_runtime_attachment_cleanup_due
  ON chat_runtime_attachment_cleanup(host,state,next_attempt_at);
  `)
-	return err
+	if err != nil {
+		return err
+	}
+	return ensureUploadSchema(ctx, tx)
 }
 
 // QueueSession must run in the same write transaction as session deletion.
@@ -101,6 +104,19 @@ type ticket struct{ path, raw string }
 // holding the reference check and deletion in the same SQLite writer boundary.
 // Missing files are success: a crash after unlink but before commit is safe.
 func Collect(ctx context.Context, tx *sql.Tx) (Stats, error) {
+	stats, err := collectReleased(ctx, tx)
+	if err != nil {
+		return stats, err
+	}
+	uploads, err := CollectUploads(ctx, tx)
+	stats.Removed += uploads.Removed
+	stats.Referenced += uploads.Referenced
+	stats.Blocked += uploads.Blocked
+	stats.Retrying += uploads.Retrying
+	return stats, err
+}
+
+func collectReleased(ctx context.Context, tx *sql.Tx) (Stats, error) {
 	var stats Stats
 	host, err := os.Hostname()
 	if err != nil || host == "" {

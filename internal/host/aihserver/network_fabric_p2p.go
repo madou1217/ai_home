@@ -17,6 +17,7 @@ import (
 
 type fabricP2P struct {
 	local            netip.Addr
+	local6           netip.Addr
 	quic             *nf.QUICProbeListener
 	clipboardQUIC    *nf.QUICProbeListener
 	bulkTCP          net.Listener
@@ -32,7 +33,7 @@ type fabricP2P struct {
 	bulkMinFree      int64
 	bulkRelayEnabled bool
 	relay            net.Listener
-	rendezvous       *nf.RendezvousListener
+	rendezvous       []*nf.RendezvousListener
 	wg               sync.WaitGroup
 	mu               sync.Mutex
 	active           map[string]string
@@ -42,7 +43,7 @@ type fabricP2P struct {
 
 func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(context.Context, n.NodeID) (n.TrustRecord, error)) (result *fabricP2P, err error) {
 	if !o.NetworkFabricP2PEnabled {
-		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" {
+		if o.NetworkFabricP2PBindIP != "" || o.NetworkFabricP2PBindIPv6 != "" || o.NetworkFabricQUICListen != "" || o.NetworkFabricClipboardQUICListen != "" || o.NetworkFabricBulkTCPListen != "" || o.NetworkFabricBulkTCPSessionListen != "" || o.NetworkFabricBulkQUICListen != "" || o.NetworkFabricBulkMaxMiB != "" || o.NetworkFabricBulkMinFreeMiB != "" || o.NetworkFabricBulkRelayEnabled || o.NetworkFabricRelayListen != "" || o.NetworkFabricRendezvousListen != "" || o.NetworkFabricRendezvousListenIPv6 != "" {
 			return nil, n.ErrPath
 		}
 		return nil, nil
@@ -70,13 +71,25 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 	if err != nil || !local.Is4() || !local.IsGlobalUnicast() && !local.IsLoopback() || local.IsLinkLocalUnicast() {
 		return nil, n.ErrPath
 	}
-	// The selected IP must actually belong to this host, including sender-only mode.
+	local6 := netip.Addr{}
+	if o.NetworkFabricP2PBindIPv6 != "" {
+		local6, err = netip.ParseAddr(o.NetworkFabricP2PBindIPv6)
+		if err != nil || !local6.Is6() || local6.Is4In6() || !local6.IsGlobalUnicast() && !local6.IsLoopback() || local6.IsLinkLocalUnicast() || local6.Zone() != "" {
+			return nil, n.ErrPath
+		}
+		check6, e := net.ListenUDP("udp6", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local6, 0)))
+		if e != nil {
+			return nil, e
+		}
+		check6.Close()
+	}
+	// Each selected address must actually belong to this host, including sender-only mode.
 	check, e := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
 	if e != nil {
 		return nil, e
 	}
 	check.Close()
-	p := &fabricP2P{local: local, active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkJobs: make(map[string]*fabricBulkJob), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes, bulkMinFree: minFree, bulkRelayEnabled: o.NetworkFabricBulkRelayEnabled}
+	p := &fabricP2P{local: local, local6: local6, rendezvous: make([]*nf.RendezvousListener, 0, 2), active: make(map[string]string), slots: make(chan struct{}, 4), receivers: make(map[string]*fabricReceiver), bulkSend: make(chan struct{}, 1), bulkJobs: make(map[string]*fabricBulkJob), bulkRoot: filepath.Join(o.AIHomeDir, "network-fabric"), bulkMaxBytes: maxBytes, bulkMinFree: minFree, bulkRelayEnabled: o.NetworkFabricBulkRelayEnabled}
 	defer func() {
 		if result == nil {
 			p.close()
@@ -167,10 +180,25 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		if e != nil {
 			return nil, e
 		}
-		p.rendezvous, e = nf.OpenRendezvous(a)
+		l, e := nf.OpenRendezvous(a)
 		if e != nil {
 			return nil, e
 		}
+		p.rendezvous = append(p.rendezvous, l)
+	}
+	if o.NetworkFabricRendezvousListenIPv6 != "" {
+		if !local6.IsValid() {
+			return nil, n.ErrPath
+		}
+		a, e := netip.ParseAddrPort(o.NetworkFabricRendezvousListenIPv6)
+		if e != nil || a.Addr() != local6 {
+			return nil, n.ErrPath
+		}
+		l, e := nf.OpenRendezvous(a)
+		if e != nil {
+			return nil, e
+		}
+		p.rendezvous = append(p.rendezvous, l)
 	}
 	return p, nil
 }
@@ -216,8 +244,13 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 	if p.relay != nil {
 		launch("relay", p.relay.Addr().String(), func() error { return m.ServeRelay(ctx, p.relay) })
 	}
-	if p.rendezvous != nil {
-		launch("rendezvous", p.rendezvous.Addr().String(), func() error { return m.ServeRendezvous(ctx, p.rendezvous) })
+	for _, listener := range p.rendezvous {
+		addr := listener.Addr().String()
+		name := "rendezvous-ipv4"
+		if ap, err := netip.ParseAddrPort(addr); err == nil && ap.Addr().Is6() {
+			name = "rendezvous-ipv6"
+		}
+		launch(name, addr, func() error { return m.ServeRendezvous(ctx, listener) })
 	}
 }
 func (p *fabricP2P) close() {
@@ -247,8 +280,8 @@ func (p *fabricP2P) close() {
 	if p.relay != nil {
 		p.relay.Close()
 	}
-	if p.rendezvous != nil {
-		p.rendezvous.Close()
+	for _, listener := range p.rendezvous {
+		_ = listener.Close()
 	}
 	p.wg.Wait()
 	if p.bulk != nil {
@@ -267,7 +300,11 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
+	localIPv6 := ""
+	if p.local6.IsValid() {
+		localIPv6 = p.local6.String()
+	}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "localIPv6": localIPv6, "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)
@@ -285,7 +322,12 @@ func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.No
 		return c, n.ErrService
 	}
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	if e != nil {
+		return c, n.ErrPath
+	}
+	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	familyAllowed := a.Addr().Is4() || transport == "rendezvous" && a.Addr().Is6() && f.p2p.local6.IsValid()
+	if a.Port() == 0 || !familyAllowed || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return c, n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, nf.ProbeService); e != nil {
@@ -321,7 +363,7 @@ func (f *fabricRuntime) p2pDialer(ctx context.Context, coordinator n.NodeID, nee
 	return nf.NewDialer(f.manager, f.registry, map[string]nf.Transport{
 		"quic":       nf.QUICTransport{Manager: f.manager},
 		"relay":      nf.RelayTransport{Manager: f.manager, Coordinator: coordinator},
-		"rendezvous": nf.RendezvousTransport{Manager: f.manager, Coordinator: coordinator, LocalIP: f.p2p.local},
+		"rendezvous": nf.RendezvousTransport{Manager: f.manager, Coordinator: coordinator, LocalIP: f.p2p.local, LocalIPv6: f.p2p.local6},
 	})
 }
 func (f *fabricRuntime) p2pProbe(ctx context.Context, id, alternate n.PathID, node, coordinator n.NodeID) (n.PathID, n.Mode, time.Duration, error) {
@@ -373,7 +415,12 @@ func (f *fabricRuntime) p2pReceive(ctx context.Context, node, coordinator n.Node
 		return n.ErrIdentity
 	}
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	if e != nil {
+		return n.ErrPath
+	}
+	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	familyAllowed := a.Addr().Is4() || transport == "rendezvous" && a.Addr().Is6() && f.p2p.local6.IsValid()
+	if a.Port() == 0 || !familyAllowed || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, nf.ProbeService); e != nil {
@@ -389,7 +436,14 @@ func (f *fabricRuntime) p2pReceive(ctx context.Context, node, coordinator n.Node
 	case "relay":
 		return f.manager.ReceiveRelayProbe(ctx, coordinator, node, a.String())
 	case "rendezvous":
-		return f.manager.ReceiveRendezvousProbe(ctx, coordinator, node, a.String(), f.p2p.local)
+		local := f.p2p.local
+		if a.Addr().Is6() {
+			local = f.p2p.local6
+		}
+		if !local.IsValid() {
+			return n.ErrPath
+		}
+		return f.manager.ReceiveRendezvousProbe(ctx, coordinator, node, a.String(), local)
 	default:
 		return n.ErrPathMode
 	}

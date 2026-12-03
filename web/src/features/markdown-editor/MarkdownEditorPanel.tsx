@@ -124,7 +124,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     setCursorLine(1);
     setPathOpen(false);
     setRailChoice(null);
-    if (draft.content) requestAnimationFrame(() => preview.current?.focus({ preventScroll: true }));
+    if (draft.content) requestAnimationFrame(() => preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus({ preventScroll: true }));
   }, [activate, library.begin, reset]);
   const applyDisk = useCallback((doc: DesktopMarkdownDocument, row?: LibraryDocument) => {
     if (row?.draft.dirty && !doc.dirty) {
@@ -543,7 +543,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     if (content || mode !== 'preview' || surface !== 'document') return;
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body || document.activeElement === preview.current) {
-        preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus({ preventScroll: true });
+        preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus({ preventScroll: true });
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -650,10 +650,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
             </div>}
             <div ref={preview} className={styles.previewSurface} tabIndex={-1} onClick={e => {
               if (!content && !(e.target as Element).closest('button,a,input,textarea,[contenteditable]')) {
-                preview.current?.querySelector<HTMLElement>('[contenteditable][data-placeholder]')?.focus();
+                preview.current?.querySelector<HTMLElement>('[data-md-prose]')?.focus();
               }
             }}>
-              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} cursorLine={mode === 'editor' ? cursorLine : undefined}
+              <OpenTaskContext.Provider value={followTask}><InlineTasksContext.Provider value={taskSync.tasksById}><EditableMarkdown key={state.current.id} source={content} onChange={change} onHistory={step} cursorLine={mode === 'editor' ? cursorLine : undefined}
                 onSelectRange={select} documentPath={meta.path} resolveImage={desktop && meta.id ? nativeImage : undefined} /></InlineTasksContext.Provider></OpenTaskContext.Provider>
             </div>
           </div>

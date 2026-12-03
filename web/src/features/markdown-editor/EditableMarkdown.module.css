@@ -89,7 +89,7 @@
   font: .89em/1.5 var(--md-font-mono, ui-monospace, monospace);
 }
 .document .text { cursor: text; white-space: pre-wrap; border-radius: 2px; }
-.document .text:focus { background: var(--reading-soft); outline: 1px dashed var(--md-accent, #356552); outline-offset: 2px; }
+.document[contenteditable]:focus { outline: none; }
 .text:empty { display: inline-block; min-width: .8em; min-height: 1em; vertical-align: text-bottom; }
 .text:empty[data-placeholder] { min-width: min(100%, 13em); }
 .document .text:empty[data-placeholder]:focus { outline: none; background: transparent; }
@@ -204,3 +204,8 @@
 .imageCaption input { flex: 1; min-width: 0; padding: 4px 7px; border: 1px solid var(--md-line); border-radius: 5px; color: var(--md-ink); background: var(--md-raised); }
 @media (hover: none) { .imageActions { opacity: 1; pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) { .imageActions { transition: none; } }
+.blockDelete {
+  position: fixed; z-index: 2; display: grid; place-items: center; width: 25px; height: 25px;
+  border: 0; border-radius: 6px; background: var(--md-paper); color: var(--md-muted); cursor: pointer;
+}
+.blockDelete:hover, .blockDelete:focus-visible { color: #b83d34; background: var(--md-raised); outline: 1px solid var(--md-line); }

@@ -13,6 +13,9 @@ import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
 import MarkdownImageFrame from './MarkdownImageFrame';
+import { compactPreviewImages } from './markdown-preview-images';
+import PreviewBlockAction from './PreviewBlockAction';
+import { usePreviewEditing } from './use-preview-editing';
 import InlineTaskReference from './InlineTaskReference';
 import { taskFromHref } from './markdown-task-links';
 import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
@@ -24,6 +27,7 @@ const markdownPlugins = [remarkGfm, remarkMath, remarkCallouts];
 interface Props {
   source: string;
   onChange: (source: string) => void;
+  onHistory: (redo: boolean) => void;
   cursorLine?: number;
   onSelectRange?: (start: number, end: number) => void;
   documentPath?: string;
@@ -33,7 +37,6 @@ interface Props {
 interface Editing {
   source: string;
   last: string;
-  plain?: boolean;
   range: SourceRange;
   cursorLine?: number;
 }
@@ -41,9 +44,10 @@ interface Editing {
 interface EditorContext {
   source: string;
   newline: string;
-  begin: (range: SourceRange, plain?: boolean) => void;
+  begin: (range: SourceRange) => void;
   end: () => void;
   replace: (range: SourceRange, raw: string) => void;
+  remove: (range: SourceRange) => void;
   current: (range: SourceRange) => string;
   select?: Props['onSelectRange'];
   documentPath?: string;
@@ -67,69 +71,19 @@ function urlTransform(url: string, key: string) {
   return defaultUrlTransform(url);
 }
 
-function absoluteSelection(container: HTMLElement, node: Node, offset: number): number | undefined {
-  const owner = (node instanceof HTMLElement ? node : node.parentElement)?.closest<HTMLElement>('[data-source-start]');
-  if (!owner || !container.contains(owner)) return undefined;
-  const domRange = owner.ownerDocument.createRange();
-  domRange.selectNodeContents(owner);
-  domRange.setEnd(node, offset);
-  return Number(owner.dataset.sourceStart) + domRange.toString().length;
-}
-
 function TextField({ range, displayed, append, leading = '' }: { range: SourceRange; displayed: string; append?: boolean; leading?: string }) {
   const editor = useEditor();
-  const ref = useRef<HTMLSpanElement>(null);
-  const composing = useRef(false);
-  const raw = editor.source.slice(range.start, range.end);
-  const newline = editor.newline;
   let prefix = leading;
-  if (append && editor.source && !editor.source.endsWith(newline + newline)) {
-    prefix = editor.source.endsWith(newline) ? newline : newline + newline;
+  if (append && editor.source.trim() && !editor.source.endsWith(editor.newline + editor.newline)) {
+    prefix = editor.source.endsWith(editor.newline) ? editor.newline : editor.newline + editor.newline;
   }
-  useLayoutEffect(() => {
-    const field = ref.current;
-    if (field && field !== document.activeElement && field.textContent !== displayed) field.textContent = displayed;
-  });
-  const commit = (element: HTMLElement) => {
-    const text = element.innerText.replace(/\r?\n/g, newline);
-    editor.replace(range, text ? prefix + text : '');
-    element.dataset.sourceStart = String(range.start + (text ? prefix.length : 0));
-    const selection = document.getSelection();
-    if (selection?.rangeCount && element.contains(selection.anchorNode) && element.contains(selection.focusNode)) {
-      const selected = selection.getRangeAt(0);
-      const start = absoluteSelection(element, selected.startContainer, selected.startOffset);
-      const end = absoluteSelection(element, selected.endContainer, selected.endOffset);
-      if (start !== undefined && end !== undefined) editor.select?.(start, end);
-    }
-  };
-  return <span ref={ref} className={styles.text} contentEditable="plaintext-only" suppressContentEditableWarning
-    role="textbox" aria-multiline="true" aria-label={append ? '插入段落' : '编辑文字'} data-source-start={range.start}
-    data-placeholder={append ? '输入 Markdown…' : undefined}
-    onFocus={(event) => {
-      editor.begin(range, true);
-      const element = event.currentTarget;
-      // Entities/escapes have more source characters than their display. While
-      // editing this one run expose its literal spelling and keep its siblings.
-      if (element.textContent !== raw) {
-        const selection = document.getSelection();
-        const caret = selection?.focusOffset || 0;
-        element.textContent = raw;
-        if (element.firstChild) selection?.collapse(element.firstChild, Math.min(caret, raw.length));
-      }
-      editor.select?.(range.start, range.start);
-    }}
-    onCompositionStart={() => { composing.current = true; }}
-    onCompositionEnd={(event) => { composing.current = false; commit(event.currentTarget); }}
-    onInput={(event) => { if (!composing.current) commit(event.currentTarget); }}
-    onBlur={(event) => {
-      if (composing.current) { composing.current = false; commit(event.currentTarget); }
-      editor.end();
-    }} />;
+  return <span className={styles.text} data-source-start={range.start} data-source-end={range.end}
+    data-prefix={prefix || undefined} data-placeholder={append ? '输入 Markdown…' : undefined}>{displayed}</span>;
 }
 
 function TaskField({ range, checked }: { range: SourceRange; checked: boolean }) {
   const editor = useEditor();
-  return <span className={styles.task}>
+  return <span className={styles.task} contentEditable={false} data-md-atom="" data-source-start={range.start - 1} data-source-end={range.end + 1}>
     <button type="button" role="checkbox" aria-checked={checked} aria-label="任务状态"
       onClick={() => { editor.replace(range, checked ? ' ' : 'x'); editor.select?.(range.end, range.end); }}>
       {checked ? '☑' : '☐'}
@@ -153,7 +107,7 @@ function SourceEditor({ range, label }: { range: SourceRange; label: string }) {
 
 function EditSource({ range, label }: { range: SourceRange; label: string }) {
   const [open, setOpen] = useState(false);
-  return <span className={styles.sourceTools}>
+  return <span className={styles.sourceTools} contentEditable={false}>
     <button type="button" className={styles.sourceButton} aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}>✎</button>
     {open && <SourceEditor range={range} label={label} />}
   </span>;
@@ -198,7 +152,7 @@ function ImageView({ src, alt = '', node }: ExtraProps & { src?: string; alt?: s
   }
   return <MarkdownImageFrame alt={alt} start={range.start} end={range.end}
     select={() => editor.select?.(range.start, range.end)}
-    remove={() => { editor.replace(range, ''); editor.select?.(range.start, range.start); }}
+    remove={() => editor.remove(range)}
     rename={destination < 0 ? undefined : name => {
       const escaped = name.replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
       editor.replace(range, '![' + escaped + markup.slice(destination));
@@ -237,7 +191,7 @@ function CodeView({ node }: ExtraProps) {
     const index = label ? input.value.indexOf(label) : -1;
     if (label && index >= 0 && index === input.value.lastIndexOf(label)) input.setSelectionRange(index, index + label.length);
   };
-  return <div className={styles.code}>
+  return <div className={styles.code} contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end} data-md-block-start={range.start} data-md-block-end={range.end}>
     <div onClick={editRenderedText}>{language === 'mermaid' ? <MermaidBlock code={body} /> : <Suspense fallback={<pre><code>{body}</code></pre>}>{isMath ? <Formula formula={body} block /> : <CodeBlock code={body} language={language}><HighlightedCode body={body} language={language} /></CodeBlock>}</Suspense>}</div>
     <details ref={details}><summary>{language === 'mermaid' ? '编辑流程图源码' : isMath ? '编辑公式' : '编辑代码'}</summary><SourceEditor range={range} label={language === 'mermaid' ? '流程图源码' : isMath ? '公式源码' : '代码块源码'} /></details>
   </div>;
@@ -303,7 +257,7 @@ const components: Components = {
     const range = nodeRange(node);
     if (range && Array.isArray(node?.properties.className) && node.properties.className.includes('math-inline')) {
       const formula = node.children[0]?.type === 'text' ? node.children[0].value : '';
-      return <span><Suspense fallback={formula}><Formula formula={formula} /></Suspense><EditSource range={range} label="编辑公式" /></span>;
+      return <span contentEditable={false} data-md-atom="" data-source-start={range.start} data-source-end={range.end}><Suspense fallback={formula}><Formula formula={formula} /></Suspense><EditSource range={range} label="编辑公式" /></span>;
     }
     return <code {...rest}>{children}</code>;
   },
@@ -313,19 +267,19 @@ const components: Components = {
     const range = nodeRange(node);
     const label = node?.children.flatMap(c => c.type === 'text' ? [c.value] : c.type === 'element' && c.children[0]?.type === 'text' ? [c.children[0].value] : []).join('') || '附件';
     const task = href && taskFromHref(href);
-    if (task && href) return <span className={styles.link}><InlineTaskReference id={task.id} workspace={task.workspace} href={href} label={label} />
+    if (task && href) return <span className={styles.link} contentEditable={false} data-md-atom="" data-source-start={range?.start} data-source-end={range?.end}><InlineTaskReference id={task.id} workspace={task.workspace} href={href} label={label} />
       {range && <EditSource range={range} label="编辑引用" />}</span>;
     const embedded = Boolean(href && downloadData.test(href));
     const object = href && (applicationId(href) ? 'application' : markdownClipboardPath(href) ? 'document' : undefined);
-    return <span className={styles.link}>{children}
-      {embedded ? <a href={href} download={label} aria-label={`下载 ${label}`} title="下载附件">↓</a> :
-        href && <a href={href} data-md-object={object} target={object ? undefined : "_blank"} rel="noopener noreferrer" aria-label={`打开 ${label}`} title={object === 'application' ? '打开本机应用' : '打开链接'}>↗</a>}
+    return <span className={styles.link} data-md-mark-start={range?.start} data-md-mark-end={range?.end}>{children}
+      {embedded ? <a contentEditable={false} href={href} download={label} aria-label={`下载 ${label}`} title="下载附件">↓</a> :
+        href && <a contentEditable={false} href={href} data-md-object={object} target={object ? undefined : "_blank"} rel="noopener noreferrer" aria-label={`打开 ${label}`} title={object === 'application' ? '打开本机应用' : '打开链接'}>↗</a>}
       {range && <EditSource range={range} label="编辑链接" />}
     </span>;
   }
 };
 
-function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documentPath, resolveImage }: Props) {
+function EditableMarkdown({ source, onChange, onHistory, cursorLine, onSelectRange, documentPath, resolveImage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const active = useRef<Editing | null>(null);
   const [, refresh] = useState(0);
@@ -337,7 +291,10 @@ function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documen
   const renderSource = ownsSource ? session.source : source;
   const renderLine = ownsSource ? session.cursorLine : cursorLine;
   const plugins = useMemo(() => [editableProjection(renderSource, renderLine)], [renderSource, renderLine]);
-  const view = useMemo(() => <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{renderSource}</ReactMarkdown>, [renderSource, plugins]);
+  const input = useMemo(() => compactPreviewImages(renderSource), [renderSource]);
+  const remarkPlugins = useMemo(() => input.plugin ? [input.plugin, ...markdownPlugins] : markdownPlugins, [input]);
+  const { revision, apply } = usePreviewEditing({ host, source, whole: cursorLine === undefined, change: onChange, history: onHistory, select: onSelectRange });
+  const view = useMemo(() => <ReactMarkdown key={revision} remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={components} urlTransform={urlTransform}>{input.text}</ReactMarkdown>, [input, remarkPlugins, plugins, revision]);
   useLayoutEffect(() => {
     if (!active.current || active.current.last === source) return;
     active.current = null;
@@ -345,40 +302,28 @@ function EditableMarkdown({ source, onChange, cursorLine, onSelectRange, documen
     if (field instanceof HTMLElement && host.current?.contains(field)) field.blur();
     refresh(n => n + 1);
   }, [source]);
-  useEffect(() => {
-    const changed = () => {
-      const selection = document.getSelection();
-      if (!host.current || !selection?.rangeCount) return;
-      const range = selection.getRangeAt(0);
-      const start = absoluteSelection(host.current, range.startContainer, range.startOffset);
-      const end = absoluteSelection(host.current, range.endContainer, range.endOffset);
-      if (start !== undefined && end !== undefined) onSelectRange?.(start, end);
-    };
-    document.addEventListener('selectionchange', changed);
-    return () => document.removeEventListener('selectionchange', changed);
-  }, [onSelectRange]);
-  // The focused plain-text field owns its DOM while typing. Its siblings still
-  // render the same AST, so only publish a new context for source-controlled fields.
-  const observedSource = ownsSource && session.plain ? renderSource : source;
   const latestSource = useRef(source);
   latestSource.current = source;
   const newline = useMemo(() => renderSource.includes('\r\n') ? '\r\n' : '\n', [renderSource]);
   const context = useMemo<EditorContext>(() => ({
     source: renderSource, newline, select: onSelectRange, documentPath, resolveImage,
-    begin(range, plain) { active.current = { source: renderSource, last: latestSource.current, range, cursorLine: renderLine, plain }; },
+    begin(range) { active.current = { source: renderSource, last: latestSource.current, range, cursorLine: renderLine }; },
+    remove(range) { apply({ ...range, insert: '', caret: range.start }); },
     end() { if (active.current) { active.current = null; refresh(n => n + 1); } },
     current(range) {
       const editing = active.current;
-      if (!editing || observedSource !== editing.last || range.start > editing.range.start || range.end < editing.range.end) return renderSource.slice(range.start, range.end);
-      return observedSource.slice(range.start, range.end + observedSource.length - renderSource.length);
+      if (!editing || source !== editing.last || range.start > editing.range.start || range.end < editing.range.end) return renderSource.slice(range.start, range.end);
+      return source.slice(range.start, range.end + source.length - renderSource.length);
     },
     replace(range, raw) {
       const next = renderSource.slice(0, range.start) + raw + renderSource.slice(range.end);
       if (active.current) active.current.last = next;
       if (next !== latestSource.current) onChange(next);
     }
-  }), [renderSource, observedSource, renderLine, newline, onSelectRange, documentPath, resolveImage, onChange]);
-  return <Context.Provider value={context}><div ref={host} data-md-prose="" data-empty={!source || undefined} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div></Context.Provider>;
+  }), [renderSource, source, renderLine, newline, onSelectRange, documentPath, resolveImage, onChange, apply]);
+  return <Context.Provider value={context}><div ref={host} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" data-md-prose="" data-empty={!source || undefined} className={`${prose.messageMarkdown} ${styles.document}`} aria-label={cursorLine === undefined ? '可编辑 Markdown 预览' : '可编辑 Markdown 局部预览'}>{view}</div>
+    {cursorLine === undefined && <PreviewBlockAction host={host} source={source} apply={apply} />}
+  </Context.Provider>;
 }
 
 export default memo(EditableMarkdown);

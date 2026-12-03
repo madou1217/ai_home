@@ -94,7 +94,7 @@
 .brand strong { font: 600 21px/1.05 var(--md-font-ui); letter-spacing: -.055em; }
 .drawerClose { display: grid; place-items: center; flex: none; width: 26px; height: 26px; margin-inline-start: auto; padding: 0; border: 0; border-radius: 6px; color: var(--md-rail-text); background: transparent; cursor: pointer; }
 .drawerClose:is(:hover,:focus-visible) { background: var(--md-rail-line); }
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .appBar, .editBar, .paneHeading, .statusBar { display: flex; align-items: center; flex: none; box-sizing: border-box; }
 .appBar { min-height: 52px; gap: 10px; padding: 5px 16px; background: var(--md-raised); border-bottom: 1px solid var(--md-line); }
 :global(html[data-md-platform='macos']) .panel[data-desktop]:not([data-rail]) .appBar { padding-inline-start: 82px; }
@@ -190,8 +190,8 @@
 .editorFrame, .previewSurface { flex: 1; min-height: 0; }
 .previewSurface { overflow: auto; overscroll-behavior: contain; scrollbar-color: color-mix(in srgb, var(--md-muted) 35%, transparent) transparent; scrollbar-width: thin; }
 .previewSurface:focus { outline: none; }
-.previewSurface > [aria-label] { box-sizing: border-box; width: 100%; max-width: 920px; margin-inline: auto; padding: clamp(16px, 2.1cqw, 26px) clamp(20px, 4cqw, 54px) 48px; }
-.workspace:not([data-mode='preview']) .previewSurface > [aria-label] { padding: 20px clamp(16px, 2.35cqw, 36px) 55px; }
+.previewSurface > [data-md-prose] { box-sizing: border-box; width: 100%; max-width: 920px; margin-inline: auto; padding: clamp(16px, 2.1cqw, 26px) clamp(20px, 4cqw, 54px) 48px; }
+.workspace:not([data-mode='preview']) .previewSurface > [data-md-prose] { padding: 20px clamp(16px, 2.35cqw, 36px) 55px; }
 .previewSurface > [data-md-prose][data-empty] { padding-block-start: 14px; }
 .previewSurface th { white-space: nowrap; }
 .previewSurface td { min-width: 4em; }

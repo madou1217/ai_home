@@ -31,6 +31,10 @@ The Mac mini used its saved SSH connections and AIH's host-key trust callback. N
 
 Final cross-builds passed both before and after syncing the latest `origin/main`, for Darwin/arm64, Windows/amd64, Linux/amd64, and Linux/arm64: SSH test packages (including `webuisshwriteapi`), `cmd/aih`, and `aihserver`. The post-sync macOS/arm64 SSH regression, race tests, and `go vet` passed; a dedicated host-key identity test confirms `wsl://Debian` remains stable when its NAT IP changes. The Umi production build, all 10 existing web unit tests, and targeted ESLint for `SshHostsPanel.tsx` passed. Full-project ESLint and standalone `tsc --noEmit` still report unrelated errors in untouched files, so they are not recorded as clean. Logs and cross-build artifacts are retained in the local ignored directory `.test-artifacts/ssh-cross-platform-closure-20261203/`.
 
+## CI lint baseline and incremental gate
+
+The PR's first GitHub Actions run reported 828 ESLint errors. Re-running the exact `pnpm run lint` command at the PR base commit `7305f7651e5c17518ef00a2d9b5ee1255ce327ff` reproduced the same 828 errors, confirming they predate this SSH change. The changed `web/src/pages/SshHostsPanel.tsx` passes ESLint independently. The web workflow now applies the same ESLint rules to changed TS/TSX files as a blocking incremental gate; the full `pnpm run lint` command remains available for repository-wide debt cleanup and is not represented as clean.
+
 ## Remaining external prerequisite
 
 A MacBook-specific live connection cannot be claimed until a MacBook SSH host is available and its user/key are configured. The same POSIX SSH path is used for macOS targets; the Mac mini self-connection validates the local macOS client/server path but is not a substitute for a second physical Mac.

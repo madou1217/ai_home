@@ -15,6 +15,7 @@ import (
 
 	app "github.com/madou1217/ai_home/application/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 	"github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
 	"github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"github.com/madou1217/ai_home/internal/transport/http/clipboarde2eeapi"
@@ -51,7 +52,25 @@ type Relay struct {
 // OpenRelay binds both explicitly configured private endpoints before starting
 // either. It owns listeners, not manager, certificates or storage.
 func OpenRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, certs *Certificates, https, token netip.AddrPort) (*Relay, error) {
-	if m == nil || mb == nil || certs == nil || certs.usage != x509.ExtKeyUsageServerAuth || https.Addr() != token.Addr() || https == token || !privateIP(https.Addr()) || https.Port() == 0 || token.Port() == 0 || certs.ip != https.Addr() {
+	if !privateIP(https.Addr()) {
+		return nil, ErrEndpoint
+	}
+	return openRelay(parent, m, mb, certs, https, token)
+}
+
+// OpenTailnetRelay requires an explicit daemon and actual native local bind.
+// No wildcard listener, userspace ingress configuration or route mutation.
+func OpenTailnetRelay(ctx context.Context, m *networkfabric.Manager, mb Mailbox, certs *Certificates, https, token netip.AddrPort, binary, socket string) (*Relay, error) {
+	if https.Addr() != token.Addr() {
+		return nil, ErrEndpoint
+	}
+	if e := nt.ValidateLocalTailscaleIP(ctx, binary, socket, https.Addr()); e != nil {
+		return nil, e
+	}
+	return openRelay(ctx, m, mb, certs, https, token)
+}
+func openRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, certs *Certificates, https, token netip.AddrPort) (*Relay, error) {
+	if m == nil || mb == nil || certs == nil || certs.usage != x509.ExtKeyUsageServerAuth || https.Addr() != token.Addr() || https == token || https.Port() == 0 || token.Port() == 0 || certs.ip != https.Addr() {
 		return nil, ErrEndpoint
 	}
 	if _, err := certs.Current(); err != nil {
@@ -65,11 +84,11 @@ func OpenRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, cer
 	if err != nil {
 		return nil, err
 	}
-	l, err := (&net.ListenConfig{}).Listen(parent, "tcp", https.String())
+	l, err := listenRelayExact(parent, https)
 	if err != nil {
 		return nil, err
 	}
-	t, err := (&net.ListenConfig{}).Listen(parent, "tcp", token.String())
+	t, err := listenRelayExact(parent, token)
 	if err != nil {
 		l.Close()
 		return nil, err
@@ -95,6 +114,30 @@ func OpenRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, cer
 	go r.run(func() error { return r.maintenance() })
 	go func() { <-ctx.Done(); l.Close(); t.Close(); r.wg.Wait(); close(r.done) }()
 	return r, nil
+}
+
+// The foreground relay owns its two listeners and never mounts the shared
+// management handler. Exact socket binding (no reuse-port or wildcard) is
+// the admission check for collisions with other applications/installations.
+func listenRelayExact(ctx context.Context, addr netip.AddrPort) (net.Listener, error) {
+	if addr.Port() == 0 || addr.Addr().Zone() != "" || addr.Addr().Is4In6() || (!privateIP(addr.Addr()) && !nt.IsTailscaleIP(addr.Addr())) {
+		return nil, ErrEndpoint
+	}
+	family := "tcp4"
+	if addr.Addr().Is6() {
+		family = "tcp6"
+	}
+	cfg := net.ListenConfig{Control: relaySocketControl}
+	l, e := cfg.Listen(ctx, family, addr.String())
+	if e != nil {
+		return nil, e
+	}
+	actual, ok := l.Addr().(*net.TCPAddr)
+	if !ok || actual.AddrPort() != addr {
+		l.Close()
+		return nil, ErrEndpoint
+	}
+	return l, nil
 }
 
 type boundedListener struct {
@@ -264,6 +307,15 @@ func OpenConsole(ctx context.Context, m *networkfabric.Manager, s DeviceStore, i
 	c, e := NewDeviceClient(ctx, m, s, issuer, https, token, certs)
 	if e != nil {
 		return nil, clipboardlocalui.Access{}, e
+	}
+	return OpenDeviceConsole(ctx, m, s, c)
+}
+
+// OpenDeviceConsole accepts only the already composed pinned device client.
+// It does not expose a remote console listener or choose another route.
+func OpenDeviceConsole(ctx context.Context, m *networkfabric.Manager, s DeviceStore, c *clipboarde2eeclient.Client) (*clipboardlocalui.Console, clipboardlocalui.Access, error) {
+	if m == nil || s == nil || c == nil || !c.OwnedBy(m) {
+		return nil, clipboardlocalui.Access{}, network.ErrIdentity
 	}
 	codec, e := app.New(m.NodeID(), s)
 	if e != nil {

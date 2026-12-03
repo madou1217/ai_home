@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
+	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
 )
 
 var ErrCertificate = errors.New("clipboard_e2ee_certificate_invalid")
@@ -36,6 +37,18 @@ func CSR(ctx context.Context, store Identity, id network.NodeID, ip netip.Addr) 
 	if !privateIP(ip) {
 		return nil, network.ErrUnsafeEndpoint
 	}
+	return createCSR(ctx, store, id, ip)
+}
+
+// TailnetCSR binds the CSR to the chosen daemon's live local address.
+// Issuance remains external and must independently verify device identity.
+func TailnetCSR(ctx context.Context, store Identity, id network.NodeID, ip netip.Addr, binary, socket string) ([]byte, error) {
+	if e := nt.ValidateLocalTailscaleIP(ctx, binary, socket, ip); e != nil {
+		return nil, e
+	}
+	return createCSR(ctx, store, id, ip)
+}
+func createCSR(ctx context.Context, store Identity, id network.NodeID, ip netip.Addr) ([]byte, error) {
 	k, err := store.Identity(ctx)
 	if err != nil {
 		return nil, err
@@ -111,6 +124,15 @@ func OpenCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 		return nil, network.ErrUnsafeEndpoint
 	}
 	return openCertificates(ctx, store, id, caPath, leafPath, ip, server)
+}
+
+// OpenTailnetRelayCertificates does not infer a local bind from an online
+// peer. The relay must separately validate and bind that exact address.
+func OpenTailnetRelayCertificates(ctx context.Context, store Identity, id network.NodeID, caPath, leafPath string, ip netip.Addr, binary, socket string) (*Certificates, error) {
+	if e := nt.ValidateLocalTailscaleIP(ctx, binary, socket, ip); e != nil {
+		return nil, e
+	}
+	return openCertificates(ctx, store, id, caPath, leafPath, ip, true)
 }
 
 func openCertificates(ctx context.Context, store Identity, id network.NodeID, caPath, leafPath string, ip netip.Addr, server bool) (*Certificates, error) {

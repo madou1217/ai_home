@@ -316,6 +316,11 @@ func (c *Client) Push(ctx context.Context, e wire.Envelope) (int64, error) {
 }
 func (c *Client) Issuer() network.NodeID { return c.issuer }
 
+// OwnedBy binds a composed client to its local manager.
+func (c *Client) OwnedBy(m *networkfabric.Manager) bool {
+	return c != nil && m != nil && c.manager == m
+}
+
 func (c *Client) Pull(ctx context.Context, after int64) ([]wire.Item, error) {
 	items, _, err := c.PullWithEpoch(ctx, after)
 	return items, err

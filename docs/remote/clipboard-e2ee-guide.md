@@ -171,7 +171,7 @@ aih network clipboard-e2ee witness-recover-admission 2
 
 该能力仅证明新版的一个已完成见证事务、尚未允许任何受保护写入的边界，不证明运行期崩溃的新鲜度。共同回退、恶意同用户写入、整机断电及见证日志恢复均不在范围内。
 
-### 9. 实验性设备及前台 Relay CLI 运行期恢复
+### 9. 实验性设备、前台 Relay CLI 和 AIH Server 运行期恢复
 
 仅在独立见证已经登记且需要实验验证时，为支持的设备或前台 Relay CLI 显式设置：
 
@@ -180,7 +180,7 @@ export AIH_NETWORK_WITNESS_DIR="/独立见证绝对路径"
 export AIH_NETWORK_RUNTIME_WITNESS=1
 ```
 
-Windows PowerShell 对应设置为 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。无效开关值拒绝，不能静默降级。目前支持设备及前台 Relay CLI（含 relay-tailnet 和相应 resident 入口）；aih-server 仍明确拒绝运行期见证模式。旧模式仍支持其原有功能。
+Windows PowerShell 对应设置为 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。无效开关值拒绝，不能静默降级。目前支持设备、前台 Relay CLI（含 relay-tailnet 和相应 resident 入口）及显式启用 Fabric 的 AIH Server。旧模式仍支持其原有功能。
 
 设备 Manager 初始化成功后才激活运行期检查点；Relay 还须完成 mailbox schema 和 owner 校验事务。每次可能写入的 identity 或 mailbox 事务执行前，先独立持久撤销旧检查点；事务确认提交或确认回滚后，在同一写入栅栏内重新计算精确镜像并发布新检查点。中途错误或不确定事务结果保持阻断；不是定时备份。
 
@@ -210,3 +210,25 @@ mailbox 写入 ──┘
 ```
 
 异常后的恢复命令与上一节相同。只有最新的一对完整数据库镜像才能恢复，单独回退任意一库、混用不同提交的镜像，或同时恢复到同一运行会话内较早的一对完整镜像均会被拒绝。不要通过删除 mailbox 或 SQLite 日志绕过保护。跨库见证证明已完成的单库事务及其联合镜像，不提供跨库业务事务原子性，也不保证网络请求 exactly-once。仍需生产容量与性能验收；本功能默认关闭。
+
+#### AIH Server 的 Fabric 运行期见证
+
+Server 仍默认关闭实验性运行期见证。仅在独立见证已登记、正常停机且已有管理员批准的实验环境中开启：
+
+```bash
+export AIH_NETWORK_FABRIC_ENABLED=1
+export AIH_NETWORK_WITNESS_DIR="/独立见证绝对路径"
+export AIH_NETWORK_RUNTIME_WITNESS=1
+```
+
+Windows PowerShell 分别设置 `$env:AIH_NETWORK_FABRIC_ENABLED = '1'`、`$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。之后沿用该安装正常的 Server 启动方式，不额外启动第二个 owner。开关值无效、Fabric 未启用或未指定绝对独立见证目录时拒绝启动；不能静默降级。
+
+```text
+Server 装配 → HTTP/gRPC 绑定 → 持久激活见证 → 开放 Fabric 服务
+                    └─ 启动失败 ─→ 未激活时 AbortOpen
+停止准入 → 排空服务与事务 → Manager/Store 关闭 → 核验并消费见证
+```
+
+持久化激活使用独立有界超时；若取消信号先到达，禁止继续开放服务。已经完成的激活检查点仍须按正常关闭路径核验，而不将有效证明误当作启动未完成。内部超时或事务结果不确定不是普通取消，保持错误和保护门禁。异常终止后使用本节同一个离线恢复命令；务必停止全部 owner 并核对真实 revision。恢复不写入受保护数据库。
+
+Server 当前保护 Fabric 的 identity.db（身份、信任、路径等），若存在未打开的 mailbox，联合精确指纹也覆盖其镜像。它不是 Server 全部 aih.db、模型账号、业务文件、bulk 文件或网络效果的备份/事务保护。未验收生产性能、见证日志恢复或整机掉电。不要把实验开关直接用于未批准的常驻生产服务。

@@ -533,7 +533,13 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	server := newServer(rootHandler, resources, options, streams)
 	server.desktopTranslation = handlers.desktopTranslation
 	if fabric != nil {
-		fabric.start()
+		if options.NetworkFabricRuntimeWitness {
+			// Runtime mode stays dormant until the caller is ready to serve.
+			server.fabricStartup = fabric
+		} else {
+			// Legacy startup retains its existing behavior.
+			_ = fabric.start(ctx)
+		}
 	}
 	return server, nil
 }

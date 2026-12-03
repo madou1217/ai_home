@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -48,6 +49,7 @@ type Options struct {
 	// Experimental Fabric is opt-in; the zero value creates no identity or listener.
 	EnableNetworkFabric               bool
 	NetworkFabricWitnessDirectory     *string
+	NetworkFabricRuntimeWitness       bool
 	NetworkFabricProbeListen          string
 	NetworkFabricClipboardListen      string
 	NetworkFabricDiscoveryInterface   string
@@ -197,6 +199,9 @@ func validBearerKey(value string) bool {
 
 // validateOptions 在打开数据库或监听端口前完成失败关闭校验。
 func validateOptions(options Options) error {
+	if options.NetworkFabricRuntimeWitness && (!options.EnableNetworkFabric || options.NetworkFabricWitnessDirectory == nil || !filepath.IsAbs(*options.NetworkFabricWitnessDirectory)) {
+		return ErrInvalidOptions
+	}
 	if strings.TrimSpace(options.AIHomeDir) == "" ||
 		options.ManagementKey == nil ||
 		options.ClientKey == nil {

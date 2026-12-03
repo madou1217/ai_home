@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"strings"
@@ -93,8 +94,17 @@ func run(
 	if err := validateCommandRuntime(runtime); err != nil {
 		return err
 	}
-	if enabled, _ := runtime.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS"); enabled != "" && enabled != "0" {
-		return errors.New("aih-server: AIH_NETWORK_RUNTIME_WITNESS is unsupported")
+	runtimeWitness, _ := runtime.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS")
+	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
+	var witnessDirectory *string
+	if path, found := runtime.lookupEnv("AIH_NETWORK_WITNESS_DIR"); found {
+		witnessDirectory = &path
+	}
+	if runtimeWitness != "" && runtimeWitness != "0" && runtimeWitness != "1" {
+		return errors.New("aih-server: invalid AIH_NETWORK_RUNTIME_WITNESS")
+	}
+	if runtimeWitness == "1" && (fabricEnabled != "1" || witnessDirectory == nil || !filepath.IsAbs(*witnessDirectory)) {
+		return errors.New("aih-server: runtime witness requires enabled Fabric and an independent absolute witness directory")
 	}
 	config, err := loadCommandConfig(args, runtime)
 	if errors.Is(err, flag.ErrHelp) {
@@ -153,11 +163,6 @@ func run(
 	defer func() { _ = proxyPool.Close() }()
 	go outboundproxy.Watch(ctx, proxyPool, config.aiHomeDir, config.proxyURL, 0)
 	desktopOwner, _ := runtime.lookupEnv("AIH_DESKTOP_TRANSLATION_OWNER")
-	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
-	var witnessDirectory *string
-	if path, found := runtime.lookupEnv("AIH_NETWORK_WITNESS_DIR"); found {
-		witnessDirectory = &path
-	}
 	fabricListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_PROBE_LISTEN")
 	fabricClipboardListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN")
 	fabricDiscoveryInterface, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE")
@@ -177,6 +182,7 @@ func run(
 	server, err := aihserver.New(ctx, aihserver.Options{
 		EnableNetworkFabric:               fabricEnabled == "1",
 		NetworkFabricWitnessDirectory:     witnessDirectory,
+		NetworkFabricRuntimeWitness:       runtimeWitness == "1",
 		NetworkFabricP2PEnabled:           p2pEnabled == "1",
 		NetworkFabricP2PBindIP:            p2pBindIP,
 		NetworkFabricQUICListen:           quicListen,
@@ -250,17 +256,7 @@ func run(
 	if err != nil {
 		return fmt.Errorf("监听 Go Server 地址失败: %w", err)
 	}
-	release, err := serveridentity.Publish(config.aiHomeDir, listener.Addr())
-	if err != nil {
-		_ = listener.Close()
-		return fmt.Errorf("记录 Go Server 进程身份失败: %w", err)
-	}
-	releaseIdentity = release
-	_, _ = fmt.Fprintf(
-		runtime.stdout,
-		"aih-server listening on http://%s\n",
-		listener.Addr().String(),
-	)
+	defer listener.Close()
 	// xAI 官方 SDK 只走 gRPC。HTTP 端口继续承载标准 HTTP 协议；gRPC 端口只做
 	// xai_api.Chat 到 /v1/chat/completions 的桥接，账号、模型路由和错误策略复用 HTTP。
 	httpPort := config.port
@@ -276,6 +272,7 @@ func run(
 		_ = listener.Close()
 		return fmt.Errorf("监听 xAI gRPC 端口失败: %w", err)
 	}
+	defer grpcListener.Close()
 	xaiServer, err := xaiapi.NewServer(xaiapi.Options{
 		HTTPBaseURL: fmt.Sprintf("http://127.0.0.1:%d", httpPort),
 		ClientKey:   func() string { return clientKey },
@@ -286,6 +283,38 @@ func run(
 		_ = listener.Close()
 		return fmt.Errorf("创建 xAI gRPC 兼容层失败: %w", err)
 	}
+	// Runtime witness activation is deliberately after both listeners are
+	// bound and composition succeeds, but before any service accepts requests.
+	if err = server.StartNetworkFabric(ctx); err != nil {
+		_ = grpcListener.Close()
+		_ = listener.Close()
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
+		}
+		return fmt.Errorf("activate network fabric: %w", err)
+	}
+	if ctx.Err() != nil {
+		// Cooperative signal cancellation is a normal exit, including before
+		// readiness. Deferred close still propagates any actual cleanup error.
+		return nil
+	}
+	release, err := serveridentity.Publish(config.aiHomeDir, listener.Addr())
+	if err != nil {
+		_ = grpcListener.Close()
+		_ = listener.Close()
+		return fmt.Errorf("记录 Go Server 进程身份失败: %w", err)
+	}
+	releaseIdentity = release
+	if ctx.Err() != nil {
+		// Cooperative signal cancellation is a normal exit, including before
+		// readiness. Deferred close still propagates any actual cleanup error.
+		return nil
+	}
+	_, _ = fmt.Fprintf(
+		runtime.stdout,
+		"aih-server listening on http://%s\n",
+		listener.Addr().String(),
+	)
 	grpcServer := grpc.NewServer()
 	xaiapi.Register(grpcServer, xaiServer)
 	defer grpcServer.Stop()

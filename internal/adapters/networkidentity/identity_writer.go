@@ -100,6 +100,14 @@ func (w *runtimeWriter) invalidate(ctx context.Context) error {
 func (w *runtimeWriter) publish(committed bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	return w.publishWithContext(ctx, committed)
+}
+
+// The initial admission has no business write to acknowledge. Its proof
+// publication shares the activation context instead of starting a new
+// timeout window. Ordinary completed write transactions retain publish's
+// detached bounded context.
+func (w *runtimeWriter) publishWithContext(ctx context.Context, committed bool) error {
 	digest, err := w.checkpoint(ctx)
 	if err == nil {
 		err = w.witness.publishRuntimeCheckpoint(ctx, digest)
@@ -153,7 +161,7 @@ func (w *runtimeWriter) activate(ctx context.Context) error {
 			return wire.ErrBackupWitnessRunning
 		}
 	}
-	if err = w.publish(true); err != nil {
+	if err = w.publishWithContext(ctx, true); err != nil {
 		return err
 	}
 	w.active = true

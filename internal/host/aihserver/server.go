@@ -40,14 +40,36 @@ type Server struct {
 	streams            *streamShutdown
 	resources          []io.Closer
 	desktopTranslation *desktoptranslation.Service
+	fabricStartup      *fabricRuntime
 	closeOnce          sync.Once
 	closeErr           error
+}
+
+// StartNetworkFabric completes opt-in runtime admission only after the
+// caller is ready to serve. It is idempotent; a failed start stays failed.
+// The caller retains ownership of Server and must Close it on failure.
+func (server *Server) StartNetworkFabric(ctx context.Context) error {
+	if server == nil {
+		return ErrInvalidOptions
+	}
+	if server.fabricStartup == nil {
+		return nil
+	}
+	return server.fabricStartup.start(ctx)
 }
 
 // Serve 在调用方拥有的 Listener 上提供服务，关闭属于正常退出。
 func (server *Server) Serve(listener net.Listener) error {
 	if server == nil || server.httpServer == nil || listener == nil {
 		return ErrInvalidOptions
+	}
+	if err := server.StartNetworkFabric(context.Background()); err != nil {
+		// net/http has not taken ownership of this listener yet.
+		_ = listener.Close()
+		if errors.Is(err, errFabricStopping) {
+			return nil
+		}
+		return err
 	}
 	startDesktopOnListener(context.Background(), server.desktopTranslation, "http://"+listener.Addr().String())
 	err := server.httpServer.Serve(listener)
@@ -61,6 +83,9 @@ func (server *Server) Serve(listener net.Listener) error {
 func (server *Server) Shutdown(ctx context.Context) error {
 	if server == nil || server.httpServer == nil {
 		return ErrInvalidOptions
+	}
+	if server.fabricStartup != nil {
+		server.fabricStartup.stopAdmission()
 	}
 	// 分两类处理：WebUI watch 之类的 SSE 立刻取消（它们永不自然结束）；
 	// 正在生成回答的推理流先给收尾窗口，别把会话从中途截断——截断在
@@ -83,6 +108,9 @@ func (server *Server) Close() error {
 		return nil
 	}
 	server.closeOnce.Do(func() {
+		if server.fabricStartup != nil {
+			server.fabricStartup.stopAdmission()
+		}
 		server.streams.cancelAll()
 		if server.httpServer != nil {
 			if err := server.httpServer.Close(); err != nil {

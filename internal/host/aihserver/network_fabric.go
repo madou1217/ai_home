@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
@@ -19,6 +20,19 @@ import (
 )
 
 const fabricManagementPrefix = "/v1/management/network-fabric/"
+
+var (
+	errFabricStopping = errors.New("network fabric is stopping")
+	// Do not confuse an internal activation timeout with the caller's
+	// cooperative shutdown, even if both contexts expire together.
+	errFabricActivationDeadline = errors.New("network fabric activation deadline exceeded")
+)
+
+const (
+	fabricAdmissionDormant uint32 = iota
+	fabricAdmissionStarted
+	fabricAdmissionStopped
+)
 
 type fabricRuntime struct {
 	p2p                *fabricP2P
@@ -47,6 +61,10 @@ type fabricRuntime struct {
 	mu                 sync.Mutex
 	stopping           bool
 	started            bool
+	runtimeWitness     bool
+	activated          bool
+	admission          atomic.Uint32
+	startErr           error
 	requests           sync.WaitGroup
 	closeOnce          sync.Once
 	closeErr           error
@@ -111,7 +129,9 @@ func openFabric(ctx context.Context, options Options) (result *fabricRuntime, re
 	var store *networkidentity.Store
 	var err error
 	root := filepath.Join(options.AIHomeDir, "network-fabric")
-	if options.NetworkFabricWitnessDirectory != nil {
+	if options.NetworkFabricRuntimeWitness {
+		store, err = networkidentity.OpenWithRuntimeWitness(ctx, root, *options.NetworkFabricWitnessDirectory)
+	} else if options.NetworkFabricWitnessDirectory != nil {
 		store, err = networkidentity.OpenWithRequiredWitness(ctx, root, *options.NetworkFabricWitnessDirectory)
 	} else {
 		store, err = networkidentity.Open(ctx, root)
@@ -166,15 +186,97 @@ func openFabric(ctx context.Context, options Options) (result *fabricRuntime, re
 	if p2p != nil {
 		p2p.bulkCache = networkfabric.NewQUICBulkCache(m, registry)
 	}
-	f := &fabricRuntime{p2p: p2p, store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
+	f := &fabricRuntime{runtimeWitness: options.NetworkFabricRuntimeWitness, p2p: p2p, store: store, manager: m, registry: registry, dialer: dialer, ctx: life, cancel: cancel, listener: l, done: make(chan struct{}), clipboardListener: cl, clipboardDone: make(chan struct{}), discoveryInterface: options.NetworkFabricDiscoveryInterface, discoveryIP: discoveryIP, discoveryDone: make(chan struct{}), discoveryScan: make(chan struct{}, 1), discoveryState: "disabled"}
 	keep = true
 	return f, nil
 }
-func (f *fabricRuntime) start() {
+func (f *fabricRuntime) start(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.started || f.stopping {
-		return
+	// A real activation failure remains visible even when shutdown has
+	// subsequently stopped admission. Waiting callers must not mistake
+	// a failed proof for an ordinary shutdown.
+	if f.startErr != nil {
+		return f.startErr
+	}
+	if f.stopping || (f.runtimeWitness && f.admission.Load() == fabricAdmissionStopped) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errFabricStopping
+	}
+	if f.started {
+		return nil
+	}
+	if f.runtimeWitness {
+		// The caller owns a fully composed Server. No management request or
+		// listener can use Fabric until its initial independent proof is durable.
+		// Do not start a durable activation on a canceled caller. Once
+		// admitted, the bounded internal operation must reach a known outcome;
+		// SIGTERM closes service admission rather than canceling a witness
+		// transaction between its image check and BEGIN.
+		if err := ctx.Err(); err != nil {
+			f.startErr = err
+			return err
+		}
+		activation, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		stopCancellation := context.AfterFunc(ctx, f.stopAdmission)
+		defer stopCancellation()
+		canceled := func() error {
+			if activation.Err() != nil {
+				return errFabricActivationDeadline
+			}
+			return ctx.Err()
+		}
+		if err := canceled(); err != nil {
+			f.startErr = err
+			return err
+		}
+		if f.admission.Load() != fabricAdmissionDormant {
+			f.startErr = errFabricStopping
+			if err := canceled(); err != nil {
+				f.startErr = err
+			}
+			return f.startErr
+		}
+		if err := f.store.ActivateRuntimeWitness(activation); err != nil {
+			f.startErr = err
+			if activation.Err() != nil {
+				f.startErr = errFabricActivationDeadline
+			}
+			return f.startErr
+		}
+		// Publication can finish after caller cancellation. That store has a
+		// valid runtime checkpoint and needs normal close, even if no service
+		// is ever started. Admission is decided atomically against Shutdown.
+		f.activated = true
+		if err := canceled(); err != nil {
+			f.startErr = err
+			return err
+		}
+		if !f.admission.CompareAndSwap(fabricAdmissionDormant, fabricAdmissionStarted) {
+			f.startErr = errFabricStopping
+			if err := canceled(); err != nil {
+				f.startErr = err
+			}
+			return f.startErr
+		}
+		// Recheck after the CAS. Cancellation or Shutdown that has already
+		// closed admission must not launch any service workers. The successful
+		// final check is the service-start decision; later stops are shutdown.
+		if err := canceled(); err != nil {
+			f.stopAdmission()
+			f.startErr = err
+			return err
+		}
+		if f.admission.Load() != fabricAdmissionStarted {
+			f.startErr = errFabricStopping
+			if err := canceled(); err != nil {
+				f.startErr = err
+			}
+			return f.startErr
+		}
 	}
 	f.started = true
 	if f.p2p != nil {
@@ -195,14 +297,22 @@ func (f *fabricRuntime) start() {
 			_ = clipboardruntime.ServeFabricText(f.ctx, f.clipboardListener, f.manager, f.clipboard)
 		}()
 	}
+	return nil
+}
 
+// Stop admission without waiting on a possibly slow durable publication.
+// A concurrent successful start wins only if its CAS preceded this store.
+func (f *fabricRuntime) stopAdmission() {
+	if f.runtimeWitness {
+		f.admission.Store(fabricAdmissionStopped)
+	}
 }
 
 // begin excludes shutdown races and bounds each request to the runtime life.
 func (f *fabricRuntime) begin(parent context.Context, budget time.Duration) (context.Context, func(), bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.stopping {
+	if f.stopping || (f.runtimeWitness && f.admission.Load() != fabricAdmissionStarted) {
 		return nil, nil, false
 	}
 	f.requests.Add(1)
@@ -212,9 +322,11 @@ func (f *fabricRuntime) begin(parent context.Context, budget time.Duration) (con
 }
 func (f *fabricRuntime) Close() error {
 	f.closeOnce.Do(func() {
+		f.stopAdmission()
 		f.mu.Lock()
 		f.stopping = true
 		started := f.started
+		activated := f.activated
 		if !started {
 			close(f.done)
 			close(f.clipboardDone)
@@ -238,7 +350,7 @@ func (f *fabricRuntime) Close() error {
 		<-f.discoveryDone
 		f.closeErr = f.manager.Close()
 		if f.closeErr == nil {
-			if started {
+			if started || activated {
 				f.closeErr = f.store.Close()
 			} else {
 				f.closeErr = f.store.AbortOpen()

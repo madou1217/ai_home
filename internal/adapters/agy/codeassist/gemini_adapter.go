@@ -46,7 +46,10 @@ type GeminiAdapter struct {
 	random io.Reader
 }
 
-var _ inferencegateway.UpstreamAdapter = (*GeminiAdapter)(nil)
+var (
+	_ inferencegateway.UpstreamAdapter    = (*GeminiAdapter)(nil)
+	_ inferencegateway.RequestPreflighter = (*GeminiAdapter)(nil)
+)
 
 // NewGeminiAdapter 创建 Gemini Code Assist 上游适配器。
 func NewGeminiAdapter(client HTTPClient, clock Clock) (*GeminiAdapter, error) {
@@ -119,6 +122,49 @@ func (adapter *GeminiAdapter) Execute(
 		return adapter.executeStandardAPI(ctx, invocation, emit, apiKey, baseURL, model, sessionID)
 	}
 	return inferencegateway.AttemptResult{}, ErrGeminiCredential
+}
+
+// Preflight 在跨协议派发前做纯本地编码预检。
+//
+// Gemini 的 Code Assist 与标准 API 两个分支都只做本地 envelope 编码，
+// 不访问网络；预检用占位会话/项目身份验证请求可表达性。
+func (adapter *GeminiAdapter) Preflight(
+	ctx context.Context,
+	invocation inferencegateway.Invocation,
+) error {
+	if adapter == nil || adapter.client == nil || adapter.clock == nil ||
+		ctx == nil ||
+		invocation.Route().ProviderID() != inference.ProviderGemini ||
+		invocation.Route().ProtocolID() != inference.ProtocolGeminiCodeAssist {
+		return ErrInvalidDependencies
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	model := invocation.Route().EffectiveModel()
+	if _, ok := geminiAccessToken(invocation.Credential()); ok {
+		_, err := encodeGeminiRequest(
+			invocation.Request(),
+			model,
+			preflightProjectID,
+			preflightSessionID,
+			preflightRequestID,
+		)
+		return err
+	}
+	if _, _, ok := geminiAPIKey(invocation.Credential()); ok {
+		inner, err := encodeGeminiInnerRequest(
+			invocation.Request(),
+			model,
+			preflightSessionID,
+		)
+		if err != nil {
+			return err
+		}
+		_, err = json.Marshal(inner)
+		return err
+	}
+	return ErrGeminiCredential
 }
 
 // executeCodeAssist 走 Gemini CLI 的 Code Assist（OAuth）。

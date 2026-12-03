@@ -212,7 +212,17 @@ static void porcelain_message(WebKitUserContentManager *manager, JSCValue *value
     goto done;
   }
   if (!st->porcelain_ready || st->retiring) goto done;
-  if (g_strcmp0(type, "query-state") == 0) {
+  if (g_strcmp0(type, "about") == 0 && st->is_visible) {
+    const char *version = g_getenv("AIH_LAUNCH_VERSION");
+    const char *port = g_getenv("AIH_SERVER_PORT");
+    guint64 validated_port = 9527;
+    if (port && !g_ascii_string_to_unsigned(port, 10, 1, 65535, &validated_port, NULL)) validated_port = 9527;
+    char *url = g_strdup_printf("http://127.0.0.1:%u/ui/server-setup#distribution-update", (guint)validated_port);
+    gtk_show_about_dialog(GTK_WINDOW(st->window), "program-name", "AIH Launcher",
+      "version", version && *version ? version : "开发构建", "website", url,
+      "website-label", "检查 AIH 套件更新", NULL);
+    g_free(url);
+  } else if (g_strcmp0(type, "query-state") == 0) {
     const char *query = json_object_get_string_member_with_default(obj, "query", "");
     if (strlen(query) <= 2048) {
       g_free(st->porcelain_query);

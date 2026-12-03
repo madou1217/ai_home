@@ -174,6 +174,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     let services = NSMenu(title: "Services")
     let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
     servicesItem.submenu = services
+    appMenu.addItem(DesktopRelease.shared.menuItem("AIH Translation"))
+    DesktopRelease.shared.start("AIH Translation")
     appMenu.addItem(servicesItem)
     NSApp.servicesMenu = services
     appItem.submenu = appMenu
@@ -226,6 +228,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     positionRoot.submenu = positionMenu
     menu.addItem(positionRoot)
 
+    menu.addItem(.separator())
+    menu.addItem(DesktopRelease.shared.menuItem("Lumen"))
     item.menu = menu
     statusItem = item
   }

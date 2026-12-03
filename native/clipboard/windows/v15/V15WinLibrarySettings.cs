@@ -195,6 +195,10 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             BuildRow("清空历史记录", "仅清空剪贴板历史条目，绝不删除磁盘上的原始文件", _clearHistoryBtn)
         });
 
+        var check = new Button { Content = "检查更新", Padding = new Thickness(12, 4, 12, 4) };
+        check.Click += async (_, _) => await DesktopRelease.Check("Lumen");
+        AddSection("关于", new[] { BuildRow("Lumen", "版本 " + DesktopRelease.VersionText, check) });
+        Loaded += async (_, _) => await DesktopRelease.Check("Lumen", automatic: true);
         RebuildExcludedChips();
     }
 

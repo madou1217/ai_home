@@ -11,6 +11,7 @@ APP="$STAGE/AI Home.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/native/desktop/icons/AIHome.icns" "$APP/Contents/Resources/AIHome.icns"
 swiftc -O -target "$TARGET" -o "$APP/Contents/MacOS/ai-home" \
+  "$ROOT/native/clipboard/DesktopRelease.swift" \
   "$ROOT/native/clipboard/LumenInstance.swift" \
   "$ROOT/native/clipboard/LumenModels.swift" \
   "$ROOT/native/clipboard/LumenContentIdentity.swift" \

@@ -522,6 +522,7 @@ func (d *Daemon) runChildOnce(ctx context.Context, binPath string) (bool, error)
 	cmd := exec.Command(binPath)
 	cmd.Env = replaceEnvVar(buildChildEnv(d.socketPath), "AIH_LAUNCH_RELEASE_RANK", fmt.Sprintf("%d", d.identity.Legacy))
 	cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RELEASE_KEY", d.identity.Key)
+	cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_VERSION", d.identity.Version)
 	if d.restoreQuery != nil {
 		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_QUERY", *d.restoreQuery)
 		cmd.Env = replaceEnvVar(cmd.Env, "AIH_LAUNCH_RESTORE_VISIBLE", "1")

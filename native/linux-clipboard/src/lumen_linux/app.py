@@ -73,6 +73,14 @@ class LumenLinuxApplication(_BaseApplication):
             Gtk.IconTheme.get_for_display(display).add_search_path(str(Path(__file__).parent / "icons"))
         Gtk.Window.set_default_icon_name(APP_ID)
         listen(self._listener, lambda request, result: GLib.idle_add(self._receive, request, result))
+        from .releases import release_check
+        def notify_update(message, latest):
+            if latest:
+                notice = Gio.Notification.new("Lumen 有新版本")
+                notice.set_body(message)
+                notice.set_default_action("app.show-app")
+                self.send_notification("release", notice)
+        release_check.check(notify_update)
         CssThemeManager.ensure_installed()
         V15CssProvider.ensure_installed()
         V15LibCssProvider.ensure_installed()

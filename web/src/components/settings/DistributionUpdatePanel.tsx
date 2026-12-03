@@ -172,7 +172,7 @@ export default function DistributionUpdatePanel() {
   };
 
   return (
-    <section className={styles.panel} aria-label="发行版更新" aria-busy={!!pending}>
+    <section id="distribution-update" className={styles.panel} aria-label="发行版更新" aria-busy={!!pending}>
       <div className={styles.summary}>
         <div className={styles.versions}>
           <h3 className={styles.title}>发行版更新</h3>

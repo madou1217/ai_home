@@ -130,7 +130,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate {
     fields.orientation = .vertical
     fields.alignment = .leading
     fields.spacing = 10
-    let buttons = NSStackView(views: [NSView(), closeButton, saveButton])
+    let buttons = NSStackView(views: [DesktopRelease.shared.button("AIH Translation"), NSView(), closeButton, saveButton])
     buttons.orientation = .horizontal
     buttons.spacing = 8
     let stack = NSStackView(views: [title, subtitle, fields, NSView(), buttons])

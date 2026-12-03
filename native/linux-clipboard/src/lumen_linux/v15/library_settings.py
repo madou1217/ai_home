@@ -13,6 +13,8 @@ from typing import Callable, Optional
 
 from gi.repository import Graphene, Pango
 
+from .. import __version__
+from ..releases import release_check
 from ..api import ClipboardStore
 from ..capabilities import Gtk
 from .library_tokens import V15LibTokens, V15LibToggleSwitch, V15LibraryPrefs
@@ -339,6 +341,26 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
 
         col.append(g_store)
 
+        col.append(self._make_section_label("关于"))
+        group = _V15SettingsGroupCard()
+        self._group_cards.append(group)
+        check = Gtk.Button(label="检查更新")
+        check.add_css_class("v15-lib-secondary-btn")
+        row, status = _make_settings_row("Lumen", f"版本 {__version__}", check)
+        def finished(message, latest):
+            status.set_text(f"版本 {__version__} · {message}")
+            check.set_label("前往 GitHub 下载" if latest else "检查更新")
+            check.set_sensitive(True)
+        def clicked(_button):
+            if release_check.latest:
+                release_check.open_latest()
+            elif not release_check.busy:
+                check.set_sensitive(False)
+                status.set_text(f"版本 {__version__} · 正在检查…")
+                release_check.check(finished)
+        check.connect("clicked", clicked)
+        group.add_row(row)
+        col.append(group)
         self.set_child(outer)
         self._rebuild_excluded_chips()
         self.sync_from_store(animated=False)

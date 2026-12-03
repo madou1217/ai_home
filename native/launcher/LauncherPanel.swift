@@ -635,6 +635,8 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
     }
     guard view.ready else { return }
     switch type {
+    case "about":
+      DesktopRelease.shared.about("AIH Launcher")
     case "resize":
       guard let width = message["width"] as? Double, let height = message["height"] as? Double,
             width.isFinite, height.isFinite, width >= 640, width <= 750, height >= 150, height <= 590 else { return }

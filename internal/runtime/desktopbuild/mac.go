@@ -31,6 +31,7 @@ var macSources = []string{
 	"native/clipboard/LumenInstance.swift",
 	"native/clipboard/LumenContentIdentity.swift",
 	"native/clipboard/LumenLocalConfig.swift",
+	"native/clipboard/DesktopRelease.swift",
 	"native/clipboard/LumenClipboardAPI.swift",
 	"native/clipboard/LumenTheme.swift",
 	"native/clipboard/LumenPreviewRegistry.swift",

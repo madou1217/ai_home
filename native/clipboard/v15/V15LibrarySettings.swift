@@ -42,6 +42,7 @@ final class V15LibrarySettingsView: NSView {
   private let centerColumn = V15FlippedContainerView()
 
   // `.settings-tabs` segmented bar
+  private let aboutButton = DesktopRelease.shared.button("Lumen")
   private let tabsBar = V15FlippedContainerView()
   private var tabButtons: [SettingsTab: V15SettingsTabButton] = [:]
   private var activeTab: SettingsTab = .orbit
@@ -215,6 +216,7 @@ final class V15LibrarySettingsView: NSView {
   private func buildTabsAndPanes() {
     tabsBar.wantsLayer = true
     tabsBar.layer?.cornerRadius = 10
+    centerColumn.addSubview(aboutButton)
     centerColumn.addSubview(tabsBar)
 
     for tab in SettingsTab.allCases {
@@ -437,7 +439,8 @@ final class V15LibrarySettingsView: NSView {
     }
 
     tabContentHost.frame = NSRect(x: 0, y: y, width: colW, height: contentH)
-    let totalH = y + contentH + 24
+    aboutButton.frame = NSRect(x: 0, y: y + contentH + 12, width: 104, height: 28)
+    let totalH = y + contentH + 54
     centerColumn.frame = NSRect(x: colX, y: 0, width: colW, height: totalH)
     docView.frame = NSRect(x: 0, y: 0, width: vw, height: max(vh, totalH))
   }

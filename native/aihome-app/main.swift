@@ -74,6 +74,8 @@ func installStandardEditMenu() {
   let menu = NSMenu()
   let appItem = NSMenuItem()
   let appMenu = NSMenu(title: "AI Home")
+  appMenu.addItem(DesktopRelease.shared.menuItem("Lumen"))
+  DesktopRelease.shared.start("Lumen")
   appMenu.addItem(withTitle: "退出 AI Home", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   appItem.submenu = appMenu
   menu.addItem(appItem)

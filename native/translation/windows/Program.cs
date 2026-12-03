@@ -944,6 +944,8 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             var previewLocalItem = new ToolStripMenuItem("预览本地文件…");
             previewLocalItem.Click += (_, _) => V15WinQuickLookWindow.Shared.OpenLocalFilePicker();
             menu.Items.Add(previewLocalItem);
+            menu.Items.Add("关于 AIH Translation 与更新…", null, (_, _) => DesktopRelease.About("AIH Translation"));
+            _ = DesktopRelease.Check("AIH Translation", automatic: true);
 
             clipboardTrayIcon = new NotifyIcon
             {
@@ -2790,6 +2792,9 @@ internal sealed class LauncherWindow : Form
                 {
                     LayoutLauncherOnScreen(Screen.FromHandle(Handle).WorkingArea, center: false);
                 }
+                break;
+            case "about":
+                if (Visible) DesktopRelease.About("AIH Launcher");
                 break;
             case "icons":
                 if (!msg.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() > 16) break;

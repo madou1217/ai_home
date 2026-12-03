@@ -11,7 +11,7 @@
     <AssemblyName>aih-translation</AssemblyName>
     <RootNamespace>AihTranslation</RootNamespace>
     <StartupObject>AihTranslation.Program</StartupObject>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <ApplicationIcon>..\..\desktop\icons\AIHome.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

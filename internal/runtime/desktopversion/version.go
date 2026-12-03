@@ -72,8 +72,9 @@ var EmbeddedVersion = ""
 // Identity is a portable, ordinal-comparable release key. SemVer precedence
 // comes first, followed by the immutable build revision for equal versions.
 type Identity struct {
-	Key    string
-	Legacy uint64
+	Version string
+	Key     string
+	Legacy  uint64
 }
 
 func NewIdentity(version string, revision uint64) Identity {
@@ -114,7 +115,7 @@ func NewIdentity(version string, revision uint64) Identity {
 	if len(key) > 230 {
 		return Identity{}
 	}
-	return Identity{Key: key, Legacy: legacy}
+	return Identity{Version: plain, Key: key, Legacy: legacy}
 }
 
 // LegacyKey maps the previous stable-only protocol to revision zero.

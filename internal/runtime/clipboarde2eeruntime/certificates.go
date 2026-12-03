@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -112,11 +113,13 @@ func readCerts(path string) ([]*x509.Certificate, error) {
 }
 
 type Certificates struct {
-	path  string
-	roots *x509.CertPool
-	key   ed25519.PrivateKey
-	ip    netip.Addr
-	usage x509.ExtKeyUsage
+	path            string
+	caPath          string
+	rootFingerprint [32]byte
+	roots           *x509.CertPool
+	key             ed25519.PrivateKey
+	ip              netip.Addr
+	usage           x509.ExtKeyUsage
 }
 
 func OpenCertificates(ctx context.Context, store Identity, id network.NodeID, caPath, leafPath string, ip netip.Addr, server bool) (*Certificates, error) {
@@ -140,11 +143,12 @@ func openCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 	if err != nil {
 		return nil, err
 	}
+	fingerprint, err := rootSet(ca)
+	if err != nil {
+		return nil, err
+	}
 	roots := x509.NewCertPool()
 	for _, c := range ca {
-		if !c.IsCA || !c.BasicConstraintsValid || c.KeyUsage&x509.KeyUsageCertSign == 0 || c.CheckSignatureFrom(c) != nil {
-			return nil, ErrCertificate
-		}
 		roots.AddCert(c)
 	}
 	key, err := store.Identity(ctx)
@@ -164,7 +168,7 @@ func openCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 	if server {
 		usage = x509.ExtKeyUsageServerAuth
 	}
-	s := &Certificates{path: leafPath, roots: roots, key: key, ip: ip, usage: usage}
+	s := &Certificates{path: leafPath, caPath: caPath, rootFingerprint: fingerprint, roots: roots, key: key, ip: ip, usage: usage}
 	if _, err = s.Current(); err != nil {
 		s.Close()
 		return nil, err
@@ -177,14 +181,21 @@ func (s *Certificates) Roots() *x509.CertPool { return s.roots.Clone() }
 // Atomic replacement is the operator's responsibility. Invalid, expired,
 // wrong-key or wrong-purpose replacement fails closed, never falls back.
 func (s *Certificates) Current() (tls.Certificate, error) {
+	c, _, e := s.current(time.Now())
+	if e != nil {
+		return tls.Certificate{}, ErrCertificate
+	}
+	return c, nil
+}
+func (s *Certificates) current(now time.Time) (tls.Certificate, time.Time, error) {
 	certs, err := readCerts(s.path)
 	if err != nil {
-		return tls.Certificate{}, err
+		return tls.Certificate{}, time.Time{}, err
 	}
 	leaf := certs[0]
 	pub, ok := leaf.PublicKey.(ed25519.PublicKey)
 	if len(s.key) != ed25519.PrivateKeySize || !ok || !pub.Equal(s.key.Public()) || leaf.IsCA || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
-		return tls.Certificate{}, ErrCertificate
+		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
 	allowed := false
 	for _, u := range leaf.ExtKeyUsage {
@@ -193,23 +204,41 @@ func (s *Certificates) Current() (tls.Certificate, error) {
 		}
 	}
 	if !allowed {
-		return tls.Certificate{}, ErrCertificate
+		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
-	opts := x509.VerifyOptions{Roots: s.roots, Intermediates: x509.NewCertPool(), CurrentTime: time.Now(), KeyUsages: []x509.ExtKeyUsage{s.usage}}
+	opts := x509.VerifyOptions{Roots: s.roots, Intermediates: x509.NewCertPool(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{s.usage}}
 	if s.usage == x509.ExtKeyUsageServerAuth {
 		opts.DNSName = s.ip.String()
 	}
 	for _, c := range certs[1:] {
 		opts.Intermediates.AddCert(c)
 	}
-	if _, err = leaf.Verify(opts); err != nil {
-		return tls.Certificate{}, ErrCertificate
+	chains, err := leaf.Verify(opts)
+	if err != nil {
+		return tls.Certificate{}, time.Time{}, fmt.Errorf("%w: %w", ErrCertificate, err)
+	}
+	// Report the longest usable verified chain's earliest expiry. This is
+	// the current local verifier's bound, not a remote peer guarantee.
+	var until time.Time
+	for _, chain := range chains {
+		end := leaf.NotAfter
+		for _, v := range chain {
+			if v.NotAfter.Before(end) {
+				end = v.NotAfter
+			}
+		}
+		if end.After(until) {
+			until = end
+		}
+	}
+	if until.IsZero() {
+		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
 	out := tls.Certificate{PrivateKey: s.key, Leaf: leaf}
 	for _, c := range certs {
 		out.Certificate = append(out.Certificate, c.Raw)
 	}
-	return out, nil
+	return out, until, nil
 }
 
 // Close only after all consumers and handshakes have joined.

@@ -348,3 +348,6 @@ func (c *Client) PullWithEpoch(ctx context.Context, after int64) ([]wire.Item, u
 	}
 	return page.Items, epoch, nil
 }
+
+// UsesRegisteredPaths reports the explicitly selected paired path mode.
+func (c *Client) UsesRegisteredPaths() bool { return c != nil && c.paths != nil }

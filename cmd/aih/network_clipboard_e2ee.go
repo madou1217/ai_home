@@ -50,7 +50,7 @@ func clipboardOverlayConfig(binary, socket, peer string) (*nt.TailscaleConfig, e
 
 func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) error {
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
-		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — experimental, explicit foreground operation
+		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   csr <private-ip>
   csr-tailnet <local-tailnet-ip> <absolute-tailscale> <socket>
   relay-tailnet <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <absolute-tailscale> <socket>
@@ -59,6 +59,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   enqueue-text-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> <recipient-node-id> [<absolute-tailscale> <socket> <peer-id>]
   send-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   send-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
+  sync-watch-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   pull-once-path <issuer-node-id> <https-path-id> <token-path-id> <absolute-ca.pem> <absolute-leaf.pem> [<absolute-tailscale> <socket> <peer-id>]
   relay <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
   console <issuer-node-id> <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem>
@@ -77,7 +78,9 @@ Use a separate installation identity for the opaque relay. Pair and verify NodeI
 Certificates must be issued by an explicit external CA for the existing Ed25519 identity.
 Replace leaf PEM atomically to renew; restart to change CA roots. No private key export.
 The console requires an interactive local terminal. Do not forward its loopback port.
-Stop any other Fabric owner before use. No production auto-start or legacy sync migration.`)
+Stop any other Fabric owner before use. sync-watch-path owns both durable send and pull; stop it before offline administration.
+Resident roles emit local certificate status; a changed CA requires explicit restart.
+No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	var ip netip.Addr
@@ -135,7 +138,7 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			return e
 		}
 		operation = "relay"
-	case "console-path", "enqueue-text-path", "send-once-path", "send-watch-path", "pull-once-path":
+	case "console-path", "enqueue-text-path", "send-once-path", "send-watch-path", "pull-once-path", "sync-watch-path":
 		registered = true
 		operation = strings.TrimSuffix(args[0], "-path")
 		size := 6
@@ -396,7 +399,7 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			return e
 		}
 		_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
-		e = relay.Wait(ctx)
+		e = runClipboardResident(ctx, r.stderr, certs, "relay", relay.Wait)
 		// Shutdown must join before clearing keys/closing store; the listener
 		// and operation deadlines bound normal shutdown. No premature release.
 		closeErr := relay.Close(context.Background())
@@ -413,6 +416,9 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 	}
 	if err != nil {
 		return err
+	}
+	if operation == "sync-watch" {
+		return runClipboardResident(ctx, r.stderr, certs, "sync-watch", func(life context.Context) error { return rt.RunDeviceWatch(life, m, s, client) })
 	}
 	if operation == "pull-once" {
 		codec, e := app.New(m.NodeID(), s)
@@ -473,7 +479,7 @@ Stop any other Fabric owner before use. No production auto-start or legacy sync 
 			}
 			return nil
 		case "send-watch":
-			e = sender.Run(ctx)
+			e = runClipboardResident(ctx, r.stderr, certs, "send-watch", sender.Run)
 			if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
 				return nil
 			}

@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+
+	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
+)
+
+// runClipboardResident owns and joins a status monitor and the selected
+// foreground role. No secret-bearing console output passes through it.
+func runClipboardResident(ctx context.Context, output io.Writer, certs *rt.Certificates, role string, work func(context.Context) error) error {
+	life, cancel := context.WithCancel(ctx)
+	defer cancel()
+	monitor := make(chan error, 1)
+	go func() {
+		monitor <- certs.Monitor(life, rt.CertificateMonitorInterval, func(st rt.CertificateStatus) error {
+			line, e := json.Marshal(struct {
+				Event string `json:"event"`
+				Role  string `json:"role"`
+				rt.CertificateStatus
+			}{"clipboard_e2ee_certificate", role, st})
+			if e != nil {
+				return e
+			}
+			line = append(line, '\n')
+			n, e := output.Write(line)
+			if e != nil {
+				return e
+			}
+			if n != len(line) {
+				return io.ErrShortWrite
+			}
+			// Relay must remain available for atomic leaf repair. Device roles
+			// stop on invalid local credentials; operators inspect durable state.
+			if role != "relay" && st.State == "invalid" {
+				return rt.ErrCertificate
+			}
+			return nil
+		})
+	}()
+	done := make(chan error, 1)
+	go func() { done <- work(life) }()
+	var primary, secondary error
+	select {
+	case primary = <-done:
+		cancel()
+		secondary = <-monitor
+	case primary = <-monitor:
+		cancel()
+		secondary = <-done
+	}
+	if errors.Is(secondary, context.Canceled) {
+		secondary = nil
+	}
+	if ctx.Err() != nil {
+		if errors.Is(primary, ctx.Err()) {
+			primary = nil
+		}
+		if errors.Is(secondary, ctx.Err()) {
+			secondary = nil
+		}
+		return errors.Join(primary, secondary)
+	}
+	if primary == nil {
+		primary = errors.New("clipboard_e2ee_resident_stopped")
+	}
+	return errors.Join(primary, secondary)
+}

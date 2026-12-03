@@ -13,6 +13,7 @@ import (
 	runtimecore "github.com/madou1217/ai_home/core/accountruntime"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/accountlistread"
+	agyusage "github.com/madou1217/ai_home/internal/adapters/agy/usage"
 )
 
 // lsAccount 是 `aih ls` 一行消费的完整视图。
@@ -271,10 +272,17 @@ func lsUsage(
 	}
 
 	shape := lsUsageShape(account, doc)
-	switch shape {
-	case "window":
+	switch {
+	case strings.EqualFold(account.Provider, "agy") && len(doc.Models) > 0:
+		// agy 上游按模型池统计额度，逐模型展示会把同一个池重复成十几条。
+		variants, label, remaining = lsAgyPoolUsage(account, remaining)
+		if len(variants) == 0 {
+			// 旧版/异构快照解析失败时退回逐模型视图，不把整行额度吞掉。
+			variants, label, remaining = lsModelUsage(account, doc, remaining)
+		}
+	case shape == "window":
 		variants, label, remaining = lsWindowUsage(account, doc, remaining)
-	case "models":
+	case shape == "models":
 		variants, label, remaining = lsModelUsage(account, doc, remaining)
 	default:
 		variants, label, remaining = lsBucketUsage(account, doc, remaining)
@@ -496,6 +504,83 @@ func lsModelUsage(
 		}
 	}
 	return capLSVariants(variants), strings.Join(parts, " / "), minValue
+}
+
+// lsAgyPoolUsage 把 agy 的按模型额度收敛成两个模型池的窗口视图。
+//
+// agy 上游把模型分成 Gemini 与 Claude & GPT 两个池，每个池各有 5h 与 Weekly
+// 两个窗口；逐模型展示只会把同一个池的十几个模型重复成十几条互不相干的数字。
+// 池与窗口的归类复用额度统计的 BuildQuotaObservations，保证列表和统计同口径。
+func lsAgyPoolUsage(
+	account accountlistread.Account,
+	fallback *float64,
+) ([]string, string, *float64) {
+	if account.Snapshot == nil || len(account.Snapshot.Payload) == 0 {
+		return nil, "", fallback
+	}
+	observations := agyusage.BuildQuotaObservations(account.Snapshot.Payload, account.Snapshot.CapturedAtMS)
+	if len(observations) == 0 {
+		return nil, "", fallback
+	}
+	type pool struct {
+		key   string
+		label string
+	}
+	pools := []pool{
+		{key: "gemini", label: "gemini"},
+		{key: "claude_gpt", label: "claude&codex"},
+	}
+	windows := make(map[string]map[string]float64, len(pools))
+	minValue := fallback
+	for _, observation := range observations {
+		poolKey := ""
+		switch {
+		case strings.HasPrefix(observation.QuotaKey, "rate_limit:gemini_"):
+			poolKey = "gemini"
+		case strings.HasPrefix(observation.QuotaKey, "rate_limit:claude_gpt_"):
+			poolKey = "claude_gpt"
+		default:
+			continue
+		}
+		if observation.RemainingPct == nil {
+			continue
+		}
+		windowKey := "5h"
+		if observation.WindowMinutes > 360 {
+			windowKey = "week"
+		}
+		if windows[poolKey] == nil {
+			windows[poolKey] = make(map[string]float64, 2)
+		}
+		windows[poolKey][windowKey] = *observation.RemainingPct
+		if minValue == nil || *observation.RemainingPct < *minValue {
+			value := *observation.RemainingPct
+			minValue = &value
+		}
+	}
+	variants := make([]string, 0, len(pools))
+	for _, pool := range pools {
+		poolWindows := windows[pool.key]
+		if len(poolWindows) == 0 {
+			continue
+		}
+		parts := make([]string, 0, 2)
+		for _, windowKey := range []string{"5h", "week"} {
+			pct, ok := poolWindows[windowKey]
+			if !ok {
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("%s: %.1f%%", windowKey, pct))
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		variants = append(variants, pool.label+" ["+strings.Join(parts, ", ")+"]")
+	}
+	if len(variants) == 0 {
+		return nil, "", fallback
+	}
+	return variants, strings.Join(variants, " / "), minValue
 }
 
 func capLSVariants(values []string) []string {

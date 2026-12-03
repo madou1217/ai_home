@@ -86,6 +86,12 @@ AIH Server 的 `gemini-2.5-flash` 已实际识别出橙、蓝、红、黄，顺�
 
 Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正确。非交互式验证使用 `aih gemini --model gemini-2.5-flash --output-format json --prompt "@图片.png 请按顺序识别颜色"`；这不代表交互式粘贴发送已完成实际推理验收。
 
+## 9. 为什么图片任务会消耗很多 Token？
+
+![Gemini CLI 多轮上下文开销](../assets/attachment-context-cost.svg)
+
+一次 CLI 调用不等于一次模型请求。实际四色图测试产生 12 条同模型用量记录，累计 113,134 Token；本地协议诊断也证实，`@file` 可经文件读取工具再次发送上下文。简单识图优先使用支持视觉的模型直接请求；需要编程、读文件和工具协作时再使用完整 CLI。不要按图片大小估算整个 Agent 的成本。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

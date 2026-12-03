@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -28,6 +29,7 @@ type codexQueuedNotification struct {
 	params        json.RawMessage
 	registration  *codexTurnRegistration
 	serverRequest bool
+	textBatch     *codexTextBatch
 	bytes         int
 }
 
@@ -55,17 +57,44 @@ func newCodexRPCDispatch(client *CodexAppServerClient, cmd *exec.Cmd) *codexRPCD
 	return d
 }
 
-func (d *codexRPCDispatch) enqueue(event codexQueuedNotification) bool {
+func (d *codexRPCDispatch) enqueue(event codexQueuedNotification) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopped || d.count+d.active >= codexDispatchCapacity || event.bytes > codexDispatchByteLimit-d.bytes {
-		return false
+	overflow := func(reason string) error {
+		// Turn settlement exposes the message even when structured details are omitted.
+		message := fmt.Sprintf("notification queue rejected frame (%s): %d pending, %d active (limit %d), %d buffered bytes, %d incoming bytes (limit %d)",
+			reason, d.count, d.active, codexDispatchCapacity, d.bytes, event.bytes, codexDispatchByteLimit)
+		return NewErrorWithMessage("codex_app_server_notification_overflow", http.StatusServiceUnavailable, message, map[string]any{
+			"reason": reason, "pendingEntries": d.count, "activeEntries": d.active,
+			"bufferedBytes": d.bytes, "incomingBytes": event.bytes,
+			"entryLimit": codexDispatchCapacity, "byteLimit": codexDispatchByteLimit,
+		})
+	}
+	if d.stopped {
+		return overflow("stopped")
+	}
+	// Charge every wire byte even when several notifications use one slot.
+	if event.bytes > codexDispatchByteLimit-d.bytes {
+		return overflow("bytes")
+	}
+	if d.count > 0 && event.textBatch != nil {
+		tail := &d.entries[(d.head+d.count-1)%codexDispatchCapacity]
+		if tail.textBatch != nil && tail.registration == event.registration &&
+			tail.method == event.method && tail.textBatch.identity == event.textBatch.identity {
+			tail.textBatch.chunks = append(tail.textBatch.chunks, event.textBatch.chunks[0])
+			tail.bytes += event.bytes
+			d.bytes += event.bytes
+			return nil
+		}
+	}
+	if d.count+d.active >= codexDispatchCapacity {
+		return overflow("entries")
 	}
 	d.entries[(d.head+d.count)%codexDispatchCapacity] = event
 	d.count++
 	d.bytes += event.bytes
 	d.ready.Signal()
-	return true
+	return nil
 }
 
 func (d *codexRPCDispatch) finish(bindings map[string]*codexTurnRegistration, reason error, recovering bool) {
@@ -132,7 +161,9 @@ func (d *codexRPCDispatch) deliver(event codexQueuedNotification) {
 		return
 	}
 	var params map[string]any
-	if len(event.params) > 0 {
+	if event.textBatch != nil {
+		params = event.textBatch.notificationParams()
+	} else if len(event.params) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(event.params))
 		decoder.UseNumber()
 		if err := decoder.Decode(&params); err != nil {
@@ -239,8 +270,14 @@ func (c *CodexAppServerClient) dispatchLine(cmd *exec.Cmd, dispatcher *codexRPCD
 	if serverRequest && registration != nil && registration.binding.OnServerRequest == nil {
 		registration = nil
 	}
-	if !dispatcher.enqueue(codexQueuedNotification{id: id, method: method, params: wire.Params, registration: registration, serverRequest: serverRequest, bytes: len(line)}) {
-		return NewError("codex_app_server_notification_overflow", http.StatusServiceUnavailable, nil)
+	event := codexQueuedNotification{
+		id: id, method: method, params: wire.Params, registration: registration, serverRequest: serverRequest, bytes: len(line),
 	}
-	return nil
+	if !serverRequest {
+		event.textBatch = codexBatchableText(method, line)
+		if event.textBatch != nil {
+			event.params = nil // The parsed fields now own this notification.
+		}
+	}
+	return dispatcher.enqueue(event)
 }

@@ -26,7 +26,7 @@ Architecture: amd64
 Maintainer: AI Home
 Section: utils
 Priority: optional
-Depends: libc6 (>= 2.39), libwebkit2gtk-4.1-0, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1, libglib2.0-0 | libglib2.0-0t64
+Depends: libc6 (>= 2.39), libwebkit2gtk-4.1-0, libgtk-3-0 | libgtk-3-0t64, libayatana-appindicator3-1, libglib2.0-0 | libglib2.0-0t64, xdg-utils
 Description: Lingua desktop translation workspace
  Native translation, selection translation and browser integration.
 EOF

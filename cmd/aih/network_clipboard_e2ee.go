@@ -54,6 +54,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
 		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
   resident-status
   capacity-status
+  backup-checkpoint  (offline exact DB fingerprint; retain externally)
+  backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
   outbox-list <issuer-node-id> [<before-local-sequence>] (offline local operator: any explicitly selected retained issuer)
   resident-disarm <revision>
@@ -91,6 +93,9 @@ Stop any other Fabric owner before use. sync-watch-path owns both durable send a
 Resident roles emit local certificate status; a changed CA requires explicit restart.
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
+	}
+	if args[0] == "backup-checkpoint" || args[0] == "backup-verify" {
+		return runClipboardBackupCheckpoint(ctx, args, r)
 	}
 	// Offline-only local maintenance. The same store lease fences a running
 	// owner; no operation deletes history or modifies trust. Offline operator

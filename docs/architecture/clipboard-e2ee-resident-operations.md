@@ -1,12 +1,14 @@
 # C03 显式常驻运行与证书运维
 
+第一次使用？先看 [跨设备加密文本新手指南](../remote/clipboard-e2ee-guide.md)。
+
 本文件是实验性产品能力的操作契约及上线门禁，不是生产安装授权。当前不自动注册系统服务、不切换现有Fabric owner、不触碰操作系统剪贴板。
 
 ## 角色与所有权
 
 - Relay：独立安装identity及数据目录，只持有opaque mailbox，无设备pair key。使用既有relay或relay-tailnet命令、明确私有地址和双端口。
 - Device：使用已授权的本机identity及成对注册HTTPS/token路径。sync-watch-path同时发送已持久入队的密文并pull到独立密文收件箱。命令参数见aih network clipboard-e2ee help。send-watch-path仍为仅出站模式。
-- 同一安装的identity/store是排他的；常驻运行时不能另起同一owner执行enqueue、管理或console。先通过正常停止确认原进程已退出，再执行本地离线管理，然后明确重启。不得删除lease、绕过owner、重复启动或复制identity来规避独占。
+- 同一安装的identity/store是排他的；常驻运行时不能另起同一owner执行enqueue、管理或console。需在线交互时选择同一owner的sync-console-path。先通过正常停止确认原进程已退出，再执行本地离线管理，然后明确重启。不得删除lease、绕过owner、重复启动或复制identity来规避独占。
 - Worker终止错误会取消另一worker并等待退出。恢复前检查阻塞原因，尤其是旧世代head、授权变化、队列或receipt容量；不自动跳过或重置。
 - 前台终止使用宿主可验证的正常取消机制（POSIX SIGINT/SIGTERM；Windows原生交互console Ctrl+C）。超时不等于已释放owner。不要将Windows TerminateProcess、SSH断开或非交互ConPTY的退出能力视作已验证的优雅停止。
 
@@ -27,7 +29,7 @@ leaf续期不改变identity、不需要主动重启relay；验证新指纹、有
 
 ## 宿主上线门禁
 
-目前只提供显式前台角色；尚未安装生产systemd/launchd/Windows service，不声称系统重启恢复或宿主服务停止已通过。生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。新增CLI完整原生产品验收、在线本地业务操作接口、容量与备份回退防护、独立安全审查和生产迁移均为未完成门禁。
+目前只提供显式前台角色；尚未安装生产systemd/launchd/Windows service，不声称系统重启恢复或宿主服务停止已通过。生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。完整三平台前台CLI及交互本地业务、逻辑容量查询与清理已验；headless在线接口、历史安全轮换、备份回退防护、全链路审查及生产迁移仍为未完成门禁。
 
 ## 持久常驻启动审批
 
@@ -40,7 +42,7 @@ aih network clipboard-e2ee resident-run <role> <完全相同的原始参数...>
 aih network clipboard-e2ee resident-disarm <当前revision>
 ```
 
-role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
+role仅支持relay、relay-tailnet、sync-watch-path、sync-console-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
 
 宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。尚未安装或验收生产原生服务定义，也未实测整机重启。
 
@@ -54,7 +56,7 @@ role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次r
 
 `sync-console-path` 使用与 `sync-watch-path` 相同的注册双路径及证书参数，另提供同一owner内的本机在线控制台。可人工直接启动，或明确按角色使用resident-approve / resident-run（审批角色不同，不能沿用旧sync-watch-path批准）。批准可在离线时进行；实际启动需真实本地交互stdin/stderr，控制台地址/随机凭据只显示在该私有终端，不能用重定向日志的headless服务安装代替，不转发端口。没有新增持久凭据文件或远程管理API。证书状态仍按现有机制输出公开元数据。
 
-通过本地认证页面人工输入已经配对并授权的设备NodeID和UTF-8文本（不超过1 MiB），确认入队；原durable sender处理，按返回message ID查询状态。accepted只说明中继已接收，不代表对端读取；若没收到入队响应，可能已经提交，不直接自动重复发送。当前没有客户端幂等请求ID及完整在线队列列表可用于恢复丢失的回执。收件箱由同owner的pull scheduler自动更新，手动刷新列表/明确解密；不允许在线手动拉取、旧密文处置、信任或路径变更。发生阻塞须正常停止、确认owner释放后离线检查并明确恢复/重新审批。Ctrl+C停止整个在线角色，等待控制台、发送和接收退出；清除页面显示或注销不等同于安全内存擦除或撤销整个运行中console的凭据。
+通过本地认证页面人工输入已经配对并授权的设备NodeID和UTF-8文本（不超过1 MiB），确认入队；原durable sender处理，按返回message ID查询状态。accepted只说明中继已接收，不代表对端读取；若没收到入队响应，可能已经提交，不直接自动重复发送。现已支持预分配消息ID及持久回执列表恢复（见下节）；不保证按文本内容幂等。收件箱由同owner的pull scheduler自动更新，手动刷新列表/明确解密；不允许在线手动拉取、旧密文处置、信任或路径变更。发生阻塞须正常停止、确认owner释放后离线检查并明确恢复/重新审批。Ctrl+C停止整个在线角色，等待控制台、发送和接收退出；清除页面显示或注销不等同于安全内存擦除或撤销整个运行中console的凭据。
 
 本轮完整Mac/Linux/Windows原生在线CLI 42+42+32核心PASS，真实隔离Chrome24 PASS及既有284回归。当前支持显式本地交互在线操作，不等于已完成headless生产在线接口或宿主服务/开机恢复。仍保留正式发布门禁。
 
@@ -71,3 +73,9 @@ aih network clipboard-e2ee capacity-prune-expired
 ```
 
 离线列表可以明确选择任一保留issuer；仅离线游标为本地十进制seq。全局容量报告包括13项record/serialized ciphertext byte指标及可清理的过期密文；建议在80%预警、95%临近耗尽时规划维护。清理是显式操作，单事务仅释放过期inbox及无live lease的过期outbox密文，保留全部receipt、cursor、digest、disposition、exchange history与approval；不承诺缩小SQLite文件、擦除历史备份或恢复已耗尽的metadata行预算。不要删除DB/历史或换身份来规避限制。安全长期metadata轮换/归档与备份回退防护仍为上线门禁。
+
+## 离线备份指纹（人工核对，不是自动防回退）
+
+见 [新手操作步骤](../remote/clipboard-e2ee-guide.md#5-备份恢复前先核对指纹)。正常停止后，在私有原安装运行 `backup-checkpoint`，将最新可信digest独立保管；在隔离恢复候选运行 `backup-verify <可信digest>`。固定哈希identity.db及可选clipboard-mailbox.db（含存在性），每文件最多1 GiB，无任何SQLite sidecar才允许，使用原排他租约，不打开或迁移数据库。Unix需当前owner、单链接、无额外ACL；Windows沿用私有DACL并可能创建owner.lock。不得删除sidecar以获得匹配。只检查SQLite文件头与精确字节，不保证数据库语义有效、Windows DPAPI可迁移、指纹最新或运行安全。外部指纹与备份一同回退会失去保护；verify不安装、不恢复、不启动。不能对同一身份的两个副本同时运行。
+
+后续安全轮换必须先落实独立、不可随DB回退的可信见证：绑定安装身份与所有安全相关状态，定义状态提交/见证持久化的崩溃恢复和歧义拒绝，再将校验纳入启动门禁。历史归档须保持旧ID/世代/游标拒绝能力，验证跨归档查重和容量耗尽；无证明前不得删除永久防重放历史。需要真实旧备份、见证不可用、共同回退和中途崩溃负向验收。此为待实现门禁，非现有能力。

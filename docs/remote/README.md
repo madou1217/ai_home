@@ -20,6 +20,7 @@ AIH 这部分功能解决三件事：
 
 ## 快速开始
 
+- [跨设备加密文本：新手指南（流程图与真实截图）](./clipboard-e2ee-guide.md)
 - [普通用户使用指南](./user-guide.md)：按步骤连接 SSH、共享工作目录、检查状态和撤销授权。
 - [原始需求核对与完成情况](./requirements-audit-2026-12-03.md)：以最初目标为准，查看完成项和遗留项。
 - [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。

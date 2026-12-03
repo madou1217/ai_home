@@ -1,5 +1,7 @@
 # Unified Clipboard & Attachment Runtime
 
+[普通用户使用指南（图解）](../attachments/README.md)
+
 ## Execution boundaries
 
 - `internal/runtime/attachmentruntime` owns image validation, private atomic materialization, session-local SHA256 deduplication, paste-gesture recognition, and live session cleanup.
@@ -30,14 +32,14 @@ The existing OSC 5379 wire format carries the bytes with a SHA256 checksum. The 
 
 ## Remaining acceptance
 
-Remote tmux wrapping, independent physical remote hosts, Windows/WSL/Linux native clipboard end-to-end, other providers' actual native attachment input contracts, post-migration model visual response, persistent attachment lifecycle policy and final installed binary rollout are not marked accepted by these results.
+Independent physical remote hosts, Windows/WSL/Linux native clipboard end-to-end, other providers' actual native attachment input contracts, post-migration model visual response, persistent attachment lifecycle policy and final installed binary rollout are not marked accepted by these results.
 
 ## Follow-up acceptance (2026-12-03)
 
 - Persistent Chat Runtime attachments remain referenced across branches; physical deletion occurs only after the last database session reference is released. Verified with isolated SQLite and real files, including video sidecars.
 - macOS/Linux ephemeral stores use private leased session directories. A first-capture sweep only reclaims current-version owned directories older than 24 hours with an unlocked lease. Normal exit removes the directory immediately. Forced process termination, active lease preservation, symlink rejection and normal exit were verified on macOS. Windows retains normal-exit cleanup; Linux and Windows builds passed.
 - macOS Quick Chat embeds the existing Web Chat composer. Its standalone AppKit fallback now accepts native clipboard images, an eight-file ordered reference batch, and the existing large-text reference contract. Private image references pass through the desktop JSONL protocol and the shared Chat Runtime upload service. Actual AppKit objects and a dedicated pasteboard were exercised, then the produced references were uploaded into a real isolated SQLite database and checked for byte equality and staging cleanup. Model dispatch was replaced by the local verification boundary; the installed desktop app was not replaced.
-- tmux 3.8 direct input probing showed the OSC image frames reach a pane but the readiness marker is not forwarded. Remote persistent tmux image transport is therefore still unaccepted; it needs a pane-bound negotiation/transport that cannot disclose clipboard bytes to the wrong pane.
+- tmux 3.8 direct input probing showed the OSC image frames reach a pane but the readiness marker is not forwarded. This initial failure was resolved by the pane-bound transport below; the final Mac tmux acceptance passed.
 - Codex raw file-path paste did not establish an attachment indicator; Claude Code stopped at its credential choice, Gemini did not reach a verified composer, and OpenCode presented a release-notes modal. No unverified provider adapter was registered.
 
 ## Persistent tmux SSH transport (2026-12-03)
@@ -47,3 +49,20 @@ Remote tmux wrapping, independent physical remote hosts, Windows/WSL/Linux nativ
 The SSH-side relay consumes attachment frames before the tmux terminal input. A per-user private Unix socket connects to the original provider's PTY writer. Each persistent session gets a distinct endpoint and a receiver-generation token. Each paste checks the attached tmux client PID, exact session and active pane against that receiver; it does not pass image frames to the tmux server's global paste buffer or redirect them to an unrelated pane. The receiver revalidates image bytes, SHA256, and the shared attachment policy before injecting its private file path. Detaching does not terminate the receiver or its attachments. Closing the provider releases the listener and session store; orphan socket paths after forced termination are never reused.
 
 Mac real authenticated loopback SSH and tmux 3.8, with the actual AGY 1.5.23 TUI, verified initial paste (one media attachment), rejection after switching to a different test pane, no image protocol bytes in that pane, persistent provider survival on detach, and reattach via `aih ss` followed by a distinct second image (two media attachments). No model request was sent. Existing providercli, ptyhost and sshhost tests passed. Linux and Windows CLI cross-builds passed; the persistent receiver currently targets Darwin/Linux, and separate physical hosts and Windows/Linux/WSL clipboard end-to-end acceptance remain open.
+
+## Development and documentation closure
+
+```mermaid
+flowchart LR
+ A[明确用户操作] --> B[实现小范围改动]
+ B --> C[真实环境验证]
+ C --> D{验证通过?}
+ D -- 否 --> B
+ D -- 是 --> E[更新指南和图解]
+ E --> F[复核变更与证据]
+ F --> G[独立提交和推送]
+```
+
+Each feature owner updates the user guide, architecture and acceptance status in the same delivery. Prefer three-step instructions, one command per scenario, and concise symptom/action tables. Use actual redacted UI evidence or explicitly labeled diagrams; never pass a reconstructed terminal excerpt off as a screenshot. Record the platform, test boundary and remaining limitations. Do not treat compile success as native-device acceptance.
+
+Current state: AGY direct and managed tmux loopback paste passed on macOS (including detach/reconnect); Web and AppKit upload plumbing accepted; other CLI adapters, independent hosts, Windows/Linux/WSL native verification, installed release and actual model vision remain open. Git history retains earlier evidence; this section and the user guide describe the latest state.

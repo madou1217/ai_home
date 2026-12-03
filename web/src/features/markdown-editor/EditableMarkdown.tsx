@@ -9,6 +9,7 @@ import { buildMarkdownImageSource, getFileParentPath } from '@/components/chat/f
 import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
+import { applicationId, markdownClipboardPath } from './markdown-clipboard-path';
 
 interface Props {
   source: string;
@@ -49,7 +50,7 @@ const downloadData = /^data:application\/octet-stream;base64,[A-Za-z0-9+/=]*$/i;
 
 function urlTransform(url: string, key: string) {
   if (key === 'src' && rasterData.test(url)) return url;
-  if (key === 'href' && downloadData.test(url)) return url;
+  if (key === 'href' && (downloadData.test(url) || applicationId(url))) return url;
   if (/^file:\/\//i.test(url)) return url;
   return defaultUrlTransform(url);
 }
@@ -116,21 +117,11 @@ function TextField({ range, displayed, append, leading = '' }: { range: SourceRa
 
 function TaskField({ range, checked }: { range: SourceRange; checked: boolean }) {
   const editor = useEditor();
-  const hint = checked ? '清除 x，标为未完成' : '填写 x，标为完成';
-  const [open, setOpen] = useState(false);
-  const choice = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (open) choice.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  }, [open]);
-  const toggle = () => { editor.replace(range, checked ? ' ' : 'x'); editor.select?.(range.start, range.end); setOpen(false); };
-  return <span className={styles.task} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
-    <button type="button" role="checkbox" aria-checked={checked} aria-label={hint} aria-expanded={open}
-      onFocus={() => editor.select?.(range.start, range.end)} title={hint} onClick={() => setOpen(true)}
-      onKeyDown={(event) => {
-        if (event.key.toLowerCase() === 'x' || event.key === ' ') { event.preventDefault(); toggle(); }
-        if (event.key === 'Escape') setOpen(false);
-      }}>{checked ? '☑' : '☐'}</button>
-    {open && <button type="button" ref={choice} className={styles.choice} onClick={toggle}>{hint}</button>}
+  return <span className={styles.task}>
+    <button type="button" role="checkbox" aria-checked={checked} aria-label="任务状态"
+      onClick={() => { editor.replace(range, checked ? ' ' : 'x'); editor.select?.(range.end, range.end); }}>
+      {checked ? '☑' : '☐'}
+    </button>
   </span>;
 }
 
@@ -280,9 +271,10 @@ const components: Components = {
     const range = nodeRange(node);
     const label = node?.children.flatMap(c => c.type === 'text' ? [c.value] : c.type === 'element' && c.children[0]?.type === 'text' ? [c.children[0].value] : []).join('') || '附件';
     const embedded = Boolean(href && downloadData.test(href));
+    const object = href && (applicationId(href) ? 'application' : markdownClipboardPath(href) ? 'document' : undefined);
     return <span className={styles.link}>{children}
       {embedded ? <a href={href} download={label} aria-label={`下载 ${label}`} title="下载附件">↓</a> :
-        href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`打开 ${label}`} title="打开链接">↗</a>}
+        href && <a href={href} data-md-object={object} target={object ? undefined : "_blank"} rel="noopener noreferrer" aria-label={`打开 ${label}`} title={object === 'application' ? '打开本机应用' : '打开链接'}>↗</a>}
       {range && <EditSource range={range} label="编辑链接" />}
     </span>;
   }

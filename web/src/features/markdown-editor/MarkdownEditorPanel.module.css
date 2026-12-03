@@ -310,3 +310,6 @@
   .shell, .sidebar, .panel button, .modes::before, .splitHandle::after { transition: none !important; }
   .sourcePane, .welcome, .scrim, .pathDialog, .pathDialog::backdrop { animation: none; }
 }
+
+.pathDialog .readClipboard { align-self: flex-start; background: transparent; border: 0; color: var(--md-accent); cursor: pointer; padding: 4px 0; font: inherit; font-size: 12px; }
+.pathDialog .readClipboard span { margin-inline-end: 5px; }

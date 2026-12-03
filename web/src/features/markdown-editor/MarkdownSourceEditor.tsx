@@ -58,17 +58,7 @@ export default function MarkdownSourceEditor(props: Props) {
   latest.current = props;
   useEffect(() => {
     const provider = monaco.languages.registerCompletionItemProvider('markdown', {
-      triggerCharacters: ['['],
       provideCompletionItems(model, pos) {
-        const line = model.getLineContent(pos.lineNumber);
-        const marker = taskAt(line, pos.column);
-        if (marker) {
-          const { done, column: taskColumn } = marker;
-          return { suggestions: [{ label: done ? '清除 x · 待办' : '填写 x · 完成',
-            kind: monaco.languages.CompletionItemKind.Value, insertText: done ? ' ' : 'x',
-            filterText: line.slice(taskColumn - 1, pos.column - 1),
-            range: new monaco.Range(pos.lineNumber, taskColumn, pos.lineNumber, taskColumn + 1) }] };
-        }
         const word = model.getWordUntilPosition(pos);
         const range = new monaco.Range(pos.lineNumber, word.startColumn, pos.lineNumber, pos.column);
         return { suggestions: [['待办', '- [ ] '], ['链接', '[标题](https://)'], ['表格', '| 名称 | 值 |\n| --- | --- |\n| 条目 | 内容 |']].map(([label, insertText]) => ({
@@ -86,16 +76,42 @@ export default function MarkdownSourceEditor(props: Props) {
       latest.current.cursor(editor.getPosition()?.lineNumber || 1);
       latest.current.select(model.getOffsetAt(selection.getStartPosition()), model.getOffsetAt(selection.getEndPosition()));
     });
-    editor.onMouseDown(({ target }) => {
-      const pos = target.position;
-      if (!pos) return;
-      const marker = taskAt(editor.getModel()?.getLineContent(pos.lineNumber) || '', pos.column);
-      if (marker) {
-        requestAnimationFrame(() => {
-          editor.setPosition({ lineNumber: pos.lineNumber, column: marker.column });
-          editor.trigger('markdown', 'editor.action.triggerSuggest', {});
-        });
+    const toggleTask = (pos: monaco.IPosition) => {
+      const model = editor.getModel();
+      if (!model) return false;
+      const line = model.getLineContent(pos.lineNumber);
+      const task = taskAt(line, pos.column);
+      if (!task) return false;
+      const left = line.slice(0, task.column - 2);
+      if (/(?:^|[^\\])(?:\\\\)*\\$/.test(left) || /^[(\[]/.test(line.slice(task.column + 1))) return false;
+      // A bracket in an inline code span or fenced example is literal Markdown.
+      let ticks = '';
+      for (const token of left.matchAll(/`+/g)) {
+        if (!ticks) ticks = token[0]; else if (ticks === token[0]) ticks = '';
       }
+      if (ticks) return false;
+      let fence = '';
+      for (let i = 1; i <= pos.lineNumber; i++) {
+        const match = /^(?:[ \t]*>[ \t]?)* {0,3}(`{3,}|~{3,})(.*)$/.exec(model.getLineContent(i));
+        if (match && !fence) fence = match[1];
+        else if (match && match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = '';
+      }
+      if (fence) return false;
+      const range = new monaco.Range(pos.lineNumber, task.column, pos.lineNumber, task.column + 1);
+      editor.pushUndoStop();
+      editor.executeEdits('markdown-task', [{ range, text: task.done ? ' ' : 'x' }]);
+      editor.pushUndoStop();
+      return true;
+    };
+    editor.onMouseDown(({ target, event }) => {
+      if (event.leftButton && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+          target.type === monaco.editor.MouseTargetType.CONTENT_TEXT && target.position) toggleTask(target.position);
+    });
+    editor.onKeyDown(event => {
+      if (event.keyCode !== monaco.KeyCode.Space || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.browserEvent.isComposing || !editor.getSelection()?.isEmpty()) return;
+      const pos = editor.getPosition();
+      if (pos && toggleTask(pos)) { event.preventDefault(); event.stopPropagation(); }
     });
   };
   return <Editor height="100%" language="markdown" theme={'aih-markdown-' + themeMode}

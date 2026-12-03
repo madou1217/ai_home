@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod current_clipboard;
 mod documents;
 #[cfg(target_os = "macos")]
 mod file_menu;
@@ -61,6 +62,7 @@ fn main() {
             windows::new_markdown_window,
             windows::toggle_markdown_fullscreen,
             windows::markdown_dirty,
+            current_clipboard::current_markdown_path,
             integrations::clipboard_list,
             integrations::clipboard_text,
             integrations::clipboard_materialize,

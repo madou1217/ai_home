@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlignLeftOutlined, BoldOutlined, CloseOutlined, CodeOutlined, ColumnWidthOutlined, DownOutlined,
   EnterOutlined, FileTextOutlined, ItalicOutlined, LinkOutlined, LoadingOutlined, MenuFoldOutlined,
@@ -75,12 +75,14 @@ export function FormattingBar({ insert, undo, redo, canUndo, canRedo, find }: {
   </div>;
 }
 
-export function PathDialog({ value, onChange, open, close, loading, error }: {
+export function PathDialog({ value, onChange, open, close, loading, error, readClipboard }: {
+  readClipboard: (interactive?: boolean) => Promise<string | null>;
   value: string; onChange: (value: string) => void; open: (scope?: FileTrustScope) => void;
   close: () => void; loading: boolean; error: FileRequestError | null;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const [clipboardNote, setClipboardNote] = useState('');
   const label = useId();
   useEffect(() => {
     const element = dialog.current;
@@ -103,6 +105,14 @@ export function PathDialog({ value, onChange, open, close, loading, error }: {
       <label htmlFor={label + '-path'}>Markdown 文件绝对路径</label>
       <input id={label + '-path'} aria-label="Markdown 文件绝对路径" ref={field}
         spellCheck={false} autoComplete="off" placeholder="粘贴文件路径…" value={value} onChange={(event) => onChange(event.target.value)} />
+      <button type="button" className={styles.readClipboard} onClick={() => {
+        setClipboardNote('');
+        void readClipboard(true).then(path => {
+          if (path) { onChange(path); field.current?.focus(); }
+          else setClipboardNote('可以直接在上方粘贴 Markdown 文件路径。');
+        }).catch(() => setClipboardNote('请在上方输入框内粘贴路径。'));
+      }}><SnippetsOutlined />读取当前剪贴板</button>
+      {clipboardNote && <small role="status">{clipboardNote}</small>}
       {error && <div className={styles.pathError} role="alert"><p>{error.message}</p>
         {error.authorization?.candidates.map((candidate) => <button type="button" key={candidate.scope}
           disabled={loading} onClick={() => open(candidate.scope)}>{candidate.label}</button>)}</div>}

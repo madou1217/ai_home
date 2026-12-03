@@ -1,32 +1,10 @@
-.tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  min-width: 0;
-  width: 100%;
-  font-family: var(--md-font-ui, -apple-system, "PingFang SC", sans-serif);
-}
-.tool, .dialog button { font: inherit; cursor: pointer; }
-.tool {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  color: var(--md-ink, #263b34);
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  text-align: start;
-  font-size: 13px;
-  transition: background-color 150ms, color 150ms;
-}
-.toolIcon { display: inline-flex; font-size: 16px; transition: transform 180ms ease; }
-.tool:hover:enabled, .tool[aria-expanded="true"] { background: var(--md-accent-soft, #e4eee7); color: var(--md-accent, #356552); }
-.tool:hover:enabled .toolIcon { transform: translateY(-1px); }
-.tool:active:enabled .toolIcon { transform: scale(.94); }
-.tool:focus-visible, .dialog :is(button, select, textarea):focus-visible { outline: 2px solid var(--md-accent, #356552); outline-offset: 2px; }
+.dialog button { font: inherit; cursor: pointer; }
+.context { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 6px 14px; min-width: 0; padding: 4px 18px; background: var(--md-paper); color: var(--md-accent); font: 12px/1.35 var(--md-font-ui, system-ui); }
+.context button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.context button:hover { background: var(--md-accent-soft); }
+.context button:focus-visible, .dialog :is(button, select, textarea):focus-visible { outline: 2px solid var(--md-accent); outline-offset: 2px; }
+.candidate { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.context .error { margin: 0; }
 
 .dialog {
   --dialog-line: var(--md-line, #d8ddd6);
@@ -194,7 +172,7 @@
 .dialog .secondary:hover:enabled { border-color: var(--md-accent, #356552); }
 .dialog .primary:hover:enabled { filter: brightness(1.08); }
 .dialog :is(.secondary, .primary):active:enabled { transform: translateY(1px); }
-.tool:disabled, .dialog button:disabled { cursor: default; opacity: .52; }
+.dialog button:disabled { cursor: default; opacity: .52; }
 .keyHint { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: auto; color: var(--md-muted, #58675e); font-size: 11px; }
 .keyHint kbd { padding: 0 4px; border: 1px solid var(--dialog-line); border-radius: 4px; background: var(--dialog-surface); font-family: var(--md-font-mono, monospace); }
 .keyHint kbd:last-child { margin-inline-start: 4px; }
@@ -226,5 +204,5 @@
   .keyHint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tool, .toolIcon, .dialog, .dialog *, .dialog::backdrop { transition: none !important; animation: none !important; }
+  .dialog, .dialog *, .dialog::backdrop { transition: none !important; animation: none !important; }
 }

@@ -34,6 +34,7 @@ function imagePath(url: string) {
 function createBridge(runtime: NativeRuntime) {
   const { invoke } = runtime.core;
   return {
+    clipboardPath: (interactive = false) => invoke<string | null>('current_markdown_path', { interactive }),
     open: (pathHint?: string) => invoke<DesktopMarkdownDocument | null>('open_markdown', { pathHint }),
     save: (id: string, content: string) => invoke<DesktopMarkdownDocument>('save_markdown', { id, content }),
     saveAs: (name: string, content: string) =>

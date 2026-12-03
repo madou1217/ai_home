@@ -8,7 +8,7 @@ import { message } from 'antd';
 import brand from './markdown-app-icon.svg';
 import { commandKey, FormattingBar, IconButton, ModeSwitch, PathDialog, SidebarToggle, SplitHandle } from './MarkdownWorkbenchControls';
 import { fsAPI, parseFileRequestError, type FileRequestError, type FileTrustScope } from '@/services/api';
-import MarkdownLauncher from './MarkdownLauncher';
+import { browserClipboardPath, markdownClipboardPath } from './markdown-clipboard-path';
 import type { MarkdownLauncherServices } from './markdown-launcher';
 import type { desktopMarkdown, DesktopMarkdownDocument } from '../../../../markdown-desktop/bridge';
 import EditableMarkdown from './EditableMarkdown';
@@ -239,8 +239,8 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       else await panel.current?.requestFullscreen();
     } catch (error) { explain(error); }
   };
-  const capture = () => {
-    const { id, version, start, end } = state.current;
+  const capture = (start = state.current.start, end = state.current.end) => {
+    const { id, version } = state.current;
     return (text: string) => {
       const s = state.current;
       if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return; }
@@ -320,6 +320,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       if (headings[index].line <= cursorLine) return headings[index].line;
     }
   }, [cursorLine, headings]);
+  const selectedText = content.slice(selection.start, selection.end);
+  const token = /(?:^|\s)@([^\s@\[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
+  const mention = token && (selection.start === selection.end || selectedText === '@' + token[1])
+    ? { query: token[1], start: selection.end - token[1].length - 1, end: selection.end } : undefined;
   const blank = !content && !meta.path && !meta.id && !meta.savedAt;
   return <section ref={panel} className={styles.panel} aria-label="Markdown 编辑器" data-rail={railOpen || undefined}
     data-compact={compact || undefined} data-desktop={desktop ? 'true' : undefined}>
@@ -349,11 +353,6 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
               : <span className={styles.noHeadings}>添加标题后显示在这里</span>}
           </div>
         </nav>
-        <div className={styles.toolNav}>
-          <h2>工作台</h2>
-          <MarkdownTools selectedText={content.slice(selection.start, selection.end)} onInsert={(text) => capture()(text)} captureInsertion={capture} services={services} />
-          <MarkdownLauncher services={launcher} />
-        </div>
       </aside>
       <div className={styles.main} ref={element => { if (element) element.inert = compact && railOpen; }}>
         <header className={styles.appBar} data-tauri-drag-region="">
@@ -382,7 +381,15 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
             undo={() => step(false)} redo={() => step(true)} canUndo={!!state.current.past.length} canRedo={!!state.current.future.length} find={() => find(true)} />
           <ModeSwitch mode={mode} setMode={setMode} />
         </div>
-        <div className={styles.workspace} data-mode={mode} style={{
+        <MarkdownTools region={panel} documentPath={meta.path} selectedText={selectedText} mention={mention} capture={capture}
+          sourceAt={(x, y) => {
+            const instance = editor.current;
+            const pos = instance?.getTargetAtClientPoint(x, y)?.position;
+            return pos ? instance?.getModel()?.getOffsetAt(pos) : undefined;
+          }}
+          services={services} launcher={launcher} readPath={desktop?.clipboardPath}
+          openPath={path => { setPathInput(path); setPathOpen(true); void open(path); }} />
+        <div className={styles.workspace} data-md-workspace="" data-mode={mode} style={{
           '--md-source-share': share + 'fr', '--md-preview-share': (100 - share) + 'fr',
         } as CSSProperties}>
           {mode !== 'preview' && <div className={styles.sourcePane}>
@@ -425,11 +432,11 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
         </footer>
       </div>
     </div>
-    {pathOpen && <PathDialog value={pathInput} onChange={(value) => { setPathInput(value); setPathError(null); }}
+    {pathOpen && <PathDialog readClipboard={desktop?.clipboardPath || browserClipboardPath} value={pathInput} onChange={(value) => { setPathInput(value); setPathError(null); }}
       loading={pathLoading} error={pathError} close={() => {
         if (!desktop) { loading.current++; setPathLoading(false); }
         setPathOpen(false);
-      }} open={(scope) => void open(pathInput.trim(), undefined, scope)} />}
+      }} open={(scope) => void open(markdownClipboardPath(pathInput) || pathInput.trim(), undefined, scope)} />}
     <input ref={picker} type="file" accept=".md,.markdown,.mdown,.mkd,text/markdown,text/plain" hidden aria-label="选择 Markdown 文件" onChange={(event) => {
       const file = event.target.files?.[0]; event.target.value = ''; if (file) void open(undefined, file);
     }} />

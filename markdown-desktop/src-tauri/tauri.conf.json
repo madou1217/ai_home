@@ -12,6 +12,7 @@
     "windows": [
       {
         "label": "main",
+        "dragDropEnabled": false,
         "title": "AIH Markdown",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,

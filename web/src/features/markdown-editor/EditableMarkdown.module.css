@@ -79,7 +79,6 @@
 .optionPair { display: inline-block; max-width: 100%; white-space: nowrap; }
 .optionPair > .text { white-space: normal; overflow-wrap: normal; word-break: keep-all; }
 .document .optionPair .task [role="checkbox"] { width: 19px; }
-.optionPair:has(.choice) { display: inline; white-space: normal; }
 .document.document tbody tr:hover { background: var(--reading-soft); }
 .document.document :not(pre) > code {
   padding: .12em .32em;
@@ -132,18 +131,6 @@
 .task [role="checkbox"][aria-checked="true"]::before { border-color: var(--md-accent, #356552); background: var(--md-accent, #356552); }
 .task [role="checkbox"][aria-checked="true"]::after { opacity: 1; transform: rotate(-45deg) scale(1); }
 .task [role="checkbox"]:hover::before { border-color: var(--md-accent, #356552); }
-.document .task .choice {
-  max-inline-size: 100%;
-  min-inline-size: 0;
-  padding: 2px 7px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  color: var(--md-accent, #356552);
-  background: var(--md-accent-soft, #e4eee7);
-  border: 1px solid var(--md-line, #d8ddd6);
-  border-radius: 6px;
-  font: 550 12px/1.5 var(--md-font-ui, sans-serif);
-}
 .document .task button:focus-visible, .document :is(.sourceButton, .link a, .code summary, .source):focus-visible { outline: 2px solid var(--md-accent, #356552); outline-offset: 1px; }
 .source {
   box-sizing: border-box;

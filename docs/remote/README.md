@@ -61,5 +61,6 @@ AIH 这部分功能解决三件事：
 - [Network Fabric P1 实施计划](../superpowers/plans/2026-11-30-network-fabric-p1.md)
 - [代理借用与 P2P 设计](../architecture/proxy-borrowing-and-p2p.md)
 - [跨平台 SSH / WSL 验收](./2026-12-03-cross-platform-ssh-wsl-closure.md)
+- [macOS 工作区存储与恢复入口验收](./2026-12-04-macos-storage-recovery-validation.md)
 
 > 状态基准：2026-12-03。这里的“已通过”只对文档注明的设备、版本和测试范围有效，不代表所有平台或生产环境均已完成。

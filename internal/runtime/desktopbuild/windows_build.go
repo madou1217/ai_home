@@ -69,11 +69,19 @@ func buildWindows(ctx context.Context, opts Options, root string) (LaunchSpec, e
 		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)
 	}
 
-	for _, name := range []string{"index.html", "fonts/Inter.ttf", "fonts/NotoSansSC.ttf", "fonts/Inter-OFL.txt", "fonts/NotoSansSC-OFL.txt"} {
-		rel := filepath.Join("assets", "launcher", "porcelain", filepath.FromSlash(name))
+	assets := []string{
+		"native/desktop/icons/AIHome.ico",
+		"assets/launcher/porcelain/index.html",
+		"assets/launcher/porcelain/fonts/Inter.ttf",
+		"assets/launcher/porcelain/fonts/NotoSansSC.ttf",
+		"assets/launcher/porcelain/fonts/Inter-OFL.txt",
+		"assets/launcher/porcelain/fonts/NotoSansSC-OFL.txt",
+	}
+	for _, name := range assets {
+		rel := filepath.FromSlash(name)
 		raw, err := os.ReadFile(filepath.Join(opts.RepoRoot, rel))
 		if err != nil {
-			return LaunchSpec{}, fmt.Errorf("launcher_porcelain_asset_missing: %s: %w", name, err)
+			return LaunchSpec{}, fmt.Errorf("windows_helper_asset_missing: %s: %w", name, err)
 		}
 		staged = append(staged, stagedWindowsSource{relPath: rel, data: raw})
 		parts = append(parts, []byte(filepath.ToSlash(rel)), raw)

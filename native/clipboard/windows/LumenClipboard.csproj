@@ -9,6 +9,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>aih-lumen</AssemblyName>
     <RootNamespace>AihLumenClipboard</RootNamespace>
+    <Version>15.1.0</Version>
+    <ApplicationIcon>..\..\desktop\icons\AIHome.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <StartupObject>AihLumenClipboard.LumenStandaloneEntry</StartupObject>

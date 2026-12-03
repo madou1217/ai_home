@@ -31,7 +31,7 @@ function files(root,target) {
  }
  if(target.goos==='linux')return ['internal/runtime/launcherd/ui/main.c','internal/runtime/launcherd/ui/porcelain.inc','internal/runtime/launcherd/ui/tray.inc',...common];
  const win='native/translation/windows/';
- return [...['AihTranslation.csproj','app.manifest'].map(f=>win+f),...collectSources(root,'native/translation/windows',['.cs','.xaml']),...collectSources(root,'native/clipboard/windows',['.cs','.xaml']),...common];
+ return [...['AihTranslation.csproj','app.manifest'].map(f=>win+f),'native/desktop/icons/AIHome.ico',...collectSources(root,'native/translation/windows',['.cs','.xaml']),...collectSources(root,'native/clipboard/windows',['.cs','.xaml']),...common];
 }
 function fingerprint(root,target) {
  const h=crypto.createHash('sha256');h.update(targetKey(target));

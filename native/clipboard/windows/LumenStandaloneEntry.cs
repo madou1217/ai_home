@@ -27,6 +27,7 @@ public static class LumenStandaloneEntry
     public static void RunStandalone(string[] args)
     {
         var openOrbitFirst = false;
+        var toggleOrbit = false;
         var keepAlive = false;
         var orbitShortcut = V15WinLibraryPrefs.OrbitHotkey;
         if (string.IsNullOrWhiteSpace(orbitShortcut)) orbitShortcut = DefaultOrbitShortcut;
@@ -38,9 +39,10 @@ public static class LumenStandaloneEntry
             var arg = (args[i] ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(arg)) continue;
 
-            if (arg.Equals("--orbit", StringComparison.OrdinalIgnoreCase))
+            if (arg.Equals("--orbit", StringComparison.OrdinalIgnoreCase) || arg.Equals("--toggle-orbit", StringComparison.OrdinalIgnoreCase))
             {
                 openOrbitFirst = true;
+                toggleOrbit = arg.Equals("--toggle-orbit", StringComparison.OrdinalIgnoreCase);
                 collectPreview = false;
                 continue;
             }
@@ -70,8 +72,18 @@ public static class LumenStandaloneEntry
             }
             if (collectPreview && !arg.StartsWith("--", StringComparison.Ordinal))
             {
-                previewPaths.Add(arg);
+                try { previewPaths.Add(System.IO.Path.GetFullPath(arg)); }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or System.IO.PathTooLongException) { }
             }
+        }
+
+        var request = previewPaths.Count > 0 ? new LumenOpenRequest("preview", Files: previewPaths.ToArray())
+            : new LumenOpenRequest(toggleOrbit ? "toggle" : openOrbitFirst ? "orbit" : "workspace");
+        var result = LumenInstance.Resolve(request);
+        if (result != LumenInstance.Result.Local)
+        {
+            if (result == LumenInstance.Result.Unavailable) Environment.ExitCode = 1;
+            return;
         }
 
         LumenWpfHost.EnsureInitialized(winFormsHosted: false);
@@ -88,6 +100,7 @@ public static class LumenStandaloneEntry
 
         var workspace = new V15WinLibraryWindow();
         var orbit = new V15WinOrbitController();
+        LumenInstance.Bind(workspace, orbit);
         var preview = V15WinQuickLookWindow.Shared;
         var hotKeyManager = new V15WinHotKeyManager();
 

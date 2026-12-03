@@ -821,13 +821,14 @@ public sealed class V15WinOrbitController : IDisposable
 
     public void Toggle()
     {
+        if (_disposed || (!_enabled && !LumenInstance.IsOpeningExplicitly) || LumenInstance.Resolve(new("toggle")) != LumenInstance.Result.Local) return;
         if (_isVisible) HideOrbit(restoreFocus: true);
         else ShowOrbit();
     }
 
     public void ShowOrbit()
     {
-        if (_disposed || !_enabled) return;
+        if (_disposed || (!_enabled && !LumenInstance.IsOpeningExplicitly) || LumenInstance.Resolve(new("orbit")) != LumenInstance.Result.Local) return;
         _store.EnsureConfiguredFromLocalConfig();
 
         var wasAnyVisible = _viewports.Any(v => v.IsVisible);

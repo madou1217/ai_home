@@ -17,15 +17,19 @@ internal sealed class DesktopHelperLease : IDisposable
     internal sealed record State(bool Accepted, bool Visible, string Query);
     private const ulong RankLimit = 1000000000000000000UL;
     private readonly Mutex owner;
+    private readonly Mutex systemOwner;
     private readonly string pipeName;
+    private readonly string activationPipe;
     private readonly string versionKey;
     private readonly CancellationTokenSource stop = new();
     public State? Restored { get; }
 
-    private DesktopHelperLease(Mutex owner, string pipeName, string versionKey, State? restored)
+    private DesktopHelperLease(Mutex owner, Mutex systemOwner, string pipeName, string activationPipe, string versionKey, State? restored)
     {
         this.owner = owner;
+        this.systemOwner = systemOwner;
         this.pipeName = pipeName;
+        this.activationPipe = activationPipe;
         this.versionKey = versionKey;
         Restored = restored;
     }
@@ -99,11 +103,16 @@ internal sealed class DesktopHelperLease : IDisposable
         catch { return false; }
     }
 
-    internal static DesktopHelperLease? Acquire(string[] args)
+    private static string UserPrefix()
     {
         string sid = WindowsIdentity.GetCurrent().User?.Value ?? throw new InvalidOperationException("User SID unavailable");
         string suffix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sid)))[..24];
-        string prefix = "AIH-DesktopHelper-v2-" + suffix;
+        return "AIH-DesktopHelper-v2-" + suffix;
+    }
+
+    internal static DesktopHelperLease? Acquire(string[] args)
+    {
+        string prefix = UserPrefix();
         string pipe = prefix + "-" + Process.GetCurrentProcess().SessionId;
         ulong rank = ReadRank(args);
         string versionKey = ReadKey(args, rank);
@@ -130,7 +139,15 @@ internal sealed class DesktopHelperLease : IDisposable
                 legacy.Dispose();
                 return null;
             }
-            var lease = new DesktopHelperLease(owner, pipe, versionKey, restored);
+            // Retain the session lock and pipe for upgrades from existing releases.
+            // The second lock also excludes a second login session for this SID.
+            var systemOwner = new Mutex(false, @"Global\" + prefix);
+            if (!Wait(systemOwner, 0))
+            {
+                systemOwner.Dispose();
+                return null;
+            }
+            var lease = new DesktopHelperLease(owner, systemOwner, pipe, prefix + "-activate", versionKey, restored);
             transferred = true;
             return lease;
         }
@@ -183,8 +200,45 @@ internal sealed class DesktopHelperLease : IDisposable
         catch { return null; }
     }
 
-    internal void Monitor(Func<Task<State>> snapshot, Action retire)
+    internal static async Task<bool> ActivateTranslation()
     {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        var ct = timeout.Token;
+        using var pipe = new NamedPipeClientStream(".", UserPrefix() + "-activate", PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try
+        {
+            await pipe.ConnectAsync(ct).ConfigureAwait(false);
+            await WriteFrame(pipe, "show-translation", ct).ConfigureAwait(false);
+            return await ReadFrame(pipe, ct).ConfigureAwait(false) == "shown";
+        }
+        catch { return false; }
+    }
+
+    private async Task MonitorActivation(Func<Task> activate)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                using var pipe = new NamedPipeServerStream(activationPipe, PipeDirection.InOut, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await pipe.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                var ct = timeout.Token;
+                if (await ReadFrame(pipe, ct).ConfigureAwait(false) != "show-translation") continue;
+                await activate().WaitAsync(ct).ConfigureAwait(false);
+                await WriteFrame(pipe, "shown", ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch { if (!stop.IsCancellationRequested) await Task.Delay(50).ConfigureAwait(false); }
+        }
+    }
+
+    internal void Monitor(Func<Task<State>> snapshot, Action retire, Func<Task> activate)
+    {
+        _ = Task.Run(() => MonitorActivation(activate));
         _ = Task.Run(async () =>
         {
             while (!stop.IsCancellationRequested)
@@ -218,6 +272,8 @@ internal sealed class DesktopHelperLease : IDisposable
     public void Dispose()
     {
         stop.Cancel();
+        systemOwner.ReleaseMutex();
+        systemOwner.Dispose();
         owner.ReleaseMutex();
         owner.Dispose();
         // The listener observes cancellation; no UI thread wait or deadlock.

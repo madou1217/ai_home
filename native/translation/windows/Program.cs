@@ -39,6 +39,11 @@ internal static class ProtocolIo
 
 internal static class Program
 {
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int handle);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetFileType(IntPtr handle);
+
     [STAThread]
     private static void Main()
     {
@@ -62,14 +67,20 @@ internal static class Program
         if (cliArgs.Contains("--lumen", StringComparer.OrdinalIgnoreCase)
             || cliArgs.Contains("--clipboard", StringComparer.OrdinalIgnoreCase)
             || cliArgs.Contains("--orbit", StringComparer.OrdinalIgnoreCase)
+            || cliArgs.Contains("--toggle-orbit", StringComparer.OrdinalIgnoreCase)
             || cliArgs.Contains("--preview", StringComparer.OrdinalIgnoreCase))
         {
             LumenStandaloneEntry.RunStandalone(cliArgs);
             return;
         }
+        // Explorer and ordinary desktop launches have no protocol input.
+        // Pipes and redirected regular files remain supervisor protocol launches.
+        uint inputType = GetFileType(GetStdHandle(-10));
+        var fullApp = rawArgs.Contains("--full-app", StringComparer.OrdinalIgnoreCase) || inputType is 0 or 2;
         using var helperLease = DesktopHelperLease.Acquire(rawArgs);
         if (helperLease is null)
         {
+            if (fullApp && DesktopHelperLease.ActivateTranslation().GetAwaiter().GetResult()) return;
             ProtocolIo.Output.WriteLine(JsonSerializer.Serialize(new {
                 version = 1, type = "error", code = "desktop_helper_singleton_rejected",
                 message = "同版本或较新桌面实例已运行，或交接未获批准", retryable = false
@@ -87,10 +98,9 @@ internal static class Program
         }
         catch (IOException) { }
         catch (InvalidOperationException) { }
-        var fullApp = rawArgs.Contains("--full-app", StringComparer.OrdinalIgnoreCase);
         using var context = new TranslationApplicationContext(fullApp);
         context.SetUpgradeState(helperLease.Restored);
-        helperLease.Monitor(context.SnapshotForUpgrade, context.RetireForUpgrade);
+        helperLease.Monitor(context.SnapshotForUpgrade, context.RetireForUpgrade, context.ActivateTranslation);
         _ = Task.Run(() => ReadInputAsync(context));
         Application.Run(context);
     }
@@ -258,6 +268,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         launcherWindow = new LauncherWindow();
         lumenWorkspace = new V15WinLibraryWindow();
         lumenOrbit = new V15WinOrbitController();
+        LumenInstance.Bind(lumenWorkspace, lumenOrbit);
         lumenWorkspace.OpenOrbitRequested += ToggleClipboardOrbit;
         lumenOrbit.OpenWorkspaceRequested += ShowClipboardWorkspace;
         lumenOrbit.OpenWorkspaceWithSelectionRequested += itemId => lumenWorkspace.ShowWorkspace(itemId);
@@ -286,6 +297,23 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         var done = new TaskCompletionSource<DesktopHelperLease.State>(TaskCreationOptions.RunContinuationsAsynchronously);
         try { window.BeginInvoke((Action)(() => done.TrySetResult(launcherWindow.SnapshotForUpgrade()))); }
         catch { done.TrySetResult(new DesktopHelperLease.State(false, false, "")); }
+        return done.Task;
+    }
+
+    internal Task ActivateTranslation()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.BeginInvoke((Action)(() =>
+        {
+            try
+            {
+                if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+                window.Show();
+                window.Activate();
+                done.SetResult();
+            }
+            catch (Exception error) { done.SetException(error); }
+        }));
         return done.Task;
     }
 

@@ -449,7 +449,7 @@ public partial class V15WinLibraryWindow : Window
 
     public void ShowWorkspace(string? selectingItemId = null)
     {
-        if (!_enabled) return;
+        if ((!_enabled && !LumenInstance.IsOpeningExplicitly) || LumenInstance.Resolve(new("workspace", selectingItemId)) != LumenInstance.Result.Local) return;
         _store.EnsureConfiguredFromLocalConfig();
 
         if (!_hasPositioned)

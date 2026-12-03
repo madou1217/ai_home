@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Builds the Windows native Paste Lumen V7 WPF executables (standalone aih-lumen.exe and/or
+Builds the Windows native Paste Lumen V15 WPF executables (standalone aih-lumen.exe and/or
 the integrated AIH desktop helper aih-translation.exe).
 
 .PARAMETER Target
-Which target to publish: "all" (default), "lumen" (standalone Paste Lumen V7), or "helper"
-(integrated Translation + Launcher + Paste Lumen V7 helper).
+Which target to publish: "all" (default), "lumen" (standalone Paste Lumen V15), or "helper"
+(integrated Translation + Launcher + Paste Lumen V15 helper).
 
 .PARAMETER Arch
 Target Windows architecture: "x64" (default) or "arm64".

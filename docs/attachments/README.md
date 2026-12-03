@@ -86,6 +86,16 @@ AIH Server 的 `gemini-2.5-flash` 已实际识别出橙、蓝、红、黄，顺�
 
 Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正确。非交互式验证使用 `aih gemini --model gemini-2.5-flash --output-format json --prompt "@图片.png 请按顺序识别颜色"`；这不代表交互式粘贴发送已完成实际推理验收。
 
+Codex 44 已使用 `gpt-6.1-terra`、`max` 完成真实文本及图片推理。以下随机四色图通过原生 `--image` 参数发送，模型准确返回黄、蓝、橙、绿；原生会话记录确认包含一个图片输入。
+
+![Codex 44 实际视觉验收图片](../assets/attachment-codex44-vision.png)
+
+```bash
+aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./image.png '按从左到右的顺序识别颜色'
+```
+
+以上是原生直连视觉验收；SSH/tmux 粘贴能力与网关用量归因另有验收记录。
+
 ## 9. 为什么图片任务会消耗很多 Token？
 
 ![Gemini CLI 多轮上下文开销](../assets/attachment-context-cost.svg)
@@ -98,7 +108,7 @@ Gemini CLI 通过 AIH Server 实际返回黄、绿、橙、红，顺序完全正
 
 新版 Gemini、Codex、Claude 网关启动时会在标准错误输出中显示 `[aih] agent run: ar_…`。复制该 ID，通过管理接口 `GET /v1/management/usage/agent-runs?run_id=ar_…` 查询已入账的模型调用次数、输入输出及缓存 Token。缓存命中率 = 缓存读取 Token ÷ 输入 Token。一次交互式进程可能包含多轮用户任务，当前按进程启动归因，不是按每次按 Enter 归因。CLI 与 Server 均需更新。WebUI 打开「模型用量统计 → Agent Run」，粘贴完整 ID 并点击查询即可；桌面和移动端入口一致。相同 ID 的不同客户端归属分别展示。切换 Server 后重新查询。
 
-目前 Gemini 和 Claude Canonical 路径已通过原生 CLI 联合验收；Codex HTTP 已接入，原生启动验收受本机配置服务异常阻塞。Codex 原生 Responses HTTP / WebSocket 网关入口已接入归因，WebSocket 本地协议联合验收通过。Claude OAuth Relay（当前没有此类账号）以及各 Provider 原生直连暂不计入网关归因。注意：`aih claude 25`、`aih codex 44` 是指定账号直连，而非 `relay` 网关启动；不能用直连用量推定网关用量。
+目前 Gemini 和 Claude Canonical 路径已通过原生 CLI 联合验收；Codex 44 原生直连文本、图片及 max 推理已通过；Codex HTTP 网关的原生客户端联动仍需单独验收。Codex 原生 Responses HTTP / WebSocket 网关入口已接入归因，WebSocket 本地协议联合验收通过。Claude OAuth Relay（当前没有此类账号）以及各 Provider 原生直连暂不计入网关归因。注意：`aih claude 25`、`aih codex 44` 是指定账号直连，而非 `relay` 网关启动；不能用直连用量推定网关用量。
 
 ## 粘贴失败怎么办？
 

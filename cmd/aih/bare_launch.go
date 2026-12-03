@@ -16,7 +16,7 @@ import (
 )
 
 // gatewayRelayProviders 的裸启动语义是"网关账号池"，保持交给 Node/Relay。
-var gatewayRelayProviders = map[string]bool{"codex": true, "claude": true}
+var gatewayRelayProviders = map[string]bool{"codex": true, "claude": true, "gemini": true}
 
 // resolveBareLaunchArgs 把 "aih <provider>" 解析成 "aih <provider> <账号编号>"。
 //

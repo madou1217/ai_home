@@ -14,9 +14,11 @@
 | SSH 远程，不保留会话 | `aih ssh --clip-frames user@host -- aih agy` |
 | SSH 远程，断线后继续 | `aih ssh --clip-tmux user@host -- aih agy` |
 
-远程支持 AGY、Codex、Claude Code、OpenCode。把命令末尾的 `agy` 换成 `codex`、`claude` 或 `opencode` 即可；也可以继续附加账号编号和模型参数。本机 Codex、Claude Code、OpenCode 保留原生粘贴。
+远程支持 AGY、Codex、Claude Code、Gemini、OpenCode。把命令末尾的 `agy` 换成 `codex`、`claude`、`gemini` 或 `opencode` 即可；也可以继续附加账号编号和模型参数。本机 Codex、Claude Code、Gemini、OpenCode 保留原生粘贴。
 
 远程命令在**你面前的电脑**上执行。把 `user@host` 换成平时 SSH 登录的用户名和地址。两端都需要包含此功能的 AIH；持久会话还需要远端能执行 `tmux`。
+
+Gemini 直接运行 `aih gemini`，默认使用 AIH Server，无需单独添加 Google 账号。先确保 AIH Server 已启动；已有账号直连仍可使用显式编号。
 
 ## 2. 确认图片已经加进去
 
@@ -30,7 +32,9 @@
 
 ![真机终端输出节选：Claude Code 显示两张图片](../assets/attachment-claude-verified.svg)
 
-*真实 AGY 1.5.23、Codex 0.173.0、Claude Code 2.1.335、OpenCode 2.4.4 终端文字节选，已去除账号及路径；非原始桌面截图。*
+![真机终端输出节选：Gemini 显示两张图片](../assets/attachment-gemini-verified.svg)
+
+*真实 AGY 1.5.23、Codex 0.173.0、Claude Code 2.1.335、Gemini 0.71.1、OpenCode 2.4.4 终端文字节选，已去除账号及路径；非原始桌面截图。*
 
 ## 3. 断线后怎么继续？
 
@@ -49,11 +53,12 @@ aih ssh --clip-tmux user@host -- aih ss --all
 | 远程没有就绪提示 | 确认两端 AIH 都已更新，使用上面的命令；不要直接用普通 ssh |
 | 提示找不到 tmux | 在远端检查 `command -v tmux`；或改用 `--clip-frames` |
 | 提示 `attachment_pane_unavailable` | 切回启动 AI 的原分屏；必要时重新连接 |
+| Gemini 提示认证配置冲突 | 检查项目或系统 Gemini 认证配置；不要覆盖管理员策略 |
 | 图片无法读取 | 确认剪贴板里是图片而不是文件路径或文字；试试 PNG/JPEG |
 | 图片太大 | 单张限制 10 MiB、5000 万像素；聊天每次最多 8 个附件 |
 
 正常退出会清理临时图片。macOS/Linux 异常退出后，超过 24 小时且确认已失效的临时图片目录和连接文件会在后续使用时回收；聊天历史中的附件不会因此删除。
 
-本机 AGY 已由用户确认可用；AGY、Codex、Claude Code、OpenCode 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
+本机 AGY 已由用户确认可用；AGY、Codex、Claude Code、Gemini、OpenCode 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
 
 [技术原理、开发流程与验收记录](../architecture/attachment-runtime.md)

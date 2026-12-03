@@ -38,6 +38,7 @@ import (
 	claudecli "github.com/madou1217/ai_home/internal/adapters/claude/clilaunch"
 	codebuddyfamilycli "github.com/madou1217/ai_home/internal/adapters/codebuddyfamily/clilaunch"
 	codexcli "github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
+	geminicli "github.com/madou1217/ai_home/internal/adapters/gemini/clilaunch"
 	opencodecli "github.com/madou1217/ai_home/internal/adapters/opencode/clilaunch"
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage"
 	codebuddyfamilystorage "github.com/madou1217/ai_home/internal/adapters/providerstorage/codebuddyfamily"
@@ -355,6 +356,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 			lookupEnv:    os.LookupEnv,
 		}),
 		claudecli.NewGatewayStrategy(),
+		geminicli.NewGatewayStrategy(),
 	}
 	if options.AIHomeDir != "" {
 		for _, providerID := range codebuddyfamilystorage.ProviderIDs() {
@@ -620,7 +622,7 @@ func (app *App) Run(
 		return fmt.Errorf("解析 Provider CLI 命令失败: %w", err)
 	}
 	// 不带账号编号的启动等价于"用宿主默认账号"（Node 入口一直是这个语义）。
-	// Go 侧原先只认 Relay，于是 codebuddy / gemini 这类没有 Gateway Profile 的
+	// Go 侧原先只认 Relay，于是 codebuddy 等没有 Gateway Profile 的
 	// 家族会被直接拒绝。这里先尝试落到默认账号，失败再走原有 Relay 校验。
 	if intent.Mode() == providerlaunch.LaunchModeGatewayRelay && !supportedGatewayCLIProvider(intent.RelayProviderID()) {
 		if nativeIntent, ok := app.resolveDefaultAccountIntent(ctx, providerID, arguments); ok {
@@ -900,7 +902,7 @@ func SupportsNativeCLI(providerID string) bool {
 // CodeBuddy 家族只支持显式 `aih codebuddy relay`：裸 `aih codebuddy` 仍由
 // bare_launch 选一个健康账号走 Native Direct，不能因为这里放开就改变默认语义。
 func supportedGatewayCLIProvider(providerID string) bool {
-	if providerID == "codex" || providerID == "claude" {
+	if providerID == "codex" || providerID == "claude" || providerID == "gemini" {
 		return true
 	}
 	return codebuddyfamilystorage.IsFamilyProvider(providerID)

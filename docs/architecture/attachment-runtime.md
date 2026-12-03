@@ -7,7 +7,7 @@
 - `internal/runtime/attachmentruntime` owns image validation, private atomic materialization, session-local SHA256 deduplication, paste-gesture recognition, and live session cleanup.
 - `clipboardio` is the native clipboard source. Images are read on an explicit gesture, not by the attachment runtime in the background.
 - `providercli/attachment_input.go` resolves the executable attachment adapter from the actual launch context. A passthrough decision does not declare that a provider lacks native vision support.
-- AGY, Codex, Claude and OpenCode are verified interactive path-drop adapters. Codex, Claude and OpenCode retain native local input. Its account projection and credential isolation are unchanged.
+- AGY, Codex, Claude, Gemini and OpenCode are verified interactive path-drop adapters. Codex, Claude, Gemini and OpenCode retain native local input. Its account projection and credential isolation are unchanged.
 - Web Terminal and Web Chat share image validation and materialization while retaining their existing persistent paths and database ownership.
 
 ## Negotiated direct SSH image paste
@@ -18,7 +18,7 @@ Run on a client and remote host with an updated AIH CLI:
 aih ssh --clip-frames user@host -- aih agy
 ```
 
-Press Ctrl+V or Alt+V with an image in the client clipboard. This explicit mode requests a remote PTY and disables AIH automatic tmux wrapping for that invocation only. It currently registers AGY, Codex, Claude and OpenCode on Unix-like hosts; the macOS host is verified. The remote receiver sends a reserved readiness marker; the client strips it from terminal output and sends clipboard data only after that marker. An older or unsupported remote preserves ordinary input without receiving image bytes. No clipboard watch is allowed in this mode.
+Press Ctrl+V or Alt+V with an image in the client clipboard. This explicit mode requests a remote PTY and disables AIH automatic tmux wrapping for that invocation only. It currently registers AGY, Codex, Claude, Gemini and OpenCode on Unix-like hosts; the macOS host is verified. The remote receiver sends a reserved readiness marker; the client strips it from terminal output and sends clipboard data only after that marker. An older or unsupported remote preserves ordinary input without receiving image bytes. No clipboard watch is allowed in this mode.
 
 The existing OSC 5379 wire format carries the bytes with a SHA256 checksum. The receiver bounds incomplete transfers, preserves ordinary input ordering, validates the attachment against the shared 10 MiB and pixel constraints, creates a session-private file, and invokes the provider adapter without submitting a prompt. The session store cleans up on ordinary exit. Cache frames never inject input. Legacy SSH wire-format helpers retain their separate configurable transport limit and TIFF/BMP signatures.
 
@@ -65,7 +65,7 @@ flowchart LR
 
 Each feature owner updates the user guide, architecture and acceptance status in the same delivery. Prefer three-step instructions, one command per scenario, and concise symptom/action tables. Use actual redacted UI evidence or explicitly labeled diagrams; never pass a reconstructed terminal excerpt off as a screenshot. Record the platform, test boundary and remaining limitations. Do not treat compile success as native-device acceptance.
 
-Current state: AGY direct and managed tmux loopback paste passed on macOS (including detach/reconnect); Web and AppKit upload plumbing accepted; other CLI adapters except Codex, Claude and OpenCode, independent hosts, Windows/Linux/WSL native verification, installed release and actual model vision remain open. Git history retains earlier evidence; this section and the user guide describe the latest state.
+Current state: AGY direct and managed tmux loopback paste passed on macOS (including detach/reconnect); Web and AppKit upload plumbing accepted; CLI adapters beyond AGY, Codex, Claude, Gemini and OpenCode, independent hosts, Windows/Linux/WSL native verification, installed release and actual model vision remain open. Git history retains earlier evidence; this section and the user guide describe the latest state.
 
 
 ### Socket maintenance (2026-12-03)
@@ -94,3 +94,13 @@ Mac authenticated loopback SSH: direct mode showed `[Image 1]`; managed tmux sho
 ### Claude Code negotiated image input (2026-12-03)
 
 Claude Code 2.1.335: a user-designated existing account and model bypassed the earlier default gateway API-key selection blocker without changing credentials. The verified interactive bracketed path contract displayed `[Image #1]`; authenticated Mac loopback SSH direct and managed tmux passed. Wrong-pane rejection, detach, reattach via `aih ss`, and a second image (`[Image #1] [Image #2]`) passed. No model prompt was submitted. The CLI warned that the custom model name was not recognized and assumed a 1M token context; native attachment recognition does not establish upstream vision capability. Existing providercli/ptyhost/sshhost regressions and Linux/Windows CLI cross-builds passed. Local native clipboard remains untouched. The user guide uses generic account selection rather than publishing private account numbers.
+
+### Gemini CLI default AIH Server and negotiated attachments (2026-12-03)
+
+Bare `aih gemini` and unpinned relay use the configured AIH Server client endpoint/key. Explicit native account numbers retain Native Direct. This adds a downstream client strategy without re-enabling the deprecated Gemini upstream provider pool. Existing server model routing remains authoritative.
+
+Gemini CLI 0.71.1 interactive startup did not accept the gateway auth enum and refused a non-administrator system-settings overlay. The implementation uses its supported Gemini API-key auth with the AIH Server base URL, sets both key variables to the same managed client key, and prepares private user settings only for this launch. It retains system and workspace policy checks, fails closed on conflicting auth, and links existing native history/tmp/project data. No original authentication settings are overwritten and no OAuth credentials are copied or linked. Normal process exit removes the private settings projection; crash recovery for this new temporary configuration is a separate open lifecycle item. Native-device Windows/Linux behavior and compatibility with additional Gemini CLI versions remain unverified.
+
+Actual Mac verification: authenticated Gemini 0.71.1 composer showed an image on bracketed path paste; direct SSH and managed tmux paste succeeded. Wrong-pane rejection, detach, reattach and two distinct image indicators passed. The configured AIH Server authenticated Gemini model catalog returned HTTP 200 with 50 models. No inference request was submitted; the catalog check and composer recognition do not establish end-to-end model vision or prove a particular upstream model supports images. Existing providercli, ptyhost, sshhost, Gemini launch regressions passed; Linux/Windows CLI cross-builds passed. PNG fixture supplied by the task-owned clipboard helper.
+
+See [illustrated user guide](../attachments/README.md) for the five verified CLI input contracts.

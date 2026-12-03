@@ -268,6 +268,14 @@ func (runner *Runner) runDirect(
 		return err
 	}
 	resolvedEnvironment = applySharedCodexConfigRoot(providerID, runner.codexHomeDir, resolvedEnvironment)
+	if providerID == "gemini" {
+		var release func()
+		resolvedEnvironment, release, err = prepareGeminiGatewaySettings(resolvedEnvironment, runner.platform, runner.hostHomeDir)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	launchArguments := append(append([]string(nil), launch.PrefixArgs...), arguments...)
 	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, resolvedEnvironment)
 }

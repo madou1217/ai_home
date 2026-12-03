@@ -27,11 +27,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
-| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 及服务器 opt-in 已有；物理公网链路未验 |
-| B03 | R12 | IPv6 native Rendezvous | 局部 | 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对及 Host 配置已在 Mac mini M4 与 AWS Linux ARM64 通过自动化测试；公网 IPv6 双机测试可选，不阻塞闭环 |
+| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 及服务器 opt-in 已有；最新 networkfabric 测试在 AWS ARM64 与实体 Ubuntu x86_64 通过；AIH 原生公网双机握手/业务数据未验 |
+| B03 | R12 | IPv6 native Rendezvous | 局部 | 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对及 Host 配置在 Mac mini M4 通过测试；networkfabric 最新测试在实体 Ubuntu x86_64 与 AWS ARM64 通过；公网 IPv6 双机测试可选，不阻塞闭环 |
 | B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由，errno101；不修改 netplan/路由器/上游网络；公网 IPv6 双机直连不作为验收门禁 |
 | B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | `198.18.0.0/15` Fake-IP 在 rendezvous bind、候选登记和拨号前 fail-closed，返回明确错误；不改 DNS/代理/路由；可信解析、IPv6 Fake-IP 识别和显式物理出站仍待开发 |
-| B06 | R11 | 公网协调器 | 阻塞 | AWS 当前 `aih-server` 未启用 P2P，9527/9528 仅 loopback；临时 TCP/UDP 监听探针曾被安全检查拒绝，未重试/未改安全组；合法现有或明确授权的公网协调端待提供 |
+| B06 | R11 | 公网协调器 | 阻塞 | AWS 当前 aih-server 无公网 Rendezvous，9527/9528 仅 loopback；临时公网监听探针曾被安全检查拒绝；实例角色无 ec2:DescribeInstances 权限，安全组规则无法读取；未改安全组/防火墙。需要已有协调器或授权端口与管理员权限 |
 | B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验 |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 待开发 | bounded retry、rebinding、路由切换，严格身份和端点证据 |

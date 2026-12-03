@@ -213,6 +213,14 @@ static void porcelain_message(WebKitUserContentManager *manager, JSCValue *value
   }
   if (!st->porcelain_ready || st->retiring) goto done;
   if (g_strcmp0(type, "about") == 0 && st->is_visible) {
+    const char *root_dir = g_getenv("AIH_PACKAGE_ROOT");
+    if (root_dir && g_strcmp0(g_getenv("AIH_LAUNCH_STANDALONE"), "1") == 0) {
+      char *entry = g_build_filename(root_dir, "aih-launch", NULL);
+      char *args[] = {entry, "--about", NULL};
+      gboolean launched = g_spawn_async(NULL, args, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL);
+      g_free(entry);
+      if (launched) goto done;
+    }
     const char *version = g_getenv("AIH_LAUNCH_VERSION");
     const char *port = g_getenv("AIH_SERVER_PORT");
     guint64 validated_port = 9527;

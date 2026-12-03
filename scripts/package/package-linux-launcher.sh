@@ -12,6 +12,9 @@ app="$stage/usr/lib/aih-launcher"; rel="bin/native/linux-$target/aih-launch-ui"
 id=dev.aih.launch.ui
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/128x128/apps" "$app/$(dirname "$rel")"
 install -m755 "$cli" "$app/aih-go"
+mkdir -p "$app/lumen_linux"
+install -m644 "$repo/native/linux-clipboard/src/lumen_linux/"{__init__,releases}.py "$app/lumen_linux/"
+install -m644 "$repo/scripts/package/launcher/launcher-about.py" "$app/"
 install -m755 "$helper" "$app/$rel"
 icon="$repo/assets/launcher/porcelain/app-icon.png"
 install -m644 "$icon" "$stage/usr/share/icons/hicolor/128x128/apps/$id.png"
@@ -22,8 +25,10 @@ cat > "$app/aih-launch" <<'WRAPPER'
 #!/usr/bin/env bash
 set -eu
 root=$(dirname "$(readlink -f "$0")")
-export AIH_PACKAGE_ROOT="$root"
+export AIH_PACKAGE_ROOT="$root" AIH_LAUNCH_STANDALONE=1
+if [ "${1:-}" = --about ]; then exec /usr/bin/python3 "$root/launcher-about.py"; fi
 if [ "${1:-}" = --version ]; then python3 -c 'import json, sys; print("AIH Launch", json.load(open(sys.argv[1]))["version"])' "$root/package.json"; exit; fi
+/usr/bin/python3 "$root/launcher-about.py" --background </dev/null >/dev/null 2>&1 &
 sock="${AIH_LAUNCH_SOCKET:-}"
 if [ -z "$sock" ]; then
   if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -O "$XDG_RUNTIME_DIR" ]; then sock="$XDG_RUNTIME_DIR/aih-launch.sock"
@@ -56,7 +61,7 @@ Package: aih-launcher
 Version: ${version/-/\~}
 Architecture: $arch
 Maintainer: AI Home
-Depends: python3, libgtk-4-1, libwebkitgtk-6.0-4, libjson-glib-1.0-0, libx11-6
+Depends: python3, python3-gi, gir1.2-gtk-4.0, libnotify-bin, libgtk-4-1, libwebkitgtk-6.0-4, libjson-glib-1.0-0, libx11-6
 Description: AIH native application launcher, keyboard shortcut and desktop catalog
 EOF
 mkdir -p "$(dirname "$out")"

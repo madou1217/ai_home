@@ -74,7 +74,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 	local6 := netip.Addr{}
 	if o.NetworkFabricP2PBindIPv6 != "" {
 		local6, err = netip.ParseAddr(o.NetworkFabricP2PBindIPv6)
-		if err != nil || !local6.Is6() || !local6.IsGlobalUnicast() && !local6.IsLoopback() || local6.IsLinkLocalUnicast() || local6.Zone() != "" {
+		if err != nil || !local6.Is6() || local6.Is4In6() || !local6.IsGlobalUnicast() && !local6.IsLoopback() || local6.IsLinkLocalUnicast() || local6.Zone() != "" {
 			return nil, n.ErrPath
 		}
 		check6, e := net.ListenUDP("udp6", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local6, 0)))

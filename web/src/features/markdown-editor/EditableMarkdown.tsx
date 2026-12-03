@@ -117,6 +117,10 @@ function TaskField({ range, checked }: { range: SourceRange; checked: boolean })
   const editor = useEditor();
   const hint = checked ? '清除 x，标为未完成' : '填写 x，标为完成';
   const [open, setOpen] = useState(false);
+  const choice = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) choice.current?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  }, [open]);
   const toggle = () => { editor.replace(range, checked ? ' ' : 'x'); editor.select?.(range.start, range.end); setOpen(false); };
   return <span className={styles.task} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
     <button type="button" role="checkbox" aria-checked={checked} aria-label={hint} aria-expanded={open}
@@ -125,7 +129,7 @@ function TaskField({ range, checked }: { range: SourceRange; checked: boolean })
         if (event.key.toLowerCase() === 'x' || event.key === ' ') { event.preventDefault(); toggle(); }
         if (event.key === 'Escape') setOpen(false);
       }}>{checked ? '☑' : '☐'}</button>
-    {open && <button type="button" className={styles.choice} onClick={toggle}>{hint}</button>}
+    {open && <button type="button" ref={choice} className={styles.choice} onClick={toggle}>{hint}</button>}
   </span>;
 }
 

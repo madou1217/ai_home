@@ -31,3 +31,11 @@ The existing OSC 5379 wire format carries the bytes with a SHA256 checksum. The 
 ## Remaining acceptance
 
 Remote tmux wrapping, independent physical remote hosts, Windows/WSL/Linux native clipboard end-to-end, other providers' actual native attachment input contracts, post-migration model visual response, persistent attachment lifecycle policy and final installed binary rollout are not marked accepted by these results.
+
+## Follow-up acceptance (2026-12-03)
+
+- Persistent Chat Runtime attachments remain referenced across branches; physical deletion occurs only after the last database session reference is released. Verified with isolated SQLite and real files, including video sidecars.
+- macOS/Linux ephemeral stores use private leased session directories. A first-capture sweep only reclaims current-version owned directories older than 24 hours with an unlocked lease. Normal exit removes the directory immediately. Forced process termination, active lease preservation, symlink rejection and normal exit were verified on macOS. Windows retains normal-exit cleanup; Linux and Windows builds passed.
+- macOS Quick Chat embeds the existing Web Chat composer. Its standalone AppKit fallback now accepts native clipboard images, an eight-file ordered reference batch, and the existing large-text reference contract. Private image references pass through the desktop JSONL protocol and the shared Chat Runtime upload service. Actual AppKit objects and a dedicated pasteboard were exercised, then the produced references were uploaded into a real isolated SQLite database and checked for byte equality and staging cleanup. Model dispatch was replaced by the local verification boundary; the installed desktop app was not replaced.
+- tmux 3.8 direct input probing showed the OSC image frames reach a pane but the readiness marker is not forwarded. Remote persistent tmux image transport is therefore still unaccepted; it needs a pane-bound negotiation/transport that cannot disclose clipboard bytes to the wrong pane.
+- Codex raw file-path paste did not establish an attachment indicator; Claude Code stopped at its credential choice, Gemini did not reach a verified composer, and OpenCode presented a release-notes modal. No unverified provider adapter was registered.

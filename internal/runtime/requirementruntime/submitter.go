@@ -25,6 +25,10 @@ func NewCheckpointSubmitter(aiHomeDir, hostHomeDir string) *CheckpointSubmitter 
 
 // Submit 创建以需求为标签的隔离检查点。
 func (submitter *CheckpointSubmitter) Submit(ctx context.Context, requirement requirements.Requirement, message string) (requirements.Submission, error) {
+	return submitter.submitCheckpoint(ctx, requirement, message, nil)
+}
+
+func (submitter *CheckpointSubmitter) submitCheckpoint(ctx context.Context, requirement requirements.Requirement, message string, reviewBase *string) (requirements.Submission, error) {
 	if submitter == nil || submitter.open == nil {
 		return requirements.Submission{}, fmt.Errorf("requirement_submitter_unavailable")
 	}
@@ -47,7 +51,12 @@ func (submitter *CheckpointSubmitter) Submit(ctx context.Context, requirement re
 	if label == "" {
 		label = requirement.Title
 	}
-	result, err := checkpoints.Snapshot(ctx, sessionID, "aih requirement: "+label)
+	var result *chatruntime.CheckpointSnapshotResult
+	if reviewBase == nil {
+		result, err = checkpoints.Snapshot(ctx, sessionID, "aih requirement: "+label)
+	} else {
+		result, err = checkpoints.SnapshotForReview(ctx, sessionID, "aih requirement: "+label, *reviewBase)
+	}
 	if err != nil {
 		return requirements.Submission{}, err
 	}

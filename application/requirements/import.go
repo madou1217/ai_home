@@ -22,15 +22,23 @@ type ImportInput struct {
 
 // ImportItem 是解析后的中间条目。
 type ImportItem struct {
-	Title       string
-	Description string
-	Priority    int
-	Done        bool
+	Title          string
+	Description    string
+	Priority       int
+	Done           bool
+	Status         string
+	Mode           string
+	Parallel       bool
+	DependsOn      []string
+	Steps          []Step
+	WorkspacePath  string
+	WorkspaceLabel string
+	WorkspaceKind  string
 }
 
 var markdownCheckboxPattern = regexp.MustCompile(`^\s*[-*+]\s*\[( |x|X)\]\s*(.+)$`)
 
-// Import 解析外部数据并创建需求；指定工作区时直接进入待排期。
+// Import 解析外部数据并创建需求；保留显式排期意图，外部完成标记必须重新验收。
 func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requirement, error) {
 	items, format, err := ParseImport(strings.ToLower(strings.TrimSpace(input.Format)), input.Content)
 	if err != nil {
@@ -47,12 +55,31 @@ func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requir
 	workspaceKind := strings.TrimSpace(input.WorkspaceKind)
 	created := make([]Requirement, 0, len(items))
 	for _, item := range items {
+		itemWorkspacePath := workspacePath
+		itemWorkspaceLabel := workspaceLabel
+		itemWorkspaceKind := workspaceKind
+		if strings.TrimSpace(item.WorkspacePath) != "" {
+			itemWorkspacePath, err = NormalizeWorkspacePath(item.WorkspacePath)
+			if err != nil {
+				return created, fmt.Errorf("导入 %q 的 workspace 失败: %w", item.Title, err)
+			}
+		}
+		if strings.TrimSpace(item.WorkspaceLabel) != "" {
+			itemWorkspaceLabel = strings.TrimSpace(item.WorkspaceLabel)
+		}
+		if strings.TrimSpace(item.WorkspaceKind) != "" {
+			itemWorkspaceKind = strings.TrimSpace(item.WorkspaceKind)
+		}
 		description := strings.TrimSpace(item.Description)
 		status := StatusIdea
 		switch {
 		case item.Done:
-			status = StatusDone
-		case workspacePath != "":
+			description = strings.TrimSpace(description + "\n\n来源完成标记：此条目在导入来源中标记为完成；尚未经本系统执行、Review 与提交验收。")
+		case item.Status == StatusIdea:
+			status = StatusIdea
+		case item.Status == StatusReady:
+			status = StatusReady
+		case itemWorkspacePath != "":
 			if description == "" {
 				description = item.Title
 			}
@@ -63,10 +90,13 @@ func (service *Service) Import(ctx context.Context, input ImportInput) ([]Requir
 			Description:    description,
 			Status:         status,
 			Priority:       item.Priority,
-			WorkspacePath:  workspacePath,
-			WorkspaceLabel: workspaceLabel,
-			WorkspaceKind:  workspaceKind,
-			Mode:           ModePlan,
+			WorkspacePath:  itemWorkspacePath,
+			WorkspaceLabel: itemWorkspaceLabel,
+			WorkspaceKind:  itemWorkspaceKind,
+			Steps:          item.Steps,
+			Mode:           item.Mode,
+			Parallel:       item.Parallel,
+			DependsOn:      item.DependsOn,
 			Source:         format,
 		})
 		if createErr != nil {
@@ -114,7 +144,7 @@ func detectImportFormat(content string) string {
 		switch {
 		case strings.Contains(lower, "\"cards\"") && strings.Contains(lower, "\"idlist\""):
 			return "trello"
-		case strings.Contains(lower, "\"items\"") || strings.Contains(lower, "\"child_order\""):
+		case looksLikeTodoistJSON(trimmed):
 			return "todoist"
 		default:
 			return "json"
@@ -127,6 +157,33 @@ func detectImportFormat(content string) string {
 		return "csv"
 	}
 	return "markdown"
+}
+
+func looksLikeTodoistJSON(content string) bool {
+	var payload map[string]any
+	if json.Unmarshal([]byte(content), &payload) != nil {
+		return strings.Contains(strings.ToLower(content), "\"child_order\"")
+	}
+	items, ok := payload["items"].([]any)
+	if !ok || len(items) == 0 {
+		return false
+	}
+	foundContent := false
+	for _, entry := range items {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, key := range []string{"title", "steps", "workspacePath", "workspace", "dependsOn"} {
+			if _, exists := item[key]; exists {
+				return false
+			}
+		}
+		if text, ok := item["content"].(string); ok && strings.TrimSpace(text) != "" {
+			foundContent = true
+		}
+	}
+	return foundContent
 }
 
 func parseTodoist(content string) ([]ImportItem, error) {
@@ -276,7 +333,11 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 		if singleErr := json.Unmarshal([]byte(content), &single); singleErr != nil {
 			return nil, fmt.Errorf("%w: JSON 无法解析", ErrInvalid)
 		}
-		if nested, ok := single["items"].([]any); ok {
+		nested, hasNested := single["items"].([]any)
+		if !hasNested {
+			nested, hasNested = single["requirements"].([]any)
+		}
+		if hasNested {
 			for _, entry := range nested {
 				if object, ok := entry.(map[string]any); ok {
 					raw = append(raw, object)
@@ -294,18 +355,72 @@ func parseGenericJSON(content string) ([]ImportItem, error) {
 		}
 		item := ImportItem{Title: title, Priority: PriorityNormal}
 		item.Description = firstString(object, "description", "notes", "desc", "detail")
+		item.Status = strings.ToLower(firstString(object, "status"))
+		if isDone(item.Status) || item.Status == StatusCompleted || item.Status == StatusReview {
+			item.Done = true
+			item.Status = StatusIdea
+		} else if item.Status != "" && item.Status != StatusIdea && item.Status != StatusReady {
+			item.Status = StatusIdea
+		}
+		item.Mode = firstString(object, "mode")
+		item.Parallel, _ = object["parallel"].(bool)
+		if dependencies, ok := object["dependsOn"].([]any); ok {
+			for _, dependency := range dependencies {
+				if id, ok := dependency.(string); ok && strings.TrimSpace(id) != "" {
+					item.DependsOn = append(item.DependsOn, strings.TrimSpace(id))
+				}
+			}
+		}
 		if value, ok := object["priority"]; ok {
 			item.Priority = parsePriority(fmt.Sprintf("%v", value))
 		}
 		if value, ok := object["done"]; ok {
-			item.Done = isDone(fmt.Sprintf("%v", value))
+			item.Done = item.Done || isDone(fmt.Sprintf("%v", value))
 		}
 		if value, ok := object["checked"]; ok {
-			item.Done = isDone(fmt.Sprintf("%v", value))
+			item.Done = item.Done || isDone(fmt.Sprintf("%v", value))
 		}
+		if value, ok := object["steps"]; ok {
+			item.Steps = parseImportedSteps(value)
+		}
+		item.WorkspacePath = firstString(object, "workspacePath", "workspace", "projectPath")
+		item.WorkspaceLabel = firstString(object, "workspaceLabel", "projectLabel")
+		item.WorkspaceKind = firstString(object, "workspaceKind")
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func parseImportedSteps(value any) []Step {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	steps := make([]Step, 0, len(items))
+	for _, raw := range items {
+		switch value := raw.(type) {
+		case string:
+			if text := strings.TrimSpace(value); text != "" {
+				steps = append(steps, Step{Text: text, Status: "pending"})
+			}
+		case map[string]any:
+			text := firstString(value, "text", "title", "name", "content")
+			if text == "" {
+				continue
+			}
+			step := Step{}
+			if encoded, err := json.Marshal(value); err == nil {
+				_ = json.Unmarshal(encoded, &step)
+			}
+			step.Text = text
+			step.Status = strings.ToLower(strings.TrimSpace(firstString(value, "status")))
+			if step.Status != "done" && step.Status != "running" && step.Status != "pending" && step.Status != "blocked" {
+				step.Status = "pending"
+			}
+			steps = append(steps, step)
+		}
+	}
+	return steps
 }
 
 func firstColumn(columns map[string]int, names ...string) int {

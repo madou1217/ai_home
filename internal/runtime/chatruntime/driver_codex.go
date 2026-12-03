@@ -61,6 +61,7 @@ type codexActiveTurn struct {
 	imagePaths                []string
 	model                     string
 	reasoningEffort           string
+	serviceTier               string
 	threadConfig              map[string]any
 	approvalMode              string
 	nativeThreadId            string
@@ -437,6 +438,7 @@ func (d *CodexSessionDriver) StartTurn(ctx context.Context, tc DriverTurnContext
 		imagePaths:      imagePaths,
 		model:           model,
 		reasoningEffort: effort,
+		serviceTier:     strings.TrimSpace(asString(payload["serviceTier"])),
 		approvalMode:    d.currentApprovalMode(ctx),
 		toolOrder:       NewCodexToolOrder(),
 		done:            make(chan ProviderRunResult, 1),
@@ -555,6 +557,7 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 	if interruptRequested {
 		pending = nil
 	}
+	active.serviceTier = strings.TrimSpace(asString(d.getSessionPolicy()["serviceTier"]))
 	d.bridge.ExpectReplays(pending)
 	if err := d.bind(ctx, active); err != nil {
 		d.bridge.CancelExpectedReplays()
@@ -566,7 +569,7 @@ func (d *CodexSessionDriver) RecoverTurn(ctx context.Context, in RecoverTurnInpu
 	if built, berr := BuildCodexThreadResumeParams(active.approvalMode, active.nativeThreadId, false); berr == nil {
 		resumeParams = d.remoteThreadParams(ApplyCodexNativeHistoryPolicy(built), true)
 	}
-	resp, err := d.client.Request(ctx, "thread/resume", resumeParams)
+	resp, err := d.requestThread(ctx, active, "thread/resume", resumeParams)
 	if err != nil {
 		d.bridge.CancelExpectedReplays()
 		d.finishCleanup(active)
@@ -828,6 +831,7 @@ func (d *CodexSessionDriver) cancelBeforeSubmission(_ context.Context, active *c
 
 func (d *CodexSessionDriver) resolveSettings(ctx context.Context, active *codexActiveTurn) error {
 	policy := d.getSessionPolicy()
+	active.serviceTier = firstNonEmptyStr(active.serviceTier, asString(policy["serviceTier"]))
 	reqModel := firstNonEmptyStr(active.model, asString(policy["model"]))
 	reqEffort := firstNonEmptyStr(active.reasoningEffort, asString(policy["reasoningEffort"]))
 	var settings TurnModelSettings
@@ -869,7 +873,7 @@ func (d *CodexSessionDriver) acquireThread(ctx context.Context, active *codexAct
 		if err != nil {
 			return err
 		}
-		if _, err := d.client.Request(ctx, "thread/resume", resumeParams); err != nil {
+		if _, err := d.requestThread(ctx, active, "thread/resume", resumeParams); err != nil {
 			return err
 		}
 		_ = d.goals.Refresh(ctx, existingThread, active.tc.TurnID, active.tc.RunID, d.runtime.RuntimeScope)
@@ -889,7 +893,7 @@ func (d *CodexSessionDriver) acquireThread(ctx context.Context, active *codexAct
 	startParams = ApplyCodexNativeHistoryPolicy(startParams)
 	startParams = d.remoteThreadParams(startParams, false)
 
-	res, err := d.client.Request(ctx, "thread/start", startParams)
+	res, err := d.requestThread(ctx, active, "thread/start", startParams)
 	if err != nil {
 		return err
 	}
@@ -1034,8 +1038,41 @@ func (d *CodexSessionDriver) injectOversizedDocuments(ctx context.Context, activ
 	return nil
 }
 
+// Codex app-server accepts the native catalog tier ("fast"). Native Codex maps
+// that preference to the Responses service tier ("priority") on upstream calls.
+func (active *codexActiveTurn) withServiceTier(params map[string]any) map[string]any {
+	if active.serviceTier != "" && params != nil {
+		params["serviceTier"] = active.serviceTier
+	}
+	return params
+}
+
+// Verify explicit settings against the native response before submitting work.
+// Supplying the model on thread setup validates the tier for the same model as turn/start.
+func (d *CodexSessionDriver) requestThread(ctx context.Context, active *codexActiveTurn, method string, params map[string]any) (map[string]any, error) {
+	if active.serviceTier != "" && active.model != "" {
+		params["model"] = active.model
+	}
+	result, err := d.client.Request(ctx, method, active.withServiceTier(params))
+	if err != nil || active.serviceTier == "" {
+		return result, err
+	}
+	observed := strings.TrimSpace(asString(result["serviceTier"]))
+	if observed != active.serviceTier && !(active.serviceTier == "fast" && observed == "priority") && !(active.serviceTier == "default" && observed == "") {
+		return nil, NewError("codex_service_tier_mismatch", http.StatusBadGateway, map[string]any{"requested": active.serviceTier, "observed": observed})
+	}
+	if d.store != nil {
+		if _, err = d.store.UpdateRuntimeBinding(ctx, d.session.SessionID, map[string]any{
+			"confirmedServiceTier": observed, "confirmedServiceTierTurnId": active.tc.TurnID,
+		}, nil); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
 func (d *CodexSessionDriver) submitCodexTurn(ctx context.Context, active *codexActiveTurn, params map[string]any) error {
-	res, err := d.client.Request(ctx, "turn/start", params)
+	res, err := d.client.Request(ctx, "turn/start", active.withServiceTier(params))
 	if err != nil {
 		var chatErr *Error
 		if errors.As(err, &chatErr) && chatErr.Code == "codex_app_server_disconnected" {
@@ -1102,7 +1139,7 @@ func (d *CodexSessionDriver) anchorNativeTurn(ctx context.Context, active *codex
 func (d *CodexSessionDriver) bind(ctx context.Context, active *codexActiveTurn) error {
 	resumeFull, _ := d.resumeParams(ctx, active.approvalMode, active.nativeThreadId, false)
 	binding := CodexTurnBinding{
-		ResumeParams: resumeFull,
+		ResumeParams: active.withServiceTier(resumeFull),
 		OnDisconnected: func(err error) {
 			active.mu.Lock()
 			uncertain := active.submissionUncertain
@@ -1273,7 +1310,7 @@ func (d *CodexSessionDriver) retryAfterContextOverflow(ctx context.Context, acti
 	startParams = ApplyCodexChatThreadParams(startParams, sess, asString(sess.Policy["systemPrompt"]))
 	startParams = ApplyCodexNativeHistoryPolicy(startParams)
 	startParams = d.remoteThreadParams(startParams, false)
-	res, err := d.client.Request(ctx, "thread/start", startParams)
+	res, err := d.requestThread(ctx, active, "thread/start", startParams)
 	if err != nil {
 		return err
 	}

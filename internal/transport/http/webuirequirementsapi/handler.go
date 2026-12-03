@@ -107,6 +107,16 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.handleDispatch(response, request, strings.TrimSuffix(rest, "/dispatch"))
 	case strings.HasSuffix(rest, "/cancel"):
 		handler.handleCancel(response, request, strings.TrimSuffix(rest, "/cancel"))
+	case strings.HasSuffix(rest, "/pause"):
+		handler.handlePause(response, request, strings.TrimSuffix(rest, "/pause"))
+	case strings.HasSuffix(rest, "/resume"):
+		handler.handleResume(response, request, strings.TrimSuffix(rest, "/resume"))
+	case strings.HasSuffix(rest, "/interventions"):
+		handler.handleIntervention(response, request, strings.TrimSuffix(rest, "/interventions"))
+	case strings.HasSuffix(rest, "/review-snapshot"):
+		handler.handleReviewSnapshot(response, request, strings.TrimSuffix(rest, "/review-snapshot"))
+	case strings.HasSuffix(rest, "/publication"):
+		handler.handlePublication(response, request, strings.TrimSuffix(rest, "/publication"))
 	case strings.HasSuffix(rest, "/submit"):
 		handler.handleSubmit(response, request, strings.TrimSuffix(rest, "/submit"))
 	case strings.HasSuffix(rest, "/events"):
@@ -221,18 +231,51 @@ func (handler *Handler) handleCancel(response http.ResponseWriter, request *http
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
 }
 
+func (handler *Handler) handlePause(response http.ResponseWriter, request *http.Request, id string) {
+	if request.Method != http.MethodPost {
+		methodNotAllowed(response, "POST")
+		return
+	}
+	updated, err := handler.Service.Pause(request.Context(), handler.Dispatcher, id)
+	if err != nil {
+		writeServiceError(response, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
+}
+
+func (handler *Handler) handleResume(response http.ResponseWriter, request *http.Request, id string) {
+	if request.Method != http.MethodPost {
+		methodNotAllowed(response, "POST")
+		return
+	}
+	updated, err := handler.Service.Resume(request.Context(), handler.Dispatcher, id)
+	if err != nil {
+		writeServiceError(response, err)
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": updated})
+}
+
 func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http.Request, id string) {
 	if request.Method != http.MethodPost {
 		methodNotAllowed(response, "POST")
 		return
 	}
 	var input struct {
-		Message string `json:"message"`
+		Message             string `json:"message"`
+		ReviewSummary       string `json:"reviewSummary"`
+		ExpectedSnapshotSHA string `json:"expectedSnapshotSha"`
+		ExpectedRevision    int    `json:"expectedRevision"`
 	}
 	if request.ContentLength != 0 {
 		if !decodeJSON(response, request, handler.MaxBody, &input) {
 			return
 		}
+	}
+	if _, err := handler.Service.RecordReview(request.Context(), id, input.ReviewSummary, input.ExpectedRevision, input.Message, input.ExpectedSnapshotSHA); err != nil {
+		writeServiceError(response, err)
+		return
 	}
 	submitted, err := handler.Service.Submit(request.Context(), id, input.Message)
 	if err != nil {

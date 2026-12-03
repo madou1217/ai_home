@@ -68,10 +68,18 @@ func newRequirementsRuntime(ctx context.Context, dependencies webuiRouteDependen
 			service.ApplyProgress(progressCtx, requirementID, update)
 		},
 	)
-	dispatcher.OnLoopTurnCompleted = func(requirementID, finalMessage string, hadWork bool) {
-		loopCtx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-		defer cancel()
-		service.ContinueLoop(loopCtx, requirementID, finalMessage, hadWork)
+	dispatcher.OnLoopTurnCompleted = func(requirementID, sessionID, turnID, final string, hadWork, recovery bool) (bool, func()) {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		handled, revision := service.SettleLoopTurn(ctx, requirementID, sessionID, turnID, final, hadWork, recovery)
+		cancel()
+		if revision == 0 {
+			return handled, nil
+		}
+		return handled, func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+			defer cancel()
+			service.ResumeSettledLoop(ctx, dispatcher, requirementID, sessionID, turnID, revision)
+		}
 	}
 	dispatcher.MirrorClient = &requirementruntime.MirrorClient{
 		BaseURL:       func() string { return dependencies.SelfBaseURL },

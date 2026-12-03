@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS requirements (
     commit_message TEXT NOT NULL DEFAULT '',
     commit_mode TEXT NOT NULL DEFAULT '',
     commit_error TEXT NOT NULL DEFAULT '',
-    submitted_at_ms INTEGER NOT NULL DEFAULT 0
+    submitted_at_ms INTEGER NOT NULL DEFAULT 0,
+    workflow_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS requirements_status_position ON requirements(status, priority, position);
 CREATE TABLE IF NOT EXISTS requirement_events (
@@ -64,7 +65,8 @@ CREATE TABLE IF NOT EXISTS requirement_events (
     requirement_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     message TEXT NOT NULL,
-    at_ms INTEGER NOT NULL
+    at_ms INTEGER NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS requirement_events_requirement ON requirement_events(requirement_id, at_ms DESC);
 CREATE TABLE IF NOT EXISTS requirement_settings (
@@ -105,6 +107,10 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 	if err := store.migrateLegacyWorkspace(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("迁移旧工作区失败: %w", err)
+	}
+	if err := store.migrateWorkflowSchema(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("迁移需求工作流失败: %w", err)
 	}
 	if _, err := db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS requirements_workspace_path ON requirements(workspace_path)"); err != nil {
 		_ = db.Close()
@@ -243,7 +249,7 @@ const requirementSelect = `
 	       assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
 	       mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
 	       loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms,
-	       commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms
+	       commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms, workflow_json
 	FROM requirements`
 
 type scanner interface {
@@ -251,8 +257,8 @@ type scanner interface {
 }
 
 func scanRequirement(row scanner) (requirements.Requirement, error) {
-	var requirement requirements.Requirement
-	var steps string
+	requirement := requirements.Requirement{CurrentStepIndex: -1}
+	var steps, workflow string
 	var parallel int
 	err := row.Scan(&requirement.ID, &requirement.Title, &requirement.Description, &requirement.Status,
 		&requirement.Priority, &requirement.Position, &requirement.WorkspacePath, &requirement.WorkspaceLabel, &requirement.WorkspaceKind,
@@ -262,13 +268,16 @@ func scanRequirement(row scanner) (requirements.Requirement, error) {
 		&requirement.Mode, &parallel, &steps, &requirement.RefinedAt, &requirement.Progress, &requirement.ProgressNote, &requirement.SessionID,
 		&requirement.TurnID, &requirement.LoopCount, &requirement.LastError,
 		&requirement.Source, &requirement.CreatedAt, &requirement.UpdatedAt, &requirement.StartedAt, &requirement.CompletedAt,
-		&requirement.CommitSHA, &requirement.CommitMessage, &requirement.CommitMode, &requirement.CommitError, &requirement.SubmittedAt)
+		&requirement.CommitSHA, &requirement.CommitMessage, &requirement.CommitMode, &requirement.CommitError, &requirement.SubmittedAt, &workflow)
 	if err != nil {
 		return requirements.Requirement{}, err
 	}
 	requirement.Parallel = parallel != 0
 	if err := json.Unmarshal([]byte(steps), &requirement.Steps); err != nil || requirement.Steps == nil {
 		requirement.Steps = []requirements.Step{}
+	}
+	if err := decodeRequirementWorkflow(workflow, &requirement); err != nil {
+		return requirements.Requirement{}, err
 	}
 	return requirement, nil
 }
@@ -285,7 +294,15 @@ func (store *Store) GetRequirement(ctx context.Context, id string) (requirements
 
 // SaveRequirement 插入或更新需求。
 func (store *Store) SaveRequirement(ctx context.Context, requirement requirements.Requirement) error {
+	return saveRequirement(ctx, store.db, requirement)
+}
+
+func saveRequirement(ctx context.Context, executor statementExecutor, requirement requirements.Requirement) error {
 	steps, err := json.Marshal(requirement.Steps)
+	if err != nil {
+		return err
+	}
+	workflow, err := encodeRequirementWorkflow(requirement)
 	if err != nil {
 		return err
 	}
@@ -293,15 +310,15 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 	if requirement.Parallel {
 		parallel = 1
 	}
-	_, err = store.db.ExecContext(ctx, `
+	_, err = executor.ExecContext(ctx, `
 		INSERT INTO requirements (
 			id, title, description, status, priority, position, workspace_path, workspace_label, workspace_kind,
 			assigned_provider, assigned_harness, assigned_execution, assigned_server_profile_id, assigned_server_label,
 			assigned_account_ref, assigned_model, assigned_effort, assigned_at_ms,
 			mode, parallel, steps_json, refined_at_ms, progress, progress_note, session_id, turn_id,
 			loop_count, last_error, source, created_at_ms, updated_at_ms, started_at_ms, completed_at_ms,
-			commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			commit_sha, commit_message, commit_mode, commit_error, submitted_at_ms, workflow_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title=excluded.title, description=excluded.description, status=excluded.status,
 			priority=excluded.priority, position=excluded.position, workspace_path=excluded.workspace_path,
@@ -317,7 +334,7 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 			loop_count=excluded.loop_count, last_error=excluded.last_error, source=excluded.source,
 			updated_at_ms=excluded.updated_at_ms, started_at_ms=excluded.started_at_ms, completed_at_ms=excluded.completed_at_ms,
 			commit_sha=excluded.commit_sha, commit_message=excluded.commit_message, commit_mode=excluded.commit_mode,
-			commit_error=excluded.commit_error, submitted_at_ms=excluded.submitted_at_ms`,
+			commit_error=excluded.commit_error, submitted_at_ms=excluded.submitted_at_ms, workflow_json=excluded.workflow_json`,
 		requirement.ID, requirement.Title, requirement.Description, requirement.Status, requirement.Priority,
 		requirement.Position, requirement.WorkspacePath, requirement.WorkspaceLabel, requirement.WorkspaceKind,
 		requirement.AssignedProvider, requirement.AssignedHarness, requirement.AssignedExecution,
@@ -327,7 +344,7 @@ func (store *Store) SaveRequirement(ctx context.Context, requirement requirement
 		requirement.RefinedAt, requirement.Progress, requirement.ProgressNote, requirement.SessionID,
 		requirement.TurnID, requirement.LoopCount, requirement.LastError,
 		requirement.Source, requirement.CreatedAt, requirement.UpdatedAt, requirement.StartedAt, requirement.CompletedAt,
-		requirement.CommitSHA, requirement.CommitMessage, requirement.CommitMode, requirement.CommitError, requirement.SubmittedAt)
+		requirement.CommitSHA, requirement.CommitMessage, requirement.CommitMode, requirement.CommitError, requirement.SubmittedAt, string(workflow))
 	return err
 }
 
@@ -345,6 +362,7 @@ func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID string,
 			assigned_account_ref = ?,
 			assigned_model = ?,
 			assigned_effort = ?,
+			workflow_json = json_set(workflow_json, '$.assignedServiceTier', ?),
 			assigned_at_ms = CASE WHEN assigned_at_ms = 0 THEN ? ELSE assigned_at_ms END,
 			status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,
 			progress = CASE WHEN status = 'queued' AND progress < 10 THEN 10 ELSE progress END,
@@ -355,7 +373,7 @@ func (store *Store) AttachWorkSession(ctx context.Context, id, sessionID string,
 		strings.TrimSpace(sessionID),
 		assignment.Provider, assignment.Harness, assignment.Execution,
 		assignment.ServerProfileID, assignment.ServerLabel, assignment.AccountRef,
-		assignment.Model, assignment.Effort, at, at, at, strings.TrimSpace(id))
+		assignment.Model, assignment.Effort, assignment.ServiceTier, at, at, at, strings.TrimSpace(id))
 	if err != nil {
 		return requirements.Requirement{}, err
 	}
@@ -380,9 +398,17 @@ func (store *Store) DeleteRequirement(ctx context.Context, id string) error {
 
 // AppendEvent 追加需求时间线。
 func (store *Store) AppendEvent(ctx context.Context, event requirements.Event) error {
-	_, err := store.db.ExecContext(ctx, `
-		INSERT INTO requirement_events (id, requirement_id, kind, message, at_ms) VALUES (?, ?, ?, ?, ?)`,
-		event.ID, event.RequirementID, event.Kind, event.Message, event.At)
+	return appendEvent(ctx, store.db, event)
+}
+
+func appendEvent(ctx context.Context, executor statementExecutor, event requirements.Event) error {
+	metadata, err := encodeEventMetadata(event)
+	if err != nil {
+		return err
+	}
+	_, err = executor.ExecContext(ctx, `
+		INSERT INTO requirement_events (id, requirement_id, kind, message, at_ms, metadata_json) VALUES (?, ?, ?, ?, ?, ?)`,
+		event.ID, event.RequirementID, event.Kind, event.Message, event.At, string(metadata))
 	return err
 }
 
@@ -392,7 +418,7 @@ func (store *Store) ListEvents(ctx context.Context, requirementID string, limit 
 		limit = 100
 	}
 	rows, err := store.db.QueryContext(ctx, `
-		SELECT id, requirement_id, kind, message, at_ms FROM requirement_events
+		SELECT id, requirement_id, kind, message, at_ms, metadata_json FROM requirement_events
 		WHERE requirement_id = ? ORDER BY at_ms DESC LIMIT ?`, strings.TrimSpace(requirementID), limit)
 	if err != nil {
 		return nil, err
@@ -400,8 +426,12 @@ func (store *Store) ListEvents(ctx context.Context, requirementID string, limit 
 	defer rows.Close()
 	out := []requirements.Event{}
 	for rows.Next() {
-		var event requirements.Event
-		if err := rows.Scan(&event.ID, &event.RequirementID, &event.Kind, &event.Message, &event.At); err != nil {
+		event := requirements.Event{StepIndex: -1}
+		var metadata string
+		if err := rows.Scan(&event.ID, &event.RequirementID, &event.Kind, &event.Message, &event.At, &metadata); err != nil {
+			return nil, err
+		}
+		if err := decodeEventMetadata(metadata, &event); err != nil {
 			return nil, err
 		}
 		out = append(out, event)

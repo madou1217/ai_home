@@ -1,0 +1,102 @@
+package requirements
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// DependencyBlockers returns concrete reasons why a requirement cannot start.
+// Only reviewed/submitted dependencies satisfy the gate.
+func (service *Service) DependencyBlockers(ctx context.Context, item Requirement) ([]string, error) {
+	var blockers []string
+	for _, id := range item.DependsOn {
+		dependency, err := service.store.GetRequirement(ctx, id)
+		if err != nil {
+			blockers = append(blockers, id+": 依赖不可用")
+			continue
+		}
+		if (dependency.Status != StatusDone && dependency.Status != StatusArchived) || dependency.CommitSHA == "" || dependency.ReviewedCommitSHA != dependency.CommitSHA || dependency.ReviewedAt == 0 || dependency.ReviewedRevision != dependency.ExecutionRevision {
+			blockers = append(blockers, dependency.Title+"（"+dependency.Status+"，尚未验收提交）")
+		}
+	}
+	return blockers, nil
+}
+
+func (service *Service) validateDependencies(ctx context.Context, item Requirement) error {
+	seen := map[string]bool{item.ID: true}
+	var visit func(string, map[string]bool) error
+	visit = func(id string, stack map[string]bool) error {
+		if stack[id] {
+			return fmt.Errorf("%w: 依赖不能形成循环", ErrInvalid)
+		}
+		target, err := service.store.GetRequirement(ctx, id)
+		if err != nil {
+			return fmt.Errorf("%w: 依赖 %s 不存在", ErrInvalid, id)
+		}
+		stack[id] = true
+		defer delete(stack, id)
+		for _, parent := range target.DependsOn {
+			if err := visit(parent, stack); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, id := range item.DependsOn {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("%w: 依赖 ID 不能为空", ErrInvalid)
+		}
+		if err := visit(id, seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func normalizeDependencies(ids []string) []string {
+	result := []string{}
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id != "" && !seen[id] {
+			result = append(result, id)
+			seen[id] = true
+		}
+	}
+	return result
+}
+
+// ensureExecutionCapacity is called while holding submitMu, for automatic,
+// manual and resumed work alike. Paused work reserves its workspace but no CPU slot.
+func (service *Service) ensureExecutionCapacity(ctx context.Context, item Requirement, settings SchedulerSettings) error {
+	blockers, err := service.DependencyBlockers(ctx, item)
+	if err != nil {
+		return err
+	}
+	if len(blockers) > 0 {
+		return fmt.Errorf("%w: 前置需求未完成：%s", ErrConflict, strings.Join(blockers, "；"))
+	}
+	all, err := service.store.ListRequirements(ctx)
+	if err != nil {
+		return err
+	}
+	active := 0
+	for _, other := range all {
+		if other.ID == item.ID {
+			continue
+		}
+		running := other.Status == StatusQueued || other.Status == StatusRunning || other.Status == StatusWaiting
+		if running {
+			active++
+		}
+		reservesWorkspace := other.IsActive() || other.Status == StatusCompleted || other.Status == StatusReview
+		if reservesWorkspace && other.WorkspacePath == item.WorkspacePath && (!item.Parallel || !other.Parallel) {
+			return fmt.Errorf("%w: 工作区正在处理「%s」，需先验收或归档", ErrConflict, other.Title)
+		}
+	}
+	if active >= settings.Normalized().MaxParallel {
+		return fmt.Errorf("%w: 全局执行容量已满", ErrConflict)
+	}
+	return nil
+}

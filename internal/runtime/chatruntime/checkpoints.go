@@ -242,18 +242,28 @@ if [ -f "$gitdir/index" ]; then cp -p "$gitdir/index" "$tmp" 2>/dev/null || rm -
 export GIT_INDEX_FILE="$tmp"
 export GIT_AUTHOR_NAME=aih GIT_AUTHOR_EMAIL=aih@localhost GIT_COMMITTER_NAME=aih GIT_COMMITTER_EMAIL=aih@localhost`
 
-func buildCheckpointSnapshotScript(seg, label string) string {
+func buildCheckpointSnapshotScript(seg, label string, reviewBase ...string) string {
+	parent := "parent=$(git rev-parse -q --verify HEAD 2>/dev/null || :)"
+	reuse := ""
+	if len(reviewBase) == 1 {
+		if reviewBase[0] != "" {
+			parent = "parent=" + checkpointShQuote(reviewBase[0]) + "\n[ \"$(git cat-file -t \"$parent\" 2>/dev/null)\" = commit ] || exit 7"
+		}
+		// A previous snapshot with the same content but a different parent
+		// cannot represent the reviewed commit chain.
+		reuse = " && [ \"$(git show -s --format=%P \"$last\")\" = \"$parent\" ]"
+	}
 	refPrefix := checkpointShQuote(checkpointRefRoot + "/" + seg + "/")
 	return checkpointPrelude + fmt.Sprintf(`
 git add -A -- . >/dev/null 2>&1 || exit 5
 tree=$(git write-tree) || exit 6
 last=$(git for-each-ref --sort=-creatordate --count=1 --format='%%(objectname)' %s)
-if [ -n "$last" ] && [ "$(git rev-parse "$last^{tree}" 2>/dev/null)" = "$tree" ]; then echo "AIH_CKPT $last $tree 1"; exit 0; fi
-parent=$(git rev-parse -q --verify HEAD 2>/dev/null)
+%s
+if [ -n "$last" ] && [ "$(git rev-parse "$last^{tree}" 2>/dev/null)" = "$tree" ]%s; then echo "AIH_CKPT $last $tree 1"; exit 0; fi
 commit=$(printf '%%s\n' %s | git commit-tree "$tree" ${parent:+-p "$parent"}) || exit 7
 seq=$(date +%%s)$(od -An -N2 -tu2 /dev/urandom 2>/dev/null | tr -d ' ')
 git update-ref %s"$seq" "$commit" || exit 8
-echo "AIH_CKPT $commit $tree 0"`, refPrefix, checkpointShQuote(label), refPrefix)
+echo "AIH_CKPT $commit $tree 0"`, refPrefix, parent, reuse, checkpointShQuote(label), refPrefix)
 }
 
 func buildCheckpointListScript(seg string) string {
@@ -322,6 +332,19 @@ func (c *WorkspaceCheckpoints) Kind() string {
 
 // Snapshot 拍一张工作区快照，未变动则复用上一检查点，非 git 仓库返回 skipped。
 func (c *WorkspaceCheckpoints) Snapshot(ctx context.Context, sessionID, label string) (*CheckpointSnapshotResult, error) {
+	return c.snapshot(ctx, sessionID, label)
+}
+
+// SnapshotForReview freezes the reviewed tree with its exact comparison commit
+// as parent. The first accepted version uses the current HEAD, including an unborn HEAD.
+func (c *WorkspaceCheckpoints) SnapshotForReview(ctx context.Context, sessionID, label, acceptedBase string) (*CheckpointSnapshotResult, error) {
+	if acceptedBase != "" && !publicationObjectID.MatchString(acceptedBase) {
+		return nil, ErrInvalid("invalid_review_baseline")
+	}
+	return c.snapshot(ctx, sessionID, label, acceptedBase)
+}
+
+func (c *WorkspaceCheckpoints) snapshot(ctx context.Context, sessionID, label string, reviewBase ...string) (*CheckpointSnapshotResult, error) {
 	if c == nil || c.runner == nil {
 		return nil, NewError("workspace_checkpoints_unavailable", http.StatusConflict, nil)
 	}
@@ -333,7 +356,7 @@ func (c *WorkspaceCheckpoints) Snapshot(ctx context.Context, sessionID, label st
 	if trimmedLabel == "" {
 		trimmedLabel = "aih checkpoint"
 	}
-	res, err := c.runner.Run(ctx, buildCheckpointSnapshotScript(seg, trimmedLabel))
+	res, err := c.runner.Run(ctx, buildCheckpointSnapshotScript(seg, trimmedLabel, reviewBase...))
 	if err != nil {
 		return nil, err
 	}

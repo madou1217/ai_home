@@ -22,7 +22,7 @@ func (s *Store) GetConfirmedClipboardKey(ctx context.Context, peer network.NodeI
 			result = network.ClipboardKeyStage{}
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return result, err
 	}

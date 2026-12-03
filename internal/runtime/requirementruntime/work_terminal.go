@@ -32,6 +32,10 @@ func liveTurnFacts(chat ChatSessionPort, sessionID, turnID string) (turnFacts, e
 // Traverse the matching turn's stored timeline newest first. Large turns may
 // place all tool activity before the initial page of assistant messages.
 func recordedTurnFacts(ctx context.Context, inspector SessionInspector, state *chatruntime.Snapshot, turnID string) (turnFacts, error) {
+	return readTurnFacts(ctx, inspector, state, turnID, false)
+}
+
+func readTurnFacts(ctx context.Context, inspector SessionInspector, state *chatruntime.Snapshot, turnID string, stageReport bool) (turnFacts, error) {
 	var facts turnFacts
 	if state == nil || turnID == "" {
 		return facts, fmt.Errorf("缺少原生轮次快照")
@@ -52,8 +56,14 @@ func recordedTurnFacts(ctx context.Context, inspector SessionInspector, state *c
 			}
 			seenTurn = true
 			switch item.Kind {
-			case "message":
-				if !seenAssistant && item.Status == "completed" && str(item.Detail["role"]) == "assistant" {
+			case "message", "plan":
+				final := item.Kind == "message" && str(item.Detail["role"]) == "assistant"
+				if stageReport {
+					// turn/plan/updated uses a synthetic codex-plan:<turn> item.
+					// Only item/completed for a native proposed plan is a report.
+					final = final && str(item.Detail["phase"]) != "commentary" || item.Kind == "plan" && str(item.Detail["state"]) == "proposed" && item.ID != "codex-plan:"+item.TurnID
+				}
+				if !seenAssistant && item.Status == "completed" && final {
 					seenAssistant = true
 					if item.Content != nil {
 						facts.final = *item.Content

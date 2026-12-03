@@ -3,6 +3,7 @@ import SettingSection, { SettingRow } from '@/components/ui/SettingSection';
 import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import ControlPlaneProfileSelect from '@/components/control-plane/ControlPlaneProfileSelect';
 import LargePasteSettingCard from '@/features/chat-runtime/LargePasteSettingCard';
+import AttachmentStorageCard from './AttachmentStorageCard';
 import { useAppearanceSettings } from './use-appearance-settings';
 
 /**
@@ -89,6 +90,7 @@ export default function BasicSettingsSection() {
           }
         />
       </SettingSection>
+      <AttachmentStorageCard />
     </div>
   );
 }

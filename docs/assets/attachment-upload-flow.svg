@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title desc">
+<title id="title">上传中断后如何恢复</title><desc id="desc">校验并记录上传任务，再写入文件。成功则保留；失败或异常退出后检查锁及归属再回收。</desc>
+<rect width="960" height="300" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="39" font-size="22" font-weight="700">上传中断怎么办？</text>
+<g stroke="#8092a9" stroke-width="2" fill="none"><path d="M244 122h38m-8-8 8 8-8 8M496 122h38m-8-8 8 8-8 8M748 122h28v-37h22m-8-8 8 8-8 8M776 122v85H798m-8-8 8 8-8 8"/></g>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="78" width="214" height="88" rx="12"/><rect x="282" y="78" width="214" height="88" rx="12"/><rect x="534" y="78" width="214" height="88" rx="12"/></g>
+<rect x="798" y="48" width="132" height="74" rx="12" fill="#edf8f1" stroke="#8fbea0"/><rect x="798" y="170" width="132" height="74" rx="12" fill="#fff" stroke="#d4deea"/>
+<g font-size="18" font-weight="600"><text x="50" y="111">选择附件</text><text x="302" y="111">记录上传任务</text><text x="554" y="111">保存文件</text><text x="815" y="79" fill="#24633d">成功</text><text x="815" y="200">中断</text></g>
+<g font-size="14" fill="#526175"><text x="50" y="139">图片、文档、视频</text><text x="302" y="139">私有目录与进程锁</text><text x="554" y="139">校验后登记到聊天</text><text x="815" y="102">附件保留</text><text x="815" y="224">安全回收</text><text x="30" y="224">上传失败后可直接重试，不会影响已经上传成功的附件。</text><text x="30" y="252">异常退出：24 小时后尝试清理；正在上传或归属不明的文件保留。</text></g>
+</g></svg>

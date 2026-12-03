@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 )
 
@@ -16,6 +17,9 @@ import (
 func (s *Store) ClipboardMailboxDB(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db.runtime != nil {
+		return nil, wire.ErrBackupRuntimeMailbox
+	}
 	if s.closed || !s.manager {
 		return nil, errors.New("clipboard mailbox requires the live installation owner")
 	}
@@ -23,7 +27,7 @@ func (s *Store) ClipboardMailboxDB(ctx context.Context) (*sql.DB, error) {
 		return s.mailbox, nil
 	}
 	var count int
-	if err := s.db.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM clipboard_peer_keys)+(SELECT count(*) FROM clipboard_key_stages)+(SELECT count(*) FROM clipboard_key_commits)").Scan(&count); err != nil {
+	if err := s.readers.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM clipboard_peer_keys)+(SELECT count(*) FROM clipboard_key_stages)+(SELECT count(*) FROM clipboard_key_commits)").Scan(&count); err != nil {
 		return nil, err
 	}
 	if count != 0 {

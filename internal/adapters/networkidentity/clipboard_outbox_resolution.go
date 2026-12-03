@@ -29,7 +29,7 @@ func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeI
 	if !network.ValidNodeID(issuer) || issuer == local || len(id) != 32 {
 		return st, wire.ErrEnvelope
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return st, err
 	}

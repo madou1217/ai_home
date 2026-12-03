@@ -29,7 +29,7 @@ func clipboardServiceTokenDigest(token string) ([32]byte, error) {
 	defer clear(b)
 	return sha256.Sum256([]byte(token)), nil
 }
-func clipboardServiceTrust(ctx context.Context, tx *sql.Tx, peer network.NodeID, epoch uint64) error {
+func clipboardServiceTrust(ctx context.Context, tx identityTx, peer network.NodeID, epoch uint64) error {
 	r, err := queryTrust(ctx, tx, peer)
 	if err != nil {
 		return err
@@ -65,7 +65,7 @@ func (s *Store) IssueClipboardServiceToken(ctx context.Context, issuer, peer net
 	if !op.Valid() || issuer == "" || issuer == peer {
 		return "", grant, network.ErrClipboardServiceToken
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return "", grant, err
 	}
@@ -135,7 +135,7 @@ func (s *Store) ConsumeClipboardServiceToken(ctx context.Context, issuer, subjec
 	if err != nil {
 		return grant, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return grant, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -151,18 +152,19 @@ func (s *Service) launchStage(ctx context.Context, item Requirement, run StageRu
 	return current, err
 }
 func (s *Service) stagePrompt(ctx context.Context, item Requirement, run StageRun) (string, error) {
+	// A first resume constructs its prompt before the new run is saved. Recovery
+	// may already have it. Build a local view without mutating either history.
+	if run.Instruction != "" && !slices.ContainsFunc(item.StageRuns, func(stored StageRun) bool { return stored.ID == run.ID }) {
+		item.StageRuns = append(slices.Clone(item.StageRuns), run)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "需求 %s，修订 %d，阶段 %s。\n%s\n%s\n", item.ID, item.ExecutionRevision, run.Stage, item.Title, item.Description)
 	for _, step := range item.Steps {
 		fmt.Fprintf(&b, "步骤 %s：%s\n", step.ID, step.Text)
 	}
-	for _, v := range item.Interventions {
-		if v.Status == "pending" {
-			fmt.Fprintf(&b, "用户指导：%s\n", v.Message)
-		}
-	}
-	if run.Instruction != "" {
-		fmt.Fprintf(&b, "用户指导：%s\n", run.Instruction)
+	// Do already includes the same ledger in buildExecutionPrompt.
+	if run.Stage != "do" {
+		writeRevisionGuidance(&b, item)
 	}
 	switch run.Stage {
 	case "plan":

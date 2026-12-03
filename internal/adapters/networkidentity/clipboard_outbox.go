@@ -20,7 +20,7 @@ const outboxIssuerRows = 4096
 const outboxBytes = 64 << 20
 const outboxIssuerBytes = 16 << 20
 
-func outboxVerify(ctx context.Context, tx *sql.Tx, local, issuer network.NodeID, epoch uint64, e wire.Envelope) error {
+func outboxVerify(ctx context.Context, tx identityTx, local, issuer network.NodeID, epoch uint64, e wire.Envelope) error {
 	if e.Header.Sender != local || e.Header.Recipient == issuer || issuer == local || !network.ValidNodeID(issuer) {
 		return network.ErrIdentity
 	}
@@ -64,7 +64,7 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 		return st, wire.ErrEnvelope
 	}
 	digest := sha256.Sum256(raw)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -145,7 +145,7 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 	if !network.ValidNodeID(issuer) || issuer == local {
 		return claim, network.ErrIdentity
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return claim, err
 	}
@@ -229,7 +229,7 @@ func (s *Store) CheckClipboardOutboxClaim(ctx context.Context, c wire.OutboxClai
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 			st = wire.OutboxStatus{}
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return st, err
 	}
@@ -339,6 +339,11 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 func (s *Store) ClipboardOutboxStatus(ctx context.Context, issuer network.NodeID, id string) (st wire.OutboxStatus, err error) {
 	st.Issuer = issuer
 	st.MessageID = id
+	release, err := s.acquireRead()
+	if err != nil {
+		return wire.OutboxStatus{}, err
+	}
+	defer release()
 	err = s.readers.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason)
 	if err != nil {
 		return wire.OutboxStatus{}, err

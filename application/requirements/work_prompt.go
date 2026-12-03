@@ -1,12 +1,14 @@
 package requirements
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// BuildWorkPrompt includes the current revision, preserved evidence and pending
-// corrections. Step identities remain stable across resumed provider turns.
+// BuildWorkPrompt includes the current revision, preserved evidence and applicable
+// user guidance. Step identities remain stable across resumed provider turns.
 func BuildWorkPrompt(item Requirement) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "你是 AI Home 需求管理派发的执行代理，负责完成真实项目工作。\n需求 ID：%s；执行修订：%d。\n\n## 需求\n%s\n\n%s\n\n", item.ID, item.ExecutionRevision, item.Title, item.Description)
@@ -24,10 +26,7 @@ func BuildWorkPrompt(item Requirement) string {
 			fmt.Fprintf(&b, "  阻塞：%s\n", step.BlockedReason)
 		}
 	}
-	b.WriteString("\n## 用户补充与纠偏（按顺序执行，最新指令优先）\n")
-	for _, guidance := range item.Interventions {
-		fmt.Fprintf(&b, "- 修订 %d / %s / %s / 目标 stepIndex=%d：%s\n", guidance.ToRevision, guidance.Type, guidance.Status, guidance.TargetStepIndex, guidance.Message)
-	}
+	writeRevisionGuidance(&b, item)
 	b.WriteString("done 步骤是已有成果，请先核对并保留；纠偏已将需要重做的步骤重置为 pending。不要无理由重写已确认的前半部分。\n")
 	b.WriteString("\n## 实时进度协议\n在开始每个步骤、获得可验证产出、遇到阻塞时，发送一条独立的 assistant 消息，以 AIH_STEP 开头，后面是单行 JSON。例如：\n")
 	b.WriteString("AIH_STEP {\"stepIndex\":0,\"stepStatus\":\"running\",\"currentAction\":\"正在核对服务入口\",\"nextAction\":\"实现持久化\",\"inputSummary\":\"实际读取的文件/约束\"}\n")
@@ -42,4 +41,47 @@ func BuildWorkPrompt(item Requirement) string {
 		b.WriteString("\n计划模式：按固定步骤顺序推进，每步报告真实状态。\n")
 	}
 	return b.String()
+}
+
+// Intervention rows are appended in user-confirmed order. Older persisted rows
+// without revision metadata remain applicable; a future row is never delivered.
+func (g Intervention) appliesToRevision(revision int) bool {
+	return g.FromRevision <= revision && g.ToRevision <= revision
+}
+
+func writeRevisionGuidance(b *strings.Builder, item Requirement) {
+	type entry struct {
+		revision     int
+		createdAt    int64
+		source, text string
+	}
+	var entries []entry
+	for _, g := range item.Interventions {
+		if g.appliesToRevision(item.ExecutionRevision) {
+			source := fmt.Sprintf("id=%s fromRevision=%d toRevision=%d targetStepIndex=%d type=%s status=%s", g.ID, g.FromRevision, g.ToRevision, g.TargetStepIndex, g.Type, g.Status)
+			entries = append(entries, entry{g.ToRevision, g.CreatedAt, source, g.Message})
+		}
+	}
+	for _, r := range item.StageRuns {
+		if r.Revision <= item.ExecutionRevision && strings.TrimSpace(r.Instruction) != "" {
+			source := fmt.Sprintf("type=resume stage=%s runId=%s attempt=%d revision=%d", r.Stage, r.ID, r.Attempt, r.Revision)
+			entries = append(entries, entry{r.Revision, r.CreatedAt, source, r.Instruction})
+		}
+	}
+	if len(entries) == 0 {
+		return
+	}
+	// Revision order captures causality across replan even if wall time ties
+	// or moves backward. Within a revision a correction creates that revision
+	// before any resume. Stable ordering preserves append order on equal times.
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		if n := cmp.Compare(a.revision, b.revision); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.createdAt, b.createdAt)
+	})
+	b.WriteString("\n## 本修订的用户补充与纠偏\n以下指导与需求及既定验收标准一并执行，按修订和创建时间从早到晚列出。同一事项在其适用范围内采用最新指导。\n跨阶段的需求和验收约束持续有效。附有 stage、runId 和 attempt 的恢复补充保留原阶段语境，临时操作及输出格式仅适用于用户指定的阶段。当前阶段继续遵循本阶段契约。\n纠偏记录的 pending 表示等待执行轮次接收，applied 表示已有执行轮次接收。两种状态的指导都适用于本修订。恢复补充的来源只说明用户在哪次运行提交了指导，实际执行情况请核对该轮证据。\n")
+	for _, e := range entries {
+		fmt.Fprintf(b, "- %s createdAt=%d\n  %s\n", e.source, e.createdAt, e.text)
+	}
 }

@@ -21,7 +21,20 @@ func (s *Store) ClipboardCapacity(ctx context.Context) (result wire.CapacitySnap
 			result = wire.CapacitySnapshot{}
 		}
 	}()
-	tx, e := s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	release, e := s.acquireRead()
+	if e != nil {
+		return result, e
+	}
+	defer release()
+	// A canceled sql.Tx may be marked done before its automatic rollback
+	// completes. Closing the pinned connection joins that rollback before
+	// releasing the read guard and allowing Store.Close to close the image.
+	conn, e := s.readers.Conn(ctx)
+	if e != nil {
+		return result, e
+	}
+	defer conn.Close()
+	tx, e := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return result, e
 	}
@@ -74,7 +87,20 @@ func (s *Store) ClipboardIssuerCapacity(ctx context.Context, issuer network.Node
 	if !network.ValidNodeID(issuer) {
 		return result, wire.ErrEnvelope
 	}
-	tx, e := s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	release, e := s.acquireRead()
+	if e != nil {
+		return result, e
+	}
+	defer release()
+	// A canceled sql.Tx may be marked done before its automatic rollback
+	// completes. Closing the pinned connection joins that rollback before
+	// releasing the read guard and allowing Store.Close to close the image.
+	conn, e := s.readers.Conn(ctx)
+	if e != nil {
+		return result, e
+	}
+	defer conn.Close()
+	tx, e := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return result, e
 	}
@@ -109,7 +135,7 @@ func (s *Store) PruneClipboardExpired(ctx context.Context) (result wire.ExpiredP
 			result = wire.ExpiredPruneResult{}
 		}
 	}()
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return result, e
 	}
@@ -160,6 +186,11 @@ func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, 
 	}
 	q += " ORDER BY seq DESC LIMIT ?"
 	args = append(args, wire.OutboxPageSize+1)
+	release, e := s.acquireRead()
+	if e != nil {
+		return page, e
+	}
+	defer release()
 	rows, e := s.readers.QueryContext(ctx, q, args...)
 	if e != nil {
 		return page, e
@@ -203,7 +234,13 @@ func (s *Store) ListClipboardOutboxByMessageID(ctx context.Context, issuer netwo
 			return wire.OutboxPage{}, wire.ErrEnvelope
 		}
 		var n int64
-		if e := s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n); e != nil {
+		release, e := s.acquireRead()
+		if e != nil {
+			return wire.OutboxPage{}, e
+		}
+		e = s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n)
+		release()
+		if e != nil {
 			return wire.OutboxPage{}, e
 		}
 		if n <= 0 {

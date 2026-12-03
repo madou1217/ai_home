@@ -32,7 +32,7 @@ func (s *Store) clipboardInboxLocal(ctx context.Context) (network.NodeID, error)
 	}
 	return network.DeriveNodeID(k.Public().(ed25519.PublicKey))
 }
-func inboxProgress(ctx context.Context, tx *sql.Tx, issuer network.NodeID) (cursor int64, digest []byte, err error) {
+func inboxProgress(ctx context.Context, tx identityTx, issuer network.NodeID) (cursor int64, digest []byte, err error) {
 	err = tx.QueryRowContext(ctx, "SELECT cursor,digest FROM clipboard_inbox_cursors WHERE issuer=?", issuer).Scan(&cursor, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, nil
@@ -59,7 +59,7 @@ func (s *Store) ClipboardInboxProgress(ctx context.Context, issuer network.NodeI
 	if !network.ValidNodeID(issuer) || issuer == local {
 		return p, network.ErrIdentity
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -106,7 +106,7 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 		return receipt, wire.ErrEnvelope
 	}
 	digest := sha256.Sum256(raw)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return receipt, err
 	}
@@ -216,6 +216,11 @@ func (s *Store) GetClipboardInboxEnvelope(ctx context.Context, sender network.No
 	}
 	var raw, digest []byte
 	var expiry int64
+	release, err := s.acquireRead()
+	if err != nil {
+		return result, err
+	}
+	defer release()
 	err = s.readers.QueryRowContext(ctx, "SELECT envelope,digest,expires_at FROM clipboard_inbox_receipts WHERE sender=? AND message_id=? AND envelope IS NOT NULL AND expires_at>?", sender, id, time.Now().Unix()).Scan(&raw, &digest, &expiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, wire.ErrInboxMissing

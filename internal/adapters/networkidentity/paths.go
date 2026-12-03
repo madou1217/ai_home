@@ -91,13 +91,7 @@ func readPathVersions(ctx context.Context, q pathQuery, ids []network.PathID) ([
 		if e = rows.Scan(&id, &raw, &v.Revision); e != nil {
 			return nil, e
 		}
-		if e = json.Unmarshal(raw, &v.Candidate); e != nil {
-			return nil, e
-		}
-		if v.Candidate.ID != id || v.Revision == 0 {
-			return nil, network.ErrPath
-		}
-		if e = v.Candidate.Validate(); e != nil {
+		if e = decodePathVersion(id, raw, &v); e != nil {
 			return nil, e
 		}
 		out = append(out, v)
@@ -110,7 +104,35 @@ func readPathVersions(ctx context.Context, q pathQuery, ids []network.PathID) ([
 	}
 	return out, nil
 }
+
+func decodePathVersion(id network.PathID, raw []byte, v *network.PathVersion) error {
+	if err := json.Unmarshal(raw, &v.Candidate); err != nil {
+		return err
+	}
+	if v.Candidate.ID != id || v.Revision == 0 {
+		return network.ErrPath
+	}
+	return v.Candidate.Validate()
+}
+
+func readPathVersion(ctx context.Context, tx trustQuerier, id network.PathID) (v network.PathVersion, err error) {
+	var raw []byte
+	err = tx.QueryRowContext(ctx, "SELECT c.record,v.revision FROM path_candidates c LEFT JOIN path_versions v ON c.id=v.id WHERE c.id=?", id).Scan(&raw, &v.Revision)
+	if err == sql.ErrNoRows {
+		return v, network.ErrPathMissing
+	}
+	if err != nil {
+		return v, err
+	}
+	err = decodePathVersion(id, raw, &v)
+	return v, err
+}
 func (s *Store) LoadPathVersions(ctx context.Context) ([]network.PathVersion, error) {
+	release, err := s.acquireRead()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return readPathVersions(ctx, s.readers, nil)
 }
 
@@ -119,6 +141,11 @@ func (s *Store) ReadPathVersions(ctx context.Context, ids []network.PathID) ([]n
 	if len(ids) == 0 {
 		return nil, network.ErrPath
 	}
+	release, err := s.acquireRead()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	return readPathVersions(ctx, s.readers, ids)
 }
 func (s *Store) SavePathVersion(ctx context.Context, c network.Candidate) (network.PathVersion, error) {
@@ -130,7 +157,7 @@ func (s *Store) SavePathVersion(ctx context.Context, c network.Candidate) (netwo
 	if e != nil {
 		return zero, e
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return zero, e
 	}
@@ -146,32 +173,32 @@ func (s *Store) SavePathVersion(ctx context.Context, c network.Candidate) (netwo
 	if n != 1 {
 		return zero, network.ErrPath
 	}
-	versions, e := readPathVersions(ctx, tx, []network.PathID{c.ID})
+	version, e := readPathVersion(ctx, tx, c.ID)
 	if e != nil {
 		return zero, e
 	}
-	if versions[0].Candidate != c {
+	if version.Candidate != c {
 		return zero, network.ErrPath
 	}
 	if e = tx.Commit(); e != nil {
 		return zero, e
 	}
-	return versions[0], nil
+	return version, nil
 }
 func (s *Store) DeletePathVersion(ctx context.Context, v network.PathVersion) error {
 	if v.Revision == 0 {
 		return network.ErrPath
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.db.BeginTx(ctx)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	vs, e := readPathVersions(ctx, tx, []network.PathID{v.Candidate.ID})
+	current, e := readPathVersion(ctx, tx, v.Candidate.ID)
 	if e != nil {
 		return e
 	}
-	if vs[0] != v {
+	if current != v {
 		return network.ErrPath
 	}
 	result, e := tx.ExecContext(ctx, "DELETE FROM path_candidates WHERE id=?", v.Candidate.ID)

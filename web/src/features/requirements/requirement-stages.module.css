@@ -30,11 +30,21 @@
 .phase strong, .phase span { display: block; overflow-wrap: anywhere; }
 .phase strong { font-size: 12px; margin-bottom: 5px; }
 .phase span { font-size: 12px; opacity: .75; }
+.phase .phaseIdentity, .phase .phaseConfiguration { opacity: 1; }
+.phaseIdentity { margin-bottom: 9px; }
+.phaseConfiguration { padding-top: 9px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.phase .phaseConfigLabel { font-size: 11px; margin-bottom: 4px; }
+.phase .phaseModel { font-size: 12px; line-height: 1.6; }
+.phaseConfiguration > span { line-height: 1.7; }
 .phase[data-selected='true'] { border-color: #4878e8; background: color-mix(in srgb, #4878e8 7%, transparent); }
-.phase:disabled { cursor: default; opacity: .6; }
+.phase:disabled { cursor: default; }
 .phase:focus-visible { outline: 2px solid #4878e8; outline-offset: 2px; }
 .run { min-width: 0; margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .run h4 { font-size: 15px; }
+.observedSummary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 12px 0; padding: 12px; border-left: 3px solid #4878e8; background: color-mix(in srgb, #4878e8 7%, transparent); overflow-wrap: anywhere; }
+.observedSummary > span, .observedSummary > small { font-size: 12px; line-height: 1.6; }
+.observedSummary > span { opacity: .75; }
+.observedSummary > strong { font-size: 14px; }
 .metadata { margin: 12px 0; font-size: 12px; }
 .metadata > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 5px 0; }
 .metadata dt { opacity: .65; }
@@ -43,6 +53,9 @@
 .result h5 { margin: 14px 0 8px; font-size: 13px; }
 .result pre, .instructions pre { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.7; }
 .result pre { padding: 12px; background: color-mix(in srgb, currentColor 4%, transparent); border-radius: 8px; }
+.result .instructionPreview { max-height: 160px; overflow: hidden; }
+.result .fullInstruction { max-height: 320px; overflow: auto; user-select: text; }
+.fullInstruction:focus-visible { outline: 2px solid #4878e8; outline-offset: 2px; }
 .controls { margin: 12px 0; }
 .evidence { margin-top: 16px; }
 .evidenceColumns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -72,7 +85,9 @@
   .evidenceColumns { grid-template-columns: minmax(0, 1fr); }
   .identity dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
   .identity dl > div:nth-child(3) { grid-column: 1 / -1; }
-  .phaseRail { gap: 5px; }
-  .phase { padding: 8px 6px; }
+  .phaseRail { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .phase { display: grid; grid-template-columns: minmax(85px, .8fr) minmax(0, 1.5fr); gap: 10px; padding: 10px; }
+  .phaseIdentity { margin-bottom: 0; }
+  .phaseConfiguration { padding: 0 0 0 10px; border-top: 0; border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
   .metadata > div { grid-template-columns: 76px minmax(0, 1fr); }
 }

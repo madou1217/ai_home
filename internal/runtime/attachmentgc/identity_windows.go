@@ -24,3 +24,11 @@ func identity(root *os.Root, name string, info os.FileInfo) (string, error) {
 	}
 	return fmt.Sprintf("%d:%d:%d:%d", data.VolumeSerialNumber, data.FileIndexHigh, data.FileIndexLow, data.CreationTime.Nanoseconds()), nil
 }
+
+func removeEmptyDirectory(path string) error {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return syscall.RemoveDirectory(name)
+}

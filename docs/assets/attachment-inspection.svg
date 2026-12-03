@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="252" viewBox="0 0 960 252" role="img" aria-labelledby="title desc">
+<title id="title">附件存储检查：四种分类</title><desc id="desc">已登记附件、受管任务、孤立候选和暂未分类。仅查看，不删除文件。</desc>
+<rect width="960" height="252" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="39" font-size="22" font-weight="700">附件占用：先看清，再处理</text>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="68" width="214" height="114" rx="12"/><rect x="258" y="68" width="214" height="114" rx="12"/><rect x="486" y="68" width="214" height="114" rx="12"/><rect x="714" y="68" width="216" height="114" rx="12"/></g>
+<g font-size="18" font-weight="600"><text x="50" y="102" fill="#24633d">已登记附件</text><text x="278" y="102" fill="#365b87">受管任务</text><text x="506" y="102" fill="#8a5b28">孤立候选</text><text x="734" y="102" fill="#526175">暂未分类</text></g>
+<g font-size="14" fill="#526175"><text x="50" y="133">聊天仍在引用</text><text x="50" y="155">图片、视频与关键帧</text><text x="278" y="133">上传或等待回收</text><text x="278" y="155">由服务管理</text><text x="506" y="133">尚未观察到引用</text><text x="506" y="155">不代表可以删除</text><text x="734" y="133">新文件或覆盖不足</text><text x="734" y="155">保留，等待核查</text></g>
+<text x="30" y="220" font-size="14" fill="#526175">只读检查 · 限定 AIH 聊天附件目录 · 不扫描原生 CLI 历史 · 不执行删除</text>
+</g></svg>

@@ -3,12 +3,18 @@ package networkidentity
 import (
 	"context"
 	"encoding/json"
+
 	"github.com/madou1217/ai_home/core/network"
 )
 
 // ListPeers returns public trust records, never the installation private key.
 func (s *Store) ListPeers(ctx context.Context) ([]network.TrustRecord, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT node_id,record,epoch FROM peer_trust ORDER BY node_id")
+	release, err := s.acquireRead()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	rows, err := s.readers.QueryContext(ctx, "SELECT node_id,record,epoch FROM peer_trust ORDER BY node_id")
 	if err != nil {
 		return nil, err
 	}

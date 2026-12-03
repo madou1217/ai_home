@@ -25,7 +25,7 @@ func (s *Store) RecoverClipboardKeyConflict(ctx context.Context, peer network.No
 	if e != nil || len(rawID) != 16 || hex.EncodeToString(rawID) != id || id == "00000000000000000000000000000000" {
 		return 0, false, ErrClipboardPeerKeyInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return 0, false, err
 	}

@@ -45,11 +45,11 @@ func runTmuxClipboardClient(ctx context.Context, cmd *exec.Cmd, rt commandRuntim
 		}
 		check, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
-		result, err := exec.CommandContext(check, cmd.Path, "-L", socket, "list-clients", "-F", "#{client_pid}|#{session_name}|#{pane_id}|#{pane_dead}").Output()
+		result, err := exec.CommandContext(check, cmd.Path, "-L", socket, "list-clients", "-F", "#{client_pid}|#{session_name}|#{pane_id}|#{pane_dead}|#{pane_in_mode}").Output()
 		if err != nil {
 			return false
 		}
-		expected := strconv.Itoa(pid) + "|" + name + "|" + binding.Pane + "|0"
+		expected := strconv.Itoa(pid) + "|" + name + "|" + binding.Pane + "|0|0"
 		for _, line := range strings.Split(strings.TrimSpace(string(result)), "\n") {
 			if line == expected {
 				return true

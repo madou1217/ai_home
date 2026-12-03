@@ -212,6 +212,28 @@ var lsPlanLabelers = map[string]lsPlanLabeler{
 	"codebuddycn": familyPlanLabel,
 	"workbuddy":   familyPlanLabel,
 	"workbuddycn": familyPlanLabel,
+	"agy":         agyPlanLabel,
+}
+
+// agyPlanLabel 展示 Google AI 套餐；未知档位按 token 转标题，不维护白名单。
+func agyPlanLabel(planType string, _ lsIdentityFacts) string {
+	if label := map[string]string{
+		"ultra": "Ultra", "pro": "Pro", "starter": "Starter",
+	}[planType]; label != "" {
+		return label
+	}
+	return titleCaseLSToken(planType)
+}
+
+func titleCaseLSToken(token string) string {
+	parts := strings.Split(strings.TrimSpace(token), "_")
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		parts[index] = strings.ToUpper(part[:1]) + part[1:]
+	}
+	return strings.Join(parts, " ")
 }
 
 func codexPlanLabel(planType string, _ lsIdentityFacts) string {

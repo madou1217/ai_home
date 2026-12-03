@@ -33,7 +33,7 @@ Final cross-builds passed both before and after syncing the latest `origin/main`
 
 ## CI lint baseline and incremental gate
 
-The PR's first GitHub Actions run reported 828 ESLint errors. Re-running the exact `pnpm run lint` command at the PR base commit `7305f7651e5c17518ef00a2d9b5ee1255ce327ff` reproduced the same 828 errors, confirming they predate this SSH change. The changed `web/src/pages/SshHostsPanel.tsx` passes ESLint independently. The web workflow now applies the same ESLint rules to changed TS/TSX files as a blocking incremental gate; the full `pnpm run lint` command remains available for repository-wide debt cleanup and is not represented as clean.
+The PR's first GitHub Actions run reported 828 ESLint errors. Re-running the exact `pnpm run lint` command at the PR base commit `7305f7651e5c17518ef00a2d9b5ee1255ce327ff` reproduced the same 828 errors, confirming they predate this SSH change. The changed `web/src/pages/SshHostsPanel.tsx` passes ESLint independently. The web workflow now applies the same ESLint rules to changed TS/TSX files as a blocking incremental gate; the full `pnpm run lint` command remains available for repository-wide debt cleanup and is not represented as clean. A subsequent CI install exposed an unrelated floating-version race: `@umijs/max` resolved to 4.7.44 while `@umijs/bundler-webpack@4.7.44` was not yet published. The project intentionally omits lockfiles, so `web/package.json` now pins `@umijs/max` to the already validated 4.7.43 release rather than allowing an incomplete upstream release to break installs.
 
 ## Remaining external prerequisite
 

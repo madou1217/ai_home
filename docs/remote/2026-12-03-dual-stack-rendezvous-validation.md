@@ -49,10 +49,11 @@ Mac mini 到 MacBook 的私网地址不在同一子网，直接 TCP 探测超时
 ## 公网协调器阻塞
 
 - AWS 当前 aih-server 的管理端口 9527/9528 只监听 127.0.0.1；没有 AIH 公网 Rendezvous TCP/UDP 监听。安全组还将 SSH 22 暴露给 `0.0.0.0/0`，建议后续收敛到管理出口 `/32` 或改用受控运维通道；本轮未修改。
-- 通过 AWS IMDS 取得实例与安全组 ID，再使用实例角色的 `DescribeSecurityGroups` 权限完成只读检查。安全组 `sg-015eb6d7f7274f60e` 当前仅允许 TCP 22 入站（`0.0.0.0/0`），没有 TCP/UDP 3478；出站 IPv4 全允许。没有更改安全组、系统防火墙或生产服务。
+- 通过 AWS IMDS 取得实例与安全组 ID，再用实例角色 + Boto3 `DescribeSecurityGroups` 完成只读检查。安全组 `sg-015eb6d7f7274f60e` 当前仅允许 TCP 22 入站（`0.0.0.0/0`），没有 TCP/UDP 3478；出站 IPv4 全允许。
+- 对 TCP+UDP 3478、来源仅限两台设备当前公网 IPv4 `/32` 的 `AuthorizeSecurityGroupIngress(DryRun=True)` 检查返回 `UnauthorizedOperation`；当前 EC2 实例角色没有 `ec2:AuthorizeSecurityGroupIngress` 权限。没有更改安全组、系统防火墙或生产服务。
 - 当前运行的 AWS `aih-server` 来自 `1.0.17-rc.1-linux-arm64-22f290d0` 制品目录，启动参数为 `--host 127.0.0.1`；进程环境没有任何 `AIH_NETWORK_FABRIC_*` 变量，Fabric/P2P 未启用。9527/9528 仅监听 loopback。
 - 此前临时公网监听探针被执行安全检查拒绝；没有绕过限制重试。
-- 下一步需要已有且获准的公网协调器，或明确授权临时协调器端口（建议 TCP+UDP 3478，并将来源限制为两台设备当前公网出口）。端口和来源范围确认前不启动公网监听。
+- 下一步需要已有且获准的公网协调器，或由有权限的 AWS 管理角色明确授权临时协调器端口（建议 TCP+UDP 3478，并将来源限制为两台设备当前公网出口 `/32`）。当前实例角色不能执行安全组变更；授权与规则确认前不启动公网监听。
 
 ## 独立 UDP 探针（不是 AIH 原生 P2P）
 

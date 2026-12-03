@@ -5,8 +5,7 @@ use std::{
     sync::Mutex,
 };
 use tauri::{
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
-    WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -28,6 +27,15 @@ struct WindowState {
 pub struct EditorWindows(Mutex<WindowState>);
 
 fn create_window(app: &AppHandle, label: String, incoming: Option<Incoming>) -> Result<(), String> {
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .cloned()
+        .ok_or("缺少主窗口配置")?;
+    config.label = label.clone();
     if let Some(item) = incoming {
         app.state::<EditorWindows>()
             .0
@@ -36,12 +44,7 @@ fn create_window(app: &AppHandle, label: String, incoming: Option<Incoming>) -> 
             .pending
             .insert(label.clone(), item);
     }
-    match WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
-        .title("AIH Markdown")
-        .inner_size(1160., 820.)
-        .min_inner_size(600., 420.)
-        .build()
-    {
+    match WebviewWindowBuilder::from_config(app, &config).and_then(|builder| builder.build()) {
         Ok(_) => Ok(()),
         Err(e) => {
             app.state::<EditorWindows>()

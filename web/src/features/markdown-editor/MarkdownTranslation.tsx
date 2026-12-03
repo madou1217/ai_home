@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { EnterOutlined, LoadingOutlined, TranslationOutlined } from '@ant-design/icons';
 import type { MarkdownToolServices, MarkdownTranslationModel, TranslationOptions } from './markdown-insert-contract';
 import styles from './MarkdownTools.module.css';
 
@@ -59,21 +60,37 @@ export default function MarkdownTranslation({ services, selection, onInsert }: {
     }
   }
   return <>
-    <label>原文<textarea autoFocus={!source} placeholder="选择文档中的文字，或在这里输入原文" value={source} onChange={(event) => { clear(); setSource(event.target.value); }} /></label>
-    <div className={styles.filters}>
-      <label>目标语言 <select aria-label="目标语言" value={target} onChange={(event) => { clear(); setTarget(event.target.value); }}>
-        {!target && <option value="">读取中…</option>}
-        {languages.map((lang) => <option key={lang.value} value={lang.value}>{lang.label}</option>)}
-      </select></label>
+    <div className={styles.formBody}>
+      <div className={styles.settingsGrid}>
+        <label className={styles.field}>目标语言
+          <select aria-label="目标语言" value={target} onChange={(event) => { clear(); setTarget(event.target.value); }}>
+            {!target && <option value="">读取中…</option>}
+            {languages.map((lang) => <option key={lang.value} value={lang.value}>{lang.label}</option>)}
+          </select>
+        </label>
+        <label className={styles.field}>本次翻译模型
+          <select aria-label="本次翻译模型" value={model ? models.indexOf(model) : -1}
+            onChange={(event) => { clear(); setModel(models[Number(event.target.value)]); }}>
+            <option value={-1}>使用翻译设置</option>
+            {models.map((item, index) => <option key={JSON.stringify([item.provider, item.id])} value={index}>{item.id}{item.provider && ' · ' + item.provider}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className={styles.translationGrid}>
+        <label className={styles.field}>原文
+          <textarea data-md-initial="" aria-label="原文" placeholder="选择文档中的文字，或在这里输入原文" value={source} onChange={(event) => { clear(); setSource(event.target.value); }} />
+        </label>
+        <label className={styles.field}>译文预览
+          <textarea readOnly aria-label="译文预览" aria-busy={busy} value={preview} placeholder={busy ? '正在翻译…' : '译文将在这里显示'} />
+        </label>
+      </div>
+      {error && <p role="alert" className={styles.error}>{error}</p>}
     </div>
-    <label>本次翻译模型 <select aria-label="本次翻译模型" style={{ maxWidth: '100%' }} value={model ? models.indexOf(model) : -1}
-      onChange={(event) => { clear(); setModel(models[Number(event.target.value)]); }}>
-      <option value={-1}>使用翻译设置</option>
-      {models.map((item, index) => <option key={JSON.stringify([item.provider, item.id])} value={index}>{item.id}{item.provider && ' · ' + item.provider}</option>)}
-    </select></label>
-    <button type="button" disabled={!source.trim() || !target || busy} onClick={() => void translate()}>{busy ? '翻译中…' : '翻译'}</button>
-    {(preview || complete) && <label>译文预览<textarea readOnly value={preview} /></label>}
-    {error && <p role="alert" className={styles.error}>{error}</p>}
-    <div className={styles.actions}><button type="button" disabled={!complete} onClick={() => onInsert(preview)}>插入译文</button></div>
+    <footer className={styles.actions}>
+      <button type="button" className={complete ? styles.secondary : styles.primary} disabled={!source.trim() || !target || busy} onClick={() => void translate()}>
+        {busy ? <LoadingOutlined aria-hidden="true" /> : <TranslationOutlined aria-hidden="true" />}{busy ? '翻译中…' : '翻译'}
+      </button>
+      <button type="button" className={complete ? styles.primary : styles.secondary} disabled={!complete} onClick={() => onInsert(preview)}><EnterOutlined aria-hidden="true" />插入译文</button>
+    </footer>
   </>;
 }

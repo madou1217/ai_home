@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { AppstoreOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import { AppstoreOutlined, DesktopOutlined, EnterOutlined, LoadingOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import markdownLauncher, { type MarkdownLauncherApp, type MarkdownLauncherServices } from './markdown-launcher';
+import { MarkdownToolDialog } from './MarkdownTools';
 import styles from './MarkdownTools.module.css';
 
 function errorMessage(error: unknown, fallback: string) {
@@ -9,9 +10,7 @@ function errorMessage(error: unknown, fallback: string) {
   return typeof error === 'string' && error ? error : fallback;
 }
 
-function LauncherDialog({ services, close }: { services: MarkdownLauncherServices; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
+function LauncherDialog({ services, close, trigger }: { services: MarkdownLauncherServices; close: () => void; trigger: HTMLButtonElement | null }) {
   const [query, setQuery] = useState('');
   const [apps, setApps] = useState<MarkdownLauncherApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -22,10 +21,8 @@ function LauncherDialog({ services, close }: { services: MarkdownLauncherService
   const [showing, setShowing] = useState(false);
   const live = useRef(false);
   useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
     live.current = true;
-    return () => { live.current = false; element?.close(); };
+    return () => { live.current = false; };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -40,10 +37,10 @@ function LauncherDialog({ services, close }: { services: MarkdownLauncherService
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [services, query, attempt]);
 
-  async function open(app: MarkdownLauncherApp) {
+  async function open(app: MarkdownLauncherApp, dismiss: () => void) {
     if (opening) return;
     setOpening(app.id); setActionError('');
-    try { await services.open(app.id); if (live.current) close(); }
+    try { await services.open(app.id); if (live.current) dismiss(); }
     catch (error) { if (live.current) setActionError(errorMessage(error, '无法打开 ' + app.name)); }
     finally { if (live.current) setOpening(''); }
   }
@@ -54,25 +51,33 @@ function LauncherDialog({ services, close }: { services: MarkdownLauncherService
     finally { if (live.current) setShowing(false); }
   }
 
-  return <dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} onCancel={close}>
-    <header><h2 id={titleId}>启动器</h2><button type="button" onClick={close}>关闭</button></header>
-    <div className={styles.filters}><input type="search" autoFocus maxLength={256} aria-label="搜索应用" placeholder="搜索应用" value={query}
-      onChange={(event) => setQuery(event.target.value)} /></div>
-    <div className={styles.results} aria-label="应用列表" aria-busy={loading}>
-      {apps.map((app) => <button key={app.id} type="button" className={styles.clip} disabled={Boolean(opening)} onClick={() => void open(app)}>
-        <span className={styles.description}>{app.name}</span><span className={styles.insert}>{opening === app.id ? '打开中…' : '打开'}</span>
-      </button>)}
-      {loading && <p className={styles.status} role="status">正在读取应用…</p>}
-      {!loading && !searchError && !apps.length && <p className={styles.status} role="status">没有找到应用</p>}
-    </div>
-    {searchError && <p className={styles.error} role="alert">{searchError} <button type="button" onClick={() => setAttempt(n => n + 1)}>重试</button></p>}
-    {actionError && <p className={styles.error} role="alert">{actionError}</p>}
-    <div className={styles.actions}><button type="button" disabled={showing} onClick={() => void showDesktop()}>{showing ? '正在调起桌面面板…' : '打开桌面启动器'}</button></div>
-  </dialog>;
+  return <MarkdownToolDialog title="启动器" icon={<AppstoreOutlined aria-hidden="true" />} onDismiss={close} trigger={trigger}>
+    {(dismiss) => <>
+      <div className={styles.filters}><label className={styles.searchInput}><SearchOutlined aria-hidden="true" />
+        <input type="search" data-md-initial="" maxLength={256} aria-label="搜索应用" placeholder="搜索应用" value={query}
+          onChange={(event) => setQuery(event.target.value)} />
+      </label></div>
+      <div className={styles.results} role="group" aria-label="应用列表" aria-busy={loading}>
+        {apps.map((app) => <button key={app.id} type="button" data-md-result="" className={styles.clip} disabled={Boolean(opening)} onClick={() => void open(app, dismiss)}>
+          <span className={styles.resultMark} aria-hidden="true"><AppstoreOutlined aria-hidden="true" /></span>
+          <span className={styles.description}><span>{app.name}</span></span>
+          <span className={styles.insert} aria-label={opening === app.id ? '打开中' : '打开'}>{opening === app.id ? <LoadingOutlined aria-hidden="true" /> : <EnterOutlined aria-hidden="true" />}</span>
+        </button>)}
+        {loading && <p className={styles.status} role="status"><LoadingOutlined aria-hidden="true" />正在读取应用…</p>}
+        {!loading && !searchError && !apps.length && <p className={styles.status} role="status"><SearchOutlined aria-hidden="true" />没有找到应用</p>}
+      </div>
+      {searchError && <p className={styles.error} role="alert">{searchError} <button className={styles.secondary} type="button" onClick={() => setAttempt(n => n + 1)}><ReloadOutlined aria-hidden="true" />重试</button></p>}
+      {actionError && <p className={styles.error} role="alert">{actionError}</p>}
+      <footer className={styles.actions}><button className={styles.secondary} type="button" disabled={showing} onClick={() => void showDesktop()}>
+        {showing ? <LoadingOutlined aria-hidden="true" /> : <DesktopOutlined aria-hidden="true" />}{showing ? '正在调起桌面面板…' : '打开桌面启动器'}
+      </button>{apps.length > 0 && <span className={styles.keyHint}><kbd>↑</kbd><kbd>↓</kbd>选择 <kbd>↵</kbd>打开</span>}</footer>
+    </>}
+  </MarkdownToolDialog>;
 }
 
 export default function MarkdownLauncher({ services = markdownLauncher }: { services?: MarkdownLauncherServices }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open || services !== markdownLauncher) return;
     const scope = resolveActiveTransportTarget().scopeKey;
@@ -80,8 +85,8 @@ export default function MarkdownLauncher({ services = markdownLauncher }: { serv
       if (scope !== resolveActiveTransportTarget().scopeKey) setOpen(false);
     });
   }, [open, services]);
-  return <div className={styles.tools}>
-    <button type="button" onClick={() => setOpen(true)}><AppstoreOutlined /> 启动器</button>
-    {open && <LauncherDialog services={services} close={() => setOpen(false)} />}
+  return <div className={styles.tools} data-md-launcher="">
+    <button type="button" className={styles.tool} ref={trigger} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><AppstoreOutlined aria-hidden="true" className={styles.toolIcon} /><span>启动器</span></button>
+    {open && <LauncherDialog services={services} close={() => setOpen(false)} trigger={trigger.current} />}
   </div>;
 }

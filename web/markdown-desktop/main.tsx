@@ -11,6 +11,11 @@ import './window.css';
 
 Object.assign(self, { MonacoEnvironment: { getWorker: () => new EditorWorker() } });
 const scheme = matchMedia('(prefers-color-scheme: dark)');
+const root = document.documentElement;
+if (desktopMarkdown) {
+  root.dataset.mdPlatform = /Mac/.test(navigator.platform) ? 'macos' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
+}
+root.dataset.theme = scheme.matches ? 'dark' : 'light';
 function Desktop() {
   const [dark, setDark] = useState(scheme.matches);
   useEffect(() => {

@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { Element as HastElement, ElementContent } from 'hast';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import CodeBlock from '@/components/chat/CodeBlock';
 import AuthorizedMarkdownImage from '@/components/chat/AuthorizedMarkdownImage';
@@ -217,7 +218,53 @@ function CodeView({ node }: ExtraProps) {
   </div>;
 }
 
+function tableCells(node: HastElement) {
+  return node.children.filter((item): item is HastElement => item.type === 'element' && (item.tagName === 'td' || item.tagName === 'th'));
+}
+
+function cellText(node: ElementContent): string {
+  if (node.type === 'text') return node.value;
+  return node.type === 'element' ? node.children.map(cellText).join('') : '';
+}
+
+function isTaskNode(node?: ElementContent) {
+  return node?.type === 'element' && Boolean(node.properties['data-task']);
+}
+
 const components: Components = {
+  table({ node, children, ...rest }) {
+    const rows = node?.children.flatMap(section => section.type === 'element' ? section.children.filter(
+      (row): row is HastElement => row.type === 'element' && row.tagName === 'tr'
+    ) : []) || [];
+    const cells = rows.map(tableCells).filter(row => row.length);
+    const first = cells[0] || [];
+    if (first.length < 5) return <table {...rest}>{children}</table>;
+    const header = first[0]?.tagName === 'th' ? first : [];
+    const data = header.length ? cells.slice(1) : cells;
+    const columns = first.map((_, index) => {
+      if (/^(#|ID|序号|编号|No\.?)$/i.test(header[index] ? cellText(header[index]).trim() : '')) return 49;
+      if (data.some(row => row[index]?.children.some(isTaskNode))) return 164;
+      if (data.length && data.every(row => !row[index] || !cellText(row[index]).trim())) return 124;
+      return undefined;
+    });
+    const minWidth = columns.reduce<number>((total, width) => total + (width || 210), 0);
+    return <div className={styles.tableScroll} role="region" aria-label="可横向滚动的 Markdown 表格" tabIndex={0}>
+      <table {...rest} style={{ ...rest.style, minWidth }}><colgroup>{columns.map((width, index) =>
+        <col key={index} style={width ? { width } : undefined} />)}</colgroup>{children}</table>
+    </div>;
+  },
+  td({ node, children, ...rest }) {
+    if (!node?.children.some(isTaskNode)) return <td {...rest}>{children}</td>;
+    const parts = Children.toArray(children);
+    if (parts.length !== node.children.length) return <td {...rest}>{children}</td>;
+    return <td {...rest} className={styles.optionCell}>{parts.map((child, index) => {
+      const next = node.children[index + 1];
+      const pair = isTaskNode(node.children[index]) && next && !isTaskNode(next) && cellText(next).length <= 16;
+      if (pair) return <span key={index} className={styles.optionPair}>{child}{parts[index + 1]}</span>;
+      if (isTaskNode(node.children[index - 1]) && !isTaskNode(node.children[index]) && cellText(node.children[index]).length <= 16) return null;
+      return child;
+    })}</td>;
+  },
   span({ node, children, ...rest }) {
     const props = node?.properties;
     if (!props || props['data-start'] === undefined) return <span {...rest}>{children}</span>;

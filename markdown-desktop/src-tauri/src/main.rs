@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod documents;
+#[cfg(target_os = "macos")]
+mod file_menu;
 mod integrations;
+#[cfg(target_os = "macos")]
+mod titlebar;
 mod windows;
 
 use tauri::RunEvent;
@@ -15,13 +19,25 @@ fn main() {
             )
         })
         .build();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("markdown-titlebar")
+                .js_init_script(include_str!("titlebar.js"))
+                .build(),
+        )
+        .menu(file_menu::build)
+        .on_menu_event(file_menu::select);
+    let app = builder
         .plugin(local_pages)
         .plugin(tauri_plugin_dialog::init())
         .manage(documents::Documents::default())
         .manage(windows::EditorWindows::default())
         .on_window_event(windows::handle_window)
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            titlebar::set_titlebar_regions,
             documents::open_markdown,
             documents::save_markdown,
             documents::save_markdown_as,

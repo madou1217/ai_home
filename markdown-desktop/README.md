@@ -22,8 +22,9 @@ cd markdown-desktop
 
 ## 打开文件
 
-- 在桌面应用内点「打开」，选择 Markdown 文件。用「保存」写回原文件，用「另存为」选择位置或保存副本。
-- 已复制绝对路径时，把路径粘贴到编辑器顶部，按回车，然后在系统对话框确认具体文件。
+- 点侧栏「打开文件」，或按 ⌘O（Windows / Linux 为 Ctrl+O）选择 Markdown 文件。右上角「保存」写回当前文件，「另存为」可以保存副本。
+- 已复制绝对路径时，按 ⌘K（Windows / Linux 为 Ctrl+K），粘贴路径并回车，然后在系统对话框点「打开文件」。也可点侧栏「粘贴路径」。
+- 在「写作」视图点击正文即可编辑，「双栏」同时显示源码与可编辑预览，可拖动分隔线调节比例。右上角可全屏，也可在独立新窗口打开当前文档。
 - 在系统文件管理器中右击 Markdown 文件，选择「打开方式」中的 AIH Markdown。应用声明支持 `.md`、`.markdown`、`.mdown` 和 `.mkd`。安装程序由系统决定何时刷新关联。
 - 从命令行打开时将文件路径作为参数。例如在 macOS 上执行 `open -a "AIH Markdown" "/path/to/文档.md"`，在 Linux 上执行 `aih-markdown "/path/to/文档.md"`，在 Windows 上将完整路径传给 `aih-markdown.exe`。
 

@@ -1,12 +1,15 @@
 [package]
 name = "aih-markdown"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "AIH Markdown desktop editor"
 license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

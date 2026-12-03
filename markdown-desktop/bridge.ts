@@ -6,9 +6,15 @@ export interface DesktopMarkdownDocument {
   content: string;
 }
 
+export type MarkdownFileCommand = 'new' | 'open' | 'path' | 'save' | 'save-as' | 'new-window';
+
 interface NativeRuntime {
   core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
-  event: { listen(event: string, callback: () => void): Promise<() => void> };
+  event: { listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void> };
+  window: { getCurrentWindow(): {
+    isFullscreen(): Promise<boolean>;
+    onResized(callback: () => void): Promise<() => void>;
+  } };
 }
 
 const native = typeof window === 'undefined' ? undefined :
@@ -35,7 +41,16 @@ function createBridge(runtime: NativeRuntime) {
     image: (id: string, relativePath: string) => invoke<string>('markdown_image', { id, relativePath: imagePath(relativePath) }),
     newWindow: (draft?: { name: string; content: string; id?: string; dirty?: boolean }) => invoke<void>('new_markdown_window', { draft }),
     toggleFullscreen: () => invoke<boolean>('toggle_markdown_fullscreen'),
+    async onFullscreenChange(receive: (fullscreen: boolean) => void) {
+      const current = runtime.window.getCurrentWindow();
+      const sync = () => { void current.isFullscreen().then(receive).catch(() => {}); };
+      const stop = await current.onResized(sync);
+      sync();
+      return stop;
+    },
     setDirty: (dirty: boolean) => invoke<void>('markdown_dirty', { dirty }),
+    onFileCommand: (receive: (command: MarkdownFileCommand) => void) =>
+      runtime.event.listen<MarkdownFileCommand>('markdown-file-command', ({ payload }) => receive(payload)),
     async onOpen(receive: (doc: DesktopMarkdownDocument) => void, onError?: (message: string) => void) {
       const consume = async () => {
         try {

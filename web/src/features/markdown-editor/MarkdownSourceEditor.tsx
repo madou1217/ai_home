@@ -9,6 +9,32 @@ import 'monaco-editor/features/folding/register';
 import { readThemeMode, subscribeThemeMode } from '@/services/theme-mode';
 
 loader.config({ monaco });
+// Match the editor paper and sidebar palette in both system appearances.
+const sourceThemes = {
+  light: { paper: '#f8faf6', ink: '#29372f', accent: '#285f49', muted: '#69786f', code: '#805233', active: '#edf3eb', selection: '#c9dfcf' },
+  dark: { paper: '#18221d', ink: '#dce6df', accent: '#acd9bc', muted: '#99aaa0', code: '#e6b694', active: '#222f27', selection: '#385544' },
+};
+function defineSourceThemes() {
+  for (const [mode, color] of Object.entries(sourceThemes)) {
+    monaco.editor.defineTheme('aih-markdown-' + mode, {
+      base: mode === 'dark' ? 'vs-dark' : 'vs', inherit: true,
+      rules: [
+        { token: 'keyword', foreground: color.accent.slice(1), fontStyle: 'bold' },
+        { token: 'keyword.table', foreground: color.muted.slice(1), fontStyle: '' },
+        { token: 'comment', foreground: color.muted.slice(1) },
+        { token: 'variable', foreground: color.code.slice(1) },
+        { token: 'string.link', foreground: color.accent.slice(1) },
+      ],
+      colors: {
+        'editor.background': color.paper, 'editor.foreground': color.ink,
+        'editorGutter.background': color.paper, 'editorLineNumber.foreground': color.muted,
+        'editorLineNumber.activeForeground': color.accent, 'editorCursor.foreground': color.accent,
+        'editor.lineHighlightBackground': color.active, 'editor.selectionBackground': color.selection,
+      },
+    });
+  }
+}
+defineSourceThemes();
 export type SourceEditor = monaco.editor.IStandaloneCodeEditor;
 // Source columns are one-based. A task can be a list item or a marker inside a table cell.
 function taskAt(line: string, column: number) {
@@ -72,8 +98,11 @@ export default function MarkdownSourceEditor(props: Props) {
       }
     });
   };
-  return <Editor height="100%" language="markdown" theme={themeMode === 'dark' ? 'vs-dark' : 'vs'}
+  return <Editor height="100%" language="markdown" theme={'aih-markdown-' + themeMode}
     value={props.content} onChange={(next) => props.change(next ?? '')} onMount={mount}
-    options={{ ariaLabel: 'Markdown 源码编辑器', automaticLayout: true, folding: true, fontSize: 14,
-      minimap: { enabled: false }, padding: { top: 14, bottom: 14 }, scrollBeyondLastLine: false, wordWrap: 'on' }} />;
+    options={{ ariaLabel: 'Markdown 源码编辑器', automaticLayout: true, folding: true,
+      fontFamily: '"SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace', fontSize: 14, lineHeight: 23,
+      lineNumbersMinChars: 3, lineDecorationsWidth: 12, overviewRulerLanes: 0, renderLineHighlight: 'line',
+      scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 },
+      minimap: { enabled: false }, padding: { top: 18, bottom: 18 }, scrollBeyondLastLine: false, wordWrap: 'on' }} />;
 }

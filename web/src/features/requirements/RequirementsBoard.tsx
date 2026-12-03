@@ -535,7 +535,14 @@ export default function RequirementsBoard() {
     else message.info('当前服务中找不到这条需求');
   }, [snapshot]);
   const todoHref = detail && taskBacklink(detail.source, detail.id);
-  function closeDetail() { setDetail(null); setEvents([]); detailRef.current = ''; }
+  function closeDetail() {
+    setDetail(null); setEvents([]); detailRef.current = '';
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('requirement')) {
+      url.searchParams.delete('requirement');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+  }
   useEffect(() => {
     if (!detail?.id) return;
     const id = detail.id;

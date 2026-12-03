@@ -23,6 +23,10 @@ function newestFirst(runs: RequirementStageRun[]): RequirementStageRun[] {
   return [...runs].sort((left, right) => right.revision - left.revision || right.createdAt - left.createdAt || right.attempt - left.attempt);
 }
 
+function requestedTier(value?: string): string {
+  return value === 'fast' ? 'Fast（请求）' : value === 'default' ? '标准模式（请求）' : value || '未配置';
+}
+
 interface Props {
   requirement: Requirement;
   onChanged: (requirement: Requirement) => Promise<void>;
@@ -34,6 +38,8 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
   useEffect(() => { setSelectedId(requirement.activeStageRunId || ''); }, [requirement.id, requirement.activeStageRunId]);
   const ordered = newestFirst(runs);
   const selected = ordered.find((run) => run.id === selectedId) || ordered.find((run) => run.id === requirement.activeStageRunId) || ordered[0];
+  const observed = selected?.observed?.evidenceSource ? selected.observed : undefined;
+  const instructionCharacters = Array.from(selected?.instruction || '');
 
   if (!requirement.workflow) return <section className={styles.legacy}>
     <h3>模型阶段记录</h3>
@@ -45,8 +51,10 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
     <p className={styles.muted}>Plan、Do、Review 分别运行；配置、解析与原生观测独立记录。阶段变化随服务端事件更新。</p>
     <div className={styles.phaseRail}>{REQUIREMENT_STAGES.map((phase) => {
       const latest = ordered.find((run) => run.stage === phase && run.revision === (requirement.executionRevision || 1));
+      const spec = requirement.workflow![phase];
       return <button type="button" key={phase} disabled={!latest} className={styles.phase} data-selected={selected?.id === latest?.id && Boolean(latest)} onClick={() => latest && setSelectedId(latest.id)}>
-        <strong>{STAGE_NAME[phase]}</strong><span>{latest ? STAGE_STATUS[latest.status] || latest.status : '尚未运行'}</span>
+        <span className={styles.phaseIdentity}><strong>{STAGE_NAME[phase]}</strong><span>{latest ? STAGE_STATUS[latest.status] || latest.status : '尚未运行'}</span></span>
+        <span className={styles.phaseConfiguration}><span className={styles.phaseConfigLabel}>配置模型</span><strong className={styles.phaseModel}>{spec.model || '未配置'}</strong><span>Effort：{spec.reasoningEffort || '未配置'}</span><span>服务模式：{requestedTier(spec.serviceTier)}</span></span>
       </button>;
     })}</div>
     <details className={styles.instructions}><summary>当前阶段配置</summary>
@@ -60,27 +68,40 @@ export default function RequirementStageRuns({ requirement, onChanged }: Props) 
     {selected ? <article className={styles.run}>
       <div className={styles.heading}><h4>{STAGE_NAME[selected.stage]}</h4><Space size={6} wrap><Tag color={STAGE_COLOR[selected.status]}>{STAGE_STATUS[selected.status] || selected.status}</Tag><Tag>修订 {selected.revision} · 第 {selected.attempt} 次</Tag>{selected.id !== requirement.activeStageRunId ? <Tag>历史运行</Tag> : null}</Space></div>
       {selected.revision !== (requirement.executionRevision || 1) ? <p className={styles.validation}>这是历史修订的记录，不作为当前修订的阶段完成或验收凭证。</p> : null}
-      <dl className={styles.metadata}>
-        <div><dt>阶段运行</dt><dd>{selected.id}</dd></div>
-        <div><dt>创建 / 更新</dt><dd>{stageTime(selected.createdAt)} / {stageTime(selected.updatedAt)}</dd></div>
-        <div><dt>会话</dt><dd>{selected.sessionId || '尚未创建'}</dd></div>
-        <div><dt>本轮 Turn</dt><dd>{selected.turnId || '尚未记录'}</dd></div>
-        {selected.nativeThreadId ? <div><dt>原生线程</dt><dd>{selected.nativeThreadId}</dd></div> : null}
-        {selected.parentRunId ? <div><dt>前序运行</dt><dd>{selected.parentRunId}</dd></div> : null}
-        {selected.stage === 'review' ? <div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div> : null}
-      </dl>
+      <section className={styles.observedSummary} aria-label="本轮实际模型">
+        <span>本轮实际</span><strong>{observed?.model || '待确认'}</strong>
+        <small>Effort：{observed?.reasoningEffort || '待确认'} · 服务模式：{observed?.serviceTier === 'priority' ? 'priority（Fast 原生档位）' : observed?.serviceTier || '待确认'}</small>
+        {!observed?.model ? <small className={styles.muted}>尚未收到可核实的模型回执，不使用配置值补齐。</small> : null}
+      </section>
+      {selected.blockedReason ? <div role="status" className={styles.error}>{selected.blockedReason}</div> : null}
+      {selected.stage === 'review' ? <dl className={styles.metadata}><div><dt>本次审查 SHA</dt><dd>{selected.candidateSha || '尚未绑定固定候选'}</dd></div></dl> : null}
+      {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag><span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span></div> : null}
       {selected.sessionId ? <Button type="link" size="small" icon={<LinkOutlined />} href={`/ui/work?sessionId=${encodeURIComponent(selected.sessionId)}`}>打开此阶段的 Work 会话</Button> : null}
+      <RequirementStageControls requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} />
       <section className={styles.result} aria-label="阶段实时进度">
         <h5>{selected.id === requirement.activeStageRunId ? '当前动作' : '该次运行最后记录的动作'}</h5><p>{selected.currentAction || '尚未收到此阶段的当前动作'}</p>
         <p className={styles.muted}>最近活动：{selected.lastActivityAt ? stageTime(selected.lastActivityAt) : '尚无原生活动时间'} · 记录更新：{stageTime(selected.updatedAt)}</p>
         <h5>下一步</h5><p>{selected.nextAction || '尚未收到此阶段的下一步安排'}</p>
       </section>
-      {selected.instruction ? <section className={styles.result}><h5>本轮用户补充</h5><pre>{selected.instruction}</pre></section> : null}
-      {selected.blockedReason ? <div role="status" className={styles.error}>{selected.blockedReason}</div> : null}
-      {selected.stage === 'review' && selected.verdict ? <div className={styles.verdict}><Tag color={selected.verdict === 'approve' ? 'green' : 'orange'}>{selected.verdict === 'approve' ? 'AI Review 通过' : 'AI Review 要求修改'}</Tag><span>{selected.verdict === 'approve' ? '最终验收仍需人工核对并批准同一个候选 SHA。' : '保存纠偏指导并重新规划后，再执行和审查新的候选。'}</span></div> : null}
-      <section className={styles.result}><h5>阶段结果</h5>{selected.outputSummary ? <pre>{selected.outputSummary}</pre> : <p className={styles.muted}>尚未收到此阶段的结果摘要。不会使用旧阶段或配置文本代替执行结果。</p>}</section>
-      <RequirementStageControls requirement={requirement} run={selected} onChanged={onChanged} onRefresh={refresh} />
+      {selected.instruction ? <section className={styles.result} aria-label="本轮用户补充"><h5>本轮用户补充</h5>
+        {instructionCharacters.length > 300 ? <>
+          <pre className={styles.instructionPreview}>{instructionCharacters.slice(0, 300).join('')}…</pre>
+          <details className={styles.instructions}><summary>展开完整补充 · {instructionCharacters.length} 字</summary><pre className={styles.fullInstruction} tabIndex={0}>{selected.instruction}</pre></details>
+        </> : <pre>{selected.instruction}</pre>}
+      </section> : null}
       <RequirementStageEvidence run={selected} />
+      <section className={styles.result}><h5>阶段结果</h5>{selected.outputSummary ? <pre>{selected.outputSummary}</pre> : <p className={styles.muted}>尚未收到此阶段的结果摘要。不会使用旧阶段或配置文本代替执行结果。</p>}</section>
+      <details className={styles.instructions}>
+        <summary>运行追溯与会话标识</summary>
+        <dl className={styles.metadata}>
+          <div><dt>阶段运行</dt><dd>{selected.id}</dd></div>
+          <div><dt>创建 / 更新</dt><dd>{stageTime(selected.createdAt)} / {stageTime(selected.updatedAt)}</dd></div>
+          <div><dt>会话</dt><dd>{selected.sessionId || '尚未创建'}</dd></div>
+          <div><dt>本轮 Turn</dt><dd>{selected.turnId || '尚未记录'}</dd></div>
+          {selected.nativeThreadId ? <div><dt>原生线程</dt><dd>{selected.nativeThreadId}</dd></div> : null}
+          {selected.parentRunId ? <div><dt>前序运行</dt><dd>{selected.parentRunId}</dd></div> : null}
+        </dl>
+      </details>
     </article> : <p className={styles.muted}>{loading ? '正在读取阶段记录…' : failure ? '尚无法确认阶段运行记录。' : '已保存阶段配置，尚未启动原生阶段会话。进入排期并通过依赖门禁后，从 Plan 开始推进。'}</p>}
   </section>;
 }

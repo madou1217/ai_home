@@ -44,6 +44,8 @@ aih ssh --clip-tmux user@host -- aih ss --all
 | 图片无法读取 | 确认剪贴板里是图片而不是文件路径或文字；试试 PNG/JPEG |
 | 图片太大 | 单张限制 10 MiB、5000 万像素；聊天每次最多 8 个附件 |
 
+正常退出会清理临时图片。macOS/Linux 异常退出后，超过 24 小时且确认已失效的临时图片目录和连接文件会在后续使用时回收；聊天历史中的附件不会因此删除。
+
 本机 AGY 已由用户确认可用；远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
 
 [技术原理、开发流程与验收记录](../architecture/attachment-runtime.md)

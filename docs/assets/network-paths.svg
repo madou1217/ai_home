@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="570" viewBox="0 0 1000 570" role="img" aria-labelledby="title desc">
+<title id="title">网络路径示意图</title><desc id="desc">对比直连 P2P、中继和 SSH 跳板的真实数据路径。</desc>
+<rect width="1000" height="570" rx="18" fill="#f8fafc"/>
+<text x="500" y="42" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">三种网络路径：看数据实际经过哪里</text>
+<g font-family="Arial,sans-serif">
+<rect x="35" y="75" width="930" height="135" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="65" y="108" font-size="19" font-weight="700" fill="#065f46">1. Direct P2P（真正直连）</text>
+<rect x="95" y="130" width="160" height="52" rx="9" fill="#fff" stroke="#059669"/><text x="175" y="161" text-anchor="middle" font-size="17" fill="#0f172a">设备 A</text>
+<path d="M255 156 H745" stroke="#059669" stroke-width="4" stroke-dasharray="9 5"/><path d="M735 148 L748 156 L735 164" stroke="#059669" stroke-width="3" fill="none"/>
+<rect x="745" y="130" width="160" height="52" rx="9" fill="#fff" stroke="#059669"/><text x="825" y="161" text-anchor="middle" font-size="17" fill="#0f172a">设备 B</text>
+<text x="500" y="143" text-anchor="middle" font-size="13" fill="#047857">数据直接在两台设备之间传输</text>
+<text x="500" y="193" text-anchor="middle" font-size="13" font-weight="700" fill="#047857">协调服务器只交换地址信息，不转发业务数据</text>
+<rect x="35" y="230" width="930" height="135" rx="14" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="65" y="263" font-size="19" font-weight="700" fill="#9a3412">2. Relay（中继转发）</text>
+<rect x="75" y="285" width="150" height="52" rx="9" fill="#fff" stroke="#ea580c"/><text x="150" y="316" text-anchor="middle" font-size="17" fill="#0f172a">设备 A</text>
+<rect x="425" y="285" width="150" height="52" rx="9" fill="#fff" stroke="#ea580c"/><text x="500" y="316" text-anchor="middle" font-size="17" fill="#0f172a">中继服务器</text>
+<rect x="775" y="285" width="150" height="52" rx="9" fill="#fff" stroke="#ea580c"/><text x="850" y="316" text-anchor="middle" font-size="17" fill="#0f172a">设备 B</text>
+<path d="M225 311 H425 M575 311 H775" stroke="#ea580c" stroke-width="4" fill="none"/>
+<path d="M415 303 L428 311 L415 319 M765 303 L778 311 L765 319" stroke="#ea580c" stroke-width="3" fill="none"/>
+<text x="500" y="353" text-anchor="middle" font-size="13" fill="#9a3412">业务数据经过中继；不是直连</text>
+<rect x="35" y="385" width="930" height="135" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="65" y="418" font-size="19" font-weight="700" fill="#1e40af">3. SSH Jump（SSH 跳板）</text>
+<rect x="75" y="440" width="150" height="52" rx="9" fill="#fff" stroke="#2563eb"/><text x="150" y="471" text-anchor="middle" font-size="17" fill="#0f172a">设备 A</text>
+<rect x="425" y="440" width="150" height="52" rx="9" fill="#fff" stroke="#2563eb"/><text x="500" y="471" text-anchor="middle" font-size="17" fill="#0f172a">SSH 跳板</text>
+<rect x="775" y="440" width="150" height="52" rx="9" fill="#fff" stroke="#2563eb"/><text x="850" y="471" text-anchor="middle" font-size="17" fill="#0f172a">设备 B</text>
+<path d="M225 466 H425 M575 466 H775" stroke="#2563eb" stroke-width="4" fill="none"/>
+<path d="M415 458 L428 466 L415 474 M765 458 L778 466 L765 474" stroke="#2563eb" stroke-width="3" fill="none"/>
+<text x="500" y="508" text-anchor="middle" font-size="13" fill="#1d4ed8">SSH 数据经过跳板；应标记为 relay / via-jump</text>
+<text x="500" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#334155">连接成功 ≠ P2P 直连；必须根据数据路径和证据报告状态</text>
+</g>
+</svg>

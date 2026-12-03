@@ -3,7 +3,7 @@
 R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于防止遗漏。未在本轮复验的状态沿用 2026-12-03 V1 历史证据，不代表最新全量回归。
 状态：闭环=限定范围已合并并验收；局部=部分证据；待验=仍需验收；待开发=功能缺失；阻塞=外部条件；复核=证据不足。每轮更新变更项，其他项保留。
 
-来源： [V1 原始记录（固定提交）](https://github.com/madou1217/ai_home/blob/48430d56c657b7a25a43a5b6fb2926e41c3c69b9/docs/architecture/remote-network-master-closure-ledger.md) · [原始需求 R01–R18](requirements-audit-2026-12-03.md)。
+来源： [V1 原始记录（固定提交）](https://github.com/madou1217/ai_home/blob/48430d56c657b7a25a43a5b6fb2926e41c3c69b9/docs/architecture/remote-network-master-closure-ledger.md) · [原始需求 R01–R18](requirements-audit-2026-12-03.md)。 · [12-04 Tailscale Overlay AIH Fabric 双栈验收](./2026-12-04-tailscale-overlay-aihfabric-validation.md)。
 
 ## A — SSH
 
@@ -38,7 +38,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | B10 | R12/R13 | IPv4/IPv6 自动择优及重新探测 | 待开发 | IPv6 优先不硬编码，按 RTT/损失/成功率择优，失败降级 |
 | B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，公网完整 direct→relay→direct 未验 |
 | B12 | R11 | TCP 打洞 | 待验 | 尚未实测；UDP/QUIC 首选，TCP 可行性与需求评估后开发 |
-| B13 | R13 | Tailscale native direct 对照 | 局部 | 其他节点 CurAddr direct 历史证据；Book 当前未入 tailnet，两机对照未验 |
+| B13 | R13 | Tailscale native direct 对照 | 局部 | 12-04 Mac mini M4↔AWS Ubuntu ARM64：AIH Fabric Tailscale adapter 经 tailnet-only Serve 的 IPv4/IPv6 endpoint probe 均 PASS；独立 ping 观察到 IPv4 direct，但未证明每条 AIH stream 的底层路由；未覆盖 MacBook，不计为 AIH 原生 UDP P2P |
 | B14 | R10/R11 | P2P 可观测路径 | 局部 | 既有 mode/confidence/evidence；双端数据证据、路径变更、实际 relay 字节统计尚需统一 |
 
 ## C — Network Fabric
@@ -48,7 +48,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | C01 | R10 | 统一 transport/service/path/policy | 局部 | NodeID+ServiceID、path registry 与版本、策略准入；业务全量迁移 |
 | C02 | R10 | Identity/pair/trust epoch/mTLS | 局部 | 三平台身份持久、多个活跃连接撤销；所有 transport 和 key 生命周期 |
 | C03 | R10/R13 | TCP/LAN/SSH/QUIC adapters | 局部 | 真实局部数据面；LAN 跨物理机及公网 QUIC 路径证明 |
-| C04 | R13 | Overlay/网络插件 | 局部 | Tailscale/WireGuard/Cloudflared 接入；不能默认当 direct |
+| C04 | R13 | Overlay/网络插件 | 局部 | Tailscale adapter 在 Mac mini↔AWS 的 IPv4/IPv6 tailnet-only TCP Serve 路径实测 PASS；反向路径、WireGuard 实际 peer 握手、Cloudflared 数据面和其他平台仍待验；Overlay 不等于 AIH 原生 UDP P2P |
 | C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
 | C07 | R13 | 发现及健康监测/动态选路 | 局部 | LAN multicast、路径选择、健康监测有局部验证；跨设备完整自动发现/切换 |
@@ -155,5 +155,5 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | K01 | R09 | PR12 SSH 合并/CI | 闭环 | 4c5373a6；合并前后 Go/Provider/Web 通过，后续源码版本另验 |
 | K02 | R18 | 前端全仓 ESLint/tsc 技术债 | 待验 | PR12 基线828 errors，增量 gate 通过不等于全量 lint clean；最新错误数需复核 |
 | K03 | R01–R18 | 统一总台账与证据 | 局部 | R01–R18 主线 + 本表完整 98 个历史实施编号；后续持续核对原始计划 |
-| K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 本轮 D11 自有工作树合并后按归属与 clean 检查清理；其余历史未合并/dirty/其他 Agent 工作树不擅动；见本轮记录 |
+| K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 12-04 清理 6 个已合并且 clean 的历史 worktree、2 个失效 worktree 注册和本轮临时测试文件；保留 dirty、未合并及其他 Agent 工作树，不擅自删除 |
 | K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |\n

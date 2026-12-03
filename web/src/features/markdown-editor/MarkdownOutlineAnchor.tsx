@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { CloseOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import type { MarkdownHeading } from './markdown-outline';
+import MarkdownOutlineRail from './MarkdownOutlineRail';
 import styles from './MarkdownOutlineAnchor.module.css';
 
 interface Props {
@@ -10,14 +11,15 @@ interface Props {
 }
 
 export default function MarkdownOutlineAnchor({ headings, current, go }: Props) {
-  const [open, setOpen] = useState(false);
-  const rail = useRef<HTMLDivElement | null>(null);
+  const [phase, setPhase] = useState<'rail' | 'menu' | 'closing'>('rail');
+  const open = phase === 'menu';
   const menu = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef(false);
+  const focusMenu = useRef(false);
   const id = useId();
 
   useLayoutEffect(() => {
-    const list = (open ? menu : rail).current;
+    if (!open) return;
+    const list = menu.current;
     const row = list?.querySelector<HTMLButtonElement>('[aria-current="location"]');
     if (!list || !row) return;
     const top = row.offsetTop;
@@ -25,15 +27,21 @@ export default function MarkdownOutlineAnchor({ headings, current, go }: Props) 
     if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
       list.scrollTop = top - (list.clientHeight - row.offsetHeight) / 2;
     }
-    if (returnFocus.current) {
+    if (focusMenu.current) {
       row.focus({ preventScroll: true });
-      returnFocus.current = false;
+      focusMenu.current = false;
     }
   }, [open, current.line]);
 
+  useEffect(() => {
+    if (phase !== 'closing') return;
+    const timer = window.setTimeout(() => setPhase('rail'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
   function toggle(expand: boolean) {
-    returnFocus.current = true;
-    setOpen(expand);
+    focusMenu.current = expand;
+    setPhase(expand ? 'menu' : 'closing');
   }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const list = event.currentTarget;
@@ -55,21 +63,18 @@ export default function MarkdownOutlineAnchor({ headings, current, go }: Props) 
     onKeyDown={event => {
       if (open && event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); toggle(false); }
     }}>
-    <div className={styles.rail} ref={node => { rail.current = node; if (node) node.inert = open; }}
-      aria-hidden={open} onKeyDown={navigate}>
-      {headings.map(h => <button type="button" key={h.line} title={h.title} aria-label={h.title}
-        aria-expanded={open} aria-controls={id} aria-current={h.line === current.line ? 'location' : undefined}
-        tabIndex={h.line === current.line ? 0 : -1} style={{ '--depth': h.depth } as CSSProperties}
-        onClick={() => { go(h); toggle(true); }}><i aria-hidden="true" /></button>)}
-    </div>
-    <div className={styles.drawer} id={id} aria-hidden={!open} ref={node => { if (node) node.inert = !open; }}>
-      <header><span><UnorderedListOutlined aria-hidden />文档大纲</span>
-        <button type="button" onClick={() => toggle(false)} aria-label="收起大纲" title="收起大纲"><CloseOutlined /></button>
-      </header>
-      <div className={styles.items} ref={menu} onKeyDown={navigate}>
-        {headings.map(h => <button type="button" key={h.line} title={h.title}
-          aria-current={h.line === current.line ? 'location' : undefined} tabIndex={h.line === current.line ? 0 : -1}
-          style={{ '--depth': h.depth } as CSSProperties} onClick={() => go(h)}>{h.title}</button>)}
+    <MarkdownOutlineRail headings={headings} current={current} open={open} menuId={id}
+      pick={heading => { go(heading); toggle(true); }} />
+    <div className={styles.drawerClip}>
+      <div className={styles.drawer} id={id} aria-hidden={!open} ref={node => { if (node) node.inert = !open; }}>
+        <header><span><UnorderedListOutlined aria-hidden />文档大纲</span>
+          <button type="button" onClick={() => toggle(false)} aria-label="收起大纲" title="收起大纲"><CloseOutlined /></button>
+        </header>
+        <div className={styles.items} ref={menu} onKeyDown={navigate}>
+          {phase !== 'rail' && headings.map(h => <button type="button" key={h.line} title={h.title}
+            aria-current={h.line === current.line ? 'location' : undefined} tabIndex={h.line === current.line ? 0 : -1}
+            style={{ '--depth': h.depth } as CSSProperties} onClick={() => go(h)}>{h.title}</button>)}
+        </div>
       </div>
     </div>
   </nav>;

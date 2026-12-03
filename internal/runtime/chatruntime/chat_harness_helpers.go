@@ -382,33 +382,6 @@ func SessionAttachmentTurnInput(session *Session, content string, attachmentPath
 	}, nil
 }
 
-func cleanupPersistedAttachments(paths []string) {
-	seen := make(map[string]struct{}, len(paths))
-	for _, p := range paths {
-		trimmed := strings.TrimSpace(p)
-		if trimmed == "" {
-			continue
-		}
-		if _, dup := seen[trimmed]; dup {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		removePathBestEffort(VideoFramesDir(trimmed), true)
-		removePathBestEffort(trimmed, false)
-	}
-}
-
-func removePathBestEffort(targetPath string, recursive bool) {
-	if strings.TrimSpace(targetPath) == "" {
-		return
-	}
-	if recursive {
-		_ = os.RemoveAll(targetPath)
-	} else {
-		_ = os.Remove(targetPath)
-	}
-}
-
 func sortedMapKeysAny(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {

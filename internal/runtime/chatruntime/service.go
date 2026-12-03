@@ -181,6 +181,7 @@ func NewService(ctx context.Context, opts ServiceOptions) (*Service, error) {
 			Clock:                   opts.Clock,
 			IDFactory:               opts.IDFactory,
 			EnableHistoryCompaction: true,
+			EnableAttachmentCleanup: true,
 		})
 		if err != nil {
 			return nil, err

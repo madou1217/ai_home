@@ -118,3 +118,21 @@ Actual Mac verification: Gemini 0.71.1 reached the composer; lsof observed both 
 Session deduplication verifies exact length and SHA-256 of the current materialized file, checks pathname/handle identity before and after reading, and rejects symbolic links. A mismatch creates a fresh attachment path rather than rewriting the old one. Unix uses non-following/nonblocking file open; other platforms retain ordinary handle opens and identity checks. This is a bounded verification of stored bytes, not a guarantee against subsequent external mutation.
 
 Mac real filesystem probe: same-content reuse; same-size corruption with restored mtime rejected; truncated file rejected; symlink replacement rejected even with the correct bytes; old path not overwritten; symlink target preserved during cleanup. Existing attachment validation/materialization probe passed and Linux/Windows relevant package cross-builds passed.
+
+### Persistent attachment cleanup queue (2026-12-03)
+
+Both canonical Store deletion and the legacy WebUI session DELETE route now use `internal/runtime/attachmentgc`. The previous legacy route unlinked every attachment even if another branch still referenced it. Within the same SQLite immediate transaction, last-reference releases write durable tickets to `chat_runtime_attachment_cleanup` before deleting session metadata. A path index accelerates reference lookup. After commit, cleanup takes another immediate transaction and rechecks live references, including resolved aliases and conservative case-insensitive matches, before touching files. A new reference cancels the ticket. No directory age-based sweep is performed.
+
+Tickets are local-host scoped (hostname plus filesystem identity); a captured parent and regular file identity, size and modification timestamp must still match. Unix checks device/inode and regular-file change time (Darwin also birth time); Windows uses volume/file index and creation time. Root-relative operations and flat, recognized frame artifacts replace recursive sidecar deletion. Unknown entries, symlinks and changed identities block cleanup. Missing files are idempotent success; a filesystem error stays pending for retry. Batch size is 32, with initial startup processing after 10 seconds and 5-minute retry cycles in the default runtime service. Custom Store users may opt in with EnableAttachmentCleanup. Closing Store cancels maintenance.
+
+Read-only operational summary (no paths exposed):
+
+```sql
+SELECT state, last_error, COUNT(*) AS count
+FROM chat_runtime_attachment_cleanup
+GROUP BY state, last_error;
+```
+
+Mac real isolated database, HTTP listener and filesystem acceptance: legacy HTTP DELETE preserved shared images/frames; canonical last-reference deletion removed them; real SIGKILL after commit left a pending ticket; reopening the store recovered it. New references and symlink aliases protected files; replacement, modification, new and unknown sidecar entries blocked deletion; permission denial retained a retry ticket and a later retry succeeded; missing files completed idempotently; other-host and unregistered old files remained untouched. Automatic startup maintenance processed a committed ticket without direct invocation. Existing WebUI/ChatRuntime deletion regressions and Linux/Windows cross-builds passed.
+
+Boundary: this is reliable cleanup of released registered attachments, not a general orphan-file collector. Files left by interruption before attachment registration, older unregistered files, native-provider references outside ChatRuntime, blocked tickets and cross-host DB restore scenarios require separate ownership-aware reconciliation. Filesystem identity checks are conservative observations, not protection against arbitrary concurrent same-user filesystem modification. No Windows/Linux native-device deletion run was performed. See [user diagram](../assets/attachment-cleanup-flow.svg).

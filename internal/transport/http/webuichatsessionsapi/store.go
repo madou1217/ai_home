@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
 )
 
 const (
@@ -360,7 +361,7 @@ func (handler *Handler) deleteCanonicalSession(ctx context.Context, sessionID st
 		return false, nil
 	}
 
-	db, err := appstate.OpenWritable(ctx, dbPath)
+	db, err := appstate.OpenWritableImmediate(ctx, dbPath)
 	if err != nil {
 		return false, err
 	}
@@ -403,30 +404,14 @@ func (handler *Handler) deleteCanonicalSession(ctx context.Context, sessionID st
 		return false, errChatSessionBusy
 	}
 
-	attachmentPaths := make([]string, 0)
-	if sqliteTableExistsTx(ctx, tx, "chat_runtime_attachments") {
-		rows, err := tx.QueryContext(ctx,
-			`SELECT file_path FROM chat_runtime_attachments WHERE session_id = ?`,
-			sessionID,
-		)
-		if err != nil {
+	hasAttachments, err := sqliteTableExistsTx(ctx, tx, "chat_runtime_attachments")
+	if err != nil {
+		return false, err
+	}
+	if hasAttachments {
+		if _, err := attachmentgc.QueueSession(ctx, tx, sessionID); err != nil {
 			return false, err
 		}
-		for rows.Next() {
-			var filePath string
-			if err := rows.Scan(&filePath); err != nil {
-				_ = rows.Close()
-				return false, err
-			}
-			if trimmed := strings.TrimSpace(filePath); trimmed != "" {
-				attachmentPaths = append(attachmentPaths, trimmed)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return false, err
-		}
-		_ = rows.Close()
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_runtime_sessions WHERE session_id = ?`, sessionID); err != nil {
@@ -436,7 +421,15 @@ func (handler *Handler) deleteCanonicalSession(ctx context.Context, sessionID st
 		return false, err
 	}
 
-	cleanupAttachmentsBestEffort(attachmentPaths)
+	if hasAttachments {
+		// A failed attempt leaves a durable ticket for canonical maintenance.
+		if cleanupTx, err := db.BeginTx(ctx, nil); err == nil {
+			if _, err = attachmentgc.Collect(ctx, cleanupTx); err == nil {
+				_ = cleanupTx.Commit()
+			}
+			_ = cleanupTx.Rollback()
+		}
+	}
 	var policy canonicalPolicy
 	if err := json.Unmarshal([]byte(policyJSON), &policy); err == nil {
 		legacyID := strings.TrimSpace(policy.LegacySessionID)
@@ -463,21 +456,6 @@ func (handler *Handler) deleteLegacyFiles(sessionID string) bool {
 	return deletedAny
 }
 
-func cleanupAttachmentsBestEffort(paths []string) {
-	seen := make(map[string]struct{}, len(paths))
-	for _, raw := range paths {
-		if raw == "" {
-			continue
-		}
-		if _, ok := seen[raw]; ok {
-			continue
-		}
-		seen[raw] = struct{}{}
-		_ = os.RemoveAll(raw + ".frames")
-		_ = os.Remove(raw)
-	}
-}
-
 func sqliteTableExists(ctx context.Context, db *sql.DB, name string) bool {
 	var count int
 	if err := db.QueryRowContext(ctx,
@@ -488,14 +466,12 @@ func sqliteTableExists(ctx context.Context, db *sql.DB, name string) bool {
 	return count > 0
 }
 
-func sqliteTableExistsTx(ctx context.Context, tx *sql.Tx, name string) bool {
+func sqliteTableExistsTx(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	var count int
-	if err := tx.QueryRowContext(ctx,
+	err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?`, name,
-	).Scan(&count); err != nil {
-		return false
-	}
-	return count > 0
+	).Scan(&count)
+	return count > 0, err
 }
 
 func writeFileAtomic(target string, data []byte) error {

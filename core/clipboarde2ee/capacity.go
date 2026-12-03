@@ -78,3 +78,17 @@ type ExchangeArchiveResult struct {
 	Moved  int64                 `json:"moved"`
 	Status ExchangeArchiveStatus `json:"status"`
 }
+
+// ConfirmedArchiveStatus is the confirmed subset of the Exchange ledger.
+// Exchange reports the shared quota; there is no independent confirmed quota.
+type ConfirmedArchiveStatus struct {
+	Total      int64                 `json:"total"`
+	Active     int64                 `json:"active"`
+	Archived   int64                 `json:"archived"`
+	Candidates int64                 `json:"candidates"`
+	Exchange   ExchangeArchiveStatus `json:"exchange"`
+}
+type ConfirmedArchiveResult struct {
+	Moved  int64                  `json:"moved"`
+	Status ConfirmedArchiveStatus `json:"status"`
+}

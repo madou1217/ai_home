@@ -66,9 +66,9 @@ func (s *Store) ExchangeArchiveStatus(ctx context.Context) (result wire.Exchange
 	}
 	return result, nil
 }
-func nextExchangeArchivePeer(ctx context.Context, tx identityTx) (peer network.NodeID, used int64, err error) {
+func nextExchangeArchivePeer(ctx context.Context, tx identityTx, candidates string) (peer network.NodeID, used int64, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN typeof(h.node_id)='text' AND length(h.node_id)=71 THEN h.node_id ELSE '' END,
- (SELECT count(*) FROM clipboard_exchange_history a WHERE a.node_id=h.node_id AND a.archived=1) AS used`+exchangeArchiveCandidates+
+ (SELECT count(*) FROM clipboard_exchange_history a WHERE a.node_id=h.node_id AND a.archived=1) AS used`+candidates+
 		` GROUP BY h.node_id HAVING used<? ORDER BY h.node_id LIMIT 1`, exchangeArchivePerPeer).Scan(&peer, &used)
 	return
 }
@@ -81,13 +81,13 @@ func validHistoricalExchangeID(id string) bool {
 	b, err := hex.DecodeString(id)
 	return err == nil && len(b) == 16 && hex.EncodeToString(b) == id
 }
-func archiveOneExchange(ctx context.Context, tx identityTx, peer network.NodeID) (bool, error) {
+func archiveOneExchange(ctx context.Context, tx identityTx, peer network.NodeID, candidates string) (bool, error) {
 	var id string
 	var epoch int64
 	var typed bool
 	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN typeof(h.exchange_id)='text' AND length(h.exchange_id)=32 THEN h.exchange_id ELSE '' END,
  CASE WHEN typeof(h.aborted_epoch)='integer' THEN h.aborted_epoch ELSE -1 END,
- typeof(h.node_id)='text' AND typeof(h.exchange_id)='text' AND typeof(h.aborted_epoch)='integer' AND typeof(h.archived)='integer'`+exchangeArchiveCandidates+
+ typeof(h.node_id)='text' AND typeof(h.exchange_id)='text' AND typeof(h.aborted_epoch)='integer' AND typeof(h.archived)='integer'`+candidates+
 		` AND h.node_id=? ORDER BY h.exchange_id LIMIT 1`, peer).Scan(&id, &epoch, &typed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -101,7 +101,7 @@ func archiveOneExchange(ctx context.Context, tx identityTx, peer network.NodeID)
 	// Update only classification, rechecking durable references and exact epoch.
 	r, err := tx.ExecContext(ctx, `UPDATE clipboard_exchange_history AS h SET archived=1
  WHERE h.node_id=? AND h.exchange_id=? AND h.aborted_epoch=? AND (h.node_id,h.exchange_id) IN
- (SELECT h.node_id,h.exchange_id`+exchangeArchiveCandidates+` AND h.node_id=? AND h.exchange_id=?)`, peer, id, epoch, peer, id)
+ (SELECT h.node_id,h.exchange_id`+candidates+` AND h.node_id=? AND h.exchange_id=?)`, peer, id, epoch, peer, id)
 	if err != nil {
 		return false, err
 	}
@@ -122,6 +122,62 @@ func archiveOneExchange(ctx context.Context, tx identityTx, peer network.NodeID)
 	return true, nil
 }
 
+// archiveExchangeBatch uses a compile-time candidate predicate from the
+// caller, with one shared quota across all classifications. All lookups and
+// mutations remain in the same witnessed transaction.
+func archiveExchangeBatch(ctx context.Context, tx identityTx, before wire.ExchangeArchiveStatus, candidateCount int64, candidates string) (result wire.ExchangeArchiveResult, err error) {
+	if before.Archived > exchangeArchiveTotal || before.ArchivePeakPeer > exchangeArchivePerPeer {
+		return result, ErrClipboardExchangeHistoryFull
+	}
+	if candidateCount < 0 || candidateCount > before.Candidates {
+		return result, wire.ErrBackupWitnessRunning
+	}
+	limit := min(int64(exchangeArchiveBatch), int64(exchangeArchiveTotal)-before.Archived, candidateCount)
+	if candidateCount > 0 && limit == 0 {
+		return result, ErrClipboardExchangeHistoryFull
+	}
+	for result.Moved < limit {
+		peer, used, e := nextExchangeArchivePeer(ctx, tx, candidates)
+		if errors.Is(e, sql.ErrNoRows) {
+			break
+		}
+		if e != nil {
+			return result, e
+		}
+		if !network.ValidNodeID(peer) || used < 0 || used >= exchangeArchivePerPeer {
+			return result, ErrClipboardExchangeArchiveInvalid
+		}
+		start := result.Moved
+		for used < exchangeArchivePerPeer && result.Moved < limit {
+			moved, e := archiveOneExchange(ctx, tx, peer, candidates)
+			if e != nil {
+				return result, e
+			}
+			if !moved {
+				if start == result.Moved {
+					return result, wire.ErrBackupWitnessRunning
+				}
+				break
+			}
+			used++
+			result.Moved++
+		}
+	}
+	if candidateCount > 0 && result.Moved == 0 {
+		return result, ErrClipboardExchangeHistoryFull
+	}
+	result.Status, err = exchangeArchiveSnapshot(ctx, tx)
+	if err != nil {
+		return result, err
+	}
+	if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
+		result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
+		result.Status.Archived > exchangeArchiveTotal || result.Status.ArchivePeakPeer > exchangeArchivePerPeer {
+		return result, wire.ErrBackupWitnessRunning
+	}
+	return result, nil
+}
+
 // ArchiveClipboardExchanges releases logical active capacity, never replay
 // evidence or physical disk space. Requires fresh witnessed offline Store.
 func (s *Store) ArchiveClipboardExchanges(ctx context.Context) (result wire.ExchangeArchiveResult, err error) {
@@ -130,53 +186,8 @@ func (s *Store) ArchiveClipboardExchanges(ctx context.Context) (result wire.Exch
 		if e != nil {
 			return e
 		}
-		if before.Archived > exchangeArchiveTotal || before.ArchivePeakPeer > exchangeArchivePerPeer {
-			return ErrClipboardExchangeHistoryFull
-		}
-		limit := min(int64(exchangeArchiveBatch), int64(exchangeArchiveTotal)-before.Archived, before.Candidates)
-		if before.Candidates > 0 && limit == 0 {
-			return ErrClipboardExchangeHistoryFull
-		}
-		for result.Moved < limit {
-			peer, used, e := nextExchangeArchivePeer(ctx, tx)
-			if errors.Is(e, sql.ErrNoRows) {
-				break
-			}
-			if e != nil {
-				return e
-			}
-			if !network.ValidNodeID(peer) || used < 0 || used >= exchangeArchivePerPeer {
-				return ErrClipboardExchangeArchiveInvalid
-			}
-			start := result.Moved
-			for used < exchangeArchivePerPeer && result.Moved < limit {
-				moved, e := archiveOneExchange(ctx, tx, peer)
-				if e != nil {
-					return e
-				}
-				if !moved {
-					if start == result.Moved {
-						return wire.ErrBackupWitnessRunning
-					}
-					break
-				}
-				used++
-				result.Moved++
-			}
-		}
-		if before.Candidates > 0 && result.Moved == 0 {
-			return ErrClipboardExchangeHistoryFull
-		}
-		result.Status, e = exchangeArchiveSnapshot(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
-			result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
-			result.Status.Archived > exchangeArchiveTotal || result.Status.ArchivePeakPeer > exchangeArchivePerPeer {
-			return wire.ErrBackupWitnessRunning
-		}
-		return nil
+		result, e = archiveExchangeBatch(ctx, tx, before, before.Candidates, exchangeArchiveCandidates)
+		return e
 	})
 	if err != nil {
 		return wire.ExchangeArchiveResult{}, err

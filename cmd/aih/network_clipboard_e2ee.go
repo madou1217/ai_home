@@ -66,6 +66,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   disposition-archive         (offline, at most 256 old approvals)
   exchange-archive-status     (offline, independent witness required)
   exchange-archive            (offline, at most 256 unreferenced history IDs)
+  confirmed-archive-status    (offline, shared Exchange history quota)
+  confirmed-archive           (offline, at most 256 unreferenced confirmed IDs)
   outbox-list <issuer-node-id> [<before-local-sequence>] (offline local operator: any explicitly selected retained issuer)
   resident-disarm <revision>
   resident-approve <revision> <relay|relay-tailnet|sync-watch-path|sync-console-path|send-watch-path> <role-arguments...>
@@ -104,7 +106,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	switch args[0] {
-	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive":
+	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
 	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)

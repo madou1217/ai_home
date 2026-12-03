@@ -95,3 +95,8 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### Exchange History 逻辑归档（实验、离线）
 
 `exchange-archive-status` / `exchange-archive` 使用与收件处置归档相同的独立见证离线事务门禁。原 replay ledger 增加默认0的 archived 分类及活跃部分索引，原PK与 aborted_epoch 永久保留。原有 active cap 4096/peer、65536/安装；archive cap 16384/peer、262144/安装，每批最多256条。排除当前 key/stage/commit/recovery 引用（含可读的旧BLOB ID），保留 confirmed history 和全部重放/abort/recovery 查询语义。只统计活跃容量，不保证磁盘缩小；老版本仍查询全部历史、可能拒绝新交换。旧版本兼容仅指本账本防重放，非全产品降级许可。见[使用指南](../remote/clipboard-e2ee-guide.md#11-安全释放历史交换-id-容量离线实验功能)。
+
+
+#### Confirmed History 共享逻辑归档（实验、离线）
+
+`confirmed-archive-status` / `confirmed-archive` 在同一 Exchange ledger 上做已确认子集投影/归档，无新列、新表、独立配额。全部确认元组必须精确关联非aborted永久ID，原字段类型与协议边界有效；缺失/异常含已归档记录拒绝。确认写入前复核永久ID。候选沿用当前四类引用排除，只修改Exchange archived分类；两端epoch/generation/expiry、旧审批查询和防重放不变。每批最多256，共享归档16384/peer、262144/安装；既有Exchange归档即时可见。参见[使用指南](../remote/clipboard-e2ee-guide.md#12-已确认历史confirmed-history安全归档离线实验功能)。

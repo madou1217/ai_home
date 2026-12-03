@@ -284,3 +284,29 @@ aih network clipboard-e2ee exchange-archive
 `active` 是活跃数（每 peer 4,096、全安装65,536）；`archived` 是归档数（每 peer 16,384、全安装262,144）；`total=active+archived`。 `candidates` 是未被上述当前记录引用的活跃 ID 数，`archivePeakPeer` 是归档最多的 peer 记录数。`moved` 是本次完成的分类数量。满额 peer 不阻塞其他有余量的 peer；仍有候选且有进展可继续执行，全部满额时拒绝，不删除旧 ID。
 
 归档只增加原表的逻辑标记，不搬走、覆盖或删除任何历史交换 ID、aborted_epoch、密钥、confirmed history、信任和恢复记录。历史 abort 重试、恢复及旧信封审批仍使用原账本。旧版本读取全部历史 ID，可能因原容量上限拒绝新交换；本变更不会因旧版本不理解归档标记而放行重放（不代表整体产品允许降级）。不承诺物理缩容、无限历史容量或自动轮换。异常处理沿用第10节：只有确认回滚的业务拒绝才可 clean，SQL/事务/见证结果不确定时保持阻断，不能盲目重试。成功 JSON 只在独立见证关闭成功后输出。
+
+
+### 12. 已确认历史（Confirmed History）安全归档（离线实验功能）
+
+已经完成双端确认的历史交换，包含两端 epoch、generation 和有效期。它不是密钥备份，也不是第二份容量账本。使用第10～11节相同的停机、备份、独立见证配置。
+
+```bash
+aih network clipboard-e2ee confirmed-archive-status
+aih network clipboard-e2ee confirmed-archive
+```
+
+```text
+Confirmed History：原确认元组（不修改）
+                │ 精确匹配永久 Exchange ID
+                ▼
+Exchange History：同一 archived 分类与容量
+                │
+                ├─ 当前 key/stage/commit/recovery 引用 → 保持活跃
+                └─ 已确认且无引用 → 每批最多256条标记归档
+                           ↓
+              原历史审批、代际校验、防重放继续有效
+```
+
+`total/active/archived/candidates` 只统计已确认子集；`exchange` 显示第11节同一个共享容量账本。已有 Exchange 归档自动体现在这里，不用重复迁移。 `moved` 表示本次归档数量；只处理已确认子集，不移动未确认交换。沿用同一归档上限（16,384/peer、262,144/安装）和批次上限，不额外增加配额。
+
+每次先检查全部确认元组（含已归档）与非 aborted 永久 ID 的匹配、SQLite 类型、两端代际和有效期格式。缺失或不一致拒绝，不补造历史。正常完成不修改确认元组和历史审批查询；不重新认证旧信封或恢复旧密钥。已确认历史的逻辑归档不是删数据、物理缩容或长期外部轮换。错误处理及独立见证 clean 后才输出成功，沿用第10节。

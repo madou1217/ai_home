@@ -69,12 +69,12 @@ RTT 每方向 20 个样本：
 | 设备间 IPv4 UDP 直连 | 通过，限本次两台设备和网络 |
 | AIH 自研 Rendezvous | 未通过公网双机验收 |
 | AIH 原生 QUIC P2P | 未通过公网双机验收 |
-| IPv6 双机直连 | 外部网络条件阻塞 |
+| IPv6 双机直连 | 未测试；可选增强，不阻塞闭环 |
 | CGNAT / 对称 NAT / 双重 NAT | 未测试 |
 | Relay 自动回退与恢复直连 | 未测试 |
 | 长时间吞吐与稳定性 | 未测试 |
 
-本次实测记录生成时，AIH 主线 Rendezvous 仍有 IPv4-only socket 和候选地址编码限制。后续独立分支已开始实现双栈协议和可信候选交换；待代码测试通过后，再用同样两台物理设备完成 AIH 原生 QUIC 直连验收。
+本次独立 UDP 探针证明两台设备在当时网络条件下可双向 IPv4 UDP 直连，但不是 AIH 原生链路。后续双栈 Rendezvous 已在独立分支实现，并在 Mac mini M4 与 AWS Linux ARM64 完成自动化测试；AIH 原生公网 IPv4 双机 QUIC 验收仍需真实协调器。公网 IPv6 双机直连由用户确认不强求，不阻塞闭环。
 
 ## 原始日志
 
@@ -89,7 +89,7 @@ RTT 每方向 20 个样本：
 
 日志没有提交公网 IP、认证 token 或设备凭据。此文档只保存必要的脱敏测试结论。
 
-## 后续工程实现：双栈 Rendezvous（代码分支，待验证）
+## 后续工程实现：双栈 Rendezvous（实现与本地验收已完成）
 
 ![AIH 双栈 Rendezvous 与设备直连流程](../assets/network-rendezvous-dual-stack.svg)
 
@@ -113,5 +113,5 @@ AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6=[<IPv6>]:<port>
 
 IPv6 只接受本机实际拥有的非 link-local 地址；不得把 `fe80::/10` 当作公网候选。没有 IPv6 地址时不配置 IPv6 监听。
 
-**当前状态：实现尚未完成构建、自动化测试或双物理机验收。** 本分支新增了 wire/socket/host 配置回归测试，必须等真实编译与测试通过后才能合并。实体 Ubuntu MacBook 当前没有 IPv6 默认路由，因此公网 IPv6 真机验收仍受外部网络条件阻塞；不得未经授权修改其 netplan、路由器 RA 或上游网络。
+**本地自动化验收：通过。** Mac mini M4（Darwin/arm64）通过两个目标 Go 包测试、race 与 vet；AWS Linux ARM64 实际执行交叉编译测试二进制，两个包均 PASS。详见[双栈验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)。公网 IPv6 双机直连为可选项；不修改 Book 的 netplan、路由器 RA 或上游网络。AIH 原生公网 IPv4 双机链路仍待验。
 

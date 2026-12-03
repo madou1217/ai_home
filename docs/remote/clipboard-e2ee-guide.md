@@ -362,3 +362,30 @@ aih network clipboard-e2ee outbox-archive
 归档只改变分类和一次 Revision（保留原 CAS 触发器，Revision 溢出拒绝），不改变原 seq、摘要、有效期、issuer epoch、尝试次数、服务端 cursor 或原因。已有分页锚点继续有效，旧版仍看见所有历史，可能因原容量上限拒绝新发送。accepted 仅表示服务端存储，不等于收件方已收到；expired/retired 不表示未送达，不能自动重发。已归档终态不会重新进入发送队列。
 
 错误处理沿用第10节；仅已知业务拒绝且确认回滚可 clean，SQL/事务/见证不确定保持阻断，成功关闭后才输出 JSON。不承诺无限历史、物理缩容、自动删历史或完整产品降级。
+
+
+### 15. 外部历史元数据副本与恢复（离线实验功能）
+
+先停止所有 Fabric owner，按第10节配置已登记的绝对独立见证路径。使用独立于安装目录和见证目录的、预先创建的私有归档目录与第二份私有副本目录。Unix 目录权限0700、文件0600且无额外ACL；Windows目录需仅当前用户和System、受保护DACL。不同目录不等于不同故障域，实际应使用独立存储并保护其隐私。
+
+```bash
+aih network clipboard-e2ee metadata-export /absolute/private/archive
+aih network clipboard-e2ee metadata-archive-list
+# 将 REV 替换为 list 返回的 revision 字符串
+aih network clipboard-e2ee metadata-archive-verify /absolute/private/archive REV
+aih network clipboard-e2ee metadata-archive-replicate /absolute/private/archive /absolute/private/replica REV
+```
+
+```text
+已关闭源库 + clean独立见证（精确指纹相同）
+             ↓ 固定只读字段，绑定原文件句柄
+私有 metadata-REV.jsonl → SHA-256核验 → 独立见证登记
+             ↓                                │
+历史副本 / 第二存储 ← 原摘要复核 ← 独立历史目录
+```
+
+文件只包含已归档的处置、交换、确认、收件回执、发件终态元数据，不包含私钥、密钥材料、密文、令牌或活跃消息；仍含设备ID、时间、审批及摘要等敏感元数据，请勿公开。返回的 `counts` 顺序即上述五类，`revision` 是见证版本，`checkpointDigest` 是源精确指纹，`digest` 是外部文件SHA-256。每个clean revision最多登记一份内容；目录最多512条、单份最多1GiB，并遵守原见证文件容量。已有记录不覆盖、不自动清除。独立见证目录须与历史文件一起分别妥善保管；仅文件自己的摘要不足以证明登记。
+
+丢失原历史副本时，把有效第二副本复制到新的私有目录，再 verify。即使源DB缺失或不匹配，已登记历史副本也可验证/复制；这**不是恢复源DB、证明最新状态或允许服务启动**。不接受未登记的孤立文件、损坏文件、符号链接或硬链接。中断可能留下未登记或不完整文件；不得盲目覆盖、删除或重试。先 list 再 verify，确认结果；需要时使用新的私有目录。发布不确定或发布后清理失败错误均须按此核对。目录登记使用 SQLite synchronous=EXTRA。Unix 额外同步见证目录（publicationMode=sqlite-extra-unix-directory-sync）；Windows 的目录项断电持久性未获证明（publicationMode=sqlite-extra-windows-directory-sync-unproven）。目录同步失败时发布状态不确定，先 list/verify；不承诺硬件断电原子性。
+
+本功能不改变原永久防重放账本，不替代完整备份/见证恢复；当前不删除原历史、没有跨存储权威去重查询、不释放源库物理空间。长期权威迁移及轮换仍需单独验收。

@@ -60,6 +60,10 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   witness-recover-admission <revision>  (offline cancel only proven pre-write admission)
   witness-recover-runtime <revision>  (offline recover only an independently witnessed runtime checkpoint)
   backup-checkpoint  (offline exact DB fingerprint; retain externally)
+  metadata-export <absolute-private-directory> (historical metadata only, independent witness)
+  metadata-archive-list (independently registered historical copies)
+  metadata-archive-verify <absolute-private-directory> <revision>
+  metadata-archive-replicate <source-directory> <destination-directory> <revision>
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
   disposition-archive-status  (offline, independent witness required)
@@ -112,6 +116,8 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	switch args[0] {
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
+	case "metadata-export", "metadata-archive-list", "metadata-archive-verify", "metadata-archive-replicate":
+		return runClipboardExternalArchive(ctx, args, r)
 	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)
 	}

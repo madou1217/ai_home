@@ -110,3 +110,8 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### Outbox 终态逻辑归档（实验、离线）
 
 `outbox-archive-status` / `outbox-archive` 复用独立见证离线维护门禁。原表新增默认0的archived分类、活跃部分索引及归档终态无密文、空lease、零lease_until和next_attempt的CHECK。仅accepted/expired/retired且字段有效可归档；保留原seq、issuer/message_id、digest、expiry、epoch、attempts、cursor、reason，原Revision触发器不变，每次分类Revision+1，溢出拒绝。所有发送去重/claim/CAS/状态及线上线下分页仍查原表；只有活跃行数容量过滤分类，字节数不变。每批256，归档16384/issuer、262144/安装，满额拒绝。见[使用指南](../remote/clipboard-e2ee-guide.md#14-发件终态outbox安全归档离线实验功能)。
+
+
+#### 外部历史元数据副本与恢复（实验、离线）
+
+`metadata-export` / `metadata-archive-list` / `metadata-archive-verify` / `metadata-archive-replicate`。独立见证和安装双租约；export要求clean且精确源指纹相同，使用已核验原identity文件句柄的只读VFS、固定字段及历史元组校验，前后核对精确镜像。私有JSONL文件先同步与核验，再在原独立见证SQLite目录中登记revision/source digest/file SHA/bytes/五类counts；最多512、每份1GiB，原见证1MiB界限。登记采用专用SQLite EXTRA连接；Unix提交后额外同步见证目录，失败返回发布不确定；Windows的publicationMode明确目录项断电持久性未获证明。不可覆盖、不自动删除。验证和复制只认可独立历史目录记录，能在源DB缺失时恢复历史副本，但不建立源DB freshness、不给启动授权。原账本与去重/防重放/分页不变，无私钥、密钥、密文导出；元数据仍敏感。文件/目录丢失与发布不确定先list/verify，不接受孤立文件。尚无跨存储权威迁移/物理缩容。参见[使用指南](../remote/clipboard-e2ee-guide.md#15-外部历史元数据副本与恢复离线实验功能)。

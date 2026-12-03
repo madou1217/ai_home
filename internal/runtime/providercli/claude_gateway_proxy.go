@@ -18,6 +18,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	accountcore "github.com/madou1217/ai_home/core/accounts"
+	"github.com/madou1217/ai_home/core/usageledger"
 	gatewaycontract "github.com/madou1217/ai_home/internal/contracts/claudegateway"
 )
 
@@ -39,6 +40,7 @@ type claudeGatewayProxy struct {
 	localSecret     string
 	client          *http.Client
 	modelAlias      providerlaunch.ModelAlias
+	agentRunID      string
 }
 
 // runClaudeGateway 用随机本地 Key 隔离真实 Server Key，并让 Server 按模型征召账号。
@@ -61,6 +63,10 @@ func (runner *Runner) runClaudeGateway(
 	if err != nil {
 		return err
 	}
+	runID, err := newAgentRunID()
+	if err != nil {
+		return err
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -73,6 +79,7 @@ func (runner *Runner) runClaudeGateway(
 		localSecret:     localSecret,
 		client:          runner.httpClient,
 		modelAlias:      spec.ModelAlias(),
+		agentRunID:      runID,
 	}
 	environment := applyEnvironment(runner.environ(), spec.Environment())
 	environment = unsetEnvironmentValue(environment, "ANTHROPIC_CUSTOM_HEADERS")
@@ -91,6 +98,7 @@ func (runner *Runner) runClaudeGateway(
 	if alias := spec.ModelAlias(); alias.Enabled() {
 		_, _ = fmt.Fprintf(runner.stderr, "[aih] --model-alias 生效：%s → %s（本次会话，Go Gateway）\n", alias.Source(), alias.Target())
 	}
+	_, _ = fmt.Fprintf(runner.stderr, "[aih] agent run: %s (Canonical usage only)\n", runID)
 	return runner.runWithHTTPProxy(
 		ctx,
 		listener,
@@ -224,6 +232,7 @@ func (proxy *claudeGatewayProxy) forwardNonMessage(
 		return
 	}
 	request.Header.Del("Authorization")
+	request.Header.Del(usageledger.AgentRunHeader)
 	request.Header.Set("x-api-key", proxy.clientKey)
 	request.Header.Del(claudeRelayTokenHeader)
 	request.Header.Del(pinnedAccountHeader)
@@ -250,10 +259,16 @@ func (proxy *claudeGatewayProxy) projectServerAuthorization(
 	header.Del(pinnedAccountHeader)
 	header.Del(claudeRelayTokenHeader)
 	header.Del("X-AIH-Model-Alias")
+	// Discard client-supplied correlation; native OAuth leases do not yet
+	// carry a verified original client identity into usage accounting.
+	header.Del(usageledger.AgentRunHeader)
 	switch decision.transport {
 	case gatewaycontract.TransportNativeOAuth:
 		header.Set(claudeRelayTokenHeader, decision.relayToken)
 	case gatewaycontract.TransportCanonical:
+		if usageledger.ValidAgentRunID(proxy.agentRunID) {
+			header.Set(usageledger.AgentRunHeader, proxy.agentRunID)
+		}
 		header.Set("x-api-key", proxy.clientKey)
 		header.Set(pinnedAccountHeader, decision.accountRef.String())
 	default:

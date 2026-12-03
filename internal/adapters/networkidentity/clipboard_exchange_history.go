@@ -49,7 +49,7 @@ func seedClipboardExchangeHistory(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func clipboardExchangeHistory(ctx context.Context, tx *sql.Tx, peer network.NodeID, id string) (uint64, error) {
+func clipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.NodeID, id string) (uint64, error) {
 	var epoch uint64
 	err := tx.QueryRowContext(ctx, "SELECT aborted_epoch FROM clipboard_exchange_history WHERE node_id=? AND exchange_id=?", peer, id).Scan(&epoch)
 	return epoch, err
@@ -58,7 +58,7 @@ func clipboardExchangeHistory(ctx context.Context, tx *sql.Tx, peer network.Node
 // Reserve once, in the same writer transaction as the new stage or legacy
 // active record. Reject every previous ID, even if its secret was replaced
 // or its trust epoch changed. Capacity exhaustion fails closed.
-func reserveClipboardExchange(ctx context.Context, tx *sql.Tx, peer network.NodeID, id string) error {
+func reserveClipboardExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
 	_, err := clipboardExchangeHistory(ctx, tx, peer, id)
 	if err == nil {
 		return ErrClipboardExchangeReplay
@@ -80,7 +80,7 @@ func reserveClipboardExchange(ctx context.Context, tx *sql.Tx, peer network.Node
 	return err
 }
 
-func checkClipboardExchangeHistory(ctx context.Context, tx *sql.Tx, peer network.NodeID, id string) error {
+func checkClipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
 	epoch, err := clipboardExchangeHistory(ctx, tx, peer, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrClipboardPeerKeyInvalid
@@ -100,7 +100,7 @@ func checkClipboardExchangeHistory(ctx context.Context, tx *sql.Tx, peer network
 // two-endpoint abort may be retried using the same ID and epoch. No active
 // key is changed, no generation is rolled back, and no secret is returned.
 func (s *Store) AbortClipboardKeyStage(ctx context.Context, peer network.NodeID, epoch uint64, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

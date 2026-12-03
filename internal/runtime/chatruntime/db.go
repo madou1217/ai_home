@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/madou1217/ai_home/internal/adapters/businessdb"
-	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/madou1217/ai_home/internal/adapters/businessdb"
+	"github.com/madou1217/ai_home/internal/adapters/sqlitefile"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
 
 	_ "modernc.org/sqlite"
 )
@@ -203,6 +205,9 @@ func (d *Database) initSchemaAndMigrations(ctx context.Context, tx *sql.Tx) erro
 		}
 	}
 	if _, err := tx.ExecContext(ctx, chatRuntimeSchemaSQL); err != nil {
+		return err
+	}
+	if err := attachmentgc.EnsureSchema(ctx, tx); err != nil {
 		return err
 	}
 	if err := migrateWorkspaceModePolicy(ctx, tx); err != nil {

@@ -36,6 +36,11 @@ func (s *Store) ListClipboardInbox(ctx context.Context, after *wire.InboxPositio
 	}
 	query += " ORDER BY sender,message_id LIMIT ?"
 	args = append(args, wire.InboxPageSize+1)
+	release, err := s.acquireRead()
+	if err != nil {
+		return p, err
+	}
+	defer release()
 	rows, err := s.readers.QueryContext(ctx, query, args...)
 	if err != nil {
 		return p, err

@@ -228,16 +228,8 @@ func openWitness(ctx context.Context, root, path string, create bool) (result *w
 	}
 	w.db.SetMaxOpenConns(1)
 	w.db.SetMaxIdleConns(1)
-	var journal string
-	var synchronous int
-	if e = w.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); e != nil {
+	if e = verifyDurableSQLite(ctx, w.db); e != nil {
 		return nil, e
-	}
-	if e = w.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); e != nil {
-		return nil, e
-	}
-	if journal != "delete" || synchronous != 2 {
-		return nil, wire.ErrBackupWitness
 	}
 	if !create {
 		var actual string
@@ -253,6 +245,21 @@ func openWitness(ctx context.Context, root, path string, create bool) (result *w
 		return nil, e
 	}
 	return w, nil
+}
+
+func verifyDurableSQLite(ctx context.Context, q trustQuerier) error {
+	var journal string
+	if err := q.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
+		return err
+	}
+	var synchronous int
+	if err := q.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return err
+	}
+	if journal != "delete" || synchronous != 2 {
+		return wire.ErrBackupWitness
+	}
+	return nil
 }
 
 // Refuse to acknowledge a transaction against a detached witness.
@@ -348,11 +355,12 @@ func (w *witnessOwner) activateEnrollment(ctx context.Context) error {
 	return nil
 }
 
-func (w *witnessOwner) transition(ctx context.Context, state, digest string) error {
+func (w *witnessOwner) transition(ctx context.Context, state, digest string, recoverAdmission bool) error {
 	if e := w.validate(); e != nil {
 		return e
 	}
-	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(digest) {
+	// Admission must leave room for the subsequent clean transition.
+	if w.record.Revision == 1<<63-1 || (state == "running" && w.record.Revision >= 1<<63-2) || !wire.ValidBackupDigest(digest) {
 		return wire.ErrBackupWitness
 	}
 	tx, e := w.db.BeginTx(ctx, nil)
@@ -360,18 +368,28 @@ func (w *witnessOwner) transition(ctx context.Context, state, digest string) err
 		return e
 	}
 	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, "UPDATE witness SET revision=revision+1,state=?,digest=? WHERE id=1 AND binding=? AND revision=? AND state=? AND digest=?", state, digest, w.binding, w.record.Revision, w.record.State, w.record.Digest)
-	if e != nil {
+	if recoverAdmission {
+		if state != "clean" || w.record.State != "running" || digest != w.record.Digest {
+			return wire.ErrBackupWitness
+		}
+		if e = w.consumeAdmissionTx(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if e = w.updateRecordTx(ctx, tx, state, digest); e != nil {
 		return e
 	}
-	n, e := r.RowsAffected()
-	if e != nil {
-		return e
-	}
-	if n != 1 {
-		return wire.ErrBackupWitness
+	if state == "running" {
+		if e = w.prepareAdmissionTx(ctx, tx, digest); e != nil {
+			return e
+		}
 	}
 	if e = tx.Commit(); e != nil {
+		// database/sql may already have rolled back a canceled transaction.
+		// Preserve the cancellation classification, never report a commit.
+		if errors.Is(e, sql.ErrTxDone) && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return e
 	}
 	w.record = wire.BackupWitnessStatus{Revision: w.record.Revision + 1, State: state, Digest: digest}
@@ -381,6 +399,21 @@ func (w *witnessOwner) transition(ctx context.Context, state, digest string) err
 	}
 	// The validated, FULL synchronous clean commit is the publication point.
 	// A later path/lease cleanup failure is not a rollback of that commit.
+	return nil
+}
+
+func (w *witnessOwner) updateRecordTx(ctx context.Context, tx *sql.Tx, state, digest string) error {
+	r, err := tx.ExecContext(ctx, "UPDATE witness SET revision=revision+1,state=?,digest=? WHERE id=1 AND binding=? AND revision=? AND state=? AND digest=?", state, digest, w.binding, w.record.Revision, w.record.State, w.record.Digest)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return wire.ErrBackupWitness
+	}
 	return nil
 }
 
@@ -522,7 +555,7 @@ func WitnessStatus(ctx context.Context, root string) (result wire.BackupWitnessS
 	return w.record, nil
 }
 
-func beginGuardedOpen(ctx context.Context, root string, info os.FileInfo, lease *os.File, required *string) (result *witnessOwner, err error) {
+func prepareGuardedOpen(ctx context.Context, root string, info os.FileInfo, lease *os.File, required *string) (result *witnessOwner, err error) {
 	path, e := readWitnessPolicy(root)
 	if e != nil {
 		return nil, e
@@ -555,7 +588,7 @@ func beginGuardedOpen(ctx context.Context, root string, info os.FileInfo, lease 
 	if snap.Digest != w.record.Digest {
 		return nil, wire.ErrBackupMismatch
 	}
-	if e = w.transition(ctx, "running", snap.Digest); e != nil {
+	if e = w.transition(ctx, "running", snap.Digest, false); e != nil {
 		return nil, e
 	}
 	w.rootInfo = info
@@ -589,5 +622,5 @@ func (w *witnessOwner) checkpointAndFinish(root string, lease *os.File, unchange
 	if unchanged && snap.Digest != w.record.Digest {
 		return wire.ErrBackupWitnessRunning
 	}
-	return w.transition(ctx, "clean", snap.Digest)
+	return w.transition(ctx, "clean", snap.Digest, false)
 }

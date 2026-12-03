@@ -44,7 +44,33 @@ Gemini 直接运行 `aih gemini`，默认使用 AIH Server，无需单独添加 
 aih ssh --clip-tmux user@host -- aih ss --all
 ```
 
-选择原来的 AI 会话，或者在命令末尾加会话名直接进入。等就绪提示再粘贴。切换到另一个 pane（终端分屏）时，图片不会误发到那里。
+选择原来的 AI 会话，或者在命令末尾加会话名直接进入。等就绪提示再粘贴。切换到其他分屏或进入 tmux 复制模式（copy-mode）时，图片不会注入 AI。退出复制模式并切回原分屏后再粘贴。
+
+## 4. 删除聊天会不会丢失其他会话的图片？
+
+![共享附件保留，最后一个会话删除后才清理](../assets/attachment-cleanup-flow.svg)
+
+共享附件保留到最后一个引用它的聊天被删除。确认已无引用、无上传预约且完全为空的受管批次目录也会清理。清理失败会在服务启动后自动重试；发现文件被替换或归属不明确时保留，不会按文件年龄删除聊天历史。
+
+## 5. 上传过程中断怎么办？
+
+![上传先登记，成功后保留；中断后安全回收](../assets/attachment-upload-flow.svg)
+
+上传失败可重新粘贴或选择文件。AIH 会清理已确认失败的上传；异常退出的受管批次在 24 小时后由服务尝试回收，仍在上传或归属不明的文件不会被删。已经上传成功的附件不受影响。
+
+## 6. 怎样检查附件占用和异常？
+
+![附件健康检查的四类存储状态](../assets/attachment-inspection.svg)
+
+打开 **设置 → 基础设置 → 附件存储**，点击「检查附件」。查看占用、待回收任务和异常原因；点击「查看清单」可查看历史孤立文件候选。切换 Server 后重新检查。
+
+![桌面端真实浏览器验收](../assets/attachment-storage-desktop.png)
+
+[移动端验收截图](../assets/attachment-storage-mobile.png)（独立测试数据，非生产统计）。
+
+[完整 WebUI 设置页验收截图](../assets/attachment-storage-full-settings.png)（实际 Server 上传两个附件后的统计，独立测试数据）。
+
+只读检查，不提供删除按钮；候选不等于可删除文件。结果不完整时会明确提醒。管理接口：`GET /v1/management/webui/chat/sessions/storage/attachments`。
 
 ## 粘贴失败怎么办？
 
@@ -52,7 +78,7 @@ aih ssh --clip-tmux user@host -- aih ss --all
 | --- | --- |
 | 远程没有就绪提示 | 确认两端 AIH 都已更新，使用上面的命令；不要直接用普通 ssh |
 | 提示找不到 tmux | 在远端检查 `command -v tmux`；或改用 `--clip-frames` |
-| 提示 `attachment_pane_unavailable` | 切回启动 AI 的原分屏；必要时重新连接 |
+| 提示 `attachment_pane_unavailable` | 退出 tmux 复制模式，切回启动 AI 的原分屏；必要时重新连接 |
 | Gemini 提示认证配置冲突 | 检查项目或系统 Gemini 认证配置；不要覆盖管理员策略 |
 | 图片无法读取 | 确认剪贴板里是图片而不是文件路径或文字；试试 PNG/JPEG |
 | 图片太大 | 单张限制 10 MiB、5000 万像素；聊天每次最多 8 个附件 |

@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/madou1217/ai_home/contracts/chatattachments"
+	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 	"github.com/madou1217/ai_home/internal/runtime/storagepolicy"
 )
@@ -169,30 +170,43 @@ func (s *AttachmentService) Upload(ctx context.Context, sessionID string, upload
 		return nil, err
 	}
 
-	writtenPaths := make([]string, 0, len(normalized))
-	dbInputs := make([]AttachmentInput, 0, len(normalized))
-	rollback := func() {
-		for _, p := range writtenPaths {
-			_ = os.Remove(p)
-			if GuessVideoMimeType(p) != "" {
-				_ = os.RemoveAll(VideoFramesDir(p))
-			}
-		}
+	batch, err := attachmentgc.NewUploadBatch(rootDir, session.SessionID)
+	if err != nil {
+		return nil, err
 	}
-
+	committed := false
+	defer func() {
+		if committed {
+			batch.Committed()
+			batch.Close()
+		} else {
+			s.store.Store().abortAttachmentUpload(batch)
+		}
+	}()
+	paths := make([]string, 0, len(normalized))
 	for _, item := range normalized {
-		targetPath := buildUniqueAttachmentPath(rootDir, item.Kind, item.Name)
+		targetPath := buildUniqueAttachmentPath(batch.Path(), item.Kind, item.Name)
 		if item.Kind == attachmentKindImage && GuessImageMimeType(targetPath) != item.MimeType {
 			targetPath += "." + item.imageExtension
 		}
-		if err := attachmentruntime.WriteAtomic(targetPath, item.Buffer); err != nil {
-			rollback()
+		paths = append(paths, targetPath)
+	}
+	if err := s.store.Store().reserveAttachmentUpload(ctx, batch, session.SessionID, paths); err != nil {
+		return nil, err
+	}
+	dbInputs := make([]AttachmentInput, 0, len(normalized))
+	for i, item := range normalized {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		writtenPaths = append(writtenPaths, targetPath)
+		targetPath := paths[i]
+		if err := attachmentruntime.WriteAtomic(targetPath, item.Buffer); err != nil {
+			return nil, err
+		}
 		if item.Kind == attachmentKindVideo && s.videoPreprocessor != nil {
 			_ = s.videoPreprocessor(ctx, targetPath)
 		}
+
 		mimeType := GuessImageMimeType(targetPath)
 		if mimeType == "" {
 			mimeType = GuessVideoMimeType(targetPath)
@@ -207,11 +221,11 @@ func (s *AttachmentService) Upload(ctx context.Context, sessionID string, upload
 		})
 	}
 
-	created, err := s.store.CreateAttachments(ctx, session.SessionID, dbInputs)
+	created, err := s.store.Store().Attachments.createMany(ctx, session.SessionID, dbInputs, batch)
 	if err != nil {
-		rollback()
 		return nil, err
 	}
+	committed = true
 	return created, nil
 }
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	app "github.com/madou1217/ai_home/application/clipboarde2ee"
-	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	ec "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
 	"io"
 	"net"
@@ -19,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/clipboardmailbox"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
@@ -56,6 +56,9 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   capacity-status
   witness-init <absolute-independent-private-directory> <trusted-sha256>
   witness-status
+  witness-recovery-inspect  (offline running witness comparison; never approves startup)
+  witness-recover-admission <revision>  (offline cancel only proven pre-write admission)
+  witness-recover-runtime <revision>  (offline recover only an independently witnessed runtime checkpoint)
   backup-checkpoint  (offline exact DB fingerprint; retain externally)
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
@@ -96,7 +99,8 @@ Resident roles emit local certificate status; a changed CA requires explicit res
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
-	if args[0] == "witness-init" || args[0] == "witness-status" {
+	switch args[0] {
+	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)
 	}
 	if args[0] == "backup-checkpoint" || args[0] == "backup-verify" {
@@ -426,6 +430,9 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	if err != nil {
 		return err
 	}
+	if enabled, _ := r.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS"); enabled == "1" && operation == "relay" {
+		return wire.ErrBackupRuntimeMailbox
+	}
 	s, err := openNetworkStore(ctx, filepath.Join(home, "network-fabric"), r)
 	if err != nil {
 		return err
@@ -433,6 +440,9 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	m, err := nf.New(ctx, s)
 	if err != nil {
 		return errors.Join(err, s.AbortOpen())
+	}
+	if err = s.ActivateRuntimeWitness(ctx); err != nil {
+		return errors.Join(err, m.Close(), s.AbortOpen())
 	}
 	defer func() {
 		if e := m.Close(); e != nil {

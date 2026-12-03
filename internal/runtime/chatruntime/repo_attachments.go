@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+
+	"github.com/madou1217/ai_home/internal/runtime/attachmentgc"
 )
 
 // AttachmentInput 描述待记录到数据库的附件文件元信息。
@@ -25,6 +27,10 @@ func newAttachmentRepository(db *Database, sessions *SessionRepository, idFactor
 }
 
 func (r *AttachmentRepository) CreateMany(ctx context.Context, sessionID string, inputs []AttachmentInput) ([]Attachment, error) {
+	return r.createMany(ctx, sessionID, inputs, nil)
+}
+
+func (r *AttachmentRepository) createMany(ctx context.Context, sessionID string, inputs []AttachmentInput, batch *attachmentgc.UploadBatch) ([]Attachment, error) {
 	if len(inputs) == 0 {
 		return nil, ErrInvalid("chat_attachments_required")
 	}
@@ -67,6 +73,13 @@ func (r *AttachmentRepository) CreateMany(ctx context.Context, sessionID string,
 			`, normalized[i].AttachmentID, session.SessionID, normalized[i].FilePath, normalized[i].Name, normalized[i].MimeType, normalized[i].CreatedAt); err != nil {
 				return err
 			}
+		}
+		if batch != nil {
+			paths := make([]string, 0, len(normalized))
+			for _, a := range normalized {
+				paths = append(paths, a.FilePath)
+			}
+			return attachmentgc.CompleteUpload(ctx, tx, batch, session.SessionID, paths)
 		}
 		return nil
 	})

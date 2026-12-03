@@ -127,12 +127,12 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 2. 把 AIH Rendezvous 的 IPv4-only 实现升级为双栈候选协议，并保留版本兼容。
 3. 修复 Fake-IP DNS/数值地址路径识别，候选绑定真实 socket 和设备身份。
 4. 完成真实 Mac mini↔MacBook AIH 原生 IPv4 UDP/QUIC 打洞；协调器只交换候选，不转发业务数据。
-5. 公网 IPv6 双机直连作为可选增强；Book 无公网 IPv6 路由时不修改用户网络、不阻塞闭环。双栈本地实现与回归测试仍保留。
+5. 公网 IPv6 双机直连为可选增强，不阻塞闭环；Book 无默认路由时不修改用户网络。保留本地双栈实现和回归验证。
 6. 覆盖不同 NAT、防火墙、CGNAT、双重 NAT；证明哪些环境可直连，哪些必须 Relay。
 7. 完成 direct→Relay→direct 的自动切换，路径证据、数据完整性和任务幂等必须保持。
 8. 让 RemoteFS、RemoteExec、PTY、Proxy、Clipboard 使用同一受控路径管理。
 
-**阶段退出条件：** AIH 原生 IPv4 直连或明确的 Relay 回退路径均有真实双机证据；双向 QUIC 数据经过认证；故障后可恢复；不会把中继冒充直连。公网 IPv6 双机直连为可选项，不阻塞阶段退出。
+**阶段退出条件：** 原生 IPv4 P2P 与 Relay 路径有真实设备证据；双向 QUIC 数据经过认证；故障后可恢复；不会把中继冒充直连。公网 IPv6 双机直连为可选增强，不阻塞阶段退出。
 
 ### 阶段 3：跨平台和多 Harness 完整接入
 

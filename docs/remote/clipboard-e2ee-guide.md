@@ -136,3 +136,65 @@ aih network clipboard-e2ee witness-status
 | disabled / 查询失败 | 未登记或保护不可用；不要启动受保护安装 |
 
 正常退出后会更新见证；旧数据库或缺失见证会拒绝启动。若初始化失败，仅在数据库字节完全未变时恢复 clean；如已发生部分迁移，保持 running，停止并联系管理员。**不要删除保护目录或重新登记来绕过拒绝。** 这是实验性的拒绝门禁，不是崩溃自动恢复；同时回退见证和启动配置、恶意本机写入、断电持久化等仍不在已验收范围。见证状态本身也不是数据库完整性检查。
+
+### 7. 异常退出后的离线核查（不解锁）
+
+先停止所有 Fabric 进程，确认独立保存的 `AIH_NETWORK_WITNESS_DIR` 仍指向原见证目录。若状态为 `running`，执行：
+
+```text
+aih network clipboard-e2ee witness-recovery-inspect
+```
+
+成功示例（revision 仅为示意）：
+
+```json
+{"revision":"4","state":"running","matchesLastAdmitted":true,"freshnessProven":false,"startupBlocked":true}
+```
+
+- `matchesLastAdmitted: true`：当前数据库精确匹配最后一次获准启动的指纹，但可能已回退并丢失异常退出前的新数据。
+- `matchesLastAdmitted: false`：当前数据与该指纹不同；不能据此认定数据更新或损坏。
+- 两种情况都不能证明新鲜度，也不会解除门禁。命令失败时没有 JSON 核查结果；保持停机并联系管理员。
+
+命令只在持有安装与见证排他租约时核查，不打开、修改或恢复受保护数据库，不更新见证，不输出两份指纹。不要删除 SQLite 日志、修改见证或重新登记来绕过限制。真正恢复仍需要独立可信的新鲜度证据及经审核的恢复流程。
+
+### 8. 有限的启动准入恢复（不是运行期灾难恢复）
+
+新版在独立见证的同一持久事务内登记 running 和一次性准入标记，在任何受保护数据库打开前持久消费该标记。仅当已完整提交的标记仍未消费、没有任何相关 SQLite 日志、独立配置与安装绑定正确、当前数据库精确匹配最后一次获准镜像时，管理员可以显式取消这次未进入写入阶段的准入。
+
+先按上一节停机核查并核对当前 revision。以下以 revision 2 为示意，须替换为实际值：
+
+```text
+aih network clipboard-e2ee witness-recover-admission 2
+```
+
+成功仅返回新的 revision 与 clean（例如 `{"revision":"3","state":"clean"}`），不修改受保护数据库。之后正常启动仍须通过独立见证及精确指纹检查。标记只能消费一次，旧 revision 不得重复使用。若标记已消费、旧版本没有标记、镜像不同、见证或数据库有日志、任一租约不可用，命令失败且继续保持保护；不要删除日志或手工修改标记。若命令响应丢失或清理返回错误，重新离线查询状态，不假定恢复失败或再次盲目执行。
+
+该能力仅证明新版的一个已完成见证事务、尚未允许任何受保护写入的边界，不证明运行期崩溃的新鲜度。共同回退、恶意同用户写入、整机断电及见证日志恢复均不在范围内。
+
+### 9. 实验性设备 CLI 运行期恢复
+
+仅在独立见证已经登记且需要实验验证时，为支持的设备 CLI 显式设置：
+
+```bash
+export AIH_NETWORK_WITNESS_DIR="/独立见证绝对路径"
+export AIH_NETWORK_RUNTIME_WITNESS=1
+```
+
+Windows PowerShell 对应设置为 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。无效开关值拒绝，不能静默降级。本阶段不支持 relay mailbox 打开或 aih-server 的运行期见证模式，显式拒绝这些组合；旧模式仍支持其原有功能。
+
+设备 Manager 初始化成功后才激活运行期检查点。每次可能写入的 identity 事务执行前，先独立持久撤销旧检查点；事务确认提交或确认回滚后，在同一写入栅栏内重新计算精确镜像并发布新检查点。中途错误或不确定事务结果保持阻断；不是定时备份。
+
+```text
+上一份有效见证 → 持久撤销 → 数据库事务 → 持久发布最新见证
+                         └─ 中断 / 不确定 ─→ 保持阻断
+```
+
+异常退出后，先停止全部 owner，并保留原独立配置与见证。用 `witness-status` 核对 running revision；以下以 4 为示意：
+
+```text
+aih network clipboard-e2ee witness-recover-runtime 4
+```
+
+只有当前精确镜像匹配同一 running revision 的最新完整独立检查点、没有相关 SQLite 日志、两个租约均已获得时，才会原子消费检查点并返回新的 revision 和 clean。更早的同会话镜像也拒绝；成功不修改受保护数据库，下一次启动仍完整核验。普通核查仍不证明新鲜度。若命令失败，保持停机并核对状态，不手工删除日志、重建见证或重试未知写入结果。
+
+启动迁移及尚未激活的离线维护没有运行期恢复保证。该机制依赖协作者遵循租约、独立保存且未回退的见证及配置、SQLite DELETE/FULL；不承诺共同回退、恶意同用户写入、主机掉电、外部网络效果 exactly-once 或完整灾难恢复。每次写入需要对镜像进行哈希并更新独立 SQLite，可能带来明显额外延迟；没有生产性能或发布批准。

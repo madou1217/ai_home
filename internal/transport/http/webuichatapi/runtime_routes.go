@@ -406,6 +406,10 @@ func (handler *Handler) serveCollectionSubpath(
 		handler.ServeSessionsCollection(response, request)
 		return
 	}
+	if rest == "storage/attachments" {
+		handler.handleAttachmentStorage(response, request, rt)
+		return
+	}
 	if rest == "resolve" {
 		handler.handleResolveSession(response, request, rt)
 		return

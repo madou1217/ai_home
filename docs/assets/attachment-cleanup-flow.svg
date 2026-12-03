@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="312" viewBox="0 0 960 312" role="img" aria-labelledby="title desc">
+<title id="title">删除会话时如何保护共享附件</title><desc id="desc">还有其他聊天使用的附件保留，最后一次引用释放后记录清理任务，确认身份和无引用才清理，失败则保留或重试。</desc>
+<rect width="960" height="312" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="39" font-size="22" font-weight="700">删掉聊天，其他聊天的图片还在吗？</text>
+<g stroke="#8092a9" stroke-width="2" fill="none"><path d="M240 132h48m-8-8 8 8-8 8M500 132h44V93h40m-8-8 8 8-8 8M544 132v101h40m-8-8 8 8-8 8"/></g>
+<rect x="30" y="86" width="210" height="92" rx="12" fill="#fff" stroke="#d4deea"/>
+<rect x="288" y="86" width="212" height="92" rx="12" fill="#fff" stroke="#d4deea"/>
+<rect x="584" y="56" width="346" height="78" rx="12" fill="#edf8f1" stroke="#8fbea0"/>
+<rect x="584" y="174" width="346" height="118" rx="12" fill="#fff" stroke="#d4deea"/>
+<g font-size="18" font-weight="600"><text x="50" y="119">删除一个聊天</text><text x="308" y="119">其他聊天还在用？</text><text x="606" y="86" fill="#24633d">在用：保留图片</text><text x="606" y="206">不再使用：记录清理任务</text></g>
+<g font-size="14" fill="#526175"><text x="50" y="148">仅处理本次释放的附件</text><text x="308" y="148">检查所有会话引用</text><text x="606" y="111">不影响其他会话</text><text x="606" y="232">核对文件身份与引用后清理</text><text x="606" y="256">失败自动重试；有疑问就保留</text></g>
+<text x="30" y="268" font-size="14" fill="#526175">不会按文件年龄删除聊天历史。</text>
+</g></svg>

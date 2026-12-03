@@ -68,13 +68,13 @@ func (d *WorkDispatcher) StartStage(ctx context.Context, item requirements.Requi
 		}
 		prompt += "\n当前目录是固定候选的独立检出。可以使用只读 shell/git 读取完整文件；候选与比较基线分别为 refs/aih/candidate 与 refs/aih/base（如有）。"
 	}
-	mode := "confirm"
+	mode := requirementExecutionApprovalMode
 	if r.Stage != "do" {
 		mode = "plan"
 	}
 	sid := stageSessionID(r)
 	if r.SessionID == "" {
-		binding := map[string]any{"requirementId": item.ID, "stage": r.Stage, "accountRef": spec.AccountRef, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "developerInstructions": spec.DeveloperInstructions}
+		binding := map[string]any{"requirementId": item.ID, "stage": r.Stage, "accountRef": spec.AccountRef, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "developerInstructions": spec.DeveloperInstructions, "approvalMode": mode}
 		sess, e := c.CreateSession(ctx, chatruntime.CreateSessionInput{SessionID: sid, Provider: spec.Provider, ExecutionAccountRef: spec.AccountRef, ProjectPath: projectPath, Policy: map[string]any{"title": spec.Name + " · " + item.Title, "model": spec.Model, "reasoningEffort": spec.ReasoningEffort, "serviceTier": spec.ServiceTier, "approvalMode": mode, "requirementStage": binding}})
 		if e != nil {
 			return out, e

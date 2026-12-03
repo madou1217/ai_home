@@ -140,6 +140,9 @@ Never copy an identity database to another device.`)
 	if err != nil {
 		return errors.Join(err, store.AbortOpen())
 	}
+	if err = store.ActivateRuntimeWitness(ctx); err != nil {
+		return errors.Join(err, m.Close(), store.AbortOpen())
+	}
 	defer func() {
 		if e := m.Close(); e != nil {
 			retErr = errors.Join(retErr, e)

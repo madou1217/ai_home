@@ -19,6 +19,10 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/workspaceconnector"
 )
 
+// Requirement execution retains the same operator-authorized policy in both
+// legacy and staged workflows. Each staged session freezes this value at creation.
+const requirementExecutionApprovalMode = "bypass"
+
 // Scheduler 是需求调度的后台循环。
 type Scheduler struct {
 	service    *requirements.Service
@@ -551,7 +555,7 @@ func (dispatcher *WorkDispatcher) Start(ctx context.Context, request requirement
 		"title":           request.Title,
 		"model":           model,
 		"reasoningEffort": effort,
-		"approvalMode":    "bypass",
+		"approvalMode":    requirementExecutionApprovalMode,
 	}
 	if request.ServiceTier != "" {
 		policy["serviceTier"] = request.ServiceTier

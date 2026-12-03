@@ -71,6 +71,18 @@ function labelEvent(event: RequirementEvent): string {
   return EVENT_LABEL[event.kind] || (event.kind.startsWith('stage.') ? '阶段记录' : event.kind.startsWith('subagent.') ? '原生子代理事件' : event.kind.startsWith('intervention.') ? '补充与纠偏' : event.kind.startsWith('step.') ? '步骤更新' : '执行记录');
 }
 
+function InterventionMessage({ content }: { content: string }) {
+  const characters = Array.from(content || '');
+  if (characters.length <= 300) return <p>{content}</p>;
+  return <>
+    <p className={styles.interventionPreview}>{characters.slice(0, 300).join('')}…</p>
+    <details className={styles.interventionMessage}>
+      <summary>展开完整补充 · {characters.length} 字</summary>
+      <pre className={styles.interventionFull} tabIndex={0}>{content}</pre>
+    </details>
+  </>;
+}
+
 interface Props {
   requirement: Requirement;
   events: RequirementEvent[];
@@ -148,14 +160,14 @@ export default function RequirementExecutionDetail({ requirement, events, events
         ))}</ol> : <p className={styles.muted}>还没有步骤。先拆解需求，再进入执行。</p>}
       </section>
 
-      {requirement.interventions?.length ? <section>
+      {requirement.interventions?.length ? <section aria-label="补充与纠偏记录">
         <h3>补充与纠偏记录</h3>
         <ol className={styles.interventions}>{requirement.interventions.map((item, index) => (
           <li key={item.id || index}>
-            <div className={styles.sectionHead}><Tag color={item.type === 'clarify' ? 'blue' : 'orange'}>{INTERVENTION_LABEL[item.type]}</Tag><span>{formatTime(item.createdAt || item.at)}</span></div>
+            <div className={styles.sectionHead}><Tag color={item.type === 'clarify' ? 'blue' : 'orange'}>{requirement.workflow && item.type === 'rework' ? '阶段纠偏' : INTERVENTION_LABEL[item.type]}</Tag><span>{formatTime(item.createdAt || item.at)}</span></div>
             <strong>{item.targetStepIndex >= 0 ? (item.type === 'clarify' ? '补充步骤 ' + (item.targetStepIndex + 1) + ' 的上下文' : '从步骤 ' + (item.targetStepIndex + 1) + ' 起调整') : '补充整个需求的上下文'}</strong>
-            <p>{item.message}</p>
-            <small>版本 {item.fromRevision || 1} → {item.toRevision || item.revision || 1} · {item.status === 'applied' ? '已送入会话' : '等待继续时应用'}</small>
+            <InterventionMessage content={item.message} />
+            <small>版本 {item.fromRevision || 1} → {item.toRevision || item.revision || 1} · {item.status === 'applied' ? '已送入执行轮次' : '等待执行轮次接收'}</small>
             {item.previousSteps?.length ? <details className={styles.previousSteps}><summary>查看纠偏前的步骤与结果</summary><ol>{item.previousSteps.map((step, stepIndex) => <li key={step.id || stepIndex}><strong>{(step.index ?? stepIndex) + 1}. {step.text}</strong><Tag color={STEP_TONE[step.status]}>{STEP_LABEL[step.status]}</Tag>{step.outputSummary ? <p>{step.outputSummary}</p> : null}{step.blockedReason ? <p>阻塞：{step.blockedReason}</p> : null}</li>)}</ol></details> : null}
           </li>
         ))}</ol>

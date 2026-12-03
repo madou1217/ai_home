@@ -15,6 +15,17 @@ func requirementStage(session *Session) map[string]any {
 	stage, _ := session.RuntimeBinding["requirementStage"].(map[string]any)
 	return stage
 }
+
+// Reuse the requirement executor's frozen policy. Older staged sessions without
+// this binding retain their original confirm policy instead of being widened.
+func requirementStageDoPolicy(stage map[string]any) (CodexApprovalPolicy, error) {
+	mode := asString(stage["approvalMode"])
+	if mode == "" {
+		mode = "confirm"
+	}
+	return ResolveCodexApprovalModePolicy(mode)
+}
+
 func stageThreadParams(params map[string]any, stage map[string]any) map[string]any {
 	if stage == nil {
 		return params
@@ -30,8 +41,11 @@ func stageThreadParams(params map[string]any, stage map[string]any) map[string]a
 	p["model"] = stage["model"]
 	p["developerInstructions"] = stage["developerInstructions"]
 	if stage["stage"] == "do" {
-		p["sandbox"] = "workspace-write"
-		p["approvalPolicy"] = "untrusted"
+		if policy, err := requirementStageDoPolicy(stage); err == nil {
+			p["sandbox"] = policy.ThreadSandbox
+			p["approvalPolicy"] = policy.ApprovalPolicy
+		}
+		// verifyStageThread rejects an invalid frozen policy before any turn.
 		return p
 	}
 	p["sandbox"] = "read-only"
@@ -52,12 +66,20 @@ func stageTurnParams(params map[string]any, s *Session) map[string]any {
 	}
 	p := CloneMap(params)
 	if stage["stage"] == "do" {
-		p["approvalPolicy"] = "untrusted"
-		p["sandboxPolicy"] = map[string]any{"type": "workspaceWrite", "networkAccess": true}
+		if policy, err := requirementStageDoPolicy(stage); err == nil {
+			p["approvalPolicy"] = policy.ApprovalPolicy
+			p["sandboxPolicy"] = CloneMap(policy.TurnSandboxPolicy)
+		}
 		return p
 	}
+	if stage["stage"] == "review" {
+		// A reviewer must deliver its verdict even when the saved session uses plan approval mode.
+		if collaboration, ok := p["collaborationMode"].(map[string]any); ok {
+			collaboration["mode"] = "default"
+		}
+	}
 	p["approvalPolicy"] = "never"
-	p["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false, "access": map[string]any{"type": "restricted", "includePlatformDefaults": true, "readableRoots": []string{s.ProjectPath}}}
+	p["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	return p
 }
 func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *codexActiveTurn, stage, result map[string]any, mcp CodexHistoryClient) error {
@@ -78,6 +100,16 @@ func (d *CodexSessionDriver) verifyStageThread(ctx context.Context, active *code
 	}
 	if threadID == "" {
 		return NewError("stage_native_thread_missing", http.StatusConflict, nil)
+	}
+	if stage["stage"] == "do" {
+		policy, err := requirementStageDoPolicy(stage)
+		if err != nil {
+			return err
+		}
+		sandbox, _ := result["sandbox"].(map[string]any)
+		if asString(sandbox["type"]) != asString(policy.TurnSandboxPolicy["type"]) || asString(result["approvalPolicy"]) != policy.ApprovalPolicy {
+			return NewError("stage_native_execution_policy_mismatch", http.StatusConflict, nil)
+		}
 	}
 	if stage["stage"] != "do" {
 		sandbox, _ := result["sandbox"].(map[string]any)

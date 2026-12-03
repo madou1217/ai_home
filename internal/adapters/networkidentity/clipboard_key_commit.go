@@ -40,7 +40,7 @@ func sealClipboardCommit(c network.ClipboardKeyCommit) ([]byte, error) {
 	return append([]byte(clipboardCommitEnvelope), sealed...), nil
 }
 
-func readClipboardCommit(ctx context.Context, tx *sql.Tx, peer network.NodeID) (c network.ClipboardKeyCommit, err error) {
+func readClipboardCommit(ctx context.Context, tx identityTx, peer network.NodeID) (c network.ClipboardKeyCommit, err error) {
 	defer func() {
 		if err != nil {
 			clear(c.Stage.Secret[:])
@@ -78,7 +78,7 @@ func readClipboardCommit(ctx context.Context, tx *sql.Tx, peer network.NodeID) (
 	return c, nil
 }
 
-func writeClipboardCommit(ctx context.Context, tx *sql.Tx, c network.ClipboardKeyCommit) error {
+func writeClipboardCommit(ctx context.Context, tx identityTx, c network.ClipboardKeyCommit) error {
 	sealed, err := sealClipboardCommit(c)
 	if err != nil {
 		return err
@@ -108,7 +108,7 @@ func sameClipboardActive(a, b ClipboardPeerKey) bool {
 	return match && a == b
 }
 
-func checkClipboardCommit(ctx context.Context, tx *sql.Tx, c network.ClipboardKeyCommit) error {
+func checkClipboardCommit(ctx context.Context, tx identityTx, c network.ClipboardKeyCommit) error {
 	k := c.Stage
 	defer clear(k.Secret[:])
 	if err := clipboardKeyTrust(ctx, tx, k.Peer, k.LocalEpoch); err != nil {
@@ -168,7 +168,7 @@ func (s *Store) PrepareClipboardKeyCommit(ctx context.Context, peer network.Node
 			result = network.ClipboardKeyCommit{}
 		}
 	}()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -234,7 +234,7 @@ func (s *Store) PrepareClipboardKeyCommit(ctx context.Context, peer network.Node
 // There is no automatic rollback; a lost receipt is recovered idempotently.
 func (s *Store) PromoteClipboardKeyCommit(ctx context.Context, k network.ClipboardKeyStage) error {
 	defer clear(k.Secret[:])
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ VALUES(?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET generation=excluded.gener
 // prove a malicious remote endpoint actually wrote its disk.
 func (s *Store) RecordClipboardKeyCommitPeer(ctx context.Context, k network.ClipboardKeyStage) error {
 	defer clear(k.Secret[:])
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -309,7 +309,7 @@ func (s *Store) RecordClipboardKeyCommitPeer(ctx context.Context, k network.Clip
 }
 
 // A protocol-owned peer cannot be updated by the older local Put method.
-func clipboardCommitRejectLegacyPut(ctx context.Context, tx *sql.Tx, peer network.NodeID) error {
+func clipboardCommitRejectLegacyPut(ctx context.Context, tx identityTx, peer network.NodeID) error {
 	var one int
 	err := tx.QueryRowContext(ctx, "SELECT 1 FROM clipboard_key_commits WHERE node_id=?", peer).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -320,7 +320,7 @@ func clipboardCommitRejectLegacyPut(ctx context.Context, tx *sql.Tx, peer networ
 	}
 	return ErrClipboardKeyCommitPending
 }
-func clipboardCommitGuardStage(ctx context.Context, tx *sql.Tx, k network.ClipboardKeyStage) error {
+func clipboardCommitGuardStage(ctx context.Context, tx identityTx, k network.ClipboardKeyStage) error {
 	defer clear(k.Secret[:])
 	c, err := readClipboardCommit(ctx, tx, k.Peer)
 	defer clear(c.Stage.Secret[:])
@@ -339,7 +339,7 @@ func clipboardCommitGuardStage(ctx context.Context, tx *sql.Tx, k network.Clipbo
 	return nil
 }
 
-func clipboardCommitGuardRead(ctx context.Context, tx *sql.Tx, k ClipboardPeerKey) error {
+func clipboardCommitGuardRead(ctx context.Context, tx identityTx, k ClipboardPeerKey) error {
 	defer clear(k.Secret[:])
 	c, err := readClipboardCommit(ctx, tx, k.Peer)
 	defer clear(c.Stage.Secret[:])

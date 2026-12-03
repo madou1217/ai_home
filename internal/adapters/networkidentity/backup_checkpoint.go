@@ -55,6 +55,12 @@ func ExactBackupCheckpoint(ctx context.Context, root string) (result wire.Backup
 // checkpointWithLease never releases the installation lease; the caller
 // must hold it until any associated witness transition is durable.
 func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lease *os.File) (result wire.BackupCheckpoint, err error) {
+	return checkpointWithIdentityImage(ctx, root, info, lease, nil)
+}
+
+// A live Store supplies its already-open read-only identity descriptor.
+// The mailbox has no SQLite connections in runtime witness mode.
+func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileInfo, lease, identity *os.File) (result wire.BackupCheckpoint, err error) {
 	defer func() {
 		if err != nil {
 			result = wire.BackupCheckpoint{}
@@ -90,7 +96,7 @@ func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lea
 	}
 	h := sha256.New()
 	_, _ = h.Write([]byte("aih-clipboard-backup-exact/1\x00"))
-	for _, f := range paths {
+	for i, f := range paths {
 		if e = ctx.Err(); e != nil {
 			return result, e
 		}
@@ -102,7 +108,12 @@ func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lea
 		var size [8]byte
 		binary.BigEndian.PutUint64(size[:], uint64(f.info.Size()))
 		_, _ = h.Write(size[:])
-		if e = hashBackupFile(ctx, h, f); e != nil {
+		if i == 0 && identity != nil {
+			e = hashBackupHandle(ctx, h, f, identity)
+		} else {
+			e = hashBackupFile(ctx, h, f)
+		}
+		if e != nil {
 			return result, e
 		}
 	}
@@ -115,7 +126,7 @@ func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lea
 	if e = validatePrivate(root, current, true); e != nil {
 		return result, e
 	}
-	for _, f := range paths {
+	for i, f := range paths {
 		if e = backupNoSidecars(f.path); e != nil {
 			return result, e
 		}
@@ -129,7 +140,12 @@ func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lea
 		if e = validatePrivate(f.path, current, false); e != nil {
 			return result, e
 		}
-		if e = checkBackupHandle(f); e != nil {
+		if i == 0 && identity != nil {
+			e = validateBackupHandle(f, identity)
+		} else {
+			e = checkBackupHandle(f)
+		}
+		if e != nil {
 			return result, e
 		}
 	}
@@ -177,6 +193,10 @@ func checkBackupHandle(record backupFile) (err error) {
 		return e
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
+	return validateBackupHandle(record, f)
+}
+
+func validateBackupHandle(record backupFile, f *os.File) error {
 	info, e := f.Stat()
 	if e != nil || !sameBackupFile(record.info, info) {
 		return wire.ErrBackupCheckpoint
@@ -190,16 +210,17 @@ func hashBackupFile(ctx context.Context, h hash.Hash, record backupFile) (err er
 		return e
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	info, e := f.Stat()
-	if e != nil || !sameBackupFile(record.info, info) {
-		return wire.ErrBackupCheckpoint
-	}
-	if e = backupPrivateHandle(f, false); e != nil {
+	return hashBackupHandle(ctx, h, record, f)
+}
+
+func hashBackupHandle(ctx context.Context, h hash.Hash, record backupFile, f *os.File) error {
+	if e := validateBackupHandle(record, f); e != nil {
 		return e
 	}
+	reader := io.NewSectionReader(f, 0, record.info.Size()+1)
 	// Check SQLite file signature, without interpreting or exporting keys.
 	var header [16]byte
-	if _, e = io.ReadFull(f, header[:]); e != nil || string(header[:]) != "SQLite format 3\x00" {
+	if _, e := io.ReadFull(reader, header[:]); e != nil || string(header[:]) != "SQLite format 3\x00" {
 		return wire.ErrBackupCheckpoint
 	}
 	_, _ = h.Write(header[:])
@@ -207,28 +228,24 @@ func hashBackupFile(ctx context.Context, h hash.Hash, record backupFile) (err er
 	buf := make([]byte, 64<<10)
 	defer clear(buf)
 	for remaining > 0 {
-		if e = ctx.Err(); e != nil {
+		if e := ctx.Err(); e != nil {
 			return e
 		}
 		n := int64(len(buf))
 		if remaining < n {
 			n = remaining
 		}
-		if _, e = io.ReadFull(f, buf[:n]); e != nil {
+		if _, e := io.ReadFull(reader, buf[:n]); e != nil {
 			return e
 		}
 		_, _ = h.Write(buf[:n])
 		remaining -= n
 	}
 	var extra [1]byte
-	if n, e := f.Read(extra[:]); n != 0 || !errors.Is(e, io.EOF) {
+	if n, e := reader.Read(extra[:]); n != 0 || !errors.Is(e, io.EOF) {
 		return wire.ErrBackupCheckpoint
 	}
-	info, e = f.Stat()
-	if e != nil || !sameBackupFile(record.info, info) {
-		return wire.ErrBackupCheckpoint
-	}
-	if e = backupPrivateHandle(f, false); e != nil {
+	if e := validateBackupHandle(record, f); e != nil {
 		return e
 	}
 	return ctx.Err()

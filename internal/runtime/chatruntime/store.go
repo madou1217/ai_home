@@ -38,6 +38,7 @@ type StoreOptions struct {
 	Clock                   func() int64
 	IDFactory               func(prefix string) string
 	EnableHistoryCompaction bool
+	EnableAttachmentCleanup bool
 	HistoryCompactionDelay  time.Duration
 }
 
@@ -108,8 +109,10 @@ type Store struct {
 	WorkBranches        *WorkBranchRepository
 	NativeThreadItems   *NativeThreadItemRepository
 
-	compactCancel context.CancelFunc
-	compactWG     sync.WaitGroup
+	compactCancel           context.CancelFunc
+	compactWG               sync.WaitGroup
+	attachmentCleanupCancel context.CancelFunc
+	attachmentCleanupWG     sync.WaitGroup
 }
 
 // OpenStore 使用默认时钟和 ID 生成器打开 Chat Runtime 存储。
@@ -117,6 +120,7 @@ func OpenStore(ctx context.Context, dbPath string) (*Store, error) {
 	return OpenStoreWithOptions(ctx, StoreOptions{
 		DBPath:                  dbPath,
 		EnableHistoryCompaction: true,
+		EnableAttachmentCleanup: true,
 	})
 }
 
@@ -164,6 +168,9 @@ func OpenStoreWithOptions(ctx context.Context, opts StoreOptions) (*Store, error
 		}
 		store.scheduleHistoryCompaction(delay)
 	}
+	if opts.EnableAttachmentCleanup {
+		store.scheduleAttachmentCleanup()
+	}
 	return store, nil
 }
 
@@ -194,7 +201,11 @@ func (s *Store) Close() error {
 	if s.compactCancel != nil {
 		s.compactCancel()
 	}
+	if s.attachmentCleanupCancel != nil {
+		s.attachmentCleanupCancel()
+	}
 	s.compactWG.Wait()
+	s.attachmentCleanupWG.Wait()
 	if s.db != nil {
 		return s.db.Close()
 	}
@@ -234,11 +245,12 @@ func (s *Store) RequireSession(ctx context.Context, sessionID string) (*Session,
 }
 
 func (s *Store) DeleteSession(ctx context.Context, sessionID string) (*Session, error) {
-	deleted, attPaths, err := s.Sessions.Delete(ctx, sessionID)
+	deleted, _, err := s.Sessions.Delete(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	cleanupPersistedAttachments(attPaths)
+	// The committed cleanup ticket survives a failed or cancelled attempt.
+	_, _ = s.RetryAttachmentCleanup(ctx)
 	return deleted, nil
 }
 

@@ -1012,7 +1012,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   func show(selectingItemID targetID: String?) {
-    guard isEnabled else { return }
+    guard isEnabled || LumenInstance.shared.isOpeningExplicitly, LumenInstance.shared.isLocal(LumenOpenIntent(kind: .workspace, selection: targetID)) else { return }
     store.ensureConfiguredFromLocalConfig()
     store.refreshItems()
     store.refreshSettings()

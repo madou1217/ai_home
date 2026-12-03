@@ -12,8 +12,14 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 
 if let serviceIndex = arguments.firstIndex(of: "--service") {
   runService(Array(arguments[(serviceIndex + 1)...]))
-} else if arguments.contains("--lumen") || arguments.contains("--clipboard") || arguments.contains("--orbit") {
-  runStandaloneLumen(openOrbitFirst: arguments.contains("--orbit"))
+} else if arguments.contains("--lumen") || arguments.contains("--clipboard") || arguments.contains("--orbit") || arguments.contains("--toggle-orbit") {
+  let kind: LumenOpenIntent.Kind = arguments.contains("--toggle-orbit") ? .toggle : arguments.contains("--orbit") ? .orbit : .workspace
+  switch LumenInstance.shared.resolve(LumenOpenIntent(kind: kind)) {
+  case .local: runStandaloneLumen(openOrbitFirst: kind != .workspace)
+  case .forwarded: exit(0)
+  case .unavailable:
+    FileHandle.standardError.write(Data("无法联系现有 Paste Lumen 实例。\n".utf8)); exit(1)
+  }
 } else {
   runOnboarding()
 }
@@ -107,6 +113,7 @@ final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     installStandardEditMenu()
+    LumenInstance.shared.bind(workspace: { [weak self] in self?.workspace }, orbit: { [weak self] in self?.orbit })
     let config = LumenLocalConfigLoader.resolve()
     let pos = LumenClipboardStore.shared.settings.quickOrbitPosition
     workspace.configure(origin: config.origin, managementKey: config.managementKey, enabled: true)
@@ -117,10 +124,8 @@ final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
       self?.workspace.show(selectingItemID: itemID)
     }
 
-    if openOrbitFirst {
-      orbit.show()
-    } else {
-      workspace.show()
+    LumenInstance.shared.openExplicitly {
+      if openOrbitFirst { orbit.show() } else { workspace.show() }
     }
   }
 
@@ -170,6 +175,7 @@ final class OnboardingDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     installStandardEditMenu()
+    LumenInstance.shared.bind(workspace: { [weak self] in self?.lumenWorkspace }, orbit: { [weak self] in self?.lumenOrbit })
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 540, height: 380),
       styleMask: [.titled, .closable, .miniaturizable],

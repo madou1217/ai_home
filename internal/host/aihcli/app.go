@@ -407,6 +407,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 		PTYStarter:   pty.NewStarter(),
 		Projection:   provisioner,
 		HostHomeDir:  hostHomeDir,
+		AIHomeDir:    options.AIHomeDir,
 		CodexHomeDir: codexHomeDir,
 		PrepareNative: func(ctx context.Context, providerID, command string, args, env []string) ([]string, func(), error) {
 			prepared, lease, err := codexexecintent.Prepare(ctx, providerID, command, args, env)

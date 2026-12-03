@@ -26,8 +26,10 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/serverconfig"
+	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/runtime/aihhome"
+	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 )
 
 const (
@@ -186,6 +188,9 @@ func buildReceiverBody(parsed parsedArgs, stdin []byte, getenv func(string) stri
 	if getenv != nil {
 		if correlation := readSessionIntentField(getenv(SessionIntentEnv), "correlation"); correlation != "" {
 			body["correlationId"] = correlation
+		}
+		if id := getenv(nativeagentrun.Env); usageledger.ValidAgentRunID(id) {
+			body["nativeRunId"] = id
 		}
 		if accountRef := normalizeProviderAccountRef(getenv(AccountRefEnv)); accountRef != "" {
 			body["accountRef"] = accountRef

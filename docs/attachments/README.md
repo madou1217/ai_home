@@ -120,6 +120,14 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 
 原生会话可能跨多次启动，也可能包含 Gateway 请求的镜像。这里显示已有扫描记录，按模型拆分；没有账号归属时明确显示未归属。不要与 Gateway Run 用量相加。
 
+## 12. 原生启动 ID 与 Session ID 有什么区别？
+
+![原生 Run 与会话关联](../assets/attachment-native-run-binding.svg)
+
+新版指定账号启动 Codex / Claude 时显示 `[aih] native run: ar_…`。复制该 ID，使用管理接口 `GET /v1/management/usage/native-runs?run_id=ar_…` 查询绑定的原生 Session ID；需要更新 CLI、Server 和托管 Hook。没有绑定时表示尚未收到对应 Hook，不表示没有消耗。
+
+恢复同一会话会生成新 Run ID。当前只记录关联，不将整个会话的旧 Token 算进新 Run；精确增量统计及 Native Run 的 WebUI 查询入口尚待接入。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

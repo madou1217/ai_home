@@ -62,6 +62,8 @@ type Options struct {
 	Projection appprojection.Provisioner
 	// HostHomeDir 是投影共享链接指向的宿主家目录；为空时投影失败关闭。
 	HostHomeDir string
+	// AIHomeDir is the host data root for native launch receipts.
+	AIHomeDir string
 	// CodexHomeDir 是 Gateway 启动共享的 Codex 配置根（宿主 ~/.codex）；
 	// 为空时不改写 CODEX_HOME。
 	CodexHomeDir string
@@ -81,22 +83,25 @@ type Options struct {
 
 // Runner 是 LaunchPlan 到官方进程拓扑的唯一执行入口。
 type Runner struct {
-	credentials     CredentialRefresher
-	stdin           io.Reader
-	stdout          io.Writer
-	stderr          io.Writer
-	httpClient      *http.Client
-	interactive     bool
-	ptyStarter      pty.Starter
-	projection      appprojection.Provisioner
-	hostHomeDir     string
-	codexHomeDir    string
-	platform        string
-	environ         func() []string
-	binaries        binaryResolver
-	processes       processFactory
-	prepareNative   func(context.Context, string, string, []string, []string) ([]string, func(), error)
-	claudePreflight ClaudePreflight
+	credentials      CredentialRefresher
+	stdin            io.Reader
+	stdout           io.Writer
+	stderr           io.Writer
+	httpClient       *http.Client
+	interactive      bool
+	ptyStarter       pty.Starter
+	projection       appprojection.Provisioner
+	hostHomeDir      string
+	aiHomeDir        string
+	nativeRunID      string
+	nativeRunAccount string
+	codexHomeDir     string
+	platform         string
+	environ          func() []string
+	binaries         binaryResolver
+	processes        processFactory
+	prepareNative    func(context.Context, string, string, []string, []string) ([]string, func(), error)
+	claudePreflight  ClaudePreflight
 	// projectionCaptureInterval 是运行中投影凭据的轮询间隔。
 	projectionCaptureInterval time.Duration
 	// extraEnv 是本次启动的额外环境（如权限合同的 CODEBUDDY_IS_SANDBOX）。
@@ -136,6 +141,7 @@ func NewRunner(options Options) (*Runner, error) {
 		ptyStarter:                options.PTYStarter,
 		projection:                options.Projection,
 		hostHomeDir:               options.HostHomeDir,
+		aiHomeDir:                 options.AIHomeDir,
 		codexHomeDir:              options.CodexHomeDir,
 		platform:                  platform,
 		environ:                   os.Environ,
@@ -250,6 +256,7 @@ func (runner *Runner) run(
 		if err != nil {
 			return err
 		}
+		runner = runner.withNativeRun(spec)
 		switch spec.Runtime().Kind() {
 		case providerlaunch.RuntimeKindDirectProcess:
 			return runner.runNativeDirect(ctx, spec, resolved)
@@ -420,6 +427,7 @@ func (runner *Runner) runProviderProcess(
 			environment = applyEnvironment(environment, patch)
 		}
 	}
+	environment = runner.nativeRunEnvironment(environment)
 	if strings.EqualFold(strings.TrimSpace(providerID), "claude") {
 		runner.applyClaudePreflight()
 	}

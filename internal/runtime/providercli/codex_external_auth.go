@@ -81,7 +81,7 @@ func (runner *Runner) runCodexExternalAuth(
 	if err != nil {
 		return err
 	}
-	environment := applyEnvironment(runner.environ(), spec.Environment())
+	environment := runner.nativeRunEnvironment(applyEnvironment(runner.environ(), spec.Environment()))
 	serverArguments, err := spec.ResolveArguments(
 		[]string{"app-server", "--listen", remoteURL},
 	)

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
 
@@ -221,6 +222,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 
 	accountRef := NormalizeProviderAccountRef(anyText(body["accountRef"]))
 	gateway, _ := body["gateway"].(bool)
+	// Only authenticated, normalized session lifecycle events can attach a
+	// registered native run. Never infer a binding from time or workspace.
+	nativeRunBound := false
+	if !gateway && (normalized.Event.EventName == "SessionStart" || normalized.Event.EventName == "UserPromptSubmit" || normalized.Event.EventName == "AppServerTurnStarted") {
+		if id := anyText(body["nativeRunId"]); id != "" {
+			nativeRunBound = nativeagentrun.Bind(handler.aiHomeDir, id, normalized.Session.Provider, normalized.Session.SessionID, accountRef) == nil
+		}
+	}
 	handler.applyAccountSideEffects(request, normalized, accountRef, gateway)
 
 	published := handler.bus.Publish(sessionevents.Session{
@@ -256,6 +265,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		"ok":               true,
 		"published":        published,
 		"runtimeRecovered": runtimeRecovered,
+		"nativeRunBound":   nativeRunBound,
 		"event": map[string]any{
 			"type":           normalized.Event.Type,
 			"provider":       normalized.Session.Provider,

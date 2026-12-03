@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="280" viewBox="0 0 960 280" role="img" aria-labelledby="title desc">
+<title id="title">原生 Run 与 Session 的关联</title><desc id="desc">两次启动分别获得不同的 Run ID，Provider Hook 确认它们关联同一原生会话。不将整个会话的历史用量重复归入新 Run。</desc>
+<rect width="960" height="280" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="40" font-size="22" font-weight="700">原生启动与会话：不是同一个 ID</text>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="72" width="230" height="64" rx="10"/><rect x="30" y="152" width="230" height="64" rx="10"/><rect x="342" y="106" width="270" height="76" rx="10"/><rect x="694" y="106" width="236" height="76" rx="10"/></g>
+<path d="M260 104h40v40h42m-8-7 8 7-8 7M260 184h40v-40M612 144h82m-8-7 8 7-8 7" stroke="#8294aa" stroke-width="2" fill="none"/>
+<g font-size="17" font-weight="600"><text x="50" y="99">首次启动 Run A</text><text x="50" y="179">恢复启动 Run B</text><text x="362" y="134">Provider Hook 绑定</text><text x="714" y="134">原生 Session S</text></g>
+<g font-size="13" fill="#526175"><text x="50" y="119">生成独立 Native Run ID</text><text x="50" y="199">生成新的 Native Run ID</text><text x="362" y="159">检查注册记录、Provider、账号</text><text x="714" y="159">两次启动可关联同一会话</text><text x="30" y="252">查询只返回关联；旧 Token 不自动归入新 Run，精确增量统计待接入。</text></g>
+</g></svg>

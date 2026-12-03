@@ -10,7 +10,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,8 +37,10 @@ type Access struct {
 // OnlineActions is available only for the explicitly composed single-owner
 // resident console. Neither action sends directly or changes trust.
 type OnlineActions struct {
-	Enqueue func(context.Context, network.NodeID, []byte) (wire.OutboxStatus, error)
-	Status  func(context.Context, string) (wire.OutboxStatus, error)
+	Enqueue  func(context.Context, network.NodeID, string, []byte) (wire.OutboxStatus, error)
+	Status   func(context.Context, string) (wire.OutboxStatus, error)
+	List     func(context.Context, string) (wire.OutboxPage, error)
+	Capacity func(context.Context) (wire.IssuerCapacitySnapshot, error)
 }
 
 type Console struct {
@@ -75,7 +77,7 @@ func Open(ctx context.Context, r *app.Receiver) (*Console, Access, error) {
 	return open(ctx, r, nil)
 }
 func OpenOnline(ctx context.Context, r *app.Receiver, actions OnlineActions) (*Console, Access, error) {
-	if actions.Enqueue == nil || actions.Status == nil {
+	if actions.Enqueue == nil || actions.Status == nil || actions.List == nil || actions.Capacity == nil {
 		return nil, Access{}, wire.ErrEnvelope
 	}
 	return open(ctx, r, &actions)
@@ -222,7 +224,7 @@ func (h *operator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
-	if r.URL.Path == "/api/enqueue" || r.URL.Path == "/api/outbox-status" {
+	if r.URL.Path == "/api/enqueue" || r.URL.Path == "/api/enqueue-with-id" || r.URL.Path == "/api/outbox-status" || r.URL.Path == "/api/outbox-list" || r.URL.Path == "/api/capacity" {
 		h.resetApproval()
 		h.onlineRequest(ctx, w, r)
 		return
@@ -368,7 +370,7 @@ func (h *operator) onlineRequest(ctx context.Context, w http.ResponseWriter, r *
 		return
 	}
 	limit := int64(8192)
-	if r.URL.Path == "/api/enqueue" {
+	if r.URL.Path == "/api/enqueue" || r.URL.Path == "/api/enqueue-with-id" {
 		limit = 6*wire.MaxPlaintext + 1024
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -381,13 +383,63 @@ func (h *operator) onlineRequest(ctx context.Context, w http.ResponseWriter, r *
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var st wire.OutboxStatus
-	if r.URL.Path == "/api/enqueue" {
+	if r.URL.Path == "/api/outbox-list" || r.URL.Path == "/api/capacity" {
 		var in struct {
-			Recipient network.NodeID `json:"recipient"`
-			Text      string         `json:"text"`
+			Before string `json:"before,omitempty"`
+		}
+		if dec.Decode(&in) != nil {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		var extra any
+		if dec.Decode(&extra) != io.EOF {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		if ctx.Err() != nil {
+			http.Error(w, "expired", 408)
+			return
+		}
+		var value any
+		if r.URL.Path == "/api/outbox-list" {
+			value, e = h.online.List(ctx, in.Before)
+		} else {
+			if in.Before != "" {
+				http.Error(w, "invalid request", 400)
+				return
+			}
+			value, e = h.online.Capacity(ctx)
+		}
+		if e != nil {
+			http.Error(w, "operation blocked", 409)
+			return
+		}
+		if ctx.Err() != nil {
+			http.Error(w, "expired", 408)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(value)
+		return
+	}
+	var st wire.OutboxStatus
+	if r.URL.Path == "/api/enqueue" || r.URL.Path == "/api/enqueue-with-id" {
+		var in struct {
+			Recipient network.NodeID  `json:"recipient"`
+			Text      string          `json:"text"`
+			MessageID json.RawMessage `json:"messageId,omitempty"`
 		}
 		if dec.Decode(&in) != nil || !network.ValidNodeID(in.Recipient) || in.Recipient == h.receiver.Local() || in.Recipient == h.receiver.Issuer() || len(in.Text) == 0 || len(in.Text) > wire.MaxPlaintext || !utf8.ValidString(in.Text) {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		var id string
+		if r.URL.Path == "/api/enqueue-with-id" {
+			if json.Unmarshal(in.MessageID, &id) != nil || !wire.ValidMessageID(id) {
+				http.Error(w, "invalid request", 400)
+				return
+			}
+		} else if in.MessageID != nil {
 			http.Error(w, "invalid request", 400)
 			return
 		}
@@ -402,16 +454,12 @@ func (h *operator) onlineRequest(ctx context.Context, w http.ResponseWriter, r *
 		}
 		text := []byte(in.Text)
 		defer clear(text)
-		st, e = h.online.Enqueue(ctx, in.Recipient, text)
+		st, e = h.online.Enqueue(ctx, in.Recipient, id, text)
 	} else {
 		var in struct {
 			MessageID string `json:"messageId"`
 		}
-		if dec.Decode(&in) != nil || len(in.MessageID) != 32 || strings.ToLower(in.MessageID) != in.MessageID {
-			http.Error(w, "invalid request", 400)
-			return
-		}
-		if _, e := hex.DecodeString(in.MessageID); e != nil {
+		if dec.Decode(&in) != nil || !wire.ValidMessageID(in.MessageID) {
 			http.Error(w, "invalid request", 400)
 			return
 		}

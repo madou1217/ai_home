@@ -1,0 +1,225 @@
+package networkidentity
+
+import (
+	"context"
+	"database/sql"
+	"strconv"
+	"time"
+
+	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
+	"github.com/madou1217/ai_home/core/network"
+)
+
+// ClipboardCapacity reads one bounded local SQLite snapshot. Peak scope
+// counters expose imminent per-peer/issuer exhaustion without revealing IDs.
+func (s *Store) ClipboardCapacity(ctx context.Context) (result wire.CapacitySnapshot, err error) {
+	defer func() {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			result = wire.CapacitySnapshot{}
+		}
+	}()
+	tx, e := s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return result, e
+	}
+	defer tx.Rollback()
+	for _, q := range []struct {
+		name, query string
+		limit       int64
+	}{
+		{"outbox.records", "SELECT count(*) FROM clipboard_outbox", outboxRows},
+		{"outbox.peakIssuerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_outbox GROUP BY issuer)", outboxIssuerRows},
+		{"outbox.bytes", "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox", outboxBytes},
+		{"outbox.peakIssuerBytes", "SELECT coalesce(max(n),0) FROM (SELECT sum(length(envelope)) n FROM clipboard_outbox GROUP BY issuer)", outboxIssuerBytes},
+		{"inbox.records", "SELECT count(*) FROM clipboard_inbox_receipts", inboxReceiptsTotal},
+		{"inbox.peakSenderRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_inbox_receipts GROUP BY sender)", inboxReceiptsPerSender},
+		{"inbox.bytes", "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts", inboxBytesTotal},
+		{"inbox.peakSenderBytes", "SELECT coalesce(max(n),0) FROM (SELECT sum(length(envelope)) n FROM clipboard_inbox_receipts GROUP BY sender)", inboxBytesPerSender},
+		{"inbox.issuers", "SELECT count(*) FROM clipboard_inbox_cursors", inboxIssuersTotal},
+		{"dispositions.records", "SELECT count(*) FROM clipboard_inbox_dispositions", inboxDispositionsTotal},
+		{"dispositions.peakIssuerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_inbox_dispositions GROUP BY issuer)", inboxDispositionsPerIssuer},
+		{"exchange.records", "SELECT count(*) FROM clipboard_exchange_history", clipboardExchangeHistoryTotal},
+		{"exchange.peakPeerRecords", "SELECT coalesce(max(n),0) FROM (SELECT count(*) n FROM clipboard_exchange_history GROUP BY node_id)", clipboardExchangeHistoryPerPeer},
+	} {
+		m := wire.CapacityMetric{Name: q.name, Limit: q.limit}
+		if e = tx.QueryRowContext(ctx, q.query).Scan(&m.Used); e != nil {
+			return result, e
+		}
+		result.Metrics = append(result.Metrics, m)
+	}
+	now := time.Now().Unix()
+	if e = tx.QueryRowContext(ctx, "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_inbox_receipts WHERE expires_at<=?", now).Scan(&result.InboxExpiredBytes); e != nil {
+		return result, e
+	}
+	if e = tx.QueryRowContext(ctx, "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE state IN ('pending','blocked') AND expires_at<=? AND lease_until<=?", now, now).Scan(&result.OutboxExpiredBytes); e != nil {
+		return result, e
+	}
+	return result, tx.Commit()
+}
+
+// ClipboardIssuerCapacity exposes only the selected issuer's logical
+// outbox and disposition limits. It is not an overall admission guarantee.
+func (s *Store) ClipboardIssuerCapacity(ctx context.Context, issuer network.NodeID) (result wire.IssuerCapacitySnapshot, err error) {
+	defer func() {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			result = wire.IssuerCapacitySnapshot{}
+		}
+	}()
+	if !network.ValidNodeID(issuer) {
+		return result, wire.ErrEnvelope
+	}
+	tx, e := s.readers.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return result, e
+	}
+	defer tx.Rollback()
+	for _, q := range []struct {
+		name, query string
+		limit       int64
+	}{
+		{"outbox.issuerRecords", "SELECT count(*) FROM clipboard_outbox WHERE issuer=?", outboxIssuerRows},
+		{"outbox.issuerBytes", "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE issuer=?", outboxIssuerBytes},
+		{"dispositions.issuerRecords", "SELECT count(*) FROM clipboard_inbox_dispositions WHERE issuer=?", inboxDispositionsPerIssuer},
+	} {
+		m := wire.CapacityMetric{Name: q.name, Limit: q.limit}
+		if e = tx.QueryRowContext(ctx, q.query, issuer).Scan(&m.Used); e != nil {
+			return result, e
+		}
+		result.Metrics = append(result.Metrics, m)
+	}
+	now := time.Now().Unix()
+	if e = tx.QueryRowContext(ctx, "SELECT coalesce(sum(length(envelope)),0) FROM clipboard_outbox WHERE issuer=? AND state IN ('pending','blocked') AND expires_at<=? AND lease_until<=?", issuer, now, now).Scan(&result.OutboxExpiredBytes); e != nil {
+		return result, e
+	}
+	return result, tx.Commit()
+}
+
+// PruneClipboardExpired is an explicit offline maintenance operation.
+// It only removes expired payloads, retaining every replay/cursor/approval
+// record and respecting active send leases. Both updates commit together.
+func (s *Store) PruneClipboardExpired(ctx context.Context) (result wire.ExpiredPruneResult, err error) {
+	defer func() {
+		if err != nil {
+			result = wire.ExpiredPruneResult{}
+		}
+	}()
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return result, e
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	r, e := tx.ExecContext(ctx, "UPDATE clipboard_inbox_receipts SET envelope=NULL WHERE envelope IS NOT NULL AND expires_at<=?", now)
+	if e != nil {
+		return result, e
+	}
+	result.Inbox, e = r.RowsAffected()
+	if e != nil {
+		return result, e
+	}
+	r, e = tx.ExecContext(ctx, "UPDATE clipboard_outbox SET revision=revision+1,state='expired',reason='expired_unconfirmed',envelope=NULL,lease='',lease_until=0,next_attempt=0 WHERE state IN ('pending','blocked') AND expires_at<=? AND lease_until<=?", now, now)
+	if e != nil {
+		return result, e
+	}
+	result.Outbox, e = r.RowsAffected()
+	if e != nil {
+		return result, e
+	}
+	return result, tx.Commit()
+}
+
+// ListClipboardOutbox uses descending immutable local sequence order,
+// bounded to one issuer. New entries appear on a fresh first page.
+func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, before string) (page wire.OutboxPage, err error) {
+	defer func() {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			page = wire.OutboxPage{}
+		}
+	}()
+	if !network.ValidNodeID(issuer) {
+		return page, wire.ErrEnvelope
+	}
+	q := "SELECT seq,message_id,state,attempts,revision,cursor,next_attempt,expires_at FROM clipboard_outbox WHERE issuer=?"
+	args := []any{issuer}
+	if before != "" {
+		n, e := strconv.ParseInt(before, 10, 64)
+		if e != nil || n <= 0 || strconv.FormatInt(n, 10) != before {
+			return page, wire.ErrEnvelope
+		}
+		q += " AND seq<?"
+		args = append(args, n)
+	}
+	q += " ORDER BY seq DESC LIMIT ?"
+	args = append(args, wire.OutboxPageSize+1)
+	rows, e := s.readers.QueryContext(ctx, q, args...)
+	if e != nil {
+		return page, e
+	}
+	defer rows.Close()
+	page.Entries = make([]wire.OutboxEntry, 0, wire.OutboxPageSize)
+	var last int64
+	for rows.Next() {
+		if len(page.Entries) == wire.OutboxPageSize {
+			page.Next = strconv.FormatInt(last, 10)
+			break
+		}
+		var v wire.OutboxEntry
+		if e = rows.Scan(&last, &v.MessageID, &v.State, &v.Attempts, &v.Revision, &v.Cursor, &v.NextAttempt, &v.ExpiresAt); e != nil {
+			return page, e
+		}
+		if last <= 0 || !wire.ValidMessageID(v.MessageID) || v.Revision <= 0 || v.Attempts < 0 || v.Attempts > wire.OutboxMaxAttempts || v.Cursor < 0 || v.ExpiresAt <= 0 {
+			return page, wire.ErrEnvelope
+		}
+		switch v.State {
+		case wire.OutboxPending, wire.OutboxAccepted, wire.OutboxBlocked, wire.OutboxExpired, wire.OutboxRetired:
+		default:
+			return page, wire.ErrEnvelope
+		}
+		page.Entries = append(page.Entries, v)
+	}
+	return page, rows.Err()
+}
+
+// ListClipboardOutboxByMessageID is the online projection. The continuation
+// is the last visible random message ID, resolved only within this issuer.
+// Never reveal or accept the installation-wide SQLite sequence online.
+// Durable receipt rows are not deleted; their seq values are immutable.
+func (s *Store) ListClipboardOutboxByMessageID(ctx context.Context, issuer network.NodeID, beforeID string) (wire.OutboxPage, error) {
+	if !network.ValidNodeID(issuer) {
+		return wire.OutboxPage{}, wire.ErrEnvelope
+	}
+	before := ""
+	if beforeID != "" {
+		if !wire.ValidMessageID(beforeID) {
+			return wire.OutboxPage{}, wire.ErrEnvelope
+		}
+		var n int64
+		if e := s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n); e != nil {
+			return wire.OutboxPage{}, e
+		}
+		if n <= 0 {
+			return wire.OutboxPage{}, wire.ErrEnvelope
+		}
+		before = strconv.FormatInt(n, 10)
+	}
+	p, e := s.ListClipboardOutbox(ctx, issuer, before)
+	if e != nil {
+		return wire.OutboxPage{}, e
+	}
+	if p.Next != "" {
+		if len(p.Entries) != wire.OutboxPageSize {
+			return wire.OutboxPage{}, wire.ErrEnvelope
+		}
+		p.Next = p.Entries[len(p.Entries)-1].MessageID
+	}
+	return p, nil
+}

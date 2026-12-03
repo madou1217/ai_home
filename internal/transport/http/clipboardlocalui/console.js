@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-let online = false;
+let online = false, outboxNext = '';
 let secret = '', active = null, next = null, approval = '', clearTimer = null;
 const status = text => { $('status').textContent = text; };
 function clearContent() {
@@ -16,13 +16,13 @@ function clearApproval() {
 function clearDraft() { $('draft').value = ''; }
 function reset() {
   if (active) active.abort();
-  active = null; secret = ''; next = null; online=false; clearDraft(); $('recipient').value=''; $('message-id').value=''; $('outbox-result').textContent=''; $('online').hidden=true; $('pull').hidden=false; $('preview').hidden=false;
+  active = null; secret = ''; next = null; online=false; outboxNext=''; $('outbox-entries').replaceChildren(); $('capacity-metrics').replaceChildren(); clearDraft(); $('recipient').value=''; $('message-id').value=''; $('outbox-result').textContent=''; $('online').hidden=true; $('pull').hidden=false; $('preview').hidden=false;
   clearContent(); clearApproval(); $('entries').replaceChildren();
   $('secret').value = ''; $('workspace').hidden = true; $('login').hidden = false; busy(false);
 }
 function busy(on) {
   for (const button of document.querySelectorAll('button')) button.disabled = on && button.id !== 'logout';
-  if (!on) { $('next').disabled = !next; $('retire').disabled = !approval || !$('agree').checked; }
+  if (!on) { $('next').disabled = !next; $('outbox-next').disabled = !outboxNext; $('retire').disabled = !approval || !$('agree').checked; }
 }
 async function request(path, body = {}) {
   if (!secret || active) return null;
@@ -114,10 +114,14 @@ $('enqueue').addEventListener('click',async()=>{
   if(!online||!secret||active)return;
   const recipient=$('recipient').value.trim(), text=$('draft').value;
   if(!recipient||!text||new TextEncoder().encode(text).length>1048576){status('请填写有效设备 ID 和不超过 1 MiB 的文本');return;}
-  clearDraft();$('outbox-result').textContent='';
-  const v=await request('enqueue',{recipient,text});
+  // Know the exact durable receipt ID before transmitting. A response
+  // lost after commit is not a reason to create another message.
+  const messageId=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+  $('message-id').value=messageId;
+  clearDraft();$('outbox-result').textContent='等待入队回执 · '+messageId;
+  const v=await request('enqueue-with-id',{recipient,text,messageId});
   if(v&&secret&&online){displayOutbox(v);status('消息已持久入队；请查询消息 ID，不要重复发送。');}
-  else if(secret&&online){status('未取得入队回执；可能已提交，请先核实，不要直接重复发送。');}
+  else if(secret&&online){$('outbox-result').textContent='提交结果未知 · '+messageId;status('未取得入队回执；可能已提交。请按上方消息 ID 查询，或刷新持久回执列表，不要直接重复发送。');}
 });
 $('outbox-status').addEventListener('click',async()=>{
   if(!online)return;
@@ -125,6 +129,39 @@ $('outbox-status').addEventListener('click',async()=>{
   if(!/^[a-f0-9]{32}$/.test(messageId)){status('请输入 32 位小写十六进制消息 ID');return;}
   const v=await request('outbox-status',{messageId});
   if(v&&secret&&online)displayOutbox(v);
+});
+async function listOutbox(before='') {
+  if(!online)return;
+  const page=await request('outbox-list',{before});
+  if(!page||!secret||!online)return;
+  outboxNext=page.next||'';$('outbox-next').disabled=!outboxNext;
+  const rows=$('outbox-entries');rows.replaceChildren();
+  for(const item of page.entries){
+    const row=document.createElement('div');row.className='entry';
+    const info=document.createElement('div'), id=document.createElement('strong'), detail=document.createElement('p');
+    id.textContent=item.messageId;detail.className='muted';detail.textContent=item.state+' · 尝试 '+item.attempts;
+    info.append(id,detail);
+    const select=document.createElement('button');select.textContent='查看回执';
+    select.addEventListener('click',()=>{displayOutbox(item);status('已选择本机持久回执');});
+    row.append(info,select);rows.append(row);
+  }
+  if(!page.entries.length)rows.textContent='当前中继没有可列出的发送回执。';
+}
+$('outbox-first').addEventListener('click',()=>listOutbox());
+$('outbox-next').addEventListener('click',()=>{if(outboxNext)void listOutbox(outboxNext);});
+$('capacity-refresh').addEventListener('click',async()=>{
+  if(!online)return;
+  const v=await request('capacity');
+  if(!v||!secret||!online)return;
+  const rows=$('capacity-metrics');rows.replaceChildren();
+  for(const m of v.metrics){
+    const line=document.createElement('p');const pct=Math.floor(100*m.used/m.limit);
+    line.textContent=m.name+': '+m.used+' / '+m.limit+' ('+pct+'%)'+(pct>=95?' · 临近耗尽':pct>=80?' · 预警':'');
+    rows.append(line);
+  }
+  const expired=document.createElement('p');
+  expired.textContent='当前中继可逻辑清理的过期发送密文：'+v.outboxExpiredBytes+' B';
+  rows.append(expired);
 });
 $('hide').addEventListener('click',clearContent);
 $('logout').addEventListener('click',()=>{reset();busy(false);status('本地会话已从页面清除');});

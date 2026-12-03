@@ -77,7 +77,18 @@ func envelopeKey(secret [32]byte, h wire.Header) (key [32]byte, err error) {
 	_, err = io.ReadFull(hkdf.New(sha256.New, secret[:], nil, info), key[:])
 	return key, err
 }
-func (c *Codec) Seal(ctx context.Context, peer network.NodeID, plaintext []byte, ttl time.Duration) (result wire.Envelope, err error) {
+func (c *Codec) Seal(ctx context.Context, peer network.NodeID, plaintext []byte, ttl time.Duration) (wire.Envelope, error) {
+	var id [16]byte
+	if _, e := rand.Read(id[:]); e != nil {
+		return wire.Envelope{}, e
+	}
+	return c.SealWithMessageID(ctx, peer, hex.EncodeToString(id[:]), plaintext, ttl)
+}
+
+// SealWithMessageID allows an explicit local operator to know the receipt
+// ID before submitting a request. It uses a fresh nonce, never deterministic
+// encryption. The durable outbox rejects conflicting reuse of an ID.
+func (c *Codec) SealWithMessageID(ctx context.Context, peer network.NodeID, id string, plaintext []byte, ttl time.Duration) (result wire.Envelope, err error) {
 	defer func() {
 		if e := ctx.Err(); e != nil {
 			err = e
@@ -86,7 +97,7 @@ func (c *Codec) Seal(ctx context.Context, peer network.NodeID, plaintext []byte,
 			result = wire.Envelope{}
 		}
 	}()
-	if len(plaintext) == 0 || len(plaintext) > wire.MaxPlaintext || ttl < time.Second || ttl > wire.MaxLifetime {
+	if !wire.ValidMessageID(id) || len(plaintext) == 0 || len(plaintext) > wire.MaxPlaintext || ttl < time.Second || ttl > wire.MaxLifetime {
 		return result, wire.ErrEnvelope
 	}
 	k, err := c.load(ctx, peer)
@@ -94,16 +105,12 @@ func (c *Codec) Seal(ctx context.Context, peer network.NodeID, plaintext []byte,
 		return result, err
 	}
 	defer clear(k.Secret[:])
-	var id [16]byte
-	if _, err = rand.Read(id[:]); err != nil {
-		return result, err
-	}
 	now := time.Now()
 	expires := now.Add(ttl).Unix()
 	if k.ExpiresAt < expires {
 		expires = k.ExpiresAt
 	}
-	h := wire.Header{Version: wire.Version, ID: hex.EncodeToString(id[:]), Sender: c.local, Recipient: peer, ExchangeID: k.ExchangeID, SenderEpoch: k.LocalEpoch, RecipientEpoch: k.PeerEpoch, SenderGeneration: k.LocalGeneration, RecipientGeneration: k.PeerGeneration, ExpiresAt: expires}
+	h := wire.Header{Version: wire.Version, ID: id, Sender: c.local, Recipient: peer, ExchangeID: k.ExchangeID, SenderEpoch: k.LocalEpoch, RecipientEpoch: k.PeerEpoch, SenderGeneration: k.LocalGeneration, RecipientGeneration: k.PeerGeneration, ExpiresAt: expires}
 	if err = h.Validate(now); err != nil {
 		return result, err
 	}

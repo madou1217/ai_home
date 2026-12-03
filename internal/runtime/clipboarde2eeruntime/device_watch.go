@@ -33,6 +33,8 @@ func RunDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 type OnlineDeviceStore interface {
 	DeviceWatchStore
 	ClipboardOutboxStatus(context.Context, network.NodeID, string) (wire.OutboxStatus, error)
+	ListClipboardOutboxByMessageID(context.Context, network.NodeID, string) (wire.OutboxPage, error)
+	ClipboardIssuerCapacity(context.Context, network.NodeID) (wire.IssuerCapacitySnapshot, error)
 }
 
 // RunDeviceConsoleWatch keeps UI, sender and pull scheduler in one owner.
@@ -43,11 +45,17 @@ func RunDeviceConsoleWatch(ctx context.Context, m *nf.Manager, s OnlineDeviceSto
 	}
 	return runDeviceWatch(ctx, m, s, c, func(life context.Context, recv *app.Receiver, codec *app.Codec, sender *ec.Sender) (*ui.Console, error) {
 		console, access, e := ui.OpenOnline(life, recv, ui.OnlineActions{
-			Enqueue: func(x context.Context, peer network.NodeID, p []byte) (wire.OutboxStatus, error) {
+			Enqueue: func(x context.Context, peer network.NodeID, id string, p []byte) (wire.OutboxStatus, error) {
 				if len(p) == 0 || len(p) > wire.MaxPlaintext || !utf8.Valid(p) || peer == recv.Local() || peer == recv.Issuer() {
 					return wire.OutboxStatus{}, wire.ErrEnvelope
 				}
-				envelope, e := codec.Seal(x, peer, p, time.Hour)
+				var envelope wire.Envelope
+				var e error
+				if id == "" {
+					envelope, e = codec.Seal(x, peer, p, time.Hour)
+				} else {
+					envelope, e = codec.SealWithMessageID(x, peer, id, p, time.Hour)
+				}
 				if e != nil {
 					return wire.OutboxStatus{}, e
 				}
@@ -55,6 +63,12 @@ func RunDeviceConsoleWatch(ctx context.Context, m *nf.Manager, s OnlineDeviceSto
 			},
 			Status: func(x context.Context, id string) (wire.OutboxStatus, error) {
 				return s.ClipboardOutboxStatus(x, c.Issuer(), id)
+			},
+			List: func(x context.Context, before string) (wire.OutboxPage, error) {
+				return s.ListClipboardOutboxByMessageID(x, c.Issuer(), before)
+			},
+			Capacity: func(x context.Context) (wire.IssuerCapacitySnapshot, error) {
+				return s.ClipboardIssuerCapacity(x, c.Issuer())
 			},
 		})
 		if e != nil {

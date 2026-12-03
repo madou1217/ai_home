@@ -52,7 +52,7 @@ func TestRendezvousEndpointWireRoundTrip(t *testing.T) {
 			name: "ipv6-v2",
 			own:  netip.MustParseAddrPort("[2001:db8::10]:41001"),
 			peer: netip.MustParseAddrPort("[2001:db8::20]:42002"),
-			size: 44,
+			size: 48,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,8 +63,8 @@ func TestRendezvousEndpointWireRoundTrip(t *testing.T) {
 			if frame.Len() != tc.size {
 				t.Fatalf("frame length=%d want %d", frame.Len(), tc.size)
 			}
-			if tc.size == 44 && !bytes.Equal(frame.Bytes()[:4], []byte("AIHR")) {
-				t.Fatal("IPv6 frame magic missing")
+			if tc.size == 48 && (!bytes.Equal(frame.Bytes()[:4], []byte{0, 0, 0, 0}) || !bytes.Equal(frame.Bytes()[4:8], []byte("AIHR"))) {
+				t.Fatal("IPv6 frame sentinel or magic missing")
 			}
 			own, peer, err := readRendezvousEndpoints(&frame, tc.own.Addr())
 			if err != nil {

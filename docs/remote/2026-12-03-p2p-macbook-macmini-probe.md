@@ -74,7 +74,7 @@ RTT 每方向 20 个样本：
 | Relay 自动回退与恢复直连 | 未测试 |
 | 长时间吞吐与稳定性 | 未测试 |
 
-AIH 当前 Rendezvous 源码仍有 IPv4-only socket 和候选地址编码限制。后续应先实现双栈协议和可信候选交换，再用同样两台物理设备完成 AIH 原生 QUIC 直连验收。
+本次实测记录生成时，AIH 主线 Rendezvous 仍有 IPv4-only socket 和候选地址编码限制。后续独立分支已开始实现双栈协议和可信候选交换；待代码测试通过后，再用同样两台物理设备完成 AIH 原生 QUIC 直连验收。
 
 ## 原始日志
 
@@ -95,7 +95,7 @@ AIH 当前 Rendezvous 源码仍有 IPv4-only socket 和候选地址编码限制�
 
 - Rendezvous TCP/UDP 控制与观测 socket 按地址族分别绑定；可同时配置 IPv4 与 IPv6 监听。
 - IPv4 保留现有 12-byte v1 地址帧，兼容已有 IPv4 客户端。
-- IPv6 使用显式 v2 帧：`AIHR` magic、版本、地址族、地址长度及两个 16-byte 地址/端口。
+- IPv6 使用 48-byte v2 帧：4-byte `0.0.0.0` 无效 IPv4 sentinel、`AIHR` magic、版本/地址族/地址长度及两个 16-byte 地址/端口；旧 IPv4 解码器会因 sentinel 被拒绝，且不牺牲任何有效 IPv4 地址。
 - 参与配对的两端必须使用相同地址族；跨 IPv4/IPv6 端点直接拒绝，不做伪转换。
 - 保留原有节点授权、服务授权、同 socket 打洞、QUIC TLS 身份验证及路径证据要求。
 

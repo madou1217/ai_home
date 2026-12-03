@@ -300,7 +300,11 @@ func (f *fabricRuntime) p2pSnapshot() map[string]any {
 	for k, v := range p.active {
 		listeners[k] = v
 	}
-	return map[string]any{"enabled": true, "localIP": p.local.String(), "localIPv6": p.local6.String(), "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
+	localIPv6 := ""
+	if p.local6.IsValid() {
+		localIPv6 = p.local6.String()
+	}
+	return map[string]any{"enabled": true, "localIP": p.local.String(), "localIPv6": localIPv6, "listeners": listeners, "receivers": p.receiverStatesLocked(), "bulkMaxBytes": p.bulkMaxBytes, "bulkMinFreeBytes": p.bulkMinFree, "bulkRelayEnabled": p.bulkRelayEnabled, "bulkQUICCache": p.bulkCache.State()}
 }
 func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.ServiceID) error {
 	peer, e := f.store.Get(ctx, id)

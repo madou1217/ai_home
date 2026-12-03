@@ -271,6 +271,11 @@ func (runner *Runner) runDirect(
 	}
 	resolvedEnvironment = applySharedCodexConfigRoot(providerID, runner.codexHomeDir, resolvedEnvironment)
 	if providerID == "gemini" {
+		var runID string
+		resolvedEnvironment, runID, err = geminiRunEnvironment(resolvedEnvironment)
+		if err != nil {
+			return err
+		}
 		var release func()
 		var lease *os.File
 		resolvedEnvironment, release, lease, err = prepareGeminiGatewaySettings(resolvedEnvironment, runner.platform, runner.hostHomeDir)
@@ -278,6 +283,7 @@ func (runner *Runner) runDirect(
 			return err
 		}
 		defer release()
+		_, _ = fmt.Fprintf(runner.stderr, "[aih] agent run: %s\n", runID)
 		if lease != nil {
 			clone := *runner
 			clone.inheritedFiles = []*os.File{lease}

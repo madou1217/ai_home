@@ -194,6 +194,7 @@ type serverHandlers struct {
 	usageQuotaBuckets http.Handler
 	usageModels       http.Handler
 	usageSessions     http.Handler
+	usageAgentRuns    http.Handler
 	// plugins 是插件发布投影的管理接口与推理入口的 gateway.request 闸门，见 plugin_runtime.go。
 	plugins pluginHandlers
 	// shutdown 是优雅退出端点；为空表示嵌入方没有提供退出回调，该端点不挂载。
@@ -994,6 +995,10 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	usageSessionsHandler, err := usagestatsapi.NewSessionsHandler(authorizer, store)
 	if err != nil {
 		return serverHandlers{}, nil, fmt.Errorf("创建 Go 会话用量 Handler 失败: %w", err)
+	}
+	usageAgentRunsHandler, err := usagestatsapi.NewAgentRunsHandler(authorizer, store)
+	if err != nil {
+		return serverHandlers{}, nil, err
 	}
 	usageImportHandler, err := usagestatsapi.NewImportHandler(authorizer, store)
 	if err != nil {
@@ -1888,6 +1893,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		usageStats:            usageStatsHandler,
 		usageModels:           usageModelsHandler,
 		usageSessions:         usageSessionsHandler,
+		usageAgentRuns:        usageAgentRunsHandler,
 		usageImport:           usageImportHandler,
 		usageBuckets:          usageBucketsHandler,
 		usageQuotaBuckets:     usageQuotaBucketsHandler,

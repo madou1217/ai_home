@@ -71,7 +71,7 @@ func ContextWithRequestSessionKey(
 	headers http.Header,
 	body []byte,
 ) context.Context {
-	return inferencegateway.WithRequestSessionKey(ctx, RequestSessionKey(headers, body))
+	return ContextWithAgentRun(inferencegateway.WithRequestSessionKey(ctx, RequestSessionKey(headers, body)), headers)
 }
 
 // headerValue 返回请求头首个非空值；Go 的 Header 已做规范化。

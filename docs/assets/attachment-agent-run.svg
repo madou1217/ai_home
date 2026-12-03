@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="260" viewBox="0 0 960 260" role="img" aria-labelledby="title desc">
+<title id="title">Agent Run 用量归因</title><desc id="desc">每次 Gemini 网关启动生成独立 ID，多轮推理在同一 ID 下关联已有用量事实。查询按认证客户端身份分组。</desc>
+<rect width="960" height="260" rx="18" fill="#f3f6fb"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#18283b">
+<text x="30" y="40" font-size="22" font-weight="700">一次 CLI 启动，多轮用量准确归因</text>
+<g fill="#fff" stroke="#d4deea"><rect x="30" y="76" width="230" height="104" rx="12"/><rect x="308" y="76" width="294" height="104" rx="12"/><rect x="650" y="76" width="280" height="104" rx="12"/></g>
+<path d="M260 128h48m-8-7 8 7-8 7M602 128h48m-8-7 8 7-8 7" fill="none" stroke="#8294aa" stroke-width="2"/>
+<g font-size="17" font-weight="600"><text x="50" y="110">启动 Gemini CLI</text><text x="328" y="110">多轮推理与工具协作</text><text x="670" y="110">原有账本 + Run 关联</text></g>
+<g font-size="14" fill="#526175"><text x="50" y="138">生成唯一 Run ID</text><text x="50" y="158">标准错误输出显示 ID</text><text x="328" y="138">同一启动的请求携带相同 ID</text><text x="328" y="158">不改变原有账号调度</text><text x="670" y="138">按已认证客户端身份分组</text><text x="670" y="158">同一事实只计量一次</text><text x="30" y="218">管理接口：按 Run ID 查看已入账调用次数、输入、输出及缓存 Token。</text><text x="30" y="240">当前按进程启动归因；不等于每轮用户任务、工具执行次数或实际账单。</text></g>
+</g></svg>

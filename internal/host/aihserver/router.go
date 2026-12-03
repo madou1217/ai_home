@@ -186,6 +186,9 @@ func newRouter(handlers serverHandlers) http.Handler {
 	if handlers.usageSessions != nil {
 		mux.Handle(usagestatsapi.SessionsPath, handlers.usageSessions)
 	}
+	if handlers.usageAgentRuns != nil {
+		mux.Handle(usagestatsapi.AgentRunsPath, handlers.usageAgentRuns)
+	}
 	if handlers.usageImport != nil {
 		mux.Handle(usagestatsapi.ImportPath, handlers.usageImport)
 	}

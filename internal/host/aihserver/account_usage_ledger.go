@@ -46,6 +46,7 @@ func buildUsageLedgerRecord(
 		OccurredAt: success.HappenedAt(),
 		Usage:      usage,
 		Bucket:     success.QuotaBucket(),
+		AgentRun:   inferencegateway.AgentRunFromContext(ctx),
 	})
 }
 

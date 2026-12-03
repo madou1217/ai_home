@@ -27,6 +27,7 @@ type RecordInput struct {
 	OccurredAt time.Time
 	Usage      inference.Usage
 	Bucket     string
+	AgentRun   AgentRun
 }
 
 type Record struct {
@@ -37,6 +38,7 @@ type Record struct {
 	occurredAt time.Time
 	usage      inference.Usage
 	bucket     string
+	agentRun   AgentRun
 }
 
 func NewRecord(input RecordInput) (Record, error) {
@@ -44,7 +46,7 @@ func NewRecord(input RecordInput) (Record, error) {
 	model := strings.TrimSpace(input.Model)
 	sessionID := strings.TrimSpace(input.SessionID)
 	bucket := strings.TrimSpace(input.Bucket)
-	if !input.AccountRef.IsValid() || provider == "" || model == "" ||
+	if (!input.AgentRun.IsZero() && !input.AgentRun.IsValid()) || !input.AccountRef.IsValid() || provider == "" || model == "" ||
 		len(provider) > 64 || len(model) > 256 || len(sessionID) > 256 || len(bucket) > 64 ||
 		input.OccurredAt.IsZero() || input.OccurredAt.Location() != time.UTC ||
 		!input.Usage.IsValid() || input.Usage.TotalTokens() == 0 {
@@ -58,6 +60,7 @@ func NewRecord(input RecordInput) (Record, error) {
 		occurredAt: time.UnixMilli(input.OccurredAt.UnixMilli()).UTC(),
 		usage:      input.Usage,
 		bucket:     bucket,
+		agentRun:   input.AgentRun,
 	}, nil
 }
 
@@ -68,6 +71,7 @@ func (record Record) SessionID() string                  { return record.session
 func (record Record) OccurredAt() time.Time              { return record.occurredAt }
 func (record Record) Usage() inference.Usage             { return record.usage }
 func (record Record) Bucket() string                     { return record.bucket }
+func (record Record) AgentRun() AgentRun                 { return record.agentRun }
 func (record Record) IsValid() bool {
 	_, err := NewRecord(RecordInput{
 		AccountRef: record.accountRef,
@@ -76,6 +80,8 @@ func (record Record) IsValid() bool {
 		SessionID:  record.sessionID,
 		OccurredAt: record.occurredAt,
 		Usage:      record.usage,
+		Bucket:     record.bucket,
+		AgentRun:   record.agentRun,
 	})
 	return err == nil
 }

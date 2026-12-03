@@ -257,6 +257,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.delegate(response, request, nil)
 		return
 	}
+	request = request.WithContext(inferenceapi.ContextWithAgentRun(request.Context(), request.Header))
 	// 正文先读全：既要改写，也可能在交还时原样重放（不能只读一次）。
 	body, readErr := io.ReadAll(io.LimitReader(request.Body, handler.maxRequestBodyBytes+1))
 	request.Body = io.NopCloser(bytes.NewReader(body))

@@ -289,19 +289,6 @@ func (handler *Handler) handleSubmit(response http.ResponseWriter, request *http
 	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "requirement": submitted})
 }
 
-func (handler *Handler) handleEvents(response http.ResponseWriter, request *http.Request, id string) {
-	if request.Method != http.MethodGet {
-		methodNotAllowed(response, "GET")
-		return
-	}
-	events, err := handler.Service.Events(request.Context(), id)
-	if err != nil {
-		writeServiceError(response, err)
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "events": events})
-}
-
 func (handler *Handler) handleImport(response http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost {
 		methodNotAllowed(response, "POST")

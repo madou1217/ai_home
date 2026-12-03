@@ -1,4 +1,5 @@
 import api from '@/services/api';
+import type { RequirementEventsPage, RequirementEventsQuery } from './requirement-timeline-types';
 import { watchRequirementSnapshots } from './requirement-snapshot-stream';
 import type { RequirementStage, RequirementStageCatalog, RequirementStageControlInput, RequirementStageRun, RequirementStageStatus, RequirementWorkflow } from './requirement-stage-types';
 
@@ -186,6 +187,7 @@ export interface RequirementSnapshot {
 
 export interface RequirementEvent {
   id: string;
+  sequence?: number;
   requirementId: string;
   kind: string;
   message: string;
@@ -353,6 +355,10 @@ export const requirementsAPI = {
   publishSource: async (id: string, input: { expectedRevision: number; expectedSnapshotSha: string }): Promise<Requirement> => {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/publication`, input);
     return response.data.requirement as Requirement;
+  },
+  eventPage: async (id: string, query: RequirementEventsQuery, signal?: AbortSignal): Promise<{ events: RequirementEvent[]; page: RequirementEventsPage }> => {
+    const response = await api.get(`${BASE}/${encodeURIComponent(id)}/events`, { params: query, signal });
+    return response.data;
   },
   events: async (id: string): Promise<RequirementEvent[]> => {
     const response = await api.get(`${BASE}/${encodeURIComponent(id)}/events`);

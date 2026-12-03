@@ -312,6 +312,7 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		return item, nil
 	}
 	old := *r
+	oldRequirementStatus := item.Status
 	if obs.BoundarySHA != "" {
 		r.BoundarySHA, r.BoundaryParent, r.BoundaryTurnID = obs.BoundarySHA, obs.BoundaryParent, obs.TurnID
 	}
@@ -337,6 +338,9 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 	}
 	if obs.Subagents != nil {
 		r.Subagents = obs.Subagents
+		if len(r.Subagents) == 0 {
+			r.Subagents = nil
+		}
 	}
 	if obs.Cursor > r.Cursor {
 		r.Cursor = obs.Cursor
@@ -378,7 +382,15 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 			}
 		}
 		if obs.Cursor > old.Cursor {
-			events = append(events, s.stageEvent(&item, r, "observed", "已核对本轮原生事件"))
+			// The cursor is part of the same transaction, not an audit event.
+			// Keep genuine new model/state evidence, without duplicating actions
+			// already represented by this page's real progress events.
+			kind, note := stageObservationActivity(old, *r, len(events) == 0)
+			if note != "" {
+				events = append(events, s.stageEvent(&item, r, kind, note))
+			} else {
+				syncStageProjection(&item, r)
+			}
 			if e = writer.SaveRequirementWithEvents(ctx, item, events); e != nil {
 				s.submitMu.Unlock()
 				return item, e
@@ -426,10 +438,7 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 		}
 		return s.applyStage(ctx, id, claim, obs)
 	}
-	note := "已确认原生会话状态"
-	if r.LastActivityAt > old.LastActivityAt {
-		note = r.CurrentAction
-	}
+	note := ""
 	switch obs.State {
 	case "halt":
 		r.ControlIntent = "safety_stop"
@@ -524,19 +533,41 @@ func (s *Service) applyStage(ctx context.Context, id string, claim StageRun, obs
 			}
 		}
 	}
-	cursorChanged := old.Cursor != r.Cursor
-	old.Cursor = r.Cursor
-	if reflect.DeepEqual(old, *r) {
-		if cursorChanged {
+	// Plan/Review have no Do progress projection. A distinct canonical action
+	// with the same safe summary is still real work, not an idle polling repeat.
+	freshRepeatedAction := r.Stage != "do" && (obs.State == "" || obs.State == "running") &&
+		obs.Cursor > old.Cursor && obs.LastActivityAt > old.LastActivityAt && strings.TrimSpace(r.CurrentAction) != "" &&
+		r.CurrentAction == old.CurrentAction && r.NextAction == old.NextAction
+	if !stageContentChanged(old, *r) && oldRequirementStatus == item.Status && !freshRepeatedAction {
+		if !reflect.DeepEqual(old, *r) {
 			e = s.store.SaveRequirement(ctx, item)
 		}
 		s.submitMu.Unlock()
 		return item, e
 	}
+	kind := r.Status
 	if note == "" {
-		note = "阶段已完成"
+		kind, note = stageObservationActivity(old, *r, true)
+	} else if !reflect.DeepEqual(old.Observed, r.Observed) && r.Observed != nil {
+		// A short Plan/Review may first expose identity together with its terminal
+		// result. Keep it in that terminal event rather than a heartbeat.
+		note += "\n" + stageObservedIdentityNote(r.Observed)
 	}
-	e = s.saveStage(ctx, &item, r, r.Status, note)
+	if freshRepeatedAction {
+		if note != "" {
+			note += "；"
+		}
+		note += r.CurrentAction
+	}
+	if note == "" {
+		syncStageProjection(&item, r)
+		e = s.store.SaveRequirement(ctx, item)
+		if e == nil {
+			s.Notify()
+		}
+	} else {
+		e = s.saveStage(ctx, &item, r, kind, note)
+	}
 	s.submitMu.Unlock()
 	return item, e
 }

@@ -112,6 +112,10 @@ func Open(ctx context.Context, aiHomeDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("迁移需求工作流失败: %w", err)
 	}
+	if err := store.migrateEventOrder(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("迁移需求时间线顺序失败: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS requirements_workspace_path ON requirements(workspace_path)"); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("创建需求工作区索引失败: %w", err)

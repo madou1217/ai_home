@@ -36,7 +36,6 @@ import { chatRuntimeProviders } from '@/features/chat-runtime/runtime-provider-r
 import {
   requirementsAPI,
   type Requirement,
-  type RequirementEvent,
   type RequirementMode,
   type RequirementSnapshot,
   type RequirementStatus,
@@ -160,8 +159,6 @@ export default function RequirementsBoard() {
   const [query, setQuery] = useState('');
   const [workspaceFilter, setWorkspaceFilter] = useState<string>(initialWorkspaceFilter);
   const [detail, setDetail] = useState<Requirement | null>(null);
-  const [events, setEvents] = useState<RequirementEvent[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [stageCatalog, setStageCatalog] = useState<RequirementStageCatalog | null>(null);
   const [editing, setEditing] = useState<Requirement | null>(null);
@@ -285,7 +282,6 @@ export default function RequirementsBoard() {
   useEffect(() => {
     const onFocus = () => {
       void refresh({ silent: true }); void loadWorkWorkspaces(activeServerProfileId);
-      if (detailRef.current) void loadEvents(detailRef.current);
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
@@ -518,15 +514,7 @@ export default function RequirementsBoard() {
     });
   }
 
-  async function loadEvents(id: string, silent = false) {
-    if (!silent) setEventsLoading(true);
-    try {
-      const next = await requirementsAPI.events(id);
-      if (detailRef.current === id) setEvents(next);
-    } catch { if (detailRef.current === id && !silent) setEvents([]); }
-    finally { if (detailRef.current === id && !silent) setEventsLoading(false); }
-  }
-  function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); setEvents([]); void loadEvents(requirement.id); }
+  function openDetail(requirement: Requirement) { detailRef.current = requirement.id; setDetail(requirement); }
   useEffect(() => {
     if (!snapshot || !linkedId.current) return;
     const found = snapshot.requirements.find(item => item.id === linkedId.current);
@@ -536,24 +524,17 @@ export default function RequirementsBoard() {
   }, [snapshot]);
   const todoHref = detail && taskBacklink(detail.source, detail.id);
   function closeDetail() {
-    setDetail(null); setEvents([]); detailRef.current = '';
+    setDetail(null); detailRef.current = '';
     const url = new URL(window.location.href);
     if (url.searchParams.has('requirement')) {
       url.searchParams.delete('requirement');
       window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
   }
-  useEffect(() => {
-    if (!detail?.id) return;
-    const id = detail.id;
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void loadEvents(id, true); }, 2500);
-    return () => window.clearInterval(timer);
-  }, [detail?.id]);
   async function onExecutionChanged(updated: Requirement) {
     detailRef.current = updated.id;
     setDetail(updated);
     await refresh({ silent: true });
-    await loadEvents(updated.id);
   }
   function openSourcePublication(requirement: Requirement) {
     const current = requirements.find((item) => item.id === requirement.id) || requirement;
@@ -685,7 +666,6 @@ export default function RequirementsBoard() {
       else if (action === 'resume') { await requirementsAPI.resume(requirement.id); message.success('需求已继续'); }
       else if (action === 'review') { await requirementsAPI.update(requirement.id, { status: 'review' }); message.success('已进入 Review'); }
       await refresh({ silent: true });
-      if (detail?.id === requirement.id) await loadEvents(requirement.id);
     } catch (actionError) {
       if (action === 'refine') message.destroy('refine');
       message.error(actionError instanceof Error ? actionError.message : '操作失败');
@@ -1112,8 +1092,6 @@ export default function RequirementsBoard() {
             <RequirementDependencies requirement={detail} requirements={requirements} onOpen={openDetail} />
             <RequirementExecutionDetail
               requirement={detail}
-              events={events}
-              eventsLoading={eventsLoading}
               onChanged={onExecutionChanged}
               onToggleStep={(index) => void toggleStep(detail, index)}
             />

@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckCircleOutlined, EditOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Form, Input, Modal, Segmented, Select, Space, Tag, message } from 'antd';
-import { requirementsAPI, type Requirement, type RequirementEvent, type RequirementInterventionType, type RequirementStep } from './requirements-api';
+import { Button, Form, Input, Modal, Select, Space, Tag, message } from 'antd';
+import { requirementsAPI, type Requirement, type RequirementInterventionType, type RequirementStep } from './requirements-api';
 import styles from './requirement-execution.module.css';
 import { needsHistoricalReview } from './requirement-dependencies';
-import { STAGE_NAME } from './requirement-stage-types';
+import RequirementTimeline from './requirement-timeline';
 
 const STEP_LABEL: Record<RequirementStep['status'], string> = { pending: '待执行', running: '执行中', done: '已完成', blocked: '受阻' };
 const STEP_TONE: Record<RequirementStep['status'], string> = { pending: 'default', running: 'processing', done: 'success', blocked: 'error' };
@@ -22,22 +22,6 @@ const STAGE_CONTEXT: Partial<Record<Requirement['status'], [string, string]>> = 
   blocked: ['执行受阻', '检查阻塞原因，补充指导或纠偏后继续'],
   done: ['已验收快照', '查看源码分支交付计划；远程推送与部署由后续发布步骤完成'],
   archived: ['需求已归档', '在历史记录中查看执行和验收凭证']
-};
-const EVENT_LABEL: Record<string, string> = {
-  created: '需求创建', scheduled: '进入排期', queued: '已领取任务', running: '开始执行',
-  progress: '执行进展', 'step.started': '步骤开始', 'step.completed': '步骤完成', 'step.blocked': '步骤受阻',
-  paused: '用户暂停', resumed: '继续执行', canceled: '取消执行', completed: '执行结束',
-  'review.started': '开始 Review', 'review.snapshot': '待审快照已固定', 'workspace.drift': '工作区变更，验收已阻断',
-  'loop.completed': '执行阶段完成', submitted: '验收快照', 'source.published': '源码分支已交付', updated: '需求更新',
-  'intervention.added': '补充与纠偏', 'correction.requested': '纠偏请求', 'rework.requested': 'Review 返工',
-  'turn.started': '执行轮次开始', 'turn.completed': '执行轮次完成', 'turn.failed': '执行轮次失败', 'turn.interrupted': '执行已中断',
-  'interaction.requested': '等待用户输入', 'interaction.resolved': '用户输入已处理',
-  'tool.started': '工具开始', 'tool.completed': '工具完成', 'tool.failed': '工具失败',
-  'plan.updated': '执行计划更新', 'step.progress': '步骤进展',
-  'stage.queued': '阶段进入队列', 'stage.started': '阶段开始', 'stage.completed': '阶段完成',
-  'stage.paused': '阶段暂停', 'stage.resumed': '阶段继续', 'stage.cancelled': '阶段取消',
-  'stage.retry-review': '重新审核同一候选', 'stage.blocked': '阶段受阻', 'stage.failed': '阶段失败', 'stage.replanned': '已重新规划',
-  'stage.observed': '原生模型观测', 'stage.resolved': '阶段配置已解析'
 };
 
 function interventionRequestId(): string {
@@ -67,9 +51,6 @@ function stepDuration(step: RequirementStep): string {
   const seconds = Math.max(0, Math.round((step.completedAt - step.startedAt) / 1000));
   return seconds < 60 ? seconds + ' 秒' : Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
 }
-function labelEvent(event: RequirementEvent): string {
-  return EVENT_LABEL[event.kind] || (event.kind.startsWith('stage.') ? '阶段记录' : event.kind.startsWith('subagent.') ? '原生子代理事件' : event.kind.startsWith('intervention.') ? '补充与纠偏' : event.kind.startsWith('step.') ? '步骤更新' : '执行记录');
-}
 
 function InterventionMessage({ content }: { content: string }) {
   const characters = Array.from(content || '');
@@ -85,17 +66,14 @@ function InterventionMessage({ content }: { content: string }) {
 
 interface Props {
   requirement: Requirement;
-  events: RequirementEvent[];
-  eventsLoading: boolean;
   onChanged: (requirement: Requirement) => Promise<void>;
   onToggleStep: (index: number) => void;
 }
 
-export default function RequirementExecutionDetail({ requirement, events, eventsLoading, onChanged, onToggleStep }: Props) {
+export default function RequirementExecutionDetail({ requirement, onChanged, onToggleStep }: Props) {
   const [interventionOpen, setInterventionOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const requestRef = useRef<{ payload: string; id: string } | null>(null);
-  const [scope, setScope] = useState<'all' | 'steps' | 'decisions'>('all');
   const [form] = Form.useForm<{ type: RequirementInterventionType; message: string; targetStepIndex: number }>();
   const interventionType = Form.useWatch('type', form);
   const steps = requirement.steps || [];
@@ -103,11 +81,6 @@ export default function RequirementExecutionDetail({ requirement, events, events
   const canIntervene = !requirement.workflow && (EDITABLE_STATES.includes(requirement.status) || (Boolean(requirement.sessionId) && ['idea', 'ready'].includes(requirement.status)));
   const stageContext = needsHistoricalReview(requirement) ? ['历史记录尚待复核', '创建后续复核需求，重新检查改动与验证证据'] : STAGE_CONTEXT[requirement.status] || ['等待执行报告', '等待执行计划'];
   const nextStep = steps.find((step) => step.status === 'pending');
-  const visibleEvents = useMemo(() => events.filter((event) => {
-    if (scope === 'steps') return (event.stepIndex != null && event.stepIndex >= 0) || event.kind.startsWith('step.');
-    if (scope === 'decisions') return /intervention|correct|rework|paused|resumed|review|submitted|blocked|failed|interaction|workspace\.drift|source\.published/.test(event.kind);
-    return true;
-  }), [events, scope]);
   function openIntervention(type: RequirementInterventionType, index = activeIndex) {
     requestRef.current = null;
     form.setFieldsValue({ type, targetStepIndex: type !== 'clarify' && index < 0 && steps.length ? 0 : index, message: '' });
@@ -173,17 +146,7 @@ export default function RequirementExecutionDetail({ requirement, events, events
         ))}</ol>
       </section> : null}
 
-      <section>
-        <div className={styles.sectionHead}><h3>执行时间线</h3><Segmented size="small" value={scope} onChange={(value) => setScope(value as typeof scope)} options={[{ label: '全部', value: 'all' }, { label: '步骤', value: 'steps' }, { label: '决策', value: 'decisions' }]} /></div>
-        {eventsLoading ? <p className={styles.muted}>加载中…</p> : visibleEvents.length ? <ol className={styles.timeline} tabIndex={0} aria-label="执行时间线记录">{visibleEvents.map((event) => (
-          <li key={event.id}>
-            <div className={styles.eventHeading}><Tag>{labelEvent(event)}</Tag>{event.stage ? <Tag color="purple">{STAGE_NAME[event.stage] || event.stage}</Tag> : null}{event.stepIndex != null && event.stepIndex >= 0 ? <Tag color="blue">步骤 {event.stepIndex + 1}</Tag> : null}{event.revision ? <Tag>第 {event.revision} 轮</Tag> : null}{event.actor ? <span>{event.actor === 'user' ? '用户' : event.actor === 'ai' ? 'AI 执行器' : event.actor === 'system' ? '系统' : event.actor}</span> : null}</div>
-            <p>{event.message || '状态已更新'}</p>
-            {event.stageRunId || event.turnId ? <details><summary>阶段与轮次来源</summary><p>{event.stageRunId ? '阶段运行：' + event.stageRunId : '阶段运行未记录'}{event.turnId ? ' · Turn：' + event.turnId : ''}</p></details> : null}
-            <time>{formatTime(event.at)}</time>
-          </li>
-        ))}</ol> : <p className={styles.muted}>当前筛选没有记录。</p>}
-      </section>
+      <RequirementTimeline key={requirement.id} requirement={requirement} />
 
       <Modal open={interventionOpen} title="补充需求与执行纠偏" onCancel={() => setInterventionOpen(false)} onOk={() => void submitIntervention()} confirmLoading={saving} okText="保存指导" width={640} destroyOnClose>
         <Form form={form} layout="vertical">

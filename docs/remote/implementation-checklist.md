@@ -31,7 +31,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | B03 | R12 | IPv6 native Rendezvous | 局部 | 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对及 Host 配置在 Mac mini M4 通过测试；networkfabric 最新测试在实体 Ubuntu x86_64 与 AWS ARM64 通过；公网 IPv6 双机测试可选，不阻塞闭环 |
 | B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由，errno101；不修改 netplan/路由器/上游网络；公网 IPv6 双机直连不作为验收门禁 |
 | B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | `198.18.0.0/15` Fake-IP 在 rendezvous bind、候选登记和拨号前 fail-closed；Mini 通配 UDP socket 的 STUN 超时，绑定真实物理接口后成功，部署必须配置真实 P2PBindIP；可信 DNS、IPv6 Fake-IP 识别和自动物理出口选择仍待开发 |
-| B06 | R11 | 公网协调器 | 阻塞 | AWS aih-server 无公网 Rendezvous，9527/9528 仅 loopback；安全组 `sg-015eb6d7f7274f60e` 只读检查显示仅 TCP22 入站，无 TCP/UDP3478；未改安全组/防火墙。需要明确授权临时开放 TCP+UDP3478（来源限制两台设备当前公网 IPv4 /32）并启动隔离协调器 |
+| B06 | R11 | 公网协调器 | 阻塞 | AWS aih-server 运行旧制品 `1.0.17-rc.1`，`--host 127.0.0.1` 且没有 `AIH_NETWORK_FABRIC_*` 环境变量，Fabric/P2P 未启用；9527/9528 仅 loopback。安全组 `sg-015eb6d7f7274f60e` 只读检查显示仅 TCP22（`0.0.0.0/0`）入站，无 TCP/UDP3478；未改规则/防火墙。需明确授权临时开放 TCP+UDP3478（来源限制两台设备当前公网 IPv4 /32）并启动隔离协调器；SSH 来源过宽另列加固 |
 | B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验 |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 待开发 | bounded retry、rebinding、路由切换，严格身份和端点证据 |

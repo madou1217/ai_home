@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/requirements"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/codexrollout"
 	"github.com/madou1217/ai_home/internal/sessionscan/sessionread"
@@ -310,8 +311,9 @@ func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File,
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
+		nativeConfigDir := providerroot.ConfigDir("codex")
 		projection := sessionread.ResolveAccountRuntimeDir(d.AIHomeDir, "codex", account)
-		if tree != "sessions" || projection == "" || !chatruntime.IsPublicAccountRef(account) || filepath.Clean(home) != filepath.Join(projection, ".codex") || !filepath.IsAbs(d.HostHomeDir) {
+		if tree != "sessions" || projection == "" || !chatruntime.IsPublicAccountRef(account) || filepath.Clean(home) != filepath.Join(projection, nativeConfigDir) || !filepath.IsAbs(d.HostHomeDir) {
 			return nil, os.ErrPermission
 		}
 		host, err := filepath.EvalSymlinks(d.HostHomeDir)
@@ -319,7 +321,7 @@ func (d *WorkDispatcher) openStageRollout(account, home, path string) (*os.File,
 			return nil, err
 		}
 		target, err := filepath.EvalSymlinks(rootDir)
-		if err != nil || target != filepath.Join(host, ".codex", "sessions") {
+		if err != nil || target != filepath.Join(host, nativeConfigDir, "sessions") {
 			return nil, os.ErrPermission
 		}
 		rootDir = target

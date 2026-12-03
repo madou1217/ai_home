@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="220" viewBox="0 0 960 220" role="img" aria-labelledby="title">
+<title id="title">Codex 真机输出节选：两张图片已附加</title><rect width="960" height="220" rx="16" fill="#10151e"/>
+<g font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif"><text x="28" y="36" fill="#aebacb" font-size="15">真机输出节选 · Mac / SSH / tmux · 2026-12-03</text>
+<path d="M28 54h904" stroke="#334155"/></g>
+<g font-family="Menlo, Consolas, monospace" font-size="21" fill="#d9e1ee"><text x="30" y="89">&gt;_ OpenAI Codex (v0.173.0)</text>
+<rect x="24" y="112" width="912" height="56" rx="8" fill="#192d24" stroke="#3a9166"/><text x="40" y="147" fill="#b9f2d2">› [Image #1] [Image #2]</text></g>
+<text x="30" y="199" font-family="system-ui, PingFang SC, Microsoft YaHei, sans-serif" fill="#aebacb" font-size="13">实际终端文字重新排版，非原始截图；这次粘贴未提交消息。</text></svg>

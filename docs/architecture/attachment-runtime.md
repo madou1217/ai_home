@@ -7,7 +7,7 @@
 - `internal/runtime/attachmentruntime` owns image validation, private atomic materialization, session-local SHA256 deduplication, paste-gesture recognition, and live session cleanup.
 - `clipboardio` is the native clipboard source. Images are read on an explicit gesture, not by the attachment runtime in the background.
 - `providercli/attachment_input.go` resolves the executable attachment adapter from the actual launch context. A passthrough decision does not declare that a provider lacks native vision support.
-- AGY is the verified native file-drop adapter. Its account projection and credential isolation are unchanged.
+- AGY and Codex are verified interactive path-drop adapters. Codex retains native local input. Its account projection and credential isolation are unchanged.
 - Web Terminal and Web Chat share image validation and materialization while retaining their existing persistent paths and database ownership.
 
 ## Negotiated direct SSH image paste
@@ -18,7 +18,7 @@ Run on a client and remote host with an updated AIH CLI:
 aih ssh --clip-frames user@host -- aih agy
 ```
 
-Press Ctrl+V or Alt+V with an image in the client clipboard. This explicit mode requests a remote PTY and disables AIH automatic tmux wrapping for that invocation only. It currently registers AGY on Unix-like hosts; the macOS host is verified. The remote receiver sends a reserved readiness marker; the client strips it from terminal output and sends clipboard data only after that marker. An older or unsupported remote preserves ordinary input without receiving image bytes. No clipboard watch is allowed in this mode.
+Press Ctrl+V or Alt+V with an image in the client clipboard. This explicit mode requests a remote PTY and disables AIH automatic tmux wrapping for that invocation only. It currently registers AGY and Codex on Unix-like hosts; the macOS host is verified. The remote receiver sends a reserved readiness marker; the client strips it from terminal output and sends clipboard data only after that marker. An older or unsupported remote preserves ordinary input without receiving image bytes. No clipboard watch is allowed in this mode.
 
 The existing OSC 5379 wire format carries the bytes with a SHA256 checksum. The receiver bounds incomplete transfers, preserves ordinary input ordering, validates the attachment against the shared 10 MiB and pixel constraints, creates a session-private file, and invokes the provider adapter without submitting a prompt. The session store cleans up on ordinary exit. Cache frames never inject input. Legacy SSH wire-format helpers retain their separate configurable transport limit and TIFF/BMP signatures.
 
@@ -40,7 +40,7 @@ Independent physical remote hosts, Windows/WSL/Linux native clipboard end-to-end
 - macOS/Linux ephemeral stores use private leased session directories. A first-capture sweep only reclaims current-version owned directories older than 24 hours with an unlocked lease. Normal exit removes the directory immediately. Forced process termination, active lease preservation, symlink rejection and normal exit were verified on macOS. Windows retains normal-exit cleanup; Linux and Windows builds passed.
 - macOS Quick Chat embeds the existing Web Chat composer. Its standalone AppKit fallback now accepts native clipboard images, an eight-file ordered reference batch, and the existing large-text reference contract. Private image references pass through the desktop JSONL protocol and the shared Chat Runtime upload service. Actual AppKit objects and a dedicated pasteboard were exercised, then the produced references were uploaded into a real isolated SQLite database and checked for byte equality and staging cleanup. Model dispatch was replaced by the local verification boundary; the installed desktop app was not replaced.
 - tmux 3.8 direct input probing showed the OSC image frames reach a pane but the readiness marker is not forwarded. This initial failure was resolved by the pane-bound transport below; the final Mac tmux acceptance passed.
-- Codex raw file-path paste did not establish an attachment indicator; Claude Code stopped at its credential choice, Gemini did not reach a verified composer, and OpenCode presented a release-notes modal. No unverified provider adapter was registered.
+- The initial Codex probe during startup did not establish an attachment indicator; a later Ready-state probe and both negotiated modes passed (see Codex acceptance below). Claude Code stopped at its credential choice, Gemini did not reach a verified composer, and OpenCode presented a release-notes modal. No unverified provider adapter was registered.
 
 ## Persistent tmux SSH transport (2026-12-03)
 
@@ -65,7 +65,7 @@ flowchart LR
 
 Each feature owner updates the user guide, architecture and acceptance status in the same delivery. Prefer three-step instructions, one command per scenario, and concise symptom/action tables. Use actual redacted UI evidence or explicitly labeled diagrams; never pass a reconstructed terminal excerpt off as a screenshot. Record the platform, test boundary and remaining limitations. Do not treat compile success as native-device acceptance.
 
-Current state: AGY direct and managed tmux loopback paste passed on macOS (including detach/reconnect); Web and AppKit upload plumbing accepted; other CLI adapters, independent hosts, Windows/Linux/WSL native verification, installed release and actual model vision remain open. Git history retains earlier evidence; this section and the user guide describe the latest state.
+Current state: AGY direct and managed tmux loopback paste passed on macOS (including detach/reconnect); Web and AppKit upload plumbing accepted; other CLI adapters except Codex, independent hosts, Windows/Linux/WSL native verification, installed release and actual model vision remain open. Git history retains earlier evidence; this section and the user guide describe the latest state.
 
 
 ### Socket maintenance (2026-12-03)
@@ -73,3 +73,11 @@ Current state: AGY direct and managed tmux loopback paste passed on macOS (inclu
 Before binding a new managed pane endpoint, the receiver serializes maintenance with a private per-user file lock. Only owned 0600 Unix sockets with a valid endpoint name, age of at least 24 hours, definitive ECONNREFUSED, and unchanged inode qualify. The requested endpoint is excluded; live listeners, fresh sockets, symlinks, and unknown files are preserved. This is best-effort recovery, not permission to delete arbitrary /tmp data.
 
 Mac real-process verification: aged inactive socket removed; aged listening socket, recent socket, regular file, and symlink retained; normal close unlinked its endpoint; SIGKILL-created orphan recovered after advancing its fixture timestamp. Linux package cross-build passed. No persistent chat attachments are scanned.
+
+### Codex negotiated image input (2026-12-03)
+
+The shared bracketed path adapter now serves AGY and Codex; both SSH command validation and managed tmux startup use the negotiated-provider capability check. Codex local clipboard behavior remains untouched. Wait for transport readiness and the Codex Ready state before pasting.
+
+Real Codex 0.173.0: the initial startup-state path probe was inconclusive; once Ready, bracketed path paste displayed `[Image #1]`. The real AIH SSH direct mode and managed tmux mode both produced the native indicator. Wrong-pane rejection, detach, reconnect via `aih ss`, and second image (`[Image #1] [Image #2]`) passed. The AGY managed-tmux probe and existing providercli/ptyhost/sshhost regressions passed; Linux and Windows CLI cross-builds passed. Interactive paste did not submit a prompt. A separate exploratory launch using Codex's native `--image` option entered Working and may have submitted a model request; that option is deliberately not used by this bridge, and visual response was not verified.
+
+User-facing instructions and a redacted actual terminal excerpt are in the [illustrated guide](../attachments/README.md).

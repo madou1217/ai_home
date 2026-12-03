@@ -11,18 +11,22 @@
 | 本机 AGY | 终端运行 `aih agy`，复制图片后按 Ctrl+V |
 | 网页聊天 | 打开聊天输入框，直接粘贴图片 |
 | macOS 原生快捷聊天 | 在输入框按 ⌘V |
-| SSH 远程 AGY，不保留会话 | `aih ssh --clip-frames user@host -- aih agy` |
-| SSH 远程 AGY，断线后继续 | `aih ssh --clip-tmux user@host -- aih agy` |
+| SSH 远程，不保留会话 | `aih ssh --clip-frames user@host -- aih agy` |
+| SSH 远程，断线后继续 | `aih ssh --clip-tmux user@host -- aih agy` |
+
+远程支持 AGY 和 Codex：使用 Codex 时，将上述命令末尾的 `agy` 换成 `codex`。本机 Codex 继续使用自身的原生图片粘贴。
 
 远程命令在**你面前的电脑**上执行。把 `user@host` 换成平时 SSH 登录的用户名和地址。两端都需要包含此功能的 AIH；持久会话还需要远端能执行 `tmux`。
 
 ## 2. 确认图片已经加进去
 
-远程模式先等终端显示 `remote attachment transport ready`，再按 Ctrl+V（也支持 Alt+V）。看到附件数量才按 Enter 发送。
+远程模式先等终端显示 `remote attachment transport ready`，并确认 AI 已进入可输入状态（Codex 显示 Ready），再按 Ctrl+V（也支持 Alt+V）。看到附件标识才按 Enter 发送。
 
 ![真机终端输出节选：AGY 显示 2 media attached](../assets/attachment-agy-verified.svg)
 
-*真实 AGY 1.5.23 的终端文字节选，已去除账号及路径；非桌面截图。*
+![真机终端输出节选：Codex 显示 Image #1 和 Image #2](../assets/attachment-codex-verified.svg)
+
+*真实 AGY 1.5.23 与 Codex 0.173.0 终端文字节选，已去除账号及路径；非原始桌面截图。*
 
 ## 3. 断线后怎么继续？
 
@@ -32,7 +36,7 @@
 aih ssh --clip-tmux user@host -- aih ss --all
 ```
 
-选择原来的 AGY 会话，或者在命令末尾加会话名直接进入。等就绪提示再粘贴。切换到另一个 pane（终端分屏）时，图片不会误发到那里。
+选择原来的 AGY / Codex 会话，或者在命令末尾加会话名直接进入。等就绪提示再粘贴。切换到另一个 pane（终端分屏）时，图片不会误发到那里。
 
 ## 粘贴失败怎么办？
 
@@ -40,12 +44,12 @@ aih ssh --clip-tmux user@host -- aih ss --all
 | --- | --- |
 | 远程没有就绪提示 | 确认两端 AIH 都已更新，使用上面的命令；不要直接用普通 ssh |
 | 提示找不到 tmux | 在远端检查 `command -v tmux`；或改用 `--clip-frames` |
-| 提示 `attachment_pane_unavailable` | 切回启动 AGY 的原分屏；必要时重新连接 |
+| 提示 `attachment_pane_unavailable` | 切回启动 AI 的原分屏；必要时重新连接 |
 | 图片无法读取 | 确认剪贴板里是图片而不是文件路径或文字；试试 PNG/JPEG |
 | 图片太大 | 单张限制 10 MiB、5000 万像素；聊天每次最多 8 个附件 |
 
 正常退出会清理临时图片。macOS/Linux 异常退出后，超过 24 小时且确认已失效的临时图片目录和连接文件会在后续使用时回收；聊天历史中的附件不会因此删除。
 
-本机 AGY 已由用户确认可用；远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
+本机 AGY 已由用户确认可用；AGY、Codex 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
 
 [技术原理、开发流程与验收记录](../architecture/attachment-runtime.md)

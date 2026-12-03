@@ -19,7 +19,7 @@ import (
 
 func useTmuxClipboard(rt commandRuntime, socket string) bool {
 	mode, _ := rt.lookupEnv("AIH_SSH_CLIPBOARD")
-	return mode == "tmux" && socket == "aih-tmux-agy" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && terminalWriterIsTTY(rt.stdin) && terminalWriterIsTTY(rt.stdout)
+	return mode == "tmux" && strings.HasPrefix(socket, "aih-tmux-") && sshbridge.SupportsNegotiatedProvider(strings.TrimPrefix(socket, "aih-tmux-")) && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && terminalWriterIsTTY(rt.stdin) && terminalWriterIsTTY(rt.stdout)
 }
 
 type tmuxClipboardOutput struct {

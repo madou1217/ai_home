@@ -92,7 +92,12 @@ func readLinuxMountEntries(r io.Reader) ([]linuxMountEntry, error) {
 			return nil, errors.New("invalid mount point")
 		}
 		sourceRoot, err := decodeMountPoint(fields[3])
-		if err != nil || !filepath.IsAbs(sourceRoot) || !strings.Contains(fields[2], ":") {
+		// Most filesystems expose an absolute path as the mount root, but
+		// pseudo filesystems such as nsfs legitimately expose opaque roots
+		// (for example, net:[4026532614]). Keep those entries so unrelated
+		// namespaces do not poison the whole mount table; verifyEntries
+		// rejects opaque roots whenever they could alias the selected device.
+		if err != nil || sourceRoot == "" || !strings.Contains(fields[2], ":") {
 			return nil, errors.New("invalid mount source root/device")
 		}
 		out = append(out, linuxMountEntry{id: id, point: filepath.Clean(point), filesystem: fields[sep+1], device: fields[2], sourceRoot: filepath.Clean(sourceRoot)})
@@ -148,6 +153,9 @@ func (g writeMountGuard) verifyEntries(entries []linuxMountEntry) error {
 	if selected == nil {
 		return errors.New("native authority mount disappeared")
 	}
+	if !filepath.IsAbs(selected.sourceRoot) {
+		return errors.New("native authority mount has a non-absolute source root")
+	}
 	rrel, err := filepath.Rel(selected.point, g.root)
 	if err != nil {
 		return err
@@ -169,8 +177,13 @@ func (g writeMountGuard) verifyEntries(entries []linuxMountEntry) error {
 		// An alias outside the exported tree can otherwise bypass a
 		// hierarchical lock chain. Check overlapping roots on the same
 		// underlying device in the current mount namespace.
-		if e.device == selected.device && (overlap(e.sourceRoot, backingRoot) || overlap(e.sourceRoot, backingState)) {
-			return errors.New("overlapping native filesystem mount alias in authority/state scope")
+		if e.device == selected.device {
+			if !filepath.IsAbs(e.sourceRoot) {
+				return errors.New("same-device mount alias has a non-absolute source root")
+			}
+			if overlap(e.sourceRoot, backingRoot) || overlap(e.sourceRoot, backingState) {
+				return errors.New("overlapping native filesystem mount alias in authority/state scope")
+			}
 		}
 	}
 	return nil

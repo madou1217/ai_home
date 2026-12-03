@@ -3709,3 +3709,51 @@ vet passed. No new committed test cases. Scoped self_review; independent
 reviewer unavailable. Evidence in ignored .test-artifacts/native-session-cwd-20261202/
 codex-protocol/hardened-live.log and unsafe-executable.log. WAN metadata
 performance was not changed.
+
+
+### 2026-12-03 — Linux nsfs mount-table compatibility (R04/R08, D11)
+
+The writable authority rejected legitimate local filesystems on hosts with
+unrelated Docker network namespace mounts: Linux mountinfo can legitimately
+expose an opaque nsfs source root (e.g. net:[...]), not an absolute path.
+The parser now retains those entries. The selected native authority mount
+must still have an absolute root; nested mounts and same-device aliases
+with opaque or overlapping roots still fail closed. Native filesystem
+allowlist, mount identity, journal and write fencing are unchanged.
+
+Validated source: 24e2d4e93832192fe49226cedf480de8402a275f.
+Mac ARM64: three existing Go package regressions (remotefs,
+workspaceconnector, wslhost) and go vet exit 0. Real AWS ARM64 Linux: three
+nsfs mounts, same uncached Go package regressions and vet exit 0, plus 14/14
+existing Python supervisor checks. Real physical MacBookPro12,1 (Ubuntu
+x86_64): one nsfs mount, scratch directories on actual ext4 rather than
+tmpfs, SHA-256 verified AMD64 RemoteFS test binary, full existing package
+regression exit 0. All three writer recovery checks passed on both Linux
+machines. No new versioned test cases, Docker/network/production settings
+or security policy changes. The temporary MacBook test artifact was removed.
+The AWS run used TMPDIR=/var/tmp. These are filesystem compatibility and
+existing regression results, not a new end-to-end FUSE/WSL or power-loss
+acceptance. Scoped self-review/plan-check: verified absolute selected root,
+same-device ambiguity rejection, nested mount rejection and unchanged
+allowlist; no independent review result, no production deployment.
+
+Evidence on Mac mini:
+.test-artifacts/linux-mountinfo-closure-20261203/{BUILD_COMMIT,
+mac-regression.log,aws-regression.log,macbook-environment.log,
+macbook-native-regression.log,macbook-artifact.sha256}.
+Original side-branch evidence remains historical; this entry supersedes
+the open D11 integration gate when merged into main.
+
+D11 regression follow-up: the tracked Linux RemoteFS tests now explicitly
+cover (1) an unrelated nsfs mount with an opaque `net:[...]` root being
+ignored, (2) a same-device opaque-root alias being rejected, and (3) an
+opaque root on the selected authority mount being rejected. The complete
+`internal/adapters/remotefs` Linux ARM64 test binary was cross-built on the
+Mac mini, copied to the real AWS ARM64 host, and executed natively; all
+package tests passed, including all three new cases and writer recovery.
+Evidence: `.test-artifacts/linux-mountinfo-closure-20261203/
+aws-nsfs-regression.log` (SHA-256
+`c481ed383aba955819fe4857114e66c278d99f9dab6b9fce29ff2de2152b6d0b`).
+The earlier physical Ubuntu MacBook run validates the mountinfo parser and
+writer regressions on x86_64; this follow-up's three newly tracked cases
+were executed on AWS ARM64, not claimed as separately rerun on the MacBook.

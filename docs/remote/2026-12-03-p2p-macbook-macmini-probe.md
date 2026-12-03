@@ -76,7 +76,7 @@ RTT 每方向 20 个样本：
 | Ubuntu MacBook | IPv4 192.168.3.8；IPv6 只有 fe80:: link-local，无默认路由 |
 | AWS EC2 | 私网 IPv4 172.31.36.89，实例有公网 IPv4；无公网 IPv6 |
 
-Mini 与 Book 不在同一私网子网，Mini 到 Book 的 192.168.3.8 TCP 探测超时；不能依赖 LAN 直连。AWS 当前只有 loopback 管理监听，没有 AIH 公网 Rendezvous。后续通过 IMDS 取得安全组 ID，再用实例角色 `DescribeSecurityGroups` 做只读检查，确认入站仅 TCP 22（`0.0.0.0/0`），没有 TCP/UDP 3478，出站 IPv4 全允许。本轮没有改安全组或启动公网监听。
+Mini 与 Book 不在同一私网子网，Mini 到 Book 的 192.168.3.8 TCP 探测超时；不能依赖 LAN 直连。AWS 当前只有 loopback 管理监听，没有 AIH 公网 Rendezvous。后续通过 IMDS 取得安全组 ID，再用实例角色 + Boto3 `DescribeSecurityGroups` 做只读检查，确认入站仅 TCP 22（`0.0.0.0/0`），没有 TCP/UDP 3478，出站 IPv4 全允许。`AuthorizeSecurityGroupIngress(DryRun=True)` 对临时 3478 白名单返回 `UnauthorizedOperation`，实例角色缺少该变更权限；本轮没有改安全组或启动公网监听。
 
 ## 12 月 3 日稍后复测：当前映射与物理接口
 

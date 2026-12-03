@@ -46,7 +46,7 @@ flowchart TD
 
 - 设备：实体 MacBookPro12,1，Ubuntu 26.04.1 LTS，Linux 7.0.0-28-generic x86_64；/dev/fuse 存在，fusermount3 可用。
 - 使用已保存且已验证 host key 的 AIH SSH 连接传输并执行 Linux AMD64 测试二进制；没有复制 SSH 私钥。
-- 完整 remotefsmount 测试包在实体 MacBook 上执行，所有测试通过，包括 opt-in 的真实内核 FUSE 挂载测试。
+- Linux AMD64 交叉编译、目标包 go vet 通过；完整 remotefsmount 测试包在实体 MacBook 上执行，所有测试通过，包括 opt-in 的真实内核 FUSE 挂载测试。
 - FUSE 测试实际经过目录读取、lookup、open、fstat、分段 positional read、release；读取内容一致；写入被内核拒绝并返回 EROFS。
 - **范围边界：** FUSE 测试使用内存 fake Client，验证 Linux 内核与 FUSE 适配层，不是 AWS ↔ MacBook 的真实 Workspace Connector 数据面验收。当前生产 Mount 仍为只读；MountExperimentalWritable 是实验入口，未注册为生产挂载路径。
 

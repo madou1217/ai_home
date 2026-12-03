@@ -15,6 +15,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [普通用户使用指南](../remote/user-guide.md)：SSH、Workspace Connector、代理借用的实际操作。
 - [文档维护流程](../remote/documentation-process.md)：需求优先、测试后更新、流程图/截图要求和每轮汇报规则。
 - [P2P 双机实测](../remote/2026-12-03-p2p-macbook-macmini-probe.md)：独立 UDP 直连证据和 AIH 原生 P2P 的边界。
+- [双栈 Rendezvous 验收报告](../remote/2026-12-03-dual-stack-rendezvous-validation.md)：IPv4/IPv6 v2 地址帧、同族配对、loopback 集成测试及公网阻塞边界。
 
 ## 原始目标优先级
 
@@ -69,6 +70,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - 本轮已建立 R01–R18 原始需求追踪、普通用户入口、使用指南、文档流程及三张 SVG 示意图。
 - 已记录 12 月 3 日 Mac mini↔Ubuntu MacBook 的独立 IPv4 UDP 直连探针；不将它计为 AIH 原生公网 P2P。
+- AIH 双栈 Rendezvous 的 networkfabric 与完整 loopback→UDP punch→QUIC identity→Fabric challenge 测试已在 Mac mini、实体 Ubuntu x86_64、AWS ARM64 验证；这些是单机 loopback，不是跨设备公网 P2P。AWS ARM64 networkfabric 原生复验通过；aihserver/cmd 物理测试因磁盘 quota 中止。公网协调器需管理员授权 TCP/UDP 3478；当前实例角色无权开通，未修改安全组/防火墙。公网 IPv6 双机直连为可选增强。
 - 本轮没有新增运行时代码，没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
 - 具体状态和新计划以[原始需求核对表](../remote/requirements-audit-2026-12-03.md)为准。
 

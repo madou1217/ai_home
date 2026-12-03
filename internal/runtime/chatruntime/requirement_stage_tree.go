@@ -63,9 +63,55 @@ func threadParent(t map[string]any) string {
 	return ""
 }
 
+// Hydration only subscribes to the already-owned thread. Omit model, sandbox,
+// approval and tool overrides so the native server restores its saved settings.
+// The caller releases this subscription after checking or stopping the whole tree.
+func hydrateStageThread(ctx context.Context, client CodexRPCClient, node stageThread, root string, phase, observed map[string]any, subscriptions *[]string) (stageThread, error) {
+	result, err := client.Request(ctx, "thread/resume", map[string]any{"threadId": node.id, "excludeTurns": true})
+	if err != nil {
+		return node, err
+	}
+	*subscriptions = append(*subscriptions, node.id)
+	t, _ := result["thread"].(map[string]any)
+	if asString(t["id"]) != node.id || node.id != root && threadParent(t) != node.parent {
+		return node, fmt.Errorf("重新加载的原生线程归属不一致")
+	}
+	status, _ := t["status"].(map[string]any)
+	node.state = asString(status["type"])
+	if node.state != "active" && node.state != "idle" {
+		return node, fmt.Errorf("原生线程未能按原身份加载")
+	}
+	sandbox, _ := result["sandbox"].(map[string]any)
+	mode, approval := asString(sandbox["type"]), asString(result["approvalPolicy"])
+	readOnly := mode == "readOnly" && approval == "never" && sandbox["networkAccess"] != true
+	if phase["stage"] != "do" && !readOnly {
+		return node, fmt.Errorf("重新加载的线程没有保持阶段只读权限")
+	}
+	if phase["stage"] == "do" {
+		policy, policyErr := requirementStageDoPolicy(phase)
+		if policyErr != nil {
+			return node, policyErr
+		}
+		if !readOnly && (mode != asString(policy.TurnSandboxPolicy["type"]) || approval != policy.ApprovalPolicy) {
+			return node, fmt.Errorf("重新加载的线程与已分配阶段权限不一致")
+		}
+	}
+	if node.id == root {
+		for _, field := range []string{"model", "serviceTier", "reasoningEffort", "approvalPolicy"} {
+			if want := asString(observed[field]); want != "" && asString(result[field]) != want {
+				return node, fmt.Errorf("重新加载的原生阶段参数不一致：%s", field)
+			}
+		}
+		if want := asString(observed["sandbox"]); want != "" && mode != want {
+			return node, fmt.Errorf("重新加载的原生阶段沙箱与已记录凭证不一致")
+		}
+	}
+	return node, nil
+}
+
 // Every thread affected by stop must have an independently verifiable ancestry
 // chain to this stage root. This also protects older servers that ignore a filter.
-func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string) ([]stageThread, error) {
+func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known []string, phase, observed map[string]any, subscriptions *[]string) ([]stageThread, error) {
 	ids := map[string]bool{root: true}
 	for _, id := range known {
 		if id != "" {
@@ -117,6 +163,13 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 	}
 	ordered := []stageThread{}
 	for _, node := range branches {
+		if node.state == "notLoaded" {
+			var err error
+			node, err = hydrateStageThread(ctx, c, node, root, phase, observed, subscriptions)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if node.state == "active" {
 			turns, e := stageRPCList(ctx, c, "thread/turns/list", map[string]any{"threadId": node.id, "sortDirection": "desc", "itemsView": "notLoaded"})
 			if e != nil {
@@ -150,7 +203,7 @@ func stageThreadTree(ctx context.Context, c CodexRPCClient, root string, known [
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].id < ordered[j].id })
 	return ordered, nil
 }
-func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID string, known []string, stop bool) (bool, error) {
+func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID string, known []string, stop bool) (quiet bool, err error) {
 	bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	session, e := s.publisher.RequireSession(bounded, sid)
@@ -178,7 +231,26 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 	if who == nil || !who.Verified || who.AccountRef != session.ExecutionAccountRef {
 		return false, fmt.Errorf("核验子树时执行账号不一致")
 	}
-	tree, e := stageThreadTree(bounded, driver.client, root, known)
+	var subscriptions []string
+	defer func() {
+		if len(subscriptions) == 0 {
+			return
+		}
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		for _, id := range subscriptions {
+			result, releaseErr := driver.client.Request(release, "thread/unsubscribe", map[string]any{"threadId": id})
+			status := asString(result["status"])
+			if releaseErr == nil && status != "unsubscribed" && status != "notSubscribed" && status != "notLoaded" {
+				releaseErr = fmt.Errorf("原生检查订阅未确认释放")
+			}
+			if releaseErr != nil && err == nil {
+				quiet = false
+				err = releaseErr
+			}
+		}
+	}()
+	tree, e := stageThreadTree(bounded, driver.client, root, known, stage, obs, &subscriptions)
 	if e != nil {
 		return false, e
 	}
@@ -189,7 +261,7 @@ func (s *Service) RequirementStageQuiescent(ctx context.Context, sid, turnID str
 			return false, fmt.Errorf("根线程活动轮次不属于本次阶段，未执行停止")
 		}
 	}
-	quiet := true
+	quiet = true
 	for _, node := range tree {
 		if node.turn != "" {
 			quiet = false

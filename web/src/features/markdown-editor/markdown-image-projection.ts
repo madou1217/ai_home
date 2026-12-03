@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
-const glyph = '▧';
+const glyph = '\uFFFC'; // Monaco stores one object replacement character per inline image.
 const imageData = /data:image\/([\w.+-]+);base64,([A-Za-z0-9+/]+={0,2})/gi;
 type Node = ReturnType<typeof parser.parse>['children'][number];
 interface Span { start: number; end: number; at: number }

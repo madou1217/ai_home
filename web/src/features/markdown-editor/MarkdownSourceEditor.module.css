@@ -3,10 +3,11 @@
   background: var(--md-accent-soft);
   cursor: pointer;
 }
-.imageGlyph { border-radius: 4px 0 0 4px; }
-.imageLabel { border-radius: 0 4px 4px 0; }
+.imageLabel { border-radius: 4px 0 0 4px; }
+.imageGlyph { color: transparent !important; border-radius: 0 4px 4px 0; }
 
-.selected {
+.imageLabel.selected {
   color: var(--md-on-accent) !important;
   background: var(--md-accent);
 }
+.imageGlyph.selected { background: var(--md-accent); }

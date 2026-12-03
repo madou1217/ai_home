@@ -26,8 +26,8 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
       const id = ' md-image-at-' + image.at + (selectedImage === image.at ? ' ' + styles.selected : '');
       return { range: new monaco.Range(p.lineNumber, p.column, p.lineNumber, p.column + 1), options: {
         inlineClassName: styles.imageGlyph + id,
-        after: { content: ' ' + image.label + ' ', inlineClassName: styles.imageLabel + id,
-          cursorStops: monaco.editor.InjectedTextCursorStops.None },
+        before: { content: '▧ ' + image.label, inlineClassName: styles.imageLabel + id,
+          cursorStops: monaco.editor.InjectedTextCursorStops.Left },
         hoverMessage: { value: '点击选中图片，按 Backspace 或 Delete 删除。' },
         stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
       } };
@@ -46,8 +46,8 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
       view = project(source);
       if (model.getValue() !== view.text) model.setValue(view.text);
       const range = callbacks().selection();
-      selectRaw(range.start, range.end);
       decorate();
+      selectRaw(range.start, range.end);
     } finally { updating = false; }
   }
   sync(initial, true);

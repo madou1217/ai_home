@@ -47,3 +47,13 @@ func TestOpenFabricP2PIPv6RendezvousRequiresIPv6Bind(t *testing.T) {
 		t.Fatal("IPv6 rendezvous listener accepted without an explicit local IPv6 bind")
 	}
 }
+
+func TestOpenFabricP2PRejectsIPv4MappedIPv6Bind(t *testing.T) {
+	_, err := openFabricP2P(context.Background(), nil, Options{
+		NetworkFabricP2PEnabled:  true,
+		NetworkFabricP2PBindIPv6: "::ffff:192.0.2.10",
+	}, nil)
+	if err == nil {
+		t.Fatal("IPv4-mapped address accepted as an IPv6 bind")
+	}
+}

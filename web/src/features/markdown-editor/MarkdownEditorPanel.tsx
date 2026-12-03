@@ -34,6 +34,7 @@ import { activeWorkspace, defaultWorkspace, recentDocumentKey, rememberWorkspace
 import { useLibraryDocument } from './use-library-document';
 import type { MarkdownToolServices } from './markdown-insert-contract';
 import { markdownOutline } from './markdown-outline';
+import { focusAfterPreviewImage, previewRange } from './markdown-preview-selection';
 import { useMarkdownPosition } from './use-markdown-position';
 import { useMarkdownBuffer } from './use-markdown-buffer';
 import styles from './MarkdownEditorPanel.module.css';
@@ -452,8 +453,14 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
       else await panel.current?.requestFullscreen();
     } catch (error) { explain(error); }
   };
-  const capture = (start = state.current.start, end = state.current.end, focusImage = false) => {
-    const { id, version } = state.current;
+  const capture = (from?: number, to?: number, focusImage = false) => {
+    const current = state.current;
+    const { id, version } = current;
+    const selection = focusImage && from === undefined ? document.getSelection() : null;
+    const host = preview.current?.querySelector<HTMLElement>('[data-md-prose]');
+    const range = selection?.rangeCount && host ? previewRange(host, current.text, selection.getRangeAt(0)) : undefined;
+    const start = from ?? range?.first.offset ?? current.start;
+    const end = to ?? range?.last.offset ?? current.end;
     return (text: string) => {
       const s = state.current;
       if (s.id !== id || s.version !== version) { message.warning('文档已更改，请重新选择插入位置'); return false; }
@@ -469,10 +476,10 @@ export default function MarkdownEditorPanel({ desktop, services, launcher }: Pro
     if (!pending || !root) return;
     if (state.current.id !== pending.id || state.current.version !== pending.version) { pastedImage.current = undefined; return; }
     const focus = () => {
-      const button = root.querySelector<HTMLButtonElement>('[data-md-image-end="' + pending.end + '"] > button');
-      if (!button) return false;
+      const image = root.querySelector<HTMLElement>('[data-md-image-end="' + pending.end + '"]');
+      if (!image) return false;
       pastedImage.current = undefined;
-      if (document.activeElement === document.body || root.contains(document.activeElement)) button.focus({ preventScroll: true });
+      if (document.activeElement === document.body || root.contains(document.activeElement)) focusAfterPreviewImage(image);
       return true;
     };
     if (focus()) return;

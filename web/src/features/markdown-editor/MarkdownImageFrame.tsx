@@ -9,7 +9,7 @@ export default function MarkdownImageFrame({ alt, children, start, end, select, 
   const picture = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
-  return <span className={styles.image} contentEditable={false} data-md-atom="" data-source-start={start} data-source-end={end} data-md-image-start={start} data-md-image-end={end}>
+  return <><span className={styles.image} contentEditable={false} data-md-atom="" data-source-start={start} data-source-end={end} data-md-image-start={start} data-md-image-end={end}>
     <button type="button" ref={picture} className={styles.picture} aria-label={'选中图片 ' + (alt || '图片')}
       title="选中图片，按退格或 Delete 删除" onFocus={select}
       onClick={event => { event.currentTarget.focus({ preventScroll: true }); select(); }}
@@ -32,5 +32,5 @@ export default function MarkdownImageFrame({ alt, children, start, end, select, 
         }} />
       <button type="button" aria-label="保存图片说明" onClick={() => { rename?.(name); setEditing(false); }}><CheckOutlined /></button>
     </span>}
-  </span>;
+  </span><span data-md-image-caret="" aria-hidden="true">{'\u200b'}</span></>;
 }

@@ -41,6 +41,8 @@ function rawIndex(field: HTMLElement, source: string, index: number) {
 function endpoint(root: HTMLElement, source: string, node: Node, index: number, forward: boolean): PreviewPoint | undefined {
   if (!root.contains(node)) return;
   const el = node instanceof Element ? node : node.parentElement;
+  const image = el?.closest('[data-md-image-caret]')?.previousElementSibling;
+  if (image instanceof HTMLElement && image.hasAttribute('data-md-image-end')) return { field: image, offset: endOf(image) };
   const field = el?.closest<HTMLElement>(leafSelector);
   if (field) {
     if (isAtom(field)) return { field, offset: forward ? startOf(field) : endOf(field) };
@@ -71,12 +73,23 @@ export function previewRange(root: HTMLElement, source: string, range: AbstractR
   if (first && last) return { first, last };
 }
 
+// A collapsed range beside a non-editable element has no text box in WebKit or Chromium.
+export function focusAfterPreviewImage(image: HTMLElement) {
+  const anchor = image.nextElementSibling;
+  const root = image.closest<HTMLElement>('[data-md-prose]');
+  if (!root || !anchor?.hasAttribute('data-md-image-caret') || !anchor.firstChild) return false;
+  root.focus({ preventScroll: true });
+  document.getSelection()?.collapse(anchor.firstChild, 0);
+  return true;
+}
+
 export function focusPreviewAt(root: HTMLElement, source: string, offset: number, preferNext = false) {
   const fields = previewLeaves(root);
   const field = fields.find(f => endOf(f) >= offset && !(preferNext && endOf(f) === offset && startOf(f) < offset)) || fields.at(-1);
   if (!field) return;
   root.focus({ preventScroll: true });
   if (isAtom(field) && field.parentNode) {
+    if (offset >= endOf(field) && focusAfterPreviewImage(field)) return;
     const index = Array.prototype.indexOf.call(field.parentNode.childNodes, field) as number;
     document.getSelection()?.collapse(field.parentNode, index + Number(offset >= endOf(field)));
     return;

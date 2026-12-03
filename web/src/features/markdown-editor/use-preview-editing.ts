@@ -124,12 +124,36 @@ export function usePreviewEditing(options: Options) {
       const edit = replacement(range, text.replace(/\r\n|\r|\n/g, newline));
       if (edit) { event.preventDefault(); apply(edit); }
     }, listen);
+    // Caret anchors belong to the editing surface. Keep authored zero-width characters
+    // and the browser's rich clipboard formats when a selection crosses a picture.
+    function copyAcrossImage(range: Range, clipboard: DataTransfer) {
+      if (!root || range.collapsed || !Array.from(root.querySelectorAll('[data-md-image-caret]')).some(node => range.intersectsNode(node))) return false;
+      const clean = range.cloneRange();
+      const anchorAt = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('[data-md-image-caret]');
+      const start = anchorAt(clean.startContainer), end = anchorAt(clean.endContainer);
+      if (start) clean.setStartAfter(start);
+      if (end) clean.setEndBefore(end);
+      const box = document.createElement('div');
+      box.append(clean.cloneContents());
+      box.querySelectorAll('[data-md-image-caret], button:not(:has(img)), input, textarea').forEach(node => node.remove());
+      box.style.cssText = 'position:fixed;left:-100000px;white-space:pre-wrap;pointer-events:none';
+      document.body.append(box);
+      try {
+        clipboard.setData('text/plain', box.innerText);
+        clipboard.setData('text/html', box.innerHTML);
+      } finally { box.remove(); }
+      return true;
+    }
+    root.addEventListener('copy', event => {
+      const range = selection();
+      if (owned(event) && event.clipboardData && range && copyAcrossImage(range, event.clipboardData)) event.preventDefault();
+    }, listen);
     root.addEventListener('cut', event => {
       const range = selection();
       if (!owned(event) || !event.clipboardData || !range || range.collapsed) return;
       const edit = replacement(range, '');
       if (!edit) return;
-      event.clipboardData.setData('text/plain', range.toString());
+      if (!copyAcrossImage(range, event.clipboardData)) event.clipboardData.setData('text/plain', range.toString());
       event.preventDefault(); apply(edit);
     }, listen);
     document.addEventListener('selectionchange', () => {

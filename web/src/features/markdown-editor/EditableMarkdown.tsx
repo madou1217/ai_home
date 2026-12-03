@@ -13,6 +13,8 @@ import prose from '@/components/chat/message-bubble.module.css';
 import { editableProjection, nodeRange, type SourceRange } from './markdown-source';
 import styles from './EditableMarkdown.module.css';
 import MarkdownImageFrame from './MarkdownImageFrame';
+import MarkdownLinkPopover from './MarkdownLinkPopover';
+import { DownloadOutlined, ExportOutlined } from '@ant-design/icons';
 import { compactPreviewImages } from './markdown-preview-images';
 import PreviewBlockAction from './PreviewBlockAction';
 import { usePreviewEditing } from './use-preview-editing';
@@ -91,10 +93,10 @@ function TaskField({ range, checked }: { range: SourceRange; checked: boolean })
   </span>;
 }
 
-function SourceEditor({ range, label }: { range: SourceRange; label: string }) {
+function SourceEditor({ range, label, autoFocus }: { range: SourceRange; label: string; autoFocus?: boolean }) {
   const editor = useEditor();
   const value = editor.current(range);
-  return <textarea aria-label={label} className={styles.source} value={value} rows={Math.min(12, Math.max(2, value.split('\n').length))}
+  return <textarea autoFocus={autoFocus} aria-label={label} className={styles.source} value={value} rows={Math.min(12, Math.max(2, value.split('\n').length))}
     onFocus={() => editor.begin(range)} onBlur={editor.end}
     onSelect={(event) => {
       const input = event.currentTarget;
@@ -267,15 +269,18 @@ const components: Components = {
     const range = nodeRange(node);
     const label = node?.children.flatMap(c => c.type === 'text' ? [c.value] : c.type === 'element' && c.children[0]?.type === 'text' ? [c.children[0].value] : []).join('') || '附件';
     const task = href && taskFromHref(href);
-    if (task && href) return <span className={styles.link} contentEditable={false} data-md-atom="" data-source-start={range?.start} data-source-end={range?.end}><InlineTaskReference id={task.id} workspace={task.workspace} href={href} label={label} />
-      {range && <EditSource range={range} label="编辑引用" />}</span>;
+    if (task && href) return <MarkdownLinkPopover atomic range={range} label="编辑引用"
+      editor={range && <SourceEditor autoFocus range={range} label="编辑引用" />}>
+      <InlineTaskReference id={task.id} workspace={task.workspace} href={href} label={label} />
+    </MarkdownLinkPopover>;
     const embedded = Boolean(href && downloadData.test(href));
     const object = href && (applicationId(href) ? 'application' : markdownClipboardPath(href) ? 'document' : undefined);
-    return <span className={styles.link} data-md-mark-start={range?.start} data-md-mark-end={range?.end}>{children}
-      {embedded ? <a contentEditable={false} href={href} download={label} aria-label={`下载 ${label}`} title="下载附件">↓</a> :
-        href && <a contentEditable={false} href={href} data-md-object={object} target={object ? undefined : "_blank"} rel="noopener noreferrer" aria-label={`打开 ${label}`} title={object === 'application' ? '打开本机应用' : '打开链接'}>↗</a>}
-      {range && <EditSource range={range} label="编辑链接" />}
-    </span>;
+    const action = href && (embedded
+      ? <a href={href} download={label} aria-label={`下载 ${label}`}><DownloadOutlined />下载</a>
+      : <a href={href} data-md-object={object} target={object ? undefined : '_blank'} rel="noopener noreferrer"
+        aria-label={`打开 ${label}`}><ExportOutlined />打开</a>);
+    return <MarkdownLinkPopover range={range} label="编辑链接" action={action}
+      editor={range && <SourceEditor autoFocus range={range} label="编辑链接" />}>{children}</MarkdownLinkPopover>;
   }
 };
 

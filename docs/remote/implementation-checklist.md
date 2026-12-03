@@ -1,0 +1,160 @@
+# 实施子项索引（98 项，不替代原始需求）
+
+R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于防止遗漏。未在本轮复验的状态沿用 2026-12-03 V1 历史证据，不代表最新全量回归。
+状态：闭环=限定范围已合并并验收；局部=部分证据；待验=仍需验收；待开发=功能缺失；阻塞=外部条件；复核=证据不足。每轮更新变更项，其他项保留。
+
+来源： [V1 原始记录（固定提交）](https://github.com/madou1217/ai_home/blob/48430d56c657b7a25a43a5b6fb2926e41c3c69b9/docs/architecture/remote-network-master-closure-ledger.md) · [原始需求 R01–R18](requirements-audit-2026-12-03.md)。
+
+## A — SSH
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| A01 | R09 | Mac mini→Windows SSH | 闭环 | 实际认证、执行、浏览、文件操作；PR12 |
+| A02 | R09 | Mac mini→物理 MacBook Ubuntu | 闭环 | Apple MacBookPro12,1、x86_64，真实文件操作及二次连接 |
+| A03 | R09 | Mac mini→AWS Linux | 局部 | 已有真实 SSH/RemoteFS；统一矩阵复验 |
+| A04 | R09 | macOS SSH 本机、MacBook→Mac mini | 闭环 | Darwin ARM64 本机；跨网段经 AIH native reverse 实际双向文件操作 |
+| A05 | R09 | Windows→WSL2 动态跳板 | 闭环 | Debian wsl://、动态 NAT 地址、SSH 读写；不等于 WSL FUSE 权威端 |
+| A06 | R09 | IPv4/IPv6 SSH、跳板与代理路由 | 局部 | Windows/Linux 既有 IPv6 SSH 成功含 overlay；原生公网 IPv6 全方向另验 |
+| A07 | R09 | 主机密钥、密码/文件密钥/Agent | 局部 | 严格校验、稳定逻辑身份已验；所有认证组合及 launchd SSH_AUTH_SOCK 兼容未全面验收 |
+| A08 | R09 | Windows PowerShell/cmd 与 POSIX argv | 局部 | 真实 cmdlet/文件操作通过；复杂 quoting/Unicode/路径及非默认 shell 矩阵 |
+| A09 | R09 | SSH 断线重连、PTY 正常退出 | 闭环 | TCP 故障注入重连、Windows 正常退出不重连；非命令续跑 |
+| A10 | R09 | 原生反向隧道生命周期 | 闭环 | 动态端口、手动重连、关闭底层后恢复、释放监听；非生产常驻 |
+| A11 | R09 | 固定端口/所有方向/长期 SSH | 局部 | Windows 固定反向端口 fail-closed；Windows/AWS→其他节点全矩阵、休眠/24h 未验 |
+| A12 | R09 | 完整 SSH WebUI 配置及生产常驻 | 待验 | PR12 UI 构建、局部 lint；完整浏览器操作和生产重启恢复未验 |
+
+## B — P2P/NAT
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
+| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 及服务器 opt-in 已有；物理公网链路未验 |
+| B03 | R12 | IPv6 native Rendezvous | 待开发 | tcp4/udp4、IPv4 6-byte 地址编码限制；双栈版本化、兼容和 family 校验 |
+| B04 | R12 | Book 公网 IPv6 | 阻塞 | 只有 link-local、无默认路由，errno101；Mini IPv6 STUN 两端点通过；检查 netplan/networkd RA、上游 RA/PD（变更需授权） |
+| B05 | R11 | Fake-IP/DNS 与物理出站 | 待开发 | 域名返回198.18/虚拟IPv6，数字真实 STUN 地址成功；可信解析、显式路由、错误诊断 |
+| B06 | R11 | 公网协调器 | 阻塞 | AWS 临时 TCP/UDP 监听探针被执行安全检查拒绝，未重试；合法现有/授权协调端待提供 |
+| B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |
+| B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验 |
+| B09 | R11/R17 | 打洞重试、保活及地址变化 | 待开发 | bounded retry、rebinding、路由切换，严格身份和端点证据 |
+| B10 | R12/R13 | IPv4/IPv6 自动择优及重新探测 | 待开发 | IPv6 优先不硬编码，按 RTT/损失/成功率择优，失败降级 |
+| B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，公网完整 direct→relay→direct 未验 |
+| B12 | R11 | TCP 打洞 | 待验 | 尚未实测；UDP/QUIC 首选，TCP 可行性与需求评估后开发 |
+| B13 | R13 | Tailscale native direct 对照 | 局部 | 其他节点 CurAddr direct 历史证据；Book 当前未入 tailnet，两机对照未验 |
+| B14 | R10/R11 | P2P 可观测路径 | 局部 | 既有 mode/confidence/evidence；双端数据证据、路径变更、实际 relay 字节统计尚需统一 |
+
+## C — Network Fabric
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| C01 | R10 | 统一 transport/service/path/policy | 局部 | NodeID+ServiceID、path registry 与版本、策略准入；业务全量迁移 |
+| C02 | R10 | Identity/pair/trust epoch/mTLS | 局部 | 三平台身份持久、多个活跃连接撤销；所有 transport 和 key 生命周期 |
+| C03 | R10/R13 | TCP/LAN/SSH/QUIC adapters | 局部 | 真实局部数据面；LAN 跨物理机及公网 QUIC 路径证明 |
+| C04 | R13 | Overlay/网络插件 | 局部 | Tailscale/WireGuard/Cloudflared 接入；不能默认当 direct |
+| C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
+| C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
+| C07 | R13 | 发现及健康监测/动态选路 | 局部 | LAN multicast、路径选择、健康监测有局部验证；跨设备完整自动发现/切换 |
+| C08 | R15 | Clipboard E2EE/opaque mailbox | 局部 | 三物理机真实双向加密、轮换、撤销、路径版本、持久 outbox/inbox；生产迁移及运维未验 |
+| C09 | R15/R16 | Bulk/文本/分片传输 | 局部 | TCP/QUIC/relay、多lane、receipt、SHA、路径版本/缓存隔离；长期容量和公网性能 |
+| C10 | R18 | Resident 前台 CLI | 局部 | Mac49/Linux49/Windows44 核心真实运行检查，基线9b5b33c；非宿主服务 |
+| C11 | R14 | Proxy borrowing 出口借用 | 局部 | Mac→Windows、Mac→AWS→Windows 实测；P2P/Fabric 统一选路及安全全矩阵 |
+| C12 | R10 | 所有业务迁移统一 Fabric | 待开发 | RemoteFS/Exec/PTY/Proxy/Agent RPC/Clipboard，逐业务验证并保留安全语义 |
+
+## D — Remote Workspace / RemoteFS
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| D01 | R03 | Mac 权威端/AWS FUSE 非 mirror | 局部 | 实际读写、AGY访问 Mac-only marker；其他平台/大项目 |
+| D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；全平台语义矩阵 |
+| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端及 Mac-backed FUSE 真机；Windows 全量真机 |
+| D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
+| D05 | R05 | Watch 双向变更 | 局部 | native watch、journal 实测；跨机 inotify/FSEvents/ReadDirectoryChangesW、溢出/rename顺序及重扫 |
+| D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；异常/模糊open/崩溃待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读cache、write descriptor恢复、namespace见证；掉电及任意并发写入一致性 |
+| D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
+| D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
+| D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |
+| D11 | R04/R08 | Linux nsfs mountinfo 修复 | 闭环 | 24e2d4e9：AWS ARM64、实体 Ubuntu MacBook x86_64 实际 ext4 与 nsfs；Mac 回归，三项 writer recovery 通过；不等于 WSL2 原生验收 |
+| D12 | R04/R16 | 真实大仓库/多 Agent 并发/冲突 | 待验 | Shalou 等实际负载，权威端非受管写、原子覆盖、锁及恢复；不以 scratch 代替 |
+
+## E — RemoteExec/PTY
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| E01 | R06 | 结构化远程执行、真实目标 cwd | 局部 | AWS AGY uname 返回 Darwin；所有命令路径/环境/退出码 |
+| E02 | R06/R17 | 持久 PTY/attach/恢复/fencing | 局部 | 实现与局部验收；真实物理断网、持续任务不重复执行 |
+| E03 | R06 | Native host runner lifecycle v2 | 局部 | 16ecf404 合并、Mac test/race/vet、多平台构建；整机/进程 crash 实验 |
+| E04 | R06/R18 | Linux cgroup 与 macOS 进程隔离 | 待验 | delegated subtree crash cleanup、macOS group 非敌对隔离，严格 sandbox 待完善 |
+| E05 | R06/R08 | Windows Job Object/WSL guest 进程族 | 待验 | 代码及编译；真实跨重启/断连清理 |
+| E06 | R06/R07 | Hook install/recover/retire | 局部 | AGY live hook 清理；所有 harness 启动失败/崩溃/升级 |
+| E07 | R06/R18 | 权限 broker/隔离执行/非受管竞争 | 待开发 | 完整 sandbox、外部写竞争、权限边界验收 |
+
+## F — Agent/Harness 协作（关联工作线）
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| F01 | R07 | Provider-neutral workspace/harness | 局部 | 已有 AGY、Pi、Codex、Claude、DSH、OpenCode 原生 adapter；逐原生工具实测 |
+| F02 | R03/R07 | AWS AGY→Mac 原生开发 | 局部 | gemini-4-hydrogen 真实读写/执行/正常退休，约0.3s metadata；长跑及对照未验 |
+| F03 | R07 | Codex native App Server | 局部 | 0.173.0 0775→0755 staging、真实 thread/FUSE admission；未认证推理/真实写入；需正确账号配置 |
+| F04 | R07 | Pi/DSH/Claude/OpenCode 原生远程工作区 | 局部 | 适配/部分持久会话证据；统一真实跨机 agent 读写/exec/recovery |
+| F05 | R07 | 跨 Agent mailbox/ACK/幂等/持久/Canonical | 局部 | 既有 Pi/Codex/DSH 协议与 native session/ACK；所有 Harness 跨设备真实互调及不重复 |
+| F06 | R07 | 真实 BYOK 多 Agent 推理 | 局部 | #25 多客户端真实消息账本；Qoder/Kiro 授权、DSH 503/限流、严格账号钉选仍开放 |
+| F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 上游 #25 6/6，四原生客户端隔离 fixture 重启恢复；共享真实 Gateway 及自动压缩终态未验 |
+| F08 | R07/R17 | 会话压缩/持久恢复/跨设备消息 | 局部 | 手动压缩与部分历史重组；全部自动压缩、跨设备及真实 provider 连续性 |
+| F09 | R07 | 完整 Agent UI、拓扑及可观测 | 复核 | 独立 collaboration 工作线最新状态需复核，不能从协议 PASS 推断 UI |
+
+## G — 性能
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| G01 | R16 | IPv4 UDP RTT 与丢包吞吐基线 | 局部 | Mini→Book RTT median9.85/P95 87.11ms；反向9.09/81.39ms；各20/20；短时2秒档位非链路极限 |
+| G02 | R16 | 非对称吞吐根因 | 待验 | Mini→Book 约4–4.6 Mbps，反向79.91 Mbps；排除 harness/缓冲/CPU/WiFi/运营商 |
+| G03 | R16 | QUIC/TCP 可靠吞吐、双向及并发 | 待验 | 30–60秒、预热、多轮、CPU/内存、p50/p95/p99、丢包/jitter/重传 |
+| G04 | R16 | QoS/自适应拥塞/背压 | 局部 | Fabric weighted/bulk 有局部实现；真实广域网多业务相互干扰与控制 |
+| G05 | R16 | 多路径聚合及独立故障域 | 局部 | 多lane/weighted/分片回退已验部分；独立物理路径、聚合增益、动态权重 |
+| G06 | R16 | VS Code Remote SSH 同条件对照 | 待验 | 历史4KiB metadata p50 271.76/p95 345.03ms、6MiB约0.94MiB/s；未证明超越 |
+| G07 | R16 | Tailscale/FRP/WireGuard/SSH 性能对照 | 待验 | 同端点、同时间、同负载、区分直连/relay |
+| G08 | R16 | 网络路径/业务延迟遥测 | 局部 | 既有 health/path metrics；端到端 RPC、PTY首字节、文件保存、p99及错误原因统一 |
+
+## H — 安全
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| H01 | R10/R18 | 主机/节点 pin、拒绝不可信路径 | 局部 | SSH/Fabric mTLS、scope/epoch/revoke负例；完整跨transport撤销 |
+| H02 | R10 | 凭据不跨备用地址/明文/重定向 | 闭环 | 指定 C01/C02/D01 隔离门禁 PASS；不等于所有业务安全 |
+| H03 | R18 | 签名插件、篡改及恢复隔离 | 局部 | WireGuard 0.1.3 signed；Tailscale0.3.1/SOCKS Bridge1.1.1 历史 unsigned，Cloudflared/TS 新制品发布迁移待复核 |
+| H04 | R13/R18 | WireGuard 实际握手/Cloudflare origin | 阻塞 | 需管理员实际WG配置，Cloudflare origin公网字节未验；既有安全检查限制不绕过 |
+| H05 | R10/R18 | E2EE/证书轮换/CA 生命周期 | 局部 | 实际三节点密钥交换、叶证书热换、错证拒绝；正式自动续期/CA治理 |
+| H06 | R18 | 资源限额、抗耗尽、重放和审计 | 局部 | 有界 listener/queue、epoch/receipt；长期容量、DoS与日志脱敏全验 |
+| H07 | R18 | 独立安全审查、生产权限/回退 | 待验 | 既有 reviewer 超时/模型不可用，仅限定 self_review；需独立结论 |
+
+## I — 恢复与长期稳定性
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| I01 | R17 | transport 重连/路径中断 | 局部 | SSH故障注入、原生reverse close恢复、Fabric fallback；公网 P2P 与物理断网 |
+| I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；in-flight 真实任务断网恢复 |
+| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权；跨平台全链路 kill/重启/re-enroll |
+| I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
+| I05 | R17 | 24h/48h soak | 待验 | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定 |
+| I06 | R17 | 数据持久化/备份/灾难恢复 | 待验 | SQLite/lease/revision已有；正式备份回退、磁盘满、容量及一致性 |
+
+## J — 产品化
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| J01 | R08 | 四平台编译 | 闭环 | SSH范围 Darwin arm64/Win amd64/Linux amd64+arm64；完整当前产品版本需各自回归 |
+| J02 | R08 | 真机平台矩阵 | 局部 | Mini macOS/Book Ubuntu/AWS arm64/Windows/WSL SSH 已验；各自 native workspace、桌面及业务全矩阵 |
+| J03 | R01/R10 | WebUI 路径状态/主机/配置/监测 | 待验 | 组件与部分隔离浏览器通过；完整实际操作链路/错误提示 |
+| J04 | R18 | launchd/systemd/Windows SCM 常驻及开机 | 阻塞 | 前台 resident 三平台通过；服务注册验收被安全检查拒绝，未执行；真实开机恢复待验 |
+| J05 | R18 | 生产升级/迁移/回滚 | 待验 | 隔离产品 CLI/server 已验局部；未宣称新版全部生产部署 |
+| J06 | R18 | 文档/CLI/用户操作/诊断 | 局部 | 专项文档与 CLI 已有；统一 doctor、可读失败原因及运维手册 |
+
+## K — 工程交付
+
+| ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
+|---|---|---|---|---|
+| K01 | R09 | PR12 SSH 合并/CI | 闭环 | 4c5373a6；合并前后 Go/Provider/Web 通过，后续源码版本另验 |
+| K02 | R18 | 前端全仓 ESLint/tsc 技术债 | 待验 | PR12 基线828 errors，增量 gate 通过不等于全量 lint clean；最新错误数需复核 |
+| K03 | R01–R18 | 统一总台账与证据 | 局部 | R01–R18 主线 + 本表完整 98 个历史实施编号；后续持续核对原始计划 |
+| K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 本轮 D11 自有工作树合并后按归属与 clean 检查清理；其余历史未合并/dirty/其他 Agent 工作树不擅动；见本轮记录 |
+| K05 | R18 | 最终版本全量回归与独立评审 | 待验 | 并行主线变化，按固定候选 SHA 执行；记录编译与真机差异、CI、审查 |
+

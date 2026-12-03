@@ -42,11 +42,11 @@
 | R01 | 统一远程执行目标：Server、Workspace、Harness、Provider、账号、模型 | 部分完成 | Target resolver、API、CLI、WebUI 已实现；所有组合的真实启动和模型推理仍需验收 |
 | R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
 | R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
-| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；任意同用户并发写入、完整 POSIX/NTFS 语义、操作员对账和掉电恢复未闭环 |
+| R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | 读写、fsync、rename、journal、lease 有真实证据；Linux nsfs 误拒绝修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 的真实文件系统上通过（D11）；任意同用户并发写入、完整 POSIX/NTFS 语义、操作员对账和掉电恢复未闭环 |
 | R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；不能宣称完整 inotify/FSEvents 语义等价或无损审计事件流 |
 | R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
-| R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；并非每个 Harness 都完成真实模型驱动的跨机读写/执行 |
-| R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Remote Workspace 完整真机覆盖仍集中在 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 缺口保留 |
+| R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；各 Harness 真实模型跨机读写/执行、跨 Agent ACK/持久会话、Thinking-on 与历史压缩恢复均需逐项验收（F01–F09） |
+| R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Linux RemoteFS 写入保护已补实体 Ubuntu MacBook x86_64 真机回归；完整 Remote Workspace 仍集中于 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 完整链路缺口保留 |
 | R09 | 跨设备 SSH、正向/反向、跳板和自动重连 | 已通过（限定范围） | 12-03 Mac mini→Windows、实体 Ubuntu MacBook、WSL2 跳板及临时反向隧道实测；跨私网直接 LAN 反向连接失败，永久反向部署和其他拓扑不在已通过范围 |
 | R10 | Network Fabric：设备身份、信任、授权、路径证据、fail closed | 部分完成 | NodeID、持久 trust/epoch、mTLS、path registry、凭据/重定向门禁已有证据；生产业务全量接入、分布式撤销、插件迁移和独立审查未完成 |
 | R11 | 供应商无关的原生 P2P/NAT 穿透 | 部分完成 | 12-03 独立数值 IPv4 STUN + UDP 探针在 Mini↔Book 之间互通，各自收到 241 个认证包；这是独立探针，不是 AIH 原生公网 P2P。AIH 原生多机公网 Rendezvous/QUIC 仍未验 |

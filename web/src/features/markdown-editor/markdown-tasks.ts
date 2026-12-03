@@ -55,7 +55,7 @@ async function insertTasks(workspace: string, entries: NewTask[], documentKeys: 
   const now = Date.now();
   const rows: MarkdownTask[] = entries.map((entry, batchPosition) => ({
     id: crypto.randomUUID(), workspace, title: taskTitle(entry.title), done: !!entry.done,
-    documentKeys, createdAt: now, updatedAt: now, batchPosition,
+    documentKeys, explicitDocumentKeys: documentKeys, createdAt: now, updatedAt: now, batchPosition,
   }));
   const db = await taskDatabase();
   const tx = db.transaction('tasks', 'readwrite');
@@ -95,18 +95,58 @@ export function setTaskDone(id: string, done: boolean) {
   });
 }
 
+function changeDocumentLink(task: MarkdownTask, key: string, field: 'explicitDocumentKeys' | 'inlineDocumentKeys', include: boolean) {
+  // Version 1 only supported explicit attachments.
+  let explicit = task.explicitDocumentKeys ?? task.documentKeys;
+  let inline = task.inlineDocumentKeys ?? [];
+  const previous = field === 'explicitDocumentKeys' ? explicit : inline;
+  if (previous.includes(key) === include) return task;
+  const next = include ? [...previous, key] : previous.filter(item => item !== key);
+  if (field === 'explicitDocumentKeys') explicit = next;
+  else inline = next;
+  return { ...task, explicitDocumentKeys: explicit, inlineDocumentKeys: inline, documentKeys: [...new Set([...explicit, ...inline])] };
+}
+
 export async function linkTaskDocument(id: string, key: string) {
   const [document] = await documentRows([key]);
   if (!document) throw new Error('要引用的文档未存入文档库');
-  return editTask(id, current => current.documentKeys.includes(document.key) ? current :
-    { ...current, documentKeys: [...current.documentKeys, document.key] });
+  return editTask(id, current => changeDocumentLink(current, document.key, 'explicitDocumentKeys', true));
 }
 
 export async function unlinkTaskDocument(id: string, key: string) {
   const [document] = await documentRows([key]);
   const target = document?.key ?? key;
-  return editTask(id, current => current.documentKeys.includes(target) ?
-    { ...current, documentKeys: current.documentKeys.filter(ref => ref !== target) } : current);
+  return editTask(id, current => changeDocumentLink(current, target, 'explicitDocumentKeys', false));
+}
+
+/** Reconcile Markdown links from a durably saved document, including links into other workspaces. */
+export async function syncDocumentTaskLinks(key: string, ids: string[], revision?: number): Promise<void> {
+  const [document] = await documentRows([key]);
+  if (!document || (revision !== undefined && document.revision !== revision)) return;
+  const db = await taskDatabase();
+  const tx = db.transaction(['tasks', 'documentRevisions'], 'readwrite');
+  const finished = committed(tx);
+  const revisions = tx.objectStore('documentRevisions');
+  const previous = await result<number | undefined>(revisions.get(document.key));
+  if (previous !== undefined && previous > document.revision) return finished;
+  if (previous !== document.revision) revisions.put(document.revision, document.key);
+  const tasks = tx.objectStore('tasks');
+  const records = await result<MarkdownTask[]>(tasks.index('document').getAll(document.key));
+  const attached = new Set(records.map(task => task.id));
+  const wanted = new Set(ids);
+  const additions = await Promise.all([...wanted].filter(id => !attached.has(id)).map(id =>
+    result<MarkdownTask | undefined>(tasks.get(id))));
+  let changed = false;
+  for (const current of [...records, ...additions]) {
+    if (!current) continue;
+    const next = changeDocumentLink(current, document.key, 'inlineDocumentKeys', wanted.has(current.id));
+    if (next !== current) {
+      tasks.put({ ...next, updatedAt: Date.now() });
+      changed = true;
+    }
+  }
+  await finished;
+  if (changed) notifyTaskCommit();
 }
 
 function checkRequirementServer(task: MarkdownTask, server: string) {
@@ -135,7 +175,7 @@ export function setTaskRequirement(id: string, requirement: TaskRequirement) {
     }
     const previous = current.requirement;
     if (previous && previous.id !== requirement.id) throw new Error('此待办已关联另一项需求');
-    const done = requirement.status === 'done' && requirement.done === true;
+    const done = (requirement.status === 'done' || requirement.status === 'archived') && requirement.done === true;
     const next = { ...requirement, done };
     if (previous) {
       if (previous.updatedAt > requirement.updatedAt) return current;

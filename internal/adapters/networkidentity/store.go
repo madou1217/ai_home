@@ -313,6 +313,9 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 	if err = migratePathVersions(ctx, db); err != nil {
 		return nil, err
 	}
+	if err = migrateClipboardExchangeArchive(ctx, db); err != nil {
+		return nil, err
+	}
 	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
 		return nil, err
 	}

@@ -47,46 +47,12 @@ func dispositionArchiveSnapshot(ctx context.Context, tx identityTx, cutoff int64
 	return result, nil
 }
 
-// Use a freshly opened, offline witnessed Store only. A previously owned
-// Manager may have activated a runtime checkpoint or left service work in
-// flight even after release. Never publish a new clean proof on an uncertain
-// maintenance outcome, including the non-runtime witnessed mode.
-func (s *Store) withDispositionArchiveTx(ctx context.Context, work func(identityTx) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.maintenanceUnsafe {
-		return wire.ErrBackupWitnessRunning
-	}
-	if s.closed || s.managerEverOwned || s.witness == nil {
-		return wire.ErrBackupWitness
-	}
-	tx, err := s.db.BeginTx(ctx)
-	if err != nil {
-		s.maintenanceUnsafe = true
-		return errors.Join(err, wire.ErrBackupWitnessRunning)
-	}
-	if err = verifyDurableSQLite(ctx, tx); err == nil {
-		err = work(tx)
-	}
-	if err != nil {
-		rollbackErr := tx.Rollback()
-		// Only explicit business rejections plus confirmed rollback are clean.
-		// Never classify a wrapped SQL error as a known business rejection.
-		if rollbackErr != nil || (err != wire.ErrInboxDisposition && err != wire.ErrInboxCapacity && err != wire.ErrDispositionArchiveClock) {
-			s.maintenanceUnsafe = true
-			return errors.Join(err, rollbackErr, wire.ErrBackupWitnessRunning)
-		}
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		s.maintenanceUnsafe = true
-		return errors.Join(err, wire.ErrBackupWitnessRunning)
-	}
-	return nil
+func knownDispositionArchiveRejection(err error) bool {
+	return err == wire.ErrInboxDisposition || err == wire.ErrInboxCapacity || err == wire.ErrDispositionArchiveClock
 }
 
 func (s *Store) DispositionArchiveStatus(ctx context.Context) (result wire.DispositionArchiveStatus, err error) {
-	err = s.withDispositionArchiveTx(ctx, func(tx identityTx) error {
+	err = s.withOfflineMetadataTx(ctx, knownDispositionArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = dispositionArchiveSnapshot(ctx, tx, time.Now().Add(-wire.MaxLifetime).Unix())
 		return e
@@ -269,7 +235,7 @@ func (s *Store) archiveClipboardDispositions(ctx context.Context, clock func() t
 			result = wire.DispositionArchiveResult{}
 		}
 	}()
-	err = s.withDispositionArchiveTx(ctx, func(tx identityTx) error {
+	err = s.withOfflineMetadataTx(ctx, knownDispositionArchiveRejection, func(tx identityTx) error {
 		now := clock()
 		cutoff := now.Add(-wire.MaxLifetime).Unix()
 		before, e := dispositionArchiveSnapshot(ctx, tx, cutoff)

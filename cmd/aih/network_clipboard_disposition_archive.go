@@ -9,7 +9,7 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 )
 
-func runClipboardDispositionArchive(ctx context.Context, args []string, r commandRuntime) error {
+func runClipboardMetadataArchive(ctx context.Context, args []string, r commandRuntime) error {
 	if len(args) != 1 {
 		return errInvalidCommand
 	}
@@ -31,6 +31,10 @@ func runClipboardDispositionArchive(ctx context.Context, args []string, r comman
 		result, err = store.DispositionArchiveStatus(ctx)
 	case "disposition-archive":
 		result, err = store.ArchiveClipboardDispositions(ctx)
+	case "exchange-archive-status":
+		result, err = store.ExchangeArchiveStatus(ctx)
+	case "exchange-archive":
+		result, err = store.ArchiveClipboardExchanges(ctx)
 	default:
 		err = errInvalidCommand
 	}

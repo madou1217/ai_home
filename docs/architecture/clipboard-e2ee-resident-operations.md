@@ -90,3 +90,8 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 收件处置归档（实验、离线）
 
 使用独立见证的安装，先停止全部 owner，再用 `disposition-archive-status` 查询和 `disposition-archive` 显式分批移动已退役历史审批。每批最多256条；独立归档容量每 issuer 16,384、全安装262,144，有限、非自动删除。原审批及摘要逐字节保留在 identity.db，同事务复制并核验后移出活跃表，cursor、回执和交换历史不改。候选仅为年龄/游标匹配，未过期有效审批延期、满额 issuer 保留；容量不足、历史冲突或校验失败拒绝；仅明确业务错误且确认回滚可 clean，意外SQL/事务/见证异常保留阻断。CLI 关闭见证成功才报告移动结果。离线维护无运行期恢复保证，不承诺物理缩容或其他 metadata 类型的轮换。参见[使用指南](../remote/clipboard-e2ee-guide.md#10-安全释放历史收件处置容量离线实验功能)。
+
+
+#### Exchange History 逻辑归档（实验、离线）
+
+`exchange-archive-status` / `exchange-archive` 使用与收件处置归档相同的独立见证离线事务门禁。原 replay ledger 增加默认0的 archived 分类及活跃部分索引，原PK与 aborted_epoch 永久保留。原有 active cap 4096/peer、65536/安装；archive cap 16384/peer、262144/安装，每批最多256条。排除当前 key/stage/commit/recovery 引用（含可读的旧BLOB ID），保留 confirmed history 和全部重放/abort/recovery 查询语义。只统计活跃容量，不保证磁盘缩小；老版本仍查询全部历史、可能拒绝新交换。旧版本兼容仅指本账本防重放，非全产品降级许可。见[使用指南](../remote/clipboard-e2ee-guide.md#11-安全释放历史交换-id-容量离线实验功能)。

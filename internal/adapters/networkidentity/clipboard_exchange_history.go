@@ -19,7 +19,8 @@ const clipboardExchangeHistoryTotal = 65536
 
 // Seed only records still present at upgrade time. Historical IDs already
 // overwritten by an older binary cannot be reconstructed. Never clear or
-// prune the ledger, including on revoke. The ledger contains no key bytes.
+// prune the ledger, including on revoke. Logical archival never removes an
+// ID or changes lookup semantics. The ledger contains no key bytes.
 func seedClipboardExchangeHistory(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -67,10 +68,10 @@ func reserveClipboardExchange(ctx context.Context, tx identityTx, peer network.N
 		return err
 	}
 	var perPeer, total int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_exchange_history WHERE node_id=?", peer).Scan(&perPeer); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_exchange_history WHERE archived=0 AND node_id=?", peer).Scan(&perPeer); err != nil {
 		return err
 	}
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_exchange_history").Scan(&total); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_exchange_history WHERE archived=0").Scan(&total); err != nil {
 		return err
 	}
 	if perPeer >= clipboardExchangeHistoryPerPeer || total >= clipboardExchangeHistoryTotal {

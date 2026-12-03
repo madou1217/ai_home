@@ -259,3 +259,28 @@ PowerShell 对应设置 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'`
 同一个 identity.db 内保留原审批和摘要，释放活跃行数预算，不保证物理磁盘缩小。当前 cursor、普通去重回执、交换历史、信任和审批内容不变；旧信封仍未重新认证。归档同样纳入独立见证。归档容量仍有限，不自动覆盖/清除历史，不要降级旧二进制或直接编辑 DB 绕过归档和见证门禁。
 
 错误时先看 `witness-status`：明确业务拒绝且已确认回滚可以 clean；例如时钟回拨，校准后再手动操作。意外 SQL/提交/回滚/见证错误保持阻断或结果不确定，停止全部 owner 并核对状态；不要盲目重试、删除日志或重建见证。离线事务没有运行期异常恢复检查点。正常 CLI 仅在见证成功关闭后返回 JSON；响应丢失时重新离线核查，不能凭没有结果断言未提交。
+
+
+### 11. 安全释放历史交换 ID 容量（离线实验功能）
+
+密钥交换次数接近上限时，先停止全部 Fabric owner，备份并核对独立见证（第6～9节），设置已登记的绝对独立见证路径（第10节），沿用安装的见证模式。
+
+```bash
+aih network clipboard-e2ee exchange-archive-status
+aih network clipboard-e2ee exchange-archive
+```
+
+```text
+同一永久 Exchange History（原主键 + aborted_epoch）
+       │
+       ├─ 当前 key / stage / commit / recovery 引用 → 保持活跃
+       └─ 无上述引用的历史 ID → 每批最多256条标记归档
+                                      │
+                     同一事务 + 独立见证 clean
+                                      ↓
+                 仅释放活跃预算，所有历史 ID 仍参与防重放
+```
+
+`active` 是活跃数（每 peer 4,096、全安装65,536）；`archived` 是归档数（每 peer 16,384、全安装262,144）；`total=active+archived`。 `candidates` 是未被上述当前记录引用的活跃 ID 数，`archivePeakPeer` 是归档最多的 peer 记录数。`moved` 是本次完成的分类数量。满额 peer 不阻塞其他有余量的 peer；仍有候选且有进展可继续执行，全部满额时拒绝，不删除旧 ID。
+
+归档只增加原表的逻辑标记，不搬走、覆盖或删除任何历史交换 ID、aborted_epoch、密钥、confirmed history、信任和恢复记录。历史 abort 重试、恢复及旧信封审批仍使用原账本。旧版本读取全部历史 ID，可能因原容量上限拒绝新交换；本变更不会因旧版本不理解归档标记而放行重放（不代表整体产品允许降级）。不承诺物理缩容、无限历史容量或自动轮换。异常处理沿用第10节：只有确认回滚的业务拒绝才可 clean，SQL/事务/见证结果不确定时保持阻断，不能盲目重试。成功 JSON 只在独立见证关闭成功后输出。

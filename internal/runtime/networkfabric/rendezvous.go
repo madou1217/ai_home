@@ -177,11 +177,13 @@ func writeRendezvousEndpoints(w io.Writer, own, peer netip.AddrPort) error {
 		writeRendezvousEndpointV4(b[6:], peer)
 		return writeRendezvousFull(w, b[:])
 	}
-	var b [44]byte
-	copy(b[:4], "AIHR")
-	b[4], b[5], b[6], b[7] = rendezvousIPv6WireVersion, 6, 16, 0
-	writeRendezvousEndpointV6(b[8:26], own)
-	writeRendezvousEndpointV6(b[26:44], peer)
+	var b [48]byte
+	// The zero IPv4 sentinel is invalid by the endpoint policy, so a legacy
+	// IPv4 reader rejects this v2 frame without sacrificing a valid IPv4 address.
+	copy(b[4:8], "AIHR")
+	b[8], b[9], b[10], b[11] = rendezvousIPv6WireVersion, 6, 16, 0
+	writeRendezvousEndpointV6(b[12:30], own)
+	writeRendezvousEndpointV6(b[30:48], peer)
 	return writeRendezvousFull(w, b[:])
 }
 
@@ -193,20 +195,18 @@ func readRendezvousEndpoints(r io.Reader, family netip.Addr) (netip.AddrPort, ne
 		if _, err := io.ReadFull(r, b[:]); err != nil {
 			return own, peer, err
 		}
-		if string(b[:4]) == "AIHR" {
-			return own, peer, network.ErrEvidence
-		}
 		var a, p [4]byte
 		copy(a[:], b[:4])
 		copy(p[:], b[6:10])
 		own = netip.AddrPortFrom(netip.AddrFrom4(a), binary.BigEndian.Uint16(b[4:6]))
 		peer = netip.AddrPortFrom(netip.AddrFrom4(p), binary.BigEndian.Uint16(b[10:12]))
 	} else if family.Is6() {
-		var header [8]byte
+		var header [12]byte
 		if _, err := io.ReadFull(r, header[:]); err != nil {
 			return own, peer, err
 		}
-		if string(header[:4]) != "AIHR" || header[4] != rendezvousIPv6WireVersion || header[5] != 6 || header[6] != 16 || header[7] != 0 {
+		if header[0] != 0 || header[1] != 0 || header[2] != 0 || header[3] != 0 ||
+			string(header[4:8]) != "AIHR" || header[8] != rendezvousIPv6WireVersion || header[9] != 6 || header[10] != 16 || header[11] != 0 {
 			return own, peer, network.ErrEvidence
 		}
 		var b [36]byte

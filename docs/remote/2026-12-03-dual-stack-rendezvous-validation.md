@@ -38,7 +38,7 @@ Linux 真机执行使用 Mac mini 构建的对应架构测试二进制，通过�
 
 | 设备 | IPv4 | IPv6 |
 |---|---|---|
-| Mac mini | 192.168.31.8 | 有公网 IPv6；代理 utun 接口另有 198.18.0.1 Fake-IP |
+| Mac mini | 192.168.31.8 | 有公网 IPv6；代理 utun 接口另有 198.18.0.1 Fake-IP。STUN 通配绑定超时，显式绑定物理 en1 后恢复响应 |
 | Ubuntu MacBook | 192.168.3.8 | 只有 fe80:: link-local，无 IPv6 默认路由 |
 | AWS EC2 | 私网 172.31.36.89，实例有公网 IPv4 | 只有 link-local，无公网 IPv6 |
 
@@ -47,13 +47,13 @@ Mac mini 到 MacBook 的私网地址不在同一子网，直接 TCP 探测超时
 ## 公网协调器阻塞
 
 - AWS 当前 aih-server 的管理端口 9527/9528 只监听 127.0.0.1；没有 AIH 公网 Rendezvous TCP/UDP 监听。
-- AWS 实例角色没有 ec2:DescribeInstances 权限，无法读取安全组规则；没有更改安全组、系统防火墙或生产服务。
+- AWS 实例角色没有 ec2:DescribeInstances 权限；通过 IMDS 取得安全组 ID 后，DescribeSecurityGroups 只读查询成功。安全组 sg-015eb6d7f7274f60e 当前仅允许 TCP 22 入站（0.0.0.0/0），未开放 TCP/UDP 3478；出站全允许。没有更改安全组、系统防火墙或生产服务。
 - 此前临时公网监听探针被执行安全检查拒绝；没有绕过限制重试。
 - 下一步需要已有且获准的公网协调器，或明确授权临时协调器端口（建议 TCP+UDP 3478，并将来源限制为两台设备当前公网出口）。端口和来源范围确认前不启动公网监听。
 
 ## 独立 UDP 探针（不是 AIH 原生 P2P）
 
-12 月 3 日 Mini↔Book 使用数值 IPv4 STUN 地址取得映射，再以同一 UDP socket 双向直连；两端各收到 241 个认证包。该结果只证明当时网络条件下的 IPv4 UDP 直连能力，不证明 AIH Rendezvous、QUIC、Relay 回退或 NAT 类型矩阵已通过。
+12 月 3 日早些时候 Mini↔Book 使用数值 IPv4 STUN 地址取得映射，再以同一 UDP socket 双向直连；两端各收到 241 个认证包。稍后的映射复测中，两台设备分别从 Google STUN 两个端口和 Cloudflare STUN 一个端口取得一致映射；Mini 必须显式绑定物理 en1，通配绑定超时。该结果只证明地址映射/当时 UDP 直连能力，不证明 AIH Rendezvous、QUIC、Relay 回退或 NAT 类型矩阵已通过。
 
 ## 可复现命令
 

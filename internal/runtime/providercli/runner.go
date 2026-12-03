@@ -391,8 +391,8 @@ func (runner *Runner) runProviderProcess(
 	if runner.interactive && runner.ptyStarter != nil {
 		if shouldBridgeAGYClipboard(providerID, environment) {
 			bridge := newAGYClipboardInput(ctx)
-			defer bridge.close()
-			return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, bridge.wrap)
+			defer bridge.Close()
+			return runner.runInteractiveDirectWithInput(ctx, path, arguments, environment, bridge.Wrap)
 		}
 		return runner.runInteractiveDirect(ctx, path, arguments, environment)
 	}

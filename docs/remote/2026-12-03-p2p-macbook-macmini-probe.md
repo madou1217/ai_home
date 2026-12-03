@@ -86,6 +86,14 @@ Mini 与 Book 不在同一私网子网，Mini 到 Book 的 192.168.3.8 TCP 探�
 - 这不是新一轮 241 包双向打洞；241 包结果仍指早些时候的独立探针。映射一致只提示这组目标上的映射行为稳定，不能据此判定完整 NAT 过滤类型。
 - AIH 客户端应显式设置 P2P bind 到设备真实物理 IPv4，不能绑定代理 utun 的 198.18.0.1 Fake-IP，也不能默认用 127.0.0.1。
 
+## 2026-12-04 UTC：STUN 映射与 AIH 集成回归复测
+
+- Mac mini 显式绑定 Wi-Fi 物理地址 `192.168.31.8`，Ubuntu MacBook 显式绑定 `192.168.3.8`；两端各自使用同一个 UDP socket 查询 Google STUN `74.125.250.129:19302`、`74.125.250.129:3478` 和 Cloudflare STUN `162.159.207.0:3478`。
+- 每台设备在三个 STUN 目标上返回相同的映射地址/端口；公网地址不写入仓库，仅保留在本机忽略日志。映射一致只说明本轮目标下的映射稳定，不能据此判断 NAT filtering、CGNAT 或对称 NAT。
+- Mini 的默认物理路由为 Wi-Fi `en1`。此前通配 UDP socket 超时，显式绑定物理接口后恢复。
+- 从 Mini 到路由器的 NAT-PMP/SSDP 只读探测未取得可用响应；没有请求端口映射，也没有修改路由器配置。
+- 新增完整 AIH Rendezvous/QUIC 集成测试在 Mac mini、实体 Ubuntu MacBook、AWS EC2 三台设备各自 loopback 上 IPv4/IPv6 各 3 轮通过。它覆盖真实 Rendezvous token observation、同 socket UDP punch、QUIC TLS 节点身份、Fabric 握手和 challenge echo；不是跨设备公网打洞。
+
 ## AWS 协调器入口检查
 
 - AWS 安全组 `sg-015eb6d7f7274f60e` 只读检查结果：入站仅 TCP 22（`0.0.0.0/0`），没有 TCP/UDP 3478；出站 IPv4 全允许。

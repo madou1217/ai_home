@@ -76,20 +76,31 @@ func (bridge *Bridge) submit(ctx context.Context, m message) error {
 	}()
 
 	payload := map[string]any{"content": m.text, "model": entry.model}
-	if m.reference != nil {
-		upload, cleanup, refErr := bridge.attachment(m.reference)
-		if refErr != nil {
-			return refErr
+	if len(m.references) != 0 {
+		uploads := make([]chatruntime.AttachmentUploadInput, 0, len(m.references))
+		for _, ref := range m.references {
+			upload, cleanup, refErr := bridge.attachment(ref)
+			if refErr != nil {
+				return refErr
+			}
+			defer cleanup()
+			uploads = append(uploads, upload)
 		}
-		defer cleanup()
-		attachments, uploadErr := bridge.client.UploadAttachments(op, entry.session.SessionID, []chatruntime.AttachmentUploadInput{upload})
+		attachments, uploadErr := bridge.client.UploadAttachments(op, entry.session.SessionID, uploads)
 		if uploadErr != nil {
 			return uploadErr
 		}
-		if len(attachments) != 1 || attachments[0].AttachmentID == "" || attachments[0].SessionID != entry.session.SessionID {
+		if len(attachments) != len(uploads) {
 			return failure("chat_file_reference_upload_invalid")
 		}
-		payload["attachmentIds"] = []string{attachments[0].AttachmentID}
+		ids := make([]string, 0, len(attachments))
+		for _, attachment := range attachments {
+			if attachment.AttachmentID == "" || attachment.SessionID != entry.session.SessionID {
+				return failure("chat_file_reference_upload_invalid")
+			}
+			ids = append(ids, attachment.AttachmentID)
+		}
+		payload["attachmentIds"] = ids
 	}
 	dispatched = true
 	result, err := bridge.client.DispatchCommand(op, entry.session.SessionID, map[string]any{"commandId": m.commandID, "type": "turn.submit", "payload": payload})

@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 enum ChatPanelState: Equatable {
   case disconnected, connecting, idle, streaming, stopping, failed
@@ -167,9 +169,72 @@ private final class ChatMessageRow: NSView {
   }
 }
 
+// Keep draft images in memory until an explicit submit. The native JSONL
+// protocol transfers only private file references, never image payload bytes.
+struct NativeChatImage {
+  let data: Data
+  let mime: String
+  let ext: String
+
+  static let maxBytes = 10 * 1024 * 1024
+  static let maxCount = 8
+  private static let maxPixels: Int64 = 50_000_000
+
+  enum Capture {
+    case absent
+    case invalid(String)
+    case image(NativeChatImage)
+  }
+
+  static func capture(from board: NSPasteboard) -> Capture {
+    let candidates: [NSPasteboard.PasteboardType] = [
+      .png, NSPasteboard.PasteboardType("public.jpeg"),
+      NSPasteboard.PasteboardType("org.webmproject.webp"),
+      NSPasteboard.PasteboardType("com.compuserve.gif"), .tiff
+    ]
+    guard let type = candidates.first(where: { board.types?.contains($0) == true }) else { return .absent }
+    guard let bytes = board.data(forType: type), !bytes.isEmpty else { return .invalid("无法读取剪贴板图片") }
+    guard bytes.count <= maxBytes else { return .invalid("单张图片不能超过 10 MB") }
+    guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.int64Value,
+          let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.int64Value,
+          width > 0, height > 0, width <= maxPixels / height,
+          let identifier = CGImageSourceGetType(source) as String? else {
+      return .invalid("图片无效或像素数量超过上限")
+    }
+    switch identifier {
+    case UTType.png.identifier: return .image(NativeChatImage(data: bytes, mime: "image/png", ext: "png"))
+    case UTType.jpeg.identifier: return .image(NativeChatImage(data: bytes, mime: "image/jpeg", ext: "jpg"))
+    case "org.webmproject.webp": return .image(NativeChatImage(data: bytes, mime: "image/webp", ext: "webp"))
+    case UTType.gif.identifier: return .image(NativeChatImage(data: bytes, mime: "image/gif", ext: "gif"))
+    case UTType.tiff.identifier:
+      // AppKit often represents copied screenshots as TIFF. Convert to the
+      // shared upload contract's PNG format only after the dimension guard.
+      let converted = NSMutableData()
+      guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            let destination = CGImageDestinationCreateWithData(converted, UTType.png.identifier as CFString, 1, nil) else {
+        return .invalid("无法转换剪贴板图片")
+      }
+      CGImageDestinationAddImage(destination, image, nil)
+      guard CGImageDestinationFinalize(destination), converted.length <= maxBytes else {
+        return .invalid("转换后的图片超过 10 MB 或无法编码")
+      }
+      return .image(NativeChatImage(data: converted as Data, mime: "image/png", ext: "png"))
+    default: return .invalid("不支持此剪贴板图片格式")
+    }
+  }
+}
+
 final class ChatComposerTextView: NSTextView {
   var submitHandler: (() -> Void)?
   var layoutHandler: (() -> Void)?
+  var imagePasteHandler: ((NSPasteboard) -> Bool)?
+
+  override func paste(_ sender: Any?) {
+    if imagePasteHandler?(NSPasteboard.general) == true { return }
+    super.paste(sender)
+  }
 
   override func keyDown(with event: NSEvent) {
     // An IME owns Return while composing. Shift/Option + Return remain native newlines.
@@ -211,6 +276,10 @@ final class ChatPanelContent: NSObject, NSTextViewDelegate {
   private var assistantRows: [String: ChatMessageRow] = [:]
   private var assistantTurnIDs: [String: String] = [:]
   private let composerHint = NSTextField(labelWithString: "↵ 发送 · ⇧↵ 换行")
+  private let clearImagesButton = NSButton()
+  private var draftImages: [NativeChatImage] = []
+  private var reservedImageCount = 0
+  private var imageError = ""
   private var composerHeight: NSLayoutConstraint!
   private var measuringComposer = false
   private var stateStartedAt = Date()
@@ -368,6 +437,7 @@ final class ChatPanelContent: NSObject, NSTextViewDelegate {
       self.sendHandler?()
     }
     composer.layoutHandler = { [weak self] in self?.measureComposer() }
+    composer.imagePasteHandler = { [weak self] board in self?.captureImage(from: board) ?? false }
     composer.setAccessibilityLabel("Chat 输入")
     composerScroll.documentView = composer
     composerScroll.drawsBackground = false
@@ -386,7 +456,11 @@ final class ChatPanelContent: NSObject, NSTextViewDelegate {
     let spacer = NSView()
     spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
     configureIcon(sendStop, symbol: "arrow.up", label: "发送消息", action: #selector(sendOrStop))
-    let tools = NSStackView(views: [composerHint, spacer, sendStop])
+    composerHint.lineBreakMode = .byTruncatingTail
+    composerHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    configureIcon(clearImagesButton, symbol: "xmark.circle", label: "移除全部图片附件", action: #selector(clearDraftImages))
+    clearImagesButton.isHidden = true
+    let tools = NSStackView(views: [composerHint, clearImagesButton, spacer, sendStop])
     tools.translatesAutoresizingMaskIntoConstraints = false
     shell.addSubview(tools)
     NSLayoutConstraint.activate([
@@ -496,15 +570,63 @@ final class ChatPanelContent: NSObject, NSTextViewDelegate {
   }
 
   private var canSubmit: Bool {
-    state == .idle && !composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    state == .idle && (!composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftImages.isEmpty)
   }
+
+  @discardableResult
+  func captureImage(from board: NSPasteboard) -> Bool {
+    switch NativeChatImage.capture(from: board) {
+    case .absent: return false
+    case .invalid(let message):
+      showAttachmentError(message)
+      return true
+    case .image(let image):
+      guard draftImages.count + reservedImageCount < NativeChatImage.maxCount else {
+        showAttachmentError("每次最多附加 8 张图片")
+        return true
+      }
+      draftImages.append(image)
+      imageError = ""
+      updateControls()
+      return true
+    }
+  }
+
+  func currentImages() -> [NativeChatImage] { draftImages }
+  func reserveSubmittedImages(_ count: Int) {
+    reservedImageCount = count
+    updateControls()
+  }
+
+  func setComposerImages(_ images: [NativeChatImage]) {
+    draftImages = images
+    imageError = ""
+    updateControls()
+  }
+
+  func showAttachmentError(_ message: String) {
+    imageError = message
+    updateControls()
+  }
+
+  @objc private func clearDraftImages() { setComposerImages([]) }
 
   private func updateControls() {
     let canSend = canSubmit
     let count = composer.string.count
     let bytes = composer.string.utf8.count
-    composerHint.stringValue = (count >= largePasteChars || bytes >= 48 * 1024) ? "\(count) · 将作为文件引用发送" : "↵ 发送 · ⇧↵ 换行"
-    composerHint.textColor = .secondaryLabelColor
+    if !imageError.isEmpty {
+      composerHint.stringValue = imageError
+      composerHint.textColor = .systemRed
+    } else if !draftImages.isEmpty {
+      composerHint.stringValue = "\(draftImages.count) 张图片 · ↵ 发送"
+      composerHint.textColor = .secondaryLabelColor
+    } else {
+      composerHint.stringValue = (count >= largePasteChars || bytes >= 48 * 1024) ? "\(count) · 将作为文件引用发送" : "↵ 发送 · ⇧↵ 换行"
+      composerHint.textColor = .secondaryLabelColor
+    }
+    composerHint.toolTip = composerHint.stringValue
+    clearImagesButton.isHidden = draftImages.isEmpty
     let canStop = state == .streaming
     let actionLabel = canStop ? "停止回复" : "发送消息"
     sendStop.image = NSImage(systemSymbolName: canStop ? "stop.fill" : "arrow.up", accessibilityDescription: actionLabel)
@@ -556,7 +678,10 @@ final class ChatPanelContent: NSObject, NSTextViewDelegate {
     composer.string = text
     textDidChange(Notification(name: NSText.didChangeNotification))
   }
-  func clearComposer() { setComposerText("") }
+  func clearComposer(clearImages: Bool = true) {
+    setComposerText("")
+    if clearImages { setComposerImages([]) }
+  }
 
   func upsertAssistant(id: String, text: String, metadata: String = "", turnID: String = "") {
     guard !id.isEmpty else { return }

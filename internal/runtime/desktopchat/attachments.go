@@ -9,10 +9,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 )
 
 var ownedReferenceName = regexp.MustCompile(`(?i)^aih-chat-[0-9a-f-]+\.txt$`)
+var ownedImageReferenceName = regexp.MustCompile(`(?i)^aih-chat-image-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|webp|gif)$`)
 
 func under(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
@@ -21,11 +23,24 @@ func under(root, path string) bool {
 func (bridge *Bridge) attachment(ref *fileReference) (chatruntime.AttachmentUploadInput, func(), error) {
 	cleanup := func() {}
 	var raw []byte
+	mime := strings.ToLower(strings.TrimSpace(ref.mime))
+	isImage := strings.HasPrefix(mime, "image/")
+	limit := chatruntime.MaxDocumentBytes
+	if isImage {
+		limit = chatruntime.MaxImageBytes
+		if ref.path == "" || ref.text != "" {
+			return chatruntime.AttachmentUploadInput{}, cleanup, failure("chat_file_reference_path_invalid")
+		}
+	}
 	if ref.path == "" {
 		raw = []byte(ref.text)
 	} else {
 		path := filepath.Clean(ref.path)
-		if !filepath.IsAbs(ref.path) || !ownedReferenceName.MatchString(filepath.Base(path)) || !under(bridge.tempDir, path) {
+		nameAllowed := ownedReferenceName.MatchString(filepath.Base(path))
+		if isImage {
+			nameAllowed = ownedImageReferenceName.MatchString(filepath.Base(path)) && chatruntime.GuessImageMimeType(path) == mime
+		}
+		if !filepath.IsAbs(ref.path) || !nameAllowed || !under(bridge.tempDir, path) {
 			return chatruntime.AttachmentUploadInput{}, cleanup, failure("chat_file_reference_path_invalid")
 		}
 		root, rootErr := filepath.EvalSymlinks(bridge.tempDir)
@@ -50,7 +65,7 @@ func (bridge *Bridge) attachment(ref *fileReference) (chatruntime.AttachmentUplo
 			}
 		}()
 		info, err := rooted.Lstat(relative)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > chatruntime.MaxDocumentBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
 			return chatruntime.AttachmentUploadInput{}, cleanup, failure("chat_file_reference_path_invalid")
 		}
 		file, err := rooted.Open(relative)
@@ -62,7 +77,7 @@ func (bridge *Bridge) attachment(ref *fileReference) (chatruntime.AttachmentUplo
 		if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 			return chatruntime.AttachmentUploadInput{}, cleanup, failure("chat_file_reference_path_invalid")
 		}
-		raw, err = io.ReadAll(io.LimitReader(file, chatruntime.MaxDocumentBytes+1))
+		raw, err = io.ReadAll(io.LimitReader(file, int64(limit)+1))
 		if err != nil {
 			return chatruntime.AttachmentUploadInput{}, cleanup, failure("chat_file_reference_read_failed")
 		}
@@ -75,9 +90,15 @@ func (bridge *Bridge) attachment(ref *fileReference) (chatruntime.AttachmentUplo
 			}
 		}
 	}
-	if len(raw) > chatruntime.MaxDocumentBytes || !utf8.Valid(raw) {
+	if len(raw) > limit || (!isImage && !utf8.Valid(raw)) {
 		cleanup()
 		return chatruntime.AttachmentUploadInput{}, func() {}, failure("chat_file_reference_read_failed")
 	}
-	return chatruntime.AttachmentUploadInput{Name: ref.name, MimeType: ref.mime, DataURL: "data:" + ref.mime + ";base64," + base64.StdEncoding.EncodeToString(raw)}, cleanup, nil
+	if isImage {
+		if _, err := attachmentruntime.ValidateImage(raw, mime); err != nil {
+			cleanup()
+			return chatruntime.AttachmentUploadInput{}, func() {}, failure("chat_file_reference_image_invalid")
+		}
+	}
+	return chatruntime.AttachmentUploadInput{Name: ref.name, MimeType: mime, DataURL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)}, cleanup, nil
 }

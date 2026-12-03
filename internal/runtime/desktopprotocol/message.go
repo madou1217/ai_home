@@ -276,16 +276,8 @@ func Normalize(input map[string]any) (map[string]any, error) {
 					return nil, ErrInvalid
 				}
 				result["text"] = text
-				if ref, ok := input["fileReference"].(map[string]any); ok {
-					raw, _ := json.Marshal(ref)
-					if len(raw) > 18<<10 {
-						return nil, ErrInvalid
-					}
-					normalized, err := fileReference(ref)
-					if err != nil {
-						return nil, err
-					}
-					result["fileReference"] = normalized
+				if err := normalizeFileReferences(input, result); err != nil {
+					return nil, err
 				}
 			case "chat.stop":
 				if result["sessionId"] == nil || result["commandId"] == nil {

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 final class ChatPanel: NSObject, NSWindowDelegate {
   let emit: ([String: Any]) -> Void
@@ -24,7 +25,9 @@ final class ChatPanel: NSObject, NSWindowDelegate {
   private var pendingServiceRequestID = ""
   private var failedDraftText = ""
   private var lastSubmittedText = ""
-  private var pendingFileReferencePath = ""
+  private var pendingFileReferencePaths: [String] = []
+  private var lastSubmittedImages: [NativeChatImage] = []
+  private var failedImageDraft = false
   private var configured = false
   private var connectionTimeout: Timer?
   private var pinned = true
@@ -131,7 +134,9 @@ final class ChatPanel: NSObject, NSWindowDelegate {
 
   private func reconnect() {
     if state == .streaming || state == .stopping { return }
-    let pending = pendingServiceText.isEmpty ? failedDraftText : pendingServiceText
+    // An image draft must be retried explicitly; never auto-submit only its
+    // text after reconnect and silently drop the original attachments.
+    let pending = failedImageDraft ? "" : (pendingServiceText.isEmpty ? failedDraftText : pendingServiceText)
     closeSession()
     pendingServiceText = pending
     failedDraftText = ""
@@ -141,7 +146,7 @@ final class ChatPanel: NSObject, NSWindowDelegate {
 
   private func sendCurrentMessage() {
     let text = content.currentText().trimmingCharacters(in: .whitespacesAndNewlines)
-    submitMessage(text)
+    submitMessage(text, images: content.currentImages(), fromComposer: true)
   }
 
   private func submitPendingServiceTextIfReady() {
@@ -153,8 +158,41 @@ final class ChatPanel: NSObject, NSWindowDelegate {
     submitMessage(text)
   }
 
-  private func submitMessage(_ text: String) {
-    guard !text.isEmpty, state == .idle, !sessionID.isEmpty, !requestID.isEmpty else { return }
+  private func submitMessage(_ text: String, images: [NativeChatImage] = [], fromComposer: Bool = false) {
+    guard (!text.isEmpty || !images.isEmpty), state == .idle, !sessionID.isEmpty, !requestID.isEmpty else { return }
+    let largeText = !text.isEmpty && shouldUseFileReference(text)
+    guard images.count + (largeText ? 1 : 0) <= NativeChatImage.maxCount else {
+      content.showAttachmentError("大文本与图片合计最多 8 个附件")
+      return
+    }
+
+    // Prepare every reference before changing command state or clearing drafts.
+    // A partial staging failure must not submit a partial message.
+    var references: [[String: Any]] = []
+    var staged: [String] = []
+    func stage(_ data: Data, name: String, mime: String, ext: String, image: Bool) -> Bool {
+      guard let path = persistReference(data, ext: ext, image: image) else { return false }
+      staged.append(path)
+      references.append(["name": name, "mimeType": mime, "path": path])
+      return true
+    }
+    func stagingFailed() {
+      for path in staged { try? FileManager.default.removeItem(atPath: path) }
+      content.showAttachmentError("无法准备附件，请重试")
+    }
+    if largeText {
+      guard stage(Data(text.utf8), name: "selected-text.txt", mime: "text/plain", ext: "txt", image: false) else {
+        stagingFailed(); return
+      }
+    }
+    for (index, image) in images.enumerated() {
+      guard stage(image.data, name: "clipboard-\(index + 1).\(image.ext)", mime: image.mime, ext: image.ext, image: true) else {
+        stagingFailed(); return
+      }
+    }
+
+    clearPendingReferences()
+    pendingFileReferencePaths = staged
     commandGeneration += 1
     commandID = UUID().uuidString
     assistantItems.removeAll()
@@ -163,26 +201,25 @@ final class ChatPanel: NSObject, NSWindowDelegate {
     assistantTurnByID.removeAll()
     turnMetrics.removeAll()
     failedDraftText = ""
+    failedImageDraft = false
     lastSubmittedText = text
-    content.clearComposer()
-    content.append(role: "你", text: text)
+    lastSubmittedImages = images
+    content.clearComposer(clearImages: fromComposer)
+    content.reserveSubmittedImages(images.count)
+    let attachmentLabel = images.isEmpty ? "" : "[\(images.count) 张图片]"
+    let visibleText = [text, attachmentLabel].filter { !$0.isEmpty }.joined(separator: "\n")
+    content.append(role: "你", text: visibleText)
     setState(.streaming, message: "生成中")
     var event: [String: Any] = [
       "type": "chat.submit", "requestId": requestID, "sessionId": sessionID,
       "commandId": commandID, "generation": commandGeneration
     ]
-    if shouldUseFileReference(text) {
-      guard let path = persistLargeText(text) else {
-        failedDraftText = text
-        content.setComposerText(text)
-        setState(.failed, message: "无法准备大文本附件，请重试")
-        return
-      }
-      event["text"] = "[附件: selected-text.txt]"
-      pendingFileReferencePath = path
-      event["fileReference"] = ["name": "selected-text.txt", "mimeType": "text/plain", "path": path]
-    } else {
-      event["text"] = text
+    event["text"] = largeText ? "[附件: selected-text.txt]" : (text.isEmpty ? attachmentLabel : text)
+    if references.count == 1 && images.isEmpty {
+      // Legacy helpers retain the original single-text-reference contract.
+      event["fileReference"] = references[0]
+    } else if !references.isEmpty {
+      event["fileReferences"] = references
     }
     emit(event)
   }
@@ -210,10 +247,10 @@ final class ChatPanel: NSObject, NSWindowDelegate {
     assistantItemIDs.removeAll()
     pendingServiceText = ""
     pendingServiceRequestID = ""
-    if !pendingFileReferencePath.isEmpty {
-      try? FileManager.default.removeItem(atPath: pendingFileReferencePath)
-      pendingFileReferencePath = ""
-    }
+    clearPendingReferences()
+    lastSubmittedImages.removeAll()
+    content.reserveSubmittedImages(0)
+    failedImageDraft = false
     setState(.disconnected, message: "未连接")
   }
 
@@ -297,9 +334,15 @@ final class ChatPanel: NSObject, NSWindowDelegate {
       content.upsertAssistant(id: id, text: assistantItems[id] ?? "", metadata: assistantMetadataByID[id] ?? "", turnID: assistantTurnByID[id] ?? "")
       if state != .stopping { setState(.streaming, message: "正在回复") }
     case "turn.interrupted":
+      clearPendingReferences()
+      lastSubmittedImages.removeAll()
+      content.reserveSubmittedImages(0)
       setState(.idle, message: "已停止")
       submitPendingServiceTextIfReady()
     case "turn.completed":
+      clearPendingReferences()
+      lastSubmittedImages.removeAll()
+      content.reserveSubmittedImages(0)
       setState(.idle, message: "就绪")
       submitPendingServiceTextIfReady()
     case "turn.failed", "stream.error", "run.lost":
@@ -352,6 +395,15 @@ final class ChatPanel: NSObject, NSWindowDelegate {
     let message = (event["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Chat 连接失败"
     failedDraftText = lastSubmittedText
     if !failedDraftText.isEmpty { content.setComposerText(failedDraftText) }
+    if !lastSubmittedImages.isEmpty {
+      // The composer reserves capacity while a turn is in flight, so its
+      // failed images can be restored exactly once alongside newer drafts.
+      failedImageDraft = true
+      content.setComposerImages(lastSubmittedImages + content.currentImages())
+      lastSubmittedImages.removeAll()
+    }
+    content.reserveSubmittedImages(0)
+    clearPendingReferences()
     setState(.failed, message: message.isEmpty ? "Chat 连接失败" : message)
   }
 
@@ -410,12 +462,27 @@ final class ChatPanel: NSObject, NSWindowDelegate {
     text.count >= largePasteChars || text.utf8.count >= 48 * 1024
   }
 
-  private func persistLargeText(_ text: String) -> String? {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("aih-chat-\(UUID().uuidString).txt")
+  private func clearPendingReferences() {
+    for path in pendingFileReferencePaths { try? FileManager.default.removeItem(atPath: path) }
+    pendingFileReferencePaths.removeAll()
+  }
+
+  private func persistReference(_ data: Data, ext: String, image: Bool) -> String? {
+    let prefix = image ? "aih-chat-image-" : "aih-chat-"
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)\(UUID().uuidString).\(ext)")
+    let fd = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+      guard let path else { return -1 }
+      return Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    }
+    guard fd >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     do {
-      try Data(text.utf8).write(to: url, options: .atomic)
+      try handle.write(contentsOf: data)
+      try handle.close()
       return url.path
     } catch {
+      try? handle.close()
+      try? FileManager.default.removeItem(at: url)
       return nil
     }
   }

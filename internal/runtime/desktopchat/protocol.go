@@ -45,7 +45,7 @@ type message struct {
 	generation                                 int64
 	hasGeneration                              bool
 	target                                     map[string]any
-	reference                                  *fileReference
+	references                                 []*fileReference
 }
 type fileReference struct{ name, mime, path, text string }
 
@@ -127,15 +127,31 @@ func normalize(input map[string]any) (message, error) {
 			return m, failure("chat_command_generation_stale")
 		}
 		if m.typ == "chat.submit" {
-			if value, exists := input["fileReference"]; exists {
-				m.reference, err = normalizeReference(value)
-				if err != nil {
-					return m, err
+			if single, exists := input["fileReference"]; exists {
+				if _, batch := input["fileReferences"]; batch {
+					return m, failure("chat_file_reference_invalid")
+				}
+				ref, refErr := normalizeReference(single)
+				if refErr != nil {
+					return m, refErr
+				}
+				m.references = []*fileReference{ref}
+			} else if value, exists := input["fileReferences"]; exists {
+				refs, ok := value.([]any)
+				if !ok || len(refs) == 0 || len(refs) > chatruntime.MaxAttachmentFiles {
+					return m, failure("chat_file_reference_invalid")
+				}
+				for _, value := range refs {
+					ref, refErr := normalizeReference(value)
+					if refErr != nil {
+						return m, refErr
+					}
+					m.references = append(m.references, ref)
 				}
 			}
 			m.text = text(input["text"])
-			if m.text == "" && m.reference != nil {
-				m.text = "[附件: " + m.reference.name + "]"
+			if m.text == "" && len(m.references) != 0 {
+				m.text = "[附件: " + m.references[0].name + "]"
 			}
 			if m.text == "" {
 				return m, failure("chat_protocol_text_required")

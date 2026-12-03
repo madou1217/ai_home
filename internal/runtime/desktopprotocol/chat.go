@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"strings"
+
+	"github.com/madou1217/ai_home/contracts/chatattachments"
 )
 
 var ErrChatOversize = errors.New("chat_event_too_large")
@@ -135,6 +137,53 @@ func fileReference(input map[string]any) (map[string]any, error) {
 	}
 	return out, nil
 }
+func normalizeFileReferences(input, result map[string]any) error {
+	rawSingle, single := input["fileReference"]
+	rawBatch, batch := input["fileReferences"]
+	if single && batch {
+		return ErrInvalid
+	}
+	if single {
+		ref, ok := rawSingle.(map[string]any)
+		if !ok {
+			return ErrInvalid
+		}
+		raw, err := json.Marshal(ref)
+		if err != nil || len(raw) > 18<<10 {
+			return ErrInvalid
+		}
+		normalized, err := fileReference(ref)
+		if err != nil {
+			return err
+		}
+		result["fileReference"] = normalized
+	}
+	if batch {
+		refs, ok := rawBatch.([]any)
+		if !ok || len(refs) == 0 || len(refs) > chatattachments.MaxFiles {
+			return ErrInvalid
+		}
+		out := make([]any, 0, len(refs))
+		for _, value := range refs {
+			ref, ok := value.(map[string]any)
+			if !ok {
+				return ErrInvalid
+			}
+			raw, err := json.Marshal(ref)
+			if err != nil || len(raw) > 18<<10 {
+				return ErrInvalid
+			}
+			normalized, err := fileReference(ref)
+			if err != nil {
+				return err
+			}
+			out = append(out, normalized)
+		}
+		result["fileReferences"] = out
+	}
+	return nil
+}
+
 func chatTarget(input map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	for _, key := range []string{"kind", "label", "origin", "serverId"} {

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api';
 import { DownloadOutlined, FileAddOutlined, FolderOpenOutlined, SaveOutlined } from '@ant-design/icons';
-import { Segmented, Space, message } from 'antd';
+import { Button, Segmented, Space, message } from 'antd';
 import MessageMarkdown from '@/components/chat/MessageMarkdown';
 import MermaidBlock from '@/components/chat/MermaidBlock';
 import PageHeaderActions from '@/components/ui/PageHeaderActions';
+import { fsAPI, parseFileRequestError } from '@/services/api';
+import type { FileRequestError, FileTrustScope } from '@/services/api';
 import styles from './MarkdownEditorPanel.module.css';
 
 loader.config({ monaco });
@@ -34,6 +36,17 @@ interface DraftRecord {
 
 const STORAGE_KEY = 'aih.markdown-editor.draft.v1';
 const DEFAULT_FILE_NAME = 'untitled.md';
+
+function fileNameFromPath(filePath: string): string {
+  return filePath.trim().split(/[\\/]/).pop() || DEFAULT_FILE_NAME;
+}
+
+function projectPathFromFilePath(filePath: string): string | undefined {
+  const normalized = filePath.trim().replace(/\\/g, '/');
+  if (!normalized.startsWith('/') && !/^[A-Za-z]:\//.test(normalized)) return undefined;
+  const separator = normalized.lastIndexOf('/');
+  return separator > 0 ? normalized.slice(0, separator) : undefined;
+}
 
 function readDraft(): DraftRecord {
   if (typeof window === 'undefined') {
@@ -324,6 +337,10 @@ export default function MarkdownEditorPanel() {
   const [dirty, setDirty] = useState(false);
   const [mode, setMode] = useState<EditorMode>('split');
   const [cursorLine, setCursorLine] = useState(1);
+  const [pathInput, setPathInput] = useState('');
+  const [pathLoading, setPathLoading] = useState(false);
+  const [pathError, setPathError] = useState<FileRequestError | null>(null);
+  const [pathTrusting, setPathTrusting] = useState<FileTrustScope | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveRef = useRef<() => void>(() => {});
 
@@ -370,6 +387,46 @@ export default function MarkdownEditorPanel() {
     };
     reader.onerror = () => message.error('文件读取失败');
     reader.readAsText(file);
+  };
+
+  const openPath = async () => {
+    const target = pathInput.trim();
+    if (!target) {
+      message.warning('请先粘贴文件绝对路径');
+      return;
+    }
+    setPathLoading(true);
+    setPathError(null);
+    try {
+      const result = await fsAPI.read(target, projectPathFromFilePath(target));
+      setContent(result.content);
+      setFileName(fileNameFromPath(result.path || target));
+      setPathInput(result.path || target);
+      setDirty(true);
+      message.success(`已打开 ${fileNameFromPath(result.path || target)}`, 1);
+    } catch (error) {
+      const parsed = parseFileRequestError(error);
+      setPathError(parsed);
+      if (!parsed.authorization?.required) message.error(parsed.message);
+    } finally {
+      setPathLoading(false);
+    }
+  };
+
+  const trustAndOpenPath = async (scope: FileTrustScope) => {
+    const target = pathInput.trim();
+    if (!target) return;
+    setPathTrusting(scope);
+    try {
+      await fsAPI.trust(target, scope);
+      await openPath();
+    } catch (error) {
+      const parsed = parseFileRequestError(error);
+      setPathError(parsed);
+      message.error(parsed.message);
+    } finally {
+      setPathTrusting(null);
+    }
   };
 
   const exportFile = () => {
@@ -432,6 +489,40 @@ export default function MarkdownEditorPanel() {
         <span className={styles.modeText}><ModeLabel mode={mode} /></span>
       </div>
 
+      <div className={styles.pathBar}>
+        <label className={styles.pathField}>
+          <span className="hud-label">路径</span>
+          <input
+            value={pathInput}
+            onChange={(event) => { setPathInput(event.target.value); setPathError(null); }}
+            onKeyDown={(event) => { if (event.key === 'Enter') void openPath(); }}
+            placeholder="粘贴绝对路径，回车打开"
+            spellCheck={false}
+            aria-label="Markdown 文件绝对路径"
+          />
+        </label>
+        <Button size="small" type="primary" loading={pathLoading} onClick={() => void openPath()}>
+          打开路径
+        </Button>
+      </div>
+
+      {pathError ? (
+        <div className={styles.pathError} role="status">
+          <span>{pathError.message}</span>
+          {pathError.authorization?.candidates.map((candidate) => (
+            <Button
+              key={candidate.scope}
+              size="small"
+              loading={pathTrusting === candidate.scope}
+              disabled={pathTrusting !== null && pathTrusting !== candidate.scope}
+              onClick={() => void trustAndOpenPath(candidate.scope)}
+            >
+              {candidate.label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
       <div className={workspaceClass}>
         {mode === 'preview' ? (
           <div className={`${styles.surface} ${styles.previewSurface}`}>
@@ -484,7 +575,7 @@ export default function MarkdownEditorPanel() {
       </div>
 
       <div className={styles.footerNote}>
-        <span>预览编辑会保留标题、列表、引用、强调、链接和表格结构。代码与 Mermaid 块使用可编辑源码槽。</span>
+        <span>可直接粘贴绝对路径打开文件。预览编辑会保留标题、列表、引用、强调、链接和表格结构。</span>
         <span>{content.split(/\r?\n/).length} 行 · {new TextEncoder().encode(content).length} B</span>
       </div>
 

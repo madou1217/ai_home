@@ -2,6 +2,7 @@ import { clipboardAPI, extractClipboardErrorMessage } from '@/features/clipboard
 import { loadTranslationBootstrap, resolveTranslationRoutesForRequest } from '@/features/translation/translation-settings-store';
 import { buildLanguageOptions, exceedsInputLimit, resolveTranslationSelection } from '@/features/translation/translation-utils';
 import { translationAPI } from '@/services/api';
+import type { TranslationRoutePreference } from '@/types';
 import { buildAppHref } from '@/services/app-navigation';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { markdownAttachment, markdownFileLinks } from './markdown-insert';
@@ -51,18 +52,26 @@ const markdownToolServices: MarkdownToolServices = {
   listClips: clipboardAPI.listItems,
   readClip,
   async translationOptions(signal) {
-    const { settings, languages } = await loadTranslationBootstrap();
+    const { settings, languages, models } = await loadTranslationBootstrap();
     signal.throwIfAborted();
-    return { target: settings.target, languages: buildLanguageOptions(languages, { includeAuto: false }) };
+    return {
+      target: settings.target,
+      languages: buildLanguageOptions(languages, { includeAuto: false }),
+      models: models.map(({ id, provider }) => ({ id, provider }))
+    };
   },
-  async translate(text, target, signal, onProgress) {
+  async translate(text, target, signal, onProgress, model) {
     if (exceedsInputLimit(text)) throw new Error('一次最多翻译 40,000 个字符，请缩短选区');
     const { settings, models, autoModel, autoProvider, defaultModel, defaultProvider } = await loadTranslationBootstrap();
     signal.throwIfAborted();
     const selection = resolveTranslationSelection(settings, models, {
       model: defaultModel || autoModel, provider: defaultProvider || autoProvider
     });
-    const routes = resolveTranslationRoutesForRequest(settings.routes, {
+    const routes: TranslationRoutePreference[] = model ? [{
+      id: `aih-gateway:${model.id}:${model.provider}`,
+      provider: 'aih-gateway', model: model.id, modelProvider: model.provider,
+      enabled: true, priority: 0, operations: ['selection']
+    }] : resolveTranslationRoutesForRequest(settings.routes, {
       configuredModel: settings.model, configuredProvider: settings.provider, fallback: selection.fallback
     });
     let partial = '';

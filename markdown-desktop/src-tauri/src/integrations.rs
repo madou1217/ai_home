@@ -239,7 +239,23 @@ pub async fn translation_options(window: WebviewWindow) -> Result<Value, String>
         .iter()
         .map(|lang| json!({"value":lang["code"],"label":lang["label"]}))
         .collect::<Vec<_>>();
-    Ok(json!({"target":settings["settings"]["target"],"languages":choices}))
+    // Keep the saved translation route usable if model discovery is unavailable.
+    let catalog = read_json(service.request(Method::GET, &format!("{TRANSLATION}/models")))
+        .await
+        .unwrap_or(Value::Null);
+    let models: Vec<_> = catalog["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| Some(json!({"id":m["id"].as_str()?, "provider":m["provider"].as_str()?})))
+        .collect();
+    Ok(json!({"target":settings["settings"]["target"],"languages":choices,"models":models}))
+}
+
+#[derive(Deserialize)]
+pub struct TranslationModel {
+    id: String,
+    provider: String,
 }
 
 #[tauri::command]
@@ -248,10 +264,18 @@ pub async fn translate_selection(
     text: String,
     target: String,
     progress: Channel<String>,
+    model: Option<TranslationModel>,
 ) -> Result<String, String> {
     let service = LocalService::new(&window)?;
-    let request=service.request(Method::POST,&format!("{TRANSLATION}/stream")).header("Accept","text/event-stream")
-        .json(&json!({"text":text,"source":"auto","target":target,"targetPolicy":"explicit","operation":"selection"}));
+    let mut body = json!({"text":text, "source":"auto", "target":target, "targetPolicy":"explicit", "operation":"selection"});
+    if let Some(model) = model {
+        body["routes"] = json!([{"provider":"aih-gateway", "modelProvider":model.provider,
+            "model":model.id, "enabled":true, "operations":["selection"]}]);
+    }
+    let request = service
+        .request(Method::POST, &format!("{TRANSLATION}/stream"))
+        .header("Accept", "text/event-stream")
+        .json(&body);
     let mut response = send(request).await?;
     let mut buffer = Vec::new();
     let mut start = 0;

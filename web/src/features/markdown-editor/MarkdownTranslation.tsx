@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MarkdownToolServices, TranslationOptions } from './markdown-insert-contract';
+import type { MarkdownToolServices, MarkdownTranslationModel, TranslationOptions } from './markdown-insert-contract';
 import styles from './MarkdownTools.module.css';
 
 export default function MarkdownTranslation({ services, selection, onInsert }: {
@@ -10,6 +10,8 @@ export default function MarkdownTranslation({ services, selection, onInsert }: {
   const [source, setSource] = useState(selection);
   const [target, setTarget] = useState('');
   const [languages, setLanguages] = useState<TranslationOptions['languages']>([]);
+  const [models, setModels] = useState<MarkdownTranslationModel[]>([]);
+  const [model, setModel] = useState<MarkdownTranslationModel>();
   const [preview, setPreview] = useState('');
   const [complete, setComplete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -22,6 +24,8 @@ export default function MarkdownTranslation({ services, selection, onInsert }: {
       const targetLanguage = options.target || options.languages[0]?.value;
       if (!targetLanguage) throw new Error('翻译服务未提供目标语言');
       setTarget(targetLanguage);
+      setModels(options.models || []);
+      setModel(undefined);
       setLanguages(options.languages.some((lang) => lang.value === targetLanguage) ? options.languages : [
         { value: targetLanguage, label: targetLanguage }, ...options.languages
       ]);
@@ -44,7 +48,7 @@ export default function MarkdownTranslation({ services, selection, onInsert }: {
     try {
       const result = await services.translate(source, target, controller.signal, (text) => {
         if (!controller.signal.aborted) setPreview(text);
-      });
+      }, model);
       if (controller.signal.aborted) return;
       if (!result.trim()) throw new Error('翻译服务返回了空译文');
       setPreview(result); setComplete(true);
@@ -61,8 +65,13 @@ export default function MarkdownTranslation({ services, selection, onInsert }: {
         {!target && <option value="">读取中…</option>}
         {languages.map((lang) => <option key={lang.value} value={lang.value}>{lang.label}</option>)}
       </select></label>
-      <button type="button" disabled={!source.trim() || !target || busy} onClick={() => void translate()}>{busy ? '翻译中…' : '翻译'}</button>
     </div>
+    <label>本次翻译模型 <select aria-label="本次翻译模型" style={{ maxWidth: '100%' }} value={model ? models.indexOf(model) : -1}
+      onChange={(event) => { clear(); setModel(models[Number(event.target.value)]); }}>
+      <option value={-1}>使用翻译设置</option>
+      {models.map((item, index) => <option key={JSON.stringify([item.provider, item.id])} value={index}>{item.id}{item.provider && ' · ' + item.provider}</option>)}
+    </select></label>
+    <button type="button" disabled={!source.trim() || !target || busy} onClick={() => void translate()}>{busy ? '翻译中…' : '翻译'}</button>
     {(preview || complete) && <label>译文预览<textarea readOnly value={preview} /></label>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <div className={styles.actions}><button type="button" disabled={!complete} onClick={() => onInsert(preview)}>插入译文</button></div>

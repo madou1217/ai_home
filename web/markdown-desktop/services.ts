@@ -35,14 +35,14 @@ export const services: MarkdownToolServices = {
     return item.kind === 'file' ? markdownFileLinks(content.split(/\r?\n/).filter(Boolean)) : content;
   },
   translationOptions: (signal) => call<TranslationOptions>('translation_options', {}, signal),
-  async translate(text, target, signal, onProgress) {
+  async translate(text, target, signal, onProgress, model) {
     if (!core) throw new Error('桌面服务未连接');
     const progress = new core.Channel<string>();
     let partial = '';
     progress.onmessage = (delta) => {
       if (!signal.aborted) { partial += delta; onProgress(partial); }
     };
-    return call<string>('translate_selection', { text, target, progress }, signal);
+    return call<string>('translate_selection', { text, target, progress, model: model || null }, signal);
   },
   openClipboard: () => call<void>('open_companion', { target: 'clipboard' })
 };

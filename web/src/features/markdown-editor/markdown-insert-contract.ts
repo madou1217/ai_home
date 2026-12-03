@@ -25,16 +25,22 @@ export interface MarkdownClipQuery {
   before?: number;
 }
 
+export interface MarkdownTranslationModel {
+  id: string;
+  provider: string;
+}
+
 export interface TranslationOptions {
   target: string;
   languages: { value: string; label: string }[];
+  models?: MarkdownTranslationModel[];
 }
 
 export interface MarkdownToolServices {
   listClips(query: MarkdownClipQuery, signal: AbortSignal): Promise<MarkdownClip[]>;
   readClip(item: MarkdownClip, signal: AbortSignal): Promise<string>;
   translationOptions(signal: AbortSignal): Promise<TranslationOptions>;
-  translate(text: string, target: string, signal: AbortSignal, onProgress: (text: string) => void): Promise<string>;
+  translate(text: string, target: string, signal: AbortSignal, onProgress: (text: string) => void, model?: MarkdownTranslationModel): Promise<string>;
   openClipboard(): void | Promise<void>;
   subscribeScope?(onChange: () => void): () => void;
 }

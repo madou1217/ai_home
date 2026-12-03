@@ -24,7 +24,8 @@ AIH 这部分功能解决三件事：
 - [普通用户使用指南](./user-guide.md)：按步骤连接 SSH、共享工作目录、检查状态和撤销授权。
 - [原始需求核对与完成情况](./requirements-audit-2026-12-03.md)：以最初目标为准，查看完成项和遗留项。
 - [98 项实施子项索引](./implementation-checklist.md)：保留全部历史编号，映射原始需求。
-- [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。\n- [双栈 Rendezvous 验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)：Mac mini M4 与 AWS Linux ARM64 的真实测试结果。
+- [12 月 3 日 P2P 实测记录](./2026-12-03-p2p-macbook-macmini-probe.md)：区分独立 UDP 直连和 AIH 原生 P2P。
+- [双栈 Rendezvous 验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)：Mac mini、实体 Ubuntu MacBook x86_64 与 AWS Linux ARM64 的真实测试结果。
 - [文档维护流程](./documentation-process.md)：以后每次开发、测试、合并必须怎样更新文档。
 
 ## 看图理解

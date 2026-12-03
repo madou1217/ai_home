@@ -1,116 +1,96 @@
-# 双栈 Rendezvous：构建与跨平台自动化验收
+# AIH 双栈 Rendezvous：构建、真机回归与剩余门禁
 
-**日期：2026-12-03 · 代码提交：`9635098353e829059777cd5d1c9f0d6b1009f1bd`**
+**日期：2026-12-03 · 基线 main：29ed2c79 · 工作分支：feat/networkfabric-dualstack-rendezvous-20261203-main-sync2**
 
 ## 结论
 
-双栈 Rendezvous 的代码已在 Mac mini M4 与 AWS Linux ARM64 两个平台完成构建/测试。Mac 端额外通过 race 检测和 `go vet`。
+双栈实现已在 Mac mini M4、实体 Ubuntu MacBook x86_64、AWS Ubuntu ARM64 完成分层验证：
 
-这证明协议编解码、IPv4/IPv6 socket、UDP 观测、同族配对和 Host 配置测试通过；**不代表 AIH 原生公网 IPv4 双物理机 P2P 已通过**。
+- Mac mini：networkfabric、aihserver、CLI、Race、Vet 通过。
+- 两台实体 Linux：最新 networkfabric 测试二进制实际执行通过。
+- Linux AMD64/ARM64：networkfabric 与 aihserver 测试二进制交叉构建、Vet 通过。
+- aihserver 测试包在 Linux 实体设备尚未执行；不能把交叉构建算作真机通过。
 
-公网 IPv6 双机直连为可选增强项，不是本项目闭环的前置条件。Ubuntu MacBook 当前只有 IPv6 link-local 地址、没有 IPv6 默认路由，因此没有进行公网 IPv6 双机测试。
+**AIH 原生公网双机 P2P 仍未闭环。** 独立 UDP 探针成功不等于 AIH Rendezvous/QUIC 成功；AWS 当前没有公网 Rendezvous 监听，安全组也没有被修改。
 
-## 最新主分支同步与 Fake-IP 防误路由回归（2026-12-03）
+## 实现范围
 
-当前双栈分支已合入最新 main（同步提交 `e582b936`），并增加提交 `e9e671e8455ebd414585463b95e0887a3bf3cffd`：
+- IPv4 保留 12-byte v1 地址帧；IPv6 使用版本化 v2 帧。
+- TCP/UDP Rendezvous 按地址族绑定；配对双方必须同族。
+- 保留节点/服务授权、同 socket UDP 打洞、QUIC TLS 身份验证和路径证据。
+- 对 198.18.0.0/15 代理 Fake-IP fail-closed；候选登记阶段提前拒绝并给出 fabric_rendezvous_proxy_fake_ip。
+- 不自动改代理、DNS、路由表或系统网络；不把 Fake-IP 转换成猜测的物理 IP。
 
-- 明确拒绝代理常用 Fake-IP 网段 `198.18.0.0/15`，返回 `fabric_rendezvous_proxy_fake_ip`，避免把 P2P UDP 发往代理虚拟地址。
-- `path-add-rendezvous` 在登记候选时即拒绝 Fake-IP，不再等到真正拨号才失败。
-- 不会自动修改代理、DNS、路由表或系统网络；用户仍需提供经验证的物理数值地址。IPv6 ULA 未被一概禁止，以保留受控 LAN/Overlay 用途。
+## 最新代码验证矩阵
 
-**Mac mini M4 · Darwin/arm64 · Go 1.27.3（最新代码）**
-
-- `go test -count=1 -timeout=5m ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih` — PASS
-- `go test -race -count=1 -timeout=10m ./internal/runtime/networkfabric ./internal/host/aihserver` — PASS
-- `go vet ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih` — PASS
-
-**Linux 目标交叉构建（最新代码）**
-
-- Linux AMD64：`networkfabric`、`aihserver` 测试二进制构建 — PASS；对应 `go vet` — PASS。
-- Linux ARM64：`networkfabric`、`aihserver` 测试二进制构建 — PASS；对应 `go vet` — PASS。
-- 交叉构建不等于在实体 Linux 设备运行。AWS ARM64 的实体执行记录属于主分支同步前的旧版本；最新版本的 AWS/Ubuntu 实体回归仍待执行。
-
-本轮 Fake-IP 回归日志（Mac mini 忽略目录 `.test-artifacts/p2p-dualstack-20261203-post-main-sync/`）：
-
-| 文件 | SHA-256 |
-|---|---|
-| `mac-tests-fakeip.log` | `5712948ba96f39b944fee818954f15ae2584d8c87477044c09ef71108bbf97fd` |
-| `mac-race-fakeip.log` | `0cbff020e248cd72495a407e40fe26a69b48bb12ea52c2a380367144d558540b` |
-| `mac-vet-fakeip.log` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `networkfabric-linux-amd64.test` | `aff3db50703a7a211d5857270426ed810eee3c0ef09045d35fba763cbeba9452` |
-| `aihserver-linux-amd64.test` | `7b22e96159536d0eb9dca1b1c8f6b3ee3603c414dcd0172eb5b0c870c999010d` |
-| `networkfabric-linux-arm64.test` | `c1b103a2c0b8b93ca2b9c79e10b0cbe44f5048e00516a5f3f218aa3295c773d5` |
-| `aihserver-linux-arm64.test` | `198e6c92a46b5efbc4b89fe26ade3761a254b14e669c10e741b9d73031cabb8d` |
-
-**物理 P2P 结论不变：** Mini↔Book 的独立 IPv4 UDP 探针已双向直达，各收到 241 个认证包；它不是 AIH Rendezvous/QUIC 产品链路。AWS 当前运行的 `aih-server` 未启用 P2P，管理服务只监听 loopback；本轮没有获准建立 AWS 公网协调监听，也没有更改安全组。故 AIH 原生双机 P2P 仍未通过。
-
-## 测试环境
-
-| 设备 | 系统/架构 | Go | 用途 |
+| 设备 | 系统/架构 | 实际执行 | 结果 |
 |---|---|---|---|
-| Mac mini M4 | Darwin / arm64 | go1.27.3 | 原生测试、race、vet、Linux ARM64 交叉编译 |
-| AWS EC2 | Linux 7.0.0-1018-aws / aarch64 | 运行交叉编译测试二进制 | Linux ARM64 原生执行 |
+| Mac mini M4 | macOS / arm64 | networkfabric、aihserver、cmd/aih、cmd/aih-server 测试 | PASS |
+| Mac mini M4 | macOS / arm64 | networkfabric + aihserver Race；相关包与两个 CLI Vet | PASS |
+| 实体 Ubuntu MacBook | Ubuntu 26.04.1 / x86_64 | networkfabric 测试二进制 | PASS |
+| AWS EC2 | Ubuntu 26.04.1 / arm64 | networkfabric 测试二进制 | PASS |
+| Linux AMD64 | 交叉目标 | networkfabric、aihserver 测试二进制构建与 Vet | PASS |
+| Linux ARM64 | 交叉目标 | networkfabric、aihserver 测试二进制构建与 Vet | PASS |
 
-## 实际执行结果
+Linux 真机执行使用 Mac mini 构建的对应架构测试二进制，通过现有 SSH 管理连接传输后在目标设备本机运行。AWS/Book 的 aihserver 测试二进制较大，本轮没有完成传输执行；其 Linux 结果只记交叉构建/Vet，不记真机 PASS。
 
-| 检查 | Mac mini M4 | AWS Linux ARM64 |
+## 网络环境事实
+
+| 设备 | IPv4 | IPv6 |
 |---|---|---|
-| `internal/runtime/networkfabric` | PASS | PASS |
-| `internal/host/aihserver` | PASS | PASS |
-| Race 检测（两个包） | PASS | 未执行 |
-| Go Vet（两个包） | PASS | 未执行 |
-| IPv4 / IPv6 TCP+UDP loopback listener | PASS | PASS |
-| IPv6 UDP token 观测 | PASS | PASS |
-| IPv6 v2 wire / legacy IPv4 兼容 | PASS | PASS |
-| 混合地址族配对拒绝 | PASS | PASS |
-| Host IPv6 bind 配置 / 异常地址拒绝 | PASS | PASS |
+| Mac mini | 192.168.31.8 | 有公网 IPv6；代理 utun 接口另有 198.18.0.1 Fake-IP |
+| Ubuntu MacBook | 192.168.3.8 | 只有 fe80:: link-local，无 IPv6 默认路由 |
+| AWS EC2 | 私网 172.31.36.89，实例有公网 IPv4 | 只有 link-local，无公网 IPv6 |
 
-AWS 测试使用 Mac mini 构建的 `linux/arm64` Go 测试二进制，经现有 SSH 管理通道传输后，在 AWS 主机本机执行；不是交叉编译后就算通过。测试结束后已删除 AWS 上的临时二进制。
+Mac mini 到 MacBook 的私网地址不在同一子网，直接 TCP 探测超时。公网 IPv6 双机直连由用户明确降为可选项，不阻塞闭环。
+
+## 公网协调器阻塞
+
+- AWS 当前 aih-server 的管理端口 9527/9528 只监听 127.0.0.1；没有 AIH 公网 Rendezvous TCP/UDP 监听。
+- AWS 实例角色没有 ec2:DescribeInstances 权限，无法读取安全组规则；没有更改安全组、系统防火墙或生产服务。
+- 此前临时公网监听探针被执行安全检查拒绝；没有绕过限制重试。
+- 下一步需要已有且获准的公网协调器，或明确授权临时协调器端口（建议 TCP+UDP 3478，并将来源限制为两台设备当前公网出口）。端口和来源范围确认前不启动公网监听。
+
+## 独立 UDP 探针（不是 AIH 原生 P2P）
+
+12 月 3 日 Mini↔Book 使用数值 IPv4 STUN 地址取得映射，再以同一 UDP socket 双向直连；两端各收到 241 个认证包。该结果只证明当时网络条件下的 IPv4 UDP 直连能力，不证明 AIH Rendezvous、QUIC、Relay 回退或 NAT 类型矩阵已通过。
 
 ## 可复现命令
 
-在仓库根目录执行：
-
-```bash
-go test -count=1 -timeout=5m ./internal/runtime/networkfabric ./internal/host/aihserver
+~~~bash
+go test -count=1 -timeout=5m ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih
+go test -count=1 -timeout=5m ./cmd/aih-server
 go test -race -count=1 -timeout=10m ./internal/runtime/networkfabric ./internal/host/aihserver
-go vet ./internal/runtime/networkfabric ./internal/host/aihserver
+go vet ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih ./cmd/aih-server
 
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go test -c -o /tmp/networkfabric-linux-arm64.test ./internal/runtime/networkfabric
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go test -c -o /tmp/aihserver-linux-arm64.test ./internal/host/aihserver
-```
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o /tmp/networkfabric-amd64.test ./internal/runtime/networkfabric
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o /tmp/aihserver-amd64.test ./internal/host/aihserver
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/networkfabric-arm64.test ./internal/runtime/networkfabric
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o /tmp/aihserver-arm64.test ./internal/host/aihserver
+~~~
 
-将两个测试二进制复制到 AWS Linux ARM64 后分别执行：
+## 证据日志与 SHA-256
 
-```bash
-/tmp/networkfabric-linux-arm64.test -test.count=1 -test.v
-/tmp/aihserver-linux-arm64.test -test.count=1 -test.v
-```
+Mac mini 本地忽略目录：.test-artifacts/p2p-pr19-current-main-20261203/
 
-## 日志留存
-
-Mac mini 本地忽略目录：
-
-`.test-artifacts/p2p-dualstack-20261203-post-rebase/`
-
-| 文件 | SHA-256 |
+| 证据 | SHA-256 |
 |---|---|
-| `mac-tests.log` | `ea8a062852c0824005b36ca176fd24f541f915d6de4a583e6d29b640eeb7e59f` |
-| `mac-race.log` | `04d4cce1452b980678c9eb0d2debe8178f2d34b80e651098a0d8d8f4b06833e6` |
-| `mac-vet.log` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `aws-networkfabric.log` | `a87ca88db21e84a7bfbdf1884b7caf74227dd83b6f9e337d237637cb995c178c` |
-| `aws-aihserver.log` | `5046101904f57cb8c294d4a37610f2f4559fd335a596375416494e90a544bfe8` |
+| mac-tests.log | b686082c4bb7ec32b948e40072b25d20db9942990d29fce6907c9c20f537c044 |
+| mac-race.log | 573cc3cb32a9ad4c84377ab46ffe9558c9e7bb584af58c5ae141d2fa2c8bf9e9 |
+| mac-vet.log | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| mac-aih-server-command-tests.log | 2e9e163254f4348286921477bf91091430ea1e3e2a84f895b40b5b62acba91f4 |
+| mac-aih-server-command-vet.log | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| book-amd64-tests.log | f3d117b8e785220ab06d232b8b148c4ef5f3b5a558e62d43a334a9148ecbc1e3 |
+| aws-arm64-tests.log | 547d10780301a096aad74ee3319a9c5cf173f8c15a1f257e021b2c683d1ac761 |
+| networkfabric-linux-amd64.test | aff3db50703a7a211d5857270426ed810eee3c0ef09045d35fba763cbeba9452 |
+| aihserver-linux-amd64.test | 7b22e96159536d0eb9dca1b1c8f6b3ee3603c414dcd0172eb5b0c870c999010d |
+| networkfabric-linux-arm64.test | c1b103a2c0b8b93ca2b9c79e10b0cbe44f5048e00516a5f3f218aa3295c773d5 |
+| aihserver-linux-arm64.test | 198e6c92a46b5efbc4b89fe26ade3761a254b14e669c10e741b9d73031cabb8d |
 
-日志不包含公网 IP、设备密钥或配对 token。AWS 临时测试文件已清理。
+## 尚未闭环
 
-## 尚未完成的验收
-
-1. Mac mini ↔ Ubuntu MacBook：AIH 原生 IPv4 Rendezvous + QUIC 身份握手 + 双向业务数据。
-2. 通过已授权、可用的协调器完成双物理设备验收；不能把 loopback 或 SSH TCP 隧道当成公网 UDP P2P。
-3. 不同 NAT / CGNAT / 对称 NAT / 双重 NAT 的可达性矩阵。
-4. 直连失败自动 Relay，网络恢复后重新尝试直连。
-5. P2P 物理链路的重连、长时间运行和路径证据。
-
-公网 IPv6 双机直连不列入上述阻塞项；本地 IPv6 实现与自动化测试继续保留。
+1. 获准的公网 Rendezvous 协调器和真实 Mini↔Book AIH IPv4 QUIC 身份握手/双向业务数据。
+2. CGNAT、对称 NAT、双重 NAT 与普通 NAT 可达性矩阵。
+3. 直连失败自动 Relay，网络恢复后重新尝试直连。
+4. 断线重连、地址变化、长时间运行和真实路径证据。
+5. 公网 IPv6 双机直连仅为可选增强，不阻塞上述 IPv4 主线。

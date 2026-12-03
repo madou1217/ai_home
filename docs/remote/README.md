@@ -15,7 +15,7 @@ AIH 这部分功能解决三件事：
 | 连接 Windows、Linux、Mac 或 WSL 主机 | SSH 开发机 | 已通过指定真机组合 |
 | 让 AWS 上的 Agent 操作 Mac 项目 | Remote Workspace | 核心链路已通过，完整产品验收未完成 |
 | 借用另一台机器的网络出口 | 代理借用 | 指定 SSH 拓扑已通过 |
-| 两台设备不经中继直接传数据 | P2P | 独立 IPv4 UDP 探针通过；AIH 原生公网 IPv4 双机 P2P 待验；公网 IPv6 双机直连为可选项 |
+| 两台设备不经中继直接传数据 | P2P | 独立 IPv4 UDP 探针通过；networkfabric 测试在 Mac mini、实体 Ubuntu MacBook 与 AWS Linux 通过；AIH 原生公网 IPv4 双机 P2P 待验；公网 IPv6 双机直连为可选项 |
 | 跨设备加密剪贴板 | Network Fabric / Clipboard | 三台物理设备的数据面已验；生产运维仍未闭环 |
 
 ## 快速开始

@@ -190,6 +190,10 @@ func newRouter(handlers serverHandlers) http.Handler {
 		mux.Handle(usagestatsapi.AgentRunsPath, handlers.usageAgentRuns)
 		mux.Handle("/v0/webui/management/usage/agent-runs", handlers.usageAgentRuns)
 	}
+	if handlers.usageNativeSessions != nil {
+		mux.Handle(usagestatsapi.NativeSessionsPath, handlers.usageNativeSessions)
+		mux.Handle("/v0/webui/management/usage/native-sessions", handlers.usageNativeSessions)
+	}
 	if handlers.usageImport != nil {
 		mux.Handle(usagestatsapi.ImportPath, handlers.usageImport)
 	}

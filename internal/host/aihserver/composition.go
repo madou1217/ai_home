@@ -191,10 +191,11 @@ type serverHandlers struct {
 	// usageBuckets 是按日/周聚合的 token 桶（额度统计页图表）。
 	usageBuckets http.Handler
 	// usageQuotaBuckets 是按额度档位聚合的 token 用量。
-	usageQuotaBuckets http.Handler
-	usageModels       http.Handler
-	usageSessions     http.Handler
-	usageAgentRuns    http.Handler
+	usageQuotaBuckets   http.Handler
+	usageModels         http.Handler
+	usageSessions       http.Handler
+	usageAgentRuns      http.Handler
+	usageNativeSessions http.Handler
 	// plugins 是插件发布投影的管理接口与推理入口的 gateway.request 闸门，见 plugin_runtime.go。
 	plugins pluginHandlers
 	// shutdown 是优雅退出端点；为空表示嵌入方没有提供退出回调，该端点不挂载。
@@ -437,6 +438,7 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		WebUIAccountsSource:        webuiAccountsSource,
 		Catalog:                    catalog,
 		Store:                      store,
+		NativeSessionUsage:         usageProjection,
 		AIHomeDir:                  options.AIHomeDir,
 		ProxyPool:                  options.ProxyPool,
 		NodeBaseURL:                options.NodeBaseURL,
@@ -559,9 +561,10 @@ func (loader modelSettingsLoader) Load(ctx context.Context) (modelcatalogsetting
 }
 
 type handlerDependencies struct {
-	Context context.Context
-	Catalog *providers.Catalog
-	Store   *sqliteaccount.Store
+	Context            context.Context
+	Catalog            *providers.Catalog
+	Store              *sqliteaccount.Store
+	NativeSessionUsage usagestatsapi.NativeSessionsSource
 	// AIHomeDir 供宿主事实读取（如 zcode 官方 harness）；不参与账号存储。
 	AIHomeDir string
 	// ProxyPool 是进程级上游代理池，WebUI 保存后热更新。
@@ -997,6 +1000,10 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		return serverHandlers{}, nil, fmt.Errorf("创建 Go 会话用量 Handler 失败: %w", err)
 	}
 	usageAgentRunsHandler, err := usagestatsapi.NewAgentRunsHandler(authorizer, store)
+	if err != nil {
+		return serverHandlers{}, nil, err
+	}
+	usageNativeSessionsHandler, err := usagestatsapi.NewNativeSessionsHandler(authorizer, dependencies.NativeSessionUsage)
 	if err != nil {
 		return serverHandlers{}, nil, err
 	}
@@ -1894,6 +1901,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		usageModels:           usageModelsHandler,
 		usageSessions:         usageSessionsHandler,
 		usageAgentRuns:        usageAgentRunsHandler,
+		usageNativeSessions:   usageNativeSessionsHandler,
 		usageImport:           usageImportHandler,
 		usageBuckets:          usageBucketsHandler,
 		usageQuotaBuckets:     usageQuotaBucketsHandler,

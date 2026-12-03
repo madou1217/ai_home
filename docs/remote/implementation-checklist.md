@@ -63,12 +63,12 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | D01 | R03 | Mac 权威端/AWS FUSE 非 mirror | 局部 | 实际读写、AGY访问 Mac-only marker；其他平台/大项目 |
-| D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；全平台语义矩阵 |
-| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端及 Mac-backed FUSE 真机；Windows 全量真机 |
+| D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；实体 Ubuntu MacBook x86_64 内核 FUSE 只读挂载与分段读取通过（fake Client）；全平台语义矩阵及真实 Connector FUSE 数据面待验 |
+| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | native watch、journal 实测；跨机 inotify/FSEvents/ReadDirectoryChangesW、溢出/rename顺序及重扫 |
 | D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | AWS→Mac 三次 open/close、过期拒绝、1056ms Close；PR #16 三类断线恢复回归通过；真实掉线中 close、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读cache、write descriptor恢复、namespace见证；PR #16 读句柄重绑及数据一致回归通过；掉电及任意并发写入一致性待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读cache、write descriptor恢复、namespace见证；PR #16 读句柄重绑及数据一致回归通过；实体 MacBook FUSE 内核只读挂载/读/EROFS 回归通过（fake Client）；掉电及任意并发写入一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |

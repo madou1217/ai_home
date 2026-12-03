@@ -275,7 +275,7 @@ func lsUsage(
 	switch {
 	case strings.EqualFold(account.Provider, "agy") && len(doc.Models) > 0:
 		// agy 上游按模型池统计额度，逐模型展示会把同一个池重复成十几条。
-		variants, label, remaining = lsAgyPoolUsage(account, remaining)
+		variants, label, remaining = lsAgyPoolUsage(account, doc, remaining)
 		if len(variants) == 0 {
 			// 旧版/异构快照解析失败时退回逐模型视图，不把整行额度吞掉。
 			variants, label, remaining = lsModelUsage(account, doc, remaining)
@@ -510,18 +510,13 @@ func lsModelUsage(
 //
 // agy 上游把模型分成 Gemini 与 Claude & GPT 两个池，每个池各有 5h 与 Weekly
 // 两个窗口；逐模型展示只会把同一个池的十几个模型重复成十几条互不相干的数字。
-// 池与窗口的归类复用额度统计的 BuildQuotaObservations，保证列表和统计同口径。
+// 池与窗口优先用展示文档的 quotaGroups（完整 5h + week），旧快照或摘要失败时
+// 回退到额度统计的 BuildQuotaObservations（逐模型只带当前生效窗口）。
 func lsAgyPoolUsage(
 	account accountlistread.Account,
+	doc lsUsageDocument,
 	fallback *float64,
 ) ([]string, string, *float64) {
-	if account.Snapshot == nil || len(account.Snapshot.Payload) == 0 {
-		return nil, "", fallback
-	}
-	observations := agyusage.BuildQuotaObservations(account.Snapshot.Payload, account.Snapshot.CapturedAtMS)
-	if len(observations) == 0 {
-		return nil, "", fallback
-	}
 	type pool struct {
 		key   string
 		label string
@@ -532,30 +527,63 @@ func lsAgyPoolUsage(
 	}
 	windows := make(map[string]map[string]float64, len(pools))
 	minValue := fallback
-	for _, observation := range observations {
-		poolKey := ""
-		switch {
-		case strings.HasPrefix(observation.QuotaKey, "rate_limit:gemini_"):
-			poolKey = "gemini"
-		case strings.HasPrefix(observation.QuotaKey, "rate_limit:claude_gpt_"):
-			poolKey = "claude_gpt"
-		default:
-			continue
-		}
-		if observation.RemainingPct == nil {
-			continue
-		}
-		windowKey := "5h"
-		if observation.WindowMinutes > 360 {
-			windowKey = "week"
+	merge := func(poolKey string, windowKey string, pct float64) {
+		if windowKey != "5h" && windowKey != "week" {
+			return
 		}
 		if windows[poolKey] == nil {
 			windows[poolKey] = make(map[string]float64, 2)
 		}
-		windows[poolKey][windowKey] = *observation.RemainingPct
-		if minValue == nil || *observation.RemainingPct < *minValue {
-			value := *observation.RemainingPct
+		windows[poolKey][windowKey] = pct
+		if minValue == nil || pct < *minValue {
+			value := pct
 			minValue = &value
+		}
+	}
+	// 展示文档里的 quotaGroups 是完整口径（5h + week）；旧快照没有这个字段，
+	// 下面是拿 fetchAvailableModels 的逐模型观测兜底。
+	for _, group := range doc.QuotaGroups {
+		poolKey := strings.ToLower(strings.TrimSpace(group.Key))
+		if poolKey != "gemini" && poolKey != "claude_gpt" {
+			continue
+		}
+		for _, bucket := range group.Buckets {
+			if bucket.RemainingPct == nil {
+				continue
+			}
+			windowKey := normalizeLSAgyWindow(bucket.Window)
+			if windowKey == "" {
+				continue
+			}
+			if existing, ok := windows[poolKey][windowKey]; ok && existing <= *bucket.RemainingPct {
+				continue
+			}
+			merge(poolKey, windowKey, *bucket.RemainingPct)
+		}
+	}
+	if account.Snapshot != nil && len(account.Snapshot.Payload) > 0 {
+		observations := agyusage.BuildQuotaObservations(account.Snapshot.Payload, account.Snapshot.CapturedAtMS)
+		for _, observation := range observations {
+			if observation.RemainingPct == nil {
+				continue
+			}
+			poolKey := ""
+			switch {
+			case strings.HasPrefix(observation.QuotaKey, "rate_limit:gemini_"):
+				poolKey = "gemini"
+			case strings.HasPrefix(observation.QuotaKey, "rate_limit:claude_gpt_"):
+				poolKey = "claude_gpt"
+			default:
+				continue
+			}
+			windowKey := "5h"
+			if observation.WindowMinutes > 360 {
+				windowKey = "week"
+			}
+			if _, exists := windows[poolKey][windowKey]; exists {
+				continue
+			}
+			merge(poolKey, windowKey, *observation.RemainingPct)
 		}
 	}
 	variants := make([]string, 0, len(pools))
@@ -581,6 +609,18 @@ func lsAgyPoolUsage(
 		return nil, "", fallback
 	}
 	return variants, strings.Join(variants, " / "), minValue
+}
+
+func normalizeLSAgyWindow(window string) string {
+	normalized := strings.ToLower(strings.TrimSpace(window))
+	switch {
+	case strings.Contains(normalized, "week"):
+		return "week"
+	case strings.Contains(normalized, "5"):
+		return "5h"
+	default:
+		return ""
+	}
 }
 
 func capLSVariants(values []string) []string {

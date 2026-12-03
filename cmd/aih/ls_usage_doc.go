@@ -9,10 +9,11 @@ import (
 
 // lsUsageDocument 是 account_usage_snapshots.payload_json 的最小展示投影。
 type lsUsageDocument struct {
-	Kind    string
-	Account lsUsageDocAccount
-	Entries []lsUsageDocEntry
-	Models  []lsUsageDocModel
+	Kind        string
+	Account     lsUsageDocAccount
+	Entries     []lsUsageDocEntry
+	Models      []lsUsageDocModel
+	QuotaGroups []lsUsageQuotaGroup
 }
 
 type lsUsageDocAccount struct {
@@ -41,6 +42,17 @@ type lsUsageDocModel struct {
 	ResetIn      string   `json:"resetIn"`
 }
 
+// lsUsageQuotaGroup 是 agy 展示文档里的模型池额度（5h + week）。
+type lsUsageQuotaGroup struct {
+	Key     string               `json:"key"`
+	Buckets []lsUsageQuotaBucket `json:"buckets"`
+}
+
+type lsUsageQuotaBucket struct {
+	Window       string   `json:"window"`
+	RemainingPct *float64 `json:"remainingPct"`
+}
+
 func parseLSUsageDocument(snapshot *accountlistread.UsageSnapshot) lsUsageDocument {
 	var document lsUsageDocument
 	if snapshot == nil || len(snapshot.Payload) == 0 {
@@ -54,8 +66,9 @@ func parseLSUsageDocument(snapshot *accountlistread.UsageSnapshot) lsUsageDocume
 			RateLimitTier string `json:"rateLimitTier"`
 			RateTierSnake string `json:"rate_limit_tier"`
 		} `json:"account"`
-		Entries []lsUsageDocEntry `json:"entries"`
-		Models  []lsUsageDocModel `json:"models"`
+		Entries     []lsUsageDocEntry   `json:"entries"`
+		Models      []lsUsageDocModel   `json:"models"`
+		QuotaGroups []lsUsageQuotaGroup `json:"quotaGroups"`
 	}
 	if err := json.Unmarshal(snapshot.Payload, &payload); err != nil {
 		return document
@@ -71,5 +84,6 @@ func parseLSUsageDocument(snapshot *accountlistread.UsageSnapshot) lsUsageDocume
 	}
 	document.Entries = payload.Entries
 	document.Models = payload.Models
+	document.QuotaGroups = payload.QuotaGroups
 	return document
 }

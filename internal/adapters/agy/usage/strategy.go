@@ -184,6 +184,10 @@ func (strategy *Strategy) FetchUsageWithDocument(
 	if !ok || len(models) == 0 {
 		return usagecore.Snapshot{}, nil, errors.Join(usageapp.ErrRefreshFailed, ErrInvalidResponse)
 	}
+	// 周额度不在 fetchAvailableModels 里：模型条目只带一个当前生效的窗口。
+	// retrieveUserQuotaSummary 才有「模型池 × 5h/Weekly」的完整四个桶；它失败时
+	// 不能让整次额度刷新失败，展示层会回退到逐模型的 5h 数据。
+	quotaGroups := strategy.fetchQuotaSummary(ctx, client, auth)
 	entries := make([]usagecore.EntryInput, 0, len(models))
 	for _, model := range models {
 		// 条目键统一小写：core 的标识符只接受小写，MatchesModelFamily 用 EqualFold 比较，
@@ -212,7 +216,7 @@ func (strategy *Strategy) FetchUsageWithDocument(
 	if err != nil {
 		return usagecore.Snapshot{}, nil, errors.Join(usageapp.ErrRefreshFailed, ErrInvalidResponse)
 	}
-	documentPayload, err := buildDocumentPayload(payload, models, auth.Email(), tier, project, capturedAt)
+	documentPayload, err := buildDocumentPayload(payload, models, quotaGroups, auth.Email(), tier, project, capturedAt)
 	if err != nil {
 		return usagecore.Snapshot{}, nil, errors.Join(usageapp.ErrRefreshFailed, ErrInvalidResponse)
 	}
@@ -234,6 +238,34 @@ func (strategy *Strategy) FetchUsageWithDocument(
 type loadProjectInfo struct {
 	Project string
 	Tier    string
+}
+
+// quotaSummaryGroup 是 retrieveUserQuotaSummary 的一个模型池分组。
+//
+// 上游把额度按「Gemini 模型池 / Claude 与 GPT 模型池」分组，每组各有
+// 5h 与 Weekly 两个桶；fetchAvailableModels 只带其中一个窗口，周额度必须
+// 从这个接口补。Key 归一成 gemini / claude_gpt，展示层不再解析上游文案。
+type quotaSummaryGroup struct {
+	Key         string
+	DisplayName string
+	Buckets     []quotaSummaryBucket
+}
+
+type quotaSummaryBucket struct {
+	BucketID     string
+	Window       string
+	RemainingPct *float64
+	ResetAtMS    int64
+}
+
+// quotaSummaryUserAgent 是上游区分「完整额度摘要」的开关：裸 antigravity UA
+// 只返回 Claude 组，带 CLI 标识的 UA 才返回 Gemini + Claude 两组。
+func quotaSummaryUserAgent() string {
+	version := clientversion.Detect()
+	if version == "" {
+		return ""
+	}
+	return "antigravity/cli/" + version + " (aidev_client; auth_method=consumer)"
 }
 
 // loadProject 读取 project 与套餐 tier；失败时返回空值（配额请求可继续）。
@@ -265,6 +297,136 @@ func (strategy *Strategy) loadProject(
 	}
 	_ = lastErr
 	return "", ""
+}
+
+// fetchQuotaSummary 读取模型池 × 5h/Weekly 的完整额度摘要。
+//
+// 请求体为空对象：带 project 时上游对本账号返回空 groups（实测 2026-12-03）。
+// 端点回退与额度采集一致（404/429/5xx 换下一个）；失败返回 nil，不阻断主流程。
+func (strategy *Strategy) fetchQuotaSummary(
+	ctx context.Context,
+	client HTTPClient,
+	auth *agy.OAuthAuth,
+) []quotaSummaryGroup {
+	userAgent := quotaSummaryUserAgent()
+	if userAgent == "" {
+		return nil
+	}
+	for _, baseURL := range strategy.endpoints() {
+		payload, err := strategy.postWithUserAgent(ctx, client, baseURL+":retrieveUserQuotaSummary", auth, map[string]any{}, userAgent)
+		if err == nil {
+			return parseQuotaSummary(payload)
+		}
+		if !shouldFallbackEndpoint(err) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// parseQuotaSummary 把上游 groups 归一成 gemini / claude_gpt 两个池。
+//
+// 同一池可能出现多个分组（例如付费 Pro 的 Argon 独立桶），按窗口取最低剩余；
+// disabled 的桶（如未开通 3p 的账号）不参与展示。
+func parseQuotaSummary(payload []byte) []quotaSummaryGroup {
+	var document struct {
+		Groups []struct {
+			DisplayName string `json:"displayName"`
+			Buckets     []struct {
+				BucketID          string   `json:"bucketId"`
+				Window            string   `json:"window"`
+				RemainingFraction *float64 `json:"remainingFraction"`
+				ResetTime         string   `json:"resetTime"`
+				Disabled          bool     `json:"disabled"`
+			} `json:"buckets"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(payload, &document); err != nil {
+		return nil
+	}
+	byKey := make(map[string]*quotaSummaryGroup, 2)
+	order := make([]string, 0, 2)
+	for _, raw := range document.Groups {
+		key := quotaSummaryGroupKey(raw.DisplayName)
+		if key == "" {
+			continue
+		}
+		group := byKey[key]
+		if group == nil {
+			group = &quotaSummaryGroup{Key: key, DisplayName: strings.TrimSpace(raw.DisplayName)}
+			byKey[key] = group
+			order = append(order, key)
+		}
+		for _, bucket := range raw.Buckets {
+			if bucket.Disabled || bucket.RemainingFraction == nil {
+				continue
+			}
+			window := quotaSummaryWindow(bucket.Window)
+			if window == "" {
+				continue
+			}
+			pct := math.Max(0, math.Min(100, *bucket.RemainingFraction*100))
+			resetAtMS := int64(0)
+			if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(bucket.ResetTime)); err == nil {
+				resetAtMS = parsed.UnixMilli()
+			}
+			merged := false
+			for index := range group.Buckets {
+				if group.Buckets[index].Window != window {
+					continue
+				}
+				merged = true
+				if pct < *group.Buckets[index].RemainingPct {
+					group.Buckets[index].RemainingPct = &pct
+				}
+				if resetAtMS > group.Buckets[index].ResetAtMS {
+					group.Buckets[index].ResetAtMS = resetAtMS
+				}
+				break
+			}
+			if !merged {
+				group.Buckets = append(group.Buckets, quotaSummaryBucket{
+					BucketID:     strings.TrimSpace(bucket.BucketID),
+					Window:       window,
+					RemainingPct: &pct,
+					ResetAtMS:    resetAtMS,
+				})
+			}
+		}
+	}
+	groups := make([]quotaSummaryGroup, 0, len(order))
+	for _, key := range order {
+		group := byKey[key]
+		if group == nil || len(group.Buckets) == 0 {
+			continue
+		}
+		groups = append(groups, *group)
+	}
+	return groups
+}
+
+func quotaSummaryGroupKey(displayName string) string {
+	normalized := strings.ToLower(strings.TrimSpace(displayName))
+	switch {
+	case strings.Contains(normalized, "gemini"):
+		return "gemini"
+	case strings.Contains(normalized, "claude"), strings.Contains(normalized, "gpt"):
+		return "claude_gpt"
+	default:
+		return ""
+	}
+}
+
+func quotaSummaryWindow(window string) string {
+	normalized := strings.ToLower(strings.TrimSpace(window))
+	switch {
+	case strings.Contains(normalized, "week"):
+		return "week"
+	case strings.Contains(normalized, "5"):
+		return "5h"
+	default:
+		return ""
+	}
 }
 
 // parseLoadResponse 复刻 Node applyProjectResponse + extractSubscriptionTier。
@@ -407,6 +569,27 @@ func (strategy *Strategy) post(
 	auth *agy.OAuthAuth,
 	body map[string]any,
 ) ([]byte, error) {
+	return strategy.postWithUserAgent(ctx, client, endpoint, auth, body, defaultUsageUserAgent())
+}
+
+// defaultUsageUserAgent 与 Node 的额度采集 UA 一致（antigravity/<version> darwin/arm64）。
+func defaultUsageUserAgent() string {
+	version := clientversion.Detect()
+	if version == "" {
+		return ""
+	}
+	return "antigravity/" + version + " darwin/arm64"
+}
+
+// postWithUserAgent 允许调用方覆盖 UA：额度摘要接口按 UA 决定是否返回 Gemini 分组。
+func (strategy *Strategy) postWithUserAgent(
+	ctx context.Context,
+	client HTTPClient,
+	endpoint string,
+	auth *agy.OAuthAuth,
+	body map[string]any,
+	userAgent string,
+) ([]byte, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, ErrInvalidResponse
@@ -421,9 +604,11 @@ func (strategy *Strategy) post(
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Accept-Encoding", "identity")
+	if userAgent != "" {
+		request.Header.Set("User-Agent", userAgent)
+	}
 	// 版本只能来自真实观测：拿不到就不下发客户端身份头。
 	if version := clientversion.Detect(); version != "" {
-		request.Header.Set("User-Agent", "antigravity/"+version+" darwin/arm64")
 		request.Header.Set("x-client-name", "antigravity")
 		request.Header.Set("x-client-version", version)
 	}
@@ -621,9 +806,41 @@ func parseQuotaResetTime(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// documentQuotaGroups 把解析后的分组写成展示文档字段。
+func documentQuotaGroups(groups []quotaSummaryGroup) []map[string]any {
+	out := make([]map[string]any, 0, len(groups))
+	for _, group := range groups {
+		buckets := make([]map[string]any, 0, len(group.Buckets))
+		for _, bucket := range group.Buckets {
+			if bucket.RemainingPct == nil {
+				continue
+			}
+			entry := map[string]any{
+				"bucketId":     bucket.BucketID,
+				"window":       bucket.Window,
+				"remainingPct": *bucket.RemainingPct,
+			}
+			if bucket.ResetAtMS > 0 {
+				entry["resetAtMs"] = bucket.ResetAtMS
+			}
+			buckets = append(buckets, entry)
+		}
+		if len(buckets) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{
+			"key":         group.Key,
+			"displayName": group.DisplayName,
+			"buckets":     buckets,
+		})
+	}
+	return out
+}
+
 func buildDocumentPayload(
 	payload []byte,
 	models []quotaModel,
+	quotaGroups []quotaSummaryGroup,
 	email string,
 	tier string,
 	project string,
@@ -657,6 +874,7 @@ func buildDocumentPayload(
 			"project":          strings.TrimSpace(project),
 		},
 		"models":               documentModels,
+		"quotaGroups":          documentQuotaGroups(quotaGroups),
 		"modelForwardingRules": forwardingRules(payload),
 	}
 	encoded, err := json.Marshal(document)

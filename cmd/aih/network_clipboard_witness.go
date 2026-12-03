@@ -23,6 +23,17 @@ func runClipboardWitness(ctx context.Context, args []string, r commandRuntime) e
 		return e
 	}
 	root := filepath.Join(home, "network-fabric")
+	if args[0] == "witness-recovery-inspect" {
+		required, found := r.lookupEnv("AIH_NETWORK_WITNESS_DIR")
+		if !found || !filepath.IsAbs(required) {
+			return wire.ErrBackupWitness
+		}
+		report, e := ni.InspectBackupRecovery(ctx, root, required)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(report)
+	}
 	var status wire.BackupWitnessStatus
 	if init {
 		status, e = ni.EnrollBackupWitness(ctx, root, args[1], args[2])

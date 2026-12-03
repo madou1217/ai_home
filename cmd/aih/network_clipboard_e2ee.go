@@ -56,6 +56,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   capacity-status
   witness-init <absolute-independent-private-directory> <trusted-sha256>
   witness-status
+  witness-recovery-inspect  (offline running witness comparison; never approves startup)
   backup-checkpoint  (offline exact DB fingerprint; retain externally)
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
@@ -96,7 +97,7 @@ Resident roles emit local certificate status; a changed CA requires explicit res
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
-	if args[0] == "witness-init" || args[0] == "witness-status" {
+	if args[0] == "witness-init" || args[0] == "witness-status" || args[0] == "witness-recovery-inspect" {
 		return runClipboardWitness(ctx, args, r)
 	}
 	if args[0] == "backup-checkpoint" || args[0] == "backup-verify" {

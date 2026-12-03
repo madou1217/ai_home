@@ -703,3 +703,11 @@ Mac连接恢复后核实上一轮增强未落盘，补齐强制配置及服务�
 最终源码修订在隔离worktree实际构建、Go Vet通过；Mac ARM64、AWS Linux ARM64、Windows AMD64原生adapter/runtime各19核心PASS（Windows另2制品/退出核验不计）；Mac完整CLI/server13 PASS；真实合成SQLite故障8 PASS：损坏合成私钥触发普通CLI、E2EE CLI、Server Manager初始化失败各验证未变/部分迁移两种路径，另用缺失Web UI目录触发Manager成功后Server装配失败两种路径；未变均clean/revision3，改变均running/revision2且未批准新指纹。既有备份9、回执容量52、resident审批49全量CLI回归，共188核心检查，不重复累计早期版本。AWS与Windows制品SHA、真实原生退出及隔离目录清理确认。最终独立GPT源审查（AIH Codex #41 / gpt-6.2-sol / high / fast请求）明确PASS，REVIEW_EXIT=0；仅覆盖协作式独立见证启动门禁，不是全链路生产审查。验收制品来自49921312b加本轮4文件修订；随后集成到8c3f8ceb0，C03相关路径无并行变更。证据.test-artifacts/c03-witness-20261203/final/manager-fix/（review-input.txt、review-final.log、scoped-reviewed.patch、artifact-sha256.txt、mac-live.log、aws-live.log、windows-live.log、product-live.log、manager-native.log、composition-native.log、regression-*.log）。
 
 本启动门禁修订工程验收闭环；更强独立见证、异常后经审核恢复、共同回退/恶意同用户写入/断电保证、长期metadata归档、headless、证书运维、宿主开机恢复及生产迁移发布仍开放。未更改生产数据库、配置、服务或真实剪贴板。
+
+## 2026-12-03：C03 offline recovery inspection — scoped diagnostic closure
+
+新增 `witness-recovery-inspect`，要求独立保留的 AIH_NETWORK_WITNESS_DIR 与既有policy匹配、已有running见证、安装与见证双重排他租约。复用offline exact checkpoint，在两租约内计算受保护数据库的精确指纹并复核policy/见证；不调用Store.Open、不修改受保护数据库、无见证状态迁移。只报告revision字符串、state、matchesLastAdmitted、freshnessProven=false、startupBlocked=true；所有底层异常在释放租约后归一为固定错误或标准取消/超时错误，不返回部分报告、指纹或SQL字段值。匹配旧指纹不是新鲜度证明，实际崩溃后新信任写入再回退到旧镜像仍保持running，拒绝正常启动。未引入人工或自动解锁路径。
+
+隔离worktree基线ad0b47301bd600c16a8cf0667799f4e3866e8eeb加本轮源码，Mac CLI Build/Vet通过；Mac ARM64、AWS Linux ARM64、Windows AMD64原生adapter/runtime各14核心PASS（Windows另2制品/exit检查不计），覆盖未登记/clean/活动owner拒绝、真实信任写入后独立子进程异常退出、当前镜像不匹配、回退后匹配却仍阻止启动、独立路径/取消/sidecar/缺失policy拒绝、两数据库字节不变。Mac完整CLI13 PASS，包括真实probe-listen异常终止、固定五字段输出、错误路径/无配置/多参数/启动拒绝、合成损坏见证revision含digest时stderr不泄露且镜像不变。最终55核心检查，不累加中间版本。AWS固定host-key SSH及Windows managed SSH原子上传均验证最终SHA、原生退出及临时目录清理。Linux/Windows为原生runtime专项，非本轮新增完整产品CLI验收。
+
+AIH Codex #41 / gpt-6.2-sol / high / fast请求独立源码审查三轮：前两轮BLOCK分别为输出完整指纹、异常错误可能泄露字段值；修复后明确PASS、REVIEW_EXIT=0。审查输入与集成前源码逐字核验一致。本轮集成到daefb29bcfdd1080504bf743e073b60553e59bf7，C03相关路径无并行改动。证据 .test-artifacts/c03-recovery-inspect-20261203/final/redacted/（review-input.txt、review.log、artifact-sha256.txt、recovery-live.go、cli-live.py、mac-live.log、aws-live.log、windows-live.log、cli-live.log）。仅离线核查子阶段工程验收闭环；真正异常恢复与解除门禁仍需独立新鲜度证据、经审核流程及全链路验收；未改变生产数据、配置、服务或真实剪贴板。

@@ -136,3 +136,23 @@ aih network clipboard-e2ee witness-status
 | disabled / 查询失败 | 未登记或保护不可用；不要启动受保护安装 |
 
 正常退出后会更新见证；旧数据库或缺失见证会拒绝启动。若初始化失败，仅在数据库字节完全未变时恢复 clean；如已发生部分迁移，保持 running，停止并联系管理员。**不要删除保护目录或重新登记来绕过拒绝。** 这是实验性的拒绝门禁，不是崩溃自动恢复；同时回退见证和启动配置、恶意本机写入、断电持久化等仍不在已验收范围。见证状态本身也不是数据库完整性检查。
+
+### 7. 异常退出后的离线核查（不解锁）
+
+先停止所有 Fabric 进程，确认独立保存的 `AIH_NETWORK_WITNESS_DIR` 仍指向原见证目录。若状态为 `running`，执行：
+
+```text
+aih network clipboard-e2ee witness-recovery-inspect
+```
+
+成功示例（revision 仅为示意）：
+
+```json
+{"revision":"4","state":"running","matchesLastAdmitted":true,"freshnessProven":false,"startupBlocked":true}
+```
+
+- `matchesLastAdmitted: true`：当前数据库精确匹配最后一次获准启动的指纹，但可能已回退并丢失异常退出前的新数据。
+- `matchesLastAdmitted: false`：当前数据与该指纹不同；不能据此认定数据更新或损坏。
+- 两种情况都不能证明新鲜度，也不会解除门禁。命令失败时没有 JSON 核查结果；保持停机并联系管理员。
+
+命令只在持有安装与见证排他租约时核查，不打开、修改或恢复受保护数据库，不更新见证，不输出两份指纹。不要删除 SQLite 日志、修改见证或重新登记来绕过限制。真正恢复仍需要独立可信的新鲜度证据及经审核的恢复流程。

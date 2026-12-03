@@ -1,29 +1,20 @@
 package providercli
 
-import (
-	"context"
-	"os"
-	"runtime"
-	"strings"
+import "strings"
 
-	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
-	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
-)
-
-// shouldBridgeAGYClipboard uses the real parent environment to distinguish a
-// local macOS session from a real SSH session. The child may have different
-// environment markers. Never change authentication or remote-session settings.
-func shouldBridgeAGYClipboard(providerID string, childEnv []string) bool {
-	if runtime.GOOS != "darwin" || providerID != "agy" {
-		return false
+// agyClipboardDecision preserves the verified Phase 1 condition. The actual
+// host environment is deliberately distinct from the account projection.
+func agyClipboardDecision(facts attachmentInputFacts) (attachmentInputMode, string) {
+	if facts.platform != "darwin" {
+		return attachmentInputPassthrough, "platform_not_verified"
 	}
-	for _, key := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
-		if strings.TrimSpace(os.Getenv(key)) != "" {
-			return false
-		}
+	if facts.hostSSH {
+		return attachmentInputPassthrough, "remote_clipboard_transport_required"
 	}
-	value, _ := environmentValue(childEnv, "SSH_CONNECTION")
-	return strings.TrimSpace(value) != ""
+	if !facts.childSSH {
+		return attachmentInputPassthrough, "native_clipboard_preferred"
+	}
+	return attachmentInputBridge, "projected_ssh_environment"
 }
 
 // agyImageInput implements the verified AGY native file-drop contract. Other
@@ -36,8 +27,4 @@ func (agyImageInput) EncodeImagePath(path string) ([]byte, bool) {
 		return nil, false
 	}
 	return []byte("\x1b[200~" + path + "\x1b[201~"), true
-}
-
-func newAGYClipboardInput(ctx context.Context) *attachmentruntime.InputBridge {
-	return attachmentruntime.NewInputBridge(ctx, clipboardio.NewSystem(), agyImageInput{}, "aih-agy-image-")
 }

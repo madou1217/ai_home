@@ -39,9 +39,9 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
-  rendezvous-serve <literal-ip:port> [--allow-non-loopback]
+  rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
   rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ipv4-or-ipv6>
-  path-add-rendezvous <path-id> <target-node> <coordinator-ip:port>
+  path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port>
   probe-rendezvous <path-id> <coordinator-node> <local-ipv4-or-ipv6>
   quic-listen <literal-ip:port> [--allow-non-loopback]
   path-add-quic <path-id> <node-id> <literal-ip:port>

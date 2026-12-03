@@ -55,12 +55,12 @@ func ExactBackupCheckpoint(ctx context.Context, root string) (result wire.Backup
 // checkpointWithLease never releases the installation lease; the caller
 // must hold it until any associated witness transition is durable.
 func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lease *os.File) (result wire.BackupCheckpoint, err error) {
-	return checkpointWithIdentityImage(ctx, root, info, lease, nil)
+	return checkpointWithImages(ctx, root, info, lease, nil, nil)
 }
 
-// A live Store supplies its already-open read-only identity descriptor.
-// The mailbox has no SQLite connections in runtime witness mode.
-func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileInfo, lease, identity *os.File) (result wire.BackupCheckpoint, err error) {
+// A live Store supplies pinned image descriptors for every open database.
+// Never open and close another descriptor on a live SQLite inode.
+func checkpointWithImages(ctx context.Context, root string, info os.FileInfo, lease, identity, mailbox *os.File) (result wire.BackupCheckpoint, err error) {
 	defer func() {
 		if err != nil {
 			result = wire.BackupCheckpoint{}
@@ -73,6 +73,7 @@ func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileI
 	if e = backupPrivateHandle(lease, true); e != nil {
 		return result, e
 	}
+	handles := []*os.File{identity, mailbox}
 	paths := []backupFile{{path: filepath.Join(root, "identity.db")}, {path: filepath.Join(root, "clipboard-mailbox.db")}}
 	for i := range paths {
 		f := &paths[i]
@@ -80,7 +81,7 @@ func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileI
 			return result, e
 		}
 		f.info, e = os.Lstat(f.path)
-		if i == 1 && errors.Is(e, os.ErrNotExist) {
+		if i == 1 && errors.Is(e, os.ErrNotExist) && handles[i] == nil {
 			f.info = nil
 			continue
 		}
@@ -108,8 +109,8 @@ func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileI
 		var size [8]byte
 		binary.BigEndian.PutUint64(size[:], uint64(f.info.Size()))
 		_, _ = h.Write(size[:])
-		if i == 0 && identity != nil {
-			e = hashBackupHandle(ctx, h, f, identity)
+		if handles[i] != nil {
+			e = hashBackupHandle(ctx, h, f, handles[i])
 		} else {
 			e = hashBackupFile(ctx, h, f)
 		}
@@ -140,8 +141,8 @@ func checkpointWithIdentityImage(ctx context.Context, root string, info os.FileI
 		if e = validatePrivate(f.path, current, false); e != nil {
 			return result, e
 		}
-		if i == 0 && identity != nil {
-			e = validateBackupHandle(f, identity)
+		if handles[i] != nil {
+			e = validateBackupHandle(f, handles[i])
 		} else {
 			e = checkBackupHandle(f)
 		}

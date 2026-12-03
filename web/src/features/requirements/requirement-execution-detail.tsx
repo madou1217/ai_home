@@ -36,7 +36,7 @@ const EVENT_LABEL: Record<string, string> = {
   'plan.updated': '执行计划更新', 'step.progress': '步骤进展',
   'stage.queued': '阶段进入队列', 'stage.started': '阶段开始', 'stage.completed': '阶段完成',
   'stage.paused': '阶段暂停', 'stage.resumed': '阶段继续', 'stage.cancelled': '阶段取消',
-  'stage.blocked': '阶段受阻', 'stage.failed': '阶段失败', 'stage.replanned': '已重新规划',
+  'stage.retry-review': '重新审核同一候选', 'stage.blocked': '阶段受阻', 'stage.failed': '阶段失败', 'stage.replanned': '已重新规划',
   'stage.observed': '原生模型观测', 'stage.resolved': '阶段配置已解析'
 };
 

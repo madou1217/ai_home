@@ -171,18 +171,18 @@ aih network clipboard-e2ee witness-recover-admission 2
 
 该能力仅证明新版的一个已完成见证事务、尚未允许任何受保护写入的边界，不证明运行期崩溃的新鲜度。共同回退、恶意同用户写入、整机断电及见证日志恢复均不在范围内。
 
-### 9. 实验性设备 CLI 运行期恢复
+### 9. 实验性设备及前台 Relay CLI 运行期恢复
 
-仅在独立见证已经登记且需要实验验证时，为支持的设备 CLI 显式设置：
+仅在独立见证已经登记且需要实验验证时，为支持的设备或前台 Relay CLI 显式设置：
 
 ```bash
 export AIH_NETWORK_WITNESS_DIR="/独立见证绝对路径"
 export AIH_NETWORK_RUNTIME_WITNESS=1
 ```
 
-Windows PowerShell 对应设置为 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。无效开关值拒绝，不能静默降级。本阶段不支持 relay mailbox 打开或 aih-server 的运行期见证模式，显式拒绝这些组合；旧模式仍支持其原有功能。
+Windows PowerShell 对应设置为 `$env:AIH_NETWORK_WITNESS_DIR = 'C:\独立见证目录'` 和 `$env:AIH_NETWORK_RUNTIME_WITNESS = '1'`。无效开关值拒绝，不能静默降级。目前支持设备及前台 Relay CLI（含 relay-tailnet 和相应 resident 入口）；aih-server 仍明确拒绝运行期见证模式。旧模式仍支持其原有功能。
 
-设备 Manager 初始化成功后才激活运行期检查点。每次可能写入的 identity 事务执行前，先独立持久撤销旧检查点；事务确认提交或确认回滚后，在同一写入栅栏内重新计算精确镜像并发布新检查点。中途错误或不确定事务结果保持阻断；不是定时备份。
+设备 Manager 初始化成功后才激活运行期检查点；Relay 还须完成 mailbox schema 和 owner 校验事务。每次可能写入的 identity 或 mailbox 事务执行前，先独立持久撤销旧检查点；事务确认提交或确认回滚后，在同一写入栅栏内重新计算精确镜像并发布新检查点。中途错误或不确定事务结果保持阻断；不是定时备份。
 
 ```text
 上一份有效见证 → 持久撤销 → 数据库事务 → 持久发布最新见证
@@ -198,3 +198,15 @@ aih network clipboard-e2ee witness-recover-runtime 4
 只有当前精确镜像匹配同一 running revision 的最新完整独立检查点、没有相关 SQLite 日志、两个租约均已获得时，才会原子消费检查点并返回新的 revision 和 clean。更早的同会话镜像也拒绝；成功不修改受保护数据库，下一次启动仍完整核验。普通核查仍不证明新鲜度。若命令失败，保持停机并核对状态，不手工删除日志、重建见证或重试未知写入结果。
 
 启动迁移及尚未激活的离线维护没有运行期恢复保证。该机制依赖协作者遵循租约、独立保存且未回退的见证及配置、SQLite DELETE/FULL；不承诺共同回退、恶意同用户写入、主机掉电、外部网络效果 exactly-once 或完整灾难恢复。每次写入需要对镜像进行哈希并更新独立 SQLite，可能带来明显额外延迟；没有生产性能或发布批准。
+
+#### Relay 双库共享检查点
+
+前台 Relay 使用同一独立见证与同一写入栅栏保护 identity.db 和 clipboard-mailbox.db。首次 mailbox 创建必须在运行期见证激活前完成；未初始化或 owner 错误时不发布检查点。已有运行期见证激活后不允许再打开新的 mailbox。查询使用专用只读连接；关闭时等待两库事务和查询结束，再关闭全部 SQLite 句柄并重新核验精确镜像。
+
+```text
+identity 写入 ─┐
+               ├─ 共享栅栏 ─ 撤销旧证明 ─ 事务 ─ 两库指纹 ─ 发布新证明
+mailbox 写入 ──┘
+```
+
+异常后的恢复命令与上一节相同。只有最新的一对完整数据库镜像才能恢复，单独回退任意一库、混用不同提交的镜像，或同时恢复到同一运行会话内较早的一对完整镜像均会被拒绝。不要通过删除 mailbox 或 SQLite 日志绕过保护。跨库见证证明已完成的单库事务及其联合镜像，不提供跨库业务事务原子性，也不保证网络请求 exactly-once。仍需生产容量与性能验收；本功能默认关闭。

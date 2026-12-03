@@ -162,7 +162,18 @@ func (s *Service) ControlStage(ctx context.Context, id, runID, action string, in
 		old := *r
 		previousUpdate := item.UpdatedAt
 		s.submitMu.Unlock()
-		if err = s.stageRuntime.VerifyStageStopped(ctx, old); err != nil {
+		if action == "retry-review" {
+			verifier, ok := s.stageRuntime.(interface {
+				VerifyReviewRetry(context.Context, string, StageRun) error
+			})
+			if !ok {
+				return item, old, fmt.Errorf("%w: 执行器无法核实原审核轮次", ErrConflict)
+			}
+			err = verifier.VerifyReviewRetry(ctx, item.ID, old)
+		} else {
+			err = s.stageRuntime.VerifyStageStopped(ctx, old)
+		}
+		if err != nil {
 			return item, old, err
 		}
 		sha, parent, be := old.continuationBoundary()
@@ -303,15 +314,26 @@ func validateStageRestart(item Requirement, run *StageRun, action string, in Sta
 		return nil
 	}
 
-	if in.ExpectedSnapshotSHA == "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil {
-		return fmt.Errorf("%w: 重试审核需指定原候选 SHA，不能变更执行指导、阶段配置或步骤", ErrInvalid)
+	if strings.TrimSpace(in.RequestID) == "" || in.ExpectedSnapshotSHA == "" || in.Instruction != "" || in.Workflow != nil || in.TargetStepIndex != nil {
+		return fmt.Errorf("%w: 重试审核需提供请求标识和原候选 SHA，且不得变更指导、配置或步骤", ErrInvalid)
 	}
-	if item.Workflow == nil || item.Status != StatusBlocked || run.Stage != "review" || (run.Status != "failed" && run.Status != "blocked") || run.ControlIntent != "" {
+	if item.Workflow == nil || item.Status != StatusBlocked || run.Stage != "review" || (run.Status != "failed" && run.Status != "blocked") || run.ControlIntent != "" || run.Verdict != "" {
 		return fmt.Errorf("%w: 仅可重试已受阻或失败的独立审核", ErrConflict)
 	}
 	snapshot := item.ReviewSnapshot
-	if snapshot == nil || snapshot.Revision != in.ExpectedRevision || snapshot.CommitSHA != in.ExpectedSnapshotSHA || run.CandidateSHA != snapshot.CommitSHA {
+	if snapshot == nil || snapshot.Revision != in.ExpectedRevision || snapshot.CommitSHA != in.ExpectedSnapshotSHA || run.CandidateSHA != snapshot.CommitSHA || run.BoundarySHA != snapshot.CommitSHA || snapshot.TreeSHA == "" {
 		return fmt.Errorf("%w: 固定审核候选或修订已变化", ErrConflict)
+	}
+	if run.SessionID == "" || run.TurnID == "" || run.NativeThreadID == "" {
+		return fmt.Errorf("%w: 缺少上次审核的会话、轮次或原生线程", ErrConflict)
+	}
+	requested, observed := run.Requested, run.Observed
+	if observed == nil || observed.EvidenceSource == "" || requested.Provider != "codex" || observed.Provider != requested.Provider ||
+		requested.AccountRef == "" || observed.AccountRef != requested.AccountRef || requested.Model == "" || observed.Model != requested.Model ||
+		requested.ReasoningEffort == "" || observed.ReasoningEffort != requested.ReasoningEffort ||
+		observed.ServiceTier == "" || (observed.ServiceTier != requested.ServiceTier && !(requested.ServiceTier == "fast" && observed.ServiceTier == "priority")) ||
+		observed.Sandbox != "readOnly" || observed.ApprovalPolicy != "never" || observed.NetworkAccess == nil || *observed.NetworkAccess {
+		return fmt.Errorf("%w: 上次审核的原生身份、模型或只读权限缺失或不匹配", ErrConflict)
 	}
 	return executionEvidence(item)
 }

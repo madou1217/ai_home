@@ -25,7 +25,7 @@ import (
 type Store struct {
 	root           string
 	witness        *witnessOwner
-	mailbox        *sql.DB
+	mailbox        *identityWriter
 	db             *identityWriter
 	readers        *sql.DB
 	lease          *os.File
@@ -341,6 +341,7 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 			cleanupOK = closeErr == nil
 			return nil, errors.Join(e, closeErr)
 		}
+		writer.conn = conn
 		writer.runtime = &runtimeWriter{conn: conn, image: image, witness: witness, lease: lease, root: root, gate: make(chan struct{}, 1)}
 	}
 	keep = true
@@ -414,12 +415,8 @@ func (s *Store) close(aborted bool) error {
 		w.readers.Lock()
 		defer w.readers.Unlock()
 	}
-	var e error
-	if s.mailbox != nil {
-		e = s.mailbox.Close()
-	}
-	e = errors.Join(e, s.readers.Close())
-	latest, writeCloseErr := s.db.close()
+	e := s.readers.Close()
+	latest, writeCloseErr := s.db.close(s.mailbox)
 	e = errors.Join(e, writeCloseErr)
 	if s.witness != nil {
 		if e == nil {

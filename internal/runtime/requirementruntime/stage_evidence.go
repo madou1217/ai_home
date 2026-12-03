@@ -481,6 +481,19 @@ func (d *WorkDispatcher) StopStage(ctx context.Context, r requirements.StageRun)
 }
 
 func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.StageRun) error {
+	return d.verifyStageStopped(ctx, r, "")
+}
+
+// VerifyReviewRetry requires a previously executed, terminal review. A command
+// that never started can be eligible for replan, but cannot authorize this retry.
+func (d *WorkDispatcher) VerifyReviewRetry(ctx context.Context, requirementID string, r requirements.StageRun) error {
+	if requirementID == "" || r.Stage != "review" || r.SessionID == "" || r.TurnID == "" || r.NativeThreadID == "" {
+		return fmt.Errorf("%w: 缺少原审核的会话、轮次或线程凭证", requirements.ErrConflict)
+	}
+	return d.verifyStageStopped(ctx, r, requirementID)
+}
+
+func (d *WorkDispatcher) verifyStageStopped(ctx context.Context, r requirements.StageRun, reviewID string) error {
 	c, e := d.stageChat()
 	if e != nil {
 		return e
@@ -495,6 +508,21 @@ func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.
 			return fmt.Errorf("%w: 缺少已有原生轮次的会话，无法确认静止", requirements.ErrConflict)
 		}
 		return nil
+	}
+	if reviewID != "" {
+		stage, _ := sess.RuntimeBinding["requirementStage"].(map[string]any)
+		observed, _ := sess.RuntimeBinding["requirementStageObserved"].(map[string]any)
+		nativeTurn := str(sess.RuntimeBinding["stageNativeTurnId"])
+		if sess.State != "idle" || sess.ActiveTurn != nil || sess.ExecutionAccountRef != r.Requested.AccountRef ||
+			str(stage["requirementId"]) != reviewID || str(stage["stage"]) != "review" || str(stage["accountRef"]) != r.Requested.AccountRef ||
+			str(observed["accountRef"]) != r.Requested.AccountRef || str(observed["threadId"]) != r.NativeThreadID || str(observed["turnId"]) != r.TurnID ||
+			str(sess.RuntimeBinding["stageCanonicalTurnId"]) != r.TurnID || nativeTurn == "" {
+			return fmt.Errorf("%w: 原审核账号、线程、轮次或空闲状态未确认", requirements.ErrConflict)
+		}
+		model := d.stageRolloutModel(ctx, r.Requested.AccountRef, observed, nativeTurn)
+		if model == "" || model != r.Requested.Model {
+			return fmt.Errorf("%w: 原审核轮次的模型凭证缺失或不匹配", requirements.ErrConflict)
+		}
 	}
 	if sess.ActiveTurn != nil || sess.State != "idle" && sess.State != "closed" {
 		return fmt.Errorf("%w: 原生会话仍有未结束的轮次", requirements.ErrConflict)
@@ -526,7 +554,11 @@ func (d *WorkDispatcher) VerifyStageStopped(ctx context.Context, r requirements.
 	if e != nil {
 		return e
 	}
-	if _, ok := recordedTerminal(ctx, c, requirements.Requirement{SessionID: sid, TurnID: turn}, snap); !ok {
+	if snap == nil {
+		return fmt.Errorf("%w: 缺少原生会话快照", requirements.ErrConflict)
+	}
+	terminal, ok := recordedTerminal(ctx, c, requirements.Requirement{SessionID: sid, TurnID: turn}, snap)
+	if !ok || (reviewID != "" && terminal.Type != "turn.completed" && terminal.Type != "turn.failed") {
 		return fmt.Errorf("%w: 本轮原生终态尚未确认", requirements.ErrConflict)
 	}
 	quiet, e := c.RequirementStageQuiescent(ctx, sid, turn, stageChildIDs(r), false)

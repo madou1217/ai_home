@@ -505,6 +505,29 @@ type BulkProgress struct {
 // SendFabricBulkObserved pins the admission-time trust epoch and item SHA when
 // supplied. The observer is serialized and must not block on network I/O.
 func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, minFree int64, paths []n.Candidate, schedule BulkSchedule, expectedEpoch uint64, expectedSHA string, observe func(BulkProgress)) (BulkResult, error) {
+	if d == nil {
+		return BulkResult{}, n.ErrPath
+	}
+	vs, e := d.CapturePathVersions(ctx, paths)
+	if e != nil {
+		return BulkResult{}, e
+	}
+	return SendFabricBulkVersioned(ctx, s, d, gate, item, root, maxBytes, minFree, vs, schedule, expectedEpoch, expectedSHA, observe)
+}
+
+// SendFabricBulkVersioned carries the original admission versions through
+// the whole task, including waits, failover, idle controls and receipts.
+func SendFabricBulkVersioned(ctx context.Context, s *clipboard.Service, d *nf.Dialer, gate *BulkGate, item, root string, maxBytes int, minFree int64, versions []n.PathVersion, schedule BulkSchedule, expectedEpoch uint64, expectedSHA string, observe func(BulkProgress)) (BulkResult, error) {
+	if d == nil || s == nil || gate == nil {
+		return BulkResult{}, n.ErrPath
+	}
+	versions = append([]n.PathVersion(nil), versions...)
+	paths := make([]n.Candidate, len(versions))
+	byID := make(map[n.PathID]n.PathVersion, len(versions))
+	for i, v := range versions {
+		paths[i] = v.Candidate
+		byID[v.Candidate.ID] = v
+	}
 
 	if schedule == "" {
 		schedule = BulkScheduleFixed
@@ -521,10 +544,11 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			return result, e
 		}
 	}
-	epoch, e := d.PinnedSetEpoch(ctx, paths, expectedEpoch)
+	epoch, e := d.PinnedVersionsEpoch(ctx, versions, expectedEpoch)
 	if e != nil {
 		return result, e
 	}
+	validate := func() error { _, e := d.PinnedVersionsEpoch(ctx, versions, epoch); return e }
 	source, e := buildBulk(ctx, s, item, root, maxBytes, minFree, expectedSHA)
 	if e != nil {
 		return result, e
@@ -593,10 +617,10 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 			if !errors.Is(e, context.DeadlineExceeded) {
 				return e
 			}
-			if _, e = d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+			if _, e = d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
 				return e
 			}
-			confirmed, e := d.MaintainBulkIdle(ctx, c, epoch)
+			confirmed, e := d.MaintainBulkIdleVersion(ctx, byID[c.ID], epoch)
 			mu.Lock()
 			if confirmed {
 				result.QUICIdleHeartbeats++
@@ -619,7 +643,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		}
 		var waitErr error
 		if session != nil {
-			waitErr = session.waitGate(ctx, gate, func() error { _, e := d.PinnedSetEpoch(ctx, paths, epoch); return e })
+			waitErr = session.waitGate(ctx, gate, func() error { _, e := d.PinnedVersionsEpoch(ctx, versions, epoch); return e })
 			// Include idle challenges even if the gate or later validation fails.
 			mu.Lock()
 			result.SessionHeartbeats += session.heartbeats - previousPings
@@ -641,7 +665,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		if e := ctx.Err(); e != nil {
 			return false, e
 		}
-		if _, e := d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+		if _, e := d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
 			return false, e
 		}
 		chunk := buffer[:min(bulkChunk, source.size-i*bulkChunk)]
@@ -655,9 +679,9 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		var e error
 		if session != nil {
 			previousPings, previousMs = session.heartbeats, session.heartbeatMs
-			ack, sent, unavailable, e = session.send(ctx, d, c, h, chunk, epoch)
+			ack, sent, unavailable, e = session.send(ctx, d, byID[c.ID], h, chunk, epoch, validate)
 		} else {
-			ack, sent, unavailable, e = sendBulkChunk(ctx, d, c, h, chunk, epoch)
+			ack, sent, unavailable, e = sendBulkChunk(ctx, d, byID[c.ID], h, chunk, epoch, validate)
 		}
 		elapsed := time.Since(started).Milliseconds()
 		mu.Lock()
@@ -726,7 +750,7 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 				return waitFor(ctx)
 			}
 			beforePings, beforeIdle, beforeMs := session.heartbeats, session.idleHeartbeats, session.heartbeatMs
-			err := session.waitIdle(ctx, waitFor, func() error { _, e := d.PinnedSetEpoch(ctx, paths, epoch); return e })
+			err := session.waitIdle(ctx, waitFor, func() error { _, e := d.PinnedVersionsEpoch(ctx, versions, epoch); return e })
 			mu.Lock()
 			result.SessionHeartbeats += session.heartbeats - beforePings
 			result.SessionIdleHeartbeats += session.idleHeartbeats - beforeIdle
@@ -791,22 +815,29 @@ func SendFabricBulkObserved(ctx context.Context, s *clipboard.Service, d *nf.Dia
 		result.ReassignedChunks++
 	}
 
-	if _, e := d.PinnedSetEpoch(ctx, paths, epoch); e != nil {
+	if _, e := d.PinnedVersionsEpoch(ctx, versions, epoch); e != nil {
 		return result, e
 	}
 	for _, session := range sessions {
+		if e := validate(); e != nil {
+			return result, e
+		}
 		if e := session.finish(ctx); e != nil {
 			return result, e
 		}
+	}
+	if e := validate(); e != nil {
+		return result, e
 	}
 	if !complete || result.Chunks != count {
 		return result, fmt.Errorf("fabric_bulk_receipt_incomplete")
 	}
 	return result, nil
 }
-func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
+func sendBulkChunk(ctx context.Context, d *nf.Dialer, v n.PathVersion, h bulkHeader, chunk []byte, epoch uint64, validate func() error) (bulkReceipt, bool, bool, error) {
+	c := v.Candidate
 	var ack bulkReceipt
-	ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
+	ch, e := d.DialPathVersion(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, v)
 	if e != nil {
 		return ack, false, nf.IsPathUnavailable(e), bulkPhase("dial", e)
 	}
@@ -819,15 +850,18 @@ func sendBulkChunk(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeade
 	}
 	stop := context.AfterFunc(ctx, func() { ch.Close() })
 	defer stop()
-	return exchangeBulkChunk(ch, h, chunk)
+	return exchangeBulkChunk(ch, h, chunk, validate)
 }
-func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt, bool, bool, error) {
+func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte, validate func() error) (bulkReceipt, bool, bool, error) {
 	var ack bulkReceipt
 	if e := ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		return ack, false, false, bulkPhase("header", e)
 	}
 	meta, e := json.Marshal(h)
 	if e != nil {
+		return ack, false, false, e
+	}
+	if e = validate(); e != nil {
 		return ack, false, false, e
 	}
 	if e = writeTextFrame(ch, meta); e != nil {
@@ -851,6 +885,9 @@ func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt,
 	if e != nil {
 		return ack, false, false, bulkPhase("preflight", e)
 	}
+	if e = validate(); e != nil {
+		return ack, false, false, e
+	}
 	if !ack.Need {
 		return ack, false, false, nil
 	}
@@ -863,6 +900,9 @@ func exchangeBulkChunk(ch *nf.Channel, h bulkHeader, chunk []byte) (bulkReceipt,
 	ack, e = read()
 	if e != nil {
 		return ack, true, false, bulkPhase("receipt", e)
+	}
+	if e == nil {
+		e = validate()
 	}
 	if e == nil && ack.Need {
 		e = ErrSyncSHAMismatch

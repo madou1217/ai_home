@@ -129,10 +129,11 @@ func (s *bulkStreamSession) waitIdle(ctx context.Context, waitFor func(context.C
 		s.idleHeartbeats++
 	}
 }
-func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidate, h bulkHeader, chunk []byte, epoch uint64) (bulkReceipt, bool, bool, error) {
+func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, v n.PathVersion, h bulkHeader, chunk []byte, epoch uint64, validate func() error) (bulkReceipt, bool, bool, error) {
+	c := v.Candidate
 	var ack bulkReceipt
 	if s.ch == nil {
-		ch, e := d.DialPathPinned(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, c)
+		ch, e := d.DialPathVersion(ctx, n.Request{Source: c.Source, Target: c.Target, Service: FabricBulkService, Path: c.ID, AllowedModes: map[n.Mode]bool{c.Mode: true}}, v)
 		if e != nil {
 			return ack, false, nf.IsPathUnavailable(e), bulkPhase("dial", e)
 		}
@@ -145,6 +146,9 @@ func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidat
 	if s.ch.Epoch() != epoch {
 		return ack, false, false, n.ErrEpoch
 	}
+	if e := validate(); e != nil {
+		return ack, false, false, e
+	}
 	if s.chunks >= maxBulkSessionChunks {
 		return ack, false, false, nf.ErrCapacity
 	}
@@ -156,10 +160,13 @@ func (s *bulkStreamSession) send(ctx context.Context, d *nf.Dialer, c n.Candidat
 	if e := s.ch.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
 		return ack, false, false, bulkPhase("session-frame", e)
 	}
+	if e := validate(); e != nil {
+		return ack, false, false, e
+	}
 	if _, e := s.ch.Write([]byte{1}); e != nil {
 		return ack, false, false, bulkPhase("session-frame", e)
 	}
-	ack, sent, _, e := exchangeBulkChunk(s.ch, h, chunk)
+	ack, sent, _, e := exchangeBulkChunk(s.ch, h, chunk, validate)
 	if e == nil {
 		s.chunks++
 	}

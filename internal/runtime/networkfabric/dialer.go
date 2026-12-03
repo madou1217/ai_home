@@ -86,7 +86,13 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 	}
 	start := time.Now()
 	defer func() { d.recordHealth(v, time.Since(start), resultErr) }()
-	raw, obs, err := adapter.Dial(ctx, c)
+	var raw net.Conn
+	var obs network.Observation
+	if pool, ok := adapter.(*QUICBulkPool); ok {
+		raw, obs, err = pool.dialVersion(ctx, v)
+	} else {
+		raw, obs, err = adapter.Dial(ctx, c)
+	}
 	if err != nil {
 		if raw != nil {
 			raw.Close()

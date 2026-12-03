@@ -32,19 +32,20 @@ const weightPlanTTL = 5 * time.Second
 
 // Snapshot both samples under the same history lock. Unknown paths are
 // explored equally; do not invent a speed for a missing observation.
-func (f *fabricRuntime) planBulkWeights(paths []n.Candidate, epoch uint64) (bulkWeightPlan, error) {
+func (f *fabricRuntime) planBulkWeights(paths []n.PathVersion, epoch uint64) (bulkWeightPlan, error) {
 	var plan bulkWeightPlan
-	if len(paths) != 2 || paths[0].Mode == paths[1].Mode || paths[0].Target != paths[1].Target || !bulkEvidenceEligible(paths[0]) || !bulkEvidenceEligible(paths[1]) {
+	if len(paths) != 2 || paths[0].Candidate.Mode == paths[1].Candidate.Mode || paths[0].Candidate.Target != paths[1].Candidate.Target || !bulkEvidenceEligible(paths[0].Candidate) || !bulkEvidenceEligible(paths[1].Candidate) {
 		return plan, n.ErrPathMode
 	}
 	now := time.Now().UTC()
-	plan = bulkWeightPlan{Node: paths[0].Target, Epoch: epoch, ObservedAt: now, ExpiresAt: now.Add(weightPlanTTL), Reason: "insufficient-payload-evidence", AdvisoryOnly: true, Lanes: make([]bulkLaneWeight, 2)}
+	plan = bulkWeightPlan{Node: paths[0].Candidate.Target, Epoch: epoch, ObservedAt: now, ExpiresAt: now.Add(weightPlanTTL), Reason: "insufficient-payload-evidence", AdvisoryOnly: true, Lanes: make([]bulkLaneWeight, 2)}
 	h := &f.bulkHistory
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for i, c := range paths {
+	for i, v := range paths {
+		c := v.Candidate
 		lane := bulkLaneWeight{Path: c.ID, Transport: c.Transport, Weight: 50, Evidence: "unknown"}
-		if sample, ok := h.rows[c]; ok && sample.Epoch == epoch && now.Sub(sample.ObservedAt) <= bulkEvidenceTTL {
+		if sample, ok := h.rows[v]; ok && sample.Epoch == epoch && now.Sub(sample.ObservedAt) <= bulkEvidenceTTL {
 			lane.Sample = &sample
 			lane.Evidence = sample.Outcome
 			if until := sample.ObservedAt.Add(bulkEvidenceTTL); until.Before(plan.ExpiresAt) {

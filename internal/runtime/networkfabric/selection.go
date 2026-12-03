@@ -169,29 +169,52 @@ func IsPathUnavailable(err error) bool {
 	return errors.As(err, &unavailable)
 }
 
-// PinnedSetEpoch validates the entire explicitly approved path set and its
-// current target trust. A nonzero expected epoch refuses any trust update.
-func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+// CapturePathVersions captures an exact value-approved set at admission.
+// Callers carrying an earlier approval must retain these versions.
+func (d *Dialer) CapturePathVersions(ctx context.Context, paths []network.Candidate) ([]network.PathVersion, error) {
+	ids := make([]network.PathID, len(paths))
+	for i, c := range paths {
+		ids[i] = c.ID
+	}
+	vs, e := d.registry.Versions(ctx, ids...)
+	if e != nil {
+		return nil, e
+	}
+	for i, v := range vs {
+		if v.Candidate != paths[i] {
+			return nil, network.ErrPath
+		}
+	}
+	return vs, nil
+}
+func (d *Dialer) CapturePathVersion(ctx context.Context, id network.PathID) (network.PathVersion, error) {
+	return d.registry.Version(ctx, id)
+}
+
+// PinnedVersionsEpoch checks the original set and the current durable trust,
+// including a second coherent version check after trust I/O.
+func (d *Dialer) PinnedVersionsEpoch(ctx context.Context, paths []network.PathVersion, expected uint64) (uint64, error) {
 	if len(paths) == 0 || len(paths) > 8 {
 		return 0, network.ErrPath
 	}
-	first := paths[0]
+	first := paths[0].Candidate
 	if first.Source != d.manager.NodeID() {
 		return 0, network.ErrIdentity
 	}
-	seen := map[network.PathID]bool{}
-	for _, c := range paths {
+	for _, v := range paths {
+		c := v.Candidate
 		if c.Source != first.Source || c.Target != first.Target {
 			return 0, network.ErrIdentity
 		}
 		if c.Service != first.Service {
 			return 0, network.ErrService
 		}
-		current, e := d.registry.Get(c.ID)
-		if e != nil || current != c || seen[c.ID] || d.adapters[c.Transport] == nil {
+		if d.adapters[c.Transport] == nil {
 			return 0, network.ErrPath
 		}
-		seen[c.ID] = true
+	}
+	if e := d.registry.CheckVersions(ctx, paths...); e != nil {
+		return 0, e
 	}
 	trust, e := d.manager.authorize(ctx, first.Target, first.Service)
 	if e != nil {
@@ -200,5 +223,17 @@ func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, 
 	if expected != 0 && trust.Epoch != expected {
 		return 0, network.ErrEpoch
 	}
+	if e = d.registry.CheckVersions(ctx, paths...); e != nil {
+		return 0, e
+	}
 	return trust.Epoch, nil
+}
+
+// PinnedSetEpoch is a compatibility check of values at invocation only.
+func (d *Dialer) PinnedSetEpoch(ctx context.Context, paths []network.Candidate, expected uint64) (uint64, error) {
+	vs, e := d.CapturePathVersions(ctx, paths)
+	if e != nil {
+		return 0, e
+	}
+	return d.PinnedVersionsEpoch(ctx, vs, expected)
 }

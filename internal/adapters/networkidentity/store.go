@@ -310,6 +310,16 @@ func (s *Store) AcquireManager() (func(), error) {
 	return func() { once.Do(func() { s.mu.Lock(); s.manager = false; s.mu.Unlock() }) }, nil
 }
 func (s *Store) Close() error {
+	return s.close(false)
+}
+
+// AbortOpen closes a store whose enclosing startup failed. It may only
+// publish clean if the exact protected bytes still match the admitted image.
+func (s *Store) AbortOpen() error {
+	return s.close(true)
+}
+
+func (s *Store) close(aborted bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.manager {
@@ -326,7 +336,11 @@ func (s *Store) Close() error {
 	e = errors.Join(e, s.readers.Close(), s.db.Close())
 	if s.witness != nil {
 		if e == nil {
-			e = s.witness.finish(s.root, s.lease)
+			if aborted {
+				e = s.witness.abortOpen(s.root, s.lease)
+			} else {
+				e = s.witness.finish(s.root, s.lease)
+			}
 		}
 		e = errors.Join(e, s.witness.close())
 	}

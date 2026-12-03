@@ -52,7 +52,7 @@ type fabricRuntime struct {
 	closeErr           error
 }
 
-func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
+func openFabric(ctx context.Context, options Options) (result *fabricRuntime, retErr error) {
 	if !options.EnableNetworkFabric {
 		return nil, nil
 	}
@@ -121,7 +121,7 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 	}
 	defer func() {
 		if !keep {
-			store.Close()
+			retErr = errors.Join(retErr, store.AbortOpen())
 		}
 	}()
 	m, err := networkfabric.New(ctx, store)
@@ -130,7 +130,7 @@ func openFabric(ctx context.Context, options Options) (*fabricRuntime, error) {
 	}
 	defer func() {
 		if !keep {
-			m.Close()
+			retErr = errors.Join(retErr, m.Close())
 		}
 	}()
 	registry, err := networkfabric.OpenRegistry(ctx, m.NodeID(), store)
@@ -214,7 +214,8 @@ func (f *fabricRuntime) Close() error {
 	f.closeOnce.Do(func() {
 		f.mu.Lock()
 		f.stopping = true
-		if !f.started {
+		started := f.started
+		if !started {
 			close(f.done)
 			close(f.clipboardDone)
 			close(f.discoveryDone)
@@ -237,7 +238,11 @@ func (f *fabricRuntime) Close() error {
 		<-f.discoveryDone
 		f.closeErr = f.manager.Close()
 		if f.closeErr == nil {
-			f.closeErr = f.store.Close()
+			if started {
+				f.closeErr = f.store.Close()
+			} else {
+				f.closeErr = f.store.AbortOpen()
+			}
 		}
 	})
 	return f.closeErr

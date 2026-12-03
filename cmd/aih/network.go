@@ -136,16 +136,17 @@ Never copy an identity database to another device.`)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if e := store.Close(); e != nil {
-			retErr = errors.Join(retErr, e)
-		}
-	}()
 	m, err := nf.New(ctx, store)
 	if err != nil {
-		return err
+		return errors.Join(err, store.AbortOpen())
 	}
-	defer m.Close()
+	defer func() {
+		if e := m.Close(); e != nil {
+			retErr = errors.Join(retErr, e)
+			return
+		}
+		retErr = errors.Join(retErr, store.Close())
+	}()
 	out := json.NewEncoder(r.stdout)
 	switch args[0] {
 	case "identity":

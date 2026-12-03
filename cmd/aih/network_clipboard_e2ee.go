@@ -430,16 +430,17 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if e := s.Close(); e != nil {
-			retErr = errors.Join(retErr, e)
-		}
-	}()
 	m, err := nf.New(ctx, s)
 	if err != nil {
-		return err
+		return errors.Join(err, s.AbortOpen())
 	}
-	defer m.Close()
+	defer func() {
+		if e := m.Close(); e != nil {
+			retErr = errors.Join(retErr, e)
+			return
+		}
+		retErr = errors.Join(retErr, s.Close())
+	}()
 	switch args[0] {
 	case "csr", "csr-tailnet":
 		var b []byte

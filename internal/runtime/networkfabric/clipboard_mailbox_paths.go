@@ -100,6 +100,9 @@ func newClipboardMailboxPaths(ctx context.Context, d *Dialer, issuer network.Nod
 }
 func (p *ClipboardMailboxPaths) Issuer() network.NodeID       { return p.https.Target }
 func (p *ClipboardMailboxPaths) HTTPSAddress() netip.AddrPort { return p.address }
+
+// ApprovalVersions returns a value copy of the originally selected path pair.
+func (p *ClipboardMailboxPaths) ApprovalVersions() [2]network.PathVersion { return p.versions }
 func (p *ClipboardMailboxPaths) OwnedBy(m *Manager) bool {
 	return m != nil && p != nil && p.d != nil && p.d.manager == m
 }

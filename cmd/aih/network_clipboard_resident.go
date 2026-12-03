@@ -52,14 +52,14 @@ func runClipboardResident(ctx context.Context, output io.Writer, certs *rt.Certi
 		cancel()
 		secondary = <-done
 	}
-	if errors.Is(secondary, context.Canceled) {
+	if secondary == context.Canceled {
 		secondary = nil
 	}
 	if ctx.Err() != nil {
-		if errors.Is(primary, ctx.Err()) {
+		if primary == ctx.Err() {
 			primary = nil
 		}
-		if errors.Is(secondary, ctx.Err()) {
+		if secondary == ctx.Err() {
 			secondary = nil
 		}
 		return errors.Join(primary, secondary)

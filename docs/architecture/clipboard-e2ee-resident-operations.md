@@ -28,3 +28,18 @@ leaf续期不改变identity、不需要主动重启relay；验证新指纹、有
 ## 宿主上线门禁
 
 目前只提供显式前台角色；尚未安装生产systemd/launchd/Windows service，不声称系统重启恢复或宿主服务停止已通过。生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。新增CLI完整原生产品验收、在线本地业务操作接口、容量与备份回退防护、独立安全审查和生产迁移均为未完成门禁。
+
+## 持久常驻启动审批
+
+使用明确的安装目录（AIH_HOME_DIR）和绝对制品路径，在同一设备及同一owner账户下离线管理。先确认旧服务已正常停止，再读取当前receipt：
+
+```text
+aih network clipboard-e2ee resident-status
+aih network clipboard-e2ee resident-approve <当前revision> <role> <该role原始参数...>
+aih network clipboard-e2ee resident-run <role> <完全相同的原始参数...>
+aih network clipboard-e2ee resident-disarm <当前revision>
+```
+
+role仅支持relay、relay-tailnet、sync-watch-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
+
+宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。尚未安装或验收生产原生服务定义，也未实测整机重启。

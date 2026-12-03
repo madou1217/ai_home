@@ -177,6 +177,9 @@ func openCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 }
 func (s *Certificates) Roots() *x509.CertPool { return s.roots.Clone() }
 
+// RootFingerprint binds managed starts to the loaded root set, not the current disk file.
+func (s *Certificates) RootFingerprint() [32]byte { return s.rootFingerprint }
+
 // Current reloads a bounded certificate-only PEM chain on each new use.
 // Atomic replacement is the operator's responsibility. Invalid, expired,
 // wrong-key or wrong-purpose replacement fails closed, never falls back.

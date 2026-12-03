@@ -55,6 +55,8 @@ func RunDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 		if e == nil {
 			if status.State == ec.PullBlocked {
 				e = fmt.Errorf("%w: %s", ErrDeviceWatchStopped, status.Reason)
+			} else if life.Err() != nil {
+				e = life.Err()
 			} else {
 				e = ErrDeviceWatchStopped
 			}
@@ -73,13 +75,19 @@ func RunDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 		secondary = <-sendDone
 	}
 	closeErr := pulls.Close(context.Background())
-	if ctx.Err() != nil {
-		return errors.Join(ctx.Err(), closeErr)
+	if ctx.Err() != nil && (primary == nil || primary == ctx.Err() || primary == context.Canceled) {
+		if secondary != nil && secondary != ctx.Err() && secondary != context.Canceled {
+			return errors.Join(secondary, closeErr)
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		return ctx.Err()
 	}
 	if primary == nil {
 		primary = ErrDeviceWatchStopped
 	}
-	if errors.Is(secondary, context.Canceled) {
+	if secondary == context.Canceled {
 		secondary = nil
 	}
 	return errors.Join(ErrDeviceWatchStopped, primary, secondary, closeErr)

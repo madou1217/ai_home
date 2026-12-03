@@ -51,6 +51,10 @@ func clipboardOverlayConfig(binary, socket, peer string) (*nt.TailscaleConfig, e
 func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntime) error {
 	if len(args) == 0 || args[0] == "help" || isRootHelp(args[0]) {
 		_, e := fmt.Fprintln(r.stdout, `aih network clipboard-e2ee — explicit foreground operation (production deployment requires separate approval)
+  resident-status
+  resident-disarm <revision>
+  resident-approve <revision> <relay|relay-tailnet|sync-watch-path|send-watch-path> <role-arguments...>
+  resident-run <relay|relay-tailnet|sync-watch-path|send-watch-path> <role-arguments...>
   csr <private-ip>
   csr-tailnet <local-tailnet-ip> <absolute-tailscale> <socket>
   relay-tailnet <https-ip:port> <token-ip:port> <absolute-ca.pem> <absolute-leaf.pem> <absolute-tailscale> <socket>
@@ -82,6 +86,67 @@ Stop any other Fabric owner before use. sync-watch-path owns both durable send a
 Resident roles emit local certificate status; a changed CA requires explicit restart.
 No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
+	}
+	// Only these explicit local operations can arm or consume managed starts.
+	mode := ""
+	var expectedRevision int64
+	if args[0] == "resident-status" || args[0] == "resident-disarm" {
+		if args[0] == "resident-status" && len(args) != 1 || args[0] == "resident-disarm" && len(args) != 2 {
+			return errInvalidCommand
+		}
+		if args[0] == "resident-disarm" {
+			v, e := strconv.ParseInt(args[1], 10, 64)
+			if e != nil || v <= 0 || strconv.FormatInt(v, 10) != args[1] {
+				return errInvalidCommand
+			}
+			expectedRevision = v
+		}
+		home, e := resolveAIHomeDir(r)
+		if e != nil {
+			return e
+		}
+		store, e := ni.Open(ctx, filepath.Join(home, "network-fabric"))
+		if e != nil {
+			return e
+		}
+		defer store.Close()
+		if args[0] == "resident-disarm" {
+			v, e := store.DisarmClipboardResident(ctx, expectedRevision)
+			if e != nil {
+				return e
+			}
+			return json.NewEncoder(r.stdout).Encode(v)
+		}
+		v, e := store.ClipboardResidentStatus(ctx)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(r.stdout).Encode(v)
+	}
+	if args[0] == "resident-approve" || args[0] == "resident-run" {
+		if args[0] == "resident-approve" {
+			if len(args) < 3 {
+				return errInvalidCommand
+			}
+			v, e := strconv.ParseInt(args[1], 10, 64)
+			if e != nil || v < 0 || strconv.FormatInt(v, 10) != args[1] {
+				return errInvalidCommand
+			}
+			expectedRevision = v
+			mode = "approve"
+			args = args[2:]
+		} else {
+			if len(args) < 2 {
+				return errInvalidCommand
+			}
+			mode = "run"
+			args = args[1:]
+		}
+		switch args[0] {
+		case "relay", "relay-tailnet", "sync-watch-path", "send-watch-path":
+		default:
+			return errInvalidCommand
+		}
 	}
 	var ip netip.Addr
 	var https, token netip.AddrPort
@@ -380,6 +445,13 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return err
 	}
 	defer certs.Close()
+	var fp [32]byte
+	if mode != "" {
+		fp, err = residentFingerprint(ctx, s, m, certs, paths, home, args)
+		if err != nil {
+			return err
+		}
+	}
 	if operation == "relay" {
 		db, e := s.ClipboardMailboxDB(ctx)
 		if e != nil {
@@ -389,24 +461,23 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		if e != nil {
 			return e
 		}
-		var relay *rt.Relay
-		if args[0] == "relay-tailnet" {
-			relay, e = rt.OpenTailnetRelay(ctx, m, mb, certs, https, token, localBinary, localSocket)
-		} else {
-			relay, e = rt.OpenRelay(ctx, m, mb, certs, https, token)
-		}
-		if e != nil {
-			return e
-		}
-		_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
-		e = runClipboardResident(ctx, r.stderr, certs, "relay", relay.Wait)
-		// Shutdown must join before clearing keys/closing store; the listener
-		// and operation deadlines bound normal shutdown. No premature release.
-		closeErr := relay.Close(context.Background())
-		if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
-			e = nil
-		}
-		return errors.Join(e, closeErr)
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			var relay *rt.Relay
+			if args[0] == "relay-tailnet" {
+				relay, e = rt.OpenTailnetRelay(ctx, m, mb, certs, https, token, localBinary, localSocket)
+			} else {
+				relay, e = rt.OpenRelay(ctx, m, mb, certs, https, token)
+			}
+			if e != nil {
+				return e
+			}
+			_, _ = fmt.Fprintf(r.stdout, "clipboard E2EE relay ready: HTTPS %s; token %s; node %s\n", https, token, m.NodeID())
+			e = runClipboardResident(ctx, r.stderr, certs, "relay", relay.Wait)
+			// Shutdown must join before clearing keys/closing store; the listener
+			// and operation deadlines bound normal shutdown. No premature release.
+			closeErr := relay.Close(context.Background())
+			return errors.Join(e, closeErr)
+		})
 	}
 	var client *ec.Client
 	if registered {
@@ -418,7 +489,9 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return err
 	}
 	if operation == "sync-watch" {
-		return runClipboardResident(ctx, r.stderr, certs, "sync-watch", func(life context.Context) error { return rt.RunDeviceWatch(life, m, s, client) })
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			return runClipboardResident(ctx, r.stderr, certs, "sync-watch", func(life context.Context) error { return rt.RunDeviceWatch(life, m, s, client) })
+		})
 	}
 	if operation == "pull-once" {
 		codec, e := app.New(m.NodeID(), s)
@@ -479,10 +552,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 			}
 			return nil
 		case "send-watch":
-			e = runClipboardResident(ctx, r.stderr, certs, "send-watch", sender.Run)
-			if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
-				return nil
-			}
+			e = withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error { return runClipboardResident(ctx, r.stderr, certs, "send-watch", sender.Run) })
 			return e
 		}
 	}

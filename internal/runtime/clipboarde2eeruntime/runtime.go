@@ -112,7 +112,7 @@ func openRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, cer
 	go r.run(func() error { return srv.ServeTLS(limited, "", "") })
 	go r.run(func() error { return r.serveTokens() })
 	go r.run(func() error { return r.maintenance() })
-	go func() { <-ctx.Done(); l.Close(); t.Close(); r.wg.Wait(); close(r.done) }()
+	go func() { <-ctx.Done(); limited.Close(); t.Close(); r.wg.Wait(); close(r.done) }()
 	return r, nil
 }
 
@@ -142,8 +142,24 @@ func listenRelayExact(ctx context.Context, addr netip.AddrPort) (net.Listener, e
 
 type boundedListener struct {
 	net.Listener
-	slots chan struct{}
+	slots     chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 }
+
+// Both the cancellation coordinator and http.Server.Shutdown own a
+// reference to this listener. Closing the same native socket twice is
+// normal shutdown, not a failed service lifecycle.
+func (l *boundedListener) Close() error {
+	l.closeOnce.Do(func() {
+		l.closeErr = l.Listener.Close()
+		if errors.Is(l.closeErr, net.ErrClosed) {
+			l.closeErr = nil
+		}
+	})
+	return l.closeErr
+}
+
 type boundedConn struct {
 	net.Conn
 	once  sync.Once
@@ -248,14 +264,20 @@ func (r *Relay) Wait(ctx context.Context) error {
 // storage or clear the signing key. A timeout is not a successful shutdown.
 func (r *Relay) Close(ctx context.Context) error {
 	r.cancel()
-	if e := r.http.Shutdown(ctx); e != nil {
-		return e
-	}
+	e := r.http.Shutdown(ctx)
 	select {
 	case <-r.done:
-		return nil
+		// Preserve a worker failure that raced with the caller's Wait cancel.
+		for {
+			select {
+			case failure := <-r.errors:
+				e = errors.Join(e, failure)
+			default:
+				return e
+			}
+		}
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(e, ctx.Err())
 	}
 }
 

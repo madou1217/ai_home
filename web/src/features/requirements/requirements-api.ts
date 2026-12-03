@@ -279,7 +279,7 @@ export const requirementsAPI = {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/${action}`, input);
     return response.data;
   },
-  retryReview: async (id: string, runId: string, input: RequirementStageControlInput & { expectedSnapshotSha: string }): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
+  retryReview: async (id: string, runId: string, input: Pick<RequirementStageControlInput, 'expectedRevision' | 'requestId'> & { expectedSnapshotSha: string }): Promise<{ requirement: Requirement; run: RequirementStageRun }> => {
     const response = await api.post(`${BASE}/${encodeURIComponent(id)}/stage-runs/${encodeURIComponent(runId)}/retry-review`, input);
     return response.data;
   },

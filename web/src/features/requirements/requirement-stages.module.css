@@ -20,8 +20,8 @@
 .field > span { font-size: 12px; font-weight: 600; }
 .field :global(.ant-select) { width: 100%; min-width: 0; }
 .configRow { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(90px, 1fr) minmax(130px, 1.2fr); gap: 10px; }
-.error { padding: 10px 12px; border-left: 3px solid #ce4545; border-radius: 5px; background: color-mix(in srgb, #ce4545 8%, transparent); line-height: 1.65; margin: 10px 0; overflow-wrap: anywhere; }
-.validation { padding: 9px 11px; border-left: 3px solid #c68b29; background: color-mix(in srgb, #c68b29 8%, transparent); font-size: 12px; }
+.error { padding: 10px 12px; border: 1px solid color-mix(in srgb, #ce4545 35%, transparent); border-radius: 5px; background: color-mix(in srgb, #ce4545 8%, transparent); line-height: 1.65; margin: 10px 0; overflow-wrap: anywhere; }
+.validation { padding: 9px 11px; border: 1px solid color-mix(in srgb, #c68b29 35%, transparent); border-radius: 6px; background: color-mix(in srgb, #c68b29 8%, transparent); font-size: 12px; }
 .compact { min-width: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .compact :global(.ant-tag) { margin: 0; white-space: normal; line-height: 1.6; }
 .compactModel { font-size: 11px; opacity: .72; overflow-wrap: anywhere; min-width: 0; }
@@ -41,7 +41,7 @@
 .phase:focus-visible { outline: 2px solid #4878e8; outline-offset: 2px; }
 .run { min-width: 0; margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .run h4 { font-size: 15px; }
-.observedSummary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 12px 0; padding: 12px; border-left: 3px solid #4878e8; background: color-mix(in srgb, #4878e8 7%, transparent); overflow-wrap: anywhere; }
+.observedSummary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin: 12px 0; padding: 12px; border: 1px solid color-mix(in srgb, #4878e8 28%, transparent); border-radius: 8px; background: color-mix(in srgb, #4878e8 7%, transparent); overflow-wrap: anywhere; }
 .observedSummary > span, .observedSummary > small { font-size: 12px; line-height: 1.6; }
 .observedSummary > span { opacity: .75; }
 .observedSummary > strong { font-size: 14px; }
@@ -71,7 +71,7 @@
 .instructions ol { padding-left: 20px; }
 .instructions li { overflow-wrap: anywhere; }
 .configSummary, .subagents { list-style: none; padding: 0; margin: 10px 0; }
-.configSummary li, .subagents li { padding: 10px; border-left: 2px solid color-mix(in srgb, currentColor 18%, transparent); margin: 8px 0; }
+.configSummary li, .subagents li { padding: 10px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 6px; margin: 8px 0; }
 .configSummary strong, .configSummary span, .configSummary small { display: block; font-size: 12px; overflow-wrap: anywhere; margin: 4px 0; }
 .configSummary small { opacity: .65; }
 .subagents strong { font-size: 12px; }
@@ -88,6 +88,6 @@
   .phaseRail { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .phase { display: grid; grid-template-columns: minmax(85px, .8fr) minmax(0, 1.5fr); gap: 10px; padding: 10px; }
   .phaseIdentity { margin-bottom: 0; }
-  .phaseConfiguration { padding: 0 0 0 10px; border-top: 0; border-left: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+  .phaseConfiguration { padding: 0 0 0 10px; border-top: 0; }
   .metadata > div { grid-template-columns: 76px minmax(0, 1fr); }
 }

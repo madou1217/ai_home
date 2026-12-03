@@ -60,6 +60,7 @@ export interface RequirementStageRun {
   lastActivityAt?: number;
   verdict?: 'approve' | 'changes_requested';
   blockedReason?: string;
+  controlIntent?: unknown;
   createdAt: number;
   updatedAt: number;
   subagents?: StageSubagent[];

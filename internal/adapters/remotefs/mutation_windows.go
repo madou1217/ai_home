@@ -368,18 +368,19 @@ func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
 	return out
 }
 
-var winReOpenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
-
 func flushWinDir(dir *os.File) error {
-	// ReOpenFile reopens the pinned directory object, not a path. The explicit
-	// FlushFileBuffers call is the durability barrier; only the directory flag
-	// is needed on this new handle. Never downgrade a failed flush to success.
-	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winSharePinned), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS))
-	if windows.Handle(h) == windows.InvalidHandle {
-		return fmt.Errorf("reopen NTFS directory for flush: %w", e)
+	if dir == nil {
+		return fs.ErrInvalid
 	}
-	return errors.Join(windows.FlushFileBuffers(windows.Handle(h)), windows.CloseHandle(windows.Handle(h)))
+	// Mutation roots and parent handles are opened with FILE_GENERIC_WRITE.
+	// Flush the pinned handle directly; reopening the same directory performs
+	// a second NTFS share/ACL check and fails on valid workspace ACLs.
+	if err := windows.FlushFileBuffers(windows.Handle(dir.Fd())); err != nil {
+		return fmt.Errorf("flush NTFS directory: %w", err)
+	}
+	return nil
 }
+
 func (m *Mutator) changeWinPrivateACL(ctx context.Context, r p.MutationRequest, parent *winParents, name string) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	unknown := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }

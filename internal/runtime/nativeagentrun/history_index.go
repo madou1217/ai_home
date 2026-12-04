@@ -80,7 +80,13 @@ CREATE TABLE IF NOT EXISTS native_history_state(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  generation TEXT NOT NULL, root_stamp TEXT NOT NULL,
  built_at_ms INTEGER NOT NULL, skipped INTEGER NOT NULL, truncated INTEGER NOT NULL
-) STRICT;`
+) STRICT;
+CREATE TABLE IF NOT EXISTS native_history_launch_events(
+ run_id TEXT PRIMARY KEY NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS native_history_receipt_stamps(
+ run_id TEXT PRIMARY KEY NOT NULL, stamp TEXT NOT NULL
+) STRICT, WITHOUT ROWID;`
 
 type historyState struct {
 	generation, stamp string
@@ -90,8 +96,12 @@ type historyState struct {
 }
 
 func openHistoryIndex(ctx context.Context, home string, write bool) (*sql.DB, error) {
+	return openHistoryIndexMode(ctx, home, write, write, 750)
+}
+
+func openHistoryIndexMode(ctx context.Context, home string, write, create bool, busyMS int) (*sql.DB, error) {
 	path := base(home) + ".history.sqlite"
-	if write {
+	if create {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			if err = f.Close(); err != nil {
@@ -116,7 +126,7 @@ func openHistoryIndex(ctx context.Context, home string, write bool) (*sql.DB, er
 	} else {
 		q.Set("mode", "ro")
 	}
-	q.Add("_pragma", "busy_timeout(750)")
+	q.Add("_pragma", "busy_timeout("+strconv.Itoa(busyMS)+")")
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -149,7 +159,8 @@ func ensureHistoryIndex(ctx context.Context, tx *sql.Tx, write bool) error {
 			return err
 		}
 		if n == 3 {
-			return nil
+			_, err := tx.ExecContext(ctx, historyIndexSchema)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, historyIndexSchema); err != nil {
 			return err
@@ -205,7 +216,7 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 	// rows after the walk succeeds; all receipts and usage facts stay untouched.
 	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE native_history_scan(
  run_id TEXT PRIMARY KEY NOT NULL, started_at_ms INTEGER NOT NULL,
- provider TEXT NOT NULL, account_ref TEXT NOT NULL
+ provider TEXT NOT NULL, account_ref TEXT NOT NULL, stamp TEXT NOT NULL
  ) STRICT, WITHOUT ROWID`); err != nil {
 		return s, err
 	}
@@ -214,7 +225,7 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 		return s, err
 	}
 	defer f.Close()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO native_history_scan(run_id,started_at_ms,provider,account_ref) VALUES(?,?,?,?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO native_history_scan(run_id,started_at_ms,provider,account_ref,stamp) VALUES(?,?,?,?,?)`)
 	if err != nil {
 		return s, err
 	}
@@ -238,12 +249,12 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 				s.skipped++
 				continue
 			}
-			l, e := read(root, entry.Name())
+			l, receiptStamp, e := readStampedReceipt(root, entry.Name())
 			if e != nil || l.StartedAtMS > 253402300799999 {
 				s.skipped++
 				continue
 			}
-			if _, err := stmt.ExecContext(ctx, l.RunID, l.StartedAtMS, l.Provider, l.AccountRef); err != nil {
+			if _, err := stmt.ExecContext(ctx, l.RunID, l.StartedAtMS, l.Provider, l.AccountRef, receiptStamp); err != nil {
 				return s, err
 			}
 		}
@@ -295,6 +306,16 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 	}
 	s.stamp = stamp
 	s.builtAt = time.Now().UnixMilli()
+	if _, err = tx.ExecContext(ctx, `DELETE FROM native_history_receipt_stamps WHERE NOT EXISTS
+ (SELECT 1 FROM native_history_scan s WHERE s.run_id=native_history_receipt_stamps.run_id);
+ INSERT INTO native_history_receipt_stamps(run_id,stamp)
+ SELECT run_id,stamp FROM native_history_scan WHERE true
+ ON CONFLICT(run_id) DO UPDATE SET stamp=excluded.stamp WHERE native_history_receipt_stamps.stamp<>excluded.stamp`); err != nil {
+		return s, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM native_history_launch_events"); err != nil {
+		return s, err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO native_history_state(singleton,generation,root_stamp,built_at_ms,skipped,truncated) VALUES(1,?,?,?,?,?)
  ON CONFLICT(singleton) DO UPDATE SET generation=excluded.generation,root_stamp=excluded.root_stamp,built_at_ms=excluded.built_at_ms,skipped=excluded.skipped,truncated=excluded.truncated`, s.generation, s.stamp, s.builtAt, s.skipped, s.truncated)
 	return s, err
@@ -353,10 +374,25 @@ func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHi
 			return out, e
 		}
 		age := time.Now().UnixMilli() - state.builtAt
-		if state.generation == "" || state.stamp != stamp || age < 0 || age >= 60000 || state.skipped > 0 {
-			state, err = rebuildHistoryIndex(ctx, tx, root, stamp, state)
-			if err != nil {
-				return out, err
+		var hasEvents bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM native_history_launch_events)").Scan(&hasEvents); err != nil {
+			return out, err
+		}
+		// Events also invalidate the freshness hint on filesystems where two
+		// directory updates can have the same modification timestamp.
+		if state.generation == "" || state.stamp != stamp || hasEvents || age < 0 || age >= 60000 || state.skipped > 0 {
+			applied := false
+			if state.generation != "" && hasEvents && age >= 0 && age < 60000 && state.skipped == 0 && !state.truncated {
+				state, applied, err = applyLaunchEvents(ctx, tx, root, stamp, state)
+				if err != nil {
+					return out, err
+				}
+			}
+			if !applied {
+				state, err = rebuildHistoryIndex(ctx, tx, root, stamp, state)
+				if err != nil {
+					return out, err
+				}
 			}
 		}
 		cursor.generation = state.generation

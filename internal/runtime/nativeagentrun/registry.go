@@ -99,6 +99,9 @@ func Register(home, id, provider, account string, at time.Time) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil {
+		noteHistoryLaunch(home, id)
+	}
 	return err
 }
 

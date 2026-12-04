@@ -7,6 +7,8 @@
 <title>AIH Recorder</title>
 <link rel="stylesheet" href="studio.css">
 <script src="studio.js" defer></script>
+<script src="image-tools.js" defer></script>
+<script src="shortcut-ui.js" defer></script>
 </head>
 <body>
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -21,10 +23,15 @@
 <symbol id="i-movie" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
 </defs></svg>
 <main>
-<header class="mast"><div class="brand"><img src="icon.png" alt=""><div><h1>AIH Recorder</h1><span>录屏工作台</span></div></div>
-<div class="head-actions"><button id="open-folder"><svg><use href="#i-folder"/></svg>保存目录</button><button id="about" class="icon" title="关于 AIH Recorder" aria-label="关于 AIH Recorder"><svg><use href="#i-info"/></svg></button></div></header>
+<header class="mast"><div class="brand"><img src="icon.png" alt=""><div><h1>AIH Recorder</h1><span>采集工作台</span></div></div>
+<div class="head-actions"><button id="keys">快捷键</button><button id="open-folder"><svg><use href="#i-folder"/></svg>保存目录</button><button id="about" class="icon" title="关于 AIH Recorder" aria-label="关于 AIH Recorder"><svg><use href="#i-info"/></svg></button></div></header>
+<nav class="toolstrip" aria-label="采集方式">
+<div class="segments"><button id="screen-mode" aria-pressed="true"><svg><use href="#i-display"/></svg>录屏</button><button id="audio-mode" aria-pressed="false"><svg><use href="#i-mic"/></svg>录音</button></div>
+<div class="image-actions"><button id="capture-tools"><svg><use href="#i-camera"/></svg>截屏工具</button><button id="pick-color">取色</button><button id="load-image">打开图片</button><input type="file" id="image-file" accept="image/*" hidden></div>
+</nav>
 <section class="monitor" aria-label="实时预览">
 <video id="preview" autoplay muted playsinline hidden></video>
+<div id="audio-stage" class="empty" hidden><svg><use href="#i-mic"/></svg><canvas id="wave" width="560" height="96" aria-label="麦克风实时波形"></canvas><span>麦克风录音</span></div>
 <div id="empty" class="empty"><div class="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><svg><use href="#i-display"/></svg></div>
 <button id="select">选择屏幕或窗口</button></div>
 <div id="source-bar" hidden><span id="source-label"></span><button id="disconnect" class="icon" title="结束共享" aria-label="结束共享"><svg><use href="#i-close"/></svg></button></div>
@@ -38,9 +45,15 @@
 <button id="record" class="record" disabled><i></i><span>开始录制</span></button>
 </div></section>
 <div class="feedback"><p id="notice" role="status" hidden></p><button id="permission" class="quiet" hidden>打开系统设置</button></div>
-<section class="library"><header><h2>最近保存</h2><button class="quiet" id="folder">更改目录</button></header><p id="folder-label"></p><ul id="files"></ul><p id="no-files">录屏和截图会显示在这里。</p></section>
+<section class="library"><header><h2>最近保存</h2><button class="quiet" id="folder">更改目录</button></header><p id="folder-label"></p><ul id="files"></ul><p id="no-files">录屏、录音和截图会显示在这里。</p></section>
 </main>
 <dialog id="picker"><header><h2>选择录制画面</h2><button id="cancel" class="icon" title="取消" aria-label="取消"><svg><use href="#i-close"/></svg></button></header><div id="choices"></div></dialog>
 <dialog id="replay"><header><h2 id="replay-title">录屏回放</h2><button id="close-replay" class="icon" aria-label="关闭回放"><svg><use href="#i-close"/></svg></button></header><video id="playback" controls playsinline hidden></video><img id="still" alt="已保存的截图" hidden></dialog>
+<dialog id="image-tools"><header><h2>截屏工具</h2><button id="close-tools" class="icon" aria-label="关闭截屏工具"><svg><use href="#i-close"/></svg></button></header>
+<div class="tool-options"><button id="crop" aria-pressed="true">框选区域</button><button id="sample" aria-pressed="false">取色</button><button id="clear-region" class="quiet">全图</button><output id="pixel"></output></div>
+<div class="image-stage"><div class="image-surface"><canvas id="image-base" aria-label="原始画面，可拖动选择区域"></canvas><div id="region" hidden></div></div></div>
+<div class="tool-options"><button id="save-region">保存 PNG</button><button id="record-region">录制此区域</button><button id="ocr-region">识别文字</button><button id="translate-region">图片翻译 ↗</button></div>
+<section id="recognition" hidden><label>识别方式 <select id="ocr-mode"><option value="verify">多引擎校对</option><option value="auto">自动选择</option><option>Tesseract</option><option>RapidOCR</option></select></label><div id="alternatives"></div><textarea id="transcript" aria-label="识别文字" rows="4"></textarea><button id="copy-result">复制文字</button></section><p id="tool-message" role="status"></p></dialog>
+<dialog id="shortcut-dialog"><header><h2>全局快捷键</h2><button id="close-keys" class="icon" aria-label="关闭快捷键"><svg><use href="#i-close"/></svg></button></header><div id="key-rows"></div><p id="key-message" role="status"></p></dialog>
 <dialog id="info"><header><h2>AIH Recorder</h2><button id="close-info" class="icon" aria-label="关闭"><svg><use href="#i-close"/></svg></button></header><p id="version"></p><p>录屏保存为 WebM，截图保存为 PNG。</p></dialog>
 </body></html>

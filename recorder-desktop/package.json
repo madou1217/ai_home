@@ -1,8 +1,8 @@
 {
   "name": "aih-recorder",
   "productName": "AIH Recorder",
-  "version": "1.0.0",
-  "description": "Local desktop screen and window recorder",
+  "version": "1.1.0",
+  "description": "Local screen capture, color picker and audio recorder",
   "author": "AI Home",
   "license": "MIT",
   "private": true,

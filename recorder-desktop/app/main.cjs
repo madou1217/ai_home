@@ -1,8 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Recordings } = require('./recordings.cjs');
+const { configureShortcuts } = require('./shortcuts.cjs');
+const { useImage } = require('./lingua.cjs');
 const { configureSources } = require('./sources.cjs');
 
 protocol.registerSchemesAsPrivileged([{
@@ -36,7 +38,7 @@ async function openStudio() {
     width: 940, height: 740, minWidth: 600, minHeight: 560,
     title: 'AIH Recorder', backgroundColor: '#15191b', autoHideMenuBar: true,
     icon: path.join(__dirname, 'icon.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false }
   });
   app.setAboutPanelOptions({ applicationName: 'AIH Recorder', applicationVersion: app.getVersion() });
   if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -83,7 +85,12 @@ async function openStudio() {
   handle('screen-settings', () => {
     if (process.platform === 'darwin') return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
   });
-  handle('begin', () => recordings.begin());
+  handle('begin', kind => recordings.begin(kind));
+  handle('image-action', useImage);
+  handle('copy-text', text => {
+    if (typeof text !== 'string' || text.length > 1000000) throw new Error('文本无效');
+    clipboard.writeText(text);
+  });
   handle('append', bytes => recordings.append(bytes));
   handle('finish', async (complete, duration) => {
     try { await recordings.finish(complete === true, duration); }
@@ -101,5 +108,6 @@ async function openStudio() {
     await recordings.finish(false).catch(() => {});
     if (!win.isDestroyed()) win.destroy();
   });
+  await configureShortcuts(win,handle);
   await win.loadURL(page);
 }

@@ -4,7 +4,8 @@ umask 022
 # Run on Linux after npm run package -- linux x64 (or arm64).
 bundle=$(cd "${1:?Pass the packaged Linux directory}" && pwd)
 output=${2:?Pass the output .deb path}
-version=${3:-1.0.0}
+package_root=$(cd "$(dirname "$0")/.." && pwd)
+version=${3:-$(node -p "require(process.argv[1]).version" "$package_root/package.json")}
 arch=${4:-amd64}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

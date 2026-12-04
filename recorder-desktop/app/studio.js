@@ -6,6 +6,9 @@ const video = get('preview');
 const picker = get('picker');
 let display;
 let microphone;
+let audioOnly = false;
+let cropRegion;
+let stopMonitor = () => {};
 let recording;
 let busy = false;
 let micEnabled = false;
@@ -36,26 +39,31 @@ function paint() {
   const active = Boolean(recording);
   const paused = recording?.state === 'paused';
   const working = busy || preparing || recording?.state === 'inactive';
-  get('empty').hidden = ready;
+  get('screen-mode').setAttribute('aria-pressed', String(!audioOnly));
+  get('audio-mode').setAttribute('aria-pressed', String(audioOnly));
+  for (const id of ['audio-mode','screen-mode','load-image','capture-tools','pick-color']) get(id).disabled = working || active;
+  get('audio-stage').hidden = !audioOnly;
+  get('empty').hidden = ready || audioOnly;
   video.hidden = !ready;
   get('source-bar').hidden = !ready;
   get('select').disabled = working;
   get('disconnect').disabled = active || working;
+  get('mic').hidden = audioOnly;
   get('mic').disabled = active || working;
   get('mic').setAttribute('aria-pressed', String(micEnabled));
   get('mic').title = '麦克风 · ' + (micEnabled ? '开启' : '关闭');
   get('folder').disabled = active || working;
   get('shot').disabled = !ready || working;
-  get('record').disabled = !ready || working;
+  get('record').disabled = (!ready && !audioOnly) || working;
   get('record').classList.toggle('live', active);
-  get('record').querySelector('span').textContent = active ? '停止并保存' : '开始录制';
+  get('record').querySelector('span').textContent = active ? '停止并保存' : audioOnly ? '开始录音' : '开始录制';
   get('pause').hidden = !active;
   get('pause').disabled = working;
   const pauseLabel = paused ? '继续录制' : '暂停录制';
   get('pause').setAttribute('aria-label', pauseLabel);
   get('pause').title = pauseLabel;
   get('pause').querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
-  get('state').textContent = preparing ? '准备中' : active ? (recording.state === 'inactive' ? '保存中' : paused ? '已暂停' : '录制中') : ready ? '预览中' : '待选画面';
+  get('state').textContent = preparing ? '准备中' : active ? (recording.state === 'inactive' ? '保存中' : paused ? '已暂停' : '录制中') : audioOnly ? '麦克风待命' : ready ? '预览中' : '待选画面';
   get('state').dataset.active = String(active);
   clock();
 }
@@ -82,11 +90,12 @@ async function refresh() {
     const open = document.createElement('button');
     const label = document.createElement('span');
     const shot = name.endsWith('.png');
+    const audio = name.endsWith('.audio.webm');
     const stamp = name.slice(4, 23);
-    label.textContent = (shot ? '截图' : name.endsWith('.partial.webm') ? '中断的录屏' : '录屏') + ' · ' +
+    label.textContent = (shot ? '截图' : (name.includes('.partial.') ? '中断的' : '') + (audio ? '录音' : '录屏')) + ' · ' +
       new Date(stamp.slice(0, 13) + ':' + stamp.slice(14, 16) + ':' + stamp.slice(17) + 'Z').toLocaleString();
     open.title = name;
-    open.append(icon(shot ? 'camera' : 'movie'), label);
+    open.append(icon(shot ? 'camera' : audio ? 'mic' : 'movie'), label);
     open.onclick = () => openMedia(name, shot);
     const reveal = document.createElement('button');
     reveal.className = 'icon';
@@ -100,7 +109,7 @@ async function refresh() {
 }
 function openMedia(name, shot) {
   const target = get(shot ? 'still' : 'playback');
-  get('replay-title').textContent = shot ? '截图预览' : '录屏回放';
+  get('replay-title').textContent = shot ? '截图预览' : name.endsWith('.audio.webm') ? '录音回放' : '录屏回放';
   target.hidden = false;
   target.src = 'aih-media://library/' + encodeURIComponent(name);
   get('replay').showModal();
@@ -120,6 +129,7 @@ function stopTracks(stream) {
   for (const track of stream?.getTracks() || []) track.stop();
 }
 function disconnect() {
+  cropRegion = undefined;
   stopTracks(display);
   display = undefined;
   video.srcObject = null;
@@ -193,14 +203,18 @@ async function startRecording() {
   notice();
   let opened = false;
   try {
-    if (micEnabled) microphone = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    if (!display?.active) throw new Error('共享画面已结束');
-    const tracks = [...display.getVideoTracks(), ...(microphone?.getAudioTracks() || [])];
+    if (audioOnly || micEnabled) microphone = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    if (!audioOnly && !display?.active) throw new Error('共享画面已结束');
+    const picture = !audioOnly && cropRegion ? window.captureTools.cropStream(video, cropRegion) : null;
+    const videoTracks = (picture?.stream || display)?.getVideoTracks() ?? [];
+    const tracks = [...videoTracks, ...(microphone?.getAudioTracks() ?? [])];
+    const endWave = audioOnly ? window.captureTools.waveform(microphone) : () => {};
+    stopMonitor = () => { picture?.stop(); endWave(); };
     const stream = new MediaStream(tracks);
     const codecs = micEnabled ? ['vp9,opus', 'vp8,opus'] : ['vp9', 'vp8'];
-    const mimeType = codecs.map(codec => 'video/webm;codecs=' + codec).find(type => MediaRecorder.isTypeSupported(type)) || 'video/webm';
+    const mimeType = audioOnly ? 'audio/webm;codecs=opus' : codecs.map(codec => 'video/webm;codecs=' + codec).find(type => MediaRecorder.isTypeSupported(type)) || 'video/webm';
     const recorder = new MediaRecorder(stream, { mimeType });
-    await api.begin();
+    await api.begin(audioOnly ? 'audio' : 'screen');
     opened = true;
     let pending = Promise.resolve();
     let error;
@@ -220,6 +234,7 @@ async function startRecording() {
     recorder.onerror = event => { error = event.error || new Error('编码失败'); stopRecording(); };
     recorder.onstop = async () => {
       freezeTime();
+      stopMonitor();
       stopTracks(microphone);
       microphone = undefined;
       disconnect();
@@ -227,7 +242,7 @@ async function startRecording() {
         await pending;
         await api.finish(!error, elapsed);
         if (error) throw error;
-        notice('录屏已保存');
+        notice(audioOnly ? '录音已保存' : '录屏已保存');
       } catch (err) { notice(describe(err)); }
       finally {
         recording = undefined;
@@ -239,8 +254,9 @@ async function startRecording() {
     recording = recorder;
     elapsed = 0;
     segmentStart = performance.now();
-    if (stopRequested || !display?.active) stopRecording();
+    if (stopRequested || (!audioOnly && !display?.active)) stopRecording();
   } catch (err) {
+    stopMonitor();
     stopTracks(microphone);
     microphone = undefined;
     if (opened) await api.finish(false);
@@ -262,6 +278,15 @@ async function screenshot() {
   notice('截图已保存');
   await refresh();
 }
+function useAudioMode(enabled) {
+  if (preparing || recording || busy) return;
+  if (enabled !== audioOnly) { disconnect(); elapsed = 0; }
+  audioOnly = enabled;
+  notice();
+  paint();
+}
+bind('audio-mode', () => useAudioMode(true));
+bind('screen-mode', () => useAudioMode(false));
 bind('select', selectSource);
 bind('disconnect', disconnect);
 bind('mic', () => { micEnabled = !micEnabled; paint(); });

@@ -3,7 +3,7 @@ const path = require('node:path');
 const { reserveDuration } = require('./webm-duration.cjs');
 const { randomUUID } = require('node:crypto');
 
-const ownFile = /^AIH-[\dT.-]+Z-[a-f0-9]{8}\.(webm|png|partial\.webm)$/;
+const ownFile = /^AIH-[\dT.-]+Z-[a-f0-9]{8}\.(png|(?:partial\.)?(?:audio\.)?webm)$/;
 
 class Recordings {
   constructor(folder) {
@@ -19,12 +19,13 @@ class Recordings {
     return { file, handle: await fs.open(file, 'wx', 0o600) };
   }
 
-  async begin() {
+  async begin(kind = 'screen') {
+    if (!['screen', 'audio'].includes(kind)) throw new Error('录制类型无效');
     if (this.active) throw new Error('已有录制进行中');
     const session = { queue: Promise.resolve(), error: null, first: true };
     this.active = session;
     try {
-      Object.assign(session, await this.create('.partial.webm'));
+      Object.assign(session, await this.create(kind === 'audio' ? '.partial.audio.webm' : '.partial.webm'));
     } catch (error) {
       this.active = null;
       throw error;
@@ -67,7 +68,7 @@ class Recordings {
       if (!size) await fs.unlink(session.file);
       if (session.error) throw session.error;
       if (complete && !size) throw new Error('没有收到视频帧');
-      if (complete && size) await fs.rename(session.file, session.file.replace(/\.partial\.webm$/, '.webm'));
+      if (complete && size) await fs.rename(session.file, session.file.replace('.partial.', '.'));
     } finally {
       await session.handle.close().catch(() => {});
       this.active = null;

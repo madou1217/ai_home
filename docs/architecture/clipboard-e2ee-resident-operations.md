@@ -181,3 +181,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### 累积历史容量及精确写入
 
 `history-rollover-capacity` 以独立 clean witness、可信完整检查点、绑定 catalog 和双归档 lease/handle 验证为前置。预算内完成五类全量对账，统计各类匿名主体峰值、累计字节/行、登记数量/长度、witness 含64 KiB写入预留、identity/合计预算；80%/达到限制预警。超轮换预算的既有镜像只在通用 backup 有界条件内验证精确字节，明确 reconciled=false，不计算主体峰值。旧归档不裁剪，报告不代表下一次候选必然可发布。长期超边界需新权威存储方案。精确迁移及 rollover 的 SQLite 连接显式 secure_delete(ON) 并核对 pragma，消除大批删除产生的残留空闲单元字节差异；不承诺物理介质安全擦除，既有精确 recovery 承诺不修改。
+
+#### 累积轮换的单主体独立调度
+
+原有离线 classifier API 保持原语义；累积预演与实际写入共用 predecessor-aware quota，来自已验证的完整前代行，逐类按二进制主体顺序读取有界候选分组（原本地活跃行上限、严格 NodeID 和计数检查），每次仅消费该主体剩余额度，逐条原始验证、原始迁出及前后计数条件不变。确认跟随交换 quota；处置 deferred 仍使用原过期检查。满额仅跳过该主体，不能将其本地记录视为已归档；前代及增量合并后的生产 parser 和完整对账、批准摘要、独立见证及四文件持有协议不变。新增 principalQuotaBlockedCandidates 是分类后满额主体的剩余筛选匹配数，不是全部未分类/已验证过期行；全局预算仍严格拒绝，无自动清理。见指南32。

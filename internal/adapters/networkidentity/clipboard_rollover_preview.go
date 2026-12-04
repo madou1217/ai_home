@@ -243,25 +243,6 @@ func rolloverImageTx(ctx context.Context, dir string, f *os.File, work func(*sql
 	}
 	return tx.Commit()
 }
-func classifyRollover(ctx context.Context, tx *sql.Tx, at time.Time) error {
-	if e := classifyDispositionBatch(ctx, tx, &wire.DispositionArchiveResult{}, true, func() time.Time { return at }); e != nil {
-		return e
-	}
-	before, e := exchangeArchiveSnapshot(ctx, tx)
-	if e != nil {
-		return e
-	}
-	if _, e = archiveExchangeBatch(ctx, tx, before, before.Candidates, exchangeArchiveCandidates); e != nil {
-		return e
-	}
-	if _, e = confirmedArchiveSnapshot(ctx, tx); e != nil {
-		return e
-	}
-	if e = classifyReceiptBatch(ctx, tx, &wire.ReceiptArchiveResult{}); e != nil {
-		return e
-	}
-	return classifyOutboxBatch(ctx, tx, &wire.OutboxArchiveResult{})
-}
 func purgeRolloverDelta(ctx context.Context, tx *sql.Tx, counts [5]int64) error {
 	for _, step := range []struct {
 		kind int
@@ -349,7 +330,11 @@ func PreviewHistoryRollover(ctx context.Context, root, required, expected, repli
 		at := time.Now().Truncate(time.Second)
 		result = wire.HistoryRolloverPreview{CheckpointDigest: before.Digest, PriorRevision: b.Revision, PriorDigest: b.Digest, PriorCounts: record.Counts, ClassificationTime: at.Unix(), CandidateRevision: b.Revision, CandidateDigest: b.Digest, CandidateCounts: record.Counts, CandidateBytes: record.Bytes, SimulatedPurgeDigest: before.Digest}
 		after, e := predictIdentityMutation(ctx, root, source, before, func(dir string, f *os.File) error {
-			if e := rolloverImageTx(ctx, dir, f, func(tx *sql.Tx) error { return classifyRollover(ctx, tx, at) }); e != nil {
+			if e := rolloverImageTx(ctx, dir, f, func(tx *sql.Tx) error {
+				var e error
+				result.PrincipalQuotaBlockedCandidates, e = classifyRollover(ctx, tx, at, prior)
+				return e
+			}); e != nil {
 				return e
 			}
 			candidate := wire.MetadataArchiveRecord{Version: 1, Revision: w.record.Revision, CheckpointDigest: before.Digest, PublicationMode: metadataPublicationMode()}

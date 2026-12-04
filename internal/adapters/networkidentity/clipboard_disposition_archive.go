@@ -260,6 +260,10 @@ func (s *Store) archiveClipboardDispositions(ctx context.Context, clock func() t
 
 // Shared classifier; callers must own an offline transaction or a private preview image.
 func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.DispositionArchiveResult, fenced bool, clock func() time.Time) error {
+	return classifyDispositionBatchWithQuota(ctx, tx, result, fenced, clock, nil)
+}
+func classifyDispositionBatchWithQuota(ctx context.Context, tx identityTx, result *wire.DispositionArchiveResult, fenced bool, clock func() time.Time, quota *rolloverPrincipalQuota) error {
+
 	now := clock()
 	cutoff := now.Add(-wire.MaxLifetime).Unix()
 	before, e := dispositionArchiveSnapshot(ctx, tx, cutoff)
@@ -268,6 +272,9 @@ func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.D
 	}
 	if before.Archived > dispositionArchiveTotal || before.ArchivePeakIssuer > dispositionArchivePerIssuer || before.Active > inboxDispositionsTotal {
 		return wire.ErrInboxCapacity
+	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != before.Candidates) {
+		return ErrHistoryIndex
 	}
 	limit := min(int64(dispositionArchiveBatch), int64(dispositionArchiveTotal)-before.Archived, before.Candidates)
 	if before.Candidates > 0 && limit == 0 {
@@ -283,7 +290,14 @@ func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.D
 	var afterIssuer network.NodeID
 	firstIssuer := true
 	for result.Moved < limit {
-		issuer, used, e := nextDispositionArchiveIssuer(ctx, tx, cutoff, firstIssuer, afterIssuer)
+		var issuer network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			issuer, used, e = nextDispositionArchiveIssuer(ctx, tx, cutoff, firstIssuer, afterIssuer)
+		} else {
+			issuer, used, e = quota.next()
+		}
 		if errors.Is(e, sql.ErrNoRows) {
 			break
 		}
@@ -322,6 +336,9 @@ func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.D
 			if moved {
 				used++
 				result.Moved++
+				if quota != nil {
+					quota.counts[string(issuer)]++
+				}
 			} else {
 				result.Deferred++
 			}
@@ -332,7 +349,7 @@ func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.D
 	}
 	// Age/cursor candidates can all be live. That is a successful no-op,
 	// distinct from no progress because the archive quota is exhausted.
-	if result.Moved == 0 && before.Candidates > result.Deferred {
+	if result.Moved == 0 && before.Candidates > result.Deferred && (quota == nil || before.Candidates != result.Deferred+quota.skipped) {
 		return wire.ErrInboxCapacity
 	}
 	result.Status, e = dispositionArchiveSnapshot(ctx, tx, cutoff)

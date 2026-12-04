@@ -130,18 +130,32 @@ func archiveOneExchange(ctx context.Context, tx identityTx, peer network.NodeID,
 // caller, with one shared quota across all classifications. All lookups and
 // mutations remain in the same witnessed transaction.
 func archiveExchangeBatch(ctx context.Context, tx identityTx, before wire.ExchangeArchiveStatus, candidateCount int64, candidates string) (result wire.ExchangeArchiveResult, err error) {
+	return archiveExchangeBatchWithQuota(ctx, tx, before, candidateCount, candidates, nil)
+}
+func archiveExchangeBatchWithQuota(ctx context.Context, tx identityTx, before wire.ExchangeArchiveStatus, candidateCount int64, candidates string, quota *rolloverPrincipalQuota) (result wire.ExchangeArchiveResult, err error) {
+
 	if before.Archived > exchangeArchiveTotal || before.ArchivePeakPeer > exchangeArchivePerPeer {
 		return result, ErrClipboardExchangeHistoryFull
 	}
 	if candidateCount < 0 || candidateCount > before.Candidates {
 		return result, wire.ErrBackupWitnessRunning
 	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != candidateCount) {
+		return result, ErrHistoryIndex
+	}
 	limit := min(int64(exchangeArchiveBatch), int64(exchangeArchiveTotal)-before.Archived, candidateCount)
 	if candidateCount > 0 && limit == 0 {
 		return result, ErrClipboardExchangeHistoryFull
 	}
 	for result.Moved < limit {
-		peer, used, e := nextExchangeArchivePeer(ctx, tx, candidates)
+		var peer network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			peer, used, e = nextExchangeArchivePeer(ctx, tx, candidates)
+		} else {
+			peer, used, e = quota.next()
+		}
 		if errors.Is(e, sql.ErrNoRows) {
 			break
 		}
@@ -165,9 +179,12 @@ func archiveExchangeBatch(ctx context.Context, tx identityTx, before wire.Exchan
 			}
 			used++
 			result.Moved++
+			if quota != nil {
+				quota.counts[string(peer)]++
+			}
 		}
 	}
-	if candidateCount > 0 && result.Moved == 0 {
+	if candidateCount > 0 && result.Moved == 0 && (quota == nil || quota.skipped != candidateCount) {
 		return result, ErrClipboardExchangeHistoryFull
 	}
 	result.Status, err = exchangeArchiveSnapshot(ctx, tx)

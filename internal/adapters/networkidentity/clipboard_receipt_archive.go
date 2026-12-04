@@ -150,6 +150,9 @@ func (s *Store) ArchiveClipboardReceipts(ctx context.Context) (result wire.Recei
 
 // Shared classifier; callers must own an offline transaction or a private preview image.
 func classifyReceiptBatch(ctx context.Context, tx identityTx, result *wire.ReceiptArchiveResult) error {
+	return classifyReceiptBatchWithQuota(ctx, tx, result, nil)
+}
+func classifyReceiptBatchWithQuota(ctx context.Context, tx identityTx, result *wire.ReceiptArchiveResult, quota *rolloverPrincipalQuota) error {
 	before, e := receiptArchiveSnapshot(ctx, tx)
 	if e != nil {
 		return e
@@ -157,12 +160,22 @@ func classifyReceiptBatch(ctx context.Context, tx identityTx, result *wire.Recei
 	if before.Archived > receiptArchiveTotal || before.ArchivePeakSender > receiptArchivePerSender {
 		return wire.ErrInboxCapacity
 	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != before.Candidates) {
+		return ErrHistoryIndex
+	}
 	limit := min(int64(receiptArchiveBatch), int64(receiptArchiveTotal)-before.Archived, before.Candidates)
 	if before.Candidates > 0 && limit == 0 {
 		return wire.ErrInboxCapacity
 	}
 	for result.Moved < limit {
-		sender, used, e := nextReceiptArchiveSender(ctx, tx)
+		var sender network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			sender, used, e = nextReceiptArchiveSender(ctx, tx)
+		} else {
+			sender, used, e = quota.next()
+		}
 		if errors.Is(e, sql.ErrNoRows) {
 			break
 		}
@@ -186,9 +199,12 @@ func classifyReceiptBatch(ctx context.Context, tx identityTx, result *wire.Recei
 			}
 			used++
 			result.Moved++
+			if quota != nil {
+				quota.counts[string(sender)]++
+			}
 		}
 	}
-	if before.Candidates > 0 && result.Moved == 0 {
+	if before.Candidates > 0 && result.Moved == 0 && (quota == nil || quota.skipped != before.Candidates) {
 		return wire.ErrInboxCapacity
 	}
 	result.Status, e = receiptArchiveSnapshot(ctx, tx)

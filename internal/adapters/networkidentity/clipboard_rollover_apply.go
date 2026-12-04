@@ -32,7 +32,7 @@ func rolloverMutation(ctx context.Context, dir string, f *os.File, old wire.Rece
 		if e != nil || actual == nil || *actual != old {
 			return ErrHistoryRolloverPreview
 		}
-		if e = classifyRollover(ctx, tx, at); e != nil {
+		if _, e = classifyRollover(ctx, tx, at, prior); e != nil {
 			return e
 		}
 		deltaRecord := template

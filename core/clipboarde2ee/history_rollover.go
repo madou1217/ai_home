@@ -10,9 +10,13 @@ type HistoryRolloverPreview struct {
 	ClassificationTime int64    `json:"classificationTime"`
 	PriorCounts        [5]int64 `json:"priorCounts"`
 	DeltaCounts        [5]int64 `json:"deltaCounts"`
-	CandidateCounts    [5]int64 `json:"candidateCounts"`
-	CandidateDigest    string   `json:"candidateDigest"`
-	CandidateBytes     int64    `json:"candidateBytes"`
+	// Remaining filter matches at principals with no external archive quota.
+	// Includes age/cursor matches whose approval still needs expiry validation.
+	PrincipalQuotaBlockedCandidates [5]int64 `json:"principalQuotaBlockedCandidates"`
+
+	CandidateCounts [5]int64 `json:"candidateCounts"`
+	CandidateDigest string   `json:"candidateDigest"`
+	CandidateBytes  int64    `json:"candidateBytes"`
 	// SimulatedPurgeDigest is the private copy with the OLD binding, never
 	// a valid new admission/recovery commitment.
 	SimulatedPurgeDigest string `json:"simulatedPurgeDigest"`

@@ -174,6 +174,9 @@ func (s *Store) ArchiveClipboardOutbox(ctx context.Context) (result wire.OutboxA
 
 // Shared classifier; callers must own an offline transaction or a private preview image.
 func classifyOutboxBatch(ctx context.Context, tx identityTx, result *wire.OutboxArchiveResult) error {
+	return classifyOutboxBatchWithQuota(ctx, tx, result, nil)
+}
+func classifyOutboxBatchWithQuota(ctx context.Context, tx identityTx, result *wire.OutboxArchiveResult, quota *rolloverPrincipalQuota) error {
 	before, e := outboxArchiveSnapshot(ctx, tx)
 	if e != nil {
 		return e
@@ -181,12 +184,22 @@ func classifyOutboxBatch(ctx context.Context, tx identityTx, result *wire.Outbox
 	if before.Archived > outboxArchiveTotal || before.ArchivePeakIssuer > outboxArchivePerIssuer {
 		return wire.ErrOutboxCapacity
 	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != before.Candidates) {
+		return ErrHistoryIndex
+	}
 	limit := min(int64(outboxArchiveBatch), int64(outboxArchiveTotal)-before.Archived, before.Candidates)
 	if before.Candidates > 0 && limit == 0 {
 		return wire.ErrOutboxCapacity
 	}
 	for result.Moved < limit {
-		issuer, used, e := nextOutboxArchiveIssuer(ctx, tx)
+		var issuer network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			issuer, used, e = nextOutboxArchiveIssuer(ctx, tx)
+		} else {
+			issuer, used, e = quota.next()
+		}
 		if errors.Is(e, sql.ErrNoRows) {
 			break
 		}
@@ -210,9 +223,12 @@ func classifyOutboxBatch(ctx context.Context, tx identityTx, result *wire.Outbox
 			}
 			used++
 			result.Moved++
+			if quota != nil {
+				quota.counts[string(issuer)]++
+			}
 		}
 	}
-	if before.Candidates > 0 && result.Moved == 0 {
+	if before.Candidates > 0 && result.Moved == 0 && (quota == nil || quota.skipped != before.Candidates) {
 		return wire.ErrOutboxCapacity
 	}
 	result.Status, e = outboxArchiveSnapshot(ctx, tx)

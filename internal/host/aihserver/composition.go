@@ -64,7 +64,6 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingresolver"
-	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/pty"
 	"github.com/madou1217/ai_home/internal/runtime/renderplugin"
@@ -674,7 +673,6 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	var backgroundDaemons *backgroundDaemonsRuntime
 	var housekeepingDaemons *HousekeepingDaemons
 	var distributionUpdates io.Closer
-	var upgradeScheduler *providercliupgrade.Scheduler
 	var windowScheduler *windowactivation.Scheduler
 	var proxyServeManager *proxyserve.Manager
 	var pluginBundle *localPluginRuntimeBundle
@@ -710,9 +708,6 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if resultErr != nil && housekeepingDaemons != nil {
 			_ = housekeepingDaemons.Close()
-		}
-		if resultErr != nil && upgradeScheduler != nil {
-			_ = upgradeScheduler.Close()
 		}
 		if resultErr != nil && windowScheduler != nil {
 			_ = windowScheduler.Close()
@@ -1600,7 +1595,6 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		authorizer:     authorizer,
 		aiHomeDir:      aiHomeDir,
 	})
-	upgradeScheduler = startupRuntime.upgradeScheduler
 	windowScheduler = startupRuntime.windowScheduler
 	proxyServeManager = startupRuntime.proxyServeManager
 	watchWSCloser = startupRuntime.watchWSCloser
@@ -1978,9 +1972,6 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		}
 		if distributionUpdates != nil {
 			closers = append(closers, distributionUpdates)
-		}
-		if upgradeScheduler != nil {
-			closers = append(closers, upgradeScheduler)
 		}
 		if windowScheduler != nil {
 			closers = append(closers, windowScheduler)

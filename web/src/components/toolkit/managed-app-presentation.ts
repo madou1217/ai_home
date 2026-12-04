@@ -1,5 +1,4 @@
 import type { Account, ManagedAppItem } from '@/types';
-import type { ManagedAppUpgradeView } from './provider-cli-upgrade-presentation';
 import { supportsClaudePreflight } from './managed-app-capabilities';
 
 const HOOK_REASON_LABELS: Record<string, string> = {
@@ -26,14 +25,10 @@ export function getAppHookStatusDetail(app: ManagedAppItem) {
 }
 
 /** 卡片与移动端共用诊断文案；常规版本状态留给原有读数和更新按钮。 */
-export function getManagedAppWarning(app: ManagedAppItem, upgrade?: ManagedAppUpgradeView | null) {
-  const upgradeWarning = Boolean(upgrade && (upgrade.attention || upgrade.statusTone === 'error'
-    || (app.installed && upgrade.statusTone === 'warning' && !upgrade.hasUpdate)));
+export function getManagedAppWarning(app: ManagedAppItem) {
   return [
     app.availabilityError || '',
     app.installed ? getAppHookStatusDetail(app) : '',
-    upgradeWarning ? [upgrade?.statusLabel, upgrade?.reasonText].filter(Boolean).join('：') : '',
-    upgradeWarning && upgrade?.blockedVersions.length ? `已拉黑版本：${upgrade.blockedVersions.join('、')}` : ''
   ].filter(Boolean).join('\n');
 }
 

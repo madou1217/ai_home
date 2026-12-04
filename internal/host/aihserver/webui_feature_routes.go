@@ -148,11 +148,11 @@ func appendWebUIFeatureRoutes(routes []webuiRoute, dependencies webuiRouteDepend
 		return nil, err
 	}
 	routes = append(routes, codexHooksRoutes...)
-	// Provider CLI 自动升级与窗口激活调度器路由统一由 webui_scheduler_routes 装配。
+	// 窗口激活调度器路由统一由 webui_scheduler_routes 装配。
 	schedulerRoutes, err := buildWebUISchedulerRoutesWithPorts(dependencies, webuiSchedulerPorts{
-		UpgradeScheduler:   dependencies.UpgradeScheduler,
-		WindowScheduler:    dependencies.WindowScheduler,
-		SkipSchedulerStart: true,
+		WindowScheduler:      dependencies.WindowScheduler,
+		SkipUpgradeScheduler: true,
+		SkipSchedulerStart:   true,
 	})
 	if err != nil {
 		return nil, err

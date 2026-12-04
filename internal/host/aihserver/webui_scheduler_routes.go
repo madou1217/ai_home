@@ -27,14 +27,15 @@ import (
 
 // webuiSchedulerPorts 允许组合根（composition.go / webuiroutes.go）或单测注入已启停管理的调度器实例与探测端口。
 type webuiSchedulerPorts struct {
-	UpgradeScheduler   *providercliupgrade.Scheduler
-	WindowScheduler    *windowactivation.Scheduler
-	UpgradeConfig      *providercliupgrade.SchedulerConfig
-	WindowConfig       *windowactivation.SchedulerConfig
-	ResolveOrigin      func() string
-	ClientKey          func() string
-	LocalHandler       http.Handler
-	SkipSchedulerStart bool
+	UpgradeScheduler     *providercliupgrade.Scheduler
+	WindowScheduler      *windowactivation.Scheduler
+	UpgradeConfig        *providercliupgrade.SchedulerConfig
+	WindowConfig         *windowactivation.SchedulerConfig
+	ResolveOrigin        func() string
+	ClientKey            func() string
+	LocalHandler         http.Handler
+	SkipUpgradeScheduler bool
+	SkipSchedulerStart   bool
 }
 
 // buildWebUISchedulerRoutes 装配 provider CLI 自动升级与窗口激活的管理路由及对应调度器。
@@ -52,7 +53,7 @@ func buildWebUISchedulerRoutesWithPorts(
 	depsCopy.AIHomeDir = aiHome
 
 	upgradeSched := ports.UpgradeScheduler
-	if upgradeSched == nil && aiHome != "" && dependencies.Catalog != nil {
+	if !ports.SkipUpgradeScheduler && upgradeSched == nil && aiHome != "" && dependencies.Catalog != nil {
 		upgradeSched = NewUpgradeScheduler(depsCopy, ports)
 		if !ports.SkipSchedulerStart {
 			upgradeSched.Start(context.Background())

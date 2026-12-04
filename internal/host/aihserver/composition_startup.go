@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/proxyserve"
 	"github.com/madou1217/ai_home/internal/runtime/windowactivation"
 )
@@ -29,7 +28,6 @@ type webuiStartupRuntimeInputs struct {
 // 出错时也返回已构造的部分（调用方按 newHandlers 既有的 defer 顺序关闭），
 // 因此调用方应先接住各字段，再处理 error。
 type webuiStartupRuntime struct {
-	upgradeScheduler    *providercliupgrade.Scheduler
 	windowScheduler     *windowactivation.Scheduler
 	routes              []webuiRoute
 	watchWSCloser       io.Closer
@@ -42,8 +40,8 @@ type webuiStartupRuntime struct {
 
 // newWebUIStartupRuntime 装配 WebUI 启动路由与后台守护进程。
 //
-// 顺序是语义的一部分：升级/窗口调度器必须在 buildWebUIRoutes 之前创建、
-// Start 并回填到路由依赖；诊断路由、会话回收/GC 守护、更新检测、后台守护
+// 顺序是语义的一部分：窗口调度器必须在 buildWebUIRoutes 之前创建、Start
+// 并回填到路由依赖；诊断路由、会话回收/GC 守护、更新检测、后台守护
 // 与启动清理随后依次接线。更新检测失败只记录日志，不影响启动。
 func newWebUIStartupRuntime(inputs webuiStartupRuntimeInputs) (*webuiStartupRuntime, error) {
 	startup := &webuiStartupRuntime{}
@@ -52,11 +50,8 @@ func newWebUIStartupRuntime(inputs webuiStartupRuntimeInputs) (*webuiStartupRunt
 		ClientKey:    inputs.clientKey,
 		LocalHandler: inputs.windowProbeMux,
 	}
-	startup.upgradeScheduler = NewUpgradeScheduler(deps, schedulerPorts)
-	startup.upgradeScheduler.Start(inputs.ctx)
 	startup.windowScheduler = NewWindowActivationScheduler(deps, schedulerPorts)
 	startup.windowScheduler.Start(inputs.ctx)
-	deps.UpgradeScheduler = startup.upgradeScheduler
 	deps.WindowScheduler = startup.windowScheduler
 	startup.proxyServeManager = proxyserve.NewManager(proxyserve.Options{
 		AIHomeDir:     deps.AIHomeDir,

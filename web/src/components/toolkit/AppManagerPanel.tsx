@@ -16,19 +16,9 @@ import AppAdvancedSettingsModal from '@/features/toolkit/AppAdvancedSettingsModa
 import { KimiDesktopLoginModal } from '@/features/accounts/KimiDesktopLoginModal';
 import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
 import { APP_CATEGORIES, useManagedApps } from './use-managed-apps';
-import { describeClearBrokenResult } from './provider-cli-upgrade-presentation';
-import { useProviderCliUpgrade } from './use-provider-cli-upgrade';
 import { useAdoptLaunchedTerminal } from '@/features/web-terminal/use-adopt-launched-terminal';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import { toolkitRequestError as requestError } from './request-error';
-
-const UPGRADE_TRACK_TONES: Record<string, 'neutral' | 'info' | 'success' | 'warning' | 'danger'> = {
-  success: 'success',
-  warning: 'warning',
-  error: 'danger',
-  active: 'info',
-  neutral: 'neutral'
-};
 
 export default function AppManagerPanel() {
   const adoptLaunchedTerminal = useAdoptLaunchedTerminal();
@@ -51,17 +41,6 @@ export default function AppManagerPanel() {
     installHooks,
     uninstallHooks
   } = useManagedApps();
-  const {
-    loading: upgradeLoading,
-    error: upgradeError,
-    fetchStatus: fetchUpgradeStatus,
-    mode: upgradeMode,
-    byProvider: upgradeByProvider,
-    updatable: upgradeUpdatable,
-    attention: upgradeAttention,
-    clearBroken,
-    clearingProvider
-  } = useProviderCliUpgrade();
   const [category, setCategory] = useState('ALL');
   const { surfaceRef: appGridRef, switchSurface: switchAppGrid } = useSurfaceSwitch<HTMLDivElement>();
   const [advancedAppId, setAdvancedAppId] = useState('');
@@ -84,7 +63,6 @@ export default function AppManagerPanel() {
 
   const refreshAll = () => {
     void fetchApps();
-    void fetchUpgradeStatus();
   };
 
   const openManagedApp = async (app: ManagedAppLaunchTarget, accountRef?: string, unscoped = false) => {
@@ -131,23 +109,16 @@ export default function AppManagerPanel() {
     }
   };
 
-  const handleClearUpgradeBroken = async (provider: string) => {
-    const result = await clearBroken(provider);
-    const text = describeClearBrokenResult(result);
-    if (result.ok) message.success(`${provider}：${text}`);
-    else message.error(`${provider}：${text}`, 8);
-  };
-
   return (
     <section className="toolkit-page toolkit-domain-panel" aria-labelledby="toolkit-apps-title">
       <ToolkitPanelHeader
         titleId="toolkit-apps-title"
         title="应用管理"
-        subtitle="管理本机 CLI 与桌面应用安装、启停及空闲自动升级状态。"
+        subtitle="管理本机 CLI 与桌面应用安装、启停及配置。"
         extra={(
           <Button
             icon={<ReloadOutlined />}
-            loading={loading || upgradeLoading}
+            loading={loading}
             onClick={refreshAll}
           >
             重新探测
@@ -164,16 +135,6 @@ export default function AppManagerPanel() {
           应用清单读取失败
         </InlineNote>
       ) : null}
-      {upgradeError ? (
-        <InlineNote
-          tone="error"
-          description={upgradeError}
-          action={<Button size="small" onClick={() => void fetchUpgradeStatus()}>重试</Button>}
-        >
-          升级状态读取失败
-        </InlineNote>
-      ) : null}
-
       {loading && !data ? (
         <HudStateView variant="loading" code="APPS // INVENTORY" title="正在探测主机应用清单..." compact />
       ) : data ? (
@@ -189,16 +150,6 @@ export default function AppManagerPanel() {
                 detail: hookSupportedCount ? '本地新回合即时同步到 WebUI' : '当前清单无支持项',
                 tone: hookSupportedCount === 0 ? 'neutral' : hookReadyCount === hookSupportedCount ? 'success' : 'warning'
               },
-              {
-                label: 'CLI 自动升级',
-                value: upgradeMode.label,
-                detail: upgradeAttention
-                  ? `${upgradeAttention} 个失败待确认`
-                  : upgradeUpdatable
-                    ? `${upgradeUpdatable} 个有新版`
-                    : upgradeMode.detail,
-                tone: upgradeAttention ? 'danger' : UPGRADE_TRACK_TONES[upgradeMode.tone]
-              }
             ]}
           />
 
@@ -245,13 +196,10 @@ export default function AppManagerPanel() {
                       accounts={accounts}
                       runningAccountPids={runningAccountPids}
                       runningCliAccountPids={runningCliAccountPids}
-                      upgrade={app.type === 'cli' ? (upgradeByProvider[app.provider] || null) : null}
-                      clearingUpgrade={clearingProvider === app.provider}
                       onAction={(target, action) => void runAppAction(target, action)}
                       onCheckUpdate={(target) => void checkAppUpdate(target)}
                       onOpenApp={(target, accountRef, unscoped) => void openManagedApp(target, accountRef, unscoped)}
                       onCloseApp={(target, accountRef) => void closeManagedApp(target, accountRef)}
-                      onClearUpgradeBroken={(provider) => void handleClearUpgradeBroken(provider)}
                       onEditConfig={(target) => setAdvancedAppId(target.id)}
                     />
                   ))}

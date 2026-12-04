@@ -7,7 +7,6 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
-  SafetyCertificateOutlined,
   SettingOutlined,
   StarFilled,
   StopOutlined
@@ -23,8 +22,6 @@ import {
 } from '@/components/toolkit/managed-app-presentation';
 import { toolkitRequestError as requestError } from '@/components/toolkit/request-error';
 import { APP_CATEGORIES, useManagedApps } from '@/components/toolkit/use-managed-apps';
-import { describeClearBrokenResult, type ManagedAppUpgradeView } from '@/components/toolkit/provider-cli-upgrade-presentation';
-import { useProviderCliUpgrade } from '@/components/toolkit/use-provider-cli-upgrade';
 import ToolkitWarningDot from '@/components/toolkit/ToolkitWarningDot';
 import { KimiDesktopLoginModal } from '@/features/accounts/KimiDesktopLoginModal';
 import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
@@ -42,10 +39,10 @@ import {
   TelemetryGrid,
   TelemetryTile
 } from '@/mobile/ui';
-import type { HudTone, SwipeAction } from '@/mobile/ui';
+import type { SwipeAction } from '@/mobile/ui';
 import { toolkitAPI } from '@/services/api';
 import type { Account, ManagedAppItem } from '@/types';
-import { ActionButton, InlineError, Note, PanelToolbar, StatusText, TaskStatus } from './toolkit-parts';
+import { ActionButton, InlineError, PanelToolbar, StatusText, TaskStatus } from './toolkit-parts';
 import styles from '../MobileToolkit.module.css';
 import { useAdoptLaunchedTerminal } from '@/features/web-terminal/use-adopt-launched-terminal';
 
@@ -53,15 +50,6 @@ const TYPE_CODES: Record<ManagedAppItem['type'], string> = {
   cli: 'CLI',
   desktop: 'DESKTOP',
   ide: 'IDE'
-};
-
-/** 自动升级 tone → 移动端 HUD tone；一处映射，卡片与详情共用。 */
-const UPGRADE_HUD_TONES: Record<ManagedAppUpgradeView['statusTone'], HudTone> = {
-  success: 'ok',
-  warning: 'warn',
-  error: 'err',
-  active: 'info',
-  neutral: 'muted'
 };
 
 function canLaunch(app: ManagedAppItem) {
@@ -96,21 +84,10 @@ export default function AppsPanel() {
     installHooks,
     uninstallHooks
   } = useManagedApps();
-  const {
-    error: upgradeError,
-    fetchStatus: fetchUpgradeStatus,
-    mode: upgradeMode,
-    byProvider: upgradeByProvider,
-    updatable: upgradeUpdatable,
-    attention: upgradeAttention,
-    clearingProvider,
-    clearBroken
-  } = useProviderCliUpgrade();
   const [category, setCategory] = useState('ALL');
   const [detailId, setDetailId] = useState('');
   const [launchId, setLaunchId] = useState('');
   const [advancedAppId, setAdvancedAppId] = useState('');
-  const [clearResult, setClearResult] = useState<{ provider: string; ok: boolean; text: string } | null>(null);
   const [kimiDesktopLoginTarget, setKimiDesktopLoginTarget] = useState<{ app: ManagedAppItem; accountRef: string } | null>(null);
 
   const filteredApps = useMemo(() => {
@@ -123,16 +100,6 @@ export default function AppsPanel() {
   const detailApp = data?.apps.find((app) => app.id === detailId) || null;
   const launchApp = data?.apps.find((app) => app.id === launchId) || null;
   const advancedApp = data?.apps.find((app) => app.id === advancedAppId) || null;
-  /** 自动升级账本只对 CLI 成立；Desktop/IDE 由各自的更新渠道负责，卡片上不冒充。 */
-  const upgradeFor = (app: ManagedAppItem): ManagedAppUpgradeView | null => (
-    app.type === 'cli' ? (upgradeByProvider[app.provider] || null) : null
-  );
-
-  const handleClearBroken = async (provider: string) => {
-    const result = await clearBroken(provider);
-    setClearResult({ provider, ok: result.ok, text: describeClearBrokenResult(result) });
-  };
-
   const runningPidsFor = (app: ManagedAppItem) => (app.type === 'desktop' ? runningAccountPids : runningCliAccountPids);
   const hasRunningAccount = (app: ManagedAppItem) => sortManagedAppAccounts(accounts, app.provider)
     .some((account) => managedAppAccountIsRunning(account, runningPidsFor(app)));
@@ -243,11 +210,10 @@ export default function AppsPanel() {
         status={data ? `当前显示 ${filteredApps.length} 项` : null}
         refreshLabel="重新探测"
         refreshing={loading}
-        onRefresh={() => { void fetchApps(); void fetchUpgradeStatus(); }}
+        onRefresh={() => { void fetchApps(); }}
       />
 
       {error ? <InlineError title="应用清单读取失败" detail={error} onRetry={() => { void fetchApps(); }} retrying={loading} /> : null}
-      {upgradeError ? <InlineError title="升级状态读取失败" detail={upgradeError} onRetry={() => { void fetchUpgradeStatus(); }} retrying={false} /> : null}
 
       {data ? (
         <>
@@ -269,18 +235,6 @@ export default function AppsPanel() {
               tone={hookSupportedCount === 0 ? 'muted' : hookReadyCount === hookSupportedCount ? 'ok' : 'warn'}
               led={hookSupportedCount > 0}
               sub="新回合写入本地会话后可立即在 WebUI 看到"
-            />
-            <TelemetryTile
-              wide
-              label="CLI 自动升级"
-              value={upgradeMode.label}
-              tone={upgradeAttention ? 'err' : UPGRADE_HUD_TONES[upgradeMode.tone]}
-              led
-              sub={upgradeAttention
-                ? `${upgradeAttention} 个异常需要人工确认 · ${upgradeMode.detail}`
-                : upgradeUpdatable
-                  ? `${upgradeUpdatable} 个有新版 · ${upgradeMode.detail}`
-                  : upgradeMode.detail}
             />
           </TelemetryGrid>
 
@@ -307,7 +261,7 @@ export default function AppsPanel() {
                       <span className="mhud-row__meta">{TYPE_CODES[app.type]} · {getAppCurrentVersion(app)}</span>
                     </span>
                     <span className="mhud-row__side">
-                      <ToolkitWarningDot warning={getManagedAppWarning(app, upgradeFor(app))} />
+                      <ToolkitWarningDot warning={getManagedAppWarning(app)} />
                       {rowStatus(app)}
                     </span>
                   </SwipeRow>
@@ -319,7 +273,7 @@ export default function AppsPanel() {
                 action={category !== 'ALL' ? (
                   <ActionButton label="查看全部应用" tone="primary" onClick={() => setCategory('ALL')} />
                 ) : (
-                  <ActionButton icon={<ReloadOutlined />} label="重新探测" loading={loading} onClick={() => { void fetchApps(); void fetchUpgradeStatus(); }} />
+                  <ActionButton icon={<ReloadOutlined />} label="重新探测" loading={loading} onClick={() => { void fetchApps(); }} />
                 )}
               />
             )}
@@ -337,8 +291,6 @@ export default function AppsPanel() {
           busy={Boolean(busyActionFor(detailApp))}
           busyAction={busyActionFor(detailApp)}
           checking={Boolean(checkingUpdates[detailApp.id])}
-          hasUpdate={Boolean(upgradeFor(detailApp)?.hasUpdate)}
-          applying={Boolean(upgradeFor(detailApp)?.applying)}
           onOpen={() => setLaunchId(detailApp.id)}
           onInstall={() => void runAppAction(detailApp, 'install')}
           onUpdate={() => void checkAppUpdate(detailApp)}
@@ -349,12 +301,8 @@ export default function AppsPanel() {
           <AppDetail
             app={detailApp}
             status={rowStatus(detailApp)}
-            upgrade={upgradeFor(detailApp)}
-            clearResult={clearResult}
             busy={Boolean(busyActionFor(detailApp))}
-            clearingUpgrade={clearingProvider === detailApp.provider}
             onOpenAdvanced={() => setAdvancedAppId(detailApp.id)}
-            onClearBroken={() => void handleClearBroken(detailApp.provider)}
           />
         ) : null}
       </DetailSheet>
@@ -416,17 +364,13 @@ export default function AppsPanel() {
   );
 }
 
-function AppDetail({ app, status, upgrade, clearResult, busy, clearingUpgrade, onOpenAdvanced, onClearBroken }: {
+function AppDetail({ app, status, busy, onOpenAdvanced }: {
   app: ManagedAppItem;
   status: ReactNode;
-  upgrade: ManagedAppUpgradeView | null;
-  clearResult: { provider: string; ok: boolean; text: string } | null;
   busy: boolean;
-  clearingUpgrade: boolean;
   onOpenAdvanced: () => void;
-  onClearBroken: () => void;
 }) {
-  const warning = getManagedAppWarning(app, upgrade);
+  const warning = getManagedAppWarning(app);
   const rows = [
     { key: 'status', label: '状态', value: status },
     { key: 'version', label: '当前版本', value: getAppCurrentVersion(app), tone: app.installed ? undefined : 'muted' as const },
@@ -436,21 +380,6 @@ function AppDetail({ app, status, upgrade, clearResult, busy, clearingUpgrade, o
   return (
     <div className={styles.sheetStack}>
       <KeyValue rows={rows} />
-      {upgrade?.canClearBroken ? (
-        <div className={styles.sheetBlock}>
-          <p className={styles.prose}>已熔断：自动升级对该 CLI 暂停。「验证并解除」会用升级同一套验证检查当前安装的版本（可能需要十几秒），通过才解除；不会安装任何东西。</p>
-          <ActionButton
-            icon={<SafetyCertificateOutlined />}
-            label="验证并解除熔断"
-            loading={clearingUpgrade}
-            disabled={busy || clearingUpgrade}
-            onClick={onClearBroken}
-          />
-        </div>
-      ) : null}
-      {clearResult?.provider === app.provider ? (
-        <Note tone={clearResult.ok ? 'info' : 'err'}>{clearResult.text}</Note>
-      ) : null}
       {canOpenAdvanced(app) ? (
         <div className={styles.sheetBlock}>
           <p className={styles.prose}>
@@ -466,15 +395,11 @@ function AppDetail({ app, status, upgrade, clearResult, busy, clearingUpgrade, o
   );
 }
 
-function AppSheetFooter({ app, busy, busyAction, checking, hasUpdate, applying, onOpen, onInstall, onUpdate, onUninstall }: {
+function AppSheetFooter({ app, busy, busyAction, checking, onOpen, onInstall, onUpdate, onUninstall }: {
   app: ManagedAppItem;
   busy: boolean;
   busyAction?: string;
   checking: boolean;
-  /** 自动升级账本里有可跟进的新版：更新按钮图标挂黄点。 */
-  hasUpdate?: boolean;
-  /** 调度器正在装这个 provider：按钮转圈取代黄点。 */
-  applying?: boolean;
   onOpen: () => void;
   onInstall: () => void;
   onUpdate: () => void;
@@ -494,10 +419,9 @@ function AppSheetFooter({ app, busy, busyAction, checking, hasUpdate, applying, 
       ) : null}
       <ActionButton
         icon={<ReloadOutlined />}
-        label={applying ? '升级中' : '更新'}
-        dot={Boolean(hasUpdate) && !applying && !checking && !busy}
-        loading={applying || checking || busyAction === 'update'}
-        disabled={busy || checking || applying || app.canUpdate === false}
+        label="更新"
+        loading={checking || busyAction === 'update'}
+        disabled={busy || checking || app.canUpdate === false}
         onClick={onUpdate}
       />
       <ActionButton

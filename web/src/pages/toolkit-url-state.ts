@@ -9,9 +9,8 @@ export const TOOLKIT_PANEL_QUERY_KEY = 'panel';
 /**
  * 已并入其它面板的旧面板 id → 现在的面板 id。
  *
- * 「CLI 自动升级」不再是独立二级面板：它的一份结论直接长在「应用管理」的
- * provider 卡片上（同一份账本、同一个 provider）。旧链接、浏览器书签和别处
- * 引用的 `?panel=cli-upgrade` 必须还能落到应用管理，而不是打开一个空面板。
+ * 旧的 CLI 升级面板已经移除。旧链接、浏览器书签和别处引用的
+ * `?panel=cli-upgrade` 仍落到应用管理，而不是打开一个空面板。
  */
 const RETIRED_PANEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   'cli-upgrade': 'apps',

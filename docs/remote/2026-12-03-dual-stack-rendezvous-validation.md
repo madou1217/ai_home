@@ -133,3 +133,10 @@ Mac mini 本地忽略目录：旧日志 `.test-artifacts/p2p-pr19-current-main-2
 - 该轮没有更改或重启 AWS 生产 `com.meadeo.ai_home.service`，没有修改安全组、防火墙或生产 Tailscale 配置。
 - 尝试将测试客户端绑定 Mac mini 的 Tailscale IPv4 `100.111.196.96`，内核返回 `EADDRNOTAVAIL`；该地址未配置为可供普通 socket 绑定的本机接口，因此不把用户态 Tailscale 控制/代理路径冒充 AIH 原生 UDP P2P 验收。
 - 真实跨设备公网 IPv4 AIH QUIC 仍需获准的 TCP+UDP 3478 协调器；公网 IPv6 双机直连继续为可选项。
+
+
+## PR #24 合并记录（2026-12-04）
+
+- 双栈 Rendezvous、IPv6 v2 framing、同族配对、Fake-IP fail-closed 与 IPv4/IPv6 loopback 集成测试已通过 [PR #24](https://github.com/madou1217/ai_home/pull/24) 合并到 main。
+- Squash merge commit：`c3303adfcb8c2e285f4974a95486a109b86d25ee`。
+- 合并不代表真实跨设备 AIH 原生公网 P2P 已验收。AWS 协调器入站 TCP/UDP 3478 仍受 IAM 权限限制；没有修改安全组/防火墙。公网 IPv6 双机直连仍为可选增强。

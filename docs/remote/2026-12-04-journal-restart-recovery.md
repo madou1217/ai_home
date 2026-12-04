@@ -76,3 +76,8 @@ Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 �
 这是 SQLite Journal 的进程关闭/重新打开测试，不是突然断电或 `SIGKILL` 的硬件持久化证明；也没有重启真实 Connector、Hub、AWS Server 或 FUSE 客户端。Linux FUSE lost-response 只由 fake authority 单测模拟，尚未进行真实跨机网络故障注入。本轮验证的是安全底线：**结果不确定时不重放，先保留证据并阻止后续写入。**
 
 因此 R04 / R17 仍为“部分完成”；生产 Connector / Hub / Server / FUSE 服务进程崩溃、跨机在途响应丢失、`SIGKILL` 落在 syscall/SQLite commit 中间、掉电恢复和跨机故障注入仍需独立验收。before-Finish 测试是受控故障注入，不等于掉电或生产服务全链路恢复。
+
+
+## CI matrix added for native recovery tests
+
+The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. This makes the Windows NTFS process-exit fixture an actual native test rather than a cross-compile-only check. PR #36 CI is pending; record platform results here after the run completes.

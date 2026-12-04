@@ -12,7 +12,7 @@
       if (open || (!src && !busy && (page === 'translate' || (page === 'ocr' && !selectedFile)))) {
         const id = ids[0];
         const bytes = await transport.invoke('read_queued_image', { id });
-        const image = new File([bytes], 'AIH Recorder.png', { type: 'image/png' });
+        const image = new File([bytes], '收到的图片.png', { type: 'image/png' });
         go('ocr');
         await showFile(image);
         await transport.invoke('acknowledge_image', { id });

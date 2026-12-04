@@ -80,6 +80,7 @@ type archiveLookupParser struct {
 	receiptSink   func(string, string, []byte, int64) error
 	historySink   func(int, []any) error
 	diskIndex     *segmentDiskIndex
+	rowSink       func(int, []any, []byte) error
 }
 type metadataLookupHeader struct {
 	Format     string `json:"format"`
@@ -189,6 +190,11 @@ func (p *archiveLookupParser) line(raw []byte) error {
 	}
 	if p.diskIndex != nil {
 		if e = p.diskIndex.add(kind, values, raw); e != nil {
+			return e
+		}
+	}
+	if p.rowSink != nil {
+		if e = p.rowSink(kind, values, raw); e != nil {
 			return e
 		}
 	}

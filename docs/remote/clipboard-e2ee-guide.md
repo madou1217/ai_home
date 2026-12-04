@@ -759,3 +759,16 @@ aih network clipboard-e2ee history-segment-lookup /absolute/segments REVISION ex
 每组参数为类别、主体ID、记录ID（处置为十进制游标），支持1–128组。按输入顺序返回，found 为历史命中、rowDigest 为精确行摘要；所有 admissionAuthorized 均为 false。即使早期分段已经命中，也必须验证全部分段、原 catalog SHA、规范边界、跨段唯一性及确认关联。错误时整批无结果。
 
 索引只在本次查询中使用：从分段流重建私有固定槽磁盘文件，Unix unlink-on-open、Windows delete-on-close，不信任外部缓存。需允许该目录临时写入，最多640 MiB逻辑 scratch、128次单键探测；磁盘不足/探测耗尽/取消一律拒绝。无需原单文件，但不可删除它来切换运行权威。该工具只查询一个已登记历史快照，不允许以未命中作为新ID许可。旧全局/主体容量、绑定及恢复协议不变。
+
+### 35. 分段多代目录承诺预演
+
+在两个独立私有目录中，分别准备第33节的同一组已登记累计归档分段。停止 owner，指定严格递增的历史 revision：
+
+```bash
+aih network clipboard-e2ee history-segment-chain-preview /absolute/segments /absolute/replica REVISION1 REVISION2 REVISION3
+aih network clipboard-e2ee history-segment-chain-verify /absolute/segments /absolute/replica APPROVED_CHAIN_SHA256 REVISION1 REVISION2 REVISION3
+```
+
+每代必须完整保留前代所有精确行，新增记录以原规范行顺序计算 deltaDigest（带域分隔，包含每行换行、不含归档头），deltaCounts、deltaBytes 显示新增量；新发件记录的序列必须高于前代水位。每代 digest 绑定安装标识、原登记、规范分段清单摘要、增量和前代 digest；最终 digest 是固定长度链头。两份全流验证、跨代查重及完整性通过才返回。修改、遗漏、重复 revision、空增长、缺失任一副本或错误批准值均拒绝。
+
+这是候选承诺，**没有新见证登记、没有运行期切换**，不证明指定链涵盖全部当前历史。最多32代，每份累计扫描预算512 MiB（归档载荷加每代两次512 KiB清单读取及1字节越界探测预留），两份同时活跃 scratch 总逻辑预算640 MiB，沿用旧格式的单代行数及主体边界。目标目录需可创建临时 scratch；不保证无限增长或任意硬件故障。不要删除旧归档或根据候选启动。

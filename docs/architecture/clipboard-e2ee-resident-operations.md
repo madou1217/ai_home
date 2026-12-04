@@ -193,3 +193,7 @@ history-segment-stage/verify：基于独立见证已登记 v1 JSONL 的原始字
 #### 分段磁盘索引（离线历史查询）
 
 history-segment-lookup 从完整原 catalog 校验的分段流建立进程私有 scratch 哈希表，144字节槽，类型/71字节主体/固定32字节ID区（游标规范十进制）、行 SHA256、交换中止 epoch 或发件主体计数；容量根据可信各类 count 及最坏发件计数槽计算、2的幂、装载率≤1/2、逻辑文件≤640 MiB、随机 maphash seed、每次至多128探测，任何 I/O/冲突/取消失败整体拒绝。生产 parser 保留全流规范顺序、行语义、计数及全流SHA，磁盘路径替代交换/发件内存 map，额外核验跨段主键、发件主体计数、确认与非中止交换的关联；发件 seq 全流严格单调。查询最多128组，先验证完整分段及规范 manifest，再返回精确行摘要或历史未命中；关闭 scratch/租约失败也不返回结果。其他旧 parser 路径不变。scratch 无持久信任、不接受外部索引、协作式租约下使用；不是新运行期权威、RSS保证或任意硬件故障证明。见指南34。
+
+#### 分段多代候选承诺
+
+history-segment-chain-preview/verify 选取1–32个严格递增的已登记累计快照，每份归档及清单总扫描预算512 MiB（每代额外预留1 MiB及1字节越界探测），双 scratch 逻辑≤640 MiB（先按可信 catalog 预检）。只读固定 witness 镜像及最终指纹核验，两独立目录 lease，逐代在完整生产 parser 和 catalog SHA/规范重分段验证中从前代 scratch 查精确键及行 SHA，已见旧行计数必须等于前代各类全量，新增行按规范原字节（含LF）域分隔 SHA256，第二代起不允许空增长，新 outbox seq 必须超过前代高水位。每代 digest 绑定安装标识、完整原 catalog record、规范 manifest SHA、delta counts/bytes/SHA 与前代 digest；初始前代为64个0。独立副本以相同 disk parser 全流验证、规范 manifest 一致；取消/缺失/错误批准/清理失败无部分结果。只证明选定历史累计关系及候选摘要，**不新增 witness 表或运行期权威**，不把同一份历史重复相加，不声称目录完整当前状态。下一步为真正独立 head 承诺与绑定切换、增量实体格式和 typed runtime authority；现有容量边界不变。见指南35。

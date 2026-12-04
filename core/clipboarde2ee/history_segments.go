@@ -20,3 +20,22 @@ type HistorySegmentQuery struct {
 	NodeID string `json:"nodeId"`
 	Key    string `json:"key"`
 }
+
+// HistorySegmentChain is a candidate commitment over selected, individually
+// registered cumulative historical snapshots. It is not a witness record
+// and does not certify the current installation or authorize admission.
+type HistorySegmentChain struct {
+	Format              string                     `json:"format"`
+	Generations         []HistorySegmentGeneration `json:"generations"`
+	Digest              string                     `json:"digest"`
+	AdmissionAuthorized bool                       `json:"admissionAuthorized"`
+}
+type HistorySegmentGeneration struct {
+	Source         MetadataArchiveRecord `json:"source"`
+	ManifestDigest string                `json:"manifestDigest"`
+	PreviousDigest string                `json:"previousDigest"`
+	DeltaCounts    [5]int64              `json:"deltaCounts"`
+	DeltaBytes     int64                 `json:"deltaBytes"`
+	DeltaDigest    string                `json:"deltaDigest"`
+	Digest         string                `json:"digest"`
+}

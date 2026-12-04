@@ -74,8 +74,15 @@ AIH_TEST_FUSE_MOUNT=1 ./remotefsmount.test -test.v
 
 ## 2026-12-04 AWS ARM64 实体 FUSE 复验
 
-- 在 AWS Ubuntu ARM64 上对 PR #17 精确提交 `798feeb2820111a27a6abe84d0dbd1dfa9ed0a9f` 的隔离检出执行：`AIH_TEST_FUSE_MOUNT=1 go test -count=1 -timeout=5m -v ./internal/adapters/remotefsmount`，PASS（1.860 秒）。
+- 在 AWS Ubuntu ARM64 上对原 PR #17 精确提交 `798feeb2820111a27a6abe84d0dbd1dfa9ed0a9f`（该代码原样进入 PR #22）的隔离检出执行：`AIH_TEST_FUSE_MOUNT=1 go test -count=1 -timeout=5m -v ./internal/adapters/remotefsmount`，PASS（1.860 秒）。
 - `TestReadOnlyFUSEMountRoundTrip` 实际通过 Linux `/dev/fuse` 内核边界：目录枚举、文件读取、只读写入返回 `EROFS` 均通过。
 - `go vet ./internal/adapters/remotefsmount` PASS。
 - 测试仍使用内存 fake Connector client；证明 AWS ARM64 内核/FUSE 适配器，不证明 AWS↔Mac 的真实 Workspace Connector 数据面。
 - 测试在隔离临时检出中执行；测试结束后已删除临时检出和日志，未留下 FUSE 挂载或测试服务。
+
+
+## 合并记录
+
+- RemoteFS lease identity recovery 与 Linux FUSE 只读内核集成测试已通过 [PR #22](https://github.com/madou1217/ai_home/pull/22) 合并到主分支。
+- 合并提交：`3663705381d6eff7716fc53973723c5c5db51287`。
+- 合并不代表生产可写 FUSE、真实跨设备 Connector/FUSE 故障恢复或 Windows/WSL 权威端已完成；这些门禁继续保持开放。

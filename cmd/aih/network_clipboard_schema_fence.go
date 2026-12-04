@@ -12,7 +12,8 @@ import (
 
 func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime) error {
 	enable := args[0] == "schema-fence-enable"
-	bind := args[0] == "receipt-index-bind"
+	full := args[0] == "history-index-enforce"
+	bind := args[0] == "receipt-index-bind" || full
 	recoverBinding := args[0] == "receipt-index-recover"
 	var recoveryRevision int64
 	if recoverBinding {
@@ -56,6 +57,8 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 	var result wire.IdentitySchemaFenceStatus
 	if recoverBinding {
 		result, e = ni.RecoverReceiptBinding(ctx, root, required, recoveryRevision)
+	} else if full {
+		result, e = ni.EnforceHistoryIndex(ctx, root, required, args[3], cfg)
 	} else if bind {
 		result, e = ni.BindReceiptIndex(ctx, root, required, args[3], cfg)
 	} else if enable {

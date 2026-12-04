@@ -52,9 +52,10 @@ type receiptIndexEntry struct {
 // validation and every archived local receipt matches it. Immutable for
 // the lifetime of one Store; no external disk read on the import path.
 type receiptIndex struct {
-	entries map[receiptIndexKey]receiptIndexEntry
-	digest  string
-	history historyIndex
+	entries  map[receiptIndexKey]receiptIndexEntry
+	digest   string
+	history  historyIndex
+	complete bool
 }
 
 func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
@@ -161,7 +162,10 @@ func verifyIndexedReceiptSchema(ctx context.Context, db *sql.DB) (err error) {
 
 // Compare the complete archived receipt set, not just selected positive
 // keys or counts. Active receipts remain under the original local ledger.
-func (idx *receiptIndex) reconcile(ctx context.Context, source *os.File) (err error) {
+func (idx *receiptIndex) reconcile(ctx context.Context, source *os.File) error {
+	return idx.reconcilePolicy(ctx, source, false)
+}
+func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, full bool) (err error) {
 	info, e := source.Stat()
 	if e != nil {
 		return e
@@ -250,7 +254,12 @@ func (idx *receiptIndex) reconcile(ctx context.Context, source *os.File) (err er
 	if e = rows.Close(); e != nil {
 		return e
 	}
-	return idx.history.reconcile(ctx, db)
+	b, e := readReceiptBinding(ctx, db)
+	if e != nil {
+		return e
+	}
+	idx.complete = full || (b != nil && b.FullHistory)
+	return idx.history.reconcile(ctx, db, idx.complete)
 }
 
 // A hit is a second replay authority, never a replacement for the local

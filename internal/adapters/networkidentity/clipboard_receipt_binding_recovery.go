@@ -138,7 +138,9 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 		return result, ErrReceiptIndexRequired
 	}
 	b, e := bindingFromImage(ctx, source)
-	if e != nil || (b != nil) != (snap.Digest == after) {
+	// The exact independently registered pair may be v2->v3 or v3->v4.
+	// A preimage cannot be v4, a postimage cannot be v2.
+	if e != nil || (snap.Digest == after && b == nil) || (snap.Digest != after && b != nil && b.FullHistory) {
 		return result, ErrReceiptIndexRequired
 	}
 	checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)
@@ -174,6 +176,9 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 	version := 2
 	if b != nil {
 		version = 3
+		if b.FullHistory {
+			version = 4
+		}
 	}
 	return wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: w.record.Digest, ReceiptIndexBinding: b}, nil
 }

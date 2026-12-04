@@ -147,6 +147,10 @@ func archiveOneOutbox(ctx context.Context, tx identityTx, issuer network.NodeID)
 }
 
 func (s *Store) ArchiveClipboardOutbox(ctx context.Context) (result wire.OutboxArchiveResult, err error) {
+	if s.receiptIndex != nil && s.receiptIndex.complete {
+		return wire.OutboxArchiveResult{}, ErrHistoryIndex
+	}
+
 	err = s.withOfflineMetadataTx(ctx, knownOutboxArchiveRejection, func(tx identityTx) error {
 		before, e := outboxArchiveSnapshot(ctx, tx)
 		if e != nil {

@@ -181,6 +181,10 @@ func archiveExchangeBatch(ctx context.Context, tx identityTx, before wire.Exchan
 // ArchiveClipboardExchanges releases logical active capacity, never replay
 // evidence or physical disk space. Requires fresh witnessed offline Store.
 func (s *Store) ArchiveClipboardExchanges(ctx context.Context) (result wire.ExchangeArchiveResult, err error) {
+	if s.receiptIndex != nil && s.receiptIndex.complete {
+		return wire.ExchangeArchiveResult{}, ErrHistoryIndex
+	}
+
 	err = s.withOfflineMetadataTx(ctx, knownExchangeArchiveRejection, func(tx identityTx) error {
 		before, e := exchangeArchiveSnapshot(ctx, tx)
 		if e != nil {

@@ -137,3 +137,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 五类历史在线第二重防护
 
 沿用 v2 可选/v3 强制 receipt index 配置及独立见证，canonical 完整流构建 bounded immutable 五类索引（各类原归档上限，处置只保留 typed tuple SHA）。在启动/绑定预检中严格校验原历史、cursor 与 outbox DDL（含历史 revision ALTER 顺序）、索引及触发器；收件完整集合不变，其余四类流式对账快照正向子集，允许后续合法本地成员。归档交换不得有现用 key/stage/commit 引用。运行时 identityTx 持有不可变索引；交换 reserve、live read、旧 active CAS 与历史 aborted/confirmed 精确校验；历史交换无确认成员不得虚构确认；处置 cursor 在 preview/retire/import 二次 veto；outbox enqueue 在 trust/AEAD 后严格核对 terminal tuple，claim/check/finish/resolve 拒绝历史命中。未命中继续原本地逻辑。无本地删除、无外部主权威、无新版兼容屏障；原 v3 predecessor 仅具备收件索引功能。参见指南第20节。
+
+#### v4 五类完整归档强制兼容屏障
+
+`history-index-enforce <bound-absolute-directory> <bound-revision> <trusted-current-sha256>` 仅接受已绑定 v3、同一完整归档与精确 clean checkpoint。双租约、固定只读预检要求五类 archived 投影逐条完全匹配；非归档本地活跃历史保留。复用私有精确预演、旧/新完整 digest 独立见证及单 SQLite 事务，将原 id DESC 兼容索引改成精确 id ASC；原绑定行和身份及其余表值不变。v4 启动强制完整集合对账，五类归档分类冻结，常规活跃业务及原双重 veto 保持。原 v3 不识别 v4。既有 recovery 仅消费预先登记且无 sidecar 的精确 v2->v3 或 v3->v4 两镜像；未知结果保持阻断。未实现轮换、物理迁移及外部唯一权威，详见指南第21节。

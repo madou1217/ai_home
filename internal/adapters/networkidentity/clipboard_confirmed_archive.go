@@ -84,6 +84,10 @@ func (s *Store) ConfirmedArchiveStatus(ctx context.Context) (result wire.Confirm
 // ArchiveClipboardConfirmedHistory classifies only confirmed historical IDs
 // using the existing Exchange quota, without rewriting the confirmed tuple.
 func (s *Store) ArchiveClipboardConfirmedHistory(ctx context.Context) (result wire.ConfirmedArchiveResult, err error) {
+	if s.receiptIndex != nil && s.receiptIndex.complete {
+		return wire.ConfirmedArchiveResult{}, ErrHistoryIndex
+	}
+
 	err = s.withOfflineMetadataTx(ctx, knownConfirmedArchiveRejection, func(tx identityTx) error {
 		before, e := confirmedArchiveSnapshot(ctx, tx)
 		if e != nil {

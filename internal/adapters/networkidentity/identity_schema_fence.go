@@ -104,9 +104,9 @@ func identitySchemaLayout(ctx context.Context, q schemaFenceQueryer) (fenced, le
 			legacy = true
 		case kind == "table" && name == fencedIdentityTable && target == fencedIdentityTable && ddl == fencedIdentitySQL && !table:
 			table = true
-		case kind == "index" && name == legacyIdentityTable && target == fencedIdentityTable && (ddl == fenceIndexSQL || ddl == boundFenceIndexSQL) && !idx:
+		case kind == "index" && name == legacyIdentityTable && target == fencedIdentityTable && (ddl == fenceIndexSQL || ddl == boundFenceIndexSQL || ddl == fullHistoryFenceIndexSQL) && !idx:
 			idx = true
-			bound = ddl == boundFenceIndexSQL
+			bound = ddl != fenceIndexSQL
 		default:
 			return false, false, ErrIdentitySchemaFence
 		}

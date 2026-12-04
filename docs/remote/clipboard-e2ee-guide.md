@@ -509,3 +509,29 @@ clean v2 + 完整归档 → 私有副本预演 → 删除预演副本
 ```
 
 已归档交换 ID 不得重新预留或成为现用密钥；确认历史须与本地精确一致才可用于陈旧审批；已处置游标不得重新使用；发件终态只允许原已认证消息的幂等结果，不得重新发送。正常启动时若报 clipboard_external_history_index_conflict，请停止 owner，检查原库及绑定归档，勿删记录或修改见证来绕过。此阶段不迁移、不删除永久账本，也不把旧快照未命中视为新消息许可。完整外部权威、轮换、迁移及新版兼容屏障仍需另行完成。
+
+### 21. 五类完整归档强制屏障（v4，不可逆）
+
+停止 CLI、Server、常驻 owner。准备独立见证及可信精确备份。只支持已绑定 v3 安装，当前绑定归档必须精确覆盖全部五类已归档记录；不能替换目录、revision 或摘要。
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee history-index-enforce /absolute/private/archive REV TRUSTED_CURRENT_CHECKPOINT_SHA256
+aih network clipboard-e2ee schema-fence-status
+```
+
+使用已有绑定目录和实际 REV、可信当前检查点摘要。成功后 version=4，原绑定及身份不变；旧 v3 及更早程序拒绝冷启动。同一绑定重复执行须通过全量对账，changed=false。使用第18节相同环境配置启动新版。
+
+```text
+v3 已绑定归档
+   ↓ 五类已归档记录逐条完整一致（缺少/多出均拒绝）
+私有预演 → 独立见证登记旧/新摘要 → 原子 v4 屏障
+   ↓
+强制索引启动；保留原永久账本；五类归档分类冻结
+   ↓
+正常新增活跃本地记录仍可写入
+```
+
+中断沿用第19节 receipt-index-recover：仅允许无 sidecar 的预登记 v3 或 v4 镜像；v3 表示尚未升级，核对后可显式重试；v4 按原绑定启动。旧版恢复命令不能消费该转换。不得自行删除 journal 或更换见证。预演中强杀仍可能留下需离线核查的私有副本。
+
+v4 暂时禁止五类归档分类操作，直到安全轮换实现。绑定旧快照后若已新增归档成员，不可强行启用 v4；当前无安全换绑命令，保持 v3 并保留全部账本。v4 不赋予删除、缩容或外部唯一权威权限，不保证恶意整库回滚或任意断电故障可恢复。

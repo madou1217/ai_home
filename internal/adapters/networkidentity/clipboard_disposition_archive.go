@@ -230,6 +230,10 @@ func (s *Store) ArchiveClipboardDispositions(ctx context.Context) (wire.Disposit
 }
 
 func (s *Store) archiveClipboardDispositions(ctx context.Context, clock func() time.Time) (result wire.DispositionArchiveResult, err error) {
+	if s.receiptIndex != nil && s.receiptIndex.complete {
+		return wire.DispositionArchiveResult{}, ErrHistoryIndex
+	}
+
 	defer func() {
 		if err != nil {
 			result = wire.DispositionArchiveResult{}

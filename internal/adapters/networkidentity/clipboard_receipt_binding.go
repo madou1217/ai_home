@@ -14,6 +14,7 @@ import (
 var ErrReceiptIndexRequired = errors.New("clipboard_external_receipt_index_required: use the bound archive directory and revision with runtime witness")
 
 const boundFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id DESC)"
+const fullHistoryFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id ASC)"
 const receiptBindingDDL = `CREATE TABLE clipboard_receipt_index_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
  directory TEXT NOT NULL CHECK(typeof(directory)='text' AND length(directory) BETWEEN 1 AND 4096),
@@ -74,6 +75,19 @@ func readReceiptBinding(ctx context.Context, q schemaFenceQueryer) (result *wire
 	}
 	if e = rows.Err(); e != nil {
 		return nil, e
+	}
+	if e = rows.Close(); e != nil {
+		return nil, e
+	}
+	if e = q.QueryRowContext(ctx, "SELECT sql FROM main.sqlite_schema WHERE name='device_identity' AND type='index'").Scan(&ddl); e != nil {
+		return nil, e
+	}
+	switch ddl {
+	case boundFenceIndexSQL:
+	case fullHistoryFenceIndexSQL:
+		b.FullHistory = true
+	default:
+		return nil, ErrReceiptIndexRequired
 	}
 	return &b, nil
 }
@@ -196,19 +210,33 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	if e != nil {
 		return e
 	}
-	if prior != nil {
-		return ErrReceiptIndexRequired
-	}
-	if _, e = tx.ExecContext(ctx, receiptBindingDDL); e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO main.clipboard_receipt_index_binding(id,directory,revision,digest) VALUES(1,?,?,?)", b.Directory, b.Revision, b.Digest); e != nil {
-		return e
+	if b.FullHistory {
+		if prior == nil || prior.FullHistory {
+			return ErrReceiptIndexRequired
+		}
+		prior.FullHistory = true
+		if *prior != b {
+			return ErrReceiptIndexRequired
+		}
+	} else {
+		if prior != nil {
+			return ErrReceiptIndexRequired
+		}
+		if _, e = tx.ExecContext(ctx, receiptBindingDDL); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO main.clipboard_receipt_index_binding(id,directory,revision,digest) VALUES(1,?,?,?)", b.Directory, b.Revision, b.Digest); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, "DROP INDEX main.device_identity"); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, boundFenceIndexSQL); e != nil {
+	ddl := boundFenceIndexSQL
+	if b.FullHistory {
+		ddl = fullHistoryFenceIndexSQL
+	}
+	if _, e = tx.ExecContext(ctx, ddl); e != nil {
 		return e
 	}
 	f, proof, e = verifyFenceTarget(ctx, tx)
@@ -237,7 +265,16 @@ func BindReceiptIndex(ctx context.Context, root, required, expected string, cfg 
 	if !cfg.Valid() {
 		return wire.IdentitySchemaFenceStatus{}, ErrReceiptIndexRequired
 	}
-	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg)
+	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, false)
+}
+
+// EnforceHistoryIndex makes the complete five-class archive mandatory.
+// The current binding must already cover every archived row; no rotation.
+func EnforceHistoryIndex(ctx context.Context, root, required, expected string, cfg ReceiptIndexConfig) (wire.IdentitySchemaFenceStatus, error) {
+	if !cfg.Valid() {
+		return wire.IdentitySchemaFenceStatus{}, ErrReceiptIndexRequired
+	}
+	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, true)
 }
 
 // Ensure new config cannot turn the bound policy into an optional index.

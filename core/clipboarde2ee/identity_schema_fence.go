@@ -4,9 +4,11 @@ package clipboarde2ee
 // barrier for the exact protected image. It is not an external history
 // authority, a hardware rollback guarantee, or permission to delete data.
 type ReceiptIndexBinding struct {
-	Directory string `json:"directory"`
-	Revision  int64  `json:"revision,string"`
-	Digest    string `json:"digest"`
+	// FullHistory is encoded by the compatibility index, not the binding row.
+	FullHistory bool   `json:"-"`
+	Directory   string `json:"directory"`
+	Revision    int64  `json:"revision,string"`
+	Digest      string `json:"digest"`
 }
 
 type IdentitySchemaFenceStatus struct {

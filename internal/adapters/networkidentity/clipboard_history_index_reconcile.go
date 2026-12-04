@@ -14,7 +14,7 @@ import (
 // local classification can add rows, but cannot invalidate an old member.
 // Stream bounded typed projections and keep only a bounded per-kind seen
 // set; never materialize raw approvals or SQLite payloads as a cache.
-func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB) error {
+func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB, complete bool) error {
 	if e := verifyHistorySchema(ctx, db); e != nil {
 		return e
 	}
@@ -32,7 +32,7 @@ func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB) error {
 	}
 
 	for _, kind := range []int{0, 1, 2, 4} {
-		if e := h.reconcileKind(ctx, db, kind); e != nil {
+		if e := h.reconcileKind(ctx, db, kind, complete); e != nil {
 			return e
 		}
 	}
@@ -48,7 +48,7 @@ func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB) error {
 	}
 	return ctx.Err()
 }
-func (h *historyIndex) reconcileKind(ctx context.Context, db *sql.DB, kind int) (err error) {
+func (h *historyIndex) reconcileKind(ctx context.Context, db *sql.DB, kind int, complete bool) (err error) {
 	spec := metadataQueries[kind]
 	// The existing bounded projection checks SQLite storage types before
 	// driver allocation; limit the scan even if a malformed table exceeds
@@ -127,6 +127,9 @@ func (h *historyIndex) reconcileKind(ctx context.Context, db *sql.DB, kind int) 
 			match = value == outboxEntry(v)
 		}
 		if !hit {
+			if complete {
+				return ErrHistoryIndex
+			}
 			continue
 		}
 		if _, duplicate := seen[k]; duplicate || !match {

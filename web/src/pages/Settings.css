@@ -40,10 +40,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--hos-space-4);
 }
-/* 单卡页签（截图与录制）：一张卡片占满内容宽度，不留半列空白。 */
-.settings-grid.settings-grid--single {
-  grid-template-columns: minmax(0, 1fr);
-}
 .settings-section-form {
   min-width: 0;
 }

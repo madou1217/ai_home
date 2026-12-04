@@ -46,8 +46,6 @@ import {
 import bubbleStyles from './message-bubble.module.css';
 import filePreviewStyles from './file-preview.module.css';
 import { isExternalHttpUrl, openExternalUrl } from '@/services/open-external-url';
-import { CaptureIdentityBoundary } from '@/features/capture';
-import { getProviderLabel } from './provider-registry';
 
 // toolBody/toolGroupItemInteractive 与 fileTypeIcon 共选择器，归入 file-preview 域；类名无交集，合并后引用行为不变
 const styles = { ...bubbleStyles, ...filePreviewStyles };
@@ -753,18 +751,13 @@ const MessageBubble = ({ message, provider, showProviderMetadata = true, session
               projectDirName={session?.projectDirName}
               mobile={mobile}
               renderMessage={(childMessage, index) => (
-                <CaptureIdentityBoundary
+                <MessageBubble
                   key={`${childMessage.role}-${index}`}
-                  provider={getProviderLabel(provider)}
-                  model={childMessage.model || ''}
-                >
-                  <MessageBubble
-                    message={childMessage}
-                    provider={provider}
-                    session={childSession}
-                    mobile={mobile}
-                  />
-                </CaptureIdentityBoundary>
+                  message={childMessage}
+                  provider={provider}
+                  session={childSession}
+                  mobile={mobile}
+                />
               )}
             />
           );

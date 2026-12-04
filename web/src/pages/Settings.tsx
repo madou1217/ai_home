@@ -12,7 +12,6 @@ import PageHeaderActions from '@/components/ui/PageHeaderActions';
 import BasicSettingsSection from '@/features/settings/BasicSettingsSection';
 import ServiceSettingsSection from '@/features/settings/ServiceSettingsSection';
 import ControlPlaneSettingsSection from '@/features/settings/ControlPlaneSettingsSection';
-import CaptureSettingsCard from '@/features/capture/CaptureSettingsCard';
 import { useManagementRestart } from '@/features/settings/use-management-restart';
 import {
   useControlPlaneProfilesState,
@@ -28,7 +27,6 @@ import SwapSettingsCard from '@/features/settings/SwapSettingsCard';
 
 export type SettingsSectionKey =
   | 'basic'
-  | 'capture'
   | 'service'
   | 'aliases'
   | 'upstream-errors'
@@ -54,17 +52,12 @@ const SETTINGS_PAGE_META = {
   settings: {
     code: 'CONFIG',
     title: '设置',
-    description: '管理当前 Server、外观、录制与运行参数。'
+    description: '管理当前 Server、外观与运行参数。'
   },
   basic: {
     code: 'CONFIG',
     title: '基础设置',
     description: '管理当前 Server、粘贴阈值与本机外观。'
-  },
-  capture: {
-    code: 'CAPTURE',
-    title: '截图与录制',
-    description: '管理预览导出格式、录制方式与水印。'
   },
   service: {
     code: 'SERVICE',
@@ -110,7 +103,6 @@ const SETTINGS_PAGE_META = {
 
 const SETTINGS_TAB_KEYS: ReadonlyArray<SettingsSectionKey> = [
   'basic',
-  'capture',
   'service',
   'aliases',
   'upstream-errors',
@@ -194,15 +186,6 @@ const Settings = ({ section }: SettingsProps) => {
       label: '基础设置',
       forceRender: true,
       children: <BasicSettingsSection />
-    },
-    {
-      key: 'capture',
-      label: '截图与录制',
-      children: (
-        <div className="settings-grid settings-grid--single">
-          <CaptureSettingsCard />
-        </div>
-      )
     },
     {
       key: 'service',

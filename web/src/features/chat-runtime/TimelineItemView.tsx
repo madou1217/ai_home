@@ -20,8 +20,6 @@ import MessageBubble from '@/components/chat/MessageBubble';
 import ThinkingBlock from '@/components/chat/ThinkingBlock';
 import type { TimelineItem } from '@/chat-runtime';
 import type { Provider } from '@/types';
-import { CaptureIdentityBoundary } from '@/features/capture';
-import { getProviderLabel } from '@/components/chat/provider-registry';
 import { collectTimelineFileReferences } from './timeline-file-references';
 import { reasoningText } from './timeline-presentation';
 import { formatDurationLabel, formatTtftLabel } from '@/components/chat/message-metrics-format';
@@ -46,26 +44,24 @@ function TimelineItemView({
   if (item.kind === 'message') {
     const messageContent = item.content ?? '';
     return (
-      <CaptureIdentityBoundary provider={projectPath ? getProviderLabel(provider) : 'AIH'} model={item.detail.model || ''}>
-        <MessageBubble
-          message={{
-            role: item.detail.role,
-            content: messageContent,
-            timestamp: item.updatedAt || item.createdAt,
-            model: item.detail.model,
-            effort: item.detail.effort,
-            metrics: item.detail.metrics,
-          }}
-          provider={provider}
-          showProviderMetadata={Boolean(projectPath)}
-          session={{ projectPath }}
-          mobile={mobile}
-          anchorId={item.id}
-          progress={progress}
-          onRetry={onRetry}
-          onFork={onFork}
-        />
-      </CaptureIdentityBoundary>
+      <MessageBubble
+        message={{
+          role: item.detail.role,
+          content: messageContent,
+          timestamp: item.updatedAt || item.createdAt,
+          model: item.detail.model,
+          effort: item.detail.effort,
+          metrics: item.detail.metrics,
+        }}
+        provider={provider}
+        showProviderMetadata={Boolean(projectPath)}
+        session={{ projectPath }}
+        mobile={mobile}
+        anchorId={item.id}
+        progress={progress}
+        onRetry={onRetry}
+        onFork={onFork}
+      />
     );
   }
   if (item.kind === 'reasoning') {

@@ -1086,45 +1086,6 @@
   cursor: default;
 }
 
-.htmlBlockSplit {
-  display: inline-flex;
-  align-items: stretch;
-}
-
-.htmlRecordPrompt {
-  display: flex;
-  flex-direction: column;
-  gap: var(--hos-space-3);
-}
-
-.htmlRecordPromptHint,
-.htmlRecordPromptMeta {
-  margin: 0;
-  line-height: 1.6;
-}
-
-.htmlRecordPromptHint {
-  color: var(--color-muted-strong);
-  font-size: var(--hos-text-body-sm);
-}
-
-.htmlRecordPromptMeta {
-  color: var(--color-muted);
-  font-size: var(--hos-text-caption);
-}
-
-/* 拆分按钮两段共用圆角，唯一分界线由前段 1px 边框承担（仅控件分界）。 */
-.htmlBlockSplit > :first-child {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.htmlBlockSplit > :last-child {
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  border-left-width: 0;
-}
-
 .htmlBlockBody {
   width: 100%;
 }

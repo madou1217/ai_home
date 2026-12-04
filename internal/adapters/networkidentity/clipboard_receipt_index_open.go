@@ -55,7 +55,12 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {
 		return nil, nil, e
 	}
-	idx, e := loadReceiptIndex(ctx, root, w.witnessOwner, cfg)
+	var idx *receiptIndex
+	if binding != nil && binding.SegmentedHistory {
+		idx, e = loadSegmentAuthorityRuntime(ctx, root, w.witnessOwner, *binding, cfg)
+	} else {
+		idx, e = loadReceiptIndex(ctx, root, w.witnessOwner, cfg)
+	}
 	if e != nil {
 		return nil, nil, errors.Join(ErrReceiptIndex, e)
 	}

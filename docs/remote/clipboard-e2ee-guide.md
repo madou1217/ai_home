@@ -772,3 +772,24 @@ aih network clipboard-e2ee history-segment-chain-verify /absolute/segments /abso
 每代必须完整保留前代所有精确行，新增记录以原规范行顺序计算 deltaDigest（带域分隔，包含每行换行、不含归档头），deltaCounts、deltaBytes 显示新增量；新发件记录的序列必须高于前代水位。每代 digest 绑定安装标识、原登记、规范分段清单摘要、增量和前代 digest；最终 digest 是固定长度链头。两份全流验证、跨代查重及完整性通过才返回。修改、遗漏、重复 revision、空增长、缺失任一副本或错误批准值均拒绝。
 
 这是候选承诺，**没有新见证登记、没有运行期切换**，不证明指定链涵盖全部当前历史。最多32代，每份累计扫描预算512 MiB（归档载荷加每代两次512 KiB清单读取及1字节越界探测预留），两份同时活跃 scratch 总逻辑预算640 MiB，沿用旧格式的单代行数及主体边界。目标目录需可创建临时 scratch；不保证无限增长或任意硬件故障。不要删除旧归档或根据候选启动。
+
+### 36. 正式启用分段历史（v10，单基线）
+
+先停止 owner、确认 v9 clean witness、完成可信精确备份。原绑定目录及原独立副本必须保留；另准备两个独立私有目录，用第33节命令分别复制**当前绑定 revision**的完整归档。第35节预演只传当前 revision，保存返回的 digest（不是原 JSONL 的 SHA256，也不是多代候选摘要）。
+
+```bash
+aih network clipboard-e2ee history-segment-chain-preview /absolute/segments /absolute/segments-replica REVISION
+aih network clipboard-e2ee history-segment-authority-bind TRUSTED_CURRENT_SHA256 APPROVED_SINGLE_GENERATION_CHAIN_SHA256 /absolute/old-replica /absolute/segments /absolute/segments-replica
+```
+
+成功后 schema-fence-status 显示 version=10。启动时仍设置 AIH_NETWORK_WITNESS_DIR，AIH_NETWORK_RECEIPT_INDEX_DIR 改为主分段目录，AIH_NETWORK_RECEIPT_INDEX_REVISION 保持原 revision。双副本及独立见证的链头必须同时完整；启动全量验证、类型化对账，绝不回退到旧单文件。旧版本和旧配置不得启动。保留全部旧文件及备份，不执行降级。
+
+如果切换中断并见证为 running，检查准确 revision，再执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-recover RUNNING_REVISION
+```
+
+恢复需原新两组完整副本，精确前像恢复 v9 并移除未生效 head；精确后像确认 v10 并保留 head；其他镜像、错误 revision、缺失或篡改副本拒绝。收到 outcome_uncertain 先检查见证状态，仅确认为本次 running authority marker 才执行专用恢复；收到 committed_with_cleanup_error 表示 clean 事务已提交，检查 witness/status，不运行迁移恢复。不要用其他 recovery 或盲目重试。普通运行中断仍遵循原运行 checkpoint 恢复，下一次启动严格验证分段。
+
+**v10 当前仅为单基线格式切换，非无限扩容。** 原归档≤16 MiB、65536总行、各类每主体16384等限制不变；运行期仍使用有界内存类型化索引。旧 rollover/compact/migrate 等维护命令在 v10 禁止；尚无 v10 追加归档、压缩或回退协议，必须评估本地活跃账本增长，不在生产自行启用。目录副本需要协作式排他访问；Windows 目录断电持久性及任意硬件故障未证明。

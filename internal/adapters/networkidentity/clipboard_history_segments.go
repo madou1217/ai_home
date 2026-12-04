@@ -197,6 +197,12 @@ func verifyHistorySegmentMembers(ctx context.Context, d *archiveDirectory, bindi
 	return verifyHistorySegmentMembersWithParser(ctx, d, binding, r, m, &archiveLookupParser{ctx: ctx, binding: binding, record: r, key: archiveLookupKey{kind: 3}})
 }
 func verifyHistorySegmentMembersWithParser(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, m wire.HistorySegmentManifest, parser *archiveLookupParser) error {
+	return verifyHistorySegmentMembersUsingReader(ctx, d, binding, r, m, parser, readSegmentMember)
+}
+
+type segmentMemberReader func(context.Context, *archiveDirectory, string, int64) ([]byte, error)
+
+func verifyHistorySegmentMembersUsingReader(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, m wire.HistorySegmentManifest, parser *archiveLookupParser, read segmentMemberReader) error {
 
 	if e := validateSegmentManifest(m, r); e != nil {
 		return e
@@ -204,7 +210,7 @@ func verifyHistorySegmentMembersWithParser(ctx context.Context, d *archiveDirect
 	h := sha256.New()
 	split := newHistorySplitter(ctx, r, nil)
 	for _, part := range m.Segments {
-		b, e := readSegmentMember(ctx, d, segmentFilename(d, r.Revision, part.Ordinal), part.Bytes)
+		b, e := read(ctx, d, segmentFilename(d, r.Revision, part.Ordinal), part.Bytes)
 		if e != nil {
 			return e
 		}
@@ -243,9 +249,12 @@ func verifyHistorySegments(ctx context.Context, d *archiveDirectory, binding str
 	return verifyHistorySegmentsWithParser(ctx, d, binding, r, &archiveLookupParser{ctx: ctx, binding: binding, record: r, key: archiveLookupKey{kind: 3}})
 }
 func verifyHistorySegmentsWithParser(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, parser *archiveLookupParser) (wire.HistorySegmentManifest, error) {
+	return verifyHistorySegmentsUsingReader(ctx, d, binding, r, parser, readSegmentMember)
+}
+func verifyHistorySegmentsUsingReader(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, parser *archiveLookupParser, read segmentMemberReader) (wire.HistorySegmentManifest, error) {
 
 	path := segmentManifestFilename(d, r.Revision)
-	raw, e := readSegmentMember(ctx, d, path, segmentManifestLimit)
+	raw, e := read(ctx, d, path, segmentManifestLimit)
 	if e != nil {
 		return wire.HistorySegmentManifest{}, e
 	}
@@ -257,10 +266,10 @@ func verifyHistorySegmentsWithParser(ctx context.Context, d *archiveDirectory, b
 	if e != nil || !bytes.Equal(raw, canon) {
 		return wire.HistorySegmentManifest{}, ErrHistorySegments
 	}
-	if e = verifyHistorySegmentMembersWithParser(ctx, d, binding, r, m, parser); e != nil {
+	if e = verifyHistorySegmentMembersUsingReader(ctx, d, binding, r, m, parser, read); e != nil {
 		return wire.HistorySegmentManifest{}, e
 	}
-	again, e := readSegmentMember(ctx, d, path, segmentManifestLimit)
+	again, e := read(ctx, d, path, segmentManifestLimit)
 	if e != nil || !bytes.Equal(raw, again) {
 		return wire.HistorySegmentManifest{}, ErrHistorySegments
 	}

@@ -197,3 +197,7 @@ history-segment-lookup 从完整原 catalog 校验的分段流建立进程私有
 #### 分段多代候选承诺
 
 history-segment-chain-preview/verify 选取1–32个严格递增的已登记累计快照，每份归档及清单总扫描预算512 MiB（每代额外预留1 MiB及1字节越界探测），双 scratch 逻辑≤640 MiB（先按可信 catalog 预检）。只读固定 witness 镜像及最终指纹核验，两独立目录 lease，逐代在完整生产 parser 和 catalog SHA/规范重分段验证中从前代 scratch 查精确键及行 SHA，已见旧行计数必须等于前代各类全量，新增行按规范原字节（含LF）域分隔 SHA256，第二代起不允许空增长，新 outbox seq 必须超过前代高水位。每代 digest 绑定安装标识、完整原 catalog record、规范 manifest SHA、delta counts/bytes/SHA 与前代 digest；初始前代为64个0。独立副本以相同 disk parser 全流验证、规范 manifest 一致；取消/缺失/错误批准/清理失败无部分结果。只证明选定历史累计关系及候选摘要，**不新增 witness 表或运行期权威**，不把同一份历史重复相加，不声称目录完整当前状态。下一步为真正独立 head 承诺与绑定切换、增量实体格式和 typed runtime authority；现有容量边界不变。见指南35。
+
+#### v10 单基线持久分段权威
+
+显式 bind 基于精确 clean checkpoint + 当前 v9 bound catalog，旧主/副单文件与新主/副分段四独立目录租约。单基线批准链头绑定原全量 SHA、规范 manifest、安装标识及增量；类型化 parser 与原运行期一致。原新副本全量验证/同步、固定文件描述符同步并从相同句柄重新读取 manifest/全部分段验 SHA、临提交核验路径绑定、目录/祖先同步，预演精确身份镜像，仅改变绑定目录/摘要和 v10 兼容性 index；独立 witness 单行 head 与专用 running marker 在同一事务建立。实际精确后像匹配且复验双组副本后删除 marker、保留 head、clean。恢复只接受 marker 精确前/后像；前像原子移除 head，后像保留。区分未确认事务结果（先检查 witness）与已提交后的清理错误（检查 clean，不盲目恢复）。旧目录发布 trigger 始终存在。启动以 witness head/源绑定/配置一致为前提，双分段重建五类完整类型化索引并与本地账本对账，之后才消耗 admission；运行期 immutable map 不读外部文件，原单文件不作为 fallback。旧 v9 reader 受 v10 schema barrier 拒绝。原普通 checkpoint 恢复不改 head，下一次启动重新验证。旧迁移/轮换/缩容拒绝 v10。当前限额不变，不能追加 v10 代，需在实际生产启用前完成长期增长、typed disk lookup 与追加恢复、端到端验收。见指南36。

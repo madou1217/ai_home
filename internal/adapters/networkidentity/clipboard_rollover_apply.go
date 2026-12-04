@@ -286,7 +286,7 @@ func ApplyHistoryRollover(ctx context.Context, root, required, expected, approve
 		}
 		// Bound the catalog-certified archive BEFORE loading its in-memory index.
 		b, e := bindingFromImage(ctx, source)
-		if e != nil || b == nil || !b.MigratedOutbox {
+		if e != nil || b == nil || b.SegmentedHistory || !b.MigratedOutbox {
 			return ErrHistoryRolloverPreview
 		}
 		record, e := findArchive(ctx, w.witnessOwner, b.Revision)
@@ -294,7 +294,7 @@ func ApplyHistoryRollover(ctx context.Context, root, required, expected, approve
 			return ErrHistoryRolloverPreview
 		}
 		b, proof, e := verifiedMigratedBinding(ctx, root, w.witnessOwner, source, rolloverTransitionTable)
-		if e != nil || b == nil || !b.MigratedOutbox {
+		if e != nil || b == nil || b.SegmentedHistory || !b.MigratedOutbox {
 			return ErrHistoryRolloverPreview
 		}
 
@@ -530,7 +530,7 @@ func RecoverHistoryRollover(ctx context.Context, root, required string, revision
 		return result, ErrHistoryRolloverPreview
 	}
 	b, _, e := verifiedMigratedBinding(ctx, root, w.witnessOwner, source, rolloverTransitionTable)
-	if e != nil || b == nil || !b.MigratedOutbox {
+	if e != nil || b == nil || b.SegmentedHistory || !b.MigratedOutbox {
 		return result, ErrHistoryRolloverPreview
 	}
 	expected := oldRecord

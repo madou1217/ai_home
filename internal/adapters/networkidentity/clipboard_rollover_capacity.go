@@ -26,7 +26,7 @@ func HistoryRolloverCapacity(ctx context.Context, root, required, expected, repl
 			return ErrHistoryRolloverPreview
 		}
 		b, e := bindingFromImage(ctx, source)
-		if e != nil || b == nil || !b.MigratedOutbox {
+		if e != nil || b == nil || b.SegmentedHistory || !b.MigratedOutbox {
 			return ErrHistoryRolloverPreview
 		}
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, b); e != nil {

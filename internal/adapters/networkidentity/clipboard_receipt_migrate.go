@@ -183,6 +183,16 @@ func checkReceiptPublicationPolicy(ctx context.Context, w *witnessOwner, b *wire
 	if e != nil {
 		return e
 	}
+	head, e := readSegmentAuthorityHead(ctx, w.db)
+	if e != nil {
+		return e
+	}
+	if (head != nil) != (b != nil && b.SegmentedHistory) {
+		return ErrHistorySegments
+	}
+	if head != nil && head.target() != *b {
+		return ErrHistorySegments
+	}
 	if present != (b != nil && b.MigratedReceipts) {
 		return ErrReceiptIndexRequired
 	}

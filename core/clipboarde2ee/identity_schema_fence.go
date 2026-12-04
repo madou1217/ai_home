@@ -6,6 +6,7 @@ package clipboarde2ee
 type ReceiptIndexBinding struct {
 	// FullHistory is encoded by the compatibility index, not the binding row.
 	FullHistory          bool   `json:"-"`
+	SegmentedHistory     bool   `json:"-"`
 	RolledHistory        bool   `json:"-"`
 	MigratedOutbox       bool   `json:"-"`
 	MigratedExchanges    bool   `json:"-"`

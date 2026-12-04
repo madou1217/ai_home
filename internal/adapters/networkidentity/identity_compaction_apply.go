@@ -22,7 +22,7 @@ func verifiedMigratedBinding(ctx context.Context, root string, w *witnessOwner, 
 		return nil, proof, ErrIdentityCompaction
 	}
 	b, e := bindingFromImage(ctx, source)
-	if e != nil || b == nil || !b.MigratedReceipts {
+	if e != nil || b == nil || b.SegmentedHistory || !b.MigratedReceipts {
 		return nil, proof, ErrIdentityCompaction
 	}
 	if e = checkReceiptPublicationPolicy(ctx, w, b); e != nil {

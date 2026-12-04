@@ -83,6 +83,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-export <absolute-private-directory> (historical metadata only, independent witness)
   metadata-archive-list (independently registered historical copies)
   metadata-archive-verify <absolute-private-directory> <revision>
+  history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
+  history-segment-authority-recover <running-revision>
   history-segment-chain-preview <primary-segments> <replica-segments> <revision> [<revision> ...]
   history-segment-chain-verify <primary-segments> <replica-segments> <approved-chain-sha256> <revision> [<revision> ...]
   history-segment-lookup <absolute-private-directory> <revision> <kind> <node-id> <id-or-cursor> [<kind> <node-id> <id-or-cursor> ...]
@@ -147,6 +149,8 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
+	case "history-segment-authority-bind", "history-segment-authority-recover":
+		return runHistorySegmentAuthority(ctx, args, r)
 	case "history-segment-chain-preview", "history-segment-chain-verify":
 		return runHistorySegmentChain(ctx, args, r)
 	case "metadata-archive-lookup", "metadata-receipt-compare", "history-segment-lookup":

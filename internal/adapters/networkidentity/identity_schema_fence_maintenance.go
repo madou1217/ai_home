@@ -188,6 +188,9 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {
 			return e
 		}
+		if binding != nil && binding.SegmentedHistory {
+			return ErrHistorySegments
+		}
 		migrate := replica != ""
 		if binding != nil && binding.MigratedReceipts && (rotate || migrate) {
 			return ErrReceiptIndexRequired
@@ -613,6 +616,9 @@ func IdentitySchemaFenceStatus(ctx context.Context, root, required string) (resu
 			}
 			if binding.RolledHistory {
 				version = 9
+			}
+			if binding.SegmentedHistory {
+				version = 10
 			}
 		}
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {

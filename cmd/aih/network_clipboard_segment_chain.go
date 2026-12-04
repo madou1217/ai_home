@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strconv"
 
@@ -44,4 +45,44 @@ func runHistorySegmentChain(ctx context.Context, args []string, r commandRuntime
 		return e
 	}
 	return json.NewEncoder(r.stdout).Encode(result)
+}
+
+func runHistorySegmentAuthority(ctx context.Context, args []string, r commandRuntime) error {
+	var revision int64
+	if args[0] == "history-segment-authority-bind" {
+		if len(args) != 6 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) || !filepath.IsAbs(args[4]) || !filepath.IsAbs(args[5]) {
+			return errInvalidCommand
+		}
+	} else {
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+		n, e := strconv.ParseInt(args[1], 10, 64)
+		if e != nil || n <= 1 || strconv.FormatInt(n, 10) != args[1] {
+			return errInvalidCommand
+		}
+		revision = n
+	}
+	required, found := r.lookupEnv("AIH_NETWORK_WITNESS_DIR")
+	if !found || !filepath.IsAbs(required) {
+		return wire.ErrBackupWitness
+	}
+	home, e := resolveAIHomeDir(r)
+	if e != nil {
+		return e
+	}
+	root := filepath.Join(home, "network-fabric")
+	var result any
+	if args[0] == "history-segment-authority-bind" {
+		result, e = ni.ApplySegmentAuthority(ctx, root, required, args[1], args[2], args[3], args[4], args[5])
+	} else {
+		result, e = ni.RecoverSegmentAuthority(ctx, root, required, revision)
+	}
+	if e != nil {
+		return e
+	}
+	if e = json.NewEncoder(r.stdout).Encode(result); e != nil {
+		return errors.Join(ni.ErrSegmentAuthorityCommitted, e)
+	}
+	return nil
 }

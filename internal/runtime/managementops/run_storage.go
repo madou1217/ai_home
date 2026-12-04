@@ -30,7 +30,7 @@ type RunStorage struct {
 }
 
 func InspectRunStorage(ctx context.Context, home string, days int, now time.Time) (RunStorage, error) {
-	out := RunStorage{ObservedAt: now.UnixMilli(), Days: days, Cutoff: now.AddDate(0, 0, -days).UnixMilli(), Retention: "preserve_evidence", Counts: make([]StorageCount, 0, 7)}
+	out := RunStorage{ObservedAt: now.UnixMilli(), Days: days, Cutoff: now.AddDate(0, 0, -days).UnixMilli(), Retention: "preserve_evidence", Counts: make([]StorageCount, 0, 8)}
 	path, err := appstate.DatabasePath(home)
 	if err != nil {
 		return out, err

@@ -150,7 +150,7 @@ func (c *watchedFUSEClient) MountRead(ctx context.Context, _ string, op string, 
 	}
 }
 
-func waitForWatchStatus(t *testing.T, timeout time.Duration, ready func() bool, description string) {
+func waitForWatchStatus(t *testing.T, timeout time.Duration, status *WatchStatus, ready func() bool, description string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -159,7 +159,7 @@ func waitForWatchStatus(t *testing.T, timeout time.Duration, ready func() bool, 
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", description)
+	t.Fatalf("timed out waiting for %s (events=%d invalidations=%d deleteNotifications=%d failures=%d resets=%d)", description, status.Events.Load(), status.Invalidations.Load(), status.DeleteNotifications.Load(), status.Failures.Load(), status.Resets.Load())
 }
 
 // This opt-in test verifies actual kernel notification delivery, not just the
@@ -205,7 +205,7 @@ func TestWatchedFUSEKernelInvalidationRoundTrip(t *testing.T) {
 	before := status.Invalidations.Load()
 	client.put("hello.txt", []byte("after watch event\n"))
 	client.events <- p.MountWatchResult{Source: p.WatchSourceDarwin, Generation: "fuse-watch-generation", Sequence: 1, Events: []p.MountWatchEvent{{Sequence: 1, Path: "hello.txt", Kind: "write", Kinds: []string{"write"}}}}
-	waitForWatchStatus(t, 3*time.Second, func() bool { return status.Events.Load() >= 1 && status.Invalidations.Load() > before }, "kernel content invalidation")
+	waitForWatchStatus(t, 3*time.Second, status, func() bool { return status.Events.Load() >= 1 && status.Invalidations.Load() > before }, "kernel content invalidation")
 	got, err = os.ReadFile(filepath.Join(mountpoint, "hello.txt"))
 	if err != nil {
 		t.Fatalf("read after remote content invalidation: %v", err)
@@ -215,10 +215,15 @@ func TestWatchedFUSEKernelInvalidationRoundTrip(t *testing.T) {
 	}
 
 	// Create: notify the kernel that a previously absent directory entry exists.
+	// Prime the negative dentry before the remote create so the invalidation
+	// exercises an actual cached absence rather than a path never looked up.
+	if _, err := os.Stat(filepath.Join(mountpoint, "created.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pre-create stat error = %v, want not-exist", err)
+	}
 	before = status.Invalidations.Load()
 	client.put("created.txt", []byte("created remotely\n"))
 	client.events <- p.MountWatchResult{Source: p.WatchSourceDarwin, Generation: "fuse-watch-generation", Sequence: 2, Events: []p.MountWatchEvent{{Sequence: 2, Path: "created.txt", Kind: "create", Kinds: []string{"create"}}}}
-	waitForWatchStatus(t, 3*time.Second, func() bool { return status.Events.Load() >= 2 && status.Invalidations.Load() > before }, "kernel entry invalidation for create")
+	waitForWatchStatus(t, 3*time.Second, status, func() bool { return status.Events.Load() >= 2 && status.Invalidations.Load() > before }, "kernel entry invalidation for create")
 	got, err = os.ReadFile(filepath.Join(mountpoint, "created.txt"))
 	if err != nil {
 		t.Fatalf("read remotely created file: %v", err)
@@ -232,7 +237,7 @@ func TestWatchedFUSEKernelInvalidationRoundTrip(t *testing.T) {
 	before = status.DeleteNotifications.Load()
 	client.remove("created.txt")
 	client.events <- p.MountWatchResult{Source: p.WatchSourceDarwin, Generation: "fuse-watch-generation", Sequence: 3, Events: []p.MountWatchEvent{{Sequence: 3, Path: "created.txt", Kind: "remove", Kinds: []string{"remove"}}}}
-	waitForWatchStatus(t, 3*time.Second, func() bool { return status.Events.Load() >= 3 && status.DeleteNotifications.Load() > before }, "kernel delete notification")
+	waitForWatchStatus(t, 3*time.Second, status, func() bool { return status.Events.Load() >= 3 && status.DeleteNotifications.Load() > before }, "kernel delete notification")
 	if _, err := os.Stat(filepath.Join(mountpoint, "created.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("deleted remote file stat error = %v, want not-exist", err)
 	}

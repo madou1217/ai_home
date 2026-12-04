@@ -87,6 +87,7 @@ func writeNativeUsageHelp(output io.Writer) {
   aih usage [stats|models|sessions|session-detail] [选项]
   aih usage scan [选项]
   aih usage recalculate-costs [选项]
+  aih usage history-recover [--json]
   aih summary [选项]
 
 选项:
@@ -96,5 +97,6 @@ func writeNativeUsageHelp(output io.Writer) {
   --dry-run  --reindex-codex-forks
 
 查询、scan 与 recalculate-costs 都在本机 Go 进程内读取 aih.db 与会话文件，不依赖运行中的 Server 或 Management Key。
---dry-run 与 --reindex-codex-forks 用于本机扫描操作。`)
+--dry-run 与 --reindex-codex-forks 用于本机扫描操作。
+history-recover 从原始启动凭据旁路重建 Native 历史索引；保留旧索引，不删除历史数据。`)
 }

@@ -12,7 +12,7 @@ function invalid(): never {throw new Error('Server 返回的存储检查格式�
 function obj(v:unknown):Record<string,unknown>{if (!v||typeof v!=='object'||Array.isArray(v)) return invalid();return v as Record<string,unknown>;}
 function num(v:unknown):number{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<0)return invalid();return v;}
 function bool(v:unknown):boolean{if(typeof v!=='boolean')return invalid();return v;}
-function files(v:unknown){const x=obj(v);const result={files:num(x.files),bytes:num(x.logical_bytes),incomplete:bool(x.incomplete)};if(result.files>4)return invalid();return result;}
+function files(v:unknown,max=4){const x=obj(v);const result={files:num(x.files),bytes:num(x.logical_bytes),incomplete:bool(x.incomplete)};if(result.files>max)return invalid();return result;}
 export async function readRunStorage(days:number,target:WebUiTransportTarget,signal:AbortSignal){
   const valid=()=>isTransportTargetStillValid(target)&&sameRunServer(target,resolveActiveTransportTarget());
   if(!valid())throw new Error('当前 Server 已变化，请重新检查。');
@@ -35,7 +35,10 @@ export async function readRunStorage(days:number,target:WebUiTransportTarget,sig
     return {kind:c.kind as Kind,rows,truncated};
   });
   if(Object.keys(storageKinds).some(k=>k!=='gateway_agent_tool_events'&&k!=='gateway_gemini_tool_events'&&!seen.has(k)))return invalid();
-  return {at,cutoff,days,database:files(r.database),index:files(x.index),examined,launches,older,skipped,
+  const preservedIndex=x.preserved_index===undefined?null:files(x.preserved_index,32);
+  const recoveryGenerations=x.recovery_generations===undefined?null:num(x.recovery_generations);
+  if((preservedIndex===null)!==(recoveryGenerations===null)||(recoveryGenerations!==null&&recoveryGenerations>8))return invalid();
+  return {preservedIndex,recoveryGenerations,at,cutoff,days,database:files(r.database),index:files(x.index),examined,launches,older,skipped,
     receiptBytes:num(x.receipt_bytes),truncated:bool(x.truncated),counts};
 }
 export type RunStorageReport=Awaited<ReturnType<typeof readRunStorage>>;

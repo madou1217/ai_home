@@ -14,13 +14,15 @@ import (
 // RegistryStorage describes a bounded inspection, not a deletion inventory.
 // Age is based on launch intent, never on last activity or process liveness.
 type RegistryStorage struct {
-	Examined     int         `json:"examined"`
-	Valid        int         `json:"valid"`
-	Older        int         `json:"older"`
-	Skipped      int         `json:"skipped"`
-	Truncated    bool        `json:"truncated"`
-	ReceiptBytes int64       `json:"receipt_bytes"`
-	Index        FileStorage `json:"index"`
+	Examined            int         `json:"examined"`
+	Valid               int         `json:"valid"`
+	Older               int         `json:"older"`
+	Skipped             int         `json:"skipped"`
+	Truncated           bool        `json:"truncated"`
+	ReceiptBytes        int64       `json:"receipt_bytes"`
+	Index               FileStorage `json:"index"`
+	PreservedIndex      FileStorage `json:"preserved_index"`
+	RecoveryGenerations int         `json:"recovery_generations"`
 }
 
 type FileStorage struct {
@@ -55,14 +57,14 @@ func InspectStorage(ctx context.Context, home string, cutoff int64) (RegistrySto
 	}
 	root, err := open(home, false)
 	if errors.Is(err, fs.ErrNotExist) {
-		out.Index = InspectSQLiteFiles(base(home) + ".history.sqlite")
+		out.Index, out.PreservedIndex, out.RecoveryGenerations = inspectHistoryIndexes(home)
 		return out, nil
 	}
 	if err != nil {
 		return out, err
 	}
 	defer root.Close()
-	out.Index = InspectSQLiteFiles(base(home) + ".history.sqlite")
+	out.Index, out.PreservedIndex, out.RecoveryGenerations = inspectHistoryIndexes(home)
 	before, err := registryStamp(root)
 	if err != nil {
 		return out, err

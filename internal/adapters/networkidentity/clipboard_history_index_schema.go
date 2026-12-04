@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // Exact schemas shipped by the current CREATE statements and the historical
 // revision/archive ALTER migrations. Reject altered collations, generated
 // columns, foreign keys, implicit replacement policies and extra indexes.
-func verifyHistorySchema(ctx context.Context, db *sql.DB) (err error) {
+func verifyHistorySchema(ctx context.Context, db *sql.DB, migratedDispositions bool) (err error) {
 	type object struct{ kind, table, ddl, legacy string }
 	expected := map[string]object{
 		"clipboard_exchange_history": {"table", "clipboard_exchange_history", `CREATE TABLE clipboard_exchange_history (
@@ -92,6 +93,11 @@ func verifyHistorySchema(ctx context.Context, db *sql.DB) (err error) {
 		"sqlite_autoindex_clipboard_outbox_1":        {"index", "clipboard_outbox", "", ""},
 		"sqlite_autoindex_clipboard_inbox_cursors_1": {"index", "clipboard_inbox_cursors", "", ""},
 		"clipboard_outbox_revision_guard":            {"trigger", "clipboard_outbox", schemaFenceTriggers["clipboard_outbox_revision_guard"].sql, ""},
+	}
+	if migratedDispositions {
+		x := expected["clipboard_inbox_disposition_archive"]
+		x.ddl = strings.Replace(x.ddl, ",\n PRIMARY KEY(issuer,cursor)", ", "+migratedDispositionColumn+",\n PRIMARY KEY(issuer,cursor)", 1)
+		expected["clipboard_inbox_disposition_archive"] = x
 	}
 	rows, e := db.QueryContext(ctx, `SELECT type,name,tbl_name,CASE WHEN sql IS NULL THEN '' WHEN typeof(sql)='text' AND octet_length(sql)<=4096 THEN sql ELSE 'invalid' END
  FROM main.sqlite_schema WHERE lower(tbl_name) IN ('clipboard_exchange_history','clipboard_confirmed_history','clipboard_inbox_disposition_archive','clipboard_inbox_dispositions','clipboard_inbox_cursors','clipboard_outbox') LIMIT 13`)

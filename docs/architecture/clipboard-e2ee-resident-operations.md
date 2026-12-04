@@ -157,3 +157,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### 正式可恢复物理缩容
 
 `identity-compact <trusted-current-sha256> <approved-preview-sha256> <verified-replica-directory>`：双租约、v5、64/128 MiB 输入上限；重新私有预演并对比 schema、所有已知表的类型/值多重集及 sqlite_sequence、identity proof、绑定和完整五类对账。无节省不写。原/副本归档同步，独立见证专用 witness_identity_compaction 双摘要 running 事务；原库相同 DELETE/EXTRA/MEMORY VACUUM，关闭 SQL、同步文件/目录、复验完整后镜像与逻辑证明，清除专用 marker 与 clean 同事务；不改变 v5 发布屏障。只允许专用 `identity-compact-recover <running-revision> <verified-replica-directory>` 消费精确无 sidecar 前/后镜像，不修改 identity/mailbox 内容；普通/旧恢复拒绝。详见指南第25节。未承诺任意断电或未知 sidecar 自动修复。
+
+#### v6 退休处置外部权威
+
+`disposition-index-migrate <trusted-current-sha256> <verified-replica-directory>` 仅在 v5 完整归档及独立副本同步后，原子删除本地退休处置表记录并加入独立 schema 兼容屏障。预演和实际同一事务；独立 witness_disposition_migration 双摘要，精确前后镜像恢复，保留 v5 发布屏障。启动验证本地归档空、活跃处置无外部键重叠、每个签发方当前游标严格大于外部最大退休游标，外部成员仍否决在线重放。独立恢复命令见指南第26节；其余三类历史仍本地，冻结分类与轮换不变。

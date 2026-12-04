@@ -213,6 +213,9 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 		if b.MigratedReceipts {
 			version = 5
 		}
+		if b.MigratedDispositions {
+			version = 6
+		}
 	}
 	return wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: w.record.Digest, ReceiptIndexBinding: b}, nil
 }

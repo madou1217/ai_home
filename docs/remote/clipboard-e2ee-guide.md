@@ -625,3 +625,22 @@ aih network clipboard-e2ee identity-compact-recover RUNNING_REVISION /absolute/p
 ```
 
 仅允许无 sidecar 的预登记精确前/后完整镜像，需原绑定归档及有效独立副本；普通恢复和旧版 receipt-index-recover 不适用。changed=false 表示恢复前镜像，changed=true 表示后镜像；其他摘要保持阻断。仅限 identity 64 MiB、合计 128 MiB 输入，未知表拒绝；需要足够内存及磁盘。缩容不是安全擦除，不删除历史归档。Windows 目录断电持久性限制不变。
+
+### 26. v6 退休处置记录外部权威迁移
+
+完成 v5 且两份绑定归档有效后，停所有 owner，保留完整备份。先查可信当前完整摘要，再执行：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee disposition-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+只移走已经归档的退休收件处置记录，不修改当前签发方游标、活跃记录或其他历史。成功版本为 6；查询 disposition-archive-status 可见 externalArchived 及逻辑归档数。外部旧游标仍禁止重放。必须继续配置原绑定归档，旧程序拒绝 v6。没有新分类或轮换授权。
+
+异常中断时查 witness-status，不重试、不删 journal：
+
+```bash
+aih network clipboard-e2ee disposition-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受独立预登记的精确前/后镜像，旧恢复命令无效。需两份有效归档；无 sidecar、64 MiB identity / 128 MiB 合计输入限制。changed=false 恢复 v5，changed=true 恢复 v6。物理文件大小另按第24–25节缩容，迁移本身不保证释放空间。

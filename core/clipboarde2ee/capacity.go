@@ -47,6 +47,7 @@ func ValidMessageID(id string) bool { return validHex(id, 16) }
 // DispositionArchiveStatus reports offline logical capacity only. Candidates
 // are age/cursor matches, not a promise that a batch will pass validation.
 type DispositionArchiveStatus struct {
+	ExternalArchived   int64 `json:"externalArchived,omitempty"`
 	Active             int64 `json:"active"`
 	Archived           int64 `json:"archived"`
 	Candidates         int64 `json:"candidates"`

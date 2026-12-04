@@ -15,6 +15,7 @@ var ErrReceiptIndexRequired = errors.New("clipboard_external_receipt_index_requi
 
 const boundFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id DESC)"
 const migratedReceiptFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC)"
+const migratedDispositionFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY DESC)"
 const fullHistoryFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id ASC)"
 const receiptBindingDDL = `CREATE TABLE clipboard_receipt_index_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
@@ -87,9 +88,10 @@ func readReceiptBinding(ctx context.Context, q schemaFenceQueryer) (result *wire
 	case boundFenceIndexSQL:
 	case fullHistoryFenceIndexSQL:
 		b.FullHistory = true
-	case migratedReceiptFenceIndexSQL:
+	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL:
 		b.FullHistory = true
 		b.MigratedReceipts = true
+		b.MigratedDispositions = ddl == migratedDispositionFenceIndexSQL
 	default:
 		return nil, ErrReceiptIndexRequired
 	}
@@ -214,7 +216,18 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	if e != nil {
 		return e
 	}
-	if b.MigratedReceipts {
+	if b.MigratedDispositions {
+		if prior == nil || !prior.MigratedReceipts || prior.MigratedDispositions {
+			return ErrHistoryIndex
+		}
+		prior.MigratedDispositions = true
+		if *prior != b {
+			return ErrHistoryIndex
+		}
+		if e = deleteMigratedDispositions(ctx, tx); e != nil {
+			return e
+		}
+	} else if b.MigratedReceipts {
 		if prior == nil || !prior.FullHistory || prior.MigratedReceipts {
 			return ErrReceiptIndexRequired
 		}
@@ -270,6 +283,9 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	}
 	if b.MigratedReceipts {
 		ddl = migratedReceiptFenceIndexSQL
+	}
+	if b.MigratedDispositions {
+		ddl = migratedDispositionFenceIndexSQL
 	}
 	if _, e = tx.ExecContext(ctx, ddl); e != nil {
 		return e

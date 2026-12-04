@@ -19,7 +19,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return ErrIdentitySchemaFence
 	}
 	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE (type='trigger' AND name!='receipt_migration_catalog_fence') OR
- (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction'))`).Scan(&unsupported); e != nil {
+ (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration'))`).Scan(&unsupported); e != nil {
 		return e
 	}
 	if unsupported != 0 {
@@ -29,14 +29,15 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return e
 	}
 	expected := map[string]string{
-		"witness":                     witnessSchema,
-		"witness_admission":           admissionSchema,
-		"witness_runtime":             runtimeCheckpointSchema,
-		"witness_receipt_binding":     bindingTransitionSchema,
-		"witness_identity_compaction": compactionTransitionSchema,
+		"witness":                       witnessSchema,
+		"witness_admission":             admissionSchema,
+		"witness_runtime":               runtimeCheckpointSchema,
+		"witness_receipt_binding":       bindingTransitionSchema,
+		"witness_identity_compaction":   compactionTransitionSchema,
+		"witness_disposition_migration": dispositionTransitionSchema,
 	}
 	rows, e := w.db.QueryContext(ctx, `SELECT type,name,tbl_name,CASE WHEN length(sql)<=2048 THEN sql ELSE '' END
- FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction') LIMIT 6`)
+ FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration') LIMIT 7`)
 	if e != nil {
 		return e
 	}
@@ -92,7 +93,13 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 			return ErrIdentitySchemaFence
 		}
 	}
-	if seen["witness_identity_compaction"] {
+	if seen[compactionTransitionTable] && seen[dispositionTransitionTable] {
+		return ErrIdentityCompaction
+	}
+	for _, marker := range []string{compactionTransitionTable, dispositionTransitionTable} {
+		if !seen[marker] {
+			continue
+		}
 		if w.record.State != "running" {
 			return ErrIdentityCompaction
 		}
@@ -101,7 +108,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 				return ErrIdentityCompaction
 			}
 		}
-		_, e = readCompactionTransition(ctx, w)
+		_, e = readExactTransition(ctx, w, marker)
 		return e
 	}
 	if w.record.State == "running" {

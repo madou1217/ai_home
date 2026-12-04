@@ -218,6 +218,7 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 		return e
 	}
 	idx.migrated = b != nil && b.MigratedReceipts
+	idx.history.migratedDispositions = b != nil && b.MigratedDispositions
 	if e = verifyIndexedReceiptSchema(ctx, db, idx.migrated); e != nil {
 		return e
 	}

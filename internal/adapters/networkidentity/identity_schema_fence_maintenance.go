@@ -227,7 +227,7 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if !rotate && !matchesReceiptBinding(binding, cfg, idx) {
 				return ErrReceiptIndexRequired
 			}
-			target = &wire.ReceiptIndexBinding{Directory: cfg.Directory, Revision: cfg.Revision, Digest: idx.digest, FullHistory: full || (binding != nil && binding.FullHistory), MigratedReceipts: migrate || (binding != nil && binding.MigratedReceipts)}
+			target = &wire.ReceiptIndexBinding{Directory: cfg.Directory, Revision: cfg.Revision, Digest: idx.digest, FullHistory: full || (binding != nil && binding.FullHistory), MigratedReceipts: migrate || (binding != nil && binding.MigratedReceipts), MigratedDispositions: binding != nil && binding.MigratedDispositions}
 			if migrate {
 				if len(idx.entries) == 0 {
 					return ErrReceiptIndexRequired
@@ -259,6 +259,9 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 				}
 				if binding.MigratedReceipts {
 					version = 5
+				}
+				if binding.MigratedDispositions {
+					version = 6
 				}
 			}
 			result = wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Revision: w.record.Revision, CheckpointDigest: before.Digest, ReceiptIndexBinding: binding}
@@ -482,6 +485,9 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if target.MigratedReceipts {
 				version = 5
 			}
+			if target.MigratedDispositions {
+				version = 6
+			}
 		}
 		result = wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: w.record.Digest, ReceiptIndexBinding: target}
 		return nil
@@ -569,6 +575,9 @@ func IdentitySchemaFenceStatus(ctx context.Context, root, required string) (resu
 			}
 			if binding.MigratedReceipts {
 				version = 5
+			}
+			if binding.MigratedDispositions {
+				version = 6
 			}
 		}
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {

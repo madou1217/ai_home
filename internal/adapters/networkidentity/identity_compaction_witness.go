@@ -21,7 +21,35 @@ const compactionTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_identity_
 
 // A distinct marker, with no admission/runtime/binding marker, prevents
 // predecessor recovery commands from authorizing either image.
+const dispositionTransitionTable = "witness_disposition_migration"
+const compactionTransitionTable = "witness_identity_compaction"
+const dispositionTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_disposition_migration (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ binding TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>1),
+ before_digest TEXT NOT NULL,
+ after_digest TEXT NOT NULL
+ )`
+
+func exactTransitionDDL(table string) (string, error) {
+	switch table {
+	case compactionTransitionTable:
+		return compactionTransitionSchema, nil
+	case dispositionTransitionTable:
+		return dispositionTransitionSchema, nil
+	default:
+		return "", ErrIdentityCompaction
+	}
+}
 func (w *witnessOwner) beginIdentityCompaction(ctx context.Context, after string) error {
+	return w.beginExactTransition(ctx, after, compactionTransitionTable)
+}
+func (w *witnessOwner) beginExactTransition(ctx context.Context, after, table string) error {
+	ddl, e := exactTransitionDDL(table)
+	if e != nil {
+		return e
+	}
+
 	if w.record.State != "clean" || w.record.Revision >= 1<<63-2 || !wire.ValidBackupDigest(after) || after == w.record.Digest {
 		return ErrIdentityCompaction
 	}
@@ -40,13 +68,13 @@ func (w *witnessOwner) beginIdentityCompaction(ctx context.Context, after string
 	if e != nil || !present {
 		return ErrIdentityCompaction
 	}
-	if _, e = tx.ExecContext(ctx, compactionTransitionSchema); e != nil {
+	if _, e = tx.ExecContext(ctx, ddl); e != nil {
 		return e
 	}
 	if e = w.updateRecordTx(ctx, tx, "running", w.record.Digest); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO witness_identity_compaction(id,binding,revision,before_digest,after_digest) VALUES(1,?,?,?,?)", w.binding, w.record.Revision+1, w.record.Digest, after); e != nil {
+	if _, e = tx.ExecContext(ctx, "INSERT INTO main."+table+"(id,binding,revision,before_digest,after_digest) VALUES(1,?,?,?,?)", w.binding, w.record.Revision+1, w.record.Digest, after); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
@@ -59,18 +87,32 @@ func (w *witnessOwner) beginIdentityCompaction(ctx context.Context, after string
 	w.record.Revision++
 	return w.validate()
 }
-func readCompactionTransition(ctx context.Context, w *witnessOwner) (after string, err error) {
+func readCompactionTransition(ctx context.Context, w *witnessOwner) (string, error) {
+	return readExactTransition(ctx, w, compactionTransitionTable)
+}
+func readExactTransition(ctx context.Context, w *witnessOwner, table string) (after string, err error) {
+	if _, e := exactTransitionDDL(table); e != nil {
+		return "", e
+	}
+
 	var n int
-	if e := w.db.QueryRowContext(ctx, "SELECT count(*) FROM main.witness_identity_compaction").Scan(&n); e != nil || n != 1 {
+	if e := w.db.QueryRowContext(ctx, "SELECT count(*) FROM main."+table).Scan(&n); e != nil || n != 1 {
 		return "", ErrIdentityCompaction
 	}
-	e := w.db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(after_digest)='text' AND octet_length(after_digest)=64 THEN after_digest ELSE '' END FROM main.witness_identity_compaction WHERE id=1 AND typeof(binding)='text' AND binding=? AND typeof(revision)='integer' AND revision=? AND typeof(before_digest)='text' AND before_digest=?`, w.binding, w.record.Revision, w.record.Digest).Scan(&after)
+	e := w.db.QueryRowContext(ctx, `SELECT CASE WHEN typeof(after_digest)='text' AND octet_length(after_digest)=64 THEN after_digest ELSE '' END FROM main.`+table+` WHERE id=1 AND typeof(binding)='text' AND binding=? AND typeof(revision)='integer' AND revision=? AND typeof(before_digest)='text' AND before_digest=?`, w.binding, w.record.Revision, w.record.Digest).Scan(&after)
 	if e != nil || !wire.ValidBackupDigest(after) || after == w.record.Digest {
 		return "", ErrIdentityCompaction
 	}
 	return after, nil
 }
 func (w *witnessOwner) finishIdentityCompaction(ctx context.Context, digest, after string) error {
+	return w.finishExactTransition(ctx, digest, after, compactionTransitionTable)
+}
+func (w *witnessOwner) finishExactTransition(ctx context.Context, digest, after, table string) error {
+	if _, e := exactTransitionDDL(table); e != nil {
+		return e
+	}
+
 	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(after) || (digest != w.record.Digest && digest != after) {
 		return ErrIdentityCompaction
 	}
@@ -79,7 +121,7 @@ func (w *witnessOwner) finishIdentityCompaction(ctx context.Context, digest, aft
 		if e != nil || !present {
 			return ErrIdentityCompaction
 		}
-		r, e := tx.ExecContext(ctx, `DELETE FROM main.witness_identity_compaction WHERE id=1 AND binding=? AND revision=? AND before_digest=? AND after_digest=?`, append(args, after)...)
+		r, e := tx.ExecContext(ctx, `DELETE FROM main.`+table+` WHERE id=1 AND binding=? AND revision=? AND before_digest=? AND after_digest=?`, append(args, after)...)
 		if e != nil {
 			return e
 		}
@@ -87,7 +129,7 @@ func (w *witnessOwner) finishIdentityCompaction(ctx context.Context, digest, aft
 		if e != nil || n != 1 {
 			return ErrIdentityCompaction
 		}
-		if _, e = tx.ExecContext(ctx, "DROP TABLE main.witness_identity_compaction"); e != nil {
+		if _, e = tx.ExecContext(ctx, "DROP TABLE main."+table); e != nil {
 			return e
 		}
 		return w.updateRecordTx(ctx, tx, "clean", digest)

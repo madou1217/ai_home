@@ -55,7 +55,20 @@ func (s *Store) DispositionArchiveStatus(ctx context.Context) (result wire.Dispo
 	err = s.withOfflineMetadataTx(ctx, knownDispositionArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = dispositionArchiveSnapshot(ctx, tx, time.Now().Add(-wire.MaxLifetime).Unix())
-		return e
+		if e != nil {
+			return e
+		}
+		if s.receiptIndex != nil && s.receiptIndex.history.migratedDispositions {
+			h := &s.receiptIndex.history
+			result.ExternalArchived = int64(len(h.disposition))
+			result.Archived = result.ExternalArchived
+			counts := map[string]int64{}
+			for k := range h.disposition {
+				counts[k[0]]++
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, counts[k[0]])
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return wire.DispositionArchiveStatus{}, err

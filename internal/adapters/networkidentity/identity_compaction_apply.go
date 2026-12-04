@@ -12,6 +12,11 @@ import (
 )
 
 func compactionBinding(ctx context.Context, root string, w *witnessOwner, source *os.File) (*wire.ReceiptIndexBinding, fenceIdentityProof, error) {
+	return verifiedMigratedBinding(ctx, root, w, source, compactionTransitionTable)
+}
+
+func verifiedMigratedBinding(ctx context.Context, root string, w *witnessOwner, source *os.File, marker string) (*wire.ReceiptIndexBinding, fenceIdentityProof, error) {
+
 	fenced, proof, e := inspectFenceImage(ctx, source)
 	if e != nil || !fenced {
 		return nil, proof, ErrIdentityCompaction
@@ -26,7 +31,7 @@ func compactionBinding(ctx context.Context, root string, w *witnessOwner, source
 	if w.record.State == "clean" {
 		e = verifyRotationPreimage(ctx, root, w, source, *b)
 	} else if w.record.State == "running" {
-		if _, e = readCompactionTransition(ctx, w); e != nil {
+		if _, e = readExactTransition(ctx, w, marker); e != nil {
 			return nil, proof, e
 		}
 		cfg := ReceiptIndexConfig{Directory: b.Directory, Revision: b.Revision}
@@ -247,12 +252,21 @@ func ApplyIdentityCompaction(ctx context.Context, root, required, expected, appr
 // Recovery never changes identity or mailbox bytes. Only the independently
 // committed exact full preimage or postimage may consume this marker.
 func RecoverIdentityCompaction(ctx context.Context, root, required string, revision int64, replica string) (result wire.IdentityCompactionResult, err error) {
+	return recoverExactMutation(ctx, root, required, revision, replica, compactionTransitionTable)
+}
+
+func recoverExactMutation(ctx context.Context, root, required string, revision int64, replica, marker string) (result wire.IdentityCompactionResult, err error) {
+
 	started := false
 	defer func() {
 		if err != nil {
 			result = wire.IdentityCompactionResult{}
 			if started {
-				err = errors.Join(ErrIdentityCompactionUncertain, err)
+				uncertain := ErrIdentityCompactionUncertain
+				if marker == dispositionTransitionTable {
+					uncertain = ErrDispositionMigrationUncertain
+				}
+				err = errors.Join(uncertain, err)
 			}
 		}
 	}()
@@ -276,7 +290,7 @@ func RecoverIdentityCompaction(ctx context.Context, root, required string, revis
 	if w.record.Revision != revision {
 		return result, ErrIdentityCompaction
 	}
-	after, e := readCompactionTransition(ctx, w.witnessOwner)
+	after, e := readExactTransition(ctx, w.witnessOwner, marker)
 	if e != nil {
 		return result, e
 	}
@@ -293,11 +307,19 @@ func RecoverIdentityCompaction(ctx context.Context, root, required string, revis
 	if e != nil || (snap.Digest != w.record.Digest && snap.Digest != after) {
 		return result, ErrIdentityCompaction
 	}
-	b, _, e := compactionBinding(ctx, root, w.witnessOwner, source)
+	b, _, e := verifiedMigratedBinding(ctx, root, w.witnessOwner, source, marker)
 	if e != nil {
 		return result, e
 	}
-	if e = verifyMigrationReplica(ctx, root, w.witnessOwner, *b, replica); e != nil {
+	if marker == dispositionTransitionTable && b.MigratedDispositions != (snap.Digest == after) {
+		return result, ErrHistoryIndex
+	}
+	pair, e := openMigrationReplicaPair(ctx, root, w.witnessOwner, *b, replica)
+	if e != nil {
+		return result, e
+	}
+	defer func() { err = errors.Join(err, pair.close()) }()
+	if e = pair.verify(ctx); e != nil {
 		return result, e
 	}
 	si, e := source.Stat()
@@ -340,8 +362,18 @@ func RecoverIdentityCompaction(ctx context.Context, root, required string, revis
 	if e = ctx.Err(); e != nil {
 		return result, e
 	}
+	if e = pair.verify(ctx); e != nil {
+		return result, e
+	}
+	checked, e = compactionCheckpoint(ctx, root, info, lease, source)
+	if e != nil || checked != snap {
+		return result, ErrIdentityCompaction
+	}
+	if e = w.validatePolicy(root); e != nil {
+		return result, e
+	}
 	started = true
-	if e = w.finishIdentityCompaction(ctx, snap.Digest, after); e != nil {
+	if e = w.finishExactTransition(ctx, snap.Digest, after, marker); e != nil {
 		return result, e
 	}
 	if e = syncWitnessDirectory(w.path); e != nil {

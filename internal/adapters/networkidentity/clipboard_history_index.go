@@ -24,10 +24,11 @@ type outboxIndexEntry struct {
 	reason                     string
 }
 type historyIndex struct {
-	exchange    map[[2]string]int64
-	confirmed   map[[2]string]confirmedIndexEntry
-	disposition map[[2]string][32]byte
-	outbox      map[[2]string]outboxIndexEntry
+	migratedDispositions bool
+	exchange             map[[2]string]int64
+	confirmed            map[[2]string]confirmedIndexEntry
+	disposition          map[[2]string][32]byte
+	outbox               map[[2]string]outboxIndexEntry
 }
 
 func historyForTx(tx identityTx) *historyIndex {

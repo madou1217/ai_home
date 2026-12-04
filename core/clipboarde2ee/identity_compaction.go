@@ -15,3 +15,12 @@ type IdentityCompactionPreview struct {
 	FreePages        int64  `json:"freePages"`
 	ReclaimableBytes int64  `json:"reclaimableBytes"`
 }
+
+// IdentityCompactionResult reports the exact clean checkpoint after applying
+// or resolving an independently precommitted physical rewrite.
+type IdentityCompactionResult struct {
+	Changed          bool   `json:"changed"`
+	Revision         int64  `json:"revision,string"`
+	CheckpointDigest string `json:"checkpointDigest"`
+	IdentityBytes    int64  `json:"identityBytes"`
+}

@@ -18,6 +18,10 @@ import (
 const compactionIdentityLimit int64 = 64 << 20
 const compactionCombinedLimit int64 = 128 << 20
 
+func compactionCheckpoint(ctx context.Context, root string, info os.FileInfo, lease, source *os.File) (wire.BackupCheckpoint, error) {
+	return checkpointWithImageLimits(ctx, root, info, lease, source, nil, compactionIdentityLimit, compactionCombinedLimit)
+}
+
 var ErrIdentityCompactionPreview = errors.New("network_identity_compaction_preview_invalid")
 
 // PreviewIdentityCompaction holds both offline leases and verifies v5's
@@ -33,7 +37,7 @@ func PreviewIdentityCompaction(ctx context.Context, root, required, expected str
 			return e
 		}
 		defer func() { e = errors.Join(e, source.Close()) }()
-		before, e := checkpointWithImages(ctx, root, info, lease, source, nil)
+		before, e := compactionCheckpoint(ctx, root, info, lease, source)
 		if e != nil || before.Digest != expected || before.Digest != w.record.Digest || before.IdentityBytes > compactionIdentityLimit || before.IdentityBytes+before.MailboxBytes > compactionCombinedLimit {
 			return ErrIdentityCompactionPreview
 		}
@@ -59,7 +63,7 @@ func PreviewIdentityCompaction(ctx context.Context, root, required, expected str
 		{
 			// Even with no wholly free pages a rebuild may pack partially full B-trees.
 			after, e := predictIdentityMutation(ctx, root, source, before, func(dir string, f *os.File) error {
-				if e := vacuumIdentityCopy(ctx, dir, f); e != nil {
+				if e := vacuumIdentityImage(ctx, dir, f); e != nil {
 					return e
 				}
 				fenced, post, e := inspectFenceImage(ctx, f)
@@ -89,7 +93,7 @@ func PreviewIdentityCompaction(ctx context.Context, root, required, expected str
 			result.PreviewBytes = after.IdentityBytes
 			result.ReclaimableBytes = max(0, before.IdentityBytes-after.IdentityBytes)
 		}
-		checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)
+		checked, e := compactionCheckpoint(ctx, root, info, lease, source)
 		if e != nil || checked != before {
 			return ErrIdentityCompactionPreview
 		}
@@ -133,8 +137,9 @@ func compactionPageStats(ctx context.Context, source *os.File) (size, free int64
 	return size, free, nil
 }
 
-// Only called with a disposable copy from predictIdentityMutation.
-func vacuumIdentityCopy(ctx context.Context, dir string, source *os.File) (err error) {
+// Caller holds the installation lease and authorizes either a private copy
+// or an independently precommitted protected image.
+func vacuumIdentityImage(ctx context.Context, dir string, source *os.File) (err error) {
 	path := filepath.Join(dir, "identity.db")
 	i, e := os.Lstat(path)
 	if e != nil {

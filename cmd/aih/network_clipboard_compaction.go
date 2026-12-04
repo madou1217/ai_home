@@ -4,13 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 )
 
 func runIdentityCompactPreview(ctx context.Context, args []string, r commandRuntime) error {
-	if len(args) != 2 || !wire.ValidBackupDigest(args[1]) {
+	var revision int64
+	switch args[0] {
+	case "identity-compact-preview":
+		if len(args) != 2 || !wire.ValidBackupDigest(args[1]) {
+			return errInvalidCommand
+		}
+	case "identity-compact":
+		if len(args) != 4 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) {
+			return errInvalidCommand
+		}
+	case "identity-compact-recover":
+		if len(args) != 3 || !filepath.IsAbs(args[2]) {
+			return errInvalidCommand
+		}
+		n, e := strconv.ParseInt(args[1], 10, 64)
+		if e != nil || n <= 1 || strconv.FormatInt(n, 10) != args[1] {
+			return errInvalidCommand
+		}
+		revision = n
+	default:
 		return errInvalidCommand
 	}
 	required, found := r.lookupEnv("AIH_NETWORK_WITNESS_DIR")
@@ -21,7 +41,16 @@ func runIdentityCompactPreview(ctx context.Context, args []string, r commandRunt
 	if e != nil {
 		return e
 	}
-	result, e := ni.PreviewIdentityCompaction(ctx, filepath.Join(home, "network-fabric"), required, args[1])
+	root := filepath.Join(home, "network-fabric")
+	var result any
+	switch args[0] {
+	case "identity-compact":
+		result, e = ni.ApplyIdentityCompaction(ctx, root, required, args[1], args[2], args[3])
+	case "identity-compact-recover":
+		result, e = ni.RecoverIdentityCompaction(ctx, root, required, revision, args[2])
+	default:
+		result, e = ni.PreviewIdentityCompaction(ctx, root, required, args[1])
+	}
 	if e != nil {
 		return e
 	}

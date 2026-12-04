@@ -60,7 +60,16 @@ type receiptIndex struct {
 }
 
 func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
-	if w.record.State != "clean" || !cfg.Valid() {
+	if w.record.State != "clean" {
+		return nil, ErrReceiptIndex
+	}
+	return loadReceiptIndexSnapshot(ctx, root, w, cfg)
+}
+
+// Shared parser only. Ordinary admission retains its clean-state gate;
+// compaction may call this after authenticating its own running marker.
+func loadReceiptIndexSnapshot(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
+	if !cfg.Valid() {
 		return nil, ErrReceiptIndex
 	}
 	var ddl string

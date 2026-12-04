@@ -153,3 +153,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 物理缩容预演
 
 identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校验绑定归档及独立发布门禁，只对原完整检查点的私有副本执行 SQLite VACUUM，复验身份、绑定及历史对账，即使零 freelist 仍重建，返回 identity+未变 mailbox 的完整预演摘要（同一 SQLite 构建/配置下可重复）和实际文件大小，无节省时 reclaimableBytes=0。identity 64 MiB、合计 128 MiB 输入限制，专用连接 temp_store=MEMORY，需足够内存及私有磁盘空间；不是 OS 资源配额。原库和独立见证不写入，无恢复授权或真实缩容入口。参见指南第24节。
+
+#### 正式可恢复物理缩容
+
+`identity-compact <trusted-current-sha256> <approved-preview-sha256> <verified-replica-directory>`：双租约、v5、64/128 MiB 输入上限；重新私有预演并对比 schema、所有已知表的类型/值多重集及 sqlite_sequence、identity proof、绑定和完整五类对账。无节省不写。原/副本归档同步，独立见证专用 witness_identity_compaction 双摘要 running 事务；原库相同 DELETE/EXTRA/MEMORY VACUUM，关闭 SQL、同步文件/目录、复验完整后镜像与逻辑证明，清除专用 marker 与 clean 同事务；不改变 v5 发布屏障。只允许专用 `identity-compact-recover <running-revision> <verified-replica-directory>` 消费精确无 sidecar 前/后镜像，不修改 identity/mailbox 内容；普通/旧恢复拒绝。详见指南第25节。未承诺任意断电或未知 sidecar 自动修复。

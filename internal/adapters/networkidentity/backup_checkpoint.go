@@ -60,7 +60,13 @@ func checkpointWithLease(ctx context.Context, root string, info os.FileInfo, lea
 
 // A live Store supplies pinned image descriptors for every open database.
 // Never open and close another descriptor on a live SQLite inode.
-func checkpointWithImages(ctx context.Context, root string, info os.FileInfo, lease, identity, mailbox *os.File) (result wire.BackupCheckpoint, err error) {
+func checkpointWithImages(ctx context.Context, root string, info os.FileInfo, lease, identity, mailbox *os.File) (wire.BackupCheckpoint, error) {
+	return checkpointWithImageLimits(ctx, root, info, lease, identity, mailbox, backupMaxFileBytes, 2*backupMaxFileBytes)
+}
+
+// The physical compaction path has stricter bounds than generic backup.
+// Validate actual file sizes before any content hashing.
+func checkpointWithImageLimits(ctx context.Context, root string, info os.FileInfo, lease, identity, mailbox *os.File, identityLimit, totalLimit int64) (result wire.BackupCheckpoint, err error) {
 	defer func() {
 		if err != nil {
 			result = wire.BackupCheckpoint{}
@@ -94,6 +100,9 @@ func checkpointWithImages(ctx context.Context, root string, info os.FileInfo, le
 		if f.info.Size() < 100 || f.info.Size() > backupMaxFileBytes {
 			return result, wire.ErrBackupCheckpoint
 		}
+	}
+	if paths[0].info.Size() > identityLimit || (paths[1].info != nil && paths[1].info.Size() > totalLimit-paths[0].info.Size()) {
+		return result, wire.ErrBackupCheckpoint
 	}
 	h := sha256.New()
 	_, _ = h.Write([]byte("aih-clipboard-backup-exact/1\x00"))

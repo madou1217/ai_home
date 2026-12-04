@@ -598,3 +598,30 @@ aih network clipboard-e2ee identity-compact-preview TRUSTED_CURRENT_CHECKPOINT_S
 ```
 
 返回 identityBytes（当前文件）、previewBytes（私有副本实际 VACUUM 后）、reclaimableBytes（预计节省）、freePages 与 pageSize。beforeDigest 为当前完整检查点，previewDigest 为重建后 identity 与未变 mailbox 的完整检查点（同一输入与 SQLite 构建/配置下可重复），**不是恢复授权**。即使 freePages=0 也实际重建；无节省时 reclaimableBytes=0，previewBytes 仍为实际重建大小。预演限制 identity 不超过 64 MiB、identity+mailbox 不超过 128 MiB，SQLite 重建临时存储为内存；仍需预留足够内存和私有副本/回滚日志的磁盘空间。仅在隔离副本执行 VACUUM；不修改原库、见证或归档，不执行生产缩容。中断可能留下私有 .receipt-binding-preview-* 目录，停 owner 后检查再清理。
+
+### 25. 正式离线物理缩容（v5）
+
+停所有 owner，保留独立可信完整备份及两份已验证归档。先按第24节预演，再明确批准当前及预演摘要：
+
+```bash
+aih network clipboard-e2ee identity-compact-preview TRUSTED_CURRENT_CHECKPOINT_SHA256
+aih network clipboard-e2ee identity-compact TRUSTED_CURRENT_CHECKPOINT_SHA256 APPROVED_PREVIEW_SHA256 /absolute/private/replica
+```
+
+两个摘要分别取可信当前检查点和同一输入的 previewDigest；任何改变均需重新预演。无节省时返回 changed=false，不写库。确有缩容时复核原 schema、全部已知表的逻辑值、身份、归档及序列，原子登记两份完整检查点后才执行 SQLite VACUUM；成功返回 changed=true 和新的可信 checkpointDigest。保留新检查点与原备份。
+
+```text
+原库 + 两份归档 → 私有精确预演 → 独立见证 running (前/后摘要)
+                                     ↓
+                               实际 VACUUM + 同步
+                                     ↓
+                           精确后镜像核验 → clean
+```
+
+中断或 uncertain 时不要重试或删 journal。停 owner，查询 witness-status，使用该 running revision：
+
+```bash
+aih network clipboard-e2ee identity-compact-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅允许无 sidecar 的预登记精确前/后完整镜像，需原绑定归档及有效独立副本；普通恢复和旧版 receipt-index-recover 不适用。changed=false 表示恢复前镜像，changed=true 表示后镜像；其他摘要保持阻断。仅限 identity 64 MiB、合计 128 MiB 输入，未知表拒绝；需要足够内存及磁盘。缩容不是安全擦除，不删除历史归档。Windows 目录断电持久性限制不变。

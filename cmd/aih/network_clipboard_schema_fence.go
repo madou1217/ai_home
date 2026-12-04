@@ -14,7 +14,8 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 	enable := args[0] == "schema-fence-enable"
 	full := args[0] == "history-index-enforce"
 	rotate := args[0] == "history-index-rotate"
-	bind := args[0] == "receipt-index-bind" || full || rotate
+	migrate := args[0] == "receipt-index-migrate"
+	bind := args[0] == "receipt-index-bind" || full || rotate || migrate
 	recoverBinding := args[0] == "receipt-index-recover"
 	var recoveryRevision int64
 	if recoverBinding {
@@ -30,7 +31,7 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 
 	var cfg ni.ReceiptIndexConfig
 	if bind {
-		if len(args) != 4 || !wire.ValidBackupDigest(args[3]) {
+		if ((!migrate && len(args) != 4) || (migrate && len(args) != 5)) || !wire.ValidBackupDigest(args[3]) {
 			return errInvalidCommand
 		}
 		n, e := strconv.ParseInt(args[2], 10, 64)
@@ -58,6 +59,8 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 	var result wire.IdentitySchemaFenceStatus
 	if recoverBinding {
 		result, e = ni.RecoverReceiptBinding(ctx, root, required, recoveryRevision)
+	} else if migrate {
+		result, e = ni.MigrateReceiptIndex(ctx, root, required, args[3], cfg, args[4])
 	} else if rotate {
 		result, e = ni.RotateHistoryIndex(ctx, root, required, args[3], cfg)
 	} else if full {

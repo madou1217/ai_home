@@ -48,6 +48,13 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	if e != nil || before.Digest != w.record.Digest {
 		return nil, nil, wire.ErrBackupMismatch
 	}
+	binding, e := bindingFromImage(ctx, source)
+	if e != nil {
+		return nil, nil, e
+	}
+	if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {
+		return nil, nil, e
+	}
 	idx, e := loadReceiptIndex(ctx, root, w.witnessOwner, cfg)
 	if e != nil {
 		return nil, nil, errors.Join(ErrReceiptIndex, e)

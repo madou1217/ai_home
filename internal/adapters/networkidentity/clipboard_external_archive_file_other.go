@@ -30,3 +30,11 @@ func openArchiveReadHandle(path string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(fd), path), nil
 }
+
+func openArchiveSyncHandle(path string) (*os.File, error) {
+	fd, e := unix.Open(path, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}

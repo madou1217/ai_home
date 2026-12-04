@@ -18,12 +18,15 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 	if unsupported != 0 {
 		return ErrIdentitySchemaFence
 	}
-	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE type='trigger' OR
+	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE (type='trigger' AND name!='receipt_migration_catalog_fence') OR
  (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding'))`).Scan(&unsupported); e != nil {
 		return e
 	}
 	if unsupported != 0 {
 		return ErrIdentitySchemaFence
+	}
+	if _, e := receiptPublicationFenced(ctx, w.db); e != nil {
+		return e
 	}
 	expected := map[string]string{
 		"witness":                 witnessSchema,

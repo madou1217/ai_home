@@ -351,6 +351,20 @@ func verifyArchiveFile(ctx context.Context, d *archiveDirectory, r wire.Metadata
 		return e
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
+	return verifyArchiveHandle(ctx, d, r, i, f, dst)
+}
+
+// Verify the actual pinned descriptor. Caller owns it and the directory
+// lease, allowing the migration path to sync exactly what was verified.
+func verifyArchiveHandle(ctx context.Context, d *archiveDirectory, r wire.MetadataArchiveRecord, i os.FileInfo, f *os.File, dst io.Writer) error {
+	path := d.filename(r.Revision)
+	if i.Size() != r.Bytes {
+		return errMetadataArchive
+	}
+	if _, e := f.Seek(0, io.SeekStart); e != nil {
+		return e
+	}
+	var e error
 	if e = validateBackupHandle(backupFile{path, i}, f); e != nil {
 		return e
 	}
@@ -527,6 +541,17 @@ func ExportMetadataArchive(ctx context.Context, root, required, dir string) (res
 		before, e := checkpointWithImages(ctx, root, info, lease, source, nil)
 		if e != nil || before.Digest != w.record.Digest {
 			return errMetadataArchive
+		}
+		present, e := receiptPublicationFenced(ctx, w.db)
+		if e != nil || present {
+			return ErrReceiptIndexRequired
+		}
+		binding, e := bindingFromImage(ctx, source)
+		if e != nil {
+			return e
+		}
+		if binding != nil && binding.MigratedReceipts {
+			return ErrReceiptIndexRequired
 		}
 		all, e := archiveCatalog(ctx, w)
 		if e != nil {

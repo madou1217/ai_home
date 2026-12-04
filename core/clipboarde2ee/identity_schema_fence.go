@@ -5,10 +5,11 @@ package clipboarde2ee
 // authority, a hardware rollback guarantee, or permission to delete data.
 type ReceiptIndexBinding struct {
 	// FullHistory is encoded by the compatibility index, not the binding row.
-	FullHistory bool   `json:"-"`
-	Directory   string `json:"directory"`
-	Revision    int64  `json:"revision,string"`
-	Digest      string `json:"digest"`
+	FullHistory      bool   `json:"-"`
+	MigratedReceipts bool   `json:"-"`
+	Directory        string `json:"directory"`
+	Revision         int64  `json:"revision,string"`
+	Digest           string `json:"digest"`
 }
 
 type IdentitySchemaFenceStatus struct {

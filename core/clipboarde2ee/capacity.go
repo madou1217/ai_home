@@ -96,6 +96,7 @@ type ConfirmedArchiveResult struct {
 // ReceiptArchiveStatus counts active and archived rows of the same permanent
 // sender/message receipt namespace. No message IDs or digests are returned.
 type ReceiptArchiveStatus struct {
+	ExternalArchived   int64 `json:"externalArchived,omitempty"`
 	Total              int64 `json:"total"`
 	Active             int64 `json:"active"`
 	Archived           int64 `json:"archived"`

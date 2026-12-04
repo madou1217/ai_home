@@ -58,3 +58,19 @@ func openArchiveReadHandle(path string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(h), path), nil
 }
+
+func openArchiveSyncHandle(path string) (*os.File, error) {
+	name, e := windows.UTF16PtrFromString(path)
+	if e != nil {
+		return nil, e
+	}
+	h, e := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if e != nil {
+		return nil, e
+	}
+	if e = validateHandle(h, false); e != nil {
+		windows.CloseHandle(h)
+		return nil, e
+	}
+	return os.NewFile(uintptr(h), path), nil
+}

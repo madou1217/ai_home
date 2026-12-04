@@ -145,3 +145,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 安全绑定归档轮换
 
 `history-index-rotate <new-absolute-directory> <strictly-newer-revision> <trusted-current-sha256>` 在 clean 双租约及固定精确源镜像下，先按原绑定认证旧归档并对账（v3 子集/回执完整，v4 五类完整），再认证新登记并要求五类已归档集合完全相等。由同一源证明旧成员全部保留；旧、新索引不必同时持有。复用私有预演及独立双摘要见证，原子 CAS 更新精确旧绑定行和 v4 屏障。无原始账本/旧归档/目录登记删除；所有 v4 分类继续冻结。恢复允许精确预登记 v3/v4 前镜像或 v4 后镜像，仍拒绝未知摘要、sidecar、普通恢复误消费。先前 v4 可打开完成换绑后的新配置，但不能恢复 v4 轮换前镜像，故须用支持轮换的新版执行恢复。参见指南第22节。
+
+#### v5 收件回执外部权威迁移
+
+显式 `receipt-index-migrate <bound-directory> <bound-revision> <trusted-current-sha256> <replica-directory>`；仅完整 v4，同一精确绑定、非空已归档回执。双租约、固定源镜像、全量五类对账，两个规范私有目录租约与不同 pinned RDWR 文件身份，重新完整 hash、file.Sync、目录及父目录链同步后才允许 admission。独立见证 running/双摘要 marker 同事务添加严格 receipt_migration_catalog_fence 触发器禁止旧 exporter 登记残缺归档；前镜像恢复原子撤销，后镜像保留。原库相同预演/实际事务添加静态 receipt_authority 列（旧六列诊断拒绝）、DELETE 仅 archived=1 AND envelope IS NULL、精确 id COLLATE BINARY ASC v5 兼容索引。原绑定/其余表及活跃六列原值保持。v5 启动强制校验独立发布门禁、七列精确 schema、零本地 archived、与外部永久回执无 active 重叠；其余四类保持全量本地一致。真实收件先原信任/AEAD/cursor 验证，再允许外部 hit+本地 absent 返回永久摘要，任何本地重叠拒绝；miss 走原本地账本。状态统计区分 externalArchived，旧本地 comparison、新导出及轮换拒绝，独立历史验证及副本恢复保留。只允许精确 sidecar-free 双镜像恢复。无其余四类迁移、持续归档或物理缩容，Windows 目录同步未证明；详见指南第23节。

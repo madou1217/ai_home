@@ -40,6 +40,13 @@ func CompareMetadataReceipt(ctx context.Context, root, required, dir string, rev
 		if e != nil || before.Digest != w.record.Digest {
 			return errMetadataArchive
 		}
+		binding, e := bindingFromImage(ctx, source)
+		if e != nil {
+			return e
+		}
+		if binding != nil && binding.MigratedReceipts {
+			return ErrReceiptIndexRequired
+		}
 		parser, archive, e := lookupRegisteredMetadata(ctx, root, dir, w, rev, key)
 		if e != nil {
 			return e
@@ -143,14 +150,21 @@ func comparePinnedReceipt(ctx context.Context, source *os.File, key archiveLooku
 // Both legacy migration and fresh installations preserve the same six
 // columns and WITHOUT ROWID composite primary key. Validate structural
 // properties, not SQLite's formatting of CREATE TABLE source text.
-func validateReceiptLookupTable(ctx context.Context, db *sql.DB) (err error) {
+func validateReceiptLookupTable(ctx context.Context, db *sql.DB) error {
+	return validateReceiptLookupTableVersion(ctx, db, false)
+}
+func validateReceiptLookupTableVersion(ctx context.Context, db *sql.DB, migrated bool) (err error) {
 	var kind string
 	var columns, withoutRowID int
 	if e := db.QueryRowContext(ctx, `SELECT type,ncol,wr FROM pragma_table_list('clipboard_inbox_receipts')
  WHERE schema='main' AND name='clipboard_inbox_receipts'`).Scan(&kind, &columns, &withoutRowID); e != nil {
 		return e
 	}
-	if kind != "table" || columns != 6 || withoutRowID != 1 {
+	wantColumns := 6
+	if migrated {
+		wantColumns = 7
+	}
+	if kind != "table" || columns != wantColumns || withoutRowID != 1 {
 		return errMetadataArchive
 	}
 	rows, e := db.QueryContext(ctx, `SELECT name,type,"notnull",pk,hidden,dflt_value FROM pragma_table_xinfo('clipboard_inbox_receipts','main') ORDER BY cid`)
@@ -158,12 +172,16 @@ func validateReceiptLookupTable(ctx context.Context, db *sql.DB) (err error) {
 		return e
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	expected := [...]struct {
+	type column struct {
 		name, kind  string
 		notNull, pk int
-	}{
+	}
+	expected := []column{
 		{"sender", "TEXT", 1, 1}, {"message_id", "TEXT", 1, 2}, {"digest", "BLOB", 1, 0},
 		{"expires_at", "INTEGER", 1, 0}, {"envelope", "BLOB", 0, 0}, {"archived", "INTEGER", 1, 0},
+	}
+	if migrated {
+		expected = append(expected, column{"receipt_authority", "INTEGER", 1, 0})
 	}
 	for _, want := range expected {
 		if !rows.Next() {
@@ -183,6 +201,10 @@ func validateReceiptLookupTable(ctx context.Context, db *sql.DB) (err error) {
 		}
 		if name == "archived" {
 			if !defaultValue.Valid || defaultValue.String != "0" {
+				return errMetadataArchive
+			}
+		} else if name == "receipt_authority" {
+			if !defaultValue.Valid || defaultValue.String != "1" {
 				return errMetadataArchive
 			}
 		} else if defaultValue.Valid {

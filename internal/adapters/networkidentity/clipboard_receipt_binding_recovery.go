@@ -20,7 +20,7 @@ const bindingTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_receipt_bind
 // Unlike ordinary admission this operation has TWO independently
 // precomputed exact images and no general-purpose admission/runtime
 // marker. Old recovery commands cannot consume this marker.
-func (w *witnessOwner) beginReceiptBinding(ctx context.Context, after string) error {
+func (w *witnessOwner) beginReceiptBinding(ctx context.Context, after string, migrate bool) error {
 	if w.record.State != "clean" || w.record.Revision >= 1<<63-2 || !wire.ValidBackupDigest(after) || after == w.record.Digest {
 		return ErrReceiptIndexRequired
 	}
@@ -34,6 +34,18 @@ func (w *witnessOwner) beginReceiptBinding(ctx context.Context, after string) er
 	defer tx.Rollback()
 	if e = verifyDurableSQLite(ctx, tx); e != nil {
 		return e
+	}
+	present, e := receiptPublicationFenced(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if present {
+		return ErrReceiptIndexRequired
+	}
+	if migrate {
+		if _, e = tx.ExecContext(ctx, receiptPublicationFenceDDL); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, bindingTransitionSchema); e != nil {
 		return e
@@ -69,11 +81,28 @@ func readBindingTransition(ctx context.Context, w *witnessOwner) (after string, 
 	return after, nil
 }
 
-func (w *witnessOwner) finishReceiptBinding(ctx context.Context, digest, after string) error {
+func (w *witnessOwner) finishReceiptBinding(ctx context.Context, digest, after string, migrated bool) error {
 	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(after) || (digest != w.record.Digest && digest != after) {
 		return ErrReceiptIndexRequired
 	}
 	e := w.runtimeTx(context.WithoutCancel(ctx), func(tx *sql.Tx, args []any) error {
+		present, e := receiptPublicationFenced(ctx, tx)
+		if e != nil {
+			return e
+		}
+		if migrated && !present {
+			return ErrReceiptIndexRequired
+		}
+		if present && !migrated {
+			// Only an exact preimage recovery of a migration may remove
+			// the temporary publication barrier. Never remove after commit.
+			if digest != w.record.Digest {
+				return ErrReceiptIndexRequired
+			}
+			if _, e = tx.ExecContext(ctx, "DROP TRIGGER main.receipt_migration_catalog_fence"); e != nil {
+				return e
+			}
+		}
 		r, e := tx.ExecContext(ctx, `DELETE FROM main.witness_receipt_binding WHERE id=1 AND binding=? AND revision=? AND before_digest=? AND after_digest=?`, append(args, after)...)
 		if e != nil {
 			return e
@@ -169,7 +198,7 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 	if e = ctx.Err(); e != nil {
 		return result, e
 	}
-	if e = w.finishReceiptBinding(ctx, snap.Digest, after); e != nil {
+	if e = w.finishReceiptBinding(ctx, snap.Digest, after, b != nil && b.MigratedReceipts); e != nil {
 		return result, e
 	}
 	if e = syncWitnessDirectory(w.path); e != nil {
@@ -180,6 +209,9 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 		version = 3
 		if b.FullHistory {
 			version = 4
+		}
+		if b.MigratedReceipts {
+			version = 5
 		}
 	}
 	return wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: w.record.Digest, ReceiptIndexBinding: b}, nil

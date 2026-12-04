@@ -54,6 +54,23 @@ func (s *Store) ReceiptArchiveStatus(ctx context.Context) (result wire.ReceiptAr
 	err = s.withOfflineMetadataTx(ctx, knownReceiptArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = receiptArchiveSnapshot(ctx, tx)
+		if e == nil && s.receiptIndex != nil && s.receiptIndex.migrated {
+			if result.Archived != 0 {
+				return ErrReceiptIndex
+			}
+			result.ExternalArchived = int64(len(s.receiptIndex.entries))
+			result.Archived = result.ExternalArchived
+			result.Total += result.ExternalArchived
+			// Compute peak external membership without materializing payloads.
+			counts := make(map[string]int64)
+			for key := range s.receiptIndex.entries {
+				counts[key.sender]++
+				if counts[key.sender] > result.ArchivePeakSender {
+					result.ArchivePeakSender = counts[key.sender]
+				}
+			}
+		}
+
 		return e
 	})
 	if err != nil {

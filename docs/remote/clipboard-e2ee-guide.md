@@ -560,3 +560,30 @@ aih network clipboard-e2ee schema-fence-status
 ```
 
 中断按第19节使用 receipt-index-recover RUNNING_REVISION；核对返回 receiptIndexBinding（不能只看 version，因为 v4→v4 版本不变）。恢复到旧绑定可显式重试，恢复到新绑定则更新启动配置。缺失或损坏旧文件时先恢复原绑定位置的已验证副本，不可直接绕过。旧/同 revision、缺失成员、错误审批、损坏归档均拒绝。当前只轮换已归档集合，解决 v3 过时归档升级阻塞，也支持 v4 更换目录或更新快照；尚未开放 v4 新归档分类、删除或外部唯一权威。旧文件和登记不得删除，目录与登记容量仍有既有上限。此功能不是自动轮换。
+
+### 23. v5 收件回执外部权威迁移（不可逆）
+
+仅在隔离验证及可信备份完成后，停所有 owner。必须已有完整 v4 绑定且含至少一条已归档回执；原绑定文件及独立见证保持可用。另建一个私有归档目录，最好位于独立可靠存储（两个文件不等于两个独立磁盘）。
+
+```bash
+aih network clipboard-e2ee metadata-archive-replicate /absolute/private/archive /absolute/private/replica REV
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee receipt-index-migrate /absolute/private/archive REV TRUSTED_CURRENT_CHECKPOINT_SHA256 /absolute/private/replica
+aih network clipboard-e2ee schema-fence-status
+```
+
+替换为实际绑定 revision 和可信当前检查点摘要。两份归档须字节一致、文件身份不同（非硬链接），迁移前重新校验并同步文件、目录及父目录链。成功返回 version=5。仍用原绑定环境变量和新版启动；旧程序不得启动。迁移只移除原库已归档且无载荷回执；原活跃回执、游标、其余四类历史及归档文件全部保留。
+
+```text
+v4 精确账本 + 两份已认证归档
+  ↓ 双文件及目录链同步，私有预演
+独立见证预登记旧/新摘要 + 冻结旧目录发布
+  ↓ 一个 SQLite 事务：移除已归档回执 + v5 屏障
+真实收件先验证 AEAD / 信任 / 游标
+  → 外部命中：原摘要去重，冲突拒绝
+  → 未命中：本地活跃账本校验
+```
+
+缺失绑定文件时拒绝重启；通过 metadata-archive-verify / metadata-archive-replicate 将同 revision 的可信副本恢复至原绑定位置。receipt-archive-status 的 externalArchived 表示外部永久回执数，total 含本地活跃及外部已归档回执。独立历史归档点查仍仅代表对应快照；旧的本地对比接口及新版新导出/轮换均禁止。旧版离线导出即使留下文件也无法登记或通过验证；不可把孤儿文件当备份。
+
+中断按第19节 receipt-index-recover RUNNING_REVISION；精确 v4 前镜像恢复后可重试，精确 v5 后镜像恢复后用原绑定启动。其余摘要、有 sidecar 或未知写入结果保持阻断。旧版恢复程序拒绝迁移见证门禁。预演中断仍可能残留私有副本。当前不支持 v5 新归档分类、再轮换、其余四类迁移或物理 VACUUM；SQLite 文件大小不保证下降。Windows 目录断电同步仍未获保证，不承诺任意断电、整库恶意回滚或非合作写入可恢复。

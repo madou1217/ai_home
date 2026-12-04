@@ -56,6 +56,7 @@ type receiptIndex struct {
 	digest   string
 	history  historyIndex
 	complete bool
+	migrated bool
 }
 
 func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
@@ -127,9 +128,13 @@ const indexedReceiptDDL = `CREATE TABLE clipboard_inbox_receipts (
  PRIMARY KEY(sender,message_id)
 ) WITHOUT ROWID`
 
-func verifyIndexedReceiptSchema(ctx context.Context, db *sql.DB) (err error) {
+func verifyIndexedReceiptSchema(ctx context.Context, db *sql.DB, migrated bool) (err error) {
+	ddl := indexedReceiptDDL
+	if migrated {
+		ddl = strings.Replace(ddl, ",\n PRIMARY KEY", ", "+migratedReceiptColumn+",\n PRIMARY KEY", 1)
+	}
 	expected := map[string]struct{ kind, ddl string }{
-		"clipboard_inbox_receipts": {"table", indexedReceiptDDL},
+		"clipboard_inbox_receipts": {"table", ddl},
 		"clipboard_inbox_expiry":   {"index", "CREATE INDEX clipboard_inbox_expiry ON clipboard_inbox_receipts(expires_at)"},
 		"clipboard_inbox_receipt_active": {"index", `CREATE INDEX clipboard_inbox_receipt_active
  ON clipboard_inbox_receipts(sender,message_id) WHERE archived=0`},
@@ -199,10 +204,15 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	if e = verifyFenceLegacySchema(ctx, db); e != nil {
 		return e
 	}
-	if e = verifyIndexedReceiptSchema(ctx, db); e != nil {
+	b, e := readReceiptBinding(ctx, db)
+	if e != nil {
 		return e
 	}
-	if e = validateReceiptLookupTable(ctx, db); e != nil {
+	idx.migrated = b != nil && b.MigratedReceipts
+	if e = verifyIndexedReceiptSchema(ctx, db, idx.migrated); e != nil {
+		return e
+	}
+	if e = validateReceiptLookupTableVersion(ctx, db, idx.migrated); e != nil {
 		return e
 	}
 	rows, e := db.QueryContext(ctx, `SELECT CASE WHEN typeof(sender)='text' AND octet_length(sender)=71 THEN sender ELSE '' END,
@@ -237,7 +247,7 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 			}
 			active++
 		case 1:
-			if !empty || !ok || !bytes.Equal(digest, v.digest[:]) || expiry != v.expiry || count >= len(idx.entries) {
+			if idx.migrated || !empty || !ok || !bytes.Equal(digest, v.digest[:]) || expiry != v.expiry || count >= len(idx.entries) {
 				return ErrReceiptIndex
 			}
 			count++
@@ -248,14 +258,10 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	if e = rows.Err(); e != nil {
 		return e
 	}
-	if count != len(idx.entries) {
+	if (!idx.migrated && count != len(idx.entries)) || (idx.migrated && count != 0) {
 		return ErrReceiptIndex
 	}
 	if e = rows.Close(); e != nil {
-		return e
-	}
-	b, e := readReceiptBinding(ctx, db)
-	if e != nil {
 		return e
 	}
 	idx.complete = full || (b != nil && b.FullHistory)
@@ -298,6 +304,9 @@ func (idx *receiptIndex) prior(ctx context.Context, tx identityTx, sender networ
 	}
 	if count == 0 {
 		if hit {
+			if idx.migrated {
+				return append([]byte(nil), v.digest[:]...), true, nil
+			}
 			return nil, false, ErrReceiptIndex
 		}
 		return nil, false, nil
@@ -306,6 +315,9 @@ func (idx *receiptIndex) prior(ctx context.Context, tx identityTx, sender networ
 		return nil, false, ErrReceiptIndex
 	}
 	if !valid.Bool || len(digest) != 32 || (archived.Int64 != 0 && archived.Int64 != 1) || (archived.Int64 == 1 && !empty.Bool) {
+		return nil, false, ErrReceiptIndex
+	}
+	if idx.migrated && (hit || archived.Int64 != 0) {
 		return nil, false, ErrReceiptIndex
 	}
 	if hit && (archived.Int64 != 1 || !bytes.Equal(digest, v.digest[:]) || expiry.Int64 != v.expiry) {

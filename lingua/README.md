@@ -8,6 +8,8 @@ This package is the new client implementation. The V2.0 reference is in ../docs/
 
 macOS 使用 Apple Vision，Windows 使用 Windows OCR 和系统安装的识别语言。Linux 使用 Tesseract，Debian 可安装 `tesseract-ocr-eng`、`tesseract-ocr-chi-sim`。桌面版的「多引擎核对」会列出每个可用引擎的转写、分歧和缺失组件。引擎一致只代表转写相同。
 
+自定义的 Tesseract 语言模型可以放在本地应用数据目录的 `com.aihome.lingua/ocr/tessdata` 中。设置 `TESSDATA_PREFIX` 可优先指定模型目录。
+
 可选的 RapidOCR 使用 Python 3.12 环境中的 `rapidocr-onnxruntime==1.4.4`。可将虚拟环境放在系统本地应用数据目录的 `com.aihome.lingua/ocr` 下，或设置 `LINGUA_RAPIDOCR_PYTHON` 指向其解释器。命令行 `lingua-desktop --ocr-report <图片> 自动检测 verify` 输出与界面相同的候选结果，`--import-png` 从标准输入接收 PNG 并打开工作台。
 
 ## Build and open

@@ -67,4 +67,4 @@ AIH 这部分功能解决三件事：
 - [跨平台 SSH / WSL 验收](./2026-12-03-cross-platform-ssh-wsl-closure.md)
 - [macOS 工作区存储与恢复入口验收](./2026-12-04-macos-storage-recovery-validation.md)
 
-> 状态基准：2026-12-03。这里的“已通过”只对文档注明的设备、版本和测试范围有效，不代表所有平台或生产环境均已完成。
+> 状态基准：2026-12-04。R05 已补齐原生 Watch 与 Linux FUSE 内核通知回归；真实 Mac↔AWS Connector 事件传输仍待复验。这里的“已通过”只对文档注明的设备、版本和测试范围有效，不代表所有平台或生产环境均已完成。

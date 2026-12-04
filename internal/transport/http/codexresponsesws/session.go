@@ -439,6 +439,9 @@ func (handler *Handler) pumpClientToUpstream(
 			return
 		}
 		turn.set(lease)
+		evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
+		evidence.ObserveRequest(payload)
+		evidence.Flush(session.Context())
 		if session.stripForeignReasoning {
 			payload = stripForeignReasoning(payload)
 		}
@@ -464,6 +467,8 @@ func pumpUpstreamToClient(
 	client := session.Client()
 	upstream := session.Upstream()
 	var held [][]byte
+	evidence := codexwire.NewToolEvidence(session.Context(), observer.toolObserver)
+	defer evidence.Flush(session.Context())
 	for {
 		messageType, payload, err := upstream.Read(session.Context())
 		if err != nil {
@@ -487,11 +492,13 @@ func pumpUpstreamToClient(
 			}
 			return
 		}
+		generating := observer.ActiveGenerating()
 		terminal, err := observer.ObserveUpstream(payload)
 		// 本轮结束即归还名额：response.completed 时连接仍可复用，必须在把终态
 		// 交给客户端之前释放，否则下一轮会挡住自己（账号上限为 1 时尤其明显）。
 		// 失败终态随后会关闭连接，defer 释放是幂等的。
-		if observer.TakeTurnEnded() {
+		ended := observer.TakeTurnEnded()
+		if ended {
 			turn.release()
 		}
 		if err != nil {
@@ -513,6 +520,14 @@ func pumpUpstreamToClient(
 				closeReason: retryableFailoverCloseReason,
 			}
 			return
+		}
+		// Observe only the active generation, after retry/failover decisions.
+		// Persist before a terminal frame permits the next client turn.
+		if generating {
+			evidence.ObserveEvent(payload)
+		}
+		if ended {
+			evidence.Flush(session.Context())
 		}
 		if terminal {
 			// 已提交后只能原样转发上游终态帧；补上网关 id，客户端才可回查。

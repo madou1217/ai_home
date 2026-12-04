@@ -89,6 +89,7 @@ type Upstream interface {
 }
 
 type Dependencies struct {
+	ToolObserver inferencegateway.GatewayToolObserver
 	// ResponseContexts 可选：持久化的响应上下文，用于把 WS 掉线后的 HTTP
 	// 续接帧展开成无状态请求并补回省略的 model。
 	ResponseContexts   codexcontext.Store
@@ -355,6 +356,11 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			// 钉选账号不可用时请求会回落到普通池并成功；不记录就只剩响应头可查。
 			if requestPinned && selection.AccountRef != pinnedRef {
 				trail.pinFallback(pinnedRef, selection.AccountRef)
+			}
+			if !contacted {
+				evidence := codexwire.NewToolEvidence(ctx, handler.ToolObserver)
+				evidence.ObserveRequest(payload)
+				evidence.Flush(ctx)
 			}
 			contacted = true
 			// 传输失败且上游一个字节都没返回时，先在同一账号上有界重试，再考虑换号。

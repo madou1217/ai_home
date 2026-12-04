@@ -161,3 +161,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### v6 退休处置外部权威
 
 `disposition-index-migrate <trusted-current-sha256> <verified-replica-directory>` 仅在 v5 完整归档及独立副本同步后，原子删除本地退休处置表记录并加入独立 schema 兼容屏障。预演和实际同一事务；独立 witness_disposition_migration 双摘要，精确前后镜像恢复，保留 v5 发布屏障。启动验证本地归档空、活跃处置无外部键重叠、每个签发方当前游标严格大于外部最大退休游标，外部成员仍否决在线重放。独立恢复命令见指南第26节；其余三类历史仍本地，冻结分类与轮换不变。
+
+#### v7 交换与确认历史外部权威
+
+`exchange-index-migrate` 原子迁移完整绑定归档中的交换及确认子集；新兼容 index、两表 authority 列、独立 witness_exchange_migration 精确双摘要；双归档 lease/handle 跨删除和 clean。活跃交换及确认严格有界、无外部碰撞、确认须关联未中止本地交换；当前 key/stage/commit 不得关联外部历史，恢复回执只允许精确外部已中止 epoch。外部交换查找支持原精确中止/恢复语义，确认只用于旧信封判断，当前密钥/阶段仍否决历史。专用 exchange-index-recover 不消费其他 marker。发件历史仍本地；见指南第27节。

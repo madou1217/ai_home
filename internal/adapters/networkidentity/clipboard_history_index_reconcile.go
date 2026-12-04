@@ -15,7 +15,7 @@ import (
 // Stream bounded typed projections and keep only a bounded per-kind seen
 // set; never materialize raw approvals or SQLite payloads as a cache.
 func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB, complete bool) error {
-	if e := verifyHistorySchema(ctx, db, h.migratedDispositions); e != nil {
+	if e := verifyHistorySchema(ctx, db, h.migratedDispositions, h.migratedExchanges); e != nil {
 		return e
 	}
 	// A previously archived exchange cannot be resurrected as a live
@@ -31,7 +31,16 @@ func (h *historyIndex) reconcile(ctx context.Context, db *sql.DB, complete bool)
 		return ErrHistoryIndex
 	}
 
+	if h.migratedExchanges {
+		if e := h.reconcileExternalExchanges(ctx, db); e != nil {
+			return e
+		}
+	}
 	for _, kind := range []int{0, 1, 2, 4} {
+		if h.migratedExchanges && (kind == 1 || kind == 2) {
+			continue
+		}
+
 		if kind == 0 && h.migratedDispositions {
 			if e := h.reconcileExternalDispositions(ctx, db); e != nil {
 				return e

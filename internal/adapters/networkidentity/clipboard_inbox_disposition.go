@@ -22,6 +22,9 @@ func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.Cli
 		return ErrClipboardKeyCommitPending
 	}
 	k := c.Stage
+	if e := rejectIndexedLiveExchange(tx, k.Peer, k.ExchangeID); e != nil {
+		return e
+	}
 	// A confirmation must belong to a reserved, non-aborted permanent ID.
 	// Do not create a confirmed-history row disconnected from its ledger.
 	if err := checkClipboardExchangeHistory(ctx, tx, k.Peer, k.ExchangeID); err != nil {
@@ -92,7 +95,7 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	}
 	var le, pe, lg, pg uint64
 	var expiry int64
-	err = tx.QueryRowContext(ctx, "SELECT local_epoch,peer_epoch,local_generation,peer_generation,expires_at FROM clipboard_confirmed_history WHERE node_id=? AND exchange_id=?", h.Sender, h.ExchangeID).Scan(&le, &pe, &lg, &pg, &expiry)
+	le, pe, lg, pg, expiry, err = readConfirmedHistory(ctx, tx, h.Sender, h.ExchangeID)
 	if err != nil {
 		return wire.StaleInboxApproval{}, err
 	}

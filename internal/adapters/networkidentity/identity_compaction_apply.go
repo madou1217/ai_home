@@ -266,6 +266,9 @@ func recoverExactMutation(ctx context.Context, root, required string, revision i
 				if marker == dispositionTransitionTable {
 					uncertain = ErrDispositionMigrationUncertain
 				}
+				if marker == exchangeTransitionTable {
+					uncertain = ErrExchangeMigrationUncertain
+				}
 				err = errors.Join(uncertain, err)
 			}
 		}
@@ -311,7 +314,10 @@ func recoverExactMutation(ctx context.Context, root, required string, revision i
 	if e != nil {
 		return result, e
 	}
-	if marker == dispositionTransitionTable && b.MigratedDispositions != (snap.Digest == after) {
+	if marker == exchangeTransitionTable && (!b.MigratedDispositions || b.MigratedExchanges != (snap.Digest == after)) {
+		return result, ErrHistoryIndex
+	}
+	if marker == dispositionTransitionTable && (b.MigratedExchanges || b.MigratedDispositions != (snap.Digest == after)) {
 		return result, ErrHistoryIndex
 	}
 	pair, e := openMigrationReplicaPair(ctx, root, w.witnessOwner, *b, replica)

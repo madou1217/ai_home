@@ -15,6 +15,7 @@ var ErrReceiptIndexRequired = errors.New("clipboard_external_receipt_index_requi
 
 const boundFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id DESC)"
 const migratedReceiptFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC)"
+const migratedExchangeFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY)"
 const migratedDispositionFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY DESC)"
 const fullHistoryFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id ASC)"
 const receiptBindingDDL = `CREATE TABLE clipboard_receipt_index_binding (
@@ -88,10 +89,11 @@ func readReceiptBinding(ctx context.Context, q schemaFenceQueryer) (result *wire
 	case boundFenceIndexSQL:
 	case fullHistoryFenceIndexSQL:
 		b.FullHistory = true
-	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL:
+	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL, migratedExchangeFenceIndexSQL:
 		b.FullHistory = true
 		b.MigratedReceipts = true
-		b.MigratedDispositions = ddl == migratedDispositionFenceIndexSQL
+		b.MigratedDispositions = ddl != migratedReceiptFenceIndexSQL
+		b.MigratedExchanges = ddl == migratedExchangeFenceIndexSQL
 	default:
 		return nil, ErrReceiptIndexRequired
 	}
@@ -216,7 +218,18 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	if e != nil {
 		return e
 	}
-	if b.MigratedDispositions {
+	if b.MigratedExchanges {
+		if prior == nil || !prior.MigratedDispositions || prior.MigratedExchanges {
+			return ErrHistoryIndex
+		}
+		prior.MigratedExchanges = true
+		if *prior != b {
+			return ErrHistoryIndex
+		}
+		if e = deleteMigratedExchanges(ctx, tx); e != nil {
+			return e
+		}
+	} else if b.MigratedDispositions {
 		if prior == nil || !prior.MigratedReceipts || prior.MigratedDispositions {
 			return ErrHistoryIndex
 		}
@@ -286,6 +299,9 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	}
 	if b.MigratedDispositions {
 		ddl = migratedDispositionFenceIndexSQL
+	}
+	if b.MigratedExchanges {
+		ddl = migratedExchangeFenceIndexSQL
 	}
 	if _, e = tx.ExecContext(ctx, ddl); e != nil {
 		return e

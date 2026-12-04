@@ -21,11 +21,11 @@ func runIdentityCompactPreview(ctx context.Context, args []string, r commandRunt
 		if len(args) != 4 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) {
 			return errInvalidCommand
 		}
-	case "disposition-index-migrate":
+	case "disposition-index-migrate", "exchange-index-migrate":
 		if len(args) != 3 || !wire.ValidBackupDigest(args[1]) || !filepath.IsAbs(args[2]) {
 			return errInvalidCommand
 		}
-	case "identity-compact-recover", "disposition-index-recover":
+	case "identity-compact-recover", "disposition-index-recover", "exchange-index-recover":
 		if len(args) != 3 || !filepath.IsAbs(args[2]) {
 			return errInvalidCommand
 		}
@@ -52,6 +52,10 @@ func runIdentityCompactPreview(ctx context.Context, args []string, r commandRunt
 		result, e = ni.ApplyIdentityCompaction(ctx, root, required, args[1], args[2], args[3])
 	case "identity-compact-recover":
 		result, e = ni.RecoverIdentityCompaction(ctx, root, required, revision, args[2])
+	case "exchange-index-migrate":
+		result, e = ni.MigrateExchangeIndex(ctx, root, required, args[1], args[2])
+	case "exchange-index-recover":
+		result, e = ni.RecoverExchangeMigration(ctx, root, required, revision, args[2])
 	case "disposition-index-migrate":
 		result, e = ni.MigrateDispositionIndex(ctx, root, required, args[1], args[2])
 	case "disposition-index-recover":

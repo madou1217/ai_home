@@ -644,3 +644,22 @@ aih network clipboard-e2ee disposition-index-recover RUNNING_REVISION /absolute/
 ```
 
 仅接受独立预登记的精确前/后镜像，旧恢复命令无效。需两份有效归档；无 sidecar、64 MiB identity / 128 MiB 合计输入限制。changed=false 恢复 v5，changed=true 恢复 v6。物理文件大小另按第24–25节缩容，迁移本身不保证释放空间。
+
+### 27. v7 交换与确认历史外部权威
+
+先完成 v6，停止全部 owner，保留完整备份及原绑定的两份独立归档。查询可信当前检查点后执行：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee exchange-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+成功为版本7。只迁移已归档交换及其确认元数据，保留活跃交换、活跃确认、密钥、信任、恢复回执、当前游标及其他数据。历史交换仍拒绝重复预留；精确已中止历史支持原有恢复规则，确认元数据仅用于旧信封退休，不提供旧密钥或证明旧密文真实性。exchange-archive-status 与 confirmed-archive-status 中 externalArchived 为外部逻辑记录数。新分类/轮换仍冻结。
+
+中断时查 witness-status；不得重试或删 sidecar。仅专用恢复可接受预登记精确 v6/v7 镜像：
+
+```bash
+aih network clipboard-e2ee exchange-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+两份归档租约持有至独立见证完成。迁移不保证磁盘缩小，可继续第24–25节预演/缩容。64 MiB identity、128 MiB 合计输入限制不变。

@@ -10,11 +10,26 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 )
 
+var ErrExchangeMigrationUncertain = errors.New("clipboard_exchange_migration_outcome_uncertain: inspect witness; use exchange-index-recover, never retry blindly")
 var ErrDispositionMigrationUncertain = errors.New("clipboard_disposition_migration_outcome_uncertain: inspect witness; use disposition-index-recover, never retry blindly")
 
 // MigrateDispositionIndex only removes the exact v5 archived disposition
 // set. It does not change any active row, cursor, archive, or other class.
 func MigrateDispositionIndex(ctx context.Context, root, required, expected, replica string) (result wire.IdentitySchemaFenceStatus, err error) {
+	return migrateHistoryAuthority(ctx, root, required, expected, replica, dispositionTransitionTable)
+}
+func MigrateExchangeIndex(ctx context.Context, root, required, expected, replica string) (wire.IdentitySchemaFenceStatus, error) {
+	return migrateHistoryAuthority(ctx, root, required, expected, replica, exchangeTransitionTable)
+}
+func migrateHistoryAuthority(ctx context.Context, root, required, expected, replica, marker string) (result wire.IdentitySchemaFenceStatus, err error) {
+	version := 6
+	uncertain := ErrDispositionMigrationUncertain
+	if marker == exchangeTransitionTable {
+		version = 7
+		uncertain = ErrExchangeMigrationUncertain
+	} else if marker != dispositionTransitionTable {
+		return result, ErrHistoryIndex
+	}
 	if !wire.ValidBackupDigest(expected) || !filepath.IsAbs(replica) {
 		return result, ErrHistoryIndex
 	}
@@ -23,7 +38,7 @@ func MigrateDispositionIndex(ctx context.Context, root, required, expected, repl
 		if err != nil {
 			result = wire.IdentitySchemaFenceStatus{}
 			if started {
-				err = errors.Join(ErrDispositionMigrationUncertain, err)
+				err = errors.Join(uncertain, err)
 			}
 		}
 	}()
@@ -41,15 +56,22 @@ func MigrateDispositionIndex(ctx context.Context, root, required, expected, repl
 		if e != nil || before.Digest != expected || before.Digest != w.record.Digest {
 			return ErrHistoryIndex
 		}
-		b, proof, e := verifiedMigratedBinding(ctx, root, w.witnessOwner, source, dispositionTransitionTable)
+		b, proof, e := verifiedMigratedBinding(ctx, root, w.witnessOwner, source, marker)
 		if e != nil {
 			return e
 		}
-		if b.MigratedDispositions {
-			return ErrHistoryIndex
-		}
 		target := *b
-		target.MigratedDispositions = true
+		if marker == exchangeTransitionTable {
+			if !b.MigratedDispositions || b.MigratedExchanges {
+				return ErrHistoryIndex
+			}
+			target.MigratedExchanges = true
+		} else {
+			if b.MigratedDispositions {
+				return ErrHistoryIndex
+			}
+			target.MigratedDispositions = true
+		}
 		// The parser's immutable membership is tied to the same catalog
 		// digest. Reconcile it under the pinned pair, without reacquiring
 		// the primary lease from inside a nested archive read.
@@ -130,7 +152,7 @@ func MigrateDispositionIndex(ctx context.Context, root, required, expected, repl
 			return e
 		}
 		started = true
-		if e = w.beginExactTransition(ctx, after.Digest, dispositionTransitionTable); e != nil {
+		if e = w.beginExactTransition(ctx, after.Digest, marker); e != nil {
 			return e
 		}
 		if e = syncWitnessDirectory(w.path); e != nil {
@@ -186,13 +208,13 @@ func MigrateDispositionIndex(ctx context.Context, root, required, expected, repl
 		if e = pair.verify(finish); e != nil {
 			return e
 		}
-		if e = w.finishExactTransition(finish, after.Digest, after.Digest, dispositionTransitionTable); e != nil {
+		if e = w.finishExactTransition(finish, after.Digest, after.Digest, marker); e != nil {
 			return e
 		}
 		if e = syncWitnessDirectory(w.path); e != nil {
 			return e
 		}
-		result = wire.IdentitySchemaFenceStatus{Version: 6, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: after.Digest, ReceiptIndexBinding: &target}
+		result = wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: after.Digest, ReceiptIndexBinding: &target}
 		return nil
 	})
 	return result, err
@@ -215,4 +237,8 @@ func verifyDispositionTarget(ctx context.Context, w *witnessOwner, source *os.Fi
 
 func RecoverDispositionMigration(ctx context.Context, root, required string, revision int64, replica string) (wire.IdentityCompactionResult, error) {
 	return recoverExactMutation(ctx, root, required, revision, replica, dispositionTransitionTable)
+}
+
+func RecoverExchangeMigration(ctx context.Context, root, required string, revision int64, replica string) (wire.IdentityCompactionResult, error) {
+	return recoverExactMutation(ctx, root, required, revision, replica, exchangeTransitionTable)
 }

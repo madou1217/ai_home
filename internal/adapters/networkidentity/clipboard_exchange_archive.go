@@ -59,7 +59,11 @@ func (s *Store) ExchangeArchiveStatus(ctx context.Context) (result wire.Exchange
 	err = s.withOfflineMetadataTx(ctx, knownExchangeArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = exchangeArchiveSnapshot(ctx, tx)
-		return e
+		if e != nil {
+			return e
+		}
+		s.includeExternalExchangeStatus(&result)
+		return nil
 	})
 	if err != nil {
 		return wire.ExchangeArchiveStatus{}, err
@@ -197,4 +201,19 @@ func (s *Store) ArchiveClipboardExchanges(ctx context.Context) (result wire.Exch
 		return wire.ExchangeArchiveResult{}, err
 	}
 	return result, nil
+}
+
+func (s *Store) includeExternalExchangeStatus(result *wire.ExchangeArchiveStatus) {
+	if s.receiptIndex == nil || !s.receiptIndex.history.migratedExchanges {
+		return
+	}
+	h := &s.receiptIndex.history
+	result.ExternalArchived = int64(len(h.exchange))
+	result.Archived += result.ExternalArchived
+	result.Total += result.ExternalArchived
+	counts := map[string]int64{}
+	for k := range h.exchange {
+		counts[k[0]]++
+		result.ArchivePeakPeer = max(result.ArchivePeakPeer, counts[k[0]])
+	}
 }

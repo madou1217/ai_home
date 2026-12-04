@@ -367,7 +367,11 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	if err = migrateClipboardExchangeArchive(ctx, db); err != nil {
 		return nil, err
 	}
-	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
+	if binding != nil && binding.MigratedExchanges {
+		if err = verifyExchangeSeed(ctx, db); err != nil {
+			return nil, err
+		}
+	} else if err = seedClipboardExchangeHistory(ctx, db); err != nil {
 		return nil, err
 	}
 	if err = migrateClipboardOutboxRevision(ctx, db); err != nil {

@@ -24,6 +24,7 @@ type outboxIndexEntry struct {
 	reason                     string
 }
 type historyIndex struct {
+	migratedExchanges    bool
 	migratedDispositions bool
 	exchange             map[[2]string]int64
 	confirmed            map[[2]string]confirmedIndexEntry
@@ -120,6 +121,10 @@ func checkHistoryTuple(ctx context.Context, tx identityTx, query string, args ..
 }
 
 func verifyIndexedExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string, epoch int64) error {
+	if h := historyForTx(tx); h != nil && h.migratedExchanges {
+		return absentHistoryTuple(ctx, tx, "SELECT count(*) FROM main.clipboard_exchange_history WHERE node_id=? AND exchange_id=?", peer, id)
+	}
+
 	return checkHistoryTuple(ctx, tx, `SELECT count(*),sum(CASE WHEN typeof(node_id)='text' AND CAST(node_id AS BLOB)=CAST(? AS BLOB)
  AND typeof(exchange_id)='text' AND CAST(exchange_id AS BLOB)=CAST(? AS BLOB)
  AND typeof(aborted_epoch)='integer' AND aborted_epoch=?
@@ -140,6 +145,9 @@ func verifyIndexedConfirmed(ctx context.Context, tx identityTx, peer network.Nod
 			return ErrHistoryIndex
 		}
 		return nil
+	}
+	if h.migratedExchanges {
+		return absentHistoryTuple(ctx, tx, "SELECT count(*) FROM main.clipboard_confirmed_history WHERE node_id=? AND exchange_id=?", peer, id)
 	}
 	return checkHistoryTuple(ctx, tx, `SELECT count(*),sum(CASE WHEN typeof(node_id)='text' AND CAST(node_id AS BLOB)=CAST(? AS BLOB)
  AND typeof(exchange_id)='text' AND CAST(exchange_id AS BLOB)=CAST(? AS BLOB)

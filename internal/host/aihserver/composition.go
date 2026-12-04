@@ -199,6 +199,7 @@ type serverHandlers struct {
 	usageNativeSessions http.Handler
 	usageNativeRuns     http.Handler
 	usageRunHistory     http.Handler
+	usageRunStorage     http.Handler
 	// plugins 是插件发布投影的管理接口与推理入口的 gateway.request 闸门，见 plugin_runtime.go。
 	plugins pluginHandlers
 	// shutdown 是优雅退出端点；为空表示嵌入方没有提供退出回调，该端点不挂载。
@@ -1911,6 +1912,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		usageNativeSessions:   usageNativeSessionsHandler,
 		usageNativeRuns:       usagestatsapi.NewNativeRunsHandler(authorizer, dependencies.AIHomeDir, dependencies.NativeTurnUsage),
 		usageRunHistory:       usagestatsapi.NewRunHistoryHandler(authorizer, store, dependencies.AIHomeDir),
+		usageRunStorage:       usagestatsapi.NewRunStorageHandler(authorizer, dependencies.AIHomeDir),
 		usageImport:           usageImportHandler,
 		usageBuckets:          usageBucketsHandler,
 		usageQuotaBuckets:     usageQuotaBucketsHandler,

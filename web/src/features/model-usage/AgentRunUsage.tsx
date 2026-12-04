@@ -6,6 +6,7 @@ import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/
 import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type NativeSessionRow, type NativeRun } from './agent-run-api';
 import NativeRunDetails from './NativeRunDetails';
 import RunHistory from './RunHistory';
+import RunStorage from './RunStorage';
 import './agent-run-usage.css';
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
@@ -124,6 +125,7 @@ export default function AgentRunUsage() {
 
   return (
     <div className="agent-run-usage">
+      <RunStorage/>
       <Segmented block value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Native Run',value:'native-run'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
         onChange={value => { clear(); setId(''); setMode(value as typeof mode); }} />
       <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : mode === 'native-run' ? '复制原生 CLI 启动时显示的 Native Run ID，查看该次启动的会话关联及已匹配用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>

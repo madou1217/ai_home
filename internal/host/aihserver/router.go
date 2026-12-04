@@ -198,6 +198,10 @@ func newRouter(handlers serverHandlers) http.Handler {
 		mux.Handle(usagestatsapi.NativeRunsPath, handlers.usageNativeRuns)
 		mux.Handle("/v0/webui/management/usage/native-runs", handlers.usageNativeRuns)
 	}
+	if handlers.usageRunStorage != nil {
+		mux.Handle(usagestatsapi.RunStoragePath, handlers.usageRunStorage)
+		mux.Handle("/v0/webui/management/usage/run-storage", handlers.usageRunStorage)
+	}
 	if handlers.usageRunHistory != nil {
 		mux.Handle(usagestatsapi.RunHistoryPath, handlers.usageRunHistory)
 		mux.Handle("/v0/webui/management/usage/run-history", handlers.usageRunHistory)

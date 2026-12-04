@@ -1,0 +1,40 @@
+import { fetchAuthorizedWebUiResource, resolveActiveTransportTarget, isTransportTargetStillValid, type WebUiTransportTarget } from '@/services/webui-auth-transport';
+import { sameRunServer } from './agent-run-api';
+
+export const storageKinds = {
+  usage_ledger:'Gateway 原始账本', usage_agent_runs:'Gateway Run 关联',
+  usage_run_history:'Gateway 历史索引', model_usage_records:'模型用量观测',
+  native_agent_turn_claims:'原生任务声明', model_usage_native_turn_evidence:'Codex 轮次证据',
+  native_claude_message_evidence:'Claude 消息证据', native_agent_tool_events:'工具生命周期证据',
+} as const;
+type Kind = keyof typeof storageKinds;
+function invalid(): never {throw new Error('Server 返回的存储检查格式无效。');}
+function obj(v:unknown):Record<string,unknown>{if (!v||typeof v!=='object'||Array.isArray(v)) return invalid();return v as Record<string,unknown>;}
+function num(v:unknown):number{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<0)return invalid();return v;}
+function bool(v:unknown):boolean{if(typeof v!=='boolean')return invalid();return v;}
+function files(v:unknown){const x=obj(v);const result={files:num(x.files),bytes:num(x.logical_bytes),incomplete:bool(x.incomplete)};if(result.files>4)return invalid();return result;}
+export async function readRunStorage(days:number,target:WebUiTransportTarget,signal:AbortSignal){
+  const valid=()=>isTransportTargetStillValid(target)&&sameRunServer(target,resolveActiveTransportTarget());
+  if(!valid())throw new Error('当前 Server 已变化，请重新检查。');
+  const res=await fetchAuthorizedWebUiResource('/v0/webui/management/usage/run-storage?'+new URLSearchParams({days:String(days)}),{method:'GET',cache:'no-store',signal},target);
+  if(res.status===401||res.status===403)throw new Error('管理鉴权失败。');
+  if(res.status===404||res.status===405)throw new Error('当前 Server 尚未支持存储检查，请升级。');
+  if(!res.ok)throw new Error('检查失败（HTTP '+res.status+'），请重试。');
+  const b=obj(await res.json());if(!valid())throw new Error('当前 Server 已变化，请重新检查。');
+  if(b.ok!==true||b.scope!=='run_storage_preview')return invalid();
+  const r=obj(b.report),x=obj(r.registry);
+  if(r.days!==days||r.retention!=='preserve_evidence'||!Array.isArray(r.counts)||r.counts.length!==8)return invalid();
+  const at=num(r.observed_at_ms),cutoff=num(r.cutoff_ms);
+  const examined=num(x.examined),launches=num(x.valid),older=num(x.older),skipped=num(x.skipped);
+  if(cutoff>=at||examined>4096||launches+skipped!==examined||older>launches)return invalid();
+  const seen=new Set<string>();
+  const counts=r.counts.map(value=>{const c=obj(value);
+    if(typeof c.kind!=='string'||!Object.prototype.hasOwnProperty.call(storageKinds,c.kind)||seen.has(c.kind))return invalid();
+    seen.add(c.kind);const rows=num(c.rows),truncated=bool(c.truncated);
+    if(rows>100000||(truncated&&rows!==100000))return invalid();
+    return {kind:c.kind as Kind,rows,truncated};
+  });
+  return {at,cutoff,days,database:files(r.database),index:files(x.index),examined,launches,older,skipped,
+    receiptBytes:num(x.receipt_bytes),truncated:bool(x.truncated),counts};
+}
+export type RunStorageReport=Awaited<ReturnType<typeof readRunStorage>>;

@@ -132,7 +132,23 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 - `conflicted_turns`：多个 Run 声明同一轮；`ambiguous_turns`：转写来源重复或账号归属冲突。两类均排除。
 - `models`：已匹配观测的分模型 Token，不代表完整账单，不与 Gateway Run 直接相加。
 
-Claude 目前只返回启动关联；Native Run 的 WebUI 查询入口仍待接入。
+打开「模型用量 → Agent Run → Native Run」，输入启动时显示的 Run ID，点击查询。展开关联会话，点击「查看会话」会切换到对应 Codex / Claude 会话并填入 Session ID；再次点击查询可查看整个会话用量。
+
+![Native Run 实际桌面界面](../assets/attachment-native-run-desktop.png)
+
+[移动端实际详情](../assets/attachment-native-run-mobile.png)
+
+Claude 目前只展示启动关联，不显示推测用量。Codex 只显示有证据的 Turn 观测，不能将整个会话的累计用量或 Gateway 账本直接相加。
+
+## 13. 忘记 Run ID 怎么办？
+
+打开「模型用量 → Agent Run」，选择 Gateway Run 或 Native Run，点击「查看历史」，找到记录后点击「选择」，再点击「查询」。
+
+![Run 历史实际桌面界面](../assets/attachment-run-history-desktop.png)
+
+[移动端实际界面](../assets/attachment-run-history-mobile.png)
+
+每次最多展示 30 条，检查最多 4096 条记录。Gateway 按最近入账顺序发现 ID，Native 按检查范围内的启动时间排序。出现截断提示时，列表不代表完整历史；已知 ID 仍可直接查询。历史列表只用于发现 ID，不累计 Token 或推断实际消耗。
 
 ## 粘贴失败怎么办？
 

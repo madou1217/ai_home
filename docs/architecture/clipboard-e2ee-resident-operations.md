@@ -115,3 +115,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 外部历史元数据副本与恢复（实验、离线）
 
 `metadata-export` / `metadata-archive-list` / `metadata-archive-verify` / `metadata-archive-replicate`。独立见证和安装双租约；export要求clean且精确源指纹相同，使用已核验原identity文件句柄的只读VFS、固定字段及历史元组校验，前后核对精确镜像。私有JSONL文件先同步与核验，再在原独立见证SQLite目录中登记revision/source digest/file SHA/bytes/五类counts；最多512、每份1GiB，原见证1MiB界限。登记采用专用SQLite EXTRA连接；Unix提交后额外同步见证目录，失败返回发布不确定；Windows的publicationMode明确目录项断电持久性未获证明。不可覆盖、不自动删除。验证和复制只认可独立历史目录记录，能在源DB缺失时恢复历史副本，但不建立源DB freshness、不给启动授权。原账本与去重/防重放/分页不变，无私钥、密钥、密文导出；元数据仍敏感。文件/目录丢失与发布不确定先list/verify，不接受孤立文件。尚无跨存储权威迁移/物理缩容。参见[使用指南](../remote/clipboard-e2ee-guide.md#15-外部历史元数据副本与恢复离线实验功能)。
+
+#### 外部历史点查与收件回执对账（实验、离线）
+
+`metadata-archive-lookup` 使用独立登记、私有目录租约及原文件完整SHA，对同一字节流做有界 canonical JSONL 解析，校验安装绑定、revision、counts、五类表的顺序、唯一键、元组、每主体配额及 confirmed 对非 aborted exchange 的关联。只返回精确历史命中/缺失与 rowDigest，不输出元数据原行。 `metadata-receipt-compare` 在同一安装/见证租约下进一步要求当前 clean 精确镜像，固定 identity 文件句柄只读 VFS，验证主表结构、默认值、BINARY主键和 table-scoped integrity_check，再比对唯一 archived/NULL payload 的 receipt digest/expiry；前后精确指纹必须相同。历史命中但本地矛盾拒绝。两命令从不授权新ID、启动、迁移或删除；无在线接入、物理缩容或全部历史覆盖保证。参见使用指南第16节。

@@ -54,6 +54,7 @@ const winShareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows
 const winSharePinned = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 const winAttrAccess = windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
 const winDirAccess = windows.FILE_GENERIC_READ | windows.FILE_TRAVERSE
+const winDirMutationAccess = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE | windows.FILE_TRAVERSE
 
 type winFileID struct {
 	Volume uint64
@@ -177,6 +178,18 @@ func winOpenAtSecurity(parent *os.File, name string, access, share, disposition,
 	if parent == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
 		return nil, fs.ErrInvalid
 	}
+	expectedOwner, restoreOwner, err := winPrepareOwnerForCreate(sd)
+	if err != nil {
+		return nil, err
+	}
+	if restoreOwner != nil {
+		defer restoreOwner()
+	}
+	if expectedOwner != nil {
+		// Keep a delete-capable handle so a failed owner verification can
+		// remove the just-created, unpublished object rather than orphan it.
+		access |= windows.DELETE | windows.WRITE_OWNER
+	}
 	n, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return nil, err
@@ -192,6 +205,21 @@ func winOpenAtSecurity(parent *os.File, name string, access, share, disposition,
 	if f == nil {
 		windows.CloseHandle(h)
 		return nil, fs.ErrInvalid
+	}
+	if expectedOwner != nil {
+		if ownerErr := winVerifyOwner(f, expectedOwner); ownerErr != nil {
+			setErr := windows.SetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, expectedOwner, nil, nil, nil)
+			if setErr == nil {
+				ownerErr = winVerifyOwner(f, expectedOwner)
+			} else {
+				ownerErr = errors.Join(ownerErr, setErr)
+			}
+			if ownerErr != nil {
+				flag := byte(1)
+				delErr := windows.NtSetInformationFile(windows.Handle(f.Fd()), &windows.IO_STATUS_BLOCK{}, &flag, 1, windows.FileDispositionInformation)
+				return nil, errors.Join(ownerErr, delErr, f.Close())
+			}
+		}
 	}
 	// Windows case-insensitive lookup and 8.3 aliases must not create
 	// two independent Linux dentries for one native object. Ask the
@@ -230,12 +258,21 @@ func winExactLeaf(f *os.File, expected string) error {
 }
 
 type winRoot struct {
-	name     string
-	file     *os.File
-	identity string
+	name      string
+	file      *os.File
+	identity  string
+	dirAccess uint32
 }
 
 func openWinRoot(name string) (*winRoot, error) {
+	return openWinRootWithAccess(name, winDirAccess)
+}
+
+func openWinRootForMutation(name string) (*winRoot, error) {
+	return openWinRootWithAccess(name, winDirMutationAccess)
+}
+
+func openWinRootWithAccess(name string, access uint32) (*winRoot, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
 		return nil, err
@@ -252,7 +289,7 @@ func openWinRoot(name string) (*winRoot, error) {
 	if windows.GetDriveType(drive) != windows.DRIVE_FIXED {
 		return nil, errors.New("Windows authority requires fixed local disk")
 	}
-	f, err := winOpenAbsolute(resolved, winDirAccess, winSharePinned)
+	f, err := winOpenAbsolute(resolved, access, winSharePinned)
 	if err != nil {
 		return nil, err
 	}
@@ -266,13 +303,17 @@ func openWinRoot(name string) (*winRoot, error) {
 		f.Close()
 		return nil, errors.New("invalid NTFS authority root")
 	}
-	return &winRoot{name: resolved, file: f, identity: md.Identity}, nil
+	return &winRoot{name: resolved, file: f, identity: md.Identity, dirAccess: access}, nil
 }
 func (r *winRoot) valid() bool {
 	if r == nil || r.file == nil {
 		return false
 	}
-	f, err := winOpenAbsolute(r.name, winDirAccess, winSharePinned)
+	access := r.dirAccess
+	if access == 0 {
+		access = winDirAccess
+	}
+	f, err := winOpenAbsolute(r.name, access, winSharePinned)
 	if err != nil {
 		return false
 	}
@@ -311,12 +352,16 @@ func (r *winRoot) parent(name string) (*winParents, error) {
 		return nil, fs.ErrInvalid
 	}
 	c := &winParents{parent: r.file}
+	access := r.dirAccess
+	if access == 0 {
+		access = winDirAccess
+	}
 	dirname := path.Dir(name)
 	if dirname == "." {
 		return c, nil
 	}
 	for _, part := range strings.Split(dirname, "/") {
-		f, err := winOpenAt(c.parent, part, winDirAccess, winSharePinned, windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
+		f, err := winOpenAt(c.parent, part, access, winSharePinned, windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
 		if err != nil {
 			c.close()
 			return nil, err
@@ -416,6 +461,18 @@ func winLink(source, dest *os.File, name string) error {
 // winRenameReplace publishes a source handle over an existing regular file
 // in one handle-relative NTFS rename. POSIX semantics keep existing read
 // handles valid; the caller separately retains the displaced object first.
+const winFileRenameInformationEx = 65
+
+type winRenameInfoEx struct {
+	Flags  uint32
+	Root   windows.Handle
+	Length uint32
+	Name   [windows.MAX_PATH]uint16
+}
+
+// winRenameReplace publishes a source handle over an existing regular file
+// in one handle-relative NTFS rename. POSIX semantics keep existing read
+// handles valid; the caller separately retains the displaced object first.
 func winRenameReplace(source, dest *os.File, name string) error {
 	if source == nil || dest == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
 		return fs.ErrInvalid
@@ -424,20 +481,26 @@ func winRenameReplace(source, dest *os.File, name string) error {
 	if err != nil {
 		return err
 	}
-	chars = chars[:len(chars)-1]
-	var dummy winRenameInfo
-	size := int(unsafe.Offsetof(dummy.Name)) + len(chars)*2
-	raw := make([]byte, max(size, int(unsafe.Sizeof(dummy))))
-	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
-	x.Replace = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
-	x.Root = windows.Handle(dest.Fd())
-	x.Length = uint32(len(chars) * 2)
-	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
-	return winError(windows.SetFileInformationByHandle(windows.Handle(source.Fd()), windows.FileRenameInfoEx, &raw[0], uint32(size)))
+	if len(chars) > len((winRenameInfoEx{}).Name) {
+		return fs.ErrInvalid
+	}
+	var info winRenameInfoEx
+	info.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	info.Root = windows.Handle(dest.Fd())
+	info.Length = uint32((len(chars) - 1) * 2)
+	copy(info.Name[:], chars)
+	// Use the native FileRenameInformationEx class (65), matching Go's
+	// Windows Renameat implementation. The fixed header avoids ambiguous
+	// FILE_RENAME_INFO_EX variable-buffer sizing across Win32 wrappers.
+	return winError(windows.NtSetInformationFile(
+		windows.Handle(source.Fd()),
+		&windows.IO_STATUS_BLOCK{},
+		(*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+		winFileRenameInformationEx,
+	))
 }
 
-// FileRenameInfoEx and FILE_RENAME_POSIX_SEMANTICS are available from
-// Windows 10, version 1607 (build 14393). Older hosts retain staged opt-in.
 func winSupportsRenameInfoExVersion(major, build uint32) bool {
 	return major > 10 || (major == 10 && build >= 14393)
 }

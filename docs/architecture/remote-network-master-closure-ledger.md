@@ -136,3 +136,10 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - **R04 / R17：** 新增 `internal/adapters/workspaceconnector/write_plane_test.go`，验证实际 `mountLeasePlane.dispatch` → `dispatchWritePlane` 路由：writable lease 可查询 MutationOutcome；read-only lease 与缺少 lease 的请求 fail-closed。Mac mini M4 adapter/runtime test、race、vet PASS。
 - 该证据只覆盖 Connector 内部 dispatch 与 Lease 门禁，不等同于 WebSocket / Hub / AWS 跨设备 RPC E2E。R04 / R17 继续保持“部分完成”。
 - 详细证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+
+## 2026-12-05 RemoteFS before-Finish crash-window recovery
+
+- **R04 / R17：** 新增 `internal/adapters/remotefs/mutation_intent_crash_window_test.go`，在真实文件写入、fsync、read-back 后、Journal `Finish` 前通过独立 helper 进程 `os.Exit(0)`。恢复后 operation 保持 `Intent`；`WriteReady`、同 ID 重试和新 ID 写入均 `ErrUnresolved`，外部 marker 不被覆盖。Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 / Windows AMD64 测试包交叉编译 PASS。
+- 该证据覆盖“文件已写入但 terminal receipt 尚未提交”的 fail-closed 安全底线，不等同于生产 Connector / Hub / Server / FUSE 服务崩溃、跨设备 RPC、syscall/SQLite commit 中途 SIGKILL 或掉电恢复。R04 / R17 仍为“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

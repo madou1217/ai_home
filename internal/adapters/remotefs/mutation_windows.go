@@ -792,16 +792,20 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 	if err := flushWinDir(dest.parent); err != nil {
 		return reject(p.CodePermissionDenied)
 	}
-	// Attribute-only access lets existing readers continue, while the
-	// share-read-only contract excludes pre-existing/new writers and deleters.
-	// POSIX rename semantics below permits this exact pinned handle to survive
-	// the replacement and remain the retained backup.
+	// Existing readers may continue and the pinned old handle must share
+	// delete so FileRenameInformationEx can atomically replace its pathname.
+	// Omitting FILE_SHARE_WRITE still excludes concurrent writers.
 	old, err := winOpenAt(dest.parent, destName, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE,
-		windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
 	if err != nil {
 		return reject(rejectionCode(err))
 	}
-	defer old.Close()
+	oldOpen := true
+	defer func() {
+		if oldOpen {
+			_ = old.Close()
+		}
+	}()
 	oldMD, oldLinks, err := winMeta(old)
 	if err != nil || oldLinks != 1 || oldMD != *r.DestinationExpected || oldMD.Identity == sourceExpected.Identity {
 		return reject(p.CodeVersionConflict)
@@ -813,8 +817,8 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 		return reject(rejectionCode(err))
 	}
 	// Flush both objects before the first namespace side effect. The old
-	// handle is write-capable but share-read-only, excluding concurrent
-	// writers/deleters while preserving existing and new readers.
+	// handle is write-capable but does not share write, excluding concurrent
+	// writers while allowing the atomic replacement's delete disposition.
 	if err = errors.Join(source.Sync(), old.Sync()); err != nil {
 		return reject(p.CodeInternal)
 	}
@@ -839,9 +843,13 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 	if err != nil {
 		return uncertain()
 	}
+	defer func() {
+		if backup != nil {
+			_ = backup.Close()
+		}
+	}()
 	backupMD, backupLinks, backupMetaErr := winMeta(backup)
-	backupCloseErr := backup.Close()
-	if backupMetaErr != nil || backupCloseErr != nil || backupLinks != 2 || !winSameContent(backupMD, oldMD) || !winQuarantineLinkMatches(m.quarantine, oldMD.Identity) {
+	if backupMetaErr != nil || backupLinks != 2 || !winSameContent(backupMD, oldMD) || !winQuarantineLinkMatches(m.quarantine, oldMD.Identity) {
 		return uncertain()
 	}
 	currentOld, currentLinks, err := winMeta(old)
@@ -870,6 +878,24 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 	if ctx.Err() != nil || !m.rootValid() {
 		return uncertain()
 	}
+	// The retained hard link and its share-all handle now pin the displaced
+	// object. Close the write/delete handle whose restrictive share mode would
+	// otherwise make NTFS reject its own atomic replace with sharing_violation.
+	if err = old.Close(); err != nil {
+		return uncertain()
+	}
+	oldOpen = false
+	// Recheck the public name after releasing the restrictive handle. A
+	// competing publisher is ambiguous and must never be overwritten blindly.
+	pathBeforePublish, pathBeforeErr := winOpenAt(dest.parent, destName, winAttrAccess, winShareAll, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	if pathBeforeErr != nil {
+		return uncertain()
+	}
+	pathBeforeMD, _, pathBeforeMetaErr := winMeta(pathBeforePublish)
+	pathBeforeCloseErr := pathBeforePublish.Close()
+	if pathBeforeMetaErr != nil || pathBeforeCloseErr != nil || !winSameContent(pathBeforeMD, oldMD) {
+		return uncertain()
+	}
 	// One kernel namespace operation replaces the existing destination. Do
 	// not fall back to unlink+rename or the retained staged sequence.
 	if err = winRenameReplace(source, dest.parent, destName); err != nil {
@@ -879,13 +905,14 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 		return uncertain()
 	}
 	newMD, newLinks, newErr := winMeta(source)
-	oldAfter, oldAfterLinks, oldErr := winMeta(old)
+	oldAfter, oldAfterLinks, oldErr := winMeta(backup)
 	if newErr != nil || oldErr != nil || newLinks != 1 || oldAfterLinks != 1 || !winSameContent(newMD, sourceExpected) || !winSameContent(oldAfter, oldMD) {
 		return uncertain()
 	}
-	if err = errors.Join(source.Close(), old.Close()); err != nil {
+	if err = errors.Join(source.Close(), backup.Close()); err != nil {
 		return uncertain()
 	}
+	backup = nil
 	if _, err = winLookupAt(sourceParent.parent, sourceName); !errors.Is(err, fs.ErrNotExist) {
 		return uncertain()
 	}

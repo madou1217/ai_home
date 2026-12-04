@@ -400,6 +400,9 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 		return nil, err
 	}
 	writer := &identityWriter{pool: db}
+	if idx != nil {
+		writer.history = &idx.history
+	}
 	if runtime {
 		conn, e := db.Conn(ctx)
 		if e != nil {

@@ -27,7 +27,10 @@ func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.Cli
 	if err := checkClipboardExchangeHistory(ctx, tx, k.Peer, k.ExchangeID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO clipboard_confirmed_history(node_id,exchange_id,local_epoch,peer_epoch,local_generation,peer_generation,expires_at)
+	if e := verifyIndexedConfirmed(ctx, tx, k.Peer, k.ExchangeID); e != nil {
+		return e
+	}
+	_, err := tx.ExecContext(ctx, `INSERT OR ABORT INTO clipboard_confirmed_history(node_id,exchange_id,local_epoch,peer_epoch,local_generation,peer_generation,expires_at)
  VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id,exchange_id) DO NOTHING`, k.Peer, k.ExchangeID, k.LocalEpoch, k.PeerEpoch, k.LocalGeneration, k.PeerGeneration, k.ExpiresAt)
 	if err != nil {
 		return err
@@ -59,6 +62,9 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	if current != after {
 		return wire.StaleInboxApproval{}, wire.ErrInboxCursor
 	}
+	if indexedDisposition(tx, issuer, item.Cursor) {
+		return wire.StaleInboxApproval{}, wire.ErrInboxDisposition
+	}
 	c, err := readClipboardCommit(ctx, tx, h.Sender)
 	defer clear(c.Stage.Secret[:])
 	if err != nil {
@@ -80,6 +86,9 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	// an arbitrary unknown, future, current or merely unconfirmed ID as stale.
 	if err = checkClipboardExchangeHistory(ctx, tx, h.Sender, h.ExchangeID); err != nil {
 		return wire.StaleInboxApproval{}, err
+	}
+	if e := verifyIndexedConfirmed(ctx, tx, h.Sender, h.ExchangeID); e != nil {
+		return wire.StaleInboxApproval{}, e
 	}
 	var le, pe, lg, pg uint64
 	var expiry int64
@@ -164,6 +173,9 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if n >= inboxDispositionsTotal {
 		return wire.ErrInboxCapacity
 	}
+	if indexedDisposition(tx, a.Issuer, a.Cursor) {
+		return wire.ErrInboxDisposition
+	}
 	// Preserve the historical primary-key fence across the archive boundary.
 	// A normally monotonic cursor already excludes an archived position.
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM clipboard_inbox_disposition_archive WHERE issuer=? AND cursor=?", a.Issuer, a.Cursor).Scan(&n); err != nil {
@@ -178,7 +190,7 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO clipboard_inbox_dispositions(issuer,cursor,digest,approval,retired_at) VALUES(?,?,?,?,?)", a.Issuer, a.Cursor, a.Digest[:], audit, time.Now().Unix())
+	_, err = tx.ExecContext(ctx, "INSERT OR ABORT INTO clipboard_inbox_dispositions(issuer,cursor,digest,approval,retired_at) VALUES(?,?,?,?,?)", a.Issuer, a.Cursor, a.Digest[:], audit, time.Now().Unix())
 	if err != nil {
 		return err
 	}

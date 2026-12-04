@@ -78,6 +78,7 @@ type archiveLookupParser struct {
 	receiptDigest [32]byte
 	receiptExpiry int64
 	receiptSink   func(string, string, []byte, int64) error
+	historySink   func(int, []any) error
 }
 type metadataLookupHeader struct {
 	Format     string `json:"format"`
@@ -186,6 +187,12 @@ func (p *archiveLookupParser) line(raw []byte) error {
 		return errMetadataArchive
 	}
 	p.counts[kind]++
+	if p.historySink != nil {
+		if e = p.historySink(kind, values); e != nil {
+			return e
+		}
+	}
+
 	if kind == 3 && p.receiptSink != nil {
 		if e = p.receiptSink(values[0].(string), values[1].(string), values[2].([]byte), values[3].(int64)); e != nil {
 			return e

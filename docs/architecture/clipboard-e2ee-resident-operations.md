@@ -133,3 +133,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 `receipt-index-bind <absolute-private-directory> <revision> <trusted-current-sha256>`；`receipt-index-recover <running-revision>`；`schema-fence-status`。v2 clean 双租约内全量验证登记归档和当前回执集合。专用事务在原 device_identity_v2 不变的前提下创建 exact typed 单行 clipboard_receipt_index_binding，并将旧名唯一索引精确改成 id DESC（v3）；旧 v2 reader 不识别该 DDL。新版普通 guarded open 在 admission 前从固定只读无 sidecar 镜像拒绝 v3；兼容历史非运行时 WAL v1/v2。索引模式核对绑定目录、revision、归档 digest，并在普通 SQL DDL 前再次核对。未启用安装保持可选；v3 无 unbind/rotation，不改变本地历史。
 
 私有精确副本预演同一 SQLite 事务，复制完整身份与可选 mailbox 并核对前镜像，计算完整目标 digest 后先清理副本。独立 witness_receipt_binding typed 单行与 running revision 同事务提交，绑定安装和前/后 digest，无普通 admission/runtime marker。实际提交必须精确匹配预演；恢复在双租约及 pinned RO 完整性检查下只接受无 sidecar 的预登记 v2/v3 镜像，原子消费 marker 并 clean CAS。拒绝其他摘要/版本/旧 revision/混合标记。预演期间强制终止可能留下私有敏感副本，需停 owner 后核查清理；任意 journal、未知实际结果、断电持久性不宣称可恢复。详见指南第19节。
+
+#### 五类历史在线第二重防护
+
+沿用 v2 可选/v3 强制 receipt index 配置及独立见证，canonical 完整流构建 bounded immutable 五类索引（各类原归档上限，处置只保留 typed tuple SHA）。在启动/绑定预检中严格校验原历史、cursor 与 outbox DDL（含历史 revision ALTER 顺序）、索引及触发器；收件完整集合不变，其余四类流式对账快照正向子集，允许后续合法本地成员。归档交换不得有现用 key/stage/commit 引用。运行时 identityTx 持有不可变索引；交换 reserve、live read、旧 active CAS 与历史 aborted/confirmed 精确校验；历史交换无确认成员不得虚构确认；处置 cursor 在 preview/retire/import 二次 veto；outbox enqueue 在 trust/AEAD 后严格核对 terminal tuple，claim/check/finish/resolve 拒绝历史命中。未命中继续原本地逻辑。无本地删除、无外部主权威、无新版兼容屏障；原 v3 predecessor 仅具备收件索引功能。参见指南第20节。

@@ -24,6 +24,7 @@ type identityWriter struct {
 	readPool *sql.DB
 	readConn *sql.Conn
 	runtime  *runtimeWriter
+	history  *historyIndex
 }
 
 type runtimeWriter struct {
@@ -225,7 +226,7 @@ func (db *identityWriter) BeginTx(ctx context.Context) (identityTx, error) {
 		w.release()
 		return nil, err
 	}
-	return &runtimeIdentityTx{tx: tx, writer: w}, nil
+	return &runtimeIdentityTx{tx: tx, writer: w, history: db.history}, nil
 }
 
 func (db *identityWriter) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
@@ -281,10 +282,11 @@ func (db *identityWriter) Query(ctx context.Context, query string, args []any, c
 }
 
 type runtimeIdentityTx struct {
-	tx     *sql.Tx
-	writer *runtimeWriter
-	mu     sync.Mutex
-	done   bool
+	tx      *sql.Tx
+	writer  *runtimeWriter
+	history *historyIndex
+	mu      sync.Mutex
+	done    bool
 }
 
 func (t *runtimeIdentityTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {

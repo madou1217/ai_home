@@ -54,6 +54,7 @@ type receiptIndexEntry struct {
 type receiptIndex struct {
 	entries map[receiptIndexKey]receiptIndexEntry
 	digest  string
+	history historyIndex
 }
 
 func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
@@ -87,6 +88,7 @@ func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg Rec
 	}()
 	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry, int(record.Counts[3])), digest: record.Digest}
 	parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: record, key: archiveLookupKey{kind: 3}}
+	parser.historySink = idx.history.collect
 	parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
 		k := receiptIndexKey{sender, id}
 		if _, ok := idx.entries[k]; ok || len(idx.entries) >= receiptArchiveTotal {
@@ -107,6 +109,7 @@ func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg Rec
 	if int64(len(idx.entries)) != record.Counts[3] {
 		return nil, ErrReceiptIndex
 	}
+	idx.history.exchange = parser.exchange
 	return idx, nil
 }
 
@@ -244,7 +247,10 @@ func (idx *receiptIndex) reconcile(ctx context.Context, source *os.File) (err er
 	if count != len(idx.entries) {
 		return ErrReceiptIndex
 	}
-	return ctx.Err()
+	if e = rows.Close(); e != nil {
+		return e
+	}
+	return idx.history.reconcile(ctx, db)
 }
 
 // A hit is a second replay authority, never a replacement for the local

@@ -80,6 +80,9 @@ func readClipboardStage(ctx context.Context, tx identityTx, peer network.NodeID)
 	if !validClipboardStage(k) {
 		return k, ErrClipboardPeerKeyInvalid
 	}
+	if err = rejectIndexedLiveExchange(tx, peer, k.ExchangeID); err != nil {
+		return k, err
+	}
 	if err = checkClipboardExchangeHistory(ctx, tx, peer, k.ExchangeID); err != nil {
 		return k, err
 	}
@@ -99,6 +102,11 @@ func currentClipboardStageCAS(ctx context.Context, tx identityTx, k network.Clip
 	err := tx.QueryRowContext(ctx, "SELECT generation,exchange_id FROM clipboard_peer_keys WHERE node_id=?", k.Peer).Scan(&prior, &id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if err == nil {
+		if e := rejectIndexedLiveExchange(tx, k.Peer, id); e != nil {
+			return e
+		}
 	}
 	if prior >= 1<<62 || k.LocalGeneration != prior+1 || id == k.ExchangeID {
 		return ErrClipboardPeerKeyVersion

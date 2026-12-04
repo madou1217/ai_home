@@ -78,6 +78,9 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 	}
 	st.Issuer = issuer
 	st.MessageID = e.Header.ID
+	if err = verifyIndexedOutbox(ctx, tx, issuer, st.MessageID); err != nil {
+		return st, err
+	}
 	var old []byte
 	var epoch uint64
 	err = tx.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason,digest,issuer_epoch FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, st.MessageID).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason, &old, &epoch)
@@ -108,7 +111,7 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 	}
 	st.State = wire.OutboxPending
 	st.Revision = 1
-	_, err = tx.ExecContext(ctx, "INSERT INTO clipboard_outbox(issuer,message_id,issuer_epoch,expires_at,digest,envelope,state) VALUES(?,?,?,?,?,?,?)", issuer, st.MessageID, r.Epoch, e.Header.ExpiresAt, digest[:], raw, st.State)
+	_, err = tx.ExecContext(ctx, "INSERT OR ABORT INTO clipboard_outbox(issuer,message_id,issuer_epoch,expires_at,digest,envelope,state) VALUES(?,?,?,?,?,?,?)", issuer, st.MessageID, r.Epoch, e.Header.ExpiresAt, digest[:], raw, st.State)
 	if err != nil {
 		return st, err
 	}
@@ -157,6 +160,11 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 	err = tx.QueryRowContext(ctx, "SELECT message_id,issuer_epoch,expires_at,digest,envelope,state,attempts,revision,next_attempt,cursor,reason,lease,lease_until FROM clipboard_outbox WHERE issuer=? AND state IN ('pending','blocked') ORDER BY seq LIMIT 1", issuer).Scan(&st.MessageID, &claim.IssuerEpoch, &expiry, &digest, &raw, &st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason, &claim.Lease, &claim.LeaseUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wire.OutboxClaim{}, tx.Commit()
+	}
+	if err == nil {
+		if e := rejectIndexedOutboxActive(tx, issuer, st.MessageID); e != nil {
+			return claim, e
+		}
 	}
 	if err != nil {
 		return claim, err
@@ -234,6 +242,9 @@ func (s *Store) CheckClipboardOutboxClaim(ctx context.Context, c wire.OutboxClai
 		return err
 	}
 	defer tx.Rollback()
+	if e := rejectIndexedOutboxActive(tx, c.Status.Issuer, c.Status.MessageID); e != nil {
+		return e
+	}
 	var lease string
 	var until, revision int64
 	var epoch uint64
@@ -278,6 +289,9 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 	defer tx.Rollback()
 	st.Issuer = c.Status.Issuer
 	st.MessageID = c.Status.MessageID
+	if e := rejectIndexedOutboxActive(tx, c.Status.Issuer, c.Status.MessageID); e != nil {
+		return st, e
+	}
 	var lease string
 	var until int64
 	var epoch uint64

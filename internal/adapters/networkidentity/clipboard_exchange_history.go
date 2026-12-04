@@ -51,6 +51,12 @@ func seedClipboardExchangeHistory(ctx context.Context, db *sql.DB) error {
 }
 
 func clipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.NodeID, id string) (uint64, error) {
+	if v, hit := indexedExchange(tx, peer, id); hit {
+		if e := verifyIndexedExchange(ctx, tx, peer, id, v); e != nil {
+			return 0, e
+		}
+		return uint64(v), nil
+	}
 	var epoch uint64
 	err := tx.QueryRowContext(ctx, "SELECT aborted_epoch FROM clipboard_exchange_history WHERE node_id=? AND exchange_id=?", peer, id).Scan(&epoch)
 	return epoch, err
@@ -60,6 +66,9 @@ func clipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.N
 // active record. Reject every previous ID, even if its secret was replaced
 // or its trust epoch changed. Capacity exhaustion fails closed.
 func reserveClipboardExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
+	if e := rejectIndexedExchangeReserve(tx, peer, id); e != nil {
+		return e
+	}
 	_, err := clipboardExchangeHistory(ctx, tx, peer, id)
 	if err == nil {
 		return ErrClipboardExchangeReplay
@@ -77,7 +86,7 @@ func reserveClipboardExchange(ctx context.Context, tx identityTx, peer network.N
 	if perPeer >= clipboardExchangeHistoryPerPeer || total >= clipboardExchangeHistoryTotal {
 		return ErrClipboardExchangeHistoryFull
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO clipboard_exchange_history(node_id,exchange_id) VALUES(?,?)", peer, id)
+	_, err = tx.ExecContext(ctx, "INSERT OR ABORT INTO clipboard_exchange_history(node_id,exchange_id) VALUES(?,?)", peer, id)
 	return err
 }
 

@@ -142,6 +142,11 @@ func (s *Store) PutClipboardPeerKey(ctx context.Context, k ClipboardPeerKey, exp
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	if err == nil {
+		if e := rejectIndexedLiveExchange(tx, k.Peer, priorID); e != nil {
+			return e
+		}
+	}
 	if prior != expected || (priorID != "" && priorID == k.ExchangeID) {
 		return ErrClipboardPeerKeyVersion
 	}
@@ -210,6 +215,9 @@ func (s *Store) GetClipboardPeerKey(ctx context.Context, peer network.NodeID) (r
 		return result, ErrClipboardPeerKeyExpired
 	}
 	if err = openClipboardPeerKey(&k, sealed); err != nil {
+		return result, err
+	}
+	if err = rejectIndexedLiveExchange(tx, k.Peer, k.ExchangeID); err != nil {
 		return result, err
 	}
 	if err = checkClipboardExchangeHistory(ctx, tx, k.Peer, k.ExchangeID); err != nil {

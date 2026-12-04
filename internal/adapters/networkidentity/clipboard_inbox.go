@@ -135,6 +135,9 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 	if err = codec.VerifyInboxEnvelope(ctx, local, c.Stage, item.Envelope); err != nil {
 		return receipt, err
 	}
+	if indexedDisposition(tx, issuer, item.Cursor) {
+		return receipt, wire.ErrInboxDisposition
+	}
 	// Confirmed plaintext has been immediately cleared by the pure verifier.
 	// Only authenticated ciphertext and its digest enter the transaction.
 	prior, exists, err := s.receiptIndex.prior(ctx, tx, h.Sender, h.ID)

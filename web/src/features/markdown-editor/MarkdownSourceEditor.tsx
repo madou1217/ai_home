@@ -63,6 +63,7 @@ interface Props {
   selection: () => { start: number; end: number };
   undo: (redo: boolean) => string;
   ready: (editor: SourceEditor | null) => void;
+  findVisibility: (open: boolean) => void;
 }
 export default function MarkdownSourceEditor(props: Props) {
   const [themeMode, setThemeMode] = useState(readThemeMode);

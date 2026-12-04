@@ -46,9 +46,9 @@ export function ModeSwitch({ mode, setMode }: { mode: EditorMode; setMode: (mode
   </div>;
 }
 
-export function FormattingBar({ insert, undo, redo, canUndo, canRedo, find }: {
+export function FormattingBar({ insert, undo, redo, canUndo, canRedo, find, findOpen }: {
   insert: (prefix: string, placeholder: string, suffix: string) => void; undo: () => void; redo: () => void;
-  canUndo: boolean; canRedo: boolean; find: () => void;
+  canUndo: boolean; canRedo: boolean; find: () => void; findOpen: boolean;
 }) {
   function apply(name: string) {
     const format = formats.find(([label]) => label === name);
@@ -71,7 +71,10 @@ export function FormattingBar({ insert, undo, redo, canUndo, canRedo, find }: {
     <span className={styles.rule} />
     <IconButton label="撤销" disabled={!canUndo} onClick={undo}><UndoOutlined /></IconButton>
     <IconButton label="重做" disabled={!canRedo} onClick={redo}><RedoOutlined /></IconButton>
-    <IconButton label="查找 / 替换" onClick={find}><SearchOutlined /></IconButton>
+    <button type="button" className={styles.iconButton} onClick={find} aria-expanded={findOpen}
+      title={findOpen ? '关闭查找' : '查找 / 替换'} aria-label={findOpen ? '关闭查找' : '查找 / 替换'}>
+      <SearchOutlined />
+    </button>
   </div>;
 }
 

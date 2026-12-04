@@ -43,7 +43,7 @@
 | R02 | 本地 Workspace Connector：授权目录、文件工具、命令、后台 Job、审批 | 部分完成 | Enrollment、WebSocket、文件 RPC、Job、审批和 Codex/Claude MCP 通道已有真实测试；所有 Harness 的原生工具循环未完成 |
 | R03 | AWS Agent 直接开发 Mac 项目，不做 Mirror | 部分完成 | AWS ARM64 FUSE + Mac APFS；12-03 AGY 在隔离工作区完成读取、编辑、Mac 命令并返回 end_turn；生产和全 Harness 未通过 |
 | R04 | RemoteFS：真实读写、原子保存、目录/链接语义和安全恢复 | 部分完成 | AWS/Mac APFS-backed FUSE 已实测读写、fsync、watch 和重连后新读写；3 个租约均获关闭确认；Linux nsfs 修复已在 AWS ARM64 与实体 Ubuntu MacBook x86_64 验证。PR #22（取代旧 PR #17）已于 12-04 合并（`36637053`）：读句柄重绑、租约身份保留和三类传输错误恢复；实体 MacBook x86_64 与 AWS ARM64 的 opt-in Linux /dev/fuse 内核 FUSE 只读挂载、目录/文件读取与 EROFS 写拒绝均通过（fake Client，不是跨机 Connector 数据面）。PR #25 已于 12-04 合并（`3bc6ea0e`）：终止性错误后保留最后已确认 Lease，由挂载所有者统一回收，回收失败可被调用方观察；AWS ARM64 包测试/race/vet/内核 FUSE 复验通过。持有同一文件句柄跨真实断线、真实跨机退休故障注入、任意同用户并发写入、完整 POSIX/NTFS、掉电恢复仍未闭环 |
-| R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | Mac 原生 Watch → AWS FUSE invalidation 已实测；PR #26 于 12-04 合并（`ae447445`）：补齐 Darwin 与 Linux inotify 原生文件事件、目录拓扑 reset、ring overflow reset、root identity fail-closed、WatchSubscription ack/replay 测试；Mac mini M4 与 AWS Ubuntu ARM64 的 Watch 测试重复 50 轮、订阅测试重复 10 轮，race/vet 均 PASS。Windows AMD64 仅交叉编译测试二进制，未做真机运行。仍不宣称完整 inotify/FSEvents 语义等价、无损审计事件流或 Windows/WSL 完整链路 |
+| R05 | RemoteWatch：文件变化双向实时可见 | 部分完成 | PR #26（`ae447445`）补齐 Darwin/Linux 原生 Watch、目录拓扑 reset、ring overflow、root identity fail-closed、ack/replay；Mac 与 AWS ARM64 Watch 重复 50 轮、订阅 10 轮，race/vet PASS。PR #27（`f8138a61`）再补真实 Linux `/dev/fuse` 内核通知：文件内容/目录项失效、负目录项 create、identity-matched delete；AWS ARM64 内核测试 50 轮、race 5 轮，既有只读 FUSE 集成、全包测试、vet PASS。该测试的远端 authority 是进程内模拟，不等于 Mac↔AWS 真实传输全链路；Windows/WSL 真机、所有 Harness watcher、完整平台事件语义等价和无损审计流仍未完成 |
 | R06 | RemoteExec / PTY：命令在正确设备执行，输出可观察、可恢复 | 部分完成 | Mac structured command、持久 Job、PTY 和部分 AGY Hook 已验；全原生终端拦截、跨 Hub/OS 崩溃恢复和严格沙箱未完成 |
 | R07 | Multi-Agent / Multi-Harness 通用，不绑定 AGY | 部分完成 | Provider-neutral 组合及 AGY、Codex、Claude、Pi、DSH、OpenCode Adapter 已有；AGY 真模型读写/命令已验；Codex 0.173.0 已验原生协议及 Mac-backed FUSE 线程（空认证配置，无真实推理）；AWS Ubuntu ARM64 的 `com.meadeo.ai_home.service` 已启用且运行，`Restart=always`/`RestartSec=5s`，当前 `NRestarts=0`，journal 有一次 stop/start 后恢复监听 9527/9528 的记录；这只证明服务管理器监督/启动，不证明 Gateway 状态、历史压缩或 Thinking-on 恢复。其他 Harness 的真实模型驱动跨机读写/执行、跨 Agent ACK/持久会话、Thinking-on 与历史压缩恢复仍需逐项验收（F01–F09） |
 | R08 | Mac、Windows、Ubuntu Desktop、WSL2、AWS Linux 完整支持 | 部分完成 | SSH 已通过 Mac mini→Windows、实体 MacBook Ubuntu、Windows→WSL2；Linux RemoteFS 写入保护已补实体 Ubuntu MacBook x86_64 真机回归；完整 Remote Workspace 仍集中于 AWS Linux + Mac，Windows/WSL2/Ubuntu Desktop 完整链路缺口保留 |
@@ -197,3 +197,11 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 - AWS Ubuntu ARM64 / Linux inotify：Watch 50 轮、订阅 10 轮、race、vet PASS。
 - 这补齐的是 Watch 协议和原生监听回归覆盖；Windows 真机、FUSE 内核通知集成和完整 Agent watcher 行为仍需单独验收。事件流不是无损审计日志。
 - 说明与流程图：[RemoteWatch 文件变化通知与验收](./2026-12-04-remotefs-watch-validation.md)。
+
+
+## 11. 2026-12-04 RemoteWatch FUSE 内核通知补充验收
+
+- [PR #27](https://github.com/madou1217/ai_home/pull/27) 已合并，提交 `f8138a61`。在 AWS Ubuntu ARM64（Linux 7.0.0，`/dev/fuse` 可用）运行真实内核 FUSE watched mount：远端文件写入后的内容/目录项失效、负目录项 create 失效、identity-matched `FUSE_NOTIFY_DELETE` 均通过。
+- 内核通知集成测试连续 50 轮 PASS；Race 下连续 5 轮 PASS；原有只读 FUSE 内核 round-trip、启用 opt-in 后的完整 remotefsmount 包测试、Race 包测试、Vet 均 PASS。
+- 该集成测试真实跨越 Linux FUSE 内核，但远端 authority/transport 为进程内确定性模拟；不能据此宣称 Mac→AWS 真实网络传输的全链路已验收。
+- Windows/WSL 真机、生产挂载启用缓存、非零 TTL、生产可写挂载均不在本次验收范围。

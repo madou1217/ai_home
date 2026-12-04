@@ -71,6 +71,19 @@ Mac mini M4 的 `workspaceconnector` adapter 测试、race、`workspaceconnector
 
 Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 测试包交叉编译 PASS。原生 Linux/Windows CI 待 PR 验证。
 
+## Connector / Hub / WebSocket：commit 后、响应发送前进程退出
+
+新增 `internal/adapters/workspaceconnector/connector_hub_crash_test.go`。测试启动真实 HTTP Handler、Workspace Store、Hub 和独立 Connector helper 进程，走真实 WebSocket Dial / Serve、recoverable enrollment、Mount Lease 与 write-plane：
+
+1. 父进程发送 `OperationMountMutate`。Connector 完成真实 `MutationWrite` 和 Journal commit 后，在发送 WebSocket response frame 前由测试 hook 直接 `os.Exit(0)`。
+2. Hub 观察到 Connector 断连；父进程确认文件字节已经改变，证明请求已提交但 RPC response 丢失。
+3. 父进程在文件写入外部 marker，再以 recoverable enrollment token 启动第二个 Connector 进程，重开原 Workspace / Journal。
+4. `OperationMountMutationOutcome` 返回原 `committed` 回执；同 ID、同 payload 重试返回原结果且不覆盖 marker；同 ID、不同 payload 被拒绝为 `version_conflict`。
+
+Mac mini M4：workspaceconnector adapter 全包 Test 与 Race PASS；`TestConnectorHubCrashResponseLoss` 单项 Race ×3 PASS；runtime workspaceconnector Test、Vet PASS。Linux ARM64 E2E 测试包交叉编译 PASS；Windows AMD64 workspaceconnector 包交叉编译 PASS（E2E 文件因 `!windows` 构建标签排除）。PR #39 原生 CI 待验证。
+
+这是实际 Connector 独立进程 + HTTP/WebSocket Handler + Hub 的 loopback 集成故障注入，不是 AWS↔Mac 跨设备网络测试，也不等于生产 Hub / AWS Server / FUSE 服务重启。Windows 原生 NTFS 目录同步、ACL 与原子替换测试已由 PR #38 合并（`91bf03b3`）。
+
 ## 边界
 
 这是 SQLite Journal 的进程关闭/重新打开测试，不是突然断电或 `SIGKILL` 的硬件持久化证明；也没有重启真实 Connector、Hub、AWS Server 或 FUSE 客户端。Linux FUSE lost-response 只由 fake authority 单测模拟，尚未进行真实跨机网络故障注入。本轮验证的是安全底线：**结果不确定时不重放，先保留证据并阻止后续写入。**
@@ -80,4 +93,4 @@ Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 �
 
 ## CI matrix added for native recovery tests
 
-The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. This makes the Windows NTFS process-exit fixture an actual native test rather than a cross-compile-only check. PR #36 CI is pending; record platform results here after the run completes.
+The Go workflow executes RemoteFS and workspaceconnector suites on native Linux and Windows runners; Linux also runs race tests and both platforms run vet. PR #38 merged after native Windows NTFS directory-flush, atomic-replacement and ACL tests passed, alongside Linux build/vet and macOS/Windows/Ubuntu relocated-directory jobs. PR #39 adds the loopback Connector/Hub response-loss E2E; its native CI result is pending.

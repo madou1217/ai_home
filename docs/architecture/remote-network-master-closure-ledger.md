@@ -121,4 +121,4 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - **R04 / R17：** 新增 `internal/adapters/remotefs/journal/journal_restart_test.go`，验证 Journal 关闭/重开后 Intent/Ambiguous 保留且阻止新写、Committed 结果按原 ID 幂等返回、Workspace/Authority scope mismatch fail-closed。Mac mini M4 原生测试、race、vet 通过。
 - 该测试只覆盖 Journal 数据层 close/reopen；不把它写成真实 Connector / Hub / Server / FUSE 客户端进程崩溃恢复、在途 mutation 响应丢失或掉电恢复通过。R04 / R17 继续保持“部分完成”。
-- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+- Linux FUSE 客户端 lost-response fake-authority 回归随 PR #32 合并；Linux 原生 Test/Race/Vet/CLI+Server Build、Windows junction/installer、Web lint/build 均 PASS。该测试不是 Mac↔AWS 真实网络故障注入。\n- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

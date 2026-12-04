@@ -25,7 +25,7 @@
 - Authority 已提交写入、响应返回 timeout：客户端查询同一 operation ID，取得 `committed` 后返回原结果；写入只执行一次。
 - Outcome 为 `unknown` / `ambiguous`：客户端不重放，并关闭写入门禁；后续写请求不会再发出 RPC。
 
-Linux ARM64 测试包交叉编译通过；原生 Linux 执行等待本 PR 的 GitHub Actions。该测试使用 fake authority，不是 Mac↔AWS 真实网络故障注入。
+PR #32 已合并（`bbb1f9ba`）；Linux 原生 Test/Race/Vet/CLI+Server Build 均 PASS。该测试使用 fake authority，不是 Mac↔AWS 真实网络故障注入。
 
 ## 验证
 
@@ -38,7 +38,7 @@ go vet ./internal/adapters/remotefs/journal
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -run '^$' -c ./internal/adapters/remotefsmount
 ```
 
-Mac mini M4 Journal 测试、race、vet 均 PASS；Linux ARM64 FUSE 测试包交叉编译 PASS；`git diff --check` PASS。Linux 原生运行待 CI。
+Mac mini M4 Journal 测试、race、vet 均 PASS；Linux 原生 Test/Race/Vet/CLI+Server Build PASS；Windows / Web CI PASS；`git diff --check` PASS。
 
 ## 边界
 

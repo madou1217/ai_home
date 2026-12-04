@@ -54,6 +54,28 @@ func winCurrentTokenOwnerSID() (*windows.SID, error) {
 // winEnableRestorePrivilege enables SeRestorePrivilege for the short interval
 // in which an elevated authority creates an object owned by TokenUser rather
 // than the elevated token's default owner (often BUILTIN\\Administrators).
+func winTokenPrivilegeEnabled(token windows.Token, luid windows.LUID) (bool, error) {
+	buf := make([]byte, 16*1024)
+	var returned uint32
+	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], uint32(len(buf)), &returned); err != nil {
+		return false, err
+	}
+	info := (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0]))
+	if info.PrivilegeCount == 0 {
+		return false, nil
+	}
+	entries := unsafe.Slice(&info.Privileges[0], int(info.PrivilegeCount))
+	for _, entry := range entries {
+		if entry.Luid == luid {
+			return entry.Attributes&windows.SE_PRIVILEGE_ENABLED != 0, nil
+		}
+	}
+	return false, nil
+}
+
+// winEnableRestorePrivilege enables SeRestorePrivilege for the short interval
+// in which an elevated authority creates an object owned by TokenUser rather
+// than the elevated token's default owner (often BUILTIN\\Administrators).
 func winEnableRestorePrivilege() (func(), error) {
 	winRestorePrivilegeMu.Lock()
 	unlock := true
@@ -70,23 +92,40 @@ func winEnableRestorePrivilege() (func(), error) {
 	if err = windows.LookupPrivilegeValue(nil, name, &luid); err != nil {
 		return nil, err
 	}
+	var token windows.Token
+	if err = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_ADJUST_PRIVILEGES, &token); err != nil {
+		return nil, err
+	}
 	next := windows.Tokenprivileges{PrivilegeCount: 1}
 	next.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
 	var previous windows.Tokenprivileges
 	var returned uint32
-	token := windows.GetCurrentProcessToken()
-	if err = windows.AdjustTokenPrivileges(token, false, &next, uint32(unsafe.Sizeof(previous)), &previous, &returned); err != nil {
+	runtime.LockOSThread()
+	err = windows.AdjustTokenPrivileges(token, false, &next, uint32(unsafe.Sizeof(previous)), &previous, &returned)
+	runtime.UnlockOSThread()
+	if err != nil {
+		_ = token.Close()
 		return nil, err
 	}
-	if err = windows.GetLastError(); err != nil {
+	enabled, err := winTokenPrivilegeEnabled(token, luid)
+	if err != nil || !enabled {
+		runtime.LockOSThread()
 		_ = windows.AdjustTokenPrivileges(token, false, &previous, 0, nil, nil)
-		return nil, err
+		runtime.UnlockOSThread()
+		_ = token.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("SeRestorePrivilege is not assigned to the current token")
 	}
 	unlock = false
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			runtime.LockOSThread()
 			_ = windows.AdjustTokenPrivileges(token, false, &previous, 0, nil, nil)
+			runtime.UnlockOSThread()
+			_ = token.Close()
 			winRestorePrivilegeMu.Unlock()
 		})
 	}, nil

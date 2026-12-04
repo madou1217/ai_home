@@ -84,12 +84,32 @@ Mac 权威端独立复核：
 
 第一轮实测还发现节点级 `Fsync` 会截断文件句柄的 `FileFsyncer`。修复委派后重新构建客户端、重新挂载并重复执行文件与目录同步，以上全部通过；没有把第一次失败隐藏为通过。
 
+## 同一文件描述符跨真实网络断线恢复
+
+在同一个 AWS Linux FUSE 挂载 `mnt-first2` 上，使用独立 Python 进程打开文件并一直保留原始 FD。测试期间只终止本轮创建的 SSH 本地转发进程，不卸载 FUSE、不重启 AWS Server、不关闭 FD；AWS Workspace 状态实际从 online 变为 offline。恢复转发后，Mac Connector 以相同 Connector ID、不同 Session ID 重新连接，随后触发原进程继续使用断线前的文件描述符。
+
+| 验证 | 结果 |
+|---|---|
+| 原读 FD 跨断线保持进程/PID、FD 编号和 inode | PASS |
+| 原读 FD 在新 Connector Session 上继续读取 | PASS |
+| 原写 FD 跨断线保持进程/PID、FD 编号和 inode | PASS |
+| 原写 FD 在新 Session 上执行 `pwrite` 15 bytes + `fsync` | PASS |
+| 原写 FD 读回完整内容 | PASS |
+| Mac APFS 权威端独立读取并核对 SHA-256 | PASS |
+
+Mac APFS 独立校验：
+
+- `same-fd-reconnect-probe.txt`：`e71d9e4d735252fc7250539d2cc83e9777ed884ea13c0e70fe5307d14a9c09f6`
+- `same-fd-write-probe.txt`：`1522cf3efc0b4a1643bb5e63509653e6dbd43bbed6d2719a813a7432a38fab92`
+
+这证明同一读/写 FD 在真实 SSH 网络中断、Workspace 离线及 Connector Session 替换后能够透明恢复。写入操作是在重连后发起；本轮没有模拟 mutation RPC 已发送但响应丢失，也没有重启 Connector 进程、Hub 或 FUSE 客户端。传输仍是 SSH 本地转发，不是原生 P2P。
+
 ## 尚未关闭的门禁
 
 - 整机掉电、内核崩溃后的真实持久化恢复。
 - 本地编辑器与远端 Agent 对同一文件并发写入的完整冲突策略。
 - 全 POSIX inode/link/权限语义和 Windows NTFS/ACL 等价行为。
-- 持有同一文件句柄跨真实网络断线、Connector/Hub 重启的完整故障注入。
+- 同一读/写 FD 跨真实 SSH 隧道断线及 Connector Session 替换已通过；Connector 进程、Hub、AWS Server 或 FUSE 客户端重启后的同一 FD 恢复，以及 mutation 在途响应丢失的完整故障注入仍未完成。
 - Windows、WSL2、Ubuntu Desktop 完整 Remote Workspace 真机验收。
 - 生产可写挂载仍未注册；本次是隔离 scratch Workspace 的实验性挂载。
 - 原生公网 IPv4 P2P、Relay 自动回退和 VS Code Remote SSH 同条件性能对照仍未验收。

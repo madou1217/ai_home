@@ -113,5 +113,5 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - Linux FUSE `NodeFsyncer` 已实现：目录 fsync 重新验证 authority identity；普通文件句柄委派 `FileFsyncer`，不截断文件数据同步。Create/Mkdir/Rename/Unlink/Rmdir/Symlink 在 authority 返回前同步受影响父目录。
 - AWS Ubuntu 26.04.1 ARM64 / Linux 7.0.0-1018-aws 原生执行完整 `remotefsmount` 测试二进制 exit 0；真实 `/dev/fuse` 挂载 Mac mini M4 APFS scratch Workspace，根目录、子目录、文件和父目录 fsync 均 PASS；Mac 独立读取并校验 SHA-256 一致。经 SSH 本地转发，不是原生 P2P。
-- 该项只关闭实验性 FUSE 文件/目录同步缺陷；生产可写挂载、掉电恢复、任意并发写、同一 FD 跨断线恢复和 Windows/WSL 仍未闭环。
+- 该项只关闭实验性 FUSE 文件/目录同步缺陷；同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换已通过；生产可写挂载、掉电恢复、任意并发写、Connector/Hub/Server/FUSE 客户端进程重启、在途 mutation 响应丢失、Windows/WSL 仍未闭环。
 - 详细证据：[RemoteFS 文件与目录 fsync 真机验收](../remote/2026-12-04-remotefs-directory-fsync.md)。

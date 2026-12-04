@@ -72,8 +72,8 @@ PTY 仍执行独立人工审批；CLI 不会自动批准。
 
 ## 尚未通过的边界
 
-- 目录 `fsync` 回调缺陷已由独立修复并完成真实 FUSE/APFS 复验；生产可写挂载未注册，掉电恢复、并发写与同一 FD 跨断线恢复仍未通过。
-- 真实持有同一文件句柄跨断线恢复、并发写冲突、掉电恢复仍未通过。
+- 目录 `fsync` 回调缺陷已由独立修复并完成真实 FUSE/APFS 复验；生产可写挂载未注册，掉电恢复、并发写冲突和进程重启后的同一 FD 恢复仍未通过。
+- 同一读/写 FD 跨 SSH 隧道断线与 Connector Session 替换已在独立真机验收中通过；Connector/Hub/Server 进程重启、在途 mutation 响应丢失、并发写冲突、掉电恢复仍未通过。详见[RemoteFS 文件与目录 fsync 真机验收](./2026-12-04-remotefs-directory-fsync.md)。
 - Windows / WSL2 / Ubuntu Desktop 的完整 Workspace 真机链路仍未通过。
 - PTY 的真实执行、输出流、取消、崩溃恢复需在用户批准 `uname -a` 后继续验证。
 - 这次 SSH 转发链路不能算原生 UDP/QUIC P2P；原生 IPv4 打洞、Relay 自动回退和 VS Code Remote SSH 同条件对照仍未通过。

@@ -271,6 +271,7 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
     let normalizedShortcut = nextShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
     let resolvedShortcut = normalizedShortcut.isEmpty ? ShortcutRegistry.defaultLauncherShortcut : normalizedShortcut
     let shortcutChanged = resolvedShortcut != configuredShortcut
+    if shortcutChanged { setShortcutOwnership(false) }
     configuredShortcut = resolvedShortcut
     enabled = nextEnabled
 
@@ -341,8 +342,15 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
 
   // MARK: CGEventTap (swallows ⌥Space so NBSP is never typed into active inputs)
 
+  private var ownsConfiguredShortcut = false
+
+  func setShortcutOwnership(_ owned: Bool) {
+    ownsConfiguredShortcut = owned
+    reconcileEventTap()
+  }
+
   func reconcileEventTap() {
-    guard isAvailable, hasValidTapShortcut else {
+    guard ownsConfiguredShortcut, isAvailable, hasValidTapShortcut else {
       destroyEventTap()
       return
     }

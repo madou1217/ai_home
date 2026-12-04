@@ -442,7 +442,9 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         guard let self, !self.launcherPanel.isEventTapActive else { return }
         self.launcherPanel.toggle()
       }
-    ])  }
+    ])
+    launcherPanel.setShortcutOwnership(shortcutRegistry.owns(launcher, action: "launcher"))
+  }
 
   func updateTrust() {
     let trusted = AXIsProcessTrusted()

@@ -204,7 +204,7 @@ public partial class V15WinLibraryWindow : Window
     private Guid _storeObserverId;
 
     public event Action? OpenOrbitRequested;
-    public event Action<string>? OrbitHotkeyChanged;
+    public event Func<string, string?>? OrbitHotkeyChanged;
     public event Action<string>? QuickOrbitPositionChanged;
 
     public bool IsAvailable
@@ -389,11 +389,7 @@ public partial class V15WinLibraryWindow : Window
 
         // Settings
         SettingsView.ClearAllHistoryRequested += () => _ = ClearAllHistoryAsync();
-        SettingsView.OrbitHotkeyChanged += hk =>
-        {
-            OrbitHotkeyChanged?.Invoke(hk);
-            ShowToast($"Orbit 快捷键已更新为 {hk}", showUndo: false);
-        };
+        SettingsView.OrbitHotkeyChanged += hk => OrbitHotkeyChanged is null ? "快捷键服务不可用" : OrbitHotkeyChanged(hk);
         SettingsView.ToastRequested += msg => ShowToast(msg, showUndo: false);
 
         // Toast banner (zero WPF DropShadowEffect)
@@ -1301,6 +1297,8 @@ public partial class V15WinLibraryWindow : Window
     }
 
     // MARK: Toast Banner
+
+    internal void ReportShortcutFailure(string error) => ShowToast(error, showUndo: false);
 
     private void ShowToast(string message, bool showUndo)
     {

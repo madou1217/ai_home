@@ -751,7 +751,6 @@ public sealed class V15WinOrbitController : IDisposable
     /// Set by the host when Win32 RegisterHotKey already owns Alt+V so the LL hook passes Alt+V
     /// straight to RegisterHotKey (avoiding duplicate toggle and suppressing foreground Alt menu focus).
     /// </summary>
-    public bool GlobalAltVHotKeyActive { get; set; }
 
     private V15WinOrbitWindow? LeftmostViewport => _viewports.Count > 0 ? _viewports[0] : null;
     private V15WinOrbitWindow? PrimaryViewport => _viewports.FirstOrDefault(v => v.Descriptor.IsPrimaryViewport) ?? LeftmostViewport;
@@ -2381,17 +2380,7 @@ public sealed class V15WinOrbitController : IDisposable
         if (!_isVisible) return false;
         if (V15WinQuickLookWindow.Shared.IsPreviewVisible) return false;
 
-        // Alt+V toggles Orbit off while active (§3.3).
-        // When RegisterHotKey already owns Alt+V, let it pass through so Win32 handles
-        // non-repeat toggling and suppresses foreground Alt menu-bar activation cleanly.
-        if (alt && !ctrl && !shift && vkCode == 0x56) // VK_V
-        {
-            if (GlobalAltVHotKeyActive) return false;
-            if (Environment.TickCount64 - _shownAtTickMs < 260) return true;
-            LumenWpfHost.RunOnUi(() => HideOrbit(restoreFocus: true));
-            return true;
-        }
-
+        // RegisterHotKey exclusively owns the global toggle, including while Orbit is visible.
         // Alt+Enter opens Native Library preserving selection (§3.3, A21)
         if (alt && !ctrl && !shift && vkCode == 0x0D) // VK_RETURN
         {

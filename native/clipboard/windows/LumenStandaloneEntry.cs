@@ -112,8 +112,11 @@ public static class LumenStandaloneEntry
         if (!isOneShotPreview)
         {
             hotKeyRegistered = hotKeyManager.Register(orbitShortcut, () => orbit.Toggle());
-            orbit.GlobalAltVHotKeyActive = hotKeyRegistered
-                && orbitShortcut.Equals(DefaultOrbitShortcut, StringComparison.OrdinalIgnoreCase);
+            if (!hotKeyRegistered)
+            {
+                var error = GlobalChord.Error(orbitShortcut, hotKeyManager.RegistrationError);
+                workspace.Loaded += (_, _) => workspace.ReportShortcutFailure(error);
+            }
         }
 
         // Stay resident whenever Orbit is the requested surface, --keep-alive is passed,
@@ -126,10 +129,11 @@ public static class LumenStandaloneEntry
         workspace.OrbitHotkeyChanged += nextHotkey =>
         {
             var effective = string.IsNullOrWhiteSpace(nextHotkey) ? DefaultOrbitShortcut : nextHotkey.Trim();
-            hotKeyRegistered = hotKeyManager.Register(effective, () => orbit.Toggle());
-            orbit.GlobalAltVHotKeyActive = hotKeyRegistered
-                && effective.Equals(DefaultOrbitShortcut, StringComparison.OrdinalIgnoreCase);
-            keepControllerResident = openOrbitFirst || keepAlive || hotKeyRegistered;
+            if (!hotKeyManager.Register(effective, () => orbit.Toggle()))
+                return GlobalChord.Error(effective, hotKeyManager.RegistrationError);
+            hotKeyRegistered = true;
+            keepControllerResident = true;
+            return null;
         };
         workspace.QuickOrbitPositionChanged += nextPos =>
         {

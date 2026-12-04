@@ -47,7 +47,7 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
     private bool _suppressEvents;
 
     public event Action? ClearAllHistoryRequested;
-    public event Action<string>? OrbitHotkeyChanged;
+    public event Func<string, string?>? OrbitHotkeyChanged;
     public event Action<string>? ToastRequested;
 
     public V15WinLibrarySettingsView()
@@ -119,8 +119,15 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             if (_suppressEvents || _hotkeyCombo.SelectedIndex < 0) return;
             var chosen = V15WinLibraryPrefs.SupportedOrbitHotkeys[
                 Math.Clamp(_hotkeyCombo.SelectedIndex, 0, V15WinLibraryPrefs.SupportedOrbitHotkeys.Length - 1)];
+            var error = OrbitHotkeyChanged is null ? "快捷键服务不可用" : OrbitHotkeyChanged(chosen);
+            if (error is not null)
+            {
+                SyncFromStore(animated: false);
+                ToastRequested?.Invoke(error);
+                return;
+            }
             V15WinLibraryPrefs.OrbitHotkey = chosen;
-            OrbitHotkeyChanged?.Invoke(chosen);
+            ToastRequested?.Invoke($"Orbit 快捷键已更新为 {chosen}");
         };
 
         _shortcutSummary.Text = "Ctrl+F 搜索 · Ctrl+N 新建 · Ctrl+A 全选 · Ctrl+Z 撤销 · Space 预览 · Enter 复制 · Delete 移除";

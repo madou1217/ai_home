@@ -214,8 +214,8 @@ internal sealed class TranslationApplicationContext : ApplicationContext
     private readonly V15WinLibraryWindow lumenWorkspace;
     private readonly V15WinOrbitController lumenOrbit;
     private readonly HotKeyWindow hotKeyWindow;
-    private readonly LowLevelLauncherHook launcherHook = new();
-    private readonly LowLevelLauncherHook clipboardHook = new();
+
+
     private NotifyIcon? launcherTrayIcon;
     private Icon? launcherTrayGraphic;
     private LauncherTrayPopover? launcherTrayPopover;
@@ -324,7 +324,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             window.BeginInvoke((Action)(() =>
             {
                 hotKeyWindow.Unregister(LauncherHotKeyId);
-                launcherHook.Uninstall();
                 launcherWindow.RetireForUpgrade(() =>
                 {
                     Emit(new DesktopEvent { Version = 1, Type = "error", Code = "desktop_helper_superseded",
@@ -461,10 +460,13 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         var nextShortcut = GetString(root, "shortcut") ?? GetString(root, "nativeShortcut");
         if (!string.IsNullOrWhiteSpace(nextShortcut)) shortcut = nextShortcut;
 
-        var translationRegistered = hotKeyWindow.TryRegister(HotKeyId, shortcut, OnHotKey, out _);
+        var translationRegistered = hotKeyWindow.TryRegister(HotKeyId, shortcut, OnHotKey, out var translationError);
         if (!translationRegistered)
         {
-            Emit(new DesktopEvent { Version = 1, Type = "error", Code = "windows_shortcut_registration_failed", Message = $"无法注册快捷键 {shortcut}", Retryable = false });
+            var reason = GlobalChord.Error(shortcut, translationError);
+            shortcut = hotKeyWindow.Active(HotKeyId) ?? shortcut;
+            window.SetStatus(reason);
+            Emit(new DesktopEvent { Version = 1, Type = "error", Code = "windows_shortcut_registration_failed", Message = reason, Retryable = false });
         }
         window.SetTarget(target);
 
@@ -615,10 +617,10 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
     private string? ActivateLauncherAfterSingletonAcquired()
     {
-        hotKeyWindow.Unregister(LauncherHotKeyId);
-        launcherHook.Uninstall();
-
-        launcherWindow.Configure(launcherOrigin, launcherKey, launcherShortcut, true);
+        var requested = launcherShortcut;
+        var registered = hotKeyWindow.TryRegister(LauncherHotKeyId, requested, OnLauncherHotKey, out var regErr);
+        var active = hotKeyWindow.Active(LauncherHotKeyId);
+        launcherWindow.Configure(launcherOrigin, launcherKey, active ?? "未设置", true);
         launcherWindow.WarmCatalog();
         EnsureLauncherTray(true);
         if (restoredLauncher is { } state)
@@ -627,17 +629,11 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             if (state.Visible) launcherWindow.ResumeAfterUpgrade(state.Query);
         }
 
-        if (hotKeyWindow.TryRegister(LauncherHotKeyId, launcherShortcut, OnLauncherHotKey, out var regErr))
-        {
-            return null;
-        }
-
-        if (launcherHook.TryInstall(window, launcherShortcut, OnLauncherHotKey, out var hookErr))
-        {
-            return $"启动器 {launcherShortcut} 注册热键失败（错误 {regErr}），已自动启用低级键盘钩子拦截";
-        }
-
-        return $"启动器快捷键 {launcherShortcut} 不可用（RegisterHotKey={regErr}, Hook={hookErr}），建议改用 Ctrl+Space 或使用 CLI aih launch";
+        if (registered) return null;
+        var error = GlobalChord.Error(requested, regErr);
+        if (active is not null) launcherShortcut = active;
+        window.SetStatus(error);
+        return error;
     }
 
     private string? ConfigureLauncher(JsonElement root)
@@ -660,12 +656,11 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             launcherEnabled = enabledProp.GetBoolean();
         }
 
-        hotKeyWindow.Unregister(LauncherHotKeyId);
-        launcherHook.Uninstall();
 
         var wantsAvailable = launcherEnabled && !string.IsNullOrWhiteSpace(launcherOrigin) && !string.IsNullOrWhiteSpace(launcherKey);
         if (!wantsAvailable)
         {
+            hotKeyWindow.Unregister(LauncherHotKeyId);
             StopLauncherSingletonRetry();
             launcherSingletonBlocked = false;
             launcherSingletonRetryExhausted = false;
@@ -747,10 +742,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             clipboardEnabled = enabledProp.GetBoolean();
         }
 
-        hotKeyWindow.Unregister(ClipboardHotKeyId);
-        clipboardHook.Uninstall();
-        lumenOrbit.GlobalAltVHotKeyActive = false;
-
         lumenWorkspace.Configure(clipboardOrigin, clipboardKey, clipboardEnabled);
         lumenOrbit.Configure(clipboardOrigin, clipboardKey, clipboardEnabled, quickOrbitPosition);
         EnsureClipboardTrayIcon(clipboardEnabled);
@@ -758,24 +749,12 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
         if (!clipboardEnabled)
         {
+            hotKeyWindow.Unregister(ClipboardHotKeyId);
             return null;
         }
-
-        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
-
-        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out var regErr))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-            return null;
-        }
-
-        if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out var hookErr))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-            return $"剪贴板 {clipboardShortcut} 注册热键失败（错误 {regErr}），已自动启用低级键盘钩子拦截";
-        }
-
-        return $"剪贴板快捷键 {clipboardShortcut} 不可用（RegisterHotKey={regErr}, Hook={hookErr}）";
+        var error = OnWorkspaceOrbitHotkeyChanged(clipboardShortcut);
+        if (error is not null) window.SetStatus(error);
+        return error;
     }
 
     private void OnClipboardHotKey()
@@ -803,27 +782,16 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         UpdateTrayPositionChecks();
     }
 
-    private void OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
+    private string? OnWorkspaceOrbitHotkeyChanged(string nextHotkey)
     {
-        if (string.IsNullOrWhiteSpace(nextHotkey)) return;
-        clipboardShortcut = nextHotkey.Trim();
-        hotKeyWindow.Unregister(ClipboardHotKeyId);
-        clipboardHook.Uninstall();
-        lumenOrbit.GlobalAltVHotKeyActive = false;
+        var requested = nextHotkey.Trim();
+        if (!clipboardEnabled) return "请先启用剪贴板";
+        var registered = hotKeyWindow.TryRegister(ClipboardHotKeyId, requested, OnClipboardHotKey, out var error);
+        var active = hotKeyWindow.Active(ClipboardHotKeyId);
+        if (active is not null) clipboardShortcut = active;
         if (trayOrbitItem is not null)
-        {
-            trayOrbitItem.Text = $"Quick Orbit ({clipboardShortcut})";
-        }
-        if (!clipboardEnabled) return;
-        var isAltV = clipboardShortcut.Equals("Alt+V", StringComparison.OrdinalIgnoreCase);
-        if (hotKeyWindow.TryRegister(ClipboardHotKeyId, clipboardShortcut, OnClipboardHotKey, out _))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-        }
-        else if (clipboardHook.TryInstall(window, clipboardShortcut, OnClipboardHotKey, out _))
-        {
-            lumenOrbit.GlobalAltVHotKeyActive = isAltV;
-        }
+            trayOrbitItem.Text = active is null ? "Quick Orbit（快捷键不可用）" : $"Quick Orbit ({active})";
+        return registered ? null : GlobalChord.Error(requested, error);
     }
 
     // The launcher lives in the notification area; no console, no splash,
@@ -901,7 +869,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             Message = "用户从托盘退出桌面助手", Retryable = false });
         DisposeLauncherTray();
         hotKeyWindow.Unregister(LauncherHotKeyId);
-        launcherHook.Uninstall();
         launcherWindow.RetireForUpgrade(ExitThread);
     }
 
@@ -1016,7 +983,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         if (lumenShutdownDone) return;
         lumenShutdownDone = true;
         DisposeLauncherTray();
-        clipboardHook.Dispose();
         if (clipboardTrayIcon is not null)
         {
             clipboardTrayIcon.Visible = false;
@@ -1196,7 +1162,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
         FinishCapture();
         StopLauncherSingletonRetry();
         ShutdownLumenSurfaces();
-        launcherHook.Dispose();
         hotKeyWindow.Dispose();
         ReleaseLauncherSingleton();
         launcherWindow.Dispose();
@@ -1211,7 +1176,6 @@ internal sealed class TranslationApplicationContext : ApplicationContext
             FinishCapture();
             StopLauncherSingletonRetry();
             ShutdownLumenSurfaces();
-            launcherHook.Dispose();
             hotKeyWindow.Dispose();
             ReleaseLauncherSingleton();
             if (!launcherWindow.IsDisposed) launcherWindow.Dispose();
@@ -1300,7 +1264,9 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 internal sealed class HotKeyWindow : NativeWindow, IDisposable
 {
     private readonly Dictionary<int, Action> handlers = new();
-    private readonly HashSet<int> registeredIds = new();
+    private readonly Dictionary<int, (int NativeId, string Label, GlobalChord Chord)> bindings = new();
+
+    public string? Active(int id) => bindings.TryGetValue(id, out var entry) ? entry.Label : null;
 
     public HotKeyWindow()
     {
@@ -1310,28 +1276,34 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
     public bool TryRegister(int id, string value, Action callback, out int win32Error)
     {
         win32Error = 0;
-        Unregister(id);
-        if (!TryParse(value, out var modifiers, out var key))
+        if (!GlobalChord.TryParse(value, out var chord))
         {
+            win32Error = 87;
             return false;
         }
-        if (!RegisterHotKey(Handle, id, modifiers, key))
+        bool hadPrevious = bindings.TryGetValue(id, out var previous);
+        if (hadPrevious && previous.Chord == chord)
+        {
+            handlers[previous.NativeId] = callback;
+            return true;
+        }
+        int nativeId = hadPrevious && previous.NativeId == id ? id + 0x100 : id;
+        if (!RegisterHotKey(Handle, nativeId, chord.Modifiers | 0x4000, chord.Key))
         {
             win32Error = Marshal.GetLastWin32Error();
             return false;
         }
-        handlers[id] = callback;
-        registeredIds.Add(id);
+        Unregister(id);
+        handlers[nativeId] = callback;
+        bindings[id] = (nativeId, value, chord);
         return true;
     }
 
     public void Unregister(int id)
     {
-        handlers.Remove(id);
-        if (registeredIds.Remove(id) && Handle != IntPtr.Zero)
-        {
-            UnregisterHotKey(Handle, id);
-        }
+        if (!bindings.Remove(id, out var entry)) return;
+        handlers.Remove(entry.NativeId);
+        if (Handle != IntPtr.Zero) UnregisterHotKey(Handle, entry.NativeId);
     }
 
     protected override void WndProc(ref Message m)
@@ -1347,248 +1319,14 @@ internal sealed class HotKeyWindow : NativeWindow, IDisposable
     {
         if (Handle != IntPtr.Zero)
         {
-            foreach (var id in registeredIds.ToArray())
-            {
-                UnregisterHotKey(Handle, id);
-            }
-            registeredIds.Clear();
-            handlers.Clear();
+            foreach (var id in bindings.Keys.ToArray()) Unregister(id);
             DestroyHandle();
         }
         GC.SuppressFinalize(this);
     }
 
-    internal static bool TryParse(string value, out uint modifiers, out uint key)
-    {
-        modifiers = 0;
-        key = 0;
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        var tokens = value.Replace("⌘", "Win+", StringComparison.OrdinalIgnoreCase)
-            .Replace("⌥", "Alt+", StringComparison.OrdinalIgnoreCase)
-            .Replace("⌃", "Ctrl+", StringComparison.OrdinalIgnoreCase)
-            .Replace("⇧", "Shift+", StringComparison.OrdinalIgnoreCase)
-            .Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (tokens.Length == 0) return false;
-        foreach (var token in tokens[..^1])
-        {
-            switch (token.ToLowerInvariant())
-            {
-                case "ctrl": case "control": modifiers |= 0x0002; break;
-                case "alt": case "option": case "opt": modifiers |= 0x0001; break;
-                case "shift": modifiers |= 0x0004; break;
-                case "win": case "command": case "cmd": modifiers |= 0x0008; break;
-                default: return false;
-            }
-        }
-        var keyToken = tokens[^1].Trim();
-        if (keyToken.Equals("space", StringComparison.OrdinalIgnoreCase))
-        {
-            key = 0x20;
-            return true;
-        }
-        if (keyToken.Length == 1)
-        {
-            key = char.ToUpperInvariant(keyToken[0]);
-            return true;
-        }
-        if (keyToken.StartsWith("F", StringComparison.OrdinalIgnoreCase) && int.TryParse(keyToken[1..], out var f) && f is >= 1 and <= 24)
-        {
-            key = (uint)(0x70 + f - 1);
-            return true;
-        }
-        return false;
-    }
-
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-}
-
-/// Low-level WH_KEYBOARD_LL fallback when RegisterHotKey fails (e.g. Alt+Space claimed by system menu).
-/// Uses a static delegate root so the unmanaged callback pointer is never collected by GC.
-internal sealed class LowLevelLauncherHook : IDisposable
-{
-    private const int WH_KEYBOARD_LL = 13;
-    private const int WM_KEYDOWN = 0x0100;
-    private const int WM_KEYUP = 0x0101;
-    private const int WM_SYSKEYDOWN = 0x0104;
-    private const int WM_SYSKEYUP = 0x0105;
-    private const uint LLKHF_ALTDOWN = 0x20;
-    private const int VK_SHIFT = 0x10;
-    private const int VK_CONTROL = 0x11;
-    private const int VK_MENU = 0x12;
-    private const int VK_LMENU = 0xA4;
-    private const int VK_RMENU = 0xA5;
-    private const int VK_LWIN = 0x5B;
-    private const int VK_RWIN = 0x5C;
-    private const long KeyHeldTimeoutMs = 2000;
-
-    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
-    private static readonly HashSet<LowLevelLauncherHook> ActiveInstances = new();
-    private readonly LowLevelKeyboardProc hookProc;
-
-    private IntPtr hookHandle = IntPtr.Zero;
-    private Control? marshallControl;
-    private Action? onTrigger;
-    private uint targetModifiers = 0x0001;
-    private uint targetVk = 0x20;
-    private bool keyHeld;
-    private long keyHeldSinceMs;
-    private bool suppressNextAltUp;
-    private long suppressAltUntilMs;
-
-    public LowLevelLauncherHook()
-    {
-        hookProc = HookCallback;
-    }
-
-    public bool IsInstalled => hookHandle != IntPtr.Zero;
-
-    public bool TryInstall(Control uiControl, string shortcut, Action callback, out int win32Error)
-    {
-        win32Error = 0;
-        Uninstall();
-        if (!HotKeyWindow.TryParse(shortcut, out var mods, out var vk))
-        {
-            return false;
-        }
-        targetModifiers = mods;
-        targetVk = vk;
-        marshallControl = uiControl;
-        onTrigger = callback;
-        keyHeld = false;
-        keyHeldSinceMs = 0;
-        suppressNextAltUp = false;
-        suppressAltUntilMs = 0;
-        ActiveInstances.Add(this);
-
-        var moduleHandle = GetModuleHandle(null);
-        hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, hookProc, moduleHandle, 0);
-        if (hookHandle == IntPtr.Zero)
-        {
-            win32Error = Marshal.GetLastWin32Error();
-            ActiveInstances.Remove(this);
-            marshallControl = null;
-            onTrigger = null;
-            return false;
-        }
-        return true;
-    }
-
-    public void Uninstall()
-    {
-        if (hookHandle != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(hookHandle);
-            hookHandle = IntPtr.Zero;
-        }
-        ActiveInstances.Remove(this);
-        marshallControl = null;
-        onTrigger = null;
-        keyHeld = false;
-        keyHeldSinceMs = 0;
-        suppressNextAltUp = false;
-        suppressAltUntilMs = 0;
-    }
-
-    public void Dispose()
-    {
-        Uninstall();
-        GC.SuppressFinalize(this);
-    }
-
-    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && lParam != IntPtr.Zero)
-        {
-            var now = Environment.TickCount64;
-            if (keyHeld && now - keyHeldSinceMs >= KeyHeldTimeoutMs)
-            {
-                keyHeld = false;
-            }
-            if (suppressNextAltUp && now >= suppressAltUntilMs)
-            {
-                suppressNextAltUp = false;
-            }
-
-            var msg = wParam.ToInt32();
-            var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-            if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
-            {
-                // Unconditionally clear keyHeld on target key release regardless of modifiers.
-                if (kb.vkCode == targetVk)
-                {
-                    keyHeld = false;
-                }
-                else if (suppressNextAltUp && (kb.vkCode == VK_LMENU || kb.vkCode == VK_RMENU || kb.vkCode == VK_MENU))
-                {
-                    // Swallow the matching Alt release so the foreground app does not activate its menu bar.
-                    suppressNextAltUp = false;
-                    return (IntPtr)1;
-                }
-            }
-            else if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
-            {
-                if (kb.vkCode == targetVk && ReadCurrentModifiers(kb.flags) == targetModifiers)
-                {
-                    if (!keyHeld)
-                    {
-                        keyHeld = true;
-                        keyHeldSinceMs = now;
-                        if ((targetModifiers & 0x0001) != 0)
-                        {
-                            suppressNextAltUp = true;
-                            suppressAltUntilMs = now + KeyHeldTimeoutMs;
-                        }
-                        var ctrl = marshallControl;
-                        var action = onTrigger;
-                        if (ctrl is not null && action is not null && !ctrl.IsDisposed && ctrl.IsHandleCreated)
-                        {
-                            try { ctrl.BeginInvoke(action); }
-                            catch (InvalidOperationException) { }
-                        }
-                    }
-                    // Return 1 to swallow shortcut so the foreground app does not trigger a system menu.
-                    return (IntPtr)1;
-                }
-            }
-        }
-        return CallNextHookEx(hookHandle, nCode, wParam, lParam);
-    }
-
-    private static uint ReadCurrentModifiers(uint llFlags)
-    {
-        uint mods = 0;
-        if ((llFlags & LLKHF_ALTDOWN) != 0 || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0) mods |= 0x0001;
-        if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) mods |= 0x0002;
-        if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) mods |= 0x0004;
-        if ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0) mods |= 0x0008;
-        return mods;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KBDLLHOOKSTRUCT
-    {
-        public uint vkCode;
-        public uint scanCode;
-        public uint flags;
-        public uint time;
-        public UIntPtr dwExtraInfo;
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr GetModuleHandle(string? lpModuleName);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
 }
 
 internal sealed class TranslationWindow : Form

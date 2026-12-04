@@ -35,12 +35,6 @@ public sealed class QuickOrbitWindow : IDisposable
     public bool IsOrbitVisible => _controller.IsOrbitVisible;
     public bool HasVisibleViewport => _controller.HasVisibleViewport;
 
-    public bool GlobalAltVHotKeyActive
-    {
-        get => _controller.GlobalAltVHotKeyActive;
-        set => _controller.GlobalAltVHotKeyActive = value;
-    }
-
     public void Configure(string? origin, string? managementKey, bool enabled, string? position = "bottom")
         => _controller.Configure(origin, managementKey, enabled, position);
 

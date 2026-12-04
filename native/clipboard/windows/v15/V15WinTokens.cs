@@ -990,12 +990,10 @@ public sealed class V15WinHotKeyManager : IDisposable
 {
     public const int OrbitHotKeyId = 0x5615;
     private const int WM_HOTKEY = 0x0312;
-    private const uint MOD_ALT = 0x0001;
-    private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_SHIFT = 0x0004;
-    private const uint MOD_WIN = 0x0008;
     private const uint MOD_NOREPEAT = 0x4000;
-    private const uint VK_V = 0x56;
+    private int _nativeId = OrbitHotKeyId;
+    private GlobalChord _chord;
+    public int RegistrationError { get; private set; }
 
     private HwndSource? _hwndSource;
     private Action? _onTriggered;
@@ -1007,23 +1005,35 @@ public sealed class V15WinHotKeyManager : IDisposable
 
     public bool Register(string shortcut, Action onTriggered)
     {
-        Unregister();
-        _onTriggered = onTriggered;
-        ActiveShortcut = string.IsNullOrWhiteSpace(shortcut) ? "Alt+V" : shortcut.Trim();
-
-        var (mods, vk) = ParseShortcut(ActiveShortcut);
+        RegistrationError = 0;
+        if (!GlobalChord.TryParse(shortcut, out var chord))
+        {
+            RegistrationError = 87;
+            return false;
+        }
+        if (_registered && _chord == chord) { _onTriggered = onTriggered; return true; }
         EnsureMessageWindow();
-        if (_hwndSource is null || _hwndSource.Handle == IntPtr.Zero) return false;
-
-        _registered = RegisterHotKey(_hwndSource.Handle, OrbitHotKeyId, mods | MOD_NOREPEAT, vk);
-        return _registered;
+        if (_hwndSource is null || _hwndSource.Handle == IntPtr.Zero) { RegistrationError = 1400; return false; }
+        var nextId = _nativeId == OrbitHotKeyId ? OrbitHotKeyId + 1 : OrbitHotKeyId;
+        if (!RegisterHotKey(_hwndSource.Handle, nextId, chord.Modifiers | MOD_NOREPEAT, chord.Key))
+        {
+            RegistrationError = Marshal.GetLastWin32Error();
+            return false;
+        }
+        Unregister();
+        _nativeId = nextId;
+        _chord = chord;
+        _onTriggered = onTriggered;
+        _registered = true;
+        ActiveShortcut = shortcut;
+        return true;
     }
 
     public void Unregister()
     {
         if (_registered && _hwndSource is not null && _hwndSource.Handle != IntPtr.Zero)
         {
-            try { UnregisterHotKey(_hwndSource.Handle, OrbitHotKeyId); } catch { }
+            try { UnregisterHotKey(_hwndSource.Handle, _nativeId); } catch { }
         }
         _registered = false;
         _onTriggered = null;
@@ -1047,58 +1057,12 @@ public sealed class V15WinHotKeyManager : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_HOTKEY && wParam.ToInt32() == OrbitHotKeyId)
+        if (msg == WM_HOTKEY && _registered && wParam.ToInt32() == _nativeId)
         {
             handled = true;
             _onTriggered?.Invoke();
         }
         return IntPtr.Zero;
-    }
-
-    public static (uint Modifiers, uint VirtualKey) ParseShortcut(string raw)
-    {
-        uint mods = 0;
-        uint vk = VK_V;
-        var parts = (raw ?? "Alt+V").Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var part in parts)
-        {
-            var token = part.ToLowerInvariant();
-            switch (token)
-            {
-                case "alt":
-                case "option":
-                case "opt":
-                    mods |= MOD_ALT;
-                    break;
-                case "ctrl":
-                case "control":
-                    mods |= MOD_CONTROL;
-                    break;
-                case "shift":
-                    mods |= MOD_SHIFT;
-                    break;
-                case "win":
-                case "cmd":
-                case "super":
-                    mods |= MOD_WIN;
-                    break;
-                case "space":
-                    vk = 0x20;
-                    break;
-                default:
-                    if (token.Length == 1 && token[0] is >= 'a' and <= 'z')
-                    {
-                        vk = (uint)char.ToUpperInvariant(token[0]);
-                    }
-                    else if (token.Length == 1 && token[0] is >= '0' and <= '9')
-                    {
-                        vk = (uint)token[0];
-                    }
-                    break;
-            }
-        }
-        if (mods == 0) mods = MOD_ALT;
-        return (mods, vk);
     }
 
     public void Dispose()

@@ -60,7 +60,12 @@ final class ShortcutRegistry {
   // Global shortcuts use Carbon hot keys: unlike NSEvent global monitors they
   // do not need Accessibility permission, so a rebuilt helper keeps working
   // instead of silently losing every shortcut until the user re-grants it.
-  private var hotKeyRefs: [EventHotKeyRef] = []
+  private struct Registration {
+    let ref: EventHotKeyRef
+    let id: UInt32
+    var owner: String
+  }
+  private var registered: [Binding: Registration] = [:]
   private var hotKeyActions: [UInt32: () -> Void] = [:]
   private var hotKeyHandler: EventHandlerRef?
   private var nextHotKeyID: UInt32 = 1
@@ -75,7 +80,8 @@ final class ShortcutRegistry {
 
   @discardableResult
   func register(_ next: [ShortcutDescriptor]) -> Bool {
-    unregister()
+    monitors.forEach { NSEvent.removeMonitor($0) }
+    monitors.removeAll()
     descriptors = next
     conflicts = conflictsFor(next)
     if !conflicts.isEmpty {
@@ -92,14 +98,6 @@ final class ShortcutRegistry {
     }
 
     let active = next.filter { $0.enabled && binding(for: $0.shortcut) != nil && !isConflicted($0) }
-    guard !active.isEmpty else {
-      if next.contains(where: { $0.enabled }) && registrationError == nil {
-        registrationError = "没有可用的桌面快捷键"
-        status(registrationError!)
-      }
-      return registrationError == nil
-    }
-
     installHotKeyHandlerIfNeeded()
     let localDescriptors = active.filter { !$0.global }
     if !localDescriptors.isEmpty {
@@ -117,26 +115,46 @@ final class ShortcutRegistry {
         monitors.append(monitor)
       }
     }
+    let liveIDs = Set(next.filter { $0.global && $0.enabled }.map(\.id))
+    var keep = Set<Binding>()
+    var failures: [String] = []
+    let reserved = systemShortcuts()
     for descriptor in active where descriptor.global {
       guard let binding = binding(for: descriptor.shortcut) else { continue }
-      var ref: EventHotKeyRef?
-      let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: nextHotKeyID)
-      let registerStatus = RegisterEventHotKey(
-        UInt32(binding.keyCode),
-        carbonModifiers(binding.modifiers),
-        hotKeyID,
-        GetApplicationEventTarget(),
-        0,
-        &ref
-      )
-      if registerStatus == noErr, let ref {
-        hotKeyRefs.append(ref)
-        hotKeyActions[hotKeyID.id] = descriptor.action
-        nextHotKeyID += 1
-      } else if registrationError == nil {
-        registrationError = "\(descriptor.label) 快捷键 \(descriptor.shortcut) 已被其他应用占用"
-        status(registrationError ?? "")
+      if reserved.contains(binding) {
+        failures.append("\(descriptor.label) 的 \(descriptor.shortcut) 已由系统设置占用")
+        continue
       }
+      if let entry = registered[binding] {
+        hotKeyActions[entry.id] = descriptor.action
+        registered[binding]?.owner = descriptor.id
+        keep.insert(binding)
+        continue
+      }
+      var ref: EventHotKeyRef?
+      let id = nextHotKeyID
+      let status = RegisterEventHotKey(UInt32(binding.keyCode), carbonModifiers(binding.modifiers),
+        EventHotKeyID(signature: Self.hotKeySignature, id: id), GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
+      if status == noErr, let ref {
+        registered[binding] = Registration(ref: ref, id: id, owner: descriptor.id)
+        hotKeyActions[id] = descriptor.action
+        nextHotKeyID += 1
+        keep.insert(binding)
+      } else {
+        failures.append("\(descriptor.label) · \(descriptor.shortcut) 无法注册（\(status)）")
+      }
+    }
+    let assigned = Set(keep.compactMap { registered[$0]?.owner })
+    for (binding, entry) in Array(registered) where !keep.contains(binding) {
+      if liveIDs.contains(entry.owner) && !assigned.contains(entry.owner) && !reserved.contains(binding) { continue }
+      UnregisterEventHotKey(entry.ref)
+      hotKeyActions.removeValue(forKey: entry.id)
+      registered.removeValue(forKey: binding)
+    }
+    if !failures.isEmpty {
+      let message = ([registrationError].compactMap { $0 } + failures).joined(separator: "；")
+      registrationError = message
+      status(message)
     }
     // Carbon hot keys also fire while the helper itself is frontmost, so no
     // extra local monitor is installed.
@@ -170,6 +188,24 @@ final class ShortcutRegistry {
     hotKeyActions[id]?()
   }
 
+  private func systemShortcuts() -> Set<Binding> {
+    var values: Unmanaged<CFArray>?
+    guard CopySymbolicHotKeys(&values) == noErr,
+          let rows = values?.takeRetainedValue() as? [[String: Any]] else { return [] }
+    return Set(rows.compactMap { row in
+      guard row["kHISymbolicHotKeyEnabled"] as? Bool == true,
+            let code = row["kHISymbolicHotKeyCode"] as? NSNumber,
+            let mask = row["kHISymbolicHotKeyModifiers"] as? NSNumber else { return nil }
+      let raw = mask.uint32Value
+      var flags: NSEvent.ModifierFlags = []
+      if raw & UInt32(cmdKey) != 0 { flags.insert(.command) }
+      if raw & UInt32(optionKey) != 0 { flags.insert(.option) }
+      if raw & UInt32(controlKey) != 0 { flags.insert(.control) }
+      if raw & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+      return Binding(keyCode: code.uint16Value, modifiers: flags)
+    })
+  }
+
   private func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
     var result: UInt32 = 0
     if flags.contains(.command) { result |= UInt32(cmdKey) }
@@ -182,8 +218,8 @@ final class ShortcutRegistry {
   func unregister() {
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors.removeAll()
-    hotKeyRefs.forEach { UnregisterEventHotKey($0) }
-    hotKeyRefs.removeAll()
+    registered.values.forEach { UnregisterEventHotKey($0.ref) }
+    registered.removeAll()
     hotKeyActions.removeAll()
     if let hotKeyHandler {
       RemoveEventHandler(hotKeyHandler)
@@ -193,6 +229,11 @@ final class ShortcutRegistry {
   }
 
   func update(_ next: [ShortcutDescriptor]) -> Bool { register(next) }
+
+  func owns(_ shortcut: String, action: String) -> Bool {
+    guard let binding = binding(for: shortcut) else { return false }
+    return registered[binding]?.owner == action
+  }
 
   private func isConflicted(_ descriptor: ShortcutDescriptor) -> Bool {
     conflicts.contains { $0.actionIDs.contains(descriptor.id) }
@@ -231,21 +272,20 @@ final class ShortcutRegistry {
       default: key.append(String(scalar))
       }
     }
-    let tokens = key.lowercased().split(separator: "+").map(String.init)
-    let keyToken = tokens.last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? key.lowercased()
-    let tokenModifiers = tokens.dropLast().reduce(modifiers) { result, token in
-      var next = result
+    let tokens = key.lowercased().split(separator: "+", omittingEmptySubsequences: false)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+    guard let keyToken = tokens.last, let keyCode = keyCode(for: keyToken) else { return nil }
+    for token in tokens.dropLast() {
       switch token {
-      case "cmd", "command": next.insert(.command)
-      case "alt", "option", "opt": next.insert(.option)
-      case "ctrl", "control": next.insert(.control)
-      case "shift": next.insert(.shift)
-      default: break
+      case "cmd", "command", "meta": modifiers.insert(.command)
+      case "alt", "option", "opt": modifiers.insert(.option)
+      case "ctrl", "control": modifiers.insert(.control)
+      case "shift": modifiers.insert(.shift)
+      default: return nil
       }
-      return next
     }
-    guard let keyCode = keyCode(for: keyToken) else { return nil }
-    return Binding(keyCode: keyCode, modifiers: tokenModifiers)
+    guard !modifiers.isEmpty else { return nil }
+    return Binding(keyCode: keyCode, modifiers: modifiers)
   }
 
   private func keyCode(for value: String) -> UInt16? {

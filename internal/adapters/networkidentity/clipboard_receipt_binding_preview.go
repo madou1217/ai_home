@@ -17,6 +17,17 @@ import (
 // needed after the witness transition. Only these exact two checkpoints
 // can be recovered; a differing real commit stays blocked.
 func predictReceiptBinding(ctx context.Context, root string, source *os.File, before wire.BackupCheckpoint, proof fenceIdentityProof, b wire.ReceiptIndexBinding) (result wire.BackupCheckpoint, err error) {
+	result, err = predictIdentityMutation(ctx, root, source, before, func(dir string, f *os.File) error {
+		return writeSchemaFence(ctx, dir, f, proof, &b)
+	})
+	if err == nil && result.Digest == before.Digest {
+		return wire.BackupCheckpoint{}, ErrReceiptIndexRequired
+	}
+	return result, err
+}
+
+// The callback only receives the private verified copy, never the live image.
+func predictIdentityMutation(ctx context.Context, root string, source *os.File, before wire.BackupCheckpoint, mutate func(string, *os.File) error) (result wire.BackupCheckpoint, err error) {
 	var token [16]byte
 	if _, e := rand.Read(token[:]); e != nil {
 		return result, e
@@ -73,12 +84,12 @@ func predictReceiptBinding(ctx context.Context, root string, source *os.File, be
 	if e != nil {
 		return result, e
 	}
-	e = writeSchemaFence(ctx, dir, f, proof, &b)
+	e = mutate(dir, f)
 	if e = errors.Join(e, f.Close()); e != nil {
 		return result, e
 	}
 	after, e := checkpointWithLease(ctx, dir, info, lease)
-	if e != nil || after.Digest == before.Digest {
+	if e != nil {
 		return result, ErrReceiptIndexRequired
 	}
 	return after, nil

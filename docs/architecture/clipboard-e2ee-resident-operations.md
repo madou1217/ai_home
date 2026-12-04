@@ -149,3 +149,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### v5 收件回执外部权威迁移
 
 显式 `receipt-index-migrate <bound-directory> <bound-revision> <trusted-current-sha256> <replica-directory>`；仅完整 v4，同一精确绑定、非空已归档回执。双租约、固定源镜像、全量五类对账，两个规范私有目录租约与不同 pinned RDWR 文件身份，重新完整 hash、file.Sync、目录及父目录链同步后才允许 admission。独立见证 running/双摘要 marker 同事务添加严格 receipt_migration_catalog_fence 触发器禁止旧 exporter 登记残缺归档；前镜像恢复原子撤销，后镜像保留。原库相同预演/实际事务添加静态 receipt_authority 列（旧六列诊断拒绝）、DELETE 仅 archived=1 AND envelope IS NULL、精确 id COLLATE BINARY ASC v5 兼容索引。原绑定/其余表及活跃六列原值保持。v5 启动强制校验独立发布门禁、七列精确 schema、零本地 archived、与外部永久回执无 active 重叠；其余四类保持全量本地一致。真实收件先原信任/AEAD/cursor 验证，再允许外部 hit+本地 absent 返回永久摘要，任何本地重叠拒绝；miss 走原本地账本。状态统计区分 externalArchived，旧本地 comparison、新导出及轮换拒绝，独立历史验证及副本恢复保留。只允许精确 sidecar-free 双镜像恢复。无其余四类迁移、持续归档或物理缩容，Windows 目录同步未证明；详见指南第23节。
+
+#### 物理缩容预演
+
+identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校验绑定归档及独立发布门禁，只对原完整检查点的私有副本执行 SQLite VACUUM，复验身份、绑定及历史对账，即使零 freelist 仍重建，返回 identity+未变 mailbox 的完整预演摘要（同一 SQLite 构建/配置下可重复）和实际文件大小，无节省时 reclaimableBytes=0。identity 64 MiB、合计 128 MiB 输入限制，专用连接 temp_store=MEMORY，需足够内存及私有磁盘空间；不是 OS 资源配额。原库和独立见证不写入，无恢复授权或真实缩容入口。参见指南第24节。

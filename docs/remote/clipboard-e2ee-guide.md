@@ -587,3 +587,14 @@ v4 精确账本 + 两份已认证归档
 缺失绑定文件时拒绝重启；通过 metadata-archive-verify / metadata-archive-replicate 将同 revision 的可信副本恢复至原绑定位置。receipt-archive-status 的 externalArchived 表示外部永久回执数，total 含本地活跃及外部已归档回执。独立历史归档点查仍仅代表对应快照；旧的本地对比接口及新版新导出/轮换均禁止。旧版离线导出即使留下文件也无法登记或通过验证；不可把孤儿文件当备份。
 
 中断按第19节 receipt-index-recover RUNNING_REVISION；精确 v4 前镜像恢复后可重试，精确 v5 后镜像恢复后用原绑定启动。其余摘要、有 sidecar 或未知写入结果保持阻断。旧版恢复程序拒绝迁移见证门禁。预演中断仍可能残留私有副本。当前不支持 v5 新归档分类、再轮换、其余四类迁移或物理 VACUUM；SQLite 文件大小不保证下降。Windows 目录断电同步仍未获保证，不承诺任意断电、整库恶意回滚或非合作写入可恢复。
+
+### 24. 物理缩容预演（不修改原库）
+
+停止全部 owner，在独立见证及 v5 绑定均可用时执行：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee identity-compact-preview TRUSTED_CURRENT_CHECKPOINT_SHA256
+```
+
+返回 identityBytes（当前文件）、previewBytes（私有副本实际 VACUUM 后）、reclaimableBytes（预计节省）、freePages 与 pageSize。beforeDigest 为当前完整检查点，previewDigest 为重建后 identity 与未变 mailbox 的完整检查点（同一输入与 SQLite 构建/配置下可重复），**不是恢复授权**。即使 freePages=0 也实际重建；无节省时 reclaimableBytes=0，previewBytes 仍为实际重建大小。预演限制 identity 不超过 64 MiB、identity+mailbox 不超过 128 MiB，SQLite 重建临时存储为内存；仍需预留足够内存和私有副本/回滚日志的磁盘空间。仅在隔离副本执行 VACUUM；不修改原库、见证或归档，不执行生产缩容。中断可能留下私有 .receipt-binding-preview-* 目录，停 owner 后检查再清理。

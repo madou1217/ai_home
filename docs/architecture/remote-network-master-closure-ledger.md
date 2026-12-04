@@ -78,6 +78,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 ## 2026-12-04 持续推进补记
 
 - **R04 / R17：** [PR #25](https://github.com/madou1217/ai_home/pull/25) 已合并（3bc6ea0e）。终止性错误后保留最后已确认 Lease，由挂载所有者执行有界退休；回收失败回执可见。AWS Ubuntu ARM64 最终 head 的包测试、race、vet、opt-in Linux /dev/fuse 内核回归均 PASS。真实跨设备 Connector/FUSE 断线回收故障注入、生产可写挂载仍未完成。
+- **R05：** [PR #26](https://github.com/madou1217/ai_home/pull/26) 已合并（`ae447445`）。Mac mini M4 与 AWS Ubuntu ARM64 对原生 Watch 事件、目录拓扑 reset、ring overflow、root identity fail-closed、消费端 ack/replay 做了重复、race、vet 验证；Windows 仅交叉编译。完整 FSEvents/inotify 语义等价、无损审计事件流、FUSE 内核通知和全 Harness watcher 仍未闭环。
 - **R11 / R12：** [PR #24](https://github.com/madou1217/ai_home/pull/24) 已合并（`c3303adf`）：双栈 Rendezvous、IPv6 v2 framing、同族配对、Fake-IP fail-closed 与 loopback 集成测试进入 main；Mac mini M4 的 networkfabric/aihserver/CLI 测试、race、vet、Darwin CLI build、Linux ARM64 交叉构建，以及 AWS ARM64 networkfabric/RemoteFS 测试、vet、只读内核 FUSE 复验均 PASS。真实跨设备 AIH 原生公网 IPv4 QUIC 仍受协调器 TCP/UDP 3478 入站权限阻塞；公网 IPv6 双机直连为可选。
 - **公网 P2P 外部门禁：** AWS 协调器没有 UDP/TCP 3478 入站，实例角色对安全组 ingress dry-run 返回 UnauthorizedOperation。未修改安全组或防火墙；需使用已有授权协调器或经管理员批准、仅允许两端公网 IPv4 /32 的临时规则，才能做真实 AIH 原生公网 IPv4 QUIC 双向数据验收。公网 IPv6 双机直连按用户要求为可选，不阻塞。
 - **生产影响：** 本轮未重启或修改 AWS 生产服务、生产挂载、凭据、网络规则或安全组。

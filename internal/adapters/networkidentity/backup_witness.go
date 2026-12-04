@@ -593,6 +593,9 @@ func prepareGuardedOpen(ctx context.Context, root string, info os.FileInfo, leas
 	if snap.Digest != w.record.Digest {
 		return nil, wire.ErrBackupMismatch
 	}
+	if e = rejectUnindexedBoundOpen(ctx, root); e != nil {
+		return nil, e
+	}
 	if e = w.transition(ctx, "running", snap.Digest, false); e != nil {
 		return nil, e
 	}

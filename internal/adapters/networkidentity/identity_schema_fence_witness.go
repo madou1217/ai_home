@@ -19,19 +19,20 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return ErrIdentitySchemaFence
 	}
 	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE type='trigger' OR
- (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime'))`).Scan(&unsupported); e != nil {
+ (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding'))`).Scan(&unsupported); e != nil {
 		return e
 	}
 	if unsupported != 0 {
 		return ErrIdentitySchemaFence
 	}
 	expected := map[string]string{
-		"witness":           witnessSchema,
-		"witness_admission": admissionSchema,
-		"witness_runtime":   runtimeCheckpointSchema,
+		"witness":                 witnessSchema,
+		"witness_admission":       admissionSchema,
+		"witness_runtime":         runtimeCheckpointSchema,
+		"witness_receipt_binding": bindingTransitionSchema,
 	}
 	rows, e := w.db.QueryContext(ctx, `SELECT type,name,tbl_name,CASE WHEN length(sql)<=2048 THEN sql ELSE '' END
- FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime') LIMIT 4`)
+ FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding') LIMIT 5`)
 	if e != nil {
 		return e
 	}
@@ -61,7 +62,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 	var n int
 	if e = w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.witness WHERE typeof(id)='integer' AND id=1
  AND typeof(binding)='text' AND binding=? AND typeof(revision)='integer' AND revision=?
- AND typeof(state)='text' AND state='clean' AND typeof(digest)='text' AND digest=?`, w.binding, w.record.Revision, w.record.Digest).Scan(&n); e != nil {
+ AND typeof(state)='text' AND state=? AND typeof(digest)='text' AND digest=?`, w.binding, w.record.Revision, w.record.State, w.record.Digest).Scan(&n); e != nil {
 		return e
 	}
 	if n != 1 {
@@ -85,6 +86,18 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		}
 		if n != 0 {
 			return ErrIdentitySchemaFence
+		}
+	}
+	if w.record.State == "running" {
+		if !seen["witness_receipt_binding"] {
+			return ErrReceiptIndexRequired
+		}
+		_, e = readBindingTransition(ctx, w)
+		return e
+	}
+	if seen["witness_receipt_binding"] {
+		if e = w.db.QueryRowContext(ctx, "SELECT count(*) FROM main.witness_receipt_binding").Scan(&n); e != nil || n != 0 {
+			return ErrReceiptIndexRequired
 		}
 	}
 	return nil

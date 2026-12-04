@@ -7,15 +7,41 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"path/filepath"
+	"strconv"
 )
 
 func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime) error {
 	enable := args[0] == "schema-fence-enable"
+	bind := args[0] == "receipt-index-bind"
+	recoverBinding := args[0] == "receipt-index-recover"
+	var recoveryRevision int64
+	if recoverBinding {
+		if len(args) != 2 {
+			return errInvalidCommand
+		}
+		n, e := strconv.ParseInt(args[1], 10, 64)
+		if e != nil || n <= 1 || strconv.FormatInt(n, 10) != args[1] {
+			return errInvalidCommand
+		}
+		recoveryRevision = n
+	}
+
+	var cfg ni.ReceiptIndexConfig
+	if bind {
+		if len(args) != 4 || !wire.ValidBackupDigest(args[3]) {
+			return errInvalidCommand
+		}
+		n, e := strconv.ParseInt(args[2], 10, 64)
+		cfg = ni.ReceiptIndexConfig{Directory: args[1], Revision: n}
+		if e != nil || strconv.FormatInt(n, 10) != args[2] || !cfg.Valid() {
+			return errInvalidCommand
+		}
+	}
 	if enable {
 		if len(args) != 2 || !wire.ValidBackupDigest(args[1]) {
 			return errInvalidCommand
 		}
-	} else if len(args) != 1 {
+	} else if !bind && !recoverBinding && len(args) != 1 {
 		return errInvalidCommand
 	}
 	required, found := r.lookupEnv("AIH_NETWORK_WITNESS_DIR")
@@ -28,7 +54,11 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 	}
 	root := filepath.Join(home, "network-fabric")
 	var result wire.IdentitySchemaFenceStatus
-	if enable {
+	if recoverBinding {
+		result, e = ni.RecoverReceiptBinding(ctx, root, required, recoveryRevision)
+	} else if bind {
+		result, e = ni.BindReceiptIndex(ctx, root, required, args[3], cfg)
+	} else if enable {
 		result, e = ni.EnableIdentitySchemaFence(ctx, root, required, args[1])
 	} else {
 		result, e = ni.IdentitySchemaFenceStatus(ctx, root, required)

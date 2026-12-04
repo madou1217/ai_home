@@ -55,6 +55,9 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	if e = idx.reconcile(ctx, source); e != nil {
 		return nil, nil, errors.Join(ErrReceiptIndex, e)
 	}
+	if e = verifyReceiptBindingConfig(ctx, source, cfg, idx); e != nil {
+		return nil, nil, e
+	}
 	checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)
 	if e != nil || checked != before {
 		return nil, nil, ErrReceiptIndex

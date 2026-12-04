@@ -68,13 +68,16 @@ func readFenceWitnessRecord(ctx context.Context, w *witnessOwner) (record wire.B
 	if e := w.db.QueryRowContext(ctx, "SELECT binding,revision,state,digest FROM main.witness WHERE id=1").Scan(&binding, &record.Revision, &record.State, &record.Digest); e != nil {
 		return record, e
 	}
-	if binding != w.binding || record.Revision <= 0 || !wire.ValidBackupDigest(record.Digest) || record.State != "clean" {
+	if binding != w.binding || record.Revision <= 0 || !wire.ValidBackupDigest(record.Digest) || (record.State != "clean" && record.State != "running") {
 		return wire.BackupWitnessStatus{}, ErrIdentitySchemaFence
 	}
 	return record, nil
 }
 
-func openFenceWitness(ctx context.Context, root, path string) (result *fenceWitness, err error) {
+func openFenceWitness(ctx context.Context, root, path string) (*fenceWitness, error) {
+	return openFenceWitnessState(ctx, root, path, false)
+}
+func openFenceWitnessState(ctx context.Context, root, path string, recoverBinding bool) (result *fenceWitness, err error) {
 	binding, canonical, e := witnessLocations(root, path)
 	if e != nil || canonical != path {
 		return nil, ErrIdentitySchemaFence
@@ -139,6 +142,9 @@ func openFenceWitness(ctx context.Context, root, path string) (result *fenceWitn
 	w.record, e = readFenceWitnessRecord(ctx, w.witnessOwner)
 	if e != nil {
 		return nil, e
+	}
+	if (w.record.State == "running") != recoverBinding {
+		return nil, wire.ErrBackupWitnessRunning
 	}
 	if e = verifyFenceWitnessSchema(ctx, w.witnessOwner); e != nil {
 		return nil, e

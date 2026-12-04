@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
@@ -25,7 +26,7 @@ type ReceiptIndexConfig struct {
 }
 
 func (c ReceiptIndexConfig) Valid() bool {
-	return filepath.IsAbs(c.Directory) && filepath.Clean(c.Directory) == c.Directory && c.Revision > 0 && len(c.Directory) <= 4096
+	return filepath.IsAbs(c.Directory) && filepath.Clean(c.Directory) == c.Directory && c.Revision > 0 && len(c.Directory) <= 4096 && utf8.ValidString(c.Directory) && !strings.ContainsAny(c.Directory, "\x00\r\n")
 }
 func ParseReceiptIndexConfig(lookup func(string) (string, bool)) (*ReceiptIndexConfig, error) {
 	dir, d := lookup("AIH_NETWORK_RECEIPT_INDEX_DIR")
@@ -52,6 +53,7 @@ type receiptIndexEntry struct {
 // the lifetime of one Store; no external disk read on the import path.
 type receiptIndex struct {
 	entries map[receiptIndexKey]receiptIndexEntry
+	digest  string
 }
 
 func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg ReceiptIndexConfig) (result *receiptIndex, err error) {
@@ -83,7 +85,7 @@ func loadReceiptIndex(ctx context.Context, root string, w *witnessOwner, cfg Rec
 			result = nil
 		}
 	}()
-	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry, int(record.Counts[3]))}
+	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry, int(record.Counts[3])), digest: record.Digest}
 	parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: record, key: archiveLookupKey{kind: 3}}
 	parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
 		k := receiptIndexKey{sender, id}

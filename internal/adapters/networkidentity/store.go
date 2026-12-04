@@ -338,6 +338,13 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	if err != nil {
 		return nil, err
 	}
+	binding, e := readReceiptBinding(ctx, db)
+	if e != nil {
+		return nil, e
+	}
+	if !matchesReceiptBinding(binding, cfg, idx) {
+		return nil, ErrReceiptIndexRequired
+	}
 	if fenced && witness == nil {
 		return nil, ErrIdentitySchemaFence
 	}

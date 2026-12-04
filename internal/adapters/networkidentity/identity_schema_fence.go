@@ -92,7 +92,7 @@ func identitySchemaLayout(ctx context.Context, q schemaFenceQueryer) (fenced, le
 		return false, false, e
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	var idx, table bool
+	var idx, table, bound bool
 	for rows.Next() {
 		var kind, name, target, ddl string
 		if e = rows.Scan(&kind, &name, &target, &ddl); e != nil {
@@ -104,8 +104,9 @@ func identitySchemaLayout(ctx context.Context, q schemaFenceQueryer) (fenced, le
 			legacy = true
 		case kind == "table" && name == fencedIdentityTable && target == fencedIdentityTable && ddl == fencedIdentitySQL && !table:
 			table = true
-		case kind == "index" && name == legacyIdentityTable && target == fencedIdentityTable && ddl == fenceIndexSQL && !idx:
+		case kind == "index" && name == legacyIdentityTable && target == fencedIdentityTable && (ddl == fenceIndexSQL || ddl == boundFenceIndexSQL) && !idx:
 			idx = true
+			bound = ddl == boundFenceIndexSQL
 		default:
 			return false, false, ErrIdentitySchemaFence
 		}
@@ -115,6 +116,16 @@ func identitySchemaLayout(ctx context.Context, q schemaFenceQueryer) (fenced, le
 	}
 	if idx != table || (idx && legacy) {
 		return false, false, ErrIdentitySchemaFence
+	}
+	if e = rows.Close(); e != nil {
+		return false, false, e
+	}
+	binding, e := readReceiptBinding(ctx, q)
+	if e != nil {
+		return false, false, e
+	}
+	if bound != (binding != nil) {
+		return false, false, ErrReceiptIndexRequired
 	}
 	return idx, legacy, nil
 }

@@ -127,3 +127,9 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 外部收件回执索引（可选在线第二 veto）
 
 `AIH_NETWORK_RECEIPT_INDEX_DIR` 与 `AIH_NETWORK_RECEIPT_INDEX_REVISION` 成对配置，要求运行时见证及已启用 schema fence；CLI/Server 显式进入 indexed open。安装/见证双租约内，固定只读 VFS 预检 clean 精确源镜像、严格见证及目录登记 schema、完整归档流、原始回执 DDL/索引、完整性及全部 active/archived 键；262144 条上限的不可变内存 map 与每条 archived 本地回执一一匹配。拒绝不完整、损坏或不支持的 schema 后才允许 admission；不回退。收件事务在原 AEAD/信任/确认密钥及 cursor 检查后，使用 O(1) map 查询并在原本地 predicate 中聚合至多2条，要求精确唯一的 typed row；命中必须 archived/NULL payload/相同digest/expiry；缺失或矛盾拒绝，miss 仍由本地账本处理。INSERT OR ABORT 防止替换策略丢失旧回执；异常 SQL 继续由运行时见证阻断。已索引 Store 禁止重新分类回执，维护后需新归档。会话内快照不依赖原文件再次读取；重启重新验证。无删除、无强制配置持久化、无外部权威切换。详见使用指南第18节。
+
+#### v3 收件回执强制索引绑定
+
+`receipt-index-bind <absolute-private-directory> <revision> <trusted-current-sha256>`；`receipt-index-recover <running-revision>`；`schema-fence-status`。v2 clean 双租约内全量验证登记归档和当前回执集合。专用事务在原 device_identity_v2 不变的前提下创建 exact typed 单行 clipboard_receipt_index_binding，并将旧名唯一索引精确改成 id DESC（v3）；旧 v2 reader 不识别该 DDL。新版普通 guarded open 在 admission 前从固定只读无 sidecar 镜像拒绝 v3；兼容历史非运行时 WAL v1/v2。索引模式核对绑定目录、revision、归档 digest，并在普通 SQL DDL 前再次核对。未启用安装保持可选；v3 无 unbind/rotation，不改变本地历史。
+
+私有精确副本预演同一 SQLite 事务，复制完整身份与可选 mailbox 并核对前镜像，计算完整目标 digest 后先清理副本。独立 witness_receipt_binding typed 单行与 running revision 同事务提交，绑定安装和前/后 digest，无普通 admission/runtime marker。实际提交必须精确匹配预演；恢复在双租约及 pinned RO 完整性检查下只接受无 sidecar 的预登记 v2/v3 镜像，原子消费 marker 并 clean CAS。拒绝其他摘要/版本/旧 revision/混合标记。预演期间强制终止可能留下私有敏感副本，需停 owner 后核查清理；任意 journal、未知实际结果、断电持久性不宣称可恢复。详见指南第19节。

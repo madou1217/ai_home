@@ -467,3 +467,29 @@ aih network identity
 每次启动全量验证，最多262144条归档回执；运行中使用已认证内存快照，不反复读外部文件。文件在运行中丢失不会改变已验证快照，但重启必须有有效归档。新归档维护：先停 owner、取消两个索引变量、按前文离线分类并重新 export，再用新 revision 启动；启用索引的 Store 不允许改变回执归档分类。缺失、损坏或不完整归档与不支持的源 schema 均拒绝启动。异常 SQL 结果仍按见证门禁阻断，不自动修复。
 
 该配置目前为进程级可选项。未配置时原永久账本仍完整生效；不允许据此删除回执或迁移其他历史。持久化强制配置、外部主权威、迁移与轮换必须另行验收。
+
+### 19. 强制绑定收件回执索引（v3，不可逆）
+
+先停止所有 owner（CLI、Server、常驻进程）。准备可信精确备份、独立见证，以及第18节完整登记归档。须已启用 v2 屏障，绑定操作只接受无 sidecar 的 DELETE 格式数据库。预演需额外空间容纳身份库及可选 mailbox 副本。
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee receipt-index-bind /absolute/private/archive REV TRUSTED_CURRENT_CHECKPOINT_SHA256
+aih network clipboard-e2ee schema-fence-status
+```
+
+替换 REV 和摘要为实际可信审批值。成功后 version=3，receiptIndexBinding 返回目录、revision、归档摘要。按第18节设置两项索引环境变量和运行时独立见证，再启动新版。此后遗漏配置、不同目录（包括其他副本）、不同 revision 或摘要均拒绝启动；旧版即使带正确配置也拒绝同一升级镜像。无解除绑定命令。同一绑定再次执行须有当前审批摘要并通过归档校验，changed=false。
+
+```text
+clean v2 + 完整归档 → 私有副本预演 → 删除预演副本
+                          ↓
+独立见证 running + 预先批准的旧/新完整摘要
+                          ↓
+原库一个 SQLite 事务写入绑定和 v3 屏障
+                          ↓
+精确目标摘要一致 → 消费标记 → clean v3
+```
+
+中断时先运行 `aih network clipboard-e2ee witness-status`，保留全部文件。若为绑定事务的 running revision，执行 `aih network clipboard-e2ee receipt-index-recover RUNNING_REVISION`（替换实际 revision）。只允许预登记的完整旧或新镜像：返回 version=2 时仍未绑定，可核对后显式重试；version=3 时使用已绑定配置启动。其他摘要、有 journal/WAL/SHM、无绑定标记或错误 revision 均拒绝。不要删除 journal、替换旧库或盲目批准新摘要。普通 runtime/admission 恢复不能代替此命令。
+
+预演在 private 安装内进行，正常进入 running 前已删除副本；若在预演时进程被强制终止，可能残留 .receipt-binding-preview-* 私有目录（含敏感数据库副本），在确认所有 owner 已停止、见证 clean 且确认为本次废弃预演后，由管理员按私有备份要求清理；不要复制或分享其中内容。仍不承诺任意磁盘故障、非合作写入、恶意整库回滚或 Windows 断电原子性；若实际提交不等于预演或存在 sidecar，保持阻断。绑定后的回执归档分类暂被冻结，等待安全轮换；不得删除本地永久记录。

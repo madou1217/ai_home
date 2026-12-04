@@ -88,6 +88,8 @@ func writeNativeUsageHelp(output io.Writer) {
   aih usage scan [选项]
   aih usage recalculate-costs [选项]
   aih usage history-recover [--json]
+  aih usage history-prune [--json]
+  aih usage history-prune --apply <generation> --confirm <token> [--json]
   aih summary [选项]
 
 选项:
@@ -98,5 +100,6 @@ func writeNativeUsageHelp(output io.Writer) {
 
 查询、scan 与 recalculate-costs 都在本机 Go 进程内读取 aih.db 与会话文件，不依赖运行中的 Server 或 Management Key。
 --dry-run 与 --reindex-codex-forks 用于本机扫描操作。
-history-recover 从原始启动凭据旁路重建 Native 历史索引；保留旧索引，不删除历史数据。`)
+history-recover 从原始启动凭据旁路重建 Native 历史索引；保留旧索引，不删除历史数据。
+history-prune 默认仅预览；明确指定非活动恢复代及当前确认码才执行清理。`)
 }

@@ -58,7 +58,14 @@ type launchEvent struct {
 func noteHistoryLaunch(home, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	db, err := openHistoryIndexMode(ctx, home, true, false, 10)
+	path, guard, err := pinHistoryIndex(home)
+	if err != nil {
+		return
+	}
+	if guard != nil {
+		defer guard.Close()
+	}
+	db, err := openHistoryIndexAt(ctx, path, true, false, 10)
 	if err != nil {
 		return
 	}

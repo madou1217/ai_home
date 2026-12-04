@@ -44,6 +44,9 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 		}
 		return true, runProviderUsage(ctx, provider, arguments[1:], runtime)
 	}
+	if len(arguments) >= 2 && arguments[1] == "history-prune" {
+		return true, runUsageHistoryPrune(ctx, arguments[2:], runtime)
+	}
 	if len(arguments) >= 2 && arguments[1] == "history-recover" {
 		if len(arguments) != 2 && !(len(arguments) == 3 && arguments[2] == "--json") {
 			return true, errors.New("usage: aih usage history-recover [--json]")

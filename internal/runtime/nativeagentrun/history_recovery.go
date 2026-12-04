@@ -220,6 +220,11 @@ func RecoverHistoryIndex(ctx context.Context, home string) (HistoryRecovery, err
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
+	// Record ownership before publication; the marker also identifies this
+	// generation if its SQLite header is later physically damaged.
+	if err = writeRecoveryOwner(root, gen); err != nil {
+		return result, err
+	}
 	current, err := readActiveGeneration(root)
 	if err != nil {
 		return result, err
@@ -253,7 +258,9 @@ func RecoverHistoryIndex(ctx context.Context, home string) (HistoryRecovery, err
 	return result, nil
 }
 
-func openRecoveryLock(root *os.Root) (*os.File, error) {
+func openRecoveryLock(root *os.Root) (*os.File, error) { return openHistoryLock(root, false) }
+
+func openHistoryLock(root *os.Root, shared bool) (*os.File, error) {
 	st, err := root.Lstat("recover.lock")
 	if err == nil && !st.Mode().IsRegular() {
 		return nil, ErrInvalid
@@ -275,7 +282,12 @@ func openRecoveryLock(root *os.Root) (*os.File, error) {
 		f.Close()
 		return nil, ErrInvalid
 	}
-	if err = tryRecoveryLock(f); err != nil {
+	if shared {
+		err = tryHistoryReadLock(f)
+	} else {
+		err = tryRecoveryLock(f)
+	}
+	if err != nil {
 		f.Close()
 		return nil, ErrHistoryRecoveryBusy
 	}

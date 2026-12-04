@@ -42,7 +42,7 @@ export default function RunStorage(){
         ['共享业务数据库',bytes(report.database.bytes)],['当前 Native 历史索引',bytes(report.index.bytes)],
         ['已验证启动凭据',n(report.launches)],['超过预览期限',n(report.older)],['已检查凭据大小',bytes(report.receiptBytes)],
       ] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {report.preservedIndex&&<p className="agent-run-meta">保留的旧索引：{bytes(report.preservedIndex.bytes)} · 恢复目录 {report.recoveryGenerations} / 8 个（含当前及中断构建）。不会自动删除。索引损坏时，在对应 Server 主机运行 <code>aih usage history-recover</code> 后刷新。</p>}
+      {report.preservedIndex&&<p className="agent-run-meta">保留的旧索引：{bytes(report.preservedIndex.bytes)} · 恢复目录 {report.recoveryGenerations} / 8 个（含当前及中断构建）。不会自动删除。升级 Server 和 CLI 后，在主机本地运行 <code>aih usage history-prune</code> 可预览非活动恢复代的安全清理。索引损坏时，在对应 Server 主机运行 <code>aih usage history-recover</code> 后刷新。</p>}
       <p className="agent-run-meta">数据库大小包含其他业务与 SQLite 辅助文件，索引为独立可重建缓存；均为逻辑文件大小，不是可释放空间。</p>
       {(report.truncated||report.skipped>0||report.database.incomplete||report.index.incomplete||report.preservedIndex?.incomplete)&&<p className="agent-run-meta" role="status">检查可能不完整：已检查 {n(report.examined)} 条，跳过 {n(report.skipped)} 条；达到预算或文件状态异常时不推断剩余数据。</p>}
       <details className="agent-run-sessions"><summary>记录数量与归因证据（行数）</summary>

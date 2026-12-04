@@ -370,7 +370,17 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 // page on continuation. The directory stamp is a cache hint, not authority:
 // refresh also reconciles after one minute. No launch path depends on it.
 func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHistory, error) {
-	return historyPageAt(ctx, home, rawCursor, "")
+	if _, err := parseHistoryCursor(rawCursor); err != nil {
+		return usageledger.RunHistory{}, err
+	}
+	path, guard, err := pinHistoryIndex(home)
+	if err != nil {
+		return usageledger.RunHistory{}, err
+	}
+	if guard != nil {
+		defer guard.Close()
+	}
+	return historyPageAt(ctx, home, rawCursor, path)
 }
 
 func historyPageAt(ctx context.Context, home, rawCursor, indexPath string) (usageledger.RunHistory, error) {

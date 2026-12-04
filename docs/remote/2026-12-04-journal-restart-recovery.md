@@ -38,7 +38,7 @@ go vet ./internal/adapters/remotefs/journal
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -run '^$' -c ./internal/adapters/remotefsmount
 ```
 
-Mac mini M4 Journal 测试、race、vet 均 PASS；authority helper-process 退出/重开测试及 race×3/vet PASS；Linux 原生 Test/Race/Vet/CLI+Server Build PASS；Windows / Web CI PASS；`git diff --check` PASS。
+Mac mini M4 Journal 测试、race、vet 均 PASS；authority helper-process 退出/重开与 before-Finish crash-window 测试、race×3/vet PASS；Linux ARM64 / Windows AMD64 测试包交叉编译 PASS；PR #32 的 Linux 原生 Test/Race/Vet/CLI+Server Build、Windows / Web CI PASS；本轮 crash-window 原生 CI 待 PR 验证；`git diff --check` PASS。
 
 ## Authority 独立进程退出：已提交 mutation 的响应丢失
 
@@ -60,8 +60,19 @@ Mac mini M4 原生测试 PASS；`go test -race -count=3` PASS；`go vet` PASS。
 
 Mac mini M4 的 `workspaceconnector` adapter 测试、race、`workspaceconnector` runtime 测试及对应 `go vet` 均 PASS。此测试覆盖 Connector 内部 dispatch/Lease 门禁，不是 WebSocket/Hub/AWS 跨设备 RPC E2E。
 
+## Crash window：文件已写入，Journal terminal outcome 尚未提交
+
+新增 `internal/adapters/remotefs/mutation_intent_crash_window_test.go`，通过仅供 package test 使用、生产默认 nil 的 `afterApplyForTest` 故障注入点，在真实 APFS 文件写入、fsync 和 read-back 完成后、Journal `Finish` 前退出独立 helper 进程：
+
+1. 子进程实际写入并验证文件内容，随后在 `Finish` 前 `os.Exit(0)`。
+2. 父进程确认文件已经改变，再向同一 inode 写入外部标记。
+3. 新 Mutator 进程重新打开 Journal，看到原 operation 仍为 `Intent`；`WriteReady`、同 ID 重试和新 ID 写入全部返回 `ErrUnresolved`。
+4. 外部标记保持不变，证明系统没有猜测结果，也没有自动重放。
+
+Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 测试包交叉编译 PASS。原生 Linux/Windows CI 待 PR 验证。
+
 ## 边界
 
 这是 SQLite Journal 的进程关闭/重新打开测试，不是突然断电或 `SIGKILL` 的硬件持久化证明；也没有重启真实 Connector、Hub、AWS Server 或 FUSE 客户端。Linux FUSE lost-response 只由 fake authority 单测模拟，尚未进行真实跨机网络故障注入。本轮验证的是安全底线：**结果不确定时不重放，先保留证据并阻止后续写入。**
 
-因此 R04 / R17 仍为“部分完成”；生产 Connector / Hub / Server / FUSE 进程崩溃、跨机在途响应丢失、`SIGKILL` 落在 syscall/SQLite commit 中间、掉电恢复和跨机故障注入仍需独立验收。
+因此 R04 / R17 仍为“部分完成”；生产 Connector / Hub / Server / FUSE 服务进程崩溃、跨机在途响应丢失、`SIGKILL` 落在 syscall/SQLite commit 中间、掉电恢复和跨机故障注入仍需独立验收。before-Finish 测试是受控故障注入，不等于掉电或生产服务全链路恢复。

@@ -33,7 +33,10 @@ type Mutator struct {
 	log                     *journal.Journal
 	poisoned                bool
 	recoveryRequired        bool
-	writers                 map[string]*writeDescriptor
+	// afterApplyForTest is an unexported crash-injection seam. It is nil in
+	// production and is only set by package tests to stop before journal Finish.
+	afterApplyForTest func()
+	writers           map[string]*writeDescriptor
 }
 
 func NewMutator(ctx context.Context, rootPath, stateDir, workspaceID string) (*Mutator, error) {

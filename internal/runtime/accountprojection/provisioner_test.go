@@ -74,6 +74,9 @@ func TestCodexProjectionPrepareCaptureRemove(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hostCodex, "history.jsonl"), []byte("host-history\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(hostCodex, "hooks.json"), []byte("{\"hooks\":{\"SessionStart\":[]}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	hostAuth := []byte("host-auth-sentinel\n")
 	if err := os.WriteFile(filepath.Join(hostCodex, "auth.json"), hostAuth, 0o600); err != nil {
 		t.Fatal(err)
@@ -129,6 +132,7 @@ func TestCodexProjectionPrepareCaptureRemove(t *testing.T) {
 	}
 	assertManagedLink(t, filepath.Join(runtimeDir, ".codex", "sessions"), filepath.Join(hostCodex, "sessions"))
 	assertManagedLink(t, filepath.Join(runtimeDir, ".codex", "history.jsonl"), filepath.Join(hostCodex, "history.jsonl"))
+	assertManagedLink(t, filepath.Join(runtimeDir, ".codex", "hooks.json"), filepath.Join(hostCodex, "hooks.json"))
 	if _, err := os.Lstat(filepath.Join(runtimeDir, ".codex", "config.toml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("config.toml must stay private, err=%v", err)
 	}

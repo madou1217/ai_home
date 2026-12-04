@@ -36,6 +36,7 @@ packages=(
   ./core/providers
   ./core/usageledger
   ./internal/runtime/providercli
+  ./internal/runtime/accountprojection
   ./internal/runtime/managementops
   ./internal/runtime/nativeagentrun
   ./internal/runtime/toolkit/apps

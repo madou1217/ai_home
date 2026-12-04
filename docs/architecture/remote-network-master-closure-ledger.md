@@ -15,6 +15,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [普通用户使用指南](../remote/user-guide.md)：SSH、Workspace Connector、代理借用的实际操作。
 - [文档维护流程](../remote/documentation-process.md)：需求优先、测试后更新、流程图/截图要求和每轮汇报规则。
 - [P2P 双机实测](../remote/2026-12-03-p2p-macbook-macmini-probe.md)：独立 UDP 直连证据和 AIH 原生 P2P 的边界。
+- [双栈 Rendezvous 验收报告](../remote/2026-12-03-dual-stack-rendezvous-validation.md)：IPv4/IPv6 v2 地址帧、同族配对、loopback 集成测试及公网阻塞边界。
 
 ## 原始目标优先级
 
@@ -69,14 +70,15 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - 本轮已建立 R01–R18 原始需求追踪、普通用户入口、使用指南、文档流程及三张 SVG 示意图。
 - 已记录 12 月 3 日 Mac mini↔Ubuntu MacBook 的独立 IPv4 UDP 直连探针；不将它计为 AIH 原生公网 P2P。
-- 本轮没有新增运行时代码，没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
+- AIH 双栈 Rendezvous 的 networkfabric 与完整 loopback→UDP punch→QUIC identity→Fabric challenge 测试已在 Mac mini、实体 Ubuntu x86_64、AWS ARM64 验证；这些是单机 loopback，不是跨设备公网 P2P。AWS ARM64 networkfabric 原生复验通过；aihserver/cmd 物理测试因磁盘 quota 中止。公网协调器需管理员授权 TCP/UDP 3478；当前实例角色无权开通，未修改安全组/防火墙。公网 IPv6 双机直连为可选增强。
+- 截至 12-03 基准审计时，本轮没有新增运行时代码；12-04 后续补记见下文。整个推进期间没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
 - 具体状态和新计划以[原始需求核对表](../remote/requirements-audit-2026-12-03.md)为准。
 
 
 ## 2026-12-04 持续推进补记
 
 - **R04 / R17：** [PR #25](https://github.com/madou1217/ai_home/pull/25) 已合并（3bc6ea0e）。终止性错误后保留最后已确认 Lease，由挂载所有者执行有界退休；回收失败回执可见。AWS Ubuntu ARM64 最终 head 的包测试、race、vet、opt-in Linux /dev/fuse 内核回归均 PASS。真实跨设备 Connector/FUSE 断线回收故障注入、生产可写挂载仍未完成。
-- **R11 / R12：** [PR #24](https://github.com/madou1217/ai_home/pull/24) 的双栈 Rendezvous、IPv6 v2 framing 和 Fake-IP fail-closed 已同步至 main 最新基线 a6befabc；Mac mini M4 上 networkfabric/aihserver/CLI 测试、race、vet、Darwin CLI build、Linux ARM64 交叉构建均 PASS。PR 仍为 Draft，尚未合并。
+- **R11 / R12：** [PR #24](https://github.com/madou1217/ai_home/pull/24) 已合并（`c3303adf`）：双栈 Rendezvous、IPv6 v2 framing、同族配对、Fake-IP fail-closed 与 loopback 集成测试进入 main；Mac mini M4 的 networkfabric/aihserver/CLI 测试、race、vet、Darwin CLI build、Linux ARM64 交叉构建，以及 AWS ARM64 networkfabric/RemoteFS 测试、vet、只读内核 FUSE 复验均 PASS。真实跨设备 AIH 原生公网 IPv4 QUIC 仍受协调器 TCP/UDP 3478 入站权限阻塞；公网 IPv6 双机直连为可选。
 - **公网 P2P 外部门禁：** AWS 协调器没有 UDP/TCP 3478 入站，实例角色对安全组 ingress dry-run 返回 UnauthorizedOperation。未修改安全组或防火墙；需使用已有授权协调器或经管理员批准、仅允许两端公网 IPv4 /32 的临时规则，才能做真实 AIH 原生公网 IPv4 QUIC 双向数据验收。公网 IPv6 双机直连按用户要求为可选，不阻塞。
 - **生产影响：** 本轮未重启或修改 AWS 生产服务、生产挂载、凭据、网络规则或安全组。
 

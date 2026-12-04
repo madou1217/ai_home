@@ -27,11 +27,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
-| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 与服务器 opt-in 已有；PR #19 的 networkfabric 在 AWS ARM64 与实体 Ubuntu x86_64 回归通过；原生公网双机未验，PR 未合并 |
-| B03 | R12 | IPv6 native Rendezvous | 局部 | PR #19 实现版本化 IPv6 地址帧、分地址族监听与兼容；Mac、AWS ARM64、实体 Ubuntu x86_64 的 networkfabric 回归通过；未合并，公网 IPv6 双机可选 |
+| B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 与服务器 opt-in 已有；完整 Rendezvous→UDP punch→QUIC TLS identity→Fabric channel→challenge echo 的 IPv4/IPv6 loopback 集成测试在 Mac mini、实体 Ubuntu x86_64、AWS ARM64 各 3 轮通过；这不是跨设备公网验收。AIH 原生公网双机握手/业务数据仍未验 |
+| B03 | R12 | IPv6 native Rendezvous | 局部 | 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对及 Host 配置在 Mac mini M4 通过测试；networkfabric 最新测试在实体 Ubuntu x86_64 与 AWS ARM64 通过；公网 IPv6 双机测试可选，不阻塞闭环 |
 | B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由；公网 IPv6 双机直连不作为验收门禁，不修改用户网络 |
-| B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | PR #19 对 198.18.0.0/15 Fake-IP fail-closed；可信解析、其他 Fake-IP 地址和物理出口选择仍待开发 |
-| B06 | R11 | 公网协调器 | 阻塞 | AWS IAM DescribeSecurityGroups 直接只读查询已成功；已查安全组仅入站 TCP 22、无入站 UDP，未修改规则。临时公网监听此前被安全检查拒绝；已有合法协调端或管理员配置后才能进行原生公网验收 |
+| B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | `198.18.0.0/15` Fake-IP 在 rendezvous bind、候选登记和拨号前 fail-closed；Mini 通配 UDP socket 的 STUN 超时，绑定真实物理接口后成功，部署必须配置真实 P2PBindIP；可信 DNS、IPv6 Fake-IP 识别和自动物理出口选择仍待开发 |
+| B06 | R11 | 公网协调器 | 阻塞 | AWS 现有 aih-server 为旧制品 `1.0.17-rc.1`、仅 loopback 监听且未启用 Fabric/P2P；只读检查确认入站仅 TCP 22、无 Rendezvous TCP/UDP 3478。实例角色 `AuthorizeSecurityGroupIngress(DryRun=True)` 返回 `UnauthorizedOperation`；未改安全组/防火墙。需管理员提供受限于两端公网 IPv4 /32 的临时协调器端口或已有合法协调端；SSH 22 来源过宽另列加固项 |
 | B07 | R11 | STUN/ICE 多候选 | 待开发 | host/srflx/relay、双栈、同 socket、候选时效、优先级、受信任信令；当前自研观测不是 RFC STUN |
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验 |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 待开发 | bounded retry、rebinding、路由切换，严格身份和端点证据 |
@@ -97,7 +97,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | F04 | R07 | Pi/DSH/Claude/OpenCode 原生远程工作区 | 局部 | 适配/部分持久会话证据；统一真实跨机 agent 读写/exec/recovery |
 | F05 | R07 | 跨 Agent mailbox/ACK/幂等/持久/Canonical | 局部 | 既有 Pi/Codex/DSH 协议与 native session/ACK；所有 Harness 跨设备真实互调及不重复 |
 | F06 | R07 | 真实 BYOK 多 Agent 推理 | 局部 | #25 多客户端真实消息账本；Qoder/Kiro 授权、DSH 503/限流、严格账号钉选仍开放 |
-| F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 上游 #25 6/6，四原生客户端隔离 fixture 重启恢复；共享真实 Gateway 及自动压缩终态未验 |
+| F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 上游 #25 6/6，四原生客户端隔离 fixture 重启恢复；AWS `com.meadeo.ai_home.service` 已启用且运行，`Restart=always`/`RestartSec=5s`、`NRestarts=0`，journal 有一次 stop/start 后恢复监听记录；只证明监督配置，不证明真实 Gateway 状态/历史压缩/无签名推理恢复 |
 | F08 | R07/R17 | 会话压缩/持久恢复/跨设备消息 | 局部 | 手动压缩与部分历史重组；全部自动压缩、跨设备及真实 provider 连续性 |
 | F09 | R07 | 完整 Agent UI、拓扑及可观测 | 复核 | 独立 collaboration 工作线最新状态需复核，不能从协议 PASS 推断 UI |
 
@@ -132,7 +132,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | I01 | R17 | transport 重连/路径中断 | 局部 | SSH故障注入、原生reverse close恢复、Fabric fallback；公网 P2P 与物理断网 |
 | I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；in-flight 真实任务断网恢复 |
-| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权；跨平台全链路 kill/重启/re-enroll |
+| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，尚未对生产进程做 crash injection；跨平台全链路 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
 | I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
 | I05 | R17 | 24h/48h soak | 待验 | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定 |
 | I06 | R17 | 数据持久化/备份/灾难恢复 | 待验 | SQLite/lease/revision已有；正式备份回退、磁盘满、容量及一致性 |

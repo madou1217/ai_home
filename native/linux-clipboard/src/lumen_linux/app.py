@@ -24,7 +24,7 @@ from .entrypoint import main
 from .api import ClipboardStore
 from .capabilities import Adw, CAPABILITIES, Gdk, Gio, GLib, Gtk
 from .theme import CssThemeManager
-from .v15.library_tokens import V15LibCssProvider
+from .v15.library_tokens import V15LibCssProvider, V15LibraryPrefs
 from .v15.library_window import V15LibraryWindow
 from .v15.orbit_controller import V15OrbitController
 from .v15.platform_orbit import V15LinuxPlatformOrbitHelper
@@ -63,6 +63,8 @@ class LumenLinuxApplication(_BaseApplication):
         self._orbit: Optional[V15OrbitController] = None
         self._preview: Optional[V15QuickLookWindow] = None
         self._retiring = False
+        self._orbit_shortcut = None
+        self._shortcut_started = False
         self._ipc_started = False
         self._holding = False
 
@@ -103,6 +105,7 @@ class LumenLinuxApplication(_BaseApplication):
             self._preview = V15QuickLookWindow.shared(self)
         if self._workspace is None:
             self._workspace = V15LibraryWindow(application=self)
+            self._workspace.settings_view.bind_shortcut = self._bind_orbit_shortcut
             self._workspace.on_open_orbit = self.show_orbit
             self._workspace.on_quick_orbit_position_changed = self._on_orbit_position_changed
         if self._orbit is None:
@@ -110,6 +113,21 @@ class LumenLinuxApplication(_BaseApplication):
             self._orbit.on_open_workspace = self.show_app
             self._orbit.on_open_workspace_with_selection = self.show_app
             self._orbit.get_own_windows = self._own_windows
+
+    def _bind_orbit_shortcut(self, value: str) -> str:
+        from .orbit_shortcut import create
+        try:
+            if self._orbit_shortcut is None:
+                self._orbit_shortcut = create(self.toggle_orbit)
+            self._orbit_shortcut.bind(value)
+            return ""
+        except Exception as exc:
+            return f"快捷键不可用 · {exc}"
+
+    def do_shutdown(self) -> None:
+        if self._orbit_shortcut is not None:
+            self._orbit_shortcut.close()
+        _BaseApplication.do_shutdown(self)
 
     def _own_windows(self) -> list[Gtk.Window]:
         wins: list[Gtk.Window] = []
@@ -202,6 +220,11 @@ class LumenLinuxApplication(_BaseApplication):
             self._store.ensure_configured_from_local()
 
         self._ensure_surfaces()
+        if not self._shortcut_started and not args.preview:
+            self._shortcut_started = True
+            value = V15LibraryPrefs.orbit_hotkey()
+            error = self._bind_orbit_shortcut(value)
+            self._workspace.settings_view.hotkey_status.set_text(error or f"已启用 {value}")
         if args.position and self._orbit is not None:
             self._orbit.set_edge_position(args.position)
 

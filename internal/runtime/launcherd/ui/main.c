@@ -349,6 +349,7 @@ typedef struct {
 #if LAUNCHER_USE_X11
   Display *grab_dpy;
   KeyCode space_keycode;
+  unsigned int hotkey_modifiers;
   GIOChannel *x11_channel;
   guint x11_watch_id;
   gboolean x11_grabbed;
@@ -403,7 +404,6 @@ static void write_daemon_line(const char *line) {
   fflush(stdout);
 }
 
-#if LAUNCHER_USE_X11
 static void write_daemon_status(const char *message) {
   if (!message || message[0] == '\0') {
     write_daemon_line("status\t");
@@ -415,7 +415,6 @@ static void write_daemon_status(const char *message) {
   g_free(line);
   g_free(b64);
 }
-#endif
 
 static char *decode_base64_utf8(const char *b64) {
   if (!b64 || b64[0] == '\0') {
@@ -1144,7 +1143,7 @@ static gboolean x11_grab_io_cb(GIOChannel *source, GIOCondition cond,
     XEvent ev;
     XNextEvent(st->grab_dpy, &ev);
     if (ev.type == KeyPress && ev.xkey.keycode == st->space_keycode &&
-        (ev.xkey.state & Mod1Mask) != 0) {
+        (ev.xkey.state & st->hotkey_modifiers) == st->hotkey_modifiers) {
       launcher_toggle(st);
     }
   }
@@ -1172,40 +1171,54 @@ static void x11_setup_hotkey(LauncherState *st) {
     return;
   }
 
-  g_x11_bad_access = FALSE;
+  unsigned int num_lock = 0;
+  KeyCode num_key = XKeysymToKeycode(st->grab_dpy, XK_Num_Lock);
+  XModifierKeymap *modmap = XGetModifierMapping(st->grab_dpy);
+  if (modmap) {
+    for (int i = 0; num_key && i < 8 * modmap->max_keypermod; i++) {
+      if (modmap->modifiermap[i] == num_key) num_lock |= 1u << (i / modmap->max_keypermod);
+    }
+    XFreeModifiermap(modmap);
+  }
+  unsigned int locks[] = {0, LockMask, num_lock, num_lock | LockMask};
+  const unsigned int candidates[] = {Mod1Mask, ControlMask | Mod1Mask};
   XErrorHandler prev = XSetErrorHandler(x11_grab_error_handler);
-  XGrabKey(st->grab_dpy, st->space_keycode, Mod1Mask, root, False,
-           GrabModeAsync, GrabModeAsync);
-  XSync(st->grab_dpy, False);
-
-  if (g_x11_bad_access) {
-    XSetErrorHandler(prev);
-    const char *msg = "Alt+Space 被窗口管理器占用，可用 aih launch toggle 绑定";
+  for (gsize c = 0; c < G_N_ELEMENTS(candidates); c++) {
+    g_x11_bad_access = FALSE;
+    for (gsize i = 0; i < (num_lock ? G_N_ELEMENTS(locks) : 2); i++) {
+      XGrabKey(st->grab_dpy, st->space_keycode, candidates[c] | locks[i], root,
+               False, GrabModeAsync, GrabModeAsync);
+    }
+    XSync(st->grab_dpy, False);
+    if (!g_x11_bad_access) {
+      st->hotkey_modifiers = candidates[c];
+      break;
+    }
+    // A client can only ungrab its own passive grabs on this connection.
+    XUngrabKey(st->grab_dpy, st->space_keycode, AnyModifier, root);
+    XSync(st->grab_dpy, False);
+  }
+  XSetErrorHandler(prev);
+  if (!st->hotkey_modifiers) {
+    const char *msg = "Alt+Space 和 Ctrl+Alt+Space 均被占用，可用 aih launch toggle";
     write_daemon_status(msg);
-    gtk_label_set_text(GTK_LABEL(st->status_note_label),
-                       "Alt+Space 被占用 · 用 aih launch toggle");
+    gtk_label_set_text(GTK_LABEL(st->status_note_label), msg);
     gtk_widget_set_visible(st->status_note_label, TRUE);
     return;
   }
-
-  /* Also grab with CapsLock / NumLock combinations cleanly */
-  const unsigned int extra_masks[] = {
-      Mod1Mask | LockMask,
-      Mod1Mask | Mod2Mask,
-      Mod1Mask | LockMask | Mod2Mask,
-  };
-  for (gsize i = 0; i < G_N_ELEMENTS(extra_masks); i++) {
-    XGrabKey(st->grab_dpy, st->space_keycode, extra_masks[i], root, False,
-             GrabModeAsync, GrabModeAsync);
-  }
-  XSync(st->grab_dpy, False);
-  XSetErrorHandler(prev);
 
   XSelectInput(st->grab_dpy, root, KeyPressMask);
   XFlush(st->grab_dpy);
 
   st->x11_grabbed = TRUE;
-  write_daemon_status("");
+  if (st->hotkey_modifiers == Mod1Mask) {
+    write_daemon_status("");
+  } else {
+    const char *msg = "Alt+Space 已被占用，已启用 Ctrl+Alt+Space";
+    write_daemon_status(msg);
+    gtk_label_set_text(GTK_LABEL(st->status_note_label), msg);
+    gtk_widget_set_visible(st->status_note_label, TRUE);
+  }
 
   int xfd = ConnectionNumber(st->grab_dpy);
   st->x11_channel = g_io_channel_unix_new(xfd);
@@ -1232,6 +1245,7 @@ static void x11_cleanup_hotkey(LauncherState *st) {
     XCloseDisplay(st->grab_dpy);
     st->grab_dpy = NULL;
     st->x11_grabbed = FALSE;
+    st->hotkey_modifiers = 0;
   }
 }
 #endif

@@ -130,6 +130,7 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
         self._suppress_signals = False
         self.on_toast = on_toast
         self.on_clear_history = on_clear_history
+        self.bind_shortcut: Optional[Callable[[str], str]] = None
 
         self._group_cards: list[_V15SettingsGroupCard] = []
         self._switches: list[V15LibToggleSwitch] = []
@@ -248,7 +249,7 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
         self._hotkey_dd = Gtk.DropDown.new_from_strings(list(V15LibraryPrefs.SUPPORTED_ORBIT_HOTKEYS))
         self._hotkey_dd.add_css_class("v15-lib-settings-dd")
         self._hotkey_dd.connect("notify::selected", self._on_hotkey_changed)
-        row_hk, _ = _make_settings_row("呼出 Orbit 轨道", "全局与窗口内快速唤起底部悬浮轨道的快捷键组合。", self._hotkey_dd)
+        row_hk, self.hotkey_status = _make_settings_row("呼出 Orbit 轨道", "全局与窗口内快速唤起底部悬浮轨道的快捷键组合。", self._hotkey_dd)
         g_keys.add_row(row_hk)
 
         self._orbit_pos_dd = Gtk.DropDown.new_from_strings(list(self._ORBIT_POS_LABELS))
@@ -523,7 +524,17 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
         idx = int(self._hotkey_dd.get_selected())
         if 0 <= idx < len(V15LibraryPrefs.SUPPORTED_ORBIT_HOTKEYS):
             val = V15LibraryPrefs.SUPPORTED_ORBIT_HOTKEYS[idx]
+            error = self.bind_shortcut(val) if self.bind_shortcut else "快捷键服务不可用"
+            if error:
+                self._suppress_signals = True
+                try:
+                    self._hotkey_dd.set_selected(V15LibraryPrefs.SUPPORTED_ORBIT_HOTKEYS.index(V15LibraryPrefs.orbit_hotkey()))
+                finally:
+                    self._suppress_signals = False
+                self.hotkey_status.set_text(error)
+                return
             V15LibraryPrefs.set_orbit_hotkey(val)
+            self.hotkey_status.set_text(f"已启用 {val}")
             if self.on_toast:
                 self.on_toast(f"Orbit 呼出快捷键已设为 {val}")
 

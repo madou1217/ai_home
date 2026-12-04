@@ -20,7 +20,7 @@ Package: aih-lumen
 Version: $version
 Architecture: all
 Maintainer: AI Home
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0
+Depends: python3 (>= 3.10), python3-gi, python3-xlib, gir1.2-gtk-4.0
 Recommends: gir1.2-adw-1
 Description: Paste Lumen native clipboard library and Orbit rail
 EOF

@@ -99,6 +99,17 @@ func TestReadOnlyFUSEMountRoundTrip(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "hello.txt" {
 		t.Fatalf("FUSE directory entries = %v, want [hello.txt]", entries)
 	}
+	dir, err := os.Open(mountpoint)
+	if err != nil {
+		t.Fatalf("open FUSE directory for fsync: %v", err)
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		t.Fatalf("fsync directory through kernel FUSE: %v", err)
+	}
+	if err := dir.Close(); err != nil {
+		t.Fatalf("close FUSE directory: %v", err)
+	}
 
 	got, err := os.ReadFile(filepath.Join(mountpoint, "hello.txt"))
 	if err != nil {
@@ -112,5 +123,54 @@ func TestReadOnlyFUSEMountRoundTrip(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(mountpoint, "hello.txt"), []byte("must not write"), 0600); !errors.Is(err, syscall.EROFS) {
 		t.Fatalf("read-only FUSE write error = %v, want EROFS", err)
+	}
+}
+
+type fakeFileFsyncer struct {
+	calls int
+	errno syscall.Errno
+}
+
+func (f *fakeFileFsyncer) Fsync(context.Context, uint32) syscall.Errno {
+	f.calls++
+	return f.errno
+}
+
+func TestNodeFsyncDelegatesRegularFileHandle(t *testing.T) {
+	client := &fuseRoundTripClient{
+		root: p.MountMetadata{RemoteFSMetadata: p.RemoteFSMetadata{Kind: "directory", Mode: 0755}, Identity: "root-identity"},
+		file: p.MountMetadata{RemoteFSMetadata: p.RemoteFSMetadata{Kind: "file", Mode: 0644}, Identity: "file-identity"},
+	}
+	n := &node{v: &volume{client: client, workspace: "workspace"}, path: "hello.txt", identity: "file-identity"}
+	h := &fakeFileFsyncer{}
+	if err := n.Fsync(context.Background(), h, 0x5); err != 0 {
+		t.Fatalf("file fsync = %v, want success", err)
+	}
+	if h.calls != 1 {
+		t.Fatalf("file fsync calls = %d, want 1", h.calls)
+	}
+	client.mu.Lock()
+	lookupCalls := len(client.calls)
+	client.mu.Unlock()
+	if lookupCalls != 0 {
+		t.Fatalf("file fsync unexpectedly bypassed file handle and performed %d lookups", lookupCalls)
+	}
+	h.errno = syscall.ESTALE
+	if err := n.Fsync(context.Background(), h, 0); err != syscall.ESTALE {
+		t.Fatalf("file fsync error = %v, want ESTALE", err)
+	}
+}
+
+func TestDirectoryFsyncRevalidatesAuthorityIdentity(t *testing.T) {
+	client := &fuseRoundTripClient{
+		root: p.MountMetadata{RemoteFSMetadata: p.RemoteFSMetadata{Kind: "directory", Mode: 0755}, Identity: "root-identity"},
+	}
+	n := &node{v: &volume{client: client, workspace: "workspace"}, path: ".", identity: "root-identity"}
+	if err := n.Fsync(context.Background(), nil, 0); err != 0 {
+		t.Fatalf("directory fsync = %v, want success", err)
+	}
+	client.root.Identity = "replacement-identity"
+	if err := n.Fsync(context.Background(), nil, 0); err != syscall.ESTALE {
+		t.Fatalf("replaced directory fsync = %v, want ESTALE", err)
 	}
 }

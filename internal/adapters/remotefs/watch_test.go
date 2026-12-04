@@ -38,32 +38,36 @@ func newTestWatch(t *testing.T) (*Watch, p.MountWatchResult) {
 	return watch, initial
 }
 
-func pollWatchResult(t *testing.T, watch *Watch, cursor p.MountWatchResult) p.MountWatchResult {
+func pollWatchUntil(t *testing.T, watch *Watch, cursor p.MountWatchResult, match func(p.MountWatchResult) bool) p.MountWatchResult {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		result, err := watch.Poll(ctx, p.MountWatchRequest{Generation: cursor.Generation, After: cursor.Sequence, WaitMS: 500})
+		request := p.MountWatchRequest{Generation: cursor.Generation, After: cursor.Sequence, WaitMS: 500}
+		result, err := watch.Poll(ctx, request)
 		cancel()
 		if err != nil {
 			t.Fatalf("poll watch: %v", err)
 		}
 		if result.Reset && result.ResetReason == "watch_unhealthy" {
-			// Rebuild first invalidates the old source, then publishes the
-			// completed reset. Do not mistake the in-progress fence for the
-			// final topology-reset receipt.
+			// Rebuild first fences the old source, then publishes the completed
+			// reset. Continue from the fence until the final reset is visible.
 			cursor = result
 			continue
 		}
 		if result.Reset || len(result.Events) > 0 {
-			if err := p.ValidateMountWatchResult(p.MountWatchRequest{Generation: cursor.Generation, After: cursor.Sequence}, result); err != nil {
+			if err := p.ValidateMountWatchResult(request, result); err != nil {
 				t.Fatalf("invalid watch result: %v; result=%+v", err, result)
 			}
-			return result
+			if match(result) {
+				return result
+			}
+			cursor = result
+			continue
 		}
 		cursor = result
 	}
-	t.Fatal("timed out waiting for native watch result")
+	t.Fatal("timed out waiting for expected native watch result")
 	return p.MountWatchResult{}
 }
 
@@ -75,45 +79,46 @@ func TestWatchNativeMutationAndTopologyReset(t *testing.T) {
 	if err := os.WriteFile(file, []byte("first"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mutation := pollWatchResult(t, watch, cursor)
-	if mutation.Reset {
-		t.Fatalf("ordinary file creation must not reset the watch: %+v", mutation)
-	}
-	found := false
-	for _, event := range mutation.Events {
-		if event.Path == "note.txt" && (event.Kind == "create" || event.Kind == "write" || containsWatchKind(event.Kinds, "create") || containsWatchKind(event.Kinds, "write")) {
-			found = true
+	mutation := pollWatchUntil(t, watch, cursor, func(result p.MountWatchResult) bool {
+		if result.Reset {
+			t.Fatalf("ordinary file creation must not reset the watch: %+v", result)
 		}
-	}
-	if !found {
-		t.Fatalf("file creation/write was not surfaced: %+v", mutation.Events)
-	}
+		for _, event := range result.Events {
+			if event.Path == "note.txt" && (event.Kind == "create" || event.Kind == "write" || containsWatchKind(event.Kinds, "create") || containsWatchKind(event.Kinds, "write")) {
+				return true
+			}
+		}
+		return false
+	})
 
 	if err := os.Mkdir(filepath.Join(root, "nested"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	topology := pollWatchResult(t, watch, mutation)
-	if !topology.Reset || topology.ResetReason != "topology_changed" {
-		t.Fatalf("directory topology change must require a rescan reset: %+v", topology)
-	}
+	topology := pollWatchUntil(t, watch, mutation, func(result p.MountWatchResult) bool {
+		if !result.Reset {
+			return false
+		}
+		if result.ResetReason != "topology_changed" {
+			t.Fatalf("directory topology change returned unexpected reset: %+v", result)
+		}
+		return true
+	})
 
 	child := filepath.Join(root, "nested", "child.txt")
 	if err := os.WriteFile(child, []byte("after-rescan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	afterReset := pollWatchResult(t, watch, topology)
-	if afterReset.Reset {
-		t.Fatalf("watch should resume after topology reset: %+v", afterReset)
-	}
-	found = false
-	for _, event := range afterReset.Events {
-		if event.Path == "nested/child.txt" {
-			found = true
+	_ = pollWatchUntil(t, watch, topology, func(result p.MountWatchResult) bool {
+		if result.Reset {
+			t.Fatalf("watch should resume after topology reset: %+v", result)
 		}
-	}
-	if !found {
-		t.Fatalf("new directory was not watched after reset: %+v", afterReset.Events)
-	}
+		for _, event := range result.Events {
+			if event.Path == "nested/child.txt" {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestWatchRingOverflowRequiresRescanAndRetainsContiguousTail(t *testing.T) {

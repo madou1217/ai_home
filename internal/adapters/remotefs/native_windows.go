@@ -426,8 +426,12 @@ func winRenameReplace(source, dest *os.File, name string) error {
 	}
 	chars = chars[:len(chars)-1]
 	var dummy winRenameInfo
-	size := int(unsafe.Offsetof(dummy.Name)) + len(chars)*2
-	raw := make([]byte, max(size, int(unsafe.Sizeof(dummy))))
+	// FILE_RENAME_INFO_EX carries an embedded WCHAR[1] plus native
+	// alignment padding. Keep the complete fixed header before the variable
+	// filename bytes; passing only FIELD_OFFSET+FileNameLength is rejected
+	// as ERROR_INVALID_PARAMETER by current Windows builds.
+	size := int(unsafe.Sizeof(dummy)) + len(chars)*2
+	raw := make([]byte, size)
 	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
 	x.Replace = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
 	x.Root = windows.Handle(dest.Fd())

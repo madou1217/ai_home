@@ -122,3 +122,14 @@ Mac mini 本地忽略目录：旧日志 `.test-artifacts/p2p-pr19-current-main-2
 - AWS Ubuntu ARM64: exact PR source `go test -count=1 ./internal/runtime/networkfabric` PASS (5.475 s).
 - AWS `internal/host/aihserver` and `cmd/aih-server` physical test attempt did not complete: the temporary build hit the instance disk quota during compile/link. This is an environment/resource failure, not a passing test. The temporary checkout and Go build directory were removed; approximately 2.7 GB disk space was free afterward.
 - AWS inbound has no Rendezvous TCP/UDP 3478; the instance role cannot authorize the temporary rule. No security group or firewall changes were made. Native public IPv4 P2P therefore remains blocked pending an authorized coordinator.
+
+
+## 2026-12-04：主分支同步后的 Mac mini 原生复验
+
+- 分支已同步 `main` 的 RemoteFS 收口提交 `f3824b3d`；当前 PR head merge commit 为 `22f785bdf92b319c7f62529cf617db14445296a8`，`main...PR` 无落后提交。
+- Mac mini M4 / Darwin arm64 / Go 1.27.3：`go test -count=1 ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih` 全部 PASS。
+- `go test -race -count=1 ./internal/runtime/networkfabric ./internal/host/aihserver` PASS；`go vet` 三个目标包 PASS。
+- `cmd/aih` Darwin arm64 原生构建 PASS；Linux ARM64 `CGO_ENABLED=0` 交叉构建 PASS。
+- 该轮没有更改或重启 AWS 生产 `com.meadeo.ai_home.service`，没有修改安全组、防火墙或生产 Tailscale 配置。
+- 尝试将测试客户端绑定 Mac mini 的 Tailscale IPv4 `100.111.196.96`，内核返回 `EADDRNOTAVAIL`；该地址未配置为可供普通 socket 绑定的本机接口，因此不把用户态 Tailscale 控制/代理路径冒充 AIH 原生 UDP P2P 验收。
+- 真实跨设备公网 IPv4 AIH QUIC 仍需获准的 TCP+UDP 3478 协调器；公网 IPv6 双机直连继续为可选项。

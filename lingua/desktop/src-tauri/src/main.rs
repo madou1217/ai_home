@@ -14,6 +14,7 @@ mod app_release;
 mod browser_setup;
 mod native_selection;
 mod quick;
+mod workbench_keys;
 mod ocr;
 mod image_inbox;
 mod window_corners;
@@ -338,6 +339,7 @@ fn main() {
     tauri::Builder::default()
         .manage(runtime)
         .manage(quick::Quick::default())
+        .manage(workbench_keys::Registry::default())
         .manage(Upgrade{directory,pending:Mutex::new(None),ready:AtomicBool::new(false),handoff:Mutex::new(handoff)})
         .setup(move |app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -378,7 +380,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, image_inbox::queued_images, image_inbox::read_queued_image, image_inbox::acknowledge_image, ocr_report, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, workbench_keys::configure_workbench_key, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, image_inbox::queued_images, image_inbox::read_queued_image, image_inbox::acknowledge_image, ocr_report, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

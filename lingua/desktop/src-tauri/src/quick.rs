@@ -3,7 +3,6 @@
 use serde_json::{json,Value};
 use std::{sync::{Mutex,atomic::{AtomicBool,Ordering}},time::Duration};
 use tauri::{AppHandle,Manager,WebviewWindow,WebviewWindowBuilder,WebviewUrl,PhysicalPosition,PhysicalSize,State};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt,ShortcutState};
 use tokio_util::sync::CancellationToken;
 
 const HOTKEY:&str="Ctrl+Alt+Y";
@@ -19,7 +18,7 @@ impl Default for Config {
 struct Inner {
     config:Config, revision:u64, status:String, source:String, output:String,
     message:String, visible:bool, presented:u64, token:Option<CancellationToken>,
-    registered:bool, shortcut_error:String, window_error:String, display:Config, expanded:bool, pinned:bool,
+    registered:bool, shortcut:String, shortcut_error:String, window_error:String, display:Config, expanded:bool, pinned:bool,
 }
 #[derive(Default)]
 pub struct Quick{
@@ -41,12 +40,7 @@ pub fn install(app:&AppHandle){
     let q=app.state::<Quick>();
     // Lazy/optional initialization: unavailable Wayland or an OS hotkey manager
     // failure must never prevent the ordinary translation workbench from starting.
-    let plugin=tauri_plugin_global_shortcut::Builder::new().with_handler(|app,_,event|{
-        if event.state()==ShortcutState::Pressed {
-            let app=app.clone();
-            tauri::async_runtime::spawn(async move{let _=capture(app,false).await;});
-        }
-    }).build();
+    let plugin=tauri_plugin_global_shortcut::Builder::new().build();
     let available=crate::native_selection::permission();
     if available=="wayland"||available=="unavailable"{
         q.inner.lock().unwrap().shortcut_error="当前会话不支持系统级快捷键，请使用剪贴板翻译。".into();
@@ -75,7 +69,7 @@ pub fn install(app:&AppHandle){
 }
 fn status(i:&Inner)->Value{
     json!({"permission":crate::native_selection::permission(),"registered":i.registered,
-        "shortcut":"Ctrl+Alt+Y","shortcutError":i.shortcut_error,"windowError":i.window_error})
+        "shortcut":if i.shortcut.is_empty() {HOTKEY} else {&i.shortcut},"shortcutError":i.shortcut_error,"windowError":i.window_error})
 }
 #[tauri::command]
 pub fn quick_capabilities(state:State<'_,Quick>)->Value{status(&state.inner.lock().unwrap())}
@@ -94,13 +88,18 @@ pub async fn quick_configure(window:WebviewWindow,app:AppHandle,state:State<'_,Q
         position:text(&config,"position","自动避让"),source_lang:"auto".into(),server_routing:flag(&config,"serverRouting",false),cache:flag(&config,"cache",true),cache_days:clamp(&config,"cacheDays",7,1,365),model:text(&config,"model",""),provider:String::new(),models:config["models"].as_array().map(|a|json!(a.iter().take(500).filter(|m|m["model"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=512)&&m["provider"].as_str().is_some_and(|s|s.len()<=512)).collect::<Vec<_>>())).unwrap_or(json!([])),routes:config["routes"].as_array().map(|a|json!(a.iter().take(20).collect::<Vec<_>>())).unwrap_or(json!([]))};
     let enabled=c.enabled;
     let _gate=state.register_gate.lock().await;
-    let registered={let mut i=state.inner.lock().unwrap();if i.config.endpoint!=c.endpoint||i.config.key!=c.key{cancel(&mut i);i.revision=i.revision.wrapping_add(1);i.visible=false;c.models=json!([]);c.routes=json!([]);}i.config=c;i.registered};
+    {let mut i=state.inner.lock().unwrap();if i.config.endpoint!=c.endpoint||i.config.key!=c.key{cancel(&mut i);i.revision=i.revision.wrapping_add(1);i.visible=false;c.models=json!([]);c.routes=json!([]);}i.config=c;}
     // Registration is performed outside the state lock and on the manager's
     // main-thread dispatcher. Reconfiguration cannot deadlock a shortcut event.
-    if app.try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>().is_some()&&enabled!=registered {
-        let result=if enabled{app.global_shortcut().register(HOTKEY)}else{app.global_shortcut().unregister(HOTKEY)};
-        let mut i=state.inner.lock().unwrap();
-        match result{Ok(())=>{i.registered=enabled;i.shortcut_error.clear();},Err(e)=>i.shortcut_error=format!("快捷键注册冲突或不可用：{e}")}
+    let requested = config["shortcut"].as_str().unwrap_or(HOTKEY);
+    let value = if enabled { requested } else { "" };
+    let result = crate::workbench_keys::bind(&app, "selection", value).await;
+    {
+        let mut i = state.inner.lock().unwrap();
+        match result {
+            Ok(()) => { i.registered = !value.is_empty(); i.shortcut = requested.to_owned(); i.shortcut_error.clear(); }
+            Err(error) => { i.shortcut_error = error; }
+        }
     }
     if !enabled||!state.inner.lock().unwrap().visible{hide(&app);}
     let i=state.inner.lock().unwrap();Ok(status(&i))
@@ -153,7 +152,7 @@ fn finish_error(app:&AppHandle,rev:u64,error:String){
     if active(&i,rev){i.status="error".into();i.message=error;i.token=None;}
     drop(i);notify(app);
 }
-async fn capture(app:AppHandle,clipboard:bool)->Result<(),String>{
+pub(super) async fn capture(app:AppHandle,clipboard:bool)->Result<(),String>{
     let state=app.state::<Quick>();
     if !state.inner.lock().unwrap().config.enabled{return Err("划词翻译已停用".into());}
     if !clipboard&&popup(&app).is_some_and(|w|w.is_focused().unwrap_or(false)){hide(&app);return Ok(());}

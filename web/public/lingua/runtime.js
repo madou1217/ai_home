@@ -3,12 +3,12 @@
   const transport=window.LinguaTransport;
   let activeController=null, catalog=[], ready=false, serverSettings=null, refreshing=null, saveTimerId, quickTimer, quickStatus=null;
   const quickTargets={'简体中文':'zh-Hans','繁體中文':'zh-Hant',English:'en','日本語':'ja','한국어':'ko','Français':'fr',Deutsch:'de','Español':'es'};
-  async function syncQuick(){
+  async function syncQuick(override){
     if(!transport.native)return null;
     const c=S.config,target=c.selectionTarget==='跟随默认语言'?c.target:c.selectionTarget;
-    try{quickStatus=await transport.configureQuick({enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),model:selectedModel()?.model||"",cache:c.cache===true,cacheDays:Number(c.cacheDays)||7,glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
+    try{quickStatus=await transport.configureQuick({shortcut:typeof override==='string'?override:(S.shortcuts['划词翻译']??'Ctrl+Alt+Y'),enabled:c.selection&&c.nativeSelection, target:quickTargets[target]||'zh-Hans',original:c.selectionOriginal,font:Number(c.selectionFont),motion:motionChoice,theme:S.theme,max:Math.min(Number(c.selectionMax)||5000,Number(c.maxChars)||12000),timeout:Number(c.timeout)||60,copy:c.selectionCopy,position:c.selectionPosition,models:catalog.map(p=>({model:p.model,provider:p.provider,label:p.label})),routes:actualRoutes(),model:selectedModel()?.model||"",cache:c.cache===true,cacheDays:Number(c.cacheDays)||7,glossary:S.glossary.filter(t=>t.on).map(t=>({source:t.src,target:t.out,targetCode:t.lang==='所有语言'?'all':quickTargets[t.lang?.split(' → ').at(-1)]||'unknown'}))});}
     catch(e){quickStatus={registered:false,shortcutError:String(e.message||e)};}
-    if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
+    window.LinguaKeys?.updateSelection(quickStatus);if(page==='selection')window.LinguaWorkspace?.updateNativeStatus(quickStatus);return quickStatus;
   }
   const languageCode=value=>({'zh-CN':'zh-Hans','zh-TW':'zh-Hant'})[value]||value;
   const displayCode=value=>({'zh-Hans':'zh-CN','zh-Hant':'zh-TW'})[value]||value;
@@ -137,7 +137,7 @@
     row('默认翻译模型','当前客户端的文本与划词共用；浏览器扩展在自身配置中选择。','<select class="field" aria-label="默认翻译模型" data-lingua-change="set(\'model\',this.value)" '+(!ready?'disabled':'')+'>'+options([['auto',transport.serverRouted()?'Server 自动路由':defaultModel()?'默认 · '+defaultModel().model:'请先连接 API'],...catalog.map(p=>[p.name,p.model])],S.model)+'</select>')+'</section>'+
     '<div class="sectionhead"><h2>可用模型</h2><span class="tag neutral">'+catalog.length+' 项</span></div><div class="card rulelist model-catalog">'+
     (catalog.length?catalog.map(p=>'<div class="rule"><div class="grow"><b>'+esc(p.model)+'</b><small class="muted">'+esc(p.label)+'</small></div>'+(defaultModel()?.name===p.name?'<span class="tag neutral">当前模型</span>':'')+'</div>').join(''):'<div class="empty">连接 API 后显示当前密钥有权访问的模型。</div>')+'</div>';
-  function configChanged(){if(ready)void transport.setModel(transport.serverRouted()?(selectedModel()?.model||''):(defaultModel()?.model||'')).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
+  function configChanged(){window.LinguaKeys?.syncPreferences();if(ready)void transport.setModel(transport.serverRouted()?(selectedModel()?.model||''):(defaultModel()?.model||'')).catch(()=>toast('保存模型选择失败'));if(transport.native){clearTimeout(quickTimer);quickTimer=setTimeout(syncQuick,120);}if(transport.extension){clearTimeout(saveTimerId);saveTimerId=setTimeout(()=>chrome.storage.local.set({linguaPreferences:{config:S.config,rules:S.rules,glossary:S.glossary,theme:S.theme,motion:motionChoice}}).catch(()=>toast('保存扩展设置失败')),100);}}
   function openExtension(){go('extension');S.extTab='general';render();}
   async function clearCache(){
     try{

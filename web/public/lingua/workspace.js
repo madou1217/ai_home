@@ -18,7 +18,7 @@
  function nativePanel(){
    const s=nativeStatus();return '<section class="card settingcard native-selection-card"><div class="settingtitle"><h3>系统级划词</h3><p>其他应用中选中文字后，使用全局快捷键打开独立翻译浮窗。</p></div>'+
    tog('启用系统划词','关闭后注销系统快捷键，并停止浮窗请求。','nativeSelection')+
-   row('全局快捷键','独立于浏览器快捷键。','<span class="key">Ctrl Alt Y</span>')+
+   row('全局快捷键','独立于浏览器快捷键。',button(S.shortcuts['划词翻译']||'设置快捷键',"go('shortcuts')",'edit'))+
    '<div class="native-permission"><p id="nativeSelectionStatus" class="muted small" role="status">'+esc(statusText(s))+'</p><div class="flex wrap"><button class="btn" data-workspace="permission" '+(s.permission==='required'?'':'hidden')+'>授权辅助功能</button><button class="btn" data-workspace="native-refresh">'+I('refresh',14)+' 检查状态</button><button class="btn primary" data-workspace="clipboard">'+I('copy',14)+' 翻译剪贴板</button></div></div></section>';
  }
  const selectedTarget=()=>S.config.selectionTarget==='跟随默认语言'?(S.config.target||'简体中文'):S.config.selectionTarget;

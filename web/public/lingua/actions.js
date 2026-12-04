@@ -1,9 +1,10 @@
 /* CSP-safe event delegation. Only known operations are executable; no eval/Function. */
 (() => {
   const direct = {newText,swapLang,translateNow,favoriteCurrent,command,toggleTheme,restoreWindow,closeModal,exportConfig,connectExtension,addRoute,clearHistory,resetAll};
-  const indexed = {loadHistory,starHistory,editRule,saveRule,removeRule,editTerm,saveTerm,editShortcut,saveShortcut,editProvider,saveProvider,testProvider,removeProvider,deleteProvider};
+  const indexed = {loadHistory,starHistory,editRule,saveRule,removeRule,editTerm,saveTerm,editProvider,saveProvider,testProvider,removeProvider,deleteProvider};
   function dispatch(action, el, event) {
     let m;
+    if ((m=/^(editShortcut|saveShortcut)\((\d+)\)$/.exec(action))) return window[m[1]](Number(m[2]));
     if ((m=/^(\w+)\(\)$/.exec(action)) && Object.hasOwn(direct,m[1])) return (window[m[1]]||direct[m[1]])();
     if ((m=/^(\w+)\((-?\d+)\)$/.exec(action)) && Object.hasOwn(indexed,m[1])) return (window[m[1]]||indexed[m[1]])(Number(m[2]));
     if ((m=/^go\('(\w+)'\)$/.exec(action))) return go(m[1]);
@@ -39,7 +40,6 @@
     if ((m=/^transferText\(\$\('(manualOCR|fileText)'\)\.value\)$/.exec(action)))return transferText($(m[1]).value);
     if (action==="confirmAction('清空所有历史记录？','clearHistory()')")return confirmAction('清空所有历史记录？','clearHistory()');
     if (action==="confirmAction('恢复所有默认配置？','resetAll()')")return confirmAction('恢复所有默认配置？','resetAll()');
-    if (action==="set('shortcuts',clone(defaults.shortcuts));render();toast('已恢复默认')"){set('shortcuts',clone(defaults.shortcuts));render();return toast('已恢复默认');}
     if (action==="set('prompt',defaults.prompt);render();toast('已恢复默认')"){set('prompt',defaults.prompt);render();return toast('已恢复默认');}
     if (action==="modal('动效预览','<p class=muted>打开和关闭均有缓动过渡。</p>')")return modal('动效预览','<p class=muted>打开和关闭均有缓动过渡。</p>');
     if (action==="toast('操作成功 · 动效预览')")return toast('操作成功 · 动效预览');

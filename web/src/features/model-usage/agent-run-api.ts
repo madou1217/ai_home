@@ -192,3 +192,53 @@ export async function readNativeRun(id: string, target: WebUiTransportTarget, si
   return {runId:id,provider:launch.provider,account:launch.account_ref,startedAt,
     sessions:report.sessions,truncated:report.truncated,observations};
 }
+
+export type HistorySource = 'gateway' | 'native';
+export interface HistoryEntry {
+  id: string;
+  at: number;
+  provider?: NativeProvider;
+  account?: string;
+}
+export interface RunHistoryResult {
+  entries: HistoryEntry[];
+  examined: number;
+  skipped: number;
+  scanTruncated: boolean;
+  resultTruncated: boolean;
+}
+export async function readRunHistory(source: HistorySource, target: WebUiTransportTarget, signal: AbortSignal): Promise<RunHistoryResult> {
+  const valid = () => target.targetOrigin && isTransportTargetStillValid(target) &&
+    sameRunServer(target, resolveActiveTransportTarget());
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  const response = await fetchAuthorizedWebUiResource(
+    '/v0/webui/management/usage/run-history?' + new URLSearchParams({source}),
+    {method:'GET',cache:'no-store',signal},target
+  );
+  if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
+  if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持历史记录，请升级。');
+  if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '），请重试。');
+  const body = object(await response.json());
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  if (body.ok !== true || body.scope !== 'bounded_run_discovery' || body.source !== source) throw invalid();
+  const h = object(body.history);
+  const examined = count(h.examined), skipped = count(h.skipped);
+  if (examined > 4096 || skipped > examined || typeof h.scan_truncated !== 'boolean' ||
+    typeof h.result_truncated !== 'boolean' || !Array.isArray(h.entries) || h.entries.length > 30 ||
+    h.entries.length > examined-skipped) throw invalid();
+  const ids = new Set<string>();
+  const entries = h.entries.map(value => {
+    const r = object(value), at = count(r.at_ms);
+    if (typeof r.run_id !== 'string' || !AGENT_RUN_PATTERN.test(r.run_id) ||
+        ids.has(r.run_id) || at > 8640000000000000) throw invalid();
+    ids.add(r.run_id);
+    if (source === 'gateway') {
+      if (r.provider !== undefined || r.account_ref !== undefined) throw invalid();
+      return {id:r.run_id,at};
+    }
+    if (!at || (r.provider !== 'codex' && r.provider !== 'claude') ||
+        typeof r.account_ref !== 'string' || !/^acct_[0-9a-f]{20}$/.test(r.account_ref)) throw invalid();
+    return {id:r.run_id,at,provider:r.provider as NativeProvider,account:r.account_ref};
+  });
+  return {entries,examined,skipped,scanTruncated:h.scan_truncated,resultTruncated:h.result_truncated};
+}

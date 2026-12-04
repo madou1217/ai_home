@@ -140,6 +140,16 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 
 Claude 目前只展示启动关联，不显示推测用量。Codex 只显示有证据的 Turn 观测，不能将整个会话的累计用量或 Gateway 账本直接相加。
 
+## 13. 忘记 Run ID 怎么办？
+
+打开「模型用量 → Agent Run」，选择 Gateway Run 或 Native Run，点击「查看历史」，找到记录后点击「选择」，再点击「查询」。
+
+![Run 历史实际桌面界面](../assets/attachment-run-history-desktop.png)
+
+[移动端实际界面](../assets/attachment-run-history-mobile.png)
+
+每次最多展示 30 条，检查最多 4096 条记录。Gateway 按最近入账顺序发现 ID，Native 按检查范围内的启动时间排序。出现截断提示时，列表不代表完整历史；已知 ID 仍可直接查询。历史列表只用于发现 ID，不累计 Token 或推断实际消耗。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

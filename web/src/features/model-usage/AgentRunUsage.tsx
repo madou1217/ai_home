@@ -5,6 +5,7 @@ import Button from '@/components/ui/AppButton';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type NativeSessionRow, type NativeRun } from './agent-run-api';
 import NativeRunDetails from './NativeRunDetails';
+import RunHistory from './RunHistory';
 import './agent-run-usage.css';
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
@@ -126,6 +127,8 @@ export default function AgentRunUsage() {
       <Segmented block value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Native Run',value:'native-run'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
         onChange={value => { clear(); setId(''); setMode(value as typeof mode); }} />
       <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : mode === 'native-run' ? '复制原生 CLI 启动时显示的 Native Run ID，查看该次启动的会话关联及已匹配用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>
+      {isRun && <RunHistory key={mode} source={mode === 'gateway' ? 'gateway' : 'native'}
+        onChoose={runId => { clear(); setId(runId); }} />}
       <form className="agent-run-form" onSubmit={e => { e.preventDefault(); void query(); }}>
         <Input aria-label={mode === 'native-run' ? 'Native Run ID' : isRun ? 'Agent Run ID' : 'Native Session ID'} placeholder={isRun ? 'ar_0123456789abcdef0123456789abcdef' : '01234567-89ab-4cde-8fab-0123456789ab'}
           value={id} maxLength={128} allowClear autoComplete="off" spellCheck={false}

@@ -20,3 +20,10 @@
 @media (max-width: 480px) {
   .agent-run-usage > .ant-segmented .ant-segmented-item-label { font-size: 11px; padding-inline: 3px; }
 }
+
+.agent-run-history { min-width: 0; display: flex; flex-direction: column; gap: var(--hos-space-1, 4px); }
+.agent-run-history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hos-space-2, 8px); }
+.agent-run-history-list { max-height: 280px; overflow-y: auto; min-width: 0; }
+.agent-run-history-row { display: flex; align-items: center; justify-content: space-between; gap: var(--hos-space-2, 8px); padding-block: var(--hos-space-2, 8px); border-top: 1px solid var(--color-border-subtle); }
+.agent-run-history-info { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; gap: 2px; }
+.agent-run-history-info code { font-size: var(--hos-text-caption, 12px); }

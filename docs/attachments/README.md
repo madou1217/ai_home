@@ -164,7 +164,13 @@ AIH 只补充缺少的 Hook 配置链接，不复制认证配置、不自动授�
 
 [移动端实际界面](../assets/attachment-run-history-mobile.png)
 
-每次最多展示 30 条，检查最多 4096 条记录。Gateway 按最近入账顺序发现 ID，Native 按检查范围内的启动时间排序。出现截断提示时，列表不代表完整历史；已知 ID 仍可直接查询。历史列表只用于发现 ID，不累计 Token 或推断实际消耗。
+Gateway Run 支持「上一页 / 下一页」，每页 30 条，按首次仍有效的入账顺序倒序排列。已有 Run 追加用量不会跳页；新增 Run 点击刷新，删除用量可能改变分页。
+
+![Gateway Run 历史分页实际界面](../assets/attachment-gateway-history-desktop.png)
+
+[移动端分页](../assets/attachment-gateway-history-mobile.png)
+
+Native Run 暂时仍按检查范围内的启动时间排序，最多检查 4096 条、展示 30 条。出现截断提示时，列表不代表完整历史。已知 ID 可直接查询。历史仅用于发现 ID，不累计 Token 或推断消耗。
 
 ## 14. 如何查看工具调用次数？
 

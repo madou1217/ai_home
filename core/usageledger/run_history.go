@@ -19,4 +19,6 @@ type RunHistory struct {
 	ScanTruncated   bool              `json:"scan_truncated"`
 	ResultTruncated bool              `json:"result_truncated"`
 	Skipped         int               `json:"skipped"`
+	NextCursor      string            `json:"next_cursor,omitempty"`
+	Order           string            `json:"order,omitempty"`
 }

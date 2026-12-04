@@ -7,6 +7,8 @@ import { readRunHistory, sameRunServer, type HistorySource, type RunHistoryResul
 export default function RunHistory({source,onChoose}: {source: HistorySource; onChoose:(id:string)=>void}) {
   const [history,setHistory] = useState<RunHistoryResult|null>(null);
   const [busy,setBusy] = useState(false);
+  const [page,setPage] = useState(1);
+  const cursors = useRef<(string|undefined)[]>([undefined]);
   const [error,setError] = useState('');
   const active = useRef<AbortController|null>(null);
   const target = useRef(resolveActiveTransportTarget());
@@ -14,7 +16,7 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
   const clear = () => {
     active.current?.abort();
     active.current = null;
-    setHistory(null);setBusy(false);setError('');
+    setHistory(null);setBusy(false);setError('');setPage(1);cursors.current=[undefined];
   };
   useEffect(()=>{
     const changed=()=>{
@@ -36,14 +38,15 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
       active.current?.abort();active.current=null;
     };
   },[]);
-  const load=async()=>{
-    clear();
+  const load=async(nextPage=1,cursor?:string)=>{
+    if(nextPage===1)clear();
+    else {active.current?.abort();setError('');}
     const bound=resolveActiveTransportTarget(),controller=new AbortController();
     target.current=bound;active.current=controller;setBusy(true);
     const current=()=>active.current===controller&&!controller.signal.aborted&&sameRunServer(bound,resolveActiveTransportTarget());
     try{
-      const data=await readRunHistory(source,bound,controller.signal);
-      if(current())setHistory(data);
+      const data=await readRunHistory(source,bound,controller.signal,cursor);
+      if(current()){setHistory(data);setPage(nextPage);cursors.current[nextPage-1]=cursor;}
     }catch(e){
       if(current())setError(e instanceof Error?e.message:'历史记录查询失败。');
     }finally{
@@ -56,13 +59,13 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
         {history?'刷新历史':'查看历史'}
       </Button>
       {history&&<Button size="small" type="link" disableDebounce onClick={clear}>收起历史</Button>}
-      <span className="agent-run-meta">{source==='gateway'?'最近入账顺序':'启动时间'} · 最多 30 条</span>
+      <span className="agent-run-meta">{source==='gateway'?(history?.order==='first_association_desc'?'首次有效入账顺序':'入账顺序'):'启动时间'} · 每页最多 30 条</span>
     </div>
     {error&&<p className="agent-run-error" role="alert">{error}</p>}
     {history&&<>
       {history.scanTruncated&&<p className="agent-run-meta" role="status">已达到 4096 条检查上限，仅显示检查范围内的记录，历史可能不完整。</p>}
       {history.skipped>0&&<p className="agent-run-meta">跳过 {history.skipped} 条不可读取或无效记录。</p>}
-      {history.resultTruncated&&<p className="agent-run-meta">还有更多记录；可直接输入已知 Run ID 查询。</p>}
+      {history.resultTruncated&&!history.nextCursor&&<p className="agent-run-meta">还有更多记录；可直接输入已知 Run ID 查询。</p>}
       {!history.entries.length&&<p className="agent-run-meta">未发现记录，不代表没有消耗。</p>}
       <div className="agent-run-history-list">
         {history.entries.map(row=><div key={row.id} className="agent-run-history-row">
@@ -74,6 +77,12 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
           <Button size="small" type="link" disableDebounce onClick={()=>{onChoose(row.id);clear();}}>选择</Button>
         </div>)}
       </div>
+      {history.order==='first_association_desc'&&<div className="agent-run-history-toolbar">
+        <Button size="small" disableDebounce disabled={busy||page<=1} onClick={()=>void load(page-1,cursors.current[page-2])}>上一页</Button>
+        <span className="agent-run-meta">第 {page} 页</span>
+        <Button size="small" disableDebounce disabled={busy||!history.nextCursor} onClick={()=>void load(page+1,history.nextCursor)}>下一页</Button>
+        <span className="agent-run-meta">新增记录请刷新；删除可能改变分页。</span>
+      </div>}
       <p className="agent-run-meta">历史仅用于发现 ID，不代表完整账单；选择后点击查询。</p>
     </>}
   </section>;

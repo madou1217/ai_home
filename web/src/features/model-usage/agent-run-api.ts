@@ -223,13 +223,15 @@ export interface RunHistoryResult {
   skipped: number;
   scanTruncated: boolean;
   resultTruncated: boolean;
+  nextCursor?: string;
+  order?: 'first_association_desc';
 }
-export async function readRunHistory(source: HistorySource, target: WebUiTransportTarget, signal: AbortSignal): Promise<RunHistoryResult> {
+export async function readRunHistory(source: HistorySource, target: WebUiTransportTarget, signal: AbortSignal, cursor?: string): Promise<RunHistoryResult> {
   const valid = () => target.targetOrigin && isTransportTargetStillValid(target) &&
     sameRunServer(target, resolveActiveTransportTarget());
   if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
   const response = await fetchAuthorizedWebUiResource(
-    '/v0/webui/management/usage/run-history?' + new URLSearchParams({source}),
+    '/v0/webui/management/usage/run-history?' + new URLSearchParams(cursor ? {source,cursor} : {source}),
     {method:'GET',cache:'no-store',signal},target
   );
   if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
@@ -257,5 +259,12 @@ export async function readRunHistory(source: HistorySource, target: WebUiTranspo
         typeof r.account_ref !== 'string' || !/^acct_[0-9a-f]{20}$/.test(r.account_ref)) throw invalid();
     return {id:r.run_id,at,provider:r.provider as NativeProvider,account:r.account_ref};
   });
-  return {entries,examined,skipped,scanTruncated:h.scan_truncated,resultTruncated:h.result_truncated};
+  if (h.order !== undefined && (source !== 'gateway' || h.order !== 'first_association_desc')) throw invalid();
+  if (h.next_cursor !== undefined && (h.order !== 'first_association_desc' || typeof h.next_cursor !== 'string' ||
+    !/^[1-9][0-9]{0,18}$/.test(h.next_cursor) || !h.result_truncated || h.scan_truncated || examined !== 30 ||
+    (cursor !== undefined && (h.next_cursor.length > cursor.length || (h.next_cursor.length === cursor.length && h.next_cursor >= cursor))))) throw invalid();
+  if (h.order === 'first_association_desc' && (h.scan_truncated || examined > 30 ||
+    h.result_truncated !== (h.next_cursor !== undefined))) throw invalid();
+  return {entries,examined,skipped,scanTruncated:h.scan_truncated,resultTruncated:h.result_truncated,
+    order:h.order as RunHistoryResult['order'],nextCursor:h.next_cursor as string|undefined};
 }

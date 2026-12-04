@@ -60,6 +60,9 @@ func ensureConnectionSchema(ctx context.Context, connection *sql.Conn) (resultEr
 	if _, err := connection.ExecContext(ctx, SchemaIndexesAndTriggersSQL); err != nil {
 		return fmt.Errorf("确保账号数据库索引与触发器失败: %w", err)
 	}
+	if err := ensureRunHistory(ctx, connection); err != nil {
+		return err
+	}
 	if err := ensureUsageLedgerDaily(ctx, connection); err != nil {
 		return err
 	}

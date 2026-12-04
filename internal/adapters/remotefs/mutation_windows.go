@@ -49,7 +49,7 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 	if err := journal.ValidatePrivateDirectory(stateDir); err != nil {
 		return nil, err
 	}
-	root, err := openWinRoot(rootPath)
+	root, err := openWinRootForMutation(rootPath)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 			_ = m.Close()
 		}
 	}()
-	state, err := openWinRoot(stateDir)
+	state, err := openWinRootForMutation(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func newMutator(ctx context.Context, rootPath, stateDir, workspaceID string, rev
 	if err = journal.ValidatePrivateDirectory(q); err != nil {
 		return nil, err
 	}
-	m.quarantine, err = openWinRoot(q)
+	m.quarantine, err = openWinRootForMutation(q)
 	if err != nil {
 		return nil, err
 	}

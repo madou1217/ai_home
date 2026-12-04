@@ -28,6 +28,7 @@ type leasedClient struct {
 	connectorID      string
 	mu               sync.Mutex
 	lease, requestID string
+	revalidate       bool
 	terminalErr      error
 	cancel           context.CancelFunc
 	lifetime         context.Context
@@ -52,7 +53,7 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		l.mu.Unlock()
 		return "", err
 	}
-	if l.lease != "" {
+	if l.lease != "" && !l.revalidate {
 		id := l.lease
 		l.mu.Unlock()
 		return id, nil
@@ -73,7 +74,9 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		// subsequent attempt needs a new UUID, not a replay of the old one.
 		// On ambiguous transport errors retain the original UUID.
 		if code == p.CodeMountLeaseExpired {
+			l.lease = ""
 			l.requestID = ""
+			l.revalidate = false
 		}
 		if code == p.CodeStaleHandle || p.IsPermanent(code) {
 			l.terminalErr = err
@@ -114,6 +117,7 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		return "", err
 	}
 	l.lease = result.Lease
+	l.revalidate = false
 	l.lookupBatch = result.LookupBatch
 	l.conditionalRead = result.ConditionalRead
 	id := l.lease
@@ -123,16 +127,37 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 func (l *leasedClient) forget(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.lease == id {
-		l.lease = ""
-		l.requestID = ""
-		l.lookupBatch = false
-		l.conditionalRead = false
-		if l.cache != nil {
-			l.cache.clear()
-		}
+	if l.lease != id {
+		return
+	}
+	l.lease = ""
+	l.requestID = ""
+	l.revalidate = false
+	l.lookupBatch = false
+	l.conditionalRead = false
+	if l.cache != nil {
+		l.cache.clear()
 	}
 }
+
+// revalidateLease preserves both the last acknowledged lease and the
+// idempotent admission request. A transient outage may leave that lease
+// alive. Re-admit before the next RPC, but retain its ID so shutdown can
+// request confirmed retirement even if re-admission never succeeds.
+func (l *leasedClient) revalidateLease(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.lease != id {
+		return
+	}
+	l.revalidate = true
+	l.lookupBatch = false
+	l.conditionalRead = false
+	if l.cache != nil {
+		l.cache.clear()
+	}
+}
+
 func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out any, write bool) error {
 	// FUSE request contexts can outlive the managed mount. Cancel outstanding
 	// data RPCs before retiring the lease; control-plane close uses its own
@@ -157,8 +182,8 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 	if err = json.Unmarshal(raw, &payload); err != nil || payload == nil {
 		return errors.New("mount payload must be object")
 	}
-	// Bound only recovery waiting. Normal calls retain their original
-	// request budget; never turn a transport timeout into a replay.
+	// Bound recovery waiting. After an ambiguous transport failure, only
+	// operations with an explicit read-only/idempotent contract are replayed.
 	var retryDeadline time.Time
 	delay := 200 * time.Millisecond
 	wait := func() bool {
@@ -211,16 +236,27 @@ func (l *leasedClient) call(ctx context.Context, workspace, op string, in, out a
 		} else {
 			err = l.client.MountRead(ctx, workspace, op, payload, out)
 		}
+		retry := false
 		switch p.ErrorCode(err) {
 		case p.CodeMountLeaseExpired:
 			l.forget(id)
+			retry = true
 		case p.CodeMountNotDispatched:
-			// A live session may reappear after Hub restart. Preserve
-			// the old lease until the authority explicitly rejects it.
+			// The Hub guarantees this request never reached the connector.
+			// Reusing the same lease and operation is therefore safe.
+			retry = true
+		case p.CodeWorkspaceOffline, p.CodeConnectorDisconnected, p.CodeRequestTimeout:
+			if retryableMountReadOperation(op) {
+				// These errors may follow a lost response. Only replay operations
+				// whose contract is read-only; mutation/open/release operations
+				// retain their existing ambiguous-outcome handling.
+				l.revalidateLease(id)
+				retry = true
+			}
 		default:
 			return err
 		}
-		if !wait() {
+		if !retry || !wait() {
 			return err
 		}
 	}
@@ -571,6 +607,19 @@ func (l *leasedClient) acquireRecovering(ctx context.Context) (string, error) {
 		case <-timer.C:
 		}
 		delay = min(2*delay, time.Second)
+	}
+}
+
+func retryableMountReadOperation(op string) bool {
+	switch op {
+	case p.OperationMountLookup, p.OperationMountList, p.OperationMountReadlink,
+		p.OperationMountRead, p.OperationMountFstat, p.OperationMountReadConditional,
+		p.OperationMountLookupBatch, p.OperationMountWatch,
+		p.OperationMountWriteRead, p.OperationMountWriteStat,
+		p.OperationMountWriteStatus, p.OperationMountMutationOutcome:
+		return true
+	default:
+		return false
 	}
 }
 

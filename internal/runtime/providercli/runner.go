@@ -427,6 +427,9 @@ func (runner *Runner) runProviderProcess(
 			environment = applyEnvironment(environment, patch)
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(providerID), "codex") {
+		environment = ensureCodexLoopbackProxyBypass(environment)
+	}
 	environment = runner.nativeRunEnvironment(environment)
 	if strings.EqualFold(strings.TrimSpace(providerID), "claude") {
 		runner.applyClaudePreflight()

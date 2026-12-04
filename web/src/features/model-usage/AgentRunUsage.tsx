@@ -3,7 +3,8 @@ import { Input, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, sameRunServer, type AgentRunUsageRow, type NativeSessionRow } from './agent-run-api';
+import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type NativeSessionRow, type NativeRun } from './agent-run-api';
+import NativeRunDetails from './NativeRunDetails';
 import './agent-run-usage.css';
 
 const fmt = (n: number) => n.toLocaleString('zh-CN');
@@ -49,7 +50,8 @@ function NativeDetails({ row }: { row: NativeSessionRow }) {
 
 export default function AgentRunUsage() {
   const [id, setId] = useState('');
-  const [mode, setMode] = useState<'gateway' | 'codex' | 'claude'>('gateway');
+  const [mode, setMode] = useState<'gateway' | 'native-run' | 'codex' | 'claude'>('gateway');
+  const [nativeRun, setNativeRun] = useState<{id: string; run: NativeRun | null} | null>(null);
   const [nativeRows, setNativeRows] = useState<NativeSessionRow[] | null>(null);
   const [result, setResult] = useState<{ id: string; rows: AgentRunUsageRow[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +62,7 @@ export default function AgentRunUsage() {
   const clear = () => {
     active.current?.abort();
     active.current = null;
-    setResult(null); setNativeRows(null); setError(''); setBusy(false);
+    setResult(null); setNativeRun(null); setNativeRows(null); setError(''); setBusy(false);
   };
 
   useEffect(() => {
@@ -86,11 +88,12 @@ export default function AgentRunUsage() {
     };
   }, []);
 
+  const isRun = mode === 'gateway' || mode === 'native-run';
   const query = async () => {
     const runId = id.trim();
     clear();
-    if (!(mode === 'gateway' ? AGENT_RUN_PATTERN : NATIVE_SESSION_PATTERN).test(runId)) {
-      setError(mode === 'gateway' ? '请输入完整的 ar_ + 32 位小写十六进制 Run ID。' : '请输入完整原生 Session ID（UUID）。');
+    if (!(isRun ? AGENT_RUN_PATTERN : NATIVE_SESSION_PATTERN).test(runId)) {
+      setError(isRun ? '请输入完整的 ar_ + 32 位小写十六进制 Run ID。' : '请输入完整原生 Session ID（UUID）。');
       return;
     }
     const controller = new AbortController();
@@ -104,6 +107,9 @@ export default function AgentRunUsage() {
       if (mode === 'gateway') {
         const rows = await readAgentRun(runId, bound, controller.signal);
         if (current()) setResult({ id: runId, rows });
+      } else if (mode === 'native-run') {
+        const run = await readNativeRun(runId, bound, controller.signal);
+        if (current()) setNativeRun({ id:runId, run });
       } else {
         const rows = await readNativeSession(mode, runId, bound, controller.signal);
         if (current()) setNativeRows(rows);
@@ -117,25 +123,28 @@ export default function AgentRunUsage() {
 
   return (
     <div className="agent-run-usage">
-      <Segmented block value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
+      <Segmented block value={mode} options={[{label:'Gateway Run',value:'gateway'},{label:'Native Run',value:'native-run'},{label:'Codex 会话',value:'codex'},{label:'Claude 会话',value:'claude'}]}
         onChange={value => { clear(); setId(''); setMode(value as typeof mode); }} />
-      <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>
+      <p className="agent-run-meta">{mode === 'gateway' ? '复制网关 CLI 启动时显示的 Run ID，查看该次进程启动的已入账用量。' : mode === 'native-run' ? '复制原生 CLI 启动时显示的 Native Run ID，查看该次启动的会话关联及已匹配用量。' : '输入原生 Session ID（UUID），查看该会话已扫描的用量记录，可能包含多次启动或网关镜像。'} 不受上方日期或模型筛选影响。</p>
       <form className="agent-run-form" onSubmit={e => { e.preventDefault(); void query(); }}>
-        <Input aria-label={mode === 'gateway' ? 'Agent Run ID' : 'Native Session ID'} placeholder={mode === 'gateway' ? 'ar_0123456789abcdef0123456789abcdef' : '01234567-89ab-4cde-8fab-0123456789ab'}
+        <Input aria-label={mode === 'native-run' ? 'Native Run ID' : isRun ? 'Agent Run ID' : 'Native Session ID'} placeholder={isRun ? 'ar_0123456789abcdef0123456789abcdef' : '01234567-89ab-4cde-8fab-0123456789ab'}
           value={id} maxLength={128} allowClear autoComplete="off" spellCheck={false}
           onChange={e => { clear(); setId(e.target.value); }} />
         <Button htmlType="submit" type="primary" icon={<SearchOutlined />} loading={busy} disableDebounce disabled={!id.trim()}>查询</Button>
       </form>
       <div role="status" aria-live="polite" className="agent-run-meta" aria-atomic="true">
-        {busy ? '正在查询当前 Server…' : result ? '已查询：' + result.id : nativeRows ? '已查询：' + id.trim() : ''}
+        {busy ? '正在查询当前 Server…' : result ? '已查询：' + result.id : nativeRun ? '已查询：' + nativeRun.id : nativeRows ? '已查询：' + id.trim() : ''}
       </div>
       {error && <div className="agent-run-error" role="alert">{error}</div>}
       {result && result.rows.length === 0 && <p className="agent-run-meta">未找到已入账记录。请核对 ID、当前 Server 和 CLI / Server 版本；未入账不等于零消耗。</p>}
       {result && result.rows.length > 1 && <p className="agent-run-meta">同一 ID 有 {result.rows.length} 个客户端归属，分别展示，不混合累计。</p>}
       {result?.rows.map(row => <RunDetails key={row.clientScope} row={row} multiple={result.rows.length > 1} />)}
+      {nativeRun && !nativeRun.run && <p className="agent-run-meta">未找到启动记录。请核对 Native Run ID、当前 Server 及 CLI 版本；未找到不等于零消耗。</p>}
+      {nativeRun?.run && <NativeRunDetails run={nativeRun.run} renderModel={row => <NativeDetails key={row.model} row={row} />}
+        onSession={session => { clear(); setMode(nativeRun.run!.provider); setId(session); }} />}
       {nativeRows?.length === 0 && <p className="agent-run-meta">未找到已扫描记录。请核对 Session ID、当前 Server，并按需使用本页扫描功能。</p>}
       {nativeRows?.map(row => <NativeDetails key={row.model} row={row} />)}
-      <p className="agent-run-meta">{mode === 'gateway' ? '仅统计成功入账的模型用量，不代表所有请求、工具次数或实际账单。' : '原生观测不等于唯一请求或进程 Run，可能与 Gateway 记录重叠，不可相加。账号归属仅展示扫描器已有结果。'} 缓存、推理为子集，不重复相加。</p>
+      <p className="agent-run-meta">{mode === 'gateway' ? '仅统计成功入账的模型用量，不代表所有请求、工具次数或实际账单。' : mode === 'native-run' ? '仅展示有证据的部分原生用量；不保证完整归因，不代表账单，不与 Gateway Run 相加。' : '原生观测不等于唯一请求或进程 Run，可能与 Gateway 记录重叠，不可相加。账号归属仅展示扫描器已有结果。'} 缓存、推理为子集，不重复相加。</p>
     </div>
   );
 }

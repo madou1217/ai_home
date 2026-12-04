@@ -132,7 +132,13 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 - `conflicted_turns`：多个 Run 声明同一轮；`ambiguous_turns`：转写来源重复或账号归属冲突。两类均排除。
 - `models`：已匹配观测的分模型 Token，不代表完整账单，不与 Gateway Run 直接相加。
 
-Claude 目前只返回启动关联；Native Run 的 WebUI 查询入口仍待接入。
+打开「模型用量 → Agent Run → Native Run」，输入启动时显示的 Run ID，点击查询。展开关联会话，点击「查看会话」会切换到对应 Codex / Claude 会话并填入 Session ID；再次点击查询可查看整个会话用量。
+
+![Native Run 实际桌面界面](../assets/attachment-native-run-desktop.png)
+
+[移动端实际详情](../assets/attachment-native-run-mobile.png)
+
+Claude 目前只展示启动关联，不显示推测用量。Codex 只显示有证据的 Turn 观测，不能将整个会话的累计用量或 Gateway 账本直接相加。
 
 ## 粘贴失败怎么办？
 

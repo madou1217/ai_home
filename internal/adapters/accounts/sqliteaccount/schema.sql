@@ -247,6 +247,18 @@ CREATE TABLE IF NOT EXISTS usage_agent_runs (
   FOREIGN KEY (usage_id) REFERENCES usage_ledger(usage_id) ON DELETE CASCADE
 ) STRICT;
 
+-- Independent, identity-only canonical gateway tool observations.
+CREATE TABLE IF NOT EXISTS gateway_agent_tool_events (
+ run_id TEXT NOT NULL CHECK (length(run_id)=35 AND substr(run_id,1,3)='ar_' AND substr(run_id,4) NOT GLOB '*[^0-9a-f]*'),
+ client_scope TEXT NOT NULL CHECK (length(client_scope)=64 AND client_scope NOT GLOB '*[^0-9a-f]*'),
+ protocol TEXT NOT NULL CHECK (protocol IN ('openai.responses','anthropic.messages','openai.chat_completions')),
+ call_digest TEXT NOT NULL CHECK (length(call_digest)=64 AND call_digest NOT GLOB '*[^0-9a-f]*'),
+ identity_digest TEXT NOT NULL CHECK (length(identity_digest)=64 AND identity_digest NOT GLOB '*[^0-9a-f]*'),
+ phases INTEGER NOT NULL CHECK (phases IN (1,3,5,7)),
+ identity_conflict INTEGER NOT NULL CHECK (identity_conflict IN (0,1)),
+ PRIMARY KEY(run_id,client_scope,protocol,call_digest)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS account_tombstones (
   tombstone_key TEXT NOT NULL PRIMARY KEY
     CHECK (length(tombstone_key) BETWEEN 1 AND 256),

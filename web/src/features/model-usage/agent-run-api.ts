@@ -55,6 +55,33 @@ function parse(value: unknown, id: string): AgentRunUsageRow[] {
   });
 }
 
+export interface GatewayToolObservation {
+  clientScope: string;
+  observed: number;
+  awaitingResult: number;
+  returned: number;
+  reportedFailure: number;
+  conflicted: number;
+}
+export interface AgentRunResult {
+  rows: AgentRunUsageRow[];
+  tools: GatewayToolObservation[] | null;
+}
+function parseGatewayTools(body: Record<string, unknown>): GatewayToolObservation[] | null {
+  if (body.tool_observations === undefined && body.tool_scope === undefined) return null;
+  if (body.tool_scope !== 'canonical_gateway_tool_evidence' || !Array.isArray(body.tool_observations) || body.tool_observations.length > 100) throw invalid();
+  const scopes = new Set<string>();
+  return body.tool_observations.map(value => {
+    const t = object(value);
+    if (typeof t.client_scope !== 'string' || !/^[0-9a-f]{64}$/.test(t.client_scope) || scopes.has(t.client_scope)) throw invalid();
+    scopes.add(t.client_scope);
+    const row = {clientScope:t.client_scope, observed:count(t.observed), awaitingResult:count(t.awaiting_result), returned:count(t.returned), reportedFailure:count(t.reported_failure), conflicted:count(t.conflicted)};
+    const sum = row.awaitingResult + row.returned + row.reportedFailure + row.conflicted;
+    if (!row.observed || !Number.isSafeInteger(sum) || sum !== row.observed) throw invalid();
+    return row;
+  });
+}
+
 export function sameRunServer(a: WebUiTransportTarget, b: WebUiTransportTarget) {
   return a.scopeKey === b.scopeKey && a.targetOrigin === b.targetOrigin && a.serverId === b.serverId;
 }
@@ -70,9 +97,11 @@ export async function readAgentRun(id: string, target: WebUiTransportTarget, sig
   if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
   if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持 Agent Run 查询，请升级。');
   if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '），请重试。');
-  const rows = parse(await response.json(), id);
+  const body = object(await response.json());
+  const rows = parse(body, id);
+  const tools = parseGatewayTools(body);
   if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
-  return rows;
+  return { rows, tools };
 }
 
 export type NativeProvider = 'codex' | 'claude';

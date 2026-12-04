@@ -14,6 +14,10 @@ const AgentRunsPath = "/v1/management/usage/agent-runs"
 type AgentRunsSource interface {
 	QueryAgentRunUsage(context.Context, string) ([]usageledger.AgentRunStats, error)
 }
+type GatewayToolSource interface {
+	QueryGatewayToolUsage(context.Context, string) ([]usageledger.GatewayToolUsage, error)
+}
+
 type AgentRunsHandler struct {
 	authorizer Authorizer
 	source     AgentRunsSource
@@ -49,5 +53,15 @@ func (h *AgentRunsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]any{"error": "agent_usage_unavailable"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "runs": rows, "scope": "recorded_successful_usage_facts"})
+	body := map[string]any{"ok": true, "runs": rows, "scope": "recorded_successful_usage_facts"}
+	if source, ok := h.source.(GatewayToolSource); ok {
+		tools, err := source.QueryGatewayToolUsage(ctx, ids[0])
+		if err != nil {
+			writeJSON(w, 503, map[string]any{"error": "agent_tool_usage_unavailable"})
+			return
+		}
+		body["tool_observations"] = tools
+		body["tool_scope"] = "canonical_gateway_tool_evidence"
+	}
+	writeJSON(w, 200, body)
 }

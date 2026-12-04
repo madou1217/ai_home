@@ -30,7 +30,7 @@ type RunStorage struct {
 }
 
 func InspectRunStorage(ctx context.Context, home string, days int, now time.Time) (RunStorage, error) {
-	out := RunStorage{ObservedAt: now.UnixMilli(), Days: days, Cutoff: now.AddDate(0, 0, -days).UnixMilli(), Retention: "preserve_evidence", Counts: make([]StorageCount, 0, 8)}
+	out := RunStorage{ObservedAt: now.UnixMilli(), Days: days, Cutoff: now.AddDate(0, 0, -days).UnixMilli(), Retention: "preserve_evidence", Counts: make([]StorageCount, 0, 9)}
 	path, err := appstate.DatabasePath(home)
 	if err != nil {
 		return out, err
@@ -46,7 +46,7 @@ func InspectRunStorage(ctx context.Context, home string, days int, now time.Time
 	}
 	defer tx.Rollback()
 	// Table names are a fixed internal allowlist. No user SQL.
-	for _, kind := range []string{"usage_ledger", "usage_agent_runs", "usage_run_history", "model_usage_records", "native_agent_turn_claims", "model_usage_native_turn_evidence", "native_claude_message_evidence", "native_agent_tool_events"} {
+	for _, kind := range []string{"usage_ledger", "usage_agent_runs", "gateway_agent_tool_events", "usage_run_history", "model_usage_records", "native_agent_turn_claims", "model_usage_native_turn_evidence", "native_claude_message_evidence", "native_agent_tool_events"} {
 		var row StorageCount
 		row.Kind = kind
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM "+kind+" LIMIT ?)", runStorageRowLimit+1).Scan(&row.Rows); err != nil {

@@ -3,7 +3,7 @@ import { Input, Segmented } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
 import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
-import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type NativeSessionRow, type NativeRun } from './agent-run-api';
+import { AGENT_RUN_PATTERN, NATIVE_SESSION_PATTERN, readAgentRun, readNativeSession, readNativeRun, sameRunServer, type AgentRunUsageRow, type AgentRunResult, type NativeSessionRow, type NativeRun } from './agent-run-api';
 import NativeRunDetails from './NativeRunDetails';
 import RunHistory from './RunHistory';
 import RunStorage from './RunStorage';
@@ -55,7 +55,7 @@ export default function AgentRunUsage() {
   const [mode, setMode] = useState<'gateway' | 'native-run' | 'codex' | 'claude'>('gateway');
   const [nativeRun, setNativeRun] = useState<{id: string; run: NativeRun | null} | null>(null);
   const [nativeRows, setNativeRows] = useState<NativeSessionRow[] | null>(null);
-  const [result, setResult] = useState<{ id: string; rows: AgentRunUsageRow[] } | null>(null);
+  const [result, setResult] = useState<({ id: string } & AgentRunResult) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const active = useRef<AbortController | null>(null);
@@ -107,8 +107,8 @@ export default function AgentRunUsage() {
       sameRunServer(bound, resolveActiveTransportTarget());
     try {
       if (mode === 'gateway') {
-        const rows = await readAgentRun(runId, bound, controller.signal);
-        if (current()) setResult({ id: runId, rows });
+        const data = await readAgentRun(runId, bound, controller.signal);
+        if (current()) setResult({ id: runId, ...data });
       } else if (mode === 'native-run') {
         const run = await readNativeRun(runId, bound, controller.signal);
         if (current()) setNativeRun({ id:runId, run });
@@ -144,6 +144,16 @@ export default function AgentRunUsage() {
       {result && result.rows.length === 0 && <p className="agent-run-meta">未找到已入账记录。请核对 ID、当前 Server 和 CLI / Server 版本；未入账不等于零消耗。</p>}
       {result && result.rows.length > 1 && <p className="agent-run-meta">同一 ID 有 {result.rows.length} 个客户端归属，分别展示，不混合累计。</p>}
       {result?.rows.map(row => <RunDetails key={row.clientScope} row={row} multiple={result.rows.length > 1} />)}
+      {result && <section className="agent-run-result" aria-label="Gateway 工具调用观测">
+        <strong className="agent-run-meta">Gateway 工具调用观测</strong>
+        <p className="agent-run-meta">仅统计 Canonical Responses、Chat Completions、Messages 观测到的完整模型工具调用及匹配的客户端结果。未观测不等于未执行；客户端报错不是网关独立验证的失败。原生透传、Gemini 暂不覆盖，不计入 Token 账本。</p>
+        {result.tools === null ? <p className="agent-run-meta">当前 Server 版本未提供工具观测。</p> : result.tools.length === 0 ? <p className="agent-run-meta">暂无匹配的工具观测。</p> : result.tools.map(row => <section key={row.clientScope} className="agent-run-result">
+          <div className="agent-run-meta">客户端归属 <code title={row.clientScope}>{row.clientScope.slice(0,12)}</code></div>
+          <dl className="agent-run-metrics">
+            {([['已观测调用',row.observed],['未观测结果',row.awaitingResult],['客户端返回',row.returned],['客户端报错',row.reportedFailure],['冲突',row.conflicted]] as const).map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{fmt(value)}</dd></div>)}
+          </dl>
+        </section>)}
+      </section>}
       {nativeRun && !nativeRun.run && <p className="agent-run-meta">未找到启动记录。请核对 Native Run ID、当前 Server 及 CLI 版本；未找到不等于零消耗。</p>}
       {nativeRun?.run && <NativeRunDetails run={nativeRun.run} renderModel={row => <NativeDetails key={row.model} row={row} />}
         onSession={session => { clear(); setMode(nativeRun.run!.provider); setId(session); }} />}

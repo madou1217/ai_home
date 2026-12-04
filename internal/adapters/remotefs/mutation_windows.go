@@ -374,7 +374,7 @@ func flushWinDir(dir *os.File) error {
 	// ReOpenFile reopens the pinned directory object, not a path. The explicit
 	// FlushFileBuffers call is the durability barrier; only the directory flag
 	// is needed on this new handle. Never downgrade a failed flush to success.
-	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winShareAll), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS))
+	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winSharePinned), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS))
 	if windows.Handle(h) == windows.InvalidHandle {
 		return fmt.Errorf("reopen NTFS directory for flush: %w", e)
 	}

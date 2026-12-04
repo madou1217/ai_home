@@ -24,8 +24,8 @@ const (
 )
 
 func gatewayToolProtocol(p inference.ClientProtocolID) bool {
-	// Gemini may synthesize call IDs, so it cannot yet supply exact correlation.
-	return p == inference.ClientProtocolOpenAIResponses || p == inference.ClientProtocolAnthropicMessages || p == inference.ClientProtocolOpenAIChatCompletions
+	// Gemini results must be sourced from explicit wire IDs, never name fallback.
+	return p == inference.ClientProtocolOpenAIResponses || p == inference.ClientProtocolAnthropicMessages || p == inference.ClientProtocolOpenAIChatCompletions || p == inference.ClientProtocolGeminiGenerateContent
 }
 
 func toolDigest(domain, value string) string {
@@ -38,7 +38,7 @@ func NewGatewayToolEvent(run AgentRun, p inference.ClientProtocolID, callID stri
 		return GatewayToolEvent{}, false
 	}
 	e := GatewayToolEvent{Run: run, Protocol: p, CallDigest: toolDigest("aih-gateway-tool-call:v1", callID), Phase: phase}
-	if phase == GatewayToolIssued {
+	if phase == GatewayToolIssued || (p == inference.ClientProtocolGeminiGenerateContent && phase == GatewayToolReturned) {
 		if !identity.IsValid() {
 			return GatewayToolEvent{}, false
 		}
@@ -55,8 +55,13 @@ func (e GatewayToolEvent) IsValid() bool {
 	switch e.Phase {
 	case GatewayToolIssued:
 		return agentScopePattern.MatchString(e.IdentityDigest)
-	case GatewayToolReturned, GatewayToolReportedFailure:
+	case GatewayToolReturned:
+		if e.Protocol == inference.ClientProtocolGeminiGenerateContent {
+			return agentScopePattern.MatchString(e.IdentityDigest)
+		}
 		return e.IdentityDigest == ""
+	case GatewayToolReportedFailure:
+		return e.Protocol != inference.ClientProtocolGeminiGenerateContent && e.IdentityDigest == ""
 	default:
 		return false
 	}

@@ -66,9 +66,10 @@ var requiredTableColumns = map[string][]string{
 		"cache_write_input_tokens", "reasoning_tokens", "total_tokens",
 		"source_key", "quota_bucket",
 	},
-	"usage_agent_runs":          {"usage_id", "run_id", "client_scope"},
-	"gateway_agent_tool_events": {"run_id", "client_scope", "protocol", "call_digest", "identity_digest", "phases", "identity_conflict"},
-	"usage_run_history":         {"run_id", "first_usage_id"},
+	"usage_agent_runs":           {"usage_id", "run_id", "client_scope"},
+	"gateway_agent_tool_events":  {"run_id", "client_scope", "protocol", "call_digest", "identity_digest", "phases", "identity_conflict"},
+	"gateway_gemini_tool_events": {"run_id", "client_scope", "protocol", "call_digest", "identity_digest", "phases", "identity_conflict"},
+	"usage_run_history":          {"run_id", "first_usage_id"},
 	"usage_ledger_daily": {
 		"day_ms", "account_ref", "provider_id", "model_id", "quota_bucket",
 		"calls", "input_tokens", "output_tokens", "cached_input_tokens",

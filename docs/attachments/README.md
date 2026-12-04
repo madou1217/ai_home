@@ -255,3 +255,9 @@ aih usage history-prune --apply <generation> --confirm <token> --json
 本机 AGY 已由用户确认可用；AGY、Codex、Claude Code、Gemini、OpenCode 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
 
 [技术原理、开发流程与验收记录](../architecture/attachment-runtime.md)
+
+## Codex 44 原生工具与 Hook 验收（2026-12-04）
+
+真实账号 44 使用 Codex CLI 0.173.0、gpt-6.1-terra、max 完成过一次只读 pwd 工具调用与返回；该次诊断明确关闭 Hook，仅证明模型工具循环，不证明 Hook 归因。宿主 ~/.codex/hooks.json 已通过托管安装器补齐 PreToolUse / PostToolUse，并将 Interrupt 超时从 10 秒修正为 Codex 上限 3 秒；7 个托管事件逐项核验均只有一个入口。所有入口均调用本机 aih-server __provider-hook。
+
+Codex 交互界面随后显示 7 个 Hook 的原生信任审查提示，说明受信任 Hook 可在沙箱外运行。未替用户选择“Trust all and continue”，也未使用 Hook trust bypass。请在 Codex 44 的正常交互界面审查并明确批准后，才能验收真实 Hook 投递与 Run 归因。responses_websockets 与 responses_websockets_v2 的本次调用级启用尝试均未得到 HTTP 101 或工具调用证据；WebSocket 验收仍未通过，不能以普通工具调用代替。

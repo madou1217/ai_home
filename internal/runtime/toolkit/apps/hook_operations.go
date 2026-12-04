@@ -79,7 +79,7 @@ func installSingleProviderHook(ctx context.Context, cat *providers.Catalog, prov
 			}
 			hook["enabled"] = true
 			for _, event := range profile.events {
-				handler := map[string]any{"type": "command", "command": resolveSenderCommand(profile, event, opts), "timeout": configuredHookTimeout(profile, opts)}
+				handler := map[string]any{"type": "command", "command": resolveSenderCommand(profile, event, opts), "timeout": configuredHookTimeout(profile, event, opts)}
 				if event == "PreToolUse" || event == "PostToolUse" {
 					hook[event] = []any{map[string]any{"matcher": "*", "hooks": []any{handler}}}
 				} else {
@@ -91,7 +91,7 @@ func installSingleProviderHook(ctx context.Context, cat *providers.Catalog, prov
 			hooks, _ := next["hooks"].(map[string]any)
 			cleaned, _ := removeManagedHandlersFromHooksMap(hooks, provider)
 			for _, event := range profile.events {
-				handler := map[string]any{"type": "command", "command": resolveSenderCommand(profile, event, opts), "timeout": configuredHookTimeout(profile, opts)}
+				handler := map[string]any{"type": "command", "command": resolveSenderCommand(profile, event, opts), "timeout": configuredHookTimeout(profile, event, opts)}
 				group := map[string]any{"hooks": []any{handler}}
 				if matcher := profile.eventMatchers[event]; matcher != "" {
 					group["matcher"] = matcher
@@ -264,7 +264,14 @@ func updateHookFile(target string, dry bool, transform func(configsnapshot.Snaps
 	return next != nil && !bytes.Equal(next, before.Content), nil
 }
 
-func configuredHookTimeout(profile resolvedHookProfile, opts Options) int {
+func configuredHookTimeout(profile resolvedHookProfile, event string, opts Options) int {
+	if profile.provider == "codex" && event == "Interrupt" {
+		timeout := opts.HookTimeoutSeconds
+		if timeout <= 0 {
+			timeout = codexInterruptHookTimeoutSeconds
+		}
+		return min(codexInterruptHookTimeoutSeconds, max(1, timeout))
+	}
 	if profile.timeoutUnit == providers.HookTimeoutMilliseconds {
 		if opts.HookTimeoutMilliseconds > 0 {
 			return max(100, opts.HookTimeoutMilliseconds)
@@ -275,5 +282,5 @@ func configuredHookTimeout(profile resolvedHookProfile, opts Options) int {
 	} else if opts.HookTimeoutSeconds > 0 {
 		return max(1, opts.HookTimeoutSeconds)
 	}
-	return hookHandlerTimeout(profile)
+	return hookHandlerTimeout(profile, event)
 }

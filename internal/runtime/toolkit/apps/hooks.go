@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	managedHookMarker         = providersessionhook.Marker
-	agyManagedHookName        = "aih-session-sync"
-	openCodePluginMarker      = "aih-session-hook"
-	defaultHookTimeoutSeconds = 10
-	codexSwitchVersion        = "0.114.0"
+	managedHookMarker                = providersessionhook.Marker
+	agyManagedHookName               = "aih-session-sync"
+	openCodePluginMarker             = "aih-session-hook"
+	defaultHookTimeoutSeconds        = 10
+	codexInterruptHookTimeoutSeconds = 3
+	codexSwitchVersion               = "0.114.0"
 )
 
 var (
@@ -385,7 +386,6 @@ func resolveDefaultServerRootURL(ctx context.Context, opts Options) string {
 	return serverconfig.BaseURL(serverconfig.NormalizeLoopbackHost(strings.Trim(host, "[]")), port, "")
 }
 
-
 func resolveRepoFile(opts Options, relParts ...string) string {
 	rel := filepath.Join(relParts...)
 	var searchRoots []string
@@ -424,7 +424,10 @@ func resolveSenderCommand(profile resolvedHookProfile, event string, opts Option
 	})
 }
 
-func hookHandlerTimeout(profile resolvedHookProfile) int {
+func hookHandlerTimeout(profile resolvedHookProfile, event string) int {
+	if profile.provider == "codex" && event == "Interrupt" {
+		return codexInterruptHookTimeoutSeconds
+	}
 	if profile.timeoutUnit == providers.HookTimeoutMilliseconds {
 		return defaultHookTimeoutSeconds * 1000
 	}

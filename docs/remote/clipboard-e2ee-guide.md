@@ -734,3 +734,16 @@ aih network clipboard-e2ee history-rollover-capacity TRUSTED_CURRENT_SHA256 /abs
 查看 `principalQuotaBlockedCandidates`：按处置、交换、确认、收件、发件的顺序，表示本批分类后仍匹配筛选条件、且所属主体已无归档额度的记录数（处置仅年龄/游标筛选，不保证已过期）。它不是允许删除的记录数，也不是全部待迁出记录数。若 changed=false 且该字段非零，说明还有单主体额度阻塞，勿执行正式轮换。若 changed=true，可以批准候选继续迁出其他主体。旧记录、受阻本地记录及防重放检查全部保留。
 
 注意：16 MiB、65536累计行、目录登记、身份镜像及见证等全局限制不变；全局满额仍可能拒绝整批，不能用拆分主体绕过。单主体持续满额需新权威存储方案，不删除历史、不改身份来清额度。
+
+### 33. 分段历史候选（离线复制与校验）
+
+停止 owner，保留原独立见证和已登记归档。准备一个新的、独立私有目录：
+
+```bash
+aih network clipboard-e2ee history-segment-stage /absolute/archive /absolute/segments REVISION
+aih network clipboard-e2ee history-segment-verify /absolute/segments REVISION
+```
+
+每个 part 文件最多2 MiB、8192行（含首段归档头）；manifest 列出固定顺序、长度、行数和 SHA256。验证必须依靠独立见证的原始 catalog 记录，重新串联所有分段、核对完整原归档摘要及生产解析规则。仅分段摘要自洽不算通过。验证不需要原 JSONL 文件，但仍需可信见证及完整分段。目标文件不得已存在，失败可能残留未登记候选，使用新的私有目录，不盲目覆盖。
+
+**这是历史复制格式，不是新运行期权威。** 不改变原绑定、见证、目录登记或数据库，不解除任何原容量限制；不要删除原归档、切换运行配置或使用分段启动。长期扩容还需分段目录承诺、全局查重与查询、精确绑定切换和异常恢复。旧格式的1 GiB、各类行数、主体限制及解析器内存限制仍存在；分段字节缓冲有界，不是全程 RSS 配额。

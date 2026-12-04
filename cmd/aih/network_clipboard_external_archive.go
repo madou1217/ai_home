@@ -11,12 +11,12 @@ import (
 )
 
 func runClipboardExternalArchive(ctx context.Context, args []string, r commandRuntime) error {
-	expected := map[string]int{"metadata-export": 2, "metadata-archive-list": 1, "metadata-archive-verify": 3, "metadata-archive-replicate": 4}
+	expected := map[string]int{"metadata-export": 2, "metadata-archive-list": 1, "metadata-archive-verify": 3, "metadata-archive-replicate": 4, "history-segment-stage": 4, "history-segment-verify": 3}
 	if len(args) != expected[args[0]] {
 		return errInvalidCommand
 	}
 	for i := 1; i < len(args); i++ {
-		if i == len(args)-1 && (args[0] == "metadata-archive-verify" || args[0] == "metadata-archive-replicate") {
+		if i == len(args)-1 && (args[0] == "metadata-archive-verify" || args[0] == "metadata-archive-replicate" || args[0] == "history-segment-stage" || args[0] == "history-segment-verify") {
 			break
 		}
 		if !filepath.IsAbs(args[i]) {
@@ -38,13 +38,17 @@ func runClipboardExternalArchive(ctx context.Context, args []string, r commandRu
 		result, e = ni.ExportMetadataArchive(ctx, root, required, args[1])
 	case "metadata-archive-list":
 		result, e = ni.MetadataArchiveList(ctx, root, required)
-	case "metadata-archive-verify", "metadata-archive-replicate":
+	case "metadata-archive-verify", "metadata-archive-replicate", "history-segment-stage", "history-segment-verify":
 		raw := args[len(args)-1]
 		rev, parseErr := strconv.ParseInt(raw, 10, 64)
 		if parseErr != nil || rev <= 0 || strconv.FormatInt(rev, 10) != raw {
 			return errInvalidCommand
 		}
-		if args[0] == "metadata-archive-verify" {
+		if args[0] == "history-segment-stage" {
+			result, e = ni.StageHistorySegments(ctx, root, required, args[1], args[2], rev)
+		} else if args[0] == "history-segment-verify" {
+			result, e = ni.VerifyHistorySegments(ctx, root, required, args[1], rev)
+		} else if args[0] == "metadata-archive-verify" {
 			result, e = ni.VerifyMetadataArchive(ctx, root, required, args[1], rev)
 		} else {
 			result, e = ni.ReplicateMetadataArchive(ctx, root, required, args[1], args[2], rev)

@@ -389,3 +389,26 @@ aih network clipboard-e2ee metadata-archive-replicate /absolute/private/archive 
 丢失原历史副本时，把有效第二副本复制到新的私有目录，再 verify。即使源DB缺失或不匹配，已登记历史副本也可验证/复制；这**不是恢复源DB、证明最新状态或允许服务启动**。不接受未登记的孤立文件、损坏文件、符号链接或硬链接。中断可能留下未登记或不完整文件；不得盲目覆盖、删除或重试。先 list 再 verify，确认结果；需要时使用新的私有目录。发布不确定或发布后清理失败错误均须按此核对。目录登记使用 SQLite synchronous=EXTRA。Unix 额外同步见证目录（publicationMode=sqlite-extra-unix-directory-sync）；Windows 的目录项断电持久性未获证明（publicationMode=sqlite-extra-windows-directory-sync-unproven）。目录同步失败时发布状态不确定，先 list/verify；不承诺硬件断电原子性。
 
 本功能不改变原永久防重放账本，不替代完整备份/见证恢复；当前不删除原历史、没有跨存储权威去重查询、不释放源库物理空间。长期权威迁移及轮换仍需单独验收。
+
+### 16. 外部历史点查与收件回执对账（离线）
+
+沿用第15节的私有归档目录与已登记独立见证；先停止 Fabric owner。使用实际 list 返回的 revision 字符串、完整 NodeID 和精确 ID（处置记录使用十进制 cursor）。
+
+```bash
+aih network clipboard-e2ee metadata-archive-lookup /absolute/private/archive REV receipt SENDER_NODE_ID MESSAGE_ID
+aih network clipboard-e2ee metadata-receipt-compare /absolute/private/archive REV SENDER_NODE_ID MESSAGE_ID
+```
+
+lookup 可选择 disposition、exchange、confirmed、receipt、outbox；disposition 的 key 为 cursor，其余为对应消息/交换 ID。历史命中返回该行 canonical JSON（不含行尾换行）的 SHA-256、归档文件 SHA-256、revision、kind、nodeId、key；不返回原行、密文、密钥。只有完整文件摘要、格式、绑定、行数、键顺序、唯一性和相关历史元组通过验证才输出结果。历史缺失仅指这一个快照内未找到，不代表可以使用新 ID。
+
+compare 同时要求当前源库与 clean 独立见证精确匹配，并通过回执表结构与完整性检查。历史命中必须仍对应唯一、字节精确、已归档且无 payload 的本地回执，并具有相同 digest/expiry，否则拒绝。agreement 为 identical_archived_receipt、local_only 或 neither；后两项仅用于诊断。两命令 admissionAuthorized 永远 false。lookup 可在源库缺失时查询可信历史；compare 不可。文件篡改、租约冲突、源库不一致及异常表结构均拒绝，不自动修复。
+
+```text
+独立目录登记 → 同一字节流解析 + 全文件SHA → 历史命中/缺失
+                    ↓
+当前 clean 见证 + 固定源句柄 + 回执表完整性 → 单条对账
+                    ↓
+仅离线证据；原永久账本仍是在线权威
+```
+
+不修改数据库、不开启实时外部查询、不授权删除或迁移。每次全文件扫描；不能把这一离线实现直接用于高频在线去重。未证明权威外迁、降级阻断或容量缩减。

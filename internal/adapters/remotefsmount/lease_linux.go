@@ -80,8 +80,8 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 		}
 		if code == p.CodeStaleHandle || p.IsPermanent(code) {
 			l.terminalErr = err
-			lease := l.lease
-			l.lease = ""
+			// Keep the acknowledged lease until the owning mount closes.
+			// The cleanup owner must observe the retirement RPC result.
 			l.requestID = ""
 			l.lookupBatch = false
 			l.conditionalRead = false
@@ -93,7 +93,6 @@ func (l *leasedClient) acquire(ctx context.Context) (string, error) {
 			if cancel != nil {
 				cancel()
 			}
-			l.closeLease(lease)
 			return "", err
 		}
 		l.mu.Unlock()
@@ -560,8 +559,8 @@ func (l *leasedClient) failTerminal(err error) {
 	if l.terminalErr == nil {
 		l.terminalErr = err
 	}
-	lease := l.lease
-	l.lease = ""
+	// Cancellation transfers retirement to close(), which owns the
+	// final receipt. Clearing the lease here would hide close failures.
 	l.requestID = ""
 	l.lookupBatch = false
 	l.conditionalRead = false
@@ -575,9 +574,6 @@ func (l *leasedClient) failTerminal(err error) {
 	if cancel != nil {
 		cancel()
 	}
-	// Retire a still-valid lease immediately when possible. A stale-root
-	// renewal may already have retired it; close is intentionally idempotent.
-	l.closeLease(lease)
 }
 
 func (l *leasedClient) acquireRecovering(ctx context.Context) (string, error) {

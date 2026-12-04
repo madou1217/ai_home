@@ -86,3 +86,14 @@ AIH_TEST_FUSE_MOUNT=1 ./remotefsmount.test -test.v
 - RemoteFS lease identity recovery 与 Linux FUSE 只读内核集成测试已通过 [PR #22](https://github.com/madou1217/ai_home/pull/22) 合并到主分支。
 - 合并提交：`3663705381d6eff7716fc53973723c5c5db51287`。
 - 合并不代表生产可写 FUSE、真实跨设备 Connector/FUSE 故障恢复或 Windows/WSL 权威端已完成；这些门禁继续保持开放。
+
+
+
+## 2026-12-04 终止性错误的租约回收确认
+
+- 发现旧行为在 `failTerminal` / `acquire` + `CodeStaleHandle` 或永久性错误路径中提前清空已确认的 Lease ID，并尝试在错误处理路径中回收；这样可能使最终挂载关闭路径拿不到 Lease ID，也可能丢失明确的回收失败结果。
+- 修复后，终止性错误只停止该挂载并保留最后一次已确认的 Lease ID；唯一的挂载所有者在 `Close` 中执行有界退休 RPC。回收成功才确认关闭；回收失败返回给调用方，不把传输层成功或错误路径提前返回视为退休确认。
+- 新增 `TestTerminalFailureDefersLeaseRetirementToManagedClose`，分别验证成功回收和回收回执失败；要求终止错误阶段不提前发出关闭 RPC，所有者关闭阶段只发出一次，并准确返回失败。
+- AWS Ubuntu ARM64（`go1.27.3 linux/arm64`）：`go test -count=1 -timeout=5m ./internal/adapters/remotefsmount` PASS；`go test -race -count=1 -timeout=5m ./internal/adapters/remotefsmount` PASS；`go vet ./internal/adapters/remotefsmount` PASS；`AIH_TEST_FUSE_MOUNT=1 go test -count=1 -timeout=5m -run TestReadOnlyFUSEMountRoundTrip -v ./internal/adapters/remotefsmount` PASS。
+- 测试在 AWS 临时检出中运行，结束后临时目录已删除；没有修改生产服务、生产挂载、网络规则或安全组。
+- 代码分支：`fix/remotefs-lease-retirement-visibility-20261204`；提交：`9e282020`（实现）、`ef45d1e7`（回归测试）。尚未合并，真实跨设备 Connector/FUSE 断线期间的回收故障注入仍未完成。

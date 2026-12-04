@@ -10,12 +10,142 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
 
+type workspaceWatchClient interface {
+	InspectAuthority(context.Context, string) (p.AuthorityView, error)
+	MountRead(context.Context, string, string, any, any) error
+}
+
+type workspaceWatchLeaseRequest struct {
+	p.MountLeaseRef
+	p.MountWatchRequest
+}
+
+type workspaceWatchLease struct {
+	client      workspaceWatchClient
+	workspace   string
+	ref         p.MountLeaseRef
+	connectorID string
+	root        string
+	renewedAt   time.Time
+}
+
+func openWorkspaceWatchLease(ctx context.Context, client workspaceWatchClient, workspace string) (*workspaceWatchLease, error) {
+	authority, err := client.InspectAuthority(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if authority.WorkspaceID != workspace || authority.ConnectorID == "" || authority.SessionID == "" {
+		return nil, errors.New("workspace watch authority identity is incomplete")
+	}
+	if !p.SupportsOperation(authority.Capabilities, p.OperationMountWatch) {
+		return nil, p.NewProtocolError(p.CodeCapabilityNotAllowed, "workspace does not grant native mount watch")
+	}
+	lease := &workspaceWatchLease{client: client, workspace: workspace, connectorID: authority.ConnectorID}
+	if !authority.Capabilities.MountLeaseRequired {
+		return lease, nil
+	}
+	if !authority.Capabilities.MountLeaseProtocol ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseOpen) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseRenew) ||
+		!p.SupportsOperation(authority.Capabilities, p.OperationMountLeaseClose) {
+		return nil, errors.New("workspace requires a managed mount lease but its lease-v2 grant is incomplete")
+	}
+	var root p.MountMetadata
+	if err := client.MountRead(ctx, workspace, p.OperationMountLookup, p.MountPathRequest{Path: "."}, &root); err != nil {
+		return nil, err
+	}
+	if root.Kind != "directory" || root.Identity == "" {
+		return nil, errors.New("workspace watch authority root identity is invalid")
+	}
+	lease.root = root.Identity
+	var opened p.MountLeaseResult
+	err = client.MountRead(ctx, workspace, p.OperationMountLeaseOpen, p.MountLeaseOpenRequest{
+		RequestID: uuid.NewString(), ConnectorID: authority.ConnectorID, RootIdentity: root.Identity,
+		Writable: false,
+	}, &opened)
+	if err != nil {
+		return nil, err
+	}
+	if opened.Lease == "" || opened.ConnectorID != authority.ConnectorID ||
+		opened.RootIdentity != root.Identity || opened.Writable || opened.TTLMS != p.MountLeaseTTLMS {
+		if opened.Lease != "" {
+			lease.ref.Lease = opened.Lease
+			return nil, errors.Join(errors.New("workspace watch received an invalid read-only mount lease"), lease.close())
+		}
+		return nil, errors.New("workspace watch received an invalid read-only mount lease")
+	}
+	lease.ref.Lease = opened.Lease
+	lease.renewedAt = time.Now()
+	return lease, nil
+}
+
+func (lease *workspaceWatchLease) request(req p.MountWatchRequest) any {
+	if lease == nil || lease.ref.Lease == "" {
+		return req
+	}
+	return workspaceWatchLeaseRequest{MountLeaseRef: lease.ref, MountWatchRequest: req}
+}
+
+func (lease *workspaceWatchLease) renewIfNeeded(ctx context.Context) error {
+	if lease == nil || lease.ref.Lease == "" || time.Since(lease.renewedAt) < 10*time.Second {
+		return nil
+	}
+	var renewed p.MountLeaseResult
+	if err := lease.client.MountRead(ctx, lease.workspace, p.OperationMountLeaseRenew, lease.ref, &renewed); err != nil {
+		return err
+	}
+	if renewed.Lease != lease.ref.Lease || renewed.ConnectorID != lease.connectorID ||
+		renewed.RootIdentity != lease.root || renewed.Writable || renewed.TTLMS != p.MountLeaseTTLMS {
+		return errors.New("workspace watch mount lease renewal identity differs")
+	}
+	lease.renewedAt = time.Now()
+	return nil
+}
+
+func (lease *workspaceWatchLease) close() error {
+	return lease.closeWithTimeout(3 * time.Second)
+}
+
+func (lease *workspaceWatchLease) closeWithTimeout(timeout time.Duration) error {
+	if lease == nil || lease.ref.Lease == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for {
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+		var result p.MountLeaseCloseResult
+		err := lease.client.MountRead(attemptCtx, lease.workspace, p.OperationMountLeaseClose, lease.ref, &result)
+		cancelAttempt()
+		if err != nil {
+			if ctx.Err() != nil {
+				return errors.Join(errors.New("workspace watch mount lease retirement unconfirmed"), err, ctx.Err())
+			}
+			// The previous long-poll can outlive local cancellation briefly.
+			// Bound each close RPC separately, then retry the same idempotent
+			// lease identity while the overall retirement budget remains.
+			if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+				return err
+			}
+		} else if result.Closed {
+			lease.ref.Lease = ""
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(errors.New("workspace watch mount lease retirement unconfirmed"), ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // A cursor stream is the supported cross-OS watcher API. A reset is an
 // explicit demand to rescan, not a synthesized Linux kernel inotify event.
-func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntime) error {
+func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntime) (retErr error) {
 	fs := flag.NewFlagSet("workspace watch", flag.ContinueOnError)
 	fs.SetOutput(runtime.stderr)
 	server := fs.String("server", "", "Server profile")
@@ -39,11 +169,18 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 	if err != nil {
 		return err
 	}
+	lease, err := openWorkspaceWatchLease(ctx, client, *workspace)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		retErr = errors.Join(retErr, lease.close())
+	}()
 	enc := json.NewEncoder(runtime.stdout)
 	req := p.MountWatchRequest{Generation: *generation, After: *after, WaitMS: 2000}
 	for {
 		var result p.MountWatchResult
-		err := client.MountRead(ctx, *workspace, p.OperationMountWatch, req, &result)
+		err := client.MountRead(ctx, *workspace, p.OperationMountWatch, lease.request(req), &result)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -63,6 +200,9 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 		}
 		if *once {
 			return nil
+		}
+		if err := lease.renewIfNeeded(ctx); err != nil {
+			return err
 		}
 		req.Generation, req.After = result.Generation, result.Sequence
 		if result.Reset {

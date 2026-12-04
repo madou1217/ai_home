@@ -27,14 +27,15 @@ const witnessSchema = `CREATE TABLE witness(
  );`
 
 type witnessOwner struct {
-	db       *sql.DB
-	lease    *os.File
-	rootInfo os.FileInfo
-	dirInfo  os.FileInfo
-	fileInfo os.FileInfo
-	path     string
-	record   wire.BackupWitnessStatus
-	binding  string
+	db          *sql.DB
+	pinnedImage *os.File
+	lease       *os.File
+	rootInfo    os.FileInfo
+	dirInfo     os.FileInfo
+	fileInfo    os.FileInfo
+	path        string
+	record      wire.BackupWitnessStatus
+	binding     string
 }
 
 // The policy is a sibling of the rollback target, not in either database.
@@ -298,6 +299,10 @@ func (w *witnessOwner) close() error {
 	var e error
 	if w.db != nil {
 		e = w.db.Close()
+	}
+	if w.pinnedImage != nil {
+		e = errors.Join(e, w.pinnedImage.Close())
+		w.pinnedImage = nil
 	}
 	if w.lease != nil {
 		e = errors.Join(e, w.lease.Close())

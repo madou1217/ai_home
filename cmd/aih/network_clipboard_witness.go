@@ -81,6 +81,16 @@ func openNetworkStore(ctx context.Context, root string, r commandRuntime) (*ni.S
 	if runtimeWitness != "" && runtimeWitness != "0" && runtimeWitness != "1" {
 		return nil, wire.ErrBackupWitness
 	}
+	index, e := ni.ParseReceiptIndexConfig(r.lookupEnv)
+	if e != nil {
+		return nil, e
+	}
+	if index != nil {
+		if runtimeWitness != "1" || !found || !filepath.IsAbs(path) {
+			return nil, ni.ErrReceiptIndex
+		}
+		return ni.OpenWithRuntimeReceiptIndex(ctx, root, path, *index)
+	}
 	if runtimeWitness == "1" {
 		if !found || !filepath.IsAbs(path) {
 			return nil, wire.ErrBackupWitness

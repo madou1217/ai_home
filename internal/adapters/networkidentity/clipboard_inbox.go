@@ -137,10 +137,8 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 	}
 	// Confirmed plaintext has been immediately cleared by the pure verifier.
 	// Only authenticated ciphertext and its digest enter the transaction.
-	var prior []byte
-	err = tx.QueryRowContext(ctx, "SELECT digest FROM clipboard_inbox_receipts WHERE sender=? AND message_id=?", h.Sender, h.ID).Scan(&prior)
-	exists := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	prior, exists, err := s.receiptIndex.prior(ctx, tx, h.Sender, h.ID)
+	if err != nil {
 		return receipt, err
 	}
 	if exists && !bytes.Equal(prior, digest[:]) {
@@ -182,7 +180,7 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 				return receipt, wire.ErrInboxCapacity
 			}
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO clipboard_inbox_receipts(sender,message_id,digest,expires_at,envelope) VALUES(?,?,?,?,?)", h.Sender, h.ID, digest[:], h.ExpiresAt, raw)
+		_, err = tx.ExecContext(ctx, "INSERT OR ABORT INTO clipboard_inbox_receipts(sender,message_id,digest,expires_at,envelope) VALUES(?,?,?,?,?)", h.Sender, h.ID, digest[:], h.ExpiresAt, raw)
 		if err != nil {
 			return receipt, err
 		}

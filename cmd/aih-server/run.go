@@ -20,6 +20,7 @@ import (
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
+	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/agentinstructions"
 	"github.com/madou1217/ai_home/internal/runtime/distributioninstall"
@@ -106,6 +107,13 @@ func run(
 	if runtimeWitness == "1" && (fabricEnabled != "1" || witnessDirectory == nil || !filepath.IsAbs(*witnessDirectory)) {
 		return errors.New("aih-server: runtime witness requires enabled Fabric and an independent absolute witness directory")
 	}
+	receiptIndex, err := ni.ParseReceiptIndexConfig(runtime.lookupEnv)
+	if err != nil {
+		return err
+	}
+	if receiptIndex != nil && (runtimeWitness != "1" || fabricEnabled != "1") {
+		return ni.ErrReceiptIndex
+	}
 	config, err := loadCommandConfig(args, runtime)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -185,6 +193,7 @@ func run(
 		EnableNetworkFabric:               fabricEnabled == "1",
 		NetworkFabricWitnessDirectory:     witnessDirectory,
 		NetworkFabricRuntimeWitness:       runtimeWitness == "1",
+		NetworkFabricReceiptIndex:         receiptIndex,
 		NetworkFabricP2PEnabled:           p2pEnabled == "1",
 		NetworkFabricP2PBindIP:            p2pBindIP,
 		NetworkFabricP2PBindIPv6:          p2pBindIPv6,

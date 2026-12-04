@@ -24,6 +24,7 @@ import (
 
 type Store struct {
 	identityFenced    bool
+	receiptIndex      *receiptIndex
 	root              string
 	witness           *witnessOwner
 	mailbox           *identityWriter
@@ -202,13 +203,26 @@ func OpenWithRuntimeWitness(ctx context.Context, root, path string) (*Store, err
 	return openStore(ctx, root, &path, true)
 }
 
-func openStore(ctx context.Context, root string, required *string, runtime bool) (result *Store, retErr error) {
+// OpenWithRuntimeReceiptIndex requires explicit opt-in, the existing
+// schema fence and an independent runtime witness. No legacy fallback.
+func OpenWithRuntimeReceiptIndex(ctx context.Context, root, path string, cfg ReceiptIndexConfig) (*Store, error) {
+	if !cfg.Valid() || !filepath.IsAbs(path) {
+		return nil, ErrReceiptIndex
+	}
+	return openStoreIndexed(ctx, root, &path, true, &cfg)
+}
+func openStore(ctx context.Context, root string, required *string, runtime bool) (*Store, error) {
+	return openStoreIndexed(ctx, root, required, runtime, nil)
+}
+func openStoreIndexed(ctx context.Context, root string, required *string, runtime bool, cfg *ReceiptIndexConfig) (result *Store, retErr error) {
 
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
-	if err := preparePrivateRoot(root); err != nil {
-		return nil, err
+	if cfg == nil {
+		if err := preparePrivateRoot(root); err != nil {
+			return nil, err
+		}
 	}
 	info, err := os.Lstat(root)
 	if err != nil {
@@ -227,7 +241,17 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 			retErr = errors.Join(retErr, lease.Close())
 		}
 	}()
-	witness, err := beginGuardedOpen(ctx, root, info, lease, required)
+	var witness *witnessOwner
+	var idx *receiptIndex
+	if cfg != nil {
+		if required == nil || !runtime {
+			return nil, ErrReceiptIndex
+		}
+		witness, idx, err = beginReceiptIndexedOpen(ctx, root, info, lease, *required, *cfg)
+	} else {
+		witness, err = beginGuardedOpen(ctx, root, info, lease, required)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +407,7 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 		writer.runtime = &runtimeWriter{conn: conn, image: image, witness: witness, lease: lease, root: root, gate: make(chan struct{}, 1)}
 	}
 	keep = true
-	return &Store{root: root, db: writer, readers: readers, lease: lease, witness: witness, identityFenced: fenced}, nil
+	return &Store{root: root, db: writer, readers: readers, lease: lease, witness: witness, identityFenced: fenced, receiptIndex: idx}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.

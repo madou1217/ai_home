@@ -123,3 +123,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 旧版本冷启动屏障（实验、显式不可逆）
 
 `schema-fence-status` / `schema-fence-enable <trusted-current-sha256>`。同一安装与独立见证双租约；固定只读 VFS 验证源库与见证的 DELETE 格式、全库完整性、精确绑定、可支持的表/触发器/标记、页数/revision 余量和既存身份；启用才检查实际写访问并提升见证连接。过期审批、已有屏障、预检错误不改变双库。专用 SQLite DELETE/EXTRA 事务只将 device_identity 原表改名为 device_identity_v2，并创建占用旧表名的唯一索引；精确密封密钥摘要和 NodeID 不变。历史源码从初始 Fabric 版本起先执行旧名 CREATE TABLE IF NOT EXISTS，因索引冲突而失败。新 Store 明确识别完整布局、要求见证、拒绝创建替代身份。同步 rollback/专用连接关闭先于固定句柄及双租约释放。已知提交才复验精确镜像、独立登记运行时检查点、发布 clean；登记前未知结果继续 running；结果输出失败单独分类。保留全部原永久账本，不覆盖在线旧进程或恶意整库回滚，不承诺断电原子性。详见使用指南第17节。
+
+#### 外部收件回执索引（可选在线第二 veto）
+
+`AIH_NETWORK_RECEIPT_INDEX_DIR` 与 `AIH_NETWORK_RECEIPT_INDEX_REVISION` 成对配置，要求运行时见证及已启用 schema fence；CLI/Server 显式进入 indexed open。安装/见证双租约内，固定只读 VFS 预检 clean 精确源镜像、严格见证及目录登记 schema、完整归档流、原始回执 DDL/索引、完整性及全部 active/archived 键；262144 条上限的不可变内存 map 与每条 archived 本地回执一一匹配。拒绝不完整、损坏或不支持的 schema 后才允许 admission；不回退。收件事务在原 AEAD/信任/确认密钥及 cursor 检查后，使用 O(1) map 查询并在原本地 predicate 中聚合至多2条，要求精确唯一的 typed row；命中必须 archived/NULL payload/相同digest/expiry；缺失或矛盾拒绝，miss 仍由本地账本处理。INSERT OR ABORT 防止替换策略丢失旧回执；异常 SQL 继续由运行时见证阻断。已索引 Store 禁止重新分类回执，维护后需新归档。会话内快照不依赖原文件再次读取；重启重新验证。无删除、无强制配置持久化、无外部权威切换。详见使用指南第18节。

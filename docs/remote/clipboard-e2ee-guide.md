@@ -436,3 +436,34 @@ aih network clipboard-e2ee schema-fence-status
 预检失败不改变两个数据库。若返回 outcome_uncertain 或 committed_report_failed，先检查 witness-status / schema-fence-status，绝不能盲目重试、删除索引、替换旧库或降级。running 且已登记精确运行时检查点时，沿用 witness-recovery-inspect / witness-recover-runtime 的显式流程；没有可信检查点则保持阻断，人工调查。突然断电、权限变化或磁盘故障不保证可自动恢复。
 
 屏障仅针对同一升级后数据库的已停止旧版 Fabric 冷启动；不抵抗同时替换旧程序和旧库的恶意操作者，不覆盖已经运行的不合作旧进程或 Fabric 关闭的无关服务。Windows 目录项断电持久性尚未证明。此阶段无实时外部权威索引、物理缩容或历史删除权限。
+
+### 18. 外部收件回执索引（可选在线双重保护）
+
+前提：所有旧 owner 已停止，已启用第17节屏障及运行时独立见证；第15节已登记归档必须完整覆盖当前所有 archived 收件回执。**本功能不删除任何原始历史，也不是外部权威迁移。**
+
+在准备启动新版 CLI 或 Server 的同一进程环境中设置：
+
+```bash
+export AIH_NETWORK_WITNESS_DIR=/absolute/private/witness
+export AIH_NETWORK_RUNTIME_WITNESS=1
+export AIH_NETWORK_RECEIPT_INDEX_DIR=/absolute/private/archive
+export AIH_NETWORK_RECEIPT_INDEX_REVISION=REV
+aih network identity
+```
+
+用实际 metadata-export 返回的 revision 替换 REV；Server 还须启用 AIH_NETWORK_FABRIC_ENABLED=1。两个索引变量必须成对设置，目录须为规范绝对路径。CLI 检查成功后才能用相同配置启动 Server。错误不回退到无索引启动。
+
+```text
+独立见证登记归档 + 完整 SHA/格式校验
+      ↓ 全量回执精确对账
+不可变内存索引 + 原永久账本
+      ↓ 同一收件事务（先验证 AEAD / 信任 / 当前密钥）
+索引命中：本地必须唯一、已归档且摘要/有效期一致
+索引未命中：仍查本地永久账本
+      ↓
+正常重复不再插入；冲突拒绝；仅合法新 ID 才写入
+```
+
+每次启动全量验证，最多262144条归档回执；运行中使用已认证内存快照，不反复读外部文件。文件在运行中丢失不会改变已验证快照，但重启必须有有效归档。新归档维护：先停 owner、取消两个索引变量、按前文离线分类并重新 export，再用新 revision 启动；启用索引的 Store 不允许改变回执归档分类。缺失、损坏或不完整归档与不支持的源 schema 均拒绝启动。异常 SQL 结果仍按见证门禁阻断，不自动修复。
+
+该配置目前为进程级可选项。未配置时原永久账本仍完整生效；不允许据此删除回执或迁移其他历史。持久化强制配置、外部主权威、迁移与轮换必须另行验收。

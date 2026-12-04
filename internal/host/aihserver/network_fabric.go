@@ -129,7 +129,12 @@ func openFabric(ctx context.Context, options Options) (result *fabricRuntime, re
 	var store *networkidentity.Store
 	var err error
 	root := filepath.Join(options.AIHomeDir, "network-fabric")
-	if options.NetworkFabricRuntimeWitness {
+	if options.NetworkFabricReceiptIndex != nil {
+		if !options.NetworkFabricRuntimeWitness || options.NetworkFabricWitnessDirectory == nil {
+			return nil, networkidentity.ErrReceiptIndex
+		}
+		store, err = networkidentity.OpenWithRuntimeReceiptIndex(ctx, root, *options.NetworkFabricWitnessDirectory, *options.NetworkFabricReceiptIndex)
+	} else if options.NetworkFabricRuntimeWitness {
 		store, err = networkidentity.OpenWithRuntimeWitness(ctx, root, *options.NetworkFabricWitnessDirectory)
 	} else if options.NetworkFabricWitnessDirectory != nil {
 		store, err = networkidentity.OpenWithRequiredWitness(ctx, root, *options.NetworkFabricWitnessDirectory)

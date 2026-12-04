@@ -115,6 +115,13 @@ func archiveOneReceipt(ctx context.Context, tx identityTx, sender network.NodeID
 }
 
 func (s *Store) ArchiveClipboardReceipts(ctx context.Context) (result wire.ReceiptArchiveResult, err error) {
+	// The complete indexed set is fixed for this Store lifetime.
+	// Offline maintenance without this per-process opt-in can classify
+	// more rows; export a fresh snapshot before enabling the next owner.
+	if s.receiptIndex != nil {
+		return result, ErrReceiptIndex
+	}
+
 	err = s.withOfflineMetadataTx(ctx, knownReceiptArchiveRejection, func(tx identityTx) error {
 		before, e := receiptArchiveSnapshot(ctx, tx)
 		if e != nil {

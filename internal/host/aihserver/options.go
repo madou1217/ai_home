@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
+	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 )
 
@@ -50,6 +51,7 @@ type Options struct {
 	EnableNetworkFabric               bool
 	NetworkFabricWitnessDirectory     *string
 	NetworkFabricRuntimeWitness       bool
+	NetworkFabricReceiptIndex         *networkidentity.ReceiptIndexConfig
 	NetworkFabricProbeListen          string
 	NetworkFabricClipboardListen      string
 	NetworkFabricDiscoveryInterface   string
@@ -201,6 +203,10 @@ func validBearerKey(value string) bool {
 
 // validateOptions 在打开数据库或监听端口前完成失败关闭校验。
 func validateOptions(options Options) error {
+	if c := options.NetworkFabricReceiptIndex; c != nil && (!c.Valid() || !options.NetworkFabricRuntimeWitness) {
+		return ErrInvalidOptions
+	}
+
 	if options.NetworkFabricRuntimeWitness && (!options.EnableNetworkFabric || options.NetworkFabricWitnessDirectory == nil || !filepath.IsAbs(*options.NetworkFabricWitnessDirectory)) {
 		return ErrInvalidOptions
 	}

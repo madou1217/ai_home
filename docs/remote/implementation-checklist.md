@@ -68,7 +68,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | PR #26：Darwin/Linux native watch、topology reset、overflow、root identity、ack/replay；PR #27：AWS Linux `/dev/fuse` 内核内容/目录项失效、负目录项 create、identity-matched delete，50 轮/race 5 轮；PR #28：Mac mini M4 + AWS Ubuntu ARM64 各 30 轮验证 session replacement 后 watcher/generation/cursor 连续、race/vet PASS。仍缺物理 Mac↔AWS Connector/WebSocket 事件传输 E2E、Windows/WSL ReadDirectoryChangesW 真机和全 Harness watcher 验收 |
 | D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；Mac APFS↔AWS ARM64 实测同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换后继续读写、SHA-256 一致；Journal close/reopen：Intent/Ambiguous 保留并阻止写入、Committed 原结果幂等返回、Workspace/Authority scope mismatch 拒绝（Mac M4 race/vet PASS）；Linux FUSE 客户端新增 lost-response 单测（已提交但响应超时→同 ID Outcome 查询、不重复执行；unknown/ambiguous 关闭写门禁），PR #32 已合并；Linux 原生 Test/Race/Vet/CLI+Server Build PASS，Windows / Web CI PASS；真实 Connector/Hub/Server/FUSE 进程重启、跨机在途 mutation 响应丢失、掉电及任意并发写一致性待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；Mac APFS↔AWS ARM64 实测同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换后继续读写、SHA-256 一致；Journal close/reopen：Intent/Ambiguous 保留并阻止写入、Committed 原结果幂等返回、Workspace/Authority scope mismatch 拒绝（Mac M4 race/vet PASS）；Linux FUSE 客户端新增 lost-response 单测（已提交但响应超时→同 ID Outcome 查询、不重复执行；unknown/ambiguous 关闭写门禁），PR #32 已合并；Linux 原生 Test/Race/Vet/CLI+Server Build PASS，Windows / Web CI PASS；authority helper-process 在真实 MutationWrite commit 后 os.Exit、第二进程 reopen 并按原 ID 查询/重放不执行（Mac M4 race×3/vet PASS）；生产 Connector/Hub/Server/FUSE 进程重启、跨机在途 mutation 响应丢失、掉电及任意并发写一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |
@@ -131,7 +131,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | I01 | R17 | transport 重连/路径中断 | 局部 | SSH故障注入、原生reverse close恢复、Fabric fallback；公网 P2P 与物理断网 |
-| I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；Journal close/reopen 的 Intent/Ambiguous/Committed 安全回归通过；in-flight 真实任务断网及跨机 mutation 响应丢失恢复仍待验；Linux FUSE 客户端 fake-authority lost-response 单测已新增并随 PR #32 合并；Linux 原生 Test/Race/Vet PASS |
+| I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；Journal close/reopen 的 Intent/Ambiguous/Committed 安全回归通过；in-flight 真实任务断网及跨机 mutation 响应丢失恢复仍待验；Linux FUSE 客户端 fake-authority lost-response 单测已新增并随 PR #32 合并；Linux 原生 Test/Race/Vet PASS；Mac M4 authority helper-process exit/reopen + race×3/vet PASS |
 | I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，Journal 层 close/reopen 安全回归通过，但尚未对真实 Connector/Hub/AWS Server/FUSE 生产进程做 crash injection；跨平台全链路 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
 | I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
 | I05 | R17 | 24h/48h soak | 待验 | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定 |

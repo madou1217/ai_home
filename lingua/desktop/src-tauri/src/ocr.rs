@@ -1,3 +1,4 @@
+mod consensus;
 mod providers;
 #[cfg(windows)]
 pub mod windows;
@@ -42,7 +43,12 @@ pub async fn report(bytes: Vec<u8>, language: String, mode: &str) -> Result<Valu
     let agreement = if candidates.len() < 2 { "single" }
         else if candidates.iter().all(|c| c["text"] == first["text"]) { "agree" }
         else { "review" };
-    Ok(json!({"text":first["text"],"provider":first["provider"],"agreement":agreement,
+    let original = first["text"].as_str().unwrap_or_default();
+    let others: Vec<_> = candidates.iter().filter(|c| c["provider"] != first["provider"])
+        .filter_map(|c| c["text"].as_str()).collect();
+    let merged = if votes(first) == 1 { consensus::reconcile(original, &others) } else { None };
+    let provider = if merged.is_some() { "多引擎合并" } else { first["provider"].as_str().unwrap_or_default() };
+    Ok(json!({"text":merged.as_deref().unwrap_or(original),"provider":provider,"agreement":agreement,
               "candidates":candidates,"unavailable":failures}))
 }
 

@@ -96,4 +96,10 @@ AIH_TEST_FUSE_MOUNT=1 ./remotefsmount.test -test.v
 - 新增 `TestTerminalFailureDefersLeaseRetirementToManagedClose`，分别验证成功回收和回收回执失败；要求终止错误阶段不提前发出关闭 RPC，所有者关闭阶段只发出一次，并准确返回失败。
 - AWS Ubuntu ARM64（`go1.27.3 linux/arm64`）：`go test -count=1 -timeout=5m ./internal/adapters/remotefsmount` PASS；`go test -race -count=1 -timeout=5m ./internal/adapters/remotefsmount` PASS；`go vet ./internal/adapters/remotefsmount` PASS；`AIH_TEST_FUSE_MOUNT=1 go test -count=1 -timeout=5m -run TestReadOnlyFUSEMountRoundTrip -v ./internal/adapters/remotefsmount` PASS。
 - 测试在 AWS 临时检出中运行，结束后临时目录已删除；没有修改生产服务、生产挂载、网络规则或安全组。
-- 代码分支：`fix/remotefs-lease-retirement-visibility-20261204`；提交：`9e282020`（实现）、`ef45d1e7`（回归测试）。尚未合并，真实跨设备 Connector/FUSE 断线期间的回收故障注入仍未完成。
+- 代码分支：`fix/remotefs-lease-retirement-visibility-20261204`；实现提交 `9e282020`、回归测试提交 `ef45d1e7`，已通过 [PR #25](https://github.com/madou1217/ai_home/pull/25) 合并。最终验证 head：`c372f19362ab3f1b7152d5c0f5a6496fbe5d604e`。真实跨设备 Connector/FUSE 断线期间的回收故障注入仍未完成。
+
+
+## PR #25 合并记录
+
+- 合并提交：`3bc6ea0ec9590d9df9c45492641c69b778af8d12`。
+- 合并后保留的边界：已证明终止性错误后由挂载所有者保留并回收租约、回收失败可被调用方观察；尚未证明 AWS↔Mac 真实 Connector/FUSE 断线期间的端到端退休确认，也未启用生产可写挂载。

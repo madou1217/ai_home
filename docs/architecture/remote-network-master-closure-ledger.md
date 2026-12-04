@@ -72,6 +72,14 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - 本轮没有新增运行时代码，没有更改生产网络/凭据，也没有删除或清理其他 Agent 的工作区。
 - 具体状态和新计划以[原始需求核对表](../remote/requirements-audit-2026-12-03.md)为准。
 
+
+## 2026-12-04 持续推进补记
+
+- **R04 / R17：** [PR #25](https://github.com/madou1217/ai_home/pull/25) 已合并（3bc6ea0e）。终止性错误后保留最后已确认 Lease，由挂载所有者执行有界退休；回收失败回执可见。AWS Ubuntu ARM64 最终 head 的包测试、race、vet、opt-in Linux /dev/fuse 内核回归均 PASS。真实跨设备 Connector/FUSE 断线回收故障注入、生产可写挂载仍未完成。
+- **R11 / R12：** [PR #24](https://github.com/madou1217/ai_home/pull/24) 的双栈 Rendezvous、IPv6 v2 framing 和 Fake-IP fail-closed 已同步至 main 最新基线 a6befabc；Mac mini M4 上 networkfabric/aihserver/CLI 测试、race、vet、Darwin CLI build、Linux ARM64 交叉构建均 PASS。PR 仍为 Draft，尚未合并。
+- **公网 P2P 外部门禁：** AWS 协调器没有 UDP/TCP 3478 入站，实例角色对安全组 ingress dry-run 返回 UnauthorizedOperation。未修改安全组或防火墙；需使用已有授权协调器或经管理员批准、仅允许两端公网 IPv4 /32 的临时规则，才能做真实 AIH 原生公网 IPv4 QUIC 双向数据验收。公网 IPv6 双机直连按用户要求为可选，不阻塞。
+- **生产影响：** 本轮未重启或修改 AWS 生产服务、生产挂载、凭据、网络规则或安全组。
+
 ## 原始技术资料
 
 - [Remote Execution Target 设计](../superpowers/specs/2026-11-22-remote-execution-target-design.md)

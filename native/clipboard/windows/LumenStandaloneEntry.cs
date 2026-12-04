@@ -111,6 +111,7 @@ public static class LumenStandaloneEntry
         var hotKeyRegistered = false;
         if (!isOneShotPreview)
         {
+            LumenScreenshot.Configure(true);
             hotKeyRegistered = hotKeyManager.Register(orbitShortcut, () => orbit.Toggle());
             if (!hotKeyRegistered)
             {
@@ -121,7 +122,7 @@ public static class LumenStandaloneEntry
 
         // Stay resident whenever Orbit is the requested surface, --keep-alive is passed,
         // or the global Alt+V hotkey is registered, so closing/hiding any window never kills the controller.
-        var keepControllerResident = openOrbitFirst || keepAlive || hotKeyRegistered;
+        var keepControllerResident = openOrbitFirst || keepAlive || hotKeyRegistered || (!isOneShotPreview && LumenScreenshot.Error is null);
 
         workspace.OpenOrbitRequested += () => orbit.Toggle();
         orbit.OpenWorkspaceRequested += () => workspace.ShowWorkspace();

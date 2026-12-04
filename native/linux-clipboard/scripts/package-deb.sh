@@ -21,7 +21,7 @@ Version: $version
 Architecture: all
 Maintainer: AI Home
 Depends: python3 (>= 3.10), python3-gi, python3-xlib, gir1.2-gtk-4.0
-Recommends: gir1.2-adw-1
+Recommends: gir1.2-adw-1, scrot, xdg-desktop-portal
 Description: Paste Lumen native clipboard library and Orbit rail
 EOF
 mkdir -p "$(dirname "$out")"

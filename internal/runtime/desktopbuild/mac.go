@@ -29,6 +29,7 @@ var macSources = []string{
 	"native/chat/QuickChatWindow.swift",
 	"native/clipboard/LumenModels.swift",
 	"native/clipboard/LumenInstance.swift",
+	"native/clipboard/LumenScreenshot.swift",
 	"native/clipboard/LumenContentIdentity.swift",
 	"native/clipboard/LumenLocalConfig.swift",
 	"native/clipboard/DesktopRelease.swift",

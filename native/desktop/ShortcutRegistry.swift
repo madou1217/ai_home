@@ -69,12 +69,13 @@ final class ShortcutRegistry {
   private var hotKeyActions: [UInt32: () -> Void] = [:]
   private var hotKeyHandler: EventHandlerRef?
   private var nextHotKeyID: UInt32 = 1
-  private static let hotKeySignature: OSType = 0x41494854 // 'AIHT'
+  private let hotKeySignature: OSType
   private(set) var conflicts: [ShortcutConflict] = []
   private(set) var registrationError: String?
   private let status: (String) -> Void
 
-  init(status: @escaping (String) -> Void = { _ in }) {
+  init(signature: OSType = 0x41494854, status: @escaping (String) -> Void = { _ in }) {
+    self.hotKeySignature = signature
     self.status = status
   }
 
@@ -134,7 +135,7 @@ final class ShortcutRegistry {
       var ref: EventHotKeyRef?
       let id = nextHotKeyID
       let status = RegisterEventHotKey(UInt32(binding.keyCode), carbonModifiers(binding.modifiers),
-        EventHotKeyID(signature: Self.hotKeySignature, id: id), GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
+        EventHotKeyID(signature: hotKeySignature, id: id), GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
       if status == noErr, let ref {
         registered[binding] = Registration(ref: ref, id: id, owner: descriptor.id)
         hotKeyActions[id] = descriptor.action
@@ -179,6 +180,7 @@ final class ShortcutRegistry {
       )
       guard status == noErr else { return status }
       let registry = Unmanaged<ShortcutRegistry>.fromOpaque(userData).takeUnretainedValue()
+      guard hotKeyID.signature == registry.hotKeySignature else { return OSStatus(eventNotHandledErr) }
       registry.fireHotKey(hotKeyID.id)
       return noErr
     }, 1, &eventType, userData, &hotKeyHandler)

@@ -137,7 +137,7 @@ final class StandaloneLumenDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    !orbit.panel.isVisible
+    false  // The global screenshot shortcut also works with the library closed.
   }
 }
 

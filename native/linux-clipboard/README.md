@@ -7,6 +7,10 @@
 2. **Orbit Edge Rail** (`aih-lumen --orbit` / `--toggle-orbit`): Separate borderless floating screen-edge rail (`bottom` continuous rail, `left` / `right` vertical rail) using `gtk4-layer-shell` on Wayland when installed, with X11 EWMH undecorated keep-above + skip-taskbar + `_NET_ACTIVE_WINDOW` focus restoration fallback, interruptible `GtkRevealer` / spring animations, ambient particles, release-light burst, and concurrent card removal/reflow.
 3. **Shared Quick Look Preview Window** (`aih-lumen --preview <files...>`): Queue sidebar, drag-and-drop local files, bounded LRU cache, and 10-renderer Registry (Poppler PDF with graceful fallback, GStreamer/`GtkVideo` audio & video with 66-bar GSK waveform, `GdkTexture` zoomable images, GSK color inspector, `GtkSourceView` or Pango tokenizer code with line numbers, structured Office JSON via native `GtkBox`/`GtkColumnView`/`GtkStackSwitcher`, collections, text/link, and file fallback).
 
+## 区域截屏
+
+Lumen 运行时按 Ctrl+Alt+S，拖选区域并松开即可复制图片，按 Esc 取消。设置中的「区域截屏」也可直接启动。X11 使用 scrot 或 ImageMagick，Wayland 使用桌面的交互截图服务。在使用自定义键位的 Wayland 桌面，可将系统快捷键绑定到 `aih-lumen --screenshot`。
+
 ## Dependencies
 - **Required**: Python 3.10+, GTK 4 (`gir1.2-gtk-4.0`), PyGObject (`python3-gi`).
 - **Optional (auto-detected with graceful native fallbacks)**:

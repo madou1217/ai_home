@@ -68,6 +68,7 @@ final class V15LibrarySettingsView: NSView {
   private var dataGroupBox: V15SettingsGroupBox!
 
   // Live controls updated in-place (A55)
+  private let screenshotButton = NSButton(title: "截屏  ⌃⌥S", target: LumenScreenshot.shared, action: #selector(LumenScreenshot.take))
   private let hotkeyPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   private let particlesSwitch = V15LibraryToggleSwitch(isOn: true, accessibilityLabel: "高光粒子")
   private let glowSwitch = V15LibraryToggleSwitch(isOn: true, accessibilityLabel: "动态光感")
@@ -253,6 +254,12 @@ final class V15LibrarySettingsView: NSView {
         title: "呼出快捷键",
         subtitle: "全局呼出与收起 Orbit 快捷浮层；macOS 默认 ⌘⌥V，支持重绑。",
         control: hotkeyPopup,
+        controlWidth: 112
+      ),
+      V15SettingsRowSpec(
+        title: "区域截屏",
+        subtitle: "拖选后复制，按 Esc 取消。",
+        control: screenshotButton,
         controlWidth: 112
       ),
       V15SettingsRowSpec(
@@ -516,6 +523,8 @@ final class V15LibrarySettingsView: NSView {
     captureSwitch.setOn(settings.captureEnabled, animated: animated)
     syncSwitch.setOn(settings.syncEnabled, animated: animated)
 
+    screenshotButton.toolTip = LumenScreenshot.shared.status
+    screenshotButton.title = LumenScreenshot.shared.status.contains("拖选") ? "截屏  ⌃⌥S" : "截屏 · 键位不可用"
     if let hkIdx = hotkeyOptions.firstIndex(of: V15LibraryPrefs.orbitHotkey) {
       hotkeyPopup.selectItem(at: hkIdx)
     } else {

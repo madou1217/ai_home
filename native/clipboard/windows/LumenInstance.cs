@@ -13,7 +13,7 @@ internal sealed record LumenOpenRequest(string Kind, string? Selection = null, s
     internal bool Valid => Kind switch
     {
         "workspace" => Selection?.Length is not > 1024 && Files is null,
-        "orbit" or "toggle" => Selection is null && Files is null,
+        "orbit" or "toggle" or "prepare" => Selection is null && Files is null,
         "preview" => Files is { Length: > 0 and <= 256 } && Files.All(Path.IsPathFullyQualified),
         _ => false
     };

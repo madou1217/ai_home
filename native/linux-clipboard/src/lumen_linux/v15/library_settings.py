@@ -251,6 +251,9 @@ class V15LibrarySettingsView(Gtk.ScrolledWindow):
         self._hotkey_dd.connect("notify::selected", self._on_hotkey_changed)
         row_hk, self.hotkey_status = _make_settings_row("呼出 Orbit 轨道", "全局与窗口内快速唤起底部悬浮轨道的快捷键组合。", self._hotkey_dd)
         g_keys.add_row(row_hk)
+        self.capture_button = Gtk.Button(label="截屏")
+        row_capture, self.capture_status = _make_settings_row("区域截屏", "Ctrl+Alt+S 拖选区域，松开复制到剪贴板。", self.capture_button)
+        g_keys.add_row(row_capture)
 
         self._orbit_pos_dd = Gtk.DropDown.new_from_strings(list(self._ORBIT_POS_LABELS))
         self._orbit_pos_dd.add_css_class("v15-lib-settings-dd")

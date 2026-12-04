@@ -43,6 +43,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--app", "--workspace", action="store_true", help="Open App Management Window (default)")
     parser.add_argument("--orbit", action="store_true", help="Open separate Orbit screen-edge rail")
     parser.add_argument("--toggle-orbit", action="store_true", help="Toggle Orbit screen-edge rail")
+    parser.add_argument("--screenshot", action="store_true", help="Select a screen region and copy it")
     parser.add_argument("--both", action="store_true", help="Open both App Management Window and Orbit rail")
     parser.add_argument("--preview", nargs="+", metavar="FILE", help="Open shared native Quick Look on local files")
     parser.add_argument("--position", choices=["bottom", "left", "right"], help="Override Orbit edge anchor")
@@ -63,6 +64,9 @@ class LumenLinuxApplication(_BaseApplication):
         self._orbit: Optional[V15OrbitController] = None
         self._preview: Optional[V15QuickLookWindow] = None
         self._retiring = False
+        from .screenshot import Screenshot
+        self._screenshot = Screenshot(self._capture_error)
+        self._capture_shortcut = None
         self._orbit_shortcut = None
         self._shortcut_started = False
         self._ipc_started = False
@@ -90,6 +94,7 @@ class LumenLinuxApplication(_BaseApplication):
 
         for name, cb in (
             ("show-app", lambda _a, _p: self.show_app()),
+            ("screenshot", lambda _a, _p: self._screenshot.take()),
             ("show-orbit", lambda _a, _p: self.show_orbit()),
             ("toggle-orbit", lambda _a, _p: self.toggle_orbit()),
             ("hide-orbit", lambda _a, _p: self.hide_orbit()),
@@ -105,6 +110,7 @@ class LumenLinuxApplication(_BaseApplication):
             self._preview = V15QuickLookWindow.shared(self)
         if self._workspace is None:
             self._workspace = V15LibraryWindow(application=self)
+            self._workspace.settings_view.capture_button.connect("clicked", lambda _button: self._screenshot.take())
             self._workspace.settings_view.bind_shortcut = self._bind_orbit_shortcut
             self._workspace.on_open_orbit = self.show_orbit
             self._workspace.on_quick_orbit_position_changed = self._on_orbit_position_changed
@@ -124,10 +130,12 @@ class LumenLinuxApplication(_BaseApplication):
         except Exception as exc:
             return f"快捷键不可用 · {exc}"
 
-    def do_shutdown(self) -> None:
-        if self._orbit_shortcut is not None:
-            self._orbit_shortcut.close()
-        _BaseApplication.do_shutdown(self)
+    def _capture_error(self, message):
+        notice = Gio.Notification.new("Lumen 区域截屏")
+        notice.set_body(message)
+        self.send_notification("screenshot", notice)
+        if self._workspace is not None:
+            self._workspace.settings_view.capture_status.set_text(message)
 
     def _own_windows(self) -> list[Gtk.Window]:
         wins: list[Gtk.Window] = []
@@ -222,6 +230,12 @@ class LumenLinuxApplication(_BaseApplication):
         self._ensure_surfaces()
         if not self._shortcut_started and not args.preview:
             self._shortcut_started = True
+            from .orbit_shortcut import create
+            try:
+                self._capture_shortcut = create(self._screenshot.take, screenshot=True)
+                self._capture_shortcut.bind("Ctrl+Alt+S")
+            except Exception as exc:
+                self._workspace.settings_view.capture_status.set_text(str(exc))
             value = V15LibraryPrefs.orbit_hotkey()
             error = self._bind_orbit_shortcut(value)
             self._workspace.settings_view.hotkey_status.set_text(error or f"已启用 {value}")
@@ -240,7 +254,9 @@ class LumenLinuxApplication(_BaseApplication):
             self._preview.present_local_files([os.path.join(cwd, path) for path in args.preview])
             return 0
 
-        if args.both:
+        if args.screenshot:
+            self._screenshot.take()
+        elif args.both:
             self.show_app()
             self.show_orbit()
         elif args.toggle_orbit:
@@ -347,6 +363,9 @@ class LumenLinuxApplication(_BaseApplication):
         return False
 
     def do_shutdown(self) -> None:
+        for binding in (self._orbit_shortcut, self._capture_shortcut):
+            if binding is not None:
+                binding.close()
         if self._preview is not None:
             self._preview.shutdown()
             self._preview = None

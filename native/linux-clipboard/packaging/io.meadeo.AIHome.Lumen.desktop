@@ -2,20 +2,25 @@
 Type=Application
 Name=Paste Lumen
 GenericName=Clipboard Manager
-Comment=AI Home Paste Lumen 15.1.0 — Native GTK4/Adwaita Clipboard Manager
+Comment=AI Home Paste Lumen 15.2.0 — Native GTK4/Adwaita Clipboard Manager
 Exec=aih-lumen --app
 Icon=io.meadeo.AIHome.Lumen
-X-AIH-Version=15.1.0
+X-AIH-Version=15.2.0
 Terminal=false
 Categories=Utility;Office;
 Keywords=clipboard;paste;lumen;history;orbit;
 StartupNotify=true
 StartupWMClass=io.meadeo.AIHome.Lumen
-Actions=ShowOrbit;NewClip;
+Actions=ShowOrbit;Screenshot;NewClip;
 
 [Desktop Action ShowOrbit]
 Name=Open Orbit Edge Rail
 Exec=aih-lumen --toggle-orbit
+
+[Desktop Action Screenshot]
+Name=Capture a Screen Region
+Name[zh_CN]=区域截屏
+Exec=aih-lumen --screenshot
 
 [Desktop Action NewClip]
 Name=New Clipboard Clip

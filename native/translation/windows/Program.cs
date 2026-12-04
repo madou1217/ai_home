@@ -744,6 +744,7 @@ internal sealed class TranslationApplicationContext : ApplicationContext
 
         lumenWorkspace.Configure(clipboardOrigin, clipboardKey, clipboardEnabled);
         lumenOrbit.Configure(clipboardOrigin, clipboardKey, clipboardEnabled, quickOrbitPosition);
+        LumenScreenshot.Configure(clipboardEnabled);
         EnsureClipboardTrayIcon(clipboardEnabled);
         UpdateTrayPositionChecks();
 

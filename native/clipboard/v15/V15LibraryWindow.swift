@@ -1000,6 +1000,9 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
 
   func configure(origin: String, managementKey: String, enabled: Bool) {
     isEnabled = enabled
+    if !enabled || LumenInstance.shared.isLocal(LumenOpenIntent(kind: .prepare)) {
+      LumenScreenshot.shared.configure(enabled: enabled)
+    }
     if !origin.isEmpty || !managementKey.isEmpty {
       store.configure(origin: origin, managementKey: managementKey)
     } else if enabled {

@@ -4,7 +4,7 @@ import Darwin
 /// The standalone app and the supervised translation helper both expose Lumen.
 /// Only one of them may own its windows. A second host submits a typed UI intent.
 struct LumenOpenIntent: Codable {
-  enum Kind: String, Codable { case workspace, orbit, toggle }
+  enum Kind: String, Codable { case workspace, orbit, toggle, prepare }
   let kind: Kind
   var selection: String? = nil
 }
@@ -27,6 +27,7 @@ final class LumenInstance {
   func bind(workspace: @escaping () -> V15LibraryWindow?, orbit: @escaping () -> V15OrbitController?) {
     receive = { intent in
       switch intent.kind {
+      case .prepare: break
       case .workspace: workspace()?.show(selectingItemID: intent.selection)
       case .orbit: orbit()?.show()
       case .toggle: orbit()?.toggle()

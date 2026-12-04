@@ -183,9 +183,16 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             BuildRow("隐私排除应用", "来自排除列表的敏感内容不纳入剪贴板历史", excludeRight, _excludedChips)
         });
 
+        var screenshot = new Button { Content = "截屏", Padding = new Thickness(12, 4, 12, 4) };
+        screenshot.Click += (_, _) => LumenScreenshot.Capture();
+        screenshot.IsVisibleChanged += (_, _) => {
+            screenshot.Content = LumenScreenshot.Error is null ? "截屏" : "截屏 · 快捷键不可用";
+            screenshot.ToolTip = LumenScreenshot.Error ?? LumenScreenshot.Shortcut;
+        };
         AddSection("快捷键", new[]
         {
             BuildRow("呼出 Orbit 轨道", "Windows 默认 Alt+V，可在下方即时重绑", _hotkeyCombo),
+            BuildRow("区域截屏", LumenScreenshot.Shortcut + " 拖选区域，松开复制到剪贴板", screenshot),
             BuildRow("管理窗口快捷键", "输入框激活时自动让出焦点，避免误触发全局动作", null, _shortcutSummary)
         });
 

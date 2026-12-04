@@ -28,6 +28,7 @@ AIH 这部分功能解决三件事：
 - [双栈 Rendezvous 验收报告](./2026-12-03-dual-stack-rendezvous-validation.md)：IPv4/IPv6 协议、loopback 集成测试和公网验收边界。
 - [Tailscale Overlay 双栈验收](./2026-12-04-tailscale-overlay-aihfabric-validation.md)：Mac mini↔AWS 的 IPv4/IPv6 Overlay adapter 测试，不等于原生 P2P。
 - [RemoteFS 断线恢复与租约退休](./2026-12-03-remotefs-recovery-validation.md)：说明只读请求的恢复边界、租约身份保留和真实 FUSE 测试范围。
+- [RemoteWatch 文件变化通知与验收](./2026-12-04-remotefs-watch-validation.md)：普通文件事件、目录拓扑重置、溢出恢复和游标确认的边界。
 - [文档维护流程](./documentation-process.md)：以后每次开发、测试、合并必须怎样更新文档。
 
 ## 看图理解

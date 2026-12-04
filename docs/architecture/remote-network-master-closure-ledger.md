@@ -115,3 +115,10 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - AWS Ubuntu 26.04.1 ARM64 / Linux 7.0.0-1018-aws 原生执行完整 `remotefsmount` 测试二进制 exit 0；真实 `/dev/fuse` 挂载 Mac mini M4 APFS scratch Workspace，根目录、子目录、文件和父目录 fsync 均 PASS；Mac 独立读取并校验 SHA-256 一致。经 SSH 本地转发，不是原生 P2P。
 - 该项只关闭实验性 FUSE 文件/目录同步缺陷；同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换已通过；生产可写挂载、掉电恢复、任意并发写、Connector/Hub/Server/FUSE 客户端进程重启、在途 mutation 响应丢失、Windows/WSL 仍未闭环。
 - 详细证据：[RemoteFS 文件与目录 fsync 真机验收](../remote/2026-12-04-remotefs-directory-fsync.md)。
+
+
+## 2026-12-04 RemoteFS Journal 重启安全补充
+
+- **R04 / R17：** 新增 `internal/adapters/remotefs/journal/journal_restart_test.go`，验证 Journal 关闭/重开后 Intent/Ambiguous 保留且阻止新写、Committed 结果按原 ID 幂等返回、Workspace/Authority scope mismatch fail-closed。Mac mini M4 原生测试、race、vet 通过。
+- 该测试只覆盖 Journal 数据层 close/reopen；不把它写成真实 Connector / Hub / Server / FUSE 客户端进程崩溃恢复、在途 mutation 响应丢失或掉电恢复通过。R04 / R17 继续保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

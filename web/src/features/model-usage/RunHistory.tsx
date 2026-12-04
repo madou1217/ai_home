@@ -39,14 +39,14 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
     };
   },[]);
   const load=async(nextPage=1,cursor?:string)=>{
-    if(nextPage===1)clear();
+    if(nextPage===1&&!cursor)clear();
     else {active.current?.abort();setError('');}
     const bound=resolveActiveTransportTarget(),controller=new AbortController();
     target.current=bound;active.current=controller;setBusy(true);
     const current=()=>active.current===controller&&!controller.signal.aborted&&sameRunServer(bound,resolveActiveTransportTarget());
     try{
       const data=await readRunHistory(source,bound,controller.signal,cursor);
-      if(current()){setHistory(data);setPage(nextPage);cursors.current[nextPage-1]=cursor;}
+      if(current()){setHistory(data);setPage(nextPage);cursors.current[nextPage-1]=nextPage===1?(data.firstCursor??cursor):cursor;}
     }catch(e){
       if(current())setError(e instanceof Error?e.message:'历史记录查询失败。');
     }finally{
@@ -64,6 +64,8 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
     {error&&<p className="agent-run-error" role="alert">{error}</p>}
     {history&&<>
       {history.scanTruncated&&<p className="agent-run-meta" role="status">已达到 4096 条检查上限，仅显示检查范围内的记录，历史可能不完整。</p>}
+      {history.indexTruncated&&<p className="agent-run-meta" role="status">索引检查达到 65536 条上限，历史可能不完整。</p>}
+      {!!history.indexSkipped&&<p className="agent-run-meta">索引跳过 {history.indexSkipped} 条无效记录。</p>}
       {history.skipped>0&&<p className="agent-run-meta">跳过 {history.skipped} 条不可读取或无效记录。</p>}
       {history.resultTruncated&&!history.nextCursor&&<p className="agent-run-meta">还有更多记录；可直接输入已知 Run ID 查询。</p>}
       {!history.entries.length&&<p className="agent-run-meta">未发现记录，不代表没有消耗。</p>}
@@ -77,11 +79,11 @@ export default function RunHistory({source,onChoose}: {source: HistorySource; on
           <Button size="small" type="link" disableDebounce onClick={()=>{onChoose(row.id);clear();}}>选择</Button>
         </div>)}
       </div>
-      {history.order==='first_association_desc'&&<div className="agent-run-history-toolbar">
+      {history.order&&<div className="agent-run-history-toolbar">
         <Button size="small" disableDebounce disabled={busy||page<=1} onClick={()=>void load(page-1,cursors.current[page-2])}>上一页</Button>
         <span className="agent-run-meta">第 {page} 页</span>
         <Button size="small" disableDebounce disabled={busy||!history.nextCursor} onClick={()=>void load(page+1,history.nextCursor)}>下一页</Button>
-        <span className="agent-run-meta">新增记录请刷新；删除可能改变分页。</span>
+        <span className="agent-run-meta">{source==='native'?'新增记录请刷新；索引更新后旧分页会失效。':'新增记录请刷新；删除可能改变分页。'}</span>
       </div>}
       <p className="agent-run-meta">历史仅用于发现 ID，不代表完整账单；选择后点击查询。</p>
     </>}

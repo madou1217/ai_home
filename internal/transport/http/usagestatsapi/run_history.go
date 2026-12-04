@@ -2,6 +2,7 @@ package usagestatsapi
 
 import (
 	"context"
+	"errors"
 	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 	"net/http"
@@ -51,19 +52,41 @@ func (h *RunHistoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if (!hasCursor && len(q) != 1) || (hasCursor && (len(q) != 2 || before <= 0)) {
+	nativeCursor := ""
+	if hasCursor && len(cursor) == 1 && source[0] == "native" {
+		if !nativeagentrun.ValidHistoryCursor(cursor[0]) {
+			writeJSON(w, 400, map[string]any{"error": "invalid_run_history_cursor"})
+			return
+		}
+		nativeCursor = cursor[0]
+	}
+	if (!hasCursor && len(q) != 1) || (hasCursor && (len(q) != 2 || (before <= 0 && nativeCursor == ""))) {
 		writeJSON(w, 400, map[string]any{"error": "invalid_run_history_source"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	// A first native page may have to reconcile old on-disk launch receipts.
+	// Keep ordinary indexed page requests on the original short deadline.
+	budget := 5 * time.Second
+	if source[0] == "native" && !hasCursor {
+		budget = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 	var out usageledger.RunHistory
 	if source[0] == "native" {
-		out, err = nativeagentrun.Recent(ctx, h.home)
+		out, err = nativeagentrun.HistoryPage(ctx, h.home, nativeCursor)
 	} else if h.source != nil {
 		out, err = h.source.QueryAgentRunHistoryPage(ctx, before)
 	} else {
 		err = usageledger.ErrInvalidQuery
+	}
+	if errors.Is(err, nativeagentrun.ErrHistoryChanged) {
+		writeJSON(w, 409, map[string]any{"error": "native_history_changed"})
+		return
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		writeJSON(w, 503, map[string]any{"error": "run_history_deadline"})
+		return
 	}
 	if err != nil {
 		writeJSON(w, 503, map[string]any{"error": "run_history_unavailable"})

@@ -170,7 +170,13 @@ Gateway Run 支持「上一页 / 下一页」，每页 30 条，按首次仍有�
 
 [移动端分页](../assets/attachment-gateway-history-mobile.png)
 
-Native Run 暂时仍按检查范围内的启动时间排序，最多检查 4096 条、展示 30 条。出现截断提示时，列表不代表完整历史。已知 ID 可直接查询。历史仅用于发现 ID，不累计 Token 或推断消耗。
+Native Run 也支持每页 30 条，按启动时间倒序排列。首次查看会建立历史索引，后续翻页复用索引。新增启动点击刷新；索引更新后旧分页失效，按提示重新刷新即可。
+
+![Native Run 历史分页实际界面](../assets/attachment-native-history-desktop.png)
+
+[移动端分页](../assets/attachment-native-history-mobile.png)
+
+索引最多检查 65536 条记录。遇到超限、无效记录或超时提示，列表不代表完整历史；已知 ID 仍可直接查询。索引不会删除会话或原始用量，历史仅用于发现 ID，不累计 Token 或推断消耗。
 
 ## 14. 如何查看工具调用次数？
 

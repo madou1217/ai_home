@@ -21,4 +21,7 @@ type RunHistory struct {
 	Skipped         int               `json:"skipped"`
 	NextCursor      string            `json:"next_cursor,omitempty"`
 	Order           string            `json:"order,omitempty"`
+	FirstCursor     string            `json:"first_cursor,omitempty"`
+	IndexSkipped    int               `json:"index_skipped,omitempty"`
+	IndexTruncated  bool              `json:"index_truncated,omitempty"`
 }

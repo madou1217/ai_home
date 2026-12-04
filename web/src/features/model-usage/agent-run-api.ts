@@ -224,7 +224,10 @@ export interface RunHistoryResult {
   scanTruncated: boolean;
   resultTruncated: boolean;
   nextCursor?: string;
-  order?: 'first_association_desc';
+  order?: 'first_association_desc' | 'native_started_desc';
+  firstCursor?: string;
+  indexSkipped?: number;
+  indexTruncated?: boolean;
 }
 export async function readRunHistory(source: HistorySource, target: WebUiTransportTarget, signal: AbortSignal, cursor?: string): Promise<RunHistoryResult> {
   const valid = () => target.targetOrigin && isTransportTargetStillValid(target) &&
@@ -236,6 +239,7 @@ export async function readRunHistory(source: HistorySource, target: WebUiTranspo
   );
   if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
   if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持历史记录，请升级。');
+  if (response.status === 409) throw new Error('历史索引已变化，请点击刷新历史。');
   if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '），请重试。');
   const body = object(await response.json());
   if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
@@ -259,12 +263,28 @@ export async function readRunHistory(source: HistorySource, target: WebUiTranspo
         typeof r.account_ref !== 'string' || !/^acct_[0-9a-f]{20}$/.test(r.account_ref)) throw invalid();
     return {id:r.run_id,at,provider:r.provider as NativeProvider,account:r.account_ref};
   });
-  if (h.order !== undefined && (source !== 'gateway' || h.order !== 'first_association_desc')) throw invalid();
-  if (h.next_cursor !== undefined && (h.order !== 'first_association_desc' || typeof h.next_cursor !== 'string' ||
-    !/^[1-9][0-9]{0,18}$/.test(h.next_cursor) || !h.result_truncated || h.scan_truncated || examined !== 30 ||
-    (cursor !== undefined && (h.next_cursor.length > cursor.length || (h.next_cursor.length === cursor.length && h.next_cursor >= cursor))))) throw invalid();
-  if (h.order === 'first_association_desc' && (h.scan_truncated || examined > 30 ||
-    h.result_truncated !== (h.next_cursor !== undefined))) throw invalid();
+  if (h.order !== undefined && h.order !== (source === 'gateway' ? 'first_association_desc' : 'native_started_desc')) throw invalid();
+  const native = h.order === 'native_started_desc';
+  const firstPattern = /^n1\.[0-9a-f]{32}\.0\.-$/;
+  const pagePattern = /^n1\.[0-9a-f]{32}\.[1-9][0-9]{0,14}\.ar_[0-9a-f]{32}$/;
+  const first = h.first_cursor;
+  const next = h.next_cursor;
+  const indexSkipped = h.index_skipped === undefined ? 0 : count(h.index_skipped);
+  const indexTruncated = h.index_truncated === undefined ? false : h.index_truncated;
+  if (typeof indexTruncated !== 'boolean' || indexSkipped > 65536 ||
+      (!native && (first !== undefined || indexSkipped || indexTruncated))) throw invalid();
+  if (native && first !== undefined && (typeof first !== 'string' || !firstPattern.test(first))) throw invalid();
+  if (native && (entries.length || cursor || next !== undefined) && typeof first !== 'string') throw invalid();
+  if (next !== undefined) {
+    if (typeof next !== 'string' || !h.result_truncated || h.scan_truncated || examined !== 30) throw invalid();
+    if (native) {
+      if (!pagePattern.test(next) || typeof first !== 'string' || next.split('.')[1] !== first.split('.')[1] || next === cursor) throw invalid();
+    } else if (h.order !== 'first_association_desc' || !/^[1-9][0-9]{0,18}$/.test(next) ||
+      (cursor !== undefined && (next.length > cursor.length || (next.length === cursor.length && next >= cursor)))) throw invalid();
+  }
+  if (native && cursor !== undefined && (typeof first !== 'string' || cursor.split('.')[1] !== first.split('.')[1])) throw invalid();
+  if (h.order !== undefined && (h.scan_truncated || examined > 30 || h.result_truncated !== (next !== undefined))) throw invalid();
   return {entries,examined,skipped,scanTruncated:h.scan_truncated,resultTruncated:h.result_truncated,
-    order:h.order as RunHistoryResult['order'],nextCursor:h.next_cursor as string|undefined};
+    order:h.order as RunHistoryResult['order'],nextCursor:next as string|undefined,
+    firstCursor:first as string|undefined,indexSkipped,indexTruncated};
 }

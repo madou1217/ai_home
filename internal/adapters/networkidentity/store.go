@@ -23,6 +23,7 @@ import (
 )
 
 type Store struct {
+	identityFenced    bool
 	root              string
 	witness           *witnessOwner
 	mailbox           *identityWriter
@@ -39,8 +40,9 @@ type Store struct {
 	closeErr          error
 }
 
-const schema = `
-CREATE TABLE IF NOT EXISTS device_identity (id INTEGER PRIMARY KEY CHECK(id=1), private_key BLOB NOT NULL);
+const schema = legacyIdentityDDL + commonSchema
+
+const commonSchema = `
 CREATE TABLE IF NOT EXISTS peer_trust (node_id TEXT PRIMARY KEY, record BLOB NOT NULL, epoch INTEGER NOT NULL CHECK(epoch>0));
 CREATE TABLE IF NOT EXISTS path_candidates (id TEXT PRIMARY KEY, record BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS clipboard_peer_keys (
@@ -201,6 +203,7 @@ func OpenWithRuntimeWitness(ctx context.Context, root, path string) (*Store, err
 }
 
 func openStore(ctx context.Context, root string, required *string, runtime bool) (result *Store, retErr error) {
+
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("network identity storage requires absolute private directory")
 	}
@@ -307,7 +310,21 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 			return nil, err
 		}
 	}
-	if _, err = db.ExecContext(ctx, schema); err != nil {
+	fenced, _, err := identitySchemaLayout(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if fenced && witness == nil {
+		return nil, ErrIdentitySchemaFence
+	}
+	ddl := schema
+	if fenced {
+		if _, err = validatedFenceIdentity(ctx, db, true); err != nil {
+			return nil, err
+		}
+		ddl = commonSchema
+	}
+	if _, err = db.ExecContext(ctx, ddl); err != nil {
 		return nil, err
 	}
 	if err = migratePathVersions(ctx, db); err != nil {
@@ -366,7 +383,7 @@ func openStore(ctx context.Context, root string, required *string, runtime bool)
 		writer.runtime = &runtimeWriter{conn: conn, image: image, witness: witness, lease: lease, root: root, gate: make(chan struct{}, 1)}
 	}
 	keep = true
-	return &Store{root: root, db: writer, readers: readers, lease: lease, witness: witness}, nil
+	return &Store{root: root, db: writer, readers: readers, lease: lease, witness: witness, identityFenced: fenced}, nil
 }
 
 // AcquireManager prevents two channel managers from owning one store.
@@ -467,8 +484,11 @@ func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {
 	}
 	defer tx.Rollback()
 	var key []byte
-	err = tx.QueryRowContext(ctx, "SELECT private_key FROM device_identity WHERE id=1").Scan(&key)
+	err = tx.QueryRowContext(ctx, "SELECT private_key FROM main."+identityTable(s.identityFenced)+" WHERE id=1").Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
+		if s.identityFenced {
+			return nil, ErrIdentitySchemaFence
+		}
 		_, generated, e := ed25519.GenerateKey(rand.Reader)
 		if e != nil {
 			return nil, e
@@ -478,7 +498,7 @@ func (s *Store) Identity(ctx context.Context) (ed25519.PrivateKey, error) {
 			return nil, e
 		}
 		key = sealed
-		_, err = tx.ExecContext(ctx, "INSERT INTO device_identity(id,private_key) VALUES(1,?)", key)
+		_, err = tx.ExecContext(ctx, "INSERT INTO main."+identityTable(s.identityFenced)+"(id,private_key) VALUES(1,?)", key)
 	}
 	if err != nil {
 		return nil, err

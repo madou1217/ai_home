@@ -412,3 +412,27 @@ compare 同时要求当前源库与 clean 独立见证精确匹配，并通过�
 ```
 
 不修改数据库、不开启实时外部查询、不授权删除或迁移。每次全文件扫描；不能把这一离线实现直接用于高频在线去重。未证明权威外迁、降级阻断或容量缩减。
+
+### 17. 旧版本冷启动屏障（显式、不可逆）
+
+用于外部权威历史迁移的前置保护，**本阶段不迁移或删除历史**。不要在生产安装上试运行。所有会访问本安装的旧版 CLI、Server、常驻角色必须先停止；准备新版程序及可信精确备份，保留独立见证和 guard 策略目录。沿用前文的 AIH_NETWORK_WITNESS_DIR。
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee schema-fence-enable TRUSTED_CURRENT_CHECKPOINT_SHA256
+aih network clipboard-e2ee schema-fence-status
+```
+
+先看 status：version=1/fenced=false 为尚未启用；确认 checkpointDigest 与独立可信审批一致后才执行 enable（替换示例摘要）。成功返回 version=2/fenced=true/changed=true。重复启用须提供当前摘要，changed=false，完全只读。新版继续使用原 NodeID、密钥及历史；任何使用原建表语句的旧版 Fabric 冷启动被数据库拒绝，不会创建替代身份。没有关闭屏障命令。
+
+```text
+停止所有 owner / 独立 clean 见证 + 精确摘要
+       ↓ 双租约、固定只读句柄、完整性/容量/权限预检
+旧身份表 ── 单个 SQLite 事务 ──→ 原身份表改名 + 同名索引
+       ↓ 固定句柄复验 → 独立运行时检查点 → clean
+新版 Fabric 使用原身份；旧版 Fabric 启动报错
+```
+
+预检失败不改变两个数据库。若返回 outcome_uncertain 或 committed_report_failed，先检查 witness-status / schema-fence-status，绝不能盲目重试、删除索引、替换旧库或降级。running 且已登记精确运行时检查点时，沿用 witness-recovery-inspect / witness-recover-runtime 的显式流程；没有可信检查点则保持阻断，人工调查。突然断电、权限变化或磁盘故障不保证可自动恢复。
+
+屏障仅针对同一升级后数据库的已停止旧版 Fabric 冷启动；不抵抗同时替换旧程序和旧库的恶意操作者，不覆盖已经运行的不合作旧进程或 Fabric 关闭的无关服务。Windows 目录项断电持久性尚未证明。此阶段无实时外部权威索引、物理缩容或历史删除权限。

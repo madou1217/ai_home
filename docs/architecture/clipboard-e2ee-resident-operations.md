@@ -119,3 +119,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### 外部历史点查与收件回执对账（实验、离线）
 
 `metadata-archive-lookup` 使用独立登记、私有目录租约及原文件完整SHA，对同一字节流做有界 canonical JSONL 解析，校验安装绑定、revision、counts、五类表的顺序、唯一键、元组、每主体配额及 confirmed 对非 aborted exchange 的关联。只返回精确历史命中/缺失与 rowDigest，不输出元数据原行。 `metadata-receipt-compare` 在同一安装/见证租约下进一步要求当前 clean 精确镜像，固定 identity 文件句柄只读 VFS，验证主表结构、默认值、BINARY主键和 table-scoped integrity_check，再比对唯一 archived/NULL payload 的 receipt digest/expiry；前后精确指纹必须相同。历史命中但本地矛盾拒绝。两命令从不授权新ID、启动、迁移或删除；无在线接入、物理缩容或全部历史覆盖保证。参见使用指南第16节。
+
+#### 旧版本冷启动屏障（实验、显式不可逆）
+
+`schema-fence-status` / `schema-fence-enable <trusted-current-sha256>`。同一安装与独立见证双租约；固定只读 VFS 验证源库与见证的 DELETE 格式、全库完整性、精确绑定、可支持的表/触发器/标记、页数/revision 余量和既存身份；启用才检查实际写访问并提升见证连接。过期审批、已有屏障、预检错误不改变双库。专用 SQLite DELETE/EXTRA 事务只将 device_identity 原表改名为 device_identity_v2，并创建占用旧表名的唯一索引；精确密封密钥摘要和 NodeID 不变。历史源码从初始 Fabric 版本起先执行旧名 CREATE TABLE IF NOT EXISTS，因索引冲突而失败。新 Store 明确识别完整布局、要求见证、拒绝创建替代身份。同步 rollback/专用连接关闭先于固定句柄及双租约释放。已知提交才复验精确镜像、独立登记运行时检查点、发布 clean；登记前未知结果继续 running；结果输出失败单独分类。保留全部原永久账本，不覆盖在线旧进程或恶意整库回滚，不承诺断电原子性。详见使用指南第17节。

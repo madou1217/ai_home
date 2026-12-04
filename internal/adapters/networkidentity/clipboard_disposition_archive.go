@@ -65,9 +65,9 @@ func (s *Store) DispositionArchiveStatus(ctx context.Context) (result wire.Dispo
 
 // Read the already-persisted identity inside the same transaction. Never
 // call Identity here: it may create an identity and starts its own writer.
-func dispositionArchiveLocal(ctx context.Context, tx identityTx) (network.NodeID, error) {
+func dispositionArchiveLocal(ctx context.Context, tx identityTx, fenced bool) (network.NodeID, error) {
 	var sealed []byte
-	if err := tx.QueryRowContext(ctx, "SELECT private_key FROM device_identity WHERE id=1").Scan(&sealed); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT private_key FROM main."+identityTable(fenced)+" WHERE id=1").Scan(&sealed); err != nil {
 		return "", err
 	}
 	defer clear(sealed)
@@ -251,7 +251,7 @@ func (s *Store) archiveClipboardDispositions(ctx context.Context, clock func() t
 		}
 		var local network.NodeID
 		if limit > 0 {
-			local, e = dispositionArchiveLocal(ctx, tx)
+			local, e = dispositionArchiveLocal(ctx, tx, s.identityFenced)
 			if e != nil {
 				return e
 			}

@@ -56,6 +56,8 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   capacity-status
   witness-init <absolute-independent-private-directory> <trusted-sha256>
   witness-status
+  schema-fence-status (offline, independent witness)
+  schema-fence-enable <trusted-current-sha256> (irreversible cold-start compatibility barrier)
   witness-recovery-inspect  (offline running witness comparison; never approves startup)
   witness-recover-admission <revision>  (offline cancel only proven pre-write admission)
   witness-recover-runtime <revision>  (offline recover only an independently witnessed runtime checkpoint)
@@ -116,6 +118,8 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	switch args[0] {
+	case "schema-fence-status", "schema-fence-enable":
+		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
 	case "metadata-archive-lookup", "metadata-receipt-compare":

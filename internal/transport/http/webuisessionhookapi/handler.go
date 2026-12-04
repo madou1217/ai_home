@@ -250,6 +250,17 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			nativeTurnBound = handler.nativeTurns.RecordNativeTurnClaim(request.Context(), anyText(body["nativeRunId"]), "codex", normalized.Session.SessionID, turn, accountRef) == nil
 		}
 	}
+	nativePromptBound := false
+	if nativeRunBound && handler.nativeTurns != nil && normalized.Session.Provider == "claude" && normalized.Event.EventName == "UserPromptSubmit" {
+		prompt := anyText(rawEvent["prompt_id"])
+		camel := anyText(rawEvent["promptId"])
+		if prompt == "" {
+			prompt = camel
+		}
+		if camel == "" || camel == prompt {
+			nativePromptBound = handler.nativeTurns.RecordNativeTurnClaim(request.Context(), anyText(body["nativeRunId"]), "claude", normalized.Session.SessionID, prompt, accountRef) == nil
+		}
+	}
 	handler.applyAccountSideEffects(request, normalized, accountRef, gateway)
 
 	published := handler.bus.Publish(sessionevents.Session{
@@ -282,11 +293,12 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 
 	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":               true,
-		"published":        published,
-		"runtimeRecovered": runtimeRecovered,
-		"nativeRunBound":   nativeRunBound,
-		"nativeTurnBound":  nativeTurnBound,
+		"ok":                true,
+		"published":         published,
+		"runtimeRecovered":  runtimeRecovered,
+		"nativeRunBound":    nativeRunBound,
+		"nativeTurnBound":   nativeTurnBound,
+		"nativePromptBound": nativePromptBound,
 		"event": map[string]any{
 			"type":           normalized.Event.Type,
 			"provider":       normalized.Session.Provider,

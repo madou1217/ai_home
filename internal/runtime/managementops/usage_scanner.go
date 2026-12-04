@@ -2001,6 +2001,11 @@ func scanClaudeFile(
 	if stat.Size() < currentState.Offset {
 		startOffset = 0
 	}
+	promptEvidence := claudePromptEvidence{}
+	if startOffset > 0 {
+		promptEvidence = claudePromptEvidence{contextString(currentState.ScanContext, "claudeEvidenceSession"), contextString(currentState.ScanContext, "claudeEvidenceUUID"), contextString(currentState.ScanContext, "claudeEvidencePrompt")}
+	}
+	var messageEvidence []claudeMessageEvidence
 	projectDir := filepath.Base(filepath.Dir(filePath))
 	sessionID := basenameWithoutExt(filePath)
 	cwd, gitBranch, version := "", "", ""
@@ -2036,6 +2041,7 @@ func scanClaudeFile(
 		if v := strVal(entry, "version"); v != "" {
 			version = v
 		}
+		promptID := promptEvidence.observe(entry)
 		msg := mapVal(entry, "message")
 		entryType := strVal(entry, "type")
 
@@ -2078,6 +2084,9 @@ func scanClaudeFile(
 		if msgID != "" {
 			ek = "claude:message:" + msgID
 		}
+		if promptID != "" && claudeMessageIDPattern.MatchString(msgID) && strVal(entry, "sessionId") == sessionID {
+			messageEvidence = append(messageEvidence, claudeMessageEvidence{ek, sessionID, promptID})
+		}
 		record := UsageRecordInput{
 			EventKey:                 ek,
 			Provider:                 "claude",
@@ -2111,7 +2120,7 @@ func scanClaudeFile(
 	}
 
 	// 用 upsert：旧版本扫描可能已把 partial 帧写进库，后到的结算帧必须能覆盖。
-	ins, err := store.UpsertUsageBatch(ctx, records)
+	ins, err := store.upsertClaudeUsageBatch(ctx, records, messageEvidence)
 	if err != nil {
 		return fileScanOutcome{}, err
 	}
@@ -2144,13 +2153,16 @@ func scanClaudeFile(
 		Size:   stat.Size(),
 		Offset: stat.Size(),
 		ScanContext: map[string]any{
-			"sessionId":      sessionID,
-			"cwd":            cwd,
-			"gitBranch":      gitBranch,
-			"version":        version,
-			"startedAtMs":    startedAtMS,
-			"updatedAtMs":    updatedAtMS,
-			"scannerVersion": claudeScanContextVersion,
+			"sessionId":             sessionID,
+			"cwd":                   cwd,
+			"gitBranch":             gitBranch,
+			"version":               version,
+			"startedAtMs":           startedAtMS,
+			"updatedAtMs":           updatedAtMS,
+			"scannerVersion":        claudeScanContextVersion,
+			"claudeEvidenceSession": promptEvidence.session,
+			"claudeEvidenceUUID":    promptEvidence.uuid,
+			"claudeEvidencePrompt":  promptEvidence.prompt,
 		},
 	}); err != nil {
 		return fileScanOutcome{}, err

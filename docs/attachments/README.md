@@ -138,7 +138,13 @@ aih codex 44 --model gpt-6.1-terra -c 'model_reasoning_effort="max"' --image ./i
 
 [移动端实际详情](../assets/attachment-native-run-mobile.png)
 
-Claude 目前只展示启动关联，不显示推测用量。Codex 只显示有证据的 Turn 观测，不能将整个会话的累计用量或 Gateway 账本直接相加。
+Claude 同样支持按 Native Run 查询有证据的结算消息。使用新版 CLI、Server 与托管 Hook 后，Claude Code 2.1.336 的原生提示 ID 可关联到助手消息链。先扫描用量，再查询 Native Run；恢复同一会话时只归入对应启动的消息。
+
+![Claude Native Run 实际桌面界面](../assets/attachment-claude-message-desktop.png)
+
+[移动端实际详情](../assets/attachment-claude-message-mobile.png)
+
+Claude 的接口字段为 `claude_prompt_observations`；其中 `*_turns` 计数表示提示，而不是单条助手消息。一个提示可以产生多条结算消息。缺失消息链、侧链或冲突归属不强行统计。已匹配也不意味着完整用量；不要将 Run、整个 Session 或 Gateway 账本直接相加。
 
 ## 13. 忘记 Run ID 怎么办？
 

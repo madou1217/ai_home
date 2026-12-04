@@ -16,6 +16,7 @@ const NativeRunsPath = "/v1/management/usage/native-runs"
 
 type NativeTurnUsageSource interface {
 	QueryNativeRunTurnUsage(context.Context, string, string) (usageledger.NativeRunTurnUsage, error)
+	QueryNativeRunClaudeUsage(context.Context, string, string) (usageledger.NativeRunTurnUsage, error)
 }
 
 type NativeRunsHandler struct {
@@ -54,15 +55,23 @@ func (h *NativeRunsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]any{"ok": true, "scope": "native_launch_session_association", "run": report}
-	if report.Launch.Provider == "codex" && h.turns != nil {
+	if h.turns != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		usage, err := h.turns.QueryNativeRunTurnUsage(ctx, report.Launch.RunID, report.Launch.AccountRef)
+		var usage usageledger.NativeRunTurnUsage
+		var err error
+		field := "codex_turn_observations"
+		if report.Launch.Provider == "claude" {
+			field = "claude_prompt_observations"
+			usage, err = h.turns.QueryNativeRunClaudeUsage(ctx, report.Launch.RunID, report.Launch.AccountRef)
+		} else {
+			usage, err = h.turns.QueryNativeRunTurnUsage(ctx, report.Launch.RunID, report.Launch.AccountRef)
+		}
 		if err != nil {
 			writeJSON(w, 503, map[string]any{"error": "native_run_turn_usage_unavailable"})
 			return
 		}
-		body["codex_turn_observations"] = usage
+		body[field] = usage
 	}
 	writeJSON(w, 200, body)
 }

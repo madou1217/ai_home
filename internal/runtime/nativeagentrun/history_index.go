@@ -137,7 +137,25 @@ func ensureHistoryIndex(ctx context.Context, tx *sql.Tx, write bool) error {
 		return err
 	}
 	if id == historyIndexApplicationID {
-		return nil
+		if !write {
+			return nil
+		}
+		// Repair missing derived objects only in a positively identified index.
+		// Do not replace the database file or touch unknown objects.
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE
+ (type='table' AND name IN ('native_history_entries','native_history_state'))
+ OR (type='index' AND name='native_history_order')`).Scan(&n); err != nil {
+			return err
+		}
+		if n == 3 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, historyIndexSchema); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM native_history_state")
+		return err
 	}
 	if id != 0 || !write {
 		return ErrInvalid
@@ -158,16 +176,18 @@ func ensureHistoryIndex(ctx context.Context, tx *sql.Tx, write bool) error {
 
 func loadHistoryState(ctx context.Context, tx *sql.Tx) (historyState, error) {
 	var s historyState
-	err := tx.QueryRowContext(ctx, `SELECT generation,root_stamp,built_at_ms,skipped,truncated FROM native_history_state WHERE singleton=1`).Scan(&s.generation, &s.stamp, &s.builtAt, &s.skipped, &s.truncated)
+	var truncated int
+	err := tx.QueryRowContext(ctx, `SELECT generation,root_stamp,built_at_ms,skipped,truncated FROM native_history_state WHERE singleton=1`).Scan(&s.generation, &s.stamp, &s.builtAt, &s.skipped, &truncated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return historyState{}, nil
 	}
 	if err != nil {
 		return s, err
 	}
-	if !generationPattern.MatchString(s.generation) || s.skipped < 0 || s.skipped > historyIndexLimit || s.builtAt <= 0 {
+	if !generationPattern.MatchString(s.generation) || s.skipped < 0 || s.skipped > historyIndexLimit || s.builtAt <= 0 || (truncated != 0 && truncated != 1) {
 		return historyState{}, ErrInvalid
 	}
+	s.truncated = truncated == 1
 	return s, nil
 }
 
@@ -179,11 +199,14 @@ func registryStamp(root *os.Root) (string, error) {
 	return st.ModTime().UTC().Format(time.RFC3339Nano), nil
 }
 
-func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp string) (historyState, error) {
+func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp string, previous historyState) (historyState, error) {
 	var s historyState
-	// Only this derived table is replaced. The receipt registry and all
-	// correlation/usage facts remain untouched.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM native_history_entries"); err != nil {
+	// Stage a bounded, verified snapshot. Reconcile only changed persistent
+	// rows after the walk succeeds; all receipts and usage facts stay untouched.
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE native_history_scan(
+ run_id TEXT PRIMARY KEY NOT NULL, started_at_ms INTEGER NOT NULL,
+ provider TEXT NOT NULL, account_ref TEXT NOT NULL
+ ) STRICT, WITHOUT ROWID`); err != nil {
 		return s, err
 	}
 	f, err := root.Open(".")
@@ -191,7 +214,7 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 		return s, err
 	}
 	defer f.Close()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO native_history_entries(run_id,started_at_ms,provider,account_ref) VALUES(?,?,?,?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO native_history_scan(run_id,started_at_ms,provider,account_ref) VALUES(?,?,?,?)`)
 	if err != nil {
 		return s, err
 	}
@@ -237,11 +260,39 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 	if after != stamp {
 		return s, ErrHistoryChanged
 	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
+	// Replace the inspected subset, including stale/missing receipts, but
+	// avoid rewriting unchanged rows and their secondary index entries.
+	removed, err := tx.ExecContext(ctx, `DELETE FROM native_history_entries
+ WHERE NOT EXISTS (SELECT 1 FROM native_history_scan s WHERE s.run_id=native_history_entries.run_id)`)
+	if err != nil {
 		return s, err
 	}
-	s.generation = hex.EncodeToString(nonce[:])
+	updated, err := tx.ExecContext(ctx, `INSERT INTO native_history_entries(run_id,started_at_ms,provider,account_ref)
+ SELECT run_id,started_at_ms,provider,account_ref FROM native_history_scan WHERE true
+ ON CONFLICT(run_id) DO UPDATE SET started_at_ms=excluded.started_at_ms,provider=excluded.provider,account_ref=excluded.account_ref
+ WHERE native_history_entries.started_at_ms<>excluded.started_at_ms
+ OR native_history_entries.provider<>excluded.provider OR native_history_entries.account_ref<>excluded.account_ref`)
+	if err != nil {
+		return s, err
+	}
+	deleted, err := removed.RowsAffected()
+	if err != nil {
+		return s, err
+	}
+	changed, err := updated.RowsAffected()
+	if err != nil {
+		return s, err
+	}
+	// Unchanged snapshots retain their generation, so a periodic refresh
+	// does not invalidate another reader's pagination.
+	s.generation = previous.generation
+	if s.generation == "" || deleted != 0 || changed != 0 || previous.skipped != s.skipped || previous.truncated != s.truncated {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return s, err
+		}
+		s.generation = hex.EncodeToString(nonce[:])
+	}
 	s.stamp = stamp
 	s.builtAt = time.Now().UnixMilli()
 	_, err = tx.ExecContext(ctx, `INSERT INTO native_history_state(singleton,generation,root_stamp,built_at_ms,skipped,truncated) VALUES(1,?,?,?,?,?)
@@ -287,7 +338,13 @@ func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHi
 		return out, err
 	}
 	state, err := loadHistoryState(ctx, tx)
-	if err != nil {
+	if errors.Is(err, ErrInvalid) {
+		if !fresh {
+			return out, ErrHistoryChanged
+		}
+		// A malformed cache state is recoverable from launch receipts.
+		state = historyState{}
+	} else if err != nil {
 		return out, err
 	}
 	if fresh {
@@ -297,7 +354,7 @@ func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHi
 		}
 		age := time.Now().UnixMilli() - state.builtAt
 		if state.generation == "" || state.stamp != stamp || age < 0 || age >= 60000 || state.skipped > 0 {
-			state, err = rebuildHistoryIndex(ctx, tx, root, stamp)
+			state, err = rebuildHistoryIndex(ctx, tx, root, stamp, state)
 			if err != nil {
 				return out, err
 			}

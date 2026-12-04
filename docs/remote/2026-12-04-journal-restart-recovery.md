@@ -42,13 +42,23 @@ Mac mini M4 Journal 测试、race、vet 均 PASS；authority helper-process 退�
 
 ## Authority 独立进程退出：已提交 mutation 的响应丢失
 
-新增 `internal/adapters/remotefs/mutation_outcome_restart_test.go`，在真实 APFS 文件与 SQLite Journal 上启动两个独立测试子进程：
+新增 `internal/adapters/remotefs/mutation_outcome_restart_test.go`，在真实 APFS 文件与 SQLite Journal 上由测试父进程启动一个独立 authority helper：
 
-1. 第一个进程执行真实 `MutationWrite`，确认 authority 已提交后直接 `os.Exit(0)`；不调用 `Mutator.Close`，也不向父进程返回结果，模拟 RPC 响应丢失与 authority 进程退出。
-2. 父进程在原文件 inode 写入 `external-change` 标记。
-3. 第二个进程重新打开同一 Workspace / Journal，`MutationOutcome` 返回原 `committed` 回执；同 ID `Execute` 返回原结果，文件标记保持不变，证明没有重复执行。
+1. Helper 打开 `NewMutator` 并执行真实 `MutationWrite`，确认提交后直接 `os.Exit(0)`；不调用 `Mutator.Close`，也不向父进程返回 mutation 结果。
+2. Helper 退出后，父进程在原文件 inode 写入 `external-change` 标记，再作为重启后的 authority 打开同一 Workspace / Journal。
+3. 父进程调用 `MutationOutcome` 查询原 ID；同 ID `Execute` 返回原结果但不覆盖外部标记；同 ID 不同 payload 被 `ErrIdentityConflict` 拒绝。
 
-Mac mini M4 原生测试 PASS；`go test -race -count=3` PASS；`go vet` PASS。该测试是真实子进程退出/重开，不是实际 Connector / Hub / AWS Server / FUSE 生产服务重启。
+Mac mini M4 原生测试 PASS；`go test -race -count=3` PASS；`go vet` PASS。该测试证明 authority 子进程退出后的 Journal 恢复，不是实际 Connector / Hub / AWS Server / FUSE 生产服务重启。
+
+## Connector write-plane dispatch：MutationOutcome 的 Lease 门禁
+
+新增 `internal/adapters/workspaceconnector/write_plane_test.go`，通过真实 `mountLeasePlane.dispatch` 和 `dispatchWritePlane` 路由验证：
+
+- writable Mount Lease 可查询原 mutation outcome，并把原 ID 传给 write plane。
+- read-only Lease 被拒绝，不能触达写平面。
+- 缺少 Mount Lease 的请求被拒绝，不能绕过 managed-lease 门禁。
+
+Mac mini M4 的 `workspaceconnector` adapter 测试、race、`workspaceconnector` runtime 测试及对应 `go vet` 均 PASS。此测试覆盖 Connector 内部 dispatch/Lease 门禁，不是 WebSocket/Hub/AWS 跨设备 RPC E2E。
 
 ## 边界
 

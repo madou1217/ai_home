@@ -176,7 +176,9 @@ Native Run 也支持每页 30 条，按启动时间倒序排列。首次查看�
 
 [移动端分页](../assets/attachment-native-history-mobile.png)
 
-索引最多检查 65536 条记录。遇到超限、无效记录或超时提示，列表不代表完整历史；已知 ID 仍可直接查询。索引不会删除会话或原始用量，历史仅用于发现 ID，不累计 Token 或推断消耗。
+索引最多检查 65536 条记录。完整扫描按每批最多 256 条凭据、最多 8 个只读工作线程执行验证，数据库在同一事务内分批写入。遇到超限、无效记录或超时提示，列表不代表完整历史；已知 ID 仍可直接查询。索引不会删除会话或原始用量，历史仅用于发现 ID，不累计 Token 或推断消耗。
+
+开发验收可执行 `AIH_NATIVE_HISTORY_SCALE_TEST=1 go test ./internal/runtime/nativeagentrun -run "^TestHistoryIndexAtScale$" -count=1 -v -timeout=5m`，使用独立临时目录生成 65535 条模拟凭据，验证冷构建、分页、缓存命中、单条增量和 65537 条超限回退；不会读取真实会话或用量数据。
 
 ## 14. 如何查看工具调用次数？
 

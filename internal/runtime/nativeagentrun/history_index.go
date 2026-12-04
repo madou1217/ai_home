@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/core/usageledger"
@@ -210,6 +211,44 @@ func registryStamp(root *os.Root) (string, error) {
 	return st.ModTime().UTC().Format(time.RFC3339Nano), nil
 }
 
+const historyScanWorkers = 8
+
+func inspectHistoryBatch(ctx context.Context, root *os.Root, entries []fs.DirEntry) ([]launchEvent, error) {
+	results := make([]launchEvent, len(entries))
+	workers := min(historyScanWorkers, len(entries))
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := worker; i < len(entries); i += workers {
+				if ctx.Err() != nil {
+					return
+				}
+				entry := entries[i]
+				if !entry.IsDir() || !usageledger.ValidAgentRunID(entry.Name()) {
+					continue
+				}
+				l, stamp, err := readStampedReceipt(root, entry.Name())
+				if err == nil && l.StartedAtMS <= 253402300799999 {
+					results[i] = launchEvent{l, stamp}
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	valid := results[:0]
+	for _, r := range results {
+		if r.RunID != "" {
+			valid = append(valid, r)
+		}
+	}
+	return valid, nil
+}
+
 func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp string, previous historyState) (historyState, error) {
 	var s historyState
 	// Stage a bounded, verified snapshot. Reconcile only changed persistent
@@ -225,36 +264,32 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 		return s, err
 	}
 	defer f.Close()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO native_history_scan(run_id,started_at_ms,provider,account_ref,stamp) VALUES(?,?,?,?,?)`)
-	if err != nil {
-		return s, err
-	}
-	defer stmt.Close()
 	examined := 0
 	for {
 		entries, e := f.ReadDir(256)
 		if e != nil && !errors.Is(e, io.EOF) {
 			return s, e
 		}
-		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				return s, err
+		if remaining := historyIndexLimit - examined; len(entries) > remaining {
+			entries = entries[:remaining]
+			s.truncated = true
+		}
+		examined += len(entries)
+		// Read independently verified receipts with bounded parallelism,
+		// then stage one SQLite batch in the existing transaction.
+		// No worker writes to the index or retains data across batches.
+		receipts, err := inspectHistoryBatch(ctx, root, entries)
+		if err != nil {
+			return s, err
+		}
+		s.skipped += len(entries) - len(receipts)
+		if len(receipts) != 0 {
+			args := make([]any, 0, 5*len(receipts))
+			for _, r := range receipts {
+				args = append(args, r.RunID, r.StartedAtMS, r.Provider, r.AccountRef, r.stamp)
 			}
-			if examined == historyIndexLimit {
-				s.truncated = true
-				break
-			}
-			examined++
-			if !entry.IsDir() || !usageledger.ValidAgentRunID(entry.Name()) {
-				s.skipped++
-				continue
-			}
-			l, receiptStamp, e := readStampedReceipt(root, entry.Name())
-			if e != nil || l.StartedAtMS > 253402300799999 {
-				s.skipped++
-				continue
-			}
-			if _, err := stmt.ExecContext(ctx, l.RunID, l.StartedAtMS, l.Provider, l.AccountRef, receiptStamp); err != nil {
+			values := strings.TrimSuffix(strings.Repeat("(?,?,?,?,?),", len(receipts)), ",")
+			if _, err := tx.ExecContext(ctx, "INSERT INTO native_history_scan(run_id,started_at_ms,provider,account_ref,stamp) VALUES"+values, args...); err != nil {
 				return s, err
 			}
 		}

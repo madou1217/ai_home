@@ -57,7 +57,7 @@ var (
 	safeScalarFields = []string{
 		"session_id", "sessionId", "conversationId", "conversation_id",
 		"transcriptPath", "transcript_path", "projectPath", "project_path",
-		"projectDirName", "project_dir_name", "cwd", "turn_id", "turnId",
+		"projectDirName", "project_dir_name", "cwd", "turn_id", "turnId", "prompt_id", "promptId",
 		"invocationNum", "executionNum", "stepIdx", "timestamp", "at",
 		"eventName", "hookEventName", "hook_event_name", "event", "source",
 	}

@@ -53,7 +53,7 @@ func insertNativeTurnEvidence(ctx context.Context, tx *sql.Tx, result sql.Result
 // launch receipt and session association. Different runs claiming a turn
 // are retained as conflicting evidence; neither is allowed to count it.
 func (s *UsageStore) RecordNativeTurnClaim(ctx context.Context, run, provider, session, turn, account string) error {
-	if s == nil || s.db == nil || provider != "codex" || !usageledger.ValidAgentRunID(run) || !usageledger.ValidNativeSession(provider, session) || !usageledger.ValidNativeSession(provider, turn) || (account == "" || !isValidAccountRef(account)) {
+	if s == nil || s.db == nil || (provider != "codex" && provider != "claude") || !usageledger.ValidAgentRunID(run) || !usageledger.ValidNativeSession(provider, session) || !usageledger.ValidNativeSession(provider, turn) || (account == "" || !isValidAccountRef(account)) {
 		return usageledger.ErrInvalidQuery
 	}
 	return s.runImmediateTx(ctx, func(tx *sql.Tx) error {
@@ -79,6 +79,9 @@ const ownNativeTurns = `WITH own AS (
 )`
 
 func (s *UsageStore) QueryNativeRunTurnUsage(ctx context.Context, run, account string) (usageledger.NativeRunTurnUsage, error) {
+	return s.queryNativeRunEvidence(ctx, run, account, ownNativeTurns)
+}
+func (s *UsageStore) queryNativeRunEvidence(ctx context.Context, run, account, cte string) (usageledger.NativeRunTurnUsage, error) {
 	out := usageledger.NativeRunTurnUsage{Models: make([]usageledger.NativeSessionUsage, 0)}
 	if s == nil || s.db == nil || !usageledger.ValidAgentRunID(run) || (account == "" || !isValidAccountRef(account)) {
 		return out, usageledger.ErrInvalidQuery
@@ -88,11 +91,11 @@ func (s *UsageStore) QueryNativeRunTurnUsage(ctx context.Context, run, account s
 		return out, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, ownNativeTurns+` SELECT (SELECT COUNT(*) FROM own),(SELECT COUNT(*) FROM own WHERE conflict=1),(SELECT COUNT(*) FROM ambiguous),(SELECT COUNT(*) FROM (SELECT DISTINCT session_id,turn_id FROM matched))`, run, account).Scan(&out.ClaimedTurns, &out.ConflictedTurns, &out.AmbiguousTurns, &out.ObservedTurns)
+	err = tx.QueryRowContext(ctx, cte+` SELECT (SELECT COUNT(*) FROM own),(SELECT COUNT(*) FROM own WHERE conflict=1),(SELECT COUNT(*) FROM ambiguous),(SELECT COUNT(*) FROM (SELECT DISTINCT session_id,turn_id FROM matched))`, run, account).Scan(&out.ClaimedTurns, &out.ConflictedTurns, &out.AmbiguousTurns, &out.ObservedTurns)
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, ownNativeTurns+` SELECT model,COUNT(*),SUM(input_tokens)+SUM(cache_read_input_tokens)+SUM(cache_creation_input_tokens),SUM(output_tokens)+SUM(reasoning_output_tokens),SUM(cache_read_input_tokens),SUM(cache_creation_input_tokens),SUM(reasoning_output_tokens),SUM(total_tokens),MIN(timestamp_ms),MAX(timestamp_ms),COUNT(DISTINCT NULLIF(account_ref,'')),SUM(CASE WHEN account_ref='' THEN 1 ELSE 0 END) FROM matched GROUP BY model ORDER BY model LIMIT 101`, run, account)
+	rows, err := tx.QueryContext(ctx, cte+` SELECT model,COUNT(*),SUM(input_tokens)+SUM(cache_read_input_tokens)+SUM(cache_creation_input_tokens),SUM(output_tokens)+SUM(reasoning_output_tokens),SUM(cache_read_input_tokens),SUM(cache_creation_input_tokens),SUM(reasoning_output_tokens),SUM(total_tokens),MIN(timestamp_ms),MAX(timestamp_ms),COUNT(DISTINCT NULLIF(account_ref,'')),SUM(CASE WHEN account_ref='' THEN 1 ELSE 0 END) FROM matched GROUP BY model ORDER BY model LIMIT 101`, run, account)
 	if err != nil {
 		return out, err
 	}

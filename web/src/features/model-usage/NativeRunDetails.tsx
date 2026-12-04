@@ -10,10 +10,11 @@ export default function NativeRunDetails({run, renderModel, onSession}: {
   onSession: (session: string) => void;
 }) {
   const o = run.observations;
+  const unit = run.provider === 'claude' ? '提示' : '轮次';
   const metrics = o ? [
-    ['已声明轮次',o.claimed],['已匹配轮次',o.observed],
-    ['冲突轮次',o.conflicted],['歧义轮次',o.ambiguous],
-    ['未匹配轮次',o.claimed-o.observed-o.conflicted-o.ambiguous]
+    ['已声明' + unit,o.claimed],['已匹配' + unit,o.observed],
+    ['冲突' + unit,o.conflicted],['歧义' + unit,o.ambiguous],
+    ['未匹配' + unit,o.claimed-o.observed-o.conflicted-o.ambiguous]
   ] as const : [];
   return (
     <section className="agent-run-result" aria-label="原生启动关联">
@@ -30,10 +31,11 @@ export default function NativeRunDetails({run, renderModel, onSession}: {
         </div>)}
         {run.truncated && <p className="agent-run-meta">关联列表已截断，不代表全部会话。</p>}
       </details>
-      {!o ? <p className="agent-run-meta">{run.provider === 'claude' ? 'Claude 目前仅支持启动关联，尚无精确 Message 级用量。' : '当前 Server 尚未提供 Turn 观测数据。'} 不显示推测用量。</p> : <>
+      {!o ? <p className="agent-run-meta">{run.provider === 'claude' ? '当前 Server 尚未提供 Claude 消息观测数据。' : '当前 Server 尚未提供 Turn 观测数据。'} 不显示推测用量。</p> : <>
         <dl className="agent-run-metrics">{metrics.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{fmt(value)}</dd></div>)}</dl>
-        {(o.conflicted > 0 || o.ambiguous > 0) && <p className="agent-run-meta" role="status">冲突与歧义轮次已排除，不计入任何推测用量。</p>}
-        {!o.models.length && <p className="agent-run-meta">暂无可归因的 Turn 用量。请按需扫描后重新查询；不代表零消耗。</p>}
+        {(o.conflicted > 0 || o.ambiguous > 0) && <p className="agent-run-meta" role="status">冲突与歧义{unit}已排除，不计入任何推测用量。</p>}
+        {!o.models.length && <p className="agent-run-meta">暂无可归因的{run.provider === 'claude' ? ' Message ' : ' Turn '}用量。请按需扫描后重新查询；不代表零消耗。</p>}
+        {run.provider === 'claude' && <p className="agent-run-meta">仅统计有原生提示 ID 与消息链证据的结算消息；一个提示可能对应多条消息。</p>}
         {o.models.map(renderModel)}
       </>}
     </section>

@@ -164,7 +164,7 @@ export async function readNativeRun(id: string, target: WebUiTransportTarget, si
   if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
   if (body.ok !== true || body.scope !== 'native_launch_session_association') throw invalid();
   if (body.run === null) {
-    if (body.codex_turn_observations !== undefined) throw invalid();
+    if (body.codex_turn_observations !== undefined || body.claude_prompt_observations !== undefined) throw invalid();
     return null;
   }
   const report = object(body.run), launch = object(report.launch);
@@ -176,9 +176,11 @@ export async function readNativeRun(id: string, target: WebUiTransportTarget, si
   const startedAt = count(launch.started_at_ms);
   if (!startedAt || startedAt > 8640000000000000) throw invalid();
   let observations: NativeRunObservation | null = null;
-  if (body.codex_turn_observations !== undefined) {
-    if (launch.provider !== 'codex') throw invalid();
-    const o = object(body.codex_turn_observations);
+  if ((launch.provider === 'codex' && body.claude_prompt_observations !== undefined) ||
+    (launch.provider === 'claude' && body.codex_turn_observations !== undefined)) throw invalid();
+  const observed = launch.provider === 'claude' ? body.claude_prompt_observations : body.codex_turn_observations;
+  if (observed !== undefined) {
+    const o = object(observed);
     observations = {
       claimed: count(o.claimed_turns), observed: count(o.observed_turns),
       conflicted: count(o.conflicted_turns), ambiguous: count(o.ambiguous_turns),

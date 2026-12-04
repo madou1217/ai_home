@@ -28,9 +28,9 @@ type NativeSessionUsage struct {
 	UnattributedObservations uint64 `json:"unattributed_observations"`
 }
 
-// NativeRunTurnUsage includes only uniquely claimed, explicitly evidenced
-// Codex turn observations. It is a partial observation, never a bill or a
-// guarantee of complete run usage.
+// NativeRunTurnUsage includes uniquely claimed, explicitly evidenced native
+// observations. The counters describe Codex turns or Claude prompts, depending
+// on the source field. A match may cover only part of a prompt or launch.
 type NativeRunTurnUsage struct {
 	ClaimedTurns    uint64               `json:"claimed_turns"`
 	ConflictedTurns uint64               `json:"conflicted_turns"`

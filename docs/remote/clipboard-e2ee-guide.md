@@ -535,3 +535,28 @@ v3 已绑定归档
 中断沿用第19节 receipt-index-recover：仅允许无 sidecar 的预登记 v3 或 v4 镜像；v3 表示尚未升级，核对后可显式重试；v4 按原绑定启动。旧版恢复命令不能消费该转换。不得自行删除 journal 或更换见证。预演中强杀仍可能留下需离线核查的私有副本。
 
 v4 暂时禁止五类归档分类操作，直到安全轮换实现。绑定旧快照后若已新增归档成员，不可强行启用 v4；当前无安全换绑命令，保持 v3 并保留全部账本。v4 不赋予删除、缩容或外部唯一权威权限，不保证恶意整库回滚或任意断电故障可恢复。
+
+### 22. 安全换绑归档（v3→v4 或 v4→v4）
+
+先停止所有 owner，保留可信备份、旧绑定目录与原归档文件。旧归档必须仍可验证。新目录须为符合私有目录要求的规范绝对路径，且与安装及见证目录分离。
+
+```bash
+aih network clipboard-e2ee metadata-export /absolute/private/new-archive
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee history-index-rotate /absolute/private/new-archive NEW_REV TRUSTED_CURRENT_CHECKPOINT_SHA256
+aih network clipboard-e2ee schema-fence-status
+```
+
+使用实际导出返回的新 revision（须严格大于旧绑定 revision）及可信当前检查点。若当前见证 revision 已登记归档，按原绑定配置正常启动并 clean 关闭后再导出；不能覆盖原登记。成功返回 version=4 和新 receiptIndexBinding。将第18节两个索引环境变量同时改为新目录和 revision，再启动新版 CLI / Server。
+
+```text
+旧归档 → 验证原绑定及每条历史
+             ↓ 同一精确本地账本
+新归档 → 验证完整五类已归档集合
+             ↓
+预演 + 独立见证登记两镜像 → 原子换绑
+             ↓
+新版绑定生效；原归档、登记及永久历史全部保留
+```
+
+中断按第19节使用 receipt-index-recover RUNNING_REVISION；核对返回 receiptIndexBinding（不能只看 version，因为 v4→v4 版本不变）。恢复到旧绑定可显式重试，恢复到新绑定则更新启动配置。缺失或损坏旧文件时先恢复原绑定位置的已验证副本，不可直接绕过。旧/同 revision、缺失成员、错误审批、损坏归档均拒绝。当前只轮换已归档集合，解决 v3 过时归档升级阻塞，也支持 v4 更换目录或更新快照；尚未开放 v4 新归档分类、删除或外部唯一权威。旧文件和登记不得删除，目录与登记容量仍有既有上限。此功能不是自动轮换。

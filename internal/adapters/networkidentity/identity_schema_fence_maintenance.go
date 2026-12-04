@@ -153,9 +153,9 @@ func inspectFenceImage(ctx context.Context, source *os.File) (fenced bool, proof
 // unrelated migrations, or create missing identities. The exact approved
 // checkpoint and supported schema are verified BEFORE witness admission.
 func EnableIdentitySchemaFence(ctx context.Context, root, required, expected string) (wire.IdentitySchemaFenceStatus, error) {
-	return enableIdentitySchemaFence(ctx, root, required, expected, nil, false)
+	return enableIdentitySchemaFence(ctx, root, required, expected, nil, false, false)
 }
-func enableIdentitySchemaFence(ctx context.Context, root, required, expected string, cfg *ReceiptIndexConfig, full bool) (result wire.IdentitySchemaFenceStatus, err error) {
+func enableIdentitySchemaFence(ctx context.Context, root, required, expected string, cfg *ReceiptIndexConfig, full, rotate bool) (result wire.IdentitySchemaFenceStatus, err error) {
 	if !wire.ValidBackupDigest(expected) {
 		return result, ErrIdentitySchemaFence
 	}
@@ -190,6 +190,20 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if !fenced {
 				return ErrReceiptIndexRequired
 			}
+			if rotate {
+				if binding == nil || cfg.Revision <= binding.Revision {
+					return ErrReceiptIndexRequired
+				}
+				// Validate the old binding first. v3 allows later local
+				// archived members (except receipts); v4 requires equality.
+				// The new archive is then checked for complete coverage
+				// against precisely the same pinned source. Transitivity
+				// proves every old member remains present, without keeping
+				// two full archive maps alive simultaneously.
+				if e = verifyRotationPreimage(ctx, root, w.witnessOwner, source, *binding); e != nil {
+					return e
+				}
+			}
 			idx, e := loadReceiptIndex(ctx, root, w.witnessOwner, *cfg)
 			if e != nil {
 				return errors.Join(ErrReceiptIndex, e)
@@ -200,7 +214,7 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if e = idx.reconcilePolicy(ctx, source, full); e != nil {
 				return e
 			}
-			if !matchesReceiptBinding(binding, cfg, idx) {
+			if !rotate && !matchesReceiptBinding(binding, cfg, idx) {
 				return ErrReceiptIndexRequired
 			}
 			target = &wire.ReceiptIndexBinding{Directory: cfg.Directory, Revision: cfg.Revision, Digest: idx.digest, FullHistory: full || (binding != nil && binding.FullHistory)}
@@ -218,7 +232,7 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 		if e = ctx.Err(); e != nil {
 			return e
 		}
-		if fenced && (cfg == nil || (binding != nil && (!full || binding.FullHistory))) {
+		if fenced && !rotate && (cfg == nil || (binding != nil && (!full || binding.FullHistory))) {
 			version := 2
 			if binding != nil {
 				version = 3

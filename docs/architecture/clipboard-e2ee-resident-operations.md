@@ -141,3 +141,7 @@ witness-status只显示离线记录，不代表实际数据库已通过比对。
 #### v4 五类完整归档强制兼容屏障
 
 `history-index-enforce <bound-absolute-directory> <bound-revision> <trusted-current-sha256>` 仅接受已绑定 v3、同一完整归档与精确 clean checkpoint。双租约、固定只读预检要求五类 archived 投影逐条完全匹配；非归档本地活跃历史保留。复用私有精确预演、旧/新完整 digest 独立见证及单 SQLite 事务，将原 id DESC 兼容索引改成精确 id ASC；原绑定行和身份及其余表值不变。v4 启动强制完整集合对账，五类归档分类冻结，常规活跃业务及原双重 veto 保持。原 v3 不识别 v4。既有 recovery 仅消费预先登记且无 sidecar 的精确 v2->v3 或 v3->v4 两镜像；未知结果保持阻断。未实现轮换、物理迁移及外部唯一权威，详见指南第21节。
+
+#### 安全绑定归档轮换
+
+`history-index-rotate <new-absolute-directory> <strictly-newer-revision> <trusted-current-sha256>` 在 clean 双租约及固定精确源镜像下，先按原绑定认证旧归档并对账（v3 子集/回执完整，v4 五类完整），再认证新登记并要求五类已归档集合完全相等。由同一源证明旧成员全部保留；旧、新索引不必同时持有。复用私有预演及独立双摘要见证，原子 CAS 更新精确旧绑定行和 v4 屏障。无原始账本/旧归档/目录登记删除；所有 v4 分类继续冻结。恢复允许精确预登记 v3/v4 前镜像或 v4 后镜像，仍拒绝未知摘要、sidecar、普通恢复误消费。先前 v4 可打开完成换绑后的新配置，但不能恢复 v4 轮换前镜像，故须用支持轮换的新版执行恢复。参见指南第22节。

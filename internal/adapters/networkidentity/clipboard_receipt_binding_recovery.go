@@ -138,9 +138,11 @@ func RecoverReceiptBinding(ctx context.Context, root, required string, revision 
 		return result, ErrReceiptIndexRequired
 	}
 	b, e := bindingFromImage(ctx, source)
-	// The exact independently registered pair may be v2->v3 or v3->v4.
-	// A preimage cannot be v4, a postimage cannot be v2.
-	if e != nil || (snap.Digest == after && b == nil) || (snap.Digest != after && b != nil && b.FullHistory) {
+	// The independently precommitted pair can now also be a v4->v4
+	// rotation. A valid preimage may be v2/v3/v4; a postimage must be
+	// bound. Exact full-image commitments, not a caller-provided digest,
+	// authorize recovery. Unknown bytes and sidecars still fail closed.
+	if e != nil || (snap.Digest == after && b == nil) {
 		return result, ErrReceiptIndexRequired
 	}
 	checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)

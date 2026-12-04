@@ -211,12 +211,29 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 		return e
 	}
 	if b.FullHistory {
-		if prior == nil || prior.FullHistory {
+		if prior == nil {
 			return ErrReceiptIndexRequired
 		}
-		prior.FullHistory = true
-		if *prior != b {
-			return ErrReceiptIndexRequired
+		if b.Revision > prior.Revision {
+			// Rotation is admitted only after BOTH archives have been
+			// reconciled against the same exact witnessed preimage.
+			// Compare the complete previous row, never replace it.
+			r, e := tx.ExecContext(ctx, "UPDATE main.clipboard_receipt_index_binding SET directory=?,revision=?,digest=? WHERE id=1 AND directory=? AND revision=? AND digest=?", b.Directory, b.Revision, b.Digest, prior.Directory, prior.Revision, prior.Digest)
+			if e != nil {
+				return e
+			}
+			n, e := r.RowsAffected()
+			if e != nil || n != 1 {
+				return ErrReceiptIndexRequired
+			}
+		} else {
+			if prior.FullHistory {
+				return ErrReceiptIndexRequired
+			}
+			prior.FullHistory = true
+			if *prior != b {
+				return ErrReceiptIndexRequired
+			}
 		}
 	} else {
 		if prior != nil {
@@ -265,7 +282,7 @@ func BindReceiptIndex(ctx context.Context, root, required, expected string, cfg 
 	if !cfg.Valid() {
 		return wire.IdentitySchemaFenceStatus{}, ErrReceiptIndexRequired
 	}
-	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, false)
+	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, false, false)
 }
 
 // EnforceHistoryIndex makes the complete five-class archive mandatory.
@@ -274,7 +291,29 @@ func EnforceHistoryIndex(ctx context.Context, root, required, expected string, c
 	if !cfg.Valid() {
 		return wire.IdentitySchemaFenceStatus{}, ErrReceiptIndexRequired
 	}
-	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, true)
+	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, true, false)
+}
+
+func verifyRotationPreimage(ctx context.Context, root string, w *witnessOwner, source *os.File, b wire.ReceiptIndexBinding) error {
+	cfg := ReceiptIndexConfig{Directory: b.Directory, Revision: b.Revision}
+	idx, e := loadReceiptIndex(ctx, root, w, cfg)
+	if e != nil {
+		return errors.Join(ErrReceiptIndex, e)
+	}
+	if !matchesReceiptBinding(&b, &cfg, idx) {
+		return ErrReceiptIndexRequired
+	}
+	return idx.reconcile(ctx, source)
+}
+
+// RotateHistoryIndex requires a strictly newer registered complete archive,
+// preserves every previous member, and atomically enforces v4. No source
+// history is removed and no old catalog entry or file is modified.
+func RotateHistoryIndex(ctx context.Context, root, required, expected string, cfg ReceiptIndexConfig) (wire.IdentitySchemaFenceStatus, error) {
+	if !cfg.Valid() {
+		return wire.IdentitySchemaFenceStatus{}, ErrReceiptIndexRequired
+	}
+	return enableIdentitySchemaFence(ctx, root, required, expected, &cfg, true, true)
 }
 
 // Ensure new config cannot turn the bound policy into an optional index.

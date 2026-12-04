@@ -13,7 +13,8 @@ import (
 func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime) error {
 	enable := args[0] == "schema-fence-enable"
 	full := args[0] == "history-index-enforce"
-	bind := args[0] == "receipt-index-bind" || full
+	rotate := args[0] == "history-index-rotate"
+	bind := args[0] == "receipt-index-bind" || full || rotate
 	recoverBinding := args[0] == "receipt-index-recover"
 	var recoveryRevision int64
 	if recoverBinding {
@@ -57,6 +58,8 @@ func runIdentitySchemaFence(ctx context.Context, args []string, r commandRuntime
 	var result wire.IdentitySchemaFenceStatus
 	if recoverBinding {
 		result, e = ni.RecoverReceiptBinding(ctx, root, required, recoveryRevision)
+	} else if rotate {
+		result, e = ni.RotateHistoryIndex(ctx, root, required, args[3], cfg)
 	} else if full {
 		result, e = ni.EnforceHistoryIndex(ctx, root, required, args[3], cfg)
 	} else if bind {

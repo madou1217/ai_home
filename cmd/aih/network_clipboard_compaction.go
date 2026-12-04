@@ -21,7 +21,7 @@ func runIdentityCompactPreview(ctx context.Context, args []string, r commandRunt
 		if len(args) != 4 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) {
 			return errInvalidCommand
 		}
-	case "disposition-index-migrate", "exchange-index-migrate", "outbox-index-migrate":
+	case "history-rollover-preview", "disposition-index-migrate", "exchange-index-migrate", "outbox-index-migrate":
 		if len(args) != 3 || !wire.ValidBackupDigest(args[1]) || !filepath.IsAbs(args[2]) {
 			return errInvalidCommand
 		}
@@ -48,6 +48,8 @@ func runIdentityCompactPreview(ctx context.Context, args []string, r commandRunt
 	root := filepath.Join(home, "network-fabric")
 	var result any
 	switch args[0] {
+	case "history-rollover-preview":
+		result, e = ni.PreviewHistoryRollover(ctx, root, required, args[1], args[2])
 	case "identity-compact":
 		result, e = ni.ApplyIdentityCompaction(ctx, root, required, args[1], args[2], args[3])
 	case "identity-compact-recover":

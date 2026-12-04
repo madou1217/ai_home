@@ -164,61 +164,66 @@ func (s *Store) ArchiveClipboardOutbox(ctx context.Context) (result wire.OutboxA
 	}
 
 	err = s.withOfflineMetadataTx(ctx, knownOutboxArchiveRejection, func(tx identityTx) error {
-		before, e := outboxArchiveSnapshot(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if before.Archived > outboxArchiveTotal || before.ArchivePeakIssuer > outboxArchivePerIssuer {
-			return wire.ErrOutboxCapacity
-		}
-		limit := min(int64(outboxArchiveBatch), int64(outboxArchiveTotal)-before.Archived, before.Candidates)
-		if before.Candidates > 0 && limit == 0 {
-			return wire.ErrOutboxCapacity
-		}
-		for result.Moved < limit {
-			issuer, used, e := nextOutboxArchiveIssuer(ctx, tx)
-			if errors.Is(e, sql.ErrNoRows) {
-				break
-			}
-			if e != nil {
-				return e
-			}
-			if !network.ValidNodeID(issuer) || used < 0 || used >= outboxArchivePerIssuer {
-				return ErrOutboxArchiveInvalid
-			}
-			start := result.Moved
-			for used < outboxArchivePerIssuer && result.Moved < limit {
-				moved, e := archiveOneOutbox(ctx, tx, issuer)
-				if e != nil {
-					return e
-				}
-				if !moved {
-					if start == result.Moved {
-						return wire.ErrBackupWitnessRunning
-					}
-					break
-				}
-				used++
-				result.Moved++
-			}
-		}
-		if before.Candidates > 0 && result.Moved == 0 {
-			return wire.ErrOutboxCapacity
-		}
-		result.Status, e = outboxArchiveSnapshot(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
-			result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
-			result.Status.PayloadBytes != before.PayloadBytes || result.Status.Archived > outboxArchiveTotal ||
-			result.Status.ArchivePeakIssuer > outboxArchivePerIssuer {
-			return wire.ErrBackupWitnessRunning
-		}
-		return nil
+		return classifyOutboxBatch(ctx, tx, &result)
 	})
 	if err != nil {
 		return wire.OutboxArchiveResult{}, err
 	}
 	return result, nil
+}
+
+// Shared classifier; callers must own an offline transaction or a private preview image.
+func classifyOutboxBatch(ctx context.Context, tx identityTx, result *wire.OutboxArchiveResult) error {
+	before, e := outboxArchiveSnapshot(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if before.Archived > outboxArchiveTotal || before.ArchivePeakIssuer > outboxArchivePerIssuer {
+		return wire.ErrOutboxCapacity
+	}
+	limit := min(int64(outboxArchiveBatch), int64(outboxArchiveTotal)-before.Archived, before.Candidates)
+	if before.Candidates > 0 && limit == 0 {
+		return wire.ErrOutboxCapacity
+	}
+	for result.Moved < limit {
+		issuer, used, e := nextOutboxArchiveIssuer(ctx, tx)
+		if errors.Is(e, sql.ErrNoRows) {
+			break
+		}
+		if e != nil {
+			return e
+		}
+		if !network.ValidNodeID(issuer) || used < 0 || used >= outboxArchivePerIssuer {
+			return ErrOutboxArchiveInvalid
+		}
+		start := result.Moved
+		for used < outboxArchivePerIssuer && result.Moved < limit {
+			moved, e := archiveOneOutbox(ctx, tx, issuer)
+			if e != nil {
+				return e
+			}
+			if !moved {
+				if start == result.Moved {
+					return wire.ErrBackupWitnessRunning
+				}
+				break
+			}
+			used++
+			result.Moved++
+		}
+	}
+	if before.Candidates > 0 && result.Moved == 0 {
+		return wire.ErrOutboxCapacity
+	}
+	result.Status, e = outboxArchiveSnapshot(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
+		result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
+		result.Status.PayloadBytes != before.PayloadBytes || result.Status.Archived > outboxArchiveTotal ||
+		result.Status.ArchivePeakIssuer > outboxArchivePerIssuer {
+		return wire.ErrBackupWitnessRunning
+	}
+	return nil
 }

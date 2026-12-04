@@ -682,3 +682,15 @@ aih network clipboard-e2ee outbox-index-recover RUNNING_REVISION /absolute/priva
 ```
 
 仅接受预登记精确 v7/v8 镜像，其他恢复命令无效。两份归档租约持续至见证完成。全空历史也可依次升级 v4→v8；实际磁盘缩容仍按第24–25节操作。新分类/安全轮换仍冻结；64 MiB identity、128 MiB 合计输入限制不变。
+
+### 29. 累积归档只读预演（v8）
+
+完成 v8，停止所有 owner，保留可信完整备份及原绑定归档的独立副本：
+
+```bash
+aih network clipboard-e2ee history-rollover-preview TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+输出 priorCounts / deltaCounts / candidateCounts 按处置、交换、确认、收件回执、发件终态顺序显示旧量、新量、累计量。changed=false 表示本轮无可分类增量；changed=true 表示私有镜像已完成模拟分类与迁出、累积候选通过完整对账。candidateDigest 绑定该候选；simulatedPurgeDigest 仍带旧绑定，只是私有模拟结果，**不是可启动或恢复的检查点**。classificationTime 是本轮捕获的分类时刻，下一次预演可能改变候选摘要。
+
+不发布候选、不改变绑定、见证、生产 identity/mailbox 或旧归档内容；仍保留旧分类/轮换冻结。双份独立归档须可验证。当前预演限 identity 64 MiB、合计128 MiB；候选及前代归档各至多16 MiB、累计65536行，原分类每类最多256（确认随交换）。超限拒绝而非截断；不是操作系统内存配额。正式轮换另需发布及恢复协议。

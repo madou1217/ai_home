@@ -169,3 +169,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### v8 发件终态外部权威
 
 `outbox-index-migrate` 完成第五类已归档历史迁移；独立兼容 index、outbox_authority 列、witness_outbox_migration 前后精确摘要；两份绑定归档 lease/handle 跨删除和 clean。外部历史不得与本地 issuer/message_id 或全局 seq 碰撞，保留 AUTOINCREMENT 高水位并检查类型/唯一性。认证后精确终态重试不入队，历史状态及有界合并分页保留原值，在线只用同 issuer message ID continuation；claim/check/finish/resolve 继续否决归档历史。空 v5/v6 集合允许迁移。恢复见指南第28节；新分类和安全轮换仍需单独授权协议。
+
+#### v8 累积轮换预演
+
+`history-rollover-preview` 固定可信完整镜像、独立见证及双归档租约。复用原分类批次（处置单一时刻、交换含确认子集、已剪除回执、无负载/租约终态发件），只在隔离私有副本执行。严格五类顺序合并前代及 delta，等键拒绝，完整生产 parser 再验证跨类 join/发件唯一性；模拟迁出按实际分类数量逐类核对，再对账全部候选与剩余本地活跃记录，身份与旧绑定不变。16 MiB/65536行候选边界和64/128 MiB 输入界限，当前代 catalog revision/容量预检。只返回计数及摘要；未发布候选或登记 catalog、未切换绑定，simulatedPurgeDigest 不是恢复授权。正式发布必须另行设计，不删除永久旧 catalog trigger。见指南第29节。

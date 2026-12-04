@@ -295,36 +295,100 @@
 }
 
 .editorFrame { container: md-source / inline-size; }
-.editorFrame :global(.monaco-editor .editor-widget.find-widget) {
-  border: 1px solid var(--md-line);
-  border-radius: 10px;
-  box-shadow: 0 5px 16px rgb(25 45 34 / 14%);
-}
-@container md-source (max-width: 455px) {
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget) {
-    right: 5px !important;
-    max-width: calc(100% - 10px) !important;
-    height: auto !important;
-    padding-block: 3px 6px;
-  }
-  .editorFrame :global(.find-widget > .find-part),
-  .editorFrame :global(.find-widget.replaceToggled > .replace-part) { flex-wrap: wrap; row-gap: 2px; }
-  .editorFrame :global(.find-widget > .find-part .monaco-findInput),
-  .editorFrame :global(.find-widget > .replace-part .monaco-findInput) {
-    flex: 0 0 100%; min-width: 0; width: 100% !important;
-  }
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget .matchesCount) { display: block; margin-inline-end: auto; }
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .monaco-findInput .controls) { display: flex; }
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-actions .button),
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget .replace-actions .button) { display: flex; }
-  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .input) { padding-right: 72px !important; }
-}
 
-@container md-source (max-width: 455px) {
-.editorFrame :global(.find-widget .replace-actions .button) { width: auto; gap: 3px; padding-inline: 4px; }
-.editorFrame :global(.find-widget .replace-actions .button)::after { font: 11px/1.2 var(--md-font-ui); white-space: nowrap; }
-.editorFrame :global(.find-widget .codicon-find-replace)::after { content: '替换'; }
-.editorFrame :global(.find-widget .codicon-find-replace-all)::after { content: '全部替换'; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget) {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 30px;
+  align-items: start;
+  column-gap: 3px;
+  row-gap: 4px;
+  right: 7px !important;
+  max-width: calc(100% - 14px) !important;
+  height: auto !important;
+  margin-top: 7px;
+  padding: 4px;
+  border: 1px solid var(--md-line);
+  border-radius: 11px;
+  color: var(--md-ink);
+  background: var(--md-raised);
+  box-shadow: 0 3px 12px rgb(18 37 26 / 12%);
+  pointer-events: none;
+  visibility: hidden;
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget.visible) { pointer-events: auto; visibility: visible; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget > .find-part),
+.editorFrame :global(.monaco-editor .editor-widget.find-widget.replaceToggled > .replace-part) {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget > .find-part) { grid-row: 1; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget.replaceToggled > .replace-part) { grid-row: 2; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .monaco-findInput) {
+  flex: 1 1 0;
+  width: auto !important;
+  min-width: 0;
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .monaco-inputbox) { border-radius: 6px; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .button) {
+  box-sizing: border-box;
+  width: 24px;
+  height: 26px;
+  margin: 0;
+  border-radius: 6px;
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget > .button.toggle),
+.editorFrame :global(.monaco-editor .editor-widget.find-widget > .button.codicon-widget-close) {
+  position: static;
+  grid-row: 1;
+  grid-column: 1;
+  width: 100%;
+  height: 30px;
+  color: var(--md-muted);
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget > .button.codicon-widget-close) { grid-column: 3; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .matchesCount) {
+  display: block;
+  flex: none;
+  width: auto;
+  min-width: 0 !important;
+  margin: 0;
+  padding: 0;
+  height: auto;
+  font-size: 0;
+  line-height: 1;
+  color: var(--md-muted);
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .matchesCount)::after {
+  content: var(--md-find-count, '');
+  font: 500 11px/1 var(--md-font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .matchesCount[title]:not([title=""]))::after { content: var(--md-find-count, '') '+'; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .find-actions),
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .replace-actions) { flex: none; height: 28px; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .monaco-findInput .controls),
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .find-actions .button),
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .replace-actions .button) { display: flex; }
+.editorFrame :global(.monaco-editor .editor-widget.find-widget .find-part .input) { padding-right: 72px !important; }
+
+/* WebKit can place a delayed Monaco tooltip directly over its trigger. */
+.editorFrame:has(:global(.find-widget.visible)) :global(.context-view:has(.workbench-hover[role="tooltip"]):not(:has(a, button, [role="button"]))),
+.editorFrame:has(:global(.find-widget.visible)) :global(.context-view:has(.workbench-hover[role="tooltip"]):not(:has(a, button, [role="button"])) *) {
+  pointer-events: none !important;
+}
+.iconButton[aria-expanded='true'] { color: var(--md-accent); background: var(--md-accent-soft); }
+@container md-source (max-width: 345px) {
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget > .find-part) { flex-wrap: wrap; gap: 0; }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget > .find-part .monaco-findInput) { flex-basis: 100%; }
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget .find-actions) { margin-inline-start: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .editorFrame :global(.monaco-editor .editor-widget.find-widget) { transition: none; }
 }
 
 .about { flex: none; margin: 0 10px 8px; color: var(--md-rail-text); }

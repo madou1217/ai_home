@@ -1,6 +1,7 @@
 import * as monaco from 'monaco-editor/editor/editor.api';
 import { applySourceChanges, type SourceProjection } from './markdown-image-projection';
 import styles from './MarkdownSourceEditor.module.css';
+import { bindMarkdownFind } from './markdown-find';
 
 type Editor = monaco.editor.IStandaloneCodeEditor;
 interface Callbacks {
@@ -9,12 +10,14 @@ interface Callbacks {
   select: (start: number, end: number) => void;
   cursor: (line: number) => void;
   scroll: (line: number) => void;
+  findVisibility: (open: boolean) => void;
   selection: () => { start: number; end: number };
   undo: (redo: boolean) => string;
 }
 
 export function bindSourceEditor(editor: Editor, initial: string, callbacks: () => Callbacks) {
   const model = editor.getModel()!;
+  const search = bindMarkdownFind(editor, open => callbacks().findVisibility(open));
   const project = callbacks().project;
   let view = project(initial);
   let selectedImage = -1;
@@ -150,7 +153,8 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
   dom.addEventListener('cut', clipboard, { capture: true, signal: events.signal });
   return {
     sync, selectRaw,
-    find(replace: boolean) { editor.focus(); editor.trigger('markdown', replace ? 'editor.action.startFindReplaceAction' : 'actions.find', {}); },
+    find: search.open,
+    closeFind: search.close,
     goToLine(line: number) {
       let visibleLine = line;
       for (const image of view.images) {
@@ -171,6 +175,6 @@ export function bindSourceEditor(editor: Editor, initial: string, callbacks: () 
       selectRaw(start, end);
       if (start) editor.revealPositionInCenterIfOutsideViewport(model.getPositionAt(view.toView(start)));
     },
-    dispose() { revision++; events.abort(); changed.dispose(); cursor.dispose(); scroll.dispose(); focus.dispose(); click.dispose(); decorations.clear(); },
+    dispose() { revision++; search.dispose(); events.abort(); changed.dispose(); cursor.dispose(); scroll.dispose(); focus.dispose(); click.dispose(); decorations.clear(); },
   };
 }

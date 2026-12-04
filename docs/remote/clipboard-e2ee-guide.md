@@ -792,7 +792,7 @@ aih network clipboard-e2ee history-segment-authority-recover RUNNING_REVISION
 
 恢复需原新两组完整副本，精确前像恢复 v9 并移除未生效 head；精确后像确认 v10 并保留 head；其他镜像、错误 revision、缺失或篡改副本拒绝。收到 outcome_uncertain 先检查见证状态，仅确认为本次 running authority marker 才执行专用恢复；收到 committed_with_cleanup_error 表示 clean 事务已提交，检查 witness/status，不运行迁移恢复。不要用其他 recovery 或盲目重试。普通运行中断仍遵循原运行 checkpoint 恢复，下一次启动严格验证分段。
 
-**v10 当前仅为单基线格式切换，非无限扩容。** 原归档≤16 MiB、65536总行、各类每主体16384等限制不变；运行期仍使用有界内存类型化索引。旧 rollover/compact/migrate 等维护命令在 v10 禁止；尚无 v10 追加归档、压缩或回退协议，必须评估本地活跃账本增长，不在生产自行启用。目录副本需要协作式排他访问；Windows 目录断电持久性及任意硬件故障未证明。
+**第36节仅描述初次单基线格式切换；后续追加及维护见37、38节。** 原归档≤16 MiB、65536总行、各类每主体16384等限制不变；运行期仍使用有界内存类型化索引。旧 rollover/compact/migrate 等维护命令在 v10 禁止；本初始切换版本未包含追加与缩容，现见37、38节；仍无降级协议，必须评估本地活跃账本增长，不在生产自行启用。目录副本需要协作式排他访问；Windows 目录断电持久性及任意硬件故障未证明。
 
 ### 37. v10 追加历史（有界增量）
 
@@ -806,4 +806,27 @@ aih network clipboard-e2ee history-segment-authority-append TRUSTED_CURRENT_SHA2
 
 中断后仅在确认独立见证为本次 running 迁移时，使用第36节 history-segment-authority-recover。精确前像恢复上一代 head，精确后像保留新 head；缺失任一代副本拒绝恢复。未登记候选不得盲目覆盖或删除，先检查文件及见证。提交后输出或清理错误按第36节处理。
 
-当前每份累计归档载荷≤64 MiB、总行≤262144、每类每主体≤65536，最多16代（含基线）、每代仍≤16 MiB/65536行/16384每类每主体，持久切换最多每份80个固定成员句柄，独立见证单行≤32768字节。实际可用空间受所有预算共同限制，不是RSS保证或无限增长。v10仍用内存类型化索引，旧维护命令仍拒绝；容量监测及物理缩容、长链目录换代需继续完善后再考虑生产启用。
+当前每份累计归档载荷≤64 MiB、总行≤262144、每类每主体≤65536，最多16代（含基线）、每代仍≤16 MiB/65536行/16384每类每主体，持久切换最多每份80个固定成员句柄，独立见证单行≤32768字节。实际可用空间受所有预算共同限制，不是RSS保证或无限增长。v10仍用内存类型化索引，旧维护命令仍拒绝；容量监测及物理缩容见第38节；长链目录换代及生产验收仍未完成。
+
+
+### 38. v10 容量检查与物理缩容
+
+先停止 owner，确认独立见证 clean，备份并保留所有历史代的两份分段。使用可信 checkpoint：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-capacity TRUSTED_CURRENT_SHA256
+aih network clipboard-e2ee history-segment-authority-compact-preview TRUSTED_CURRENT_SHA256
+aih network clipboard-e2ee history-segment-authority-compact TRUSTED_CURRENT_SHA256 APPROVED_PREVIEW_SHA256
+```
+
+capacity 只读检查已认证完整链（不消耗见证 revision），返回各类记录数、累计字节/行、代数、每类主体峰值、双份成员数、见证空间、源库文件及 freelist；达到80%提醒，到上限拒绝继续增长。registeredArchiveBytes 是已登记归档载荷之和（含旧目录及增量，不是磁盘占用量）。reconciled=false 表示源镜像超维护输入预算，未完整对账；不据此执行写操作。报告不是自动追加授权或 RSS 预测。
+
+preview 使用私有副本，返回准确的 previewDigest 与可释放字节；将其作为 compact 的批准摘要。compact 仅在可缩小时重建 SQLite，保留原所有历史代、绑定 revision、主/副文件、见证链头和活跃数据，原配置不需要更新。不可释放空间时精确无操作。SQLite VACUUM 不是硬件安全擦除。
+
+发生中断，只在确认是本次 witness_segment_compaction running 标记时执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-compact-recover RUNNING_REVISION
+```
+
+专用恢复只允许精确前像或后像，两份所有代必须完整。不会自行重新缩容，也不回退历史代；旧 identity-compact-recover、追加恢复和普通运行恢复不能替代。提交后错误先检查 clean 状态，不盲目重试。仍有16代/64 MiB/262144行及主体、句柄、见证预算限制；真正持续多年增长与生产部署尚未闭环。

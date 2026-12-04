@@ -49,6 +49,8 @@ const dispositionTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_disposit
 
 func exactTransitionDDL(table string) (string, error) {
 	switch table {
+	case segmentCompactionTransitionTable:
+		return segmentCompactionTransitionSchema, nil
 	case segmentAuthorityTransitionTable:
 		return segmentAuthorityTransitionSchema, nil
 	case compactionTransitionTable:

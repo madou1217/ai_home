@@ -900,3 +900,7 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 ## R15 / C08 v10 有界增量归档
 
 实际追加命令 history-segment-authority-append，精确可信 checkpoint，分批分类、仅增量规范分段、双副本预检后排他写入，原代不改；独立见证 head 与 running marker 原子更新，固定句柄同步/全链重验，待恢复增量与独立见证 revision/checkpoint 精确交叉绑定，精确前像还原原 head、后像保留新 head。跨代类型化对账、全局主键及 seq 唯一、认证重试/冲突拒绝/分页；旧真实 v10 二进制拒绝扩展 head。只读源库、见证、分段目录均在创建候选前拒绝。三平台最终 adapter 原生各170项，CLI 专项按标签去重88项，合计598；集成85项另计，CLI/Server Build/Vet通过；真实前后像进程退出、缺失中间代拒绝；实际65536→65539行、16384→16385单主体、原阻塞记录迁出。初次最终远端复跑 SSH255，逐台重试均170项及清理标记通过。外部独立 reviewer 多次503/超时（含 NativeDirect）；依 AGENTS 审查降级链记录本地 self-review，发现并修复两项缺陷，非独立 PASS；独立复审欠账保留。审核修订 patch SHA256 7cc0ea227850eaa836410801b0d2f05beaa8a4382db77b802a94a817ad75daf6；集成基线91bf03b36；证据 .test-artifacts/c03-segment-append-20261205/（self-review-final.md 及 final-review/retry 日志）。仅隔离验收，未部署生产。累计限制64 MiB/262144行、16代、每类主体65536；实际超过16 MiB的压力验收尚未通过执行门禁，不计PASS；仍需长期目录增长、磁盘类型化查询、容量报告、物理缩容、生产端到端及独立复审。
+
+## R15 / C08 v10 容量监测与精确物理缩容
+
+真实 capacity/compact-preview/compact/compact-recover，独立 witness clean checkpoint、全链两副本和类型化对账、代数/行/字节/主体/成员/见证预算及80%告警，容量只读且不消耗 revision；私有精确预测、实际 VACUUM 仅缩小时提交，前后逻辑摘要/fence/绑定不变、所有代文件及持久 head 不变、活跃密文保留；专用 marker 精确前/后像恢复，缺失中间代和旧 recovery拒绝，实际已提交/无操作 stdout 故障区分。Mac/AWS/Windows各180项（含真实65539行、16385同主体缩容后重启），CLI专项去重105项，合计645；CLI/Server Build/Vet及最终集成通过。外部 reviewer 503，按 AGENTS 明示 self-review 降级，非独立PASS；保留复审欠账。审核 patch SHA256 438cc21677be625e0e804f1a400448d502ca7c7de6425859a5cb7df81d77503a；基线49411a39b，证据 .test-artifacts/c03-segment-maintenance-20261205/。三平台远端清理通过。指南38。无生产修改；长链目录换代、磁盘常驻类型化索引、>16MiB实际容量压力、独立复审、生产端到端仍未闭环。

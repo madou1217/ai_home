@@ -204,4 +204,9 @@ history-segment-chain-preview/verify 选取1–32个严格递增的已登记累�
 
 #### v10 有界增量追加
 
-基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、16代、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长，生产仍需容量监测/缩容/长链目录及实际部署验收。
+基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、16代、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长；容量监测/缩容见下，生产仍需长链目录及实际部署验收。
+
+
+#### v10 容量报告及精确物理缩容
+
+capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验证全链、重建有界类型化索引并对账（超源镜像维护输入预算时明确不对账），报告累计、每类主体峰值、代/成员/见证/文件预算与80%告警，见证保持 immutable；不需要旧单文件，不写候选。compact-preview 和 compact 复用相同 SQLite VACUUM 及精确私有镜像预测；逻辑全量摘要和 fence proof、v10 binding 及完整类型化对账前后一致、freelist 为0、仅缩小时提交。实际写持原/新全部分段固定句柄，同步并重验全链；独立专用 witness_segment_compaction running marker 预承诺精确前/后像，实际重建、同步、精确后像与逻辑摘要验证、双副本复验后 clean；链头字节不变。专用恢复在 running revision、全链和精确前后像满足时仅完成见证，不重写源。任何缺失/篡改代拒绝，旧命令不恢复新 marker。预览和 no-op 不消耗 revision。仍不是长期目录换代、无限增长、物理磁盘安全擦除或生产验收。

@@ -153,10 +153,11 @@ func readSegmentAuthorityHead(ctx context.Context, q schemaFenceQueryer) (result
 // as the legacy runtime, not historical row-digest lookups. This preserves
 // all existing replay, cursor, outbox pagination and reconciliation semantics.
 type segmentAuthorityPair struct {
-	dirs     [2]*archiveDirectory
-	record   wire.MetadataArchiveRecord
-	pinned   [2][]authorityMember
-	children map[int64]*segmentAuthorityPair
+	dirs            [2]*archiveDirectory
+	record          wire.MetadataArchiveRecord
+	pinned          [2][]authorityMember
+	children        map[int64]*segmentAuthorityPair
+	verifiedMembers [2]int
 }
 
 func openSegmentAuthorityPair(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead) (result *segmentAuthorityPair, err error) {
@@ -400,6 +401,7 @@ func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwn
 		}
 		g.Digest = digest
 		generation = g
+		p.verifiedMembers[i] = len(m.Segments) + 1
 		if durable {
 			if len(p.pinned[i]) != len(m.Segments)+1 {
 				return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments

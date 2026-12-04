@@ -391,6 +391,7 @@ func (s *UsageStore) ensureSchema(ctx context.Context) error {
 	}
 	statements = append(statements, nativeTurnSchema...)
 	statements = append(statements, nativeClaudeSchema...)
+	statements = append(statements, nativeToolSchema...)
 	for _, stmt := range statements {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("初始化用量数据库表结构失败: %w", err)

@@ -37,6 +37,13 @@ export default function NativeRunDetails({run, renderModel, onSession}: {
         {!o.models.length && <p className="agent-run-meta">暂无可归因的{run.provider === 'claude' ? ' Message ' : ' Turn '}用量。请按需扫描后重新查询；不代表零消耗。</p>}
         {run.provider === 'claude' && <p className="agent-run-meta">仅统计有原生提示 ID 与消息链证据的结算消息；一个提示可能对应多条消息。</p>}
         {o.models.map(renderModel)}
+        {o.tools && <section aria-label="原生工具观测">
+          <strong>工具调用观测</strong>
+          <dl className="agent-run-metrics">
+            {([['观测调用',o.tools.observed],['仅调用前',o.tools.preOnly],['收到返回',o.tools.returned],['失败事件',o.tools.failed],['冲突调用',o.tools.conflicted]] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{fmt(value)}</dd></div>)}
+          </dl>
+          <p className="agent-run-meta">按原生工具 ID 去重，与用户任务和 Token 观测分开。收到返回不代表业务成功；仅调用前不代表已执行。未观测不代表没有调用。</p>
+        </section>}
       </>}
     </section>
   );

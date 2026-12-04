@@ -73,5 +73,5 @@ const ownClaudePrompts = `WITH own AS (
 // The counters count prompts, not individual assistant messages. A matched
 // prompt can contain several settled messages and still have missing evidence.
 func (s *UsageStore) QueryNativeRunClaudeUsage(ctx context.Context, run, account string) (usageledger.NativeRunTurnUsage, error) {
-	return s.queryNativeRunEvidence(ctx, run, account, ownClaudePrompts)
+	return s.queryNativeRunEvidence(ctx, run, account, "claude", ownClaudePrompts)
 }

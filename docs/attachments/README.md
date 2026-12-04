@@ -166,6 +166,21 @@ AIH 只补充缺少的 Hook 配置链接，不复制认证配置、不自动授�
 
 每次最多展示 30 条，检查最多 4096 条记录。Gateway 按最近入账顺序发现 ID，Native 按检查范围内的启动时间排序。出现截断提示时，列表不代表完整历史；已知 ID 仍可直接查询。历史列表只用于发现 ID，不累计 Token 或推断实际消耗。
 
+## 14. 如何查看工具调用次数？
+
+更新 AIH CLI、Server，并通过原有 Hook 安装功能更新 Codex / Claude 的托管 Hook；Codex 需要在原生界面确认新增 Hook 的信任。正常执行任务后，打开「模型用量 → Agent Run → Native Run」，查询启动 ID。
+
+![工具调用观测实际桌面界面](../assets/attachment-native-tools-desktop.png)
+
+[移动端实际详情](../assets/attachment-native-tools-mobile.png)
+
+- 观测调用：按原生工具 ID 去重，包含冲突调用。
+- 仅调用前：尚未收到返回或失败事件，不代表已经执行。
+- 收到返回：收到完成 Hook，不代表业务成功；失败事件：收到明确失败 Hook。
+- 冲突调用：身份、任务归属或返回/失败证据冲突，不归入其他三类。
+
+工具事件不依赖 Token 扫描，缺少 Hook 不代表没有调用。不统计 Gateway 或历史转写中的推测工具次数；已有 Run 不自动回填。
+
 ## 粘贴失败怎么办？
 
 | 现象 | 解决办法 |

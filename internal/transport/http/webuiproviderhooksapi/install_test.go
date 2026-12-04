@@ -252,7 +252,7 @@ func TestInstallPreservesUserHooks(t *testing.T) {
 	if !strings.Contains(text, "echo user") {
 		t.Fatalf("用户 hook 被删除: %s", text)
 	}
-	if strings.Count(text, managedHookMarker) != 7 {
+	if strings.Count(text, managedHookMarker) != 10 {
 		t.Fatalf("托管 handler 数量不对: %s", text)
 	}
 

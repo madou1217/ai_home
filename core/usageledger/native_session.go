@@ -37,4 +37,5 @@ type NativeRunTurnUsage struct {
 	AmbiguousTurns  uint64               `json:"ambiguous_turns"`
 	ObservedTurns   uint64               `json:"observed_turns"`
 	Models          []NativeSessionUsage `json:"models"`
+	Tools           *NativeToolUsage     `json:"tools,omitempty"`
 }

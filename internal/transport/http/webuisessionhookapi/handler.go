@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/core/usageledger"
 	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 	"github.com/madou1217/ai_home/internal/runtime/sessionevents"
 )
@@ -49,6 +50,7 @@ type Authorizer interface {
 // Dependencies 汇总 provider hook handler 依赖。
 type NativeTurnRecorder interface {
 	RecordNativeTurnClaim(context.Context, string, string, string, string, string) error
+	RecordNativeToolEvent(context.Context, usageledger.NativeToolEvent) (bool, error)
 }
 
 type Dependencies struct {
@@ -261,6 +263,12 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 			nativePromptBound = handler.nativeTurns.RecordNativeTurnClaim(request.Context(), anyText(body["nativeRunId"]), "claude", normalized.Session.SessionID, prompt, accountRef) == nil
 		}
 	}
+	nativeToolRecorded := false
+	if !gateway && handler.nativeTurns != nil {
+		if event, ok := nativeToolEvent(body, rawEvent, normalized.Session.Provider, normalized.Session.SessionID, normalized.Event.EventName, accountRef); ok {
+			nativeToolRecorded, _ = handler.nativeTurns.RecordNativeToolEvent(request.Context(), event)
+		}
+	}
 	handler.applyAccountSideEffects(request, normalized, accountRef, gateway)
 
 	published := handler.bus.Publish(sessionevents.Session{
@@ -293,12 +301,13 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 	}
 
 	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":                true,
-		"published":         published,
-		"runtimeRecovered":  runtimeRecovered,
-		"nativeRunBound":    nativeRunBound,
-		"nativeTurnBound":   nativeTurnBound,
-		"nativePromptBound": nativePromptBound,
+		"ok":                 true,
+		"published":          published,
+		"runtimeRecovered":   runtimeRecovered,
+		"nativeRunBound":     nativeRunBound,
+		"nativeTurnBound":    nativeTurnBound,
+		"nativePromptBound":  nativePromptBound,
+		"nativeToolRecorded": nativeToolRecorded,
 		"event": map[string]any{
 			"type":           normalized.Event.Type,
 			"provider":       normalized.Session.Provider,

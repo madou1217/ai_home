@@ -161,7 +161,7 @@ func builtinCodex() Definition {
 			},
 			// PermissionRequest / Interrupt feed the terminal title's "waiting for you"
 			// and "interrupted" frames (codex 0.166 hook engine; schema verified from the binary).
-			Events: []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Interrupt", "Stop"},
+			Events: []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Interrupt", "PreToolUse", "PostToolUse", "Stop"},
 		},
 		CLI: &CLIConfig{
 			Order:       4,
@@ -312,7 +312,7 @@ func builtinClaude() Definition {
 			// PermissionRequest feed the terminal title's "waiting for you" frame.
 			// Session state treats only permission/input notifications as questions;
 			// idle_prompt means the turn is over and the CLI awaits the next prompt.
-			Events: []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "Stop", "StopFailure", "SessionEnd"},
+			Events: []string{"SessionStart", "UserPromptSubmit", "PermissionRequest", "Notification", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure", "SessionEnd"},
 		},
 		CLI: &CLIConfig{
 			Order:      3,

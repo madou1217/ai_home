@@ -79,9 +79,9 @@ const ownNativeTurns = `WITH own AS (
 )`
 
 func (s *UsageStore) QueryNativeRunTurnUsage(ctx context.Context, run, account string) (usageledger.NativeRunTurnUsage, error) {
-	return s.queryNativeRunEvidence(ctx, run, account, ownNativeTurns)
+	return s.queryNativeRunEvidence(ctx, run, account, "codex", ownNativeTurns)
 }
-func (s *UsageStore) queryNativeRunEvidence(ctx context.Context, run, account, cte string) (usageledger.NativeRunTurnUsage, error) {
+func (s *UsageStore) queryNativeRunEvidence(ctx context.Context, run, account, provider, cte string) (usageledger.NativeRunTurnUsage, error) {
 	out := usageledger.NativeRunTurnUsage{Models: make([]usageledger.NativeSessionUsage, 0)}
 	if s == nil || s.db == nil || !usageledger.ValidAgentRunID(run) || (account == "" || !isValidAccountRef(account)) {
 		return out, usageledger.ErrInvalidQuery
@@ -114,6 +114,10 @@ func (s *UsageStore) queryNativeRunEvidence(ctx context.Context, run, account, c
 		return out, err
 	}
 	if err := rows.Close(); err != nil {
+		return out, err
+	}
+	out.Tools, err = queryNativeTools(ctx, tx, run, provider, account)
+	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit()

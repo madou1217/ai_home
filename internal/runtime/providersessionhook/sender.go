@@ -180,10 +180,17 @@ func buildReceiverBody(parsed parsedArgs, stdin []byte, getenv func(string) stri
 			}
 		}
 	}
+	payload := sanitizePayload(source)
+	if (parsed.provider == "codex" || parsed.provider == "claude") && (parsed.eventName == "PreToolUse" || parsed.eventName == "PostToolUse" || parsed.eventName == "PostToolUseFailure") {
+		payload = map[string]any{}
+		for _, field := range []string{"session_id", "sessionId", "cwd", "transcript_path", "transcriptPath", "turn_id", "turnId", "prompt_id", "promptId", "tool_use_id", "toolUseId", "tool_name", "toolName", "hook_event_name", "timestamp", "at"} {
+			copySafeScalar(source, payload, field)
+		}
+	}
 	body := map[string]any{
 		"provider":  strings.ToLower(strings.TrimSpace(parsed.provider)),
 		"eventName": strings.TrimSpace(parsed.eventName),
-		"payload":   sanitizePayload(source),
+		"payload":   payload,
 	}
 	if getenv != nil {
 		if correlation := readSessionIntentField(getenv(SessionIntentEnv), "correlation"); correlation != "" {

@@ -132,12 +132,20 @@ function parseNativeModels(models: unknown): NativeSessionRow[] {
   });
 }
 
+export interface NativeToolObservation {
+  observed: number;
+  preOnly: number;
+  returned: number;
+  failed: number;
+  conflicted: number;
+}
 export interface NativeRunObservation {
   claimed: number;
   observed: number;
   conflicted: number;
   ambiguous: number;
   models: NativeSessionRow[];
+  tools?: NativeToolObservation;
 }
 export interface NativeRun {
   runId: string;
@@ -186,6 +194,13 @@ export async function readNativeRun(id: string, target: WebUiTransportTarget, si
       conflicted: count(o.conflicted_turns), ambiguous: count(o.ambiguous_turns),
       models: parseNativeModels(o.models)
     };
+    if (o.tools !== undefined) {
+      const t = object(o.tools);
+      const tools = {observed:count(t.observed),preOnly:count(t.pre_only),returned:count(t.returned),failed:count(t.failed),conflicted:count(t.conflicted)};
+      const sum = tools.preOnly + tools.returned + tools.failed + tools.conflicted;
+      if (!Number.isSafeInteger(sum) || sum !== tools.observed) throw invalid();
+      observations.tools = tools;
+    }
     const excluded = observations.conflicted + observations.ambiguous;
     if (!Number.isSafeInteger(excluded) || excluded > observations.claimed ||
       observations.observed > observations.claimed - excluded ||

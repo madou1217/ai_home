@@ -44,14 +44,15 @@ flowchart TD
 | AWS Ubuntu ARM64 / Linux inotify | 同一组测试重复 50/10 轮，race、vet：PASS；Linux 7.0 `/dev/fuse` watched mount 内核通知集成 50 轮、race 5 轮 PASS |
 | Windows AMD64 | 测试二进制交叉编译：PASS；Windows 真机运行：未验 |
 
-原生 Watch 协议与消费端测试通过 [PR #26](https://github.com/madou1217/ai_home/pull/26) 合并，提交：`ae447445`。Linux FUSE 内核通知集成通过 [PR #27](https://github.com/madou1217/ai_home/pull/27) 合并，提交：`f8138a61`。
+原生 Watch 协议与消费端测试通过 [PR #26](https://github.com/madou1217/ai_home/pull/26) 合并，提交：`ae447445`。Linux FUSE 内核通知集成通过 [PR #27](https://github.com/madou1217/ai_home/pull/27) 合并，提交：`f8138a61`。Connector session replacement 生命周期与 cursor 连续性通过 [PR #28](https://github.com/madou1217/ai_home/pull/28) 合并，提交：`3af3c0c7`。
 
 ## 尚未宣称完成的部分
 
 - 不保证 inotify、FSEvents 和 Windows watcher 的事件语义完全一致。
 - 不保证事件流是无损、可用于审计的历史记录。
 - PR #27 在 AWS Linux `/dev/fuse` 上验证真实内核通知：文件内容/目录项失效、预先缓存的负目录项 create、identity-matched `FUSE_NOTIFY_DELETE`。测试连续 50 轮，Race 下 5 轮；测试中的远端 authority/transport 是进程内模拟。
-- Mac↔AWS 真实网络传输与 FUSE 内核通知的端到端故障注入尚未覆盖；本次 FUSE 测试只模拟远端 authority/transport。
-- Windows/WSL 真机、所有 Harness 的真实 watcher 行为仍需验收。
+- PR #28 在 Mac mini M4 / Darwin 与 AWS Ubuntu ARM64 / Linux 分别验证 30 轮：旧 session 关闭不销毁 lifetime-owned native watcher；新 session 对同一 workspace/root 重新绑定后 generation 不变、cursor 单调递增；workspace/root identity 变化、root path 被替换、lifetime closed 均 fail-closed。Race 与 Vet 均 PASS。该测试验证本机 native source 生命周期，不是物理 Mac↔AWS WebSocket E2E。
+- Mac↔AWS 真实网络传输与 FUSE 内核通知的端到端故障注入尚未覆盖；PR #27 的 FUSE 测试使用进程内模拟远端 authority/transport。
+- Windows/WSL 真机、所有 Harness 的真实 watcher 行为仍需验收；Mac↔AWS Connector/WebSocket 真实事件传输与断网重连 E2E 仍未验收。
 
 **使用判断：** 收到普通事件就处理对应路径；收到 Reset 就重新扫描，不要猜测或补造丢失的事件。

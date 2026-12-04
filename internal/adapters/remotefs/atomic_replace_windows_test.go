@@ -47,7 +47,7 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	root, err := openWinRoot(rootPath)
+	root, err := openWinRootForMutation(rootPath)
 	if err != nil {
 		t.Fatal(err)
 	}

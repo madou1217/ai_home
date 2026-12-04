@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 const root=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(root,'..');
-const shared=['index.html','studio.css','controls.css','workspace.css','interaction.css','design-tokens.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt','studio.js','actions.js','sse-core.js','inference.js','transport.js','runtime.js','workspace.js','select.js','icon.png'];
+const shared=['index.html','studio.css','controls.css','workspace.css','interaction.css','design-tokens.css','typography.css','font-ready.js','fonts/Inter.woff2','fonts/NotoSansSC.woff2','fonts/Inter-OFL.txt','fonts/NotoSansSC-OFL.txt','studio.js','actions.js','sse-core.js','inference.js','transport.js','runtime.js','image-inbox.js','workspace.js','select.js','icon.png'];
 const publish=process.argv.includes('--publish-web');
 const sseCore=await readFile(join(root,'src/sse-core.js'),'utf8');
 async function copy(dir,files,source){

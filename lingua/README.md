@@ -2,6 +2,14 @@
 
 This package is the new client implementation. The V2.0 reference is in ../docs/design/lingua-v2.html. Lingua connects to the standard inference API (/v1/models and /v1/chat/completions) with an ordinary API Key, never the management API. No historical client UI modules are imported.
 
+## 图片翻译与 OCR
+
+在「图片翻译」中打开文件、粘贴图片或拖入截图。AIH Recorder 也可以直接发送选区。打开图片后可以先校对原文，再使用已配置的翻译服务。OCR 默认在本机运行。
+
+macOS 使用 Apple Vision，Windows 使用 Windows OCR 和系统安装的识别语言。Linux 使用 Tesseract，Debian 可安装 `tesseract-ocr-eng`、`tesseract-ocr-chi-sim`。桌面版的「多引擎核对」会列出每个可用引擎的转写、分歧和缺失组件。引擎一致只代表转写相同。
+
+可选的 RapidOCR 使用 Python 3.12 环境中的 `rapidocr-onnxruntime==1.4.4`。可将虚拟环境放在系统本地应用数据目录的 `com.aihome.lingua/ocr` 下，或设置 `LINGUA_RAPIDOCR_PYTHON` 指向其解释器。命令行 `lingua-desktop --ocr-report <图片> 自动检测 verify` 输出与界面相同的候选结果，`--import-png` 从标准输入接收 PNG 并打开工作台。
+
 ## Build and open
 ```sh
 cd lingua

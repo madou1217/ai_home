@@ -160,9 +160,35 @@
     selectedFile=file;const target=$('filePreview'),url=URL.createObjectURL(file);
     target.innerHTML='<div class="card" style="padding:15px"><b>'+esc(file.name)+'</b><img alt="图片预览" style="display:block;max-width:100%;max-height:300px;margin:15px auto;border-radius:8px" src="'+url+'"><p class="muted small" id="ocrStatus">正在进行本地 OCR…</p><textarea id="manualOCR" class="field" style="width:100%;min-height:95px" placeholder="识别结果"></textarea><div style="margin-top:9px">'+button('送入工作台',"transferText($('manualOCR').value)",'arrow','primary')+'</div></div>';
     target.querySelector('img').addEventListener('load',()=>URL.revokeObjectURL(url),{once:true});
-    try{const text=await transport.invoke('ocr_image',{bytes:Array.from(new Uint8Array(await file.arrayBuffer())),language:S.config.ocrLang||'自动检测'});if($('filePreview')!==target||selectedFile!==file)return;$('manualOCR').value=text;$('ocrStatus').textContent=text?'本地识别完成':'未识别到文本';}
+    try {
+      const policy=S.config.ocrPolicy;
+      const mode=({'自动选择':'auto','多引擎校对':'verify'})[policy]||policy||'auto';
+      const report=await transport.invoke('ocr_report',{bytes:Array.from(new Uint8Array(await file.arrayBuffer())),language:S.config.ocrLang||'自动检测',mode});
+      if($('filePreview')!==target||selectedFile!==file)return;
+      const field=$('manualOCR'), status=$('ocrStatus');
+      field.value=report.text;
+      const agreement={agree:'各引擎逐字一致',review:'识别结果有分歧，请核对原图',single:'单引擎结果'};
+      status.textContent=report.provider+' · '+agreement[report.agreement];
+      for(const candidate of report.candidates){
+        if(report.agreement!=='review')break;
+        const details=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+        summary.textContent=candidate.provider;pre.textContent=candidate.text;pre.style.whiteSpace='pre-wrap';
+        const choose=document.createElement('button');choose.className='btn';choose.textContent='采用此结果';
+        choose.onclick=()=>{field.value=candidate.text;status.textContent='已选择 '+candidate.provider;};
+        details.append(summary,pre,choose);field.before(details);
+      }
+      if(report.unavailable.length){
+        const details=document.createElement('details'),summary=document.createElement('summary');
+        summary.textContent='其他引擎状态';details.append(summary,document.createTextNode(report.unavailable.join('；')));field.before(details);
+      }
+    }
     catch(error){if($('filePreview')===target&&selectedFile===file)$('ocrStatus').textContent='识别失败：'+String(error.message||error);}
   };
+  document.addEventListener('paste',event=>{
+    if(page!=='ocr'||event.defaultPrevented)return;
+    const image=Array.from(event.clipboardData?.files||[]).find(file=>file.type.startsWith('image/'));
+    if(image){event.preventDefault();void showFile(image);}
+  });
   const browserCopy=copy;
   copy=async function(text){if(!text)return toast('暂无可复制的文本');if(!transport.native)return browserCopy(text);try{await transport.invoke('clipboard_write',{text});toast('已复制');}catch(error){toast('复制失败：'+String(error.message||error));}};
   const oldRender=render;
@@ -216,7 +242,7 @@
     applyMotion();applyPlatform();applyTheme();go(firstPage);connectionState('正在连接…',false);
     if(transport.native){
       // Wait for the first actual layout and paint before presenting the window.
-      let shown=false;const show=()=>{if(shown)return;shown=true;void transport.invoke('window_ready').catch(()=>{});};await (window.LinguaFontsReady?.()||Promise.resolve());requestAnimationFrame(show);
+      let shown=false;const show=()=>{if(shown)return;shown=true;void transport.invoke('window_ready').then(()=>window.LinguaImages?.check()).catch(()=>{});};await (window.LinguaFontsReady?.()||Promise.resolve());requestAnimationFrame(show);
       // Hidden WebViews may throttle requestAnimationFrame.
       setTimeout(show,250);
     }

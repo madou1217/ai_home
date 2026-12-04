@@ -15,6 +15,7 @@ mod browser_setup;
 mod native_selection;
 mod quick;
 mod ocr;
+mod image_inbox;
 mod window_corners;
 mod window_icons;
 
@@ -267,15 +268,40 @@ async fn ocr_image(bytes: Vec<u8>, language: String) -> Result<String, String> {
     ocr::recognize(bytes, language).await
 }
 
+#[tauri::command]
+async fn ocr_report(bytes: Vec<u8>, language: String, mode: String) -> Result<Value, String> {
+    ocr::report(bytes, language, &mode).await
+}
+
 fn main() {
     // The CLI and the GUI invoke the same native OCR implementation.
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
+        #[cfg(windows)]
+        if flag == "--windows-ocr-worker" {
+            let Some(path) = args.next() else { std::process::exit(2); };
+            let lang = args.next().unwrap_or_default();
+            match ocr::windows::recognize(std::path::Path::new(&path), &lang.to_string_lossy()) {
+                Ok(text) => println!("{text}"),
+                Err(error) => { eprintln!("Windows OCR：{error}"); std::process::exit(1); }
+            }
+            return;
+        }
+        if flag == "--import-png" {
+            let result = image_inbox::enqueue(std::io::stdin().lock()).and_then(|()| {
+                use std::process::{Command, Stdio};
+                Command::new(std::env::current_exe()?).stdin(Stdio::null())
+                    .stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
+            });
+            if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+            println!("image-queued");
+            return;
+        }
         if flag == "--version" || flag == "--build-info" {
             println!("{}", include_str!("../../../dist/desktop/build-info.json"));
             return;
         }
-        if flag == "--ocr" || flag == "--ocr-worker" {
+        if flag == "--ocr" || flag == "--ocr-report" || flag == "--ocr-worker" {
             let result = args.next().ok_or_else(|| "用法: lingua-desktop --ocr <image> [language]".to_string()).and_then(|path| {
                 let path = std::path::PathBuf::from(path);
                 let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -284,6 +310,10 @@ fn main() {
                 let language = args.next().map(|s|s.to_string_lossy().into_owned()).unwrap_or_else(||"自动检测".into());
                 #[cfg(target_os = "macos")]
                 if flag == "--ocr-worker" { return ocr::vision(&bytes, &language); }
+                if flag == "--ocr-report" {
+                    let mode = args.next().unwrap_or_else(|| "auto".into());
+                    return tauri::async_runtime::block_on(ocr::report(bytes, language, &mode.to_string_lossy())).map(|v|v.to_string());
+                }
                 tauri::async_runtime::block_on(ocr::recognize(bytes, language))
             });
             match result { Ok(text) => println!("{text}"), Err(error) => { eprintln!("{error}"); std::process::exit(1); } }
@@ -326,7 +356,7 @@ fn main() {
                         let Some(window)=app.get_webview_window("main") else {return;};
                         let state=app.state::<Upgrade>();
                         match action {
-                            instance::Action::Activate => { if state.ready.load(Ordering::Acquire) {focus_window(&window);} }
+                            instance::Action::Activate => { if state.ready.load(Ordering::Acquire) {focus_window(&window); let _ = window.eval("window.LinguaImages?.check()");} }
                             instance::Action::Upgrade => {
                                 if let Ok(mut pending)=state.pending.lock() {*pending=Some(deadline);}
                                 if state.ready.load(Ordering::Acquire) {prepare_upgrade(&window);}
@@ -348,7 +378,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
+        .invoke_handler(tauri::generate_handler![app_release::desktop_release_info, app_release::check_desktop_release, app_release::open_desktop_release,request_json, stream_translation, cancel_stream, clipboard_write, clipboard_read, browser_setup::browser_inventory, browser_setup::prepare_browser_extension, quick::quick_configure, quick::quick_capabilities, quick::quick_permission, quick::quick_start, quick::quick_preview, quick::quick_snapshot, quick::quick_present, quick::quick_hide, quick::quick_cancel, quick::quick_retry, quick::quick_choose, quick::quick_layout, quick::quick_pin, quick::quick_authorize, quick::quick_clipboard, quick::quick_drag, image_inbox::queued_images, image_inbox::read_queued_image, image_inbox::acknowledge_image, ocr_report, ocr_image, take_upgrade_draft, window_ready, finish_upgrade])
         .build(tauri::generate_context!())
         .expect("Lingua desktop runtime")
         .run(|_app, event| {

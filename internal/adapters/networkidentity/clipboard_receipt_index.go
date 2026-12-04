@@ -220,6 +220,7 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	idx.migrated = b != nil && b.MigratedReceipts
 	idx.history.migratedDispositions = b != nil && b.MigratedDispositions
 	idx.history.migratedExchanges = b != nil && b.MigratedExchanges
+	idx.history.migratedOutbox = b != nil && b.MigratedOutbox
 	if e = verifyIndexedReceiptSchema(ctx, db, idx.migrated); e != nil {
 		return e
 	}

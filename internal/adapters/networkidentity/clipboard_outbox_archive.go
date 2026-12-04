@@ -55,7 +55,19 @@ func (s *Store) OutboxArchiveStatus(ctx context.Context) (result wire.OutboxArch
 	err = s.withOfflineMetadataTx(ctx, knownOutboxArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = outboxArchiveSnapshot(ctx, tx)
-		return e
+		if e != nil {
+			return e
+		}
+		if s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
+			h := &s.receiptIndex.history
+			result.ExternalArchived = int64(len(h.outbox))
+			result.Archived += result.ExternalArchived
+			result.Total += result.ExternalArchived
+			for _, rows := range h.outboxByIssuer {
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, int64(len(rows)))
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return wire.OutboxArchiveStatus{}, err

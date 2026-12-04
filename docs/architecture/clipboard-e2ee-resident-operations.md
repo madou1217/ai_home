@@ -165,3 +165,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### v7 交换与确认历史外部权威
 
 `exchange-index-migrate` 原子迁移完整绑定归档中的交换及确认子集；新兼容 index、两表 authority 列、独立 witness_exchange_migration 精确双摘要；双归档 lease/handle 跨删除和 clean。活跃交换及确认严格有界、无外部碰撞、确认须关联未中止本地交换；当前 key/stage/commit 不得关联外部历史，恢复回执只允许精确外部已中止 epoch。外部交换查找支持原精确中止/恢复语义，确认只用于旧信封判断，当前密钥/阶段仍否决历史。专用 exchange-index-recover 不消费其他 marker。发件历史仍本地；见指南第27节。
+
+#### v8 发件终态外部权威
+
+`outbox-index-migrate` 完成第五类已归档历史迁移；独立兼容 index、outbox_authority 列、witness_outbox_migration 前后精确摘要；两份绑定归档 lease/handle 跨删除和 clean。外部历史不得与本地 issuer/message_id 或全局 seq 碰撞，保留 AUTOINCREMENT 高水位并检查类型/唯一性。认证后精确终态重试不入队，历史状态及有界合并分页保留原值，在线只用同 issuer message ID continuation；claim/check/finish/resolve 继续否决归档历史。空 v5/v6 集合允许迁移。恢复见指南第28节；新分类和安全轮换仍需单独授权协议。

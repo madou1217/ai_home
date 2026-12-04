@@ -10,6 +10,7 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 )
 
+var ErrOutboxMigrationUncertain = errors.New("clipboard_outbox_migration_outcome_uncertain: inspect witness; use outbox-index-recover, never retry blindly")
 var ErrExchangeMigrationUncertain = errors.New("clipboard_exchange_migration_outcome_uncertain: inspect witness; use exchange-index-recover, never retry blindly")
 var ErrDispositionMigrationUncertain = errors.New("clipboard_disposition_migration_outcome_uncertain: inspect witness; use disposition-index-recover, never retry blindly")
 
@@ -21,10 +22,16 @@ func MigrateDispositionIndex(ctx context.Context, root, required, expected, repl
 func MigrateExchangeIndex(ctx context.Context, root, required, expected, replica string) (wire.IdentitySchemaFenceStatus, error) {
 	return migrateHistoryAuthority(ctx, root, required, expected, replica, exchangeTransitionTable)
 }
+func MigrateOutboxIndex(ctx context.Context, root, required, expected, replica string) (wire.IdentitySchemaFenceStatus, error) {
+	return migrateHistoryAuthority(ctx, root, required, expected, replica, outboxTransitionTable)
+}
 func migrateHistoryAuthority(ctx context.Context, root, required, expected, replica, marker string) (result wire.IdentitySchemaFenceStatus, err error) {
 	version := 6
 	uncertain := ErrDispositionMigrationUncertain
-	if marker == exchangeTransitionTable {
+	if marker == outboxTransitionTable {
+		version = 8
+		uncertain = ErrOutboxMigrationUncertain
+	} else if marker == exchangeTransitionTable {
 		version = 7
 		uncertain = ErrExchangeMigrationUncertain
 	} else if marker != dispositionTransitionTable {
@@ -61,7 +68,12 @@ func migrateHistoryAuthority(ctx context.Context, root, required, expected, repl
 			return e
 		}
 		target := *b
-		if marker == exchangeTransitionTable {
+		if marker == outboxTransitionTable {
+			if !b.MigratedExchanges || b.MigratedOutbox {
+				return ErrHistoryIndex
+			}
+			target.MigratedOutbox = true
+		} else if marker == exchangeTransitionTable {
 			if !b.MigratedDispositions || b.MigratedExchanges {
 				return ErrHistoryIndex
 			}
@@ -241,4 +253,8 @@ func RecoverDispositionMigration(ctx context.Context, root, required string, rev
 
 func RecoverExchangeMigration(ctx context.Context, root, required string, revision int64, replica string) (wire.IdentityCompactionResult, error) {
 	return recoverExactMutation(ctx, root, required, revision, replica, exchangeTransitionTable)
+}
+
+func RecoverOutboxMigration(ctx context.Context, root, required string, revision int64, replica string) (wire.IdentityCompactionResult, error) {
+	return recoverExactMutation(ctx, root, required, revision, replica, outboxTransitionTable)
 }

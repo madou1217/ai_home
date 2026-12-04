@@ -663,3 +663,22 @@ aih network clipboard-e2ee exchange-index-recover RUNNING_REVISION /absolute/pri
 ```
 
 两份归档租约持有至独立见证完成。迁移不保证磁盘缩小，可继续第24–25节预演/缩容。64 MiB identity、128 MiB 合计输入限制不变。
+
+### 28. v8 发件终态历史外部权威
+
+完成 v7，停全部 owner，保留完整备份和原绑定的两份独立归档。使用可信当前完整检查点：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee outbox-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+成功为版本8。只移走已归档且无负载、无租约的终态发件记录，保留所有活跃发件、原序列分配及其他数据。认证后的精确重试返回原终态，不重新发送；历史状态与分页仍可读，在线分页只使用本签发方消息 ID。accepted 仍只表示服务器存储，不表示收件方已接收。
+
+中断时查 witness-status，不盲目重试或删除 sidecar：
+
+```bash
+aih network clipboard-e2ee outbox-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受预登记精确 v7/v8 镜像，其他恢复命令无效。两份归档租约持续至见证完成。全空历史也可依次升级 v4→v8；实际磁盘缩容仍按第24–25节操作。新分类/安全轮换仍冻结；64 MiB identity、128 MiB 合计输入限制不变。

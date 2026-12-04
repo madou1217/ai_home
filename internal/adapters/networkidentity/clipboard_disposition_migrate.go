@@ -15,7 +15,7 @@ const migratedDispositionColumn = "disposition_authority INTEGER NOT NULL DEFAUL
 // and the authoritative issuer cursor are never rewritten.
 func deleteMigratedDispositions(ctx context.Context, tx *sql.Tx) error {
 	var n int64
-	if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.clipboard_inbox_disposition_archive").Scan(&n); e != nil || n <= 0 || n > dispositionArchiveTotal {
+	if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.clipboard_inbox_disposition_archive").Scan(&n); e != nil || n < 0 || n > dispositionArchiveTotal {
 		return ErrHistoryIndex
 	}
 	if _, e := tx.ExecContext(ctx, "ALTER TABLE main.clipboard_inbox_disposition_archive ADD COLUMN "+migratedDispositionColumn); e != nil {
@@ -56,7 +56,7 @@ func (h *historyIndex) reconcileExternalDispositions(ctx context.Context, db *sq
 			return ErrHistoryIndex
 		}
 	}
-	if len(h.disposition) == 0 || len(h.disposition) > dispositionArchiveTotal {
+	if len(h.disposition) > dispositionArchiveTotal {
 		return ErrHistoryIndex
 	}
 	for issuer, cursor := range high {

@@ -21,6 +21,14 @@ const compactionTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_identity_
 
 // A distinct marker, with no admission/runtime/binding marker, prevents
 // predecessor recovery commands from authorizing either image.
+const outboxTransitionTable = "witness_outbox_migration"
+const outboxTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_outbox_migration (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ binding TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>1),
+ before_digest TEXT NOT NULL,
+ after_digest TEXT NOT NULL
+ )`
 const exchangeTransitionTable = "witness_exchange_migration"
 const exchangeTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_exchange_migration (
  id INTEGER PRIMARY KEY CHECK(id=1),
@@ -47,6 +55,8 @@ func exactTransitionDDL(table string) (string, error) {
 		return dispositionTransitionSchema, nil
 	case exchangeTransitionTable:
 		return exchangeTransitionSchema, nil
+	case outboxTransitionTable:
+		return outboxTransitionSchema, nil
 	default:
 		return "", ErrIdentityCompaction
 	}

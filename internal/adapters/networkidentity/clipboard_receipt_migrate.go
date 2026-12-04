@@ -129,7 +129,7 @@ func deleteMigratedReceipts(ctx context.Context, tx *sql.Tx) error {
 	if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.clipboard_inbox_receipts WHERE archived=1 AND envelope IS NULL").Scan(&n); e != nil {
 		return e
 	}
-	if n <= 0 || n > receiptArchiveTotal {
+	if n < 0 || n > receiptArchiveTotal {
 		return ErrReceiptIndexRequired
 	}
 	r, e := tx.ExecContext(ctx, "DELETE FROM main.clipboard_inbox_receipts WHERE archived=1 AND envelope IS NULL")

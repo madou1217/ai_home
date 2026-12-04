@@ -19,7 +19,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return ErrIdentitySchemaFence
 	}
 	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE (type='trigger' AND name!='receipt_migration_catalog_fence') OR
- (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration'))`).Scan(&unsupported); e != nil {
+ (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration'))`).Scan(&unsupported); e != nil {
 		return e
 	}
 	if unsupported != 0 {
@@ -36,9 +36,10 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		"witness_identity_compaction":   compactionTransitionSchema,
 		"witness_disposition_migration": dispositionTransitionSchema,
 		"witness_exchange_migration":    exchangeTransitionSchema,
+		"witness_outbox_migration":      outboxTransitionSchema,
 	}
 	rows, e := w.db.QueryContext(ctx, `SELECT type,name,tbl_name,CASE WHEN length(sql)<=2048 THEN sql ELSE '' END
- FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration') LIMIT 8`)
+ FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration') LIMIT 9`)
 	if e != nil {
 		return e
 	}
@@ -95,7 +96,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		}
 	}
 	markers := 0
-	for _, m := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable} {
+	for _, m := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable, outboxTransitionTable} {
 		if seen[m] {
 			markers++
 		}
@@ -103,7 +104,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 	if markers > 1 {
 		return ErrIdentityCompaction
 	}
-	for _, marker := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable} {
+	for _, marker := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable, outboxTransitionTable} {
 		if !seen[marker] {
 			continue
 		}

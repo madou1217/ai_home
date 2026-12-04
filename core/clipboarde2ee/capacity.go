@@ -118,6 +118,7 @@ type ReceiptArchiveResult struct {
 // OutboxArchiveStatus counts active and archived rows of the same permanent
 // issuer/message terminal receipt namespace. No message IDs or digests are returned.
 type OutboxArchiveStatus struct {
+	ExternalArchived   int64 `json:"externalArchived,omitempty"`
 	Total              int64 `json:"total"`
 	Active             int64 `json:"active"`
 	Archived           int64 `json:"archived"`

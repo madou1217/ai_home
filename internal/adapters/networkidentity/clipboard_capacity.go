@@ -3,6 +3,7 @@ package networkidentity
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strconv"
 	"time"
 
@@ -196,13 +197,16 @@ func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, 
 		return page, e
 	}
 	defer rows.Close()
+	type sequenced struct {
+		seq   int64
+		entry wire.OutboxEntry
+	}
+	merged := make([]sequenced, 0, 2*(wire.OutboxPageSize+1))
+	migrated := s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox
 	page.Entries = make([]wire.OutboxEntry, 0, wire.OutboxPageSize)
 	var last int64
 	for rows.Next() {
-		if len(page.Entries) == wire.OutboxPageSize {
-			page.Next = strconv.FormatInt(last, 10)
-			break
-		}
+
 		var v wire.OutboxEntry
 		if e = rows.Scan(&last, &v.MessageID, &v.State, &v.Attempts, &v.Revision, &v.Cursor, &v.NextAttempt, &v.ExpiresAt); e != nil {
 			return page, e
@@ -215,9 +219,46 @@ func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, 
 		default:
 			return page, wire.ErrEnvelope
 		}
-		page.Entries = append(page.Entries, v)
+		if migrated {
+			if _, hit := s.externalOutbox(issuer, v.MessageID); hit {
+				return page, ErrHistoryIndex
+			}
+			if _, hit := s.receiptIndex.history.outboxSequences[last]; hit {
+				return page, ErrHistoryIndex
+			}
+		}
+		merged = append(merged, sequenced{last, v})
 	}
-	return page, rows.Err()
+	if e = rows.Err(); e != nil {
+		return page, e
+	}
+	if e = rows.Close(); e != nil {
+		return page, e
+	}
+	if migrated {
+		ext := s.receiptIndex.history.outboxByIssuer[string(issuer)]
+		start := 0
+		if before != "" {
+			n, _ := strconv.ParseInt(before, 10, 64)
+			start = sort.Search(len(ext), func(i int) bool { return ext[i].value.seq < n })
+		}
+		for _, x := range ext[start:min(len(ext), start+wire.OutboxPageSize+1)] {
+			if e = verifyExternalOutboxAbsent(ctx, s.readers, issuer, x.id, x.value); e != nil {
+				return page, e
+			}
+			v := x.value
+			merged = append(merged, sequenced{v.seq, wire.OutboxEntry{MessageID: x.id, State: wire.OutboxState(v.state), Attempts: int(v.attempts), Revision: v.revision, Cursor: v.cursor, ExpiresAt: v.expiry}})
+		}
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].seq > merged[j].seq })
+	for i, x := range merged {
+		if i == wire.OutboxPageSize {
+			page.Next = strconv.FormatInt(merged[i-1].seq, 10)
+			break
+		}
+		page.Entries = append(page.Entries, x.entry)
+	}
+	return page, nil
 }
 
 // ListClipboardOutboxByMessageID is the online projection. The continuation
@@ -238,7 +279,18 @@ func (s *Store) ListClipboardOutboxByMessageID(ctx context.Context, issuer netwo
 		if e != nil {
 			return wire.OutboxPage{}, e
 		}
-		e = s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n)
+		if v, hit := s.externalOutbox(issuer, beforeID); hit {
+			e = verifyExternalOutboxAbsent(ctx, s.readers, issuer, beforeID, v)
+			n = v.seq
+		} else {
+			e = s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n)
+			if e == nil && s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
+				if _, hit := s.receiptIndex.history.outboxSequences[n]; hit {
+					e = ErrHistoryIndex
+				}
+			}
+
+		}
 		release()
 		if e != nil {
 			return wire.OutboxPage{}, e

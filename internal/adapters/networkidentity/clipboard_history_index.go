@@ -24,6 +24,10 @@ type outboxIndexEntry struct {
 	reason                     string
 }
 type historyIndex struct {
+	migratedOutbox       bool
+	outboxByIssuer       map[string][]externalOutboxRow
+	outboxSequences      map[int64]struct{}
+	outboxHigh           int64
 	migratedExchanges    bool
 	migratedDispositions bool
 	exchange             map[[2]string]int64
@@ -163,6 +167,9 @@ func verifyIndexedOutbox(ctx context.Context, tx identityTx, issuer network.Node
 	if !hit {
 		return nil
 	}
+	if h := historyForTx(tx); h != nil && h.migratedOutbox {
+		return verifyExternalOutboxAbsent(ctx, tx, issuer, id, v)
+	}
 	return checkHistoryTuple(ctx, tx, `SELECT count(*),sum(CASE WHEN typeof(issuer)='text' AND CAST(issuer AS BLOB)=CAST(? AS BLOB)
  AND typeof(message_id)='text' AND CAST(message_id AS BLOB)=CAST(? AS BLOB)
  AND typeof(seq)='integer' AND seq=? AND typeof(issuer_epoch)='integer' AND issuer_epoch=?
@@ -175,9 +182,22 @@ func verifyIndexedOutbox(ctx context.Context, tx identityTx, issuer network.Node
  AND typeof(next_attempt)='integer' AND next_attempt=0 THEN 1 ELSE 0 END)
  FROM main.clipboard_outbox WHERE issuer=? AND message_id=?`, issuer, id, v.seq, v.epoch, v.expiry, v.digest[:], v.state, v.attempts, v.revision, v.cursor, v.reason, issuer, id)
 }
-func rejectIndexedOutboxActive(tx identityTx, issuer network.NodeID, id string) error {
+func rejectIndexedOutboxActive(ctx context.Context, tx identityTx, issuer network.NodeID, id string) error {
 	if _, hit := indexedOutbox(tx, issuer, id); hit {
 		return wire.ErrOutboxConflict
+	}
+	if h := historyForTx(tx); h != nil && h.migratedOutbox {
+		var seq int64
+		e := tx.QueryRowContext(ctx, "SELECT seq FROM main.clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&seq)
+		if errors.Is(e, sql.ErrNoRows) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if _, hit := h.outboxSequences[seq]; hit || seq <= 0 {
+			return ErrHistoryIndex
+		}
 	}
 	return nil
 }

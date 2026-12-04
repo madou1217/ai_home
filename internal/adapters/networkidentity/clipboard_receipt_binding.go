@@ -15,6 +15,7 @@ var ErrReceiptIndexRequired = errors.New("clipboard_external_receipt_index_requi
 
 const boundFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id DESC)"
 const migratedReceiptFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC)"
+const migratedOutboxFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC /* v8 */)"
 const migratedExchangeFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY)"
 const migratedDispositionFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY DESC)"
 const fullHistoryFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id ASC)"
@@ -89,11 +90,12 @@ func readReceiptBinding(ctx context.Context, q schemaFenceQueryer) (result *wire
 	case boundFenceIndexSQL:
 	case fullHistoryFenceIndexSQL:
 		b.FullHistory = true
-	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL, migratedExchangeFenceIndexSQL:
+	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL, migratedExchangeFenceIndexSQL, migratedOutboxFenceIndexSQL:
 		b.FullHistory = true
 		b.MigratedReceipts = true
 		b.MigratedDispositions = ddl != migratedReceiptFenceIndexSQL
-		b.MigratedExchanges = ddl == migratedExchangeFenceIndexSQL
+		b.MigratedExchanges = ddl == migratedExchangeFenceIndexSQL || ddl == migratedOutboxFenceIndexSQL
+		b.MigratedOutbox = ddl == migratedOutboxFenceIndexSQL
 	default:
 		return nil, ErrReceiptIndexRequired
 	}
@@ -218,7 +220,18 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	if e != nil {
 		return e
 	}
-	if b.MigratedExchanges {
+	if b.MigratedOutbox {
+		if prior == nil || !prior.MigratedExchanges || prior.MigratedOutbox {
+			return ErrHistoryIndex
+		}
+		prior.MigratedOutbox = true
+		if *prior != b {
+			return ErrHistoryIndex
+		}
+		if e = deleteMigratedOutbox(ctx, tx); e != nil {
+			return e
+		}
+	} else if b.MigratedExchanges {
 		if prior == nil || !prior.MigratedDispositions || prior.MigratedExchanges {
 			return ErrHistoryIndex
 		}
@@ -302,6 +315,9 @@ func enableReceiptBindingTx(ctx context.Context, conn *sql.Conn, expected fenceI
 	}
 	if b.MigratedExchanges {
 		ddl = migratedExchangeFenceIndexSQL
+	}
+	if b.MigratedOutbox {
+		ddl = migratedOutboxFenceIndexSQL
 	}
 	if _, e = tx.ExecContext(ctx, ddl); e != nil {
 		return e

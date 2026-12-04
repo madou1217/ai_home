@@ -509,12 +509,14 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
   };
   const keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
   keyboard.current = (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
     if (event.key === 'Escape' && compact && railOpen && !document.querySelector('dialog[open]')) {
       closeDrawer();
       return;
     }
-    if (nativePickerOpen.current || !(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector('dialog[open]')) return;
+    if (nativePickerOpen.current || event.ctrlKey === event.metaKey || event.altKey || document.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
+    if (event.shiftKey && !['s', 'o', 'n', 'z'].includes(key)) return;
     if (surface === 'tasks' && !['o', 'n', 'k'].includes(key)) return;
     const target = event.target as Element | null;
     if (target?.closest('.find-widget') && !['s', 'f', 'h'].includes(key)) return;

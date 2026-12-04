@@ -44,6 +44,9 @@ export interface ShortcutKeyEventLike {
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;
   readonly altKey?: boolean;
+  readonly shiftKey?: boolean;
+  readonly defaultPrevented?: boolean;
+  readonly isComposing?: boolean;
 }
 
 /**
@@ -53,8 +56,9 @@ export interface ShortcutKeyEventLike {
  * Cmd/Ctrl+Alt+C 在任意 WebUI 页面打开 Chat 快速窗口。
  */
 export function resolveChatGlobalShortcut(event: ShortcutKeyEventLike): ChatGlobalShortcut | null {
-  if (!event.metaKey && !event.ctrlKey) return null;
+  if (event.defaultPrevented || event.isComposing || event.metaKey === event.ctrlKey || event.shiftKey) return null;
   if (event.key.toLowerCase() === 'c' && event.altKey === true) return 'chat-mini-window';
+  if (event.altKey) return null;
   if (event.key.toLowerCase() === 'k') return 'command-palette';
   if (event.key === '/') return 'shortcuts-help';
   if (event.key.toLowerCase() === 'f') return 'in-session-search';

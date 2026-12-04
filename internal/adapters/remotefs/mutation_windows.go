@@ -371,9 +371,10 @@ func applyWinBytes(r p.MutationRequest, f *os.File) p.MutationResult {
 var winReOpenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
 
 func flushWinDir(dir *os.File) error {
-	// ReOpenFile reopens the pinned directory object, not a path. Never
-	// downgrade a failed directory flush to success.
-	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winShareAll), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_WRITE_THROUGH))
+	// ReOpenFile reopens the pinned directory object, not a path. The explicit
+	// FlushFileBuffers call is the durability barrier; only the directory flag
+	// is needed on this new handle. Never downgrade a failed flush to success.
+	h, _, e := winReOpenFile.Call(dir.Fd(), uintptr(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE), uintptr(winShareAll), uintptr(windows.FILE_FLAG_BACKUP_SEMANTICS))
 	if windows.Handle(h) == windows.InvalidHandle {
 		return fmt.Errorf("reopen NTFS directory for flush: %w", e)
 	}

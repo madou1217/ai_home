@@ -23,7 +23,7 @@ const rolloverTransitionSchema = `CREATE TABLE IF NOT EXISTS witness_history_rol
 // transaction as the single authorized insert and running marker.
 // No committed state ever permits the legacy catalog publisher.
 func (w *witnessOwner) beginRollover(ctx context.Context, prior wire.MetadataArchiveRecord, r wire.MetadataArchiveRecord, after string) error {
-	if w.record.State != "clean" || w.record.Revision >= 1<<63-2 || !boundedRolloverRecord(prior) || prior.Revision >= r.Revision || r.Revision != w.record.Revision || r.CheckpointDigest != w.record.Digest || !boundedRolloverRecord(r) || !wire.ValidBackupDigest(after) || after == w.record.Digest {
+	if w.record.State != "clean" || w.record.Revision >= rolloverRevisionLimit || !boundedRolloverRecord(prior) || prior.Revision >= r.Revision || r.Revision != w.record.Revision || r.CheckpointDigest != w.record.Digest || !boundedRolloverRecord(r) || !wire.ValidBackupDigest(after) || after == w.record.Digest {
 		return ErrHistoryRolloverPreview
 	}
 	if e := w.validate(); e != nil {

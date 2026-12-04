@@ -714,3 +714,15 @@ aih network clipboard-e2ee history-rollover-recover RUNNING_REVISION /absolute/p
 ```
 
 仅接受精确前/后镜像，前代和新代各两份都必须完整可读。恢复前镜像时已登记候选保留但不绑定；恢复后镜像时采用新绑定。按 schema-fence-status 更新运行配置。存在 sidecar 或任意第三状态时拒绝，不承诺任意断电自动恢复。旧发布屏障保持；容量上限同第29节，catalog 512条、独立见证1 MiB，不自动淘汰历史。
+
+### 31. 长期归档容量检查
+
+在停止 owner、确认独立见证 clean、保留双归档的条件下：
+
+```bash
+aih network clipboard-e2ee history-rollover-capacity TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+看 metrics 的 used / limit 和 warnings。80% 预警，达到上限停止扩张；每次轮换前先检查容量，再预演。registeredArchiveBytes 是全部登记长度之和（单份理论总量），不是实际磁盘占用；双份归档至少要规划两倍的登记长度并留出候选及备份空间。reconciled=true 表示完整对账；若旧归档或源镜像超过轮换工作预算，reconciled=false，仅验证精确见证、绑定及双归档字节，省略未对账的主体峰值；不能据此启动或轮换。旧历史永久保留，不删除目录项、记录或旧代来突破上限。
+
+当前轮换边界：16 MiB、65536累计行、每类每主体16384行、512登记、独立见证1 MiB（轮换预检另留64 KiB）、identity64 MiB、合计128 MiB。按实际业务增长量规划；80% 时安排扩容设计/停机维护，不能承诺无限累积。单主体达到上限可能使当前批次整体拒绝。已达到上限的安装需保留全部历史并设计新的权威存储格式，不能删除防重放账本。

@@ -177,3 +177,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### v9 正式累积轮换
 
 `history-rollover` 要求可信当前完整摘要、批准候选摘要、预演分类时刻；私有复制使用同一事务预测精确最终绑定后镜像。先持有前代双归档 lease/handle，再在同两目录排他创建/验证新双归档（精确 orphan 可复用，不匹配不覆盖）。独立 witness_history_rollover 记录前后摘要、前代 revision/digest、候选 digest；旧 catalog trigger 只在独立见证登记单条候选的事务内撤销并原样恢复，与 running marker 同时提交，绝无已提交无屏障状态。分类、完整增量重导出/批准摘要、迁出与 v9 binding CAS 同一事务；核对精确后像、五类对账及四份归档，clean 删除 marker。专用恢复只接受精确前/后镜像，两代各两份，前像恢复保留已登记未绑定候选。旧 runtime 不能识别 v9 兼容 index；旧发布仍禁用。有限容量、无自动淘汰、未证明任意断电/Windows 目录持久性。见指南第30节。
+
+#### 累积历史容量及精确写入
+
+`history-rollover-capacity` 以独立 clean witness、可信完整检查点、绑定 catalog 和双归档 lease/handle 验证为前置。预算内完成五类全量对账，统计各类匿名主体峰值、累计字节/行、登记数量/长度、witness 含64 KiB写入预留、identity/合计预算；80%/达到限制预警。超轮换预算的既有镜像只在通用 backup 有界条件内验证精确字节，明确 reconciled=false，不计算主体峰值。旧归档不裁剪，报告不代表下一次候选必然可发布。长期超边界需新权威存储方案。精确迁移及 rollover 的 SQLite 连接显式 secure_delete(ON) 并核对 pragma，消除大批删除产生的残留空闲单元字节差异；不承诺物理介质安全擦除，既有精确 recovery 承诺不修改。

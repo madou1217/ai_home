@@ -299,7 +299,7 @@ func ApplyHistoryRollover(ctx context.Context, root, required, expected, approve
 		}
 
 		catalog, e := archiveCatalog(ctx, w.witnessOwner)
-		if e != nil || len(catalog) >= metadataArchiveLimit || w.record.Revision <= b.Revision || w.record.Revision >= 1<<63-2 {
+		if e != nil || len(catalog) >= metadataArchiveLimit || w.record.Revision <= b.Revision || w.record.Revision >= rolloverRevisionLimit {
 			return ErrHistoryRolloverPreview
 		}
 		for _, r := range catalog {

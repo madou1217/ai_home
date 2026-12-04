@@ -23,6 +23,9 @@ import (
 const rolloverByteLimit int64 = 16 << 20
 const rolloverRowLimit int64 = 65536
 
+// Reserve a running and clean transition plus one additional revision.
+const rolloverRevisionLimit int64 = (1<<63 - 1) - 2
+
 var ErrHistoryRolloverPreview = errors.New("clipboard_history_rollover_preview_invalid")
 
 type rolloverRow struct {
@@ -197,6 +200,7 @@ func rolloverImageTx(ctx context.Context, dir string, f *os.File, work func(*sql
 	q.Set("mode", "rw")
 	q.Set("_txlock", "immediate")
 	q.Add("_pragma", "synchronous(EXTRA)")
+	q.Add("_pragma", "secure_delete(ON)")
 	q.Add("_pragma", "temp_store(MEMORY)")
 	u.RawQuery = q.Encode()
 	db, e := sql.Open("sqlite", u.String())
@@ -211,7 +215,7 @@ func rolloverImageTx(ctx context.Context, dir string, f *os.File, work func(*sql
 	}
 	defer tx.Rollback()
 	var journal string
-	var sync, temp int
+	var sync, temp, secure int
 	if e = tx.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); e != nil {
 		return e
 	}
@@ -221,7 +225,10 @@ func rolloverImageTx(ctx context.Context, dir string, f *os.File, work func(*sql
 	if e = tx.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&temp); e != nil {
 		return e
 	}
-	if journal != "delete" || sync != 3 || temp != 2 {
+	if e = tx.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&secure); e != nil {
+		return e
+	}
+	if journal != "delete" || sync != 3 || temp != 2 || secure != 1 {
 		return ErrHistoryRolloverPreview
 	}
 	pages, e := fencePageBudget(ctx, tx, compactionIdentityLimit, 0)
@@ -310,7 +317,7 @@ func PreviewHistoryRollover(ctx context.Context, root, required, expected, repli
 		if e != nil || record.Digest != b.Digest || !boundedRolloverRecord(record) {
 			return ErrHistoryRolloverPreview
 		}
-		if w.record.Revision <= b.Revision || w.record.Revision >= 1<<63-2 {
+		if w.record.Revision <= b.Revision || w.record.Revision >= rolloverRevisionLimit {
 			return ErrHistoryRolloverPreview
 		}
 		cfg := ReceiptIndexConfig{Directory: b.Directory, Revision: b.Revision}

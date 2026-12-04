@@ -18,3 +18,21 @@ type HistoryRolloverPreview struct {
 	SimulatedPurgeDigest string `json:"simulatedPurgeDigest"`
 	Changed              bool   `json:"changed"`
 }
+
+// HistoryRolloverCapacity reports verified, installation-wide offline
+// capacity; it is not an authorization to publish or discard history.
+// Catalog bytes are the sum of registered archive lengths, not disk usage.
+type HistoryRolloverCapacity struct {
+	// False when the exact bound inputs exceed the rollover work budget.
+	// In that case only catalog and byte-level verification is reported.
+	Reconciled bool `json:"reconciled"`
+
+	CheckpointDigest         string           `json:"checkpointDigest"`
+	BoundRevision            int64            `json:"boundRevision,string"`
+	BoundDigest              string           `json:"boundDigest"`
+	Counts                   [5]int64         `json:"counts"`
+	Metrics                  []CapacityMetric `json:"metrics"`
+	RegisteredArchiveBytes   int64            `json:"registeredArchiveBytes"`
+	WitnessWriteReserveBytes int64            `json:"witnessWriteReserveBytes"`
+	Warnings                 []string         `json:"warnings"`
+}

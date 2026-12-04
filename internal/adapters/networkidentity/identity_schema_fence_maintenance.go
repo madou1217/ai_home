@@ -531,6 +531,7 @@ func writeSchemaFence(ctx context.Context, root string, source *os.File, proof f
 	q.Set("_txlock", "immediate")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(EXTRA)")
+	q.Add("_pragma", "secure_delete(ON)")
 	u.RawQuery = q.Encode()
 	db, e := sql.Open("sqlite", u.String())
 	if e != nil {
@@ -545,6 +546,16 @@ func writeSchemaFence(ctx context.Context, root string, source *os.File, proof f
 		return e
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
+	// Scrub newly freed cells so independent private preview and real
+	// mutation do not depend on residual bytes in deleted B-tree pages.
+	// This is NOT physical secure erasure of prior media or backup copies.
+	var secure int
+	if e = conn.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&secure); e != nil {
+		return e
+	}
+	if secure != 1 {
+		return ErrIdentitySchemaFence
+	}
 	if binding != nil {
 		return enableReceiptBindingTx(ctx, conn, proof, *binding)
 	}

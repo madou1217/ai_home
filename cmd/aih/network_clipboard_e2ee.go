@@ -65,6 +65,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   receipt-index-recover <running-revision> (exact prepared binding transition)
   history-rollover <trusted-current-sha256> <approved-candidate-sha256> <classification-time> <verified-replica-directory>
   history-rollover-recover <running-revision> <verified-replica-directory>
+  history-rollover-capacity <trusted-current-sha256> <verified-replica-directory>
   history-rollover-preview <trusted-current-sha256> <verified-replica-directory>
   outbox-index-migrate <trusted-current-sha256> <verified-replica-directory>
   outbox-index-recover <running-revision> <verified-replica-directory>
@@ -135,7 +136,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	switch args[0] {
-	case "identity-compact-preview", "identity-compact", "identity-compact-recover", "disposition-index-migrate", "disposition-index-recover", "exchange-index-migrate", "exchange-index-recover", "outbox-index-migrate", "outbox-index-recover", "history-rollover-preview", "history-rollover", "history-rollover-recover":
+	case "identity-compact-preview", "identity-compact", "identity-compact-recover", "disposition-index-migrate", "disposition-index-recover", "exchange-index-migrate", "exchange-index-recover", "outbox-index-migrate", "outbox-index-recover", "history-rollover-capacity", "history-rollover-preview", "history-rollover", "history-rollover-recover":
 		return runIdentityCompactPreview(ctx, args, r)
 	case "schema-fence-status", "schema-fence-enable", "receipt-index-bind", "receipt-index-recover", "history-index-enforce", "history-index-rotate", "receipt-index-migrate":
 		return runIdentitySchemaFence(ctx, args, r)

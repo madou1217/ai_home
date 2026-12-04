@@ -34,12 +34,8 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "target.txt"), []byte("old-target"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +126,8 @@ func TestWindowsAtomicReplaceMutationJournalPhases(t *testing.T) {
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "source.txt"), []byte("replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -200,12 +192,8 @@ func TestWindowsDiscardAtomicBackupPreservesOriginalAndAcknowledges(t *testing.T
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "source.txt"), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}

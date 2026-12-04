@@ -416,6 +416,18 @@ func winLink(source, dest *os.File, name string) error {
 // winRenameReplace publishes a source handle over an existing regular file
 // in one handle-relative NTFS rename. POSIX semantics keep existing read
 // handles valid; the caller separately retains the displaced object first.
+const winFileRenameInformationEx = 65
+
+type winRenameInfoEx struct {
+	Flags  uint32
+	Root   windows.Handle
+	Length uint32
+	Name   [windows.MAX_PATH]uint16
+}
+
+// winRenameReplace publishes a source handle over an existing regular file
+// in one handle-relative NTFS rename. POSIX semantics keep existing read
+// handles valid; the caller separately retains the displaced object first.
 func winRenameReplace(source, dest *os.File, name string) error {
 	if source == nil || dest == nil || !validPath(name) || strings.Contains(name, "/") || name == "." {
 		return fs.ErrInvalid
@@ -424,24 +436,26 @@ func winRenameReplace(source, dest *os.File, name string) error {
 	if err != nil {
 		return err
 	}
-	chars = chars[:len(chars)-1]
-	var dummy winRenameInfo
-	// FILE_RENAME_INFO_EX carries an embedded WCHAR[1] plus native
-	// alignment padding. Keep the complete fixed header before the variable
-	// filename bytes; passing only FIELD_OFFSET+FileNameLength is rejected
-	// as ERROR_INVALID_PARAMETER by current Windows builds.
-	size := int(unsafe.Sizeof(dummy)) + len(chars)*2
-	raw := make([]byte, size)
-	x := (*winRenameInfo)(unsafe.Pointer(&raw[0]))
-	x.Replace = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
-	x.Root = windows.Handle(dest.Fd())
-	x.Length = uint32(len(chars) * 2)
-	copy(unsafe.Slice(&x.Name[0], len(chars)), chars)
-	return winError(windows.SetFileInformationByHandle(windows.Handle(source.Fd()), windows.FileRenameInfoEx, &raw[0], uint32(size)))
+	if len(chars) > len((winRenameInfoEx{}).Name) {
+		return fs.ErrInvalid
+	}
+	var info winRenameInfoEx
+	info.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	info.Root = windows.Handle(dest.Fd())
+	info.Length = uint32((len(chars) - 1) * 2)
+	copy(info.Name[:], chars)
+	// Use the native FileRenameInformationEx class (65), matching Go's
+	// Windows Renameat implementation. The fixed header avoids ambiguous
+	// FILE_RENAME_INFO_EX variable-buffer sizing across Win32 wrappers.
+	return winError(windows.NtSetInformationFile(
+		windows.Handle(source.Fd()),
+		&windows.IO_STATUS_BLOCK{},
+		(*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+		winFileRenameInformationEx,
+	))
 }
 
-// FileRenameInfoEx and FILE_RENAME_POSIX_SEMANTICS are available from
-// Windows 10, version 1607 (build 14393). Older hosts retain staged opt-in.
 func winSupportsRenameInfoExVersion(major, build uint32) bool {
 	return major > 10 || (major == 10 && build >= 14393)
 }

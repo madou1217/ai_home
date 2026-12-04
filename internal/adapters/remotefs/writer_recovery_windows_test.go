@@ -16,14 +16,9 @@ import (
 func newWriterRecoveryFixture(t *testing.T) (string, string, p.MountWriteOpenRequest) {
 	t.Helper()
 	base := t.TempDir()
-	root := filepath.Join(base, "workspace")
-	state := filepath.Join(base, "state")
-	if err := os.Mkdir(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(state, 0700); err != nil {
-		t.Fatal(err)
-	}
+	root := newWinPrivateTestDir(t, base, "workspace")
+	state := newWinPrivateTestDir(t, base, "state")
+
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -51,4 +46,29 @@ func newWriterRecoveryFixture(t *testing.T) (string, string, p.MountWriteOpenReq
 		},
 		Expected: metadata.Version(),
 	}
+}
+
+// newWinPrivateTestDir creates a fixture directory with an explicit
+// current-user owner and protected full-control DACL. GitHub's elevated
+// Windows runner does not guarantee that t.TempDir children inherit the
+// process TokenUser as owner.
+func newWinPrivateTestDir(t *testing.T, base, name string) string {
+	t.Helper()
+	parent, err := winOpenAbsolute(base, winDirAccess|windows.FILE_GENERIC_WRITE, winShareAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	sd, err := winPrivateSecurityDescriptor(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := winOpenAtSecurity(parent, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, winShareAll, windows.FILE_CREATE, windows.FILE_DIRECTORY_FILE, sd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = dir.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(base, name)
 }

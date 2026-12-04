@@ -694,3 +694,23 @@ aih network clipboard-e2ee history-rollover-preview TRUSTED_CURRENT_SHA256 /abso
 输出 priorCounts / deltaCounts / candidateCounts 按处置、交换、确认、收件回执、发件终态顺序显示旧量、新量、累计量。changed=false 表示本轮无可分类增量；changed=true 表示私有镜像已完成模拟分类与迁出、累积候选通过完整对账。candidateDigest 绑定该候选；simulatedPurgeDigest 仍带旧绑定，只是私有模拟结果，**不是可启动或恢复的检查点**。classificationTime 是本轮捕获的分类时刻，下一次预演可能改变候选摘要。
 
 不发布候选、不改变绑定、见证、生产 identity/mailbox 或旧归档内容；仍保留旧分类/轮换冻结。双份独立归档须可验证。当前预演限 identity 64 MiB、合计128 MiB；候选及前代归档各至多16 MiB、累计65536行，原分类每类最多256（确认随交换）。超限拒绝而非截断；不是操作系统内存配额。正式轮换另需发布及恢复协议。
+
+### 30. 正式累积轮换（v9）
+
+停止全部 owner，保留可信备份、原绑定目录及独立副本目录。先运行第29节预演；仅当 changed=true 时，复制该输出的 checkpointDigest、candidateDigest、classificationTime，执行：
+
+```bash
+aih network clipboard-e2ee history-rollover CHECKPOINT_DIGEST CANDIDATE_DIGEST CLASSIFICATION_TIME /absolute/private/replica
+```
+
+两份新归档先完整验证和同步，再由独立见证登记候选及前后完整摘要。分类、迁出、绑定切换同一事务。成功为版本9；后续继续使用同一命令轮换。更新每个 runtime 的 AIH_NETWORK_RECEIPT_INDEX_REVISION 为返回的 receiptIndexBinding.revision，再启动（目录不变）。旧配置或旧二进制不得启动。旧归档全部保留，不自动删除。
+
+若候选文件已存在：只复用完全匹配的独立文件，绝不覆盖不匹配文件。未登记候选不可信；先检查 witness-status、metadata-archive-list，离线人工检查残留，不盲目删除或重试。
+
+若见证 running，使用专用恢复：
+
+```bash
+aih network clipboard-e2ee history-rollover-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受精确前/后镜像，前代和新代各两份都必须完整可读。恢复前镜像时已登记候选保留但不绑定；恢复后镜像时采用新绑定。按 schema-fence-status 更新运行配置。存在 sidecar 或任意第三状态时拒绝，不承诺任意断电自动恢复。旧发布屏障保持；容量上限同第29节，catalog 512条、独立见证1 MiB，不自动淘汰历史。

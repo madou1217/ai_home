@@ -173,3 +173,7 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### v8 累积轮换预演
 
 `history-rollover-preview` 固定可信完整镜像、独立见证及双归档租约。复用原分类批次（处置单一时刻、交换含确认子集、已剪除回执、无负载/租约终态发件），只在隔离私有副本执行。严格五类顺序合并前代及 delta，等键拒绝，完整生产 parser 再验证跨类 join/发件唯一性；模拟迁出按实际分类数量逐类核对，再对账全部候选与剩余本地活跃记录，身份与旧绑定不变。16 MiB/65536行候选边界和64/128 MiB 输入界限，当前代 catalog revision/容量预检。只返回计数及摘要；未发布候选或登记 catalog、未切换绑定，simulatedPurgeDigest 不是恢复授权。正式发布必须另行设计，不删除永久旧 catalog trigger。见指南第29节。
+
+#### v9 正式累积轮换
+
+`history-rollover` 要求可信当前完整摘要、批准候选摘要、预演分类时刻；私有复制使用同一事务预测精确最终绑定后镜像。先持有前代双归档 lease/handle，再在同两目录排他创建/验证新双归档（精确 orphan 可复用，不匹配不覆盖）。独立 witness_history_rollover 记录前后摘要、前代 revision/digest、候选 digest；旧 catalog trigger 只在独立见证登记单条候选的事务内撤销并原样恢复，与 running marker 同时提交，绝无已提交无屏障状态。分类、完整增量重导出/批准摘要、迁出与 v9 binding CAS 同一事务；核对精确后像、五类对账及四份归档，clean 删除 marker。专用恢复只接受精确前/后镜像，两代各两份，前像恢复保留已登记未绑定候选。旧 runtime 不能识别 v9 兼容 index；旧发布仍禁用。有限容量、无自动淘汰、未证明任意断电/Windows 目录持久性。见指南第30节。

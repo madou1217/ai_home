@@ -208,6 +208,10 @@ func exportMetadataRows(ctx context.Context, source *os.File, binding string, r 
 	}
 	db.SetMaxOpenConns(1)
 	defer func() { err = errors.Join(err, db.Close()) }()
+	return exportMetadataRowsFromQuery(ctx, db, binding, r, dst)
+}
+func exportMetadataRowsFromQuery(ctx context.Context, db schemaFenceQueryer, binding string, r *wire.MetadataArchiveRecord, dst io.Writer) error {
+	var e error
 	h := sha256.New()
 	out := &archiveBoundWriter{w: io.MultiWriter(dst, h)}
 	enc := json.NewEncoder(out)

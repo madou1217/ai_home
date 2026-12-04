@@ -57,6 +57,8 @@ func exactTransitionDDL(table string) (string, error) {
 		return exchangeTransitionSchema, nil
 	case outboxTransitionTable:
 		return outboxTransitionSchema, nil
+	case rolloverTransitionTable:
+		return rolloverTransitionSchema, nil
 	default:
 		return "", ErrIdentityCompaction
 	}

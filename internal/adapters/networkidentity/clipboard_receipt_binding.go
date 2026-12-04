@@ -15,6 +15,7 @@ var ErrReceiptIndexRequired = errors.New("clipboard_external_receipt_index_requi
 
 const boundFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id DESC)"
 const migratedReceiptFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC)"
+const rolledHistoryFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC /* v9 */)"
 const migratedOutboxFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY ASC /* v8 */)"
 const migratedExchangeFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY)"
 const migratedDispositionFenceIndexSQL = "CREATE UNIQUE INDEX device_identity ON device_identity_v2(id COLLATE BINARY DESC)"
@@ -90,12 +91,13 @@ func readReceiptBinding(ctx context.Context, q schemaFenceQueryer) (result *wire
 	case boundFenceIndexSQL:
 	case fullHistoryFenceIndexSQL:
 		b.FullHistory = true
-	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL, migratedExchangeFenceIndexSQL, migratedOutboxFenceIndexSQL:
+	case migratedReceiptFenceIndexSQL, migratedDispositionFenceIndexSQL, migratedExchangeFenceIndexSQL, migratedOutboxFenceIndexSQL, rolledHistoryFenceIndexSQL:
 		b.FullHistory = true
 		b.MigratedReceipts = true
 		b.MigratedDispositions = ddl != migratedReceiptFenceIndexSQL
-		b.MigratedExchanges = ddl == migratedExchangeFenceIndexSQL || ddl == migratedOutboxFenceIndexSQL
-		b.MigratedOutbox = ddl == migratedOutboxFenceIndexSQL
+		b.MigratedExchanges = ddl == migratedExchangeFenceIndexSQL || ddl == migratedOutboxFenceIndexSQL || ddl == rolledHistoryFenceIndexSQL
+		b.MigratedOutbox = ddl == migratedOutboxFenceIndexSQL || ddl == rolledHistoryFenceIndexSQL
+		b.RolledHistory = ddl == rolledHistoryFenceIndexSQL
 	default:
 		return nil, ErrReceiptIndexRequired
 	}

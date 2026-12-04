@@ -115,7 +115,7 @@ func (b *rolloverBuffer) Write(p []byte) (int, error) {
 // Strict ordered merge: every predecessor and delta row is emitted exactly
 // once. Equal sort keys are conflicts, not updates. The production parser
 // then validates cross-class joins and outbox's independent uniqueness key.
-func mergeRollover(ctx context.Context, binding string, prior, delta rolloverRows, r *wire.MetadataArchiveRecord) (*receiptIndex, error) {
+func mergeRollover(ctx context.Context, binding string, prior, delta rolloverRows, r *wire.MetadataArchiveRecord, dst io.Writer) (*receiptIndex, error) {
 	if prior.size+delta.size > rolloverByteLimit || int64(len(prior.rows)+len(delta.rows)) > rolloverRowLimit {
 		return nil, ErrHistoryRolloverPreview
 	}
@@ -173,12 +173,17 @@ func mergeRollover(ctx context.Context, binding string, prior, delta rolloverRow
 		return nil, e
 	}
 	idx.history.exchange = p.exchange
+	if dst != nil {
+		if _, e := dst.Write(out.Bytes()); e != nil {
+			return nil, e
+		}
+	}
 	return idx, nil
 }
 
-// Private preview transactions. Never called with the protected source
-// descriptor: the only entry point is predictIdentityMutation's callback.
-func rolloverPrivateTx(ctx context.Context, dir string, f *os.File, work func(*sql.Tx) error) (err error) {
+// Callers must own a verified private image or a precommitted exact
+// protected-image transition, with the installation lease held.
+func rolloverImageTx(ctx context.Context, dir string, f *os.File, work func(*sql.Tx) error) (err error) {
 	path := filepath.Join(dir, "identity.db")
 	info, e := os.Lstat(path)
 	if e != nil {
@@ -218,6 +223,13 @@ func rolloverPrivateTx(ctx context.Context, dir string, f *os.File, work func(*s
 	}
 	if journal != "delete" || sync != 3 || temp != 2 {
 		return ErrHistoryRolloverPreview
+	}
+	pages, e := fencePageBudget(ctx, tx, compactionIdentityLimit, 0)
+	if e != nil {
+		return e
+	}
+	if e = setFencePageCap(ctx, tx, pages); e != nil {
+		return e
 	}
 	if e = work(tx); e != nil {
 		return e
@@ -330,7 +342,7 @@ func PreviewHistoryRollover(ctx context.Context, root, required, expected, repli
 		at := time.Now().Truncate(time.Second)
 		result = wire.HistoryRolloverPreview{CheckpointDigest: before.Digest, PriorRevision: b.Revision, PriorDigest: b.Digest, PriorCounts: record.Counts, ClassificationTime: at.Unix(), CandidateRevision: b.Revision, CandidateDigest: b.Digest, CandidateCounts: record.Counts, CandidateBytes: record.Bytes, SimulatedPurgeDigest: before.Digest}
 		after, e := predictIdentityMutation(ctx, root, source, before, func(dir string, f *os.File) error {
-			if e := rolloverPrivateTx(ctx, dir, f, func(tx *sql.Tx) error { return classifyRollover(ctx, tx, at) }); e != nil {
+			if e := rolloverImageTx(ctx, dir, f, func(tx *sql.Tx) error { return classifyRollover(ctx, tx, at) }); e != nil {
 				return e
 			}
 			candidate := wire.MetadataArchiveRecord{Version: 1, Revision: w.record.Revision, CheckpointDigest: before.Digest, PublicationMode: metadataPublicationMode()}
@@ -356,11 +368,11 @@ func PreviewHistoryRollover(ctx context.Context, root, required, expected, repli
 			if e != nil {
 				return e
 			}
-			merged, e := mergeRollover(ctx, w.binding, prior, delta, &candidate)
+			merged, e := mergeRollover(ctx, w.binding, prior, delta, &candidate, nil)
 			if e != nil {
 				return e
 			}
-			if e = rolloverPrivateTx(ctx, dir, f, func(tx *sql.Tx) error { return purgeRolloverDelta(ctx, tx, deltaRecord.Counts) }); e != nil {
+			if e = rolloverImageTx(ctx, dir, f, func(tx *sql.Tx) error { return purgeRolloverDelta(ctx, tx, deltaRecord.Counts) }); e != nil {
 				return e
 			}
 			fenced, post, e := inspectFenceImage(ctx, f)

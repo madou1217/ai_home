@@ -371,6 +371,11 @@ func (provisioner *Provisioner) applyProjection(
 				return err
 			}
 		}
+		if policy.Provider == "codex" {
+			if err := provisioner.projectCodexHooks(sourceRoot, hostRoot); err != nil {
+				return err
+			}
+		}
 		for _, name := range policy.SharedEntries {
 			if err := provisioner.ensureSharedEntry(
 				sourceRoot,

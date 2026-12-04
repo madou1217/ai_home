@@ -146,6 +146,16 @@ Claude 同样支持按 Native Run 查询有证据的结算消息。使用新版 
 
 Claude 的接口字段为 `claude_prompt_observations`；其中 `*_turns` 计数表示提示，而不是单条助手消息。一个提示可以产生多条结算消息。缺失消息链、侧链或冲突归属不强行统计。已匹配也不意味着完整用量；不要将 Run、整个 Session 或 Gateway 账本直接相加。
 
+### Codex 有回复，但 Native Run 没有关联？
+
+![Codex Hook 投影和归因流程](../assets/attachment-codex-hook-projection.svg)
+
+1. 更新 AIH CLI、Server，确认 Codex 托管 Hook 已安装且启用。
+2. 用相同账号交互启动 Codex（例如 `aih codex 44`），在 Codex 自带的 Hook 信任界面检查命令并确认需要的 Hook。账号已有独立 Hook 配置时以该账号配置为准。
+3. 正常提交任务或恢复会话，再按需扫描用量并查询新的 Native Run。
+
+AIH 只补充缺少的 Hook 配置链接，不复制认证配置、不自动授予信任。未信任的 Hook 不会运行；此时没有归因数据不等于没有消耗。不要为统计关闭原生信任检查。
+
 ## 13. 忘记 Run ID 怎么办？
 
 打开「模型用量 → Agent Run」，选择 Gateway Run 或 Native Run，点击「查看历史」，找到记录后点击「选择」，再点击「查询」。

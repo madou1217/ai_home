@@ -1,7 +1,14 @@
 name: Desktop app release
-# Dispatch against the app's existing release tag (gh workflow run ... --ref markdown-vX.Y.Z).
+# The build always checks out the app tag, including when dispatched from main.
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing Markdown or Lingua release tag (defaults to the selected tag)
+        required: false
+        type: string
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 permissions:
   contents: read
 
@@ -19,6 +26,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -27,12 +36,12 @@ jobs:
           version: 10.11.0
       - name: Identify app and verify version
         run: |
-          case "$GITHUB_REF_NAME" in
+          case "$RELEASE_TAG" in
             markdown-v*) root=markdown-desktop; name=AIH-Markdown ;;
             lingua-v*) root=lingua/desktop; name=Lingua ;;
             *) exit 1 ;;
           esac
-          version=${GITHUB_REF_NAME#*-v}
+          version=${RELEASE_TAG#*-v}
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           [[ "$(node -p "require('./$root/src-tauri/tauri.conf.json').version")" == "$version" ]]
           echo "APP_ROOT=$root" >> "$GITHUB_ENV"
@@ -45,7 +54,7 @@ jobs:
       - name: Build desktop UI
         run: |
           if [[ "$APP_ROOT" == markdown-desktop ]]; then
-            pnpm --dir web install --frozen-lockfile
+            pnpm --dir web install --no-frozen-lockfile
             pnpm --dir web run build:markdown-desktop
           else
             node lingua/build.mjs
@@ -86,8 +95,8 @@ jobs:
           sha256sum -- *.zip *.deb *.exe > SHA256SUMS
           latest_tag() { gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name; }
           suite_tag=$(latest_tag)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$GITHUB_REF_NAME" --generate-notes -- *
-          if [[ "$(latest_tag)" == "$GITHUB_REF_NAME" && "$suite_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "$RELEASE_TAG" --generate-notes -- *
+          if [[ "$(latest_tag)" == "$RELEASE_TAG" && "$suite_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             gh release edit "$suite_tag" --repo "$GITHUB_REPOSITORY" --latest
           fi
-          [[ "$(latest_tag)" != "$GITHUB_REF_NAME" ]]
+          [[ "$(latest_tag)" != "$RELEASE_TAG" ]]

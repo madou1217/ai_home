@@ -58,7 +58,7 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer oldRead.Close()
-	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
 	if err != nil {
 		t.Fatal(err)
 	}

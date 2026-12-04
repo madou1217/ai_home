@@ -792,12 +792,11 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 	if err := flushWinDir(dest.parent); err != nil {
 		return reject(p.CodePermissionDenied)
 	}
-	// Attribute-only access lets existing readers continue, while the
-	// share-read-only contract excludes pre-existing/new writers and deleters.
-	// POSIX rename semantics below permits this exact pinned handle to survive
-	// the replacement and remain the retained backup.
+	// Existing readers may continue and the pinned old handle must share
+	// delete so FileRenameInformationEx can atomically replace its pathname.
+	// Omitting FILE_SHARE_WRITE still excludes concurrent writers.
 	old, err := winOpenAt(dest.parent, destName, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE|windows.DELETE,
-		windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
 	if err != nil {
 		return reject(rejectionCode(err))
 	}
@@ -813,8 +812,8 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 		return reject(rejectionCode(err))
 	}
 	// Flush both objects before the first namespace side effect. The old
-	// handle is write-capable but share-read-only, excluding concurrent
-	// writers/deleters while preserving existing and new readers.
+	// handle is write-capable but does not share write, excluding concurrent
+	// writers while allowing the atomic replacement's delete disposition.
 	if err = errors.Join(source.Sync(), old.Sync()); err != nil {
 		return reject(p.CodeInternal)
 	}

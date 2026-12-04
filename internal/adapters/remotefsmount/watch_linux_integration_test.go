@@ -19,17 +19,20 @@ import (
 // watchedFUSEClient is a deterministic remote authority. The test still crosses
 // the real Linux FUSE kernel boundary; only the remote transport is simulated.
 type watchedFUSEClient struct {
-	mu      sync.Mutex
-	files   map[string][]byte
-	handles map[string]string
-	events  chan p.MountWatchResult
+	mu             sync.Mutex
+	files          map[string][]byte
+	handles        map[string]string
+	events         chan p.MountWatchResult
+	watchStarted   chan struct{}
+	watchStartOnce sync.Once
 }
 
 func newWatchedFUSEClient() *watchedFUSEClient {
 	return &watchedFUSEClient{
-		files:   map[string][]byte{"hello.txt": []byte("before watch event\n")},
-		handles: make(map[string]string),
-		events:  make(chan p.MountWatchResult, 8),
+		files:        map[string][]byte{"hello.txt": []byte("before watch event\n")},
+		handles:      make(map[string]string),
+		events:       make(chan p.MountWatchResult, 8),
+		watchStarted: make(chan struct{}),
 	}
 }
 
@@ -60,6 +63,7 @@ func (c *watchedFUSEClient) MountRead(ctx context.Context, _ string, op string, 
 			*out.(*p.MountWatchResult) = p.MountWatchResult{Source: p.WatchSourceDarwin, Generation: "fuse-watch-generation", Reset: true, ResetReason: "generation_changed"}
 			return nil
 		}
+		c.watchStartOnce.Do(func() { close(c.watchStarted) })
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -190,7 +194,11 @@ func TestWatchedFUSEKernelInvalidationRoundTrip(t *testing.T) {
 	if string(got) != "before watch event\n" {
 		t.Fatalf("initial contents = %q", got)
 	}
-	waitForWatchStatus(t, 2*time.Second, func() bool { return status.Resets.Load() > 0 }, "initial watch reset")
+	select {
+	case <-client.watchStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watch loop did not start polling")
+	}
 
 	// Existing file content mutation: the remote watch event must trigger a
 	// successful kernel content/entry invalidation for the cached inode.

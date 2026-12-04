@@ -24,7 +24,7 @@ func runWorkspacePTY(ctx context.Context, args []string, runtime commandRuntime)
 All actions: --workspace-id ID [--server PROFILE]; except inspect, --id UUID
 inspect: return owned authority journal and root identity
 status: return live output floor/end, last acknowledged input sequence and hash
-open-owned/cancel-owned: same exact open arguments plus --journal UUID (cancel-owned has no approval-id)
+open-owned/cancel-owned: same exact open arguments plus --journal UUID --connector-id ID --root-identity ID (cancel-owned has no approval-id)
 open: --cwd relative/dir [--rows 24 --cols 80 --timeout-ms 1800000] [--approval-id ID] -- executable [argv...]
 read: [--offset 0 --wait-ms 2000]
 input: --sequence N  (exact bytes from stdin, 1..4096 bytes)
@@ -64,6 +64,8 @@ process restart. Close the terminal explicitly when finished.
 	workspace := f.String("workspace-id", "", "enrolled workspace")
 	id := f.String("id", "", "terminal launch UUID")
 	journalID := f.String("journal", "", "owned authority PTY journal UUID")
+	connectorID := f.String("connector-id", "", "owned authority connector identity")
+	rootIdentity := f.String("root-identity", "", "owned authority workspace root identity")
 	cwd := f.String("cwd", ".", "workspace relative directory")
 	approval := f.String("approval-id", "", "one-use explicit approval")
 	rows := f.Int("rows", 24, "terminal rows (1..200)")
@@ -116,11 +118,7 @@ process restart. Close the terminal explicitly when finished.
 			permit("approval-id")
 		}
 		if action != "open" {
-			permit("journal")
-			j, e := uuid.Parse(*journalID)
-			if e != nil || j == uuid.Nil || j.String() != *journalID {
-				return invalid
-			}
+			permit("journal", "connector-id", "root-identity")
 		}
 		argv := f.Args()
 		if len(argv) == 0 || len(argv) > 257 || !validSize() || !fs.ValidPath(*cwd) || strings.ContainsAny(*cwd, "\\\x00") || len(*cwd) > 4096 || *timeout <= 0 || int64(*timeout) > p.MaxJobTimeout.Milliseconds() {
@@ -129,8 +127,14 @@ process restart. Close the terminal explicitly when finished.
 		if argv[0] == "" || argv[0] == "." || argv[0] == ".." || strings.ContainsAny(argv[0], "/\\\x00") {
 			return invalid
 		}
+		request := p.RemoteExecStartRequest{ID: *id, Executable: argv[0], Args: append([]string{}, argv[1:]...), Cwd: *cwd, TimeoutMS: *timeout, ApprovalID: *approval}
+		if action != "open" {
+			if err := bindOwnedPTYAuthority(&request, *journalID, *connectorID, *rootIdentity); err != nil {
+				return err
+			}
+		}
 		op = p.OperationPTYOpen
-		input = p.PTYOpenRequest{RemoteExecStartRequest: p.RemoteExecStartRequest{ID: *id, Executable: argv[0], Args: append([]string{}, argv[1:]...), Cwd: *cwd, TimeoutMS: *timeout, ApprovalID: *approval, AuthorityJournal: *journalID}, Rows: uint16(*rows), Cols: uint16(*cols)}
+		input = p.PTYOpenRequest{RemoteExecStartRequest: request, Rows: uint16(*rows), Cols: uint16(*cols)}
 		output = &p.PTYOpenResult{}
 		if action == "open-owned" {
 			op = p.OperationPTYOpenOwned
@@ -218,4 +222,32 @@ process restart. Close the terminal explicitly when finished.
 		output = map[string]any{"ok": true, "id": *id}
 	}
 	return json.NewEncoder(runtime.stdout).Encode(output)
+}
+
+// bindOwnedPTYAuthority binds a PTY launch or cancellation to the exact
+// connector session authority returned by `workspace pty inspect`. The
+// journal alone is not sufficient: a stale connector or replaced workspace
+// root must fail closed before a process can be launched or cancelled.
+func bindOwnedPTYAuthority(request *p.RemoteExecStartRequest, journalID, connectorID, rootIdentity string) error {
+	journalUUID, err := uuid.Parse(journalID)
+	if err != nil || journalUUID == uuid.Nil || journalUUID.String() != journalID {
+		return errors.New("owned PTY requires a canonical authority journal UUID")
+	}
+	if connectorID != strings.TrimSpace(connectorID) || rootIdentity != strings.TrimSpace(rootIdentity) {
+		return errors.New("owned PTY authority identity contains surrounding whitespace")
+	}
+	if connectorID == "" || len(connectorID) > 256 || rootIdentity == "" || len(rootIdentity) > 4096 {
+		return errors.New("owned PTY requires connector and root identity from workspace pty inspect")
+	}
+	for _, value := range []string{connectorID, rootIdentity} {
+		for _, r := range value {
+			if r < 0x20 || r == 0x7f {
+				return errors.New("owned PTY authority identity contains control characters")
+			}
+		}
+	}
+	request.AuthorityJournal = journalID
+	request.ConnectorID = connectorID
+	request.RootIdentity = rootIdentity
+	return nil
 }

@@ -100,3 +100,11 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - Workspace Connector、Workspace Runtime、Network Fabric、AIH Server、AIH CLI 现有测试通过；Connector、Workspace Runtime、Network Fabric race 通过；对应目标包 `go vet` 通过。`workspaceconnectorapi` 无测试文件，仅计编译。
 - 证据及哈希见[原始需求核对表第 13 节](../remote/requirements-audit-2026-12-03.md#13-2026-12-04main-原生回归复核mac-mini-m4)。Linux 专用 `remotefsmount` 未在 macOS 上计入测试，须在 Linux 真机执行。
 - 该轮不改变 R01–R18 状态，不替代 Mac↔AWS 真实 Connector E2E、Windows/WSL 真机、原生公网 IPv4 P2P、Relay 故障恢复及生产放行门禁。
+
+
+## 2026-12-04 Workspace Watch / PTY 补充
+
+- **R03/R04：** AWS ARM64 FUSE 真实读写 Mac mini APFS 权威目录，Mac 独立校验字节和 SHA-256；文件 fsync 通过，目录 fsync `EOPNOTSUPP`，目录持久化仍未通过。
+- **R05：** Mac↔AWS Connector Watch 实测 Darwin 创建/修改事件与 cursor 推进；Watch CLI 增加只读 Mount Lease、续租、关闭重试。15 秒监听后 SIGINT 正常退出。该测试经 SSH 转发，不计为原生 P2P。
+- **R06：** owned PTY CLI 补齐 Connector ID / Root Identity 绑定及安全校验；真实 inspect 通过，PTY 命令仍等待用户审批。
+- 详细验收：[Workspace Watch 与 PTY 真实链路补充验收](../remote/2026-12-04-workspace-watch-pty-e2e.md)。

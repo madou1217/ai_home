@@ -42,6 +42,20 @@ pub async fn bind(app: &AppHandle, action: &str, value: &str) -> Result<(), Stri
     let manager = app.global_shortcut();
     if let Some(key) = next {
         if bindings.values().any(|k| k == &key) { return Err("此组合键已用于 Lingua 的其他操作".into()); }
+        #[cfg(target_os = "macos")]
+        {
+            extern "C" { fn aih_shortcut_probe(value: *const std::ffi::c_char) -> i32; }
+            let chord = std::ffi::CString::new(value).map_err(|_| "无效组合键")?;
+            // Carbon operations run on the same application thread as Tauri's registration.
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || { let _ = sender.send(unsafe { aih_shortcut_probe(chord.as_ptr()) }); })
+                .map_err(|e|e.to_string())?;
+            match receiver.await.map_err(|e|e.to_string())? {
+                0 => (),
+                1 => return Err("系统或其他应用已占用此快捷键".into()),
+                _ => return Err("当前系统无法验证此快捷键".into()),
+            }
+        }
         let id = action.to_owned();
         manager.on_shortcut(key, move |app, _, event| {
             if event.state() == ShortcutState::Pressed { perform(app, &id); }

@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { app, globalShortcut } = require('electron');
 
 const commands = {
@@ -30,6 +31,12 @@ async function configureShortcuts(win, handle) {
     if (!binding) return;
     for (const [other,chord] of active) {
       if (other!==id && chord===binding) throw new Error('已用于「'+commands[other][0]+'」');
+    }
+    if (process.platform === 'darwin') {
+      const probe = app.isPackaged ? path.join(process.resourcesPath,'shortcut-probe') : path.join(__dirname,'../out/dev/shortcut-probe');
+      const result = spawnSync(probe,[binding],{timeout:3000});
+      if (result.status === 1) throw new Error('系统或其他应用已占用此快捷键');
+      if (result.status !== 0) throw new Error('当前系统无法验证此快捷键');
     }
     if (!globalShortcut.register(binding,()=>{
       if (win.isDestroyed()) return;

@@ -14,7 +14,9 @@ async function build() {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'aih-recorder-build-'));
   let output;
   try {
+    const extraResource = platform === 'darwin' ? [require('./mac-shortcut.cjs').buildProbe(arch, path.join(temp,'shortcut-probe'))] : [];
     [output] = await packager({
+      extraResource,
       tmpdir: temp,
       dir: root, out: path.join(root, 'out'), platform, arch, overwrite: true,
       asar: true, name: 'AIH Recorder', executableName: platform === 'linux' ? 'aih-recorder' : 'AIH Recorder',

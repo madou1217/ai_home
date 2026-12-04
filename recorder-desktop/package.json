@@ -8,7 +8,7 @@
   "private": true,
   "main": "app/main.cjs",
   "scripts": {
-    "prestart": "install-electron",
+    "prestart": "install-electron && node tools/mac-shortcut.cjs",
     "start": "electron .",
     "package": "node tools/package.cjs"
   },

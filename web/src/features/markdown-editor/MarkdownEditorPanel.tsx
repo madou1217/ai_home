@@ -110,6 +110,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
   const panel = useRef<HTMLElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const editor = useRef<SourceEditor | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
   const pendingEditorAction = useRef<((instance: SourceEditor) => void) | null>(null);
   const [headings, setHeadings] = useState<MarkdownHeading[]>([]);
   const outline = useOutlineLocation(headings, preview, mode, state.current.id, state);
@@ -625,7 +626,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         </header>
         <div className={styles.editBar}>
           <FormattingBar insert={(prefix, placeholder, suffix) => capture()(prefix + (content.slice(selection.start, selection.end) || placeholder) + suffix)}
-            undo={() => step(false)} redo={() => step(true)} canUndo={!!state.current.past.length} canRedo={!!state.current.future.length} find={() => find(true)} />
+            undo={() => step(false)} redo={() => step(true)} canUndo={!!state.current.past.length} canRedo={!!state.current.future.length} findOpen={findOpen} find={() => findOpen ? editor.current?.closeFind() : find()} />
           <MarkdownTaskReferences documentKey={library.key} workspace={workspace} tasks={taskSync.tasks} selectedText={selectedText}
             ensureDocument={ensureDocument} capture={capture} onOpenTask={(id, promote, key) => void openTask(id, undefined, promote, key).catch(explain)} />
           <ModeSwitch mode={mode} setMode={setMode} />
@@ -642,7 +643,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
               onWheelCapture={() => outline.beginScroll('source')} onTouchMoveCapture={() => outline.beginScroll('source')}
               onPointerDownCapture={e => { if ((e.target as Element).closest('.scrollbar')) outline.beginScroll('source'); }}>
               <div className={styles.paneHeading}><span><CodeOutlined />Markdown 源码</span></div>
-              <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor content={content} project={project} change={change} select={select} cursor={line => { setCursorLine(line); pointOutline('line', line); }} scroll={outline.sourceScroll} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
+              <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor findVisibility={setFindOpen} content={content} project={project} change={change} select={select} cursor={line => { setCursorLine(line); pointOutline('line', line); }} scroll={outline.sourceScroll} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
                 editor.current = instance;
                 if (!instance) return;
                 if (pendingEditorAction.current) { pendingEditorAction.current(instance); pendingEditorAction.current = null; }

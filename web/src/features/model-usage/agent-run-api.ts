@@ -106,8 +106,15 @@ export async function readNativeSession(provider: NativeProvider, id: string, ta
   const body = object(await response.json());
   if (body.ok !== true || body.provider !== provider || body.session_id !== id ||
     body.scope !== 'native_session_jsonl_observations' || !Array.isArray(body.models) || body.models.length > 100) throw invalid();
+  const rows = parseNativeModels(body.models);
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  return rows;
+}
+
+function parseNativeModels(models: unknown): NativeSessionRow[] {
+  if (!Array.isArray(models) || models.length > 100) throw invalid();
   const seen = new Set<string>();
-  const rows = body.models.map(value => {
+  return models.map(value => {
     const r = object(value);
     if (typeof r.model !== 'string' || !r.model || r.model.length > 512 || seen.has(r.model)) throw invalid();
     seen.add(r.model);
@@ -123,6 +130,115 @@ export async function readNativeSession(provider: NativeProvider, id: string, ta
       row.lastAt > 8640000000000000 || !Number.isSafeInteger(row.input + row.output)) throw invalid();
     return row;
   });
+}
+
+export interface NativeRunObservation {
+  claimed: number;
+  observed: number;
+  conflicted: number;
+  ambiguous: number;
+  models: NativeSessionRow[];
+}
+export interface NativeRun {
+  runId: string;
+  provider: NativeProvider;
+  account: string;
+  startedAt: number;
+  sessions: string[];
+  truncated: boolean;
+  observations: NativeRunObservation | null;
+}
+export async function readNativeRun(id: string, target: WebUiTransportTarget, signal: AbortSignal): Promise<NativeRun | null> {
+  const valid = () => target.targetOrigin && isTransportTargetStillValid(target) &&
+    sameRunServer(target, resolveActiveTransportTarget());
+  if (!AGENT_RUN_PATTERN.test(id)) throw new Error('请输入完整的 Native Run ID。');
   if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
-  return rows;
+  const response = await fetchAuthorizedWebUiResource(
+    '/v0/webui/management/usage/native-runs?' + new URLSearchParams({run_id:id}),
+    {method:'GET',cache:'no-store',signal},target
+  );
+  if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
+  if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持 Native Run 查询，请升级。');
+  if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '），请重试。');
+  const body = object(await response.json());
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  if (body.ok !== true || body.scope !== 'native_launch_session_association') throw invalid();
+  if (body.run === null) {
+    if (body.codex_turn_observations !== undefined) throw invalid();
+    return null;
+  }
+  const report = object(body.run), launch = object(report.launch);
+  if (launch.run_id !== id || (launch.provider !== 'codex' && launch.provider !== 'claude') ||
+    typeof launch.account_ref !== 'string' || !/^acct_[0-9a-f]{20}$/.test(launch.account_ref) ||
+    typeof report.truncated !== 'boolean' || !Array.isArray(report.sessions) || report.sessions.length > 100 ||
+    report.sessions.some(s => typeof s !== 'string' || !NATIVE_SESSION_PATTERN.test(s)) ||
+    new Set(report.sessions).size !== report.sessions.length) throw invalid();
+  const startedAt = count(launch.started_at_ms);
+  if (!startedAt || startedAt > 8640000000000000) throw invalid();
+  let observations: NativeRunObservation | null = null;
+  if (body.codex_turn_observations !== undefined) {
+    if (launch.provider !== 'codex') throw invalid();
+    const o = object(body.codex_turn_observations);
+    observations = {
+      claimed: count(o.claimed_turns), observed: count(o.observed_turns),
+      conflicted: count(o.conflicted_turns), ambiguous: count(o.ambiguous_turns),
+      models: parseNativeModels(o.models)
+    };
+    const excluded = observations.conflicted + observations.ambiguous;
+    if (!Number.isSafeInteger(excluded) || excluded > observations.claimed ||
+      observations.observed > observations.claimed - excluded ||
+      (observations.observed > 0) !== (observations.models.length > 0)) throw invalid();
+  }
+  return {runId:id,provider:launch.provider,account:launch.account_ref,startedAt,
+    sessions:report.sessions,truncated:report.truncated,observations};
+}
+
+export type HistorySource = 'gateway' | 'native';
+export interface HistoryEntry {
+  id: string;
+  at: number;
+  provider?: NativeProvider;
+  account?: string;
+}
+export interface RunHistoryResult {
+  entries: HistoryEntry[];
+  examined: number;
+  skipped: number;
+  scanTruncated: boolean;
+  resultTruncated: boolean;
+}
+export async function readRunHistory(source: HistorySource, target: WebUiTransportTarget, signal: AbortSignal): Promise<RunHistoryResult> {
+  const valid = () => target.targetOrigin && isTransportTargetStillValid(target) &&
+    sameRunServer(target, resolveActiveTransportTarget());
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  const response = await fetchAuthorizedWebUiResource(
+    '/v0/webui/management/usage/run-history?' + new URLSearchParams({source}),
+    {method:'GET',cache:'no-store',signal},target
+  );
+  if (response.status === 401 || response.status === 403) throw new Error('管理鉴权失败，请检查 Server 连接配置。');
+  if (response.status === 404 || response.status === 405) throw new Error('当前 Server 尚未支持历史记录，请升级。');
+  if (!response.ok) throw new Error('查询失败（HTTP ' + response.status + '），请重试。');
+  const body = object(await response.json());
+  if (!valid()) throw new Error('当前 Server 已变化，请重新查询。');
+  if (body.ok !== true || body.scope !== 'bounded_run_discovery' || body.source !== source) throw invalid();
+  const h = object(body.history);
+  const examined = count(h.examined), skipped = count(h.skipped);
+  if (examined > 4096 || skipped > examined || typeof h.scan_truncated !== 'boolean' ||
+    typeof h.result_truncated !== 'boolean' || !Array.isArray(h.entries) || h.entries.length > 30 ||
+    h.entries.length > examined-skipped) throw invalid();
+  const ids = new Set<string>();
+  const entries = h.entries.map(value => {
+    const r = object(value), at = count(r.at_ms);
+    if (typeof r.run_id !== 'string' || !AGENT_RUN_PATTERN.test(r.run_id) ||
+        ids.has(r.run_id) || at > 8640000000000000) throw invalid();
+    ids.add(r.run_id);
+    if (source === 'gateway') {
+      if (r.provider !== undefined || r.account_ref !== undefined) throw invalid();
+      return {id:r.run_id,at};
+    }
+    if (!at || (r.provider !== 'codex' && r.provider !== 'claude') ||
+        typeof r.account_ref !== 'string' || !/^acct_[0-9a-f]{20}$/.test(r.account_ref)) throw invalid();
+    return {id:r.run_id,at,provider:r.provider as NativeProvider,account:r.account_ref};
+  });
+  return {entries,examined,skipped,scanTruncated:h.scan_truncated,resultTruncated:h.result_truncated};
 }

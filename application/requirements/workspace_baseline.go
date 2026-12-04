@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 )
@@ -35,6 +36,37 @@ func latestReviewedWorkspaceVersion(all []Requirement, path string) *Requirement
 	return latest
 }
 
+// A stopped Do leaves a frozen exit checkpoint. Only exact matches against
+// an unaccepted sibling on this baseline can explain otherwise real drift.
+func pendingSiblingBoundaries(all []Requirement, item Requirement, baseline string) map[string]string {
+	var boundaries map[string]string
+	for _, other := range all {
+		if other.ID == item.ID || other.WorkspacePath != item.WorkspacePath || other.Workflow == nil ||
+			(other.Status != StatusBlocked && other.Status != StatusReady) || (other.Parallel && item.Parallel) {
+			continue
+		}
+		active := other.activeRun()
+		if active == nil || (active.Status == "cancelled" && other.Status == StatusBlocked) {
+			continue
+		}
+		for i := len(other.StageRuns) - 1; i >= 0; i-- {
+			run := other.StageRuns[i]
+			if run.Stage != "do" {
+				continue
+			}
+			if run.BoundarySHA != "" && run.BoundaryParent == baseline &&
+				run.TurnID != "" && run.BoundaryTurnID == run.TurnID {
+				if boundaries == nil {
+					boundaries = make(map[string]string)
+				}
+				boundaries[other.ID] = run.BoundarySHA
+			}
+			break
+		}
+	}
+	return boundaries
+}
+
 // Called under submitMu after the filesystem check and before claiming capacity.
 func (service *Service) checkWorkspaceBaselineStillCurrent(ctx context.Context, checked workspaceStartCheck) error {
 	if !checked.checkBaseline {
@@ -44,6 +76,10 @@ func (service *Service) checkWorkspaceBaselineStillCurrent(ctx context.Context, 
 	if err != nil {
 		return err
 	}
+	return checked.verifyCurrentBaseline(all)
+}
+
+func (checked workspaceStartCheck) verifyCurrentBaseline(all []Requirement) error {
 	latest := latestReviewedWorkspaceVersion(all, checked.path)
 	id, sha := "", ""
 	if latest != nil {
@@ -111,6 +147,18 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, id, path
 	if !errors.Is(err, ErrConflict) {
 		return workspaceStartCheck{}, err
 	}
+	boundaries := pendingSiblingBoundaries(all, item, latest.CommitSHA)
+	for sibling, boundary := range boundaries {
+		verifyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		boundaryErr := verifier.VerifyWorkspace(verifyCtx, item, boundary)
+		cancel()
+		if boundaryErr == nil {
+			return workspaceStartCheck{}, fmt.Errorf("%w: 工作区与需求 %s 的待验收执行快照一致，等待该需求处理", ErrConflict, sibling)
+		}
+		if !errors.Is(boundaryErr, ErrConflict) {
+			return workspaceStartCheck{}, boundaryErr
+		}
+	}
 	// Surface durable drift instead of silently skipping a ready card forever.
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
@@ -120,6 +168,25 @@ func (service *Service) verifyWorkspaceBeforeStart(ctx context.Context, id, path
 	}
 	if current.UpdatedAt != original.UpdatedAt || current.Status != original.Status || current.SessionID != "" {
 		return workspaceStartCheck{}, fmt.Errorf("%w: 核对工作区时需求已变化", ErrConflict)
+	}
+	// The filesystem check ran outside submitMu. A sibling may have claimed
+	// this workspace or delivered a new baseline while it was in progress.
+	settings, loadErr = service.store.GetSchedulerSettings(ctx)
+	if loadErr != nil {
+		return workspaceStartCheck{}, loadErr
+	}
+	currentAll, loadErr := service.store.ListRequirements(ctx)
+	if loadErr != nil {
+		return workspaceStartCheck{}, loadErr
+	}
+	if checkErr := checked.verifyCurrentBaseline(currentAll); checkErr != nil {
+		return workspaceStartCheck{}, checkErr
+	}
+	if !maps.Equal(boundaries, pendingSiblingBoundaries(currentAll, item, latest.CommitSHA)) {
+		return workspaceStartCheck{}, fmt.Errorf("%w: 核对期间工作区的执行快照已变化，请重试", ErrConflict)
+	}
+	if checkErr := service.checkExecutionCapacity(ctx, item, settings, currentAll); checkErr != nil {
+		return workspaceStartCheck{}, checkErr
 	}
 	current.Status, current.LastError = StatusBlocked, err.Error()
 	current.CurrentAction = "工作区与最近验收版本不一致"

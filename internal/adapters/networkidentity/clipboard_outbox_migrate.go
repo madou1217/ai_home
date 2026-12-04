@@ -66,7 +66,7 @@ func (h *historyIndex) reconcileExternalOutbox(ctx context.Context, db *sql.DB) 
 		}
 		h.outboxSequences[v.seq] = struct{}{}
 		h.outboxByIssuer[k[0]] = append(h.outboxByIssuer[k[0]], externalOutboxRow{k[1], v})
-		if len(h.outboxByIssuer[k[0]]) > outboxArchivePerIssuer {
+		if len(h.outboxByIssuer[k[0]]) > h.archivePrincipalLimit(outboxArchivePerIssuer) {
 			return ErrHistoryIndex
 		}
 		high = max(high, v.seq)

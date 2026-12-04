@@ -217,6 +217,7 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	if e != nil {
 		return e
 	}
+	idx.history.segmented = b != nil && b.SegmentedHistory
 	idx.migrated = b != nil && b.MigratedReceipts
 	idx.history.migratedDispositions = b != nil && b.MigratedDispositions
 	idx.history.migratedExchanges = b != nil && b.MigratedExchanges

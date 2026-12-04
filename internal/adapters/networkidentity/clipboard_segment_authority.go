@@ -35,7 +35,7 @@ var ErrSegmentAuthorityUncertain = errors.New("clipboard_segment_authority_outco
 var ErrSegmentAuthorityCommitted = errors.New("clipboard_segment_authority_committed_with_cleanup_error: inspect clean witness and schema-fence-status; do not retry or recover blindly")
 
 // The first durable authority is a single complete, already certified
-// baseline. Subsequent append protocols are deliberately not enabled yet.
+// baseline. A bounded canonical append log extends that baseline.
 type segmentAuthorityHead struct {
 	Revision      int64  `json:"revision,string"`
 	ArchiveDigest string `json:"archiveDigest"`
@@ -44,6 +44,7 @@ type segmentAuthorityHead struct {
 	OldReplica    string `json:"oldReplica"`
 	Primary       string `json:"primary"`
 	Replica       string `json:"replica"`
+	AppendLog     string `json:"appendLog,omitempty"`
 }
 
 func (h segmentAuthorityHead) old() wire.ReceiptIndexBinding {
@@ -54,6 +55,15 @@ func (h segmentAuthorityHead) target() wire.ReceiptIndexBinding {
 	b.SegmentedHistory = true
 	b.Directory = h.Primary
 	b.Digest = h.ChainDigest
+	if h.AppendLog != "" {
+		g, e := h.generations()
+		if e != nil {
+			return wire.ReceiptIndexBinding{}
+		}
+		last := g[len(g)-1]
+		b.Revision = last.Source.Revision
+		b.Digest = last.Digest
+	}
 	return b
 }
 func (h segmentAuthorityHead) valid() bool {
@@ -70,6 +80,9 @@ func (h segmentAuthorityHead) valid() bool {
 				return false
 			}
 		}
+	}
+	if _, e := h.generations(); e != nil {
+		return false
 	}
 	return true
 }
@@ -140,9 +153,10 @@ func readSegmentAuthorityHead(ctx context.Context, q schemaFenceQueryer) (result
 // as the legacy runtime, not historical row-digest lookups. This preserves
 // all existing replay, cursor, outbox pagination and reconciliation semantics.
 type segmentAuthorityPair struct {
-	dirs   [2]*archiveDirectory
-	record wire.MetadataArchiveRecord
-	pinned [2][]authorityMember
+	dirs     [2]*archiveDirectory
+	record   wire.MetadataArchiveRecord
+	pinned   [2][]authorityMember
+	children map[int64]*segmentAuthorityPair
 }
 
 func openSegmentAuthorityPair(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead) (result *segmentAuthorityPair, err error) {
@@ -179,10 +193,11 @@ func openSegmentAuthorityPair(ctx context.Context, root string, w *witnessOwner,
 	return p, nil
 }
 func (p *segmentAuthorityPair) close() (err error) {
+	for _, child := range p.children {
+		err = errors.Join(err, child.closeMembers())
+	}
+	err = errors.Join(err, p.closeMembers())
 	for i := len(p.dirs) - 1; i >= 0; i-- {
-		for _, m := range p.pinned[i] {
-			err = errors.Join(err, m.file.Close())
-		}
 		if p.dirs[i] != nil {
 			err = errors.Join(err, p.dirs[i].lease.Close())
 		}
@@ -308,10 +323,11 @@ func (p *segmentAuthorityPair) readPinned(i int) segmentMemberReader {
 		return nil, ErrHistorySegments
 	}
 }
-func (p *segmentAuthorityPair) load(ctx context.Context, w *witnessOwner, h segmentAuthorityHead, durable bool) (*receiptIndex, error) {
+func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwner, expected string, previous string, durable bool, maxPins [2]int) (*receiptIndex, wire.HistorySegmentGeneration, error) {
 	r := p.record
-	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry), digest: h.ChainDigest}
+	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry), digest: expected}
 	var first []byte
+	var generation wire.HistorySegmentGeneration
 	for i, d := range p.dirs {
 		delta := newSegmentChainDelta(nil, [5]int64{}, 0)
 		parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: r, key: archiveLookupKey{kind: 3}, rowSink: delta.row}
@@ -335,67 +351,80 @@ func (p *segmentAuthorityPair) load(ctx context.Context, w *witnessOwner, h segm
 			// The authoritative parser below sees only these same descriptors.
 			raw, e := readSegmentMember(ctx, d, segmentManifestFilename(d, r.Revision), segmentManifestLimit)
 			if e != nil {
-				return nil, e
+				return nil, wire.HistorySegmentGeneration{}, e
 			}
 			var proposed wire.HistorySegmentManifest
 			if json.Unmarshal(raw, &proposed) != nil {
-				return nil, ErrHistorySegments
+				return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 			}
 			if e = validateSegmentManifest(proposed, r); e != nil {
-				return nil, e
+				return nil, wire.HistorySegmentGeneration{}, e
 			}
 			canonical, e := encodeSegmentManifest(proposed)
 			if e != nil || !bytes.Equal(raw, canonical) {
-				return nil, ErrHistorySegments
+				return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
+			}
+			if len(proposed.Segments)+1 > maxPins[i] {
+				return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 			}
 			if e = p.syncMembers(ctx, i, proposed); e != nil {
-				return nil, e
+				return nil, wire.HistorySegmentGeneration{}, e
 			}
 			reader = p.readPinned(i)
 		}
 		m, e := verifyHistorySegmentsUsingReader(ctx, d, w.binding, r, parser, reader)
 		if e != nil {
-			return nil, e
+			return nil, wire.HistorySegmentGeneration{}, e
 		}
 		if e = delta.finish(r); e != nil {
-			return nil, e
+			return nil, wire.HistorySegmentGeneration{}, e
 		}
 		raw, e := encodeSegmentManifest(m)
 		if e != nil {
-			return nil, e
+			return nil, wire.HistorySegmentGeneration{}, e
 		}
 		if i == 0 {
 			first = raw
 			idx.history.exchange = parser.exchange
 		} else if !bytes.Equal(first, raw) {
-			return nil, ErrHistorySegments
+			return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 		}
 		sum := sha256.Sum256(raw)
-		g := wire.HistorySegmentGeneration{Source: r, ManifestDigest: hex.EncodeToString(sum[:]), PreviousDigest: strings.Repeat("0", 64), DeltaCounts: delta.added, DeltaBytes: delta.bytes, DeltaDigest: hex.EncodeToString(delta.hash.Sum(nil))}
+		g := wire.HistorySegmentGeneration{Source: r, ManifestDigest: hex.EncodeToString(sum[:]), PreviousDigest: previous, DeltaCounts: delta.added, DeltaBytes: delta.bytes, DeltaDigest: hex.EncodeToString(delta.hash.Sum(nil))}
 		digest, e := segmentChainCommitment(w.binding, g)
-		if e != nil || digest != h.ChainDigest {
-			return nil, ErrHistorySegments
+		if previous != strings.Repeat("0", 64) {
+			digest, e = segmentAppendCommitment(w.binding, g)
 		}
+		if e != nil || digest != expected {
+			return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
+		}
+		g.Digest = digest
+		generation = g
 		if durable {
 			if len(p.pinned[i]) != len(m.Segments)+1 {
-				return nil, ErrHistorySegments
+				return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 			}
 			for _, member := range p.pinned[i] {
 				if e = member.verify(ctx, d); e != nil {
-					return nil, e
+					return nil, wire.HistorySegmentGeneration{}, e
 				}
 			}
 		}
 	}
 	if int64(len(idx.entries)) != r.Counts[3] {
-		return nil, ErrHistorySegments
+		return nil, wire.HistorySegmentGeneration{}, ErrHistorySegments
 	}
 	if e := ctx.Err(); e != nil {
-		return nil, e
+		return nil, wire.HistorySegmentGeneration{}, e
 	}
-	return idx, nil
+	return idx, generation, nil
 }
 func (p *segmentAuthorityPair) validatePinned(ctx context.Context) error {
+	for _, child := range p.children {
+		if e := child.validatePinned(ctx); e != nil {
+			return e
+		}
+	}
 	for i, d := range p.dirs {
 		if len(p.pinned[i]) == 0 {
 			return ErrHistorySegments
@@ -410,7 +439,7 @@ func (p *segmentAuthorityPair) validatePinned(ctx context.Context) error {
 }
 func loadSegmentAuthorityRuntime(ctx context.Context, root string, w *witnessOwner, b wire.ReceiptIndexBinding, cfg ReceiptIndexConfig) (idx *receiptIndex, err error) {
 	h, e := readSegmentAuthorityHead(ctx, w.db)
-	if e != nil || h == nil || h.target() != b || cfg.Directory != b.Directory || cfg.Revision != b.Revision || w.record.State != "clean" {
+	if e != nil || h == nil || h.target() != b || cfg.Directory != b.Directory || cfg.Revision != b.Revision || w.record.State != "clean" || b.Revision >= w.record.Revision {
 		return nil, ErrHistorySegments
 	}
 	pair, e := openSegmentAuthorityPair(ctx, root, w, *h)
@@ -496,14 +525,27 @@ func (w *witnessOwner) beginSegmentAuthority(ctx context.Context, h segmentAutho
 		return ErrHistorySegments
 	}
 	previous, e := readSegmentAuthorityHead(ctx, tx)
-	if e != nil || previous != nil {
-		return ErrHistorySegments
-	}
-	if _, e = tx.ExecContext(ctx, segmentAuthorityHeadSchema); e != nil {
+	if e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO main.witness_segment_authority(id,record) VALUES(1,?)", raw); e != nil {
-		return e
+	if previous == nil {
+		if h.AppendLog != "" {
+			return ErrHistorySegments
+		}
+		if _, e = tx.ExecContext(ctx, segmentAuthorityHeadSchema); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO main.witness_segment_authority(id,record) VALUES(1,?)", raw); e != nil {
+			return e
+		}
+	} else {
+		prior, e := h.previous()
+		if e != nil || prior != *previous || !h.pendingAppend(w.record.Revision, w.record.Digest) {
+			return ErrHistorySegments
+		}
+		if e = replaceSegmentHead(ctx, tx, *previous, h); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.ExecContext(ctx, segmentAuthorityTransitionSchema); e != nil {
 		return e
@@ -528,7 +570,7 @@ func (w *witnessOwner) beginSegmentAuthority(ctx context.Context, h segmentAutho
 	return w.validate()
 }
 func (w *witnessOwner) finishSegmentAuthority(ctx context.Context, h segmentAuthorityHead, digest, after string) error {
-	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(after) || (digest != w.record.Digest && digest != after) {
+	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(after) || (digest != w.record.Digest && digest != after) || (h.AppendLog != "" && !h.pendingAppend(w.record.Revision-1, w.record.Digest)) {
 		return ErrHistorySegments
 	}
 	e := w.runtimeTx(context.WithoutCancel(ctx), func(tx *sql.Tx, args []any) error {
@@ -552,8 +594,18 @@ func (w *witnessOwner) finishSegmentAuthority(ctx context.Context, h segmentAuth
 			return e
 		}
 		if digest != after {
-			if _, e = tx.ExecContext(ctx, "DROP TABLE main."+segmentAuthorityHeadTable); e != nil {
-				return e
+			if h.AppendLog == "" {
+				if _, e = tx.ExecContext(ctx, "DROP TABLE main."+segmentAuthorityHeadTable); e != nil {
+					return e
+				}
+			} else {
+				prior, e := h.previous()
+				if e != nil {
+					return e
+				}
+				if e = replaceSegmentHead(ctx, tx, h, prior); e != nil {
+					return e
+				}
 			}
 		}
 		return w.updateRecordTx(ctx, tx, "clean", digest)
@@ -633,7 +685,7 @@ func ApplySegmentAuthority(ctx context.Context, root, required, expected, approv
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, b); e != nil {
 			return e
 		}
-		h := segmentAuthorityHead{b.Revision, b.Digest, approved, b.Directory, oldReplica, primary, replica}
+		h := segmentAuthorityHead{Revision: b.Revision, ArchiveDigest: b.Digest, ChainDigest: approved, OldDirectory: b.Directory, OldReplica: oldReplica, Primary: primary, Replica: replica}
 		if !h.valid() || h.old() != *b {
 			return ErrHistorySegments
 		}
@@ -849,6 +901,9 @@ func RecoverSegmentAuthority(ctx context.Context, root, required string, revisio
 	snap, e := compactionCheckpoint(ctx, root, info, lease, source)
 	if e != nil || (snap.Digest != w.record.Digest && snap.Digest != after) {
 		return result, ErrHistorySegments
+	}
+	if h.AppendLog != "" {
+		return recoverSegmentAppend(ctx, root, info, lease, w, source, *h, snap, after, &started, &committed)
 	}
 	old, next, e := authorityPairs(ctx, root, w.witnessOwner, *h)
 	if e != nil {

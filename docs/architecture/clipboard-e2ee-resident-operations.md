@@ -201,3 +201,7 @@ history-segment-chain-preview/verify 选取1–32个严格递增的已登记累�
 #### v10 单基线持久分段权威
 
 显式 bind 基于精确 clean checkpoint + 当前 v9 bound catalog，旧主/副单文件与新主/副分段四独立目录租约。单基线批准链头绑定原全量 SHA、规范 manifest、安装标识及增量；类型化 parser 与原运行期一致。原新副本全量验证/同步、固定文件描述符同步并从相同句柄重新读取 manifest/全部分段验 SHA、临提交核验路径绑定、目录/祖先同步，预演精确身份镜像，仅改变绑定目录/摘要和 v10 兼容性 index；独立 witness 单行 head 与专用 running marker 在同一事务建立。实际精确后像匹配且复验双组副本后删除 marker、保留 head、clean。恢复只接受 marker 精确前/后像；前像原子移除 head，后像保留。区分未确认事务结果（先检查 witness）与已提交后的清理错误（检查 clean，不盲目恢复）。旧目录发布 trigger 始终存在。启动以 witness head/源绑定/配置一致为前提，双分段重建五类完整类型化索引并与本地账本对账，之后才消耗 admission；运行期 immutable map 不读外部文件，原单文件不作为 fallback。旧 v9 reader 受 v10 schema barrier 拒绝。原普通 checkpoint 恢复不改 head，下一次启动重新验证。旧迁移/轮换/缩容拒绝 v10。当前限额不变，不能追加 v10 代，需在实际生产启用前完成长期增长、typed disk lookup 与追加恢复、端到端验收。见指南36。
+
+#### v10 有界增量追加
+
+基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、16代、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长，生产仍需容量监测/缩容/长链目录及实际部署验收。

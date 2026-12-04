@@ -85,7 +85,7 @@ func (h *historyIndex) reconcileExternalExchanges(ctx context.Context, db *sql.D
 			return ErrHistoryIndex
 		}
 		counts[k[0]]++
-		if counts[k[0]] > exchangeArchivePerPeer {
+		if counts[k[0]] > h.archivePrincipalLimit(exchangeArchivePerPeer) {
 			return ErrHistoryIndex
 		}
 	}

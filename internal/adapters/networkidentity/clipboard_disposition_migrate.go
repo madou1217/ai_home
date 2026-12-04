@@ -52,7 +52,7 @@ func (h *historyIndex) reconcileExternalDispositions(ctx context.Context, db *sq
 		}
 		high[k[0]] = max(high[k[0]], c)
 		counts[k[0]]++
-		if counts[k[0]] > dispositionArchivePerIssuer {
+		if counts[k[0]] > h.archivePrincipalLimit(dispositionArchivePerIssuer) {
 			return ErrHistoryIndex
 		}
 	}

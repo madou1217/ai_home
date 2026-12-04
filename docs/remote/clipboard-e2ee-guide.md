@@ -793,3 +793,17 @@ aih network clipboard-e2ee history-segment-authority-recover RUNNING_REVISION
 恢复需原新两组完整副本，精确前像恢复 v9 并移除未生效 head；精确后像确认 v10 并保留 head；其他镜像、错误 revision、缺失或篡改副本拒绝。收到 outcome_uncertain 先检查见证状态，仅确认为本次 running authority marker 才执行专用恢复；收到 committed_with_cleanup_error 表示 clean 事务已提交，检查 witness/status，不运行迁移恢复。不要用其他 recovery 或盲目重试。普通运行中断仍遵循原运行 checkpoint 恢复，下一次启动严格验证分段。
 
 **v10 当前仅为单基线格式切换，非无限扩容。** 原归档≤16 MiB、65536总行、各类每主体16384等限制不变；运行期仍使用有界内存类型化索引。旧 rollover/compact/migrate 等维护命令在 v10 禁止；尚无 v10 追加归档、压缩或回退协议，必须评估本地活跃账本增长，不在生产自行启用。目录副本需要协作式排他访问；Windows 目录断电持久性及任意硬件故障未证明。
+
+### 37. v10 追加历史（有界增量）
+
+停止 owner，确认当前独立见证 clean，做好备份并保留两份完整分段。执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-append TRUSTED_CURRENT_SHA256
+```
+
+此命令根据可信 checkpoint 的私有副本分类，只生成本代新增历史，不复制或覆盖旧代。每次最多1024条处置、4096条交换（确认随交换）、4096条收件、4096条发件；仍使用原每批256条分类规则。不符合归档条件的活跃记录保留。成功后将 AIH_NETWORK_RECEIPT_INDEX_REVISION 更新为返回 receiptIndexBinding.revision，主分段目录不变。没有可归档记录时拒绝且不改源库或见证。新旧代、双副本全量验证与对账均通过才准入。旧 v10 程序不能读取扩展后的见证，不允许降级。
+
+中断后仅在确认独立见证为本次 running 迁移时，使用第36节 history-segment-authority-recover。精确前像恢复上一代 head，精确后像保留新 head；缺失任一代副本拒绝恢复。未登记候选不得盲目覆盖或删除，先检查文件及见证。提交后输出或清理错误按第36节处理。
+
+当前每份累计归档载荷≤64 MiB、总行≤262144、每类每主体≤65536，最多16代（含基线）、每代仍≤16 MiB/65536行/16384每类每主体，持久切换最多每份80个固定成员句柄，独立见证单行≤32768字节。实际可用空间受所有预算共同限制，不是RSS保证或无限增长。v10仍用内存类型化索引，旧维护命令仍拒绝；容量监测及物理缩容、长链目录换代需继续完善后再考虑生产启用。

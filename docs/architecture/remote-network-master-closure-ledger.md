@@ -143,3 +143,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - **R04 / R17：** 新增 `internal/adapters/remotefs/mutation_intent_crash_window_test.go`，在真实文件写入、fsync、read-back 后、Journal `Finish` 前通过独立 helper 进程 `os.Exit(0)`。恢复后 operation 保持 `Intent`；`WriteReady`、同 ID 重试和新 ID 写入均 `ErrUnresolved`，外部 marker 不被覆盖。Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 / Windows AMD64 测试包交叉编译 PASS。
 - 该证据覆盖“文件已写入但 terminal receipt 尚未提交”的 fail-closed 安全底线，不等同于生产 Connector / Hub / Server / FUSE 服务崩溃、跨设备 RPC、syscall/SQLite commit 中途 SIGKILL 或掉电恢复。R04 / R17 仍为“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+## 2026-12-05 R15 增量权威补记
+
+- R15/C08：v10 真实有界增量归档、精确中断恢复、三平台598项；65539行和单主体16385实际运行通过。独立 reviewer 503/超时，按 AGENTS 明示 self-review 降级，非独立审查通过；未部署生产。详见[验收证据](./network-fabric-acceptance.md)及[指南37](../remote/clipboard-e2ee-guide.md)。长期代目录/磁盘类型化索引、容量监测、缩容、独立复审和生产端到端尚未闭环。R01–R14、R16–R18本轮无状态变化，保留[原始需求表](../remote/requirements-audit-2026-12-03.md)。

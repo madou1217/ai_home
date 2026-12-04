@@ -24,6 +24,7 @@ type outboxIndexEntry struct {
 	reason                     string
 }
 type historyIndex struct {
+	segmented            bool
 	migratedOutbox       bool
 	outboxByIssuer       map[string][]externalOutboxRow
 	outboxSequences      map[int64]struct{}
@@ -218,4 +219,11 @@ func rejectIndexedLiveExchange(tx identityTx, peer network.NodeID, id string) er
 		return ErrHistoryIndex
 	}
 	return nil
+}
+
+func (h *historyIndex) archivePrincipalLimit(legacy int) int {
+	if h.segmented {
+		return segmentAppendPrincipalLimit
+	}
+	return legacy
 }

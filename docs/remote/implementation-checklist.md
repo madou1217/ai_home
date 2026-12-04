@@ -66,7 +66,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；实体 MacBook x86_64 与 AWS ARM64 的 opt-in Linux 内核 FUSE 只读挂载、目录/文件读取、EROFS 写拒绝通过；PR #27 另验 Linux FUSE 内容/目录项失效和 delete notification（fake remote authority）；跨机 Connector 数据面及全平台语义矩阵待验 |
 | D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
-| D05 | R05 | Watch 双向变更 | 局部 | PR #26：Darwin/Linux native watch、topology reset、overflow、root identity、ack/replay 测试；PR #27：AWS Linux `/dev/fuse` 真实内核内容/目录项失效、负目录项 create、identity-matched delete，50 轮及 race 5 轮通过。仍缺 Mac↔AWS 真实 Connector/FUSE 事件传输 E2E、Windows/WSL ReadDirectoryChangesW 真机和全 Harness watcher 验收 |
+| D05 | R05 | Watch 双向变更 | 局部 | PR #26：Darwin/Linux native watch、topology reset、overflow、root identity、ack/replay；PR #27：AWS Linux `/dev/fuse` 内核内容/目录项失效、负目录项 create、identity-matched delete，50 轮/race 5 轮；PR #28：Mac mini M4 + AWS Ubuntu ARM64 各 30 轮验证 session replacement 后 watcher/generation/cursor 连续、race/vet PASS。仍缺物理 Mac↔AWS Connector/WebSocket 事件传输 E2E、Windows/WSL ReadDirectoryChangesW 真机和全 Harness watcher 验收 |
 | D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
 | D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
@@ -164,3 +164,9 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 - [PR #26](https://github.com/madou1217/ai_home/pull/26) 与 [PR #27](https://github.com/madou1217/ai_home/pull/27) 已合并。原生 Watch 协议、消费端游标和 Linux FUSE 内核通知有了独立自动化回归。
 - AWS Ubuntu ARM64：真实 `/dev/fuse` 内核通知集成 50 轮、race 5 轮，既有只读挂载集成、完整 remotefsmount 包测试、race、vet PASS。
 - 仍不能将 fake authority 的内核测试写成真实 Mac↔AWS Connector E2E；D05 保持“局部”，不提升为“闭环”。
+
+
+## 2026-12-04 RemoteWatch 会话连续性补充
+
+- [PR #28](https://github.com/madou1217/ai_home/pull/28) 已合并（`3af3c0c7`）。Mac mini M4 与 AWS Ubuntu ARM64 分别重复 30 轮，race/vet 均通过。
+- 这验证的是 connector session replacement 下本机 native Watch source 的生命周期与 cursor 连续性；不替代 Mac↔AWS 真实网络 E2E。

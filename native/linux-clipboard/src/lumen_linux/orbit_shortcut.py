@@ -91,8 +91,12 @@ class GnomeBinding:
             settings = Gio.Settings.new_full(schema, None, None)
             for key in schema.list_keys():
                 variant = settings.get_value(key)
-                if variant.get_type_string() == "as" and key != "custom-keybindings":
+                if key == "custom-keybindings":
+                    continue
+                if variant.get_type_string() == "as":
                     others.extend(variant.unpack())
+                elif variant.get_type_string() == "s":
+                    others.append(variant.unpack())
         if any(accel and self.same(accel, desired) for accel in others):
             raise ValueError(f"{value} 已被系统或其他应用占用")
         self.binding.delay()

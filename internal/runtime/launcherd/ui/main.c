@@ -1212,8 +1212,10 @@ static void x11_setup_hotkey(LauncherState *st) {
 
   st->x11_grabbed = TRUE;
   if (st->hotkey_modifiers == Mod1Mask) {
+    write_daemon_line("shortcut\tAlt+Space");
     write_daemon_status("");
   } else {
+    write_daemon_line("shortcut\tCtrl+Alt+Space");
     const char *msg = "Alt+Space 已被占用，已启用 Ctrl+Alt+Space";
     write_daemon_status(msg);
     gtk_label_set_text(GTK_LABEL(st->status_note_label), msg);

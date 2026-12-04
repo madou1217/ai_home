@@ -1,0 +1,110 @@
+/* Workspace surfaces inherit the same semantic tokens as the surrounding WebUI. */
+section.hud.hud {
+  --md-ink: var(--color-text);
+  --md-muted: var(--color-muted);
+  --md-accent: var(--color-accent);
+  --md-on-accent: var(--color-on-accent);
+  --md-accent-soft: var(--color-accent-soft);
+  --md-line: var(--color-border);
+  --md-paper: var(--color-surface);
+  --md-raised: var(--color-surface-raised);
+  --md-canvas: var(--color-surface-soft);
+  --md-rail: var(--color-surface-raised);
+  --md-rail-text: var(--color-text);
+  --md-rail-muted: var(--color-muted);
+  --md-rail-line: var(--color-border);
+  --md-font-ui: var(--font-body);
+  --md-font-mono: var(--font-mono);
+  --md-ease: var(--ease-standard);
+  --md-sidebar-width: clamp(188px, 19cqw, 252px);
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-bg);
+  color-scheme: inherit;
+}
+section.hud:fullscreen { padding: var(--space-6); }
+.studio { display: flex; height: 100%; min-height: 0; flex-direction: column; gap: var(--space-4); }
+.toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hud-border-glass);
+  background: var(--hud-glass-gradient), var(--color-surface-raised);
+}
+.toolbar h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--color-heading);
+  font: var(--weight-semibold) var(--text-lg)/var(--leading-tight) var(--font-display);
+}
+.toolbar h1 :global(.anticon) { color: var(--color-accent); }
+.toolbar nav { margin: 0; padding: 2px; border: 1px solid var(--color-border); border-radius: var(--hos-radius-xs); color: var(--md-muted); background: var(--md-canvas); }
+.toolbar nav::before { inset: 2px auto 2px 2px; width: calc(50% - 2px); border-radius: var(--hos-radius-xs); background: var(--color-accent-soft); box-shadow: none; }
+.toolbar nav button { height: 28px; padding: 0 var(--space-6); }
+.toolbar nav button[aria-pressed='true'] { color: var(--color-accent); }
+.workspacePicker { min-width: 0; max-width: min(32%, 260px); margin-inline-start: auto; }
+.workspacePicker > div { margin: 0; }
+.workspacePicker > div > button { border-radius: var(--hos-radius-xs); background: var(--md-paper); }
+.workspacePicker > div > button:hover { background: var(--md-accent-soft); }
+.body { position: relative; display: grid; flex: 1; min-height: 0; grid-template-columns: 0 minmax(0,1fr); transition: grid-template-columns var(--motion-base) var(--md-ease); }
+.hud[data-rail] .body { grid-template-columns: var(--md-sidebar-width) minmax(0,1fr); }
+.library, .editor { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.library {
+  overflow: hidden;
+  background: var(--md-rail);
+  color: var(--md-rail-text);
+  border: 1px solid var(--md-line);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--motion-base), visibility 0s linear var(--motion-base);
+}
+.hud[data-rail] .library { visibility: visible; opacity: 1; margin-inline-end: var(--space-4); transition-delay: 0s; }
+.library nav { min-height: 0; margin: var(--space-6) var(--space-4); }
+.library nav header h2 { font-size: var(--text-base); color: var(--color-heading); }
+.library nav button, .library nav label { border-radius: var(--hos-radius-xs); }
+.library nav button:is(:hover,[aria-current]) { background: var(--md-accent-soft); color: var(--md-accent); }
+.library nav label:focus-within { border-color: var(--md-accent); }
+.editor { overflow: hidden; border: 1px solid var(--hud-border-glass); background: var(--md-paper); }
+.hud [data-md-prose][data-md-prose] { --reading-serif: var(--font-display); font-family: var(--font-prose); }
+.hud button:focus-visible { outline-color: var(--md-accent); }
+.hud dialog[open] { border: 1px solid var(--color-border-strong); border-radius: var(--hos-radius-sm); color: var(--md-ink); background: var(--md-raised); box-shadow: var(--elevation-4); font-family: var(--md-font-ui); }
+.hud dialog[open]::backdrop { background: var(--color-scrim); }
+.workspacePicker dialog h2 { color: var(--color-heading); font-family: var(--md-font-ui); }
+.workspacePicker dialog footer, .workspacePicker dialog input { border-color: var(--md-line); }
+.workspacePicker dialog input { background: var(--md-paper); }
+.workspacePicker dialog button:is(:hover,[aria-current]) { background: var(--md-accent-soft); }
+.workspacePicker dialog form > button { color: var(--md-on-accent); background: var(--md-accent); }
+.hud [aria-label='编辑模式'], .hud [aria-label='编辑模式']::before, .hud :is(button[aria-label='保存草稿'],button[data-md-sidebar-toggle]) { border-radius: var(--hos-radius-xs); }
+.hud .scrim { position: absolute; z-index: 2; inset: 0; border: 0; background: var(--color-scrim); }
+.hud[data-compact] .body { grid-template-columns: minmax(0, 1fr); }
+.hud[data-compact] .library {
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto 0 0;
+  width: min(280px, 86%);
+  transform: translateX(-100%);
+  transition: transform var(--motion-base) var(--md-ease), visibility 0s linear var(--motion-base);
+}
+.hud[data-compact][data-rail] .library { transform: none; transition-delay: 0s; }
+.close { align-self: end; margin: var(--space-3) var(--space-4) 0; padding: var(--space-3); border: 0; background: transparent; color: var(--md-muted); }
+.hud[data-compact] .library nav { margin-top: var(--space-3); }
+@container (max-width: 560px) {
+  .toolbar { flex-wrap: wrap; gap: var(--space-3); }
+  .toolbar h1 { display: none; }
+  .toolbar [data-md-sidebar-toggle], .toolbar nav button, .workspacePicker > div > button { min-height: 36px; }
+  .toolbar nav button { gap: var(--space-2); padding-inline: var(--space-3); }
+  .workspacePicker { max-width: 44%; }
+  .workspacePicker > div > button { gap: var(--space-2); padding: var(--space-3); font-size: var(--text-xs); }
+}
+@container (max-width: 360px) {
+  .toolbar nav button :global(.anticon) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .body, .library, .hud[data-compact] .library { transition: none; }
+}

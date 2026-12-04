@@ -6,7 +6,7 @@ import { resolveAppRoutePathname } from '@/services/app-navigation';
 import { MARKDOWN_STUDIO_PATH } from './markdown-route';
 import styles from './MarkdownWorkspaceHost.module.css';
 
-const MarkdownEditorPanel = lazy(() => import('@/features/markdown-editor/MarkdownEditorPanel'));
+const MarkdownStudio = lazy(() => import('./MarkdownStudio'));
 type Attach = (slot: HTMLElement) => () => void;
 const Workspace = createContext<Attach | null>(null);
 
@@ -109,7 +109,7 @@ export function MarkdownWorkspaceProvider({ children, history }: { children: Rea
     {children}
     {openedHost && <div ref={parking} style={{ position: 'fixed', width: 0, height: 0, overflow: 'hidden', pointerEvents: 'none' }} />}
     {openedHost && createPortal(
-      <AppErrorBoundary><Suspense fallback={null}><MarkdownEditorPanel /></Suspense></AppErrorBoundary>,
+      <AppErrorBoundary><Suspense fallback={null}><MarkdownStudio /></Suspense></AppErrorBoundary>,
       openedHost
     )}
   </Workspace.Provider>;

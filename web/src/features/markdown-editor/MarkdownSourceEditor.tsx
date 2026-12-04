@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import 'monaco-editor/nls/lang/zh-cn';
 import '../../../node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import Editor, { loader, type OnMount } from '@monaco-editor/react';
@@ -11,39 +11,10 @@ import 'monaco-editor/features/folding/register';
 import { readThemeMode, subscribeThemeMode } from '@/services/theme-mode';
 
 import type { SourceProjection } from './markdown-image-projection';
+import { markdownSourceTheme } from './markdown-source-theme';
 import { bindSourceEditor } from './markdown-source-controller';
 
 loader.config({ monaco });
-// Match the editor paper and sidebar palette in both system appearances.
-const sourceThemes = {
-  light: { paper: '#f8faf6', ink: '#29372f', accent: '#285f49', muted: '#69786f', code: '#805233', active: '#edf3eb', selection: '#c9dfcf' },
-  dark: { paper: '#18221d', ink: '#dce6df', accent: '#acd9bc', muted: '#99aaa0', code: '#e6b694', active: '#222f27', selection: '#385544' },
-};
-function defineSourceThemes() {
-  for (const [mode, color] of Object.entries(sourceThemes)) {
-    monaco.editor.defineTheme('aih-markdown-' + mode, {
-      base: mode === 'dark' ? 'vs-dark' : 'vs', inherit: true,
-      rules: [
-        { token: 'keyword', foreground: color.accent.slice(1), fontStyle: 'bold' },
-        { token: 'keyword.table', foreground: color.muted.slice(1), fontStyle: '' },
-        { token: 'comment', foreground: color.muted.slice(1) },
-        { token: 'variable', foreground: color.code.slice(1) },
-        { token: 'string.link', foreground: color.accent.slice(1) },
-      ],
-      colors: {
-        'editor.background': color.paper, 'editor.foreground': color.ink,
-        'editorWidget.background': color.paper, 'editorWidget.foreground': color.ink,
-        'widget.border': color.selection, 'focusBorder': color.accent,
-        'input.background': color.active, 'input.foreground': color.ink, 'input.placeholderForeground': color.muted,
-        'inputOption.activeBorder': color.accent, 'toolbar.hoverBackground': color.selection,
-        'editorGutter.background': color.paper, 'editorLineNumber.foreground': color.muted,
-        'editorLineNumber.activeForeground': color.accent, 'editorCursor.foreground': color.accent,
-        'editor.lineHighlightBackground': color.active, 'editor.selectionBackground': color.selection,
-      },
-    });
-  }
-}
-defineSourceThemes();
 export type SourceEditor = ReturnType<typeof bindSourceEditor>;
 // Source columns are one-based. A task can be a list item or a marker inside a table cell.
 function taskAt(line: string, column: number) {
@@ -54,6 +25,7 @@ function taskAt(line: string, column: number) {
   }
 }
 interface Props {
+  hud: boolean;
   content: string;
   project: (source: string) => SourceProjection;
   change: (text: string) => void;
@@ -66,8 +38,13 @@ interface Props {
   findVisibility: (open: boolean) => void;
 }
 export default function MarkdownSourceEditor(props: Props) {
-  const [themeMode, setThemeMode] = useState(readThemeMode);
-  useEffect(() => subscribeThemeMode(setThemeMode), []);
+  const [mode, setMode] = useState(readThemeMode);
+  useLayoutEffect(() => {
+    setMode(readThemeMode());
+    return subscribeThemeMode(setMode);
+  }, []);
+  const theme = useMemo(() => markdownSourceTheme(mode, props.hud), [mode, props.hud]);
+  useLayoutEffect(() => { monaco.editor.defineTheme(theme.name, theme.data); }, [theme]);
   const binding = useRef<SourceEditor>();
   const latest = useRef(props);
   latest.current = props;
@@ -125,10 +102,10 @@ export default function MarkdownSourceEditor(props: Props) {
       if (pos && toggleTask(pos)) { event.preventDefault(); event.stopPropagation(); }
     });
   };
-  return <Editor height="100%" language="markdown" theme={'aih-markdown-' + themeMode}
+  return <Editor height="100%" language="markdown" theme={theme.name}
     defaultValue="" onMount={mount}
     options={{ ariaLabel: 'Markdown 源码编辑器', automaticLayout: true, folding: true,
-      fontFamily: '"SFMono-Regular", "Cascadia Code", Consolas, "Liberation Mono", monospace', fontSize: 14, lineHeight: 23,
+      fontFamily: theme.fontFamily, fontSize: 14, lineHeight: 23,
       lineNumbersMinChars: 3, lineDecorationsWidth: 12, overviewRulerLanes: 0, renderLineHighlight: 'line',
       scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 },
       find: { addExtraSpaceOnTop: false }, minimap: { enabled: false }, padding: { top: 18, bottom: 18 }, scrollBeyondLastLine: false, wordWrap: 'on' }} />;

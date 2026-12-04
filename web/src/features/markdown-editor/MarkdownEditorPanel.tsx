@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import {
-  CheckCircleOutlined, CheckSquareOutlined, CloseOutlined, CodeOutlined, CopyOutlined, EditOutlined, ExportOutlined,
+  CheckCircleOutlined, CheckSquareOutlined, CodeOutlined, CopyOutlined, EditOutlined, ExportOutlined,
   FileMarkdownOutlined, FolderOpenOutlined, FolderOutlined, FullscreenExitOutlined, FullscreenOutlined,
   LoadingOutlined, MenuOutlined, SaveOutlined,
 } from '@ant-design/icons';
 import { message } from 'antd';
-import brand from './markdown-app-icon.svg';
+import type { MarkdownLayout } from './markdown-layout';
 import { commandKey, FormattingBar, IconButton, ModeSwitch, PathDialog, SidebarToggle, SplitHandle } from './MarkdownWorkbenchControls';
 import { fsAPI, parseFileRequestError, type FileRequestError, type FileTrustScope } from '@/services/api';
 import { browserClipboardPath, markdownClipboardPath } from './markdown-clipboard-path';
@@ -43,6 +43,7 @@ import styles from './MarkdownEditorPanel.module.css';
 const MarkdownSourceEditor = lazy(() => import('./MarkdownSourceEditor'));
 
 interface Props {
+  layout: MarkdownLayout;
   releaseControl?: React.ReactNode;
   desktop?: typeof desktopMarkdown;
   services?: MarkdownToolServices;
@@ -57,7 +58,7 @@ function download(content: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function explain(error: unknown) { message.error(error instanceof Error ? error.message : String(error)); }
-export default function MarkdownEditorPanel({ desktop, services, launcher, releaseControl }: Props) {
+export default function MarkdownEditorPanel({ desktop, services, launcher, releaseControl, layout }: Props) {
   const { state, content, selection, select, change, reset, step } = useMarkdownBuffer();
   const [meta, setMeta] = useState({ name: emptyDraft.fileName, path: '', id: '', savedAt: '' });
   const [baseline, setBaseline] = useState({ text: '', name: emptyDraft.fileName, inherited: false });
@@ -568,30 +569,23 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
   const token = /(?:^|\s)@([^\s@[\]()]{0,48})$/u.exec(content.slice(Math.max(0, selection.end - 51), selection.end));
   const mention = token && (selection.start === selection.end || selectedText === '@' + token[1])
     ? { query: token[1], start: selection.end - token[1].length - 1, end: selection.end } : undefined;
-  return <section ref={panel} className={styles.panel} aria-label="Markdown 编辑器" data-rail={railOpen || undefined}
+  const { Frame } = layout;
+  const sidebarToggle = <SidebarToggle open={railOpen} toggle={() => setRailChoice(!railOpen)} />;
+  const appNavigation = layout.appearance === 'app' && <>{sidebarToggle}{!railOpen && <MarkdownSurfaceSwitch compact value={surface} select={selectSurface} />}</>;
+  return <section ref={panel} className={[styles.panel, layout.className].filter(Boolean).join(' ')} aria-label="Markdown 编辑器" data-rail={railOpen || undefined}
     data-compact={compact || undefined} data-desktop={desktop ? 'true' : undefined}>
-    <div className={styles.shell}>
-      {railOpen && compact && <button className={styles.scrim} type="button" tabIndex={-1} aria-label="关闭侧栏遮罩" onClick={closeDrawer} />}
-      <aside className={styles.sidebar} aria-label="工作区侧栏" aria-hidden={!railOpen} ref={(element) => { if (element) element.inert = !railOpen; }}>
-        <div className={styles.trafficArea} data-tauri-drag-region="" />
-        <div className={styles.brand} data-tauri-drag-region="">
-          <img src={brand} width="42" height="42" alt="" draggable={false} />
-          <div><small>AI HOME</small><strong>Markdown</strong></div>
-          {compact && <button className={styles.drawerClose} type="button" aria-label="关闭侧栏" title="关闭侧栏"
-            ref={drawerClose} onClick={closeDrawer}><CloseOutlined /></button>}
-        </div>
-        <MarkdownWorkspacePicker active={workspace} disabled={switching || saving} documentName={surface === 'document' && library.key ? meta.name : undefined}
-          select={switchWorkspace} move={id => switchWorkspace(id, true)} />
-        <MarkdownSurfaceSwitch value={surface} select={selectSurface} />
+    <Frame railOpen={railOpen} compact={compact} closeDrawer={closeDrawer} drawerClose={drawerClose} sidebarToggle={sidebarToggle}
+      workspace={<MarkdownWorkspacePicker active={workspace} disabled={switching || saving} documentName={surface === 'document' && library.key ? meta.name : undefined}
+        select={switchWorkspace} move={id => switchWorkspace(id, true)} />}
+      surfaces={<MarkdownSurfaceSwitch value={surface} select={selectSurface} />}
+      library={<>
         <MarkdownDocumentLibrary key={workspace} workspace={workspace} active={library.key} create={() => void newDoc()} open={browse} select={selectDocument} busy={switching || saving} />
         {surface === 'document' && <MarkdownExamples create={newDoc} />}
         {releaseControl && <div className={styles.about}>{releaseControl}</div>}
-      </aside>
-      <div className={styles.main} ref={element => { if (element) element.inert = compact && railOpen; }}>
+      </>}>
         {surface === 'tasks' && <div className={styles.view}>
           <header className={styles.taskBar} data-tauri-drag-region="">
-            <SidebarToggle open={railOpen} toggle={() => setRailChoice(!railOpen)} />
-            {!railOpen && <MarkdownSurfaceSwitch compact value={surface} select={selectSurface} />}
+            {appNavigation}
             <span className={styles.taskCrumb}><CheckSquareOutlined />工作区待办</span>
             <div className={styles.fileActions}>
               <IconButton label="新窗口打开待办" onClick={newWindow}><ExportOutlined /></IconButton>
@@ -604,8 +598,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
         </div>}
         <div className={styles.view} hidden={surface !== 'document'}>
         <header className={styles.appBar} data-tauri-drag-region="">
-          <SidebarToggle open={railOpen} toggle={() => setRailChoice(!railOpen)} />
-          {!railOpen && <MarkdownSurfaceSwitch compact value={surface} select={selectSurface} />}
+          {appNavigation}
           <span className={styles.fileGlyph} aria-hidden="true"><FileMarkdownOutlined /></span>
           <div className={styles.fileInfo}>
             <label className={styles.fileTitle}>
@@ -645,7 +638,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
               onWheelCapture={() => outline.beginScroll('source')} onTouchMoveCapture={() => outline.beginScroll('source')}
               onPointerDownCapture={e => { if ((e.target as Element).closest('.scrollbar')) outline.beginScroll('source'); }}>
               <div className={styles.paneHeading}><span><CodeOutlined />Markdown 源码</span></div>
-              <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor findVisibility={setFindOpen} content={content} project={project} change={change} select={select} cursor={line => { setCursorLine(line); pointOutline('line', line); }} scroll={outline.sourceScroll} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
+              <div className={styles.editorFrame}><Suspense fallback={<span className={styles.editorLoading}>正在打开源码…</span>}><MarkdownSourceEditor hud={layout.appearance === 'hud'} findVisibility={setFindOpen} content={content} project={project} change={change} select={select} cursor={line => { setCursorLine(line); pointOutline('line', line); }} scroll={outline.sourceScroll} selection={() => state.current} undo={redo => { step(redo); return state.current.text; }} ready={(instance) => {
                 editor.current = instance;
                 if (!instance) return;
                 if (pendingEditorAction.current) { pendingEditorAction.current(instance); pendingEditorAction.current = null; }
@@ -686,8 +679,7 @@ export default function MarkdownEditorPanel({ desktop, services, launcher, relea
             {sourceView.images.length > 0 && <><span className={styles.dot}>·</span>{sourceView.images.length} 张内嵌图</>}</span>
         </footer>
         </div>
-      </div>
-    </div>
+    </Frame>
     {asDialog && <MarkdownSaveAsDialog close={() => setAsDialog(false)} choose={(choice) => { setAsDialog(false); void save(true, choice); }} />}
     {pathOpen && <PathDialog readClipboard={desktop?.clipboardPath || browserClipboardPath} value={pathInput} onChange={(value) => { setPathInput(value); setPathError(null); }}
       loading={pathLoading} error={pathError} close={() => {

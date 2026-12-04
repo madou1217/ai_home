@@ -79,6 +79,7 @@ type archiveLookupParser struct {
 	receiptExpiry int64
 	receiptSink   func(string, string, []byte, int64) error
 	historySink   func(int, []any) error
+	diskIndex     *segmentDiskIndex
 }
 type metadataLookupHeader struct {
 	Format     string `json:"format"`
@@ -186,6 +187,11 @@ func (p *archiveLookupParser) line(raw []byte) error {
 	if !p.checkOrder(kind, values) {
 		return errMetadataArchive
 	}
+	if p.diskIndex != nil {
+		if e = p.diskIndex.add(kind, values, raw); e != nil {
+			return e
+		}
+	}
 	p.counts[kind]++
 	if p.historySink != nil {
 		if e = p.historySink(kind, values); e != nil {
@@ -237,6 +243,9 @@ func (p *archiveLookupParser) checkOrder(kind int, v []any) bool {
 			return false
 		}
 		p.lastNumber = seq
+		if p.diskIndex != nil {
+			return true
+		}
 		if p.outbox == nil {
 			p.outbox = make(map[[2]string]struct{})
 			p.outboxIssuerCounts = make(map[string]int)
@@ -278,6 +287,9 @@ func (p *archiveLookupParser) checkOrder(kind int, v []any) bool {
 		return false
 	}
 	p.lastID = id
+	if p.diskIndex != nil {
+		return true
+	}
 	k := [2]string{node, id}
 	switch kind {
 	case 1:

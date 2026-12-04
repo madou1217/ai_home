@@ -747,3 +747,15 @@ aih network clipboard-e2ee history-segment-verify /absolute/segments REVISION
 每个 part 文件最多2 MiB、8192行（含首段归档头）；manifest 列出固定顺序、长度、行数和 SHA256。验证必须依靠独立见证的原始 catalog 记录，重新串联所有分段、核对完整原归档摘要及生产解析规则。仅分段摘要自洽不算通过。验证不需要原 JSONL 文件，但仍需可信见证及完整分段。目标文件不得已存在，失败可能残留未登记候选，使用新的私有目录，不盲目覆盖。
 
 **这是历史复制格式，不是新运行期权威。** 不改变原绑定、见证、目录登记或数据库，不解除任何原容量限制；不要删除原归档、切换运行配置或使用分段启动。长期扩容还需分段目录承诺、全局查重与查询、精确绑定切换和异常恢复。旧格式的1 GiB、各类行数、主体限制及解析器内存限制仍存在；分段字节缓冲有界，不是全程 RSS 配额。
+
+### 34. 分段历史批量精确查询
+
+停止 owner，保留独立见证和第33节完整分段。例：
+
+```bash
+aih network clipboard-e2ee history-segment-lookup /absolute/segments REVISION exchange NODE_ID EXCHANGE_ID receipt SENDER_ID MESSAGE_ID
+```
+
+每组参数为类别、主体ID、记录ID（处置为十进制游标），支持1–128组。按输入顺序返回，found 为历史命中、rowDigest 为精确行摘要；所有 admissionAuthorized 均为 false。即使早期分段已经命中，也必须验证全部分段、原 catalog SHA、规范边界、跨段唯一性及确认关联。错误时整批无结果。
+
+索引只在本次查询中使用：从分段流重建私有固定槽磁盘文件，Unix unlink-on-open、Windows delete-on-close，不信任外部缓存。需允许该目录临时写入，最多640 MiB逻辑 scratch、128次单键探测；磁盘不足/探测耗尽/取消一律拒绝。无需原单文件，但不可删除它来切换运行权威。该工具只查询一个已登记历史快照，不允许以未命中作为新ID许可。旧全局/主体容量、绑定及恢复协议不变。

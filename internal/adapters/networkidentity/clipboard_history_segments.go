@@ -194,10 +194,13 @@ func readSegmentMember(ctx context.Context, d *archiveDirectory, path string, li
 	return b, ctx.Err()
 }
 func verifyHistorySegmentMembers(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, m wire.HistorySegmentManifest) error {
+	return verifyHistorySegmentMembersWithParser(ctx, d, binding, r, m, &archiveLookupParser{ctx: ctx, binding: binding, record: r, key: archiveLookupKey{kind: 3}})
+}
+func verifyHistorySegmentMembersWithParser(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, m wire.HistorySegmentManifest, parser *archiveLookupParser) error {
+
 	if e := validateSegmentManifest(m, r); e != nil {
 		return e
 	}
-	parser := &archiveLookupParser{ctx: ctx, binding: binding, record: r, key: archiveLookupKey{kind: 3}}
 	h := sha256.New()
 	split := newHistorySplitter(ctx, r, nil)
 	for _, part := range m.Segments {
@@ -237,6 +240,10 @@ func verifyHistorySegmentMembers(ctx context.Context, d *archiveDirectory, bindi
 	return d.validate()
 }
 func verifyHistorySegments(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord) (wire.HistorySegmentManifest, error) {
+	return verifyHistorySegmentsWithParser(ctx, d, binding, r, &archiveLookupParser{ctx: ctx, binding: binding, record: r, key: archiveLookupKey{kind: 3}})
+}
+func verifyHistorySegmentsWithParser(ctx context.Context, d *archiveDirectory, binding string, r wire.MetadataArchiveRecord, parser *archiveLookupParser) (wire.HistorySegmentManifest, error) {
+
 	path := segmentManifestFilename(d, r.Revision)
 	raw, e := readSegmentMember(ctx, d, path, segmentManifestLimit)
 	if e != nil {
@@ -250,7 +257,7 @@ func verifyHistorySegments(ctx context.Context, d *archiveDirectory, binding str
 	if e != nil || !bytes.Equal(raw, canon) {
 		return wire.HistorySegmentManifest{}, ErrHistorySegments
 	}
-	if e = verifyHistorySegmentMembers(ctx, d, binding, r, m); e != nil {
+	if e = verifyHistorySegmentMembersWithParser(ctx, d, binding, r, m, parser); e != nil {
 		return wire.HistorySegmentManifest{}, e
 	}
 	again, e := readSegmentMember(ctx, d, path, segmentManifestLimit)

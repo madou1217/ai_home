@@ -13,3 +13,10 @@ type HistorySegmentRecord struct {
 	Lines   int64  `json:"lines"`
 	Digest  string `json:"digest"`
 }
+
+// HistorySegmentQuery is a historical membership request, not admission.
+type HistorySegmentQuery struct {
+	Kind   string `json:"kind"`
+	NodeID string `json:"nodeId"`
+	Key    string `json:"key"`
+}

@@ -1998,3 +1998,2073 @@
             "withoutId": [
               "--continue"
             ]
+          },
+          "fork": {
+            "withId": [
+              "--resume",
+              "{sessionId}",
+              "--fork-session"
+            ],
+            "withoutId": [
+              "--continue",
+              "--fork-session"
+            ]
+          }
+        },
+        "mcp": {
+          "commands": null,
+          "configFiles": null
+        },
+        "plugins": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "skills": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "hooks": {
+          "files": null,
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode",
+            "--dangerously-skip-permissions",
+            "--allowed-tools",
+            "--disallowed-tools",
+            "--tools"
+          ],
+          "modes": [
+            "default",
+            "accept_edits",
+            "auto",
+            "bypass_permissions",
+            "dont_ask"
+          ]
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "QODER_PERSONAL_ACCESS_TOKEN"
+        ]
+      },
+      "storage": {
+        "nativeRoot": [],
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "home",
+            "path": ".auth/user",
+            "format": "text"
+          },
+          {
+            "field": "machineId",
+            "base": "home",
+            "path": ".auth/machine_id",
+            "format": "text",
+            "optional": true
+          },
+          {
+            "field": "dnsCache",
+            "base": "home",
+            "path": ".cache/dns-cache.json",
+            "format": "json",
+            "optional": true
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".auth"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": [
+          ".qoder-cn"
+        ]
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "kimi",
+      "family": "kimi",
+      "site": "global",
+      "presentation": {
+        "id": "kimi",
+        "label": "Kimi",
+        "short": "KM",
+        "terminalIcon": "☾",
+        "terminalIconAsset": "assets/provider-icons/kimi.png",
+        "accentVar": "var(--provider-kimi)",
+        "softVar": "var(--provider-kimi-soft)",
+        "tagColor": "geekblue",
+        "apiHost": "api.moonshot.cn"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "quota_usage",
+        "usage_scan",
+        "gateway_profile"
+      ],
+      "authOptions": [
+        {
+          "value": "api-key",
+          "label": "Moonshot 密钥",
+          "description": "绑定 MOONSHOT_API_KEY / KIMI_BASE_URL（支持 api.moonshot.cn 和 api.moonshot.ai 双端点）。"
+        },
+        {
+          "value": "oauth-browser",
+          "label": "Kimi Code 登录",
+          "description": "使用 Kimi Code CLI 原生 OAuth 设备码流程（需 Kimi 会员订阅）。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "unavailable",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 9,
+        "globalDir": ".kimi-code",
+        "configFile": "config.toml",
+        "loginArgs": [
+          "login"
+        ],
+        "pkg": "@moonshot-ai/kimi-code",
+        "envKeys": [
+          "MOONSHOT_API_KEY",
+          "KIMI_BASE_URL",
+          "KIMI_CODE_HOME"
+        ],
+        "desktopClient": {
+          "macos": {
+            "clientName": "Kimi",
+            "execNames": [
+              "Kimi"
+            ],
+            "pathIncludes": [
+              "/Kimi.app/Contents/MacOS/"
+            ],
+            "installPaths": [
+              "/Applications/Kimi.app",
+              "{hostHomeDir}/Applications/Kimi.app"
+            ]
+          },
+          "windows": {
+            "clientName": "Kimi",
+            "processNames": [
+              "Kimi.exe"
+            ],
+            "execNames": [
+              "Kimi.exe"
+            ]
+          }
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "KIMI_CODE_HOME"
+          ],
+          "userSettings": [
+            "config.toml"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--plan"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "-c",
+            "-C",
+            "/sessions"
+          ],
+          "nativeStore": "sessions"
+        },
+        "mcp": {
+          "commands": [],
+          "configFiles": []
+        },
+        "plugins": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "skills": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--auto",
+            "--yolo"
+          ],
+          "modes": [
+            "manual",
+            "yolo",
+            "auto"
+          ]
+        }
+      },
+      "credentials": {
+        "vendorId": "moonshot",
+        "apiKeyEnv": [
+          "MOONSHOT_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "KIMI_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "api.kimi.com",
+          "api.moonshot.cn",
+          "api.moonshot.ai"
+        ],
+        "defaultBaseUrls": {
+          "api_key": "https://api.moonshot.cn/v1",
+          "oauth": "https://api.kimi.com/coding/v1"
+        }
+      },
+      "storage": {
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "native",
+            "path": "credentials/kimi-code.json",
+            "format": "json"
+          },
+          {
+            "field": "deviceId",
+            "base": "native",
+            "path": "device_id",
+            "format": "text",
+            "optional": true
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "native",
+            "path": "config.toml"
+          },
+          {
+            "base": "native",
+            "path": "credentials"
+          },
+          {
+            "base": "native",
+            "path": "session_index.jsonl"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "kiro",
+      "family": "kiro",
+      "site": "global",
+      "presentation": {
+        "id": "kiro",
+        "label": "Kiro",
+        "short": "KR",
+        "terminalIcon": "⬡",
+        "terminalIconAsset": "assets/provider-icons/kiro.png",
+        "accentVar": "var(--provider-kiro)",
+        "softVar": "var(--provider-kiro-soft)",
+        "tagColor": "volcano",
+        "apiHost": "kiro.dev"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "model_catalog",
+        "session_history",
+        "account_session_store",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-device",
+          "label": "OAuth 登录",
+          "description": "Builder ID / Google / GitHub 账号：选定登录方式后再获取授权链接（设备码授权，任意设备都能完成，不需要本地 kiro CLI）。"
+        },
+        {
+          "value": "oauth-refresh-token",
+          "label": "Kiro Desktop / refresh_token",
+          "description": "Kiro Desktop（Google / GitHub）账号：粘贴 Kiro IDE 的 refresh_token 完成导入。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "polling",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 10,
+        "globalDir": ".kiro",
+        "configFile": "config.json",
+        "loginArgs": [
+          "login",
+          "--license",
+          "free",
+          "--use-device-flow"
+        ],
+        "binaryName": "kiro-cli",
+        "pkg": "",
+        "envKeys": [
+          "KIRO_HOME",
+          "KIRO_TEST_DB_PATH",
+          "KIRO_API_KEY"
+        ],
+        "desktopClient": {
+          "key": "kiro",
+          "macos": {
+            "clientName": "Kiro",
+            "execNames": [
+              "Kiro",
+              "kiro_cli_desktop"
+            ],
+            "pathIncludes": [
+              "/Kiro.app/Contents/MacOS/",
+              "/Kiro CLI.app/Contents/MacOS/"
+            ],
+            "bundleId": "dev.kiro.desktop",
+            "bundleNames": [
+              "Kiro.app",
+              "Kiro CLI.app"
+            ],
+            "legacyBundleIds": [
+              "com.amazon.codewhisperer"
+            ],
+            "installPaths": [
+              "/Applications/Kiro.app",
+              "{hostHomeDir}/Applications/Kiro.app",
+              "/Applications/Kiro CLI.app",
+              "{hostHomeDir}/Applications/Kiro CLI.app"
+            ]
+          },
+          "windows": {
+            "clientName": "Kiro",
+            "processNames": [
+              "Kiro.exe"
+            ],
+            "execNames": [
+              "Kiro.exe"
+            ],
+            "displayNames": [
+              "Kiro"
+            ]
+          },
+          "linux": {
+            "clientName": "Kiro",
+            "execNames": [
+              "kiro",
+              "Kiro"
+            ]
+          }
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "KIRO_HOME"
+          ],
+          "userSettings": [
+            "settings/mcp.json"
+          ],
+          "projectSettings": [
+            ".kiro/settings/mcp.json"
+          ],
+          "cliFlags": [
+            "--model",
+            "--effort"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "/rewind",
+            "/chat new"
+          ],
+          "nativeStore": "data.sqlite3"
+        },
+        "mcp": {
+          "projection": {
+            "path": "settings/mcp.json",
+            "format": "json-command"
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            "settings/mcp.json"
+          ]
+        },
+        "plugins": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "skills": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--trust-all-tools",
+            "--trust-tools"
+          ],
+          "modes": []
+        }
+      },
+      "credentials": {
+        "vendorId": "kiro"
+      },
+      "upstream": {
+        "officialHosts": [
+          "q.us-east-1.amazonaws.com"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://q.us-east-1.amazonaws.com"
+        }
+      },
+      "storage": {
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "noRuntimeHome": true,
+        "authArtifacts": [
+          {
+            "field": "database",
+            "base": "hostAuth",
+            "path": "data.sqlite3",
+            "format": "binary-base64"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".aih-kiro-auth-binding"
+          }
+        ],
+        "hostAuthRoot": [
+          ".local",
+          "share",
+          "kiro-cli"
+        ]
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        }
+      }
+    },
+    {
+      "id": "zcode",
+      "family": "zcode",
+      "site": "global",
+      "presentation": {
+        "id": "zcode",
+        "label": "ZCode",
+        "short": "ZC",
+        "terminalIcon": "◈",
+        "terminalIconAsset": "assets/provider-icons/zcode.png",
+        "accentVar": "var(--provider-zcode)",
+        "softVar": "var(--provider-zcode-soft)",
+        "tagColor": "geekblue",
+        "apiHost": "z.ai"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "session_history",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-browser",
+          "strategy": "zai:server-flow",
+          "label": "ZCode 登录（Z.AI 国际站 · 官方 CLI 流程）",
+          "description": "chat.z.ai 服务端中介授权：无需本机回调地址、不需协议处理器、也不需本机浏览器。"
+        },
+        {
+          "value": "oauth-browser",
+          "strategy": "bigmodel:server-flow",
+          "label": "ZCode 登录（BigModel 国内站 · 官方 CLI 流程）",
+          "description": "bigmodel.cn 服务端中介授权：无需本机回调地址、不需协议处理器、也不需本机浏览器。"
+        },
+        {
+          "value": "api-key",
+          "label": "Z.ai 密钥",
+          "description": "绑定 ZCODE_API_KEY / ZCODE_BASE_URL（支持 open.bigmodel.cn 与 api.z.ai 双 Anthropic 端点）。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "unavailable",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 11,
+        "globalDir": ".zcode",
+        "loginArgs": [
+          "login"
+        ],
+        "binaryName": "zcode",
+        "pkg": "",
+        "envKeys": [
+          "ZCODE_API_KEY",
+          "ZCODE_BASE_URL",
+          "ZCODE_DATA_BASE_DIR"
+        ],
+        "desktopClient": {
+          "key": "zcode",
+          "shadowDirName": "zcode-shadow",
+          "macos": {
+            "clientName": "ZCode",
+            "execNames": [
+              "ZCode"
+            ],
+            "pathIncludes": [
+              "/ZCode.app/Contents/MacOS/"
+            ],
+            "bundleId": "dev.zcode.app",
+            "bundleNames": [
+              "ZCode.app",
+              "ZCode Desktop.app"
+            ],
+            "installPaths": [
+              "/Applications/ZCode.app",
+              "{hostHomeDir}/Applications/ZCode.app"
+            ]
+          },
+          "windows": {
+            "clientName": "ZCode",
+            "processNames": [
+              "ZCode.exe"
+            ],
+            "execNames": [
+              "ZCode.exe"
+            ],
+            "displayNames": [
+              "ZCode"
+            ]
+          },
+          "linux": {
+            "clientName": "ZCode",
+            "execNames": [
+              "zcode"
+            ]
+          }
+        },
+        "headless": {
+          "triggerFlags": [
+            "-p",
+            "--prompt"
+          ]
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "ZCODE_DATA_BASE_DIR"
+          ],
+          "userSettings": [
+            "provider_config.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--cwd",
+            "--mode",
+            "--resume",
+            "--continue",
+            "--prompt"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--resume",
+            "--continue"
+          ],
+          "nativeStore": "cli/db/db.sqlite",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          }
+        },
+        "mcp": {
+          "commands": null,
+          "configFiles": null
+        },
+        "plugins": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "skills": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "hooks": {
+          "files": null,
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--mode"
+          ],
+          "modes": [
+            "build",
+            "edit",
+            "plan",
+            "yolo",
+            "guarded"
+          ]
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "ZCODE_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "ZCODE_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "open.bigmodel.cn",
+          "api.z.ai",
+          "zcode.z.ai"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://open.bigmodel.cn/api/anthropic"
+        }
+      },
+      "storage": {
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "native",
+            "path": "v2/credentials.json",
+            "format": "json"
+          },
+          {
+            "field": "config",
+            "base": "native",
+            "path": "v2/config.json",
+            "format": "json",
+            "optional": true
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      },
+      "modelPrefix": {
+        "supported": true,
+        "aliases": [
+          "zai"
+        ]
+      }
+    },
+    {
+      "id": "codebuddy",
+      "family": "codebuddy",
+      "site": "global",
+      "presentation": {
+        "id": "codebuddy",
+        "label": "CodeBuddy",
+        "short": "CB",
+        "terminalIcon": "❖",
+        "terminalIconAsset": "assets/provider-icons/codebuddy.png",
+        "accentVar": "var(--provider-codebuddy)",
+        "softVar": "var(--provider-codebuddy-soft)",
+        "tagColor": "blue",
+        "apiHost": "codebuddy.ai"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "session_history",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-browser",
+          "label": "CodeBuddy 登录",
+          "description": "使用 CodeBuddy Code 原生浏览器登录流程（首次启动选择国内站 / 国际站 / 企业域名）。"
+        },
+        {
+          "value": "api-key",
+          "label": "CodeBuddy 密钥",
+          "description": "绑定 CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL（非交互模式固定使用该密钥）。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "polling",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 12,
+        "globalDir": ".codebuddy",
+        "configFile": "settings.json",
+        "loginArgs": [],
+        "binaryName": "codebuddy",
+        "pkg": "@tencent-ai/codebuddy-code",
+        "envKeys": [
+          "CODEBUDDY_API_KEY",
+          "CODEBUDDY_BASE_URL",
+          "CODEBUDDY_AUTH_TOKEN",
+          "CODEBUDDY_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_CONFIG_DIR"
+        ],
+        "desktopClient": {
+          "reloadsHostAuth": false,
+          "key": "codebuddy",
+          "macos": {
+            "clientName": "CodeBuddy",
+            "execNames": [
+              "Electron"
+            ],
+            "pathIncludes": [
+              "/CodeBuddy.app/Contents/MacOS/"
+            ],
+            "bundleId": "com.tencent.codebuddy",
+            "bundleNames": [
+              "CodeBuddy.app"
+            ],
+            "installPaths": [
+              "/Applications/CodeBuddy.app",
+              "{hostHomeDir}/Applications/CodeBuddy.app"
+            ]
+          }
+        },
+        "headless": {
+          "triggerFlags": [
+            "-p",
+            "--print"
+          ]
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "CODEBUDDY_CONFIG_DIR",
+            "WORKBUDDY_CONFIG_DIR"
+          ],
+          "userSettings": [
+            "settings.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--permission-mode",
+            "--mcp-config"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--continue",
+            "--resume",
+            "--session-id",
+            "--fork-session"
+          ],
+          "nativeStore": "projects/<project>/<session-id>.jsonl",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          },
+          "fork": {
+            "withId": [
+              "--resume",
+              "{sessionId}",
+              "--fork-session"
+            ],
+            "withoutId": [
+              "--continue",
+              "--fork-session"
+            ]
+          }
+        },
+        "mcp": {
+          "projection": {
+            "path": ".mcp.json",
+            "format": "json-stdio"
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            ".mcp.json"
+          ]
+        },
+        "plugins": {
+          "adapter": "native-marketplace",
+          "commands": [
+            "plugin"
+          ],
+          "paths": [
+            "plugins"
+          ],
+          "mode": "native"
+        },
+        "skills": {
+          "commands": null,
+          "paths": [
+            "skills"
+          ],
+          "mode": "native"
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode",
+            "--allowedTools",
+            "--disallowedTools",
+            "--dangerously-skip-permissions",
+            "--tools",
+            "--sandbox"
+          ],
+          "modes": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "dontAsk",
+            "bypassPermissions"
+          ],
+          "env": {
+            "CODEBUDDY_IS_SANDBOX": "1"
+          }
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "CODEBUDDY_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "CODEBUDDY_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "codebuddy.ai"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://www.codebuddy.ai"
+        }
+      },
+      "storage": {
+        "defaultAuthFile": "Tencent-Cloud.coding-copilot.info",
+        "ideDataName": "CodeBuddy",
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "sessionRoots": [
+          ".codebuddy",
+          ".workbuddy-ai"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info",
+            "format": "json"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".codebuddy/diagnostics"
+          },
+          {
+            "base": "home",
+            "path": "Library/Preferences/com.apple.security.plist"
+          },
+          {
+            "base": "home",
+            "path": ".workbuddy-key-fallback"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Cache"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Logs"
+          },
+          {
+            "base": "native",
+            "path": ".mcp.json"
+          },
+          {
+            "base": "native",
+            "path": "sessions"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "codebuddycn",
+      "family": "codebuddy",
+      "site": "cn",
+      "presentation": {
+        "id": "codebuddycn",
+        "label": "CodeBuddy CN",
+        "short": "CBCN",
+        "terminalIcon": "✦",
+        "terminalIconAsset": "assets/provider-icons/codebuddycn.png",
+        "accentVar": "var(--provider-codebuddycn)",
+        "softVar": "var(--provider-codebuddycn-soft)",
+        "tagColor": "purple",
+        "apiHost": "copilot.tencent.com"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "session_history",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-browser",
+          "label": "CodeBuddy CN 登录",
+          "description": "使用 CodeBuddy Code 原生登录流程并选择国内站（copilot.tencent.com）。"
+        },
+        {
+          "value": "api-key",
+          "label": "CodeBuddy CN 密钥",
+          "description": "绑定 CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL，并固定 CODEBUDDY_INTERNET_ENVIRONMENT=internal。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "polling",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": true
+      },
+      "cli": {
+        "order": 13,
+        "globalDir": ".codebuddy-cn",
+        "configFile": "settings.json",
+        "loginArgs": [],
+        "binaryName": "codebuddy",
+        "pkg": "@tencent-ai/codebuddy-code",
+        "installRegion": "cn",
+        "envKeys": [
+          "CODEBUDDY_API_KEY",
+          "CODEBUDDY_BASE_URL",
+          "CODEBUDDY_AUTH_TOKEN",
+          "CODEBUDDY_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_CONFIG_DIR"
+        ],
+        "desktopClient": {
+          "reloadsHostAuth": false,
+          "key": "codebuddy-cn",
+          "macos": {
+            "clientName": "CodeBuddy CN",
+            "execNames": [
+              "Electron"
+            ],
+            "pathIncludes": [
+              "/CodeBuddy CN.app/Contents/MacOS/"
+            ],
+            "bundleId": "com.tencent.codebuddycn",
+            "bundleNames": [
+              "CodeBuddy CN.app"
+            ],
+            "installPaths": [
+              "/Applications/CodeBuddy CN.app",
+              "{hostHomeDir}/Applications/CodeBuddy CN.app"
+            ]
+          }
+        },
+        "headless": {
+          "triggerFlags": [
+            "-p",
+            "--print"
+          ]
+        }
+      },
+      "nativeBoundary": {
+        "runtime": {
+          "handler": "native-cli",
+          "entry": "",
+          "env": {
+            "CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT": "internal",
+            "CODEBUDDY_INTERNET_ENVIRONMENT": "internal"
+          }
+        },
+        "config": {
+          "envHomeKeys": [
+            "CODEBUDDY_CONFIG_DIR",
+            "WORKBUDDY_CONFIG_DIR"
+          ],
+          "userSettings": [
+            "settings.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--permission-mode",
+            "--mcp-config"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--continue",
+            "--resume",
+            "--session-id",
+            "--fork-session"
+          ],
+          "nativeStore": "projects/<project>/<session-id>.jsonl",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          },
+          "fork": {
+            "withId": [
+              "--resume",
+              "{sessionId}",
+              "--fork-session"
+            ],
+            "withoutId": [
+              "--continue",
+              "--fork-session"
+            ]
+          }
+        },
+        "mcp": {
+          "projection": {
+            "path": ".mcp.json",
+            "format": "json-stdio"
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            ".mcp.json"
+          ]
+        },
+        "plugins": {
+          "adapter": "native-marketplace",
+          "commands": [
+            "plugin"
+          ],
+          "paths": [
+            "plugins"
+          ],
+          "mode": "native"
+        },
+        "skills": {
+          "commands": null,
+          "paths": [
+            "skills"
+          ],
+          "mode": "native"
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode",
+            "--allowedTools",
+            "--disallowedTools",
+            "--dangerously-skip-permissions",
+            "--tools",
+            "--sandbox"
+          ],
+          "modes": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "dontAsk",
+            "bypassPermissions"
+          ],
+          "env": {
+            "CODEBUDDY_IS_SANDBOX": "1"
+          }
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "CODEBUDDY_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "CODEBUDDY_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "copilot.tencent.com"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://copilot.tencent.com"
+        }
+      },
+      "storage": {
+        "defaultAuthFile": "Tencent-Cloud.coding-copilot.info",
+        "ideDataName": "CodeBuddy CN",
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "sessionRoots": [
+          ".codebuddy-cn",
+          ".workbuddy"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info",
+            "format": "json"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".codebuddy/diagnostics"
+          },
+          {
+            "base": "home",
+            "path": "Library/Preferences/com.apple.security.plist"
+          },
+          {
+            "base": "home",
+            "path": ".workbuddy-key-fallback"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Cache"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Logs"
+          },
+          {
+            "base": "native",
+            "path": ".mcp.json"
+          },
+          {
+            "base": "native",
+            "path": "sessions"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "workbuddy",
+      "family": "workbuddy",
+      "site": "global",
+      "presentation": {
+        "id": "workbuddy",
+        "label": "WorkBuddy",
+        "short": "WB",
+        "terminalIcon": "◉",
+        "terminalIconAsset": "assets/provider-icons/workbuddy.png",
+        "accentVar": "var(--provider-workbuddy)",
+        "softVar": "var(--provider-workbuddy-soft)",
+        "tagColor": "green",
+        "apiHost": "workbuddy.cn"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "session_history",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-browser",
+          "label": "WorkBuddy 登录",
+          "description": "使用 WorkBuddy 原生浏览器登录流程（国际站 workbuddy.ai 账号体系）。"
+        },
+        {
+          "value": "api-key",
+          "label": "WorkBuddy 密钥",
+          "description": "绑定 CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL（国际站不要固定 CODEBUDDY_INTERNET_ENVIRONMENT）。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "polling",
+        "events": []
+      },
+      "clients": {
+        "cli": false,
+        "desktop": true
+      },
+      "cli": {
+        "order": 14,
+        "globalDir": ".workbuddy-ai",
+        "configFile": "settings.json",
+        "loginArgs": [],
+        "pkg": "",
+        "envKeys": [
+          "WORKBUDDY_CONFIG_DIR",
+          "WORKBUDDY_USER_DATA_DIR",
+          "CODEBUDDY_CONFIG_DIR",
+          "CODEBUDDY_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_API_KEY",
+          "CODEBUDDY_BASE_URL",
+          "CODEBUDDY_AUTH_TOKEN"
+        ],
+        "desktopClient": {
+          "reloadsHostAuth": false,
+          "userDataEnvKey": "WORKBUDDY_USER_DATA_DIR",
+          "key": "workbuddy",
+          "macos": {
+            "clientName": "WorkBuddy AI",
+            "execNames": [
+              "Electron"
+            ],
+            "pathIncludes": [
+              "/WorkBuddy AI.app/Contents/MacOS/"
+            ],
+            "bundleId": "com.workbuddy.workbuddy-ai",
+            "bundleNames": [
+              "WorkBuddy AI.app"
+            ],
+            "installPaths": [
+              "/Applications/WorkBuddy AI.app",
+              "{hostHomeDir}/Applications/WorkBuddy AI.app"
+            ]
+          }
+        }
+      },
+      "nativeBoundary": {
+        "runtime": {
+          "handler": "desktop-node",
+          "entry": "Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+          "env": {
+            "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1"
+          }
+        },
+        "config": {
+          "envHomeKeys": [
+            "CODEBUDDY_CONFIG_DIR",
+            "WORKBUDDY_CONFIG_DIR"
+          ],
+          "userSettings": [
+            "settings.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--permission-mode",
+            "--mcp-config"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--continue",
+            "--resume",
+            "--session-id"
+          ],
+          "nativeStore": "projects/<project>/<session-id>.jsonl",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          }
+        },
+        "mcp": {
+          "projection": {
+            "path": ".codebuddy.json",
+            "format": "json-stdio"
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            ".codebuddy.json"
+          ]
+        },
+        "plugins": {
+          "adapter": "native-marketplace",
+          "commands": [
+            "plugin"
+          ],
+          "paths": [
+            "plugins"
+          ],
+          "mode": "native"
+        },
+        "skills": {
+          "commands": null,
+          "paths": [
+            "skills"
+          ],
+          "mode": "native"
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode",
+            "--allowedTools",
+            "--disallowedTools",
+            "--dangerously-skip-permissions",
+            "--tools",
+            "--sandbox"
+          ],
+          "modes": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "dontAsk",
+            "bypassPermissions"
+          ],
+          "env": {
+            "CODEBUDDY_IS_SANDBOX": "1"
+          }
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "CODEBUDDY_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "CODEBUDDY_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "workbuddy.ai"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://www.workbuddy.ai"
+        }
+      },
+      "storage": {
+        "defaultAuthFile": "workbuddy-desktop-ai.info",
+        "ideDataName": "WorkBuddy AI",
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "sessionRoots": [
+          ".workbuddy-ai",
+          ".codebuddy"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info",
+            "format": "json"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".codebuddy/diagnostics"
+          },
+          {
+            "base": "home",
+            "path": "Library/Preferences/com.apple.security.plist"
+          },
+          {
+            "base": "home",
+            "path": ".workbuddy-key-fallback"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Cache"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Logs"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "workbuddycn",
+      "family": "workbuddy",
+      "site": "cn",
+      "presentation": {
+        "id": "workbuddycn",
+        "label": "WorkBuddy CN",
+        "short": "WBCN",
+        "terminalIcon": "◍",
+        "terminalIconAsset": "assets/provider-icons/workbuddycn.png",
+        "accentVar": "var(--provider-workbuddycn)",
+        "softVar": "var(--provider-workbuddycn-soft)",
+        "tagColor": "gold",
+        "apiHost": "copilot.tencent.com"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "session_history",
+        "quota_usage",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "oauth-browser",
+          "label": "WorkBuddy CN 登录",
+          "description": "使用 WorkBuddy 原生浏览器登录流程（国内站 workbuddy.cn 账号体系）。"
+        },
+        {
+          "value": "api-key",
+          "label": "WorkBuddy CN 密钥",
+          "description": "绑定 CODEBUDDY_API_KEY / CODEBUDDY_BASE_URL，并固定 CODEBUDDY_INTERNET_ENVIRONMENT=internal。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "polling",
+        "events": []
+      },
+      "clients": {
+        "cli": false,
+        "desktop": true
+      },
+      "cli": {
+        "order": 15,
+        "globalDir": ".workbuddy",
+        "configFile": "settings.json",
+        "loginArgs": [],
+        "pkg": "",
+        "envKeys": [
+          "WORKBUDDY_CONFIG_DIR",
+          "WORKBUDDY_USER_DATA_DIR",
+          "CODEBUDDY_CONFIG_DIR",
+          "CODEBUDDY_INTERNET_ENVIRONMENT",
+          "CODEBUDDY_API_KEY",
+          "CODEBUDDY_BASE_URL",
+          "CODEBUDDY_AUTH_TOKEN"
+        ],
+        "desktopClient": {
+          "reloadsHostAuth": false,
+          "userDataEnvKey": "WORKBUDDY_USER_DATA_DIR",
+          "key": "workbuddy-cn",
+          "macos": {
+            "clientName": "WorkBuddy",
+            "execNames": [
+              "Electron"
+            ],
+            "pathIncludes": [
+              "/WorkBuddy.app/Contents/MacOS/"
+            ],
+            "bundleId": "com.tencent.workbuddy.mac",
+            "bundleNames": [
+              "WorkBuddy.app"
+            ],
+            "installPaths": [
+              "/Applications/WorkBuddy.app",
+              "{hostHomeDir}/Applications/WorkBuddy.app"
+            ]
+          }
+        }
+      },
+      "nativeBoundary": {
+        "runtime": {
+          "handler": "desktop-node",
+          "entry": "Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+          "env": {
+            "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1"
+          }
+        },
+        "config": {
+          "envHomeKeys": [
+            "CODEBUDDY_CONFIG_DIR",
+            "WORKBUDDY_CONFIG_DIR"
+          ],
+          "userSettings": [
+            "settings.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--model",
+            "--permission-mode",
+            "--mcp-config"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--continue",
+            "--resume",
+            "--session-id"
+          ],
+          "nativeStore": "projects/<project>/<session-id>.jsonl",
+          "resume": {
+            "withId": [
+              "--resume",
+              "{sessionId}"
+            ],
+            "withoutId": [
+              "--continue"
+            ]
+          }
+        },
+        "mcp": {
+          "projection": {
+            "path": ".codebuddy.json",
+            "format": "json-stdio"
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            ".codebuddy.json"
+          ]
+        },
+        "plugins": {
+          "adapter": "native-marketplace",
+          "commands": [
+            "plugin"
+          ],
+          "paths": [
+            "plugins"
+          ],
+          "mode": "native"
+        },
+        "skills": {
+          "commands": null,
+          "paths": [
+            "skills"
+          ],
+          "mode": "native"
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--permission-mode",
+            "--allowedTools",
+            "--disallowedTools",
+            "--dangerously-skip-permissions",
+            "--tools",
+            "--sandbox"
+          ],
+          "modes": [
+            "default",
+            "acceptEdits",
+            "plan",
+            "auto",
+            "dontAsk",
+            "bypassPermissions"
+          ],
+          "env": {
+            "CODEBUDDY_IS_SANDBOX": "1"
+          }
+        }
+      },
+      "credentials": {
+        "apiKeyEnv": [
+          "CODEBUDDY_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "CODEBUDDY_BASE_URL"
+        ]
+      },
+      "upstream": {
+        "officialHosts": [
+          "copilot.tencent.com"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://copilot.tencent.com"
+        }
+      },
+      "storage": {
+        "defaultAuthFile": "workbuddy-desktop.info",
+        "ideDataName": "WorkBuddy",
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "sessionRoots": [
+          ".workbuddy",
+          ".codebuddy-cn"
+        ],
+        "authArtifacts": [
+          {
+            "field": "credentials",
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info",
+            "format": "json"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "home",
+            "path": ".codebuddy/diagnostics"
+          },
+          {
+            "base": "home",
+            "path": "Library/Preferences/com.apple.security.plist"
+          },
+          {
+            "base": "home",
+            "path": ".workbuddy-key-fallback"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Cache"
+          },
+          {
+            "base": "home",
+            "path": "Library/Application Support/CodeBuddyExtension/Logs"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    },
+    {
+      "id": "cline",
+      "family": "cline",
+      "site": "global",
+      "presentation": {
+        "id": "cline",
+        "label": "Cline",
+        "short": "CLN",
+        "terminalIcon": "⟡",
+        "terminalIconAsset": "assets/provider-icons/cline.png",
+        "accentVar": "var(--provider-cline)",
+        "softVar": "var(--provider-cline-soft)",
+        "tagColor": "magenta",
+        "apiHost": "cline.bot"
+      },
+      "gateway": "active",
+      "capabilities": [
+        "api_key_account",
+        "model_catalog",
+        "gateway_profile",
+        "session_history",
+        "account_session_store",
+        "session_runtime",
+        "usage_scan"
+      ],
+      "authOptions": [
+        {
+          "value": "api-key",
+          "label": "Cline API Key",
+          "description": "绑定 CLINE_API_KEY / CLINE_API_BASE_URL。"
+        },
+        {
+          "value": "oauth-browser",
+          "label": "Cline Pass 登录",
+          "description": "使用 Cline 原生 auth 流程（需 Cline Pass 订阅）。"
+        }
+      ],
+      "sessionSync": {
+        "mode": "unavailable",
+        "events": []
+      },
+      "clients": {
+        "cli": true,
+        "desktop": false
+      },
+      "cli": {
+        "order": 16,
+        "globalDir": ".cline",
+        "loginArgs": [
+          "auth"
+        ],
+        "binaryName": "cline",
+        "pkg": "cline",
+        "envKeys": [
+          "CLINE_DIR",
+          "CLINE_DATA_DIR",
+          "CLINE_API_KEY",
+          "CLINE_API_BASE_URL"
+        ],
+        "headless": {
+          "triggerFlags": [
+            "--json"
+          ]
+        }
+      },
+      "nativeBoundary": {
+        "config": {
+          "envHomeKeys": [
+            "CLINE_DIR",
+            "CLINE_DATA_DIR"
+          ],
+          "userSettings": [
+            "data/settings/providers.json"
+          ],
+          "projectSettings": [],
+          "cliFlags": [
+            "--config",
+            "--data-dir"
+          ]
+        },
+        "sessions": {
+          "flags": [
+            "--id"
+          ],
+          "nativeStore": "data/db/sessions.db",
+          "resume": {
+            "withId": [
+              "--id",
+              "{sessionId}"
+            ],
+            "withoutId": []
+          }
+        },
+        "mcp": {
+          "projection": {
+            "path": "data/settings/cline_mcp_settings.json",
+            "format": "json-cline",
+            "accountScoped": true
+          },
+          "commands": [
+            "mcp"
+          ],
+          "configFiles": [
+            "data/settings/cline_mcp_settings.json"
+          ]
+        },
+        "plugins": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "skills": {
+          "commands": null,
+          "paths": null,
+          "mode": ""
+        },
+        "hooks": {
+          "files": [],
+          "stopRequiresJsonStdout": false
+        },
+        "permissions": {
+          "flags": [
+            "--auto-approve",
+            "--yolo",
+            "--plan",
+            "--tui"
+          ],
+          "modes": []
+        }
+      },
+      "credentials": {
+        "vendorId": "cline",
+        "apiKeyEnv": [
+          "CLINE_API_KEY"
+        ],
+        "baseUrlEnv": [
+          "CLINE_API_BASE_URL"
+        ],
+        "cliRequiresAuthFile": true
+      },
+      "upstream": {
+        "officialHosts": [
+          "api.cline.bot"
+        ],
+        "defaultBaseUrls": {
+          "default": "https://api.cline.bot/api/v1"
+        }
+      },
+      "storage": {
+        "attachmentSubdir": [
+          "tmp",
+          "model",
+          "images"
+        ],
+        "noRuntimeHome": true,
+        "authArtifacts": [
+          {
+            "field": "auth",
+            "base": "native",
+            "path": "data/settings/providers.json",
+            "format": "json"
+          }
+        ],
+        "privateArtifacts": [
+          {
+            "base": "home",
+            "path": "electron-user-data"
+          },
+          {
+            "base": "native",
+            "path": "data/settings"
+          },
+          {
+            "base": "native",
+            "path": "data/secrets.json"
+          },
+          {
+            "base": "home",
+            "path": "Library/Keychains"
+          }
+        ],
+        "hostAuthRoot": []
+      },
+      "relayHosts": {
+        "go": {
+          "supported": true,
+          "channel": "relay",
+          "entries": [
+            "gateway.openai.chat_completions"
+          ]
+        },
+        "node": {
+          "supported": true,
+          "channel": "relay"
+        }
+      }
+    }
+  ],
+  "fallback": {
+    "id": "codex",
+    "label": "AI",
+    "short": "AI",
+    "terminalIcon": "◌",
+    "terminalIconAsset": "web/src/assets/brand/ai-home-mark.png",
+    "accentVar": "var(--color-brand)",
+    "softVar": "var(--color-brand-soft)",
+    "tagColor": "blue"
+  }
+}

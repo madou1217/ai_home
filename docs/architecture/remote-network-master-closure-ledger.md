@@ -104,7 +104,14 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 ## 2026-12-04 Workspace Watch / PTY 补充
 
-- **R03/R04：** AWS ARM64 FUSE 真实读写 Mac mini APFS 权威目录，Mac 独立校验字节和 SHA-256；文件 fsync 通过，目录 fsync `EOPNOTSUPP`，目录持久化仍未通过。
+- **R03/R04：** AWS ARM64 FUSE 真实读写 Mac mini APFS 权威目录，Mac 独立校验字节和 SHA-256；文件 fsync 通过，初次目录 fsync 测试暴露 `EOPNOTSUPP`，随后已在 Linux FUSE 补齐目录同步回调并完成真实 APFS↔AWS 内核挂载复验；具体边界见下节。
 - **R05：** Mac↔AWS Connector Watch 实测 Darwin 创建/修改事件与 cursor 推进；Watch CLI 增加只读 Mount Lease、续租、关闭重试。15 秒监听后 SIGINT 正常退出。该测试经 SSH 转发，不计为原生 P2P。
 - **R06：** owned PTY CLI 补齐 Connector ID / Root Identity 绑定及安全校验；真实 inspect 通过，PTY 命令仍等待用户审批。
 - 详细验收：[Workspace Watch 与 PTY 真实链路补充验收](../remote/2026-12-04-workspace-watch-pty-e2e.md)。
+
+## 2026-12-04 RemoteFS 文件与目录 fsync 真机验收（R04）
+
+- Linux FUSE `NodeFsyncer` 已实现：目录 fsync 重新验证 authority identity；普通文件句柄委派 `FileFsyncer`，不截断文件数据同步。Create/Mkdir/Rename/Unlink/Rmdir/Symlink 在 authority 返回前同步受影响父目录。
+- AWS Ubuntu 26.04.1 ARM64 / Linux 7.0.0-1018-aws 原生执行完整 `remotefsmount` 测试二进制 exit 0；真实 `/dev/fuse` 挂载 Mac mini M4 APFS scratch Workspace，根目录、子目录、文件和父目录 fsync 均 PASS；Mac 独立读取并校验 SHA-256 一致。经 SSH 本地转发，不是原生 P2P。
+- 该项只关闭实验性 FUSE 文件/目录同步缺陷；同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换已通过；生产可写挂载、掉电恢复、任意并发写、Connector/Hub/Server/FUSE 客户端进程重启、在途 mutation 响应丢失、Windows/WSL 仍未闭环。
+- 详细证据：[RemoteFS 文件与目录 fsync 真机验收](../remote/2026-12-04-remotefs-directory-fsync.md)。

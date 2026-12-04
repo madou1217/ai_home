@@ -2,7 +2,7 @@
 
 ## 本轮结论
 
-- **R03/R04：** AWS Ubuntu ARM64 通过真实 Linux FUSE 挂载 Mac mini M4 上的 APFS 权威目录，读取文件，并从 AWS 创建文件、执行文件 `fsync`；Mac 端独立核对文件内容和 SHA-256 一致。不是 Mirror，也不是 Mock。目录 `fsync` 返回 `EOPNOTSUPP`，因此完整目录项持久化语义仍未通过。
+- **R03/R04：** AWS Ubuntu ARM64 通过真实 Linux FUSE 挂载 Mac mini M4 上的 APFS 权威目录，读取文件，并从 AWS 创建文件、执行文件 `fsync`；Mac 端独立核对文件内容和 SHA-256 一致。不是 Mirror，也不是 Mock。初次目录 `fsync` 返回 `EOPNOTSUPP`，该缺陷随后已修复；真实 AWS `/dev/fuse` 可写挂载 Mac APFS 的根目录、子目录、文件与父目录 fsync 复验通过。生产可写挂载、掉电恢复和并发写语义仍未通过。详见[RemoteFS 文件与目录 fsync 真机验收](./2026-12-04-remotefs-directory-fsync.md)。
 - **R05：** Mac mini M4 原生 Darwin watcher 经真实 Mac↔AWS Workspace Connector 数据面返回 `darwin-fsnotify-v1` 事件。真实创建和修改事件均推进同一 generation 的 cursor；15 秒持续 Watch 后发送 SIGINT，CLI 正常退出（exit 0）。本轮链路经 SSH 本地转发，不计为原生 P2P。
 - **R06：** 修复 `workspace pty open-owned` / `cancel-owned` 未携带 Connector ID 和 Root Identity 的 CLI 缺陷。`workspace pty inspect` 已在真实连接上返回三项权威身份；`open-owned` 请求通过身份校验并进入人工审批门禁。测试命令 `uname -a` 尚未执行，必须由用户在 AIH 中批准后再重试。
 
@@ -72,8 +72,8 @@ PTY 仍执行独立人工审批；CLI 不会自动批准。
 
 ## 尚未通过的边界
 
-- Linux FUSE 目录 `fsync` 仍返回 `EOPNOTSUPP`。
-- 真实持有同一文件句柄跨断线恢复、并发写冲突、掉电恢复仍未通过。
+- 目录 `fsync` 回调缺陷已由独立修复并完成真实 FUSE/APFS 复验；生产可写挂载未注册，掉电恢复、并发写冲突和进程重启后的同一 FD 恢复仍未通过。
+- 同一读/写 FD 跨 SSH 隧道断线与 Connector Session 替换已在独立真机验收中通过；Connector/Hub/Server 进程重启、在途 mutation 响应丢失、并发写冲突、掉电恢复仍未通过。详见[RemoteFS 文件与目录 fsync 真机验收](./2026-12-04-remotefs-directory-fsync.md)。
 - Windows / WSL2 / Ubuntu Desktop 的完整 Workspace 真机链路仍未通过。
 - PTY 的真实执行、输出流、取消、崩溃恢复需在用户批准 `uname -a` 后继续验证。
 - 这次 SSH 转发链路不能算原生 UDP/QUIC P2P；原生 IPv4 打洞、Relay 自动回退和 VS Code Remote SSH 同条件对照仍未通过。

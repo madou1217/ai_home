@@ -64,11 +64,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | D01 | R03 | Mac 权威端/AWS FUSE 非 mirror | 局部 | 实际读写、AGY访问 Mac-only marker；其他平台/大项目 |
 | D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；实体 MacBook x86_64 与 AWS ARM64 的 opt-in Linux 内核 FUSE 只读挂载、目录/文件读取、EROFS 写拒绝通过；PR #27 另验 Linux FUSE 内容/目录项失效和 delete notification（fake remote authority）；跨机 Connector 数据面及全平台语义矩阵待验 |
-| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
+| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | 12-04 AWS ARM64 实际 `/dev/fuse` 可写挂载 Mac APFS：创建/写入/文件 fsync/父目录 fsync/根目录与子目录 fsync 全部通过，Mac 独立校验 SHA-256；go-fuse NodeFsyncer 正确委派 FileFsyncer。当前为隔离 scratch Workspace 的实验性挂载，生产可写挂载未注册；掉电/并发写、Windows NTFS 真机仍待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | PR #26：Darwin/Linux native watch、topology reset、overflow、root identity、ack/replay；PR #27：AWS Linux `/dev/fuse` 内核内容/目录项失效、负目录项 create、identity-matched delete，50 轮/race 5 轮；PR #28：Mac mini M4 + AWS Ubuntu ARM64 各 30 轮验证 session replacement 后 watcher/generation/cursor 连续、race/vet PASS。仍缺物理 Mac↔AWS Connector/WebSocket 事件传输 E2E、Windows/WSL ReadDirectoryChangesW 真机和全 Harness watcher 验收 |
 | D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；Mac APFS↔AWS ARM64 实测同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换后继续读写、SHA-256 一致；Connector/Hub/Server 进程重启、在途 mutation 响应丢失、掉电及任意并发写一致性待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |

@@ -213,3 +213,13 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 - Mac mini M4 / Darwin：`go test -count=30 -run '^TestWatchLifetime'`、workspaceconnector race、vet 全部 PASS。
 - AWS Ubuntu ARM64 / Linux：同一组 30 轮、race、vet 全部 PASS。
 - 该项证明本机原生 Watch source 能跨 connector session replacement 保持生命周期和游标连续；不是物理 Mac↔AWS WebSocket E2E。Mac↔AWS 真实 Connector 数据面和断网/重连故障注入仍待验收。
+
+## 13. 2026-12-04：main 原生回归复核（Mac mini M4）
+
+- 复核基线：`570441cdb02c75d99b8499754099c41f9fc94c3d`（`main` 与 `origin/main` 当时一致）；Mac mini M4、macOS 27.2.1、Go 1.27.3、arm64。
+- `go test -count=1 -timeout=8m ./internal/adapters/workspaceconnector ./internal/adapters/workspaceconnectorapi ./internal/runtime/workspaceconnector ./internal/runtime/networkfabric ./internal/host/aihserver ./cmd/aih`：退出 0。Connector、Workspace Runtime、Network Fabric、AIH Server、CLI 测试 PASS；`workspaceconnectorapi` 无测试文件，仅随命令完成编译。
+- `go test -race -count=1 -timeout=10m ./internal/adapters/workspaceconnector ./internal/runtime/workspaceconnector ./internal/runtime/networkfabric`：退出 0。
+- 同一批目标包 `go vet`：退出 0。
+- 初次把 Linux 专用 `internal/adapters/remotefsmount` 放进 macOS 测试命令时，因 build constraints 排除全部 Go 文件而失败；随后按平台拆分并在 macOS 重跑正确目标。此项不是产品回归失败，也不计为 remotefsmount 测试通过；该包仍需 Linux 真机验收。
+- 日志位于 `.test-artifacts/closure-recheck-20261204/`：`mac-targeted-go-test-platform-correct.log` SHA256 `9c868c5c8b5f351d959bdff4a7e49ad7e929fd5d804aa457b4b958ecf1085270`；`mac-targeted-race.log` SHA256 `085462e1a93f8e4f4ba8e63d0e795325348cc1f5b630350f528e5e28632c872d`；`mac-targeted-vet.log` SHA256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`（vet 无标准输出，退出码 0）。
+- 本轮未修改任何 R01–R18 状态；此复核只证明当前 Mac 原生目标包回归，不证明跨设备 Connector/FUSE 数据面、Linux/Windows 真机、P2P 或生产放行已闭环。

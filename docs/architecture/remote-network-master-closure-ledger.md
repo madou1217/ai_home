@@ -93,3 +93,10 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [Network Fabric 验收台账](./network-fabric-acceptance.md)
 - [代理借用与 P2P](./proxy-borrowing-and-p2p.md)
 - [SSH / WSL 真机验收](../remote/2026-12-03-cross-platform-ssh-wsl-closure.md)
+
+## 2026-12-04 Mac mini main 原生回归复核
+
+- 当前复核 SHA：`570441cdb02c75d99b8499754099c41f9fc94c3d`；Mac mini M4 / macOS 27.2.1 / Go 1.27.3 / arm64。
+- Workspace Connector、Workspace Runtime、Network Fabric、AIH Server、AIH CLI 现有测试通过；Connector、Workspace Runtime、Network Fabric race 通过；对应目标包 `go vet` 通过。`workspaceconnectorapi` 无测试文件，仅计编译。
+- 证据及哈希见[原始需求核对表第 13 节](../remote/requirements-audit-2026-12-03.md#13-2026-12-04main-原生回归复核mac-mini-m4)。Linux 专用 `remotefsmount` 未在 macOS 上计入测试，须在 Linux 真机执行。
+- 该轮不改变 R01–R18 状态，不替代 Mac↔AWS 真实 Connector E2E、Windows/WSL 真机、原生公网 IPv4 P2P、Relay 故障恢复及生产放行门禁。

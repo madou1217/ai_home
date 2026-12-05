@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
@@ -197,6 +198,19 @@ func probeCLILifecycleVersion(ctx context.Context, binaryPath string, opts Optio
 }
 
 func probeCLIVersionWithin(ctx context.Context, binaryPath string, opts Options, timeout time.Duration) string {
+	// npm, pnpm, Yarn and Bun expose the same Codex JS launcher. Its native
+	// payload remains runnable after a temporary manager runtime is released.
+	if real, err := filepath.EvalSymlinks(binaryPath); err == nil && filepath.Base(real) == "codex.js" {
+		dir := filepath.Dir(real)
+		pkg := filepath.Dir(dir)
+		if filepath.Base(dir) == "bin" && filepath.Base(pkg) == "codex" && filepath.Base(filepath.Dir(pkg)) == "@openai" {
+			native, err := codexruntime.NativeFromPackageDir(pkg)
+			if err != nil {
+				return ""
+			}
+			binaryPath = native
+		}
+	}
 	ext := strings.ToLower(filepath.Ext(binaryPath))
 	for _, flag := range []string{"--version", "-v"} {
 		cmd, args := binaryPath, []string{flag}

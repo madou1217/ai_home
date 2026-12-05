@@ -42,6 +42,7 @@ type Selection struct {
 type Receipt struct {
 	Format      int        `json:"format"`
 	Disabled    bool       `json:"disabled,omitempty"`
+	Retired     bool       `json:"retired,omitempty"`
 	Current     Selection  `json:"current"`
 	Previous    *Selection `json:"previous,omitempty"`
 	ActivatedAt time.Time  `json:"activatedAt"`

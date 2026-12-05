@@ -438,6 +438,10 @@ func RunProviderCycle(
 		}
 	}
 
+	rollbackPath := channel.ResolvedPath
+	if applied.InstalledPath != "" {
+		rollbackPath = applied.InstalledPath
+	}
 	rollbackPlans, rbPlanErr := BuildPinnedPlans(PlanBuildInput{
 		Channel:     channel.Channel,
 		PackageName: pkgName,
@@ -445,7 +449,7 @@ func RunProviderCycle(
 		GoOS:        goos,
 		InstallDir:  installDir,
 		Provider:    provider,
-		CLIPath:     channel.ResolvedPath,
+		CLIPath:     rollbackPath,
 		BaseEnv:     cfg.BaseEnv,
 	})
 	if rbPlanErr != "" {

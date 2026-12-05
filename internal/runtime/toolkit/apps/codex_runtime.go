@@ -4,90 +4,181 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
-	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
 
-// executeCodexRuntimePlan stages an entire official package in a fresh prefix.
-// Installation and validation cannot alter the selected current/previous runtime.
-func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan LifecyclePlan, opts Options) (AttemptView, *JobResultView, bool) {
-	attempt := AttemptView{ID: plan.ID, Label: plan.Label}
-	fail := func(message string) (AttemptView, *JobResultView, bool) {
-		attempt.Error = truncateJobString(message, 500)
-		return attempt, nil, false
+// Old releases can still be launched until an explicit npm mutation succeeds.
+// Their immutable prefix must never become the destination of an npm update.
+func legacyCodexSelection(path string, opts Options) bool {
+	if path == "" || !insideAppRoot(codexruntime.Root(ResolveHostHome(opts)), path) {
+		return false
 	}
-	if value, configured := resolveEnvMap(opts)["AIH_CODEX_BINARY"]; configured {
-		return fail("已设置显式 Codex 路径（" + value + "）；请先在应用诊断中确认或移除该配置，安装不会擅自覆盖它。")
+	pathFromReceipt, _, err := codexruntime.Current(ResolveHostHome(opts))
+	return err == nil && sameInstallationPath(pathFromReceipt, path)
+}
+
+// The prefix is determined by the selected manager, recorded on this command,
+// then used for both package validation and exact optional-dependency repair.
+func codexNPMTargetPrefix(ctx context.Context, plan LifecyclePlan, opts Options) (string, error) {
+	prefix := ""
+	for i, arg := range plan.Args {
+		if arg == "--prefix" && i+1 < len(plan.Args) {
+			prefix = plan.Args[i+1]
+		}
 	}
-	if !isNPMCommand(plan.Command) || len(plan.Args) < 3 || plan.Args[0] != "install" ||
-		strings.TrimSuffix(plan.Args[2], "@latest") != "@openai/codex" {
-		return fail("Codex 需要使用受管理的官方安装计划。")
-	}
-	tx, err := codexruntime.Begin(ResolveHostHome(opts))
-	if err != nil {
-		return fail(err.Error())
-	}
-	defer tx.Close()
-	plan.Args = replaceCodexPrefix(plan.Args, tx.Prefix)
-	timeout := plan.Timeout
-	if timeout <= 0 {
-		timeout = defaultPlanExecTimeout
-	}
-	run := func(candidate LifecyclePlan) (LifecyclePlan, environment.RunResult) {
-		execOpts := planExecOptions(timeout, opts.Env, candidate.Env)
-		execOpts.Dir = tx.Prefix
-		res := runManagedCodexNPM(ctx, candidate, opts, execOpts)
-		if !res.OK && npmResolutionFailure(res) {
-			if fallback, ok := planWithOfficialNPMRegistry(candidate); ok {
-				return fallback, runManagedCodexNPM(ctx, fallback, opts, execOpts)
+	if prefix == "" {
+		query := plan
+		query.Args = []string{"prefix", "--global"}
+		for _, arg := range plan.Args {
+			if strings.HasPrefix(arg, "--userconfig=") {
+				query.Args = append(query.Args, arg)
 			}
 		}
-		return candidate, res
+		result := runSourceManager(ctx, query, opts, planExecOptions(15*time.Second, opts.Env, query.Env))
+		if !result.OK {
+			return "", fmt.Errorf("读取 npm 全局安装目录失败：%s", formatExecFailure(result))
+		}
+		prefix = strings.TrimSpace(result.Stdout)
 	}
-	plan, res := run(plan)
-	if !res.OK {
-		return fail("Codex 安装或更新未完成；当前版本和配置未变。" + formatExecFailure(res))
+	if !filepath.IsAbs(prefix) || strings.ContainsAny(prefix, "\r\n\x00") {
+		return "", fmt.Errorf("npm 未提供有效的全局安装目录")
 	}
-	binary, err := tx.PrepareNative()
+	if insideAppRoot(codexruntime.Root(ResolveHostHome(opts)), prefix) {
+		return "", errors.New("npm 全局安装目录指向旧 AIH 运行目录，请调整 npm prefix")
+	}
+	return prefix, nil
+}
+
+// Homebrew casks and npm global installs can share the same public bin
+// directory. A cask can keep its own payload without linking it. npm removes
+// global bin names on upgrades even with --no-bin-links, so a new npm install
+// uses an ordinary per-user prefix when the configured prefix is occupied.
+func preserveSharedCodexBin(ctx context.Context, target *InstallTarget, plan *LifecyclePlan, opts Options) error {
+	if target.Provider != "codex" || target.Kind != "cli" {
+		return nil
+	}
+	var prefix, owner string
+	switch opts.InstallMethod {
+	case "npm":
+		var err error
+		prefix, err = codexNPMTargetPrefix(ctx, *plan, opts)
+		if err != nil {
+			return err
+		}
+		plan.Args = replaceCodexPrefix(plan.Args, prefix)
+		if resolvePlatform(opts) == platformWindows {
+			return nil
+		}
+		owner = filepath.Join(prefix, "lib", "node_modules", "@openai", "codex")
+	case "brew":
+		if target.Action == "uninstall" || resolvePlatform(opts) != platformMacOS {
+			return nil
+		}
+		query := *plan
+		query.Args = []string{"--prefix"}
+		res := runSourceManager(ctx, query, opts, planExecOptions(10*time.Second, opts.Env, query.Env))
+		prefix = strings.TrimSpace(res.Stdout)
+		if !res.OK || !filepath.IsAbs(prefix) || strings.ContainsAny(prefix, "\r\n\x00") {
+			return errors.New("无法确认所选 Homebrew 的安装目录")
+		}
+		owner = filepath.Join(prefix, "Caskroom", "codex")
+	default:
+		return nil
+	}
+	link := filepath.Join(prefix, "bin", "codex")
+	if _, err := os.Lstat(link); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if insideAppRoot(owner, link) {
+		return nil
+	}
+	if opts.InstallMethod == "brew" {
+		plan.Args = append(plan.Args, "--no-binaries")
+		return nil
+	}
+	if target.Action == "uninstall" || fileExists(filepath.Join(owner, "package.json")) {
+		return fmt.Errorf("npm 安装和其他来源共用命令 %s，请确认该命令的归属后再更新或卸载", link)
+	}
+	userPrefix := filepath.Join(ResolveHostHome(opts), ".npm-global")
+	userLink := filepath.Join(userPrefix, "bin", "codex")
+	if !filepath.IsAbs(userPrefix) || sameInstallationPath(prefix, userPrefix) {
+		return fmt.Errorf("npm 全局命令 %s 已被其他来源占用", link)
+	}
+	if _, err := os.Lstat(userLink); err == nil && !insideAppRoot(filepath.Join(userPrefix, "lib", "node_modules", "@openai", "codex"), userLink) {
+		return fmt.Errorf("npm 的两个全局命令目录均已被其他来源占用：%s、%s", link, userLink)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	plan.Args = replaceCodexPrefix(plan.Args, userPrefix)
+	return nil
+}
+
+func verifyCodexNPM(ctx context.Context, plan LifecyclePlan, opts Options) (string, error) {
+	prefix, err := codexNPMTargetPrefix(ctx, plan, opts)
+	if err != nil {
+		return "", err
+	}
+	binary, err := codexruntime.NativeFromPrefix(prefix)
 	var missing *codexruntime.MissingPlatformPackageError
 	if errors.As(err, &missing) {
-		// npm can exit successfully after dropping a failed optional dependency.
-		// Request that exact alias as required in the same private prefix.
-		plan.Args[2] = missing.InstallSpec
-		if _, res = run(plan); !res.OK {
-			return fail(fmt.Sprintf("Codex 平台包安装失败（%s）：%s", missing.InstallSpec, formatExecFailure(res)))
+		// npm reports success when an optional install fails. Require exactly
+		// the alias declared by this installed wrapper, in this same prefix.
+		repair := plan
+		modules := filepath.Join(prefix, "lib", "node_modules")
+		if resolvePlatform(opts) == platformWindows {
+			modules = filepath.Join(prefix, "node_modules")
 		}
-		binary, err = tx.PrepareNative()
+		repair.Args = replaceCodexPrefix(plan.Args, filepath.Join(modules, "@openai", "codex"))
+		for i, arg := range repair.Args {
+			if arg == "-g" || arg == "--global" {
+				repair.Args[i] = "--no-global"
+			}
+		}
+		repair.Args[2] = missing.InstallSpec
+		repair.Args = append(repair.Args, "--no-save", "--package-lock=false")
+		result := runSourceManager(ctx, repair, opts, planExecOptions(plan.Timeout, opts.Env, plan.Env))
+		if !result.OK {
+			return "", fmt.Errorf("Codex 平台包安装失败（%s）：%s", missing.InstallSpec, formatExecFailure(result))
+		}
+		binary, err = codexruntime.NativeFromPrefix(prefix)
 	}
 	if err != nil {
-		return fail("Codex 安装校验失败：" + err.Error())
+		return "", fmt.Errorf("Codex npm 安装校验失败：%w", err)
 	}
-	version := probeCLILifecycleVersion(ctx, binary, opts)
-	if version == "" {
-		return fail("Codex 候选版本无法运行；已保留当前版本。")
+	if probeCLILifecycleVersion(ctx, binary, opts) == "" {
+		return "", errors.New("已选 npm 目录中的 Codex 无法输出版本")
 	}
-	verdict := providercliupgrade.VerifyCodexAppServerBoot(ctx, providercliupgrade.CodexVerifyOptions{
+	boot := providercliupgrade.VerifyCodexAppServerBoot(ctx, providercliupgrade.CodexVerifyOptions{
 		CLIPath: binary, GoOS: runtime.GOOS, NodeExecutable: opts.NodeExecPath, BaseEnv: resolveEnvMap(opts), Timeout: 12 * time.Second,
 	})
-	if verdict.Verdict != providercliupgrade.VerdictPass {
-		return fail(fmt.Sprintf("Codex 候选启动验证未通过（%s）；已保留当前版本。", verdict.Detail))
+	if boot.Verdict != providercliupgrade.VerdictPass {
+		return "", fmt.Errorf("Codex npm 启动验证失败：%s", boot.Detail)
 	}
-	if err = tx.Activate(binary, version); err != nil {
-		return fail(err.Error())
+	// Record the public entry discovered from this specific npm prefix.
+	// Windows may resolve it to the native payload, POSIX to its JS launcher.
+	scanOpts := opts
+	scanOpts.Env = mergePlanEnv(opts.Env, map[string]string{"NPM_CONFIG_PREFIX": prefix})
+	for _, item := range ScanAppInstallations(ctx, "codex", "cli", scanOpts) {
+		if item.Method == "npm" && (sameInstallationPath(item.Path, binary) || sameInstallationPath(externalNPMPrefix(item.Path, "@openai/codex", opts), prefix)) {
+			return item.Path, nil
+		}
 	}
-	// An explicit override is never silently rewritten. Its selection should
-	// already have been disclosed by the caller; verify actual canonical identity.
-	selected, _, err := codexruntime.Current(ResolveHostHome(opts))
-	if err != nil || selected != binary {
-		return fail("Codex 已安装，但显式路径配置仍选择另一份 CLI；请检查应用诊断。")
-	}
-	attempt.OK = true
-	return attempt, &JobResultView{Installed: true, CLIPath: binary}, true
+	return "", errors.New("已安装的 Codex 无法关联到同一 npm 目录")
+}
+
+func retireLegacyCodex(opts Options) error {
+	_, err := codexruntime.Retire(ResolveHostHome(opts))
+	return err
 }
 
 func replaceCodexPrefix(args []string, prefix string) []string {
@@ -103,20 +194,4 @@ func replaceCodexPrefix(args []string, prefix string) []string {
 		out = append(out, args[i])
 	}
 	return append(out, "--prefix", prefix)
-}
-
-func executeCodexRuntimeUninstall(opts Options) (AttemptView, *JobResultView, bool) {
-	attempt := AttemptView{ID: "codex_managed_uninstall", Label: "卸载 Codex 受管理入口（保留配置与回滚文件）"}
-	tx, err := codexruntime.Begin(ResolveHostHome(opts))
-	if err != nil {
-		attempt.Error = err.Error()
-		return attempt, nil, false
-	}
-	defer tx.Close()
-	if err = tx.Deactivate(); err != nil {
-		attempt.Error = err.Error()
-		return attempt, nil, false
-	}
-	attempt.OK = true
-	return attempt, &JobResultView{Installed: false}, true
 }

@@ -2,14 +2,14 @@ package apps
 
 import (
 	"context"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"path/filepath"
 	"strings"
+
+	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 )
 
 func installMethodForPlan(plan LifecyclePlan) string {
-	if strings.HasPrefix(plan.ID, "aih_codex_npm") {
-		return "aih-npm"
-	}
 	command := strings.ToLower(basePlatformPath(platformWindows, plan.Command))
 	command = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(command, ".exe"), ".cmd"), ".ps1")
 	switch command {
@@ -45,23 +45,15 @@ func lifecycleInstallCatalog(provider, kind string, opts Options) []LifecyclePla
 	plans := catalogLifecyclePlans(provider, kind, "install", opts, "", nil)
 	platform := resolvePlatform(opts)
 	if kind == "cli" && spec.CLI != nil {
-		pkg := spec.CLI.Pkg
-		if provider == "claude" {
-			pkg = "@anthropic-ai/claude-code"
-		}
-		foundNPM := false
-		for i, plan := range plans {
-			if !isNPMCommand(plan.Command) || len(plan.Args) < 3 {
-				continue
+		if pkg := registryInstallPackage(provider, platform, resolveArch(opts)); pkg != "" {
+			foundNPM := false
+			for _, plan := range plans {
+				if isNPMCommand(plan.Command) {
+					foundNPM = true
+					break
+				}
 			}
-			foundNPM = true
-			pkg = plan.Args[2]
-			if provider == "codex" {
-				plans[i].ID = "aih_codex_npm"
-			}
-		}
-		if npmPackageNameRe.MatchString(pkg) {
-			if !foundNPM || provider == "codex" {
+			if !foundNPM {
 				plans = append(plans, jsManagerPlan("npm", "install", pkg, opts, ""))
 			}
 			for _, method := range []string{"pnpm", "yarn", "bun"} {
@@ -133,11 +125,22 @@ func windowsManagerPlan(method, action, pkg string) LifecyclePlan {
 }
 
 func usesNodeForInstall(method string) bool {
-	return method == "npm" || method == "pnpm" || method == "yarn" || method == "aih-npm"
+	return method == "npm" || method == "pnpm" || method == "yarn"
+}
+
+// sourcePackageName strips the optional version from a validated npm spec.
+func sourcePackageName(spec string) string {
+	if i := strings.LastIndexByte(spec, '@'); i > 0 {
+		return spec[:i]
+	}
+	return spec
 }
 
 func jsManagerPlan(method, action, pkg string, opts Options, installedPath string) LifecyclePlan {
 	if !npmPackageNameRe.MatchString(pkg) {
+		return LifecyclePlan{}
+	}
+	if opts.InstallVersion != "" && (action == "uninstall" || !codexruntime.IsExactNPMVersion(opts.InstallVersion)) {
 		return LifecyclePlan{}
 	}
 	if method == "npm" {
@@ -152,29 +155,25 @@ func jsManagerPlan(method, action, pkg string, opts Options, installedPath strin
 		default:
 			return LifecyclePlan{}
 		}
-		args := make([]string, 0, len(plan.Args))
-		for i := 0; i < len(plan.Args); i++ {
-			if plan.Args[i] == "--prefix" {
-				i++
-				continue
-			}
-			args = append(args, plan.Args[i])
+		if opts.InstallVersion != "" {
+			plan.Args[2] = pkg + "@" + opts.InstallVersion
 		}
 		if installedPath != "" {
 			prefix := externalNPMPrefix(installedPath, pkg, opts)
 			if prefix == "" {
 				return LifecyclePlan{}
 			}
-			args = append(args, "--prefix", prefix)
+			plan.Args = append(plan.Args, "--prefix", prefix)
 		}
-		plan.Args = args
 		return plan
 	}
 	verb := "add"
 	if action == "uninstall" {
 		verb = "remove"
 	}
-	if action == "update" {
+	if opts.InstallVersion != "" {
+		pkg += "@" + opts.InstallVersion
+	} else if action == "update" {
 		pkg += "@latest"
 	}
 	args := []string{verb, "--global", pkg}
@@ -188,13 +187,22 @@ func externalNPMPrefix(path, pkg string, opts Options) string {
 	// A selected shim can point to a JS launcher or a nested native payload.
 	platform := resolvePlatform(opts)
 	candidates := []string{path}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	if real, err := installpath.Resolve(path); err == nil {
 		candidates = append([]string{real}, candidates...)
 	}
 	for _, candidate := range candidates {
 		slash := strings.ReplaceAll(candidate, "\\", "/")
 		marker := "/node_modules/" + pkg + "/"
 		idx := strings.Index(strings.ToLower(slash), strings.ToLower(marker))
+		hoistedPlatform := false
+		if idx < 0 && pkg == "@openai/codex" {
+			host, _, _ := codexTarget(opts)
+			if host != "" {
+				marker = "/node_modules/@openai/codex-" + host + "/"
+				idx = strings.Index(strings.ToLower(slash), strings.ToLower(marker))
+				hoistedPlatform = idx >= 0
+			}
+		}
 		if idx < 0 {
 			continue
 		}
@@ -204,6 +212,12 @@ func externalNPMPrefix(path, pkg string, opts Options) string {
 				continue
 			}
 			prefix = filepath.Dir(prefix)
+		}
+		if hoistedPlatform {
+			native, err := codexruntime.NativeFromPrefix(prefix)
+			if err != nil || !sameInstallationPath(native, path) {
+				continue
+			}
 		}
 		if prefix != "" {
 			return prefix
@@ -222,6 +236,9 @@ func externalNPMPrefix(path, pkg string, opts Options) string {
 func ResolveLifecyclePlans(provider, kind, action string, opts Options, installedPath string, record *DesktopRecord) []LifecyclePlan {
 	provider, kind, action = strings.ToLower(strings.TrimSpace(provider)), strings.ToLower(strings.TrimSpace(kind)), strings.ToLower(strings.TrimSpace(action))
 	method, path := selectedInstallSource(provider, kind, opts)
+	if opts.InstallVersion != "" && !(usesNodeForInstall(method) || method == "bun") {
+		return nil
+	}
 	for _, install := range lifecycleInstallCatalog(provider, kind, opts) {
 		if installMethodForPlan(install) != method {
 			continue
@@ -266,22 +283,21 @@ func ResolveLifecyclePlans(provider, kind, action string, opts Options, installe
 
 func sourceLifecyclePlan(provider, kind, action, method, path string, install LifecyclePlan, record *DesktopRecord, opts Options) LifecyclePlan {
 	switch method {
-	case "aih-npm":
-		if action == "install" {
-			return install
-		}
-		var plan LifecyclePlan
-		if action == "uninstall" {
-			plan = buildNpmUninstallPlan("@openai/codex", opts)
-		} else if action == "update" {
-			plan = buildNpmUpdatePlan("@openai/codex", opts)
-		}
-		plan.ID = "aih_codex_npm_" + action
-		return plan
 	case "npm", "pnpm", "yarn", "bun":
 		pkg := install.Args[len(install.Args)-1]
 		if method == "npm" {
 			pkg = install.Args[2]
+		}
+		if provider == "codex" && method == "npm" && action != "uninstall" && legacyCodexSelection(path, opts) {
+			// Adopt a regular existing npm installation when upgrading an old
+			// AIH release. Never rewrite the immutable generation in place.
+			path = ""
+			for _, item := range appSourceCandidates(context.Background(), provider, kind, opts) {
+				if item.Method == "npm" && !legacyCodexSelection(item.Path, opts) {
+					path = item.Path
+					break
+				}
+			}
 		}
 		return jsManagerPlan(method, action, pkg, opts, path)
 	case "scoop", "choco":
@@ -342,6 +358,9 @@ func sourceLifecyclePlan(provider, kind, action, method, path string, install Li
 	}
 	if method == "official" && kind == "cli" && provider == "claude" && action == "update" && path != "" {
 		return LifecyclePlan{ID: "claude_native_update", Label: "Claude Code 官方原生更新", Command: path, Args: []string{"update"}, Timeout: defaultPlanTimeout}
+	}
+	if action == "uninstall" && method == "official" && kind == "cli" && provider == "codex" && path != "" {
+		return LifecyclePlan{ID: "codex_standalone_uninstall", Label: "卸载所选 Codex 官方发行版", Command: "toolkit:uninstall-standalone", Args: []string{path}, Timeout: defaultPlanTimeout}
 	}
 	for _, p := range catalogLifecyclePlans(provider, kind, action, opts, path, record) {
 		if strings.Contains(p.ID, "_managed_") {

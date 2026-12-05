@@ -48,6 +48,7 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		return CLIUpdateResult{}, err
 	}
 	defer release()
+	opts = adoptExistingInstall(provider, "cli", action, opts)
 	installed := opts.InstallSourcePath
 	if action == "update" && installed == "" {
 		return CLIUpdateResult{}, fmt.Errorf("未找到 %s CLI；请先运行 aih %s install", provider, provider)
@@ -115,6 +116,9 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		}
 		if version == "" {
 			return CLIUpdateResult{}, fmt.Errorf("%s命令结束，但无法读取 %s CLI 的实际版本", label, provider)
+		}
+		if opts.InstallVersion != "" && version != opts.InstallVersion {
+			return CLIUpdateResult{}, fmt.Errorf("所选 %s 安装期望版本 %s，实际启动版本 %s", opts.InstallMethod, opts.InstallVersion, version)
 		}
 		if err := bindInstalledSource(provider, "cli", opts.InstallMethod, result.CLIPath, opts); err != nil {
 			return CLIUpdateResult{}, err

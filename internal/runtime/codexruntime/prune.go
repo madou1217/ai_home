@@ -1,12 +1,14 @@
 package codexruntime
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 )
 
 // PruneReport 描述一轮旧 generation 清理的结果。
@@ -31,6 +33,17 @@ type PruneReport struct {
 //   - 进程枚举失败时不删除任何目录（fail closed）；
 //   - symlink 和逃逸 releases 的路径不处理。
 func Prune(home string) (PruneReport, error) {
+	return prune(home, false)
+}
+
+// Retire deactivates releases imported from the previous managed-npm model
+// and prunes only generations that no live process still references. The
+// retired receipt lets subsequent maintenance finish cleaning busy releases.
+func Retire(home string) (PruneReport, error) {
+	return prune(home, true)
+}
+
+func prune(home string, retire bool) (PruneReport, error) {
 	var report PruneReport
 	root := Root(home)
 	if !filepath.IsAbs(root) {
@@ -55,6 +68,9 @@ func Prune(home string) (PruneReport, error) {
 	}()
 	if err = lockExclusive(lock); err != nil {
 		report.Busy = true
+		if retire {
+			return report, fmt.Errorf("Codex 旧安装正在使用，请稍后再试：%w", err)
+		}
 		return report, nil
 	}
 
@@ -65,9 +81,23 @@ func Prune(home string) (PruneReport, error) {
 	if rec == nil || !generationName.MatchString(rec.Current.Generation) {
 		return report, nil
 	}
-	keep := map[string]struct{}{rec.Current.Generation: {}}
-	if rec.Previous != nil && generationName.MatchString(rec.Previous.Generation) {
-		keep[rec.Previous.Generation] = struct{}{}
+	if retire && !rec.Retired {
+		rec.Disabled, rec.Retired = true, true
+		rec.ActivatedAt = time.Now().UTC()
+		data, err := json.MarshalIndent(rec, "", "  ")
+		if err != nil {
+			return report, err
+		}
+		if err := writeAtomic(filepath.Join(root, receiptName), append(data, '\n')); err != nil {
+			return report, err
+		}
+	}
+	keep := make(map[string]struct{}, 2)
+	if !rec.Retired {
+		keep[rec.Current.Generation] = struct{}{}
+		if rec.Previous != nil && generationName.MatchString(rec.Previous.Generation) {
+			keep[rec.Previous.Generation] = struct{}{}
+		}
 	}
 
 	entries, err := os.ReadDir(filepath.Join(root, "releases"))

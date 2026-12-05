@@ -78,20 +78,28 @@ func runToolkitSource(ctx context.Context, args []string, rt commandRuntime) err
 		if m.ID == view.SelectedMethod {
 			marker = "*"
 		}
-		state := "仅检测"
-		if m.Installable {
-			state = "可安装"
-			if !m.Available {
-				state = "安装器不可用"
+		state := "未安装"
+		if len(m.Instances) > 0 {
+			state = strings.TrimSpace("已安装 " + m.Instances[0].Version)
+		} else if m.InstallationIssue != "" {
+			state = "需修复"
+		} else if m.AvailableVersion != "" {
+			state += " · 可安装 " + m.AvailableVersion
+		}
+		_, _ = fmt.Fprintf(rt.stdout, "%s %-10s %s  [%s]  %s\n", marker, m.ID, m.Label, state, m.Package)
+		if len(m.Instances) > 0 {
+			_, _ = fmt.Fprintln(rt.stdout, "    "+m.Instances[0].Path)
+			if m.DuplicateCount > 0 {
+				_, _ = fmt.Fprintf(rt.stdout, "    另检测到 %d 个同方式副本；仅管理上方路径\n", m.DuplicateCount)
 			}
 		}
-		_, _ = fmt.Fprintf(rt.stdout, "%s %-12s %s  [%s]\n", marker, m.ID, m.Label, state)
-		for _, instance := range m.Instances {
-			marker = " "
-			if instance.Path == view.SelectedPath && m.ID == view.SelectedMethod {
-				marker = "*"
-			}
-			_, _ = fmt.Fprintf(rt.stdout, "    %s %s  %s\n", marker, instance.Path, instance.Version)
+		if m.InstallationIssue != "" {
+			_, _ = fmt.Fprintln(rt.stdout, "    "+m.InstallationIssue)
+		}
+		if m.PrepareManager && len(m.Instances) == 0 {
+			_, _ = fmt.Fprintln(rt.stdout, "    安装时自动准备 "+m.Label)
+		} else if m.Prerequisite != "" {
+			_, _ = fmt.Fprintln(rt.stdout, "    "+m.Prerequisite)
 		}
 	}
 	return nil

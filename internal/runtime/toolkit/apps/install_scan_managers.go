@@ -71,46 +71,61 @@ func (s *appInstallScan) scanHomebrew(plan LifecyclePlan) {
 		if !slices.Contains(plan.Args, "--cask") {
 			opt := filepath.Join(prefix, "opt", pkg)
 			if insideAppRoot(filepath.Join(prefix, "Cellar", pkg), opt) {
-				s.add("brew", s.packageExe(opt), "")
+				if real, err := filepath.EvalSymlinks(opt); err == nil && fileExists(filepath.Join(real, "INSTALL_RECEIPT.json")) {
+					s.add("brew", s.packageExe(opt), filepath.Base(real))
+				}
 			}
 			continue
 		}
 		cask := filepath.Join(prefix, "Caskroom", pkg)
-		entries, err := os.ReadDir(cask)
-		if err != nil {
+		// The manager's latest install receipt selects the active version;
+		// unrelated files left in Caskroom are not installation records.
+		version := activeCaskVersion(cask, pkg)
+		if version == "" {
 			continue
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
+		root := filepath.Join(cask, version)
+		payloads, _ := os.ReadDir(root)
+		for _, payload := range payloads {
+			path := filepath.Join(root, payload.Name())
+			if s.kind == "desktop" && strings.HasSuffix(strings.ToLower(payload.Name()), ".app") {
+				real, err := filepath.EvalSymlinks(path)
+				if err == nil && dirExists(real) {
+					s.add("brew", real, version)
+				}
 			}
-			root := filepath.Join(cask, entry.Name())
-			payloads, _ := os.ReadDir(root)
+		}
+		if s.kind == "cli" {
+			// Cask binary artifacts may be renamed, for example codex-$target.
+			linked := findExecutableInDir(s.platform, filepath.Join(prefix, "bin"), s.names)
+			if insideAppRoot(root, linked) {
+				s.add("brew", linked, version)
+			}
+			s.add("brew", s.packageExe(root), version)
 			for _, payload := range payloads {
-				path := filepath.Join(root, payload.Name())
-				if s.kind == "desktop" && strings.HasSuffix(strings.ToLower(payload.Name()), ".app") {
-					real, err := filepath.EvalSymlinks(path)
-					if err == nil && dirExists(real) {
-						s.add("brew", real, entry.Name())
-					}
-				}
-			}
-			if s.kind == "cli" {
-				// Cask binary artifacts may be renamed, for example codex-$target.
-				linked := findExecutableInDir(s.platform, filepath.Join(prefix, "bin"), s.names)
-				if insideAppRoot(root, linked) {
-					s.add("brew", linked, entry.Name())
-				}
-				s.add("brew", s.packageExe(root), entry.Name())
-				for _, payload := range payloads {
-					if !payload.IsDir() && s.provider == "codex" && strings.HasPrefix(payload.Name(), "codex-") &&
-						(strings.HasSuffix(payload.Name(), "-apple-darwin") || strings.HasSuffix(payload.Name(), "-unknown-linux-musl")) {
-						s.add("brew", filepath.Join(root, payload.Name()), entry.Name())
-					}
+				if !payload.IsDir() && s.provider == "codex" && strings.HasPrefix(payload.Name(), "codex-") &&
+					(strings.HasSuffix(payload.Name(), "-apple-darwin") || strings.HasSuffix(payload.Name(), "-unknown-linux-musl")) {
+					s.add("brew", filepath.Join(root, payload.Name()), version)
 				}
 			}
 		}
 	}
+}
+
+func activeCaskVersion(root, pkg string) string {
+	var selected, newest string
+	for _, ext := range []string{".json", ".rb"} {
+		records, _ := filepath.Glob(filepath.Join(root, ".metadata", "*", "*", "Casks", pkg+ext))
+		for _, p := range records {
+			stampDir := filepath.Dir(filepath.Dir(p))
+			stamp := filepath.Base(stampDir)
+			version := filepath.Base(filepath.Dir(stampDir))
+			if stamp > newest && dirExists(filepath.Join(root, version)) {
+				selected, newest = version, stamp
+			}
+		}
+	}
+	return selected
 }
 
 func (s *appInstallScan) scanWinGet(plan LifecyclePlan) {

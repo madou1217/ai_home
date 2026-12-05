@@ -2205,6 +2205,13 @@ export interface ManagedAppInstallSource {
     label: string;
     available: boolean;
     installable: boolean;
+    package?: string;
+    availableVersion?: string;
+    installationIssue?: string;
+    prepareManager?: boolean;
+    prerequisite?: string;
+    prerequisiteURL?: string;
+    duplicateCount?: number;
     instances: Array<{ method: string; path: string; version?: string }>;
   }>;
 }

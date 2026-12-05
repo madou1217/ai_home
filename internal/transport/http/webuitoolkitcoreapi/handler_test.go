@@ -305,6 +305,9 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 	var installedCli string
 	execStub := &stubExec{
 		handler: func(_ context.Context, command string, args []string, _ environment.ExecOptions) environment.RunResult {
+			if strings.Contains(command, "npm") && len(args) > 0 && args[0] == "prefix" {
+				return environment.RunResult{OK: true, Stdout: filepath.Join(hostHome, ".npm-global")}
+			}
 			if strings.Contains(command, "npm") && len(args) > 0 && args[0] == "install" {
 				_ = os.MkdirAll(binDir, 0o755)
 				installedCli = filepath.Join(binDir, "codex")
@@ -345,6 +348,9 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 		result: webuiopenappapi.Result{OK: false, Error: "cli_not_installed"},
 	}
 	lookPathFn := func(name string) (string, error) {
+		if name == "npm" {
+			return filepath.Join(binDir, name), nil
+		}
 		if name == "codex" && installedCli != "" {
 			return installedCli, nil
 		}
@@ -494,10 +500,8 @@ func codexPrefixArg(args []string) string {
 // fakeCodexTriple 返回 codexruntime.NativeFromPrefix 期望的平台三元组。
 func fakeCodexTriple() (string, bool) {
 	triple := "x86_64"
-	arch := "x64"
 	if runtime.GOARCH == "arm64" {
 		triple = "aarch64"
-		arch = "arm64"
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -505,7 +509,7 @@ func fakeCodexTriple() (string, bool) {
 	case "linux":
 		return triple + "-unknown-linux-musl", true
 	case "windows":
-		return arch + "-pc-windows-msvc", true
+		return triple + "-pc-windows-msvc", true
 	default:
 		return "", false
 	}
@@ -525,15 +529,17 @@ func installFakeCodexRuntime(prefix string) error {
 	if err := os.MkdirAll(packageDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(
-		filepath.Join(packageDir, "package.json"),
-		[]byte(`{"name":"@openai/codex"}`), 0o644,
-	); err != nil {
-		return err
-	}
 	triple, ok := fakeCodexTriple()
 	if !ok {
 		return errors.New("unsupported platform for fake Codex runtime")
+	}
+	entry := filepath.Join("vendor", triple, "bin", executable)
+	metadata, err := json.Marshal(map[string]any{"name": "@openai/codex", "version": "1.0.0", "bin": map[string]string{"codex": filepath.ToSlash(entry)}})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(packageDir, "package.json"), metadata, 0o644); err != nil {
+		return err
 	}
 	binaryDir := filepath.Join(packageDir, "vendor", triple, "bin")
 	if err := os.MkdirAll(binaryDir, 0o755); err != nil {

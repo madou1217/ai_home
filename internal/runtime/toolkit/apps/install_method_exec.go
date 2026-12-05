@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
 
@@ -15,6 +16,21 @@ import (
 // Resolve the manager's native executable or its installed Node/PowerShell entry,
 // preserving separate argv for registry, package and prefix values.
 func runSourceManager(ctx context.Context, plan LifecyclePlan, opts Options, execOpts environment.ExecOptions) environment.RunResult {
+	if plan.ID == "codex_standalone_uninstall" {
+		env := resolveEnvMap(opts)
+		visible := envLookup(env, "CODEX_INSTALL_DIR")
+		if visible == "" {
+			if resolvePlatform(opts) == platformWindows {
+				visible = filepath.Join(envLookup(env, "LOCALAPPDATA"), "Programs", "OpenAI", "Codex", "bin")
+			} else {
+				visible = filepath.Join(ResolveHostHome(opts), ".local", "bin")
+			}
+		}
+		if err := codexruntime.UninstallStandalone(opts.InstallSourcePath, visible); err != nil {
+			return environment.RunResult{Message: err.Error(), Stderr: err.Error()}
+		}
+		return environment.RunResult{OK: true}
+	}
 	cmd, args := plan.Command, plan.Args
 	method := installMethodForPlan(plan)
 	if execOpts.Dir == "" && (usesNodeForInstall(method) || method == "bun") {
@@ -22,10 +38,13 @@ func runSourceManager(ctx context.Context, plan LifecyclePlan, opts Options, exe
 		// These are host-global jobs, independent of the caller's project.
 		execOpts.Dir = os.TempDir()
 	}
-	if resolvePlatform(opts) == platformWindows {
+	if manager := opts.preparedManager; manager != nil && method == manager.method {
+		cmd = manager.command
+		args = append(append([]string(nil), manager.args...), args...)
+	} else if resolvePlatform(opts) == platformWindows {
 		var err error
 		switch method {
-		case "npm", "aih-npm":
+		case "npm":
 			cmd, args, err = windowsCodexNPMCommand(args, opts)
 		case "pnpm", "yarn":
 			cmd, args, err = windowsNodeManager(method, args, opts)
@@ -119,7 +138,7 @@ func scopeSourceManager(ctx context.Context, target *InstallTarget, plan *Lifecy
 	if method != "pnpm" && method != "yarn" && method != "bun" {
 		return nil
 	}
-	pkg := strings.TrimSuffix(plan.Args[len(plan.Args)-1], "@latest")
+	pkg := sourcePackageName(plan.Args[len(plan.Args)-1])
 	query := *plan
 	switch method {
 	case "pnpm":
@@ -136,18 +155,18 @@ func scopeSourceManager(ctx context.Context, target *InstallTarget, plan *Lifecy
 	}
 	switch method {
 	case "pnpm":
-		if insideAppRoot(filepath.Join(dir, filepath.FromSlash(pkg)), path) {
+		if ownsNodePackageEntry(dir, pkg, path) {
 			return nil
 		}
 		// pnpm 11 groups global packages below the reported versioned root.
 		s := appInstallScan{opts: opts, platform: resolvePlatform(opts), home: ResolveHostHome(opts), env: resolveEnvMap(opts)}
 		for _, location := range s.nodeInstallDirs(nil) {
-			if location.method == "pnpm" && insideAppRoot(dir, location.modules) && insideAppRoot(filepath.Join(location.modules, filepath.FromSlash(pkg)), path) {
+			if location.method == "pnpm" && insideAppRoot(dir, location.modules) && ownsNodePackageEntry(location.modules, pkg, path) {
 				return nil
 			}
 		}
 	case "yarn":
-		if insideAppRoot(filepath.Join(dir, "node_modules", filepath.FromSlash(pkg)), path) {
+		if ownsNodePackageEntry(filepath.Join(dir, "node_modules"), pkg, path) {
 			return nil
 		}
 	}
@@ -175,12 +194,27 @@ func scopeSourceManager(ctx context.Context, target *InstallTarget, plan *Lifecy
 	if method == "bun" {
 		s := appInstallScan{opts: opts, platform: resolvePlatform(opts), home: ResolveHostHome(opts), env: resolveEnvMap(opts)}
 		for _, location := range s.nodeInstallDirs(nil) {
-			if location.method == "bun" && sameInstallationPath(dir, location.bin) && insideAppRoot(filepath.Join(location.modules, filepath.FromSlash(pkg)), path) {
+			if location.method == "bun" && sameInstallationPath(dir, location.bin) && ownsNodePackageEntry(location.modules, pkg, path) {
 				return nil
 			}
 		}
 	}
 	return fmt.Errorf("%s 当前全局目录与所选安装路径不匹配：%s", method, path)
+}
+
+// Yarn and Bun may hoist Codex's platform payload beside its wrapper; pnpm
+// may junction it into a separate virtual-store sibling. Verify ownership via
+// the exact main package dependency instead of trusting a shared parent path.
+func ownsNodePackageEntry(modules, pkg, selected string) bool {
+	dir := filepath.Join(modules, filepath.FromSlash(pkg))
+	if insideAppRoot(dir, selected) {
+		return true
+	}
+	if pkg == "@openai/codex" {
+		native, err := codexruntime.NativeFromPackageDir(dir)
+		return err == nil && sameInstallationPath(native, selected)
+	}
+	return false
 }
 
 // Never use an installation which was already present under a different source
@@ -196,7 +230,7 @@ func (m *JobManager) verifySourceMutation(ctx context.Context, target *InstallTa
 			// or ARP entry. Attribute only a newly appeared candidate after a
 			// successful recipe, and honor a path emitted by that installer.
 			if item.Method != method {
-				if item.Method != "manual" || target.Action == "uninstall" || (method != "official" && target.Kind != "desktop") {
+				if item.Method != "manual" || target.Action == "uninstall" || (method != "official" && target.Kind != "desktop") || (target.Provider == "codex" && target.Kind == "cli" && method == "official") {
 					continue
 				}
 				if opts.InstalledPath != "" && !sameInstallationPath(item.Path, opts.InstalledPath) {

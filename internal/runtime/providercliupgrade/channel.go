@@ -11,7 +11,9 @@ import (
 
 const (
 	ChannelStandaloneRelease = "standalone_release"
-	ChannelAIHManaged        = "aih_managed"
+	ChannelPNPM              = "pnpm"
+	ChannelYarn              = "yarn"
+	ChannelBun               = "bun"
 	ChannelNpmGlobal         = "npm_global"
 	ChannelVendorSelfUpdate  = "vendor_selfupdate"
 	ChannelHomebrew          = "homebrew"
@@ -27,6 +29,17 @@ var (
 	cmdOrBatExtRe       = regexp.MustCompile(`(?i)\.(?:cmd|bat)$`)
 )
 
+func packageManagerMethod(channel string) string {
+	switch channel {
+	case ChannelNpmGlobal:
+		return "npm"
+	case ChannelPNPM, ChannelYarn, ChannelBun:
+		return channel
+	default:
+		return ""
+	}
+}
+
 // ChannelCapabilities 描述安装渠道支持的能力边界。
 type ChannelCapabilities struct {
 	Pinnable                   bool
@@ -35,7 +48,9 @@ type ChannelCapabilities struct {
 }
 
 var baseChannelCapabilities = map[string]ChannelCapabilities{
-	ChannelAIHManaged:        {Pinnable: true, RollbackReusesLocalRelease: true, InstallsSideBySide: true},
+	ChannelPNPM:              {Pinnable: true},
+	ChannelYarn:              {Pinnable: true},
+	ChannelBun:               {Pinnable: true},
 	ChannelStandaloneRelease: {Pinnable: true, RollbackReusesLocalRelease: true, InstallsSideBySide: true},
 	ChannelNpmGlobal:         {Pinnable: true, RollbackReusesLocalRelease: false, InstallsSideBySide: false},
 	ChannelVendorSelfUpdate:  {Pinnable: false, RollbackReusesLocalRelease: false, InstallsSideBySide: false},

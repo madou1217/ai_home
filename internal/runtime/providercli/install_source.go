@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
@@ -20,16 +19,6 @@ func (resolver binaryResolver) toolkitCLIPath(provider, home string) (string, bo
 	choice, err := installsource.Read(home, provider, "cli")
 	if err != nil || choice == nil {
 		return "", false, err
-	}
-	if provider == "codex" && choice.Method == "aih-npm" {
-		path, _, err := codexruntime.Current(home)
-		if err != nil {
-			return "", true, &CodexBinaryError{Code: CodeCodexManagedRuntimeInvalid, Message: "已选择的 Codex 托管安装需要修复", Action: "repair_managed_runtime", cause: err}
-		}
-		if path == "" {
-			return "", true, codexOfficialCLIMissing("")
-		}
-		return path, true, nil
 	}
 	path, err := choice.ExistingPath()
 	if err != nil {

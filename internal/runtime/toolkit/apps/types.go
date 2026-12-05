@@ -31,7 +31,9 @@ const (
 
 // Options 描述 apps 包所有操作的运行时依赖与测试替身。
 type Options struct {
-	Catalog *providers.Catalog
+	InstallVersion  string
+	preparedManager *preparedInstallManager
+	Catalog         *providers.Catalog
 	// PluginApps 是插件式应用安装端口；nil 表示当前宿主未启用插件应用。
 	PluginApps         appinstall.Source
 	AIHomeDir          string
@@ -402,19 +404,20 @@ type LifecyclePlan struct {
 
 // PlanResponse 是 POST /toolkit/apps/plan 的响应。
 type PlanResponse struct {
-	InstallMethod string          `json:"installMethod,omitempty"`
-	InstallPath   string          `json:"installPath,omitempty"`
-	OK            bool            `json:"ok"`
-	AppID         string          `json:"appId,omitempty"`
-	Provider      string          `json:"provider,omitempty"`
-	Kind          string          `json:"kind,omitempty"`
-	Action        string          `json:"action,omitempty"`
-	Key           string          `json:"key,omitempty"`
-	Label         string          `json:"label,omitempty"`
-	Plans         []LifecyclePlan `json:"plans,omitempty"`
-	Proxy         string          `json:"proxy,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	Message       string          `json:"message,omitempty"`
+	PrepareManager bool            `json:"prepareManager,omitempty"`
+	InstallMethod  string          `json:"installMethod,omitempty"`
+	InstallPath    string          `json:"installPath,omitempty"`
+	OK             bool            `json:"ok"`
+	AppID          string          `json:"appId,omitempty"`
+	Provider       string          `json:"provider,omitempty"`
+	Kind           string          `json:"kind,omitempty"`
+	Action         string          `json:"action,omitempty"`
+	Key            string          `json:"key,omitempty"`
+	Label          string          `json:"label,omitempty"`
+	Plans          []LifecyclePlan `json:"plans,omitempty"`
+	Proxy          string          `json:"proxy,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	Message        string          `json:"message,omitempty"`
 }
 
 // AttemptView 记录单步生命周期执行结果。

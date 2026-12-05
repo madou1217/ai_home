@@ -11,6 +11,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
 // CodexBinaryOptions adapts host discovery to the shared safe resolver.
@@ -50,7 +51,11 @@ func (resolver binaryResolver) resolveCodexBinary(binary, hostHomeDir string) (s
 		if err != nil {
 			return "", err
 		}
-		return resolveCodexHook(path)
+		target, err := resolveCodexHook(path)
+		if err == nil && installsource.CodexBackupPath(target) {
+			return "", &CodexBinaryError{Code: CodeCodexOfficialCLIMissing, Message: "所选 Codex 的发行入口已被包装，请通过该方式修复安装", Path: path, Action: "repair_install_source"}
+		}
+		return target, err
 	}
 	if hasOverride {
 		var err error
@@ -90,7 +95,7 @@ func (resolver binaryResolver) resolveCodexBinary(binary, hostHomeDir string) (s
 	if managed, receipt, err := codexruntime.Current(hostHomeDir); err != nil {
 		return "", &CodexBinaryError{Code: CodeCodexManagedRuntimeInvalid, Message: "Codex 运行时需要修复；请在应用管理中点击安装并修复（保留配置及旧版本）",
 			Path: codexruntime.Root(hostHomeDir), Action: "repair_managed_runtime", cause: err}
-	} else if receipt != nil && receipt.Disabled {
+	} else if receipt != nil && receipt.Disabled && !receipt.Retired {
 		return "", codexOfficialCLIMissing("")
 	} else if managed != "" {
 		return managed, nil

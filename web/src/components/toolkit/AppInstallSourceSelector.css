@@ -40,7 +40,13 @@
   cursor: default;
 }
 
-.toolkit-source-option-body { min-width: 0; }
+.toolkit-source-option-body { min-width: 0; flex: 1; }
+.toolkit-source-package, .toolkit-source-note { display: block; margin-block-start: 3px; }
+.toolkit-source-note, .toolkit-source-path { color: var(--ant-color-text-secondary); font-size: 12px; }
+.toolkit-source-path { padding: 8px 10px; }
+.toolkit-source-path summary { cursor: pointer; width: fit-content; }
+.toolkit-source-path code { display: block; margin-block: 6px; overflow-wrap: anywhere; }
+.toolkit-source-path p { margin: 4px 0; }
 .toolkit-source-option-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
 .toolkit-source-option-title span, .toolkit-source-message, .toolkit-source-option-body code {
   color: var(--ant-color-text-secondary);

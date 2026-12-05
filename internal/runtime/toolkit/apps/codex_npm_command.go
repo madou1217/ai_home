@@ -1,31 +1,11 @@
 package apps
 
 import (
-	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
-
-func runManagedCodexNPM(ctx context.Context, plan LifecyclePlan, opts Options, execOpts environment.ExecOptions) environment.RunResult {
-	command, args := plan.Command, plan.Args
-	if resolvePlatform(opts) == platformWindows {
-		launchOpts := opts
-		launchOpts.Env = execOpts.Env
-		var err error
-		command, args, err = windowsCodexNPMCommand(args, launchOpts)
-		if err != nil {
-			return environment.RunResult{
-				SpawnFailed: true,
-				Message:     "无法启动 Codex 的 npm 作业：" + err.Error() + "。请将完整 Node.js/npm 安装目录加入当前服务器 PATH 后重试；现有配置及 Codex hook 不会被修改。",
-			}
-		}
-	}
-	return opts.exec().Run(ctx, command, args, execOpts)
-}
 
 // npm.cmd's standard installed payload is relative to the shim. Invoke that
 // payload with its sibling Node (or the configured/PATH Node) using argv only.

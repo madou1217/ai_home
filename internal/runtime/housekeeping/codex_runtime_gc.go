@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
 const (
@@ -59,7 +60,16 @@ func NewCodexRuntimeGC(options CodexRuntimeGCOptions) *CodexRuntimeGC {
 	}
 	prune := options.Prune
 	if prune == nil {
-		prune = codexruntime.Prune
+		prune = func(home string) (codexruntime.PruneReport, error) {
+			choice, err := installsource.Read(home, "codex", "cli")
+			if err != nil {
+				return codexruntime.PruneReport{}, err
+			}
+			if choice != nil && choice.RetireLegacyCodex {
+				return codexruntime.Retire(home)
+			}
+			return codexruntime.Prune(home)
+		}
 	}
 	return &CodexRuntimeGC{
 		hostHome: strings.TrimSpace(options.HostHome),

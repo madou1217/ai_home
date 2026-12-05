@@ -19,6 +19,7 @@ import (
 	usagecore "github.com/madou1217/ai_home/core/accountusage"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/windowactivation"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiproviderclearbrokenapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiprovidercliupgradeapi"
@@ -116,6 +117,15 @@ func NewUpgradeScheduler(dependencies webuiRouteDependencies, ports webuiSchedul
 		AIHomeDir:   aiHome,
 		HostHomeDir: strings.TrimSpace(dependencies.HostHomeDir),
 		Catalog:     dependencies.Catalog,
+		InstallPackageVersion: func(ctx context.Context, provider, method, sourcePath, version string) providercliupgrade.PlanResult {
+			opts := apps.Options{AIHomeDir: aiHome, HostHomeDir: dependencies.HostHomeDir,
+				InstallMethod: method, InstallSourcePath: sourcePath, InstallVersion: version}
+			result, err := apps.UpdateCLI(ctx, provider, opts, false, nil)
+			if err != nil {
+				return providercliupgrade.PlanResult{Error: err.Error()}
+			}
+			return providercliupgrade.PlanResult{OK: true, InstalledPath: result.CLIPath}
+		},
 	})
 	cfg := resolveUpgradeSchedulerConfig(ports.UpgradeConfig)
 	return providercliupgrade.NewScheduler(providercliupgrade.SchedulerOptions{

@@ -17,10 +17,11 @@ var (
 
 // PlanResult 表示执行安装或回滚计划的输出。
 type PlanResult struct {
-	OK     bool
-	Error  string
-	Stdout string
-	Stderr string
+	InstalledPath string
+	OK            bool
+	Error         string
+	Stdout        string
+	Stderr        string
 }
 
 // InstallFailure 表示归类后的安装失败结果及是否计入熔断计数。

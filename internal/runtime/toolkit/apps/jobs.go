@@ -12,7 +12,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
-	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
@@ -284,6 +284,7 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 		}
 	}
 	opts := PinInstallSource(m.effectiveOpts(input), target.Provider, target.Kind)
+	opts = adoptExistingInstall(target.Provider, target.Kind, target.Action, opts)
 	var installedPath string
 	var installedRecord *DesktopRecord
 	if target.Action != "install" {
@@ -296,9 +297,15 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 	rawPlans := ResolveLifecyclePlans(target.Provider, target.Kind, target.Action, opts, installedPath, installedRecord)
 	_, hostExecutor := opts.Executor.(hostexec.Executor)
 	_, hostPointer := opts.Executor.(*hostexec.Executor)
+	var prepareManager bool
+	var message string
 	if (opts.Executor == nil || hostExecutor || hostPointer) && len(rawPlans) > 0 && !planManagerAvailable(opts, rawPlans[0]) {
-		return PlanResponse{OK: false, InstallMethod: opts.InstallMethod, InstallPath: opts.InstallSourcePath,
-			Error: "install_manager_unavailable", Message: "所选安装器 " + opts.InstallMethod + " 当前不可用，请先安装或启用该安装器。"}
+		prepareManager = canPrepareSourceManager(opts, rawPlans[0])
+		if !prepareManager {
+			return PlanResponse{OK: false, InstallMethod: opts.InstallMethod, InstallPath: opts.InstallSourcePath,
+				Error: "install_manager_unavailable", Message: sourceManagerPrerequisite(rawPlans[0])}
+		}
+		message = "执行时会准备 " + methodLabel(opts.InstallMethod) + "，然后使用该工具完成操作。"
 	}
 	plans := make([]LifecyclePlan, 0, len(rawPlans))
 	for _, item := range rawPlans {
@@ -314,17 +321,19 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 		})
 	}
 	return PlanResponse{
-		OK:            true,
-		AppID:         target.AppID,
-		Provider:      target.Provider,
-		Kind:          target.Kind,
-		Action:        target.Action,
-		Key:           target.Key,
-		Label:         target.Provider + " " + lifecycleActionLabel(target.Action),
-		Plans:         plans,
-		Proxy:         proxySelector,
-		InstallMethod: opts.InstallMethod,
-		InstallPath:   opts.InstallSourcePath,
+		OK:             true,
+		AppID:          target.AppID,
+		Provider:       target.Provider,
+		Kind:           target.Kind,
+		Action:         target.Action,
+		Key:            target.Key,
+		Label:          target.Provider + " " + lifecycleActionLabel(target.Action),
+		Plans:          plans,
+		PrepareManager: prepareManager,
+		Message:        message,
+		Proxy:          proxySelector,
+		InstallMethod:  opts.InstallMethod,
+		InstallPath:    opts.InstallSourcePath,
 	}
 }
 
@@ -569,7 +578,7 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 			return
 		}
 		defer release()
-		opts = locked
+		opts = adoptExistingInstall(target.Provider, target.Kind, target.Action, locked)
 		if target.Action != "install" && opts.InstallSourcePath == "" {
 			finalErr = "所选来源未检测到已安装程序"
 			return
@@ -587,19 +596,6 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 		}
 	}
 
-	if opts.InstallMethod == "aih-npm" && target.Provider == "codex" && target.Kind == "cli" && target.Action == "uninstall" {
-		if _, receipt, err := codexruntime.Current(ResolveHostHome(opts)); receipt != nil || err != nil {
-			attempt, result, ok := executeCodexRuntimeUninstall(opts)
-			m.appendAttempt(jobID, attempt, 85, attempt.Label)
-			succeeded, finalResult, finalErr = ok, result, attempt.Error
-			if ok {
-				if err := clearInstalledSource(target.Provider, target.Kind, opts.InstallMethod, opts); err != nil {
-					succeeded, finalErr = false, err.Error()
-				}
-			}
-			return
-		}
-	}
 	if target.Kind == "cli" && target.Action != "uninstall" && spec != nil && spec.CLI != nil && usesNodeForInstall(opts.InstallMethod) {
 		if gateAttempt, gateErr := m.checkCLIMinNodeVersion(ctx, spec.CLI, opts); gateAttempt != nil {
 			m.appendAttempt(jobID, *gateAttempt, 0, gateAttempt.Label)
@@ -813,8 +809,21 @@ func (m *JobManager) noteJobProxy(jobID string, name string, identity string) {
 }
 
 func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarget, plan LifecyclePlan, opts Options) (AttemptView, *JobResultView, bool) {
-	if opts.InstallMethod == "aih-npm" && target.Provider == "codex" && target.Kind == "cli" && target.Action != "uninstall" {
-		return executeCodexRuntimePlan(ctx, target, plan, opts)
+	var releaseManager func()
+	var prepareErr error
+	opts, releaseManager, prepareErr = prepareSourceManager(ctx, plan, opts)
+	if prepareErr != nil {
+		return AttemptView{ID: plan.ID, Label: plan.Label, Error: prepareErr.Error()}, nil, false
+	}
+	defer releaseManager()
+	if opts.InstallMethod == "npm" && target.Provider == "codex" && target.Kind == "cli" && target.Action == "uninstall" && legacyCodexSelection(opts.InstallSourcePath, opts) {
+		attempt := AttemptView{ID: plan.ID, Label: plan.Label}
+		if err := retireLegacyCodex(opts); err != nil {
+			attempt.Error = err.Error()
+			return attempt, nil, false
+		}
+		attempt.OK = true
+		return attempt, &JobResultView{Installed: false}, true
 	}
 	timeout := plan.Timeout
 	if timeout <= 0 {
@@ -838,6 +847,9 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 		}
 	}
 	if err := scopeSourceManager(ctx, target, &plan, opts); err != nil {
+		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
+	}
+	if err := preserveSharedCodexBin(ctx, target, &plan, opts); err != nil {
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
 	res := runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
@@ -866,7 +878,13 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 			opts.InstalledPath = marker
 		}
 	}
-	path, err := m.verifySourceMutation(ctx, target, opts, beforeSources)
+	var path string
+	var err error
+	if target.Kind == "cli" && target.Provider == "codex" && opts.InstallMethod == "npm" && target.Action != "uninstall" {
+		path, err = verifyCodexNPM(ctx, plan, opts)
+	} else {
+		path, err = m.verifySourceMutation(ctx, target, opts, beforeSources)
+	}
 	if err != nil {
 		attempt.OK, attempt.Error = false, err.Error()
 		return attempt, nil, false

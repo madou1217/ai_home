@@ -3,6 +3,7 @@ package apps
 import (
 	"bufio"
 	"encoding/json"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"io"
 	"os"
 	"path/filepath"
@@ -195,19 +196,17 @@ func (s *appInstallScan) nodeInstallDirs(pathDirs []string) []nodeInstallDir {
 		for _, pattern := range []string{"*/node_modules", "v11/*/node_modules"} {
 			matches, _ := filepath.Glob(filepath.Join(g, pattern))
 			if strings.HasPrefix(pattern, "v11/") {
-				// pnpm 11 points its stable group hash at a suffixed generation.
-				// Record the stable entry before deduplicating its concrete payload.
-				var aliases, physical []string
+				// Only the stable group link denotes a committed pnpm 11 global.
+				// A detached generation can remain after interruption or update.
+				var aliases []string
 				for _, m := range matches {
 					group := filepath.Dir(m)
 					info, _ := os.Lstat(group)
-					if info != nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+					if info != nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 && insideAppRoot(filepath.Join(g, "v11"), group) {
 						aliases = append(aliases, m)
-					} else {
-						physical = append(physical, m)
 					}
 				}
-				matches = append(aliases, physical...)
+				matches = aliases
 			}
 			for _, m := range matches {
 				if strings.HasPrefix(filepath.Base(filepath.Dir(m)), ".") {
@@ -253,7 +252,7 @@ func (s *appInstallScan) rememberNodeShims(dir, name, entry string) {
 	if s.platform == platformWindows {
 		exts = []string{".cmd", ".ps1", ".bat"}
 	}
-	actual, err := filepath.EvalSymlinks(entry)
+	actual, err := installpath.Resolve(entry)
 	if err != nil {
 		return
 	}

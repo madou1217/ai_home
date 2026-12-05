@@ -12,7 +12,6 @@ import (
 
 	"github.com/madou1217/ai_home/core/providers"
 	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
-	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
@@ -77,25 +76,27 @@ type RealDepsOptions struct {
 	ReleaseCache          *ReleaseTimeCache
 	ResolveCommand        func(binaryName string) string
 	ReinstallCodexCLIHook func(ctx context.Context) error
+	InstallPackageVersion func(ctx context.Context, provider, method, sourcePath, version string) PlanResult
 	Log                   func(entry map[string]any)
 }
 
 // RealDeps 将升级状态机接到真实文件系统、PATH、npm 与 codex 沙箱强判据上。
 type RealDeps struct {
-	aiHomeDir      string
-	hostHomeDir    string
-	catalog        *providers.Catalog
-	goos           string
-	baseEnv        map[string]string
-	nodeExec       string
-	psExec         string
-	overrideNpm    string
-	probeTimeout   time.Duration
-	verifyTimeout  time.Duration
-	releaseCache   *ReleaseTimeCache
-	resolveCommand func(binaryName string) string
-	reinstallHook  func(ctx context.Context) error
-	logFn          func(entry map[string]any)
+	aiHomeDir             string
+	hostHomeDir           string
+	catalog               *providers.Catalog
+	goos                  string
+	baseEnv               map[string]string
+	nodeExec              string
+	psExec                string
+	overrideNpm           string
+	probeTimeout          time.Duration
+	verifyTimeout         time.Duration
+	releaseCache          *ReleaseTimeCache
+	resolveCommand        func(binaryName string) string
+	reinstallHook         func(ctx context.Context) error
+	installPackageVersion func(ctx context.Context, provider, method, sourcePath, version string) PlanResult
+	logFn                 func(entry map[string]any)
 
 	rootsMu     sync.Mutex
 	cachedRoots *InstallRoots
@@ -115,21 +116,22 @@ func NewRealDeps(opts RealDepsOptions) *RealDeps {
 		cache = NewReleaseTimeCache(DefaultReleaseCacheMaxAge, time.Now)
 	}
 	d := &RealDeps{
-		aiHomeDir:      strings.TrimSpace(opts.AIHomeDir),
-		hostHomeDir:    strings.TrimSpace(opts.HostHomeDir),
-		catalog:        opts.Catalog,
-		goos:           goos,
-		baseEnv:        opts.BaseEnv,
-		nodeExec:       strings.TrimSpace(opts.NodeExecutable),
-		psExec:         strings.TrimSpace(opts.PowerShellExecutable),
-		overrideNpm:    strings.TrimSpace(opts.OverrideNpmGlobalRoot),
-		probeTimeout:   opts.VersionProbeTimeout,
-		verifyTimeout:  opts.CodexVerifyTimeout,
-		releaseCache:   cache,
-		resolveCommand: opts.ResolveCommand,
-		reinstallHook:  opts.ReinstallCodexCLIHook,
-		logFn:          opts.Log,
-		channelMemo:    make(map[string]string),
+		aiHomeDir:             strings.TrimSpace(opts.AIHomeDir),
+		hostHomeDir:           strings.TrimSpace(opts.HostHomeDir),
+		catalog:               opts.Catalog,
+		goos:                  goos,
+		baseEnv:               opts.BaseEnv,
+		nodeExec:              strings.TrimSpace(opts.NodeExecutable),
+		psExec:                strings.TrimSpace(opts.PowerShellExecutable),
+		overrideNpm:           strings.TrimSpace(opts.OverrideNpmGlobalRoot),
+		probeTimeout:          opts.VersionProbeTimeout,
+		verifyTimeout:         opts.CodexVerifyTimeout,
+		releaseCache:          cache,
+		resolveCommand:        opts.ResolveCommand,
+		reinstallHook:         opts.ReinstallCodexCLIHook,
+		installPackageVersion: opts.InstallPackageVersion,
+		logFn:                 opts.Log,
+		channelMemo:           make(map[string]string),
 	}
 	if d.reinstallHook == nil && d.aiHomeDir != "" {
 		svc := codexhooks.NewCLIHookService(codexhooks.CLIHookOptions{
@@ -295,6 +297,13 @@ func (d *RealDeps) CheckQuiescence(_ context.Context, provider string) (Quiescen
 }
 
 func (d *RealDeps) RunPlans(ctx context.Context, plans []InstallPlan, provider string, version string, phase string) PlanResult {
+	if len(plans) == 1 {
+		method := packageManagerMethod(plans[0].sourceChannel)
+		if method != "" && d.installPackageVersion != nil {
+			// The lifecycle acquires the app lock and checks this exact selection again.
+			return d.installPackageVersion(ctx, provider, method, plans[0].sourcePath, version)
+		}
+	}
 	release, err := installsource.Acquire(d.hostHomeDir, provider, "cli")
 	if err != nil {
 		return PlanResult{Error: err.Error()}
@@ -310,18 +319,14 @@ func (d *RealDeps) RunPlans(ctx context.Context, plans []InstallPlan, provider s
 			return PlanResult{Error: "toolkit_install_source_changed"}
 		}
 		if selected != nil {
-			matches := selected.Method == "aih-npm" && current.Channel == ChannelAIHManaged ||
-				selected.Method == "npm" && current.Channel == ChannelNpmGlobal ||
+			matches := selected.Method == "npm" && current.Channel == ChannelNpmGlobal ||
 				selected.Method == "official" && (current.Channel == ChannelStandaloneRelease || current.Channel == ChannelVendorSelfUpdate)
 			if !matches || plan.sourceChannel == "" {
 				return PlanResult{Error: "selected_install_source_not_pinnable"}
 			}
 		}
-		if plan.Command == "aih-managed-codex" {
-			if provider != "codex" || current.Channel != ChannelAIHManaged {
-				return PlanResult{Error: "toolkit_install_source_changed"}
-			}
-			return d.runCodexRuntime(ctx, version, phase)
+		if plan.Command == "" {
+			return PlanResult{Error: "package_manager_executor_missing"}
 		}
 	}
 	return ExecuteInstallPlans(ctx, plans, d.goos, d.baseEnv)
@@ -329,12 +334,30 @@ func (d *RealDeps) RunPlans(ctx context.Context, plans []InstallPlan, provider s
 
 func (d *RealDeps) inspectChannel(ctx context.Context, provider string) ChannelDetection {
 	resolvedPath := d.resolveCLIPath(provider)
-	if provider == "codex" && resolvedPath != "" {
-		managed, _, err := codexruntime.Current(d.hostHomeDir)
-		if err == nil && managed == resolvedPath {
-			return ChannelDetection{Channel: ChannelAIHManaged, ResolvedPath: resolvedPath, OwnerPath: resolvedPath,
-				PackageName: ProviderPackageName(d.catalog, provider), InstallDir: codexruntime.Root(d.hostHomeDir),
-				Pinnable: true, RollbackReusesLocalRelease: true, Evidence: []string{"verified_aih_managed_selection"}}
+	if resolvedPath != "" {
+		choice, err := installsource.Read(d.hostHomeDir, provider, "cli")
+		if err != nil {
+			return ChannelDetection{Channel: ChannelUnknown}
+		}
+		channel, entry := "", resolvedPath
+		if choice != nil {
+			channel = choice.Method
+			if channel == "npm" {
+				channel = ChannelNpmGlobal
+			}
+			entry, err = choice.ExistingPath()
+			if err != nil {
+				return ChannelDetection{Channel: ChannelUnknown}
+			}
+		} else if provider == "codex" {
+			if legacyCodexNPM(d.hostHomeDir, resolvedPath) {
+				channel = ChannelNpmGlobal
+			}
+		}
+		if packageManagerMethod(channel) != "" {
+			return ChannelDetection{Channel: channel, ResolvedPath: entry, OwnerPath: resolvedPath,
+				PackageName: ProviderPackageName(d.catalog, provider), InstallDir: filepath.Dir(entry),
+				Pinnable: true, Evidence: []string{"verified_package_manager_selection"}}
 		}
 	}
 	roots := d.getRoots(ctx)

@@ -68,11 +68,13 @@ func buildPinnedPlans(input PlanBuildInput) ([]InstallPlan, string) {
 
 	channel := strings.TrimSpace(input.Channel)
 	switch channel {
-	case ChannelAIHManaged:
-		// Executed by RealDeps through the shared managed runtime transaction,
-		// never by an unscoped global npm command.
-		return []InstallPlan{{ID: "codex_managed_pin_" + version, Label: "准备 Codex " + version,
-			Command: "aih-managed-codex", Args: []string{version}, Timeout: defaultNpmInstallTimeout}}, ""
+	case ChannelPNPM, ChannelYarn, ChannelBun:
+		if input.PackageName == "" {
+			return nil, "missing_package_name"
+		}
+		// RealDeps executes the Toolkit's verified, prefix-scoped lifecycle plan.
+		// Leave Command empty so a generic shell executor cannot run an unscoped install.
+		return []InstallPlan{{ID: channel + "_pin_" + version, Label: input.PackageName + " " + version}}, ""
 	case ChannelStandaloneRelease:
 		plan, ok := buildStandalonePinnedPlan(version, goos, input.InstallDir, input.BaseEnv)
 		if !ok {

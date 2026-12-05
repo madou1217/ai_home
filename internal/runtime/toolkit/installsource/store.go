@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/distributionupdate/platform"
 )
 
@@ -24,10 +26,11 @@ type Instance struct {
 }
 
 type Choice struct {
-	Instances []Instance `json:"instances,omitempty"`
-	Method    string     `json:"method"`
-	Path      string     `json:"path,omitempty"`
-	Resolved  string     `json:"resolved,omitempty"`
+	RetireLegacyCodex bool       `json:"retireLegacyCodex,omitempty"`
+	Instances         []Instance `json:"instances,omitempty"`
+	Method            string     `json:"method"`
+	Path              string     `json:"path,omitempty"`
+	Resolved          string     `json:"resolved,omitempty"`
 }
 
 var ErrBusy = errors.New("安装来源正在使用，请等当前操作结束")
@@ -64,7 +67,15 @@ func (c Choice) ExistingPath() (string, error) {
 	if c.Path == "" {
 		return "", fmt.Errorf("安装来源 %s 尚未选定已安装实例", c.Method)
 	}
-	real, err := filepath.EvalSymlinks(c.Path)
+	if c.Method == "official" {
+		if payload, recognized := codexruntime.ResolveStandaloneSelection(c.Path, c.Resolved); recognized {
+			if payload == "" {
+				return "", fmt.Errorf("所选 Codex 官方入口失效，请重新扫描并选择")
+			}
+			return c.Path, nil
+		}
+	}
+	real, err := installpath.Resolve(c.Path)
 	if err != nil {
 		return "", err
 	}
@@ -95,7 +106,38 @@ func Read(home, provider, kind string) (*Choice, error) {
 	if len(data) > 131072 || json.Unmarshal(data, &choice) != nil || !validChoice(choice) {
 		return nil, fmt.Errorf("%s 的安装来源记录无效，请重新选择安装来源", provider)
 	}
+	if provider == "codex" && kind == "cli" {
+		// Earlier records treated the private npm staging prefix as a different
+		// distributor. Resolve its verified receipt without changing the filesystem.
+		if choice.Method == "aih-npm" {
+			current, _, readErr := codexruntime.Current(home)
+			if readErr != nil {
+				return nil, readErr
+			}
+			choice.Method, choice.Path, choice.Resolved = "npm", current, current
+		}
+		if CodexBackupPath(choice.Path) || CodexBackupPath(choice.Resolved) {
+			choice.Path, choice.Resolved = "", ""
+		}
+		kept := choice.Instances[:0]
+		for _, item := range choice.Instances {
+			if item.Method == "aih-npm" {
+				item.Method = "npm"
+			}
+			if !CodexBackupPath(item.Path) && !CodexBackupPath(item.Resolved) {
+				kept = append(kept, item)
+			}
+		}
+		choice.Instances = kept
+	}
 	return &choice, nil
+}
+
+// CodexBackupPath identifies files reserved by the AIH compatibility hook.
+// A backup can be used to repair its original entry, never as a Toolkit source.
+func CodexBackupPath(path string) bool {
+	name := strings.ToLower(filepath.Base(path))
+	return strings.HasSuffix(name, ".aih-original") || strings.Contains(name, ".aih-original.")
 }
 
 // Acquire serializes selection changes and lifecycle mutations across the UI
@@ -124,6 +166,9 @@ func Acquire(home, provider, kind string) (func(), error) {
 
 // Write must be called under Acquire. Each app has its own atomic record.
 func Write(home, provider, kind string, choice Choice) error {
+	if provider == "codex" && kind == "cli" && (choice.Method == "aih-npm" || CodexBackupPath(choice.Path) || CodexBackupPath(choice.Resolved)) {
+		return errors.New("Codex 安装来源必须使用发行方式和正式入口")
+	}
 	if !validChoice(choice) {
 		return errors.New("invalid toolkit install source")
 	}
@@ -132,9 +177,22 @@ func Write(home, provider, kind string, choice Choice) error {
 		return err
 	}
 	if choice.Path != "" {
-		choice.Resolved, err = filepath.EvalSymlinks(choice.Path)
+		choice.Resolved, err = installpath.Resolve(choice.Path)
 		if err != nil {
 			return err
+		}
+		if provider == "codex" && kind == "cli" {
+			if CodexBackupPath(choice.Resolved) {
+				return errors.New("Codex 备份不能作为安装入口")
+			}
+			if choice.Method == "official" {
+				if payload, recognized := codexruntime.ResolveStandaloneSelection(choice.Path, ""); recognized {
+					if payload == "" {
+						return errors.New("Codex 官方入口未通过本机发布清单校验")
+					}
+					choice.Resolved = payload
+				}
+			}
 		}
 	}
 	data, err := json.Marshal(choice)

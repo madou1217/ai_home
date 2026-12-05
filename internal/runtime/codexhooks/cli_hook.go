@@ -13,6 +13,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
 const (
@@ -643,18 +644,21 @@ func (svc *CLIHookService) ResolvePaths(opts CLIHookEnsureOptions) CLIHookPaths 
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
 
+	if choice, err := installsource.Read(svc.hostHomeDir, "codex", "cli"); err != nil {
+		return CLIHookPaths{Reason: "selected_install_source_invalid"}
+	} else if choice != nil {
+		entry, err := choice.ExistingPath()
+		if err != nil || !svc.isCleanExecutableSnapshot(entry, make(map[string]struct{})) {
+			return CLIHookPaths{Reason: "selected_install_source_unavailable"}
+		}
+		return svc.externalCLIPaths(entry)
+	}
 	// Managed generations stay immutable; a separate launcher carries the
 	// compatibility hook. Never snapshot/overwrite the selected native payload.
-	if managed, receipt, err := codexruntime.Current(svc.hostHomeDir); err == nil && receipt != nil && receipt.Disabled {
+	if managed, receipt, err := codexruntime.Current(svc.hostHomeDir); err == nil && receipt != nil && receipt.Disabled && !receipt.Retired {
 		return CLIHookPaths{Reason: "managed_runtime_disabled"}
 	} else if err == nil && managed != "" {
-		name := "codex"
-		if svc.platform == "windows" {
-			name = "codex.cmd"
-		}
-		launcher := filepath.Join(codexruntime.Root(svc.hostHomeDir), "bin", name)
-		return CLIHookPaths{TargetBinaryPath: launcher, ResolvedTargetBinaryPath: launcher,
-			UpstreamBinaryPath: managed, Reason: "managed_external_launcher"}
+		return svc.externalCLIPaths(managed)
 	} else if err != nil {
 		return CLIHookPaths{Reason: "managed_runtime_invalid"}
 	}
@@ -696,7 +700,42 @@ func (svc *CLIHookService) ResolvePaths(opts CLIHookEnsureOptions) CLIHookPaths 
 			}
 		}
 	}
+	if distributionCLIPath(targetBinaryPath) {
+		if !svc.isCleanExecutableSnapshot(targetBinaryPath, make(map[string]struct{})) {
+			return CLIHookPaths{Reason: "distribution_entry_repair_required"}
+		}
+		return svc.externalCLIPaths(targetBinaryPath)
+	}
 	return svc.resolveTargetPaths(targetBinaryPath)
+}
+
+// Keep launch integration outside package-manager and vendor directories.
+func (svc *CLIHookService) externalCLIPaths(upstream string) CLIHookPaths {
+	real := resolveRealPathSafe(upstream)
+	if strings.HasSuffix(strings.ToLower(filepath.ToSlash(real)), "/node_modules/@openai/codex/bin/codex.js") {
+		native, err := codexruntime.NativeFromPackageDir(filepath.Dir(filepath.Dir(real)))
+		if err != nil {
+			return CLIHookPaths{Reason: "distribution_entry_repair_required"}
+		}
+		upstream = native
+	}
+	name := "codex"
+	if svc.platform == "windows" {
+		name = "codex.cmd"
+	}
+	launcher := filepath.Join(codexruntime.Root(svc.hostHomeDir), "bin", name)
+	return CLIHookPaths{TargetBinaryPath: launcher, ResolvedTargetBinaryPath: launcher,
+		UpstreamBinaryPath: upstream, Reason: "managed_external_launcher"}
+}
+
+func distributionCLIPath(path string) bool {
+	real := strings.ToLower(filepath.ToSlash(resolveRealPathSafe(path)))
+	for _, directory := range []string{"/packages/standalone/", "/node_modules/@openai/codex/", "/node_modules/@openai/codex-", "/chocolatey/lib/codex/", "/cellar/codex/", "/caskroom/codex/", "/scoop/apps/codex/", "/winget/packages/openai.codex_"} {
+		if strings.Contains(real, directory) {
+			return true
+		}
+	}
+	return false
 }
 
 func (svc *CLIHookService) collectManagedAliasCandidates(canonicalTargetPath string) []string {
@@ -710,7 +749,7 @@ func (svc *CLIHookService) collectManagedAliasCandidates(canonicalTargetPath str
 	for _, dir := range svc.effectivePathEntries() {
 		for _, name := range names {
 			cand := filepath.Join(dir, name)
-			if cand == "" || isSameResolvedFile(cand, canonicalTargetPath) {
+			if cand == "" || isSameResolvedFile(cand, canonicalTargetPath) || distributionCLIPath(cand) {
 				continue
 			}
 			if svc.isTemporaryPath(canonicalTargetPath) && !svc.isTemporaryPath(cand) {
@@ -1015,7 +1054,7 @@ func (svc *CLIHookService) ReadState() CLIHookState {
 func (svc *CLIHookService) Status() map[string]any {
 	paths := svc.ResolvePaths(CLIHookEnsureOptions{Background: true})
 	state := svc.ReadState()
-	healthy := paths.TargetBinaryPath != "" && paths.Reason == "" && svc.isTargetHealthy(paths)
+	healthy := paths.TargetBinaryPath != "" && (paths.Reason == "" || paths.Reason == "managed_external_launcher") && svc.isTargetHealthy(paths)
 	return map[string]any{
 		"supported":     true,
 		"paths":         paths,

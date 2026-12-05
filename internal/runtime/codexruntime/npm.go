@@ -17,6 +17,11 @@ const npmPrereleaseID = "(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 var npmExactVersion = regexp.MustCompile("^" + npmNumber + `\.` + npmNumber + `\.` + npmNumber +
 	"(-" + npmPrereleaseID + `(\.` + npmPrereleaseID + ")*)?" + `(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
+// IsExactNPMVersion accepts registry SemVer versions, excluding tags and ranges.
+func IsExactNPMVersion(version string) bool {
+	return len(version) <= 256 && npmExactVersion.MatchString(version)
+}
+
 type npmManifest struct {
 	Name                 string            `json:"name"`
 	Version              string            `json:"version"`
@@ -62,7 +67,7 @@ func NativeFromPrefix(prefix string) (string, error) {
 	platformVersion := wrapper.Version + "-" + host
 	alias := "npm:@openai/codex@" + platformVersion
 	declared, hasDeclaration := wrapper.OptionalDependencies[platformName]
-	pinned := len(wrapper.Version) <= 256 && npmExactVersion.MatchString(wrapper.Version) && declared == alias
+	pinned := IsExactNPMVersion(wrapper.Version) && declared == alias
 	// Legacy wrappers only own their bundled payload. A hoisted dependency
 	// from an unrelated wrapper must not override it.
 	if hasDeclaration {

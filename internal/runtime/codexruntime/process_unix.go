@@ -21,6 +21,13 @@ func generationInUse(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	needle := filepath.Clean(path) + string(filepath.Separator)
-	return strings.Contains(string(output), needle), nil
+	actual, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false, err
+	}
+	needle := actual + string(filepath.Separator)
+	if strings.Contains(string(output), needle) {
+		return true, nil
+	}
+	return generationReferencedByKernel(actual)
 }

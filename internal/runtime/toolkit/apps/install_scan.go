@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,7 @@ func ScanAppInstallations(ctx context.Context, provider, kind string, opts Optio
 			if item.Method != "manual" && item.Method != "msi" && item.Method != "msix" {
 				continue
 			}
-			actual, err := filepath.EvalSymlinks(item.Path)
+			actual, err := installpath.Resolve(item.Path)
 			if err != nil {
 				continue
 			}
@@ -126,7 +127,12 @@ func (s *appInstallScan) add(method, location, version string) *AppInstallation 
 	if !isBundle && !isExecutableFile(s.platform, location) {
 		return nil
 	}
-	if s.provider == "codex" && s.kind == "cli" && method != "aih-npm" {
+	if s.provider == "codex" && s.kind == "cli" {
+		// Wrappers and the backup they kept are AIH implementation files. A
+		// package manager must have its own public, working entry to count.
+		if codexInternalEntry(location) {
+			return nil
+		}
 		// Reject broken wrapper aliases and use the same upstream/Windows-native
 		// resolution as launch, without consulting the persisted default source.
 		verified, err := providercli.ResolveCodexBinaryWithOptions(providercli.CodexBinaryOptions{
@@ -135,11 +141,15 @@ func (s *appInstallScan) add(method, location, version string) *AppInstallation 
 			LookupEnv:         func(key string) (string, bool) { return location, key == "AIH_CODEX_BINARY" },
 			LookPath:          func(p string) (string, error) { return p, nil },
 		})
-		if err != nil {
+		if err != nil || codexInternalEntry(verified) {
 			return nil
 		}
 		if !sameInstallationPath(verified, location) {
-			location = verified
+			if s.platform == platformWindows || !providercli.IsNodeScriptEntry(location) {
+				location = verified
+			} else {
+				s.nodeAliases[filepath.Clean(verified)] = location
+			}
 		}
 	}
 	for i := range s.items {
@@ -179,7 +189,7 @@ func (s *appInstallScan) scanCLI(def providers.Definition) string {
 	legacy := resolveLegacyProviderCLIPath(s.provider, s.opts)
 	if s.provider == "codex" {
 		if current, rec, err := codexruntime.Current(s.home); err == nil && current != "" && rec != nil {
-			s.add("aih-npm", current, rec.Current.Version)
+			s.add("npm", current, rec.Current.Version)
 		}
 	}
 	dirs = append(dirs, filepath.SplitList(envLookup(s.env, "PATH", "Path"))...)
@@ -195,12 +205,10 @@ func (s *appInstallScan) scanCLI(def providers.Definition) string {
 	}
 	switch s.provider {
 	case "codex":
-		vendorRoots = append(vendorRoots, filepath.Join(s.home, ".codex", "packages", "standalone"))
-		dirs = append(dirs, filepath.Join(s.home, ".codex", "packages", "standalone", "current", "bin"))
-		if s.platform == platformWindows {
-			base := s.localAppData()
-			vendorRoots = append(vendorRoots, filepath.Join(base, "codex", "packages", "standalone"), filepath.Join(base, "Programs", "OpenAI", "Codex"))
-			dirs = append(dirs, filepath.Join(base, "codex", "packages", "standalone", "current", "bin"), filepath.Join(base, "Programs", "OpenAI", "Codex", "bin"))
+		for _, root := range codexStandaloneRoots(s.opts) {
+			if inst, _ := inspectCodexStandalone(root, s.opts); inst != nil {
+				s.add(inst.Method, inst.Path, inst.Version)
+			}
 		}
 	case "claude":
 		vendorRoots = append(vendorRoots, filepath.Join(s.home, ".local", "share", "claude", "versions"))
@@ -221,11 +229,11 @@ func insideAppRoot(root, path string) bool {
 	if root == "" || path == "" {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(root)
+	root, err := installpath.Resolve(root)
 	if err != nil {
 		return false
 	}
-	path, err = filepath.EvalSymlinks(path)
+	path, err = installpath.Resolve(path)
 	if err != nil {
 		return false
 	}
@@ -239,6 +247,27 @@ func (s *appInstallScan) addPathCandidate(path string, vendorRoots []string) {
 	}
 	if !filepath.IsAbs(path) {
 		return
+	}
+	if s.provider == "codex" {
+		// Only the active manifest can identify a standalone release; PATH
+		// aliases, historical releases and private npm generations cannot.
+		if codexInternalEntry(path) || insideAppRoot(codexruntime.Root(s.home), path) {
+			return
+		}
+		for _, root := range codexStandaloneRoots(s.opts) {
+			if insideAppRoot(root, path) {
+				return
+			}
+		}
+		if s.platform == platformWindows && insideAppRoot(filepath.Join(s.localAppData(), "Programs", "OpenAI", "Codex"), path) {
+			return
+		}
+		// The managed Node package has already been checked above, including
+		// its bin declaration and platform-specific payload. A loose script
+		// with that filename cannot establish a second manual installation.
+		if !codexruntime.NativeExecutable(path) {
+			return
+		}
 	}
 	method := "manual"
 	for _, root := range vendorRoots {

@@ -363,7 +363,7 @@ func buildCLIResiduePart(
 	}
 
 	if provider == "codex" {
-		addRootCandidate(codexInstallPrefix(winOpts))
+		addRootCandidate(legacyCodexInstallPrefix(winOpts))
 	}
 	if hasDef && def.CLI != nil && def.CLI.InstallRoot != nil && len(*def.CLI.InstallRoot) > 0 && home != "" {
 		parts := append([]string{home}, (*def.CLI.InstallRoot)...)

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
@@ -15,11 +17,18 @@ import (
 )
 
 type AppInstallMethodView struct {
-	ID          string            `json:"id"`
-	Label       string            `json:"label"`
-	Available   bool              `json:"available"`
-	Installable bool              `json:"installable"`
-	Instances   []AppInstallation `json:"instances"`
+	ID                string            `json:"id"`
+	Label             string            `json:"label"`
+	Package           string            `json:"package,omitempty"`
+	AvailableVersion  string            `json:"availableVersion,omitempty"`
+	PrepareManager    bool              `json:"prepareManager,omitempty"`
+	Prerequisite      string            `json:"prerequisite,omitempty"`
+	PrerequisiteURL   string            `json:"prerequisiteURL,omitempty"`
+	InstallationIssue string            `json:"installationIssue,omitempty"`
+	DuplicateCount    int               `json:"duplicateCount,omitempty"`
+	Available         bool              `json:"available"`
+	Installable       bool              `json:"installable"`
+	Instances         []AppInstallation `json:"instances"`
 }
 
 type AppInstallSourceView struct {
@@ -29,7 +38,7 @@ type AppInstallSourceView struct {
 }
 
 var methodLabels = map[string]string{
-	"aih-npm": "npm（AIH 托管）", "npm": "npm（全局）", "pnpm": "pnpm", "yarn": "Yarn Classic", "bun": "Bun",
+	"npm": "npm", "pnpm": "pnpm", "yarn": "Yarn Classic", "bun": "Bun",
 	"brew": "Homebrew", "winget": "WinGet", "msstore": "Microsoft Store", "scoop": "Scoop", "choco": "Chocolatey",
 	"official": "官方安装器", "manual": "手动安装", "uv": "uv", "pip": "pip", "system": "系统包管理器",
 	"deb": "Debian 软件包", "rpm": "RPM 软件包", "tui-profile": "TUI 配置", "msi": "Windows Installer (MSI)",
@@ -74,19 +83,11 @@ func chosenAppPath(provider, kind string, opts Options) (string, bool) {
 	if c == nil {
 		return "", false
 	}
-	if c.Method == "aih-npm" && provider == "codex" {
-		p, _, _ := codexruntime.Current(ResolveHostHome(opts))
-		return p, true
-	}
 	p, _ := c.ExistingPath()
 	return p, true
 }
 
-func selectedPathForChoice(choice installsource.Choice, provider string, opts Options) string {
-	if choice.Method == "aih-npm" && provider == "codex" {
-		path, _, _ := codexruntime.Current(ResolveHostHome(opts))
-		return path
-	}
+func selectedPathForChoice(choice installsource.Choice) string {
 	path, _ := choice.ExistingPath()
 	return path
 }
@@ -109,8 +110,8 @@ func selectDefaultSource(provider, kind string, plans []LifecyclePlan, items []A
 	if provider == "codex" && kind == "cli" {
 		_, explicit := resolveEnvMap(opts)["AIH_CODEX_BINARY"]
 		if !explicit {
-			if _, receipt, err := codexruntime.Current(ResolveHostHome(opts)); err != nil || receipt != nil && receipt.Disabled {
-				return "aih-npm", ""
+			if _, receipt, err := codexruntime.Current(ResolveHostHome(opts)); err != nil || receipt != nil && receipt.Disabled && !receipt.Retired {
+				return "npm", ""
 			}
 		}
 	}
@@ -139,7 +140,7 @@ func selectedInstallSource(provider, kind string, opts Options) (string, string)
 		return "", ""
 	}
 	if choice != nil {
-		return choice.Method, selectedPathForChoice(*choice, provider, opts)
+		return choice.Method, selectedPathForChoice(*choice)
 	}
 	return selectDefaultSource(provider, kind, lifecycleInstallCatalog(provider, kind, opts), appSourceCandidates(context.Background(), provider, kind, opts), opts)
 }
@@ -155,11 +156,20 @@ func installedSourcePath(provider, kind, method string, opts Options) string {
 		}
 	}
 	for _, item := range items {
-		if item.Method == method && (method == "aih-npm" || pinned == "" || equalSourceEntry(item.Path, pinned, opts)) {
+		if item.Method == method && (pinned == "" || equalSourceEntry(item.Path, pinned, opts)) {
 			return item.Path
 		}
 	}
 	return ""
+}
+
+// External installation may appear after a method-only selection. An install
+// reuses that method's existing package rather than creating a second prefix.
+func adoptExistingInstall(provider, kind, action string, opts Options) Options {
+	if action == "install" && opts.InstallMethod != "" && opts.InstallSourcePath == "" {
+		opts.InstallSourcePath = installedSourcePath(provider, kind, opts.InstallMethod, opts)
+	}
+	return opts
 }
 
 // PinInstallSource freezes the choice for a job, including retries using a
@@ -199,6 +209,21 @@ func beginInstallSourceMutation(provider, kind string, opts Options) (Options, f
 	return fresh, release, nil
 }
 
+func recordSourceInstance(choice *installsource.Choice, method, path string, opts Options) error {
+	real, err := installpath.Resolve(path)
+	if err != nil {
+		return err
+	}
+	known := choice.Instances[:0]
+	for _, instance := range choice.Instances {
+		if instance.Method != method && !equalSourceEntry(instance.Path, path, opts) {
+			known = append(known, instance)
+		}
+	}
+	choice.Instances = append(known, installsource.Instance{Method: method, Path: path, Resolved: real})
+	return nil
+}
+
 func bindInstalledSource(provider, kind, method, path string, opts Options) error {
 	if method == "" || path == "" {
 		return errors.New("无法确认已安装的应用来源")
@@ -214,22 +239,22 @@ func bindInstalledSource(provider, kind, method, path string, opts Options) erro
 	choice.Method = method
 	choice.Path = path
 	choice.Resolved = ""
-	if method == "aih-npm" {
-		choice.Path = ""
-	} else {
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		known := choice.Instances[:0]
-		for _, instance := range choice.Instances {
-			if !equalSourceEntry(instance.Path, path, opts) {
-				known = append(known, instance)
-			}
-		}
-		choice.Instances = append(known, installsource.Instance{Method: method, Path: path, Resolved: real})
+	if err := recordSourceInstance(choice, method, path, opts); err != nil {
+		return err
 	}
-	return installsource.Write(home, provider, kind, *choice)
+	if provider == "codex" && kind == "cli" && method == "npm" && !legacyCodexSelection(path, opts) {
+		_, old, oldErr := codexruntime.Current(home)
+		choice.RetireLegacyCodex = choice.RetireLegacyCodex || old != nil || oldErr != nil
+	}
+	if err := installsource.Write(home, provider, kind, *choice); err != nil {
+		return err
+	}
+	if choice.RetireLegacyCodex {
+		// The new selection is durable. A busy generation or unavailable
+		// process inventory is retried by the runtime garbage collector.
+		_ = retireLegacyCodex(opts)
+	}
+	return nil
 }
 
 func clearInstalledSource(provider, kind, method string, opts Options) error {
@@ -240,6 +265,7 @@ func clearInstalledSource(provider, kind, method string, opts Options) error {
 	}
 	next := installsource.Choice{Method: method}
 	if c != nil {
+		next.RetireLegacyCodex = c.RetireLegacyCodex
 		for _, i := range c.Instances {
 			if !equalSourceEntry(i.Path, opts.InstallSourcePath, opts) {
 				next.Instances = append(next.Instances, i)
@@ -250,6 +276,9 @@ func clearInstalledSource(provider, kind, method string, opts Options) error {
 }
 
 func planManagerAvailable(opts Options, plan LifecyclePlan) bool {
+	if plan.ID == "codex_standalone_uninstall" {
+		return true
+	}
 	method := installMethodForPlan(plan)
 	key := method + ":" + plan.Command
 	if v, ok := opts.installManagers[key]; ok {
@@ -261,9 +290,14 @@ func planManagerAvailable(opts Options, plan LifecyclePlan) bool {
 	}
 	_, err := lookup(plan.Command)
 	available := err == nil
+	if available && method == "npm" && resolvePlatform(opts) != platformWindows {
+		// An npm shim cannot execute without its Node interpreter on PATH.
+		_, nodeErr := sourceManagerNode(opts)
+		available = nodeErr == nil
+	}
 	if resolvePlatform(opts) == platformWindows {
 		switch method {
-		case "npm", "aih-npm":
+		case "npm":
 			_, _, err = windowsCodexNPMCommand([]string{"--version"}, opts)
 			available = err == nil
 		case "pnpm", "yarn":
@@ -277,11 +311,12 @@ func planManagerAvailable(opts Options, plan LifecyclePlan) bool {
 			available = err == nil
 		}
 	}
-	if available && method == "yarn" {
+	if available && (method == "yarn" || method == "pnpm") {
 		probe := plan
 		probe.Args = []string{"--version"}
-		res := runSourceManager(context.Background(), probe, opts, environment.ExecOptions{Timeout: 3 * time.Second, Env: opts.Env})
-		available = res.OK && strings.HasPrefix(strings.TrimSpace(res.Stdout), "1.")
+		env := mergePlanEnv(opts.Env, map[string]string{"COREPACK_ENABLE_NETWORK": "0", "COREPACK_ENABLE_AUTO_PIN": "0"})
+		res := runSourceManager(context.Background(), probe, opts, environment.ExecOptions{Timeout: 3 * time.Second, Env: env})
+		available = res.OK && (method != "yarn" || strings.HasPrefix(strings.TrimSpace(res.Stdout), "1."))
 	}
 	if opts.installManagers != nil {
 		opts.installManagers[key] = available
@@ -303,22 +338,6 @@ func getSourceView(ctx context.Context, t *InstallTarget, opts Options) (AppInst
 		}
 		return &view.Methods[i]
 	}
-	for _, p := range plans {
-		id := installMethodForPlan(p)
-		if id == "" {
-			continue
-		}
-		r := row(id)
-		r.Installable = true
-		r.Available = r.Available || planManagerAvailable(opts, p)
-	}
-	for _, item := range items {
-		r := row(item.Method)
-		r.Instances = append(r.Instances, item)
-		if !r.Installable {
-			r.Available = true
-		}
-	}
 	c, err := installsource.Read(ResolveHostHome(opts), t.Provider, t.Kind)
 	if err != nil {
 		return view, err
@@ -327,15 +346,79 @@ func getSourceView(ctx context.Context, t *InstallTarget, opts Options) (AppInst
 		view.SelectedMethod, view.SelectedPath = selectDefaultSource(t.Provider, t.Kind, plans, items, opts)
 	} else {
 		view.SelectedMethod = c.Method
-		row(c.Method)
-		want := selectedPathForChoice(*c, t.Provider, opts)
-		for _, item := range items {
-			if item.Method == c.Method && equalSourceEntry(item.Path, want, opts) {
-				view.SelectedPath = item.Path
-				break
+	}
+	want := view.SelectedPath
+	if c != nil {
+		want = selectedPathForChoice(*c)
+	}
+	view.SelectedPath = ""
+	packagePlans := make(map[string]LifecyclePlan, len(plans))
+	for _, plan := range plans {
+		id := installMethodForPlan(plan)
+		if id == "" {
+			continue
+		}
+		r := row(id)
+		if r.Installable {
+			continue
+		}
+		r.Installable = true
+		r.Available = planManagerAvailable(opts, plan)
+		packagePlans[id] = plan
+		if !r.Available {
+			r.PrepareManager = canPrepareSourceManager(opts, plan)
+			if !r.PrepareManager {
+				r.Prerequisite = sourceManagerPrerequisite(plan)
+				r.PrerequisiteURL = sourceManagerPrerequisiteURL(plan)
 			}
 		}
+		if t.Provider == "codex" && t.Kind == "cli" && id == "official" {
+			r.InstallationIssue = codexStandaloneIssue(opts)
+		}
 	}
+	preferred := make(map[string]installsource.Instance)
+	if c != nil {
+		for _, instance := range c.Instances {
+			preferred[instance.Method] = instance
+		}
+	}
+	for _, item := range items {
+		r := row(item.Method)
+		active := item.Method == view.SelectedMethod && sameInstallationPath(item.Path, want)
+		prior := preferred[item.Method]
+		previous := item.Method != view.SelectedMethod && prior.Path != "" && sameInstallationPath(item.Path, prior.Path) && sameInstallationPath(item.Path, prior.Resolved)
+		if active {
+			view.SelectedPath = item.Path
+		}
+		if len(r.Instances) == 0 {
+			r.Instances = append(r.Instances, item)
+		} else {
+			r.DuplicateCount++
+			if active || previous {
+				r.Instances[0] = item
+			}
+		}
+		if !r.Installable {
+			r.Available = true
+		}
+	}
+	if view.SelectedMethod != "" {
+		row(view.SelectedMethod)
+	}
+	// Slow repositories should not delay the other installation methods.
+	// Shared package URLs are coalesced by installMethodPackage.
+	factsCtx, cancelFacts := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelFacts()
+	var fetched sync.WaitGroup
+	for id, plan := range packagePlans {
+		method := &view.Methods[indices[id]]
+		fetched.Add(1)
+		go func() {
+			defer fetched.Done()
+			method.Package, method.AvailableVersion = installMethodPackage(factsCtx, t.Provider, t.Kind, plan, opts)
+		}()
+	}
+	fetched.Wait()
 	return view, nil
 }
 
@@ -392,15 +475,21 @@ func SetAppInstallSource(ctx context.Context, appID, method, path string, opts O
 	if readErr != nil && len(view.Methods) == 0 {
 		return view, readErr
 	}
-	for _, m := range view.Methods {
+	for index := range view.Methods {
+		m := &view.Methods[index]
 		if m.ID != method {
 			continue
 		}
 		var chosen string
-		for _, item := range m.Instances {
-			if path == "" || equalSourceEntry(item.Path, path, opts) {
-				chosen = item.Path
-				break
+		if path == "" && len(m.Instances) != 0 {
+			chosen = m.Instances[0].Path
+		} else if path != "" {
+			for _, item := range appSourceCandidates(ctx, t.Provider, t.Kind, opts) {
+				if item.Method == method && equalSourceEntry(item.Path, path, opts) {
+					chosen = item.Path
+					m.Instances = []AppInstallation{item}
+					break
+				}
 			}
 		}
 		if chosen == "" && (path != "" || !m.Installable) {
@@ -414,9 +503,12 @@ func SetAppInstallSource(ctx context.Context, appID, method, path string, opts O
 		choice := installsource.Choice{Method: method, Path: chosen}
 		if previous, err := installsource.Read(home, t.Provider, t.Kind); err == nil && previous != nil {
 			choice.Instances = previous.Instances
+			choice.RetireLegacyCodex = previous.RetireLegacyCodex
 		}
-		if method == "aih-npm" {
-			choice.Path = ""
+		if chosen != "" {
+			if err := recordSourceInstance(&choice, method, chosen, opts); err != nil {
+				return view, err
+			}
 		}
 		if err = installsource.Write(home, t.Provider, t.Kind, choice); err != nil {
 			return view, err

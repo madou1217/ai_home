@@ -67,13 +67,22 @@ func TestResolveTargetAndLifecyclePlans(t *testing.T) {
 	dshProfileBin := filepath.Join(aiHome, "run", "harness", "dsh-tui", "acct_1")
 	_ = writeFakeExecutable(t, dshProfileBin, "dsh", "#!/bin/sh\n")
 
-	jm := NewJobManager(NewManager(), Options{
+	toolDir := filepath.Join(tmp, "tools")
+	writeFakeExecutable(t, toolDir, "npm", "#!/bin/sh\n")
+	writeFakeExecutable(t, toolDir, "node", "#!/bin/sh\n")
+	opts := Options{
 		Platform:    "linux",
 		Arch:        "amd64",
 		HostHomeDir: filepath.Join(tmp, "home"),
 		AIHomeDir:   aiHome,
-		Env:         map[string]string{"PATH": ""},
-	})
+		Env:         map[string]string{"PATH": toolDir},
+		LookPath: func(name string) (string, error) {
+			path := filepath.Join(toolDir, name)
+			_, err := os.Stat(path)
+			return path, err
+		},
+	}
+	jm := NewJobManager(NewManager(), opts)
 
 	if target := ResolveInstallTarget(InstallInput{AppID: "codex-desktop"}); target == nil || target.Provider != "codex" || target.Kind != "desktop" || target.Action != "install" {
 		t.Fatalf("unexpected codex-desktop target: %+v", target)
@@ -88,6 +97,15 @@ func TestResolveTargetAndLifecyclePlans(t *testing.T) {
 	dshUpdate := jm.Plan(InstallInput{AppID: "dsh", Kind: "cli", Action: "update"})
 	if !dshUpdate.OK || len(dshUpdate.Plans) != 1 || dshUpdate.Plans[0].ID != "npm_global_update" {
 		t.Fatalf("expected only selected npm update plan, got: %+v", dshUpdate)
+	}
+
+	// A JS application must still be able to launch after the install job exits.
+	if err := os.Remove(filepath.Join(toolDir, "node")); err != nil {
+		t.Fatal(err)
+	}
+	missingNode := NewJobManager(NewManager(), opts).Plan(InstallInput{AppID: "dsh", Kind: "cli", Action: "update"})
+	if missingNode.OK || missingNode.Error != "install_manager_unavailable" || !strings.Contains(missingNode.Message, "Node.js") {
+		t.Fatalf("missing permanent JavaScript runtime should report its prerequisite: %+v", missingNode)
 	}
 
 	// workbuddy 没有自动安装计划，应返回清晰中文手动安装提示。

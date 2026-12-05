@@ -7,22 +7,18 @@ import { toolkitRequestError } from './request-error';
 import './AppInstallSourceSelector.css';
 
 type SourceChoice = { method: string; path: string };
-type SourceOption = SourceChoice & { label: string; version?: string; status: string; disabled: boolean; needsManager?: boolean };
+type SourceMethod = ManagedAppInstallSource['methods'][number];
+type SourceOption = SourceChoice & { source: SourceMethod; version?: string; status: string; disabled: boolean };
 
 function sourceOptions(view: ManagedAppInstallSource): SourceOption[] {
-  return view.methods.flatMap((method): SourceOption[] => {
-    if (method.instances?.length) {
-      return method.instances.map((instance) => ({
-        method: method.id, label: method.label, path: instance.path,
-        version: instance.version, status: '已安装', disabled: false
-      }));
-    }
-    const canInstall = method.installable && method.available;
-    return [{
-      method: method.id, label: method.label, path: '',
-      status: canInstall ? '可安装' : method.installable ? '安装工具不可用' : '未检测到安装',
-      disabled: !method.installable, needsManager: method.installable && !method.available
-    }];
+  return view.methods.map((source) => {
+    const instance = source.instances[0];
+    const status = instance ? '已安装' : source.installationIssue ? '需修复' : '未安装';
+    return {
+      source, method: source.id, path: instance?.path || '',
+      version: instance?.version || (!instance ? source.availableVersion : undefined),
+      status, disabled: !instance && !source.installable
+    };
   });
 }
 
@@ -46,7 +42,8 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
     toolkitAPI.getAppInstallSource(app.id).then((data) => {
       if (!active) return;
       setView(data);
-      setDraft({ method: data.selectedMethod, path: data.selectedPath || '' });
+      const selectedMethod = data.methods.find((method) => method.id === data.selectedMethod);
+      setDraft({ method: data.selectedMethod, path: data.selectedPath || selectedMethod?.instances[0]?.path || '' });
     }).catch((failure: unknown) => {
       if (active) setError(toolkitRequestError(failure, '探测安装来源失败'));
     });
@@ -64,7 +61,7 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
     try {
       await toolkitAPI.setAppInstallSource(app.id, selected.method, selected.path);
       await onSaved();
-      message.success(selected.path ? '已切换到 ' + selected.label + ' 的已安装副本' : '下次安装将使用 ' + selected.label);
+      message.success(selected.path ? '当前安装方式已切换为 ' + selected.source.label : '下次安装将使用 ' + selected.source.label);
       onClose();
     } catch (failure) {
       setError(toolkitRequestError(failure, '切换安装方式失败'));
@@ -84,18 +81,22 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
       {!view && !error ? <div className="toolkit-source-loading"><Spin size="small" /> 正在探测本机安装来源</div> : null}
       {view ? (
         <fieldset className="toolkit-source-options" disabled={busy || saving}>
-          <legend>选择安装工具或本机已安装的副本</legend>
+          <legend>选择此应用的安装和更新方式</legend>
           {choices.map((choice) => (
-            <label key={JSON.stringify([choice.method, choice.path])} className="toolkit-source-option">
+            <label key={choice.method} className="toolkit-source-option">
               <input type="radio" name={'install-source-' + app.id} checked={sameChoice(choice, draft)}
                 disabled={busy || saving || choice.disabled} onChange={() => setDraft(choice)} />
               <span className="toolkit-source-option-body">
                 <span className="toolkit-source-option-title">
-                  <strong>{choice.label}</strong>
-                  <span>{choice.version ? choice.version + ' · ' : ''}{choice.status}</span>
-                  {sameChoice(choice, original) ? <span className="toolkit-source-current">当前选择</span> : null}
+                  <strong>{choice.source.label}</strong>
+                  <span>{choice.status}{choice.version ? (choice.path ? ' ' : ' · 可安装 ') + choice.version : ''}</span>
+                  {choice.method === original.method ? <span className="toolkit-source-current">当前选择</span> : null}
                 </span>
-                {choice.path ? <code>{choice.path}</code> : null}
+                {choice.source.package ? <code className="toolkit-source-package">{choice.source.package}</code> : null}
+                {choice.source.duplicateCount ? <span className="toolkit-source-note">另检测到 {choice.source.duplicateCount} 个同方式的副本，当前只管理一个安装路径。</span> : null}
+                {!choice.version && choice.source.package && !choice.path ? <span className="toolkit-source-note">可安装版本尚未核实</span> : null}
+                {choice.source.installationIssue ? <span className="toolkit-source-note">{choice.source.installationIssue}</span> : null}
+                {choice.source.prepareManager && !choice.path ? <span className="toolkit-source-note">安装时自动准备 {choice.source.label}</span> : null}
               </span>
             </label>
           ))}
@@ -103,10 +104,22 @@ function SourceDialog({ app, busy, onClose, onSaved }: {
             <p className="toolkit-source-message">原先选定的路径已不可用 <code>{original.path}</code></p>
           ) : null}
           {choices.length === 0 ? <p className="toolkit-source-message">当前主机没有检测到可用安装方式。</p> : null}
+          {selected?.path ? (
+            <details key={selected.method} className="toolkit-source-path">
+              <summary>查看安装路径</summary>
+              <code>{selected.path}</code>
+            </details>
+          ) : null}
+          {selected && !selected.path && selected.source.prerequisite && !selected.source.prepareManager ? (
+            <p className="toolkit-source-message">{selected.source.prerequisite}
+              {selected.source.prerequisiteURL?.startsWith('https://') ? <> <a href={selected.source.prerequisiteURL} target="_blank" rel="noreferrer">查看官方安装说明</a></> : null}
+            </p>
+          ) : null}
+          {changed && selected?.path && selected.method === original.method && !original.path ? (
+            <p className="toolkit-source-message">已发现此方式安装的应用，确认后将使用上方路径。</p>
+          ) : null}
           {changed && selected && !selected.path ? (
-            <p className="toolkit-source-message">{selected.needsManager
-              ? '可以保存此选择。请先在这台主机上配置 ' + selected.label + '，然后重新探测并安装。'
-              : '保存后，使用应用卡片上的安装按钮，通过 ' + selected.label + ' 安装。'}</p>
+            <p className="toolkit-source-message">保存后，使用应用卡片上的安装按钮通过 {selected.source.label} 安装。</p>
           ) : null}
         </fieldset>
       ) : null}

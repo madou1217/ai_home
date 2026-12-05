@@ -257,6 +257,11 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	}
 	cleanupOK := true
 	defer func() {
+		if !keep && idx != nil {
+			retErr = errors.Join(retErr, idx.closeRuntimeDisk())
+		}
+	}()
+	defer func() {
 		if !keep && witness != nil {
 			if cleanupOK {
 				retErr = errors.Join(retErr, witness.abortOpen(root, lease))
@@ -510,7 +515,7 @@ func (s *Store) close(aborted bool) error {
 		}
 		e = errors.Join(e, s.witness.close())
 	}
-	s.closeErr = errors.Join(e, s.lease.Close())
+	s.closeErr = errors.Join(e, s.receiptIndex.closeRuntimeDisk(), s.lease.Close())
 	return s.closeErr
 }
 

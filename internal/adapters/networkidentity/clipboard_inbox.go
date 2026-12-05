@@ -135,7 +135,9 @@ func (s *Store) ImportClipboardInboxItem(ctx context.Context, issuer network.Nod
 	if err = codec.VerifyInboxEnvelope(ctx, local, c.Stage, item.Envelope); err != nil {
 		return receipt, err
 	}
-	if indexedDisposition(tx, issuer, item.Cursor) {
+	if hit, e := indexedDisposition(ctx, tx, issuer, item.Cursor); e != nil {
+		return receipt, e
+	} else if hit {
 		return receipt, wire.ErrInboxDisposition
 	}
 	// Confirmed plaintext has been immediately cleared by the pure verifier.

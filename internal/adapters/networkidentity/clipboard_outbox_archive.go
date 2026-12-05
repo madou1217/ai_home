@@ -60,7 +60,12 @@ func (s *Store) OutboxArchiveStatus(ctx context.Context) (result wire.OutboxArch
 		}
 		if s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
 			h := &s.receiptIndex.history
-			result.ExternalArchived = int64(len(h.outbox))
+			if h.disk != nil {
+				result.ExternalArchived = h.disk.counts[4]
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, h.disk.peaks[4])
+			} else {
+				result.ExternalArchived = int64(len(h.outbox))
+			}
 			result.Archived += result.ExternalArchived
 			result.Total += result.ExternalArchived
 			for _, rows := range h.outboxByIssuer {

@@ -60,7 +60,12 @@ func (s *Store) DispositionArchiveStatus(ctx context.Context) (result wire.Dispo
 		}
 		if s.receiptIndex != nil && s.receiptIndex.history.migratedDispositions {
 			h := &s.receiptIndex.history
-			result.ExternalArchived = int64(len(h.disposition))
+			if h.disk != nil {
+				result.ExternalArchived = h.disk.counts[0]
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, h.disk.peaks[0])
+			} else {
+				result.ExternalArchived = int64(len(h.disposition))
+			}
 			result.Archived = result.ExternalArchived
 			counts := map[string]int64{}
 			for k := range h.disposition {

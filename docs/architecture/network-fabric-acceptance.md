@@ -904,3 +904,7 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 ## R15 / C08 v10 容量监测与精确物理缩容
 
 真实 capacity/compact-preview/compact/compact-recover，独立 witness clean checkpoint、全链两副本和类型化对账、代数/行/字节/主体/成员/见证预算及80%告警，容量只读且不消耗 revision；私有精确预测、实际 VACUUM 仅缩小时提交，前后逻辑摘要/fence/绑定不变、所有代文件及持久 head 不变、活跃密文保留；专用 marker 精确前/后像恢复，缺失中间代和旧 recovery拒绝，实际已提交/无操作 stdout 故障区分。Mac/AWS/Windows各180项（含真实65539行、16385同主体缩容后重启），CLI专项去重105项，合计645；CLI/Server Build/Vet及最终集成通过。外部 reviewer 503，按 AGENTS 明示 self-review 降级，非独立PASS；保留复审欠账。审核 patch SHA256 438cc21677be625e0e804f1a400448d502ca7c7de6425859a5cb7df81d77503a；基线49411a39b，证据 .test-artifacts/c03-segment-maintenance-20261205/。三平台远端清理通过。指南38。无生产修改；长链目录换代、磁盘常驻类型化索引、>16MiB实际容量压力、独立复审、生产端到端仍未闭环。
+
+## R15 / C08 v10 磁盘常驻类型化查询
+
+真实 Store 启动全链对账后、admission 前构建认证私有临时磁盘索引，五类 map 及发件辅助 map 释放；全部运行期查重、历史 veto、seq、状态及分页错误传播；关闭即清理，不读取旧缓存。三平台原生各180项回归（含真实认证重试、冲突拒绝、65539行及16385主体恢复/缩容）；Mac额外故障9项确认释放全部映射、同尺寸 HMAC 篡改拒绝 hit/miss/分页/认证新投递且无新行、恢复原记录、关闭清理、65539×232=15,205,048字节；CLI103项（含2项磁盘构建失败无 admission/无 spool）。Mac实际容量专项48项：合成可归档记录，经生产 append/对账/启动，累计18,652,013字节、114691行，跨原16MiB限制，真实状态和分页通过。独立 Pi/Codex #41 GPT-6.2-sol xhigh 静态 review PASS/REVIEW_EXIT=0；精确代码 patch SHA256 46fcc7462cb8a4664aabdf7bc683bd043f790ca7659a8058befbfc1a8e478cf3；证据 .test-artifacts/c03-runtime-disk-20261205/。未改生产；启动及离线仍有界全量映射，长期代目录换代、生产验收未闭环。前两次提交的独立补审另行记录，不因本补丁 PASS 自动结清。

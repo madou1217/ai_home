@@ -292,7 +292,10 @@ func (idx *receiptIndex) prior(ctx context.Context, tx identityTx, sender networ
 		}
 		return digest, e == nil, e
 	}
-	v, hit := idx.entries[receiptIndexKey{string(sender), id}]
+	v, hit, lookupErr := idx.receipt(ctx, string(sender), id)
+	if lookupErr != nil {
+		return nil, false, lookupErr
+	}
 	// Use the original predicate to detect aliases too. Require exactly
 	// one byte-exact physical row, even if an unexpected column collation
 	// differs from its BINARY primary-key index. Never accept QueryRow's

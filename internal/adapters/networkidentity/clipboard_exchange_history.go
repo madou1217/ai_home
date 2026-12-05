@@ -51,7 +51,9 @@ func seedClipboardExchangeHistory(ctx context.Context, db *sql.DB) error {
 }
 
 func clipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.NodeID, id string) (uint64, error) {
-	if v, hit := indexedExchange(tx, peer, id); hit {
+	if v, hit, e := indexedExchange(ctx, tx, peer, id); e != nil {
+		return 0, e
+	} else if hit {
 		if e := verifyIndexedExchange(ctx, tx, peer, id, v); e != nil {
 			return 0, e
 		}
@@ -66,7 +68,7 @@ func clipboardExchangeHistory(ctx context.Context, tx identityTx, peer network.N
 // active record. Reject every previous ID, even if its secret was replaced
 // or its trust epoch changed. Capacity exhaustion fails closed.
 func reserveClipboardExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
-	if e := rejectIndexedExchangeReserve(tx, peer, id); e != nil {
+	if e := rejectIndexedExchangeReserve(ctx, tx, peer, id); e != nil {
 		return e
 	}
 	_, err := clipboardExchangeHistory(ctx, tx, peer, id)

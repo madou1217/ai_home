@@ -225,7 +225,12 @@ func (s *Store) includeExternalExchangeStatus(result *wire.ExchangeArchiveStatus
 		return
 	}
 	h := &s.receiptIndex.history
-	result.ExternalArchived = int64(len(h.exchange))
+	if h.disk != nil {
+		result.ExternalArchived = h.disk.counts[1]
+		result.ArchivePeakPeer = max(result.ArchivePeakPeer, h.disk.peaks[1])
+	} else {
+		result.ExternalArchived = int64(len(h.exchange))
+	}
 	result.Archived += result.ExternalArchived
 	result.Total += result.ExternalArchived
 	counts := map[string]int64{}

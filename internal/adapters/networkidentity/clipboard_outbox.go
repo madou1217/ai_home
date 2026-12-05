@@ -81,7 +81,9 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 	if err = verifyIndexedOutbox(ctx, tx, issuer, st.MessageID); err != nil {
 		return st, err
 	}
-	if v, hit := s.externalOutbox(issuer, st.MessageID); hit {
+	if v, hit, e := s.externalOutbox(ctx, issuer, st.MessageID); e != nil {
+		return st, e
+	} else if hit {
 		if v.digest != digest || uint64(v.epoch) != r.Epoch {
 			return st, wire.ErrOutboxConflict
 		}
@@ -376,7 +378,9 @@ func (s *Store) ClipboardOutboxStatus(ctx context.Context, issuer network.NodeID
 		return wire.OutboxStatus{}, err
 	}
 	defer release()
-	if v, hit := s.externalOutbox(issuer, id); hit {
+	if v, hit, e := s.externalOutbox(ctx, issuer, id); e != nil {
+		return wire.OutboxStatus{}, e
+	} else if hit {
 		if e := verifyExternalOutboxAbsent(ctx, s.readers, issuer, id, v); e != nil {
 			return wire.OutboxStatus{}, e
 		}
@@ -385,7 +389,9 @@ func (s *Store) ClipboardOutboxStatus(ctx context.Context, issuer network.NodeID
 	var seq int64
 	err = s.readers.QueryRowContext(ctx, "SELECT seq,state,attempts,revision,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&seq, &st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason)
 	if err == nil && s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
-		if _, hit := s.receiptIndex.history.outboxSequences[seq]; hit || seq <= 0 {
+		if hit, e := s.receiptIndex.history.hasSequence(ctx, seq); e != nil {
+			return wire.OutboxStatus{}, e
+		} else if hit || seq <= 0 {
 			return wire.OutboxStatus{}, ErrHistoryIndex
 		}
 	}

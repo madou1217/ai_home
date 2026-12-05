@@ -59,7 +59,7 @@ func readClipboardCommit(ctx context.Context, tx identityTx, peer network.NodeID
 	if !validClipboardCommit(c) || !bytes.HasPrefix(sealed, []byte(clipboardCommitEnvelope)) || len(sealed) > 65536+len(clipboardCommitEnvelope) {
 		return c, ErrClipboardPeerKeyInvalid
 	}
-	if err = rejectIndexedLiveExchange(tx, peer, k.ExchangeID); err != nil {
+	if err = rejectIndexedLiveExchange(ctx, tx, peer, k.ExchangeID); err != nil {
 		return c, err
 	}
 	if err = checkClipboardExchangeHistory(ctx, tx, peer, k.ExchangeID); err != nil {

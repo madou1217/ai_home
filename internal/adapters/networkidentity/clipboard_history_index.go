@@ -24,6 +24,7 @@ type outboxIndexEntry struct {
 	reason                     string
 }
 type historyIndex struct {
+	disk                 *runtimeHistoryDisk
 	segmented            bool
 	migratedOutbox       bool
 	outboxByIssuer       map[string][]externalOutboxRow
@@ -85,29 +86,14 @@ func outboxEntry(v []any) outboxIndexEntry {
 	copy(x.digest[:], v[5].([]byte))
 	return x
 }
-func indexedExchange(tx identityTx, peer network.NodeID, id string) (int64, bool) {
-	h := historyForTx(tx)
-	if h == nil {
-		return 0, false
-	}
-	v, ok := h.exchange[[2]string{string(peer), id}]
-	return v, ok
+func indexedExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string) (int64, bool, error) {
+	return historyForTx(tx).exchangeValue(ctx, string(peer), id)
 }
-func indexedDisposition(tx identityTx, issuer network.NodeID, cursor int64) bool {
-	h := historyForTx(tx)
-	if h == nil {
-		return false
-	}
-	_, ok := h.disposition[[2]string{string(issuer), strconv.FormatInt(cursor, 10)}]
-	return ok
+func indexedDisposition(ctx context.Context, tx identityTx, issuer network.NodeID, cursor int64) (bool, error) {
+	return historyForTx(tx).dispositionValue(ctx, string(issuer), cursor)
 }
-func indexedOutbox(tx identityTx, issuer network.NodeID, id string) (outboxIndexEntry, bool) {
-	h := historyForTx(tx)
-	if h == nil {
-		return outboxIndexEntry{}, false
-	}
-	v, ok := h.outbox[[2]string{string(issuer), id}]
-	return v, ok
+func indexedOutbox(ctx context.Context, tx identityTx, issuer network.NodeID, id string) (outboxIndexEntry, bool, error) {
+	return historyForTx(tx).outboxValue(ctx, string(issuer), id)
 }
 
 // Count all original predicate matches (including a possible unexpected
@@ -141,12 +127,17 @@ func verifyIndexedConfirmed(ctx context.Context, tx identityTx, peer network.Nod
 	if h == nil {
 		return nil
 	}
-	v, ok := h.confirmed[[2]string{string(peer), id}]
+	v, ok, e := h.confirmedValue(ctx, string(peer), id)
+	if e != nil {
+		return e
+	}
 	if !ok {
 		// A snapshot exchange is already archived, hence cannot acquire
 		// a new confirmed journal after export. The archive parser includes
 		// all confirmed rows joined to that historical exchange.
-		if _, hit := indexedExchange(tx, peer, id); hit {
+		if _, hit, e := indexedExchange(ctx, tx, peer, id); e != nil {
+			return e
+		} else if hit {
 			return ErrHistoryIndex
 		}
 		return nil
@@ -164,7 +155,10 @@ func verifyIndexedConfirmed(ctx context.Context, tx identityTx, peer network.Nod
  FROM main.clipboard_confirmed_history WHERE node_id=? AND exchange_id=?`, peer, id, v.le, v.pe, v.lg, v.pg, v.expiry, peer, id)
 }
 func verifyIndexedOutbox(ctx context.Context, tx identityTx, issuer network.NodeID, id string) error {
-	v, hit := indexedOutbox(tx, issuer, id)
+	v, hit, e := indexedOutbox(ctx, tx, issuer, id)
+	if e != nil {
+		return e
+	}
 	if !hit {
 		return nil
 	}
@@ -184,7 +178,9 @@ func verifyIndexedOutbox(ctx context.Context, tx identityTx, issuer network.Node
  FROM main.clipboard_outbox WHERE issuer=? AND message_id=?`, issuer, id, v.seq, v.epoch, v.expiry, v.digest[:], v.state, v.attempts, v.revision, v.cursor, v.reason, issuer, id)
 }
 func rejectIndexedOutboxActive(ctx context.Context, tx identityTx, issuer network.NodeID, id string) error {
-	if _, hit := indexedOutbox(tx, issuer, id); hit {
+	if _, hit, e := indexedOutbox(ctx, tx, issuer, id); e != nil {
+		return e
+	} else if hit {
 		return wire.ErrOutboxConflict
 	}
 	if h := historyForTx(tx); h != nil && h.migratedOutbox {
@@ -196,7 +192,9 @@ func rejectIndexedOutboxActive(ctx context.Context, tx identityTx, issuer networ
 		if e != nil {
 			return e
 		}
-		if _, hit := h.outboxSequences[seq]; hit || seq <= 0 {
+		if hit, e := h.hasSequence(ctx, seq); e != nil {
+			return e
+		} else if hit || seq <= 0 {
 			return ErrHistoryIndex
 		}
 	}
@@ -206,16 +204,20 @@ func rejectIndexedOutboxActive(ctx context.Context, tx identityTx, issuer networ
 // A positive exchange member must never be reserved a second time,
 // including after a hypothetical missing local row. Other historical
 // operations must still read and validate the original permanent tuple.
-func rejectIndexedExchangeReserve(tx identityTx, peer network.NodeID, id string) error {
-	if _, hit := indexedExchange(tx, peer, id); hit {
+func rejectIndexedExchangeReserve(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
+	if _, hit, e := indexedExchange(ctx, tx, peer, id); e != nil {
+		return e
+	} else if hit {
 		return ErrClipboardExchangeReplay
 	}
 	return nil
 }
 
 // A historical exchange is never a current key/stage/commit authority.
-func rejectIndexedLiveExchange(tx identityTx, peer network.NodeID, id string) error {
-	if _, hit := indexedExchange(tx, peer, id); hit {
+func rejectIndexedLiveExchange(ctx context.Context, tx identityTx, peer network.NodeID, id string) error {
+	if _, hit, e := indexedExchange(ctx, tx, peer, id); e != nil {
+		return e
+	} else if hit {
 		return ErrHistoryIndex
 	}
 	return nil

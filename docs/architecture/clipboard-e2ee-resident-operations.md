@@ -210,3 +210,7 @@ history-segment-chain-preview/verify 选取1–32个严格递增的已登记累�
 #### v10 容量报告及精确物理缩容
 
 capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验证全链、重建有界类型化索引并对账（超源镜像维护输入预算时明确不对账），报告累计、每类主体峰值、代/成员/见证/文件预算与80%告警，见证保持 immutable；不需要旧单文件，不写候选。compact-preview 和 compact 复用相同 SQLite VACUUM 及精确私有镜像预测；逻辑全量摘要和 fence proof、v10 binding 及完整类型化对账前后一致、freelist 为0、仅缩小时提交。实际写持原/新全部分段固定句柄，同步并重验全链；独立专用 witness_segment_compaction running marker 预承诺精确前/后像，实际重建、同步、精确后像与逻辑摘要验证、双副本复验后 clean；链头字节不变。专用恢复在 running revision、全链和精确前后像满足时仅完成见证，不重写源。任何缺失/篡改代拒绝，旧命令不恢复新 marker。预览和 no-op 不消耗 revision。仍不是长期目录换代、无限增长、物理磁盘安全擦除或生产验收。
+
+#### v10 运行期磁盘类型化索引
+
+完整双分段验证与原有严格 source reconciliation 后、见证 admission 前，生成不可复用的进程私有 spool（Unix unlink-on-open / Windows exclusive delete-on-close），每条232字节固定记录（104 key、96 typed payload、32 HMAC-SHA256）；进程随机 key 对偏移和完整记录认证，逐条读回校验与严格排序后释放 receipt、disposition、exchange、confirmed、outbox 五类 map、全局 seq map、issuer page map。运行期二分查找/有界倒序分页只读所需认证记录，miss 必须经过认证比较，任何 I/O/认证错误按 error 传播到事务，不许解释为不存在；状态保留可信计数/主体峰值与 outbox watermark，不依赖磁盘无验证统计。所有读取/writer结束后关闭并清除 key，启动失败也关闭；不可信缓存从不重用。原 v5–v9 map 路径不变。256 MiB disk budget，启动及离线维护仍有界全量 map，原代数/归档/主体限制不变，非启动流式索引或长期无限增长。

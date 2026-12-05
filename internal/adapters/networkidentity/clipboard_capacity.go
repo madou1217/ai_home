@@ -220,10 +220,14 @@ func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, 
 			return page, wire.ErrEnvelope
 		}
 		if migrated {
-			if _, hit := s.externalOutbox(issuer, v.MessageID); hit {
+			if _, hit, e := s.externalOutbox(ctx, issuer, v.MessageID); e != nil {
+				return page, e
+			} else if hit {
 				return page, ErrHistoryIndex
 			}
-			if _, hit := s.receiptIndex.history.outboxSequences[last]; hit {
+			if hit, e := s.receiptIndex.history.hasSequence(ctx, last); e != nil {
+				return page, e
+			} else if hit {
 				return page, ErrHistoryIndex
 			}
 		}
@@ -236,11 +240,23 @@ func (s *Store) ListClipboardOutbox(ctx context.Context, issuer network.NodeID, 
 		return page, e
 	}
 	if migrated {
-		ext := s.receiptIndex.history.outboxByIssuer[string(issuer)]
+		h := &s.receiptIndex.history
+		ext := h.outboxByIssuer[string(issuer)]
 		start := 0
 		if before != "" {
 			n, _ := strconv.ParseInt(before, 10, 64)
 			start = sort.Search(len(ext), func(i int) bool { return ext[i].value.seq < n })
+		}
+		if h.disk != nil {
+			var n int64
+			if before != "" {
+				n, _ = strconv.ParseInt(before, 10, 64)
+			}
+			ext, e = h.disk.page(ctx, string(issuer), n)
+			if e != nil {
+				return page, e
+			}
+			start = 0
 		}
 		for _, x := range ext[start:min(len(ext), start+wire.OutboxPageSize+1)] {
 			if e = verifyExternalOutboxAbsent(ctx, s.readers, issuer, x.id, x.value); e != nil {
@@ -279,13 +295,17 @@ func (s *Store) ListClipboardOutboxByMessageID(ctx context.Context, issuer netwo
 		if e != nil {
 			return wire.OutboxPage{}, e
 		}
-		if v, hit := s.externalOutbox(issuer, beforeID); hit {
+		if v, hit, lookupErr := s.externalOutbox(ctx, issuer, beforeID); lookupErr != nil {
+			e = lookupErr
+		} else if hit {
 			e = verifyExternalOutboxAbsent(ctx, s.readers, issuer, beforeID, v)
 			n = v.seq
 		} else {
 			e = s.readers.QueryRowContext(ctx, "SELECT seq FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, beforeID).Scan(&n)
 			if e == nil && s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
-				if _, hit := s.receiptIndex.history.outboxSequences[n]; hit {
+				if hit, lookupErr := s.receiptIndex.history.hasSequence(ctx, n); lookupErr != nil {
+					e = lookupErr
+				} else if hit {
 					e = ErrHistoryIndex
 				}
 			}

@@ -58,7 +58,12 @@ func (s *Store) ReceiptArchiveStatus(ctx context.Context) (result wire.ReceiptAr
 			if result.Archived != 0 {
 				return ErrReceiptIndex
 			}
-			result.ExternalArchived = int64(len(s.receiptIndex.entries))
+			if d := s.receiptIndex.history.disk; d != nil {
+				result.ExternalArchived = d.counts[3]
+				result.ArchivePeakSender = max(result.ArchivePeakSender, d.peaks[3])
+			} else {
+				result.ExternalArchived = int64(len(s.receiptIndex.entries))
+			}
 			result.Archived = result.ExternalArchived
 			result.Total += result.ExternalArchived
 			// Compute peak external membership without materializing payloads.

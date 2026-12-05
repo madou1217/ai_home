@@ -131,12 +131,11 @@ func (h *historyIndex) reconcileExternalOutbox(ctx context.Context, db *sql.DB) 
 func externalOutboxStatus(issuer network.NodeID, id string, v outboxIndexEntry) wire.OutboxStatus {
 	return wire.OutboxStatus{Issuer: issuer, MessageID: id, State: wire.OutboxState(v.state), Attempts: int(v.attempts), Revision: v.revision, Cursor: v.cursor, Reason: v.reason}
 }
-func (s *Store) externalOutbox(issuer network.NodeID, id string) (outboxIndexEntry, bool) {
+func (s *Store) externalOutbox(ctx context.Context, issuer network.NodeID, id string) (outboxIndexEntry, bool, error) {
 	if s.receiptIndex == nil || !s.receiptIndex.history.migratedOutbox {
-		return outboxIndexEntry{}, false
+		return outboxIndexEntry{}, false, nil
 	}
-	v, ok := s.receiptIndex.history.outbox[[2]string{string(issuer), id}]
-	return v, ok
+	return s.receiptIndex.history.outboxValue(ctx, string(issuer), id)
 }
 
 // Recheck the independent external floor and the local high-water in the
@@ -171,7 +170,9 @@ func verifyOutboxAllocation(ctx context.Context, tx identityTx, issuer network.N
 	if seq <= before || seq <= h.outboxHigh {
 		return ErrHistoryIndex
 	}
-	if _, hit := h.outboxSequences[seq]; hit {
+	if hit, e := h.hasSequence(ctx, seq); e != nil {
+		return e
+	} else if hit {
 		return ErrHistoryIndex
 	}
 	// SQLite must have recorded this exact allocation, not a stale/ambiguous

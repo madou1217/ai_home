@@ -77,7 +77,11 @@ func (s *Store) ConfirmedArchiveStatus(ctx context.Context) (result wire.Confirm
 			return e
 		}
 		if s.receiptIndex != nil && s.receiptIndex.history.migratedExchanges {
-			result.ExternalArchived = int64(len(s.receiptIndex.history.confirmed))
+			if d := s.receiptIndex.history.disk; d != nil {
+				result.ExternalArchived = d.counts[2]
+			} else {
+				result.ExternalArchived = int64(len(s.receiptIndex.history.confirmed))
+			}
 			result.Archived += result.ExternalArchived
 			result.Total += result.ExternalArchived
 			s.includeExternalExchangeStatus(&result.Exchange)

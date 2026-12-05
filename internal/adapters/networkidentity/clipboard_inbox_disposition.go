@@ -22,7 +22,7 @@ func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.Cli
 		return ErrClipboardKeyCommitPending
 	}
 	k := c.Stage
-	if e := rejectIndexedLiveExchange(tx, k.Peer, k.ExchangeID); e != nil {
+	if e := rejectIndexedLiveExchange(ctx, tx, k.Peer, k.ExchangeID); e != nil {
 		return e
 	}
 	// A confirmation must belong to a reserved, non-aborted permanent ID.
@@ -65,7 +65,9 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	if current != after {
 		return wire.StaleInboxApproval{}, wire.ErrInboxCursor
 	}
-	if indexedDisposition(tx, issuer, item.Cursor) {
+	if hit, e := indexedDisposition(ctx, tx, issuer, item.Cursor); e != nil {
+		return wire.StaleInboxApproval{}, e
+	} else if hit {
 		return wire.StaleInboxApproval{}, wire.ErrInboxDisposition
 	}
 	c, err := readClipboardCommit(ctx, tx, h.Sender)
@@ -176,7 +178,9 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if n >= inboxDispositionsTotal {
 		return wire.ErrInboxCapacity
 	}
-	if indexedDisposition(tx, a.Issuer, a.Cursor) {
+	if hit, e := indexedDisposition(ctx, tx, a.Issuer, a.Cursor); e != nil {
+		return e
+	} else if hit {
 		return wire.ErrInboxDisposition
 	}
 	// Preserve the historical primary-key fence across the archive boundary.

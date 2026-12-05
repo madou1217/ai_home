@@ -51,8 +51,15 @@ func absentHistoryTuple(ctx context.Context, tx identityTx, q string, args ...an
 // It cannot provide a secret, authorize a fresh key or authenticate old ciphertext.
 func readConfirmedHistory(ctx context.Context, tx identityTx, peer network.NodeID, id string) (le, pe, lg, pg uint64, expiry int64, err error) {
 	if h := historyForTx(tx); h != nil && h.migratedExchanges {
-		if _, hit := indexedExchange(tx, peer, id); hit {
-			v, ok := h.confirmed[[2]string{string(peer), id}]
+		if _, hit, e := indexedExchange(ctx, tx, peer, id); e != nil {
+			err = e
+			return
+		} else if hit {
+			v, ok, e := h.confirmedValue(ctx, string(peer), id)
+			if e != nil {
+				err = e
+				return
+			}
 			if !ok {
 				return 0, 0, 0, 0, 0, ErrHistoryIndex
 			}

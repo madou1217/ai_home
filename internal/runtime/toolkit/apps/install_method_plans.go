@@ -38,6 +38,8 @@ func installMethodForPlan(plan LifecyclePlan) string {
 // lifecycleInstallCatalog lists real distribution recipes. Package managers
 // are alternatives selected before execution, never an ordered retry list.
 func lifecycleInstallCatalog(provider, kind string, opts Options) []LifecyclePlan {
+	// List package identities once. The selected lifecycle plan applies its version.
+	opts.InstallVersion = ""
 	spec := getInstaller(provider)
 	if spec == nil {
 		return nil
@@ -177,6 +179,11 @@ func jsManagerPlan(method, action, pkg string, opts Options, installedPath strin
 		pkg += "@latest"
 	}
 	args := []string{verb, "--global", pkg}
+	if method == "pnpm" && sourcePackageName(pkg) == "@openai/codex" {
+		// Drop unreferenced versions from this installation’s virtual store
+		// during the transaction. pnpm retains referenced packages and its shared store.
+		args = []string{verb, "--global", "--config.modules-cache-max-age=0", pkg}
+	}
 	if method == "yarn" {
 		args = []string{"global", verb, pkg}
 	}

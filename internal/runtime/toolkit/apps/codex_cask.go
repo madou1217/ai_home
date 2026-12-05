@@ -10,6 +10,11 @@ import (
 )
 
 func prepareCodexCaskAction(ctx context.Context, action string, plan *LifecyclePlan, opts Options) error {
+	// Homebrew can autoremove orphaned formulae unrelated to this cask.
+	plan.Env = mergePlanEnv(plan.Env, map[string]string{
+		"HOMEBREW_NO_AUTOREMOVE":      "1",
+		"HOMEBREW_NO_INSTALL_CLEANUP": "1",
+	})
 	query := *plan
 	query.Args = []string{"--prefix"}
 	result := runSourceManager(ctx, query, opts, planExecOptions(10*time.Second, opts.Env, query.Env))

@@ -853,6 +853,9 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
 	res := runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
+	if !res.OK && verifiedWinGetCodexNoUpdate(ctx, target, plan, opts, res) {
+		res.OK = true
+	}
 	// 镜像同步滞后时 npm 会报 notarget/ETARGET（包或版本还没同步）；同一计划
 	// 换官方源再跑一次，避免「镜像少一个版本就让整个 CLI 装不上」。
 	if !res.OK && npmResolutionFailure(res) {

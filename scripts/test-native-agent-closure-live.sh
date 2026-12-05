@@ -26,11 +26,21 @@ CODEX_BIN="${AIH_FIXTURE_CODEX_BINARY:-}"
 if [[ -z "$CODEX_BIN" || "$CODEX_BIN" != /* || ! -x "$CODEX_BIN" ]]; then
   cat >&2 <<'EOF'
 Set AIH_FIXTURE_CODEX_BINARY to the absolute path of the native Codex executable.
-Do not point it at the AIH wrapper.
+Do not point it at the AIH wrapper (for example, ~/.local/bin/codex).
 
 Example:
-  AIH_FIXTURE_CODEX_BINARY=/path/to/codex scripts/test-native-agent-closure-live.sh
+  AIH_FIXTURE_CODEX_BINARY=/path/to/native/codex scripts/test-native-agent-closure-live.sh
 EOF
+  exit 2
+fi
+
+# `command -v codex` can resolve AIH's shell wrapper rather than the upstream
+# Mach-O executable. Reject wrappers here, before building or starting the
+# disposable fixture, so a path-selection mistake has an actionable error.
+CODEX_FILE_KIND="$(file -b "$CODEX_BIN" 2>/dev/null || true)"
+if [[ "$CODEX_FILE_KIND" != *Mach-O* ]]; then
+  printf 'AIH_FIXTURE_CODEX_BINARY must be the native Mach-O Codex executable; got: %s\n' "${CODEX_FILE_KIND:-unknown file type}" >&2
+  printf 'Resolve the upstream binary under the Codex release runtime, not the AIH shell wrapper.\n' >&2
   exit 2
 fi
 

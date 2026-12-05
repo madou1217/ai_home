@@ -51,7 +51,10 @@ It is macOS-only and must be launched from a shell that can access the logged-in
 user's GUI launchd domain. The script checks launchctl print gui/UID before
 building. A logged-in Terminal works; on this machine, the existing user-context
 server tmux -L aih-tmux-codex also works. A temporary default tmux server created
-by a remote background process is not an equivalent user session. It builds
+by a remote background process is not an equivalent user session. `AIH_FIXTURE_CODEX_BINARY`
+must point to the upstream native Mach-O executable inside the installed Codex
+release runtime; `command -v codex` may resolve AIH's shell wrapper and is rejected
+by the preflight. It builds
 task-local Go CLI/Server binaries, creates a disposable HOME and AIH data root,
 seeds a synthetic API-key account, and sends requests only to a loopback mock
 Responses endpoint. It never uses OAuth, a production account, a paid upstream,

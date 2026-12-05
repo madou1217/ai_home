@@ -129,6 +129,9 @@ func RecoverInterruptedAdmission(ctx context.Context, root, required string, rev
 	if w.record.State != "running" || w.record.Revision != revision {
 		return result, wire.ErrBackupWitness
 	}
+	if e := rejectOfflineRecoveryMarkers(ctx, w.db); e != nil {
+		return result, e
+	}
 	snap, e := checkpointWithLease(ctx, root, info, lease)
 	if e != nil {
 		return result, e

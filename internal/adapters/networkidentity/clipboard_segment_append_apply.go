@@ -392,7 +392,7 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 			return e
 		}
 		if e = source.Close(); e != nil {
-			writable.Close()
+			e = errors.Join(e, writable.Close())
 			source = nil
 			return e
 		}

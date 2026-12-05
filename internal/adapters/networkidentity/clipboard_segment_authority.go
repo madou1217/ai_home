@@ -739,7 +739,7 @@ func ApplySegmentAuthority(ctx context.Context, root, required, expected, approv
 			return e
 		}
 		if e = source.Close(); e != nil {
-			writable.Close()
+			e = errors.Join(e, writable.Close())
 			source = nil
 			return e
 		}
@@ -931,7 +931,7 @@ func RecoverSegmentAuthority(ctx context.Context, root, required string, revisio
 		return result, e
 	}
 	if e = source.Close(); e != nil {
-		writable.Close()
+		e = errors.Join(e, writable.Close())
 		source = nil
 		return result, e
 	}

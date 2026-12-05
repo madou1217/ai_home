@@ -908,3 +908,7 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 ## R15 / C08 v10 磁盘常驻类型化查询
 
 真实 Store 启动全链对账后、admission 前构建认证私有临时磁盘索引，五类 map 及发件辅助 map 释放；全部运行期查重、历史 veto、seq、状态及分页错误传播；关闭即清理，不读取旧缓存。三平台原生各180项回归（含真实认证重试、冲突拒绝、65539行及16385主体恢复/缩容）；Mac额外故障9项确认释放全部映射、同尺寸 HMAC 篡改拒绝 hit/miss/分页/认证新投递且无新行、恢复原记录、关闭清理、65539×232=15,205,048字节；CLI103项（含2项磁盘构建失败无 admission/无 spool）。Mac实际容量专项48项：合成可归档记录，经生产 append/对账/启动，累计18,652,013字节、114691行，跨原16MiB限制，真实状态和分页通过。独立 Pi/Codex #41 GPT-6.2-sol xhigh 静态 review PASS/REVIEW_EXIT=0；精确代码 patch SHA256 46fcc7462cb8a4664aabdf7bc683bd043f790ca7659a8058befbfc1a8e478cf3；证据 .test-artifacts/c03-runtime-disk-20261205/。未改生产；启动及离线仍有界全量映射，长期代目录换代、生产验收未闭环。前两次提交的独立补审另行记录，不因本补丁 PASS 自动结清。
+
+## R15 / C08 独立补审与恢复互斥加固
+
+49411a39b、495e0d60 的外部独立审查欠账已完成补审。原两项 BLOCK 经补齐完整 transaction commit return path、保留源/新句柄双关闭错误、普通运行/准入恢复离线 marker 互斥（只读前置与事务内双检查）和实际故障证据后，独立复审明确 Append PASS / Compaction PASS，非独立复跑。真实已提交后清理故障（append、恢复前/后像）、pending revision/digest 不符拒绝、九种错误恢复命令前后像逐字节不变、恶意共存准确 runtime marker 拒绝；真实普通 admission/runtime 退出后合法恢复与重启通过；隔离重复主键/seq 夹具均在候选前拒绝。Mac CLI专项按标签去重136项（含既有回归），CLI/Server build、Vet通过。审核修订 patch SHA256 cea3142dbe9d853d723fdb8f1c727826708475b0611634769e0bd00a5aa41f3d，证据 .test-artifacts/c03-recovery-review-20261205/。v10 磁盘索引 d935d643 独立审查已过；Mac/Windows各实际 18,652,013 字节归档载荷、114691行、四轮新增、运行期分页；AWS常规180项通过，但字节压力专项第三轮后SSH255未获完整结果，不计通过。远端本轮临时目录检查无残留。无生产修改；长期代目录换代及启动/离线内存预算、AWS大容量专项及生产E2E仍需闭环。

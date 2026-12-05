@@ -50,7 +50,29 @@ func (w *witnessOwner) runtimeTx(ctx context.Context, change func(*sql.Tx, []any
 	if err = tx.Commit(); errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// No fallible validation/cleanup follows a known successful commit.
+	// Callers distinguish a commit error (unknown outcome) from errors after
+	// this function has returned nil and published their clean state.
 	return err
+}
+
+// A runtime or admission recovery must not consume its marker while a
+// separate offline transition exists, even if a corrupt witness contains
+// both markers. Check before any write and again in the same transaction.
+func rejectOfflineRecoveryMarkers(ctx context.Context, q schemaFenceQueryer) error {
+	var n int
+	if e := q.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE lower(name) IN ('witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration','witness_history_rollover','witness_segment_authority_transition','witness_segment_compaction')`).Scan(&n); e != nil || n != 0 {
+		return wire.ErrBackupWitness
+	}
+	if e := q.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE lower(name)='witness_receipt_binding'`).Scan(&n); e != nil {
+		return e
+	}
+	if n != 0 {
+		if e := q.QueryRowContext(ctx, "SELECT count(*) FROM main.witness_receipt_binding").Scan(&n); e != nil || n != 0 {
+			return wire.ErrBackupWitness
+		}
+	}
+	return nil
 }
 
 func (w *witnessOwner) clearRuntimeCheckpoint(ctx context.Context, latest string) error {
@@ -86,6 +108,9 @@ func (w *witnessOwner) consumeRuntimeCheckpoint(ctx context.Context, digest stri
 		return wire.ErrBackupWitness
 	}
 	err := w.runtimeTx(ctx, func(tx *sql.Tx, binding []any) error {
+		if e := rejectOfflineRecoveryMarkers(ctx, tx); e != nil {
+			return e
+		}
 		if err := deleteRuntimeCheckpoint(ctx, tx, append(binding, digest)); err != nil {
 			return err
 		}
@@ -171,6 +196,9 @@ func RecoverInterruptedRuntime(ctx context.Context, root, required string, revis
 	defer func() { err = errors.Join(err, w.close()) }()
 	if w.record.State != "running" || w.record.Revision != revision {
 		return result, wire.ErrBackupWitness
+	}
+	if e := rejectOfflineRecoveryMarkers(ctx, w.db); e != nil {
+		return result, e
 	}
 	snap, err := checkpointWithLease(ctx, root, info, lease)
 	if err != nil {

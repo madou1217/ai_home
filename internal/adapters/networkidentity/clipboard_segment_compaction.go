@@ -196,7 +196,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 			return e
 		}
 		if e = source.Close(); e != nil {
-			writable.Close()
+			e = errors.Join(e, writable.Close())
 			source = nil
 			return e
 		}
@@ -363,7 +363,7 @@ func RecoverSegmentCompaction(ctx context.Context, root, required string, revisi
 		return result, e
 	}
 	if e = source.Close(); e != nil {
-		writable.Close()
+		e = errors.Join(e, writable.Close())
 		source = nil
 		return result, e
 	}

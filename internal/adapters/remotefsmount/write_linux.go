@@ -132,7 +132,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	}
 	md := *res.Metadata
 	child := n.newChild(ctx, name, md, out)
-	h, e := n.v.openWrite(ctx, r.Path, n.identity, md, appendMode)
+	h, e := n.v.openFreshWrite(ctx, r.Path, md.Identity, n.identity, appendMode)
 	if e != 0 {
 		return nil, nil, 0, e
 	}
@@ -250,6 +250,45 @@ func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountM
 	}
 	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md.Version(), appendMode: appendMode}, 0
 }
+// openFreshWrite is for new opens only. Serialize the lookup/open handshake
+// against mutations from this mount, and retry only explicit version conflicts
+// from an independent client. Never use it to rebind an existing descriptor
+// or retry a mutation whose execution is uncertain.
+func (v *volume) openFreshWrite(ctx context.Context, name, identity, parent string, appendMode bool) (*writeHandle, syscall.Errno) {
+	v.mutationMu.Lock()
+	defer v.mutationMu.Unlock()
+	if v.writeBlocked {
+		return nil, syscall.EIO
+	}
+	if parent == "" {
+		var md p.MountMetadata
+		if e := v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path.Dir(name)}, &md); e != 0 {
+			return nil, e
+		}
+		if md.Kind != "directory" || md.Identity == "" {
+			return nil, syscall.ESTALE
+		}
+		parent = md.Identity
+	}
+	for attempt := 0; attempt < 4; attempt++ {
+		var md p.MountMetadata
+		if e := v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: name, Identity: identity, ParentIdentity: parent}, &md); e != 0 {
+			return nil, e
+		}
+		if identity == "" || md.Identity != identity || md.Kind != "file" {
+			return nil, syscall.ESTALE
+		}
+		h, e := v.openWrite(ctx, name, parent, md, appendMode)
+		if e != syscall.EAGAIN {
+			return h, e
+		}
+		if ctx.Err() != nil {
+			return nil, errnoFor(ctx.Err())
+		}
+	}
+	return nil, syscall.EAGAIN
+}
+
 func (n *node) parentMetadata(ctx context.Context) (p.MountMetadata, syscall.Errno) {
 	var m p.MountMetadata
 	e := n.v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path.Dir(n.currentPath())}, &m)
@@ -260,15 +299,7 @@ func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uin
 	if flags&uint32(syscall.O_CREAT) != 0 || (appendMode && !n.v.writeFeatures[p.WriteFeatureAppend]) {
 		return nil, 0, syscall.ENOTSUP
 	}
-	var md p.MountMetadata
-	if e := n.v.call(ctx, p.OperationMountLookup, n.request(), &md); e != 0 {
-		return nil, 0, e
-	}
-	parent, e := n.parentMetadata(ctx)
-	if e != 0 {
-		return nil, 0, e
-	}
-	h, e := n.v.openWrite(ctx, n.currentPath(), parent.Identity, md, appendMode)
+	h, e := n.v.openFreshWrite(ctx, n.currentPath(), n.identity, "", appendMode)
 	if e != 0 {
 		return nil, 0, e
 	}

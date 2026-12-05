@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -869,7 +870,13 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 		OK:    res.OK,
 	}
 	if !res.OK {
-		attempt.Error = truncateJobString(formatExecFailure(res), 500)
+		detail := formatExecFailure(res)
+		for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
+			if address := envLookup(execEnv, key); address != "" {
+				detail = updateproxy.Redact(detail, address)
+			}
+		}
+		attempt.Error = truncateJobString(detail, 500)
 		return attempt, nil, false
 	}
 
@@ -1417,11 +1424,45 @@ func clampPercent(p int) int {
 	return p
 }
 
+var (
+	installDiagnosticURL = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
+	installFailureLine   = regexp.MustCompile(`(?im)^[ \t]*(?:error:|fatal:|curl: \([0-9]+\)|npm (?:err!|error) (?:code|errno)\b)`)
+)
+
+// Package managers often print progress before the actual failure, and their
+// download URLs can contain credentials or a temporary signature.
 func truncateJobString(s string, maxLen int) string {
+	s = installDiagnosticURL.ReplaceAllStringFunc(s, func(raw string) string {
+		location, err := url.Parse(raw)
+		if err != nil {
+			return "[URL]"
+		}
+		if location.User == nil && location.RawQuery == "" && location.Fragment == "" {
+			return raw
+		}
+		location.User, location.RawQuery, location.Fragment, location.RawFragment = nil, "", "", ""
+		location.ForceQuery = false
+		return location.String()
+	})
+	s = strings.ToValidUTF8(s, "�")
 	if maxLen <= 0 || len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen]
+	// Keep the actionable vendor error ahead of progress banners and stack traces.
+	if found := installFailureLine.FindStringIndex(s); found != nil {
+		s = s[found[0]:]
+		if len(s) <= maxLen {
+			return s
+		}
+	}
+	const omitted = "\n…\n"
+	if maxLen <= len(omitted) {
+		return strings.ToValidUTF8(s[:maxLen], "")
+	}
+	available := maxLen - len(omitted)
+	head := available / 3
+	tail := available - head
+	return strings.ToValidUTF8(s[:head], "") + omitted + strings.ToValidUTF8(s[len(s)-tail:], "")
 }
 
 // ProxySupport 返回该计划对任务期代理的支持情况，用于诊断与真实核对。

@@ -164,6 +164,10 @@ func (code codexVersionExit) Error() string { return "" }
 func (code codexVersionExit) ExitCode() int { return int(code) }
 func (code codexVersionExit) SilentExit()   {}
 
+func isCodexRawVersionFlag(args []string) bool {
+	return len(args) == 1 && (args[0] == "--version" || args[0] == "-V")
+}
+
 // runCodexRawVersion is the CLI wrapper's bounded diagnostic adapter. It does
 // not read account/default state, project config, or run arbitrary native argv.
 func runCodexRawVersion(ctx context.Context, arguments []string, runtime commandRuntime) error {
@@ -171,7 +175,7 @@ func runCodexRawVersion(ctx context.Context, arguments []string, runtime command
 		_, err := fmt.Fprintln(runtime.stdout, "aih-codex-raw-version-v1")
 		return err
 	}
-	if len(arguments) != 1 || (arguments[0] != "--version" && arguments[0] != "-V") {
+	if !isCodexRawVersionFlag(arguments) {
 		return fmt.Errorf("%w: raw Codex version requires --version or -V", errInvalidCommand)
 	}
 	// Canonical selection retains explicit override, authoritative managed

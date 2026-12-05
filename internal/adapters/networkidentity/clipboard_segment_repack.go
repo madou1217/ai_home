@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"sort"
-	"strings"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 )
@@ -90,7 +90,7 @@ func repackHeader(binding string, revision int64, checkpoint string) ([]byte, er
 // Re-encode only the header. The five canonical row classes are moved
 // verbatim, including fields deliberately omitted from the runtime index.
 // The existing parser independently checks the resulting exact ordered bytes.
-func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint string, revision int64) (result wire.HistorySegmentRepackPack, err error) {
+func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint, mode string, revision int64, dst io.Writer) (result wire.HistorySegmentRepackPack, err error) {
 	if s.first <= 0 || s.last < s.first || revision < s.last {
 		return result, ErrHistorySegments
 	}
@@ -103,6 +103,8 @@ func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint 
 	archive.Write(header)
 	rows := sha256.New()
 	rows.Write([]byte("aih-clipboard-history-repack-rows/1\x00"))
+	delta := sha256.New()
+	delta.Write([]byte("aih-clipboard-history-delta/1\x00"))
 	for i, r := range s.rows {
 		if e = ctx.Err(); e != nil {
 			return result, e
@@ -114,8 +116,10 @@ func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint 
 		archive.Write([]byte{'\n'})
 		rows.Write(r.raw)
 		rows.Write([]byte{'\n'})
+		delta.Write(r.raw)
+		delta.Write([]byte{'\n'})
 	}
-	record := wire.MetadataArchiveRecord{Version: 1, Revision: revision, CheckpointDigest: checkpoint, Counts: s.counts, Bytes: s.bytes + int64(len(header)), Digest: hex.EncodeToString(archive.Sum(nil)), PublicationMode: metadataPublicationMode()}
+	record := wire.MetadataArchiveRecord{Version: 1, Revision: revision, CheckpointDigest: checkpoint, Counts: s.counts, Bytes: s.bytes + int64(len(header)), Digest: hex.EncodeToString(archive.Sum(nil)), PublicationMode: mode}
 	if !boundedRolloverRecord(record) {
 		return result, ErrHistorySegments
 	}
@@ -141,8 +145,19 @@ func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint 
 		if _, e := parser.Write(b); e != nil {
 			return e
 		}
-		_, e := splitter.Write(b)
-		return e
+		if _, e := splitter.Write(b); e != nil {
+			return e
+		}
+		if dst != nil {
+			n, e := dst.Write(b)
+			if e != nil {
+				return e
+			}
+			if n != len(b) {
+				return io.ErrShortWrite
+			}
+		}
+		return nil
 	}
 	if e = write(header); e != nil {
 		return result, e
@@ -166,7 +181,7 @@ func (s *segmentRepackRows) pack(ctx context.Context, root, binding, checkpoint 
 	if digest != hex.EncodeToString(verifyHash.Sum(nil)) {
 		return result, ErrHistorySegments
 	}
-	return wire.HistorySegmentRepackPack{FirstRevision: s.first, LastRevision: s.last, Manifest: m, RowsDigest: digest}, nil
+	return wire.HistorySegmentRepackPack{FirstRevision: s.first, LastRevision: s.last, Manifest: m, RowsDigest: digest, DeltaDigest: hex.EncodeToString(delta.Sum(nil))}, nil
 }
 
 func repackPlanDigest(binding string, h segmentAuthorityHead, plan wire.HistorySegmentRepackPreview) (string, error) {
@@ -211,80 +226,11 @@ func PreviewSegmentRepack(ctx context.Context, root, required, expected string) 
 		if e = index.reconcile(ctx, source); e != nil {
 			return e
 		}
-		if index.history.disk == nil {
-			return ErrHistorySegments
-		}
-		log, e := h.generations()
+		result, e = buildSegmentRepack(ctx, root, w.witnessOwner, h, pair, index, expected, w.record.Revision, metadataPublicationMode(), false, nil)
 		if e != nil {
 			return e
 		}
-		result = wire.HistorySegmentRepackPreview{Format: segmentRepackFormat, CheckpointDigest: expected, PreviousRevision: h.target().Revision, PreviousDigest: h.target().Digest, PreviousGenerations: len(log) + 1, PreviousMembers: pair.memberCounts(), Counts: index.history.disk.counts, Packs: []wire.HistorySegmentRepackPack{}}
-		// Reserve the maximum header length used by any prospective group,
-		// including the final pack's current witness revision.
-		header, e := repackHeader(w.binding, w.record.Revision, expected)
-		if e != nil {
-			return e
-		}
-		var group segmentRepackRows
-		var totals [5]int64
-		emit := func(rev int64) error {
-			p, e := group.pack(ctx, root, w.binding, expected, rev)
-			if e != nil {
-				return e
-			}
-			result.Packs = append(result.Packs, p)
-			for i, n := range p.Manifest.Source.Counts {
-				totals[i] += n
-			}
-			group = segmentRepackRows{}
-			return nil
-		}
-		for i := 0; i <= len(log); i++ {
-			p := pair
-			commitment, previous := h.ChainDigest, strings.Repeat("0", 64)
-			var expectedGeneration wire.HistorySegmentGeneration
-			if i > 0 {
-				expectedGeneration = log[i-1]
-				p = pair.child(expectedGeneration.Source)
-				commitment, previous = expectedGeneration.Digest, expectedGeneration.PreviousDigest
-			}
-			part := segmentRepackRows{first: p.record.Revision, last: p.record.Revision}
-			_, actual, e := p.loadGenerationRows(ctx, w.witnessOwner, commitment, previous, false, pair.remainingPins(p), part.add)
-			if e != nil || part.counts != p.record.Counts || (i > 0 && actual != expectedGeneration) {
-				return ErrHistorySegments
-			}
-			if !group.fits(&part, int64(len(header))) {
-				if group.first == 0 {
-					return ErrHistorySegments
-				}
-				if e = emit(group.last); e != nil {
-					return e
-				}
-			}
-			if !group.fits(&part, int64(len(header))) {
-				return ErrHistorySegments
-			}
-			group.join(&part)
-		}
-		if e = emit(w.record.Revision); e != nil {
-			return e
-		}
-		if totals != result.Counts || len(result.Packs) > result.PreviousGenerations {
-			return ErrHistorySegments
-		}
-		var size, members int64
-		for _, p := range result.Packs {
-			size += p.Manifest.Source.Bytes
-			members += int64(len(p.Manifest.Segments) + 1)
-		}
-		if size > segmentAppendTotalBytes || members > segmentAppendPinnedLimit {
-			return ErrHistorySegments
-		}
-		result.ReducesGenerations = len(result.Packs) < result.PreviousGenerations
-		result.Digest, e = repackPlanDigest(w.binding, h, result)
-		if e != nil {
-			return e
-		}
+
 		checked, e := compactionCheckpoint(ctx, root, info, lease, source)
 		if e != nil || checked != before {
 			return ErrHistorySegments
@@ -298,4 +244,93 @@ func PreviewSegmentRepack(ctx context.Context, root, required, expected string) 
 		result = wire.HistorySegmentRepackPreview{}
 	}
 	return result, err
+}
+
+// Reuse the exact planner for preview, apply and interrupted recovery. The
+// publication mode and prospective revision are inputs, so recovery can
+// reproduce the approved plan without substituting the running revision.
+func buildSegmentRepack(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead, pair *segmentAuthorityPair, index *receiptIndex, expected string, revision int64, mode string, durable bool, capture func() (io.Writer, error)) (result wire.HistorySegmentRepackPreview, err error) {
+	if index.history.disk == nil {
+		return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+	}
+	log, e := h.generations()
+	if e != nil {
+		return wire.HistorySegmentRepackPreview{}, e
+	}
+	result = wire.HistorySegmentRepackPreview{Format: segmentRepackFormat, CheckpointDigest: expected, PreviousRevision: h.target().Revision, PreviousDigest: h.target().Digest, PreviousGenerations: len(log) + 1, PreviousMembers: pair.memberCounts(), Counts: index.history.disk.counts, Packs: []wire.HistorySegmentRepackPack{}}
+	// Reserve the maximum header length used by any prospective group,
+	// including the final pack's current witness revision.
+	header, e := repackHeader(w.binding, revision, expected)
+	if e != nil {
+		return wire.HistorySegmentRepackPreview{}, e
+	}
+	var group segmentRepackRows
+	var totals [5]int64
+	emit := func(rev int64) error {
+		var dst io.Writer
+		if capture != nil {
+			var e error
+			dst, e = capture()
+			if e != nil {
+				return e
+			}
+		}
+		p, e := group.pack(ctx, root, w.binding, expected, mode, rev, dst)
+		if e != nil {
+			return e
+		}
+		result.Packs = append(result.Packs, p)
+		for i, n := range p.Manifest.Source.Counts {
+			totals[i] += n
+		}
+		group = segmentRepackRows{}
+		return nil
+	}
+	for i := 0; i <= len(log); i++ {
+		p := pair
+		commitment, previous := h.ChainDigest, h.basePrevious()
+		var expectedGeneration wire.HistorySegmentGeneration
+		if i > 0 {
+			expectedGeneration = log[i-1]
+			p = pair.child(expectedGeneration.Source)
+			commitment, previous = expectedGeneration.Digest, expectedGeneration.PreviousDigest
+		}
+		part := segmentRepackRows{first: p.record.Revision, last: p.record.Revision}
+		_, actual, e := p.loadGenerationRows(ctx, w, commitment, previous, durable, pair.remainingPins(p), part.add)
+		if e != nil || part.counts != p.record.Counts || (i > 0 && actual != expectedGeneration) {
+			return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+		}
+		if !group.fits(&part, int64(len(header))) {
+			if group.first == 0 {
+				return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+			}
+			if e = emit(group.last); e != nil {
+				return wire.HistorySegmentRepackPreview{}, e
+			}
+		}
+		if !group.fits(&part, int64(len(header))) {
+			return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+		}
+		group.join(&part)
+	}
+	if e = emit(revision); e != nil {
+		return wire.HistorySegmentRepackPreview{}, e
+	}
+	if totals != result.Counts || len(result.Packs) > result.PreviousGenerations {
+		return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+	}
+	var size, members int64
+	for _, p := range result.Packs {
+		size += p.Manifest.Source.Bytes
+		members += int64(len(p.Manifest.Segments) + 1)
+	}
+	if size > segmentAppendTotalBytes || members > segmentAppendPinnedLimit {
+		return wire.HistorySegmentRepackPreview{}, ErrHistorySegments
+	}
+	result.ReducesGenerations = len(result.Packs) < result.PreviousGenerations
+	result.Digest, e = repackPlanDigest(w.binding, h, result)
+	if e != nil {
+		return wire.HistorySegmentRepackPreview{}, e
+	}
+	return result, ctx.Err()
 }

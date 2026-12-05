@@ -229,4 +229,9 @@ capacity、append 预测/执行/恢复、compact preview/执行/恢复复用 loa
 
 #### 长期目录重组计划
 
-以独立见证 clean checkpoint 和双分段当前 head 为锚，逐代验证全局成员和本地源库，再按原承诺读取每代主副本规范原始行（包括运行索引不保存的字段），贪心合并连续完整代；保持每包原字节、行、主体预算，不拆分确认/父项原子源代。按规范序排序、重新生成候选header、原始行摘要、archive SHA及分段manifest，使用独立磁盘parser再次验证；计划摘要绑定完整旧head、安装binding、checkpoint、所有包。仅私有计算，尚无正式换代授权或旧代清理。
+以独立见证 clean checkpoint 和双分段当前 head 为锚，逐代验证全局成员和本地源库，再按原承诺读取每代主副本规范原始行（包括运行索引不保存的字段），贪心合并连续完整代；保持每包原字节、行、主体预算，不拆分确认/父项原子源代。按规范序排序、重新生成候选header、原始行摘要、archive SHA及分段manifest，使用独立磁盘parser再次验证；计划摘要绑定完整旧head、安装binding、checkpoint、所有包。预览本身仅私有计算；实际授权切换见下节。
+
+
+#### v10 无损目录换代与独立见证恢复
+
+实际 repack 重新生成批准计划并绑定原权威、checkpoint、原始行和每包规范manifest/增量摘要；先在私有副本预测精确绑定后像，再预检两个新目录全部成员、排他发布/复用精确候选并认证固定句柄。新基线 record 嵌入独立见证 head，首包承诺以上一权威 tip 为前驱，后续包继续同域链；规范旧读者拒绝新字段。见证同一事务替换 head、登记 prior+plan marker 及已有 authority transition marker；源事务 CAS 切换目录/revision/digest，完整精确后像及双链复验后清除两 marker。专用恢复用旧 head 重建批准计划与新 head，仅允许精确前/后像，恢复原 head 或保留新 head；旧入口拒绝 repack marker。见证写事务固定 SQLite connection，busy_timeout=0，原 context 执行 begin/检查/提交前取消检查；nil Commit 才视为已提交，清理错误保留已提交语义。无自动旧目录删除、无生产升级。每套目录原有累计和单代限制不变，四份成员每份80句柄，spool每包16MiB/累计64MiB；临时磁盘需为旧/新验证及预测预留空间。成功后可脱离旧路径真实运行并再次追加/换代。不可合并的容量上限、单代流式化和生产验收仍需解决。

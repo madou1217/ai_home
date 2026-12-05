@@ -100,6 +100,9 @@ func SegmentAuthorityCapacity(ctx context.Context, root, required, expected stri
 			return e
 		}
 		registered := appendedBytes
+		if h.RepackBase != "" {
+			registered += pair.record.Bytes
+		}
 		for _, r := range catalog {
 			registered += r.Bytes
 		}

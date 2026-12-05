@@ -216,7 +216,7 @@ func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string,
 		}
 	}()
 	expected := p.record.Counts
-	first, _, e := p.loadGeneration(ctx, w, h.ChainDigest, strings.Repeat("0", 64), durable, p.remainingPins(p))
+	first, _, e := p.loadGeneration(ctx, w, h.ChainDigest, h.basePrevious(), durable, p.remainingPins(p))
 	if e != nil {
 		return nil, e
 	}

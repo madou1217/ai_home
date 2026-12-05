@@ -61,7 +61,7 @@ func (w *witnessOwner) runtimeTx(ctx context.Context, change func(*sql.Tx, []any
 // both markers. Check before any write and again in the same transaction.
 func rejectOfflineRecoveryMarkers(ctx context.Context, q schemaFenceQueryer) error {
 	var n int
-	if e := q.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE lower(name) IN ('witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration','witness_history_rollover','witness_segment_authority_transition','witness_segment_compaction')`).Scan(&n); e != nil || n != 0 {
+	if e := q.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE lower(name) IN ('witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration','witness_history_rollover','witness_segment_authority_transition','witness_segment_compaction','witness_segment_repack_prior')`).Scan(&n); e != nil || n != 0 {
 		return wire.ErrBackupWitness
 	}
 	if e := q.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE lower(name)='witness_receipt_binding'`).Scan(&n); e != nil {

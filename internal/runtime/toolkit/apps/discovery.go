@@ -38,12 +38,30 @@ func resolveProviderDefinition(cat *providers.Catalog, provider string) (provide
 
 // ResolveProviderCLIPath 解析原生 CLI 可执行文件绝对路径；保持各安装器优先目录顺序。
 func ResolveProviderCLIPath(provider string, opts Options) string {
+	if path, pinned := chosenAppPath(provider, "cli", opts); pinned {
+		return path
+	}
+	path := resolveLegacyProviderCLIPath(provider, opts)
+	if path != "" || provider == "codex" {
+		return path
+	}
+	if _, explicit := resolveEnvMap(opts)["AIH_"+strings.ToUpper(provider)+"_BINARY"]; explicit {
+		return ""
+	}
+	items := appSourceCandidates(context.Background(), provider, "cli", opts)
+	if len(items) > 0 {
+		return items[0].Path
+	}
+	return ""
+}
+
+func resolveLegacyProviderCLIPath(provider string, opts Options) string {
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	if norm == "" {
 		return ""
 	}
 	if norm == "codex" {
-		path, _ := resolveOfficialCodex(opts)
+		path, _ := resolveCodexAvailability(opts, true)
 		return path
 	}
 	cat := resolveCatalog(opts)
@@ -79,10 +97,28 @@ func ResolveProviderCLIPath(provider string, opts Options) string {
 func ResolveBinaryPath(provider, binary string, opts Options) string {
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	name := strings.TrimSpace(binary)
+	if path, pinned := chosenAppPath(norm, "cli", opts); pinned {
+		return path
+	}
 	if norm == "" || name == "" {
 		return ""
 	}
-	return resolveExecutableInCLIDirs(norm, []string{name}, getInstaller(norm), opts)
+	path := resolveExecutableInCLIDirs(norm, []string{name}, getInstaller(norm), opts)
+	if path != "" {
+		return path
+	}
+	def, _ := resolveProviderDefinition(resolveCatalog(opts), norm)
+	if def.CLI != nil && def.CLI.BinaryName == name {
+		return ResolveProviderCLIPath(norm, opts)
+	}
+	if spec := getInstaller(norm); spec != nil && spec.CLI != nil {
+		for _, bin := range spec.CLI.BinaryNames {
+			if bin == name {
+				return ResolveProviderCLIPath(norm, opts)
+			}
+		}
+	}
+	return ""
 }
 
 // resolveExecutableInCLIDirs 在安装器优先目录、PATH 与常见安装目录中按顺序查找。
@@ -271,9 +307,30 @@ func desktopCandidateMatchesRecord(ctx context.Context, provider string, candida
 
 // FindDesktopClientRecord 定位桌面应用（或 IDE）安装记录。
 func FindDesktopClientRecord(ctx context.Context, provider string, opts Options) *DesktopRecord {
+	if path, pinned := chosenAppPath(provider, "desktop", opts); pinned {
+		if path == "" {
+			return nil
+		}
+		if ide := getIDEClient(provider); ide != nil {
+			return desktopCandidateMatchesRecord(ctx, provider, path, &providers.DesktopPlatform{ClientName: ide.Name, ExecNames: ide.MacExecutableNames}, opts)
+		}
+		def, ok := resolveProviderDefinition(resolveCatalog(opts), provider)
+		if !ok {
+			return nil
+		}
+		cfg := resolveDesktopConfig(def, resolvePlatform(opts))
+		if cfg == nil {
+			return nil
+		}
+		return desktopCandidateMatchesRecord(ctx, provider, path, cfg, opts)
+	}
+	return findLegacyDesktopClientRecord(ctx, provider, opts)
+}
+
+func findLegacyDesktopClientRecord(ctx context.Context, provider string, opts Options) *DesktopRecord {
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	if ide := getIDEClient(norm); ide != nil {
-		return findIDEClientRecord(ctx, ide, opts)
+		return findLegacyIDEClientRecord(ctx, ide, opts)
 	}
 	p := resolvePlatform(opts)
 	cat := resolveCatalog(opts)
@@ -430,7 +487,7 @@ func findWindowsRegisteredDesktopClient(ctx context.Context, provider string, cf
 	return nil
 }
 
-func findIDEClientRecord(ctx context.Context, client *IDEClientSpec, opts Options) *DesktopRecord {
+func findLegacyIDEClientRecord(ctx context.Context, client *IDEClientSpec, opts Options) *DesktopRecord {
 	p := resolvePlatform(opts)
 	home := ResolveHostHome(opts)
 	env := resolveEnvMap(opts)
@@ -800,6 +857,9 @@ func (m *Manager) inventoryCacheKey(opts Options) string {
 }
 
 func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult {
+	opts.installSourceScans = make(map[string][]AppInstallation)
+	opts.winInstallFacts = &windowsInstallFacts{}
+	opts.installManagers = make(map[string]bool)
 	cat := resolveCatalog(opts)
 	p := resolvePlatform(opts)
 	home := ResolveHostHome(opts)
@@ -1063,6 +1123,19 @@ func (m *Manager) buildManagedApps(ctx context.Context, opts Options) ListResult
 			CanUninstall:         len(ResolveLifecyclePlans(ide.ID, "desktop", "uninstall", opts, "", rec)) > 0,
 			IntegrationProviders: integrations,
 		})
+	}
+
+	for i := range resultApps {
+		app := &resultApps[i]
+		kind := app.Type
+		if kind == "ide" {
+			kind = "desktop"
+		}
+		method, _ := selectedInstallSource(app.Provider, kind, opts)
+		app.InstallMethod = method
+		if method != "" {
+			app.InstallMethodLabel = methodLabel(method)
+		}
 	}
 
 	// 插件应用是增量：与内置 appId 冲突时由 pluginAppViews 跳过，不覆盖内置。

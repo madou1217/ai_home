@@ -131,6 +131,7 @@ func NewRunner(options Options) (*Runner, error) {
 	}
 	resolver := defaultBinaryResolver()
 	resolver.discover = options.DiscoverBinary
+	resolver.hostHome = options.HostHomeDir
 	return &Runner{
 		credentials:               options.Credentials,
 		stdin:                     options.Stdin,

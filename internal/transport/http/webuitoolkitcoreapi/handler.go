@@ -59,6 +59,7 @@ const (
 	// 受管应用与统一安装任务路由。
 	AppsPath                = "/v1/management/webui/toolkit/apps"
 	AppConfigPath           = "/v1/management/webui/toolkit/apps/{appId}/config"
+	AppInstallSourcePath    = "/v1/management/webui/toolkit/apps/{appId}/install-source"
 	AppCheckUpdatePath      = "/v1/management/webui/toolkit/apps/{appId}/check-update"
 	AppOpenPath             = "/v1/management/webui/toolkit/apps/{appId}/open"
 	AppsInstallPath         = "/v1/management/webui/toolkit/apps/install"
@@ -94,6 +95,7 @@ type Dependencies struct {
 	Authorizer             Authorizer
 	AIHomeDir              string
 	HostHomeDir            string
+	AppHostHomeDir         string
 	Catalog                *providers.Catalog
 	DefaultAccountResolver DefaultAccountResolver
 	AppLauncher            webuiopenappapi.Launcher
@@ -307,6 +309,9 @@ func NewHandler(deps Dependencies) (*Handler, error) {
 		// 安装计划跟随工具箱的 npm 镜像设置（见 apps.effectiveNPMRegistry）。
 		NPMRegistry: func() string { return mirrorsMgr.NPMRegistry(context.Background()) },
 	}
+	if deps.AppHostHomeDir != "" {
+		appsOpts.HostHomeDir = deps.AppHostHomeDir
+	}
 	if deps.AppsBaseOpts != nil {
 		appsOpts = *deps.AppsBaseOpts
 	}
@@ -395,6 +400,7 @@ func (h *Handler) registerRoutes() {
 
 	h.mux.HandleFunc(AppsPath, h.handleAppsList)
 	h.mux.HandleFunc(AppConfigPath, h.handleAppConfig)
+	h.mux.HandleFunc(AppInstallSourcePath, h.handleAppInstallSource)
 	h.mux.HandleFunc(AppCheckUpdatePath, h.handleAppCheckUpdate)
 	h.mux.HandleFunc(AppOpenPath, h.handleAppOpen)
 	h.mux.HandleFunc(AppsInstallPath, h.handleAppsInstall)

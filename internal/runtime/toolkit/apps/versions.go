@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
 
@@ -185,18 +187,32 @@ func (m *Manager) scheduleVersionProbe(kind, target string, opts Options, probe 
 }
 
 func probeCLIBinaryVersion(ctx context.Context, binaryPath string, opts Options) string {
-	if strings.HasSuffix(strings.ToLower(binaryPath), ".cjs") {
-		nodeBin := nonEmpty(opts.NodeExecPath, "node")
-		res := opts.exec().Run(ctx, nodeBin, []string{binaryPath, "--version"}, environment.ExecOptions{Timeout: 3 * time.Second, Env: opts.Env})
-		if res.OK {
-			if v, ok := NormalizeVersionString(res.Stdout + "\n" + res.Stderr); ok {
-				return v
-			}
-		}
-		return ""
-	}
+	return probeCLIVersionWithin(ctx, binaryPath, opts, 3*time.Second)
+}
+
+func probeCLILifecycleVersion(ctx context.Context, binaryPath string, opts Options) string {
+	// A healthy launcher can take longer than an interactive inventory probe,
+	// particularly during package installation and first-run OS validation.
+	return probeCLIVersionWithin(ctx, binaryPath, opts, 15*time.Second)
+}
+
+func probeCLIVersionWithin(ctx context.Context, binaryPath string, opts Options, timeout time.Duration) string {
+	ext := strings.ToLower(filepath.Ext(binaryPath))
 	for _, flag := range []string{"--version", "-v"} {
-		res := opts.exec().Run(ctx, binaryPath, []string{flag}, environment.ExecOptions{Timeout: 3 * time.Second, Env: opts.Env})
+		cmd, args := binaryPath, []string{flag}
+		if providercli.IsNodeScriptEntry(binaryPath) {
+			cmd, args = nonEmpty(opts.NodeExecPath, "node"), []string{binaryPath, flag}
+			if resolvePlatform(opts) == platformWindows && opts.InstallMethod == "bun" && opts.NodeExecPath == "" {
+				if _, err := windowsNPMExecutable("node.exe", opts); err != nil {
+					cmd = "bun.exe"
+				}
+			}
+		} else if resolvePlatform(opts) == platformWindows && (ext == ".cmd" || ext == ".bat") {
+			// The shell shim is a scanned executable. Only fixed version flags
+			// are allowed here and the executable path is a quoted literal.
+			cmd, args = windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", "& " + powershellQuote(binaryPath) + " " + flag + "; exit $LASTEXITCODE"}
+		}
+		res := opts.exec().Run(ctx, cmd, args, environment.ExecOptions{Timeout: timeout, Env: opts.Env})
 		if res.OK {
 			if v, ok := NormalizeVersionString(res.Stdout + "\n" + res.Stderr); ok {
 				return v
@@ -267,7 +283,7 @@ func (m *Manager) CheckManagedAppUpdate(ctx context.Context, app AppView, opts O
 		currentVer = &parsed
 	}
 	src := normalizeVersionSource(app.VersionSource)
-	if src == nil && app.Pkg != "" {
+	if src == nil && app.Pkg != "" && getInstaller(app.Provider) == nil {
 		src = normalizeVersionSource(&VersionSource{Type: "npm", PackageName: app.Pkg})
 	}
 	base := UpdateCheckResult{
@@ -313,6 +329,8 @@ func versionSourceCacheKey(src VersionSource) string {
 	switch src.Type {
 	case "npm":
 		return "npm:" + strings.ToLower(src.PackageName)
+	case "homebrew_formula":
+		return "homebrew_formula:" + strings.ToLower(src.PackageName)
 	case "homebrew_cask":
 		return "homebrew_cask:" + strings.ToLower(src.Cask)
 	case "winget":
@@ -366,7 +384,7 @@ func queryRemoteLatestVersion(ctx context.Context, src VersionSource, opts Optio
 	switch src.Type {
 	case "npm":
 		cmd, userCfg := npmCommand(opts)
-		res := opts.exec().Run(ctx, cmd, []string{"view", src.PackageName, "version", "--userconfig=" + userCfg, "--registry=" + NPMRegistry}, execOpts)
+		res := runSourceManager(ctx, LifecyclePlan{Command: cmd, Args: []string{"view", src.PackageName, "version", "--userconfig=" + userCfg, "--registry=" + effectiveNPMRegistry(opts)}}, opts, execOpts)
 		if res.OK {
 			if v, ok := NormalizeVersionString(res.Stdout); ok {
 				return latestQueryResult{OK: true, LatestVersion: v}
@@ -374,6 +392,21 @@ func queryRemoteLatestVersion(ctx context.Context, src VersionSource, opts Optio
 		}
 		return latestQueryResult{OK: false, Error: nonEmpty(strings.TrimSpace(res.Stderr), nonEmpty(res.Message, "latest_version_unavailable"))}
 
+	case "homebrew_formula":
+		res := opts.exec().Run(ctx, "brew", []string{"info", "--formula", "--json=v2", src.PackageName}, execOpts)
+		var response struct {
+			Formulae []struct {
+				Versions struct {
+					Stable string `json:"stable"`
+				} `json:"versions"`
+			} `json:"formulae"`
+		}
+		if res.OK && json.Unmarshal([]byte(res.Stdout), &response) == nil && len(response.Formulae) == 1 {
+			if v, ok := NormalizeVersionString(response.Formulae[0].Versions.Stable); ok {
+				return latestQueryResult{OK: true, LatestVersion: v}
+			}
+		}
+		return latestQueryResult{OK: false, Error: nonEmpty(strings.TrimSpace(res.Stderr), nonEmpty(res.Message, "latest_version_unavailable"))}
 	case "homebrew_cask":
 		res := opts.exec().Run(ctx, "brew", []string{"info", "--cask", "--json=v2", src.Cask}, execOpts)
 		if res.OK {

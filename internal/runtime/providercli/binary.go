@@ -14,8 +14,10 @@ var ErrProviderBinaryNotFound = errors.New("Provider 官方 CLI 不存在")
 
 // binaryResolver 解析官方 CLI，并绕开当前安装中仍存在的旧 AIH Node hook。
 type binaryResolver struct {
-	lookupEnv func(string) (string, bool)
-	lookPath  func(string) (string, error)
+	lookupEnv         func(string) (string, bool)
+	lookPath          func(string) (string, error)
+	hostHome          string
+	skipInstallSource bool
 	// discover 用安装器认可的位置补充 PATH（例如 agy 落在 ~/.local/bin）。
 	// 为空时保持纯 PATH 解析；Codex 始终使用自己的受管发现策略。
 	discover func(providerID, binary string) string
@@ -24,7 +26,7 @@ type binaryResolver struct {
 // Resolve 优先使用显式官方路径，并拒绝执行无法安全绕过的旧 Node Hook。
 func (resolver binaryResolver) Resolve(providerID string, binary string) (string, error) {
 	if providerID == "codex" {
-		return resolver.resolveCodexBinary(binary, "")
+		return resolver.resolveCodexBinary(binary, resolver.hostHome)
 	}
 	overrideName := "AIH_" + strings.ToUpper(providerID) + "_BINARY"
 	candidate := binary
@@ -34,6 +36,9 @@ func (resolver binaryResolver) Resolve(providerID string, binary string) (string
 			return "", ErrProviderBinaryNotFound
 		}
 		candidate = override
+	}
+	if path, chosen, err := resolver.toolkitCLIPath(providerID, resolver.hostHome); chosen || err != nil {
+		return resolver.checkToolkitOverride(path, err, override, hasOverride)
 	}
 	if !hasOverride && resolver.discover != nil {
 		if discovered := strings.TrimSpace(resolver.discover(providerID, candidate)); discovered != "" {
@@ -65,6 +70,7 @@ func ResolveBinary(providerID string, binary string) (string, error) {
 // 用户安装目录；只靠 exec.LookPath 会把 codebuddy 解析成不存在的系统路径。
 func ResolveBinaryForHost(providerID, binary, hostHomeDir string) (string, error) {
 	resolver := defaultBinaryResolver()
+	resolver.hostHome = hostHomeDir
 	if isCodeBuddyFamilyProvider(providerID) {
 		resolver.discover = func(_, _ string) string {
 			return discoverCodeBuddyBinary(hostHomeDir)

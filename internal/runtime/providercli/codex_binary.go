@@ -15,9 +15,10 @@ import (
 
 // CodexBinaryOptions adapts host discovery to the shared safe resolver.
 type CodexBinaryOptions struct {
-	HostHomeDir string
-	LookupEnv   func(string) (string, bool)
-	LookPath    func(string) (string, error)
+	HostHomeDir       string
+	SkipInstallSource bool
+	LookupEnv         func(string) (string, bool)
+	LookPath          func(string) (string, error)
 }
 
 // ResolveCodexBinary is the canonical resolver for CLI and app-server launches.
@@ -29,6 +30,7 @@ func ResolveCodexBinary(hostHomeDir string) (string, error) {
 // ResolveCodexBinaryWithOptions shares availability semantics with the toolkit.
 func ResolveCodexBinaryWithOptions(options CodexBinaryOptions) (string, error) {
 	resolver := defaultBinaryResolver()
+	resolver.skipInstallSource = options.SkipInstallSource
 	if options.LookupEnv != nil {
 		resolver.lookupEnv = options.LookupEnv
 	}
@@ -42,7 +44,15 @@ func (resolver binaryResolver) resolveCodexBinary(binary, hostHomeDir string) (s
 	if hostHomeDir == "" {
 		hostHomeDir, _ = resolver.lookupEnv("AIH_HOST_HOME")
 	}
-	if override, hasOverride := resolver.lookupEnv("AIH_CODEX_BINARY"); hasOverride {
+	override, hasOverride := resolver.lookupEnv("AIH_CODEX_BINARY")
+	if path, chosen, err := resolver.toolkitCLIPath("codex", hostHomeDir); chosen || err != nil {
+		path, err = resolver.checkToolkitOverride(path, err, override, hasOverride)
+		if err != nil {
+			return "", err
+		}
+		return resolveCodexHook(path)
+	}
+	if hasOverride {
 		var err error
 		if override == "" || override != strings.TrimSpace(override) {
 			err = errors.New("AIH_CODEX_BINARY 必须非空且没有首尾空格")

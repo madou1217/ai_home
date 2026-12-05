@@ -14,6 +14,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
 
 // ListUpgradeCandidateProviders 返回声明了 npm CLI 包的候选 provider 列表（有包名才能钉版本升级/回滚）。
@@ -294,14 +295,32 @@ func (d *RealDeps) CheckQuiescence(_ context.Context, provider string) (Quiescen
 }
 
 func (d *RealDeps) RunPlans(ctx context.Context, plans []InstallPlan, provider string, version string, phase string) PlanResult {
-	if provider == "codex" {
-		managedPlan := false
-		for _, plan := range plans {
-			if plan.Command == "aih-managed-codex" {
-				managedPlan = true
+	release, err := installsource.Acquire(d.hostHomeDir, provider, "cli")
+	if err != nil {
+		return PlanResult{Error: err.Error()}
+	}
+	defer release()
+	selected, err := installsource.Read(d.hostHomeDir, provider, "cli")
+	if err != nil {
+		return PlanResult{Error: err.Error()}
+	}
+	current := d.inspectChannel(ctx, provider)
+	for _, plan := range plans {
+		if plan.sourceChannel != "" && (plan.sourceChannel != current.Channel || plan.sourcePath != "" && plan.sourcePath != current.ResolvedPath) {
+			return PlanResult{Error: "toolkit_install_source_changed"}
+		}
+		if selected != nil {
+			matches := selected.Method == "aih-npm" && current.Channel == ChannelAIHManaged ||
+				selected.Method == "npm" && current.Channel == ChannelNpmGlobal ||
+				selected.Method == "official" && (current.Channel == ChannelStandaloneRelease || current.Channel == ChannelVendorSelfUpdate)
+			if !matches || plan.sourceChannel == "" {
+				return PlanResult{Error: "selected_install_source_not_pinnable"}
 			}
 		}
-		if managedPlan || d.inspectChannel(ctx, provider).Channel == ChannelAIHManaged {
+		if plan.Command == "aih-managed-codex" {
+			if provider != "codex" || current.Channel != ChannelAIHManaged {
+				return PlanResult{Error: "toolkit_install_source_changed"}
+			}
 			return d.runCodexRuntime(ctx, version, phase)
 		}
 	}
@@ -363,6 +382,12 @@ func (d *RealDeps) resolveCLIPath(provider string) string {
 			return ""
 		}
 		return resolved
+	}
+	if selected, err := installsource.Read(d.hostHomeDir, provider, "cli"); err != nil {
+		return ""
+	} else if selected != nil {
+		path, _ := selected.ExistingPath()
+		return path
 	}
 	binName := ProviderBinaryName(d.catalog, provider)
 	if d.resolveCommand != nil {

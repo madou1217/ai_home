@@ -23,13 +23,15 @@ const (
 
 // InstallPlan 描述一次可执行的 CLI 定向安装/回滚命令。
 type InstallPlan struct {
-	ID          string
-	Label       string
-	Command     string
-	Args        []string
-	Env         map[string]string
-	Timeout     time.Duration
-	PostInstall []string
+	sourceChannel string
+	sourcePath    string
+	ID            string
+	Label         string
+	Command       string
+	Args          []string
+	Env           map[string]string
+	Timeout       time.Duration
+	PostInstall   []string
 }
 
 // PlanBuildInput 描述构造定向安装计划的输入上下文。
@@ -46,6 +48,15 @@ type PlanBuildInput struct {
 
 // BuildPinnedPlans 为升级或回滚构建确定版本安装计划。
 func BuildPinnedPlans(input PlanBuildInput) ([]InstallPlan, string) {
+	plans, reason := buildPinnedPlans(input)
+	for i := range plans {
+		plans[i].sourceChannel = input.Channel
+		plans[i].sourcePath = input.CLIPath
+	}
+	return plans, reason
+}
+
+func buildPinnedPlans(input PlanBuildInput) ([]InstallPlan, string) {
 	version := NormalizeVersionSpec(input.Version)
 	if version == "" {
 		return nil, "invalid_version"

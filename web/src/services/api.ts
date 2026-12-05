@@ -111,6 +111,7 @@ import type {
   ProviderConfigSaveResponse,
   ProviderConfigValidationResponse,
   ManagedAppsResponse,
+  ManagedAppInstallSource,
   ManagedAppUpdateResponse,
   ToolPermissionSettingsResponse,
   AccountAppLaunchResponse,
@@ -3410,8 +3411,17 @@ export const toolkitAPI = {
     const response = await api.get<{ ok: boolean; candidates?: ToolkitProxyCandidate[] }>('/webui/proxy-candidates');
     return Array.isArray(response.data.candidates) ? response.data.candidates : [];
   },
-  listApps: async (): Promise<ManagedAppsResponse> => {
-    const response = await api.get<ManagedAppsResponse>('/webui/toolkit/apps');
+  listApps: async (refresh = false): Promise<ManagedAppsResponse> => {
+    const response = await api.get<ManagedAppsResponse>('/webui/toolkit/apps', { params: refresh ? { refresh: 1 } : undefined });
+    return response.data;
+  },
+  getAppInstallSource: async (appId: string): Promise<ManagedAppInstallSource> => {
+    const response = await api.get<ManagedAppInstallSource>('/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source');
+    return response.data;
+  },
+  setAppInstallSource: async (appId: string, method: string, path?: string): Promise<ManagedAppInstallSource> => {
+    const response = await api.put<ManagedAppInstallSource>('/webui/toolkit/apps/' + encodeURIComponent(appId) + '/install-source',
+      { method, ...(path ? { path } : {}) });
     return response.data;
   },
   getAppPermissionSettings: async (appId: string): Promise<ToolPermissionSettingsResponse> => {
@@ -3476,15 +3486,16 @@ export const toolkitAPI = {
     );
     return response.data.job;
   },
-  planAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string): Promise<{ ok: boolean; action?: string; label?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }> => {
-    const response = await api.post<{ ok: boolean; action?: string; label?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }>(
+  planAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string): Promise<{ ok: boolean; action?: string; label?: string; installMethod?: string; installPath?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }> => {
+    const response = await api.post<{ ok: boolean; action?: string; label?: string; installMethod?: string; installPath?: string; plans?: Array<{ id: string; label: string; command: string; args: string[] }>; proxy?: string; error?: string; message?: string }>(
       '/webui/toolkit/apps/plan', { appId, action, kind, ...(proxy ? { proxy } : {}) }
     );
     return response.data;
   },
-  executeAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string): Promise<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }> => {
+  executeAppAction: async (appId: string, action: 'install' | 'update' | 'uninstall', kind?: 'cli' | 'desktop' | 'ide', proxy?: string, expected?: { installMethod?: string; installPath?: string }): Promise<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }> => {
     const response = await api.post<{ ok: boolean; accepted?: boolean; alreadyRunning?: boolean; job?: AppInstallJob; error?: string; message?: string }>(
-      '/webui/toolkit/apps/install', { appId, action, kind, ...(proxy ? { proxy } : {}) }
+      '/webui/toolkit/apps/install', { appId, action, kind, ...(proxy ? { proxy } : {}),
+        expectedInstallMethod: expected?.installMethod, expectedInstallPath: expected?.installPath }
     );
     return response.data;
   },

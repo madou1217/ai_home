@@ -981,53 +981,34 @@ func HasDesktopInstallPlan(provider string, opts Options) bool {
 	return len(ResolveDesktopInstallPlans(provider, opts)) > 0
 }
 
-// ResolveDesktopVersionSource 返回桌面端远程版本源（用于 check-update）。
+// Source selection owns update notifications as well as mutations.
 func ResolveDesktopVersionSource(provider string, opts Options) *VersionSource {
-	spec := getInstaller(provider)
-	if spec == nil || spec.Desktop == nil {
-		return nil
-	}
-	desc := spec.Desktop[resolvePlatform(opts)]
-	if desc == nil {
-		return nil
-	}
-	if desc.ExplicitVersionSource != nil {
-		return normalizeVersionSource(desc.ExplicitVersionSource)
-	}
-	for _, plan := range ResolveDesktopInstallPlans(provider, opts) {
-		if src := inferVersionSourceFromPlan(plan); src != nil {
-			return src
-		}
-	}
-	return nil
+	return selectedVersionSource(provider, "desktop", opts)
 }
 
-// ResolveCLIVersionSource 返回 CLI 远程版本源。
 func ResolveCLIVersionSource(provider, pkg string, opts Options) *VersionSource {
-	spec := getInstaller(provider)
-	if spec != nil && spec.CLI != nil {
-		if spec.CLI.ExplicitVersionSource != nil {
-			return normalizeVersionSource(spec.CLI.ExplicitVersionSource)
-		}
-		if src := normalizeVersionSource(&VersionSource{Type: "npm", PackageName: nonEmpty(pkg, spec.CLI.Pkg)}); src != nil {
-			return src
-		}
-		if spec.CLI.ResolveInstallPlans != nil {
-			for _, plan := range spec.CLI.ResolveInstallPlans(opts) {
-				if src := inferVersionSourceFromPlan(plan); src != nil {
-					return src
-				}
-			}
-		}
+	if getInstaller(provider) == nil {
+		return normalizeVersionSource(&VersionSource{Type: "npm", PackageName: pkg})
 	}
-	if src := normalizeVersionSource(&VersionSource{Type: "npm", PackageName: pkg}); src != nil {
-		return src
+	return selectedVersionSource(provider, "cli", opts)
+}
+
+func selectedVersionSource(provider, kind string, opts Options) *VersionSource {
+	method, _ := selectedInstallSource(provider, kind, opts)
+	for _, plan := range lifecycleInstallCatalog(provider, kind, opts) {
+		if installMethodForPlan(plan) != method {
+			continue
+		}
+		if method == "pnpm" || method == "yarn" || method == "bun" {
+			return normalizeVersionSource(&VersionSource{Type: "npm", PackageName: plan.Args[len(plan.Args)-1]})
+		}
+		return inferVersionSourceFromPlan(plan)
 	}
 	return nil
 }
 
-// ResolveLifecyclePlans 返回给定 provider / kind / action 的可执行生命周期计划。
-func ResolveLifecyclePlans(provider, kind, action string, opts Options, installedPath string, installedRecord *DesktopRecord) []LifecyclePlan {
+// catalogLifecyclePlans returns the provider descriptor recipes before source selection.
+func catalogLifecyclePlans(provider, kind, action string, opts Options, installedPath string, installedRecord *DesktopRecord) []LifecyclePlan {
 	normProvider := strings.ToLower(strings.TrimSpace(provider))
 	normKind := strings.ToLower(strings.TrimSpace(kind))
 	normAction := strings.ToLower(strings.TrimSpace(action))

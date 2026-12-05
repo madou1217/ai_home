@@ -33,28 +33,33 @@ const (
 type Options struct {
 	Catalog *providers.Catalog
 	// PluginApps 是插件式应用安装端口；nil 表示当前宿主未启用插件应用。
-	PluginApps        appinstall.Source
-	AIHomeDir         string
-	HostHomeDir       string
-	Platform          string
-	Arch              string
-	NodeVersion       string
-	NodeExecPath      string
-	Env               map[string]string
-	Executor          environment.Executor
-	LookPath          func(string) (string, error)
-	HTTPClient        *http.Client
-	SpawnDetached     func(command string, args []string, env map[string]string) error
-	Now               func() time.Time
-	Sleep             func(context.Context, time.Duration) error
-	CacheInventory    *bool
-	RefreshInventory  bool
-	ProbeVersions     string
-	InventoryCacheKey string
-	Timeout           time.Duration
-	InstalledPath     string
-	VerifyRetries     int
-	VerifyRetryDelay  time.Duration
+	PluginApps         appinstall.Source
+	AIHomeDir          string
+	HostHomeDir        string
+	Platform           string
+	Arch               string
+	NodeVersion        string
+	NodeExecPath       string
+	Env                map[string]string
+	Executor           environment.Executor
+	LookPath           func(string) (string, error)
+	HTTPClient         *http.Client
+	SpawnDetached      func(command string, args []string, env map[string]string) error
+	Now                func() time.Time
+	Sleep              func(context.Context, time.Duration) error
+	CacheInventory     *bool
+	RefreshInventory   bool
+	ProbeVersions      string
+	InventoryCacheKey  string
+	Timeout            time.Duration
+	InstalledPath      string
+	InstallMethod      string
+	InstallSourcePath  string
+	installSourceScans map[string][]AppInstallation
+	winInstallFacts    *windowsInstallFacts
+	installManagers    map[string]bool
+	VerifyRetries      int
+	VerifyRetryDelay   time.Duration
 
 	// Hook options retain the legacy explicit installer contract.
 	HookEvents              []string
@@ -94,7 +99,7 @@ type Options struct {
 	EgressAutoProxy EgressAutoProxyProvider
 
 	// SenderExecPath 覆盖原生 Hook 发送器；为空时定位当前、同目录或 PATH 上的 aih-server。
-	SenderExecPath string
+	SenderExecPath       string
 	ServerHost           string
 	ServerPort           int
 	CredentialHelperPath string
@@ -207,6 +212,8 @@ type AppView struct {
 	SyncMode             string         `json:"syncMode"`
 	HookReason           string         `json:"hookReason"`
 	HookMissingEvents    []string       `json:"hookMissingEvents"`
+	InstallMethod        string         `json:"installMethod,omitempty"`
+	InstallMethodLabel   string         `json:"installMethodLabel,omitempty"`
 	InstallAvailable     bool           `json:"installAvailable"`
 	CanUpdate            bool           `json:"canUpdate"`
 	CanUninstall         bool           `json:"canUninstall"`
@@ -333,11 +340,13 @@ type HooksActionResponse struct {
 
 // InstallInput 表示安装/更新/卸载目标或计划请求入参。
 type InstallInput struct {
-	AppID         string `json:"appId"`
-	Provider      string `json:"provider"`
-	Kind          string `json:"kind"`
-	Action        string `json:"action"`
-	InstalledPath string `json:"installedPath,omitempty"`
+	ExpectedInstallMethod string `json:"expectedInstallMethod,omitempty"`
+	ExpectedInstallPath   string `json:"expectedInstallPath,omitempty"`
+	AppID                 string `json:"appId"`
+	Provider              string `json:"provider"`
+	Kind                  string `json:"kind"`
+	Action                string `json:"action"`
+	InstalledPath         string `json:"installedPath,omitempty"`
 	// Proxy 是本次安装/更新的代理选择器：候选名称、稳定 ID、ssh:conn_...、
 	// pool、auto 或 HTTP(S) URL。空值表示继承当前环境。
 	Proxy string `json:"proxy,omitempty"`
@@ -371,11 +380,13 @@ type EgressAutoProxyProvider func(notify func(string)) *updateproxy.EgressRotati
 
 // InstallTarget 是归一化后的安装目标。
 type InstallTarget struct {
-	AppID    string `json:"appId"`
-	Provider string `json:"provider"`
-	Kind     string `json:"kind"`
-	Action   string `json:"action"`
-	Key      string `json:"key"`
+	sourceMethod string
+	sourcePath   string
+	AppID        string `json:"appId"`
+	Provider     string `json:"provider"`
+	Kind         string `json:"kind"`
+	Action       string `json:"action"`
+	Key          string `json:"key"`
 }
 
 // LifecyclePlan 描述一条可执行或可预览的生命周期命令。
@@ -391,17 +402,19 @@ type LifecyclePlan struct {
 
 // PlanResponse 是 POST /toolkit/apps/plan 的响应。
 type PlanResponse struct {
-	OK       bool            `json:"ok"`
-	AppID    string          `json:"appId,omitempty"`
-	Provider string          `json:"provider,omitempty"`
-	Kind     string          `json:"kind,omitempty"`
-	Action   string          `json:"action,omitempty"`
-	Key      string          `json:"key,omitempty"`
-	Label    string          `json:"label,omitempty"`
-	Plans    []LifecyclePlan `json:"plans,omitempty"`
-	Proxy    string          `json:"proxy,omitempty"`
-	Error    string          `json:"error,omitempty"`
-	Message  string          `json:"message,omitempty"`
+	InstallMethod string          `json:"installMethod,omitempty"`
+	InstallPath   string          `json:"installPath,omitempty"`
+	OK            bool            `json:"ok"`
+	AppID         string          `json:"appId,omitempty"`
+	Provider      string          `json:"provider,omitempty"`
+	Kind          string          `json:"kind,omitempty"`
+	Action        string          `json:"action,omitempty"`
+	Key           string          `json:"key,omitempty"`
+	Label         string          `json:"label,omitempty"`
+	Plans         []LifecyclePlan `json:"plans,omitempty"`
+	Proxy         string          `json:"proxy,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	Message       string          `json:"message,omitempty"`
 }
 
 // AttemptView 记录单步生命周期执行结果。

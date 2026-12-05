@@ -43,33 +43,24 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 	if opts.Executor == nil {
 		opts.Executor = hostexec.Executor{ProcessGroup: true}
 	}
-	installed := ResolveProviderCLIPath(provider, opts)
+	opts, release, err := beginInstallSourceMutation(provider, "cli", opts)
+	if err != nil {
+		return CLIUpdateResult{}, err
+	}
+	defer release()
+	installed := opts.InstallSourcePath
 	if action == "update" && installed == "" {
 		return CLIUpdateResult{}, fmt.Errorf("未找到 %s CLI；请先运行 aih %s install", provider, provider)
 	}
 	before := ""
 	if installed != "" {
-		before = probeCLIBinaryVersion(ctx, installed, opts)
+		before = probeCLILifecycleVersion(ctx, installed, opts)
 	}
 	plans := ResolveLifecyclePlans(provider, "cli", action, opts, installed, nil)
-	// Update retains its selected channel; install uses the catalog's existing
-	// install lifecycle rather than inferring a different action from PATH.
-	if action == "update" && provider == "claude" {
-		var err error
-		plans, err = claudeCLIUpdatePlans(installed, opts, plans)
-		if err != nil {
-			return CLIUpdateResult{}, err
-		}
-	}
 	if len(plans) == 0 {
 		return CLIUpdateResult{}, fmt.Errorf("%s 不支持 CLI %s", provider, label)
 	}
-	// Windows 上只要本轮配了代理（显式或自动），就必须保证计划真的会走代理。
-	// 判定与 WebUI 作业共用 planHonorsProxy：同一个问题不在这里另写一套。
-	//
-	// 语义是「剔除不可代理的计划」：同一 provider 的 Windows 计划常是
-	// PowerShell / cmd / winget 混合列表，逐条尝试；把 winget 剔掉后其余计划
-	// 仍能完成安装，全部被剔时才如实失败。
+	// Proxy support is checked against this single selected source.
 	if proxyActive && resolvePlatform(opts) == platformWindows {
 		plans, _ = EnsureWingetProxy(ctx, plans, opts, progress)
 		kept := make([]LifecyclePlan, 0, len(plans))
@@ -93,8 +84,10 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		plans = kept
 	}
 	manager := NewJobManager(nil, opts)
-	if attempt, _ := manager.checkCLIMinNodeVersion(ctx, spec.CLI, opts); attempt != nil {
-		return CLIUpdateResult{}, fmt.Errorf("%s", attempt.Error)
+	if usesNodeForInstall(opts.InstallMethod) {
+		if attempt, _ := manager.checkCLIMinNodeVersion(ctx, spec.CLI, opts); attempt != nil {
+			return CLIUpdateResult{}, fmt.Errorf("%s", attempt.Error)
+		}
 	}
 	target := &InstallTarget{AppID: provider, Provider: provider, Kind: "cli", Action: action, Key: "cli:" + provider}
 	var failures []string
@@ -116,12 +109,15 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		if result == nil || result.CLIPath == "" {
 			return CLIUpdateResult{}, fmt.Errorf("%s命令结束，但未能确认 %s 实际 CLI 路径", label, provider)
 		}
-		version := probeCLIBinaryVersion(ctx, result.CLIPath, opts)
+		version := probeCLILifecycleVersion(ctx, result.CLIPath, opts)
 		if err := ctx.Err(); err != nil {
 			return CLIUpdateResult{}, err
 		}
 		if version == "" {
 			return CLIUpdateResult{}, fmt.Errorf("%s命令结束，但无法读取 %s CLI 的实际版本", label, provider)
+		}
+		if err := bindInstalledSource(provider, "cli", opts.InstallMethod, result.CLIPath, opts); err != nil {
+			return CLIUpdateResult{}, err
 		}
 		return CLIUpdateResult{CLIPath: result.CLIPath, BeforeVersion: before, Version: version}, nil
 	}

@@ -4,12 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/host/aihcli"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiopenappapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiterminalapi"
 )
+
+// webUIAppHostHome makes app inventory and account-scoped launches read the same
+// Toolkit selection as the host CLI when an explicit host home is configured.
+func webUIAppHostHome(dependencies webuiRouteDependencies) string {
+	if home := strings.TrimSpace(os.Getenv("AIH_HOST_HOME")); home != "" {
+		return home
+	}
+	return dependencies.HostHomeDir
+}
 
 // newWebUIOpenAppLauncher 构建基于原生 Go 实现的宿主应用启动器，
 // 供 accounts/{provider}/{accountRef}/open-app 与 toolkit app-open 共用，
@@ -50,7 +60,7 @@ func newWebUIOpenAppLauncher(dependencies webuiRouteDependencies) webuiopenappap
 
 	return webuiopenappapi.NewNativeLauncher(webuiopenappapi.NativeLauncherDependencies{
 		AIHomeDir:           dependencies.AIHomeDir,
-		HostHomeDir:         dependencies.HostHomeDir,
+		HostHomeDir:         webUIAppHostHome(dependencies),
 		Catalog:             dependencies.Catalog,
 		Store:               dependencies.Store,
 		EgressManager:       dependencies.EgressManager,
@@ -76,7 +86,7 @@ func buildWebUIOpenAppRoutes(dependencies webuiRouteDependencies) ([]webuiRoute,
 		Accounts:    dependencies.Store,
 		Providers:   dependencies.Catalog,
 		AIHomeDir:   dependencies.AIHomeDir,
-		HostHomeDir: dependencies.HostHomeDir,
+		HostHomeDir: webUIAppHostHome(dependencies),
 		Launcher:    newWebUIOpenAppLauncher(dependencies),
 	})
 	if err != nil {

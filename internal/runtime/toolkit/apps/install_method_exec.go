@@ -1,0 +1,252 @@
+package apps
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+)
+
+// Package-manager .cmd shims cannot be launched using Windows CreateProcess.
+// Resolve the manager's native executable or its installed Node/PowerShell entry,
+// preserving separate argv for registry, package and prefix values.
+func runSourceManager(ctx context.Context, plan LifecyclePlan, opts Options, execOpts environment.ExecOptions) environment.RunResult {
+	cmd, args := plan.Command, plan.Args
+	method := installMethodForPlan(plan)
+	if execOpts.Dir == "" && (usesNodeForInstall(method) || method == "bun") {
+		// Corepack and Yarn read the ambient checkout's packageManager field.
+		// These are host-global jobs, independent of the caller's project.
+		execOpts.Dir = os.TempDir()
+	}
+	if resolvePlatform(opts) == platformWindows {
+		var err error
+		switch method {
+		case "npm", "aih-npm":
+			cmd, args, err = windowsCodexNPMCommand(args, opts)
+		case "pnpm", "yarn":
+			cmd, args, err = windowsNodeManager(method, args, opts)
+		case "scoop":
+			cmd, err = windowsNPMExecutable("scoop.exe", opts)
+			if err != nil {
+				var script string
+				script, err = windowsNPMExecutable("scoop.ps1", opts)
+				if err == nil {
+					cmd = windowsPowerShell
+					args = append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script}, args...)
+				}
+			}
+		case "bun":
+			cmd, err = windowsNPMExecutable("bun.exe", opts)
+		}
+		if err != nil {
+			return environment.RunResult{SpawnFailed: true, Message: fmt.Sprintf("无法启动所选安装器 %s：%v", plan.Command, err)}
+		}
+	}
+	result := opts.exec().Run(ctx, cmd, args, execOpts)
+	if result.SpawnFailed {
+		result.Message = fmt.Sprintf("无法启动所选安装器 %s：%s", plan.Command, formatExecFailure(result))
+	}
+	return result
+}
+
+func windowsNodeManager(method string, args []string, opts Options) (string, []string, error) {
+	if native, err := windowsNPMExecutable(method+".exe", opts); err == nil {
+		return native, args, nil
+	}
+	shim, err := windowsNPMExecutable(method+".cmd", opts)
+	if err != nil {
+		return "", nil, err
+	}
+	dir := filepath.Dir(shim)
+	rels := []string{filepath.Join("node_modules", "corepack", "dist", method+".js")}
+	if method == "pnpm" {
+		rels = append([]string{filepath.Join("node_modules", "pnpm", "bin", "pnpm.cjs")}, rels...)
+	} else {
+		rels = append([]string{filepath.Join("node_modules", "yarn", "bin", "yarn.js"), "yarn.js"}, rels...)
+	}
+	for _, rel := range rels {
+		entry := filepath.Join(dir, rel)
+		if !fileExists(entry) {
+			continue
+		}
+		node := filepath.Join(dir, "node.exe")
+		if !isExecutableFile(platformWindows, node) {
+			node = opts.NodeExecPath
+			if node == "" {
+				node, err = windowsNPMExecutable("node.exe", opts)
+				if err != nil {
+					return "", nil, err
+				}
+			}
+			if !filepath.IsAbs(node) || !strings.EqualFold(filepath.Base(node), "node.exe") || !isExecutableFile(platformWindows, node) {
+				return "", nil, fmt.Errorf("无有效的 node.exe 入口")
+			}
+		}
+		return node, append([]string{entry}, args...), nil
+	}
+	return "", nil, fmt.Errorf("找不到 %s 安装的 Node 入口", method)
+}
+
+// A provider can have multiple global prefixes even for one manager. npm plans
+// carry --prefix explicitly. Refuse a different pnpm/yarn/bun ownership root
+// before a mutation, so verification cannot accidentally bless a second copy.
+func scopeSourceManager(ctx context.Context, target *InstallTarget, plan *LifecyclePlan, opts Options) error {
+	method, path := opts.InstallMethod, opts.InstallSourcePath
+	if path == "" {
+		return nil
+	}
+	if method == "brew" {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		for _, marker := range []string{"/Cellar/", "/Caskroom/"} {
+			if prefix, _, ok := strings.Cut(filepath.ToSlash(real), marker); ok {
+				manager := filepath.Join(filepath.FromSlash(prefix), "bin", "brew")
+				if !isExecutableFile(resolvePlatform(opts), manager) {
+					return fmt.Errorf("选定安装归属的 Homebrew 不可用：%s", manager)
+				}
+				plan.Command = manager
+				return nil
+			}
+		}
+		return nil
+	}
+	if method != "pnpm" && method != "yarn" && method != "bun" {
+		return nil
+	}
+	pkg := strings.TrimSuffix(plan.Args[len(plan.Args)-1], "@latest")
+	query := *plan
+	switch method {
+	case "pnpm":
+		query.Args = []string{"root", "--global"}
+	case "yarn":
+		query.Args = []string{"global", "dir"}
+	case "bun":
+		query.Args = []string{"pm", "bin", "--global"}
+	}
+	res := runSourceManager(ctx, query, opts, planExecOptions(8*time.Second, opts.Env, query.Env))
+	dir := strings.TrimSpace(res.Stdout)
+	if !res.OK || !filepath.IsAbs(dir) {
+		return fmt.Errorf("无法确认 %s 的全局安装目录", method)
+	}
+	switch method {
+	case "pnpm":
+		if insideAppRoot(filepath.Join(dir, filepath.FromSlash(pkg)), path) {
+			return nil
+		}
+		// pnpm 11 groups global packages below the reported versioned root.
+		s := appInstallScan{opts: opts, platform: resolvePlatform(opts), home: ResolveHostHome(opts), env: resolveEnvMap(opts)}
+		for _, location := range s.nodeInstallDirs(nil) {
+			if location.method == "pnpm" && insideAppRoot(dir, location.modules) && insideAppRoot(filepath.Join(location.modules, filepath.FromSlash(pkg)), path) {
+				return nil
+			}
+		}
+	case "yarn":
+		if insideAppRoot(filepath.Join(dir, "node_modules", filepath.FromSlash(pkg)), path) {
+			return nil
+		}
+	}
+	// Real global shims, including Windows .cmd wrappers, may sit outside
+	// node_modules. Match the selected entry with this manager's own bin.
+	if method != "bun" {
+		if method == "pnpm" {
+			query.Args = []string{"bin", "--global"}
+		} else {
+			query.Args = []string{"global", "bin"}
+		}
+		res = runSourceManager(ctx, query, opts, planExecOptions(8*time.Second, opts.Env, query.Env))
+		dir = strings.TrimSpace(res.Stdout)
+		if !res.OK || !filepath.IsAbs(dir) {
+			return fmt.Errorf("无法确认 %s 的全局命令目录", method)
+		}
+	}
+	spec := getInstaller(target.Provider)
+	for _, name := range spec.CLI.BinaryNames {
+		entry := findExecutableInDir(resolvePlatform(opts), dir, []string{name})
+		if sameInstallationPath(entry, path) {
+			return nil
+		}
+	}
+	if method == "bun" {
+		s := appInstallScan{opts: opts, platform: resolvePlatform(opts), home: ResolveHostHome(opts), env: resolveEnvMap(opts)}
+		for _, location := range s.nodeInstallDirs(nil) {
+			if location.method == "bun" && sameInstallationPath(dir, location.bin) && insideAppRoot(filepath.Join(location.modules, filepath.FromSlash(pkg)), path) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s 当前全局目录与所选安装路径不匹配：%s", method, path)
+}
+
+// Never use an installation which was already present under a different source
+// or prefix as proof that this action succeeded.
+func (m *JobManager) verifySourceMutation(ctx context.Context, target *InstallTarget, opts Options, before []AppInstallation) (string, error) {
+	method, path := opts.InstallMethod, opts.InstallSourcePath
+	for i := 0; i < m.verifyRetries; i++ {
+		all := ScanAppInstallations(ctx, target.Provider, target.Kind, opts)
+		selected := ""
+		ambiguous := false
+		for _, item := range all {
+			// A native installer can create an ordinary untagged app bundle
+			// or ARP entry. Attribute only a newly appeared candidate after a
+			// successful recipe, and honor a path emitted by that installer.
+			if item.Method != method {
+				if item.Method != "manual" || target.Action == "uninstall" || (method != "official" && target.Kind != "desktop") {
+					continue
+				}
+				if opts.InstalledPath != "" && !sameInstallationPath(item.Path, opts.InstalledPath) {
+					continue
+				}
+			}
+			if sameInstallationPath(item.Path, path) {
+				selected = item.Path
+				ambiguous = false
+				break
+			}
+			if target.Action == "uninstall" {
+				continue
+			}
+			foundBefore := false
+			for _, old := range before {
+				if sameInstallationPath(item.Path, old.Path) {
+					foundBefore = true
+					break
+				}
+			}
+			if !foundBefore {
+				ambiguous = ambiguous || selected != ""
+				selected = item.Path
+			}
+		}
+		if target.Action == "uninstall" && selected == "" {
+			return "", nil
+		}
+		if target.Action != "uninstall" && selected != "" && !ambiguous {
+			if target.Kind == "cli" && target.Provider == "codex" && probeCLILifecycleVersion(ctx, selected, opts) == "" {
+				return "", fmt.Errorf("所选来源的 Codex 无法运行：%s", selected)
+			}
+			return selected, nil
+		}
+		if i+1 < m.verifyRetries {
+			if opts.Sleep != nil {
+				if err := opts.Sleep(ctx, m.verifyRetryDelay); err != nil {
+					return "", err
+				}
+			} else {
+				timer := time.NewTimer(m.verifyRetryDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return "", ctx.Err()
+				case <-timer.C:
+				}
+			}
+		}
+	}
+	return "", fmt.Errorf("%s命令已结束，但无法从所选来源 %s 验证 %s 的安装状态", lifecycleActionLabel(target.Action), method, target.Provider)
+}

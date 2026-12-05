@@ -26,7 +26,7 @@ func (h *Handler) handleAppConfig(w http.ResponseWriter, r *http.Request) {
 	appID := strings.TrimSpace(r.PathValue("appId"))
 	editOpts := configedit.Options{
 		Catalog:     h.catalog,
-		HostHomeDir: h.hostHomeDir,
+		HostHomeDir: apps.ResolveHostHome(h.appsOpts),
 		GOOS:        h.appsOpts.Platform,
 		Env:         h.appsOpts.Env,
 		Exec:        h.executor,
@@ -184,7 +184,7 @@ func (h *Handler) handleAppOpen(w http.ResponseWriter, r *http.Request) {
 		Transport:   transport,
 		SessionKey:  sessionKey,
 		AIHomeDir:   h.aiHomeDir,
-		HostHomeDir: h.hostHomeDir,
+		HostHomeDir: apps.ResolveHostHome(h.appsOpts),
 	})
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "launch_host_unavailable", err.Error())
@@ -323,13 +323,15 @@ func fallbackAppOpenMessage(code, existing string) string {
 }
 
 type installActionDTO struct {
-	AppID         string  `json:"appId"`
-	Provider      string  `json:"provider"`
-	ProviderID    string  `json:"providerId"`
-	Kind          string  `json:"kind"`
-	Action        *string `json:"action"`
-	InstalledPath string  `json:"installedPath"`
-	Proxy         string  `json:"proxy"`
+	AppID                 string  `json:"appId"`
+	Provider              string  `json:"provider"`
+	ProviderID            string  `json:"providerId"`
+	Kind                  string  `json:"kind"`
+	Action                *string `json:"action"`
+	InstalledPath         string  `json:"installedPath"`
+	ExpectedInstallMethod string  `json:"expectedInstallMethod"`
+	ExpectedInstallPath   string  `json:"expectedInstallPath"`
+	Proxy                 string  `json:"proxy"`
 }
 
 func (dto installActionDTO) toInstallInput(requireApp bool) (apps.InstallInput, string) {
@@ -353,12 +355,14 @@ func (dto installActionDTO) toInstallInput(requireApp bool) (apps.InstallInput, 
 		}
 	}
 	return apps.InstallInput{
-		AppID:         appID,
-		Provider:      prov,
-		Kind:          dto.Kind,
-		Action:        action,
-		InstalledPath: dto.InstalledPath,
-		Proxy:         strings.TrimSpace(dto.Proxy),
+		AppID:                 appID,
+		Provider:              prov,
+		Kind:                  dto.Kind,
+		Action:                action,
+		InstalledPath:         dto.InstalledPath,
+		ExpectedInstallMethod: dto.ExpectedInstallMethod,
+		ExpectedInstallPath:   dto.ExpectedInstallPath,
+		Proxy:                 strings.TrimSpace(dto.Proxy),
 	}, ""
 }
 

@@ -2196,6 +2196,19 @@ export interface ChatMessageMetrics {
 }
 
 // Toolkit Types
+export interface ManagedAppInstallSource {
+  ok: boolean;
+  selectedMethod: string;
+  selectedPath?: string;
+  methods: Array<{
+    id: string;
+    label: string;
+    available: boolean;
+    installable: boolean;
+    instances: Array<{ method: string; path: string; version?: string }>;
+  }>;
+}
+
 export interface ManagedAppItem {
   id: string;
   name: string;
@@ -2203,6 +2216,8 @@ export interface ManagedAppItem {
   /** 宿主客户端身份；IDE 场景与 Provider 身份分开，便于一个宿主承载多个 Provider。 */
   clientId?: string;
   clientName?: string;
+  installMethod?: string;
+  installMethodLabel?: string;
   /** 当前宿主实际承载的 Provider 标识，顺序与卡片角标展示一致。 */
   integrationProviders?: string[];
   type: 'cli' | 'desktop' | 'ide';

@@ -40,6 +40,7 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	}
 	run := func(candidate LifecyclePlan) (LifecyclePlan, environment.RunResult) {
 		execOpts := planExecOptions(timeout, opts.Env, candidate.Env)
+		execOpts.Dir = tx.Prefix
 		res := runManagedCodexNPM(ctx, candidate, opts, execOpts)
 		if !res.OK && npmResolutionFailure(res) {
 			if fallback, ok := planWithOfficialNPMRegistry(candidate); ok {
@@ -66,7 +67,7 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	if err != nil {
 		return fail("Codex 安装校验失败：" + err.Error())
 	}
-	version := probeCLIBinaryVersion(ctx, binary, opts)
+	version := probeCLILifecycleVersion(ctx, binary, opts)
 	if version == "" {
 		return fail("Codex 候选版本无法运行；已保留当前版本。")
 	}
@@ -81,7 +82,7 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	}
 	// An explicit override is never silently rewritten. Its selection should
 	// already have been disclosed by the caller; verify actual canonical identity.
-	selected, err := resolveOfficialCodex(opts)
+	selected, _, err := codexruntime.Current(ResolveHostHome(opts))
 	if err != nil || selected != binary {
 		return fail("Codex 已安装，但显式路径配置仍选择另一份 CLI；请检查应用诊断。")
 	}

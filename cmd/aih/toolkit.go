@@ -16,10 +16,12 @@ func runToolkit(ctx context.Context, arguments []string, runtime commandRuntime)
 		return nil
 	}
 	switch arguments[0] {
+	case "source":
+		return runToolkitSource(ctx, arguments[1:], runtime)
 	case "cleanup-residue":
 		return runToolkitCleanupResidue(ctx, arguments[1:], runtime)
 	default:
-		return fmt.Errorf("%w: 未知 toolkit 子命令 %q（用法: aih toolkit cleanup-residue [--provider <id>]）", errInvalidCommand, arguments[0])
+		return fmt.Errorf("%w: 未知 toolkit 子命令 %q（可用命令: source、cleanup-residue）", errInvalidCommand, arguments[0])
 	}
 }
 
@@ -121,7 +123,8 @@ func nonEmptyToolkitError(res apps.ResidueCleanupResult) string {
 }
 
 func writeToolkitUsage(runtime commandRuntime) {
-	_, _ = fmt.Fprint(runtime.stdout, `用法: aih toolkit cleanup-residue [--provider <id>] [--json]
+	_, _ = fmt.Fprint(runtime.stdout, `用法: aih toolkit source <app-id> [--method <来源> [--path <安装路径>]] [--json]
+      aih toolkit cleanup-residue [--provider <id>] [--json]
 
 清理 Windows 开始菜单/桌面及当前用户注册表（Uninstall / App Paths / Run / RunOnce）中已卸载应用的残留项（仅匹配受管应用，保留无关断链与无关键；HKLM 项仅提示不提权）。
   --provider <id>  仅清理指定 provider（如 agy）；省略时对所有已知 provider 执行

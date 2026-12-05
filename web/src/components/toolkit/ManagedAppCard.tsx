@@ -2,6 +2,7 @@ import { EditOutlined } from '@ant-design/icons';
 import { Space, Tag, Tooltip } from 'antd';
 import Button from '@/components/ui/AppButton';
 import type { Account, ManagedAppItem } from '@/types';
+import AppInstallSourceSelector from './AppInstallSourceSelector';
 import InstallLifecycleAction from './InstallLifecycleAction';
 import ManagedAppIcon from './ManagedAppIcon';
 import ManagedAppAccountActions, { type ManagedAppLaunchTarget } from './ManagedAppAccountActions';
@@ -22,6 +23,7 @@ export interface ManagedAppCardProps {
   runningCliAccountPids: Record<string, number[]>;
   onAction: (app: ManagedAppItem, action: 'install' | 'update' | 'uninstall') => void;
   onCheckUpdate: (app: ManagedAppItem) => void;
+  onSourceSaved: () => Promise<void>;
   onOpenApp: (app: ManagedAppLaunchTarget, accountRef?: string, unscoped?: boolean) => void;
   onCloseApp: (app: ManagedAppLaunchTarget, accountRef: string) => void;
   onEditConfig: (app: ManagedAppItem) => void;
@@ -49,6 +51,7 @@ export default function ManagedAppCard({
   runningCliAccountPids,
   onAction,
   onCheckUpdate,
+  onSourceSaved,
   onOpenApp,
   onCloseApp,
   onEditConfig
@@ -77,6 +80,10 @@ export default function ManagedAppCard({
       value: currentVersion,
       muted: !app.installed
     },
+    ...(app.installMethod ? [{
+      label: '安装方式',
+      value: <AppInstallSourceSelector app={app} busy={Boolean(busyAction) || checkingUpdate} onSaved={onSourceSaved} />
+    }] : []),
     ...(app.installed ? [{
       label: '程序路径',
       value: app.cliPath || '未探测到',

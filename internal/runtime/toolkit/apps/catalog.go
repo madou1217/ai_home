@@ -322,9 +322,8 @@ func buildNpmPlan(pkg string, opts Options) LifecyclePlan {
 		return LifecyclePlan{}
 	}
 	cmd, uc := npmCommand(opts)
-	// 包已存在但 bin 链接缺失（此前的半途安装/其它 Node 前缀）时，普通
-	// install 会直接成功但不修复 bin；工具链安装必须声明式可修复。
-	args := []string{"install", "-g", "--force", norm}
+	// Let npm reject a bin collision with another package manager.
+	args := []string{"install", "-g", norm}
 	if norm == "@openai/codex" {
 		// Each managed generation starts empty. Keep npm's platform filters
 		// enabled and its package argument in the position used by plan inference.
@@ -540,8 +539,12 @@ func buildWindowsRegistryUninstallPlan(displayNames []string, label string, opts
 	if len(quoted) == 0 {
 		return LifecyclePlan{}
 	}
-	script := fmt.Sprintf(`$names = @(%s); $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'); $entry = Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $display = [string]$_.DisplayName; $names | Where-Object { $display -eq $_ -or $display -like ("*" + $_ + "*") } } | Select-Object -First 1; if (-not $entry) { throw '未找到已安装应用的卸载注册项' }; $command = [string]$(if ($entry.QuietUninstallString) { $entry.QuietUninstallString } else { $entry.UninstallString }); if (-not $command) { throw '卸载注册项没有可执行命令' }; $process = Start-Process -FilePath $env:ComSpec -ArgumentList @('/d', '/s', '/c', $command) -PassThru; if (-not $process.WaitForExit(600000)) { throw '卸载器运行超时（10 分钟未退出）' }; if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) { throw ('卸载器退出码: ' + $process.ExitCode) }`,
-		strings.Join(quoted, ", "))
+	if opts.InstallSourcePath == "" {
+		return LifecyclePlan{}
+	}
+	// An ARP product can be installed per-user and per-machine. Match both its
+	// display name and the chosen physical installation before invoking an uninstaller.
+	script := fmt.Sprintf(`$target=[IO.Path]::GetFullPath(%s); $names=@(%s); $roots=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'); $matches=@(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $dir=([string]$_.InstallLocation).Trim('"').TrimEnd('\'); $icon=([string]$_.DisplayIcon -replace ',[-0-9]+$','').Trim('"'); $names -contains $_.DisplayName -and (($dir -and $target.StartsWith($dir+'\',[StringComparison]::OrdinalIgnoreCase)) -or $icon -eq $target) }); if ($matches.Count -ne 1) {throw '未找到与所选路径唯一匹配的卸载注册项'}; $entry=$matches[0]; $command=[string]$(if ($entry.QuietUninstallString) {$entry.QuietUninstallString} else {$entry.UninstallString}); if (-not $command) {throw '卸载注册项没有可执行命令'}; $process=Start-Process -FilePath $env:ComSpec -ArgumentList @('/d','/s','/c',$command) -PassThru; if (-not $process.WaitForExit(600000)) {throw '卸载器超时'}; if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {throw ('卸载器退出码: '+$process.ExitCode)}`, powershellQuote(opts.InstallSourcePath), strings.Join(quoted, ", "))
 	return buildPowerShellPlan("windows_registered_app_uninstall", nonEmpty(label, "卸载 "+displayNames[0]), script, opts)
 }
 
@@ -727,6 +730,18 @@ func normalizeVersionSource(raw *VersionSource) *VersionSource {
 			return nil
 		}
 		return &VersionSource{Type: "npm", PackageName: pkg}
+	case "homebrew_formula":
+		formula := strings.TrimSpace(raw.PackageName)
+		parts := strings.Split(formula, "/")
+		if len(parts) != 1 && len(parts) != 3 {
+			return nil
+		}
+		for _, part := range parts {
+			if !homebrewCaskRe.MatchString(part) {
+				return nil
+			}
+		}
+		return &VersionSource{Type: "homebrew_formula", PackageName: formula}
 	case "homebrew_cask":
 		cask := strings.TrimSpace(raw.Cask)
 		if !homebrewCaskRe.MatchString(cask) {
@@ -752,6 +767,9 @@ func inferVersionSourceFromPlan(plan LifecyclePlan) *VersionSource {
 	}
 	if cmd == "brew" && len(plan.Args) >= 3 && plan.Args[0] == "install" && plan.Args[1] == "--cask" {
 		return normalizeVersionSource(&VersionSource{Type: "homebrew_cask", Cask: plan.Args[2]})
+	}
+	if cmd == "brew" && len(plan.Args) == 2 && plan.Args[0] == "install" {
+		return normalizeVersionSource(&VersionSource{Type: "homebrew_formula", PackageName: plan.Args[1]})
 	}
 	if cmd == "winget" || cmd == "winget.exe" {
 		if len(plan.Args) >= 2 && plan.Args[0] == "install" {

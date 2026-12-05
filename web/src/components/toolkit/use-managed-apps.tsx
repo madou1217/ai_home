@@ -31,6 +31,14 @@ function lifecycleKind(app: ManagedAppItem): 'cli' | 'desktop' {
 const actionLabel = (action: AppAction) => LIFECYCLE_ACTION_LABELS[action];
 const actionKey = (app: ManagedAppItem, action: string) => `${app.id}:${action}`;
 
+function sourceMetadata(app: ManagedAppItem, plan: { installMethod?: string; installPath?: string }) {
+  if (!plan.installMethod) return [];
+  const label = plan.installMethod === app.installMethod ? app.installMethodLabel || plan.installMethod : plan.installMethod;
+  const rows = [{ label: '安装方式', value: label }];
+  if (plan.installPath) rows.push({ label: '目标程序', value: plan.installPath });
+  return rows;
+}
+
 /** 候选来源只影响展示文案；选择器值始终是管理面稳定 ID。 */
 function proxyOptionLabel(candidate: { name: string; source: string; available: boolean }) {
   const source = candidate.source === 'ssh' ? 'SSH' : candidate.source === 'pool' ? '代理池' : candidate.source;
@@ -59,6 +67,7 @@ export function useManagedApps() {
   const { tasks } = useWebUiTaskQueue();
   const [checkingUpdates, setCheckingUpdates] = useState<Record<string, boolean>>({});
   const runningRefreshRef = useRef<Promise<void> | null>(null);
+  const inventoryRequest = useRef(0);
 
   const refreshRunningApps = useCallback(() => {
     if (runningRefreshRef.current) return runningRefreshRef.current;
@@ -78,15 +87,17 @@ export function useManagedApps() {
     return request;
   }, []);
 
-  const fetchApps = useCallback(async (options: { showLoading?: boolean } = {}) => {
+  const fetchApps = useCallback(async (options: { showLoading?: boolean; refresh?: boolean } = {}) => {
+    const revision = ++inventoryRequest.current;
     if (options.showLoading !== false) setLoading(true);
     setError('');
     try {
       const [response, accountResponse] = await Promise.all([
-        toolkitAPI.listApps(),
+        toolkitAPI.listApps(options.refresh),
         accountsAPI.list().catch(() => null),
         refreshRunningApps()
       ]);
+      if (revision !== inventoryRequest.current) return;
       if (!response.ok) throw new Error('应用接口未返回可用结果');
       lastManagedApps = response;
       setData(response);
@@ -95,9 +106,9 @@ export function useManagedApps() {
         setAccounts(lastManagedAppAccounts);
       }
     } catch (requestFailure: unknown) {
-      setError(requestError(requestFailure, '读取应用列表失败'));
+      if (revision === inventoryRequest.current) setError(requestError(requestFailure, '读取应用列表失败'));
     } finally {
-      setLoading(false);
+      if (revision === inventoryRequest.current) setLoading(false);
     }
   }, [refreshRunningApps]);
 
@@ -147,9 +158,9 @@ export function useManagedApps() {
           : (activeTaskFor(app)?.action as AppAction | undefined)
   );
 
-  const submitAppAction = async (app: ManagedAppItem, action: AppAction, key: string, proxy = '') => {
+  const submitAppAction = async (app: ManagedAppItem, action: AppAction, key: string, proxy: string, expected: { installMethod?: string; installPath?: string }) => {
     try {
-      const response = await toolkitAPI.executeAppAction(app.id, action, lifecycleKind(app), proxy);
+      const response = await toolkitAPI.executeAppAction(app.id, action, lifecycleKind(app), proxy, expected);
       if (!response.ok || !response.job) {
         throw new Error(response.error || '应用任务未创建');
       }
@@ -200,7 +211,7 @@ export function useManagedApps() {
           <AppActionConfirmContent
             summary={presentation.summary}
             plans={plan.plans || []}
-            metadata={presentation.metadata}
+            metadata={[...sourceMetadata(app, plan), ...presentation.metadata]}
             proxy={{
               options: proxyOptions,
               value: '',
@@ -210,7 +221,7 @@ export function useManagedApps() {
         ),
         okText: '确认更新',
         cancelText: '稍后',
-        onOk: () => { void submitAppAction(app, 'update', key, proxyChoice.value); }
+        onOk: () => { void submitAppAction(app, 'update', key, proxyChoice.value, plan); }
       });
     } catch (requestFailure: unknown) {
       message.error(requestError(requestFailure, `${app.name} 更新准备失败`));
@@ -254,6 +265,7 @@ export function useManagedApps() {
           <AppActionConfirmContent
             summary={`确认后将创建 ${app.name}${actionLabel(action)}任务，进度显示在后台任务队列。`}
             plans={plan.plans || []}
+            metadata={sourceMetadata(app, plan)}
             proxy={action === 'uninstall' ? undefined : {
               options: proxyOptions,
               value: '',
@@ -264,7 +276,7 @@ export function useManagedApps() {
         okText: '确认执行',
         cancelText: '取消',
         okButtonProps: action === 'uninstall' ? { danger: true } : undefined,
-        onOk: () => { void submitAppAction(app, action, key, proxyChoice.value); },
+        onOk: () => { void submitAppAction(app, action, key, proxyChoice.value, plan); },
         onCancel: () => setPendingActions((current) => {
           const next = { ...current };
           delete next[key];

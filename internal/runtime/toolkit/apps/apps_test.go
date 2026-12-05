@@ -86,17 +86,8 @@ func TestResolveTargetAndLifecyclePlans(t *testing.T) {
 	}
 
 	dshUpdate := jm.Plan(InstallInput{AppID: "dsh", Kind: "cli", Action: "update"})
-	if !dshUpdate.OK || len(dshUpdate.Plans) < 2 {
-		t.Fatalf("expected dsh update plans incl. dsh-tui profile, got: %+v", dshUpdate)
-	}
-	hasDshTui := false
-	for _, p := range dshUpdate.Plans {
-		if strings.HasPrefix(p.ID, "dsh_tui_profile_update:acct_1") {
-			hasDshTui = true
-		}
-	}
-	if !hasDshTui {
-		t.Fatalf("expected dsh_tui_profile_update:acct_1 in plans: %+v", dshUpdate.Plans)
+	if !dshUpdate.OK || len(dshUpdate.Plans) != 1 || dshUpdate.Plans[0].ID != "npm_global_update" {
+		t.Fatalf("expected only selected npm update plan, got: %+v", dshUpdate)
 	}
 
 	// workbuddy 没有自动安装计划，应返回清晰中文手动安装提示。
@@ -312,8 +303,8 @@ func TestHooksInstallDiagnoseAndUninstall(t *testing.T) {
 			}
 			return "", os.ErrNotExist
 		},
-		Executor:         execStub,
-		NodeExecPath:     "/usr/local/bin/node",
+		Executor:     execStub,
+		NodeExecPath: "/usr/local/bin/node",
 	}
 
 	resp := mgr.InstallAppHooks(context.Background(), []string{"claude", "codex", "agy", "opencode"}, opts)
@@ -464,7 +455,7 @@ checkedNodeGate:
 		t.Fatalf("expected node gate failure, got: %+v", piDone)
 	}
 
-	// 2. OpenCode CLI 安装应先执行 legacy npm cleanup (opencode-ai) 再执行安装并校验 CLIPath。
+	// 2. OpenCode CLI 安装只执行所选 npm 计划，并验证该来源的程序。
 	var installedCliPath string
 	opencodeExec := &stubExecutor{
 		handler: func(_ context.Context, _ int, command string, args []string, _ environment.ExecOptions) environment.RunResult {
@@ -518,8 +509,8 @@ checkedOpenCode:
 	if ocDone.Status != "succeeded" || ocDone.Result == nil || !ocDone.Result.Installed || ocDone.Result.CLIPath == "" {
 		t.Fatalf("expected opencode succeeded with cliPath, got: %+v", ocDone)
 	}
-	if len(ocDone.Attempts) < 2 || ocDone.Attempts[0].ID != "legacy_npm_cleanup" {
-		t.Fatalf("expected legacy_npm_cleanup first attempt, got: %+v", ocDone.Attempts)
+	if len(ocDone.Attempts) != 1 || ocDone.Attempts[0].ID != "npm_global" {
+		t.Fatalf("expected a single npm installation, got: %+v", ocDone.Attempts)
 	}
 
 	// 3. Desktop AIH_DESKTOP_INSTALLED_PATH + VerifyRetries 重试窗口测试。

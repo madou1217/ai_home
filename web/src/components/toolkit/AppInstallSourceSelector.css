@@ -1,0 +1,53 @@
+.toolkit-source-trigger.ant-btn {
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  text-align: start;
+}
+
+.toolkit-source-options {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.toolkit-source-options legend {
+  padding: 0 0 8px;
+  color: var(--ant-color-text-secondary);
+  font-size: 13px;
+}
+
+.toolkit-source-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.toolkit-source-option input[type="radio"] { flex: 0 0 auto; margin-top: 3px; accent-color: var(--ant-color-primary); }
+
+.toolkit-source-option:has(input:checked) {
+  background: var(--ant-control-item-bg-active, rgba(65, 135, 205, .12));
+}
+
+.toolkit-source-option:has(input:disabled) {
+  color: var(--ant-color-text-disabled);
+  cursor: default;
+}
+
+.toolkit-source-option-body { min-width: 0; }
+.toolkit-source-option-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px; }
+.toolkit-source-option-title span, .toolkit-source-message, .toolkit-source-option-body code {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+}
+
+.toolkit-source-option-title .toolkit-source-current { color: var(--ant-color-primary); }
+.toolkit-source-option-body code, .toolkit-source-message code { overflow-wrap: anywhere; }
+.toolkit-source-loading, .toolkit-source-error { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
+.toolkit-source-error { color: var(--ant-color-error); }

@@ -11,6 +11,10 @@ import (
 // resolveOfficialCodex must agree with CLI/app-server availability: a legacy
 // AIH wrapper without an upstream is not an installed, usable Codex CLI.
 func resolveOfficialCodex(opts Options) (string, error) {
+	return resolveCodexAvailability(opts, false)
+}
+
+func resolveCodexAvailability(opts Options, skipChoice bool) (string, error) {
 	env := resolveEnvMap(opts)
 	lookup := func(key string) (string, bool) {
 		// Options override the host environment, including Windows Path/PATH.
@@ -66,6 +70,6 @@ func resolveOfficialCodex(opts Options) (string, error) {
 		}
 	}
 	return providercli.ResolveCodexBinaryWithOptions(providercli.CodexBinaryOptions{
-		HostHomeDir: ResolveHostHome(opts), LookupEnv: lookup, LookPath: lookPath,
+		HostHomeDir: ResolveHostHome(opts), LookupEnv: lookup, LookPath: lookPath, SkipInstallSource: skipChoice,
 	})
 }

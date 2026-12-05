@@ -94,6 +94,7 @@ func runProviderLifecycle(ctx context.Context, provider, action string, argument
 		ctx: ctx, action: action, runtime: runtime, options: options,
 		provider: provider, aiHome: aiHome, hostHome: hostHome, baseEnv: baseEnv,
 	}
+	cycle.sourceOpts = apps.PinInstallSource(apps.Options{AIHomeDir: aiHome, HostHomeDir: hostHome, Env: baseEnv}, provider, "cli")
 	defer cycle.releaseEgress()
 	result, err := cycle.run()
 	if err != nil {
@@ -147,6 +148,7 @@ type providerLifecycleCycle struct {
 	options  providerLifecycleFlags
 	baseEnv  map[string]string
 
+	sourceOpts apps.Options
 	label      string
 	rotation   *updateproxy.EgressRotation
 	egressURL  string
@@ -305,20 +307,20 @@ func (cycle *providerLifecycleCycle) invokeWithEgress(
 	env map[string]string,
 	endpoint updateproxy.EgressEndpoint,
 ) (apps.CLIUpdateResult, error) {
-	return lifecycle(cycle.ctx, cycle.provider, apps.Options{
-		AIHomeDir: cycle.aiHome, HostHomeDir: cycle.hostHome, Env: env,
-		AnonymousProxyURL: endpoint.AnonymousURL,
-	}, endpoint.URL != "", func(step string) {
+	opts := cycle.sourceOpts
+	opts.Env = env
+	opts.AnonymousProxyURL = endpoint.AnonymousURL
+	return lifecycle(cycle.ctx, cycle.provider, opts, endpoint.URL != "", func(step string) {
 		_, _ = fmt.Fprintf(cycle.runtime.stderr, "[aih] %s\n", step)
 	})
 }
 
 // invoke 是显式 --proxy 路径的入口：那里出口总是非空。
 func (cycle *providerLifecycleCycle) invoke(lifecycle apps.CLILifecycleFunc, env map[string]string, anonymousURL string) (apps.CLIUpdateResult, error) {
-	return lifecycle(cycle.ctx, cycle.provider, apps.Options{
-		AIHomeDir: cycle.aiHome, HostHomeDir: cycle.hostHome, Env: env,
-		AnonymousProxyURL: anonymousURL,
-	}, true, func(step string) {
+	opts := cycle.sourceOpts
+	opts.Env = env
+	opts.AnonymousProxyURL = anonymousURL
+	return lifecycle(cycle.ctx, cycle.provider, opts, true, func(step string) {
 		_, _ = fmt.Fprintf(cycle.runtime.stderr, "[aih] %s\n", step)
 	})
 }

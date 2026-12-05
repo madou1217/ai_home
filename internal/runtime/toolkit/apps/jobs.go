@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 	"github.com/madou1217/ai_home/internal/runtime/appinstall"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
-	"github.com/madou1217/ai_home/internal/runtime/providercli"
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
@@ -283,7 +283,7 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 			return PlanResponse{OK: false, Error: "invalid_proxy", Message: err.Error()}
 		}
 	}
-	opts := m.effectiveOpts(input)
+	opts := PinInstallSource(m.effectiveOpts(input), target.Provider, target.Kind)
 	var installedPath string
 	var installedRecord *DesktopRecord
 	if target.Action != "install" {
@@ -294,6 +294,12 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 		}
 	}
 	rawPlans := ResolveLifecyclePlans(target.Provider, target.Kind, target.Action, opts, installedPath, installedRecord)
+	_, hostExecutor := opts.Executor.(hostexec.Executor)
+	_, hostPointer := opts.Executor.(*hostexec.Executor)
+	if (opts.Executor == nil || hostExecutor || hostPointer) && len(rawPlans) > 0 && !planManagerAvailable(opts, rawPlans[0]) {
+		return PlanResponse{OK: false, InstallMethod: opts.InstallMethod, InstallPath: opts.InstallSourcePath,
+			Error: "install_manager_unavailable", Message: "所选安装器 " + opts.InstallMethod + " 当前不可用，请先安装或启用该安装器。"}
+	}
 	plans := make([]LifecyclePlan, 0, len(rawPlans))
 	for _, item := range rawPlans {
 		args := item.Args
@@ -308,15 +314,17 @@ func (m *JobManager) Plan(input InstallInput) PlanResponse {
 		})
 	}
 	return PlanResponse{
-		OK:       true,
-		AppID:    target.AppID,
-		Provider: target.Provider,
-		Kind:     target.Kind,
-		Action:   target.Action,
-		Key:      target.Key,
-		Label:    target.Provider + " " + lifecycleActionLabel(target.Action),
-		Plans:    plans,
-		Proxy:    proxySelector,
+		OK:            true,
+		AppID:         target.AppID,
+		Provider:      target.Provider,
+		Kind:          target.Kind,
+		Action:        target.Action,
+		Key:           target.Key,
+		Label:         target.Provider + " " + lifecycleActionLabel(target.Action),
+		Plans:         plans,
+		Proxy:         proxySelector,
+		InstallMethod: opts.InstallMethod,
+		InstallPath:   opts.InstallSourcePath,
 	}
 }
 
@@ -330,6 +338,11 @@ func (m *JobManager) Start(ctx context.Context, input InstallInput) JobStartResu
 		return JobStartResult{OK: false, Error: "invalid_install_target"}
 	}
 	if findPluginApp(m.effectiveOpts(input), target.AppID) == nil {
+		pinned := PinInstallSource(m.effectiveOpts(input), target.Provider, target.Kind)
+		target.sourceMethod, target.sourcePath = pinned.InstallMethod, pinned.InstallSourcePath
+		if input.ExpectedInstallMethod != "" && (input.ExpectedInstallMethod != target.sourceMethod || input.ExpectedInstallPath != target.sourcePath) {
+			return JobStartResult{OK: false, Error: "install_source_changed", Message: "安装来源已变更，请重新确认计划。"}
+		}
 		spec := getInstaller(target.Provider)
 		if spec == nil {
 			return JobStartResult{OK: false, Error: "provider_installer_unavailable"}
@@ -533,13 +546,9 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 	opts := m.effectiveOpts(input)
 	var finalErr string
 	var finalResult *JobResultView
-	var preUninstallPaths []string
 	succeeded := false
 
 	defer func() {
-		if succeeded && target.Action == "uninstall" && (target.Kind == "desktop" || target.Kind == "cli") && resolvePlatform(opts) == platformWindows {
-			finalResult = m.cleanupUninstallResidue(ctx, jobID, target, opts, preUninstallPaths, finalResult)
-		}
 		m.finalizeJob(jobID, target, succeeded, finalResult, finalErr)
 	}()
 
@@ -552,36 +561,50 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 		opts.Env = proxyEnv
 	}
 
-	spec := getInstaller(target.Provider)
-	if spec == nil {
-		finalErr = "provider_installer_unavailable:" + target.Provider
-		return
-	}
-	if target.Kind == "cli" && !isCLIInstallSupported(target.Provider) {
-		finalErr = "cli_not_supported:" + target.Provider
-		return
-	}
-
-	if target.Provider == "codex" && target.Kind == "cli" && target.Action == "uninstall" {
-		if binPath, receipt, err := codexruntime.Current(ResolveHostHome(opts)); receipt != nil || err != nil {
-			if strings.TrimSpace(binPath) != "" {
-				preUninstallPaths = append(preUninstallPaths, strings.TrimSpace(binPath))
-			}
-			attempt, result, ok := executeCodexRuntimeUninstall(opts)
-			m.appendAttempt(jobID, attempt, 85, attempt.Label)
-			succeeded, finalResult, finalErr = ok, result, attempt.Error
+	if target.sourceMethod != "" {
+		opts.InstallMethod, opts.InstallSourcePath = target.sourceMethod, target.sourcePath
+		locked, release, err := beginInstallSourceMutation(target.Provider, target.Kind, opts)
+		if err != nil {
+			finalErr = err.Error()
+			return
+		}
+		defer release()
+		opts = locked
+		if target.Action != "install" && opts.InstallSourcePath == "" {
+			finalErr = "所选来源未检测到已安装程序"
 			return
 		}
 	}
-	if target.Kind == "cli" && target.Action != "uninstall" && spec.CLI != nil {
+	spec := getInstaller(target.Provider)
+	if findPluginApp(opts, target.AppID) == nil {
+		if spec == nil {
+			finalErr = "provider_installer_unavailable:" + target.Provider
+			return
+		}
+		if target.Kind == "cli" && !isCLIInstallSupported(target.Provider) {
+			finalErr = "cli_not_supported:" + target.Provider
+			return
+		}
+	}
+
+	if opts.InstallMethod == "aih-npm" && target.Provider == "codex" && target.Kind == "cli" && target.Action == "uninstall" {
+		if _, receipt, err := codexruntime.Current(ResolveHostHome(opts)); receipt != nil || err != nil {
+			attempt, result, ok := executeCodexRuntimeUninstall(opts)
+			m.appendAttempt(jobID, attempt, 85, attempt.Label)
+			succeeded, finalResult, finalErr = ok, result, attempt.Error
+			if ok {
+				if err := clearInstalledSource(target.Provider, target.Kind, opts.InstallMethod, opts); err != nil {
+					succeeded, finalErr = false, err.Error()
+				}
+			}
+			return
+		}
+	}
+	if target.Kind == "cli" && target.Action != "uninstall" && spec != nil && spec.CLI != nil && usesNodeForInstall(opts.InstallMethod) {
 		if gateAttempt, gateErr := m.checkCLIMinNodeVersion(ctx, spec.CLI, opts); gateAttempt != nil {
 			m.appendAttempt(jobID, *gateAttempt, 0, gateAttempt.Label)
 			finalErr = gateErr
 			return
-		}
-		if len(spec.CLI.LegacyNpmPackages) > 0 {
-			cleanupAttempt := m.runLegacyNpmCleanup(ctx, jobID, spec.CLI.LegacyNpmPackages, opts)
-			m.appendAttempt(jobID, cleanupAttempt, 25, cleanupAttempt.Label)
 		}
 	}
 
@@ -591,11 +614,11 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 		// 显式代理也要把匿名入口交给计划构建：winget 一类客户端只能用无认证代理。
 		opts.AnonymousProxyURL = input.ProxyAnonymousURL
 		outcome := m.runLifecyclePlans(ctx, jobID, target, opts, true)
-		succeeded, finalResult, finalErr, preUninstallPaths = outcome.ok, outcome.result, outcome.err, outcome.preUninstallPaths
+		succeeded, finalResult, finalErr = outcome.ok, outcome.result, outcome.err
 		return
 	}
 	outcome := m.runWithAutoEgress(ctx, jobID, target, opts)
-	succeeded, finalResult, finalErr, preUninstallPaths = outcome.ok, outcome.result, outcome.err, outcome.preUninstallPaths
+	succeeded, finalResult, finalErr = outcome.ok, outcome.result, outcome.err
 }
 
 // lifecycleOutcome 是一轮生命周期计划执行的完整结果。
@@ -603,10 +626,9 @@ func (m *JobManager) runJob(jobID string, target *InstallTarget, input InstallIn
 // 单独成类型而不是散落成多个返回值：自动代理每一轮都要完整复现「计划失败
 // 文案 + 成功结果」，用零散变量会在轮次之间串味。
 type lifecycleOutcome struct {
-	ok                bool
-	err               string
-	result            *JobResultView
-	preUninstallPaths []string
+	ok     bool
+	err    string
+	result *JobResultView
 }
 
 // runLifecyclePlans 解析并执行一次生命周期计划。
@@ -631,23 +653,12 @@ func (m *JobManager) runLifecyclePlans(
 	}
 	var installedPath string
 	var installedRecord *DesktopRecord
-	var preUninstallPaths []string
 	if target.Action != "install" {
 		if target.Kind == "cli" {
 			installedPath = ResolveProviderCLIPath(target.Provider, opts)
-			if strings.TrimSpace(installedPath) != "" {
-				preUninstallPaths = append(preUninstallPaths, strings.TrimSpace(installedPath))
-			}
 		} else {
 			installedRecord = FindDesktopClientRecord(ctx, target.Provider, opts)
-			if installedRecord != nil {
-				if strings.TrimSpace(installedRecord.ExecutablePath) != "" {
-					preUninstallPaths = append(preUninstallPaths, strings.TrimSpace(installedRecord.ExecutablePath))
-				}
-				if strings.TrimSpace(installedRecord.DisplayPath) != "" {
-					preUninstallPaths = append(preUninstallPaths, strings.TrimSpace(installedRecord.DisplayPath))
-				}
-			}
+
 		}
 	}
 	plans := ResolveLifecyclePlans(target.Provider, target.Kind, target.Action, opts, installedPath, installedRecord)
@@ -657,18 +668,7 @@ func (m *JobManager) runLifecyclePlans(
 		}
 		return lifecycleOutcome{err: "应用生命周期配置异常，请刷新资源清单后重试。"}
 	}
-	// 与 CLI 的 --proxy 契约一致：Windows 官方安装器无法保证全部下载走代理时
-	// 直接失败，不能把「设置了代理」静默变成直连。
-	// Windows 上「设了代理」必须真的走代理。判定按计划类型而不是 kind——
-	// 先前只看 kind=cli，桌面端与 winget 全部漏掉。
-	//
-	// 语义是「跳过不可代理的计划」而不是整体拒绝：同一个 provider 的 Windows
-	// 计划常是 PowerShell / cmd / winget 混合列表，逐条尝试。把 winget 剔掉后
-	// 剩下的计划仍能完成安装；若全被剔掉才如实失败。
-	// 真机实测：winget 既不读 HTTP(S)_PROXY 也不读 DefaultWebProxy，死代理下
-	// 仍能访问源——它是唯一不可代理的一类。
-	// winget 的 --proxy 默认被管理员开关关闭；未开启时它的计划连 --proxy 都
-	// 带不上，只能被剔除。这里先尝试启用（会弹 UAC），成功则计划自然可代理。
+	// Proxy settings and retries apply only to the selected installation source.
 	if proxyActive && resolvePlatform(opts) == platformWindows {
 		var wingetNote string
 		plans, wingetNote = EnsureWingetProxy(ctx, plans, opts, func(message string) {
@@ -707,7 +707,17 @@ func (m *JobManager) runLifecyclePlans(
 		}
 		m.appendAttempt(jobID, attempt, pct, nonEmpty(attempt.Label, plan.Label))
 		if ok {
-			return lifecycleOutcome{ok: true, result: resultView, preUninstallPaths: preUninstallPaths}
+			if target.Action == "uninstall" {
+				if err := clearInstalledSource(target.Provider, target.Kind, opts.InstallMethod, opts); err != nil {
+					return lifecycleOutcome{err: err.Error()}
+				}
+			} else if resultView != nil {
+				path := nonEmpty(resultView.CLIPath, resultView.ExecutablePath)
+				if err := bindInstalledSource(target.Provider, target.Kind, opts.InstallMethod, path, opts); err != nil {
+					return lifecycleOutcome{err: err.Error()}
+				}
+			}
+			return lifecycleOutcome{ok: true, result: resultView}
 		}
 		if attempt.Error != "" {
 			errs = append(errs, attempt.Error)
@@ -803,7 +813,7 @@ func (m *JobManager) noteJobProxy(jobID string, name string, identity string) {
 }
 
 func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarget, plan LifecyclePlan, opts Options) (AttemptView, *JobResultView, bool) {
-	if target.Provider == "codex" && target.Kind == "cli" && target.Action != "uninstall" {
+	if opts.InstallMethod == "aih-npm" && target.Provider == "codex" && target.Kind == "cli" && target.Action != "uninstall" {
 		return executeCodexRuntimePlan(ctx, target, plan, opts)
 	}
 	timeout := plan.Timeout
@@ -814,7 +824,23 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 	plan = withUsableJQScript(ctx, plan, opts)
 	execEnv := mergePlanEnv(opts.Env, plan.Env)
 	execEnv = withUsableJQPath(ctx, execEnv, opts)
-	res := runCodexNPMPlan(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
+	beforeSources := ScanAppInstallations(ctx, target.Provider, target.Kind, opts)
+	if opts.InstallSourcePath != "" {
+		found := false
+		for _, item := range beforeSources {
+			if item.Method == opts.InstallMethod && sameInstallationPath(item.Path, opts.InstallSourcePath) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return AttemptView{ID: plan.ID, Label: plan.Label, Error: "选定的安装路径已不存在或归属已改变，请重新扫描。"}, nil, false
+		}
+	}
+	if err := scopeSourceManager(ctx, target, &plan, opts); err != nil {
+		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
+	}
+	res := runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
 	// 镜像同步滞后时 npm 会报 notarget/ETARGET（包或版本还没同步）；同一计划
 	// 换官方源再跑一次，避免「镜像少一个版本就让整个 CLI 装不上」。
 	if !res.OK && npmResolutionFailure(res) {
@@ -822,7 +848,7 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 			plan = fallback
 			execEnv = mergePlanEnv(opts.Env, plan.Env)
 			execEnv = withUsableJQPath(ctx, execEnv, opts)
-			res = runCodexNPMPlan(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
+			res = runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
 		}
 	}
 	attempt := AttemptView{
@@ -835,65 +861,23 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 		return attempt, nil, false
 	}
 
+	if target.Kind == "desktop" && target.Action != "uninstall" {
+		if marker := extractInstalledPath(res); marker != "" {
+			opts.InstalledPath = marker
+		}
+	}
+	path, err := m.verifySourceMutation(ctx, target, opts, beforeSources)
+	if err != nil {
+		attempt.OK, attempt.Error = false, err.Error()
+		return attempt, nil, false
+	}
+	result := &JobResultView{Installed: target.Action != "uninstall"}
 	if target.Kind == "desktop" {
-		verifyOpts := opts
-		if target.Action != "uninstall" {
-			if markerPath := extractInstalledPath(res); markerPath != "" {
-				verifyOpts.InstalledPath = markerPath
-			}
-		} else {
-			verifyOpts.InstalledPath = ""
-		}
-		rec := m.verifyDesktopWithRetry(ctx, target.Provider, verifyOpts)
-		if target.Action == "uninstall" {
-			if rec != nil {
-				attempt.OK = false
-				attempt.Error = "卸载命令已完成，但目标 Desktop 应用仍可被探测到。"
-				return attempt, nil, false
-			}
-			return attempt, &JobResultView{Installed: false}, true
-		}
-		if rec == nil {
-			attempt.OK = false
-			attempt.Error = lifecycleActionLabel(target.Action) + "命令已完成，但未检测到目标 Desktop 应用。"
-			return attempt, nil, false
-		}
-		execPath := nonEmpty(rec.ExecutablePath, rec.DisplayPath)
-		return attempt, &JobResultView{Installed: true, ExecutablePath: execPath}, true
+		result.ExecutablePath = path
+	} else {
+		result.CLIPath = path
 	}
-
-	cliPath := ResolveProviderCLIPath(target.Provider, opts)
-	if target.Provider == "codex" {
-		var resolveErr error
-		cliPath, resolveErr = resolveOfficialCodex(opts)
-		if resolveErr != nil {
-			var typed *providercli.CodexBinaryError
-			missing := errors.As(resolveErr, &typed) && typed.Code == providercli.CodeCodexOfficialCLIMissing
-			if target.Action != "uninstall" || !missing {
-				attempt.OK, attempt.Error = false, resolveErr.Error()
-				return attempt, nil, false
-			}
-		}
-	}
-	if target.Action == "uninstall" {
-		if cliPath != "" {
-			attempt.OK = false
-			attempt.Error = "卸载命令已完成，但 CLI 仍可被探测到。"
-			return attempt, nil, false
-		}
-		return attempt, &JobResultView{Installed: false}, true
-	}
-	if cliPath == "" {
-		attempt.OK = false
-		attempt.Error = lifecycleActionLabel(target.Action) + "命令已完成，但 CLI 校验失败。"
-		return attempt, nil, false
-	}
-	if target.Provider == "codex" && probeCLIBinaryVersion(ctx, cliPath, opts) == "" {
-		attempt.OK = false
-		attempt.Error = lifecycleActionLabel(target.Action) + "命令已完成，但官方 Codex CLI 无法运行或版本校验失败。"
-		return attempt, nil, false
-	}
-	return attempt, &JobResultView{Installed: true, CLIPath: cliPath}, true
+	return attempt, result, true
 }
 
 func (m *JobManager) checkCLIMinNodeVersion(ctx context.Context, cli *cliDescriptor, opts Options) (*AttemptView, string) {
@@ -939,51 +923,6 @@ func (m *JobManager) checkCLIMinNodeVersion(ctx context.Context, cli *cliDescrip
 		}
 	}
 	return nil, ""
-}
-
-func (m *JobManager) runLegacyNpmCleanup(ctx context.Context, jobID string, pkgs []string, opts Options) AttemptView {
-	var failures []string
-	for _, pkg := range pkgs {
-		plan := buildNpmUninstallPlan(pkg, opts)
-		if plan.Command == "" {
-			continue
-		}
-		m.updateProgress(jobID, 10, plan.Label)
-		res := (&opts).exec().Run(ctx, plan.Command, plan.Args, planExecOptions(packagePlanTimeout, opts.Env, plan.Env))
-		if !res.OK {
-			failures = append(failures, pkg+": "+truncateJobString(formatExecFailure(res), 200))
-		}
-	}
-	return AttemptView{
-		ID:    "legacy_npm_cleanup",
-		Label: "移除上一代 npm 包（" + strings.Join(pkgs, ", ") + "）",
-		OK:    true,
-		Error: truncateJobString(strings.Join(failures, "; "), 500),
-	}
-}
-
-func (m *JobManager) verifyDesktopWithRetry(ctx context.Context, provider string, opts Options) *DesktopRecord {
-	var rec *DesktopRecord
-	for attempt := 0; attempt < m.verifyRetries; attempt++ {
-		rec = FindDesktopClientRecord(ctx, provider, opts)
-		if rec != nil {
-			return rec
-		}
-		if attempt+1 < m.verifyRetries && m.verifyRetryDelay > 0 {
-			if opts.Sleep != nil {
-				_ = opts.Sleep(ctx, m.verifyRetryDelay)
-			} else {
-				timer := time.NewTimer(m.verifyRetryDelay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return rec
-				case <-timer.C:
-				}
-			}
-		}
-	}
-	return rec
 }
 
 // resolveInstallProxy 把选择器换成任务期 HTTP(S) 代理。
@@ -1053,82 +992,6 @@ func installProxyLabel(input InstallInput) string {
 	}
 	parsed.User = nil
 	return parsed.String()
-}
-
-func (m *JobManager) cleanupUninstallResidue(
-	ctx context.Context,
-	jobID string,
-	target *InstallTarget,
-	opts Options,
-	preUninstallPaths []string,
-	result *JobResultView,
-) *JobResultView {
-	cleanupRes := cleanupProviderResidueAfterUninstall(ctx, target.Provider, target.Kind, opts, preUninstallPaths)
-	warnings := append([]string(nil), cleanupRes.Warnings...)
-	if !cleanupRes.OK {
-		detail := nonEmpty(cleanupRes.Message, cleanupRes.Error)
-		if detail != "" {
-			warnings = append(warnings, detail)
-		}
-	}
-
-	hasRemoved := len(cleanupRes.RemovedShortcuts) > 0 || len(cleanupRes.RemovedRegistry) > 0
-	if !hasRemoved && len(warnings) == 0 {
-		return result
-	}
-
-	var detailParts []string
-	var shortParts []string
-	if len(cleanupRes.RemovedShortcuts) > 0 {
-		detailParts = append(detailParts, fmt.Sprintf("已清理 %d 个残留快捷方式：%s", len(cleanupRes.RemovedShortcuts), strings.Join(cleanupRes.RemovedShortcuts, "; ")))
-		shortParts = append(shortParts, fmt.Sprintf("%d 个残留快捷方式", len(cleanupRes.RemovedShortcuts)))
-	}
-	if len(cleanupRes.RemovedRegistry) > 0 {
-		detailParts = append(detailParts, fmt.Sprintf("已清理 %d 个残留注册表项：%s", len(cleanupRes.RemovedRegistry), strings.Join(cleanupRes.RemovedRegistry, "; ")))
-		shortParts = append(shortParts, fmt.Sprintf("%d 个残留注册表项", len(cleanupRes.RemovedRegistry)))
-	}
-
-	summary := strings.Join(detailParts, "；")
-	progressLabel := ""
-	if len(shortParts) > 0 {
-		progressLabel = "已清理 " + strings.Join(shortParts, "、")
-	} else {
-		summary = "卸载后残留清理提醒（不影响卸载结果）"
-		progressLabel = "卸载完成（存在残留清理提醒）"
-	}
-
-	warnText := strings.Join(warnings, "; ")
-	m.appendAttempt(jobID, AttemptView{
-		ID:    "windows_residue_cleanup",
-		Label: summary,
-		OK:    true,
-		Error: warnText,
-	}, 95, progressLabel)
-
-	if result == nil {
-		result = &JobResultView{Installed: false}
-	}
-	if len(cleanupRes.RemovedShortcuts) > 0 {
-		result.RemovedShortcuts = append([]string(nil), cleanupRes.RemovedShortcuts...)
-	}
-	if len(cleanupRes.RemovedRegistry) > 0 {
-		result.RemovedRegistry = append([]string(nil), cleanupRes.RemovedRegistry...)
-	}
-
-	msgSummary := summary
-	if warnText != "" {
-		if hasRemoved {
-			msgSummary += "；提醒：" + warnText
-		} else {
-			msgSummary = "残留清理提醒：" + warnText
-		}
-	}
-	if strings.TrimSpace(result.Message) == "" {
-		result.Message = msgSummary
-	} else {
-		result.Message += "；" + msgSummary
-	}
-	return result
 }
 
 func (m *JobManager) finalizeJob(jobID string, target *InstallTarget, succeeded bool, result *JobResultView, errMsg string) {
@@ -1483,7 +1346,7 @@ func planHonorsProxy(plan LifecyclePlan) bool {
 		// winget 只认 --proxy（且需管理员先启用 ProxyCommandLineOptions），
 		// 不读环境变量也不读 DefaultWebProxy。计划里带上了 --proxy 才算受控。
 		return argsMention(plan.Args, "--proxy")
-	case "npm", "npm.cmd", "uv", "uv.exe":
+	case "npm", "npm.cmd", "pnpm", "yarn", "bun", "bun.exe", "uv", "uv.exe":
 		return true
 	case "cmd", "cmd.exe":
 		// 我们的 cmd 计划用 curl 下载；凭据在 HTTPS_PROXY 里，curl 认。

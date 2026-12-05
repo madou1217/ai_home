@@ -240,7 +240,7 @@ func (runner *Runner) runWithHTTPProxy(
 		serverDone <- err
 		close(serverDone)
 	}()
-	path, err := runner.binaries.Resolve(providerID, binary)
+	launch, err := resolveLaunchBinary(providerID, binary, runner.hostHomeDir, runner.platform, runner.binaries.Resolve)
 	if err != nil {
 		_ = server.Close()
 		return err
@@ -249,7 +249,7 @@ func (runner *Runner) runWithHTTPProxy(
 	defer cancelProcess()
 	processDone := make(chan error, 1)
 	go func() {
-		processDone <- runner.runProviderProcess(processCtx, providerID, path, arguments, environment)
+		processDone <- runner.runProviderProcess(processCtx, providerID, launch.Path, append(launch.PrefixArgs, arguments...), environment)
 	}()
 	select {
 	case err := <-processDone:

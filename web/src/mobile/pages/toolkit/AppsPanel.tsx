@@ -22,6 +22,7 @@ import {
 } from '@/components/toolkit/managed-app-presentation';
 import { toolkitRequestError as requestError } from '@/components/toolkit/request-error';
 import { APP_CATEGORIES, useManagedApps } from '@/components/toolkit/use-managed-apps';
+import AppInstallSourceSelector from '@/components/toolkit/AppInstallSourceSelector';
 import ToolkitWarningDot from '@/components/toolkit/ToolkitWarningDot';
 import { KimiDesktopLoginModal } from '@/features/accounts/KimiDesktopLoginModal';
 import { desktopLoginRequiredAction } from '@/features/app-install/launch-required-action';
@@ -210,7 +211,7 @@ export default function AppsPanel() {
         status={data ? `当前显示 ${filteredApps.length} 项` : null}
         refreshLabel="重新探测"
         refreshing={loading}
-        onRefresh={() => { void fetchApps(); }}
+        onRefresh={() => { void fetchApps({ refresh: true }); }}
       />
 
       {error ? <InlineError title="应用清单读取失败" detail={error} onRetry={() => { void fetchApps(); }} retrying={loading} /> : null}
@@ -302,6 +303,7 @@ export default function AppsPanel() {
             app={detailApp}
             status={rowStatus(detailApp)}
             busy={Boolean(busyActionFor(detailApp))}
+            onSourceSaved={() => fetchApps({ showLoading: false, refresh: true })}
             onOpenAdvanced={() => setAdvancedAppId(detailApp.id)}
           />
         ) : null}
@@ -364,16 +366,18 @@ export default function AppsPanel() {
   );
 }
 
-function AppDetail({ app, status, busy, onOpenAdvanced }: {
+function AppDetail({ app, status, busy, onOpenAdvanced, onSourceSaved }: {
   app: ManagedAppItem;
   status: ReactNode;
   busy: boolean;
   onOpenAdvanced: () => void;
+  onSourceSaved: () => Promise<void>;
 }) {
   const warning = getManagedAppWarning(app);
   const rows = [
     { key: 'status', label: '状态', value: status },
     { key: 'version', label: '当前版本', value: getAppCurrentVersion(app), tone: app.installed ? undefined : 'muted' as const },
+    ...(app.installMethod ? [{ key: 'source', label: '安装方式', value: <AppInstallSourceSelector app={app} busy={busy} onSaved={onSourceSaved} /> }] : []),
     ...(app.installed ? [{ key: 'path', label: '程序路径', value: app.cliPath || '未探测到' }] : []),
     ...(hasExistingAppConfig(app) ? [{ key: 'config', label: '配置', value: `${app.configName} 已存在` }] : []),
   ];

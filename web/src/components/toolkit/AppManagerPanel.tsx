@@ -62,7 +62,7 @@ export default function AppManagerPanel() {
   }, [category, data]);
 
   const refreshAll = () => {
-    void fetchApps();
+    void fetchApps({ refresh: true });
   };
 
   const openManagedApp = async (app: ManagedAppLaunchTarget, accountRef?: string, unscoped = false) => {
@@ -198,6 +198,7 @@ export default function AppManagerPanel() {
                       runningCliAccountPids={runningCliAccountPids}
                       onAction={(target, action) => void runAppAction(target, action)}
                       onCheckUpdate={(target) => void checkAppUpdate(target)}
+                      onSourceSaved={() => fetchApps({ showLoading: false, refresh: true })}
                       onOpenApp={(target, accountRef, unscoped) => void openManagedApp(target, accountRef, unscoped)}
                       onCloseApp={(target, accountRef) => void closeManagedApp(target, accountRef)}
                       onEditConfig={(target) => setAdvancedAppId(target.id)}

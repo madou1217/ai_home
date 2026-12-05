@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +68,9 @@ func ApplyLaunchEnv(environment []string, extra map[string]string) []string {
 // ResolveLaunchBinary 解析 Provider 的原生启动命令。WorkBuddy 两支必须使用桌面
 // App 内嵌 runtime，其余 Provider 维持 PATH 解析。
 func ResolveLaunchBinary(providerID string, binary string, hostHomeDir string, goos string) (LaunchBinary, error) {
-	return resolveLaunchBinary(providerID, binary, hostHomeDir, goos, ResolveBinary)
+	resolver := defaultBinaryResolver()
+	resolver.hostHome = hostHomeDir
+	return resolveLaunchBinary(providerID, binary, hostHomeDir, goos, resolver.Resolve)
 }
 
 // resolveLaunchBinary 把二进制解析策略留给调用方：Runner 会传入带安装器目录
@@ -81,20 +84,32 @@ func resolveLaunchBinary(
 ) (LaunchBinary, error) {
 	normalized := strings.ToLower(strings.TrimSpace(providerID))
 	if spec, ok := workbuddyApps[normalized]; ok {
-		return resolveWorkbuddyLaunch(spec, hostHomeDir, goos)
+		return resolveWorkbuddyLaunch(normalized, spec, hostHomeDir, goos)
 	}
 	path, err := resolve(providerID, binary)
 	if err != nil {
 		return LaunchBinary{}, err
 	}
-	return LaunchBinary{Path: path}, nil
+	return launchScriptOrBinary(path, goos, providerID, hostHomeDir)
 }
 
-func resolveWorkbuddyLaunch(spec workbuddyApp, hostHomeDir string, goos string) (LaunchBinary, error) {
+func resolveWorkbuddyLaunch(provider string, spec workbuddyApp, hostHomeDir string, goos string) (LaunchBinary, error) {
 	if strings.ToLower(strings.TrimSpace(goos)) != "darwin" {
 		return LaunchBinary{}, fmt.Errorf("%w: 仅支持 macOS 桌面 App", ErrWorkbuddyRuntimeMissing)
 	}
-	for _, appRoot := range workbuddyAppRoots(spec.appName, hostHomeDir) {
+	roots := workbuddyAppRoots(spec.appName, hostHomeDir)
+	choice, err := installsource.Read(hostHomeDir, provider, "desktop")
+	if err != nil {
+		return LaunchBinary{}, err
+	}
+	if choice != nil {
+		path, err := choice.ExistingPath()
+		if err != nil {
+			return LaunchBinary{}, err
+		}
+		roots = []string{path}
+	}
+	for _, appRoot := range roots {
 		entry := filepath.Join(appRoot, "Contents", "Resources", "app.asar.unpacked", "cli", "bin", "codebuddy")
 		if info, err := os.Stat(entry); err != nil || info.IsDir() {
 			continue

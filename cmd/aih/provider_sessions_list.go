@@ -116,6 +116,11 @@ func (source providerSessionSource) Rows(ctx context.Context) ([]persistent.Sess
 	if err != nil {
 		return nil, fmt.Errorf("读取持久会话失败: %w", err)
 	}
+	// 与顶层 aih ss 共用同一套绑定：先按 pane 实际持有的写锁把 tmux 行
+	// 绑到真实 thread，后面的原生进程/最近会话投影才能按 NativeID 去重。
+	// 否则 provider 专用列表会同时出现 tmux 行和一条“已结束”的原生行。
+	bindTmuxNativeStates(source.aiHomeDir, rows)
+	applyBoundNativeTitles(ctx, source.runtime, rows)
 	// 原生启动没有 tmux pane；只读 tmux 会让 aih <p> sessions|ss 恒为空。
 	appendNativeProviderRows(ctx, source.runtime, &rows)
 	appendNativeCodexRows(ctx, source.runtime, &rows)

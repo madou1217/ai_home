@@ -2,14 +2,15 @@ package apps
 
 import (
 	"fmt"
-	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 )
 
 func codexTarget(opts Options) (npmSuffix, triple, executable string) {
@@ -31,7 +32,7 @@ func codexTarget(opts Options) (npmSuffix, triple, executable string) {
 
 func codexStandaloneRoots(opts Options) []string {
 	host := ResolveHostHome(opts)
-	homes := []string{envLookup(resolveEnvMap(opts), "CODEX_HOME"), filepath.Join(host, ".codex")}
+	homes := []string{envLookup(resolveEnvMap(opts), "CODEX_HOME"), filepath.Join(host, providerroot.ConfigDir("codex"))}
 	var roots []string
 	for _, home := range uniqueStrings(homes) {
 		if filepath.IsAbs(home) {

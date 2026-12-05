@@ -156,4 +156,5 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - `MutationOutcome` 返回原 committed receipt；同 ID / 同 payload replay 不重写后续 external marker；同 ID / 不同 payload 返回 `version_conflict`。Windows 使用独立 current-user owner + protected DACL 测试目录，不再通过 `!windows` 排除 E2E。
 - Mac mini M4 adapter full Test/Race、目标 E2E Race ×3、runtime Test、Vet PASS；Linux ARM64 / Windows AMD64 test binary cross-compile PASS。原生 Linux / Windows CI 需在最终 PR head 复验。
 - 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
+- Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。Mac M4 RemoteFS Test、binding Race×10、Connector Test/Race、Vet、Windows/Linux test cross-build PASS；Windows 原生重跑待验。Linux 原生 CI 首轮 PASS。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

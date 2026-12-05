@@ -85,6 +85,15 @@ Mac mini M4：workspaceconnector adapter 全包 Test、Race PASS；目标 E2E Ra
 
 该测试是真实 Connector 子进程退出 + HTTP/WebSocket/Hub loopback 故障注入；不是 AWS↔Mac 跨设备网络测试，不代表生产 Hub / AWS Server / FUSE 服务重启，也不代表掉电恢复。R04 / R17 仍为“部分完成”。
 
+
+### Windows 首次绑定顺序回归
+
+PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows `NewAuthorityWithState()` 会先创建空的 `namespace-retained`，随后 writer binding review 将其误判为已有未绑定状态并拒绝启动。Linux 原生 CI 已通过。
+
+修复仅允许经过当前用户私有 ACL 与目录身份验证、且内容为空的预创建 retained 目录参与首次绑定；已有 `operations.sqlite3` / WAL / SHM、非空 retained 目录或不安全目录仍必须走离线检查与显式 adoption，不能自动接管。
+
+新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。Windows 原生 CI 需要在修复后的 PR head 重新执行。
+
 ## 边界
 
 这是 SQLite Journal 的进程关闭/重新打开测试，不是突然断电或 `SIGKILL` 的硬件持久化证明；也没有重启真实 Connector、Hub、AWS Server 或 FUSE 客户端。Linux FUSE lost-response 只由 fake authority 单测模拟，尚未进行真实跨机网络故障注入。本轮验证的是安全底线：**结果不确定时不重放，先保留证据并阻止后续写入。**
@@ -94,4 +103,4 @@ Mac mini M4：workspaceconnector adapter 全包 Test、Race PASS；目标 E2E Ra
 
 ## CI matrix added for native recovery tests
 
-The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. The native Windows job runs the RemoteFS and workspaceconnector package suites, including the Windows-specific private-directory fixture for this Connector/Hub E2E. PR #38 merged after its Windows NTFS native tests passed; the updated Connector/Hub test still needs a fresh native Linux/Windows CI run.
+The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. The native Windows job runs the RemoteFS and workspaceconnector package suites, including the Windows-specific private-directory fixture for this Connector/Hub E2E. PR #38 merged after its Windows NTFS native tests passed. PR #40 first passed Linux but exposed a Windows first-binding order conflict; the empty-private-retained fix and negative adoption tests are now added, pending a fresh native Windows run.

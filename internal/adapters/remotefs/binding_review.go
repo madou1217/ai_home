@@ -85,12 +85,32 @@ func reviewAuthorityBinding(ctx context.Context, review *bindingReview, root, st
 			}
 			return nil
 		}
-		for _, name := range []string{db, db + "-wal", db + "-shm", retained} {
+		// An empty private retained namespace may be created by the read
+		// authority before the writer performs its first binding (Windows
+		// NewAuthorityWithState pins this directory for NTFS hard-link checks).
+		// It contains no prior journal or retained objects and is safe to reuse.
+		// Any database sidecar or any entry in that directory is existing state
+		// and still requires explicit offline inspection/adoption.
+		for _, name := range []string{db, db + "-wal", db + "-shm"} {
 			if _, err := os.Lstat(name); err == nil {
 				return errors.Join(ErrAuthorityBinding, ErrBindingAdoptionRequired)
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+		}
+		if _, err := os.Lstat(retained); err == nil {
+			if _, err = identity(retained, true); err != nil {
+				return errors.Join(ErrAuthorityBinding, ErrBindingAdoptionRequired, err)
+			}
+			entries, readErr := os.ReadDir(retained)
+			if readErr != nil {
+				return readErr
+			}
+			if len(entries) != 0 {
+				return errors.Join(ErrAuthorityBinding, ErrBindingAdoptionRequired)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		return nil
 	}

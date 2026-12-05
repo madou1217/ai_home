@@ -1,0 +1,123 @@
+# 2026-12-05 Mac ↔ AWS Native Workspace 真实数据面验收
+
+**结论：隔离环境真实跨设备 E2E 通过；R03 / R04 / R05 / R17 仍为“部分完成”，不代表生产放行。**
+
+## 1. 验收环境
+
+| 角色 | 设备与版本 |
+|---|---|
+| 权威文件系统 / Connector | Mac mini M4，macOS 27.2.1（Build 26B131），Darwin arm64 |
+| RemoteFS 客户端 / Server | AWS ARM64，Ubuntu 26.04.1 LTS，Linux 7.0.0-1018-aws |
+| 构建工具 | Mac Go 1.27.4；AWS Go 1.27.3 |
+| 测试代码树 | `a7751a2f5888c2a61b5ad9a1d0250a880afae491` |
+
+当前 main 为 `bcf6ff6b8d8bae64bd7f1d70acd1019c4baebbf4`，比测试代码树前进 2 个提交；GitHub compare 显示差异仅涉及 Clipboard E2EE（R15/C08）及对应文档，没有 RemoteFS / Workspace Connector 代码变更。
+
+Server 与 CLI 在 Mac 上交叉构建为 Linux ARM64，传输后 SHA-256 一致：
+
+- `aih-server`：`7093986bdfd3c1ee38bc1729e5b878c0939d76542103b10da88c3ad2aeda313c`
+- `aih`：`fdb20b2150b60f8ff5576de6b1ee180d5f99798599b20bc0ee37012e4f8be243`
+
+## 2. 隔离拓扑与安全边界
+
+- Mac 权威目录是合成测试目录 `/private/tmp/aih-closure-20261205/mac-fixture`，不是项目工作目录。
+- AWS 使用独立测试 Server、独立 `AIH_HOME_DIR` 和测试数据库；Server 仅监听 `127.0.0.1:19527/19528`。
+- Mac Connector 经 SSH 本地转发连接测试 Server；本轮不是 AIH 原生公网 P2P。
+- AWS FUSE 挂载点：`/tmp/aih-closure-20261205/mount3`，类型 `fuse.aih-remotefs`，权限 `rw`。
+- Workspace ID：`wc-499a56d6168687e6bc`；Connector ID：`cn-714b42f152e2f036c5`。
+- Connector 能力包含 `mountWrite` 与 `mountLeaseRequired`；远程命令执行保持关闭（`command=off`）。
+- `AIH_ENABLE_NATIVE_WORKSPACE=1` 仅设置在隔离测试 Server 进程。生产 `com.meadeo.ai_home.service` 保持 active，生产进程的该变量为 unset。
+- 默认 AppArmor 策略拒绝在 `/var/tmp` 下挂载；改用允许的 `/tmp` 测试挂载点，没有关闭 AppArmor 或修改策略。
+- 未修改生产服务、生产数据库、生产凭据、安全组、防火墙或系统安全策略。
+
+## 3. 实测结果
+
+### 3.1 双向文件数据面
+
+- AWS 读取 Mac APFS 权威目录中的文件。
+- AWS 通过 FUSE 创建/写入文件，Mac 原目录出现相同内容。
+- Mac 创建/修改文件，AWS 通过 FUSE 读取到相同内容。
+- 双端 SHA-256 一致。
+
+### 3.2 文件操作矩阵
+
+以下操作均在真实 AWS Linux FUSE → Mac APFS 数据面执行，全部通过：
+
+| 操作 | 结果 |
+|---|---|
+| `mkdir` | PASS |
+| 创建、写入、追加 | PASS |
+| `rename` | PASS |
+| `truncate` 后重写 | PASS |
+| `chmod 640` | PASS |
+| `stat` 读取权限/大小 | PASS |
+| `unlink` | PASS |
+| `rmdir` | PASS |
+
+### 3.3 fsync 与持久化
+
+AWS 对同一测试文件执行文件 `fsync`，对子目录和 FUSE 根目录分别执行目录 `fsync`：
+
+- 文件大小：11,308 bytes
+- SHA-256：`8e103270fc6ba1da15203f7713b9e156683da788dc34729bdb0f0b8c3eaf1ba8`
+- 文件 fsync：PASS
+- 子目录 fsync：PASS
+- FUSE 根目录 fsync：PASS
+- Mac APFS 独立读取的 SHA-256 与 AWS 完全一致。
+
+### 3.4 Watch 双向事件
+
+Watch source 为 `darwin-fsnotify-v1`，generation：
+
+`585b68d2-9fd0-4f61-8330-578eb31d46e0`
+
+完成初始 cursor 建立后，连续事件如下：
+
+| Sequence | 变更来源 | 事件 |
+|---:|---|---|
+| 56 | Mac 创建文件 | `create` |
+| 57 | AWS 经 FUSE 创建文件 | `create` |
+| 58 | AWS 经 FUSE 写入文件 | `write` |
+
+后两次查询均为 `reset=false`，cursor 连续推进，没有 generation 重置。
+
+### 3.5 AWS 测试 Server 进程重启与同一 FD 恢复
+
+这是本轮关键故障注入：
+
+1. AWS 测试 Server PID `2518604` 被真实 SIGTERM 停止，并重新启动为 PID `2519583`。
+2. Mac Connector 自动重连；Workspace ID 和 Connector ID 保持不变，Session ID 更新。
+3. AWS FUSE mount 进程 PID `2516522` 与原挂载点保持运行。
+4. Server 停止前，AWS Python 进程打开 `held-fd-across-server-restart.txt`，写入并 fsync，然后保持同一个文件描述符打开。
+5. Server 重启、Connector 恢复后，原 Python 进程通过**同一个未关闭的 FD**继续追加、fsync、seek、read。
+6. 进程回读内容为：
+
+```text
+before-server-restart
+after-server-restart
+```
+
+- 文件大小：43 bytes
+- SHA-256：`6502a17b535e61f97209603cdf81df2947b79077b058ec60d9d19938d7ca97ac`
+- 同一 FD 跨 Server 进程重启继续读写：PASS
+- Mac APFS 独立读取的内容、大小和 SHA-256 全部一致。
+- 重启后再打开新文件并经 FUSE 写入也通过；Mac 侧 SHA-256 为 `0285e761e81476b5b0fb236414897bde40f3f159d4082badcf6ea10387561c74`。
+
+## 4. 失败注入与测试限制
+
+- 测试期间曾主动终止临时 SSH 转发器；Connector 按退避策略重连。Connector 离线时，Server 对未派发的挂载操作返回 `MountNotDispatched`（HTTP 503），不会把该请求伪报为已提交。
+- 临时转发器随后改为每个新连接重新建立 SSH 通道，Connector 恢复后继续测试。该转发器只存在于 `/private/tmp`，没有改动仓库代码。
+- 本轮验证的是 SSH 转发路径，不是公网 P2P、QUIC 直连或 Relay 自动择优。
+- 未测试 Windows NTFS、WSL2、Ubuntu Desktop、symlink/ACL/原子替换完整矩阵、多个独立写者竞争、磁盘满、整机掉电、FUSE 客户端自身崩溃和 24/48 小时 soak。
+- 没有调用 AGY 或其他 Harness 的真实模型推理；本轮是 Connector/FUSE 数据面和 CLI 驱动验收，不等同于 R07 多 Harness 真实 Agent 闭环。
+
+## 5. 对原始需求的影响
+
+| 需求 | 本轮新增证据 | 状态 |
+|---|---|---|
+| R03：AWS Agent 使用 Mac 权威目录、非 Mirror | 真实跨设备 APFS ↔ Linux FUSE 读写 | 部分完成 |
+| R04：RemoteFS 读写、目录语义、持久化 | 文件操作矩阵、文件/目录 fsync、同一 FD 跨测试 Server 重启 | 部分完成 |
+| R05：RemoteWatch 双向可见 | Mac 与 AWS 变更均通过 Connector Watch 到达对端 | 部分完成 |
+| R17：断线/进程重启后的恢复 | Connector 重新连接、同一 FUSE mount 与同一打开 FD 跨隔离 Server 进程重启继续读写 | 部分完成 |
+
+**不能升级为“已完成”的原因：** 这仍是隔离测试 Server、SSH 转发和合成目录；生产可写挂载、Windows/WSL/Ubuntu Desktop 权威端、并发写一致性、掉电/磁盘故障和长时恢复仍未验收。R03 / R04 / R05 / R17 继续保持“部分完成”。

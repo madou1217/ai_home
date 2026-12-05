@@ -393,3 +393,46 @@ fn main() {
         });
     drop(owner);
 }
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_allows_https_and_loopback_http_only() {
+        assert!(endpoint("https://api.example.com/", "models").is_ok());
+        assert!(endpoint("http://127.0.0.1:9527/", "models").is_ok());
+        assert!(endpoint("http://localhost:9527/", "models").is_ok());
+        assert!(endpoint("http://192.168.1.10:9527/", "models").is_err());
+        assert!(endpoint("ftp://localhost/", "models").is_err());
+    }
+
+    #[test]
+    fn endpoint_rejects_embedded_credentials_paths_queries_and_fragments() {
+        for value in [
+            "https://user:pass@example.com/",
+            "https://api.example.com/v1",
+            "https://api.example.com/?token=secret",
+            "https://api.example.com/#fragment",
+        ] {
+            assert!(endpoint(value, "models").is_err(), "accepted {value}");
+        }
+    }
+
+    #[test]
+    fn endpoint_resource_allowlist_is_strict() {
+        assert!(endpoint("https://api.example.com/", "models").is_ok());
+        assert!(endpoint("https://api.example.com/", "admin").is_err());
+        assert!(endpoint("https://api.example.com/", "arbitrary").is_err());
+    }
+
+    #[test]
+    fn api_key_validation_rejects_empty_whitespace_and_control_characters() {
+        let client = Client::new();
+        let builder = || client.get("https://api.example.com");
+        assert!(authenticated(builder(), "valid-key").is_ok());
+        assert!(authenticated(builder(), "").is_err());
+        assert!(authenticated(builder(), "has space").is_err());
+        assert!(authenticated(builder(), "has\nnewline").is_err());
+    }
+}

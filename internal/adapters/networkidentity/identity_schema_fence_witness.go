@@ -19,7 +19,7 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return ErrIdentitySchemaFence
 	}
 	if e := w.db.QueryRowContext(ctx, `SELECT count(*) FROM main.sqlite_schema WHERE (type='trigger' AND name!='receipt_migration_catalog_fence') OR
- (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction'))`).Scan(&unsupported); e != nil {
+ (type='index' AND lower(tbl_name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration','witness_history_rollover','witness_segment_compaction','witness_segment_authority_transition','witness_segment_authority'))`).Scan(&unsupported); e != nil {
 		return e
 	}
 	if unsupported != 0 {
@@ -29,14 +29,20 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 		return e
 	}
 	expected := map[string]string{
-		"witness":                     witnessSchema,
-		"witness_admission":           admissionSchema,
-		"witness_runtime":             runtimeCheckpointSchema,
-		"witness_receipt_binding":     bindingTransitionSchema,
-		"witness_identity_compaction": compactionTransitionSchema,
+		"witness":                        witnessSchema,
+		"witness_admission":              admissionSchema,
+		"witness_runtime":                runtimeCheckpointSchema,
+		"witness_receipt_binding":        bindingTransitionSchema,
+		"witness_identity_compaction":    compactionTransitionSchema,
+		"witness_disposition_migration":  dispositionTransitionSchema,
+		"witness_exchange_migration":     exchangeTransitionSchema,
+		"witness_outbox_migration":       outboxTransitionSchema,
+		"witness_history_rollover":       rolloverTransitionSchema,
+		segmentAuthorityTransitionTable:  segmentAuthorityTransitionSchema,
+		segmentCompactionTransitionTable: segmentCompactionTransitionSchema,
 	}
 	rows, e := w.db.QueryContext(ctx, `SELECT type,name,tbl_name,CASE WHEN length(sql)<=2048 THEN sql ELSE '' END
- FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction') LIMIT 6`)
+ FROM main.sqlite_schema WHERE lower(name) IN ('witness','witness_admission','witness_runtime','witness_receipt_binding','witness_identity_compaction','witness_disposition_migration','witness_exchange_migration','witness_outbox_migration','witness_history_rollover','witness_segment_authority_transition','witness_segment_compaction') LIMIT 12`)
 	if e != nil {
 		return e
 	}
@@ -92,7 +98,29 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 			return ErrIdentitySchemaFence
 		}
 	}
-	if seen["witness_identity_compaction"] {
+	head, e := readSegmentAuthorityHead(ctx, w.db)
+	if e != nil {
+		return e
+	}
+	if (seen[segmentAuthorityTransitionTable] || seen[segmentCompactionTransitionTable]) && head == nil {
+		return ErrHistorySegments
+	}
+	markers := 0
+	for _, m := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable, outboxTransitionTable, rolloverTransitionTable, segmentAuthorityTransitionTable, segmentCompactionTransitionTable} {
+		if seen[m] {
+			markers++
+		}
+	}
+	if head != nil && markers != 0 && !seen[segmentAuthorityTransitionTable] && !seen[segmentCompactionTransitionTable] {
+		return ErrHistorySegments
+	}
+	if markers > 1 {
+		return ErrIdentityCompaction
+	}
+	for _, marker := range []string{compactionTransitionTable, dispositionTransitionTable, exchangeTransitionTable, outboxTransitionTable, rolloverTransitionTable, segmentAuthorityTransitionTable, segmentCompactionTransitionTable} {
+		if !seen[marker] {
+			continue
+		}
 		if w.record.State != "running" {
 			return ErrIdentityCompaction
 		}
@@ -101,7 +129,11 @@ func verifyFenceWitnessSchema(ctx context.Context, w *witnessOwner) (err error) 
 				return ErrIdentityCompaction
 			}
 		}
-		_, e = readCompactionTransition(ctx, w)
+		if marker == rolloverTransitionTable {
+			_, _, _, e = readRolloverTransition(ctx, w)
+			return e
+		}
+		_, e = readExactTransition(ctx, w, marker)
 		return e
 	}
 	if w.record.State == "running" {

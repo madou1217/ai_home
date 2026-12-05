@@ -21,6 +21,7 @@ import (
 	sharedsse "github.com/madou1217/ai_home/internal/adapters/sse"
 	sharedfailure "github.com/madou1217/ai_home/internal/adapters/upstreamfailure"
 	"github.com/madou1217/ai_home/internal/adapters/upstreamfailure/configured"
+	"github.com/madou1217/ai_home/internal/transport/http/codexwire"
 	"github.com/madou1217/ai_home/internal/transport/http/inferenceapi"
 )
 
@@ -76,12 +77,13 @@ func (handler *Handler) deliver(
 	}
 	streaming := isStreamingResponse(upstream, stream)
 	var observed outcome
+	evidence := codexwire.NewToolEvidence(request.Context(), handler.ToolObserver)
 	var upstreamErr, downstreamErr error
 	if streaming {
 		reader, writer := io.Pipe()
 		result := make(chan outcome, 1)
 		go func() {
-			result <- handler.observeStream(reader, upstream.Header, string(selection.AccountRef))
+			result <- handler.observeStream(reader, upstream.Header, string(selection.AccountRef), evidence)
 			_ = reader.Close()
 		}()
 		source := io.TeeReader(upstream.Body, &observationTap{writer: writer})
@@ -99,6 +101,7 @@ func (handler *Handler) deliver(
 			Status string          `json:"status"`
 			Usage  json.RawMessage `json:"usage"`
 		}
+		evidence.ObserveResponse(captured.Bytes())
 		if json.Unmarshal(captured.Bytes(), &envelope) == nil {
 			observed.completed = envelope.Status == "completed"
 			observed.incomplete = envelope.Status == "incomplete"
@@ -118,6 +121,9 @@ func (handler *Handler) deliver(
 			}
 		}
 	}
+	// Only the chosen response path is observed, never the retry probe.
+	// This is upstream output evidence, not a delivery/execution guarantee.
+	evidence.Flush(request.Context())
 	if observed.completed {
 		// 客户端可能在读到最终答案后立即断开（Codex TUI 实测如此）。上游已经完整
 		// 结束，用量属于本次尝试，不能因为下游取消就丢掉归属。
@@ -236,7 +242,7 @@ func writeStreamFailedFrame(response http.ResponseWriter, responseID string, req
 	}
 }
 
-func (handler *Handler) observeStream(source io.Reader, header http.Header, accountRef string) outcome {
+func (handler *Handler) observeStream(source io.Reader, header http.Header, accountRef string, evidence *codexwire.ToolEvidence) outcome {
 	reader, err := sharedsse.NewReader(source)
 	if err != nil {
 		return outcome{}
@@ -248,6 +254,7 @@ func (handler *Handler) observeStream(source io.Reader, header http.Header, acco
 		if err != nil {
 			return outcome{sawContent: sawContent, responseID: responseID}
 		}
+		evidence.ObserveEvent(event.Data())
 		var envelope struct {
 			Type     string `json:"type"`
 			Response struct {

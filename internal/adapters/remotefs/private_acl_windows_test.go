@@ -3,6 +3,7 @@
 package remotefs
 
 import (
+	"errors"
 	"os"
 	"testing"
 
@@ -83,10 +84,34 @@ func TestWindowsPrivateACLChangeIsNarrowAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.close()
-	if err = os.WriteFile(root.name+"\\private-target.txt", []byte("preserve-me"), 0600); err != nil {
+	// GitHub's elevated Windows runner may assign new files to
+	// BUILTIN\\Administrators rather than the process TokenUser. The ACL
+	// mutation contract is intentionally current-user ownership, so make the
+	// fixture's owner explicit instead of depending on the runner default.
+	sid, err := privateAuthoritySID()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Mkdir(root.name+"\\private-target-dir", 0700); err != nil {
+	ownerSD, err := windows.SecurityDescriptorFromString("O:" + sid.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := winOpenAtSecurity(root.file, "private-target.txt", windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, ownerSD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write([]byte("preserve-me")); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err = errors.Join(file.Sync(), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := winOpenAtSecurity(root.file, "private-target-dir", windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ, windows.FILE_CREATE, windows.FILE_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH, ownerSD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = dir.Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {

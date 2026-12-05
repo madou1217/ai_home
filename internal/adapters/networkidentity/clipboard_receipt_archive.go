@@ -58,7 +58,12 @@ func (s *Store) ReceiptArchiveStatus(ctx context.Context) (result wire.ReceiptAr
 			if result.Archived != 0 {
 				return ErrReceiptIndex
 			}
-			result.ExternalArchived = int64(len(s.receiptIndex.entries))
+			if d := s.receiptIndex.history.disk; d != nil {
+				result.ExternalArchived = d.counts[3]
+				result.ArchivePeakSender = max(result.ArchivePeakSender, d.peaks[3])
+			} else {
+				result.ExternalArchived = int64(len(s.receiptIndex.entries))
+			}
 			result.Archived = result.ExternalArchived
 			result.Total += result.ExternalArchived
 			// Compute peak external membership without materializing payloads.
@@ -140,61 +145,82 @@ func (s *Store) ArchiveClipboardReceipts(ctx context.Context) (result wire.Recei
 	}
 
 	err = s.withOfflineMetadataTx(ctx, knownReceiptArchiveRejection, func(tx identityTx) error {
-		before, e := receiptArchiveSnapshot(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if before.Archived > receiptArchiveTotal || before.ArchivePeakSender > receiptArchivePerSender {
-			return wire.ErrInboxCapacity
-		}
-		limit := min(int64(receiptArchiveBatch), int64(receiptArchiveTotal)-before.Archived, before.Candidates)
-		if before.Candidates > 0 && limit == 0 {
-			return wire.ErrInboxCapacity
-		}
-		for result.Moved < limit {
-			sender, used, e := nextReceiptArchiveSender(ctx, tx)
-			if errors.Is(e, sql.ErrNoRows) {
-				break
-			}
-			if e != nil {
-				return e
-			}
-			if !network.ValidNodeID(sender) || used < 0 || used >= receiptArchivePerSender {
-				return ErrInboxReceiptArchiveInvalid
-			}
-			start := result.Moved
-			for used < receiptArchivePerSender && result.Moved < limit {
-				moved, e := archiveOneReceipt(ctx, tx, sender)
-				if e != nil {
-					return e
-				}
-				if !moved {
-					if start == result.Moved {
-						return wire.ErrBackupWitnessRunning
-					}
-					break
-				}
-				used++
-				result.Moved++
-			}
-		}
-		if before.Candidates > 0 && result.Moved == 0 {
-			return wire.ErrInboxCapacity
-		}
-		result.Status, e = receiptArchiveSnapshot(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
-			result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
-			result.Status.PayloadBytes != before.PayloadBytes || result.Status.Archived > receiptArchiveTotal ||
-			result.Status.ArchivePeakSender > receiptArchivePerSender {
-			return wire.ErrBackupWitnessRunning
-		}
-		return nil
+		return classifyReceiptBatch(ctx, tx, &result)
 	})
 	if err != nil {
 		return wire.ReceiptArchiveResult{}, err
 	}
 	return result, nil
+}
+
+// Shared classifier; callers must own an offline transaction or a private preview image.
+func classifyReceiptBatch(ctx context.Context, tx identityTx, result *wire.ReceiptArchiveResult) error {
+	return classifyReceiptBatchWithQuota(ctx, tx, result, nil)
+}
+func classifyReceiptBatchWithQuota(ctx context.Context, tx identityTx, result *wire.ReceiptArchiveResult, quota *rolloverPrincipalQuota) error {
+	before, e := receiptArchiveSnapshot(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if before.Archived > receiptArchiveTotal || before.ArchivePeakSender > receiptArchivePerSender {
+		return wire.ErrInboxCapacity
+	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != before.Candidates) {
+		return ErrHistoryIndex
+	}
+	limit := min(int64(receiptArchiveBatch), int64(receiptArchiveTotal)-before.Archived, before.Candidates)
+	if before.Candidates > 0 && limit == 0 {
+		return wire.ErrInboxCapacity
+	}
+	for result.Moved < limit {
+		var sender network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			sender, used, e = nextReceiptArchiveSender(ctx, tx)
+		} else {
+			sender, used, e = quota.next()
+		}
+		if errors.Is(e, sql.ErrNoRows) {
+			break
+		}
+		if e != nil {
+			return e
+		}
+		if !network.ValidNodeID(sender) || used < 0 || used >= receiptArchivePerSender {
+			return ErrInboxReceiptArchiveInvalid
+		}
+		start := result.Moved
+		for used < receiptArchivePerSender && result.Moved < limit {
+			moved, e := archiveOneReceipt(ctx, tx, sender)
+			if e != nil {
+				return e
+			}
+			if !moved {
+				if start == result.Moved {
+					return wire.ErrBackupWitnessRunning
+				}
+				break
+			}
+			used++
+			result.Moved++
+			if quota != nil {
+				quota.counts[string(sender)]++
+			}
+		}
+	}
+	if before.Candidates > 0 && result.Moved == 0 && (quota == nil || quota.skipped != before.Candidates) {
+		return wire.ErrInboxCapacity
+	}
+	result.Status, e = receiptArchiveSnapshot(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if result.Status.Total != before.Total || result.Status.Active != before.Active-result.Moved ||
+		result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved ||
+		result.Status.PayloadBytes != before.PayloadBytes || result.Status.Archived > receiptArchiveTotal ||
+		result.Status.ArchivePeakSender > receiptArchivePerSender {
+		return wire.ErrBackupWitnessRunning
+	}
+	return nil
 }

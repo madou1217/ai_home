@@ -374,6 +374,9 @@ func (w *witnessOwner) transition(ctx context.Context, state, digest string, rec
 	}
 	defer tx.Rollback()
 	if recoverAdmission {
+		if e = rejectOfflineRecoveryMarkers(ctx, tx); e != nil {
+			return e
+		}
 		if state != "clean" || w.record.State != "running" || digest != w.record.Digest {
 			return wire.ErrBackupWitness
 		}

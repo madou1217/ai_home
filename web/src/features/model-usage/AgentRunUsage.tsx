@@ -146,7 +146,7 @@ export default function AgentRunUsage() {
       {result?.rows.map(row => <RunDetails key={row.clientScope} row={row} multiple={result.rows.length > 1} />)}
       {result && <section className="agent-run-result" aria-label="Gateway 工具调用观测">
         <strong className="agent-run-meta">Gateway 工具调用观测</strong>
-        <p className="agent-run-meta">仅统计 Canonical Responses、Chat Completions、Messages 观测到的完整模型工具调用及匹配的客户端结果。未观测不等于未执行；客户端报错不是网关独立验证的失败。原生透传、Gemini 暂不覆盖，不计入 Token 账本。</p>
+        <p className="agent-run-meta">统计 Canonical Responses、Chat Completions、Messages 及 Codex 原生 Responses HTTP/WS 路径观测到的完整模型工具调用和匹配的客户端结果。未观测不等于未执行；客户端报错不是网关独立验证的失败。Gemini 仅匹配显式 ID 及名称，其他原生透传暂不覆盖，不计入 Token 账本。</p>
         {result.tools === null ? <p className="agent-run-meta">当前 Server 版本未提供工具观测。</p> : result.tools.length === 0 ? <p className="agent-run-meta">暂无匹配的工具观测。</p> : result.tools.map(row => <section key={row.clientScope} className="agent-run-result">
           <div className="agent-run-meta">客户端归属 <code title={row.clientScope}>{row.clientScope.slice(0,12)}</code></div>
           <dl className="agent-run-metrics">

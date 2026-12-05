@@ -92,10 +92,11 @@ type RouteMissReporter interface {
 
 // Dependencies 声明原生 WS Handler 的稳定外部端口。
 type Dependencies struct {
-	Authorizer Authorizer
-	Selector   Selector
-	Upstream   UpstreamDialer
-	Attempts   inferencegateway.AttemptRecorder
+	ToolObserver inferencegateway.GatewayToolObserver
+	Authorizer   Authorizer
+	Selector     Selector
+	Upstream     UpstreamDialer
+	Attempts     inferencegateway.AttemptRecorder
 	// CredentialObservations 在终态写运行态前复核连接所用凭据是否仍是当前快照。
 	CredentialObservations inferencegateway.CredentialObservationVerifier
 	ModelRefreshes         inferencegateway.ModelRefreshScheduler
@@ -119,6 +120,7 @@ type Dependencies struct {
 
 // Handler 管理 Upgrade、连接注册、双向帧代理和终态观察。
 type Handler struct {
+	toolObserver       inferencegateway.GatewayToolObserver
 	authorizer         Authorizer
 	selector           Selector
 	upstream           UpstreamDialer
@@ -157,7 +159,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		return nil, ErrInvalidDependencies
 	}
 	return &Handler{
-		authorizer:         dependencies.Authorizer,
+		toolObserver: dependencies.ToolObserver, authorizer: dependencies.Authorizer,
 		selector:           dependencies.Selector,
 		upstream:           dependencies.Upstream,
 		attempts:           attempts,
@@ -337,6 +339,7 @@ func (handler *Handler) ServeHTTP(
 		handler.rules,
 		handler.responseAccounts,
 	)
+	observer.toolObserver = handler.toolObserver
 	if err := observer.Begin(sendFrame); err != nil {
 		writeWebSocketError(
 			client,
@@ -346,6 +349,9 @@ func (handler *Handler) ServeHTTP(
 		)
 		return
 	}
+	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
+	evidence.ObserveRequest(sendFrame)
+	evidence.Flush(session.Context())
 	if err := writeMessage(
 		session.Context(),
 		upstream,
@@ -586,11 +592,15 @@ func (handler *Handler) switchModel(
 		handler.rules,
 		handler.responseAccounts,
 	)
+	observer.toolObserver = handler.toolObserver
 	if err := observer.Begin(sendFrame); err != nil {
 		_ = upstream.CloseNow()
 		writeWebSocketError(session.Client(), http.StatusBadRequest, "invalid_response_create", "首帧必须是有效的 response.create")
 		return nil, false
 	}
+	evidence := codexwire.NewToolEvidence(session.Context(), handler.toolObserver)
+	evidence.ObserveRequest(sendFrame)
+	evidence.Flush(session.Context())
 	if err := writeMessage(
 		session.Context(),
 		upstream,

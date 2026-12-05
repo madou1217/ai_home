@@ -34,12 +34,8 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "target.txt"), []byte("old-target"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +47,7 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	root, err := openWinRoot(rootPath)
+	root, err := openWinRootForMutation(rootPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +58,7 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer oldRead.Close()
-	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
+	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +87,12 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(rootPath, "target.txt")); err != nil {
 		t.Fatalf("destination disappeared before atomic rename: %v", err)
+	}
+	// The retained hard link now pins the displaced object. Release the
+	// temporary metadata/delete handle so it cannot impose a conflicting
+	// share mode on the kernel's replacement open.
+	if err = oldLock.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err = winRenameReplace(source, root.file, "target.txt"); err != nil {
 		t.Fatal(err)
@@ -130,12 +132,8 @@ func TestWindowsAtomicReplaceMutationJournalPhases(t *testing.T) {
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "source.txt"), []byte("replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +165,8 @@ func TestWindowsAtomicReplaceMutationJournalPhases(t *testing.T) {
 	id := uuid.NewString()
 	out, err := m.Execute(context.Background(), p.MutationRequest{ID: id, Operation: p.MutationRename, Path: "source.txt", ParentIdentity: sourceParentIdentity(t, rootPath), Expected: &source, Destination: "target.txt", DestinationParentIdentity: sourceParentIdentity(t, rootPath), DestinationExpected: &dest, ReplaceMode: p.ReplaceAtomicDestination})
 	if err != nil || out.State != string(journal.Committed) || out.Metadata == nil || out.Metadata.Identity != source.Identity {
-		t.Fatalf("result=%+v err=%v", out, err)
+		audit, auditErr := m.InspectNamespacePhases(context.Background(), id)
+		t.Fatalf("result=%+v err=%v audit=%+v auditErr=%v", out, err, audit, auditErr)
 	}
 	audit, err := m.InspectNamespacePhases(context.Background(), id)
 	if err != nil || len(audit.Phases) != 4 || audit.Phases[0].Phase != journal.PhaseRetainStarted || audit.Phases[1].Phase != journal.PhaseRetained || audit.Phases[2].Phase != journal.PhasePublishStarted || audit.Phases[3].Phase != journal.PhasePublished {
@@ -200,12 +199,8 @@ func TestWindowsDiscardAtomicBackupPreservesOriginalAndAcknowledges(t *testing.T
 	}
 	base := t.TempDir()
 	rootPath, statePath := filepath.Join(base, "workspace"), filepath.Join(base, "state")
-	if err := os.Mkdir(rootPath, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(statePath, 0700); err != nil {
-		t.Fatal(err)
-	}
+	rootPath = newWinPrivateTestDir(t, base, "workspace")
+	statePath = newWinPrivateTestDir(t, base, "state")
 	if err := os.WriteFile(filepath.Join(rootPath, "source.txt"), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
 	}

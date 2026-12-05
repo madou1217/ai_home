@@ -188,6 +188,9 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {
 			return e
 		}
+		if binding != nil && binding.SegmentedHistory {
+			return ErrHistorySegments
+		}
 		migrate := replica != ""
 		if binding != nil && binding.MigratedReceipts && (rotate || migrate) {
 			return ErrReceiptIndexRequired
@@ -227,11 +230,8 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if !rotate && !matchesReceiptBinding(binding, cfg, idx) {
 				return ErrReceiptIndexRequired
 			}
-			target = &wire.ReceiptIndexBinding{Directory: cfg.Directory, Revision: cfg.Revision, Digest: idx.digest, FullHistory: full || (binding != nil && binding.FullHistory), MigratedReceipts: migrate || (binding != nil && binding.MigratedReceipts)}
+			target = &wire.ReceiptIndexBinding{Directory: cfg.Directory, Revision: cfg.Revision, Digest: idx.digest, FullHistory: full || (binding != nil && binding.FullHistory), MigratedReceipts: migrate || (binding != nil && binding.MigratedReceipts), MigratedDispositions: binding != nil && binding.MigratedDispositions, MigratedExchanges: binding != nil && binding.MigratedExchanges, MigratedOutbox: binding != nil && binding.MigratedOutbox, RolledHistory: binding != nil && binding.RolledHistory}
 			if migrate {
-				if len(idx.entries) == 0 {
-					return ErrReceiptIndexRequired
-				}
 				if e = verifyMigrationReplica(ctx, root, w.witnessOwner, *binding, replica); e != nil {
 					return e
 				}
@@ -259,6 +259,18 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 				}
 				if binding.MigratedReceipts {
 					version = 5
+				}
+				if binding.MigratedDispositions {
+					version = 6
+				}
+				if binding.MigratedExchanges {
+					version = 7
+				}
+				if binding.MigratedOutbox {
+					version = 8
+				}
+				if binding.RolledHistory {
+					version = 9
 				}
 			}
 			result = wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Revision: w.record.Revision, CheckpointDigest: before.Digest, ReceiptIndexBinding: binding}
@@ -482,6 +494,18 @@ func enableIdentitySchemaFence(ctx context.Context, root, required, expected str
 			if target.MigratedReceipts {
 				version = 5
 			}
+			if target.MigratedDispositions {
+				version = 6
+			}
+			if target.MigratedExchanges {
+				version = 7
+			}
+			if target.MigratedOutbox {
+				version = 8
+			}
+			if target.RolledHistory {
+				version = 9
+			}
 		}
 		result = wire.IdentitySchemaFenceStatus{Version: version, Fenced: true, Changed: true, Revision: w.record.Revision, CheckpointDigest: w.record.Digest, ReceiptIndexBinding: target}
 		return nil
@@ -510,6 +534,7 @@ func writeSchemaFence(ctx context.Context, root string, source *os.File, proof f
 	q.Set("_txlock", "immediate")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(EXTRA)")
+	q.Add("_pragma", "secure_delete(ON)")
 	u.RawQuery = q.Encode()
 	db, e := sql.Open("sqlite", u.String())
 	if e != nil {
@@ -524,6 +549,16 @@ func writeSchemaFence(ctx context.Context, root string, source *os.File, proof f
 		return e
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
+	// Scrub newly freed cells so independent private preview and real
+	// mutation do not depend on residual bytes in deleted B-tree pages.
+	// This is NOT physical secure erasure of prior media or backup copies.
+	var secure int
+	if e = conn.QueryRowContext(ctx, "PRAGMA secure_delete").Scan(&secure); e != nil {
+		return e
+	}
+	if secure != 1 {
+		return ErrIdentitySchemaFence
+	}
 	if binding != nil {
 		return enableReceiptBindingTx(ctx, conn, proof, *binding)
 	}
@@ -569,6 +604,21 @@ func IdentitySchemaFenceStatus(ctx context.Context, root, required string) (resu
 			}
 			if binding.MigratedReceipts {
 				version = 5
+			}
+			if binding.MigratedDispositions {
+				version = 6
+			}
+			if binding.MigratedExchanges {
+				version = 7
+			}
+			if binding.MigratedOutbox {
+				version = 8
+			}
+			if binding.RolledHistory {
+				version = 9
+			}
+			if binding.SegmentedHistory {
+				version = 10
 			}
 		}
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {

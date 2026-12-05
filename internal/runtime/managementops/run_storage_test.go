@@ -20,7 +20,7 @@ func TestInspectRunStorageInitializedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Retention != "preserve_evidence" || report.Cutoff != now.AddDate(0, 0, -90).UnixMilli() || report.ObservedAt != now.UnixMilli() || report.Days != 90 || report.Registry.Valid != 1 || report.Registry.Older != 1 || report.Database.Files < 1 || len(report.Counts) != 9 {
+	if report.Retention != "preserve_evidence" || report.Cutoff != now.AddDate(0, 0, -90).UnixMilli() || report.ObservedAt != now.UnixMilli() || report.Days != 90 || report.Registry.Valid != 1 || report.Registry.Older != 1 || report.Database.Files < 1 || len(report.Counts) != 10 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	seen := map[string]bool{}

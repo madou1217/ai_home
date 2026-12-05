@@ -436,10 +436,18 @@ func VerifyMetadataArchive(ctx context.Context, root, required, dir string, rev 
 // The destination is never overwritten. An interrupted, unverified copy
 // may remain; verify before use, retry to a fresh private directory.
 func writeArchiveFile(d *archiveDirectory, rev int64, write func(*os.File) error) (err error) {
+	return writeArchiveFileAt(d, d.filename(rev), write)
+}
+
+// path is a caller-generated fixed basename in the leased directory.
+func writeArchiveFileAt(d *archiveDirectory, path string, write func(*os.File) error) (err error) {
+	if filepath.Dir(path) != d.path {
+		return errMetadataArchive
+	}
+
 	if err = d.validate(); err != nil {
 		return err
 	}
-	path := d.filename(rev)
 	f, e := createPrivateArchiveFile(path)
 	if e != nil {
 		return e

@@ -63,6 +63,16 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   history-index-rotate <absolute-private-directory> <newer-revision> <trusted-current-sha256> (verified complete archive rotation)
   history-index-enforce <absolute-private-directory> <revision> <trusted-current-sha256> (irreversible complete five-history fence)
   receipt-index-recover <running-revision> (exact prepared binding transition)
+  history-rollover <trusted-current-sha256> <approved-candidate-sha256> <classification-time> <verified-replica-directory>
+  history-rollover-recover <running-revision> <verified-replica-directory>
+  history-rollover-capacity <trusted-current-sha256> <verified-replica-directory>
+  history-rollover-preview <trusted-current-sha256> <verified-replica-directory>
+  outbox-index-migrate <trusted-current-sha256> <verified-replica-directory>
+  outbox-index-recover <running-revision> <verified-replica-directory>
+  exchange-index-migrate <trusted-current-sha256> <verified-replica-directory>
+  exchange-index-recover <running-revision> <verified-replica-directory>
+  disposition-index-migrate <trusted-current-sha256> <verified-replica-directory>
+  disposition-index-recover <running-revision> <verified-replica-directory>
   identity-compact-preview <trusted-current-sha256> (offline private-copy estimate only)
   identity-compact <trusted-current-sha256> <approved-preview-sha256> <verified-replica-directory>
   identity-compact-recover <running-revision> <verified-replica-directory>
@@ -73,8 +83,20 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-export <absolute-private-directory> (historical metadata only, independent witness)
   metadata-archive-list (independently registered historical copies)
   metadata-archive-verify <absolute-private-directory> <revision>
+  history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
+  history-segment-authority-capacity <trusted-current-sha256>
+  history-segment-authority-compact-preview <trusted-current-sha256>
+  history-segment-authority-compact <trusted-current-sha256> <approved-preview-sha256>
+  history-segment-authority-compact-recover <running-revision>
+  history-segment-authority-append <trusted-current-sha256>
+  history-segment-authority-recover <running-revision>
+  history-segment-chain-preview <primary-segments> <replica-segments> <revision> [<revision> ...]
+  history-segment-chain-verify <primary-segments> <replica-segments> <approved-chain-sha256> <revision> [<revision> ...]
+  history-segment-lookup <absolute-private-directory> <revision> <kind> <node-id> <id-or-cursor> [<kind> <node-id> <id-or-cursor> ...]
   metadata-archive-lookup <absolute-private-directory> <revision> <disposition|exchange|confirmed|receipt|outbox> <node-id> <id-or-cursor>
   metadata-receipt-compare <absolute-private-directory> <revision> <sender-node-id> <message-id>
+  history-segment-stage <source-directory> <destination-directory> <revision>
+  history-segment-verify <absolute-private-directory> <revision>
   metadata-archive-replicate <source-directory> <destination-directory> <revision>
   backup-verify <trusted-sha256>  (exact image match, not startup approval)
   capacity-prune-expired
@@ -126,15 +148,21 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return e
 	}
 	switch args[0] {
-	case "identity-compact-preview", "identity-compact", "identity-compact-recover":
+	case "identity-compact-preview", "identity-compact", "identity-compact-recover", "disposition-index-migrate", "disposition-index-recover", "exchange-index-migrate", "exchange-index-recover", "outbox-index-migrate", "outbox-index-recover", "history-rollover-capacity", "history-rollover-preview", "history-rollover", "history-rollover-recover":
 		return runIdentityCompactPreview(ctx, args, r)
 	case "schema-fence-status", "schema-fence-enable", "receipt-index-bind", "receipt-index-recover", "history-index-enforce", "history-index-rotate", "receipt-index-migrate":
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
-	case "metadata-archive-lookup", "metadata-receipt-compare":
+	case "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
+		return runHistorySegmentMaintenance(ctx, args, r)
+	case "history-segment-authority-bind", "history-segment-authority-recover", "history-segment-authority-append":
+		return runHistorySegmentAuthority(ctx, args, r)
+	case "history-segment-chain-preview", "history-segment-chain-verify":
+		return runHistorySegmentChain(ctx, args, r)
+	case "metadata-archive-lookup", "metadata-receipt-compare", "history-segment-lookup":
 		return runClipboardMetadataLookup(ctx, args, r)
-	case "metadata-export", "metadata-archive-list", "metadata-archive-verify", "metadata-archive-replicate":
+	case "metadata-export", "metadata-archive-list", "metadata-archive-verify", "metadata-archive-replicate", "history-segment-stage", "history-segment-verify":
 		return runClipboardExternalArchive(ctx, args, r)
 	case "witness-init", "witness-status", "witness-recovery-inspect", "witness-recover-admission", "witness-recover-runtime":
 		return runClipboardWitness(ctx, args, r)

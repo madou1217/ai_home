@@ -157,3 +157,64 @@ identity-compact-preview 要求 v5 精确 clean 检查点与两层租约，校�
 #### 正式可恢复物理缩容
 
 `identity-compact <trusted-current-sha256> <approved-preview-sha256> <verified-replica-directory>`：双租约、v5、64/128 MiB 输入上限；重新私有预演并对比 schema、所有已知表的类型/值多重集及 sqlite_sequence、identity proof、绑定和完整五类对账。无节省不写。原/副本归档同步，独立见证专用 witness_identity_compaction 双摘要 running 事务；原库相同 DELETE/EXTRA/MEMORY VACUUM，关闭 SQL、同步文件/目录、复验完整后镜像与逻辑证明，清除专用 marker 与 clean 同事务；不改变 v5 发布屏障。只允许专用 `identity-compact-recover <running-revision> <verified-replica-directory>` 消费精确无 sidecar 前/后镜像，不修改 identity/mailbox 内容；普通/旧恢复拒绝。详见指南第25节。未承诺任意断电或未知 sidecar 自动修复。
+
+#### v6 退休处置外部权威
+
+`disposition-index-migrate <trusted-current-sha256> <verified-replica-directory>` 仅在 v5 完整归档及独立副本同步后，原子删除本地退休处置表记录并加入独立 schema 兼容屏障。预演和实际同一事务；独立 witness_disposition_migration 双摘要，精确前后镜像恢复，保留 v5 发布屏障。启动验证本地归档空、活跃处置无外部键重叠、每个签发方当前游标严格大于外部最大退休游标，外部成员仍否决在线重放。独立恢复命令见指南第26节；其余三类历史仍本地，冻结分类与轮换不变。
+
+#### v7 交换与确认历史外部权威
+
+`exchange-index-migrate` 原子迁移完整绑定归档中的交换及确认子集；新兼容 index、两表 authority 列、独立 witness_exchange_migration 精确双摘要；双归档 lease/handle 跨删除和 clean。活跃交换及确认严格有界、无外部碰撞、确认须关联未中止本地交换；当前 key/stage/commit 不得关联外部历史，恢复回执只允许精确外部已中止 epoch。外部交换查找支持原精确中止/恢复语义，确认只用于旧信封判断，当前密钥/阶段仍否决历史。专用 exchange-index-recover 不消费其他 marker。发件历史仍本地；见指南第27节。
+
+#### v8 发件终态外部权威
+
+`outbox-index-migrate` 完成第五类已归档历史迁移；独立兼容 index、outbox_authority 列、witness_outbox_migration 前后精确摘要；两份绑定归档 lease/handle 跨删除和 clean。外部历史不得与本地 issuer/message_id 或全局 seq 碰撞，保留 AUTOINCREMENT 高水位并检查类型/唯一性。认证后精确终态重试不入队，历史状态及有界合并分页保留原值，在线只用同 issuer message ID continuation；claim/check/finish/resolve 继续否决归档历史。空 v5/v6 集合允许迁移。恢复见指南第28节；新分类和安全轮换仍需单独授权协议。
+
+#### v8 累积轮换预演
+
+`history-rollover-preview` 固定可信完整镜像、独立见证及双归档租约。复用原分类批次（处置单一时刻、交换含确认子集、已剪除回执、无负载/租约终态发件），只在隔离私有副本执行。严格五类顺序合并前代及 delta，等键拒绝，完整生产 parser 再验证跨类 join/发件唯一性；模拟迁出按实际分类数量逐类核对，再对账全部候选与剩余本地活跃记录，身份与旧绑定不变。16 MiB/65536行候选边界和64/128 MiB 输入界限，当前代 catalog revision/容量预检。只返回计数及摘要；未发布候选或登记 catalog、未切换绑定，simulatedPurgeDigest 不是恢复授权。正式发布必须另行设计，不删除永久旧 catalog trigger。见指南第29节。
+
+#### v9 正式累积轮换
+
+`history-rollover` 要求可信当前完整摘要、批准候选摘要、预演分类时刻；私有复制使用同一事务预测精确最终绑定后镜像。先持有前代双归档 lease/handle，再在同两目录排他创建/验证新双归档（精确 orphan 可复用，不匹配不覆盖）。独立 witness_history_rollover 记录前后摘要、前代 revision/digest、候选 digest；旧 catalog trigger 只在独立见证登记单条候选的事务内撤销并原样恢复，与 running marker 同时提交，绝无已提交无屏障状态。分类、完整增量重导出/批准摘要、迁出与 v9 binding CAS 同一事务；核对精确后像、五类对账及四份归档，clean 删除 marker。专用恢复只接受精确前/后镜像，两代各两份，前像恢复保留已登记未绑定候选。旧 runtime 不能识别 v9 兼容 index；旧发布仍禁用。有限容量、无自动淘汰、未证明任意断电/Windows 目录持久性。见指南第30节。
+
+#### 累积历史容量及精确写入
+
+`history-rollover-capacity` 以独立 clean witness、可信完整检查点、绑定 catalog 和双归档 lease/handle 验证为前置。预算内完成五类全量对账，统计各类匿名主体峰值、累计字节/行、登记数量/长度、witness 含64 KiB写入预留、identity/合计预算；80%/达到限制预警。超轮换预算的既有镜像只在通用 backup 有界条件内验证精确字节，明确 reconciled=false，不计算主体峰值。旧归档不裁剪，报告不代表下一次候选必然可发布。长期超边界需新权威存储方案。精确迁移及 rollover 的 SQLite 连接显式 secure_delete(ON) 并核对 pragma，消除大批删除产生的残留空闲单元字节差异；不承诺物理介质安全擦除，既有精确 recovery 承诺不修改。
+
+#### 累积轮换的单主体独立调度
+
+原有离线 classifier API 保持原语义；累积预演与实际写入共用 predecessor-aware quota，来自已验证的完整前代行，逐类按二进制主体顺序读取有界候选分组（原本地活跃行上限、严格 NodeID 和计数检查），每次仅消费该主体剩余额度，逐条原始验证、原始迁出及前后计数条件不变。确认跟随交换 quota；处置 deferred 仍使用原过期检查。满额仅跳过该主体，不能将其本地记录视为已归档；前代及增量合并后的生产 parser 和完整对账、批准摘要、独立见证及四文件持有协议不变。新增 principalQuotaBlockedCandidates 是分类后满额主体的剩余筛选匹配数，不是全部未分类/已验证过期行；全局预算仍严格拒绝，无自动清理。见指南32。
+
+#### 分段候选格式（非运行期权威）
+
+history-segment-stage/verify：基于独立见证已登记 v1 JSONL 的原始字节，无重写；固定2 MiB/8192行分段，最多2048段、manifest512 KiB。先完整源解析+SHA，预检所有目标路径，排他创建私有文件、同步并逐段验证；最后写规范 manifest 再验证。验证重新拼接计算独立 catalog 原 SHA、全流生产 parser、重新切分对比规范 manifest，防止自签伪造、丢行、乱序、非规范分段。无需原 JSONL 才能校验，但只证明历史副本，不能授权当前身份或启动。源/目标租约是协作式；失败可能留候选，不自动删除，不承诺任意断电。旧解析器总量、全局唯一性 map 和原绑定容量不变，后续需新跨段索引及见证协议。见指南33。
+
+#### 分段磁盘索引（离线历史查询）
+
+history-segment-lookup 从完整原 catalog 校验的分段流建立进程私有 scratch 哈希表，144字节槽，类型/71字节主体/固定32字节ID区（游标规范十进制）、行 SHA256、交换中止 epoch 或发件主体计数；容量根据可信各类 count 及最坏发件计数槽计算、2的幂、装载率≤1/2、逻辑文件≤640 MiB、随机 maphash seed、每次至多128探测，任何 I/O/冲突/取消失败整体拒绝。生产 parser 保留全流规范顺序、行语义、计数及全流SHA，磁盘路径替代交换/发件内存 map，额外核验跨段主键、发件主体计数、确认与非中止交换的关联；发件 seq 全流严格单调。查询最多128组，先验证完整分段及规范 manifest，再返回精确行摘要或历史未命中；关闭 scratch/租约失败也不返回结果。其他旧 parser 路径不变。scratch 无持久信任、不接受外部索引、协作式租约下使用；不是新运行期权威、RSS保证或任意硬件故障证明。见指南34。
+
+#### 分段多代候选承诺
+
+history-segment-chain-preview/verify 选取1–32个严格递增的已登记累计快照，每份归档及清单总扫描预算512 MiB（每代额外预留1 MiB及1字节越界探测），双 scratch 逻辑≤640 MiB（先按可信 catalog 预检）。只读固定 witness 镜像及最终指纹核验，两独立目录 lease，逐代在完整生产 parser 和 catalog SHA/规范重分段验证中从前代 scratch 查精确键及行 SHA，已见旧行计数必须等于前代各类全量，新增行按规范原字节（含LF）域分隔 SHA256，第二代起不允许空增长，新 outbox seq 必须超过前代高水位。每代 digest 绑定安装标识、完整原 catalog record、规范 manifest SHA、delta counts/bytes/SHA 与前代 digest；初始前代为64个0。独立副本以相同 disk parser 全流验证、规范 manifest 一致；取消/缺失/错误批准/清理失败无部分结果。只证明选定历史累计关系及候选摘要，**不新增 witness 表或运行期权威**，不把同一份历史重复相加，不声称目录完整当前状态。下一步为真正独立 head 承诺与绑定切换、增量实体格式和 typed runtime authority；现有容量边界不变。见指南35。
+
+#### v10 单基线持久分段权威
+
+显式 bind 基于精确 clean checkpoint + 当前 v9 bound catalog，旧主/副单文件与新主/副分段四独立目录租约。单基线批准链头绑定原全量 SHA、规范 manifest、安装标识及增量；类型化 parser 与原运行期一致。原新副本全量验证/同步、固定文件描述符同步并从相同句柄重新读取 manifest/全部分段验 SHA、临提交核验路径绑定、目录/祖先同步，预演精确身份镜像，仅改变绑定目录/摘要和 v10 兼容性 index；独立 witness 单行 head 与专用 running marker 在同一事务建立。实际精确后像匹配且复验双组副本后删除 marker、保留 head、clean。恢复只接受 marker 精确前/后像；前像原子移除 head，后像保留。区分未确认事务结果（先检查 witness）与已提交后的清理错误（检查 clean，不盲目恢复）。旧目录发布 trigger 始终存在。启动以 witness head/源绑定/配置一致为前提，双分段重建五类完整类型化索引并与本地账本对账，之后才消耗 admission；运行期 immutable map 不读外部文件，原单文件不作为 fallback。旧 v9 reader 受 v10 schema barrier 拒绝。原普通 checkpoint 恢复不改 head，下一次启动重新验证。旧迁移/轮换/缩容拒绝 v10。当前限额不变，不能追加 v10 代，需在实际生产启用前完成长期增长、typed disk lookup 与追加恢复、端到端验收。见指南36。
+
+#### v10 有界增量追加
+
+基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、32代（紧凑目录见下）、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长；容量监测/缩容见下，生产仍需长链目录及实际部署验收。
+
+
+#### v10 容量报告及精确物理缩容
+
+capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验证全链、重建有界类型化索引并对账（超源镜像维护输入预算时明确不对账），报告累计、每类主体峰值、代/成员/见证/文件预算与80%告警，见证保持 immutable；不需要旧单文件，不写候选。compact-preview 和 compact 复用相同 SQLite VACUUM 及精确私有镜像预测；逻辑全量摘要和 fence proof、v10 binding 及完整类型化对账前后一致、freelist 为0、仅缩小时提交。实际写持原/新全部分段固定句柄，同步并重验全链；独立专用 witness_segment_compaction running marker 预承诺精确前/后像，实际重建、同步、精确后像与逻辑摘要验证、双副本复验后 clean；链头字节不变。专用恢复在 running revision、全链和精确前后像满足时仅完成见证，不重写源。任何缺失/篡改代拒绝，旧命令不恢复新 marker。预览和 no-op 不消耗 revision。仍不是长期目录换代、无限增长、物理磁盘安全擦除或生产验收。
+
+#### v10 运行期磁盘类型化索引
+
+完整双分段验证与原有严格 source reconciliation 后、见证 admission 前，生成不可复用的进程私有 spool（Unix unlink-on-open / Windows exclusive delete-on-close），每条232字节固定记录（104 key、96 typed payload、32 HMAC-SHA256）；进程随机 key 对偏移和完整记录认证，逐条读回校验与严格排序后释放 receipt、disposition、exchange、confirmed、outbox 五类 map、全局 seq map、issuer page map。运行期二分查找/有界倒序分页只读所需认证记录，miss 必须经过认证比较，任何 I/O/认证错误按 error 传播到事务，不许解释为不存在；状态保留可信计数/主体峰值与 outbox watermark，不依赖磁盘无验证统计。所有读取/writer结束后关闭并清除 key，启动失败也关闭；不可信缓存从不重用。原 v5–v9 map 路径不变。256 MiB disk budget，启动及离线维护仍有界全量 map，原代数/归档/主体限制不变，非启动流式索引或长期无限增长。
+
+#### v10 紧凑代目录
+
+前15个追加代保持原 JSON 字节；第16个追加代（含基线第17代）自动采用 v2: + canonical raw base64 固定197字节记录（revision、bytes、5 counts、deltaBytes、publicationMode、5 SHA256），隐含 PreviousDigest 由前链头重建、DeltaCounts 由 Source.Counts 重建。编码前校验原始前链头，解码后严格规范重编码、完整语义及逐代承诺验证；历史代承诺不变，旧读者拒绝非JSON。前像回退跨格式边界恢复原 JSON，后像保留紧凑目录。独立见证 head DDL、32768字节/16384 appendLog 预算、80成员/副本、64MiB/262144累计行等预算不变；实际可容纳≤32代。每代仍双副本全量验收，不是长期无限目录换代或启动/离线流式化。

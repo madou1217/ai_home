@@ -107,7 +107,7 @@ jobs:
         if: steps.scope.outputs.go == 'true'
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\aih-logs" | Out-Null
-          go vet ./internal/runtime/artifactstore/... ./internal/runtime/spacegc/... ./internal/runtime/distributioninstall/... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\vet-windows.log"
+          go vet ./internal/runtime/artifactstore/... ./internal/runtime/spacegc/... ./internal/runtime/distributioninstall/... ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\vet-windows.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test junction semantics
@@ -122,6 +122,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\aih-logs" | Out-Null
           go test -count=1 -v -timeout 5m ./internal/runtime/distributioninstall/... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\installer-sync-windows.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # RemoteFS process-exit tests use a Windows-only NTFS fixture and must run
+      # on a native Windows runner; cross-compilation alone cannot prove lock,
+      # file-handle, ACL, and process-exit semantics.
+      - name: Test RemoteFS and workspace connector (Windows)
+        if: steps.scope.outputs.go == 'true'
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\aih-logs" | Out-Null
+          go test -count=1 -v -timeout 5m ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\remotefs-windows.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # 生产二进制也要在 Windows 上编译通过：artifactstore/spacegc 被 server 引用，
@@ -247,13 +257,19 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/aih-logs"
-          go vet ./internal/runtime/artifactstore/... ./internal/runtime/spacegc/... 2>&1 | tee "$RUNNER_TEMP/aih-logs/vet-linux.log"
+          go vet ./internal/runtime/artifactstore/... ./internal/runtime/spacegc/... ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | tee "$RUNNER_TEMP/aih-logs/vet-linux.log"
 
       - name: Test
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/aih-logs"
           go test -count=1 -timeout 5m ./internal/runtime/artifactstore/... 2>&1 | tee "$RUNNER_TEMP/aih-logs/test-linux.log"
+
+      - name: Test RemoteFS and workspace connector (Linux)
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/aih-logs"
+          go test -count=1 -timeout 5m ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | tee "$RUNNER_TEMP/aih-logs/remotefs-linux.log"
 
       # HostSupervisor 的配置替换/Close 并发只有 race detector 能覆盖。
       # job 级 CGO_ENABLED=0 是为了可复现构建；-race 这一步必须单独打开 CGO。
@@ -264,6 +280,14 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/aih-logs"
           go test -count=1 -race -timeout 5m ./internal/runtime/codexenvironments/ 2>&1 | tee "$RUNNER_TEMP/aih-logs/race-linux.log"
+
+      - name: Race tests (RemoteFS and workspace connector)
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/aih-logs"
+          go test -count=1 -race -timeout 8m ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | tee "$RUNNER_TEMP/aih-logs/remotefs-race-linux.log"
 
       - name: Build CLI and server
         run: |

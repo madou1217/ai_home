@@ -14,6 +14,9 @@ func runClipboardMetadataLookup(ctx context.Context, args []string, r commandRun
 	if (args[0] == "metadata-archive-lookup" && len(args) != 6) || (args[0] == "metadata-receipt-compare" && len(args) != 5) {
 		return errInvalidCommand
 	}
+	if args[0] == "history-segment-lookup" && (len(args) < 6 || len(args) > 3+3*128 || (len(args)-3)%3 != 0) {
+		return errInvalidCommand
+	}
 	if !filepath.IsAbs(args[1]) {
 		return errInvalidCommand
 	}
@@ -31,7 +34,13 @@ func runClipboardMetadataLookup(ctx context.Context, args []string, r commandRun
 	}
 	root := filepath.Join(home, "network-fabric")
 	var result any
-	if args[0] == "metadata-archive-lookup" {
+	if args[0] == "history-segment-lookup" {
+		queries := make([]wire.HistorySegmentQuery, 0, (len(args)-3)/3)
+		for i := 3; i < len(args); i += 3 {
+			queries = append(queries, wire.HistorySegmentQuery{Kind: args[i], NodeID: args[i+1], Key: args[i+2]})
+		}
+		result, e = ni.LookupHistorySegments(ctx, root, required, args[1], rev, queries)
+	} else if args[0] == "metadata-archive-lookup" {
 		result, e = ni.LookupMetadataArchive(ctx, root, required, args[1], rev, args[3], args[4], args[5])
 	} else {
 		result, e = ni.CompareMetadataReceipt(ctx, root, required, args[1], rev, args[3], args[4])

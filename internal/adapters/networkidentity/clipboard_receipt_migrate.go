@@ -24,68 +24,12 @@ func MigrateReceiptIndex(ctx context.Context, root, required, expected string, c
 // file handles. A fully written but interrupted replica is not itself
 // durable evidence; finish the publication protocol before admission.
 func verifyMigrationReplica(ctx context.Context, root string, w *witnessOwner, b wire.ReceiptIndexBinding, replica string) (err error) {
-	record, e := findArchive(ctx, w, b.Revision)
-	if e != nil || record.Digest != b.Digest {
-		return ErrReceiptIndexRequired
-	}
-	primary, e := openArchiveDirectory(root, w.path, b.Directory)
+	pair, e := openMigrationReplicaPair(ctx, root, w, b, replica)
 	if e != nil {
 		return e
 	}
-	defer func() { err = errors.Join(err, primary.lease.Close()) }()
-	backup, e := openArchiveDirectory(root, w.path, replica)
-	if e != nil {
-		return e
-	}
-	defer func() { err = errors.Join(err, backup.lease.Close()) }()
-	if os.SameFile(primary.info, backup.info) {
-		return ErrReceiptIndexRequired
-	}
-	a, ai, e := openMigrationArchive(primary, record)
-	if e != nil {
-		return e
-	}
-	defer func() { err = errors.Join(err, a.Close()) }()
-	c, ci, e := openMigrationArchive(backup, record)
-	if e != nil {
-		return e
-	}
-	defer func() { err = errors.Join(err, c.Close()) }()
-	if os.SameFile(ai, ci) {
-		return ErrReceiptIndexRequired
-	}
-	for _, entry := range []struct {
-		dir  *archiveDirectory
-		info os.FileInfo
-		file *os.File
-	}{{primary, ai, a}, {backup, ci, c}} {
-		if e = verifyArchiveHandle(ctx, entry.dir, record, entry.info, entry.file, nil); e != nil {
-			return e
-		}
-		if e = syncMigrationArchive(ctx, entry.dir, record, entry.info, entry.file); e != nil {
-			return e
-		}
-	}
-	// Both files remain pinned through the final identity checks.
-	if e = validateBackupHandle(backupFile{primary.filename(record.Revision), ai}, a); e != nil {
-		return e
-	}
-	if e = validateBackupHandle(backupFile{backup.filename(record.Revision), ci}, c); e != nil {
-		return e
-	}
-	for _, entry := range []struct {
-		dir  *archiveDirectory
-		info os.FileInfo
-	}{{primary, ai}, {backup, ci}} {
-		current, e := os.Lstat(entry.dir.filename(record.Revision))
-		if e != nil || !sameBackupFile(entry.info, current) {
-			return ErrReceiptIndexRequired
-		}
-		if e = entry.dir.validate(); e != nil {
-			return e
-		}
-	}
-	return ctx.Err()
+	defer func() { err = errors.Join(err, pair.close()) }()
+	return pair.verify(ctx)
 }
 
 func openMigrationArchive(d *archiveDirectory, r wire.MetadataArchiveRecord) (f *os.File, info os.FileInfo, err error) {
@@ -185,7 +129,7 @@ func deleteMigratedReceipts(ctx context.Context, tx *sql.Tx) error {
 	if e := tx.QueryRowContext(ctx, "SELECT count(*) FROM main.clipboard_inbox_receipts WHERE archived=1 AND envelope IS NULL").Scan(&n); e != nil {
 		return e
 	}
-	if n <= 0 || n > receiptArchiveTotal {
+	if n < 0 || n > receiptArchiveTotal {
 		return ErrReceiptIndexRequired
 	}
 	r, e := tx.ExecContext(ctx, "DELETE FROM main.clipboard_inbox_receipts WHERE archived=1 AND envelope IS NULL")
@@ -238,6 +182,16 @@ func checkReceiptPublicationPolicy(ctx context.Context, w *witnessOwner, b *wire
 	present, e := receiptPublicationFenced(ctx, w.db)
 	if e != nil {
 		return e
+	}
+	head, e := readSegmentAuthorityHead(ctx, w.db)
+	if e != nil {
+		return e
+	}
+	if (head != nil) != (b != nil && b.SegmentedHistory) {
+		return ErrHistorySegments
+	}
+	if head != nil && head.target() != *b {
+		return ErrHistorySegments
 	}
 	if present != (b != nil && b.MigratedReceipts) {
 		return ErrReceiptIndexRequired

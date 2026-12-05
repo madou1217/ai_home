@@ -52,7 +52,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
 | C07 | R13 | 发现及健康监测/动态选路 | 局部 | LAN multicast、路径选择、健康监测有局部验证；跨设备完整自动发现/切换 |
-| C08 | R15 | Clipboard E2EE/opaque mailbox | 局部 | 三物理机真实双向加密、轮换、撤销、路径版本、持久 outbox/inbox；生产迁移及运维未验 |
+| C08 | R15 | Clipboard E2EE/opaque mailbox | 局部 | 三物理机真实双向加密、轮换、撤销、路径版本、持久 outbox/inbox；生产迁移及运维未验；v10有界增量归档三平台及故障恢复已验（598项），容量监测/物理缩容已验（645项），运行期磁盘类型化查询及Mac>16MiB实际压力已验；前两次补审PASS、Windows超16MiB已验；紧凑目录32代（三平台，752项）已验；长期目录/启动与离线内存预算、AWS字节压力及生产未闭环 |
 | C09 | R15/R16 | Bulk/文本/分片传输 | 局部 | TCP/QUIC/relay、多lane、receipt、SHA、路径版本/缓存隔离；长期容量和公网性能 |
 | C10 | R18 | Resident 前台 CLI | 局部 | Mac49/Linux49/Windows44 核心真实运行检查，基线9b5b33c；非宿主服务 |
 | C11 | R14 | Proxy borrowing 出口借用 | 局部 | Mac→Windows、Mac→AWS→Windows 实测；P2P/Fabric 统一选路及安全全矩阵 |
@@ -64,11 +64,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | D01 | R03 | Mac 权威端/AWS FUSE 非 mirror | 局部 | 实际读写、AGY访问 Mac-only marker；其他平台/大项目 |
 | D02 | R04 | 读取/分页/随机访问/inode/symlink | 局部 | AWS/Mac 有实测；实体 MacBook x86_64 与 AWS ARM64 的 opt-in Linux 内核 FUSE 只读挂载、目录/文件读取、EROFS 写拒绝通过；PR #27 另验 Linux FUSE 内容/目录项失效和 delete notification（fake remote authority）；跨机 Connector 数据面及全平台语义矩阵待验 |
-| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | Mac/Linux 权威端写 API 与 writer recovery 有实测；生产 FUSE 仍只读，MountExperimentalWritable 未注册；Windows 完整真机写入待验 |
+| D03 | R04 | 写入/创建/删除/rename/fsync/truncate | 局部 | 12-04 AWS ARM64 实际 `/dev/fuse` 可写挂载 Mac APFS：创建/写入/文件 fsync/父目录 fsync/根目录与子目录 fsync 全部通过，Mac 独立校验 SHA-256；go-fuse NodeFsyncer 正确委派 FileFsyncer。当前为隔离 scratch Workspace 的实验性挂载，生产可写挂载未注册；掉电/并发写、Windows NTFS 真机仍待验 |
 | D04 | R04 | 原子保存/替换、NTFS/ACL | 待验 | NTFS staged replacement、recovery、ACL 代码；Windows 实际完整写入/故障矩阵 |
 | D05 | R05 | Watch 双向变更 | 局部 | PR #26：Darwin/Linux native watch、topology reset、overflow、root identity、ack/replay；PR #27：AWS Linux `/dev/fuse` 内核内容/目录项失效、负目录项 create、identity-matched delete，50 轮/race 5 轮；PR #28：Mac mini M4 + AWS Ubuntu ARM64 各 30 轮验证 session replacement 后 watcher/generation/cursor 连续、race/vet PASS。仍缺物理 Mac↔AWS Connector/WebSocket 事件传输 E2E、Windows/WSL ReadDirectoryChangesW 真机和全 Harness watcher 验收 |
 | D06 | R04/R17 | Lease/身份/重连与正常退休 | 局部 | PR #22（取代旧 PR #17）已合并 `36637053`；AWS→Mac 三次 open/close、过期拒绝、1056ms Close；AWS ARM64 三类传输错误恢复原生复验与 go vet PASS；异常退休、模糊 open/崩溃待验 |
-| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；真实同一 FD 跨断线、掉电及任意并发写入一致性待验 |
+| D07 | R04/R17 | Durable descriptor/journal/cache | 局部 | 条件读 cache、write descriptor 恢复、namespace 见证；PR #22 已合并读句柄重绑回归；AWS ARM64 内核 FUSE 只读回归通过（fake Client）；Mac APFS↔AWS ARM64 实测同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换后继续读写、SHA-256 一致；Journal close/reopen：Intent/Ambiguous 保留并阻止写入、Committed 原结果幂等返回、Workspace/Authority scope mismatch 拒绝（Mac M4 race/vet PASS）；Linux FUSE 客户端新增 lost-response 单测（已提交但响应超时→同 ID Outcome 查询、不重复执行；unknown/ambiguous 关闭写门禁），PR #32 已合并；Linux 原生 Test/Race/Vet/CLI+Server Build PASS，Windows / Web CI PASS；authority helper-process 在真实 MutationWrite commit 后 os.Exit、父测试进程 reopen 并按原 ID 查询/重放不执行（Mac M4 race×3/vet PASS）；PR #37 Connector MutationOutcome writable/read-only/missing lease dispatch test/race/vet PASS；新增 before-Finish crash-window：文件写入/fsync/read-back 后、Journal Finish 前 helper 退出，重开后 Intent 保留、同 ID/新 ID 写入 fail-closed、marker 不覆盖（Mac M4 race×3/vet PASS；Linux ARM64/Windows AMD64 交叉编译 PASS）；Connector/Hub/WebSocket loopback 独立进程 lost-response E2E：commit 后 response frame 前退出，recoverable re-enroll 后 Outcome 恢复、同 ID replay 不重放、payload 冲突拒绝（Mac M4 full Test/Race、目标 Race×3、runtime、vet PASS；Linux/Windows test cross-build PASS）；原生 Linux CI 首轮 PASS；Windows 首轮发现首次绑定顺序冲突，已修复空私有 retained 目录误判并补正反测试；PR #42 最终 head 原生 Windows/Linux CI PASS。新增独立 Server/Hub 进程 pending-RPC crash/restart E2E：Connector commit 后 response frame 前阻塞，强制终止 HTTP/Hub 进程，复用 SQLite appstate 重启并 recoverable re-enroll，验证原身份、Outcome、同 ID 不重放、payload 冲突拒绝（Mac M4 目标 Race×5、adapter 全包 Test/Race、runtime、vet、Windows/Linux cross-build PASS；新测试原生 CI 待验）。AWS↔Mac 跨设备响应丢失、生产 Hub/Server/FUSE 部署重启、掉电及任意并发写一致性仍待验 |
 | D08 | R08 | Windows 权威端及 NTFS 恢复 | 待验 | Job Object/NTFS恢复代码；真实 Windows 权威端完整读写及ACL |
 | D09 | R08 | WSL2 authority FUSE 与隔离 | 待验 | dispatch、V4 supervisor、FUSE、PTY 实现/编译；真机断连/重启/ConPTY/bwrap |
 | D10 | R08 | Ubuntu Desktop/MacBook 权威端 | 待验 | SSH 物理机已验不等于完整工作区；Ubuntu native FUSE/inotify/Agent |
@@ -131,8 +131,8 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | I01 | R17 | transport 重连/路径中断 | 局部 | SSH故障注入、原生reverse close恢复、Fabric fallback；公网 P2P 与物理断网 |
-| I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；in-flight 真实任务断网恢复 |
-| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，尚未对生产进程做 crash injection；跨平台全链路 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
+| I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；Journal close/reopen 的 Intent/Ambiguous/Committed 安全回归通过；in-flight 真实任务断网及跨机 mutation 响应丢失恢复仍待验；Linux FUSE 客户端 fake-authority lost-response 单测已新增并随 PR #32 合并；Linux 原生 Test/Race/Vet PASS；Mac M4 authority helper-process exit/reopen + race×3/vet PASS；PR #37 Connector MutationOutcome writable/read-only/missing lease dispatch test/race/vet PASS；before-Finish crash-window 独立进程恢复 + race×3/vet PASS；Connector/Hub/WebSocket loopback lost-response 独立进程 E2E：Outcome 恢复、同 ID 不重放、payload 冲突拒绝（Mac full/race、目标 race×3、runtime/vet PASS；Linux/Windows cross-build PASS；PR #42 最终 head 原生 Linux/Windows CI PASS；新增 Server/Hub pending-RPC process-exit/restart E2E（Mac M4 Race×5、adapter full Test/Race、runtime/vet、cross-build PASS；新测试 CI 待验） |
+| I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，Journal close/reopen、authority helper-process commit/lost-response、before-Finish crash-window，以及 Connector/Hub/WebSocket loopback helper-process 在 commit 后 response 前退出、recoverable re-enroll 与 Outcome 恢复 E2E 已通过 Mac M4；PR #42 最终 head 原生 Linux/Windows CI PASS；新增独立 HTTP/Hub Server 子进程在 mutation commit 后、response frame 前被强制终止，SQLite Store 重开、Connector recoverable re-enroll 与 Outcome 恢复 E2E（Mac M4 Race×5、adapter full Test/Race、runtime/vet、cross-build PASS；新测试 CI 待验）。尚未对生产 AWS Server/FUSE 部署做 crash injection；跨设备 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
 | I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
 | I05 | R17 | 24h/48h soak | 待验 | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定 |
 | I06 | R17 | 数据持久化/备份/灾难恢复 | 待验 | SQLite/lease/revision已有；正式备份回退、磁盘满、容量及一致性 |
@@ -170,3 +170,10 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 
 - [PR #28](https://github.com/madou1217/ai_home/pull/28) 已合并（`3af3c0c7`）。Mac mini M4 与 AWS Ubuntu ARM64 分别重复 30 轮，race/vet 均通过。
 - 这验证的是 connector session replacement 下本机 native Watch source 的生命周期与 cursor 连续性；不替代 Mac↔AWS 真实网络 E2E。
+
+
+## 2026-12-04 RemoteFS Journal 重启安全补充
+
+- R04/R17：Journal close/reopen 后 Intent/Ambiguous 不会自动重放，仍阻止新写；Committed 返回原结果且不重复执行；不同 Workspace / Authority 不能复用同一数据库。Mac mini M4 测试、race、vet 通过。
+- 该项不提升 D07 / I02 / I03 状态：真实服务进程崩溃、跨机在途 mutation 响应丢失、掉电恢复和跨机故障注入仍待验。Linux FUSE 客户端 lost-response 单测已新增，Linux 原生 Test/Race/Vet/CLI+Server Build PASS。
+- 详见 [Journal 重启安全验收](./2026-12-04-journal-restart-recovery.md)。

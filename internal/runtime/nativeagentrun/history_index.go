@@ -101,7 +101,17 @@ func openHistoryIndex(ctx context.Context, home string, write bool) (*sql.DB, er
 }
 
 func openHistoryIndexMode(ctx context.Context, home string, write, create bool, busyMS int) (*sql.DB, error) {
-	path := base(home) + ".history.sqlite"
+	path, err := activeHistoryIndexPath(home)
+	if err != nil {
+		return nil, err
+	}
+	return openHistoryIndexAt(ctx, path, write, create, busyMS)
+}
+
+func openHistoryIndexAt(ctx context.Context, path string, write, create bool, busyMS int) (*sql.DB, error) {
+	if err := validateIndexSidecars(path); err != nil {
+		return nil, err
+	}
 	if create {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
@@ -360,6 +370,20 @@ func rebuildHistoryIndex(ctx context.Context, tx *sql.Tx, root *os.Root, stamp s
 // page on continuation. The directory stamp is a cache hint, not authority:
 // refresh also reconciles after one minute. No launch path depends on it.
 func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHistory, error) {
+	if _, err := parseHistoryCursor(rawCursor); err != nil {
+		return usageledger.RunHistory{}, err
+	}
+	path, guard, err := pinHistoryIndex(home)
+	if err != nil {
+		return usageledger.RunHistory{}, err
+	}
+	if guard != nil {
+		defer guard.Close()
+	}
+	return historyPageAt(ctx, home, rawCursor, path)
+}
+
+func historyPageAt(ctx context.Context, home, rawCursor, indexPath string) (usageledger.RunHistory, error) {
 	out := usageledger.RunHistory{Entries: make([]usageledger.RunHistoryEntry, 0), Order: historyOrder}
 	cursor, err := parseHistoryCursor(rawCursor)
 	if err != nil {
@@ -377,7 +401,12 @@ func HistoryPage(ctx context.Context, home, rawCursor string) (usageledger.RunHi
 		return out, err
 	}
 	defer root.Close()
-	db, err := openHistoryIndex(ctx, home, fresh)
+	var db *sql.DB
+	if indexPath == "" {
+		db, err = openHistoryIndex(ctx, home, fresh)
+	} else {
+		db, err = openHistoryIndexAt(ctx, indexPath, fresh, fresh, 750)
+	}
 	if errors.Is(err, fs.ErrNotExist) && !fresh {
 		return out, ErrHistoryChanged
 	}

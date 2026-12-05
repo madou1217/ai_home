@@ -70,7 +70,7 @@ func decodeJSONFile(t *testing.T, path string) map[string]any {
 
 func installMetadata() map[string]any {
 	return map[string]any{
-		"codexVersion":     "0.158.0",
+		"codexVersion": "0.158.0",
 	}
 }
 
@@ -161,7 +161,14 @@ func TestInstallCodexWritesHooksAndFeatureFlag(t *testing.T) {
 	handlers := arrayValue(t, group["hooks"])
 	handlerPayload := objectValue(t, handlers[0])
 	if handlerPayload["timeout"] != float64(10) {
-		t.Fatalf("timeout = %#v", handlerPayload["timeout"])
+		t.Fatalf("SessionStart timeout = %#v", handlerPayload["timeout"])
+	}
+	interruptGroups := arrayValue(t, hooks["Interrupt"])
+	interruptGroup := objectValue(t, interruptGroups[0])
+	interruptHandlers := arrayValue(t, interruptGroup["hooks"])
+	interruptHandler := objectValue(t, interruptHandlers[0])
+	if interruptHandler["timeout"] != float64(3) {
+		t.Fatalf("Codex Interrupt timeout = %#v, want %d", interruptHandler["timeout"], 3)
 	}
 	command, _ := handlerPayload["command"].(string)
 	for _, want := range []string{

@@ -55,7 +55,17 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, binding); e != nil {
 		return nil, nil, e
 	}
-	idx, e := loadReceiptIndex(ctx, root, w.witnessOwner, cfg)
+	var idx *receiptIndex
+	defer func() {
+		if result == nil && idx != nil {
+			err = errors.Join(err, idx.closeRuntimeDisk())
+		}
+	}()
+	if binding != nil && binding.SegmentedHistory {
+		idx, e = loadSegmentAuthorityRuntime(ctx, root, w.witnessOwner, *binding, cfg)
+	} else {
+		idx, e = loadReceiptIndex(ctx, root, w.witnessOwner, cfg)
+	}
 	if e != nil {
 		return nil, nil, errors.Join(ErrReceiptIndex, e)
 	}
@@ -64,6 +74,11 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	}
 	if e = verifyReceiptBindingConfig(ctx, source, cfg, idx); e != nil {
 		return nil, nil, e
+	}
+	if binding != nil && binding.SegmentedHistory {
+		if e = idx.spillRuntime(ctx, root); e != nil {
+			return nil, nil, e
+		}
 	}
 	checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)
 	if e != nil || checked != before {

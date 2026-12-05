@@ -257,6 +257,11 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	}
 	cleanupOK := true
 	defer func() {
+		if !keep && idx != nil {
+			retErr = errors.Join(retErr, idx.closeRuntimeDisk())
+		}
+	}()
+	defer func() {
 		if !keep && witness != nil {
 			if cleanupOK {
 				retErr = errors.Join(retErr, witness.abortOpen(root, lease))
@@ -367,7 +372,11 @@ func openStoreIndexed(ctx context.Context, root string, required *string, runtim
 	if err = migrateClipboardExchangeArchive(ctx, db); err != nil {
 		return nil, err
 	}
-	if err = seedClipboardExchangeHistory(ctx, db); err != nil {
+	if binding != nil && binding.MigratedExchanges {
+		if err = verifyExchangeSeed(ctx, db); err != nil {
+			return nil, err
+		}
+	} else if err = seedClipboardExchangeHistory(ctx, db); err != nil {
 		return nil, err
 	}
 	if err = migrateClipboardOutboxRevision(ctx, db); err != nil {
@@ -506,7 +515,7 @@ func (s *Store) close(aborted bool) error {
 		}
 		e = errors.Join(e, s.witness.close())
 	}
-	s.closeErr = errors.Join(e, s.lease.Close())
+	s.closeErr = errors.Join(e, s.receiptIndex.closeRuntimeDisk(), s.lease.Close())
 	return s.closeErr
 }
 

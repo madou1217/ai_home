@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/managementops"
+	"github.com/madou1217/ai_home/internal/runtime/nativeagentrun"
 )
 
 type usageOptions struct {
@@ -42,6 +43,29 @@ func runUsage(ctx context.Context, arguments []string, runtime commandRuntime) (
 			return true, fmt.Errorf("账号 %s 的 Provider 归属不唯一或不存在", strings.TrimSpace(arguments[1]))
 		}
 		return true, runProviderUsage(ctx, provider, arguments[1:], runtime)
+	}
+	if len(arguments) >= 2 && arguments[1] == "history-prune" {
+		return true, runUsageHistoryPrune(ctx, arguments[2:], runtime)
+	}
+	if len(arguments) >= 2 && arguments[1] == "history-recover" {
+		if len(arguments) != 2 && !(len(arguments) == 3 && arguments[2] == "--json") {
+			return true, errors.New("usage: aih usage history-recover [--json]")
+		}
+		home, err := resolveAIHome(runtime)
+		if err != nil {
+			return true, err
+		}
+		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		report, err := nativeagentrun.RecoverHistoryIndex(bounded, home)
+		if err != nil {
+			return true, err
+		}
+		if len(arguments) == 3 {
+			return true, json.NewEncoder(runtime.stdout).Encode(report)
+		}
+		_, err = fmt.Fprintln(runtime.stdout, report.Summary(home))
+		return true, err
 	}
 	options, err := parseUsageOptions(arguments[1:])
 	if err != nil {

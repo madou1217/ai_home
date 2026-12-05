@@ -192,6 +192,7 @@ func (handler *Handler) ServeHTTP(
 		writeDecodeError(response, err)
 		return
 	}
+	request = request.WithContext(withExplicitToolResults(request.Context(), body))
 	canonicalRequest := exchange.CanonicalRequest()
 	if hint := inferenceapi.ProviderHint(request); hint != "" {
 		canonicalRequest = canonicalRequest.WithProviderHint(hint)

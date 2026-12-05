@@ -47,6 +47,7 @@ func ValidMessageID(id string) bool { return validHex(id, 16) }
 // DispositionArchiveStatus reports offline logical capacity only. Candidates
 // are age/cursor matches, not a promise that a batch will pass validation.
 type DispositionArchiveStatus struct {
+	ExternalArchived   int64 `json:"externalArchived,omitempty"`
 	Active             int64 `json:"active"`
 	Archived           int64 `json:"archived"`
 	Candidates         int64 `json:"candidates"`
@@ -65,6 +66,7 @@ type DispositionArchiveResult struct {
 // ExchangeArchiveStatus reports local logical capacity only; Total includes
 // both classes in the permanent replay ledger. No IDs are exposed.
 type ExchangeArchiveStatus struct {
+	ExternalArchived int64 `json:"externalArchived,omitempty"`
 	Total            int64 `json:"total"`
 	Active           int64 `json:"active"`
 	Archived         int64 `json:"archived"`
@@ -82,11 +84,12 @@ type ExchangeArchiveResult struct {
 // ConfirmedArchiveStatus is the confirmed subset of the Exchange ledger.
 // Exchange reports the shared quota; there is no independent confirmed quota.
 type ConfirmedArchiveStatus struct {
-	Total      int64                 `json:"total"`
-	Active     int64                 `json:"active"`
-	Archived   int64                 `json:"archived"`
-	Candidates int64                 `json:"candidates"`
-	Exchange   ExchangeArchiveStatus `json:"exchange"`
+	ExternalArchived int64                 `json:"externalArchived,omitempty"`
+	Total            int64                 `json:"total"`
+	Active           int64                 `json:"active"`
+	Archived         int64                 `json:"archived"`
+	Candidates       int64                 `json:"candidates"`
+	Exchange         ExchangeArchiveStatus `json:"exchange"`
 }
 type ConfirmedArchiveResult struct {
 	Moved  int64                  `json:"moved"`
@@ -115,6 +118,7 @@ type ReceiptArchiveResult struct {
 // OutboxArchiveStatus counts active and archived rows of the same permanent
 // issuer/message terminal receipt namespace. No message IDs or digests are returned.
 type OutboxArchiveStatus struct {
+	ExternalArchived   int64 `json:"externalArchived,omitempty"`
 	Total              int64 `json:"total"`
 	Active             int64 `json:"active"`
 	Archived           int64 `json:"archived"`

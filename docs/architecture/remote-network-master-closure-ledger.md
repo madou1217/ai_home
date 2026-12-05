@@ -100,3 +100,75 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - Workspace Connector、Workspace Runtime、Network Fabric、AIH Server、AIH CLI 现有测试通过；Connector、Workspace Runtime、Network Fabric race 通过；对应目标包 `go vet` 通过。`workspaceconnectorapi` 无测试文件，仅计编译。
 - 证据及哈希见[原始需求核对表第 13 节](../remote/requirements-audit-2026-12-03.md#13-2026-12-04main-原生回归复核mac-mini-m4)。Linux 专用 `remotefsmount` 未在 macOS 上计入测试，须在 Linux 真机执行。
 - 该轮不改变 R01–R18 状态，不替代 Mac↔AWS 真实 Connector E2E、Windows/WSL 真机、原生公网 IPv4 P2P、Relay 故障恢复及生产放行门禁。
+
+
+## 2026-12-04 Workspace Watch / PTY 补充
+
+- **R03/R04：** AWS ARM64 FUSE 真实读写 Mac mini APFS 权威目录，Mac 独立校验字节和 SHA-256；文件 fsync 通过，初次目录 fsync 测试暴露 `EOPNOTSUPP`，随后已在 Linux FUSE 补齐目录同步回调并完成真实 APFS↔AWS 内核挂载复验；具体边界见下节。
+- **R05：** Mac↔AWS Connector Watch 实测 Darwin 创建/修改事件与 cursor 推进；Watch CLI 增加只读 Mount Lease、续租、关闭重试。15 秒监听后 SIGINT 正常退出。该测试经 SSH 转发，不计为原生 P2P。
+- **R06：** owned PTY CLI 补齐 Connector ID / Root Identity 绑定及安全校验；真实 inspect 通过，PTY 命令仍等待用户审批。
+- 详细验收：[Workspace Watch 与 PTY 真实链路补充验收](../remote/2026-12-04-workspace-watch-pty-e2e.md)。
+
+## 2026-12-04 RemoteFS 文件与目录 fsync 真机验收（R04）
+
+- Linux FUSE `NodeFsyncer` 已实现：目录 fsync 重新验证 authority identity；普通文件句柄委派 `FileFsyncer`，不截断文件数据同步。Create/Mkdir/Rename/Unlink/Rmdir/Symlink 在 authority 返回前同步受影响父目录。
+- AWS Ubuntu 26.04.1 ARM64 / Linux 7.0.0-1018-aws 原生执行完整 `remotefsmount` 测试二进制 exit 0；真实 `/dev/fuse` 挂载 Mac mini M4 APFS scratch Workspace，根目录、子目录、文件和父目录 fsync 均 PASS；Mac 独立读取并校验 SHA-256 一致。经 SSH 本地转发，不是原生 P2P。
+- 该项只关闭实验性 FUSE 文件/目录同步缺陷；同一读/写 FD 跨 SSH 隧道断线和 Connector Session 替换已通过；生产可写挂载、掉电恢复、任意并发写、Connector/Hub/Server/FUSE 客户端进程重启、在途 mutation 响应丢失、Windows/WSL 仍未闭环。
+- 详细证据：[RemoteFS 文件与目录 fsync 真机验收](../remote/2026-12-04-remotefs-directory-fsync.md)。
+
+
+## 2026-12-04 RemoteFS Journal 重启安全补充
+
+- **R04 / R17：** 新增 `internal/adapters/remotefs/journal/journal_restart_test.go`，验证 Journal 关闭/重开后 Intent/Ambiguous 保留且阻止新写、Committed 结果按原 ID 幂等返回、Workspace/Authority scope mismatch fail-closed。Mac mini M4 原生测试、race、vet 通过。
+- 该测试只覆盖 Journal 数据层 close/reopen；不把它写成真实 Connector / Hub / Server / FUSE 客户端进程崩溃恢复、在途 mutation 响应丢失或掉电恢复通过。R04 / R17 继续保持“部分完成”。
+- Linux FUSE 客户端 lost-response fake-authority 回归随 PR #32 合并；Linux 原生 Test/Race/Vet/CLI+Server Build、Windows junction/installer、Web lint/build 均 PASS。该测试不是 Mac↔AWS 真实网络故障注入。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+
+## 2026-12-05 RemoteFS authority process-exit recovery
+
+- **R04 / R17：** 新增 `mutation_outcome_restart_test.go`。第一个独立 helper 进程执行真实 MutationWrite 并在提交后 `os.Exit(0)`，不关闭 Mutator、不返回 RPC 响应；第二个独立进程重新打开同一 Journal，`MutationOutcome` 和同 ID `Execute` 均返回原 committed 回执。父进程在两次执行间写入外部标记，确认 replay 未覆盖标记、未重复执行。Mac mini M4 原生测试、race×3、vet PASS。
+- 该测试覆盖真实 authority 子进程退出/重开，不等于生产 Connector / Hub / AWS Server / FUSE 服务重启；也未覆盖 syscall/SQLite commit 中途 SIGKILL、掉电或跨物理设备网络故障。R04 / R17 仍保持部分完成。
+
+
+## 2026-12-05 Connector MutationOutcome dispatch 补充
+
+- **R04 / R17：** 新增 `internal/adapters/workspaceconnector/write_plane_test.go`，验证实际 `mountLeasePlane.dispatch` → `dispatchWritePlane` 路由：writable lease 可查询 MutationOutcome；read-only lease 与缺少 lease 的请求 fail-closed。Mac mini M4 adapter/runtime test、race、vet PASS。
+- 该证据只覆盖 Connector 内部 dispatch 与 Lease 门禁，不等同于 WebSocket / Hub / AWS 跨设备 RPC E2E。R04 / R17 继续保持“部分完成”。
+- 详细证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+
+## 2026-12-05 RemoteFS before-Finish crash-window recovery
+
+- **R04 / R17：** 新增 `internal/adapters/remotefs/mutation_intent_crash_window_test.go`，在真实文件写入、fsync、read-back 后、Journal `Finish` 前通过独立 helper 进程 `os.Exit(0)`。恢复后 operation 保持 `Intent`；`WriteReady`、同 ID 重试和新 ID 写入均 `ErrUnresolved`，外部 marker 不被覆盖。Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 / Windows AMD64 测试包交叉编译 PASS。
+- 该证据覆盖“文件已写入但 terminal receipt 尚未提交”的 fail-closed 安全底线，不等同于生产 Connector / Hub / Server / FUSE 服务崩溃、跨设备 RPC、syscall/SQLite commit 中途 SIGKILL 或掉电恢复。R04 / R17 仍为“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+## 2026-12-05 R15 增量权威补记
+
+- R15/C08：v10 真实有界增量归档、精确中断恢复、三平台598项；65539行和单主体16385实际运行通过。独立 reviewer 503/超时，按 AGENTS 明示 self-review 降级，非独立审查通过；未部署生产。详见[验收证据](./network-fabric-acceptance.md)及[指南37](../remote/clipboard-e2ee-guide.md)。长期代目录/磁盘类型化索引、容量监测、缩容、独立复审和生产端到端尚未闭环。R01–R14、R16–R18本轮无状态变化，保留[原始需求表](../remote/requirements-audit-2026-12-03.md)。
+
+- R15/C08 后续：v10 容量报告、物理缩容及精确前后像恢复实装；三平台645项，65539行/16385主体缩容后实际重启，全链及活跃数据保留。见[指南38](../remote/clipboard-e2ee-guide.md)。独立 reviewer 503，本地复审降级记录；长期目录/磁盘类型化索引、>16MiB实际压力、独立复审及生产仍未完成。其余 R 状态不变。
+
+- R15/C08：运行期磁盘常驻类型化索引接入实际 Store；三平台180项各，Mac故障专项、CLI与实际18,652,013字节/114691行验收通过，本补丁独立复审 PASS。见[指南39](../remote/clipboard-e2ee-guide.md)。启动与离线仍有界全量对账，长期目录换代、前两次独立补审及生产仍未闭环。其余R无状态变化。
+
+- R15/C08 独立补审：增量与缩容两项补审均PASS，关闭错误及恢复互斥修复，136项Mac CLI专项；Mac/Windows真实18,652,013字节/114691行通过，AWS常规180项通过但字节专项SSH中断。长期代目录、启动/离线流式化及生产仍未闭环。其余R状态不变。
+
+## 2026-12-05 Connector / Hub / WebSocket lost-response E2E
+
+- **R04 / R17：** `internal/adapters/workspaceconnector/connector_hub_crash_test.go` 使用真实 HTTP enrollment handler、Workspace Store、Hub、WebSocket Connector 与独立 helper 进程。Connector 完成 `MutationWrite` + Journal commit 后、response frame 前 `os.Exit(0)`；Hub 观察断连，父进程确认文件已提交，再通过 recoverable enrollment 恢复同一 Workspace。
+- `MutationOutcome` 返回原 committed receipt；同 ID / 同 payload replay 不重写后续 external marker；同 ID / 不同 payload 返回 `version_conflict`。Windows 使用独立 current-user owner + protected DACL 测试目录，不再通过 `!windows` 排除 E2E。
+- Mac mini M4 adapter full Test/Race、目标 E2E Race ×3、runtime Test、Vet PASS；Linux ARM64 / Windows AMD64 test cross-compile PASS。Linux 原生 CI 首轮 PASS。
+- Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。PR #42 最终 head 原生 Windows RemoteFS/Connector、Linux build/test/vet、Web Build、Provider Contract 全部 PASS。
+- 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+- R15/C08：紧凑代目录自动跨16→17代格式，Mac/AWS真实32代认证业务各220项、Mac CLI专项155项、旧读者拒绝/前后像恢复、独立复审PASS；Windows首轮SSH中断，精简容量复跑137项通过，真实32代启动及认证重试。合计752项，指南40。既有64MiB/262144行和32代/句柄等预算仍生效，启动/离线流式化、长期目录换代、AWS字节专项及生产未闭环。其余R本任务无状态变化。
+
+## 2026-12-05 独立 Server / Hub 进程退出与 mutation pending-RPC 恢复
+
+- **R04 / R17：** 新增 `internal/adapters/workspaceconnector/connector_server_restart_test.go`。真实 HTTP enrollment handler / Hub 位于独立 Server 子进程；Connector 在真实 `MutationWrite` 与 Journal commit 完成、WebSocket response frame 尚未发送时被测试屏障暂停。父进程确认文件已写入后，强制终止仍持有 pending RPC 的 Server/Hub 子进程，再释放 Connector 退出。
+- 新 Server 进程复用原 SQLite `appstate` 数据库并创建新的 Hub/HTTP handler；Connector 使用原 recovery secret 重新 enrollment。Workspace ID / Connector ID 保持不变，`MutationOutcome` 返回原 committed receipt；同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
+- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。该新测试的 GitHub 原生 Windows/Linux CI 待本 PR 验证。
+- 这是独立进程 + loopback HTTP/WebSocket/Hub + SQLite Store 的 crash/restart 集成测试，不是 AWS↔Mac WAN，不代表生产 AWS Server/FUSE 服务部署重启、掉电、SQLite commit 中途 SIGKILL 或 soak。R04 / R17 仍保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

@@ -46,7 +46,7 @@ func PreviewIdentityCompaction(ctx context.Context, root, required, expected str
 			return ErrIdentityCompactionPreview
 		}
 		b, e := bindingFromImage(ctx, source)
-		if e != nil || b == nil || !b.MigratedReceipts {
+		if e != nil || b == nil || b.SegmentedHistory || !b.MigratedReceipts {
 			return ErrIdentityCompactionPreview
 		}
 		if e = checkReceiptPublicationPolicy(ctx, w.witnessOwner, b); e != nil {

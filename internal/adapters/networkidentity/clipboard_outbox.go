@@ -81,10 +81,23 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 	if err = verifyIndexedOutbox(ctx, tx, issuer, st.MessageID); err != nil {
 		return st, err
 	}
+	if v, hit, e := s.externalOutbox(ctx, issuer, st.MessageID); e != nil {
+		return st, e
+	} else if hit {
+		if v.digest != digest || uint64(v.epoch) != r.Epoch {
+			return st, wire.ErrOutboxConflict
+		}
+		return externalOutboxStatus(issuer, st.MessageID, v), tx.Commit()
+	}
 	var old []byte
 	var epoch uint64
 	err = tx.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason,digest,issuer_epoch FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, st.MessageID).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason, &old, &epoch)
 	if err == nil {
+		if h := historyForTx(tx); h != nil && h.migratedOutbox {
+			if err = rejectIndexedOutboxActive(ctx, tx, issuer, st.MessageID); err != nil {
+				return st, err
+			}
+		}
 		if !bytes.Equal(old, digest[:]) || epoch != r.Epoch {
 			return st, wire.ErrOutboxConflict
 		}
@@ -109,10 +122,17 @@ func (s *Store) EnqueueClipboardOutbox(ctx context.Context, issuer network.NodeI
 			return st, wire.ErrOutboxCapacity
 		}
 	}
+	floor, e2 := outboxAllocationFloor(ctx, tx)
+	if e2 != nil {
+		return st, e2
+	}
 	st.State = wire.OutboxPending
 	st.Revision = 1
 	_, err = tx.ExecContext(ctx, "INSERT OR ABORT INTO clipboard_outbox(issuer,message_id,issuer_epoch,expires_at,digest,envelope,state) VALUES(?,?,?,?,?,?,?)", issuer, st.MessageID, r.Epoch, e.Header.ExpiresAt, digest[:], raw, st.State)
 	if err != nil {
+		return st, err
+	}
+	if err = verifyOutboxAllocation(ctx, tx, issuer, st.MessageID, floor); err != nil {
 		return st, err
 	}
 	return st, tx.Commit()
@@ -162,7 +182,7 @@ func (s *Store) ClaimClipboardOutbox(ctx context.Context, issuer network.NodeID)
 		return wire.OutboxClaim{}, tx.Commit()
 	}
 	if err == nil {
-		if e := rejectIndexedOutboxActive(tx, issuer, st.MessageID); e != nil {
+		if e := rejectIndexedOutboxActive(ctx, tx, issuer, st.MessageID); e != nil {
 			return claim, e
 		}
 	}
@@ -242,7 +262,7 @@ func (s *Store) CheckClipboardOutboxClaim(ctx context.Context, c wire.OutboxClai
 		return err
 	}
 	defer tx.Rollback()
-	if e := rejectIndexedOutboxActive(tx, c.Status.Issuer, c.Status.MessageID); e != nil {
+	if e := rejectIndexedOutboxActive(ctx, tx, c.Status.Issuer, c.Status.MessageID); e != nil {
 		return e
 	}
 	var lease string
@@ -289,7 +309,7 @@ func (s *Store) FinishClipboardOutbox(ctx context.Context, c wire.OutboxClaim, o
 	defer tx.Rollback()
 	st.Issuer = c.Status.Issuer
 	st.MessageID = c.Status.MessageID
-	if e := rejectIndexedOutboxActive(tx, c.Status.Issuer, c.Status.MessageID); e != nil {
+	if e := rejectIndexedOutboxActive(ctx, tx, c.Status.Issuer, c.Status.MessageID); e != nil {
 		return st, e
 	}
 	var lease string
@@ -358,7 +378,23 @@ func (s *Store) ClipboardOutboxStatus(ctx context.Context, issuer network.NodeID
 		return wire.OutboxStatus{}, err
 	}
 	defer release()
-	err = s.readers.QueryRowContext(ctx, "SELECT state,attempts,revision,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason)
+	if v, hit, e := s.externalOutbox(ctx, issuer, id); e != nil {
+		return wire.OutboxStatus{}, e
+	} else if hit {
+		if e := verifyExternalOutboxAbsent(ctx, s.readers, issuer, id, v); e != nil {
+			return wire.OutboxStatus{}, e
+		}
+		return externalOutboxStatus(issuer, id, v), ctx.Err()
+	}
+	var seq int64
+	err = s.readers.QueryRowContext(ctx, "SELECT seq,state,attempts,revision,next_attempt,cursor,reason FROM clipboard_outbox WHERE issuer=? AND message_id=?", issuer, id).Scan(&seq, &st.State, &st.Attempts, &st.Revision, &st.NextAttempt, &st.Cursor, &st.Reason)
+	if err == nil && s.receiptIndex != nil && s.receiptIndex.history.migratedOutbox {
+		if hit, e := s.receiptIndex.history.hasSequence(ctx, seq); e != nil {
+			return wire.OutboxStatus{}, e
+		} else if hit || seq <= 0 {
+			return wire.OutboxStatus{}, ErrHistoryIndex
+		}
+	}
 	if err != nil {
 		return wire.OutboxStatus{}, err
 	}

@@ -55,7 +55,25 @@ func (s *Store) DispositionArchiveStatus(ctx context.Context) (result wire.Dispo
 	err = s.withOfflineMetadataTx(ctx, knownDispositionArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = dispositionArchiveSnapshot(ctx, tx, time.Now().Add(-wire.MaxLifetime).Unix())
-		return e
+		if e != nil {
+			return e
+		}
+		if s.receiptIndex != nil && s.receiptIndex.history.migratedDispositions {
+			h := &s.receiptIndex.history
+			if h.disk != nil {
+				result.ExternalArchived = h.disk.counts[0]
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, h.disk.peaks[0])
+			} else {
+				result.ExternalArchived = int64(len(h.disposition))
+			}
+			result.Archived = result.ExternalArchived
+			counts := map[string]int64{}
+			for k := range h.disposition {
+				counts[k[0]]++
+				result.ArchivePeakIssuer = max(result.ArchivePeakIssuer, counts[k[0]])
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return wire.DispositionArchiveStatus{}, err
@@ -240,96 +258,118 @@ func (s *Store) archiveClipboardDispositions(ctx context.Context, clock func() t
 		}
 	}()
 	err = s.withOfflineMetadataTx(ctx, knownDispositionArchiveRejection, func(tx identityTx) error {
-		now := clock()
-		cutoff := now.Add(-wire.MaxLifetime).Unix()
-		before, e := dispositionArchiveSnapshot(ctx, tx, cutoff)
-		if e != nil {
-			return e
-		}
-		if before.Archived > dispositionArchiveTotal || before.ArchivePeakIssuer > dispositionArchivePerIssuer || before.Active > inboxDispositionsTotal {
-			return wire.ErrInboxCapacity
-		}
-		limit := min(int64(dispositionArchiveBatch), int64(dispositionArchiveTotal)-before.Archived, before.Candidates)
-		if before.Candidates > 0 && limit == 0 {
-			return wire.ErrInboxCapacity
-		}
-		var local network.NodeID
-		if limit > 0 {
-			local, e = dispositionArchiveLocal(ctx, tx, s.identityFenced)
-			if e != nil {
-				return e
-			}
-		}
-		var afterIssuer network.NodeID
-		firstIssuer := true
-		for result.Moved < limit {
-			issuer, used, e := nextDispositionArchiveIssuer(ctx, tx, cutoff, firstIssuer, afterIssuer)
-			if errors.Is(e, sql.ErrNoRows) {
-				break
-			}
-			if e != nil {
-				return e
-			}
-			if !network.ValidNodeID(issuer) || used < 0 || used >= dispositionArchivePerIssuer {
-				return wire.ErrInboxDisposition
-			}
-			if !firstIssuer && issuer <= afterIssuer {
-				return wire.ErrBackupWitnessRunning
-			}
-			if e = validateDispositionArchiveCursor(ctx, tx, issuer); e != nil {
-				return e
-			}
-			firstIssuer = false
-			afterIssuer = issuer
-			// Scan each selected issuer in ascending cursor order, even if a valid
-			// approval must be deferred. Never revisit it within this invocation.
-			var afterCursor int64
-			for used < dispositionArchivePerIssuer && result.Moved < limit {
-				cursor, moved, e := archiveOneDisposition(ctx, tx, local, issuer, cutoff, now.Unix(), afterCursor)
-				if e != nil {
-					return e
-				}
-				if cursor == 0 {
-					if afterCursor == 0 {
-						return wire.ErrBackupWitnessRunning
-					}
-					break
-				}
-				if cursor <= afterCursor {
-					return wire.ErrBackupWitnessRunning
-				}
-				afterCursor = cursor
-				if moved {
-					used++
-					result.Moved++
-				} else {
-					result.Deferred++
-				}
-				if result.Moved+result.Deferred > before.Candidates {
-					return wire.ErrBackupWitnessRunning
-				}
-			}
-		}
-		// Age/cursor candidates can all be live. That is a successful no-op,
-		// distinct from no progress because the archive quota is exhausted.
-		if result.Moved == 0 && before.Candidates > result.Deferred {
-			return wire.ErrInboxCapacity
-		}
-		result.Status, e = dispositionArchiveSnapshot(ctx, tx, cutoff)
-		if e != nil {
-			return e
-		}
-		if result.Status.Active != before.Active-result.Moved || result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved {
-			return wire.ErrBackupWitnessRunning
-		}
-		// Each moved approval satisfied both age and expiry at the captured
-		// integer wall-clock second. Reconfirm that bound just before commit;
-		// conservatively reject any backward step, even if all rows might still
-		// qualify. The next operation after this check is transaction commit.
-		if result.Moved > 0 && clock().Unix() < now.Unix() {
-			return wire.ErrDispositionArchiveClock
-		}
-		return nil
+		return classifyDispositionBatch(ctx, tx, &result, s.identityFenced, clock)
 	})
 	return result, err
+}
+
+// Shared classifier; callers must own an offline transaction or a private preview image.
+func classifyDispositionBatch(ctx context.Context, tx identityTx, result *wire.DispositionArchiveResult, fenced bool, clock func() time.Time) error {
+	return classifyDispositionBatchWithQuota(ctx, tx, result, fenced, clock, nil)
+}
+func classifyDispositionBatchWithQuota(ctx context.Context, tx identityTx, result *wire.DispositionArchiveResult, fenced bool, clock func() time.Time, quota *rolloverPrincipalQuota) error {
+
+	now := clock()
+	cutoff := now.Add(-wire.MaxLifetime).Unix()
+	before, e := dispositionArchiveSnapshot(ctx, tx, cutoff)
+	if e != nil {
+		return e
+	}
+	if before.Archived > dispositionArchiveTotal || before.ArchivePeakIssuer > dispositionArchivePerIssuer || before.Active > inboxDispositionsTotal {
+		return wire.ErrInboxCapacity
+	}
+	if quota != nil && (before.Archived != 0 || quota.candidates != before.Candidates) {
+		return ErrHistoryIndex
+	}
+	limit := min(int64(dispositionArchiveBatch), int64(dispositionArchiveTotal)-before.Archived, before.Candidates)
+	if before.Candidates > 0 && limit == 0 {
+		return wire.ErrInboxCapacity
+	}
+	var local network.NodeID
+	if limit > 0 {
+		local, e = dispositionArchiveLocal(ctx, tx, fenced)
+		if e != nil {
+			return e
+		}
+	}
+	var afterIssuer network.NodeID
+	firstIssuer := true
+	for result.Moved < limit {
+		var issuer network.NodeID
+		var used int64
+		var e error
+		if quota == nil {
+			issuer, used, e = nextDispositionArchiveIssuer(ctx, tx, cutoff, firstIssuer, afterIssuer)
+		} else {
+			issuer, used, e = quota.next()
+		}
+		if errors.Is(e, sql.ErrNoRows) {
+			break
+		}
+		if e != nil {
+			return e
+		}
+		if !network.ValidNodeID(issuer) || used < 0 || used >= dispositionArchivePerIssuer {
+			return wire.ErrInboxDisposition
+		}
+		if !firstIssuer && issuer <= afterIssuer {
+			return wire.ErrBackupWitnessRunning
+		}
+		if e = validateDispositionArchiveCursor(ctx, tx, issuer); e != nil {
+			return e
+		}
+		firstIssuer = false
+		afterIssuer = issuer
+		// Scan each selected issuer in ascending cursor order, even if a valid
+		// approval must be deferred. Never revisit it within this invocation.
+		var afterCursor int64
+		for used < dispositionArchivePerIssuer && result.Moved < limit {
+			cursor, moved, e := archiveOneDisposition(ctx, tx, local, issuer, cutoff, now.Unix(), afterCursor)
+			if e != nil {
+				return e
+			}
+			if cursor == 0 {
+				if afterCursor == 0 {
+					return wire.ErrBackupWitnessRunning
+				}
+				break
+			}
+			if cursor <= afterCursor {
+				return wire.ErrBackupWitnessRunning
+			}
+			afterCursor = cursor
+			if moved {
+				used++
+				result.Moved++
+				if quota != nil {
+					quota.counts[string(issuer)]++
+				}
+			} else {
+				result.Deferred++
+			}
+			if result.Moved+result.Deferred > before.Candidates {
+				return wire.ErrBackupWitnessRunning
+			}
+		}
+	}
+	// Age/cursor candidates can all be live. That is a successful no-op,
+	// distinct from no progress because the archive quota is exhausted.
+	if result.Moved == 0 && before.Candidates > result.Deferred && (quota == nil || before.Candidates != result.Deferred+quota.skipped) {
+		return wire.ErrInboxCapacity
+	}
+	result.Status, e = dispositionArchiveSnapshot(ctx, tx, cutoff)
+	if e != nil {
+		return e
+	}
+	if result.Status.Active != before.Active-result.Moved || result.Status.Archived != before.Archived+result.Moved || result.Status.Candidates != before.Candidates-result.Moved {
+		return wire.ErrBackupWitnessRunning
+	}
+	// Each moved approval satisfied both age and expiry at the captured
+	// integer wall-clock second. Reconfirm that bound just before commit;
+	// conservatively reject any backward step, even if all rows might still
+	// qualify. The next operation after this check is transaction commit.
+	if result.Moved > 0 && clock().Unix() < now.Unix() {
+		return wire.ErrDispositionArchiveClock
+	}
+	return nil
 }

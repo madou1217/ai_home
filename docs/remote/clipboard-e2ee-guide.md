@@ -625,3 +625,222 @@ aih network clipboard-e2ee identity-compact-recover RUNNING_REVISION /absolute/p
 ```
 
 仅允许无 sidecar 的预登记精确前/后完整镜像，需原绑定归档及有效独立副本；普通恢复和旧版 receipt-index-recover 不适用。changed=false 表示恢复前镜像，changed=true 表示后镜像；其他摘要保持阻断。仅限 identity 64 MiB、合计 128 MiB 输入，未知表拒绝；需要足够内存及磁盘。缩容不是安全擦除，不删除历史归档。Windows 目录断电持久性限制不变。
+
+### 26. v6 退休处置记录外部权威迁移
+
+完成 v5 且两份绑定归档有效后，停所有 owner，保留完整备份。先查可信当前完整摘要，再执行：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee disposition-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+只移走已经归档的退休收件处置记录，不修改当前签发方游标、活跃记录或其他历史。成功版本为 6；查询 disposition-archive-status 可见 externalArchived 及逻辑归档数。外部旧游标仍禁止重放。必须继续配置原绑定归档，旧程序拒绝 v6。没有新分类或轮换授权。
+
+异常中断时查 witness-status，不重试、不删 journal：
+
+```bash
+aih network clipboard-e2ee disposition-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受独立预登记的精确前/后镜像，旧恢复命令无效。需两份有效归档；无 sidecar、64 MiB identity / 128 MiB 合计输入限制。changed=false 恢复 v5，changed=true 恢复 v6。物理文件大小另按第24–25节缩容，迁移本身不保证释放空间。
+
+### 27. v7 交换与确认历史外部权威
+
+先完成 v6，停止全部 owner，保留完整备份及原绑定的两份独立归档。查询可信当前检查点后执行：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee exchange-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+成功为版本7。只迁移已归档交换及其确认元数据，保留活跃交换、活跃确认、密钥、信任、恢复回执、当前游标及其他数据。历史交换仍拒绝重复预留；精确已中止历史支持原有恢复规则，确认元数据仅用于旧信封退休，不提供旧密钥或证明旧密文真实性。exchange-archive-status 与 confirmed-archive-status 中 externalArchived 为外部逻辑记录数。新分类/轮换仍冻结。
+
+中断时查 witness-status；不得重试或删 sidecar。仅专用恢复可接受预登记精确 v6/v7 镜像：
+
+```bash
+aih network clipboard-e2ee exchange-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+两份归档租约持有至独立见证完成。迁移不保证磁盘缩小，可继续第24–25节预演/缩容。64 MiB identity、128 MiB 合计输入限制不变。
+
+### 28. v8 发件终态历史外部权威
+
+完成 v7，停全部 owner，保留完整备份和原绑定的两份独立归档。使用可信当前完整检查点：
+
+```bash
+aih network clipboard-e2ee schema-fence-status
+aih network clipboard-e2ee outbox-index-migrate TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+成功为版本8。只移走已归档且无负载、无租约的终态发件记录，保留所有活跃发件、原序列分配及其他数据。认证后的精确重试返回原终态，不重新发送；历史状态与分页仍可读，在线分页只使用本签发方消息 ID。accepted 仍只表示服务器存储，不表示收件方已接收。
+
+中断时查 witness-status，不盲目重试或删除 sidecar：
+
+```bash
+aih network clipboard-e2ee outbox-index-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受预登记精确 v7/v8 镜像，其他恢复命令无效。两份归档租约持续至见证完成。全空历史也可依次升级 v4→v8；实际磁盘缩容仍按第24–25节操作。新分类/安全轮换仍冻结；64 MiB identity、128 MiB 合计输入限制不变。
+
+### 29. 累积归档只读预演（v8）
+
+完成 v8，停止所有 owner，保留可信完整备份及原绑定归档的独立副本：
+
+```bash
+aih network clipboard-e2ee history-rollover-preview TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+输出 priorCounts / deltaCounts / candidateCounts 按处置、交换、确认、收件回执、发件终态顺序显示旧量、新量、累计量。changed=false 表示本轮无可分类增量；changed=true 表示私有镜像已完成模拟分类与迁出、累积候选通过完整对账。candidateDigest 绑定该候选；simulatedPurgeDigest 仍带旧绑定，只是私有模拟结果，**不是可启动或恢复的检查点**。classificationTime 是本轮捕获的分类时刻，下一次预演可能改变候选摘要。
+
+不发布候选、不改变绑定、见证、生产 identity/mailbox 或旧归档内容；仍保留旧分类/轮换冻结。双份独立归档须可验证。当前预演限 identity 64 MiB、合计128 MiB；候选及前代归档各至多16 MiB、累计65536行，原分类每类最多256（确认随交换）。超限拒绝而非截断；不是操作系统内存配额。正式轮换另需发布及恢复协议。
+
+### 30. 正式累积轮换（v9）
+
+停止全部 owner，保留可信备份、原绑定目录及独立副本目录。先运行第29节预演；仅当 changed=true 时，复制该输出的 checkpointDigest、candidateDigest、classificationTime，执行：
+
+```bash
+aih network clipboard-e2ee history-rollover CHECKPOINT_DIGEST CANDIDATE_DIGEST CLASSIFICATION_TIME /absolute/private/replica
+```
+
+两份新归档先完整验证和同步，再由独立见证登记候选及前后完整摘要。分类、迁出、绑定切换同一事务。成功为版本9；后续继续使用同一命令轮换。更新每个 runtime 的 AIH_NETWORK_RECEIPT_INDEX_REVISION 为返回的 receiptIndexBinding.revision，再启动（目录不变）。旧配置或旧二进制不得启动。旧归档全部保留，不自动删除。
+
+若候选文件已存在：只复用完全匹配的独立文件，绝不覆盖不匹配文件。未登记候选不可信；先检查 witness-status、metadata-archive-list，离线人工检查残留，不盲目删除或重试。
+
+若见证 running，使用专用恢复：
+
+```bash
+aih network clipboard-e2ee history-rollover-recover RUNNING_REVISION /absolute/private/replica
+```
+
+仅接受精确前/后镜像，前代和新代各两份都必须完整可读。恢复前镜像时已登记候选保留但不绑定；恢复后镜像时采用新绑定。按 schema-fence-status 更新运行配置。存在 sidecar 或任意第三状态时拒绝，不承诺任意断电自动恢复。旧发布屏障保持；容量上限同第29节，catalog 512条、独立见证1 MiB，不自动淘汰历史。
+
+### 31. 长期归档容量检查
+
+在停止 owner、确认独立见证 clean、保留双归档的条件下：
+
+```bash
+aih network clipboard-e2ee history-rollover-capacity TRUSTED_CURRENT_SHA256 /absolute/private/replica
+```
+
+看 metrics 的 used / limit 和 warnings。80% 预警，达到上限停止扩张；每次轮换前先检查容量，再预演。registeredArchiveBytes 是全部登记长度之和（单份理论总量），不是实际磁盘占用；双份归档至少要规划两倍的登记长度并留出候选及备份空间。reconciled=true 表示完整对账；若旧归档或源镜像超过轮换工作预算，reconciled=false，仅验证精确见证、绑定及双归档字节，省略未对账的主体峰值；不能据此启动或轮换。旧历史永久保留，不删除目录项、记录或旧代来突破上限。
+
+当前轮换边界：16 MiB、65536累计行、每类每主体16384行、512登记、独立见证1 MiB（轮换预检另留64 KiB）、identity64 MiB、合计128 MiB。按实际业务增长量规划；80% 时安排扩容设计/停机维护，不能承诺无限累积。单主体达到上限可能使当前批次整体拒绝。已达到上限的安装需保留全部历史并设计新的权威存储格式，不能删除防重放账本。
+
+### 32. 单主体满额时继续轮换其他主体
+
+轮换命令不变。预演会先扣除各主体已归档的永久记录，再使用各自剩余额度；满额主体的记录原样留在本地，其他主体、其他类别仍可轮换。确认历史跟随对应交换，不单独迁出。
+
+查看 `principalQuotaBlockedCandidates`：按处置、交换、确认、收件、发件的顺序，表示本批分类后仍匹配筛选条件、且所属主体已无归档额度的记录数（处置仅年龄/游标筛选，不保证已过期）。它不是允许删除的记录数，也不是全部待迁出记录数。若 changed=false 且该字段非零，说明还有单主体额度阻塞，勿执行正式轮换。若 changed=true，可以批准候选继续迁出其他主体。旧记录、受阻本地记录及防重放检查全部保留。
+
+注意：16 MiB、65536累计行、目录登记、身份镜像及见证等全局限制不变；全局满额仍可能拒绝整批，不能用拆分主体绕过。单主体持续满额需新权威存储方案，不删除历史、不改身份来清额度。
+
+### 33. 分段历史候选（离线复制与校验）
+
+停止 owner，保留原独立见证和已登记归档。准备一个新的、独立私有目录：
+
+```bash
+aih network clipboard-e2ee history-segment-stage /absolute/archive /absolute/segments REVISION
+aih network clipboard-e2ee history-segment-verify /absolute/segments REVISION
+```
+
+每个 part 文件最多2 MiB、8192行（含首段归档头）；manifest 列出固定顺序、长度、行数和 SHA256。验证必须依靠独立见证的原始 catalog 记录，重新串联所有分段、核对完整原归档摘要及生产解析规则。仅分段摘要自洽不算通过。验证不需要原 JSONL 文件，但仍需可信见证及完整分段。目标文件不得已存在，失败可能残留未登记候选，使用新的私有目录，不盲目覆盖。
+
+**这是历史复制格式，不是新运行期权威。** 不改变原绑定、见证、目录登记或数据库，不解除任何原容量限制；不要删除原归档、切换运行配置或使用分段启动。长期扩容还需分段目录承诺、全局查重与查询、精确绑定切换和异常恢复。旧格式的1 GiB、各类行数、主体限制及解析器内存限制仍存在；分段字节缓冲有界，不是全程 RSS 配额。
+
+### 34. 分段历史批量精确查询
+
+停止 owner，保留独立见证和第33节完整分段。例：
+
+```bash
+aih network clipboard-e2ee history-segment-lookup /absolute/segments REVISION exchange NODE_ID EXCHANGE_ID receipt SENDER_ID MESSAGE_ID
+```
+
+每组参数为类别、主体ID、记录ID（处置为十进制游标），支持1–128组。按输入顺序返回，found 为历史命中、rowDigest 为精确行摘要；所有 admissionAuthorized 均为 false。即使早期分段已经命中，也必须验证全部分段、原 catalog SHA、规范边界、跨段唯一性及确认关联。错误时整批无结果。
+
+索引只在本次查询中使用：从分段流重建私有固定槽磁盘文件，Unix unlink-on-open、Windows delete-on-close，不信任外部缓存。需允许该目录临时写入，最多640 MiB逻辑 scratch、128次单键探测；磁盘不足/探测耗尽/取消一律拒绝。无需原单文件，但不可删除它来切换运行权威。该工具只查询一个已登记历史快照，不允许以未命中作为新ID许可。旧全局/主体容量、绑定及恢复协议不变。
+
+### 35. 分段多代目录承诺预演
+
+在两个独立私有目录中，分别准备第33节的同一组已登记累计归档分段。停止 owner，指定严格递增的历史 revision：
+
+```bash
+aih network clipboard-e2ee history-segment-chain-preview /absolute/segments /absolute/replica REVISION1 REVISION2 REVISION3
+aih network clipboard-e2ee history-segment-chain-verify /absolute/segments /absolute/replica APPROVED_CHAIN_SHA256 REVISION1 REVISION2 REVISION3
+```
+
+每代必须完整保留前代所有精确行，新增记录以原规范行顺序计算 deltaDigest（带域分隔，包含每行换行、不含归档头），deltaCounts、deltaBytes 显示新增量；新发件记录的序列必须高于前代水位。每代 digest 绑定安装标识、原登记、规范分段清单摘要、增量和前代 digest；最终 digest 是固定长度链头。两份全流验证、跨代查重及完整性通过才返回。修改、遗漏、重复 revision、空增长、缺失任一副本或错误批准值均拒绝。
+
+这是候选承诺，**没有新见证登记、没有运行期切换**，不证明指定链涵盖全部当前历史。最多32代，每份累计扫描预算512 MiB（归档载荷加每代两次512 KiB清单读取及1字节越界探测预留），两份同时活跃 scratch 总逻辑预算640 MiB，沿用旧格式的单代行数及主体边界。目标目录需可创建临时 scratch；不保证无限增长或任意硬件故障。不要删除旧归档或根据候选启动。
+
+### 36. 正式启用分段历史（v10，单基线）
+
+先停止 owner、确认 v9 clean witness、完成可信精确备份。原绑定目录及原独立副本必须保留；另准备两个独立私有目录，用第33节命令分别复制**当前绑定 revision**的完整归档。第35节预演只传当前 revision，保存返回的 digest（不是原 JSONL 的 SHA256，也不是多代候选摘要）。
+
+```bash
+aih network clipboard-e2ee history-segment-chain-preview /absolute/segments /absolute/segments-replica REVISION
+aih network clipboard-e2ee history-segment-authority-bind TRUSTED_CURRENT_SHA256 APPROVED_SINGLE_GENERATION_CHAIN_SHA256 /absolute/old-replica /absolute/segments /absolute/segments-replica
+```
+
+成功后 schema-fence-status 显示 version=10。启动时仍设置 AIH_NETWORK_WITNESS_DIR，AIH_NETWORK_RECEIPT_INDEX_DIR 改为主分段目录，AIH_NETWORK_RECEIPT_INDEX_REVISION 保持原 revision。双副本及独立见证的链头必须同时完整；启动全量验证、类型化对账，绝不回退到旧单文件。旧版本和旧配置不得启动。保留全部旧文件及备份，不执行降级。
+
+如果切换中断并见证为 running，检查准确 revision，再执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-recover RUNNING_REVISION
+```
+
+恢复需原新两组完整副本，精确前像恢复 v9 并移除未生效 head；精确后像确认 v10 并保留 head；其他镜像、错误 revision、缺失或篡改副本拒绝。收到 outcome_uncertain 先检查见证状态，仅确认为本次 running authority marker 才执行专用恢复；收到 committed_with_cleanup_error 表示 clean 事务已提交，检查 witness/status，不运行迁移恢复。不要用其他 recovery 或盲目重试。普通运行中断仍遵循原运行 checkpoint 恢复，下一次启动严格验证分段。
+
+**第36节仅描述初次单基线格式切换；后续追加及维护见37、38节。** 原归档≤16 MiB、65536总行、各类每主体16384等限制不变；运行期仍使用有界内存类型化索引。旧 rollover/compact/migrate 等维护命令在 v10 禁止；本初始切换版本未包含追加与缩容，现见37、38节；仍无降级协议，必须评估本地活跃账本增长，不在生产自行启用。目录副本需要协作式排他访问；Windows 目录断电持久性及任意硬件故障未证明。
+
+### 37. v10 追加历史（有界增量）
+
+停止 owner，确认当前独立见证 clean，做好备份并保留两份完整分段。执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-append TRUSTED_CURRENT_SHA256
+```
+
+此命令根据可信 checkpoint 的私有副本分类，只生成本代新增历史，不复制或覆盖旧代。每次最多1024条处置、4096条交换（确认随交换）、4096条收件、4096条发件；仍使用原每批256条分类规则。不符合归档条件的活跃记录保留。成功后将 AIH_NETWORK_RECEIPT_INDEX_REVISION 更新为返回 receiptIndexBinding.revision，主分段目录不变。没有可归档记录时拒绝且不改源库或见证。新旧代、双副本全量验证与对账均通过才准入。旧 v10 程序不能读取扩展后的见证，不允许降级。
+
+中断后仅在确认独立见证为本次 running 迁移时，使用第36节 history-segment-authority-recover。精确前像恢复上一代 head，精确后像保留新 head；缺失任一代副本拒绝恢复。未登记候选不得盲目覆盖或删除，先检查文件及见证。提交后输出或清理错误按第36节处理。
+
+当前每份累计归档载荷≤64 MiB、总行≤262144、每类每主体≤65536，最多32代（含基线；第40节）、每代仍≤16 MiB/65536行/16384每类每主体，持久切换最多每份80个固定成员句柄，独立见证单行≤32768字节。实际可用空间受所有预算共同限制，不是RSS保证或无限增长。v10运行期使用磁盘类型化索引，启动/离线仍有界内存映射，旧维护命令仍拒绝；容量监测及物理缩容见第38节；长链目录换代及生产验收仍未完成。
+
+
+### 38. v10 容量检查与物理缩容
+
+先停止 owner，确认独立见证 clean，备份并保留所有历史代的两份分段。使用可信 checkpoint：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-capacity TRUSTED_CURRENT_SHA256
+aih network clipboard-e2ee history-segment-authority-compact-preview TRUSTED_CURRENT_SHA256
+aih network clipboard-e2ee history-segment-authority-compact TRUSTED_CURRENT_SHA256 APPROVED_PREVIEW_SHA256
+```
+
+capacity 只读检查已认证完整链（不消耗见证 revision），返回各类记录数、累计字节/行、代数、每类主体峰值、双份成员数、见证空间、源库文件及 freelist；达到80%提醒，到上限拒绝继续增长。registeredArchiveBytes 是已登记归档载荷之和（含旧目录及增量，不是磁盘占用量）。reconciled=false 表示源镜像超维护输入预算，未完整对账；不据此执行写操作。报告不是自动追加授权或 RSS 预测。
+
+preview 使用私有副本，返回准确的 previewDigest 与可释放字节；将其作为 compact 的批准摘要。compact 仅在可缩小时重建 SQLite，保留原所有历史代、绑定 revision、主/副文件、见证链头和活跃数据，原配置不需要更新。不可释放空间时精确无操作。SQLite VACUUM 不是硬件安全擦除。
+
+发生中断，只在确认是本次 witness_segment_compaction running 标记时执行：
+
+```bash
+aih network clipboard-e2ee history-segment-authority-compact-recover RUNNING_REVISION
+```
+
+专用恢复只允许精确前像或后像，两份所有代必须完整。不会自行重新缩容，也不回退历史代；旧 identity-compact-recover、追加恢复和普通运行恢复不能替代。提交后错误先检查 clean 状态，不盲目重试。仍有32代/64 MiB/262144行及主体、句柄、见证预算限制；真正持续多年增长与生产部署尚未闭环。
+
+### 39. v10 磁盘常驻历史索引（自动）
+
+使用相同主分段目录与 receiptIndexBinding.revision 启动即可，不增加配置。启动仍验证两份所有代并完成有界全量类型化对账；通过后自动创建进程私有临时有序索引、逐条校验完整性及排序，释放五类历史映射和发件辅助映射。索引包含历史元数据，不包含明文或密文载荷，不是备份；不能用它代替分段目录或见证。查询每条读取均校验记录和位置认证码，读失败、截断、篡改都返回错误，不能当成历史不存在。关闭后删除临时索引；每次启动重新从可信分段构建，禁止复用旧索引。
+
+索引预算为256 MiB，实际232字节/历史记录，发件另有两条辅助记录；该预算与原64 MiB归档载荷、262144累计行、32代等限制同时生效，不代表无限容量或启动RSS上限。启动及离线维护暂仍需要全量有界映射。Mac、Windows实体机已真实追加至18,652,013归档载荷字节、114,691条历史，并启动和分页；这是隔离合成历史容量测试，不是生产数据或全链路部署验收。
+
+普通运行或准入恢复不得处理离线维护标记；错误入口即使存在混合标记也拒绝。增量和缩容独立补审及真实故障回归已完成。AWS大容量专项仍需完整复验。
+
+### 40. 紧凑代目录（v10，自动扩展到32代）
+
+无需新配置或额外迁移命令。使用第37节追加命令；当前完整代数可由第38节 capacity 的 generation_count 检查。含基线16代以内保持旧 JSON 目录完全一致；第17代自动采用规范紧凑编码，每个新增代目录记录197字节，省略可精确恢复的重复字段，不改变历史代承诺、旧文件、绑定协议或双副本校验。Mac实测16代9857字节→17代4206字节→32代8146字节。旧程序会拒绝紧凑目录，不能降级。
+
+第17代切换中断仍用原专用 append recovery；精确前像恢复原 JSON 字节，后像保留紧凑目录。第33代或更早达到其他资源预算时安全拒绝，不写候选；capacity 显示上限。原64 MiB/262144累计行、每类主体65536、每副本80成员句柄、见证32768字节、运行期磁盘索引256 MiB预算不变。不是无限增长；启动/离线流式化和跨长期目录换代仍未实现。

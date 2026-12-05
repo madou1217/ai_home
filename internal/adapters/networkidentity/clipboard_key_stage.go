@@ -80,7 +80,7 @@ func readClipboardStage(ctx context.Context, tx identityTx, peer network.NodeID)
 	if !validClipboardStage(k) {
 		return k, ErrClipboardPeerKeyInvalid
 	}
-	if err = rejectIndexedLiveExchange(tx, peer, k.ExchangeID); err != nil {
+	if err = rejectIndexedLiveExchange(ctx, tx, peer, k.ExchangeID); err != nil {
 		return k, err
 	}
 	if err = checkClipboardExchangeHistory(ctx, tx, peer, k.ExchangeID); err != nil {
@@ -104,7 +104,7 @@ func currentClipboardStageCAS(ctx context.Context, tx identityTx, k network.Clip
 		return err
 	}
 	if err == nil {
-		if e := rejectIndexedLiveExchange(tx, k.Peer, id); e != nil {
+		if e := rejectIndexedLiveExchange(ctx, tx, k.Peer, id); e != nil {
 			return e
 		}
 	}

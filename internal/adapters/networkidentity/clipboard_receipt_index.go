@@ -217,7 +217,11 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	if e != nil {
 		return e
 	}
+	idx.history.segmented = b != nil && b.SegmentedHistory
 	idx.migrated = b != nil && b.MigratedReceipts
+	idx.history.migratedDispositions = b != nil && b.MigratedDispositions
+	idx.history.migratedExchanges = b != nil && b.MigratedExchanges
+	idx.history.migratedOutbox = b != nil && b.MigratedOutbox
 	if e = verifyIndexedReceiptSchema(ctx, db, idx.migrated); e != nil {
 		return e
 	}
@@ -288,7 +292,10 @@ func (idx *receiptIndex) prior(ctx context.Context, tx identityTx, sender networ
 		}
 		return digest, e == nil, e
 	}
-	v, hit := idx.entries[receiptIndexKey{string(sender), id}]
+	v, hit, lookupErr := idx.receipt(ctx, string(sender), id)
+	if lookupErr != nil {
+		return nil, false, lookupErr
+	}
 	// Use the original predicate to detect aliases too. Require exactly
 	// one byte-exact physical row, even if an unexpected column collation
 	// differs from its BINARY primary-key index. Never accept QueryRow's

@@ -40,7 +40,7 @@ func (x *toolObservationExecutor) persist(ctx context.Context, events []usageled
 func (x *toolObservationExecutor) Execute(ctx context.Context, req inference.Request, emit EventSink) error {
 	run := AgentRunFromContext(ctx)
 	protocol := req.ClientProtocol()
-	if !run.IsValid() || protocol == inference.ClientProtocolGeminiGenerateContent || emit == nil {
+	if !run.IsValid() || emit == nil {
 		return x.next.Execute(ctx, req, emit)
 	}
 	// Replayed assistant calls in input are not new output observations.
@@ -57,28 +57,34 @@ func (x *toolObservationExecutor) Execute(ctx context.Context, req inference.Req
 		seen[e] = struct{}{}
 		results = append(results, e)
 	}
-	messages := req.Messages()
-	for i := len(messages) - 1; i >= 0; i-- {
-		message := messages[i]
-		if message.Role() != inference.RoleUser {
-			continue
+	if protocol == inference.ClientProtocolGeminiGenerateContent {
+		for _, event := range geminiExplicitToolResults(ctx) {
+			collect(event, event.Run == run && event.Protocol == protocol && event.Phase == usageledger.GatewayToolReturned && event.IsValid())
 		}
-		for _, content := range message.Contents() {
+	} else {
+		messages := req.Messages()
+		for i := len(messages) - 1; i >= 0; i-- {
+			message := messages[i]
+			if message.Role() != inference.RoleUser {
+				continue
+			}
+			for _, content := range message.Contents() {
+				if len(results) >= gatewayToolObservationLimit {
+					break
+				}
+				result, ok := content.(inference.ToolResultContent)
+				if !ok {
+					continue
+				}
+				phase := usageledger.GatewayToolReturned
+				if result.IsError() {
+					phase = usageledger.GatewayToolReportedFailure
+				}
+				collect(usageledger.NewGatewayToolEvent(run, protocol, result.CallID(), inference.ToolIdentity{}, phase))
+			}
 			if len(results) >= gatewayToolObservationLimit {
 				break
 			}
-			result, ok := content.(inference.ToolResultContent)
-			if !ok {
-				continue
-			}
-			phase := usageledger.GatewayToolReturned
-			if result.IsError() {
-				phase = usageledger.GatewayToolReportedFailure
-			}
-			collect(usageledger.NewGatewayToolEvent(run, protocol, result.CallID(), inference.ToolIdentity{}, phase))
-		}
-		if len(results) >= gatewayToolObservationLimit {
-			break
 		}
 	}
 	x.persist(ctx, results)
@@ -98,7 +104,13 @@ func (x *toolObservationExecutor) Execute(ctx context.Context, req inference.Req
 			return err
 		}
 		if call, ok := event.(inference.ToolCallCompletedEvent); ok {
-			collect(usageledger.NewGatewayToolEvent(run, protocol, call.CallID(), call.Identity(), usageledger.GatewayToolIssued))
+			identity := call.Identity()
+			if protocol == inference.ClientProtocolGeminiGenerateContent {
+				// Gemini renderer exposes the local function name, not namespace.
+				// The ID is explicitly emitted to the client by that renderer.
+				identity, _ = inference.NewToolIdentity(call.Name())
+			}
+			collect(usageledger.NewGatewayToolEvent(run, protocol, call.CallID(), identity, usageledger.GatewayToolIssued))
 		}
 		return nil
 	})

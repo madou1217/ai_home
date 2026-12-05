@@ -190,6 +190,9 @@ func (m *Mutator) runMutation(ctx context.Context, r p.MutationRequest, fingerpr
 		return out, nil
 	}
 	out := apply()
+	if m.afterApplyForTest != nil {
+		m.afterApplyForTest()
+	}
 	// A cancelled client cannot cancel recording an outcome after a syscall.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

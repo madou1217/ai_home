@@ -385,3 +385,29 @@ func mount(ctx context.Context, client Client, writer WriteClient, workspace, mo
 	}
 	return server, nil
 }
+
+// Fsync provides the directory durability barrier for the FUSE namespace.
+// Every namespace mutation acknowledged by the authority has already synced
+// its affected parent directory before returning; file data and inode
+// metadata mutations sync their own descriptors. Revalidate the directory
+// identity here so a replaced path cannot be reported as successfully synced.
+func (n *node) Fsync(ctx context.Context, file fs.FileHandle, flags uint32) syscall.Errno {
+	// go-fuse dispatches NodeFsyncer before FileFsyncer. Delegate regular
+	// file descriptors explicitly; otherwise installing a directory fsync
+	// barrier here would bypass the durable file-handle mutation path.
+	if fileSync, ok := file.(fs.FileFsyncer); ok {
+		return fileSync.Fsync(ctx, flags)
+	}
+	var metadata p.MountMetadata
+	if err := n.v.call(ctx, p.OperationMountLookup, n.request(), &metadata); err != 0 {
+		return err
+	}
+	if metadata.Identity == "" || metadata.Identity != n.identity || (metadata.Kind != "directory" && metadata.Kind != "file") {
+		return syscall.ESTALE
+	}
+	// Namespace mutations are synchronously committed with their affected
+	// parent directory by the authority. For directory FsyncDir (and a
+	// read-only file handle without FileFsyncer) an identity revalidation is
+	// therefore the remaining barrier.
+	return 0
+}

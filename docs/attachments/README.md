@@ -195,7 +195,9 @@ Native Run 也支持每页 30 条，按启动时间倒序排列。首次查看�
 
 工具事件不依赖 Token 扫描，缺少 Hook 不代表没有调用。不统计历史转写中的推测工具次数；已有 Run 不自动回填。
 
-Gateway Run 另有独立工具观测：Canonical Responses、Chat Completions、Messages 执行路径接受完整模型工具调用事件后记录其身份，随后仅对同 Run、同鉴权客户端、同协议的已知调用匹配客户端返回。相同调用 ID 的重复请求不重复计数；身份或返回状态矛盾则标记冲突。工具名与调用 ID 仅保留摘要，不保存参数、命令或结果正文。每个请求阶段最多接受 256 条独立事件，数据库故障时允许丢失观测，不影响推理成败。工具观测不属于计费账本，不以客户端返回推定真实执行成功；仅 Messages 的结构化错误标志可作为客户端报错证据。原生 HTTP/WS 透传、其他专用 Relay、Gemini 客户端协议暂未覆盖；跨协议或无 Run 归属不做关联。可手工查询仅有工具证据、尚无入账的 Run，历史列表仍只发现已入账 Gateway Run。
+真实原生 CLI 故障验收（隔离本地模拟上游）：Claude Code 2.1.336 读取不存在的文件时产生明确失败 Hook，计为失败 1；Codex 0.173.0 执行退出码 7 的命令时仍产生 PostToolUse，计为返回 1、明确失败 0。收到返回不等于执行成功，不从工具正文推断失败。后续真实账号验收已确认 Claude 25（deepseek-v4.1-flash-1017）完成一次失败 Read 工具循环并正常回复；注意 prompt 放在 --allowedTools 之前。该次是 NativeDirect，生产 Hook 归因尚未独立核验。Codex 44 的本次真实线上工具循环仍待验收。最新候选 Server 与生产 WebUI 已在隔离环境完成桌面及移动浏览器联合验收。
+
+Gateway Run 另有独立工具观测：Canonical Responses、Chat Completions、Messages 执行路径接受完整模型工具调用事件后记录其身份，随后仅对同 Run、同鉴权客户端、同协议的已知调用匹配客户端返回。相同调用 ID 的重复请求不重复计数；身份或返回状态矛盾则标记冲突。工具名与调用 ID 仅保留摘要，不保存参数、命令或结果正文。每个请求阶段最多接受 256 条独立事件，数据库故障时允许丢失观测，不影响推理成败。工具观测不属于计费账本，不以客户端返回推定真实执行成功；仅 Messages 的结构化错误标志可作为客户端报错证据。Codex 原生 Responses HTTP/WS 已接入同一证据账本，仅观测选定响应路径的完整 function_call/custom_tool_call 和对应结果，不将响应失败推断为工具失败；HTTP SSE 及 JSON、WS 多轮共用身份去重。原生协议预热、未完成工具项及未识别工具类型不计；HTTP 观测在选定响应结束时尽力持久化，提前断开或存储失败可能遗漏。Gemini Canonical 已支持明确工具 ID 与客户端可见函数名匹配：同名不同 ID 分别计数，缺失 ID 的 functionResponse 不使用函数名兜底关联，名称不符计为冲突。仅保留身份摘要，Gemini 返回正文及 error 字段不用于推断失败；同一客户端协议内精确 ID 重复观测去重。旧数据库以新增 gateway_gemini_tool_events 表兼容升级，既有证据不迁移、不清空。其他专用 Relay 暂未覆盖；跨协议或无 Run 归属不做关联。可手工查询仅有工具证据、尚无入账的 Run，历史列表仍只发现已入账 Gateway Run。
 
 ## 15. 如何检查历史存储？
 
@@ -208,6 +210,32 @@ Gateway Run 另有独立工具观测：Canonical Responses、Chat Completions、
 共享数据库大小包括其他业务数据及 SQLite 辅助文件；独立 Native 索引可以重建。凭据大小仅统计检查范围内的有效 launch.json 文件，不包含整个会话目录。超过预览期限只表示启动较早，不代表可删除或可释放空间。预览期限不会保存为自动清理设置。
 
 出现不完整或 ≥ 提示时，只显示检查范围内的数据。容量检查最多扫描 4096 个启动目录项，每类数据库记录最多计数 100000 行；这与历史分页索引的 65536 条检查上限不同。达到上限不代表其余数据不存在。当前不执行自动删除，账本及所有归因、冲突证据继续保留。
+
+### Native 历史索引物理损坏恢复
+
+普通查询不会覆盖无法识别的数据库或物理损坏索引。使用新版 AIH CLI 在该 Server 主机本地执行：
+
+```sh
+aih usage history-recover --json
+```
+
+该命令从原始 launch.json 凭据旁路构建新索引，完成 SQLite quick_check 后切换读写指针。原索引、辅助文件、原始凭据、会话及共享用量数据库不修改、不删除。旧分页游标失效，刷新首屏即可；当前构建仍受 65536 条扫描上限约束，跳过和截断状态在 JSON 报告中明确标识。CLI 总预算 30 秒；并发恢复互斥、失败不发布。仅升级后的 CLI/Server 会读取新指针。恢复目录最多保留 8 个生成目录（包括当前和中断构建）；到达上限或发现未知指针时停止，需人工检查，不自动清理。WebUI 存储检查区分当前与保留旧索引逻辑大小，不视为可释放空间。
+
+### 保留旧索引生命周期
+
+先升级该主机的 Server 和所有使用 Native 索引的 AIH CLI，退出仍在运行的旧版本进程（旧版本不参与共享锁保护）。在本机查看清理预览：
+
+```sh
+aih usage history-prune --json
+```
+
+预览不会删除索引。仅状态为 eligible 的非活动恢复代可执行清理；active、protected 均不可执行。选择单个恢复代，使用预览提供的精确 generation 和 confirmation：
+
+```sh
+aih usage history-prune --apply <generation> --confirm <token> --json
+```
+
+确认码绑定当前活动指针及候选文件的完整内容、大小和修改时间，任何变化均需重新预览。每代最多检查 256 MiB，最多 8 个恢复代，CLI 总预算 30 秒。清理与恢复互斥，并与新版查询及启动提示共享锁互斥；繁忙时重试。明确归属的新恢复代（包括损坏代）及具有已知完整 schema、无辅助文件且通过 quick_check 的旧恢复代才可清理。未知文件、符号链接、其他 SQLite application_id、不确定归属和原始索引均保留。只删除已确认的具体文件，不递归删除目录；中断后可能保留部分文件，需重新预览，无法确认归属时人工处理。不会自动清理原始 launch.json、会话、共享数据库及用量证据。报告的 logical_bytes 不是实际可释放磁盘空间。
 
 ## 粘贴失败怎么办？
 
@@ -227,3 +255,9 @@ Gateway Run 另有独立工具观测：Canonical Responses、Chat Completions、
 本机 AGY 已由用户确认可用；AGY、Codex、Claude Code、Gemini、OpenCode 的远程直连与 tmux 已在 Mac 上真实 SSH 回环验收。Windows/Linux/WSL 真机、其他 CLI 的 AIH 附件接管、正式发行版安装及模型视觉推理仍待验收。其他 CLI 原有粘贴方式不受影响。
 
 [技术原理、开发流程与验收记录](../architecture/attachment-runtime.md)
+
+## Codex 44 原生工具与 Hook 验收（2026-12-04）
+
+真实账号 44 使用 Codex CLI 0.173.0、gpt-6.1-terra、max 完成过一次只读 pwd 工具调用与返回；该次诊断明确关闭 Hook，仅证明模型工具循环，不证明 Hook 归因。宿主 ~/.codex/hooks.json 已通过托管安装器补齐 PreToolUse / PostToolUse，并将 Interrupt 超时从 10 秒修正为 Codex 上限 3 秒；7 个托管事件逐项核验均只有一个入口。所有入口均调用本机 aih-server __provider-hook。
+
+Codex 交互界面随后显示 7 个 Hook 的原生信任审查提示，说明受信任 Hook 可在沙箱外运行。未替用户选择“Trust all and continue”，也未使用 Hook trust bypass。请在 Codex 44 的正常交互界面审查并明确批准后，才能验收真实 Hook 投递与 Run 归因。responses_websockets 与 responses_websockets_v2 的本次调用级启用尝试均未得到 HTTP 101 或工具调用证据；WebSocket 验收仍未通过，不能以普通工具调用代替。

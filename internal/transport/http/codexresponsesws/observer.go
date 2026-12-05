@@ -27,6 +27,7 @@ var (
 
 // turnObserver 只观察请求是否在途、是否预热和上游终态，不保存帧正文。
 type turnObserver struct {
+	toolObserver     inferencegateway.GatewayToolObserver
 	mu               sync.Mutex
 	ctx              context.Context
 	model            string

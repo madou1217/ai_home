@@ -22,6 +22,9 @@ func archiveClipboardConfirmed(ctx context.Context, tx identityTx, c network.Cli
 		return ErrClipboardKeyCommitPending
 	}
 	k := c.Stage
+	if e := rejectIndexedLiveExchange(ctx, tx, k.Peer, k.ExchangeID); e != nil {
+		return e
+	}
 	// A confirmation must belong to a reserved, non-aborted permanent ID.
 	// Do not create a confirmed-history row disconnected from its ledger.
 	if err := checkClipboardExchangeHistory(ctx, tx, k.Peer, k.ExchangeID); err != nil {
@@ -62,7 +65,9 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	if current != after {
 		return wire.StaleInboxApproval{}, wire.ErrInboxCursor
 	}
-	if indexedDisposition(tx, issuer, item.Cursor) {
+	if hit, e := indexedDisposition(ctx, tx, issuer, item.Cursor); e != nil {
+		return wire.StaleInboxApproval{}, e
+	} else if hit {
 		return wire.StaleInboxApproval{}, wire.ErrInboxDisposition
 	}
 	c, err := readClipboardCommit(ctx, tx, h.Sender)
@@ -92,7 +97,7 @@ func inspectClipboardStaleHead(ctx context.Context, tx identityTx, local, issuer
 	}
 	var le, pe, lg, pg uint64
 	var expiry int64
-	err = tx.QueryRowContext(ctx, "SELECT local_epoch,peer_epoch,local_generation,peer_generation,expires_at FROM clipboard_confirmed_history WHERE node_id=? AND exchange_id=?", h.Sender, h.ExchangeID).Scan(&le, &pe, &lg, &pg, &expiry)
+	le, pe, lg, pg, expiry, err = readConfirmedHistory(ctx, tx, h.Sender, h.ExchangeID)
 	if err != nil {
 		return wire.StaleInboxApproval{}, err
 	}
@@ -173,7 +178,9 @@ func (s *Store) RetireClipboardStaleHead(ctx context.Context, approval wire.Stal
 	if n >= inboxDispositionsTotal {
 		return wire.ErrInboxCapacity
 	}
-	if indexedDisposition(tx, a.Issuer, a.Cursor) {
+	if hit, e := indexedDisposition(ctx, tx, a.Issuer, a.Cursor); e != nil {
+		return e
+	} else if hit {
 		return wire.ErrInboxDisposition
 	}
 	// Preserve the historical primary-key fence across the archive boundary.

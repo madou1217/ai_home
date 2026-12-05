@@ -36,7 +36,7 @@ func (s *Store) ResolveClipboardOutbox(ctx context.Context, issuer network.NodeI
 	defer tx.Rollback()
 	st.Issuer = issuer
 	st.MessageID = id
-	if e := rejectIndexedOutboxActive(tx, issuer, id); e != nil {
+	if e := rejectIndexedOutboxActive(ctx, tx, issuer, id); e != nil {
 		return st, e
 	}
 	var epoch uint64

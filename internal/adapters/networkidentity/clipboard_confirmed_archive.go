@@ -73,7 +73,20 @@ func (s *Store) ConfirmedArchiveStatus(ctx context.Context) (result wire.Confirm
 	err = s.withOfflineMetadataTx(ctx, knownConfirmedArchiveRejection, func(tx identityTx) error {
 		var e error
 		result, e = confirmedArchiveSnapshot(ctx, tx)
-		return e
+		if e != nil {
+			return e
+		}
+		if s.receiptIndex != nil && s.receiptIndex.history.migratedExchanges {
+			if d := s.receiptIndex.history.disk; d != nil {
+				result.ExternalArchived = d.counts[2]
+			} else {
+				result.ExternalArchived = int64(len(s.receiptIndex.history.confirmed))
+			}
+			result.Archived += result.ExternalArchived
+			result.Total += result.ExternalArchived
+			s.includeExternalExchangeStatus(&result.Exchange)
+		}
+		return nil
 	})
 	if err != nil {
 		return wire.ConfirmedArchiveStatus{}, err

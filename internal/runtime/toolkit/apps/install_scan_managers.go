@@ -382,7 +382,7 @@ foreach ($family in $families) {
 			return
 		}
 		path := filepath.Join(root, entry)
-		if fileExists(path) && insideAppRoot(root, path) {
+		if insideAppRoot(root, path) && validWindowsCodexDesktopEntry(path) {
 			facts.codexStore = &DesktopRecord{Provider: "codex", ClientName: "ChatGPT", ExecutablePath: path, DisplayPath: path, Version: strings.TrimSpace(lines[2])}
 		}
 	})
@@ -392,8 +392,9 @@ foreach ($family in $families) {
 // A saved manual desktop binding can predate the separation of CLI and GUI.
 // Both used codex.exe, but console binaries and text shims cannot open the UI.
 func validWindowsCodexDesktopEntry(path string) bool {
-	if !strings.EqualFold(filepath.Base(path), "codex.exe") {
-		return true
+	name := filepath.Base(path)
+	if !strings.EqualFold(name, "ChatGPT.exe") && !strings.EqualFold(name, "Codex.exe") {
+		return false
 	}
 	exe, err := pe.Open(path)
 	if err != nil {

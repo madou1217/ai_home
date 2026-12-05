@@ -294,6 +294,14 @@ func desktopCandidateMatchesRecord(ctx context.Context, provider string, candida
 		}
 	}
 	if !info.IsDir() {
+		if provider == "codex" && p == platformWindows {
+			if !validWindowsCodexDesktopEntry(candidate) {
+				return nil
+			}
+			if rec := codexStoreDesktop(ctx, opts); rec != nil && sameInstallationPath(candidate, rec.ExecutablePath) {
+				return rec
+			}
+		}
 		return &DesktopRecord{
 			Provider:       provider,
 			ClientName:     clientName,
@@ -376,6 +384,11 @@ func findLegacyDesktopClientRecord(ctx context.Context, provider string, opts Op
 			resolver = "where.exe"
 		}
 		for _, execName := range cfg.ExecNames {
+			// On Windows the standalone CLI publishes codex.exe on PATH. A desktop
+			// app using that name requires its own installation evidence.
+			if p == platformWindows && norm == "codex" && strings.EqualFold(execName, "codex.exe") {
+				continue
+			}
 			res := opts.exec().Run(ctx, resolver, []string{execName}, environment.ExecOptions{Timeout: 3 * timeSecond})
 			if !res.OK {
 				continue
@@ -433,6 +446,11 @@ func findMacDesktopBundle(cfg *providers.DesktopPlatform, opts Options) string {
 }
 
 func findWindowsRegisteredDesktopClient(ctx context.Context, provider string, cfg *providers.DesktopPlatform, opts Options) *DesktopRecord {
+	if provider == "codex" {
+		if rec := codexStoreDesktop(ctx, opts); rec != nil {
+			return rec
+		}
+	}
 	if rec := findWindowsRegisteredDesktopClientNative(ctx, provider, cfg, opts); rec != nil {
 		return rec
 	}

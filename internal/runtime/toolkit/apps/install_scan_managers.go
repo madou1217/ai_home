@@ -2,6 +2,7 @@ package apps
 
 import (
 	"bytes"
+	"context"
 	"debug/pe"
 	"encoding/json"
 	"encoding/xml"
@@ -344,13 +345,68 @@ func (s *appInstallScan) scanStore(plan LifecyclePlan) {
 	if s.platform != platformWindows || s.kind != "desktop" || s.provider != "codex" || !slices.Contains(plan.Args, "9PLM9XGG6VKS") {
 		return
 	}
-	// Registered AppX packages carry their launch executable in the manifest.
-	// WindowsApps may be unreadable even when this user's package is installed.
-	const query = `$p=Get-AppxPackage -Name OpenAI.ChatGPT-Desktop | Where-Object { $_.SignatureKind -eq 'Store' -and $_.PackageFamilyName -eq 'OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0' } | Select-Object -First 1; if ($p) { $a=(Get-AppxPackageManifest $p).Package.Applications.Application | Select-Object -First 1; if ($a.Executable) { [Console]::WriteLine($p.InstallLocation); [Console]::WriteLine($a.Executable); [Console]::WriteLine($p.Version) } }`
-	res := s.opts.exec().Run(s.ctx, windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", query}, environment.ExecOptions{Timeout: 3 * timeSecond})
-	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
-	if res.OK && len(lines) == 3 && filepath.IsLocal(strings.TrimSpace(lines[1])) {
-		s.add("msstore", filepath.Join(strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])), strings.TrimSpace(lines[2]))
+	if rec := codexStoreDesktop(s.ctx, s.opts); rec != nil {
+		s.add("msstore", rec.ExecutablePath, rec.Version)
+	}
+}
+
+// The Microsoft Store product is sold as ChatGPT. Its current signed package
+// is named OpenAI.Codex, and its manifest also declares non-UI helper apps.
+func codexStoreDesktop(ctx context.Context, opts Options) *DesktopRecord {
+	facts := opts.winInstallFacts
+	if facts == nil {
+		facts = &windowsInstallFacts{}
+	}
+	facts.codexStoreOnce.Do(func() {
+		const query = `
+$families = @('OpenAI.Codex_2p2nqsd0c76g0', 'OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0')
+$packages = Get-AppxPackage -Name 'OpenAI.*' | Where-Object { $_.SignatureKind -eq 'Store' -and $families -contains $_.PackageFamilyName }
+foreach ($family in $families) {
+  $p = $packages | Where-Object { $_.PackageFamilyName -eq $family } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+  if (!$p) { continue }
+  $app = (Get-AppxPackageManifest $p).Package.Applications.Application | Where-Object { [IO.Path]::GetFileName([string]$_.Executable) -in 'ChatGPT.exe','Codex.exe' } | Select-Object -First 1
+  if ($app) {
+    [Console]::WriteLine($p.InstallLocation)
+    [Console]::WriteLine($app.Executable)
+    [Console]::WriteLine($p.Version)
+    break
+  }
+}`
+		res := opts.exec().Run(ctx, windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", query}, environment.ExecOptions{Timeout: 5 * timeSecond})
+		lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+		if !res.OK || len(lines) != 3 {
+			return
+		}
+		root, entry := strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+		if !filepath.IsAbs(root) || !filepath.IsLocal(entry) {
+			return
+		}
+		path := filepath.Join(root, entry)
+		if fileExists(path) && insideAppRoot(root, path) {
+			facts.codexStore = &DesktopRecord{Provider: "codex", ClientName: "ChatGPT", ExecutablePath: path, DisplayPath: path, Version: strings.TrimSpace(lines[2])}
+		}
+	})
+	return facts.codexStore
+}
+
+// A saved manual desktop binding can predate the separation of CLI and GUI.
+// Both used codex.exe, but console binaries and text shims cannot open the UI.
+func validWindowsCodexDesktopEntry(path string) bool {
+	if !strings.EqualFold(filepath.Base(path), "codex.exe") {
+		return true
+	}
+	exe, err := pe.Open(path)
+	if err != nil {
+		return false
+	}
+	defer exe.Close()
+	switch header := exe.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		return header.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	case *pe.OptionalHeader32:
+		return header.Subsystem == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI
+	default:
+		return false
 	}
 }
 

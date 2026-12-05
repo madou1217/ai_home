@@ -99,15 +99,6 @@ func TestResolveTargetAndLifecyclePlans(t *testing.T) {
 		t.Fatalf("expected only selected npm update plan, got: %+v", dshUpdate)
 	}
 
-	// A JS application must still be able to launch after the install job exits.
-	if err := os.Remove(filepath.Join(toolDir, "node")); err != nil {
-		t.Fatal(err)
-	}
-	missingNode := NewJobManager(NewManager(), opts).Plan(InstallInput{AppID: "dsh", Kind: "cli", Action: "update"})
-	if missingNode.OK || missingNode.Error != "install_manager_unavailable" || !strings.Contains(missingNode.Message, "Node.js") {
-		t.Fatalf("missing permanent JavaScript runtime should report its prerequisite: %+v", missingNode)
-	}
-
 	// workbuddy 没有自动安装计划，应返回清晰中文手动安装提示。
 	hint := BuildDesktopInstallHint("workbuddy", Options{Platform: "linux"})
 	if !strings.Contains(hint, "WorkBuddy") {

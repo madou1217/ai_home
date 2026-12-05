@@ -301,12 +301,24 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 	hostHome := filepath.Join(tmp, "home")
 	aiHome := filepath.Join(tmp, "aihome")
 	binDir := filepath.Join(tmp, "bin")
+	fixturePrefix := filepath.Join(hostHome, ".npm-global")
+	triple, ok := fakeCodexTriple()
+	if !ok {
+		t.Skip("no fixture for this architecture")
+	}
+	if err := installFakeCodexRuntime(fixturePrefix); err != nil {
+		t.Fatal(err)
+	}
+	fixturePath := filepath.Join(fixturePrefix, "lib", "node_modules", "@openai", "codex", "vendor", triple, "bin", "codex")
+	// Source discovery also sees system installations. Pin the fixture to its
+	// own package and refuse all writes outside its temporary prefix.
+	fixtureEnv := map[string]string{"HOME": hostHome, "PATH": binDir, "NPM_CONFIG_PREFIX": fixturePrefix}
 
 	var installedCli string
 	execStub := &stubExec{
 		handler: func(_ context.Context, command string, args []string, _ environment.ExecOptions) environment.RunResult {
 			if strings.Contains(command, "npm") && len(args) > 0 && args[0] == "prefix" {
-				return environment.RunResult{OK: true, Stdout: filepath.Join(hostHome, ".npm-global")}
+				return environment.RunResult{OK: true, Stdout: fixturePrefix}
 			}
 			if strings.Contains(command, "npm") && len(args) > 0 && args[0] == "install" {
 				_ = os.MkdirAll(binDir, 0o755)
@@ -314,10 +326,11 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 				_ = os.WriteFile(installedCli, []byte("#!/bin/sh\n"), 0o755)
 				// 受管安装会校验 --prefix 下的官方 npm 布局与原生二进制，
 				// 并用隔离沙箱拉起 `codex app-server` 等待 listening 签名。
-				if prefix := codexPrefixArg(args); prefix != "" {
-					if err := installFakeCodexRuntime(prefix); err != nil {
-						return environment.RunResult{OK: false, Message: "fixture: " + err.Error()}
-					}
+				if codexPrefixArg(args) != fixturePrefix {
+					return environment.RunResult{OK: false, Message: "fixture refused a non-test npm prefix"}
+				}
+				if err := installFakeCodexRuntime(fixturePrefix); err != nil {
+					return environment.RunResult{OK: false, Message: "fixture: " + err.Error()}
 				}
 				return environment.RunResult{OK: true}
 			}
@@ -364,7 +377,7 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 		NodeVersion: "v22.21.0",
 		HostHomeDir: hostHome,
 		AIHomeDir:   aiHome,
-		Env:         map[string]string{"HOME": hostHome, "PATH": binDir},
+		Env:         fixtureEnv,
 		Executor:    execStub,
 		LookPath:    lookPathFn,
 		AppLauncher: launcher,
@@ -380,7 +393,7 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 			Platform:         "linux",
 			Arch:             "amd64",
 			NodeVersion:      "v22.21.0",
-			Env:              map[string]string{"HOME": hostHome, "PATH": binDir},
+			Env:              fixtureEnv,
 			Executor:         execStub,
 			LookPath:         lookPathFn,
 			ProbeVersions:    "sync",
@@ -390,6 +403,15 @@ func TestAppsOpenPlanInstallAndSseWatch(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	selectBody, err := json.Marshal(map[string]string{"method": "npm", "path": fixturePath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := doHTTP(t, h, http.MethodPut, AppsPath+"/codex/install-source", string(selectBody))
+	if selected.Code != http.StatusOK {
+		t.Fatalf("select fixture: %d %s", selected.Code, selected.Body.String())
 	}
 
 	// 1. GET /toolkit/apps + GET/PUT config + check-update 404 for unknown.

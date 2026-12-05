@@ -80,7 +80,7 @@ Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 �
 3. 父进程在文件写入外部 marker，再以 recoverable enrollment token 启动第二个 Connector 进程，重开原 Workspace / Journal。
 4. `OperationMountMutationOutcome` 返回原 `committed` 回执；同 ID、同 payload 重试返回原结果且不覆盖 marker；同 ID、不同 payload 被拒绝为 `version_conflict`。
 
-Mac mini M4：workspaceconnector adapter 全包 Test 与 Race PASS；`TestConnectorHubCrashResponseLoss` 单项 Race ×3 PASS；runtime workspaceconnector Test、Vet PASS。Linux ARM64 E2E 测试包交叉编译 PASS；Windows AMD64 workspaceconnector 包交叉编译 PASS（E2E 文件因 `!windows` 构建标签排除）。PR #39 原生 CI 待验证。
+Mac mini M4：workspaceconnector adapter 全包 Test 与 Race PASS；`TestConnectorHubCrashResponseLoss` 单项 Race ×3 PASS；runtime workspaceconnector Test、Vet PASS。Linux ARM64 E2E 测试包交叉编译 PASS；Windows AMD64 workspaceconnector E2E 测试包交叉编译 PASS。PR #39 Linux / Windows 原生 CI 待验证。
 
 这是实际 Connector 独立进程 + HTTP/WebSocket Handler + Hub 的 loopback 集成故障注入，不是 AWS↔Mac 跨设备网络测试，也不等于生产 Hub / AWS Server / FUSE 服务重启。Windows 原生 NTFS 目录同步、ACL 与原子替换测试已由 PR #38 合并（`91bf03b3`）。
 

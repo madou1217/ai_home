@@ -29,6 +29,12 @@ func Begin(home string) (*Transaction, error) {
 	if err := os.MkdirAll(filepath.Join(root, "releases"), 0o700); err != nil {
 		return nil, err
 	}
+	// Native resolution returns a canonical path. Use the same spelling for
+	// the transaction so a home alias (e.g. macOS /tmp) yields a relative receipt.
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	lock, err := os.OpenFile(filepath.Join(root, "mutation.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

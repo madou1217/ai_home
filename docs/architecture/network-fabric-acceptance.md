@@ -912,3 +912,7 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 ## R15 / C08 独立补审与恢复互斥加固
 
 49411a39b、495e0d60 的外部独立审查欠账已完成补审。原两项 BLOCK 经补齐完整 transaction commit return path、保留源/新句柄双关闭错误、普通运行/准入恢复离线 marker 互斥（只读前置与事务内双检查）和实际故障证据后，独立复审明确 Append PASS / Compaction PASS，非独立复跑。真实已提交后清理故障（append、恢复前/后像）、pending revision/digest 不符拒绝、九种错误恢复命令前后像逐字节不变、恶意共存准确 runtime marker 拒绝；真实普通 admission/runtime 退出后合法恢复与重启通过；隔离重复主键/seq 夹具均在候选前拒绝。Mac CLI专项按标签去重136项（含既有回归），CLI/Server build、Vet通过。审核修订 patch SHA256 cea3142dbe9d853d723fdb8f1c727826708475b0611634769e0bd00a5aa41f3d，证据 .test-artifacts/c03-recovery-review-20261205/。v10 磁盘索引 d935d643 独立审查已过；Mac/Windows各实际 18,652,013 字节归档载荷、114691行、四轮新增、运行期分页；AWS常规180项通过，但字节压力专项第三轮后SSH255未获完整结果，不计通过。远端本轮临时目录检查无残留。无生产修改；长期代目录换代及启动/离线内存预算、AWS大容量专项及生产E2E仍需闭环。
+
+## R15 / C08 v10 紧凑代目录
+
+真实16→17代格式切换，目录编码197字节/新增代，旧承诺/原代不变，见证DDL及全部既有资源预算保持；32代实际启动与容量报告，33代无候选写入拒绝。Mac CLI专项按标签去重155项（含实际旧二进制拒绝、错误前链头故障、非规范编码、前/后写进程退出及精确恢复旧JSON/新紧凑格式），最新主线集成171项；Mac、AWS各220项真实认证业务（32代追加、基线精确重试、磁盘分页、33代拒绝）。Windows 首轮182项、已实际通过17代格式切换，SSH255中断不计完整验收。独立 Pi/Codex #41 GPT-6.2-sol xhigh 初审BLOCK后修复编码前原始前代摘要校验，最终静态复审PASS，patch SHA256 29e7650b7f235f68031f915aeb25612f298259236599f1661058af6109b9df09；CLI/Server Build/Vet通过，证据 .test-artifacts/c03-segment-directory-20261205/。AWS >16MiB专项本轮遇临时磁盘配额错误及SSH255；清理确认为旧隔离测试的两个目录约104MiB，根分区100%使用、仅41MiB可用，未擅自改动生产磁盘；本次AWS临时目录无残留。仍有32代及原累计资源限制、启动/离线流式化、AWS字节专项、生产验收未闭环。

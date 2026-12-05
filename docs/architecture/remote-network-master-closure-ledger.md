@@ -162,3 +162,5 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。Mac M4 RemoteFS Test、binding Race ×10、Connector Test/Race、Vet 及 Linux/Windows cross-build PASS；Windows 原生重跑待验。
 - 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+- R15/C08：紧凑代目录自动跨16→17代格式，Mac/AWS真实32代认证业务各220项、Mac CLI专项155项、旧读者拒绝/前后像恢复、独立复审PASS；Windows17代已验，完整复跑SSH中断。指南40。既有64MiB/262144行和32代/句柄等预算仍生效，启动/离线流式化、长期目录换代、AWS字节专项及生产未闭环。其余R本任务无状态变化。

@@ -1,7 +1,6 @@
 package networkidentity
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -16,7 +15,7 @@ import (
 // The append log is bounded and included in the independently stored
 // canonical head. Older v10 readers reject the extra field on canonical
 // re-encoding, including while the exact transition is running.
-const segmentAppendGenerationLimit = 16
+const segmentAppendGenerationLimit = 32
 const segmentAppendTotalBytes int64 = 64 << 20
 const segmentAppendTotalRows int64 = 262144
 const segmentAppendPrincipalLimit = 65536
@@ -43,16 +42,9 @@ func (h segmentAuthorityHead) generations() ([]wire.HistorySegmentGeneration, er
 	if h.AppendLog == "" {
 		return nil, nil
 	}
-	if len(h.AppendLog) > 16384 {
-		return nil, ErrHistorySegments
-	}
-	var log []wire.HistorySegmentGeneration
-	if json.Unmarshal([]byte(h.AppendLog), &log) != nil || len(log) == 0 || len(log) >= segmentAppendGenerationLimit {
-		return nil, ErrHistorySegments
-	}
-	raw, e := json.Marshal(log)
-	if e != nil || !bytes.Equal(raw, []byte(h.AppendLog)) {
-		return nil, ErrHistorySegments
+	log, e := decodeSegmentDirectory(h.AppendLog, h.ChainDigest)
+	if e != nil {
+		return nil, e
 	}
 	rev, prev := h.Revision, h.ChainDigest
 	var rows, size int64
@@ -88,13 +80,9 @@ func (h segmentAuthorityHead) previous() (segmentAuthorityHead, error) {
 	if e != nil || len(log) == 0 {
 		return segmentAuthorityHead{}, ErrHistorySegments
 	}
-	h.AppendLog = ""
-	if len(log) > 1 {
-		raw, e := json.Marshal(log[:len(log)-1])
-		if e != nil {
-			return segmentAuthorityHead{}, e
-		}
-		h.AppendLog = string(raw)
+	h.AppendLog, e = encodeSegmentDirectory(log[:len(log)-1])
+	if e != nil {
+		return segmentAuthorityHead{}, e
 	}
 	return h, nil
 }
@@ -103,11 +91,17 @@ func (h segmentAuthorityHead) extend(g wire.HistorySegmentGeneration) (segmentAu
 	if e != nil {
 		return segmentAuthorityHead{}, e
 	}
-	raw, e := json.Marshal(append(log, g))
+	previous := h.ChainDigest
+	if len(log) > 0 {
+		previous = log[len(log)-1].Digest
+	}
+	if g.PreviousDigest != previous {
+		return segmentAuthorityHead{}, ErrHistorySegments
+	}
+	h.AppendLog, e = encodeSegmentDirectory(append(log, g))
 	if e != nil {
 		return segmentAuthorityHead{}, e
 	}
-	h.AppendLog = string(raw)
 	if !h.valid() {
 		return segmentAuthorityHead{}, ErrHistorySegments
 	}

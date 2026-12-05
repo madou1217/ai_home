@@ -204,7 +204,7 @@ history-segment-chain-preview/verify 选取1–32个严格递增的已登记累�
 
 #### v10 有界增量追加
 
-基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、16代、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长；容量监测/缩容见下，生产仍需长链目录及实际部署验收。
+基线 catalog 不变，新域分隔 append commitment 绑定安装标识、完整新增 record、规范 manifest SHA、原行增量及前链头；独立单行 head 的规范 appendLog（空时与旧版字节一致）保留有界代目录，旧读者规范重编码拒绝额外字段。append 在精确可信 clean checkpoint 的私有副本内用原分类器有限轮次（处置4×256、交换/收件/发件各16×256、确认跟随交换），仅导出本代，逐类精确 purge 并预测新绑定后的完整 checkpoint。预检两份所有新成员，排他写入/复用精确候选、manifest最后；两份全链固定句柄同步及重验，独立 witness 同一事务替换 head 并建立专用 running marker，然后真实分类必须复现预测的每个字节及绑定，精确后像对账/复验后 clean。前像恢复原 head（不删除基线），后像保留新 head。旧 catalog trigger 不变。全链类型化合并拒绝跨代重复主键、全局重复发件seq、孤立/中止确认；序列由现有 SQLite watermark 和全局唯一性约束，较早分配但较晚终态的合法记录仍可追加，分页全局按seq。累计≤64 MiB/262144行、每类主体≤65536、32代（紧凑目录见下）、每份80固定句柄、head≤32768字节；原单代限制保留。不是磁盘常驻查询或无限增长；容量监测/缩容见下，生产仍需长链目录及实际部署验收。
 
 
 #### v10 容量报告及精确物理缩容
@@ -214,3 +214,7 @@ capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验
 #### v10 运行期磁盘类型化索引
 
 完整双分段验证与原有严格 source reconciliation 后、见证 admission 前，生成不可复用的进程私有 spool（Unix unlink-on-open / Windows exclusive delete-on-close），每条232字节固定记录（104 key、96 typed payload、32 HMAC-SHA256）；进程随机 key 对偏移和完整记录认证，逐条读回校验与严格排序后释放 receipt、disposition、exchange、confirmed、outbox 五类 map、全局 seq map、issuer page map。运行期二分查找/有界倒序分页只读所需认证记录，miss 必须经过认证比较，任何 I/O/认证错误按 error 传播到事务，不许解释为不存在；状态保留可信计数/主体峰值与 outbox watermark，不依赖磁盘无验证统计。所有读取/writer结束后关闭并清除 key，启动失败也关闭；不可信缓存从不重用。原 v5–v9 map 路径不变。256 MiB disk budget，启动及离线维护仍有界全量 map，原代数/归档/主体限制不变，非启动流式索引或长期无限增长。
+
+#### v10 紧凑代目录
+
+前15个追加代保持原 JSON 字节；第16个追加代（含基线第17代）自动采用 v2: + canonical raw base64 固定197字节记录（revision、bytes、5 counts、deltaBytes、publicationMode、5 SHA256），隐含 PreviousDigest 由前链头重建、DeltaCounts 由 Source.Counts 重建。编码前校验原始前链头，解码后严格规范重编码、完整语义及逐代承诺验证；历史代承诺不变，旧读者拒绝非JSON。前像回退跨格式边界恢复原 JSON，后像保留紧凑目录。独立见证 head DDL、32768字节/16384 appendLog 预算、80成员/副本、64MiB/262144累计行等预算不变；实际可容纳≤32代。每代仍双副本全量验收，不是长期无限目录换代或启动/离线流式化。

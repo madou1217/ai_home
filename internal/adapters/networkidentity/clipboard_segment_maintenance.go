@@ -130,7 +130,7 @@ func SegmentAuthorityCapacity(ctx context.Context, root, required, expected stri
 		members := pair.memberCounts()
 		metric("primary_pinned_members", members[0], segmentAppendPinnedLimit)
 		metric("replica_pinned_members", members[1], segmentAppendPinnedLimit)
-		metric("append_log_bytes", int64(len(h.AppendLog)), 16384)
+		metric("append_log_bytes", int64(len(h.AppendLog)), segmentDirectoryLogBytes)
 		metric("authority_head_bytes", int64(len(raw)), 32768)
 		metric("legacy_catalog_entries", int64(len(catalog)), metadataArchiveLimit)
 		metric("witness_file_bytes", wi.Size(), schemaFenceWitnessLimit)

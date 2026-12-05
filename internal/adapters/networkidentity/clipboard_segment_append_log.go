@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 )
@@ -271,7 +270,7 @@ func (p *segmentAuthorityPair) load(ctx context.Context, w *witnessOwner, h segm
 	if e := p.budget(h); e != nil {
 		return nil, e
 	}
-	idx, _, e := p.loadGeneration(ctx, w, h.ChainDigest, strings.Repeat("0", 64), durable, p.remainingPins(p))
+	idx, _, e := p.loadGeneration(ctx, w, h.ChainDigest, h.basePrevious(), durable, p.remainingPins(p))
 	if e != nil {
 		return nil, e
 	}

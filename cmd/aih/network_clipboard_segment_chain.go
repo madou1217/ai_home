@@ -53,6 +53,10 @@ func runHistorySegmentAuthority(ctx context.Context, args []string, r commandRun
 		if len(args) != 2 || !wire.ValidBackupDigest(args[1]) {
 			return errInvalidCommand
 		}
+	} else if args[0] == "history-segment-authority-repack" {
+		if len(args) != 5 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) || !filepath.IsAbs(args[4]) {
+			return errInvalidCommand
+		}
 	} else if args[0] == "history-segment-authority-bind" {
 		if len(args) != 6 || !wire.ValidBackupDigest(args[1]) || !wire.ValidBackupDigest(args[2]) || !filepath.IsAbs(args[3]) || !filepath.IsAbs(args[4]) || !filepath.IsAbs(args[5]) {
 			return errInvalidCommand
@@ -79,6 +83,10 @@ func runHistorySegmentAuthority(ctx context.Context, args []string, r commandRun
 	var result any
 	if args[0] == "history-segment-authority-append" {
 		result, e = ni.AppendSegmentAuthority(ctx, root, required, args[1])
+	} else if args[0] == "history-segment-authority-repack" {
+		result, e = ni.ApplySegmentRepack(ctx, root, required, args[1], args[2], args[3], args[4])
+	} else if args[0] == "history-segment-authority-repack-recover" {
+		result, e = ni.RecoverSegmentRepack(ctx, root, required, revision)
 	} else if args[0] == "history-segment-authority-bind" {
 		result, e = ni.ApplySegmentAuthority(ctx, root, required, args[1], args[2], args[3], args[4], args[5])
 	} else {

@@ -11,7 +11,7 @@
 | 构建工具 | Mac Go 1.27.4；AWS Go 1.27.3 |
 | 测试代码树 | `a7751a2f5888c2a61b5ad9a1d0250a880afae491` |
 
-当前 main 为 `bcf6ff6b8d8bae64bd7f1d70acd1019c4baebbf4`，比测试代码树前进 2 个提交；GitHub compare 显示差异仅涉及 Clipboard E2EE（R15/C08）及对应文档，没有 RemoteFS / Workspace Connector 代码变更。
+当前 main 为 `b86327e292a9488e2fd46f92445aea8068a8ef80`，比测试代码树前进 3 个提交；GitHub compare 显示差异仅涉及 Clipboard E2EE（R15/C08）及对应文档，没有 RemoteFS / Workspace Connector 代码变更。
 
 Server 与 CLI 在 Mac 上交叉构建为 Linux ARM64，传输后 SHA-256 一致：
 

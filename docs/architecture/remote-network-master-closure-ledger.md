@@ -179,6 +179,8 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - R15/C08：v10离线维护逐代认证磁盘归并已验，三平台180项各，Mac CLI141项（14项归并故障），新版114691行/18,652,013字节和32代复跑、独立审查PASS。见[指南42](../remote/clipboard-e2ee-guide.md)。累计map已消除；单代map、有限长期目录及生产仍未闭环。其余R状态不变。
 
 
+- R15/C08：正式双副本目录换代及专用恢复已验；32→1、旧路径撤出后真实启动、第33次追加、重复换代、精确前后像；最终Mac/AWS各147、Windows短专项111（最终32代复跑SSH255不计完整，修正前147完整），Mac114691行/18,652,013字节6→2实际换代58项，Mac CLI去重134，独立源码/证据复审PASS。见[指南44](../remote/clipboard-e2ee-guide.md)。累计容量边界及单代内存仍存在，生产未变更；其余R状态不变。
+
 ## 2026-12-05 Mac ↔ AWS Native Workspace 真实数据面 E2E
 
 - **R03 / R04 / R05 / R17：** Mac mini M4（macOS 27.2.1）作为 APFS 权威端，AWS Ubuntu 26.04.1 ARM64 运行隔离测试 Server 与 Linux FUSE。Mac Native Workspace Connector 经 SSH 转发连接；AWS FUSE 实际挂载 `fuse.aih-remotefs`，不是 Mirror。远程命令保持关闭。
@@ -187,5 +189,5 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - **关键恢复证据：** 真实停止并重启隔离 AWS Server/Hub 进程；Connector 自动重连，Workspace/Connector 身份保持、Session 更新；原 FUSE mount 进程仍运行。Server 停止前打开的同一个 FD，在 Server 重启后继续追加、fsync、seek/read；Mac APFS 独立 SHA-256 一致。重启后新打开文件读写也通过。
 - 生产服务保持 active，生产 `AIH_ENABLE_NATIVE_WORKSPACE` 为 unset；未修改 AppArmor、安全组、防火墙或生产数据库。AppArmor 默认策略不允许在 `/var/tmp` 挂载，本次使用 `/tmp`，未放宽策略。
 - **Windows 补充证据：** PR #45（`ec887f4`）原生 Windows runner 的 `Test RemoteFS and workspace connector (Windows)` 已通过；这只是 GitHub Windows runner 的包级验证，不代表用户 Windows 主机已完成 E2E。当前 Windows authority 明确拒绝 NTFS reparse points，`MountReadlink` / `MutationSymlink` 不支持，symlink/junction 语义仍是 R04/R08 缺口。
-- **边界：** 代码测试树为 `a7751a2`；当前 main `bcf6ff6` 仅领先两项 R15/Clipboard 相关提交，无 RemoteFS/Connector 代码差异。测试经 SSH 转发，非 AIH 原生 P2P；未调用 AGY 真模型推理。Windows/WSL/Ubuntu Desktop、生产可写挂载、symlink/ACL/原子替换全矩阵、并发写、掉电和 24/48h soak 仍未验收。R03/R04/R05/R17 继续保持“部分完成”。
+- **边界：** 代码测试树为 `a7751a2`；当前 main `b86327e` 较测试代码树领先 3 个提交，差异仅涉及 R15/Clipboard 相关实现与文档，无 RemoteFS/Connector 代码差异。测试经 SSH 转发，非 AIH 原生 P2P；未调用 AGY 真模型推理。Windows/WSL/Ubuntu Desktop、生产可写挂载、symlink/ACL/原子替换全矩阵、并发写、掉电和 24/48h soak 仍未验收。R03/R04/R05/R17 继续保持“部分完成”。
 - 详细记录：[Mac ↔ AWS Native Workspace E2E 验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。

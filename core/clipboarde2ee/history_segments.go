@@ -62,4 +62,5 @@ type HistorySegmentRepackPack struct {
 	LastRevision  int64                  `json:"lastRevision,string"`
 	Manifest      HistorySegmentManifest `json:"manifest"`
 	RowsDigest    string                 `json:"rowsDigest"`
+	DeltaDigest   string                 `json:"deltaDigest"`
 }

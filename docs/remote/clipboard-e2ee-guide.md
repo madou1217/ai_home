@@ -868,4 +868,27 @@ aih network clipboard-e2ee history-segment-authority-compact-recover RUNNING_REV
 aih network clipboard-e2ee history-segment-authority-repack-preview TRUSTED_CURRENT_SHA256
 ```
 
-逐代双副本认证、全局磁盘对账后，把连续完整代的五类规范原始行按原序规则重组为更少的候选包，逐包解析和计算分段摘要；每包仍受16 MiB/65536行/16384每类主体预算，整代不拆分（确认父项留在同包）。输出包含旧权威绑定、原始行摘要、每包完整分段manifest、合计计数及确定性批准摘要。Mac/AWS隔离真实32代→1包，源库、见证和原分段不变。需要临时私有磁盘及最多两组有界原始行内存，非全链map。预览不发布候选、不改变绑定、不授权删除旧代或启动，admissionAuthorized始终false；正式换代及专用恢复事务另行实现。
+逐代双副本认证、全局磁盘对账后，把连续完整代的五类规范原始行按原序规则重组为更少的候选包，逐包解析和计算分段摘要；每包仍受16 MiB/65536行/16384每类主体预算，整代不拆分（确认父项留在同包）。输出包含旧权威绑定、原始行摘要、每包完整分段manifest、合计计数及确定性批准摘要。Mac/AWS隔离真实32代→1包，源库、见证和原分段不变。需要临时私有磁盘及最多两组有界原始行内存，非全链map。预览不发布候选、不改变绑定、不授权删除旧代或启动，admissionAuthorized始终false；正式换代及专用恢复见第44节；批准摘要须由当前版本重新生成。
+
+### 44. 正式长期目录换代（v10，离线）
+
+当 capacity 接近32代上限，停止 owner，准备两个互相独立、与旧两份目录及安装/见证目录均不重叠的私有新目录。用可信当前 checkpoint 重新预览；仅在 `reducesGenerations=true` 时采用返回的 `digest` 批准：
+
+```sh
+aih network clipboard-e2ee history-segment-authority-repack-preview TRUSTED_CURRENT_SHA256
+aih network clipboard-e2ee history-segment-authority-repack TRUSTED_CURRENT_SHA256 APPROVED_PLAN_SHA256 /absolute/private/new-primary /absolute/private/new-replica
+```
+
+旧双副本 → 无损分包与双副本校验 → 独立见证 running → 精确绑定切换 → clean → 新目录启动。
+
+成功后把运行配置的 `AIH_NETWORK_RECEIPT_INDEX_DIR` 改为新主目录，`AIH_NETWORK_RECEIPT_INDEX_REVISION` 改为返回的 `receiptIndexBinding.revision`；保持独立见证配置不变。启动并检查 capacity、精确历史查询和追加。旧程序和旧配置均不得启动。旧两份目录不自动删除；只有 clean 且新两份完整、实际启动验收通过后，才可由管理员退役旧目录。不要把预览包或旧目录当成当前权威。
+
+若见证为 running，保留新旧全部四份目录，按记录中的运行 revision 使用专用恢复：
+
+```sh
+aih network clipboard-e2ee history-segment-authority-repack-recover RUNNING_REVISION
+```
+
+仅接受精确前像（原权威）或后像（新权威），先认证两套完整历史并重建批准计划。普通追加/缩容/运行恢复不能替代。提交错误或取消先核对见证，不盲目重试；并发 SQLite 写锁立即拒绝。已提交但清理错误不等于未提交。
+
+实测32代→1代后第33次增量可追加；18,652,013字节/114691行由6代→2包后仍能真实启动、查询和分页。重复换代已验。每个活跃目录仍≤32代/64 MiB/262144行、每类主体≤65536；单包≤16 MiB/65536行/每类主体16384，整代不拆。无可合并空间则拒绝，非无限增长。换代同时保留新旧四份固定成员（每份最多80句柄）、私有分包spool、预测镜像和磁盘索引，须预留磁盘空间。单代原始行仍有界内存；未部署生产。

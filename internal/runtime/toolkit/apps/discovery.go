@@ -396,6 +396,9 @@ func findLegacyDesktopClientRecord(ctx context.Context, provider string, opts Op
 			for _, line := range strings.Split(res.Stdout, "\n") {
 				cand := strings.TrimSpace(line)
 				if cand != "" && fileExists(cand) {
+					if p == platformWindows && norm == "codex" && !validWindowsCodexDesktopEntry(cand) {
+						continue
+					}
 					return &DesktopRecord{
 						Provider:       norm,
 						ClientName:     nonEmpty(cfg.ClientName, execName),

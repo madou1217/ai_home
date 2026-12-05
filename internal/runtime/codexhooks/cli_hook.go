@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -726,6 +727,57 @@ func (svc *CLIHookService) externalCLIPaths(upstream string) CLIHookPaths {
 	launcher := filepath.Join(codexruntime.Root(svc.hostHomeDir), "bin", name)
 	return CLIHookPaths{TargetBinaryPath: launcher, ResolvedTargetBinaryPath: launcher,
 		UpstreamBinaryPath: upstream, Reason: "managed_external_launcher"}
+}
+
+// RebindExternalLauncher updates an existing AIH-owned launcher even when the
+// optional self-heal service is off. Preserve the installed AIH CLI path and
+// every dispatch rule in that launcher. Package-owned executables stay intact.
+func RebindExternalLauncher(home, aiHome, selected string) error {
+	svc := NewCLIHookService(CLIHookOptions{HostHomeDir: home, AIHomeDir: aiHome})
+	paths := svc.externalCLIPaths(selected)
+	if paths.TargetBinaryPath == "" {
+		return fmt.Errorf("Codex 所选发行入口无法启动")
+	}
+	info, err := os.Lstat(paths.TargetBinaryPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !svc.IsWrapperInstalled(paths.TargetBinaryPath) {
+		return nil
+	}
+	content, err := os.ReadFile(paths.TargetBinaryPath)
+	if err != nil {
+		return err
+	}
+	prefix, replacement := "UPSTREAM=", "UPSTREAM="+ShellQuote(paths.UpstreamBinaryPath)
+	if svc.platform == "windows" {
+		prefix = "set \"" + WrapperUpstreamVar + "="
+		replacement = prefix + CmdSetValue(paths.UpstreamBinaryPath) + "\""
+	}
+	lines := strings.Split(string(content), "\n")
+	for index, line := range lines {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		if strings.HasSuffix(line, "\r") {
+			replacement += "\r"
+		}
+		if replacement != line {
+			lines[index] = replacement
+			if err := atomicWriteFile(paths.TargetBinaryPath, []byte(strings.Join(lines, "\n")), info.Mode().Perm()); err != nil {
+				return err
+			}
+		}
+		state := svc.ReadState()
+		if state.TargetBinaryPath == paths.TargetBinaryPath && state.UpstreamBinaryPath != paths.UpstreamBinaryPath {
+			svc.writeState(state.Enabled, paths, state.Reason)
+		}
+		return nil
+	}
+	return fmt.Errorf("Codex 启动脚本缺少发行入口，无法切换 %s", paths.TargetBinaryPath)
 }
 
 func distributionCLIPath(path string) bool {

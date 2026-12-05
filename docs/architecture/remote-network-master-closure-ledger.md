@@ -159,8 +159,16 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - **R04 / R17：** `internal/adapters/workspaceconnector/connector_hub_crash_test.go` 使用真实 HTTP enrollment handler、Workspace Store、Hub、WebSocket Connector 与独立 helper 进程。Connector 完成 `MutationWrite` + Journal commit 后、response frame 前 `os.Exit(0)`；Hub 观察断连，父进程确认文件已提交，再通过 recoverable enrollment 恢复同一 Workspace。
 - `MutationOutcome` 返回原 committed receipt；同 ID / 同 payload replay 不重写后续 external marker；同 ID / 不同 payload 返回 `version_conflict`。Windows 使用独立 current-user owner + protected DACL 测试目录，不再通过 `!windows` 排除 E2E。
 - Mac mini M4 adapter full Test/Race、目标 E2E Race ×3、runtime Test、Vet PASS；Linux ARM64 / Windows AMD64 test cross-compile PASS。Linux 原生 CI 首轮 PASS。
-- Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。Mac M4 RemoteFS Test、binding Race ×10、Connector Test/Race、Vet 及 Linux/Windows cross-build PASS；Windows 原生重跑待验。
+- Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。PR #42 最终 head 原生 Windows RemoteFS/Connector、Linux build/test/vet、Web Build、Provider Contract 全部 PASS。
 - 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
 
 - R15/C08：紧凑代目录自动跨16→17代格式，Mac/AWS真实32代认证业务各220项、Mac CLI专项155项、旧读者拒绝/前后像恢复、独立复审PASS；Windows首轮SSH中断，精简容量复跑137项通过，真实32代启动及认证重试。合计752项，指南40。既有64MiB/262144行和32代/句柄等预算仍生效，启动/离线流式化、长期目录换代、AWS字节专项及生产未闭环。其余R本任务无状态变化。
+
+## 2026-12-05 独立 Server / Hub 进程退出与 mutation pending-RPC 恢复
+
+- **R04 / R17：** 新增 `internal/adapters/workspaceconnector/connector_server_restart_test.go`。真实 HTTP enrollment handler / Hub 位于独立 Server 子进程；Connector 在真实 `MutationWrite` 与 Journal commit 完成、WebSocket response frame 尚未发送时被测试屏障暂停。父进程确认文件已写入后，强制终止仍持有 pending RPC 的 Server/Hub 子进程，再释放 Connector 退出。
+- 新 Server 进程复用原 SQLite `appstate` 数据库并创建新的 Hub/HTTP handler；Connector 使用原 recovery secret 重新 enrollment。Workspace ID / Connector ID 保持不变，`MutationOutcome` 返回原 committed receipt；同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
+- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。该新测试的 GitHub 原生 Windows/Linux CI 待本 PR 验证。
+- 这是独立进程 + loopback HTTP/WebSocket/Hub + SQLite Store 的 crash/restart 集成测试，不是 AWS↔Mac WAN，不代表生产 AWS Server/FUSE 服务部署重启、掉电、SQLite commit 中途 SIGKILL 或 soak。R04 / R17 仍保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

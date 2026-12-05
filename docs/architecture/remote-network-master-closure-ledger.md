@@ -188,6 +188,6 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - Watch 实际返回 Mac create 与 AWS FUSE create/write 事件，`darwin-fsnotify-v1` sequence 56–58，`reset=false`。
 - **关键恢复证据：** 真实停止并重启隔离 AWS Server/Hub 进程；Connector 自动重连，Workspace/Connector 身份保持、Session 更新；原 FUSE mount 进程仍运行。Server 停止前打开的同一个 FD，在 Server 重启后继续追加、fsync、seek/read；Mac APFS 独立 SHA-256 一致。重启后新打开文件读写也通过。
 - 生产服务保持 active，生产 `AIH_ENABLE_NATIVE_WORKSPACE` 为 unset；未修改 AppArmor、安全组、防火墙或生产数据库。AppArmor 默认策略不允许在 `/var/tmp` 挂载，本次使用 `/tmp`，未放宽策略。
-- **Windows 补充证据：** PR #45（`ec887f4`）原生 Windows runner 的 `Test RemoteFS and workspace connector (Windows)` 已通过；这只是 GitHub Windows runner 的包级验证，不代表用户 Windows 主机已完成 E2E。当前 Windows authority 明确拒绝 NTFS reparse points、`MountReadlink` / `MutationSymlink`，并拒绝 link count>1 的多硬链接文件；symlink/junction/hardlink 语义仍是 R04/R08 缺口。
+- **Windows 补充证据：** PR #45（`ec887f4`）原生 Windows runner 的 `Test RemoteFS and workspace connector (Windows)` 已通过；12-05 又从 main `b86327e` 在 AWS ARM64 成功交叉构建 Windows AMD64 CLI/Server（PE32+）。这两项都不代表用户 Windows 主机已完成 E2E。当前 Windows authority 明确拒绝 NTFS reparse points、`MountReadlink` / `MutationSymlink`，并拒绝 link count>1 的多硬链接文件；symlink/junction/hardlink 语义仍是 R04/R08 缺口。
 - **边界：** 代码测试树为 `a7751a2`；当前 main `b86327e` 较测试代码树领先 3 个提交，差异仅涉及 R15/Clipboard 相关实现与文档，无 RemoteFS/Connector 代码差异。测试经 SSH 转发，非 AIH 原生 P2P；未调用 AGY 真模型推理。Windows/WSL/Ubuntu Desktop、生产可写挂载、symlink/ACL/原子替换全矩阵、并发写、掉电和 24/48h soak 仍未验收。R03/R04/R05/R17 继续保持“部分完成”。
 - 详细记录：[Mac ↔ AWS Native Workspace E2E 验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。

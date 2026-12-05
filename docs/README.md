@@ -15,6 +15,10 @@
 - [图片粘贴使用指南（含图解）](./attachments/README.md)
 - [附件运行时、开发流程与验收](./architecture/attachment-runtime.md)
 
+## CLI 与原生执行验收
+
+- [Native Agent / Codex CLI 闭环回归](./testing/native-agent-closure.md)
+
 ## 技术设计与验收
 
 - [Remote Execution Target](./superpowers/specs/2026-11-22-remote-execution-target-design.md)

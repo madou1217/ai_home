@@ -93,7 +93,7 @@ Mac mini M4：workspaceconnector adapter 全包 Test、Race PASS；目标 E2E Ra
 
 新 Server 进程使用同一 SQLite `appstate` 数据库、创建新的 Hub 和 HTTP handler。Connector 使用原 recovery secret 重新 enrollment；测试确认 Workspace ID / Connector ID 不变，`MutationOutcome` 返回原 committed receipt，同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
 
-Mac mini M4：目标 E2E Race ×5 PASS；workspaceconnector adapter 全包 Test/Race PASS；workspaceconnector runtime Test、`go vet` PASS；Windows AMD64 / Linux ARM64 test binary cross-build PASS。该测试在本 PR 的 GitHub 原生 Windows/Linux CI 仍待验证。
+Mac mini M4：目标 E2E Race ×5 PASS；workspaceconnector adapter 全包 Test/Race PASS；workspaceconnector runtime Test、`go vet` PASS；Windows AMD64 / Linux ARM64 test binary cross-build PASS。PR #45（`ec887f4`）已于 12-05 合并；原生 Windows/Linux package tests 与 Linux race、build/vet 均 PASS。
 
 **边界：** 这是独立进程、真实 HTTP/WebSocket/Hub、SQLite Store 的 loopback crash/restart 集成测试；不是 AWS↔Mac WAN 故障注入，也不代表生产 AWS Server/FUSE 部署重启、整机掉电、SQLite commit 中途 SIGKILL 或 24/48 小时 soak。R04 / R17 仍为“部分完成”。
 
@@ -103,7 +103,7 @@ PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows
 
 修复仅允许经过当前用户私有 ACL 与目录身份验证、且内容为空的预创建 retained 目录参与首次绑定；已有 `operations.sqlite3` / WAL / SHM、非空 retained 目录或不安全目录仍必须走离线检查与显式 adoption，不能自动接管。
 
-新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。Windows 原生 CI 需要在修复后的 PR head 重新执行。
+新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。PR #42 最终 head 的原生 Windows RemoteFS/Connector 与 Linux build/test/vet 均 PASS。
 
 ## 边界
 

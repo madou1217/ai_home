@@ -169,7 +169,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - **R04 / R17：** 新增 `internal/adapters/workspaceconnector/connector_server_restart_test.go`。真实 HTTP enrollment handler / Hub 位于独立 Server 子进程；Connector 在真实 `MutationWrite` 与 Journal commit 完成、WebSocket response frame 尚未发送时被测试屏障暂停。父进程确认文件已写入后，强制终止仍持有 pending RPC 的 Server/Hub 子进程，再释放 Connector 退出。
 - 新 Server 进程复用原 SQLite `appstate` 数据库并创建新的 Hub/HTTP handler；Connector 使用原 recovery secret 重新 enrollment。Workspace ID / Connector ID 保持不变，`MutationOutcome` 返回原 committed receipt；同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
-- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。该新测试的 GitHub 原生 Windows/Linux CI 待本 PR 验证。
+- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。PR #45（`ec887f4`）已于 12-05 合并；该测试的原生 Windows RemoteFS/Connector/runtime、原生 Linux RemoteFS/Connector/runtime、Linux race、Linux build/vet 全部 PASS。
 - 这是独立进程 + loopback HTTP/WebSocket/Hub + SQLite Store 的 crash/restart 集成测试，不是 AWS↔Mac WAN，不代表生产 AWS Server/FUSE 服务部署重启、掉电、SQLite commit 中途 SIGKILL 或 soak。R04 / R17 仍保持“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
 

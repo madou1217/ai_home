@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sessionownership"
 	"github.com/madou1217/ai_home/internal/runtime/sessionproject"
@@ -155,6 +154,7 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 	aiHomeDir, _ := resolveAIHomeDir(runtime)
 	managed := managedNativeIDs(aiHomeDir, *rows)
 	owners := sessionownership.LoadNative(aiHomeDir, "codex")
+	lockRoots := codexHomeRoots(runtime)
 	known := make(map[string]bool)
 	for _, row := range *rows {
 		if row.Provider == "codex" && strings.TrimSpace(row.NativeID) != "" {
@@ -173,11 +173,11 @@ func appendNativeCodexRows(ctx context.Context, runtime commandRuntime, rows *[]
 			// 即使共享 app-server 持锁也不进入 ss。
 			continue
 		}
-		locked := codexThreadLockHeld(hostHome, id)
+		locked := codexThreadLockHeldForRoots(lockRoots, id)
 		if !locked {
 			continue
 		}
-		origin, _ := codexLockOrigin(hostHome, id)
+		origin, _ := codexLockOriginForRoots(lockRoots, id)
 		if origin == "" || origin == persistent.SessionOriginExternalCodex {
 			// 外部 Codex 的 thread 不属于 aih ss；不杀、不投影。
 			continue
@@ -220,25 +220,29 @@ func compactGlobalSessionTitle(value string) string {
 	return compactSessionTitle(value)
 }
 
-func codexThreadLockHeld(hostHome, threadID string) bool {
-	lock := filepath.Join(hostHome, providerroot.ConfigDir("codex"), "thread-writer-locks", threadID+".lock")
-	if _, err := os.Stat(lock); err != nil {
-		return false
+func codexThreadLockHeldForRoots(roots []string, threadID string) bool {
+	for _, lockPath := range codexThreadLockPathsForRoots(roots, threadID) {
+		if _, err := os.Stat(lockPath); err != nil {
+			continue
+		}
+		if len(lockHolderPIDs(lockPath)) > 0 {
+			return true
+		}
 	}
-	return len(lockHolderPIDs(lock)) > 0
+	return false
 }
 
-// codexLockOrigin 判断 thread 写锁的持有者是否由 AIH 启动。
+// codexLockOriginForRoots 判断 thread 写锁的持有者是否由 AIH 启动。
 // 只有 AIH 管理的持有者才允许进入 ss；外部 Codex 的锁和会话都不属于 AIH。
-func codexLockOrigin(hostHome, threadID string) (string, []int) {
-	lock := filepath.Join(hostHome, providerroot.ConfigDir("codex"), "thread-writer-locks", threadID+".lock")
-	holders := lockHolderPIDs(lock)
-	if len(holders) == 0 {
-		return "", nil
-	}
-	live := make([]int, 0, len(holders))
-	for _, pid := range holders {
-		if processExists(pid) {
+func codexLockOriginForRoots(roots []string, threadID string) (string, []int) {
+	live := make([]int, 0, 4)
+	seen := make(map[int]bool, 4)
+	for _, lockPath := range codexThreadLockPathsForRoots(roots, threadID) {
+		for _, pid := range lockHolderPIDs(lockPath) {
+			if !processExists(pid) || seen[pid] {
+				continue
+			}
+			seen[pid] = true
 			live = append(live, pid)
 		}
 	}

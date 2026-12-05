@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 // Codex 的 tmux 行必须绑定「这个 pane 当前真正打开的 thread」，不能靠
@@ -130,17 +128,14 @@ func codexThreadForPane(panePID int, states []nativeStateSession, cwd string) st
 // aih __tmux-pane 进程，返回 tmux socket/session。注册表可能因为历史
 // 绑定错误指向别的 thread，这条路径不依赖注册表。
 func tmuxPaneLocationForCodexThread(threadID string, runtime commandRuntime) (string, string, bool) {
-	home, err := resolveCodexHostHome(runtime)
-	if err != nil || strings.TrimSpace(home) == "" {
-		return "", "", false
-	}
-	lockPath := filepath.Join(home, providerroot.ConfigDir("codex"), "thread-writer-locks", threadID+".lock")
-	for _, pid := range lockHolderPIDs(lockPath) {
-		if !processExists(pid) {
-			continue
-		}
-		if socket, name, ok := tmuxPaneLocationForProcess(pid); ok {
-			return socket, name, true
+	for _, lockPath := range codexThreadLockPaths(runtime, threadID) {
+		for _, pid := range lockHolderPIDs(lockPath) {
+			if !processExists(pid) {
+				continue
+			}
+			if socket, name, ok := tmuxPaneLocationForProcess(pid); ok {
+				return socket, name, true
+			}
 		}
 	}
 	return "", "", false

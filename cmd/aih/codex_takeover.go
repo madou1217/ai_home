@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 )
 
 // runCodexTakeover 处理 `aih codex takeover <thread-id> [--force]`。
@@ -25,16 +23,31 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 	if err != nil {
 		return err
 	}
-	home, err := resolveCodexHostHome(runtime)
-	if err != nil || strings.TrimSpace(home) == "" {
+	paths := codexThreadLockPaths(runtime, threadID)
+	if len(paths) == 0 {
 		return errors.New("codex_takeover_home_unavailable")
 	}
-	lockPath := filepath.Join(home, providerroot.ConfigDir("codex"), "thread-writer-locks", threadID+".lock")
-	if _, statErr := os.Stat(lockPath); statErr != nil {
+	lockPaths := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if _, statErr := os.Stat(path); statErr == nil {
+			lockPaths = append(lockPaths, path)
+		}
+	}
+	if len(lockPaths) == 0 {
 		_, _ = fmt.Fprintf(runtime.stdout, "thread %s 没有锁文件：会话空闲，可直接 resume\n", threadID)
 		return nil
 	}
-	holders := lockHolderPIDs(lockPath)
+	holders := make([]int, 0, 4)
+	seenHolders := make(map[int]bool, 4)
+	for _, lockPath := range lockPaths {
+		for _, pid := range lockHolderPIDs(lockPath) {
+			if seenHolders[pid] {
+				continue
+			}
+			seenHolders[pid] = true
+			holders = append(holders, pid)
+		}
+	}
 	if len(holders) == 0 {
 		_, _ = fmt.Fprintf(runtime.stdout, "thread %s 的锁文件存在但无人持有（陈旧文件，不影响接管）\n", threadID)
 		return nil
@@ -73,16 +86,18 @@ func runCodexTakeover(arguments []string, runtime commandRuntime) error {
 			_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
 		}
 	}
-	if waitLockReleased(lockPath, 10*time.Second) {
+	if waitCodexLocksReleased(lockPaths, 10*time.Second) {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已释放 thread %s 的写锁\n", threadID)
 		return nil
 	}
-	for _, pid := range lockHolderPIDs(lockPath) {
-		if !signalProcessGroup(pid, "KILL") {
-			_ = exec.Command("kill", "-KILL", strconv.Itoa(pid)).Run()
+	for _, lockPath := range lockPaths {
+		for _, pid := range lockHolderPIDs(lockPath) {
+			if !signalProcessGroup(pid, "KILL") {
+				_ = exec.Command("kill", "-KILL", strconv.Itoa(pid)).Run()
+			}
 		}
 	}
-	if waitLockReleased(lockPath, 5*time.Second) {
+	if waitCodexLocksReleased(lockPaths, 5*time.Second) {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 已强制释放 thread %s 的写锁\n", threadID)
 		return nil
 	}
@@ -192,10 +207,17 @@ func lockHolderPIDs(lockPath string) []int {
 	return pids
 }
 
-func waitLockReleased(lockPath string, timeout time.Duration) bool {
+func waitCodexLocksReleased(lockPaths []string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if len(lockHolderPIDs(lockPath)) == 0 {
+		released := true
+		for _, lockPath := range lockPaths {
+			if len(lockHolderPIDs(lockPath)) > 0 {
+				released = false
+				break
+			}
+		}
+		if released {
 			return true
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -260,26 +282,20 @@ func resolveCodexHostHome(runtime commandRuntime) (string, error) {
 //   - 活持有者属于 aih：拒绝并提示从 aih ss / 原终端处理；
 //   - 活持有者不是 aih：拒绝，绝不抢锁。
 func ensureCodexResumeAvailable(threadID string, runtime commandRuntime) error {
-	home, err := resolveCodexHostHome(runtime)
-	if err != nil || strings.TrimSpace(home) == "" {
+	paths := codexThreadLockPaths(runtime, threadID)
+	if len(paths) == 0 {
 		return errors.New("codex_takeover_home_unavailable")
 	}
-	lockPath := filepath.Join(home, providerroot.ConfigDir("codex"), "thread-writer-locks", threadID+".lock")
-	if _, statErr := os.Stat(lockPath); statErr != nil {
-		return nil
-	}
-	holders := lockHolderPIDs(lockPath)
-	live := make([]int, 0, len(holders))
-	for _, pid := range holders {
-		if processExists(pid) {
-			live = append(live, pid)
-		}
-	}
+	live, stale := scanCodexThreadLocks(paths)
 	if len(live) == 0 {
-		if removeErr := os.Remove(lockPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return fmt.Errorf("thread %s 的陈旧锁无法清理: %w", threadID, removeErr)
+		for _, lockPath := range stale {
+			if removeErr := os.Remove(lockPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return fmt.Errorf("thread %s 的陈旧锁无法清理: %w", threadID, removeErr)
+			}
 		}
-		_, _ = fmt.Fprintf(runtime.stderr, "[aih] 已释放 thread %s 的陈旧锁\n", threadID)
+		if len(stale) > 0 {
+			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 已释放 thread %s 的陈旧锁\n", threadID)
+		}
 		return nil
 	}
 	for _, pid := range live {

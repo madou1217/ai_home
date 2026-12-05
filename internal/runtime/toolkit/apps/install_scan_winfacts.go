@@ -7,8 +7,8 @@ import (
 )
 
 type windowsRegistryFact struct {
-	keyPath, name, owner, directory, icon, version, scope string
-	msi                                                   bool
+	keyPath, name, owner, source, directory, icon, version, scope string
+	msi                                                           bool
 }
 type windowsAppxFact struct{ display, executable, version string }
 

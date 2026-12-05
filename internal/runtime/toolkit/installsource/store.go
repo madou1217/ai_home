@@ -145,6 +145,9 @@ func Read(home, provider, kind string) (*Choice, error) {
 				}
 			}
 		}
+		if choice.Method == "winget" {
+			choice.Path = canonicalWinGetCodexPath(choice.Path, choice.Resolved)
+		}
 		if CodexBackupPath(choice.Path) || CodexBackupPath(choice.Resolved) {
 			choice.Path, choice.Resolved = "", ""
 		}
@@ -152,6 +155,9 @@ func Read(home, provider, kind string) (*Choice, error) {
 		for _, item := range choice.Instances {
 			if item.Method == "aih-npm" {
 				item.Method = "npm"
+			}
+			if item.Method == "winget" {
+				item.Path = canonicalWinGetCodexPath(item.Path, item.Resolved)
 			}
 			if !CodexBackupPath(item.Path) && !CodexBackupPath(item.Resolved) {
 				kept = append(kept, item)

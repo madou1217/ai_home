@@ -267,6 +267,19 @@ func (s *appInstallScan) addPathCandidate(path string, vendorRoots []string) {
 			return
 		}
 		if s.platform == platformWindows {
+			// WinGet's shared CLI alias is backed by the package registration.
+			// Its scan already handled the registered owner and a stale alias
+			// must not reappear as a manual installation.
+			for _, root := range []string{filepath.Join(s.localAppData(), "Microsoft", "WinGet"), filepath.Join(envLookup(s.env, "ProgramFiles"), "WinGet")} {
+				if insideAppRoot(filepath.Join(root, "Packages", "OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe"), path) {
+					return
+				}
+				if equalSourceEntry(path, filepath.Join(root, "Links", "codex.exe"), s.opts) {
+					if _, err := os.Readlink(path); err == nil {
+						return
+					}
+				}
+			}
 			if equalSourceEntry(filepath.Dir(path), filepath.Join(chocolateyRoot(s.env), "bin"), s.opts) {
 				if target, shim := installpath.ChocolateyShimTarget(path); shim {
 					for _, item := range s.items {

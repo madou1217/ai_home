@@ -150,6 +150,10 @@ func (s *appInstallScan) scanWinGet(plan LifecyclePlan) {
 	}
 	base := filepath.Join(s.localAppData(), "Microsoft", "WinGet")
 	system := filepath.Join(envLookup(s.env, "ProgramFiles"), "WinGet")
+	if s.provider == "codex" && s.kind == "cli" && strings.EqualFold(id, "OpenAI.Codex") {
+		s.scanWinGetCodex(id)
+		return
+	}
 	for _, source := range []struct{ dir, scope string }{{base, "user"}, {system, "machine"}} {
 		dir := source.dir
 		packages, _ := filepath.Glob(filepath.Join(dir, "Packages", id+"_*"))

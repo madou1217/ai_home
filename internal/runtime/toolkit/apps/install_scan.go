@@ -48,6 +48,7 @@ func ScanAppInstallations(ctx context.Context, provider, kind string, opts Optio
 	s.winFacts = opts.winInstallFacts
 	if s.winFacts == nil {
 		s.winFacts = &windowsInstallFacts{}
+		s.opts.winInstallFacts = s.winFacts
 	}
 	if kind == "ide" {
 		s.kind = "desktop"
@@ -125,6 +126,9 @@ func (s *appInstallScan) add(method, location, version string) *AppInstallation 
 		}
 	}
 	if !isBundle && !isExecutableFile(s.platform, location) {
+		return nil
+	}
+	if s.provider == "codex" && s.kind == "desktop" && s.platform == platformWindows && !validWindowsCodexDesktopEntry(location) {
 		return nil
 	}
 	if s.provider == "codex" && s.kind == "cli" {

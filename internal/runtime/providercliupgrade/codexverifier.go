@@ -73,8 +73,9 @@ func VerifyCodexAppServerBoot(ctx context.Context, opts CodexVerifyOptions) Veri
 	args := []string{
 		"app-server",
 		"-c", "model_provider=aih_server",
-		"-c", "model_providers.aih_server.base_url=http://127.0.0.1:1/v1",
-		"-c", "model_providers.aih_server.wire_api=responses",
+		"-c", "model_providers.aih_server.name=" + strconv.Quote(aihCodexProviderName),
+		"-c", "model_providers.aih_server.base_url=" + aihCodexSandboxBaseURL,
+		"-c", "model_providers.aih_server.wire_api=" + aihCodexProviderWireAPI,
 		"--listen", "ws://127.0.0.1:" + strconv.Itoa(port),
 	}
 

@@ -128,3 +128,30 @@ after-server-restart
 - 经用户授权重新启动转发器后，AWS 原测试 Server PID `2519583` 保持运行，原 Workspace `wc-499a56d6168687e6bc`、Connector `cn-714b42f152e2f036c5` 恢复 online，Session 更新为 `ss-de64734f559f7588bf58220b58b835d7`。
 - 原 `/tmp/aih-closure-20261205/mount3` 仍是 `fuse.aih-remotefs`、`rw`，未重新挂载；`stat` 成功，原 durable.bin 大小 11308 bytes、mode 0640，SHA-256 `8e103270fc6ba1da15203f7713b9e156683da788dc34729bdb0f0b8c3eaf1ba8` 与第 3.3 节一致。
 - 已通过 `rmdir` 安全清理上轮遗留的空并发测试目录。六写者、1200 条追加记录的实际测试尚未执行，Windows 主机及 WSL2 E2E 仍未执行；不升级 R04/R08/R17 的完成状态。保留当前有效转发器及测试挂载，避免清理误断活跃测试链路。
+
+## 7. 2026-12-06 六写者并发实测与 Windows 主机预检（KST）
+
+测试仍使用 `a7751a2` 的隔离 AWS Linux FUSE / Mac APFS 数据面，经 SSH 转发，未变更生产服务或写入门禁。
+
+| 实测项目 | 结果 | 证据 |
+|---|---|---|
+| 6 个独立线程，同时 `O_APPEND` 打开同一文件，每线程 200 条 | FAIL（目标未达） | 进程 76039，运行 85.53s，`os.open` 返回 EAGAIN；Mac 权威端最终仅 worker 00 的 200/1200 条，200 条无重复 |
+| 6 个独立线程，各自文件，分批追加 200 条、文件 fsync、rename、chmod、精确内容回读 | PASS | 进程 81569，6/6，1200/1200 条，目录 fsync PASS，工作负载 66.527s |
+| Mac APFS 独立核验六个文件 | PASS | 进程 82361，1200/1200 条唯一记录，6/6 SHA-256 与 AWS FUSE 输出一致 |
+| 用户 Windows 真机 SSH / 基础环境检查 | PASS（仅预检） | 已授权进程 75972，exit 0；Windows 11 x64 build 26300、C 盘剩余 51,150,102,528 bytes、WinFsp.Launcher/sshd Running、WSL2 默认、Debian 可见 |
+| Windows NTFS Connector / FUSE 双向数据面 | 尚未验收 | 下一步传输已交叉构建的 CLI，独立临时目录；本次未执行二进制传输、启动 Connector 或 WSL guest |
+
+失败文件 Mac APFS SHA-256: `ffb173b6d0be89c632d23e79b55629ff7f12c6610a96285795eaef2276582492`。成功的六个独立文件 SHA-256（AWS 与 Mac 一致，按 0..5）：
+
+```text
+c546b643169e26848caf260ad296208d03b7dacfd1d9ab496eeaac45bb9c11d7
+c5f50a9c07a7eadc5fef112e19efc7458afb796ffbc6a120be3d01a1e2bb80dc
+dedde8f27c4a14b964f6abe7e8da7d144a402fdf74eff480a03f1b0b71abed4e
+a2f3cb1b45fb40c4e65deca0ed65bb47713e72c95fd3d66f942f2f5919c12cc4
+2c70d1247a9a1292303686d3a900032405c284eee1daf086e932ad2cd021485d
+049424f30b8f14e551af412a364d394d17e0fe2b286a1a9a8f42755b8a9955f9
+```
+
+**源码核对（main `7714f2d`）：** `remotefsmount/mount_linux.go` 将 `CodeVersionConflict` 映射为 EAGAIN；`write_linux.go` 的 openWriter 在 lookup 后携带具体版本执行 openWrite；`remotefs/write_handle_unix.go` 的 OpenWritable/checkWriter 严格校验版本，WriteHandle 依据该 descriptor 的 expected version 记录 journal 并验证实际 append offset 与最终大小。因此当前行为符合既有文档对独立过期写句柄的限制，不代表透明多写者 POSIX 追加已实现。此次没有记录失败 RPC 的原始 protocol code，不能断言具体冲突发生于哪个服务端检查。不能取消版本保护、盲目重放或把独立文件测试当作共享文件测试。后续需要同一 authority 下可证明的协作写者顺序、journal/Outcome 与重连一致性，以及任意外部写入的 fail-closed 边界和真实复验。
+
+R04/R08/R17 保持部分完成；R16 尚未完成同条件性能对照。保留两个小型隔离数据目录及有效测试链路供复验，未改动其他 agent worktree；没有新增或修改生产代码。

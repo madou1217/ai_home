@@ -73,7 +73,9 @@ func equalSourceEntry(a, b string, opts Options) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-func chosenAppPath(provider, kind string, opts Options) (string, bool) {
+// SelectedAppPath reports the Toolkit binding. A missing selected binary has
+// an empty path and remains selected, so callers must not fall back to PATH.
+func SelectedAppPath(provider, kind string, opts Options) (string, bool) {
 	if opts.InstallMethod != "" {
 		return installedSourcePath(provider, kind, opts.InstallMethod, opts), true
 	}

@@ -418,7 +418,7 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 	}
 	plan.AIHomeDir = handler.aiHomeDir
 	plan.HostHomeDir = handler.hostHomeDir
-	plan.Executable = handler.resolveExecutable(definition, plan)
+	plan.Executable = handler.resolveExecutable(request.Context(), definition, plan)
 
 	account, err := handler.accounts.GetByRef(request.Context(), accountRef)
 	if err != nil {
@@ -466,6 +466,9 @@ func (handler *Handler) ServeHTTP(responseWriter http.ResponseWriter, request *h
 	if !result.OK {
 		writeLaunchFailure(responseWriter, plan, result)
 		return
+	}
+	if plan.Kind == kindCLI && result.Executable != "" {
+		plan.Executable = result.Executable
 	}
 	handler.recordProviderLaunch(plan, result)
 
@@ -527,16 +530,16 @@ func (handler *Handler) recordProviderLaunch(plan Request, result Result) {
 }
 
 func writeLaunchFailure(responseWriter http.ResponseWriter, plan Request, result Result) {
-	// 缺安装是「可修复的前置条件」，Node 用 428 让前端弹安装确认；
-	// transport=webui 时不需要本机二进制，不走这条分支。
-	if plan.Action == actionOpen && plan.Transport != transportWebUI &&
-		(result.Error == "desktop_not_installed" || result.Error == "cli_not_installed") {
+	// The launcher can require an installed binary for either terminal transport.
+	if plan.Action == actionOpen && (result.Error == "desktop_not_installed" || result.Error == "cli_not_installed") {
 		if result.InstallRequired && result.InstallTarget != nil {
 			writeInstallRequiredFromResult(responseWriter, plan, result)
 			return
 		}
-		writeInstallRequired(responseWriter, plan)
-		return
+		if plan.Transport != transportWebUI {
+			writeInstallRequired(responseWriter, plan)
+			return
+		}
 	}
 	message := strings.TrimSpace(result.Message)
 	if message == "" {

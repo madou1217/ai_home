@@ -40,6 +40,10 @@ func (child *connectorHubChild) output() string {
 }
 
 func startConnectorHubChild(t *testing.T, endpoint, root, state, token, enrollment string, resume, crash bool) *connectorHubChild {
+	return startConnectorHubChildWithBarrier(t, endpoint, root, state, token, enrollment, resume, crash, "", "")
+}
+
+func startConnectorHubChildWithBarrier(t *testing.T, endpoint, root, state, token, enrollment string, resume, crash bool, readyFile, releaseFile string) *connectorHubChild {
 	t.Helper()
 	child := &connectorHubChild{}
 	child.cmd = exec.Command(os.Args[0], "-test.run=^TestConnectorHubCrashResponseLossHelper$")
@@ -59,6 +63,12 @@ func startConnectorHubChild(t *testing.T, endpoint, root, state, token, enrollme
 		"AIH_CONNECTOR_HUB_CRASH_AFTER_MUTATION="+boolString(crash),
 		"AIH_CONNECTOR_HUB_EXPECT_DISCONNECT="+boolString(!crash),
 	)
+	if readyFile != "" && releaseFile != "" {
+		child.cmd.Env = append(child.cmd.Env,
+			"AIH_CONNECTOR_HUB_CRASH_READY_FILE="+readyFile,
+			"AIH_CONNECTOR_HUB_CRASH_RELEASE_FILE="+releaseFile,
+		)
+	}
 	if err := child.cmd.Start(); err != nil {
 		t.Fatalf("start connector helper: %v", err)
 	}
@@ -149,6 +159,23 @@ func TestConnectorHubCrashResponseLossHelper(t *testing.T) {
 			if request.Operation == p.OperationMountMutate && response.Type == p.MessageResponse {
 				// The authority and Journal have committed, but no response frame
 				// has been sent to the Hub. This is the lost-RPC-response window.
+				readyFile := os.Getenv("AIH_CONNECTOR_HUB_CRASH_READY_FILE")
+				releaseFile := os.Getenv("AIH_CONNECTOR_HUB_CRASH_RELEASE_FILE")
+				if readyFile != "" && releaseFile != "" {
+					if err := os.WriteFile(readyFile, []byte("committed-response-pending"), 0600); err != nil {
+						os.Exit(2)
+					}
+					deadline := time.Now().Add(20 * time.Second)
+					for {
+						if _, err := os.Stat(releaseFile); err == nil {
+							break
+						}
+						if time.Now().After(deadline) {
+							os.Exit(3)
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
 				os.Exit(0)
 			}
 		}

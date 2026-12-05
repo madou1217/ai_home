@@ -39,3 +39,27 @@ type HistorySegmentGeneration struct {
 	DeltaDigest    string                `json:"deltaDigest"`
 	Digest         string                `json:"digest"`
 }
+
+// HistorySegmentRepackPreview is a deterministic private layout prediction.
+// Its packs are not independently registered archives and cannot authorize
+// startup, deletion, or replacement of the current witnessed authority.
+type HistorySegmentRepackPreview struct {
+	Format              string                     `json:"format"`
+	CheckpointDigest    string                     `json:"checkpointDigest"`
+	PreviousRevision    int64                      `json:"previousRevision,string"`
+	PreviousDigest      string                     `json:"previousDigest"`
+	PreviousGenerations int                        `json:"previousGenerations"`
+	PreviousMembers     [2]int64                   `json:"previousMembers"`
+	Counts              [5]int64                   `json:"counts"`
+	Packs               []HistorySegmentRepackPack `json:"packs"`
+	Digest              string                     `json:"digest"`
+	ReducesGenerations  bool                       `json:"reducesGenerations"`
+	AdmissionAuthorized bool                       `json:"admissionAuthorized"`
+}
+
+type HistorySegmentRepackPack struct {
+	FirstRevision int64                  `json:"firstRevision,string"`
+	LastRevision  int64                  `json:"lastRevision,string"`
+	Manifest      HistorySegmentManifest `json:"manifest"`
+	RowsDigest    string                 `json:"rowsDigest"`
+}

@@ -325,6 +325,10 @@ func (p *segmentAuthorityPair) readPinned(i int) segmentMemberReader {
 	}
 }
 func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwner, expected string, previous string, durable bool, maxPins [2]int) (*receiptIndex, wire.HistorySegmentGeneration, error) {
+	return p.loadGenerationRows(ctx, w, expected, previous, durable, maxPins, nil)
+}
+func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnessOwner, expected, previous string, durable bool, maxPins [2]int, sink func(int, []any, []byte) error) (*receiptIndex, wire.HistorySegmentGeneration, error) {
+
 	r := p.record
 	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry), digest: expected}
 	var first []byte
@@ -333,6 +337,14 @@ func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwn
 		delta := newSegmentChainDelta(nil, [5]int64{}, 0)
 		parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: r, key: archiveLookupKey{kind: 3}, rowSink: delta.row}
 		if i == 0 {
+			if sink != nil {
+				parser.rowSink = func(kind int, v []any, raw []byte) error {
+					if e := delta.row(kind, v, raw); e != nil {
+						return e
+					}
+					return sink(kind, v, raw)
+				}
+			}
 			parser.historySink = idx.history.collect
 			parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
 				k := receiptIndexKey{sender, id}

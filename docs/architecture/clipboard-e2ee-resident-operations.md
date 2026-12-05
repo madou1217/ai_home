@@ -226,3 +226,7 @@ capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验
 #### v10 离线维护逐代认证归并
 
 capacity、append 预测/执行/恢复、compact preview/执行/恢复复用 loadRuntimeRuns；durable=true 使用原同步且固定的两个独立副本成员句柄，逐代校验并在最终见证提交前重复认证。追加预测把已验证 predecessor disk 与 canonical delta run 归并，验证全局成员、序列、主体计数/父项及 predicted image，关闭全部预测索引后才发布候选。恢复先认证全部 pending chain，精确前像时关闭后像索引再加载 prior，保留全链 pins，最终验证 pending chain。capacity 的峰值直接取已认证全局 counts/peaks；不创建累计map。关闭、取消和磁盘错误传播，已提交清理错误保持原明确语义。维护可同时持有输入run和两个输出索引，各≤256MiB，额外私有镜像空间仍按原预算；需要临时写权限，不改变受保护字节。单代map与v9→v10初始绑定不变，容量预算及权威格式不变。
+
+#### 长期目录重组计划
+
+以独立见证 clean checkpoint 和双分段当前 head 为锚，逐代验证全局成员和本地源库，再按原承诺读取每代主副本规范原始行（包括运行索引不保存的字段），贪心合并连续完整代；保持每包原字节、行、主体预算，不拆分确认/父项原子源代。按规范序排序、重新生成候选header、原始行摘要、archive SHA及分段manifest，使用独立磁盘parser再次验证；计划摘要绑定完整旧head、安装binding、checkpoint、所有包。仅私有计算，尚无正式换代授权或旧代清理。

@@ -84,6 +84,7 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-archive-list (independently registered historical copies)
   metadata-archive-verify <absolute-private-directory> <revision>
   history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
+  history-segment-authority-repack-preview <trusted-current-sha256>
   history-segment-authority-capacity <trusted-current-sha256>
   history-segment-authority-compact-preview <trusted-current-sha256>
   history-segment-authority-compact <trusted-current-sha256> <approved-preview-sha256>
@@ -154,7 +155,7 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
-	case "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
+	case "history-segment-authority-repack-preview", "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
 		return runHistorySegmentMaintenance(ctx, args, r)
 	case "history-segment-authority-bind", "history-segment-authority-recover", "history-segment-authority-append":
 		return runHistorySegmentAuthority(ctx, args, r)

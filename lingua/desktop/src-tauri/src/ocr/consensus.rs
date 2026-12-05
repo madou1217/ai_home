@@ -65,3 +65,35 @@ pub(super) fn reconcile(reference: &str, alternatives: &[&str]) -> Option<String
     }
     (!result.trim().is_empty() && result != reference).then_some(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_independent_alternatives_can_correct_reference() {
+        assert_eq!(reconcile("hello world", &["hello, world", "hello, world"]), Some("hello, world".into()));
+    }
+
+    #[test]
+    fn one_supporting_alternative_is_not_enough() {
+        assert_eq!(reconcile("hello world", &["hello, world"]), None);
+    }
+
+    #[test]
+    fn disagreement_keeps_reference_characters() {
+        assert_eq!(reconcile("hello", &["hallo", "hullo"]), None);
+    }
+
+    #[test]
+    fn whitespace_only_changes_do_not_override_reference() {
+        assert_eq!(reconcile("helloworld", &["hello world", "hello world"]), None);
+        assert_eq!(reconcile("helloworld", &["hello world", "hello  world"]), None);
+    }
+
+    #[test]
+    fn huge_alignment_fails_closed() {
+        let input = "x".repeat(2_001);
+        assert_eq!(reconcile(&input, &[&input, &input]), None);
+    }
+}

@@ -1,0 +1,50 @@
+name: Lingua desktop tests
+
+on:
+  pull_request:
+    paths:
+      - 'lingua/src/**'
+      - 'lingua/build.mjs'
+      - 'lingua/desktop/src-tauri/**'
+      - '.github/workflows/lingua-desktop-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'lingua/src/**'
+      - 'lingua/build.mjs'
+      - 'lingua/desktop/src-tauri/**'
+      - '.github/workflows/lingua-desktop-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lingua-desktop-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Lingua native tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux WebKit and GTK build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Build embedded Lingua resources
+        run: node lingua/build.mjs
+      - name: Run native unit tests
+        run: cargo test --locked --manifest-path lingua/desktop/src-tauri/Cargo.toml
+      - name: Build native release executable
+        run: cargo build --release --locked --manifest-path lingua/desktop/src-tauri/Cargo.toml

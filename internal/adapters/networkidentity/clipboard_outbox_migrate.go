@@ -51,29 +51,34 @@ func (h *historyIndex) reconcileExternalOutbox(ctx context.Context, db *sql.DB) 
 	if len(h.outbox) > outboxArchiveTotal {
 		return ErrHistoryIndex
 	}
-	h.outboxByIssuer = make(map[string][]externalOutboxRow)
-	h.outboxSequences = make(map[int64]struct{}, len(h.outbox))
-	var high int64
-	for k, v := range h.outbox {
-		if e := ctx.Err(); e != nil {
-			return e
+	high := h.outboxHigh
+	if h.disk == nil {
+		high = 0
+		h.outboxByIssuer = make(map[string][]externalOutboxRow)
+		h.outboxSequences = make(map[int64]struct{}, len(h.outbox))
+		for k, v := range h.outbox {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			if !network.ValidNodeID(network.NodeID(k[0])) || !wire.ValidMessageID(k[1]) || v.seq <= 0 {
+				return ErrHistoryIndex
+			}
+			if _, hit := h.outboxSequences[v.seq]; hit {
+				return ErrHistoryIndex
+			}
+			h.outboxSequences[v.seq] = struct{}{}
+			h.outboxByIssuer[k[0]] = append(h.outboxByIssuer[k[0]], externalOutboxRow{k[1], v})
+			if len(h.outboxByIssuer[k[0]]) > h.archivePrincipalLimit(outboxArchivePerIssuer) {
+				return ErrHistoryIndex
+			}
+			high = max(high, v.seq)
 		}
-		if !network.ValidNodeID(network.NodeID(k[0])) || !wire.ValidMessageID(k[1]) || v.seq <= 0 {
-			return ErrHistoryIndex
+		h.outboxHigh = high
+		for _, rows := range h.outboxByIssuer {
+			sort.Slice(rows, func(i, j int) bool { return rows[i].value.seq > rows[j].value.seq })
 		}
-		if _, hit := h.outboxSequences[v.seq]; hit {
-			return ErrHistoryIndex
-		}
-		h.outboxSequences[v.seq] = struct{}{}
-		h.outboxByIssuer[k[0]] = append(h.outboxByIssuer[k[0]], externalOutboxRow{k[1], v})
-		if len(h.outboxByIssuer[k[0]]) > h.archivePrincipalLimit(outboxArchivePerIssuer) {
-			return ErrHistoryIndex
-		}
-		high = max(high, v.seq)
-	}
-	h.outboxHigh = high
-	for _, rows := range h.outboxByIssuer {
-		sort.Slice(rows, func(i, j int) bool { return rows[i].value.seq > rows[j].value.seq })
+	} else if h.disk.counts[4] > outboxArchiveTotal {
+		return ErrHistoryIndex
 	}
 	// Preserve AUTOINCREMENT high-water even if all local rows were deleted.
 	var n int
@@ -112,10 +117,14 @@ func (h *historyIndex) reconcileExternalOutbox(ctx context.Context, db *sql.DB) 
 		if n > outboxRows || counts[k[0]] > outboxIssuerRows || v <= 0 || a != 0 || !network.ValidNodeID(network.NodeID(k[0])) || !wire.ValidMessageID(k[1]) {
 			return ErrHistoryIndex
 		}
-		if _, hit := h.outbox[k]; hit {
+		if _, hit, e := h.outboxValue(ctx, k[0], k[1]); e != nil {
+			return e
+		} else if hit {
 			return ErrHistoryIndex
 		}
-		if _, hit := h.outboxSequences[v]; hit {
+		if hit, e := h.hasSequence(ctx, v); e != nil {
+			return e
+		} else if hit {
 			return ErrHistoryIndex
 		}
 		high = max(high, v)

@@ -172,3 +172,5 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。该新测试的 GitHub 原生 Windows/Linux CI 待本 PR 验证。
 - 这是独立进程 + loopback HTTP/WebSocket/Hub + SQLite Store 的 crash/restart 集成测试，不是 AWS↔Mac WAN，不代表生产 AWS Server/FUSE 服务部署重启、掉电、SQLite commit 中途 SIGKILL 或 soak。R04 / R17 仍保持“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
+
+- R15/C08：AWS容量专项已完整复验48项（18,652,013字节/114691行，远端清理通过）；启动逐代认证磁盘归并及磁盘对账三平台各180项、Mac故障/容量/32代复跑、独立静态复审PASS，见[指南41](../remote/clipboard-e2ee-guide.md)。单代仍有界map、离线累计map及长期目录换代未完成，生产未变更。其余R状态不变。

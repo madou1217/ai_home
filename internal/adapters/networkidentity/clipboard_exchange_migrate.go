@@ -83,23 +83,27 @@ func (h *historyIndex) reconcileExternalExchanges(ctx context.Context, db *sql.D
 	if e := verifyExchangeSeed(ctx, db); e != nil {
 		return e
 	}
-	counts := map[string]int{}
-	for k, v := range h.exchange {
-		if e := ctx.Err(); e != nil {
-			return e
+	if h.disk == nil {
+		counts := map[string]int{}
+		for k, v := range h.exchange {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			if !network.ValidNodeID(network.NodeID(k[0])) || !validHistoricalExchangeID(k[1]) || v < 0 || v > 1<<62 {
+				return ErrHistoryIndex
+			}
+			counts[k[0]]++
+			if counts[k[0]] > h.archivePrincipalLimit(exchangeArchivePerPeer) {
+				return ErrHistoryIndex
+			}
 		}
-		if !network.ValidNodeID(network.NodeID(k[0])) || !validHistoricalExchangeID(k[1]) || v < 0 || v > 1<<62 {
-			return ErrHistoryIndex
+		for k := range h.confirmed {
+			if v, ok := h.exchange[k]; !ok || v != 0 {
+				return ErrHistoryIndex
+			}
 		}
-		counts[k[0]]++
-		if counts[k[0]] > h.archivePrincipalLimit(exchangeArchivePerPeer) {
-			return ErrHistoryIndex
-		}
-	}
-	for k := range h.confirmed {
-		if v, ok := h.exchange[k]; !ok || v != 0 {
-			return ErrHistoryIndex
-		}
+	} else if h.disk.counts[1] > exchangeArchiveTotal {
+		return ErrHistoryIndex
 	}
 	local := map[[2]string]int64{}
 	active := map[string]int{}
@@ -121,7 +125,10 @@ func (h *historyIndex) reconcileExternalExchanges(ctx context.Context, db *sql.D
 			rows.Close()
 			return ErrHistoryIndex
 		}
-		if _, hit := h.exchange[k]; hit {
+		if _, hit, e := h.exchangeValue(ctx, k[0], k[1]); e != nil {
+			rows.Close()
+			return e
+		} else if hit {
 			rows.Close()
 			return ErrHistoryIndex
 		}
@@ -201,7 +208,10 @@ func (h *historyIndex) reconcileExternalExchanges(ctx context.Context, db *sql.D
 				rows.Close()
 				return ErrHistoryIndex
 			}
-			if v, hit := h.exchange[k]; hit {
+			if v, hit, e := h.exchangeValue(ctx, k[0], k[1]); e != nil {
+				rows.Close()
+				return e
+			} else if hit {
 				if table != "clipboard_key_recoveries" || epoch <= 0 || v != epoch {
 					rows.Close()
 					return ErrHistoryIndex

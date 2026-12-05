@@ -222,6 +222,9 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 	idx.history.migratedDispositions = b != nil && b.MigratedDispositions
 	idx.history.migratedExchanges = b != nil && b.MigratedExchanges
 	idx.history.migratedOutbox = b != nil && b.MigratedOutbox
+	if idx.history.disk != nil && (!idx.history.segmented || !idx.migrated || !idx.history.migratedDispositions || !idx.history.migratedExchanges || !idx.history.migratedOutbox || b == nil || !b.FullHistory) {
+		return ErrHistoryIndex
+	}
 	if e = verifyIndexedReceiptSchema(ctx, db, idx.migrated); e != nil {
 		return e
 	}
@@ -252,7 +255,10 @@ func (idx *receiptIndex) reconcilePolicy(ctx context.Context, source *os.File, f
 		if !valid || len(digest) != 32 || !network.ValidNodeID(network.NodeID(k.sender)) || !wire.ValidMessageID(k.id) {
 			return ErrReceiptIndex
 		}
-		v, ok := idx.entries[k]
+		v, ok, e := idx.receipt(ctx, k.sender, k.id)
+		if e != nil {
+			return e
+		}
 		switch archived {
 		case 0:
 			if ok || active >= inboxReceiptsTotal {

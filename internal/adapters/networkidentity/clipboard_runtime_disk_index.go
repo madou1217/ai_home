@@ -256,13 +256,22 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 	if !h.segmented || h.disk != nil || !idx.migrated || !idx.complete || !h.migratedExchanges || !h.migratedDispositions || !h.migratedOutbox {
 		return ErrHistoryIndex
 	}
+	d, e := idx.buildRuntimeRun(ctx, root)
+	if e != nil {
+		return e
+	}
+	idx.releaseRuntimeMaps(d)
+	return nil
+}
+func (idx *receiptIndex) buildRuntimeRun(ctx context.Context, root string) (result *runtimeHistoryDisk, err error) {
+	h := &idx.history
 	total := len(idx.entries) + len(h.disposition) + len(h.exchange) + len(h.confirmed) + 3*len(h.outbox)
 	if int64(total) > runtimeDiskMaxBytes/runtimeDiskRecordBytes {
-		return ErrHistoryIndex
+		return nil, ErrHistoryIndex
 	}
 	f, e := CreatePrivateSpool(root)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	d := &runtimeHistoryDisk{file: f}
 	keep := false
@@ -272,14 +281,14 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 		}
 	}()
 	if _, e = rand.Read(d.secret[:]); e != nil {
-		return e
+		return nil, e
 	}
 	pair := func(k [2]string) (string, string) { return k[0], k[1] }
 	if e = sortedRuntimeGroup(ctx, d, 0, h.disposition, pair, func(v [32]byte) (p runtimeDiskPayload, e error) { copy(p[:32], v[:]); return }); e != nil {
-		return e
+		return nil, e
 	}
 	if e = sortedRuntimeGroup(ctx, d, 1, h.exchange, pair, func(v int64) (p runtimeDiskPayload, e error) { putRuntimeInt(p[:], 0, v); return }); e != nil {
-		return e
+		return nil, e
 	}
 	if e = sortedRuntimeGroup(ctx, d, 2, h.confirmed, pair, func(v confirmedIndexEntry) (p runtimeDiskPayload, e error) {
 		for i, n := range []int64{v.le, v.pe, v.lg, v.pg, v.expiry} {
@@ -287,17 +296,17 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 		}
 		return
 	}); e != nil {
-		return e
+		return nil, e
 	}
 	if e = sortedRuntimeGroup(ctx, d, 3, idx.entries, func(k receiptIndexKey) (string, string) { return k.sender, k.id }, func(v receiptIndexEntry) (p runtimeDiskPayload, e error) {
 		copy(p[:32], v.digest[:])
 		putRuntimeInt(p[32:], 0, v.expiry)
 		return
 	}); e != nil {
-		return e
+		return nil, e
 	}
 	if e = sortedRuntimeGroup(ctx, d, 4, h.outbox, pair, encodeRuntimeOutbox); e != nil {
-		return e
+		return nil, e
 	}
 	seqs := make([]int64, 0, len(h.outboxSequences))
 	for n := range h.outboxSequences {
@@ -306,7 +315,7 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
 	for _, n := range seqs {
 		if e = d.write(ctx, runtimeSeqKey(n), runtimeDiskPayload{}); e != nil {
-			return e
+			return nil, e
 		}
 	}
 	issuers := make([]string, 0, len(h.outboxByIssuer))
@@ -321,28 +330,33 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 			var p runtimeDiskPayload
 			copy(p[:32], v.id)
 			if e = d.write(ctx, runtimePageKey(issuer, v.value.seq), p); e != nil {
-				return e
+				return nil, e
 			}
 		}
 	}
 	if d.count != int64(total) {
-		return ErrHistoryIndex
+		return nil, ErrHistoryIndex
 	}
 	// Verify the exact complete file before releasing the authoritative maps.
 	var last segmentIndexKey
 	for i := int64(0); i < d.count; i++ {
 		k, _, e := d.read(ctx, i)
 		if e != nil {
-			return e
+			return nil, e
 		}
 		if i > 0 && bytes.Compare(last[:], k[:]) >= 0 {
-			return ErrHistoryIndex
+			return nil, ErrHistoryIndex
 		}
 		last = k
 	}
 	if e = ctx.Err(); e != nil {
-		return e
+		return nil, e
 	}
+	keep = true
+	return d, nil
+}
+func (idx *receiptIndex) releaseRuntimeMaps(d *runtimeHistoryDisk) {
+	h := &idx.history
 	h.disk = d
 	idx.entries = nil
 	h.disposition = nil
@@ -351,9 +365,8 @@ func (idx *receiptIndex) spillRuntime(ctx context.Context, root string) (err err
 	h.outbox = nil
 	h.outboxSequences = nil
 	h.outboxByIssuer = nil
-	keep = true
-	return nil
 }
+
 func (idx *receiptIndex) closeRuntimeDisk() error {
 	if idx == nil {
 		return nil

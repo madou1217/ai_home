@@ -71,6 +71,29 @@ Mac mini M4 的 `workspaceconnector` adapter 测试、race、`workspaceconnector
 
 Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 测试包交叉编译 PASS。原生 Linux/Windows CI 待 PR 验证。
 
+
+## Connector / Hub / WebSocket：commit 后响应丢失
+
+新增 `internal/adapters/workspaceconnector/connector_hub_crash_test.go`：真实 HTTP enrollment handler、Workspace Store、Hub、WebSocket Connector 与独立 helper 进程组成 loopback 集成测试。
+
+1. Connector 执行真实 `MutationWrite` 并提交 Journal。
+2. 在写出 WebSocket response frame 前，helper 进程通过测试专用 hook 直接 `os.Exit(0)`；Hub 观察到 Connector 断连，父进程核对目标文件确已写入。
+3. 第二个 Connector 使用 recoverable enrollment 重新接入同一 Workspace；`MutationOutcome` 返回原 committed receipt。
+4. 同 ID / 同 payload replay 返回原结果且不覆盖随后写入的外部 marker；同 ID / 不同 payload 被拒绝为 `version_conflict`。
+
+Mac mini M4：workspaceconnector adapter 全包 Test、Race PASS；目标 E2E Race ×3 PASS；runtime workspaceconnector Test、`go vet` PASS。Linux ARM64 与 Windows AMD64 测试包交叉编译 PASS。GitHub 原生 Linux / Windows runner 仍需对最终 PR head 验证。
+
+该测试是真实 Connector 子进程退出 + HTTP/WebSocket/Hub loopback 故障注入；不是 AWS↔Mac 跨设备网络测试，不代表生产 Hub / AWS Server / FUSE 服务重启，也不代表掉电恢复。R04 / R17 仍为“部分完成”。
+
+
+### Windows 首次绑定顺序回归
+
+PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows `NewAuthorityWithState()` 会先创建空的 `namespace-retained`，随后 writer binding review 将其误判为已有未绑定状态并拒绝启动。Linux 原生 CI 已通过。
+
+修复仅允许经过当前用户私有 ACL 与目录身份验证、且内容为空的预创建 retained 目录参与首次绑定；已有 `operations.sqlite3` / WAL / SHM、非空 retained 目录或不安全目录仍必须走离线检查与显式 adoption，不能自动接管。
+
+新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。Windows 原生 CI 需要在修复后的 PR head 重新执行。
+
 ## 边界
 
 这是 SQLite Journal 的进程关闭/重新打开测试，不是突然断电或 `SIGKILL` 的硬件持久化证明；也没有重启真实 Connector、Hub、AWS Server 或 FUSE 客户端。Linux FUSE lost-response 只由 fake authority 单测模拟，尚未进行真实跨机网络故障注入。本轮验证的是安全底线：**结果不确定时不重放，先保留证据并阻止后续写入。**
@@ -80,4 +103,4 @@ Mac mini M4 原生测试、race×3、vet PASS；Linux ARM64 与 Windows AMD64 �
 
 ## CI matrix added for native recovery tests
 
-The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. This makes the Windows NTFS process-exit fixture an actual native test rather than a cross-compile-only check. PR #36 CI is pending; record platform results here after the run completes.
+The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. The native Windows job runs the RemoteFS and workspaceconnector package suites, including the Windows-specific private-directory fixture for this Connector/Hub E2E. PR #38 merged after its Windows NTFS native tests passed. PR #40 first passed Linux but exposed a Windows first-binding order conflict; the empty-private-retained fix and negative adoption tests are now added, pending a fresh native Windows run.

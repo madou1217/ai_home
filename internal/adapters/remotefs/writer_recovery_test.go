@@ -182,3 +182,42 @@ func TestWriterGuardCloseFailureRetainsEvidence(t *testing.T) {
 		t.Fatalf("write ready=%v", err)
 	}
 }
+
+func TestFirstWriteBindingAcceptsPrecreatedEmptyRetainedDirectory(t *testing.T) {
+	root, state, _ := newWriterRecoveryFixture(t)
+	retained := filepath.Join(state, "namespace-retained")
+	if err := os.Mkdir(retained, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewMutator(context.Background(), root, state, "guard-test")
+	if err != nil {
+		t.Fatalf("empty private retained directory should allow first binding: %v", err)
+	}
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFirstWriteBindingRejectsNonEmptyUnboundRetainedDirectory(t *testing.T) {
+	root, state, _ := newWriterRecoveryFixture(t)
+	retained := filepath.Join(state, "namespace-retained")
+	if err := os.Mkdir(retained, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(retained, "unclaimed"), []byte("evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMutator(context.Background(), root, state, "guard-test"); !errors.Is(err, ErrBindingAdoptionRequired) {
+		t.Fatalf("non-empty unbound retained directory error = %v, want explicit adoption", err)
+	}
+}
+
+func TestFirstWriteBindingRejectsExistingUnboundJournal(t *testing.T) {
+	root, state, _ := newWriterRecoveryFixture(t)
+	if err := os.WriteFile(filepath.Join(state, "operations.sqlite3"), []byte("unclaimed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMutator(context.Background(), root, state, "guard-test"); !errors.Is(err, ErrBindingAdoptionRequired) {
+		t.Fatalf("existing unbound journal error = %v, want explicit adoption", err)
+	}
+}

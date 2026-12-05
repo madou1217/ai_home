@@ -218,3 +218,7 @@ capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验
 #### v10 紧凑代目录
 
 前15个追加代保持原 JSON 字节；第16个追加代（含基线第17代）自动采用 v2: + canonical raw base64 固定197字节记录（revision、bytes、5 counts、deltaBytes、publicationMode、5 SHA256），隐含 PreviousDigest 由前链头重建、DeltaCounts 由 Source.Counts 重建。编码前校验原始前链头，解码后严格规范重编码、完整语义及逐代承诺验证；历史代承诺不变，旧读者拒绝非JSON。前像回退跨格式边界恢复原 JSON，后像保留紧凑目录。独立见证 head DDL、32768字节/16384 appendLog 预算、80成员/副本、64MiB/262144累计行等预算不变；实际可容纳≤32代。每代仍双副本全量验收，不是长期无限目录换代或启动/离线流式化。
+
+#### v10 启动逐代认证有序归并
+
+逐代以现有双副本 parser 验证源/catalog/承诺，分别构建私有认证固定记录 run，释放单代 map；k-way merge 保留每代一个 head，严格全局排序、五类计数与主体峰值、跨代主键及 seq 唯一、确认父项与 outbox 两辅助项交叉匹配；最终索引逐条读回验证。启动在同一独立见证 clean checkpoint 准入前，以认证磁盘查询完成 local receipt、disposition cursor、exchange key/stage/commit/recovery、outbox seq/高水位对账；错误不解释为 miss。失败关闭所有 run、最终索引和双目录租约，成功仅保留最终索引。输入 run 与输出各受256MiB预算（原累计行数与归档字节限制不变）；单代解析与活跃账本仍有界使用内存，不主张严格常量RSS。离线维护原 map 路径不变。

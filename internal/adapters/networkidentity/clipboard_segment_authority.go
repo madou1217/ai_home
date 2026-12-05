@@ -451,10 +451,11 @@ func loadSegmentAuthorityRuntime(ctx context.Context, root string, w *witnessOwn
 	defer func() {
 		err = errors.Join(err, pair.close())
 		if err != nil {
+			err = errors.Join(err, idx.closeRuntimeDisk())
 			idx = nil
 		}
 	}()
-	return pair.load(ctx, w, *h, false)
+	return pair.loadRuntimeRuns(ctx, root, w, *h)
 }
 func writeSegmentAuthority(ctx context.Context, dir string, source *os.File, proof fenceIdentityProof, h segmentAuthorityHead) error {
 	return rolloverImageTx(ctx, dir, source, func(tx *sql.Tx) error {

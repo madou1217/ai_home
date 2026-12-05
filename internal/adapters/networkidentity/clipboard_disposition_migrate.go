@@ -40,28 +40,42 @@ func (h *historyIndex) reconcileExternalDispositions(ctx context.Context, db *sq
 	if e := db.QueryRowContext(ctx, "SELECT count(*) FROM main.clipboard_inbox_disposition_archive").Scan(&n); e != nil || n != 0 {
 		return ErrHistoryIndex
 	}
-	high := map[string]int64{}
-	counts := map[string]int{}
-	for k := range h.disposition {
-		if e := ctx.Err(); e != nil {
+	if h.disk != nil {
+		if h.disk.counts[0] > dispositionArchiveTotal {
+			return ErrHistoryIndex
+		}
+		if e := h.reconcileDiskDispositions(ctx, func(issuer string, cursor int64) error {
+			if e := db.QueryRowContext(ctx, `SELECT count(*) FROM main.clipboard_inbox_cursors WHERE issuer=? AND typeof(issuer)='text' AND typeof(cursor)='integer' AND cursor>? AND typeof(digest)='blob' AND length(digest)=32`, issuer, cursor).Scan(&n); e != nil || n != 1 {
+				return ErrHistoryIndex
+			}
+			return nil
+		}); e != nil {
 			return e
 		}
-		c, e := strconv.ParseInt(k[1], 10, 64)
-		if e != nil || c <= 0 || !network.ValidNodeID(network.NodeID(k[0])) {
+	} else {
+		high := map[string]int64{}
+		counts := map[string]int{}
+		for k := range h.disposition {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			c, e := strconv.ParseInt(k[1], 10, 64)
+			if e != nil || c <= 0 || !network.ValidNodeID(network.NodeID(k[0])) {
+				return ErrHistoryIndex
+			}
+			high[k[0]] = max(high[k[0]], c)
+			counts[k[0]]++
+			if counts[k[0]] > h.archivePrincipalLimit(dispositionArchivePerIssuer) {
+				return ErrHistoryIndex
+			}
+		}
+		if len(h.disposition) > dispositionArchiveTotal {
 			return ErrHistoryIndex
 		}
-		high[k[0]] = max(high[k[0]], c)
-		counts[k[0]]++
-		if counts[k[0]] > h.archivePrincipalLimit(dispositionArchivePerIssuer) {
-			return ErrHistoryIndex
-		}
-	}
-	if len(h.disposition) > dispositionArchiveTotal {
-		return ErrHistoryIndex
-	}
-	for issuer, cursor := range high {
-		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM main.clipboard_inbox_cursors WHERE issuer=? AND typeof(issuer)='text' AND typeof(cursor)='integer' AND cursor>? AND typeof(digest)='blob' AND length(digest)=32`, issuer, cursor).Scan(&n); e != nil || n != 1 {
-			return ErrHistoryIndex
+		for issuer, cursor := range high {
+			if e := db.QueryRowContext(ctx, `SELECT count(*) FROM main.clipboard_inbox_cursors WHERE issuer=? AND typeof(issuer)='text' AND typeof(cursor)='integer' AND cursor>? AND typeof(digest)='blob' AND length(digest)=32`, issuer, cursor).Scan(&n); e != nil || n != 1 {
+				return ErrHistoryIndex
+			}
 		}
 	}
 	rows, e := db.QueryContext(ctx, `SELECT CASE WHEN typeof(issuer)='text' AND octet_length(issuer)=71 THEN issuer ELSE '' END, CASE WHEN typeof(cursor)='integer' THEN cursor ELSE 0 END FROM main.clipboard_inbox_dispositions LIMIT ?`, inboxDispositionsTotal+1)
@@ -85,7 +99,9 @@ func (h *historyIndex) reconcileExternalDispositions(ctx context.Context, db *sq
 		if activeCounts[issuer] > inboxDispositionsPerIssuer {
 			return ErrHistoryIndex
 		}
-		if _, hit := h.disposition[[2]string{issuer, strconv.FormatInt(cursor, 10)}]; hit {
+		if hit, e := h.dispositionValue(ctx, issuer, cursor); e != nil {
+			return e
+		} else if hit {
 			return ErrHistoryIndex
 		}
 	}

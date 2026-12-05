@@ -75,11 +75,7 @@ func beginReceiptIndexedOpen(ctx context.Context, root string, info os.FileInfo,
 	if e = verifyReceiptBindingConfig(ctx, source, cfg, idx); e != nil {
 		return nil, nil, e
 	}
-	if binding != nil && binding.SegmentedHistory {
-		if e = idx.spillRuntime(ctx, root); e != nil {
-			return nil, nil, e
-		}
-	}
+
 	checked, e := checkpointWithImages(ctx, root, info, lease, source, nil)
 	if e != nil || checked != before {
 		return nil, nil, ErrReceiptIndex

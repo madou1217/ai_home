@@ -916,3 +916,9 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 ## R15 / C08 v10 紧凑代目录
 
 真实16→17代格式切换，目录编码197字节/新增代，旧承诺/原代不变，见证DDL及全部既有资源预算保持；32代实际启动与容量报告，33代无候选写入拒绝。Mac CLI专项按标签去重155项（含实际旧二进制拒绝、错误前链头故障、非规范编码、前/后写进程退出及精确恢复旧JSON/新紧凑格式），最新主线集成171项；Mac、AWS各220项真实认证业务（32代追加、基线精确重试、磁盘分页、33代拒绝）。Windows 首轮182项、已实际通过17代格式切换，SSH255中断不计完整验收；精简容量复跑137项完整通过（隔离合成交换记录、实际追加/对账/16/17/32代运行启动、认证基线精确重试、33代拒绝），含远端清理标记。合计752项（Mac/AWS各220 + Windows137 + CLI去重155，集成171另计）。独立 Pi/Codex #41 GPT-6.2-sol xhigh 初审BLOCK后修复编码前原始前代摘要校验，最终静态复审PASS，patch SHA256 29e7650b7f235f68031f915aeb25612f298259236599f1661058af6109b9df09；CLI/Server Build/Vet通过，证据 .test-artifacts/c03-segment-directory-20261205/。AWS >16MiB专项本轮遇临时磁盘配额错误及SSH255；清理确认为旧隔离测试的两个目录约104MiB，根分区100%使用、仅41MiB可用，未擅自改动生产磁盘；本次AWS临时目录无残留。仍有32代及原累计资源限制、启动/离线流式化、AWS字节专项、生产验收未闭环。
+
+## R15 / C08 AWS容量复验及启动逐代磁盘归并
+
+AWS磁盘安全清理后，Mac交叉编译上传的旧版容量专项完整执行48项，累计18,652,013字节/114691行，4轮追加、实际运行与分页、退出0、AWS_SERVER_TEMP_CLEANUP_OK与NATIVE_REMOTE_VERIFIED aws。原AWS字节专项欠账结清（.test-artifacts/c03-aws-pressure-retry-20261205/aws-pressure.log）。当前三平台同尺寸容量均通过。
+
+新版实际Store启动逐代生成认证有序磁盘run、归并与磁盘源库对账，无累计全量map；全局重复主键/seq、主体限制、确认父项及发件辅助项、错误传播、失败前见证不变与spool清理。Mac/AWS/Windows基础回归各180项；Mac故障版189项（新增9项，含损坏索引真实拒绝与map释放），CLI故障105项（含构建/归并失败无admission、无spool），新版Mac压力48项及32代目录220项单列复跑（有重叠，不当作互异检查总数）；最新基线45ad59d1集成CLI101项、CLI/Server build及Vet通过。独立Pi/Codex #41 GPT-6.2-sol xhigh初次流中断、重试明确静态PASS，精确patch SHA256 1085b63a44c5a4f95c2d6fd1cd040c3597a52544aeeaeb40bde3db4b1d1b5f01；证据 .test-artifacts/c03-runtime-generation-runs-20261205/。未改生产、未做生产部署；单代有界map、离线累计map、有限32代与64MiB/262144行等限制仍存在，长期目录换代/离线流式化及生产端到端尚未闭环。指南41。

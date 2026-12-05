@@ -262,6 +262,17 @@ func (s *appInstallScan) addPathCandidate(path string, vendorRoots []string) {
 		if s.platform == platformWindows && insideAppRoot(filepath.Join(s.localAppData(), "Programs", "OpenAI", "Codex"), path) {
 			return
 		}
+		if s.platform == platformWindows {
+			for _, root := range s.scoopRoots() {
+				if !filepath.IsAbs(root) {
+					continue
+				}
+				if insideAppRoot(filepath.Join(root, "apps", "codex"), path) ||
+					equalSourceEntry(filepath.Dir(path), filepath.Join(root, "shims"), s.opts) && fileExists(filepath.Join(root, "shims", "codex.shim")) {
+					return
+				}
+			}
+		}
 		// The managed Node package has already been checked above, including
 		// its bin declaration and platform-specific payload. A loose script
 		// with that filename cannot establish a second manual installation.

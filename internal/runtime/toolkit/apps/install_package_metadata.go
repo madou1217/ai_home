@@ -186,27 +186,61 @@ func localScoopCodexVersion(opts Options) string {
 	if !filepath.IsAbs(root) {
 		return ""
 	}
-	var m struct {
-		Version      string
-		Homepage     string
-		Architecture map[string]struct{ URL, Hash string }
-		Bin          [][]string
+	var m scoopCodexManifest
+	if readInstallJSON(filepath.Join(root, "buckets", "main", "bucket", "codex.json"), &m) && m.entry(opts) != "" {
+		return m.Version
 	}
-	if !readInstallJSON(filepath.Join(root, "buckets", "main", "bucket", "codex.json"), &m) ||
-		m.Homepage != "https://github.com/openai/codex" || exactSourceVersion(m.Version) == "" {
+	return ""
+}
+
+type scoopCodexManifest struct {
+	Version      string
+	Homepage     string
+	Architecture map[string]struct{ URL, Hash string }
+	Bin          json.RawMessage
+}
+
+// Accept only an exact OpenAI release asset for this architecture and the
+// executable the manifest maps to the codex command.
+func (m scoopCodexManifest) entry(opts Options) string {
+	if m.Homepage != "https://github.com/openai/codex" || exactSourceVersion(m.Version) == "" {
 		return ""
 	}
 	arch := map[string]string{"x64": "64bit", "arm64": "arm64"}[resolveArch(opts)]
 	target := m.Architecture[arch]
 	_, triple, _ := codexTarget(opts)
-	expected := "https://github.com/openai/codex/releases/download/rust-v" + m.Version + "/codex-package-" + triple + ".tar.gz"
+	base := "https://github.com/openai/codex/releases/download/rust-v" + m.Version + "/"
 	digest, err := hex.DecodeString(target.Hash)
-	if arch == "" || triple == "" || target.URL != expected || err != nil || len(digest) != 32 {
+	asset, _, _ := strings.Cut(target.URL, "#")
+	if arch == "" || triple == "" || err != nil || len(digest) != 32 {
 		return ""
 	}
-	for _, bin := range m.Bin {
-		if len(bin) == 2 && filepath.ToSlash(bin[0]) == "bin/codex.exe" && bin[1] == "codex" {
-			return m.Version
+	direct := "codex-" + triple + ".exe"
+	switch asset {
+	case base + "codex-package-" + triple + ".tar.gz":
+		direct = "bin/codex.exe"
+	case base + direct + ".zip", base + direct:
+	default:
+		return ""
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(m.Bin, &entries) != nil {
+		entries = []json.RawMessage{m.Bin}
+	}
+	for _, entry := range entries {
+		var source, alias string
+		if json.Unmarshal(entry, &source) == nil {
+			alias = strings.TrimSuffix(filepath.Base(source), ".exe")
+		} else {
+			var pair []string
+			if json.Unmarshal(entry, &pair) != nil || len(pair) < 2 {
+				continue
+			}
+			source, alias = pair[0], pair[1]
+		}
+		source = filepath.ToSlash(source)
+		if alias == "codex" && (source == direct || source == "codex.exe" && direct != "bin/codex.exe") {
+			return source
 		}
 	}
 	return ""

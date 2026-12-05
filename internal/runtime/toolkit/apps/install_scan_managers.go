@@ -1,13 +1,18 @@
 package apps
 
 import (
+	"bytes"
+	"debug/pe"
+	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 )
 
@@ -23,7 +28,7 @@ func (s *appInstallScan) scanPlatformManagers() {
 			s.scanWinGet(plan)
 		case "scoop", "choco":
 			if len(plan.Args) >= 2 {
-				s.scanWindowsPackage(method, filepath.Base(filepath.FromSlash(plan.Args[1])))
+				s.scanWindowsPackage(method, plan.Args[1])
 			}
 		case "msstore":
 			s.scanStore(plan)
@@ -165,19 +170,10 @@ func (s *appInstallScan) scanWindowsPackage(method, pkg string) {
 		return
 	}
 	if method == "scoop" {
-		for _, root := range uniqueStrings([]string{envLookup(s.env, "SCOOP"), filepath.Join(s.home, "scoop"), envLookup(s.env, "SCOOP_GLOBAL"), filepath.Join(envLookup(s.env, "ProgramData"), "scoop")}) {
-			p := filepath.Join(root, "apps", pkg, "current")
-			var manifest struct{ Version string }
-			if !filepath.IsAbs(p) || !readInstallJSON(filepath.Join(p, "manifest.json"), &manifest) {
-				continue
-			}
-			s.add("scoop", s.packageExe(p), manifest.Version)
-			for _, name := range s.names {
-				shim := filepath.Join(root, "shims", strings.TrimSuffix(strings.ToLower(name), ".exe")+".shim")
-				target := managerPathSetting(shim, "path", s.home)
-				if insideAppRoot(p, target) {
-					s.add("scoop", target, manifest.Version)
-				}
+		bucket, name, ok := strings.Cut(pkg, "/")
+		if ok && filepath.IsLocal(name) && filepath.Base(name) == name {
+			for _, root := range s.scoopRoots() {
+				s.scanScoopReceipt(root, bucket, name)
 			}
 		}
 		return
@@ -187,6 +183,109 @@ func (s *appInstallScan) scanWindowsPackage(method, pkg string) {
 		return
 	}
 	s.scanChocolateyReceipt(root, pkg, true)
+}
+
+func (s *appInstallScan) scoopRoots() []string {
+	return uniqueStrings([]string{envLookup(s.env, "SCOOP"), filepath.Join(s.home, "scoop"), envLookup(s.env, "SCOOP_GLOBAL"), filepath.Join(envLookup(s.env, "ProgramData"), "scoop")})
+}
+
+// Scoop prefers its namespaced receipts. Only absence permits reading a
+// previous-format filename. An invalid active receipt cannot authorize a shim.
+func readScoopReceipt(release, name string, dst any) bool {
+	p := filepath.Join(release, "scoop-"+name+".json")
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		p = filepath.Join(release, name+".json")
+		info, err = os.Lstat(p)
+	}
+	const limit = 1 << 20
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return false
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return false
+	}
+	return json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), dst) == nil
+}
+
+func (s *appInstallScan) scanScoopReceipt(root, bucket, name string) {
+	pkgDir := filepath.Join(root, "apps", name)
+	current := filepath.Join(pkgDir, "current")
+	if !filepath.IsAbs(root) {
+		return
+	}
+	if _, err := os.Readlink(current); err != nil {
+		return
+	}
+	release, err := installpath.Resolve(current)
+	pkgRoot, rootErr := installpath.Resolve(pkgDir)
+	if err != nil || rootErr != nil || !equalSourceEntry(filepath.Dir(release), pkgRoot, s.opts) {
+		return
+	}
+	var install struct{ Bucket, Architecture string }
+	var manifest struct {
+		Version      string
+		Architecture map[string]json.RawMessage
+	}
+	if !readScoopReceipt(release, "install", &install) || !strings.EqualFold(install.Bucket, bucket) ||
+		!readScoopReceipt(release, "manifest", &manifest) || manifest.Version == "" || !strings.EqualFold(filepath.Base(release), manifest.Version) {
+		return
+	}
+	if install.Architecture == "" || len(manifest.Architecture) != 0 && len(manifest.Architecture[install.Architecture]) == 0 {
+		return
+	}
+	if s.provider == "codex" && s.kind == "cli" {
+		arch := map[string]string{"64bit": "x64", "arm64": "arm64"}[install.Architecture]
+		if arch == "" || arch != resolveArch(s.opts) {
+			return
+		}
+		var spec scoopCodexManifest
+		if !readScoopReceipt(release, "manifest", &spec) {
+			return
+		}
+		bin := spec.entry(s.opts)
+		entry := filepath.Join(current, filepath.FromSlash(bin))
+		if bin == "" || !insideAppRoot(release, entry) {
+			return
+		}
+		exe, err := pe.Open(entry)
+		if err != nil {
+			return
+		}
+		machine := exe.Machine
+		exe.Close()
+		if (arch == "x64" && machine != pe.IMAGE_FILE_MACHINE_AMD64) || (arch == "arm64" && machine != pe.IMAGE_FILE_MACHINE_ARM64) {
+			return
+		}
+		vendorFile := filepath.Join(release, "codex-package.json")
+		if info, err := os.Lstat(vendorFile); !errors.Is(err, os.ErrNotExist) {
+			var vendor struct {
+				LayoutVersion                        int
+				Version, Variant, Target, Entrypoint string
+			}
+			_, triple, _ := codexTarget(s.opts)
+			if err != nil || !info.Mode().IsRegular() || !readInstallJSON(vendorFile, &vendor) || vendor.LayoutVersion != 1 ||
+				vendor.Variant != "codex" || vendor.Target != triple || vendor.Version != spec.Version || vendor.Entrypoint != bin {
+				return
+			}
+		}
+		s.add("scoop", entry, spec.Version)
+		return
+	}
+	s.add("scoop", s.packageExe(current), manifest.Version)
+	for _, cmd := range s.names {
+		shim := filepath.Join(root, "shims", strings.TrimSuffix(strings.ToLower(cmd), ".exe")+".shim")
+		target := managerPathSetting(shim, "path", s.home)
+		if insideAppRoot(release, target) {
+			s.add("scoop", target, manifest.Version)
+		}
+	}
 }
 
 func readReceiptXML(file string, dst any) bool {

@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexhooks"
 	"github.com/madou1217/ai_home/internal/runtime/codexruntime"
+	"github.com/madou1217/ai_home/internal/runtime/installpath"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 )
@@ -224,6 +225,19 @@ func recordSourceInstance(choice *installsource.Choice, method, path string, opt
 	return nil
 }
 
+func writeInstallChoice(provider, kind string, choice installsource.Choice, opts Options) error {
+	home := ResolveHostHome(opts)
+	if err := installsource.Write(home, provider, kind, choice); err != nil {
+		return err
+	}
+	if provider == "codex" && kind == "cli" {
+		if err := codexhooks.RebindExternalLauncher(home, opts.AIHomeDir, choice.Path); err != nil {
+			return fmt.Errorf("安装方式已保存，AIH 启动器同步失败：%w", err)
+		}
+	}
+	return nil
+}
+
 func bindInstalledSource(provider, kind, method, path string, opts Options) error {
 	if method == "" || path == "" {
 		return errors.New("无法确认已安装的应用来源")
@@ -246,7 +260,7 @@ func bindInstalledSource(provider, kind, method, path string, opts Options) erro
 		_, old, oldErr := codexruntime.Current(home)
 		choice.RetireLegacyCodex = choice.RetireLegacyCodex || old != nil || oldErr != nil
 	}
-	if err := installsource.Write(home, provider, kind, *choice); err != nil {
+	if err := writeInstallChoice(provider, kind, *choice, opts); err != nil {
 		return err
 	}
 	if choice.RetireLegacyCodex {
@@ -272,7 +286,7 @@ func clearInstalledSource(provider, kind, method string, opts Options) error {
 			}
 		}
 	}
-	return installsource.Write(home, provider, kind, next)
+	return writeInstallChoice(provider, kind, next, opts)
 }
 
 func planManagerAvailable(opts Options, plan LifecyclePlan) bool {
@@ -510,7 +524,7 @@ func SetAppInstallSource(ctx context.Context, appID, method, path string, opts O
 				return view, err
 			}
 		}
-		if err = installsource.Write(home, t.Provider, t.Kind, choice); err != nil {
+		if err = writeInstallChoice(t.Provider, t.Kind, choice, opts); err != nil {
 			return view, err
 		}
 		view.SelectedMethod = method

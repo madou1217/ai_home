@@ -86,7 +86,8 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 	id := uuid.NewString()
 	oldRead, oldMD, err := a.open(p.MountPathRequest{Path: "target.txt"}, windows.FILE_GENERIC_READ, windows.FILE_NON_DIRECTORY_FILE)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("initial target read open: %v; authorityRoot={%s}; mutationRoot={%s}; target={%s}",
+			err, windowsRootDiagnostic(a.root), windowsRootDiagnostic(root), windowsFileDiagnostic(filepath.Join(rootPath, "target.txt")))
 	}
 	defer oldRead.Close()
 	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)

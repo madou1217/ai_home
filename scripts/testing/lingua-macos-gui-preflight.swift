@@ -1,4 +1,3 @@
-#!/usr/bin/env swift
 import AppKit
 import ApplicationServices
 import CoreGraphics
@@ -63,7 +62,7 @@ if !runnerAXTrusted { notes.append("当前 Runner 自身未获得辅助功能授
 if !clipboardHasTextType { notes.append("剪贴板当前没有纯文本类型；探针仅读取类型元数据，不读取内容。") }
 
 let guiReady = sessionOnConsole && loginDone && displayActive && displayWidth > 0 && displayHeight > 0
-let status = guiReady && !linguaApps.isEmpty ? "ready_for_manual_acceptance" : "blocked_no_interactive_gui"
+let status = guiReady && !linguaApps.isEmpty && linguaWindowCount > 0 ? "ready_for_manual_acceptance" : "blocked_no_interactive_gui"
 let iso = ISO8601DateFormatter().string(from: Date())
 let report = Report(
     generatedAt: iso,
@@ -102,4 +101,4 @@ print("clipboard: text-type=\(clipboardHasTextType), types=\(pasteboardTypes.cou
 print("report: \(outputPath)")
 for note in notes { print("NOTE: \(note)") }
 
-exit(guiReady && !linguaApps.isEmpty ? 0 : 2)
+exit(guiReady && !linguaApps.isEmpty && linguaWindowCount > 0 ? 0 : 2)

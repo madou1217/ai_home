@@ -36,7 +36,7 @@ scripts/testing/lingua-macos-gui-preflight.sh /tmp/lingua-gui-preflight.json
 退出码：
 
 - `0`：检测到活动 GUI 会话且 Lingua 进程存在，满足进入人工 GUI 验收的前置条件。
-- `2`：当前不是可用 GUI 会话，或 Lingua 应用没有运行。
+- `2`：当前不是可用 GUI 会话、Lingua 应用没有运行，或应用没有可见窗口。
 - `1`：探针编译、运行或报告写入失败。
 
 **重要边界：** `runnerAccessibilityTrusted` 是探针进程自己的 TCC 状态，不代表 Lingua 应用的授权状态。Lingua 的真实权限应通过应用自身的原生能力接口确认。预检的 `ready_for_manual_acceptance` 也只代表环境就绪，不代表 GUI 功能已验收通过。

@@ -115,3 +115,10 @@ PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows
 ## CI matrix added for native recovery tests
 
 The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. The native Windows job runs the RemoteFS and workspaceconnector package suites, including the Windows-specific private-directory fixture for this Connector/Hub E2E. PR #38 merged after its Windows NTFS native tests passed. PR #40 first passed Linux but exposed a Windows first-binding order conflict. PR #42 contains the verified-empty-private-retained fix and negative adoption tests; its final native Linux and Windows jobs both passed, including the Connector/Hub lost-response E2E.
+
+
+## 2026-12-05 Mac ↔ AWS 真实 Connector/FUSE Server 重启补充验收
+
+本节补充 Journal 与 loopback 故障测试之外的真实跨设备数据面证据：Mac mini M4 APFS 权威目录经 Native Workspace Connector 暴露给 AWS Ubuntu ARM64 Linux FUSE；在同一打开的文件描述符保持存活时，真实停止并重启隔离 AWS Server/Hub 进程。Connector 自动重连，Workspace/Connector 身份保持，Session 更新；原 FUSE mount 进程未重启，同一 FD 在 Server 重启后继续追加、fsync、seek/read，Mac 端 SHA-256 一致。另验证文件/目录 fsync、双向 Watch 与文件操作矩阵。
+
+完整设备版本、构建哈希、命令边界、Watch sequence、文件哈希及未覆盖场景见 [2026-12-05 Mac ↔ AWS Native Workspace E2E 验收](./2026-12-05-mac-aws-native-workspace-e2e.md)。本测试使用 SSH 转发和隔离 Server，不是公网 P2P、生产部署重启或掉电恢复；R04 / R17 仍为“部分完成”。

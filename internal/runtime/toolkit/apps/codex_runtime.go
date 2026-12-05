@@ -64,34 +64,21 @@ func preserveSharedCodexBin(ctx context.Context, target *InstallTarget, plan *Li
 	if target.Provider != "codex" || target.Kind != "cli" {
 		return nil
 	}
-	var prefix, owner string
-	switch opts.InstallMethod {
-	case "npm":
-		var err error
-		prefix, err = codexNPMTargetPrefix(ctx, *plan, opts)
-		if err != nil {
-			return err
-		}
-		plan.Args = replaceCodexPrefix(plan.Args, prefix)
-		if resolvePlatform(opts) == platformWindows {
-			return nil
-		}
-		owner = filepath.Join(prefix, "lib", "node_modules", "@openai", "codex")
-	case "brew":
-		if target.Action == "uninstall" || resolvePlatform(opts) != platformMacOS {
-			return nil
-		}
-		query := *plan
-		query.Args = []string{"--prefix"}
-		res := runSourceManager(ctx, query, opts, planExecOptions(10*time.Second, opts.Env, query.Env))
-		prefix = strings.TrimSpace(res.Stdout)
-		if !res.OK || !filepath.IsAbs(prefix) || strings.ContainsAny(prefix, "\r\n\x00") {
-			return errors.New("无法确认所选 Homebrew 的安装目录")
-		}
-		owner = filepath.Join(prefix, "Caskroom", "codex")
-	default:
+	if opts.InstallMethod == "brew" && resolvePlatform(opts) == platformMacOS {
+		return prepareCodexCaskAction(ctx, target.Action, plan, opts)
+	}
+	if opts.InstallMethod != "npm" {
 		return nil
 	}
+	prefix, err := codexNPMTargetPrefix(ctx, *plan, opts)
+	if err != nil {
+		return err
+	}
+	plan.Args = replaceCodexPrefix(plan.Args, prefix)
+	if resolvePlatform(opts) == platformWindows {
+		return nil
+	}
+	owner := filepath.Join(prefix, "lib", "node_modules", "@openai", "codex")
 	link := filepath.Join(prefix, "bin", "codex")
 	if _, err := os.Lstat(link); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -100,10 +87,6 @@ func preserveSharedCodexBin(ctx context.Context, target *InstallTarget, plan *Li
 		return err
 	}
 	if insideAppRoot(owner, link) {
-		return nil
-	}
-	if opts.InstallMethod == "brew" {
-		plan.Args = append(plan.Args, "--no-binaries")
 		return nil
 	}
 	if target.Action == "uninstall" || fileExists(filepath.Join(owner, "package.json")) {

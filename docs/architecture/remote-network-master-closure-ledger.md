@@ -14,6 +14,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [原始需求核对与新计划](../remote/requirements-audit-2026-12-03.md)：R01–R18、原计划阶段、已完成/未完成证据和新推进顺序。
 - [普通用户使用指南](../remote/user-guide.md)：SSH、Workspace Connector、代理借用的实际操作。
 - [文档维护流程](../remote/documentation-process.md)：需求优先、测试后更新、流程图/截图要求和每轮汇报规则。
+- [Mac ↔ AWS Native Workspace 真实数据面验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)：APFS↔Linux FUSE 双向读写、fsync、Watch 与 Server 进程重启后同一 FD 恢复。
 - [P2P 双机实测](../remote/2026-12-03-p2p-macbook-macmini-probe.md)：独立 UDP 直连证据和 AIH 原生 P2P 的边界。
 - [双栈 Rendezvous 验收报告](../remote/2026-12-03-dual-stack-rendezvous-validation.md)：IPv4/IPv6 v2 地址帧、同族配对、loopback 集成测试及公网阻塞边界。
 
@@ -176,3 +177,14 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - R15/C08：AWS容量专项已完整复验48项（18,652,013字节/114691行，远端清理通过）；启动逐代认证磁盘归并及磁盘对账三平台各180项、Mac故障/容量/32代复跑、独立静态复审PASS，见[指南41](../remote/clipboard-e2ee-guide.md)。单代仍有界map、离线累计map及长期目录换代未完成，生产未变更。其余R状态不变。
 
 - R15/C08：v10离线维护逐代认证磁盘归并已验，三平台180项各，Mac CLI141项（14项归并故障），新版114691行/18,652,013字节和32代复跑、独立审查PASS。见[指南42](../remote/clipboard-e2ee-guide.md)。累计map已消除；单代map、有限长期目录及生产仍未闭环。其余R状态不变。
+
+
+## 2026-12-05 Mac ↔ AWS Native Workspace 真实数据面 E2E
+
+- **R03 / R04 / R05 / R17：** Mac mini M4（macOS 27.2.1）作为 APFS 权威端，AWS Ubuntu 26.04.1 ARM64 运行隔离测试 Server 与 Linux FUSE。Mac Native Workspace Connector 经 SSH 转发连接；AWS FUSE 实际挂载 `fuse.aih-remotefs`，不是 Mirror。远程命令保持关闭。
+- 文件读写双向通过；mkdir/create/write/append/rename/truncate/chmod/stat/unlink/rmdir 全部通过；文件、子目录、FUSE 根目录 fsync 通过，Mac 独立 SHA-256 一致。
+- Watch 实际返回 Mac create 与 AWS FUSE create/write 事件，`darwin-fsnotify-v1` sequence 56–58，`reset=false`。
+- **关键恢复证据：** 真实停止并重启隔离 AWS Server/Hub 进程；Connector 自动重连，Workspace/Connector 身份保持、Session 更新；原 FUSE mount 进程仍运行。Server 停止前打开的同一个 FD，在 Server 重启后继续追加、fsync、seek/read；Mac APFS 独立 SHA-256 一致。重启后新打开文件读写也通过。
+- 生产服务保持 active，生产 `AIH_ENABLE_NATIVE_WORKSPACE` 为 unset；未修改 AppArmor、安全组、防火墙或生产数据库。AppArmor 默认策略不允许在 `/var/tmp` 挂载，本次使用 `/tmp`，未放宽策略。
+- **边界：** 代码测试树为 `a7751a2`；当前 main `bcf6ff6` 仅领先两项 R15/Clipboard 相关提交，无 RemoteFS/Connector 代码差异。测试经 SSH 转发，非 AIH 原生 P2P；未调用 AGY 真模型推理。Windows/WSL/Ubuntu Desktop、生产可写挂载、symlink/ACL/原子替换全矩阵、并发写、掉电和 24/48h soak 仍未验收。R03/R04/R05/R17 继续保持“部分完成”。
+- 详细记录：[Mac ↔ AWS Native Workspace E2E 验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/terminals"
 )
 
@@ -140,6 +141,22 @@ func closeCLITerminalsAfterNative(
 	}
 }
 
+// A chosen method owns the launch even if its executable has disappeared.
+// A direct caller's known executable, or the launcher's full discovery, is
+// used only in the absence of a Toolkit binding.
+func resolveLaunchCLI(ctx context.Context, deps NativeLauncherDependencies, req Request, harness, hostHomeDir string) (string, bool) {
+	if path, selected := apps.SelectedAppPath(harness, "cli", apps.Options{HostHomeDir: hostHomeDir}); selected {
+		return path, true
+	}
+	if path := strings.TrimSpace(req.Executable); path != "" {
+		return path, false
+	}
+	if deps.CLIBinaryFinder != nil {
+		return strings.TrimSpace(deps.CLIBinaryFinder(ctx, harness, req.BinaryName, hostHomeDir)), false
+	}
+	return "", false
+}
+
 func openCLITerminal(
 	ctx context.Context,
 	deps NativeLauncherDependencies,
@@ -197,14 +214,9 @@ func openCLITerminal(
 	if transport == "" {
 		transport = "native"
 	}
-	cliPath := strings.TrimSpace(req.Executable)
-	if transport != "webui" {
-		if cliPath == "" && deps.CLIBinaryFinder != nil {
-			cliPath = strings.TrimSpace(deps.CLIBinaryFinder(ctx, harness, req.BinaryName, hostHomeDir))
-		}
-		if cliPath == "" {
-			return buildCLIInstallRequiredResult(deps, req, harness)
-		}
+	cliPath, selected := resolveLaunchCLI(ctx, deps, req, harness, hostHomeDir)
+	if cliPath == "" && (selected || transport != "webui" || !hasAccount) {
+		return buildCLIInstallRequiredResult(deps, req, harness)
 	}
 
 	// 严格 fail-closed：检查账号出口，拒绝无效/失效出口或受限地区启动 CLI。
@@ -281,14 +293,6 @@ func openCLITerminal(
 					Message: "该 Provider 组合尚未由 Go CLI 承接",
 				}
 			}
-		} else {
-			if cliPath == "" && deps.CLIBinaryFinder != nil {
-				cliPath = strings.TrimSpace(deps.CLIBinaryFinder(ctx, harness, req.BinaryName, hostHomeDir))
-			}
-			if cliPath == "" {
-				return buildCLIInstallRequiredResult(deps, req, harness)
-			}
-			launchFile = cliPath
 		}
 		openRes, err := deps.WebUITerminalOpener(ctx, WebUITerminalOpenRequest{
 			SessionKey: req.SessionKey,

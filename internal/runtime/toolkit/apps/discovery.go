@@ -38,7 +38,7 @@ func resolveProviderDefinition(cat *providers.Catalog, provider string) (provide
 
 // ResolveProviderCLIPath 解析原生 CLI 可执行文件绝对路径；保持各安装器优先目录顺序。
 func ResolveProviderCLIPath(provider string, opts Options) string {
-	if path, pinned := chosenAppPath(provider, "cli", opts); pinned {
+	if path, pinned := SelectedAppPath(provider, "cli", opts); pinned {
 		return path
 	}
 	path := resolveLegacyProviderCLIPath(provider, opts)
@@ -97,7 +97,7 @@ func resolveLegacyProviderCLIPath(provider string, opts Options) string {
 func ResolveBinaryPath(provider, binary string, opts Options) string {
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	name := strings.TrimSpace(binary)
-	if path, pinned := chosenAppPath(norm, "cli", opts); pinned {
+	if path, pinned := SelectedAppPath(norm, "cli", opts); pinned {
 		return path
 	}
 	if norm == "" || name == "" {
@@ -315,7 +315,7 @@ func desktopCandidateMatchesRecord(ctx context.Context, provider string, candida
 
 // FindDesktopClientRecord 定位桌面应用（或 IDE）安装记录。
 func FindDesktopClientRecord(ctx context.Context, provider string, opts Options) *DesktopRecord {
-	if path, pinned := chosenAppPath(provider, "desktop", opts); pinned {
+	if path, pinned := SelectedAppPath(provider, "desktop", opts); pinned {
 		if path == "" {
 			return nil
 		}

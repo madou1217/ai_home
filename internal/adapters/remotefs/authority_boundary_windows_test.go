@@ -42,8 +42,9 @@ func TestWindowsAuthorityRejectsJunctionTraversalAndReadlink(t *testing.T) {
 		" -Target " + quotePS(outsidePath) + " | Out-Null"
 	output, err := exec.Command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	if err != nil {
-		t.Skipf("NTFS directory junction creation unavailable: %v: %s", err, strings.TrimSpace(string(output)))
+		t.Fatalf("NTFS directory junction creation failed: %v: %s", err, strings.TrimSpace(string(output)))
 	}
+	t.Logf("created NTFS junction %s -> %s", junctionPath, outsidePath)
 
 	authority, err := NewAuthority(rootPath)
 	if err != nil {
@@ -85,8 +86,9 @@ func TestWindowsAuthorityRejectsExternalHardLinkAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Link(insideFile, outsideAlias); err != nil {
-		t.Skipf("NTFS hard-link fixture unavailable: %v", err)
+		t.Fatalf("NTFS hard-link fixture creation failed: %v", err)
 	}
+	t.Logf("created NTFS hard link %s -> %s", outsideAlias, insideFile)
 
 	authority, err := NewAuthority(rootPath)
 	if err != nil {

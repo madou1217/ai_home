@@ -104,6 +104,11 @@ type Connector struct {
 	config  Config
 	session Session
 
+	// beforeSendResponseForTest simulates a process exit after dispatch has
+	// committed a mutation but before its WebSocket response is written.
+	// It is nil in production.
+	beforeSendResponseForTest func(remoteconnector.Message, remoteconnector.Message)
+
 	writeMu sync.Mutex
 
 	lifecycleMu sync.Mutex
@@ -707,6 +712,9 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 					return
 				}
 				response := connector.execute(requestCtx, message)
+				if hook := connector.beforeSendResponseForTest; hook != nil {
+					hook(message, response)
+				}
 				if err := connector.send(connCtx, response); err != nil {
 					cancel()
 					_ = connector.ws.CloseNow()

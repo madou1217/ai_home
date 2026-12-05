@@ -149,3 +149,11 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - R15/C08：v10 真实有界增量归档、精确中断恢复、三平台598项；65539行和单主体16385实际运行通过。独立 reviewer 503/超时，按 AGENTS 明示 self-review 降级，非独立审查通过；未部署生产。详见[验收证据](./network-fabric-acceptance.md)及[指南37](../remote/clipboard-e2ee-guide.md)。长期代目录/磁盘类型化索引、容量监测、缩容、独立复审和生产端到端尚未闭环。R01–R14、R16–R18本轮无状态变化，保留[原始需求表](../remote/requirements-audit-2026-12-03.md)。
 
 - R15/C08 后续：v10 容量报告、物理缩容及精确前后像恢复实装；三平台645项，65539行/16385主体缩容后实际重启，全链及活跃数据保留。见[指南38](../remote/clipboard-e2ee-guide.md)。独立 reviewer 503，本地复审降级记录；长期目录/磁盘类型化索引、>16MiB实际压力、独立复审及生产仍未完成。其余 R 状态不变。
+
+## 2026-12-05 Connector / Hub / WebSocket lost-response E2E
+
+- **R04 / R17：** `internal/adapters/workspaceconnector/connector_hub_crash_test.go` 使用真实 HTTP enrollment handler、Workspace Store、Hub、WebSocket Connector 与独立 helper 进程。Connector 完成 `MutationWrite` + Journal commit 后、response frame 前 `os.Exit(0)`；Hub 观察断连，父进程确认文件已提交，再通过 recoverable enrollment 恢复同一 Workspace。
+- `MutationOutcome` 返回原 committed receipt；同 ID / 同 payload replay 不重写后续 external marker；同 ID / 不同 payload 返回 `version_conflict`。Windows 使用独立 current-user owner + protected DACL 测试目录，不再通过 `!windows` 排除 E2E。
+- Mac mini M4 adapter full Test/Race、目标 E2E Race ×3、runtime Test、Vet PASS；Linux ARM64 / Windows AMD64 test binary cross-compile PASS。原生 Linux / Windows CI 需在最终 PR head 复验。
+- 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

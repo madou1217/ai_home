@@ -1,5 +1,3 @@
-//go:build !windows
-
 package workspaceconnector
 
 import (
@@ -31,17 +29,25 @@ func (connectorHubTestAuthorizer) Authorized(*http.Request) bool { return true }
 
 type connectorHubChild struct {
 	cmd    *exec.Cmd
-	output bytes.Buffer
+	stdout bytes.Buffer
+	stderr bytes.Buffer
 	done   chan error
 	waited bool
+}
+
+func (child *connectorHubChild) output() string {
+	return child.stdout.String() + child.stderr.String()
 }
 
 func startConnectorHubChild(t *testing.T, endpoint, root, state, token, enrollment string, resume, crash bool) *connectorHubChild {
 	t.Helper()
 	child := &connectorHubChild{}
 	child.cmd = exec.Command(os.Args[0], "-test.run=^TestConnectorHubCrashResponseLossHelper$")
-	child.cmd.Stdout = &child.output
-	child.cmd.Stderr = &child.output
+	// os/exec copies stdout and stderr concurrently when the writers are not
+	// files. Keep separate buffers so the test has no concurrent bytes.Buffer
+	// writes on any supported platform.
+	child.cmd.Stdout = &child.stdout
+	child.cmd.Stderr = &child.stderr
 	child.cmd.Env = append(os.Environ(),
 		connectorHubCrashHelperEnv+"=1",
 		"AIH_CONNECTOR_HUB_ENDPOINT="+endpoint,
@@ -90,7 +96,7 @@ func (child *connectorHubChild) wait(timeout time.Duration) error {
 		_ = child.cmd.Process.Kill()
 		err := <-child.done
 		child.waited = true
-		return &connectorHubChildTimeout{waitErr: err, output: child.output.String()}
+		return &connectorHubChildTimeout{waitErr: err, output: child.output()}
 	}
 }
 
@@ -230,7 +236,7 @@ func TestConnectorHubCrashResponseLoss(t *testing.T) {
 		t.Fatalf("mutation call after helper exit = %v (code %q), want a lost-connection result", err, p.ErrorCode(err))
 	}
 	if err = first.wait(5 * time.Second); err != nil {
-		t.Fatalf("crashing connector helper: %v; output: %s", err, first.output.String())
+		t.Fatalf("crashing connector helper: %v; output: %s", err, first.output())
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
@@ -305,7 +311,7 @@ func TestConnectorHubCrashResponseLoss(t *testing.T) {
 
 	hub.Disconnect(workspace.ID, "test_complete")
 	if err = second.wait(5 * time.Second); err != nil {
-		t.Fatalf("stop recovered connector helper: %v; output: %s", err, second.output.String())
+		t.Fatalf("stop recovered connector helper: %v; output: %s", err, second.output())
 	}
 }
 
@@ -323,7 +329,7 @@ func waitConnectorHubWorkspace(t *testing.T, ctx context.Context, store *serverc
 			}
 		}
 		if exited, err := child.pollExit(); exited {
-			t.Fatalf("connector exited before becoming ready: %v; output: %s", err, child.output.String())
+			t.Fatalf("connector exited before becoming ready: %v; output: %s", err, child.output())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -339,7 +345,7 @@ func waitConnectorHubOnline(t *testing.T, ctx context.Context, hub *serverconnec
 			return
 		}
 		if exited, err := child.pollExit(); exited {
-			t.Fatalf("restarted connector exited before becoming ready: %v; output: %s", err, child.output.String())
+			t.Fatalf("restarted connector exited before becoming ready: %v; output: %s", err, child.output())
 		}
 		if err := ctx.Err(); err != nil {
 			t.Fatal(err)

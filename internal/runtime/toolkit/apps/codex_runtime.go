@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -23,7 +24,8 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	if value, configured := resolveEnvMap(opts)["AIH_CODEX_BINARY"]; configured {
 		return fail("已设置显式 Codex 路径（" + value + "）；请先在应用诊断中确认或移除该配置，安装不会擅自覆盖它。")
 	}
-	if !isNPMCommand(plan.Command) {
+	if !isNPMCommand(plan.Command) || len(plan.Args) < 3 || plan.Args[0] != "install" ||
+		strings.TrimSuffix(plan.Args[2], "@latest") != "@openai/codex" {
 		return fail("Codex 需要使用受管理的官方安装计划。")
 	}
 	tx, err := codexruntime.Begin(ResolveHostHome(opts))
@@ -36,19 +38,31 @@ func executeCodexRuntimePlan(ctx context.Context, target *InstallTarget, plan Li
 	if timeout <= 0 {
 		timeout = defaultPlanExecTimeout
 	}
-	run := func(candidate LifecyclePlan) environment.RunResult {
-		return runCodexNPMPlan(ctx, candidate, opts, planExecOptions(timeout, opts.Env, candidate.Env))
-	}
-	res := run(plan)
-	if !res.OK && npmResolutionFailure(res) {
-		if fallback, ok := planWithOfficialNPMRegistry(plan); ok {
-			res = run(fallback)
+	run := func(candidate LifecyclePlan) (LifecyclePlan, environment.RunResult) {
+		execOpts := planExecOptions(timeout, opts.Env, candidate.Env)
+		res := runManagedCodexNPM(ctx, candidate, opts, execOpts)
+		if !res.OK && npmResolutionFailure(res) {
+			if fallback, ok := planWithOfficialNPMRegistry(candidate); ok {
+				return fallback, runManagedCodexNPM(ctx, fallback, opts, execOpts)
+			}
 		}
+		return candidate, res
 	}
+	plan, res := run(plan)
 	if !res.OK {
 		return fail("Codex 安装或更新未完成；当前版本和配置未变。" + formatExecFailure(res))
 	}
 	binary, err := tx.PrepareNative()
+	var missing *codexruntime.MissingPlatformPackageError
+	if errors.As(err, &missing) {
+		// npm can exit successfully after dropping a failed optional dependency.
+		// Request that exact alias as required in the same private prefix.
+		plan.Args[2] = missing.InstallSpec
+		if _, res = run(plan); !res.OK {
+			return fail(fmt.Sprintf("Codex 平台包安装失败（%s）：%s", missing.InstallSpec, formatExecFailure(res)))
+		}
+		binary, err = tx.PrepareNative()
+	}
 	if err != nil {
 		return fail("Codex 安装校验失败：" + err.Error())
 	}

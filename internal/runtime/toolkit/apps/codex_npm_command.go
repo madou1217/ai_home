@@ -14,10 +14,17 @@ import (
 // Only Windows Codex jobs need this native launch adapter: CreateProcess cannot
 // execute npm.cmd, and passing prefix/registry values through a shell is unsafe.
 func runCodexNPMPlan(ctx context.Context, plan LifecyclePlan, opts Options, execOpts environment.ExecOptions) environment.RunResult {
+	if isNPMCommand(plan.Command) && len(plan.Args) >= 3 &&
+		(plan.Args[0] == "install" || plan.Args[0] == "uninstall") &&
+		strings.TrimSuffix(plan.Args[2], "@latest") == "@openai/codex" {
+		return runManagedCodexNPM(ctx, plan, opts, execOpts)
+	}
+	return opts.exec().Run(ctx, plan.Command, plan.Args, execOpts)
+}
+
+func runManagedCodexNPM(ctx context.Context, plan LifecyclePlan, opts Options, execOpts environment.ExecOptions) environment.RunResult {
 	command, args := plan.Command, plan.Args
-	if resolvePlatform(opts) == platformWindows && isNPMCommand(command) && len(args) >= 3 &&
-		(args[0] == "install" || args[0] == "uninstall") &&
-		strings.TrimSuffix(args[2], "@latest") == "@openai/codex" {
+	if resolvePlatform(opts) == platformWindows {
 		launchOpts := opts
 		launchOpts.Env = execOpts.Env
 		var err error

@@ -297,12 +297,17 @@ func npmCommand(opts Options) (cmd string, userConfig string) {
 	return "npm", "/dev/null"
 }
 
-func npmNetworkFlags(userConfig string, opts Options) []string {
+func npmNetworkFlags(userConfig, pkg string, opts Options) []string {
+	fetchTimeout := "60000"
+	if pkg == "@openai/codex" {
+		// The native archive is over 100 MB and may take minutes on a managed proxy.
+		fetchTimeout = "900000"
+	}
 	return []string{
 		"--userconfig=" + userConfig,
 		"--registry=" + effectiveNPMRegistry(opts),
 		"--maxsockets=4",
-		"--fetch-timeout=60000",
+		"--fetch-timeout=" + fetchTimeout,
 		"--fetch-retries=3",
 		"--fetch-retry-mintimeout=5000",
 		"--fetch-retry-maxtimeout=20000",
@@ -319,10 +324,13 @@ func buildNpmPlan(pkg string, opts Options) LifecyclePlan {
 	cmd, uc := npmCommand(opts)
 	// 包已存在但 bin 链接缺失（此前的半途安装/其它 Node 前缀）时，普通
 	// install 会直接成功但不修复 bin；工具链安装必须声明式可修复。
-	args := append([]string{"install", "-g", "--force", norm}, npmNetworkFlags(uc, opts)...)
+	args := []string{"install", "-g", "--force", norm}
 	if norm == "@openai/codex" {
-		args = append(args, "--prefix", codexInstallPrefix(opts))
+		// Each managed generation starts empty. Keep npm's platform filters
+		// enabled and its package argument in the position used by plan inference.
+		args = []string{"install", "-g", norm, "--include=optional", "--prefix", codexInstallPrefix(opts)}
 	}
+	args = append(args, npmNetworkFlags(uc, norm, opts)...)
 	return LifecyclePlan{
 		ID:      "npm_global",
 		Label:   "npm 安装 " + norm,
@@ -339,9 +347,9 @@ func buildNpmUpdatePlan(pkg string, opts Options) LifecyclePlan {
 		return LifecyclePlan{}
 	}
 	cmd, uc := npmCommand(opts)
-	args := append([]string{"install", "--global", norm + "@latest"}, npmNetworkFlags(uc, opts)...)
+	args := append([]string{"install", "--global", norm + "@latest"}, npmNetworkFlags(uc, norm, opts)...)
 	if norm == "@openai/codex" {
-		args = append(args, "--prefix", codexInstallPrefix(opts))
+		args = append(args, "--include=optional", "--prefix", codexInstallPrefix(opts))
 	}
 	return LifecyclePlan{
 		ID:      "npm_global_update",

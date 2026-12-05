@@ -134,6 +134,14 @@ jobs:
           go test -count=1 -v -timeout 5m ./internal/adapters/remotefs/... ./internal/adapters/workspaceconnector/... ./internal/runtime/workspaceconnector/... 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\remotefs-windows.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Stress Windows atomic replacement
+        if: steps.scope.outputs.go == 'true'
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\aih-logs" | Out-Null
+          go test -count=50 -run '^TestWindowsAtomicReplaceKeepsReadersAndBackup$' -timeout 5m ./internal/adapters/remotefs 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\aih-logs\atomic-replace-stress-windows.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+
       # 生产二进制也要在 Windows 上编译通过：artifactstore/spacegc 被 server 引用，
       # 只测包不编译入口会漏掉"测试过、产品编不过"的情况。
       - name: Build CLI and server for windows

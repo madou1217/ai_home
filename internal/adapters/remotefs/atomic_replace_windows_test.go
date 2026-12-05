@@ -4,6 +4,7 @@ package remotefs
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,36 @@ import (
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/windows"
 )
+
+func windowsRootDiagnostic(root *winRoot) string {
+	if root == nil {
+		return "<nil>"
+	}
+	pinned, _, pinnedErr := winMeta(root.file)
+	access := root.dirAccess
+	if access == 0 {
+		access = winDirAccess
+	}
+	pathFile, openErr := winOpenAbsolute(root.name, access, winSharePinned)
+	var reopened p.MountMetadata
+	var reopenedErr error
+	if openErr == nil {
+		reopened, _, reopenedErr = winMeta(pathFile)
+		_ = pathFile.Close()
+	}
+	return fmt.Sprintf("name=%q expectedIdentity=%q valid=%v pinnedIdentity=%q pinnedErr=%v reopenedIdentity=%q reopenErr=%v openErr=%v",
+		root.name, root.identity, root.valid(), pinned.Identity, pinnedErr, reopened.Identity, reopenedErr, openErr)
+}
+
+func windowsFileDiagnostic(name string) string {
+	f, err := winOpenAbsolute(name, winAttrAccess, winShareAll)
+	if err != nil {
+		return fmt.Sprintf("path=%q openErr=%v", name, err)
+	}
+	md, links, metaErr := winMeta(f)
+	closeErr := f.Close()
+	return fmt.Sprintf("path=%q identity=%q links=%d metaErr=%v closeErr=%v", name, md.Identity, links, metaErr, closeErr)
+}
 
 func TestWindowsRenameInfoExVersionGate(t *testing.T) {
 	for _, tc := range []struct {
@@ -55,7 +86,8 @@ func TestWindowsAtomicReplaceKeepsReadersAndBackup(t *testing.T) {
 	id := uuid.NewString()
 	oldRead, oldMD, err := a.open(p.MountPathRequest{Path: "target.txt"}, windows.FILE_GENERIC_READ, windows.FILE_NON_DIRECTORY_FILE)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("initial target read open: %v; authorityRoot={%s}; mutationRoot={%s}; target={%s}",
+			err, windowsRootDiagnostic(a.root), windowsRootDiagnostic(root), windowsFileDiagnostic(filepath.Join(rootPath, "target.txt")))
 	}
 	defer oldRead.Close()
 	oldLock, err := winOpenAt(root.file, "target.txt", winAttrAccess|windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE)

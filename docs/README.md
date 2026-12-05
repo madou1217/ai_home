@@ -18,6 +18,7 @@
 ## CLI 与原生执行验收
 
 - [Native Agent / Codex CLI 闭环回归](./testing/native-agent-closure.md)
+- [Lingua 原生桌面端回归](./testing/lingua-desktop.md)
 
 ## 技术设计与验收
 

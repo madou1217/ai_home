@@ -99,7 +99,9 @@ func sourcePackageFor(provider, kind string, plan LifecyclePlan, opts Options) s
 				}
 			}
 			if method == "choco" {
-				u = "https://community.chocolatey.org/api/v2/Packages()?" + url.Values{"$filter": {"Id eq '" + pkg + "' and IsLatestVersion"}}.Encode()
+				// Chocolatey requires RFC 3986 spaces in its OData filter.
+				query := url.Values{"$filter": {"Id eq '" + pkg + "' and IsLatestVersion eq true"}}.Encode()
+				u = "https://community.chocolatey.org/api/v2/Packages()?" + strings.ReplaceAll(query, "+", "%20")
 			}
 			return sourcePackageMetadata{pkg, method, u}
 		}
@@ -380,9 +382,10 @@ func exactSourceVersion(version string) string {
 func chocolateyLatestPackage(body []byte, pkg string) string {
 	var feed struct {
 		Entries []struct {
+			Package    string `xml:"title"`
 			Properties struct {
-				ID, Version string
-				Latest      bool `xml:"IsLatestVersion"`
+				Version string
+				Latest  bool `xml:"IsLatestVersion"`
 			} `xml:"properties"`
 		} `xml:"entry"`
 	}
@@ -390,7 +393,7 @@ func chocolateyLatestPackage(body []byte, pkg string) string {
 		return ""
 	}
 	for _, e := range feed.Entries {
-		if strings.EqualFold(e.Properties.ID, pkg) && e.Properties.Latest {
+		if strings.EqualFold(e.Package, pkg) && e.Properties.Latest {
 			return e.Properties.Version
 		}
 	}

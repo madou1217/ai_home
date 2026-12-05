@@ -153,3 +153,12 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - R15/C08：运行期磁盘常驻类型化索引接入实际 Store；三平台180项各，Mac故障专项、CLI与实际18,652,013字节/114691行验收通过，本补丁独立复审 PASS。见[指南39](../remote/clipboard-e2ee-guide.md)。启动与离线仍有界全量对账，长期目录换代、前两次独立补审及生产仍未闭环。其余R无状态变化。
 
 - R15/C08 独立补审：增量与缩容两项补审均PASS，关闭错误及恢复互斥修复，136项Mac CLI专项；Mac/Windows真实18,652,013字节/114691行通过，AWS常规180项通过但字节专项SSH中断。长期代目录、启动/离线流式化及生产仍未闭环。其余R状态不变。
+
+## 2026-12-05 Connector / Hub / WebSocket lost-response E2E
+
+- **R04 / R17：** `internal/adapters/workspaceconnector/connector_hub_crash_test.go` 使用真实 HTTP enrollment handler、Workspace Store、Hub、WebSocket Connector 与独立 helper 进程。Connector 完成 `MutationWrite` + Journal commit 后、response frame 前 `os.Exit(0)`；Hub 观察断连，父进程确认文件已提交，再通过 recoverable enrollment 恢复同一 Workspace。
+- `MutationOutcome` 返回原 committed receipt；同 ID / 同 payload replay 不重写后续 external marker；同 ID / 不同 payload 返回 `version_conflict`。Windows 使用独立 current-user owner + protected DACL 测试目录，不再通过 `!windows` 排除 E2E。
+- Mac mini M4 adapter full Test/Race、目标 E2E Race ×3、runtime Test、Vet PASS；Linux ARM64 / Windows AMD64 test cross-compile PASS。Linux 原生 CI 首轮 PASS。
+- Windows 原生 CI 首轮发现 `NewAuthorityWithState` 预建空 `namespace-retained` 与首次 writer binding review 顺序冲突；已修复为只接受身份/ACL 验证后的空目录，仍拒绝非空 retained 与已有 DB/WAL/SHM，并增加正反回归。Mac M4 RemoteFS Test、binding Race ×10、Connector Test/Race、Vet 及 Linux/Windows cross-build PASS；Windows 原生重跑待验。
+- 这是 loopback HTTP/WebSocket/Hub 故障注入，不是 AWS↔Mac 跨设备 RPC，也不是生产 Hub / AWS Server / FUSE 服务重启或掉电恢复。R04 / R17 仍保持“部分完成”。
+- 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。

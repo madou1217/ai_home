@@ -121,3 +121,10 @@ after-server-restart
 | R17：断线/进程重启后的恢复 | Connector 重新连接、同一 FUSE mount 与同一打开 FD 跨隔离 Server 进程重启继续读写 | 部分完成 |
 
 **不能升级为“已完成”的原因：** 这仍是隔离测试 Server、SSH 转发和合成目录；生产可写挂载、Windows/WSL/Ubuntu Desktop 权威端、并发写一致性、掉电/磁盘故障和长时恢复仍未验收。R03 / R04 / R05 / R17 继续保持“部分完成”。
+
+## 6. 2026-12-05 SSH 转发中断后的原挂载恢复补验
+
+- 隔离测试转发器在清理时被误停，期间出现 `Transport endpoint is not connected`；恢复的是 Mac 侧本地 SSH 正向转发（`127.0.0.1:29527` → AWS `127.0.0.1:19527`），并非公网 P2P。
+- 经用户授权重新启动转发器后，AWS 原测试 Server PID `2519583` 保持运行，原 Workspace `wc-499a56d6168687e6bc`、Connector `cn-714b42f152e2f036c5` 恢复 online，Session 更新为 `ss-de64734f559f7588bf58220b58b835d7`。
+- 原 `/tmp/aih-closure-20261205/mount3` 仍是 `fuse.aih-remotefs`、`rw`，未重新挂载；`stat` 成功，原 durable.bin 大小 11308 bytes、mode 0640，SHA-256 `8e103270fc6ba1da15203f7713b9e156683da788dc34729bdb0f0b8c3eaf1ba8` 与第 3.3 节一致。
+- 已通过 `rmdir` 安全清理上轮遗留的空并发测试目录。六写者、1200 条追加记录的实际测试尚未执行，Windows 主机及 WSL2 E2E 仍未执行；不升级 R04/R08/R17 的完成状态。保留当前有效转发器及测试挂载，避免清理误断活跃测试链路。

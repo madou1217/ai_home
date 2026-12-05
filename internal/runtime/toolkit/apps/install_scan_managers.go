@@ -179,11 +179,15 @@ func (s *appInstallScan) scanWindowsPackage(method, pkg string) {
 		}
 		return
 	}
-	root := nonEmpty(envLookup(s.env, "ChocolateyInstall"), filepath.Join(envLookup(s.env, "ProgramData"), "chocolatey"))
+	root := chocolateyRoot(s.env)
 	if !filepath.IsAbs(root) {
 		return
 	}
 	s.scanChocolateyReceipt(root, pkg, true)
+}
+
+func chocolateyRoot(env map[string]string) string {
+	return nonEmpty(envLookup(env, "ChocolateyInstall"), filepath.Join(envLookup(env, "ProgramData"), "chocolatey"))
 }
 
 func (s *appInstallScan) scoopRoots() []string {

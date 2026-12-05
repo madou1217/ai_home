@@ -258,7 +258,7 @@ func (s *appInstallScan) rememberNodeShims(dir, name, entry string) {
 	}
 	for _, ext := range exts {
 		path := filepath.Join(dir, name+ext)
-		if s.nodeAliases[filepath.Clean(path)] != "" || sameInstallationPath(path, entry) {
+		if s.entryAliases[filepath.Clean(path)] != "" || sameInstallationPath(path, entry) {
 			continue
 		}
 		f, err := os.Open(path)
@@ -280,7 +280,7 @@ func (s *appInstallScan) rememberNodeShims(dir, name, entry string) {
 		for _, line := range strings.Split(string(data), "\n") {
 			_, target, ok := strings.Cut(strings.TrimSpace(line), "cmd-shim-target=")
 			if ok && filepath.IsAbs(target) && sameInstallationPath(target, entry) {
-				s.nodeAliases[filepath.Clean(path)] = entry
+				s.entryAliases[filepath.Clean(path)] = entry
 				break
 			}
 		}
@@ -293,7 +293,7 @@ func (s *appInstallScan) rememberNodeShims(dir, name, entry string) {
 				target = strings.ToLower(target)
 			}
 			if strings.Contains(text, target+"\"") || strings.Contains(text, target+"'") {
-				s.nodeAliases[filepath.Clean(path)] = entry
+				s.entryAliases[filepath.Clean(path)] = entry
 				break
 			}
 		}

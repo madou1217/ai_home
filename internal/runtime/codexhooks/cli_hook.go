@@ -769,7 +769,22 @@ func RebindExternalLauncher(home, aiHome, selected string) error {
 		prefix = "set \"" + WrapperUpstreamVar + "="
 		replacement = prefix + CmdSetValue(paths.UpstreamBinaryPath) + "\""
 	}
-	lines := strings.Split(string(content), "\n")
+	body := string(content)
+	// Legacy Windows launchers delegate to Node inside a retired distribution.
+	// Restore only the AIH-owned launcher. The current Go CLI handles version,
+	// resume and app-server dispatch while following the selected native path.
+	if svc.platform == "windows" && ReadCmdSetVariable(body, "NODE_BIN") != "" && ReadCmdSetVariable(body, "AIH_GO_CLI") == "" {
+		goCLI := filepath.Join(aiHome, "bin", "aih-go.exe")
+		if !filepath.IsAbs(goCLI) || !codexruntime.NativeExecutable(goCLI) {
+			return fmt.Errorf("旧 Codex 启动器缺少已安装的 AIH CLI：%s", goCLI)
+		}
+		svc.goBinaryPath = goCLI
+		body = svc.BuildWrapperScriptForTarget(paths.TargetBinaryPath, paths.UpstreamBinaryPath)
+		if err := atomicWriteFile(paths.TargetBinaryPath, []byte(body), info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	lines := strings.Split(body, "\n")
 	for index, line := range lines {
 		if !strings.HasPrefix(line, prefix) {
 			continue

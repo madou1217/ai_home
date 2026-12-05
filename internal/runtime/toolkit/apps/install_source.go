@@ -227,12 +227,22 @@ func recordSourceInstance(choice *installsource.Choice, method, path string, opt
 
 func writeInstallChoice(provider, kind string, choice installsource.Choice, opts Options) error {
 	home := ResolveHostHome(opts)
+	// Both a freshly installed package and a manually chosen existing package
+	// supersede the legacy private npm runtime.
+	if provider == "codex" && kind == "cli" && choice.Method == "npm" && choice.Path != "" && !legacyCodexSelection(choice.Path, opts) {
+		_, old, oldErr := codexruntime.Current(home)
+		choice.RetireLegacyCodex = choice.RetireLegacyCodex || old != nil || oldErr != nil
+	}
 	if err := installsource.Write(home, provider, kind, choice); err != nil {
 		return err
 	}
 	if provider == "codex" && kind == "cli" {
 		if err := codexhooks.RebindExternalLauncher(home, opts.AIHomeDir, choice.Path); err != nil {
 			return fmt.Errorf("安装方式已保存，AIH 启动器同步失败：%w", err)
+		}
+		if choice.RetireLegacyCodex {
+			// Persistent retirement lets the collector retry in-use generations.
+			_ = retireLegacyCodex(opts)
 		}
 	}
 	return nil
@@ -256,19 +266,7 @@ func bindInstalledSource(provider, kind, method, path string, opts Options) erro
 	if err := recordSourceInstance(choice, method, path, opts); err != nil {
 		return err
 	}
-	if provider == "codex" && kind == "cli" && method == "npm" && !legacyCodexSelection(path, opts) {
-		_, old, oldErr := codexruntime.Current(home)
-		choice.RetireLegacyCodex = choice.RetireLegacyCodex || old != nil || oldErr != nil
-	}
-	if err := writeInstallChoice(provider, kind, *choice, opts); err != nil {
-		return err
-	}
-	if choice.RetireLegacyCodex {
-		// The new selection is durable. A busy generation or unavailable
-		// process inventory is retried by the runtime garbage collector.
-		_ = retireLegacyCodex(opts)
-	}
-	return nil
+	return writeInstallChoice(provider, kind, *choice, opts)
 }
 
 func clearInstalledSource(provider, kind, method string, opts Options) error {

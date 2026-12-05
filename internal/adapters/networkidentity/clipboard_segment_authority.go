@@ -455,7 +455,7 @@ func loadSegmentAuthorityRuntime(ctx context.Context, root string, w *witnessOwn
 			idx = nil
 		}
 	}()
-	return pair.loadRuntimeRuns(ctx, root, w, *h)
+	return pair.loadRuntimeRuns(ctx, root, w, *h, false)
 }
 func writeSegmentAuthority(ctx context.Context, dir string, source *os.File, proof fenceIdentityProof, h segmentAuthorityHead) error {
 	return rolloverImageTx(ctx, dir, source, func(tx *sql.Tx) error {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,7 +196,7 @@ func (d *runtimeHistoryDisk) eachKind(ctx context.Context, kind int, fn func(str
 	}
 	return ctx.Err()
 }
-func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead) (idx *receiptIndex, err error) {
+func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead, durable bool) (idx *receiptIndex, err error) {
 	if e := p.budget(h); e != nil {
 		return nil, e
 	}
@@ -208,13 +209,14 @@ func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string,
 		for _, d := range runs {
 			err = errors.Join(err, d.close())
 		}
+		err = errors.Join(err, ctx.Err())
 		if err != nil && idx != nil {
 			err = errors.Join(err, idx.closeRuntimeDisk())
 			idx = nil
 		}
 	}()
 	expected := p.record.Counts
-	first, _, e := p.loadGeneration(ctx, w, h.ChainDigest, strings.Repeat("0", 64), false, p.remainingPins(p))
+	first, _, e := p.loadGeneration(ctx, w, h.ChainDigest, strings.Repeat("0", 64), durable, p.remainingPins(p))
 	if e != nil {
 		return nil, e
 	}
@@ -229,7 +231,7 @@ func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string,
 			return nil, ErrHistorySegments
 		}
 		child := p.child(g.Source)
-		part, actual, e := child.loadGeneration(ctx, w, g.Digest, g.PreviousDigest, false, p.remainingPins(child))
+		part, actual, e := child.loadGeneration(ctx, w, g.Digest, g.PreviousDigest, durable, p.remainingPins(child))
 		if e != nil || actual != g {
 			return nil, ErrHistorySegments
 		}
@@ -240,6 +242,11 @@ func (p *segmentAuthorityPair) loadRuntimeRuns(ctx context.Context, root string,
 		runs = append(runs, run)
 		for i, n := range g.Source.Counts {
 			expected[i] += n
+		}
+	}
+	if durable {
+		if e := p.validatePinned(ctx); e != nil {
+			return nil, e
 		}
 	}
 	d, high, e := mergeGenerationRuns(ctx, root, runs, expected)
@@ -274,4 +281,39 @@ func (h *historyIndex) reconcileDiskDispositions(ctx context.Context, check func
 		return check(current, high)
 	}
 	return nil
+}
+
+// Revalidate both copies (same pinned handles for durable maintenance)
+// and global semantics without keeping a second cumulative map or index.
+func (p *segmentAuthorityPair) verifyRuntimeRuns(ctx context.Context, root string, w *witnessOwner, h segmentAuthorityHead, durable bool) error {
+	idx, e := p.loadRuntimeRuns(ctx, root, w, h, durable)
+	if e != nil {
+		return e
+	}
+	return errors.Join(idx.closeRuntimeDisk(), ctx.Err())
+}
+
+// Predict against the exact authenticated predecessor and the private
+// canonical delta; never stage candidate members before disjointness,
+// global sequence/quotas and the predicted local image have been checked.
+func verifyPredictedSegmentAppend(ctx context.Context, root string, f *os.File, prior, delta *receiptIndex, plan segmentAppendPlan) (err error) {
+	if prior == nil || prior.history.disk == nil {
+		return ErrHistoryIndex
+	}
+	run, e := buildGenerationRun(ctx, root, delta)
+	if e != nil {
+		return e
+	}
+	defer func() { err = errors.Join(err, run.close()) }()
+	expected := prior.history.disk.counts
+	for i, n := range plan.generation.Source.Counts {
+		expected[i] += n
+	}
+	d, high, e := mergeGenerationRuns(ctx, root, []*runtimeHistoryDisk{prior.history.disk, run}, expected)
+	if e != nil {
+		return e
+	}
+	idx := &receiptIndex{digest: plan.head.target().Digest, history: historyIndex{disk: d, outboxHigh: high}}
+	defer func() { err = errors.Join(err, idx.closeRuntimeDisk()) }()
+	return verifySegmentAppendImage(ctx, f, plan.head, idx)
 }

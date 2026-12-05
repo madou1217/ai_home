@@ -338,10 +338,11 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 			return e
 		}
 		defer func() { e = errors.Join(e, pair.close()) }()
-		prior, e := pair.load(ctx, w.witnessOwner, *h, true)
+		prior, e := pair.loadRuntimeRuns(ctx, root, w.witnessOwner, *h, true)
 		if e != nil {
 			return e
 		}
+		defer func() { e = errors.Join(e, prior.closeRuntimeDisk()) }()
 		if e = verifySegmentAppendImage(ctx, source, *h, prior); e != nil {
 			return e
 		}
@@ -361,14 +362,14 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 			if e != nil {
 				return e
 			}
-			if e = mergeSegmentTyped(prior, delta); e != nil {
-				return e
-			}
-			if e = validateSegmentTyped(ctx, prior); e != nil {
-				return e
-			}
-			return verifySegmentAppendImage(ctx, f, plan.head, prior)
+			return verifyPredictedSegmentAppend(ctx, root, f, prior, delta, plan)
+
 		})
+		if e != nil {
+			return e
+		}
+		e = prior.closeRuntimeDisk()
+		prior = nil
 		if e != nil {
 			return e
 		}
@@ -409,14 +410,15 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 		if e = stageSegmentAppend(ctx, pair, plan); e != nil {
 			return e
 		}
-		idx, e := pair.load(ctx, w.witnessOwner, plan.head, true)
+		idx, e := pair.loadRuntimeRuns(ctx, root, w.witnessOwner, plan.head, true)
 		if e != nil {
 			return e
 		}
+		defer func() { e = errors.Join(e, idx.closeRuntimeDisk()) }()
 		if e = pair.validatePinned(ctx); e != nil {
 			return e
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, plan.head, true); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, plan.head, true); e != nil {
 			return e
 		}
 		checked, e = compactionCheckpoint(ctx, root, info, lease, source)
@@ -440,7 +442,7 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 		if e != nil || checked != before {
 			return ErrHistorySegments
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, plan.head, true); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, plan.head, true); e != nil {
 			return e
 		}
 		if _, e = segmentAppendMutation(ctx, root, source, proof, *h, template, w.binding, at, &plan); e != nil {
@@ -461,6 +463,12 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 		if e = verifySegmentAppendImage(finish, source, plan.head, idx); e != nil {
 			return e
 		}
+		e = idx.closeRuntimeDisk()
+		idx = nil
+		if e != nil {
+			return e
+		}
+
 		if e = source.Close(); e != nil {
 			source = nil
 			return e
@@ -473,7 +481,7 @@ func AppendSegmentAuthority(ctx context.Context, root, required, expected string
 		if e = w.validatePolicy(root); e != nil {
 			return e
 		}
-		if _, e = pair.load(finish, w.witnessOwner, plan.head, true); e != nil {
+		if e = pair.verifyRuntimeRuns(finish, root, w.witnessOwner, plan.head, true); e != nil {
 			return e
 		}
 		if e = pair.validatePinned(finish); e != nil {
@@ -510,14 +518,20 @@ func recoverSegmentAppend(ctx context.Context, root string, info os.FileInfo, le
 		return result, e
 	}
 	defer func() { err = errors.Join(err, pair.close()) }()
-	idx, e := pair.load(ctx, w.witnessOwner, h, true)
+	idx, e := pair.loadRuntimeRuns(ctx, root, w.witnessOwner, h, true)
 	if e != nil {
 		return result, e
 	}
+	defer func() { err = errors.Join(err, idx.closeRuntimeDisk()) }()
 	chosen := h
 	if snap.Digest != after {
 		chosen = prior
-		idx, e = pair.load(ctx, w.witnessOwner, prior, true)
+		e = idx.closeRuntimeDisk()
+		idx = nil
+		if e != nil {
+			return result, e
+		}
+		idx, e = pair.loadRuntimeRuns(ctx, root, w.witnessOwner, prior, true)
 		if e != nil {
 			return result, e
 		}
@@ -525,6 +539,12 @@ func recoverSegmentAppend(ctx context.Context, root string, info os.FileInfo, le
 	if e = verifySegmentAppendImage(ctx, source, chosen, idx); e != nil {
 		return result, e
 	}
+	e = idx.closeRuntimeDisk()
+	idx = nil
+	if e != nil {
+		return result, e
+	}
+
 	si, e := source.Stat()
 	if e != nil {
 		return result, e
@@ -549,7 +569,7 @@ func recoverSegmentAppend(ctx context.Context, root string, info os.FileInfo, le
 	if e = w.promote(ctx, pages); e != nil {
 		return result, e
 	}
-	if _, e = pair.load(ctx, w.witnessOwner, h, true); e != nil {
+	if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, true); e != nil {
 		return result, e
 	}
 	checked, e := compactionCheckpoint(ctx, root, info, lease, source)

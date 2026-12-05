@@ -72,7 +72,7 @@ func PreviewSegmentCompaction(ctx context.Context, root, required, expected stri
 		if e != nil {
 			return e
 		}
-		defer func() { e = errors.Join(e, pair.close()) }()
+		defer func() { e = errors.Join(e, idx.closeRuntimeDisk(), pair.close()) }()
 		if e = idx.reconcile(ctx, source); e != nil {
 			return e
 		}
@@ -92,7 +92,7 @@ func PreviewSegmentCompaction(ctx context.Context, root, required, expected stri
 		if e != nil || checked != before {
 			return ErrIdentityCompaction
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, h, false); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, false); e != nil {
 			return e
 		}
 		checked, e = compactionCheckpoint(ctx, root, info, lease, source)
@@ -148,7 +148,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 		if e != nil {
 			return e
 		}
-		defer func() { e = errors.Join(e, pair.close()) }()
+		defer func() { e = errors.Join(e, idx.closeRuntimeDisk(), pair.close()) }()
 		if e = idx.reconcile(ctx, source); e != nil {
 			return e
 		}
@@ -167,7 +167,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 		if e != nil || checked != before {
 			return ErrIdentityCompaction
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, h, true); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, true); e != nil {
 			return e
 		}
 		if e = pair.validatePinned(ctx); e != nil {
@@ -213,7 +213,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 		if e = checkSegmentMaintenanceHead(ctx, w.witnessOwner, h); e != nil {
 			return e
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, h, true); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, true); e != nil {
 			return e
 		}
 		checked, e = compactionCheckpoint(ctx, root, info, lease, source)
@@ -237,7 +237,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 		if e != nil || checked != before {
 			return ErrIdentityCompaction
 		}
-		if _, e = pair.load(ctx, w.witnessOwner, h, true); e != nil {
+		if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, true); e != nil {
 			return e
 		}
 		if e = vacuumIdentityImage(ctx, root, source); e != nil {
@@ -263,7 +263,7 @@ func ApplySegmentCompaction(ctx context.Context, root, required, expected, appro
 			return e
 		}
 		source = nil
-		if _, e = pair.load(finish, w.witnessOwner, h, true); e != nil {
+		if e = pair.verifyRuntimeRuns(finish, root, w.witnessOwner, h, true); e != nil {
 			return e
 		}
 		checked, e = compactionCheckpoint(finish, root, info, lease, nil)
@@ -344,7 +344,7 @@ func RecoverSegmentCompaction(ctx context.Context, root, required string, revisi
 	if e != nil {
 		return result, e
 	}
-	defer func() { err = errors.Join(err, pair.close()) }()
+	defer func() { err = errors.Join(err, idx.closeRuntimeDisk(), pair.close()) }()
 	if e = idx.reconcile(ctx, source); e != nil {
 		return result, e
 	}
@@ -387,7 +387,7 @@ func RecoverSegmentCompaction(ctx context.Context, root, required string, revisi
 	if e = checkSegmentMaintenanceHead(ctx, w.witnessOwner, h); e != nil {
 		return result, e
 	}
-	if _, e = pair.load(ctx, w.witnessOwner, h, true); e != nil {
+	if e = pair.verifyRuntimeRuns(ctx, root, w.witnessOwner, h, true); e != nil {
 		return result, e
 	}
 	checked, e := compactionCheckpoint(ctx, root, info, lease, source)

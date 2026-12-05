@@ -221,4 +221,8 @@ capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验
 
 #### v10 启动逐代认证有序归并
 
-逐代以现有双副本 parser 验证源/catalog/承诺，分别构建私有认证固定记录 run，释放单代 map；k-way merge 保留每代一个 head，严格全局排序、五类计数与主体峰值、跨代主键及 seq 唯一、确认父项与 outbox 两辅助项交叉匹配；最终索引逐条读回验证。启动在同一独立见证 clean checkpoint 准入前，以认证磁盘查询完成 local receipt、disposition cursor、exchange key/stage/commit/recovery、outbox seq/高水位对账；错误不解释为 miss。失败关闭所有 run、最终索引和双目录租约，成功仅保留最终索引。输入 run 与输出各受256MiB预算（原累计行数与归档字节限制不变）；单代解析与活跃账本仍有界使用内存，不主张严格常量RSS。离线维护原 map 路径不变。
+逐代以现有双副本 parser 验证源/catalog/承诺，分别构建私有认证固定记录 run，释放单代 map；k-way merge 保留每代一个 head，严格全局排序、五类计数与主体峰值、跨代主键及 seq 唯一、确认父项与 outbox 两辅助项交叉匹配；最终索引逐条读回验证。启动在同一独立见证 clean checkpoint 准入前，以认证磁盘查询完成 local receipt、disposition cursor、exchange key/stage/commit/recovery、outbox seq/高水位对账；错误不解释为 miss。失败关闭所有 run、最终索引和双目录租约，成功仅保留最终索引。输入 run 与输出各受256MiB预算（原累计行数与归档字节限制不变）；单代解析与活跃账本仍有界使用内存，不主张严格常量RSS。离线维护已改用下节逐代磁盘归并。
+
+#### v10 离线维护逐代认证归并
+
+capacity、append 预测/执行/恢复、compact preview/执行/恢复复用 loadRuntimeRuns；durable=true 使用原同步且固定的两个独立副本成员句柄，逐代校验并在最终见证提交前重复认证。追加预测把已验证 predecessor disk 与 canonical delta run 归并，验证全局成员、序列、主体计数/父项及 predicted image，关闭全部预测索引后才发布候选。恢复先认证全部 pending chain，精确前像时关闭后像索引再加载 prior，保留全链 pins，最终验证 pending chain。capacity 的峰值直接取已认证全局 counts/peaks；不创建累计map。关闭、取消和磁盘错误传播，已提交清理错误保持原明确语义。维护可同时持有输入run和两个输出索引，各≤256MiB，额外私有镜像空间仍按原预算；需要临时写权限，不改变受保护字节。单代map与v9→v10初始绑定不变，容量预算及权威格式不变。

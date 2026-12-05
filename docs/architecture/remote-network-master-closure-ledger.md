@@ -202,3 +202,4 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - PR #53（`6aeb08f`）新增 Unix authority durable append 后同 preimage live append peer 版本同步，Linux FUSE fresh open 版本竞争协调；未合并。Mac ARM64 / Linux ARM64 CLI 构建 PASS，PR Go/Web/Provider CI PASS。
 - 新 Mac APFS Connector + 旧 AWS FUSE client，六个顺序预打开的共享文件 append FD 并发 1200/1200 唯一记录（每批十条、42.706s），Mac 独立 SHA-256 一致，旧非 append descriptor 覆盖 EAGAIN 且内容保全。外部写者 marker 协调首次超时，尚未获结论。新 FUSE 同时 open、逐条写入及跨 session 多写者恢复未验；Windows CLI 传输仍无执行回执。详见[真实 E2E 报告第 8 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。R04/R08/R17 保持部分完成。
+- 补验：PR #53 新 Mac APFS authority + 旧 AWS FUSE，两预开 append FD 在本地等长修改/fsync 后均 EAGAIN，`EXTERNAL` 原内容保留（49180/49627 exit 0）。此前 marker 协调超时已获有效复验；新版 FUSE 完整矩阵及跨 session 恢复仍待验，R04 状态不变。

@@ -252,6 +252,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 		chRes, chErr := h.mutateModeLocked(ctx, p.MutationChmod, 0, 0, nil, targetMode, nil)
 		if chErr != 0 || chRes.Metadata == nil {
 			delete(n.v.appendWitnesses, h)
+			delete(n.v.writeWitnesses, h)
 			n.v.mutationMu.Unlock()
 			_ = h.Release(ctx)
 			if chErr != 0 {
@@ -416,11 +417,17 @@ func (v *volume) openFreshWriteLocked(ctx context.Context, name, identity, paren
 		}
 		h, e := v.openWrite(ctx, name, parent, md, appendMode)
 		if e != syscall.EAGAIN {
-			if e == 0 && h.appendMode {
-				if v.appendWitnesses == nil {
-					v.appendWitnesses = make(map[*writeHandle]p.MountMetadata)
+			if e == 0 {
+				if v.writeWitnesses == nil {
+					v.writeWitnesses = make(map[*writeHandle]p.MountMetadata)
 				}
-				v.appendWitnesses[h] = h.expected
+				v.writeWitnesses[h] = h.expected
+				if h.appendMode {
+					if v.appendWitnesses == nil {
+						v.appendWitnesses = make(map[*writeHandle]p.MountMetadata)
+					}
+					v.appendWitnesses[h] = h.expected
+				}
 			}
 			return h, e
 		}
@@ -453,6 +460,7 @@ func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uin
 		_, e = h.mutateModeLocked(ctx, p.MutationTruncate, 0, 0, nil, 0, nil)
 		if e != 0 {
 			delete(n.v.appendWitnesses, h)
+			delete(n.v.writeWitnesses, h)
 			n.v.mutationMu.Unlock()
 			_ = h.Release(ctx)
 			return nil, 0, e
@@ -492,6 +500,7 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 	current := md
 	nodePath := n.currentPath()
 	for _, step := range steps {
+		previous := current.Version()
 		r, e := n.v.mutateLocked(ctx, p.MutationRequest{
 			Operation:      step.op,
 			Path:           nodePath,
@@ -506,6 +515,10 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 		}
 		if r.Metadata == nil {
 			return syscall.EIO
+		}
+		next := r.Metadata.Version()
+		if step.op == p.MutationChmod || step.op == p.MutationTimes || step.op == p.MutationPrivateACL {
+			n.v.acceptMetadataWitness(nodePath, parent.Identity, previous, next)
 		}
 		current = *r.Metadata
 	}
@@ -528,6 +541,7 @@ func (h *writeHandle) blockAppendRecovery() {
 	h.v.mutationMu.Lock()
 	h.appendRecoveryBlocked = true
 	delete(h.v.appendWitnesses, h)
+	delete(h.v.writeWitnesses, h)
 	h.v.mutationMu.Unlock()
 }
 
@@ -573,13 +587,27 @@ func (h *writeHandle) mutateModeLocked(ctx context.Context, op string, offset, s
 		out, e = h.v.mutationLocked(ctx, p.OperationMountWriteHandle, r, r.ID)
 	}
 	if e == 0 && out.Metadata != nil {
+		prev := h.expected
+		if witness, ok := h.v.writeWitnesses[h]; ok {
+			prev = witness
+		}
+		next := out.Metadata.Version()
 		if h.appendMode {
 			h.v.acceptAppendWitness(h, op, len(data), out)
 		}
-		h.expected = out.Metadata.Version()
-	} else if h.appendMode && (e == syscall.EAGAIN || h.v.writeBlocked) {
-		h.appendRecoveryBlocked = true
-		delete(h.v.appendWitnesses, h)
+		if op == p.MutationChmod || op == p.MutationTimes || op == p.MutationPrivateACL {
+			h.v.acceptMetadataWitness(h.path, h.parent, prev, next)
+		}
+		h.expected = next
+		if _, ok := h.v.writeWitnesses[h]; ok {
+			h.v.writeWitnesses[h] = next
+		}
+	} else if e == syscall.EAGAIN || h.v.writeBlocked {
+		delete(h.v.writeWitnesses, h)
+		if h.appendMode {
+			h.appendRecoveryBlocked = true
+			delete(h.v.appendWitnesses, h)
+		}
 	}
 	return out, e
 }
@@ -703,6 +731,7 @@ func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
 	h.v.mutationMu.Lock()
 	defer h.v.mutationMu.Unlock()
 	delete(h.v.appendWitnesses, h)
+	delete(h.v.writeWitnesses, h)
 	return h.v.call(ctx, p.OperationMountWriteRelease, p.MountHandleRequest{Handle: h.id}, nil)
 }
 

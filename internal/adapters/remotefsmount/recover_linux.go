@@ -54,12 +54,17 @@ func (h *writeHandle) reopenLocked(ctx context.Context) syscall.Errno {
 	expected := h.expected
 	if witness, ok := h.v.appendWitnesses[h]; ok {
 		expected = witness
+	} else if witness, ok := h.v.writeWitnesses[h]; ok {
+		expected = witness
 	}
 	r, e := h.v.openWrite(ctx, h.path, h.parent, expected, h.appendMode)
 	if e != 0 {
-		if e == syscall.EAGAIN && h.appendMode {
-			h.appendRecoveryBlocked = true
-			delete(h.v.appendWitnesses, h)
+		if e == syscall.EAGAIN {
+			delete(h.v.writeWitnesses, h)
+			if h.appendMode {
+				h.appendRecoveryBlocked = true
+				delete(h.v.appendWitnesses, h)
+			}
 		}
 		return e
 	}

@@ -34,3 +34,24 @@ func (v *volume) acceptAppendWitness(h *writeHandle, op string, length int, out 
 	}
 	v.appendWitnesses[h] = next
 }
+
+// acceptMetadataWitness runs under mutationMu after a committed metadata-only
+// mutation (chmod / times / private ACL) from this mount. Only live local
+// descriptors matching path, parent and the exact prior version advance so
+// reconnect witness recovery stays synchronized (e.g. git fchmodat on an open
+// .git/config.lock). External edits or identity/size changes never advance.
+func (v *volume) acceptMetadataWitness(nodePath, parentIdentity string, prev, next p.MountMetadata) {
+	if prev.Identity == "" || next.Identity != prev.Identity || next.Size != prev.Size || next == prev {
+		return
+	}
+	for h, witness := range v.writeWitnesses {
+		if h.path == nodePath && h.parent == parentIdentity && witness == prev {
+			v.writeWitnesses[h] = next
+		}
+	}
+	for h, witness := range v.appendWitnesses {
+		if h.path == nodePath && h.parent == parentIdentity && witness == prev {
+			v.appendWitnesses[h] = next
+		}
+	}
+}

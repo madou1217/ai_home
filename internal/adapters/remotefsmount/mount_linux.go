@@ -31,6 +31,7 @@ type volume struct {
 	writer                WriteClient
 	mutationMu            sync.Mutex
 	appendWitnesses       map[*writeHandle]p.MountMetadata // protected by mutationMu; live local handles only
+	writeWitnesses        map[*writeHandle]p.MountMetadata // protected by mutationMu; live local handles for reconnect witness
 	writeBlocked          bool
 	writeBlockedPermanent bool     // protected by mutationMu; permanent poison cannot auto-recover
 	unresolvedMutationIDs []string // protected by mutationMu; timed-out IDs checked before clearing writeBlocked

@@ -3,6 +3,7 @@ package networkfabric
 import (
 	"crypto/tls"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,11 +30,50 @@ type Channel struct {
 	lastRead     atomic.Int64
 	lastWrite    atomic.Int64
 
+	pathMu         sync.RWMutex
+	pathID         network.PathID
+	mode           network.Mode
+	transport      string
+	evidenceSource string
+
 	clipboardExchangeUsed atomic.Bool
 }
 
 func (c *Channel) Peer() network.NodeID       { return c.peer }
 func (c *Channel) Service() network.ServiceID { return c.service }
+func (c *Channel) PathID() network.PathID {
+	c.pathMu.RLock()
+	defer c.pathMu.RUnlock()
+	return c.pathID
+}
+func (c *Channel) Mode() network.Mode {
+	c.pathMu.RLock()
+	defer c.pathMu.RUnlock()
+	return c.mode
+}
+func (c *Channel) Transport() string {
+	c.pathMu.RLock()
+	defer c.pathMu.RUnlock()
+	return c.transport
+}
+func (c *Channel) EvidenceSource() string {
+	c.pathMu.RLock()
+	defer c.pathMu.RUnlock()
+	return c.evidenceSource
+}
+func (c *Channel) setPathMetadata(pathID network.PathID, mode network.Mode, transport, evidenceSource string) {
+	c.pathMu.Lock()
+	c.pathID = pathID
+	c.mode = mode
+	c.transport = transport
+	c.evidenceSource = evidenceSource
+	c.pathMu.Unlock()
+}
+func (c *Channel) pathMetadata() (network.PathID, network.Mode, string, string) {
+	c.pathMu.RLock()
+	defer c.pathMu.RUnlock()
+	return c.pathID, c.mode, c.transport, c.evidenceSource
+}
 
 // Done is closed when this authenticated local channel is invalidated.
 func (c *Channel) Done() <-chan struct{} { return c.done }

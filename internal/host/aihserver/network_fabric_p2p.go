@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,23 +66,54 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		minFree = v << 20
 	}
 	local := netip.MustParseAddr("127.0.0.1")
-	if o.NetworkFabricP2PBindIP != "" {
-		local, err = netip.ParseAddr(o.NetworkFabricP2PBindIP)
+	var autoOutbound *nf.PhysicalOutbound
+	resolveAuto := func() (nf.PhysicalOutbound, error) {
+		if autoOutbound != nil {
+			return *autoOutbound, nil
+		}
+		out, e := nf.SelectPhysicalOutbound()
+		if e != nil {
+			return nf.PhysicalOutbound{}, e
+		}
+		autoOutbound = &out
+		return out, nil
 	}
-	if err != nil || !local.Is4() || !local.IsGlobalUnicast() && !local.IsLoopback() || local.IsLinkLocalUnicast() {
+	if o.NetworkFabricP2PBindIP != "" {
+		if strings.EqualFold(strings.TrimSpace(o.NetworkFabricP2PBindIP), "auto") {
+			out, e := resolveAuto()
+			if e != nil || out.IPv4 == nil {
+				return nil, n.ErrPath
+			}
+			local = out.IPv4.IP
+		} else {
+			local, err = netip.ParseAddr(o.NetworkFabricP2PBindIP)
+		}
+	}
+	if err != nil || !local.Is4() || (!local.IsGlobalUnicast() && !local.IsLoopback()) || local.IsLinkLocalUnicast() || n.IsFakeIP(local) {
 		return nil, n.ErrPath
 	}
 	local6 := netip.Addr{}
 	if o.NetworkFabricP2PBindIPv6 != "" {
-		local6, err = netip.ParseAddr(o.NetworkFabricP2PBindIPv6)
-		if err != nil || !local6.Is6() || local6.Is4In6() || !local6.IsGlobalUnicast() && !local6.IsLoopback() || local6.IsLinkLocalUnicast() || local6.Zone() != "" {
-			return nil, n.ErrPath
+		if strings.EqualFold(strings.TrimSpace(o.NetworkFabricP2PBindIPv6), "auto") {
+			if out, e := resolveAuto(); e == nil && out.IPv6 != nil {
+				local6 = out.IPv6.IP
+			}
+		} else {
+			local6, err = netip.ParseAddr(o.NetworkFabricP2PBindIPv6)
+			if err != nil || !local6.Is6() || local6.Is4In6() || (!local6.IsGlobalUnicast() && !local6.IsLoopback()) || local6.IsLinkLocalUnicast() || local6.Zone() != "" || n.IsFakeIP(local6) {
+				return nil, n.ErrPath
+			}
 		}
-		check6, e := net.ListenUDP("udp6", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local6, 0)))
-		if e != nil {
-			return nil, e
+		if local6.IsValid() {
+			if !local6.Is6() || local6.Is4In6() || (!local6.IsGlobalUnicast() && !local6.IsLoopback()) || local6.IsLinkLocalUnicast() || local6.Zone() != "" || n.IsFakeIP(local6) {
+				return nil, n.ErrPath
+			}
+			check6, e := net.ListenUDP("udp6", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local6, 0)))
+			if e != nil {
+				return nil, e
+			}
+			check6.Close()
 		}
-		check6.Close()
 	}
 	// Each selected address must actually belong to this host, including sender-only mode.
 	check, e := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0)))
@@ -97,10 +129,19 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 	}()
 	parse := func(s string) (netip.AddrPort, error) {
 		a, e := netip.ParseAddrPort(s)
-		if e != nil || a.Addr() != local {
+		if e != nil || n.IsFakeIP(a.Addr()) || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
+			return netip.AddrPort{}, n.ErrPath
+		}
+		if a.Addr() != local && !(local6.IsValid() && a.Addr() == local6) {
 			return netip.AddrPort{}, n.ErrPath
 		}
 		return a, nil
+	}
+	tcpNetworkFor := func(a netip.AddrPort) string {
+		if a.Addr().Is6() {
+			return "tcp6"
+		}
+		return "tcp4"
 	}
 	if o.NetworkFabricQUICListen != "" {
 		a, e := parse(o.NetworkFabricQUICListen)
@@ -140,7 +181,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		if e != nil {
 			return nil, e
 		}
-		p.bulkTCP, e = net.Listen("tcp4", a.String())
+		p.bulkTCP, e = net.Listen(tcpNetworkFor(a), a.String())
 		if e != nil {
 			return nil, e
 		}
@@ -150,7 +191,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		if e != nil {
 			return nil, e
 		}
-		p.bulkTCPSession, e = net.Listen("tcp4", a.String())
+		p.bulkTCPSession, e = net.Listen(tcpNetworkFor(a), a.String())
 		if e != nil {
 			return nil, e
 		}
@@ -170,7 +211,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		if e != nil {
 			return nil, e
 		}
-		p.relay, e = net.Listen("tcp4", a.String())
+		p.relay, e = net.Listen(tcpNetworkFor(a), a.String())
 		if e != nil {
 			return nil, e
 		}
@@ -326,8 +367,8 @@ func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.No
 		return c, n.ErrPath
 	}
 	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
-	familyAllowed := a.Addr().Is4() || transport == "rendezvous" && a.Addr().Is6() && f.p2p.local6.IsValid()
-	if a.Port() == 0 || !familyAllowed || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	familyAllowed := a.Addr().Is4() || (a.Addr().Is6() && (transport != "rendezvous" || f.p2p.local6.IsValid()))
+	if a.Port() == 0 || !familyAllowed || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return c, n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, nf.ProbeService); e != nil {
@@ -419,8 +460,8 @@ func (f *fabricRuntime) p2pReceive(ctx context.Context, node, coordinator n.Node
 		return n.ErrPath
 	}
 	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
-	familyAllowed := a.Addr().Is4() || transport == "rendezvous" && a.Addr().Is6() && f.p2p.local6.IsValid()
-	if a.Port() == 0 || !familyAllowed || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	familyAllowed := a.Addr().Is4() || (a.Addr().Is6() && (transport != "rendezvous" || f.p2p.local6.IsValid()))
+	if a.Port() == 0 || !familyAllowed || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, nf.ProbeService); e != nil {

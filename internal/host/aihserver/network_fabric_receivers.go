@@ -66,7 +66,11 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 		return n.ErrPath
 	}
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	if e != nil {
+		return n.ErrPath
+	}
+	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	if a.Port() == 0 || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return n.ErrPath
 	}
 	src, e := f.store.Get(ctx, source)

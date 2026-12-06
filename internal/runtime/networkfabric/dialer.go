@@ -53,36 +53,42 @@ func (d *Dialer) DialPathPinned(ctx context.Context, req network.Request, expect
 func (d *Dialer) DialPathVersion(ctx context.Context, req network.Request, expected network.PathVersion) (*Channel, error) {
 	return d.dialPath(ctx, req, nil, &expected)
 }
-func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *network.Candidate, version *network.PathVersion) (channel *Channel, resultErr error) {
+func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *network.Candidate, version *network.PathVersion) (*Channel, error) {
+	ch, _, err := d.dialPathObserved(ctx, req, expected, version)
+	return ch, err
+}
+
+func (d *Dialer) dialPathObserved(ctx context.Context, req network.Request, expected *network.Candidate, version *network.PathVersion) (channel *Channel, observation network.Observation, resultErr error) {
+	var none network.Observation
 	v, err := d.registry.Version(ctx, req.Path)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	c := v.Candidate
 	if (expected != nil && c != *expected) || (version != nil && v != *version) {
-		return nil, network.ErrPath
+		return nil, none, network.ErrPath
 	}
 	if req.Source != d.manager.NodeID() || c.Source != req.Source || c.Target != req.Target {
-		return nil, network.ErrIdentity
+		return nil, none, network.ErrIdentity
 	}
 	if c.Service != req.Service {
-		return nil, network.ErrService
+		return nil, none, network.ErrService
 	}
 	if !req.AllowedModes[c.Mode] {
-		return nil, network.ErrPathMode
+		return nil, none, network.ErrPathMode
 	}
 	if req.RequiredEgress != "" {
-		return nil, network.ErrEgress
+		return nil, none, network.ErrEgress
 	}
 	if _, err = d.manager.authorize(ctx, req.Target, req.Service); err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	adapter, ok := d.adapters[c.Transport]
 	if !ok {
-		return nil, network.ErrPath
+		return nil, none, network.ErrPath
 	}
 	if e := d.registry.CheckVersions(ctx, v); e != nil {
-		return nil, e
+		return nil, none, e
 	}
 	start := time.Now()
 	defer func() { d.recordHealth(v, time.Since(start), resultErr) }()
@@ -98,29 +104,29 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 			raw.Close()
 		}
 		if e := d.registry.CheckVersions(ctx, v); e != nil {
-			return nil, e
+			return nil, none, e
 		}
 		// Only TCP dial-stage connectivity failures may trigger fallback.
 		// TLS, identity, trust, evidence, SSH auth and policy errors never do.
 		if c.Transport == "tcp" || c.Transport == "tcp-session" || c.Transport == "tcp-session-heartbeat" || c.Transport == "tcp-session-idle" {
-			return nil, classifyTCPDial(ctx, err)
+			return nil, none, classifyTCPDial(ctx, err)
 		}
-		return nil, err
+		return nil, none, err
 	}
 	if raw == nil {
-		return nil, network.ErrPath
+		return nil, none, network.ErrPath
 	}
 	if obs.Mode != c.Mode || obs.Source != c.Source || obs.Target != c.Target || obs.Path != c.ID || obs.Service != c.Service {
 		raw.Close()
-		return nil, network.ErrEvidence
+		return nil, none, network.ErrEvidence
 	}
 	if e := d.registry.CheckVersions(ctx, v); e != nil {
 		raw.Close()
-		return nil, e
+		return nil, none, e
 	}
 	ch, err := d.manager.Dial(ctx, raw, c.Target, c.Service)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	// TLS authenticator has checked actual peer key; never infer route from TLS.
 	r, err := d.manager.authorize(ctx, c.Target, c.Service)
@@ -129,12 +135,13 @@ func (d *Dialer) dialPath(ctx context.Context, req network.Request, expected *ne
 	}
 	if err != nil {
 		ch.Close()
-		return nil, err
+		return nil, none, err
 	}
 	// Reject a candidate removed or replaced while the network handshake ran.
 	if e := d.registry.CheckVersions(ctx, v); e != nil {
 		ch.Close()
-		return nil, network.ErrPath
+		return nil, none, network.ErrPath
 	}
-	return ch, nil
+	ch.setPathMetadata(c.ID, obs.Mode, c.Transport, obs.EvidenceSource)
+	return ch, obs, nil
 }

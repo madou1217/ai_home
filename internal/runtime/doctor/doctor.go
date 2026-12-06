@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/application/serverconfig"
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/adapters/pluginartifact"
 	"github.com/madou1217/ai_home/internal/adapters/plugintrust"
@@ -614,8 +616,13 @@ func checkOutboundInterface() CheckResult {
 		return res
 	}
 	active := make([]string, 0, 4)
+	skippedVirtual := make([]string, 0, 4)
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if network.IsProxyTUNInterface(iface.Name) {
+			skippedVirtual = append(skippedVirtual, iface.Name)
 			continue
 		}
 		addrs, aErr := iface.Addrs()
@@ -633,12 +640,20 @@ func checkOutboundInterface() CheckResult {
 			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
 				continue
 			}
+			if parsed, ok := netip.AddrFromSlice(ip); ok && network.IsFakeIP(parsed.Unmap()) {
+				skippedVirtual = append(skippedVirtual, fmt.Sprintf("%s(%s:fake-ip)", iface.Name, parsed.Unmap().String()))
+				continue
+			}
 			active = append(active, fmt.Sprintf("%s(%s)", iface.Name, ip.String()))
 			break
 		}
 	}
 	sort.Strings(active)
+	sort.Strings(skippedVirtual)
 	res.Details = map[string]any{"interfaces": active}
+	if len(skippedVirtual) > 0 {
+		res.Details["skippedVirtualOrFakeIP"] = skippedVirtual
+	}
 	if len(active) == 0 {
 		res.Status = StatusWarn
 		res.Summary = "no active non-loopback unicast interface detected"
@@ -736,7 +751,21 @@ func checkBusinessDatabase(ctx context.Context, aiHome string) CheckResult {
 		res.Remediation = "Check ownership and read permissions on AIH_HOME/aih.db."
 		return res
 	}
-	check, checkErr := drbackup.QuickCheckSQLite(ctx, dbPath)
+	res.Details["sizeBytes"] = info.Size()
+	qcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	check, checkErr := drbackup.QuickCheckSQLite(qcCtx, dbPath)
+	if checkErr != nil && (errors.Is(checkErr, context.DeadlineExceeded) || strings.Contains(strings.ToLower(checkErr.Error()), "deadline exceeded")) {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer probeCancel()
+		if schemaVer, probeErr := drbackup.ProbeSQLiteSchema(probeCtx, dbPath); probeErr == nil {
+			res.Status = StatusWarn
+			res.Summary = fmt.Sprintf("size=%.2f MiB, readable (schema_version=%d); PRAGMA quick_check timed out on large live DB", float64(info.Size())/(1<<20), schemaVer)
+			res.Remediation = "Run an offline snapshot verification (`aih backup snapshot` + `aih backup verify-snapshot`) during low load."
+			res.Details["schemaVersion"] = schemaVer
+			return res
+		}
+	}
 	if checkErr != nil || !strings.EqualFold(check, "ok") {
 		res.Status = StatusFail
 		res.Summary = fmt.Sprintf("PRAGMA quick_check failed: %q (%v)", check, checkErr)
@@ -744,7 +773,6 @@ func checkBusinessDatabase(ctx context.Context, aiHome string) CheckResult {
 		return res
 	}
 	res.Summary = fmt.Sprintf("size=%.2f MiB, PRAGMA quick_check=ok", float64(info.Size())/(1<<20))
-	res.Details["sizeBytes"] = info.Size()
 	return res
 }
 

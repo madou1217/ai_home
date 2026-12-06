@@ -64,6 +64,8 @@ Never copy an identity database to another device.`)
 		timeout := 6 * time.Second
 		for i := 1; i < len(args); i++ {
 			switch args[i] {
+			case "--json":
+				// p2p-gather always emits structured JSON; accept --json explicitly.
 			case "--stun":
 				if i+1 >= len(args) {
 					return errInvalidCommand

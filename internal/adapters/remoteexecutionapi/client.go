@@ -152,10 +152,74 @@ func (client *Client) List(ctx context.Context, selector TargetSelector) (ListRe
 }
 
 // ListWithOptions returns paginated/filtered target candidates using server-side query options.
+// Against older servers that reject pagination query parameters with 400 invalid_query,
+// it transparently falls back to an unpaginated fetch and applies local slicing.
 func (client *Client) ListWithOptions(ctx context.Context, selector TargetSelector, options ListOptions) (ListResponse, error) {
 	var response ListResponse
 	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &options, &response)
+	if err != nil && hasListOptions(options) && isLegacyUnknownQueryParamError(err) {
+		var legacy ListResponse
+		if fallbackErr := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, nil, &legacy); fallbackErr == nil {
+			return applyClientSideListOptions(legacy, options), nil
+		}
+	}
 	return response, err
+}
+
+func hasListOptions(options ListOptions) bool {
+	return options.Limit != nil || options.Offset > 0 || options.ReadyOnly || options.IncludeCandidates != nil || options.IncludeInventory != nil
+}
+
+func isLegacyUnknownQueryParamError(err error) bool {
+	var remoteErr RemoteError
+	if !errors.As(err, &remoteErr) {
+		return false
+	}
+	return remoteErr.StatusCode == http.StatusBadRequest &&
+		strings.EqualFold(strings.TrimSpace(remoteErr.Code), "invalid_query") &&
+		strings.Contains(strings.ToLower(remoteErr.Message), "unknown query parameter")
+}
+
+func applyClientSideListOptions(resp ListResponse, options ListOptions) ListResponse {
+	candidates := resp.Candidates
+	if options.ReadyOnly {
+		filtered := make([]remoteexecution.TargetCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if c.Preflight.Ready {
+				filtered = append(filtered, c)
+			}
+		}
+		candidates = filtered
+	}
+	total := len(candidates)
+	resp.TotalCandidates = total
+	if options.IncludeCandidates != nil && !*options.IncludeCandidates {
+		resp.Candidates = []remoteexecution.TargetCandidate{}
+		resp.Limit = 0
+		resp.Offset = 0
+		resp.Truncated = total > 0
+		return resp
+	}
+	offset := options.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(candidates) {
+		offset = len(candidates)
+	}
+	sliced := candidates[offset:]
+	limit := 0
+	if options.Limit != nil && *options.Limit > 0 {
+		limit = *options.Limit
+		if len(sliced) > limit {
+			sliced = sliced[:limit]
+		}
+	}
+	resp.Candidates = sliced
+	resp.Offset = offset
+	resp.Limit = limit
+	resp.Truncated = offset+len(sliced) < total
+	return resp
 }
 
 // Resolve resolves one explicit or unambiguous target.

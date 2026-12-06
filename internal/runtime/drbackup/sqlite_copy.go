@@ -77,3 +77,21 @@ func QuickCheckSQLite(ctx context.Context, dbPath string) (string, error) {
 	_, check, err := inspectSQLiteReadOnly(ctx, dbPath)
 	return check, err
 }
+
+// ProbeSQLiteSchema opens dbPath read-only and returns PRAGMA schema_version.
+func ProbeSQLiteSchema(ctx context.Context, dbPath string) (int64, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return 0, errors.New("sqlite path required")
+	}
+	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_busy_timeout=2000"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return 0, fmt.Errorf("open sqlite %s: %w", dbPath, err)
+	}
+	defer func() { _ = db.Close() }()
+	var schemaVer int64
+	if err := db.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&schemaVer); err != nil {
+		return 0, fmt.Errorf("sqlite schema_version %s: %w", filepath.Base(dbPath), err)
+	}
+	return schemaVer, nil
+}

@@ -2,7 +2,7 @@
 
 **R07 部分完成。** Mac 上的 DSH Web 已用真实模型恢复原生会话并完成文件读写。Pi 已在手动压缩后从新进程读回摘要中的标记。Pi 的另一条会话完成两次自动压缩，随后恢复失败。隔离 AIH Gateway 已在进程被强制停止后恢复一条真实 DeepSeek 工具回合。
 
-本次本地实测发生在北京时间 00:22–00:43。CLI 基线为 `4be6933ff`，DSH 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
+本次本地实测发生在北京时间 00:22–00:48。CLI 基线为 `4be6933ff`，DSH 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
 
 ## 本轮真实推理与恢复
 
@@ -14,6 +14,7 @@
 | Pi 1.4.0，池模型 `deepseek-flash` | 原生 `read` 读取文件，再从新 CLI 进程恢复精确会话，关闭工具并要求复述 | 原生文件工具回执成功，两次回复均精确匹配随机标记。会话 `ffa7ffa0-0bb8-4fc1-823d-d92482650279` | `pi-first.json`、`pi-resume.json` |
 | Pi，同一会话 | 原生 RPC 手动压缩，再从新 CLI 进程无工具恢复 | 摘要 874 字节，含初始标记。保留的普通消息均未复述该标记。恢复后返回精确标记，退出 0 | `pi-compact.json` |
 | Pi 1.4.0，同一池模型、另一新会话 | 原生工具读取 301 行，自动达到阈值，随后重启 CLI 恢复 | 两次 `compaction_start/end` 均为 `reason=threshold`，无中止，第一轮答对。恢复时 HTTP 400 `unsupported_parameter`，刷新后的独立重试也返回 400。会话 `f59b6ece-a8a1-4ed4-bc0d-4b79baad911a` | `pi-auto-compact.json`、`pi-wire-retry.json`、`gateway-wire.jsonl` |
+| CodeBuddy 与 CodeBuddy CN 2.189.0，`aih codebuddy relay` / `aih codebuddycn relay`，固定账号路由至 Claude #25 的 `deepseek-v4.1-flash` | 各自用原生 `Read` 读入随机色号，精确 ID 恢复、手动 `/compact`，再从新进程关闭工具并要求复述 | 两个入口分别记录匹配的工具调用 ID 和成功回执、一次 `system/compact_boundary`、压缩前后精确复述、原生 `result/success`。每条会话均有四次实际上游 HTTP 200。国际版 `b98921a1-e994-4ca2-ba92-d2b279c1cdb4`，CN `720bbf38-accd-4f5c-ae8f-decd771c4783` | `codebuddy-pinned-compact.json`、`codebuddy-cn-pinned-compact.json`、`codebuddy-native-receipts.json` |
 | AIH Chat Completions，Claude #25、`deepseek-v4.1-flash`、high effort | 已有 Gateway 上原样回传真实 `reasoning_content` 和 `read_palette` 工具结果 | 两次 HTTP 200，首轮有非空推理及工具调用，第二轮 `finish_reason=stop`，答复包含读出的色号。另一次首轮仅有工具调用，单独保留 | `gateway-pinned-reasoning.json`、`gateway-pinned-unsigned.json` |
 | 隔离 AIH Gateway `fe0005d70`，同一上游模型与模式 | 首轮后 SIGKILL 隔离进程，以同一端口、数据目录和凭据重启，再提交原回合与真实工具结果 | PID 24532 退出 −9，PID 24624 接续。首轮含 556 字节 `reasoning_content` 和原始工具调用 ID。两次真实上游 `/v1/messages` 均返回 200，第二次含 `thinking`、`tool_use`，最终答复含正确色号。隔离库保有 2 条连续性记录 | `gateway-real-restart-v2.json`、`gateway-restart-durability.json`、`gateway-restart-build.json` |
 
@@ -48,7 +49,8 @@
 | Claude Code、Codex | 12-06 Suite 5 的 Claude CLI 输出文件中的标记，Codex CLI 记录 `cat probe.txt` 并输出正确标记 | Codex 原生 App Server 指定账号的完整远程回合，以及两入口的故障和压缩恢复 |
 | OpenCode 2.4.2 | 12-06 Suite 5C 的 `big-pickle` 实际读取文件并输出正确标记 | 指定 BYOK 账号与模型的远程写入、恢复、真实 ACK |
 | Antigravity | 12-03 AWS AGY 以 `gemini-4-hydrogen` 读取并编辑 Mac 权威文件，Mac 命令返回 `Darwin`，原生 `end_turn`。12-06 Suite 5 另记录 AWS CLI 版本 1.5.20 | 当前构建的跨设备重跑及断线恢复 |
-| Gemini CLI、Kimi CLI、CodeBuddy / CN | 11-29 #25 报告各有 2 个 Reply + ACK。CodeBuddy / CN 有成功终态，Gemini 终态未独立确认，Kimi 有退出 0 与恢复提示 | 本轮实际版本、推理、文件与历史恢复。旧路由对实际服务账号未逐回合独立核验 |
+| CodeBuddy / CN | 上表两个官方入口分别使用 `AIH_CHAT_CONTINUITY=deepseek-unsigned` 和各自独立的 scope。压缩后的模型请求均仅含 system、user、user 三条消息。11-29 #25 报告还各有 2 个 Reply + ACK | 自动压缩、远程工作区和当前版本跨设备消息恢复 |
+| Gemini CLI、Kimi CLI | 11-29 #25 报告各有 2 个 Reply + ACK。Gemini 终态未独立确认，Kimi 有退出 0 与恢复提示 | 本轮实际版本、推理、文件与历史恢复。旧路由对实际服务账号未逐回合独立核验 |
 | Kiro、Qoder / CN 家族 | 11-29 Kiro 3.7.1 创建会话时提示 `Authentication required`。Qoder 1.1.101 显示 `Not logged in`，官方 BYOK 向导需要登录 | 当前授权身份下的实际 BYOK 推理和家族代表端到端回合 |
 | 其他协作客户端 | 11-29 #25 报告另列 Grok、ZCode、WorkBuddy / CN、Cline 的账本回复及各自原生状态 | 各客户端仍以其专属协议、终态和当前账号证据为准 |
 
@@ -60,6 +62,6 @@
 | --- | --- | --- |
 | F01–F04 | 本地启动与真实文件工具、12-03 AGY 单一远程组合，以及此前 Codex App Server 的协议启动 | 各受支持远程工作区组合中的真实模型读、写、命令、审批和恢复 |
 | F05、F09 | 12-06 Suite 2 的五个房间成员、消息幂等、操作员 ACK 和拓扑查询。采样时五个节点均为 `nativeConnected=false` | 同一轮在线的两个原生模型真实互投与 ACK、去重、断线后账本与界面一致 |
-| F06 | 本轮 Pi 与 DSH 实际调用上游，另有显式账号和模型的 DSH 流程。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
+| F06 | 本轮 Pi、DSH Web、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
 | F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
-| F08 | Pi 的精确会话、手动压缩和一个仅保留纯文本的自动压缩案例在新进程中续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩保留非空推理的三个案例返回 400，包含两个全程显式绑定路由。DSH 压缩、跨设备消息及其余客户端续聊 |
+| F08 | Pi 的手动压缩和一个仅保留纯文本的自动压缩案例、CodeBuddy 与 CN 的手动压缩均在新进程中续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩保留非空推理的三个案例返回 400，包含两个全程显式绑定路由。DSH 压缩、跨设备消息及其余客户端续聊 |

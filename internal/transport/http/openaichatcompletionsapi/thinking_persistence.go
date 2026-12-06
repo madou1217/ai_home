@@ -138,6 +138,28 @@ func (c *thinkingContinuity) durablePut(ctx context.Context, key, secret [32]byt
 	}
 	return c.store.WriteThinkingContinuity(ctx, row, now.UnixMilli())
 }
+
+// putCheckpoint persists a verified empty-thinking compaction anchor without
+// overwriting an existing non-empty signed reasoning record.
+func (c *thinkingContinuity) putCheckpoint(ctx context.Context, key, secret [32]byte) error {
+	if c.store == nil {
+		return errContinuityDegraded
+	}
+	if existing, found := c.durableLookup(ctx, key, secret); found {
+		if len(existing) != 0 {
+			return errContinuityDegraded
+		}
+		return nil
+	}
+	if err := c.durablePut(ctx, key, secret, nil); err != nil {
+		return err
+	}
+	verified, ok := c.durableLookup(ctx, key, secret)
+	if !ok || len(verified) != 0 {
+		return errContinuityDegraded
+	}
+	return nil
+}
 func (c *thinkingContinuity) durableTouch(ctx context.Context, secret [32]byte, keys map[[32]byte][]inference.ReasoningContent) bool {
 	digests := make(map[[32]byte][32]byte, len(keys))
 	for k, blocks := range keys {

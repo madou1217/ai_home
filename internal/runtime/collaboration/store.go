@@ -42,13 +42,22 @@ type Store struct {
 	room string
 }
 
-// This initial local transport uses POSIX private file permissions.
-// Windows requires explicit ACL support before enrollment can be enabled.
+// checkPlatform permits macOS, Linux, and Windows runtimes. POSIX private mode
+// bits (0700/0600) are enforced on Unix; Windows relies on user-profile NTFS ACLs.
 func checkPlatform() error {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return errors.New("local collaboration mailbox requires macOS or Linux private directory permissions")
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+		return nil
+	default:
+		return errors.New("local collaboration mailbox requires macOS, Linux, or Windows")
 	}
-	return nil
+}
+
+func enforcePrivatePerm(mode os.FileMode) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return mode.Perm()&0077 == 0
 }
 
 // Init creates a new private room, never overwrites an existing database.
@@ -99,7 +108,7 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if !info.IsDir() || !enforcePrivatePerm(info.Mode()) {
 		return nil, errors.New("room must be a private directory (0700)")
 	}
 	path := filepath.Join(room, dbName)
@@ -107,7 +116,7 @@ func open(ctx context.Context, room string, checkVersion bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || !enforcePrivatePerm(info.Mode()) {
 		return nil, errors.New("room database must be a private regular file")
 	}
 	uriPath := filepath.ToSlash(path)

@@ -32,6 +32,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
 	"github.com/madou1217/ai_home/internal/runtime/agysession"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
@@ -71,6 +72,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiarchivedsessionsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatpasteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclaudepreflightapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicollaborationapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplanebootstrapapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
@@ -329,11 +331,13 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		ServerID: func(ctx context.Context) (string, error) {
 			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
 		},
-		Connections:    sshSource,
-		Workspaces:     sshSource,
-		Catalog:        dependencies.Catalog,
-		AccountModels:  dependencies.Store,
-		AccountDetails: dependencies.Store,
+		Connections:       sshSource,
+		Workspaces:        sshSource,
+		Catalog:           dependencies.Catalog,
+		AccountModels:     dependencies.Store,
+		AccountDetails:    dependencies.Store,
+		AccountBlocks:     dependencies.Store,
+		RoutingExclusions: dependencies.Store,
 		ConnectorWorkspaces: func(ctx context.Context) ([]remoteexecution.WorkspaceFact, error) {
 			workspaces, listErr := workspaceStore.List(ctx)
 			if listErr != nil {
@@ -356,6 +360,20 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			}
 			return facts, nil
 		},
+		ConnectorLiveStatus: func(_ context.Context, workspaceID string) (webuiremotetargetsapi.ConnectorSessionProbe, bool) {
+			status, ok := workspaceHub.Status(workspaceID)
+			if !ok {
+				return webuiremotetargetsapi.ConnectorSessionProbe{}, false
+			}
+			return webuiremotetargetsapi.ConnectorSessionProbe{
+				Online:      status.Online,
+				SessionID:   status.SessionID,
+				ConnectedAt: status.ConnectedAt,
+				LastSeenAt:  status.LastSeenAt,
+				Platform:    status.Platform,
+				RunCommand:  status.Capabilities.RunCommand,
+			}, true
+		},
 	}
 	remoteTargets, err := webuiremotetargetsapi.NewHandler(webuiremotetargetsapi.Dependencies{
 		Authorizer: authorizer,
@@ -363,6 +381,13 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建远程执行目标接口失败: %w", err)
+	}
+	collaborationHandler, err := webuicollaborationapi.NewHandler(webuicollaborationapi.Dependencies{
+		Authorizer: authorizer,
+		RoomDirs:   collaboration.DefaultRoomDirs(dependencies.AIHomeDir),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建协作拓扑接口失败: %w", err)
 	}
 
 	agyDatabase, err := appstate.DatabasePath(dependencies.AIHomeDir)
@@ -1073,6 +1098,10 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "GET " + webuiremotetargetsapi.Path, Handler: remoteTargets},
 		{Pattern: "GET " + webuiremotetargetsapi.ResolvePath, Handler: remoteTargets},
 		{Pattern: "GET " + webuiremotetargetsapi.DoctorPath, Handler: remoteTargets},
+		{Pattern: "GET " + webuicollaborationapi.RoomsPath, Handler: collaborationHandler},
+		{Pattern: "GET " + webuicollaborationapi.TopologyPath, Handler: collaborationHandler},
+		{Pattern: "GET " + webuicollaborationapi.MessagesPath, Handler: collaborationHandler},
+		{Pattern: "POST " + webuicollaborationapi.AckPath, Handler: collaborationHandler},
 		{Pattern: "GET " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "POST " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "GET " + webuiagysessionapi.DetailPath, Handler: agySessions, SkipPublicAlias: true},

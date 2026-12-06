@@ -57,6 +57,17 @@ var nativeID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 func validNativeID(id string) bool { return nativeID.MatchString(id) }
 
+func supportedNativeHarness(harness string) bool {
+	switch harness {
+	case "pi", "dsh", "claude", "codex",
+		"agy", "opencode", "gemini", "kimi",
+		"codebuddy", "codebuddycn", "kiro", "qoder", "qodercn":
+		return true
+	default:
+		return false
+	}
+}
+
 // beginNative is called only while holding the member's process lock.
 // The first native session owns this enrollment permanently; switching/forking
 // requires another enrollment. Generation is replaced after a crash or restart.
@@ -65,7 +76,7 @@ func (s *Store) beginNative(ctx context.Context, m Member, id string) (NativeIde
 	if harness == "dsh-tui" {
 		harness = "dsh" // Both profiles share the DSH session identity namespace.
 	}
-	if (harness != "pi" && harness != "dsh" && harness != "claude" && harness != "codex") || !validNativeID(id) {
+	if !supportedNativeHarness(harness) || !validNativeID(id) {
 		return NativeIdentity{}, errors.New("invalid native session identity")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

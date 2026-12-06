@@ -181,6 +181,7 @@ type serverHandlers struct {
 	fabricManagement   http.Handler
 	fabricPlugins      *pluginhost.Service
 	fabricClipboard    *clipboardRuntime
+	fabricProxyLeases  *sshproxy.LeaseManager
 	desktopTranslation *desktoptranslation.Service
 	// webUIChat 是聊天轮次入口：管理前缀与浏览器 /v0/webui/chat/* 均由 Go 应答。
 	webUIChat http.Handler
@@ -523,6 +524,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		fabric.plugins = handlers.fabricPlugins
 		if handlers.fabricClipboard != nil {
 			fabric.clipboard = handlers.fabricClipboard.service
+		}
+		if handlers.fabricProxyLeases != nil {
+			fabric.setProxyBorrowBackend(handlers.fabricProxyLeases)
 		}
 		handlers.fabricManagement = newFabricManagementHandler(fabric, webuiAccountsAuthorizer)
 		resources = append([]io.Closer{fabric}, resources...)
@@ -1534,6 +1538,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 	imageEgress := newImageAccountEgress(func() *runtimeegress.Manager {
 		return egressManager
 	})
+	fabricProxyLeases := sshproxy.NewLeaseManager(sshProxySupervisor, aiHomeDir, egressManager)
 	webuiDeps := newWebUIDependencies(webuiDependenciesInputs{
 		host:                  dependencies,
 		authorizer:            authorizer,
@@ -1586,6 +1591,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		familyRelayHandler:        familyRelayHandler,
 		pluginBundle:              pluginBundle,
 		pricingService:            sharedPricingService,
+		proxyRuntime:              fabricProxyLeases,
 	})
 	startupRuntime, err := newWebUIStartupRuntime(webuiStartupRuntimeInputs{
 		ctx:            ctx,
@@ -1881,6 +1887,7 @@ func newHandlers(dependencies handlerDependencies) (_ serverHandlers, _ []io.Clo
 		plugins:               pluginBundle.Handlers,
 		fabricPlugins:         pluginBundle.HostService,
 		fabricClipboard:       clipboardRuntimeService,
+		fabricProxyLeases:     fabricProxyLeases,
 		accounts:              accountsHandler,
 		accountAuth:           accountAuthHandler,
 		clientProps:           clientPropsHandler,

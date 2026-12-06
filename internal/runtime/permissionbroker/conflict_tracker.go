@@ -88,6 +88,13 @@ type conflictKey struct {
 	pathKey     string
 }
 
+const maxTrackedLastVersions = 4096
+
+type trackedVersion struct {
+	version   string
+	updatedAt time.Time
+}
+
 // WriteConflictTracker correlates active RemoteExec/PTY windows, RemoteFS
 // authority mutations, open AIH write handles, and RemoteWatch events.
 // External unmanaged write competition quarantines only the affected path
@@ -102,7 +109,7 @@ type WriteConflictTracker struct {
 	windows     map[string]*ExecWindow
 	mutations   map[conflictKey][]trackedMutation
 	openWrites  map[conflictKey][]*openWriteHandle
-	lastVersion map[conflictKey]string
+	lastVersion map[conflictKey]trackedVersion
 	conflicts   map[conflictKey]*ConflictRecord
 	nextWriteID uint64
 }
@@ -128,7 +135,7 @@ func NewWriteConflictTracker(opts ConflictTrackerOptions) *WriteConflictTracker 
 		windows:         make(map[string]*ExecWindow),
 		mutations:       make(map[conflictKey][]trackedMutation),
 		openWrites:      make(map[conflictKey][]*openWriteHandle),
-		lastVersion:     make(map[conflictKey]string),
+		lastVersion:     make(map[conflictKey]trackedVersion),
 		conflicts:       make(map[conflictKey]*ConflictRecord),
 	}
 }
@@ -206,7 +213,7 @@ func (t *WriteConflictTracker) TrackOpenWrite(workspaceID, relPath, expectedVers
 	}
 	t.openWrites[key] = append(t.openWrites[key], entry)
 	if expectedVersion != "" {
-		t.lastVersion[key] = expectedVersion
+		t.setLastVersionLocked(key, expectedVersion, entry.openedAt)
 	}
 	t.mu.Unlock()
 
@@ -251,7 +258,7 @@ func (t *WriteConflictTracker) RecordRemoteFSMutation(workspaceID, relPath, muta
 		recordedAt:  now,
 	})
 	if resultingVersion != "" {
-		t.lastVersion[key] = resultingVersion
+		t.setLastVersionLocked(key, resultingVersion, now)
 	}
 }
 
@@ -270,15 +277,18 @@ func (t *WriteConflictTracker) ObserveWatchEvent(workspaceID, relPath, eventKind
 	now := t.now()
 	t.pruneLocked(now)
 
-	// 1. Check recent AIH RemoteFS mutation echo.
+	// 1. Check recent AIH RemoteFS mutation echoes (scan backwards so slightly
+	// out-of-order watch echoes for rapid mutations are still recognized).
 	if muts := t.mutations[key]; len(muts) > 0 {
-		latest := muts[len(muts)-1]
-		if observedVersion == "" || latest.version == "" || observedVersion == latest.version {
-			return WatchClassification{
-				WorkspaceID: workspaceID,
-				Path:        norm,
-				Origin:      OriginAIHRemoteFS,
-				MutationID:  latest.mutationID,
+		for i := len(muts) - 1; i >= 0; i-- {
+			m := muts[i]
+			if observedVersion == "" || m.version == "" || observedVersion == m.version {
+				return WatchClassification{
+					WorkspaceID: workspaceID,
+					Path:        norm,
+					Origin:      OriginAIHRemoteFS,
+					MutationID:  m.mutationID,
+				}
 			}
 		}
 	}
@@ -307,15 +317,16 @@ func (t *WriteConflictTracker) ObserveWatchEvent(workspaceID, relPath, eventKind
 	}
 
 	// 3. Unmanaged external write detected. Quarantine ONLY this path when it
-	// collides with an active AIH write handle or diverges from the last AIH
-	// authority version tracked for this path.
-	expectedVersion := t.lastVersion[key]
+	// collides with an active AIH write handle, diverges from the last AIH
+	// authority version tracked for this path, or lacks an observed version to
+	// prove invariance against a tracked version.
+	expectedVersion := t.lastVersion[key].version
 	hasOpenWrite := len(t.openWrites[key]) > 0
 	if hasOpenWrite {
 		expectedVersion = t.openWrites[key][len(t.openWrites[key])-1].expectedVersion
 	}
 	versionDiverged := observedVersion != "" && expectedVersion != "" && observedVersion != expectedVersion
-	if hasOpenWrite || versionDiverged || expectedVersion != "" {
+	if hasOpenWrite || versionDiverged || (observedVersion == "" && expectedVersion != "") {
 		detail := "external unmanaged modification collided with tracked AIH file state"
 		if hasOpenWrite {
 			detail = "external unmanaged modification occurred during open AIH RemoteFS write"
@@ -517,5 +528,37 @@ func (t *WriteConflictTracker) pruneLocked(now time.Time) {
 		} else {
 			t.mutations[k] = kept
 		}
+	}
+	if len(t.lastVersion) > maxTrackedLastVersions {
+		t.evictOldestVersionsLocked(maxTrackedLastVersions)
+	}
+}
+
+func (t *WriteConflictTracker) setLastVersionLocked(key conflictKey, version string, now time.Time) {
+	t.lastVersion[key] = trackedVersion{version: version, updatedAt: now}
+	if len(t.lastVersion) > maxTrackedLastVersions {
+		t.evictOldestVersionsLocked(maxTrackedLastVersions)
+	}
+}
+
+func (t *WriteConflictTracker) evictOldestVersionsLocked(limit int) {
+	for len(t.lastVersion) > limit {
+		var oldestKey conflictKey
+		var oldestTime time.Time
+		first := true
+		for k, v := range t.lastVersion {
+			if _, hasOpen := t.openWrites[k]; hasOpen {
+				continue
+			}
+			if first || v.updatedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.updatedAt
+				first = false
+			}
+		}
+		if first {
+			return
+		}
+		delete(t.lastVersion, oldestKey)
 	}
 }

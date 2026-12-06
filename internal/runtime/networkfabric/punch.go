@@ -129,7 +129,8 @@ type PunchResult struct {
 // packet arrives from a NAT-rewritten endpoint.
 func RunPunch(ctx context.Context, demux *UDPDemuxConn, cfg PunchConfig) (PunchResult, error) {
 	var zero PunchResult
-	if demux == nil || !network.ValidNodeID(cfg.LocalNode) || !network.ValidNodeID(cfg.PeerNode) || cfg.LocalNode == cfg.PeerNode {
+	var zeroNonce [32]byte
+	if demux == nil || !network.ValidNodeID(cfg.LocalNode) || !network.ValidNodeID(cfg.PeerNode) || cfg.LocalNode == cfg.PeerNode || cfg.SessionNonce == zeroNonce {
 		return zero, network.ErrIdentity
 	}
 	localAddr := demux.LocalAddrPort()
@@ -191,7 +192,7 @@ func RunPunch(ctx context.Context, demux *UDPDemuxConn, cfg PunchConfig) (PunchR
 			// Immediately reply with an authenticated Ack to the observed source.
 			ack := BuildPunchPacket(cfg.SessionNonce, cfg.LocalNode, punchKindAck, verified.Round, verified.TxNonce)
 			_, _ = demux.WritePunch(ack, addr)
-			if _, seen := knownType[addr]; !seen {
+			if _, seen := knownType[addr]; !seen && len(targets) < maxSignalingCandidates {
 				// Capture verified peer-reflexive (prflx) address and probe it back.
 				knownType[addr] = ICECandidatePrflx
 				targets = append(targets, ICECandidate{

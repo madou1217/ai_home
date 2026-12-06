@@ -140,6 +140,10 @@ func ResolveRoomPath(rootDirs []string, roomID string) (string, error) {
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.ContainsAny(rel, `/\`) {
 			continue
 		}
+		dirInfo, dirErr := os.Lstat(candidate)
+		if dirErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			continue
+		}
 		dbPath := filepath.Join(candidate, dbName)
 		if info, statErr := os.Lstat(dbPath); statErr == nil && info.Mode().IsRegular() {
 			return candidate, nil

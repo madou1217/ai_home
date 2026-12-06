@@ -362,6 +362,9 @@ FROM permission_grants WHERE id = ?`, id)
 	if g.State != StatePending {
 		return Grant{}, ErrGrantAlreadyUsed
 	}
+	if approve && scope == ScopeSession && strings.TrimSpace(g.SessionID) == "" {
+		return Grant{}, errors.New("session-scoped grant requires a non-empty sessionID")
+	}
 	if scope != "" {
 		g.Scope = scope
 	}
@@ -374,7 +377,11 @@ FROM permission_grants WHERE id = ?`, id)
 	if reason != "" {
 		g.Reason = RedactSummary(reason)
 	}
-	if expiresAtMS > 0 {
+	if approve {
+		// Explicit approval replaces the pending expiration (0 clears expiry for
+		// session/policy-rule grants unless an explicit TTL was requested).
+		g.ExpiresAtMS = expiresAtMS
+	} else if expiresAtMS > 0 {
 		g.ExpiresAtMS = expiresAtMS
 	}
 	g.DecidedAtMS = decidedAtMS
@@ -487,7 +494,7 @@ ORDER BY decided_at_ms DESC, created_at_ms DESC`,
 		if scanErr != nil {
 			return Grant{}, false, scanErr
 		}
-		if g.Scope == ScopeSession && g.SessionID != "" && g.SessionID != sessionID {
+		if g.Scope == ScopeSession && (g.SessionID == "" || g.SessionID != sessionID) {
 			continue
 		}
 		return g, true, nil

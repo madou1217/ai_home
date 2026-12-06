@@ -139,6 +139,14 @@ func darwinStartedAtOrAfter(start unix.Timeval, sec, usec int64) bool {
 	return start.Sec > sec || (start.Sec == sec && int64(start.Usec) >= usec)
 }
 
+func darwinStartedAtOrBefore(start unix.Timeval, limit time.Time) bool {
+	if start.Sec <= 0 || start.Usec < 0 || start.Usec >= 1_000_000 {
+		return false
+	}
+	procStart := time.Unix(start.Sec, int64(start.Usec)*int64(time.Microsecond))
+	return !procStart.After(limit)
+}
+
 func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 	boot, err := darwinBootSessionID()
 	if err != nil {
@@ -153,7 +161,6 @@ func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 	}
 	active := 0
 	leaderFound := false
-	allMembersMatchTrackedGroup := record.ProcessGroup > 0 && record.PID == record.ProcessGroup && record.StartSec > 0 && record.StartUsec >= 0 && record.StartUsec < 1_000_000
 	for _, member := range members {
 		if int(member.Proc.P_pid) == record.PID {
 			leaderFound = true
@@ -164,18 +171,74 @@ func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 		}
 		if member.Proc.P_stat != 5 { // SZOMB
 			active++
-			if member.Eproc.Pgid != int32(record.ProcessGroup) || !darwinStartedAtOrAfter(member.Proc.P_starttime, record.StartSec, record.StartUsec) {
-				allMembersMatchTrackedGroup = false
-			}
 		}
 	}
 	if active == 0 {
 		return true, nil
 	}
-	if !leaderFound && !allMembersMatchTrackedGroup {
+	if !leaderFound {
 		return false, errors.New("macOS process group leader is absent; family identity cannot be proven")
 	}
 	return false, nil
+}
+
+// darwinSweepExitedProcessGroup is strictly for immediate post-Wait() cleanup
+// of the exact live process group we just reaped. Because the gate shell leader
+// exited seconds/milliseconds ago, it verifies every remaining active member
+// belongs to our UID, matches the recorded PGID, and started strictly within
+// [record.Start, leaderReapedAt+1s] before issuing a single SIGKILL.
+func darwinSweepExitedProcessGroup(record runnerFamilyRecord, leaderReapedAt time.Time, timeout time.Duration) error {
+	boot, err := darwinBootSessionID()
+	if err != nil {
+		return err
+	}
+	if boot != record.BootID {
+		return nil
+	}
+	members, err := darwinProcessGroupMembers(record.ProcessGroup)
+	if err != nil {
+		return err
+	}
+	uid := uint32(os.Getuid())
+	upperBound := leaderReapedAt.Add(time.Second)
+	active := 0
+	for _, member := range members {
+		if int(member.Proc.P_pid) == record.PID {
+			start := member.Proc.P_starttime
+			if start.Sec != record.StartSec || int64(start.Usec) != record.StartUsec {
+				return errors.New("macOS process group leader identity was reused")
+			}
+		}
+		if member.Proc.P_stat != 5 { // SZOMB
+			active++
+			if member.Eproc.Pgid != int32(record.ProcessGroup) ||
+				member.Eproc.Pcred.P_ruid != uid ||
+				!darwinStartedAtOrAfter(member.Proc.P_starttime, record.StartSec, record.StartUsec) ||
+				!darwinStartedAtOrBefore(member.Proc.P_starttime, upperBound) {
+				return errors.New("macOS process group member outside live leader window; refusing to kill")
+			}
+		}
+	}
+	if active == 0 {
+		return nil
+	}
+	if err = syscall.Kill(-record.ProcessGroup, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		empty, err := darwinProcessGroupEmpty(record.ProcessGroup)
+		if err != nil {
+			return err
+		}
+		if empty {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errCommandTerminationUnconfirmed
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func darwinKillProcessGroup(record runnerFamilyRecord, timeout time.Duration) error {
@@ -401,9 +464,10 @@ func runDarwinProcessGroupCommand(ctx context.Context, cmd *exec.Cmd, jobID, dir
 	}
 
 	waitErr := cmd.Wait()
+	leaderReapedAt := time.Now()
 	resultBytes, resultErr := io.ReadAll(resultRead)
 	readCloseErr := resultRead.Close()
-	familyErr := darwinKillProcessGroup(record, commandKillGrace)
+	familyErr := darwinSweepExitedProcessGroup(record, leaderReapedAt, commandKillGrace)
 	if errors.Is(waitErr, exec.ErrWaitDelay) || familyErr != nil {
 		return commandCompletion{Started: true, Confirmed: false, ExitCode: -1, Err: errors.Join(waitErr, resultErr, readCloseErr, familyErr, errCommandTerminationUnconfirmed)}
 	}

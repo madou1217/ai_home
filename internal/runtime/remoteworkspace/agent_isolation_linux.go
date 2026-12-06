@@ -191,10 +191,16 @@ func privateProjection(home, workspace, bridge string) error {
 }
 
 func reservedStrictEnvKey(key string) bool {
-	switch strings.ToUpper(strings.TrimSpace(key)) {
-	case "", "HOME", "PATH", "SHELL", "TMPDIR", "LANG", "SSL_CERT_FILE",
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if strings.HasPrefix(upper, "LD_") {
+		return true
+	}
+	switch upper {
+	case "", "HOME", "PATH", "SHELL", "TMPDIR", "LANG",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+		"GCONV_PATH", "BASH_ENV", "ENV",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
-		"LD_PRELOAD", "LD_LIBRARY_PATH", strictHarnessEnv:
+		strictHarnessEnv:
 		return true
 	default:
 		return false

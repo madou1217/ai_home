@@ -244,7 +244,15 @@ func VerifySnapshot(snapshotDir string) (VerifyResult, error) {
 			result.Errors = append(result.Errors, fmt.Sprintf("unsafe path in manifest: logical=%q snapshot=%q", entry.LogicalPath, entry.SnapshotPath))
 			continue
 		}
+		if !isAllowedSnapshotLogicalPath(entry.LogicalPath, entry.Kind) {
+			result.Errors = append(result.Errors, fmt.Sprintf("disallowed logical path in manifest: %q (kind=%q)", entry.LogicalPath, entry.Kind))
+			continue
+		}
 		filePath := filepath.Join(dirAbs, filepath.FromSlash(entry.SnapshotPath))
+		if err := ensureNoSymlinkPathWithin(dirAbs, filePath); err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("unsafe snapshot file path %s: %v", entry.SnapshotPath, err))
+			continue
+		}
 		info, statErr := os.Lstat(filePath)
 		if statErr != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("missing snapshot file %s: %v", entry.SnapshotPath, statErr))
@@ -329,6 +337,9 @@ func RestoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string) (Res
 	saved := make([]savedEntry, 0, len(verified.Manifest.Files)*2)
 	backupOne := func(logicalRel string) error {
 		dst := filepath.Join(targetAbs, filepath.FromSlash(logicalRel))
+		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
+			return fmt.Errorf("unsafe restore target path %s: %w", logicalRel, err)
+		}
 		info, statErr := os.Lstat(dst)
 		if errors.Is(statErr, os.ErrNotExist) {
 			saved = append(saved, savedEntry{targetPath: dst, existed: false})
@@ -383,9 +394,17 @@ func RestoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string) (Res
 		}
 		src := filepath.Join(verified.SnapshotDir, filepath.FromSlash(entry.SnapshotPath))
 		dst := filepath.Join(targetAbs, filepath.FromSlash(entry.LogicalPath))
+		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
+			rollback()
+			return RestoreResult{}, fmt.Errorf("unsafe restore target path %s: %w", entry.LogicalPath, err)
+		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			rollback()
 			return RestoreResult{}, err
+		}
+		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
+			rollback()
+			return RestoreResult{}, fmt.Errorf("unsafe restore target path after mkdir %s: %w", entry.LogicalPath, err)
 		}
 		if err := copyFileAtomic(src, dst, 0o600); err != nil {
 			rollback()
@@ -434,8 +453,50 @@ func resolveExistingDir(path string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
+func isAllowedSnapshotLogicalPath(logicalRel, kind string) bool {
+	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(logicalRel)))
+	for _, spec := range snapshotTargets {
+		if cleaned == spec.logicalPath && (kind == "" || kind == spec.kind) {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureNoSymlinkPathWithin(baseAbs, targetAbs string) error {
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("path escapes root directory")
+	}
+	cur := baseAbs
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, statErr := os.Lstat(cur)
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink component rejected: %s", seg)
+		}
+	}
+	if evalBase, err := filepath.EvalSymlinks(baseAbs); err == nil {
+		if evalParent, err := filepath.EvalSymlinks(filepath.Dir(targetAbs)); err == nil {
+			if pRel, err := filepath.Rel(evalBase, evalParent); err != nil || pRel == ".." || strings.HasPrefix(pRel, ".."+string(filepath.Separator)) {
+				return errors.New("resolved parent escapes root directory")
+			}
+		}
+	}
+	return nil
+}
+
 func isSafeRelativePath(rel string) bool {
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") || filepath.IsAbs(rel) {
+	if rel == "" || strings.ContainsAny(rel, ":\x00") || filepath.VolumeName(rel) != "" || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "\\") || filepath.IsAbs(rel) {
 		return false
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))

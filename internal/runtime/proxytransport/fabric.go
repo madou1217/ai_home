@@ -57,11 +57,94 @@ type FabricProxyLease struct {
 
 // ProxyBorrowBackend is the minimal server-side lease interface required by
 // ServeProxyBorrow (satisfied directly by a thin adapter over *sshproxy.LeaseManager).
+// Every operation receives the cryptographically authenticated Fabric peer NodeID
+// so leases are strictly bound to their acquiring peer.
 type ProxyBorrowBackend interface {
-	Acquire(ctx context.Context, selector string) (FabricProxyLease, error)
-	Connect(ctx context.Context, leaseID string) (net.Conn, error)
-	Renew(leaseID string) bool
-	Release(leaseID string) bool
+	Acquire(ctx context.Context, peer network.NodeID, selector string) (FabricProxyLease, error)
+	Connect(ctx context.Context, peer network.NodeID, leaseID string) (net.Conn, error)
+	Renew(peer network.NodeID, leaseID string) bool
+	Release(peer network.NodeID, leaseID string) bool
+}
+
+// PeerScopedProxyBorrowBackend wraps a non-peer-aware lease implementation and
+// enforces cryptographic peer->leaseID ownership in memory.
+type PeerScopedProxyBorrowBackend struct {
+	mu      sync.Mutex
+	owners  map[string]network.NodeID
+	acquire func(ctx context.Context, selector string) (FabricProxyLease, error)
+	connect func(ctx context.Context, leaseID string) (net.Conn, error)
+	renew   func(leaseID string) bool
+	release func(leaseID string) bool
+}
+
+// NewPeerScopedProxyBorrowBackend creates a peer-scoped adapter over raw lease callbacks.
+func NewPeerScopedProxyBorrowBackend(
+	acquire func(ctx context.Context, selector string) (FabricProxyLease, error),
+	connect func(ctx context.Context, leaseID string) (net.Conn, error),
+	renew func(leaseID string) bool,
+	release func(leaseID string) bool,
+) *PeerScopedProxyBorrowBackend {
+	return &PeerScopedProxyBorrowBackend{
+		owners:  make(map[string]network.NodeID),
+		acquire: acquire,
+		connect: connect,
+		renew:   renew,
+		release: release,
+	}
+}
+
+func (b *PeerScopedProxyBorrowBackend) Acquire(ctx context.Context, peer network.NodeID, selector string) (FabricProxyLease, error) {
+	if b == nil || b.acquire == nil || !network.ValidNodeID(peer) {
+		return FabricProxyLease{}, ErrProxyBorrowRejected
+	}
+	lease, err := b.acquire(ctx, selector)
+	if err != nil {
+		return FabricProxyLease{}, err
+	}
+	b.mu.Lock()
+	b.owners[lease.ID] = peer
+	b.mu.Unlock()
+	return lease, nil
+}
+
+func (b *PeerScopedProxyBorrowBackend) owns(peer network.NodeID, leaseID string) bool {
+	if !network.ValidNodeID(peer) || leaseID == "" {
+		return false
+	}
+	b.mu.Lock()
+	owner, ok := b.owners[leaseID]
+	b.mu.Unlock()
+	return ok && owner == peer
+}
+
+func (b *PeerScopedProxyBorrowBackend) Connect(ctx context.Context, peer network.NodeID, leaseID string) (net.Conn, error) {
+	if b == nil || b.connect == nil || !b.owns(peer, leaseID) {
+		return nil, ErrProxyBorrowRejected
+	}
+	return b.connect(ctx, leaseID)
+}
+
+func (b *PeerScopedProxyBorrowBackend) Renew(peer network.NodeID, leaseID string) bool {
+	if b == nil || b.renew == nil || !b.owns(peer, leaseID) {
+		return false
+	}
+	ok := b.renew(leaseID)
+	if !ok {
+		b.mu.Lock()
+		delete(b.owners, leaseID)
+		b.mu.Unlock()
+	}
+	return ok
+}
+
+func (b *PeerScopedProxyBorrowBackend) Release(peer network.NodeID, leaseID string) bool {
+	if b == nil || b.release == nil || !b.owns(peer, leaseID) {
+		return false
+	}
+	b.mu.Lock()
+	delete(b.owners, leaseID)
+	b.mu.Unlock()
+	return b.release(leaseID)
 }
 
 func writeProxyBorrowFrame(w io.Writer, v any) error {
@@ -132,6 +215,10 @@ func ServeProxyBorrow(ctx context.Context, ch *networkfabric.Channel, backend Pr
 	if ch.Service() != network.ServiceProxyBorrow {
 		return network.ErrService
 	}
+	peer := ch.Peer()
+	if !network.ValidNodeID(peer) {
+		return network.ErrIdentity
+	}
 	if err := ch.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		return err
 	}
@@ -151,7 +238,7 @@ func ServeProxyBorrow(ctx context.Context, ch *networkfabric.Channel, backend Pr
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "invalid_selector"})
 			return ErrProxyBorrowRejected
 		}
-		lease, err := backend.Acquire(ctx, selector)
+		lease, err := backend.Acquire(ctx, peer, selector)
 		if err != nil {
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "proxy_unavailable"})
 			return err
@@ -169,7 +256,7 @@ func ServeProxyBorrow(ctx context.Context, ch *networkfabric.Channel, backend Pr
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "invalid_lease_id"})
 			return ErrProxyBorrowRejected
 		}
-		if !backend.Renew(req.LeaseID) {
+		if !backend.Renew(peer, req.LeaseID) {
 			return writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "proxy_lease_expired"})
 		}
 		return writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: true, LeaseID: req.LeaseID})
@@ -179,7 +266,9 @@ func ServeProxyBorrow(ctx context.Context, ch *networkfabric.Channel, backend Pr
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "invalid_lease_id"})
 			return ErrProxyBorrowRejected
 		}
-		backend.Release(req.LeaseID)
+		if !backend.Release(peer, req.LeaseID) {
+			return writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "proxy_lease_forbidden"})
+		}
 		return writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: true, LeaseID: req.LeaseID})
 
 	case "connect":
@@ -187,7 +276,7 @@ func ServeProxyBorrow(ctx context.Context, ch *networkfabric.Channel, backend Pr
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "invalid_lease_id"})
 			return ErrProxyBorrowRejected
 		}
-		upstream, err := backend.Connect(ctx, req.LeaseID)
+		upstream, err := backend.Connect(ctx, peer, req.LeaseID)
 		if err != nil {
 			_ = writeProxyBorrowFrame(ch, ProxyBorrowResponse{OK: false, Error: "proxy_lease_lost"})
 			return err

@@ -272,7 +272,6 @@ export default function ProxyServePanel() {
     try {
       const next = await proxyServeAPI.start({
         selector,
-        transport,
         noSocks: !socks5,
         httpPort,
         socksPort,
@@ -280,8 +279,8 @@ export default function ProxyServePanel() {
         peer: peerMode ? peer : undefined,
         peerVia: peerMode && peerVia ? peerVia : undefined,
         peerAih: peerMode && peerAih.trim() ? peerAih.trim() : undefined,
-        fabricPeer: fabricMode ? fabricPeer : undefined,
-        fabricPathId: fabricMode && (fabricPathId || selectedFabricPath?.id) ? (fabricPathId || selectedFabricPath?.id) : undefined
+        fabric: fabricMode ? fabricPeer : undefined,
+        fabricPath: fabricMode && (fabricPathId || selectedFabricPath?.id) ? (fabricPathId || selectedFabricPath?.id) : undefined,
       });
       setView((current) => ({
         ...next,
@@ -445,8 +444,8 @@ export default function ProxyServePanel() {
                 </span>
                 {runningFabric ? (
                   <span>
-                    链路：Fabric → {session?.fabricPeer || session?.peer || '已信任节点'}
-                    {session?.fabricPathId ? ` (${session.fabricPathId})` : ''}
+                    链路：Fabric → {session?.fabric || session?.peer || '已信任节点'}
+                    {session?.fabricPath ? ` (${session.fabricPath})` : ''}
                   </span>
                 ) : runningPeer ? (
                   <span>

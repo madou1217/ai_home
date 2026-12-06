@@ -322,9 +322,10 @@ func randomSuffix() string {
 
 // AddInput 是一次 trust 请求的输入；与 Node 一样 publicKey 为空时才回落到 publicKeyPem。
 type AddInput struct {
-	PublicKey string
-	KeyID     string
-	ExpiresAt string
+	PublicKey      string
+	KeyID          string
+	ExpiresAt      string
+	ReplaceRevoked bool
 }
 
 // AddResult 与 Node addTrustedKey 的返回字段逐字对应。
@@ -361,6 +362,10 @@ func (store *TrustStore) Add(input AddInput) (AddResult, error) {
 	existing, err := store.ReadRecords()
 	if err != nil {
 		return AddResult{}, err
+	}
+	if prev, found := existing[keyID]; found && prev.Revoked && !input.ReplaceRevoked {
+		return AddResult{}, keyError(CodeSignatureKeyRevoked,
+			fmt.Sprintf("keyId %s 已被吊销，拒绝静默重新启用", keyID))
 	}
 	addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
 	records := make(map[string]trustRecord, len(existing)+1)

@@ -114,7 +114,9 @@ func isolatedCommand(ctx context.Context, meta jobMeta, dir string, interactive 
 		}
 		profile += "(allow file-read* file-write* (literal \"/dev/null\"))(allow file-read* (literal \"/dev/urandom\")(literal \"/dev/random\"))"
 		if interactive {
-			profile += `(allow file-read* file-write* (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$"))`
+			// Permit only the process's own controlling terminal (/dev/tty);
+			// never grant wildcard /dev/ttys* access to other user sessions.
+			profile += `(allow file-read* file-write* (literal "/dev/tty"))`
 		}
 		executable := ""
 		for _, base := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"} {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
+	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 )
 
 // RollbackPoint describes one completed install transaction retained for rollback.
@@ -302,8 +303,15 @@ func Rollback(ctx context.Context, options RollbackOptions) (RollbackResult, err
 	restoredData := false
 	if options.RestoreData {
 		displacedDir := filepath.Join(txDir, "displaced")
-		if _, statErr := os.Stat(filepath.Join(displacedDir, "aih.db")); statErr != nil {
+		displacedDB := filepath.Join(displacedDir, "aih.db")
+		if _, statErr := os.Stat(displacedDB); statErr != nil {
 			return RollbackResult{}, errors.New("该回滚事务没有保留旧版数据库快照，无法使用 --restore-data")
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		checkRes, checkErr := drbackup.QuickCheckSQLite(checkCtx, displacedDB)
+		cancel()
+		if checkErr != nil || !strings.EqualFold(checkRes, "ok") {
+			return RollbackResult{}, fmt.Errorf("旧版数据库快照完整性校验失败，已中止数据回滚（%q / %v）", checkRes, checkErr)
 		}
 		for _, name := range dataFiles {
 			live := filepath.Join(home, name)

@@ -204,7 +204,12 @@ func (p Policy) Evaluate(req Request) Decision {
 
 	if req.Kind == KindPath || strings.TrimSpace(req.Path) != "" {
 		if d, decided := p.evaluatePath(req.Path); decided {
-			return d
+			// For non-path requests (KindCommand / KindEgress), a PathDeny must
+			// still block immediately, but PathAllow must never bypass egress or
+			// command deny/approval rules.
+			if req.Kind == KindPath || d.Effect == EffectDeny {
+				return d
+			}
 		}
 	}
 
@@ -435,7 +440,7 @@ func (p Policy) evaluateCommand(req Request) (Decision, bool) {
 
 	// Command deny rules.
 	for _, rule := range p.CommandDeny {
-		if matchCommandRule(rule, execBase, fullCommand) {
+		if matchCommandDenyRule(rule, execBase, fullCommand) {
 			return Decision{
 				Effect:  EffectDeny,
 				Reason:  ReasonCommandDenied,
@@ -447,7 +452,7 @@ func (p Policy) evaluateCommand(req Request) (Decision, bool) {
 
 	// Command require-approval rules.
 	for _, rule := range p.CommandRequireApproval {
-		if matchCommandRule(rule, execBase, fullCommand) {
+		if matchCommandDenyRule(rule, execBase, fullCommand) {
 			return Decision{
 				Effect:  EffectRequireApproval,
 				Reason:  ReasonCommandRequiresApproval,
@@ -457,19 +462,8 @@ func (p Policy) evaluateCommand(req Request) (Decision, bool) {
 		}
 	}
 
-	// Command allow rules.
-	for _, rule := range p.CommandAllow {
-		if matchCommandRule(rule, execBase, fullCommand) {
-			return Decision{
-				Effect:  EffectAllow,
-				Reason:  ReasonCommandAllowed,
-				Rule:    rule,
-				Message: fmt.Sprintf("command allowed by rule %q", rule),
-			}, true
-		}
-	}
-
-	// Conservative destructive heuristic when no explicit allow rule matched.
+	// Conservative destructive heuristic ALWAYS runs before CommandAllow so
+	// broad allow rules cannot bypass destructive safeguards.
 	lowerCmd := strings.ToLower(fullCommand)
 	for _, pat := range defaultDestructiveCommandPatterns {
 		if pat.MatchString(lowerCmd) {
@@ -478,6 +472,18 @@ func (p Policy) evaluateCommand(req Request) (Decision, bool) {
 				Reason:  ReasonCommandRequiresApproval,
 				Rule:    "destructive_command_pattern",
 				Message: "command matches destructive command pattern and requires approval",
+			}, true
+		}
+	}
+
+	// Strict command allow rules (rejects compound shell chaining/subshells).
+	for _, rule := range p.CommandAllow {
+		if matchCommandAllowRule(rule, execBase, fullCommand, req.Executable != "" && req.Command == "") {
+			return Decision{
+				Effect:  EffectAllow,
+				Reason:  ReasonCommandAllowed,
+				Rule:    rule,
+				Message: fmt.Sprintf("command allowed by rule %q", rule),
 			}, true
 		}
 	}
@@ -529,11 +535,16 @@ func SanitizeFingerprint(req Request) string {
 }
 
 func normalizeWorkspacePath(raw string) (string, bool) {
+	if strings.ContainsRune(raw, 0) {
+		return "", false
+	}
 	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	if cleaned == "" {
 		return ".", true
 	}
-	if strings.HasPrefix(cleaned, "/") {
+	// Reject POSIX absolute paths, Windows drive-letter/drive-relative paths
+	// (e.g. "C:/secret", "C:secret"), and NTFS alternate data streams.
+	if strings.HasPrefix(cleaned, "/") || strings.ContainsRune(cleaned, ':') {
 		return "", false
 	}
 	cleaned = path.Clean(cleaned)
@@ -640,7 +651,7 @@ func matchEgressPort(ports []int, port int) bool {
 	return false
 }
 
-func matchCommandRule(rule, execBase, fullCommand string) bool {
+func matchCommandDenyRule(rule, execBase, fullCommand string) bool {
 	r := strings.ToLower(strings.TrimSpace(rule))
 	if r == "" {
 		return false
@@ -660,6 +671,36 @@ func matchCommandRule(rule, execBase, fullCommand string) bool {
 	}
 	lowerFull := strings.ToLower(strings.TrimSpace(fullCommand))
 	return lowerFull == r || strings.HasPrefix(lowerFull, r+" ") || strings.Contains(lowerFull, " "+r+" ") || strings.HasSuffix(lowerFull, " "+r)
+}
+
+func hasShellMetacharacters(s string) bool {
+	return strings.ContainsAny(s, ";|&`<>()\r\n") || strings.Contains(s, "$(")
+}
+
+func matchCommandAllowRule(rule, execBase, fullCommand string, structured bool) bool {
+	r := strings.ToLower(strings.TrimSpace(rule))
+	if r == "" {
+		return false
+	}
+	trimmedFull := strings.TrimSpace(fullCommand)
+	// For shell command strings (not structured Executable+Args), never auto-allow
+	// compound shell chaining, pipes, subshells, or redirections.
+	if !structured && hasShellMetacharacters(trimmedFull) {
+		return false
+	}
+	if !strings.Contains(r, " ") {
+		if execBase != "" && (execBase == r || matchGlobFold(r, execBase)) {
+			return true
+		}
+		fields := strings.Fields(trimmedFull)
+		if len(fields) == 0 {
+			return false
+		}
+		lead := strings.ToLower(path.Base(strings.ReplaceAll(fields[0], "\\", "/")))
+		return lead == r || matchGlobFold(r, lead)
+	}
+	lowerFull := strings.ToLower(trimmedFull)
+	return lowerFull == r || strings.HasPrefix(lowerFull, r+" ")
 }
 
 func buildCommandString(req Request) string {

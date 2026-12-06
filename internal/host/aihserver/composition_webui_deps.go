@@ -101,6 +101,7 @@ type webuiDependenciesInputs struct {
 	familyRelayHandler http.Handler
 	pluginBundle       *localPluginRuntimeBundle
 	pricingService     *pricingcatalog.Service
+	proxyRuntime       *sshproxy.LeaseManager
 }
 
 // newWebUIDependencies 装配 WebUI 路由依赖。
@@ -123,6 +124,7 @@ func newWebUIDependencies(inputs webuiDependenciesInputs) webuiRouteDependencies
 			EgressManager:         inputs.egressManager,
 			Upstream429RetryStore: inputs.upstream429Store,
 			ProxyPool:             inputs.host.ProxyPool,
+			ProxyRuntime:          inputs.proxyRuntime,
 			SSHProxies:            inputs.sshProxies,
 			ReverseTunnels:        inputs.reverseTunnels,
 		},

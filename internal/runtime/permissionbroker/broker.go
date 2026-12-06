@@ -681,7 +681,7 @@ func (b *Broker) findActiveGrant(ctx context.Context, workspaceID, sessionID str
 		if g.Scope != ScopeSession && g.Scope != ScopePolicyRule {
 			continue
 		}
-		if g.Scope == ScopeSession && g.SessionID != "" && g.SessionID != sessionID {
+		if g.Scope == ScopeSession && (g.SessionID == "" || g.SessionID != sessionID) {
 			continue
 		}
 		if g.ExpiresAtMS > 0 && nowMS > g.ExpiresAtMS {
@@ -715,6 +715,9 @@ func (b *Broker) decideMemGrant(id string, approve bool, scope GrantScope, chann
 	if g.State != StatePending {
 		return Grant{}, ErrGrantAlreadyUsed
 	}
+	if approve && scope == ScopeSession && strings.TrimSpace(g.SessionID) == "" {
+		return Grant{}, errors.New("session-scoped grant requires a non-empty sessionID")
+	}
 	g.Scope = scope
 	g.Channel = channel
 	if actor != "" {
@@ -723,7 +726,11 @@ func (b *Broker) decideMemGrant(id string, approve bool, scope GrantScope, chann
 	if reason != "" {
 		g.Reason = RedactSummary(reason)
 	}
-	if expiresAtMS > 0 {
+	if approve {
+		// Explicit approval replaces the pending expiration (0 clears expiry for
+		// session/policy-rule grants unless an explicit TTL was requested).
+		g.ExpiresAtMS = expiresAtMS
+	} else if expiresAtMS > 0 {
 		g.ExpiresAtMS = expiresAtMS
 	}
 	g.DecidedAtMS = decidedAtMS

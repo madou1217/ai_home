@@ -6,10 +6,11 @@ import (
 	"unicode/utf8"
 )
 
-// SafeRelativeLinkTarget permits relative symlink targets whose lexical
-// traversal never escapes above the workspace root (including cleanable
-// relative targets containing ".." after a path segment when every prefix and
-// the cleaned target remain strictly inside the workspace root).
+// SafeRelativeLinkTarget permits only relative symlink targets whose traversal
+// never escapes above the workspace root. Any ".." after a named segment is
+// rejected because POSIX symlink resolution expands an earlier symlink before
+// evaluating trailing ".." components, which would otherwise allow chained
+// symlinks to escape the workspace root.
 func SafeRelativeLinkTarget(linkPath, target string) bool {
 	if target == "" || len(target) > 4096 || path.IsAbs(target) || !utf8.ValidString(target) || strings.ContainsAny(target, "\\\x00") {
 		return false
@@ -25,15 +26,17 @@ func SafeRelativeLinkTarget(linkPath, target string) bool {
 	if parent != "." {
 		depth = strings.Count(parent, "/") + 1
 	}
+	named := false
 	for _, part := range strings.Split(target, "/") {
 		switch part {
 		case "", ".":
 		case "..":
-			if depth == 0 {
+			if named || depth == 0 {
 				return false
 			}
 			depth--
 		default:
+			named = true
 			depth++
 		}
 	}

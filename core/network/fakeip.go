@@ -31,6 +31,7 @@ var proxyTUNInterfacePrefixes = []string{
 	"llw",
 	"anpi",
 	"docker",
+	"br-",
 	"veth",
 	"virbr",
 	"bridge",

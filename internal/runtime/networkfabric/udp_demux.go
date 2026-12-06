@@ -86,7 +86,7 @@ func (d *udpDemuxConn) readLoop() {
 			From: netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port()),
 		}
 		switch {
-		case payload[0] < 0x02:
+		case IsSTUNPacket(payload):
 			select {
 			case d.stunCh <- pkt:
 			default:

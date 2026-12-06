@@ -153,8 +153,10 @@ func (handler *Handler) serveStart(responseWriter http.ResponseWriter, request *
 		SocksPort  int    `json:"socksPort"`
 		Anonymous  *bool  `json:"anonymous"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes)).Decode(&body); err != nil {
-		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "请求体不是有效的 JSON")
+	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "请求体不是有效的 JSON 或包含未识别字段")
 		return
 	}
 	body.Selector = strings.TrimSpace(body.Selector)
@@ -211,8 +213,10 @@ func (handler *Handler) serveServiceInstall(responseWriter http.ResponseWriter, 
 		Selector string `json:"selector"`
 		NoSocks  bool   `json:"noSocks"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes)).Decode(&body); err != nil {
-		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "请求体不是有效的 JSON")
+	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeError(responseWriter, http.StatusBadRequest, "invalid_request_body", "请求体不是有效的 JSON 或包含未识别字段")
 		return
 	}
 	view, err := handler.service.InstallService(request.Context(), proxyserve.ServiceRequest{

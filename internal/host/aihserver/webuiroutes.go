@@ -230,8 +230,11 @@ type webuiRouteDependencies struct {
 
 func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error) {
 	authorizer := dependencies.Authorizer
-	proxyRuntime := sshproxy.NewLeaseManager(dependencies.SSHProxies, dependencies.AIHomeDir, dependencies.EgressManager)
-	dependencies.ProxyRuntime = proxyRuntime
+	proxyRuntime := dependencies.ProxyRuntime
+	if proxyRuntime == nil {
+		proxyRuntime = sshproxy.NewLeaseManager(dependencies.SSHProxies, dependencies.AIHomeDir, dependencies.EgressManager)
+		dependencies.ProxyRuntime = proxyRuntime
+	}
 	proxyAPI := &proxyleaseapi.Handler{Authorizer: authorizer, Runtime: proxyRuntime}
 
 	toolSettingsSource, err := webuitoolsettingsapi.OpenSettingsSource(dependencies.AIHomeDir)

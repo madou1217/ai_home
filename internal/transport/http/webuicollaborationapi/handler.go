@@ -157,11 +157,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 func (handler *Handler) serveRooms(response http.ResponseWriter, request *http.Request) {
 	rooms, err := collaboration.DiscoverRooms(request.Context(), handler.roomDirs)
 	if err != nil {
-		writeError(response, http.StatusInternalServerError, "collaboration_rooms_failed", err.Error())
+		writeError(response, http.StatusInternalServerError, "collaboration_rooms_failed", "failed to discover collaboration rooms")
 		return
 	}
 	if rooms == nil {
 		rooms = []collaboration.RoomSummary{}
+	}
+	for i := range rooms {
+		rooms[i].Path = ""
 	}
 	writeJSON(response, http.StatusOK, roomsResponse{OK: true, Rooms: rooms})
 }
@@ -178,7 +181,7 @@ func (handler *Handler) openRoom(response http.ResponseWriter, request *http.Req
 	}
 	store, err := collaboration.Open(request.Context(), roomPath)
 	if err != nil {
-		writeError(response, http.StatusServiceUnavailable, "room_open_failed", err.Error())
+		writeError(response, http.StatusServiceUnavailable, "room_open_failed", "failed to open collaboration room")
 		return nil, false
 	}
 	return store, true
@@ -193,9 +196,10 @@ func (handler *Handler) serveTopology(response http.ResponseWriter, request *htt
 
 	topology, err := store.Topology(request.Context(), roomID)
 	if err != nil {
-		writeError(response, http.StatusInternalServerError, "topology_read_failed", err.Error())
+		writeError(response, http.StatusInternalServerError, "topology_read_failed", "failed to read room topology")
 		return
 	}
+	topology.Summary.Path = ""
 	writeJSON(response, http.StatusOK, topologyResponse{OK: true, Topology: topology})
 }
 
@@ -230,7 +234,7 @@ func (handler *Handler) serveMessages(response http.ResponseWriter, request *htt
 
 	page, err := store.MessagesPage(request.Context(), roomID, opts)
 	if err != nil {
-		writeError(response, http.StatusInternalServerError, "messages_read_failed", err.Error())
+		writeError(response, http.StatusInternalServerError, "messages_read_failed", "failed to read room messages")
 		return
 	}
 	writeJSON(response, http.StatusOK, messagesResponse{
@@ -276,10 +280,10 @@ func (handler *Handler) serveAck(response http.ResponseWriter, request *http.Req
 	acked, err := store.OperatorAcknowledge(request.Context(), messageID)
 	if err != nil {
 		if errors.Is(err, collaboration.ErrMessageNotFound) {
-			writeError(response, http.StatusNotFound, "message_not_found", err.Error())
+			writeError(response, http.StatusNotFound, "message_not_found", "collaboration message not found")
 			return
 		}
-		writeError(response, http.StatusInternalServerError, "ack_failed", err.Error())
+		writeError(response, http.StatusInternalServerError, "ack_failed", "failed to acknowledge collaboration message")
 		return
 	}
 	writeJSON(response, http.StatusOK, ackResponse{OK: true, Message: acked})

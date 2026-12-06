@@ -15,8 +15,9 @@ export interface ProxyServeSession {
   transport?: 'server' | 'ssh-peer' | 'fabric';
   peer?: string;
   via?: string;
-  fabricPeer?: string;
-  fabricPathId?: string;
+  fabric?: string;
+  fabricPath?: string;
+  allowRelay?: boolean;
   /** 对等链路的路径证据；本机 Server 模式为空。 */
   path?: {
     mode?: 'direct-p2p' | 'peer-relay' | 'fabric-direct' | 'fabric-relay' | 'unknown' | string;
@@ -51,9 +52,10 @@ export interface ProxyServeStartInput {
   peer?: string;
   peerVia?: string;
   peerAih?: string;
-  /** Fabric 传输模式下指定的对等节点与路径 ID。 */
-  fabricPeer?: string;
-  fabricPathId?: string;
+  /** Fabric 传输模式下指定的对等节点、路径 ID 与中继回退策略（与 webuiproxyserveapi 合同严格对齐）。 */
+  fabric?: string;
+  fabricPath?: string;
+  allowRelay?: boolean;
 }
 
 export interface ProxyServeFabricPeer {

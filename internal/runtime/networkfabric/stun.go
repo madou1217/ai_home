@@ -429,8 +429,18 @@ type connectedUDPConn struct {
 }
 
 func (c *connectedUDPConn) Read(b []byte) (int, error) {
-	n, _, err := c.UDPConn.ReadFromUDP(b)
-	return n, err
+	want := c.peer.AddrPort()
+	want = netip.AddrPortFrom(want.Addr().Unmap(), want.Port())
+	for {
+		n, src, err := c.UDPConn.ReadFromUDPAddrPort(b)
+		if err != nil {
+			return 0, err
+		}
+		got := netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
+		if got == want {
+			return n, nil
+		}
+	}
 }
 
 func (c *connectedUDPConn) Write(b []byte) (int, error) {

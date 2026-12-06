@@ -25,10 +25,11 @@ func (l *lockedLineWriter) Write(p []byte) (int, error) {
 func emitClipboardBridgeEvents(output io.Writer, role string) func(ec.BridgeEvent) {
 	return func(ev ec.BridgeEvent) {
 		line, err := json.Marshal(struct {
-			Event string `json:"event"`
-			Role  string `json:"role"`
+			Event     string `json:"event"`
+			Role      string `json:"role"`
+			Milestone string `json:"milestone,omitempty"`
 			ec.BridgeEvent
-		}{"clipboard_e2ee_bridge", role, ev})
+		}{Event: "clipboard_e2ee_bridge", Role: role, Milestone: ev.Event, BridgeEvent: ev})
 		if err != nil {
 			return
 		}

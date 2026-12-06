@@ -179,3 +179,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 - R04/R17：Journal close/reopen 后 Intent/Ambiguous 不会自动重放，仍阻止新写；Committed 返回原结果且不重复执行；不同 Workspace / Authority 不能复用同一数据库。Mac mini M4 测试、race、vet 通过。
 - 该项不提升 D07 / I02 / I03 状态：真实服务进程崩溃、跨机在途 mutation 响应丢失、掉电恢复和跨机故障注入仍待验。Linux FUSE 客户端 lost-response 单测已新增，Linux 原生 Test/Race/Vet/CLI+Server Build PASS。
 - 详见 [Journal 重启安全验收](./2026-12-04-journal-restart-recovery.md)。
+
+## 2026-12-06 协作追加恢复见证（待集成）
+
+D03/D07、R04/R17：authority 追加前像/结果持久化、同挂载 FUSE 活跃 append peer 版本连续性已实现。Mac APFS native probe 六写者 reset 前后 120 条及 Journal 120 份回执通过，外部修改拒绝；不代表跨设备 FUSE/Windows 真机。D03/D07/I02/I03 不提升状态，待独立审查、真实同 FD 断线验收及 main 合并。[验收证据](./2026-12-05-mac-aws-native-workspace-e2e.md#9-2026-12-06-同挂载协作追加的-session-恢复见证)。

@@ -261,3 +261,7 @@ Workspace Connector 的基本 enrollment、文件 RPC、Job 和审批也已实�
 - Mac mini M4 原生测试、race×3、vet 通过；Linux ARM64 与 Windows AMD64 测试包交叉编译通过。
 - 该测试证明不确定结果时 fail-closed、不自动重放；不代表生产 Connector / Hub / Server / FUSE 服务重启、真实跨机 RPC、SIGKILL 落在 syscall/SQLite commit 中间或掉电恢复。R04 / R17 仍保持“部分完成”。
 - 详细证据：[RemoteFS Journal 重启安全验收](./2026-12-04-journal-restart-recovery.md)。
+
+## 19. 2026-12-06 同挂载协作追加 Session 见证
+
+R04/R17：独立分支在 PR #53 基础上实现 append 前像回执、同挂载 peer 版本见证和严格重绑。真实 Mac APFS 六写者 Session reset 前后 120/120、Journal 重开 120/120 回执及外部修改拒绝通过；Mac 原生回归、Linux ARM64 cross-build/vet、Windows AMD64 cross-build 通过。尚未合并；FUSE 客户端真实跨设备同 FD 断线恢复、完整同时 open/逐条 1200 条、Windows/WSL 真机仍未验收；R04/R08/R17 不提升状态。详见[真实 E2E 验收报告](./2026-12-05-mac-aws-native-workspace-e2e.md#9-2026-12-06-同挂载协作追加的-session-恢复见证)。

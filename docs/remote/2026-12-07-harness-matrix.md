@@ -1,8 +1,8 @@
 # R07 多 Harness 实机验收矩阵 · 2026-12-07
 
-**R07 部分完成。** Mac 上的 DSH Web 已用真实模型恢复原生会话并完成文件读写。Pi 已在手动压缩后从新进程读回摘要中的标记。Pi 的另一条会话完成两次自动压缩，随后恢复失败。隔离 AIH Gateway 已在进程被强制停止后恢复一条真实 DeepSeek 工具回合。
+**R07 部分完成。** Mac 上的 DSH Web 已用真实模型恢复原生会话并完成文件读写。Pi 手动压缩后可在新进程读回摘要。在显式固定账号和 DeepSeek 连续性模式下，Pi 1.4.0 已完成多次自动压缩，原进程和新进程均完成真实工具回合。此前的三个 400 保留在下方基线记录。隔离 AIH Gateway 已在进程被强制停止后恢复一条真实 DeepSeek 工具回合。
 
-本次本地实测发生在北京时间 00:22–00:55。CLI 基线为 `4be6933ff`，DSH Web 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。F05 的协作 CLI 使用 `5f19b9d1e` 加 DSH 关闭修复 `08cbf2588`。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
+第一批本地实测发生在北京时间 00:22–00:55。CLI 基线为 `4be6933ff`，DSH Web 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。F05 的协作 CLI 使用 `5f19b9d1e` 加 DSH 关闭修复 `08cbf2588`。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
 
 ## 本轮真实推理与恢复
 
@@ -37,6 +37,19 @@
 | `94d4b708-a04f-4e7b-8545-248f58935bf6`，固定账号及 scope | 一次自动压缩，保留原 assistant 的 364 字节 thinking 和 `read` 调用。原生工具结果匹配原调用 ID | 同一进程在工具回传时已返回 degraded / 400。新进程使用相同工具设置恢复，再次得到同一结果。实际上游只收到最初生成工具调用和生成摘要的两次请求，均为 200 |
 
 第三条会话的 system 内容在三个业务请求中摘要一致。用户消息在压缩前的 SHA-256 以 `6bd22fa21d6a` 开头，压缩后两次均为 `c1db405154dc`。原始模型响应、Pi 原生历史及两次回传中的 364 字节推理 SHA-256 都以 `b486030a6805` 开头。Gateway 的连续性查找把可见历史前缀计入索引，允许重新建立绑定的前缀限于纯文本；此处新摘要后保留了旧推理和工具调用。证据为 `pi-explicit-account-wire.json`、`pi-explicit-compaction-boundaries.json`、`pi-explicit-scope-digests.json` 和 `pi-explicit-scope-proof.json`。[Gateway 连续性处理](../../internal/transport/http/openaichatcompletionsapi/thinking_continuity.go)
+
+### Pi 自动压缩后重新推理
+
+北京时间 01:31 起，使用 `aih harness pi` 入口、Pi 1.4.0、固定的 Claude #25 与 `deepseek-v4.1-flash` 复核修复 `9fd0e3704`。Go 启动器写入的扩展与 Node 投影文件逐字节相同。调用方显式设置 `AIH_CHAT_CONTINUITY=deepseek-unsigned`，为这条会话提供独立的 32 位十六进制 `AIH_CHAT_CONTINUITY_SCOPE`，恢复时沿用该设置。Pi 在自动压缩保留旧推理或工具记录时，根据当前分支的公开文本、已配对的工具调用与结果生成完整摘要。工具回合尚未闭合时取消此次压缩。新的推理范围记录在 Pi 正式提交的 compaction 条目中。[Pi 扩展](../../internal/runtime/harnessrun/assets/pi-extension.ts)
+
+会话 `01a24c6f-0fa6-754e-a166-aa29934e3104` 三次建立新的推理范围，另外完成两次 Pi 自带的纯文本压缩。三份新范围摘要分别是 1,368、1,471 和 1,539 字节，依次保存已读取的一、二、三个文件色号。每个新范围首次发给网关的消息均只有 system 和摘要。在该范围后续的思考摘要与工具调用 ID 中，先前范围的重现数均为零。所有新工具结果与其调用 ID 相符。新进程从第二个新范围继续，读取第三份文件，并在第三个新范围内答对三个色号。从首次压缩之前原生 fork 后，新分支使用初始范围；用 `switch_session` 回原会话后恢复第三个新范围并答对三个色号。17 个真实上游 POST 全部返回 200，所有业务请求均保持正确账号，零 degraded。
+
+| 压缩期间的实际操作 | 会话文件与下一次请求 |
+| --- | --- |
+| 用户从 Pi RPC 执行 `abort` | 新增边界与 compaction 均为零。恢复后四个业务请求使用原范围，HTTP 200 |
+| 已发起摘要时，热更新任务 profile 移除账号绑定 | 早期草案取消了压缩，任务观测器随后拦下一次未绑定请求并在本地返回 409。最终修复重取 registry 中的模型及账号，绑定变化时通过 Pi 的 `ctx.abort()` 结束当回合。最终实测到达观测器的未绑定请求为零，新增边界与 compaction 均为零。按原账号恢复后四个业务请求使用原范围，HTTP 200 |
+
+原始回执为 `pi-new-chain-run-1f84ac04.json`（连续压缩与切换）、`pi-new-chain-run-76315cd6.json`（用户取消）、`pi-new-chain-run-18539180.json`（早期草案的 409）和 `pi-new-chain-run-fab081dd.json`（最终热变）。`pi-automatic-fresh-scope-proof.json` 对照了每个边界的推理摘要、工具 ID 和分支。账号池路由、其他模型与受签名的供应商专用历史仍需独立验收。
 
 ## F05 双向原生消息、ACK 与幂等
 
@@ -77,4 +90,4 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | F05、F09 | 12-07 Pi 与 DSH 实际在线互投与 ACK、双向原生工具重试幂等、关闭后的持久账本。12-06 Suite 2 的拓扑采样中五个成员均为 `nativeConnected=false` | 物理跨机断网、远端重复投递恢复、相应时间点的 WebUI 拓扑与账本核对 |
 | F06 | 本轮 Pi、DSH Web、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
 | F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
-| F08 | Pi 的手动压缩和一个仅保留纯文本的自动压缩案例、CodeBuddy 与 CN 的手动压缩均在新进程中续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩保留非空推理的三个案例返回 400，包含两个全程显式绑定路由。DSH 压缩、跨设备消息及其余客户端续聊 |
+| F08 | Pi 手动压缩、纯文本自动压缩，以及显式绑定的 DeepSeek 多次自动压缩后均能从新进程续聊。CodeBuddy 与 CN 的手动压缩、DSH Web 刷新与进程重启也已验证 | Pi 池路由、其他模型与受签名的供应商历史，DSH 压缩、跨设备消息及其余客户端续聊 |

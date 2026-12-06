@@ -2,7 +2,7 @@
 
 **R07 部分完成。** Mac 上的 DSH Web 已用真实模型恢复原生会话并完成文件读写。Pi 已在手动压缩后从新进程读回摘要中的标记。Pi 的另一条会话完成两次自动压缩，随后恢复失败。隔离 AIH Gateway 已在进程被强制停止后恢复一条真实 DeepSeek 工具回合。
 
-本次本地实测发生在北京时间 00:22–00:48。CLI 基线为 `4be6933ff`，DSH 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
+本次本地实测发生在北京时间 00:22–00:55。CLI 基线为 `4be6933ff`，DSH Web 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。F05 的协作 CLI 使用 `5f19b9d1e` 加 DSH 关闭修复 `08cbf2588`。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
 
 ## 本轮真实推理与恢复
 
@@ -38,6 +38,19 @@
 
 第三条会话的 system 内容在三个业务请求中摘要一致。用户消息在压缩前的 SHA-256 以 `6bd22fa21d6a` 开头，压缩后两次均为 `c1db405154dc`。原始模型响应、Pi 原生历史及两次回传中的 364 字节推理 SHA-256 都以 `b486030a6805` 开头。Gateway 的连续性查找把可见历史前缀计入索引，允许重新建立绑定的前缀限于纯文本；此处新摘要后保留了旧推理和工具调用。证据为 `pi-explicit-account-wire.json`、`pi-explicit-compaction-boundaries.json`、`pi-explicit-scope-digests.json` 和 `pi-explicit-scope-proof.json`。[Gateway 连续性处理](../../internal/transport/http/openaichatcompletionsapi/thinking_continuity.go)
 
+## F05 双向原生消息、ACK 与幂等
+
+Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.5 的官方 SDK 会话 `b0b8c59d-c6bb-40d2-9992-c239190a83f8` 同时连接同一独立本机房间。用 `aih collab enroll` 为二者分别登记，通过 `pi-extension` 与 `dsh-extension` 将各自的原生会话绑定到对应成员。两端都使用 `deepseek-v4.1-flash`。操作员仅在各自原生界面发出回合指令，模型调用会话专属的协作工具。实际模型链路共记录 22 个 HTTP 200。
+
+| 原始方向 | 原消息 ID | 关联回复 ID | 原消息 / 回复的 ACK（UTC） |
+| --- | --- | --- | --- |
+| Pi → DSH | `4fcf0a53-df4e-4796-acd5-fb5196148581` | `bab5ecfa-62e8-4cc9-895d-ece9b8c599cc` | 16:54:21.299 / 16:54:32.520 |
+| DSH → Pi | `8dbb2b45-5c35-42eb-baaf-97b84e0fbe29` | `e6ab03ef-03ec-4676-ae5a-9bbfd588d570` | 16:54:43.427 / 16:54:52.334 |
+
+双方分别用两个不同的原生 tool-call ID 重复调用 `collab_send`、`collab_reply_ack` 和 `collab_ack`。六组重复调用的参数、消息 ID 和已生成的时间戳逐组相同。每个回复的 `replyTo` 都指回对应原消息。收发前后两端均持有有效原生租约。两个进程都退出后，租约均离线，重新打开 SQLite 仍只有四条记录，全部带 ACK。原生工具日志及历史 SHA-256 在 `f05-pi-dsh-native-fixed.json` 和 `f05-pi-dsh-idempotency-receipts.json`。
+
+最初的双模型回合已成功互投，但 DSH 在正常 EOF 后退出 1。独立复验将异常定位到协作扩展在 Cordis 同步 `dispose()` 返回值上调用 `.catch`。修复后上述完整双向流程的 Pi、DSH 均正常退出 0，DSH 的 stderr 无错误。前后对照见 `f05-pi-dsh-native.json`、`f05-dsh-dispose-baseline.json` 和 `f05-dsh-fix-build-v2.json`。[DSH 会话适配器](../../internal/runtime/collaboration/assets/dsh-collaboration.mjs)
+
 ## 支持范围与历史证据
 
 本地 `aih harness` 配置入口有 Pi、DSH Web 和 DSH TUI。Linux 原生工作区另有 AGY、Codex、Claude、Pi、DSH、OpenCode 适配器。协作库允许 13 个 Harness 身份，DSH TUI 与 DSH 共用身份命名空间。三处登记分别用于启动、挂载工作区和绑定房间身份。[本地启动表](../../internal/runtime/harnessrun/adapters.go) · [原生工作区](2026-11-29-remote-workspace-v2.md) · [协作身份](../../internal/runtime/collaboration/native_session.go)
@@ -61,7 +74,7 @@
 | 项目 | 可签署的范围 | 仍开放的验收 |
 | --- | --- | --- |
 | F01–F04 | 本地启动与真实文件工具、12-03 AGY 单一远程组合，以及此前 Codex App Server 的协议启动 | 各受支持远程工作区组合中的真实模型读、写、命令、审批和恢复 |
-| F05、F09 | 12-06 Suite 2 的五个房间成员、消息幂等、操作员 ACK 和拓扑查询。采样时五个节点均为 `nativeConnected=false` | 同一轮在线的两个原生模型真实互投与 ACK、去重、断线后账本与界面一致 |
+| F05、F09 | 12-07 Pi 与 DSH 实际在线互投与 ACK、双向原生工具重试幂等、关闭后的持久账本。12-06 Suite 2 的拓扑采样中五个成员均为 `nativeConnected=false` | 物理跨机断网、远端重复投递恢复、相应时间点的 WebUI 拓扑与账本核对 |
 | F06 | 本轮 Pi、DSH Web、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
 | F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
 | F08 | Pi 的手动压缩和一个仅保留纯文本的自动压缩案例、CodeBuddy 与 CN 的手动压缩均在新进程中续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩保留非空推理的三个案例返回 400，包含两个全程显式绑定路由。DSH 压缩、跨设备消息及其余客户端续聊 |

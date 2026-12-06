@@ -63,6 +63,15 @@ Mac 上通过 `aih harness dsh-tui --provider claude --account "$ref" --model de
 
 显式绑定通过 DSH 官方 `--patch` 加载单会话配置，三个进程为该会话沿用同一账号及 scope。原生 PID 依次为 30510、35622、37127，八个回合均 `completed`。三次恢复或压缩后的文件读取均有匹配的调用与结果 ID。25 次上游模型 POST 均由 #25 返回 HTTP 200，零 degraded。先前尝试复制含末尾 LF 的另一文件时，模型三次提交的写入内容分别为 12、18 和 20 字节，均与 19 字节源文件不同。上表的逐字节结果仅涵盖无末尾换行的文件。见 `pinned-before-restart.json` 与 `upstream-local-5db0c465.json`。
 
+### DSH TUI 自动压缩后的恢复
+
+另外两条独立会话各自固定 #25 和专属 `deepseek-unsigned` scope。仅在任务私有的 DSH provider 配置中，把该模型的 `contextWindow` 从 1,000,000 调为 90,000，`maxTokens` 从 384,000 调为 4,096。原生 `request/context` 与 `request/header` 分别回读了这两个数值。两条会话均由正常模型回合触发压力处理，全程未执行 `/compact`。
+
+| 历史来源 | 原生事件与跨进程结果 | 原始记录 |
+| --- | --- | --- |
+| 工作区文件，`aafbe87a-73b9-488b-9a0d-b55d68f95c51` | 前两回合 `completed`。第 3 回合读完第二份 22,018 字节文件，两条 `compaction/prune` 分别替换 5,870 token 的旧工具结果，事件 47、49 无摘要条目。随后的模型请求和新进程恢复后要求读新文件的请求都返回 HTTP 400 `unsupported_parameter`，恢复回合没有文件调用。7 次到达实际 #25 的 POST 均返回 200。 | `automatic-context-policy.json`、`automatic-first-pressure-records.json`、`automatic-pruned-restored.json`、`automatic-prune-final-routing.json` |
+| 公开用户文本，`15c5b92f-ebf8-49c7-abd3-b00a272d665d` | 第 7 回合触发两次完整的 `compaction/start → summary → end`（63/64/66、67/68/70）。两份摘要分别为 1,279 和 1,222 字节，均保留初始随机码。随后的推理返回 400。PID 44051 正常退出后创建新文件，PID 46072 恢复原线程。第 8 回合的自动摘要在 82/83 以 `unsupported_parameter` 结束，未新增摘要，随后的推理也返回 400，未发起文件调用。三次失败请求均保持正确账号与同一 scope，并各含一条带推理字段的历史 assistant。10 次到达实际 #25 的 POST 均返回 200。 | `automatic-public-policy.json`、`automatic-public-checkpoints.json`、`automatic-public-first-process-exit.json`、`automatic-public-resume-routing.json` |
+
 ## F05 双向原生消息、ACK 与幂等
 
 Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.5 的官方 SDK 会话 `b0b8c59d-c6bb-40d2-9992-c239190a83f8` 同时连接同一独立本机房间。用 `aih collab enroll` 为二者分别登记，通过 `pi-extension` 与 `dsh-extension` 将各自的原生会话绑定到对应成员。两端都使用 `deepseek-v4.1-flash`。操作员仅在各自原生界面发出回合指令，模型调用会话专属的协作工具。实际模型链路共记录 22 个 HTTP 200。
@@ -83,7 +92,7 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | Harness / 入口 | 已留存的真实结果 | 仍需复验的范围 |
 | --- | --- | --- |
 | Pi、DSH Web | 本轮见上表。11-29 曾有原生协作回复及 ACK | 同一批次的双模型互投、跨设备断网恢复和重复投递。Pi 自动压缩后的池路由仍失败 |
-| DSH TUI | 本轮 0.20.2 终端的原生文件读写、显式绑定后跨三个进程恢复、手动压缩后续聊见上表。11-29 的 #25 报告另有两个 Reply + ACK | 默认配置的连续回合仍返回 400。自动压缩、其他账号与模型仍待实测 |
+| DSH TUI | 本轮 0.20.2 终端的原生文件读写、显式绑定后跨三个进程恢复、手动压缩后续聊见上表。自动摘要已在真实回合提交。11-29 的 #25 报告另有两个 Reply + ACK | 默认配置的连续回合、显式绑定下自动摘要或工具结果裁剪后的续聊均返回 400。其他账号与模型仍待实测 |
 | Claude Code、Codex | 12-06 Suite 5 的 Claude CLI 输出文件中的标记，Codex CLI 记录 `cat probe.txt` 并输出正确标记 | Codex 原生 App Server 指定账号的完整远程回合，以及两入口的故障和压缩恢复 |
 | OpenCode 2.4.2 | 12-06 Suite 5C 的 `big-pickle` 实际读取文件并输出正确标记 | 指定 BYOK 账号与模型的远程写入、恢复、真实 ACK |
 | Antigravity | 12-03 AWS AGY 以 `gemini-4-hydrogen` 读取并编辑 Mac 权威文件，Mac 命令返回 `Darwin`，原生 `end_turn`。12-06 Suite 5 另记录 AWS CLI 版本 1.5.20 | 当前构建的跨设备重跑及断线恢复 |
@@ -102,4 +111,4 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | F05、F09 | 12-07 Pi 与 DSH 实际在线互投与 ACK、双向原生工具重试幂等、关闭后的持久账本。12-06 Suite 2 的拓扑采样中五个成员均为 `nativeConnected=false` | 物理跨机断网、远端重复投递恢复、相应时间点的 WebUI 拓扑与账本核对 |
 | F06 | 本轮 Pi、DSH Web、DSH TUI、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
 | F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH Web 与 TUI 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
-| F08 | Pi 手动压缩、纯文本自动压缩，以及显式绑定的 DeepSeek 多次自动压缩后均能从新进程续聊。CodeBuddy、CN 与显式绑定的 DSH TUI 均通过手动压缩及新进程恢复，DSH Web 已验证刷新与进程重启 | Pi 池路由、其他模型与受签名的供应商历史，DSH TUI 自动压缩、DSH Web 压缩、跨设备消息及其余客户端续聊 |
+| F08 | Pi 手动压缩、纯文本自动压缩，以及显式绑定的 DeepSeek 多次自动压缩后均能从新进程续聊。CodeBuddy、CN 与显式绑定的 DSH TUI 均通过手动压缩及新进程恢复，DSH Web 已验证刷新与进程重启 | DSH TUI 自动摘要与工具结果裁剪后的 400，Pi 池路由、其他模型与受签名的供应商历史、DSH Web 压缩、跨设备消息及其余客户端续聊 |

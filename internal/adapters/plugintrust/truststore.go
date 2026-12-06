@@ -33,6 +33,8 @@ const (
 const (
 	CodeSignatureKeyInvalid   = "plugin_signature_key_invalid"
 	CodeSignatureKeyIDInvalid = "plugin_signature_key_id_invalid"
+	CodeSignatureKeyExpired   = "plugin_signature_key_expired"
+	CodeSignatureKeyRevoked   = "plugin_signature_key_revoked"
 	CodeTrustStoreInvalid     = "plugin_trust_store_invalid"
 )
 
@@ -125,16 +127,58 @@ func Fingerprint(publicKeyPEM string) string {
 	return hex.EncodeToString(digest[:])[:24]
 }
 
-// Read 返回 keyId → 归一后的 PEM。
-//
-// 与 Node readTrustedKeys 一致：文件不存在是空信任根；JSON 语法错误是领域错误；
-// 单条记录坏（keyId 不合法、缺 publicKeyPem、PEM 不是 Ed25519）跳过而不是整份失败——
-// 否则一把手工写坏的公钥会让所有已签名插件都装不上。
-func (store *TrustStore) Read() (map[string]string, error) {
+// KeyRecord exposes full lifecycle metadata for a key entry in trusted-keys.json.
+type KeyRecord struct {
+	KeyID        string `json:"keyId"`
+	PublicKeyPEM string `json:"-"`
+	Fingerprint  string `json:"fingerprint"`
+	AddedAt      string `json:"addedAt,omitempty"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	RevokedAt    string `json:"revokedAt,omitempty"`
+	Active       bool   `json:"active"`
+	Expired      bool   `json:"expired,omitempty"`
+	Revoked      bool   `json:"revoked,omitempty"`
+}
+
+func parseLifecycleTime(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return ts, true
+	}
+	if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return ts, true
+	}
+	return time.Time{}, false
+}
+
+func evaluateKeyLifecycle(now time.Time, expiresAt, revokedAt string) (expired bool, revoked bool) {
+	if strings.TrimSpace(revokedAt) != "" {
+		ts, ok := parseLifecycleTime(revokedAt)
+		// Fail closed: an unparseable or past/current revokedAt marks the key revoked.
+		if !ok || !ts.After(now) {
+			revoked = true
+		}
+	}
+	if strings.TrimSpace(expiresAt) != "" {
+		ts, ok := parseLifecycleTime(expiresAt)
+		// Fail closed: an unparseable or past/current expiresAt marks the key expired.
+		if !ok || !ts.After(now) {
+			expired = true
+		}
+	}
+	return expired, revoked
+}
+
+// ReadRecords returns all structurally valid keys in trusted-keys.json along
+// with their active/expired/revoked lifecycle state.
+func (store *TrustStore) ReadRecords() (map[string]KeyRecord, error) {
 	file := store.File()
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
+		return map[string]KeyRecord{}, nil
 	}
 	if err != nil {
 		return nil, keyError(CodeTrustStoreInvalid, fmt.Sprintf("信任根文件不可读：%s", file))
@@ -146,26 +190,22 @@ func (store *TrustStore) Read() (map[string]string, error) {
 		Keys json.RawMessage `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
-		// 语法合法但根不是对象：Node 此时 document.keys 是 undefined，按空信任根处理。
-		return map[string]string{}, nil
+		return map[string]KeyRecord{}, nil
 	}
 	if len(document.Keys) == 0 {
-		return map[string]string{}, nil
+		return map[string]KeyRecord{}, nil
 	}
-	var records map[string]json.RawMessage
-	if err := json.Unmarshal(document.Keys, &records); err != nil {
-		// keys 不是对象：Node 只在 typeof === 'object' 时遍历，数组会退化成下标键、
-		// 必然被条目校验丢掉。这里统一按空集合处理，不把形状问题升级成整份失败。
-		return map[string]string{}, nil
+	var rawRecords map[string]json.RawMessage
+	if err := json.Unmarshal(document.Keys, &rawRecords); err != nil {
+		return map[string]KeyRecord{}, nil
 	}
-	keys := make(map[string]string, len(records))
-	for keyID, raw := range records {
+	now := store.now().UTC()
+	out := make(map[string]KeyRecord, len(rawRecords))
+	for keyID, raw := range rawRecords {
 		if !keyIDPattern.MatchString(keyID) {
 			continue
 		}
-		var record struct {
-			PublicKeyPEM string `json:"publicKeyPem"`
-		}
+		var record trustRecord
 		if err := json.Unmarshal(raw, &record); err != nil {
 			continue
 		}
@@ -173,15 +213,48 @@ func (store *TrustStore) Read() (map[string]string, error) {
 		if normalizeErr != nil {
 			continue
 		}
-		keys[keyID] = normalized
+		expired, revoked := evaluateKeyLifecycle(now, record.ExpiresAt, record.RevokedAt)
+		out[keyID] = KeyRecord{
+			KeyID:        keyID,
+			PublicKeyPEM: normalized,
+			Fingerprint:  Fingerprint(normalized),
+			AddedAt:      strings.TrimSpace(record.AddedAt),
+			ExpiresAt:    strings.TrimSpace(record.ExpiresAt),
+			RevokedAt:    strings.TrimSpace(record.RevokedAt),
+			Active:       !expired && !revoked,
+			Expired:      expired,
+			Revoked:      revoked,
+		}
+	}
+	return out, nil
+}
+
+// Read 返回 keyId → 归一后的 PEM（仅返回未过期且未撤销的活跃公钥）。
+//
+// 与 Node readTrustedKeys 一致：文件不存在是空信任根；JSON 语法错误是领域错误；
+// 单条记录坏（keyId 不合法、缺 publicKeyPem、PEM 不是 Ed25519）跳过而不是整份失败——
+// 否则一把手工写坏的公钥会让所有已签名插件都装不上。
+func (store *TrustStore) Read() (map[string]string, error) {
+	records, err := store.ReadRecords()
+	if err != nil {
+		return nil, err
+	}
+	keys := make(map[string]string, len(records))
+	for keyID, record := range records {
+		if !record.Active {
+			continue
+		}
+		keys[keyID] = record.PublicKeyPEM
 	}
 	return keys, nil
 }
 
-// trustRecord 是文件里单条公钥记录，字段名与 Node 逐字一致。
+// trustRecord 是文件里单条公钥记录，字段名与 Node 逐字一致；expiresAt/revokedAt 为可选生命周期字段。
 type trustRecord struct {
 	PublicKeyPEM string `json:"publicKeyPem"`
 	AddedAt      string `json:"addedAt"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	RevokedAt    string `json:"revokedAt,omitempty"`
 }
 
 // trustDocument 是整份信任根文件；Keys 用 map 编码，encoding/json 会按键排序。
@@ -195,18 +268,29 @@ type trustDocument struct {
 // 为什么每次都重写 addedAt：与 Node writeTrustedKeys 一致——它按当前时间重建所有记录。
 // 若这里只给新 key 写 addedAt，同一个文件在两条写路径下就会产出两种形状。
 func (store *TrustStore) Write(keys map[string]string) (string, error) {
+	addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
+	existing, _ := store.ReadRecords()
+	records := make(map[string]trustRecord, len(keys))
+	for keyID, publicKeyPEM := range keys {
+		rec := trustRecord{PublicKeyPEM: publicKeyPEM, AddedAt: addedAt}
+		if prev, ok := existing[keyID]; ok && prev.PublicKeyPEM == publicKeyPEM {
+			rec.ExpiresAt = prev.ExpiresAt
+			rec.RevokedAt = prev.RevokedAt
+		}
+		records[keyID] = rec
+	}
+	return store.writeRecords(records)
+}
+
+func (store *TrustStore) writeRecords(records map[string]trustRecord) (string, error) {
 	file := store.File()
 	directory := filepath.Dir(file)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return file, keyError(CodeTrustStoreInvalid, fmt.Sprintf("信任根目录不可写：%s", directory))
 	}
-	addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
 	document := trustDocument{
 		SchemaVersion: StoreSchemaVersion,
-		Keys:          make(map[string]trustRecord, len(keys)),
-	}
-	for keyID, publicKeyPEM := range keys {
-		document.Keys[keyID] = trustRecord{PublicKeyPEM: publicKeyPEM, AddedAt: addedAt}
+		Keys:          records,
 	}
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -240,6 +324,7 @@ func randomSuffix() string {
 type AddInput struct {
 	PublicKey string
 	KeyID     string
+	ExpiresAt string
 }
 
 // AddResult 与 Node addTrustedKey 的返回字段逐字对应。
@@ -262,16 +347,91 @@ func (store *TrustStore) Add(input AddInput) (AddResult, error) {
 	if !keyIDPattern.MatchString(keyID) {
 		return AddResult{}, keyError(CodeSignatureKeyIDInvalid, "keyId 只允许字母、数字、._:-")
 	}
-	keys, err := store.Read()
+	expiresAt := strings.TrimSpace(input.ExpiresAt)
+	if expiresAt != "" {
+		ts, ok := parseLifecycleTime(expiresAt)
+		if !ok {
+			return AddResult{}, keyError(CodeSignatureKeyInvalid, "expiresAt 必须是合法的 RFC3339 时间")
+		}
+		if !ts.After(store.now().UTC()) {
+			return AddResult{}, keyError(CodeSignatureKeyExpired, "expiresAt 必须晚于当前时间")
+		}
+		expiresAt = ts.UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	existing, err := store.ReadRecords()
 	if err != nil {
 		return AddResult{}, err
 	}
-	keys[keyID] = publicKeyPEM
-	file, err := store.Write(keys)
+	addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
+	records := make(map[string]trustRecord, len(existing)+1)
+	for id, rec := range existing {
+		records[id] = trustRecord{
+			PublicKeyPEM: rec.PublicKeyPEM,
+			AddedAt:      addedAt,
+			ExpiresAt:    rec.ExpiresAt,
+			RevokedAt:    rec.RevokedAt,
+		}
+	}
+	records[keyID] = trustRecord{
+		PublicKeyPEM: publicKeyPEM,
+		AddedAt:      addedAt,
+		ExpiresAt:    expiresAt,
+	}
+	file, err := store.writeRecords(records)
 	if err != nil {
 		return AddResult{}, err
 	}
 	return AddResult{KeyID: keyID, Fingerprint: Fingerprint(publicKeyPEM), File: file}, nil
+}
+
+// RevokeResult reports the outcome of revoking a trusted publisher key.
+type RevokeResult struct {
+	KeyID     string
+	Revoked   bool
+	RevokedAt string
+	File      string
+}
+
+// Revoke marks an existing trusted key as revoked with a UTC timestamp while
+// preserving the record so signature verification explicitly rejects it.
+func (store *TrustStore) Revoke(keyID string) (RevokeResult, error) {
+	id := strings.TrimSpace(keyID)
+	if id == "" {
+		return RevokeResult{}, keyError(CodeSignatureKeyIDInvalid, CodeSignatureKeyIDInvalid)
+	}
+	existing, err := store.ReadRecords()
+	if err != nil {
+		return RevokeResult{}, err
+	}
+	target, found := existing[id]
+	if !found {
+		return RevokeResult{KeyID: id, Revoked: false, File: store.File()}, nil
+	}
+	nowStr := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
+	records := make(map[string]trustRecord, len(existing))
+	for k, rec := range existing {
+		added := rec.AddedAt
+		if added == "" {
+			added = nowStr
+		}
+		records[k] = trustRecord{
+			PublicKeyPEM: rec.PublicKeyPEM,
+			AddedAt:      added,
+			ExpiresAt:    rec.ExpiresAt,
+			RevokedAt:    rec.RevokedAt,
+		}
+	}
+	revokedAt := target.RevokedAt
+	if revokedAt == "" {
+		revokedAt = nowStr
+		rec := records[id]
+		rec.RevokedAt = revokedAt
+		records[id] = rec
+		if _, err := store.writeRecords(records); err != nil {
+			return RevokeResult{}, err
+		}
+	}
+	return RevokeResult{KeyID: id, Revoked: true, RevokedAt: revokedAt, File: store.File()}, nil
 }
 
 // RemoveResult 与 Node removeTrustedKey 的返回字段逐字对应。
@@ -291,14 +451,26 @@ func (store *TrustStore) Remove(keyID string) (RemoveResult, error) {
 		// Node 的 PluginError 默认 message 等于 code，这里显式写成同一个字符串。
 		return RemoveResult{}, keyError(CodeSignatureKeyIDInvalid, CodeSignatureKeyIDInvalid)
 	}
-	keys, err := store.Read()
+	existing, err := store.ReadRecords()
 	if err != nil {
 		return RemoveResult{}, err
 	}
-	_, removed := keys[id]
-	delete(keys, id)
+	_, removed := existing[id]
 	if removed {
-		if _, err := store.Write(keys); err != nil {
+		addedAt := store.now().UTC().Format("2006-01-02T15:04:05.000Z")
+		records := make(map[string]trustRecord, len(existing)-1)
+		for k, rec := range existing {
+			if k == id {
+				continue
+			}
+			records[k] = trustRecord{
+				PublicKeyPEM: rec.PublicKeyPEM,
+				AddedAt:      addedAt,
+				ExpiresAt:    rec.ExpiresAt,
+				RevokedAt:    rec.RevokedAt,
+			}
+		}
+		if _, err := store.writeRecords(records); err != nil {
 			return RemoveResult{}, err
 		}
 	}
@@ -310,29 +482,33 @@ type TrustedKey struct {
 	KeyID       string `json:"keyId"`
 	Fingerprint string `json:"fingerprint"`
 	Algorithm   string `json:"algorithm"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	RevokedAt   string `json:"revokedAt,omitempty"`
 }
 
-// List 返回全部可信公钥。
-//
-// Node 按文件里的 JSON 键顺序返回；Go 的 map 无序，这里按 keyId 排序，
-// 让「CLI 写、Go 读」与「Go 写、CLI 读」两种情况都有稳定顺序。Node 写入本身
-// 也是排序的，正常文件下两者顺序一致。
+// List 返回全部活跃的可信公钥。
 func (store *TrustStore) List() ([]TrustedKey, error) {
-	keys, err := store.Read()
+	records, err := store.ReadRecords()
 	if err != nil {
 		return nil, err
 	}
-	identifiers := make([]string, 0, len(keys))
-	for keyID := range keys {
+	identifiers := make([]string, 0, len(records))
+	for keyID, rec := range records {
+		if !rec.Active {
+			continue
+		}
 		identifiers = append(identifiers, keyID)
 	}
 	sort.Strings(identifiers)
 	list := make([]TrustedKey, 0, len(identifiers))
 	for _, keyID := range identifiers {
+		rec := records[keyID]
 		list = append(list, TrustedKey{
 			KeyID:       keyID,
-			Fingerprint: Fingerprint(keys[keyID]),
+			Fingerprint: rec.Fingerprint,
 			Algorithm:   Algorithm,
+			ExpiresAt:   rec.ExpiresAt,
+			RevokedAt:   rec.RevokedAt,
 		})
 	}
 	return list, nil

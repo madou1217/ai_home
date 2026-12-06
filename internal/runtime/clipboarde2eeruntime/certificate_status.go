@@ -15,12 +15,16 @@ import (
 // a proof that the remote endpoint is reachable. It contains only public
 // certificate metadata and fixed reason codes, never paths, keys or tokens.
 type CertificateStatus struct {
-	State          string `json:"state"`
-	Reason         string `json:"reason,omitempty"`
-	RootFile       string `json:"rootFile"`
-	LeafSHA256     string `json:"leafSha256,omitempty"`
-	LeafExpiresAt  int64  `json:"leafExpiresAt,omitempty"`
-	ChainExpiresAt int64  `json:"chainExpiresAt,omitempty"`
+	State            string `json:"state"`
+	Reason           string `json:"reason,omitempty"`
+	Warning          string `json:"warning,omitempty"`
+	RootFile         string `json:"rootFile"`
+	LeafSHA256       string `json:"leafSha256,omitempty"`
+	LeafExpiresAt    int64  `json:"leafExpiresAt,omitempty"`
+	ChainExpiresAt   int64  `json:"chainExpiresAt,omitempty"`
+	RemainingSeconds int64  `json:"remainingSeconds,omitempty"`
+	RootReloadCount  uint64 `json:"rootReloadCount,omitempty"`
+	LastRootReloadAt int64  `json:"lastRootReloadAt,omitempty"`
 }
 
 const CertificateMonitorInterval = 30 * time.Second
@@ -54,17 +58,28 @@ func rootSet(certs []*x509.Certificate) ([32]byte, error) {
 	return zero, nil
 }
 
-// Status reuses the same leaf verification as Current. A changed CA file
-// is reported but never replaces the immutable root pool of this owner.
+// Status reuses the same leaf verification as Current and emits structured
+// expiry warnings and root CA reload telemetry.
 func (s *Certificates) Status() CertificateStatus {
-	st := CertificateStatus{State: "invalid", Reason: "certificate_invalid", RootFile: "invalid"}
+	st := CertificateStatus{State: "invalid", Reason: "certificate_invalid", Warning: "certificate_invalid", RootFile: "invalid"}
 	if s == nil {
 		return st
 	}
+	s.mu.RLock()
+	activeFP := s.rootFingerprint
+	reloadCount := s.rootReloadCount
+	lastReload := s.lastRootReloadAt
+	s.mu.RUnlock()
+
+	st.RootReloadCount = reloadCount
+	if !lastReload.IsZero() {
+		st.LastRootReloadAt = lastReload.Unix()
+	}
+
 	if ca, e := readCerts(s.caPath); e == nil {
 		if fp, e := rootSet(ca); e == nil {
-			st.RootFile = "restart_required"
-			if fp == s.rootFingerprint {
+			st.RootFile = "reload_available"
+			if fp == activeFP {
 				st.RootFile = "unchanged"
 			}
 		}
@@ -75,28 +90,40 @@ func (s *Certificates) Status() CertificateStatus {
 		var invalid x509.CertificateInvalidError
 		if errors.As(e, &invalid) && invalid.Reason == x509.Expired {
 			st.Reason = "certificate_time_invalid"
+			st.Warning = "certificate_expired"
 		}
 		return st
 	}
 	st.State = "valid"
 	st.Reason = ""
+	st.Warning = ""
 	fp := sha256.Sum256(c.Leaf.Raw)
 	st.LeafSHA256 = hex.EncodeToString(fp[:])
 	st.LeafExpiresAt = c.Leaf.NotAfter.Unix()
 	st.ChainExpiresAt = until.Unix()
 	remaining := until.Sub(now)
+	st.RemainingSeconds = int64(remaining.Seconds())
 	if remaining <= 24*time.Hour {
 		st.State = "critical"
+		st.Warning = "certificate_expiring_within_24h"
 	} else if remaining <= 7*24*time.Hour {
 		st.State = "expiring"
+		st.Warning = "certificate_expiring_within_7d"
+	} else if st.RootFile == "reload_available" {
+		st.Warning = "root_ca_bundle_changed_send_sighup_or_reload"
 	}
 	return st
 }
 
 // Monitor emits an initial status, transitions, and a bounded heartbeat.
-// Caller owns the context and joins before closing Certificates. No polling
-// changes certificates, roots, trust, retry budgets or network listeners.
+// Caller owns the context and joins before closing Certificates.
 func (s *Certificates) Monitor(ctx context.Context, interval time.Duration, emit func(CertificateStatus) error) error {
+	return s.MonitorWithReload(ctx, interval, nil, emit)
+}
+
+// MonitorWithReload extends Monitor with live root CA bundle reloads triggered
+// via reloadCh (for example SIGHUP via NotifyRootReloadSignal or explicit triggers).
+func (s *Certificates) MonitorWithReload(ctx context.Context, interval time.Duration, reloadCh <-chan struct{}, emit func(CertificateStatus) error) error {
 	if s == nil || emit == nil || interval < 250*time.Millisecond || interval > time.Minute {
 		return ErrCertificate
 	}
@@ -118,6 +145,21 @@ func (s *Certificates) Monitor(ctx context.Context, interval time.Duration, emit
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+		case _, ok := <-reloadCh:
+			if !ok {
+				reloadCh = nil
+				continue
+			}
+			reloaded, err := s.ReloadRoots()
+			if err != nil {
+				reloaded.RootFile = "reload_failed"
+				reloaded.Warning = "root_ca_reload_failed"
+			}
+			if e := emit(reloaded); e != nil {
+				return e
+			}
+			prev = reloaded
+			last = time.Now()
 		}
 	}
 	return ctx.Err()

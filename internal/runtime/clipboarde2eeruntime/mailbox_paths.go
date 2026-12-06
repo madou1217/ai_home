@@ -103,5 +103,10 @@ func NewRegisteredDeviceClient(ctx context.Context, m *nf.Manager, paths *nf.Cli
 	if e := paths.Check(ctx, 0); e != nil {
 		return nil, e
 	}
-	return ec.NewRegisteredReloading(m, paths, certs.Current, certs.Roots())
+	client, err := ec.NewRegisteredReloading(m, paths, certs.Current, certs.Roots())
+	if err != nil {
+		return nil, err
+	}
+	client.SetRootsSupplier(certs.Roots)
+	return client, nil
 }

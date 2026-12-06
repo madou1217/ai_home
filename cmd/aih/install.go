@@ -17,15 +17,21 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/manual"
 )
 
-const installUsage = `用法: aih install [--bin-dir DIR] [--no-service] [--json]
+const installUsage = `用法:
+  aih install [--bin-dir DIR] [--no-service] [--keep-backup] [--json]
+  aih install rollback [--list] [--id TX_ID] [--restore-data] [--no-service] [--force] [--json]
 
-安装当前发行包，并注册后台服务。安装器会先备份当前版本和数据，失败时回滚。
+安装当前发行包，并注册后台服务。安装器会先备份当前版本和数据，失败时自动回滚；
+使用 --keep-backup 可保留验证过的历史回滚点，并通过 aih install rollback 执行升级后回滚。
 `
 
 // runInstallCommand 暴露发行包的产品安装器。发行包自解包后通过
 // `aih install --bin-dir ~/.local/bin` 激活；缺这个入口时 install.sh 只能得到
 // “未识别命令”，用户无法完成首次安装。
 func runInstallCommand(ctx context.Context, arguments []string, runtime commandRuntime) error {
+	if len(arguments) > 0 && strings.EqualFold(strings.TrimSpace(arguments[0]), "rollback") {
+		return runInstallRollbackCommand(ctx, arguments[1:], runtime)
+	}
 	flags := flag.NewFlagSet("aih install", flag.ContinueOnError)
 	flags.SetOutput(runtime.stderr)
 	flags.Usage = func() {
@@ -37,6 +43,7 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 	launcher := flags.String("launcher", readEnv(runtime.lookupEnv, "AIH_EXECUTABLE"), "distribution launcher")
 	binDir := flags.String("bin-dir", "", "command directory")
 	noService := flags.Bool("no-service", false, "install command/data without enabling a background server")
+	keepBackup := flags.Bool("keep-backup", false, "retain verified rollback backup points after upgrade")
 	asJSON := flags.Bool("json", false, "print structured installation result")
 	if err := flags.Parse(arguments); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -63,6 +70,7 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 			Launcher:    *launcher,
 			BinDir:      *binDir,
 			Service:     !*noService,
+			KeepBackup:  *keepBackup,
 			Output:      runtime.stderr,
 		},
 	)
@@ -93,8 +101,81 @@ func runInstallCommand(ctx context.Context, arguments []string, runtime commandR
 		_ = json.NewEncoder(runtime.stdout).Encode(result)
 	} else if err == nil {
 		_, _ = fmt.Fprintln(runtime.stdout, "AIH 已安装，可运行 aih help 或打开 WebUI。")
+		if *keepBackup && strings.TrimSpace(result.Receipt.Transaction) != "" {
+			_, _ = fmt.Fprintf(runtime.stdout, "[aih] 回滚点已保留（可用 aih install rollback 回退）：%s\n", filepath.Base(filepath.Dir(result.Receipt.Transaction)))
+		}
 	}
 	return err
+}
+
+func runInstallRollbackCommand(ctx context.Context, arguments []string, runtime commandRuntime) error {
+	flags := flag.NewFlagSet("aih install rollback", flag.ContinueOnError)
+	flags.SetOutput(runtime.stderr)
+	home := flags.String("home", readEnv(runtime.lookupEnv, "AIH_HOME_DIR"), "AIH data directory")
+	hostHome := flags.String("host-home", readEnv(runtime.lookupEnv, "AIH_HOST_HOME"), "host user home")
+	txID := flags.String("id", "", "specific install transaction ID to roll back")
+	listOnly := flags.Bool("list", false, "list available verified rollback points")
+	restoreData := flags.Bool("restore-data", false, "also restore pre-upgrade aih.db snapshot")
+	noService := flags.Bool("no-service", false, "skip stopping/restarting background service during rollback")
+	force := flags.Bool("force", false, "proceed even when active background tasks are reported")
+	asJSON := flags.Bool("json", false, "print structured JSON result")
+	if err := flags.Parse(arguments); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unknown rollback arguments")
+	}
+	if *listOnly {
+		points, err := distributioninstall.ListRollbackPoints(*home)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeJSONDocument(runtime.stdout, map[string]any{"ok": true, "rollbackPoints": points})
+		}
+		if len(points) == 0 {
+			_, _ = fmt.Fprintln(runtime.stdout, "[aih] 暂无可用的安装回滚点。")
+			return nil
+		}
+		for _, pt := range points {
+			status := "verified"
+			if !pt.Verified {
+				status = "corrupt: " + pt.VerifyError
+			}
+			_, _ = fmt.Fprintf(runtime.stdout, "  %-42s prev=%-10s dataBackup=%-5t %s\n",
+				pt.ID, pt.PreviousVersion, pt.HasDataBackup, status)
+		}
+		return nil
+	}
+	opts := distributioninstall.RollbackOptions{
+		Home:          *home,
+		HostHome:      *hostHome,
+		TransactionID: *txID,
+		RestoreData:   *restoreData,
+		Force:         *force,
+		Output:        runtime.stderr,
+	}
+	if *noService {
+		disabled := false
+		opts.Service = &disabled
+	}
+	result, err := distributioninstall.Rollback(ctx, opts)
+	if *asJSON {
+		if err != nil {
+			_ = writeJSONDocument(runtime.stdout, map[string]any{"ok": false, "error": err.Error()})
+		} else {
+			_ = writeJSONDocument(runtime.stdout, result)
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s（恢复前快照：%s）\n", result.Message, result.PreRollbackBackupDir)
+	return nil
 }
 
 // ensureHostAgentInstructions 把各 AI 的全局指令文件统一到 <hostHome>/AGENTS.md。

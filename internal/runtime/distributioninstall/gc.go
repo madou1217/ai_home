@@ -49,6 +49,7 @@ type PruneOptions struct {
 	// transaction is retained before the periodic GC removes it. Defaults to
 	// 24 hours; pass a negative value to retain failed transactions forever.
 	FailedTransactionMaxAge time.Duration
+	KeepAllBackups          bool
 	DryRun                  bool
 }
 
@@ -145,7 +146,9 @@ func pruneArtifacts(options PruneOptions, lockHeld bool) (PruneReport, error) {
 
 	collector := &pruneCollector{report: &report, dryRun: options.DryRun}
 	prunePackageVersions(home, report.Current, !options.DisablePrevious, minAge, options.DedupeSameVersion, now, protect, collector)
-	pruneInstallHistoryInto(home, receipt.Transaction, collector)
+	if !options.KeepAllBackups {
+		pruneInstallHistoryInto(home, receipt.Transaction, collector)
+	}
 	pruneStaleFailedTransactions(home, receipt.Transaction, now, failedMaxAge, collector)
 	pruneDownloads(home, minAge, now, protect, collector)
 	return report, nil

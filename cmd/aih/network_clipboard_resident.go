@@ -44,7 +44,8 @@ func runClipboardResident(ctx context.Context, output io.Writer, certs *rt.Certi
 	defer cancel()
 	monitor := make(chan error, 1)
 	go func() {
-		monitor <- certs.Monitor(life, rt.CertificateMonitorInterval, func(st rt.CertificateStatus) error {
+		reloadCh := rt.NotifyRootReloadSignal(life)
+		monitor <- certs.MonitorWithReload(life, rt.CertificateMonitorInterval, reloadCh, func(st rt.CertificateStatus) error {
 			line, e := json.Marshal(struct {
 				Event string `json:"event"`
 				Role  string `json:"role"`

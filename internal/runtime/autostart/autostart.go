@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -37,6 +38,9 @@ var ErrUnsupportedPlatform = errors.New("autostart_platform_unsupported")
 
 // ErrServiceLabelRequired 表示调用方没给出服务 label，无法定位受管作业。
 var ErrServiceLabelRequired = errors.New("autostart_label_required")
+
+// ErrSCMAccessDenied 表示当前 Windows 进程缺少管理员权限，无法操作 Windows SCM。
+var ErrSCMAccessDenied = errors.New("autostart_windows_scm_access_denied")
 
 // ServiceRestartCommand 是"在受管服务内重启进程"的唯一实现点，避免平台事实
 // 在多个包里各推导一遍。
@@ -76,6 +80,9 @@ func Start(ctx context.Context, options Options) error {
 		_, err := run(ctx, "systemctl", "--user", "start", options.Label+".service")
 		return err
 	case "windows":
+		if handled, err := tryStartWindowsSCM(ctx, options); handled {
+			return err
+		}
 		_, err := run(ctx, "schtasks", "/Run", "/TN", options.Label)
 		return err
 	default:
@@ -123,6 +130,8 @@ type Options struct {
 	// NodeBinary 是显式指定的 node 可执行文件绝对路径；为空时只通过 PATH 解析。
 	// 显式指定时会把其目录补进服务 PATH，保证运行时仍能执行 node。
 	NodeBinary string
+	// PreferTaskScheduler 在 Windows 上跳过 SCM 直接使用计划任务（schtasks）。
+	PreferTaskScheduler bool
 }
 
 // ErrProjectedHome 表示安装目标位于 desktop-commander 账号投影 HOME。
@@ -146,6 +155,13 @@ type Status struct {
 	// Strategy 记录本次安装实际走的路径，便于排查"重启为什么慢/为什么卡"：
 	// in_place = 同一作业内重启进程；reinstall = 注销后重新注册。
 	Strategy string `json:"strategy,omitempty"`
+	// Backend 记录底层服务管理器（launchd / systemd-user / windows-scm / windows-schtasks / windows-startup-folder）。
+	Backend string `json:"backend,omitempty"`
+	// LingerEnabled 仅在 Linux systemd --user 下有意义，反映 loginctl Linger 状态。
+	LingerEnabled *bool  `json:"lingerEnabled,omitempty"`
+	LingerStatus  string `json:"lingerStatus,omitempty"`
+	// Remediation 在服务配置存在可修复隐患（如 Linux linger 关闭）时给出明确修复命令。
+	Remediation string `json:"remediation,omitempty"`
 }
 
 // normalizeBase 归一化 status/stop/restart 也需要的字段，但不要求
@@ -481,6 +497,9 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 		_, err := run(ctx, "systemctl", "--user", "stop", unit)
 		return err
 	case "windows":
+		if handled, err := tryStopWindowsSCM(ctx, options); handled {
+			return err
+		}
 		_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
 		return nil
 	default:
@@ -780,6 +799,9 @@ func restartSystemd(ctx context.Context, options Options) (Status, error) {
 }
 
 func restartWindows(ctx context.Context, options Options) (Status, error) {
+	if status, handled, err := tryRestartWindowsSCM(ctx, options); handled {
+		return status, err
+	}
 	_, _ = run(ctx, "schtasks", "/End", "/TN", options.Label)
 	// /End 对控制台程序是 TerminateProcess，返回即进程已消失；留一点窗口给句柄释放。
 	time.Sleep(500 * time.Millisecond)
@@ -891,7 +913,7 @@ func processAlive(pid int) bool {
 
 func statusLaunchd(ctx context.Context, options Options) (Status, error) {
 	path := plistPath(options)
-	status := Status{Supported: true, Label: options.Label, File: path}
+	status := Status{Supported: true, Label: options.Label, File: path, Backend: "launchd"}
 	if _, err := os.Stat(path); err == nil {
 		status.Installed = true
 	}
@@ -961,12 +983,21 @@ func WindowsServerLauncherScript(home string) string {
 func windowsPaths(options Options) (serveScript, marker, startupDir, startupScript, legacyStartupScript, taskLauncher string) {
 	runDir := filepath.Join(options.Home, "run")
 	startupDir = filepath.Join(options.HostHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
-	return filepath.Join(runDir, "aih-server-serve.cmd"),
-		filepath.Join(runDir, "windows-autostart-task.json"),
+	if options.Label == "" || options.Label == DefaultLabel {
+		return filepath.Join(runDir, "aih-server-serve.cmd"),
+			filepath.Join(runDir, "windows-autostart-task.json"),
+			startupDir,
+			filepath.Join(startupDir, options.Label+".vbs"),
+			filepath.Join(startupDir, options.Label+".cmd"),
+			WindowsServerLauncherScript(options.Home)
+	}
+	safe := sanitizeWindowsLabel(options.Label)
+	return filepath.Join(runDir, safe+"-serve.cmd"),
+		filepath.Join(runDir, "windows-autostart-task-"+safe+".json"),
 		startupDir,
 		filepath.Join(startupDir, options.Label+".vbs"),
 		filepath.Join(startupDir, options.Label+".cmd"),
-		WindowsServerLauncherScript(options.Home)
+		filepath.Join(runDir, safe+"-launch.vbs")
 }
 
 func windowsQuote(value string) string {
@@ -1011,7 +1042,7 @@ func buildWindowsLauncher(options Options) []byte {
 	if comspec == "" {
 		comspec = filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
 	}
-	serveScript := filepath.Join(options.Home, "run", "aih-server-serve.cmd")
+	serveScript, _, _, _, _, _ := windowsPaths(options)
 	commandLine := windowsQuote(comspec) + " /d /s /c " + windowsQuote(serveScript)
 	lines := []string{
 		"Option Explicit",
@@ -1024,6 +1055,14 @@ func buildWindowsLauncher(options Options) []byte {
 }
 
 func installWindows(ctx context.Context, options Options) (Status, error) {
+	scmFallbackNote := ""
+	if !options.PreferTaskScheduler {
+		if scmStatus, ok, scmErr := tryInstallWindowsSCM(ctx, options); ok {
+			return scmStatus, nil
+		} else if errors.Is(scmErr, ErrSCMAccessDenied) {
+			scmFallbackNote = "Windows SCM requires Administrator privileges; fell back to Task Scheduler (schtasks)."
+		}
+	}
 	serveScript, marker, startupDir, startupScript, legacyStartupScript, taskLauncher := windowsPaths(options)
 	if err := os.MkdirAll(filepath.Dir(serveScript), 0700); err != nil {
 		return Status{}, err
@@ -1057,7 +1096,12 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 		}
 		// Older installs used a .cmd wrapper, which Explorer runs with a console.
 		_ = os.Remove(legacyStartupScript)
-		return statusWindows(options)
+		status, statusErr := statusWindows(options)
+		if scmFallbackNote != "" {
+			status.Strategy = "startup_folder_fallback"
+			status.Remediation = scmFallbackNote
+		}
+		return status, statusErr
 	}
 	// schtasks defaults stop the task on battery and when the machine goes idle;
 	// the AIH service must keep running in both cases. Best-effort: never fail
@@ -1075,10 +1119,16 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 	if err := atomicWrite(marker, body, 0600); err != nil {
 		return Status{}, err
 	}
-	return statusWindows(options)
+	status, statusErr := statusWindows(options)
+	if scmFallbackNote != "" {
+		status.Strategy = "schtasks_fallback"
+		status.Remediation = scmFallbackNote
+	}
+	return status, statusErr
 }
 
 func uninstallWindows(ctx context.Context, options Options) error {
+	_, _ = tryUninstallWindowsSCM(ctx, options)
 	serveScript, marker, _, startupScript, legacyStartupScript, taskLauncher := windowsPaths(options)
 	for _, file := range []string{serveScript, marker, startupScript, legacyStartupScript, taskLauncher} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1091,12 +1141,16 @@ func uninstallWindows(ctx context.Context, options Options) error {
 }
 
 func statusWindows(options Options) (Status, error) {
+	if scmStatus, ok, _ := tryQueryWindowsSCM(options); ok {
+		return scmStatus, nil
+	}
 	serveScript, marker, _, startupScript, _, _ := windowsPaths(options)
-	status := Status{Supported: true, Label: options.Label}
+	status := Status{Supported: true, Label: options.Label, Backend: "windows-schtasks"}
 	if _, err := os.Stat(marker); err == nil {
 		status.Installed, status.Loaded, status.File = true, true, serveScript
 	} else if _, err := os.Stat(startupScript); err == nil {
 		status.Installed, status.Loaded, status.File = true, true, startupScript
+		status.Backend = "windows-startup-folder"
 	}
 	return status, nil
 }
@@ -1131,7 +1185,7 @@ func uninstallSystemd(ctx context.Context, options Options) error {
 
 func statusSystemd(ctx context.Context, options Options) (Status, error) {
 	path := unitPath(options)
-	status := Status{Supported: true, Label: options.Label, File: path}
+	status := Status{Supported: true, Label: options.Label, File: path, Backend: "systemd-user"}
 	if _, err := os.Stat(path); err == nil {
 		status.Installed = true
 	}
@@ -1144,5 +1198,43 @@ func statusSystemd(ctx context.Context, options Options) (Status, error) {
 			status.PID = pid
 		}
 	}
+	enabled, stateText, remediation := inspectSystemdLinger(ctx)
+	status.LingerEnabled = enabled
+	status.LingerStatus = stateText
+	status.Remediation = remediation
 	return status, nil
+}
+
+func inspectSystemdLinger(ctx context.Context) (*bool, string, string) {
+	username := strings.TrimSpace(os.Getenv("USER"))
+	if current, err := user.Current(); err == nil && strings.TrimSpace(current.Username) != "" {
+		username = strings.TrimSpace(current.Username)
+	}
+	if username == "" {
+		return nil, "unknown", "could not determine current user to check loginctl linger"
+	}
+	raw, err := run(ctx, "loginctl", "show-user", username, "-p", "Linger")
+	if err != nil {
+		// Fall back to /var/lib/systemd/linger/<user> when loginctl/dbus is absent.
+		if _, statErr := os.Stat(filepath.Join("/var/lib/systemd/linger", username)); statErr == nil {
+			v := true
+			return &v, "enabled", ""
+		}
+		return nil, "unknown", fmt.Sprintf("unable to query loginctl linger for %s; verify with: loginctl show-user %s -p Linger", username, username)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Linger=") {
+			val := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(trimmed, "Linger=")))
+			switch val {
+			case "yes", "true", "1":
+				v := true
+				return &v, "enabled", ""
+			case "no", "false", "0":
+				v := false
+				return &v, "disabled", fmt.Sprintf("systemd user linger is disabled; resident services will stop on logout. Enable with: sudo loginctl enable-linger %s", username)
+			}
+		}
+	}
+	return nil, "unknown", ""
 }

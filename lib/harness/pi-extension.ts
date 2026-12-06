@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFileSync, statSync, watch, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,7 +73,139 @@ function buildRefreshedModels(current, rows) {
   return Array.from(byId.values());
 }
 
+const CONTINUITY_HEADER = 'X-Aih-Chat-Continuity';
+const CONTINUITY_MODE_HEADER = 'X-Aih-Chat-Continuity-Mode';
+const BOUNDARY_TYPE = 'aih-thinking-compaction';
+const SCOPE_PATTERN = /^[0-9a-f]{32}$/i;
+
+function headerKey(headers, name) {
+  return Object.keys(headers).find((item) => item.toLowerCase() === name.toLowerCase()) || name;
+}
+
+function managedAccount(headers) {
+  if (headers[headerKey(headers, 'X-Aih-Route-Owner')] !== 'go'
+      || headers[headerKey(headers, 'X-Aih-Chat-Reasoning')]) return undefined;
+  return headers[headerKey(headers, 'X-Account-Ref')];
+}
+
+function closedTextTurns(messages) {
+  const pending = new Set();
+  for (const message of messages) {
+    const blocks = Array.isArray(message.content) ? message.content : [];
+    if (blocks.some((block) => block.type === 'image')) return false;
+    if (message.role === 'toolResult') {
+      if (!pending.delete(message.toolCallId)) return false;
+      continue;
+    }
+    if (pending.size) return false;
+    if (message.role === 'assistant') {
+      for (const block of blocks) {
+        if (block.type !== 'toolCall') continue;
+        if (!block.id || pending.has(block.id)) return false;
+        pending.add(block.id);
+      }
+    }
+  }
+  return pending.size === 0;
+}
+
+function installThinkingCompaction(pi) {
+  const mode = process.env.AIH_CHAT_CONTINUITY;
+  const initialScope = process.env.AIH_CHAT_CONTINUITY_SCOPE;
+  if (mode !== 'deepseek-unsigned' || !SCOPE_PATTERN.test(initialScope || '')
+      || process.env.AIH_CHAT_REASONING) return;
+  const summaryAPI = import('@earendil-works/pi-coding-agent')
+    .then((sdk) => sdk.generateSummaryWithUsage).catch(() => undefined);
+
+  function currentScope(ctx, pin) {
+    const entry = ctx.sessionManager.getBranch().findLast((entry) => {
+      const binding = entry.type === 'compaction' && entry.details?.aihThinkingContinuity;
+      return binding && binding.initialScope === initialScope && binding.mode === mode
+        && binding.session === ctx.sessionManager.getSessionId() && binding.model === ctx.model.id
+        && binding.account === pin && SCOPE_PATTERN.test(binding.scope);
+    });
+    return entry?.details.aihThinkingContinuity.scope || initialScope;
+  }
+
+  function conflicts(headers, scope) {
+    const declaredScope = headers[headerKey(headers, CONTINUITY_HEADER)];
+    const declaredMode = headers[headerKey(headers, CONTINUITY_MODE_HEADER)];
+    return (declaredScope && declaredScope !== scope && declaredScope !== initialScope)
+      || (declaredMode && declaredMode !== mode);
+  }
+
+  pi.on('before_provider_headers', async (event, ctx) => {
+    if (ctx.model?.provider !== PROVIDER_ID || typeof ctx.sessionManager.buildSessionProjection !== 'function'
+        || typeof await summaryAPI !== 'function') return;
+    const pin = managedAccount(event.headers);
+    if (!pin) return;
+    const scope = currentScope(ctx, pin);
+    if (conflicts(event.headers, scope)) return;
+    event.headers[headerKey(event.headers, CONTINUITY_HEADER)] = scope;
+    event.headers[headerKey(event.headers, CONTINUITY_MODE_HEADER)] = mode;
+  });
+
+  pi.on('session_before_compact', async (event, ctx) => {
+    if (!['threshold', 'overflow'].includes(event.reason) || ctx.model?.provider !== PROVIDER_ID
+        || typeof ctx.sessionManager.buildSessionProjection !== 'function'
+        || typeof ctx.modelRegistry.getApiKeyAndHeaders !== 'function'
+        || typeof ctx.modelRegistry.find !== 'function') return;
+    const summarize = await summaryAPI;
+    if (typeof summarize !== 'function') return;
+    const { entries, messages } = ctx.sessionManager.buildSessionProjection();
+    const kept = entries.findIndex((entry) => entry.sourceEntry.id === event.preparation.firstKeptEntryId);
+    if (kept < 0) return;
+    const retained = entries.slice(kept).flatMap((entry) => entry.messages);
+    const hasProtocolState = retained.some((message) => message.role === 'toolResult'
+      || (message.role === 'assistant' && message.content.some((block) =>
+        block.type === 'thinking' || block.type === 'toolCall')));
+    if (!hasProtocolState) return;
+    const leaf = ctx.sessionManager.getLeafId();
+    const session = ctx.sessionManager.getSessionId();
+    const model = ctx.model;
+    try {
+      const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+      if (!auth.ok) return;
+      const headers = { ...model.headers, ...auth.headers };
+      const pin = managedAccount(headers);
+      if (!pin) return;
+      const scope = currentScope(ctx, pin);
+      if (conflicts(headers, scope)) return;
+      if (!closedTextTurns(messages)) return { cancel: true };
+      // Pi summarizes visible text, tool calls and results. The old turns stay intact in Pi's history.
+      const result = await summarize(messages, model, undefined, auth.apiKey, headers,
+        event.signal, event.customInstructions);
+      if (!normalizeText(result.text) || event.signal.aborted) return { cancel: true };
+      const refreshed = ctx.modelRegistry.find(model.provider, model.id);
+      if (!refreshed) return { cancel: true };
+      const freshAuth = await ctx.modelRegistry.getApiKeyAndHeaders(refreshed);
+      const freshHeaders = { ...refreshed.headers, ...freshAuth.headers };
+      if (event.signal.aborted || ctx.model?.id !== model.id || ctx.model?.provider !== model.provider
+          || ctx.sessionManager.getLeafId() !== leaf || ctx.sessionManager.getSessionId() !== session
+          || currentScope(ctx, pin) !== scope) return { cancel: true };
+      if (!freshAuth.ok || managedAccount(freshHeaders) !== pin || conflicts(freshHeaders, scope)) {
+        // The pending turn was authorized for the previous account.
+        ctx.abort();
+        return { cancel: true };
+      }
+      pi.appendEntry(BOUNDARY_TYPE);
+      const boundary = ctx.sessionManager.getLeafEntry();
+      if (boundary?.type !== 'custom' || boundary.customType !== BOUNDARY_TYPE) return { cancel: true };
+      return { compaction: {
+        summary: result.text, firstKeptEntryId: boundary.id, tokensBefore: event.preparation.tokensBefore,
+        usage: result.usage, details: { aihThinkingContinuity: {
+          initialScope, mode, session, model: model.id, account: pin, scope: randomBytes(16).toString('hex'),
+        } },
+      } };
+    } catch {
+      ctx.ui?.notify?.('AIH could not summarize this branch. Its thinking session remains active.', 'warning');
+      return { cancel: true };
+    }
+  });
+}
+
 export default function (pi) {
+  installThinkingCompaction(pi);
   let registry = null;
   let watcher = null;
   let pollTimer = null;

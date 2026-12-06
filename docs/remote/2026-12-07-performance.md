@@ -90,6 +90,30 @@ AIH Hub、Mac Connector 和 AWS 挂载 CLI 的基线为 `4be6933ff`。Mac 工作
 
 本机证据目录为 `.test-artifacts/r01-r18-resume-perf/aws-fuse/`。`samples.jsonl` 保存逐次编辑器时延、内外层 TCP 计数、CPU、PSS 和盘面回执，`apfs-final.json` 保存最终 38 份盘面摘要，`probes.jsonl` 包含中断时的失败和恢复后的两个正式预检。执行 `python3 .test-artifacts/r01-r18-resume-perf/aws-fuse/summarize.py` 可从原始记录重新计算配对结果。
 
+## Linux FUSE 写打开的权威校验
+
+上一次卸载时的 331 次 lookup、20 次已验证读取未命中和 63 次 watch 失败覆盖了整个挂载寿命。原始采样缺少逐操作边界。本次在悉尼 AWS 的两套专属 Linux FUSE 挂载上按 AWS 单调时钟标记编辑步骤。表中两份 CLI 构建各增加一个私有 Unix socket 读取已有挂载计数器，回环 HTTP 转发记录发往专属 Hub 的 RPC 起止。5 秒空闲对照中，两侧这些计数的增量都为零。基线的两次正常保存各有 30 次 lookup，其中四次路径遍历占 28 次，另两次发生在写打开前，分别取父目录身份和普通文件版本。一次自然掉线的基线保存只开始了 21 次 lookup，出现一次 watch 失败，写打开和后续写入均未派发。Mac 读回原始 4,096 字节及其 SHA-256。
+
+候选保留最近一次权威 `Getattr` 返回的文件版本，仅用于构造下一次写打开的前置条件。权威端在返回描述符前仍核对当前父目录、文件身份、完整版本和访问权限。确认前置条件过期后才走原查询流程。目录项与属性的 TTL 仍为零。运行的 Mac Connector 和 AWS Hub 都是原版 `f6f0a9848`，两套 Linux 客户端使用同一个已授权工作区。
+
+北京时间 02:30:48 至 02:38:34，AWS 上同一个 VS Code 1.148.0 桌面扩展进程按前节的 `file://` 工作流操作 38 个独立 APFS inode。双方使用内容相同的 4 KiB 源文件，计时前 `mincore` 均确认全驻留。共有 14 次实际保存，Mac 逐次同步文件与父目录并重开核对，57,652 字节及各自 SHA-256 全部吻合。一对保存横跨专属 SSH 进程更换，原始记录保留，另用预置的独立文件补了一对。下表各项均为 6 对，单对内的外层 SSH 和 FUSE 内层 SSH 进程一致。
+
+| 实际步骤 | 原版 P50，秒 | 候选 P50，秒 | 逐次权威请求 |
+|---|---:|---:|---|
+| `workspace.fs.stat` | 2.337 | 2.308 | 两侧均 7 次 lookup |
+| `workspace.fs.readFile` 读取 4 KiB | 3.603 | 3.612 | 两侧均 7 次 lookup 和 1 次已验证读取未命中 |
+| 最后一次文件属性回包至写打开回包 | 1.043 | 0.377 | 六对均由 3 次往返降至 1 次 |
+| 编辑器 `TextDocument.save()` | 13.123 | 12.967 | lookup 由 30 次降至 28 次，截断、写入、fsync 各一次 |
+| 完整打开、编辑和保存 | 17.086 | 17.769 | 六对原 inode 均保留 |
+
+写打开阶段的 P50 缩短 0.666 秒。配对的 `save()` 用时差取中位数，候选快 0.331 秒。完整编辑的 P50 比原版慢 0.683 秒。双方在正式保存区间均无 watch 失败。两个同开的挂载共享 FUSE 内层 SSH，六次保存期间该套接字双向流量合计为原版 331,428 字节、候选 328,124 字节，包含两个挂载的后台 watch 活动。Mac 同时承载其他工作，02:36 的一分钟负载为 35.13，机器有 10 个逻辑 CPU。
+
+真实 APFS 并发改动中，已打开的文件被替换后，两个版本对旧描述符的追加都返回 `EAGAIN`，原 inode 与替换 inode 都保持原字节。替换发生在路径打开期间时，两个版本都先拒绝旧身份，Linux 重新解析路径后才对新 inode 成功追加。候选遇到同一 inode 的外部版本变更、父目录更换时按权威前置条件重新打开，改为只读时返回 `EACCES`。权威返回成功的写打开后，我们在挂载侧切断 HTTP 连接。Linux 返回 `EIO`，只发出一次写打开，权威 SHA-256 保持原值。随后在另一文件已取得真实写描述符时断开专属广域 SSH，追加操作得到 `ENOTCONN`，Mac 仍保留原 40 字节。连接恢复后，对一个独立文件的 15 字节追加取得同步落盘回执。
+
+源码提交 `16b57d7a4` 显式要求父身份非空，已记录的版本身份非空且等于当前 inode 身份。常规 Linux ARM64 二进制的 SHA-256 为 `24a94e944e91795ab86616a06ea5dc52e95f9e57a6a23f4acde5b4215cfd857a`。在原双层转发上，两份常规 CLI 的追加复核遇到掉线。第一份原版编辑用 140.960 秒取得成功回执，另三个文件在首次读取时遇到 `ENOTCONN`，权威盘仍为原始字节。随后同一 Mac Connector 通过专属 SSH 本地转发直达同一 AWS Hub，两份常规 CLI 在相同路径上对四个独立 APFS 文件各追加 18 字节并 fsync。两对均复核到原版 3 次、最终版 1 次，文件和父身份同时绑定。随后用同一个官方 VS Code 对两份新文件各实际保存一次，写打开仍为 3 次和 1 次，分别耗时 0.913 秒和 0.298 秒。两份 4,118 字节内容及原 inode 均通过独立盘检。这批独立回执单列。正式表格的时延来自前述 38 次双层转发采样。启用真实内核 FUSE 的最终包回归 16 项全部通过。
+
+原始证据在 `.test-artifacts/r01-r18-resume-perf/fuse-save-optimization/`。其中 `paired-summary.json`、`samples.jsonl`、`intervals-{base,candidate}.json` 保留逐对时延、内层字节、独立盘检及请求边界。`replacement-equivalence.json`、`retained-fd-*.json` 和 `controlled-ssh.json` 分别记录路径重新解析、已有描述符和真实广域中断的结果。最终源码和常规构建对应 `final-source.json`、`guarded-normal-opens.json`、`direct-editor-result.json` 与 `final-kernel-regression.json`。首轮诊断、跨 SSH 的样本和备用文件均可单独复核。
+
 ## 基准工具修正与复验
 
 - `4fc62da98` 修正 `aih bench fs` 并发有效吞吐的分子。12 月 6 日的 AWS FUSE 记录中，4 个写者均未完成校验仍报告 0.130 MiB/s。本次在 64 MiB 独立 HFS+ 卷保留 9,699,328 字节空间，使用 4 × 2 MiB 实际写入触发 ENOSPC。旧版校验 0/4 却输出 17,611.447 MiB/s。修正版的 `verifiedBytes` 为 0、有效吞吐为 0，进程退出码为 1。充足空间下校验 4/4、8,388,608 字节，进程退出码为 0。

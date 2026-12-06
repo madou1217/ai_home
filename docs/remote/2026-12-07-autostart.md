@@ -48,3 +48,20 @@ Windows 主任务最近一次在 12-06 15:58:22 UTC 运行，结果 0。任务�
 | 修复版，目录由产品创建 | 5.036 秒 | 5.192 秒 | 0 | 开机前后实际运行映像 SHA-256 与持久化服务配置摘要分别相同，数据库快检通过，264 个 schema 对象 |
 
 修复候选来自 `b2d55873e` 加 `cmd/aih-server/config.go` 的自举改动。运行映像 SHA-256 为 `dc8a6995b763c21b6934955abcfc428a8fd52a069ff3ce1cbbf69dd1481124ad`。四台登记机器继续提供原服务。此轮只验了 Linux Server 角色和虚拟磁盘的强制停机。物理主机断电、Mac 与 Windows 登录前恢复、Connector 和 Clipboard 的开机部署仍待单独验收。原始记录位于本机 `.test-artifacts/r01-r18-j04-autostart/guest-*.json`。
+
+
+## Ubuntu Connector 冷启动与文件读写
+
+在同一台 Ubuntu 24.04 ARM64 专用虚机上，普通用户用 `aih server autostart install --role connector` 登记了一棵临时工作区。Connector 使用独立的 0700 数据目录和已登记的环回 Hub profile。通过正式控制面 API 写入该 profile 后，用 `aih server ls` 核对。服务配置使用 `--no-command --approval all`，Hub 确认允许文件读写，命令能力关闭。客户端是干净提交 `66b4113c3` 的 Linux ARM64 构建，运行映像 SHA-256 为 `ef5e02abfd5a172ef6ebe71fbb7f6ad049d745778239bb09d583d06c9cea2599`。
+
+宿主三次对这台无共享挂载的虚机执行强制停机，确认 Stopped 后冷启动。三次开机均接回工作区 `wc-6b576dc180b6b746bd` 和 Connector `cn-46eba23cf11c355c75`，分别取得新的会话 ID。用户服务保持 enabled，Linger 为 yes，进程映像和 unit 的 SHA-256 与安装时一致。每次以原工作区 ID 经 Hub 核对真实文件。
+
+| 冷启动 | 第一次成功读取 | 完成写入、磁盘比对和 RPC 回读 | 第一次 SSH 认证 | 观测依据 |
+| --- | --- | --- | --- | --- |
+| 第一次 | 登录后核对 | 核对停机前已写入的 4,096 字节 | 未记录相对时刻 | 本次临时观测程序和它的 unit 未刷盘，重启时均为零字节。只能确认工作区重连和原文件持久化。 |
+| 第二次 | 4.738 秒 | 4.763 秒 | 4.679 秒 | 修正观测文件的落盘步骤。SSH 认证早于读取，读取时 logind 的会话数为 0，回读结束时为 1。 |
+| 第三次 | 3.898 秒 | 3.914 秒 | 4.097 秒 | 此次把独立观测作业排在 SSH 服务之前。操作全程 SSH 服务均为 inactive，logind 会话数为 0。 |
+
+第三次观测作业以普通用户运行，只调用已启动 Hub 的管理 API 和任务目录的文件接口。它读出预先写入的 4,096 个随机字节，根据读到的内容生成另一份 4,096 字节缓冲区，提交写入后分别从磁盘和 Hub 回读。写入缓冲区、磁盘和 RPC 回读的 SHA-256 均为 `c3fef15fb87e6f6438dd074d92dbedf3209bef347fa28b5facafafbf05f43075`。登录后再次用 CLI 查到一个在线工作区，并用另一份文件重复读写。收尾通过正式入口卸载服务、撤销工作区，核对十份文件后清理其目录和临时观测作业。独立 Hub 的健康请求返回 200。
+
+所有时间按该次开机的 monotonic clock 计。原始回执位于本机 `.test-artifacts/r01-r18-j04-autostart/connector-*.json`。此轮覆盖 Linux 普通用户 Connector 和同机 Hub。实体主机断电、Mac 与 Windows 登录前恢复、Clipboard 角色仍待验收。

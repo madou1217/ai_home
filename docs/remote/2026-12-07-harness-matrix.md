@@ -51,6 +51,18 @@
 
 原始回执为 `pi-new-chain-run-1f84ac04.json`（连续压缩与切换）、`pi-new-chain-run-76315cd6.json`（用户取消）、`pi-new-chain-run-18539180.json`（早期草案的 409）和 `pi-new-chain-run-fab081dd.json`（最终热变）。`pi-automatic-fresh-scope-proof.json` 对照了每个边界的推理摘要、工具 ID 和分支。账号池路由、其他模型与受签名的供应商专用历史仍需独立验收。
 
+## DSH TUI 的原生恢复和手动压缩
+
+Mac 上通过 `aih harness dsh-tui --provider claude --account "$ref" --model deepseek-v4.1-flash` 启动了 DSH 0.2.1-rc.5 和实际终端渲染器 0.20.2。CLI 与隔离 Server 均从 `b4c406f5f` 构建。两个独立工作目录各自使用任务账号，模型回执确认实际服务账号为 Claude #25。该批次的去凭据记录位于 `.test-artifacts/r01-r18-dsh-tui/`。
+
+| 路由与原生会话 | 实际操作与结果 | 原始记录 |
+| --- | --- | --- |
+| 默认配置仅固定账号，`81d62327-e596-495c-b148-cb34387ff038` | 第一个回合原生 `read` 返回随机码，模型答对并 `completed`。下轮要求写文件，收到 HTTP 400，目标文件未生成。新进程用 `/resume` 选回原会话，终端显示旧码，要求复述时仍返回 HTTP 400 `unsupported_parameter`。此次模型请求保有账号绑定，未携带连续性 scope。 | `default-first-history.json`、`exact-default-restored.json`、`default-after-exact-resume.json`、`wire-local-fd8d8d0a.json` |
+| 显式单会话 `deepseek-unsigned`，`68164b1e-032f-4af4-a6d0-28b9ad32761f` | 第一个进程用原生 `read`、`write` 复制无末尾换行的文件。源与输出均为 19 字节，SHA-256 均为 `d86dcb2e2d5e6edb0f2bb50215008418b9acfd243bebb735512803acda024ef6`。第二个进程选回同一会话，只读重启后新建的文件，准确答出新旧两个码。 | `independent-file-comparison.json`、`pinned-process-replacement.json`、`pinned-renderer-resume-proof.json` |
+| 同一会话和绑定，原生 `/compact` | 事件 117、118、120 分别为 `compaction/start`、`compaction/summary`、`compaction/end`。5,034 字节的公开摘要含此前三个码。压缩后第二个进程只读新增的一个文件，答对新码和两个旧码。正常退出后，第三个进程选回原会话，只读停机期间新建的文件，答对新码、压缩前的旧码和压缩后读过的码。 | `pinned-native-compaction-checkpoint.json`、`pinned-after-compaction-exit.json`、`pinned-renderer-resume-proof.json`、`pinned-final-exit.json` |
+
+显式绑定通过 DSH 官方 `--patch` 加载单会话配置，三个进程为该会话沿用同一账号及 scope。原生 PID 依次为 30510、35622、37127，八个回合均 `completed`。三次恢复或压缩后的文件读取均有匹配的调用与结果 ID。25 次上游模型 POST 均由 #25 返回 HTTP 200，零 degraded。先前尝试复制含末尾 LF 的另一文件时，模型三次提交的写入内容分别为 12、18 和 20 字节，均与 19 字节源文件不同。上表的逐字节结果仅涵盖无末尾换行的文件。见 `pinned-before-restart.json` 与 `upstream-local-5db0c465.json`。
+
 ## F05 双向原生消息、ACK 与幂等
 
 Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.5 的官方 SDK 会话 `b0b8c59d-c6bb-40d2-9992-c239190a83f8` 同时连接同一独立本机房间。用 `aih collab enroll` 为二者分别登记，通过 `pi-extension` 与 `dsh-extension` 将各自的原生会话绑定到对应成员。两端都使用 `deepseek-v4.1-flash`。操作员仅在各自原生界面发出回合指令，模型调用会话专属的协作工具。实际模型链路共记录 22 个 HTTP 200。
@@ -71,7 +83,7 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | Harness / 入口 | 已留存的真实结果 | 仍需复验的范围 |
 | --- | --- | --- |
 | Pi、DSH Web | 本轮见上表。11-29 曾有原生协作回复及 ACK | 同一批次的双模型互投、跨设备断网恢复和重复投递。Pi 自动压缩后的池路由仍失败 |
-| DSH TUI | 11-29 的 #25 报告有两个 Reply + ACK，分别记录工具后遇 429/503 和原生 `done` | 本轮真实 TUI 渲染器、工作区文件工具及持久恢复 |
+| DSH TUI | 本轮 0.20.2 终端的原生文件读写、显式绑定后跨三个进程恢复、手动压缩后续聊见上表。11-29 的 #25 报告另有两个 Reply + ACK | 默认配置的连续回合仍返回 400。自动压缩、其他账号与模型仍待实测 |
 | Claude Code、Codex | 12-06 Suite 5 的 Claude CLI 输出文件中的标记，Codex CLI 记录 `cat probe.txt` 并输出正确标记 | Codex 原生 App Server 指定账号的完整远程回合，以及两入口的故障和压缩恢复 |
 | OpenCode 2.4.2 | 12-06 Suite 5C 的 `big-pickle` 实际读取文件并输出正确标记 | 指定 BYOK 账号与模型的远程写入、恢复、真实 ACK |
 | Antigravity | 12-03 AWS AGY 以 `gemini-4-hydrogen` 读取并编辑 Mac 权威文件，Mac 命令返回 `Darwin`，原生 `end_turn`。12-06 Suite 5 另记录 AWS CLI 版本 1.5.20 | 当前构建的跨设备重跑及断线恢复 |
@@ -88,6 +100,6 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | --- | --- | --- |
 | F01–F04 | 本地启动与真实文件工具、12-03 AGY 单一远程组合，以及此前 Codex App Server 的协议启动 | 各受支持远程工作区组合中的真实模型读、写、命令、审批和恢复 |
 | F05、F09 | 12-07 Pi 与 DSH 实际在线互投与 ACK、双向原生工具重试幂等、关闭后的持久账本。12-06 Suite 2 的拓扑采样中五个成员均为 `nativeConnected=false` | 物理跨机断网、远端重复投递恢复、相应时间点的 WebUI 拓扑与账本核对 |
-| F06 | 本轮 Pi、DSH Web、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
-| F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
-| F08 | Pi 手动压缩、纯文本自动压缩，以及显式绑定的 DeepSeek 多次自动压缩后均能从新进程续聊。CodeBuddy 与 CN 的手动压缩、DSH Web 刷新与进程重启也已验证 | Pi 池路由、其他模型与受签名的供应商历史，DSH 压缩、跨设备消息及其余客户端续聊 |
+| F06 | 本轮 Pi、DSH Web、DSH TUI、CodeBuddy、CodeBuddy CN 都取得原生文件工具与真实模型回执。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
+| F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH Web 与 TUI 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
+| F08 | Pi 手动压缩、纯文本自动压缩，以及显式绑定的 DeepSeek 多次自动压缩后均能从新进程续聊。CodeBuddy、CN 与显式绑定的 DSH TUI 均通过手动压缩及新进程恢复，DSH Web 已验证刷新与进程重启 | Pi 池路由、其他模型与受签名的供应商历史，DSH TUI 自动压缩、DSH Web 压缩、跨设备消息及其余客户端续聊 |

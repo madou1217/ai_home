@@ -369,18 +369,41 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 	return e
 }
 func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountMetadata, appendMode bool) (*writeHandle, syscall.Errno) {
+	h, e, _ := v.requestWriteOpen(ctx, name, parent, md, appendMode)
+	return h, e
+}
+
+// Keep the authority error code for new opens. Lease expiry and stale path
+// preconditions both map to ESTALE, but only the latter can try fresh metadata.
+func (v *volume) requestWriteOpen(ctx context.Context, name, parent string, md p.MountMetadata, appendMode bool) (*writeHandle, syscall.Errno, string) {
+	if v.writer == nil {
+		return nil, syscall.EROFS, ""
+	}
 	var r p.MountOpenResult
-	e := v.call(ctx, p.OperationMountWriteOpen, p.MountWriteOpenRequest{MountPathRequest: p.MountPathRequest{Path: name, Identity: md.Identity, ParentIdentity: parent}, Expected: md.Version(), Append: appendMode}, &r)
-	if e != 0 {
-		return nil, e
+	input := p.MountWriteOpenRequest{MountPathRequest: p.MountPathRequest{Path: name, Identity: md.Identity, ParentIdentity: parent}, Expected: md.Version(), Append: appendMode}
+	if err := v.writer.MountWrite(ctx, v.workspace, p.OperationMountWriteOpen, input, &r); err != nil {
+		return nil, errnoFor(err), p.ErrorCode(err)
 	}
 	if r.Handle == "" || r.Metadata.Version() != md.Version() {
 		if r.Handle != "" {
 			_ = v.call(ctx, p.OperationMountWriteRelease, p.MountHandleRequest{Handle: r.Handle}, nil)
 		}
-		return nil, syscall.EIO
+		return nil, syscall.EIO, ""
 	}
-	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md.Version(), appendMode: appendMode}, 0
+	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md.Version(), appendMode: appendMode}, 0, ""
+}
+
+func (v *volume) rememberNewWriteLocked(h *writeHandle) {
+	if v.writeWitnesses == nil {
+		v.writeWitnesses = make(map[*writeHandle]p.MountMetadata)
+	}
+	v.writeWitnesses[h] = h.expected
+	if h.appendMode {
+		if v.appendWitnesses == nil {
+			v.appendWitnesses = make(map[*writeHandle]p.MountMetadata)
+		}
+		v.appendWitnesses[h] = h.expected
+	}
 }
 
 // openFreshWrite is for new opens only. Serialize the lookup/open handshake
@@ -418,16 +441,7 @@ func (v *volume) openFreshWriteLocked(ctx context.Context, name, identity, paren
 		h, e := v.openWrite(ctx, name, parent, md, appendMode)
 		if e != syscall.EAGAIN {
 			if e == 0 {
-				if v.writeWitnesses == nil {
-					v.writeWitnesses = make(map[*writeHandle]p.MountMetadata)
-				}
-				v.writeWitnesses[h] = h.expected
-				if h.appendMode {
-					if v.appendWitnesses == nil {
-						v.appendWitnesses = make(map[*writeHandle]p.MountMetadata)
-					}
-					v.appendWitnesses[h] = h.expected
-				}
+				v.rememberNewWriteLocked(h)
 			}
 			return h, e
 		}
@@ -443,6 +457,31 @@ func (n *node) parentMetadata(ctx context.Context) (p.MountMetadata, syscall.Err
 	e := n.v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path.Dir(n.currentPath())}, &m)
 	return m, e
 }
+
+// Try the exact version from Getattr against the authority first. The
+// authority validates the current parent, file identity, version and access
+// before it returns a descriptor. O_TRUNC and all other mutations come later.
+func (n *node) openNewWriterLocked(ctx context.Context, appendMode bool) (*writeHandle, syscall.Errno) {
+	name := n.currentPath()
+	version := n.writeVersion.Load()
+	if version != nil && version.Identity != "" && version.Identity == n.identity && version.Mode&0222 != 0 && !n.v.writeBlocked {
+		_, parent := n.Parent()
+		if parent != nil {
+			if directory, ok := parent.Operations().(*node); ok && directory.identity != "" {
+				h, e, code := n.v.requestWriteOpen(ctx, name, directory.identity, *version, appendMode)
+				if e == 0 {
+					n.v.rememberNewWriteLocked(h)
+					return h, 0
+				}
+				if code != p.CodeStaleHandle && code != p.CodeVersionConflict {
+					return nil, e
+				}
+			}
+		}
+	}
+	return n.v.openFreshWriteLocked(ctx, name, n.identity, "", appendMode)
+}
+
 func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
 	appendMode := flags&uint32(syscall.O_APPEND) != 0
 	if flags&uint32(syscall.O_CREAT) != 0 || (appendMode && !n.v.writeFeatures[p.WriteFeatureAppend]) {
@@ -451,7 +490,7 @@ func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uin
 	// Hold mutationMu atomically across open and initial O_TRUNC so no
 	// concurrent peer append on this mount can race between them.
 	n.v.mutationMu.Lock()
-	h, e := n.v.openFreshWriteLocked(ctx, n.currentPath(), n.identity, "", appendMode)
+	h, e := n.openNewWriterLocked(ctx, appendMode)
 	if e != 0 {
 		n.v.mutationMu.Unlock()
 		return nil, 0, e

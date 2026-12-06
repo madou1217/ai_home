@@ -16,4 +16,17 @@
 | 候选 Server 的启动清理 | 真实回环 Server 使用规范数据路径启动并返回 HTTP 200，执行默认清理。两个已验证事务变为一个，旧事务消失，活动收据引用的升级事务及其数据库备份仍在。另一次以符号链接作为 Home 的启动被既有模型设置监视器拒绝，保留原限制。 |
 | 还原 | 停止专属 Server 后执行 `aih install rollback --id <id> --restore-data --no-service --json`，退出码 0。启动器、包绑定和安装收据三份文件的摘要逐项恢复至 1.0.6；原库的升级前标记可读，回滚前留存的库仍能读出升级后标记。SQLite 快检返回 `ok`。 |
 
-旧包的发布提交分别为 `162207bdb3b8` 和 `297096020949`。最终候选 Server SHA-256 为 `3910342fd285c43342f4fb2b5959a5dbd0184cdcf64d5d54b7d7a3eae2d0cd3f`。两次实机演练和基线、构建信息分别见本机 `.test-artifacts/r01-r18-resume-recovery/upgrade-rollback*.json`。本轮覆盖服务启动清理、旧版安装收据、离线数据迁移及回滚。全新格式发行包的安装生命周期、正式服务停机切换与多版本历史仍须各自验收。
+旧包的发布提交分别为 `162207bdb3b8` 和 `297096020949`。最终候选 Server SHA-256 为 `3910342fd285c43342f4fb2b5959a5dbd0184cdcf64d5d54b7d7a3eae2d0cd3f`。两次实机演练和基线、构建信息分别见本机 `.test-artifacts/r01-r18-resume-recovery/upgrade-rollback*.json`。本轮覆盖服务启动清理、旧版安装收据、离线数据迁移及回滚。新版 Linux 发行格式、正式服务停机切换与多版本历史仍须各自验收。
+
+## Mac mini 上的完整发行包
+
+在实体 Mac mini 的专属 APFS 目录，从两个固定源码提交重新构建 Darwin ARM64 自解压发行包。1.0.16 使用 `297096020949`，包 SHA-256 为 `7f8e8a9d1dab919ad9281774b1933bae02057c0b001a6919a095ad5dd04aa92d`。1.0.17-rc.1 使用 `bf59f645e`，包 SHA-256 为 `21c04e212bd4e52da2a0d9c6bf583dce0f511c3315afb8e12327fd1647ad79f2`。两个包内的 Server 摘要分别与各自的 `BUILD_INFO.json` 一致。新版包含按发行流程构建的 WebUI 与原生 Mac 桌面应用。桌面应用的本地 ad hoc 签名通过 `codesign --verify --strict`。这两份样本均为本次重建制品，正式分发签名和公证另需核验。
+
+| 操作 | 实机结果 |
+|---|---|
+| 首次安装与升级 | 用各包自带的安装器，指定私有数据目录、启动器目录及 `--no-service`。从 1.0.16 升级到 1.0.17-rc.1 后，SQLite 中的升级前标记仍在。新版启动前后都保留一个可校验的活动回滚点。 |
+| 指定事务回滚 | 执行 `aih install rollback --id <id> --restore-data --no-service` 后，启动器、包绑定和安装收据的 SHA-256 均与首次安装逐项相同。数据库只保留升级前标记。回滚前留存的副本同时包含升级前和升级后标记，两个库的快检均通过。 |
+| 再次正向升级 | 回滚后已安装的 `aih --version` 返回 1.0.16。直接运行新版自解压包的 `install --no-service`，已安装启动器再次返回 1.0.17-rc.1。升级前数据可读，仍有一个已验证的活动回滚点。 |
+| 各阶段的 Server | 初次把前台服务限制在测试目录内写入时，系统拒绝执行 `/bin/ps`，进程身份登记失败。随后用正常前台入口、独立数据目录和回环端口运行。旧版、升级版、回滚后旧版、再升级的新版均返回 HTTP 200。每轮核对了宿主 Codex 配置摘要。正式服务的 PID 与启动时间在演练前后相同。 |
+
+本机原始回执为 `.test-artifacts/r01-r18-resume-recovery/darwin-package-lifecycle.json` 与 `darwin-package-forward.json`。演练使用普通用户且未注册系统服务。生产停机切换、登录前启动和正式发布制品仍需分别验收。

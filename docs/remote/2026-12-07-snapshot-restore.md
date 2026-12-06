@@ -52,4 +52,4 @@ Server 在分发安装的激活预检结束后、第一次业务写入之前取�
 | 专属 Ubuntu 虚机，并发创建、强停、冷启动 | 先让一次空源备份失败，再启动八个独立 CLI。四份共用失败后留下的多层父路径，四份共用另一条全新的多层父路径。最后一份成功回执到主机发出强停指令相隔约 20 毫秒。启动 ID 改变，八份均能按原路径取得，各 manifest 的 SHA-256 与断电前一致，独立 CLI 共校验 32 个文件。 |
 | Mac mini APFS、Windows 11 NTFS | 两端分别向新建的三级目录创建四文件快照，正式校验命令各通过四项。再从该快照恢复到空目标，两端的四个文件摘要分别匹配各自 manifest，输出父目录仅有正式快照。 |
 
-原始记录在同一证据目录。旧版见 `snapshot-publication-{before,after}.json` 和 `snapshot-publication-baseline-path.json`，并发重试与冷启动见 `snapshot-publication-nested-{before,after}.json`，物理机发布及还原见 `mac-publication.json`、`windows-publication.json`。
+原始记录在同一证据目录。旧版见 `snapshot-publication-{before,after}.json` 和 `snapshot-publication-baseline-path.json`，并发重试与冷启动见 `snapshot-publication-nested-{before,after}.json`，物理机发布及还原见 `mac-publication.json`、`windows-publication.json`。合并后用干净提交 `66b4113c3` 重新编译了三平台 CLI，均记录 `vcs.modified=false`。相同八进程演练中，主机在最后回执后约 11 毫秒发出强停，重启后再验 32 项。Mac 和 Windows 再次分别发布、校验并还原四项。见 `publication-build.json`、`snapshot-publication-release-{before,after}.json`、`mac-publication-release.json` 和 `windows-publication-release.json`。

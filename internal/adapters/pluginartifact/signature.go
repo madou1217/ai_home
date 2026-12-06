@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,15 @@ const (
 	codeSignatureInvalid   = "plugin_signature_invalid"
 	codeSignatureUntrusted = "plugin_signature_untrusted"
 	codeSignatureRequired  = "plugin_signature_required"
+	envRequireSigned       = "AIH_REQUIRE_SIGNED_PLUGINS"
 )
+
+// GlobalRequireSignedPlugins reports whether the global signed-only plugin
+// installation policy (AIH_REQUIRE_SIGNED_PLUGINS=1|true) is active.
+func GlobalRequireSignedPlugins() bool {
+	val := strings.TrimSpace(os.Getenv(envRequireSigned))
+	return val == "1" || strings.EqualFold(val, "true")
+}
 
 type signatureOptions struct {
 	AIHomeDir      string
@@ -52,10 +61,22 @@ func resolveSignature(metadata map[string]any, options signatureOptions) (Signat
 	if algorithm != "ed25519" || value == "" || keyID == "" {
 		return Signature{Status: "invalid", Detail: "签名结构不合法"}, pluginerr.New(codeSignatureInvalid, "签名结构不合法")
 	}
-	trusted, trustErr := trustedKeysFor(options)
+	trusted, records, trustErr := trustedKeysFor(options)
 	if trustErr != nil {
 		return Signature{Status: "invalid", KeyID: keyID, Detail: trustErr.Error()},
 			pluginerr.New(codeSignatureInvalid, trustErr.Error())
+	}
+	if rec, exists := records[keyID]; exists {
+		if rec.Revoked {
+			detail := "签名公钥已被撤销"
+			return Signature{Status: "invalid", KeyID: keyID, Detail: detail},
+				pluginerr.New(plugintrust.CodeSignatureKeyRevoked, fmt.Sprintf("插件包签名公钥 %s 已被撤销（revokedAt=%s）", keyID, rec.RevokedAt))
+		}
+		if rec.Expired {
+			detail := "签名公钥已过期"
+			return Signature{Status: "invalid", KeyID: keyID, Detail: detail},
+				pluginerr.New(plugintrust.CodeSignatureKeyExpired, fmt.Sprintf("插件包签名公钥 %s 已过期（expiresAt=%s）", keyID, rec.ExpiresAt))
+		}
 	}
 	publicKeyPEM, isTrusted := trusted[keyID]
 	if !isTrusted {
@@ -104,15 +125,25 @@ func resolveSignature(metadata map[string]any, options signatureOptions) (Signat
 	return Signature{Status: "signed", KeyID: keyID, SignedAt: &signedAt}, nil
 }
 
-func trustedKeysFor(options signatureOptions) (map[string]string, error) {
+func trustedKeysFor(options signatureOptions) (map[string]string, map[string]plugintrust.KeyRecord, error) {
 	if options.TrustedKeys != nil {
-		return options.TrustedKeys, nil
+		return options.TrustedKeys, nil, nil
 	}
 	store, err := plugintrust.NewTrustStore(options.AIHomeDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return store.Read()
+	records, err := store.ReadRecords()
+	if err != nil {
+		return nil, nil, err
+	}
+	keys := make(map[string]string, len(records))
+	for id, rec := range records {
+		if rec.Active {
+			keys[id] = rec.PublicKeyPEM
+		}
+	}
+	return keys, records, nil
 }
 
 // signedPayload 与 Node signature.js 的 signedPayload 同构：

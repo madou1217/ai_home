@@ -102,6 +102,11 @@ func openRelay(parent context.Context, m *networkfabric.Manager, mb Mailbox, cer
 			}
 			return ctx.Err()
 		}}
+	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		cloned := cfg.Clone()
+		cloned.ClientCAs = certs.Roots()
+		return cloned, nil
+	}
 	// Bound concurrent connections including stalled TLS handshakes/body reads.
 	slots := make(chan struct{}, 32)
 	limited := &boundedListener{Listener: l, slots: slots}
@@ -322,7 +327,12 @@ func NewDeviceClient(ctx context.Context, m *networkfabric.Manager, s networkfab
 	if e = m.CheckClipboardServicePeer(ctx, issuer, tr.Epoch); e != nil {
 		return nil, e
 	}
-	return clipboarde2eeclient.NewReloading("https://"+https.String(), m, issuer, certs.Current, certs.Roots(), TokenDial(m, s, issuer, token))
+	client, err := clipboarde2eeclient.NewReloading("https://"+https.String(), m, issuer, certs.Current, certs.Roots(), TokenDial(m, s, issuer, token))
+	if err != nil {
+		return nil, err
+	}
+	client.SetRootsSupplier(certs.Roots)
+	return client, nil
 }
 
 func OpenConsole(ctx context.Context, m *networkfabric.Manager, s DeviceStore, issuer network.NodeID, https, token netip.AddrPort, certs *Certificates) (*clipboardlocalui.Console, clipboardlocalui.Access, error) {

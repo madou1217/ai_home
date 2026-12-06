@@ -17,27 +17,32 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/autostart"
 )
 
-// runServerAutostart handles the server autostart verbs in Go before the Node
-// fallback. Unsupported platforms and unknown actions return handled=false so
-// the legacy CLI remains the fallback for Windows and other server verbs.
+// runServerAutostart handles the server/resident autostart verbs in Go before
+// the Node fallback. Supports --role server|connector|clipboard alongside the
+// default server role.
 func runServerAutostart(ctx context.Context, arguments []string, runtime commandRuntime) (bool, error) {
 	if len(arguments) < 2 || (arguments[0] != "server" && arguments[0] != "daemon") || arguments[1] != "autostart" {
 		return false, nil
 	}
-	action := "status"
-	if len(arguments) > 2 {
-		action = strings.TrimSpace(arguments[2])
+	parsed, err := parseAutostartArgs(arguments[2:])
+	if err != nil {
+		return true, err
 	}
+	if parsed.help {
+		writeAutostartUsage(runtime.stdout)
+		return true, nil
+	}
+	role, err := autostart.ParseServiceRole(parsed.role)
+	if err != nil {
+		return true, err
+	}
+	action := parsed.action
 	if action == "remove" {
 		action = "uninstall"
 	}
-	if action != "install" && action != "uninstall" && action != "status" {
-		// Node: any unknown autostart subcommand (including --help) is status.
-		action = "status"
-	}
 	switch action {
 	case "install":
-		options, err := resolveAutostartOptions(runtime)
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, true)
 		if err != nil {
 			return true, err
 		}
@@ -45,19 +50,70 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		if err != nil {
 			return true, err
 		}
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] server autostart installed")
-		writeAutostartStatus(runtime, status)
+		if parsed.asJSON {
+			return true, writeJSONDocument(runtime.stdout, status)
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart installed\n", role)
+		writeAutostartStatus(runtime, role, status)
 	case "uninstall":
-		options, err := resolveAutostartOptionsLoose(runtime)
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
 		if err != nil {
 			return true, err
 		}
 		if err := autostart.Uninstall(ctx, options); err != nil {
 			return true, err
 		}
-		_, _ = fmt.Fprintln(runtime.stdout, "[aih] server autostart uninstalled")
-	case "status":
-		options, err := resolveAutostartOptionsLoose(runtime)
+		if parsed.asJSON {
+			return true, writeJSONDocument(runtime.stdout, map[string]any{"ok": true, "role": role, "label": options.Label, "uninstalled": true})
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart uninstalled\n", role)
+	case "start":
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, true)
+		if err != nil {
+			return true, err
+		}
+		if err := autostart.Start(ctx, options); err != nil {
+			return true, err
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart started (%s)\n", role, options.Label)
+	case "stop":
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
+		if err != nil {
+			return true, err
+		}
+		if err := autostart.Stop(ctx, options); err != nil {
+			return true, err
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart stopped (%s)\n", role, options.Label)
+	case "restart":
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
+		if err != nil {
+			return true, err
+		}
+		status, err := autostart.Restart(ctx, options)
+		if err != nil {
+			return true, err
+		}
+		if parsed.asJSON {
+			return true, writeJSONDocument(runtime.stdout, status)
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart restarted\n", role)
+		writeAutostartStatus(runtime, role, status)
+	case "render":
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, true)
+		if err != nil {
+			return true, err
+		}
+		desc, err := autostart.BuildRoleDescriptor(role, options, nil)
+		if err != nil {
+			return true, err
+		}
+		if parsed.asJSON {
+			return true, writeJSONDocument(runtime.stdout, desc)
+		}
+		_, _ = fmt.Fprintf(runtime.stdout, "# role=%s label=%s\n\n## systemd\n%s\n\n## launchd\n%s\n", desc.Role, desc.Label, desc.SystemdUnit, desc.LaunchdPlist)
+	default:
+		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
 		if err != nil {
 			return true, err
 		}
@@ -65,18 +121,257 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 		if err != nil {
 			return true, err
 		}
-		writeAutostartStatus(runtime, status)
+		if parsed.asJSON {
+			return true, writeJSONDocument(runtime.stdout, status)
+		}
+		writeAutostartStatus(runtime, role, status)
 	}
 	return true, nil
 }
 
-func writeAutostartStatus(runtime commandRuntime, status autostart.Status) {
-	_, _ = fmt.Fprintln(runtime.stdout, "[aih] server autostart status")
-	_, _ = fmt.Fprintf(runtime.stdout, "  type: %s\n", autostartType())
+type autostartCLIArgs struct {
+	action          string
+	role            string
+	label           string
+	asJSON          bool
+	preferSchtasks  bool
+	help            bool
+	connectorRoot   string
+	connectorServer string
+	connectorState  string
+	connectorAppr   string
+	connectorNative bool
+	connectorPTY    bool
+	connectorNoCmd  bool
+	roleArgs        []string
+}
+
+func parseAutostartArgs(args []string) (autostartCLIArgs, error) {
+	parsed := autostartCLIArgs{action: "status", role: string(autostart.RoleServer)}
+	actionSet := false
+	readValue := func(i int, inline string, hasInline bool, name string) (string, int, error) {
+		if hasInline {
+			v := strings.TrimSpace(inline)
+			if v == "" {
+				return "", i, fmt.Errorf("%s requires a value", name)
+			}
+			return v, i, nil
+		}
+		if i+1 >= len(args) {
+			return "", i, fmt.Errorf("%s requires a value", name)
+		}
+		return strings.TrimSpace(args[i+1]), i + 1, nil
+	}
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		if tok == "" {
+			continue
+		}
+		if tok == "--" {
+			parsed.roleArgs = append(parsed.roleArgs, args[i+1:]...)
+			break
+		}
+		if tok == "-h" || tok == "--help" || tok == "help" {
+			parsed.help = true
+			return parsed, nil
+		}
+		if strings.HasPrefix(tok, "--") {
+			name, inline, hasInline := strings.Cut(tok, "=")
+			switch name {
+			case "--role":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.role = val
+				i = next
+			case "--label":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.label = val
+				i = next
+			case "--json":
+				parsed.asJSON = true
+			case "--prefer-schtasks":
+				parsed.preferSchtasks = true
+			case "--root":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.connectorRoot = val
+				i = next
+			case "--server":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.connectorServer = val
+				i = next
+			case "--state-dir":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.connectorState = val
+				i = next
+			case "--approval":
+				val, next, err := readValue(i, inline, hasInline, name)
+				if err != nil {
+					return parsed, err
+				}
+				parsed.connectorAppr = val
+				i = next
+			case "--native":
+				parsed.connectorNative = true
+			case "--isolated-pty":
+				parsed.connectorPTY = true
+			case "--no-command":
+				parsed.connectorNoCmd = true
+			default:
+				return parsed, fmt.Errorf("unknown autostart option: %s", name)
+			}
+			continue
+		}
+		if !actionSet {
+			actionSet = true
+			switch tok {
+			case "install", "uninstall", "remove", "status", "start", "stop", "restart", "render":
+				parsed.action = tok
+			default:
+				parsed.action = "status"
+			}
+			continue
+		}
+		parsed.roleArgs = append(parsed.roleArgs, tok)
+	}
+	return parsed, nil
+}
+
+func writeAutostartUsage(out io.Writer) {
+	_, _ = fmt.Fprintln(out, "Usage:")
+	_, _ = fmt.Fprintln(out, "  aih server autostart [status|install|uninstall|start|stop|restart|render] [--role server|connector|clipboard] [--label NAME] [--json]")
+	_, _ = fmt.Fprintln(out, "  Connector options: --root DIR [--server PROFILE] [--native --state-dir DIR] [--isolated-pty] [--approval all|destructive|never] [--no-command]")
+	_, _ = fmt.Fprintln(out, "  Clipboard options: -- resident-run <role> <args...> [--auto-capture --capture-peer NODE_ID] [--auto-paste]")
+}
+
+func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceRole, parsed autostartCLIArgs, requireBinary bool) (autostart.Options, error) {
+	if role == autostart.RoleServer {
+		opts, err := resolveAutostartOptionsWithBinary(runtime, requireBinary)
+		if err != nil {
+			return autostart.Options{}, err
+		}
+		if parsed.label != "" {
+			opts.Label = parsed.label
+		}
+		opts.PreferTaskScheduler = parsed.preferSchtasks
+		return autostart.BuildRoleOptions(role, opts, parsed.roleArgs)
+	}
+	userHome, err := runtime.userHomeDir()
+	if err != nil {
+		return autostart.Options{}, err
+	}
+	home := strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_HOME_DIR"))
+	if home == "" {
+		home = filepath.Join(userHome, ".ai_home")
+	}
+	hostHome := strings.TrimSpace(readEnv(runtime.lookupEnv, "HOME"))
+	if hostHome == "" {
+		hostHome = userHome
+	}
+	cliBinary := resolveAutostartCLIBinary(runtime, home)
+	if cliBinary == "" && requireBinary {
+		return autostart.Options{}, errors.New("autostart_cli_binary_not_found")
+	}
+	roleArgs := make([]string, 0, len(parsed.roleArgs)+8)
+	if role == autostart.RoleConnector {
+		if parsed.connectorServer != "" {
+			roleArgs = append(roleArgs, "--server", parsed.connectorServer)
+		}
+		if parsed.connectorRoot != "" {
+			roleArgs = append(roleArgs, "--root", parsed.connectorRoot)
+		}
+		if parsed.connectorNative {
+			roleArgs = append(roleArgs, "--native")
+		}
+		if parsed.connectorState != "" {
+			roleArgs = append(roleArgs, "--state-dir", parsed.connectorState)
+		}
+		if parsed.connectorPTY {
+			roleArgs = append(roleArgs, "--isolated-pty")
+		}
+		if parsed.connectorNoCmd {
+			roleArgs = append(roleArgs, "--no-command")
+		}
+		if parsed.connectorAppr != "" {
+			roleArgs = append(roleArgs, "--approval", parsed.connectorAppr)
+		}
+	}
+	roleArgs = append(roleArgs, parsed.roleArgs...)
+	label := strings.TrimSpace(parsed.label)
+	if label == "" {
+		label = autostart.DefaultLabelForRole(role)
+	}
+	base := autostart.Options{
+		Label:               label,
+		Home:                home,
+		HostHome:            hostHome,
+		ServerBinary:        cliBinary,
+		PreferTaskScheduler: parsed.preferSchtasks,
+	}
+	if !requireBinary && role == autostart.RoleClipboard && len(roleArgs) == 0 {
+		// status/uninstall/stop only need label and home, not role invocation args.
+		base.Args = []string{"network", "clipboard-e2ee", "resident-status"}
+		return autostart.BuildRoleOptions(role, base, nil)
+	}
+	return autostart.BuildRoleOptions(role, base, roleArgs)
+}
+
+func resolveAutostartCLIBinary(runtime commandRuntime, home string) string {
+	candidates := []string{strings.TrimSpace(readEnv(runtime.lookupEnv, "AIH_EXECUTABLE"))}
+	if raw, err := os.ReadFile(filepath.Join(home, "distribution-install.json")); err == nil && len(raw) <= 64*1024 {
+		var receipt map[string]any
+		if json.Unmarshal(raw, &receipt) == nil {
+			candidates = append(candidates, textValue(receipt["launcher"]))
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, linkErr := filepath.EvalSymlinks(exe); linkErr == nil {
+			exe = resolved
+		}
+		candidates = append(candidates, exe)
+	}
+	if found := firstExisting(candidates...); found != "" {
+		return found
+	}
+	if resolved, err := exec.LookPath("aih"); err == nil {
+		return resolved
+	}
+	return ""
+}
+
+func writeAutostartStatus(runtime commandRuntime, role autostart.ServiceRole, status autostart.Status) {
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] %s autostart status\n", role)
+	backend := status.Backend
+	if backend == "" {
+		backend = autostartType()
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "  type: %s\n", backend)
 	_, _ = fmt.Fprintf(runtime.stdout, "  installed: %t\n", status.Installed)
 	_, _ = fmt.Fprintf(runtime.stdout, "  loaded: %t\n", status.Loaded)
 	_, _ = fmt.Fprintf(runtime.stdout, "  file: %s\n", status.File)
 	_, _ = fmt.Fprintf(runtime.stdout, "  label: %s\n", status.Label)
+	if status.PID > 0 {
+		_, _ = fmt.Fprintf(runtime.stdout, "  pid: %d\n", status.PID)
+	}
+	if status.LingerStatus != "" {
+		_, _ = fmt.Fprintf(runtime.stdout, "  linger: %s\n", status.LingerStatus)
+	}
+	if status.Remediation != "" {
+		_, _ = fmt.Fprintf(runtime.stdout, "  remediation: %s\n", status.Remediation)
+	}
 }
 
 func autostartType() string {

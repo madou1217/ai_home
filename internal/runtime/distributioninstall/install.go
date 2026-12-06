@@ -230,7 +230,7 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	if err = privateDir(backupDir); err != nil {
 		return result, err
 	}
-	j := journal{ServiceRequested: o.Service, Version: 1, ID: filepath.Base(tx), Phase: "prepared", Home: o.Home, Target: launcherTarget(o), PackageRoot: o.PackageRoot}
+	j := journal{ServiceRequested: o.Service, KeepBackup: o.KeepBackup, Version: 1, ID: filepath.Base(tx), Phase: "prepared", Home: o.Home, Target: launcherTarget(o), PackageRoot: o.PackageRoot}
 	if err = verifyLauncherOwnership(o, j.Target); err != nil {
 		return result, err
 	}
@@ -346,7 +346,7 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 		return result, err
 	}
 	o.Launcher = j.Target
-	receipt := Receipt{Version: 1, State: "activating", Home: o.Home, HostHome: o.HostHome, PackageRoot: o.PackageRoot, Executable: bundleServer(o.PackageRoot), Launcher: j.Target, BinarySHA256: build.GoCore.SHA256, ReleaseVersion: build.Version, SourceSHA: build.SourceSHA, Target: build.Target, InstalledAt: time.Now().UTC(), Transaction: jp, Service: o.Service}
+	receipt := Receipt{Version: 1, State: "activating", Home: o.Home, HostHome: o.HostHome, PackageRoot: o.PackageRoot, Executable: bundleServer(o.PackageRoot), Launcher: j.Target, BinarySHA256: build.GoCore.SHA256, ReleaseVersion: build.Version, SourceSHA: build.SourceSHA, Target: build.Target, InstalledAt: time.Now().UTC(), Transaction: jp, Service: o.Service, KeepBackup: o.KeepBackup}
 	if info, e := os.Lstat(j.Target); e == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			receipt.LauncherLink, _ = os.Readlink(j.Target)
@@ -400,10 +400,12 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	result.OK = true
 	result.Receipt = receipt
 	result.Message = "安装完成，账号、配置和会话数据已保留"
-	// 升级成功后只留本次备份用于回滚，旧的安装前备份自动清理，避免无限占盘。
-	pruneInstallHistory(o.Home, tx)
+	// 升级成功后默认只留本次备份用于回滚；--keep-backup 保留完整历史回滚点。
+	if !o.KeepBackup {
+		pruneInstallHistory(o.Home, tx)
+	}
 	// 发行垃圾回收：只保留当前版本与相邻一份旧版本，更早的版本目录与过期安装包当场删除。
-	if gcReport, gcErr := PruneArtifactsLocked(PruneOptions{Home: o.Home, MinAge: 10 * time.Minute, DedupeSameVersion: true}); gcErr == nil {
+	if gcReport, gcErr := PruneArtifactsLocked(PruneOptions{Home: o.Home, MinAge: 10 * time.Minute, DedupeSameVersion: true, KeepAllBackups: o.KeepBackup}); gcErr == nil {
 		if len(gcReport.Removed) > 0 {
 			fmt.Fprintf(o.Output, "[aih] 已清理 %d 份历史发行文件（释放 %d MB）\n", len(gcReport.Removed), gcReport.FreedBytes/(1<<20))
 		}

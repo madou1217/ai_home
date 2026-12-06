@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
@@ -31,7 +32,9 @@ type Client struct {
 	manager       *networkfabric.Manager
 	cert          tls.Certificate
 	certificate   func() (tls.Certificate, error)
+	rootsMu       sync.RWMutex
 	roots         *x509.CertPool
+	rootsSupplier func() *x509.CertPool
 	dial          DialTokenChannel
 	paths         *networkfabric.ClipboardMailboxPaths
 }
@@ -95,6 +98,30 @@ func NewRegisteredReloading(m *networkfabric.Manager, paths *networkfabric.Clipb
 	}
 	c.paths = paths
 	return c, nil
+}
+
+// SetRootsSupplier attaches a live root CA pool supplier (for example
+// Certificates.Roots after a SIGHUP/explicit CA reload).
+func (c *Client) SetRootsSupplier(supplier func() *x509.CertPool) {
+	if c == nil {
+		return
+	}
+	c.rootsMu.Lock()
+	c.rootsSupplier = supplier
+	c.rootsMu.Unlock()
+}
+
+func (c *Client) activeRoots() *x509.CertPool {
+	c.rootsMu.RLock()
+	supplier := c.rootsSupplier
+	static := c.roots
+	c.rootsMu.RUnlock()
+	if supplier != nil {
+		if dynamic := supplier(); dynamic != nil {
+			return dynamic
+		}
+	}
+	return static
 }
 
 type StatusError struct{ Code int }
@@ -184,7 +211,8 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 	if e = c.manager.CheckClipboardServicePeer(ctx, c.issuer, epoch); e != nil {
 		return e
 	}
-	tc := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: c.roots, Certificates: []tls.Certificate{cert}, SessionTicketsDisabled: true,
+	activeRoots := c.activeRoots()
+	tc := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: activeRoots, Certificates: []tls.Certificate{cert}, SessionTicketsDisabled: true,
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.PeerCertificates) == 0 || len(s.VerifiedChains) == 0 {
 				return network.ErrIdentity
@@ -213,7 +241,7 @@ func (c *Client) request(ctx context.Context, op network.ClipboardSyncOperation,
 			if netw != "tcp" {
 				return nil, network.ErrPath
 			}
-			conn, e := c.paths.DialHTTPS(dialCtx, addr, epoch, c.roots, cert)
+			conn, e := c.paths.DialHTTPS(dialCtx, addr, epoch, activeRoots, cert)
 			if e != nil {
 				return nil, e
 			}

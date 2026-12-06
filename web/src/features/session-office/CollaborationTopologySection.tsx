@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Select, Space, Table, Tag, Tooltip, message } from 'antd';
 import {
   ApartmentOutlined,
@@ -51,36 +51,49 @@ export interface CollaborationTopologySectionProps {
 export default function CollaborationTopologySection({ defaultRoomId }: CollaborationTopologySectionProps) {
   const [rooms, setRooms] = useState<CollaborationRoomSummary[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState(defaultRoomId || '');
+  const activeRoomId = useRef(selectedRoomId);
+  const detailRequest = useRef(0);
   const [topology, setTopology] = useState<CollaborationRoomTopology | null>(null);
   const [messages, setMessages] = useState<CollaborationLedgerMessage[]>([]);
   const [messagesTotal, setMessagesTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [ackingId, setAckingId] = useState('');
-  const [error, setError] = useState('');
+  const [roomsError, setRoomsError] = useState('');
+  const [detailError, setDetailError] = useState('');
+
+  const selectRoom = useCallback((roomId: string) => {
+    if (roomId === activeRoomId.current) return;
+    activeRoomId.current = roomId;
+    detailRequest.current++;
+    setSelectedRoomId(roomId);
+    setTopology(null);
+    setMessages([]);
+    setMessagesTotal(0);
+    setDetailError('');
+    setDetailLoading(false);
+    setAckingId('');
+  }, []);
 
   const loadRoomDetail = useCallback(async (roomId: string) => {
-    if (!roomId) {
-      setTopology(null);
-      setMessages([]);
-      setMessagesTotal(0);
-      return;
-    }
+    if (!roomId || roomId !== activeRoomId.current) return;
+    const request = ++detailRequest.current;
     setDetailLoading(true);
     try {
       const [topoRes, msgRes] = await Promise.all([
         collaborationAPI.getTopology(roomId),
         collaborationAPI.listMessages(roomId, { limit: 30, offset: 0 })
       ]);
+      if (request !== detailRequest.current) return;
       setTopology(topoRes.topology || null);
       setMessages(Array.isArray(msgRes.messages) ? msgRes.messages : []);
       setMessagesTotal(typeof msgRes.total === 'number' ? msgRes.total : 0);
-      setError('');
+      setDetailError('');
     } catch {
-      setError('读取协作房间拓扑失败');
-    } finally {
-      setDetailLoading(false);
+      if (request !== detailRequest.current) return;
+      setDetailError('读取协作房间拓扑失败');
     }
+    setDetailLoading(false);
   }, []);
 
   const loadRooms = useCallback(async () => {
@@ -89,35 +102,29 @@ export default function CollaborationTopologySection({ defaultRoomId }: Collabor
       const res = await collaborationAPI.listRooms();
       const nextRooms = Array.isArray(res.rooms) ? res.rooms : [];
       setRooms(nextRooms);
-      setError('');
-      setSelectedRoomId((current) => {
-        if (current && nextRooms.some((room) => room.roomId === current)) {
-          return current;
-        }
-        return nextRooms[0]?.roomId || '';
-      });
+      setRoomsError('');
+      if (!nextRooms.some((room) => room.roomId === activeRoomId.current)) {
+        selectRoom(nextRooms[0]?.roomId || '');
+      }
     } catch {
       setRooms([]);
-      setTopology(null);
-      setMessages([]);
-      setError('协作房间目录暂不可用');
+      setRoomsError('协作房间目录暂不可用');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectRoom]);
 
   useEffect(() => {
     void loadRooms();
   }, [loadRooms]);
 
   useEffect(() => {
-    if (!selectedRoomId) {
-      setTopology(null);
-      setMessages([]);
-      setMessagesTotal(0);
-      return;
-    }
-    void loadRoomDetail(selectedRoomId);
+    activeRoomId.current = selectedRoomId;
+    if (selectedRoomId) void loadRoomDetail(selectedRoomId);
+    return () => {
+      detailRequest.current++;
+      if (activeRoomId.current === selectedRoomId) activeRoomId.current = '';
+    };
   }, [selectedRoomId, loadRoomDetail]);
 
   useEffect(() => {
@@ -133,20 +140,24 @@ export default function CollaborationTopologySection({ defaultRoomId }: Collabor
   }, [loadRoomDetail, loadRooms, selectedRoomId]);
 
   const handleAck = async (msg: CollaborationLedgerMessage) => {
-    if (!selectedRoomId) return;
+    if (!selectedRoomId || activeRoomId.current !== selectedRoomId || topology?.roomId !== selectedRoomId) return;
     setAckingId(msg.id);
     try {
       await collaborationAPI.ackMessage(selectedRoomId, msg.id);
+      if (activeRoomId.current !== selectedRoomId) return;
       message.success(`已确认消息 #${msg.seq}`);
       await Promise.all([loadRoomDetail(selectedRoomId), loadRooms()]);
     } catch {
-      message.error('消息确认失败');
+      if (activeRoomId.current === selectedRoomId) message.error('消息确认失败');
     } finally {
-      setAckingId('');
+      setAckingId((current) => current === msg.id ? '' : current);
     }
   };
 
-  const selectedRoom = rooms.find((room) => room.roomId === selectedRoomId) || topology?.summary || null;
+  const selectedRoom = topology?.roomId === selectedRoomId
+    ? topology.summary
+    : rooms.find((room) => room.roomId === selectedRoomId);
+  const error = roomsError || detailError;
 
   return (
     <section className="collab-topology" aria-label="Agent 协作拓扑">
@@ -158,11 +169,14 @@ export default function CollaborationTopologySection({ defaultRoomId }: Collabor
             style={{ minWidth: 240 }}
             placeholder={rooms.length ? '选择协作房间' : '暂未发现协作房间'}
             value={selectedRoomId || undefined}
-            options={rooms.map((room) => ({
-              value: room.roomId,
-              label: `${room.roomId} · ${room.memberCount} 成员 · ${room.unackedMessages} 待确认`
-            }))}
-            onChange={setSelectedRoomId}
+            options={rooms.map((room) => {
+              const summary = selectedRoom?.roomId === room.roomId ? selectedRoom : room;
+              return {
+                value: room.roomId,
+                label: `${room.roomId} · ${summary.memberCount} 成员 · ${summary.unackedMessages} 待确认`
+              };
+            })}
+            onChange={selectRoom}
           />
           {selectedRoom ? (
             <Space size={6} wrap>
@@ -197,7 +211,7 @@ export default function CollaborationTopologySection({ defaultRoomId }: Collabor
         </div>
       ) : null}
 
-      {topology ? (
+      {!roomsError && topology?.roomId === selectedRoomId ? (
         <div className="collab-topology-grid">
           <div className="collab-topology-panel">
             <div className="collab-topology-panel-head">

@@ -1436,6 +1436,9 @@ export interface ControlPlaneEndpointHintsResponse {
 export interface ControlPlaneDeviceStatus {
   ok: boolean;
   service: 'aih-control-plane';
+  version?: string;
+  host?: string;
+  port?: number;
   serverTime: string;
   uptimeSec: number;
   backend: string;
@@ -3420,6 +3423,7 @@ export interface ToolProxyInfo {
   scope?: string;
   source?: string;
   probeStatus?: 'available' | 'unset' | 'error';
+  proxyUrl?: string;
   httpProxy: string;
   httpsProxy: string;
   scopedProxies?: Array<{ key: string; value: string }>;

@@ -186,7 +186,7 @@ export default function MobileTranslation() {
   const resultRef = useRef<HTMLDivElement | null>(null);
   const resultPhaseKey = `${stream.state.status === 'idle' ? 'idle' : 'active'}|${stream.state.text ? 'text' : 'empty'}`;
   useSwitchFade(resultRef, resultPhaseKey, { scope: 'mobile-translation-result' });
-  const historyListRef = useRef<HTMLDivElement | null>(null);
+  const historyListRef = useRef<HTMLDivElement>(null);
   const historyKeys = useMemo(() => history.entries.map((entry) => entry.id), [history.entries]);
   useAppendEnter(historyListRef, historyKeys, 'mobile-translation-history', {
     selector: '[data-history-item]',
@@ -395,7 +395,7 @@ function TranslationHistorySection({
   onRemove,
 }: {
   entries: ReturnType<typeof useTranslationHistory>['entries'];
-  listRef: React.RefObject<HTMLDivElement | null>;
+  listRef: React.RefObject<HTMLDivElement>;
   onClear: () => void;
   onRemove: (id: string) => void;
 }) {

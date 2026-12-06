@@ -1,4 +1,5 @@
 import api from '@/services/api';
+import { fetchAuthorizedWebUiResource, resolveActiveTransportTarget } from '@/services/webui-auth-transport';
 
 /** 本机代理入口会话状态；URL 含租约凭据，只在管理面展示。 */
 export interface ProxyServeSession {
@@ -10,17 +11,22 @@ export interface ProxyServeSession {
   socks5Url?: string;
   startedAt?: number;
   error?: string;
-  /** server = 本机管理面；ssh-peer = 经已保存 SSH 连接借用远端 AIH 入口。 */
-  transport?: 'server' | 'ssh-peer';
+  /** server = 本机管理面；ssh-peer = 经已保存 SSH 连接；fabric = 经 Fabric 对等节点。 */
+  transport?: 'server' | 'ssh-peer' | 'fabric';
   peer?: string;
   via?: string;
-  /** SSH 对等链路的路径证据；本机 Server 模式为空。 */
+  fabricPeer?: string;
+  fabricPathId?: string;
+  /** 对等链路的路径证据；本机 Server 模式为空。 */
   path?: {
-    mode?: 'direct-p2p' | 'peer-relay' | 'unknown';
+    mode?: 'direct-p2p' | 'peer-relay' | 'fabric-direct' | 'fabric-relay' | 'unknown' | string;
     confidence?: string;
     source?: string;
+    evidenceSource?: string;
     path?: string;
+    pathId?: string;
     transport?: string;
+    relayBytes?: number;
   };
 }
 
@@ -34,6 +40,7 @@ export interface ProxyServeView {
 
 export interface ProxyServeStartInput {
   selector: string;
+  transport?: 'server' | 'ssh-peer' | 'fabric';
   noSocks?: boolean;
   /** 入口端口；0 表示随机。默认 6152/6153。 */
   httpPort?: number;
@@ -44,6 +51,31 @@ export interface ProxyServeStartInput {
   peer?: string;
   peerVia?: string;
   peerAih?: string;
+  /** Fabric 传输模式下指定的对等节点与路径 ID。 */
+  fabricPeer?: string;
+  fabricPathId?: string;
+}
+
+export interface ProxyServeFabricPeer {
+  node: string;
+  state: string;
+  epoch: number;
+}
+
+export interface ProxyServeFabricPath {
+  id: string;
+  target: string;
+  service: string;
+  transport: string;
+  endpoint: string;
+  mode: string;
+  evidenceSource?: string;
+  relayBytes?: number;
+}
+
+export interface ProxyServeFabricSnapshot {
+  peers: ProxyServeFabricPeer[];
+  paths: ProxyServeFabricPath[];
 }
 
 export interface ProxyServeSSHConnection {
@@ -120,6 +152,56 @@ export const proxyServeAPI = {
       connections?: ProxyServeSSHConnection[];
     }>('/webui/ssh-connections');
     return Array.isArray(response.data.connections) ? response.data.connections : [];
+  },
+  async listFabricSnapshot(): Promise<ProxyServeFabricSnapshot> {
+    const response = await fetchAuthorizedWebUiResource(
+      '/v1/management/network-fabric/snapshot',
+      { method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' },
+      resolveActiveTransportTarget()
+    );
+    if (!response.ok) {
+      throw new Error(`Fabric 拓扑不可用（HTTP ${response.status}）`);
+    }
+    const payload = await response.json() as {
+      peers?: Array<{ Node?: string; State?: string; Epoch?: number }>;
+      paths?: Array<{
+        ID?: string;
+        PathID?: string;
+        Target?: string;
+        Service?: string;
+        Transport?: string;
+        Endpoint?: string;
+        Mode?: string;
+        EvidenceSource?: string;
+        evidenceSource?: string;
+        RelayBytes?: number;
+        relayBytes?: number;
+      }>;
+    };
+    const peers = (Array.isArray(payload.peers) ? payload.peers : [])
+      .filter((item) => typeof item.Node === 'string' && item.Node)
+      .map((item) => ({
+        node: String(item.Node),
+        state: String(item.State || ''),
+        epoch: Number(item.Epoch || 0)
+      }));
+    const paths = (Array.isArray(payload.paths) ? payload.paths : [])
+      .filter((item) => typeof (item.PathID || item.ID) === 'string')
+      .map((item) => ({
+        id: String(item.PathID || item.ID),
+        target: String(item.Target || ''),
+        service: String(item.Service || ''),
+        transport: String(item.Transport || ''),
+        endpoint: String(item.Endpoint || ''),
+        mode: String(item.Mode || ''),
+        evidenceSource: item.EvidenceSource || item.evidenceSource,
+        relayBytes: typeof item.RelayBytes === 'number'
+          ? item.RelayBytes
+          : typeof item.relayBytes === 'number'
+            ? item.relayBytes
+            : undefined
+      }));
+    return { peers, paths };
   }
 };
 

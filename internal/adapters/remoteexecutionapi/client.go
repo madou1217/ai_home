@@ -10,12 +10,14 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/remoteexecution"
 )
 
-const maxResponseBytes = 4 * 1024 * 1024
+const maxResponseBytes = 32 * 1024 * 1024
 
 var (
 	ErrInvalidConfig   = errors.New("remote execution API configuration is invalid")
@@ -67,13 +69,26 @@ func (err RemoteError) Error() string {
 // TargetSelector is re-exported for callers that only need the adapter.
 type TargetSelector = remoteexecution.TargetSelector
 
+// ListOptions configures server-side filtering and pagination on ListWithOptions.
+type ListOptions struct {
+	Limit             *int
+	Offset            int
+	ReadyOnly         bool
+	IncludeCandidates *bool
+	IncludeInventory  *bool
+}
+
 // ListResponse is the stable list response shared by CLI and completion.
 type ListResponse struct {
-	OK         bool                              `json:"ok"`
-	ServerID   string                            `json:"serverId"`
-	Inventory  InventorySummary                  `json:"inventory"`
-	Candidates []remoteexecution.TargetCandidate `json:"candidates"`
-	Warnings   []string                          `json:"warnings,omitempty"`
+	OK              bool                              `json:"ok"`
+	ServerID        string                            `json:"serverId"`
+	Inventory       InventorySummary                  `json:"inventory"`
+	Candidates      []remoteexecution.TargetCandidate `json:"candidates"`
+	TotalCandidates int                               `json:"totalCandidates"`
+	Limit           int                               `json:"limit"`
+	Offset          int                               `json:"offset"`
+	Truncated       bool                              `json:"truncated"`
+	Warnings        []string                          `json:"warnings,omitempty"`
 }
 
 // InventorySummary keeps an empty candidate list diagnosable without exposing
@@ -105,43 +120,66 @@ type ErrorResponse struct {
 
 // New creates a client with a validated HTTP(S) endpoint and non-empty key.
 func New(httpClient HTTPClient, config Config) (*Client, error) {
+	return NewWithHTTPClient(httpClient, config)
+}
+
+// NewWithHTTPClient creates a client backed by an explicit HTTPClient (such as a
+// Fabric-routed transport) while enforcing TLS/loopback endpoint validation and
+// no-redirect isolation.
+func NewWithHTTPClient(httpClient HTTPClient, config Config) (*Client, error) {
+	if err := network.ValidateEndpoint(config.BaseURL); err != nil {
+		return nil, err
+	}
 	baseURL, err := normalizeBaseURL(config.BaseURL)
 	key := strings.TrimSpace(config.ManagementKey)
 	if httpClient == nil || err != nil || key == "" || strings.ContainsAny(key, "\r\n\x00") {
 		return nil, ErrInvalidConfig
+	}
+	if standard, ok := httpClient.(*http.Client); ok {
+		if standard == nil {
+			return nil, ErrInvalidConfig
+		}
+		isolated := *standard
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &isolated
 	}
 	return &Client{httpClient: httpClient, baseURL: baseURL, managementKey: key}, nil
 }
 
 // List returns safe target candidates. It never attempts local discovery.
 func (client *Client) List(ctx context.Context, selector TargetSelector) (ListResponse, error) {
+	return client.ListWithOptions(ctx, selector, ListOptions{})
+}
+
+// ListWithOptions returns paginated/filtered target candidates using server-side query options.
+func (client *Client) ListWithOptions(ctx context.Context, selector TargetSelector, options ListOptions) (ListResponse, error) {
 	var response ListResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &response)
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &options, &response)
 	return response, err
 }
 
 // Resolve resolves one explicit or unambiguous target.
 func (client *Client) Resolve(ctx context.Context, selector TargetSelector) (ResolutionResponse, error) {
 	var response ResolutionResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/resolve", selector, &response)
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/resolve", selector, nil, &response)
 	return response, err
 }
 
 // Preflight returns the same resolved target plus its observable stage report.
 func (client *Client) Preflight(ctx context.Context, selector TargetSelector) (ResolutionResponse, error) {
 	var response ResolutionResponse
-	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/preflight", selector, &response)
+	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/preflight", selector, nil, &response)
 	return response, err
 }
 
-func (client *Client) getJSON(ctx context.Context, path string, selector TargetSelector, destination any) error {
+func (client *Client) getJSON(ctx context.Context, path string, selector TargetSelector, listOptions *ListOptions, destination any) error {
 	if client == nil || client.httpClient == nil || strings.TrimSpace(client.baseURL) == "" || strings.TrimSpace(client.managementKey) == "" {
 		return ErrInvalidConfig
 	}
 	if ctx == nil {
 		return ErrInvalidResponse
 	}
-	requestURL, err := client.requestURL(path, selector)
+	requestURL, err := client.requestURL(path, selector, listOptions)
 	if err != nil {
 		return err
 	}
@@ -175,7 +213,7 @@ func (client *Client) getJSON(ctx context.Context, path string, selector TargetS
 	return nil
 }
 
-func (client *Client) requestURL(path string, selector TargetSelector) (string, error) {
+func (client *Client) requestURL(path string, selector TargetSelector, listOptions *ListOptions) (string, error) {
 	parsed, err := url.Parse(client.baseURL + path)
 	if err != nil {
 		return "", fmt.Errorf("build remote target URL: %w", err)
@@ -189,6 +227,23 @@ func (client *Client) requestURL(path string, selector TargetSelector) (string, 
 	setQuery(query, "provider", selector.Provider)
 	setQuery(query, "accountRef", selector.AccountRef)
 	setQuery(query, "model", selector.Model)
+	if listOptions != nil {
+		if listOptions.Limit != nil {
+			query.Set("limit", strconv.Itoa(*listOptions.Limit))
+		}
+		if listOptions.Offset > 0 {
+			query.Set("offset", strconv.Itoa(listOptions.Offset))
+		}
+		if listOptions.ReadyOnly {
+			query.Set("readyOnly", "1")
+		}
+		if listOptions.IncludeCandidates != nil {
+			query.Set("includeCandidates", strconv.FormatBool(*listOptions.IncludeCandidates))
+		}
+		if listOptions.IncludeInventory != nil {
+			query.Set("includeInventory", strconv.FormatBool(*listOptions.IncludeInventory))
+		}
+	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
 }

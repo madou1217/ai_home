@@ -15,43 +15,82 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/core/network"
 )
 
 const sessionPath = "/v1/management/webui/chat/sessions"
 const maxResponse = 16 * 1024 * 1024
 
+// HTTPClient is the minimal HTTP transport port, enabling Fabric-backed clients.
+type HTTPClient interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
 type Client struct {
 	base string
 	key  string
-	http *http.Client
+	http HTTPClient
 }
 
 func New(origin, key string) (*Client, error) {
-	u, err := url.Parse(strings.TrimSpace(origin))
-	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || u.Port() == "" {
-		return nil, errors.New("canonical bridge requires an explicit HTTP loopback origin and port")
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil || port < 1 || port > 65535 {
-		return nil, errors.New("invalid canonical bridge port")
-	}
-	ip := net.ParseIP(u.Hostname())
-	if ip == nil || !ip.IsLoopback() {
-		return nil, errors.New("canonical bridge requires a numeric loopback host")
-	}
-	key = strings.TrimSpace(key)
-	if key == "" || strings.ContainsAny(key, "\r\n\x00") {
-		return nil, errors.New("invalid operator management key")
-	}
 	transport := &http.Transport{
 		DialContext:     (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		IdleConnTimeout: 30 * time.Second,
 		MaxIdleConns:    4,
 	}
-	return &Client{base: u.Scheme + "://" + u.Host, key: key, http: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	defaultClient := &http.Client{
+		Transport:     transport,
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return NewWithHTTPClient(origin, key, defaultClient)
 }
 
-func (c *Client) Close() { c.http.CloseIdleConnections() }
+// NewWithHTTPClient creates a canonical bridge client using a caller-supplied
+// HTTPClient (e.g., Fabric transport) while enforcing TLS/loopback validation.
+func NewWithHTTPClient(origin, key string, httpClient HTTPClient) (*Client, error) {
+	if httpClient == nil {
+		return nil, errors.New("canonical bridge requires an HTTP client")
+	}
+	if err := network.ValidateEndpoint(origin); err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, errors.New("canonical bridge requires a valid HTTPS or HTTP loopback origin")
+	}
+	if u.Port() != "" {
+		port, err := strconv.Atoi(u.Port())
+		if err != nil || port < 1 || port > 65535 {
+			return nil, errors.New("invalid canonical bridge port")
+		}
+	} else if u.Scheme == "http" {
+		return nil, errors.New("canonical bridge HTTP loopback origin requires an explicit port")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" || strings.ContainsAny(key, "\r\n\x00") {
+		return nil, errors.New("invalid operator management key")
+	}
+	if standard, ok := httpClient.(*http.Client); ok {
+		if standard == nil {
+			return nil, errors.New("canonical bridge requires a non-nil HTTP client")
+		}
+		isolated := *standard
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &isolated
+	}
+	return &Client{base: u.Scheme + "://" + u.Host, key: key, http: httpClient}, nil
+}
+
+func (c *Client) Close() {
+	if c == nil || c.http == nil {
+		return
+	}
+	if standard, ok := c.http.(*http.Client); ok && standard != nil {
+		standard.CloseIdleConnections()
+	}
+}
 
 func (c *Client) request(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader

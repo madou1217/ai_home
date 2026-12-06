@@ -171,7 +171,7 @@ export default function RequirementStageControls({ requirement, run, onChanged, 
           options={steps.length ? steps.map((step, index) => ({
             value: index, disabled: index > prefixLength,
             label: (index === 0 ? '全部重新推进 · ' : '保留前 ' + index + ' 步，从第 ' + (index + 1) + ' 步继续 · ') + step.text + (index > prefixLength ? '（前序证据不完整，不能保留）' : '')
-          })) : [{ value: 0, label: '尚无实施步骤，重新规划全部需求' }]} /></label>
+          })) : [{ value: 0, disabled: false, label: '尚无实施步骤，重新规划全部需求' }]} /></label>
         {targetStepIndex != null && targetStepIndex > 0 ? <details className={styles.instructions} open>
           <summary>将保留前 {targetStepIndex} 步及其真实完成证据</summary>
           <ol>{steps.slice(0, targetStepIndex).map((step, index) => <li key={step.id || index}><strong>{index + 1}. {step.text}</strong><small className={styles.muted}> · {stageTime(step.completedAt)}</small><pre>{step.outputSummary}</pre></li>)}</ol>

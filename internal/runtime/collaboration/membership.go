@@ -79,7 +79,7 @@ func Authenticate(ctx context.Context, path string) (*Store, Member, error) {
 	if err != nil {
 		return nil, m, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > 4096 || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || info.Size() > 4096 || !enforcePrivatePerm(info.Mode()) {
 		return nil, m, errors.New("invalid private membership file")
 	}
 	b, err := os.ReadFile(path)

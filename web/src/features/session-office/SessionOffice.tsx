@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Select, message, Tooltip } from 'antd';
+import { Button, Input, Segmented, Select, message, Tooltip } from 'antd';
 import {
   CheckOutlined,
   CodeOutlined,
@@ -14,6 +14,7 @@ import {
   type GlobalSessionRow,
 } from '@/services/api';
 import { writeClipboardText } from '@/utils/clipboard';
+import CollaborationTopologySection from './CollaborationTopologySection';
 import './SessionOffice.css';
 
 export interface SessionOfficeProps {
@@ -128,7 +129,10 @@ function entryRoleClass(entry: GlobalSessionPreviewEntry): string {
   return 'is-assistant';
 }
 
-export default function SessionOffice({ defaultSessionKey }: SessionOfficeProps) {
+export default function SessionOffice({ defaultRoomKey, defaultSessionKey }: SessionOfficeProps) {
+  const [activeTab, setActiveTab] = useState<'sessions' | 'collaboration'>(
+    defaultRoomKey ? 'collaboration' : 'sessions'
+  );
   const [rows, setRows] = useState<GlobalSessionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -244,28 +248,45 @@ export default function SessionOffice({ defaultSessionKey }: SessionOfficeProps)
         </div>
 
         <div className="session-list-controls">
-          <Input.Search
-            aria-label="搜索会话与实时内容"
-            placeholder="搜索名称、Provider、项目、会话 ID、实时内容"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            allowClear
+          <Segmented
+            aria-label="项目办公室视图切换"
+            value={activeTab}
+            onChange={(value) => setActiveTab(value as 'sessions' | 'collaboration')}
+            options={[
+              { label: '实时会话', value: 'sessions' },
+              { label: '协作拓扑', value: 'collaboration' }
+            ]}
           />
-          <Select
-            aria-label="筛选 Provider"
-            value={providerFilter}
-            onChange={setProviderFilter}
-            options={providerOptions}
-          />
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { setLoading(true); void load(); }}>
-            刷新
-          </Button>
+          {activeTab === 'sessions' ? (
+            <>
+              <Input.Search
+                aria-label="搜索会话与实时内容"
+                placeholder="搜索名称、Provider、项目、会话 ID、实时内容"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                allowClear
+              />
+              <Select
+                aria-label="筛选 Provider"
+                value={providerFilter}
+                onChange={setProviderFilter}
+                options={providerOptions}
+              />
+              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => { setLoading(true); void load(); }}>
+                刷新
+              </Button>
+            </>
+          ) : null}
         </div>
       </header>
 
-      {error ? <div className="session-list-inline-error">{error}</div> : null}
+      {activeTab === 'collaboration' ? (
+        <CollaborationTopologySection defaultRoomId={defaultRoomKey} />
+      ) : (
+        <>
+          {error ? <div className="session-list-inline-error">{error}</div> : null}
 
-      <section className="session-card-grid" aria-label="会话卡片">
+          <section className="session-card-grid" aria-label="会话卡片">
         {loading && items.length === 0 ? (
           <div className="session-list-empty">正在读取 aih ss 会话…</div>
         ) : filtered.length === 0 ? (
@@ -363,7 +384,9 @@ export default function SessionOffice({ defaultSessionKey }: SessionOfficeProps)
             );
           })
         )}
-      </section>
+          </section>
+        </>
+      )}
     </main>
   );
 }

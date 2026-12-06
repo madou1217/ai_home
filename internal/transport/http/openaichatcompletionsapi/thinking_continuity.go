@@ -237,8 +237,27 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 	// This mode is Claude-specific. Do not reinterpret signed history as a
 	// different Provider's reasoning format.
 	req = req.WithProviderHint("claude")
+
+	// Validate transcript tool pairing upfront so automatic compaction recovery
+	// never re-anchors a broken or orphaned tool_use/tool_result history.
+	messages := req.Messages()
+	toolsBalanced := validateToolPairing(messages)
+
+	type pendingRestore struct {
+		index  int
+		signed []inference.ReasoningContent
+	}
 	matched := make(map[[32]byte][]inference.ReasoningContent)
-	for i, message := range req.Messages() {
+	matchedExisting := 0
+	restores := make([]pendingRestore, 0)
+	reanchorPrefixes := make([][32]byte, 0)
+	prefixPlainTextSoFar := true
+	reanchored := false
+
+	for i, message := range messages {
+		if !messageIsPlainTextOnly(message) {
+			prefixPlainTextSoFar = false
+		}
 		var ok bool
 		prefix, ok = advanceVisible(prefix, message.Role(), message.Contents())
 		if !ok {
@@ -253,13 +272,24 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 				return ctx, req, errContinuityDegraded
 			}
 			if !found {
-				if err := c.put(ctx, prefix, secret, nil); err != nil {
-					return ctx, req, errContinuityDegraded
-				}
-				signed, found = c.lookup(ctx, prefix, secret)
+				reanchorPrefixes = append(reanchorPrefixes, prefix)
+				matched[prefix] = nil
+				continue
 			}
 		}
 		if !found {
+			// Automatic client compaction recovery: if earlier turns were replaced
+			// with a clean plain-text compaction summary (no reasoning, no tool
+			// calls/results in the compacted prefix, no orphaned tool_use/tool_result
+			// anywhere in the transcript, and no prior matched turns before this
+			// boundary), re-anchor continuity on this summary prefix with an explicit
+			// empty thinking record (never fabricating signatures or decrypting).
+			if canAutoReanchorCompaction(prefixPlainTextSoFar, toolsBalanced, matchedExisting, message) {
+				reanchorPrefixes = append(reanchorPrefixes, prefix)
+				matched[prefix] = nil
+				reanchored = true
+				continue
+			}
 			return ctx, req, errContinuityDegraded
 		}
 		for _, block := range signed {
@@ -269,11 +299,9 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 		}
 
 		matched[prefix] = signed
+		matchedExisting++
 		if len(signed) > 0 {
-			req, err = req.RestoreAssistantThinking(i, signed...)
-			if err != nil {
-				return ctx, req, errContinuityDegraded
-			}
+			restores = append(restores, pendingRestore{index: i, signed: signed})
 		} else {
 			for _, content := range message.Contents() {
 				if _, ok := content.(inference.ReasoningContent); ok {
@@ -282,10 +310,83 @@ func (c *thinkingContinuity) prepare(ctx context.Context, headers http.Header, r
 			}
 		}
 	}
+
+	// Commit re-anchor checkpoints only after the entire transcript validates,
+	// so rejected or degraded turns never pollute the durable continuity store.
+	for _, anchorKey := range reanchorPrefixes {
+		if err := c.putCheckpoint(ctx, anchorKey, secret); err != nil {
+			return ctx, req, errContinuityDegraded
+		}
+	}
+	if reanchored {
+		log.Printf("thinking continuity: re-anchored compacted text prefix (%d checkpoint(s))", len(reanchorPrefixes))
+	}
+	for _, item := range restores {
+		req, err = req.RestoreAssistantThinking(item.index, item.signed...)
+		if err != nil {
+			return ctx, req, errContinuityDegraded
+		}
+	}
 	if !c.touch(ctx, secret, matched) {
 		return ctx, req, errContinuityDegraded
 	}
 	return context.WithValue(ctx, continuityContextKey{}, &continuityCapture{unsigned: unsigned, secret: secret, cache: c, prefix: prefix, account: ref.String(), model: req.Model()}), req, nil
+}
+
+func messageIsPlainTextOnly(message inference.Message) bool {
+	for _, part := range message.Contents() {
+		if _, ok := part.(inference.TextContent); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func canAutoReanchorCompaction(prefixPlainText, toolsBalanced bool, priorMatched int, message inference.Message) bool {
+	if !prefixPlainText || !toolsBalanced || priorMatched > 0 {
+		return false
+	}
+	return messageIsPlainTextOnly(message)
+}
+
+// validateToolPairing verifies that every tool_use has a matching subsequent
+// tool_result and no orphaned tool_result appears without a prior tool_use.
+func validateToolPairing(messages []inference.Message) bool {
+	openCalls := make(map[string]struct{})
+	for _, message := range messages {
+		if message.Role() == inference.RoleAssistant {
+			if len(openCalls) > 0 {
+				// An assistant turn began while previous tool calls were still unanswered.
+				return false
+			}
+			for _, part := range message.Contents() {
+				if call, ok := part.(inference.ToolCallContent); ok {
+					id := strings.TrimSpace(call.CallID())
+					if id == "" {
+						return false
+					}
+					if _, dup := openCalls[id]; dup {
+						return false
+					}
+					openCalls[id] = struct{}{}
+				}
+			}
+			continue
+		}
+		for _, part := range message.Contents() {
+			if res, ok := part.(inference.ToolResultContent); ok {
+				id := strings.TrimSpace(res.CallID())
+				if id == "" {
+					return false
+				}
+				if _, exists := openCalls[id]; !exists {
+					return false
+				}
+				delete(openCalls, id)
+			}
+		}
+	}
+	return len(openCalls) == 0
 }
 
 func (c *continuityCapture) add(content inference.Content, size int) {

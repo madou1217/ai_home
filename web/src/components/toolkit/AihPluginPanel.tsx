@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Drawer, Empty, Input, Modal, Select, Space, Tag, Typography, message, Tabs, Spin } from 'antd';
+import { Drawer, Empty, Input, Modal, Select, Space, Typography, message, Tabs, Spin } from 'antd';
 import {
   ApiOutlined,
   AppstoreOutlined,
@@ -7,7 +7,6 @@ import {
   SearchOutlined,
   InfoCircleOutlined,
   ThunderboltOutlined,
-  DeleteOutlined,
   SettingOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,

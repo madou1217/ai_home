@@ -14,8 +14,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
@@ -166,6 +168,28 @@ func terminateWindowsRunner(dir string) (bool, error) {
 	return true, nil
 }
 
+func createNamedCommandJobObject(name string) (windows.Handle, error) {
+	ptr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, err
+	}
+	commandSetLastErr.Call(0)
+	job, err := windows.CreateJobObject(nil, ptr)
+	lastErr := windows.GetLastError()
+	if err != nil {
+		return 0, err
+	}
+	if errors.Is(lastErr, windows.ERROR_ALREADY_EXISTS) {
+		_ = windows.CloseHandle(job)
+		return 0, errors.New("command job object name already exists")
+	}
+	if lastErr != nil {
+		_ = windows.CloseHandle(job)
+		return 0, lastErr
+	}
+	return job, nil
+}
+
 func newCommandJobObject(jobID string) (windows.Handle, string, error) {
 	if !validJobID(jobID) {
 		return 0, "", errors.New("invalid command job identity")
@@ -174,31 +198,96 @@ func newCommandJobObject(jobID string) (windows.Handle, string, error) {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return 0, "", err
 	}
-	name := "Global\\AIH-Workspace-" + jobID + "-" + hex.EncodeToString(nonce[:])
-	ptr, err := windows.UTF16PtrFromString(name)
-	if err != nil {
-		return 0, "", err
-	}
+	suffix := jobID + "-" + hex.EncodeToString(nonce[:])
 	// CreateJobObject reports ERROR_ALREADY_EXISTS through the thread's last
 	// error even when it returns a valid handle. Pin the OS thread and clear
 	// that slot so an existing object can never be reused accidentally.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	commandSetLastErr.Call(0)
-	job, err := windows.CreateJobObject(nil, ptr)
-	lastErr := windows.GetLastError()
-	if err != nil {
-		return 0, "", err
+	globalName := "Global\\AIH-Workspace-" + suffix
+	job, err := createNamedCommandJobObject(globalName)
+	if err == nil {
+		return job, globalName, nil
 	}
-	if errors.Is(lastErr, windows.ERROR_ALREADY_EXISTS) {
-		_ = windows.CloseHandle(job)
-		return 0, "", errors.New("command job object name already exists")
+	// Non-elevated user sessions lack SeCreateGlobalPrivilege and receive
+	// ERROR_ACCESS_DENIED on the Global\ namespace; fall back to Local\.
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		localName := "Local\\AIH-Workspace-" + suffix
+		job, localErr := createNamedCommandJobObject(localName)
+		if localErr != nil {
+			return 0, "", localErr
+		}
+		return job, localName, nil
 	}
-	if lastErr != nil {
-		_ = windows.CloseHandle(job)
-		return 0, "", lastErr
+	return 0, "", err
+}
+
+func validWindowsCommandJobName(jobID, name string) bool {
+	for _, prefix := range []string{"Global\\AIH-Workspace-" + jobID + "-", "Local\\AIH-Workspace-" + jobID + "-"} {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		nonce := strings.TrimPrefix(name, prefix)
+		if len(nonce) != 32 {
+			return false
+		}
+		for _, c := range nonce {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return false
+			}
+		}
+		return true
 	}
-	return job, name, nil
+	return false
+}
+
+func applyCommandJobUIRestrictions(job windows.Handle) error {
+	ui := windows.JOBOBJECT_BASIC_UI_RESTRICTIONS{
+		UIRestrictionsClass: windows.JOB_OBJECT_UILIMIT_HANDLES |
+			windows.JOB_OBJECT_UILIMIT_DESKTOP |
+			windows.JOB_OBJECT_UILIMIT_GLOBALATOMS,
+	}
+	_, err := windows.SetInformationJobObject(job, windows.JobObjectBasicUIRestrictions, uintptr(unsafe.Pointer(&ui)), uint32(unsafe.Sizeof(ui)))
+	return err
+}
+
+func buildWindowsEnvBlock(env []string) ([]uint16, error) {
+	if env == nil {
+		return nil, nil
+	}
+	type envPair struct {
+		key   string
+		entry string
+	}
+	dedup := make(map[string]envPair, len(env))
+	for _, entry := range env {
+		if strings.ContainsRune(entry, 0) {
+			return nil, errors.New("Windows command environment contains NUL byte")
+		}
+		idx := strings.IndexByte(entry, '=')
+		if idx <= 0 {
+			return nil, errors.New("Windows command environment entry must be KEY=VALUE")
+		}
+		lowerKey := strings.ToLower(entry[:idx])
+		dedup[lowerKey] = envPair{key: lowerKey, entry: entry}
+	}
+	pairs := make([]envPair, 0, len(dedup))
+	for _, p := range dedup {
+		pairs = append(pairs, p)
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		return pairs[i].key < pairs[j].key
+	})
+	if len(pairs) == 0 {
+		return []uint16{0, 0}, nil
+	}
+	var block []uint16
+	for _, p := range pairs {
+		block = append(block, utf16.Encode([]rune(p.entry))...)
+		block = append(block, 0)
+	}
+	block = append(block, 0)
+	return block, nil
 }
 
 func openCommandJobObject(name string) (windows.Handle, bool, error) {
@@ -318,13 +407,8 @@ func recoverWindowsRunnerCrash(meta jobMeta, dir string) (bool, bool, error) {
 		var record runnerFamilyRecord
 		raw, readErr := os.ReadFile(familyPath)
 		if readErr != nil || len(raw) == 0 || len(raw) > 4096 || json.Unmarshal(raw, &record) != nil || record.Version != 1 || record.Policy != "kill-on-job-close" ||
-			!strings.HasPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-") || len(strings.TrimPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-")) != 32 {
+			!validWindowsCommandJobName(meta.ID, record.Name) {
 			return false, false, errors.New("runner family identity is invalid")
-		}
-		for _, c := range strings.TrimPrefix(record.Name, "Global\\AIH-Workspace-"+meta.ID+"-") {
-			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-				return false, false, errors.New("runner family nonce is invalid")
-			}
 		}
 		job, exists, openErr := openCommandJobObject(record.Name)
 		if openErr != nil {
@@ -500,8 +584,12 @@ func runCommandProcessWithFamily(ctx context.Context, cmd *exec.Cmd, jobID, dir 
 	if err := ctx.Err(); err != nil {
 		return rejected(err)
 	}
-	if cmd == nil || cmd.Stdin != nil || cmd.Env != nil || cmd.SysProcAttr != nil {
+	if cmd == nil || cmd.Stdin != nil || cmd.SysProcAttr != nil {
 		return rejected(errors.New("unsupported Windows command launch configuration"))
+	}
+	envBlock, err := buildWindowsEnvBlock(cmd.Env)
+	if err != nil {
+		return rejected(err)
 	}
 	if cmd.Err != nil {
 		return rejected(cmd.Err)
@@ -542,6 +630,9 @@ func runCommandProcessWithFamily(ctx context.Context, cmd *exec.Cmd, jobID, dir 
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
 	limits.BasicLimitInformation.ActiveProcessLimit = commandJobProcessLimit
 	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return rejected(err)
+	}
+	if err = applyCommandJobUIRestrictions(job); err != nil {
 		return rejected(err)
 	}
 	if jobID != "" {
@@ -604,7 +695,13 @@ func runCommandProcessWithFamily(ctx context.Context, cmd *exec.Cmd, jobID, dir 
 	}
 	var proc windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW)
-	err = windows.CreateProcess(exe, &args[0], nil, nil, true, flags, nil, cwd, &info.StartupInfo, &proc)
+	var envPtr *uint16
+	if len(envBlock) > 0 {
+		flags |= windows.CREATE_UNICODE_ENVIRONMENT
+		envPtr = &envBlock[0]
+	}
+	err = windows.CreateProcess(exe, &args[0], nil, nil, true, flags, envPtr, cwd, &info.StartupInfo, &proc)
+	runtime.KeepAlive(envBlock)
 	runtime.KeepAlive(jobs)
 	runtime.KeepAlive(handles)
 	if err != nil {

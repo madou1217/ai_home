@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
@@ -81,10 +80,7 @@ type isolatedPTYSession struct {
 func (s *isolatedPTYSession) Wait() error {
 	s.once.Do(func() {
 		s.waitErr = s.Session.Wait()
-		// On macOS a sandboxed process can fork/setsid and outlive its
-		// immediate parent. Retain scratch for explicit inspection instead
-		// of removing files under a potentially live descendant.
-		if runtime.GOOS == "linux" {
+		if s.dir != "" {
 			_ = os.RemoveAll(s.dir)
 		}
 	})

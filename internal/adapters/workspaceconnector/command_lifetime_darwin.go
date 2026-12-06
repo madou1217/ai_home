@@ -132,6 +132,13 @@ func darwinProcessGroupEmpty(pgid int) (bool, error) {
 	return true, nil
 }
 
+func darwinStartedAtOrAfter(start unix.Timeval, sec, usec int64) bool {
+	if start.Sec <= 0 || start.Usec < 0 || start.Usec >= 1_000_000 {
+		return false
+	}
+	return start.Sec > sec || (start.Sec == sec && int64(start.Usec) >= usec)
+}
+
 func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 	boot, err := darwinBootSessionID()
 	if err != nil {
@@ -146,6 +153,7 @@ func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 	}
 	active := 0
 	leaderFound := false
+	allMembersMatchTrackedGroup := record.ProcessGroup > 0 && record.PID == record.ProcessGroup && record.StartSec > 0 && record.StartUsec >= 0 && record.StartUsec < 1_000_000
 	for _, member := range members {
 		if int(member.Proc.P_pid) == record.PID {
 			leaderFound = true
@@ -156,12 +164,15 @@ func darwinFamilyEmpty(record runnerFamilyRecord) (bool, error) {
 		}
 		if member.Proc.P_stat != 5 { // SZOMB
 			active++
+			if member.Eproc.Pgid != int32(record.ProcessGroup) || !darwinStartedAtOrAfter(member.Proc.P_starttime, record.StartSec, record.StartUsec) {
+				allMembersMatchTrackedGroup = false
+			}
 		}
 	}
 	if active == 0 {
 		return true, nil
 	}
-	if !leaderFound {
+	if !leaderFound && !allMembersMatchTrackedGroup {
 		return false, errors.New("macOS process group leader is absent; family identity cannot be proven")
 	}
 	return false, nil

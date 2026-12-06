@@ -263,6 +263,10 @@ func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountM
 func (v *volume) openFreshWrite(ctx context.Context, name, identity, parent string, appendMode bool) (*writeHandle, syscall.Errno) {
 	v.mutationMu.Lock()
 	defer v.mutationMu.Unlock()
+	return v.openFreshWriteLocked(ctx, name, identity, parent, appendMode)
+}
+
+func (v *volume) openFreshWriteLocked(ctx context.Context, name, identity, parent string, appendMode bool) (*writeHandle, syscall.Errno) {
 	if v.writeBlocked {
 		return nil, syscall.EIO
 	}
@@ -311,17 +315,24 @@ func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uin
 	if flags&uint32(syscall.O_CREAT) != 0 || (appendMode && !n.v.writeFeatures[p.WriteFeatureAppend]) {
 		return nil, 0, syscall.ENOTSUP
 	}
-	h, e := n.v.openFreshWrite(ctx, n.currentPath(), n.identity, "", appendMode)
+	// Hold mutationMu atomically across open and initial O_TRUNC so no
+	// concurrent peer append on this mount can race between them.
+	n.v.mutationMu.Lock()
+	h, e := n.v.openFreshWriteLocked(ctx, n.currentPath(), n.identity, "", appendMode)
 	if e != 0 {
+		n.v.mutationMu.Unlock()
 		return nil, 0, e
 	}
 	if flags&uint32(syscall.O_TRUNC) != 0 {
-		_, e = h.mutate(ctx, p.MutationTruncate, 0, 0, nil)
+		_, e = h.mutateModeLocked(ctx, p.MutationTruncate, 0, 0, nil, 0, nil)
 		if e != 0 {
+			delete(n.v.appendWitnesses, h)
+			n.v.mutationMu.Unlock()
 			_ = h.Release(ctx)
 			return nil, 0, e
 		}
 	}
+	n.v.mutationMu.Unlock()
 	return h, fuse.FOPEN_DIRECT_IO, 0
 }
 func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
@@ -368,6 +379,13 @@ type writeHandle struct {
 	mu                    sync.Mutex
 }
 
+func (h *writeHandle) blockAppendRecovery() {
+	h.v.mutationMu.Lock()
+	h.appendRecoveryBlocked = true
+	delete(h.v.appendWitnesses, h)
+	h.v.mutationMu.Unlock()
+}
+
 func (h *writeHandle) mutate(ctx context.Context, op string, offset, size int64, data []byte) (p.MutationResult, syscall.Errno) {
 	return h.mutateMode(ctx, op, offset, size, data, 0, nil)
 }
@@ -376,13 +394,31 @@ func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size in
 	defer h.mu.Unlock()
 	h.v.mutationMu.Lock()
 	defer h.v.mutationMu.Unlock()
+	return h.mutateModeLocked(ctx, op, offset, size, data, mode, times)
+}
+
+// mutateModeLocked requires the caller to hold v.mutationMu and either hold
+// h.mu or exclusively own an unpublished writeHandle.
+func (h *writeHandle) mutateModeLocked(ctx context.Context, op string, offset, size int64, data []byte, mode uint32, times *p.FileTimes) (p.MutationResult, syscall.Errno) {
+	var out p.MutationResult
+	if h.appendRecoveryBlocked {
+		return out, syscall.EAGAIN
+	}
 	r := p.MountWriteHandleRequest{ID: uuid.NewString(), Handle: h.id, Operation: op, Offset: offset, Size: size, Data: data, Mode: mode, Times: times}
 	out, e := h.v.mutationLocked(ctx, p.OperationMountWriteHandle, r, r.ID)
 	if e == syscall.ESTALE && h.v.recoverHandles {
 		// ESTALE is returned before mutation admission by the authority.
 		// Confirm no durable operation exists before rebinding.
 		var status p.MutationResult
-		if err := h.v.writer.MountWrite(ctx, h.v.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: r.ID}, &status); err != nil || status.ID != r.ID || status.State != "unknown" {
+		err := h.v.writer.MountWrite(ctx, h.v.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: r.ID}, &status)
+		if err != nil {
+			if p.ErrorCode(err) != p.CodeMountNotDispatched {
+				h.v.writeBlocked = true
+			}
+			return out, syscall.EIO
+		}
+		if status.ID != r.ID || status.State != "unknown" {
+			h.v.writeBlocked = true
 			return out, syscall.EIO
 		}
 		if e = h.reopenLocked(ctx); e != 0 {
@@ -429,6 +465,10 @@ func (h *writeHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Re
 	var r p.RemoteFSReadResult
 	req := p.MountReadRequest{MountHandleRequest: p.MountHandleRequest{Handle: h.id}, Offset: off, Length: min(len(dest), p.RemoteFSMaxRead)}
 	if e := h.v.call(ctx, p.OperationMountWriteRead, req, &r); e != 0 {
+		if e == syscall.EAGAIN && h.appendMode {
+			h.blockAppendRecovery()
+			return nil, e
+		}
 		if e != syscall.ESTALE || !h.v.recoverHandles {
 			return nil, e
 		}
@@ -437,6 +477,9 @@ func (h *writeHandle) Read(ctx context.Context, dest []byte, off int64) (fuse.Re
 		}
 		req.Handle = h.id
 		if e = h.v.call(ctx, p.OperationMountWriteRead, req, &r); e != 0 {
+			if e == syscall.EAGAIN && h.appendMode {
+				h.blockAppendRecovery()
+			}
 			return nil, e
 		}
 	}
@@ -450,6 +493,10 @@ func (h *writeHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Er
 	defer h.mu.Unlock()
 	var md p.MountMetadata
 	if e := h.v.call(ctx, p.OperationMountWriteStat, p.MountHandleRequest{Handle: h.id}, &md); e != 0 {
+		if e == syscall.EAGAIN && h.appendMode {
+			h.blockAppendRecovery()
+			return e
+		}
 		if e != syscall.ESTALE || !h.v.recoverHandles {
 			return e
 		}
@@ -457,6 +504,9 @@ func (h *writeHandle) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Er
 			return e
 		}
 		if e = h.v.call(ctx, p.OperationMountWriteStat, p.MountHandleRequest{Handle: h.id}, &md); e != 0 {
+			if e == syscall.EAGAIN && h.appendMode {
+				h.blockAppendRecovery()
+			}
 			return e
 		}
 	}

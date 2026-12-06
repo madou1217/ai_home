@@ -54,6 +54,10 @@ func (h *writeHandle) reopenLocked(ctx context.Context) syscall.Errno {
 	}
 	r, e := h.v.openWrite(ctx, h.path, h.parent, expected, h.appendMode)
 	if e != 0 {
+		if e == syscall.EAGAIN && h.appendMode {
+			h.appendRecoveryBlocked = true
+			delete(h.v.appendWitnesses, h)
+		}
 		return e
 	}
 	h.id = r.id

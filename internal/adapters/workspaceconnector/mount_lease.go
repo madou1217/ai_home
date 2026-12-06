@@ -454,6 +454,9 @@ func (m *mountLeasePlane) dispatch(ctx context.Context, r p.Message, next func(c
 		if m.requireLease && !leaseBootstrapRootLookup(r.Operation, r.Payload) {
 			return nil, leaseExpired()
 		}
+		if p.IsMountWriteOperation(r.Operation) {
+			ctx = remotefs.WithWriteScope(ctx, "unleased:"+uuid.NewString())
+		}
 		return next(ctx, r)
 	}
 	l := m.leases[h.Lease]
@@ -530,5 +533,5 @@ func (m *mountLeasePlane) dispatch(ctx context.Context, r p.Message, next func(c
 			_, _ = m.retireAndWait(l.id)
 		}
 	}()
-	return next(ctx, r)
+	return next(remotefs.WithWriteScope(ctx, "lease:"+l.id), r)
 }

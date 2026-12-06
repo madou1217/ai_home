@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/remotefs"
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
@@ -47,6 +49,9 @@ func dispatchWritePlane(ctx context.Context, w writePlane, r p.Message) (any, er
 		var in p.MountWriteOpenRequest
 		if err = decodePayload(r.Payload, &in); err != nil {
 			return nil, err
+		}
+		if remotefs.WriteScope(ctx) == "" {
+			ctx = remotefs.WithWriteScope(ctx, "unscoped:"+uuid.NewString())
 		}
 		out, err = w.OpenWritable(ctx, in)
 	case p.OperationMountWriteHandle:

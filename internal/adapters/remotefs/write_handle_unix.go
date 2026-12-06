@@ -21,9 +21,16 @@ type writeDescriptor struct {
 	file           *os.File
 	path           string
 	parentIdentity string
+	scope          string
 	expected       p.MountMetadata
 	failed         bool
 	appendMode     bool
+}
+
+// OpenWritableWithScope opens a writable descriptor bound to an explicit
+// authenticated caller scope (for example, a mount lease ID).
+func (m *Mutator) OpenWritableWithScope(ctx context.Context, r p.MountWriteOpenRequest, scope string) (p.MountOpenResult, error) {
+	return m.OpenWritable(WithWriteScope(ctx, scope), r)
 }
 
 func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (p.MountOpenResult, error) {
@@ -80,7 +87,11 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if err != nil {
 		return out, err
 	}
-	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, scope: scope, expected: r.Expected, appendMode: r.Append}
 	if _, err = m.checkWriter(w); err != nil {
 		f.Close()
 		return out, err
@@ -259,8 +270,11 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 // never be rebased onto the current version. Session recovery still requires
 // the original strict version witness; this is not cross-session recovery.
 func (m *Mutator) advanceAppendPeers(w *writeDescriptor, previous p.MountMetadata) {
+	if w.scope == "" {
+		return
+	}
 	for _, peer := range m.writers {
-		if peer == w || peer.failed || !peer.appendMode || peer.path != w.path || peer.parentIdentity != w.parentIdentity || peer.expected != previous {
+		if peer == w || peer.failed || !peer.appendMode || peer.scope != w.scope || peer.path != w.path || peer.parentIdentity != w.parentIdentity || peer.expected != previous {
 			continue
 		}
 		peer.expected = w.expected
@@ -282,6 +296,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 	w := m.writers[r.Handle]
 	info, err := m.checkWriter(w)
 	if err != nil {
+		if w != nil && p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, err
 	}
 	b := make([]byte, r.Length)
@@ -290,6 +307,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 		return out, err
 	}
 	if _, err = m.checkWriter(w); err != nil {
+		if p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, err
 	}
 	return p.RemoteFSReadResult{Data: b[:n], EOF: n < r.Length || r.Offset >= info.Size() || int64(n) >= info.Size()-r.Offset, Metadata: metadata(info)}, nil
@@ -300,8 +320,12 @@ func (m *Mutator) StatWriteHandle(ctx context.Context, r p.MountHandleRequest) (
 	if err := ctx.Err(); err != nil {
 		return p.MountMetadata{}, err
 	}
-	info, err := m.checkWriter(m.writers[r.Handle])
+	w := m.writers[r.Handle]
+	info, err := m.checkWriter(w)
 	if err != nil {
+		if w != nil && p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return p.MountMetadata{}, err
 	}
 	return mountAttributes(info), nil

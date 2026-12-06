@@ -210,3 +210,24 @@ func (m *Mutator) Outcome(ctx context.Context, id string) (journal.Outcome, erro
 	}
 	return m.log.Get(ctx, id)
 }
+
+type writeScopeContextKey struct{}
+
+// WithWriteScope binds an authenticated mount lease or caller scope to
+// writable descriptor operations. Cooperative append peers are strictly
+// isolated within identical non-empty scopes.
+func WithWriteScope(ctx context.Context, scope string) context.Context {
+	if scope == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, writeScopeContextKey{}, scope)
+}
+
+// WriteScope returns the caller scope bound to ctx, or empty if unscoped.
+func WriteScope(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	scope, _ := ctx.Value(writeScopeContextKey{}).(string)
+	return scope
+}

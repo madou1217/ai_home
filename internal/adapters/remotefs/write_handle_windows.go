@@ -20,10 +20,17 @@ type writeDescriptor struct {
 	file                 *os.File
 	parents              *winParents
 	path, parentIdentity string
+	scope                string
 	expected             p.MountMetadata
 	failed               bool
 	appendMode           bool
 	aclWrite             bool
+}
+
+// OpenWritableWithScope opens a writable descriptor bound to an explicit
+// authenticated caller scope (for example, a mount lease ID).
+func (m *Mutator) OpenWritableWithScope(ctx context.Context, r p.MountWriteOpenRequest, scope string) (p.MountOpenResult, error) {
+	return m.OpenWritable(WithWriteScope(ctx, scope), r)
 }
 
 func (w *writeDescriptor) close() error {
@@ -86,7 +93,11 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 		parent.close()
 		return out, e
 	}
-	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append, aclWrite: aclWrite}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	w := &writeDescriptor{file: f, parents: parent, path: r.Path, parentIdentity: r.ParentIdentity, scope: scope, expected: r.Expected, appendMode: r.Append, aclWrite: aclWrite}
 	if _, e = m.checkWriter(w); e != nil {
 		w.close()
 		return out, e
@@ -267,6 +278,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 	w := m.writers[r.Handle]
 	md, e := m.checkWriter(w)
 	if e != nil {
+		if w != nil && p.ErrorCode(e) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, e
 	}
 	b := make([]byte, r.Length)
@@ -275,6 +289,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 		return out, e
 	}
 	if _, e = m.checkWriter(w); e != nil {
+		if p.ErrorCode(e) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, e
 	}
 	return p.RemoteFSReadResult{Data: b[:n], EOF: n < r.Length || r.Offset >= md.Size || int64(n) >= md.Size-r.Offset, Metadata: md.RemoteFSMetadata}, nil
@@ -288,6 +305,9 @@ func (m *Mutator) StatWriteHandle(ctx context.Context, r p.MountHandleRequest) (
 	w := m.writers[r.Handle]
 	md, e := m.checkWriter(w)
 	if e != nil {
+		if w != nil && p.ErrorCode(e) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return md, e
 	}
 	return winMountAttributes(w.file, md)

@@ -216,3 +216,14 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
   - **R16/G06：** 零 TTL 实验性 FUSE 经 305ms 悉尼 SSH 转发实测 `statCold` p50 `2238ms`、`2MiB` W=`0.087`/R=`0.031 MiB/s`，尚慢于同链路 SSH ControlMaster（`stat` p50 `621.65ms`、W=`0.317`/R=`0.535 MiB/s`），未超越 VS Code Remote SSH。
   - **外部阻塞：** B06（AWS 安全组无 TCP/UDP 3478 且 IAM 无修改权）、H04（WireGuard/CF 生产配置）、J04（宿主机开机服务注册需管理员显式授权）、I05（24/48h soak 与真实掉电）、B04（MacBook 公网 IPv6 可选非阻塞）、P07 C08 核心（并行会话独占）。
   - 完整 R01–R18 追踪表见 [原始需求核对表](../remote/requirements-audit-2026-12-03.md#3-原始需求追踪表)，98 项索引见 [实施子项索引](../remote/implementation-checklist.md)，详细数据面报告见 [Mac ↔ AWS Native Workspace E2E 第 9 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md#9-2026-12-06-完整六写者并发server-sigkill-恢复git原子保存压缩与多平台权威端验收)。
+
+## 2026-12-07 接续验收
+
+| 原始需求 | 本轮进展 | 验收仍需的证据 |
+|---|---|---|
+| R01、J03 | Chrome 与 CLI 实测全目录搜索、工作区位置绑定、同 ID 换根拒绝及旧 Server 兼容。[目标预检](../remote/2026-12-07-execution-targets.md) | 跨平台、各 Harness 的完整认证与真实推理。 |
+| R04、R05、R08 | WSL2 ext4 权威端与 AWS FUSE 完成双向文件操作、事件游标重放，以及 Connector 重启后原 FD 回读。[WSL2 真机记录](../remote/2026-12-07-wsl-workspace.md) | WSL2 命令、PTY 和 Agent 宿主。 |
+| R07、R17 | Pi 和 DSH 双向收发各一次，六组重复工具调用后只有四条消息且均已 ACK。DSH 重启后从原会话写出相同字节。Pi 手动压缩后恢复。绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后继续。[Harness 矩阵](../remote/2026-12-07-harness-matrix.md) | Pi 自动压缩保留旧推理、前缀变化时仍返回 400。其余 Harness 需逐项实测。 |
+| R16 | Mac 与 Ubuntu 上已取得官方 VS Code Remote-SSH 与 AIH Workspace RPC 相同文件的配对测量。AIH 新版大文件传入字节减少 24.99%，小文件另存中位耗时有所上升。[性能报告](../remote/2026-12-07-performance.md) | AWS FUSE、PTY、重连、QoS 等工作流的公平对照。 |
+| R17、R18 | 48 小时三机观察第 2 轮中断，第 3 轮恢复。原零失败门槛已失，计划在北京时间 12-08 和 12-09 的 00:39:52 核对全量磁盘回执。[运行中记录](../remote/2026-12-07-soak.md) | 两个检查点的实际结果。生产服务注册与断电验收另需指定目标机和维护窗口。 |
+| R18、J04 | 正式 SSH 主机目录四机均有在线 Server。两台 Ubuntu 已 enabled/active 且开启 linger，Mac 在 GUI 域，Windows 为交互登录任务。[四机只读复核](../remote/2026-12-07-autostart.md) | 同一候选在新开机后的真实恢复、无人登录的 Mac/Windows 常驻与所需角色部署。 |

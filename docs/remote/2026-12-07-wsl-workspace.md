@@ -54,3 +54,20 @@
 3. 在 AWS 自有空目录运行 `aih workspace native --server "$PROFILE" --workspace-id "$ID" --mount-only --mount "$MOUNT" --ack-experimental`。另开 `aih workspace watch --server "$PROFILE" --workspace-id "$ID" --require-source linux-inotify-mutation-v1`。两端分别读写原生路径和挂载路径，独立计算 SHA-256。
 
 本地原始记录在 `.test-artifacts/r01-r18-resume-wsl/`。构建清单、两次挂载尝试、各端文件哈希、原始 Watch 事件、游标重放和重连回执可分别核对。本轮覆盖 WSL2 作为权威端、AWS 作为 FUSE 客户端的实验性文件路径。WSL2 作为 Agent 宿主、远程命令与 PTY、各 Harness 原生 watcher、生产部署和长期稳定性仍需单独验收。
+
+## Windows Job Object 与 WSL2 原生命令、PTY
+
+使用 WebUI 已登记的 `Windows - MeaDeo`，在 Windows 11 Build 26300 的私有 NTFS 目录和 Debian 13 WSL2 的私有 ext4 目录各运行一套临时产品实例。WSL2 初始为 Stopped，通过普通 `wsl.exe -d Debian` 启动。两边均使用 `9aa538ae77bf1b25e121df789edb03ca086436d2` 的完整构建，Go 1.27.4。命令逐条核对并批准，下面三项分别使用正式管理 RPC 或 `aih workspace pty`。本节原始记录位于 `.test-artifacts/r01-r18-resume-wsl/command-pty/`。
+
+| 场景 | 实机结果 | 证据 |
+| --- | --- | --- |
+| Windows 长命令与输出续读 | `workspace.start_job` 的一次性审批放行向回环地址发送 ping 的命令。首次 watch 取得标记及输出，共 2767 字节。另一连接从该游标续读至 3796，没有丢失标记。`workspace.interrupt_job` 返回 `interrupted`，最终 watch 仍为 `interrupted` | `windows-approval-pending.json`、`windows-watch-before-reconnect.json`、`windows-watch-resumed.json`、`windows-final-watch.json` |
+| Windows 原生进程族与句柄 | 仅读打开本任务的命名 Job Object，内核报告 PowerShell PID 50496、conhost PID 35448、PING PID 5268，进程分别持有 554、100、84 个句柄。停止后按原 PID 和创建时间复核，三者均已退出。重新查询同一 Job 名得到 Windows 错误 2 | `windows-family-active.json`、`windows-family-ended.json`、`windows-processes-released.json` |
+| WSL2 独立 PTY 的输入与恢复 | `open-owned` 启动临时项目中的 Python 命令，回执 `isolated=true`。应用报告 `/workspace` 和 `isatty=True`。以先前 checkpoint 从新 CLI 连接恢复，输入序号 1 收到程序的 `E05-ACK normal-window-input`，输出游标从 31 前进至 81，窗口改为 104×32。两次观察到同一对 bwrap PID 1208、1209、Python PID 1210 和 sleep PID 1211。四者各有 3 个 PTY 描述符。`cancel-owned` 返回 `termination_confirmed`，原 PID 与启动 tick 全部消失，私有 `pty-scratch` 从 1 变为 0 | `guest-read-first-window.json`、`guest-input.json`、`guest-resize.json`、`guest-read-reconnected.json`、`guest-family-before-reconnect.json`、`guest-family-after-reconnect.json`、`guest-cancel.json`、`guest-processes-released.json`、`guest-physical.json` |
+| WSL2 非交互结构化命令 | 普通 WSL 启动器位于 `/init.scope`。提交 `pwd` 得到 HTTP 403，提示缺少委托的 cgroup v2 子树。将同一私有 Connector 放入独立 `systemd-run --user --collect --property=Delegate=yes` 瞬态单元后，原 Workspace 和 Connector ID 不变。再次提交相同命令触发独立审批。执行返回 HTTP 200，stdout 为 `/workspace` 加 LF，退出码 0 | `guest-structured-before-delegation.json`、`guest-delegated-user-unit.json`、`guest-structured-pending.json`、`guest-structured-go.json` |
+
+### Windows 到 WSL2 的 DrvFS 预检
+
+同一私有 NTFS 卷的两个目录经过 `wslpath` 和 `realpath` 得到一致的规范路径。原版 `workspace wsl inspect --distribution Debian --root <工作区> --state-dir <状态目录> --json` 仍退出 1，报告两个目录不在同一 DrvFS 挂载。原因是 GNU `stat -f -c %T` 在该发行版将 9p 显示为 `v9fs`。两个目录的实际内核文件系统标识均为 `1021997`，设备号均为 69，`findmnt` 均报告挂载 ID 131、类型 `9p`、挂载点 `/mnt/c` 和 `aname=drvfs`。
+
+修复按内核文件系统标识、挂载类型、DrvFS attach 名、挂载 ID 和设备号核对两个规范路径。候选 CLI 在同一对目录返回 `drvfsVerified=true`、`workspaceBindProbe=true`、`workspaceFilesystem=9p`。该 Debian 的 Windows 互操作处于开启状态，`executionBoundaryReady=false`。正式尝试 `workspace connect --native --isolated-pty --wsl-distribution Debian` 仍退出 1，明确报告该互操作设置阻止 RemoteExec。上面的 PTY 和 `pwd` 使用 Debian 内的原生 Connector。Windows→WSL ConPTY 桥在符合独立发行版条件的环境仍待执行。见 `windows-wsl-inspect.json`、`windows-drvfs-kernel.json`、`candidate-drvfs-inspect.json` 和 `candidate-drvfs-interop-denied.json`。

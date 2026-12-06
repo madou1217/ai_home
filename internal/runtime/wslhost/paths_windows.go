@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -14,9 +15,10 @@ for p in "$1" "$2"; do
   [ -d "$p" ] || exit 41
   resolved=$(/usr/bin/realpath -e -- "$p")
   [ "$resolved" = "$p" ] || exit 42
-  filesystem=$(/usr/bin/stat -f -c %T -- "$p")
+  magic=$(/usr/bin/stat -f -c %t -- "$p")
   device=$(/usr/bin/stat -c %d -- "$p")
-  printf '%s|%s|%s\n' "$resolved" "$filesystem" "$device"
+  mount=$(/usr/bin/findmnt --kernel --noheadings --raw --target "$p" --output ID,FSTYPE,FS-OPTIONS)
+  printf '%s|%s|%s|%s\n' "$resolved" "$magic" "$device" "$mount"
 done
 `
 
@@ -68,13 +70,32 @@ func VerifyDrvFSPaths(ctx context.Context, distribution, windowsRoot, windowsSta
 	if len(lines) != 2 {
 		return out, ErrInvalidOutput
 	}
-	type entry struct{ root, fs, dev string }
+	notSameDrvFS := errors.New("Windows workspace and private state are not on the same WSL DrvFS mount")
+	type entry struct {
+		root, dev string
+		mountID   uint64
+	}
 	parse := func(line string) (entry, error) {
 		parts := strings.Split(line, "|")
-		if len(parts) != 3 || !linuxAbsolute(parts[0]) || parts[1] == "" || parts[2] == "" {
+		if len(parts) != 4 || !linuxAbsolute(parts[0]) || parts[2] == "" {
 			return entry{}, ErrInvalidOutput
 		}
-		return entry{parts[0], parts[1], parts[2]}, nil
+		mount := strings.Fields(parts[3])
+		if len(mount) != 3 {
+			return entry{}, ErrInvalidOutput
+		}
+		mountID, err := strconv.ParseUint(mount[0], 10, 64)
+		if err != nil || mountID == 0 {
+			return entry{}, ErrInvalidOutput
+		}
+		// GNU stat calls 9p "v9fs". Verify the kernel magic, mount type and
+		// DrvFS attach name before comparing the two live mount IDs.
+		options := "," + mount[2] + ","
+		drvfs := strings.Contains(options, ",aname=drvfs;") || strings.Contains(options, ",aname=drvfs,")
+		if parts[1] != "1021997" || mount[1] != "9p" || !drvfs {
+			return entry{}, notSameDrvFS
+		}
+		return entry{root: parts[0], dev: parts[2], mountID: mountID}, nil
 	}
 	r, err := parse(lines[0])
 	if err != nil {
@@ -84,10 +105,10 @@ func VerifyDrvFSPaths(ctx context.Context, distribution, windowsRoot, windowsSta
 	if err != nil {
 		return out, err
 	}
-	if r.root != root || s.root != state || r.fs != "9p" || s.fs != "9p" || r.dev != s.dev {
-		return out, errors.New("Windows workspace and private state are not on the same WSL DrvFS mount")
+	if r.root != root || s.root != state || r.dev != s.dev || r.mountID != s.mountID {
+		return out, notSameDrvFS
 	}
-	out = WorkspacePaths{Root: root, State: state, Filesystem: r.fs, Device: r.dev}
+	out = WorkspacePaths{Root: root, State: state, Filesystem: "9p", Device: r.dev}
 	return out, nil
 }
 

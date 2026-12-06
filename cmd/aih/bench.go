@@ -88,6 +88,7 @@ type benchSeqResult struct {
 type benchConcurrentResult struct {
 	Writers            int     `json:"writers"`
 	BytesPerWriter     int64   `json:"bytesPerWriter"`
+	ExtraByteWriters   int     `json:"extraByteWriters,omitempty"`
 	TotalBytes         int64   `json:"totalBytes"`
 	ElapsedMs          float64 `json:"elapsedMs"`
 	AggregateMiBPerSec float64 `json:"aggregateMiBPerSec"`
@@ -426,12 +427,11 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 		return err
 	}
 	bytesPerWriter := seqSize / int64(*writers)
-	if bytesPerWriter < 256*1024 {
-		bytesPerWriter = 256 * 1024
-	}
+	extraByteWriters := int(seqSize % int64(*writers))
 	startGate := make(chan struct{})
 	var wg sync.WaitGroup
 	var verified atomic.Int32
+	var verifiedReadBytes atomic.Int64
 	errCh := make(chan error, *writers)
 	concStart := time.Now()
 	for w := 0; w < *writers; w++ {
@@ -455,6 +455,9 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 				return
 			}
 			rem := bytesPerWriter
+			if id < extraByteWriters {
+				rem++
+			}
 			var seq byte
 			for rem > 0 {
 				step := int64(len(block))
@@ -488,7 +491,8 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 				return
 			}
 			rHash := sha256.New()
-			if _, err := io.Copy(rHash, rf); err != nil {
+			readBytes, err := io.Copy(rHash, rf)
+			if err != nil {
 				_ = rf.Close()
 				errCh <- err
 				return
@@ -499,6 +503,7 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 				return
 			}
 			verified.Add(1)
+			verifiedReadBytes.Add(readBytes)
 		}(w)
 	}
 	close(startGate)
@@ -511,17 +516,17 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 			concErr = e
 		}
 	}
-	totalConcBytes := bytesPerWriter * int64(*writers)
 	verifiedFiles := int(verified.Load())
-	verifiedBytes := int64(verifiedFiles) * bytesPerWriter
-	concOK := concErr == nil && verifiedFiles == *writers
+	verifiedBytes := verifiedReadBytes.Load()
+	concOK := concErr == nil && verifiedFiles == *writers && verifiedBytes == seqSize
 	if !concOK {
 		report.OK = false
 	}
 	report.Concurrent = benchConcurrentResult{
 		Writers:            *writers,
 		BytesPerWriter:     bytesPerWriter,
-		TotalBytes:         totalConcBytes,
+		ExtraByteWriters:   extraByteWriters,
+		TotalBytes:         seqSize,
 		ElapsedMs:          round3(float64(concDur.Nanoseconds()) / 1e6),
 		AggregateMiBPerSec: round3((float64(verifiedBytes) / (1024 * 1024)) / math.Max(concDur.Seconds(), 1e-6)),
 		VerifiedFiles:      verifiedFiles,

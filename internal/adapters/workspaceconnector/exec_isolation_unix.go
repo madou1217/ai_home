@@ -3,7 +3,10 @@
 package workspaceconnector
 
 import (
+	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 )
@@ -25,4 +28,12 @@ func trustedSandboxBinary(path string) bool {
 			return true
 		}
 	}
+}
+
+func windowsSandboxLauncher() (string, error) {
+	return "", errors.New("Windows native isolation is unavailable on this platform")
+}
+
+func buildWindowsIsolatedCommand(context.Context, jobMeta, string, string, string, bool) (*exec.Cmd, error) {
+	return nil, errors.New("Windows native isolation is unavailable on this platform")
 }

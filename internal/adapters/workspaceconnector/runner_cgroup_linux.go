@@ -22,6 +22,9 @@ import (
 )
 
 const linuxCgroupRootEnv = "AIH_RUNNER_CGROUP_ROOT"
+const linuxCgroupPidsMaxEnv = "AIH_RUNNER_CGROUP_PIDS_MAX"
+const linuxCgroupMemoryMaxEnv = "AIH_RUNNER_CGROUP_MEMORY_MAX"
+const defaultLinuxCgroupPidsMax = 256
 const linuxCgroup2Magic = 0x63677270
 
 type linuxRunnerIdentity struct {
@@ -214,25 +217,15 @@ func preflightLinuxRunnerCgroup() (retErr error) {
 		}
 		retErr = errors.Join(retErr, os.Remove(path))
 	}()
-	if err = writeCgroupControl(filepath.Join(path, "cgroup.kill"), "1\n"); err != nil {
-		return errors.Join(errors.New("Linux cgroup.kill is not writable"), err)
-	}
-	f, err := os.OpenFile(filepath.Join(path, "cgroup.procs"), os.O_WRONLY, 0)
-	if err != nil {
-		return errors.Join(errors.New("Linux cgroup.procs is not writable"), err)
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
 	pinned, err := openLinuxOwnedCgroup(path, identity)
 	if err != nil {
 		return err
 	}
 	defer pinned.Close()
-	if err = writeCgroupControl(filepath.Join(path, "cgroup.kill"), "1\n"); err != nil {
+	if err = writePinnedCgroupControl(pinned, "cgroup.kill", "1\n"); err != nil {
 		return errors.Join(errors.New("Linux cgroup.kill is not writable"), err)
 	}
-	f, err = os.OpenFile(filepath.Join(path, "cgroup.procs"), os.O_WRONLY, 0)
+	f, err := linuxCgroupControlAt(pinned, "cgroup.procs", unix.O_WRONLY)
 	if err != nil {
 		return errors.Join(errors.New("Linux cgroup.procs is not writable"), err)
 	}
@@ -455,6 +448,40 @@ func linuxCgroupControlAt(dir *os.File, name string, flags int) (*os.File, error
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+func writePinnedCgroupControl(dir *os.File, name, value string) error {
+	f, err := linuxCgroupControlAt(dir, name, unix.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	n, werr := f.Write([]byte(value))
+	if werr == nil && n != len(value) {
+		werr = io.ErrShortWrite
+	}
+	return errors.Join(werr, f.Close())
+}
+
+// applyLinuxCgroupResourceLimits writes safe default resource caps into a
+// per-job cgroup. Controllers that are not delegated or enabled in the parent
+// cgroup.subtree_control are skipped best-effort so job admission never fails.
+func applyLinuxCgroupResourceLimits(dir *os.File) {
+	if dir == nil {
+		return
+	}
+	pidsMax := defaultLinuxCgroupPidsMax
+	if raw := strings.TrimSpace(os.Getenv(linuxCgroupPidsMaxEnv)); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			pidsMax = parsed
+		}
+	}
+	_ = writePinnedCgroupControl(dir, "pids.max", strconv.Itoa(pidsMax)+"\n")
+
+	if raw := strings.TrimSpace(os.Getenv(linuxCgroupMemoryMaxEnv)); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			_ = writePinnedCgroupControl(dir, "memory.max", strconv.FormatInt(parsed, 10)+"\n")
+		}
+	}
+}
+
 func linuxCgroupPopulatedAt(dir *os.File) (bool, error) {
 	f, err := linuxCgroupControlAt(dir, "cgroup.events", unix.O_RDONLY)
 	if err != nil {
@@ -630,6 +657,10 @@ func createLinuxJobCgroup(dir, jobID string) (linuxJobCgroup, error) {
 		if _, err = os.Stat(filepath.Join(path, file)); err != nil {
 			return removeUnlaunched(err)
 		}
+	}
+	if pinned, pinErr := openLinuxOwnedCgroup(path, record); pinErr == nil {
+		applyLinuxCgroupResourceLimits(pinned)
+		_ = pinned.Close()
 	}
 	return linuxJobCgroup{path: path, record: record}, nil
 }

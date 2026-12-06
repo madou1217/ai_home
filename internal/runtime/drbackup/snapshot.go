@@ -4,7 +4,6 @@ package drbackup
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -52,16 +51,6 @@ type VerifyResult struct {
 	Manifest     Manifest `json:"manifest"`
 	CheckedFiles int      `json:"checkedFiles"`
 	Errors       []string `json:"errors,omitempty"`
-}
-
-// RestoreResult reports the outcome of an atomic DR snapshot restore.
-type RestoreResult struct {
-	OK                  bool     `json:"ok"`
-	SnapshotDir         string   `json:"snapshotDir"`
-	TargetAIHome        string   `json:"targetAiHome"`
-	PreRestoreBackupDir string   `json:"preRestoreBackupDir"`
-	RestoredFiles       []string `json:"restoredFiles"`
-	Manifest            Manifest `json:"manifest"`
 }
 
 type targetSpec struct {
@@ -239,6 +228,7 @@ func VerifySnapshot(snapshotDir string) (VerifyResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	seen := make(map[string]bool, len(snapshotTargets))
 	for _, entry := range manifest.Files {
 		if !isSafeRelativePath(entry.LogicalPath) || !isSafeRelativePath(entry.SnapshotPath) {
 			result.Errors = append(result.Errors, fmt.Sprintf("unsafe path in manifest: logical=%q snapshot=%q", entry.LogicalPath, entry.SnapshotPath))
@@ -248,6 +238,11 @@ func VerifySnapshot(snapshotDir string) (VerifyResult, error) {
 			result.Errors = append(result.Errors, fmt.Sprintf("disallowed logical path in manifest: %q (kind=%q)", entry.LogicalPath, entry.Kind))
 			continue
 		}
+		if seen[entry.LogicalPath] {
+			result.Errors = append(result.Errors, fmt.Sprintf("duplicate snapshot artifact: %s", entry.LogicalPath))
+			continue
+		}
+		seen[entry.LogicalPath] = true
 		filePath := filepath.Join(dirAbs, filepath.FromSlash(entry.SnapshotPath))
 		if err := ensureNoSymlinkPathWithin(dirAbs, filePath); err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("unsafe snapshot file path %s: %v", entry.SnapshotPath, err))
@@ -277,7 +272,7 @@ func VerifySnapshot(snapshotDir string) (VerifyResult, error) {
 		}
 		switch entry.Kind {
 		case "sqlite":
-			check, checkErr := QuickCheckSQLite(ctx, filePath)
+			_, check, checkErr := inspectSQLiteReadOnly(ctx, filePath, true)
 			if checkErr != nil || !strings.EqualFold(check, "ok") {
 				result.Errors = append(result.Errors, fmt.Sprintf("sqlite integrity check failed for %s: %q (%v)", entry.LogicalPath, check, checkErr))
 				continue
@@ -300,140 +295,6 @@ func VerifySnapshot(snapshotDir string) (VerifyResult, error) {
 	return result, nil
 }
 
-// RestoreSnapshot verifies every SHA-256 in snapshotDir before touching
-// targetAIHome, saves pre-restore copies of existing files, and restores
-// each artifact atomically via sibling temp files + rename.
-func RestoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string) (RestoreResult, error) {
-	verified, err := VerifySnapshot(snapshotDir)
-	if err != nil {
-		return RestoreResult{}, err
-	}
-	targetTrim := strings.TrimSpace(targetAIHome)
-	if targetTrim == "" {
-		return RestoreResult{}, errors.New("target AIH home directory is required")
-	}
-	targetAbs, err := filepath.Abs(targetTrim)
-	if err != nil {
-		return RestoreResult{}, err
-	}
-	targetAbs = filepath.Clean(targetAbs)
-	if err := os.MkdirAll(targetAbs, 0o700); err != nil {
-		return RestoreResult{}, fmt.Errorf("create target AIH home: %w", err)
-	}
-
-	var nonce [4]byte
-	_, _ = rand.Read(nonce[:])
-	preBackup := filepath.Join(targetAbs, fmt.Sprintf(".pre-restore-%s-%s", time.Now().UTC().Format("20060102T150405Z"), hex.EncodeToString(nonce[:])))
-	if err := os.MkdirAll(preBackup, 0o700); err != nil {
-		return RestoreResult{}, fmt.Errorf("create pre-restore backup directory: %w", err)
-	}
-
-	// Step 1: Back up any existing files (including SQLite WAL/SHM/journal sidecars).
-	type savedEntry struct {
-		targetPath string
-		backupPath string
-		existed    bool
-	}
-	saved := make([]savedEntry, 0, len(verified.Manifest.Files)*2)
-	backupOne := func(logicalRel string) error {
-		dst := filepath.Join(targetAbs, filepath.FromSlash(logicalRel))
-		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
-			return fmt.Errorf("unsafe restore target path %s: %w", logicalRel, err)
-		}
-		info, statErr := os.Lstat(dst)
-		if errors.Is(statErr, os.ErrNotExist) {
-			saved = append(saved, savedEntry{targetPath: dst, existed: false})
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("refusing to overwrite non-regular target file: %s", dst)
-		}
-		bak := filepath.Join(preBackup, filepath.FromSlash(logicalRel))
-		if err := os.MkdirAll(filepath.Dir(bak), 0o700); err != nil {
-			return err
-		}
-		if err := copyFileSynced(dst, bak, 0o600); err != nil {
-			return fmt.Errorf("backup pre-restore file %s: %w", logicalRel, err)
-		}
-		saved = append(saved, savedEntry{targetPath: dst, backupPath: bak, existed: true})
-		return nil
-	}
-	for _, entry := range verified.Manifest.Files {
-		if err := ctx.Err(); err != nil {
-			return RestoreResult{}, err
-		}
-		if err := backupOne(entry.LogicalPath); err != nil {
-			return RestoreResult{}, err
-		}
-		if entry.Kind == "sqlite" {
-			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-				_ = backupOne(entry.LogicalPath + suffix)
-			}
-		}
-	}
-
-	// Step 2: Stage every file beside its destination and rename atomically.
-	rollback := func() {
-		for _, item := range saved {
-			if item.existed {
-				_ = copyFileAtomic(item.backupPath, item.targetPath, 0o600)
-			} else {
-				_ = os.Remove(item.targetPath)
-			}
-		}
-	}
-
-	restored := make([]string, 0, len(verified.Manifest.Files))
-	for _, entry := range verified.Manifest.Files {
-		if err := ctx.Err(); err != nil {
-			rollback()
-			return RestoreResult{}, err
-		}
-		src := filepath.Join(verified.SnapshotDir, filepath.FromSlash(entry.SnapshotPath))
-		dst := filepath.Join(targetAbs, filepath.FromSlash(entry.LogicalPath))
-		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
-			rollback()
-			return RestoreResult{}, fmt.Errorf("unsafe restore target path %s: %w", entry.LogicalPath, err)
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			rollback()
-			return RestoreResult{}, err
-		}
-		if err := ensureNoSymlinkPathWithin(targetAbs, dst); err != nil {
-			rollback()
-			return RestoreResult{}, fmt.Errorf("unsafe restore target path after mkdir %s: %w", entry.LogicalPath, err)
-		}
-		if err := copyFileAtomic(src, dst, 0o600); err != nil {
-			rollback()
-			return RestoreResult{}, fmt.Errorf("restore %s: %w", entry.LogicalPath, err)
-		}
-		if entry.Kind == "sqlite" {
-			// Clear stale WAL/SHM/journal sidecars from the previous database instance.
-			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
-				_ = os.Remove(dst + suffix)
-			}
-		}
-		size, digest, hashErr := fileSizeAndSHA256(dst)
-		if hashErr != nil || size != entry.Size || !strings.EqualFold(digest, entry.SHA256) {
-			rollback()
-			return RestoreResult{}, fmt.Errorf("post-restore verification failed for %s", entry.LogicalPath)
-		}
-		restored = append(restored, entry.LogicalPath)
-	}
-
-	return RestoreResult{
-		OK:                  true,
-		SnapshotDir:         verified.SnapshotDir,
-		TargetAIHome:        targetAbs,
-		PreRestoreBackupDir: preBackup,
-		RestoredFiles:       restored,
-		Manifest:            verified.Manifest,
-	}, nil
-}
-
 func resolveExistingDir(path string) (string, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -454,9 +315,8 @@ func resolveExistingDir(path string) (string, error) {
 }
 
 func isAllowedSnapshotLogicalPath(logicalRel, kind string) bool {
-	cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(logicalRel)))
 	for _, spec := range snapshotTargets {
-		if cleaned == spec.logicalPath && (kind == "" || kind == spec.kind) {
+		if logicalRel == spec.logicalPath && kind == spec.kind {
 			return true
 		}
 	}
@@ -545,31 +405,4 @@ func copyFileSynced(src, dst string, mode os.FileMode) error {
 	sErr := out.Sync()
 	clErr := out.Close()
 	return errors.Join(cErr, sErr, clErr)
-}
-
-func copyFileAtomic(src, dst string, mode os.FileMode) error {
-	dir := filepath.Dir(dst)
-	tmp, err := os.CreateTemp(dir, ".aih-dr-restore-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	_, copyErr := io.Copy(tmp, in)
-	_ = in.Close()
-	syncErr := tmp.Sync()
-	closeErr := tmp.Close()
-	if err := errors.Join(copyErr, syncErr, closeErr); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, dst)
 }

@@ -121,7 +121,12 @@ func Acquire(home string) (*Lease, error) {
 		file.Close()
 		return nil, ErrBusy
 	}
-	return &Lease{file: file, root: root, path: p}, nil
+	lease := &Lease{file: file, root: root, path: p}
+	if err := lease.checkLocked(); err != nil {
+		_ = lease.Close()
+		return nil, err
+	}
+	return lease, nil
 }
 func (l *Lease) Close() error {
 	if l == nil {

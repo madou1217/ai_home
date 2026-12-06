@@ -318,7 +318,7 @@ func writeBackupUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih backup recover <id> [--dry-run] [--confirm-stopped ...]")
 	_, _ = fmt.Fprintln(output, "  aih backup snapshot --out <dir> [--json]")
 	_, _ = fmt.Fprintln(output, "  aih backup verify-snapshot --dir <dir> [--json]")
-	_, _ = fmt.Fprintln(output, "  aih backup restore-snapshot --dir <dir> [--target <aiHome>] [--json]")
+	_, _ = fmt.Fprintln(output, "  "+restoreSnapshotUsage)
 }
 
 func backupSelectTarget(config remotebackup.BackupConfig, selector string) (remotebackup.BackupTarget, bool) {
@@ -612,33 +612,5 @@ func backupVerifySnapshot(arguments []string, runtime commandRuntime) error {
 	}
 	_, _ = fmt.Fprintf(runtime.stdout, "[aih] DR 快照校验通过：%s（已校验 %d 个文件，创建时间 %s）\n",
 		res.SnapshotDir, res.CheckedFiles, res.Manifest.CreatedAt.Format("2006-01-02T15:04:05Z"))
-	return nil
-}
-
-func backupRestoreSnapshot(ctx context.Context, home string, arguments []string, runtime commandRuntime) error {
-	positionals, flags, err := parseBackupTokens(arguments)
-	if err != nil {
-		return err
-	}
-	dir := strings.TrimSpace(flags["dir"])
-	if dir == "" && len(positionals) > 0 {
-		dir = strings.TrimSpace(positionals[0])
-	}
-	if dir == "" {
-		return fmt.Errorf("用法：aih backup restore-snapshot --dir <dir> [--target <aiHome>] [--json]")
-	}
-	target := strings.TrimSpace(flags["target"])
-	if target == "" {
-		target = home
-	}
-	res, err := drbackup.RestoreSnapshot(ctx, dir, target)
-	if err != nil {
-		return err
-	}
-	if flags["json"] == "true" {
-		return writeJSONDocument(runtime.stdout, res)
-	}
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] DR 快照已恢复至 %s（共 %d 个文件，恢复前备份保留于 %s）\n",
-		res.TargetAIHome, len(res.RestoredFiles), res.PreRestoreBackupDir)
 	return nil
 }

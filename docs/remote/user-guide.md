@@ -172,6 +172,9 @@ aih bench net --target <peer-ip>:21999 --proto both --duration 10s --json
 # 使用 SQLite VACUUM INTO + SHA-256 manifest 生成一致性灾备快照
 aih backup snapshot --out /path/to/snapshot-dir --json
 aih backup verify-snapshot --dir /path/to/snapshot-dir --json
+aih backup restore-snapshot --dir /path/to/snapshot-dir --target-home <aih-home> --dry-run --json
+
+# 停止使用目标目录的 Server 和其他写入进程后，执行恢复
 aih backup restore-snapshot --dir /path/to/snapshot-dir --target-home <aih-home> --json
 
 # 保留升级回滚点并在升级后回滚（--restore-data 回滚前会自动对旧库执行 PRAGMA quick_check）
@@ -179,6 +182,8 @@ aih install --keep-backup
 aih install rollback --list
 aih install rollback --id <tx-id> [--restore-data]
 ```
+
+`--target` 与 `--target-home` 指定同一个目标目录。预演会校验快照并列出 `plannedFiles`，目标目录可以尚未创建。执行恢复会持有目标目录的写入锁，输出 `restoredFiles` 和保留原文件的 `preRestoreBackupDir`。若提示 `backup_core_writer_busy`，先确认使用该目录的 Server 已经停止，再执行恢复。多文件替换过程中若主机意外掉电，请先保留恢复前备份，在离线状态重新校验并执行恢复。
 
 ## 6. 常见问题
 

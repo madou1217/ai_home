@@ -5,12 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	_ "modernc.org/sqlite"
 )
+
+// dbPath is a filesystem name. Encode it separately from SQLite's URI parameters.
+func sqliteReadOnlyURI(dbPath, options string) string {
+	path := url.URL{Path: filepath.ToSlash(dbPath)}
+	return "file:" + path.EscapedPath() + "?mode=ro&" + options
+}
 
 // copySQLiteConsistent produces a self-contained, crash-consistent snapshot of
 // a live SQLite database using SQLite's online VACUUM INTO command, then
@@ -21,7 +28,7 @@ func copySQLiteConsistent(ctx context.Context, srcPath, dstPath string) (int64, 
 	}
 	_ = os.Remove(dstPath)
 
-	dsn := "file:" + filepath.ToSlash(srcPath) + "?mode=ro&_busy_timeout=5000"
+	dsn := sqliteReadOnlyURI(srcPath, "_busy_timeout=5000")
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return 0, "", fmt.Errorf("open sqlite source %s: %w", srcPath, err)
@@ -34,7 +41,7 @@ func copySQLiteConsistent(ctx context.Context, srcPath, dstPath string) (int64, 
 	if err := os.Chmod(dstPath, 0o600); err != nil {
 		return 0, "", err
 	}
-	schemaVer, check, err := inspectSQLiteReadOnly(ctx, dstPath)
+	schemaVer, check, err := inspectSQLiteReadOnly(ctx, dstPath, true)
 	if err != nil {
 		return 0, "", err
 	}
@@ -44,8 +51,12 @@ func copySQLiteConsistent(ctx context.Context, srcPath, dstPath string) (int64, 
 	return schemaVer, check, nil
 }
 
-func inspectSQLiteReadOnly(ctx context.Context, dbPath string) (int64, string, error) {
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_busy_timeout=3000"
+func inspectSQLiteReadOnly(ctx context.Context, dbPath string, snapshot bool) (int64, string, error) {
+	dsn := sqliteReadOnlyURI(dbPath, "_busy_timeout=3000")
+	if snapshot {
+		// VACUUM INTO produces one standalone database. Verify only its manifest bytes.
+		dsn += "&immutable=1"
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return 0, "", fmt.Errorf("open sqlite %s: %w", dbPath, err)
@@ -74,7 +85,7 @@ func QuickCheckSQLite(ctx context.Context, dbPath string) (string, error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return "", errors.New("sqlite path required")
 	}
-	_, check, err := inspectSQLiteReadOnly(ctx, dbPath)
+	_, check, err := inspectSQLiteReadOnly(ctx, dbPath, false)
 	return check, err
 }
 
@@ -83,7 +94,7 @@ func ProbeSQLiteSchema(ctx context.Context, dbPath string) (int64, error) {
 	if strings.TrimSpace(dbPath) == "" {
 		return 0, errors.New("sqlite path required")
 	}
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_busy_timeout=2000"
+	dsn := sqliteReadOnlyURI(dbPath, "_busy_timeout=2000")
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return 0, fmt.Errorf("open sqlite %s: %w", dbPath, err)

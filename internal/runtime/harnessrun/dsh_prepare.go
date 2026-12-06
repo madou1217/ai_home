@@ -7,11 +7,7 @@ import (
 	"strings"
 )
 
-// prepareDshHarness 复刻 prepareDshHarness。
-//
-// Node 的 `aih harness dsh` 路径没有传 binaryPath（只有 `aih dsh` 路径解析 PATH），
-// 因此 Node 在这里会以 dsh_entry_not_found 失败。Go 作为严格超集：binPath 为空时
-// 用描述符里的 binaryName（dsh）从 PATH 解析入口；解析不到仍然报同一个错误。
+// prepareDshHarness builds the web profile around the DSH entry selected by Toolkit.
 func prepareDshHarness(input prepareInput) (preparedLaunch, error) {
 	models, model, err := resolveHarnessModels(input)
 	if err != nil {

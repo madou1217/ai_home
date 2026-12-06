@@ -42,7 +42,10 @@ func (h *writeHandle) reopen(ctx context.Context) syscall.Errno {
 }
 
 func (h *writeHandle) reopenLocked(ctx context.Context) syscall.Errno {
-	if h.v.writeBlocked || h.appendRecoveryBlocked {
+	if h.appendRecoveryBlocked {
+		return syscall.EIO
+	}
+	if h.v.writeBlocked && !h.v.tryRecoverWriteGateLocked(ctx) {
 		return syscall.EIO
 	}
 	if e := h.v.checkRoot(ctx); e != 0 {

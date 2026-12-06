@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"unsafe"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -33,18 +34,10 @@ func (m *Mutator) retainedNames() ([]string, error) {
 	sort.Strings(names)
 	return names, nil
 }
-func (m *Mutator) openRetained(id string, mutate bool) (*os.File, p.MountMetadata, error) {
+func (m *Mutator) openRetainedAccess(id string, access, options uint32) (*os.File, p.MountMetadata, error) {
 	var md p.MountMetadata
 	if !validUUID(id) || !m.quarantineValid() {
 		return nil, md, fs.ErrInvalid
-	}
-	access := uint32(windows.FILE_GENERIC_READ)
-	if mutate {
-		access |= windows.DELETE | windows.FILE_GENERIC_WRITE
-	}
-	options := uint32(0)
-	if mutate {
-		options = windows.FILE_WRITE_THROUGH
 	}
 	f, err := winOpenAt(m.quarantine.file, id, access, windows.FILE_SHARE_READ, windows.FILE_OPEN, options)
 	if err != nil {
@@ -56,6 +49,105 @@ func (m *Mutator) openRetained(id string, mutate bool) (*os.File, p.MountMetadat
 		return nil, md, fs.ErrPermission
 	}
 	return f, md, nil
+}
+func (m *Mutator) openRetained(id string, mutate bool) (*os.File, p.MountMetadata, error) {
+	access := uint32(windows.FILE_GENERIC_READ)
+	options := uint32(0)
+	if mutate {
+		access |= windows.DELETE | windows.FILE_GENERIC_WRITE
+		options = windows.FILE_WRITE_THROUGH
+	}
+	return m.openRetainedAccess(id, access, options)
+}
+
+func winClearReadonlyForDelete(f *os.File) error {
+	basic, err := winBasicInfo(f)
+	if err != nil {
+		return err
+	}
+	if basic.Attributes&windows.FILE_ATTRIBUTE_READONLY == 0 {
+		return nil
+	}
+	next, err := readonlyAttributes(basic.Attributes, false)
+	if err != nil {
+		return err
+	}
+	update := winBasic{Attributes: next}
+	return windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileBasicInfo, (*byte)(unsafe.Pointer(&update)), uint32(unsafe.Sizeof(update)))
+}
+
+// winDeleteHandle marks an already-pinned NTFS handle for deletion using
+// FileDispositionInformationEx (DELETE | POSIX_SEMANTICS), allowing safe
+// cleanup of readonly retained objects without pathname unlink or recursion.
+func winDeleteHandle(f *os.File, regularFile bool) error {
+	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
+	err := windows.NtSetInformationFile(
+		windows.Handle(f.Fd()),
+		&windows.IO_STATUS_BLOCK{},
+		(*byte)(unsafe.Pointer(&flags)),
+		uint32(unsafe.Sizeof(flags)),
+		windows.FileDispositionInformationEx,
+	)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, windows.STATUS_INVALID_PARAMETER) || errors.Is(err, windows.STATUS_NOT_SUPPORTED) ||
+		errors.Is(err, windows.STATUS_INVALID_INFO_CLASS) || errors.Is(err, windows.STATUS_CANNOT_DELETE) {
+		if regularFile {
+			_ = winClearReadonlyForDelete(f)
+		}
+		flags = windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS
+		err2 := windows.NtSetInformationFile(
+			windows.Handle(f.Fd()),
+			&windows.IO_STATUS_BLOCK{},
+			(*byte)(unsafe.Pointer(&flags)),
+			uint32(unsafe.Sizeof(flags)),
+			windows.FileDispositionInformationEx,
+		)
+		if err2 == nil {
+			return nil
+		}
+		if errors.Is(err2, windows.STATUS_INVALID_INFO_CLASS) || errors.Is(err2, windows.STATUS_NOT_SUPPORTED) {
+			flag := byte(1)
+			return windows.NtSetInformationFile(windows.Handle(f.Fd()), &windows.IO_STATUS_BLOCK{}, &flag, 1, windows.FileDispositionInformation)
+		}
+		return err2
+	}
+	return err
+}
+
+func (m *Mutator) purgeCommittedWinQuarantineEntry(ctx context.Context, entryID string) bool {
+	expected, ok := m.retainedCommittedExpected(ctx, entryID)
+	if !ok || m.identityUsedByActiveWriter(expected.Identity) {
+		return false
+	}
+	f, md, err := m.openRetainedAccess(entryID, windows.FILE_GENERIC_READ|windows.DELETE|windows.FILE_WRITE_ATTRIBUTES, windows.FILE_WRITE_THROUGH)
+	if err != nil {
+		return false
+	}
+	if !retainedMatchesExpected(md, expected) || m.identityUsedByActiveWriter(md.Identity) {
+		_ = f.Close()
+		return false
+	}
+	if md.Kind == "directory" {
+		names, readErr := f.Readdirnames(1)
+		if len(names) != 0 || (readErr != nil && !errors.Is(readErr, io.EOF)) {
+			_ = f.Close()
+			return false
+		}
+	}
+	if !m.retainedCurrent(f, md) {
+		_ = f.Close()
+		return false
+	}
+	if err = winDeleteHandle(f, md.Kind == "file"); err != nil {
+		_ = f.Close()
+		return false
+	}
+	if err = f.Close(); err != nil {
+		return false
+	}
+	return true
 }
 func (m *Mutator) retainedCurrent(f *os.File, md p.MountMetadata) bool {
 	actual, n, err := winMeta(f)
@@ -97,7 +189,21 @@ func (m *Mutator) retainedDestination(name string) (string, error) {
 func (m *Mutator) applyRetained(ctx context.Context, plan RetainedPlan) (journal.State, string) {
 	reject := func(code string) (journal.State, string) { return journal.Rejected, code }
 	unknown := func() (journal.State, string) { return journal.Ambiguous, p.CodeMutationUnresolved }
-	f, md, err := m.openRetained(plan.ID, true)
+	var f *os.File
+	var md p.MountMetadata
+	var err error
+	writableHandle := false
+	if plan.Destination == "" {
+		// Purge must succeed even on readonly retained objects without
+		// requesting FILE_WRITE_DATA.
+		f, md, err = m.openRetainedAccess(plan.ID, windows.FILE_GENERIC_READ|windows.DELETE|windows.FILE_WRITE_ATTRIBUTES, windows.FILE_WRITE_THROUGH)
+	} else {
+		f, md, err = m.openRetained(plan.ID, true)
+		writableHandle = err == nil
+		if errors.Is(err, fs.ErrPermission) {
+			f, md, err = m.openRetainedAccess(plan.ID, windows.FILE_GENERIC_READ|windows.DELETE, windows.FILE_WRITE_THROUGH)
+		}
+	}
 	if err != nil {
 		return reject(rejectionCode(err))
 	}
@@ -132,7 +238,11 @@ func (m *Mutator) applyRetained(ctx context.Context, plan RetainedPlan) (journal
 		} else if err != nil {
 			return unknown()
 		}
-		if err = errors.Join(f.Sync(), f.Close(), flushWinDir(c.parent), flushWinDir(m.quarantine.file)); err != nil {
+		var syncErr error
+		if writableHandle {
+			syncErr = f.Sync()
+		}
+		if err = errors.Join(syncErr, f.Close(), flushWinDir(c.parent), flushWinDir(m.quarantine.file)); err != nil {
 			return unknown()
 		}
 		got, err := winLookupAt(c.parent, path.Base(plan.Destination))
@@ -143,11 +253,10 @@ func (m *Mutator) applyRetained(ctx context.Context, plan RetainedPlan) (journal
 		if !m.retainedCurrent(f, md) || ctx.Err() != nil {
 			return reject(p.CodeVersionConflict)
 		}
-		// Mark the exact NTFS handle for deletion. No pathname unlink and
-		// no recursive removal; an unexpected nonempty directory fails.
-		flag := byte(1)
-		err = windows.NtSetInformationFile(windows.Handle(f.Fd()), &windows.IO_STATUS_BLOCK{}, &flag, 1, windows.FileDispositionInformation)
-		if err != nil {
+		// Mark the exact NTFS handle for deletion using FileDispositionInfoEx
+		// (DELETE | POSIX_SEMANTICS). No pathname unlink and no recursive
+		// removal; an unexpected nonempty directory fails.
+		if err = winDeleteHandle(f, md.Kind == "file"); err != nil {
 			return unknown()
 		}
 		if err = errors.Join(f.Close(), flushWinDir(m.quarantine.file)); err != nil {

@@ -191,6 +191,8 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 		}
 		kind := "other"
 		switch {
+		case v.Type()&os.ModeSymlink != 0 || v.Type()&os.ModeIrregular != 0:
+			kind = "other"
 		case v.IsDir():
 			kind = "directory"
 		case v.Type().IsRegular():
@@ -212,8 +214,23 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 	end := min(req.Offset+p.RemoteFSPageSize, len(all))
 	if req.IncludeMetadata {
 		for i := req.Offset; i < end; i++ {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			if all[i].Kind == "other" {
+				// Reparse points, symlinks, and non-regular entries are
+				// outside the Windows native authority boundary; keep the
+				// directory listing usable while direct lookup/open/readlink
+				// remain strictly fail-closed.
+				continue
+			}
 			md, e := a.lookup(p.MountPathRequest{Path: path.Join(req.Path, all[i].Name), ParentIdentity: initial.Identity})
 			if e != nil {
+				if p.ErrorCode(e) == p.CodePathOutsideWorkspace {
+					all[i].Kind = "other"
+					all[i].Metadata = nil
+					continue
+				}
 				return out, e
 			}
 			if md.Kind != all[i].Kind {

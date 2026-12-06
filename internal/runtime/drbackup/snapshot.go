@@ -78,6 +78,10 @@ func CreateSnapshot(ctx context.Context, aiHome, outputDir string) (Manifest, er
 	if outTrim == "" {
 		return Manifest{}, errors.New("snapshot output directory is required")
 	}
+	generation, err := RestoreGeneration(homeAbs)
+	if err != nil {
+		return Manifest{}, err
+	}
 	outAbs, err := filepath.Abs(outTrim)
 	if err != nil {
 		return Manifest{}, err
@@ -193,6 +197,9 @@ func CreateSnapshot(ctx context.Context, aiHome, outputDir string) (Manifest, er
 		return Manifest{}, err
 	}
 
+	if err := CheckRestoreGeneration(homeAbs, generation); err != nil {
+		return Manifest{}, err
+	}
 	if err := os.Rename(staging, outAbs); err != nil {
 		return Manifest{}, fmt.Errorf("commit snapshot directory: %w", err)
 	}

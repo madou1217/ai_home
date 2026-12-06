@@ -16,6 +16,7 @@ import (
 type RestoreResult struct {
 	OK                  bool     `json:"ok"`
 	DryRun              bool     `json:"dryRun,omitempty"`
+	InterruptedRestore  bool     `json:"interruptedRestore,omitempty"`
 	SnapshotDir         string   `json:"snapshotDir"`
 	TargetAIHome        string   `json:"targetAiHome"`
 	PreRestoreBackupDir string   `json:"preRestoreBackupDir,omitempty"`
@@ -85,7 +86,7 @@ func restoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string, dryR
 		return RestoreResult{}, err
 	}
 	if !dryRun {
-		lease, err := accountwriterlease.Acquire(root)
+		lease, err := accountwriterlease.AcquireForSnapshotRestore(root)
 		if err != nil {
 			return RestoreResult{}, fmt.Errorf("acquire target writer lease: %w", err)
 		}
@@ -107,16 +108,27 @@ func restoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string, dryR
 			return RestoreResult{}, fmt.Errorf("refusing to overwrite non-regular target file: %s", file.dst)
 		}
 	}
+	pending, err := readRestoreMarker(root, verified.Manifest)
+	if err != nil {
+		return res, err
+	}
+	if pending != nil {
+		res.InterruptedRestore = true
+		res.PreRestoreBackupDir = filepath.Join(root, pending.Backup)
+	}
 	if dryRun {
 		res.OK, res.DryRun, res.PlannedFiles = true, true, planned
 		return res, nil
 	}
 
-	backup, err := os.MkdirTemp(root, ".pre-restore-*")
-	if err != nil {
-		return RestoreResult{}, err
+	backup := res.PreRestoreBackupDir
+	if pending == nil {
+		backup, err = os.MkdirTemp(root, ".pre-restore-*")
+		if err != nil {
+			return res, err
+		}
+		res.PreRestoreBackupDir = backup
 	}
-	res.PreRestoreBackupDir = backup
 	defer func() {
 		for _, file := range files {
 			if file.staged != "" {
@@ -124,12 +136,20 @@ func restoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string, dryR
 			}
 		}
 	}()
-	if err := prepareRestore(ctx, root, backup, files); err != nil {
+	if err := prepareRestore(ctx, root, backup, files, pending != nil); err != nil {
+		if pending != nil {
+			return res, err
+		}
 		if cleanupErr := os.RemoveAll(backup); cleanupErr != nil {
 			return res, errors.Join(err, fmt.Errorf("remove incomplete backup %s: %w", backup, cleanupErr))
 		}
 		res.PreRestoreBackupDir = ""
 		return res, err
+	}
+	if pending == nil {
+		if err := publishRestoreMarker(root, verified.Manifest, backup); err != nil {
+			return res, err
+		}
 	}
 
 	var changed []restoreFile
@@ -155,8 +175,18 @@ func restoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string, dryR
 			}
 		}
 		if err != nil {
-			return res, errors.Join(fmt.Errorf("restore %s: %w", file.logical, err), rollbackRestore(changed, backup))
+			failure := fmt.Errorf("restore %s: %w", file.logical, err)
+			if pending != nil {
+				return res, errors.Join(failure, accountwriterlease.ErrSnapshotRestorePending)
+			}
+			if rollbackErr := rollbackRestore(changed, backup); rollbackErr != nil {
+				return res, errors.Join(failure, rollbackErr, accountwriterlease.ErrSnapshotRestorePending)
+			}
+			return res, errors.Join(failure, finishRestore(root))
 		}
+	}
+	if err := finishRestore(root); err != nil {
+		return res, err
 	}
 	res.OK, res.RestoredFiles = true, planned
 	return res, nil
@@ -230,12 +260,12 @@ func (file *restoreFile) checkPrior(root string) error {
 	return nil
 }
 
-func prepareRestore(ctx context.Context, root, backup string, files []restoreFile) error {
+func prepareRestore(ctx context.Context, root, backup string, files []restoreFile, resuming bool) error {
 	for i := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := files[i].prepare(root, backup); err != nil {
+		if err := files[i].prepare(root, backup, resuming); err != nil {
 			return fmt.Errorf("prepare %s: %w", files[i].logical, err)
 		}
 	}
@@ -243,8 +273,8 @@ func prepareRestore(ctx context.Context, root, backup string, files []restoreFil
 }
 
 // Prepare all backups and verified sibling replacements before changing the first destination.
-func (file *restoreFile) prepare(root, backup string) error {
-	if file.prior != nil {
+func (file *restoreFile) prepare(root, backup string, resuming bool) error {
+	if file.prior != nil && !resuming {
 		path := filepath.Join(backup, filepath.FromSlash(file.logical))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return err
@@ -266,19 +296,33 @@ func (file *restoreFile) prepare(root, backup string) error {
 	if err := ensureNoSymlinkPathWithin(root, file.dst); err != nil {
 		return err
 	}
-	var err error
-	file.staged, err = stageRestoreFile(file.source, dir, 0o600)
+	// Each destination has one reserved staging name for the whole restore.
+	// On retry publish fresh verified bytes without following the old staging file.
+	stage := filepath.Join(dir, ".aih-dr-restore-"+strings.TrimPrefix(filepath.Base(backup), ".pre-restore-")+"-"+filepath.Base(file.dst))
+	if info, err := os.Lstat(stage); err == nil {
+		if !resuming || !info.Mode().IsRegular() {
+			return fmt.Errorf("unexpected restore staging file: %s", stage)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	temp, err := stageRestoreFile(file.source, dir, 0o600)
 	if err != nil {
 		return err
 	}
-	size, hash, err := fileSizeAndSHA256(file.staged)
+	defer os.Remove(temp)
+	size, hash, err := fileSizeAndSHA256(temp)
 	if err != nil {
 		return err
 	}
 	if size != file.entry.Size || !strings.EqualFold(hash, file.entry.SHA256) {
 		return fmt.Errorf("staged snapshot digest mismatch for %s", file.logical)
 	}
-	return nil
+	if err := os.Rename(temp, stage); err != nil {
+		return err
+	}
+	file.staged = stage
+	return syncRestoreDir(dir)
 }
 
 func stageRestoreFile(src, dir string, mode os.FileMode) (string, error) {

@@ -89,7 +89,35 @@ func (g *Guard) Close() error {
 	return nil
 }
 
+// SnapshotRestoreMarker records a multi-file restore that may have been interrupted.
+func SnapshotRestoreMarker(home string) string {
+	return filepath.Join(home, "run", "snapshot-restore-pending.json")
+}
+
+var ErrSnapshotRestorePending = errors.New("backup_snapshot_restore_pending")
+
+func CheckSnapshotRestoreReady(home string) error {
+	_, err := os.Lstat(SnapshotRestoreMarker(home))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err == nil {
+		return ErrSnapshotRestorePending
+	}
+	return err
+}
+
 func Acquire(home string) (*Lease, error) {
+	return acquire(home, false)
+}
+
+// AcquireForSnapshotRestore takes the ordinary OS lock while allowing the
+// recovery command to validate and finish a pending snapshot.
+func AcquireForSnapshotRestore(home string) (*Lease, error) {
+	return acquire(home, true)
+}
+
+func acquire(home string, allowRestore bool) (*Lease, error) {
 	root, e := filepath.Abs(home)
 	if e != nil {
 		return nil, e
@@ -125,6 +153,12 @@ func Acquire(home string) (*Lease, error) {
 	if err := lease.checkLocked(); err != nil {
 		_ = lease.Close()
 		return nil, err
+	}
+	if !allowRestore {
+		if err := CheckSnapshotRestoreReady(root); err != nil {
+			_ = lease.Close()
+			return nil, err
+		}
 	}
 	return lease, nil
 }

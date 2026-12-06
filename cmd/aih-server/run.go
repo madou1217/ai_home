@@ -24,6 +24,7 @@ import (
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/agentinstructions"
 	"github.com/madou1217/ai_home/internal/runtime/distributioninstall"
+	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 	"github.com/madou1217/ai_home/internal/runtime/serveridentity"
 	"github.com/madou1217/ai_home/internal/runtime/serverlog"
@@ -139,6 +140,20 @@ func run(
 	if message := generatedServerKeysMessage(config.generatedManagementKey, config.generatedClientKey); message != "" {
 		_, _ = fmt.Fprintln(runtime.stderr, "[aih-server] "+message+"；用 aih server config show --show-secrets 查看")
 	}
+	// Activation can run while the installer still holds the writer lease.
+	// From the first business write through shutdown, use one lease for this
+	// generation of configuration, including the credentials and listen port.
+	if err := distributioninstall.AwaitActivation(ctx, config.aiHomeDir, config.listenAddress(), runtime.listen, runtime.stderr); err != nil {
+		return err
+	}
+	writer, err := aihserver.AcquireAccountWriterLease(ctx, config.aiHomeDir)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	if err := drbackup.CheckRestoreGeneration(config.aiHomeDir, config.restoreGeneration); err != nil {
+		return err
+	}
 	if databasePath, pathErr := appstate.DatabasePath(config.aiHomeDir); pathErr == nil {
 		if _, identityErr := appstate.EnsureServerIdentity(ctx, databasePath); identityErr != nil {
 			log.Printf("stable server identity unavailable: %v", identityErr)
@@ -148,9 +163,6 @@ func run(
 	// 避免进程带着与验收时不同的冷却语义继续服务。
 	if policyErr := upstreamfailurepolicy.Load(ctx, config.aiHomeDir); policyErr != nil {
 		return fmt.Errorf("应用失败语义全局覆盖失败: %w", policyErr)
-	}
-	if err := distributioninstall.AwaitActivation(ctx, config.aiHomeDir, config.listenAddress(), runtime.listen, runtime.stderr); err != nil {
-		return err
 	}
 	// 宿主受管 Codex 配置是常驻启动路径的共享事实；在装配网关前统一自愈一次。
 	healHostCodexAuthCommand(runtime)
@@ -190,6 +202,7 @@ func run(
 	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
 	rendezvousListenIPv6, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6")
 	server, err := aihserver.New(ctx, aihserver.Options{
+		AccountWriterLease:                writer,
 		EnableNetworkFabric:               fabricEnabled == "1",
 		NetworkFabricWitnessDirectory:     witnessDirectory,
 		NetworkFabricRuntimeWitness:       runtimeWitness == "1",

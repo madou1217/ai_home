@@ -183,7 +183,9 @@ aih install rollback --list
 aih install rollback --id <tx-id> [--restore-data]
 ```
 
-`--target` 与 `--target-home` 指定同一个目标目录。预演会校验快照并列出 `plannedFiles`，目标目录可以尚未创建。执行恢复会持有目标目录的写入锁，输出 `restoredFiles` 和保留原文件的 `preRestoreBackupDir`。若提示 `backup_core_writer_busy`，先确认使用该目录的 Server 已经停止，再执行恢复。多文件替换过程中若主机意外掉电，请先保留恢复前备份，在离线状态重新校验并执行恢复。
+`--target` 与 `--target-home` 指定同一个目标目录。预演会校验快照并列出 `plannedFiles`，目标目录可以尚未创建。执行恢复会持有目标目录的写入锁，输出 `restoredFiles` 和保留原文件的 `preRestoreBackupDir`。若提示 `backup_core_writer_busy`，先确认使用该目录的 Server 已经停止，再执行恢复。
+
+多文件恢复途中断电后，若 Server 报 `backup_snapshot_restore_pending`，请保留目标目录、恢复前备份和最初使用的快照。用那份快照在同一目标上执行上面的预演，核对 `interruptedRestore: true`、原 `preRestoreBackupDir` 和计划文件，再执行实际恢复。CLI 会从已校验的源重新写入各文件，保留第一次备份。恢复成功后再启动 Server。若在线备份或 Server 启动时报告 `backup_snapshot_source_restored`，说明读取期间发生过完整恢复，重新运行该命令即可。[断电与并发恢复实测](./2026-12-07-snapshot-restore.md)
 
 ## 6. 常见问题
 

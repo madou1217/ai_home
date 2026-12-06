@@ -19,6 +19,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/aihserver"
 	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
+	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 )
 
 const (
@@ -40,11 +41,12 @@ type commandConfig struct {
 	host string
 	port int
 	// grpcPort 是 xAI 官方 SDK 使用的 gRPC 兼容端口；0 表示 HTTP 端口 + 1。
-	grpcPort      int
-	aiHomeDir     string
-	managementKey string
-	clientKey     string
-	proxyURL      string
+	grpcPort          int
+	aiHomeDir         string
+	restoreGeneration string
+	managementKey     string
+	clientKey         string
+	proxyURL          string
 	// agyFirstByteTimeoutMs 覆盖 agy 首包超时；0 使用默认 12s。
 	agyFirstByteTimeoutMs int
 	// delegateCredentialRefresh 由 AIH_SERVER_CREDENTIAL_REFRESH=delegated 打开：
@@ -109,7 +111,11 @@ func loadCommandConfig(
 		return commandConfig{}, err
 	}
 	// 持久化配置是权威缺省：Go 必须能在没有 Node 监督者时按用户配置的地址/端口/密钥启动。
-	persisted := readPersistedServerConfig(aiHomeDir)
+	generation, restoreErr := drbackup.RestoreGeneration(aiHomeDir)
+	var persisted persistedServerConfig
+	if restoreErr == nil {
+		persisted = readPersistedServerConfig(aiHomeDir)
+	}
 	hostFallback := defaultServerHost
 	if persisted.Host != "" && isLoopbackHost(persisted.Host) {
 		// Node 时代的 openNetwork 会持久化 0.0.0.0；Go 只服务回环，
@@ -172,6 +178,9 @@ func loadCommandConfig(
 	if flags.NArg() != 0 {
 		return commandConfig{}, errInvalidCommandConfig
 	}
+	if restoreErr != nil {
+		return commandConfig{}, restoreErr
+	}
 	host = strings.TrimSpace(host)
 	if !isLoopbackHost(host) {
 		return commandConfig{}, errNonLoopbackHost
@@ -220,7 +229,7 @@ func loadCommandConfig(
 	// Node 宿主过去用 generateBootKey() 兜底；Go 接管后必须自己完成同样的事，
 	// 否则全新数据根第一次启动直接报 key 缺失（2026-11-21 新 AWS 主机实测）。
 	var generatedManagementKey, generatedClientKey bool
-	managementKey, clientKey, generatedManagementKey, generatedClientKey, err = ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey)
+	managementKey, clientKey, generatedManagementKey, generatedClientKey, err = ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey, generation)
 	if err != nil {
 		return commandConfig{}, err
 	}
@@ -251,6 +260,7 @@ func loadCommandConfig(
 		return commandConfig{}, err
 	}
 	return commandConfig{
+		restoreGeneration:          generation,
 		host:                       host,
 		port:                       port,
 		grpcPort:                   grpcPort,
@@ -278,7 +288,7 @@ func loadCommandConfig(
 // 进程若已写入，则以配置里的值为准，不覆盖。环境变量提供的密钥按运维覆盖处理，
 // 不写入持久化配置。两个 generated 返回值只表示本次真的新建了哪一个密钥，用于
 // 打印一次性提示（不打印密钥本身）。
-func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string, string, bool, bool, error) {
+func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey, generation string) (string, string, bool, bool, error) {
 	if strings.TrimSpace(managementKey) != "" && strings.TrimSpace(clientKey) != "" {
 		return managementKey, clientKey, false, false, nil
 	}
@@ -289,6 +299,9 @@ func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string
 		return "", "", false, false, err
 	}
 	defer writer.Close()
+	if err := drbackup.CheckRestoreGeneration(aiHomeDir, generation); err != nil {
+		return "", "", false, false, err
+	}
 	store, err := appstate.OpenServerConfigStore(aiHomeDir)
 	if err != nil {
 		return "", "", false, false, err

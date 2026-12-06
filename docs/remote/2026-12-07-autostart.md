@@ -1,0 +1,35 @@
+# J04 四台实机的 AIH 开机注册和当前进程 · 2026-12-07
+
+**J04 部分完成。** AWS 与另一台 Ubuntu 主机都启用了 systemd 用户服务和 linger。Mac 通过 GUI 用户域的 LaunchAgent 启动，Windows 通过交互登录任务启动。四台的 `127.0.0.1:9527/healthz` 均返回 HTTP 200、`ok=true`、`service=aih-server`。每台当前的服务实例都晚于本机最近一次开机，当前候选版本在新开机后的恢复仍待验。
+
+北京时间 00:58–01:01，通过正在运行的本机 AIH Server 读取与 WebUI「SSH 主机」相同的 `GET /v1/management/webui/ssh-connections`，HTTP 200 返回下表四条连接。SSH 使用登记的账号、端口、密钥文件或现有 agent，并验证既有主机密钥。全程只读，下表时间为 UTC。
+
+| WebUI 主机 | 系统服务管理器中的实际注册 | OS 最近开机 | 当前 9527 进程启动 | PID / 本机监听 |
+| --- | --- | --- | --- | --- |
+| AWS | Ubuntu 26.04.1 ARM64。用户 `com.meadeo.ai_home.service` 为 `enabled/active/running`，`WantedBy=default.target`，`Linger=yes`，`Restart=always` | 11-21 06:04:01 | 12-03 07:25:32 | 1923290，回环 9527、9528 |
+| Linux - desired.cn:22008 | Ubuntu 26.04.1 x86_64。相同用户 unit 为 `enabled/active/running`，`WantedBy=default.target`，`Linger=yes`，`Restart=always` | 08-23 17:37:03 | 11-28 18:15:28 | 3349533，回环 9527、9528 |
+| Local Mac | macOS 27.2.1 ARM64。GUI 域 `gui/501/com.meadeo.ai_home` 运行中，`RunAtLoad=true`，`KeepAlive.SuccessfulExit=false`。同名 system 域作业未注册 | 11-30 01:32:42 | 12-05 06:15:06 | 94255，回环 9527、9528，另有应用内回环监听 |
+| Windows - MeaDeo | Windows 11 Pro for Workstations，10.0.26300。计划任务 `\com.meadeo.ai_home` 已启用，`MSFT_TaskLogonTrigger`、`Interactive`、`Limited`。该名称没有 SCM 服务 | 11-28 17:22:24.500 | 12-06 15:58:46.097 | 6272，回环 9527、9528 |
+
+## 实际运行的版本
+
+| 主机 | 运行映像的版本依据 | 运行二进制 SHA-256 |
+| --- | --- | --- |
+| AWS | 安装目录 `1.0.17-rc.1-linux-arm64-22f290d0`。进程映像嵌入 Go 1.27.3、Git `61ef7d887594`、`vcs.modified=true` | `573696c1f7a33fbf00a189acc45d9751a1482067398861fdb80394cf98540b7a` |
+| Linux - desired.cn:22008 | 安装目录 `1.0.16-linux-x64-d9b60b69`。进程映像嵌入 Go 1.27.3、Git `297096020949`、`vcs.modified=true` | `8986f74bb574a1ad24f9f8b53d6ce74fb708851e3edcfdc21e2917ad843144d8` |
+| Local Mac | LaunchAgent 运行桌面应用 1.2.0（build 3），PID 94238。其直接子进程 94255 使用工作区二进制，嵌入 Go 1.27.4、Git `c8a441cdd02a`、`vcs.modified=false`。映射的可执行文件与取哈希的磁盘文件 inode 相同 | `cbe2b40e5a371b0aa7d4b044977e8b29cb218b3cc21b32c9494069e62601a646` |
+| Windows - MeaDeo | 安装目录 `1.0.17-rc.1-win32-x64-82ce1ec37047`。进程映像路径对应的文件嵌入 Go 1.27.4、Git `d79da5298481`、`vcs.modified=false` | `82ce1ec37047c1847c715aa275abe4125acc29563db52a7c0a8a61492940b42b` |
+
+两个 Linux 主机的 `MainPID` 均直接拥有 9527，unit 的 `ExecMainStartTimestamp` 与操作系统的 PID 创建时间一致。Linux - desired.cn:22008 还保留了指向旧 1.0.1 候选目录的 `com.meadeo.ai_home.af8e9f54.service`，状态为 `disabled/inactive`。
+
+Windows 主任务最近一次在 12-06 15:58:22 UTC 运行，结果 0。任务操作为 `wscript.exe` 调用 `aih-server-launch.vbs`。当前 Server 的父进程为 PID 3636 的 `cmd.exe`，其命令指向 `aih-server-serve.cmd`，创建于 15:58:44.120。更上级父进程已退出，Task Scheduler Operational 日志处于关闭状态。任务的运行时间和启动链可相互印证，具体触发这次运行的事件没有留档。旧候选任务 `com.meadeo.ai_home.8f359ec3` 已禁用。
+
+本次还按当前产品的名称查询了 `aih-workspace-connector` 和 `aih-clipboard-e2ee`。两台 Linux 的 system/user unit、Mac 的 system/gui 作业以及 Windows 的 SCM/计划任务均未登记这两个标准角色。AWS 开机与现有二进制运行之间发生过部署，Mac 登录前、Windows 登录前的常驻服务，各角色在新开机后的真实恢复，以及同一发布 SHA 的四机回归仍开放。11-14 的 Linux 真实重启记录覆盖的是当时隔离实例、端口 19556。[Linux 历史重启验收](../testing/autostart-linux-systemd-reboot-2026-11-14.md) · [当前角色名称与描述符](../../internal/runtime/autostart/roles.go)
+
+## 只读复核
+
+- **Linux**。用 `systemctl --user show com.meadeo.ai_home.service -p UnitFileState -p ActiveState -p MainPID -p Restart -p ExecMainStartTimestamp -p WantedBy` 和 `loginctl show-user "$(id -u)" -p Linger` 对照启用状态。由 `/proc/stat` 的 `btime`、`ps -p "$pid" -o lstart=`、`/proc/$pid/exe` 及该进程的监听 socket inode 核对启动时间、映像和端口。可以用 `go version -m "/proc/$pid/exe"` 读取构建标识。未安装 Go 的主机直接读取同一映像的 Go build info。
+- **Mac**。用 `launchctl print "gui/$(id -u)/com.meadeo.ai_home"` 的 state、pid 和 program 字段与用户 LaunchAgents 中该作业 plist 的 RunAtLoad、KeepAlive 对照。使用 `sysctl -n kern.boottime`、`pgrep -P "$app_pid" -x aih-server` 和 `lsof -nP -a -p "$server_pid" -iTCP -sTCP:LISTEN` 核对启动时刻、直接父子关系和监听。
+- **Windows**。用 `Get-ScheduledTask -TaskName com.meadeo.ai_home` 读取 Triggers、Principal 和 Actions，以 `Get-ScheduledTaskInfo -TaskName com.meadeo.ai_home` 读取上次运行，另查 `Get-CimInstance Win32_Service -Filter "Name='com.meadeo.ai_home'"`。使用 `(Get-CimInstance Win32_OperatingSystem).LastBootUpTime`、`Get-CimInstance Win32_Process -Filter "Name='aih-server.exe'"` 和 `Get-NetTCPConnection -State Listen -OwningProcess $serverPid` 核对进程身份与监听。
+
+原始证据目录为本机 `.test-artifacts/r01-r18-j04-autostart/`。其中 `inventory.json` 对应 WebUI 主机清单，`aws.json`、`linux.json`、`mac.json`、`windows.json` 对应各机采样，另有 `linux-running-image.json`、`mac-running-image.json` 和 `windows-chain.json`。留存字段限于服务状态、程序路径、版本、端口、时间和摘要。

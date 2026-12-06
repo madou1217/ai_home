@@ -21,14 +21,15 @@ const (
 // IsWindowsPath 判断一个路径是不是 Windows 盘符形式（C:\ 或 C:/）。
 func IsWindowsPath(value string) bool {
 	text := strings.TrimSpace(value)
-	if len(text) < 3 {
+	return len(text) >= 3 && isDriveLetter(text[:2]) && (text[2] == '\\' || text[2] == '/')
+}
+
+func isDriveLetter(value string) bool {
+	if len(value) != 2 || value[1] != ':' {
 		return false
 	}
-	letter := text[0]
-	if !((letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')) {
-		return false
-	}
-	return text[1] == ':' && (text[2] == '\\' || text[2] == '/')
+	letter := value[0]
+	return (letter >= 'A' && letter <= 'Z') || (letter >= 'a' && letter <= 'z')
 }
 
 // IsWindowsDialect 判断方言是否为 PowerShell。
@@ -65,6 +66,10 @@ func ResolveBrowsePath(input, home, dialect string) string {
 		return JoinRemotePath(homeDir, raw[2:], dialect)
 	}
 	if IsWindowsDialect(dialect) {
+		// Older directory listings returned a bare drive as the parent.
+		if drive := strings.TrimRight(raw, "\\/"); isDriveLetter(drive) {
+			return drive + "\\"
+		}
 		if IsWindowsPath(raw) {
 			return raw
 		}
@@ -76,16 +81,19 @@ func ResolveBrowsePath(input, home, dialect string) string {
 	return JoinRemotePath(homeDir, raw, dialect)
 }
 
-// ParentRemotePath 返回上一级目录；POSIX 根与 Windows 盘符根的返回值与 Node 实现一致。
+// ParentRemotePath 返回可直接浏览的上一级目录。文件系统根的上级仍是根。
 func ParentRemotePath(value, dialect string) string {
 	current := strings.TrimSpace(value)
 	if IsWindowsDialect(dialect) || IsWindowsPath(current) {
 		normalized := trimRightSet(current, "\\/")
 		index := strings.LastIndexAny(normalized, "\\/")
-		if index < 0 {
-			return normalized
+		if index >= 0 {
+			normalized = normalized[:index]
 		}
-		return normalized[:index]
+		if isDriveLetter(normalized) {
+			return normalized + "\\"
+		}
+		return normalized
 	}
 	if current == "/" || current == "" {
 		return "/"
@@ -263,6 +271,17 @@ func BrowseDirectories(
 	}, nil
 }
 
+// WindowsBrowseHomeCommand returns the profile path as literal UTF-8 data,
+// regardless of the OpenSSH login shell and its active console code page.
+func WindowsBrowseHomeCommand() string {
+	return windowsBrowseCommand("[Console]::WriteLine('AIH_WINDOWS'); [Console]::WriteLine($env:USERPROFILE)")
+}
+
+func windowsBrowseCommand(script string) string {
+	const prefix = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+	return "powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand " + UTF16LEBase64(prefix+script)
+}
+
 // ListDirCommand 构造列目录命令：每行 type\tsize\tmtime\tname。
 func ListDirCommand(dialect, absPath string) string {
 	if IsWindowsDialect(dialect) {
@@ -273,7 +292,7 @@ func ListDirCommand(dialect, absPath string) string {
 				"[Console]::Out.WriteLine(\"$t`t$s`t$m`t$($_.Name)\") }",
 			PSQuote(absPath),
 		)
-		return EncodePowerShellScript(script)
+		return windowsBrowseCommand(script)
 	}
 	return "d=" + ShellQuote(absPath) + "; [ -d \"$d\" ] || { echo NOENT >&2; exit 3; }; cd \"$d\" || exit 3; " +
 		"set --; for n in * .[!.]* ..?*; do { [ -e \"$n\" ] || [ -L \"$n\" ]; } && set -- \"$@\" \"$n\"; done; [ $# -eq 0 ] && exit 0; " +

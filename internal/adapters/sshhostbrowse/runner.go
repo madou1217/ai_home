@@ -18,20 +18,17 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	posixDetectAndHomeCommand   = `uname -s && printf 'AIH_POSIX\n%s\n' "$HOME"`
-	windowsDetectAndHomeCommand = `cmd.exe /d /c "echo AIH_WINDOWS & echo %USERPROFILE%"`
-)
+const posixDetectAndHomeCommand = `uname -s && printf 'AIH_POSIX\n%s\n' "$HOME"`
+
+var windowsDetectAndHomeCommand = sshhost.WindowsBrowseHomeCommand()
 
 type remoteCommandRunner interface {
 	Run(context.Context, string, int) (sshremote.Result, error)
 	RunArgv(context.Context, []string, int) (sshremote.Result, error)
 }
 
-// detectRemoteHome probes POSIX first, then uses cmd.exe as a shell-neutral
-// Windows fallback. Do not invoke PowerShell with a POSIX `&&` / `||` chain:
-// Windows OpenSSH commonly starts cmd.exe, and the old fallback also used an
-// invalid Environment.GetFolderPath(UserProfile) expression.
+// detectRemoteHome probes POSIX first. The Windows command can start from
+// either cmd.exe or PowerShell and explicitly returns a UTF-8 profile path.
 func detectRemoteHome(ctx context.Context, runner remoteCommandRunner) (dialect, home string, ok bool, err error) {
 	result, err := runner.Run(ctx, posixDetectAndHomeCommand, 64*1024)
 	if err != nil {

@@ -117,12 +117,17 @@ export const SSH_CONNECTION_FORM_DEFAULTS = { port: 22, authType: 'agent' as Ssh
 
 /** 目录浏览器面包屑：把绝对路径拆成可点击的逐级路径。 */
 export function buildRemotePathCrumbs(currentPath: string) {
-  const parts = currentPath.split('/').filter(Boolean);
-  let accumulator = '';
-  return parts.map((part, index) => {
-    accumulator += `/${part}`;
-    return { name: part, path: accumulator, last: index === parts.length - 1 };
+  const windows = /^[a-z]:[\\/]/i.test(currentPath);
+  const root = windows ? currentPath.slice(0, 2) + '\\' : '/';
+  const separator = windows ? '\\' : '/';
+  const parts = (windows ? currentPath.slice(3).split(/[\\/]/) : currentPath.split('/')).filter(Boolean);
+  const crumbs = [{ name: windows ? root : '[Root]', path: root, last: parts.length === 0 }];
+  let path = root;
+  parts.forEach((part, index) => {
+    path += (index ? separator : '') + part;
+    crumbs.push({ name: part, path, last: index === parts.length - 1 });
   });
+  return crumbs;
 }
 
 export const SSH_DELETE_CONNECTION_CONFIRM = '将同步删除关联该连接的所有工作空间！确认删除？';

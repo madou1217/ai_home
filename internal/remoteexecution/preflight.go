@@ -13,8 +13,22 @@ type PreflightStage struct {
 // PreflightReport never hides an unsupported capability behind an overall
 // success. Ready is true only when every required stage is OK.
 type PreflightReport struct {
-	Ready  bool             `json:"ready"`
-	Stages []PreflightStage `json:"stages"`
+	Ready      bool             `json:"ready"`
+	Stages     []PreflightStage `json:"stages"`
+	LiveChecks []PreflightStage `json:"liveChecks,omitempty"`
+}
+
+// AppendLiveCheck attaches a real live probe diagnostic to the preflight report
+// and updates overall readiness without hiding blocked/unsupported results.
+func (report *PreflightReport) AppendLiveCheck(check PreflightStage) {
+	if report == nil {
+		return
+	}
+	report.LiveChecks = append(report.LiveChecks, check)
+	report.Stages = append(report.Stages, check)
+	if check.Status != StatusOK {
+		report.Ready = false
+	}
 }
 
 func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact, runner RunnerFact, account AccountFact, model ModelFact) PreflightReport {
@@ -31,6 +45,9 @@ func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact
 	if target.Transport == TransportConnector && model.ServerCLIAvailable {
 		// Connector agent terminals run the provider CLI on the Server host, so
 		// an installed binary is real launch evidence for that transport.
+		launchAvailable = true
+	}
+	if runner.Kind == "external-harness" && strings.EqualFold(strings.TrimSpace(runner.Status), "available") {
 		launchAvailable = true
 	}
 	if !launchAvailable {

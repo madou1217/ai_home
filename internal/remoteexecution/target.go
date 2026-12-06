@@ -17,13 +17,16 @@ const (
 	TransportSSH       = "ssh"
 	TransportConnector = "connector"
 
-	StageServer    = "server"
-	StageWorkspace = "workspace"
-	StageRunner    = "runner"
-	StageProvider  = "provider"
-	StageAccount   = "account"
-	StageModel     = "model"
-	StageTools     = "tools"
+	StageServer        = "server"
+	StageWorkspace     = "workspace"
+	StageRunner        = "runner"
+	StageProvider      = "provider"
+	StageAccount       = "account"
+	StageModel         = "model"
+	StageTools         = "tools"
+	StageLiveConnector = "live_connector"
+	StageLiveSSH       = "live_ssh"
+	StageLiveAccount   = "live_account"
 )
 
 const (

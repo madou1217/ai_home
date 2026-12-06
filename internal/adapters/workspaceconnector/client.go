@@ -81,15 +81,16 @@ type Config struct {
 }
 
 type Session struct {
-	SessionID    string
-	WorkspaceID  string
-	ConnectorID  string
-	SessionToken string
-	Endpoint     string
-	Root         string
-	Label        string
-	Platform     string
-	Capabilities remoteconnector.Capabilities
+	RangeBinaryRead bool
+	SessionID       string
+	WorkspaceID     string
+	ConnectorID     string
+	SessionToken    string
+	Endpoint        string
+	Root            string
+	Label           string
+	Platform        string
+	Capabilities    remoteconnector.Capabilities
 }
 
 type Connector struct {
@@ -258,6 +259,7 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		StartJob: commands, WatchJob: commands || remoteExecEnabled, InterruptJob: commands || remoteExecEnabled,
 	})
 	hello := remoteconnector.Hello{
+		RangeBinaryRead: true,
 		Type:            remoteconnector.MessageHello,
 		ReadyHandshake:  true,
 		EnrollmentToken: config.EnrollmentToken, ResumeEnrollment: config.ResumeEnrollment,
@@ -326,7 +328,8 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "no locally authorized connector capability")
 	}
 	session := Session{
-		SessionID: accepted.SessionID, WorkspaceID: accepted.WorkspaceID,
+		RangeBinaryRead: accepted.RangeBinaryRead && remoteconnector.SupportsOperation(granted, remoteconnector.OperationRemoteFSRead),
+		SessionID:       accepted.SessionID, WorkspaceID: accepted.WorkspaceID,
 		ConnectorID: connectorID, SessionToken: token,
 		Endpoint: config.Endpoint, Root: files.sandbox.root,
 		Label: config.Label, Platform: runtime.GOOS,
@@ -695,7 +698,7 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 				if requestCtx.Err() != nil {
 					return
 				}
-				if connector.session.Capabilities.MountBinaryRead && remoteconnector.BinaryReadOperation(message.Operation) && !jsonOnlyRead(message.Payload) {
+				if remoteconnector.BinaryReadAllowed(message.Operation, connector.session.RangeBinaryRead, connector.session.Capabilities.MountBinaryRead) && !jsonOnlyRead(message.Payload) {
 					out, err := connector.dispatch(requestCtx, message)
 					if err == nil {
 						if read, ok := out.(remoteconnector.RemoteFSReadResult); ok {
@@ -714,8 +717,11 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 						}
 						err = remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode binary read result")
 					}
-					code := remoteconnector.ErrorCode(err)
-					if err := connector.send(connCtx, remoteconnector.Message{Type: remoteconnector.MessageError, ID: message.ID, Error: &remoteconnector.Error{Code: code, Message: "binary read failed"}}); err != nil {
+					response := operationError(message.ID, err)
+					if message.Operation != remoteconnector.OperationRemoteFSRead {
+						response.Error.Message = "binary read failed"
+					}
+					if err := connector.send(connCtx, response); err != nil {
 						cancel()
 						_ = connector.ws.CloseNow()
 					}
@@ -790,16 +796,7 @@ func (connector *Connector) approvalGate(request remoteconnector.Message) error 
 func (connector *Connector) execute(ctx context.Context, request remoteconnector.Message) remoteconnector.Message {
 	result, err := connector.dispatch(ctx, request)
 	if err != nil {
-		code := remoteconnector.ErrorCode(err)
-		message := ""
-		var protocolErr *remoteconnector.ProtocolError
-		if errors.As(err, &protocolErr) {
-			message = protocolErr.Message
-		}
-		return remoteconnector.Message{
-			Type: remoteconnector.MessageError, ID: request.ID,
-			Error: &remoteconnector.Error{Code: code, Message: message},
-		}
+		return operationError(request.ID, err)
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -809,6 +806,15 @@ func (connector *Connector) execute(ctx context.Context, request remoteconnector
 		}
 	}
 	return remoteconnector.Message{Type: remoteconnector.MessageResponse, ID: request.ID, Payload: encoded}
+}
+
+func operationError(id string, err error) remoteconnector.Message {
+	response := remoteconnector.Message{Type: remoteconnector.MessageError, ID: id, Error: &remoteconnector.Error{Code: remoteconnector.ErrorCode(err)}}
+	var protocolErr *remoteconnector.ProtocolError
+	if errors.As(err, &protocolErr) {
+		response.Error.Message = protocolErr.Message
+	}
+	return response
 }
 
 func (connector *Connector) dispatch(ctx context.Context, request remoteconnector.Message) (any, error) {

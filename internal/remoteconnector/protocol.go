@@ -141,6 +141,7 @@ func (capabilities Capabilities) NamesOrDerived() []string {
 // Hello is the only message that may carry an enrollment or session token.
 // Tokens must never be placed in URLs, command arguments or ordinary events.
 type Hello struct {
+	RangeBinaryRead  bool         `json:"rangeBinaryRead,omitempty"` // Offer RFS1 for positional reads on this connection.
 	EnrollmentToken  string       `json:"enrollmentToken,omitempty"`
 	ResumeEnrollment bool         `json:"resumeEnrollment,omitempty"`
 	ReadyHandshake   bool         `json:"readyHandshake,omitempty"`
@@ -182,6 +183,7 @@ type ResponsePayload struct {
 
 // HelloAccepted never returns a local absolute root path.
 type HelloAccepted struct {
+	RangeBinaryRead    bool         `json:"rangeBinaryRead,omitempty"` // Echo the offer only for an authorized read operation.
 	EnrollmentRecovery bool         `json:"enrollmentRecovery,omitempty"`
 	ReadyHandshake     bool         `json:"readyHandshake,omitempty"`
 	Type               string       `json:"type"`

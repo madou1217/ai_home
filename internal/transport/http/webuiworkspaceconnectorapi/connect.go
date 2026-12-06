@@ -57,6 +57,7 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		return
 	}
 	capabilities := remoteconnector.IntersectCapabilities(workspace.Capabilities, hello.Capabilities)
+	rangeBinaryRead := hello.RangeBinaryRead && remoteconnector.SupportsOperation(capabilities, remoteconnector.OperationRemoteFSRead)
 	if workspace.Capabilities.MountLeaseRequired && !capabilities.MountLeaseRequired {
 		closeWithProtocolError(ws, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "connector does not satisfy the required managed mount lease v2 grant"))
 		return
@@ -73,16 +74,18 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		return
 	}
 	connection := workspaceconnector.NewConnection(ws, workspaceconnector.ConnectionInfo{
-		WorkspaceID:  workspace.ID,
-		ConnectorID:  workspace.ConnectorID,
-		SessionID:    sessionID,
-		RootLabel:    rootLabel,
-		Platform:     platform,
-		Capabilities: capabilities,
+		RangeBinaryRead: rangeBinaryRead,
+		WorkspaceID:     workspace.ID,
+		ConnectorID:     workspace.ConnectorID,
+		SessionID:       sessionID,
+		RootLabel:       rootLabel,
+		Platform:        platform,
+		Capabilities:    capabilities,
 	})
 	defer connection.Close("handler_exit")
 
 	accepted := remoteconnector.HelloAccepted{
+		RangeBinaryRead:    rangeBinaryRead,
 		Type:               remoteconnector.MessageHelloAccepted,
 		ReadyHandshake:     hello.ReadyHandshake,
 		EnrollmentRecovery: hello.EnrollmentToken != "",
@@ -154,7 +157,7 @@ func (handler *Handler) serveConnect(response http.ResponseWriter, request *http
 		if readErr != nil {
 			return
 		}
-		if frameType == websocket.MessageBinary && capabilities.MountBinaryRead {
+		if frameType == websocket.MessageBinary && (rangeBinaryRead || capabilities.MountBinaryRead) {
 			message, err := remoteconnector.DecodeBinaryRead(raw)
 			if err != nil {
 				return

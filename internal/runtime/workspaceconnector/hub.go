@@ -26,12 +26,13 @@ var ErrHubClosed = errors.New("workspace connector hub is closed")
 // ConnectionInfo is the identity a Server handler attaches after a successful
 // hello. RootLabel is display-only and never used for path resolution.
 type ConnectionInfo struct {
-	WorkspaceID  string
-	ConnectorID  string
-	SessionID    string
-	RootLabel    string
-	Platform     string
-	Capabilities remoteconnector.Capabilities
+	RangeBinaryRead bool
+	WorkspaceID     string
+	ConnectorID     string
+	SessionID       string
+	RootLabel       string
+	Platform        string
+	Capabilities    remoteconnector.Capabilities
 }
 
 type callResult struct {
@@ -223,7 +224,7 @@ func (connection *Connection) callMessage(ctx context.Context, operation string,
 		if result.message.Error != nil {
 			return nil, remoteconnector.NewProtocolError(result.message.Error.Code, result.message.Error.Message)
 		}
-		if result.message.BinaryRead != nil && (!connection.info.Capabilities.MountBinaryRead || !remoteconnector.BinaryReadOperation(operation)) {
+		if result.message.BinaryRead != nil && !remoteconnector.BinaryReadAllowed(operation, connection.info.RangeBinaryRead, connection.info.Capabilities.MountBinaryRead) {
 			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeProtocolError, "unexpected binary read response")
 		}
 		return &result.message, nil

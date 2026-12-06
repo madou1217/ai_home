@@ -33,3 +33,18 @@ Windows 主任务最近一次在 12-06 15:58:22 UTC 运行，结果 0。任务�
 - **Windows**。用 `Get-ScheduledTask -TaskName com.meadeo.ai_home` 读取 Triggers、Principal 和 Actions，以 `Get-ScheduledTaskInfo -TaskName com.meadeo.ai_home` 读取上次运行，另查 `Get-CimInstance Win32_Service -Filter "Name='com.meadeo.ai_home'"`。使用 `(Get-CimInstance Win32_OperatingSystem).LastBootUpTime`、`Get-CimInstance Win32_Process -Filter "Name='aih-server.exe'"` 和 `Get-NetTCPConnection -State Listen -OwningProcess $serverPid` 核对进程身份与监听。
 
 原始证据目录为本机 `.test-artifacts/r01-r18-j04-autostart/`。其中 `inventory.json` 对应 WebUI 主机清单，`aws.json`、`linux.json`、`mac.json`、`windows.json` 对应各机采样，另有 `linux-running-image.json`、`mac-running-image.json` 和 `windows-chain.json`。留存字段限于服务状态、程序路径、版本、端口、时间和摘要。
+
+## Ubuntu 从空目录安装与无人登录启动
+
+在 Mac 上新建一台独立的 Ubuntu 24.04.4 ARM64 虚拟机，分配一块独立的 ext4 虚拟磁盘，宿主文件系统挂载数为零。通过正式入口 `aih server autostart install --role server` 安装 systemd 用户服务，用户已有 `Linger=yes`。试验使用 Node 22.15.0，HTTP 仅监听虚拟机环回地址。
+
+原版在用户还没有 AIH 数据目录时报告已注册并给出 PID，随后进程反复退出。服务日志为 SQLite CANTOPEN（14）。在虚拟机手工创建私有数据目录后，原版才正常运行。修复将首次写入管理和客户端密钥纳入相同的单写者租约，租约创建数据目录。修复版在另一个全新的目录直接返回 HTTP 200，数据目录权限为 0700，数据库权限为 0600。单独占用同一把 OS 写锁时，服务退出码为 1，返回 `backup_core_writer_busy`，该目录没有生成数据库。
+
+两次均先从宿主对这台虚拟机执行 `limactl stop --force` 并确认状态为 Stopped，再重新启动。开机时独立的 systemd 观测作业在 SSH 服务接受登录前访问 `/healthz`。该作业只访问 HTTP，不启动 AIH。两次请求分别得到 35 字节 HTTP 200。
+
+| 运行程序 | 开机至首次观测到健康 | 开机至首次通过 SSH 认证 | 当时已登录用户会话 | 存储复核 |
+|---|---:|---:|---:|---|
+| 原版，已建数据目录 | 5.031 秒 | 5.234 秒 | 0 | `aih.db` 快检通过，264 个 schema 对象，独立 SQLite 见证值保留 |
+| 修复版，目录由产品创建 | 5.036 秒 | 5.192 秒 | 0 | 开机前后实际运行映像 SHA-256 与持久化服务配置摘要分别相同，数据库快检通过，264 个 schema 对象 |
+
+修复候选来自 `b2d55873e` 加 `cmd/aih-server/config.go` 的自举改动。运行映像 SHA-256 为 `dc8a6995b763c21b6934955abcfc428a8fd52a069ff3ce1cbbf69dd1481124ad`。四台登记机器继续提供原服务。此轮只验了 Linux Server 角色和虚拟磁盘的强制停机。物理主机断电、Mac 与 Windows 登录前恢复、Connector 和 Clipboard 的开机部署仍待单独验收。原始记录位于本机 `.test-artifacts/r01-r18-j04-autostart/guest-*.json`。

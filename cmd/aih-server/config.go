@@ -18,6 +18,7 @@ import (
 	"github.com/madou1217/ai_home/core/secretkey"
 	"github.com/madou1217/ai_home/internal/adapters/appstate"
 	"github.com/madou1217/ai_home/internal/host/aihserver"
+	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
 )
 
 const (
@@ -281,6 +282,13 @@ func ensureDefaultServerKeys(aiHomeDir, managementKey, clientKey string) (string
 	if strings.TrimSpace(managementKey) != "" && strings.TrimSpace(clientKey) != "" {
 		return managementKey, clientKey, false, false, nil
 	}
+	// First start may need to create the private data home. Fence this write
+	// with the same lease used by the running server and offline restore.
+	writer, err := accountwriterlease.Acquire(aiHomeDir)
+	if err != nil {
+		return "", "", false, false, err
+	}
+	defer writer.Close()
 	store, err := appstate.OpenServerConfigStore(aiHomeDir)
 	if err != nil {
 		return "", "", false, false, err

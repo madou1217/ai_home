@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/adapters/remotefsmount"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 	"golang.org/x/sys/unix"
@@ -59,7 +60,7 @@ func HookDescriptorForHarness(harness string) (HookDescriptor, error) {
 	case "claude":
 		return HookDescriptor{
 			Harness:           "claude",
-			DirPath:           ".claude",
+			DirPath:           providerroot.ConfigDir("claude"),
 			FileName:          "settings.local.json",
 			StagePrefix:       "aih-claude-hook-",
 			ReceiptName:       "native-hook-claude-receipt.json",
@@ -70,7 +71,7 @@ func HookDescriptorForHarness(harness string) (HookDescriptor, error) {
 	case "codex":
 		return HookDescriptor{
 			Harness:           "codex",
-			DirPath:           ".codex",
+			DirPath:           providerroot.ConfigDir("codex"),
 			FileName:          "hooks.json",
 			StagePrefix:       "aih-codex-hook-",
 			ReceiptName:       "native-hook-codex-receipt.json",
@@ -103,7 +104,7 @@ func HookDescriptorForHarness(harness string) (HookDescriptor, error) {
 	case "opencode":
 		return HookDescriptor{
 			Harness:           "opencode",
-			DirPath:           ".opencode",
+			DirPath:           providerroot.InstallDir("opencode"),
 			FileName:          "hooks.json",
 			StagePrefix:       "aih-opencode-hook-",
 			ReceiptName:       "native-hook-opencode-receipt.json",

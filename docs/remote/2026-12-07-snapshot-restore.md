@@ -13,6 +13,30 @@
 | 24 MiB 独立 HFS+ 卷仅剩 819,200 字节 | 预置第二个数据库时，真实写调用返回 ENOSPC。两个目标库均保留原值，未留临时文件和不完整备份目录。释放填充文件后重新执行成功，卷已卸载。 |
 | 第一库已替换后，第二库因 APFS 文件不可变属性被拒 | 第一库的已打开旧 inode 证实替换已发生。回滚后，两个原库及原 WAL、SHM 的摘要匹配，第一库权限恢复为 0640。原 WAL 中的事务能读出，`PRAGMA quick_check` 返回 `ok`。尚未轮到的两个 JSON 文件没有写入。 |
 
-Windows 端使用 WebUI 已登记的 Windows - MeaDeo 主机，仅在本次临时 NTFS 目录运行产物。正式服务的账号库和开机配置均未用于演练。此轮覆盖普通错误和进程退出时留下的 WAL。多文件替换期间的物理断电、恢复服务的运行验收及应用层数据的跨库一致性仍须单独测试。
+Windows 端使用 WebUI 已登记的 Windows - MeaDeo 主机，仅在本次临时 NTFS 目录运行产物。此轮覆盖普通错误和进程退出时留下的 WAL。
 
 三个 CLI 从同一干净提交构建，`go version -m` 均显示 `vcs.modified=false`。Mac arm64、Linux amd64 和 Windows amd64 的二进制 SHA-256 与源码归档摘要见本机 `.test-artifacts/r01-r18-resume-recovery/build.json`。同目录的 `baseline.json`、`offline-live.json`、`disk-full.json`、`rollback.json`、`wal.json`、`windows.json` 和 `uri-paths.json` 记录各次检验。AGY 原交接会话的最终独立复审为 APPROVE。
+
+## 恢复中途强制关闭 Ubuntu 虚机
+
+在专属 Ubuntu 24.04 ARM64 虚机中，先将源、旧目标和快照刷盘。内核通知显示第二个数据库已完成重命名时，暂停该恢复进程，核对可执行文件、进程状态和启动 ID 后强制关闭虚机。再次启动后由独立进程打开目标和原备份。此前一次没有刷盘的准备数据在关机后出现零长度 JSON，已单列为实验准备失败。
+
+| 实际操作 | 观察结果 |
+|---|---|
+| 旧 CLI，已刷盘的四文件快照 | 冷启动后两个库为新版，两个 JSON 为旧版。原备份的四个文件均为旧版。重放源快照可恢复四个新版文件。该组合中的 Server 启动退出 1，没有取得健康响应。 |
+| 修复 `bf59f645e`，两个库与一个信任配置 JSON | 暂停时两个库已显示新版。最后一轮冷启动后主库为新版，身份库和 JSON 为旧版，持久标记摘要与断电前相同。所有三个原备份文件仍为旧版。 |
+| 现场保护与续跑 | Server、从混合目录创建快照、使用另一份有效快照恢复，三次均退出 1。对原快照预演显示三项计划、零项写入。用同一份快照实际恢复后，两库和 JSON 均为新版，仍只有第一次的备份目录，三项备份摘要不变。暂存文件清零，Server 返回 HTTP 200，在线 SQLite 快检通过，265 个 schema 对象与见证值可读。 |
+| Mac APFS 与 Windows 11 NTFS | 在隔离目录分别恢复仅含合成记录的四文件现场。该现场来自 Linux 上的一次真实恢复进程中止。两平台均拒绝不同快照，预演写入零项，实际续跑四项，原备份摘要保留。Windows 另在同一目录上连续两次完成正常恢复。Mac 实测第二库不可变时第一库已经替换，回滚仍还原四项摘要及 0640 权限。 |
+
+CLI 在替换前写入并刷盘 `run/snapshot-restore-pending.json`，其中记录最初的备份目录和已校验 manifest 的摘要。续跑重新从快照准备替换文件。最后一次目录刷盘后，CLI 将标记原子地移到 `run/snapshot-restore-generation.json`。快照与 Server 启动都检查这个记录，处理两个不同时间点之间已完成的恢复。[操作手册](./user-guide.md)
+
+## 整次恢复与在线读取重叠
+
+| 操作与暂停点 | 修复前 | 修复后 |
+|---|---|---|
+| 在线快照打开第二个源库时暂停，完成一次正常离线恢复后继续读取 | 发布的快照中两个数据库为旧版，JSON 为新版，命令退出 0 | 命令退出 1，报告 `backup_snapshot_source_restored`，输出目录不存在 |
+| 独立 Server 读完持久配置、打开启动日志时暂停，恢复一份含不同监听端口的库后再继续 | 库中端口已为 19826，进程仍在旧端口 19820 返回 HTTP 200 | 进程退出 1，新旧端口均没有开始服务。正常重启后在恢复的端口 19838 返回 200，运行期间再次恢复被写入锁拒绝 |
+
+Server 在分发安装的激活预检结束后、第一次业务写入之前取得写入锁，在锁内校验配置所属的恢复记录，并持锁至服务关闭。生成缺失启动密钥时也在写入锁内重新核对。独立复审核对了启动与恢复重叠的旧端口问题，并在上述实机对照后给出 APPROVE。
+
+证据位于本机 `.test-artifacts/r01-r18-resume-recovery/`。未刷盘的对照见 `guest-cut-initial-disk.json`，可重复的旧版结果见 `guest-cut-durable-*.json`。最终候选同时在修正工作树及干净提交上重复演练。干净构建的 CLI 和 Server 均标记 `vcs.modified=false`，源码归档和二进制摘要见 `interrupt-build.json`。实机回执见 `guest-cut-release-*.json`、`guest-cut-fence-*.json`、`overlapping-snapshot-{before,fence}.json`、`server-start-restore-overlap-{before,after}.json`、`mac-interrupted.json` 和 `windows-interrupted.json`。虚机实验覆盖其虚拟磁盘的强制断电。生产物理设备断电、应用写入事务的跨库一致性和整站灾备切换仍待现场验收。

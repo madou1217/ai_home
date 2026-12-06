@@ -222,12 +222,14 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 | 原始需求 | 本轮进展 | 验收仍需的证据 |
 |---|---|---|
 | R01、J03 | Chrome 与 CLI 实测全目录搜索、工作区位置绑定、同 ID 换根拒绝及旧 Server 兼容。[目标预检](../remote/2026-12-07-execution-targets.md) | 跨平台、各 Harness 的完整认证与真实推理。 |
+| R03、F03 | AWS 上的官方 Codex 0.174.0 经真实认证，在 Mac APFS 权威工作区完成读、写、按摘要改写及单次 pwd 审批。[非镜像验收](../remote/2026-12-07-codex-native-fuse.md) | 跨进程恢复的环境核对及更长的跨设备开发流程。 |
 | R04、R05、R08 | WSL2 ext4 权威端与 AWS FUSE 完成双向文件操作、事件游标重放，以及 Connector 重启后原 FD 回读。[WSL2 真机记录](../remote/2026-12-07-wsl-workspace.md) | WSL2 命令、PTY 和 Agent 宿主。 |
-| R07、R17 | Pi 和 DSH 双向收发各一次，六组重复工具调用后只有四条消息且均已 ACK。DSH 重启后从原会话写出相同字节。Pi 手动压缩后恢复。绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后继续。[Harness 矩阵](../remote/2026-12-07-harness-matrix.md) | Pi 自动压缩保留旧推理、前缀变化时仍返回 400。其余 Harness 需逐项实测。 |
-| R16 | Mac 与 Ubuntu 上已取得官方 VS Code Remote-SSH 与 AIH Workspace RPC 相同文件的配对测量。AIH 新版大文件传入字节减少 24.99%，小文件另存中位耗时有所上升。[性能报告](../remote/2026-12-07-performance.md) | AWS FUSE、PTY、重连、QoS 等工作流的公平对照。 |
+| R07、R17 | Pi 和 DSH 双向收发各一次，六组重复工具调用后只有四条消息且均已 ACK。DSH 重启后从原会话写出相同字节。Pi 手动压缩后恢复。绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后继续。[Harness 矩阵](../remote/2026-12-07-harness-matrix.md) | 固定 DeepSeek 账号的 Pi 自动压缩现已通过 17 次真实上游调用、取消和分支恢复。其余 provider、模型及 Harness 组合待验。 |
+| R16 | Mac 与 Ubuntu 上已取得官方 VS Code Remote-SSH 与 AIH Workspace RPC 相同文件的配对测量。AIH 新版大文件传入字节减少 24.99%，小文件另存中位耗时有所上升。[性能报告](../remote/2026-12-07-performance.md) | AWS 同一 VS Code 与 Mac APFS 的 18 对文件操作中，官方 Remote-SSH 均更快。详细编辑项目、PTY、重连与 QoS 待验。 |
 | R17、I05 | 三机两组 48 小时观察均出现离线，随后恢复原工作区与 Connector。两组持续记录到各自的 24/48 小时检查点。[运行中记录](../remote/2026-12-07-soak.md) | 两组零失败判定均已失败。盘检和链路关闭原因仍在核实。 |
-| R18、J04 | 正式 SSH 主机目录四机均有在线 Server。两台 Ubuntu 已 enabled/active 且开启 linger，Mac 在 GUI 域，Windows 为交互登录任务。[四机只读复核](../remote/2026-12-07-autostart.md) | 同一候选在新开机后的真实恢复、无人登录的 Mac/Windows 常驻与所需角色部署。 |
-| R01、R02、J03 | 桌面和手机宽度的 Chrome 均打开指定 Claude、Codex 终端。验证会话复用、撤销、过期和重启后工作区读取。[Connector 终端实测](../remote/2026-12-07-connector-agent-terminal.md) | 完整模型文件工具循环及其余平台、Harness。 |
+| R18、J04 | 正式 SSH 主机目录四机均有在线 Server。两台 Ubuntu 已 enabled/active 且开启 linger，Mac 在 GUI 域，Windows 为交互登录任务。[四机只读复核](../remote/2026-12-07-autostart.md) | Ubuntu 隔离虚机无人登录冷启动 5.036 秒健康。正式物理机、Mac/Windows 登录前常驻及其他角色待验。 |
+| R01、R02、J03 | 桌面和手机宽度的 Chrome 均打开指定 Claude、Codex 终端。验证会话复用、撤销、过期和重启后工作区读取。[Connector 终端实测](../remote/2026-12-07-connector-agent-terminal.md) | 正式 Claude/Codex 模型读写与双页并发关闭已经过实测。其余平台及 Harness 的完整会话待验。 |
 | R08、D08、K05 | Windows 11 NTFS 初始化在同级目录写入时出现的失败已定位。修复后三组各 30 次通过，CLI 登记、连接、撤销成功。[Windows 真机](../remote/2026-12-07-windows-ntfs-state-ancestor.md) | NTFS 更多链接语义及整机重启后的工作区恢复。 |
 | R13、R18、H04 | 公网应用和 AWS 本地 origin 的 522 字节响应体及其摘要匹配，受管隧道计数同步增加一次。[公网入口](../remote/2026-12-07-overlay-inventory.md) | 当前生产 WireGuard peer 握手。 |
-| R17、I06 | Mac APFS 与 Windows NTFS 恢复相同快照并核对四个文件。磁盘耗尽、旧 WAL 与替换失败的复验保留了原数据。[离线恢复](../remote/2026-12-07-snapshot-restore.md) | 多库替换中途硬断电、恢复服务与生产灾备演练。 |
+| R17、I06 | Mac APFS 与 Windows NTFS 恢复相同快照并核对四个文件。磁盘耗尽、旧 WAL 与替换失败的复验保留了原数据。[离线恢复](../remote/2026-12-07-snapshot-restore.md) | 独立 Ubuntu 虚机在第二库替换时强制断电，原快照恢复后服务健康。在线备份与 Server 启动跨过恢复均能拒绝旧数据。生产物理机断电和整站灾备待验。 |
+| R18、J05 | 实体 Ubuntu 独立目录使用两个正式发行包完成 1.0.6 → 1.0.16 → 1.0.6，实际还原启动器、收据和升级前数据。[安装与回滚](../remote/2026-12-07-install-rollback.md) | 当前格式的完整包及正式环境切换。 |

@@ -29,6 +29,23 @@ type writeMountGuard struct {
 type linuxMountEntry struct {
 	id                                    uint64
 	point, filesystem, device, sourceRoot string
+	mountMode                             string
+	superblockWritable                    bool
+}
+
+// mountinfo reports per-mount flags separately from superblock flags. An
+// absent or conflicting access mode is insufficient evidence for either.
+func mountAccessMode(options string) string {
+	mode := ""
+	for opt := range strings.SplitSeq(options, ",") {
+		if opt == "rw" || opt == "ro" {
+			if mode != "" {
+				return ""
+			}
+			mode = opt
+		}
+	}
+	return mode
 }
 
 func decodeMountPoint(s string) (string, error) {
@@ -100,7 +117,11 @@ func readLinuxMountEntries(r io.Reader) ([]linuxMountEntry, error) {
 		if err != nil || sourceRoot == "" || !strings.Contains(fields[2], ":") {
 			return nil, errors.New("invalid mount source root/device")
 		}
-		out = append(out, linuxMountEntry{id: id, point: filepath.Clean(point), filesystem: fields[sep+1], device: fields[2], sourceRoot: filepath.Clean(sourceRoot)})
+		out = append(out, linuxMountEntry{
+			id: id, point: filepath.Clean(point), filesystem: fields[sep+1],
+			device: fields[2], sourceRoot: filepath.Clean(sourceRoot),
+			mountMode: mountAccessMode(fields[5]), superblockWritable: mountAccessMode(fields[sep+3]) == "rw",
+		})
 	}
 	if err := s.Err(); err != nil {
 		return nil, err
@@ -139,10 +160,27 @@ func isAtOrBelow(root, name string) bool {
 	return root == name || strings.HasPrefix(name, strings.TrimSuffix(root, string(os.PathSeparator))+string(os.PathSeparator))
 }
 
+const wslgDistroMount = "/mnt/wslg/distro"
+
+// WSLg projects the entire Debian/WSL2 root volume read-only. This view
+// cannot host a second native writer. Only admit it outside both trees and
+// when mountinfo identifies the original writable ext4 root unambiguously.
+func (g writeMountGuard) readOnlyWSLgProjection(root, projection linuxMountEntry) bool {
+	return g.wsl2 && root.point == "/" && root.sourceRoot == "/" && root.filesystem == "ext4" &&
+		projection.point == wslgDistroMount && projection.sourceRoot == root.sourceRoot &&
+		projection.device == root.device && projection.filesystem == root.filesystem &&
+		projection.mountMode == "ro" && projection.superblockWritable &&
+		!isAtOrBelow(projection.point, g.root) && !isAtOrBelow(projection.point, g.state)
+}
+
 func (g writeMountGuard) verifyEntries(entries []linuxMountEntry) error {
 	var selected *linuxMountEntry
+	var wslgMounts int
 	for i := range entries {
 		e := &entries[i]
+		if e.point == wslgDistroMount {
+			wslgMounts++
+		}
 		if e.id == g.mountID {
 			if selected != nil || e.filesystem != g.filesystem || !isAtOrBelow(e.point, g.root) || !isAtOrBelow(e.point, g.state) {
 				return errors.New("native authority mount changed")
@@ -152,6 +190,9 @@ func (g writeMountGuard) verifyEntries(entries []linuxMountEntry) error {
 	}
 	if selected == nil {
 		return errors.New("native authority mount disappeared")
+	}
+	if selected.mountMode != "rw" || !selected.superblockWritable {
+		return errors.New("native authority and journal require a writable filesystem mount")
 	}
 	if !filepath.IsAbs(selected.sourceRoot) {
 		return errors.New("native authority mount has a non-absolute source root")
@@ -182,6 +223,9 @@ func (g writeMountGuard) verifyEntries(entries []linuxMountEntry) error {
 				return errors.New("same-device mount alias has a non-absolute source root")
 			}
 			if overlap(e.sourceRoot, backingRoot) || overlap(e.sourceRoot, backingState) {
+				if wslgMounts == 1 && g.readOnlyWSLgProjection(*selected, e) {
+					continue
+				}
 				return errors.New("overlapping native filesystem mount alias in authority/state scope")
 			}
 		}

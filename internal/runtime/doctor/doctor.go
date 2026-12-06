@@ -31,6 +31,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/distributioninstall"
 	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 	"github.com/madou1217/ai_home/internal/runtime/remotebackup"
+	"github.com/madou1217/ai_home/internal/runtime/serveridentity"
 )
 
 // CheckStatus classifies the outcome of one diagnostic check.
@@ -278,109 +279,110 @@ func checkDiskSpace(aiHome string) CheckResult {
 	return res
 }
 
-func checkLocalServer(ctx context.Context, aiHome string) CheckResult {
-	port := serverconfig.DefaultPort
-	host := serverconfig.DefaultHost
-	var runtimePID int
-	var runtimeVersion string
-
-	if raw, err := os.ReadFile(filepath.Join(aiHome, "run", "go-server-runtime.json")); err == nil && len(raw) <= 64*1024 {
-		var rtInfo struct {
-			PID     int    `json:"pid"`
-			Port    int    `json:"port"`
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(raw, &rtInfo) == nil {
-			runtimePID = rtInfo.PID
-			if rtInfo.Port > 0 {
-				port = rtInfo.Port
-			}
-			runtimeVersion = strings.TrimSpace(rtInfo.Version)
-		}
+// An older installation may only specify an endpoint. It remains useful as a
+// connectivity hint, but only the live daemon's own record identifies its home.
+func doctorServerEndpoint(ctx context.Context, home string, record serveridentity.Instance) (string, int, string) {
+	if serverconfig.IsValidPort(record.Port) {
+		return record.Host, record.Port, "runtime"
 	}
-	dbPath := filepath.Join(aiHome, "aih.db")
+	var cfg struct {
+		Host string `json:"host"`
+		Port int    `json:"port"`
+	}
+	dbPath := filepath.Join(home, "aih.db")
 	if _, err := os.Stat(dbPath); err == nil {
-		if raw, found, err := appstate.ReadKV(ctx, dbPath, appstate.KeyServerConfig); err == nil && found {
-			var cfg struct {
-				Port int    `json:"port"`
-				Host string `json:"host"`
-			}
-			if json.Unmarshal([]byte(raw), &cfg) == nil {
-				if serverconfig.IsValidPort(cfg.Port) {
-					port = serverconfig.NormalizePort(cfg.Port)
-				}
-				if strings.TrimSpace(cfg.Host) != "" {
-					host = strings.TrimSpace(cfg.Host)
-				}
-			}
+		raw, found, err := appstate.ReadKV(ctx, dbPath, appstate.KeyServerConfig)
+		if err == nil && found && json.Unmarshal([]byte(raw), &cfg) == nil && serverconfig.IsValidPort(cfg.Port) {
+			return cfg.Host, cfg.Port, "configuration"
 		}
 	}
-	probeHost := host
-	if probeHost == "" || probeHost == "0.0.0.0" || probeHost == "::" {
-		probeHost = "127.0.0.1"
+	return serverconfig.DefaultHost, serverconfig.DefaultPort, "default"
+}
+
+func checkLocalServer(ctx context.Context, aiHome string) CheckResult {
+	record, recordErr := serveridentity.Read(aiHome)
+	host, port, source := doctorServerEndpoint(ctx, aiHome, record)
+	probeHost := serverconfig.NormalizeHost(strings.Trim(strings.TrimSpace(host), "[]"))
+	if probeHost == "::" {
+		probeHost = "::1"
+	}
+	res := CheckResult{
+		ID:          "server.reachability",
+		Category:    "server",
+		Name:        "Local AIH Server Reachability",
+		Status:      StatusWarn,
+		Details:     map[string]any{"endpointSource": source, "pid": 0},
+		Remediation: "Check the listener and runtime record for this AIH_HOME with `aih server status`.",
+	}
+	if !serverconfig.IsLoopbackHostValue(probeHost) {
+		res.Summary = fmt.Sprintf("%s address %q is not a loopback listener", source, host)
+		return res
 	}
 	baseURL := "http://" + net.JoinHostPort(probeHost, strconv.Itoa(port))
-
+	res.Details["endpoint"] = baseURL
 	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: &http.Transport{Proxy: nil},
+		Timeout:       2 * time.Second,
+		Transport:     &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
-
-	res := CheckResult{
-		ID:       "server.reachability",
-		Category: "server",
-		Name:     "Local AIH Server Reachability",
-		Status:   StatusPass,
-		Details: map[string]any{
-			"endpoint": baseURL,
-			"pid":      runtimePID,
-		},
-	}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
 	if err != nil {
-		res.Status = StatusWarn
 		res.Summary = fmt.Sprintf("unable to build probe for %s: %v", baseURL, err)
-		res.Remediation = "Verify server host/port configuration in `aih server config`."
 		return res
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		res.Status = StatusWarn
 		res.Summary = fmt.Sprintf("unreachable at %s (%v)", baseURL, err)
 		res.Remediation = "Start the local server with `aih server start` or `aih server autostart install`."
 		return res
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	_ = resp.Body.Close()
+	defer resp.Body.Close()
+	res.Details["httpStatus"] = resp.StatusCode
 	if resp.StatusCode != http.StatusOK {
-		res.Status = StatusWarn
 		res.Summary = fmt.Sprintf("server at %s returned HTTP %d", baseURL, resp.StatusCode)
-		res.Remediation = "Inspect server logs under AIH_HOME/logs/services/background-supervisor.log."
 		return res
 	}
-	var health map[string]any
-	if json.Unmarshal(body, &health) == nil {
-		if v, ok := health["version"].(string); ok && strings.TrimSpace(v) != "" {
-			runtimeVersion = strings.TrimSpace(v)
+	var health struct {
+		OK      bool   `json:"ok"`
+		Service string `json:"service"`
+		Version string `json:"version"`
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+	if err != nil || len(body) > 64<<10 || json.Unmarshal(body, &health) != nil || !health.OK || health.Service != "aih-server" {
+		res.Summary = fmt.Sprintf("HTTP 200 at %s did not return a healthy AIH server response", baseURL)
+		return res
+	}
+	if source != "runtime" {
+		res.Summary = fmt.Sprintf("AIH responds at %s; no verified listener record for this AIH_HOME", baseURL)
+		if recordErr != nil && !errors.Is(recordErr, os.ErrNotExist) {
+			res.Details["runtimeRecordError"] = recordErr.Error()
+		}
+		return res
+	}
+	current, err := serveridentity.Read(aiHome)
+	if err != nil || current != record {
+		res.Summary = fmt.Sprintf("AIH responds at %s; its listener record changed during the check", baseURL)
+		return res
+	}
+	if err := record.Verify(ctx, aiHome); err != nil {
+		res.Summary = fmt.Sprintf("AIH responds at %s; listener ownership unverified: %v", baseURL, err)
+		return res
+	}
+	version := strings.TrimSpace(health.Version)
+	if version == "" && record.SHA256 != "" {
+		if receipt, err := distributioninstall.ReadReceipt(aiHome); err == nil && strings.EqualFold(receipt.BinarySHA256, record.SHA256) {
+			version = strings.TrimSpace(receipt.ReleaseVersion)
 		}
 	}
-	if runtimeVersion == "" {
-		if receipt, rErr := distributioninstall.ReadReceipt(aiHome); rErr == nil {
-			runtimeVersion = strings.TrimSpace(receipt.ReleaseVersion)
-		}
+	res.Status = StatusPass
+	res.Remediation = ""
+	res.Details["version"] = version
+	res.Details["pid"] = record.PID
+	res.Summary = fmt.Sprintf("reachable at %s (HTTP %d) pid=%d", baseURL, resp.StatusCode, record.PID)
+	if version != "" {
+		res.Summary += " version=" + version
 	}
-	res.Details["version"] = runtimeVersion
-	res.Details["httpStatus"] = resp.StatusCode
-	summary := fmt.Sprintf("reachable at %s (HTTP %d)", baseURL, resp.StatusCode)
-	if runtimeVersion != "" {
-		summary += " version=" + runtimeVersion
-	}
-	if runtimePID > 0 {
-		summary += fmt.Sprintf(" pid=%d", runtimePID)
-	}
-	res.Summary = summary
 	return res
 }
 

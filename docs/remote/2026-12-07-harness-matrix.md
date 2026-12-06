@@ -2,7 +2,7 @@
 
 **R07 部分完成。** Mac 上的 DSH Web 已用真实模型恢复原生会话并完成文件读写。Pi 已在手动压缩后从新进程读回摘要中的标记。Pi 的另一条会话完成两次自动压缩，随后恢复失败。隔离 AIH Gateway 已在进程被强制停止后恢复一条真实 DeepSeek 工具回合。
 
-本次本地实测发生在北京时间 00:22–00:35。CLI 基线为 `4be6933ff`，DSH 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
+本次本地实测发生在北京时间 00:22–00:43。CLI 基线为 `4be6933ff`，DSH 使用该基线加启动修复 `81786cc8e` 的两文件改动。隔离 Gateway 另从 `fe0005d70` 构建。任务使用独立数据目录、新会话和只含随机色号的文件。原始时间、工具回执、字段名、大小和文件摘要保存在本机 `.test-artifacts/r01-r18-resume-harness/`。下表的 JSON 均在此目录。
 
 ## 本轮真实推理与恢复
 
@@ -24,6 +24,18 @@
 3. **Pi 恢复和压缩。** 用 `aih harness pi --model deepseek-flash -- --session-dir "$session_dir" --session-id "$uuid" --tools read -p "$prompt"` 启动，用 `aih pi resume "$session_file" --model deepseek-flash --no-tools -p "$followup"` 选回原始 JSONL。手动案例在独立设置中保留 20 个近期 token，再发送 Pi RPC 的 `compact` 命令。自动案例在 128,000 token 窗口内设 `reserveTokens=126200`、`keepRecentTokens=40`，将触发阈值缩到 1,800 token。
 4. **两类 HTTP 400。** 自动压缩后的 Pi 重试在线路中只有一条 assistant 历史，键为 `content`、`reasoning_content`、`role`，推理字段 597 字节，请求无账号钉选和连续性 scope。Chat decoder 将该字段读为摘要，Claude 编码器严格拒绝缺少兼容原始载体的摘要，客户端收到 `unsupported_parameter`。未钉选的 DSH 失败回合也留下了含 reasoning 的工具历史及同一错误码，未单独抓取该失败请求的线路。相反，12-06 Suite 5C 的第二轮明确返回 `thinking_continuity_unavailable`，表明已进入身份、账号和历史匹配检查。前一轮响应仅为 `OK`。[Chat 解码器](../../internal/adapters/clientprotocol/openaichatcompletions/message_decoder.go) · [Claude 内容编码器](../../internal/adapters/claude/messages/content_encoder.go) · [HTTP 错误处理](../../internal/transport/http/openaichatcompletionsapi/handler.go)
 5. **Gateway 重启。** 独立的回环 AIH Server 使用自己的 SQLite 和一次性本地密钥，通过转发连接已授权的实际模型 Gateway。首次注册账号后立即推理，目录尚未就绪，得到 `404 model_not_found`。复验先执行 `aih account models refresh` 并确认目标模型可用。故障只施加给独立进程。现有 Gateway 与实际模型服务在两个请求间持续运行。隔离二进制 SHA-256 为 `1a1c8acf477460e409aae9c04c6aa466f511592b8a43eb22fcbbf80cf2d4c853`，构建时用 Go overlay 为一个并行编辑文件选取该提交的原始 blob。见 `gateway-real-restart.json` 与 `gateway-restart-build.json`。
+
+### Pi 自动压缩后保留了哪些绑定
+
+额外三条 Pi 1.4.0 原生会话使用隔离 Gateway、明确选择的账号和实际 `deepseek-v4.1-flash` 上游。用 `aih harness pi --provider claude --account "$ref"` 启动，用 `aih pi "$ref" resume "$session_file"` 恢复。每个模型 POST 都保留正确的 `X-Account-Ref`。后两条另外通过 Pi 的 `before_provider_headers` 扩展钩子，为指定会话和 AIH 模型添加同一随机 scope 与 `deepseek-unsigned`。逐次对照确认普通推理、压缩与恢复请求均保留这两个字段。测试专用扩展只在这两个会话生效。
+
+| 会话 | 压缩后所保留的 assistant | 实际结果 |
+| --- | --- | --- |
+| `dd7d28e8-19db-4b1b-a014-e05cef0b8451`，仅固定账号 | 两次自动压缩，末次保留 17 字节纯文本 | 新进程首试 503，Pi 原生重试得到 200，答对色号 |
+| `8d53ae5e-45b4-4db9-8352-01fc52c10303`，固定账号及 scope | 两次自动压缩，末次摘要 1,434 字节，保留此前的 190 字节 thinking 及 17 字节文本 | 首轮文件回合答对。新进程恢复带上相同绑定并返回 `X-Aih-Thinking-Continuity: degraded`、HTTP 400 `unsupported_parameter` |
+| `94d4b708-a04f-4e7b-8545-248f58935bf6`，固定账号及 scope | 一次自动压缩，保留原 assistant 的 364 字节 thinking 和 `read` 调用。原生工具结果匹配原调用 ID | 同一进程在工具回传时已返回 degraded / 400。新进程使用相同工具设置恢复，再次得到同一结果。实际上游只收到最初生成工具调用和生成摘要的两次请求，均为 200 |
+
+第三条会话的 system 内容在三个业务请求中摘要一致。用户消息在压缩前的 SHA-256 以 `6bd22fa21d6a` 开头，压缩后两次均为 `c1db405154dc`。原始模型响应、Pi 原生历史及两次回传中的 364 字节推理 SHA-256 都以 `b486030a6805` 开头。Gateway 的连续性查找把可见历史前缀计入索引，允许重新建立绑定的前缀限于纯文本；此处新摘要后保留了旧推理和工具调用。证据为 `pi-explicit-account-wire.json`、`pi-explicit-compaction-boundaries.json`、`pi-explicit-scope-digests.json` 和 `pi-explicit-scope-proof.json`。[Gateway 连续性处理](../../internal/transport/http/openaichatcompletionsapi/thinking_continuity.go)
 
 ## 支持范围与历史证据
 
@@ -50,4 +62,4 @@
 | F05、F09 | 12-06 Suite 2 的五个房间成员、消息幂等、操作员 ACK 和拓扑查询。采样时五个节点均为 `nativeConnected=false` | 同一轮在线的两个原生模型真实互投与 ACK、去重、断线后账本与界面一致 |
 | F06 | 本轮 Pi 与 DSH 实际调用上游，另有显式账号和模型的 DSH 流程。12-06 Gateway 的 `gemini-2.5-flash`、`deepseek-flash` 返回正确标记，`gpt-5.4` 返回 403 | 其余明确支持的 Harness × 账号 × 模型组合 |
 | F07、I03 | 一条显式绑定的 DeepSeek 无签名工具回合跨隔离 Gateway 强制重启恢复。DSH 的含推理工具历史在显式模式中通过 | 其他模型、原生签名载体、物理断网、Hub / Connector / Harness 联合故障 |
-| F08 | Pi 的精确会话与手动压缩后新进程续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩后池路由返回 400。DSH 压缩、跨设备消息及其余客户端续聊 |
+| F08 | Pi 的精确会话、手动压缩和一个仅保留纯文本的自动压缩案例在新进程中续聊成功。DSH Web 浏览器刷新和显式绑定后的进程重启均恢复原会话 | Pi 自动压缩保留非空推理的三个案例返回 400，包含两个全程显式绑定路由。DSH 压缩、跨设备消息及其余客户端续聊 |

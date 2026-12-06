@@ -30,6 +30,7 @@ type volume struct {
 	workspace             string
 	writer                WriteClient
 	mutationMu            sync.Mutex
+	appendWitnesses       map[*writeHandle]p.MountMetadata // protected by mutationMu; live local handles only
 	writeBlocked          bool
 	recoverHandles        bool
 	rootIdentity          string

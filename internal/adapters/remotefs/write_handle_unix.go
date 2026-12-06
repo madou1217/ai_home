@@ -151,6 +151,11 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if err := validateMutation(r); err != nil {
 		return p.MutationResult{}, err
 	}
+	// Capture the exact preimage before the journal admits the operation.
+	// Only an append applied by this call (not an outcome replay) may
+	// advance cooperating descriptors after durable completion.
+	previous := w.expected
+	appliedAppend := false
 	out, err := m.runMutation(ctx, r, in, evidence(r), func() p.MutationResult {
 		reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 		ambiguous := func() p.MutationResult {
@@ -232,12 +237,37 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		}
 		md := mountAttributes(info)
 		out.Metadata = &md
+		appliedAppend = in.Operation == p.MutationAppend
+		if appliedAppend {
+			out.AppendPrevious = &previous
+		}
 		return out
 	})
 	if err != nil {
 		return p.MutationResult{}, err
 	}
+	if appliedAppend && out.State == string(journal.Committed) {
+		m.advanceAppendPeers(w, previous)
+	}
 	return out, nil
+}
+
+// advanceAppendPeers runs with m.mu held, after the original append's
+// verified bytes and terminal journal outcome are durable. It advances only
+// live append descriptors for the identical path, parent and preimage. A
+// noncooperating edit, replaced inode, stale peer or non-append writer must
+// never be rebased onto the current version. Session recovery still requires
+// the original strict version witness; this is not cross-session recovery.
+func (m *Mutator) advanceAppendPeers(w *writeDescriptor, previous p.MountMetadata) {
+	for _, peer := range m.writers {
+		if peer == w || peer.failed || !peer.appendMode || peer.path != w.path || peer.parentIdentity != w.parentIdentity || peer.expected != previous {
+			continue
+		}
+		peer.expected = w.expected
+		if _, err := m.checkWriter(peer); err != nil {
+			peer.failed = true
+		}
+	}
 }
 func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.RemoteFSReadResult, error) {
 	m.mu.Lock()

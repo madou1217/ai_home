@@ -36,13 +36,27 @@ func (h *handle) reopen(ctx context.Context) syscall.Errno {
 	return 0
 }
 func (h *writeHandle) reopen(ctx context.Context) syscall.Errno {
+	h.v.mutationMu.Lock()
+	defer h.v.mutationMu.Unlock()
+	return h.reopenLocked(ctx)
+}
+
+func (h *writeHandle) reopenLocked(ctx context.Context) syscall.Errno {
+	if h.v.writeBlocked || h.appendRecoveryBlocked {
+		return syscall.EIO
+	}
 	if e := h.v.checkRoot(ctx); e != 0 {
 		return e
 	}
-	r, e := h.v.openWrite(ctx, h.path, h.parent, h.expected, h.appendMode)
+	expected := h.expected
+	if witness, ok := h.v.appendWitnesses[h]; ok {
+		expected = witness
+	}
+	r, e := h.v.openWrite(ctx, h.path, h.parent, expected, h.appendMode)
 	if e != 0 {
 		return e
 	}
 	h.id = r.id
+	h.expected = expected
 	return 0
 }

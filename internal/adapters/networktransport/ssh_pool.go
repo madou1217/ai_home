@@ -245,7 +245,7 @@ func sshPoolKey(cfg sshremote.Config, depth int) string {
 			d, strings.ToLower(strings.TrimSpace(c.Host)), c.Port, c.User, c.AuthType,
 			c.IdentityFile, c.KnownHostsPath, c.HomeDir, c.StrictHostKeyChecking, strings.Join(c.HostKeyAlgorithms, ","))
 		// Include hashed credential material so distinct keys/passwords never collide.
-		cred := sha256.Sum256([]byte(c.Password + "\x00" + c.PrivateKey))
+		cred := sha256.Sum256([]byte(c.Password + "\x00" + c.PrivateKey + "\x00" + c.Passphrase))
 		h.Write(cred[:])
 		if c.Jump != nil && d < 5 {
 			writeCfg(*c.Jump, d+1)

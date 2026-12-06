@@ -42,7 +42,7 @@ type peerStreamResult struct {
 	err  error
 }
 
-// peerConnector 共享一条 SSH 客户端给多个转发器；转发器关闭时不能关闭客户端。
+// peerConnector 共享一条 SSH 客户端给转发器；转发器关闭时不能关闭控制客户端。
 type peerConnector struct {
 	client *sshremote.Client
 }
@@ -52,6 +52,18 @@ func (connector peerConnector) DialTCP(ctx context.Context, network, address str
 }
 
 func (connector peerConnector) Close() error { return nil }
+
+// sharedPeerConnector 让 HTTP 与 SOCKS5 两个转发器共享同一个可重连连接器，
+// 避免关闭其中一个转发器时提前关闭另一个正在使用的 SSH 连接器。
+type sharedPeerConnector struct {
+	inner proxytransport.Connector
+}
+
+func (connector sharedPeerConnector) DialTCP(ctx context.Context, network, address string) (net.Conn, error) {
+	return connector.inner.DialTCP(ctx, network, address)
+}
+
+func (connector sharedPeerConnector) Close() error { return nil }
 
 func runProxyServePeer(ctx context.Context, options proxyServeOptions, runtime commandRuntime) (err error) {
 	client, err := openSSHClient(ctx, runtime, options.peer, options.peerVia)
@@ -135,7 +147,16 @@ func runProxyServePeer(ctx context.Context, options proxyServeOptions, runtime c
 		}
 	}
 
-	httpForward, err := proxytransport.NewSSH(streamCtx, peerConnector{client}, proxytransport.SSHOptions{
+	reconnecting, err := proxytransport.NewReconnectingConnector(peerConnector{client}, func(factoryCtx context.Context) (proxytransport.Connector, error) {
+		return openSSHClient(factoryCtx, runtime, options.peer, options.peerVia)
+	})
+	if err != nil {
+		cancel()
+		return fmt.Errorf("无法初始化可重连 SSH 连接器: %w", err)
+	}
+	defer func() { _ = reconnecting.Close() }()
+
+	httpForward, err := proxytransport.NewSSH(streamCtx, sharedPeerConnector{reconnecting}, proxytransport.SSHOptions{
 		RemoteAddress: remoteHTTP,
 		ListenAddress: options.listen,
 	})
@@ -147,7 +168,7 @@ func runProxyServePeer(ctx context.Context, options proxyServeOptions, runtime c
 
 	var socksForward *proxytransport.SSH
 	if remoteSOCKS != "" {
-		socksForward, err = proxytransport.NewSSH(streamCtx, peerConnector{client}, proxytransport.SSHOptions{
+		socksForward, err = proxytransport.NewSSH(streamCtx, sharedPeerConnector{reconnecting}, proxytransport.SSHOptions{
 			RemoteAddress: remoteSOCKS,
 			ListenAddress: peerSOCKSListenAddress(options.listen),
 		})
@@ -308,8 +329,8 @@ func peerSOCKSListenAddress(listen string) string {
 }
 
 // peerPath 是 SSH 对等链路报告给管理面的路径证据。
-// 这里按“已配置拓扑”区分：无跳板 => direct-p2p；有 --peer-via 或连接记录
-// 自带 egressConnectionId => peer-relay。它是应用层证据，不是运营商级探针。
+// 按 ADR-003 口径，无跳板的 SSH direct-tcpip 报告 ssh-forward（而非误导性的 direct-p2p）；
+// 有 --peer-via 或连接记录自带 egressConnectionId 时报告 peer-relay。
 type peerPath struct {
 	Mode       string            `json:"mode"`
 	Confidence string            `json:"confidence"`
@@ -329,11 +350,11 @@ func peerPathFor(ctx context.Context, runtime commandRuntime, options proxyServe
 		}
 	}
 	return peerPath{
-		Mode:       "direct-p2p",
+		Mode:       "ssh-forward",
 		Confidence: "configured",
 		Evidence: map[string]string{
 			"source":    "ssh-direct-tcpip",
-			"path":      "direct",
+			"path":      "ssh-direct",
 			"transport": "ssh",
 		},
 	}
@@ -353,8 +374,8 @@ func peerRelayPath(source string) peerPath {
 
 func peerPathLabel(path peerPath) string {
 	switch path.Mode {
-	case "direct-p2p":
-		return "直连 P2P（SSH direct-tcpip，无跳板）"
+	case "ssh-forward":
+		return "SSH 转发（SSH direct-tcpip，无跳板）"
 	case "peer-relay":
 		return "对等中继（SSH 跳板）"
 	default:

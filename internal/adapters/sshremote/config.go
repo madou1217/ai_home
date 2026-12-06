@@ -1,6 +1,7 @@
 package sshremote
 
 import (
+	"context"
 	"net"
 	"os"
 	"strconv"
@@ -33,7 +34,11 @@ type Config struct {
 	AuthType     string
 	Password     string
 	PrivateKey   string
+	Passphrase   string
 	IdentityFile string
+	// DialContext optionally replaces direct net.Dialer dialing when Jump is nil,
+	// allowing SSH sessions to tunnel over HTTP/SOCKS proxies or Network Fabric.
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 	// KnownHostsPath 为空时用 <home>/.ssh/known_hosts；文件不存在按 accept-new 创建。
 	KnownHostsPath string
 	// StrictHostKeyChecking disables automatic trust-on-first-use.

@@ -434,10 +434,15 @@ func (s *codexNativeSession) prompt(ctx context.Context, text string) (retErr er
 			var call struct {
 				ThreadID, TurnID, CallID, Tool string
 				Namespace                      *string
+				SupportedResultFormat          *string
 				Arguments                      json.RawMessage
 			}
 			if strictClaudeJSON(r.Params, &call) != nil || turnID == "" || call.ThreadID != s.thread || call.TurnID != turnID || call.Namespace != nil || !validCodexID(call.CallID) || !codexToolAllowed(call.Tool) || seenCalls[call.CallID] || len(seenCalls) >= 4096 {
 				return errors.New("invalid, duplicate or unadmitted Codex tool call")
+			}
+			// Codex 0.174 also accepts contentItems when it advertises structuredContent.
+			if call.SupportedResultFormat != nil && *call.SupportedResultFormat != "structuredContent" {
+				return errors.New("unsupported Codex dynamic tool result format")
 			}
 			seenCalls[call.CallID] = true
 			result := (&authorityToolHost{root: s.root, files: s.files, host: s.host}).tool(turnCtx, call.Tool, call.Arguments)

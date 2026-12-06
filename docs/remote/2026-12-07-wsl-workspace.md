@@ -79,3 +79,5 @@
 适配器现在对同一会话只关闭一次，并将窗口尺寸调整与关闭串行执行。实机使用同一候选 Server 并行打开 A、B 两个普通 `cmd.exe` 终端。A 接回后再次收到正确回显，关闭 A 后 B 仍能输入并取得自己的标记。关闭 B 后，在同一服务上新开 C、读到第三个标记并关闭。三次关闭均返回 200，各旧终端再接入均返回 404。五次服务检查均为 200，服务 PID 21680 和启动时间保持一致。A、B 运行时观测到的两组 `cmd`、`conhost` 原进程在这两次关闭后均已退出，C 的 PID 27812、35404 也在关闭后退出。Server SHA-256 为 `7146db5625d73b58f45f6f182c3d02abc57b4015ba5cdb21b4a0f4398c1ba2f3`。见 `windows-conpty-candidate.json`。
 
 macOS 下 `pty`、`terminalsession`、`webuiterminalapi` 三个包的既有检查通过。面向 Windows 的 `go vet` 在原版和候选均报告 `native_windows.go:253` 的既有 `unsafe.Pointer` 诊断。见 `conpty-package-checks.json`。
+
+单独在 Windows 原生入口尝试 `workspace connect --native --isolated-pty`，产品确认 NTFS 可用后退出 1，提示 Windows 需要显式指定 `--wsl-distribution`。Windows 的普通 WebTerminal 与 WSL2 原生受管 PTY 分别完成了上述验收。该机 WSL 2.6.3 只登记了 Debian；当前用户的 Debian 应用包和受检 WSL 安装目录没有可复用的空白发行镜像。实验结束时，两个私有 Workspace 已撤销，Windows 的专用监听和进程、WSL2 临时用户单元和两个私有目录均已清理。Debian 随后自然回到 Stopped。见 `windows-native-owned-pty-gate.json`、`wsl-private-distro-inventory.json`、`guest-cleanup.json` 和 `windows-cleanup.json`。

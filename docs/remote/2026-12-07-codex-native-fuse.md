@@ -28,10 +28,26 @@ AWS 上的 AIH 1.0.17-rc.1 建立了真实挂载和新线程。模型首次调�
 
 AWS 登录 shell 的默认 `umask 002` 使第一次新建的原生 rollout 权限为 0664。文件写入成功后，AIH 按现有权限检查拒绝提交该线程检查点，并将其保留为 dirty。新建 controller 时使用任务进程的 `umask 077`，原生 rollout 权限为 0600。模型回合正常完成，`/exit` 退出 0。线程 `01a24c8c-88b7-7332-80c8-939ed7f52b12` 的 144,563 字节 rollout 与 AIH 的单轮检查点 SHA-256 一致，均为 `b936261e2e79b78be22bc8efe815f0a9652d1807e7b66899465ceaefee5b80bf`。
 
-随后对该线程调用 `--codex-resume`，新进程在接受任何模型输入前退出 1。同一任务线程的官方协议回执显示，新进程在 `thread/resume` 时选回 `local` 环境。AIH 要求显式空环境，因此拒绝继续。此次跨进程恢复仍有缺口。
+随后对该线程调用 `--codex-resume`，新进程在接受任何模型输入前退出 1。同一任务线程的官方协议回执显示，新进程在 `thread/resume` 时选回 `local` 环境。该版本的 AIH 要求显式空环境，因此拒绝继续。
+
+### 从旧发行版的检查点续聊
+
+同日另建 Mac 权威目录与 AWS 挂载。正式发行版 AIH 1.0.17-rc.1 在 `umask 077` 下，用同机 Codex #5 和 `gpt-6.2-sol` 新建持久线程 `01a24c9a-488d-77b3-9d9c-dffdf8782a55`，让模型记住随机串，收到 `SAVED` 后正常退出。此时才在 Mac 放入第二个随机串，写入 `next.txt`。
+
+提交 `2514f57ab` 的候选使用相同 controller、账号、模型与挂载调用 `--codex-resume`。它核对先前已提交的完整历史和该挂载的唯一默认 `local` 环境，调用官方 `thread/settings/update` 清空环境，再通过 `thread/read` 验证同一线程的环境数组为 `[]` 且处于 idle。正式协议追加了一条设置回执。主机独立读取原生 rollout 作了如下核对。[恢复时的设置校验](../../internal/runtime/remoteworkspace/codex_resume_settings_linux.go)
+
+| 检查点 | 原生字节数 | SHA-256 |
+| --- | ---: | --- |
+| 原发行版完成第一轮 | 120,163 | `3ebd7a2621b6555715badbd9446b924d756610f335215ae31a66ce41154b9220` |
+| 候选完成环境回读，尚未发送第二轮 | 120,917 | `1e5b3488db1693f278381e4c4e43b8391eb565253ccba5c37cdb95ad29f51b07` |
+| 完成第二轮 | 130,435 | `5f09f23de8ae5c2b28b0e6ee2b5ff91f9f45309099ddc086c898888ae5ce5b2c` |
+
+新回执占 754 字节。旧前缀的每个字节仍与旧检查点相符。除时间戳外，新增的整行与同一线程上次已提交的设置回执逐字节相同。候选保留了转换前后的摘要和字节数。第二轮里，模型正确复述上轮随机串，又通过 `read_file` 取得新文件里的随机串。两个原生进程均退出 0，最终账本为两轮、`dirty=false`，与 0600 原生 rollout 的完整摘要一致。此次恢复覆盖正常退出后的新进程续聊。断电与网络中断尚待实机验收。
 
 ## 复核证据
 
 原始回执位于 `.test-artifacts/r01-r18-r03-codex-native/`。账号与内核挂载见 `aws-codex-identity.json`、`aws-live-mount.json`。原版拒绝、官方 schema 和实际请求见 `aws-real-baseline.json`、`official-schema.json`、`mac-official-dynamic-wire.json`。权威文件、审批、命令退出和原生工具账目见 `mac-file-proof.json`、`mac-approval-pending.json`、`mac-command-exit.json`、`aws-first-clean-turn.json`。持久化和恢复限制见 `aws-persistent-initial-fence.json`、`aws-resume-fields.json`。
 
 AWS 复核挂载已解除并清除任务候选程序和私有解包。Mac 已撤销本次登记，隔离 Server 和 Connector 均已停止。两端回执见 `aws-unmount-and-release.json` 和 `mac-cleanup.json`。
+
+后续跨发行版恢复回执在同目录的 `f07/`，包括 `original-release-checkpoint.json`、`before-resumed-turn.json`、`aws-native-settings-prefix.json`、`aws-resumed-live-markers.json`、`aws-native-rollout.json` 和两端清理回执。两组历史分别属于各自新建的任务线程。

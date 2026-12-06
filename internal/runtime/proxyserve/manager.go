@@ -52,10 +52,14 @@ type Request struct {
 	Peer    string `json:"peer,omitempty"`
 	PeerVia string `json:"peerVia,omitempty"`
 	PeerAIH string `json:"peerAih,omitempty"`
+	// Fabric 非空时通过 Network Fabric proxy-borrow mTLS 服务借用目标 NodeID 的出口。
+	Fabric     string `json:"fabric,omitempty"`
+	FabricPath string `json:"fabricPath,omitempty"`
+	AllowRelay bool   `json:"allowRelay,omitempty"`
 }
 
 // PathEvidence 是对等链路的脱敏路径证据。
-// Mode 取值与 network.connector 的 direct-p2p / peer-relay 语义一致。
+// Mode 取值与 core/network.Mode（ssh-forward / quic-endpoint / peer-relay 等）一致。
 type PathEvidence struct {
 	Mode       string `json:"mode,omitempty"`
 	Confidence string `json:"confidence,omitempty"`
@@ -74,10 +78,11 @@ type View struct {
 	SOCKS5URL string `json:"socks5Url,omitempty"`
 	StartedAt int64  `json:"startedAt,omitempty"`
 	Error     string `json:"error,omitempty"`
-	// Transport 为 server（本机管理面）或 ssh-peer（经 SSH 借用远端入口）。
+	// Transport 为 server（本机管理面）、ssh-peer（经 SSH 借用远端入口）或 fabric（经 Fabric proxy-borrow 借用）。
 	Transport string `json:"transport,omitempty"`
 	Peer      string `json:"peer,omitempty"`
 	PeerVia   string `json:"via,omitempty"`
+	Fabric    string `json:"fabric,omitempty"`
 	// Path 只在对等模式下出现；本机管理面模式不虚构 P2P 路径。
 	Path *PathEvidence `json:"path,omitempty"`
 }
@@ -198,7 +203,14 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	peer := strings.TrimSpace(request.Peer)
 	peerVia := strings.TrimSpace(request.PeerVia)
 	peerAIH := strings.TrimSpace(request.PeerAIH)
-	if !validPeerField(peer, 256) || !validPeerField(peerVia, 256) || !validPeerField(peerAIH, 512) {
+	fabric := strings.TrimSpace(request.Fabric)
+	fabricPath := strings.TrimSpace(request.FabricPath)
+	if !validPeerField(peer, 256) || !validPeerField(peerVia, 256) || !validPeerField(peerAIH, 512) ||
+		!validPeerField(fabric, 128) || !validPeerField(fabricPath, 512) {
+		manager.mu.Unlock()
+		return View{}, ErrPeerInvalid
+	}
+	if peer != "" && fabric != "" {
 		manager.mu.Unlock()
 		return View{}, ErrPeerInvalid
 	}
@@ -206,7 +218,11 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 		manager.mu.Unlock()
 		return View{}, ErrPeerInvalid
 	}
-	if peer == "" && manager.serverURL == "" {
+	if fabric == "" && (fabricPath != "" || request.AllowRelay) {
+		manager.mu.Unlock()
+		return View{}, ErrPeerInvalid
+	}
+	if peer == "" && fabric == "" && manager.serverURL == "" {
 		manager.mu.Unlock()
 		return View{}, ErrServerURL
 	}
@@ -229,7 +245,16 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	}
 	args := []string{"proxy", "serve", "--json", "--selector", selector}
 	transport := "server"
-	if peer != "" {
+	if fabric != "" {
+		transport = "fabric"
+		args = append(args, "--fabric", fabric)
+		if fabricPath != "" {
+			args = append(args, "--fabric-path", fabricPath)
+		}
+		if request.AllowRelay {
+			args = append(args, "--allow-relay")
+		}
+	} else if peer != "" {
 		transport = "ssh-peer"
 		args = append(args, "--peer", peer)
 		if peerVia != "" {
@@ -307,6 +332,7 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 			Transport: transport,
 			Peer:      peer,
 			PeerVia:   peerVia,
+			Fabric:    fabric,
 		},
 		exited: make(chan struct{}),
 	}

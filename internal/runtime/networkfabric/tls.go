@@ -10,6 +10,8 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -42,6 +44,163 @@ func (m *Manager) Dial(ctx context.Context, raw net.Conn, target network.NodeID,
 }
 func (m *Manager) Accept(ctx context.Context, raw net.Conn, service network.ServiceID) (*Channel, error) {
 	return m.handshake(ctx, raw, "", service, true)
+}
+
+// acceptDispatched performs a single-layer ALPN-dispatched Fabric mTLS server
+// handshake across an explicit allowlist of registered services.
+func (m *Manager) acceptDispatched(ctx context.Context, raw net.Conn, allowed map[network.ServiceID]bool) (result *Channel, err error) {
+	if raw == nil {
+		return nil, network.ErrIdentity
+	}
+	defer func() {
+		if result == nil {
+			raw.Close()
+		}
+	}()
+	if len(allowed) == 0 {
+		return nil, network.ErrService
+	}
+	finish, e := m.beginHandshake(raw)
+	if e != nil {
+		return nil, e
+	}
+	defer finish()
+
+	protos := make([]string, 0, len(allowed))
+	for svc, ok := range allowed {
+		if !ok || !network.ValidServiceID(svc) {
+			continue
+		}
+		protos = append(protos, "aih-fabric/1/"+string(svc))
+	}
+	if len(protos) == 0 {
+		return nil, network.ErrService
+	}
+	sort.Strings(protos)
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var peer network.NodeID
+	var service network.ServiceID
+	var epoch uint64
+	config := &tls.Config{
+		MinVersion:             tls.VersionTLS13,
+		Certificates:           []tls.Certificate{m.cert},
+		NextProtos:             protos,
+		ClientAuth:             tls.RequireAnyClientCert,
+		SessionTicketsDisabled: true,
+	}
+	config.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) != 1 || !strings.HasPrefix(cs.NegotiatedProtocol, "aih-fabric/1/") {
+			return network.ErrIdentity
+		}
+		svc := network.ServiceID(strings.TrimPrefix(cs.NegotiatedProtocol, "aih-fabric/1/"))
+		if !allowed[svc] || !network.ValidServiceID(svc) {
+			return network.ErrService
+		}
+		cert := cs.PeerCertificates[0]
+		key, ok := cert.PublicKey.(ed25519.PublicKey)
+		if !ok {
+			return network.ErrIdentity
+		}
+		id, e := network.DeriveNodeID(key)
+		if e != nil || id == m.id {
+			return network.ErrIdentity
+		}
+		now := time.Now()
+		if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) || cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
+			return network.ErrIdentity
+		}
+		r, e := m.authorize(ctx, id, svc)
+		if e != nil {
+			return e
+		}
+		if !r.Key.Equal(key) {
+			return network.ErrIdentity
+		}
+		peer, service, epoch = id, svc, r.Epoch
+		return nil
+	}
+
+	conn := tls.Server(raw, config)
+	if err = conn.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	deadline, _ := ctx.Deadline()
+	if err = raw.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+	defer stop()
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if m.trustUpdating == peer {
+		m.mu.Unlock()
+		return nil, network.ErrEpoch
+	}
+	revision := m.trustRevision
+	m.mu.Unlock()
+
+	r, err := m.authorize(ctx, peer, service)
+	if err != nil {
+		return nil, err
+	}
+	if r.Epoch != epoch {
+		return nil, network.ErrEpoch
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	if m.trustUpdating == peer || m.trustRevision != revision {
+		m.mu.Unlock()
+		return nil, network.ErrEpoch
+	}
+	if len(m.sessions) >= maxActiveChannels {
+		m.mu.Unlock()
+		return nil, ErrCapacity
+	}
+	if outer, ok := raw.(*Channel); ok && outer.closed.Load() {
+		m.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	m.sessionSequence++
+	c := &Channel{manager: m, tls: conn, raw: raw, peer: peer, service: service, epoch: epoch, done: make(chan struct{}), sequence: m.sessionSequence, incoming: true}
+	m.sessions[c] = struct{}{}
+	m.mu.Unlock()
+
+	if _, err = c.Write([]byte{1}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	if !stop() || ctx.Err() != nil {
+		c.Close()
+		return nil, context.DeadlineExceeded
+	}
+	if err = raw.SetDeadline(time.Time{}); err != nil {
+		c.Close()
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.closed || c.closed.Load() {
+		m.mu.Unlock()
+		c.Close()
+		return nil, net.ErrClosed
+	}
+	c.readyAt = time.Now()
+	c.ready.Store(true)
+	m.mu.Unlock()
+	return c, nil
 }
 
 func (m *Manager) handshake(ctx context.Context, raw net.Conn, target network.NodeID, service network.ServiceID, server bool) (result *Channel, err error) {

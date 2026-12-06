@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madou1217/ai_home/core/network"
 	"github.com/madou1217/ai_home/internal/runtime/proxycontrol"
 	"github.com/madou1217/ai_home/internal/runtime/proxyregion"
 	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
@@ -40,11 +41,12 @@ func runProxyCommand(ctx context.Context, arguments []string, runtime commandRun
 }
 
 func writeProxyCommandUsage(runtime commandRuntime) {
-	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy serve [--selector auto|pool|ssh:<id>|节点ID|地区范围 us,sg / lax / exclude:cn] [--server URL | --ssh <connectionId> | --peer <connectionId>] [--no-socks] [--system --system-service <name>] [--system-dry-run] [--json]")
+	_, _ = fmt.Fprintln(runtime.stdout, "用法: aih proxy serve [--selector auto|pool|ssh:<id>|节点ID|地区范围 us,sg / lax / exclude:cn] [--server URL | --ssh <connectionId> | --peer <connectionId> | --fabric <nodeId>] [--fabric-path <pathId>] [--allow-relay] [--no-socks] [--system --system-service <name>] [--system-dry-run] [--json]")
 	_, _ = fmt.Fprintln(runtime.stdout, "")
 	_, _ = fmt.Fprintln(runtime.stdout, "通过远端 AIH Server 的代理租约，在当前主机建立 loopback HTTP 与 SOCKS5 代理入口。")
 	_, _ = fmt.Fprintln(runtime.stdout, "需要 AIH_SERVER_MANAGEMENT_KEY；--server 直达管理面，--ssh 自动建立本地转发。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--peer 在远端 AIH 上启动代理入口并经 SSH 转发到本机，不需要远端管理密钥；--peer-via 可指定跳板。")
+	_, _ = fmt.Fprintln(runtime.stdout, "--fabric 经 Network Fabric proxy-borrow mTLS 服务借用已信任节点的代理出口，无需远端管理密钥或 shell。")
 	_, _ = fmt.Fprintln(runtime.stdout, "--system 显式写入系统 HTTP/HTTPS 代理，退出时恢复；macOS 必须指定 --system-service。")
 	_, _ = fmt.Fprintln(runtime.stdout, "aih proxy regions [--all] [--json] 查看 2 字国家码 / 3 字城市码及中文名。")
 	_, _ = fmt.Fprintln(runtime.stdout, "命令持续运行，Ctrl+C 释放租约；不会修改系统代理，除非指定 --system。")
@@ -60,6 +62,9 @@ type proxyServeOptions struct {
 	peer              string
 	peerVia           string
 	peerAih           string
+	fabric            string
+	fabricPath        string
+	allowRelay        bool
 	noSocks           bool
 	httpPort          int
 	socksPort         int
@@ -108,6 +113,9 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	flags.StringVar(&options.peer, "peer", "", "在远端 AIH 上启动代理入口并经 SSH 转发到本机（SSH 连接 ID）")
 	flags.StringVar(&options.peerVia, "peer-via", "", "--peer 的可选 SSH 跳板连接 ID（复用现有 mesh 链路）")
 	flags.StringVar(&options.peerAih, "peer-aih", "aih", "远端 aih 可执行文件路径（Windows 可传绝对路径）")
+	flags.StringVar(&options.fabric, "fabric", "", "通过 Network Fabric proxy-borrow mTLS 服务借用目标节点代理出口（目标 NodeID）")
+	flags.StringVar(&options.fabricPath, "fabric-path", "", "--fabric 可选的显式路径 ID（多个用逗号分隔）")
+	flags.BoolVar(&options.allowRelay, "allow-relay", false, "--fabric 允许在直连不可用时回退 peer-relay")
 	flags.BoolVar(&options.noSocks, "no-socks", false, "不启动本地 SOCKS5 入口，只提供 HTTP 代理")
 	flags.IntVar(&options.httpPort, "http-port", 6152, "本机 HTTP 代理端口；空闲时默认 6152，被占用则回退随机端口")
 	flags.IntVar(&options.socksPort, "socks-port", 6153, "本机 SOCKS5 代理端口；空闲时默认 6153，被占用则回退随机端口")
@@ -157,6 +165,8 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	options.peer = strings.TrimSpace(options.peer)
 	options.peerVia = strings.TrimSpace(options.peerVia)
 	options.peerAih = strings.TrimSpace(options.peerAih)
+	options.fabric = strings.TrimSpace(options.fabric)
+	options.fabricPath = strings.TrimSpace(options.fabricPath)
 	options.systemService = strings.TrimSpace(options.systemService)
 	if options.httpPort < 0 || options.httpPort > 65535 {
 		return options, errors.New("--http-port 必须在 0-65535")
@@ -174,8 +184,17 @@ func parseProxyServeOptions(args []string) (proxyServeOptions, error) {
 	if _, _, scopeErr := proxyregion.Parse(options.selector); scopeErr != nil {
 		return options, fmt.Errorf("--selector 地区范围无效: %w", scopeErr)
 	}
-	if countNonEmpty(options.server, options.ssh, options.peer) > 1 {
-		return options, errors.New("--server、--ssh 与 --peer 只能选择一个")
+	if countNonEmpty(options.server, options.ssh, options.peer, options.fabric) > 1 {
+		return options, errors.New("--server、--ssh、--peer 与 --fabric 只能选择一个")
+	}
+	if options.fabric != "" && !network.ValidNodeID(network.NodeID(options.fabric)) {
+		return options, errors.New("--fabric 必须是有效的 NodeID（aih:n1:...）")
+	}
+	if (options.fabricPath != "" || options.allowRelay) && options.fabric == "" {
+		return options, errors.New("--fabric-path 与 --allow-relay 需要配合 --fabric 使用")
+	}
+	if options.fabric != "" && (options.system || options.tun || options.systemService != "" || options.systemDryRun || options.systemForce || options.tunDryRun) {
+		return options, errors.New("--fabric 仅建立 loopback 入口，不支持在本机执行 --system/--tun")
 	}
 	if options.server != "" {
 		parsed, err := url.Parse(options.server)
@@ -274,6 +293,9 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	}
 	if options.peer != "" {
 		return runProxyServePeer(ctx, options, runtime)
+	}
+	if options.fabric != "" {
+		return runProxyServeFabric(ctx, options, runtime)
 	}
 
 	var transport proxytransport.Transport

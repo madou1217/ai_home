@@ -114,6 +114,16 @@ func New(httpClient HTTPClient, config Config) (*Client, error) {
 	return &Client{httpClient: httpClient, baseURL: baseURL, managementKey: key}, nil
 }
 
+// NewWithHTTPClient constructs a workspace connector API client backed by a
+// custom *http.Client (such as a FabricHTTPTransport client) while preserving
+// redirect denial and endpoint validation.
+func NewWithHTTPClient(client *http.Client, config Config) (*Client, error) {
+	if client == nil {
+		return nil, ErrInvalidConfig
+	}
+	return New(client, config)
+}
+
 func (client *Client) CreateEnrollment(ctx context.Context, label string, ttl time.Duration) (Enrollment, error) {
 	return client.createEnrollment(ctx, label, ttl, false)
 }

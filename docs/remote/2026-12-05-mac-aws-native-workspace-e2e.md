@@ -165,3 +165,33 @@ R04/R08/R17 保持部分完成；R16 尚未完成同条件性能对照。保留�
 - 新 Linux FUSE 二进制传输至隔离 AWS 目录待用户确认；真正同时 open、原逐条写入工作负载、非协作外部写者、跨 session 多写者恢复均未完成。Windows 预检已通过，但之前传输 CLI 无执行回执。保留本次活跃隔离 Connector/mount、待合并 patch worktree 和必要证据，不清理其他 agent 状态。R04/R08/R17 保持部分完成；生产未变更。
 
 **外部写者冲突复验通过（2026-12-06 KST）：** AWS 真机 FUSE 两个 O_APPEND FD 预先打开，写入就绪 marker 后，由 Mac APFS 原生文件操作将 `ORIGINAL\n` 改为等长 `EXTERNAL\n`、fsync 并创建 done marker。AWS 两个过期句柄分别尝试追加，均 EAGAIN，最终读回 `EXTERNAL\n`，无旧数据覆盖。AWS PID 49180 exit 0 / 53.13s，Mac PID 49627 exit 0。替代第一次协调超时的未决结果。仍使用旧 FUSE 客户端 + 新 Mac authority；新 FUSE 完整同时打开/逐条追加、跨 session 多写者恢复及 Windows NTFS 真机仍未验。此结论仅覆盖已观察的等长外部修改，不证明任意外部写者竞态安全。
+
+## 9. 2026-12-06 完整六写者并发、Server SIGKILL 恢复、Git/原子保存压缩与多平台权威端验收
+
+本轮在四台物理设备（Mac mini M4 APFS、AWS Ubuntu 26.04.1 ARM64 Linux 7.0 `/dev/fuse`、Ubuntu Desktop x86_64 ext4、Windows 11 x64 Build 26300 NTFS）上，使用完整新版代码树（最终交付基线 `06270f4f6`，含 PR #54 修复、P02 RemoteFS 加固、20 项安全审查修复及 3 项真机 POSIX/FUSE 缺陷修复）完成全量跨设备数据面验收，隔离临时端口、未改动生产服务与安全组。所有原始日志与 JSON 证据归档于 `.test-artifacts/r01-r18-delivery-20261206/`。
+
+### 9.1 Mac APFS ↔ AWS ARM64 `/dev/fuse` 六大真机门禁（Suite 1 / 1B / 1E）
+
+| 门禁 | 实测项目 | 结果 | 关键证据与核验数据 |
+|---|---|---|---|
+| Gate 1（#54） | 6 个并发线程同时打开并逐条无批量 `O_APPEND` 写同一文件（每线程 200 条） | **PASS** | `suite1-mac-aws-fuse-e2e.log`：`1200/1200` 唯一记录，`404.30s`，AWS 与 Mac APFS 独立 SHA-256 均为 `f247d4508bb5c64b6209e5cba4a1af132428d6b814b243329cea9b5018afcd16` |
+| Gate 2（R17） | 保持同一 6 个打开 FD，`SIGKILL` 隔离 AWS Server 并重启，继续每线程追加 20 条 | **PASS** | AWS Server PID `2751893`→`2761563`，Session `ss-d2dfa94d...`→`ss-3879a098...`；最终 `1320/1320` 唯一记录（`486.57s`），双端 SHA-256 均为 `3b38648524fb901a8a66e501bcfa0c5ff3364417da047c057b9fed68ef29a8c3` |
+| Gate 3（冲突） | Mac APFS 外部等长覆写为 `EXTERNAL` 后，旧 FD 连续两次写入 | **PASS** | `attempt1: ERRNO=11(EAGAIN)`、`attempt2: ERRNO=11(EAGAIN)`，Mac 内容保持 `EXTERNAL` 不被覆写 |
+| Gate 4a（压缩） | 6 线程共 270 次原子替换（超过旧 256 quarantine 上限） | **PASS** | `suite1e-git-and-270atomic-06270f4f6.log`：`ATOMIC_270_PASS`（`1245.69s`），6/6 终值 `w0..w5-gen-0044` Mac 核验一致；Mac `state/namespace-retained` 仅剩 **220** 项（验证在线压缩低于 256 上限） |
+| Gate 4b（Git + 安全） | 链式 symlink 逃逸拒绝 + `cd` + `git init`/`config`/`add`/2×`commit` + Mac `git fsck --full` | **PASS** | `SYMLINK_ESCAPE_REJECTED_PASS`；`git init`（`cwd=.../gitproj`）、`config`、`add`（`0444` loose object）、`commit 1`（`dbfc92f`）、`commit 2`（`5b86e93`）全过；Mac APFS 独立 `git fsck --full` 零错零警 |
+| Gate 4c（Darwin 语义） | `futimens` 精确时间戳、`chmod 640`、APFS 仅大小写重命名、相对 symlink | **PASS** | `suite1b-mac-aws-fuse-gates456.log`：`CaseFile.txt` mode `640`、`mtime=2026-01-15T18:20:30Z`、`atime=2026-02-20T19:22:33Z`、`link-rel.txt -> CaseFile.txt` 双端一致 |
+| Gate 5（R05 Watch） | RemoteWatch 双向事件、子目录删除与 FUSE 读缓存失效 | **PASS** | `darwin-fsnotify-v1` seq 9/10/13/15 + 缓存 `mac-cache-check-v2`→`v3` 实时可见；AWS Linux 7.0 真实 `/dev/fuse` 内核 `-race`（`AIH_TEST_FUSE_MOUNT=1`）`TestWatchedFUSEKernelInvalidationRoundTrip` 0.07s PASS |
+| Gate 6（R16 对照） | 活 FUSE 挂载 `aih bench fs` vs 同链路 SSH ControlMaster 对照 | **如实记录（未超越 SSH）** | 零 TTL FUSE（305ms 悉尼 SSH 转发）：`statCold` p50 `2238ms`/p95 `2556ms`/p99 `2622ms`、`dirEnum`(20) p50 `1944ms`、`write4kFsync` p50 `3939ms`、`read4k` p50 `2365ms`、`seq 2MiB` W=`0.087`/R=`0.031 MiB/s`（SHA-256 `0c115d64...` `integrityOk:true`）、`atomicSave` p50 `13545ms`；并发 4×512KiB 遇真实 WS 断连 15.3s 安全返回 `EIO`。同链路 SSH ControlMaster：`stat` p50 `621.65ms`、`2MiB` W=`0.317`/R=`0.535 MiB/s`。根因为零 TTL 路径逐级 `MountLookup` 串行往返 |
+
+### 9.2 真机 Git 测试发现并闭环的三项实战缺陷
+
+1. **路径级 `chmod/times` 导致同租约存活写描述符误报冲突（`5d0988e2d`、`a73401e1c`）：** `git` 打开 `.git/config.lock` 后调用路径级 `fchmodat`，旧逻辑未推进同租约存活 `writeDescriptor.expected`，导致随后的 `write()` 返回 `EAGAIN` 并触发 `xwrite()` 死循环。已实装带 `applied` 重放守卫的 `advanceMetadataPeers`（严格限定同 scope、同 path/parentIdentity、同 Identity/Size、精确前驱版本）。
+2. **断连重开时客户端写描述符未同步 metadata witness（`4d694c516`）：** 若在 `fchmodat` 与 `write` 之间发生真实 WebSocket 断连重连，`reopenLocked` 会发送旧的 pre-chmod 版本触发 `OpenWritable` `CodeVersionConflict`。已在 `remotefsmount` 增加严格受 `v.mutationMu` 保护的 `writeWitnesses` 与 `acceptMetadataWitness`。
+3. **Watch reset/create 误撤活目录 dentry 破坏 Linux `getcwd()`（`06270f4f6`）：** `mkdir gitproj` 触发 Darwin `topology_changed` reset 后，`watch_linux.go` 对活目录调用 `FUSE_NOTIFY_INVAL_ENTRY`，导致 Linux VFS unhash 该目录 dentry，使目录内 `git` 的 `getcwd()` 返回 `ENOENT`。已修正为对活目录仅调用 `NotifyContent(0, 0)`（零 `EntryTimeout` 仍按需重验 lookup），仅对文件/符号链接/已删或身份已替换的目录执行 `NotifyEntry`/`NotifyDelete`。
+
+### 9.3 多平台权威端真机验收（Suite 4 / 4B / 6）
+
+- **Ubuntu Desktop x86_64 (`ext4`) ↔ AWS ARM64 `/dev/fuse`（Suite 4，D10）：** `suite4-windows-ubuntu-authority-fuse-e2e.log`，Workspace `wc-f656c100bc6d620e4d`，AWS 读入 Ubuntu 种子文件并回写 `aws-to-ubuntu.txt`，双端独立 SHA-256 均为 `32b3ea0228d8eba0a00e1a3b92e4f6d3116dd376af54ff6fc644088d4cdea7f0`。
+- **Windows 11 x64 Build 26300 (`NTFS`) ↔ AWS ARM64 `/dev/fuse`（Suite 4B，D08）：** `suite4b-windows11-ntfs-authority-fuse-e2e.log`，私有 DACL（`icacls /inheritance:r`）目录上线 Workspace `wc-78dba8601b85dc7f50`，AWS 通过 `/dev/fuse` 完成双向读写、10× NTFS 原子替换 + 文件/目录 fsync，双端 SHA-256 均为 `f57866130114fe74165125bca52f3b0031df53a8796d5d57d70918945640c450`；`windows-fsnotify-v1` Watch 实时送达 seq 50–51（`create`/`write`，`reset=false`）；Windows 11 原生 `remotefs`/`workspaceconnector`/`networkfabric` 回归全部 PASS。
+- **收紧版 macOS SBPL 隔离 PTY（Post-Security-Fix，`post-security-fix-live-checks.log`）：** 移除 `/dev/ttys*` 通配后的 `sandbox-exec` 配置经真实人工审批门禁（`ap-f12497899e75bf8362`）成功执行 `uname -a`（`isolated:true, end:146, exitCode:0, leftover pty-scratch: 0`）。
+- **剩余边界（未宣称闭环）：** 生产可写挂载未注册；实验性零 TTL FUSE 尚未超越 SSH 延迟/吞吐；Windows authority 仍对 NTFS reparse/symlink/hardlink fail-closed；WSL2 原生权威端 FUSE、真实掉电与 24/48h soak 仍待后续专项验证。

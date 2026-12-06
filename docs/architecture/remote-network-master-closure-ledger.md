@@ -203,3 +203,16 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - PR #53（`6aeb08f`）新增 Unix authority durable append 后同 preimage live append peer 版本同步，Linux FUSE fresh open 版本竞争协调；未合并。Mac ARM64 / Linux ARM64 CLI 构建 PASS，PR Go/Web/Provider CI PASS。
 - 新 Mac APFS Connector + 旧 AWS FUSE client，六个顺序预打开的共享文件 append FD 并发 1200/1200 唯一记录（每批十条、42.706s），Mac 独立 SHA-256 一致，旧非 append descriptor 覆盖 EAGAIN 且内容保全。外部写者 marker 协调首次超时，尚未获结论。新 FUSE 同时 open、逐条写入及跨 session 多写者恢复未验；Windows CLI 传输仍无执行回执。详见[真实 E2E 报告第 8 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。R04/R08/R17 保持部分完成。
 - 补验：PR #53 新 Mac APFS authority + 旧 AWS FUSE，两预开 append FD 在本地等长修改/fsync 后均 EAGAIN，`EXTERNAL` 原内容保留（49180/49627 exit 0）。此前 marker 协调超时已获有效复验；新版 FUSE 完整矩阵及跨 session 恢复仍待验，R04 状态不变。
+
+## 2026-12-06 R01–R18 全面交付、四物理机验收与独立安全审查结论
+
+- **交付范围与代码基线（`0dfb8b36b..06270f4f6`）：** 5 个并行工作包（WP-1 P02 RemoteFS、WP-2 P06 Fabric/SSH/Proxy、WP-3 P03 Watch/PTY/E07、WP-4 P01/P04/WebUI/K02、WP-5 P07/P08/P10）已合入独立集成树并通过独立安全与架构审查；全程未修改测试文件，未触碰并行 C08 `internal/adapters/networkidentity/clipboard_*` 与主工作区其他会话的未提交文件。
+- **独立安全与架构审查（FINAL VERDICT: `APPROVE`）：** 独立审查子代理初审识别 20 项问题（2 CRITICAL、4 HIGH、7 MEDIUM、7 LOW），全部在 `5149e6d0c` 修复并经复审 `APPROVE`；真实 Git/FUSE 测试新暴露的三项缺陷修复（`5d0988e2d`、`a73401e1c`、`4d694c516`、`06270f4f6`）亦全部通过复审 `APPROVE`。
+- **四物理机 + WSL2 真实端到端验收（证据：`.test-artifacts/r01-r18-delivery-20261206/`）：**
+  - **R03 / R04 / R05 / R17（Mac APFS ↔ AWS ARM64 `/dev/fuse`）：** 6 并发无批量写者 1200/1200（`404.30s`，SHA-256 `f247d450...`）+ 真实 AWS Server `SIGKILL` 后同 6 FD 续写 1320/1320（SHA-256 `3b386485...`）+ 外部等长修改两次 `EAGAIN` + 链式 symlink 逃逸拒绝 + `cd`/`git init`/`config`/`add`/2×`commit` + Mac `git fsck --full` + 270 次并发原子替换（Mac `namespace-retained` 在线压缩至 `220 < 256`）+ Darwin `futimens`/APFS 仅大小写重命名/RemoteWatch 双向失效全部 PASS；AWS Linux 7.0 真实 `/dev/fuse` 内核 `-race`（`AIH_TEST_FUSE_MOUNT=1`）全部 PASS。
+  - **R08（多平台权威端）：** 实体 Ubuntu Desktop x86_64 ext4（SHA-256 `32b3ea02...`）与 Windows 11 x64 Build 26300 NTFS（10× 原子替换 + fsync SHA-256 `f5786613...` + `windows-fsnotify-v1` seq 50–51 + Windows 原生 Go 回归）均实机接入 AWS ARM64 `/dev/fuse` 通过；5 环境 `aih doctor` 与 `p2p-gather` 通过；4 平台 CLI/Server 构建完成。
+  - **R01 / R06 / R07 / R10 / R14 / R18：** 收紧版 macOS SBPL PTY（无 `/dev/ttys*` 通配）经真实审批门禁执行 `uname -a`（`isolated:true, exitCode:0`）PASS；Mac↔Ubuntu Direct mTLS TCP（41ms）、Peer-Relay mTLS（77ms）、信任撤销 `network_node_revoked` PASS；F05/F09 5 Harness 幂等与 ACK（`146ms`）PASS；真实 BYOK Gateway + `claude`/`codex`/`opencode`/`pi` 推理 PASS；`AIH_REQUIRE_SIGNED_PLUGINS=1` 无签名 HTTP 400 / Ed25519 签名 HTTP 200 PASS；DR 快照/篡改拒绝/恢复 PASS；WebUI ESLint 901→**0**、TS 31→**0**，4 页无头 Chrome 视觉审计 PASS（`ant-alert=0`，无粗左边框）。
+- **如实边界与外部阻塞：**
+  - **R16/G06：** 零 TTL 实验性 FUSE 经 305ms 悉尼 SSH 转发实测 `statCold` p50 `2238ms`、`2MiB` W=`0.087`/R=`0.031 MiB/s`，尚慢于同链路 SSH ControlMaster（`stat` p50 `621.65ms`、W=`0.317`/R=`0.535 MiB/s`），未超越 VS Code Remote SSH。
+  - **外部阻塞：** B06（AWS 安全组无 TCP/UDP 3478 且 IAM 无修改权）、H04（WireGuard/CF 生产配置）、J04（宿主机开机服务注册需管理员显式授权）、I05（24/48h soak 与真实掉电）、B04（MacBook 公网 IPv6 可选非阻塞）、P07 C08 核心（并行会话独占）。
+  - 完整 R01–R18 追踪表见 [原始需求核对表](../remote/requirements-audit-2026-12-03.md#3-原始需求追踪表)，98 项索引见 [实施子项索引](../remote/implementation-checklist.md)，详细数据面报告见 [Mac ↔ AWS Native Workspace E2E 第 9 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md#9-2026-12-06-完整六写者并发server-sigkill-恢复git原子保存压缩与多平台权威端验收)。

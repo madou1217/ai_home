@@ -232,4 +232,8 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 | R08、D08、K05 | Windows 11 NTFS 初始化在同级目录写入时出现的失败已定位。修复后三组各 30 次通过，CLI 登记、连接、撤销成功。[Windows 真机](../remote/2026-12-07-windows-ntfs-state-ancestor.md) | NTFS 更多链接语义及整机重启后的工作区恢复。 |
 | R13、R18、H04 | 公网应用和 AWS 本地 origin 的 522 字节响应体及其摘要匹配，受管隧道计数同步增加一次。[公网入口](../remote/2026-12-07-overlay-inventory.md) | 当前生产 WireGuard peer 握手。 |
 | R17、I06 | Mac 与 Windows 已完成四文件恢复。专属 Ubuntu 虚机在恢复中断后续跑并启动服务，在线备份和 Server 启动能检测同期恢复。八进程并发创建快照后立即强停，冷启动后所有 32 项校验通过。[灾备实测](../remote/2026-12-07-snapshot-restore.md) | 生产物理机断电、业务跨库事务的一致性和整站灾备。 |
-| R18、J05 | Ubuntu 独立目录使用两个正式发行包完成数据回滚。Mac 用两个固定源码重建的完整包完成升级、回滚和再次正向升级，四次前台健康检查均为 200。[安装与回滚](../remote/2026-12-07-install-rollback.md) | 正式发布制品、系统服务切换及维护窗口内的生产数据迁移。 |
+| R18、J05 | Ubuntu 用官方包完成回滚，Mac 用固定源码重建的两个包完成四次健康检查。Windows 普通用户用两个官方 x64 SFX 完成升级、数据回滚和再次升级，运行中生产服务保持同一 PID。[Mac 与 Ubuntu](../remote/2026-12-07-install-rollback.md) · [Windows](../remote/2026-12-07-windows-package-lifecycle.md) | 正式系统服务切换及维护窗口内的生产迁移。 |
+| R09、A08 | 四个真实 SSH 目标的 Unicode 文件摘要相同。Windows 原生程序保留参数、标准流和退出码。两个 Chrome 视口分别完成 13 次目录导航，千项目录的目录视图在三次实测中均于两秒内返回。[SSH 路径与参数](../remote/2026-12-07-ssh-directory-browser.md) | 其他原生客户端、Shell 与设备组合。 |
+| R07、F09 | 原生 Pi 和 DSH 跨进程接回原收件记录。Mac→Ubuntu 的 Canonical 队列重投只占一个条目。真实浏览器切房及同房间延迟响应复核通过。[原生收件与页面](../remote/2026-12-07-native-harness-reconnect.md) | 跨机原生房间及多客户端长跑。 |
+| R16、G02、G03、G06 | 原 Mac 设备对的 12 条可靠传输获得 1.297 GB 双端一致数据。FUSE 写打开由三次往返降至一次，完整编辑保存的中位数从 17.086 秒升到 17.769 秒。[传输记录](../remote/2026-12-07-reliable-throughput.md) · [编辑器配对](../remote/2026-12-07-performance.md) | 原公网 UDP 的非对称根因、原生跨机 QUIC 吞吐和整段编辑性能目标。 |
+| R08、R18、J02、J06 | Mac、AWS Linux、Windows 实机能区分所选 Home 的存活进程与其他目录的服务。Windows doctor 分辨 WinFsp 的查询权限与实际进程状态。[平台诊断](../remote/2026-12-07-platform-diagnostics.md) | 其余桌面客户端及后台角色的正常用户操作。 |

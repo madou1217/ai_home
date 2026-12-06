@@ -16,7 +16,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | A05 | R09 | Windows→WSL2 动态跳板 | 闭环 | Debian wsl://、动态 NAT 地址、SSH 读写；不等于 WSL FUSE 权威端 |
 | A06 | R09 | IPv4/IPv6 SSH、跳板与代理路由 | 局部 | Windows/Linux 既有 IPv6 SSH 成功含 overlay；12-06 修复 IPv6 方括号地址格式化与 `DialContext`（`d26b23a84`）；原生公网 IPv6 全方向另验 |
 | A07 | R09 | 主机密钥、密码/文件密钥/Agent | 局部 | 严格校验、稳定逻辑身份已验；12-06 补齐 Windows named pipe Agent、macOS `SSH_AUTH_SOCK` 解析与 passphrase 交互（`d26b23a84`）；全认证矩阵待逐项实测 |
-| A08 | R09 | Windows PowerShell/cmd 与 POSIX argv | 局部 | 真实 cmdlet/文件操作通过；复杂 quoting/Unicode/路径及非默认 shell 矩阵 |
+| A08 | R09 | Windows PowerShell/cmd 与 POSIX argv | 局部 | Mac 到四台设备的 Git 文件摘要一致。Windows cmd 与 PowerShell 执行同一条原生参数命令，保留 9 个参数、二进制 stdin 和退出码。桌面及移动视口各完成 13 次真实目录导航，Windows 原生客户端的反向矩阵另验。[路径与参数](./2026-12-07-ssh-directory-browser.md) |
 | A09 | R09 | SSH 断线重连、PTY 正常退出 | 闭环 | TCP 故障注入重连、Windows 正常退出不重连；非命令续跑 |
 | A10 | R09 | 原生反向隧道生命周期 | 闭环 | 动态端口、手动重连、关闭底层后恢复、释放监听；非生产常驻 |
 | A11 | R09 | 固定端口/所有方向/长期 SSH | 局部 | Windows 固定反向端口 fail-closed；Windows/AWS→其他节点全矩阵、休眠/24h 未验 |
@@ -101,18 +101,18 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | F06 | R07 | 真实 BYOK 多 Agent 推理 | 局部 | 12-06 实测 Gateway（`gemini-2.5-flash`、`deepseek-flash`）、`claude -p`、`codex exec`、`opencode run`、`aih harness pi` 真实模型推理与工具读取 PASS；上游个别账号 403 限流如实记录 |
 | F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 12-06 实装 Thinking 压缩后历史恢复（`dfadd2c81`），实测 Turn 1 PASS 且 Turn 2 对无绑定会话正确 fail-closed（`thinking_continuity_unavailable`）；完整跨 Gateway 重启无签名长推理待续。 **12-07 复核。** 绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后凭原推理与工具结果继续，前后均为 HTTP 200。[原生会话验收](./2026-12-07-harness-matrix.md) |
 | F08 | R07/R17 | 会话压缩/持久恢复/跨设备消息 | 局部 | 12-06 补齐压缩历史恢复与持久化消息账本（`dfadd2c81`）；全自动压缩与跨设备多 Provider 连续性待续。 **12-07 复核。** 实测 Pi 手动压缩后新进程准确复述。旧版自动压缩后曾返回 400。修复后，绑定 DeepSeek 账号的真实 Pi 在压缩时建立新的推理范围，17 次上游调用全部返回 200，原进程、重启、分支切换及取消均有回执。DSH 以及 CodeBuddy 国内外版有独立的重启回执。[原生会话验收](./2026-12-07-harness-matrix.md) |
-| F09 | R07 | 完整 Agent UI、拓扑及可观测 | 局部 | 12-06 补齐协作拓扑 API（`/rooms`、`/topology`、`/messages`、`POST /ack`）与 `/ui/projects/office` `[协作拓扑]` 视图（`dfadd2c81`、`a1942a70c`、`5149e6d0c`），API 实测与无头 Chrome 真实页面视觉审计 PASS；跨机大规模房间长跑待续 |
+| F09 | R07 | 完整 Agent UI、拓扑及可观测 | 局部 | Pi 与 DSH 离线重投及恢复后的双向 ACK 进入同一房间账本。Mac 到 Ubuntu 的 Canonical 队列在两次转发中断后恢复为同一条目。Chrome 在租约过期后自动归零，旧房间和同房间较旧的响应均无法覆盖当前详情。跨机原生房间与大规模长跑仍待验。[断线与房间切换](./2026-12-07-native-harness-reconnect.md) |
 
 ## G — 性能
 
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | G01 | R16 | IPv4 UDP RTT 与丢包吞吐基线 | 局部 | Mini→Book RTT median9.85/P95 87.11ms；反向9.09/81.39ms；各20/20；短时2秒档位非链路极限 |
-| G02 | R16 | 非对称吞吐根因 | 待验 | Mini→Book 约4–4.6 Mbps，反向79.91 Mbps；排除 harness/缓冲/CPU/WiFi/运营商 |
-| G03 | R16 | QUIC/TCP 可靠吞吐、双向及并发 | 待验 | 30–60秒、预热、多轮、CPU/内存、p50/p95/p99、丢包/jitter/重传 |
+| G02 | R16 | 非对称吞吐根因 | 局部 | 原设备改走已登记 SSH/TCP 路径后，Mini→Book 单向三轮中位 68.122 Mbps，反向 5.626 Mbps。旧公网 UDP 的同路径根因仍待复测。[双向实测](./2026-12-07-reliable-throughput.md) |
+| G03 | R16 | QUIC/TCP 可靠吞吐、双向及并发 | 局部 | 9 组 SSH/TCP 的 12 条方向流双端摘要一致，共 1,296,678,912 字节，保留 30 秒计分窗及 CPU、RSS、RTT 和重传。Windows→Book 的原生 HTTP/3 流量在目标机入站策略处被拒，业务字节为零。广域 QUIC 吞吐待验。[传输测量](./2026-12-07-reliable-throughput.md) |
 | G04 | R16 | QoS/自适应拥塞/背压 | 局部 | Fabric weighted/bulk 有局部实现；真实广域网多业务相互干扰与控制 |
 | G05 | R16 | 多路径聚合及独立故障域 | 局部 | 多lane/weighted/分片回退已验部分；独立物理路径、聚合增益、动态权重 |
-| G06 | R16 | VS Code Remote SSH 同条件对照 | 局部 | 12-06 已完成 AWS FUSE 挂载与同链路 Mac↔AWS SSH ControlMaster 真实对照：`aih bench fs` 零 TTL FUSE `statCold` p50 `2238ms`/p95 `2556ms`/p99 `2622ms`、`2MiB` W=`0.087`/R=`0.031 MiB/s`（并发遇 WS 断连 15.3s 安全 `EIO`），SSH ControlMaster `stat` p50 `621.65ms`、W=`0.317`/R=`0.535 MiB/s`；**如实结论：实验性零 TTL FUSE 尚未超越 SSH/VS Code Remote SSH**。 **12-07 复核。** 已取得官方 VS Code Remote-SSH 与 AIH 的同机同盘对照、六种三方读取顺序和独立字节校验。二进制读减少 SSH 传入字节 24.99%；小文件编辑另存中位耗时上升。随后在 AWS 的同一个官方 VS Code 客户端、同一 Mac APFS 权威端完成 18 对操作。官方 Remote-SSH 逐对更快，编辑保存 P50 为 2.185 秒，FUSE 为 18.214 秒。PTY 和 QoS 仍待验。[配对性能数据](./2026-12-07-performance.md) |
+| G06 | R16 | VS Code Remote SSH 同条件对照 | 局部 | 12-06 已完成 AWS FUSE 挂载与同链路 Mac↔AWS SSH ControlMaster 真实对照：`aih bench fs` 零 TTL FUSE `statCold` p50 `2238ms`/p95 `2556ms`/p99 `2622ms`、`2MiB` W=`0.087`/R=`0.031 MiB/s`（并发遇 WS 断连 15.3s 安全 `EIO`），SSH ControlMaster `stat` p50 `621.65ms`、W=`0.317`/R=`0.535 MiB/s`；**如实结论：实验性零 TTL FUSE 尚未超越 SSH/VS Code Remote SSH**。 **12-07 复核。** 已取得官方 VS Code Remote-SSH 与 AIH 的同机同盘对照、六种三方读取顺序和独立字节校验。二进制读减少 SSH 传入字节 24.99%；小文件编辑另存中位耗时上升。随后在 AWS 的同一个官方 VS Code 客户端、同一 Mac APFS 权威端完成 18 对操作。官方 Remote-SSH 逐对更快，编辑保存 P50 为 2.185 秒，FUSE 为 18.214 秒。随后六组配对中，打开写句柄由 3 次往返降到 1 次，完整编辑保存 P50 从 17.086 秒升至 17.769 秒。PTY 和 QoS 仍待验。[配对性能数据](./2026-12-07-performance.md) |
 | G07 | R16 | Tailscale/FRP/WireGuard/SSH 性能对照 | 局部 | 12-06 完成 Mac↔Ubuntu TCP（`96.87 Mbps`）与 Mac↔AWS TCP（`9.01 Mbps`）基线；完整 Tailscale/FRP/WireGuard 同端点对照待 H04/B06 |
 | G08 | R16 | 网络路径/业务延迟遥测 | 局部 | 12-06 实装统一遥测注册表与 `aih bench fs/net` CLI（`efc641c76`），已输出真实 p50/p95/p99/SHA-256 报告；全业务长跑聚合面板待续 |
 
@@ -136,7 +136,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | I02 | R17 | session/传输恢复、幂等/无重放 | 局部 | durable receipts/journal/lease/ACK；Journal close/reopen 的 Intent/Ambiguous/Committed 安全回归通过；in-flight 真实任务断网及跨机 mutation 响应丢失恢复仍待验；Linux FUSE 客户端 fake-authority lost-response 单测已新增并随 PR #32 合并；Linux 原生 Test/Race/Vet PASS；Mac M4 authority helper-process exit/reopen + race×3/vet PASS；PR #37 Connector MutationOutcome writable/read-only/missing lease dispatch test/race/vet PASS；before-Finish crash-window 独立进程恢复 + race×3/vet PASS；Connector/Hub/WebSocket loopback lost-response 独立进程 E2E：Outcome 恢复、同 ID 不重放、payload 冲突拒绝（Mac full/race、目标 race×3、runtime/vet PASS；Linux/Windows cross-build PASS；PR #42 最终 head 原生 Linux/Windows CI PASS；新增 Server/Hub pending-RPC process-exit/restart E2E（Mac M4 Race×5、adapter full Test/Race、runtime/vet、cross-build PASS；PR #45（`ec887f4`）已合并；原生 Windows/Linux package tests、Linux race/build/vet PASS） |
 | I03 | R17 | Gateway/Hub/Agent/Connector crash | 局部 | 隔离重启与进程所有权有证据；AWS systemd user service 已启用 `Restart=always`，Journal close/reopen、authority helper-process commit/lost-response、before-Finish crash-window，以及 Connector/Hub/WebSocket loopback helper-process 在 commit 后 response 前退出、recoverable re-enroll 与 Outcome 恢复 E2E 已通过 Mac M4；PR #42 最终 head 原生 Linux/Windows CI PASS；新增独立 HTTP/Hub Server 子进程在 mutation commit 后、response frame 前被强制终止，SQLite Store 重开、Connector recoverable re-enroll 与 Outcome 恢复 E2E（Mac M4 Race×5、adapter full Test/Race、runtime/vet、cross-build PASS；PR #45（`ec887f4`）已合并；原生 Windows/Linux package tests、Linux race/build/vet PASS）。尚未对生产 AWS Server/FUSE 部署做 crash injection；跨设备 kill/重启/re-enroll、状态恢复与持久会话仍待验 |
 | I04 | R17 | Wi-Fi/网络切换/睡眠/地址变更 | 待验 | IPv4/v6/NAT重绑定、TCP/QUIC、Agent任务和文件完整性 |
-| I05 | R17 | 24h/48h soak | 运行中（已有失败） | 早前48h计划实际424秒中止；三节点持续负载门禁曾失败，不得宣告长期稳定。 **12-07 复核。** 截至北京时间 02:09 的已完成轮次，00:39:52 窗口 91 轮中有 9 轮失败，01:03:22 窗口 67 轮中有 9 轮失败，后续恢复原工作区与 Connector。两组零失败门槛均已失败，原定 24/48 小时盘检继续。[三机观察记录](./2026-12-07-soak.md) |
+| I05 | R17 | 24h/48h soak | 运行中（已有失败） | 截至北京时间 03:35:55 与 03:36:25，两套原始观察分别成功 138/失败 39、成功 109/失败 45，均无漏轮或监督进程重启。四个任务端口的日志中有 65 个 sshd 会话报告绑定冲突。两个零失败门槛均已失败，原各自 24/48 小时盘检继续。[三机观察](./2026-12-07-soak.md) |
 | I06 | R17 | 数据持久化/备份/灾难恢复 | 局部 | 12-06 实装 `aih backup snapshot/verify-snapshot/restore-snapshot`（`VACUUM INTO` + SHA-256 manifest + 路径/符号链接/驱动器号校验，`acdd3f096`、`5149e6d0c`），实机验证快照、校验、篡改拒绝与预备份恢复 PASS；12-07 修复预演实际写入、目标目录参数与恢复写入锁。Mac、Windows 真机校验通过。磁盘写满及第二个库替换失败时，原库与日志可以保留或恢复。专属 Ubuntu 虚机在第二库重命名后强制断电，重启后原快照续跑，原备份摘要保留，服务健康 200。Mac、Windows 也均成功续跑四项。在线备份和启动配置跨过完整恢复时已能检测并拒绝。修复快照发布后，八进程并发创建、强停、冷启动共校验 32 项。生产物理机与整站切换待验。[离线恢复实测](./2026-12-07-snapshot-restore.md) |
 
 ## J — 产品化
@@ -144,11 +144,11 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
 | J01 | R08 | 四平台编译 | 闭环 | 12-06 按 `06270f4f6` 完成 Darwin arm64、Linux arm64、Linux amd64、Windows amd64 四平台 `aih` + `aih-server` 编译并记录 SHA-256；AWS Linux 7.0 与 Windows 11 原生回归全过 |
-| J02 | R08 | 真机平台矩阵 | 局部 | 12-06 完成 Mac mini M4 APFS、AWS ARM64 Linux 7.0、Ubuntu Desktop x86_64 ext4、Windows 11 x64 NTFS + WSL2 Debian 五环境实机验证（含三平台权威端 ↔ AWS `/dev/fuse`）；WSL2 FUSE 权威端与桌面全矩阵待续 |
+| J02 | R08 | 真机平台矩阵 | 局部 | Mac、AWS Linux、Ubuntu Desktop、Windows 11 与 WSL2 Debian 按实际角色核对。WSL2 ext4 与 AWS FUSE 的读写、事件及重新连接均有回执。Mac 与 Windows 的原生挂载入口提示需要 Linux FUSE。完整桌面客户端矩阵待验。[平台诊断](./2026-12-07-platform-diagnostics.md) · [WSL2 与 Windows](./2026-12-07-wsl-workspace.md) |
 | J03 | R01/R10 | WebUI 路径状态/主机/配置/监测 | 局部 | 12-06 升级全部远程/Fabric/Proxy/协作页面并对齐严格 API 契约（`a1942a70c`、`5149e6d0c`）；真实无头 Chrome 渲染 `/ui/`、`/ui/toolkit`、`/ui/ssh-hosts`、`/ui/projects/office` 视觉审计全过（`ant-alert=0`，无粗左边框）；全交互端到端测试待续。 **12-07 复核。** 在 SSH 主机的执行目标页完成真实选择、持久绑定、旧端兼容、离线和路由变更拒绝。[目标选择与预检](./2026-12-07-execution-targets.md) 桌面与窄屏均从「本地工作区」打开账号、模型和工作区匹配的原生终端，验证并发、撤销、能力变更和服务器重启。双页同时恢复和停止同一终端后，两个页签均显示已结束，工作区授权清零。[Connector 终端实测](./2026-12-07-connector-agent-terminal.md) |
 | J04 | R18 | launchd/systemd/Windows SCM 常驻及开机 | 局部 | 12-06 补齐 Windows SCM、Linux linger 与多角色 autostart 渲染器/代码（`acdd3f096`）；生产宿主机实际开机服务注册需管理员显式授权，未越权执行。 **12-07 四机复核。** AWS 与 Ubuntu Desktop 的用户服务已 enabled/active 且 Linger=yes；Mac 使用 GUI LaunchAgent，Windows 使用交互登录任务，四机健康请求成功。修复空数据目录首次自举后，独立 Ubuntu 虚机强制停机、冷启动，在零登录会话下 5.036 秒返回 200，先于首次 SSH。生产物理机、Mac/Windows 无人登录启动及其他后台角色待验。[现有开机注册与进程](./2026-12-07-autostart.md) |
-| J05 | R18 | 生产升级/迁移/回滚 | 局部 | 12-06 实装 `aih install rollback`（含 `QuickCheckSQLite` 校验，`acdd3f096`、`5149e6d0c`）与 DR 快照恢复；实体 Ubuntu 的独立安装目录完成官方 1.0.6 → 1.0.16 → 1.0.6。修复活动回滚点被默认清理后，真实 Server 留下 1 个可用事务，回滚保留升级前后数据库见证。Mac 用固定源码重建的完整发行包 1.0.16 → 1.0.17-rc.1 → 1.0.16 → 1.0.17-rc.1，四次健康检查均为 200。正式生产切换演练待续。[发行包回滚](./2026-12-07-install-rollback.md) |
-| J06 | R18 | 文档/CLI/用户操作/诊断 | 局部 | 12-06 实装 `aih doctor` 五环境诊断（`acdd3f096`、`58d43925a`）并同步更新 5 份权威文档；持续按版本迭代 |
+| J05 | R18 | 生产升级/迁移/回滚 | 局部 | 12-06 实装 `aih install rollback`（含 `QuickCheckSQLite` 校验，`acdd3f096`、`5149e6d0c`）与 DR 快照恢复；实体 Ubuntu 的独立安装目录完成官方 1.0.6 → 1.0.16 → 1.0.6。修复活动回滚点被默认清理后，真实 Server 留下 1 个可用事务，回滚保留升级前后数据库见证。Mac 用固定源码重建的完整发行包 1.0.16 → 1.0.17-rc.1 → 1.0.16 → 1.0.17-rc.1，四次健康检查均为 200。Windows 普通用户用官方 x64 SFX 完成 1.0.0 与 1.0.17-rc.1 的双向安装和数据复核。正式生产切换演练待续。[Mac 与 Ubuntu](./2026-12-07-install-rollback.md) · [Windows 发行包](./2026-12-07-windows-package-lifecycle.md) |
+| J06 | R18 | 文档/CLI/用户操作/诊断 | 局部 | 隔离与常规 Home 的 doctor 在实体 Mac、AWS 和 Windows 上复核，能区分同机其他服务与本目录的存活进程。Windows 查询 WinFsp 权限不足时报告无法查询，具备查询权限时报告实际运行状态 4。[五环境诊断](./2026-12-07-platform-diagnostics.md) |
 
 ## K — 工程交付
 
@@ -157,7 +157,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | K01 | R09 | PR12 SSH 合并/CI | 闭环 | 4c5373a6；合并前后 Go/Provider/Web 通过，后续源码版本另验 |
 | K02 | R18 | 前端全仓 ESLint/tsc 技术债 | 闭环 | 12-06 `a1942a70c` + `5149e6d0c` 清零全仓 ESLint（901 errors → **0 errors, 0 warnings**）与 TypeScript（31 errors → **0 errors**），`pnpm build`（SW 215 files）PASS |
 | K03 | R01–R18 | 统一总台账与证据 | 闭环（12-06 基线） | R01–R18 主线 + 本表完整 98 个历史实施编号（A01–K05）已于 2026-12-06 全量同步更新，证据归档 `.test-artifacts/r01-r18-delivery-20261206/` |
-| K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 12-06 清理全部远端与本地临时实测目录，保留 `.test-artifacts/r01-r18-delivery-20261206/` 证据与并行会话脏文件；已合并 worktree 待用户确认后按 `AGENTS.md` 安全剪除 |
+| K04 | R18 | Worktree/branch/artifact 清理 | 局部 | 12-06 清理全部远端与本地临时实测目录，保留 `.test-artifacts/r01-r18-delivery-20261206/` 证据与并行会话脏文件；12-07 接续任务已获统一条件清理批准。逐棵核对提交归属、工作区和进程占用后，已清理 R01、R16、Windows 原生验收、Connector UI 和 A08 等本任务临时树。正在工作的树按各自验收收尾 |
 | K05 | R18 | 最终版本全量回归与独立评审 | 局部 | 12-06 固定交付基线 `06270f4f6`：Mac M4 `go test -race`/`go vet`、AWS ARM64 Linux 7.0 真实 `/dev/fuse` `-race`、Windows 11 原生回归、Web lint/tsc/build、四平台构建与独立安全审查 **APPROVE** 全部完成；外部阻塞项（B06/H04/J04/I05）如实保留。 **12-07 复核。** 旧交付 4be6933ff 的 Provider 路径契约失败。952ebcbf8 修复后该提交三项远端 CI 通过。55732c0c7 的契约和 Web 通过，Windows 初始化工作区一例返回 stale_handle，重跑因后续主干工作流取消。Go 源码相同的后续提交 33400fcc7 已通过[跨平台 Go 回归](https://github.com/madou1217/ai_home/actions/runs/47676204390)，Windows 11 已复现并定位同级目录变化，修复 2e5ae7c7d 后三组各 30 次均成功，另有 14 项原生回归及产品登记。[Windows 实测](./2026-12-07-windows-ntfs-state-ancestor.md) [后续主干 Go CI](https://github.com/madou1217/ai_home/actions/runs/47677809291)。完整候选的最终放行仍待复验。[契约修复 CI](https://github.com/madou1217/ai_home/actions/runs/47674064494) · [Windows 首轮](https://github.com/madou1217/ai_home/actions/runs/47675474385/attempts/1) |
 
 

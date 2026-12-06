@@ -45,6 +45,9 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 		writeRemoteUsage(runtime.stdout)
 		return true, nil
 	}
+	if options.search != "" && action != "ls" && action != "list" {
+		return true, errors.New("--search is only supported by remote target ls")
+	}
 	client, selector, err := newRemoteTargetClient(ctx, runtime, options)
 	if err != nil {
 		return true, err
@@ -64,21 +67,23 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 const defaultCLIRemoteTargetLimit = 200
 
 type remoteTargetOptions struct {
-	server     string
-	workspace  string
-	connection string
-	harness    string
-	provider   string
-	account    string
-	model      string
-	serverID   string
-	limit      int
-	limitSet   bool
-	offset     int
-	readyOnly  bool
-	all        bool
-	jsonOutput bool
-	help       bool
+	search           string
+	server           string
+	workspace        string
+	workspaceBinding string
+	connection       string
+	harness          string
+	provider         string
+	account          string
+	model            string
+	serverID         string
+	limit            int
+	limitSet         bool
+	offset           int
+	readyOnly        bool
+	all              bool
+	jsonOutput       bool
+	help             bool
 }
 
 func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
@@ -101,10 +106,14 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 			}
 			index += consumed - 1
 			switch name {
+			case "--search":
+				options.search = value
 			case "--server":
 				options.server = value
 			case "--workspace":
 				options.workspace = value
+			case "--workspace-binding":
+				options.workspaceBinding = value
 			case "--connection":
 				options.connection = value
 			case "--harness":
@@ -177,14 +186,15 @@ func newRemoteTargetClient(ctx context.Context, runtime commandRuntime, options 
 		return nil, remoteexecution.TargetSelector{}, errors.New("selected Server profile has no usable management connection")
 	}
 	selector := remoteexecution.TargetSelector{
-		ServerProfileID: profileID,
-		ServerID:        options.serverID,
-		WorkspaceID:     options.workspace,
-		ConnectionID:    options.connection,
-		Harness:         options.harness,
-		Provider:        options.provider,
-		AccountRef:      options.account,
-		Model:           options.model,
+		ServerProfileID:  profileID,
+		ServerID:         options.serverID,
+		WorkspaceID:      options.workspace,
+		WorkspaceBinding: options.workspaceBinding,
+		ConnectionID:     options.connection,
+		Harness:          options.harness,
+		Provider:         options.provider,
+		AccountRef:       options.account,
+		Model:            options.model,
 	}
 	return client, selector, nil
 }
@@ -217,6 +227,7 @@ func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client,
 		limit = options.limit
 	}
 	response, err := client.ListWithOptions(ctx, selector, remoteexecutionapi.ListOptions{
+		Search:    options.search,
 		Limit:     &limit,
 		Offset:    options.offset,
 		ReadyOnly: options.readyOnly,
@@ -251,10 +262,11 @@ func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client,
 }
 
 func runRemoteTargetResolve(ctx context.Context, client *remoteexecutionapi.Client, selector remoteexecution.TargetSelector, options remoteTargetOptions, runtime commandRuntime, preflight bool) error {
-	response, err := client.Resolve(ctx, selector)
+	resolve := client.Resolve
 	if preflight {
-		response, err = client.Preflight(ctx, selector)
+		resolve = client.Preflight
 	}
+	response, err := resolve(ctx, selector)
 	if err != nil {
 		return remoteTargetCLIError(err)
 	}
@@ -323,11 +335,13 @@ func writeRemoteUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  --server <profile>      本地 Server Profile；默认当前 active profile")
 	_, _ = fmt.Fprintln(output, "  --server-id <id>        远端 AIH Server durable identity")
 	_, _ = fmt.Fprintln(output, "  --workspace <id>        SSH workspace identity")
+	_, _ = fmt.Fprintln(output, "  --workspace-binding <id> 要求工作区位置与列表中的 workspace.binding 一致")
 	_, _ = fmt.Fprintln(output, "  --connection <id>       SSH connection identity")
 	_, _ = fmt.Fprintln(output, "  --harness <id>          远端 Agent/Harness")
 	_, _ = fmt.Fprintln(output, "  --provider <id>         远端 Provider")
 	_, _ = fmt.Fprintln(output, "  --account <ref>         远端 account ref")
 	_, _ = fmt.Fprintln(output, "  --model <id|cli-name>   远端 catalog/runtime model")
+	_, _ = fmt.Fprintln(output, "  --search <text>         在整个目标目录中搜索工作区、Harness、账号或模型")
 	_, _ = fmt.Fprintln(output, "  --limit <n>             列表最多返回的候选数（默认 200，0 表示不限）")
 	_, _ = fmt.Fprintln(output, "  --offset <n>            列表分页偏移量")
 	_, _ = fmt.Fprintln(output, "  --ready-only            仅显示就绪候选")

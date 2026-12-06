@@ -71,6 +71,7 @@ type TargetSelector = remoteexecution.TargetSelector
 
 // ListOptions configures server-side filtering and pagination on ListWithOptions.
 type ListOptions struct {
+	Search            string
 	Limit             *int
 	Offset            int
 	ReadyOnly         bool
@@ -157,17 +158,27 @@ func (client *Client) List(ctx context.Context, selector TargetSelector) (ListRe
 func (client *Client) ListWithOptions(ctx context.Context, selector TargetSelector, options ListOptions) (ListResponse, error) {
 	var response ListResponse
 	err := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &options, &response)
-	if err != nil && hasListOptions(options) && isLegacyUnknownQueryParamError(err) {
-		var legacy ListResponse
-		if fallbackErr := client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, nil, &legacy); fallbackErr == nil {
-			return applyClientSideListOptions(legacy, options), nil
-		}
+	if !hasListOptions(options) || !isLegacyUnknownQueryParamError(err) {
+		return response, err
 	}
-	return response, err
+	// Servers with pagination but without search default to their first page.
+	// Fetch the complete filtered directory before applying a local search.
+	unlimited := 0
+	err = client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, &ListOptions{Limit: &unlimited}, &response)
+	if isLegacyUnknownQueryParamError(err) {
+		err = client.getJSON(ctx, "/v1/management/webui/remote-targets", selector, nil, &response)
+	}
+	if err != nil {
+		return ListResponse{}, err
+	}
+	if response.Truncated {
+		return ListResponse{}, ErrInvalidResponse
+	}
+	return applyClientSideListOptions(response, options), nil
 }
 
 func hasListOptions(options ListOptions) bool {
-	return options.Limit != nil || options.Offset > 0 || options.ReadyOnly || options.IncludeCandidates != nil || options.IncludeInventory != nil
+	return options.Search != "" || options.Limit != nil || options.Offset > 0 || options.ReadyOnly || options.IncludeCandidates != nil || options.IncludeInventory != nil
 }
 
 func isLegacyUnknownQueryParamError(err error) bool {
@@ -181,11 +192,26 @@ func isLegacyUnknownQueryParamError(err error) bool {
 }
 
 func applyClientSideListOptions(resp ListResponse, options ListOptions) ListResponse {
+	if options.IncludeInventory != nil && !*options.IncludeInventory {
+		resp.Inventory.Workspaces = []remoteexecution.WorkspaceFact{}
+		resp.Inventory.Runners = []remoteexecution.RunnerFact{}
+		resp.Inventory.Accounts = []remoteexecution.AccountFact{}
+		resp.Inventory.Models = []remoteexecution.ModelFact{}
+	}
+	if options.IncludeCandidates != nil && !*options.IncludeCandidates {
+		resp.Candidates = []remoteexecution.TargetCandidate{}
+		resp.TotalCandidates = 0
+		resp.Limit = 0
+		resp.Offset = options.Offset
+		resp.Truncated = false
+		return resp
+	}
 	candidates := resp.Candidates
-	if options.ReadyOnly {
+	search := strings.Fields(strings.ToLower(options.Search))
+	if options.ReadyOnly || len(search) > 0 {
 		filtered := make([]remoteexecution.TargetCandidate, 0, len(candidates))
 		for _, c := range candidates {
-			if c.Preflight.Ready {
+			if (!options.ReadyOnly || c.Preflight.Ready) && c.MatchesSearch(search) {
 				filtered = append(filtered, c)
 			}
 		}
@@ -193,21 +219,11 @@ func applyClientSideListOptions(resp ListResponse, options ListOptions) ListResp
 	}
 	total := len(candidates)
 	resp.TotalCandidates = total
-	if options.IncludeCandidates != nil && !*options.IncludeCandidates {
-		resp.Candidates = []remoteexecution.TargetCandidate{}
-		resp.Limit = 0
-		resp.Offset = 0
-		resp.Truncated = total > 0
-		return resp
-	}
 	offset := options.Offset
 	if offset < 0 {
 		offset = 0
 	}
-	if offset > len(candidates) {
-		offset = len(candidates)
-	}
-	sliced := candidates[offset:]
+	sliced := candidates[min(offset, total):]
 	limit := 0
 	if options.Limit != nil && *options.Limit > 0 {
 		limit = *options.Limit
@@ -233,6 +249,9 @@ func (client *Client) Resolve(ctx context.Context, selector TargetSelector) (Res
 func (client *Client) Preflight(ctx context.Context, selector TargetSelector) (ResolutionResponse, error) {
 	var response ResolutionResponse
 	err := client.getJSON(ctx, "/v1/management/webui/remote-targets/preflight", selector, nil, &response)
+	if err == nil {
+		response.Resolution.Preflight.RequireLiveChecks(response.Resolution.Target.Transport)
+	}
 	return response, err
 }
 
@@ -286,12 +305,14 @@ func (client *Client) requestURL(path string, selector TargetSelector, listOptio
 	setQuery(query, "serverProfileId", selector.ServerProfileID)
 	setQuery(query, "serverId", selector.ServerID)
 	setQuery(query, "workspaceId", selector.WorkspaceID)
+	setQuery(query, "workspaceBinding", selector.WorkspaceBinding)
 	setQuery(query, "connectionId", selector.ConnectionID)
 	setQuery(query, "harness", selector.Harness)
 	setQuery(query, "provider", selector.Provider)
 	setQuery(query, "accountRef", selector.AccountRef)
 	setQuery(query, "model", selector.Model)
 	if listOptions != nil {
+		setQuery(query, "search", listOptions.Search)
 		if listOptions.Limit != nil {
 			query.Set("limit", strconv.Itoa(*listOptions.Limit))
 		}

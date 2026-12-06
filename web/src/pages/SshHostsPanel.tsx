@@ -11,6 +11,7 @@ import SettingStatusTag from '@/components/ui/SettingStatusTag';
 import { SshConnectionCardList, SshWorkspaceCardList } from '@/components/settings/SshHostCardLists';
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import SshDiagnosticDrawer from '@/features/ssh-hosts/SshDiagnosticDrawer';
+import RemoteTargetPanel from '@/features/remote-targets/RemoteTargetPanel';
 import SshDirectoryBrowserModal from '@/features/ssh-hosts/SshDirectoryBrowserModal';
 import type { SshAuthType, SshConnection, SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import {
@@ -35,7 +36,7 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
     deleteWorkspace
   } = useSshHosts();
 
-  const [activeTab, setActiveTab] = useState<'connections' | 'workspaces'>('connections');
+  const [activeTab, setActiveTab] = useState('connections');
   const [filterConnectionId, setFilterConnectionId] = useState<string>('');
   const [diagnosticDrawerVisible, setDiagnosticDrawerVisible] = useState(false);
   const [activeDiagnosticConn, setActiveDiagnosticConn] = useState<SshConnection | null>(null);
@@ -172,7 +173,7 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
       <Tabs
         activeKey={activeTab}
         animated={{ inkBar: true, tabPane: true }}
-        onChange={(key: string) => setActiveTab(key as 'connections' | 'workspaces')}
+        onChange={setActiveTab}
         className="settings-control-plane-manage-tabs"
         items={[
           {
@@ -225,6 +226,11 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
                 />
               </>
             )
+          },
+          {
+            key: 'targets',
+            label: '执行目标',
+            children: <RemoteTargetPanel />
           }
         ]}
       />

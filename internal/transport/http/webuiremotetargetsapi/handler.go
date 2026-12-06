@@ -140,6 +140,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 				resolution.Preflight.AppendLiveCheck(check)
 			}
 		}
+		resolution.Preflight.RequireLiveChecks(resolution.Target.Transport)
 		writeJSON(response, http.StatusOK, resolveResponse{OK: true, Resolution: resolution})
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "remote target route not found")
@@ -147,6 +148,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 }
 
 type listQueryOptions struct {
+	search            string
 	limit             int
 	limitSet          bool
 	offset            int
@@ -192,6 +194,7 @@ func (handler *Handler) serveList(response http.ResponseWriter, facts remoteexec
 		}
 		page = handler.resolver.CandidatesPage(facts, remoteexecution.CandidateOptions{
 			Selector:  selector,
+			Search:    opts.search,
 			ReadyOnly: opts.readyOnly,
 			Limit:     limit,
 			Offset:    opts.offset,
@@ -211,10 +214,11 @@ func (handler *Handler) serveList(response http.ResponseWriter, facts remoteexec
 
 func parseQuery(values url.Values, allowListParams bool) (remoteexecution.TargetSelector, listQueryOptions, error) {
 	allowed := map[string]bool{
-		"serverProfileId": true, "serverId": true, "workspaceId": true, "connectionId": true,
+		"serverProfileId": true, "serverId": true, "workspaceId": true, "workspaceBinding": true, "connectionId": true,
 		"harness": true, "provider": true, "accountRef": true, "model": true,
 	}
 	if allowListParams {
+		allowed["search"] = true
 		allowed["limit"] = true
 		allowed["offset"] = true
 		allowed["readyOnly"] = true
@@ -234,6 +238,7 @@ func parseQuery(values url.Values, allowListParams bool) (remoteexecution.Target
 		includeInventory:  true,
 	}
 	if allowListParams {
+		opts.search = strings.TrimSpace(values.Get("search"))
 		if raw := strings.TrimSpace(values.Get("limit")); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed < 0 {
@@ -272,14 +277,15 @@ func parseQuery(values url.Values, allowListParams bool) (remoteexecution.Target
 		}
 	}
 	selector := remoteexecution.NormalizeSelector(remoteexecution.TargetSelector{
-		ServerProfileID: values.Get("serverProfileId"),
-		ServerID:        values.Get("serverId"),
-		WorkspaceID:     values.Get("workspaceId"),
-		ConnectionID:    values.Get("connectionId"),
-		Harness:         values.Get("harness"),
-		Provider:        values.Get("provider"),
-		AccountRef:      values.Get("accountRef"),
-		Model:           values.Get("model"),
+		ServerProfileID:  values.Get("serverProfileId"),
+		ServerID:         values.Get("serverId"),
+		WorkspaceID:      values.Get("workspaceId"),
+		WorkspaceBinding: values.Get("workspaceBinding"),
+		ConnectionID:     values.Get("connectionId"),
+		Harness:          values.Get("harness"),
+		Provider:         values.Get("provider"),
+		AccountRef:       values.Get("accountRef"),
+		Model:            values.Get("model"),
 	})
 	return selector, opts, nil
 }

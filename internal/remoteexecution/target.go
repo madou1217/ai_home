@@ -46,20 +46,22 @@ var (
 // TargetSelector is the user-facing target selection. Empty fields are resolved
 // only when the facts contain exactly one unambiguous candidate.
 type TargetSelector struct {
-	ServerProfileID string `json:"serverProfileId,omitempty"`
-	ServerID        string `json:"serverId,omitempty"`
-	WorkspaceID     string `json:"workspaceId,omitempty"`
-	ConnectionID    string `json:"connectionId,omitempty"`
-	Harness         string `json:"harness,omitempty"`
-	Provider        string `json:"provider,omitempty"`
-	AccountRef      string `json:"accountRef,omitempty"`
-	Model           string `json:"model,omitempty"`
+	ServerProfileID  string `json:"serverProfileId,omitempty"`
+	ServerID         string `json:"serverId,omitempty"`
+	WorkspaceID      string `json:"workspaceId,omitempty"`
+	WorkspaceBinding string `json:"workspaceBinding,omitempty"`
+	ConnectionID     string `json:"connectionId,omitempty"`
+	Harness          string `json:"harness,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	AccountRef       string `json:"accountRef,omitempty"`
+	Model            string `json:"model,omitempty"`
 }
 
 // WorkspaceFact is a sanitized remote workspace identity. RemoteRoot is the
 // real project root on the SSH host; no shadow project path belongs here.
 type WorkspaceFact struct {
 	ID              string `json:"id"`
+	Binding         string `json:"binding,omitempty"`
 	Transport       string `json:"transport,omitempty"`
 	ConnectionID    string `json:"connectionId,omitempty"`
 	ConnectionLabel string `json:"connectionLabel,omitempty"`
@@ -130,18 +132,19 @@ type Facts struct {
 // ExecutionTarget is the immutable identity passed to a future Agent/Job
 // supervisor. It never contains a secret or a shadow project path.
 type ExecutionTarget struct {
-	ID              string `json:"id"`
-	ServerProfileID string `json:"serverProfileId,omitempty"`
-	ServerID        string `json:"serverId"`
-	WorkspaceID     string `json:"workspaceId"`
-	ConnectionID    string `json:"connectionId"`
-	WorkspaceRoot   string `json:"workspaceRoot"`
-	Harness         string `json:"harness"`
-	Provider        string `json:"provider"`
-	AccountRef      string `json:"accountRef"`
-	CatalogModelID  string `json:"catalogModelId"`
-	CLIModelName    string `json:"cliModelName,omitempty"`
-	Transport       string `json:"transport"`
+	ID               string `json:"id"`
+	ServerProfileID  string `json:"serverProfileId,omitempty"`
+	ServerID         string `json:"serverId"`
+	WorkspaceID      string `json:"workspaceId"`
+	WorkspaceBinding string `json:"workspaceBinding,omitempty"`
+	ConnectionID     string `json:"connectionId"`
+	WorkspaceRoot    string `json:"workspaceRoot"`
+	Harness          string `json:"harness"`
+	Provider         string `json:"provider"`
+	AccountRef       string `json:"accountRef"`
+	CatalogModelID   string `json:"catalogModelId"`
+	CLIModelName     string `json:"cliModelName,omitempty"`
+	Transport        string `json:"transport"`
 	// RootLabel is display-only for connector transport. WorkspaceRoot is the
 	// real Server-side path only for SSH transport.
 	RootLabel      string `json:"rootLabel,omitempty"`
@@ -158,6 +161,25 @@ type TargetCandidate struct {
 	Account   AccountFact     `json:"account"`
 	Model     ModelFact       `json:"model"`
 	Preflight PreflightReport `json:"preflight"`
+}
+
+// MatchesSearch matches every normalized search word against the visible target fields.
+func (candidate TargetCandidate) MatchesSearch(words []string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	fields := strings.ToLower(strings.Join([]string{
+		candidate.ID, candidate.Workspace.ID, candidate.Workspace.Label, candidate.Workspace.Host,
+		candidate.Workspace.RemoteRoot, candidate.Workspace.RootLabel, candidate.Workspace.State,
+		candidate.Runner.ID, candidate.Model.Provider, candidate.Account.AccountRef,
+		candidate.Model.CatalogModelID, candidate.Model.CLIModelName,
+	}, " "))
+	for _, word := range words {
+		if !strings.Contains(fields, word) {
+			return false
+		}
+	}
+	return true
 }
 
 // Resolution is returned by both CLI and HTTP adapters so they can render the
@@ -207,6 +229,7 @@ func NormalizeSelector(selector TargetSelector) TargetSelector {
 	selector.ServerProfileID = strings.TrimSpace(selector.ServerProfileID)
 	selector.ServerID = strings.TrimSpace(selector.ServerID)
 	selector.WorkspaceID = strings.TrimSpace(selector.WorkspaceID)
+	selector.WorkspaceBinding = strings.TrimSpace(selector.WorkspaceBinding)
 	selector.ConnectionID = strings.TrimSpace(selector.ConnectionID)
 	selector.Harness = strings.ToLower(strings.TrimSpace(selector.Harness))
 	selector.Provider = strings.ToLower(strings.TrimSpace(selector.Provider))

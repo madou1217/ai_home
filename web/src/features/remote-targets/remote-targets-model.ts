@@ -3,6 +3,7 @@ export type RemoteTargetOverallStatus = RemoteTargetStageStatus;
 
 export interface RemoteWorkspaceFact {
   id: string;
+  binding?: string;
   transport?: 'ssh' | 'connector' | string;
   connectionId?: string;
   connectionLabel?: string;
@@ -75,6 +76,7 @@ export interface RemoteExecutionTarget {
   serverId: string;
   serverProfileId?: string;
   workspaceId: string;
+  workspaceBinding?: string;
   connectionId?: string;
   workspaceRoot?: string;
   rootLabel?: string;
@@ -124,6 +126,7 @@ export interface RemoteTargetSelector {
   serverProfileId?: string;
   serverId?: string;
   workspaceId?: string;
+  workspaceBinding?: string;
   connectionId?: string;
   harness?: string;
   provider?: string;
@@ -132,6 +135,7 @@ export interface RemoteTargetSelector {
 }
 
 export interface RemoteTargetQuery extends RemoteTargetSelector {
+  search?: string;
   limit?: number;
   offset?: number;
   readyOnly?: boolean;
@@ -160,6 +164,19 @@ export function preflightStatus(report?: RemotePreflightReport): RemoteTargetOve
   if (report.ready) return 'ok';
   if (report.stages.some((stage) => stage.status === 'unsupported')) return 'unsupported';
   return report.stages.some((stage) => stage.status === 'blocked') ? 'blocked' : 'unknown';
+}
+
+export function livePreflightReport(transport: string, report: RemotePreflightReport): RemotePreflightReport {
+  const normalize = (item: RemotePreflightStage): RemotePreflightStage =>
+    item.name === 'live_ssh' && item.status === 'ok' && item.detail?.startsWith('tcp reachable ')
+      ? { ...item, status: 'unknown', code: 'ssh_auth_unverified' } : item;
+  const stages = report.stages.map(normalize);
+  for (const name of [transport === 'connector' ? 'live_connector' : 'live_ssh', 'live_account']) {
+    if (!stages.some((stage) => stage.name === name)) {
+      stages.push({ name, status: 'unknown', code: 'live_check_unavailable', detail: '当前 Server 未提供此项实时检查' });
+    }
+  }
+  return { ...report, ready: report.ready && stages.every((stage) => stage.status === 'ok'), stages, liveChecks: report.liveChecks?.map(normalize) };
 }
 
 export function statusLabel(status: RemoteTargetOverallStatus): string {

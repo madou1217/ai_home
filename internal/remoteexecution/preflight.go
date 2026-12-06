@@ -1,6 +1,9 @@
 package remoteexecution
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // PreflightStage is a single observable readiness check.
 type PreflightStage struct {
@@ -31,6 +34,30 @@ func (report *PreflightReport) AppendLiveCheck(check PreflightStage) {
 	}
 }
 
+// RequireLiveChecks keeps a static projection from being reported as a successful
+// doctor result when a server does not supply the transport or account probe.
+func (report *PreflightReport) RequireLiveChecks(transport string) {
+	for _, stages := range [][]PreflightStage{report.Stages, report.LiveChecks} {
+		for i := range stages {
+			stage := &stages[i]
+			if stage.Name == StageLiveSSH && stage.Status == StatusOK && strings.HasPrefix(stage.Detail, "tcp reachable ") {
+				stage.Status = StatusUnknown
+				stage.Code = "ssh_auth_unverified"
+				report.Ready = false
+			}
+		}
+	}
+	connection := StageLiveSSH
+	if transport == TransportConnector {
+		connection = StageLiveConnector
+	}
+	for _, name := range []string{connection, StageLiveAccount} {
+		if !slices.ContainsFunc(report.Stages, func(stage PreflightStage) bool { return stage.Name == name }) {
+			report.AppendLiveCheck(PreflightStage{Name: name, Status: StatusUnknown, Code: "live_check_unavailable", Detail: "server supplied no live result for this stage"})
+		}
+	}
+}
+
 func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact, runner RunnerFact, account AccountFact, model ModelFact) PreflightReport {
 	stages := []PreflightStage{
 		stage(StageServer, facts.ServerID != "", "server_identity_missing", "server identity is unavailable"),
@@ -47,8 +74,9 @@ func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact
 		// an installed binary is real launch evidence for that transport.
 		launchAvailable = true
 	}
-	if runner.Kind == "external-harness" && strings.EqualFold(strings.TrimSpace(runner.Status), "available") {
-		launchAvailable = true
+	if runner.Kind == "external-harness" {
+		// An installed provider CLI cannot launch a missing external harness.
+		launchAvailable = strings.EqualFold(strings.TrimSpace(runner.Status), "available")
 	}
 	if !launchAvailable {
 		stages = append(stages, PreflightStage{Name: "launch", Status: StatusUnsupported, Code: "native_launch_unavailable", Detail: "native runner launch is not verified"})
@@ -102,12 +130,16 @@ func (report PreflightReport) Status() string {
 	if report.Ready {
 		return StatusOK
 	}
+	status := StatusUnknown
 	for _, stage := range report.Stages {
 		if stage.Status == StatusUnsupported {
 			return StatusUnsupported
 		}
+		if stage.Status == StatusBlocked {
+			status = StatusBlocked
+		}
 	}
-	return StatusBlocked
+	return status
 }
 
 func (report PreflightReport) FailedStages() []string {

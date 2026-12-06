@@ -8,6 +8,7 @@ import (
 // CandidateOptions controls filter-before-expand candidate listing and pagination.
 type CandidateOptions struct {
 	Selector  TargetSelector
+	Search    string
 	ReadyOnly bool
 	Limit     int
 	Offset    int
@@ -67,18 +68,19 @@ func (Resolver) Resolve(facts Facts, rawSelector TargetSelector) (Resolution, er
 		transport = TransportSSH
 	}
 	target := ExecutionTarget{
-		ServerProfileID: selector.ServerProfileID,
-		ServerID:        facts.ServerID,
-		WorkspaceID:     workspace.ID,
-		ConnectionID:    workspace.ConnectionID,
-		WorkspaceRoot:   workspace.RemoteRoot,
-		RootLabel:       workspace.RootLabel,
-		Harness:         runner.ID,
-		Provider:        provider,
-		AccountRef:      account.AccountRef,
-		CatalogModelID:  model.CatalogModelID,
-		CLIModelName:    model.CLIModelName,
-		Transport:       transport,
+		ServerProfileID:  selector.ServerProfileID,
+		ServerID:         facts.ServerID,
+		WorkspaceID:      workspace.ID,
+		WorkspaceBinding: workspace.Binding,
+		ConnectionID:     workspace.ConnectionID,
+		WorkspaceRoot:    workspace.RemoteRoot,
+		RootLabel:        workspace.RootLabel,
+		Harness:          runner.ID,
+		Provider:         provider,
+		AccountRef:       account.AccountRef,
+		CatalogModelID:   model.CatalogModelID,
+		CLIModelName:     model.CLIModelName,
+		Transport:        transport,
 	}
 	target.ID = BuildTargetID(target)
 	return Resolution{Target: target, Preflight: BuildPreflight(facts, target, workspace, runner, account, model)}, nil
@@ -103,6 +105,12 @@ func selectWorkspace(workspaces []WorkspaceFact, selector TargetSelector) (Works
 	matches := make([]WorkspaceFact, 0, len(workspaces))
 	for _, workspace := range workspaces {
 		if selector.WorkspaceID != "" && workspace.ID != selector.WorkspaceID {
+			continue
+		}
+		if selector.WorkspaceBinding != "" && workspace.Binding != selector.WorkspaceBinding {
+			if selector.WorkspaceID == workspace.ID {
+				return WorkspaceFact{}, &ResolutionError{Code: "target_workspace_changed", Field: "workspaceBinding", Detail: "Workspace location changed; select the workspace again"}
+			}
 			continue
 		}
 		if selector.ConnectionID != "" && workspace.ConnectionID != selector.ConnectionID {
@@ -166,7 +174,7 @@ func selectAccount(accounts []AccountFact, models []ModelFact, selector TargetSe
 		if selector.AccountRef != "" && account.AccountRef != selector.AccountRef {
 			continue
 		}
-		if selector.Model != "" && !hasModel(models, provider, account.AccountRef, selector.Model) {
+		if selector.AccountRef == "" && selector.Model != "" && !hasModel(models, provider, account.AccountRef, selector.Model) {
 			continue
 		}
 		matches = append(matches, account)
@@ -258,6 +266,9 @@ func (Resolver) CandidatesPage(facts Facts, opts CandidateOptions) CandidatePage
 
 	workspaces := make([]WorkspaceFact, 0, len(facts.Workspaces))
 	for _, workspace := range facts.Workspaces {
+		if selector.WorkspaceBinding != "" && selector.WorkspaceBinding != workspace.Binding {
+			continue
+		}
 		if selector.WorkspaceID != "" && workspace.ID != selector.WorkspaceID {
 			continue
 		}
@@ -365,6 +376,7 @@ func (Resolver) CandidatesPage(facts Facts, opts CandidateOptions) CandidatePage
 	}
 
 	result := make([]TargetCandidate, 0)
+	search := strings.Fields(strings.ToLower(opts.Search))
 	for _, workspace := range workspaces {
 		transport := strings.TrimSpace(workspace.Transport)
 		if transport == "" {
@@ -387,15 +399,19 @@ func (Resolver) CandidatesPage(facts Facts, opts CandidateOptions) CandidatePage
 					CLIModelName: pair.model.CLIModelName, Transport: transport,
 				}
 				target.ID = BuildTargetID(target)
+				candidate := TargetCandidate{
+					ID: target.ID, ServerID: facts.ServerID, Workspace: workspace, Runner: runner,
+					Account: pair.account, Model: pair.model,
+				}
+				if !candidate.MatchesSearch(search) {
+					continue
+				}
 				preflight := BuildPreflight(facts, target, workspace, runner, pair.account, pair.model)
 				if opts.ReadyOnly && !preflight.Ready {
 					continue
 				}
-				result = append(result, TargetCandidate{
-					ID: target.ID, ServerID: facts.ServerID, Workspace: workspace, Runner: runner,
-					Account: pair.account, Model: pair.model,
-					Preflight: preflight,
-				})
+				candidate.Preflight = preflight
+				result = append(result, candidate)
 			}
 		}
 	}

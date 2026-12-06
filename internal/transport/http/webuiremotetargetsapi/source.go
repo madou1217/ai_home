@@ -112,7 +112,8 @@ func (source FactsSource) Read(ctx context.Context) (remoteexecution.Facts, erro
 	if err != nil {
 		return remoteexecution.Facts{}, fmt.Errorf("read ssh workspaces: %w", err)
 	}
-	workspaces, err := decodeWorkspaces(workspacesRaw, workspacesFound, decodeConnections(connectionsRaw, connectionsFound))
+	connections := decodeConnections(connectionsRaw, connectionsFound)
+	workspaces, err := decodeWorkspaces(workspacesRaw, workspacesFound, connections)
 	if err != nil {
 		return remoteexecution.Facts{}, err
 	}
@@ -122,6 +123,9 @@ func (source FactsSource) Read(ctx context.Context) (remoteexecution.Facts, erro
 			return remoteexecution.Facts{}, fmt.Errorf("read workspace connectors: %w", connectorErr)
 		}
 		workspaces = append(workspaces, connectorWorkspaces...)
+	}
+	for i := range workspaces {
+		workspaces[i].Binding = workspaceBinding(workspaces[i], connections)
 	}
 	models, err := source.AccountModels.ListAllAccountModels(ctx)
 	if err != nil {
@@ -420,6 +424,10 @@ func (source FactsSource) probeSSH(ctx context.Context, target remoteexecution.E
 		}
 	}
 	connections := decodeConnections(raw, found)
+	workspace := remoteexecution.WorkspaceFact{ID: target.WorkspaceID, Transport: target.Transport, ConnectionID: target.ConnectionID, RemoteRoot: target.WorkspaceRoot}
+	if target.WorkspaceBinding != "" && workspaceBinding(workspace, connections) != target.WorkspaceBinding {
+		return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveSSH, Status: remoteexecution.StatusBlocked, Code: "target_workspace_changed", Detail: "SSH route changed after resolution; select the workspace again"}
+	}
 	conn, ok := connections[target.ConnectionID]
 	if !ok || strings.TrimSpace(conn.Host) == "" {
 		return remoteexecution.PreflightStage{
@@ -432,13 +440,18 @@ func (source FactsSource) probeSSH(ctx context.Context, target remoteexecution.E
 	probeConn := conn
 	viaNote := ""
 	if conn.EgressConnectionID != "" {
-		if jump, hasJump := connections[conn.EgressConnectionID]; hasJump && strings.TrimSpace(jump.Host) != "" {
-			probeConn = jump
-			viaNote = fmt.Sprintf(" via jump %s", jump.Label)
-			if strings.TrimSpace(jump.Label) == "" {
-				viaNote = fmt.Sprintf(" via jump %s", jump.ID)
-			}
+		if conn.ID == conn.EgressConnectionID {
+			return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveSSH, Status: remoteexecution.StatusBlocked, Code: "ssh_route_cycle", Detail: "SSH jump host refers to itself"}
 		}
+		jump, ok := connections[conn.EgressConnectionID]
+		if !ok || strings.TrimSpace(jump.Host) == "" {
+			return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveSSH, Status: remoteexecution.StatusBlocked, Code: "ssh_jump_missing", Detail: "configured SSH jump host is unavailable"}
+		}
+		if jump.EgressConnectionID != "" {
+			return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveSSH, Status: remoteexecution.StatusUnknown, Code: "ssh_route_unverified", Detail: "multi-hop SSH route requires an end-to-end connection check"}
+		}
+		probeConn = jump
+		viaNote = " (configured jump host)"
 	}
 	port := probeConn.Port
 	if port <= 0 || port > 65535 {
@@ -460,10 +473,17 @@ func (source FactsSource) probeSSH(ctx context.Context, target remoteexecution.E
 		}
 	}
 	_ = tcpConn.Close()
+	if conn.EgressConnectionID != "" {
+		return remoteexecution.PreflightStage{
+			Name: remoteexecution.StageLiveSSH, Status: remoteexecution.StatusUnknown, Code: "ssh_destination_unverified",
+			Detail: fmt.Sprintf("jump host %s reachable (%dms); SSH destination not probed", addr, elapsed),
+		}
+	}
 	return remoteexecution.PreflightStage{
 		Name:   remoteexecution.StageLiveSSH,
-		Status: remoteexecution.StatusOK,
-		Detail: fmt.Sprintf("tcp reachable %s%s (%dms)", addr, viaNote, elapsed),
+		Status: remoteexecution.StatusUnknown,
+		Code:   "ssh_auth_unverified",
+		Detail: fmt.Sprintf("TCP reachable at %s (%dms); SSH identity and authentication not probed", addr, elapsed),
 	}
 }
 
@@ -510,49 +530,52 @@ func (source FactsSource) probeAccount(ctx context.Context, target remoteexecuti
 			Detail: "account has no stored credential",
 		}
 	}
-	if source.AccountBlocks != nil {
-		blocks, blockErr := source.AccountBlocks.ListAccountBlocks(ctx)
-		if blockErr == nil {
-			now := time.Now().UTC()
-			for _, block := range blocks {
-				if block.AccountRef() != ref {
-					continue
-				}
-				if block.Until().IsZero() || block.Until().After(now) {
-					detail := fmt.Sprintf("runtime block (%s/%s)", block.Kind(), block.Scope())
-					if strings.TrimSpace(block.Reason()) != "" {
-						detail += ": " + strings.TrimSpace(block.Reason())
-					}
-					if !block.Until().IsZero() {
-						detail += " until " + block.Until().UTC().Format(time.RFC3339)
-					}
-					return remoteexecution.PreflightStage{
-						Name:   remoteexecution.StageLiveAccount,
-						Status: remoteexecution.StatusBlocked,
-						Code:   "account_runtime_blocked",
-						Detail: detail,
-					}
-				}
-			}
-		}
+	if source.AccountBlocks == nil || source.RoutingExclusions == nil {
+		return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveAccount, Status: remoteexecution.StatusUnknown, Code: "account_policy_unavailable", Detail: "account routing policy readers are unavailable"}
 	}
-	if source.RoutingExclusions != nil {
-		manual, derived, reason, exclErr := source.RoutingExclusions.RoutingExclusionState(ctx, ref)
-		if exclErr == nil && (manual || derived) {
-			kind := "derived"
-			if manual {
-				kind = "manual"
+	blocks, blockErr := source.AccountBlocks.ListAccountBlocks(ctx)
+	if blockErr != nil {
+		return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveAccount, Status: remoteexecution.StatusUnknown, Code: "account_blocks_unavailable", Detail: "account runtime blocks could not be checked"}
+	}
+	now := time.Now().UTC()
+	for _, block := range blocks {
+		if block.AccountRef() != ref {
+			continue
+		}
+		if block.Until().IsZero() || block.Until().After(now) {
+			detail := fmt.Sprintf("runtime block (%s/%s)", block.Kind(), block.Scope())
+			if strings.TrimSpace(block.Reason()) != "" {
+				detail += ": " + strings.TrimSpace(block.Reason())
 			}
-			detail := fmt.Sprintf("account excluded from routing (%s)", kind)
-			if strings.TrimSpace(reason) != "" {
-				detail += ": " + strings.TrimSpace(reason)
+			if !block.Until().IsZero() {
+				detail += " until " + block.Until().UTC().Format(time.RFC3339)
 			}
 			return remoteexecution.PreflightStage{
 				Name:   remoteexecution.StageLiveAccount,
 				Status: remoteexecution.StatusBlocked,
-				Code:   "account_routing_excluded",
+				Code:   "account_runtime_blocked",
 				Detail: detail,
 			}
+		}
+	}
+	manual, derived, reason, exclErr := source.RoutingExclusions.RoutingExclusionState(ctx, ref)
+	if exclErr != nil {
+		return remoteexecution.PreflightStage{Name: remoteexecution.StageLiveAccount, Status: remoteexecution.StatusUnknown, Code: "account_exclusions_unavailable", Detail: "account routing exclusions could not be checked"}
+	}
+	if manual || derived {
+		kind := "derived"
+		if manual {
+			kind = "manual"
+		}
+		detail := fmt.Sprintf("account excluded from routing (%s)", kind)
+		if strings.TrimSpace(reason) != "" {
+			detail += ": " + strings.TrimSpace(reason)
+		}
+		return remoteexecution.PreflightStage{
+			Name:   remoteexecution.StageLiveAccount,
+			Status: remoteexecution.StatusBlocked,
+			Code:   "account_routing_excluded",
+			Detail: detail,
 		}
 	}
 	quotaDesc := "quota unprobed"

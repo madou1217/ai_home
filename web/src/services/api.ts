@@ -163,6 +163,7 @@ import type {
   EffectiveConcurrency
 } from '@/types';
 import type { AccountOutcomesResponse } from '@/features/account-status/types';
+import { listRemoteTargets } from '@/features/remote-targets/list-remote-targets';
 import type {
   RemoteTargetListResponse,
   RemoteTargetQuery,
@@ -3080,22 +3081,27 @@ export function dispatchModelUsageDashboardQueryPayload(
   }
 }
 
-export const remoteTargetsAPI = {
-  list: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetListResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetListResponse>('/webui/remote-targets', { params, signal });
-    return response.data;
-  },
-  resolve: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetResolutionResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetResolutionResponse>('/webui/remote-targets/resolve', { params, signal });
-    return response.data;
-  },
-  preflight: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetResolutionResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetResolutionResponse>('/webui/remote-targets/preflight', { params, signal });
-    return response.data;
+function readRemoteTarget<T>(suffix: string, query: RemoteTargetQuery, boundTarget: WebUiTransportTarget) {
+  const { signal, ...fields } = query;
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== '') params.set(name, String(value));
   }
+  const deadline = AbortSignal.timeout(30000);
+  return requestBoundWebUiJson<T>('GET', `/webui/remote-targets${suffix}?${params}`, undefined, {
+    boundTarget, signal: signal ? AbortSignal.any([signal, deadline]) : deadline
+  });
+}
+
+export const remoteTargetsAPI = {
+  list: (query: RemoteTargetQuery = {}) => {
+    const target = resolveActiveTransportTarget();
+    return listRemoteTargets(query, (page) => readRemoteTarget<RemoteTargetListResponse>('', page, target));
+  },
+  resolve: (query: RemoteTargetQuery = {}) =>
+    readRemoteTarget<RemoteTargetResolutionResponse>('/resolve', query, resolveActiveTransportTarget()),
+  preflight: (query: RemoteTargetQuery = {}) =>
+    readRemoteTarget<RemoteTargetResolutionResponse>('/preflight', query, resolveActiveTransportTarget())
 };
 
 export const workspaceConnectorsAPI = {

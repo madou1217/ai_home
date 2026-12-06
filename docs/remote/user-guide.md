@@ -67,6 +67,10 @@ aih remote target doctor --server aws --workspace <workspace-id> --harness agy -
 
 把 `<workspace-id>` 和 `<model-id>` 换成实际列表中的值。Doctor 是启动前检查，不保证模型账号一定能完成真实推理；真实 Agent 工具调用仍需单独验收。
 
+在桌面 WebUI 打开「SSH 开发机 → 执行目标」。输入模型、账号、工作区或目标 ID 可搜索整个目录。点「选择并预检」查看工作区和账号的实时检查结果。浏览器按 Server 和连接配置保存选择，刷新后会重新预检。SSH 主机、跳板或工作区目录发生变更时，请重新选择。旧版 Server 的选择仅在当前页面有效。点「清除选择」可删除保存的选择。
+
+CLI 可用 `aih remote target ls --server aws --search <关键词> --limit 10 --json` 查询同一目录。将返回的 `workspace.binding` 作为 `--workspace-binding` 传给 doctor，可核对原工作区位置。`ssh_auth_unverified` 表示直连 TCP 端口可达，SSH 身份及认证仍待验证。`ssh_destination_unverified` 表示已连通跳板 TCP 端口，最终主机仍待验证。通过「SSH 开发机」的连接测试可单独检查 SSH 认证。
+
 ### 控制 Agent 可以做什么
 
 - 默认 `--approval=destructive`：危险命令需要审批。

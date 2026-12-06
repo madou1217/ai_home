@@ -100,10 +100,6 @@ func pruneArtifacts(options PruneOptions, lockHeld bool) (PruneReport, error) {
 	if err != nil {
 		return report, err
 	}
-	receipt, err := ReadReceipt(home)
-	if err != nil {
-		return report, err
-	}
 	now := options.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -116,9 +112,12 @@ func pruneArtifacts(options PruneOptions, lockHeld bool) (PruneReport, error) {
 	if failedMaxAge == 0 {
 		failedMaxAge = defaultFailedTransactionRetention
 	}
-	report.Current = filepath.Base(receipt.PackageRoot)
 
 	if !lockHeld {
+		// A standalone server has no distribution receipt or installer lock.
+		if _, err := os.Stat(receiptPath(home)); err != nil {
+			return report, err
+		}
 		release, err := os.OpenFile(filepath.Join(home, "run", "distribution-install.lock"), os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
 			return report, err
@@ -131,6 +130,18 @@ func pruneArtifacts(options PruneOptions, lockHeld bool) (PruneReport, error) {
 		defer unlockFile(release)
 	}
 
+	// Select the receipt under the same install lock that protects deletion.
+	receipt, err := ReadReceipt(home)
+	if err != nil {
+		return report, err
+	}
+	report.Current = filepath.Base(receipt.PackageRoot)
+	if _, err := os.Lstat(filepath.Join(home, "run", "distribution-install-pending.json")); err == nil {
+		report.Skipped = "install_pending"
+		return report, nil
+	} else if !os.IsNotExist(err) {
+		return report, err
+	}
 	protect := map[string]bool{}
 	if resolved, err := canonical(receipt.PackageRoot); err == nil {
 		protect[resolved] = true
@@ -146,12 +157,41 @@ func pruneArtifacts(options PruneOptions, lockHeld bool) (PruneReport, error) {
 
 	collector := &pruneCollector{report: &report, dryRun: options.DryRun}
 	prunePackageVersions(home, report.Current, !options.DisablePrevious, minAge, options.DedupeSameVersion, now, protect, collector)
-	if !options.KeepAllBackups {
-		pruneInstallHistoryInto(home, receipt.Transaction, collector)
+	// The receipt names journal.json, while collection compares transaction directories.
+	if keep := retainedTransactionDir(home, receipt.Transaction); keep != "" {
+		if !options.KeepAllBackups && !receipt.KeepBackup {
+			pruneInstallHistoryInto(home, keep, collector)
+		}
+		pruneStaleFailedTransactions(home, keep, now, failedMaxAge, collector)
 	}
-	pruneStaleFailedTransactions(home, receipt.Transaction, now, failedMaxAge, collector)
 	pruneDownloads(home, minAge, now, protect, collector)
 	return report, nil
+}
+
+// retainedTransactionDir requires an actual journal belonging to this installation.
+func retainedTransactionDir(home, ref string) string {
+	if ref == "" {
+		return ""
+	}
+	dir := filepath.Clean(ref)
+	if sameInstallPath(filepath.Base(dir), "journal.json") {
+		dir = filepath.Dir(dir)
+	}
+	root := transactionRoot(home)
+	if !sameInstallPath(filepath.Dir(dir), root) {
+		return ""
+	}
+	for _, path := range []string{root, dir} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return ""
+		}
+	}
+	current, ok := readHistoryJournal(home, dir)
+	if !ok || current.Phase != "complete" {
+		return ""
+	}
+	return dir
 }
 
 type pruneCollector struct {
@@ -449,13 +489,12 @@ func pruneStaleFailedTransactions(home, keep string, now time.Time, maxAge time.
 	if err != nil {
 		return
 	}
-	pending := readPendingTransaction(home)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		path := filepath.Join(root, entry.Name())
-		if filepath.Clean(path) == filepath.Clean(keep) || filepath.Clean(path) == filepath.Clean(pending) {
+		if sameInstallPath(path, keep) {
 			collector.keep(path)
 			continue
 		}
@@ -467,12 +506,8 @@ func pruneStaleFailedTransactions(home, keep string, now time.Time, maxAge time.
 			collector.keep(path)
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(path, "journal.json"))
-		if err != nil || len(raw) > 4<<20 {
-			continue
-		}
-		var previous journal
-		if json.Unmarshal(raw, &previous) != nil || previous.Version != 1 || previous.ID != entry.Name() || previous.Home != home {
+		previous, ok := readHistoryJournal(home, path)
+		if !ok {
 			continue
 		}
 		if previous.Phase != "failed" && previous.Phase != "rolled_back" {
@@ -482,18 +517,18 @@ func pruneStaleFailedTransactions(home, keep string, now time.Time, maxAge time.
 	}
 }
 
-func readPendingTransaction(home string) string {
-	raw, err := os.ReadFile(filepath.Join(home, "run", "distribution-install-pending.json"))
-	if err != nil || len(raw) > 1<<20 {
-		return ""
+func readHistoryJournal(home, dir string) (journal, bool) {
+	var j journal
+	path := filepath.Join(dir, "journal.json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {
+		return j, false
 	}
-	var pending struct {
-		Journal string `json:"journal"`
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &j) != nil {
+		return j, false
 	}
-	if json.Unmarshal(raw, &pending) != nil {
-		return ""
-	}
-	return strings.TrimSpace(pending.Journal)
+	return j, j.Version == 1 && j.ID == filepath.Base(dir) && sameInstallPath(j.Home, home)
 }
 
 func dirSize(path string) int64 {

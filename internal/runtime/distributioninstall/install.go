@@ -79,18 +79,8 @@ func normalize(o Options) (Options, error) {
 func receiptPath(home string) string     { return filepath.Join(home, "distribution-install.json") }
 func transactionRoot(home string) string { return home + ".install-history" }
 
-// pruneInstallHistory keeps only the current transaction backup after a
-// verified upgrade and removes earlier completed transactions. Only journals
-// that prove a successful install of this home are eligible: recovery, unknown
-// or rolled-back transactions and unrelated directories are never removed.
-// Set AIH_INSTALL_PRUNE_COMPLETED_BACKUPS=0 to retain every backup.
-func pruneInstallHistory(home, keep string) {
-	pruneInstallHistoryInto(home, keep, &pruneCollector{report: &PruneReport{}})
-}
-
-// pruneInstallHistoryInto is the report-producing form of pruneInstallHistory.
-// An empty keep path means the authoritative transaction is unknown, so nothing
-// is removed.
+// pruneInstallHistoryInto keeps the verified current transaction and removes only
+// older completed journals for this home. Recovery records and unrelated files stay.
 func pruneInstallHistoryInto(home, keep string, collector *pruneCollector) {
 	if collector == nil || strings.TrimSpace(keep) == "" {
 		return
@@ -108,7 +98,7 @@ func pruneInstallHistoryInto(home, keep string, collector *pruneCollector) {
 			continue
 		}
 		path := filepath.Join(root, entry.Name())
-		if filepath.Clean(path) == filepath.Clean(keep) {
+		if sameInstallPath(path, keep) {
 			collector.keep(path)
 			continue
 		}
@@ -116,12 +106,8 @@ func pruneInstallHistoryInto(home, keep string, collector *pruneCollector) {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(path, "journal.json"))
-		if err != nil || len(raw) > 4<<20 {
-			continue
-		}
-		var previous journal
-		if json.Unmarshal(raw, &previous) != nil || previous.Version != 1 || previous.ID != entry.Name() || previous.Home != home || previous.Phase != "complete" {
+		previous, ok := readHistoryJournal(home, path)
+		if !ok || previous.Phase != "complete" {
 			continue
 		}
 		collector.drop(path, dirSize(path))
@@ -400,11 +386,7 @@ func Install(ctx context.Context, options Options) (result Result, resultErr err
 	result.OK = true
 	result.Receipt = receipt
 	result.Message = "安装完成，账号、配置和会话数据已保留"
-	// 升级成功后默认只留本次备份用于回滚；--keep-backup 保留完整历史回滚点。
-	if !o.KeepBackup {
-		pruneInstallHistory(o.Home, tx)
-	}
-	// 发行垃圾回收：只保留当前版本与相邻一份旧版本，更早的版本目录与过期安装包当场删除。
+	// Use this transaction's installed receipt for both package and backup retention.
 	if gcReport, gcErr := PruneArtifactsLocked(PruneOptions{Home: o.Home, MinAge: 10 * time.Minute, DedupeSameVersion: true, KeepAllBackups: o.KeepBackup}); gcErr == nil {
 		if len(gcReport.Removed) > 0 {
 			fmt.Fprintf(o.Output, "[aih] 已清理 %d 份历史发行文件（释放 %d MB）\n", len(gcReport.Removed), gcReport.FreedBytes/(1<<20))

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
 )
 
 const localRemoteTokenEnv = "AIH_CODEX_LOCAL_REMOTE_TOKEN"
@@ -63,6 +65,11 @@ func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string,
 		"command": upstream,
 		"args":    append([]string{"app-server"}, append(extractLocalConfigArgs(cliArgs), "--listen", "stdio://")...),
 		"cwd":     cwd, "authToken": token, "injectCwd": true,
+	}
+	if strings.TrimSpace(environmentSliceMap(env)[clilaunch.RemoteSessionEnv]) != "" {
+		// The Connector grant and MCP context belong to this one execution.
+		// Its stdio backend must exit with the TUI's connection.
+		config["pooled"] = false
 	}
 	encoded, err := json.Marshal(config)
 	if err != nil {

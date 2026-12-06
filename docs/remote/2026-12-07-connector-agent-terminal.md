@@ -68,3 +68,17 @@ WebTerminal 保存的 Connector 页签带有 `connector-ai:` 前缀。原版在�
 | 在 WebTerminal 新建、重启、关闭普通 Shell | 普通 shell 的两次 open 均为 200。重启生成新终端 ID，两个关闭请求都成功 | `plain.json` |
 
 最终构建也完成了 Server 重启、双 Provider 独立关闭、登记撤销和普通 shell 重启。重启后物理 pane PID 31937 保持一致，重新接入更新了台账中的 Web PTY 客户端 ID。普通 shell 重启仍产生两个不同的终端 ID。首轮与最终轮分别有四条 Connector 执行记录，均已进入 stopped，专属工作区授权、上下文、Connector socket、普通 shell 和测试监听均已清零。服务端构建、Web 生产构建、TypeScript 检查及现有 WebTerminal、SSH 路由、远程会话包检查通过。见 `final/physical-after-server-restore.json`、`final/plain.json`、`final/cleanup.json`、`final/go-regression.log`、`final/host-regression.log` 和 `web-build.log`。
+
+## 关闭后的 Codex 后端进程
+
+前两轮的清理记录核对了 tmux、工具授权、上下文和验收服务端口。随后按专属工作目录和启动参数逐一检查，发现六个已停止会话仍各自留下一个官方 `codex app-server`。它们的父 PID 已变为 1，各自监听不同的回环端口。逐个核对启动时间、目录、会话专属 MCP 上下文和台账后，向这六个本轮进程发送 TERM，六个 PID 和监听均已消失。见 `.test-artifacts/r01-r18-resume-connector/provider-child-lifecycle/baseline-and-scoped-cleanup.json`。
+
+Connector 的 Codex TUI 使用本机会话代理。此前代理会为这些携带独立 MCP 上下文的会话申请共享后端，关闭终端时后端可能存活。现在启动器对有 Connector 执行 ID 的会话使用代理已有的单连接 stdio 模式。下表记录同一候选 CLI 在隔离 macOS 用户目录中的实际结果。证据均位于 `provider-child-lifecycle/`。
+
+| 操作 | 实际进程与结果 | 证据 |
+| --- | --- | --- |
+| WebKit 从「SSH 开发机 → 本地工作区」启动 Codex，再点「停止」 | 原生后端 PID 38571 使用 stdio，持有该会话的 MCP 上下文。停止返回 200，页面显示「已结束」，进程退出，工具授权从 1 减至 0 | `active-before-stop.json`、`stop.json`、`after-stop.json` |
+| 在同一工作区再次启动 Codex，再关闭 WebTerminal 页签 | 新后端 PID 39401 使用 stdio，关闭返回 200，台账变为 stopped，后端退出，工具授权从 1 减至 0。两个 stdio 后端均未监听 TCP 端口 | `active-before-close.json`、`close.json`、`after-close.json` |
+| 在另一个普通目录同时打开两个 Codex 交互终端 | 第一个终端取得 PID 43026 的回环 WebSocket 后端，第二个复用同一 PID 和端口 52803。活动租约从 1 增至 2，两个终端关闭后该进程退出 | `ordinary-pool.json` |
+
+复验时用隔离的 `AIH_HOME_DIR` 启动 Server 和 `aih workspace connect`，让本轮 CLI 包装器调用本机安装的官方 Codex。打开页面后按工作目录和 `connector-tools-<会话 ID>.json` 锁定后端 PID，用 `lsof` 核对监听，再在页面停止执行或关闭页签。普通终端对照使用同一包装器、同一普通目录和本机网关配置。这轮只验证启动与退出，未发送模型请求。CLI 构建与三个相关 Go 包的既有检查通过，见 `build-cli.log`、`go-regression.log`。

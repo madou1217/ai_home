@@ -71,3 +71,11 @@
 同一私有 NTFS 卷的两个目录经过 `wslpath` 和 `realpath` 得到一致的规范路径。原版 `workspace wsl inspect --distribution Debian --root <工作区> --state-dir <状态目录> --json` 仍退出 1，报告两个目录不在同一 DrvFS 挂载。原因是 GNU `stat -f -c %T` 在该发行版将 9p 显示为 `v9fs`。两个目录的实际内核文件系统标识均为 `1021997`，设备号均为 69，`findmnt` 均报告挂载 ID 131、类型 `9p`、挂载点 `/mnt/c` 和 `aname=drvfs`。
 
 修复按内核文件系统标识、挂载类型、DrvFS attach 名、挂载 ID 和设备号核对两个规范路径。候选 CLI 在同一对目录返回 `drvfsVerified=true`、`workspaceBindProbe=true`、`workspaceFilesystem=9p`。该 Debian 的 Windows 互操作处于开启状态，`executionBoundaryReady=false`。正式尝试 `workspace connect --native --isolated-pty --wsl-distribution Debian` 仍退出 1，明确报告该互操作设置阻止 RemoteExec。上面的 PTY 和 `pwd` 使用 Debian 内的原生 Connector。Windows→WSL ConPTY 桥在符合独立发行版条件的环境仍待执行。见 `windows-wsl-inspect.json`、`windows-drvfs-kernel.json`、`candidate-drvfs-inspect.json` 和 `candidate-drvfs-interop-denied.json`。
+
+### Windows 普通 WebTerminal 关闭后的服务存活
+
+在隔离 Windows Server 的正式 WebTerminal 中，原版 `cmd.exe` 能接收输入，关闭输出流后可用原 session key 接回，窗口尺寸调整、两次应用回显和显式关闭均成功。关闭返回 200，旧终端接入返回 404，随后隔离 Server PID 41280 也已退出，两处监听消失。该次 Windows 事件日志中没有可归属于此进程的异常记录。普通终端的显式关闭和输出读完后的收尾都会关闭同一 ConPTY，原 Windows 适配器将两次关闭均交给了同一个伪控制台句柄。见 `windows-conpty-independent.json`、`windows-conpty-server-diagnostic.json`。
+
+适配器现在对同一会话只关闭一次，并将窗口尺寸调整与关闭串行执行。实机使用同一候选 Server 并行打开 A、B 两个普通 `cmd.exe` 终端。A 接回后再次收到正确回显，关闭 A 后 B 仍能输入并取得自己的标记。关闭 B 后，在同一服务上新开 C、读到第三个标记并关闭。三次关闭均返回 200，各旧终端再接入均返回 404。五次服务检查均为 200，服务 PID 21680 和启动时间保持一致。A、B 运行时观测到的两组 `cmd`、`conhost` 原进程在这两次关闭后均已退出，C 的 PID 27812、35404 也在关闭后退出。Server SHA-256 为 `7146db5625d73b58f45f6f182c3d02abc57b4015ba5cdb21b4a0f4398c1ba2f3`。见 `windows-conpty-candidate.json`。
+
+macOS 下 `pty`、`terminalsession`、`webuiterminalapi` 三个包的既有检查通过。面向 Windows 的 `go vet` 在原版和候选均报告 `native_windows.go:253` 的既有 `unsafe.Pointer` 诊断。见 `conpty-package-checks.json`。

@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"path"
+	"strings"
 	"sync"
 
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
@@ -28,15 +30,21 @@ type readCacheEntry struct {
 	digest string
 }
 type verifiedReadCache struct {
-	mu     sync.Mutex
-	items  map[readCacheKey]*list.Element
-	order  *list.List
-	bytes  int
-	status *WatchStatus
+	mu          sync.Mutex
+	items       map[readCacheKey]*list.Element
+	handlePaths map[string]string
+	order       *list.List
+	bytes       int
+	status      *WatchStatus
 }
 
 func newVerifiedReadCache(status *WatchStatus) *verifiedReadCache {
-	return &verifiedReadCache{items: make(map[readCacheKey]*list.Element), order: list.New(), status: status}
+	return &verifiedReadCache{
+		items:       make(map[readCacheKey]*list.Element),
+		handlePaths: make(map[string]string),
+		order:       list.New(),
+		status:      status,
+	}
 }
 func (c *verifiedReadCache) get(k readCacheKey) (readCacheEntry, bool) {
 	c.mu.Lock()
@@ -77,17 +85,90 @@ func (c *verifiedReadCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.items = make(map[readCacheKey]*list.Element)
+	c.handlePaths = make(map[string]string)
 	c.order.Init()
 	c.bytes = 0
 }
 func (c *verifiedReadCache) dropHandle(h string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.handlePaths, h)
 	for k, e := range c.items {
 		if k.handle == h {
 			c.remove(e)
 		}
 	}
+}
+
+func normalizeCachePath(raw string) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = path.Clean(cleaned)
+	cleaned = strings.TrimPrefix(cleaned, "./")
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+func cachePathMatches(bound, target string) bool {
+	if strings.EqualFold(bound, target) {
+		return true
+	}
+	lb := strings.ToLower(bound)
+	lt := strings.ToLower(target)
+	return strings.HasPrefix(lb, lt+"/")
+}
+
+// BindHandlePath associates an open RemoteFS handle with its normalized
+// workspace-relative path so targeted watch invalidations drop only affected
+// cache entries.
+func (c *verifiedReadCache) BindHandlePath(handle, filePath string) {
+	if c == nil || handle == "" {
+		return
+	}
+	normalized := normalizeCachePath(filePath)
+	if normalized == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.handlePaths[handle] = normalized
+}
+
+// InvalidatePath drops verified read-cache entries affected by a remote watch
+// mutation on targetPath (including descendants and case-folded matches).
+// Entries whose handle path is unknown are conservatively dropped so watch
+// events never leave stale cached blocks behind.
+func (c *verifiedReadCache) InvalidatePath(targetPath string) {
+	if c == nil {
+		return
+	}
+	normalized := normalizeCachePath(targetPath)
+	if normalized == "" {
+		c.clear()
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, e := range c.items {
+		bound, known := c.handlePaths[k.handle]
+		if !known || cachePathMatches(bound, normalized) {
+			c.remove(e)
+		}
+	}
+}
+
+// InvalidateAll drops all verified read-cache entries on watch reset or tree
+// invalidation.
+func (c *verifiedReadCache) InvalidateAll() {
+	if c == nil {
+		return
+	}
+	c.clear()
 }
 func (l *leasedClient) conditionalSupported(id string) bool {
 	l.mu.Lock()

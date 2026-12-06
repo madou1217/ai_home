@@ -14,26 +14,38 @@ import (
 )
 
 const inotifyMutationMask = unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_CREATE | unix.IN_DELETE
-const inotifyResetMask = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_UNMOUNT | unix.IN_IGNORED
 
 func nativeWatchProfile() string { return p.WatchSourceLinuxInotify }
 
 type inotifyWatchSource struct {
 	fd         int
+	root       string
 	mu         sync.Mutex
+	rootWD     int32
 	dirs       map[int32]string
+	pathToWD   map[string]int32
+	removedWDs map[int32]bool
 	events     chan nativeWatchEvent
 	stop, done chan struct{}
 	once       sync.Once
 	err        error
 }
 
-func newNativeWatchSource() (nativeWatchSource, error) {
+func newNativeWatchSource(root string) (nativeWatchSource, error) {
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 	if err != nil {
 		return nil, err
 	}
-	s := &inotifyWatchSource{fd: fd, dirs: make(map[int32]string), events: make(chan nativeWatchEvent, watchRingLimit), stop: make(chan struct{}), done: make(chan struct{})}
+	s := &inotifyWatchSource{
+		fd:         fd,
+		root:       root,
+		dirs:       make(map[int32]string),
+		pathToWD:   make(map[string]int32),
+		removedWDs: make(map[int32]bool),
+		events:     make(chan nativeWatchEvent, watchRingLimit),
+		stop:       make(chan struct{}),
+		done:       make(chan struct{}),
+	}
 	go s.run()
 	return s, nil
 }
@@ -51,10 +63,34 @@ func (s *inotifyWatchSource) Add(path string) error {
 	if err != nil {
 		return err
 	}
-	if old, ok := s.dirs[int32(wd)]; ok && old != path {
+	w := int32(wd)
+	if old, ok := s.dirs[w]; ok && old != path {
 		return errors.New("duplicate inotify directory identity")
 	}
-	s.dirs[int32(wd)] = path
+	s.dirs[w] = path
+	s.pathToWD[path] = w
+	delete(s.removedWDs, w)
+	if path == s.root {
+		s.rootWD = w
+	}
+	return nil
+}
+func (s *inotifyWatchSource) Remove(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path == s.root {
+		return errors.New("cannot remove authority root inotify watch")
+	}
+	wd, ok := s.pathToWD[path]
+	if !ok {
+		return nil
+	}
+	delete(s.pathToWD, path)
+	delete(s.dirs, wd)
+	s.removedWDs[wd] = true
+	if _, err := unix.InotifyRmWatch(s.fd, uint32(wd)); err != nil && !errors.Is(err, unix.EINVAL) {
+		return err
+	}
 	return nil
 }
 func (s *inotifyWatchSource) Events() <-chan nativeWatchEvent { return s.events }
@@ -129,9 +165,85 @@ func (s *inotifyWatchSource) run() {
 				s.send(nativeWatchEvent{err: fsnotify.ErrEventOverflow})
 				return
 			}
-			if mask&inotifyResetMask != 0 {
-				s.send(nativeWatchEvent{err: errors.New("inotify registration changed")})
+			if mask&unix.IN_UNMOUNT != 0 {
+				s.send(nativeWatchEvent{err: errors.New("inotify authority filesystem unmounted")})
 				return
+			}
+			if mask&unix.IN_IGNORED != 0 {
+				s.mu.Lock()
+				isRoot := s.rootWD != 0 && wd == s.rootWD
+				if !isRoot && s.removedWDs[wd] {
+					delete(s.removedWDs, wd)
+					s.mu.Unlock()
+					continue
+				}
+				dir, ok := s.dirs[wd]
+				if ok {
+					delete(s.dirs, wd)
+					if s.pathToWD[dir] == wd {
+						delete(s.pathToWD, dir)
+					}
+					if dir == s.root {
+						isRoot = true
+					}
+				}
+				s.mu.Unlock()
+				if isRoot {
+					s.send(nativeWatchEvent{err: errors.New("inotify authority root watch removed")})
+					return
+				}
+				if ok {
+					if !s.send(nativeWatchEvent{
+						Event:     fsnotify.Event{Name: dir, Op: fsnotify.Remove},
+						mask:      unix.IN_DELETE | unix.IN_ISDIR,
+						directory: true,
+					}) {
+						return
+					}
+				}
+				continue
+			}
+			if mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF) != 0 {
+				s.mu.Lock()
+				dir, ok := s.dirs[wd]
+				isRoot := (s.rootWD != 0 && wd == s.rootWD) || (ok && dir == s.root)
+				alreadyRemoved := !ok && s.removedWDs[wd]
+				if !isRoot && ok {
+					delete(s.dirs, wd)
+					if s.pathToWD[dir] == wd {
+						delete(s.pathToWD, dir)
+					}
+					s.removedWDs[wd] = true
+					if mask&unix.IN_MOVE_SELF != 0 {
+						_, _ = unix.InotifyRmWatch(s.fd, uint32(wd))
+					}
+				}
+				s.mu.Unlock()
+				if isRoot {
+					s.send(nativeWatchEvent{err: errors.New("inotify authority root deleted or moved")})
+					return
+				}
+				if alreadyRemoved {
+					continue
+				}
+				if !ok {
+					s.send(nativeWatchEvent{err: errors.New("unknown inotify registration")})
+					return
+				}
+				op := fsnotify.Remove
+				emitMask := uint32(unix.IN_DELETE | unix.IN_ISDIR)
+				if mask&unix.IN_MOVE_SELF != 0 {
+					op = fsnotify.Rename
+					emitMask = uint32(unix.IN_MOVED_FROM | unix.IN_ISDIR)
+				}
+				if !s.send(nativeWatchEvent{
+					Event:     fsnotify.Event{Name: dir, Op: op},
+					mask:      emitMask,
+					directory: true,
+				}) {
+					return
+				}
+				continue
 			}
 			if mask & ^uint32(inotifyMutationMask|unix.IN_ISDIR) != 0 || mask&inotifyMutationMask == 0 {
 				s.send(nativeWatchEvent{err: fmt.Errorf("unexpected inotify mask %#x", mask)})
@@ -139,8 +251,12 @@ func (s *inotifyWatchSource) run() {
 			}
 			s.mu.Lock()
 			dir, ok := s.dirs[wd]
+			alreadyRemoved := !ok && s.removedWDs[wd]
 			s.mu.Unlock()
 			if !ok {
+				if alreadyRemoved {
+					continue
+				}
 				s.send(nativeWatchEvent{err: errors.New("unknown inotify registration")})
 				return
 			}

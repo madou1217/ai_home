@@ -145,29 +145,19 @@ func ToolDefinitions() []map[string]any {
 // advertises run_command to the provider.
 func ToolDefinitionsFor(capabilities remoteconnector.Capabilities) []map[string]any {
 	normalized := remoteconnector.NormalizeCapabilities(capabilities)
+	allowed := map[string]bool{
+		"read_file": normalized.ReadFile, "write_file": normalized.WriteFile,
+		"edit_file": normalized.ReadFile && normalized.WriteFile, "list_directory": normalized.ListDirectory,
+		"search": normalized.Search, "run_command": normalized.RunCommand, "start_job": normalized.StartJob,
+		"watch_job": normalized.WatchJob, "interrupt_job": normalized.InterruptJob,
+	}
 	tools := ToolDefinitions()
 	filtered := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
 		name, _ := tool["name"].(string)
-		switch name {
-		case "run_command":
-			if !normalized.RunCommand {
-				continue
-			}
-		case "start_job":
-			if !normalized.StartJob {
-				continue
-			}
-		case "watch_job":
-			if !normalized.WatchJob {
-				continue
-			}
-		case "interrupt_job":
-			if !normalized.InterruptJob {
-				continue
-			}
+		if allowed[name] {
+			filtered = append(filtered, tool)
 		}
-		filtered = append(filtered, tool)
 	}
 	return filtered
 }

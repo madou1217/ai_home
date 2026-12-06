@@ -27,8 +27,9 @@ type Dependencies struct {
 	Store      *remotesessions.Store
 	// TerminalStatus returns running/exited for a terminal id, or "" when the
 	// terminal service no longer knows it.
-	TerminalStatus func(termID string) string
-	StopTerminal   func(termID string) error
+	TerminalStatus       func(termID string) string
+	StopTerminal         func(termID string) error
+	StopConnectorSession func(context.Context, remotesessions.Session) error
 	// Usage returns the session-scoped token totals when the stats store
 	// supports them.
 	Usage func(ctx context.Context, sessionID string) (clientkeys.RemoteSessionUsage, bool, error)
@@ -37,12 +38,13 @@ type Dependencies struct {
 }
 
 type Handler struct {
-	authorizer     Authorizer
-	store          *remotesessions.Store
-	terminalStatus func(termID string) string
-	stopTerminal   func(termID string) error
-	usage          func(ctx context.Context, sessionID string) (clientkeys.RemoteSessionUsage, bool, error)
-	usageBatch     func(ctx context.Context, sessionIDs []string) (map[string]clientkeys.RemoteSessionUsage, error)
+	authorizer           Authorizer
+	store                *remotesessions.Store
+	terminalStatus       func(termID string) string
+	stopTerminal         func(termID string) error
+	stopConnectorSession func(context.Context, remotesessions.Session) error
+	usage                func(ctx context.Context, sessionID string) (clientkeys.RemoteSessionUsage, bool, error)
+	usageBatch           func(ctx context.Context, sessionIDs []string) (map[string]clientkeys.RemoteSessionUsage, error)
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -51,7 +53,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 	}
 	return &Handler{
 		authorizer: dependencies.Authorizer, store: dependencies.Store,
-		terminalStatus: dependencies.TerminalStatus, stopTerminal: dependencies.StopTerminal,
+		terminalStatus: dependencies.TerminalStatus, stopTerminal: dependencies.StopTerminal, stopConnectorSession: dependencies.StopConnectorSession,
 		usage: dependencies.Usage, usageBatch: dependencies.UsageBatch,
 	}, nil
 }
@@ -154,7 +156,12 @@ func (handler *Handler) stop(response http.ResponseWriter, request *http.Request
 		writeJSON(response, http.StatusNotFound, map[string]any{"ok": false, "error": "session_not_found"})
 		return
 	}
-	if record.TermID != "" && handler.stopTerminal != nil {
+	if record.CapabilityDigest != "" && handler.stopConnectorSession != nil {
+		if err := handler.stopConnectorSession(request.Context(), record); err != nil {
+			writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "terminal_stop_failed"})
+			return
+		}
+	} else if record.TermID != "" && handler.stopTerminal != nil {
 		if err := handler.stopTerminal(record.TermID); err != nil {
 			writeJSON(response, http.StatusConflict, map[string]any{"ok": false, "error": "terminal_stop_failed"})
 			return

@@ -3126,15 +3126,15 @@ export const workspaceConnectorsAPI = {
     return response.data;
   },
   openAgentTerminal: async (
-    workspaceId: string,
-    agent: 'agy' | 'codex' | 'claude' | 'opencode' | 'pi' | 'dsh',
-    options: { fresh?: boolean; cols?: number; rows?: number; account?: string; model?: string; noMcp?: boolean; native?: boolean } = {}
+    workspaceId: string, agent: 'codex' | 'claude',
+    selection: { account: string; model: string; serverId: string; connectorId: string; scope: string }
   ): Promise<WorkspaceAgentTerminalResponse> => {
-    const response = await api.post<WorkspaceAgentTerminalResponse>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/agent-terminal`,
-      { agent, ...options }
+    const { scope, ...fields } = selection;
+    const target = resolveActiveTransportTarget();
+    return requestBoundWebUiJson<WorkspaceAgentTerminalResponse>(
+      'POST', `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/agent-terminal/bridge`,
+      { agent, ...fields }, { boundTarget: target, verifyScope: () => resolveActiveTransportTarget().scopeKey === scope }
     );
-    return response.data;
   },
   listApprovals: async (workspaceId: string): Promise<WorkspaceApprovalListResponse> => {
     const response = await api.get<WorkspaceApprovalListResponse>(

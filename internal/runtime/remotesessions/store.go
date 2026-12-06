@@ -31,20 +31,21 @@ const (
 
 // Session is one connector agent launch. It never contains tokens or paths.
 type Session struct {
-	ID            string  `json:"id"`
-	WorkspaceID   string  `json:"workspaceId"`
-	ConnectorID   string  `json:"connectorId,omitempty"`
-	Agent         string  `json:"agent"`
-	Account       string  `json:"account,omitempty"`
-	Model         string  `json:"model,omitempty"`
-	SessionKey    string  `json:"sessionKey"`
-	TermID        string  `json:"termId,omitempty"`
-	Status        string  `json:"status"`
-	ToolExpiresAt int64   `json:"toolExpiresAt,omitempty"`
-	CreatedAt     int64   `json:"createdAt"`
-	UpdatedAt     int64   `json:"updatedAt"`
-	StoppedAt     int64   `json:"stoppedAt,omitempty"`
-	Events        []Event `json:"events,omitempty"`
+	ID               string  `json:"id"`
+	WorkspaceID      string  `json:"workspaceId"`
+	ConnectorID      string  `json:"connectorId,omitempty"`
+	Agent            string  `json:"agent"`
+	Account          string  `json:"account,omitempty"`
+	Model            string  `json:"model,omitempty"`
+	SessionKey       string  `json:"sessionKey"`
+	TermID           string  `json:"termId,omitempty"`
+	Status           string  `json:"status"`
+	CapabilityDigest string  `json:"capabilityDigest,omitempty"`
+	ToolExpiresAt    int64   `json:"toolExpiresAt,omitempty"`
+	CreatedAt        int64   `json:"createdAt"`
+	UpdatedAt        int64   `json:"updatedAt"`
+	StoppedAt        int64   `json:"stoppedAt,omitempty"`
+	Events           []Event `json:"events,omitempty"`
 }
 
 // Event is one lifecycle fact about a remote execution session.

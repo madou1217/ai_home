@@ -21,6 +21,6 @@ func dialMCPBridge(string, time.Duration) (net.Conn, error) {
 
 func mcpBridgeSupported() bool { return false }
 
-func startMCPBridgeDaemon(string, string) error {
+func startMCPBridgeDaemon(string, string, bool) error {
 	return errors.New("MCP 共享桥暂不支持 Windows")
 }

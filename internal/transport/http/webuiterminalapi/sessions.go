@@ -72,16 +72,17 @@ type terminalView struct {
 }
 
 type openInput struct {
-	sessionKey string
-	muxID      string
-	cwd        string
-	cols       int
-	rows       int
-	shell      Shell
-	env        []string
-	persistent bool
-	attachOnly bool
-	remote     *terminalsession.RemoteSpec
+	sessionKey  string
+	muxID       string
+	cwd         string
+	cols        int
+	rows        int
+	shell       Shell
+	env         []string
+	completeEnv bool
+	persistent  bool
+	attachOnly  bool
+	remote      *terminalsession.RemoteSpec
 }
 
 type openResult struct {
@@ -220,7 +221,12 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 		return &openResult{snapshot: snapshot, shell: "ssh", muxID: handler.muxIDFor(snapshot.ID)}, nil
 	}
 	dir := handler.resolveCwd(input.cwd)
-	env := handler.buildTerminalEnv(input.env)
+	var env []string
+	if input.completeEnv {
+		env = setRuntimeMarker(setEnv(append([]string(nil), input.env...), "TERM", "xterm-256color"), "web", "1")
+	} else {
+		env = handler.buildTerminalEnv(input.env)
+	}
 	file := input.shell.File
 	args := append([]string(nil), input.shell.Args...)
 	durableFlag := false
@@ -229,6 +235,9 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	// 2) 有 sessionKey 时先对齐 tmux 外层；attach 路径要求外层必须已存在。
 	if key != "" {
 		probe := handler.durable.Probe(key)
+		if input.attachOnly && input.completeEnv && probe.MissingBinary {
+			return nil, errTerminalNotFound
+		}
 		if probe.State == DurableUnavailable && (input.attachOnly || !probe.MissingBinary) {
 			return nil, &terminalError{code: "persistent_terminal_unavailable", message: probe.Message}
 		}
@@ -262,14 +271,15 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	}
 
 	snapshot, err := handler.sessions.Create(ctx, terminalsession.Spec{
-		Key:        key,
-		Path:       file,
-		Args:       args,
-		Env:        env,
-		Dir:        dir,
-		Size:       pty.Size{Rows: uint16(rows), Cols: uint16(cols)},
-		Durable:    durableFlag,
-		Persistent: key != "" || input.persistent,
+		Key:         key,
+		Path:        file,
+		Args:        args,
+		Env:         env,
+		CompleteEnv: input.completeEnv,
+		Dir:         dir,
+		Size:        pty.Size{Rows: uint16(rows), Cols: uint16(cols)},
+		Durable:     durableFlag,
+		Persistent:  key != "" || input.persistent,
 	})
 	if err != nil {
 		if createdDurable {

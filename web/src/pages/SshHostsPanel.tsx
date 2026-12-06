@@ -12,6 +12,7 @@ import { SshConnectionCardList, SshWorkspaceCardList } from '@/components/settin
 import { resolveOrderedDirection, useSurfaceSwitch } from '@/hooks/use-surface-switch';
 import SshDiagnosticDrawer from '@/features/ssh-hosts/SshDiagnosticDrawer';
 import RemoteTargetPanel from '@/features/remote-targets/RemoteTargetPanel';
+import WorkspaceConnectorPanel from '@/features/workspace-connectors/WorkspaceConnectorPanel';
 import SshDirectoryBrowserModal from '@/features/ssh-hosts/SshDirectoryBrowserModal';
 import type { SshAuthType, SshConnection, SshWorkspace } from '@/features/ssh-hosts/ssh-hosts-model';
 import {
@@ -231,6 +232,11 @@ export default function SshHostsPanel({ setActions }: { setActions?: (actions: R
             key: 'targets',
             label: '执行目标',
             children: <RemoteTargetPanel />
+          },
+          {
+            key: 'connectors',
+            label: '本地工作区',
+            children: <WorkspaceConnectorPanel />
           }
         ]}
       />

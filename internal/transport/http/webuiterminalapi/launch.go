@@ -15,11 +15,14 @@ type LaunchRequest struct {
 	File       string
 	Args       []string
 	Env        []string
-	Cols       int
-	Rows       int
-	MuxID      string
-	Persistent bool
-	Remote     *terminalsession.RemoteSpec
+	// CompleteEnv is reserved for internally prepared provider environments.
+	CompleteEnv bool
+	AttachOnly  bool
+	Cols        int
+	Rows        int
+	MuxID       string
+	Persistent  bool
+	Remote      *terminalsession.RemoteSpec
 }
 
 // LaunchResult 是 LaunchSession 的成功输出。
@@ -48,7 +51,7 @@ func (handler *Handler) LaunchSession(ctx context.Context, req LaunchRequest) (L
 		}
 	}
 	file := strings.TrimSpace(req.File)
-	if file == "" && req.Remote == nil {
+	if file == "" && req.Remote == nil && !req.AttachOnly {
 		return LaunchResult{}, &LaunchError{
 			Status:  http.StatusInternalServerError,
 			Code:    errPTYSpawnFailed.code,
@@ -56,19 +59,25 @@ func (handler *Handler) LaunchSession(ctx context.Context, req LaunchRequest) (L
 		}
 	}
 	result, failure := handler.openSession(ctx, openInput{
-		sessionKey: req.SessionKey,
-		muxID:      req.MuxID,
-		cwd:        req.Cwd,
-		cols:       req.Cols,
-		rows:       req.Rows,
-		shell:      Shell{File: file, Args: append([]string(nil), req.Args...)},
-		env:        append([]string(nil), req.Env...),
-		persistent: req.Persistent,
-		remote:     req.Remote,
+		sessionKey:  req.SessionKey,
+		muxID:       req.MuxID,
+		cwd:         req.Cwd,
+		cols:        req.Cols,
+		rows:        req.Rows,
+		shell:       Shell{File: file, Args: append([]string(nil), req.Args...)},
+		env:         append([]string(nil), req.Env...),
+		completeEnv: req.CompleteEnv,
+		attachOnly:  req.AttachOnly,
+		persistent:  req.Persistent,
+		remote:      req.Remote,
 	})
 	if failure != nil {
+		status := statusForOpen(failure)
+		if req.AttachOnly {
+			status = statusForAttach(failure)
+		}
 		return LaunchResult{}, &LaunchError{
-			Status:  statusForOpen(failure),
+			Status:  status,
 			Code:    failure.code,
 			Message: failure.message,
 		}
@@ -78,6 +87,6 @@ func (handler *Handler) LaunchSession(ctx context.Context, req LaunchRequest) (L
 		SessionKey: result.snapshot.Key,
 		MuxID:      result.muxID,
 		Durable:    result.durable,
-		Reused:     result.reused,
+		Reused:     result.reused || req.AttachOnly,
 	}, nil
 }

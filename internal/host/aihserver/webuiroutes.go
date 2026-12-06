@@ -154,7 +154,7 @@ type webuiRouteDependencies struct {
 	HostHomeDir                string
 	Store                      *sqliteaccount.Store
 	TokenEvents                *tokenEventBus
-	NativeWorkPreparer         chatruntime.NativeLaunchPreparer
+	NativeWorkPreparer         webuiNativePreparer
 	AccountRuntime             any
 	// AuthJobs 是 OAuth 作业服务：重新认证与新增账号都直接复用它的作业状态机。
 	AuthJobs *accountauth.Service
@@ -438,16 +438,21 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	connectorAgentTerminal, err := webuisshapi.NewConnectorAgentTerminalHandler(webuisshapi.ConnectorAgentTerminalDependencies{
 		Authorizer: authorizer,
 		Workspaces: workspaceStore,
-		Online:     workspaceHub.Online,
 		LiveCapabilities: func(workspaceID string) (remoteconnector.Capabilities, bool) {
 			status, online := workspaceHub.Status(workspaceID)
 			return status.Capabilities, online
 		},
-		Sessions:       remoteSessionStore,
-		IssueToolToken: workspaceStore.IssueToolToken,
-		AIHomeDir:      dependencies.AIHomeDir,
-		Launcher:       connectorLauncher,
-		Preparer:       dependencies.NativeWorkPreparer,
+		Sessions:      remoteSessionStore,
+		Grants:        workspaceStore,
+		AccountModels: dependencies.Store.ListAccountModels,
+		ServerID: func(ctx context.Context) (string, error) {
+			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
+		},
+		StopTerminal: dependencies.TerminalHandler.CloseManagedSession,
+		AIHomeDir:    dependencies.AIHomeDir,
+		SelfBaseURL:  dependencies.SelfBaseURL,
+		Launcher:     connectorLauncher,
+		Preparer:     dependencies.NativeWorkPreparer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Connector Agent 入口失败: %w", err)
@@ -455,7 +460,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	remoteSessionUsage := dependencies.Store.QueryRemoteSessionUsage
 	remoteSessionUsageBatch := dependencies.Store.QueryRemoteSessionUsageBatch
 	remoteSessions, err := webuiremotesessionsapi.NewHandler(webuiremotesessionsapi.Dependencies{
-		Authorizer: authorizer, Store: remoteSessionStore,
+		Authorizer: authorizer, Store: remoteSessionStore, StopConnectorSession: connectorAgentTerminal.StopConnectorSession,
 		TerminalStatus: func(termID string) string {
 			if dependencies.TerminalHandler == nil {
 				return ""
@@ -1136,6 +1141,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "POST " + webuiremotesessionsapi.StopPath, Handler: remoteSessions},
 		{Pattern: "POST " + webuiworkspaceconnectorapi.ToolPath, Handler: workspaceConnectors, SkipPublicAlias: true},
 		{Pattern: "POST " + remoteconnector.AgentTerminalPath, Handler: connectorAgentTerminal},
+		{Pattern: "POST " + remoteconnector.AgentTerminalPath + "/bridge", Handler: connectorAgentTerminal},
 		{Pattern: "GET " + proxyleaseapi.CandidatesPath, Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.LeasesPath, Handler: proxyAPI},
 		{Pattern: "DELETE " + proxyleaseapi.LeasesPath + "/{id}", Handler: proxyAPI},

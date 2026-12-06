@@ -30,8 +30,14 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountstatusapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiaccountupdateapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisessionhookapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiterminalapi"
 )
+
+type webuiNativePreparer interface {
+	chatruntime.NativeLaunchPreparer
+	webuisshapi.ConnectorGatewayPreparer
+}
 
 // webuiDependenciesInputs 是 WebUI 路由依赖的装配输入。
 //
@@ -74,7 +80,7 @@ type webuiDependenciesInputs struct {
 	upstreamRules         configured.Rules
 
 	// 账号：登录、额度、删除与运行态
-	nativeWork      chatruntime.NativeLaunchPreparer
+	nativeWork      webuiNativePreparer
 	authJobs        *accountauth.Service
 	accountsHandler interface {
 		http.Handler

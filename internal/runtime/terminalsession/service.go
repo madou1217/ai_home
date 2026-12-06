@@ -68,15 +68,17 @@ const (
 // Spec 是创建会话的输入。Key 与 Node 的 sessionKey 同义；Durable 表示
 // 底层是 tmux 等外层客户端，回放时需要剥掉过期的终端能力查询。
 type Spec struct {
-	Key        string
-	TimeoutMS  int
-	Path       string
-	Args       []string
-	Env        []string
-	Dir        string
-	Size       pty.Size
-	Durable    bool
-	Persistent bool
+	Key       string
+	TimeoutMS int
+	Path      string
+	Args      []string
+	Env       []string
+	// CompleteEnv preserves a trusted caller's prepared environment through the PTY.
+	CompleteEnv bool
+	Dir         string
+	Size        pty.Size
+	Durable     bool
+	Persistent  bool
 	// Remote 非空时由 RemoteStarter 建立远端会话（例如 SSH PTY）；
 	// 此时 Path/Args 不参与本地进程启动。
 	Remote *RemoteSpec
@@ -264,11 +266,15 @@ func (service *Service) Create(ctx context.Context, spec Spec) (Snapshot, error)
 	if remote {
 		terminal, err = service.options.RemoteStarter(startContext, *spec.Remote, size)
 	} else {
+		env := spec.Env
+		if !spec.CompleteEnv {
+			env = terminalEnvironment(env)
+		}
 		terminal, err = service.starter.Start(startContext, pty.Spec{
 			Identity: key, TimeoutMS: spec.TimeoutMS,
 			Path: strings.TrimSpace(spec.Path),
 			Args: append([]string(nil), spec.Args...),
-			Env:  terminalEnvironment(spec.Env),
+			Env:  env,
 			Dir:  dir,
 			Size: size,
 		})

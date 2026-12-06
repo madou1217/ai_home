@@ -107,6 +107,7 @@ type workspaceRecord struct {
 // Only the digest is persisted; the plaintext token lives in the launch context
 // file consumed by the provider child process.
 type toolTokenRecord struct {
+	SessionID   string `json:"sessionId,omitempty"`
 	TokenHash   string `json:"tokenHash"`
 	WorkspaceID string `json:"workspaceId"`
 	CreatedAt   int64  `json:"createdAt"`
@@ -287,9 +288,44 @@ func (store *Store) ClaimEnrollment(ctx context.Context, code string, hello remo
 	return claimed, token, nil
 }
 
+// ReleaseSessionToolToken retires only the grant owned by this terminal session.
+func (store *Store) ReleaseSessionToolToken(ctx context.Context, workspaceID, sessionID string) error {
+	if store == nil || workspaceID == "" || sessionID == "" {
+		return errors.New("invalid workspace tool grant")
+	}
+	return store.update(ctx, store.now(), func(state *persistedState) error {
+		for i, current := range state.ToolTokens {
+			if current.WorkspaceID == workspaceID && current.SessionID == sessionID {
+				state.ToolTokens = append(state.ToolTokens[:i], state.ToolTokens[i+1:]...)
+				break
+			}
+		}
+		return nil
+	})
+}
+
+// SessionToolTokenActive checks the same stored grant and deadline used by tool calls.
+func (store *Store) SessionToolTokenActive(ctx context.Context, workspaceID, sessionID string) (bool, error) {
+	state, err := store.load(ctx)
+	if err != nil {
+		return false, err
+	}
+	now := store.now().UnixMilli()
+	for _, token := range state.ToolTokens {
+		if token.WorkspaceID == workspaceID && token.SessionID == sessionID && token.ExpiresAt > now {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // IssueToolToken creates a workspace-scoped token for a provider tool bridge.
 // It cannot authenticate a connector WebSocket and is cleared on revocation.
 func (store *Store) IssueToolToken(ctx context.Context, workspaceID string, ttl time.Duration) (string, int64, error) {
+	return store.IssueSessionToolToken(ctx, workspaceID, "", ttl)
+}
+
+func (store *Store) IssueSessionToolToken(ctx context.Context, workspaceID, sessionID string, ttl time.Duration) (string, int64, error) {
 	if store == nil {
 		return "", 0, errors.New("workspace connector store is nil")
 	}
@@ -324,7 +360,7 @@ func (store *Store) IssueToolToken(ctx context.Context, workspaceID string, ttl 
 			return remoteconnector.NewProtocolError(remoteconnector.CodeWorkspaceNotFound, "workspace is not enrolled")
 		}
 		state.ToolTokens = append(state.ToolTokens, toolTokenRecord{
-			TokenHash: hashToken(token), WorkspaceID: workspaceID,
+			TokenHash: hashToken(token), WorkspaceID: workspaceID, SessionID: sessionID,
 			CreatedAt: now.UnixMilli(), ExpiresAt: expiresAt,
 		})
 		if len(state.ToolTokens) > maxToolTokens {

@@ -25,6 +25,8 @@ import {
 } from '@/mobile/ui';
 import type { HudTone, SwipeAction } from '@/mobile/ui';
 import type { MobilePageProps } from '@/mobile/mobile-routes';
+import RemoteTargetPanel from '@/features/remote-targets/RemoteTargetPanel';
+import WorkspaceConnectorPanel from '@/features/workspace-connectors/WorkspaceConnectorPanel';
 import {
   SSH_AUTH_LABELS,
   SSH_AUTH_OPTIONS,
@@ -47,7 +49,7 @@ import SshDirectorySheet from './remote/SshDirectorySheet';
 import remote from './remote/remote.module.css';
 import styles from './MobileSshHosts.module.css';
 
-type TabKey = 'connections' | 'workspaces';
+type TabKey = 'connections' | 'workspaces' | 'targets' | 'connectors';
 
 type ConnFormState = { editing: SshConnection | null; version: number };
 type WsFormState = { editing: SshWorkspace | null; connectionId: string; version: number };
@@ -210,12 +212,16 @@ export default function MobileSshHosts(_props: MobilePageProps) {
         onChange={(key) => setTab(key as TabKey)}
         items={[
           { key: 'connections', label: '远程连接', count: connections.length },
-          { key: 'workspaces', label: '项目工作空间', count: workspaces.length }
+          { key: 'workspaces', label: '项目工作空间', count: workspaces.length },
+          { key: 'targets', label: '执行目标' },
+          { key: 'connectors', label: '本地工作区' }
         ]}
       />
 
       <div ref={tabBodyRef}>
-      {tab === 'connections' ? (
+      {tab === 'targets' && <RemoteTargetPanel />}
+      {tab === 'connectors' && <WorkspaceConnectorPanel />}
+      {tab === 'connections' && (
         <HudSection title="远程连接" code="SSH" count={connections.length}>
           {ssh.loadingConns && connections.length === 0 ? (
             <div className={styles.loading}><Spin /></div>
@@ -254,7 +260,8 @@ export default function MobileSshHosts(_props: MobilePageProps) {
             </MonoList>
           )}
         </HudSection>
-      ) : (
+      )}
+      {tab === 'workspaces' && (
         <HudSection title="项目工作空间" code="WS" count={filteredWorkspaces.length}>
           {filterConnectionId ? (
             <div className={`${styles.filter} aih-fade-in`}>

@@ -3,17 +3,14 @@ package webuisshapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/madou1217/ai_home/application/clientkeystats"
-	"github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
+	accountapp "github.com/madou1217/ai_home/application/accounts"
+	accountcore "github.com/madou1217/ai_home/core/accounts"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
 	"github.com/madou1217/ai_home/internal/runtime/remotesessions"
@@ -32,13 +29,24 @@ type ConnectorWorkspaceReader interface {
 
 // RemoteSessionRecorder is the canonical remote execution ledger.
 type RemoteSessionRecorder interface {
+	List(context.Context) ([]remotesessions.Session, error)
+	Close(context.Context, string) (remotesessions.Session, error)
 	Record(context.Context, remotesessions.Session) (remotesessions.Session, error)
+}
+
+type ConnectorGatewayPreparer interface {
+	PrepareConnectorGateway(context.Context, string, string) (chatruntime.NativeLaunchPlan, error)
+}
+
+type ConnectorTerminalGrants interface {
+	IssueSessionToolToken(context.Context, string, string, time.Duration) (string, int64, error)
+	ReleaseSessionToolToken(context.Context, string, string) error
+	SessionToolTokenActive(context.Context, string, string) (bool, error)
 }
 
 type ConnectorAgentTerminalDependencies struct {
 	Authorizer Authorizer
 	Workspaces ConnectorWorkspaceReader
-	Online     func(string) bool
 	// LiveCapabilities reports what the connected session declared. The tool
 	// list and the agent instructions must follow the live session, not the
 	// durable grant: a connector started with --no-command must not advertise
@@ -46,14 +54,14 @@ type ConnectorAgentTerminalDependencies struct {
 	LiveCapabilities func(string) (remoteconnector.Capabilities, bool)
 	Sessions         RemoteSessionRecorder
 	IssueToolToken   func(context.Context, string, time.Duration) (string, int64, error)
+	Grants           ConnectorTerminalGrants
+	AccountModels    func(context.Context, accountcore.AccountRef) ([]accountapp.AccountModel, error)
+	ServerID         func(context.Context) (string, error)
+	StopTerminal     func(string, string) error
 	AIHomeDir        string
 	SelfBaseURL      string
 	Launcher         TerminalLauncher
-	// Preparer supplies the Server gateway environment (base URL and key).
-	// Connector agent terminals intentionally use gateway execution: account
-	// projection requires a session-close hook that the terminal launcher does
-	// not expose yet, and gateway mode keeps refreshed credentials on the Server.
-	Preparer chatruntime.NativeLaunchPreparer
+	Preparer         ConnectorGatewayPreparer
 }
 
 // ConnectorAgentTerminalHandler launches Codex or Claude on the AIH Server with
@@ -62,27 +70,32 @@ type ConnectorAgentTerminalDependencies struct {
 type ConnectorAgentTerminalHandler struct {
 	authorizer       Authorizer
 	workspaces       ConnectorWorkspaceReader
-	online           func(string) bool
 	liveCapabilities func(string) (remoteconnector.Capabilities, bool)
 	sessions         RemoteSessionRecorder
-	issueToolToken   func(context.Context, string, time.Duration) (string, int64, error)
 	aiHomeDir        string
 	selfBaseURL      string
 	launcher         TerminalLauncher
-	preparer         chatruntime.NativeLaunchPreparer
+	preparer         ConnectorGatewayPreparer
+	grants           ConnectorTerminalGrants
+	accountModels    func(context.Context, accountcore.AccountRef) ([]accountapp.AccountModel, error)
+	serverID         func(context.Context) (string, error)
+	stopTerminal     func(string, string) error
+	launchLocks      [32]sync.Mutex
 }
 
 func NewConnectorAgentTerminalHandler(dependencies ConnectorAgentTerminalDependencies) (*ConnectorAgentTerminalHandler, error) {
-	if dependencies.Authorizer == nil || dependencies.Workspaces == nil || dependencies.IssueToolToken == nil {
+	if dependencies.Authorizer == nil || dependencies.Workspaces == nil || (dependencies.Grants == nil && dependencies.IssueToolToken == nil) {
 		return nil, ErrInvalidDependencies
 	}
 	return &ConnectorAgentTerminalHandler{
 		authorizer:       dependencies.Authorizer,
 		workspaces:       dependencies.Workspaces,
-		online:           dependencies.Online,
 		liveCapabilities: dependencies.LiveCapabilities,
 		sessions:         dependencies.Sessions,
-		issueToolToken:   dependencies.IssueToolToken,
+		grants:           dependencies.Grants,
+		accountModels:    dependencies.AccountModels,
+		serverID:         dependencies.ServerID,
+		stopTerminal:     dependencies.StopTerminal,
 		aiHomeDir:        strings.TrimSpace(dependencies.AIHomeDir),
 		selfBaseURL:      strings.TrimRight(strings.TrimSpace(dependencies.SelfBaseURL), "/"),
 		launcher:         dependencies.Launcher,
@@ -123,15 +136,6 @@ func appendCustomHeader(env []string, name, value string) []string {
 	return result
 }
 
-func hasEnvKey(env []string, key string) bool {
-	for _, item := range env {
-		if strings.HasPrefix(item, key+"=") {
-			return true
-		}
-	}
-	return false
-}
-
 func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if handler == nil || handler.workspaces == nil {
 		writeError(response, http.StatusServiceUnavailable, "connector_agent_unavailable", "工作区 Connector 服务不可用。")
@@ -152,14 +156,17 @@ func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWr
 		return
 	}
 	var body struct {
-		Agent   string   `json:"agent"`
-		Model   string   `json:"model"`
-		Account string   `json:"account"`
-		NoMCP   bool     `json:"noMcp"`
-		MCP     []string `json:"mcp"`
-		Fresh   bool     `json:"fresh"`
-		Cols    any      `json:"cols"`
-		Rows    any      `json:"rows"`
+		Native      bool     `json:"native"`
+		ServerID    string   `json:"serverId"`
+		ConnectorID string   `json:"connectorId"`
+		Agent       string   `json:"agent"`
+		Model       string   `json:"model"`
+		Account     string   `json:"account"`
+		NoMCP       bool     `json:"noMcp"`
+		MCP         []string `json:"mcp"`
+		Fresh       bool     `json:"fresh"`
+		Cols        any      `json:"cols"`
+		Rows        any      `json:"rows"`
 	}
 	if request.Body != nil {
 		raw, err := io.ReadAll(io.LimitReader(request.Body, maxConnectorBodyBytes+1))
@@ -176,6 +183,29 @@ func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWr
 				writeError(response, http.StatusBadRequest, "invalid_request", "请求必须是 JSON")
 				return
 			}
+		}
+	}
+	if body.Native {
+		writeError(response, http.StatusConflict, "connector_native_terminal_unsupported", "原生挂载需要在 Linux Agent 主机上使用 aih workspace native。")
+		return
+	}
+	if body.NoMCP {
+		writeError(response, http.StatusConflict, "connector_workspace_mcp_required", "此终端需要工作区 MCP 桥接。")
+		return
+	}
+	if strings.HasSuffix(request.URL.Path, "/agent-terminal/bridge") && (body.ServerID == "" || body.ConnectorID == "") {
+		writeError(response, http.StatusBadRequest, "connector_target_required", "请选择 Server 和已登记的 Connector。")
+		return
+	}
+	if body.ServerID != "" {
+		if handler.serverID == nil {
+			writeError(response, http.StatusServiceUnavailable, "connector_server_unavailable", "无法核对 Server 身份。")
+			return
+		}
+		id, err := handler.serverID(request.Context())
+		if err != nil || id != body.ServerID {
+			writeError(response, http.StatusConflict, "connector_server_mismatch", "Server 已切换，请重新选择工作区。")
+			return
 		}
 	}
 	agent := strings.ToLower(strings.TrimSpace(body.Agent))
@@ -200,162 +230,59 @@ func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWr
 		writeError(response, http.StatusNotFound, "workspace_not_found", "工作区不存在")
 		return
 	}
-	if workspace.Revoked() {
-		writeError(response, http.StatusConflict, "workspace_revoked", "工作区登记已撤销")
+	if body.ConnectorID != "" && body.ConnectorID != workspace.ConnectorID {
+		writeError(response, http.StatusConflict, "connector_identity_mismatch", "工作区已更换 Connector，请重新选择。")
 		return
 	}
-	if handler.online != nil && !handler.online(workspaceID) {
-		writeError(response, http.StatusConflict, "workspace_offline", "本地 Connector 不在线")
+	if handler.launcher == nil || handler.preparer == nil || handler.sessions == nil || handler.grants == nil || handler.stopTerminal == nil || handler.liveCapabilities == nil || handler.selfBaseURL == "" {
+		writeError(response, http.StatusServiceUnavailable, "connector_terminal_unavailable", "Server 的工作区终端或回环工具服务不可用。")
 		return
 	}
-	if handler.launcher == nil {
-		writeError(response, http.StatusServiceUnavailable, "terminal_launcher_unavailable", "终端管理器未接线")
-		return
-	}
-	if handler.selfBaseURL == "" {
-		writeError(response, http.StatusServiceUnavailable, "tool_bridge_unavailable", "Server 回环地址未配置")
-		return
-	}
-	capabilities := workspace.Capabilities
-	if handler.liveCapabilities != nil {
-		if live, ok := handler.liveCapabilities(workspaceID); ok {
-			capabilities = live
-		}
-	}
-	toolToken, expiresAt, err := handler.issueToolToken(request.Context(), workspaceID, connectorToolTokenTTL)
+	plan, err := handler.preparer.PrepareConnectorGateway(request.Context(), agent, strings.TrimSpace(body.Account))
 	if err != nil {
-		writeError(response, http.StatusServiceUnavailable, "tool_token_failed", "无法签发工具令牌")
+		status, code := http.StatusServiceUnavailable, "connector_gateway_unavailable"
+		if detail, ok := chatruntime.AsRuntimeError(err); ok {
+			status, code = detail.StatusCode, detail.Code
+		}
+		writeError(response, status, code, "无法用所选账号和 Agent 准备 Server 网关。")
 		return
 	}
-	shadowDir := filepath.Join(handler.aiHomeDir, "run", "connector-workspaces", workspaceID)
-	if err := os.MkdirAll(shadowDir, 0o700); err != nil {
-		writeError(response, http.StatusInternalServerError, "workspace_anchor_failed", "无法创建工作区锚点目录")
+	if plan.Release != nil {
+		_ = plan.Release(context.WithoutCancel(request.Context()))
+		writeError(response, http.StatusConflict, "connector_agent_projection_unsupported", "此工作区桥接终端需要 Server 网关启动。")
 		return
 	}
-	toolsURL := handler.selfBaseURL + remoteconnector.ToolPathFor(workspaceID)
-	providerPath, providerArgs, providerEnv, buildErr := buildConnectorAgentLaunch(
-		handler.aiHomeDir, workspaceID, agent, toolsURL, toolToken, capabilities, body.Account, body.NoMCP, body.MCP,
-	)
-	if buildErr != nil {
-		if errors.Is(buildErr, ErrAGYRemoteUnsupported) {
-			writeError(response, http.StatusConflict, "agy_remote_workspace_unsupported", "AGY 当前没有结构化工具通道")
-			return
-		}
-		writeError(response, http.StatusServiceUnavailable, "provider_cli_unavailable", buildErr.Error())
+	if plan.Target.Mode != chatruntime.NativeExecutionGateway || plan.Target.Provider != agent || plan.BinaryName != agent {
+		writeError(response, http.StatusConflict, "connector_launch_mismatch", "Server 返回的启动目标与所选 Agent 不一致。")
 		return
 	}
-	if account := strings.TrimSpace(body.Account); account != "" {
-		aihPath, lookErr := exec.LookPath("aih")
-		if lookErr != nil {
-			writeError(response, http.StatusServiceUnavailable, "aih_cli_unavailable", "Server 上找不到 aih CLI")
+	model := strings.TrimSpace(body.Model)
+	if ref := plan.Target.AccountRef; ref != "" && model != "" {
+		if handler.accountModels == nil {
+			writeError(response, http.StatusServiceUnavailable, "connector_models_unavailable", "无法读取所选账号的模型。")
 			return
 		}
-		wrapped := []string{"codex", account}
-		wrapped = append(wrapped, providerArgs...)
-		if model := strings.TrimSpace(body.Model); model != "" {
-			wrapped = append(wrapped, "-m", model)
-		}
-		providerPath = aihPath
-		providerArgs = wrapped
-		providerEnv = append(providerEnv,
-			"AIH_HOME_DIR="+handler.aiHomeDir,
-			"HOME="+os.Getenv("HOME"),
-			"PATH="+os.Getenv("PATH"),
-		)
-	} else if handler.preparer != nil {
-		target, targetErr := handler.preparer.GetTarget(request.Context(), agent, chatruntime.GatewayRuntimeScope)
-		if targetErr != nil {
-			writeError(response, http.StatusServiceUnavailable, "native_target_unavailable", "无法解析 Server 网关执行目标")
+		models, err := handler.accountModels(request.Context(), accountcore.AccountRef(ref))
+		if err != nil {
+			writeError(response, http.StatusServiceUnavailable, "connector_models_unavailable", "无法读取所选账号的模型。")
 			return
 		}
-		plan, planErr := handler.preparer.Prepare(request.Context(), chatruntime.NativeLaunchRequest{
-			Target: target, CommandName: agent, Args: providerArgs,
-		})
-		if planErr != nil {
-			writeError(response, http.StatusServiceUnavailable, "native_launch_prepare_failed", "无法准备 Provider 启动环境")
-			return
-		}
-		if plan.Release != nil {
-			writeError(response, http.StatusConflict, "connector_agent_projection_unsupported", "账号投影终端缺少会话关闭钩子；请使用网关模式")
-			return
-		}
-		if resolved, lookErr := exec.LookPath(plan.BinaryName); lookErr == nil {
-			providerPath = resolved
-		} else {
-			providerPath = plan.BinaryName
-		}
-		providerArgs = append([]string(nil), plan.Args...)
-		providerEnv = append([]string(nil), plan.Env...)
-		if !hasEnvKey(providerEnv, "AIH_HOME_DIR") {
-			providerEnv = append(providerEnv, "AIH_HOME_DIR="+handler.aiHomeDir)
-		}
-		if model := strings.TrimSpace(body.Model); model != "" {
-			if agent == "codex" {
-				providerArgs = append(providerArgs, "-m", model)
-			} else {
-				providerArgs = append(providerArgs, "--model", model)
+		found := false
+		for _, item := range models {
+			if item.Effective() && item.ModelID().String() == model {
+				found = true
+				break
 			}
 		}
-	}
-	sessionID := remotesessions.NewSessionID()
-	switch agent {
-	case "codex":
-		providerArgs = append(providerArgs, clilaunch.RemoteSessionArguments()...)
-		providerEnv = append(providerEnv, clilaunch.RemoteSessionEnv+"="+sessionID)
-	case "claude":
-		// Claude Code 不展开 env_http_headers，只能在启动时把真实的会话 id
-		// 写进附加请求头。
-		providerEnv = appendCustomHeader(providerEnv, clientkeystats.RemoteSessionHeader, sessionID)
-	}
-	suffix := ""
-	if body.Fresh {
-		suffix = ":" + randomHex(4)
-	}
-	sessionKey := "connector-ai:" + workspaceID + ":" + agent + suffix
-	result, launchErr := handler.launcher.LaunchTerminal(request.Context(), TerminalLaunchRequest{
-		SessionKey: sessionKey,
-		File:       providerPath,
-		Args:       providerArgs,
-		Env:        providerEnv,
-		Cwd:        shadowDir,
-		Cols:       intValue(body.Cols),
-		Rows:       intValue(body.Rows),
-		Persistent: true,
-	})
-	if launchErr != nil {
-		code := strings.TrimSpace(launchErr.Code)
-		if code == "" {
-			code = "connector_terminal_open_failed"
+		if !found {
+			writeError(response, http.StatusUnprocessableEntity, "connector_model_unavailable", "所选账号无法使用该模型。")
+			return
 		}
-		writeError(response, http.StatusServiceUnavailable, code, launchErr.Message)
+	}
+	enabled, err := mcpEnabledForSession(handler.aiHomeDir, plan.Target.AccountRef, agent, false, body.MCP)
+	if err != nil || !enabled {
+		writeError(response, http.StatusConflict, "connector_workspace_mcp_required", "当前账号的 MCP 策略未授权工作区桥接。")
 		return
 	}
-	if result.SessionKey != "" {
-		sessionKey = result.SessionKey
-	}
-	if handler.sessions != nil {
-		accountLabel := strings.TrimSpace(body.Account)
-		if accountLabel == "" {
-			accountLabel = "gateway"
-		}
-		_, _ = handler.sessions.Record(request.Context(), remotesessions.Session{
-			ID:          sessionID,
-			WorkspaceID: workspaceID, ConnectorID: workspace.ConnectorID,
-			Agent: agent, Account: accountLabel, Model: strings.TrimSpace(body.Model),
-			SessionKey: sessionKey, TermID: result.TermID,
-			Status: remotesessions.StatusRunning, ToolExpiresAt: expiresAt,
-		})
-	}
-	writeJSON(response, http.StatusOK, map[string]any{
-		"ok":            true,
-		"sessionKey":    sessionKey,
-		"termId":        result.TermID,
-		"reused":        result.Reused,
-		"durable":       result.Durable,
-		"workspaceId":   workspaceID,
-		"agent":         agent,
-		"label":         workspace.Label + " · " + agent,
-		"rootLabel":     workspace.RootLabel,
-		"toolExpiresAt": expiresAt,
-	})
+	handler.openConnectorTerminal(response, request, workspace, plan, model, body.Fresh, intValue(body.Cols), intValue(body.Rows))
 }

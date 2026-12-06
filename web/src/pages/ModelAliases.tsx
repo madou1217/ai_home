@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ProColumns } from '@ant-design/pro-components';
 import { Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Tooltip, Typography } from 'antd';
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import Button from '@/components/ui/AppButton';
@@ -198,7 +199,14 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
     try {
       const records = expandAliasSelections(values, modelsByProvider);
       const replaceIds = editingGroup ? editingGroup.records.map((record) => record.id) : null;
-      const ok = await saveAlias(replaceIds, { ...values, records });
+      const ok = await saveAlias(replaceIds, {
+        alias: values.alias,
+        provider: values.provider,
+        priority: values.priority,
+        enabled: values.enabled,
+        description: values.description,
+        records
+      });
       if (ok) {
         setEditingGroup(null);
         setModalVisible(false);
@@ -219,12 +227,12 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
     }
   };
 
-  const columns = [
+  const columns: ProColumns<AliasGroup>[] = [
     {
       title: '别名',
       dataIndex: 'alias',
       key: 'alias',
-      render: (text: string) => <strong className="model-alias-name">{text}</strong>
+      render: (_dom, group) => <strong className="model-alias-name">{group.alias}</strong>
     },
     {
       title: '目标模型',
@@ -263,7 +271,7 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
       title: '请求范围',
       dataIndex: 'provider',
       key: 'provider',
-      render: (text: string) => formatAliasScope(text)
+      render: (_dom, group) => formatAliasScope(group.provider)
     },
     {
       title: '条数',
@@ -277,7 +285,7 @@ const ModelAliases: React.FC<{ setActions?: (actions: React.ReactNode) => void }
       title: '备注',
       dataIndex: 'description',
       key: 'description',
-      render: (text: string) => text || <span className="aih-muted">—</span>
+      render: (_dom, group) => group.description || <span className="aih-muted">—</span>
     },
     {
       title: '状态',

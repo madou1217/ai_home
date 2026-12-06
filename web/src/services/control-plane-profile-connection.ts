@@ -70,8 +70,8 @@ export async function probeControlPlaneProfile(
     usingSavedKey: !inputKey && hasSavedKey,
     serverVersion: deviceStatus.version || '',
     hostLabel: deviceStatus.host && deviceStatus.port ? `${deviceStatus.host}:${deviceStatus.port}` : '',
-    accountCount: deviceStatus.accountCount,
-    activeAccountCount: deviceStatus.activeAccountCount,
+    accountCount: deviceStatus.totalAccounts,
+    activeAccountCount: deviceStatus.activeAccounts,
     probedAt: Date.now()
   };
 }

@@ -130,6 +130,10 @@ export interface LocalAppLaunchInput {
   proxyUrl?: string;
   /** 节点/地区选择器；与 proxyUrl 互斥，由服务端按候选解析。 */
   proxySelector?: string;
+  /** 网络隔离模式：直连 / 协作代理 / 严格代理。 */
+  networkMode?: 'direct' | 'cooperative' | 'strict_proxy' | string;
+  /** DNS 策略：代理侧解析或 DoH 桥接。 */
+  dns?: 'proxy' | 'doh_bridge' | string;
   /** 预检失败后用户选择“仍然启动”。 */
   force?: boolean;
 }

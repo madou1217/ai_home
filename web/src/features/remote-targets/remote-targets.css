@@ -269,3 +269,48 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.remote-targets-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.remote-targets-filters .ant-input-affix-wrapper {
+  flex: 1 1 130px;
+  min-width: 0;
+}
+
+.remote-targets-filters .ant-select {
+  min-width: 112px;
+}
+
+.remote-targets-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--color-text-secondary, inherit);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.remote-targets-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-tertiary, inherit);
+}
+
+.remote-targets-pager-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-targets-pager-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

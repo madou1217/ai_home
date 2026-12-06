@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button, Input, Select, Switch, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
   CloudServerOutlined,
   DeploymentUnitOutlined,
   ExclamationCircleOutlined,
+  LeftOutlined,
   ReloadOutlined,
+  RightOutlined,
   StopOutlined
 } from '@ant-design/icons';
 import { remoteTargetsAPI } from '@/services/api';
@@ -27,6 +29,8 @@ import {
 import './remote-targets.css';
 
 type PanelState = 'idle' | 'loading' | 'ready' | 'error';
+
+const PAGE_LIMIT = 50;
 
 interface RemoteTargetPanelProps {
   workspaceId?: string;
@@ -58,6 +62,10 @@ function errorMessage(error: unknown): string {
     || '远程目标目录暂时不可用';
 }
 
+function isLiveStage(name: string): boolean {
+  return name.startsWith('live_');
+}
+
 function PreflightStages({ report }: { report: RemotePreflightReport }) {
   return (
     <ul className="remote-target-preflight" aria-label="远程目标预检阶段">
@@ -65,41 +73,73 @@ function PreflightStages({ report }: { report: RemotePreflightReport }) {
         <li key={stage.name} className="remote-target-stage" data-status={stage.status}>
           <span className="remote-target-stage-icon" aria-hidden="true">{stageIcon(stage.status)}</span>
           <span className="remote-target-stage-name">{stageLabel(stage.name)}</span>
+          {isLiveStage(stage.name) ? <span className="remote-target-chip">live</span> : null}
           <span className="remote-target-stage-status">{stageStatusLabel(stage.status)}</span>
-          {stage.detail ? <span className="remote-target-stage-detail">{stage.detail}</span> : null}
+          {stage.detail ? (
+            <span className="remote-target-stage-detail" title={stage.detail}>{stage.detail}</span>
+          ) : null}
         </li>
       ))}
     </ul>
   );
 }
 
+const EMPTY_INVENTORY: RemoteTargetInventory = {
+  workspaceCount: 0,
+  runnerCount: 0,
+  accountCount: 0,
+  modelCount: 0,
+  workspaces: [],
+  runners: [],
+  accounts: [],
+  models: []
+};
+
 export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProps = {}) {
   const [candidates, setCandidates] = useState<RemoteTargetCandidate[]>([]);
+  const [totalCandidates, setTotalCandidates] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [readyOnly, setReadyOnly] = useState(false);
+  const [harnessFilter, setHarnessFilter] = useState('');
+  const [searchText, setSearchText] = useState('');
   const [serverId, setServerId] = useState('');
-  const [inventory, setInventory] = useState<RemoteTargetInventory>({ workspaceCount: 0, runnerCount: 0, accountCount: 0, modelCount: 0, workspaces: [], runners: [], accounts: [], models: [] });
+  const [inventory, setInventory] = useState<RemoteTargetInventory>(EMPTY_INVENTORY);
   const [state, setState] = useState<PanelState>('idle');
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [selectedReport, setSelectedReport] = useState<RemotePreflightReport | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
 
-  const query = useMemo<RemoteTargetQuery>(() => (
-    workspaceId ? { workspaceId } : {}
-  ), [workspaceId]);
+  const query = useMemo<RemoteTargetQuery>(() => {
+    const next: RemoteTargetQuery = {
+      limit: PAGE_LIMIT,
+      offset,
+      readyOnly
+    };
+    if (workspaceId) next.workspaceId = workspaceId;
+    if (harnessFilter) next.harness = harnessFilter;
+    return next;
+  }, [workspaceId, harnessFilter, offset, readyOnly]);
 
   const load = useCallback(async () => {
     setState('loading');
     setError('');
     try {
       const response = await remoteTargetsAPI.list(query);
-      setCandidates(Array.isArray(response.candidates) ? response.candidates : []);
+      const nextCandidates = Array.isArray(response.candidates) ? response.candidates : [];
+      setCandidates(nextCandidates);
+      setTotalCandidates(typeof response.totalCandidates === 'number' ? response.totalCandidates : nextCandidates.length);
+      setTruncated(Boolean(response.truncated));
       setServerId(String(response.serverId || ''));
-      setInventory(response.inventory || { workspaceCount: 0, runnerCount: 0, accountCount: 0, modelCount: 0, workspaces: [], runners: [], accounts: [], models: [] });
+      setInventory(response.inventory || EMPTY_INVENTORY);
       setState('ready');
     } catch (loadError) {
       setCandidates([]);
+      setTotalCandidates(0);
+      setTruncated(false);
       setServerId('');
-      setInventory({ workspaceCount: 0, runnerCount: 0, accountCount: 0, modelCount: 0, workspaces: [], runners: [], accounts: [], models: [] });
+      setInventory(EMPTY_INVENTORY);
       setError(errorMessage(loadError));
       setState('error');
     }
@@ -107,7 +147,36 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
 
   useEffect(() => { void load(); }, [load]);
 
-  const selectedCandidate = candidates.find((candidate) => candidate.id === selectedId) || null;
+  const harnessOptions = useMemo(() => {
+    const runners = Array.isArray(inventory.runners) ? inventory.runners : [];
+    return [
+      { value: '', label: '全部 Harness' },
+      ...runners.map((runner) => ({
+        value: runner.id,
+        label: runner.supportsRemoteTools ? `${runner.id}` : `${runner.id} (无工具通道)`
+      }))
+    ];
+  }, [inventory.runners]);
+
+  const visibleCandidates = useMemo(() => {
+    const needle = searchText.trim().toLowerCase();
+    if (!needle) return candidates;
+    return candidates.filter((candidate) => [
+      candidate.id,
+      candidate.workspace.label,
+      candidate.workspace.id,
+      candidate.runner.id,
+      candidate.model.provider,
+      candidate.account.accountRef,
+      candidate.model.catalogModelId,
+      candidate.model.cliModelName || '',
+      workspaceLocation(candidate.workspace)
+    ].join(' ').toLowerCase().includes(needle));
+  }, [candidates, searchText]);
+
+  const selectedCandidate = visibleCandidates.find((candidate) => candidate.id === selectedId)
+    || candidates.find((candidate) => candidate.id === selectedId)
+    || null;
 
   const runPreflight = useCallback(async (candidate: RemoteTargetCandidate) => {
     setSelectedId(candidate.id);
@@ -124,13 +193,20 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
     }
   }, []);
 
+  const hasPrev = offset > 0;
+  const hasNext = truncated || offset + candidates.length < totalCandidates;
+  const pageStart = totalCandidates === 0 ? 0 : offset + 1;
+  const pageEnd = offset + candidates.length;
+
   return (
     <section className="remote-targets" aria-label="远程执行目标">
       <div className="remote-targets-head">
         <div className="remote-targets-title">
           <DeploymentUnitOutlined aria-hidden="true" />
           <span>远程执行目标</span>
-          <span className="remote-targets-count">{candidates.length}</span>
+          <span className="remote-targets-count">
+            {totalCandidates > candidates.length ? `${candidates.length}/${totalCandidates}` : totalCandidates}
+          </span>
         </div>
         <Button
           type="text"
@@ -148,6 +224,38 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
         <span className="remote-targets-origin-note">只读取远端目录；失败不会回退到本机模型</span>
       </div>
 
+      <div className="remote-targets-filters">
+        <Input
+          size="small"
+          allowClear
+          aria-label="搜索远程目标"
+          placeholder="搜索模型 / 账号 / 工作区"
+          value={searchText}
+          onChange={(event) => setSearchText(event.target.value)}
+        />
+        <Select
+          size="small"
+          aria-label="按 Harness 筛选"
+          value={harnessFilter}
+          options={harnessOptions}
+          onChange={(value: string) => {
+            setHarnessFilter(value);
+            setOffset(0);
+          }}
+        />
+        <label className="remote-targets-toggle">
+          <Switch
+            size="small"
+            checked={readyOnly}
+            onChange={(checked) => {
+              setReadyOnly(checked);
+              setOffset(0);
+            }}
+          />
+          <span>仅就绪</span>
+        </label>
+      </div>
+
       {state === 'error' ? (
         <div className="remote-targets-inline-status" data-status="blocked" role="status">
           <ExclamationCircleOutlined aria-hidden="true" />
@@ -156,17 +264,17 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
         </div>
       ) : null}
 
-      {state === 'ready' && candidates.length === 0 ? (
+      {state === 'ready' && visibleCandidates.length === 0 ? (
         <div className="remote-targets-empty">
-          <span>当前没有可执行候选。</span>
+          <span>{searchText.trim() || readyOnly || harnessFilter ? '没有匹配当前筛选条件的候选。' : '当前没有可执行候选。'}</span>
           <span className="remote-targets-inventory">Workspace {inventory.workspaceCount} · Harness {inventory.runnerCount} · Account {inventory.accountCount} · Model {inventory.modelCount}</span>
           <span>请先确认远端账号模型目录和 Harness 能力都已登记；本地目录用 aih workspace connect 登记。</span>
         </div>
       ) : null}
 
-      {candidates.length > 0 ? (
+      {visibleCandidates.length > 0 ? (
         <ul className="remote-targets-list">
-          {candidates.map((candidate) => {
+          {visibleCandidates.map((candidate) => {
             const status = preflightStatus(candidate.preflight);
             return (
               <li key={candidate.id} className="remote-target-row" data-selected={selectedId === candidate.id || undefined}>
@@ -188,7 +296,7 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
                   <span className="remote-target-status" data-status={status}>{statusLabel(status)}</span>
                 </div>
                 <div className="remote-target-row-actions">
-                  <Tooltip title="查看每个阶段的远程能力预检">
+                  <Tooltip title="执行实时连通性与账号健康预检">
                     <Button
                       type="text"
                       size="small"
@@ -206,10 +314,41 @@ export default function RemoteTargetPanel({ workspaceId }: RemoteTargetPanelProp
         </ul>
       ) : null}
 
+      {totalCandidates > PAGE_LIMIT || offset > 0 ? (
+        <div className="remote-targets-pager" aria-label="远程目标分页">
+          <span className="remote-targets-pager-meta">
+            显示 {pageStart}-{pageEnd} / {totalCandidates}
+          </span>
+          <span className="remote-targets-pager-actions">
+            <Button
+              type="text"
+              size="small"
+              icon={<LeftOutlined />}
+              disabled={!hasPrev || state === 'loading'}
+              onClick={() => setOffset((current) => Math.max(0, current - PAGE_LIMIT))}
+            >
+              上一页
+            </Button>
+            <Button
+              type="text"
+              size="small"
+              icon={<RightOutlined />}
+              disabled={!hasNext || state === 'loading'}
+              onClick={() => setOffset((current) => current + PAGE_LIMIT)}
+            >
+              下一页
+            </Button>
+          </span>
+        </div>
+      ) : null}
+
       {selectedCandidate && selectedReport ? (
         <div className="remote-target-detail" aria-live="polite">
           <div className="remote-target-detail-head">
-            <span>目标 {selectedCandidate.id}</span>
+            <span>
+              目标 {selectedCandidate.id}
+              {selectedReport.liveChecks && selectedReport.liveChecks.length > 0 ? ' · 已实时探测' : ''}
+            </span>
             <span
               className="remote-target-detail-summary"
               data-status={preflightStatus(selectedReport)}

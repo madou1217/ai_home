@@ -2762,6 +2762,13 @@ export interface TerminalDirectorySession {
   resumeCommand?: string;
 }
 
+export interface GlobalSessionPreviewEntry {
+  Kind?: 'screen' | 'user' | 'assistant' | 'tool' | string;
+  Role?: string;
+  Text?: string;
+  AtMS?: number;
+}
+
 export interface GlobalSessionRow {
   Provider: string;
   RuntimeScope: string;
@@ -3114,8 +3121,8 @@ export const workspaceConnectorsAPI = {
   },
   openAgentTerminal: async (
     workspaceId: string,
-    agent: 'codex' | 'claude',
-    options: { fresh?: boolean; cols?: number; rows?: number; account?: string; model?: string; noMcp?: boolean } = {}
+    agent: 'agy' | 'codex' | 'claude' | 'opencode' | 'pi' | 'dsh',
+    options: { fresh?: boolean; cols?: number; rows?: number; account?: string; model?: string; noMcp?: boolean; native?: boolean } = {}
   ): Promise<WorkspaceAgentTerminalResponse> => {
     const response = await api.post<WorkspaceAgentTerminalResponse>(
       `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/agent-terminal`,
@@ -3145,6 +3152,104 @@ export const remoteExecutionAPI = {
   },
   stopSession: async (sessionId: string): Promise<{ ok: boolean; session?: unknown }> => {
     const response = await api.post(`/webui/remote-execution/sessions/${encodeURIComponent(sessionId)}/stop`);
+    return response.data;
+  }
+};
+
+export interface CollaborationRoomSummary {
+  roomId: string;
+  path: string;
+  memberCount: number;
+  totalMessages: number;
+  unackedMessages: number;
+  activeLeases: number;
+  lastActivityAt?: string;
+}
+
+export interface CollaborationTopologyNode {
+  id: string;
+  name: string;
+  harness: string;
+  session: string;
+  status: 'online' | 'bound_expired' | 'idle' | string;
+  nativeSessionId?: string;
+  nativeConnected: boolean;
+  leaseUntilMs?: number;
+  leaseRemainingMs?: number;
+  lastSeenAt?: string;
+  sentCount: number;
+  receivedCount: number;
+  unackedInbox: number;
+}
+
+export interface CollaborationTopologyEdge {
+  from: string;
+  to: string;
+  messageCount: number;
+  pendingAckCount: number;
+  avgAckLatencyMs: number;
+  lastMessageAt?: string;
+}
+
+export interface CollaborationRoomTopology {
+  roomId: string;
+  nodes: CollaborationTopologyNode[];
+  edges: CollaborationTopologyEdge[];
+  summary: CollaborationRoomSummary;
+}
+
+export interface CollaborationLedgerMessage {
+  seq: number;
+  id: string;
+  from: string;
+  to: string;
+  requestId: string;
+  body: string;
+  replyTo?: string;
+  createdAt: string;
+  acknowledgedAt?: string;
+  status: 'acked' | 'pending' | string;
+}
+
+export interface CollaborationMessagesResponse {
+  ok: boolean;
+  roomId: string;
+  messages: CollaborationLedgerMessage[];
+  total: number;
+  limit: number;
+  offset: number;
+  truncated: boolean;
+}
+
+export const collaborationAPI = {
+  listRooms: async (): Promise<{ ok: boolean; rooms: CollaborationRoomSummary[] }> => {
+    const response = await api.get<{ ok: boolean; rooms: CollaborationRoomSummary[] }>('/webui/collaboration/rooms');
+    return response.data;
+  },
+  getTopology: async (roomId: string): Promise<{ ok: boolean; topology: CollaborationRoomTopology }> => {
+    const response = await api.get<{ ok: boolean; topology: CollaborationRoomTopology }>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/topology`
+    );
+    return response.data;
+  },
+  listMessages: async (
+    roomId: string,
+    params: { limit?: number; offset?: number; member?: string; status?: string } = {}
+  ): Promise<CollaborationMessagesResponse> => {
+    const response = await api.get<CollaborationMessagesResponse>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/messages`,
+      { params }
+    );
+    return response.data;
+  },
+  ackMessage: async (
+    roomId: string,
+    messageId: string
+  ): Promise<{ ok: boolean; message: CollaborationLedgerMessage }> => {
+    const response = await api.post<{ ok: boolean; message: CollaborationLedgerMessage }>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/ack`,
+      { messageId }
+    );
     return response.data;
   }
 };

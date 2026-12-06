@@ -57,6 +57,7 @@ export interface RemotePreflightStage {
 export interface RemotePreflightReport {
   ready: boolean;
   stages: RemotePreflightStage[];
+  liveChecks?: RemotePreflightStage[];
 }
 
 export interface RemoteTargetCandidate {
@@ -107,6 +108,10 @@ export interface RemoteTargetListResponse {
   serverId: string;
   inventory: RemoteTargetInventory;
   candidates: RemoteTargetCandidate[];
+  totalCandidates?: number;
+  limit?: number;
+  offset?: number;
+  truncated?: boolean;
   warnings?: string[];
 }
 
@@ -127,6 +132,11 @@ export interface RemoteTargetSelector {
 }
 
 export interface RemoteTargetQuery extends RemoteTargetSelector {
+  limit?: number;
+  offset?: number;
+  readyOnly?: boolean;
+  includeCandidates?: boolean;
+  includeInventory?: boolean;
   signal?: AbortSignal;
 }
 
@@ -170,7 +180,10 @@ export function stageLabel(name: string): string {
     account: 'Account',
     model: 'Model',
     tools: '远程工具',
-    launch: '启动能力'
+    launch: '启动能力',
+    live_connector: 'Connector 活性',
+    live_ssh: 'SSH 连通性',
+    live_account: '账号健康'
   };
   return labels[name] || name;
 }

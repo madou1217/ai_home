@@ -1,10 +1,10 @@
 import { StatisticCard } from '@ant-design/pro-components';
 import AnimatedValue from '@/components/ui/AnimatedValue';
-import type { ProviderStats } from './account-view-model';
+import type { ProviderStatsBucket } from './account-view-model';
 
 export interface AccountsStatusSummaryProps {
   hydratingDetails: boolean;
-  stats: ProviderStats;
+  stats: ProviderStatsBucket;
   pendingIssueCount: number;
   unavailableCount: number;
 }

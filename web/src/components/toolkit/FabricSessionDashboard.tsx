@@ -18,9 +18,6 @@ function stamp(v: unknown): string {
   const ms = typeof v === 'string' ? Date.parse(v) : NaN;
   return Number.isFinite(ms) ? new Date(ms).toLocaleString() : '未知';
 }
-function local() {
-  return !resolveActiveTransportTarget().isRemote && ['127.0.0.1', '[::1]'].includes(window.location.hostname);
-}
 function records(v: unknown, max: number): Obj[] {
   if (!Array.isArray(v) || v.length > max) throw new Error('状态列表格式不受支持');
   const rows = v.map(record);
@@ -60,7 +57,7 @@ export default function FabricSessionDashboard({ nodeId, busy }: { nodeId: strin
     return () => { stop(); generation.current++; controller.current?.abort(); controller.current = null; };
   }, []);
   const refresh = async () => {
-    if (busy || controller.current || !local()) return;
+    if (busy || controller.current) return;
     const target = resolveActiveTransportTarget(), seq = generation.current, abort = new AbortController();
     controller.current = abort; setWorking(true); setNote(''); setState(null);
     let timedOut = false;
@@ -72,7 +69,7 @@ export default function FabricSessionDashboard({ nodeId, busy }: { nodeId: strin
       if (res.status === 404 || res.status === 405) throw new Error('当前 Server 未提供 Session 诊断接口');
       if (!res.ok) throw new Error('读取 Session 失败（HTTP ' + res.status + '）');
       const next = parse(await res.json(), nodeId);
-      if (generation.current === seq && local() && !abort.signal.aborted) setState(next);
+      if (generation.current === seq && !abort.signal.aborted) setState(next);
     } catch (err) {
       if (generation.current === seq && (!abort.signal.aborted || timedOut)) setNote(timedOut ? 'Session 查询超时' : err instanceof Error ? err.message : 'Session 查询失败');
     } finally {

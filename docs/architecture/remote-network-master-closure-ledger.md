@@ -225,5 +225,9 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 | R04、R05、R08 | WSL2 ext4 权威端与 AWS FUSE 完成双向文件操作、事件游标重放，以及 Connector 重启后原 FD 回读。[WSL2 真机记录](../remote/2026-12-07-wsl-workspace.md) | WSL2 命令、PTY 和 Agent 宿主。 |
 | R07、R17 | Pi 和 DSH 双向收发各一次，六组重复工具调用后只有四条消息且均已 ACK。DSH 重启后从原会话写出相同字节。Pi 手动压缩后恢复。绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后继续。[Harness 矩阵](../remote/2026-12-07-harness-matrix.md) | Pi 自动压缩保留旧推理、前缀变化时仍返回 400。其余 Harness 需逐项实测。 |
 | R16 | Mac 与 Ubuntu 上已取得官方 VS Code Remote-SSH 与 AIH Workspace RPC 相同文件的配对测量。AIH 新版大文件传入字节减少 24.99%，小文件另存中位耗时有所上升。[性能报告](../remote/2026-12-07-performance.md) | AWS FUSE、PTY、重连、QoS 等工作流的公平对照。 |
-| R17、R18 | 48 小时三机观察第 2 轮中断，第 3 轮恢复。原零失败门槛已失，计划在北京时间 12-08 和 12-09 的 00:39:52 核对全量磁盘回执。[运行中记录](../remote/2026-12-07-soak.md) | 两个检查点的实际结果。生产服务注册与断电验收另需指定目标机和维护窗口。 |
+| R17、I05 | 三机两组 48 小时观察均出现离线，随后恢复原工作区与 Connector。两组持续记录到各自的 24/48 小时检查点。[运行中记录](../remote/2026-12-07-soak.md) | 两组零失败判定均已失败。盘检和链路关闭原因仍在核实。 |
 | R18、J04 | 正式 SSH 主机目录四机均有在线 Server。两台 Ubuntu 已 enabled/active 且开启 linger，Mac 在 GUI 域，Windows 为交互登录任务。[四机只读复核](../remote/2026-12-07-autostart.md) | 同一候选在新开机后的真实恢复、无人登录的 Mac/Windows 常驻与所需角色部署。 |
+| R01、R02、J03 | 桌面和手机宽度的 Chrome 均打开指定 Claude、Codex 终端。验证会话复用、撤销、过期和重启后工作区读取。[Connector 终端实测](../remote/2026-12-07-connector-agent-terminal.md) | 完整模型文件工具循环及其余平台、Harness。 |
+| R08、D08、K05 | Windows 11 NTFS 初始化在同级目录写入时出现的失败已定位。修复后三组各 30 次通过，CLI 登记、连接、撤销成功。[Windows 真机](../remote/2026-12-07-windows-ntfs-state-ancestor.md) | NTFS 更多链接语义及整机重启后的工作区恢复。 |
+| R13、R18、H04 | 公网应用和 AWS 本地 origin 的 522 字节响应体及其摘要匹配，受管隧道计数同步增加一次。[公网入口](../remote/2026-12-07-overlay-inventory.md) | 当前生产 WireGuard peer 握手。 |
+| R17、I06 | Mac APFS 与 Windows NTFS 恢复相同快照并核对四个文件。磁盘耗尽、旧 WAL 与替换失败的复验保留了原数据。[离线恢复](../remote/2026-12-07-snapshot-restore.md) | 多库替换中途硬断电、恢复服务与生产灾备演练。 |

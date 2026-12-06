@@ -240,6 +240,7 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 		if i == len(parts)-1 {
 			matchedName, child := lookupWatchChild(parent, name, caseInsensitive)
 			removed := isWatchRemovalEvent(event)
+			dirStillExists := false
 			if removed && child != nil && budget != nil && budget.remaining > 0 {
 				remainingBudget := time.Until(budget.deadline)
 				if remainingBudget > 0 {
@@ -252,6 +253,11 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 					var md p.MountMetadata
 					errno := root.v.call(lookupCtx, p.OperationMountLookup, p.MountPathRequest{Path: eventPath}, &md)
 					cancel()
+					if errno == 0 && md.Kind == "directory" {
+						if cn, ok := child.Operations().(*node); !ok || md.Identity == cn.identity {
+							dirStillExists = true
+						}
+					}
 					if errno == syscall.ENOENT && parent.GetChild(matchedName) == child {
 						if parent.NotifyDelete(matchedName, child) == 0 {
 							status.DeleteNotifications.Add(1)
@@ -266,12 +272,19 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 					}
 				}
 			}
-			if parent.NotifyEntry(matchedName) == 0 {
-				status.Invalidations.Add(1)
-			}
-			if matchedName != name {
-				if parent.NotifyEntry(name) == 0 {
+			// Never send FUSE_NOTIFY_INVAL_ENTRY for a live existing directory
+			// dentry: Linux d_invalidate unhashes the dentry and causes getcwd()
+			// to fail with ENOENT for processes whose cwd is inside it (e.g. git).
+			// With zero EntryTimeout, lookups already revalidate on demand.
+			liveDirChild := child != nil && child.Mode()&syscall.S_IFDIR != 0 && (!removed || dirStillExists)
+			if !liveDirChild {
+				if parent.NotifyEntry(matchedName) == 0 {
 					status.Invalidations.Add(1)
+				}
+				if matchedName != name {
+					if parent.NotifyEntry(name) == 0 {
+						status.Invalidations.Add(1)
+					}
 				}
 			}
 			if child != nil {
@@ -284,8 +297,11 @@ func (root *node) invalidateEventWithOptions(ctx context.Context, event p.MountW
 					if childName == matchedName || !strings.EqualFold(childName, name) {
 						continue
 					}
-					if parent.NotifyEntry(childName) == 0 {
-						status.Invalidations.Add(1)
+					otherLiveDir := other != nil && other.Mode()&syscall.S_IFDIR != 0 && !removed
+					if !otherLiveDir {
+						if parent.NotifyEntry(childName) == 0 {
+							status.Invalidations.Add(1)
+						}
 					}
 					if other != nil && other.NotifyContent(0, 0) == 0 {
 						status.Invalidations.Add(1)
@@ -326,8 +342,13 @@ func invalidateTree(root *fs.Inode, status *WatchStatus) {
 			status.Invalidations.Add(1)
 		}
 		for name, child := range n.Children() {
-			if n.NotifyEntry(name) == 0 {
-				status.Invalidations.Add(1)
+			// Preserve live directory dentries on watch reset so active
+			// processes with cwd inside subdirectories do not fail getcwd()
+			// with ENOENT; EntryTimeout=0 still revalidates lookups on demand.
+			if child == nil || child.Mode()&syscall.S_IFDIR == 0 {
+				if n.NotifyEntry(name) == 0 {
+					status.Invalidations.Add(1)
+				}
 			}
 			stack = append(stack, child)
 		}

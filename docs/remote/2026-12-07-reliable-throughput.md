@@ -27,3 +27,18 @@ Book 的 `ss -ti` 按专属 SSH 四元组读取内核 RTT、RTT 变化量与重�
 12 月 3 日直接向两端公网映射发送的两秒 UDP 档位曾测得 Mini → Book 约 4.0–4.6 Mbps，逆向最高 79.91 Mbps。本轮同一 MacBook 通过已登记 TCP 入站可持续接收 46–72 Mbps，说明 4 Mbps 并非这台设备固定的接收上限。原探针与本轮的传输协议、代理、路由、时长均不同，旧 UDP 结果的非对称根因仍待在原路径上复测。[原 UDP 探针](./2026-12-03-p2p-macbook-macmini-probe.md)
 
 本机原始回执位于 `.test-artifacts/r01-r18-reliable-transport-20261207/`。`pilot.json` 为 SFTP 双机摘要，`ssh-summary.json` 含逐流区间、资源和重传明细，`a1` 至 `c3` 的 JSONL 包含两端秒级原数；`run-transfers.py` 与 `summarize-ssh.py` 记录实际命令与统计规则。
+
+## Windows 与 Ubuntu MacBook 的原生私网 HTTP/3 尝试
+
+12 月 7 日北京时间 03:21 至 03:25，已登记 Windows 主机从活动以太网直达 Book 的 `wlp3s0`。两端位于同一 `/24`，内核均选择无网关的本地路由，双方邻居表中的 MAC 地址与对端实际网卡一致。Book 向 Windows 的 ICMP 应答和 Windows 向 Book 现有 SSH 端口的 TCP 建连都成功。这次业务流使用 Windows 与 Book 的物理局域网。
+
+Book 在自己的私网地址和同一个随机高端口监听 TCP 与 UDP。任务目录内的 Ubuntu Nginx 1.28.3 启用了 HTTP/3、WebDAV 和 TLS 1.3，只允许已核实的 Windows 地址和任务 CA 签发的客户端证书。Windows 运行官方 x64 `curl 8.23.0_11`，归档 SHA-256 与发行页一致。客户端固定目标私网地址、任务 CA 和客户端证书，并关闭代理。[curl 官方 Windows 发行页](https://curl.se/windows/)
+
+| 从 Windows 发起的操作 | Book 物理无线接口观测 | 客户端与应用结果 |
+| --- | --- | --- |
+| HTTPS / TCP | 一次 4 秒复查实收 3 个 SYN，未见 SYN-ACK | 首次 HTTP/1.1 GET 在 8 秒连接期限到期，curl 退出 28 |
+| HTTPS / QUIC | 唯一的 HTTP/3-only 尝试实收 6 个 UDP 数据报，反向 0 个 | curl 退出 28，HTTP 状态 000，下载 0 字节 |
+
+Book 的内核日志按两端地址、任务端口和 `wlp3s0` 匹配出 **9 条 TCP、6 条 UDP `UFW BLOCK`**。9 条 TCP 覆盖首次请求及后续连接复查，表中的 3 个 SYN 来自其中一次单独抓包。防火墙的默认策略拒绝入站。Nginx 访问日志为零，两种协议均在 TLS 建连前终止，因此本组没有可计分的吞吐或丢包率。此处确定的原因仅适用于这次私网入站；G02 的历史公网不对称、G03 的原生跨机 QUIC 吞吐与 G05 的多路径仍待验证。
+
+任务 Nginx 和私网双协议监听均已退出，三台设备的临时目录、便携客户端与临时证书已清理。双向邻居、TCP 握手与 QUIC 抵达量分别见同一证据目录的 `lan-filter-observation.json`、`lan-udp-observation.json`，精确拒绝事件见 `lan-task-firewall-events.json`，清理验据见 `cleanup.json`。

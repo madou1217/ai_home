@@ -5,9 +5,37 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
 
+	ec "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 )
+
+type lockedLineWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedLineWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func emitClipboardBridgeEvents(output io.Writer, role string) func(ec.BridgeEvent) {
+	return func(ev ec.BridgeEvent) {
+		line, err := json.Marshal(struct {
+			Event string `json:"event"`
+			Role  string `json:"role"`
+			ec.BridgeEvent
+		}{"clipboard_e2ee_bridge", role, ev})
+		if err != nil {
+			return
+		}
+		line = append(line, '\n')
+		_, _ = output.Write(line)
+	}
+}
 
 // runClipboardResident owns and joins a status monitor and the selected
 // foreground role. No secret-bearing console output passes through it.

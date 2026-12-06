@@ -22,12 +22,33 @@ type DeviceWatchStore interface {
 	ec.OutboxStore
 }
 
+// BridgeOptions enables optional OS clipboard auto-capture and/or auto-paste
+// on a device watch owner. Both flags default to false (disabled).
+type BridgeOptions struct {
+	AutoCapture  bool
+	AutoPaste    bool
+	Recipients   []network.NodeID
+	PollInterval time.Duration
+	MaxTextBytes int
+	OnEvent      func(ec.BridgeEvent)
+}
+
+func (o *BridgeOptions) enabled() bool {
+	return o != nil && (o.AutoCapture || o.AutoPaste)
+}
+
 // RunDeviceWatch explicitly combines the durable outbox and independent
 // inbox for one registered issuer under one device identity owner. A
 // terminal error in either worker cancels and joins both. No implicit
 // restart, cursor skip, queue reset, clipboard capture or legacy fallback.
 func RunDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *ec.Client) error {
-	return runDeviceWatch(ctx, m, s, c, nil)
+	return runDeviceWatch(ctx, m, s, c, nil, nil)
+}
+
+// RunDeviceWatchWithBridge runs RunDeviceWatch with an explicit opt-in OS
+// clipboard bridge joined under the same lifecycle owner.
+func RunDeviceWatchWithBridge(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *ec.Client, bridge *BridgeOptions) error {
+	return runDeviceWatch(ctx, m, s, c, nil, bridge)
 }
 
 type OnlineDeviceStore interface {
@@ -40,6 +61,12 @@ type OnlineDeviceStore interface {
 // RunDeviceConsoleWatch keeps UI, sender and pull scheduler in one owner.
 // It does not deliver the capability via any headless log or file.
 func RunDeviceConsoleWatch(ctx context.Context, m *nf.Manager, s OnlineDeviceStore, c *ec.Client, show func(ui.Access) error) error {
+	return RunDeviceConsoleWatchWithBridge(ctx, m, s, c, show, nil)
+}
+
+// RunDeviceConsoleWatchWithBridge runs RunDeviceConsoleWatch with an explicit
+// opt-in OS clipboard bridge joined under the same lifecycle owner.
+func RunDeviceConsoleWatchWithBridge(ctx context.Context, m *nf.Manager, s OnlineDeviceStore, c *ec.Client, show func(ui.Access) error, bridge *BridgeOptions) error {
 	if show == nil {
 		return wire.ErrEnvelope
 	}
@@ -78,12 +105,12 @@ func RunDeviceConsoleWatch(ctx context.Context, m *nf.Manager, s OnlineDeviceSto
 			return nil, errors.Join(e, console.Close(context.Background()))
 		}
 		return console, nil
-	})
+	}, bridge)
 }
 
 type openWatchConsole func(context.Context, *app.Receiver, *app.Codec, *ec.Sender) (*ui.Console, error)
 
-func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *ec.Client, openConsole openWatchConsole) error {
+func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *ec.Client, openConsole openWatchConsole, bridgeOpts *BridgeOptions) error {
 	if m == nil || s == nil || c == nil || !c.OwnedBy(m) || !c.UsesRegisteredPaths() {
 		return network.ErrPath
 	}
@@ -98,6 +125,23 @@ func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 	sender, e := ec.NewSender(c, s)
 	if e != nil {
 		return e
+	}
+	var bridge *ec.OSBridge
+	if bridgeOpts.enabled() {
+		bridge, e = ec.NewOSBridge(ec.BridgeConfig{
+			Sender:       sender,
+			Codec:        codec,
+			Receiver:     receiver,
+			Recipients:   bridgeOpts.Recipients,
+			AutoCapture:  bridgeOpts.AutoCapture,
+			AutoPaste:    bridgeOpts.AutoPaste,
+			PollInterval: bridgeOpts.PollInterval,
+			MaxTextBytes: bridgeOpts.MaxTextBytes,
+			OnEvent:      bridgeOpts.OnEvent,
+		})
+		if e != nil {
+			return e
+		}
 	}
 	pulls, e := ec.NewPullSupervisor(m.NodeID())
 	if e != nil {
@@ -139,6 +183,11 @@ func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 		consoleDone = make(chan error, 1)
 		go func() { consoleDone <- console.Wait(life) }()
 	}
+	var bridgeDone chan error
+	if bridge != nil {
+		bridgeDone = make(chan error, 1)
+		go func() { bridgeDone <- bridge.Run(life) }()
+	}
 	// Join every started component before the caller may release the owner.
 	var primary error
 	select {
@@ -148,6 +197,8 @@ func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 		pullDone = nil
 	case primary = <-consoleDone:
 		consoleDone = nil
+	case primary = <-bridgeDone:
+		bridgeDone = nil
 	}
 	if primary == nil && ctx.Err() == nil {
 		primary = ErrDeviceWatchStopped
@@ -168,6 +219,9 @@ func runDeviceWatch(ctx context.Context, m *nf.Manager, s DeviceWatchStore, c *e
 	}
 	if consoleDone != nil {
 		add(<-consoleDone)
+	}
+	if bridgeDone != nil {
+		add(<-bridgeDone)
 	}
 	add(pulls.Close(context.Background()))
 	// Wait may observe cancellation instead of a concurrent terminal failure.

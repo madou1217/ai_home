@@ -28,7 +28,9 @@
 | Windows 11 x64 / NTFS | 10 / 2 / 0 | NTFS 权威端接受 AWS FUSE 连续十次原子替换，落盘摘要吻合；Windows Watch 送达 AWS。 |
 | Windows 上的 WSL2 Debian x86_64 / ext4 | 8 / 4 / 0 | WSL2 权威端与 AWS FUSE 双向读写，双方核对 SHA-256，并收到 inotify 事件。 |
 
-12 月 6 日的计数保留了当时的服务检查实现。Windows 的 WinFsp 服务查询也受调用身份影响。12 月 7 日，登记观察者读取到服务运行，受限普通用户执行相同的 `sc.exe query` 返回 5（访问被拒绝）。现有工作区证据覆盖 Windows、WSL2、Ubuntu 和 Mac 的权威端，原生 FUSE 客户端实际运行在 Linux。Windows 原生 WinFsp、macOS 本地 FUSE 客户端和完整桌面矩阵仍待实测。[Mac 与 AWS](./2026-12-05-mac-aws-native-workspace-e2e.md) · [WSL2 工作区](./2026-12-07-wsl-workspace.md) · [Linux FUSE 原生 Codex](./2026-12-07-codex-native-fuse.md)
+12 月 6 日的计数保留了当时的服务检查实现。12 月 7 日，在同一台 Windows 上，WinFsp 正在运行，受限普通用户执行 `sc.exe query WinFsp.Launcher` 返回 5（访问被拒绝）。修复前的 CLI 将其报告为服务停止。修复后的 CLI 用 SCM 查询权限读取实际状态。受限用户得到 `warn` 和 `winfspLauncherQueryError=Access is denied.`，登记观察者得到 `pass`、状态 4 和 `winfspLauncherRunning=true`。回执见 `windows-fuse-candidate-medium.json` 和 `windows-fuse-candidate-registered.json`。
+
+Windows、WSL2、Ubuntu 和 Mac 已实测权威端；原生 FUSE 客户端运行在 Linux。Mac 和 Windows 普通用户分别在私有空目录执行 `aih workspace native --mount-only --ack-experimental`，均退出 1，提示客户端需要 Linux FUSE，并给出权威端命令 `workspace connect --native`。两个目录保持为空。当前 Go CLI 在这两个平台提供权威端入口，跨平台桌面矩阵仍待验收。原始回执见 `native-client-platform-boundary.json`。[Mac 与 AWS](./2026-12-05-mac-aws-native-workspace-e2e.md) · [WSL2 工作区](./2026-12-07-wsl-workspace.md) · [Linux FUSE 原生 Codex](./2026-12-07-codex-native-fuse.md)
 
 ## 复验与原始记录
 

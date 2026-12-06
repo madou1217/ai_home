@@ -3315,7 +3315,7 @@ export const sshHostsAPI = {
     return response.data;
   },
   browseSshDirectory: async (payload: { connectionId: string; subDir: string }): Promise<any> => {
-    const response = await api.post<{ ok: boolean; currentDir: string; parentDir: string; directories: any[] }>('/webui/ssh-hosts/browse', payload);
+    const response = await api.post<{ ok: boolean; currentDir: string; parentDir: string; directories: any[] }>('/webui/ssh-hosts/browse?view=directories', payload);
     return response.data;
   }
 };

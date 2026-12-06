@@ -170,6 +170,15 @@ func (runner Runner) BrowseDirectory(
 	subDir string,
 	maxOutputBytes int,
 ) (webuisshhostbrowseapi.DirectoryResult, error) {
+	return runner.browseDirectory(ctx, connection, subDir, maxOutputBytes, false)
+}
+
+// BrowseDirectoryNames supplies the child directories needed by the picker.
+func (runner Runner) BrowseDirectoryNames(ctx context.Context, connection webuisshhostbrowseapi.Conn, subDir string, maxOutputBytes int) (webuisshhostbrowseapi.DirectoryResult, error) {
+	return runner.browseDirectory(ctx, connection, subDir, maxOutputBytes, true)
+}
+
+func (runner Runner) browseDirectory(ctx context.Context, connection webuisshhostbrowseapi.Conn, subDir string, maxOutputBytes int, namesOnly bool) (webuisshhostbrowseapi.DirectoryResult, error) {
 	if strings.TrimSpace(connection.EgressConnectionID) != "" && connection.Jump == nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, &webuisshhostbrowseapi.RemoteFailure{
 			Code:    "ssh_egress_unresolved",
@@ -199,7 +208,7 @@ func (runner Runner) BrowseDirectory(
 	}
 	currentDir := sshhost.ResolveBrowsePath(subDir, home, dialect)
 	if dialect == sshhost.DialectPowerShell {
-		return runPowerShellListing(ctx, client, currentDir, maxOutputBytes)
+		return runPowerShellListing(ctx, client, currentDir, maxOutputBytes, namesOnly)
 	}
 	cleanDir := path.Clean(currentDir)
 	if !strings.HasPrefix(cleanDir, "/") {
@@ -249,8 +258,15 @@ func runPowerShellListing(
 	client *sshremote.Client,
 	directory string,
 	maxOutputBytes int,
+	namesOnly bool,
 ) (webuisshhostbrowseapi.DirectoryResult, error) {
-	result, err := client.Run(ctx, sshhost.ListDirCommand(sshhost.DialectPowerShell, directory), maxOutputBytes+1)
+	var command string
+	if namesOnly {
+		command = sshhost.WindowsDirectoriesOnlyCommand(directory)
+	} else {
+		command = sshhost.ListDirCommand(sshhost.DialectPowerShell, directory)
+	}
+	result, err := client.Run(ctx, command, maxOutputBytes+1)
 	if err != nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, translate(err)
 	}

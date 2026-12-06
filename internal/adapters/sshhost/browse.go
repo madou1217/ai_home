@@ -2,7 +2,6 @@ package sshhost
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -282,17 +281,28 @@ func windowsBrowseCommand(script string) string {
 	return "powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand " + UTF16LEBase64(prefix+script)
 }
 
+func windowsListingCommand(absPath, listing string) string {
+	return windowsBrowseCommand("$ErrorActionPreference='Stop'; $d=" + PSQuote(absPath) +
+		"; if (-not (Test-Path -LiteralPath $d -PathType Container)) { [Console]::Error.Write('NOENT'); exit 3 }; " + listing)
+}
+
+// WindowsDirectoriesOnlyCommand avoids resolving link and time metadata on
+// ordinary files that a directory picker cannot select. A directory reparse
+// point still gets the same link classification as the full listing.
+func WindowsDirectoriesOnlyCommand(absPath string) string {
+	return windowsListingCommand(absPath,
+		"Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { "+
+			"if (-not (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.LinkType)) { "+
+			"[Console]::Out.WriteLine(\"d`t0`t0`t$($_.Name)\") } }")
+}
+
 // ListDirCommand 构造列目录命令：每行 type\tsize\tmtime\tname。
 func ListDirCommand(dialect, absPath string) string {
 	if IsWindowsDialect(dialect) {
-		script := fmt.Sprintf(
-			"$ErrorActionPreference='Stop'; $d=%s; if (-not (Test-Path -LiteralPath $d -PathType Container)) { [Console]::Error.Write('NOENT'); exit 3 }; "+
-				"Get-ChildItem -LiteralPath $d -Force | ForEach-Object { $t = if ($_.LinkType) {'l'} elseif ($_.PSIsContainer) {'d'} else {'f'}; "+
-				"$s = if ($_.PSIsContainer) {0} else {$_.Length}; $m=[int][double]::Parse((Get-Date $_.LastWriteTimeUtc -UFormat %%s)); "+
-				"[Console]::Out.WriteLine(\"$t`t$s`t$m`t$($_.Name)\") }",
-			PSQuote(absPath),
-		)
-		return windowsBrowseCommand(script)
+		return windowsListingCommand(absPath,
+			"Get-ChildItem -LiteralPath $d -Force | ForEach-Object { $t = if ($_.LinkType) {'l'} elseif ($_.PSIsContainer) {'d'} else {'f'}; "+
+				"$s = if ($_.PSIsContainer) {0} else {$_.Length}; $m=[int][double]::Parse((Get-Date $_.LastWriteTimeUtc -UFormat %s)); "+
+				"[Console]::Out.WriteLine(\"$t`t$s`t$m`t$($_.Name)\") }")
 	}
 	return "d=" + ShellQuote(absPath) + "; [ -d \"$d\" ] || { echo NOENT >&2; exit 3; }; cd \"$d\" || exit 3; " +
 		"set --; for n in * .[!.]* ..?*; do { [ -e \"$n\" ] || [ -L \"$n\" ]; } && set -- \"$@\" \"$n\"; done; [ $# -eq 0 ] && exit 0; " +

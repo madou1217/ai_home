@@ -74,6 +74,10 @@ type Config struct {
 	// OnSession persists the authenticated identity before local plane setup.
 	// It does not imply readiness; use SuperviseOptions.OnReady for that.
 	OnSession func(Session) error
+	// HTTPClient optionally overrides the HTTP client used for WebSocket
+	// dialing (for example, a FabricHTTPTransport client). Redirect denial is
+	// always enforced on a shallow copy; nil uses the standard direct client.
+	HTTPClient *http.Client
 }
 
 type Session struct {
@@ -168,9 +172,15 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 	} else if config.ResumeEnrollment {
 		return nil, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "missing enrollment recovery token")
 	}
+	dialClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if config.HTTPClient != nil {
+		isolated := *config.HTTPClient
+		isolated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		dialClient = &isolated
+	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, 15*time.Second)
 	ws, _, err := websocket.Dial(dialCtx, connectURL, &websocket.DialOptions{
-		HTTPClient:      &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		HTTPClient:      dialClient,
 		CompressionMode: websocket.CompressionDisabled,
 		HTTPHeader:      http.Header{"User-Agent": []string{"aih-workspace-connector"}},
 	})

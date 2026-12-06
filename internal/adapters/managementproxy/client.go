@@ -15,9 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/runtime/proxyingress"
@@ -282,7 +284,7 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 			lastErr = err
 			continue
 		}
-		if probeErr := probeLeaseEgress(ctx, lease.ProxyURL); probeErr == nil {
+		if probeErr := client.probeLeaseEgress(ctx, lease); probeErr == nil {
 			return lease, nil
 		} else {
 			lastErr = probeErr
@@ -295,21 +297,30 @@ func (client *Client) LeaseWorking(ctx context.Context, selector string, maxCand
 	return Lease{}, fmt.Errorf("没有通过出网探测的代理出口: %w", lastErr)
 }
 
-// probeLeaseEgress requests a tiny HTTP target through the lease. It accepts
-// any 2xx/3xx response; 403/407/5xx and transport errors mean the node is not
-// usable even though its lease exists.
-func probeLeaseEgress(ctx context.Context, proxyURL string) error {
-	endpoint, err := url.Parse(strings.TrimSpace(proxyURL))
+// probeLeaseEgress requests a tiny HTTP target through the lease by tunneling
+// through client.Connect(ctx, lease.ID) (the authenticated management Upgrade
+// stream) rather than dialing 127.0.0.1:<remotePort> on the client's loopback.
+// It accepts any 2xx/3xx response; 403/407/5xx and transport errors mean the
+// node is not usable even though its lease exists.
+func (client *Client) probeLeaseEgress(ctx context.Context, lease Lease) error {
+	endpoint, err := url.Parse(strings.TrimSpace(lease.ProxyURL))
 	if err != nil || endpoint == nil || endpoint.Host == "" {
 		return errors.New("代理租约地址无效")
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
 	transport := &http.Transport{
 		Proxy:             http.ProxyURL(endpoint),
 		DisableKeepAlives: true,
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			stream, connectErr := client.Connect(dialCtx, lease.ID)
+			if connectErr != nil {
+				return nil, connectErr
+			}
+			return newUpgradeStreamConn(dialCtx, stream, endpoint.Host), nil
+		},
 	}
 	defer transport.CloseIdleConnections()
-	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
 	request, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://www.gstatic.com/generate_204", nil)
 	if err != nil {
 		return err
@@ -324,6 +335,102 @@ func probeLeaseEgress(ctx context.Context, proxyURL string) error {
 	}
 	return nil
 }
+
+type upgradeStreamAddr string
+
+func (a upgradeStreamAddr) Network() string { return "aih-proxy-upgrade" }
+func (a upgradeStreamAddr) String() string  { return string(a) }
+
+// upgradeStreamConn adapts the HTTP/1.1 Upgrade io.ReadWriteCloser returned by
+// client.Connect into a net.Conn with context/deadline cancellation for http.Transport.
+type upgradeStreamConn struct {
+	io.ReadWriteCloser
+	remote string
+	stop   func() bool
+
+	mu                    sync.Mutex
+	closed                bool
+	readTimer, writeTimer *time.Timer
+	readGen, writeGen     uint64
+}
+
+func newUpgradeStreamConn(ctx context.Context, stream io.ReadWriteCloser, remote string) *upgradeStreamConn {
+	c := &upgradeStreamConn{ReadWriteCloser: stream, remote: remote}
+	if ctx != nil {
+		c.stop = context.AfterFunc(ctx, func() { _ = c.Close() })
+	}
+	return c
+}
+
+func (c *upgradeStreamConn) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	if c.readTimer != nil {
+		c.readTimer.Stop()
+	}
+	if c.writeTimer != nil {
+		c.writeTimer.Stop()
+	}
+	stop := c.stop
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	return c.ReadWriteCloser.Close()
+}
+
+func (c *upgradeStreamConn) LocalAddr() net.Addr  { return upgradeStreamAddr("local") }
+func (c *upgradeStreamConn) RemoteAddr() net.Addr { return upgradeStreamAddr(c.remote) }
+
+func (c *upgradeStreamConn) setDeadline(t time.Time, read, write bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	apply := func(timer **time.Timer, gen *uint64) {
+		*gen++
+		current := *gen
+		if *timer != nil {
+			(*timer).Stop()
+			*timer = nil
+		}
+		if t.IsZero() {
+			return
+		}
+		*timer = time.AfterFunc(time.Until(t), func() {
+			c.mu.Lock()
+			if c.closed || *gen != current {
+				c.mu.Unlock()
+				return
+			}
+			c.closed = true
+			if c.readTimer != nil {
+				c.readTimer.Stop()
+			}
+			if c.writeTimer != nil {
+				c.writeTimer.Stop()
+			}
+			c.mu.Unlock()
+			_ = c.ReadWriteCloser.Close()
+		})
+	}
+	if read {
+		apply(&c.readTimer, &c.readGen)
+	}
+	if write {
+		apply(&c.writeTimer, &c.writeGen)
+	}
+	return nil
+}
+
+func (c *upgradeStreamConn) SetDeadline(t time.Time) error      { return c.setDeadline(t, true, true) }
+func (c *upgradeStreamConn) SetReadDeadline(t time.Time) error  { return c.setDeadline(t, true, false) }
+func (c *upgradeStreamConn) SetWriteDeadline(t time.Time) error { return c.setDeadline(t, false, true) }
 
 // Resolve 把一个选择器（auto/pool/稳定 ID/唯一名称/地区范围）归一成稳定 ID。
 // 名称歧义、地区范围内没有候选或不可用时明确失败，绝不静默换成另一个出口。

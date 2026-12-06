@@ -16,7 +16,13 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 		return c, n.ErrService
 	}
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsPrivate() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	if e != nil {
+		return c, n.ErrPath
+	}
+	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	ip := a.Addr()
+	bulkAllowed := (ip.Is4() && (ip.IsPrivate() || ip.IsLoopback())) || (ip.Is6() && (ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback()))
+	if a.Port() == 0 || ip.Zone() != "" || n.IsFakeIP(ip) || !bulkAllowed || ip.IsLinkLocalUnicast() {
 		return c, n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, cr.FabricBulkService); e != nil {

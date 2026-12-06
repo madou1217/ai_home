@@ -20,7 +20,11 @@ const rendezvousWait = 20 * time.Second
 
 var rendezvousRejected = errors.New("fabric_rendezvous_rejected")
 var rendezvousFakeIPv4Prefix = netip.MustParsePrefix("198.18.0.0/15")
-var ErrRendezvousFakeIP = errors.New("fabric_rendezvous_proxy_fake_ip: endpoint is in 198.18.0.0/15; use a verified physical numeric address")
+var rendezvousFakeIPv6Prefixes = []netip.Prefix{
+	netip.MustParsePrefix("fc00::/18"),
+	netip.MustParsePrefix("fdfe:dcba:9876::/48"),
+}
+var ErrRendezvousFakeIP = errors.New("fabric_rendezvous_proxy_fake_ip: endpoint is in a synthetic Fake-IP range; use a verified physical numeric address")
 
 type RendezvousListener struct {
 	tcp  net.Listener
@@ -62,11 +66,11 @@ func (l *RendezvousListener) Close() error {
 	return nil
 }
 // ValidateRendezvousIP rejects addresses that cannot be used as a physical
-// rendezvous endpoint. In particular, 198.18.0.0/15 is reserved for network
-// benchmarking and is commonly used by proxy clients as a synthetic Fake-IP
-// pool; sending rendezvous traffic there silently selects the proxy tunnel.
+// rendezvous endpoint. In particular, known synthetic Fake-IPv4/IPv6 ranges
+// (198.18.0.0/15, fc00::/18, fdfe:dcba:9876::/48, 2001:db8::/32) are rejected
+// fail-closed so rendezvous traffic never silently enters a proxy tunnel.
 func ValidateRendezvousIP(a netip.Addr) error {
-	if a.IsValid() && a.Unmap().Is4() && rendezvousFakeIPv4Prefix.Contains(a.Unmap()) {
+	if a.IsValid() && network.IsFakeIP(a) {
 		return ErrRendezvousFakeIP
 	}
 	if !usableRendezvousIP(a) {
@@ -82,6 +86,11 @@ func usableRendezvousIP(a netip.Addr) bool {
 	a = a.Unmap()
 	if a.Is4() {
 		return !rendezvousFakeIPv4Prefix.Contains(a) && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast() && a != netip.MustParseAddr("255.255.255.255")
+	}
+	for _, pref := range rendezvousFakeIPv6Prefixes {
+		if pref.Contains(a) {
+			return false
+		}
 	}
 	return a.Is6() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast()
 }

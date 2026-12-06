@@ -170,7 +170,7 @@ func sameSpec(left Spec, right Spec) bool {
 func sameConfig(left sshremote.Config, right sshremote.Config) bool {
 	if left.Host != right.Host || left.Port != right.Port || left.User != right.User ||
 		left.AuthType != right.AuthType || left.Password != right.Password ||
-		left.PrivateKey != right.PrivateKey || left.IdentityFile != right.IdentityFile ||
+		left.PrivateKey != right.PrivateKey || left.Passphrase != right.Passphrase || left.IdentityFile != right.IdentityFile ||
 		left.KnownHostsPath != right.KnownHostsPath || left.HomeDir != right.HomeDir {
 		return false
 	}

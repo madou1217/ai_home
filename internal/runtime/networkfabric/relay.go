@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -30,11 +31,17 @@ func RelayBusinessScope(s network.ServiceID) network.ServiceID {
 }
 
 func relayBusinessService(s network.ServiceID) bool {
-	return s == ProbeService || s == ClipboardTextService || s == ClipboardBulkService
+	if s == ProbeService || s == ClipboardTextService || s == ClipboardBulkService {
+		return true
+	}
+	// Allow authorized application services over opaque mTLS relay while
+	// excluding coordinator infrastructure control services.
+	return network.ValidServiceID(s) && s != RelayService && s != RendezvousService && s != SignalingV3Service
 }
 
 const relayWait = 20 * time.Second
 const relayDuration = 2 * time.Minute
+const relayPersistentIdleTimeout = 5 * time.Minute
 
 var errRelay = errors.New("fabric_relay_rejected")
 
@@ -56,8 +63,12 @@ type relayWaiter struct {
 	matched chan *relayPair
 }
 type relayPair struct {
+	manager        *Manager
 	source, target *Channel
+	service        network.ServiceID
 	duration       time.Duration
+	idleTimeout    time.Duration
+	relayedBytes   atomic.Uint64
 	done           chan struct{}
 }
 type relayHub struct {
@@ -103,7 +114,7 @@ func readRelayFrame(r io.Reader) (relayRequest, error) {
 	}
 	return v, nil
 }
-func (h *relayHub) join(key relayKey, w *relayWaiter) (*relayPair, bool, error) {
+func (h *relayHub) join(m *Manager, key relayKey, w *relayWaiter) (*relayPair, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	other, ok := h.waiting[key]
@@ -118,11 +129,26 @@ func (h *relayHub) join(key relayKey, w *relayWaiter) (*relayPair, bool, error) 
 		return nil, false, errRelay
 	}
 	delete(h.waiting, key)
-	duration := relayDuration
-	if key.service == RelayBulkSession {
-		duration = 15 * time.Minute
+	var duration, idleTimeout time.Duration
+	switch key.service {
+	case ProbeService:
+		duration = relayDuration
+	case RelayBulkSession:
+		idleTimeout = 15 * time.Minute
+	default:
+		// Persistent services use an activity-refreshed idle timeout instead of
+		// a hard 2m cutoff so long-lived streams survive while active.
+		idleTimeout = relayPersistentIdleTimeout
 	}
-	p := &relayPair{source: w.ch, target: other.ch, done: make(chan struct{}), duration: duration}
+	p := &relayPair{
+		manager:     m,
+		source:      w.ch,
+		target:      other.ch,
+		service:     key.service,
+		done:        make(chan struct{}),
+		duration:    duration,
+		idleTimeout: idleTimeout,
+	}
 	if w.role == "accept" {
 		p.source, p.target = p.target, p.source
 	}
@@ -142,20 +168,57 @@ func (p *relayPair) bridge(ctx context.Context) {
 	defer close(p.done)
 	defer p.source.Close()
 	defer p.target.Close()
-	deadline := time.Now().Add(p.duration)
+
+	var initialDeadline time.Time
+	if p.idleTimeout > 0 {
+		initialDeadline = time.Now().Add(p.idleTimeout)
+	} else {
+		initialDeadline = time.Now().Add(p.duration)
+	}
 	for _, ch := range []*Channel{p.source, p.target} {
-		if e := ch.SetDeadline(deadline); e != nil {
+		if e := ch.SetDeadline(initialDeadline); e != nil {
 			return
 		}
 		if _, e := ch.Write([]byte{1}); e != nil {
 			return
 		}
 	}
+
+	copyDir := func(dst, src *Channel) {
+		buf := make([]byte, 32*1024)
+		for {
+			if p.idleTimeout > 0 {
+				dl := time.Now().Add(p.idleTimeout)
+				_ = src.SetReadDeadline(dl)
+			}
+			nr, rerr := src.Read(buf)
+			if nr > 0 {
+				if p.idleTimeout > 0 {
+					dl := time.Now().Add(p.idleTimeout)
+					_ = dst.SetWriteDeadline(dl)
+				}
+				nw, werr := dst.Write(buf[:nr])
+				if nw > 0 {
+					p.relayedBytes.Add(uint64(nw))
+					if p.manager != nil {
+						p.manager.relayBytes.Add(uint64(nw))
+					}
+				}
+				if werr != nil || nw != nr {
+					return
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+
 	// Only opaque inner TLS bytes cross the relay. No TCP destination address,
 	// credentials, service invocation or plaintext application protocol.
 	end := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(p.source, p.target); end <- struct{}{} }()
-	go func() { _, _ = io.Copy(p.target, p.source); end <- struct{}{} }()
+	go func() { copyDir(p.source, p.target); end <- struct{}{} }()
+	go func() { copyDir(p.target, p.source); end <- struct{}{} }()
 	remaining := 2
 	select {
 	case <-ctx.Done():
@@ -196,7 +259,7 @@ func (h *relayHub) handle(ctx context.Context, m *Manager, raw net.Conn) {
 		return
 	}
 	w := &relayWaiter{ch: ch, role: req.Role, matched: make(chan *relayPair, 1)}
-	p, owner, e := h.join(key, w)
+	p, owner, e := h.join(m, key, w)
 	if e != nil {
 		return
 	}
@@ -275,7 +338,7 @@ func (m *Manager) ServeRelay(ctx context.Context, l net.Listener) error {
 }
 func (m *Manager) openRelay(ctx context.Context, coordinator, peer network.NodeID, endpoint string, role string, service network.ServiceID) (*Channel, error) {
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || coordinator == peer || coordinator == m.id {
+	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) || coordinator == peer || coordinator == m.id {
 		return nil, network.ErrPath
 	}
 	if !relayBusinessService(service) && service != RelayBulkSession {

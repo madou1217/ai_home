@@ -81,6 +81,10 @@ func dial(ctx context.Context, config Config, timeout time.Duration, depth int) 
 			}
 		}
 		connection, err = jump.client.DialContext(ctx, "tcp", dialAddress)
+	} else if config.DialContext != nil {
+		dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
+		connection, err = config.DialContext(dialCtx, "tcp", address)
+		cancelDial()
 	} else {
 		dialer := net.Dialer{Timeout: timeout}
 		connection, err = dialer.DialContext(ctx, "tcp", address)

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	n "github.com/madou1217/ai_home/core/network"
@@ -39,6 +40,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   probe-listen <literal-ip:port> [--allow-non-loopback]
   discover-scan <interface> <private-ip> <seconds>
   discover-serve <interface> <private-ip:port> --announce-node
+  p2p-gather [--stun host:port] [--timeout seconds]
   rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
   rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ipv4-or-ipv6>
   path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port>
@@ -56,6 +58,46 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
 Stop the foreground listener before editing trust. E2EE commands are separate explicit foreground roles.
 Never copy an identity database to another device.`)
 		return err
+	}
+	if args[0] == "p2p-gather" {
+		var stunServers []string
+		timeout := 6 * time.Second
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--stun":
+				if i+1 >= len(args) {
+					return errInvalidCommand
+				}
+				i++
+				for _, part := range strings.Split(args[i], ",") {
+					if trimmed := strings.TrimSpace(part); trimmed != "" {
+						stunServers = append(stunServers, trimmed)
+					}
+				}
+			case "--timeout":
+				if i+1 >= len(args) {
+					return errInvalidCommand
+				}
+				i++
+				sec, e := strconv.Atoi(args[i])
+				if e != nil || sec < 1 || sec > 30 {
+					return errInvalidCommand
+				}
+				timeout = time.Duration(sec) * time.Second
+			default:
+				return errInvalidCommand
+			}
+		}
+		res, e := nf.GatherCandidates(ctx, nf.GatherOptions{
+			STUNServers: stunServers,
+			Timeout:     timeout,
+		})
+		if e != nil {
+			return e
+		}
+		enc := json.NewEncoder(r.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
 	}
 	if args[0] == "discover-scan" {
 		if len(args) != 4 {

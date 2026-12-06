@@ -68,6 +68,10 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
 	listener, err := client.client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", remotePort))
+	if err != nil && ctx.Err() == nil {
+		// Support IPv6-only loopback remotes ([::1]) alongside 127.0.0.1.
+		listener, err = client.client.Listen("tcp", fmt.Sprintf("[::1]:%d", remotePort))
+	}
 	if err != nil {
 		_ = client.Close()
 		return nil, newError("tunnel_forward_refused", "远端拒绝反向转发（端口被占用或不允许 AllowTcpForwarding）", err)
@@ -77,7 +81,7 @@ func OpenReverseTunnel(ctx context.Context, config Config, remotePort int, local
 		return nil, ctx.Err()
 	}
 	address, ok := listener.Addr().(*net.TCPAddr)
-	if !ok || !address.IP.Equal(net.IPv4(127, 0, 0, 1)) || address.Port < 1 || address.Port > 65535 || (remotePort != 0 && address.Port != remotePort) {
+	if !ok || !address.IP.IsLoopback() || address.Port < 1 || address.Port > 65535 || (remotePort != 0 && address.Port != remotePort) {
 		_ = client.Close()
 		return nil, newError("tunnel_forward_refused", "远端未返回有效的反向隧道端口", nil)
 	}
@@ -143,7 +147,11 @@ func (tunnel *ReverseTunnel) acceptLoop(listener net.Listener) {
 }
 
 func (tunnel *ReverseTunnel) forward(remote net.Conn) {
-	local, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(tunnel.localPort), 10*time.Second)
+	portStr := strconv.Itoa(tunnel.localPort)
+	local, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", portStr), 10*time.Second)
+	if err != nil {
+		local, err = net.DialTimeout("tcp", net.JoinHostPort("::1", portStr), 10*time.Second)
+	}
 	if err != nil {
 		tunnel.mutex.Lock()
 		tunnel.stats.Failed++

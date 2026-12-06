@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/madou1217/ai_home/core/network"
 )
@@ -34,6 +35,7 @@ type Manager struct {
 	sessions          map[*Channel]struct{}
 	sessionSequence   uint64
 	bulkHealth        bulkHealthCounters
+	relayBytes        atomic.Uint64
 	pending           map[*pendingHandshake]struct{}
 	handshakes        sync.WaitGroup
 	transportClosures sync.WaitGroup

@@ -32,7 +32,7 @@ func OverlaySupported(transport string) bool {
 
 func overlayEndpoint(c network.Candidate) (netip.AddrPort, error) {
 	a, e := netip.ParseAddrPort(c.Endpoint)
-	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLoopback() || a.Addr().Zone() != "" {
+	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLoopback() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) {
 		return netip.AddrPort{}, network.ErrPath
 	}
 	return a, nil

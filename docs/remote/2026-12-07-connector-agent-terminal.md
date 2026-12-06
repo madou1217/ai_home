@@ -33,3 +33,20 @@
 4. 在测试库中仅更改一份会话或工具授权的截止时刻，分别重开原选择和同一工作区的其他会话。以旧进程结束、旧上下文移除、兄弟会话仍可实际工作为验收结果。
 
 收尾时通过原接口结束所有 9 个活跃终端，并撤销剩余的两个工作区。实验过程中共登记 17 行会话，结束时专属 tmux、有效工具授权和上下文文件均为零。清理前的 10 份授权含早期比对产生的 1 份旧式授权，应以撤销后的持久记录为准。私有 Server、连接器、Chrome、共享 daemon 和模型目录观察端均已退出，3 个专用端口已释放。见 `cleanup.json`。
+
+## 真实推理网关与文件末尾换行
+
+同日使用另一份独立数据库和 Connector 目录，经 `/ui/ssh-hosts` 的正式终端入口运行已安装的 Codex 0.174.0 和 Claude Code 2.1.337。本轮用了已授权 AIH 网关的实际推理服务。隔离账号的上游连接只转发本次模型请求，固定真实账号并核对 `x-aih-server-account-ref`。供应商凭据留在原网关，生产注册和额度设置均无变更。下列证据位于 `.test-artifacts/r01-r18-resume-connector/real-upstream/`。
+
+| 账号、模型和阶段 | 原生模型与权威盘实测 | 原始证据 |
+|---|---|---|
+| Claude #25 `deepseek-v4.1-flash`，原读回显 | 原生 `read_file` 和 `write_file` 完成。随机标记相同，源 23B，输出 22B，差异仅为末尾 LF。原生写入参数也是 22B。此回合没有可核验的最终 `DONE` | `claude-pre-eof-ui.json`、`claude-authority.json` |
+| Codex #43 `gpt-5.5`，两次首选请求 | 默认网页搜索声明的 `tools[10].search_content_types` 被真实 Responses 网关拒绝，HTTP 400 `unsupported_feature`。只在隔离 Codex HOME 设置 `web_search = "disabled"` 后，同账号、模型和提示返回 404 `model_not_found`。`gpt-5.5` 来自网关全局模型清单，由本次实验手工设置在隔离账号，#43 的实际账号模型表中没有该项 | `codex-initial-error.json`、`authorized-targets.json` |
+| Codex #43 `gpt-6.2-sol`，增加 EOF 信息后 | 从真实账号表确认该模型可用，再用正式页面选择。原生模型收到 `final_newline: LF`，调用读写工具并返回 `DONE`。4 次上游响应均为 #43 的真实 HTTP 200。权威盘输入与输出均为 27B，SHA-256 均为 `a7be72d185beabae6ce6084c562c2d88575ec3e0674cee11f76febc5ab77d8f2` | `codex-ui.json`、`real-model-authority-final.json` |
+| Claude #25 `deepseek-v4.1-flash`，增加 EOF 信息后 | 8 次上游响应均为 #25 的真实 HTTP 200。原生会话读到了源文件的 `LF`，复读新文件时也取得 `none`。对目标的三次写入参数均为 26B，没有 LF。权威盘保留完整随机标记，源 27B、输出 26B，未通过字节一致验收。模型提出写额外探测文件后结束会话 | `claude-ui.json`、`real-model-authority-final.json` |
+
+`web_search` 属于 Codex 自身的网页搜索设置，本轮保留了 `aih_remote` MCP、账号绑定及逐次文件操作确认。实际推理请求没有改写提示或删除工具字段。[Codex 配置参考](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+Connector 的 `read_file` 以行号展示文本，旧版会移除分行产生的最后一个空项。除版本哈希外，带 LF 与不带 LF 的同文返回相同的行内容。改动保留原 MCP 第一个文本块，当所展示范围到达文件末行、传输未截断且收到的字节数匹配文件大小时，追加 `final_newline` 文本块以标明 `LF`、`CRLF`、`CR` 或 `none`。`write_file` 原样写入调用者传入的字符串。通过真实 MCP stdio 与权威盘验证了四种结尾、空文件、末尾空行、到达和未达 EOF 的区间、二进制文件、超长错误以及显式 CRLF 写入。见 `eof-stdio-authority.json`。
+
+验收后 6 条终端记录均已停止，工具授权与上下文为零。3 个旧页签的会话键还对应停留在隔离用户 HOME 的本地 bash。已逐一核对并关闭这 3 个自有进程，最终专属 tmux 和测试监听均为零。该现象单独进入终端恢复流程复核。见 `cleanup.json`。

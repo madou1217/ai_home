@@ -27,7 +27,7 @@ func ToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "read_file",
-			"description": "读取本地工作区内的文本文件。返回 version；写回时作为 expected_version，防止覆盖别人的修改。",
+			"description": "读取本地工作区内的文本文件。返回 version；写回时作为 expected_version。读取到文件末尾时，final_newline 描述原文件结尾（LF、CRLF、CR 或 none）。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -218,8 +218,22 @@ func callReadFile(ctx context.Context, hub *Hub, workspaceID string, args map[st
 	if !utf8.Valid(content) || strings.ContainsRune(string(content), 0) {
 		return toolText(fmt.Sprintf("version: %s\n（二进制文件，%d 字节，未显示内容）", result.Version, len(content)))
 	}
-	body, total, start, end := numberToolLines(string(content), toolInt(args["offset"]), toolInt(args["limit"]))
-	return toolText(fmt.Sprintf("version: %s\nlines: %d-%d / %d\n%s", result.Version, start, end, total, body))
+	text := string(content)
+	body, total, start, end := numberToolLines(text, toolInt(args["offset"]), toolInt(args["limit"]))
+	numbered := fmt.Sprintf("version: %s\nlines: %d-%d / %d\n%s", result.Version, start, end, total, body)
+	if result.Truncated || result.Size != int64(len(content)) || end != total {
+		return toolText(numbered)
+	}
+	ending := "none"
+	switch {
+	case strings.HasSuffix(text, "\r\n"):
+		ending = "CRLF"
+	case strings.HasSuffix(text, "\n"):
+		ending = "LF"
+	case strings.HasSuffix(text, "\r"):
+		ending = "CR"
+	}
+	return toolText(numbered, "final_newline: "+ending)
 }
 
 func callWriteFile(ctx context.Context, hub *Hub, workspaceID string, args map[string]any) map[string]any {
@@ -558,8 +572,12 @@ func numberToolLines(content string, offset, limit int) (string, int, int, int) 
 	return strings.Join(body, "\n"), total, offset, end
 }
 
-func toolText(text string) map[string]any {
-	return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
+func toolText(texts ...string) map[string]any {
+	content := make([]any, 0, len(texts))
+	for _, text := range texts {
+		content = append(content, map[string]any{"type": "text", "text": text})
+	}
+	return map[string]any{"content": content}
 }
 
 func toolError(code, message string) map[string]any {

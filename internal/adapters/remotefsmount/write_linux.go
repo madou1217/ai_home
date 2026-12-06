@@ -46,9 +46,14 @@ func (n *node) newChild(ctx context.Context, name string, md p.MountMetadata, ou
 	return n.NewInode(ctx, &node{v: n.v, path: childPath, identity: md.Identity}, stableAttr(childPath, md.Identity, kindMode(md.Kind)))
 }
 func (v *volume) mutation(ctx context.Context, op string, in any, id string) (p.MutationResult, syscall.Errno) {
-	var out p.MutationResult
 	v.mutationMu.Lock()
 	defer v.mutationMu.Unlock()
+	return v.mutationLocked(ctx, op, in, id)
+}
+
+// mutationLocked keeps receipt admission and local witness advancement ordered.
+func (v *volume) mutationLocked(ctx context.Context, op string, in any, id string) (p.MutationResult, syscall.Errno) {
+	var out p.MutationResult
 	if v.writer == nil {
 		return out, syscall.EROFS
 	}
@@ -132,7 +137,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 	}
 	md := *res.Metadata
 	child := n.newChild(ctx, name, md, out)
-	h, e := n.v.openWrite(ctx, r.Path, n.identity, md, appendMode)
+	h, e := n.v.openFreshWrite(ctx, r.Path, md.Identity, n.identity, appendMode)
 	if e != 0 {
 		return nil, nil, 0, e
 	}
@@ -250,6 +255,52 @@ func (v *volume) openWrite(ctx context.Context, name, parent string, md p.MountM
 	}
 	return &writeHandle{v: v, id: r.Handle, path: name, parent: parent, expected: md.Version(), appendMode: appendMode}, 0
 }
+
+// openFreshWrite is for new opens only. Serialize the lookup/open handshake
+// against mutations from this mount, and retry only explicit version conflicts
+// from an independent client. Never use it to rebind an existing descriptor
+// or retry a mutation whose execution is uncertain.
+func (v *volume) openFreshWrite(ctx context.Context, name, identity, parent string, appendMode bool) (*writeHandle, syscall.Errno) {
+	v.mutationMu.Lock()
+	defer v.mutationMu.Unlock()
+	if v.writeBlocked {
+		return nil, syscall.EIO
+	}
+	if parent == "" {
+		var md p.MountMetadata
+		if e := v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path.Dir(name)}, &md); e != 0 {
+			return nil, e
+		}
+		if md.Kind != "directory" || md.Identity == "" {
+			return nil, syscall.ESTALE
+		}
+		parent = md.Identity
+	}
+	for attempt := 0; attempt < 4; attempt++ {
+		var md p.MountMetadata
+		if e := v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: name, Identity: identity, ParentIdentity: parent}, &md); e != 0 {
+			return nil, e
+		}
+		if identity == "" || md.Identity != identity || md.Kind != "file" {
+			return nil, syscall.ESTALE
+		}
+		h, e := v.openWrite(ctx, name, parent, md, appendMode)
+		if e != syscall.EAGAIN {
+			if e == 0 && h.appendMode {
+				if v.appendWitnesses == nil {
+					v.appendWitnesses = make(map[*writeHandle]p.MountMetadata)
+				}
+				v.appendWitnesses[h] = h.expected
+			}
+			return h, e
+		}
+		if ctx.Err() != nil {
+			return nil, errnoFor(ctx.Err())
+		}
+	}
+	return nil, syscall.EAGAIN
+}
+
 func (n *node) parentMetadata(ctx context.Context) (p.MountMetadata, syscall.Errno) {
 	var m p.MountMetadata
 	e := n.v.call(ctx, p.OperationMountLookup, p.MountPathRequest{Path: path.Dir(n.currentPath())}, &m)
@@ -260,15 +311,7 @@ func (n *node) openWriter(ctx context.Context, flags uint32) (fs.FileHandle, uin
 	if flags&uint32(syscall.O_CREAT) != 0 || (appendMode && !n.v.writeFeatures[p.WriteFeatureAppend]) {
 		return nil, 0, syscall.ENOTSUP
 	}
-	var md p.MountMetadata
-	if e := n.v.call(ctx, p.OperationMountLookup, n.request(), &md); e != 0 {
-		return nil, 0, e
-	}
-	parent, e := n.parentMetadata(ctx)
-	if e != 0 {
-		return nil, 0, e
-	}
-	h, e := n.v.openWrite(ctx, n.currentPath(), parent.Identity, md, appendMode)
+	h, e := n.v.openFreshWrite(ctx, n.currentPath(), n.identity, "", appendMode)
 	if e != 0 {
 		return nil, 0, e
 	}
@@ -315,13 +358,14 @@ func (n *node) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrIn,
 }
 
 type writeHandle struct {
-	v          *volume
-	id         string
-	path       string
-	parent     string
-	expected   p.MountMetadata
-	appendMode bool
-	mu         sync.Mutex
+	v                     *volume
+	id                    string
+	path                  string
+	parent                string
+	expected              p.MountMetadata
+	appendMode            bool
+	appendRecoveryBlocked bool // protected by mu; a rejected stale descriptor is not revived
+	mu                    sync.Mutex
 }
 
 func (h *writeHandle) mutate(ctx context.Context, op string, offset, size int64, data []byte) (p.MutationResult, syscall.Errno) {
@@ -330,8 +374,10 @@ func (h *writeHandle) mutate(ctx context.Context, op string, offset, size int64,
 func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size int64, data []byte, mode uint32, times *p.FileTimes) (p.MutationResult, syscall.Errno) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.v.mutationMu.Lock()
+	defer h.v.mutationMu.Unlock()
 	r := p.MountWriteHandleRequest{ID: uuid.NewString(), Handle: h.id, Operation: op, Offset: offset, Size: size, Data: data, Mode: mode, Times: times}
-	out, e := h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
+	out, e := h.v.mutationLocked(ctx, p.OperationMountWriteHandle, r, r.ID)
 	if e == syscall.ESTALE && h.v.recoverHandles {
 		// ESTALE is returned before mutation admission by the authority.
 		// Confirm no durable operation exists before rebinding.
@@ -339,14 +385,20 @@ func (h *writeHandle) mutateMode(ctx context.Context, op string, offset, size in
 		if err := h.v.writer.MountWrite(ctx, h.v.workspace, p.OperationMountMutationOutcome, p.MountMutationOutcomeRequest{ID: r.ID}, &status); err != nil || status.ID != r.ID || status.State != "unknown" {
 			return out, syscall.EIO
 		}
-		if e = h.reopen(ctx); e != 0 {
+		if e = h.reopenLocked(ctx); e != 0 {
 			return out, e
 		}
 		r.Handle = h.id
-		out, e = h.v.mutation(ctx, p.OperationMountWriteHandle, r, r.ID)
+		out, e = h.v.mutationLocked(ctx, p.OperationMountWriteHandle, r, r.ID)
 	}
 	if e == 0 && out.Metadata != nil {
+		if h.appendMode {
+			h.v.acceptAppendWitness(h, op, len(data), out)
+		}
 		h.expected = out.Metadata.Version()
+	} else if h.appendMode && e == syscall.EAGAIN {
+		h.appendRecoveryBlocked = true
+		delete(h.v.appendWitnesses, h)
 	}
 	return out, e
 }
@@ -442,6 +494,9 @@ func (h *writeHandle) Flush(ctx context.Context) syscall.Errno {
 func (h *writeHandle) Release(ctx context.Context) syscall.Errno {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.v.mutationMu.Lock()
+	defer h.v.mutationMu.Unlock()
+	delete(h.v.appendWitnesses, h)
 	return h.v.call(ctx, p.OperationMountWriteRelease, p.MountHandleRequest{Handle: h.id}, nil)
 }
 

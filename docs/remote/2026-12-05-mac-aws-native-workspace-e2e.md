@@ -165,3 +165,14 @@ R04/R08/R17 保持部分完成；R16 尚未完成同条件性能对照。保留�
 - 新 Linux FUSE 二进制传输至隔离 AWS 目录待用户确认；真正同时 open、原逐条写入工作负载、非协作外部写者、跨 session 多写者恢复均未完成。Windows 预检已通过，但之前传输 CLI 无执行回执。保留本次活跃隔离 Connector/mount、待合并 patch worktree 和必要证据，不清理其他 agent 状态。R04/R08/R17 保持部分完成；生产未变更。
 
 **外部写者冲突复验通过（2026-12-06 KST）：** AWS 真机 FUSE 两个 O_APPEND FD 预先打开，写入就绪 marker 后，由 Mac APFS 原生文件操作将 `ORIGINAL\n` 改为等长 `EXTERNAL\n`、fsync 并创建 done marker。AWS 两个过期句柄分别尝试追加，均 EAGAIN，最终读回 `EXTERNAL\n`，无旧数据覆盖。AWS PID 49180 exit 0 / 53.13s，Mac PID 49627 exit 0。替代第一次协调超时的未决结果。仍使用旧 FUSE 客户端 + 新 Mac authority；新 FUSE 完整同时打开/逐条追加、跨 session 多写者恢复及 Windows NTFS 真机仍未验。此结论仅覆盖已观察的等长外部修改，不证明任意外部写者竞态安全。
+
+## 9. 2026-12-06 同挂载协作追加的 Session 恢复见证
+
+基线：远端 main `0dfb8b36b`；本分支保留 PR #53 的两文件实现并扩展协议/客户端恢复。尚未合并。
+
+- Authority 在已验证追加字节、fsync、终态 Journal 记录中返回 `appendPrevious`，与新版本一起持久化；旧响应缺少此字段时不传播 peer 见证。
+- FUSE 同一挂载、同路径、同父目录及文件身份的活跃 append 描述符，仅依据匹配 operation ID 的 committed 回执及完全匹配的前版本推进内存见证。串行化回执处理、打开、重绑和释放；不以新 lookup 版本替代旧描述符见证，EAGAIN 后禁止自动复活，未知结果保持原有拒绝门禁。
+- 范围：FUSE 进程存活、同挂载且已观察连续协作回执；不承诺跨挂载、FUSE 进程重启、遗漏回执、任意外部竞态或 Windows 多写者恢复。非协作变更仍需严格匹配 authority 版本。
+- Mac mini M4 / Go 1.27.4：真实 APFS 私有 scratch、生产 Mutator/Authority/SQLite Journal 接口（无 mock），六写者 Session reset 前后各 60 条，120/120 唯一记录，120 条前后版本链及 Journal 重开回执全部一致。旧句柄返回 STALE、原操作 ID 为 unknown；等长原生外部修改后旧见证 EAGAIN、外部字节保全。原生探针 exit 0（PID 77819，9.65s），SHA-256 `d3c28140f9296660130b68a5725997f6bad87e6ff7f5d1cbc62f784a7b59b158`。
+- 目标模块 Darwin ARM64 build、Mac 原生现有四包回归/vet、Linux ARM64 cross-build/vet、Windows AMD64 cross-build 均 PASS。证据 `.test-artifacts/append-session-witness-20261206/{build-validation,native-probe}.log`；一过性 native probe 不进入版本库。
+- 源码自审通过限定范围（锁顺序、同身份/路径/前像匹配、仅 committed 结果推进、旧协议退化、无盲重放）；未获独立 reviewer 结论。新 FUSE 客户端真实 AWS↔Mac 同 FD 多写者断线、完整 1200 条同时打开逐条写入及用户 Windows/WSL 真机仍未通过，不允许据本次 APFS probe 合并放行。R04/R08/R17 保持部分完成；未改生产。

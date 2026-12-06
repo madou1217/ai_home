@@ -283,6 +283,30 @@ func (m *Mutator) advanceAppendPeers(w *writeDescriptor, previous p.MountMetadat
 		}
 	}
 }
+
+// advanceMetadataPeers runs with m.mu held after a committed same-scope
+// metadata-only mutation (chmod / times) so a path-based chmod on an open
+// lockfile (e.g. git's fchmodat(".git/config.lock", mode) before write) does
+// not spuriously invalidate the same lease's open write descriptor. External
+// edits, cross-lease callers, and any identity/size change are never rebased.
+func (m *Mutator) advanceMetadataPeers(ctx context.Context, path, parentIdentity string, previous, next p.MountMetadata) {
+	if next.Identity == "" || next.Identity != previous.Identity || next.Size != previous.Size || next == previous {
+		return
+	}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	for _, peer := range m.writers {
+		if peer.failed || peer.scope != scope || peer.path != path || peer.parentIdentity != parentIdentity || peer.expected != previous {
+			continue
+		}
+		peer.expected = next
+		if _, err := m.checkWriter(peer); err != nil {
+			peer.failed = true
+		}
+	}
+}
 func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.RemoteFSReadResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

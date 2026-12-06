@@ -265,6 +265,25 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		return out
 	})
 }
+
+func (m *Mutator) advanceMetadataPeers(ctx context.Context, path, parentIdentity string, previous, next p.MountMetadata) {
+	if next.Identity == "" || next.Identity != previous.Identity || next.Size != previous.Size || next == previous {
+		return
+	}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	for _, peer := range m.writers {
+		if peer.failed || peer.scope != scope || peer.path != path || peer.parentIdentity != parentIdentity || peer.expected != previous {
+			continue
+		}
+		peer.expected = next
+		if _, err := m.checkWriter(peer); err != nil {
+			peer.failed = true
+		}
+	}
+}
 func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.RemoteFSReadResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

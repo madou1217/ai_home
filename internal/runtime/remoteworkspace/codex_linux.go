@@ -195,6 +195,9 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 			return nil, err
 		}
 	}
+	if cfg.ResumeSession && s.persistence == nil {
+		return nil, errors.New("persistent Codex checkpoint required for resume")
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -266,8 +269,17 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 	if err = s.request(boot, method, params, &thread); err != nil {
 		return nil, err
 	}
-	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || thread.Thread.Ephemeral != (s.persistence == nil) || !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) || !validCodexID(thread.Thread.ID) {
+	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || thread.Thread.Ephemeral != (s.persistence == nil) || !validCodexID(thread.Thread.ID) {
 		return nil, errors.New("Codex thread policy or environment not confirmed")
+	}
+	if !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) {
+		if !cfg.ResumeSession {
+			return nil, errors.New("Codex thread environment not confirmed")
+		}
+		thread.Thread, err = s.clearResumedEnvironment(boot, thread.Thread)
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.thread = thread.Thread.ID
 	if s.persistence != nil {

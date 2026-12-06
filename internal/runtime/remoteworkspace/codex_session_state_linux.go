@@ -36,6 +36,7 @@ type codexSessionRecord struct {
 	Bytes                                                int64
 	Turns                                                uint64
 	Dirty                                                bool
+	ResumeSettings                                       *codexResumeSettingsReceipt `json:",omitempty"`
 }
 type codexSessionStore struct {
 	owner             *diskExecOwnership
@@ -378,7 +379,10 @@ func (s *codexSessionStore) verify() error {
 	return nil
 }
 func (s *codexSessionStore) matches(t codexThreadState) bool {
-	return validLaunchID(t.ID) && t.Cwd == s.record.Root && !t.Ephemeral && t.HistoryMode == "legacy" && t.ModelProvider == "openai" && t.CLIVersion != "" && t.ParentThreadID == nil && t.ForkedFromID == nil && t.AttachedToThreadID == nil && string(t.Environments) == "[]"
+	return s.matchesIdentity(t) && string(t.Environments) == "[]"
+}
+func (s *codexSessionStore) matchesIdentity(t codexThreadState) bool {
+	return validLaunchID(t.ID) && t.Cwd == s.record.Root && !t.Ephemeral && t.HistoryMode == "legacy" && t.ModelProvider == "openai" && t.CLIVersion != "" && t.ParentThreadID == nil && t.ForkedFromID == nil && t.AttachedToThreadID == nil
 }
 func (s *codexSessionStore) boot(t codexThreadState, runtime string) error {
 	if runtime == "" || len(runtime) > 1024 || strings.ContainsAny(runtime, "\x00\r\n") {

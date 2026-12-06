@@ -1,6 +1,6 @@
-# R16 · Mac 与 Ubuntu 上的 VS Code Remote-SSH 性能对照
+# R16 · Workspace RPC、AWS FUSE 与 VS Code Remote-SSH 的实机对照
 
-2026-12-07，Mac mini M4 分别通过 AIH Workspace Connector 和 VS Code Remote-SSH 访问同一台 Ubuntu Desktop 的 ext4 权威目录。优化普通位置读后，六轮 6 MiB 读取的 AIH 传入字节减少 24.99%，有效吞吐提高 24.55%。十份小源文件的编辑另存中位耗时从 89.6 ms 增至 106.3 ms。G06 获得这条链路上的文件操作实测，R16 全范围仍待验收。
+2026-12-07，Mac mini M4 分别通过 AIH Workspace Connector 和 VS Code Remote-SSH 访问同一台 Ubuntu Desktop 的 ext4 权威目录。优化普通位置读后，六轮 6 MiB 读取的 AIH 传入字节减少 24.99%，有效吞吐提高 24.55%。十份小源文件的编辑另存中位耗时从 89.6 ms 增至 106.3 ms。另一组在 AWS 悉尼的同一 VS Code 桌面上访问 Mac APFS，真实 FUSE 编辑保存中位耗时 18.214 秒，官方 Remote-SSH 为 2.185 秒。G06 已有两条链路的文件操作实测，R16 全范围仍待验收。
 
 ## 配对结果
 
@@ -64,6 +64,32 @@
 
 本机证据在 `.test-artifacts/r01-r18-resume-perf/binary-range/`。原始采样为 `samples.jsonl`，可用 `python3 .test-artifacts/r01-r18-resume-perf/binary-range/summarize.py` 重新校验配对顺序、摘要、有效字节及分位数。构建哈希、版本组合、落盘校验、断线与 Go 检查分别见 `build.json`、`compatibility.json`、`authority-audit.json`、`in-flight-reconnect.json`、`go-checks.json`。6 MiB 权威文件的 SHA-256 为 `489e9495110905ff85dc1f0417f3f526e06b7190d4612262167efb8b1fb1ada6`。
 
+## AWS 悉尼 FUSE 与官方 Remote-SSH 的编辑器对照
+
+前端都在 AWS 悉尼 `ap-southeast-2b` 的同一个 Linux ARM64 桌面、同一个 VS Code UI 扩展进程内。FUSE 一侧通过 `file://` 访问 Linux 内核已挂载的 `fuse.aih-remotefs`，经 AWS Hub 和 Mac 原生 Connector 读写 APFS。官方 Remote-SSH 一侧通过 `vscode-remote://ssh-remote+g06-code` 访问同一 APFS 目录中的配对文件。两条内层 OpenSSH 连接都关闭压缩，共用一个绑定回环端口的 Mac ↔ AWS 广域 SSH 转发。前文 Mac ↔ Ubuntu 的普通 RPC 数据单独计量。
+
+两侧使用同一套编辑器接口。元数据查询调用 `workspace.fs.stat`，读取调用 `workspace.fs.readFile`。保存从 `openTextDocument` 开始，用 `WorkspaceEdit` 在原 4 KiB 的 JavaScript 文本末尾插入 22 字节，再调用 `TextDocument.save()` 并确认编辑器已清除未保存状态。每对使用内容相同、名称和 inode 独立的文件，轮换先后顺序。Mac 在每次计时前核对源文件 SHA-256，并通过 `mincore` 确认其页面全部驻留。每次保存后，Mac 对原路径和父目录执行 `fsync` 并从文件读回内容。这些盘检在编辑器计时之外。
+
+北京时间 01:59:32 至 02:04:46 共完成 36 次操作。每项六对，其中各有三对先运行 FUSE，三对先运行官方 Remote-SSH。计时期间每次采样的专属内层 TCP 与共享外层 TCP 进程均稳定。下表时延为秒，P50 取中位数，六个样本的最近秩 P95 即最大值。字节数为 AWS 对应 SSH 套接字在六次工作流期间的 `bytes_acked` 与 `bytes_received` 增量之和。
+
+| 实际编辑器操作 | AWS FUSE P50 / P95 | 官方 Remote-SSH P50 / P95 | FUSE / 官方内层 TCP 字节 |
+|---|---:|---:|---:|
+| 查询独立文件元数据 | 2.760 / 3.536 | 0.394 / 0.986 | 35,656 / 2,156 |
+| 读取 4 KiB 并核对 SHA-256 | 4.246 / 8.081 | 0.436 / 0.676 | 80,156 / 27,068 |
+| 打开、修改、保存原文件 | 18.214 / 41.544 | 2.185 / 3.824 | 281,096 / 20,628 |
+
+官方 Remote-SSH 在这 18 对中逐对用时更短。FUSE 与官方的 `save()` 阶段中位用时分别为 13.812 秒和 1.724 秒，应用编辑本身分别为 5.3、5.4 ms。Mac 的最终独立盘检在同一 APFS 设备上重开全部 38 个文件，确认 inode 各不相同，12 次保存合计 49,416 字节，逐一与预期 SHA-256 相符。
+
+Mac 还独立读取了 `utun4` 上专属外层 SSH 的双向字节。按表中三项顺序，FUSE 各增加 39,012、90,220、349,628 字节，官方各增加 8,800、33,528、40,176 字节。外层计数包含同一连接上的背景流量，两次未发文件操作的约 6 秒观察分别增加 4,436 和 3,408 字节。正式采样后的 Linux PSS 中位数为两侧共用的 VS Code 桌面 513.0 MiB、Xvfb 21.1 MiB、AIH Hub 64.0 MiB、FUSE 进程 18.8 MiB。Mac 活动快照中 Connector 的 RSS 为 12.3 MiB，六个 VS Code Server 进程的 RSS 合计 251.7 MiB，RSS 合计包含共享页。
+
+AIH Hub、Mac Connector 和 AWS 挂载 CLI 的基线为 `4be6933ff`。Mac 工作区启用了 `mountWrite`、`mountWatch` 与 `mountLeaseRequired`，远程命令能力关闭。Linux 官方桌面和 Mac 官方 VS Code Server 均为 `1.148.0`、提交 `661626d0e72f97806550790a98fb87116c9db825`，Remote-SSH 扩展为 `0.129.2026100915`。AWS 使用专属 Xvfb 和桌面数据目录。该主机的 Electron 沙箱辅助程序及非特权用户命名空间不可用，两侧共用的临时桌面以 `--no-sandbox` 运行。
+
+计时前，专属跨洋 SSH 在 01:46:27 关闭。官方安装器此前已下载 26,263,552 字节，后续按完整包恢复，Mac 与 AWS 独立取得的 227,337,596 字节微软包 SHA-256 一致。此时真实 FUSE 预检也曾报告 `ENOTCONN`。恢复原端口和认证后，原挂载进程读取了正确的 4 KiB，随后两侧都通过了同一权威盘的读取预检。
+
+正式操作结束后，FUSE 正常卸载。进程累计记录 331 次 lookup RPC 尝试、8 个 lookup 批次、28 次合并和 20 次已验证读缓存未命中，watch 累计报告 63 次失败与 4 次重置。这些计数包含启动、中断、预检和正式操作，各工作流的时延与字节分别使用逐次回执计算。
+
+本机证据目录为 `.test-artifacts/r01-r18-resume-perf/aws-fuse/`。`samples.jsonl` 保存逐次编辑器时延、内外层 TCP 计数、CPU、PSS 和盘面回执，`apfs-final.json` 保存最终 38 份盘面摘要，`probes.jsonl` 包含中断时的失败和恢复后的两个正式预检。执行 `python3 .test-artifacts/r01-r18-resume-perf/aws-fuse/summarize.py` 可从原始记录重新计算配对结果。
+
 ## 基准工具修正与复验
 
 - `4fc62da98` 修正 `aih bench fs` 并发有效吞吐的分子。12 月 6 日的 AWS FUSE 记录中，4 个写者均未完成校验仍报告 0.130 MiB/s。本次在 64 MiB 独立 HFS+ 卷保留 9,699,328 字节空间，使用 4 × 2 MiB 实际写入触发 ENOSPC。旧版校验 0/4 却输出 17,611.447 MiB/s。修正版的 `verifiedBytes` 为 0、有效吞吐为 0，进程退出码为 1。充足空间下校验 4/4、8,388,608 字节，进程退出码为 0。
@@ -78,4 +104,4 @@
 3. 本机证据目录的 `paired-driver.cjs`、`project-driver.cjs`、`authority-cache.py` 与 `extension-manifest.json` 保留了实际操作、顺序与缓存检查。实际会话使用的临时路径在复跑脚本中通过 `R16_LOCAL_RUN_DIR`、`R16_REMOTE_RUN_DIR`、`R16_AUTHORITY_ROOT` 和 `R16_EVIDENCE_DIR` 指定。配对原始数据为 `paired.samples.jsonl` 的 `v2` 轮，两次源文件轮为 `project-cache*.samples.jsonl`，统计为 `paired-summary.json`。首次采样 `v1` 因桌面运行时不支持所用随机数据生成算法，在写入前中止，其记录保留。完成轮改为向两侧发送同一块 `randomBytes`。
 4. 命令行计量可用 `aih bench fs --dir <临时卷> --size-mb 8 --writers 4 --files 10 --rounds 5 --json` 复验。磁盘充足和 ENOSPC 的原始命令结果位于 `baseline-full.json`、`fixed-full.json`、`fixed-healthy.json`、`quota-runs.json`，多写者负载结果为 `before-budget.json` 与 `budget-*.json`。
 
-本轮覆盖同一受控目录中的 Workspace 文件操作，以及一次 AIH 在途读取中断后的恢复。AWS Linux FUSE 挂载的 VS Code 配对、编辑器完整项目操作、PTY 首字节、双方重连的延迟分位数、QUIC、QoS 和独立路径故障切换仍待实机对照。12 月 6 日的 FUSE 与 SSH ControlMaster 记录可作为该链路的历史基线。[原 FUSE 实测第 9.1 节](./2026-12-05-mac-aws-native-workspace-e2e.md)
+本轮覆盖两条链路上的文件操作、AWS Linux FUSE 与官方 Remote-SSH 的编辑保存配对，以及一次普通 Workspace 在途读取中断后的恢复。编辑器完整项目操作、PTY 首字节、双方重连的延迟分位数、QUIC、QoS 和独立路径故障切换仍待实机对照。12 月 6 日的 FUSE 与 SSH ControlMaster 记录保留为该链路的历史基线。[原 FUSE 实测第 9.1 节](./2026-12-05-mac-aws-native-workspace-e2e.md)

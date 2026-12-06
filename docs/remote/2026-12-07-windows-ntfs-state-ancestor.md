@@ -24,6 +24,8 @@
 
 同一候选程序还完成了 14 项既有回归，包括原子替换 journal 阶段和保留备份、首次写绑定的接受与拒绝、目录刷盘的写句柄要求、NTFS ACL 身份、私有 DACL、只读属性修改后的 DACL 以及恢复判断。14/14，零跳过。`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./internal/adapters/remotefs` 使用同一候选源文件，退出 0。
 
+正式 CLI 也在该 Windows 主机新建的工作区和独立 state 目录上完成登记。两者直接继承任务临时目录的原有权限。`aih workspace storage` 返回 `windows / native-windows / ntfs`。独立的回环 Server 使用端口 55098 和临时数据根，管理 API 登记任务 profile 后，`aih workspace enroll --native` 和 `aih workspace connect --native --no-command --approval=all` 建立连接。`aih workspace ls` 返回工作区 `wc-30fb24da606f433cc5`、Connector `cn-907783e7302fca50ac`、`online`、`mountWrite=true`。随后 `workspace revoke` 退出 0，Server 和 Connector 均已退出。回执为 `candidate-product-registration-product-66a1cf51db.json`，两端程序摘要见 `candidate-product-binaries.json`。
+
 独立复核时，可用 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o remotefs.test.exe ./internal/adapters/remotefs` 构建原提交，在测试进程的 `TMP`、`TEMP` 指定新的用户临时目录后，执行 `remotefs.test.exe -test.run=^TestWindowsAtomicReplaceKeepsReadersAndBackup$ -test.count=30 -test.v`。候选在原提交上只覆盖 `internal/adapters/remotefs/authority_windows.go` 为修复内容。基线程序 SHA-256 为 `88ddaf11f7db82df45072d309bcb6d1d4c20054d69668c8e4aacfeee1f002dc2`，候选为 `10bc8512a5b85c114dbc34135b9dff865cb4ab71b87214378a303df520f0a4c5`。两者均核对本机与 Windows 端的摘要。
 
 本机证据目录为 `.test-artifacts/r01-r18-k05-windows-native/`。`candidate-provenance.json` 记录基线归档与候选源文件 SHA、诊断差异和 vet 结果。`baseline-busy-30.json` 与 `diagnostic-busy-30.json` 含原始失败路径，`candidate-*.json` 含逐轮输出和 14 项回归名称。本轮覆盖任务私有目录里的 NTFS 文件访问与替换。修复提交的 GitHub `go-tests` 运行显示 `cancelled`。完整 Windows CI、部署版和跨机挂载仍需各自的验收记录。[修复提交的工作流](https://github.com/madou1217/ai_home/actions/runs/47677521327)

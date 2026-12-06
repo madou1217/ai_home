@@ -92,6 +92,7 @@ type benchConcurrentResult struct {
 	ElapsedMs          float64 `json:"elapsedMs"`
 	AggregateMiBPerSec float64 `json:"aggregateMiBPerSec"`
 	VerifiedFiles      int     `json:"verifiedFiles"`
+	VerifiedBytes      int64   `json:"verifiedBytes"`
 	IntegrityOK        bool    `json:"integrityOk"`
 	Error              string  `json:"error,omitempty"`
 }
@@ -511,7 +512,9 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 		}
 	}
 	totalConcBytes := bytesPerWriter * int64(*writers)
-	concOK := concErr == nil && int(verified.Load()) == *writers
+	verifiedFiles := int(verified.Load())
+	verifiedBytes := int64(verifiedFiles) * bytesPerWriter
+	concOK := concErr == nil && verifiedFiles == *writers
 	if !concOK {
 		report.OK = false
 	}
@@ -520,8 +523,9 @@ func runBenchFS(ctx context.Context, arguments []string, runtime commandRuntime)
 		BytesPerWriter:     bytesPerWriter,
 		TotalBytes:         totalConcBytes,
 		ElapsedMs:          round3(float64(concDur.Nanoseconds()) / 1e6),
-		AggregateMiBPerSec: round3((float64(totalConcBytes) / (1024 * 1024)) / math.Max(concDur.Seconds(), 1e-6)),
-		VerifiedFiles:      int(verified.Load()),
+		AggregateMiBPerSec: round3((float64(verifiedBytes) / (1024 * 1024)) / math.Max(concDur.Seconds(), 1e-6)),
+		VerifiedFiles:      verifiedFiles,
+		VerifiedBytes:      verifiedBytes,
 		IntegrityOK:        concOK,
 	}
 	if concErr != nil {
@@ -570,7 +574,7 @@ func writeBenchFSTable(out io.Writer, r benchFSReport) {
 	_, _ = fmt.Fprintf(out, "Sequential (%d MiB): write=%.2f MiB/s (%.1f ms)  read=%.2f MiB/s (%.1f ms)  sha256_ok=%t\n",
 		r.Sequential.SizeBytes/(1024*1024), r.Sequential.WriteMiBPerS, r.Sequential.WriteElapsed,
 		r.Sequential.ReadMiBPerS, r.Sequential.ReadElapsed, r.Sequential.IntegrityOK)
-	_, _ = fmt.Fprintf(out, "Concurrent (%d writers, %.2f MiB total): %.2f MiB/s (%.1f ms)  verified=%d/%d  integrity_ok=%t\n",
+	_, _ = fmt.Fprintf(out, "Concurrent (%d writers, %.2f MiB total): %.2f verified MiB/s (%.1f ms)  verified=%d/%d  integrity_ok=%t\n",
 		r.Concurrent.Writers, float64(r.Concurrent.TotalBytes)/(1024*1024),
 		r.Concurrent.AggregateMiBPerSec, r.Concurrent.ElapsedMs,
 		r.Concurrent.VerifiedFiles, r.Concurrent.Writers, r.Concurrent.IntegrityOK)

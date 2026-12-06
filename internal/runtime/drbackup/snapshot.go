@@ -94,7 +94,7 @@ func CreateSnapshot(ctx context.Context, aiHome, outputDir string) (Manifest, er
 	}
 
 	parent := filepath.Dir(outAbs)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
+	if err := prepareSnapshotParent(parent); err != nil {
 		return Manifest{}, fmt.Errorf("create snapshot parent directory: %w", err)
 	}
 	staging, err := os.MkdirTemp(parent, ".aih-dr-snapshot-*")
@@ -196,6 +196,12 @@ func CreateSnapshot(ctx context.Context, aiHome, outputDir string) (Manifest, er
 	if err := writeFileSynced(filepath.Join(staging, ManifestFileName), encoded, 0o600); err != nil {
 		return Manifest{}, err
 	}
+	for _, file := range manifest.Files {
+		dir := filepath.Dir(filepath.Join(staging, filepath.FromSlash(file.SnapshotPath)))
+		if err := syncDirectoryChain(dir, staging); err != nil {
+			return Manifest{}, err
+		}
+	}
 
 	if err := CheckRestoreGeneration(homeAbs, generation); err != nil {
 		return Manifest{}, err
@@ -204,6 +210,11 @@ func CreateSnapshot(ctx context.Context, aiHome, outputDir string) (Manifest, er
 		return Manifest{}, fmt.Errorf("commit snapshot directory: %w", err)
 	}
 	committed = true
+	// The final name becomes visible on rename. Confirm its durability before
+	// reporting success, and preserve the visible snapshot on a flush error.
+	if err := syncDirectory(parent); err != nil {
+		return Manifest{}, fmt.Errorf("snapshot published at %s, durability unconfirmed: %w", outAbs, err)
+	}
 	return manifest, nil
 }
 

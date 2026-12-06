@@ -41,6 +41,15 @@ func copySQLiteConsistent(ctx context.Context, srcPath, dstPath string) (int64, 
 	if err := os.Chmod(dstPath, 0o600); err != nil {
 		return 0, "", err
 	}
+	// VACUUM INTO produced a new standalone file. Flush it explicitly before
+	// the snapshot publishes its directory, including on Windows.
+	file, err := os.OpenFile(dstPath, os.O_RDWR, 0)
+	if err != nil {
+		return 0, "", err
+	}
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return 0, "", err
+	}
 	schemaVer, check, err := inspectSQLiteReadOnly(ctx, dstPath, true)
 	if err != nil {
 		return 0, "", err

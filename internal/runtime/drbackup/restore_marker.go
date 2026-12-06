@@ -112,7 +112,7 @@ func publishRestoreMarker(root string, manifest Manifest, backup string) error {
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	return syncRestoreDir(dir)
+	return syncDirectory(dir)
 }
 
 func restoreGenerationPath(root string) string {
@@ -144,5 +144,5 @@ func finishRestore(root string) error {
 	if err := os.Rename(path, restoreGenerationPath(root)); err != nil {
 		return err
 	}
-	return syncRestoreDir(filepath.Dir(path))
+	return syncDirectory(filepath.Dir(path))
 }

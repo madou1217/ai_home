@@ -40,3 +40,16 @@ CLI 在替换前写入并刷盘 `run/snapshot-restore-pending.json`，其中记�
 Server 在分发安装的激活预检结束后、第一次业务写入之前取得写入锁，在锁内校验配置所属的恢复记录，并持锁至服务关闭。生成缺失启动密钥时也在写入锁内重新核对。独立复审核对了启动与恢复重叠的旧端口问题，并在上述实机对照后给出 APPROVE。
 
 证据位于本机 `.test-artifacts/r01-r18-resume-recovery/`。未刷盘的对照见 `guest-cut-initial-disk.json`，可重复的旧版结果见 `guest-cut-durable-*.json`。最终候选同时在修正工作树及干净提交上重复演练。干净构建的 CLI 和 Server 均标记 `vcs.modified=false`，源码归档和二进制摘要见 `interrupt-build.json`。实机回执见 `guest-cut-release-*.json`、`guest-cut-fence-*.json`、`overlapping-snapshot-{before,fence}.json`、`server-start-restore-overlap-{before,after}.json`、`mac-interrupted.json` 和 `windows-interrupted.json`。虚机实验覆盖其虚拟磁盘的强制断电。生产物理设备断电、应用写入事务的跨库一致性和整站灾备切换仍待现场验收。
+
+## 快照成功回执后的断电
+
+在同一专属 Ubuntu 虚机中，先把两个 SQLite 库和两个 JSON 源文件刷盘，再用干净提交 `bf59f645e` 分别向四个新目录创建快照。四次 CLI 均退出 0。随即强制关闭并冷启动虚机，前三份可在指定路径校验，第四份的父目录里只剩 `.aih-dr-snapshot-523380793`。此前核对的 manifest 摘要也无法从第四份的正式路径取得。
+
+发布流程现在显式刷盘 SQLite 副本、快照内的各级目录和新建的输出父目录。每创建一级目录就刷盘其上级，随后才创建下一层。两个进程同时遇见同一个新目录时，后到者也确认其目录项已写入。最终重命名后再次刷盘输出父目录。如最后一步失败，CLI 保留可见目录并返回错误。[发布实现](../../internal/runtime/drbackup/publish.go)
+
+| 实际操作 | 结果 |
+|---|---|
+| 专属 Ubuntu 虚机，并发创建、强停、冷启动 | 先让一次空源备份失败，再启动八个独立 CLI。四份共用失败后留下的多层父路径，四份共用另一条全新的多层父路径。最后一份成功回执到主机发出强停指令相隔约 20 毫秒。启动 ID 改变，八份均能按原路径取得，各 manifest 的 SHA-256 与断电前一致，独立 CLI 共校验 32 个文件。 |
+| Mac mini APFS、Windows 11 NTFS | 两端分别向新建的三级目录创建四文件快照，正式校验命令各通过四项。再从该快照恢复到空目标，两端的四个文件摘要分别匹配各自 manifest，输出父目录仅有正式快照。 |
+
+原始记录在同一证据目录。旧版见 `snapshot-publication-{before,after}.json` 和 `snapshot-publication-baseline-path.json`，并发重试与冷启动见 `snapshot-publication-nested-{before,after}.json`，物理机发布及还原见 `mac-publication.json`、`windows-publication.json`。

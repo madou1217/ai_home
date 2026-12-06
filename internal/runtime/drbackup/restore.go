@@ -171,7 +171,7 @@ func restoreSnapshot(ctx context.Context, snapshotDir, targetAIHome string, dryR
 			if err == nil {
 				file.staged = ""
 				changed = append(changed, *file)
-				err = syncRestoreDir(filepath.Dir(file.dst))
+				err = syncDirectory(filepath.Dir(file.dst))
 			}
 		}
 		if err != nil {
@@ -269,7 +269,7 @@ func prepareRestore(ctx context.Context, root, backup string, files []restoreFil
 			return fmt.Errorf("prepare %s: %w", files[i].logical, err)
 		}
 	}
-	return errors.Join(syncRestoreDir(backup), syncRestoreDir(root))
+	return errors.Join(syncDirectory(backup), syncDirectory(root))
 }
 
 // Prepare all backups and verified sibling replacements before changing the first destination.
@@ -282,7 +282,7 @@ func (file *restoreFile) prepare(root, backup string, resuming bool) error {
 		if err := copyFileSynced(file.dst, path, 0o600); err != nil {
 			return err
 		}
-		if err := syncRestoreDir(filepath.Dir(path)); err != nil {
+		if err := syncDirectory(filepath.Dir(path)); err != nil {
 			return err
 		}
 	}
@@ -322,7 +322,7 @@ func (file *restoreFile) prepare(root, backup string, resuming bool) error {
 		return err
 	}
 	file.staged = stage
-	return syncRestoreDir(dir)
+	return syncDirectory(dir)
 }
 
 func stageRestoreFile(src, dir string, mode os.FileMode) (string, error) {
@@ -367,7 +367,7 @@ func rollbackRestore(changed []restoreFile, backup string) error {
 			err = os.Remove(file.dst)
 		}
 		if err == nil {
-			err = syncRestoreDir(filepath.Dir(file.dst))
+			err = syncDirectory(filepath.Dir(file.dst))
 		}
 		if err != nil {
 			// A failed database rollback must never attach its old WAL to the new DB.

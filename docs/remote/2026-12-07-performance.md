@@ -1,6 +1,6 @@
 # R16 · Mac 与 Ubuntu 上的 VS Code Remote-SSH 性能对照
 
-2026-12-07，Mac mini M4 上的 AIH Workspace Connector 和 VS Code Remote-SSH 访问同一台 Ubuntu Desktop 的 ext4 权威目录。4 KiB 单读的中位耗时分别为 25.2 ms 和 14.5 ms，4 路并发创建分别为 45.1 ms 和 157.2 ms。大文件读取的结果也随大小变化。G06 获得这条链路上的文件操作实测，R16 全范围仍待验收。
+2026-12-07，Mac mini M4 分别通过 AIH Workspace Connector 和 VS Code Remote-SSH 访问同一台 Ubuntu Desktop 的 ext4 权威目录。优化普通位置读后，六轮 6 MiB 读取的 AIH 传入字节减少 24.99%，有效吞吐提高 24.55%。十份小源文件的编辑另存中位耗时从 89.6 ms 增至 106.3 ms。G06 获得这条链路上的文件操作实测，R16 全范围仍待验收。
 
 ## 配对结果
 
@@ -28,14 +28,41 @@
 
 ## 大文件读经过的路径
 
-AIH 的 `workspace.remotefs.read` 单次最多返回 1 MiB，读取 6 MiB 需要六次连续位置读。数据经过 Workspace RPC 的 JSON/base64 响应并解码后交给调用方。VS Code 扩展调用一次 `workspace.fs.readFile` 取得整份内容。附加的一轮以 macOS `nettop` 读取各自独立 SSH TCP 连接的计数器，选取 `utun4` 上的已建立流。
+基线版 AIH 的 `workspace.remotefs.read` 单次最多返回 1 MiB，读取 6 MiB 需要六次连续位置读。数据经过 Connector 到 Hub 的 JSON/base64 响应，由本机管理 API 返回调用方。VS Code 扩展调用一次 `workspace.fs.readFile` 取得整份内容。附加的一轮以 macOS `nettop` 读取各自独立 SSH TCP 连接的计数器，选取 `utun4` 上的已建立流。
 
 | 同一 6 MiB 文件 | 调用耗时 | SSH 流传入字节增量 | SSH 流传出字节增量 |
 |---|---:|---:|---:|
 | AIH | 19.77 s | 8,400,608 | 3,728 |
 | VS Code | 14.98 s | 6,308,020 | 2,948 |
 
-这组计数包含 SSH 和相应服务的控制流量。下一轮可用相同文件比较 AIH 连续位置读与已协商的二进制挂载读，量化分块、编码和网络波动分别带来的开销。原始记录还包括每次调用期间 Mac UI 扩展宿主的用户态 / 内核态 CPU 用时与常驻内存样本。两端整机 CPU、磁盘 IOPS 和各服务内存尚需单独采集。
+这组计数包含 SSH 和相应服务的控制流量。原始记录还包括每次调用期间 Mac UI 扩展宿主的用户态 / 内核态 CPU 用时与常驻内存样本。两端整机 CPU、磁盘 IOPS 和各服务内存尚需单独采集。
+
+## 普通位置读的二进制传输复验
+
+基线把文件字节编码为 base64 后跨 SSH 传输。新版 Connector 在握手时提出对普通 `workspace.remotefs.read` 使用已有的 RFS1 帧格式，Hub 核对当前会话已获准的操作后确认。每个响应包含待处理请求的 ID、文件元数据、EOF 与最多 1 MiB 的原始字节。旧 Hub 或旧 Connector 自动沿用原有 JSON。Mac 上的管理 API 在所有组合中都返回相同的 JSON 字段。原生挂载句柄读取另有能力协商和租约。
+
+三方复验在同一台 Mac 上使用同一个 VS Code 1.148.0 桌面 UI 扩展进程。原版与新版 AIH 都经本机管理 API 发出六次连续位置读。官方 Remote-SSH 0.129.2026100915 经 `vscode.workspace.fs.readFile` 一次读取整份文件。每侧使用一条独立的 OpenSSH TCP 连接访问同一台 Ubuntu、相同的 ext4 路径和文件，均经 `utun4`，关闭压缩。每次计时前预读，并以 `mincore` 核实同一份 6 MiB 文件的 1,536 页全部驻留。三者的六种先后顺序各运行一次，在校验字节数和 SHA-256 后计入结果。独立的长稳观察继续在其他专属连接上运行。
+
+| 实际操作或计数 | 基线 AIH | 优化后 AIH | VS Code Remote-SSH |
+|---|---:|---:|---:|
+| 完整 6 MiB 读取，P50 / P95 秒 | 18.691 / 20.566 | 14.050 / 19.057 | 44.706 / 73.092 |
+| 验证后总吞吐，MiB/s | 0.326 | 0.405 | 0.124 |
+| 返回 36 MiB 有效数据的 SSH 总传入字节 | 50,400,064 | 37,807,192 | 37,850,372 |
+| 同批 SSH 总传出字节 | 21,700 | 18,388 | 14,140 |
+| 每次读取期间 UI 扩展宿主 CPU 用时中位数，ms | 185.8 | 157.3 | 451.4 |
+| 修改源码并另存，P50 / P95 毫秒 | 89.6 / 565.6 | 106.3 / 388.2 | 252.8 / 2,142.2 |
+
+大文件每侧六轮，共验证 37,748,736 字节。新版的单次 SSH 传入量为 6,300,388–6,302,980 字节，原版为 8,399,848–8,400,136 字节。新版在本轮 6 MiB 读上超过同轮 VS Code，旧版四轮对照中则是 VS Code 吞吐更高。网络耗时在两个时间段都有波动。表内 CPU 是同一 Mac 扩展宿主的进程用时。
+
+源码工作流从相同的十份 `core/network` 源文件读取、追加相同一行、另存到同一父目录。每侧每个文件一次。Ubuntu 从 30 个独立 inode 直接读回 43,545 字节，逐文件与预期内容相符。新版的小文件中位耗时较原版增加 16.7 ms，P95 则降低。P50 取样本中位数，P95、P99 按最近秩法计算。两个工作负载内 P95、P99 都落在各组最大样本上。
+
+在实际旧注册上读取相同的 1,048,576 字节，旧 Hub / 旧 Connector、旧 Hub / 新 Connector、新 Hub / 旧 Connector 的 SSH 传入字节依次为 1,399,908、1,399,908、1,399,944。新 Hub / 新 Connector 为 1,049,968，显式要求 JSON 时为 1,400,808。四组均读回正确的内容、元数据和空文件 EOF。缺文件均返回 HTTP 404 和 `path_not_found`，超过 1 MiB 均返回 HTTP 400 和 `invalid_payload`，错误文案逐一相同。新版同时读取八个不同偏移，八个响应的内容与各自的请求吻合。首次混合版本预演中一次范围请求未成功，原始错误正文未留存，随后观测到同一注册使用新会话。这里列出的是完整重跑四组的原始结果。
+
+在一项独立的 1 MiB 读取中，监测到 SSH 已传入 58,664 字节时切断新版 Connector 的专属转发。在途调用返回 HTTP 409 / `workspace_offline`。恢复转发后，Connector 以原 Workspace ID 和 Connector ID、新的 Session ID 上线。重新发起的完整读取通过 1 MiB SHA-256 校验，SSH 连接传入 1,049,968 字节。
+
+这一轮的固定基线为 `4be6933ff`，叠加 `718368383` 的五个 Go 源文件后得到 Git 源码树 `0162647b685e1a1c78828c6fee0cba8c09920d5f`。两版 Mac Hub 与 Ubuntu Connector 各自使用相同的 Go 1.27.4 构建参数。受影响的协议、Connector、Hub 与 HTTP 包执行了 `go test` 和 `go vet`，均退出 0。HTTP 包的处理路径由上述真实连接覆盖。
+
+本机证据在 `.test-artifacts/r01-r18-resume-perf/binary-range/`。原始采样为 `samples.jsonl`，可用 `python3 .test-artifacts/r01-r18-resume-perf/binary-range/summarize.py` 重新校验配对顺序、摘要、有效字节及分位数。构建哈希、版本组合、落盘校验、断线与 Go 检查分别见 `build.json`、`compatibility.json`、`authority-audit.json`、`in-flight-reconnect.json`、`go-checks.json`。6 MiB 权威文件的 SHA-256 为 `489e9495110905ff85dc1f0417f3f526e06b7190d4612262167efb8b1fb1ada6`。
 
 ## 基准工具修正与复验
 
@@ -51,4 +78,4 @@ AIH 的 `workspace.remotefs.read` 单次最多返回 1 MiB，读取 6 MiB 需要
 3. 本机证据目录的 `paired-driver.cjs`、`project-driver.cjs`、`authority-cache.py` 与 `extension-manifest.json` 保留了实际操作、顺序与缓存检查。实际会话使用的临时路径在复跑脚本中通过 `R16_LOCAL_RUN_DIR`、`R16_REMOTE_RUN_DIR`、`R16_AUTHORITY_ROOT` 和 `R16_EVIDENCE_DIR` 指定。配对原始数据为 `paired.samples.jsonl` 的 `v2` 轮，两次源文件轮为 `project-cache*.samples.jsonl`，统计为 `paired-summary.json`。首次采样 `v1` 因桌面运行时不支持所用随机数据生成算法，在写入前中止，其记录保留。完成轮改为向两侧发送同一块 `randomBytes`。
 4. 命令行计量可用 `aih bench fs --dir <临时卷> --size-mb 8 --writers 4 --files 10 --rounds 5 --json` 复验。磁盘充足和 ENOSPC 的原始命令结果位于 `baseline-full.json`、`fixed-full.json`、`fixed-healthy.json`、`quota-runs.json`，多写者负载结果为 `before-budget.json` 与 `budget-*.json`。
 
-本轮覆盖受控目录中的 Workspace 文件操作。AWS Linux FUSE 挂载的 VS Code 配对、编辑器完整项目操作、PTY 首字节、重连、QUIC、QoS 和独立路径故障切换仍待实机对照。12 月 6 日的 FUSE 与 SSH ControlMaster 记录可作为该链路的历史基线。[原 FUSE 实测第 9.1 节](./2026-12-05-mac-aws-native-workspace-e2e.md)
+本轮覆盖同一受控目录中的 Workspace 文件操作，以及一次 AIH 在途读取中断后的恢复。AWS Linux FUSE 挂载的 VS Code 配对、编辑器完整项目操作、PTY 首字节、双方重连的延迟分位数、QUIC、QoS 和独立路径故障切换仍待实机对照。12 月 6 日的 FUSE 与 SSH ControlMaster 记录可作为该链路的历史基线。[原 FUSE 实测第 9.1 节](./2026-12-05-mac-aws-native-workspace-e2e.md)

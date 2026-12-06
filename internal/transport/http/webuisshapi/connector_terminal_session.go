@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,21 @@ func connectorTerminalDigest(workspace, connector, agent, account, model string)
 	return sha256.Sum256(identity)
 }
 
+func connectorCapabilityDigest(capabilities remoteconnector.Capabilities) string {
+	normalized := remoteconnector.NormalizeCapabilities(capabilities)
+	normalized.Names = nil
+	data, _ := json.Marshal(normalized)
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+
+func (handler *ConnectorAgentTerminalHandler) connectorGrantValid(ctx context.Context, session remotesessions.Session, capabilities string) (bool, error) {
+	if session.Status != remotesessions.StatusRunning || session.ToolExpiresAt <= time.Now().UnixMilli() || session.CapabilityDigest != capabilities {
+		return false, nil
+	}
+	return handler.grants.SessionToolTokenActive(ctx, session.WorkspaceID, session.ID)
+}
+
 func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.ResponseWriter, r *http.Request, workspace workspaceconnector.Workspace, plan chatruntime.NativeLaunchPlan, model string, fresh bool, cols, rows int) {
 	agent := plan.Target.Provider
 	account := plan.Target.AccountRef
@@ -30,7 +46,7 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 		account = chatruntime.GatewayRuntimeScope
 	}
 	digest := connectorTerminalDigest(workspace.ID, workspace.ConnectorID, agent, account, model)
-	prefix := "connector-ai:" + hex.EncodeToString(digest[:16]) + ":"
+	prefix := remotesessions.ConnectorTerminalKeyPrefix + hex.EncodeToString(digest[:16]) + ":"
 	lock := &handler.launchLocks[int(digest[0])%len(handler.launchLocks)]
 	lock.Lock()
 	defer lock.Unlock()
@@ -47,11 +63,7 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 	} else if !online {
 		state = "workspace_offline"
 	}
-	normalized := remoteconnector.NormalizeCapabilities(capabilities)
-	normalized.Names = nil
-	data, _ := json.Marshal(normalized)
-	capHash := sha256.Sum256(data)
-	capDigest := hex.EncodeToString(capHash[:])
+	capDigest := connectorCapabilityDigest(capabilities)
 	sessions, err := handler.sessions.List(ctx)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "connector_sessions_unavailable", "无法读取已有工作区终端。")
@@ -63,12 +75,12 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 		if session.Status == remotesessions.StatusStopped || (!defaultSession && session.SessionKey != prefix+"fresh:"+session.ID) {
 			continue
 		}
-		active, err := handler.grants.SessionToolTokenActive(ctx, workspace.ID, session.ID)
+		active, err := handler.connectorGrantValid(ctx, session, capDigest)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "connector_grant_unavailable", "无法核对工作区工具授权。")
 			return
 		}
-		if state != "" || session.Status != remotesessions.StatusRunning || !active || session.ToolExpiresAt <= time.Now().UnixMilli() || session.CapabilityDigest != capDigest {
+		if state != "" || !active {
 			if err := handler.retireConnectorSession(ctx, session); err != nil {
 				writeError(w, http.StatusServiceUnavailable, "connector_terminal_retire_failed", "无法结束已失效的工作区终端。")
 				return
@@ -84,26 +96,13 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 		return
 	}
 	if session := reusable; session.ID != "" {
-		result, failure := handler.launcher.LaunchTerminal(ctx, TerminalLaunchRequest{
-			SessionKey: session.SessionKey, AttachOnly: true, CompleteEnv: true, Env: plan.Env, Cols: cols, Rows: rows,
-		})
-		if failure == nil {
-			if session.TermID != result.TermID {
-				session.TermID = result.TermID
-				if _, err := handler.sessions.Record(ctx, session); err != nil {
-					writeError(w, http.StatusServiceUnavailable, "connector_sessions_unavailable", "无法更新已重连的工作区终端。")
-					return
-				}
-			}
-			writeConnectorTerminal(w, workspace, session, result, true)
-			return
-		}
-		if failure.Code != "terminal_not_found" {
+		result, err := handler.attachRecordedConnector(ctx, session, "", cols, rows)
+		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "connector_terminal_attach_failed", "无法恢复原工作区终端。")
 			return
 		}
-		if err := handler.retireConnectorSession(ctx, session); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "connector_terminal_retire_failed", "无法结束先前的工作区终端。")
+		if result.TermID != "" {
+			writeConnectorTerminal(w, workspace, session, result, true)
 			return
 		}
 	}
@@ -116,6 +115,29 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 	}
 	session.SessionKey = prefix + session.ID
 	handler.startConnectorTerminal(w, ctx, workspace, session, plan, capabilities, cols, rows)
+}
+
+// Called with the launch lock held. A missing provider is a completed session.
+func (handler *ConnectorAgentTerminalHandler) attachRecordedConnector(ctx context.Context, session remotesessions.Session, muxID string, cols, rows int) (TerminalLaunchResult, error) {
+	result, failure := handler.launcher.LaunchTerminal(ctx, TerminalLaunchRequest{
+		SessionKey: session.SessionKey, MuxID: muxID, File: session.Agent, AttachOnly: true, CompleteEnv: true, Cols: cols, Rows: rows,
+	})
+	if failure != nil {
+		if failure.Code == "terminal_not_found" {
+			return TerminalLaunchResult{}, handler.retireConnectorSession(ctx, session)
+		}
+		return TerminalLaunchResult{}, errors.New("connector terminal attachment unavailable")
+	}
+	if result.SessionKey != session.SessionKey || result.TermID == "" {
+		return TerminalLaunchResult{}, errors.New("connector terminal identity mismatch")
+	}
+	if result.TermID != session.TermID {
+		session.TermID = result.TermID
+		if _, err := handler.sessions.Record(ctx, session); err != nil {
+			return TerminalLaunchResult{}, err
+		}
+	}
+	return result, nil
 }
 
 func (handler *ConnectorAgentTerminalHandler) startConnectorTerminal(w http.ResponseWriter, ctx context.Context, workspace workspaceconnector.Workspace, session remotesessions.Session, plan chatruntime.NativeLaunchPlan, capabilities remoteconnector.Capabilities, cols, rows int) {

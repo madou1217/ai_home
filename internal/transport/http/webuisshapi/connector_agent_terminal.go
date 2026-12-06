@@ -30,6 +30,7 @@ type ConnectorWorkspaceReader interface {
 // RemoteSessionRecorder is the canonical remote execution ledger.
 type RemoteSessionRecorder interface {
 	List(context.Context) ([]remotesessions.Session, error)
+	Find(context.Context, string) (remotesessions.Session, bool, error)
 	Close(context.Context, string) (remotesessions.Session, error)
 	Record(context.Context, remotesessions.Session) (remotesessions.Session, error)
 }

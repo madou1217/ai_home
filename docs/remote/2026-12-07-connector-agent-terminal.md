@@ -50,3 +50,21 @@
 Connector 的 `read_file` 以行号展示文本，旧版会移除分行产生的最后一个空项。除版本哈希外，带 LF 与不带 LF 的同文返回相同的行内容。改动保留原 MCP 第一个文本块，当所展示范围到达文件末行、传输未截断且收到的字节数匹配文件大小时，追加 `final_newline` 文本块以标明 `LF`、`CRLF`、`CR` 或 `none`。`write_file` 原样写入调用者传入的字符串。通过真实 MCP stdio 与权威盘验证了四种结尾、空文件、末尾空行、到达和未达 EOF 的区间、二进制文件、超长错误以及显式 CRLF 写入。见 `eof-stdio-authority.json`。
 
 验收后 6 条终端记录均已停止，工具授权与上下文为零。3 个旧页签的会话键还对应停留在隔离用户 HOME 的本地 bash。已逐一核对并关闭这 3 个自有进程，最终专属 tmux 和测试监听均为零。该现象单独进入终端恢复流程复核。见 `cleanup.json`。
+
+## 受管终端关闭与恢复
+
+WebTerminal 保存的 Connector 页签带有 `connector-ai:` 前缀。原版在恢复页签时可能用此键重新打开默认 shell，「重启当前终端」也会关闭会话再启动 shell。本轮将这两处改为接回原会话。Server 为该命名空间保留内部受信启动路径，浏览器重新接入时核对执行记录、Connector 登记、在线能力、工具授权及有效期。对跨 Server 重启仍存在的 tmux，还会检查原始 pane 启动命令中是否有本会话的 MCP 上下文。显式关闭 Connector 页签时一并回收这次执行的工具授权和上下文。
+
+在独立的本机 Server、Connector 目录及浏览器用户配置中，从 `/ui/ssh-hosts` 正式界面启动原生 Codex 和 Claude。本轮只操作页面和进程，未向模型发送任务。首轮 Chrome 的请求、执行台账与 tmux 状态保存于 `.test-artifacts/r01-r18-resume-connector/lifecycle-reopen/`。最终构建把 WebTerminal 的输出订阅放在接入原进程的同一临界区，用 WebKit 的两个独立页面复验，原始请求和截图在该目录的 `final/`。
+
+| 用户操作 | 界面和权威状态 | 证据 |
+| --- | --- | --- |
+| 关闭 Chrome 页面，再打开「恢复 Web Terminal」 | 接入返回 200，沿用原终端 ID。Codex pane PID 14843、单条执行记录、单份工作区授权均保持一致 | `visit-active.json`、`physical-while-browser-closed.json` |
+| 页面关闭期间重启隔离 Server，再接回原页签 | 接入返回 200。Web PTY 客户端从 `644989f67cb0888c8a2280ae` 变为 `3e77182bcc87f4a2c4c13de9`，台账更新到新 ID。Codex pane PID 仍为 14843 | `visit-server-restart.json`、`physical-after-server-restore.json` |
+| 在工作区列表点「停止」，随后关闭页面、重访并点「重新连接当前会话」 | 停止返回 200，原页及重访均显示「已结束」。重访与手动重连各收到一次 `terminal_not_found` 404，浏览器没有发起 shell open。独立读取为 stopped，授权、上下文、tmux 均为零 | `stop.json`、`visit-ended.json`、`physical-ended-after-visit.json` |
+| 两个页面接入同一运行会话，同时在 A 页点「重新连接」、B 页点「停止」 | 浏览器实际请求重叠约 24 ms。A 页本次接入先返回 200，B 页停止返回 200。两页都观察到退出，随后分别接入一次并得到 404，最终均显示「已结束」。独立读取确认只余一条 stopped 记录 | `final/race-reconnect.json`、`final/race-stop.json`、`final/physical-after-dual-page-stop.json` |
+| 同工作区打开 Claude 和 Codex，分别关闭页签 | Claude 先关闭，只有其进程与授权消失。旁边的 Codex 保持已连接、单份授权和同一进程，随后关闭也完整回收 | `close-managed-claude.json`、`physical-sibling-retained.json`、`physical-sibling-closed.json` |
+| 页面关闭时用正式 CLI 撤销本次登记，再访问旧页签 | 撤销前有一个有效授权与原生进程。重访显示「已结束」，台账转为 stopped，进程、授权和上下文均已回收 | `revoke.json`、`visit-ended-revoked.json`、`physical-after-revocation.json` |
+| 在 WebTerminal 新建、重启、关闭普通 Shell | 普通 shell 的两次 open 均为 200。重启生成新终端 ID，两个关闭请求都成功 | `plain.json` |
+
+最终构建也完成了 Server 重启、双 Provider 独立关闭、登记撤销和普通 shell 重启。重启后物理 pane PID 31937 保持一致，重新接入更新了台账中的 Web PTY 客户端 ID。普通 shell 重启仍产生两个不同的终端 ID。首轮与最终轮分别有四条 Connector 执行记录，均已进入 stopped，专属工作区授权、上下文、Connector socket、普通 shell 和测试监听均已清零。服务端构建、Web 生产构建、TypeScript 检查及现有 WebTerminal、SSH 路由、远程会话包检查通过。见 `final/physical-after-server-restore.json`、`final/plain.json`、`final/cleanup.json`、`final/go-regression.log`、`final/host-regression.log` 和 `web-build.log`。

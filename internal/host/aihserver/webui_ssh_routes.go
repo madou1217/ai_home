@@ -33,6 +33,7 @@ func (adapter webuiTerminalLauncherAdapter) LaunchTerminal(
 ) (webuisshapi.TerminalLaunchResult, *webuisshapi.TerminalLaunchError) {
 	res, err := adapter.handler.LaunchSession(ctx, webuiterminalapi.LaunchRequest{
 		SessionKey:  req.SessionKey,
+		MuxID:       req.MuxID,
 		Cwd:         req.Cwd,
 		File:        req.File,
 		Args:        req.Args,

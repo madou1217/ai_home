@@ -106,6 +106,7 @@ type Handler struct {
 	authorizer     Authorizer
 	sessions       SessionService
 	nativeSessions persistent.SessionCollector
+	connectors     ConnectorTerminalLifecycle
 	durable        DurableStore
 	pickShell      ShellPicker
 	homeDir        string
@@ -352,6 +353,9 @@ func writeTerminalError(response http.ResponseWriter, status int, err *terminalE
 
 // statusForOpen / statusForAttach 复刻 Node 路由的状态码。
 func statusForOpen(err *terminalError) int {
+	if err.code == "terminal_not_found" {
+		return http.StatusNotFound
+	}
 	if err.code == "too_many_terminals" {
 		return http.StatusTooManyRequests
 	}

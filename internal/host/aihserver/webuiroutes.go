@@ -457,6 +457,9 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Connector Agent 入口失败: %w", err)
 	}
+	if dependencies.TerminalHandler != nil {
+		dependencies.TerminalHandler.SetConnectorTerminalLifecycle(connectorAgentTerminal)
+	}
 	remoteSessionUsage := dependencies.Store.QueryRemoteSessionUsage
 	remoteSessionUsageBatch := dependencies.Store.QueryRemoteSessionUsageBatch
 	remoteSessions, err := webuiremotesessionsapi.NewHandler(webuiremotesessionsapi.Dependencies{

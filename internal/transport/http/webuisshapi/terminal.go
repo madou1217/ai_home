@@ -32,6 +32,7 @@ const (
 // TerminalLaunchRequest 是 Go 终端服务打开/复用会话的请求。
 type TerminalLaunchRequest struct {
 	SessionKey  string
+	MuxID       string
 	Cwd         string
 	File        string
 	Args        []string

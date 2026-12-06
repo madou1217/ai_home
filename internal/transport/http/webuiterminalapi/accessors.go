@@ -33,7 +33,9 @@ func (handler *Handler) CloseManagedSession(id, key string) error {
 	if snapshot != nil && snapshot.Key != key {
 		return terminalsession.ErrSessionNotFound
 	}
-	if snapshot == nil {
+	if current, err := handler.sessions.Attach(key); err == nil {
+		snapshot = &current
+	} else if snapshot == nil {
 		snapshot = handler.findSnapshotByKey(key)
 	}
 	if snapshot == nil {

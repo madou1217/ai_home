@@ -187,6 +187,10 @@ func (handler *Handler) writeOpenResult(
 // openSession 复刻 Node openTerminalSession 的完整语义：
 // 同 key 存活会话复用 → 探测/创建 tmux 外层 → 启动 PTY → 绑定 mux。
 func (handler *Handler) openSession(ctx context.Context, input openInput) (*openResult, *terminalError) {
+	connector := isConnectorTerminalKey(strings.TrimSpace(input.sessionKey))
+	if connector && !input.completeEnv {
+		return nil, errTerminalNotFound
+	}
 	handler.sessions.Reap()
 	handler.forgetStaleMeta(handler.sessions.List())
 	key := normalizeSessionKey(input.sessionKey)
@@ -194,6 +198,11 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	// 1) 同 key 存活会话直接复用（Node 在探测 tmux 之前就返回）。
 	if key != "" {
 		if existing, err := handler.sessions.Attach(key); err == nil {
+			if connector && existing.Durable {
+				if failure := handler.checkDurableConnector(key); failure != nil {
+					return nil, failure
+				}
+			}
 			shell := handler.shellForSnapshot(existing)
 			handler.bind(existing.ID, input.muxID, shell)
 			return &openResult{
@@ -260,6 +269,11 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 			createdDurable = created.Durable
 			durableFlag = created.Durable
 		} else {
+			if connector {
+				if failure := handler.checkDurableConnector(key); failure != nil {
+					return nil, failure
+				}
+			}
 			durableFlag = true
 		}
 		if durableFlag {
@@ -317,6 +331,14 @@ func (handler *Handler) handleAttach(response http.ResponseWriter, request *http
 		handler.attachNative(response, request, key, body.MuxID)
 		return
 	}
+	previous := handler.findSnapshot(key)
+	if previous != nil && isConnectorTerminalKey(previous.Key) {
+		key = previous.Key
+	}
+	if isConnectorTerminalKey(key) {
+		handler.attachConnector(response, request, key, body.MuxID)
+		return
+	}
 	if existing, err := handler.sessions.Attach(key); err == nil {
 		shell := handler.shellForSnapshot(existing)
 		handler.bind(existing.ID, body.MuxID, shell)
@@ -334,7 +356,6 @@ func (handler *Handler) handleAttach(response http.ResponseWriter, request *http
 		shell:      handler.pickShell(),
 		attachOnly: true,
 	}
-	previous := handler.findSnapshot(key)
 	if previous == nil {
 		previous = handler.findSnapshotByKey(key)
 	}
@@ -435,6 +456,17 @@ func (handler *Handler) handleClose(response http.ResponseWriter, request *http.
 	}
 	if target != nil && key != "" && targetKey != key {
 		writeJSON(response, http.StatusConflict, errorView{OK: false, Error: "terminal_identity_mismatch"})
+		return
+	}
+	if isConnectorTerminalKey(key) || isConnectorTerminalKey(targetKey) {
+		if key == "" {
+			key = targetKey
+		}
+		if handler.connectors == nil || handler.connectors.CloseConnectorTerminal(request.Context(), key) != nil {
+			writeError(response, http.StatusServiceUnavailable, "connector_terminal_unavailable", "无法结束工作区终端。")
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	if target == nil && key != "" && !strings.HasPrefix(key, nativeSessionPrefix) {

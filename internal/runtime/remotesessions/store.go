@@ -27,6 +27,8 @@ const (
 	StatusExited  = "exited"
 	StatusStopped = "stopped"
 	StatusUnknown = "unknown"
+
+	ConnectorTerminalKeyPrefix = "connector-ai:"
 )
 
 // Session is one connector agent launch. It never contains tokens or paths.

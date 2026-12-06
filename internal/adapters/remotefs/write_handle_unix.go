@@ -298,7 +298,7 @@ func (m *Mutator) advanceMetadataPeers(ctx context.Context, path, parentIdentity
 		scope = "local"
 	}
 	for _, peer := range m.writers {
-		if peer.failed || peer.scope != scope || peer.path != path || peer.parentIdentity != parentIdentity || peer.expected != previous {
+		if peer == nil || peer.failed || peer.scope != scope || peer.path != path || peer.parentIdentity != parentIdentity || peer.expected != previous {
 			continue
 		}
 		peer.expected = next

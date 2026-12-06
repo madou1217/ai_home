@@ -171,8 +171,12 @@ func (m *Mutator) Execute(ctx context.Context, r p.MutationRequest) (p.MutationR
 		v := r.DestinationExpected.Version()
 		r.DestinationExpected = &v
 	}
-	out, err := m.runMutation(ctx, r, wire, evidence(r), func() p.MutationResult { return m.apply(ctx, r) })
-	if err == nil && out.State == string(journal.Committed) && out.Metadata != nil && r.Expected != nil &&
+	applied := false
+	out, err := m.runMutation(ctx, r, wire, evidence(r), func() p.MutationResult {
+		applied = true
+		return m.apply(ctx, r)
+	})
+	if applied && err == nil && out.State == string(journal.Committed) && out.Metadata != nil && r.Expected != nil &&
 		(r.Operation == p.MutationChmod || r.Operation == p.MutationTimes || r.Operation == p.MutationPrivateACL) {
 		m.advanceMetadataPeers(ctx, r.Path, r.ParentIdentity, r.Expected.Version(), out.Metadata.Version())
 	}

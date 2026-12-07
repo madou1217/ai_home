@@ -205,6 +205,17 @@ func (tunnel *ReverseTunnel) BoundRemotePort() int {
 	return tunnel.remotePort
 }
 
+// BoundRemoteAddress reports the loopback family and port confirmed by sshd.
+func (tunnel *ReverseTunnel) BoundRemoteAddress() string {
+	return tunnel.listener.Addr().String()
+}
+
+// DialStreamLocal opens an OpenSSH direct-streamlocal channel on this exact
+// authenticated connection. The caller supplies the workspace's private socket.
+func (tunnel *ReverseTunnel) DialStreamLocal(ctx context.Context, socket string) (net.Conn, error) {
+	return tunnel.client.DialTCP(ctx, "unix", socket)
+}
+
 // Probe 只检查这条 SSH 连接是否仍可响应，绝不重新绑定或占用其它监听。
 // 不支持 keepalive 的服务端可以回复 false；收到回复本身就证明连接存活。
 func (tunnel *ReverseTunnel) Probe(ctx context.Context) error {

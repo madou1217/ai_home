@@ -103,7 +103,7 @@ Pi 1.4.0 的 RPC 会话 `699d8559-bfc9-4af8-a578-a3a5d1897381` 与 DSH 0.2.1-rc.
 | Pi、DSH Web | 本轮见上表。11-29 曾有原生协作回复及 ACK | 同一批次的双模型互投、跨设备断网恢复和重复投递。Pi 自动压缩后的池路由仍失败 |
 | DSH TUI | 0.20.2 原生文件读写、显式绑定后手动压缩，以及 `retainTokens=0` 且末条仅为公开正文时的自动压缩与新进程续聊已通过。11-29 的 #25 报告另有两个 Reply + ACK | 默认配置的连续回合、显式绑定下保留推理的自动摘要及本轮工具裁剪后的续聊仍返回 400。其他账号与模型仍待实测 |
 | Claude Code、Codex | 12-06 Suite 5 的 Claude CLI 输出文件中的标记，Codex CLI 记录 `cat probe.txt` 并输出正确标记 | Codex 原生 App Server 指定账号的完整远程回合，以及两入口的故障和压缩恢复 |
-| OpenCode 2.4.2 | 12-06 Suite 5C 的 `big-pickle` 实际读取文件并输出正确标记 | 指定 BYOK 账号与模型的远程写入、恢复、真实 ACK |
+| OpenCode 2.4.2 | 12-06 Suite 5C 的 `big-pickle` 实际读取文件并输出正确标记；12-07 Mac 固定 Claude #25（`deepseek-v4.1-flash`）完成三进程权限拒绝预检、单次 `read` 审批、跨进程恢复读新文件并复述旧码，以及 `shell pwd` 的单次批准与拒绝（9/9 上游 HTTP 200），见[OpenCode 实机回执](./2026-12-07-opencode-native-resume.md) | 远端 Linux/FUSE 工作区内的写入、自动压缩与跨设备协作 ACK |
 | Antigravity | 12-03 AWS AGY 以 `gemini-4-hydrogen` 读取并编辑 Mac 权威文件，Mac 命令返回 `Darwin`，原生 `end_turn`。12-06 Suite 5 另记录 AWS CLI 版本 1.5.20 | 当前构建的跨设备重跑及断线恢复 |
 | CodeBuddy / CN | 上表两个官方入口分别使用 `AIH_CHAT_CONTINUITY=deepseek-unsigned` 和各自独立的 scope。压缩后的模型请求均仅含 system、user、user 三条消息。11-29 #25 报告还各有 2 个 Reply + ACK | 自动压缩、远程工作区和当前版本跨设备消息恢复 |
 | Gemini CLI、Kimi CLI | 11-29 #25 报告各有 2 个 Reply + ACK。Gemini 终态未独立确认，Kimi 有退出 0 与恢复提示 | 本轮实际版本、推理、文件与历史恢复。旧路由对实际服务账号未逐回合独立核验 |

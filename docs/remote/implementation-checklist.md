@@ -96,7 +96,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | F01 | R07 | Provider-neutral workspace/harness | 局部 | 已有 AGY、Pi、Codex、Claude、DSH、OpenCode 原生 adapter；逐原生工具实测 |
 | F02 | R03/R07 | AWS AGY→Mac 原生开发 | 局部 | gemini-4-hydrogen 真实读写/执行/正常退休，约0.3s metadata；长跑及对照未验 |
 | F03 | R07 | Codex native App Server | 局部 | 0.174.0 已用 AWS 登记的账号完成真实模型推理、读取 Mac 文件、写入与按摘要改写；审批一次后在 Mac 工作区执行 pwd。同一旧版 checkpoint 已在候选新进程接回，第二轮复述首轮随机串并读出退出后才写入 Mac 的新文件，最终两轮原生历史摘要一致。断电中止待验。[AWS 与 Mac 原生验收](./2026-12-07-codex-native-fuse.md) |
-| F04 | R07 | Pi/DSH/Claude/OpenCode 原生远程工作区 | 局部 | 适配/部分持久会话证据；统一真实跨机 agent 读写/exec/recovery |
+| F04 | R07 | Pi/DSH/Claude/OpenCode 原生远程工作区 | 局部 | 已有适配及部分持久会话回执。Mac 上的 Gemini CLI 0.72.0 已从新进程恢复原生会话并读取新文件，5 次业务请求均由指定账号承接。另一次附属请求回落到其他账号。各 Harness 跨机读写、执行和恢复仍待逐项验收。[Gemini 实机回执](./2026-12-07-gemini-native-resume.md) |
 | F05 | R07 | 跨 Agent mailbox/ACK/幂等/持久/Canonical | 局部 | 12-06 扩展至 13 Harness + Windows 路径，实机验证 5 Harness 入房、MCP 重复 `request_id` 幂等（消息唯一）与操作员 ACK（`avgAckLatencyMs: 146`）；全 Harness 跨设备实测互调待续。 **12-07 复核。** Pi 与 DSH 的两个原生模型各发起一轮，六组重复原生工具调用后仍只有四条消息，四条均已 ACK，两个进程正常退出。跨设备、其他 Harness 待验。[原生会话验收](./2026-12-07-harness-matrix.md) |
 | F06 | R07 | 真实 BYOK 多 Agent 推理 | 局部 | 12-06 实测 Gateway（`gemini-2.5-flash`、`deepseek-flash`）、`claude -p`、`codex exec`、`opencode run`、`aih harness pi` 真实模型推理与工具读取 PASS；上游个别账号 403 限流如实记录 |
 | F07 | R07/R17 | Thinking-on/无签名/Gateway 重启 | 局部 | 12-06 实装 Thinking 压缩后历史恢复（`dfadd2c81`），实测 Turn 1 PASS 且 Turn 2 对无绑定会话正确 fail-closed（`thinking_continuity_unavailable`）；完整跨 Gateway 重启无签名长推理待续。 **12-07 复核。** 绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后凭原推理与工具结果继续，前后均为 HTTP 200。[原生会话验收](./2026-12-07-harness-matrix.md) |

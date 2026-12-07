@@ -32,6 +32,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
 	"github.com/madou1217/ai_home/internal/runtime/agysession"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
@@ -72,6 +73,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiarchivedsessionsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatpasteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclaudepreflightapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicodexhistoryscopeapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicollaborationapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplanebootstrapapi"
@@ -533,6 +535,14 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建账号 MCP 设置接口失败: %w", err)
+	}
+	codexHistoryScopeStore, err := codexhistoryscope.NewStore(dependencies.AIHomeDir)
+	if err != nil {
+		return nil, fmt.Errorf("创建 Codex 会话范围存储失败: %w", err)
+	}
+	codexHistoryScope, err := webuicodexhistoryscopeapi.NewHandler(authorizer, codexHistoryScopeStore)
+	if err != nil {
+		return nil, fmt.Errorf("创建 Codex 会话范围接口失败: %w", err)
 	}
 
 	toolkitTargets, err := webuitoolkittargetsapi.NewHandler(webuitoolkittargetsapi.Dependencies{Authorizer: authorizer, Store: sshSource})
@@ -1280,6 +1290,16 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			Pattern: "POST " + webuiaccountmcppolicyapi.Path + "/{provider}/{accountRef}" + webuiaccountmcppolicyapi.RouteSuffix,
 			Handler: accountMCPPolicy,
 		},
+		webuiRoute{
+			Pattern: "GET " + webuicodexhistoryscopeapi.AccountPath + "/{provider}/{accountRef}" + webuicodexhistoryscopeapi.AccountRouteSuffix,
+			Handler: http.HandlerFunc(codexHistoryScope.ServeAccount),
+		},
+		webuiRoute{
+			Pattern: "POST " + webuicodexhistoryscopeapi.AccountPath + "/{provider}/{accountRef}" + webuicodexhistoryscopeapi.AccountRouteSuffix,
+			Handler: http.HandlerFunc(codexHistoryScope.ServeAccount),
+		},
+		webuiRoute{Pattern: "GET " + webuicodexhistoryscopeapi.GlobalPath, Handler: http.HandlerFunc(codexHistoryScope.ServeGlobal)},
+		webuiRoute{Pattern: "POST " + webuicodexhistoryscopeapi.GlobalPath, Handler: http.HandlerFunc(codexHistoryScope.ServeGlobal)},
 	)
 	if restoreScheduling != nil {
 		routes = append(routes, webuiRoute{

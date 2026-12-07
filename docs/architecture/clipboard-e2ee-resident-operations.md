@@ -29,7 +29,9 @@ leaf续期不改变identity、不需要主动重启relay；验证新指纹、有
 
 ## 宿主上线门禁
 
-目前只提供显式前台角色；尚未安装生产systemd/launchd/Windows service，不声称系统重启恢复或宿主服务停止已通过。生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。完整三平台前台CLI及交互本地业务、逻辑容量查询与清理已验；headless在线接口、历史安全轮换、备份回退防护、全链路审查及生产迁移仍为未完成门禁。
+Linux 可用 `aih server autostart install --role clipboard -- resident-run <角色> <参数...>` 安装用户服务。独立 Ubuntu 虚机已验中继冷启动、异常重启、停止和无头接收。生产部署及 macOS、Windows 的登录前恢复需另验。[Ubuntu 驻留角色实测](../remote/2026-12-07-autostart.md#ubuntu-clipboard-中继和接收服务)
+
+生产supervisor必须单实例、固定安装identity与绝对制品路径、最小权限、明确日志保留及健康/告警渠道、正常停止等待join；阻塞或证书失败不允许无限自动重启。需实测各宿主的受限重试、正常停机、崩溃和重启恢复、文件权限及真正业务可达。禁止自动回退旧协议或破坏持久队列。完整三平台前台CLI及交互本地业务、逻辑容量查询与清理已验；生产环境中的 headless 在线操作、历史安全轮换、备份回退防护、全链路审查及生产迁移仍为未完成门禁。
 
 ## 持久常驻启动审批
 
@@ -44,7 +46,9 @@ aih network clipboard-e2ee resident-disarm <当前revision>
 
 role仅支持relay、relay-tailnet、sync-watch-path、sync-console-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
 
-宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。尚未安装或验收生产原生服务定义，也未实测整机重启。
+宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。Linux 的 Clipboard 用户服务采用 `Restart=on-abnormal`，重启间隔 5 秒，60 秒内限制 3 次启动。实体主机的生产开机恢复仍待验。
+
+从 `6d7013bbb` 起，无头控制台的凭据输出位置、自动采集和粘贴的选择、收件人集合、轮询间隔及容量上限纳入批准指纹。升级后，已有普通中继和无附加能力的角色可继续使用原批准。对原先使用这些可选能力的角色，先核对实际设置，再按当前 revision 批准。文件路径取命令最终使用的操作数，凭据内容不会进入指纹。
 
 ## 2026-12-03 原生产品验收边界
 

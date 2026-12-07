@@ -64,4 +64,26 @@ Windows 主任务最近一次在 12-06 15:58:22 UTC 运行，结果 0。任务�
 
 第三次观测作业以普通用户运行，只调用已启动 Hub 的管理 API 和任务目录的文件接口。它读出预先写入的 4,096 个随机字节，根据读到的内容生成另一份 4,096 字节缓冲区，提交写入后分别从磁盘和 Hub 回读。写入缓冲区、磁盘和 RPC 回读的 SHA-256 均为 `c3fef15fb87e6f6438dd074d92dbedf3209bef347fa28b5facafafbf05f43075`。登录后再次用 CLI 查到一个在线工作区，并用另一份文件重复读写。收尾通过正式入口卸载服务、撤销工作区，核对十份文件后清理其目录和临时观测作业。独立 Hub 的健康请求返回 200。
 
-所有时间按该次开机的 monotonic clock 计。原始回执位于本机 `.test-artifacts/r01-r18-j04-autostart/connector-*.json`。此轮覆盖 Linux 普通用户 Connector 和同机 Hub。实体主机断电、Mac 与 Windows 登录前恢复、Clipboard 角色仍待验收。
+所有时间按该次开机的 monotonic clock 计。原始回执位于本机 `.test-artifacts/r01-r18-j04-autostart/connector-*.json`。此轮覆盖 Linux 普通用户 Connector 和同机 Hub。
+
+## Ubuntu Clipboard 中继和接收服务
+
+同一专用虚机内，普通用户为中继、发送端和接收端分别新建 Fabric 身份和数据目录，通过产品完成配对、密钥交换和路径登记。各身份生成自己的 CSR，由同一独立 CA 签发证书。中继只监听两个环回端口。以下消息均为本次生成的 UTF-8 文本，接收端通过经认证的本地控制台解密并核对原始字节。系统剪贴板的自动采集和粘贴均关闭。
+
+| 业务动作 | 观测结果 |
+| --- | --- |
+| 未批准或已撤销的驻留服务 | 原版没有批准时在 10.782 秒内自动重启两次。候选版对没有批准的配置观测 11.586 秒，对已撤销配置观测 11.267 秒。两次的自动重启次数、主进程 PID 和持久批准的启动计数均为 0。首次另核对了监听数为 0。 |
+| 批准后启动、重启与停止 | 首次投递的 168 字节和重启后投递的 170 字节各提交一次，分别在接收端核对。早期候选虽已保存正常收尾，仍向 systemd 返回 143。修复后，`systemctl` 记录 `Result=success`、`ExecMainStatus=0`，批准记录回到 `armed`、`starts=0`。 |
+| 中继进程意外退出 | 向已核实的任务中继主进程发送 SIGKILL。systemd 在 5.024 秒后启动接替进程，一次新的 170 字节投递通过解密核对。另一次在 60 秒内请求第四次启动时，管理器按配置限制启动。 |
+| 新版后台权限与无头接收 | 两个不同的凭据输出路径获得不同指纹，同一路径通过 CLI 或环境变量指定的指纹相同。默认轮询和容量的指纹与显式等效配置相同，改用 8 KiB 上限后指纹改变。涉及系统剪贴板的配置仅执行离线批准。正式构建的接收服务将本地控制台凭据写入 0600 文件。单次发送 183 字节，收件列表匹配一条，密文 199 字节。正常停止后凭据文件已移除。 |
+
+两次强制关闭虚机前，发送端均已取得中继的接受回执，接收端尚未取件。冷启动时，独立观测作业以普通用户身份在 SSH 服务之前取件。每次均导入一条、重复数为零，完成时 SSH 为 inactive、logind 会话数为零。
+
+| 中继运行映像 | 两端口已就绪 | 接收端逐字节核对完成 | 首次 SSH 认证 | 明文字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 候选 `f50633b0…` | 3.599 秒 | 4.462 秒 | 5.031 秒 | 175 |
+| 干净提交 `3b4bcc9f0` | 3.387 秒 | 3.920 秒 | 4.438 秒 | 177 |
+
+第二次冷启动的 Linux ARM64 映像 SHA-256 为 `f64e8a7b5845c0b7d5323d50cfcbd490c1d8984bb021dfb8c209d9a992d7aa56`。发送和解密后的内容 SHA-256 均为 `3420d0ecd16044625c6112df345cb528f8d5a508076692a3c57142f54e87d1f6`。权限指纹修复的干净提交为 `6d7013bbb`，映像 SHA-256 为 `d8c4ee130e5217d83bfa1b10acf50b88aea2d6053867d4b3d7c961395a292b8f`。旧的普通中继批准可直接继续使用，183 字节业务在两端的 SHA-256 均为 `c33b7fa90e422022bda30fb2ee3ec7ca1cfaf255b8b02aff0bd424668dcd82bb`。
+
+观察结束后已撤销两份驻留批准，卸载任务用户服务、独立开机观测作业，核对占用并清理三个身份目录。物理主机断电、生产服务的实际切换，以及 macOS 和 Windows 的登录前恢复仍待验。回执位于本机 `.test-artifacts/r01-r18-j04-autostart/` 的 `clipboard-*.json`。两版启动和批准资料在 `clipboard-baseline.json`、`clipboard-candidate-refusal.json`、`clipboard-approved-transfer.json` 和 `clipboard-graceful-restart.json`。冷启动、退出和收尾见 `clipboard-release-cold-boot.json`、`clipboard-lifecycle.json`、`clipboard-managed-stop.json`、`clipboard-policy-release.json` 和 `clipboard-cleanup.json`。[Windows 普通用户对照](./2026-12-07-windows-autostart-user.md)

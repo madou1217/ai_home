@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"log/slog"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -161,8 +163,47 @@ func (c *Capture) Run(ctx context.Context) {
 		c.mu.Unlock()
 	}()
 
+	var session clipboardio.CaptureSession
+	var pending clipboardio.Snapshot
+	closeSession := func() {
+		if session != nil {
+			session.Close()
+			session = nil
+		}
+		pending = clipboardio.Snapshot{}
+	}
+	defer closeSession()
+	poll := func() {
+		if !c.canPoll() {
+			closeSession()
+			return
+		}
+		if provider, ok := c.io.(clipboardio.CaptureSessionProvider); ok {
+			if session == nil {
+				session = provider.NewCaptureSession()
+			}
+			item, changed, err := session.ReadChange(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("clipboard capture read failed", "error", err)
+				}
+				return
+			}
+			if changed {
+				pending = item
+			}
+		} else {
+			pending = c.readSnapshot(ctx)
+		}
+		if pending.Kind != "" {
+			err := c.ingestSnapshot(ctx, pending)
+			if err == nil || errors.Is(err, clipboard.ErrItemTooLarge) || errors.Is(err, clipboard.ErrEmptyContent) {
+				pending = clipboardio.Snapshot{}
+			}
+		}
+	}
 	if shouldPollInitially {
-		c.pollOnce(ctx)
+		poll()
 	}
 
 	pollTicker := time.NewTicker(c.pollInterval)
@@ -177,19 +218,15 @@ func (c *Capture) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-c.wakeCh:
-			if c.canPoll() {
-				c.pollOnce(ctx)
-			}
+			poll()
 		case <-settingsTicker.C:
 			prev := c.isEnabled()
 			c.reloadSettings(ctx)
-			if !prev && c.canPoll() {
-				c.pollOnce(ctx)
+			if prev != c.isEnabled() {
+				poll()
 			}
 		case <-pollTicker.C:
-			if c.canPoll() {
-				c.pollOnce(ctx)
-			}
+			poll()
 		case <-pruneTicker.C:
 			pruneCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			_, _ = c.service.Prune(pruneCtx)
@@ -222,100 +259,74 @@ func (c *Capture) canPoll() bool {
 	return c.active && c.enabled && c.capability.Supported && c.io != nil
 }
 
-// pollOnce prefers richer payloads: file references, then images, then text.
-// Text-first misclassified Finder/Linux file copies and browser "copy image"
-// because those pasteboards also carry a filename/URL string.
-func (c *Capture) pollOnce(ctx context.Context) {
-	if c.io == nil {
-		return
+// Rich representations take priority over their filename/URL text shadows.
+func (c *Capture) readSnapshot(ctx context.Context) clipboardio.Snapshot {
+	if files, ok, err := c.io.ReadFiles(ctx); err == nil && ok && len(files) > 0 {
+		return clipboardio.Snapshot{Kind: clipboard.KindFile, Files: files}
 	}
-	now := c.clock()
-	sourceApp := c.newSourceResolver(ctx)
-
-	// 1. File references (multi-file aware) win over their text shadow.
-	rawFiles, ok, err := c.io.ReadFiles(ctx)
-	files := clipboard.FilterIgnoredClipboardFiles(rawFiles)
-	if err == nil && ok && len(rawFiles) > 0 && len(files) == 0 {
-		// UU Remote's encrypted scratch files must not fall through to the
-		// text/image readers and be captured through their shadow formats.
-		return
+	if data, mime, ok, err := c.io.ReadImage(ctx, clipboard.MaxImageBytes); err == nil && ok && len(data) > 0 {
+		return clipboardio.Snapshot{Kind: clipboard.KindImage, Data: data, MIME: mime}
 	}
-	if err == nil && ok && len(files) > 0 {
-		canonical := canonicalFilesBytes(files)
-		if len(canonical) > 0 {
-			hash := hashBytes(canonical)
-			if c.shouldSkip(hash, now) {
-				return
-			}
-			if _, ingestErr := c.service.Ingest(ctx, clipboard.IngestInput{
-				Kind:      clipboard.KindFile,
-				Files:     files,
-				SourceApp: sourceApp(),
-			}); ingestErr == nil {
-				c.recordSeen(hash, now)
-				c.notifyIngest()
-			}
-			return
-		}
+	if text, ok, err := c.io.ReadText(ctx, clipboard.MaxTextBytes); err == nil && ok {
+		return clipboardio.Snapshot{Kind: clipboard.KindText, Text: text}
 	}
-
-	// 2. Image bytes when no file reference exists.
-	data, mime, ok, err := c.io.ReadImage(ctx, clipboard.MaxImageBytes)
-	if err == nil && ok && len(data) > 0 {
-		hash := hashBytes(data)
-		if c.shouldSkip(hash, now) {
-			return
-		}
-		if _, ingestErr := c.service.Ingest(ctx, clipboard.IngestInput{
-			Kind:      clipboard.KindImage,
-			MIME:      mime,
-			Data:      data,
-			SourceApp: sourceApp(),
-		}); ingestErr == nil {
-			c.recordSeen(hash, now)
-			c.notifyIngest()
-		}
-		return
-	}
-
-	// 3. Plain text/link last.
-	text, ok, err := c.io.ReadText(ctx, clipboard.MaxTextBytes)
-	if err != nil {
-		return
-	}
-	if ok && strings.TrimSpace(text) != "" {
-		hash := hashBytes([]byte(text))
-		if c.shouldSkip(hash, now) {
-			return
-		}
-		if _, ingestErr := c.service.Ingest(ctx, clipboard.IngestInput{Text: text, SourceApp: sourceApp()}); ingestErr == nil {
-			c.recordSeen(hash, now)
-			c.notifyIngest()
-		}
-	}
+	return clipboardio.Snapshot{}
 }
 
-// newSourceResolver returns a once-per-poll attribution closure. The probe runs
-// only when an item is actually about to be ingested, so idle polls stay cheap.
-func (c *Capture) newSourceResolver(ctx context.Context) func() string {
-	resolved := false
-	value := ""
-	return func() string {
-		if resolved {
-			return value
+func (c *Capture) ingestSnapshot(ctx context.Context, item clipboardio.Snapshot) error {
+	input := clipboard.IngestInput{}
+	var content []byte
+	switch item.Kind {
+	case clipboard.KindFile:
+		input.Kind = clipboard.KindFile
+		input.Files = clipboard.FilterIgnoredClipboardFiles(item.Files)
+		content = canonicalFilesBytes(input.Files)
+	case clipboard.KindImage:
+		input.Kind, input.MIME, input.Data = item.Kind, item.MIME, item.Data
+		content = input.Data
+	case clipboard.KindText:
+		if strings.TrimSpace(item.Text) == "" {
+			return nil
 		}
-		resolved = true
-		c.mu.Lock()
-		probe := c.source
-		c.mu.Unlock()
-		if probe == nil {
+		input.Text = item.Text
+		content = []byte(item.Text)
+	default:
+		return nil
+	}
+	if len(content) == 0 {
+		return nil
+	}
+	now := c.clock()
+	hash := hashBytes(content)
+	if c.shouldSkip(hash, now) {
+		return nil
+	}
+	input.SourceApp = c.sourceApp(ctx, item.Source)
+	if _, err := c.service.Ingest(ctx, input); err != nil {
+		return err
+	}
+	c.recordSeen(hash, now)
+	c.notifyIngest()
+	return nil
+}
+
+// Resolve attribution only when an item is about to be ingested.
+func (c *Capture) sourceApp(ctx context.Context, observed *clipboardsource.App) string {
+	if observed != nil {
+		if clipboardsource.Ignored(*observed) {
 			return ""
 		}
-		if app, ok := probe.Frontmost(ctx); ok && !clipboardsource.Ignored(app) {
-			value = app.AttributionValue()
-		}
-		return value
+		return observed.AttributionValue()
 	}
+	c.mu.Lock()
+	probe := c.source
+	c.mu.Unlock()
+	if probe != nil {
+		if app, ok := probe.Frontmost(ctx); ok && !clipboardsource.Ignored(app) {
+			return app.AttributionValue()
+		}
+	}
+	return ""
 }
 
 func (c *Capture) shouldSkip(hash string, now time.Time) bool {

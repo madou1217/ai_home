@@ -20,6 +20,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/internal/runtime/attachmentruntime"
+	"github.com/madou1217/ai_home/internal/runtime/clipboardsource"
 )
 
 // ErrUnsupported indicates that the current host environment cannot access an OS clipboard.
@@ -33,6 +34,7 @@ type Capability struct {
 
 // Snapshot is a single read of the OS clipboard.
 type Snapshot struct {
+	Source *clipboardsource.App
 	Kind   clipboard.Kind
 	MIME   string
 	Text   string
@@ -40,6 +42,17 @@ type Snapshot struct {
 	Files  []string
 	Width  int
 	Height int
+}
+
+// CaptureSession reuses one OS connection and returns a zero snapshot when
+// the clipboard has not changed. Its caller serializes reads and Close.
+type CaptureSession interface {
+	ReadChange(context.Context) (Snapshot, bool, error)
+	Close()
+}
+
+type CaptureSessionProvider interface {
+	NewCaptureSession() CaptureSession
 }
 
 // Reader reads content from the OS clipboard.

@@ -112,6 +112,12 @@ func runServerAutostart(ctx context.Context, arguments []string, runtime command
 			return true, writeJSONDocument(runtime.stdout, desc)
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "# role=%s label=%s\n\n## systemd\n%s\n\n## launchd\n%s\n", desc.Role, desc.Label, desc.SystemdUnit, desc.LaunchdPlist)
+		_, _ = fmt.Fprintln(runtime.stdout, "\n## Windows Task Scheduler")
+		if err := writeJSONDocument(runtime.stdout, desc.WindowsScheduledTask); err != nil {
+			return true, err
+		}
+		_, _ = fmt.Fprintln(runtime.stdout, "\n## Windows SCM")
+		return true, writeJSONDocument(runtime.stdout, desc.WindowsSCM)
 	default:
 		options, err := resolveAutostartRoleOptions(runtime, role, parsed, false)
 		if err != nil {
@@ -252,7 +258,7 @@ func parseAutostartArgs(args []string) (autostartCLIArgs, error) {
 
 func writeAutostartUsage(out io.Writer) {
 	_, _ = fmt.Fprintln(out, "Usage:")
-	_, _ = fmt.Fprintln(out, "  aih server autostart [status|install|uninstall|start|stop|restart|render] [--role server|connector|clipboard] [--label NAME] [--json]")
+	_, _ = fmt.Fprintln(out, "  aih server autostart [status|install|uninstall|start|stop|restart|render] [--role server|connector|clipboard] [--label NAME] [--prefer-schtasks] [--json]")
 	_, _ = fmt.Fprintln(out, "  Connector options: --root DIR [--server PROFILE] [--native --state-dir DIR] [--isolated-pty] [--approval all|destructive|never] [--no-command]")
 	_, _ = fmt.Fprintln(out, "  Clipboard options: -- resident-run <role> <args...> [--auto-capture --capture-peer NODE_ID] [--auto-paste]")
 }

@@ -34,3 +34,15 @@ Windows 11 上，`aih server stop --graceful` 原先会在普通用户的 `taskl
 Windows 候选 CLI 的 SHA-256 为 `8fce62fa1c34875aab76808213d37b2ecb897f9187a4f6fd991602c3bdeb609f`。收尾查不到本次进程和监听。正式 Server 的运行映像摘要、PID 6272、任务账户与状态和 HTTP 200 回执均与开始时一致。
 
 原始回执位于 `.test-artifacts/r01-r18-j04-windows-user/`。`registered-before.json` 记录现有任务、实际账户及运行映像，`unregistered-labels.json` 记录三个私有标签的注册状态。`medium-product.json`、`candidate-medium.json` 保留三角色实际输出，`medium-graceful.json` 和 `pair-medium.json` 记录原版与双实例对照。Windows 计划任务的登录触发、SCM 安装和登录前冷启动未在共享主机执行。
+
+## 登录任务的实际预览
+
+Windows 普通用户运行 `aih server autostart render --role <角色> --prefer-schtasks --json` 后，可以从新增的 `windowsScheduledTask` 看到登录触发、运行账户、WScript 操作、转交给角色的可执行文件和参数、数据目录及日志。省略 `--prefer-schtasks` 时 `preferred` 为 `false`，对应安装器先尝试 SCM 的顺序。显式传入时为 `true`。`bestEffortSettingsCommand` 是安装器向计划任务应用电池、空闲及多实例选项时使用的命令。普通文本在原有 systemd、launchd 段后展示 Windows Task Scheduler 和 Windows SCM，两段都与同次 JSON 中对应的对象一致。
+
+在完整性 SID `S-1-16-8192`、管理员角色为假的 Windows 进程中，以三个私有标签和含中文、空格的路径分别预览 Server、Connector、Clipboard。Windows Task Scheduler 的 `Schedule.Service.NewTask(0)` 仅在内存生成三份任务定义。逐项比较每份原生 XML 与 CLI 输出，任务名、账户、交互式登录类型、登录触发、程序和完整参数六项均相符。标签中的 `O'Brien` 在传给 PowerShell 的设置命令中成为 `O''Brien`，传给 WScript 的 VBS 路径保留引号。三个角色的实际命令分别为 `aih-server.exe --host 127.0.0.1`、`aih workspace connect` 和 `aih network clipboard-e2ee resident-run sync-watch-path`。后两者的路径和角色参数逐项相符。
+
+Windows 上三个角色原有的六个 JSON 字段逐值与前一版 Clipboard 候选一致，包括 `windowsScm`。单独清空本次渲染进程的 `USERNAME` 时，预览省略 `runAsUser` 并返回 `interactiveOnly=false`，与注册器省略显式账户的行为一致。
+
+正式任务的只读 XML 亦给出 `InteractiveToken`、`LogonTrigger` 和 `wscript.exe //nologo "C:\Users\madou\.ai_home\run\aih-server-launch.vbs"`。该账户 SID 与实际用户相同。电池供电下禁止启动、切换电池时停止、退出空闲时停止三项均为 `false`，多实例策略为 `IgnoreNew`。验证前后三个私有标签的计划任务与 SCM 数量均为 0。正式任务的运行记录仍指向 PID 6272，同一创建标记，健康请求均为 HTTP 200。
+
+本次 Windows CLI 的 SHA-256 为 `ed657377ba38bf93f2fee52f37224f51c481198840c1efa0b1e3c0ce0ee1460f`。`render-medium.json` 保存三个原生 XML、角色参数及旧字段摘要，`render-before.json` 和 `render-after.json` 保存现有注册和运行现场。Windows 登录实际触发与 SCM 冷启动继续沿用上节记录的实测边界。

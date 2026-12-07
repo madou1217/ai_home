@@ -1082,6 +1082,37 @@ func buildWindowsLauncher(options Options) []byte {
 	return []byte(strings.Join(lines, crlf))
 }
 
+func windowsScheduledTask(options Options) WindowsScheduledTaskDescriptor {
+	serveScript, _, _, _, _, launcher := windowsPaths(options)
+	user := strings.TrimSpace(os.Getenv("USERNAME"))
+	bin, args := serverCommand(options)
+	return WindowsScheduledTaskDescriptor{
+		TaskName:                  options.Label,
+		Trigger:                   "ONLOGON",
+		RunAsUser:                 user,
+		InteractiveOnly:           user != "",
+		ActionProgram:             "wscript.exe",
+		ActionArguments:           "//nologo " + windowsQuote(launcher),
+		ServeScript:               serveScript,
+		BinaryPath:                bin,
+		Args:                      args,
+		DataDir:                   options.Home,
+		LogFile:                   options.LogFile,
+		BestEffortSettingsCommand: "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd -MultipleInstances IgnoreNew; Set-ScheduledTask -TaskName " + psSingleQuote(options.Label) + " -Settings $s | Out-Null",
+		Preferred:                 options.PreferTaskScheduler,
+	}
+}
+
+func (task WindowsScheduledTaskDescriptor) registrationArgs() []string {
+	// /TR is one argv. Go handles the outer CreateProcess quoting.
+	action := task.ActionProgram + " " + task.ActionArguments
+	args := []string{"/Create", "/SC", task.Trigger, "/TN", task.TaskName, "/TR", action, "/F"}
+	if task.InteractiveOnly {
+		args = append(args, "/RU", task.RunAsUser, "/IT")
+	}
+	return args
+}
+
 func installWindows(ctx context.Context, options Options) (Status, error) {
 	scmFallbackNote := ""
 	if !options.PreferTaskScheduler {
@@ -1104,16 +1135,8 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 	if err := atomicWrite(taskLauncher, buildWindowsLauncher(options), 0600); err != nil {
 		return Status{}, err
 	}
-	// Each argv is passed separately and Go quotes it for CreateProcess.
-	// Wrapping the command in windowsQuote added a second quoting layer, and
-	// schtasks stored a broken action (wscript.exe //nologo " + path) that
-	// never launched the server.
-	taskCommand := "wscript.exe //nologo " + windowsQuote(taskLauncher)
-	args := []string{"/Create", "/SC", "ONLOGON", "/TN", options.Label, "/TR", taskCommand, "/F"}
-	if user := strings.TrimSpace(os.Getenv("USERNAME")); user != "" {
-		args = append(args, "/RU", user, "/IT")
-	}
-	if _, err := run(ctx, "schtasks", args...); err != nil {
+	task := windowsScheduledTask(options)
+	if _, err := run(ctx, "schtasks", task.registrationArgs()...); err != nil {
 		_ = os.Remove(marker)
 		// Fall back to the Startup folder only when Task Scheduler refuses.
 		if startupErr := os.MkdirAll(startupDir, 0700); startupErr != nil {
@@ -1134,8 +1157,7 @@ func installWindows(ctx context.Context, options Options) (Status, error) {
 	// schtasks defaults stop the task on battery and when the machine goes idle;
 	// the AIH service must keep running in both cases. Best-effort: never fail
 	// the installation because the settings refresh was rejected.
-	settings := "$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd -MultipleInstances IgnoreNew; Set-ScheduledTask -TaskName " + psSingleQuote(options.Label) + " -Settings $s | Out-Null"
-	_, _ = run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", settings)
+	_, _ = run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", task.BestEffortSettingsCommand)
 
 	// 计划任务只声明 ONLOGON 触发；安装流程必须当场拉起一次，否则安装器随后的
 	// 启动验证没有任何进程可连。Linux/macOS 的安装路径本身就带 restart，Windows

@@ -57,15 +57,33 @@ type WindowsSCMDescriptor struct {
 	Env         map[string]string `json:"env"`
 }
 
-// RoleDescriptor bundles cross-platform service descriptors (launchd plist,
-// systemd user unit, and Windows SCM configuration) for one resident role.
+// WindowsScheduledTaskDescriptor describes the logon task and the role started
+// by its hidden launcher. ActionArguments is the string stored by Task Scheduler.
+type WindowsScheduledTaskDescriptor struct {
+	TaskName                  string   `json:"taskName"`
+	Trigger                   string   `json:"trigger"`
+	RunAsUser                 string   `json:"runAsUser,omitempty"`
+	InteractiveOnly           bool     `json:"interactiveOnly"`
+	ActionProgram             string   `json:"actionProgram"`
+	ActionArguments           string   `json:"actionArguments"`
+	ServeScript               string   `json:"serveScript"`
+	BinaryPath                string   `json:"binaryPath"`
+	Args                      []string `json:"args"`
+	DataDir                   string   `json:"dataDir"`
+	LogFile                   string   `json:"logFile"`
+	BestEffortSettingsCommand string   `json:"bestEffortSettingsCommand"`
+	Preferred                 bool     `json:"preferred"`
+}
+
+// RoleDescriptor bundles the platform-specific service definitions for one role.
 type RoleDescriptor struct {
-	Role         ServiceRole          `json:"role"`
-	Label        string               `json:"label"`
-	Description  string               `json:"description"`
-	LaunchdPlist string               `json:"launchdPlist"`
-	SystemdUnit  string               `json:"systemdUnit"`
-	WindowsSCM   WindowsSCMDescriptor `json:"windowsScm"`
+	Role                 ServiceRole                    `json:"role"`
+	Label                string                         `json:"label"`
+	Description          string                         `json:"description"`
+	LaunchdPlist         string                         `json:"launchdPlist"`
+	SystemdUnit          string                         `json:"systemdUnit"`
+	WindowsSCM           WindowsSCMDescriptor           `json:"windowsScm"`
+	WindowsScheduledTask WindowsScheduledTaskDescriptor `json:"windowsScheduledTask"`
 }
 
 // BuildRoleOptions specializes base Options for server, workspace-connector, or
@@ -154,6 +172,10 @@ func BuildWindowsSCMConfig(options Options) (WindowsSCMDescriptor, error) {
 	if err != nil {
 		return WindowsSCMDescriptor{}, err
 	}
+	return windowsSCMConfig(normalized), nil
+}
+
+func windowsSCMConfig(normalized Options) WindowsSCMDescriptor {
 	bin, args := serverCommand(normalized)
 	envMap := make(map[string]string)
 	for _, item := range serviceEnv(normalized) {
@@ -169,34 +191,27 @@ func BuildWindowsSCMConfig(options Options) (WindowsSCMDescriptor, error) {
 		LogFile:     normalized.LogFile,
 		StartType:   "automatic",
 		Env:         envMap,
-	}, nil
+	}
 }
 
-// BuildRoleDescriptor renders launchd, systemd, and Windows SCM descriptors for a role.
+// BuildRoleDescriptor renders the service definitions available to the installer.
 func BuildRoleDescriptor(role ServiceRole, base Options, roleArgs []string) (RoleDescriptor, error) {
 	opts, err := BuildRoleOptions(role, base, roleArgs)
 	if err != nil {
 		return RoleDescriptor{}, err
 	}
-	plist, err := BuildLaunchdPlist(opts)
-	if err != nil {
-		return RoleDescriptor{}, err
-	}
-	unit, err := BuildSystemdUnit(opts)
-	if err != nil {
-		return RoleDescriptor{}, err
-	}
-	scmDesc, err := BuildWindowsSCMConfig(opts)
+	opts, err = normalizeCommand(opts)
 	if err != nil {
 		return RoleDescriptor{}, err
 	}
 	return RoleDescriptor{
-		Role:         role,
-		Label:        opts.Label,
-		Description:  opts.Description,
-		LaunchdPlist: string(plist),
-		SystemdUnit:  string(unit),
-		WindowsSCM:   scmDesc,
+		Role:                 role,
+		Label:                opts.Label,
+		Description:          opts.Description,
+		LaunchdPlist:         string(buildPlist(opts)),
+		SystemdUnit:          string(buildUnit(opts)),
+		WindowsSCM:           windowsSCMConfig(opts),
+		WindowsScheduledTask: windowsScheduledTask(opts),
 	}, nil
 }
 

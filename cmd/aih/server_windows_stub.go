@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"time"
 )
 
@@ -11,3 +12,7 @@ func windowsServicePID(string) int               { return 0 }
 func windowsProcessAlive(int) bool               { return false }
 func windowsKillPID(int)                         {}
 func windowsWaitPIDGone(int, time.Duration) bool { return true }
+
+func windowsStopServerGracefully(context.Context, string, int, time.Duration) error {
+	return nil
+}

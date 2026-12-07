@@ -114,7 +114,7 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] server started (port=%d)\n", port)
 	case "stop":
-		if goruntime.GOOS == "windows" && !serverReady(ctx, port) && serverPID(options.Home) <= 0 {
+		if goruntime.GOOS == "windows" && !graceful && !serverReady(ctx, port) && serverPID(options.Home) <= 0 {
 			_, _ = fmt.Fprintln(runtime.stdout, "[aih] server is not running")
 			return true, nil
 		}
@@ -122,7 +122,11 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 			if err := stopServerGracefully(ctx, port, options, gracefulWaitTimeout); err != nil {
 				return true, err
 			}
-			_ = autostart.Stop(ctx, options)
+			// On Windows the authenticated request stops the verified instance. A
+			// scheduled task label alone does not identify the selected data home.
+			if goruntime.GOOS != "windows" {
+				_ = autostart.Stop(ctx, options)
+			}
 			_, _ = fmt.Fprintf(runtime.stdout, "[aih] server stopped (mode=%s)\n", modeLabel(graceful))
 			return true, nil
 		}
@@ -239,6 +243,9 @@ func modeLabel(graceful bool) string {
 // “排空/暂停”：服务端照常对外服务到进程退出为止，不会出现 readyz 200 但
 // 新推理全 503 的窗口。
 func stopServerGracefully(ctx context.Context, port int, options autostart.Options, timeout time.Duration) error {
+	if goruntime.GOOS == "windows" {
+		return windowsStopServerGracefully(ctx, options.Home, port, timeout)
+	}
 	pid := serverPID(options.Home)
 	if pid <= 0 {
 		return nil
@@ -248,11 +255,7 @@ func stopServerGracefully(ctx context.Context, port int, options autostart.Optio
 	if !managedServerProcess(pid) {
 		return nil
 	}
-	if goruntime.GOOS == "windows" {
-		if err := requestServerShutdown(ctx, port, resolveManagementKey(options.Home)); err != nil {
-			return fmt.Errorf("请求服务端优雅退出失败: %w", err)
-		}
-	} else if err := exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run(); err != nil {
+	if err := exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run(); err != nil {
 		// 进程可能恰好已经退出，交给下面的存活检查裁决。
 		_ = err
 	}
@@ -280,10 +283,6 @@ func managedServerProcess(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	if goruntime.GOOS == "windows" {
-		output, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH").Output()
-		return err == nil && strings.Contains(strings.ToLower(string(output)), "aih-server")
-	}
 	output, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
 	if err != nil {
 		return false
@@ -302,18 +301,18 @@ func processAlive(pid int) bool {
 }
 
 // requestServerShutdown 通过管理端点请求进程自己退出（Windows 的 graceful-stop）。
-func requestServerShutdown(ctx context.Context, port int, managementKey string) error {
+func requestServerShutdown(ctx context.Context, address, managementKey string) error {
 	key := strings.TrimSpace(managementKey)
 	if key == "" {
 		return fmt.Errorf("management key 不可用，无法请求优雅退出")
 	}
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/v0/management/shutdown", port)
+	endpoint := "http://" + address + "/v0/management/shutdown"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
 		return err

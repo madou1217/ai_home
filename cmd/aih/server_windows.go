@@ -3,14 +3,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/madou1217/ai_home/internal/runtime/serveridentity"
+	"golang.org/x/sys/windows"
 )
 
 // windowsServicePID 从服务自己发布的运行态文件里取受管进程 pid。
@@ -61,4 +67,55 @@ func windowsWaitPIDGone(pid int, timeout time.Duration) bool {
 		time.Sleep(300 * time.Millisecond)
 	}
 	return !windowsProcessAlive(pid)
+}
+
+// Keep the original process object open across the authenticated shutdown and
+// the wait. tasklist can deny a normal user access even to their own server.
+func windowsStopServerGracefully(ctx context.Context, home string, configuredPort int, timeout time.Duration) error {
+	record, err := serveridentity.Read(home)
+	if errors.Is(err, os.ErrNotExist) && !serverReady(ctx, configuredPort) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot confirm the daemon for this AIH_HOME: %w", err)
+	}
+	host := net.ParseIP(record.Host)
+	if host == nil || !host.IsLoopback() || record.Port < 1 || record.Port > 65535 || record.PID < 1 || uint64(record.PID) > 1<<32-1 {
+		return errors.New("invalid local daemon identity or listener in runtime record")
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(record.PID))
+	if err != nil {
+		return fmt.Errorf("cannot open recorded daemon PID %d: %w", record.PID, err)
+	}
+	defer windows.CloseHandle(handle)
+	if err := record.Verify(ctx, home); err != nil {
+		return err
+	}
+	image := make([]uint16, 32768)
+	length := uint32(len(image))
+	if err := windows.QueryFullProcessImageName(handle, 0, &image[0], &length); err != nil {
+		return fmt.Errorf("cannot verify recorded daemon image: %w", err)
+	}
+	if !strings.EqualFold(filepath.Clean(windows.UTF16ToString(image[:length])), filepath.Clean(record.Executable)) {
+		return errors.New("running daemon image differs from the AIH_HOME runtime record")
+	}
+	address := net.JoinHostPort(host.String(), strconv.Itoa(record.Port))
+	if err := requestServerShutdown(ctx, address, resolveManagementKey(home)); err != nil {
+		return fmt.Errorf("请求服务端优雅退出失败: %w", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for waitCtx.Err() == nil {
+		event, err := windows.WaitForSingleObject(handle, 100)
+		if err != nil {
+			return fmt.Errorf("wait for daemon PID %d: %w", record.PID, err)
+		}
+		if event == windows.WAIT_OBJECT_0 {
+			return nil
+		}
+		if event != uint32(windows.WAIT_TIMEOUT) {
+			return fmt.Errorf("unexpected process wait result %d for daemon PID %d", event, record.PID)
+		}
+	}
+	return fmt.Errorf("waiting for daemon PID %d: %w", record.PID, waitCtx.Err())
 }

@@ -69,3 +69,18 @@ AWS 的 Codex App Server 0.174.0 通过 `aih workspace native --harness codex` �
 另一个先期任务线程同时验证了两种审批入口。先从 Mac 的 `workspace approvals approve` 批准，随后在原生控制终端再次确认同一意图，产品返回 `approval_used`，Mac 实际作业数为 0，线程停在 0 个已完成回合。上表使用独立项目目录和新 controller，两次构建都经单次确认。
 
 证据在 `.test-artifacts/r01-r18-r03-codex-native/maintenance/`。`phase1-pending.json`、`phase2-pending.json` 保存审批参数与实际源码差异，`phase1-mac-output.json`、`phase2-mac-output.json` 记录作业、产物和运行输出。`phase1-labelbox`、`phase2-labelbox` 是再次运行并核过摘要的 Mach-O 文件。`phase1-exit.json`、`before-second-turn.json`、`two-turn-prefix.json` 和两个控制台日志记录进程更换与完整历史。`external-and-native-decision/` 单独保留重复审批回执。Mac 已撤销本次登记并停止 Server 和 Connector，AWS 已解除挂载并移除专用程序和暂存目录。
+
+## 原生退出时的挂载租约回执
+
+首轮维护提交检查点时，原生控制器已确认命令和终端队列清空。退出路径在内核卸载后最多等待 10 秒，原版挂载客户端只给租约关闭 RPC 3 秒。原日志记录了客户端的 HTTP POST 超时，Mac 收到那次关闭请求的时刻未知。为复核这条路径，在另一私有工作区 `wc-00638c92e91bd00db6` 启动 AWS 原生 Codex，等 `codex>` 出现后退出。观测端在 Mac 返回同一工作区、同一租约的真实 `Closed:true` 后延迟发送回执。全程未发送模型提示，文件写入、命令与审批次数均为零。
+
+| AWS 原生入口 | 对已确认回执附加的延迟 | 权威端依次返回的 `Closed` | 从操作到 CLI 退出 |
+| --- | ---: | --- | --- |
+| 已安装的 1.0.17-rc.1，`/exit` | 4.5 秒 | `true` | 3,015.8 ms，退出 1，保留 `Post …: context deadline exceeded` |
+| 修复版 `48dd85aaa`，`/exit` | 4.5 秒 | `true` | 5,185.6 ms，退出 0 |
+| 修复版，`/exit` | 11.5 秒 | `false → false → true` | 9,025.6 ms，退出 1，保留同一 HTTP 超时 |
+| 已安装版 / 修复版，在空闲提示符发送 SIGTERM | 0 | 各 `true` | 697.8 / 647.5 ms，均退出 0 |
+
+修复版给同一租约的全部关闭查询共用 9 秒。在超预算的一次中，Mac 从第一条关闭请求到权威端确认用时 1,419.2 ms，到实际尝试发出这份回执用时 12,920.8 ms。全部终端回执均核实内核挂载已解除。另一次外部 `fusermount3 -u` 与程序自己的卸载重叠，产生额外的挂载表错误。上表各次均从原生终端退出。两次启动阶段即遇到链路超时，另存原始结果。
+
+逐请求时间、租约摘要、原始进程退出、构建与清理回执位于 `.test-artifacts/r01-r18-r03-codex-native/lease-retirement/` 的 `wire.jsonl`、`summary.json`、`idle-*.json`、`build.json` 和 `*-cleanup.json`。Mac 已撤销两个验收工作区并停止专用进程。AWS 已确认 11 个记录的进程全部退出并删除临时目录。两份构建产物重新运行和校验后，三个本轮 Mac 临时目录均已清理。

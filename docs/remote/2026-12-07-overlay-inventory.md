@@ -33,3 +33,23 @@ python3 "$inventory/origin-health.py"
 ```
 
 最后一条默认重新核对 AWS 当前的受管配置、离线路由和监听归属，输出本次公网请求数 0。上述单次公网验收回执保存在 `origin-health.json`。
+
+## 专用 Ubuntu 来宾的原生 WireGuard 握手与双向数据
+
+北京时间 12 月 7 日 10:10:23–10:10:24，专用 Ubuntu 24.04 ARM64 来宾的两个网络命名空间通过内核 WireGuard 直接握手。AIH Fabric 在隧道内完成 IPv4、IPv6 两种地址的双向认证探测。单独传输的二进制文件也在接收端逐字节相符。此次使用新建的临时 peer，生产设备之间的 WireGuard 路径仍待验证。
+
+两端各有独立的 WireGuard 接口、密钥、AIH Home 和 Fabric 身份。底层 veth 的 IPv4 UDP 端点为 `10.218.49.1:51831` 和 `10.218.49.2:51832`。隧道内地址为 `10.218.50.1/32`、`10.218.50.2/32` 及 `fd92:8839:a04::1/128`、`fd92:8839:a04::2/128`。两个 WireGuard 接口分别在自己的命名空间里创建，UDP 套接字也位于各自的命名空间。[WireGuard 的网络命名空间约定](https://www.wireguard.com/netns/)
+
+使用干净提交 `1d2519ef3` 构建的 Linux ARM64 CLI，SHA-256 为 `f10a9c7449be76b8ef706b9063157ee7d322f954bb6a9317bf4a205a4903b352`。来宾内核为 `6.8.0-117-generic`。在任务私有目录解出 Ubuntu 的 `wireguard-tools`，包 SHA-256 为 `2f8761955f15fe61e69d7b0352a50421d26da3660b84335d1b01c197438a50fa`，与来宾 APT 索引一致。命名空间配置与探测使用该专用来宾的管理员权限。
+
+| AIH 命令与观测 | IPv4 A → B / B → A | IPv6 A → B / B → A |
+| --- | --- | --- |
+| `aih network probe-overlay` | 3 ms / 4 ms | 3 ms / 3 ms |
+| 接收端 HTTP 状态与逐字节比较 | 两方向 HTTP 200、`cmp` 退出 0 | 两方向 HTTP 200、`cmp` 退出 0 |
+| A / B 发出的文件大小 | 131071 / 131073 字节 | 131071 / 131073 字节 |
+
+两端先用 `aih network identity` 独立读取节点 ID，`pair-begin` 后按对方实际 ID 执行 `pair-confirm`，只授权 `fabric-probe`。每个地址单独执行 `path-add-overlay <path> <node> <ip:port> wireguard`。接收端运行 `probe-listen <ip:port> --allow-non-loopback`，发送端运行 `probe-overlay <path> <wg绝对路径> <本端接口> <对端公钥>`。四次均返回目标节点 ID、对应路径 ID、`ok=true` 和 `mode=wireguard-tunnel`。该产品探测绑定指定接口，核对目的地址所属 peer 和 180 秒内的握手，使用认证通道传输 32 字节随机挑战并对照回显。
+
+首次产品探测前两端的握手时间、收发计数均为 0。探测后两端的 `wg show <iface> latest-handshakes` 都为 `1796609423`。另以标准 HTTP 文件服务提供本端文件，让对端的 `curl --interface <wg接口>` 分别经 IPv4、IPv6 下载。A 发出文件的双端 SHA-256 均为 `43b60c2bc38ffd49b723afc695466f01ff865cb851bbb59fc8540d9c756e1d96`，B 发出的均为 `483878ec23dfb5233eb0d86f0bac5e9ab46a7ebd0b00ac6a7f653dd2b138264c`。四次接收的实际地址和路由都指向预期接口。结束时 A 的 WireGuard 收／发计数为 298816／299464 字节，与 B 的发／收计数完全对应。
+
+两套命名空间、接口、临时密钥、Fabric 身份和文件均已移除，本轮自动加载的 WireGuard 模块已卸载。来宾默认网络的接口与路由和开始时一致。原有服务在端口 19556、19656 上保留相同的 PID 和监听，收尾健康请求均为 HTTP 200。完整双端计数、四次产品回执和四次文件回执在 `.test-artifacts/r01-r18-h04-wireguard/dataplane-1.json`，构建和清理摘要分别在同目录的 `build-1.json` 和 `guest-cleanup-1.json`。这次证据覆盖同一来宾的两个真实内核 peer，跨物理主机的原生公网 UDP、NAT 和自动回退仍待验。

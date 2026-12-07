@@ -48,7 +48,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | C01 | R10 | 统一 transport/service/path/policy | 局部 | NodeID+ServiceID、path registry 与版本、策略准入；业务全量迁移 |
 | C02 | R10 | Identity/pair/trust epoch/mTLS | 局部 | 三平台身份持久、多个活跃连接撤销；所有 transport 和 key 生命周期 |
 | C03 | R10/R13 | TCP/LAN/SSH/QUIC adapters | 局部 | 真实局部数据面；LAN 跨物理机及公网 QUIC 路径证明 |
-| C04 | R13 | Overlay/网络插件 | 局部 | Tailscale adapter 在 Mac mini↔AWS 的 IPv4/IPv6 tailnet-only TCP Serve 路径实测 PASS；反向路径、WireGuard 实际 peer 握手、Cloudflared 数据面和其他平台仍待验；Overlay 不等于 AIH 原生 UDP P2P |
+| C04 | R13 | Overlay/网络插件 | 局部 | Tailscale adapter 已验证 Mac mini→AWS 的 IPv4/IPv6 tailnet-only TCP Serve。12-07 专用 Ubuntu 来宾两个独立内核 WireGuard peer 的 AIH 双栈双向认证探测通过，四次隧道文件传输逐字节相符。AWS 的具名 Cloudflare 应用回源已验。Tailscale 反向与跨物理机的原生 WireGuard UDP 路径待验。[Overlay 实测](./2026-12-07-overlay-inventory.md) |
 | C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
 | C07 | R13 | 发现及健康监测/动态选路 | 局部 | LAN multicast、路径选择、健康监测有局部验证；跨设备完整自动发现/切换 |
@@ -123,7 +123,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | H01 | R10/R18 | 主机/节点 pin、拒绝不可信路径 | 局部 | SSH/Fabric mTLS、scope/epoch/revoke负例；完整跨transport撤销 |
 | H02 | R10 | 凭据不跨备用地址/明文/重定向 | 闭环 | 指定 C01/C02/D01 隔离门禁 PASS；不等于所有业务安全 |
 | H03 | R18 | 签名插件、篡改及恢复隔离 | 局部 | 12-06 实装 `AIH_REQUIRE_SIGNED_PLUGINS=1` 强制签名策略与防吊销密钥静默恢复（`acdd3f096`、`5149e6d0c`）；隔离 Server 实测无签名包在 `/install` 与 `/install-upload` 均拒绝 HTTP 400（`plugin_signature_required`），Ed25519 信任密钥签名包接受 HTTP 200（`status:signed`）；生产全量旧插件重签迁移待续 |
-| H04 | R13/R18 | WireGuard 实际握手/Cloudflare origin | 局部 | 12-07 对登记的 AWS 公网应用执行一次健康请求。公网与 loopback origin 的响应体 522 字节、摘要一致，对应隧道请求计数增加一次。现有登记主机未见可验的生产 WireGuard peer，直连握手仍待验。[公网 origin 实测](./2026-12-07-overlay-inventory.md) |
+| H04 | R13/R18 | WireGuard 实际握手/Cloudflare origin | 局部 | 12-07 AWS 公网与回环 origin 的 522 字节回执一致，隧道请求计数增加一次。Ubuntu 来宾两个隔离 peer 原生 UDP 握手成功，AIH 双向 IPv4/IPv6 探测与收发计数均已核对。登记设备的生产 WireGuard 对端仍待验证。[握手与 origin 实测](./2026-12-07-overlay-inventory.md) |
 | H05 | R10/R18 | E2EE/证书轮换/CA 生命周期 | 局部 | 12-06 补齐 SIGHUP CA 热重载（`acdd3f096`）与既有叶证书热换；正式自动续期/生产 CA 治理待续 |
 | H06 | R18 | 资源限额、抗耗尽、重放和审计 | 局部 | 12-06 新增 `RateLimiter` 与脱敏 `SecurityAuditLogger`（`efc641c76`）并修复 `WriteConflictTracker` 与 `prflx` 限额（`5149e6d0c`）；长期 DoS 压测待续 |
 | H07 | R18 | 独立安全审查、生产权限/回退 | 闭环（代码审查） | 12-06 独立安全与架构审查员完整审阅全部代码与安全边界，20 项发现（2 CRITICAL / 4 HIGH / 7 MEDIUM / 7 LOW）在 `5149e6d0c` 全部修复并连同 `5d0988e2d`/`a73401e1c`/`4d694c516`/`06270f4f6` 复审确认 **FINAL VERDICT: `APPROVE`**；生产发布变更审批仍由管理员执行 |

@@ -29,7 +29,7 @@ type localAppServer struct {
 }
 
 // startLocalAppServer 启动 aih-server __codex-local-app-server，读取 ready 端口。
-func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string, env []string, accountRef string, stderr io.Writer) (*localAppServer, error) {
+func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string, env []string, accountRef string, fallbackToDefault bool, stderr io.Writer) (*localAppServer, error) {
 	binary, err := resolveRemoteControlBinary()
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string,
 		// Its stdio backend must exit with the TUI's connection.
 		config["pooled"] = false
 	}
-	if scope := resolveCodexHistoryScope(ctx, env, accountRef, stderr); scope != nil {
+	if scope := resolveCodexHistoryScope(ctx, env, accountRef, fallbackToDefault, stderr); scope != nil {
 		config["currentAccountOnly"] = *scope
 	}
 	encoded, err := json.Marshal(config)

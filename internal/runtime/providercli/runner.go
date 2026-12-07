@@ -244,9 +244,14 @@ func (runner *Runner) run(
 		if runID != "" {
 			_, _ = fmt.Fprintf(runner.stderr, "[aih] agent run: %s (HTTP usage)\n", runID)
 		}
+		pinnedAccountRef := ""
+		if accountRef, pinned := spec.PinnedAccount(); pinned {
+			pinnedAccountRef = accountRef.String()
+		}
 		return runner.runDirect(
 			ctx,
 			spec.ClientProviderID(),
+			pinnedAccountRef,
 			spec.Binary(),
 			resolved,
 			spec.Environment(),
@@ -283,6 +288,7 @@ func (runner *Runner) run(
 func (runner *Runner) runDirect(
 	ctx context.Context,
 	providerID string,
+	pinnedAccountRef string,
 	binary string,
 	arguments []string,
 	environment providerlaunch.EnvironmentPatch,
@@ -317,8 +323,12 @@ func (runner *Runner) runDirect(
 			runner = &clone
 		}
 	}
-	launchArguments := append(append([]string(nil), launch.PrefixArgs...), arguments...)
-	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, resolvedEnvironment)
+	routed, routedEnv, releaseRoute := runner.routeCodexTUI(ctx, providerID, pinnedAccountRef, launch.Path, arguments, resolvedEnvironment)
+	if releaseRoute != nil {
+		defer releaseRoute()
+	}
+	launchArguments := append(append([]string(nil), launch.PrefixArgs...), routed...)
+	return runner.runPreparedProviderProcess(ctx, providerID, launch.Path, launchArguments, routedEnv)
 }
 
 // runNativeDirect 执行 Native Direct：需要凭据文件投影时先物化账号沙箱，

@@ -143,7 +143,7 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 					}
 					continue
 				}
-				raw = codexappserverws.RewriteClientMessage(raw, codexappserverws.RewriteOptions{Cwd: handler.options.Cwd})
+				raw = codexappserverws.RewriteClientMessage(raw, codexappserverws.RewriteOptions{Cwd: handler.options.Cwd, PreserveThreadProviderOnResume: true})
 				if _, err = tracker.TryRememberRequest(raw); err != nil {
 					if errors.Is(err, codexappserverws.ErrResumeRequestDuplicate) {
 						return

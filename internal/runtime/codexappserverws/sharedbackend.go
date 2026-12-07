@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,21 +15,55 @@ import (
 
 // SessionHeaderConfigKey 是终端会话身份在 provider 配置中的位置。
 func SessionHeaderConfigKey(args []string) (key, value string) {
-	for _, arg := range args {
-		trimmed := strings.TrimSpace(arg)
-		if !strings.HasPrefix(trimmed, "model_providers.") || !strings.Contains(trimmed, ".http_headers.X-Session-Id=") {
-			continue
+	for _, entry := range PerTerminalHeaderConfigs(args) {
+		if strings.HasSuffix(entry.Key, ".http_headers.X-Session-Id") {
+			return entry.Key, entry.Value
 		}
-		parts := strings.SplitN(trimmed, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	}
 	return "", ""
 }
 
-// StripSessionHeaderArgs 移除会话身份覆盖项，使多个终端可以共享同一后端。
+// ConfigEntry 是一条由终端在线程创建/恢复时向共享后端声明的配置项。
+type ConfigEntry struct {
+	Key   string
+	Value string
+}
+
+func isPerTerminalHeaderConfig(text string) bool {
+	if !strings.HasPrefix(text, "model_providers.") {
+		return false
+	}
+	return strings.Contains(text, ".http_headers.X-Session-Id=") ||
+		strings.Contains(text, ".http_headers.X-AIH-Agent-Run-Id=")
+}
+
+// PerTerminalHeaderConfigs 提取只属于单个终端的 provider 请求头覆盖项
+// （X-Session-Id 与 X-AIH-Agent-Run-Id），用于共享后端池化后按终端写回。
+func PerTerminalHeaderConfigs(args []string) []ConfigEntry {
+	out := make([]ConfigEntry, 0, 2)
+	for _, arg := range args {
+		trimmed := strings.TrimSpace(arg)
+		if !isPerTerminalHeaderConfig(trimmed) {
+			continue
+		}
+		key, rawVal, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val := strings.TrimSpace(rawVal)
+		if unquoted, err := strconv.Unquote(val); err == nil {
+			val = unquoted
+		}
+		if key != "" && val != "" {
+			out = append(out, ConfigEntry{Key: key, Value: val})
+		}
+	}
+	return out
+}
+
+// StripSessionHeaderArgs 移除终端级请求头覆盖项（X-Session-Id、X-AIH-Agent-Run-Id），
+// 使多个终端可以共享同一后端。
 func StripSessionHeaderArgs(args []string) []string {
 	out := make([]string, 0, len(args))
 	skipNext := false
@@ -41,7 +76,7 @@ func StripSessionHeaderArgs(args []string) []string {
 		if trimmed == "-c" || trimmed == "--config" {
 			if i+1 < len(args) {
 				next := strings.TrimSpace(args[i+1])
-				if strings.HasPrefix(next, "model_providers.") && strings.Contains(next, ".http_headers.X-Session-Id=") {
+				if isPerTerminalHeaderConfig(next) {
 					skipNext = true
 					continue
 				}
@@ -49,7 +84,7 @@ func StripSessionHeaderArgs(args []string) []string {
 			out = append(out, arg)
 			continue
 		}
-		if strings.HasPrefix(trimmed, "-c") && strings.Contains(trimmed, ".http_headers.X-Session-Id=") {
+		if strings.HasPrefix(trimmed, "-c") && isPerTerminalHeaderConfig(strings.TrimSpace(strings.TrimPrefix(trimmed, "-c"))) {
 			continue
 		}
 		out = append(out, arg)

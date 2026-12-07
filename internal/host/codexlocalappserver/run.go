@@ -29,6 +29,9 @@ type Config struct {
 	// CurrentAccountOnly 是启动器已解析的 /resume 账号范围（codexhistoryscope）；
 	// 缺省表示原样透传 TUI 的值。按终端改写，不进入池化身份。
 	CurrentAccountOnly *bool `json:"currentAccountOnly,omitempty"`
+	// PreserveThreadProviderOnResume 在 thread/resume 上剥离可互换的 openai/aih_server
+	// provider 覆盖，避免跨 provider 恢复被 Codex 0.174 拒绝；缺省启用。
+	PreserveThreadProviderOnResume *bool `json:"preserveThreadProviderOnResume,omitempty"`
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

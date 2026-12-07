@@ -12,13 +12,13 @@ import (
 
 // resolveCodexHistoryScope decides the /resume account scope for one TUI
 // launch: AIH_CODEX_HISTORY_SCOPE (launch) > the launched account's setting >
-// global > shared. accountRef is the account AIH launched explicitly; empty
-// means the native `codex` command, which signs in with the Codex default
-// account (`aih codex set-default`). An inherited AIH_PROVIDER_ACCOUNT_REF is
-// deliberately ignored: a native codex started inside an account's shell still
-// uses the host credentials. Storage failures fall back to the default and are
-// reported, never blocking the launch.
-func resolveCodexHistoryScope(ctx context.Context, env []string, accountRef string, stderr io.Writer) *bool {
+// global > shared. accountRef is the account AIH launched explicitly; when
+// empty and fallbackToDefault is true (native `codex` command), it reads the
+// Codex default account (`aih codex set-default`). Bare gateway `aih codex`
+// passes fallbackToDefault=false so it follows launch > global > shared without
+// inheriting an unrelated default account's isolation. Storage failures fall
+// back to the default and are reported, never blocking the launch.
+func resolveCodexHistoryScope(ctx context.Context, env []string, accountRef string, fallbackToDefault bool, stderr io.Writer) *bool {
 	envMap := environmentSliceMap(env)
 	launch, err := codexhistoryscope.ParseMode(envMap[codexhistoryscope.EnvOverride])
 	if err != nil {
@@ -27,7 +27,7 @@ func resolveCodexHistoryScope(ctx context.Context, env []string, accountRef stri
 	}
 	aiHome := resolveAIHomePath(envMap)
 	accountRef = strings.TrimSpace(accountRef)
-	if accountRef == "" {
+	if accountRef == "" && fallbackToDefault {
 		if accounts, openErr := codexappconfig.OpenAccountStore(aiHome); openErr == nil {
 			accountRef = accounts.DefaultCodexAccountRef(ctx)
 		}

@@ -21,9 +21,16 @@ type RewriteOptions struct {
 	SessionHeaderKey string
 	// SessionHeaderValue 是本终端自己的会话身份。
 	SessionHeaderValue string
+	// PerTerminalConfig 是共享后端模式下按终端写入 thread/start|resume|fork 的配置项
+	// （如 X-Session-Id 与 X-AIH-Agent-Run-Id）。
+	PerTerminalConfig []ConfigEntry
 	// CurrentAccountOnly 是已解析的 thread/list 账号范围（codexhistoryscope）。
 	// nil 表示 inherit：原样透传客户端值；非 nil 时写入该值。
 	CurrentAccountOnly *bool
+	// PreserveThreadProviderOnResume 为 true 时，在 thread/resume 上剥离可互换的
+	// openai / aih_server / aih_* provider 覆盖，避免 Codex 0.174 报
+	// "Cannot change this thread's model provider ... on resume"。
+	PreserveThreadProviderOnResume bool
 }
 
 // RewriteClientMessage preserves the scoped app-server compatibility contract:
@@ -118,10 +125,37 @@ func RewriteClientMessage(raw []byte, opts RewriteOptions) []byte {
 				changed = true
 			}
 		}
+		// Codex 0.174 拒绝在 thread/resume 时切换 model_provider（即使同属 Responses
+		// 协议的 openai 与 aih_server）。去掉 TUI 带上的启动级 provider 覆盖后，
+		// app-server 按线程持久化记录的 provider 恢复，不再触发 -32600。
+		// thread/start 与 thread/fork 不受影响：start 用当前启动 provider，fork 允许切换。
+		if method == "thread/resume" && opts.PreserveThreadProviderOnResume {
+			if isInterchangeableCodexProvider(params["modelProvider"]) {
+				delete(params, "modelProvider")
+				changed = true
+			}
+			if isInterchangeableCodexProvider(cfg["model_provider"]) {
+				delete(cfg, "model_provider")
+				changed = true
+			}
+		}
 		// 共享后端不带进程级会话身份：改由每个终端在线程创建时声明自己的身份。
 		if key := strings.TrimSpace(opts.SessionHeaderKey); key != "" && strings.TrimSpace(opts.SessionHeaderValue) != "" {
 			if _, exists := cfg[key]; !exists {
 				if encoded, err := marshalNoEscapeHTML(strings.TrimSpace(opts.SessionHeaderValue)); err == nil {
+					cfg[key] = encoded
+					changed = true
+				}
+			}
+		}
+		for _, entry := range opts.PerTerminalConfig {
+			key := strings.TrimSpace(entry.Key)
+			val := strings.TrimSpace(entry.Value)
+			if key == "" || val == "" {
+				continue
+			}
+			if _, exists := cfg[key]; !exists {
+				if encoded, err := marshalNoEscapeHTML(val); err == nil {
 					cfg[key] = encoded
 					changed = true
 				}
@@ -211,6 +245,19 @@ func isJSONNull(raw json.RawMessage) bool {
 
 func isJSONTrue(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("true"))
+}
+
+func isInterchangeableCodexProvider(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var provider string
+	if err := json.Unmarshal(trimmed, &provider); err != nil {
+		return false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(provider))
+	return normalized == "openai" || normalized == "aih_server" || strings.HasPrefix(normalized, "aih_")
 }
 
 func isJSONEmptyString(raw json.RawMessage) bool {

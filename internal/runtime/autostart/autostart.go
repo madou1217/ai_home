@@ -74,6 +74,10 @@ func Start(ctx context.Context, options Options) error {
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if options.Role == RoleClipboard {
+			_, err := startClipboardLaunchd(ctx, options, false)
+			return err
+		}
 		_, err := run(ctx, "launchctl", "kickstart", launchdDomain()+"/"+options.Label)
 		return err
 	case "linux":
@@ -367,6 +371,11 @@ func isExecutableFile(path string) bool {
 func serviceArgs(options Options) []string {
 	server, args := serverCommand(options)
 	command := append([]string{server}, args...)
+	if options.Role == RoleClipboard {
+		// launchd must observe the resident owner's exit. The app wrapper
+		// also appends a parent-watch flag that the Clipboard CLI does not accept.
+		return command
+	}
 	// macOS TCC attributes Screen Recording and Accessibility to the job's
 	// responsible process. A stable launcher keeps that identity across server
 	// upgrades, so the user grants the permissions once instead of on every
@@ -488,6 +497,11 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 	switch runtime.GOOS {
 	case "darwin":
 		target := launchdDomain() + "/" + options.Label
+		if options.Role == RoleClipboard {
+			if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
+				return err
+			}
+		}
 		previous := launchdPIDs(ctx, target)
 		// 先注销作业再杀进程：反过来的话 KeepAlive 会立刻把进程拉回来。
 		_, _ = run(ctx, "launchctl", "bootout", target)
@@ -548,6 +562,9 @@ func StatusFor(ctx context.Context, options Options) (Status, error) {
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if options.Role == RoleClipboard {
+			return clipboardLaunchdRegistration(ctx, options)
+		}
 		return statusLaunchd(ctx, options)
 	case "linux":
 		return statusSystemd(ctx, options)
@@ -613,6 +630,10 @@ func launchdDomain() string {
 }
 
 func buildPlist(options Options) []byte {
+	keepAliveKey, keepAliveValue := "SuccessfulExit", "<false/>"
+	if options.Role == RoleClipboard {
+		keepAliveKey, keepAliveValue = "Crashed", "<true/>"
+	}
 	lines := []string{
 		"<?xml version='1.0' encoding='UTF-8'?>",
 		"<!DOCTYPE plist PUBLIC '-//Apple//DTD PLIST 1.0//EN' 'http://www.apple.com/DTDs/PropertyList-1.0.dtd'>",
@@ -632,8 +653,8 @@ func buildPlist(options Options) []byte {
 		"    <true/>",
 		"    <key>KeepAlive</key>",
 		"    <dict>",
-		"      <key>SuccessfulExit</key>",
-		"      <false/>",
+		"      <key>"+keepAliveKey+"</key>",
+		"      "+keepAliveValue,
 		"    </dict>",
 		"    <key>ExitTimeOut</key>",
 		// 服务端退出前会等正在生成的回答收尾（最多 30s），这里必须给足，
@@ -676,6 +697,11 @@ func buildPlist(options Options) []byte {
 }
 
 func installLaunchd(ctx context.Context, options Options, force bool) (Status, error) {
+	if options.Role == RoleClipboard {
+		if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
+			return Status{}, err
+		}
+	}
 	path := plistPath(options)
 	domain := launchdDomain()
 	target := domain + "/" + options.Label
@@ -735,6 +761,15 @@ func installLaunchd(ctx context.Context, options Options, force bool) (Status, e
 			return Status{}, fmt.Errorf("launchctl bootstrap: %w; load: %v", bootstrapErr, loadErr)
 		}
 	}
+	if options.Role == RoleClipboard {
+		// RunAtLoad issued one start. Retrying an ordinary receipt refusal here
+		// would override the launchd policy the installer just registered.
+		status, err := waitClipboardLaunchd(ctx, options)
+		if err == nil {
+			status.Strategy = "reinstall"
+		}
+		return status, err
+	}
 	time.Sleep(time.Second)
 	// bootstrap 成功后 RunAtLoad 已经拉起进程，这里**不能再 kickstart -k**：
 	// 那会把刚起来的实例再杀一次，重启凭空多出一个"关停→启动"窗口（旧进程退出
@@ -789,6 +824,9 @@ func Restart(ctx context.Context, options Options) (Status, error) {
 
 func restartLaunchd(ctx context.Context, options Options) (Status, error) {
 	target := launchdDomain() + "/" + options.Label
+	if options.Role == RoleClipboard {
+		return startClipboardLaunchd(ctx, options, true)
+	}
 	// 重启不比对 plist：plist 里带有调用方 PATH 等环境差异，逐次比较会把每次
 	// restart 都降级成 bootout+bootstrap（慢且多一个未注册窗口）。真正的重新
 	// 安装由 install/start 负责；restart 只在同一作业内换进程。
@@ -875,6 +913,11 @@ func firstPIDNotIn(pids []int, previous []int) int {
 }
 
 func uninstallLaunchd(ctx context.Context, options Options) error {
+	if options.Role == RoleClipboard {
+		if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
+			return err
+		}
+	}
 	_, _ = run(ctx, "launchctl", "bootout", launchdDomain()+"/"+options.Label)
 	if err := os.Remove(plistPath(options)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -931,6 +974,11 @@ func processAlive(pid int) bool {
 }
 
 func statusLaunchd(ctx context.Context, options Options) (Status, error) {
+	status, _ := readLaunchdStatus(ctx, options)
+	return status, nil
+}
+
+func readLaunchdStatus(ctx context.Context, options Options) (Status, []byte) {
 	path := plistPath(options)
 	status := Status{Supported: true, Label: options.Label, File: path, Backend: "launchd"}
 	if _, err := os.Stat(path); err == nil {
@@ -942,6 +990,7 @@ func statusLaunchd(ctx context.Context, options Options) (Status, error) {
 		if pids := parseLaunchdPIDs(raw); len(pids) > 0 {
 			status.PID = pids[0]
 		}
+		return status, raw
 	}
 	return status, nil
 }

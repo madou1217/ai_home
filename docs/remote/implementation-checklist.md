@@ -36,7 +36,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验（受 B06 协调器入站端口阻塞） |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 局部 | 12-06 实装有界重试 HMAC 打洞（零 nonce 防护与 `prflx` 限额）、QUIC keepalive 与 `UDPDemuxConn`/`connectedUDPConn` 对端过滤（`378328f7b`、`5149e6d0c`）；真实跨公网地址变化待 B06 |
 | B10 | R12/R13 | IPv4/IPv6 自动择优及重新探测 | 局部 | 12-06 实装 Happy-Eyeballs 路径评分（按 RTT/成功率择优，不硬编码 IPv6，失败降级，`378328f7b`）；真实跨公网双栈对照待 B06 |
-| B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，12-06 Mac↔Ubuntu 实测 Direct mTLS TCP（41ms）与 Peer-Relay mTLS（77ms）；公网完整 direct→relay→direct 仍待 B06 |
+| B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，12-06 Mac↔Ubuntu 实测 Direct mTLS TCP（41ms）与 Peer-Relay mTLS（77ms）；12-07 专用 Ubuntu 来宾双向实测本地 IPv4 路由撤除后 `adaptive-failover` 改派至 IPv6 TCP 收齐 17/17 块，路由恢复后不中断原作业，显式双路新作业 2.201s 即重用 QUIC，`health-preferred` 在 60 秒路径健康 TTL（实测 60.221s / 60.253s）先后过期后按 `confirmed-order` 自动回到 QUIC（7/7 块、双端字节一致，见[路径恢复实测](./2026-12-07-reliable-throughput.md#原-quic-路由恢复后的路径选择r10--r13)）；公网完整 direct→relay→direct 仍待 B06 |
 | B12 | R11 | TCP 打洞 | 待验 | 尚未实测；UDP/QUIC 首选，TCP 可行性与需求评估后开发 |
 | B13 | R13 | Tailscale native direct 对照 | 局部 | 12-04 Mac mini M4↔AWS Ubuntu ARM64：AIH Fabric Tailscale adapter 经 tailnet-only Serve 的 IPv4/IPv6 endpoint probe 均 PASS；独立 ping 观察到 IPv4 direct，但未证明每条 AIH stream 的底层路由；未覆盖 MacBook，不计为 AIH 原生 UDP P2P |
 | B14 | R10/R11 | P2P 可观测路径 | 局部 | 12-06 补齐路径字节统计与 Relay 遥测（`378328f7b`、`efc641c76`）；公网双端数据面长跑证据待 B06 |

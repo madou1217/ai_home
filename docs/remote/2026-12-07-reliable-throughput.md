@@ -84,3 +84,16 @@ Book 的内核日志按两端地址、任务端口和 `wlp3s0` 匹配出 **9 条
 Linux 真机回执来自专用 Ubuntu 来宾，Windows 和 macOS 另做无载荷套接字对照。已登记 Windows 对缺少 IPv6 路由的文档地址返回 Winsock `NetworkUnreachable` 10051，两种回环地址成功。Mac 现有 IPv6 路由可用，两个回环及文档地址的 UDP `connect` 均成功。文件作业的双向结果取自 Ubuntu 的两个独立网络命名空间。候选 Server 已构建为 Linux ARM64、macOS ARM64 和 Windows x64，两个变更包通过 `go vet`。
 
 `.test-artifacts/r01-r18-r13-route-choice/` 下的 `baseline.json`、`candidateA.json`、`candidateB.json`、`candidatePolicy.json` 保存原始回执和接收摘要。按私有 Server PID 与业务目标筛选的系统调用在 `syscall-evidence.json`，Windows 与 macOS 的系统结果另存于对应的 `*-udp-route.json`。
+
+### 原 QUIC 路由恢复后的路径选择（R10 / R13）
+
+在 `712abd4fb`（归档 SHA-256 `00ce0c46...`，Linux ARM64 Server SHA-256 `ef09bb17...`）的两次双向观测中，源端先撤掉指向已配对节点的 IPv4 路由，再提交同一设备的 QUIC（`gq-mux`）和 IPv6 TCP（`gq-tcp6`）路径。等 8,388,652 字节文件已有 2/17 块获得确认，才将原 IPv4 路由恢复到原接口、原地址。两次原作业均在 TCP 上收齐 17/17 块（各自仅改派 1 块），整个作业在原 QUIC 接口均观测到 0 个目标 UDP 数据报。路由恢复没有触发作业内重新探测、重放已确认分块或重新分配剩余分块。
+
+| 恢复路由后发起的新操作 | 产品回执与接口流量 |
+| --- | --- |
+| 立即按 `health-preferred` 提交新文件（3,145,772 字节），候选顺序为 QUIC、TCP | 两次都依据 `recent-path-evidence` 选择 TCP，收到 7/7 块、QUIC 接口 0 报。此时路径健康缓存（TTL 60 秒）里 QUIC 为 `dial-unavailable`，TCP 为 `payload-confirmed`。 |
+| 正向另起一次明确批准双路的 `adaptive-failover` 作业（6,291,500 字节） | 新作业距原作业结束 2.201 秒，立即在恢复的接口上出现新的 QUIC Initial（1,063 报、1 条连接、6 条流）。QUIC 确认 6 块、TCP 确认 7 块，重分配 0 块，两条路径均刷新为 `payload-confirmed`。 |
+| 反向静默等待原 QUIC `dial-unavailable` 记录到期（实测 60.221 秒，空闲窗 0 报）后提交 `health-preferred` | 原 QUIC 记录到期后，TCP 的成功记录仍有效。该作业仍依据 `recent-path-evidence` 选 TCP 收到 7/7 块（QUIC 接口 0 报），并刷新了 TCP 的成功时间戳。 |
+| 反向继续静默等待刷新后的 TCP 记录到期（实测 60.253 秒，空闲窗 0 报）后再提交 `health-preferred` | 两条健康记录均到期后，路径健康快照为空。新作业依据 `confirmed-order` 自动回到 QUIC（1 条连接、7 条流、1,059 个 QUIC 报、0 个 TCP 报），收齐 7/7 块并将 QUIC 记为 `payload-confirmed`。随后的显式双路作业（6,291,500 字节）恢复 QUIC 6 块 + TCP 7 块并发传输。 |
+
+两轮共 8 个文件作业的接收端计数均为 1，HTTP 下载均为 200，接收盘与 HTTP 字节均与源文件 SHA-256 逐字节一致；空闲等待期间未产生后台探测流量，两组私网 Server 退出码均为 0 且无残留命名空间进程。该结果覆盖私网内本地路由恢复后的路径健康 TTL 行为；广域公网 NAT、物理 Wi-Fi 切换和公网协调器打洞仍受 B06/H04 边界约束。原始回执、构建信息与校验摘要位于 `.test-artifacts/r01-r18-r13-path-return/`（`build.json`、`forwardA.json`、`reverseB.json`、`verified-summary.json`）。

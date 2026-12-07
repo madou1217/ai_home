@@ -237,3 +237,4 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 | R07、F09 | 原生 Pi 和 DSH 跨进程接回原收件记录。Mac→Ubuntu 的 Canonical 队列重投只占一个条目。真实浏览器切房及同房间延迟响应复核通过。[原生收件与页面](../remote/2026-12-07-native-harness-reconnect.md) | 跨机原生房间及多客户端长跑。 |
 | R16、G02、G03、G06 | 原 Mac 设备对的 12 条可靠传输获得 1.297 GB 双端一致数据。FUSE 写打开由三次往返降至一次，完整编辑保存的中位数从 17.086 秒升到 17.769 秒。[传输记录](../remote/2026-12-07-reliable-throughput.md) · [编辑器配对](../remote/2026-12-07-performance.md) | 原公网 UDP 的非对称根因、原生跨机 QUIC 吞吐和整段编辑性能目标。 |
 | R08、R18、J02、J06 | Mac、AWS Linux、Windows 实机能区分所选 Home 的存活进程与其他目录的服务。Windows doctor 分辨 WinFsp 的查询权限与实际进程状态。[平台诊断](../remote/2026-12-07-platform-diagnostics.md) | 其余桌面客户端及后台角色的正常用户操作。 |
+| R15、C08 | 隔离 Linux X11（`Xvfb :177/:178`）完成 `sync-watch-path --auto-capture --auto-paste` 双向 148 字节投递（防初始外发、防回声、1,439B 超限拒绝）、中继仅持密文证明（0 对端密钥、0 明文命中、三方信封 SHA-256 一致）、过期密文清理与撤销对端拒绝 `network_node_revoked`。[X11 自动采集粘贴与密文证明](../remote/2026-12-07-clipboard-e2ee-gui.md) | Windows/macOS 交互桌面 `OSBridge`、大文件 GUI 续传与生产部署。 |

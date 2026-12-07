@@ -52,7 +52,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
 | C07 | R13 | 发现及健康监测/动态选路 | 局部 | LAN multicast、路径选择、健康监测有局部验证；跨设备完整自动发现/切换 |
-| C08 | R15 | Clipboard E2EE/opaque mailbox | 局部 | 三物理机真实双向加密、轮换、撤销、路径版本、持久 outbox/inbox；生产迁移及运维未验；v10有界增量归档三平台及故障恢复已验（598项），容量监测/物理缩容已验（645项），运行期磁盘类型化查询及Mac>16MiB实际压力已验；前两次补审PASS、Windows超16MiB已验；紧凑目录32代（三平台，752项）已验；AWS字节压力48项通过；启动逐代磁盘归并三平台及独立审查PASS；v10离线逐代磁盘归并三平台/CLI141项/独立审查PASS；正式无损目录换代及恢复已验（32→1后第33次追加，114691行6→2，独立源码/证据复审PASS）；累计容量上限、单代解析内存预算及生产未闭环 |
+| C08 | R15 | Clipboard E2EE/opaque mailbox | 局部 | 三物理机真实双向加密、轮换、撤销、路径版本、持久 outbox/inbox；生产迁移及运维未验；v10有界增量归档三平台及故障恢复已验（598项），容量监测/物理缩容已验（645项），运行期磁盘类型化查询及Mac>16MiB实际压力已验；前两次补审PASS、Windows超16MiB已验；紧凑目录32代（三平台，752项）已验；AWS字节压力48项通过；启动逐代磁盘归并三平台及独立审查PASS；v10离线逐代磁盘归并三平台/CLI141项/独立审查PASS；正式无损目录换代及恢复已验（32→1后第33次追加，114691行6→2，独立源码/证据复审PASS）；12-07 隔离 Linux X11（`Xvfb :177/:178`）实测 `sync-watch-path --auto-capture --auto-paste` 双向 148 字节投递（防初始外发/防回声/1,439B 超限 `item_too_large` 拦截）、中继仅持密文证明（0 对端密钥、0 明文命中、三方信封 SHA-256 一致、24B nonce+16B tag）、过期密文清理与 `network_node_revoked` 拒绝，见[X11 自动采集粘贴与密文证明](./2026-12-07-clipboard-e2ee-gui.md)；Windows/macOS 交互桌面 `OSBridge`、累计容量上限、单代解析内存预算及生产未闭环 |
 | C09 | R15/R16 | Bulk/文本/分片传输 | 局部 | TCP/QUIC/relay、多lane、receipt、SHA、路径版本/缓存隔离；长期容量和公网性能 |
 | C10 | R18 | Resident 前台 CLI | 局部 | Mac49/Linux49/Windows44 核心真实运行检查，基线9b5b33c；非宿主服务 |
 | C11 | R14 | Proxy borrowing 出口借用 | 局部 | Mac→Windows、Mac→AWS→Windows 实测；12-06 补齐 `--fabric`/`--fabric-path`/`--allow-relay`、`--peer` 重连、peer 绑定 `ProxyBorrowBackend` 与严格 WebUI API 校验（`d26b23a84`、`5149e6d0c`）；公网 P2P 借用待 B06 |

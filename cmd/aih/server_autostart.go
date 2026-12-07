@@ -310,6 +310,12 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		}
 	}
 	roleArgs = append(roleArgs, parsed.roleArgs...)
+	if role == autostart.RoleClipboard && (parsed.action == "install" || parsed.action == "render") {
+		roleArgs, err = clipboardServiceArgs(roleArgs)
+		if err != nil {
+			return autostart.Options{}, err
+		}
+	}
 	label := strings.TrimSpace(parsed.label)
 	if label == "" {
 		label = autostart.DefaultLabelForRole(role)
@@ -320,11 +326,6 @@ func resolveAutostartRoleOptions(runtime commandRuntime, role autostart.ServiceR
 		HostHome:            hostHome,
 		ServerBinary:        cliBinary,
 		PreferTaskScheduler: parsed.preferSchtasks,
-	}
-	if !requireBinary && role == autostart.RoleClipboard && len(roleArgs) == 0 {
-		// status/uninstall/stop only need label and home, not role invocation args.
-		base.Args = []string{"network", "clipboard-e2ee", "resident-status"}
-		return autostart.BuildRoleOptions(role, base, nil)
 	}
 	return autostart.BuildRoleOptions(role, base, roleArgs)
 }

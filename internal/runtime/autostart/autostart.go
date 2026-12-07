@@ -68,7 +68,7 @@ func ServiceRestartCommand(label string) (string, []string, error) {
 // Start 在受管服务已安装但进程未运行时把它拉起来（重启的后半段）。
 // 与 Install 分开：Install 会重建 plist/unit，Start 只负责启动。
 func Start(ctx context.Context, options Options) error {
-	options, err := normalize(options)
+	options, err := normalizeBase(options)
 	if err != nil {
 		return err
 	}
@@ -110,6 +110,7 @@ func ServiceJobLoaded(ctx context.Context, label string) bool {
 }
 
 type Options struct {
+	Role         ServiceRole
 	Label        string
 	Home         string
 	HostHome     string
@@ -217,13 +218,29 @@ func normalizeBase(options Options) (Options, error) {
 	return options, nil
 }
 
-func normalize(options Options) (Options, error) {
+// normalizeCommand checks executable service definitions. Operations on an
+// existing registration need only its label and home.
+func normalizeCommand(options Options) (Options, error) {
 	options, err := normalizeBase(options)
 	if err != nil {
 		return options, err
 	}
 	if strings.TrimSpace(options.ServerBinary) == "" {
 		return options, errors.New("autostart_server_binary_required")
+	}
+	if options.Role == RoleClipboard {
+		args := options.Args
+		if len(args) < 4 || args[0] != "network" || args[1] != "clipboard-e2ee" || args[2] != "resident-run" || strings.TrimSpace(args[3]) == "" {
+			return options, errors.New("clipboard autostart requires resident-run <role> and its approved arguments")
+		}
+	}
+	return options, nil
+}
+
+func normalize(options Options) (Options, error) {
+	options, err := normalizeCommand(options)
+	if err != nil {
+		return options, err
 	}
 	if info, err := os.Stat(options.ServerBinary); err != nil || info.IsDir() {
 		return options, fmt.Errorf("autostart_server_binary_unavailable: %s", options.ServerBinary)
@@ -786,8 +803,10 @@ func restartLaunchd(ctx context.Context, options Options) (Status, error) {
 
 func restartSystemd(ctx context.Context, options Options) (Status, error) {
 	unit := options.Label + ".service"
-	// 强制：直接 SIGKILL，不等服务端的收尾窗口。
-	_, _ = run(ctx, "systemctl", "--user", "kill", "--signal=SIGKILL", unit)
+	// The clipboard owner commits its clean finish after its workers join on TERM.
+	if options.Role != RoleClipboard {
+		_, _ = run(ctx, "systemctl", "--user", "kill", "--signal=SIGKILL", unit)
+	}
 	if _, err := run(ctx, "systemctl", "--user", "restart", unit); err != nil {
 		return Status{}, err
 	}
@@ -951,18 +970,27 @@ func buildUnit(options Options) []byte {
 		"Description=" + options.Description,
 		"After=network-online.target",
 		"Wants=network-online.target",
+	}
+	restart := "always"
+	if options.Role == RoleClipboard {
+		// Approval and certificate failures exit normally with a nonzero status.
+		// Only retry an abnormal process death, subject to the manager's limit.
+		restart = "on-abnormal"
+		lines = append(lines, "StartLimitIntervalSec=60", "StartLimitBurst=3")
+	}
+	lines = append(lines,
 		"",
 		"[Service]",
 		"Type=simple",
-		"ExecStart=" + strings.Join(quoted, " "),
-		"WorkingDirectory=" + options.WorkingDir,
-		"Restart=always",
+		"ExecStart="+strings.Join(quoted, " "),
+		"WorkingDirectory="+options.WorkingDir,
+		"Restart="+restart,
 		"RestartSec=5",
 		"TimeoutStopSec=45",
 		"",
 		"[Install]",
 		"WantedBy=default.target",
-	}
+	)
 	for _, item := range serviceEnv(options) {
 		insertAt := len(lines) - 3
 		lines = append(lines, "")

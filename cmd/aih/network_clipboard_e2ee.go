@@ -285,9 +285,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 			mode = "run"
 			args = args[1:]
 		}
-		switch args[0] {
-		case "relay", "relay-tailnet", "sync-watch-path", "sync-console-path", "send-watch-path":
-		default:
+		if !validClipboardResidentArgs(args) {
 			return errInvalidCommand
 		}
 	}
@@ -513,27 +511,8 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 	default:
 		return errInvalidCommand
 	}
-	if cliOpts.headless && operation != "console" && operation != "sync-console" {
-		return fmt.Errorf("%w: --headless is only valid with console, console-path, or sync-console-path", errInvalidCommand)
-	}
-	if cliOpts.bridgeEnabled() {
-		switch operation {
-		case "sync-watch", "sync-console", "console":
-		case "send-watch":
-			if cliOpts.autoPaste {
-				return fmt.Errorf("%w: --auto-paste requires sync-watch, sync-console, or console", errInvalidCommand)
-			}
-		default:
-			return fmt.Errorf("%w: --auto-capture/--auto-paste is not supported for %s", errInvalidCommand, operation)
-		}
-		if cliOpts.autoCapture && len(cliOpts.capturePeers) == 0 {
-			return fmt.Errorf("%w: --auto-capture requires at least one --capture-peer <node-id> (or AIH_CLIPBOARD_CAPTURE_PEERS)", errInvalidCommand)
-		}
-		for _, peer := range cliOpts.capturePeers {
-			if !network.ValidNodeID(peer) || peer == issuer {
-				return network.ErrIdentity
-			}
-		}
+	if err := validateClipboardOperationFlags(operation, issuer, cliOpts); err != nil {
+		return err
 	}
 	home, err := resolveAIHomeDir(r)
 	if err != nil {
@@ -984,6 +963,7 @@ func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store,
 }
 
 type clipboardE2EEFlags struct {
+	rawOptions      []string
 	headless        bool
 	credentialFile  string
 	autoCapture     bool
@@ -991,6 +971,32 @@ type clipboardE2EEFlags struct {
 	capturePeers    []network.NodeID
 	captureInterval time.Duration
 	captureMaxBytes int
+}
+
+func validateClipboardOperationFlags(operation string, issuer network.NodeID, cliOpts clipboardE2EEFlags) error {
+	if cliOpts.headless && operation != "console" && operation != "sync-console" {
+		return fmt.Errorf("%w: --headless is only valid with console, console-path, or sync-console-path", errInvalidCommand)
+	}
+	if cliOpts.bridgeEnabled() {
+		switch operation {
+		case "sync-watch", "sync-console", "console":
+		case "send-watch":
+			if cliOpts.autoPaste {
+				return fmt.Errorf("%w: --auto-paste requires sync-watch, sync-console, or console", errInvalidCommand)
+			}
+		default:
+			return fmt.Errorf("%w: --auto-capture/--auto-paste is not supported for %s", errInvalidCommand, operation)
+		}
+		if cliOpts.autoCapture && len(cliOpts.capturePeers) == 0 {
+			return fmt.Errorf("%w: --auto-capture requires at least one --capture-peer <node-id> (or AIH_CLIPBOARD_CAPTURE_PEERS)", errInvalidCommand)
+		}
+		for _, peer := range cliOpts.capturePeers {
+			if !network.ValidNodeID(peer) || peer == issuer {
+				return network.ErrIdentity
+			}
+		}
+	}
+	return nil
 }
 
 func (f clipboardE2EEFlags) bridgeEnabled() bool {
@@ -1023,6 +1029,7 @@ func extractClipboardE2EEOptions(args []string, lookupEnv func(string) (string, 
 			positional = append(positional, tok)
 			continue
 		}
+		first := i
 		name, inline, hasInline := strings.Cut(tok, "=")
 		switch name {
 		case "--headless":
@@ -1083,6 +1090,7 @@ func extractClipboardE2EEOptions(args []string, lookupEnv func(string) (string, 
 		default:
 			return nil, opts, fmt.Errorf("%w: unknown option %s", errInvalidCommand, name)
 		}
+		opts.rawOptions = append(opts.rawOptions, args[first:i+1]...)
 	}
 	if lookupEnv != nil {
 		if opts.credentialFile == "" {

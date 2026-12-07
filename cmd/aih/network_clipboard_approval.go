@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
@@ -14,6 +15,59 @@ import (
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
+
+func isClipboardResidentRun(args []string) bool {
+	if len(args) < 3 || args[0] != "network" || args[1] != "clipboard-e2ee" {
+		return false
+	}
+	positional, _, err := extractClipboardE2EEOptions(args[2:], nil)
+	return err == nil && len(positional) > 0 && positional[0] == "resident-run"
+}
+
+// validClipboardResidentArgs checks positional arguments after the common
+// Clipboard flags have been parsed. Path and certificate checks run at startup.
+func validClipboardResidentArgs(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "relay":
+		return len(args) == 5
+	case "relay-tailnet":
+		return len(args) == 7
+	case "sync-watch-path", "sync-console-path", "send-watch-path":
+		return len(args) == 6 || len(args) == 9
+	default:
+		return false
+	}
+}
+
+// clipboardServiceArgs renders a command that can run without an interactive
+// terminal. Only options delivered to the service participate in validation.
+func clipboardServiceArgs(args []string) ([]string, error) {
+	positional, flags, err := extractClipboardE2EEOptions(args, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(positional) < 2 || positional[0] != "resident-run" || !validClipboardResidentArgs(positional[1:]) {
+		return nil, errors.New("clipboard autostart requires resident-run <role> and its approved arguments")
+	}
+	operation := strings.TrimSuffix(positional[1], "-path")
+	// Only watch roles accept clipboard peers. Their first operand identifies the issuer.
+	if err := validateClipboardOperationFlags(operation, network.NodeID(positional[2]), flags); err != nil {
+		return nil, err
+	}
+	if operation == "sync-console" {
+		if !flags.headless {
+			return nil, errors.New("clipboard console autostart requires --headless and --credential-file")
+		}
+		if err := validateHeadlessConsoleAuth(flags, nil); err != nil {
+			return nil, err
+		}
+	}
+	// Preserve the ordering and values of repeated options.
+	return append(positional, flags.rawOptions...), nil
+}
 
 // This binding includes the immutable path incarnations and local issuer
 // epoch, not just the arguments. Leaf renewal for the same identity and

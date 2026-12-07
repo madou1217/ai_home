@@ -302,6 +302,11 @@ func execute(args []string, runtime commandRuntime) int {
 	err := runCLI(ctx, args, runtime)
 	select {
 	case received := <-signalCh:
+		// A managed clipboard owner joins workers and commits its final receipt.
+		// Report that outcome to the service manager, including any cleanup error.
+		if (received == os.Interrupt || received == syscall.SIGTERM) && isClipboardResidentRun(args) {
+			break
+		}
 		switch received {
 		case os.Interrupt:
 			return 130

@@ -1,7 +1,6 @@
 package autostart
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -73,6 +72,7 @@ type RoleDescriptor struct {
 // clipboard-e2ee resident roles without mutating caller slices.
 func BuildRoleOptions(role ServiceRole, base Options, roleArgs []string) (Options, error) {
 	opts := base
+	opts.Role = role
 	switch role {
 	case RoleServer:
 		if strings.TrimSpace(opts.Label) == "" {
@@ -118,10 +118,7 @@ func BuildRoleOptions(role ServiceRole, base Options, roleArgs []string) (Option
 			opts.LogFile = filepath.Join(opts.Home, "logs", "services", "clipboard-e2ee.log")
 		}
 		opts.RequireNode = false
-		if len(opts.Args) == 0 {
-			if len(roleArgs) == 0 {
-				return Options{}, errors.New("clipboard role requires explicit resident role arguments (for example: resident-run sync-watch-path ...)")
-			}
+		if len(opts.Args) == 0 && len(roleArgs) > 0 {
 			args := []string{"network", "clipboard-e2ee"}
 			args = append(args, roleArgs...)
 			opts.Args = args
@@ -135,36 +132,27 @@ func BuildRoleOptions(role ServiceRole, base Options, roleArgs []string) (Option
 
 // BuildLaunchdPlist renders the launchd plist XML for the provided options.
 func BuildLaunchdPlist(options Options) ([]byte, error) {
-	normalized, err := normalizeBase(options)
+	normalized, err := normalizeCommand(options)
 	if err != nil {
 		return nil, err
-	}
-	if strings.TrimSpace(normalized.ServerBinary) == "" {
-		return nil, errors.New("autostart_server_binary_required")
 	}
 	return buildPlist(normalized), nil
 }
 
 // BuildSystemdUnit renders the systemd --user unit file for the provided options.
 func BuildSystemdUnit(options Options) ([]byte, error) {
-	normalized, err := normalizeBase(options)
+	normalized, err := normalizeCommand(options)
 	if err != nil {
 		return nil, err
-	}
-	if strings.TrimSpace(normalized.ServerBinary) == "" {
-		return nil, errors.New("autostart_server_binary_required")
 	}
 	return buildUnit(normalized), nil
 }
 
 // BuildWindowsSCMConfig builds a Windows SCM service descriptor for the provided options.
 func BuildWindowsSCMConfig(options Options) (WindowsSCMDescriptor, error) {
-	normalized, err := normalizeBase(options)
+	normalized, err := normalizeCommand(options)
 	if err != nil {
 		return WindowsSCMDescriptor{}, err
-	}
-	if strings.TrimSpace(normalized.ServerBinary) == "" {
-		return WindowsSCMDescriptor{}, errors.New("autostart_server_binary_required")
 	}
 	bin, args := serverCommand(normalized)
 	envMap := make(map[string]string)

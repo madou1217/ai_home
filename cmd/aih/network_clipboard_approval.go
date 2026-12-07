@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	ec "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 )
@@ -69,10 +71,50 @@ func clipboardServiceArgs(args []string) ([]string, error) {
 	return append(positional, flags.rawOptions...), nil
 }
 
+type clipboardResidentPolicy struct {
+	Headless       bool
+	CredentialFile string
+	AutoCapture    bool
+	AutoPaste      bool
+	Recipients     []network.NodeID
+	PollInterval   time.Duration
+	MaxTextBytes   int
+}
+
+// Bind effective background permissions after CLI and environment resolution.
+// Omitting a default policy preserves receipts issued for ordinary roles.
+func (f clipboardE2EEFlags) residentPolicy() *clipboardResidentPolicy {
+	if !f.headless && !f.bridgeEnabled() {
+		return nil
+	}
+	p := &clipboardResidentPolicy{Headless: f.headless, AutoCapture: f.autoCapture, AutoPaste: f.autoPaste}
+	if f.headless {
+		// An empty path selects the environment-authorized stdout destination.
+		// Keep the actual file operand: cleaning a path through a symlink can change its target.
+		p.CredentialFile = f.credentialFile
+	}
+	if f.bridgeEnabled() {
+		p.PollInterval = f.captureInterval
+		if p.PollInterval == 0 {
+			p.PollInterval = ec.DefaultBridgePollInterval
+		}
+		p.MaxTextBytes = f.captureMaxBytes
+		if p.MaxTextBytes == 0 {
+			p.MaxTextBytes = ec.DefaultBridgeMaxTextBytes
+		}
+	}
+	if f.autoCapture {
+		peers := slices.Clone(f.capturePeers)
+		slices.Sort(peers)
+		p.Recipients = slices.Compact(peers)
+	}
+	return p
+}
+
 // This binding includes the immutable path incarnations and local issuer
 // epoch, not just the arguments. Leaf renewal for the same identity and
 // root set remains allowed. It is not a DB rollback or binary attestation.
-func residentFingerprint(ctx context.Context, s *ni.Store, m *nf.Manager, certs *rt.Certificates, paths *nf.ClipboardMailboxPaths, home string, args []string) ([32]byte, error) {
+func residentFingerprint(ctx context.Context, s *ni.Store, m *nf.Manager, certs *rt.Certificates, paths *nf.ClipboardMailboxPaths, home string, args []string, flags clipboardE2EEFlags) ([32]byte, error) {
 	var zero [32]byte
 	spec := struct {
 		Domain string
@@ -82,7 +124,8 @@ func residentFingerprint(ctx context.Context, s *ni.Store, m *nf.Manager, certs 
 		Roots  [32]byte
 		Paths  [2]network.PathVersion
 		Epoch  uint64
-	}{Domain: "aih-clipboard-resident-approval/1", Home: home, Node: m.NodeID(), Args: args, Roots: certs.RootFingerprint()}
+		Policy *clipboardResidentPolicy `json:",omitempty"`
+	}{Domain: "aih-clipboard-resident-approval/1", Home: home, Node: m.NodeID(), Args: args, Roots: certs.RootFingerprint(), Policy: flags.residentPolicy()}
 	if paths != nil {
 		tr, e := s.Get(ctx, paths.Issuer())
 		if e != nil {

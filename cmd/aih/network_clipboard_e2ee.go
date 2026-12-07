@@ -617,7 +617,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 	defer certs.Close()
 	var fp [32]byte
 	if mode != "" {
-		fp, err = residentFingerprint(ctx, s, m, certs, paths, home, args)
+		fp, err = residentFingerprint(ctx, s, m, certs, paths, home, args, cliOpts)
 		if err != nil {
 			return err
 		}

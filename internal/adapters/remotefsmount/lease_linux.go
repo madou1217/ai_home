@@ -329,7 +329,9 @@ func (l *leasedClient) closeLease(id string) error {
 	if id == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Managed unmount waits up to ten seconds. Leave time to deliver the
+	// retirement result, including its transport error, to that waiter.
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 	defer cancel()
 	for {
 		var result p.MountLeaseCloseResult

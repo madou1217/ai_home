@@ -24,6 +24,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/clipboardmailbox"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
 	nt "github.com/madou1217/ai_home/internal/adapters/networktransport"
+	"github.com/madou1217/ai_home/internal/runtime/autostart"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	ui "github.com/madou1217/ai_home/internal/transport/http/clipboardlocalui"
@@ -153,6 +154,14 @@ Opt-in OS clipboard bridge flags (for sync-watch-path, sync-console-path, send-w
   --headless [--credential-file <abs-path>]
 Resident roles emit local certificate status; a changed CA can be reloaded via SIGHUP or explicit reload.`)
 		return e
+	}
+	var demand autostart.ClipboardLaunchdDemand
+	var err error
+	if args[0] == "resident-run" {
+		demand, err = autostart.PrepareClipboardLaunchdRun()
+		if err != nil {
+			return err
+		}
 	}
 	args, cliOpts, err := extractClipboardE2EEOptions(args, r.lookupEnv)
 	if err != nil {
@@ -622,6 +631,9 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 			return err
 		}
 	}
+	runRole := func(work func() error) error {
+		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, demand, work)
+	}
 	if operation == "relay" {
 		db, e := s.ClipboardMailboxDB(ctx)
 		if e != nil {
@@ -637,7 +649,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 			}
 			relayStartup = false
 		}
-		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+		return runRole(func() error {
 			var relay *rt.Relay
 			if args[0] == "relay-tailnet" {
 				relay, e = rt.OpenTailnetRelay(ctx, m, mb, certs, https, token, localBinary, localSocket)
@@ -665,7 +677,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		return err
 	}
 	if operation == "sync-console" {
-		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+		return runRole(func() error {
 			lineOut := &lockedLineWriter{w: r.stderr}
 			var bridgeOpts *rt.BridgeOptions
 			if cliOpts.bridgeEnabled() {
@@ -694,7 +706,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 		})
 	}
 	if operation == "sync-watch" {
-		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+		return runRole(func() error {
 			lineOut := &lockedLineWriter{w: r.stderr}
 			var bridgeOpts *rt.BridgeOptions
 			if cliOpts.bridgeEnabled() {
@@ -767,7 +779,7 @@ Resident roles emit local certificate status; a changed CA can be reloaded via S
 			}
 			return nil
 		case "send-watch":
-			e = withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+			e = runRole(func() error {
 				lineOut := &lockedLineWriter{w: r.stderr}
 				if !cliOpts.autoCapture {
 					return runClipboardResident(ctx, lineOut, certs, "send-watch", sender.Run)

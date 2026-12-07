@@ -434,7 +434,7 @@ func serverCommand(options Options) (string, []string) {
 }
 
 // serviceEnv 返回确定顺序的服务环境变量，额外 Env 覆盖标准值。
-func serviceEnv(options Options) [][2]string {
+func serviceEnv(options Options, managed ...[2]string) [][2]string {
 	env := map[string]string{
 		"HOME":         options.HostHome,
 		"PATH":         os.Getenv("PATH"),
@@ -444,6 +444,9 @@ func serviceEnv(options Options) [][2]string {
 		if key = strings.TrimSpace(key); key != "" {
 			env[key] = value
 		}
+	}
+	for _, item := range managed {
+		env[item[0]] = item[1]
 	}
 	keys := make([]string, 0, len(env))
 	for key := range env {
@@ -496,12 +499,10 @@ func StopWithMode(ctx context.Context, options Options, force bool) error {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		target := launchdDomain() + "/" + options.Label
 		if options.Role == RoleClipboard {
-			if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
-				return err
-			}
+			return stopClipboardLaunchd(ctx, options, force)
 		}
+		target := launchdDomain() + "/" + options.Label
 		previous := launchdPIDs(ctx, target)
 		// 先注销作业再杀进程：反过来的话 KeepAlive 会立刻把进程拉回来。
 		_, _ = run(ctx, "launchctl", "bootout", target)
@@ -631,8 +632,12 @@ func launchdDomain() string {
 
 func buildPlist(options Options) []byte {
 	keepAliveKey, keepAliveValue := "SuccessfulExit", "<false/>"
+	var managed [][2]string
 	if options.Role == RoleClipboard {
-		keepAliveKey, keepAliveValue = "Crashed", "<true/>"
+		demand := clipboardLaunchdDemand(options.Home, options.Label)
+		keepAliveKey = "PathState"
+		keepAliveValue = "<dict><key>" + xmlEscape(demand.path) + "</key><true/></dict>"
+		managed = [][2]string{{clipboardLaunchdLabelEnv, options.Label}, {"AIH_HOME_DIR", options.Home}}
 	}
 	lines := []string{
 		"<?xml version='1.0' encoding='UTF-8'?>",
@@ -683,7 +688,7 @@ func buildPlist(options Options) []byte {
 		"    <key>EnvironmentVariables</key>",
 		"    <dict>",
 	)
-	for _, item := range serviceEnv(options) {
+	for _, item := range serviceEnv(options, managed...) {
 		lines = append(lines, "      <key>"+xmlEscape(item[0])+"</key>")
 		lines = append(lines, "      <string>"+xmlEscape(item[1])+"</string>")
 	}
@@ -697,57 +702,59 @@ func buildPlist(options Options) []byte {
 }
 
 func installLaunchd(ctx context.Context, options Options, force bool) (Status, error) {
-	if options.Role == RoleClipboard {
-		if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
-			return Status{}, err
-		}
-	}
 	path := plistPath(options)
 	domain := launchdDomain()
 	target := domain + "/" + options.Label
 	desired := buildPlist(options)
-	// 作业已注册且 plist 未变时，重启只是在**同一作业内换进程**：
-	// `launchctl kickstart -k` 原子替换，没有未注册窗口。
-	// 真机实测（2026-11-20）：`launchctl bootout` 9ms 就返回，而旧进程会按
-	// ExitTimeOut 继续存活最长 12s；这期间 `bootstrap` 一律返回
-	// "Bootstrap failed: 5: Input/output error"，重试再多也只能等。
-	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, desired) {
-		// 只有强制重启才在作业内直接换进程；普通安装（force=false）保持
-		// 原有的 bootout/bootstrap 流程，避免 install 顺手 SIGKILL 运行中的服务。
-		if force && ServiceJobLoaded(ctx, options.Label) {
-			if status, ok := kickstartLaunchd(ctx, target, options); ok {
-				status.Strategy = "in_place"
-				return status, nil
+	if options.Role == RoleClipboard {
+		if err := StopWithMode(ctx, options, force); err != nil {
+			return Status{}, err
+		}
+	} else {
+		// 作业已注册且 plist 未变时，重启只是在**同一作业内换进程**：
+		// `launchctl kickstart -k` 原子替换，没有未注册窗口。
+		// 真机实测（2026-11-20）：`launchctl bootout` 9ms 就返回，而旧进程会按
+		// ExitTimeOut 继续存活最长 12s；这期间 `bootstrap` 一律返回
+		// "Bootstrap failed: 5: Input/output error"，重试再多也只能等。
+		if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, desired) {
+			// 只有强制重启才在作业内直接换进程；普通安装（force=false）保持
+			// 原有的 bootout/bootstrap 流程，避免 install 顺手 SIGKILL 运行中的服务。
+			if force && ServiceJobLoaded(ctx, options.Label) {
+				if status, ok := kickstartLaunchd(ctx, target, options); ok {
+					status.Strategy = "in_place"
+					return status, nil
+				}
 			}
 		}
-	}
-	previous := launchdPIDs(ctx, target)
-	if force {
-		// 强制：先 SIGKILL，避免 bootout 之后还要等收尾窗口。
-		for _, pid := range previous {
-			_, _ = run(ctx, "kill", "-KILL", strconv.Itoa(pid))
+		previous := launchdPIDs(ctx, target)
+		if force {
+			// 强制：先 SIGKILL，避免 bootout 之后还要等收尾窗口。
+			for _, pid := range previous {
+				_, _ = run(ctx, "kill", "-KILL", strconv.Itoa(pid))
+			}
+		}
+		_, _ = run(ctx, "launchctl", "bootout", target)
+		// bootout 只把作业从 launchd 注销，旧进程仍可能在优雅关闭（最长 10s）。
+		// 只要旧进程还活着，launchctl bootstrap 就一律返回 Input/output error，
+		// 重试再多也没用，所以先等进程真正退出。
+		for attempt := 0; attempt < 50; attempt++ {
+			if _, err := run(ctx, "launchctl", "print", target); err != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !force {
+			waitProcessExit(previous, launchdShutdownWait)
 		}
 	}
-	_, _ = run(ctx, "launchctl", "bootout", target)
-	// bootout 只把作业从 launchd 注销，旧进程仍可能在优雅关闭（最长 10s）。
-	// 只要旧进程还活着，launchctl bootstrap 就一律返回 Input/output error，
-	// 重试再多也没用，所以先等进程真正退出。
-	for attempt := 0; attempt < 50; attempt++ {
-		if _, err := run(ctx, "launchctl", "print", target); err != nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if !force {
-		waitProcessExit(previous, launchdShutdownWait)
-	}
-	if err := atomicWrite(path, buildPlist(options), 0600); err != nil {
+	if err := atomicWrite(path, desired, 0600); err != nil {
 		return Status{}, err
 	}
+	manager := launchctlBinary(options)
 	var bootstrapErr error
 	deadline := time.Now().Add(launchdBootstrapWindow)
 	for {
-		if _, bootstrapErr = run(ctx, "launchctl", "bootstrap", domain, path); bootstrapErr == nil {
+		if _, bootstrapErr = run(ctx, manager, "bootstrap", domain, path); bootstrapErr == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -757,7 +764,7 @@ func installLaunchd(ctx context.Context, options Options, force bool) (Status, e
 	}
 	if bootstrapErr != nil {
 		// launchctl load is the legacy fallback for older launchd versions.
-		if _, loadErr := run(ctx, "launchctl", "load", path); loadErr != nil {
+		if _, loadErr := run(ctx, manager, "load", path); loadErr != nil {
 			return Status{}, fmt.Errorf("launchctl bootstrap: %w; load: %v", bootstrapErr, loadErr)
 		}
 	}
@@ -914,11 +921,12 @@ func firstPIDNotIn(pids []int, previous []int) int {
 
 func uninstallLaunchd(ctx context.Context, options Options) error {
 	if options.Role == RoleClipboard {
-		if _, err := clipboardLaunchdRegistration(ctx, options); err != nil {
+		if err := StopWithMode(ctx, options, false); err != nil {
 			return err
 		}
+	} else {
+		_, _ = run(ctx, "launchctl", "bootout", launchdDomain()+"/"+options.Label)
 	}
-	_, _ = run(ctx, "launchctl", "bootout", launchdDomain()+"/"+options.Label)
 	if err := os.Remove(plistPath(options)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -973,26 +981,49 @@ func processAlive(pid int) bool {
 	return process.Signal(syscall.Signal(0)) == nil
 }
 
-func statusLaunchd(ctx context.Context, options Options) (Status, error) {
-	status, _ := readLaunchdStatus(ctx, options)
-	return status, nil
+func launchctlBinary(options Options) string {
+	if options.Role == RoleClipboard {
+		return "/bin/launchctl"
+	}
+	return "launchctl"
 }
 
-func readLaunchdStatus(ctx context.Context, options Options) (Status, []byte) {
+func statusLaunchd(ctx context.Context, options Options) (Status, error) {
+	status, _, err := readLaunchdStatus(ctx, options)
+	return status, err
+}
+
+func readLaunchdStatus(ctx context.Context, options Options) (Status, []byte, error) {
 	path := plistPath(options)
 	status := Status{Supported: true, Label: options.Label, File: path, Backend: "launchd"}
 	if _, err := os.Stat(path); err == nil {
 		status.Installed = true
+	} else if options.Role == RoleClipboard && !errors.Is(err, os.ErrNotExist) {
+		return status, nil, err
 	}
 	target := launchdDomain() + "/" + options.Label
-	if raw, err := run(ctx, "launchctl", "print", target); err == nil {
-		status.Loaded = true
-		if pids := parseLaunchdPIDs(raw); len(pids) > 0 {
-			status.PID = pids[0]
+	raw, err := run(ctx, launchctlBinary(options), "print", target)
+	if err != nil {
+		if options.Role == RoleClipboard && !missingClipboardLaunchdJob(raw, err, options.Label) {
+			return status, nil, err
 		}
-		return status, raw
+		return status, nil, nil
 	}
-	return status, nil
+	status.Loaded = true
+	if options.Role == RoleClipboard {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if value, ok := strings.CutPrefix(line, "\tpid = "); ok {
+				pid, err := strconv.Atoi(value)
+				if err != nil || pid <= 0 || status.PID != 0 {
+					return status, nil, errors.New("unexpected clipboard launchd PID")
+				}
+				status.PID = pid
+			}
+		}
+	} else if pids := parseLaunchdPIDs(raw); len(pids) > 0 {
+		status.PID = pids[0]
+	}
+	return status, raw, nil
 }
 
 func unitPath(options Options) string {

@@ -13,6 +13,7 @@ import (
 	wire "github.com/madou1217/ai_home/core/clipboarde2ee"
 	"github.com/madou1217/ai_home/core/network"
 	ni "github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	"github.com/madou1217/ai_home/internal/runtime/autostart"
 	ec "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeclient"
 	rt "github.com/madou1217/ai_home/internal/runtime/clipboarde2eeruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
@@ -144,7 +145,7 @@ func residentFingerprint(ctx context.Context, s *ni.Store, m *nf.Manager, certs 
 	return sha256.Sum256(raw), nil
 }
 
-func withResidentApproval(ctx context.Context, r commandRuntime, s *ni.Store, mode string, expected int64, fp [32]byte, work func() error) error {
+func withResidentApproval(ctx context.Context, r commandRuntime, s *ni.Store, mode string, expected int64, fp [32]byte, demand autostart.ClipboardLaunchdDemand, work func() error) error {
 	switch mode {
 	case "":
 		return work()
@@ -160,7 +161,7 @@ func withResidentApproval(ctx context.Context, r commandRuntime, s *ni.Store, mo
 			return e
 		}
 		// A panic or process death must leave the durable start outstanding.
-		e = work()
+		e = demand.Run(claim.Starts < wire.ResidentMaxStarts, work)
 		clean := ctx.Err() != nil && e == nil
 		finish, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

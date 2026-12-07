@@ -139,6 +139,11 @@ func prepareGeminiGatewaySettings(env []string, platform, hostHome string) ([]st
 		}
 	}
 	env = setEnvironmentValue(env, "GEMINI_CLI_HOME", dir)
+	// Gemini saves folder approvals by atomic rename, which replaces a file symlink.
+	const trustedFoldersEnv = "GEMINI_CLI_TRUSTED_FOLDERS_PATH"
+	if path, _ := environmentValue(env, trustedFoldersEnv); path == "" {
+		env = setEnvironmentValue(env, trustedFoldersEnv, filepath.Join(hostRoot, "trustedFolders.json"))
+	}
 	env = setEnvironmentValue(env, "GEMINI_CLI_SYSTEM_SETTINGS_PATH", system)
 	env = setEnvironmentValue(env, "GEMINI_CLI_SYSTEM_DEFAULTS_PATH", defaults)
 	complete = true

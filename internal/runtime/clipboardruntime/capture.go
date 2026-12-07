@@ -38,6 +38,7 @@ type Capture struct {
 
 	mu           sync.Mutex
 	capability   clipboardio.Capability
+	readFailure  string
 	enabled      bool
 	active       bool
 	lastHash     string
@@ -50,7 +51,9 @@ type Capture struct {
 // NewCapture creates a Capture runtime bound to service and platform IO.
 func NewCapture(service *clipboard.Service, reader clipboardio.Reader) *Capture {
 	capStatus := clipboardio.Capability{Supported: false, Reason: "clipboard IO reader not configured"}
-	if reader != nil {
+	if captureProbe, ok := reader.(interface{ ProbeCapture() clipboardio.Capability }); ok {
+		capStatus = captureProbe.ProbeCapture()
+	} else if reader != nil {
 		capStatus = reader.Probe()
 	}
 	return &Capture{
@@ -123,11 +126,31 @@ func (c *Capture) Status() clipboard.CaptureStatus {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	reason := c.capability.Reason
+	if c.readFailure != "" && c.enabled {
+		reason = c.readFailure
+	}
 	return clipboard.CaptureStatus{
 		Enabled:   c.enabled,
 		Supported: c.capability.Supported,
-		Running:   c.active && c.enabled && c.capability.Supported,
-		Reason:    c.capability.Reason,
+		Running:   c.active && c.enabled && c.capability.Supported && c.readFailure == "",
+		Reason:    reason,
+	}
+}
+
+// Keep an unavailable subscription visible while it reconnects, without
+// emitting the same diagnostic on every tick.
+func (c *Capture) noteReadFailure(err error) {
+	var reason string
+	if err != nil {
+		reason = err.Error()
+	}
+	c.mu.Lock()
+	changed := reason != c.readFailure
+	c.readFailure = reason
+	c.mu.Unlock()
+	if changed && err != nil {
+		slog.Warn("clipboard capture read failed", "error", err)
 	}
 }
 
@@ -169,6 +192,7 @@ func (c *Capture) Run(ctx context.Context) {
 		if session != nil {
 			session.Close()
 			session = nil
+			c.noteReadFailure(nil)
 		}
 		pending = clipboardio.Snapshot{}
 	}
@@ -185,10 +209,11 @@ func (c *Capture) Run(ctx context.Context) {
 			item, changed, err := session.ReadChange(ctx)
 			if err != nil {
 				if ctx.Err() == nil {
-					slog.Warn("clipboard capture read failed", "error", err)
+					c.noteReadFailure(err)
 				}
 				return
 			}
+			c.noteReadFailure(nil)
 			if changed {
 				pending = item
 			}

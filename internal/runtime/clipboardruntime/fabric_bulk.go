@@ -673,6 +673,13 @@ func SendFabricBulkVersioned(ctx context.Context, s *clipboard.Service, d *nf.Di
 			return false, e
 		}
 		h := bulkHeader{Digest: digest, Index: i, Total: source.size, ChunkSHA: sha256HexBytes(chunk)}
+		// Only the original first assignment can retire a fresh QUIC lane
+		// before dialing. A reassignment or a later stream uses the established policy.
+		if schedule == BulkScheduleFailover && len(paths) == 2 && i < len(paths) && paths[i].ID == c.ID {
+			if err := nf.CheckInitialBulkQUICRoute(ctx, c); err != nil {
+				return nf.IsPathUnavailable(err), bulkPhase("dial", err)
+			}
+		}
 		started := time.Now()
 		var ack bulkReceipt
 		var sent, unavailable bool

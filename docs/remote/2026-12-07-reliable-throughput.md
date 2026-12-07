@@ -67,3 +67,20 @@ Book 的内核日志按两端地址、任务端口和 `wlp3s0` 匹配出 **9 条
 本轮使用 `4db3ffe2a` 的 Linux ARM64 Server。在同一 Ubuntu 24.04.4 来宾内，每轮创建两个网络命名空间、两对 veth、两个临时 Home 和独立的节点身份。只在各自回环管理口执行相互配对、`clipboard-bulk-authorize`、`clipboard-bulk-path-add`，用 WebUI 的 `POST /v1/management/webui/clipboard/items` 导入任务文件。路由切换时，两端把对端稳定 IPv4 地址的路由移至第二对 veth，再关闭第一对的 A 端。两条私网出口各限速 14 Mbps，以便在连续传输中观察分块。表中速率按原文件字节及产品作业起止时间计算。物理 Wi-Fi、真实公网 NAT、广域 QUIC 吞吐和原生多路径选择仍待验。CLI 的 `aih network probe-quic` 只交换 32 字节挑战。
 
 原始 HTTP 回执、六份每包截取前 80 字节的 pcap、独立 `tcpdump` 复算、文件完整 SHA-256 和清理记录位于 `.test-artifacts/r01-r18-g03-quic-mobility/`。六个 Server 进程均正常退出，临时身份、接口、命名空间、流控和观察工具均已清理。来宾原来两个服务的 PID 和监听保持一致，健康端点在清理后均返回 200。
+
+### 显式双路径作业遇到本机无路由时的改派（R13）
+
+上述三轮记录保留了原版 `dial / channel_closed` 的结果。对同一私网条件的后续核验显示，原版 QUIC 在握手发包时由内核返回 `sendmsg = -1 ENETUNREACH`，管理端只得到通道关闭。独立的无载荷 UDP `connect` 在同一普通用户、同一目标地址下也立即返回 `ENETUNREACH`。
+
+修订后，操作者明确选择 `adaptive-failover` 和两条已获准路径时，发送端在初始 QUIC 分块发出前用无载荷 UDP `connect` 向本机内核查询路由。只有内核明确返回网络不可达，才将该分块交给另一条选定的路径。适用模式为逐块 `quic`、任务内 `quic-mux` 和 `quic-mux-idle`。已取得的连接、跨作业共享连接、后续分块和已开始发送的业务均沿用原处理。
+
+| 正式入口及独立对照 | 观测结果 |
+| --- | --- |
+| 发送端 IPv4 无路由，接收端另有已授权的 IPv6 TCP 路径 | A → B 和 B → A 各用三种 QUIC 模式传送新文件。六个 3,145,772 字节作业都沿用原作业 ID，TCP 收齐 7/7 块，每次仅改派 1 块。每个目标只产生一个文件条目，接收盘和 WebUI HTTP 下载都与源文件逐字节相同。两方向 `quic-mux` 文件的 SHA-256 分别以 `7a711e9f9cb84239`、`836dd6ef201e408a` 开头。 |
+| 全新实例首次拨号无路由 | 目标 UDP 系统调用只有一次 `connect = -1 ENETUNREACH`，该作业未发送 QUIC 数据报。TCP 确认全部文件。 |
+| 同一目标受任务私网的本地路由权限限制 | 内核返回 `connect = -1 EACCES`，随后原 QUIC 拨号也收到 `sendmsg = -1 EACCES`。作业为 `failed`，确认 0/5 块，改派 0 块，接收端没有文件条目。恢复该私网路由后，新作业正常收到 5/5 块。 |
+| 其他调度、连接复用及授权撤销 | 双向的单路 fixed、两路 fixed 和普通 adaptive 在无路由时都沿用原拨号并失败。健康单路的一连接五流、共享连接建立及下一作业复用均没有额外的目标 UDP `connect`。两端分别通过正式入口撤销对端后，再次请求发送均在作业准入时返回 HTTP 409，接收端没有对应条目。 |
+
+Linux 真机回执来自专用 Ubuntu 来宾，Windows 和 macOS 另做无载荷套接字对照。已登记 Windows 对缺少 IPv6 路由的文档地址返回 Winsock `NetworkUnreachable` 10051，两种回环地址成功。Mac 现有 IPv6 路由可用，两个回环及文档地址的 UDP `connect` 均成功。文件作业的双向结果取自 Ubuntu 的两个独立网络命名空间。候选 Server 已构建为 Linux ARM64、macOS ARM64 和 Windows x64，两个变更包通过 `go vet`。
+
+`.test-artifacts/r01-r18-r13-route-choice/` 下的 `baseline.json`、`candidateA.json`、`candidateB.json`、`candidatePolicy.json` 保存原始回执和接收摘要。按私有 Server PID 与业务目标筛选的系统调用在 `syscall-evidence.json`，Windows 与 macOS 的系统结果另存于对应的 `*-udp-route.json`。

@@ -87,3 +87,23 @@ Windows 主任务最近一次在 12-06 15:58:22 UTC 运行，结果 0。任务�
 第二次冷启动的 Linux ARM64 映像 SHA-256 为 `f64e8a7b5845c0b7d5323d50cfcbd490c1d8984bb021dfb8c209d9a992d7aa56`。发送和解密后的内容 SHA-256 均为 `3420d0ecd16044625c6112df345cb528f8d5a508076692a3c57142f54e87d1f6`。权限指纹修复的干净提交为 `6d7013bbb`，映像 SHA-256 为 `d8c4ee130e5217d83bfa1b10acf50b88aea2d6053867d4b3d7c961395a292b8f`。旧的普通中继批准可直接继续使用，183 字节业务在两端的 SHA-256 均为 `c33b7fa90e422022bda30fb2ee3ec7ca1cfaf255b8b02aff0bd424668dcd82bb`。
 
 观察结束后已撤销两份驻留批准，卸载任务用户服务、独立开机观测作业，核对占用并清理三个身份目录。物理主机断电、生产服务的实际切换，以及 macOS 和 Windows 的登录前恢复仍待验。回执位于本机 `.test-artifacts/r01-r18-j04-autostart/` 的 `clipboard-*.json`。两版启动和批准资料在 `clipboard-baseline.json`、`clipboard-candidate-refusal.json`、`clipboard-approved-transfer.json` 和 `clipboard-graceful-restart.json`。冷启动、退出和收尾见 `clipboard-release-cold-boot.json`、`clipboard-lifecycle.json`、`clipboard-managed-stop.json`、`clipboard-policy-release.json` 和 `clipboard-cleanup.json`。[Windows 普通用户对照](./2026-12-07-windows-autostart-user.md)
+
+## macOS 登录会话中的 Clipboard 恢复
+
+在 Mac mini 的普通用户 GUI 域，用临时 HOME 注册了一个 Clipboard 中继。发送端、接收端和中继各有独立身份，证书绑定各自的 Ed25519 公钥。消息走正式 TLS 邮箱，接收方通过本机控制台解密并逐字节比对。三方只使用本次生成的文本。
+
+原版停止后保留了 plist，再按原标签启动却收到 `launchctl` 的 113。修复显式启停后，主线构建 `5cee0663e` 可以用原定义重新启动，接收方读回 181 字节。同名作业在另一临时 HOME 下查询会报告归属不同，原 PID 保持运行。单独使用 `KeepAlive.Crashed` 的候选在中继收到 SIGKILL 后 12.032 秒内没有拉起新进程。
+
+干净提交 `f94c50cbf` 的 Mac ARM64 CLI 的 SHA-256 为 `241ea839d64e6cb9f09e945ea611ba47e2679c7efbfa9226330df462600cdab4`，Go 记录 `vcs.modified=false`。用同一份驻留批准，在三次终止之前各投递了一份新的 177 字节文本，三份都只提交一次。
+
+| 终止时已使用的启动次数 | 服务管理器和业务结果 |
+| --- | --- |
+| 1 | 5.087 秒观察到替换 PID 和两个监听。收件方导入 1 条，重复 0 条，明文摘要与发送端一致。 |
+| 2 | 5.101 秒观察到替换 PID 和两个监听。第二份消息导入 1 条，重复 0 条，摘要一致。 |
+| 3 | 11.5 秒内连续 55 次观察均无运行 PID，原生启动计数停在 3，两个业务端口均无监听。按当前修订号重新批准并显式启动后，收件方完整读回第三份消息。 |
+
+同一功能的候选版另测了三种拒绝。没有批准的发送服务和已经撤销批准的中继都只启动一次、退出 1，分别观察 11.3 秒和 11.5 秒，批准启动计数均为 0。中继运行时暂时移走自己的叶证书并终止进程，替换进程在预检时退出 1，接下来 11.5 秒没有再启动。恢复原证书并显式启动后，接收方读回此前已提交的 183 字节。另一轮将控制命令的 PATH 指向空目录，安装、状态、重装、重启、停止、再次启动及卸载均能找到系统服务管理器。
+
+`RunAtLoad` 负责首次启动。通过持久批准且仍有一次可用启动时，进程在自己的私有身份目录创建一个空文件，让 `launchd` 监视该标签的 `PathState`。新进程在预检前清掉上次的文件，正常退出也会清理。SQLite 批准事务与这个文件分两次写入。在批准已提交、文件尚未创建，或文件已清、正常结束尚未提交的短暂间隔中，进程被终止时仍可能需要手动启动。Mac 实测范围是已登录的用户域。物理断电和登录前恢复仍待验。
+
+最后撤销中继批准，核对三个任务标签均已卸载、三个回环端口均无监听，清理了 77 个私有文件。候选回执见本机 `.test-artifacts/r01-r18-j04-autostart/mac-clipboard-demand-*.json`。主线的正常启停、三次进程终止与清理分别见同目录的 `mac-clipboard-control-release.json`、`mac-clipboard-crash-release.json`、`mac-clipboard-cleanup.json`。

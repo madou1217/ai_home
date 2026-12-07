@@ -46,7 +46,7 @@ aih network clipboard-e2ee resident-disarm <当前revision>
 
 role仅支持relay、relay-tailnet、sync-watch-path、sync-console-path和send-watch-path；初次revision为0，后续必须使用status返回的精确十进制revision（JSON字符串）。审批只允许原安装身份、同目录、同参数、原注册路径版本/issuer epoch及已批准CA集合。leaf同identity同CA合法续期保持审批。路径删除重建、issuer世代或CA集合变更不能沿用审批；重新确认后才能显式approve。状态absent表示未批准，armed表示允许启动，running表示已提交启动receipt（离线看到running只表示上次启动未提交干净finish，不是当前PID健康证明），blocked表示终止错误，disarmed表示明确撤销。连续未干净结束最多三次start（含首次）；starts=3时不能再运行，检查原因后按最新revision明确重新批准。正常取消且依赖全部join无错误才重置starts。业务失败或错误收尾不能自动清除blocked。活动owner期间status/approve/disarm均无法另开同一store，先通过宿主停止及确认租约释放；不要删除锁、改DB或换身份。
 
-宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。Linux 的 Clipboard 用户服务采用 `Restart=on-abnormal`，重启间隔 5 秒，60 秒内限制 3 次启动。实体主机的生产开机恢复仍待验。
+宿主应只运行resident-run，不使用直接前台命令作为自动恢复入口（它们仍是独立显式人工操作，未受该审批限制）。宿主还必须防止**预检拒绝**的无限非零退出重启：不能把Restart=always/on-failure或launchd SuccessfulExit=false直接作为生产策略；只允许已核验的异常退出分类、有限重试与明确停止，并验证正常停止/异常退出/审批耗尽/阻塞后不反复启动。不得把应用门禁代替宿主rate limit。Linux 的 Clipboard 用户服务采用 `Restart=on-abnormal`，重启间隔 5 秒，60 秒内限制 3 次启动。Mac 的 Clipboard LaunchAgent 用完整的 CLI 路径和已保存的角色参数启动。同一已登录的 GUI 会话中，正常停止服务后可以按原标签再次启动。每次驻留批准允许最多三次连续启动，前两次运行期间的私有文件向 launchd 请求异常退出后的恢复，第三次启动耗尽额度。普通预检错误直接返回。更新或回滚时用对应版本重新安装作业，确保 plist 与工作进程遵守同一规则。实体主机的生产开机恢复仍待验。[Mac 和 Ubuntu 服务验收](../remote/2026-12-07-autostart.md)
 
 从 `6d7013bbb` 起，无头控制台的凭据输出位置、自动采集和粘贴的选择、收件人集合、轮询间隔及容量上限纳入批准指纹。升级后，已有普通中继和无附加能力的角色可继续使用原批准。对原先使用这些可选能力的角色，先核对实际设置，再按当前 revision 批准。文件路径取命令最终使用的操作数，凭据内容不会进入指纹。
 
@@ -54,7 +54,7 @@ role仅支持relay、relay-tailnet、sync-watch-path、sync-console-path和send-
 
 持久审批命令及常驻组合已在同一干净9b5b33c4完整产品制品上通过Mac49、Linux49、Windows44核心原生运行检查；四次Win32 Ctrl+C130、Linux/macOS SIGINT130与持久预算释放均有记录。Windows的此次完整CLI检查不包含独立端口冲突和正向console解密（前序验收范围分开记录）。
 
-宿主服务注册/重启实验请求被执行环境安全检查拒绝，未重试，未进行任何生产或隔离宿主服务安装。不要将前台CLI正常退出、人工重新运行或durable crash budget等同于systemd、launchd、SCM自动启动/异常恢复，更不能等同于实际整机重启。生产宿主设计仍需明确启动身份与绝对制品、有限异常重启与普通拒绝不重试、日志健康、受控停止和重启后真正业务可达等门禁，不能用仅文档或静态配置替代现场验收。
+上述早期前台验收中，执行环境拒绝了宿主服务注册请求。12 月 7 日另在隔离 Ubuntu 用户服务和 Mac 临时用户作业中完成了受管恢复验收。不要将前台CLI正常退出、人工重新运行或durable crash budget等同于systemd、launchd、SCM自动启动/异常恢复，更不能等同于实际整机重启。生产宿主设计仍需明确启动身份与绝对制品、有限异常重启与普通拒绝不重试、日志健康、受控停止和重启后真正业务可达等门禁，不能用仅文档或静态配置替代现场验收。
 
 ## 显式在线交互同步角色
 

@@ -117,7 +117,7 @@ func runCodexCLIResume(ctx context.Context, args []string, runtime commandRuntim
 		stripped = append(codexappconfig.BuildStartupPolicyArgs(), stripped...)
 	}
 
-	proxy, err := startLocalAppServer(ctx, upstream, stripped, spawnEnv, runtime.stderr)
+	proxy, err := startLocalAppServer(ctx, upstream, stripped, spawnEnv, "", runtime.stderr)
 	if err != nil {
 		return err
 	}

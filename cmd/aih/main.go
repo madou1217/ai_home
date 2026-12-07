@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
 )
@@ -60,6 +61,16 @@ func main() {
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
 			os.Exit(1)
+		}
+		// --history-scope 是 AIH 的单次启动参数：剥离后经环境变量交给启动器
+		// （tmux 面板通过 env 前缀继承），不进入官方 codex argv。
+		kept, scope, err := extractHistoryScopeFlag(kept)
+		if err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
+			os.Exit(1)
+		}
+		if scope != "" {
+			_ = os.Setenv(codexhistoryscope.EnvOverride, string(scope))
 		}
 		os.Args = append([]string{os.Args[0], "codex"}, kept...)
 	}

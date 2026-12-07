@@ -26,6 +26,9 @@ type Config struct {
 	WindowsVerbatim bool     `json:"windowsVerbatim"`
 	// Pooled 让同一身份的多个终端复用后端 app-server；缺省启用，显式 false 关闭。
 	Pooled *bool `json:"pooled"`
+	// CurrentAccountOnly 是启动器已解析的 /resume 账号范围（codexhistoryscope）；
+	// 缺省表示原样透传 TUI 的值。按终端改写，不进入池化身份。
+	CurrentAccountOnly *bool `json:"currentAccountOnly,omitempty"`
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

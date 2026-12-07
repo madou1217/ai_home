@@ -153,7 +153,7 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 			// 改用本地 app-server；不再注入 --remote。
 			_, _ = runtime.stderr.Write([]byte("[aih] 检测到权限覆盖参数；本次使用本地 app-server，远程恢复不支持权限覆盖。\n"))
 		} else {
-			proxy, proxyErr := startLocalAppServer(ctx, upstream, forwardArgs, spawnEnv, runtime.stderr)
+			proxy, proxyErr := startLocalAppServer(ctx, upstream, forwardArgs, spawnEnv, "", runtime.stderr)
 			if proxyErr != nil {
 				return proxyErr
 			}

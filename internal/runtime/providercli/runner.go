@@ -72,6 +72,9 @@ type Options struct {
 	// PrepareNative applies provider launch intent after the final argv/env resolve.
 	// Its release is held through foreground exit; nil preserves existing behavior.
 	PrepareNative func(context.Context, string, string, []string, []string) ([]string, func(), error)
+	// CodexLocalAppServer routes interactive account TUIs through the AIH
+	// app-server (rewrite layer); nil keeps the direct launch.
+	CodexLocalAppServer CodexLocalAppServerStarter
 	// DiscoverBinary 用安装器认可的位置补充非 Codex CLI 的 PATH 解析；
 	// 由组合根提供（工具箱目录事实），为空时保持纯 PATH 行为。
 	DiscoverBinary func(providerID, binary string) string
@@ -101,7 +104,9 @@ type Runner struct {
 	binaries         binaryResolver
 	processes        processFactory
 	prepareNative    func(context.Context, string, string, []string, []string) ([]string, func(), error)
-	claudePreflight  ClaudePreflight
+	// codexLocalAppServer 把账号启动的交互 TUI 接到 AIH app-server；nil 保持直接启动。
+	codexLocalAppServer CodexLocalAppServerStarter
+	claudePreflight     ClaudePreflight
 	// projectionCaptureInterval 是运行中投影凭据的轮询间隔。
 	projectionCaptureInterval time.Duration
 	// extraEnv 是本次启动的额外环境（如权限合同的 CODEBUDDY_IS_SANDBOX）。
@@ -149,6 +154,7 @@ func NewRunner(options Options) (*Runner, error) {
 		binaries:                  resolver,
 		processes:                 execProcessFactory{},
 		prepareNative:             options.PrepareNative,
+		codexLocalAppServer:       options.CodexLocalAppServer,
 		claudePreflight:           options.ClaudePreflight,
 		projectionCaptureInterval: options.ProjectionCaptureInterval,
 	}, nil
@@ -334,7 +340,12 @@ func (runner *Runner) runNativeDirect(
 	environment = applyAccountRefEnvironment(environment, spec.AccountRef())
 	projection := spec.Projection()
 	if !projection.Required() {
-		return runner.runPreparedProviderProcess(ctx, spec.ProviderID(), path, launchArguments, environment)
+		routed, routedEnv, release := runner.routeCodexTUI(ctx, spec.ProviderID(), spec.AccountRef().String(), path, arguments, environment)
+		if release != nil {
+			defer release()
+		}
+		launchArguments = append(append([]string(nil), launch.PrefixArgs...), routed...)
+		return runner.runPreparedProviderProcess(ctx, spec.ProviderID(), path, launchArguments, routedEnv)
 	}
 	if runner.projection == nil || runner.hostHomeDir == "" {
 		return ErrProjectionUnavailable
@@ -372,6 +383,12 @@ func (runner *Runner) runNativeDirect(
 	// qoder/qodercn 的账号边界在启动参数上（合同声明 --config-dir）：投影根
 	// 就绪后把本次账号的配置根注入 argv，不能落到宿主 ~/.qoder。
 	arguments = applyConfigDirArgument(spec.ProviderID(), arguments, result.Root)
+	// 账号投影就绪后再接 app-server：它必须继承本次账号的 CODEX_HOME。
+	routed, routedEnv, releaseRoute := runner.routeCodexTUI(ctx, spec.ProviderID(), spec.AccountRef().String(), path, arguments, environment)
+	if releaseRoute != nil {
+		defer releaseRoute()
+	}
+	arguments, environment = routed, routedEnv
 	launchArguments = append(append([]string(nil), launch.PrefixArgs...), arguments...)
 	// CLI 运行期间实时采集客户端轮换的凭据；退出后的 Capture 仍保留，
 	// 用于覆盖最后一次写入与停止 watcher 之间的窗口。

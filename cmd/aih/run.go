@@ -404,6 +404,9 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	if len(arguments) >= 2 && (arguments[1] == "set-default" || arguments[1] == "unset-default") {
 		return runProviderDefaultCommand(ctx, providerID, arguments[1:], runtime)
 	}
+	if providerID == "codex" && len(arguments) >= 2 && arguments[1] == "history-scope" {
+		return runCodexHistoryScopeCommand(ctx, arguments[2:], runtime)
+	}
 	if len(arguments) >= 2 && (arguments[1] == "sessions" || arguments[1] == "ss") && (containsArgument(arguments[2:], "--history") || containsArgument(arguments[2:], "--all")) {
 		return runProviderSessionsHistory(ctx, providerID, arguments[2:], runtime)
 	}
@@ -569,6 +572,8 @@ func runProviderLaunch(ctx context.Context, providerID string, arguments []strin
 		ClaudePreflight: claudePreflight,
 		// Codex 偏好属于宿主用户：投影 HOME 下也读写宿主 ~/.codex。
 		CodexHomeDir: sharedCodexHomeDir(runtime),
+		// 账号启动的 Codex TUI 与原生 codex 一样经 AIH app-server（/resume 范围）。
+		CodexLocalAppServer: newCodexAccountAppServerStarter(runtime.stderr),
 	})
 	if err != nil {
 		return fmt.Errorf("初始化 Go CLI 失败: %w", err)

@@ -88,6 +88,8 @@ type Options struct {
 	AccountSettings *providersettings.Store
 	// ClaudePreflight 是 Claude 首屏检查决策；由命令入口按 app-state 解析。
 	ClaudePreflight providercli.ClaudePreflight
+	// CodexLocalAppServer 把账号启动的 Codex TUI 接到 AIH app-server；nil 保持直接启动。
+	CodexLocalAppServer providercli.CodexLocalAppServerStarter
 }
 
 // GatewayConfig 只在 Gateway Relay 模式使用；Native Direct 不读取它。
@@ -433,8 +435,9 @@ func New(ctx context.Context, options Options) (*App, error) {
 			}
 			return launchArguments, release, nil
 		},
-		DiscoverBinary:  cliLifecycle.Resolve,
-		ClaudePreflight: options.ClaudePreflight,
+		DiscoverBinary:      cliLifecycle.Resolve,
+		ClaudePreflight:     options.ClaudePreflight,
+		CodexLocalAppServer: options.CodexLocalAppServer,
 	})
 	if err != nil {
 		return fail("创建 Provider CLI Runtime 失败", err)

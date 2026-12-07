@@ -21,10 +21,14 @@ type RewriteOptions struct {
 	SessionHeaderKey string
 	// SessionHeaderValue 是本终端自己的会话身份。
 	SessionHeaderValue string
+	// CurrentAccountOnly 是已解析的 thread/list 账号范围（codexhistoryscope）。
+	// nil 表示 inherit：原样透传客户端值；非 nil 时写入该值。
+	CurrentAccountOnly *bool
 }
 
 // RewriteClientMessage preserves the scoped app-server compatibility contract:
 //   - thread/list：按需注入 cwd，强制清空 modelProviders=[] 与 useStateDbOnly=true；
+//     CurrentAccountOnly 非 nil 时写入已解析的账号范围，nil 时透传；
 //   - thread/start、thread/resume、thread/fork：剥离非空 config.profile（若 config 变空则移除 config）；
 //   - caller-local resume/fork inherits an explicitly resolved launch service tier only when omitted;
 //   - 未发生变化或非合法 JSON 对象时原样返回原始字节。
@@ -74,6 +78,14 @@ func RewriteClientMessage(raw []byte, opts RewriteOptions) []byte {
 		if !hasUseStateDB || !isJSONTrue(curUseStateDB) {
 			params["useStateDbOnly"] = json.RawMessage("true")
 			changed = true
+		}
+
+		if scope := opts.CurrentAccountOnly; scope != nil {
+			want := json.RawMessage(strconv.FormatBool(*scope))
+			if cur, has := params["currentAccountOnly"]; !has || !bytes.Equal(bytes.TrimSpace(cur), want) {
+				params["currentAccountOnly"] = want
+				changed = true
+			}
 		}
 
 		if !changed {

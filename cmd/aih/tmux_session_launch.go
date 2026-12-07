@@ -12,6 +12,7 @@ import (
 
 	"github.com/madou1217/ai_home/application/providerlaunch"
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
 	"github.com/madou1217/ai_home/internal/runtime/persistent"
 	"github.com/madou1217/ai_home/internal/runtime/sshbridge"
 )
@@ -100,13 +101,24 @@ func maybeRunInTmux(
 	// One server command queue: set local policy and attach before even a
 	// short-lived provider can race a second tmux client. Never set -g.
 	pane := "=" + name + ":"
-	inner := append([]string{exe, tmuxPaneCommand, aiHomeDir, socket, name}, commandArgs...)
+	core := append([]string{exe, tmuxPaneCommand, aiHomeDir, socket, name}, commandArgs...)
+	// env 的 -u 选项必须排在 NAME=VALUE 之前，否则会被当成命令。
+	unsets := []string{}
+	assigns := []string{}
 	if explicitClipboard {
-		inner = append([]string{"env", sshbridge.PaneEndpointEnv + "=" + sshbridge.PaneEndpointID(aiHomeDir, socket, name)}, inner...)
+		assigns = append(assigns, sshbridge.PaneEndpointEnv+"="+sshbridge.PaneEndpointID(aiHomeDir, socket, name))
 	} else {
 		// A long-lived tmux server may have inherited an earlier launch's env.
-		inner = append([]string{"env", "-u", sshbridge.PaneEndpointEnv}, inner...)
+		unsets = append(unsets, "-u", sshbridge.PaneEndpointEnv)
 	}
+	// 单次启动的会话范围（--history-scope）只属于这次启动：显式传递或清掉
+	// tmux 服务端可能残留的旧值。
+	if scope, _ := runtime.lookupEnv(codexhistoryscope.EnvOverride); strings.TrimSpace(scope) != "" {
+		assigns = append(assigns, codexhistoryscope.EnvOverride+"="+strings.TrimSpace(scope))
+	} else {
+		unsets = append(unsets, "-u", codexhistoryscope.EnvOverride)
+	}
+	inner := append(append(append([]string{"env"}, unsets...), assigns...), core...)
 	command := exec.CommandContext(ctx, tmuxPath, "-L", socket,
 		"new-session", "-d", "-s", name, "-c", cwd, "",
 		";", "set-option", "-p", "-t", pane, "remain-on-exit", "off",

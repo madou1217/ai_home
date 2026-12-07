@@ -4774,6 +4774,21 @@ export interface AccountMCPPolicyResponse {
   available: AccountMCPPolicyAvailableEntry[];
 }
 
+/** Codex /resume 会话范围：shared 同项目所有账号互相可见，isolated 只看本账号，inherit 透传客户端。'' 表示本级未设置。 */
+export type CodexHistoryScopeMode = '' | 'shared' | 'isolated' | 'inherit';
+
+export interface CodexHistoryScopeResponse {
+  ok: boolean;
+  accountRef?: string;
+  resolution: {
+    effective: Exclude<CodexHistoryScopeMode, ''>;
+    source: 'launch' | 'account' | 'global' | 'default';
+    account: CodexHistoryScopeMode;
+    global: CodexHistoryScopeMode;
+    default: Exclude<CodexHistoryScopeMode, ''>;
+  };
+}
+
 export interface AccountMCPPolicyAvailableEntry {
   id: string;
   displayName: string;

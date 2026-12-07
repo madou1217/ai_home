@@ -9,6 +9,7 @@ import { AccountAliasPoolModal } from './AccountAliasPoolModal';
 import { AccountModelContextModal } from './AccountModelContextModal';
 import { AccountUpstream429RetryModal } from './AccountUpstream429RetryModal';
 import { AccountMCPPolicySection } from './AccountMCPPolicySection';
+import { AccountCodexHistoryScopeSection } from './AccountCodexHistoryScopeSection';
 import './account-overlays.css';
 
 interface AccountRuntimeSettingsModalProps {
@@ -60,7 +61,12 @@ export function AccountRuntimeSettingsModal({
       label: '429 重试',
       children: <AccountUpstream429RetryModal account={account} onClose={onClose} embedded />
     }] : []),
-    ...(showMCPPolicy ? [{ key: 'mcp', label: 'MCP', children: <AccountMCPPolicySection account={account} /> }] : [])
+    ...(showMCPPolicy ? [{ key: 'mcp', label: 'MCP', children: <AccountMCPPolicySection account={account} /> }] : []),
+    ...(account?.provider === 'codex' ? [{
+      key: 'codexHistoryScope',
+      label: '会话范围',
+      children: <AccountCodexHistoryScopeSection account={account} />
+    }] : [])
   ];
   return (
     <Modal

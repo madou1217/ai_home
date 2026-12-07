@@ -125,6 +125,8 @@ import type {
   AccountUpstream429RetryResponse,
   AccountMCPPolicy,
   AccountMCPPolicyResponse,
+  CodexHistoryScopeMode,
+  CodexHistoryScopeResponse,
   AppInstallJob,
   WebUiTask,
   ClientTerminalsResponse,
@@ -1064,6 +1066,24 @@ export const accountsAPI = {
   ): Promise<AccountMCPPolicyResponse> => {
     const path = '/webui/accounts/' + encodeURIComponent(provider) + '/' + encodeURIComponent(accountRef) + '/mcp-policy';
     const response = await api.post<AccountMCPPolicyResponse>(path, policy);
+    return response.data;
+  },
+
+  /** Codex 账号级 /resume 会话范围（含全局与生效值）。 */
+  getCodexHistoryScope: async (accountRef: string): Promise<CodexHistoryScopeResponse> => {
+    const path = '/webui/accounts/codex/' + encodeURIComponent(accountRef) + '/codex-history-scope';
+    const response = await api.get<CodexHistoryScopeResponse>(path);
+    return response.data;
+  },
+
+  saveCodexHistoryScope: async (accountRef: string, mode: CodexHistoryScopeMode): Promise<CodexHistoryScopeResponse> => {
+    const path = '/webui/accounts/codex/' + encodeURIComponent(accountRef) + '/codex-history-scope';
+    const response = await api.post<CodexHistoryScopeResponse>(path, { mode });
+    return response.data;
+  },
+
+  saveCodexGlobalHistoryScope: async (mode: CodexHistoryScopeMode): Promise<CodexHistoryScopeResponse> => {
+    const response = await api.post<CodexHistoryScopeResponse>('/webui/codex/history-scope', { mode });
     return response.data;
   },
 

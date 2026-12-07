@@ -51,3 +51,21 @@ AWS 登录 shell 的默认 `umask 002` 使第一次新建的原生 rollout 权�
 AWS 复核挂载已解除并清除任务候选程序和私有解包。Mac 已撤销本次登记，隔离 Server 和 Connector 均已停止。两端回执见 `aws-unmount-and-release.json` 和 `mac-cleanup.json`。
 
 后续跨发行版恢复回执在同目录的 `f07/`，包括 `original-release-checkpoint.json`、`before-resumed-turn.json`、`aws-native-settings-prefix.json`、`aws-resumed-live-markers.json`、`aws-native-rollout.json` 和两端清理回执。两组历史分别属于各自新建的任务线程。
+
+## 连续两次维护与 Mac 构建
+
+AWS 的 Codex App Server 0.174.0 通过 `aih workspace native --harness codex` 在真实 Linux FUSE 上连续维护了 Mac 的 `labelbox`。任务项目原有 `main.c`、`format.c`、共享头文件和能构建 arm64 程序的 `Makefile`。AWS 原生 `account/read` 与当地已登记的 Codex #5 一致，线程使用 `gpt-6.2-sol`。工作区为 `wc-4e2b94fbd74ab44795`，两个进程使用同一内核挂载路径和同一线程 `01a24e48-4825-7830-8356-f94206628a75`。
+
+每轮模型先读原文件，再用原文件的 SHA-256 修改两个模块和头文件。Mac 操作者核对了实际源码、待批准的作业 ID、工作目录 `release` 和命令 `bash -c 'make build'`，然后在原生控制终端输入一次 `APPROVE`。两轮的 `Makefile` 与基线逐字节一致。权威端各启动一个编译作业，实际命令均为 `cc -std=c11 -O2 -Wall -Wextra -Werror main.c format.c -o labelbox`，退出 0，stderr 为空。
+
+| Mac 产物 | 文件与运行结果 | 产物 SHA-256 |
+| --- | --- | --- |
+| 原始 `labelbox` | 33,560 字节。`labelbox opal` 输出 `label=opal`。 | `b0f294017a39edaf989f727acbc060d4f11615425ac44917fd30261b48f4e514` |
+| 首轮新增可选数量 | 原生 PID `3040746`，批准 `ap-8166ab103ef3f595b0`。33,560 字节。不带数量时保持原输出，带 `3` 时实际输出 `label=maple-e3e0b892 x3`。 | `2247a2ca23b38da87eb60396de2e75a90ca552e1e9621c859ff67a718c128abf` |
+| 新进程续做 `--upper` | 原生 PID `3041788`，批准 `ap-53eab0569d64195c4a`。33,688 字节。同一输入加标志时输出 `label=MAPLE-FC0DE7B0 x3`，移除标志后输出 `label=maple-fc0de7b0 x3`。 | `7f84ab49e20f08378913b6557bd961511a2825f2a9123cf5ca41a8ae28deecc9` |
+
+首轮模型回合正常完成。随后 `/exit` 时 Connector RPC 清理超时，外层返回 1。Mac 已收到成功的构建回执，AWS 核实首个原生 PID 已退出、挂载已解除、一轮检查点为 `dirty=false`。新进程用 `--codex-resume` 恢复后先回读同一线程的官方设置回执，再接受第二轮需求。第二轮正常退出 0。最终原生历史为 178,785 字节，首轮 149,731 字节前缀的 SHA-256 保持 `f4da687715f49c84923dd04f5380283e8b444caf80ab60852c6e6c4393c42a6c`。完整文件与最终两轮检查点的摘要同为 `51ada35be15d02d83fed1abff3180ee601649c36b073cd22640fe0faf5ebd389`。
+
+另一个先期任务线程同时验证了两种审批入口。先从 Mac 的 `workspace approvals approve` 批准，随后在原生控制终端再次确认同一意图，产品返回 `approval_used`，Mac 实际作业数为 0，线程停在 0 个已完成回合。上表使用独立项目目录和新 controller，两次构建都经单次确认。
+
+证据在 `.test-artifacts/r01-r18-r03-codex-native/maintenance/`。`phase1-pending.json`、`phase2-pending.json` 保存审批参数与实际源码差异，`phase1-mac-output.json`、`phase2-mac-output.json` 记录作业、产物和运行输出。`phase1-labelbox`、`phase2-labelbox` 是再次运行并核过摘要的 Mach-O 文件。`phase1-exit.json`、`before-second-turn.json`、`two-turn-prefix.json` 和两个控制台日志记录进程更换与完整历史。`external-and-native-decision/` 单独保留重复审批回执。Mac 已撤销本次登记并停止 Server 和 Connector，AWS 已解除挂载并移除专用程序和暂存目录。

@@ -11,6 +11,7 @@ import (
 
 	accountapp "github.com/madou1217/ai_home/application/accounts"
 	"github.com/madou1217/ai_home/internal/adapters/networkidentity"
+	"github.com/madou1217/ai_home/internal/runtime/accountwriterlease"
 	"github.com/madou1217/ai_home/internal/runtime/outboundproxy"
 )
 
@@ -73,6 +74,9 @@ type Options struct {
 
 	// AIHomeDir 是唯一业务数据库 aih.db 所在的数据根目录。
 	AIHomeDir string
+	// AccountWriterLease lets the daemon keep its startup lease through shutdown.
+	// Other callers leave it nil and New acquires the same lock itself.
+	AccountWriterLease *accountwriterlease.Lease
 	// ProxyPool 是进程级上游代理池；配置热更新与请求轮询都由它负责。
 	ProxyPool *outboundproxy.Manager
 	// ManagementKey 返回当前生效的 Server Management Key。

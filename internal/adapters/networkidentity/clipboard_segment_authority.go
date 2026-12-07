@@ -45,6 +45,8 @@ type segmentAuthorityHead struct {
 	Primary       string `json:"primary"`
 	Replica       string `json:"replica"`
 	AppendLog     string `json:"appendLog,omitempty"`
+	RepackFrom    string `json:"repackFrom,omitempty"`
+	RepackBase    string `json:"repackBase,omitempty"`
 }
 
 func (h segmentAuthorityHead) old() wire.ReceiptIndexBinding {
@@ -79,6 +81,11 @@ func (h segmentAuthorityHead) valid() bool {
 			if p == prev {
 				return false
 			}
+		}
+	}
+	if h.RepackBase != "" || h.RepackFrom != "" {
+		if _, e := h.repackRecord(); e != nil {
+			return false
 		}
 	}
 	if _, e := h.generations(); e != nil {
@@ -172,7 +179,13 @@ func openSegmentAuthorityPair(ctx context.Context, root string, w *witnessOwner,
 	if ddl != want {
 		return nil, ErrHistorySegments
 	}
-	r, e := findArchive(ctx, w, h.Revision)
+	var r wire.MetadataArchiveRecord
+	var e error
+	if h.RepackBase != "" {
+		r, e = h.repackRecord()
+	} else {
+		r, e = findArchive(ctx, w, h.Revision)
+	}
 	if e != nil || r.Digest != h.ArchiveDigest || !boundedRolloverRecord(r) {
 		return nil, ErrHistorySegments
 	}
@@ -325,6 +338,10 @@ func (p *segmentAuthorityPair) readPinned(i int) segmentMemberReader {
 	}
 }
 func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwner, expected string, previous string, durable bool, maxPins [2]int) (*receiptIndex, wire.HistorySegmentGeneration, error) {
+	return p.loadGenerationRows(ctx, w, expected, previous, durable, maxPins, nil)
+}
+func (p *segmentAuthorityPair) loadGenerationRows(ctx context.Context, w *witnessOwner, expected, previous string, durable bool, maxPins [2]int, sink func(int, []any, []byte) error) (*receiptIndex, wire.HistorySegmentGeneration, error) {
+
 	r := p.record
 	idx := &receiptIndex{entries: make(map[receiptIndexKey]receiptIndexEntry), digest: expected}
 	var first []byte
@@ -333,6 +350,14 @@ func (p *segmentAuthorityPair) loadGeneration(ctx context.Context, w *witnessOwn
 		delta := newSegmentChainDelta(nil, [5]int64{}, 0)
 		parser := &archiveLookupParser{ctx: ctx, binding: w.binding, record: r, key: archiveLookupKey{kind: 3}, rowSink: delta.row}
 		if i == 0 {
+			if sink != nil {
+				parser.rowSink = func(kind int, v []any, raw []byte) error {
+					if e := delta.row(kind, v, raw); e != nil {
+						return e
+					}
+					return sink(kind, v, raw)
+				}
+			}
 			parser.historySink = idx.history.collect
 			parser.receiptSink = func(sender, id string, digest []byte, expiry int64) error {
 				k := receiptIndexKey{sender, id}
@@ -455,7 +480,7 @@ func loadSegmentAuthorityRuntime(ctx context.Context, root string, w *witnessOwn
 			idx = nil
 		}
 	}()
-	return pair.loadRuntimeRuns(ctx, root, w, *h)
+	return pair.loadRuntimeRuns(ctx, root, w, *h, false)
 }
 func writeSegmentAuthority(ctx context.Context, dir string, source *os.File, proof fenceIdentityProof, h segmentAuthorityHead) error {
 	return rolloverImageTx(ctx, dir, source, func(tx *sql.Tx) error {
@@ -573,10 +598,17 @@ func (w *witnessOwner) beginSegmentAuthority(ctx context.Context, h segmentAutho
 	return w.validate()
 }
 func (w *witnessOwner) finishSegmentAuthority(ctx context.Context, h segmentAuthorityHead, digest, after string) error {
+	if e := rejectRepackMarker(ctx, w.db); e != nil {
+		return e
+	}
+
 	if w.record.Revision == 1<<63-1 || !wire.ValidBackupDigest(after) || (digest != w.record.Digest && digest != after) || (h.AppendLog != "" && !h.pendingAppend(w.record.Revision-1, w.record.Digest)) {
 		return ErrHistorySegments
 	}
 	e := w.runtimeTx(context.WithoutCancel(ctx), func(tx *sql.Tx, args []any) error {
+		if e := rejectRepackMarker(ctx, tx); e != nil {
+			return e
+		}
 		present, e := receiptPublicationFenced(ctx, tx)
 		if e != nil || !present {
 			return ErrHistorySegments
@@ -853,6 +885,13 @@ func ApplySegmentAuthority(ctx context.Context, root, required, expected, approv
 	return result, err
 }
 func RecoverSegmentAuthority(ctx context.Context, root, required string, revision int64) (result wire.IdentityCompactionResult, err error) {
+	return recoverSegmentAuthorityMode(ctx, root, required, revision, false)
+}
+func RecoverSegmentRepack(ctx context.Context, root, required string, revision int64) (wire.IdentityCompactionResult, error) {
+	return recoverSegmentAuthorityMode(ctx, root, required, revision, true)
+}
+func recoverSegmentAuthorityMode(ctx context.Context, root, required string, revision int64, repack bool) (result wire.IdentityCompactionResult, err error) {
+
 	started, committed := false, false
 	defer func() {
 		if err != nil {
@@ -884,6 +923,11 @@ func RecoverSegmentAuthority(ctx context.Context, root, required string, revisio
 	if w.record.Revision != revision {
 		return result, ErrHistorySegments
 	}
+	if !repack {
+		if e := rejectRepackMarker(ctx, w.db); e != nil {
+			return result, e
+		}
+	}
 	after, e := readExactTransition(ctx, w.witnessOwner, segmentAuthorityTransitionTable)
 	if e != nil {
 		return result, e
@@ -904,6 +948,9 @@ func RecoverSegmentAuthority(ctx context.Context, root, required string, revisio
 	snap, e := compactionCheckpoint(ctx, root, info, lease, source)
 	if e != nil || (snap.Digest != w.record.Digest && snap.Digest != after) {
 		return result, ErrHistorySegments
+	}
+	if repack {
+		return recoverSegmentRepack(ctx, root, info, lease, w, source, *h, snap, after, &started, &committed)
 	}
 	if h.AppendLog != "" {
 		return recoverSegmentAppend(ctx, root, info, lease, w, source, *h, snap, after, &started, &committed)

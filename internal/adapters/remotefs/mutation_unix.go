@@ -282,7 +282,7 @@ func (m *Mutator) apply(ctx context.Context, r p.MutationRequest) p.MutationResu
 		return m.createSymlink(ctx, r, parent, name, parentStillCurrent)
 	}
 	if r.Operation == p.MutationRename || r.Operation == p.MutationUnlink || r.Operation == p.MutationRmdir {
-		return m.namespace(r, parent, name, parentStillCurrent)
+		return m.namespace(ctx, r, parent, name, parentStillCurrent)
 	}
 	if r.Operation == p.MutationCreate || r.Operation == p.MutationMkdir {
 		if r.CreatePermissionMode != "" {

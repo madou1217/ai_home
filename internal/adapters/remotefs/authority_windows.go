@@ -70,12 +70,12 @@ func NewAuthorityWithState(rootPath, stateDir string) (*Authority, error) {
 		if openErr != nil {
 			return fail(openErr)
 		}
-		md, _, metaErr := winMeta(f)
+		identity, metaErr := winStateAncestorIdentity(f)
 		closeErr := f.Close()
 		if metaErr != nil || closeErr != nil {
 			return fail(errors.Join(metaErr, closeErr))
 		}
-		if md.Identity == a.root.identity {
+		if identity == a.root.identity {
 			return fail(fs.ErrPermission)
 		}
 		if filepath.Dir(ancestor) == ancestor {
@@ -101,6 +101,19 @@ func NewAuthorityWithState(rootPath, stateDir string) (*Authority, error) {
 	}
 	return a, nil
 }
+
+func winStateAncestorIdentity(f *os.File) (string, error) {
+	// A sibling entry can change a busy ancestor's timestamps during winMeta.
+	// Require a complete, consistent observation on this same open handle.
+	const maxAttempts = 8
+	for attempt := 1; ; attempt++ {
+		md, _, err := winMeta(f)
+		if err == nil || attempt == maxAttempts || p.ErrorCode(err) != p.CodeStaleHandle {
+			return md.Identity, err
+		}
+	}
+}
+
 func (a *Authority) Close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -191,6 +204,8 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 		}
 		kind := "other"
 		switch {
+		case v.Type()&os.ModeSymlink != 0 || v.Type()&os.ModeIrregular != 0:
+			kind = "other"
 		case v.IsDir():
 			kind = "directory"
 		case v.Type().IsRegular():
@@ -212,8 +227,23 @@ func (a *Authority) list(ctx context.Context, req p.MountListRequest) (p.MountLi
 	end := min(req.Offset+p.RemoteFSPageSize, len(all))
 	if req.IncludeMetadata {
 		for i := req.Offset; i < end; i++ {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			if all[i].Kind == "other" {
+				// Reparse points, symlinks, and non-regular entries are
+				// outside the Windows native authority boundary; keep the
+				// directory listing usable while direct lookup/open/readlink
+				// remain strictly fail-closed.
+				continue
+			}
 			md, e := a.lookup(p.MountPathRequest{Path: path.Join(req.Path, all[i].Name), ParentIdentity: initial.Identity})
 			if e != nil {
+				if p.ErrorCode(e) == p.CodePathOutsideWorkspace {
+					all[i].Kind = "other"
+					all[i].Metadata = nil
+					continue
+				}
 				return out, e
 			}
 			if md.Kind != all[i].Kind {

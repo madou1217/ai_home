@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,9 @@ func runNetworkClipboardE2EE(ctx context.Context, args []string, r commandRuntim
   metadata-archive-list (independently registered historical copies)
   metadata-archive-verify <absolute-private-directory> <revision>
   history-segment-authority-bind <trusted-current-sha256> <approved-single-generation-chain-sha256> <old-replica> <primary-segments> <replica-segments>
+  history-segment-authority-repack-preview <trusted-current-sha256>
+  history-segment-authority-repack <trusted-current-sha256> <approved-plan-sha256> <new-primary> <new-replica>
+  history-segment-authority-repack-recover <running-revision>
   history-segment-authority-capacity <trusted-current-sha256>
   history-segment-authority-compact-preview <trusted-current-sha256>
   history-segment-authority-compact <trusted-current-sha256> <approved-preview-sha256>
@@ -141,11 +145,21 @@ No Serve/Funnel or system route changes; no automatic fallback.
 Use a separate installation identity for the opaque relay. Pair and verify NodeIDs first.
 Certificates must be issued by an explicit external CA for the existing Ed25519 identity.
 Replace leaf PEM atomically to renew; restart to change CA roots. No private key export.
-The console requires an interactive local terminal. Do not forward its loopback port.
+The console requires an interactive local terminal unless --headless is explicitly supplied with --credential-file <abs-path> (or AIH_CLIPBOARD_HEADLESS_TOKEN). Do not forward its loopback port.
 Stop any other Fabric owner before use. sync-watch-path owns both durable send and pull; stop it before offline administration.
-Resident roles emit local certificate status; a changed CA requires explicit restart.
-No production auto-start, clipboard capture or legacy sync migration.`)
+Opt-in OS clipboard bridge flags (for sync-watch-path, sync-console-path, send-watch, console):
+  --auto-capture --capture-peer <node-id> [--capture-interval 750ms] [--capture-max-bytes 262144]
+  --auto-paste
+  --headless [--credential-file <abs-path>]
+Resident roles emit local certificate status; a changed CA can be reloaded via SIGHUP or explicit reload.`)
 		return e
+	}
+	args, cliOpts, err := extractClipboardE2EEOptions(args, r.lookupEnv)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return errInvalidCommand
 	}
 	switch args[0] {
 	case "identity-compact-preview", "identity-compact", "identity-compact-recover", "disposition-index-migrate", "disposition-index-recover", "exchange-index-migrate", "exchange-index-recover", "outbox-index-migrate", "outbox-index-recover", "history-rollover-capacity", "history-rollover-preview", "history-rollover", "history-rollover-recover":
@@ -154,9 +168,9 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		return runIdentitySchemaFence(ctx, args, r)
 	case "disposition-archive-status", "disposition-archive", "exchange-archive-status", "exchange-archive", "confirmed-archive-status", "confirmed-archive", "receipt-archive-status", "receipt-archive", "outbox-archive-status", "outbox-archive":
 		return runClipboardMetadataArchive(ctx, args, r)
-	case "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
+	case "history-segment-authority-repack-preview", "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-compact", "history-segment-authority-compact-recover":
 		return runHistorySegmentMaintenance(ctx, args, r)
-	case "history-segment-authority-bind", "history-segment-authority-recover", "history-segment-authority-append":
+	case "history-segment-authority-bind", "history-segment-authority-recover", "history-segment-authority-append", "history-segment-authority-repack", "history-segment-authority-repack-recover":
 		return runHistorySegmentAuthority(ctx, args, r)
 	case "history-segment-chain-preview", "history-segment-chain-verify":
 		return runHistorySegmentChain(ctx, args, r)
@@ -288,7 +302,6 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	var pathTransport string
 	var overlay *nt.TailscaleConfig
 	var localBinary, localSocket string
-	var err error
 	switch args[0] {
 	case "csr":
 		if len(args) != 2 {
@@ -360,8 +373,14 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 				return network.ErrIdentity
 			}
 		}
-		if (operation == "console" || operation == "sync-console" && mode != "approve") && (r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd()))) {
-			return errors.New("clipboard console requires an interactive terminal")
+		if operation == "console" || (operation == "sync-console" && mode != "approve") {
+			if cliOpts.headless {
+				if err := validateHeadlessConsoleAuth(cliOpts, r.lookupEnv); err != nil {
+					return err
+				}
+			} else if r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd())) {
+				return errors.New("clipboard console requires an interactive terminal (pass --headless with --credential-file or AIH_CLIPBOARD_HEADLESS_TOKEN for non-interactive use)")
+			}
 		}
 		if len(args) == size+3 {
 			overlay, err = clipboardOverlayConfig(args[size], args[size+1], args[size+2])
@@ -390,8 +409,12 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 				}
 			}
 			if args[0] == "console" {
-				if r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd())) {
-					return errors.New("clipboard console requires an interactive terminal")
+				if cliOpts.headless {
+					if err := validateHeadlessConsoleAuth(cliOpts, r.lookupEnv); err != nil {
+						return err
+					}
+				} else if r.stdin != os.Stdin || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd())) {
+					return errors.New("clipboard console requires an interactive terminal (pass --headless with --credential-file or AIH_CLIPBOARD_HEADLESS_TOKEN for non-interactive use)")
 				}
 			}
 			offset = 2
@@ -489,6 +512,28 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 		}
 	default:
 		return errInvalidCommand
+	}
+	if cliOpts.headless && operation != "console" && operation != "sync-console" {
+		return fmt.Errorf("%w: --headless is only valid with console, console-path, or sync-console-path", errInvalidCommand)
+	}
+	if cliOpts.bridgeEnabled() {
+		switch operation {
+		case "sync-watch", "sync-console", "console":
+		case "send-watch":
+			if cliOpts.autoPaste {
+				return fmt.Errorf("%w: --auto-paste requires sync-watch, sync-console, or console", errInvalidCommand)
+			}
+		default:
+			return fmt.Errorf("%w: --auto-capture/--auto-paste is not supported for %s", errInvalidCommand, operation)
+		}
+		if cliOpts.autoCapture && len(cliOpts.capturePeers) == 0 {
+			return fmt.Errorf("%w: --auto-capture requires at least one --capture-peer <node-id> (or AIH_CLIPBOARD_CAPTURE_PEERS)", errInvalidCommand)
+		}
+		for _, peer := range cliOpts.capturePeers {
+			if !network.ValidNodeID(peer) || peer == issuer {
+				return network.ErrIdentity
+			}
+		}
 	}
 	home, err := resolveAIHomeDir(r)
 	if err != nil {
@@ -642,17 +687,46 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 	}
 	if operation == "sync-console" {
 		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
-			return runClipboardResident(ctx, r.stderr, certs, "sync-console", func(life context.Context) error {
-				return rt.RunDeviceConsoleWatch(life, m, s, client, func(access ui.Access) error {
+			lineOut := &lockedLineWriter{w: r.stderr}
+			var bridgeOpts *rt.BridgeOptions
+			if cliOpts.bridgeEnabled() {
+				bridgeOpts, err = buildClipboardBridgeOptions(cliOpts, m.NodeID(), issuer, emitClipboardBridgeEvents(lineOut, "sync-console"))
+				if err != nil {
+					return err
+				}
+			}
+			var cleanupCreds func()
+			defer func() {
+				if cleanupCreds != nil {
+					cleanupCreds()
+				}
+			}()
+			return runClipboardResident(ctx, lineOut, certs, "sync-console", func(life context.Context) error {
+				return rt.RunDeviceConsoleWatchWithBridge(life, m, s, client, func(access ui.Access) error {
+					if cliOpts.headless {
+						cleanup, e := deliverHeadlessConsoleAccess(cliOpts, r, lineOut, access)
+						cleanupCreds = cleanup
+						return e
+					}
 					_, e := fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops synchronization and console.\n", access.Origin, access.Secret)
 					return e
-				})
+				}, bridgeOpts)
 			})
 		})
 	}
 	if operation == "sync-watch" {
 		return withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
-			return runClipboardResident(ctx, r.stderr, certs, "sync-watch", func(life context.Context) error { return rt.RunDeviceWatch(life, m, s, client) })
+			lineOut := &lockedLineWriter{w: r.stderr}
+			var bridgeOpts *rt.BridgeOptions
+			if cliOpts.bridgeEnabled() {
+				bridgeOpts, err = buildClipboardBridgeOptions(cliOpts, m.NodeID(), issuer, emitClipboardBridgeEvents(lineOut, "sync-watch"))
+				if err != nil {
+					return err
+				}
+			}
+			return runClipboardResident(ctx, lineOut, certs, "sync-watch", func(life context.Context) error {
+				return rt.RunDeviceWatchWithBridge(life, m, s, client, bridgeOpts)
+			})
 		})
 	}
 	if operation == "pull-once" {
@@ -714,18 +788,100 @@ No production auto-start, clipboard capture or legacy sync migration.`)
 			}
 			return nil
 		case "send-watch":
-			e = withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error { return runClipboardResident(ctx, r.stderr, certs, "send-watch", sender.Run) })
+			e = withResidentApproval(ctx, r, s, mode, expectedRevision, fp, func() error {
+				lineOut := &lockedLineWriter{w: r.stderr}
+				if !cliOpts.autoCapture {
+					return runClipboardResident(ctx, lineOut, certs, "send-watch", sender.Run)
+				}
+				codec, codecErr := app.New(m.NodeID(), s)
+				if codecErr != nil {
+					return codecErr
+				}
+				bridgeOpts, bErr := buildClipboardBridgeOptions(cliOpts, m.NodeID(), issuer, emitClipboardBridgeEvents(lineOut, "send-watch"))
+				if bErr != nil {
+					return bErr
+				}
+				bridge, bErr := ec.NewOSBridge(ec.BridgeConfig{
+					Sender:       sender,
+					Codec:        codec,
+					Recipients:   bridgeOpts.Recipients,
+					AutoCapture:  true,
+					PollInterval: bridgeOpts.PollInterval,
+					MaxTextBytes: bridgeOpts.MaxTextBytes,
+					OnEvent:      bridgeOpts.OnEvent,
+				})
+				if bErr != nil {
+					return bErr
+				}
+				return runClipboardResident(ctx, lineOut, certs, "send-watch", func(life context.Context) error {
+					return runJoinedWorkers(life, sender.Run, bridge.Run)
+				})
+			})
 			return e
+		}
+	}
+	lineOut := &lockedLineWriter{w: r.stderr}
+	var standaloneBridge *ec.OSBridge
+	if cliOpts.bridgeEnabled() {
+		codec, codecErr := app.New(m.NodeID(), s)
+		if codecErr != nil {
+			return codecErr
+		}
+		var recv *app.Receiver
+		if cliOpts.autoPaste {
+			recv, err = app.NewReceiver(client, s, codec)
+			if err != nil {
+				return err
+			}
+		}
+		var sender *ec.Sender
+		if cliOpts.autoCapture {
+			sender, err = ec.NewSender(client, s)
+			if err != nil {
+				return err
+			}
+		}
+		bridgeOpts, bErr := buildClipboardBridgeOptions(cliOpts, m.NodeID(), issuer, emitClipboardBridgeEvents(lineOut, "console"))
+		if bErr != nil {
+			return bErr
+		}
+		standaloneBridge, err = ec.NewOSBridge(ec.BridgeConfig{
+			Sender:       sender,
+			Codec:        codec,
+			Receiver:     recv,
+			Recipients:   bridgeOpts.Recipients,
+			AutoCapture:  bridgeOpts.AutoCapture,
+			AutoPaste:    bridgeOpts.AutoPaste,
+			PollInterval: bridgeOpts.PollInterval,
+			MaxTextBytes: bridgeOpts.MaxTextBytes,
+			OnEvent:      bridgeOpts.OnEvent,
+		})
+		if err != nil {
+			return err
 		}
 	}
 	c, access, e := rt.OpenDeviceConsole(ctx, m, s, client)
 	if e != nil {
 		return e
 	}
-	_, e = fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops the console.\n", access.Origin, access.Secret)
+	var cleanupCreds func()
+	defer func() {
+		if cleanupCreds != nil {
+			cleanupCreds()
+		}
+	}()
+	if cliOpts.headless {
+		cleanupCreds, e = deliverHeadlessConsoleAccess(cliOpts, r, lineOut, access)
+	} else {
+		_, e = fmt.Fprintf(os.Stderr, "Local E2EE console: %s\nSession credential: %s\nKeep this terminal private. Ctrl+C stops the console.\n", access.Origin, access.Secret)
+	}
 	access.Secret = ""
 	if e == nil {
-		e = c.Wait(ctx)
+		if standaloneBridge != nil {
+			e = runJoinedWorkers(ctx, c.Wait, standaloneBridge.Run)
+		} else {
+			e = c.Wait(ctx)
+		}
 	}
 	closeErr := c.Close(context.Background())
 	if ctx.Err() != nil && errors.Is(e, ctx.Err()) {
@@ -825,4 +981,271 @@ func runClipboardKeyPhase(parent context.Context, r commandRuntime, s *ni.Store,
 		}
 	}
 	return json.NewEncoder(r.stdout).Encode(map[string]any{"state": phase + "-complete", "exchangeId": id})
+}
+
+type clipboardE2EEFlags struct {
+	headless        bool
+	credentialFile  string
+	autoCapture     bool
+	autoPaste       bool
+	capturePeers    []network.NodeID
+	captureInterval time.Duration
+	captureMaxBytes int
+}
+
+func (f clipboardE2EEFlags) bridgeEnabled() bool {
+	return f.autoCapture || f.autoPaste
+}
+
+func extractClipboardE2EEOptions(args []string, lookupEnv func(string) (string, bool)) ([]string, clipboardE2EEFlags, error) {
+	var opts clipboardE2EEFlags
+	positional := make([]string, 0, len(args))
+	readVal := func(i int, inline string, hasInline bool, name string) (string, int, error) {
+		if hasInline {
+			val := strings.TrimSpace(inline)
+			if val == "" {
+				return "", i, fmt.Errorf("%w: %s requires a value", errInvalidCommand, name)
+			}
+			return val, i, nil
+		}
+		if i+1 >= len(args) {
+			return "", i, fmt.Errorf("%w: %s requires a value", errInvalidCommand, name)
+		}
+		val := strings.TrimSpace(args[i+1])
+		if val == "" || strings.HasPrefix(val, "--") {
+			return "", i, fmt.Errorf("%w: %s requires a value", errInvalidCommand, name)
+		}
+		return val, i + 1, nil
+	}
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if !strings.HasPrefix(tok, "--") {
+			positional = append(positional, tok)
+			continue
+		}
+		name, inline, hasInline := strings.Cut(tok, "=")
+		switch name {
+		case "--headless":
+			if hasInline {
+				return nil, opts, fmt.Errorf("%w: --headless takes no value", errInvalidCommand)
+			}
+			opts.headless = true
+		case "--credential-file", "--headless-credential-file":
+			val, next, err := readVal(i, inline, hasInline, name)
+			if err != nil {
+				return nil, opts, err
+			}
+			opts.credentialFile = val
+			i = next
+		case "--auto-capture":
+			if hasInline {
+				return nil, opts, fmt.Errorf("%w: --auto-capture takes no value", errInvalidCommand)
+			}
+			opts.autoCapture = true
+		case "--auto-paste":
+			if hasInline {
+				return nil, opts, fmt.Errorf("%w: --auto-paste takes no value", errInvalidCommand)
+			}
+			opts.autoPaste = true
+		case "--capture-peer":
+			val, next, err := readVal(i, inline, hasInline, name)
+			if err != nil {
+				return nil, opts, err
+			}
+			for _, item := range strings.Split(val, ",") {
+				if trimmed := strings.TrimSpace(item); trimmed != "" {
+					opts.capturePeers = append(opts.capturePeers, network.NodeID(trimmed))
+				}
+			}
+			i = next
+		case "--capture-interval":
+			val, next, err := readVal(i, inline, hasInline, name)
+			if err != nil {
+				return nil, opts, err
+			}
+			dur, parseErr := time.ParseDuration(val)
+			if parseErr != nil || dur < ec.MinBridgePollInterval || dur > ec.MaxBridgePollInterval {
+				return nil, opts, fmt.Errorf("%w: --capture-interval must be between %s and %s", errInvalidCommand, ec.MinBridgePollInterval, ec.MaxBridgePollInterval)
+			}
+			opts.captureInterval = dur
+			i = next
+		case "--capture-max-bytes":
+			val, next, err := readVal(i, inline, hasInline, name)
+			if err != nil {
+				return nil, opts, err
+			}
+			n, parseErr := strconv.Atoi(val)
+			if parseErr != nil || n < 1 || n > wire.MaxPlaintext {
+				return nil, opts, fmt.Errorf("%w: --capture-max-bytes must be between 1 and %d", errInvalidCommand, wire.MaxPlaintext)
+			}
+			opts.captureMaxBytes = n
+			i = next
+		default:
+			return nil, opts, fmt.Errorf("%w: unknown option %s", errInvalidCommand, name)
+		}
+	}
+	if lookupEnv != nil {
+		if opts.credentialFile == "" {
+			if envFile, ok := lookupEnv("AIH_CLIPBOARD_HEADLESS_CREDENTIAL_FILE"); ok && strings.TrimSpace(envFile) != "" {
+				opts.credentialFile = strings.TrimSpace(envFile)
+			}
+		}
+		if opts.autoCapture && len(opts.capturePeers) == 0 {
+			if envPeers, ok := lookupEnv("AIH_CLIPBOARD_CAPTURE_PEERS"); ok && strings.TrimSpace(envPeers) != "" {
+				for _, item := range strings.Split(envPeers, ",") {
+					if trimmed := strings.TrimSpace(item); trimmed != "" {
+						opts.capturePeers = append(opts.capturePeers, network.NodeID(trimmed))
+					}
+				}
+			}
+		}
+	}
+	return positional, opts, nil
+}
+
+func validateHeadlessConsoleAuth(opts clipboardE2EEFlags, lookupEnv func(string) (string, bool)) error {
+	if opts.credentialFile != "" {
+		if !filepath.IsAbs(opts.credentialFile) || strings.TrimSpace(opts.credentialFile) != opts.credentialFile {
+			return errors.New("clipboard headless --credential-file must be an absolute path")
+		}
+		if info, err := os.Lstat(opts.credentialFile); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+				return errors.New("clipboard headless --credential-file must be a regular non-symlink file path")
+			}
+		}
+		parent := filepath.Dir(opts.credentialFile)
+		parentInfo, err := os.Stat(parent)
+		if err != nil || !parentInfo.IsDir() {
+			return fmt.Errorf("clipboard headless --credential-file parent directory unavailable: %s", parent)
+		}
+		return nil
+	}
+	if lookupEnv != nil {
+		if token, ok := lookupEnv("AIH_CLIPBOARD_HEADLESS_TOKEN"); ok {
+			trimmed := strings.TrimSpace(token)
+			if len(trimmed) >= 32 && trimmed == token && !strings.ContainsAny(trimmed, " \t\r\n") {
+				return nil
+			}
+			return errors.New("AIH_CLIPBOARD_HEADLESS_TOKEN must be at least 32 non-whitespace characters")
+		}
+	}
+	return errors.New("clipboard headless mode requires --credential-file <abs-path> (or AIH_CLIPBOARD_HEADLESS_CREDENTIAL_FILE) or AIH_CLIPBOARD_HEADLESS_TOKEN")
+}
+
+func deliverHeadlessConsoleAccess(opts clipboardE2EEFlags, r commandRuntime, lineOut io.Writer, access ui.Access) (func(), error) {
+	if opts.credentialFile != "" {
+		payload, err := json.Marshal(struct {
+			Origin   string `json:"origin"`
+			Secret   string `json:"secret"`
+			Headless bool   `json:"headless"`
+			PID      int    `json:"pid"`
+			IssuedAt string `json:"issuedAt"`
+		}{
+			Origin:   access.Origin,
+			Secret:   access.Secret,
+			Headless: true,
+			PID:      os.Getpid(),
+			IssuedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+		if err != nil {
+			return nil, err
+		}
+		payload = append(payload, '\n')
+		var nonce [6]byte
+		_, _ = rand.Read(nonce[:])
+		tmp := fmt.Sprintf("%s.%d.%s.tmp", opts.credentialFile, os.Getpid(), hex.EncodeToString(nonce[:]))
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			clear(payload)
+			return nil, err
+		}
+		_, writeErr := f.Write(payload)
+		clear(payload)
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if writeErr != nil || syncErr != nil || closeErr != nil {
+			_ = os.Remove(tmp)
+			return nil, errors.Join(writeErr, syncErr, closeErr)
+		}
+		if err := os.Rename(tmp, opts.credentialFile); err != nil {
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+		notice, _ := json.Marshal(map[string]any{
+			"event":          "clipboard_e2ee_console_ready",
+			"mode":           "headless",
+			"origin":         access.Origin,
+			"credentialFile": opts.credentialFile,
+		})
+		notice = append(notice, '\n')
+		_, err = lineOut.Write(notice)
+		cleanup := func() { _ = os.Remove(opts.credentialFile) }
+		return cleanup, err
+	}
+	line, err := json.Marshal(struct {
+		Event    string `json:"event"`
+		Mode     string `json:"mode"`
+		Origin   string `json:"origin"`
+		Secret   string `json:"secret"`
+		IssuedAt string `json:"issuedAt"`
+	}{
+		Event:    "clipboard_e2ee_console_ready",
+		Mode:     "headless",
+		Origin:   access.Origin,
+		Secret:   access.Secret,
+		IssuedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return nil, err
+	}
+	line = append(line, '\n')
+	_, err = r.stdout.Write(line)
+	clear(line)
+	return nil, err
+}
+
+func buildClipboardBridgeOptions(opts clipboardE2EEFlags, local, issuer network.NodeID, onEvent func(ec.BridgeEvent)) (*rt.BridgeOptions, error) {
+	for _, peer := range opts.capturePeers {
+		if !network.ValidNodeID(peer) || peer == local || peer == issuer {
+			return nil, network.ErrIdentity
+		}
+	}
+	return &rt.BridgeOptions{
+		AutoCapture:  opts.autoCapture,
+		AutoPaste:    opts.autoPaste,
+		Recipients:   append([]network.NodeID(nil), opts.capturePeers...),
+		PollInterval: opts.captureInterval,
+		MaxTextBytes: opts.captureMaxBytes,
+		OnEvent:      onEvent,
+	}, nil
+}
+
+func runJoinedWorkers(ctx context.Context, first, second func(context.Context) error) error {
+	life, cancel := context.WithCancel(ctx)
+	defer cancel()
+	doneA := make(chan error, 1)
+	doneB := make(chan error, 1)
+	go func() { doneA <- first(life) }()
+	go func() { doneB <- second(life) }()
+	var primary, secondary error
+	select {
+	case primary = <-doneA:
+		cancel()
+		secondary = <-doneB
+	case primary = <-doneB:
+		cancel()
+		secondary = <-doneA
+	}
+	if secondary == context.Canceled {
+		secondary = nil
+	}
+	if ctx.Err() != nil {
+		if primary == ctx.Err() {
+			primary = nil
+		}
+		if secondary == ctx.Err() {
+			secondary = nil
+		}
+	}
+	return errors.Join(primary, secondary)
 }

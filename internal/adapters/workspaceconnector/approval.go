@@ -1,9 +1,11 @@
 package workspaceconnector
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/permissionbroker"
 )
 
 const (
@@ -35,12 +38,28 @@ var destructiveCommandPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`chmod\s+(-[a-zA-Z]+\s+)*777(\s|$)`),
 }
 
+// approvalBrokerOptions optionally enables SQLite-backed durable approvals,
+// declarative policy enforcement, and immutable audit logging on an
+// approvalManager while preserving full backward compatibility.
+type approvalBrokerOptions struct {
+	StorePath   string
+	WorkspaceID string
+	SessionID   string
+	Policy      *permissionbroker.Policy
+	Broker      *permissionbroker.Broker
+	Channel     permissionbroker.ApprovalChannel
+}
+
 // approvalManager decides whether one command may run unattended and keeps the
 // pending decisions the user can approve from AIH.
 type approvalManager struct {
-	mu    sync.Mutex
-	mode  string
-	items map[string]*approvalRecord
+	mu          sync.Mutex
+	mode        string
+	items       map[string]*approvalRecord
+	broker      *permissionbroker.Broker
+	ownedStore  *permissionbroker.Store
+	workspaceID string
+	sessionID   string
 }
 
 type approvalRecord struct {
@@ -55,6 +74,94 @@ type approvalRecord struct {
 
 func newApprovalManager(mode string) *approvalManager {
 	return &approvalManager{mode: normalizeApprovalMode(mode), items: make(map[string]*approvalRecord)}
+}
+
+func newApprovalManagerWithBroker(mode string, opts approvalBrokerOptions) (*approvalManager, error) {
+	normalizedMode := normalizeApprovalMode(mode)
+	manager := newApprovalManager(normalizedMode)
+	manager.workspaceID = strings.TrimSpace(opts.WorkspaceID)
+	manager.sessionID = strings.TrimSpace(opts.SessionID)
+	if opts.Broker != nil {
+		manager.broker = opts.Broker
+		return manager, nil
+	}
+	var store *permissionbroker.Store
+	if strings.TrimSpace(opts.StorePath) != "" {
+		opened, err := permissionbroker.OpenStore(opts.StorePath)
+		if err != nil {
+			return nil, err
+		}
+		store = opened
+		manager.ownedStore = opened
+	}
+	policy := defaultApprovalPolicy(normalizedMode)
+	if opts.Policy != nil {
+		policy = *opts.Policy
+	}
+	manager.broker = permissionbroker.NewBroker(permissionbroker.BrokerConfig{
+		Policy:      policy,
+		Store:       store,
+		Channel:     opts.Channel,
+		ApprovalTTL: approvalTTL,
+		MaxPending:  maxApprovalRecords,
+	})
+	return manager, nil
+}
+
+func defaultApprovalPolicy(mode string) permissionbroker.Policy {
+	policy := permissionbroker.DefaultPolicy()
+	switch mode {
+	case remoteconnector.ApprovalModeNever:
+		policy.DefaultEffect = permissionbroker.EffectAllow
+	case remoteconnector.ApprovalModeAll:
+		policy.DefaultEffect = permissionbroker.EffectRequireApproval
+	default:
+		policy.DefaultEffect = permissionbroker.EffectAllow
+	}
+	return policy
+}
+
+func (manager *approvalManager) AttachBroker(broker *permissionbroker.Broker, workspaceID, sessionID string) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.broker = broker
+	if workspaceID != "" {
+		manager.workspaceID = workspaceID
+	}
+	if sessionID != "" {
+		manager.sessionID = sessionID
+	}
+}
+
+func (manager *approvalManager) Broker() *permissionbroker.Broker {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	return manager.broker
+}
+
+func (manager *approvalManager) Close() error {
+	manager.mu.Lock()
+	store := manager.ownedStore
+	manager.ownedStore = nil
+	manager.mu.Unlock()
+	if store != nil {
+		return store.Close()
+	}
+	return nil
+}
+
+func (manager *approvalManager) AuditLog(ctx context.Context, limit int) ([]permissionbroker.AuditEntry, error) {
+	manager.mu.Lock()
+	broker := manager.broker
+	workspaceID := manager.workspaceID
+	manager.mu.Unlock()
+	if broker == nil {
+		return nil, nil
+	}
+	return broker.ListAudit(ctx, permissionbroker.AuditFilter{
+		WorkspaceID: workspaceID,
+		Limit:       limit,
+	})
 }
 
 func normalizeApprovalMode(value string) string {
@@ -74,6 +181,14 @@ func (manager *approvalManager) Mode() string { return manager.mode }
 // id the agent should ask the user to approve. A retry must carry the same
 // command text and cwd plus the approved id.
 func (manager *approvalManager) Require(command, cwd, approvalID string) error {
+	manager.mu.Lock()
+	broker := manager.broker
+	workspaceID := manager.workspaceID
+	sessionID := manager.sessionID
+	manager.mu.Unlock()
+	if broker != nil {
+		return manager.requireWithBroker(broker, workspaceID, sessionID, command, cwd, approvalID)
+	}
 	if manager.mode == remoteconnector.ApprovalModeNever {
 		return nil
 	}
@@ -116,7 +231,94 @@ func (manager *approvalManager) Require(command, cwd, approvalID string) error {
 		fmt.Sprintf("approval %s is required; ask the user to approve it in AIH, then retry the same command with approval_id=%s", id, id))
 }
 
+func (manager *approvalManager) requireWithBroker(broker *permissionbroker.Broker, workspaceID, sessionID, command, cwd, approvalID string) error {
+	ctx := context.Background()
+	req := permissionbroker.Request{
+		WorkspaceID: workspaceID,
+		SessionID:   sessionID,
+		Kind:        permissionbroker.KindCommand,
+		Command:     command,
+		Cwd:         cwd,
+	}
+	decision := broker.Policy().Evaluate(req)
+	if decision.Effect == permissionbroker.EffectDeny {
+		_ = broker.RecordAudit(ctx, req, permissionbroker.EffectDeny, decision.Reason, "")
+		return remoteconnector.NewProtocolError(remoteconnector.CodePermissionDenied, decision.Message)
+	}
+	if manager.mode == remoteconnector.ApprovalModeNever {
+		_ = broker.RecordAudit(ctx, req, permissionbroker.EffectAllow, permissionbroker.ReasonDefaultAllow, "")
+		return nil
+	}
+	if manager.mode == remoteconnector.ApprovalModeDestructive && !destructiveCommand(command) && decision.Effect != permissionbroker.EffectRequireApproval {
+		_ = broker.RecordAudit(ctx, req, permissionbroker.EffectAllow, permissionbroker.ReasonCommandAllowed, "")
+		return nil
+	}
+	if id := strings.TrimSpace(approvalID); id != "" {
+		_, err := broker.ConsumeApprovalID(ctx, req, id)
+		if err == nil {
+			return nil
+		}
+		return mapBrokerConsumeError(id, err)
+	}
+	if active, found, err := broker.FindActiveGrant(ctx, req); err == nil && found {
+		_ = broker.RecordAudit(ctx, req, permissionbroker.EffectAllow, permissionbroker.ReasonGrantMatched, active.ID)
+		return nil
+	}
+	pending, err := broker.EnqueuePending(ctx, req)
+	if err != nil {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalRequired, err.Error())
+	}
+	_ = broker.RecordAudit(ctx, req, permissionbroker.EffectRequireApproval, permissionbroker.ReasonCommandRequiresApproval, pending.ID)
+	return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalRequired,
+		fmt.Sprintf("approval %s is required; ask the user to approve it in AIH, then retry the same command with approval_id=%s", pending.ID, pending.ID))
+}
+
+func mapBrokerConsumeError(id string, err error) error {
+	switch {
+	case errors.Is(err, permissionbroker.ErrGrantNotFound), errors.Is(err, permissionbroker.ErrGrantMismatch):
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalNotFound, "approval does not exist for this command")
+	case errors.Is(err, permissionbroker.ErrGrantDenied), errors.Is(err, permissionbroker.ErrGrantRevoked):
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalDenied, "the user denied this command")
+	case errors.Is(err, permissionbroker.ErrGrantAlreadyUsed):
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalUsed, "this approval was already used")
+	case errors.Is(err, permissionbroker.ErrGrantExpired):
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalExpired, "this approval has expired")
+	case errors.Is(err, permissionbroker.ErrGrantPending):
+		return remoteconnector.NewProtocolError(remoteconnector.CodeApprovalRequired, "approval is still pending: "+id)
+	default:
+		return remoteconnector.NewProtocolError(remoteconnector.CodeInternal, err.Error())
+	}
+}
+
+func grantToApprovalRequest(g permissionbroker.Grant) remoteconnector.ApprovalRequest {
+	return remoteconnector.ApprovalRequest{
+		ID:        g.ID,
+		Command:   g.CommandSummary,
+		Cwd:       displayApprovalCwd(g.Cwd),
+		State:     string(g.State),
+		CreatedAt: g.CreatedAtMS,
+		ExpiresAt: g.ExpiresAtMS,
+	}
+}
+
 func (manager *approvalManager) List() remoteconnector.ListApprovalsResult {
+	manager.mu.Lock()
+	broker := manager.broker
+	workspaceID := manager.workspaceID
+	manager.mu.Unlock()
+	if broker != nil {
+		grants, err := broker.ListGrants(context.Background(), permissionbroker.GrantFilter{
+			WorkspaceID: workspaceID,
+			States:      []permissionbroker.GrantState{permissionbroker.StatePending, permissionbroker.StateApproved},
+		})
+		result := remoteconnector.ListApprovalsResult{Mode: manager.mode, Approvals: make([]remoteconnector.ApprovalRequest, 0, len(grants))}
+		if err == nil {
+			for _, g := range grants {
+				result.Approvals = append(result.Approvals, grantToApprovalRequest(g))
+			}
+		}
+		return result
+	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	manager.pruneLocked(time.Now())
@@ -134,9 +336,34 @@ func (manager *approvalManager) List() remoteconnector.ListApprovalsResult {
 }
 
 func (manager *approvalManager) Decide(id string, approve bool) (remoteconnector.ApprovalRequest, error) {
+	return manager.DecideWithScope(id, approve, permissionbroker.ScopeOneTime, "")
+}
+
+func (manager *approvalManager) DecideWithScope(id string, approve bool, scope permissionbroker.GrantScope, reason string) (remoteconnector.ApprovalRequest, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return remoteconnector.ApprovalRequest{}, remoteconnector.NewProtocolError(remoteconnector.CodeInvalidPayload, "approval id is required")
+	}
+	manager.mu.Lock()
+	broker := manager.broker
+	manager.mu.Unlock()
+	if broker != nil {
+		decided, err := broker.Decide(context.Background(), id, permissionbroker.DecideRequest{
+			Approve: approve,
+			Scope:   scope,
+			Reason:  reason,
+		})
+		if err != nil {
+			switch {
+			case errors.Is(err, permissionbroker.ErrGrantNotFound):
+				return remoteconnector.ApprovalRequest{}, remoteconnector.NewProtocolError(remoteconnector.CodeApprovalNotFound, "approval does not exist")
+			case errors.Is(err, permissionbroker.ErrGrantExpired):
+				return remoteconnector.ApprovalRequest{}, remoteconnector.NewProtocolError(remoteconnector.CodeApprovalExpired, "approval has expired")
+			default:
+				return remoteconnector.ApprovalRequest{}, remoteconnector.NewProtocolError(remoteconnector.CodeApprovalUsed, "approval was already decided")
+			}
+		}
+		return grantToApprovalRequest(decided), nil
 	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()

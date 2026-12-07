@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/remoteexecution"
@@ -16,6 +16,8 @@ const (
 	Path        = "/v1/management/webui/remote-targets"
 	ResolvePath = Path + "/resolve"
 	DoctorPath  = Path + "/preflight"
+
+	defaultListCandidateLimit = 200
 )
 
 var ErrInvalidDependencies = errors.New("remote target handler dependencies are invalid")
@@ -31,6 +33,11 @@ type Dependencies struct {
 
 type FactsReader interface {
 	Read(context.Context) (remoteexecution.Facts, error)
+}
+
+// LivePreflightProber performs real bounded liveness checks for /preflight.
+type LivePreflightProber interface {
+	ProbePreflight(context.Context, remoteexecution.ExecutionTarget) []remoteexecution.PreflightStage
 }
 
 type Handler struct {
@@ -51,11 +58,15 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 }
 
 type listResponse struct {
-	OK         bool                              `json:"ok"`
-	ServerID   string                            `json:"serverId"`
-	Inventory  inventorySummary                  `json:"inventory"`
-	Candidates []remoteexecution.TargetCandidate `json:"candidates"`
-	Warnings   []string                          `json:"warnings,omitempty"`
+	OK              bool                              `json:"ok"`
+	ServerID        string                            `json:"serverId"`
+	Inventory       inventorySummary                  `json:"inventory"`
+	Candidates      []remoteexecution.TargetCandidate `json:"candidates"`
+	TotalCandidates int                               `json:"totalCandidates"`
+	Limit           int                               `json:"limit"`
+	Offset          int                               `json:"offset"`
+	Truncated       bool                              `json:"truncated"`
+	Warnings        []string                          `json:"warnings,omitempty"`
 }
 
 type inventorySummary struct {
@@ -96,7 +107,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		writeError(response, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 GET")
 		return
 	}
-	selector, err := parseSelector(request.URL.Query())
+	isList := request.URL.Path == Path
+	selector, listOpts, err := parseQuery(request.URL.Query(), isList)
 	if err != nil {
 		writeError(response, http.StatusBadRequest, "invalid_query", err.Error())
 		return
@@ -109,92 +121,184 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 
 	switch request.URL.Path {
 	case Path:
-		handler.serveList(response, facts, selector)
-	case ResolvePath, DoctorPath:
+		handler.serveList(response, facts, selector, listOpts)
+	case ResolvePath:
 		resolution, resolveErr := handler.resolver.Resolve(facts, selector)
 		if resolveErr != nil {
 			writeResolutionError(response, resolveErr)
 			return
 		}
 		writeJSON(response, http.StatusOK, resolveResponse{OK: true, Resolution: resolution})
+	case DoctorPath:
+		resolution, resolveErr := handler.resolver.Resolve(facts, selector)
+		if resolveErr != nil {
+			writeResolutionError(response, resolveErr)
+			return
+		}
+		if prober, ok := handler.source.(LivePreflightProber); ok {
+			for _, check := range prober.ProbePreflight(request.Context(), resolution.Target) {
+				resolution.Preflight.AppendLiveCheck(check)
+			}
+		}
+		resolution.Preflight.RequireLiveChecks(resolution.Target.Transport)
+		writeJSON(response, http.StatusOK, resolveResponse{OK: true, Resolution: resolution})
 	default:
 		writeError(response, http.StatusNotFound, "not_found", "remote target route not found")
 	}
 }
 
-func (handler *Handler) serveList(response http.ResponseWriter, facts remoteexecution.Facts, selector remoteexecution.TargetSelector) {
-	candidates := handler.resolver.Candidates(facts)
-	candidates = filterCandidates(candidates, selector)
+type listQueryOptions struct {
+	search            string
+	limit             int
+	limitSet          bool
+	offset            int
+	readyOnly         bool
+	includeCandidates bool
+	includeInventory  bool
+}
+
+func (handler *Handler) serveList(response http.ResponseWriter, facts remoteexecution.Facts, selector remoteexecution.TargetSelector, opts listQueryOptions) {
+	inventory := inventorySummary{
+		WorkspaceCount: len(facts.Workspaces),
+		RunnerCount:    len(facts.Runners),
+		AccountCount:   len(facts.Accounts),
+		ModelCount:     len(facts.Models),
+		Workspaces:     []remoteexecution.WorkspaceFact{},
+		Runners:        []remoteexecution.RunnerFact{},
+		Accounts:       []remoteexecution.AccountFact{},
+		Models:         []remoteexecution.ModelFact{},
+	}
+	if opts.includeInventory {
+		if facts.Workspaces != nil {
+			inventory.Workspaces = facts.Workspaces
+		}
+		if facts.Runners != nil {
+			inventory.Runners = facts.Runners
+		}
+		if facts.Accounts != nil {
+			inventory.Accounts = facts.Accounts
+		}
+		if facts.Models != nil {
+			inventory.Models = facts.Models
+		}
+	}
+
+	page := remoteexecution.CandidatePage{
+		Candidates: []remoteexecution.TargetCandidate{},
+		Offset:     opts.offset,
+	}
+	if opts.includeCandidates {
+		limit := defaultListCandidateLimit
+		if opts.limitSet {
+			limit = opts.limit
+		}
+		page = handler.resolver.CandidatesPage(facts, remoteexecution.CandidateOptions{
+			Selector:  selector,
+			Search:    opts.search,
+			ReadyOnly: opts.readyOnly,
+			Limit:     limit,
+			Offset:    opts.offset,
+		})
+	}
 	writeJSON(response, http.StatusOK, listResponse{
-		OK:       true,
-		ServerID: facts.ServerID,
-		Inventory: inventorySummary{
-			WorkspaceCount: len(facts.Workspaces),
-			RunnerCount:    len(facts.Runners),
-			AccountCount:   len(facts.Accounts),
-			ModelCount:     len(facts.Models),
-			Workspaces:     facts.Workspaces,
-			Runners:        facts.Runners,
-			Accounts:       facts.Accounts,
-			Models:         facts.Models,
-		},
-		Candidates: candidates,
+		OK:              true,
+		ServerID:        facts.ServerID,
+		Inventory:       inventory,
+		Candidates:      page.Candidates,
+		TotalCandidates: page.Total,
+		Limit:           page.Limit,
+		Offset:          page.Offset,
+		Truncated:       page.Truncated,
 	})
 }
 
-func filterCandidates(candidates []remoteexecution.TargetCandidate, selector remoteexecution.TargetSelector) []remoteexecution.TargetCandidate {
-	result := make([]remoteexecution.TargetCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if selector.ServerID != "" && candidate.ServerID != selector.ServerID {
-			continue
-		}
-		if selector.WorkspaceID != "" && candidate.Workspace.ID != selector.WorkspaceID {
-			continue
-		}
-		if selector.ConnectionID != "" && candidate.Workspace.ConnectionID != selector.ConnectionID {
-			continue
-		}
-		if selector.Harness != "" && !strings.EqualFold(candidate.Runner.ID, selector.Harness) {
-			continue
-		}
-		if selector.Provider != "" && !strings.EqualFold(candidate.Model.Provider, selector.Provider) {
-			continue
-		}
-		if selector.AccountRef != "" && candidate.Account.AccountRef != selector.AccountRef {
-			continue
-		}
-		if selector.Model != "" && candidate.Model.CatalogModelID != selector.Model && candidate.Model.CLIModelName != selector.Model {
-			continue
-		}
-		result = append(result, candidate)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
-	return result
-}
-
-func parseSelector(values url.Values) (remoteexecution.TargetSelector, error) {
+func parseQuery(values url.Values, allowListParams bool) (remoteexecution.TargetSelector, listQueryOptions, error) {
 	allowed := map[string]bool{
-		"serverProfileId": true, "serverId": true, "workspaceId": true, "connectionId": true,
+		"serverProfileId": true, "serverId": true, "workspaceId": true, "workspaceBinding": true, "connectionId": true,
 		"harness": true, "provider": true, "accountRef": true, "model": true,
+	}
+	if allowListParams {
+		allowed["search"] = true
+		allowed["limit"] = true
+		allowed["offset"] = true
+		allowed["readyOnly"] = true
+		allowed["includeCandidates"] = true
+		allowed["includeInventory"] = true
 	}
 	for key := range values {
 		if !allowed[key] {
-			return remoteexecution.TargetSelector{}, errors.New("unknown query parameter: " + key)
+			return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("unknown query parameter: " + key)
 		}
 		if len(values[key]) != 1 {
-			return remoteexecution.TargetSelector{}, errors.New("query parameter must appear once: " + key)
+			return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("query parameter must appear once: " + key)
 		}
 	}
-	return remoteexecution.NormalizeSelector(remoteexecution.TargetSelector{
-		ServerProfileID: values.Get("serverProfileId"),
-		ServerID:        values.Get("serverId"),
-		WorkspaceID:     values.Get("workspaceId"),
-		ConnectionID:    values.Get("connectionId"),
-		Harness:         values.Get("harness"),
-		Provider:        values.Get("provider"),
-		AccountRef:      values.Get("accountRef"),
-		Model:           values.Get("model"),
-	}), nil
+	opts := listQueryOptions{
+		includeCandidates: true,
+		includeInventory:  true,
+	}
+	if allowListParams {
+		opts.search = strings.TrimSpace(values.Get("search"))
+		if raw := strings.TrimSpace(values.Get("limit")); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 {
+				return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("invalid limit query parameter")
+			}
+			opts.limit = parsed
+			opts.limitSet = true
+		}
+		if raw := strings.TrimSpace(values.Get("offset")); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 {
+				return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("invalid offset query parameter")
+			}
+			opts.offset = parsed
+		}
+		if raw := strings.TrimSpace(values.Get("readyOnly")); raw != "" {
+			parsed, err := parseBoolQuery(raw)
+			if err != nil {
+				return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("invalid readyOnly query parameter")
+			}
+			opts.readyOnly = parsed
+		}
+		if raw := strings.TrimSpace(values.Get("includeCandidates")); raw != "" {
+			parsed, err := parseBoolQuery(raw)
+			if err != nil {
+				return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("invalid includeCandidates query parameter")
+			}
+			opts.includeCandidates = parsed
+		}
+		if raw := strings.TrimSpace(values.Get("includeInventory")); raw != "" {
+			parsed, err := parseBoolQuery(raw)
+			if err != nil {
+				return remoteexecution.TargetSelector{}, listQueryOptions{}, errors.New("invalid includeInventory query parameter")
+			}
+			opts.includeInventory = parsed
+		}
+	}
+	selector := remoteexecution.NormalizeSelector(remoteexecution.TargetSelector{
+		ServerProfileID:  values.Get("serverProfileId"),
+		ServerID:         values.Get("serverId"),
+		WorkspaceID:      values.Get("workspaceId"),
+		WorkspaceBinding: values.Get("workspaceBinding"),
+		ConnectionID:     values.Get("connectionId"),
+		Harness:          values.Get("harness"),
+		Provider:         values.Get("provider"),
+		AccountRef:       values.Get("accountRef"),
+		Model:            values.Get("model"),
+	})
+	return selector, opts, nil
+}
+
+func parseBoolQuery(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true, nil
+	case "0", "false", "no":
+		return false, nil
+	default:
+		return false, errors.New("invalid boolean")
+	}
 }
 
 func writeResolutionError(response http.ResponseWriter, err error) {

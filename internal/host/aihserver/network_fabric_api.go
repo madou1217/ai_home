@@ -510,7 +510,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+		if e == nil {
+			a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+		}
+		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 			err = n.ErrPath
 			break
 		}
@@ -525,7 +528,10 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e != nil || a.Port() == 0 || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+		if e == nil {
+			a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+		}
+		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 			err = n.ErrPath
 			break
 		}
@@ -583,13 +589,15 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				err = n.ErrPath
 			}
 		case c.Transport == "quic" && c.Mode == n.QUICEndpoint:
-			if h.f.p2p == nil || in.Coordinator != "" || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+			ip := a.Addr().Unmap()
+			if h.f.p2p == nil || in.Coordinator != "" || ip.Zone() != "" || n.IsFakeIP(ip) || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || ip.IsLinkLocalUnicast() {
 				err = n.ErrPath
 				break
 			}
 			d, err = h.f.p2pDialer(ctx, "", false, false)
 		case c.Transport == "relay" && c.Mode == n.PeerRelay:
-			if h.f.p2p == nil || in.Coordinator == c.Target || in.Coordinator == h.f.manager.NodeID() || !a.Addr().Is4() || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+			ip := a.Addr().Unmap()
+			if h.f.p2p == nil || in.Coordinator == c.Target || in.Coordinator == h.f.manager.NodeID() || ip.Zone() != "" || n.IsFakeIP(ip) || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || ip.IsLinkLocalUnicast() {
 				err = n.ErrPath
 				break
 			}

@@ -15,6 +15,7 @@ import (
 	"github.com/madou1217/ai_home/application/modelmetadata"
 	"github.com/madou1217/ai_home/core/harnesses"
 	"github.com/madou1217/ai_home/core/providers"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/apps"
 )
 
 // Runtime 隔离环境、家目录、终端 I/O 与工作目录，便于 cmd/aih 注入。
@@ -176,13 +177,14 @@ func Run(arguments []string, rt Runtime) int {
 
 	baseEnv := currentProcessEnv()
 	nodeExec := ""
-	if harness.ID != "pi" {
-		// 只有真正执行 JS 入口的 DSH 家族需要 Node；pi 由 PATH 直接解析。
-		nodeExec, _ = resolveNodeExecutable(rt.LookupEnv)
-	}
 	binaryPath := ""
 	if harness.ID != "pi" {
-		binaryPath = resolveHarnessBinaryPath(harness.BinaryName)
+		// Both DSH profiles use the same Toolkit installation. npm's package
+		// entry remains usable even if no global dsh shim is on PATH.
+		nodeExec, _ = resolveNodeExecutable(rt.LookupEnv)
+		binaryPath = apps.ResolveProviderCLIPath(harness.ManagedAppID, apps.Options{
+			AIHomeDir: aiHomeDir, HostHomeDir: hostHomeDir, Env: baseEnv,
+		})
 	}
 	metadata := rt.Capabilities
 
@@ -370,15 +372,4 @@ func normalizeHostHome(value string) string {
 		}
 	}
 	return text
-}
-
-func resolveHarnessBinaryPath(binaryName string) string {
-	name := strings.TrimSpace(binaryName)
-	if name == "" {
-		return ""
-	}
-	if path, err := exec.LookPath(name); err == nil {
-		return strings.TrimSpace(path)
-	}
-	return ""
 }

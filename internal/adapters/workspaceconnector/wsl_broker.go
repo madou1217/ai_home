@@ -18,6 +18,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -48,13 +50,80 @@ type wslMountRPCResponse struct {
 	ErrorMessage string          `json:"errorMessage,omitempty"`
 }
 
+const wslNetworkingModeEnv = "AIH_WSL_NETWORKING_MODE"
+
+func wslMirroredNetworkingConfigured() bool {
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv(wslNetworkingModeEnv))); raw != "" {
+		return raw == "mirrored"
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".wslconfig"))
+	if err != nil || len(raw) > 64*1024 {
+		return false
+	}
+	return parseWSLMirroredConfig(string(raw))
+}
+
+func parseWSLMirroredConfig(content string) bool {
+	inWSL2 := false
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			inWSL2 = section == "wsl2"
+			continue
+		}
+		if !inWSL2 {
+			continue
+		}
+		if idx := strings.IndexAny(line, "#;"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(parts[0]), "networkingMode") {
+			return strings.EqualFold(strings.TrimSpace(parts[1]), "mirrored")
+		}
+	}
+	return false
+}
+
+func resolveWSLMountBrokerGateway(gateway string, mirrored bool) (net.IP, error) {
+	gateway = strings.TrimSpace(gateway)
+	if gateway == "" && mirrored {
+		gateway = "127.0.0.1"
+	}
+	ip := net.ParseIP(gateway)
+	if ip == nil || ip.To4() == nil || ip.IsUnspecified() {
+		return nil, errors.New("WSL gateway must be a concrete IPv4 address")
+	}
+	if ip.IsLoopback() {
+		if mirrored && ip.Equal(net.IPv4(127, 0, 0, 1)) {
+			return ip.To4(), nil
+		}
+		return nil, errors.New("WSL loopback gateway requires networkingMode=mirrored")
+	}
+	if !ip.IsPrivate() {
+		return nil, errors.New("WSL gateway must be a concrete private IPv4 address")
+	}
+	return ip.To4(), nil
+}
+
 func newWSLMountBroker(connector *Connector, gateway string) (*wslMountBroker, error) {
 	if connector == nil || connector.mountLeases == nil || connector.mount == nil || connector.writePlane == nil || connector.session.WorkspaceID == "" {
 		return nil, errors.New("WSL mount broker requires a complete native authority")
 	}
-	ip := net.ParseIP(gateway)
-	if ip == nil || ip.To4() == nil || !ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() {
-		return nil, errors.New("WSL gateway must be a concrete IPv4 address")
+	ip, err := resolveWSLMountBrokerGateway(gateway, wslMirroredNetworkingConfigured())
+	if err != nil {
+		return nil, err
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
 	if err != nil {

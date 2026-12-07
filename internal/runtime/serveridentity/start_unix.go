@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-func processStartID() (string, error) {
+func processStartID(ctx context.Context, pid int) (string, error) {
 	if runtime.GOOS == "linux" {
-		raw, err := os.ReadFile("/proc/self/stat")
+		raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 		if err != nil {
 			return "", err
 		}
@@ -25,9 +25,9 @@ func processStartID() (string, error) {
 		}
 		return "linux:" + fields[19], nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(os.Getpid()), "-o", "lstart=")
+	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "lstart=")
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
 	raw, err := cmd.Output()
 	if err != nil {

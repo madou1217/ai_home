@@ -3,9 +3,7 @@ package sshremote
 import (
 	"errors"
 	"io"
-	"net"
 	"os"
-	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -28,7 +26,7 @@ func (config Config) authMethods() ([]ssh.AuthMethod, []io.Closer, error) {
 		})
 		return []ssh.AuthMethod{password, keyboard}, nil, nil
 	case AuthKey:
-		signer, err := parsePrivateKey([]byte(config.PrivateKey), "内联私钥")
+		signer, err := parsePrivateKey([]byte(config.PrivateKey), config.Passphrase, "内联私钥")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -84,7 +82,7 @@ func (config Config) identityFileSigner() (ssh.Signer, error) {
 	if err != nil {
 		return nil, newError(CodeKeyInvalid, "SSH 身份文件无法读取", err)
 	}
-	return parsePrivateKey(body, "身份文件")
+	return parsePrivateKey(body, config.Passphrase, "身份文件")
 }
 
 // identityFileMessage 把身份文件错误码翻成可执行的中文提示。
@@ -107,15 +105,23 @@ func identityFileMessage(code string) string {
 	}
 }
 
-// parsePrivateKey 解析未加密私钥；加密私钥在 Go 侧暂不支持，给出明确提示。
-func parsePrivateKey(body []byte, source string) (ssh.Signer, error) {
+// parsePrivateKey 解析私钥；当私钥已加密且提供 Passphrase 时使用
+// ssh.ParsePrivateKeyWithPassphrase 解密，否则返回明确提示。
+func parsePrivateKey(body []byte, passphrase, source string) (ssh.Signer, error) {
 	signer, err := ssh.ParsePrivateKey(body)
 	if err == nil {
 		return signer, nil
 	}
 	var passphraseMissing *ssh.PassphraseMissingError
 	if errors.As(err, &passphraseMissing) {
-		return nil, newError(CodeKeyInvalid, source+"已加密，Go 传输暂不支持带口令的私钥，请改用未加密私钥或 ssh-agent", err)
+		if passphrase != "" {
+			decrypted, decryptErr := ssh.ParsePrivateKeyWithPassphrase(body, []byte(passphrase))
+			if decryptErr != nil {
+				return nil, newError(CodeKeyInvalid, source+"私钥口令错误或无法解密", decryptErr)
+			}
+			return decrypted, nil
+		}
+		return nil, newError(CodeKeyInvalid, source+"已加密，请提供私钥口令（Passphrase）或改用 ssh-agent", err)
 	}
 	return nil, newError(CodeKeyInvalid, source+"无法解析", err)
 }
@@ -151,18 +157,15 @@ func (config Config) defaultIdentityMethods() []ssh.AuthMethod {
 	return []ssh.AuthMethod{ssh.PublicKeys(signers...)}
 }
 
-// agentMethod 连接 SSH_AUTH_SOCK；返回的 closer 由 Client 统一关闭。
+// agentMethod 连接本机 ssh-agent（Unix socket、macOS launchd fallback 或 Windows named pipe）；
+// 返回的 closer 由 Client 统一关闭。
 //
 // 返回 signerCount 供调用方跳过空 agent：x/crypto 在回调返回空身份时会直接
 // 结束 publickey 尝试，后面的默认私钥就再也试不到了。
 func agentMethod() (ssh.AuthMethod, io.Closer, int, error) {
-	socket := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK"))
-	if socket == "" {
-		return nil, nil, 0, newError(CodeAgentUnavailable, "SSH_AUTH_SOCK 未设置，agent 认证不可用", nil)
-	}
-	conn, err := net.Dial("unix", socket)
+	conn, err := dialSSHAgent()
 	if err != nil {
-		return nil, nil, 0, newError(CodeAgentUnavailable, "无法连接 ssh-agent", err)
+		return nil, nil, 0, err
 	}
 	client := agent.NewClient(conn)
 	signers, err := client.Signers()

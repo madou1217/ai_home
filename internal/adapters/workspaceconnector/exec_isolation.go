@@ -22,6 +22,8 @@ func sandboxLauncher() (string, error) {
 		path = "/usr/bin/sandbox-exec"
 	case "linux":
 		path = "/usr/bin/bwrap"
+	case "windows":
+		return windowsSandboxLauncher()
 	default:
 		return "", errors.New("native command isolation unavailable on this platform")
 	}
@@ -44,7 +46,7 @@ func isolatedCommand(ctx context.Context, meta jobMeta, dir string, interactive 
 		return nil, err
 	}
 	root, err := filepath.EvalSymlinks(meta.IsolationRoot)
-	if err != nil || root != meta.IsolationRoot || root == "/" || !filepath.IsAbs(root) || meta.IsolationIdentity == "" {
+	if err != nil || root != meta.IsolationRoot || root == "/" || filepath.Dir(root) == root || !filepath.IsAbs(root) || meta.IsolationIdentity == "" {
 		return nil, errors.New("invalid isolation root")
 	}
 	home, err := os.UserHomeDir()
@@ -103,16 +105,21 @@ func isolatedCommand(ctx context.Context, meta jobMeta, dir string, interactive 
 	var env []string
 	switch runtime.GOOS {
 	case "darwin":
-		profile := "(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)"
-		for _, path := range []string{root, scratch, "/System/Library", "/System/Cryptexes/OS/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/bin", "/sbin", "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/opt/homebrew/lib"} {
+		profile := "(version 1)(deny default)(allow process-fork)(allow process-exec)(allow sysctl-read)(allow file-read-metadata)(allow file-ioctl)(allow signal (target same-sandbox))(allow file-read* (literal \"/\"))"
+		for _, path := range []string{root, scratch, "/System/Library", "/System/Cryptexes/OS/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/local/bin", "/usr/local/lib", "/bin", "/sbin", "/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/opt/homebrew/lib"} {
 			profile += "(allow file-read* (subpath " + strconv.Quote(path) + "))"
 		}
 		for _, path := range []string{root, scratch} {
 			profile += "(allow file-write* (subpath " + strconv.Quote(path) + "))"
 		}
 		profile += "(allow file-read* file-write* (literal \"/dev/null\"))(allow file-read* (literal \"/dev/urandom\")(literal \"/dev/random\"))"
+		if interactive {
+			// Permit only the process's own controlling terminal (/dev/tty);
+			// never grant wildcard /dev/ttys* access to other user sessions.
+			profile += `(allow file-read* file-write* (literal "/dev/tty"))`
+		}
 		executable := ""
-		for _, base := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin"} {
+		for _, base := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"} {
 			candidate := filepath.Join(base, meta.Executable)
 			if i, e := os.Stat(candidate); e == nil && i.Mode().IsRegular() && i.Mode().Perm()&0111 != 0 {
 				executable = candidate
@@ -123,7 +130,9 @@ func isolatedCommand(ctx context.Context, meta jobMeta, dir string, interactive 
 			return nil, errors.New("executable outside configured system tool paths")
 		}
 		args = append([]string{"-p", profile, executable}, meta.Args...)
-		env = []string{"HOME=" + scratch, "TMPDIR=" + scratch, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", "LANG=C"}
+		env = []string{"HOME=" + scratch, "TMPDIR=" + scratch, "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin", "LANG=C"}
+	case "windows":
+		return buildWindowsIsolatedCommand(ctx, meta, root, cwd, scratch, interactive)
 	case "linux":
 		rel, err := filepath.Rel(root, cwd)
 		if err != nil {

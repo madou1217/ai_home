@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,7 +31,11 @@ type volume struct {
 	workspace             string
 	writer                WriteClient
 	mutationMu            sync.Mutex
+	appendWitnesses       map[*writeHandle]p.MountMetadata // protected by mutationMu; live local handles only
+	writeWitnesses        map[*writeHandle]p.MountMetadata // protected by mutationMu; live local handles for reconnect witness
 	writeBlocked          bool
+	writeBlockedPermanent bool     // protected by mutationMu; permanent poison cannot auto-recover
+	unresolvedMutationIDs []string // protected by mutationMu; timed-out IDs checked before clearing writeBlocked
 	recoverHandles        bool
 	rootIdentity          string
 	writeFeatures         map[string]bool
@@ -140,6 +145,9 @@ type node struct {
 	v        *volume
 	path     string
 	identity string
+	// A fresh stat can supply a precondition for an authority-checked writable open.
+	// Lookup, Getattr and reads never serve this value.
+	writeVersion atomic.Pointer[p.MountMetadata]
 }
 
 func (n *node) request() p.MountPathRequest {
@@ -174,6 +182,10 @@ func (n *node) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) 
 	var m p.MountMetadata
 	if e := n.v.call(ctx, p.OperationMountLookup, n.request(), &m); e != 0 {
 		return e
+	}
+	if n.v.writer != nil && m.Kind == "file" && m.Identity == n.identity {
+		version := m.Version()
+		n.writeVersion.Store(&version)
 	}
 	fillAttr(&out.Attr, m)
 	return 0

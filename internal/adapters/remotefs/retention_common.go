@@ -20,11 +20,65 @@ import (
 )
 
 const (
-	retainedRestore              = "retained_restore"
-	retainedPurge                = "retained_purge"
-	maxRetainedInspectionBytes   = int64(1 << 30)
-	maxRetainedInspectionEntries = 256
+	retainedRestore                 = "retained_restore"
+	retainedPurge                   = "retained_purge"
+	maxRetainedInspectionBytes      = int64(1 << 30)
+	maxRetainedInspectionEntries    = 256
+	quarantineCompactTriggerEntries = 224
+	quarantineCompactTargetEntries  = 192
+	quarantineCompactTriggerBytes   = (maxRetainedInspectionBytes * 7) / 8
+	quarantineCompactTargetBytes    = (maxRetainedInspectionBytes * 3) / 4
 )
+
+func retainedMatchesExpected(md, expected p.MountMetadata) bool {
+	return md.Identity == expected.Identity &&
+		md.RemoteFSMetadata == expected.RemoteFSMetadata &&
+		md.NativeACLVersion == expected.NativeACLVersion &&
+		md.NativeACLModel == expected.NativeACLModel
+}
+
+// retainedCommittedExpected verifies that id belongs to a durably committed
+// namespace operation in the journal that retained an object, returning the
+// expected displaced metadata. Intent, ambiguous, rejected, unknown, or
+// non-retaining operations are never eligible for online quarantine compaction.
+func (m *Mutator) retainedCommittedExpected(ctx context.Context, id string) (p.MountMetadata, bool) {
+	if !validUUID(id) || m.log == nil {
+		return p.MountMetadata{}, false
+	}
+	original, err := m.log.Get(ctx, id)
+	if err != nil || original.State != journal.Committed {
+		return p.MountMetadata{}, false
+	}
+	var facts recoveryEvidence
+	if err = json.Unmarshal(original.Evidence, &facts); err != nil {
+		return p.MountMetadata{}, false
+	}
+	var expected *p.MountMetadata
+	switch original.Operation {
+	case p.MutationUnlink, p.MutationRmdir:
+		expected = facts.Expected
+	case p.MutationRename:
+		expected = facts.DestinationExpected
+	default:
+		return p.MountMetadata{}, false
+	}
+	if expected == nil || expected.Identity == "" {
+		return p.MountMetadata{}, false
+	}
+	return *expected, true
+}
+
+func (m *Mutator) identityUsedByActiveWriter(identity string) bool {
+	if identity == "" {
+		return false
+	}
+	for _, w := range m.writers {
+		if w != nil && w.expected.Identity == identity {
+			return true
+		}
+	}
+	return false
+}
 
 type RetainedPlan struct {
 	ID                        string          `json:"retainedId"`
@@ -134,7 +188,7 @@ func (m *Mutator) planRetained(ctx context.Context, id, destination string) (Ret
 	}
 	// A rename changes ctime. Everything else must still match the recorded
 	// object; changed or orphaned evidence needs independent manual review.
-	if md.Identity != expected.Identity || md.RemoteFSMetadata != expected.RemoteFSMetadata || md.NativeACLVersion != expected.NativeACLVersion || md.NativeACLModel != expected.NativeACLModel {
+	if !retainedMatchesExpected(md, *expected) {
 		return out, errors.New("retained object differs from recorded identity/content metadata")
 	}
 	out = RetainedPlan{ID: id, OriginalOperation: original.Operation, OriginalState: original.State, OriginalPath: originalPath, Metadata: md, ContentSHA256: digest, Destination: destination}

@@ -67,6 +67,10 @@ aih remote target doctor --server aws --workspace <workspace-id> --harness agy -
 
 把 `<workspace-id>` 和 `<model-id>` 换成实际列表中的值。Doctor 是启动前检查，不保证模型账号一定能完成真实推理；真实 Agent 工具调用仍需单独验收。
 
+在桌面 WebUI 打开「SSH 开发机 → 执行目标」。输入模型、账号、工作区或目标 ID 可搜索整个目录。点「选择并预检」查看工作区和账号的实时检查结果。浏览器按 Server 和连接配置保存选择，刷新后会重新预检。SSH 主机、跳板或工作区目录发生变更时，请重新选择。旧版 Server 的选择仅在当前页面有效。点「清除选择」可删除保存的选择。
+
+CLI 可用 `aih remote target ls --server aws --search <关键词> --limit 10 --json` 查询同一目录。将返回的 `workspace.binding` 作为 `--workspace-binding` 传给 doctor，可核对原工作区位置。`ssh_auth_unverified` 表示直连 TCP 端口可达，SSH 身份及认证仍待验证。`ssh_destination_unverified` 表示已连通跳板 TCP 端口，最终主机仍待验证。通过「SSH 开发机」的连接测试可单独检查 SSH 认证。
+
 ### 控制 Agent 可以做什么
 
 - 默认 `--approval=destructive`：危险命令需要审批。
@@ -107,42 +111,104 @@ aih proxy serve --ssh <connection-id>
 aih proxy serve --peer <connection-id>
 ```
 
-命令会持续运行；按 Ctrl+C 结束并释放租约。默认只在本机建立回环代理入口，**不会修改系统代理**。只有明确指定 `--system` 才会写入系统代理；macOS 还需要指定 `--system-service`。
+如果双方已建立 Network Fabric 互信，可直接通过 mTLS `proxy-borrow` 服务借用目标节点出口（无需远端管理密钥或远端 shell）：
+
+```bash
+aih proxy serve --fabric <node-id> [--fabric-path <path-id>] [--allow-relay]
+```
+
+命令会持续运行；按 Ctrl+C 结束并释放租约。默认只在本机建立回环代理入口，**不会修改系统代理**。只有明确指定 `--system` 才会写入系统代理（`--fabric` 仅建立 loopback 入口，不支持 `--system`/`--tun`）；macOS 还需要指定 `--system-service`。
 
 这项能力是代理出口借用，不等于 P2P 直连。
+
+### Windows 权威工作区权限要求（NTFS）
+
+在 Windows 主机运行 `aih workspace connect --native` 时，工作区根目录（`--root`）和私有状态目录（`--state-dir`）都必须为当前用户独占私有 NTFS DACL（否则原子替换 `atomicReplaceWin` 会因安全边界拒绝落盘）：
+
+```cmd
+icacls C:\path\to\workspace /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
+icacls C:\path\to\state /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
+```
 
 ## 4. P2P 目前是什么状态
 
 P2P 的目标是两台设备直接交换数据；协调服务器只交换连接信息，不替双方转发文件。
 
-截至 2026-12-03：
+截至 2026-12-06：
 
-- Mac mini 与 MacBook 的独立 IPv4 UDP 探针已直接互通。
-- AIH 自研公网 Rendezvous + QUIC 双机直连尚未验收。
-- MacBook 当前没有公网 IPv6 默认路由。
-- `aih network` 是实验性网络管理和探针命令，不是普通用户的稳定 P2P 功能入口。
+- 已实现 RFC 5389/8489 STUN/ICE 多候选采集（`aih network p2p-gather`）、Fake-IPv4/IPv6 与代理 TUN 自动排除、HMAC 打洞状态机、QUIC 保活与双栈 Happy-Eyeballs 择优；已在 Mac mini、AWS ARM64、Ubuntu x86_64、Windows 11、WSL2 五个真实环境验证 `host`/`srflx` 候选采集与 Mac↔Ubuntu mTLS 直连/对等中继及信任撤销。
+- 公网协调器仍受 AWS 安全组入站仅开放 TCP 22（未开通 TCP/UDP 3478）的外部管理员权限限制；AIH 原生跨公网 NAT 打洞矩阵仍需受控协调器端口。
+- MacBook 当前没有公网 IPv6 默认路由（按要求列为可选增强，不阻塞闭环）。
+- `aih network` 仍属网络管理与探针入口；正式远程开发请继续使用已验证的 SSH / Workspace Connector 路径。
 
-因此，当前正式远程开发请使用已经验证的 SSH/Workspace 路径；不要把实验性 P2P 命令用于生产数据传输。
+## 5. 运维诊断、基准测试与灾备回滚（2026-12-06 新增）
 
-## 5. 常见问题
+### 统一健康诊断（`aih doctor`）
+
+一键检查主机资源、本地 Server、常驻服务、Network Fabric 身份库与出站网卡、FUSE/沙箱就绪度、插件信任策略与 SQLite 数据库完整性：
+
+```bash
+aih doctor [--home DIR] [--json] [--strict]
+```
+
+### 真实文件系统与网络基准（`aih bench`）
+
+```bash
+# 测量冷/热 stat、目录枚举、4KiB 读写/fsync、顺序吞吐、原子保存与多写者并发（含 SHA-256 校验）
+aih bench fs --dir <path> --size-mb 2 --writers 4 --rounds 5 --json
+
+# 测量两机之间 UDP RTT p50/p95/p99、丢包、jitter 与双向 TCP goodput
+aih bench net --listen 0.0.0.0:21999 --proto both
+aih bench net --target <peer-ip>:21999 --proto both --duration 10s --json
+```
+
+### 生产插件强制签名策略
+
+在服务端环境变量启用 `AIH_REQUIRE_SIGNED_PLUGINS=1` 后，`/v1/management/plugins/install` 与 `/install-upload` 会强制拒绝所有未签名或未受信任的插件包（返回 `plugin_signature_required`），仅放行由本机受信任 Ed25519 公钥（`aih plugin trust`）签名的插件包；已吊销密钥默认拒绝静默复用。
+
+### 原子灾备快照与升级回滚
+
+```bash
+# 使用 SQLite VACUUM INTO + SHA-256 manifest 生成一致性灾备快照
+aih backup snapshot --out /path/to/snapshot-dir --json
+aih backup verify-snapshot --dir /path/to/snapshot-dir --json
+aih backup restore-snapshot --dir /path/to/snapshot-dir --target-home <aih-home> --dry-run --json
+
+# 停止使用目标目录的 Server 和其他写入进程后，执行恢复
+aih backup restore-snapshot --dir /path/to/snapshot-dir --target-home <aih-home> --json
+
+# 保留升级回滚点并在升级后回滚（--restore-data 回滚前会自动对旧库执行 PRAGMA quick_check）
+aih install --keep-backup
+aih install rollback --list
+aih install rollback --id <tx-id> [--restore-data]
+```
+
+`--target` 与 `--target-home` 指定同一个目标目录。预演会校验快照并列出 `plannedFiles`，目标目录可以尚未创建。执行恢复会持有目标目录的写入锁，输出 `restoredFiles` 和保留原文件的 `preRestoreBackupDir`。若提示 `backup_core_writer_busy`，先确认使用该目录的 Server 已经停止，再执行恢复。
+
+创建快照时，CLI 会在文件、清单和最终目录名都完成刷盘后返回成功。若提示 `durability unconfirmed`，输出目录已经可见，但最后一次刷盘失败。保留该目录，检查磁盘，使用 `aih backup verify-snapshot --dir <目录> --json` 核对现有内容。磁盘恢复正常后，可在新路径重新创建快照并核验。
+
+多文件恢复途中断电后，若 Server 报 `backup_snapshot_restore_pending`，请保留目标目录、恢复前备份和最初使用的快照。用那份快照在同一目标上执行上面的预演，核对 `interruptedRestore: true`、原 `preRestoreBackupDir` 和计划文件，再执行实际恢复。CLI 会从已校验的源重新写入各文件，保留第一次备份。恢复成功后再启动 Server。若在线备份或 Server 启动时报告 `backup_snapshot_source_restored`，说明读取期间发生过完整恢复，重新运行该命令即可。[断电与并发恢复实测](./2026-12-07-snapshot-restore.md)
+
+## 6. 常见问题
 
 | 现象 | 先检查什么 |
 |---|---|
 | SSH 连不上 | 地址、端口、远端 SSH Server、跳板配置和主机密钥 |
 | 工作区显示离线 | 本地 `aih workspace connect` 是否仍运行；再执行 `aih workspace ls --server aws` |
 | Agent 看不到项目 | 工作区是否授权、路径是否选对、`aih remote target doctor` 是否通过 |
-| Linux 运行 Docker 时工作区报 `invalid mount source root/device` | 使用包含 12-03 D11 修复的版本；不要为了连接而关闭挂载安全检查。若仍失败，确认项目与私有状态目录位于同一受支持的本地文件系统 |
-| 命令没有执行 | 是否用了 `--no-command`，或是否有待处理审批 |
+| Linux 运行 Docker 时工作区报 `invalid mount source root/device` | 使用包含 D11 修复的版本；不要关闭挂载安全检查。确认项目与私有状态目录位于同一受支持的本地文件系统（勿放 `tmpfs`） |
+| Windows 工作区原子保存报权限/IO 错误 | 确认 `--root` 与 `--state-dir` 均已用 `icacls` 移除继承并仅授予当前用户完全控制权限 |
+| `aih doctor` 提示 `storage.aih_db` warning | 若 live 数据库超过 64 MiB，`quick_check` 会有界超时并降级为可读 schema 探活；离线维护窗口可执行完整校验或 `aih backup snapshot` |
+| 命令没有执行 | 是否用了 `--no-command`，或是否有待处理审批（`aih workspace approvals ls <ws-id>`） |
 | IPv6 不通 | 先检查设备是否有全局 IPv6 地址和默认路由；仅启用 IPv6 协议栈不代表公网可达 |
 | P2P 显示 Relay | 数据经过中继，不是直连；这是路径类型，不一定是故障 |
 
-## 6. 仍在开发/验收的能力
+## 7. 仍在推进或受外部条件限制的能力
 
-- Windows 完整可写权威工作区、WSL2 FUSE/PTY 崩溃恢复。
-- Ubuntu Desktop 独立桌面环境的完整 Remote Workspace 验收。
-- 所有 Agent/Harness 的原生文件、命令、终端工具完整接入。
-- 完整 Linux inotify 语义、任意并发本地写入安全和严格 OS 沙箱。
-- AIH 原生 IPv4/IPv6 公网 P2P、NAT 兼容矩阵及自动 Relay 恢复。
-- 与 VS Code Remote SSH 同条件性能对照和 24/48 小时稳定性测试。
+- 公网协调器 TCP/UDP 3478（受 AWS 安全组管理员权限限制）及多类型 NAT 公网打洞矩阵。
+- WireGuard 实际对等握手、Cloudflare origin 公网字节验收。
+- 生产主机开机自启服务注册（launchd/systemd/Windows SCM 注册代码与渲染已实现，真实生产开机注册需显式运维授权）。
+- 24h / 48h 长期 soak 与掉电恢复实验。
+- FUSE 性能调优（当前实验性 zero-TTL 挂载在 305ms 跨洋 RTT 下延迟与吞吐尚弱于 SSH ControlMaster，未超越 VS Code Remote SSH）。
 
 详细完成情况见[原始需求核对表](./requirements-audit-2026-12-03.md)。

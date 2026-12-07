@@ -39,22 +39,26 @@ func TrustPackageKey(packageFile string, publicKeyPEM string, expectedFingerprin
 	if err != nil {
 		return TrustPackageKeyResult{}, pluginerr.New("plugin_home_unavailable", "插件数据根不可用")
 	}
-	keys, err := store.Read()
+	records, err := store.ReadRecords()
 	if err != nil {
 		return TrustPackageKeyResult{}, err
 	}
-	previous, present := keys[info.KeyID]
-	if present && previous != normalized && !replace {
+	existing, present := records[info.KeyID]
+	if present && existing.Revoked && !replace {
+		return TrustPackageKeyResult{}, pluginerr.New(plugintrust.CodeSignatureKeyRevoked,
+			fmt.Sprintf("keyId %s 已被吊销；确认要重新登记请加 --replace-key", info.KeyID))
+	}
+	if present && existing.PublicKeyPEM != normalized && !replace {
 		return TrustPackageKeyResult{}, pluginerr.New("plugin_signature_key_conflict",
 			fmt.Sprintf("keyId %s 已登记为另一把公钥；确认要替换请加 --replace-key", info.KeyID))
 	}
-	added, err := store.Add(plugintrust.AddInput{PublicKey: normalized, KeyID: info.KeyID})
+	added, err := store.Add(plugintrust.AddInput{PublicKey: normalized, KeyID: info.KeyID, ReplaceRevoked: replace})
 	if err != nil {
 		return TrustPackageKeyResult{}, err
 	}
 	return TrustPackageKeyResult{
 		KeyID:       added.KeyID,
 		Fingerprint: added.Fingerprint,
-		Replaced:    present && previous != normalized,
+		Replaced:    present && (existing.PublicKeyPEM != normalized || existing.Revoked),
 	}, nil
 }

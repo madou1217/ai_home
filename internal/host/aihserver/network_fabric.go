@@ -3,6 +3,7 @@ package aihserver
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	"github.com/madou1217/ai_home/internal/runtime/networkfabric"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
+	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
+	"github.com/madou1217/ai_home/internal/runtime/sshproxy"
 )
 
 const fabricManagementPrefix = "/v1/management/network-fabric/"
@@ -54,6 +57,7 @@ type fabricRuntime struct {
 	manager            *networkfabric.Manager
 	registry           *networkfabric.Registry
 	dialer             *networkfabric.Dialer
+	proxyBorrow        proxytransport.ProxyBorrowBackend
 	ctx                context.Context
 	cancel             context.CancelFunc
 	listener           net.Listener
@@ -291,7 +295,33 @@ func (f *fabricRuntime) start(ctx context.Context) error {
 	if f.listener == nil {
 		close(f.done)
 	} else {
-		go func() { defer close(f.done); _ = f.manager.ServeProbe(f.ctx, f.listener) }()
+		proxyBorrow := f.proxyBorrow
+		go func() {
+			defer close(f.done)
+			svc, err := networkfabric.NewServiceListener(f.manager)
+			if err != nil {
+				_ = f.manager.ServeProbe(f.ctx, f.listener)
+				return
+			}
+			defer svc.Close()
+			_ = svc.HandleService(networkfabric.ProbeService, func(_ context.Context, ch *networkfabric.Channel) error {
+				if err := ch.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					return err
+				}
+				var challenge [32]byte
+				if _, err := io.ReadFull(ch, challenge[:]); err != nil {
+					return err
+				}
+				_, err := ch.Write(challenge[:])
+				return err
+			})
+			if proxyBorrow != nil {
+				_ = svc.HandleService(network.ServiceProxyBorrow, func(ctx context.Context, ch *networkfabric.Channel) error {
+					return proxytransport.ServeProxyBorrow(ctx, ch, proxyBorrow)
+				})
+			}
+			_ = svc.ServeTCP(f.ctx, f.listener)
+		}()
 	}
 	if f.clipboardListener == nil {
 		close(f.clipboardDone)
@@ -303,6 +333,41 @@ func (f *fabricRuntime) start(ctx context.Context) error {
 		}()
 	}
 	return nil
+}
+
+// setProxyBorrowBackend binds the server's sshproxy.LeaseManager to Fabric's
+// peer-scoped ServiceProxyBorrow handler before fabricRuntime.start().
+func (f *fabricRuntime) setProxyBorrowBackend(leases *sshproxy.LeaseManager) {
+	if f == nil || leases == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.started {
+		return
+	}
+	f.proxyBorrow = proxytransport.NewPeerScopedProxyBorrowBackend(
+		func(ctx context.Context, selector string) (proxytransport.FabricProxyLease, error) {
+			view, err := leases.Acquire(ctx, selector)
+			if err != nil {
+				return proxytransport.FabricProxyLease{}, err
+			}
+			user, pass, err := proxytransport.ParseLeaseCredentials(view.ProxyURL)
+			if err != nil {
+				leases.Release(view.ID)
+				return proxytransport.FabricProxyLease{}, err
+			}
+			return proxytransport.FabricProxyLease{
+				ID:       view.ID,
+				Name:     view.Name,
+				Username: user,
+				Password: pass,
+			}, nil
+		},
+		leases.Connect,
+		leases.Renew,
+		leases.Release,
+	)
 }
 
 // Stop admission without waiting on a possibly slow durable publication.

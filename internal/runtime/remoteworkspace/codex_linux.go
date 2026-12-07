@@ -195,6 +195,9 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 			return nil, err
 		}
 	}
+	if cfg.ResumeSession && s.persistence == nil {
+		return nil, errors.New("persistent Codex checkpoint required for resume")
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -266,8 +269,17 @@ func startNativeCodex(ctx context.Context, w *NativeWorkspace, cfg NativeCodexCo
 	if err = s.request(boot, method, params, &thread); err != nil {
 		return nil, err
 	}
-	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || thread.Thread.Ephemeral != (s.persistence == nil) || !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) || !validCodexID(thread.Thread.ID) {
+	if thread.Cwd != s.root || thread.Thread.Cwd != s.root || thread.Model != cfg.Model || thread.ModelProvider != "openai" || thread.ApprovalPolicy != "never" || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess || thread.Thread.Ephemeral != (s.persistence == nil) || !validCodexID(thread.Thread.ID) {
 		return nil, errors.New("Codex thread policy or environment not confirmed")
+	}
+	if !bytes.Equal(bytes.TrimSpace(thread.Thread.Environments), []byte("[]")) {
+		if !cfg.ResumeSession {
+			return nil, errors.New("Codex thread environment not confirmed")
+		}
+		thread.Thread, err = s.clearResumedEnvironment(boot, thread.Thread)
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.thread = thread.Thread.ID
 	if s.persistence != nil {
@@ -434,10 +446,15 @@ func (s *codexNativeSession) prompt(ctx context.Context, text string) (retErr er
 			var call struct {
 				ThreadID, TurnID, CallID, Tool string
 				Namespace                      *string
+				SupportedResultFormat          *string
 				Arguments                      json.RawMessage
 			}
 			if strictClaudeJSON(r.Params, &call) != nil || turnID == "" || call.ThreadID != s.thread || call.TurnID != turnID || call.Namespace != nil || !validCodexID(call.CallID) || !codexToolAllowed(call.Tool) || seenCalls[call.CallID] || len(seenCalls) >= 4096 {
 				return errors.New("invalid, duplicate or unadmitted Codex tool call")
+			}
+			// Codex 0.174 also accepts contentItems when it advertises structuredContent.
+			if call.SupportedResultFormat != nil && *call.SupportedResultFormat != "structuredContent" {
+				return errors.New("unsupported Codex dynamic tool result format")
 			}
 			seenCalls[call.CallID] = true
 			result := (&authorityToolHost{root: s.root, files: s.files, host: s.host}).tool(turnCtx, call.Tool, call.Arguments)

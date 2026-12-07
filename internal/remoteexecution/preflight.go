@@ -1,6 +1,9 @@
 package remoteexecution
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // PreflightStage is a single observable readiness check.
 type PreflightStage struct {
@@ -13,8 +16,46 @@ type PreflightStage struct {
 // PreflightReport never hides an unsupported capability behind an overall
 // success. Ready is true only when every required stage is OK.
 type PreflightReport struct {
-	Ready  bool             `json:"ready"`
-	Stages []PreflightStage `json:"stages"`
+	Ready      bool             `json:"ready"`
+	Stages     []PreflightStage `json:"stages"`
+	LiveChecks []PreflightStage `json:"liveChecks,omitempty"`
+}
+
+// AppendLiveCheck attaches a real live probe diagnostic to the preflight report
+// and updates overall readiness without hiding blocked/unsupported results.
+func (report *PreflightReport) AppendLiveCheck(check PreflightStage) {
+	if report == nil {
+		return
+	}
+	report.LiveChecks = append(report.LiveChecks, check)
+	report.Stages = append(report.Stages, check)
+	if check.Status != StatusOK {
+		report.Ready = false
+	}
+}
+
+// RequireLiveChecks keeps a static projection from being reported as a successful
+// doctor result when a server does not supply the transport or account probe.
+func (report *PreflightReport) RequireLiveChecks(transport string) {
+	for _, stages := range [][]PreflightStage{report.Stages, report.LiveChecks} {
+		for i := range stages {
+			stage := &stages[i]
+			if stage.Name == StageLiveSSH && stage.Status == StatusOK && strings.HasPrefix(stage.Detail, "tcp reachable ") {
+				stage.Status = StatusUnknown
+				stage.Code = "ssh_auth_unverified"
+				report.Ready = false
+			}
+		}
+	}
+	connection := StageLiveSSH
+	if transport == TransportConnector {
+		connection = StageLiveConnector
+	}
+	for _, name := range []string{connection, StageLiveAccount} {
+		if !slices.ContainsFunc(report.Stages, func(stage PreflightStage) bool { return stage.Name == name }) {
+			report.AppendLiveCheck(PreflightStage{Name: name, Status: StatusUnknown, Code: "live_check_unavailable", Detail: "server supplied no live result for this stage"})
+		}
+	}
 }
 
 func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact, runner RunnerFact, account AccountFact, model ModelFact) PreflightReport {
@@ -32,6 +73,10 @@ func BuildPreflight(facts Facts, target ExecutionTarget, workspace WorkspaceFact
 		// Connector agent terminals run the provider CLI on the Server host, so
 		// an installed binary is real launch evidence for that transport.
 		launchAvailable = true
+	}
+	if runner.Kind == "external-harness" {
+		// An installed provider CLI cannot launch a missing external harness.
+		launchAvailable = strings.EqualFold(strings.TrimSpace(runner.Status), "available")
 	}
 	if !launchAvailable {
 		stages = append(stages, PreflightStage{Name: "launch", Status: StatusUnsupported, Code: "native_launch_unavailable", Detail: "native runner launch is not verified"})
@@ -85,12 +130,16 @@ func (report PreflightReport) Status() string {
 	if report.Ready {
 		return StatusOK
 	}
+	status := StatusUnknown
 	for _, stage := range report.Stages {
 		if stage.Status == StatusUnsupported {
 			return StatusUnsupported
 		}
+		if stage.Status == StatusBlocked {
+			status = StatusBlocked
+		}
 	}
-	return StatusBlocked
+	return status
 }
 
 func (report PreflightReport) FailedStages() []string {

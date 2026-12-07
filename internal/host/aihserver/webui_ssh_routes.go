@@ -32,15 +32,18 @@ func (adapter webuiTerminalLauncherAdapter) LaunchTerminal(
 	req webuisshapi.TerminalLaunchRequest,
 ) (webuisshapi.TerminalLaunchResult, *webuisshapi.TerminalLaunchError) {
 	res, err := adapter.handler.LaunchSession(ctx, webuiterminalapi.LaunchRequest{
-		SessionKey: req.SessionKey,
-		Cwd:        req.Cwd,
-		File:       req.File,
-		Args:       req.Args,
-		Env:        req.Env,
-		Cols:       req.Cols,
-		Rows:       req.Rows,
-		Persistent: req.Persistent,
-		Remote:     req.Remote,
+		SessionKey:  req.SessionKey,
+		MuxID:       req.MuxID,
+		Cwd:         req.Cwd,
+		File:        req.File,
+		Args:        req.Args,
+		Env:         req.Env,
+		CompleteEnv: req.CompleteEnv,
+		AttachOnly:  req.AttachOnly,
+		Cols:        req.Cols,
+		Rows:        req.Rows,
+		Persistent:  req.Persistent,
+		Remote:      req.Remote,
 	})
 	if err != nil {
 		return webuisshapi.TerminalLaunchResult{}, &webuisshapi.TerminalLaunchError{

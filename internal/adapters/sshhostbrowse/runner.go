@@ -18,20 +18,17 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	posixDetectAndHomeCommand   = `uname -s && printf 'AIH_POSIX\n%s\n' "$HOME"`
-	windowsDetectAndHomeCommand = `cmd.exe /d /c "echo AIH_WINDOWS & echo %USERPROFILE%"`
-)
+const posixDetectAndHomeCommand = `uname -s && printf 'AIH_POSIX\n%s\n' "$HOME"`
+
+var windowsDetectAndHomeCommand = sshhost.WindowsBrowseHomeCommand()
 
 type remoteCommandRunner interface {
 	Run(context.Context, string, int) (sshremote.Result, error)
 	RunArgv(context.Context, []string, int) (sshremote.Result, error)
 }
 
-// detectRemoteHome probes POSIX first, then uses cmd.exe as a shell-neutral
-// Windows fallback. Do not invoke PowerShell with a POSIX `&&` / `||` chain:
-// Windows OpenSSH commonly starts cmd.exe, and the old fallback also used an
-// invalid Environment.GetFolderPath(UserProfile) expression.
+// detectRemoteHome probes POSIX first. The Windows command can start from
+// either cmd.exe or PowerShell and explicitly returns a UTF-8 profile path.
 func detectRemoteHome(ctx context.Context, runner remoteCommandRunner) (dialect, home string, ok bool, err error) {
 	result, err := runner.Run(ctx, posixDetectAndHomeCommand, 64*1024)
 	if err != nil {
@@ -173,6 +170,15 @@ func (runner Runner) BrowseDirectory(
 	subDir string,
 	maxOutputBytes int,
 ) (webuisshhostbrowseapi.DirectoryResult, error) {
+	return runner.browseDirectory(ctx, connection, subDir, maxOutputBytes, false)
+}
+
+// BrowseDirectoryNames supplies the child directories needed by the picker.
+func (runner Runner) BrowseDirectoryNames(ctx context.Context, connection webuisshhostbrowseapi.Conn, subDir string, maxOutputBytes int) (webuisshhostbrowseapi.DirectoryResult, error) {
+	return runner.browseDirectory(ctx, connection, subDir, maxOutputBytes, true)
+}
+
+func (runner Runner) browseDirectory(ctx context.Context, connection webuisshhostbrowseapi.Conn, subDir string, maxOutputBytes int, namesOnly bool) (webuisshhostbrowseapi.DirectoryResult, error) {
 	if strings.TrimSpace(connection.EgressConnectionID) != "" && connection.Jump == nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, &webuisshhostbrowseapi.RemoteFailure{
 			Code:    "ssh_egress_unresolved",
@@ -202,7 +208,7 @@ func (runner Runner) BrowseDirectory(
 	}
 	currentDir := sshhost.ResolveBrowsePath(subDir, home, dialect)
 	if dialect == sshhost.DialectPowerShell {
-		return runPowerShellListing(ctx, client, currentDir, maxOutputBytes)
+		return runPowerShellListing(ctx, client, currentDir, maxOutputBytes, namesOnly)
 	}
 	cleanDir := path.Clean(currentDir)
 	if !strings.HasPrefix(cleanDir, "/") {
@@ -252,8 +258,15 @@ func runPowerShellListing(
 	client *sshremote.Client,
 	directory string,
 	maxOutputBytes int,
+	namesOnly bool,
 ) (webuisshhostbrowseapi.DirectoryResult, error) {
-	result, err := client.Run(ctx, sshhost.ListDirCommand(sshhost.DialectPowerShell, directory), maxOutputBytes+1)
+	var command string
+	if namesOnly {
+		command = sshhost.WindowsDirectoriesOnlyCommand(directory)
+	} else {
+		command = sshhost.ListDirCommand(sshhost.DialectPowerShell, directory)
+	}
+	result, err := client.Run(ctx, command, maxOutputBytes+1)
 	if err != nil {
 		return webuisshhostbrowseapi.DirectoryResult{}, translate(err)
 	}

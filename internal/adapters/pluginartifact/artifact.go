@@ -236,12 +236,13 @@ func inspectArtifact(file string, aiHomeDir string, options AcceptOptions) (insp
 		return inspectedArtifact{}, err
 	}
 	// Network capabilities execute with host authority; new artifacts must be trusted.
-	requireSigned := options.RequireSigned || RequiresTrustedNetworkSignature(normalizedManifest)
+	// Global AIH_REQUIRE_SIGNED_PLUGINS=1 enforces signed-only policy for ALL plugins.
+	requireSigned := options.RequireSigned || RequiresTrustedNetworkSignature(normalizedManifest) || GlobalRequireSignedPlugins()
 	signature, signatureErr := resolveSignature(metadataObject, signatureOptions{
 		AIHomeDir:      aiHomeDir,
 		TrustedKeys:    options.TrustedKeys,
 		RequireSigned:  requireSigned,
-		AllowUntrusted: options.AllowUntrusted,
+		AllowUntrusted: options.AllowUntrusted && !requireSigned,
 	})
 	if signatureErr != nil {
 		return inspectedArtifact{}, signatureErr

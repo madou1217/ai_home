@@ -3,12 +3,17 @@
 package remotefs
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const maxQuarantineEntries = 256
@@ -53,13 +58,82 @@ func (m *Mutator) quarantineValid() bool {
 	info, err := os.Lstat(m.quarantine.Name())
 	return err == nil && info.IsDir() && info.Mode().Perm()&0077 == 0 && os.SameFile(info, m.quarantineInfo)
 }
-func (m *Mutator) reserveQuarantine(id string, info os.FileInfo) (*os.File, error) {
+
+type quarantineCandidate struct {
+	name      string
+	size      int64
+	changedNS int64
+}
+
+func (m *Mutator) purgeCommittedQuarantineEntry(ctx context.Context, qDir *os.File, entryID string) bool {
+	expected, ok := m.retainedCommittedExpected(ctx, entryID)
+	if !ok || m.identityUsedByActiveWriter(expected.Identity) {
+		return false
+	}
+	info, err := m.quarantine.Lstat(entryID)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		actual, _, _, err := snapshotLink(m.quarantine, entryID)
+		if err != nil {
+			return false
+		}
+		md := mountMetadata(actual)
+		if !retainedMatchesExpected(md, expected) || m.identityUsedByActiveWriter(md.Identity) {
+			return false
+		}
+		if !m.quarantineValid() || !m.rootValid() {
+			return false
+		}
+		return unix.Unlinkat(int(qDir.Fd()), entryID, 0) == nil
+	}
+	f, md, err := m.openRetained(entryID)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if !retainedMatchesExpected(md, expected) || m.identityUsedByActiveWriter(md.Identity) {
+		return false
+	}
+	flags := 0
+	if md.Kind == "directory" {
+		names, readErr := f.Readdirnames(1)
+		if len(names) != 0 || (readErr != nil && !errors.Is(readErr, io.EOF)) {
+			return false
+		}
+		flags = unix.AT_REMOVEDIR
+	}
+	if !m.retainedCurrent(entryID, f, md) {
+		return false
+	}
+	if err = unix.Unlinkat(int(qDir.Fd()), entryID, flags); err != nil {
+		return false
+	}
+	if md.Kind == "file" {
+		post, statErr := f.Stat()
+		if statErr != nil {
+			return false
+		}
+		st, stOK := post.Sys().(*syscall.Stat_t)
+		if !stOK || st.Nlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Mutator) reserveQuarantine(ctx context.Context, id string, info os.FileInfo) (*os.File, error) {
 	if !m.quarantineValid() {
 		return nil, fs.ErrPermission
 	}
 	a, ok := info.Sys().(*syscall.Stat_t)
 	b, ok2 := m.quarantineInfo.Sys().(*syscall.Stat_t)
 	if !ok || !ok2 || a.Dev != b.Dev {
+		return nil, fs.ErrPermission
+	}
+	need := max(int64(0), info.Size())
+	if need > maxQuarantineBytes {
 		return nil, fs.ErrPermission
 	}
 	if _, err := m.quarantine.Lstat(id); !errors.Is(err, fs.ErrNotExist) {
@@ -69,16 +143,17 @@ func (m *Mutator) reserveQuarantine(id string, info os.FileInfo) (*os.File, erro
 	if err != nil {
 		return nil, err
 	}
-	entries, err := d.ReadDir(maxQuarantineEntries)
-	if len(entries) >= maxQuarantineEntries {
-		d.Close()
-		return nil, fs.ErrPermission
-	}
+	entries, err := d.ReadDir(maxQuarantineEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		d.Close()
 		return nil, err
 	}
-	total := max(int64(0), info.Size())
+	if len(entries) > maxQuarantineEntries {
+		d.Close()
+		return nil, fs.ErrPermission
+	}
+	candidates := make([]quarantineCandidate, 0, len(entries))
+	var usedBytes int64
 	for _, e := range entries {
 		v, err := e.Info()
 		if err != nil {
@@ -99,13 +174,52 @@ func (m *Mutator) reserveQuarantine(id string, info os.FileInfo) (*os.File, erro
 				return nil, fs.ErrPermission
 			}
 		}
-		if v.Size() < 0 || v.Size() > maxQuarantineBytes-total {
+		sz := v.Size()
+		if sz < 0 || sz > math.MaxInt64-usedBytes {
 			d.Close()
 			return nil, fs.ErrPermission
 		}
-		total += v.Size()
+		usedBytes += sz
+		candidates = append(candidates, quarantineCandidate{
+			name:      e.Name(),
+			size:      sz,
+			changedNS: changeTimeNS(v),
+		})
 	}
-	if total > maxQuarantineBytes {
+	entryCount := len(candidates)
+	if entryCount >= quarantineCompactTriggerEntries || need > maxQuarantineBytes-usedBytes || usedBytes+need > quarantineCompactTriggerBytes {
+		sort.Slice(candidates, func(i, j int) bool {
+			if candidates[i].changedNS != candidates[j].changedNS {
+				return candidates[i].changedNS < candidates[j].changedNS
+			}
+			return candidates[i].name < candidates[j].name
+		})
+		purgedAny := false
+		for _, c := range candidates {
+			if entryCount <= quarantineCompactTargetEntries && entryCount < maxQuarantineEntries &&
+				need <= maxQuarantineBytes-usedBytes && usedBytes+need <= quarantineCompactTargetBytes {
+				break
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			if c.name == id {
+				continue
+			}
+			if m.purgeCommittedQuarantineEntry(ctx, d, c.name) {
+				entryCount--
+				usedBytes -= c.size
+				purgedAny = true
+			}
+		}
+		if purgedAny {
+			if err = d.Sync(); err != nil || !m.quarantineValid() {
+				d.Close()
+				return nil, fs.ErrPermission
+			}
+		}
+	}
+	if entryCount >= maxQuarantineEntries || need > maxQuarantineBytes-usedBytes || usedBytes+need > maxQuarantineBytes {
 		d.Close()
 		return nil, fs.ErrPermission
 	}

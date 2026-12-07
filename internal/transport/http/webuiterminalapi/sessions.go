@@ -72,16 +72,17 @@ type terminalView struct {
 }
 
 type openInput struct {
-	sessionKey string
-	muxID      string
-	cwd        string
-	cols       int
-	rows       int
-	shell      Shell
-	env        []string
-	persistent bool
-	attachOnly bool
-	remote     *terminalsession.RemoteSpec
+	sessionKey  string
+	muxID       string
+	cwd         string
+	cols        int
+	rows        int
+	shell       Shell
+	env         []string
+	completeEnv bool
+	persistent  bool
+	attachOnly  bool
+	remote      *terminalsession.RemoteSpec
 }
 
 type openResult struct {
@@ -186,6 +187,10 @@ func (handler *Handler) writeOpenResult(
 // openSession 复刻 Node openTerminalSession 的完整语义：
 // 同 key 存活会话复用 → 探测/创建 tmux 外层 → 启动 PTY → 绑定 mux。
 func (handler *Handler) openSession(ctx context.Context, input openInput) (*openResult, *terminalError) {
+	connector := isConnectorTerminalKey(strings.TrimSpace(input.sessionKey))
+	if connector && !input.completeEnv {
+		return nil, errTerminalNotFound
+	}
 	handler.sessions.Reap()
 	handler.forgetStaleMeta(handler.sessions.List())
 	key := normalizeSessionKey(input.sessionKey)
@@ -193,6 +198,11 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	// 1) 同 key 存活会话直接复用（Node 在探测 tmux 之前就返回）。
 	if key != "" {
 		if existing, err := handler.sessions.Attach(key); err == nil {
+			if connector && existing.Durable {
+				if failure := handler.checkDurableConnector(key); failure != nil {
+					return nil, failure
+				}
+			}
 			shell := handler.shellForSnapshot(existing)
 			handler.bind(existing.ID, input.muxID, shell)
 			return &openResult{
@@ -220,7 +230,12 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 		return &openResult{snapshot: snapshot, shell: "ssh", muxID: handler.muxIDFor(snapshot.ID)}, nil
 	}
 	dir := handler.resolveCwd(input.cwd)
-	env := handler.buildTerminalEnv(input.env)
+	var env []string
+	if input.completeEnv {
+		env = setRuntimeMarker(setEnv(append([]string(nil), input.env...), "TERM", "xterm-256color"), "web", "1")
+	} else {
+		env = handler.buildTerminalEnv(input.env)
+	}
 	file := input.shell.File
 	args := append([]string(nil), input.shell.Args...)
 	durableFlag := false
@@ -229,6 +244,9 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	// 2) 有 sessionKey 时先对齐 tmux 外层；attach 路径要求外层必须已存在。
 	if key != "" {
 		probe := handler.durable.Probe(key)
+		if input.attachOnly && input.completeEnv && probe.MissingBinary {
+			return nil, errTerminalNotFound
+		}
 		if probe.State == DurableUnavailable && (input.attachOnly || !probe.MissingBinary) {
 			return nil, &terminalError{code: "persistent_terminal_unavailable", message: probe.Message}
 		}
@@ -251,6 +269,11 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 			createdDurable = created.Durable
 			durableFlag = created.Durable
 		} else {
+			if connector {
+				if failure := handler.checkDurableConnector(key); failure != nil {
+					return nil, failure
+				}
+			}
 			durableFlag = true
 		}
 		if durableFlag {
@@ -262,14 +285,15 @@ func (handler *Handler) openSession(ctx context.Context, input openInput) (*open
 	}
 
 	snapshot, err := handler.sessions.Create(ctx, terminalsession.Spec{
-		Key:        key,
-		Path:       file,
-		Args:       args,
-		Env:        env,
-		Dir:        dir,
-		Size:       pty.Size{Rows: uint16(rows), Cols: uint16(cols)},
-		Durable:    durableFlag,
-		Persistent: key != "" || input.persistent,
+		Key:         key,
+		Path:        file,
+		Args:        args,
+		Env:         env,
+		CompleteEnv: input.completeEnv,
+		Dir:         dir,
+		Size:        pty.Size{Rows: uint16(rows), Cols: uint16(cols)},
+		Durable:     durableFlag,
+		Persistent:  key != "" || input.persistent,
 	})
 	if err != nil {
 		if createdDurable {
@@ -307,6 +331,14 @@ func (handler *Handler) handleAttach(response http.ResponseWriter, request *http
 		handler.attachNative(response, request, key, body.MuxID)
 		return
 	}
+	previous := handler.findSnapshot(key)
+	if previous != nil && isConnectorTerminalKey(previous.Key) {
+		key = previous.Key
+	}
+	if isConnectorTerminalKey(key) {
+		handler.attachConnector(response, request, key, body.MuxID)
+		return
+	}
 	if existing, err := handler.sessions.Attach(key); err == nil {
 		shell := handler.shellForSnapshot(existing)
 		handler.bind(existing.ID, body.MuxID, shell)
@@ -324,7 +356,6 @@ func (handler *Handler) handleAttach(response http.ResponseWriter, request *http
 		shell:      handler.pickShell(),
 		attachOnly: true,
 	}
-	previous := handler.findSnapshot(key)
 	if previous == nil {
 		previous = handler.findSnapshotByKey(key)
 	}
@@ -425,6 +456,17 @@ func (handler *Handler) handleClose(response http.ResponseWriter, request *http.
 	}
 	if target != nil && key != "" && targetKey != key {
 		writeJSON(response, http.StatusConflict, errorView{OK: false, Error: "terminal_identity_mismatch"})
+		return
+	}
+	if isConnectorTerminalKey(key) || isConnectorTerminalKey(targetKey) {
+		if key == "" {
+			key = targetKey
+		}
+		if handler.connectors == nil || handler.connectors.CloseConnectorTerminal(request.Context(), key) != nil {
+			writeError(response, http.StatusServiceUnavailable, "connector_terminal_unavailable", "无法结束工作区终端。")
+			return
+		}
+		writeJSON(response, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	if target == nil && key != "" && !strings.HasPrefix(key, nativeSessionPrefix) {

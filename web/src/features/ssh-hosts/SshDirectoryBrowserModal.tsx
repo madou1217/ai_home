@@ -21,30 +21,17 @@ export default function SshDirectoryBrowserModal({
   const renderBreadcrumbs = () => {
     if (!dirBrowser.currentPath) return null;
     const crumbs = buildRemotePathCrumbs(dirBrowser.currentPath);
-    const items = [
-      {
-        key: 'root',
-        title: (
-          <span
-            className="ssh-dir-crumb"
-            onClick={() => switchDirSurface(() => dirBrowser.navigate('/'), { direction: 'backward' })}
-          >
-            [Root]
-          </span>
-        )
-      },
-      ...crumbs.map((crumb) => ({
-        key: crumb.path,
-        title: (
-          <span
-            className={crumb.last ? 'ssh-dir-crumb ssh-dir-crumb--current' : 'ssh-dir-crumb'}
-            onClick={crumb.last ? undefined : () => switchDirSurface(() => dirBrowser.navigate(crumb.path), { direction: 'backward' })}
-          >
-            {crumb.name}
-          </span>
-        )
-      }))
-    ];
+    const items = crumbs.map((crumb) => ({
+      key: crumb.path,
+      title: (
+        <span
+          className={crumb.last ? 'ssh-dir-crumb ssh-dir-crumb--current' : 'ssh-dir-crumb'}
+          onClick={crumb.last ? undefined : () => switchDirSurface(() => dirBrowser.navigate(crumb.path), { direction: 'backward' })}
+        >
+          {crumb.name}
+        </span>
+      )
+    }));
 
     return (
       <Breadcrumb
@@ -76,7 +63,7 @@ export default function SshDirectoryBrowserModal({
             </div>
           ) : (
             <div className="ssh-dir-rows">
-              {dirBrowser.parentPath && dirBrowser.currentPath !== '/' ? (
+              {dirBrowser.parentPath && dirBrowser.currentPath !== dirBrowser.parentPath ? (
                 <div
                   className="dir-item ssh-dir-item ssh-dir-item--parent"
                   onDoubleClick={() => switchDirSurface(() => dirBrowser.navigate(dirBrowser.parentPath), { direction: 'backward' })}

@@ -25,7 +25,7 @@ func (TCP) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.Obs
 		return nil, none, network.ErrPath
 	}
 	ip, err := netip.ParseAddr(host)
-	if err != nil || ip.IsUnspecified() || ip.IsMulticast() {
+	if err != nil || ip.IsUnspecified() || ip.IsMulticast() || network.IsFakeIP(ip) {
 		return nil, none, network.ErrPath
 	}
 	n, err := strconv.ParseUint(port, 10, 16)

@@ -221,4 +221,17 @@ capacity 在安装/独立见证/两分段目录租约内以可信 checkpoint 验
 
 #### v10 启动逐代认证有序归并
 
-逐代以现有双副本 parser 验证源/catalog/承诺，分别构建私有认证固定记录 run，释放单代 map；k-way merge 保留每代一个 head，严格全局排序、五类计数与主体峰值、跨代主键及 seq 唯一、确认父项与 outbox 两辅助项交叉匹配；最终索引逐条读回验证。启动在同一独立见证 clean checkpoint 准入前，以认证磁盘查询完成 local receipt、disposition cursor、exchange key/stage/commit/recovery、outbox seq/高水位对账；错误不解释为 miss。失败关闭所有 run、最终索引和双目录租约，成功仅保留最终索引。输入 run 与输出各受256MiB预算（原累计行数与归档字节限制不变）；单代解析与活跃账本仍有界使用内存，不主张严格常量RSS。离线维护原 map 路径不变。
+逐代以现有双副本 parser 验证源/catalog/承诺，分别构建私有认证固定记录 run，释放单代 map；k-way merge 保留每代一个 head，严格全局排序、五类计数与主体峰值、跨代主键及 seq 唯一、确认父项与 outbox 两辅助项交叉匹配；最终索引逐条读回验证。启动在同一独立见证 clean checkpoint 准入前，以认证磁盘查询完成 local receipt、disposition cursor、exchange key/stage/commit/recovery、outbox seq/高水位对账；错误不解释为 miss。失败关闭所有 run、最终索引和双目录租约，成功仅保留最终索引。输入 run 与输出各受256MiB预算（原累计行数与归档字节限制不变）；单代解析与活跃账本仍有界使用内存，不主张严格常量RSS。离线维护已改用下节逐代磁盘归并。
+
+#### v10 离线维护逐代认证归并
+
+capacity、append 预测/执行/恢复、compact preview/执行/恢复复用 loadRuntimeRuns；durable=true 使用原同步且固定的两个独立副本成员句柄，逐代校验并在最终见证提交前重复认证。追加预测把已验证 predecessor disk 与 canonical delta run 归并，验证全局成员、序列、主体计数/父项及 predicted image，关闭全部预测索引后才发布候选。恢复先认证全部 pending chain，精确前像时关闭后像索引再加载 prior，保留全链 pins，最终验证 pending chain。capacity 的峰值直接取已认证全局 counts/peaks；不创建累计map。关闭、取消和磁盘错误传播，已提交清理错误保持原明确语义。维护可同时持有输入run和两个输出索引，各≤256MiB，额外私有镜像空间仍按原预算；需要临时写权限，不改变受保护字节。单代map与v9→v10初始绑定不变，容量预算及权威格式不变。
+
+#### 长期目录重组计划
+
+以独立见证 clean checkpoint 和双分段当前 head 为锚，逐代验证全局成员和本地源库，再按原承诺读取每代主副本规范原始行（包括运行索引不保存的字段），贪心合并连续完整代；保持每包原字节、行、主体预算，不拆分确认/父项原子源代。按规范序排序、重新生成候选header、原始行摘要、archive SHA及分段manifest，使用独立磁盘parser再次验证；计划摘要绑定完整旧head、安装binding、checkpoint、所有包。预览本身仅私有计算；实际授权切换见下节。
+
+
+#### v10 无损目录换代与独立见证恢复
+
+实际 repack 重新生成批准计划并绑定原权威、checkpoint、原始行和每包规范manifest/增量摘要；先在私有副本预测精确绑定后像，再预检两个新目录全部成员、排他发布/复用精确候选并认证固定句柄。新基线 record 嵌入独立见证 head，首包承诺以上一权威 tip 为前驱，后续包继续同域链；规范旧读者拒绝新字段。见证同一事务替换 head、登记 prior+plan marker 及已有 authority transition marker；源事务 CAS 切换目录/revision/digest，完整精确后像及双链复验后清除两 marker。专用恢复用旧 head 重建批准计划与新 head，仅允许精确前/后像，恢复原 head 或保留新 head；旧入口拒绝 repack marker。见证写事务固定 SQLite connection，busy_timeout=0，原 context 执行 begin/检查/提交前取消检查；nil Commit 才视为已提交，清理错误保留已提交语义。无自动旧目录删除、无生产升级。每套目录原有累计和单代限制不变，四份成员每份80句柄，spool每包16MiB/累计64MiB；临时磁盘需为旧/新验证及预测预留空间。成功后可脱离旧路径真实运行并再次追加/换代。不可合并的容量上限、单代流式化和生产验收仍需解决。

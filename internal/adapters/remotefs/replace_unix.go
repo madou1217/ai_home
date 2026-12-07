@@ -3,6 +3,7 @@
 package remotefs
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,7 +18,7 @@ import (
 // preserves both objects until post-swap verification. On uncertain identity
 // or durability, retain both names if still present and block admission.
 // It is not a compare-and-swap primitive against independent local processes.
-func (m *Mutator) replace(r p.MutationRequest, srcRoot *os.Root, srcName string, srcDir, source *os.File, sourceCurrent func() bool, dstRoot *os.Root, dstName string, destCurrent func() bool) p.MutationResult {
+func (m *Mutator) replace(ctx context.Context, r p.MutationRequest, srcRoot *os.Root, srcName string, srcDir, source *os.File, sourceCurrent func() bool, dstRoot *os.Root, dstName string, destCurrent func() bool) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	ambiguous := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	old, err := dstRoot.Lstat(dstName)
@@ -49,7 +50,7 @@ func (m *Mutator) replace(r p.MutationRequest, srcRoot *os.Root, srcName string,
 		return reject(rejectionCode(err))
 	}
 	defer dstDir.Close()
-	qDir, err := m.reserveQuarantine(r.ID, oldInfo)
+	qDir, err := m.reserveQuarantine(ctx, r.ID, oldInfo)
 	if err != nil {
 		return reject(rejectionCode(err))
 	}

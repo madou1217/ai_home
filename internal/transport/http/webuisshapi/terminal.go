@@ -31,15 +31,18 @@ const (
 
 // TerminalLaunchRequest 是 Go 终端服务打开/复用会话的请求。
 type TerminalLaunchRequest struct {
-	SessionKey string
-	Cwd        string
-	File       string
-	Args       []string
-	Env        []string
-	Cols       int
-	Rows       int
-	Persistent bool
-	Remote     *terminalsession.RemoteSpec
+	SessionKey  string
+	MuxID       string
+	Cwd         string
+	File        string
+	Args        []string
+	Env         []string
+	CompleteEnv bool
+	AttachOnly  bool
+	Cols        int
+	Rows        int
+	Persistent  bool
+	Remote      *terminalsession.RemoteSpec
 }
 
 // TerminalLaunchResult 是终端启动成功的返回值。

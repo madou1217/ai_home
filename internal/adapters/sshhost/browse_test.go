@@ -80,7 +80,7 @@ func TestParentRemotePath(t *testing.T) {
 		{name: "posix 根", value: "/", dialect: DialectPOSIX, want: "/"},
 		{name: "posix 空", value: "", dialect: DialectPOSIX, want: "/"},
 		{name: "windows 普通目录", value: "C:\\Users\\me", dialect: DialectPowerShell, want: "C:\\Users"},
-		{name: "windows 盘符根", value: "C:\\", dialect: DialectPowerShell, want: "C:"},
+		{name: "windows 盘符根", value: "C:\\", dialect: DialectPowerShell, want: "C:\\"},
 		{name: "windows 反斜杠尾", value: "C:\\Users\\me\\", dialect: DialectPowerShell, want: "C:\\Users"},
 	}
 	for _, testCase := range cases {
@@ -275,10 +275,10 @@ func TestListDirCommand(t *testing.T) {
 		t.Fatalf("posix 命令未转义单引号: %s", posix)
 	}
 	powershell := ListDirCommand(DialectPowerShell, "C:\\Users\\me")
-	if !strings.HasPrefix(powershell, "powershell -NoProfile -NonInteractive") {
+	encoded, ok := strings.CutPrefix(powershell, "powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand ")
+	if !ok {
 		t.Fatalf("powershell 命令前缀错误: %s", powershell)
 	}
-	encoded := powershell[len("powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "):]
 	if decoded := decodeUTF16LEBase64(t, encoded); !strings.Contains(decoded, "Get-ChildItem") {
 		t.Fatalf("powershell 脚本解码错误: %q", decoded)
 	}

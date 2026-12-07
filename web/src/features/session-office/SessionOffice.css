@@ -461,6 +461,79 @@
   color: var(--color-text);
 }
 
+/* --------------------------------------------------- collaboration topology */
+
+.collab-topology {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  gap: var(--space-5);
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--space-6);
+}
+
+.collab-topology-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.collab-topology-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: var(--space-5);
+}
+
+.collab-topology-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.collab-topology-panel--wide {
+  grid-column: 1 / -1;
+}
+
+.collab-topology-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.collab-topology-panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.collab-topology-panel-head span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.collab-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.collab-msg-body {
+  display: inline-block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 @media (max-width: 900px) {
   .session-list-page {
     height: auto;

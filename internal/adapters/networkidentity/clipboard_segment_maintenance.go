@@ -37,7 +37,7 @@ func openSegmentMaintenance(ctx context.Context, root string, w *witnessOwner, s
 			err = errors.Join(err, q.close())
 		}
 	}()
-	index, e := q.load(ctx, w, *actual, durable)
+	index, e := q.loadRuntimeRuns(ctx, root, w, *actual, durable)
 	if e != nil {
 		return h, proof, nil, nil, e
 	}
@@ -74,7 +74,7 @@ func SegmentAuthorityCapacity(ctx context.Context, root, required, expected stri
 		if e != nil {
 			return e
 		}
-		defer func() { e = errors.Join(e, pair.close()) }()
+		defer func() { e = errors.Join(e, idx.closeRuntimeDisk(), pair.close()) }()
 		bounded := before.IdentityBytes <= compactionIdentityLimit && before.IdentityBytes+before.MailboxBytes <= compactionCombinedLimit
 		if bounded {
 			if e = idx.reconcile(ctx, source); e != nil {
@@ -100,6 +100,9 @@ func SegmentAuthorityCapacity(ctx context.Context, root, required, expected stri
 			return e
 		}
 		registered := appendedBytes
+		if h.RepackBase != "" {
+			registered += pair.record.Bytes
+		}
 		for _, r := range catalog {
 			registered += r.Bytes
 		}
@@ -137,31 +140,11 @@ func SegmentAuthorityCapacity(ctx context.Context, root, required, expected stri
 		metric("witness_preflight_bytes", wi.Size(), schemaFenceWitnessLimit-(512<<10))
 		metric("identity_file_bytes", before.IdentityBytes, compactionIdentityLimit)
 		metric("protected_combined_bytes", before.IdentityBytes+before.MailboxBytes, compactionCombinedLimit)
-		var by [5]map[string]int64
-		for i := range by {
-			by[i] = make(map[string]int64)
-		}
-		for k := range idx.history.disposition {
-			by[0][k[0]]++
-		}
-		for k := range idx.history.exchange {
-			by[1][k[0]]++
-		}
-		for k := range idx.history.confirmed {
-			by[2][k[0]]++
-		}
-		for k := range idx.entries {
-			by[3][k.sender]++
-		}
-		for k := range idx.history.outbox {
-			by[4][k[0]]++
+		if idx.history.disk == nil || idx.history.disk.counts != counts {
+			return ErrHistorySegments
 		}
 		for i, name := range []string{"disposition", "exchange", "confirmed", "receipt", "outbox"} {
-			var peak int64
-			for _, n := range by[i] {
-				peak = max(peak, n)
-			}
-			metric(name+"_archive_peak_principal", peak, segmentAppendPrincipalLimit)
+			metric(name+"_archive_peak_principal", idx.history.disk.peaks[i], segmentAppendPrincipalLimit)
 		}
 		if !bounded {
 			result.Warnings = append(result.Warnings, "protected_input:over_budget_reconciliation_not_performed")

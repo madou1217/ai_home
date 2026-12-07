@@ -88,6 +88,11 @@ type DirectoryBrowser interface {
 	BrowseDirectory(ctx context.Context, connection Conn, subDir string, maxOutputBytes int) (DirectoryResult, error)
 }
 
+// Older runners can still supply directory names from their complete listing.
+type directoryNameBrowser interface {
+	BrowseDirectoryNames(ctx context.Context, connection Conn, subDir string, maxOutputBytes int) (DirectoryResult, error)
+}
+
 // RemoteFailure 是 Runner 可返回的结构化远端失败，Code 与 Node 的 error.code 对齐。
 type RemoteFailure struct {
 	Code    string
@@ -229,10 +234,14 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		return
 	}
 
-	result, err := handler.browse(request.Context(), connection, subDir)
+	namesOnly := request.URL.Query().Get("view") == "directories"
+	result, err := handler.browse(request.Context(), connection, subDir, namesOnly)
 	if err != nil {
 		writeBrowseFailure(response, err)
 		return
+	}
+	if namesOnly {
+		result.Entries = []Entry{}
 	}
 	writeJSON(response, http.StatusOK, responseView{
 		OK:          true,
@@ -272,10 +281,15 @@ func extractBrowseInput(response http.ResponseWriter, request *http.Request) (st
 	return strings.TrimSpace(connID), subDir, "", ""
 }
 
-func (handler *Handler) browse(ctx context.Context, connection Conn, subDir string) (DirectoryResult, error) {
+func (handler *Handler) browse(ctx context.Context, connection Conn, subDir string, namesOnly bool) (DirectoryResult, error) {
 	if browser, ok := handler.runner.(DirectoryBrowser); ok {
 		runCtx, cancel := context.WithTimeout(ctx, handler.timeout)
 		defer cancel()
+		if namesOnly {
+			if picker, ok := browser.(directoryNameBrowser); ok {
+				return picker.BrowseDirectoryNames(runCtx, connection, subDir, handler.maxOutputBytes)
+			}
+		}
 		return browser.BrowseDirectory(runCtx, connection, subDir, handler.maxOutputBytes)
 	}
 	directory := subDir

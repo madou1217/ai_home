@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Button, Input, Popconfirm, Popover, Select, Tooltip, Checkbox} from 'antd';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, Input, Popconfirm, Popover, Select, Tooltip } from 'antd';
 import {
   CodeOutlined,
   CopyOutlined,
@@ -15,6 +15,7 @@ import {
 } from '@ant-design/icons';
 import { remoteExecutionAPI, remoteTargetsAPI, workspaceConnectorsAPI } from '@/services/api';
 import type { RemoteAccountFact, RemoteModelFact, RemoteTargetInventory } from '@/features/remote-targets/remote-targets-model';
+import { resolveActiveTransportTarget, subscribeTransportTargetChange } from '@/services/webui-auth-transport';
 import { useWebTerminalManager } from '@/features/web-terminal/web-terminal-context';
 import type {
   RemoteExecutionSession,
@@ -58,6 +59,15 @@ function formatSize(value?: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type ConnectorAgent = 'codex' | 'claude';
+
+const CONNECTOR_AGENT_OPTIONS = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude' }
+];
+
+const APPROVAL_POLL_MS = 5000;
+
 function accountOptionLabel(account: RemoteAccountFact): string {
   const alias = account.cliAccountId ? `#${account.cliAccountId}` : account.accountRef.slice(-6);
   return `${alias} · ${account.effectiveModels} models`;
@@ -70,7 +80,7 @@ function modelOptionLabel(model: RemoteModelFact): string {
 }
 
 function modelOptionValue(model: RemoteModelFact): string {
-  return model.cliModelName || model.catalogModelId;
+  return model.catalogModelId;
 }
 
 function entryIcon(entry: WorkspaceDirectoryEntry) {
@@ -79,7 +89,16 @@ function entryIcon(entry: WorkspaceDirectoryEntry) {
   return <FileOutlined />;
 }
 
+const activeScope = () => resolveActiveTransportTarget().scopeKey;
+
 export default function WorkspaceConnectorPanel() {
+  const scope = useSyncExternalStore(subscribeTransportTargetChange, activeScope, activeScope);
+  return <ConnectorDirectory key={scope} scope={scope} />;
+}
+
+function ConnectorDirectory({ scope }: { scope: string }) {
+  const [directoryServerId, setDirectoryServerId] = useState('');
+  const currentServerId = useRef('');
   const manager = useWebTerminalManager();
   const [workspaces, setWorkspaces] = useState<WorkspaceConnector[]>([]);
   const [loading, setLoading] = useState(false);
@@ -96,12 +115,12 @@ export default function WorkspaceConnectorPanel() {
   const [entriesTruncated, setEntriesTruncated] = useState(false);
   const [agentOpening, setAgentOpening] = useState('');
   const [pickerWorkspace, setPickerWorkspace] = useState<WorkspaceConnector | null>(null);
-  const [pickerAgent, setPickerAgent] = useState<'codex' | 'claude'>('codex');
+  const [pickerAgent, setPickerAgent] = useState<ConnectorAgent>('codex');
   const [pickerAccount, setPickerAccount] = useState('');
   const [pickerModel, setPickerModel] = useState('');
-  const [pickerNoMcp, setPickerNoMcp] = useState(false);
   const [pickerError, setPickerError] = useState('');
-  const [catalog, setCatalog] = useState<RemoteTargetInventory | null>(null);
+  const [catalogSnapshot, setCatalogSnapshot] = useState<{ serverId: string; inventory: RemoteTargetInventory } | null>(null);
+  const catalog = catalogSnapshot?.serverId === directoryServerId ? catalogSnapshot.inventory : null;
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [approvals, setApprovals] = useState<Record<string, WorkspaceApproval[]>>({});
   const [approvalModes, setApprovalModes] = useState<Record<string, string>>({});
@@ -115,6 +134,8 @@ export default function WorkspaceConnectorPanel() {
     try {
       const response = await workspaceConnectorsAPI.list();
       const nextWorkspaces = Array.isArray(response.workspaces) ? response.workspaces : [];
+      currentServerId.current = response.serverId || '';
+      setDirectoryServerId(currentServerId.current);
       setWorkspaces(nextWorkspaces);
       const nextApprovals: Record<string, WorkspaceApproval[]> = {};
       const nextModes: Record<string, string> = {};
@@ -138,6 +159,7 @@ export default function WorkspaceConnectorPanel() {
         setSessions([]);
       }
     } catch (loadError) {
+      setDirectoryServerId('');
       setWorkspaces([]);
       setApprovals({});
       setApprovalModes({});
@@ -173,7 +195,41 @@ export default function WorkspaceConnectorPanel() {
     await load();
   }, [load]);
 
+  const refreshApprovals = useCallback(async (targetWorkspaces: WorkspaceConnector[]) => {
+    const online = targetWorkspaces.filter((workspace) => workspace.online);
+    if (online.length === 0) {
+      setApprovals({});
+      setApprovalModes({});
+      return;
+    }
+    const nextApprovals: Record<string, WorkspaceApproval[]> = {};
+    const nextModes: Record<string, string> = {};
+    await Promise.all(
+      online.map(async (workspace) => {
+        try {
+          const result = await workspaceConnectorsAPI.listApprovals(workspace.id);
+          nextApprovals[workspace.id] = Array.isArray(result.approvals) ? result.approvals : [];
+          nextModes[workspace.id] = result.mode || '';
+        } catch {
+          nextApprovals[workspace.id] = [];
+        }
+      })
+    );
+    setApprovals(nextApprovals);
+    setApprovalModes(nextModes);
+  }, []);
+
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (!workspaces.some((workspace) => workspace.online)) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !decidingId) {
+        void refreshApprovals(workspaces);
+      }
+    }, APPROVAL_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [decidingId, refreshApprovals, workspaces]);
 
   const openEntries = useCallback(async (workspaceId: string, path: string) => {
     setSelectedId(workspaceId);
@@ -220,13 +276,22 @@ export default function WorkspaceConnectorPanel() {
     }
   };
 
-  const openAgent = async (workspace: WorkspaceConnector, agent: 'codex' | 'claude', account: string, model: string, noMcp: boolean) => {
+  const openAgent = async (
+    workspace: WorkspaceConnector,
+    agent: ConnectorAgent,
+    account: string,
+    model: string
+  ) => {
     setAgentOpening(workspace.id);
     setError('');
     try {
-      const result = await workspaceConnectorsAPI.openAgentTerminal(workspace.id, agent, { account, model, noMcp });
-      if (!result.ok || !result.sessionKey) {
-        setError('打开 AI 终端失败');
+      const result = await workspaceConnectorsAPI.openAgentTerminal(workspace.id, agent, {
+        account, model, connectorId: workspace.connectorId, serverId: directoryServerId, scope
+      });
+      if (activeScope() !== scope || currentServerId.current !== directoryServerId) return;
+      if (!result.ok || !result.sessionKey || result.workspaceId !== workspace.id || result.connectorId !== workspace.connectorId ||
+          result.agent !== agent || result.account !== account || result.model !== model) {
+        setError('Server 返回的终端与所选工作区、账号或模型不一致');
         return;
       }
       manager.openTab({
@@ -244,15 +309,18 @@ export default function WorkspaceConnectorPanel() {
     }
   };
 
-  const applyPickerDefaults = useCallback((inventory: RemoteTargetInventory | null, agent: 'codex' | 'claude') => {
-    const accounts = (inventory?.accounts || []).filter((item) => item.provider === agent && item.enabled);
-    const account = accounts.find((item) => item.effectiveModels > 0) || accounts[0];
-    setPickerAccount(account ? (account.cliAccountId || account.accountRef) : '');
-    const models = (inventory?.models || []).filter(
-      (item) => item.provider === agent && item.accountRef === account?.accountRef && item.effective
+  const applyPickerDefaults = useCallback((inventory: RemoteTargetInventory | null, agent: ConnectorAgent) => {
+    const accounts = (inventory?.accounts || []).filter(
+      (item) => item.enabled && item.provider === agent
     );
-    const preferred = models.find((item) => item.catalogModelId === 'gpt-5.6-luna') || models[0];
-    setPickerModel(preferred ? (preferred.cliModelName || preferred.catalogModelId) : '');
+    const account = accounts.find((item) => item.effectiveModels > 0) || accounts[0];
+    setPickerAccount(account?.accountRef || '');
+    const targetProvider = account?.provider || agent;
+    const models = (inventory?.models || []).filter(
+      (item) => item.provider === targetProvider && item.accountRef === account?.accountRef && item.effective
+    );
+    const preferred = models[0];
+    setPickerModel(preferred ? modelOptionValue(preferred) : '');
   }, []);
 
   const openPicker = useCallback(async (workspace: WorkspaceConnector) => {
@@ -261,15 +329,18 @@ export default function WorkspaceConnectorPanel() {
     if (catalog) { applyPickerDefaults(catalog, pickerAgent); return; }
     setCatalogLoading(true);
     try {
-      const response = await remoteTargetsAPI.list();
-      setCatalog(response.inventory);
+      const response = await remoteTargetsAPI.list({ includeCandidates: false });
+      if (!directoryServerId || response.serverId !== directoryServerId || currentServerId.current !== directoryServerId) {
+        throw new Error('Server 已切换，请刷新工作区');
+      }
+      setCatalogSnapshot({ serverId: response.serverId, inventory: response.inventory });
       applyPickerDefaults(response.inventory, pickerAgent);
     } catch (catalogError) {
       setPickerError(errorMessage(catalogError));
     } finally {
       setCatalogLoading(false);
     }
-  }, [applyPickerDefaults, catalog, pickerAgent]);
+  }, [applyPickerDefaults, catalog, directoryServerId, pickerAgent]);
 
   const revoke = async (workspaceId: string) => {
     setError('');
@@ -286,10 +357,12 @@ export default function WorkspaceConnectorPanel() {
     }
   };
 
-  const pickerAccounts = (catalog?.accounts || []).filter((item) => item.provider === pickerAgent && item.enabled);
-  const pickerAccountFact = pickerAccounts.find((item) => (item.cliAccountId || item.accountRef) === pickerAccount);
+  const pickerAccounts = (catalog?.accounts || []).filter(
+    (item) => item.enabled && item.provider === pickerAgent
+  );
+  const pickerAccountFact = pickerAccounts.find((item) => item.accountRef === pickerAccount);
   const pickerModels = (catalog?.models || []).filter(
-    (item) => item.provider === pickerAgent && item.accountRef === pickerAccountFact?.accountRef && item.effective
+    (item) => item.provider === (pickerAccountFact?.provider || pickerAgent) && item.accountRef === pickerAccountFact?.accountRef && item.effective
   );
 
   return (
@@ -324,7 +397,7 @@ export default function WorkspaceConnectorPanel() {
       </div>
 
       <p className="ws-connector-note">
-        目录在本机，模型和 Agent 在 Server；Connector 不持有 Provider 凭据。Codex/Claude 的 AI 终端经 Connector 调用工具。
+        目录在本机，模型和 Agent 在 Server；Connector 不持有 Provider 凭据。AI 终端经 Connector 通道调用工作区工具。
       </p>
 
       {enrollOpen ? (
@@ -495,8 +568,9 @@ export default function WorkspaceConnectorPanel() {
                         <Select
                           size="small"
                           value={pickerAgent}
-                          options={[{ value: 'codex', label: 'Codex' }, { value: 'claude', label: 'Claude' }]}
-                          onChange={(value: 'codex' | 'claude') => {
+                          disabled={catalogLoading}
+                          options={[...CONNECTOR_AGENT_OPTIONS]}
+                          onChange={(value: ConnectorAgent) => {
                             setPickerAgent(value);
                             applyPickerDefaults(catalog, value);
                           }}
@@ -508,16 +582,17 @@ export default function WorkspaceConnectorPanel() {
                           loading={catalogLoading}
                           placeholder="选择账号"
                           options={pickerAccounts.map((account) => ({
-                            value: account.cliAccountId || account.accountRef,
+                            value: account.accountRef,
                             label: accountOptionLabel(account)
                           }))}
                           onChange={(value: string) => {
                             setPickerAccount(value);
-                            const fact = pickerAccounts.find((item) => (item.cliAccountId || item.accountRef) === value);
+                            const fact = pickerAccounts.find((item) => item.accountRef === value);
+                            const targetProvider = fact?.provider || pickerAgent;
                             const models = (catalog?.models || []).filter(
-                              (item) => item.provider === pickerAgent && item.accountRef === fact?.accountRef && item.effective
+                              (item) => item.provider === targetProvider && item.accountRef === fact?.accountRef && item.effective
                             );
-                            const preferred = models.find((item) => item.catalogModelId === 'gpt-5.6-luna') || models[0];
+                            const preferred = models[0];
                             setPickerModel(preferred ? modelOptionValue(preferred) : '');
                           }}
                         />
@@ -532,17 +607,15 @@ export default function WorkspaceConnectorPanel() {
                           }))}
                           onChange={setPickerModel}
                         />
-                        <Checkbox checked={pickerNoMcp} onChange={(event) => setPickerNoMcp(event.target.checked)}>
-                          本次禁用 MCP
-                        </Checkbox>
+                        <span>Linux 原生挂载请使用 <code>aih workspace native</code>。</span>
                         {pickerError ? <span className="ws-connector-picker-error">{pickerError}</span> : null}
                         <Button
                           type="primary"
                           size="small"
                           block
-                          disabled={!pickerAccount || !pickerModel}
+                          disabled={!directoryServerId || !pickerAccountFact || !pickerModels.some((item) => modelOptionValue(item) === pickerModel)}
                           loading={agentOpening === workspace.id}
-                          onClick={() => void openAgent(workspace, pickerAgent, pickerAccount, pickerModel, pickerNoMcp)}
+                          onClick={() => void openAgent(workspace, pickerAgent, pickerAccount, pickerModel)}
                         >
                           打开终端
                         </Button>

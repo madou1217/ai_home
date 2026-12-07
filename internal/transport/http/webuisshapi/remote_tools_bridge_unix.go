@@ -66,7 +66,7 @@ func dialMCPBridge(socketPath string, timeout time.Duration) (net.Conn, error) {
 func mcpBridgeSupported() bool { return true }
 
 // startMCPBridgeDaemon launches a detached daemon for the given socket.
-func startMCPBridgeDaemon(aiHomeDir, socketPath string) error {
+func startMCPBridgeDaemon(aiHomeDir, socketPath string, connector bool) error {
 	self, err := os.Executable()
 	if err != nil || self == "" {
 		return errors.New("aih-server executable unavailable")
@@ -84,6 +84,16 @@ func startMCPBridgeDaemon(aiHomeDir, socketPath string) error {
 		return err
 	}
 	command := exec.Command(self, "__mcp-bridge-daemon", "--socket", socketPath)
+	if connector {
+		// The Connector daemon talks to the Server's loopback tool endpoint.
+		// Its socket is separate so SSH keeps its configured execution environment.
+		command.Env = []string{}
+		for _, name := range strings.Fields("PATH HOME USER LOGNAME LANG LC_ALL LC_CTYPE TMPDIR TMP TEMP SSL_CERT_FILE SSL_CERT_DIR") {
+			if value, present := os.LookupEnv(name); present {
+				command.Env = append(command.Env, name+"="+value)
+			}
+		}
+	}
 	command.Stdout = logFile
 	command.Stderr = logFile
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

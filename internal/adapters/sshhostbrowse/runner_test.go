@@ -88,7 +88,7 @@ func TestDetectRemoteHomeFallsBackToCmdOnWindows(t *testing.T) {
 	if len(fake.commands) != 2 || fake.commands[0] != posixDetectAndHomeCommand || fake.commands[1] != windowsDetectAndHomeCommand {
 		t.Fatalf("commands = %#v", fake.commands)
 	}
-	if !strings.Contains(windowsDetectAndHomeCommand, `cmd.exe /d /c`) || !strings.Contains(windowsDetectAndHomeCommand, `%USERPROFILE%`) {
+	if !strings.HasPrefix(windowsDetectAndHomeCommand, "powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand ") {
 		t.Fatalf("Windows fallback is not cmd-compatible: %q", windowsDetectAndHomeCommand)
 	}
 }

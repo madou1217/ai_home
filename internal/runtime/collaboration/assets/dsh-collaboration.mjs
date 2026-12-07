@@ -107,10 +107,14 @@ export async function apply(ctx) {
     const readiness = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     const deadline = setTimeout(() => rejectReady(new Error('AIH native binding timeout')), 10000);
     child.on('error', () => rejectReady(new Error('AIH native watcher failed')));
-    child.on('close', () => {
+    child.on('close', async () => {
       rejectReady(new Error('AIH native watcher disconnected'));
       close(state);
-      if (state.fiber) void state.fiber.dispose().catch(() => warn('MCP cleanup failed'));
+      try {
+        await state.fiber?.dispose();
+      } catch {
+        warn('MCP cleanup failed');
+      }
     });
     child.stdout.on('data', (chunk) => {
       if (state.closed) return;

@@ -89,6 +89,9 @@ type MutationResult struct {
 	Code     string         `json:"code,omitempty"`
 	Metadata *MountMetadata `json:"metadata,omitempty"`
 	Written  int            `json:"written,omitempty"`
+	// AppendPrevious is the authority-verified preimage of a committed handle append.
+	// It is persisted with the result, never inferred from a later lookup.
+	AppendPrevious *MountMetadata `json:"appendPrevious,omitempty"`
 }
 
 // A nil timestamp preserves that field. Now is resolved by the authority,

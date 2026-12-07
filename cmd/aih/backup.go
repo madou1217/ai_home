@@ -13,6 +13,7 @@ import (
 	"github.com/madou1217/ai_home/internal/adapters/accounts/portableaccount"
 	"github.com/madou1217/ai_home/internal/adapters/accounts/sqliteaccount"
 	"github.com/madou1217/ai_home/internal/host/backupaccounts"
+	"github.com/madou1217/ai_home/internal/runtime/drbackup"
 	"github.com/madou1217/ai_home/internal/runtime/remotebackup"
 )
 
@@ -20,6 +21,7 @@ var backupConfigCommands = map[string]bool{
 	"add": true, "list": true, "ls": true, "remove": true, "rm": true,
 	"enable": true, "disable": true, "config": true, "show": true,
 	"run": true, "test": true, "status": true, "restore": true, "recover": true,
+	"snapshot": true, "verify-snapshot": true, "restore-snapshot": true,
 }
 
 func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) error {
@@ -74,6 +76,12 @@ func runBackup(ctx context.Context, arguments []string, runtime commandRuntime) 
 		return backupRestore(ctx, home, arguments[1:], runtime)
 	case "recover":
 		return backupRecover(ctx, home, arguments[1:], runtime)
+	case "snapshot":
+		return backupCreateSnapshot(ctx, home, arguments[1:], runtime)
+	case "verify-snapshot":
+		return backupVerifySnapshot(arguments[1:], runtime)
+	case "restore-snapshot":
+		return backupRestoreSnapshot(ctx, home, arguments[1:], runtime)
 	}
 	return nil
 }
@@ -263,8 +271,9 @@ func parseBackupTokens(arguments []string) ([]string, map[string]string, error) 
 		"--password-env": true, "--strategy": true, "--interval": true,
 		"--debounce": true, "--enabled": true, "--owner": true,
 		"--recovery-token": true, "--attempt-token": true,
+		"--out": true, "--dir": true, "--target": true,
 	}
-	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true}
+	boolean := map[string]bool{"--full": true, "--dry-run": true, "--remote": true, "--confirm-stopped": true, "--json": true}
 	positionals := make([]string, 0)
 	flags := map[string]string{}
 	for index := 0; index < len(arguments); index++ {
@@ -307,6 +316,9 @@ func writeBackupUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  aih backup test <id|user@host>")
 	_, _ = fmt.Fprintln(output, "  aih backup restore <id|user@host> [--dry-run]")
 	_, _ = fmt.Fprintln(output, "  aih backup recover <id> [--dry-run] [--confirm-stopped ...]")
+	_, _ = fmt.Fprintln(output, "  aih backup snapshot --out <dir> [--json]")
+	_, _ = fmt.Fprintln(output, "  aih backup verify-snapshot --dir <dir> [--json]")
+	_, _ = fmt.Fprintln(output, "  "+restoreSnapshotUsage)
 }
 
 func backupSelectTarget(config remotebackup.BackupConfig, selector string) (remotebackup.BackupTarget, bool) {
@@ -541,5 +553,64 @@ func backupRecover(ctx context.Context, home string, arguments []string, runtime
 	if !result.OK {
 		return &cliExitCode{code: 1}
 	}
+	return nil
+}
+
+func backupCreateSnapshot(ctx context.Context, home string, arguments []string, runtime commandRuntime) error {
+	positionals, flags, err := parseBackupTokens(arguments)
+	if err != nil {
+		return err
+	}
+	outDir := strings.TrimSpace(flags["out"])
+	if outDir == "" && len(positionals) > 0 {
+		outDir = strings.TrimSpace(positionals[0])
+	}
+	if outDir == "" {
+		return fmt.Errorf("用法：aih backup snapshot --out <dir> [--json]")
+	}
+	manifest, err := drbackup.CreateSnapshot(ctx, home, outDir)
+	if err != nil {
+		return err
+	}
+	if flags["json"] == "true" {
+		return writeJSONDocument(runtime.stdout, map[string]any{
+			"ok":          true,
+			"snapshotDir": outDir,
+			"manifest":    manifest,
+		})
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] DR 快照已创建：%s（共 %d 个文件）\n", outDir, len(manifest.Files))
+	for _, f := range manifest.Files {
+		_, _ = fmt.Fprintf(runtime.stdout, "  %-30s %-6s %10d B  sha256=%s\n", f.LogicalPath, f.Kind, f.Size, f.SHA256[:16])
+	}
+	return nil
+}
+
+func backupVerifySnapshot(arguments []string, runtime commandRuntime) error {
+	positionals, flags, err := parseBackupTokens(arguments)
+	if err != nil {
+		return err
+	}
+	dir := strings.TrimSpace(flags["dir"])
+	if dir == "" && len(positionals) > 0 {
+		dir = strings.TrimSpace(positionals[0])
+	}
+	if dir == "" {
+		return fmt.Errorf("用法：aih backup verify-snapshot --dir <dir> [--json]")
+	}
+	res, verifyErr := drbackup.VerifySnapshot(dir)
+	if flags["json"] == "true" {
+		_ = writeJSONDocument(runtime.stdout, res)
+		if verifyErr != nil {
+			return &cliExitCode{code: 1}
+		}
+		return nil
+	}
+	if verifyErr != nil {
+		_, _ = fmt.Fprintf(runtime.stderr, "[aih] DR 快照校验失败：%v\n", verifyErr)
+		return &cliExitCode{code: 1}
+	}
+	_, _ = fmt.Fprintf(runtime.stdout, "[aih] DR 快照校验通过：%s（已校验 %d 个文件，创建时间 %s）\n",
+		res.SnapshotDir, res.CheckedFiles, res.Manifest.CreatedAt.Format("2006-01-02T15:04:05Z"))
 	return nil
 }

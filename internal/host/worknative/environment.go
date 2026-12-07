@@ -116,13 +116,17 @@ func (s *Service) prepareGateway(ctx context.Context, req chatruntime.NativeLaun
 	if err := ctx.Err(); err != nil {
 		return chatruntime.NativeLaunchPlan{}, err
 	}
-	strategy, ok := s.gateways[req.Target.Provider]
-	if !ok {
-		return chatruntime.NativeLaunchPlan{}, unavailable()
-	}
 	target, err := s.gatewayTarget()
 	if err != nil {
 		return chatruntime.NativeLaunchPlan{}, err
+	}
+	return s.gatewayPlan(req, target, scopedBase(s.opts.HostHomeDir))
+}
+
+func (s *Service) gatewayPlan(req chatruntime.NativeLaunchRequest, target providerlaunch.GatewayTarget, env map[string]string) (chatruntime.NativeLaunchPlan, error) {
+	strategy, ok := s.gateways[req.Target.Provider]
+	if !ok {
+		return chatruntime.NativeLaunchPlan{}, unavailable()
 	}
 	result, err := strategy.Build(target)
 	if err != nil || !validWorkCommand(req.Target.Provider, req.CommandName, result.Binary()) {
@@ -131,8 +135,10 @@ func (s *Service) prepareGateway(ctx context.Context, req chatruntime.NativeLaun
 	// Gateway arguments use the same strategy merge contract as the CLI; these
 	// currently have no forced argv for Claude, but keep the generic insertion.
 	args := append(result.Arguments(), req.Args...)
-	env := scopedBase(s.opts.HostHomeDir)
 	applyPatch(env, result.Environment())
 	env["AIH_PROVIDER_ACCOUNT_REF"] = chatruntime.GatewayRuntimeScope
+	if ref, pinned := target.PinnedAccount(); pinned {
+		env["AIH_PROVIDER_ACCOUNT_REF"] = ref.String()
+	}
 	return chatruntime.NativeLaunchPlan{Target: req.Target, CommandName: req.CommandName, BinaryName: result.Binary(), Args: args, Env: environmentSlice(env)}, nil
 }

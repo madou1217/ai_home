@@ -17,8 +17,17 @@ type binaryReadHeader struct {
 	Length   int              `json:"length"`
 }
 
-func BinaryReadOperation(op string) bool {
-	return op == OperationMountRead || op == OperationMountWriteRead
+// BinaryReadAllowed binds the wire format to the operation of a pending RPC.
+// Positional reads and native mount handle reads negotiate it independently.
+func BinaryReadAllowed(op string, rangeRead, mountRead bool) bool {
+	switch op {
+	case OperationRemoteFSRead:
+		return rangeRead
+	case OperationMountRead, OperationMountWriteRead:
+		return mountRead
+	default:
+		return false
+	}
 }
 
 // EncodeBinaryRead transmits bounded raw file bytes, with a small metadata

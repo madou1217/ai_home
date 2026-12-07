@@ -80,25 +80,25 @@ func connectorAgentInstructions(capabilities remoteconnector.Capabilities) strin
 	return instructions
 }
 
-// buildConnectorAgentLaunch builds a provider launch whose MCP bridge forwards
-// tool calls to the Server tool endpoint instead of opening SSH. The provider
-// still runs on the AIH Server; only the workspace files are local.
-// mcpEnabledForAccount applies the account MCP policy at launch time. An empty
-// account keeps the current behavior; policy lookup failures fail open so a
-// missing database never blocks a session.
+// mcpEnabledForSession applies the account MCP policy at launch time. An empty
+// account uses the default policy. An unreadable account policy or registry
+// cannot authorize the workspace bridge.
 func mcpEnabledForSession(aiHomeDir, accountRef, agent string, noMCP bool, only []string) (bool, error) {
 	policy := mcpscope.Policy{Mode: mcpscope.ModeAuto}
 	accountRef = strings.TrimSpace(accountRef)
 	if accountRef != "" {
-		if store, err := accountmcps.NewStore(aiHomeDir); err == nil {
-			if stored, getErr := store.Get(context.Background(), accountRef); getErr == nil {
-				policy = stored
-			}
+		store, err := accountmcps.NewStore(aiHomeDir)
+		if err != nil {
+			return false, err
+		}
+		policy, err = store.Get(context.Background(), accountRef)
+		if err != nil {
+			return false, err
 		}
 	}
 	definitions, loadErr := mcpscope.LoadRegistry(aiHomeDir)
 	if loadErr != nil {
-		definitions = mcpscope.Builtins()
+		return false, loadErr
 	}
 	resolved, err := mcpscope.ResolveSession(
 		definitions,
@@ -133,6 +133,11 @@ func buildConnectorAgentLaunch(
 		}
 		return providerPath, nil, []string{"AIH_HOME_DIR=" + aiHomeDir}, nil
 	}
+	contextPath := filepath.Join(aiHomeDir, "run", "launch-context", "connector-tools-"+randomHex(12)+".json")
+	return buildConnectorMCPLaunch(aiHomeDir, workspaceID, agent, toolsURL, toolToken, contextPath, capabilities)
+}
+
+func buildConnectorMCPLaunch(aiHomeDir, workspaceID, agent, toolsURL, toolToken, contextPath string, capabilities remoteconnector.Capabilities) (string, []string, []string, error) {
 	switch agent {
 	case "codex", "claude":
 	case "agy":
@@ -147,11 +152,9 @@ func buildConnectorAgentLaunch(
 	if err != nil || strings.TrimSpace(executable) == "" {
 		return "", nil, nil, errors.New("aih-server executable unavailable")
 	}
-	contextDir := filepath.Join(aiHomeDir, "run", "launch-context")
-	if err := os.MkdirAll(contextDir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(contextPath), 0o700); err != nil {
 		return "", nil, nil, err
 	}
-	contextPath := filepath.Join(contextDir, "connector-tools-"+randomHex(6)+".json")
 	context := map[string]any{
 		"toolsUrl": toolsURL,
 		"token":    toolToken,

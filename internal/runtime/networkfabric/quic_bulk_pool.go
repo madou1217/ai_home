@@ -140,7 +140,7 @@ func (p *QUICBulkPool) dialVersion(ctx context.Context, v network.PathVersion) (
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
-	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" {
+	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) {
 		return nil, none, network.ErrPath
 	}
 	ctx, stop := p.laneContext(ctx)

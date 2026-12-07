@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,8 +26,38 @@ const strictBridge = "/run/aih/bridge"
 const strictSocket = strictBridge + "/run.sock"
 const strictEgressSocket = strictBridge + "/egress.sock"
 
+const strictHarnessEnv = "AIH_STRICT_HARNESS"
+
 type StrictAgentConfig struct {
-	AllowedHosts []string
+	AllowedHosts   []string
+	Harness        string
+	HookDir        string
+	HookFile       string
+	ExtraReadBinds []string
+	ExtraEnv       []string
+}
+
+type StrictHarnessSpec struct {
+	Harness string
+	Binary  string
+	Args    []string
+	Root    string
+	Home    string
+	Bridge  *NativeCommandBridge
+	Config  StrictAgentConfig
+}
+
+// AuthorizedStrictHarness validates and normalizes harness names allowed to
+// launch inside the strict bwrap + Landlock + SNI HTTPS egress isolation cell.
+func AuthorizedStrictHarness(harness string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(harness)) {
+	case "", "agy":
+		return "agy", true
+	case "claude", "codex", "pi", "dsh", "opencode":
+		return strings.ToLower(strings.TrimSpace(harness)), true
+	default:
+		return "", false
+	}
 }
 
 func trustedStrictExecutable(name string, rootOwned bool) (string, error) {
@@ -159,42 +190,92 @@ func privateProjection(home, workspace, bridge string) error {
 	return err
 }
 
-func prepareStrictAgent(ctx context.Context, agent *acpclient.Config, root, home, binary string, b *NativeCommandBridge, cfg StrictAgentConfig) (*agentEgress, error) {
-	if b == nil {
-		return nil, errors.New("strict agent bridge required")
+func reservedStrictEnvKey(key string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(key))
+	if strings.HasPrefix(upper, "LD_") {
+		return true
 	}
+	switch upper {
+	case "", "HOME", "PATH", "SHELL", "TMPDIR", "LANG",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+		"GCONV_PATH", "BASH_ENV", "ENV",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+		strictHarnessEnv:
+		return true
+	default:
+		return false
+	}
+}
+
+func buildStrictAgentBwrap(ctx context.Context, spec StrictHarnessSpec) (string, []string, *agentEgress, error) {
+	harnessName := spec.Harness
+	if harnessName == "" {
+		harnessName = spec.Config.Harness
+	}
+	harness, ok := AuthorizedStrictHarness(harnessName)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("unauthorized strict isolation harness: %q", harnessName)
+	}
+	b := spec.Bridge
+	if b == nil {
+		return "", nil, nil, errors.New("strict agent bridge required")
+	}
+	root, home := spec.Root, spec.Home
 	if err := privateProjection(home, root, b.dir); err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	bwrap, err := trustedStrictExecutable("/usr/bin/bwrap", true)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
-	binary, err = trustedStrictExecutable(binary, false)
+	binary, err := trustedStrictExecutable(spec.Binary, false)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	helper, err := trustedStrictExecutable(b.binary, false)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	if pathsOverlap(home, binary) || pathsOverlap(root, binary) || pathsOverlap(home, helper) || pathsOverlap(root, helper) {
-		return nil, errors.New("strict executable cannot be inside mutable workspace or account projection")
+		return "", nil, nil, errors.New("strict executable cannot be inside mutable workspace or account projection")
 	}
 	interpreter, err := elfInterpreter(binary)
 	if err != nil {
-		return nil, err
+		return "", nil, nil, err
 	}
 	if helperInterp, e := elfInterpreter(helper); e != nil || helperInterp != "-" {
-		return nil, errors.New("strict bridge helper must be a statically linked ELF")
+		return "", nil, nil, errors.New("strict bridge helper must be a statically linked ELF")
 	}
-	agents := filepath.Join(root, ".agents")
-	info, err := os.Lstat(agents)
-	if err != nil || !info.IsDir() {
-		return nil, errors.New("managed hook directory unavailable")
+	hookDir := strings.TrimSpace(spec.Config.HookDir)
+	hookFile := strings.TrimSpace(spec.Config.HookFile)
+	if harness == "agy" && hookDir == "" {
+		hookDir = ".agents"
+		if hookFile == "" {
+			hookFile = "hooks.json"
+		}
 	}
-	if i, e := os.Lstat(filepath.Join(agents, "hooks.json")); e != nil || !i.Mode().IsRegular() {
-		return nil, errors.New("managed hook file unavailable")
+	var hookBindPath string
+	if hookDir != "" {
+		if filepath.IsAbs(hookDir) || strings.Contains(hookDir, "..") || strings.ContainsAny(hookDir, "\\\x00") {
+			return "", nil, nil, errors.New("invalid managed hook directory")
+		}
+		candidate := filepath.Join(root, filepath.FromSlash(hookDir))
+		if _, relErr := relative(root, candidate); relErr != nil {
+			return "", nil, nil, errors.New("managed hook directory escapes workspace")
+		}
+		info, statErr := os.Lstat(candidate)
+		if statErr != nil || !info.IsDir() {
+			return "", nil, nil, errors.New("managed hook directory unavailable")
+		}
+		if hookFile != "" {
+			if filepath.Base(hookFile) != hookFile || hookFile == "." || hookFile == ".." {
+				return "", nil, nil, errors.New("invalid managed hook filename")
+			}
+			if i, e := os.Lstat(filepath.Join(candidate, hookFile)); e != nil || !i.Mode().IsRegular() {
+				return "", nil, nil, errors.New("managed hook file unavailable")
+			}
+		}
+		hookBindPath = candidate
 	}
 	// Bind only system libraries and certificates, never /, /home, /run,
 	// /usr/bin or host network. All shell names map to the strict gateway.
@@ -202,7 +283,7 @@ func prepareStrictAgent(ctx context.Context, agent *acpclient.Config, root, home
 	for _, name := range []string{"/lib", "/lib64", "/usr/lib64"} {
 		if link, e := os.Readlink(name); e == nil {
 			if !(link == "usr/lib" || link == "usr/lib64" || link == "/usr/lib" || link == "/usr/lib64" || link == "lib") {
-				return nil, errors.New("unsupported library directory alias")
+				return "", nil, nil, errors.New("unsupported library directory alias")
 			}
 			args = append(args, "--symlink", link, name)
 		} else if i, e := os.Stat(name); e == nil && i.IsDir() {
@@ -214,20 +295,58 @@ func prepareStrictAgent(ctx context.Context, agent *acpclient.Config, root, home
 		if _, e := os.Stat(name); e == nil {
 			args = append(args, "--ro-bind", name, name)
 		} else if name == "/etc/ssl/certs" {
-			return nil, errors.New("system certificate store unavailable")
+			return "", nil, nil, errors.New("system certificate store unavailable")
 		}
+	}
+	for _, extra := range spec.Config.ExtraReadBinds {
+		resolved, evalErr := filepath.EvalSymlinks(extra)
+		if evalErr != nil || !strictPathSafe(resolved) || pathsOverlap(home, resolved) || pathsOverlap(root, resolved) {
+			return "", nil, nil, errors.New("unsafe extra read-only bind for strict harness")
+		}
+		args = append(args, "--ro-bind", resolved, resolved)
 	}
 	// The bridge directory is read-only inside the namespace; its two
 	// narrowly scoped Unix sockets are the only host services exposed.
 	args = append(args, "--ro-bind", binary, strictAgent, "--ro-bind", helper, strictHelper,
 		"--ro-bind", helper, "/usr/bin/sh", "--ro-bind", helper, "/usr/bin/bash", "--ro-bind", helper, "/usr/bin/env",
-		"--ro-bind", b.dir, strictBridge, "--bind", home, home, "--bind", root, root,
-		"--ro-bind", agents, agents, "--chdir", root, "--setenv", "HOME", home,
+		"--ro-bind", b.dir, strictBridge, "--bind", home, home, "--bind", root, root)
+	if hookBindPath != "" {
+		args = append(args, "--ro-bind", hookBindPath, hookBindPath)
+	}
+	args = append(args, "--chdir", root, "--setenv", "HOME", home,
 		"--setenv", "PATH", "/usr/bin:/bin", "--setenv", "SHELL", "/bin/bash",
-		"--setenv", "TMPDIR", "/tmp", "--setenv", "LANG", "C.UTF-8", "--setenv", "SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt",
-		"--", strictHelper, "agent-bootstrap", interpreter)
-	args = append(args, agent.Args...)
-	egress, err := startAgentEgress(ctx, b.dir, cfg.AllowedHosts)
+		"--setenv", "TMPDIR", "/tmp", "--setenv", "LANG", "C.UTF-8",
+		"--setenv", "SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt",
+		"--setenv", strictHarnessEnv, harness)
+	for _, entry := range spec.Config.ExtraEnv {
+		if strings.ContainsRune(entry, 0) {
+			return "", nil, nil, errors.New("invalid strict harness environment entry")
+		}
+		idx := strings.IndexByte(entry, '=')
+		if idx <= 0 || reservedStrictEnvKey(entry[:idx]) {
+			return "", nil, nil, errors.New("strict harness environment overrides reserved key")
+		}
+		args = append(args, "--setenv", entry[:idx], entry[idx+1:])
+	}
+	args = append(args, "--", strictHelper, "agent-bootstrap", interpreter)
+	args = append(args, spec.Args...)
+	egress, err := startAgentEgress(ctx, b.dir, spec.Config.AllowedHosts)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return bwrap, args, egress, nil
+}
+
+func prepareStrictAgent(ctx context.Context, agent *acpclient.Config, root, home, binary string, b *NativeCommandBridge, cfg StrictAgentConfig) (*agentEgress, error) {
+	bwrap, args, egress, err := buildStrictAgentBwrap(ctx, StrictHarnessSpec{
+		Harness: cfg.Harness,
+		Binary:  binary,
+		Args:    agent.Args,
+		Root:    root,
+		Home:    home,
+		Bridge:  b,
+		Config:  cfg,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +356,20 @@ func prepareStrictAgent(ctx context.Context, agent *acpclient.Config, root, home
 	agent.ExactEnvironment = true
 	agent.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	return egress, nil
+}
+
+// PrepareStrictHarnessCommand wraps any authorized provider harness (AGY,
+// Claude, Codex, Pi, DSH, OpenCode) in the unified bwrap + Landlock + SNI
+// HTTPS egress proxy boundary.
+func PrepareStrictHarnessCommand(ctx context.Context, spec StrictHarnessSpec) (*exec.Cmd, *agentEgress, error) {
+	bwrap, args, egress, err := buildStrictAgentBwrap(ctx, spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, bwrap, args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	return cmd, egress, nil
 }
 
 // The strict shell is not a shell parser: only the exact generated hook or

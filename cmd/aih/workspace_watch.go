@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	p "github.com/madou1217/ai_home/internal/remoteconnector"
 )
+
+var errWatchIdentityMismatch = errors.New("workspace watch authority identity mismatch")
 
 type workspaceWatchClient interface {
 	InspectAuthority(context.Context, string) (p.AuthorityView, error)
@@ -100,7 +103,7 @@ func (lease *workspaceWatchLease) renewIfNeeded(ctx context.Context) error {
 	}
 	if renewed.Lease != lease.ref.Lease || renewed.ConnectorID != lease.connectorID ||
 		renewed.RootIdentity != lease.root || renewed.Writable || renewed.TTLMS != p.MountLeaseTTLMS {
-		return errors.New("workspace watch mount lease renewal identity differs")
+		return fmt.Errorf("%w: mount lease renewal identity differs", errWatchIdentityMismatch)
 	}
 	lease.renewedAt = time.Now()
 	return nil
@@ -143,6 +146,67 @@ func (lease *workspaceWatchLease) closeWithTimeout(timeout time.Duration) error 
 	}
 }
 
+func nextWorkspaceWatchBackoff(consecutive int) time.Duration {
+	switch {
+	case consecutive <= 0:
+		return 0
+	case consecutive == 1:
+		return 250 * time.Millisecond
+	case consecutive == 2:
+		return time.Second
+	case consecutive == 3:
+		return 5 * time.Second
+	default:
+		return 15 * time.Second
+	}
+}
+
+func waitWorkspaceWatchBackoff(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func isTerminalWatchError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errWatchIdentityMismatch) {
+		return true
+	}
+	code := p.ErrorCode(err)
+	if p.IsPermanent(code) {
+		return true
+	}
+	switch code {
+	case p.CodeStaleHandle, p.CodePermissionDenied, p.CodePathOutsideWorkspace, p.CodeInvalidPayload, p.CodeInvalidPath:
+		return true
+	default:
+		return false
+	}
+}
+
+func reopenWorkspaceWatchLease(ctx context.Context, client workspaceWatchClient, workspace, expectedConnector, expectedRoot string) (*workspaceWatchLease, error) {
+	next, err := openWorkspaceWatchLease(ctx, client, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if (expectedConnector != "" && next.connectorID != expectedConnector) ||
+		(expectedRoot != "" && next.root != expectedRoot) {
+		_ = next.close()
+		return nil, fmt.Errorf("%w: connector or root changed on reconnect", errWatchIdentityMismatch)
+	}
+	return next, nil
+}
+
 // A cursor stream is the supported cross-OS watcher API. A reset is an
 // explicit demand to rescan, not a synthesized Linux kernel inotify event.
 func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntime) (retErr error) {
@@ -173,11 +237,17 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 	if err != nil {
 		return err
 	}
+	expectedConnectorID := lease.connectorID
+	expectedRoot := lease.root
 	defer func() {
-		retErr = errors.Join(retErr, lease.close())
+		if lease != nil {
+			retErr = errors.Join(retErr, lease.close())
+		}
 	}()
 	enc := json.NewEncoder(runtime.stdout)
 	req := p.MountWatchRequest{Generation: *generation, After: *after, WaitMS: 2000}
+	consecutiveResets := 0
+	consecutiveErrors := 0
 	for {
 		var result p.MountWatchResult
 		err := client.MountRead(ctx, *workspace, p.OperationMountWatch, lease.request(req), &result)
@@ -185,10 +255,39 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 			if ctx.Err() != nil {
 				return nil
 			}
-			// No invisible reconnect or skipped events: consumers must resume
-			// with their last acknowledged cursor, or rescan on a reset.
-			return err
+			if *once || isTerminalWatchError(err) {
+				return err
+			}
+			consecutiveErrors++
+			fmt.Fprintf(runtime.stderr, "workspace watch transient error (retrying in %s): %v\n", nextWorkspaceWatchBackoff(consecutiveErrors), err)
+			if p.ErrorCode(err) == p.CodeMountLeaseExpired && lease != nil {
+				lease.ref.Lease = ""
+			}
+			if !waitWorkspaceWatchBackoff(ctx, nextWorkspaceWatchBackoff(consecutiveErrors)) {
+				return nil
+			}
+			// Re-verify authority identity and re-open lease on reconnect.
+			// Never silently switch to a different connector or root identity,
+			// and keep the last acknowledged cursor so the authority can replay
+			// or issue an explicit reset.
+			if lease != nil && lease.ref.Lease != "" {
+				_ = lease.closeWithTimeout(time.Second)
+				lease.ref.Lease = ""
+			}
+			reopened, reopenErr := reopenWorkspaceWatchLease(ctx, client, *workspace, expectedConnectorID, expectedRoot)
+			if reopenErr != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if isTerminalWatchError(reopenErr) {
+					return reopenErr
+				}
+				continue
+			}
+			lease = reopened
+			continue
 		}
+		consecutiveErrors = 0
 		if err := p.ValidateMountWatchResult(req, result); err != nil {
 			return err
 		}
@@ -202,15 +301,43 @@ func runWorkspaceWatch(ctx context.Context, args []string, runtime commandRuntim
 			return nil
 		}
 		if err := lease.renewIfNeeded(ctx); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return nil
+			}
+			if isTerminalWatchError(err) {
+				return err
+			}
+			consecutiveErrors++
+			if p.ErrorCode(err) == p.CodeMountLeaseExpired && lease != nil {
+				lease.ref.Lease = ""
+			}
+			if !waitWorkspaceWatchBackoff(ctx, nextWorkspaceWatchBackoff(consecutiveErrors)) {
+				return nil
+			}
+			if lease != nil && lease.ref.Lease != "" {
+				_ = lease.closeWithTimeout(time.Second)
+				lease.ref.Lease = ""
+			}
+			reopened, reopenErr := reopenWorkspaceWatchLease(ctx, client, *workspace, expectedConnectorID, expectedRoot)
+			if reopenErr != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if isTerminalWatchError(reopenErr) {
+					return reopenErr
+				}
+				continue
+			}
+			lease = reopened
 		}
 		req.Generation, req.After = result.Generation, result.Sequence
 		if result.Reset {
-			select {
-			case <-ctx.Done():
+			consecutiveResets++
+			if !waitWorkspaceWatchBackoff(ctx, nextWorkspaceWatchBackoff(consecutiveResets)) {
 				return nil
-			case <-time.After(100 * time.Millisecond):
 			}
+		} else {
+			consecutiveResets = 0
 		}
 	}
 }

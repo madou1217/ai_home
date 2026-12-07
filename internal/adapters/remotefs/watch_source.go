@@ -12,6 +12,7 @@ type nativeWatchEvent struct {
 
 type nativeWatchSource interface {
 	Add(string) error
+	Remove(string) error
 	Events() <-chan nativeWatchEvent
 	Close() error
 }

@@ -16,6 +16,7 @@ type Options struct {
 	Launcher    string
 	BinDir      string
 	Service     bool
+	KeepBackup  bool
 	Output      io.Writer
 }
 type Build struct {
@@ -54,9 +55,11 @@ type Receipt struct {
 	InstalledAt    time.Time `json:"installedAt"`
 	Transaction    string    `json:"transaction"`
 	Service        bool      `json:"service"`
+	KeepBackup     bool      `json:"keepBackup,omitempty"`
 }
 type journal struct {
 	ServiceRequested bool                     `json:"serviceRequested"`
+	KeepBackup       bool                     `json:"keepBackup,omitempty"`
 	Version          int                      `json:"version"`
 	ID               string                   `json:"id"`
 	Phase            string                   `json:"phase"`

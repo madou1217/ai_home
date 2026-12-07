@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -170,7 +171,7 @@ func runRemoteToolsShim(launch remoteToolsLaunchContext, stdin io.Reader, stdout
 
 // ensureMCPBridge returns a live socket and a per-session token, or ok=false so
 // the caller falls back to the per-session bridge.
-func ensureMCPBridge(aiHomeDir, workspaceID, mode string) (socketPath, sessionToken string, ok bool) {
+func ensureMCPBridge(aiHomeDir, workspaceID, mode string, connector bool) (socketPath, sessionToken string, ok bool) {
 	if !mcpBridgeSupported() || strings.TrimSpace(mode) == "off" {
 		return "", "", false
 	}
@@ -178,10 +179,13 @@ func ensureMCPBridge(aiHomeDir, workspaceID, mode string) (socketPath, sessionTo
 	if socketPath == "" {
 		return "", "", false
 	}
+	if connector {
+		socketPath = filepath.Join(filepath.Dir(socketPath), "connector", filepath.Base(socketPath))
+	}
 	if conn, err := dialMCPBridge(socketPath, 300*time.Millisecond); err == nil {
 		_ = conn.Close()
 	} else {
-		if err := startMCPBridgeDaemon(aiHomeDir, socketPath); err != nil {
+		if err := startMCPBridgeDaemon(aiHomeDir, socketPath, connector); err != nil {
 			return "", "", false
 		}
 		deadline := time.Now().Add(3 * time.Second)

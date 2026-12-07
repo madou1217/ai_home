@@ -182,11 +182,12 @@ func (handler *Handler) install(response http.ResponseWriter, request *http.Requ
 			return
 		}
 	}
+	requireSigned := payload.RequireSigned || pluginartifact.GlobalRequireSignedPlugins()
 	options := plugincontrol.AcceptOptions{
 		HostVersion:    headerOr(request, HostVersionHeader, "1.0.0"),
 		NodeVersion:    handler.installNodeVersion(request),
-		RequireSigned:  payload.RequireSigned,
-		AllowUntrusted: !payload.RequireSigned,
+		RequireSigned:  requireSigned,
+		AllowUntrusted: !requireSigned,
 	}
 	result, err := handler.installer.Install(request.Context(), file, options)
 	handler.respondInstall(response, result, err)

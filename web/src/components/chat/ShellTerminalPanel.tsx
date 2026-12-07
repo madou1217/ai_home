@@ -119,6 +119,10 @@ function terminalConnectionFailure(error?: string) {
     : `终端连接失败: ${error || 'unknown'}`;
 }
 
+function isAttachOnlySessionKey(key?: string) {
+  return Boolean(key?.startsWith('native:') || key?.startsWith('connector-ai:'));
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const len = bin.length;
@@ -503,11 +507,11 @@ function ShellTerminalPanel({
         ? (async () => {
           const attached = await terminalAPI.attach(tabSessionKey, openingMux);
           if (attached.ok) return attached;
-          if (strictExistingSession) return attached;
+          if (strictExistingSession || isAttachOnlySessionKey(tabSessionKey)) return attached;
           // A saved shell tab can outlive its server-side PTY after a restart.
           // Recreate only a plain shell; account/native sessions must retain
           // their original identity and must never fall back to an empty shell.
-          if (definition?.sessionKey && (definition.kind !== 'shell' || tabSessionKey.startsWith('native:'))) return attached;
+          if (definition?.sessionKey && definition.kind !== 'shell') return attached;
           if (attached.error !== 'terminal_not_found') return attached;
           // Revalidate exact instance identity, attachment version, controlled
           // definition, mux stream, live host authority, and connection epoch
@@ -537,8 +541,14 @@ function ShellTerminalPanel({
       }
       if (requestEpoch !== connectionEpochRef.current && !CONNECTION_STOP_ERRORS.has(res.error || '')) res = { ok: false, error: 'terminal_connection_changed' };
       if (!res.ok || !res.termId) {
+        const ended = tabSessionKey.startsWith('connector-ai:') && res.error === 'terminal_not_found';
+        if (ended) {
+          inst.exited = true;
+          inst.inputQueue = [];
+          term.options.disableStdin = true;
+        }
         term.writeln(`\x1b[31m${terminalConnectionFailure(res.error)}\x1b[0m`);
-        setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'error' } : t)));
+        setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, status: ended ? 'closed' : 'error' } : t)));
         return;
       }
       if (tabSessionKey && res.durable === false) {
@@ -1142,7 +1152,7 @@ function ShellTerminalPanel({
     );
     const finishReloading = pendingOutput.begin(id);
     try {
-      if (inst.sessionKey.startsWith('native:')) {
+      if (isAttachOnlySessionKey(inst.sessionKey)) {
         inst.inputReady = false;
         setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, status: 'connecting' } : tab));
         const result = await terminalAPI.attach(inst.sessionKey, attachmentMux);
@@ -1161,6 +1171,11 @@ function ShellTerminalPanel({
           inst.durable = result.durable === true;
           registerTermId(id, result.termId, inst);
           setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, termId: result.termId!, status: inst.exited ? 'closed' : inst.inputReady ? 'ready' : 'connecting' } : tab));
+        } else if (inst.sessionKey.startsWith('connector-ai:') && result.error === 'terminal_not_found') {
+          inst.exited = true;
+          inst.inputQueue = [];
+          inst.term.options.disableStdin = true;
+          setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, status: 'closed' } : tab));
         } else {
           setTabs((current) => current.map((tab) => tab.id === id ? { ...tab, status: 'error' } : tab));
           message.error(`重新连接失败: ${result.error || 'unknown'}`);
@@ -1350,7 +1365,7 @@ function ShellTerminalPanel({
           <button
             type="button"
             className={styles.shellTerminalIconBtn}
-            title={sessionTabs?.find((definition) => definition.id === activeId)?.sessionKey?.startsWith('native:') ? '重新连接当前会话' : '重启当前终端'}
+            title={isAttachOnlySessionKey(sessionTabs?.find((definition) => definition.id === activeId)?.sessionKey) ? '重新连接当前会话' : '重启当前终端'}
             disabled={creatingTab || closingCount > 0 || (sessionTabs?.find((definition) => definition.id === activeId)?.kind === 'account-cli' && !sessionTabs?.find((definition) => definition.id === activeId)?.sessionKey?.startsWith('native:'))}
             onClick={() => { void reloadActiveTab(); }}
           >

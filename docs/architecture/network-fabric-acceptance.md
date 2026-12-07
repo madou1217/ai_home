@@ -922,3 +922,16 @@ history-segment-chain-preview/verify，选定已登记累计历史，两独立�
 AWS磁盘安全清理后，Mac交叉编译上传的旧版容量专项完整执行48项，累计18,652,013字节/114691行，4轮追加、实际运行与分页、退出0、AWS_SERVER_TEMP_CLEANUP_OK与NATIVE_REMOTE_VERIFIED aws。原AWS字节专项欠账结清（.test-artifacts/c03-aws-pressure-retry-20261205/aws-pressure.log）。当前三平台同尺寸容量均通过。
 
 新版实际Store启动逐代生成认证有序磁盘run、归并与磁盘源库对账，无累计全量map；全局重复主键/seq、主体限制、确认父项及发件辅助项、错误传播、失败前见证不变与spool清理。Mac/AWS/Windows基础回归各180项；Mac故障版189项（新增9项，含损坏索引真实拒绝与map释放），CLI故障105项（含构建/归并失败无admission、无spool），新版Mac压力48项及32代目录220项单列复跑（有重叠，不当作互异检查总数）；最新基线45ad59d1集成CLI101项、CLI/Server build及Vet通过。独立Pi/Codex #41 GPT-6.2-sol xhigh初次流中断、重试明确静态PASS，精确patch SHA256 1085b63a44c5a4f95c2d6fd1cd040c3597a52544aeeaeb40bde3db4b1d1b5f01；证据 .test-artifacts/c03-runtime-generation-runs-20261205/。未改生产、未做生产部署；单代有界map、离线累计map、有限32代与64MiB/262144行等限制仍存在，长期目录换代/离线流式化及生产端到端尚未闭环。指南41。
+
+## R15 / C08 v10 离线维护认证磁盘归并
+
+实际 capacity、append预测/执行/恢复、compact预览/执行/恢复取消累计历史map，改用启动共享的逐代认证run及磁盘全局归并；持久写路径保留原双副本固定句柄和事务顺序。预测归并旧索引与实际 canonical delta 后才可发布候选，恢复先验证整个pending chain。Mac/AWS/Windows各180项原生回归；Mac 114691行/18,652,013字节压力48项、32代目录220项单列复跑；Mac CLI按标签去重141项（含14项新增归并故障拒绝/临时清理，覆盖容量、追加prior/预测、缩容预览/执行、追加及缩容前后像恢复）；两种跨代重复拒绝、两种已提交清理错误、旧恢复命令拒绝、精确保护字节均有实际证据。最新基线a7751a2f集成101项、CLI/Server Build/Vet通过。独立Pi/Codex #41 GPT-6.2-sol xhigh静态复审PASS，patch SHA256 5864f7b62289e830e7aac2ad4e24cd958654e4e7357d480407bc2f69b8ffd752；证据 .test-artifacts/c03-offline-runs-20261205/。单代map与初次v9绑定仍有界使用内存；临时磁盘需要输入run与两个合并索引的预算，未放宽容量上限或改变权威格式。长期目录换代、单代进一步流式化、生产验收仍未闭环。指南42。
+
+## R15 / C08 长期目录无损重组预览
+
+Mac/AWS各224项真实认证业务，32代→1包，永久计数[1,4,1,1,104]，确定性、错误checkpoint拒绝、受保护字节不变；Mac CLI109项（新增8项，独立原始行/完整候选字节摘要五类精确、缺失副本拒绝、恢复、临时清理）。独立审查初审确认父项证据缺失BLOCK，提供原 parser 同代父项及输出 diskIndex 校验完整代码后PASS。Windows精简容量141项通过，Mac 114691行/18,652,013字节预览53项，6代→2包；两项均完整通过。证据 .test-artifacts/c03-repack-preview-20261205/。预览不发布、不改权威，正式换代与恢复仍未闭环。
+
+
+#### R15/C08：正式目录换代（指南44）
+
+实际独立见证切换、专用前后像恢复、重复换代及旧路径撤出后启动已验。初版完整业务 Mac/AWS各230、Windows精简147（32→1及第33次追加）；独立审查发现见证写锁截止时间问题，修正后 Mac/AWS各147同一精简32代专项，Windows最终32代复跑131项后SSH255中断不计完整通过，最终短专项111项（3→1、后续追加和认证重试）完整通过。Mac最终大容量58项，18,652,013字节/114691行、6→2实际换代、精确计数与旧目录撤出后查询分页均通过；AWS最终大容量尝试SSH255不计完成，确认并清理27MiB本轮隔离目录。Mac CLI最终三次真实SQLite锁冲突、取消、前/后像和已提交清理错误专项分别138/140/138项，按标签去重134（含重叠历史回归，不与旧版重复累计）。CLI/Server Build/Vet通过。独立Pi/Codex #41 GPT-6.2-sol xhigh 静态及证据复审PASS，非独立执行；最终代码patch SHA256 3b02edfd38979a0eb5dc90da22ab0c54f4e944b9c0b160e5756866ec6c1540df，证据 .test-artifacts/c03-repack-apply-20261205/（review-evidence.log、lock-provenance.txt、实际日志/脚本，基线bcf6ff6b）。无生产部署；活跃32代及64MiB/262144行/主体等总预算仍生效，整代不可合并时不保证释放容量，单代解析进一步流式化和生产端到端仍未闭环。

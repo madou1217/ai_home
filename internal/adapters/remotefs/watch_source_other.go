@@ -29,7 +29,7 @@ type notifyWatchSource struct {
 	err        error
 }
 
-func newNativeWatchSource() (nativeWatchSource, error) {
+func newNativeWatchSource(_ string) (nativeWatchSource, error) {
 	w, err := fsnotify.NewBufferedWatcher(watchRingLimit)
 	if err != nil {
 		return nil, err

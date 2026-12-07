@@ -117,7 +117,7 @@ func (w *Watch) rebuildSource() error {
 	if !w.validRoot() {
 		return stale()
 	}
-	source, err := newNativeWatchSource()
+	source, err := newNativeWatchSource(w.root)
 	if err != nil {
 		return err
 	}
@@ -242,14 +242,29 @@ func (w *Watch) run() {
 				rebuild("root_or_path_changed")
 				continue
 			}
-			if (rel != "." && !w.validRegistration(filepath.Dir(event.Name))) || (w.dirs[event.Name] != nil && !w.validRegistration(event.Name)) {
+			isTrackedDir := w.dirs[event.Name] != nil
+			isDirRemoval := (event.directory || isTrackedDir) && event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 && event.Op&fsnotify.Create == 0
+			if (rel != "." && !w.validRegistration(filepath.Dir(event.Name))) || (!isDirRemoval && isTrackedDir && !w.validRegistration(event.Name)) {
 				rebuild("registration_identity_changed")
 				continue
 			}
 			rel = filepath.ToSlash(rel)
+			if event.Op&fsnotify.Remove != 0 && event.Op&(fsnotify.Create|fsnotify.Rename) == 0 && (event.directory || isTrackedDir) {
+				_, statErr := os.Lstat(event.Name)
+				if errors.Is(statErr, fs.ErrNotExist) && !w.hasChildWatch(event.Name) {
+					if isTrackedDir {
+						delete(w.dirs, event.Name)
+						if w.source != nil {
+							_ = w.source.Remove(event.Name)
+						}
+					}
+					w.publish(rel, "remove", []string{"remove"}, event)
+					continue
+				}
+			}
 			topology := false
 			if event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				if event.directory || w.dirs[event.Name] != nil {
+				if event.directory || isTrackedDir {
 					topology = true
 				}
 				if info, err := os.Lstat(event.Name); err == nil && info.IsDir() {
@@ -286,6 +301,15 @@ func (w *Watch) run() {
 		}
 	}
 }
+func (w *Watch) hasChildWatch(dir string) bool {
+	prefix := dir + string(filepath.Separator)
+	for name := range w.dirs {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
 func (w *Watch) Close() {
 	w.closeOnce.Do(func() { close(w.stop); <-w.done })
 }
@@ -315,6 +339,21 @@ func (w *Watch) Poll(ctx context.Context, r p.MountWatchRequest) (p.MountWatchRe
 				out.ResetReason = "invalid_cursor"
 			default:
 				out.ResetReason = w.resetReason
+			}
+			// If the watch is unhealthy and the caller already observed the
+			// current reset cursor, honor WaitMS (waking immediately on state
+			// transitions) instead of returning in a tight RPC spin-loop.
+			if w.unhealthy && r.WaitMS > 0 && r.Generation == w.generation && r.After == w.seq {
+				notify := w.notify
+				w.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return p.MountWatchResult{}, ctx.Err()
+				case <-timer.C:
+					return out, nil
+				case <-notify:
+					continue
+				}
 			}
 			w.mu.Unlock()
 			return out, nil

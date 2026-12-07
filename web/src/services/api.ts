@@ -163,6 +163,7 @@ import type {
   EffectiveConcurrency
 } from '@/types';
 import type { AccountOutcomesResponse } from '@/features/account-status/types';
+import { listRemoteTargets } from '@/features/remote-targets/list-remote-targets';
 import type {
   RemoteTargetListResponse,
   RemoteTargetQuery,
@@ -2762,6 +2763,13 @@ export interface TerminalDirectorySession {
   resumeCommand?: string;
 }
 
+export interface GlobalSessionPreviewEntry {
+  Kind?: 'screen' | 'user' | 'assistant' | 'tool' | string;
+  Role?: string;
+  Text?: string;
+  AtMS?: number;
+}
+
 export interface GlobalSessionRow {
   Provider: string;
   RuntimeScope: string;
@@ -3073,22 +3081,27 @@ export function dispatchModelUsageDashboardQueryPayload(
   }
 }
 
-export const remoteTargetsAPI = {
-  list: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetListResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetListResponse>('/webui/remote-targets', { params, signal });
-    return response.data;
-  },
-  resolve: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetResolutionResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetResolutionResponse>('/webui/remote-targets/resolve', { params, signal });
-    return response.data;
-  },
-  preflight: async (query: RemoteTargetQuery = {}): Promise<RemoteTargetResolutionResponse> => {
-    const { signal, ...params } = query;
-    const response = await api.get<RemoteTargetResolutionResponse>('/webui/remote-targets/preflight', { params, signal });
-    return response.data;
+function readRemoteTarget<T>(suffix: string, query: RemoteTargetQuery, boundTarget: WebUiTransportTarget) {
+  const { signal, ...fields } = query;
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== '') params.set(name, String(value));
   }
+  const deadline = AbortSignal.timeout(30000);
+  return requestBoundWebUiJson<T>('GET', `/webui/remote-targets${suffix}?${params}`, undefined, {
+    boundTarget, signal: signal ? AbortSignal.any([signal, deadline]) : deadline
+  });
+}
+
+export const remoteTargetsAPI = {
+  list: (query: RemoteTargetQuery = {}) => {
+    const target = resolveActiveTransportTarget();
+    return listRemoteTargets(query, (page) => readRemoteTarget<RemoteTargetListResponse>('', page, target));
+  },
+  resolve: (query: RemoteTargetQuery = {}) =>
+    readRemoteTarget<RemoteTargetResolutionResponse>('/resolve', query, resolveActiveTransportTarget()),
+  preflight: (query: RemoteTargetQuery = {}) =>
+    readRemoteTarget<RemoteTargetResolutionResponse>('/preflight', query, resolveActiveTransportTarget())
 };
 
 export const workspaceConnectorsAPI = {
@@ -3113,15 +3126,15 @@ export const workspaceConnectorsAPI = {
     return response.data;
   },
   openAgentTerminal: async (
-    workspaceId: string,
-    agent: 'codex' | 'claude',
-    options: { fresh?: boolean; cols?: number; rows?: number; account?: string; model?: string; noMcp?: boolean } = {}
+    workspaceId: string, agent: 'codex' | 'claude',
+    selection: { account: string; model: string; serverId: string; connectorId: string; scope: string }
   ): Promise<WorkspaceAgentTerminalResponse> => {
-    const response = await api.post<WorkspaceAgentTerminalResponse>(
-      `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/agent-terminal`,
-      { agent, ...options }
+    const { scope, ...fields } = selection;
+    const target = resolveActiveTransportTarget();
+    return requestBoundWebUiJson<WorkspaceAgentTerminalResponse>(
+      'POST', `/webui/workspace-connectors/${encodeURIComponent(workspaceId)}/agent-terminal/bridge`,
+      { agent, ...fields }, { boundTarget: target, verifyScope: () => resolveActiveTransportTarget().scopeKey === scope }
     );
-    return response.data;
   },
   listApprovals: async (workspaceId: string): Promise<WorkspaceApprovalListResponse> => {
     const response = await api.get<WorkspaceApprovalListResponse>(
@@ -3145,6 +3158,104 @@ export const remoteExecutionAPI = {
   },
   stopSession: async (sessionId: string): Promise<{ ok: boolean; session?: unknown }> => {
     const response = await api.post(`/webui/remote-execution/sessions/${encodeURIComponent(sessionId)}/stop`);
+    return response.data;
+  }
+};
+
+export interface CollaborationRoomSummary {
+  roomId: string;
+  path: string;
+  memberCount: number;
+  totalMessages: number;
+  unackedMessages: number;
+  activeLeases: number;
+  lastActivityAt?: string;
+}
+
+export interface CollaborationTopologyNode {
+  id: string;
+  name: string;
+  harness: string;
+  session: string;
+  status: 'online' | 'bound_expired' | 'idle' | string;
+  nativeSessionId?: string;
+  nativeConnected: boolean;
+  leaseUntilMs?: number;
+  leaseRemainingMs?: number;
+  lastSeenAt?: string;
+  sentCount: number;
+  receivedCount: number;
+  unackedInbox: number;
+}
+
+export interface CollaborationTopologyEdge {
+  from: string;
+  to: string;
+  messageCount: number;
+  pendingAckCount: number;
+  avgAckLatencyMs: number;
+  lastMessageAt?: string;
+}
+
+export interface CollaborationRoomTopology {
+  roomId: string;
+  nodes: CollaborationTopologyNode[];
+  edges: CollaborationTopologyEdge[];
+  summary: CollaborationRoomSummary;
+}
+
+export interface CollaborationLedgerMessage {
+  seq: number;
+  id: string;
+  from: string;
+  to: string;
+  requestId: string;
+  body: string;
+  replyTo?: string;
+  createdAt: string;
+  acknowledgedAt?: string;
+  status: 'acked' | 'pending' | string;
+}
+
+export interface CollaborationMessagesResponse {
+  ok: boolean;
+  roomId: string;
+  messages: CollaborationLedgerMessage[];
+  total: number;
+  limit: number;
+  offset: number;
+  truncated: boolean;
+}
+
+export const collaborationAPI = {
+  listRooms: async (): Promise<{ ok: boolean; rooms: CollaborationRoomSummary[] }> => {
+    const response = await api.get<{ ok: boolean; rooms: CollaborationRoomSummary[] }>('/webui/collaboration/rooms');
+    return response.data;
+  },
+  getTopology: async (roomId: string): Promise<{ ok: boolean; topology: CollaborationRoomTopology }> => {
+    const response = await api.get<{ ok: boolean; topology: CollaborationRoomTopology }>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/topology`
+    );
+    return response.data;
+  },
+  listMessages: async (
+    roomId: string,
+    params: { limit?: number; offset?: number; member?: string; status?: string } = {}
+  ): Promise<CollaborationMessagesResponse> => {
+    const response = await api.get<CollaborationMessagesResponse>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/messages`,
+      { params }
+    );
+    return response.data;
+  },
+  ackMessage: async (
+    roomId: string,
+    messageId: string
+  ): Promise<{ ok: boolean; message: CollaborationLedgerMessage }> => {
+    const response = await api.post<{ ok: boolean; message: CollaborationLedgerMessage }>(
+      `/webui/collaboration/rooms/${encodeURIComponent(roomId)}/ack`,
+      { messageId }
+    );
     return response.data;
   }
 };
@@ -3204,7 +3315,7 @@ export const sshHostsAPI = {
     return response.data;
   },
   browseSshDirectory: async (payload: { connectionId: string; subDir: string }): Promise<any> => {
-    const response = await api.post<{ ok: boolean; currentDir: string; parentDir: string; directories: any[] }>('/webui/ssh-hosts/browse', payload);
+    const response = await api.post<{ ok: boolean; currentDir: string; parentDir: string; directories: any[] }>('/webui/ssh-hosts/browse?view=directories', payload);
     return response.data;
   }
 };

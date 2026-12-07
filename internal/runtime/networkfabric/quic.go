@@ -45,14 +45,21 @@ func (m *Manager) quicTLSBulkShared(ctx context.Context, target network.NodeID) 
 	return cfg
 }
 
-func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, server bool, service network.ServiceID, mux bool) *tls.Config {
-
-	alpn := quicALPN
-	if service == ClipboardBulkService {
-		alpn = "aih-fabric-quic-clipboard-bulk/1"
-	} else if service == ClipboardTextService {
-		alpn = "aih-fabric-quic-clipboard-text/1"
+func quicServiceALPN(service network.ServiceID) string {
+	switch service {
+	case ProbeService:
+		return quicALPN
+	case ClipboardBulkService:
+		return "aih-fabric-quic-clipboard-bulk/1"
+	case ClipboardTextService:
+		return "aih-fabric-quic-clipboard-text/1"
+	default:
+		return "aih-fabric-quic/1/" + string(service)
 	}
+}
+
+func (m *Manager) quicTLSConfig(ctx context.Context, target network.NodeID, server bool, service network.ServiceID, mux bool) *tls.Config {
+	alpn := quicServiceALPN(service)
 
 	if mux && service == ClipboardBulkService {
 		alpn = bulkMuxALPN
@@ -109,11 +116,62 @@ func quicConfig() *quic.Config {
 
 // Only the bulk service needs a longer authenticated post-body receipt.
 func quicServiceConfig(service network.ServiceID) *quic.Config {
+	if service != ProbeService && service != ClipboardTextService && service != ClipboardBulkService {
+		return quicSessionConfig(service)
+	}
 	cfg := quicConfig()
 	if service == ClipboardBulkService {
 		cfg.KeepAlivePeriod = 5 * time.Second
 	}
 	return cfg
+}
+
+// quicSessionConfig returns the persistent Fabric session QUIC configuration:
+// 15s keepalive and 60s idle timeout. Active QUIC connection migration is not
+// invoked (quic-go v0.66 never migrates implicitly without explicit Path API
+// calls), so route changes go through explicit fail-closed rebinding and
+// re-authorization via AddressChangeWatcher.
+func quicSessionConfig(service network.ServiceID) *quic.Config {
+	maxStreams := int64(64)
+	if service == ProbeService {
+		maxStreams = 1
+	}
+	return &quic.Config{
+		HandshakeIdleTimeout:           5 * time.Second,
+		KeepAlivePeriod:                15 * time.Second,
+		MaxIdleTimeout:                 60 * time.Second,
+		MaxIncomingStreams:             maxStreams,
+		MaxIncomingUniStreams:          -1,
+		InitialStreamReceiveWindow:     256 << 10,
+		MaxStreamReceiveWindow:         2 << 20,
+		InitialConnectionReceiveWindow: 512 << 10,
+		MaxConnectionReceiveWindow:     4 << 20,
+	}
+}
+
+// watchTrustEpoch periodically verifies that peer remains trusted for service
+// at the pinned epoch, invoking onInvalidate immediately on revocation or
+// epoch drift so persistent QUIC sessions cannot survive trust changes.
+func (m *Manager) watchTrustEpoch(ctx context.Context, peer network.NodeID, service network.ServiceID, epoch uint64, interval time.Duration, onInvalidate func()) {
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r, err := m.authorize(ctx, peer, service)
+			if err != nil || r.Epoch != epoch {
+				if onInvalidate != nil {
+					onInvalidate()
+				}
+				return
+			}
+		}
+	}
 }
 
 type quicStreamConn struct {
@@ -145,10 +203,11 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
-	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" {
+	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) {
 		return nil, none, network.ErrPath
 	}
-	if _, e = q.Manager.authorize(ctx, c.Target, c.Service); e != nil {
+	trust, e := q.Manager.authorize(ctx, c.Target, c.Service)
+	if e != nil {
 		return nil, none, e
 	}
 	deadline, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -162,7 +221,15 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		conn.CloseWithError(0, "")
 		return nil, none, e
 	}
-	raw := &quicStreamConn{Stream: stream, conn: conn}
+	var release func()
+	if c.Service != ProbeService && c.Service != ClipboardTextService && c.Service != ClipboardBulkService {
+		watchCtx, stopWatch := context.WithCancel(context.Background())
+		release = stopWatch
+		go q.Manager.watchTrustEpoch(watchCtx, c.Target, c.Service, trust.Epoch, 5*time.Second, func() {
+			_ = conn.CloseWithError(0, "trust_epoch_changed")
+		})
+	}
+	raw := &quicStreamConn{Stream: stream, conn: conn, release: release}
 	now := time.Now()
 	return raw, network.Observation{Source: c.Source, Target: c.Target, Service: c.Service, Path: c.ID, Mode: c.Mode, Observed: true, ObservedAt: now, ExpiresAt: now.Add(30 * time.Second), EvidenceSource: "actual authenticated QUIC UDP stream"}, nil
 }
@@ -183,7 +250,7 @@ func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, se
 		return nil, network.ErrService
 	}
 
-	if !addr.IsValid() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().Zone() != "" {
+	if !addr.IsValid() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().Zone() != "" || network.IsFakeIP(addr.Addr()) {
 		return nil, network.ErrPath
 	}
 	socket, e := net.ListenUDP("udp", net.UDPAddrFromAddrPort(addr))
@@ -284,12 +351,22 @@ func (m *Manager) ServeQUICService(ctx context.Context, l *QUICProbeListener, ha
 				return
 			}
 			// Keep the handshake budget short. Only an authenticated bulk
-			// channel receives a separate bounded application budget.
+			// channel receives a separate bounded application budget; persistent
+			// services run for the session lifetime guarded by trust-epoch polling.
 			serviceCtx := attempt
 			if l.service == ClipboardBulkService {
 				var finish context.CancelFunc
 				serviceCtx, finish = context.WithTimeout(life, 120*time.Second)
 				defer finish()
+			} else if l.service != ProbeService && l.service != ClipboardTextService {
+				var finish context.CancelFunc
+				serviceCtx, finish = context.WithCancel(life)
+				defer finish()
+				go m.watchTrustEpoch(serviceCtx, ch.Peer(), l.service, ch.Epoch(), 5*time.Second, func() {
+					finish()
+					_ = ch.Close()
+					_ = conn.CloseWithError(0, "trust_epoch_changed")
+				})
 			}
 			if e = handle(serviceCtx, ch); e != nil {
 				return

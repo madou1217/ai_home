@@ -17,6 +17,8 @@ import {
   describeProxyServeError,
   proxyServeAPI,
   type LocalApp,
+  type ProxyServeFabricPath,
+  type ProxyServeFabricPeer,
   type ProxyServeService,
   type ProxyServeSSHConnection,
   type ProxyServeView
@@ -30,7 +32,7 @@ const SOURCE_LABELS: Record<string, string> = {
   pool: '出口池'
 };
 
-type ProxyTransport = 'server' | 'ssh-peer';
+type ProxyTransport = 'server' | 'ssh-peer' | 'fabric';
 
 function candidateLabel(candidate: ToolkitProxyCandidate) {
   const source = SOURCE_LABELS[candidate.source] || candidate.source;
@@ -59,6 +61,11 @@ export default function ProxyServePanel() {
   const [view, setView] = useState<ProxyServeView | null>(null);
   const [candidates, setCandidates] = useState<ToolkitProxyCandidate[]>([]);
   const [sshConnections, setSSHConnections] = useState<ProxyServeSSHConnection[]>([]);
+  const [fabricPeers, setFabricPeers] = useState<ProxyServeFabricPeer[]>([]);
+  const [fabricPaths, setFabricPaths] = useState<ProxyServeFabricPath[]>([]);
+  const [fabricPeer, setFabricPeer] = useState('');
+  const [fabricPathId, setFabricPathId] = useState('');
+  const [fabricError, setFabricError] = useState('');
   const [transport, setTransport] = useState<ProxyTransport>('server');
   const [peer, setPeer] = useState('');
   const [peerVia, setPeerVia] = useState('');
@@ -82,6 +89,8 @@ export default function ProxyServePanel() {
   const session = view?.session;
   const running = Boolean(session?.running);
   const peerMode = transport === 'ssh-peer';
+  const fabricMode = transport === 'fabric';
+  const remoteMode = peerMode || fabricMode;
 
   const refreshView = useCallback(async () => {
     try {
@@ -94,12 +103,13 @@ export default function ProxyServePanel() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [viewResult, candidatesResult, serviceResult, sshResult, appsResult] = await Promise.allSettled([
+    const [viewResult, candidatesResult, serviceResult, sshResult, appsResult, fabricResult] = await Promise.allSettled([
       proxyServeAPI.view(),
       toolkitAPI.listProxyCandidates(),
       proxyServeAPI.serviceStatus(),
       proxyServeAPI.listSSHConnections(),
-      appsAPI.list()
+      appsAPI.list(),
+      proxyServeAPI.listFabricSnapshot()
     ]);
     if (viewResult.status === 'fulfilled') {
       setView(viewResult.value);
@@ -128,6 +138,15 @@ export default function ProxyServePanel() {
       setSSHConnections([]);
       setSSHError(describeProxyServeError(sshResult.reason));
     }
+    if (fabricResult.status === 'fulfilled') {
+      setFabricPeers(fabricResult.value.peers);
+      setFabricPaths(fabricResult.value.paths);
+      setFabricError('');
+    } else {
+      setFabricPeers([]);
+      setFabricPaths([]);
+      setFabricError(describeProxyServeError(fabricResult.reason));
+    }
     setApps(appsResult.status === 'fulfilled' ? appsResult.value : []);
     setLoading(false);
   }, []);
@@ -153,10 +172,10 @@ export default function ProxyServePanel() {
 
   // 本机 Server 模式下，选中的候选消失或不可用时回到自动选择。
   useEffect(() => {
-    if (peerMode || selector === 'auto' || selector === 'pool') return;
+    if (remoteMode || selector === 'auto' || selector === 'pool') return;
     const candidate = candidates.find((item) => item.id === selector);
     if (!candidate || !candidate.available) setSelector('auto');
-  }, [candidates, peerMode, selector]);
+  }, [candidates, remoteMode, selector]);
 
   // 已保存的 SSH 连接被删除时清空对等选择，避免提交已知无效连接。
   useEffect(() => {
@@ -210,15 +229,42 @@ export default function ProxyServePanel() {
     [peer, sshConnections]
   );
 
+  const trustedFabricPeers = useMemo(
+    () => fabricPeers.filter((item) => item.state === 'trusted'),
+    [fabricPeers]
+  );
+
+  const fabricPeerOptions = useMemo(
+    () => trustedFabricPeers.map((item) => ({
+      value: item.node,
+      label: `${item.node} · Epoch ${item.epoch}`
+    })),
+    [trustedFabricPeers]
+  );
+
+  const matchingFabricPaths = useMemo(
+    () => fabricPaths.filter((item) => !fabricPeer || item.target === fabricPeer),
+    [fabricPaths, fabricPeer]
+  );
+
+  const selectedFabricPath = useMemo(
+    () => matchingFabricPaths.find((item) => item.id === fabricPathId) || matchingFabricPaths[0] || null,
+    [fabricPathId, matchingFabricPaths]
+  );
+
   const changeTransport = (value: ProxyTransport) => {
     setTransport(value);
     // 本地候选的节点 ID 不一定存在于远端，切换时回到远端自动选择。
-    if (value === 'ssh-peer' && selector !== 'auto' && selector !== 'pool') setSelector('auto');
+    if (value !== 'server' && selector !== 'auto' && selector !== 'pool') setSelector('auto');
   };
 
   const start = async () => {
     if (peerMode && !peer) {
       message.warning('请选择 SSH 对等节点');
+      return;
+    }
+    if (fabricMode && !fabricPeer) {
+      message.warning('请选择已信任的 Fabric 节点');
       return;
     }
     setBusy('start');
@@ -232,13 +278,21 @@ export default function ProxyServePanel() {
         anonymous,
         peer: peerMode ? peer : undefined,
         peerVia: peerMode && peerVia ? peerVia : undefined,
-        peerAih: peerMode && peerAih.trim() ? peerAih.trim() : undefined
+        peerAih: peerMode && peerAih.trim() ? peerAih.trim() : undefined,
+        fabric: fabricMode ? fabricPeer : undefined,
+        fabricPath: fabricMode && (fabricPathId || selectedFabricPath?.id) ? (fabricPathId || selectedFabricPath?.id) : undefined,
       });
       setView((current) => ({
         ...next,
         cliAvailable: current?.cliAvailable ?? true
       }));
-      message.success(peerMode ? '已通过 SSH 借用对等节点入口' : '本机代理入口已开启');
+      message.success(
+        fabricMode
+          ? '已通过 Fabric 节点开启代理入口'
+          : peerMode
+            ? '已通过 SSH 借用对等节点入口'
+            : '本机代理入口已开启'
+      );
     } catch (startError) {
       const text = describeProxyServeError(startError);
       setError(text);
@@ -279,7 +333,7 @@ export default function ProxyServePanel() {
   };
 
   const installService = async () => {
-    if (peerMode) {
+    if (remoteMode) {
       message.warning('常驻服务只支持本机 Server 来源');
       return;
     }
@@ -335,6 +389,7 @@ export default function ProxyServePanel() {
   const systemCommand = `sudo aih proxy serve --selector ${selector} --system --system-service "Wi-Fi"`;
   const tunCommand = `sudo aih proxy serve --selector ${selector} --tun`;
   const runningPeer = session?.transport === 'ssh-peer';
+  const runningFabric = session?.transport === 'fabric';
 
   return (
     <section className="toolkit-page toolkit-domain-panel proxy-serve" aria-labelledby="toolkit-proxy-serve">
@@ -358,8 +413,9 @@ export default function ProxyServePanel() {
       {view && !view.cliAvailable ? (
         <InlineNote tone="warning">{view.cliReason || '未找到与 Server 同目录的 aih-go 可执行文件'}</InlineNote>
       ) : null}
-      {candidateError && !peerMode ? <InlineNote tone="warning">代理候选读取失败：{candidateError}</InlineNote> : null}
+      {candidateError && !remoteMode ? <InlineNote tone="warning">代理候选读取失败：{candidateError}</InlineNote> : null}
       {sshError && peerMode ? <InlineNote tone="warning">SSH 连接读取失败：{sshError}</InlineNote> : null}
+      {fabricError && fabricMode ? <InlineNote tone="warning">Fabric 拓扑读取失败：{fabricError}</InlineNote> : null}
 
       <Card
         size="small"
@@ -386,7 +442,12 @@ export default function ProxyServePanel() {
                 <span>
                   出口：<strong>{session?.name || '解析中'}</strong>
                 </span>
-                {runningPeer ? (
+                {runningFabric ? (
+                  <span>
+                    链路：Fabric → {session?.fabric || session?.peer || '已信任节点'}
+                    {session?.fabricPath ? ` (${session.fabricPath})` : ''}
+                  </span>
+                ) : runningPeer ? (
                   <span>
                     链路：SSH 对等 → {peerLabel(session?.peer)}
                     {session?.via ? `（经 ${peerLabel(session.via)}）` : ''}
@@ -394,16 +455,18 @@ export default function ProxyServePanel() {
                 ) : (
                   <span>链路：本机 Server</span>
                 )}
-                {runningPeer && session?.path?.mode ? (
+                {(runningPeer || runningFabric) && session?.path?.mode ? (
                   <Tag
                     bordered={false}
-                    color={session.path.mode === 'direct-p2p' ? 'success' : 'default'}
+                    color={session.path.mode.includes('direct') ? 'success' : 'default'}
                   >
-                    {session.path.mode === 'direct-p2p'
-                      ? '直连 P2P · SSH'
-                      : session.path.mode === 'peer-relay'
-                        ? '对等中继 · SSH'
-                        : '路径未知'}
+                    {runningFabric
+                      ? `Fabric · ${session.path.mode}`
+                      : session.path.mode === 'direct-p2p'
+                        ? '直连 P2P · SSH'
+                        : session.path.mode === 'peer-relay'
+                          ? '对等中继 · SSH'
+                          : '路径未知'}
                   </Tag>
                 ) : null}
                 <span>
@@ -412,11 +475,20 @@ export default function ProxyServePanel() {
                 {session?.pid ? <span>PID：{session.pid}</span> : null}
                 {session?.startedAt ? <span>启动于 {formatStartedAt(session.startedAt)}</span> : null}
               </div>
-              {runningPeer && session?.path?.source ? (
-                <Typography.Text type="secondary">
-                  路径证据：{session.path.source} / {session.path.path || 'direct'} / {session.path.transport || 'ssh'}
-                  （{session.path.confidence || 'configured'}；按已配置拓扑判定）
-                </Typography.Text>
+              {(runningPeer || runningFabric) && (session?.path?.source || session?.path?.evidenceSource || session?.path?.pathId) ? (
+                <Space size={6} wrap>
+                  {session.path.pathId || session.path.path ? (
+                    <Tag bordered={false}>PathID: {session.path.pathId || session.path.path}</Tag>
+                  ) : null}
+                  {session.path.mode ? <Tag bordered={false}>Mode: {session.path.mode}</Tag> : null}
+                  {session.path.transport ? <Tag bordered={false}>Transport: {session.path.transport}</Tag> : null}
+                  {session.path.evidenceSource || session.path.source ? (
+                    <Tag bordered={false}>Evidence: {session.path.evidenceSource || session.path.source}</Tag>
+                  ) : null}
+                  {typeof session.path.relayBytes === 'number' ? (
+                    <Tag bordered={false}>Relay: {session.path.relayBytes} B</Tag>
+                  ) : null}
+                </Space>
               ) : null}
               <div className="proxy-serve-urls">
                 {session?.httpUrl ? (
@@ -462,11 +534,64 @@ export default function ProxyServePanel() {
                     onChange={(value) => changeTransport(value as ProxyTransport)}
                     options={[
                       { label: '本机 Server', value: 'server' },
-                      { label: 'SSH 对等节点', value: 'ssh-peer' }
+                      { label: 'SSH 对等节点', value: 'ssh-peer' },
+                      { label: 'Fabric 节点', value: 'fabric' }
                     ]}
                   />
                 </label>
               </div>
+              {fabricMode ? (
+                <>
+                  <div className="proxy-serve-controls">
+                    <label className="proxy-serve-field">
+                      <span>Fabric 对等节点</span>
+                      <Select
+                        style={{ minWidth: 320, maxWidth: '100%' }}
+                        value={fabricPeer || undefined}
+                        placeholder={fabricPeerOptions.length ? '选择已信任的 Fabric 节点' : '暂无已信任 Fabric 节点'}
+                        options={fabricPeerOptions}
+                        onChange={(value: string) => {
+                          setFabricPeer(value);
+                          setFabricPathId('');
+                        }}
+                        popupMatchSelectWidth={false}
+                      />
+                    </label>
+                    <label className="proxy-serve-field">
+                      <span>候选路径（可选）</span>
+                      <Select
+                        style={{ minWidth: 240, maxWidth: '100%' }}
+                        value={fabricPathId || undefined}
+                        placeholder={matchingFabricPaths.length ? '自动选路' : '无已登记路径'}
+                        options={matchingFabricPaths.map((item) => ({
+                          value: item.id,
+                          label: `${item.id} · ${item.mode || item.transport} · ${item.endpoint}`
+                        }))}
+                        onChange={setFabricPathId}
+                        allowClear
+                        popupMatchSelectWidth={false}
+                      />
+                    </label>
+                  </div>
+                  {selectedFabricPath ? (
+                    <Space size={6} wrap>
+                      <Tag bordered={false}>PathID: {selectedFabricPath.id}</Tag>
+                      <Tag bordered={false} color={selectedFabricPath.mode.includes('direct') ? 'success' : 'default'}>
+                        Mode: {selectedFabricPath.mode || 'unknown'}
+                      </Tag>
+                      <Tag bordered={false}>Transport: {selectedFabricPath.transport || 'fabric'}</Tag>
+                      <Tag bordered={false}>Evidence: {selectedFabricPath.evidenceSource || 'configured'}</Tag>
+                      {typeof selectedFabricPath.relayBytes === 'number' ? (
+                        <Tag bordered={false}>Relay: {selectedFabricPath.relayBytes} B</Tag>
+                      ) : null}
+                    </Space>
+                  ) : (
+                    <InlineNote tone="info">
+                      请在 Network Fabric 面板完成节点配对并登记候选路径；路径证据仅反映当前拓扑配置或实测样本。
+                    </InlineNote>
+                  )}
+                </>
+              ) : null}
               {peerMode ? (
                 <div className="proxy-serve-controls">
                   <label className="proxy-serve-field">
@@ -496,8 +621,8 @@ export default function ProxyServePanel() {
               ) : null}
               <div className="proxy-serve-controls">
                 <label className="proxy-serve-field">
-                  <span>{peerMode ? '远端选择器' : '出口选择器'}</span>
-                  {peerMode ? (
+                  <span>{remoteMode ? '远端选择器' : '出口选择器'}</span>
+                  {remoteMode ? (
                     <Input
                       style={{ width: 320, maxWidth: '100%' }}
                       value={selector}
@@ -559,7 +684,7 @@ export default function ProxyServePanel() {
                   type="primary"
                   icon={<PlayCircleOutlined />}
                   loading={busy === 'start'}
-                  disabled={Boolean(busy) || (view ? !view.cliAvailable : false) || (peerMode && !peer)}
+                  disabled={Boolean(busy) || (view ? !view.cliAvailable : false) || (peerMode && !peer) || (fabricMode && !fabricPeer)}
                   onClick={() => void start()}
                 >
                   启动入口
@@ -632,9 +757,9 @@ export default function ProxyServePanel() {
             安装为 launchd / systemd --user / Windows 登录任务，登录后自动运行
             <code> aih proxy serve</code>；不会修改系统代理或创建 TUN。
           </Typography.Text>
-          {peerMode ? (
+          {remoteMode ? (
             <InlineNote tone="info">
-              常驻服务只使用本机 Server 来源；SSH 对等入口需要手动启动，不写入登录任务。
+              常驻服务只使用本机 Server 来源；SSH / Fabric 对等入口需要手动启动，不写入登录任务。
             </InlineNote>
           ) : null}
           {serviceError ? <InlineNote tone="error">常驻服务状态读取或操作失败：{serviceError}</InlineNote> : null}
@@ -661,7 +786,7 @@ export default function ProxyServePanel() {
                 options={candidateOptions}
                 onChange={setSelector}
                 popupMatchSelectWidth={false}
-                disabled={peerMode}
+                disabled={remoteMode}
               />
             </label>
             <label className="proxy-serve-field proxy-serve-switch">
@@ -674,7 +799,7 @@ export default function ProxyServePanel() {
               type="primary"
               icon={<CloudServerOutlined />}
               loading={busy === 'service-install'}
-              disabled={Boolean(busy) || peerMode || (view ? !view.cliAvailable : false)}
+              disabled={Boolean(busy) || remoteMode || (view ? !view.cliAvailable : false)}
               onClick={() => void installService()}
             >
               {service?.installed ? '更新常驻配置' : '安装常驻服务'}

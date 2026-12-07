@@ -35,7 +35,8 @@ func (handler *Handler) upload(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	requireSigned := headerBool(request.Header.Get(uploadHeaderRequireSigned)) ||
-		request.URL.Query().Get("requireSigned") == "1"
+		request.URL.Query().Get("requireSigned") == "1" ||
+		pluginartifact.GlobalRequireSignedPlugins()
 	expected := strings.ToLower(strings.TrimSpace(request.Header.Get(uploadHeaderSHA256)))
 	trustKeyPEM := ""
 	if encoded := strings.TrimSpace(request.Header.Get(uploadHeaderTrustKey)); encoded != "" {

@@ -38,7 +38,7 @@ func (l LAN) Dial(ctx context.Context, c network.Candidate) (net.Conn, network.O
 		return nil, none, e
 	}
 	src := cfg.SourceIP
-	if !src.IsValid() || src.IsUnspecified() || src.IsLoopback() || src.IsMulticast() || src.IsLinkLocalUnicast() || src.Zone() != "" || dst.Addr().IsLinkLocalUnicast() || src.Is4() != dst.Addr().Is4() {
+	if !src.IsValid() || src.IsUnspecified() || src.IsLoopback() || src.IsMulticast() || src.IsLinkLocalUnicast() || src.Zone() != "" || network.IsFakeIP(src) || network.IsFakeIP(dst.Addr()) || network.IsProxyTUNInterface(cfg.Interface) || dst.Addr().IsLinkLocalUnicast() || src.Is4() != dst.Addr().Is4() {
 		return nil, none, network.ErrPath
 	}
 	iface, e := net.InterfaceByName(cfg.Interface)

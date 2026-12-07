@@ -34,7 +34,8 @@ func attachMCPBridge(aiHomeDir, workspaceID string, launchContext map[string]any
 	if mode == serverconfig.MCPBridgeSharingOff {
 		return false
 	}
-	socketPath, sessionToken, ok := ensureMCPBridge(aiHomeDir, workspaceID, mode)
+	_, connector := launchContext["toolsUrl"]
+	socketPath, sessionToken, ok := ensureMCPBridge(aiHomeDir, workspaceID, mode, connector)
 	if !ok {
 		return false
 	}

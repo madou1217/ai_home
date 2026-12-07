@@ -14,7 +14,7 @@ func runHistorySegmentMaintenance(ctx context.Context, args []string, r commandR
 	var rev int64
 	write := false
 	switch args[0] {
-	case "history-segment-authority-capacity", "history-segment-authority-compact-preview":
+	case "history-segment-authority-capacity", "history-segment-authority-compact-preview", "history-segment-authority-repack-preview":
 		if len(args) != 2 || !wire.ValidBackupDigest(args[1]) {
 			return errInvalidCommand
 		}
@@ -49,6 +49,8 @@ func runHistorySegmentMaintenance(ctx context.Context, args []string, r commandR
 	switch args[0] {
 	case "history-segment-authority-capacity":
 		result, e = ni.SegmentAuthorityCapacity(ctx, root, required, args[1])
+	case "history-segment-authority-repack-preview":
+		result, e = ni.PreviewSegmentRepack(ctx, root, required, args[1])
 	case "history-segment-authority-compact-preview":
 		result, e = ni.PreviewSegmentCompaction(ctx, root, required, args[1])
 	case "history-segment-authority-compact":

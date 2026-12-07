@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/core/network"
@@ -113,13 +114,16 @@ func readCerts(path string) ([]*x509.Certificate, error) {
 }
 
 type Certificates struct {
-	path            string
-	caPath          string
-	rootFingerprint [32]byte
-	roots           *x509.CertPool
-	key             ed25519.PrivateKey
-	ip              netip.Addr
-	usage           x509.ExtKeyUsage
+	mu               sync.RWMutex
+	path             string
+	caPath           string
+	rootFingerprint  [32]byte
+	roots            *x509.CertPool
+	rootReloadCount  uint64
+	lastRootReloadAt time.Time
+	key              ed25519.PrivateKey
+	ip               netip.Addr
+	usage            x509.ExtKeyUsage
 }
 
 func OpenCertificates(ctx context.Context, store Identity, id network.NodeID, caPath, leafPath string, ip netip.Addr, server bool) (*Certificates, error) {
@@ -175,10 +179,54 @@ func openCertificates(ctx context.Context, store Identity, id network.NodeID, ca
 	}
 	return s, nil
 }
-func (s *Certificates) Roots() *x509.CertPool { return s.roots.Clone() }
+func (s *Certificates) Roots() *x509.CertPool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.roots == nil {
+		return nil
+	}
+	return s.roots.Clone()
+}
 
-// RootFingerprint binds managed starts to the loaded root set, not the current disk file.
-func (s *Certificates) RootFingerprint() [32]byte { return s.rootFingerprint }
+// RootFingerprint binds managed starts to the currently loaded root set.
+func (s *Certificates) RootFingerprint() [32]byte {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.rootFingerprint
+}
+
+// ReloadRoots atomically reloads the CA root bundle from disk and verifies
+// that the current leaf certificate validates against the candidate root pool
+// before swapping. On any validation failure the existing roots remain active.
+func (s *Certificates) ReloadRoots() (CertificateStatus, error) {
+	if s == nil {
+		return CertificateStatus{State: "invalid", Reason: "certificate_invalid", RootFile: "invalid"}, ErrCertificate
+	}
+	ca, err := readCerts(s.caPath)
+	if err != nil {
+		return s.Status(), err
+	}
+	fp, err := rootSet(ca)
+	if err != nil {
+		return s.Status(), err
+	}
+	candidateRoots := x509.NewCertPool()
+	for _, c := range ca {
+		candidateRoots.AddCert(c)
+	}
+	if _, _, err := s.currentWithRoots(time.Now(), candidateRoots); err != nil {
+		return s.Status(), ErrCertificate
+	}
+	s.mu.Lock()
+	s.roots = candidateRoots
+	s.rootFingerprint = fp
+	s.rootReloadCount++
+	s.lastRootReloadAt = time.Now().UTC()
+	s.mu.Unlock()
+	st := s.Status()
+	st.RootFile = "reloaded"
+	return st, nil
+}
 
 // Current reloads a bounded certificate-only PEM chain on each new use.
 // Atomic replacement is the operator's responsibility. Invalid, expired,
@@ -191,13 +239,27 @@ func (s *Certificates) Current() (tls.Certificate, error) {
 	return c, nil
 }
 func (s *Certificates) current(now time.Time) (tls.Certificate, time.Time, error) {
+	s.mu.RLock()
+	roots := s.roots
+	s.mu.RUnlock()
+	return s.currentWithRoots(now, roots)
+}
+func (s *Certificates) currentWithRoots(now time.Time, roots *x509.CertPool) (tls.Certificate, time.Time, error) {
 	certs, err := readCerts(s.path)
 	if err != nil {
 		return tls.Certificate{}, time.Time{}, err
 	}
 	leaf := certs[0]
 	pub, ok := leaf.PublicKey.(ed25519.PublicKey)
-	if len(s.key) != ed25519.PrivateKeySize || !ok || !pub.Equal(s.key.Public()) || leaf.IsCA || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+	s.mu.RLock()
+	keyLen := len(s.key)
+	var keyPub any
+	if keyLen == ed25519.PrivateKeySize {
+		keyPub = s.key.Public()
+	}
+	keyRef := s.key
+	s.mu.RUnlock()
+	if keyLen != ed25519.PrivateKeySize || !ok || !pub.Equal(keyPub) || leaf.IsCA || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || roots == nil {
 		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
 	allowed := false
@@ -209,7 +271,7 @@ func (s *Certificates) current(now time.Time) (tls.Certificate, time.Time, error
 	if !allowed {
 		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
-	opts := x509.VerifyOptions{Roots: s.roots, Intermediates: x509.NewCertPool(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{s.usage}}
+	opts := x509.VerifyOptions{Roots: roots, Intermediates: x509.NewCertPool(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{s.usage}}
 	if s.usage == x509.ExtKeyUsageServerAuth {
 		opts.DNSName = s.ip.String()
 	}
@@ -237,7 +299,7 @@ func (s *Certificates) current(now time.Time) (tls.Certificate, time.Time, error
 	if until.IsZero() {
 		return tls.Certificate{}, time.Time{}, ErrCertificate
 	}
-	out := tls.Certificate{PrivateKey: s.key, Leaf: leaf}
+	out := tls.Certificate{PrivateKey: keyRef, Leaf: leaf}
 	for _, c := range certs {
 		out.Certificate = append(out.Certificate, c.Raw)
 	}
@@ -245,4 +307,9 @@ func (s *Certificates) current(now time.Time) (tls.Certificate, time.Time, error
 }
 
 // Close only after all consumers and handshakes have joined.
-func (s *Certificates) Close() { clear(s.key); s.key = nil }
+func (s *Certificates) Close() {
+	s.mu.Lock()
+	clear(s.key)
+	s.key = nil
+	s.mu.Unlock()
+}

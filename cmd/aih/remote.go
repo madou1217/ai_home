@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/madou1217/ai_home/internal/adapters/remoteexecutionapi"
@@ -44,6 +45,9 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 		writeRemoteUsage(runtime.stdout)
 		return true, nil
 	}
+	if options.search != "" && action != "ls" && action != "list" {
+		return true, errors.New("--search is only supported by remote target ls")
+	}
 	client, selector, err := newRemoteTargetClient(ctx, runtime, options)
 	if err != nil {
 		return true, err
@@ -60,17 +64,26 @@ func runRemoteCommand(ctx context.Context, arguments []string, runtime commandRu
 	}
 }
 
+const defaultCLIRemoteTargetLimit = 200
+
 type remoteTargetOptions struct {
-	server     string
-	workspace  string
-	connection string
-	harness    string
-	provider   string
-	account    string
-	model      string
-	serverID   string
-	jsonOutput bool
-	help       bool
+	search           string
+	server           string
+	workspace        string
+	workspaceBinding string
+	connection       string
+	harness          string
+	provider         string
+	account          string
+	model            string
+	serverID         string
+	limit            int
+	limitSet         bool
+	offset           int
+	readyOnly        bool
+	all              bool
+	jsonOutput       bool
+	help             bool
 }
 
 func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
@@ -80,6 +93,10 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 		switch {
 		case token == "--json":
 			options.jsonOutput = true
+		case token == "--ready-only":
+			options.readyOnly = true
+		case token == "--all":
+			options.all = true
 		case token == "--help" || token == "-h":
 			options.help = true
 		case strings.HasPrefix(token, "--"):
@@ -89,10 +106,14 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 			}
 			index += consumed - 1
 			switch name {
+			case "--search":
+				options.search = value
 			case "--server":
 				options.server = value
 			case "--workspace":
 				options.workspace = value
+			case "--workspace-binding":
+				options.workspaceBinding = value
 			case "--connection":
 				options.connection = value
 			case "--harness":
@@ -105,6 +126,19 @@ func parseRemoteTargetOptions(args []string) (remoteTargetOptions, error) {
 				options.model = value
 			case "--server-id":
 				options.serverID = value
+			case "--limit":
+				parsed, convErr := strconv.Atoi(value)
+				if convErr != nil || parsed < 0 {
+					return remoteTargetOptions{}, fmt.Errorf("invalid --limit value: %s", value)
+				}
+				options.limit = parsed
+				options.limitSet = true
+			case "--offset":
+				parsed, convErr := strconv.Atoi(value)
+				if convErr != nil || parsed < 0 {
+					return remoteTargetOptions{}, fmt.Errorf("invalid --offset value: %s", value)
+				}
+				options.offset = parsed
 			default:
 				return remoteTargetOptions{}, fmt.Errorf("unknown option: %s", name)
 			}
@@ -152,14 +186,15 @@ func newRemoteTargetClient(ctx context.Context, runtime commandRuntime, options 
 		return nil, remoteexecution.TargetSelector{}, errors.New("selected Server profile has no usable management connection")
 	}
 	selector := remoteexecution.TargetSelector{
-		ServerProfileID: profileID,
-		ServerID:        options.serverID,
-		WorkspaceID:     options.workspace,
-		ConnectionID:    options.connection,
-		Harness:         options.harness,
-		Provider:        options.provider,
-		AccountRef:      options.account,
-		Model:           options.model,
+		ServerProfileID:  profileID,
+		ServerID:         options.serverID,
+		WorkspaceID:      options.workspace,
+		WorkspaceBinding: options.workspaceBinding,
+		ConnectionID:     options.connection,
+		Harness:          options.harness,
+		Provider:         options.provider,
+		AccountRef:       options.account,
+		Model:            options.model,
 	}
 	return client, selector, nil
 }
@@ -185,7 +220,18 @@ func selectRemoteProfile(store map[string]any, requested string) (map[string]any
 }
 
 func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client, selector remoteexecution.TargetSelector, options remoteTargetOptions, runtime commandRuntime) error {
-	response, err := client.List(ctx, selector)
+	limit := defaultCLIRemoteTargetLimit
+	if options.all {
+		limit = 0
+	} else if options.limitSet {
+		limit = options.limit
+	}
+	response, err := client.ListWithOptions(ctx, selector, remoteexecutionapi.ListOptions{
+		Search:    options.search,
+		Limit:     &limit,
+		Offset:    options.offset,
+		ReadyOnly: options.readyOnly,
+	})
 	if err != nil {
 		return remoteTargetCLIError(err)
 	}
@@ -208,14 +254,19 @@ func runRemoteTargetList(ctx context.Context, client *remoteexecutionapi.Client,
 			candidate.ID, candidate.Workspace.ID, candidate.Runner.ID, candidate.Model.Provider,
 			candidate.Account.AccountRef, displayRemoteModel(candidate.Model), status, failed)
 	}
+	if response.Truncated {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] showing %d of %d candidates (offset=%d, limit=%d); pass --offset/--limit, filters, or --all to view more\n",
+			len(response.Candidates), response.TotalCandidates, response.Offset, response.Limit)
+	}
 	return nil
 }
 
 func runRemoteTargetResolve(ctx context.Context, client *remoteexecutionapi.Client, selector remoteexecution.TargetSelector, options remoteTargetOptions, runtime commandRuntime, preflight bool) error {
-	response, err := client.Resolve(ctx, selector)
+	resolve := client.Resolve
 	if preflight {
-		response, err = client.Preflight(ctx, selector)
+		resolve = client.Preflight
 	}
+	response, err := resolve(ctx, selector)
 	if err != nil {
 		return remoteTargetCLIError(err)
 	}
@@ -229,7 +280,11 @@ func runRemoteTargetResolve(ctx context.Context, client *remoteexecutionapi.Clie
 	_, _ = fmt.Fprintf(runtime.stdout, "preflight=%s\n", response.Resolution.Preflight.Status())
 	for _, stage := range response.Resolution.Preflight.Stages {
 		if stage.Status == remoteexecution.StatusOK {
-			_, _ = fmt.Fprintf(runtime.stdout, "  %s: ok\n", stage.Name)
+			if stage.Detail != "" {
+				_, _ = fmt.Fprintf(runtime.stdout, "  %s: ok (%s)\n", stage.Name, stage.Detail)
+			} else {
+				_, _ = fmt.Fprintf(runtime.stdout, "  %s: ok\n", stage.Name)
+			}
 			continue
 		}
 		_, _ = fmt.Fprintf(runtime.stdout, "  %s: %s (%s) %s\n", stage.Name, stage.Status, stage.Code, stage.Detail)
@@ -280,10 +335,16 @@ func writeRemoteUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "  --server <profile>      本地 Server Profile；默认当前 active profile")
 	_, _ = fmt.Fprintln(output, "  --server-id <id>        远端 AIH Server durable identity")
 	_, _ = fmt.Fprintln(output, "  --workspace <id>        SSH workspace identity")
+	_, _ = fmt.Fprintln(output, "  --workspace-binding <id> 要求工作区位置与列表中的 workspace.binding 一致")
 	_, _ = fmt.Fprintln(output, "  --connection <id>       SSH connection identity")
 	_, _ = fmt.Fprintln(output, "  --harness <id>          远端 Agent/Harness")
 	_, _ = fmt.Fprintln(output, "  --provider <id>         远端 Provider")
 	_, _ = fmt.Fprintln(output, "  --account <ref>         远端 account ref")
 	_, _ = fmt.Fprintln(output, "  --model <id|cli-name>   远端 catalog/runtime model")
+	_, _ = fmt.Fprintln(output, "  --search <text>         在整个目标目录中搜索工作区、Harness、账号或模型")
+	_, _ = fmt.Fprintln(output, "  --limit <n>             列表最多返回的候选数（默认 200，0 表示不限）")
+	_, _ = fmt.Fprintln(output, "  --offset <n>            列表分页偏移量")
+	_, _ = fmt.Fprintln(output, "  --ready-only            仅显示就绪候选")
+	_, _ = fmt.Fprintln(output, "  --all                   返回全部匹配候选（等同于 --limit 0）")
 	_, _ = fmt.Fprintln(output, "  --json                  输出机器可读 JSON")
 }

@@ -26,6 +26,7 @@ const DefaultWatchInterval = 1200 * time.Millisecond
 type ParsedArgs struct {
 	SSHArgs        []string
 	RemoteArgs     []string
+	WindowsArgv    bool
 	WatchClipboard bool
 	ClipFrames     bool
 	ClipTmux       bool
@@ -54,6 +55,8 @@ func ParseArgs(arguments []string) ParsedArgs {
 		switch token {
 		case "--":
 			afterSeparator = true
+		case "--windows-argv":
+			parsed.WindowsArgv = true
 		case "--clip-frames":
 			parsed.ClipFrames = true
 		case "--clip-tmux":
@@ -88,6 +91,15 @@ func shellQuoteRemoteArg(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
+func isRemoteAIH(executable string, windows bool) bool {
+	if windows {
+		executable = strings.ReplaceAll(executable, "\\", "/")
+		executable = strings.TrimSuffix(strings.ToLower(executable), ".exe")
+	}
+	name := path.Base(executable)
+	return name == "aih" || name == "aih-go"
+}
+
 // BuildSpawnArgs 把远端命令合并成 ssh 的最后一个参数。
 func BuildSpawnArgs(parsed ParsedArgs) []string {
 	if len(parsed.RemoteArgs) == 0 {
@@ -95,13 +107,17 @@ func BuildSpawnArgs(parsed ParsedArgs) []string {
 	}
 	remote := parsed.RemoteArgs
 	sshArgs := append([]string{}, parsed.SSHArgs...)
-	if parsed.ClipTmux {
+	if parsed.ClipTmux || parsed.ClipFrames {
 		sshArgs = append([]string{"-tt"}, sshArgs...)
+	}
+	if parsed.WindowsArgv {
+		return append(sshArgs, windowsNativeCommand(parsed))
+	}
+	if parsed.ClipTmux {
 		remote = append([]string{"env", "AIH_SSH_CLIPBOARD=tmux"}, remote...)
 	} else if parsed.ClipFrames {
 		// Explicit negotiated mode requires a remote PTY and bypasses only
 		// this invocation's unverified tmux receive path.
-		sshArgs = append([]string{"-tt"}, sshArgs...)
 		remote = append([]string{"env", "AIH_SSH_CLIPBOARD=frames", "AIH_NO_TMUX=1"}, remote...)
 	}
 	quoted := make([]string, 0, len(remote))
@@ -118,6 +134,7 @@ func HelpText() string {
 
 \x1b[33mUsage:\x1b[0m
   aih ssh [ssh args...] -- aih <cli> [args...]
+  aih ssh --windows-argv user@host -- git hash-object -- "C:\My Project\notes.txt"
   aih ssh --clip-frames user@host -- aih agy [args...]
   aih ssh --clip-tmux user@host -- aih agy [args...]
   aih ssh --clip-tmux user@host -- aih codex [args...]
@@ -133,6 +150,7 @@ func HelpText() string {
   and injects the remote image file path into the active aih PTY.
 
 \x1b[33mOptions:\x1b[0m
+  --windows-argv          Pass literal arguments to a native Windows executable (requires Windows PowerShell)
   --clip-frames           Negotiated image paste for remote AGY/Codex/Claude/Gemini/OpenCode (direct PTY, no tmux, 10 MiB)
   --clip-tmux             Pane-bound image paste for persistent AGY/Codex/Claude/Gemini/OpenCode sessions (10 MiB)
   --watch-clipboard       Cache changed clipboard images while the SSH session is open
@@ -153,6 +171,9 @@ func writeStatus(stream io.Writer, message string) {
 // Run 执行一次包装后的 SSH 会话，返回进程退出码。
 func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	for _, argument := range arguments {
+		if argument == "--" {
+			break
+		}
 		if argument == "--help" || argument == "-h" {
 			_, _ = fmt.Fprint(stdout, HelpText())
 			return 0
@@ -163,6 +184,10 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 0
 	}
 	parsed := ParseArgs(arguments)
+	if parsed.WindowsArgv && (len(parsed.RemoteArgs) == 0 || parsed.RemoteArgs[0] == "") {
+		_, _ = fmt.Fprintln(stderr, "[aih ssh] --windows-argv requires -- followed by a Windows executable and its arguments")
+		return 1
+	}
 	if len(parsed.SSHArgs) == 0 {
 		_, _ = fmt.Fprintln(stderr, "\x1b[31m[aih ssh]\x1b[0m missing ssh target or arguments.")
 		_, _ = fmt.Fprint(stderr, HelpText())
@@ -172,7 +197,7 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	interactive := stdin != nil && term.IsTerminal(int(stdin.Fd())) && isTerminalWriter(stdout)
 	var ready *frameReadyWriter
 	if parsed.ClipFrames || parsed.ClipTmux {
-		validRemote := len(parsed.RemoteArgs) >= 2 && (path.Base(parsed.RemoteArgs[0]) == "aih" || path.Base(parsed.RemoteArgs[0]) == "aih-go")
+		validRemote := len(parsed.RemoteArgs) >= 2 && isRemoteAIH(parsed.RemoteArgs[0], parsed.WindowsArgv)
 		validProvider := validRemote && (SupportsNegotiatedProvider(parsed.RemoteArgs[1]) || (parsed.ClipTmux && parsed.RemoteArgs[1] == "ss" && len(parsed.RemoteArgs) >= 3))
 		if !interactive || !validProvider || parsed.WatchClipboard || (parsed.ClipFrames && parsed.ClipTmux) {
 			_, _ = fmt.Fprintln(stderr, "[aih ssh] negotiated clipboard requires an interactive remote aih agy/codex/claude/gemini/opencode (or --clip-tmux with aih ss <session>) without clipboard watch")
@@ -190,7 +215,15 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		ready = newFrameReadyWriter(stdout)
 		ready.onReady = func() { writeStatus(stderr, "remote attachment transport ready") }
 	}
-	child := exec.Command("ssh", BuildSpawnArgs(parsed)...)
+	spawnArgs := BuildSpawnArgs(parsed)
+	// Windows OpenSSH may invoke the command through cmd.exe, whose
+	// expanded command line is limited to 8191 characters. The encoded
+	// command is ASCII, so its byte length is also its character count.
+	if parsed.WindowsArgv && len(spawnArgs[len(spawnArgs)-1]) > 8191 {
+		_, _ = fmt.Fprintln(stderr, "[aih ssh] encoded Windows command exceeds 8191 characters; pass bulk data on stdin or in a file")
+		return 1
+	}
+	child := exec.Command("ssh", spawnArgs...)
 	child.Env = os.Environ()
 	child.Stdin = nil
 	child.Stdout = stdout

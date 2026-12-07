@@ -138,6 +138,7 @@ func configFromRecord(record map[string]any, byID map[string]map[string]any, see
 		AuthType:     stringValue(record["authType"]),
 		Password:     rawStringValue(record["password"]),
 		PrivateKey:   rawStringValue(record["privateKey"]),
+		Passphrase:   rawStringValue(record["passphrase"]),
 		IdentityFile: stringValue(record["identityFile"]),
 	}
 	egress := stringValue(record["egressConnectionId"])

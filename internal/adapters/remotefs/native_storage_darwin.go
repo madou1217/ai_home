@@ -3,12 +3,9 @@
 package remotefs
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
 func InspectNativeStorage(root, state string) (NativeStorageProfile, error) {
@@ -34,9 +31,9 @@ func InspectNativeStorage(root, state string) (NativeStorageProfile, error) {
 	if rs.Dev != ss.Dev {
 		return NativeStorageProfile{}, errors.New("authority and journal must share the same volume")
 	}
-	var st unix.Statfs_t
-	if err = unix.Statfs(root, &st); err != nil {
+	g, err := newWriteMountGuard(root, state)
+	if err != nil {
 		return NativeStorageProfile{}, err
 	}
-	return NativeStorageProfile{Runtime: "darwin", Backend: "native-unix", Filesystem: string(bytes.TrimRight(st.Fstypename[:], "\x00"))}, nil
+	return NativeStorageProfile{Runtime: "darwin", Backend: "native-unix", Filesystem: g.filesystem}, nil
 }

@@ -46,12 +46,9 @@ export default function SshDirectorySheet({
       <div className={styles.dir}>
         {browser.currentPath ? (
           <nav className={styles.dirCrumbs} aria-label="当前路径">
-            <button type="button" className={styles.dirCrumb} onClick={() => browser.navigate('/')}>
-              [Root]
-            </button>
-            {crumbs.map((crumb) => (
+            {crumbs.map((crumb, index) => (
               <span key={crumb.path} className={styles.dirCrumbItem}>
-                <RightOutlined className={styles.dirCrumbSep} aria-hidden="true" />
+                {index > 0 && <RightOutlined className={styles.dirCrumbSep} aria-hidden="true" />}
                 <button
                   type="button"
                   className={styles.dirCrumb}
@@ -73,7 +70,7 @@ export default function SshDirectorySheet({
           </div>
         ) : (
           <div className={styles.dirList} role="list" aria-label="子目录">
-            {browser.parentPath && browser.currentPath !== '/' ? (
+            {browser.parentPath && browser.currentPath !== browser.parentPath ? (
               <button type="button" role="listitem" className={styles.dirRow} onClick={() => browser.navigate(browser.parentPath)}>
                 <RollbackOutlined aria-hidden="true" />
                 <strong>.. (返回上级目录)</strong>

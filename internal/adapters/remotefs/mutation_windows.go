@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -533,8 +535,18 @@ func (m *Mutator) createWin(r p.MutationRequest, parent *winParents, name string
 	out.Metadata = &current
 	return out
 }
-func (m *Mutator) reserveWinQuarantine(id string, md p.MountMetadata) error {
+type winQuarantineCandidate struct {
+	name      string
+	size      int64
+	changedNS int64
+}
+
+func (m *Mutator) reserveWinQuarantine(ctx context.Context, id string, md p.MountMetadata) error {
 	if !m.quarantineValid() {
+		return fs.ErrPermission
+	}
+	need := max(int64(0), md.Size)
+	if need > maxRetainedInspectionBytes {
 		return fs.ErrPermission
 	}
 	if _, e := winLookupAt(m.quarantine.file, id); !errors.Is(e, fs.ErrNotExist) {
@@ -546,11 +558,15 @@ func (m *Mutator) reserveWinQuarantine(id string, md p.MountMetadata) error {
 	}
 	defer d.Close()
 	defer c.close()
-	entries, e := d.ReadDir(256)
-	if len(entries) >= 256 || (e != nil && !errors.Is(e, io.EOF)) {
+	entries, e := d.ReadDir(maxRetainedInspectionEntries + 1)
+	if e != nil && !errors.Is(e, io.EOF) {
+		return e
+	}
+	if len(entries) > maxRetainedInspectionEntries {
 		return fs.ErrPermission
 	}
-	total := max(int64(0), md.Size)
+	candidates := make([]winQuarantineCandidate, 0, len(entries))
+	var usedBytes int64
 	for _, entry := range entries {
 		x, e := winLookupAt(m.quarantine.file, entry.Name())
 		if e != nil {
@@ -567,12 +583,49 @@ func (m *Mutator) reserveWinQuarantine(id string, md p.MountMetadata) error {
 				return fs.ErrPermission
 			}
 		}
-		if x.Size < 0 || x.Size > (1<<30)-total {
+		if x.Size < 0 || x.Size > math.MaxInt64-usedBytes {
 			return fs.ErrPermission
 		}
-		total += x.Size
+		usedBytes += x.Size
+		candidates = append(candidates, winQuarantineCandidate{
+			name:      entry.Name(),
+			size:      x.Size,
+			changedNS: x.ChangedNS,
+		})
 	}
-	if total > 1<<30 {
+	entryCount := len(candidates)
+	if entryCount >= quarantineCompactTriggerEntries || need > maxRetainedInspectionBytes-usedBytes || usedBytes+need > quarantineCompactTriggerBytes {
+		sort.Slice(candidates, func(i, j int) bool {
+			if candidates[i].changedNS != candidates[j].changedNS {
+				return candidates[i].changedNS < candidates[j].changedNS
+			}
+			return candidates[i].name < candidates[j].name
+		})
+		purgedAny := false
+		for _, cand := range candidates {
+			if entryCount <= quarantineCompactTargetEntries && entryCount < maxRetainedInspectionEntries &&
+				need <= maxRetainedInspectionBytes-usedBytes && usedBytes+need <= quarantineCompactTargetBytes {
+				break
+			}
+			if ctx.Err() != nil {
+				break
+			}
+			if cand.name == id {
+				continue
+			}
+			if m.purgeCommittedWinQuarantineEntry(ctx, cand.name) {
+				entryCount--
+				usedBytes -= cand.size
+				purgedAny = true
+			}
+		}
+		if purgedAny {
+			if err := flushWinDir(m.quarantine.file); err != nil || !m.quarantineValid() {
+				return fs.ErrPermission
+			}
+		}
+	}
+	if entryCount >= maxRetainedInspectionEntries || need > maxRetainedInspectionBytes-usedBytes || usedBytes+need > maxRetainedInspectionBytes {
 		return fs.ErrPermission
 	}
 	return nil
@@ -630,7 +683,7 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 		if !m.quarantineValid() || flushWinDir(m.quarantine.file) != nil {
 			return reject(p.CodePermissionDenied)
 		}
-		if e = m.reserveWinQuarantine(r.ID, md); e != nil {
+		if e = m.reserveWinQuarantine(ctx, r.ID, md); e != nil {
 			return reject(rejectionCode(e))
 		}
 		if e = m.retainWin(r.ID, source, parent.parent, md); e != nil {
@@ -687,7 +740,7 @@ func (m *Mutator) namespaceWin(ctx context.Context, r p.MutationRequest, parent 
 		if e != nil || n != 1 || oldMD != *r.DestinationExpected || oldMD.Identity == md.Identity {
 			return reject(p.CodeVersionConflict)
 		}
-		if e = m.reserveWinQuarantine(r.ID, oldMD); e != nil {
+		if e = m.reserveWinQuarantine(ctx, r.ID, oldMD); e != nil {
 			return reject(rejectionCode(e))
 		}
 		// NTFS does not provide a compare-and-swap atomic exchange. Retain
@@ -813,7 +866,7 @@ func (m *Mutator) atomicReplaceWin(ctx context.Context, r p.MutationRequest, sou
 	if oldMD.Mode&0222 == 0 {
 		return reject(p.CodePermissionDenied)
 	}
-	if err = m.reserveWinQuarantine(r.ID, oldMD); err != nil {
+	if err = m.reserveWinQuarantine(ctx, r.ID, oldMD); err != nil {
 		return reject(rejectionCode(err))
 	}
 	// Flush both objects before the first namespace side effect. The old

@@ -195,6 +195,8 @@ func (remote *RemoteChatSession) ResolveAccount(ctx context.Context, provider, m
 		return "", fmt.Errorf("remote_chat_unavailable")
 	}
 	query := url.Values{}
+	query.Set("includeInventory", "false")
+	query.Set("limit", "50")
 	if value := strings.TrimSpace(provider); value != "" {
 		query.Set("provider", value)
 	}
@@ -216,7 +218,7 @@ func (remote *RemoteChatSession) ResolveAccount(ctx context.Context, provider, m
 		return "", err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
 	if err != nil {
 		return "", err
 	}

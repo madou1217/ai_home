@@ -5,6 +5,8 @@ package pty
 import (
 	"context"
 	"errors"
+	"os"
+	"sync"
 
 	gopty "github.com/aymanbagabas/go-pty"
 )
@@ -16,6 +18,10 @@ type conPtyStarter struct{}
 type conPtySession struct {
 	terminal gopty.Pty
 	command  *gopty.Cmd
+
+	consoleMu sync.Mutex
+	closed    bool
+	closeErr  error
 }
 
 func (session *conPtySession) ProcessID() int {
@@ -60,11 +66,24 @@ func (session *conPtySession) Close() error {
 	if session == nil || session.terminal == nil {
 		return nil
 	}
-	return session.terminal.Close()
+	session.consoleMu.Lock()
+	defer session.consoleMu.Unlock()
+	if !session.closed {
+		// Both an explicit stop and the read loop can finish this session.
+		// Windows accepts a single ClosePseudoConsole for this handle.
+		session.closed = true
+		session.closeErr = session.terminal.Close()
+	}
+	return session.closeErr
 }
 func (session *conPtySession) Resize(size Size) error {
 	if session == nil || session.terminal == nil || size.Rows == 0 || size.Cols == 0 {
 		return ErrUnsupportedPlatform
+	}
+	session.consoleMu.Lock()
+	defer session.consoleMu.Unlock()
+	if session.closed {
+		return os.ErrClosed
 	}
 	return session.terminal.Resize(int(size.Cols), int(size.Rows))
 }

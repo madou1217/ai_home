@@ -35,8 +35,7 @@ type remoteToolsLaunchContext struct {
 	// SessionToken identifies the shim connection for audit only; the socket is
 	// 0600 and each connection carries its own launch context.
 	SessionToken string `json:"sessionToken,omitempty"`
-	// Tools overrides tools/list for channel-specific capability sets. The
-	// connector launch uses this to omit run_command until jobs are supported.
+	// Tools contains the capabilities advertised by the connected workspace.
 	Tools []any `json:"tools,omitempty"`
 }
 
@@ -119,7 +118,10 @@ func handleRemoteToolsMessage(message map[string]any, launch remoteToolsLaunchCo
 	case "ping":
 		return remoteToolsReply(id, map[string]any{})
 	case "tools/list":
-		if len(launch.Tools) > 0 {
+		if launch.ToolsURL != "" && launch.Tools == nil {
+			launch.Tools = []any{}
+		}
+		if launch.Tools != nil {
 			return remoteToolsReply(id, map[string]any{"tools": launch.Tools})
 		}
 		return remoteToolsReply(id, map[string]any{"tools": RemoteToolDefinitions()})

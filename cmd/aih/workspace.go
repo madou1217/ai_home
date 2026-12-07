@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	connectorclient "github.com/madou1217/ai_home/internal/adapters/workspaceconnector"
 	connectorapi "github.com/madou1217/ai_home/internal/adapters/workspaceconnectorapi"
 	"github.com/madou1217/ai_home/internal/remoteconnector"
+	"github.com/madou1217/ai_home/internal/runtime/workspacelink"
 	"github.com/madou1217/ai_home/internal/runtime/wslhost"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 )
@@ -34,6 +36,8 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	}
 	action := strings.ToLower(strings.TrimSpace(arguments[1]))
 	switch action {
+	case "ssh-link":
+		return true, runWorkspaceSSHLink(ctx, arguments[2:], runtime)
 	case "pty":
 		return true, runWorkspacePTY(ctx, arguments[2:], runtime)
 	case "watch":
@@ -62,6 +66,9 @@ func runWorkspaceCommand(ctx context.Context, arguments []string, runtime comman
 	if options.help {
 		writeWorkspaceUsage(runtime.stdout)
 		return true, nil
+	}
+	if options.sshLink && action != "connect" {
+		return true, errors.New("--ssh-link applies to workspace connect")
 	}
 	client, profile, profileID, err := newWorkspaceClient(ctx, runtime, options.server)
 	if err != nil {
@@ -95,6 +102,7 @@ type workspaceOptions struct {
 	jsonOutput  bool
 	noReconnect bool
 	noCommand   bool
+	sshLink     bool
 
 	native                bool
 	isolatedPTY           bool
@@ -119,6 +127,8 @@ func parseWorkspaceOptions(args []string) (workspaceOptions, []string, error) {
 			options.noReconnect = true
 		case token == "--no-command":
 			options.noCommand = true
+		case token == "--ssh-link":
+			options.sshLink = true
 		case token == "--native":
 			options.native = true
 		case token == "--isolated-pty":
@@ -294,6 +304,33 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		}
 		_, _ = fmt.Fprintf(runtime.stderr, "[aih] WSL2 backend distribution=%s workspace=%s filesystem=%s supervisor=%s\n", options.wslDistribution, options.wslWorkspaceRootLinux, info.WorkspaceFilesystem, options.wslSupervisorRoot)
 	}
+	var link *workspacelink.Authority
+	var linkHTTP *http.Client
+	if options.sshLink {
+		if goruntime.GOOS != "linux" {
+			return errors.New("--ssh-link requires a Linux Workspace Connector with a private Unix socket; run workspace ssh-link on the Hub host")
+		}
+		address, err := workspacelink.LoopbackAddress(endpoint)
+		if err != nil {
+			return err
+		}
+		cfg := workspaceLinkConfig(profile)
+		link, err = workspacelink.Listen(connectCtx, address, cfg.ManagementKey, workspaceID, connectorID, workspaceLinkVerify(cfg))
+		if err != nil {
+			return err
+		}
+		defer link.Close()
+		_, _ = fmt.Fprintln(runtime.stderr, "[aih] workspace SSH link socket:", link.Socket())
+		if err = link.WaitReady(connectCtx); err != nil {
+			return err
+		}
+		linkHTTP = link.Client()
+		defer linkHTTP.CloseIdleConnections()
+		client, err = connectorapi.New(linkHTTP, cfg)
+		if err != nil {
+			return err
+		}
+	}
 	enrollmentToken := ""
 	resumeEnrollment := false
 	if options.native && workspaceID == "" {
@@ -322,7 +359,7 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 			label, time.UnixMilli(enrollment.ExpiresAt).Format(time.RFC3339))
 	}
 	config := connectorclient.Config{
-		Endpoint: endpoint, Root: absoluteRoot, Label: label,
+		Endpoint: endpoint, Root: absoluteRoot, Label: label, HTTPClient: linkHTTP,
 		Token: token, WorkspaceID: workspaceID, ConnectorID: connectorID,
 		EnrollmentToken: enrollmentToken, ResumeEnrollment: resumeEnrollment,
 		StateDir:       filepath.Join(home, "run", "workspace-jobs"),
@@ -338,12 +375,16 @@ func runWorkspaceConnect(ctx context.Context, client *connectorapi.Client, profi
 		WSLStateDirLinux: options.wslStateDirLinux, WSLSupervisorRoot: options.wslSupervisorRoot,
 
 		OnSession: func(session connectorclient.Session) error {
-			return sessions.Save(workspaceSession{
+			err := sessions.Save(workspaceSession{
 				ServerProfileID: profileID, Endpoint: endpoint, Root: absoluteRoot,
 				Label: session.Label, WorkspaceID: session.WorkspaceID,
 				ConnectorID: session.ConnectorID, Token: session.SessionToken,
 				UpdatedAt: time.Now().UnixMilli(), Native: options.native, StateDir: options.stateDir, WSLDistribution: options.wslDistribution,
 			})
+			if err == nil && link != nil {
+				link.SetIdentity(session.WorkspaceID, session.ConnectorID)
+			}
+			return err
 		},
 	}
 	err = connectorclient.Supervise(connectCtx, config, connectorclient.SuperviseOptions{
@@ -528,7 +569,8 @@ func writeWorkspaceJSON(runtime commandRuntime, payload any) error {
 
 func writeWorkspaceUsage(output io.Writer) {
 	_, _ = fmt.Fprintln(output, "用法:")
-	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
+	_, _ = fmt.Fprintln(output, "  aih workspace connect [--server <profile>] [--root <dir>] [--label <name>] [--code <code>] [--no-reconnect] [--no-command] [--ssh-link] [--isolated-pty] [--approval=destructive|never|all] [--wsl-distribution <name>]")
+	_, _ = fmt.Fprintln(output, "  Linux Connector: aih workspace connect --ssh-link --server PROFILE --root DIR\n  Hub: aih workspace ssh-link --connection ID --server PROFILE --socket PRIVATE_CONTROL_SOCKET")
 	_, _ = fmt.Fprintln(output, "  aih workspace ls [--server <profile>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace enroll [--server <profile>] [--label <name>] [--json]")
 	_, _ = fmt.Fprintln(output, "  aih workspace revoke <workspaceId> [--server <profile>]")

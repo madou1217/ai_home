@@ -165,6 +165,11 @@ export function useSshHosts() {
   };
 }
 
+// Older servers can return C: or C:/ as a drive root.
+function normalizeDriveRoot(path: string): string {
+  return /^[a-z]:[\\/]?$/i.test(path) ? path.slice(0, 2).toUpperCase() + '\\' : path;
+}
+
 /**
  * 远程目录浏览器（sshHostsAPI.browseSshDirectory）：打开 / 逐级加载 / 选定目录。
  * 行为与桌面一致：接口返回 ok=false 只提示；请求异常则提示并关闭浏览器。
@@ -183,10 +188,11 @@ export function useSshDirectoryBrowser() {
     try {
       const res = await sshHostsAPI.browseSshDirectory({ connectionId: targetConnectionId, subDir });
       if (res.ok) {
-        setCurrentPath(res.currentDir);
-        setParentPath(res.parentDir);
+        const current = normalizeDriveRoot(res.currentDir);
+        setCurrentPath(current);
+        setParentPath(normalizeDriveRoot(res.parentDir));
         setDirs(res.directories || []);
-        setSelectedPath(res.currentDir);
+        setSelectedPath(current);
       } else {
         message.error(res.message || '加载远程目录失败');
       }

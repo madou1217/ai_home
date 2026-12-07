@@ -93,7 +93,7 @@ Mac mini M4：workspaceconnector adapter 全包 Test、Race PASS；目标 E2E Ra
 
 新 Server 进程使用同一 SQLite `appstate` 数据库、创建新的 Hub 和 HTTP handler。Connector 使用原 recovery secret 重新 enrollment；测试确认 Workspace ID / Connector ID 不变，`MutationOutcome` 返回原 committed receipt，同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
 
-Mac mini M4：目标 E2E Race ×5 PASS；workspaceconnector adapter 全包 Test/Race PASS；workspaceconnector runtime Test、`go vet` PASS；Windows AMD64 / Linux ARM64 test binary cross-build PASS。该测试在本 PR 的 GitHub 原生 Windows/Linux CI 仍待验证。
+Mac mini M4：目标 E2E Race ×5 PASS；workspaceconnector adapter 全包 Test/Race PASS；workspaceconnector runtime Test、`go vet` PASS；Windows AMD64 / Linux ARM64 test binary cross-build PASS。PR #45（`ec887f4`）已于 12-05 合并；原生 Windows/Linux package tests 与 Linux race、build/vet 均 PASS。
 
 **边界：** 这是独立进程、真实 HTTP/WebSocket/Hub、SQLite Store 的 loopback crash/restart 集成测试；不是 AWS↔Mac WAN 故障注入，也不代表生产 AWS Server/FUSE 部署重启、整机掉电、SQLite commit 中途 SIGKILL 或 24/48 小时 soak。R04 / R17 仍为“部分完成”。
 
@@ -103,7 +103,7 @@ PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows
 
 修复仅允许经过当前用户私有 ACL 与目录身份验证、且内容为空的预创建 retained 目录参与首次绑定；已有 `operations.sqlite3` / WAL / SHM、非空 retained 目录或不安全目录仍必须走离线检查与显式 adoption，不能自动接管。
 
-新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。Windows 原生 CI 需要在修复后的 PR head 重新执行。
+新增回归覆盖：Windows read-authority 先创建空 retained 目录后首次绑定成功；非空 retained 目录与已有未绑定 Journal 继续拒绝。Mac mini M4 RemoteFS 全包、绑定回归 Race ×10、Connector 全包/Race、Vet、Windows AMD64 与 Linux ARM64 测试包交叉编译均 PASS。PR #42 最终 head 的原生 Windows RemoteFS/Connector 与 Linux build/test/vet 均 PASS。
 
 ## 边界
 
@@ -115,3 +115,10 @@ PR #40 的第一轮原生 Windows CI 发现首次写入初始化失败：Windows
 ## CI matrix added for native recovery tests
 
 The Go workflow now executes the RemoteFS and workspaceconnector package suites on native Linux and Windows runners. Linux also runs the race suite; both platforms run vet. The native Windows job runs the RemoteFS and workspaceconnector package suites, including the Windows-specific private-directory fixture for this Connector/Hub E2E. PR #38 merged after its Windows NTFS native tests passed. PR #40 first passed Linux but exposed a Windows first-binding order conflict. PR #42 contains the verified-empty-private-retained fix and negative adoption tests; its final native Linux and Windows jobs both passed, including the Connector/Hub lost-response E2E.
+
+
+## 2026-12-05 Mac ↔ AWS 真实 Connector/FUSE Server 重启补充验收
+
+本节补充 Journal 与 loopback 故障测试之外的真实跨设备数据面证据：Mac mini M4 APFS 权威目录经 Native Workspace Connector 暴露给 AWS Ubuntu ARM64 Linux FUSE；在同一打开的文件描述符保持存活时，真实停止并重启隔离 AWS Server/Hub 进程。Connector 自动重连，Workspace/Connector 身份保持，Session 更新；原 FUSE mount 进程未重启，同一 FD 在 Server 重启后继续追加、fsync、seek/read，Mac 端 SHA-256 一致。另验证文件/目录 fsync、双向 Watch 与文件操作矩阵。
+
+完整设备版本、构建哈希、命令边界、Watch sequence、文件哈希及未覆盖场景见 [2026-12-05 Mac ↔ AWS Native Workspace E2E 验收](./2026-12-05-mac-aws-native-workspace-e2e.md)。本测试使用 SSH 转发和隔离 Server，不是公网 P2P、生产部署重启或掉电恢复；R04 / R17 仍为“部分完成”。

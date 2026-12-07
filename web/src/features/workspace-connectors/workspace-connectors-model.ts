@@ -131,7 +131,10 @@ export interface WorkspaceAgentTerminalResponse {
   reused?: boolean;
   durable?: boolean;
   workspaceId: string;
+  connectorId: string;
   agent: string;
+  account: string;
+  model: string;
   label: string;
   rootLabel?: string;
   toolExpiresAt?: number;

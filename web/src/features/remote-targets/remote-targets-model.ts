@@ -3,6 +3,7 @@ export type RemoteTargetOverallStatus = RemoteTargetStageStatus;
 
 export interface RemoteWorkspaceFact {
   id: string;
+  binding?: string;
   transport?: 'ssh' | 'connector' | string;
   connectionId?: string;
   connectionLabel?: string;
@@ -57,6 +58,7 @@ export interface RemotePreflightStage {
 export interface RemotePreflightReport {
   ready: boolean;
   stages: RemotePreflightStage[];
+  liveChecks?: RemotePreflightStage[];
 }
 
 export interface RemoteTargetCandidate {
@@ -74,6 +76,7 @@ export interface RemoteExecutionTarget {
   serverId: string;
   serverProfileId?: string;
   workspaceId: string;
+  workspaceBinding?: string;
   connectionId?: string;
   workspaceRoot?: string;
   rootLabel?: string;
@@ -107,6 +110,10 @@ export interface RemoteTargetListResponse {
   serverId: string;
   inventory: RemoteTargetInventory;
   candidates: RemoteTargetCandidate[];
+  totalCandidates?: number;
+  limit?: number;
+  offset?: number;
+  truncated?: boolean;
   warnings?: string[];
 }
 
@@ -119,6 +126,7 @@ export interface RemoteTargetSelector {
   serverProfileId?: string;
   serverId?: string;
   workspaceId?: string;
+  workspaceBinding?: string;
   connectionId?: string;
   harness?: string;
   provider?: string;
@@ -127,6 +135,12 @@ export interface RemoteTargetSelector {
 }
 
 export interface RemoteTargetQuery extends RemoteTargetSelector {
+  search?: string;
+  limit?: number;
+  offset?: number;
+  readyOnly?: boolean;
+  includeCandidates?: boolean;
+  includeInventory?: boolean;
   signal?: AbortSignal;
 }
 
@@ -152,6 +166,19 @@ export function preflightStatus(report?: RemotePreflightReport): RemoteTargetOve
   return report.stages.some((stage) => stage.status === 'blocked') ? 'blocked' : 'unknown';
 }
 
+export function livePreflightReport(transport: string, report: RemotePreflightReport): RemotePreflightReport {
+  const normalize = (item: RemotePreflightStage): RemotePreflightStage =>
+    item.name === 'live_ssh' && item.status === 'ok' && item.detail?.startsWith('tcp reachable ')
+      ? { ...item, status: 'unknown', code: 'ssh_auth_unverified' } : item;
+  const stages = report.stages.map(normalize);
+  for (const name of [transport === 'connector' ? 'live_connector' : 'live_ssh', 'live_account']) {
+    if (!stages.some((stage) => stage.name === name)) {
+      stages.push({ name, status: 'unknown', code: 'live_check_unavailable', detail: '当前 Server 未提供此项实时检查' });
+    }
+  }
+  return { ...report, ready: report.ready && stages.every((stage) => stage.status === 'ok'), stages, liveChecks: report.liveChecks?.map(normalize) };
+}
+
 export function statusLabel(status: RemoteTargetOverallStatus): string {
   switch (status) {
     case 'ok': return '就绪';
@@ -170,7 +197,10 @@ export function stageLabel(name: string): string {
     account: 'Account',
     model: 'Model',
     tools: '远程工具',
-    launch: '启动能力'
+    launch: '启动能力',
+    live_connector: 'Connector 活性',
+    live_ssh: 'SSH 连通性',
+    live_account: '账号健康'
   };
   return labels[name] || name;
 }

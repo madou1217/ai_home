@@ -21,9 +21,16 @@ type writeDescriptor struct {
 	file           *os.File
 	path           string
 	parentIdentity string
+	scope          string
 	expected       p.MountMetadata
 	failed         bool
 	appendMode     bool
+}
+
+// OpenWritableWithScope opens a writable descriptor bound to an explicit
+// authenticated caller scope (for example, a mount lease ID).
+func (m *Mutator) OpenWritableWithScope(ctx context.Context, r p.MountWriteOpenRequest, scope string) (p.MountOpenResult, error) {
+	return m.OpenWritable(WithWriteScope(ctx, scope), r)
 }
 
 func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (p.MountOpenResult, error) {
@@ -80,7 +87,11 @@ func (m *Mutator) OpenWritable(ctx context.Context, r p.MountWriteOpenRequest) (
 	if err != nil {
 		return out, err
 	}
-	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, expected: r.Expected, appendMode: r.Append}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	w := &writeDescriptor{file: f, path: r.Path, parentIdentity: r.ParentIdentity, scope: scope, expected: r.Expected, appendMode: r.Append}
 	if _, err = m.checkWriter(w); err != nil {
 		f.Close()
 		return out, err
@@ -151,6 +162,11 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 	if err := validateMutation(r); err != nil {
 		return p.MutationResult{}, err
 	}
+	// Capture the exact preimage before the journal admits the operation.
+	// Only an append applied by this call (not an outcome replay) may
+	// advance cooperating descriptors after durable completion.
+	previous := w.expected
+	appliedAppend := false
 	out, err := m.runMutation(ctx, r, in, evidence(r), func() p.MutationResult {
 		reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 		ambiguous := func() p.MutationResult {
@@ -232,12 +248,64 @@ func (m *Mutator) WriteHandle(ctx context.Context, in p.MountWriteHandleRequest)
 		}
 		md := mountAttributes(info)
 		out.Metadata = &md
+		appliedAppend = in.Operation == p.MutationAppend
+		if appliedAppend {
+			out.AppendPrevious = &previous
+		}
 		return out
 	})
 	if err != nil {
 		return p.MutationResult{}, err
 	}
+	if appliedAppend && out.State == string(journal.Committed) {
+		m.advanceAppendPeers(w, previous)
+	}
 	return out, nil
+}
+
+// advanceAppendPeers runs with m.mu held, after the original append's
+// verified bytes and terminal journal outcome are durable. It advances only
+// live append descriptors for the identical path, parent and preimage. A
+// noncooperating edit, replaced inode, stale peer or non-append writer must
+// never be rebased onto the current version. Session recovery still requires
+// the original strict version witness; this is not cross-session recovery.
+func (m *Mutator) advanceAppendPeers(w *writeDescriptor, previous p.MountMetadata) {
+	if w.scope == "" {
+		return
+	}
+	for _, peer := range m.writers {
+		if peer == w || peer.failed || !peer.appendMode || peer.scope != w.scope || peer.path != w.path || peer.parentIdentity != w.parentIdentity || peer.expected != previous {
+			continue
+		}
+		peer.expected = w.expected
+		if _, err := m.checkWriter(peer); err != nil {
+			peer.failed = true
+		}
+	}
+}
+
+// advanceMetadataPeers runs with m.mu held after a committed same-scope
+// metadata-only mutation (chmod / times) so a path-based chmod on an open
+// lockfile (e.g. git's fchmodat(".git/config.lock", mode) before write) does
+// not spuriously invalidate the same lease's open write descriptor. External
+// edits, cross-lease callers, and any identity/size change are never rebased.
+func (m *Mutator) advanceMetadataPeers(ctx context.Context, path, parentIdentity string, previous, next p.MountMetadata) {
+	if next.Identity == "" || next.Identity != previous.Identity || next.Size != previous.Size || next == previous {
+		return
+	}
+	scope := WriteScope(ctx)
+	if scope == "" {
+		scope = "local"
+	}
+	for _, peer := range m.writers {
+		if peer == nil || peer.failed || peer.scope != scope || peer.path != path || peer.parentIdentity != parentIdentity || peer.expected != previous {
+			continue
+		}
+		peer.expected = next
+		if _, err := m.checkWriter(peer); err != nil {
+			peer.failed = true
+		}
+	}
 }
 func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.RemoteFSReadResult, error) {
 	m.mu.Lock()
@@ -252,6 +320,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 	w := m.writers[r.Handle]
 	info, err := m.checkWriter(w)
 	if err != nil {
+		if w != nil && p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, err
 	}
 	b := make([]byte, r.Length)
@@ -260,6 +331,9 @@ func (m *Mutator) ReadWriteHandle(ctx context.Context, r p.MountReadRequest) (p.
 		return out, err
 	}
 	if _, err = m.checkWriter(w); err != nil {
+		if p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return out, err
 	}
 	return p.RemoteFSReadResult{Data: b[:n], EOF: n < r.Length || r.Offset >= info.Size() || int64(n) >= info.Size()-r.Offset, Metadata: metadata(info)}, nil
@@ -270,8 +344,12 @@ func (m *Mutator) StatWriteHandle(ctx context.Context, r p.MountHandleRequest) (
 	if err := ctx.Err(); err != nil {
 		return p.MountMetadata{}, err
 	}
-	info, err := m.checkWriter(m.writers[r.Handle])
+	w := m.writers[r.Handle]
+	info, err := m.checkWriter(w)
 	if err != nil {
+		if w != nil && p.ErrorCode(err) == p.CodeVersionConflict {
+			w.failed = true
+		}
 		return p.MountMetadata{}, err
 	}
 	return mountAttributes(info), nil

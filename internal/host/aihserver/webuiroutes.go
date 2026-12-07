@@ -32,6 +32,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/accountmcps"
 	"github.com/madou1217/ai_home/internal/runtime/agysession"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime"
+	"github.com/madou1217/ai_home/internal/runtime/collaboration"
 	"github.com/madou1217/ai_home/internal/runtime/imageexecution"
 	"github.com/madou1217/ai_home/internal/runtime/pluginhost"
 	"github.com/madou1217/ai_home/internal/runtime/pricingcatalog"
@@ -71,6 +72,7 @@ import (
 	"github.com/madou1217/ai_home/internal/transport/http/webuiarchivedsessionsapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuichatpasteapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclaudepreflightapi"
+	"github.com/madou1217/ai_home/internal/transport/http/webuicollaborationapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplaneapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuicontrolplanebootstrapapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuifsaccessapi"
@@ -152,7 +154,7 @@ type webuiRouteDependencies struct {
 	HostHomeDir                string
 	Store                      *sqliteaccount.Store
 	TokenEvents                *tokenEventBus
-	NativeWorkPreparer         chatruntime.NativeLaunchPreparer
+	NativeWorkPreparer         webuiNativePreparer
 	AccountRuntime             any
 	// AuthJobs 是 OAuth 作业服务：重新认证与新增账号都直接复用它的作业状态机。
 	AuthJobs *accountauth.Service
@@ -228,8 +230,11 @@ type webuiRouteDependencies struct {
 
 func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error) {
 	authorizer := dependencies.Authorizer
-	proxyRuntime := sshproxy.NewLeaseManager(dependencies.SSHProxies, dependencies.AIHomeDir, dependencies.EgressManager)
-	dependencies.ProxyRuntime = proxyRuntime
+	proxyRuntime := dependencies.ProxyRuntime
+	if proxyRuntime == nil {
+		proxyRuntime = sshproxy.NewLeaseManager(dependencies.SSHProxies, dependencies.AIHomeDir, dependencies.EgressManager)
+		dependencies.ProxyRuntime = proxyRuntime
+	}
 	proxyAPI := &proxyleaseapi.Handler{Authorizer: authorizer, Runtime: proxyRuntime}
 
 	toolSettingsSource, err := webuitoolsettingsapi.OpenSettingsSource(dependencies.AIHomeDir)
@@ -329,11 +334,13 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		ServerID: func(ctx context.Context) (string, error) {
 			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
 		},
-		Connections:    sshSource,
-		Workspaces:     sshSource,
-		Catalog:        dependencies.Catalog,
-		AccountModels:  dependencies.Store,
-		AccountDetails: dependencies.Store,
+		Connections:       sshSource,
+		Workspaces:        sshSource,
+		Catalog:           dependencies.Catalog,
+		AccountModels:     dependencies.Store,
+		AccountDetails:    dependencies.Store,
+		AccountBlocks:     dependencies.Store,
+		RoutingExclusions: dependencies.Store,
 		ConnectorWorkspaces: func(ctx context.Context) ([]remoteexecution.WorkspaceFact, error) {
 			workspaces, listErr := workspaceStore.List(ctx)
 			if listErr != nil {
@@ -356,6 +363,20 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 			}
 			return facts, nil
 		},
+		ConnectorLiveStatus: func(_ context.Context, workspaceID string) (webuiremotetargetsapi.ConnectorSessionProbe, bool) {
+			status, ok := workspaceHub.Status(workspaceID)
+			if !ok {
+				return webuiremotetargetsapi.ConnectorSessionProbe{}, false
+			}
+			return webuiremotetargetsapi.ConnectorSessionProbe{
+				Online:      status.Online,
+				SessionID:   status.SessionID,
+				ConnectedAt: status.ConnectedAt,
+				LastSeenAt:  status.LastSeenAt,
+				Platform:    status.Platform,
+				RunCommand:  status.Capabilities.RunCommand,
+			}, true
+		},
 	}
 	remoteTargets, err := webuiremotetargetsapi.NewHandler(webuiremotetargetsapi.Dependencies{
 		Authorizer: authorizer,
@@ -363,6 +384,13 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建远程执行目标接口失败: %w", err)
+	}
+	collaborationHandler, err := webuicollaborationapi.NewHandler(webuicollaborationapi.Dependencies{
+		Authorizer: authorizer,
+		RoomDirs:   collaboration.DefaultRoomDirs(dependencies.AIHomeDir),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建协作拓扑接口失败: %w", err)
 	}
 
 	agyDatabase, err := appstate.DatabasePath(dependencies.AIHomeDir)
@@ -410,24 +438,32 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	connectorAgentTerminal, err := webuisshapi.NewConnectorAgentTerminalHandler(webuisshapi.ConnectorAgentTerminalDependencies{
 		Authorizer: authorizer,
 		Workspaces: workspaceStore,
-		Online:     workspaceHub.Online,
 		LiveCapabilities: func(workspaceID string) (remoteconnector.Capabilities, bool) {
 			status, online := workspaceHub.Status(workspaceID)
 			return status.Capabilities, online
 		},
-		Sessions:       remoteSessionStore,
-		IssueToolToken: workspaceStore.IssueToolToken,
-		AIHomeDir:      dependencies.AIHomeDir,
-		Launcher:       connectorLauncher,
-		Preparer:       dependencies.NativeWorkPreparer,
+		Sessions:      remoteSessionStore,
+		Grants:        workspaceStore,
+		AccountModels: dependencies.Store.ListAccountModels,
+		ServerID: func(ctx context.Context) (string, error) {
+			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
+		},
+		StopTerminal: dependencies.TerminalHandler.CloseManagedSession,
+		AIHomeDir:    dependencies.AIHomeDir,
+		SelfBaseURL:  dependencies.SelfBaseURL,
+		Launcher:     connectorLauncher,
+		Preparer:     dependencies.NativeWorkPreparer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("创建工作区 Connector Agent 入口失败: %w", err)
 	}
+	if dependencies.TerminalHandler != nil {
+		dependencies.TerminalHandler.SetConnectorTerminalLifecycle(connectorAgentTerminal)
+	}
 	remoteSessionUsage := dependencies.Store.QueryRemoteSessionUsage
 	remoteSessionUsageBatch := dependencies.Store.QueryRemoteSessionUsageBatch
 	remoteSessions, err := webuiremotesessionsapi.NewHandler(webuiremotesessionsapi.Dependencies{
-		Authorizer: authorizer, Store: remoteSessionStore,
+		Authorizer: authorizer, Store: remoteSessionStore, StopConnectorSession: connectorAgentTerminal.StopConnectorSession,
 		TerminalStatus: func(termID string) string {
 			if dependencies.TerminalHandler == nil {
 				return ""
@@ -1073,6 +1109,10 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "GET " + webuiremotetargetsapi.Path, Handler: remoteTargets},
 		{Pattern: "GET " + webuiremotetargetsapi.ResolvePath, Handler: remoteTargets},
 		{Pattern: "GET " + webuiremotetargetsapi.DoctorPath, Handler: remoteTargets},
+		{Pattern: "GET " + webuicollaborationapi.RoomsPath, Handler: collaborationHandler},
+		{Pattern: "GET " + webuicollaborationapi.TopologyPath, Handler: collaborationHandler},
+		{Pattern: "GET " + webuicollaborationapi.MessagesPath, Handler: collaborationHandler},
+		{Pattern: "POST " + webuicollaborationapi.AckPath, Handler: collaborationHandler},
 		{Pattern: "GET " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "POST " + webuiagysessionapi.Path, Handler: agySessions, SkipPublicAlias: true},
 		{Pattern: "GET " + webuiagysessionapi.DetailPath, Handler: agySessions, SkipPublicAlias: true},
@@ -1104,6 +1144,7 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "POST " + webuiremotesessionsapi.StopPath, Handler: remoteSessions},
 		{Pattern: "POST " + webuiworkspaceconnectorapi.ToolPath, Handler: workspaceConnectors, SkipPublicAlias: true},
 		{Pattern: "POST " + remoteconnector.AgentTerminalPath, Handler: connectorAgentTerminal},
+		{Pattern: "POST " + remoteconnector.AgentTerminalPath + "/bridge", Handler: connectorAgentTerminal},
 		{Pattern: "GET " + proxyleaseapi.CandidatesPath, Handler: proxyAPI},
 		{Pattern: "POST " + proxyleaseapi.LeasesPath, Handler: proxyAPI},
 		{Pattern: "DELETE " + proxyleaseapi.LeasesPath + "/{id}", Handler: proxyAPI},

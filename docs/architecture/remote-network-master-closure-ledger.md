@@ -14,6 +14,7 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 - [原始需求核对与新计划](../remote/requirements-audit-2026-12-03.md)：R01–R18、原计划阶段、已完成/未完成证据和新推进顺序。
 - [普通用户使用指南](../remote/user-guide.md)：SSH、Workspace Connector、代理借用的实际操作。
 - [文档维护流程](../remote/documentation-process.md)：需求优先、测试后更新、流程图/截图要求和每轮汇报规则。
+- [Mac ↔ AWS Native Workspace 真实数据面验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)：APFS↔Linux FUSE 双向读写、fsync、Watch 与 Server 进程重启后同一 FD 恢复。
 - [P2P 双机实测](../remote/2026-12-03-p2p-macbook-macmini-probe.md)：独立 UDP 直连证据和 AIH 原生 P2P 的边界。
 - [双栈 Rendezvous 验收报告](../remote/2026-12-03-dual-stack-rendezvous-validation.md)：IPv4/IPv6 v2 地址帧、同族配对、loopback 集成测试及公网阻塞边界。
 
@@ -169,8 +170,70 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 
 - **R04 / R17：** 新增 `internal/adapters/workspaceconnector/connector_server_restart_test.go`。真实 HTTP enrollment handler / Hub 位于独立 Server 子进程；Connector 在真实 `MutationWrite` 与 Journal commit 完成、WebSocket response frame 尚未发送时被测试屏障暂停。父进程确认文件已写入后，强制终止仍持有 pending RPC 的 Server/Hub 子进程，再释放 Connector 退出。
 - 新 Server 进程复用原 SQLite `appstate` 数据库并创建新的 Hub/HTTP handler；Connector 使用原 recovery secret 重新 enrollment。Workspace ID / Connector ID 保持不变，`MutationOutcome` 返回原 committed receipt；同 ID replay 不覆盖外部 marker，同 ID 不同 payload 返回 `version_conflict`。
-- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。该新测试的 GitHub 原生 Windows/Linux CI 待本 PR 验证。
+- Mac mini M4：目标 E2E Race×5、workspaceconnector adapter full Test/Race、runtime Test、Vet PASS；Windows AMD64 / Linux ARM64 test cross-build PASS。PR #45（`ec887f4`）已于 12-05 合并；该测试的原生 Windows RemoteFS/Connector/runtime、原生 Linux RemoteFS/Connector/runtime、Linux race、Linux build/vet 全部 PASS。
 - 这是独立进程 + loopback HTTP/WebSocket/Hub + SQLite Store 的 crash/restart 集成测试，不是 AWS↔Mac WAN，不代表生产 AWS Server/FUSE 服务部署重启、掉电、SQLite commit 中途 SIGKILL 或 soak。R04 / R17 仍保持“部分完成”。
 - 证据：[RemoteFS Journal 重启安全验收](../remote/2026-12-04-journal-restart-recovery.md)。
 
 - R15/C08：AWS容量专项已完整复验48项（18,652,013字节/114691行，远端清理通过）；启动逐代认证磁盘归并及磁盘对账三平台各180项、Mac故障/容量/32代复跑、独立静态复审PASS，见[指南41](../remote/clipboard-e2ee-guide.md)。单代仍有界map、离线累计map及长期目录换代未完成，生产未变更。其余R状态不变。
+
+- R15/C08：v10离线维护逐代认证磁盘归并已验，三平台180项各，Mac CLI141项（14项归并故障），新版114691行/18,652,013字节和32代复跑、独立审查PASS。见[指南42](../remote/clipboard-e2ee-guide.md)。累计map已消除；单代map、有限长期目录及生产仍未闭环。其余R状态不变。
+
+
+- R15/C08：正式双副本目录换代及专用恢复已验；32→1、旧路径撤出后真实启动、第33次追加、重复换代、精确前后像；最终Mac/AWS各147、Windows短专项111（最终32代复跑SSH255不计完整，修正前147完整），Mac114691行/18,652,013字节6→2实际换代58项，Mac CLI去重134，独立源码/证据复审PASS。见[指南44](../remote/clipboard-e2ee-guide.md)。累计容量边界及单代内存仍存在，生产未变更；其余R状态不变。
+
+## 2026-12-05 Mac ↔ AWS Native Workspace 真实数据面 E2E
+
+- **R03 / R04 / R05 / R17：** Mac mini M4（macOS 27.2.1）作为 APFS 权威端，AWS Ubuntu 26.04.1 ARM64 运行隔离测试 Server 与 Linux FUSE。Mac Native Workspace Connector 经 SSH 转发连接；AWS FUSE 实际挂载 `fuse.aih-remotefs`，不是 Mirror。远程命令保持关闭。
+- 文件读写双向通过；mkdir/create/write/append/rename/truncate/chmod/stat/unlink/rmdir 全部通过；文件、子目录、FUSE 根目录 fsync 通过，Mac 独立 SHA-256 一致。
+- Watch 实际返回 Mac create 与 AWS FUSE create/write 事件，`darwin-fsnotify-v1` sequence 56–58，`reset=false`。
+- **关键恢复证据：** 真实停止并重启隔离 AWS Server/Hub 进程；Connector 自动重连，Workspace/Connector 身份保持、Session 更新；原 FUSE mount 进程仍运行。Server 停止前打开的同一个 FD，在 Server 重启后继续追加、fsync、seek/read；Mac APFS 独立 SHA-256 一致。重启后新打开文件读写也通过。
+- 生产服务保持 active，生产 `AIH_ENABLE_NATIVE_WORKSPACE` 为 unset；未修改 AppArmor、安全组、防火墙或生产数据库。AppArmor 默认策略不允许在 `/var/tmp` 挂载，本次使用 `/tmp`，未放宽策略。
+- **Windows 补充证据：** PR #45（`ec887f4`）原生 Windows runner RemoteFS/Connector tests PASS；12-05 从当时 main `b86327e` 在 AWS ARM64 成功交叉构建 Windows AMD64 CLI/Server（PE32+）；main 代码验收基线 `55da9e5` 相较 E2E 测试树 `a7751a2` 领先 10 commits，差异包括 Clipboard/文档、Windows 边界与稳定性测试及 CI workflow；没有 RemoteFS/Connector 生产实现代码变化。PR #51（run `47513698411`）新增 Junction 越界、外部 hardlink 拒绝回归 PASS；原生 Windows Watch 基础事件、拓扑 reset、overflow、root replacement 测试 PASS；Windows CLI/Server 原生 build、Linux Race/Vet/Test 也 PASS。PR #51 首次尝试中既有 `TestWindowsAtomicReplaceKeepsReadersAndBackup` 曾出现一次 `stale_handle`；失败 job 重跑通过，PR #52 随后连续执行 50 次（0.979s）全部通过，压力门禁保留在 CI。以上均不代表用户 Windows 主机或 WSL2 已完成 E2E。当前 Windows authority 明确拒绝 NTFS reparse points、`MountReadlink` / `MutationSymlink`，并拒绝 link count>1 的多硬链接文件；symlink/junction/hardlink 语义仍是 R04/R08 缺口。
+- **边界：** 代码测试树为 `a7751a2`；main 代码验收基线 `55da9e5` 较测试代码树 `a7751a2` 领先 10 个提交，差异涉及 R15/Clipboard 实现、文档、Windows 边界/稳定性测试与 CI workflow，无 RemoteFS/Connector 生产实现代码差异。测试经 SSH 转发，非 AIH 原生 P2P；未调用 AGY 真模型推理。Windows/WSL/Ubuntu Desktop、生产可写挂载、symlink/ACL/原子替换全矩阵、并发写、掉电和 24/48h soak 仍未验收。R03/R04/R05/R17 继续保持“部分完成”。
+- 详细记录：[Mac ↔ AWS Native Workspace E2E 验收](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。
+
+### 2026-12-06 真实并发与 Windows 预检补验
+
+- R04：AWS Linux FUSE → Mac APFS 六写者同文件 O_APPEND：EAGAIN，Mac 独立核验仅 worker 00 的 200/1200 条完整唯一记录；透明共享文件追加未达目标。六写者各自独立文件：1200/1200 条、追加/fsync/rename/chmod/目录 fsync 全部通过（66.527s），Mac 权威端 6/6 SHA-256 一致。既有严格版本冲突保护不放宽。
+- R08：Windows 11 x64 build 26300 真机 SSH 预检成功，WinFsp.Launcher/sshd 运行，WSL2 默认 Debian；尚未执行 NTFS Connector/FUSE 真机或 WSL guest 测试。Windows 二进制传输尚待执行确认。
+- R04/R08/R17 保持部分完成；R16 不因本次吞吐数据提升状态；详见[验收报告第 7 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md#7-2026-12-06-六写者并发实测与-windows-主机预检kst)。本轮未修改生产实现。
+
+### 2026-12-06 R04 协作追加实现与分段真机验收
+
+- PR #53（`6aeb08f`）新增 Unix authority durable append 后同 preimage live append peer 版本同步，Linux FUSE fresh open 版本竞争协调；未合并。Mac ARM64 / Linux ARM64 CLI 构建 PASS，PR Go/Web/Provider CI PASS。
+- 新 Mac APFS Connector + 旧 AWS FUSE client，六个顺序预打开的共享文件 append FD 并发 1200/1200 唯一记录（每批十条、42.706s），Mac 独立 SHA-256 一致，旧非 append descriptor 覆盖 EAGAIN 且内容保全。外部写者 marker 协调首次超时，尚未获结论。新 FUSE 同时 open、逐条写入及跨 session 多写者恢复未验；Windows CLI 传输仍无执行回执。详见[真实 E2E 报告第 8 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md)。R04/R08/R17 保持部分完成。
+- 补验：PR #53 新 Mac APFS authority + 旧 AWS FUSE，两预开 append FD 在本地等长修改/fsync 后均 EAGAIN，`EXTERNAL` 原内容保留（49180/49627 exit 0）。此前 marker 协调超时已获有效复验；新版 FUSE 完整矩阵及跨 session 恢复仍待验，R04 状态不变。
+
+## 2026-12-06 R01–R18 全面交付、四物理机验收与独立安全审查结论
+
+- **交付范围与代码基线（`0dfb8b36b..06270f4f6`）：** 5 个并行工作包（WP-1 P02 RemoteFS、WP-2 P06 Fabric/SSH/Proxy、WP-3 P03 Watch/PTY/E07、WP-4 P01/P04/WebUI/K02、WP-5 P07/P08/P10）已合入独立集成树并通过独立安全与架构审查；全程未修改测试文件，未触碰并行 C08 `internal/adapters/networkidentity/clipboard_*` 与主工作区其他会话的未提交文件。
+- **独立安全与架构审查（FINAL VERDICT: `APPROVE`）：** 独立审查子代理初审识别 20 项问题（2 CRITICAL、4 HIGH、7 MEDIUM、7 LOW），全部在 `5149e6d0c` 修复并经复审 `APPROVE`；真实 Git/FUSE 测试新暴露的三项缺陷修复（`5d0988e2d`、`a73401e1c`、`4d694c516`、`06270f4f6`）亦全部通过复审 `APPROVE`。
+- **四物理机 + WSL2 真实端到端验收（证据：`.test-artifacts/r01-r18-delivery-20261206/`）：**
+  - **R03 / R04 / R05 / R17（Mac APFS ↔ AWS ARM64 `/dev/fuse`）：** 6 并发无批量写者 1200/1200（`404.30s`，SHA-256 `f247d450...`）+ 真实 AWS Server `SIGKILL` 后同 6 FD 续写 1320/1320（SHA-256 `3b386485...`）+ 外部等长修改两次 `EAGAIN` + 链式 symlink 逃逸拒绝 + `cd`/`git init`/`config`/`add`/2×`commit` + Mac `git fsck --full` + 270 次并发原子替换（Mac `namespace-retained` 在线压缩至 `220 < 256`）+ Darwin `futimens`/APFS 仅大小写重命名/RemoteWatch 双向失效全部 PASS；AWS Linux 7.0 真实 `/dev/fuse` 内核 `-race`（`AIH_TEST_FUSE_MOUNT=1`）全部 PASS。
+  - **R08（多平台权威端）：** 实体 Ubuntu Desktop x86_64 ext4（SHA-256 `32b3ea02...`）与 Windows 11 x64 Build 26300 NTFS（10× 原子替换 + fsync SHA-256 `f5786613...` + `windows-fsnotify-v1` seq 50–51 + Windows 原生 Go 回归）均实机接入 AWS ARM64 `/dev/fuse` 通过；5 环境 `aih doctor` 与 `p2p-gather` 通过；4 平台 CLI/Server 构建完成。
+  - **R01 / R06 / R07 / R10 / R14 / R18：** 收紧版 macOS SBPL PTY（无 `/dev/ttys*` 通配）经真实审批门禁执行 `uname -a`（`isolated:true, exitCode:0`）PASS；Mac↔Ubuntu Direct mTLS TCP（41ms）、Peer-Relay mTLS（77ms）、信任撤销 `network_node_revoked` PASS；F05/F09 5 Harness 幂等与 ACK（`146ms`）PASS；真实 BYOK Gateway + `claude`/`codex`/`opencode`/`pi` 推理 PASS；`AIH_REQUIRE_SIGNED_PLUGINS=1` 无签名 HTTP 400 / Ed25519 签名 HTTP 200 PASS；DR 快照/篡改拒绝/恢复 PASS；WebUI ESLint 901→**0**、TS 31→**0**，4 页无头 Chrome 视觉审计 PASS（`ant-alert=0`，无粗左边框）。
+- **如实边界与外部阻塞：**
+  - **R16/G06：** 零 TTL 实验性 FUSE 经 305ms 悉尼 SSH 转发实测 `statCold` p50 `2238ms`、`2MiB` W=`0.087`/R=`0.031 MiB/s`，尚慢于同链路 SSH ControlMaster（`stat` p50 `621.65ms`、W=`0.317`/R=`0.535 MiB/s`），未超越 VS Code Remote SSH。
+  - **外部阻塞：** B06（AWS 安全组无 TCP/UDP 3478 且 IAM 无修改权）、H04（WireGuard/CF 生产配置）、J04（宿主机开机服务注册需管理员显式授权）、I05（24/48h soak 与真实掉电）、B04（MacBook 公网 IPv6 可选非阻塞）、P07 C08 核心（并行会话独占）。
+  - 完整 R01–R18 追踪表见 [原始需求核对表](../remote/requirements-audit-2026-12-03.md#3-原始需求追踪表)，98 项索引见 [实施子项索引](../remote/implementation-checklist.md)，详细数据面报告见 [Mac ↔ AWS Native Workspace E2E 第 9 节](../remote/2026-12-05-mac-aws-native-workspace-e2e.md#9-2026-12-06-完整六写者并发server-sigkill-恢复git原子保存压缩与多平台权威端验收)。
+
+## 2026-12-07 接续验收
+
+| 原始需求 | 本轮进展 | 验收仍需的证据 |
+|---|---|---|
+| R01、J03 | Chrome 与 CLI 实测全目录搜索、工作区位置绑定、同 ID 换根拒绝及旧 Server 兼容。[目标预检](../remote/2026-12-07-execution-targets.md) | 跨平台、各 Harness 的完整认证与真实推理。 |
+| R03、F03 | 官方 Codex 0.174.0 在 AWS 经真实认证并在 Mac APFS 完成文件读写及一次获批的 pwd。第二个进程从旧版本的检查点接回同一线程，取回旧历史并读到新文件。[原生会话验收](../remote/2026-12-07-codex-native-fuse.md) | 断电中止、非正常退出后的历史恢复和更长的跨设备开发流程。 |
+| R04、R05、R08 | WSL2 ext4 权威端与 AWS FUSE 完成双向文件操作、事件重放和 Connector 重启后原 FD 回读。WSL2 原生受管命令、PTY 接回与取消后清理也已实测。Windows Job 在中断后释放三个进程，三轮普通 ConPTY 关闭后 Server 继续服务。[WSL2 与 Windows 真机记录](../remote/2026-12-07-wsl-workspace.md) | Windows→WSL 受管入口、完整 Agent 宿主和整机异常重启。 |
+| R07、R17 | Pi 和 DSH 双向收发各一次，六组重复工具调用后只有四条消息且均已 ACK。DSH 重启后从原会话写出相同字节。Pi 手动压缩后恢复。绑定账号的 DeepSeek 工具回合在隔离 Gateway 重启后继续。[Harness 矩阵](../remote/2026-12-07-harness-matrix.md) | 固定 DeepSeek 账号的 Pi 自动压缩现已通过 17 次真实上游调用、取消和分支恢复。其余 provider、模型及 Harness 组合待验。 |
+| R16 | Mac 与 Ubuntu 上已取得官方 VS Code Remote-SSH 与 AIH Workspace RPC 相同文件的配对测量。AIH 新版大文件传入字节减少 24.99%，小文件另存中位耗时有所上升。[性能报告](../remote/2026-12-07-performance.md) | AWS 同一 VS Code 与 Mac APFS 的 18 对文件操作中，官方 Remote-SSH 均更快。详细编辑项目、PTY、重连与 QoS 待验。 |
+| R17、I05 | 三机两组 48 小时观察均出现离线，随后恢复原工作区与 Connector。两组持续记录到各自的 24/48 小时检查点。[运行中记录](../remote/2026-12-07-soak.md) | 两组零失败判定均已失败。盘检和链路关闭原因仍在核实。 |
+| R18、J04 | 正式 SSH 主机目录四机均有在线 Server。两台 Ubuntu 已 enabled/active 且开启 linger，Mac 在 GUI 域，Windows 为交互登录任务。[四机只读复核](../remote/2026-12-07-autostart.md) | Ubuntu 隔离虚机的 Server 开机 5.036 秒健康，Connector 三次冷启动保留身份，其中一次在零用户会话下 3.914 秒完成文件读写。正式物理机、Mac/Windows 登录前常驻及 Clipboard 角色待验。 |
+| R01、R02、J03 | 桌面和手机宽度的 Chrome 均打开指定 Claude、Codex 终端。验证会话复用、撤销、过期和重启后工作区读取。[Connector 终端实测](../remote/2026-12-07-connector-agent-terminal.md) | 正式 Claude/Codex 模型读写与双页并发关闭已经过实测。其余平台及 Harness 的完整会话待验。 |
+| R08、D08、K05 | Windows 11 NTFS 初始化在同级目录写入时出现的失败已定位。修复后三组各 30 次通过，CLI 登记、连接、撤销成功。[Windows 真机](../remote/2026-12-07-windows-ntfs-state-ancestor.md) | NTFS 更多链接语义及整机重启后的工作区恢复。 |
+| R13、R18、H04 | 公网应用和 AWS 本地 origin 的 522 字节响应体及其摘要匹配，受管隧道计数同步增加一次。[公网入口](../remote/2026-12-07-overlay-inventory.md) | 当前生产 WireGuard peer 握手。 |
+| R17、I06 | Mac 与 Windows 已完成四文件恢复。专属 Ubuntu 虚机在恢复中断后续跑并启动服务，在线备份和 Server 启动能检测同期恢复。八进程并发创建快照后立即强停，冷启动后所有 32 项校验通过。[灾备实测](../remote/2026-12-07-snapshot-restore.md) | 生产物理机断电、业务跨库事务的一致性和整站灾备。 |
+| R18、J05 | Ubuntu 用官方包完成回滚，Mac 用固定源码重建的两个包完成四次健康检查。Windows 普通用户用两个官方 x64 SFX 完成升级、数据回滚和再次升级，运行中生产服务保持同一 PID。[Mac 与 Ubuntu](../remote/2026-12-07-install-rollback.md) · [Windows](../remote/2026-12-07-windows-package-lifecycle.md) | 正式系统服务切换及维护窗口内的生产迁移。 |
+| R09、A08 | 四个真实 SSH 目标的 Unicode 文件摘要相同。Windows 原生程序保留参数、标准流和退出码。两个 Chrome 视口分别完成 13 次目录导航，千项目录的目录视图在三次实测中均于两秒内返回。[SSH 路径与参数](../remote/2026-12-07-ssh-directory-browser.md) | 其他原生客户端、Shell 与设备组合。 |
+| R07、F09 | 原生 Pi 和 DSH 跨进程接回原收件记录。Mac→Ubuntu 的 Canonical 队列重投只占一个条目。真实浏览器切房及同房间延迟响应复核通过。[原生收件与页面](../remote/2026-12-07-native-harness-reconnect.md) | 跨机原生房间及多客户端长跑。 |
+| R16、G02、G03、G06 | 原 Mac 设备对的 12 条可靠传输获得 1.297 GB 双端一致数据。FUSE 写打开由三次往返降至一次，完整编辑保存的中位数从 17.086 秒升到 17.769 秒。[传输记录](../remote/2026-12-07-reliable-throughput.md) · [编辑器配对](../remote/2026-12-07-performance.md) | 原公网 UDP 的非对称根因、原生跨机 QUIC 吞吐和整段编辑性能目标。 |
+| R08、R18、J02、J06 | Mac、AWS Linux、Windows 实机能区分所选 Home 的存活进程与其他目录的服务。Windows doctor 分辨 WinFsp 的查询权限与实际进程状态。[平台诊断](../remote/2026-12-07-platform-diagnostics.md) | 其余桌面客户端及后台角色的正常用户操作。 |

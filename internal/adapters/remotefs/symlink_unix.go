@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"syscall"
 
 	"github.com/madou1217/ai_home/internal/adapters/remotefs/journal"
@@ -80,7 +81,7 @@ func (m *Mutator) createSymlink(ctx context.Context, r p.MutationRequest, parent
 	out.Metadata = &md
 	return out
 }
-func (m *Mutator) symlinkNamespace(r p.MutationRequest, parent *os.Root, name string, expected os.FileInfo, parentCurrent func() bool) p.MutationResult {
+func (m *Mutator) symlinkNamespace(ctx context.Context, r p.MutationRequest, parent *os.Root, name string, expected os.FileInfo, parentCurrent func() bool) p.MutationResult {
 	reject := func(code string) p.MutationResult { return result(r, journal.Rejected, code) }
 	unknown := func() p.MutationResult { return result(r, journal.Ambiguous, p.CodeMutationUnresolved) }
 	if (r.Operation != p.MutationUnlink && r.Operation != p.MutationRename) || r.DestinationExpected != nil {
@@ -103,7 +104,7 @@ func (m *Mutator) symlinkNamespace(r p.MutationRequest, parent *os.Root, name st
 		return reject(p.CodePermissionDenied)
 	}
 	if r.Operation == p.MutationUnlink {
-		q, e := m.reserveQuarantine(r.ID, info)
+		q, e := m.reserveQuarantine(ctx, r.ID, info)
 		if e != nil {
 			return reject(rejectionCode(e))
 		}
@@ -152,6 +153,22 @@ func (m *Mutator) symlinkNamespace(r p.MutationRequest, parent *os.Root, name st
 		return reject(p.CodeVersionConflict)
 	}
 	dn := path.Base(r.Destination)
+	caseOnlyRename := false
+	if existingDest, err := dest.Lstat(dn); err == nil {
+		srcInfo, sErr := src.Stat()
+		if sErr == nil && r.ParentIdentity == r.DestinationParentIdentity && os.SameFile(srcInfo, di) &&
+			name != dn && strings.EqualFold(name, dn) && os.SameFile(info, existingDest) {
+			hasSrc, hasDst, scanErr := dirExactEntryPresence(parent, name, dn)
+			if scanErr == nil && hasSrc && !hasDst {
+				caseOnlyRename = true
+			}
+		}
+		if !caseOnlyRename {
+			return reject(p.CodeVersionConflict)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return reject(rejectionCode(err))
+	}
 	err = renameExclusive(int(src.Fd()), name, int(dst.Fd()), dn)
 	if errors.Is(err, fs.ErrExist) {
 		return reject(p.CodeVersionConflict)
@@ -163,8 +180,15 @@ func (m *Mutator) symlinkNamespace(r p.MutationRequest, parent *os.Root, name st
 		return unknown()
 	}
 	moved, _, h, err := snapshotLink(dest, dn)
-	_, missing := parent.Lstat(name)
-	if err != nil || !os.SameFile(moved, info) || metadata(moved) != metadata(info) || h != digest || !errors.Is(missing, fs.ErrNotExist) || !parentCurrent() || !destCurrent() {
+	oldGone := false
+	if caseOnlyRename {
+		hasSrc, hasDst, scanErr := dirExactEntryPresence(parent, name, dn)
+		oldGone = scanErr == nil && !hasSrc && hasDst
+	} else {
+		_, missing := parent.Lstat(name)
+		oldGone = errors.Is(missing, fs.ErrNotExist)
+	}
+	if err != nil || !os.SameFile(moved, info) || metadata(moved) != metadata(info) || h != digest || !oldGone || !parentCurrent() || !destCurrent() {
 		return unknown()
 	}
 	md := mountMetadata(moved)

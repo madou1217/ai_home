@@ -196,16 +196,58 @@ func startAgentEgress(parent context.Context, dir string, hosts []string) (*agen
 	return p, nil
 }
 
+func validateStrictBootstrapArgs(harness string, args []string) error {
+	if len(args) > 256 {
+		return errors.New("strict bootstrap argument count exceeds limit")
+	}
+	for _, arg := range args {
+		if strings.ContainsRune(arg, 0) {
+			return errors.New("strict bootstrap argument contains NUL byte")
+		}
+	}
+	if strings.TrimSpace(harness) != "" {
+		normalized, ok := AuthorizedStrictHarness(harness)
+		if !ok {
+			return fmt.Errorf("unauthorized strict bootstrap harness: %q", harness)
+		}
+		if normalized == "agy" && (len(args) == 0 || strings.TrimSpace(args[0]) == "") {
+			return errors.New("AGY strict bootstrap requires a subcommand")
+		}
+		if len(args) > 0 && strings.TrimSpace(args[0]) == "" {
+			return errors.New("strict bootstrap requires a non-empty command argument")
+		}
+		return nil
+	}
+	// Legacy invocation without AIH_STRICT_HARNESS: accept authorized harness
+	// subcommands and flag-driven provider entrypoints uniformly across AGY,
+	// Claude, Codex, Pi, DSH, and OpenCode.
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+		return errors.New("strict bootstrap requires an authorized harness command")
+	}
+	first := args[0]
+	if strings.HasPrefix(first, "-") {
+		return nil
+	}
+	switch first {
+	case "acp", "app-server", "serve", "run", "chat", "exec", "mcp", "rpc", "session", "agent":
+		return nil
+	default:
+		return fmt.Errorf("unauthorized strict bootstrap command: %q", first)
+	}
+}
+
 // RunStrictAgentBootstrap starts the private loopback-to-Unix relay and
 // replaces itself with the only allowed provider executable. The parent
 // bwrap PID namespace owns both processes. No host TCP address is bound.
+// Landlock execute restriction and SNI-checked HTTPS egress proxying are
+// enforced uniformly across AGY, Claude, Codex, Pi, DSH, and OpenCode.
 func RunStrictAgentBootstrap(interpreter string, args []string) error {
-	if len(args) == 0 || args[0] != "acp" {
-		return errors.New("strict bootstrap only supports ACP")
+	if err := validateStrictBootstrapArgs(os.Getenv(strictHarnessEnv), args); err != nil {
+		return err
 	}
 	runtime.LockOSThread()
 	// Landlock is thread-scoped and inherited across exec/fork. Apply on
-	// this locked thread before spawning the relay or executing AGY.
+	// this locked thread before spawning the relay or executing the harness.
 	if err := restrictAgentExec(interpreter); err != nil {
 		runtime.UnlockOSThread()
 		return err

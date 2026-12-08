@@ -39,15 +39,15 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，12-06 Mac↔Ubuntu 实测 Direct mTLS TCP（41ms）与 Peer-Relay mTLS（77ms）；12-07 专用 Ubuntu 来宾双向实测本地 IPv4 路由撤除后 `adaptive-failover` 改派至 IPv6 TCP 收齐 17/17 块，路由恢复后不中断原作业，显式双路新作业 2.201s 即重用 QUIC，`health-preferred` 在 60 秒路径健康 TTL（实测 60.221s / 60.253s）先后过期后按 `confirmed-order` 自动回到 QUIC（7/7 块、双端字节一致，见[路径恢复实测](./2026-12-07-reliable-throughput.md#原-quic-路由恢复后的路径选择r10--r13)）；公网完整 direct→relay→direct 仍待 B06 |
 | B12 | R11 | TCP 打洞 | 待验 | 尚未实测；UDP/QUIC 首选，TCP 可行性与需求评估后开发 |
 | B13 | R13 | Tailscale native direct 对照 | 局部 | 12-04 Mac mini M4↔AWS Ubuntu ARM64：AIH Fabric Tailscale adapter 经 tailnet-only Serve 的 IPv4/IPv6 endpoint probe 均 PASS；独立 ping 观察到 IPv4 direct，但未证明每条 AIH stream 的底层路由；未覆盖 MacBook，不计为 AIH 原生 UDP P2P |
-| B14 | R10/R11 | P2P 可观测路径 | 局部 | 12-06 补齐路径字节统计与 Relay 遥测（`378328f7b`、`efc641c76`）；公网双端数据面长跑证据待 B06 |
+| B14 | R10/R11 | P2P 可观测路径 | 局部 | 12-06 补齐路径字节统计与 Relay 遥测（`378328f7b`、`efc641c76`）；**12-09 补验**：三物理主机（Windows 11 → Ubuntu Desktop 协调器 → Mac）`peer-relay` 64 KiB `proxy-borrow` 实测协调器 `GET /sessions` `relayBytes: 0 → 79,265`（`+79,265 B`），WebUI `FabricTopologyPanel` 实测渲染诚实 `Mode:`/`Transport:`/`Evidence:` 标签；公网双端数据面长跑待 `B06`。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
 
 ## C — Network Fabric
 
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
-| C01 | R10 | 统一 transport/service/path/policy | 局部 | NodeID+ServiceID、path registry 与版本、策略准入；业务全量迁移 |
-| C02 | R10 | Identity/pair/trust epoch/mTLS | 局部 | 三平台身份持久、多个活跃连接撤销；所有 transport 和 key 生命周期 |
-| C03 | R10/R13 | TCP/LAN/SSH/QUIC adapters | 局部 | 真实局部数据面；LAN 跨物理机及公网 QUIC 路径证明 |
+| C01 | R10 | 统一 transport/service/path/policy | 闭环（限定范围） | 12-09 补齐 CLI `path-add* --service` 与只读 `peers`/`paths`、管理面 `proxy-borrow-authorize`/路径注册与 7 项安全守卫（`401`/`XFF`/`Forwarded`/`Host`/Query/未知字段/非 JSON），四物理机实测服务作用域隔离、Fake-IP 拒止、缺 `--allow-relay` fail-closed、`path-remove` 立即阻断探测与诚实路径证据；隔离 Server 口径，生产全量业务切换归属 R18。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
+| C02 | R10 | Identity/pair/trust epoch/mTLS | 闭环（限定范围） | 12-09 四物理机（Mac/AWS/Ubuntu/Windows 11 Build 26300）实测持久 Ed25519 身份、Windows 11 原生受保护 NTFS DACL + `AIH-DPAPI-1` 磁盘加密 + Win32 `LockFileEx` 与 Unix `flock` 排他锁；配对确认/CAS Epoch/错误引脚/未信任节点全部 fail-closed；实时多活跃通道撤销（`readyChannels=3` → `1.8 ms` 撤销 → Ubuntu 双活跃流 `13.2 ms`/`0.0 ms` EOF 清零、Client B 通道存活回显、Mac Server 重启持久化 `revoked`/`epoch=4`、Windows 11 本地撤销返 `network_node_revoked`）；分布式撤销与证书自动轮换另属 R18。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
+| C03 | R10/R13 | TCP/LAN/SSH/QUIC adapters | 局部 | 12-09 补齐跨物理机真实局域网直连验收：Windows 11 (`192.168.3.76/以太网`) → Ubuntu Desktop (`192.168.3.8/wlp3s0`，零 SSH 转发) 实测 `lan-interface`（77ms）、`tcp-endpoint`（24ms）、`quic-endpoint`（35ms）及 TCP/QUIC `proxy-borrow` 各 64 KiB SHA-256 精确一致，并验证 AWS→Mac `tcp-endpoint` 与三物理主机 `peer-relay`；跨公网原生 QUIC 仍待 `B06`。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
 | C04 | R13 | Overlay/网络插件 | 局部 | Tailscale adapter 已验证 Mac mini→AWS 的 IPv4/IPv6 tailnet-only TCP Serve。12-07 专用 Ubuntu 来宾两个独立内核 WireGuard peer 的 AIH 双栈双向认证探测通过，四次隧道文件传输逐字节相符。AWS 的具名 Cloudflare 应用回源已验。Tailscale 反向与跨物理机的原生 WireGuard UDP 路径待验。[Overlay 实测](./2026-12-07-overlay-inventory.md) |
 | C05 | R13 | Relay/常驻接收 | 局部 | 隔离三进程、Mac/AWS relay、授权拒绝及有界接收；真实生产常驻和公网多节点 |
 | C06 | R10/R13 | TLS/WSS/受管 SSH | 局部 | Mac/AWS 和 Mac/Windows 实际 WSS 读64KiB及重连；生产部署未验 |
@@ -56,7 +56,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | C09 | R15/R16 | Bulk/文本/分片传输 | 局部 | TCP/QUIC/relay、多lane、receipt、SHA、路径版本/缓存隔离；长期容量和公网性能 |
 | C10 | R18 | Resident 前台 CLI | 局部 | Mac49/Linux49/Windows44 核心真实运行检查，基线9b5b33c；非宿主服务 |
 | C11 | R14 | Proxy borrowing 出口借用 | 局部 | Mac→Windows、Mac→AWS→Windows 实测；12-06 补齐 `--fabric`/`--fabric-path`/`--allow-relay`、`--peer` 重连、peer 绑定 `ProxyBorrowBackend` 与严格 WebUI API 校验（`d26b23a84`、`5149e6d0c`）；公网 P2P 借用待 B06 |
-| C12 | R10 | 所有业务迁移统一 Fabric | 局部 | 12-06 实装 `ServiceListener`/`ServiceDialer`/`FabricHTTPTransport`/`ServiceProxyBorrow` 并接入 `aih-server` 实时监听与 Proxy/Remote Targets 客户端（`0c9f7e494`、`5149e6d0c`）；RemoteFS/Exec/PTY/Clipboard 全量生产切换与长跑待续 |
+| C12 | R10 | 所有业务迁移统一 Fabric | 闭环（限定范围） | 12-06 实装 `ServiceListener`/`ServiceDialer`/`FabricHTTPTransport`/`ServiceProxyBorrow` 并接入 `aih-server`；**12-09 补齐 QUIC `ServiceListener` 复用、优雅写半关闭 `CloseWrite()` 修复 QUIC 64 KiB 尾帧截断、CLI `--service` 与 Relay 业务接收**，在四物理机完成零远端管理密钥 `aih proxy serve --fabric` 经物理局域网 TCP、物理局域网 QUIC 与三物理主机 `peer-relay`（各 65,536 B SHA-256 一致）全链路闭环；RemoteFS/Exec/PTY/Clipboard 生产全量切换与长跑归属 R17/R18。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
 
 ## D — Remote Workspace / RemoteFS
 
@@ -120,7 +120,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 
 | ID | 原始需求 | 项目 | 状态 | 证据/剩余门禁 |
 |---|---|---|---|---|
-| H01 | R10/R18 | 主机/节点 pin、拒绝不可信路径 | 局部 | SSH/Fabric mTLS、scope/epoch/revoke负例；完整跨transport撤销 |
+| H01 | R10/R18 | 主机/节点 pin、拒绝不可信路径 | 局部 | SSH/Fabric mTLS、scope/epoch/revoke 负例；**12-09 补验**四物理机错误 NodeID 引脚（`network_identity_mismatch`）、未信任第三方（AWS）、线缆级服务作用域越权、Fake-IP `198.18.0.5`、SSRF `CONNECT 127.0.0.1` `403` 及多活跃流撤销持久化；生产级跨全 transport 分布式撤销仍属 R18。[R10 闭环验收](./2026-12-09-network-fabric-r10.md) |
 | H02 | R10 | 凭据不跨备用地址/明文/重定向 | 闭环 | 指定 C01/C02/D01 隔离门禁 PASS；不等于所有业务安全 |
 | H03 | R18 | 签名插件、篡改及恢复隔离 | 局部 | 12-06 实装 `AIH_REQUIRE_SIGNED_PLUGINS=1` 强制签名策略与防吊销密钥静默恢复（`acdd3f096`、`5149e6d0c`）；隔离 Server 实测无签名包在 `/install` 与 `/install-upload` 均拒绝 HTTP 400（`plugin_signature_required`），Ed25519 信任密钥签名包接受 HTTP 200（`status:signed`）；生产全量旧插件重签迁移待续 |
 | H04 | R13/R18 | WireGuard 实际握手/Cloudflare origin | 局部 | 12-07 AWS 公网与回环 origin 的 522 字节回执一致，隧道请求计数增加一次。Ubuntu 来宾两个隔离 peer 原生 UDP 握手成功，AIH 双向 IPv4/IPv6 探测与收发计数均已核对。登记设备的生产 WireGuard 对端仍待验证。[握手与 origin 实测](./2026-12-07-overlay-inventory.md) |
@@ -145,7 +145,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | J01 | R08 | 四平台编译 | 闭环 | 12-06 按 `06270f4f6` 完成 Darwin arm64、Linux arm64、Linux amd64、Windows amd64 四平台 `aih` + `aih-server` 编译并记录 SHA-256；AWS Linux 7.0 与 Windows 11 原生回归全过 |
 | J02 | R08 | 真机平台矩阵 | 闭环（限定范围） | 12-08 同基线（`2dade32ba`）四平台五产物在全部 5 套真实环境完成 `aih doctor --json` 与角色矩阵实机复验（18/18 PASS）：Mac mini M4（`10/2/0`，精确分辨空 Home `warn` 与实时 `pid=73622`，APFS + `sandbox-exec`）、AWS ARM64（`8/4/0`，`/dev/fuse` + `bwrap`）、Ubuntu Desktop x86_64（`9/3/0`，权威端 + `/dev/fuse` 客户端双角色）、Windows 11 Build 26300（`8/4/0`，`WinFsp.Launcher running` + `wsl.exe ready` + NTFS 权威端）、WSL2 Debian 13 x86_64（`9/3/0`，权威端 + `/dev/fuse` 客户端双角色）；macOS 与 Windows 执行 `workspace native --mount-only` 明确 fail-closed 退出 1；五端零残留。[R08 五环境闭环验收](./2026-12-08-cross-platform-5env-r08.md) · [平台诊断](./2026-12-07-platform-diagnostics.md) |
-| J03 | R01/R10 | WebUI 路径状态/主机/配置/监测 | 局部 | 12-06 升级全部远程/Fabric/Proxy/协作页面并对齐严格 API 契约（`a1942a70c`、`5149e6d0c`）；12-07 完成执行目标页与 Connector 终端双页并发关闭实测（[目标选择与预检](./2026-12-07-execution-targets.md) · [Connector 终端实测](./2026-12-07-connector-agent-terminal.md)）；**12-08 复核**：本地工作区面板 Agent 选择器扩展为 Codex / Claude / CodeBuddy / CodeBuddy CN，无头 Chrome 真实渲染 `/ui/ssh-hosts`「本地工作区」审计通过（`alertCount=0`、无粗左边框、纯语义化功能图标，见[R02 闭环验收](./2026-12-08-workspace-connector-r02.md)）；其余页面全交互长跑待续 |
+| J03 | R01/R10 | WebUI 路径状态/主机/配置/监测 | 局部 | 12-06 升级全部远程/Fabric/Proxy/协作页面并对齐严格 API 契约（`a1942a70c`、`5149e6d0c`）；12-07 完成执行目标页与 Connector 终端双页并发关闭实测；12-08 完成 `/ui/ssh-hosts` 与 `/ui/projects/office` `[协作拓扑]` 无头 Chrome 视觉审计；**12-09 补验**无头 Chrome 访问 `/ui/toolkit?panel=network-access`（`FabricTopologyPanel` + `FabricSessionDashboard`）真实渲染本机 NodeID、已信任/已撤销节点、`tcp-endpoint`/`quic-endpoint`/`peer-relay` 路径证据与 42 ms 探测采样（`alertCount=0`/`thickLeftBarCount=0`/`jsExcs=0`/`fabricNetworkFailures=0`，见[R10 闭环验收](./2026-12-09-network-fabric-r10.md)）；其余页面全交互长跑待续 |
 | J04 | R18 | launchd/systemd/Windows SCM 常驻及开机 | 局部 | 12-06 补齐 Windows SCM、Linux linger 与多角色 autostart 渲染器/代码（`acdd3f096`）；生产宿主机实际开机服务注册需管理员显式授权，未越权执行。 **12-07 四机复核。** AWS 与 Ubuntu Desktop 的用户服务已 enabled/active 且 Linger=yes；Mac 使用 GUI LaunchAgent，Windows 使用交互登录任务，四机健康请求成功。修复空数据目录首次自举后，独立 Ubuntu 虚机强制停机、冷启动，在零登录会话下 5.036 秒返回 200，先于首次 SSH。同一虚机的 Connector 连续三次冷启动保持原工作区身份，第三次在零登录会话下 3.914 秒完成 4 KiB 读写与回读。Clipboard 中继冷启动后 3.920 秒解密停机前的消息，首次 SSH 为 4.438 秒。无头接收端经用户服务解密 183 字节。Mac GUI 中继连续两次终止后在 5.087、5.101 秒恢复，第三次用尽额度后停止。物理机断电与 Mac/Windows 登录前常驻待验。[现有开机注册与进程](./2026-12-07-autostart.md) |
 | J05 | R18 | 生产升级/迁移/回滚 | 局部 | 12-06 实装 `aih install rollback`（含 `QuickCheckSQLite` 校验，`acdd3f096`、`5149e6d0c`）与 DR 快照恢复；实体 Ubuntu 的独立安装目录完成官方 1.0.6 → 1.0.16 → 1.0.6。修复活动回滚点被默认清理后，真实 Server 留下 1 个可用事务，回滚保留升级前后数据库见证。Mac 用固定源码重建的完整发行包 1.0.16 → 1.0.17-rc.1 → 1.0.16 → 1.0.17-rc.1，四次健康检查均为 200。Windows 普通用户用官方 x64 SFX 完成 1.0.0 与 1.0.17-rc.1 的双向安装和数据复核。正式生产切换演练待续。[Mac 与 Ubuntu](./2026-12-07-install-rollback.md) · [Windows 发行包](./2026-12-07-windows-package-lifecycle.md) |
 | J06 | R18 | 文档/CLI/用户操作/诊断 | 局部 | 隔离与常规 Home 的 doctor 在实体 Mac、AWS 和 Windows 上复核，能区分同机其他服务与本目录的存活进程。Windows 查询 WinFsp 权限不足时报告无法查询，具备查询权限时报告实际运行状态 4。[五环境诊断](./2026-12-07-platform-diagnostics.md) |

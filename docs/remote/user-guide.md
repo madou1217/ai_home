@@ -221,8 +221,20 @@ aih proxy serve --peer <connection-id>
 如果双方已建立 Network Fabric 互信，可直接通过 mTLS `proxy-borrow` 服务借用目标节点出口（无需远端管理密钥或远端 shell）：
 
 ```bash
+# 1. 在客户端显式登记目标节点的 proxy-borrow 路径（支持 TCP / QUIC / Peer-Relay）
+aih network path-add p-pb-tcp <target-node-id> <ip:port> --service proxy-borrow
+aih network path-add-quic p-pb-quic <target-node-id> <ip:port> --service proxy-borrow
+aih network path-add-relay p-pb-relay <target-node-id> <coordinator-ip:port> --service proxy-borrow
+
+# 查看本机已信任对端与已登记路径（只读）
+aih network peers
+aih network paths
+
+# 2. 启动本机回环代理入口（默认禁止中继；走 peer-relay 需显式传 --allow-relay 并指定协调器 NodeID）
 aih proxy serve --fabric <node-id> [--fabric-path <path-id>] [--allow-relay]
 ```
+
+- 在目标节点启用 `AIH_NETWORK_FABRIC_ENABLED=1` 后，可通过 WebUI **开发工具 → 网络 → 接入与隧道**（`/ui/toolkit?panel=network-access`）的「Network Fabric · 节点与路径」面板查看节点公钥、信任 Epoch、路径证据与认证 Session 快照，或通过回环管理 API `pair-confirm`（`proxyBorrow: true`）/ `proxy-borrow-authorize` 授予代理借用权限，并可随时撤销节点（所有活跃 mTLS 通道会立即终止且持久化生效）。详见 [R10 Network Fabric 闭环验收](./2026-12-09-network-fabric-r10.md)。
 
 命令会持续运行；按 Ctrl+C 结束并释放租约。默认只在本机建立回环代理入口，**不会修改系统代理**。只有明确指定 `--system` 才会写入系统代理（`--fabric` 仅建立 loopback 入口，不支持 `--system`/`--tun`）；macOS 还需要指定 `--system-service`。
 

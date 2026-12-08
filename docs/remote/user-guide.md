@@ -105,6 +105,22 @@ systemd-run --user --collect --property=Delegate=yes -- \
 - 原生隔离 PTY 默认采用租约围栏控制（拒绝无租约 `input`/`read`），Linux 主机可使用 `aih workspace pty attach-init|attach-status|attach-input|attach-read|attach-resize` 维护磁盘持久化检查点，在 Server 重启或 Connector 重连后继续接回同一终端进程；结束后务必执行 `aih workspace pty cancel-owned` 确认回收。
 - Windows 主机的普通 `start_job` 由命名 Windows Job Object（`KILL_ON_JOB_CLOSE`）托管进程树生命周期；若需 `--native --isolated-pty`，须显式指定已满足预检的 `--wsl-distribution <name>`（可用 `aih workspace wsl inspect --distribution <name>` 预检），不传时会安全拒绝。详细跨平台验收见 [R06 RemoteExec / PTY 验收](./2026-12-08-remoteexec-pty-r06.md)。
 
+### 实时监听文件变化与写冲突对账（RemoteWatch）
+
+已启用 `--native` 的工作区支持跨平台原生文件变更事件流（macOS `darwin-fsnotify-v1`、Linux `linux-inotify-mutation-v1`、Windows `windows-fsnotify-v1`），在 Server 重启或 Connector 重连后保持同一 `generation` 并续传离线变更；突发超过 2,048 条事件或目录拓扑变化时会显式返回 `reset: true` 要求消费端重扫：
+
+```bash
+# 持续输出 JSON 游标流（可指定 --require-source 校验权威端原生事件源）
+aih workspace watch --server aws --workspace-id <workspace-id>
+
+# 单次拉取或从已有游标续传
+aih workspace watch --server aws --workspace-id <workspace-id> --generation <gen> --after <seq> --once
+```
+
+- 每条事件附带写源归因字段 `origin`（`aih_remotefs`、`aih_remoteexec`、`external_unmanaged`）与 `quarantined` 标记；当本机外部进程与 AIH 正在修改或已追踪的文件发生并发覆写冲突时，仅隔离冲突的单个路径，不影响同目录其余文件。
+- 可通过管理 API 查看并显式清除已对账的冲突路径：`GET /v1/management/webui/workspace-connectors/<workspaceId>/conflicts` 与 `DELETE /v1/management/webui/workspace-connectors/<workspaceId>/conflicts?path=<relPath>`。
+- **边界说明：** Linux `/dev/fuse` 挂载会随 RemoteWatch 实时失效缓存（重新读取和 Vim `:checktime` 立即见到最新字节），但 Linux 内核 FUSE 不会向挂载点上的第三方 `inotify`/`GIO` 合成远端修改通知；需要跨端实时事件流时请使用 `aih workspace watch`。详见 [R05 RemoteWatch 验收](./2026-12-08-remotewatch-r05.md) 与 [三方编辑器观察记录](./2026-12-07-workspace-editor-watch.md)。
+
 ### 撤销授权
 
 先从 `aih workspace ls --server aws` 找到工作区 ID，再执行：

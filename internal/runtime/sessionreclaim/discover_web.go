@@ -50,13 +50,15 @@ func discoverManagedTmuxSessions(ctx context.Context) []Session {
 		if statErr != nil || info.Mode()&os.ModeSocket == 0 {
 			continue
 		}
+		// Use printable ASCII "|" instead of "\t": under launchd/systemd C locale,
+		// tmux escapes TAB to "_", breaking tab-delimited parsing.
 		output, runErr := runShort(ctx, "tmux", "-L", name, "list-sessions", "-F",
-			"#{session_name}\t#{session_activity}\t#{session_created}")
+			"#{session_name}|#{session_activity}|#{session_created}")
 		if runErr != nil {
 			continue
 		}
 		for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-			fields := strings.Split(line, "\t")
+			fields := strings.Split(line, "|")
 			if len(fields) < 3 {
 				continue
 			}

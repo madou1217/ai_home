@@ -233,11 +233,13 @@ func tmuxSessionAlive(ctx context.Context, socket, name string) bool {
 }
 
 func tmuxSessionActivityMillis(ctx context.Context, socket, name string) int64 {
-	out, err := runShort(ctx, "tmux", "-L", socket, "display-message", "-p", "-t", name, "#{session_activity}\t#{session_created}")
+	// Use printable ASCII "|" instead of "\t": under launchd/systemd C locale,
+	// tmux escapes control characters like TAB into "_" in format output.
+	out, err := runShort(ctx, "tmux", "-L", socket, "display-message", "-p", "-t", name, "#{session_activity}|#{session_created}")
 	if err != nil {
 		return 0
 	}
-	fields := strings.Split(strings.TrimSpace(out), "\t")
+	fields := strings.Split(strings.TrimSpace(out), "|")
 	if len(fields) == 0 {
 		return 0
 	}

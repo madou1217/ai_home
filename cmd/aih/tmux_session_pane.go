@@ -39,15 +39,30 @@ func runTmuxPane(args []string) int {
 	if err != nil {
 		return 1
 	}
-	receipt, err := registry.OpenTmuxReceipt(socket, name, true)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "aih:", err)
-		return 1
+	execDirect := os.Getenv(tmuxExecModeEnv) == "1"
+	var receipt *os.File
+	if !execDirect {
+		receipt, err = registry.OpenTmuxReceipt(socket, name, true)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "aih:", err)
+			return 1
+		}
+		defer receipt.Close()
 	}
-	defer receipt.Close()
 
 	_ = os.Setenv("AIH_TMUX_WRAPPED", "1")
 	result := tmuxExitResult{Code: runMainArgs(args[3:])}
+	if execDirect {
+		_ = registry.Remove(context.Background(), socket, name)
+		// No outer aih-go receipt reader exists in direct exec mode: hold the
+		// pane open on unexpected errors while an interactive client is attached
+		// so the user can read the error instead of seeing a flash-close.
+		if result.Code != 0 && result.Code != 129 && result.Code != 130 && result.Code != 143 && tmuxHasAttachedClient(socket, name) {
+			fmt.Fprintf(os.Stderr, "\r\n[aih] 会话异常退出 (code=%d)，按任意键关闭...", result.Code)
+			waitForPaneDismiss(socket, name)
+		}
+		return result.Code
+	}
 	// 129 (SIGHUP) / 130 (SIGINT) / 143 (SIGTERM) are intentional teardown
 	// signals; skip tmux capture-pane while the pane is closing.
 	if result.Code != 0 && result.Code != 129 && result.Code != 130 && result.Code != 143 && result.Detail == "" {

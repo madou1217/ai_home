@@ -17,6 +17,9 @@ import (
 )
 
 func attachTmuxWithReceipt(ctx context.Context, cmd *exec.Cmd, runtime commandRuntime, socket, name string) error {
+	if canExecTmuxClient(runtime, socket) {
+		return execTmuxClient(cmd)
+	}
 	home, err := resolveAIHomeDir(runtime)
 	if err != nil {
 		return err

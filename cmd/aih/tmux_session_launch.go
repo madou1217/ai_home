@@ -71,11 +71,15 @@ func maybeRunInTmux(
 	if err != nil {
 		return true, err
 	}
-	receipt, err := registry.CreateTmuxReceipt(socket, name)
-	if err != nil {
-		return true, err
+	execDirect := canExecTmuxClient(runtime, socket)
+	var receipt *os.File
+	if !execDirect {
+		receipt, err = registry.CreateTmuxReceipt(socket, name)
+		if err != nil {
+			return true, err
+		}
+		defer receipt.Close()
 	}
-	defer receipt.Close()
 	forwardArgs := []string(nil)
 	if len(commandArgs) > 1 {
 		forwardArgs = append(forwardArgs, commandArgs[1:]...)
@@ -94,7 +98,9 @@ func maybeRunInTmux(
 		Provider: category, RuntimeScope: runtimeScope, AccountRef: accountRef, Gateway: gateway, Socket: socket,
 		Session: name, CWD: cwd, Label: category, ForwardArgs: forwardArgs, CreatedAt: time.Now(),
 	}); err != nil {
-		_ = os.Remove(receipt.Name())
+		if receipt != nil {
+			_ = os.Remove(receipt.Name())
+		}
 		return true, fmt.Errorf("登记 tmux 会话失败: %w", err)
 	}
 
@@ -111,6 +117,11 @@ func maybeRunInTmux(
 		// A long-lived tmux server may have inherited an earlier launch's env.
 		unsets = append(unsets, "-u", sshbridge.PaneEndpointEnv)
 	}
+	if execDirect {
+		assigns = append(assigns, tmuxExecModeEnv+"=1")
+	} else {
+		unsets = append(unsets, "-u", tmuxExecModeEnv)
+	}
 	// 单次启动的会话范围（--history-scope）只属于这次启动：显式传递或清掉
 	// tmux 服务端可能残留的旧值。
 	if scope, _ := runtime.lookupEnv(codexhistoryscope.EnvOverride); strings.TrimSpace(scope) != "" {
@@ -119,13 +130,22 @@ func maybeRunInTmux(
 		unsets = append(unsets, "-u", codexhistoryscope.EnvOverride)
 	}
 	inner := append(append(append([]string{"env"}, unsets...), assigns...), core...)
-	command := exec.CommandContext(ctx, tmuxPath, "-L", socket,
+	tmuxArgs := []string{"-L", socket,
 		"new-session", "-d", "-s", name, "-c", cwd, "",
 		";", "set-option", "-p", "-t", pane, "remain-on-exit", "off",
 		";", "set-option", "-t", pane, "detach-on-destroy", "on",
 		";", "set-option", "-t", pane, "destroy-unattached", "off",
-		";", "respawn-pane", "-k", "-t", pane, "exec "+shellJoin(inner),
-		";", "attach-session", "-t", "="+name)
+		";", "respawn-pane", "-k", "-t", pane, "exec " + shellJoin(inner),
+		";", "attach-session", "-t", "=" + name}
+	if execDirect {
+		command := exec.Command(tmuxPath, tmuxArgs...)
+		if execErr := execTmuxClient(command); execErr != nil {
+			_ = registry.Remove(context.Background(), socket, name)
+			return true, execErr
+		}
+		return true, nil
+	}
+	command := exec.CommandContext(ctx, tmuxPath, tmuxArgs...)
 	return true, runTmuxClient(ctx, command, runtime, registry, aiHomeDir, socket, name, receipt)
 }
 

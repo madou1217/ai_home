@@ -31,6 +31,7 @@ type lsUsageDocEntry struct {
 	TotalUnits     *float64 `json:"totalUnits"`
 	UnitType       string   `json:"unitType"`
 	ResetIn        string   `json:"resetIn"`
+	ResetAtMS      *float64 `json:"resetAtMs"`
 	Model          string   `json:"model"`
 	DisplayName    string   `json:"displayName"`
 }
@@ -51,6 +52,7 @@ type lsUsageQuotaGroup struct {
 type lsUsageQuotaBucket struct {
 	Window       string   `json:"window"`
 	RemainingPct *float64 `json:"remainingPct"`
+	ResetAtMS    *float64 `json:"resetAtMs"`
 }
 
 func parseLSUsageDocument(snapshot *accountlistread.UsageSnapshot) lsUsageDocument {

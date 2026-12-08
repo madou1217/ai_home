@@ -308,7 +308,7 @@ func lsUsageLabel(account *lsAccount, tty bool, rotation int, palette terminalPa
 		return palette.cyan("[Remaining: " + account.UsageVariants[0] + "]")
 	}
 	if account.RemainingPct != nil {
-		return palette.cyan(fmt.Sprintf("[Remaining: %.1f%%]", *account.RemainingPct))
+		return palette.cyan(fmt.Sprintf("[Remaining: %s]", formatLSPercent(*account.RemainingPct)))
 	}
 	return palette.gray("[Remaining: Unknown]")
 }

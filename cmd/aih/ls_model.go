@@ -95,7 +95,7 @@ func buildLSAccounts(
 		account.IdentityKey = lsIdentityKeyForProvider(raw, facts, account.IdentityVariants)
 		doc := parseLSUsageDocument(raw.Snapshot)
 		account.PlanType, account.PlanLabel = lsPlan(raw, facts, doc, account.APIKeyMode)
-		account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured)
+		account.UsageVariants, account.UsageLabel, account.RemainingPct, account.QuotaStatus = lsUsage(raw, doc, account.APIKeyMode, account.Configured, now)
 		account.Runtime = lsRuntimeStatusFor(raw, now)
 		account.RuntimeBlocked = account.Runtime.blocked()
 		account.Throttle = lsThrottleVariants(raw, account.Runtime, now)
@@ -281,6 +281,7 @@ func lsUsage(
 	doc lsUsageDocument,
 	apiKeyMode bool,
 	configured bool,
+	now time.Time,
 ) (variants []string, label string, remaining *float64, quotaStatus string) {
 	if account.Snapshot != nil {
 		quotaStatus = strings.ToLower(strings.TrimSpace(account.Snapshot.QuotaStatus))
@@ -297,13 +298,13 @@ func lsUsage(
 	switch {
 	case strings.EqualFold(account.Provider, "agy") && len(doc.Models) > 0:
 		// agy 上游按模型池统计额度，逐模型展示会把同一个池重复成十几条。
-		variants, label, remaining = lsAgyPoolUsage(account, doc, remaining)
+		variants, label, remaining = lsAgyPoolUsage(account, doc, remaining, now)
 		if len(variants) == 0 {
 			// 旧版/异构快照解析失败时退回逐模型视图，不把整行额度吞掉。
 			variants, label, remaining = lsModelUsage(account, doc, remaining)
 		}
 	case shape == "window":
-		variants, label, remaining = lsWindowUsage(account, doc, remaining)
+		variants, label, remaining = lsWindowUsage(account, doc, remaining, now)
 	case shape == "models":
 		variants, label, remaining = lsModelUsage(account, doc, remaining)
 	default:
@@ -340,11 +341,13 @@ func lsWindowUsage(
 	account accountlistread.Account,
 	doc lsUsageDocument,
 	fallback *float64,
+	now time.Time,
 ) ([]string, string, *float64) {
 	type window struct {
-		label   string
-		minutes int
-		pct     *float64
+		label     string
+		minutes   int
+		pct       *float64
+		resetAtMS int64
 	}
 	byBucket := make(map[string]accountlistread.UsageEntry)
 	for _, entry := range account.Usage {
@@ -361,12 +364,16 @@ func lsWindowUsage(
 		if minutes == 0 {
 			minutes = int(byBucket[entry.Bucket].WindowSeconds / 60)
 		}
+		resetAtMS := lsResetAtMS(entry.ResetAtMS)
+		if resetAtMS == 0 {
+			resetAtMS = byBucket[entry.Bucket].ResetAtMS
+		}
 		label := humanizeLSWindow(windowLabel, minutes)
 		if seen[label] {
 			continue
 		}
 		seen[label] = true
-		windows = append(windows, window{label: label, minutes: minutes, pct: entry.RemainingPct})
+		windows = append(windows, window{label: label, minutes: minutes, pct: entry.RemainingPct, resetAtMS: resetAtMS})
 	}
 	if len(windows) == 0 {
 		for _, entry := range account.Usage {
@@ -383,7 +390,12 @@ func lsWindowUsage(
 				value := float64(*entry.RemainingBPS) / 100
 				pct = &value
 			}
-			windows = append(windows, window{label: label, minutes: int(entry.WindowSeconds / 60), pct: pct})
+			windows = append(windows, window{
+				label:     label,
+				minutes:   int(entry.WindowSeconds / 60),
+				pct:       pct,
+				resetAtMS: entry.ResetAtMS,
+			})
 		}
 	}
 	sort.SliceStable(windows, func(left, right int) bool {
@@ -399,8 +411,9 @@ func lsWindowUsage(
 		if window.pct == nil {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s: %.1f%%", window.label, *window.pct))
-		variants = append(variants, fmt.Sprintf("%s: %.1f%%", window.label, *window.pct))
+		formatted := formatLSWindowQuota(window.label, *window.pct, lsWindowDuration(window.label, window.minutes), window.resetAtMS, now)
+		parts = append(parts, formatted)
+		variants = append(variants, formatted)
 		if minValue == nil || *window.pct < *minValue {
 			value := *window.pct
 			minValue = &value
@@ -454,8 +467,9 @@ func lsBucketUsage(
 		if scope.pct == nil {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s: %.1f%%", scope.label, *scope.pct))
-		variants = append(variants, fmt.Sprintf("%s: %.1f%%", scope.label, *scope.pct))
+		formatted := fmt.Sprintf("%s: %s", scope.label, formatLSPercent(*scope.pct))
+		parts = append(parts, formatted)
+		variants = append(variants, formatted)
 		if units := formatLSUsUnits(scope.remainingUnits, scope.totalUnits, scope.unitType); units != "" {
 			variants = append(variants, units)
 		}
@@ -467,7 +481,7 @@ func lsBucketUsage(
 	full := strings.Join(parts, " / ")
 	// Node 对纯 credits 账号的行内标签只显示百分比，不带“Credits:”前缀。
 	if len(parts) == 1 && strings.EqualFold(scopes[0].label, "Credits") && scopes[0].remainingUnits == nil {
-		full = fmt.Sprintf("%.1f%%", *scopes[0].pct)
+		full = formatLSPercent(*scopes[0].pct)
 	}
 	return capLSVariants(variants), full, minValue
 }
@@ -514,7 +528,7 @@ func lsModelUsage(
 	parts := make([]string, 0, len(models))
 	minValue := fallback
 	for _, model := range models {
-		part := fmt.Sprintf("%s %.1f%%", model.name, model.pct)
+		part := fmt.Sprintf("%s %s", model.name, formatLSPercent(model.pct))
 		if model.reset != "" {
 			part += " / " + model.reset
 		}
@@ -538,25 +552,30 @@ func lsAgyPoolUsage(
 	account accountlistread.Account,
 	doc lsUsageDocument,
 	fallback *float64,
+	now time.Time,
 ) ([]string, string, *float64) {
 	type pool struct {
 		key   string
 		label string
 	}
+	type agyWindow struct {
+		pct       float64
+		resetAtMS int64
+	}
 	pools := []pool{
 		{key: "gemini", label: "gemini"},
 		{key: "claude_gpt", label: "claude&codex"},
 	}
-	windows := make(map[string]map[string]float64, len(pools))
+	windows := make(map[string]map[string]agyWindow, len(pools))
 	minValue := fallback
-	merge := func(poolKey string, windowKey string, pct float64) {
+	merge := func(poolKey string, windowKey string, pct float64, resetAtMS int64) {
 		if windowKey != "5h" && windowKey != "week" {
 			return
 		}
 		if windows[poolKey] == nil {
-			windows[poolKey] = make(map[string]float64, 2)
+			windows[poolKey] = make(map[string]agyWindow, 2)
 		}
-		windows[poolKey][windowKey] = pct
+		windows[poolKey][windowKey] = agyWindow{pct: pct, resetAtMS: resetAtMS}
 		if minValue == nil || pct < *minValue {
 			value := pct
 			minValue = &value
@@ -577,10 +596,20 @@ func lsAgyPoolUsage(
 			if windowKey == "" {
 				continue
 			}
-			if existing, ok := windows[poolKey][windowKey]; ok && existing <= *bucket.RemainingPct {
+			resetAtMS := lsResetAtMS(bucket.ResetAtMS)
+			if existing, ok := windows[poolKey][windowKey]; ok {
+				pct := existing.pct
+				if *bucket.RemainingPct < pct {
+					pct = *bucket.RemainingPct
+				}
+				mergedReset := existing.resetAtMS
+				if resetAtMS > mergedReset {
+					mergedReset = resetAtMS
+				}
+				merge(poolKey, windowKey, pct, mergedReset)
 				continue
 			}
-			merge(poolKey, windowKey, *bucket.RemainingPct)
+			merge(poolKey, windowKey, *bucket.RemainingPct, resetAtMS)
 		}
 	}
 	if account.Snapshot != nil && len(account.Snapshot.Payload) > 0 {
@@ -602,10 +631,14 @@ func lsAgyPoolUsage(
 			if observation.WindowMinutes > 360 {
 				windowKey = "week"
 			}
-			if _, exists := windows[poolKey][windowKey]; exists {
+			if existing, exists := windows[poolKey][windowKey]; exists {
+				if existing.resetAtMS == 0 && existing.pct < 100 && observation.ExpectedResetAtMS > 0 {
+					existing.resetAtMS = observation.ExpectedResetAtMS
+					windows[poolKey][windowKey] = existing
+				}
 				continue
 			}
-			merge(poolKey, windowKey, *observation.RemainingPct)
+			merge(poolKey, windowKey, *observation.RemainingPct, observation.ExpectedResetAtMS)
 		}
 	}
 	variants := make([]string, 0, len(pools))
@@ -616,11 +649,15 @@ func lsAgyPoolUsage(
 		}
 		parts := make([]string, 0, 2)
 		for _, windowKey := range []string{"5h", "week"} {
-			pct, ok := poolWindows[windowKey]
+			entry, ok := poolWindows[windowKey]
 			if !ok {
 				continue
 			}
-			parts = append(parts, fmt.Sprintf("%s: %.1f%%", windowKey, pct))
+			duration := lsFiveHourWindow
+			if windowKey == "week" {
+				duration = lsWeeklyWindow
+			}
+			parts = append(parts, formatLSWindowQuota(windowKey, entry.pct, duration, entry.resetAtMS, now))
 		}
 		if len(parts) == 0 {
 			continue

@@ -1377,6 +1377,9 @@ func (o *CodebuddyLimitObserver) Tick(ctx context.Context) CodebuddyLimitSummary
 
 	o.mu.Lock()
 	for _, file := range discovered {
+		if ctx.Err() != nil {
+			break
+		}
 		info, err := os.Stat(file.FilePath)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
@@ -1438,6 +1441,9 @@ func (o *CodebuddyLimitObserver) Tick(ctx context.Context) CodebuddyLimitSummary
 	}
 
 	for _, item := range pending {
+		if ctx.Err() != nil {
+			break
+		}
 		prov, ref := resolver.Resolve(item.file, item.obs.ID, item.obs.AtMS)
 		prov = strings.ToLower(strings.TrimSpace(prov))
 		if prov == "" {

@@ -127,6 +127,8 @@ const chatRuntimeSchemaSQL = `
     UNIQUE(session_id, seq)
   );
 
+  CREATE INDEX IF NOT EXISTS idx_chat_runtime_commands_session_status
+    ON chat_runtime_commands(session_id, status);
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_queue_fifo
     ON chat_runtime_queue(session_id, state, position);
   CREATE INDEX IF NOT EXISTS idx_chat_runtime_interactions_pending

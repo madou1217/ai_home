@@ -169,8 +169,11 @@ func runServerLifecycle(ctx context.Context, arguments []string, runtime command
 		// 不要求“应答者等于 launchd 报的那个 pid”：kickstart -k 之后 launchd 可能
 		// 先起一个抢不到端口的实例、再重试一个，严格比对会把自己重试出来的新实例
 		// 判成“别人占端口”。只要求：ready 为真，且应答的 pid 不是重启前那个。
-		observedPID, ready := waitServerReadyOwned(ctx, port, options.Home, 0, serverReadyTimeout, runtime.stdout)
+		observedPID, ready := waitServerReadyOwned(ctx, port, options.Home, 0, previousPID, serverReadyTimeout, runtime.stdout)
 		if !ready {
+			if previousPID > 0 && observedPID == previousPID {
+				return true, fmt.Errorf("server restart did not replace the supervised process (pid %d still serving port %d)", previousPID, port)
+			}
 			return true, fmt.Errorf("server restarted but /readyz did not answer on port %d within %s", port, serverReadyTimeout)
 		}
 		// 硬校验：旧进程还在应答 = 实际没换进程，不能报成功。
@@ -274,7 +277,7 @@ func waitProcessGone(pid int, timeout time.Duration) bool {
 		if time.Now().After(deadline) {
 			return false
 		}
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -336,18 +339,20 @@ var serverReadyTimeout = func() time.Duration {
 }()
 
 func waitServerReady(ctx context.Context, port int, timeout time.Duration) bool {
-	_, ready := waitServerReadyOwned(ctx, port, "", 0, timeout, nil)
+	_, ready := waitServerReadyOwned(ctx, port, "", 0, 0, timeout, nil)
 	return ready
 }
 
 // waitServerReadyOwned 等 /readyz 通过，并在已知受管 pid 时要求应答者就是那个
-// 进程。返回实际观察到的 pid（可能为 0）。wantPID<=0 时退化为纯就绪探测。
+// 进程。返回实际观察到的 pid（可能为 0）。wantPID<=0 时退化为纯就绪探测；
+// excludePID>0 时若观察到的 pid 仍是旧进程则继续等待新进程接管。
 // out 非空时，等待超过几秒会打印一行进度，避免"看起来卡住"。
 func waitServerReadyOwned(
 	ctx context.Context,
 	port int,
 	home string,
 	wantPID int,
+	excludePID int,
 	timeout time.Duration,
 	out io.Writer,
 ) (int, bool) {
@@ -362,7 +367,7 @@ func waitServerReadyOwned(
 			if home != "" {
 				observed = serverPID(home)
 			}
-			if wantPID <= 0 || observed == wantPID {
+			if (wantPID <= 0 || observed == wantPID) && (excludePID <= 0 || (observed > 0 && observed != excludePID)) {
 				return observed, true
 			}
 		}
@@ -376,13 +381,19 @@ func waitServerReadyOwned(
 		select {
 		case <-ctx.Done():
 			return observed, false
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
 
 func serverReady(ctx context.Context, port int) bool {
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             nil,
+			DisableKeepAlives: true,
+		},
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/readyz", port), nil)
 	if err != nil {
 		return false

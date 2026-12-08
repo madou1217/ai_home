@@ -100,33 +100,75 @@ func (host *ProcessHost) Stop(ctx context.Context) error {
 	host.all = map[*processPlugin]struct{}{}
 	host.routes = map[string]*processPlugin{}
 	host.mu.Unlock()
+	var stopWG sync.WaitGroup
 	for _, proc := range procs {
-		proc.stop(ctx)
+		stopWG.Add(1)
+		go func(p *processPlugin) {
+			defer stopWG.Done()
+			p.stop(ctx)
+		}(proc)
 	}
+	stopWG.Wait()
 	return nil
 }
 
 func (host *ProcessHost) Prepare(ctx context.Context, generation int64, plugins []PluginSpec) (HostPrepareResult, error) {
 	result := HostPrepareResult{Generation: generation, State: "prepared"}
+	specs := make([]PluginSpec, 0, len(plugins))
 	for _, spec := range plugins {
 		if strings.ToLower(strings.TrimSpace(spec.Runtime)) != "process" {
 			continue
 		}
-		proc, err := host.startPlugin(ctx, generation, spec)
+		specs = append(specs, spec)
+	}
+	if len(specs) == 0 {
+		return result, nil
+	}
+	started := make([]*processPlugin, len(specs))
+	errs := make([]error, len(specs))
+	if len(specs) == 1 {
+		started[0], errs[0] = host.startPlugin(ctx, generation, specs[0])
+	} else {
+		var wg sync.WaitGroup
+		for i, spec := range specs {
+			wg.Add(1)
+			go func(idx int, s PluginSpec) {
+				defer wg.Done()
+				started[idx], errs[idx] = host.startPlugin(ctx, generation, s)
+			}(i, spec)
+		}
+		wg.Wait()
+	}
+	for _, err := range errs {
 		if err != nil {
+			for _, proc := range started {
+				if proc != nil {
+					proc.stop(context.Background())
+				}
+			}
 			_ = host.Stop(ctx)
 			return HostPrepareResult{}, err
 		}
+	}
+	for i, spec := range specs {
 		contributions := manifestContributions(spec.Manifest)
 		if len(contributions) == 0 {
+			for _, proc := range started {
+				if proc != nil {
+					proc.stop(context.Background())
+				}
+			}
 			_ = host.Stop(ctx)
 			return HostPrepareResult{}, pluginerr.New("plugin_process_contributions_missing", "process 插件没有声明 contributes")
 		}
+		proc := started[i]
+		host.mu.Lock()
 		for _, contributionID := range contributions {
 			host.routes[contributionID] = proc
 		}
 		host.procs[spec.InstanceID] = proc
 		host.all[proc] = struct{}{}
+		host.mu.Unlock()
 		result.Contributions = append(result.Contributions, contributions...)
 		result.ProcessContributions = append(result.ProcessContributions, contributions...)
 	}

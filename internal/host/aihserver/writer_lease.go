@@ -42,7 +42,7 @@ func AcquireAccountWriterLease(ctx context.Context, home string) (*accountwriter
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }

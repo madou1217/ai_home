@@ -207,10 +207,23 @@ func (d *Daemon) Start(parent context.Context) error {
 		}
 	}()
 
-	d.sessionPoller.Start(runCtx)
-	d.clinePoller.Start(runCtx)
-	d.kiroPoller.Start(runCtx)
-	d.codebuddyObserver.Start(runCtx)
+	// 四路后台观察器首次 Tick 会扫描磁盘/tmux（实测大历史目录可达 10s+），
+	// 异步拉起避免阻塞 Go Core 监听端口与 /readyz；Close() 先 cancel 再 Wait
+	// 确保所有异步启动协程退出后再 Stop，无竞态。
+	startPollerAsync := func(start func(context.Context) bool) {
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			if runCtx.Err() != nil {
+				return
+			}
+			start(runCtx)
+		}()
+	}
+	startPollerAsync(d.sessionPoller.Start)
+	startPollerAsync(d.clinePoller.Start)
+	startPollerAsync(d.kiroPoller.Start)
+	startPollerAsync(d.codebuddyObserver.Start)
 	return nil
 }
 
@@ -229,10 +242,10 @@ func (d *Daemon) Close() error {
 	if cancel != nil {
 		cancel()
 	}
+	d.wg.Wait()
 	d.sessionPoller.Stop()
 	d.clinePoller.Stop()
 	d.kiroPoller.Stop()
 	d.codebuddyObserver.Stop()
-	d.wg.Wait()
 	return nil
 }

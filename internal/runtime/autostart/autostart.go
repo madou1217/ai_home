@@ -668,7 +668,7 @@ func buildPlist(options Options) []byte {
 		"    <key>ProcessType</key>",
 		"    <string>Standard</string>",
 		"    <key>ThrottleInterval</key>",
-		"    <integer>5</integer>",
+		"    <integer>1</integer>",
 		"    <key>StandardOutPath</key>",
 		"    <string>"+xmlEscape(options.LogFile)+"</string>",
 		"    <key>StandardErrorPath</key>",
@@ -760,7 +760,7 @@ func installLaunchd(ctx context.Context, options Options, force bool) (Status, e
 		if time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	if bootstrapErr != nil {
 		// launchctl load is the legacy fallback for older launchd versions.
@@ -777,28 +777,28 @@ func installLaunchd(ctx context.Context, options Options, force bool) (Status, e
 		}
 		return status, err
 	}
-	time.Sleep(time.Second)
+	time.Sleep(100 * time.Millisecond)
 	// bootstrap 成功后 RunAtLoad 已经拉起进程，这里**不能再 kickstart -k**：
 	// 那会把刚起来的实例再杀一次，重启凭空多出一个"关停→启动"窗口（旧进程退出
 	// 期间的上游请求会直接失联）。只有作业在、进程却没起来时才补一次启动。
-	for attempt := 0; attempt < 20; attempt++ {
+	for attempt := 0; attempt < 40; attempt++ {
 		raw, err := run(ctx, "launchctl", "print", target)
 		if err != nil {
 			_, _ = run(ctx, "launchctl", "bootstrap", domain, path)
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 			continue
 		}
 		if len(parseLaunchdPIDs(raw)) == 0 {
 			_, _ = run(ctx, "launchctl", "kickstart", target)
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		time.Sleep(time.Second)
+		time.Sleep(150 * time.Millisecond)
 		if status, statusErr := statusLaunchd(ctx, options); statusErr == nil && status.Loaded && status.PID > 0 {
 			status.Strategy = "reinstall"
 			return status, nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	return Status{}, fmt.Errorf("launchctl job did not stay loaded: %v", bootstrapErr)
 }
@@ -898,7 +898,7 @@ func kickstartLaunchd(ctx context.Context, target string, options Options) (Stat
 			status.PID = pid
 			return status, true
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	return Status{}, false
 }

@@ -43,7 +43,7 @@ func watchParent() {
 	parent := os.Getppid()
 	go func() {
 		for {
-			time.Sleep(time.Second)
+			time.Sleep(50 * time.Millisecond)
 			if os.Getppid() != parent {
 				os.Exit(0)
 			}

@@ -24,6 +24,7 @@ const (
 	sqliteBusyTimeoutMS       = 5000
 	legacyAgyMessageMigration = "agy_message_item_id_v1"
 	legacyAgyNativeMigration  = "agy_message_native_item_id_v1"
+	schemaReadyMigration      = "chat_runtime_schema_ready_v2"
 )
 
 var (
@@ -95,7 +96,10 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 			Cause:      err,
 		}
 	}
-	_, _ = rawDB.ExecContext(ctx, "PRAGMA journal_mode = WAL")
+	var journalMode string
+	if err := rawDB.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil || !strings.EqualFold(strings.TrimSpace(journalMode), "wal") {
+		_, _ = rawDB.ExecContext(ctx, "PRAGMA journal_mode = WAL")
+	}
 	hardenDBPermissions(trimmed)
 
 	db := &Database{
@@ -103,11 +107,13 @@ func OpenDatabase(ctx context.Context, dbPath string, clock func() int64) (*Data
 		path:  trimmed,
 		clock: clock,
 	}
-	if err := db.withTx(ctx, func(tx *sql.Tx) error {
-		return db.initSchemaAndMigrations(ctx, tx)
-	}); err != nil {
-		_ = rawDB.Close()
-		return nil, err
+	if !db.isSchemaReady(ctx) {
+		if err := db.withTx(ctx, func(tx *sql.Tx) error {
+			return db.initSchemaAndMigrations(ctx, tx)
+		}); err != nil {
+			_ = rawDB.Close()
+			return nil, err
+		}
 	}
 	return db, nil
 }
@@ -194,6 +200,21 @@ func (d *Database) withRead(ctx context.Context, fn func(db *sql.DB) error) erro
 	return fn(d.sqlDB)
 }
 
+func (d *Database) isSchemaReady(ctx context.Context) bool {
+	if d == nil || d.sqlDB == nil {
+		return false
+	}
+	var count int
+	err := d.sqlDB.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM chat_runtime_migrations WHERE id IN (?, ?, ?)`,
+		schemaReadyMigration,
+		legacyAgyMessageMigration,
+		legacyAgyNativeMigration,
+	).Scan(&count)
+	return err == nil && count == 3
+}
+
 func (d *Database) initSchemaAndMigrations(ctx context.Context, tx *sql.Tx) error {
 	renamed, err := migrateSessionCredentialColumn(ctx, tx)
 	if err != nil {
@@ -219,7 +240,11 @@ func (d *Database) initSchemaAndMigrations(ctx context.Context, tx *sql.Tx) erro
 	if err := migrateLegacyAgyMessageItemIDs(ctx, tx, d.clock()); err != nil {
 		return err
 	}
-	return migrateLegacyAgyNativeThreadItemIDs(ctx, tx, d.clock())
+	if err := migrateLegacyAgyNativeThreadItemIDs(ctx, tx, d.clock()); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO chat_runtime_migrations (id, applied_at) VALUES (?, ?)`, schemaReadyMigration, d.clock())
+	return err
 }
 
 func tableExistsTx(ctx context.Context, tx *sql.Tx, name string) (bool, error) {

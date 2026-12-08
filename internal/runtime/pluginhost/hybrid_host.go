@@ -76,12 +76,48 @@ func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins [
 	}
 	result := HostPrepareResult{Generation: generation, State: "prepared"}
 	processContributions := map[string]bool{}
-	if len(processPlugins) > 0 {
-		processResult, err := host.process.Prepare(ctx, generation, processPlugins)
-		if err != nil {
-			_ = host.process.Stop(context.Background())
-			return HostPrepareResult{}, err
-		}
+	var (
+		processResult HostPrepareResult
+		processErr    error
+		nodeResult    HostPrepareResult
+		nodeErr       error
+	)
+	runProcess := len(processPlugins) > 0
+	runNode := host.node != nil && len(nodePlugins) > 0
+	var prepWG sync.WaitGroup
+	if runProcess {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			processResult, processErr = host.process.Prepare(ctx, generation, processPlugins)
+		}()
+	}
+	if runNode {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			if !host.nodeRunning() {
+				if err := host.node.Start(ctx); err != nil {
+					nodeErr = err
+					return
+				}
+				host.mu.Lock()
+				host.nodeStarted = true
+				host.mu.Unlock()
+			}
+			nodeResult, nodeErr = host.node.Prepare(ctx, generation, nodePlugins)
+		}()
+	}
+	prepWG.Wait()
+	if processErr != nil {
+		_ = host.process.Stop(context.Background())
+		return HostPrepareResult{}, processErr
+	}
+	if nodeErr != nil {
+		_ = host.process.Stop(context.Background())
+		return HostPrepareResult{}, nodeErr
+	}
+	if runProcess {
 		result.Contributions = append(result.Contributions, processResult.Contributions...)
 		result.ProcessContributions = append(result.ProcessContributions, processResult.ProcessContributions...)
 		result.Diagnostics = append(result.Diagnostics, processResult.Diagnostics...)
@@ -89,21 +125,7 @@ func (host *HybridHost) Prepare(ctx context.Context, generation int64, plugins [
 			processContributions[contributionID] = true
 		}
 	}
-	if host.node != nil && len(nodePlugins) > 0 {
-		if !host.nodeRunning() {
-			if err := host.node.Start(ctx); err != nil {
-				_ = host.process.Stop(context.Background())
-				return HostPrepareResult{}, err
-			}
-			host.mu.Lock()
-			host.nodeStarted = true
-			host.mu.Unlock()
-		}
-		nodeResult, err := host.node.Prepare(ctx, generation, nodePlugins)
-		if err != nil {
-			_ = host.process.Stop(context.Background())
-			return HostPrepareResult{}, err
-		}
+	if runNode {
 		result.Contributions = append(result.Contributions, nodeResult.Contributions...)
 		result.Diagnostics = append(result.Diagnostics, nodeResult.Diagnostics...)
 		result.Errors = append(result.Errors, nodeResult.Errors...)

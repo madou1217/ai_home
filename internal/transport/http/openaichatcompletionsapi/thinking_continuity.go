@@ -494,15 +494,23 @@ func captureContinuity(ctx context.Context, sink inferencegateway.EventSink) inf
 		return sink
 	}
 	return func(event inference.StreamEvent) error {
+		if _, terminal := event.(inference.ResponseCompletedEvent); terminal {
+			c.observe(event)
+			if c.finalize != nil && !c.finalized {
+				c.finalized = true
+				c.finalize()
+			}
+			if err := sink(event); err != nil {
+				c.invalid = true
+				return err
+			}
+			return nil
+		}
 		if err := sink(event); err != nil {
 			c.invalid = true
 			return err
 		}
 		c.observe(event)
-		if _, terminal := event.(inference.ResponseCompletedEvent); terminal && c.finalize != nil && !c.finalized {
-			c.finalized = true
-			c.finalize()
-		}
 		return nil
 	}
 }

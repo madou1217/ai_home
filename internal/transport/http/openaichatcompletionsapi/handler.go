@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/madou1217/ai_home/application/inferencegateway"
 	"github.com/madou1217/ai_home/core/inference"
@@ -284,10 +285,14 @@ func (handler *Handler) executeStream(
 	}
 	execution := newResponseStream(response, stream, renderer)
 	if c := captureFromContext(request.Context()); c != nil {
-		// Commit after the single terminal observation (captureContinuity), never
-		// before the terminal is written, and never fail the stream on store errors.
+		// Commit before the terminal SSE frame ([DONE]) is flushed to the client,
+		// using a detached bounded context so a client closing the socket or
+		// sending the next turn immediately upon [DONE] never cancels or races
+		// the durable continuity write.
 		c.finalize = func() {
-			if err := commitContinuity(request.Context(), response.Header()); err != nil {
+			commitCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
+			defer cancel()
+			if err := commitContinuity(commitCtx, response.Header()); err != nil {
 				log.Printf("thinking continuity: commit failed, stream continues degraded: %v", err)
 				response.Header().Set("X-Aih-Thinking-Continuity", "degraded")
 			}

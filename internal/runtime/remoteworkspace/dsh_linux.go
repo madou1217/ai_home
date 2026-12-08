@@ -166,9 +166,12 @@ func (a dshAdapter) Start(ctx context.Context, w *NativeWorkspace) (HarnessHandl
 	env := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + home, "DSH_HOME=" + filepath.Join(home, ".dsh"), "XDG_CONFIG_HOME=" + home, "XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"), "LANG=C.UTF-8", "DSH_PERMISSION_MODE=read-only", "AIH_DSH_SOCKET=" + bridge.socket, "AIH_DSH_NONCE=" + bridge.nonce, "AIH_DSH_TOOLS=" + string(defs)}
 	// No automatic local execution permissions, no management credentials.
 	// The authority tool path has its own exact per-command human approval.
-	boot, stop := context.WithTimeout(lifetime, 60*time.Second)
+	boot, stop := context.WithTimeout(lifetime, 120*time.Second)
 	defer stop()
-	acpConfig := acpclient.Config{Command: node, Args: []string{entry, "--profile", "acp", "--patch", bridge.patch}, Dir: w.Root(), ProcessDir: home, Env: env, ExactEnvironment: true, Model: a.cfg.Model, Effort: a.cfg.Effort, ModelOptionID: "model", EffortOptionID: "reasoning_effort", ClientName: "aih-dsh-authority", RequireSessionList: persistence != nil, RequireSessionClose: persistence != nil, RequireModelMatch: persistence != nil && a.cfg.ResumeSession, Permissions: acpclient.FuncBroker(func(context.Context, acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
+	// DSH 0.2.1-rc.5 session/list returns closed resumable sessions and omits
+	// currently active sessions, so RequireSessionList validates exact persisted
+	// identity prior to session/resume rather than immediately after session/new.
+	acpConfig := acpclient.Config{Command: node, Args: []string{entry, "--profile", "acp", "--patch", bridge.patch}, Dir: w.Root(), ProcessDir: home, Env: env, ExactEnvironment: true, Handshake: 120 * time.Second, Model: a.cfg.Model, Effort: a.cfg.Effort, ModelOptionID: "model", EffortOptionID: "reasoning_effort", ClientName: "aih-dsh-authority", RequireSessionList: persistence != nil && a.cfg.ResumeSession, RequireSessionClose: persistence != nil, RequireModelMatch: persistence != nil && a.cfg.ResumeSession, Permissions: acpclient.FuncBroker(func(context.Context, acpclient.PermissionRequest) (acpclient.PermissionDecision, error) {
 		return acpclient.PermissionDecision{Cancelled: true}, nil
 	}), Events: acpclient.FuncSink(func(_ context.Context, event acpclient.Event) error {
 		if event.Kind == acpclient.EventMessageDelta {

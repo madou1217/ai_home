@@ -204,10 +204,14 @@ func (s *dshSessionStore) settle() error {
 // dshRuntimeDigest binds the session to the installed ACP runtime, not only
 // the top-level CLI version. A replaced ACP app/bridge or core tool runner
 // must be explicitly migrated rather than silently resumed.
-func dshRuntimeDigest(entry string)(string,error){
-	root:=filepath.Dir(filepath.Dir(entry))
-	files:=[]string{
-		"package.json","lib/bin.js",
+func dshRuntimeDigest(entry string) (string, error) {
+	root := filepath.Dir(filepath.Dir(entry))
+	var hoistedNodeModules string
+	if filepath.Base(filepath.Dir(root)) == "@deepseek-ai" && filepath.Base(filepath.Dir(filepath.Dir(root))) == "node_modules" {
+		hoistedNodeModules = filepath.Dir(filepath.Dir(root))
+	}
+	files := []string{
+		"package.json", "lib/bin.js",
 		"node_modules/@deepseek-ai/dsh-acp-app/package.json",
 		"node_modules/@deepseek-ai/dsh-acp-app/lib/index.js",
 		"node_modules/@deepseek-ai/dsh-acp/package.json",
@@ -217,20 +221,35 @@ func dshRuntimeDigest(entry string)(string,error){
 		"node_modules/@deepseek-ai/dsh-cordis-client-runner/package.json",
 		"node_modules/@deepseek-ai/dsh-cordis-client-runner/lib/client.js",
 	}
-	h:=sha256.New()
-	for _,name:=range files{
-		path:=filepath.Join(root,filepath.FromSlash(name))
-		info,err:=os.Lstat(path)
-		if err!=nil||!info.Mode().IsRegular()||info.Mode().Perm()&0022!=0||info.Size()>16*1024*1024{
-			return "",errors.New("missing or unsafe DSH runtime component: "+name)
+	h := sha256.New()
+	for _, name := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) && hoistedNodeModules != "" && strings.HasPrefix(name, "node_modules/") {
+			hoistedPath := filepath.Join(hoistedNodeModules, filepath.FromSlash(strings.TrimPrefix(name, "node_modules/")))
+			if hInfo, hErr := os.Lstat(hoistedPath); hErr == nil {
+				path, info, err = hoistedPath, hInfo, nil
+			}
 		}
-		st,ok:=info.Sys().(*syscall.Stat_t)
-		if !ok||(st.Uid!=0&&st.Uid!=uint32(os.Geteuid())){return "",errors.New("untrusted DSH runtime component owner: "+name)}
-		real,err:=filepath.EvalSymlinks(path)
-		if err!=nil||real!=path{return "",errors.New("non-canonical DSH runtime component: "+name)}
-		data,err:=os.ReadFile(path)
-		if err!=nil{return "",err}
-		_,_=h.Write([]byte(name));_,_=h.Write([]byte{0});_,_=h.Write(data);_,_=h.Write([]byte{0})
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 16*1024*1024 {
+			return "", errors.New("missing or unsafe DSH runtime component: " + name)
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) {
+			return "", errors.New("untrusted DSH runtime component owner: " + name)
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || real != path {
+			return "", errors.New("non-canonical DSH runtime component: " + name)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
 	}
-	return hex.EncodeToString(h.Sum(nil)),nil
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

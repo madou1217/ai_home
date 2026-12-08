@@ -211,7 +211,16 @@ func (s *piSessionStore) snapshot(name string) (string, int64, error) {
 	defer f.Close()
 	before, err := f.Stat()
 	var st unix.Stat_t
-	if err != nil || unix.Fstat(int(f.Fd()), &st) != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > piTranscriptLimit || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || before.Mode().Perm()&0022 != 0 {
+	if err != nil || unix.Fstat(int(f.Fd()), &st) != nil || !before.Mode().IsRegular() || before.Size() <= 0 || before.Size() > piTranscriptLimit || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
+		return "", 0, errors.New("unsafe or oversized Pi transcript")
+	}
+	// Pi creates a brand-new transcript under the process umask inside our 0700
+	// session directory; Ubuntu/Debian user-private-group umask 0002 sets 0020
+	// with Gid == egid before we harden the file to 0600 below. World-writable,
+	// foreign-group-writable, or already-committed non-private files are rejected.
+	perm := before.Mode().Perm()
+	unsafeMode := perm&0002 != 0 || (perm&0020 != 0 && (s.record.Turns > 0 || st.Gid != uint32(os.Getegid())))
+	if unsafeMode || (s.record.Turns > 0 && perm&0077 != 0) {
 		return "", 0, errors.New("unsafe or oversized Pi transcript")
 	}
 	// Pi uses the process umask on initial creation. Its containing

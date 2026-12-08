@@ -205,9 +205,12 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 	}
 	defer outWrite.Close()
 	s.output = outRead
-	// No ambient account tokens, user-supplied flags, project extensions,
-	// MCP servers, or built-in Bash admission before our ready receipt.
-	args := []string{"-C", w.Root(), "--", binary, "--mode", "rpc", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--tools", "read,edit,write", "--extension", s.extension, "--provider", cfg.Provider, "--model", cfg.Model}
+	// No ambient account tokens, user-supplied flags, project extensions, or
+	// MCP servers. Pi 1.4+ applies --tools as an allowlist to extension-registered
+	// overrides as well as built-ins, so include bash here while native-pi.ts
+	// enforces a non-builtin bash override before writing the ready receipt and
+	// before every turn.
+	args := []string{"-C", w.Root(), "--", binary, "--mode", "rpc", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--tools", "read,edit,write,bash", "--extension", s.extension, "--provider", cfg.Provider, "--model", cfg.Model}
 	if s.persistence == nil {
 		args = append(args, "--no-session")
 	} else {
@@ -230,7 +233,7 @@ func startPiAdapter(ctx context.Context, w *NativeWorkspace, cfg NativePiConfig)
 	go s.readFrames()
 	go func() { _ = command.Wait(); cancel(); close(s.done) }()
 	go func() { <-lifetime.Done(); _ = s.input.Close(); _ = s.output.Close() }()
-	boot, stop := context.WithTimeout(lifetime, 30*time.Second)
+	boot, stop := context.WithTimeout(lifetime, 90*time.Second)
 	defer stop()
 	var state piIdleState
 	if err = s.getState(boot, &state); err != nil {

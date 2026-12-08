@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // loopbackForwarder 是各连接器传输共用的本地端口转发器：
@@ -134,13 +135,25 @@ func relay(local, remote net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(remote, local)
-		_ = remote.Close()
+		if cw, ok := remote.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = remote.Close()
+		}
 		close(done)
 	}()
 	_, _ = io.Copy(local, remote)
+	if cw, ok := local.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+		// Bound wait for the peer to drain buffered TLS/QUIC bytes and send FIN
+		// before forcibly tearing down the underlying transport.
+		_ = local.SetReadDeadline(time.Now().Add(5 * time.Second))
+	} else {
+		_ = local.Close()
+	}
+	<-done
 	_ = local.Close()
 	_ = remote.Close()
-	<-done
 }
 
 func (forward *loopbackForwarder) track(conn net.Conn) bool {

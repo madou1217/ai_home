@@ -105,6 +105,23 @@ func (c *Channel) RemoteAddr() net.Addr               { return c.tls.RemoteAddr(
 func (c *Channel) SetDeadline(t time.Time) error      { return c.tls.SetDeadline(t) }
 func (c *Channel) SetReadDeadline(t time.Time) error  { return c.tls.SetReadDeadline(t) }
 func (c *Channel) SetWriteDeadline(t time.Time) error { return c.tls.SetWriteDeadline(t) }
+
+// CloseWrite flushes TLS close_notify and gracefully closes the write direction
+// of the underlying transport (e.g. TCP FIN or QUIC stream FIN) without
+// aborting unread buffered frames via RESET_STREAM.
+func (c *Channel) CloseWrite() error {
+	if c.closed.Load() {
+		return net.ErrClosed
+	}
+	err := c.tls.CloseWrite()
+	if cw, ok := c.raw.(interface{ CloseWrite() error }); ok {
+		if cwErr := cw.CloseWrite(); err == nil {
+			err = cwErr
+		}
+	}
+	return err
+}
+
 func (c *Channel) Close() error {
 	c.manager.mu.Lock()
 	closeRaw := c.manager.detachLocked(c)

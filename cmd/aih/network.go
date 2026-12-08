@@ -26,14 +26,16 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
 		return runNetworkClipboardE2EE(ctx, args[1:], r)
 	}
 	if len(args) == 0 || isRootHelp(args[0]) {
-		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux; Windows pending native acceptance)
+		_, err := fmt.Fprintln(r.stdout, `aih network — experimental Fabric administration (Darwin/Linux/Windows)
   clipboard-e2ee --help (explicit experimental E2EE foreground commands)
   identity
+  peers
+  paths
   pair-begin <base64-public-key>
   pair-confirm <node-id> <independently-verified-node-id> <epoch> <service>...
   revoke <node-id> <epoch>
-  path-add <path-id> <node-id> <literal-ip:port>
-  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard|lan>
+  path-add <path-id> <node-id> <literal-ip:port> [--service <service-id>]
+  path-add-overlay <path-id> <node-id> <literal-ip:port> <tailscale|wireguard|lan> [--service <service-id>]
   probe-overlay <path-id> <absolute-binary> <socket-or-interface> <peer-id-or-public-key>
   probe-lan <path-id> <interface> <source-ip>
   path-remove <path-id>
@@ -43,14 +45,14 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   p2p-gather [--stun host:port] [--timeout seconds]
   rendezvous-serve <literal-ipv4-or-ipv6:port> [--allow-non-loopback]
   rendezvous-listen <coordinator-node> <source-node> <coordinator-ip:port> <local-ipv4-or-ipv6>
-  path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port>
+  path-add-rendezvous <path-id> <target-node> <coordinator-ipv4-or-ipv6:port> [--service <service-id>]
   probe-rendezvous <path-id> <coordinator-node> <local-ipv4-or-ipv6>
   quic-listen <literal-ip:port> [--allow-non-loopback]
-  path-add-quic <path-id> <node-id> <literal-ip:port>
+  path-add-quic <path-id> <node-id> <literal-ip:port> [--service <service-id>]
   probe-quic <path-id>
   relay-serve <literal-ip:port> [--allow-non-loopback]
   relay-listen <coordinator-node> <source-node> <literal-ip:port>
-  path-add-relay <path-id> <target-node> <literal-ip:port>
+  path-add-relay <path-id> <target-node> <literal-ip:port> [--service <service-id>]
   probe-relay <path-id> <coordinator-node>
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
@@ -121,7 +123,7 @@ Never copy an identity database to another device.`)
 	}
 	// Reject malformed commands before creating local identity.
 	switch args[0] {
-	case "identity":
+	case "identity", "peers", "paths":
 		if len(args) != 1 {
 			return errInvalidCommand
 		}
@@ -149,12 +151,20 @@ Never copy an identity database to another device.`)
 		if len(args) != 4 {
 			return errInvalidCommand
 		}
-	case "path-add-overlay", "probe-overlay", "rendezvous-listen":
+	case "probe-overlay", "rendezvous-listen":
 		if len(args) != 5 {
 			return errInvalidCommand
 		}
-	case "relay-listen", "path-add-relay", "path-add-quic", "path-add-rendezvous", "probe-rendezvous", "path-add":
+	case "path-add-overlay":
+		if len(args) != 5 && (len(args) != 7 || args[5] != "--service") {
+			return errInvalidCommand
+		}
+	case "relay-listen", "probe-rendezvous":
 		if len(args) != 4 {
+			return errInvalidCommand
+		}
+	case "path-add-relay", "path-add-quic", "path-add-rendezvous", "path-add":
+		if len(args) != 4 && (len(args) != 6 || args[4] != "--service") {
 			return errInvalidCommand
 		}
 	case "pair-confirm":
@@ -198,6 +208,12 @@ Never copy an identity database to another device.`)
 	switch args[0] {
 	case "identity":
 		return out.Encode(map[string]any{"nodeId": m.NodeID(), "publicKey": base64.StdEncoding.EncodeToString(m.PublicKey())})
+	case "peers":
+		peers, err := store.ListPeers(ctx)
+		if err != nil {
+			return err
+		}
+		return out.Encode(map[string]any{"nodeId": m.NodeID(), "peers": peers})
 	case "pair-begin":
 		key, err := base64.StdEncoding.DecodeString(args[1])
 		if err != nil || len(key) != ed25519.PublicKeySize {
@@ -340,6 +356,8 @@ Never copy an identity database to another device.`)
 		return err
 	}
 	switch args[0] {
+	case "paths":
+		return out.Encode(map[string]any{"nodeId": m.NodeID(), "paths": reg.Snapshot()})
 	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic", "path-add-rendezvous":
 		addr, err := netip.ParseAddrPort(args[3])
 		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
@@ -350,7 +368,16 @@ Never copy an identity database to another device.`)
 				return err
 			}
 		}
-		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: nf.ProbeService, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
+		svc := nf.ProbeService
+		if args[0] == "path-add-overlay" && len(args) == 7 {
+			svc = n.ServiceID(args[6])
+		} else if args[0] != "path-add-overlay" && len(args) == 6 {
+			svc = n.ServiceID(args[5])
+		}
+		if !n.ValidServiceID(svc) || svc == nf.RelayService || svc == nf.RendezvousService || svc == nf.SignalingV3Service {
+			return n.ErrService
+		}
+		c := n.Candidate{ID: n.PathID(args[1]), Source: m.NodeID(), Target: n.NodeID(args[2]), Service: svc, Transport: "tcp", Endpoint: addr.String(), Mode: n.TCP}
 		if args[0] == "path-add-rendezvous" {
 			c.Transport, c.Mode = "rendezvous", n.QUICRendezvous
 		}
@@ -378,7 +405,7 @@ Never copy an identity database to another device.`)
 		if err = reg.RegisterContext(ctx, c); err != nil {
 			return err
 		}
-		return out.Encode(map[string]any{"pathId": c.ID, "mode": c.Mode, "configured": true})
+		return out.Encode(map[string]any{"pathId": c.ID, "mode": c.Mode, "service": c.Service, "configured": true})
 	case "path-remove":
 		if err = reg.RemoveContext(ctx, n.PathID(args[1])); err != nil {
 			return err

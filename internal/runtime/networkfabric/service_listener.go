@@ -253,7 +253,15 @@ func (s *ServiceListener) dispatch(ctx context.Context, ch *Channel, mode networ
 		ServiceID: ch.Service(),
 	})
 	defer ch.Close()
-	_ = entry.handler(peerCtx, ch)
+	if err := entry.handler(peerCtx, ch); err == nil && transport == "quic" {
+		// Flush TLS close_notify + QUIC stream FIN and wait briefly for the peer
+		// to consume the final response frame instead of sending RESET_STREAM.
+		_ = ch.CloseWrite()
+		if ch.SetReadDeadline(time.Now().Add(2*time.Second)) == nil {
+			var unused [1]byte
+			_, _ = ch.Read(unused[:])
+		}
+	}
 }
 
 // ServeTCP accepts incoming TCP connections, dispatches by Fabric ALPN

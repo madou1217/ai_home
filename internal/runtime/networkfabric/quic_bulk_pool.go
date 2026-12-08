@@ -108,6 +108,7 @@ type muxStreamConn struct {
 
 func (c *muxStreamConn) LocalAddr() net.Addr  { return c.conn.LocalAddr() }
 func (c *muxStreamConn) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
+func (c *muxStreamConn) CloseWrite() error    { return c.Stream.Close() }
 func (c *muxStreamConn) Close() error {
 	c.once.Do(func() {
 		// Closing a stream must interrupt both directions without closing the

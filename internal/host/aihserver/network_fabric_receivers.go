@@ -10,6 +10,7 @@ import (
 	n "github.com/madou1217/ai_home/core/network"
 	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
 )
 
 type fabricReceiver struct {
@@ -58,8 +59,21 @@ func (f *fabricRuntime) startReceiver(ctx context.Context, id string, source, co
 	if service == "" {
 		service = nf.ProbeService
 	}
-	if service != nf.ProbeService && (f.clipboardListener == nil || f.clipboard == nil ||
-		(service != cr.FabricTextService && ((service != cr.FabricBulkService && service != nf.RelayBulkSession) || !p.bulkRelayEnabled || p.bulk == nil))) {
+	switch service {
+	case nf.ProbeService:
+	case n.ServiceProxyBorrow:
+		if f.proxyBorrow == nil {
+			return n.ErrService
+		}
+	case cr.FabricTextService:
+		if f.clipboardListener == nil || f.clipboard == nil {
+			return n.ErrService
+		}
+	case cr.FabricBulkService, nf.RelayBulkSession:
+		if f.clipboardListener == nil || f.clipboard == nil || !p.bulkRelayEnabled || p.bulk == nil {
+			return n.ErrService
+		}
+	default:
 		return n.ErrService
 	}
 	if !n.ValidServiceID(n.ServiceID(id)) || source == coordinator || coordinator == f.manager.NodeID() || source == f.manager.NodeID() {
@@ -159,6 +173,13 @@ func (f *fabricRuntime) runReceiver(ctx context.Context, r *fabricReceiver) {
 			})
 		} else if r.state.Service == cr.FabricTextService {
 			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error { return cr.ReceiveFabricText(ctx, f.clipboard, ch) })
+		} else if r.state.Service == n.ServiceProxyBorrow {
+			e = f.manager.ReceiveRelayService(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint, r.state.Service, func(ctx context.Context, ch *nf.Channel) error {
+				if ch.Epoch() != r.sourceEpoch {
+					return n.ErrEpoch
+				}
+				return proxytransport.ServeProxyBorrow(ctx, ch, f.proxyBorrow)
+			})
 		} else {
 			e = f.manager.ReceiveRelayProbe(ctx, r.state.Coordinator, r.state.Source, r.state.Endpoint)
 		}

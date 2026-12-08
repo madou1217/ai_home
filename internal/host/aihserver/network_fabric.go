@@ -289,7 +289,7 @@ func (f *fabricRuntime) start(ctx context.Context) error {
 	}
 	f.started = true
 	if f.p2p != nil {
-		f.p2p.start(f.ctx, f.manager, f.clipboard)
+		f.p2p.start(f.ctx, f.manager, f.clipboard, f.proxyBorrow)
 	}
 	f.startDiscovery()
 	if f.listener == nil {

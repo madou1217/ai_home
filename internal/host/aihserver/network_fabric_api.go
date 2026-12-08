@@ -182,6 +182,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		Interval        int         `json:"intervalSeconds"`
 		RelayScope      bool        `json:"relayScope"`
 		RendezvousScope bool        `json:"rendezvousScope"`
+		ProxyBorrow     bool        `json:"proxyBorrow"`
 		Coordinator     n.NodeID    `json:"coordinatorNodeId"`
 		Alternate       n.PathID    `json:"alternatePathId"`
 		Service         n.ServiceID `json:"service"`
@@ -262,7 +263,35 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				scopes = append(scopes, nf.RendezvousService)
 			}
 		}
+		if in.ProxyBorrow {
+			if h.f.proxyBorrow == nil {
+				err = n.ErrService
+				break
+			}
+			scopes = append(scopes, n.ServiceProxyBorrow)
+		}
 		err = h.f.manager.ConfirmPair(ctx, in.Node, in.Confirmed, scopes, in.Epoch)
+	case "proxy-borrow-authorize":
+		if h.f.proxyBorrow == nil || !in.ProxyBorrow {
+			err = n.ErrService
+			break
+		}
+		if in.Node != in.Confirmed {
+			err = n.ErrIdentity
+			break
+		}
+		peer, e := h.f.store.Get(ctx, in.Node)
+		if e != nil || peer.State != n.Trusted {
+			err = n.ErrTrust
+			break
+		}
+		if peer.Epoch != in.Epoch {
+			err = n.ErrEpoch
+			break
+		}
+		peer.AllowedServices[n.ServiceProxyBorrow] = true
+		peer.Epoch++
+		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
 	case "p2p-authorize":
 		if h.f.p2p == nil || (!in.RelayScope && !in.RendezvousScope) {
 			err = n.ErrService
@@ -290,7 +319,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		peer.Epoch++
 		err = h.f.manager.ApplyTrust(ctx, peer, in.Epoch)
 	case "p2p-path-add":
-		c, e := h.f.p2pCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint)
+		c, e := h.f.p2pCandidate(ctx, in.Path, in.Node, in.Transport, in.Endpoint, in.Service)
 		if e != nil {
 			err = e
 			break
@@ -624,18 +653,26 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		err = h.f.manager.Revoke(ctx, in.Node, in.Epoch)
 	case "path-add":
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		// Management API intentionally only registers local/private TCP probes.
+		// Management API intentionally only registers local/private TCP paths.
 		// No arbitrary public target, link-local or cloud metadata scanning.
 		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() || !(a.Addr().IsLoopback() || a.Addr().IsPrivate()) {
 			err = n.ErrPath
 			break
 		}
+		svc := in.Service
+		if svc == "" {
+			svc = nf.ProbeService
+		}
+		if svc != nf.ProbeService && svc != n.ServiceProxyBorrow {
+			err = n.ErrService
+			break
+		}
 		peer, e := h.f.store.Get(ctx, in.Node)
-		if e != nil || peer.State != n.Trusted || !peer.AllowedServices[nf.ProbeService] {
+		if e != nil || peer.State != n.Trusted || !peer.AllowedServices[svc] {
 			err = n.ErrTrust
 			break
 		}
-		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: nf.ProbeService, Transport: "tcp", Endpoint: a.String(), Mode: n.TCP})
+		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: svc, Transport: "tcp", Endpoint: a.String(), Mode: n.TCP})
 	case "path-add-overlay":
 		a, e := netip.ParseAddrPort(in.Endpoint)
 		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsLoopback() || a.Addr().IsLinkLocalUnicast() {

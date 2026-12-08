@@ -2,6 +2,7 @@ package aihserver
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -14,12 +15,13 @@ import (
 	n "github.com/madou1217/ai_home/core/network"
 	cr "github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	nf "github.com/madou1217/ai_home/internal/runtime/networkfabric"
+	"github.com/madou1217/ai_home/internal/runtime/proxytransport"
 )
 
 type fabricP2P struct {
 	local            netip.Addr
 	local6           netip.Addr
-	quic             *nf.QUICProbeListener
+	quicSocket       *net.UDPConn
 	clipboardQUIC    *nf.QUICProbeListener
 	bulkTCP          net.Listener
 	bulkTCPSession   net.Listener
@@ -148,7 +150,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		if e != nil {
 			return nil, e
 		}
-		p.quic, e = m.ListenQUICProbe(ctx, a)
+		p.quicSocket, e = net.ListenUDP("udp", net.UDPAddrFromAddrPort(a))
 		if e != nil {
 			return nil, e
 		}
@@ -243,7 +245,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 	}
 	return p, nil
 }
-func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service) {
+func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Service, proxyBorrow proxytransport.ProxyBorrowBackend) {
 	if p.bulkCache != nil {
 		p.wg.Add(1)
 		go func() { defer p.wg.Done(); p.bulkCache.Run(ctx) }()
@@ -263,8 +265,31 @@ func (p *fabricP2P) start(ctx context.Context, m *nf.Manager, s *clipboard.Servi
 			_ = serve()
 		}()
 	}
-	if p.quic != nil {
-		launch("quic", p.quic.Addr().String(), func() error { return m.ServeQUICProbe(ctx, p.quic) })
+	if p.quicSocket != nil {
+		launch("quic", p.quicSocket.LocalAddr().String(), func() error {
+			svc, err := nf.NewServiceListener(m)
+			if err != nil {
+				return err
+			}
+			defer svc.Close()
+			_ = svc.HandleService(nf.ProbeService, func(_ context.Context, ch *nf.Channel) error {
+				if err := ch.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					return err
+				}
+				var challenge [32]byte
+				if _, err := io.ReadFull(ch, challenge[:]); err != nil {
+					return err
+				}
+				_, err := ch.Write(challenge[:])
+				return err
+			})
+			if proxyBorrow != nil {
+				_ = svc.HandleService(n.ServiceProxyBorrow, func(ctx context.Context, ch *nf.Channel) error {
+					return proxytransport.ServeProxyBorrow(ctx, ch, proxyBorrow)
+				})
+			}
+			return svc.ServeQUIC(ctx, p.quicSocket)
+		})
 	}
 	if p.clipboardQUIC != nil {
 		launch("clipboard-quic", p.clipboardQUIC.Addr().String(), func() error {
@@ -315,8 +340,8 @@ func (p *fabricP2P) close() {
 		r.cancel()
 	}
 	p.mu.Unlock()
-	if p.quic != nil {
-		p.quic.Close()
+	if p.quicSocket != nil {
+		p.quicSocket.Close()
 	}
 	if p.relay != nil {
 		p.relay.Close()
@@ -357,9 +382,15 @@ func (f *fabricRuntime) p2pTrust(ctx context.Context, id n.NodeID, service n.Ser
 	}
 	return nil
 }
-func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.NodeID, transport, endpoint string) (n.Candidate, error) {
+func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.NodeID, transport, endpoint string, service n.ServiceID) (n.Candidate, error) {
 	var c n.Candidate
 	if f.p2p == nil {
+		return c, n.ErrService
+	}
+	if service == "" {
+		service = nf.ProbeService
+	}
+	if service != nf.ProbeService && !(service == n.ServiceProxyBorrow && (transport == "quic" || transport == "relay")) {
 		return c, n.ErrService
 	}
 	a, e := netip.ParseAddrPort(endpoint)
@@ -371,10 +402,10 @@ func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.No
 	if a.Port() == 0 || !familyAllowed || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
 		return c, n.ErrPath
 	}
-	if e = f.p2pTrust(ctx, node, nf.ProbeService); e != nil {
+	if e = f.p2pTrust(ctx, node, service); e != nil {
 		return c, e
 	}
-	c = n.Candidate{ID: id, Source: f.manager.NodeID(), Target: node, Service: nf.ProbeService, Transport: transport, Endpoint: a.String()}
+	c = n.Candidate{ID: id, Source: f.manager.NodeID(), Target: node, Service: service, Transport: transport, Endpoint: a.String()}
 	switch transport {
 	case "quic":
 		c.Mode = n.QUICEndpoint
@@ -421,7 +452,7 @@ func (f *fabricRuntime) p2pProbe(ctx context.Context, id, alternate n.PathID, no
 	if e != nil {
 		return "", "", 0, e
 	}
-	validated, e := f.p2pCandidate(ctx, id, node, c.Transport, c.Endpoint)
+	validated, e := f.p2pCandidate(ctx, id, node, c.Transport, c.Endpoint, nf.ProbeService)
 	if e != nil || validated != c {
 		return "", "", 0, n.ErrPath
 	}
@@ -430,7 +461,7 @@ func (f *fabricRuntime) p2pProbe(ctx context.Context, id, alternate n.PathID, no
 		if e != nil {
 			return "", "", 0, e
 		}
-		validated, e := f.p2pCandidate(ctx, alternate, node, "relay", v.Endpoint)
+		validated, e := f.p2pCandidate(ctx, alternate, node, "relay", v.Endpoint, nf.ProbeService)
 		if e != nil || validated != v {
 			return "", "", 0, n.ErrPath
 		}

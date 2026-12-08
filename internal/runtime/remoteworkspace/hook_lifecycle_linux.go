@@ -486,7 +486,7 @@ func (h *ManagedHook) outcome(ctx context.Context, id string) (p.MutationResult,
 		return out, errors.New("uncertain hook mutation; inspect authority journal before cleanup")
 	}
 }
-func (h *ManagedHook) tryRemoveEmptyParentLocked(ctx context.Context, r *hookReceipt, parentPath string, parent p.MountMetadata) {
+func (h *ManagedHook) tryRemoveEmptyParentLocked(ctx context.Context, r *hookReceipt, parentPath string) {
 	if r == nil || !r.CreatedParent || !h.desc.RemoveEmptyParent || r.ParentCleanupID == "" {
 		return
 	}
@@ -503,7 +503,14 @@ func (h *ManagedHook) tryRemoveEmptyParentLocked(ctx context.Context, r *hookRec
 		// Preserve non-empty directories containing user-added files.
 		return
 	}
-	expectedParent := parent.Version()
+	// Refresh parent directory metadata after unlinking the managed hook file,
+	// since removing a child updates the directory's mtime on APFS/ext4/NTFS
+	// and reusing pre-unlink metadata causes a spurious version_conflict.
+	freshParent, err := h.lookup(ctx, parentPath, r.RootIdentity)
+	if err != nil || freshParent.Kind != "directory" || freshParent.Identity != r.ParentIdentity {
+		return
+	}
+	expectedParent := freshParent.Version()
 	_, _ = h.mutate(ctx, p.MutationRequest{
 		ID:             r.ParentCleanupID,
 		Operation:      p.MutationRmdir,
@@ -547,7 +554,7 @@ func (h *ManagedHook) cleanupLocked(ctx context.Context) error {
 		return err
 	}
 	if clean.State == "committed" {
-		h.tryRemoveEmptyParentLocked(ctx, r, parentPath, parent)
+		h.tryRemoveEmptyParentLocked(ctx, r, parentPath)
 		return h.removeReceipt()
 	}
 	if clean.State == "rejected" {
@@ -570,7 +577,7 @@ func (h *ManagedHook) cleanupLocked(ctx context.Context) error {
 	}
 	if expected == nil {
 		// No committed mutation owns a file. Never remove a pre-existing user hook.
-		h.tryRemoveEmptyParentLocked(ctx, r, parentPath, parent)
+		h.tryRemoveEmptyParentLocked(ctx, r, parentPath)
 		return h.removeReceipt()
 	}
 	if path.Dir(name) != parentPath || !strings.HasPrefix(name, parentPath+"/") {
@@ -584,7 +591,7 @@ func (h *ManagedHook) cleanupLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h.tryRemoveEmptyParentLocked(ctx, r, parentPath, parent)
+	h.tryRemoveEmptyParentLocked(ctx, r, parentPath)
 	return h.removeReceipt()
 }
 func (h *ManagedHook) removeReceipt() error {

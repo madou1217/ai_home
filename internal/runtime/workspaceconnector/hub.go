@@ -85,22 +85,43 @@ func (connection *Connection) Closed() <-chan struct{} { return connection.close
 
 func (connection *Connection) Active() bool { return connection != nil && !connection.closed.Load() }
 
-// Send serializes one protocol message. A failed write closes the connection so
-// all pending calls fail instead of waiting for their individual timeouts.
+// Send serializes one protocol message. A failed socket write closes the
+// connection so all pending calls fail instead of waiting for their individual
+// timeouts. Individual caller cancellation before dispatch never tears down the
+// shared multiplexed WebSocket session.
 func (connection *Connection) Send(ctx context.Context, message remoteconnector.Message) error {
 	if connection == nil || connection.closed.Load() {
 		return remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector is disconnected")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		if remoteconnector.IsMountOperation(message.Operation) {
+			return preDispatchUnavailable(message.Operation, "mount request cancelled before dispatch")
+		}
+		return remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
 	}
 	encoded, err := json.Marshal(message)
 	if err != nil {
 		return remoteconnector.NewProtocolError(remoteconnector.CodeInternal, "cannot encode connector message")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	connection.writeMu.Lock()
 	defer connection.writeMu.Unlock()
-	writeCtx, cancel := context.WithTimeout(ctx, connectorWriteWait)
+	if connection.closed.Load() {
+		return remoteconnector.NewProtocolError(remoteconnector.CodeConnectorDisconnected, "connector is disconnected")
+	}
+	if ctx.Err() != nil {
+		if remoteconnector.IsMountOperation(message.Operation) {
+			return preDispatchUnavailable(message.Operation, "mount request cancelled before dispatch")
+		}
+		return remoteconnector.NewProtocolError(remoteconnector.CodeRequestTimeout, "workspace request was cancelled")
+	}
+	// Decouple the shared WebSocket frame write from the caller's request
+	// context: coder/websocket closes the underlying connection whenever a
+	// Write context expires or is cancelled, which would drop unrelated
+	// concurrent RPCs (such as mount lease retirement) on a healthy session.
+	writeCtx, cancel := context.WithTimeout(context.Background(), connectorWriteWait)
 	defer cancel()
 	if err := connection.ws.Write(writeCtx, websocket.MessageText, encoded); err != nil {
 		connection.Close("write_failed")

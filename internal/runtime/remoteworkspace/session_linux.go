@@ -207,11 +207,12 @@ func startACPOnWorkspace(ctx context.Context, workspace *NativeWorkspace, cfg Na
 		cfg.Agent.Command = binary
 		cfg.Agent.ProcessDir = "/"
 	}
-	// Remote metadata probes can require many sequential WAN round trips.
-	// Keep the ordinary local ACP timeout unchanged and respect an explicit
-	// caller budget; only native sessions need a larger default.
+	// Remote metadata probes (e.g. Git + workspace customization discovery over
+	// WAN zero-TTL FUSE) can require many sequential round trips. Keep the
+	// ordinary local ACP timeout unchanged and respect an explicit caller budget;
+	// only native sessions need a larger default.
 	if cfg.Agent.Handshake <= 0 {
-		cfg.Agent.Handshake = 120 * time.Second
+		cfg.Agent.Handshake = 300 * time.Second
 	}
 	cfg.Agent.Dir = host.Root()
 	cfg.Agent.Files = host

@@ -225,6 +225,9 @@ icacls C:\path\to\workspace /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
 icacls C:\path\to\state /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
 ```
 
+- 在 Linux（AWS / Ubuntu Desktop / WSL2）通过 `aih workspace native --mount-only` 挂载 Windows NTFS 权威端时，默认仅允许私有 POSIX 模式（`0600`）创建文件；若需常规项目权限（如 `0644`）继承 NTFS ACL，须显式传入 `--allow-native-acl-inherit`。
+- 五环境（macOS / Windows 11 / Ubuntu Desktop / WSL2 / AWS Linux）角色边界与真机复验见 [R08 五环境跨平台闭环验收](./2026-12-08-cross-platform-5env-r08.md)。
+
 ## 4. P2P 目前是什么状态
 
 P2P 的目标是两台设备直接交换数据；协调服务器只交换连接信息，不替双方转发文件。

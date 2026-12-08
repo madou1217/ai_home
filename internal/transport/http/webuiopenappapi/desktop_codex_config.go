@@ -102,16 +102,19 @@ func buildCodexDesktopConfig(input codexDesktopConfigInput) string {
 	switch mode {
 	case codexDesktopModeAPIKey:
 		root = append(root,
-			`preferred_auth_method = "apikey"`,
 			`model_provider = "`+accountKey+`"`,
 		)
+		if baseURL := strings.TrimSpace(input.AccountBaseURL); baseURL != "" {
+			// 同步绑定内置 openai_base_url：桌面端若恢复历史 openai 线程，绝不把
+			// 第三方/自定义端点账号的 API Key 发往 https://api.openai.com/v1。
+			root = append(root, `openai_base_url = "`+escapeTomlBasicString(baseURL)+`"`)
+		}
 		if model := strings.TrimSpace(input.Model); model != "" {
 			root = append(root, `model = "`+escapeTomlBasicString(model)+`"`)
 		}
 	case codexDesktopModeNative:
 		// OAuth 直连：不写 model_provider，Codex 默认使用内置 openai + auth.json 的
-		// ChatGPT 授权；preferred_auth_method 供旧版 Codex 选择 OAuth 登录态。
-		root = append(root, `preferred_auth_method = "oauth"`)
+		// ChatGPT 授权。不再写已废弃的 preferred_auth_method（Codex ≥0.174 会报忽略错误）。
 	case codexDesktopModeRelay:
 		// relay 的凭据来自进程环境（env_key），auth.json 仍保留 OAuth 登录态，
 		// 让桌面端 UI 继续显示已登录。

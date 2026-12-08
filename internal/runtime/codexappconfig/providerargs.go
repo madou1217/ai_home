@@ -47,6 +47,7 @@ func BuildProviderArgs(env map[string]string, options ProviderArgsOptions) []str
 	values = append(values, "model_provider="+providerKey)
 	if baseURL != "" {
 		values = append(values, "model_providers."+providerKey+".base_url="+baseURL)
+		values = append(values, "openai_base_url=\""+escapeTomlBasicString(baseURL)+"\"")
 	}
 	values = append(values, "model_providers."+providerKey+".wire_api=responses")
 

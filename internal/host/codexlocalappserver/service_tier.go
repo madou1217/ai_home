@@ -18,17 +18,22 @@ const launchConfigTimeout = 4 * time.Second
 
 var errLaunchConfig = errors.New("local_app_server_effective_config_unavailable")
 
-// effectiveServiceTier delegates layers, TOML syntax, -c precedence, project
+type launchConfig struct {
+	serviceTier   *string
+	modelProvider string
+}
+
+// effectiveLaunchConfig delegates layers, TOML syntax, -c precedence, project
 // trust and CODEX_HOME resolution to the actual native app-server. No native
 // thread is loaded or written. The probe is private and has bounded lifetime.
-func effectiveServiceTier(parent context.Context, config Config, env []string) (*string, error) {
+func effectiveLaunchConfig(parent context.Context, config Config, env []string) (launchConfig, error) {
 	ctx, cancel := context.WithTimeout(parent, launchConfigTimeout)
 	defer cancel()
 	process, err := codexappserverws.StartAppServerProcess(codexappserverws.StartProcessOptions{
 		Command: config.Command, Args: config.Args, Env: env, Dir: config.Cwd, WindowsVerbatim: config.WindowsVerbatim,
 	})
 	if err != nil {
-		return nil, errLaunchConfig
+		return launchConfig{}, errLaunchConfig
 	}
 	stop := context.AfterFunc(ctx, process.Close)
 	var stderr sync.WaitGroup
@@ -78,35 +83,43 @@ func effectiveServiceTier(parent context.Context, config Config, env []string) (
 		"capabilities": map[string]bool{"experimentalApi": true},
 	})
 	if err != nil {
-		return nil, err
+		return launchConfig{}, err
 	}
 	if _, err := io.WriteString(process.Stdin(), "{\"method\":\"initialized\"}\n"); err != nil {
-		return nil, errLaunchConfig
+		return launchConfig{}, errLaunchConfig
 	}
 	raw, err := call(2, "config/read", map[string]any{"cwd": config.Cwd, "includeLayers": false})
 	if err != nil {
-		return nil, err
+		return launchConfig{}, err
 	}
 	var response struct {
 		Config map[string]json.RawMessage `json:"config"`
 	}
 	if json.Unmarshal(raw, &response) != nil || response.Config == nil {
-		return nil, errLaunchConfig
+		return launchConfig{}, errLaunchConfig
+	}
+	out := launchConfig{modelProvider: "openai"}
+	if providerRaw, known := response.Config["model_provider"]; known && len(providerRaw) > 0 && string(providerRaw) != "null" {
+		var provider string
+		if json.Unmarshal(providerRaw, &provider) == nil && strings.TrimSpace(provider) != "" {
+			out.modelProvider = strings.TrimSpace(provider)
+		}
 	}
 	value, known := response.Config["service_tier"]
 	if !known || string(value) == "null" {
-		return nil, nil
+		return out, nil
 	}
 	var tier string
 	if json.Unmarshal(value, &tier) != nil || tier == "" || len(tier) > 256 || strings.TrimSpace(tier) != tier {
-		return nil, errLaunchConfig
+		return launchConfig{}, errLaunchConfig
 	}
 	for _, character := range tier {
 		if unicode.IsControl(character) || unicode.IsSpace(character) {
-			return nil, errLaunchConfig
+			return launchConfig{}, errLaunchConfig
 		}
 	}
-	return &tier, nil
+	out.serviceTier = &tier
+	return out, nil
 }
 
 // Bound memory independently of the native schema; raw config may contain

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,6 +44,9 @@ type FrameBridgeOptions struct {
 	// ThreadFilter 仅用于共享后端：丢弃不属于本终端的线程事件，
 	// 保留响应与没有 threadId 的全局事件。
 	ThreadFilter *ThreadFilter
+	// BeforeThreadResume 在转发 thread/resume 之前调用，允许本地宿主把线程的持久化
+	// model_provider 对齐到当前启动的 targetProvider。返回 true 表示已对齐。
+	BeforeThreadResume func(ctx context.Context, threadID, targetProvider string) bool
 }
 
 // ValidateStdioBridgePreflight is pure: a future stdio caller must call it
@@ -246,7 +250,20 @@ func BridgeStdio(parent context.Context, frames FrameTransport, stdio *StdioBrid
 			logError(err)
 			break
 		}
-		rewritten := RewriteClientMessage(raw, options.Rewrite)
+		rewriteOpts := options.Rewrite
+		if threadID, explicitProvider, isResume := ExtractThreadResumeInfo(raw); isResume && options.BeforeThreadResume != nil {
+			target := strings.TrimSpace(rewriteOpts.TargetModelProvider)
+			if explicit := strings.TrimSpace(explicitProvider); explicit != "" && !IsInterchangeableCodexProvider(explicit) {
+				target = ""
+			}
+			if threadID != "" && target != "" && IsInterchangeableCodexProvider(target) {
+				if options.BeforeThreadResume(ctx, threadID, target) {
+					rewriteOpts.PreserveThreadProviderOnResume = false
+					rewriteOpts.ResumeModelProvider = target
+				}
+			}
+		}
+		rewritten := RewriteClientMessage(raw, rewriteOpts)
 		options.ThreadFilter.ObserveClientMessage(rewritten)
 		if _, err = tracker.TryRememberRequest(rewritten); err != nil {
 			logError(err)

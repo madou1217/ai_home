@@ -1,6 +1,9 @@
 package clilaunch
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // 本文件是受管 Provider（aih_server）启动参数的唯一声明处。
 //
@@ -51,6 +54,11 @@ func managedProviderArguments(baseURL string, auth ManagedProviderAuth) []string
 		"-c", fmt.Sprintf("model_providers.%s.name=%q", apiProviderKey, apiProviderLabel),
 		"-c", fmt.Sprintf("model_providers.%s.base_url=%s", apiProviderKey, baseURL),
 		"-c", fmt.Sprintf("model_providers.%s.wire_api=responses", apiProviderKey),
+	}
+	if trimmed := strings.TrimSpace(baseURL); trimmed != "" {
+		// 纵深防御：同步钉住内置 openai_base_url，避免任何旁路或未对齐的 openai
+		// 线程把自定义端点账号的 API Key 或网关密钥发往 https://api.openai.com/v1。
+		arguments = append(arguments, "-c", fmt.Sprintf("openai_base_url=%q", trimmed))
 	}
 	if auth == ManagedProviderAuthEnvKey {
 		arguments = append(arguments,

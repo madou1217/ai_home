@@ -14,6 +14,8 @@ type StdioBridgeOptions struct {
 	LogError      func(error)
 	// ThreadFilter 仅用于共享后端：丢弃不属于本终端的线程事件。
 	ThreadFilter *codexappserverws.ThreadFilter
+	// BeforeThreadResume 在本地 app-server 转发 thread/resume 之前对齐持久化 provider。
+	BeforeThreadResume func(ctx context.Context, threadID, targetProvider string) bool
 }
 
 type websocketFrameTransport struct{ conn *websocket.Conn }
@@ -44,6 +46,7 @@ func BridgeAppServerStdio(parent context.Context, conn *websocket.Conn, stdio *S
 	}, codexappserverws.FrameBridgeOptions{
 		Rewrite: options.Rewrite, MaxFrameBytes: limit,
 		LogDebug: options.LogDebug, LogError: options.LogError,
-		ThreadFilter: options.ThreadFilter,
+		ThreadFilter:       options.ThreadFilter,
+		BeforeThreadResume: options.BeforeThreadResume,
 	})
 }

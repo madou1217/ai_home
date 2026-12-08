@@ -48,6 +48,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/codebuddymodels"
 	"github.com/madou1217/ai_home/internal/runtime/codexexecintent"
 	"github.com/madou1217/ai_home/internal/runtime/codexhostauth"
+	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
 	runtimeegress "github.com/madou1217/ai_home/internal/runtime/egress"
 	"github.com/madou1217/ai_home/internal/runtime/launchsettings"
 	"github.com/madou1217/ai_home/internal/runtime/providercli"
@@ -412,6 +413,9 @@ func New(ctx context.Context, options Options) (*App, error) {
 		AIHomeDir:    options.AIHomeDir,
 		CodexHomeDir: codexHomeDir,
 		PrepareNative: func(ctx context.Context, providerID, command string, args, env []string) ([]string, func(), error) {
+			if strings.EqualFold(strings.TrimSpace(providerID), "codex") {
+				codexstatepage.AlignDirectResumeProvider(ctx, hostHomeDir, args, env)
+			}
 			prepared, lease, err := codexexecintent.Prepare(ctx, providerID, command, args, env)
 			if err != nil {
 				return nil, nil, err

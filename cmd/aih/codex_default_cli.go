@@ -112,6 +112,7 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 		}
 		spawnEnv = injected
 	}
+	codexstatepage.AlignDirectResumeProvider(ctx, hostHome, forwardArgs, spawnEnv)
 	if codexexecintent.IsExecResume(forwardArgs) {
 		prepared, lease, prepErr := codexexecintent.Prepare(ctx, "codex", upstream, forwardArgs, spawnEnv)
 		if prepErr != nil {

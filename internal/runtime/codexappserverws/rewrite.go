@@ -31,6 +31,13 @@ type RewriteOptions struct {
 	// openai / aih_server / aih_* provider 覆盖，避免 Codex 0.174 报
 	// "Cannot change this thread's model provider ... on resume"。
 	PreserveThreadProviderOnResume bool
+	// TargetModelProvider 是当前本地 app-server 的生效 model_provider（来自 config/read）。
+	// 配合 FrameBridgeOptions.BeforeThreadResume 使用：在 thread/resume 前先把线程
+	// 持久化 provider 对齐到当前启动目标，避免 API Key / 网关账号被带回内置 openai。
+	TargetModelProvider string
+	// ResumeModelProvider 非空时，在 thread/resume 上显式写入该 modelProvider 并清除
+	// 冲突的可互换 config.model_provider，优先于 PreserveThreadProviderOnResume。
+	ResumeModelProvider string
 }
 
 // RewriteClientMessage preserves the scoped app-server compatibility contract:
@@ -125,18 +132,37 @@ func RewriteClientMessage(raw []byte, opts RewriteOptions) []byte {
 				changed = true
 			}
 		}
-		// Codex 0.174 拒绝在 thread/resume 时切换 model_provider（即使同属 Responses
-		// 协议的 openai 与 aih_server）。去掉 TUI 带上的启动级 provider 覆盖后，
-		// app-server 按线程持久化记录的 provider 恢复，不再触发 -32600。
+		// thread/resume 的 provider 处理：
+		//   1. 若已通过本地 state DB 把线程对齐到当前启动目标（ResumeModelProvider 非空），
+		//      显式固定 params.modelProvider，保证 API Key / 网关 / OAuth 账号始终走本次启动
+		//      对应的 provider（不会把自定义端点账号的 key 发往 api.openai.com）。
+		//   2. 否则在开启 PreserveThreadProviderOnResume 时（例如远端代理或非可互换
+		//      provider 如 bedrock），剥离可互换覆盖，避免 Codex 0.174 报 -32600。
 		// thread/start 与 thread/fork 不受影响：start 用当前启动 provider，fork 允许切换。
-		if method == "thread/resume" && opts.PreserveThreadProviderOnResume {
-			if isInterchangeableCodexProvider(params["modelProvider"]) {
-				delete(params, "modelProvider")
-				changed = true
-			}
-			if isInterchangeableCodexProvider(cfg["model_provider"]) {
-				delete(cfg, "model_provider")
-				changed = true
+		if method == "thread/resume" {
+			if target := strings.TrimSpace(opts.ResumeModelProvider); target != "" {
+				curProvider := unmarshalTrimmedString(params["modelProvider"])
+				if curProvider == "" || IsInterchangeableCodexProvider(curProvider) {
+					if curProvider != target {
+						if encoded, err := marshalNoEscapeHTML(target); err == nil {
+							params["modelProvider"] = encoded
+							changed = true
+						}
+					}
+				}
+				if isInterchangeableCodexProvider(cfg["model_provider"]) {
+					delete(cfg, "model_provider")
+					changed = true
+				}
+			} else if opts.PreserveThreadProviderOnResume {
+				if isInterchangeableCodexProvider(params["modelProvider"]) {
+					delete(params, "modelProvider")
+					changed = true
+				}
+				if isInterchangeableCodexProvider(cfg["model_provider"]) {
+					delete(cfg, "model_provider")
+					changed = true
+				}
 			}
 		}
 		// 共享后端不带进程级会话身份：改由每个终端在线程创建时声明自己的身份。
@@ -247,6 +273,44 @@ func isJSONTrue(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("true"))
 }
 
+// IsInterchangeableCodexProvider 判断 provider 是否属于 AIH 与内置 OpenAI 共用的
+// Responses 协议族（openai、aih、aih_server 及 aih_*）。
+func IsInterchangeableCodexProvider(provider string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(provider))
+	return normalized == "openai" ||
+		normalized == "aih" ||
+		normalized == "aih_server" ||
+		strings.HasPrefix(normalized, "aih_")
+}
+
+// ExtractThreadResumeInfo 从客户端 JSON-RPC 帧中提取 thread/resume 的线程 ID 与
+// 请求里显式携带的 provider（params.modelProvider 或 params.config.model_provider）。
+func ExtractThreadResumeInfo(raw []byte) (threadID, explicitProvider string, ok bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", "", false
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &payload); err != nil || payload == nil {
+		return "", "", false
+	}
+	if extractTrimmedMethod(payload["method"]) != "thread/resume" {
+		return "", "", false
+	}
+	params := parseRawObjectOrNil(payload["params"])
+	if params == nil {
+		return "", "", true
+	}
+	threadID = extractRequestThreadID(payload["params"])
+	explicitProvider = unmarshalTrimmedString(params["modelProvider"])
+	if explicitProvider == "" {
+		if cfg := parseRawObjectOrNil(params["config"]); cfg != nil {
+			explicitProvider = unmarshalTrimmedString(cfg["model_provider"])
+		}
+	}
+	return threadID, explicitProvider, true
+}
+
 func isInterchangeableCodexProvider(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -256,8 +320,7 @@ func isInterchangeableCodexProvider(raw json.RawMessage) bool {
 	if err := json.Unmarshal(trimmed, &provider); err != nil {
 		return false
 	}
-	normalized := strings.ToLower(strings.TrimSpace(provider))
-	return normalized == "openai" || normalized == "aih_server" || strings.HasPrefix(normalized, "aih_")
+	return IsInterchangeableCodexProvider(provider)
 }
 
 func isJSONEmptyString(raw json.RawMessage) bool {

@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madou1217/ai_home/internal/adapters/providerstorage/providerroot"
 	"github.com/madou1217/ai_home/internal/runtime/codexappserverws"
+	"github.com/madou1217/ai_home/internal/runtime/codexstatepage"
 	"github.com/madou1217/ai_home/internal/transport/http/codexappserverapi"
 )
 
@@ -73,7 +75,7 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	defer cancel()
 	stopHost := context.AfterFunc(h.ctx, cancel)
 	defer stopHost()
-	tier, err := effectiveServiceTier(ctx, h.config, h.env)
+	launch, err := effectiveLaunchConfig(ctx, h.config, h.env)
 	if err != nil {
 		http.Error(response, "local_app_server_effective_config_unavailable", http.StatusBadGateway)
 		return
@@ -89,9 +91,24 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	rewrite := codexappserverws.RewriteOptions{
 		Cwd:                            h.config.Cwd,
 		SkipInjectCwd:                  !h.config.InjectCwd,
-		ServiceTier:                    tier,
+		ServiceTier:                    launch.serviceTier,
 		CurrentAccountOnly:             h.config.CurrentAccountOnly,
 		PreserveThreadProviderOnResume: preserveProvider,
+		TargetModelProvider:            launch.modelProvider,
+	}
+	sqliteHome := resolveCodexSQLiteHome(h.env)
+	beforeThreadResume := func(callCtx context.Context, threadID, targetProvider string) bool {
+		if sqliteHome == "" {
+			return false
+		}
+		alignCtx, alignCancel := context.WithTimeout(callCtx, 3*time.Second)
+		defer alignCancel()
+		aligned, alignErr := codexstatepage.AlignThreadModelProvider(alignCtx, sqliteHome, threadID, targetProvider)
+		if alignErr != nil {
+			fmt.Fprintf(os.Stderr, "[aih] align thread %s provider to %s failed: %v\n", threadID, targetProvider, alignErr)
+			return false
+		}
+		return aligned
 	}
 	// 身份等价的终端复用同一个 app-server 进程；插件/MCP 子进程仍按线程各自拉起。
 	// 共享后端不再携带进程级会话身份，改由每个终端在线程创建时声明。
@@ -104,8 +121,9 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 				Stdout: session.Stdout,
 				Close:  session.Close,
 			}, codexappserverapi.StdioBridgeOptions{
-				Rewrite:      rewrite,
-				ThreadFilter: codexappserverws.NewThreadFilter(nil),
+				Rewrite:            rewrite,
+				ThreadFilter:       codexappserverws.NewThreadFilter(nil),
+				BeforeThreadResume: beforeThreadResume,
 			})
 			return
 		}
@@ -122,7 +140,24 @@ func (h *handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 	stdio := &codexappserverapi.StdioSession{Stdin: process.Stdin(), Stdout: process.Stdout(), Stderr: process.Stderr(), Wait: func() error { <-process.Done(); return process.WaitErr() }, Close: func() error { process.Close(); return nil }}
-	codexappserverapi.BridgeAppServerStdio(ctx, conn, stdio, codexappserverapi.StdioBridgeOptions{Rewrite: rewrite})
+	codexappserverapi.BridgeAppServerStdio(ctx, conn, stdio, codexappserverapi.StdioBridgeOptions{
+		Rewrite:            rewrite,
+		BeforeThreadResume: beforeThreadResume,
+	})
+}
+
+func resolveCodexSQLiteHome(env []string) string {
+	values := envMap(env)
+	if dir := strings.TrimSpace(values["CODEX_SQLITE_HOME"]); dir != "" {
+		return dir
+	}
+	if dir := strings.TrimSpace(values["CODEX_HOME"]); dir != "" {
+		return dir
+	}
+	if home := strings.TrimSpace(values["HOME"]); home != "" {
+		return filepath.Join(home, providerroot.ConfigDir("codex"))
+	}
+	return ""
 }
 
 // acquireSharedBackend 按身份指纹借用可复用的后端；关闭时回落到每终端后端。

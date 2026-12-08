@@ -163,6 +163,10 @@ func acquirePooledBackend(ctx context.Context, config Config, env []string) (*Po
 
 func startPooledBackend(ctx context.Context, root, key string, config Config, args []string, env []string) (*PoolLease, error) {
 	statePath := filepath.Join(root, key+".json")
+	if previous, ok := readPoolState(statePath); ok && previous.PID != os.Getpid() && platform.ProcessAlive(previous.PID) && !backendReady(previous.URL) {
+		terminatePooledBackend(previous)
+		_ = os.Remove(statePath)
+	}
 	backend, err := codexappserverws.StartSharedBackend(codexappserverws.SharedBackendOptions{
 		Command: config.Command,
 		Args:    args,
@@ -173,12 +177,24 @@ func startPooledBackend(ctx context.Context, root, key string, config Config, ar
 	if err != nil {
 		return nil, err
 	}
+	started := poolState{Version: poolStateVersion, PID: backend.PID, URL: backend.URL, CreatedAt: time.Now().Unix()}
 	// 预热后再发布租约：避免并发终端各自拉起一套 MCP。
 	warmSharedBackend(ctx, backend.PID, backend.URL, config.Cwd)
-	if err = writePoolState(statePath, poolState{Version: poolStateVersion, PID: backend.PID, URL: backend.URL, CreatedAt: time.Now().Unix()}); err != nil {
+	if err := ctx.Err(); err != nil {
+		terminatePooledBackend(started)
 		return nil, err
 	}
-	return newPoolLease(root, key, backend.URL)
+	if err = writePoolState(statePath, started); err != nil {
+		terminatePooledBackend(started)
+		return nil, err
+	}
+	lease, err := newPoolLease(root, key, backend.URL)
+	if err != nil {
+		terminatePooledBackend(started)
+		_ = os.Remove(statePath)
+		return nil, err
+	}
+	return lease, nil
 }
 
 func leaseExistingBackend(root, key, cwd string) (*PoolLease, bool) {

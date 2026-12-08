@@ -163,7 +163,7 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 		return runShell(arguments[1:], runtime)
 	}
 	if providerID == "ssh" {
-		return runSSH(arguments[1:], runtime)
+		return runSSH(ctx, arguments[1:], runtime)
 	}
 	if providerID == "clip" {
 		return runClip(ctx, arguments[1:], runtime)

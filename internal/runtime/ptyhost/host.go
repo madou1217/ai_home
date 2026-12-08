@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/term"
 
@@ -80,6 +81,7 @@ func Run(ctx context.Context, config Config) (int, error) {
 		return 0, err
 	}
 
+	stdinIsTTY := isTerminalReader(config.Stdin)
 	restore, err := enterRaw(config.Stdin)
 	if err != nil {
 		return 0, err
@@ -102,17 +104,10 @@ func Run(ctx context.Context, config Config) (int, error) {
 	}
 
 	done := make(chan struct{})
+	var doneOnce sync.Once
+	closeDone := func() { doneOnce.Do(func() { close(done) }) }
 	inputDone := make(chan struct{})
 	inputStop := make(chan struct{})
-
-	// context 取消时主动杀子进程：只 Close PTY 主端不保证 TUI 退出。
-	go func() {
-		select {
-		case <-ctx.Done():
-			killSession(session)
-		case <-done:
-		}
-	}()
 
 	resizeCh := make(chan pty.Size, 1)
 	stopResize := startResizeWatcher(ctx, func() (pty.Size, bool) {
@@ -135,12 +130,31 @@ func Run(ctx context.Context, config Config) (int, error) {
 	}()
 
 	// 先停 resize 并等它退出，再关 PTY：否则 Resize 的 ioctl 会和 Close 并发。
+	// 同时在 session.Wait() 之前关闭内层 PTY 主端，避免 macOS 上子进程退出时
+	// 因内层 PTY 输出队列未排空而卡在 ttyclose (?Es) 内核死锁。
+	var closeSessionOnce sync.Once
+	closeSession := func() {
+		closeSessionOnce.Do(func() {
+			closeDone()
+			stopResize()
+			resizeWG.Wait()
+			_ = session.Close()
+		})
+	}
+
+	// context 取消时主动杀子进程并关闭内层 PTY 主端。
+	go func() {
+		select {
+		case <-ctx.Done():
+			killSession(session)
+			closeSession()
+		case <-done:
+		}
+	}()
+
 	defer func() {
-		close(done)
-		stopResize()
-		resizeWG.Wait()
+		closeSession()
 		close(inputStop)
-		_ = session.Close()
 		// The input pump uses a cancellable fd poll for real terminal/file
 		// descriptors, so it cannot continue consuming the caller's shell input
 		// after the child exits. Generic readers have no portable cancellation
@@ -164,16 +178,38 @@ func Run(ctx context.Context, config Config) (int, error) {
 	if config.WrapInputWriter != nil {
 		inputWriter = config.WrapInputWriter(inputWriter)
 	}
+	var ttyHangup atomic.Bool
 	go func() {
 		defer close(inputDone)
-		copyInputUntilStopped(inputWriter, config.Stdin, inputStop)
+		if copyInputUntilStopped(inputWriter, config.Stdin, inputStop) && stdinIsTTY {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			ttyHangup.Store(true)
+			killSession(session)
+			closeSession()
+		}
 	}()
 
-	_, outputErr := io.Copy(config.Stdout, session)
+	var stdoutWriteFailed atomic.Bool
+	_, outputErr := io.Copy(writeErrorHook{
+		target: config.Stdout,
+		onErr:  func() { stdoutWriteFailed.Store(true) },
+	}, session)
+	if stdoutWriteFailed.Load() && stdinIsTTY {
+		ttyHangup.Store(true)
+		killSession(session)
+	}
+	closeSession()
 	waitErr := session.Wait()
 
 	if ctx.Err() != nil {
 		return 130, &ExitError{Code: 130}
+	}
+	if ttyHangup.Load() {
+		return 129, &ExitError{Code: 129}
 	}
 	if outputErr != nil && !errors.Is(outputErr, io.EOF) {
 		return 1, outputErr
@@ -186,6 +222,24 @@ func Run(ctx context.Context, config Config) (int, error) {
 		return code, &ExitError{Code: code}
 	}
 	return 0, nil
+}
+
+func isTerminalReader(input io.Reader) bool {
+	file, ok := input.(interface{ Fd() uintptr })
+	return ok && term.IsTerminal(int(file.Fd()))
+}
+
+type writeErrorHook struct {
+	target io.Writer
+	onErr  func()
+}
+
+func (hook writeErrorHook) Write(payload []byte) (int, error) {
+	count, err := hook.target.Write(payload)
+	if err != nil && hook.onErr != nil {
+		hook.onErr()
+	}
+	return count, err
 }
 
 // enterRaw 只在 stdin 是真终端时切换 raw；脚本/管道保持原样。

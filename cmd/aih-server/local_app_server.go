@@ -9,7 +9,7 @@ import (
 )
 
 func runCodexLocalAppServer(args []string) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	return codexlocalappserver.Run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
 }

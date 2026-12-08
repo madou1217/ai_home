@@ -1,6 +1,7 @@
 package sshbridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -170,6 +172,14 @@ func writeStatus(stream io.Writer, message string) {
 
 // Run 执行一次包装后的 SSH 会话，返回进程退出码。
 func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
+	return RunContext(context.Background(), arguments, stdin, stdout, stderr)
+}
+
+// RunContext 执行一次可取消的包装 SSH 会话，并在外层终端挂断或上下文取消时终止 ssh 子进程。
+func RunContext(ctx context.Context, arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for _, argument := range arguments {
 		if argument == "--" {
 			break
@@ -194,7 +204,8 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	interactive := stdin != nil && term.IsTerminal(int(stdin.Fd())) && isTerminalWriter(stdout)
+	stdinIsTTY := stdin != nil && term.IsTerminal(int(stdin.Fd()))
+	interactive := stdinIsTTY && isTerminalWriter(stdout)
 	var ready *frameReadyWriter
 	if parsed.ClipFrames || parsed.ClipTmux {
 		validRemote := len(parsed.RemoteArgs) >= 2 && isRemoteAIH(parsed.RemoteArgs[0], parsed.WindowsArgv)
@@ -236,10 +247,40 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "\x1b[31m[aih ssh]\x1b[0m failed to start ssh: %v\n", err)
 		return 1
 	}
+	if ctx.Err() != nil {
+		return 130
+	}
 	if err := child.Start(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "\x1b[31m[aih ssh]\x1b[0m failed to start ssh: %v\n", err)
 		return 1
 	}
+
+	waitDone := make(chan struct{})
+	var terminateOnce sync.Once
+	terminateChild := func() {
+		terminateOnce.Do(func() {
+			_ = childInput.Close()
+			if child.Process == nil {
+				return
+			}
+			if err := child.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				_ = child.Process.Kill()
+				return
+			}
+			select {
+			case <-waitDone:
+			case <-time.After(1500 * time.Millisecond):
+				_ = child.Process.Kill()
+			}
+		})
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			terminateChild()
+		case <-waitDone:
+		}
+	}()
 
 	var previousState *term.State
 	if interactive {
@@ -324,6 +365,11 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 				}
 				if readErr != nil {
 					_ = childInput.Close()
+					select {
+					case <-waitDone:
+					case <-time.After(300 * time.Millisecond):
+						terminateChild()
+					}
 					return
 				}
 			}
@@ -332,6 +378,13 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 		go func() {
 			_, _ = io.Copy(childInput, stdin)
 			_ = childInput.Close()
+			if stdinIsTTY {
+				select {
+				case <-waitDone:
+				case <-time.After(300 * time.Millisecond):
+					terminateChild()
+				}
+			}
 		}()
 	}
 
@@ -356,6 +409,7 @@ func Run(arguments []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 
 	waitErr := child.Wait()
+	close(waitDone)
 	if ready != nil {
 		_ = ready.Flush()
 	}

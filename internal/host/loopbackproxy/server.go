@@ -74,7 +74,7 @@ func Run(parent context.Context, options Options, handler http.Handler) error {
 			go func() { active.Wait(); close(done) }()
 			select {
 			case <-done:
-			case <-time.After(3 * time.Second):
+			case <-time.After(6 * time.Second):
 				return errors.New("loopback_proxy_connections_not_closed")
 			}
 			return errors.Join(err, serveErr)

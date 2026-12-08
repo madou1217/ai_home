@@ -13,19 +13,25 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
 )
 
 const localRemoteTokenEnv = "AIH_CODEX_LOCAL_REMOTE_TOKEN"
+const localAppServerStopGrace = 7 * time.Second
+const localAppServerKillGrace = 2 * time.Second
 
 type localAppServer struct {
 	RemoteURL string
 	Token     string
 	command   *exec.Cmd
 	stdin     io.WriteCloser
+	stdout    io.ReadCloser
 	cleanup   func()
+	closeOnce sync.Once
 }
 
 // startLocalAppServer 启动 aih-server __codex-local-app-server，读取 ready 端口。
@@ -34,7 +40,11 @@ func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string,
 	if err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, binary, "__codex-local-app-server", "--parent-pid", strconv.Itoa(os.Getpid()))
+	// Do not bind ctx directly with exec.CommandContext: Go's default cancel
+	// sends SIGKILL, which skips defer lease.Release() and strands pooled
+	// `codex app-server` backends + MCP children. Close() sends SIGTERM first
+	// and waits for clean lease release, while --parent-pid handles parent crashes.
+	command := exec.Command(binary, "__codex-local-app-server", "--parent-pid", strconv.Itoa(os.Getpid()))
 	command.Env = env
 	command.Stderr = stderr
 	stdin, err := command.StdinPipe()
@@ -48,7 +58,7 @@ func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string,
 	if err := command.Start(); err != nil {
 		return nil, err
 	}
-	proxy := &localAppServer{command: command, stdin: stdin}
+	proxy := &localAppServer{command: command, stdin: stdin, stdout: stdout}
 	fail := func(cause error) (*localAppServer, error) {
 		proxy.Close()
 		return nil, cause
@@ -129,15 +139,43 @@ func (proxy *localAppServer) Close() {
 	if proxy == nil {
 		return
 	}
-	if proxy.cleanup != nil {
-		proxy.cleanup()
+	proxy.closeOnce.Do(func() {
+		if proxy.cleanup != nil {
+			proxy.cleanup()
+		}
+		if proxy.stdin != nil {
+			_ = proxy.stdin.Close()
+		}
+		if proxy.command != nil && proxy.command.Process != nil {
+			terminateLocalAppServerProcess(proxy.command.Process)
+		}
+		if proxy.stdout != nil {
+			_ = proxy.stdout.Close()
+		}
+	})
+}
+
+func terminateLocalAppServerProcess(process *os.Process) {
+	if process == nil {
+		return
 	}
-	if proxy.stdin != nil {
-		_ = proxy.stdin.Close()
+	waitDone := make(chan struct{})
+	go func() {
+		_, _ = process.Wait()
+		close(waitDone)
+	}()
+	if err := process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		_ = process.Kill()
 	}
-	if proxy.command != nil && proxy.command.Process != nil {
-		_ = proxy.command.Process.Kill()
-		_, _ = proxy.command.Process.Wait()
+	select {
+	case <-waitDone:
+		return
+	case <-time.After(localAppServerStopGrace):
+	}
+	_ = process.Kill()
+	select {
+	case <-waitDone:
+	case <-time.After(localAppServerKillGrace):
 	}
 }
 

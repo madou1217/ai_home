@@ -714,6 +714,7 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
   var onInvoke: ((String,[String:Any]) -> Any)?
   var onFailure: (() -> Void)?
   private var loaded = false
+  private var isTornDown = false
   private var refreshPending = false
   private var refreshInFlight = false
 
@@ -732,9 +733,7 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
   private init(root: URL) {
     entry = root.appendingPathComponent("quick.html")
     bridge = Bridge()
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let config = SharedLocalWebKit.makeOfflineConfiguration()
     config.userContentController.addScriptMessageHandler(bridge,contentWorld:.page,name:"linguaQuick")
     config.userContentController.addUserScript(WKUserScript(source:"window.LinguaQuickNative={invoke:(command,args={})=>window.webkit.messageHandlers.linguaQuick.postMessage({command,args})};",injectionTime:.atDocumentStart,forMainFrameOnly:true))
     webView = WKWebView(frame:.zero,configuration:config)
@@ -752,7 +751,20 @@ final class TranslationQuickWebView: NSView, WKNavigationDelegate {
     webView.loadFileURL(entry,allowingReadAccessTo:root)
   }
   required init?(coder: NSCoder) { nil }
-  deinit { webView.configuration.userContentController.removeScriptMessageHandler(forName:"linguaQuick",contentWorld:.page) }
+  deinit { teardown() }
+
+  func teardown() {
+    guard !isTornDown else { return }
+    isTornDown = true
+    onInvoke = nil
+    onFailure = nil
+    loaded = false
+    refreshPending = false
+    refreshInFlight = false
+    webView.configuration.userContentController.removeScriptMessageHandler(forName: "linguaQuick", contentWorld: .page)
+    webView.configuration.userContentController.removeAllUserScripts()
+    SharedLocalWebKit.dispose(webView)
+  }
   func refresh() {
     refreshPending = true
     guard loaded, !refreshInFlight else { return }

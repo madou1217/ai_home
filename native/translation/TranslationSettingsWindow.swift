@@ -42,7 +42,7 @@ final class TranslationSettingsWindow: NSObject, NSWindowDelegate {
     self.configuredShortcutEnabled = shortcutEnabled
     self.configuredChatShortcutEnabled = chatShortcutEnabled
     self.onClosed = onClosed
-    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 470), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 470), styleMask: [.titled, .closable], backing: .buffered, defer: true)
     super.init()
     window.title = "AIH 翻译设置"
     window.isReleasedWhenClosed = false

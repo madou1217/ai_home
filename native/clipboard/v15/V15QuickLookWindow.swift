@@ -1034,7 +1034,7 @@ final class V15QuickLookWindow: NSObject, NSWindowDelegate {
       contentRect: NSRect(x: 0, y: 0, width: initW, height: initH),
       styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
       backing: .buffered,
-      defer: false
+      defer: true
     )
     super.init()
 

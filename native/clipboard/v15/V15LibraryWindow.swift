@@ -213,7 +213,7 @@ private final class V15NewTextSheetController: NSObject {
       contentRect: NSRect(x: 0, y: 0, width: 460, height: 280),
       styleMask: [.titled, .closable],
       backing: .buffered,
-      defer: false
+      defer: true
     )
     super.init()
     panel.title = "新建剪贴板文本"
@@ -839,6 +839,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   var onOpenOrbit: (() -> Void)?
   var onQuickOrbitPositionChanged: ((String) -> Void)?
   var onOrbitHotkeyChanged: ((String) -> Void)?
+  var onWindowDidClose: (() -> Void)?
   private var lastReportedOrbitPosition: String?
 
   private let hostWindow: V15LibraryHostWindow
@@ -906,7 +907,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       ),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
-      defer: false
+      defer: true
     )
     window = hostWindow
     super.init()
@@ -973,6 +974,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   deinit {
+    store.deactivateSurface("library")
     stopPaneTimer()
     iconRefreshWork?.cancel()
     if let id = storeObserverID {
@@ -1004,7 +1006,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       LumenScreenshot.shared.configure(enabled: enabled)
     }
     if !origin.isEmpty || !managementKey.isEmpty {
-      store.configure(origin: origin, managementKey: managementKey)
+      store.configure(origin: origin, managementKey: managementKey, deferNetwork: !hostWindow.isVisible)
     } else if enabled {
       store.ensureConfiguredFromLocalConfig()
     }
@@ -1017,6 +1019,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
   func show(selectingItemID targetID: String?) {
     guard isEnabled || LumenInstance.shared.isOpeningExplicitly, LumenInstance.shared.isLocal(LumenOpenIntent(kind: .workspace, selection: targetID)) else { return }
     store.ensureConfiguredFromLocalConfig()
+    store.activateSurface("library")
     store.refreshItems()
     store.refreshSettings()
     store.refreshStatus()
@@ -1032,6 +1035,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     hideSystemWindowButtons()
     applyTheme()
     layoutPanes()
+    rebuildDataAndUI(animateGalleryFLIP: false)
     hostWindow.makeKeyAndOrderFront(nil)
     titlebarView.setWindowKeyState(true)
     NSApp.activate(ignoringOtherApps: true)
@@ -1267,8 +1271,17 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
       guard let self else { return }
       switch event {
       case .itemsUpdated, .itemsCaptured, .itemRestored:
+        guard self.hostWindow.isVisible else { return }
         self.rebuildDataAndUI(animateGalleryFLIP: false)
       case .settingsUpdated:
+        guard self.hostWindow.isVisible else {
+          let pos = self.store.settings.quickOrbitPosition
+          if !pos.isEmpty && pos != self.lastReportedOrbitPosition {
+            self.lastReportedOrbitPosition = pos
+            self.onQuickOrbitPositionChanged?(pos)
+          }
+          return
+        }
         self.settingsView.syncFromStore(animated: true)
         let pos = self.store.settings.quickOrbitPosition
         if !pos.isEmpty && pos != self.lastReportedOrbitPosition {
@@ -1276,8 +1289,10 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
           self.onQuickOrbitPositionChanged?(pos)
         }
       case .statusUpdated:
+        guard self.hostWindow.isVisible else { return }
         self.settingsView.syncFromStore(animated: true)
       case .preferencesUpdated:
+        guard self.hostWindow.isVisible else { return }
         self.applyTheme()
         self.settingsView.syncFromStore(animated: true)
       case .connectionUpdated:
@@ -1296,6 +1311,7 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     ) { [weak self] _ in
       guard let self else { return }
       self.syncOrbitMenuShortcut()
+      guard self.hostWindow.isVisible else { return }
       self.settingsView.syncFromStore(animated: true)
       self.rebuildDataAndUI(animateGalleryFLIP: false)
     }
@@ -1363,6 +1379,8 @@ final class V15LibraryWindow: NSObject, NSWindowDelegate {
     }
     inspectorView.cancelInlineEditIfNeeded()
     stopPaneTimer()
+    store.deactivateSurface("library")
+    onWindowDidClose?()
   }
 
   // MARK: 3-Pane Layout & Interruptible Continuous Collapse (380ms cubic-bezier(.28,.58,.26,1))

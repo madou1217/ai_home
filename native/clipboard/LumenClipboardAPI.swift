@@ -610,6 +610,8 @@ final class LumenClipboardStore {
   private var refreshDebounceWork: DispatchWorkItem?
   private var isRefreshingItems = false
   private var pendingFollowupRefresh = false
+  private var activeSurfaces = Set<String>()
+  private let idleReclaimTimer = IdleTeardownTimer()
 
   // Active live NSPasteboard observer while Orbit is open (§16.4)
   private var liveCaptureTimer: Timer?
@@ -652,26 +654,77 @@ final class LumenClipboardStore {
     }
   }
 
-  func configure(origin: String, managementKey: String) {
+  func configure(origin: String, managementKey: String, deferNetwork: Bool = false) {
     let resolved = LumenLocalConfigLoader.resolve(explicitOrigin: origin, explicitKey: managementKey)
     let changed = api.configure(resolved)
     if resolved.isValid {
-      sse.start(config: resolved)
-      if changed || items.isEmpty {
-        refreshAll()
+      if !deferNetwork || !activeSurfaces.isEmpty {
+        sse.start(config: resolved)
+        if changed || items.isEmpty {
+          refreshAll()
+        }
       }
     } else {
+      idleReclaimTimer.cancel()
       sse.stop()
       connected = false
       notify(.connectionUpdated)
     }
   }
 
+  /// Called by Orbit / Library windows when they become visible so SSE and item
+  /// fetching run only on demand instead of pinning RAM in an idle helper.
+  func activateSurface(_ surfaceID: String) {
+    idleReclaimTimer.cancel()
+    let wasInactive = activeSurfaces.isEmpty
+    activeSurfaces.insert(surfaceID)
+    if !api.isConfigured {
+      let resolved = LumenLocalConfigLoader.resolve()
+      if resolved.isValid {
+        _ = api.configure(resolved)
+      }
+    }
+    guard api.isConfigured else { return }
+    sse.start(config: api.config)
+    if wasInactive || items.isEmpty {
+      refreshAll()
+    }
+  }
+
+  /// Called when Orbit / Library hides or closes. Once all surfaces remain
+  /// hidden past the idle timeout, SSE stops and in-memory clip caches release.
+  func deactivateSurface(_ surfaceID: String) {
+    activeSurfaces.remove(surfaceID)
+    guard activeSurfaces.isEmpty else { return }
+    idleReclaimTimer.schedule { [weak self] in
+      self?.reclaimIdleMemory()
+    }
+  }
+
+  func reclaimIdleMemory() {
+    guard activeSurfaces.isEmpty else { return }
+    idleReclaimTimer.cancel()
+    stopLiveOrbitCapture()
+    refreshDebounceWork?.cancel()
+    refreshDebounceWork = nil
+    sse.stop()
+    connected = false
+    items.removeAll(keepingCapacity: false)
+    detailCache.removeAll(keepingCapacity: false)
+    imagePayloadCache.removeAll(keepingCapacity: false)
+    undoStack.removeAll(keepingCapacity: false)
+    restoredOrderHints.removeAll(keepingCapacity: false)
+    recentlyRestoredIDs.removeAll(keepingCapacity: false)
+    hasLoadedInitialItems = false
+    LumenSourceAppIconCache.shared.clearMemoryCache()
+    notify(.connectionUpdated)
+  }
+
   func ensureConfiguredFromLocalConfig() {
     guard !api.isConfigured else { return }
     let resolved = LumenLocalConfigLoader.resolve()
     if resolved.isValid {
-      configure(origin: resolved.origin, managementKey: resolved.managementKey)
+      configure(origin: resolved.origin, managementKey: resolved.managementKey, deferNetwork: activeSurfaces.isEmpty)
     }
   }
 

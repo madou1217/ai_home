@@ -42,6 +42,23 @@ func (r *clipboardRuntime) DesktopEnabled() bool {
 	return r.desktopEnabled.Load()
 }
 
+// EnableCapture enables local clipboard capture in response to an explicit user prompt.
+func (r *clipboardRuntime) EnableCapture(ctx context.Context) error {
+	if r == nil || r.service == nil {
+		return nil
+	}
+	enabled := true
+	settings, err := r.service.UpdateSettings(ctx, clipboard.SettingsPatch{CaptureEnabled: &enabled})
+	if err != nil {
+		return err
+	}
+	if r.capture != nil {
+		r.capture.SetEnabled(settings.CaptureEnabled)
+	}
+	r.notifySettings(settings)
+	return nil
+}
+
 // QuickOrbitPosition returns the configured Quick Orbit anchor (bottom|left|right).
 func (r *clipboardRuntime) QuickOrbitPosition() string {
 	if r == nil {

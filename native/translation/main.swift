@@ -98,20 +98,52 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   let fullApp = interactiveTranslationLaunch
   let reader = SelectionReader()
   let panel = TranslationPanel(emit: emit)
-  let chatPanel = ChatPanel(emit: emit)
+  // ChatPanel、QuickChatWindow、Lumen Orbit / Library 全部按需懒加载，并在空闲后自动回收。
+  private var _chatPanel: ChatPanel?
   // ⌘⌥C / 「AIH Chat 选中内容」打开的是 WebUI chat/work 的快捷唤起壳；旧的原生
   // ChatPanel 仅在拿不到本机 server 地址时兜底。
-  let quickChat = QuickChatWindow()
+  private var _quickChat: QuickChatWindow?
   var quickChatAvailable = false
-  let quickOrbit = V15OrbitController()
-  let workspaceWindow = V15LibraryWindow()
+  private var quickChatOrigin = ""
+  private var quickChatKey = ""
+  private var _quickOrbit: V15OrbitController?
+  private var _workspaceWindow: V15LibraryWindow?
+  private let workspaceIdleTimer = IdleTeardownTimer()
   let launcherPanel = LauncherPanel(emit: emit)
+  private var launcherOrigin = ""
+  private var launcherKey = ""
+  private var launcherEnabled = false
+  private var lastConfigureEvent: [String: Any]?
   private lazy var launcherTray = LauncherTrayPopover(open: { [weak self] in
     self?.launcherPanel.show()
   }, quit: {
     emit(["version": 1, "type": "error", "code": "desktop_helper_user_exit", "message": "用户从托盘退出桌面助手", "retryable": false])
     NSApp.terminate(nil)
   })
+
+  private enum DesktopModule: String {
+    case translation
+    case chat
+    case clipboard
+    case launcher
+
+    var displayName: String {
+      switch self {
+      case .translation: return "AIH 划词翻译"
+      case .chat: return "AIH Quick Chat"
+      case .clipboard: return "Lumen 剪贴板"
+      case .launcher: return "AIH 启动器"
+      }
+    }
+  }
+  private enum PendingClipboardAction { case orbit, workspace }
+  private static let suppressedPromptsDefaultsKey = "aih.desktop.suppressedDisabledShortcutPrompts"
+  private var suppressedDisabledPrompts: Set<String> = Set(
+    UserDefaults.standard.stringArray(forKey: "aih.desktop.suppressedDisabledShortcutPrompts") ?? []
+  )
+  private var pendingClipboardOpen: PendingClipboardAction?
+  private var pendingLauncherOpen = false
+  private var isPresentingEnablePrompt = false
 
   var helperLease: DesktopHelperLease?
   private var restoredLauncherHandoff = false
@@ -139,6 +171,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     self.panel.content.showShortcutStatus(message)
   }
   var monitors: [Any] = []
+  private var globalKeyMonitor: Any?
   var lastTrusted: Bool?
   var selectionToken = 0
   private var selectionMouseDown: CGPoint?
@@ -150,18 +183,116 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   var contextSelection: SelectedText?
   let contextMenu = NSMenu()
 
+  private func ensureChatPanel() -> ChatPanel {
+    if let existing = _chatPanel { return existing }
+    let created = ChatPanel(emit: emit)
+    if let event = lastConfigureEvent {
+      created.configure(event)
+    }
+    _chatPanel = created
+    return created
+  }
+
+  private func ensureQuickChat() -> QuickChatWindow {
+    if let existing = _quickChat { return existing }
+    let created = QuickChatWindow()
+    created.configure(origin: quickChatOrigin, managementKey: quickChatKey)
+    _quickChat = created
+    return created
+  }
+
+  private func ensureQuickOrbit() -> V15OrbitController {
+    if let existing = _quickOrbit { return existing }
+    let created = V15OrbitController()
+    created.onOpenWorkspace = { [weak self] in
+      self?.ensureWorkspaceWindow().show()
+    }
+    created.onOpenWorkspaceWithSelection = { [weak self] itemID in
+      self?.ensureWorkspaceWindow().show(selectingItemID: itemID)
+    }
+    created.configure(
+      origin: clipboardOrigin,
+      managementKey: clipboardKey,
+      enabled: clipboardEnabled,
+      position: quickOrbitPosition
+    )
+    _quickOrbit = created
+    return created
+  }
+
+  private func ensureWorkspaceWindow() -> V15LibraryWindow {
+    workspaceIdleTimer.cancel()
+    if let existing = _workspaceWindow { return existing }
+    let created = V15LibraryWindow()
+    created.onOpenOrbit = { [weak self] in
+      self?.ensureQuickOrbit().show()
+    }
+    created.onQuickOrbitPositionChanged = { [weak self] nextPos in
+      guard let self else { return }
+      self.quickOrbitPosition = nextPos
+      self.updatePositionMenuChecks()
+      self._quickOrbit?.configure(
+        origin: self.clipboardOrigin,
+        managementKey: self.clipboardKey,
+        enabled: self.clipboardEnabled,
+        position: nextPos
+      )
+    }
+    created.onOrbitHotkeyChanged = { [weak self] nextShortcut in
+      guard let self else { return }
+      let trimmed = nextShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      self.orbitToggleMenuItem?.title = "Quick Orbit \(trimmed)"
+      let cfg = self.lastShortcutConfig
+      self.registerShortcuts(
+        translation: cfg.translation,
+        chat: cfg.chat,
+        translationEnabled: cfg.translationEnabled,
+        chatEnabled: cfg.chatEnabled,
+        clipboard: trimmed,
+        clipboardEnabled: cfg.clipboardEnabled,
+        launcher: cfg.launcher,
+        launcherEnabled: cfg.launcherEnabled
+      )
+    }
+    created.onWindowDidClose = { [weak self] in
+      self?.scheduleWorkspaceIdleTeardown()
+    }
+    created.configure(
+      origin: clipboardOrigin,
+      managementKey: clipboardKey,
+      enabled: clipboardEnabled
+    )
+    _workspaceWindow = created
+    return created
+  }
+
+  private func scheduleWorkspaceIdleTeardown() {
+    guard _workspaceWindow != nil else { return }
+    workspaceIdleTimer.schedule { [weak self] in
+      guard let self, let win = self._workspaceWindow, !win.window.isVisible else { return }
+      self._workspaceWindow = nil
+    }
+  }
+
+  private var isClipboardReady: Bool {
+    clipboardEnabled && (LumenClipboardStore.shared.isConfigured || !clipboardOrigin.isEmpty)
+  }
+
   // Reopening the bundle is an explicit user action, unlike the server-owned
   // background launch. Give the hidden helper a discoverable window entry.
   func applicationWillTerminate(_ notification: Notification) {
+    workspaceIdleTimer.cancel()
+    removeGlobalKeyMonitor()
     launcherTray.remove()
     launcherPanel.shutdown()
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     if fullApp { panel.openSettings() }
-    else if workspaceWindow.isAvailable { workspaceWindow.show() }
-    else if quickChatAvailable { quickChat.show() }
-    else { chatPanel.openFromShortcut() }
+    else if isClipboardReady { ensureWorkspaceWindow().show() }
+    else if quickChatAvailable { ensureQuickChat().show() }
+    else { ensureChatPanel().openFromShortcut() }
     return true
   }
 
@@ -241,11 +372,19 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
   }
 
   @objc private func openClipboardWorkspaceFromMenu() {
-    workspaceWindow.show()
+    if clipboardEnabled {
+      ensureWorkspaceWindow().show()
+    } else {
+      promptEnableAndOpen(module: .clipboard, openClipboardWorkspace: true)
+    }
   }
 
   @objc private func toggleQuickOrbitFromMenu() {
-    quickOrbit.toggle()
+    if clipboardEnabled {
+      ensureQuickOrbit().toggle()
+    } else {
+      promptEnableAndOpen(module: .clipboard, openClipboardWorkspace: false)
+    }
   }
 
   @objc private func selectQuickOrbitPositionFromMenu(_ sender: NSMenuItem) {
@@ -280,7 +419,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         guard let self = self else { return }
         self.quickOrbitPosition = normalized
         self.updatePositionMenuChecks()
-        self.quickOrbit.configure(
+        self._quickOrbit?.configure(
           origin: self.clipboardOrigin,
           managementKey: self.clipboardKey,
           enabled: self.clipboardEnabled,
@@ -294,45 +433,14 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     NSApp.setActivationPolicy(fullApp ? .regular : .accessory)
     installApplicationMenu()
     installClipboardStatusItem()
-    LumenInstance.shared.bind(workspace: { [weak self] in self?.workspaceWindow }, orbit: { [weak self] in self?.quickOrbit })
+    panel.onGlobalKeyMonitorDemandChanged = { [weak self] needed in
+      self?.reconcileGlobalKeyMonitor(needed: needed)
+    }
+    LumenInstance.shared.bind(
+      workspace: { [weak self] in self?.ensureWorkspaceWindow() },
+      orbit: { [weak self] in self?.ensureQuickOrbit() }
+    )
     helperLease?.monitor(launcherPanel) { [weak self] in self?.panel.openSettings() }
-    workspaceWindow.onOpenOrbit = { [weak self] in
-      self?.quickOrbit.show()
-    }
-    workspaceWindow.onQuickOrbitPositionChanged = { [weak self] nextPos in
-      guard let self else { return }
-      self.quickOrbitPosition = nextPos
-      self.updatePositionMenuChecks()
-      self.quickOrbit.configure(
-        origin: self.clipboardOrigin,
-        managementKey: self.clipboardKey,
-        enabled: self.clipboardEnabled,
-        position: nextPos
-      )
-    }
-    workspaceWindow.onOrbitHotkeyChanged = { [weak self] nextShortcut in
-      guard let self else { return }
-      let trimmed = nextShortcut.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty else { return }
-      self.orbitToggleMenuItem?.title = "Quick Orbit \(trimmed)"
-      let cfg = self.lastShortcutConfig
-      self.registerShortcuts(
-        translation: cfg.translation,
-        chat: cfg.chat,
-        translationEnabled: cfg.translationEnabled,
-        chatEnabled: cfg.chatEnabled,
-        clipboard: trimmed,
-        clipboardEnabled: cfg.clipboardEnabled,
-        launcher: cfg.launcher,
-        launcherEnabled: cfg.launcherEnabled
-      )
-    }
-    quickOrbit.onOpenWorkspace = { [weak self] in
-      self?.workspaceWindow.show()
-    }
-    quickOrbit.onOpenWorkspaceWithSelection = { [weak self] itemID in
-      self?.workspaceWindow.show(selectingItemID: itemID)
-    }
     if fullApp {
       panel.configure([
         "target": "zh-Hans",
@@ -401,6 +509,138 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func triggerTranslationFromShortcut() {
+    let application = NSWorkspace.shared.frontmostApplication
+    if let selection = reader.read(explicit: true, application: application) {
+      panel.offer(selection, explicit: true)
+    }
+    emit(["type": "selection-state", "outcome": reader.lastOutcome, "application": reader.lastApplication])
+  }
+
+  private func triggerChatFromShortcut() {
+    if quickChatAvailable {
+      ensureQuickChat().toggle()
+    } else {
+      ensureChatPanel().openFromShortcut()
+    }
+  }
+
+  private func normalizedShortcutKey(_ raw: String) -> String {
+    raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+
+  private func persistSuppressedPrompts() {
+    UserDefaults.standard.set(Array(suppressedDisabledPrompts), forKey: Self.suppressedPromptsDefaultsKey)
+  }
+
+  /// Plan 1 UX: when a module is disabled in settings and the user presses its
+  /// shortcut (or clicks its menu item), ask before enabling & opening it.
+  /// Enabled modules never show a prompt — they silently lazy-load on demand.
+  private func promptEnableAndOpen(module: DesktopModule, openClipboardWorkspace: Bool = false) {
+    guard !isPresentingEnablePrompt else { return }
+    isPresentingEnablePrompt = true
+    defer { isPresentingEnablePrompt = false }
+
+    let alert = NSAlert()
+    alert.alertStyle = .informational
+    alert.messageText = "「\(module.displayName)」当前未启用"
+    alert.informativeText = "是否立即启用并打开 \(module.displayName)？空闲 3 分钟未用时会自动释放窗口与 WebView 内存。"
+    alert.addButton(withTitle: "启用并打开")
+    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: "不再拦截此快捷键")
+    NSApp.activate(ignoringOtherApps: true)
+    let response = alert.runModal()
+
+    if response == .alertThirdButtonReturn {
+      suppressedDisabledPrompts.insert(module.rawValue)
+      persistSuppressedPrompts()
+      let cfg = lastShortcutConfig
+      registerShortcuts(
+        translation: cfg.translation,
+        chat: cfg.chat,
+        translationEnabled: cfg.translationEnabled,
+        chatEnabled: cfg.chatEnabled,
+        clipboard: cfg.clipboard,
+        clipboardEnabled: cfg.clipboardEnabled,
+        launcher: cfg.launcher,
+        launcherEnabled: cfg.launcherEnabled
+      )
+      return
+    }
+    guard response == .alertFirstButtonReturn else { return }
+
+    suppressedDisabledPrompts.remove(module.rawValue)
+    persistSuppressedPrompts()
+    emit(["type": "module-enable", "module": module.rawValue])
+
+    let cfg = lastShortcutConfig
+    switch module {
+    case .translation:
+      registerShortcuts(
+        translation: cfg.translation,
+        chat: cfg.chat,
+        translationEnabled: true,
+        chatEnabled: cfg.chatEnabled,
+        clipboard: cfg.clipboard,
+        clipboardEnabled: cfg.clipboardEnabled,
+        launcher: cfg.launcher,
+        launcherEnabled: cfg.launcherEnabled
+      )
+      triggerTranslationFromShortcut()
+    case .chat:
+      registerShortcuts(
+        translation: cfg.translation,
+        chat: cfg.chat,
+        translationEnabled: cfg.translationEnabled,
+        chatEnabled: true,
+        clipboard: cfg.clipboard,
+        clipboardEnabled: cfg.clipboardEnabled,
+        launcher: cfg.launcher,
+        launcherEnabled: cfg.launcherEnabled
+      )
+      triggerChatFromShortcut()
+    case .clipboard:
+      pendingClipboardOpen = openClipboardWorkspace ? .workspace : .orbit
+      if LumenClipboardStore.shared.isConfigured {
+        clipboardEnabled = true
+        registerShortcuts(
+          translation: cfg.translation,
+          chat: cfg.chat,
+          translationEnabled: cfg.translationEnabled,
+          chatEnabled: cfg.chatEnabled,
+          clipboard: cfg.clipboard,
+          clipboardEnabled: true,
+          launcher: cfg.launcher,
+          launcherEnabled: cfg.launcherEnabled
+        )
+        let action = pendingClipboardOpen
+        pendingClipboardOpen = nil
+        if action == .workspace { ensureWorkspaceWindow().show() }
+        else { ensureQuickOrbit().show() }
+      }
+    case .launcher:
+      pendingLauncherOpen = true
+      if !launcherOrigin.isEmpty && !launcherKey.isEmpty {
+        launcherEnabled = true
+        launcherPanel.configure(origin: launcherOrigin, managementKey: launcherKey, shortcut: cfg.launcher, enabled: true)
+        registerShortcuts(
+          translation: cfg.translation,
+          chat: cfg.chat,
+          translationEnabled: cfg.translationEnabled,
+          chatEnabled: cfg.chatEnabled,
+          clipboard: cfg.clipboard,
+          clipboardEnabled: cfg.clipboardEnabled,
+          launcher: cfg.launcher,
+          launcherEnabled: true
+        )
+        if launcherPanel.isAvailable {
+          pendingLauncherOpen = false
+          launcherPanel.show()
+        }
+      }
+    }
+  }
+
   func registerShortcuts(translation: String = ShortcutRegistry.defaultTranslationShortcut,
                          chat: String = ShortcutRegistry.defaultChatShortcut,
                          translationEnabled: Bool = true,
@@ -419,31 +659,87 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
       launcher: launcher,
       launcherEnabled: launcherEnabled
     )
-    _ = shortcutRegistry.update([
+
+    var descriptors: [ShortcutDescriptor] = [
       ShortcutDescriptor(id: "settings", label: "翻译设置", shortcut: "⌘,", global: false) { [weak self] in
         self?.panel.openSettings()
-      },
-      ShortcutDescriptor(id: "translation", label: "翻译", shortcut: translation, enabled: translationEnabled) { [weak self] in
-        guard let self = self else { return }
-        let application = NSWorkspace.shared.frontmostApplication
-        if let selection = self.reader.read(explicit: true, application: application) {
-          self.panel.offer(selection, explicit: true)
-        }
-        emit(["type": "selection-state", "outcome": self.reader.lastOutcome, "application": self.reader.lastApplication])
-      },
-      ShortcutDescriptor(id: "chat", label: "Chat", shortcut: chat, enabled: chatEnabled) { [weak self] in
-        guard let self else { return }
-        if self.quickChatAvailable { self.quickChat.toggle() } else { self.chatPanel.openFromShortcut() }
-      },
-      ShortcutDescriptor(id: "clipboard", label: "剪贴板", shortcut: clipboard, enabled: clipboardEnabled && quickOrbit.isAvailable) { [weak self] in
-        self?.quickOrbit.toggle()
-      },
-      ShortcutDescriptor(id: "launcher", label: "启动器", shortcut: launcher, enabled: launcherEnabled && launcherPanel.isAvailable) { [weak self] in
+      }
+    ]
+    var claimedGlobalShortcuts = Set<String>()
+
+    let translationActive = translationEnabled
+    let chatActive = chatEnabled
+    let clipboardActive = clipboardEnabled && isClipboardReady
+    let launcherActive = launcherEnabled && launcherPanel.isAvailable
+
+    if translationActive {
+      claimedGlobalShortcuts.insert(normalizedShortcutKey(translation))
+    }
+    if chatActive {
+      claimedGlobalShortcuts.insert(normalizedShortcutKey(chat))
+    }
+    if clipboardActive {
+      claimedGlobalShortcuts.insert(normalizedShortcutKey(clipboard))
+    }
+    if launcherActive {
+      claimedGlobalShortcuts.insert(normalizedShortcutKey(launcher))
+    }
+
+    func canRegisterStandby(module: DesktopModule, shortcut: String) -> Bool {
+      let key = normalizedShortcutKey(shortcut)
+      guard !key.isEmpty,
+            !suppressedDisabledPrompts.contains(module.rawValue),
+            !claimedGlobalShortcuts.contains(key) else {
+        return false
+      }
+      claimedGlobalShortcuts.insert(key)
+      return true
+    }
+
+    if translationActive {
+      descriptors.append(ShortcutDescriptor(id: "translation", label: "翻译", shortcut: translation, enabled: true) { [weak self] in
+        self?.triggerTranslationFromShortcut()
+      })
+    } else if canRegisterStandby(module: .translation, shortcut: translation) {
+      descriptors.append(ShortcutDescriptor(id: "translation.standby", label: "翻译", shortcut: translation, enabled: true) { [weak self] in
+        self?.promptEnableAndOpen(module: .translation)
+      })
+    }
+
+    if chatActive {
+      descriptors.append(ShortcutDescriptor(id: "chat", label: "Chat", shortcut: chat, enabled: true) { [weak self] in
+        self?.triggerChatFromShortcut()
+      })
+    } else if canRegisterStandby(module: .chat, shortcut: chat) {
+      descriptors.append(ShortcutDescriptor(id: "chat.standby", label: "Chat", shortcut: chat, enabled: true) { [weak self] in
+        self?.promptEnableAndOpen(module: .chat)
+      })
+    }
+
+    if clipboardActive {
+      descriptors.append(ShortcutDescriptor(id: "clipboard", label: "剪贴板", shortcut: clipboard, enabled: true) { [weak self] in
+        self?.ensureQuickOrbit().toggle()
+      })
+    } else if !clipboardEnabled, canRegisterStandby(module: .clipboard, shortcut: clipboard) {
+      descriptors.append(ShortcutDescriptor(id: "clipboard.standby", label: "剪贴板", shortcut: clipboard, enabled: true) { [weak self] in
+        self?.promptEnableAndOpen(module: .clipboard, openClipboardWorkspace: false)
+      })
+    }
+
+    if launcherActive {
+      descriptors.append(ShortcutDescriptor(id: "launcher", label: "启动器", shortcut: launcher, enabled: true) { [weak self] in
         guard let self, !self.launcherPanel.isEventTapActive else { return }
         self.launcherPanel.toggle()
-      }
-    ])
-    launcherPanel.setShortcutOwnership(shortcutRegistry.owns(launcher, action: "launcher"))
+      })
+    } else if !launcherEnabled, !launcherPanel.isSingletonBlocked,
+              canRegisterStandby(module: .launcher, shortcut: launcher) {
+      descriptors.append(ShortcutDescriptor(id: "launcher.standby", label: "启动器", shortcut: launcher, enabled: true) { [weak self] in
+        self?.promptEnableAndOpen(module: .launcher)
+      })
+    }
+
+    _ = shortcutRegistry.update(descriptors)
+    launcherPanel.setShortcutOwnership(launcherActive && shortcutRegistry.owns(launcher, action: "launcher"))
   }
 
   func updateTrust() {
@@ -453,8 +749,10 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
       emit(["type": "status", "trusted": trusted])
       monitors.forEach { NSEvent.removeMonitor($0) }
       monitors = []
+      removeGlobalKeyMonitor()
       if trusted {
         installMonitors()
+        reconcileGlobalKeyMonitor(needed: panel.needsGlobalKeyMonitor)
         launcherPanel.reconcileEventTap()
       } else {
         launcherPanel.destroyEventTap()
@@ -463,8 +761,40 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func removeGlobalKeyMonitor() {
+    if let monitor = globalKeyMonitor {
+      NSEvent.removeMonitor(monitor)
+      globalKeyMonitor = nil
+    }
+  }
+
+  /// Install the global `.keyDown` monitor only while TranslationPanel is visible
+  /// or holds an undoable AX replacement, avoiding continuous per-keystroke OS
+  /// event bridging while the helper sits idle.
+  private func reconcileGlobalKeyMonitor(needed: Bool) {
+    guard needed, AXIsProcessTrusted() else {
+      removeGlobalKeyMonitor()
+      return
+    }
+    guard globalKeyMonitor == nil else { return }
+    globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+      autoreleasepool {
+        guard let self else { return }
+        if event.keyCode == 53 {
+          self.selectionToken += 1
+          self.panel.close()
+        } else if event.keyCode == 6,
+                  event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
+          let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+          self.panel.undoReplacementAfterHostShortcut(frontmostPID: pid)
+        }
+      }
+    }
+  }
+
   func installMonitors() {
-    if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp, .keyDown, .scrollWheel], handler: { [weak self] event in
+    if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp, .scrollWheel], handler: { [weak self] event in
+      autoreleasepool {
       guard let self = self else { return }
       if event.type == .leftMouseDown {
         self.selectionToken += 1
@@ -527,19 +857,6 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         self.selectionToken += 1
         self.panel.hideTrigger()
       }
-      else if event.type == .keyDown {
-        if event.keyCode == 53 {
-          self.selectionToken += 1
-          self.panel.close()
-        }
-        else if event.keyCode == 6,
-                event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
-          // Let the host editor handle its own undo first. If the AX write
-          // was not recorded by that editor, the panel restores its exact
-          // pre-replacement snapshot after the event has propagated.
-          let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-          self.panel.undoReplacementAfterHostShortcut(frontmostPID: pid)
-        }
       }
     }) { monitors.append(monitor) }
     if let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown], handler: { [weak self] event in
@@ -551,11 +868,11 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
           V15QuickLookWindow.shared.closeAnimated()
           return nil
         }
-        if self?.quickOrbit.isVisibleAndKey == true {
-          self?.quickOrbit.hide()
+        if self?._quickOrbit?.isVisibleAndKey == true {
+          self?._quickOrbit?.hide()
           return nil
         }
-        if self?.workspaceWindow.isKeyWindow == true {
+        if self?._workspaceWindow?.isKeyWindow == true {
           return event
         }
         self?.selectionToken += 1
@@ -600,8 +917,8 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
     }
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      if self.quickChatAvailable { self.quickChat.reference(text: raw, source: "macos-service") }
-      else { self.chatPanel.openFromService(text: raw) }
+      if self.quickChatAvailable { self.ensureQuickChat().reference(text: raw, source: "macos-service") }
+      else { self.ensureChatPanel().openFromService(text: raw) }
     }
   }
 
@@ -615,11 +932,15 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         emit(["version": 1, "type": "error", "code": "desktop_protocol_version_unsupported", "message": "桌面协议版本不受支持", "retryable": false])
       }
     case "configure":
+      lastConfigureEvent = event
       panel.configure(event)
-      chatPanel.configure(event)
+      _chatPanel?.configure(event)
       let quickOrigin = event["quickChatOrigin"] as? String ?? ""
+      let quickKey = event["quickChatKey"] as? String ?? ""
+      quickChatOrigin = quickOrigin
+      quickChatKey = quickKey
       quickChatAvailable = !quickOrigin.isEmpty
-      quickChat.configure(origin: quickOrigin, managementKey: event["quickChatKey"] as? String ?? "")
+      _quickChat?.configure(origin: quickOrigin, managementKey: quickKey)
       let clipOrigin = (event["clipboardOrigin"] as? String ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -632,24 +953,41 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
       clipboardEnabled = clipEnabled
       quickOrbitPosition = clipPos
       updatePositionMenuChecks()
-      quickOrbit.configure(
+      if !clipEnabled || LumenInstance.shared.isLocal(LumenOpenIntent(kind: .prepare)) {
+        LumenScreenshot.shared.configure(enabled: clipEnabled)
+      }
+      if clipEnabled {
+        if !clipOrigin.isEmpty || !clipKey.isEmpty {
+          LumenClipboardStore.shared.configure(origin: clipOrigin, managementKey: clipKey, deferNetwork: true)
+        } else {
+          LumenClipboardStore.shared.ensureConfiguredFromLocalConfig()
+        }
+      } else {
+        LumenClipboardStore.shared.reclaimIdleMemory()
+      }
+      _quickOrbit?.configure(
         origin: clipOrigin,
         managementKey: clipKey,
         enabled: clipEnabled,
         position: clipPos
       )
-      workspaceWindow.configure(
+      _workspaceWindow?.configure(
         origin: clipOrigin,
         managementKey: clipKey,
         enabled: clipEnabled
       )
       let launcherShortcut = event["launcherShortcut"] as? String ?? ShortcutRegistry.defaultLauncherShortcut
-      let launcherEnabled = event["launcherEnabled"] as? Bool ?? false
+      let nextLauncherOrigin = event["launcherOrigin"] as? String ?? ""
+      let nextLauncherKey = event["launcherKey"] as? String ?? ""
+      let nextLauncherEnabled = event["launcherEnabled"] as? Bool ?? false
+      launcherOrigin = nextLauncherOrigin
+      launcherKey = nextLauncherKey
+      launcherEnabled = nextLauncherEnabled
       launcherPanel.configure(
-        origin: event["launcherOrigin"] as? String ?? "",
-        managementKey: event["launcherKey"] as? String ?? "",
+        origin: nextLauncherOrigin,
+        managementKey: nextLauncherKey,
         shortcut: launcherShortcut,
-        enabled: launcherEnabled
+        enabled: nextLauncherEnabled
       )
       let configuredClipShortcut = (event["clipboardShortcut"] as? String)?
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -657,18 +995,35 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
         ? configuredClipShortcut!
         : V15LibraryPrefs.orbitHotkey
       orbitToggleMenuItem?.title = "Quick Orbit \(activeClipShortcut)"
+      let nextTranslationEnabled = event["shortcutEnabled"] as? Bool ?? true
+      let nextChatEnabled = event["chatShortcutEnabled"] as? Bool ?? true
+      var suppressedChanged = false
+      if nextTranslationEnabled && suppressedDisabledPrompts.remove(DesktopModule.translation.rawValue) != nil { suppressedChanged = true }
+      if nextChatEnabled && suppressedDisabledPrompts.remove(DesktopModule.chat.rawValue) != nil { suppressedChanged = true }
+      if clipEnabled && suppressedDisabledPrompts.remove(DesktopModule.clipboard.rawValue) != nil { suppressedChanged = true }
+      if nextLauncherEnabled && suppressedDisabledPrompts.remove(DesktopModule.launcher.rawValue) != nil { suppressedChanged = true }
+      if suppressedChanged { persistSuppressedPrompts() }
       registerShortcuts(
         translation: event["shortcut"] as? String ?? ShortcutRegistry.defaultTranslationShortcut,
         chat: event["chatShortcut"] as? String ?? ShortcutRegistry.defaultChatShortcut,
-        translationEnabled: event["shortcutEnabled"] as? Bool ?? true,
-        chatEnabled: event["chatShortcutEnabled"] as? Bool ?? true,
+        translationEnabled: nextTranslationEnabled,
+        chatEnabled: nextChatEnabled,
         clipboard: activeClipShortcut,
         clipboardEnabled: clipEnabled,
         launcher: launcherShortcut,
-        launcherEnabled: launcherEnabled
+        launcherEnabled: nextLauncherEnabled
       )
-      launcherTray.configure(enabled: launcherEnabled && launcherPanel.isAvailable, shortcut: launcherShortcut)
-      if !restoredLauncherHandoff, let state = helperLease?.restored, launcherEnabled {
+      launcherTray.configure(enabled: nextLauncherEnabled && launcherPanel.isAvailable, shortcut: launcherShortcut)
+      if clipEnabled, let pending = pendingClipboardOpen {
+        pendingClipboardOpen = nil
+        if pending == .workspace { ensureWorkspaceWindow().show() }
+        else { ensureQuickOrbit().show() }
+      }
+      if nextLauncherEnabled, pendingLauncherOpen, launcherPanel.isAvailable {
+        pendingLauncherOpen = false
+        launcherPanel.show()
+      }
+      if !restoredLauncherHandoff, let state = helperLease?.restored, nextLauncherEnabled {
         restoredLauncherHandoff = true
         if state.visible { launcherPanel.resumeAfterUpgrade(query: state.query) }
       }
@@ -692,9 +1047,13 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
             let id = event["id"] as? String else { return }
       panel.beginHostTranslation(text: text, target: event["target"] as? String ?? "zh-Hans", id: id)
     case "chat.open", "chat.submit", "chat.stop", "chat.close", "chat.event", "chat.error":
-      chatPanel.receive(event)
+      ensureChatPanel().receive(event)
     case "clipboard.open":
-      quickOrbit.toggle()
+      if clipboardEnabled {
+        ensureQuickOrbit().toggle()
+      } else {
+        promptEnableAndOpen(module: .clipboard, openClipboardWorkspace: false)
+      }
     case "clipboard-pasted":
       break
     case "launcher-show":
@@ -722,7 +1081,7 @@ final class TranslationApp: NSObject, NSApplicationDelegate {
 final class DesktopHelperLease {
   // Bump this source revision for every distinct development/release build.
   // A later committed bundle revision also participates in the ordering.
-  static let releaseFloor: Int64 = 20261203170000
+  static let releaseFloor: Int64 = 20261208203000
 
   struct Owner: Codable {
     let pid: Int32

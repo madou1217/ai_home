@@ -16,7 +16,7 @@ const MaxTextUnits = 8000
 
 var ErrInvalid = errors.New("desktop_protocol_invalid")
 var ErrVersion = errors.New("desktop_protocol_version_unsupported")
-var allowed = map[string]bool{"hello": true, "ready": true, "configure": true, "status": true, "selection-state": true, "translate": true, "translate-intent": true, "cancel": true, "settings": true, "confirmation": true, "start": true, "attempt_start": true, "delta": true, "done": true, "error": true, "server-target": true, "server-target-error": true, "webui-focus": true, "request-permission": true, "host-translate": true, "shutdown": true, "chat.open": true, "chat.submit": true, "chat.stop": true, "chat.close": true, "chat.event": true, "chat.error": true, "clipboard.open": true, "clipboard-pasted": true, "launcher-show": true}
+var allowed = map[string]bool{"hello": true, "ready": true, "configure": true, "status": true, "selection-state": true, "translate": true, "translate-intent": true, "cancel": true, "settings": true, "module-enable": true, "confirmation": true, "start": true, "attempt_start": true, "delta": true, "done": true, "error": true, "server-target": true, "server-target-error": true, "webui-focus": true, "request-permission": true, "host-translate": true, "shutdown": true, "chat.open": true, "chat.submit": true, "chat.stop": true, "chat.close": true, "chat.event": true, "chat.error": true, "clipboard.open": true, "clipboard-pasted": true, "launcher-show": true}
 
 func Decode(line []byte) (map[string]any, error) {
 	if len(line) == 0 || len(line) > MaxFrameBytes {
@@ -134,6 +134,12 @@ func Normalize(input map[string]any) (map[string]any, error) {
 		}
 		result["text"] = text
 		copyStrings([]string{"source", "target", "targetPolicy", "provider", "model"}, 200)
+	case "module-enable":
+		module := strings.TrimSpace(bounded(input["module"], 40))
+		if module == "" {
+			return nil, ErrInvalid
+		}
+		result["module"] = module
 	case "delta":
 		text := Text(input["content"])
 		if len(text) > 90000 {

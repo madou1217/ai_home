@@ -3,7 +3,7 @@ import Darwin
 
 final class ChatPanel: NSObject, NSWindowDelegate {
   let emit: ([String: Any]) -> Void
-  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 470), styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
+  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 470), styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered, defer: true)
   let content = ChatPanelContent()
 
   private(set) var state: ChatPanelState = .disconnected

@@ -13,6 +13,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/accountdeletionmarker"
 	"github.com/madou1217/ai_home/internal/runtime/chatruntime/approvaltool"
+	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/providersessionhook"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 )
@@ -182,6 +183,7 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
+	memtune.ApplyServerDefaults(ctx)
 
 	// 远程工作区原生终端：WebUI 用本二进制启动桌面终端，SSH/重连全在 Go 内完成。
 	if len(os.Args) > 1 && os.Args[1] == "__remote-ws" {

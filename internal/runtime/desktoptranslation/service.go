@@ -36,6 +36,9 @@ type Options struct {
 	// LauncherEnabled drives the native Alt+Space / ⌥Space application launcher.
 	// Nil defaults to true on supported desktop platforms (darwin/win32).
 	LauncherEnabled func() bool
+	// EnableClipboard enables local clipboard capture when the user confirms a
+	// disabled-module shortcut prompt in the desktop helper.
+	EnableClipboard func(context.Context) error
 }
 type focusLease struct{ Revision, Observed, Until int64 }
 type operation struct {
@@ -511,6 +514,22 @@ func (s *Service) handle(ctx context.Context, event map[string]any) {
 			if patch, ok := event["patch"].(map[string]any); ok {
 				s.applyHelperSettings(ctx, patch)
 			}
+		}
+	case "module-enable":
+		switch strings.TrimSpace(desktopprotocol.Text(event["module"])) {
+		case "clipboard":
+			if s.options.EnableClipboard != nil {
+				if err := s.options.EnableClipboard(ctx); err == nil {
+					s.Configure()
+				}
+			}
+		case "translation":
+			_ = s.SetEnabled(ctx, true)
+			_ = s.UpdateSettings(ctx, map[string]any{"systemEnabled": true, "shortcutEnabled": true})
+		case "chat":
+			_ = s.UpdateSettings(ctx, map[string]any{"chatShortcutEnabled": true})
+		case "launcher":
+			s.Configure()
 		}
 	case "server-target":
 		target := translation.SystemServerTarget{Kind: "aih-server", Origin: desktopprotocol.Text(event["origin"]), ServerID: desktopprotocol.Text(event["serverId"]), Label: desktopprotocol.Text(event["label"])}

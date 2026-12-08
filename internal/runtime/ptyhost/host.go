@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"golang.org/x/term"
 
 	"github.com/madou1217/ai_home/internal/runtime/pty"
@@ -192,6 +193,9 @@ func Run(ctx context.Context, config Config) (int, error) {
 			closeSession()
 		}
 	}()
+
+	// Reclaim startup SQLite/config heap spans once the child session is running.
+	go memtune.ReleaseIdle()
 
 	var stdoutWriteFailed atomic.Bool
 	_, outputErr := io.Copy(writeErrorHook{

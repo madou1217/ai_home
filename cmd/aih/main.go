@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/madou1217/ai_home/internal/runtime/codexhistoryscope"
+	"github.com/madou1217/ai_home/internal/runtime/memtune"
 	"github.com/madou1217/ai_home/internal/runtime/nativeterminal"
 	"github.com/madou1217/ai_home/internal/runtime/termtext"
 )
@@ -24,6 +25,7 @@ var runCLI = run
 
 // main 为 Go CLI 建立可取消进程生命周期并统一输出根错误。
 func main() {
+	memtune.ApplyCLIDefaults()
 	if len(os.Args) > 1 && os.Args[1] == tmuxPaneCommand {
 		os.Exit(runTmuxPane(os.Args[2:]))
 	}

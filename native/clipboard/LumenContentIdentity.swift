@@ -2300,6 +2300,17 @@ final class LumenSourceAppIconCache {
     }
   }
 
+  /// Releases cached AppKit icons and bundle index when no Lumen surface is open.
+  func clearMemoryCache() {
+    lock.lock()
+    baseIconCache.removeAll(keepingCapacity: false)
+    scaledIconCache.removeAll(keepingCapacity: false)
+    missExpiry.removeAll(keepingCapacity: false)
+    appBundleIndex.removeAll(keepingCapacity: false)
+    appBundleIndexExpiry = 0
+    lock.unlock()
+  }
+
   func icon(for item: LumenClipboardItem, size: CGFloat = 16) -> NSImage? {
     guard item.hasKnownSourceApp else { return nil }
     if let icon = icon(forSourceApp: item.sourceApp, size: size) {

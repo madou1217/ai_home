@@ -62,6 +62,7 @@ func newDesktopTranslation(ctx context.Context, deps webuiRouteDependencies, cha
 			return translation.BuildTranslationModelCatalog(ctx, buildTranslationCatalogDependencies(deps, deps.AIHomeDir), saved)
 		},
 		ClipboardEnabled:   clipboard.DesktopEnabled,
+		EnableClipboard:    clipboard.EnableCapture,
 		QuickOrbitPosition: clipboard.QuickOrbitPosition,
 		LauncherEnabled: func() bool {
 			return runtime.GOOS == "darwin" || runtime.GOOS == "windows"

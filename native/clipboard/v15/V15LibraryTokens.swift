@@ -1078,7 +1078,7 @@ final class V15LibraryTooltipController {
       contentRect: NSRect(x: 0, y: 0, width: 120, height: 40),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
-      defer: false
+      defer: true
     )
     panel.isOpaque = false
     panel.backgroundColor = .clear

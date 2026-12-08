@@ -320,7 +320,7 @@ private final class V15OrbitViewport {
       contentRect: descriptor.panelFrame,
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
-      defer: false
+      defer: true
     )
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -438,6 +438,7 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   private var transitionToken = 0
   private var isContextMenuOpen = false
   private var suppressNextItemsUpdatedReconcile = false
+  private let idleTeardownTimer = IdleTeardownTimer()
 
   // MARK: Public API (Compatible with `native/aihome-app/main.swift`)
 
@@ -446,7 +447,10 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
 
   /// Primary participating panel exposed for host AppDelegate visibility checks.
   var panel: NSPanel {
-    primaryViewport.panel
+    if viewports.isEmpty {
+      rebuildViewports(isShowing: false)
+    }
+    return primaryViewport.panel
   }
 
   var isAvailable: Bool {
@@ -481,13 +485,14 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   private var totalViewportRailSpan: CGFloat {
-    max(1, viewports.last?.descriptor.railRange.upperBound ?? primaryViewport.descriptor.railSpanWidth)
+    guard !viewports.isEmpty else { return 1 }
+    return max(1, viewports.last?.descriptor.railRange.upperBound ?? primaryViewport.descriptor.railSpanWidth)
   }
 
   override init() {
     super.init()
-    rebuildViewports(isShowing: false)
-    applyThemeToAllViewports()
+    // Viewports and backing panels are constructed lazily in show() and torn
+    // down after idle hiding so an idle helper keeps zero screen-wide panels.
 
     storeObserverID = store.addObserver { [weak self] event in
       self?.handleStoreEvent(event)
@@ -518,6 +523,8 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   deinit {
+    idleTeardownTimer.cancel()
+    store.deactivateSurface("orbit")
     store.stopLiveOrbitCapture()
     removeOutsideClickMonitor()
     hoverClearWork?.cancel()
@@ -546,13 +553,14 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     enabled = nextEnabled
 
     if !nextOrigin.isEmpty || !nextKey.isEmpty {
-      store.configure(origin: nextOrigin, managementKey: nextKey)
+      store.configure(origin: nextOrigin, managementKey: nextKey, deferNetwork: !state.visible)
     } else if nextEnabled {
       store.ensureConfiguredFromLocalConfig()
     }
 
     if !nextEnabled {
       hide(restoreFocus: false)
+      tearDownViewportsIfIdle(force: true)
     }
   }
 
@@ -566,8 +574,10 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   func show() {
+    idleTeardownTimer.cancel()
     store.ensureConfiguredFromLocalConfig()
     guard isAvailable || LumenInstance.shared.isOpeningExplicitly, LumenInstance.shared.isLocal(LumenOpenIntent(kind: .orbit)) else { return }
+    store.activateSurface("orbit")
 
     let wasVisible = isAnyPanelVisible
     if !wasVisible {
@@ -672,10 +682,12 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     let appToRestore = restoreFocus ? previousApp : nil
     previousApp = nil
 
-    let completeHide: () -> Void = {
+    let completeHide: () -> Void = { [weak self] in
       if let app = appToRestore, !app.isTerminated {
         _ = app.activate(options: [.activateIgnoringOtherApps])
       }
+      self?.store.deactivateSurface("orbit")
+      self?.scheduleIdleTeardown()
     }
 
     if V15Motion.isEnabled {
@@ -704,9 +716,31 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     }
   }
 
+  private func scheduleIdleTeardown() {
+    guard !state.visible, !viewports.isEmpty else { return }
+    idleTeardownTimer.schedule { [weak self] in
+      self?.tearDownViewportsIfIdle(force: false)
+    }
+  }
+
+  private func tearDownViewportsIfIdle(force: Bool) {
+    guard force || (!state.visible && !isAnyPanelVisible) else { return }
+    idleTeardownTimer.cancel()
+    guard !viewports.isEmpty || !slots.isEmpty else { return }
+    for vp in viewports {
+      vp.teardown()
+    }
+    viewports.removeAll(keepingCapacity: false)
+    slots.removeAll(keepingCapacity: false)
+    aggregatingIDs.removeAll(keepingCapacity: false)
+    hoveredCardID = nil
+    keyboardFocus = .none
+  }
+
   // MARK: Store Events & Live Capture (§16.4, A40–A44)
 
   private func handleStoreEvent(_ event: LumenClipboardStore.ChangeEvent) {
+    guard state.visible, !viewports.isEmpty else { return }
     switch event {
     case .itemsUpdated:
       updateOpticalDots(animated: false)
@@ -1137,7 +1171,8 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
   }
 
   private func updateOpticalDots(animated: Bool) {
-    leftmostViewport.opticalDotsView.updateState(
+    guard let left = viewports.first else { return }
+    left.opticalDotsView.updateState(
       active: state.activeFilter,
       counts: categoryCounts(),
       animated: animated
@@ -1289,6 +1324,10 @@ final class V15OrbitController: NSObject, NSWindowDelegate {
     particleEngine.stopAll()
 
     let wasVisible = state.visible
+    guard wasVisible else {
+      tearDownViewportsIfIdle(force: true)
+      return
+    }
     rebuildViewports(isShowing: wasVisible)
     applyThemeToAllViewports()
     state.scrollOffset = clampedScrollOffset(state.scrollOffset)

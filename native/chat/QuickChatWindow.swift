@@ -11,9 +11,10 @@ final class QuickChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     // 不用 fullSizeContentView：内容从标题栏下方开始，红绿灯不会压住页面顶栏。
     styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
     backing: .buffered,
-    defer: false
+    defer: true
   )
   private var webView: WKWebView?
+  private let idleTimer = IdleTeardownTimer()
   private var origin = ""
   private var managementKey = ""
   private var mode = "chat"
@@ -44,14 +45,13 @@ final class QuickChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     origin = normalized
     managementKey = nextKey
     if changed, webView != nil {
-      webView = nil
-      loadedURL = ""
-      pageReady = false
+      tearDownWebView()
       if panel.isVisible { load() }
     }
   }
 
   func show(mode nextMode: String? = nil) {
+    idleTimer.cancel()
     if let nextMode, nextMode == "chat" || nextMode == "work" { mode = nextMode }
     if !panel.isVisible && panel.frameAutosaveName.isEmpty == false && !panel.setFrameUsingName("AIHQuickChat") {
       panel.center()
@@ -66,10 +66,33 @@ final class QuickChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
   /// nonactivatingPanel 的 isKeyWindow 不可靠，用「是否在屏幕上且位于本应用最前」判断。
   func toggle() {
     let frontmost = panel.isVisible && panel.occlusionState.contains(.visible) && NSApp.isActive
-    if frontmost { panel.orderOut(nil) } else { show() }
+    if frontmost { hide() } else { show() }
   }
 
-  func hide() { panel.orderOut(nil) }
+  func hide() {
+    panel.orderOut(nil)
+    scheduleIdleTeardown()
+  }
+
+  private func scheduleIdleTeardown() {
+    guard webView != nil, !panel.isVisible else { return }
+    idleTimer.schedule { [weak self] in
+      guard let self, !self.panel.isVisible else { return }
+      self.tearDownWebView()
+    }
+  }
+
+  private func tearDownWebView() {
+    idleTimer.cancel()
+    guard let view = webView else { return }
+    webView = nil
+    loadedURL = ""
+    loadedBundleHash = ""
+    pageReady = false
+    view.configuration.userContentController.removeAllUserScripts()
+    panel.contentView = nil
+    SharedLocalWebKit.dispose(view)
+  }
 
   /// 划词「引用到 Chat」：页面就绪前排队，就绪后按顺序投递。
   func reference(text: String, source: String) {
@@ -215,8 +238,8 @@ final class QuickChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
   // MARK: NSWindowDelegate
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    // 关闭只是收起：会话状态在 WebUI 里，下次唤起直接回到原处。
-    panel.orderOut(nil)
+    // 关闭只是收起：会话状态在 WebUI 里，空闲 3 分钟后自动释放 WebView 内存。
+    hide()
     return false
   }
 }

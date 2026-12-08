@@ -20,6 +20,7 @@ import (
 var macInfoPlist string
 
 var macSources = []string{
+	"native/desktop/SharedWebKit.swift",
 	"native/translation/SelectedText.swift",
 	"native/translation/TranslationPanelContent.swift",
 	"native/translation/TranslationPanel.swift",

@@ -20,6 +20,7 @@ final class LauncherPorcelainView: NSView, WKNavigationDelegate {
   var onMessage: (([String: Any]) -> Void)?
   var onFailure: ((String) -> Void)?
   private(set) var ready = false
+  private var isTornDown = false
   private let artworkCache = NSCache<NSString, NSDictionary>()
   private let artworkQueue = DispatchQueue(label: "com.meadeo.aih.launcher.porcelain.artwork", qos: .userInitiated)
   private var pendingArtwork = Set<String>()
@@ -47,9 +48,7 @@ final class LauncherPorcelainView: NSView, WKNavigationDelegate {
   private init(root: URL) {
     resourceRoot = root
     bridge = Bridge()
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let config = SharedLocalWebKit.makeOfflineConfiguration()
     config.userContentController.add(bridge, name: "launcher")
     webView = WKWebView(frame: .zero, configuration: config)
     super.init(frame: .zero)
@@ -85,7 +84,18 @@ final class LauncherPorcelainView: NSView, WKNavigationDelegate {
   required init?(coder: NSCoder) { nil }
 
   deinit {
+    teardown()
+  }
+
+  func teardown() {
+    guard !isTornDown else { return }
+    isTornDown = true
+    ready = false
+    onMessage = nil
+    onFailure = nil
+    clearArtwork()
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "launcher")
+    SharedLocalWebKit.dispose(webView)
   }
 
   func markReady() { ready = true }
@@ -256,7 +266,7 @@ final class LauncherTrayPopover: NSObject {
   func present(anchor: NSRect, screen: NSScreen?) {
     if panel != nil { dismiss() }
     let card = TrayPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 184),
-                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     card.isReleasedWhenClosed = false; card.isFloatingPanel = true; card.level = .popUpMenu
     card.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     card.isOpaque = false; card.backgroundColor = .clear; card.hasShadow = true

@@ -27,10 +27,12 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
     contentRect: NSRect(x: 0, y: 0, width: LauncherPanel.panelWidth, height: LauncherPanel.panelHeight),
     styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
     backing: .buffered,
-    defer: false
+    defer: true
   )
 
   private var porcelain: LauncherPorcelainView?
+  private var porcelainFailed = false
+  private let porcelainIdleTimer = IdleTeardownTimer()
   private var porcelainSize = NSSize(width: 744, height: 556)
   private var porcelainOpening = false
   private var upgradeQuery: String?
@@ -91,7 +93,8 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
     }
     panel.onKeyEvent = { [weak self] event in self?.handlePanelKey(event) ?? false }
     panel.onCancel = { [weak self] in self?.hide(restoreFocus: true) }
-    installPorcelain()
+    // Porcelain WKWebView is created lazily on first show() and reclaimed after
+    // idle hiding so startup spawns zero WebKit WebContent processes.
   }
 
   deinit {
@@ -99,6 +102,8 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
   }
 
   func shutdown() {
+    porcelainIdleTimer.cancel()
+    tearDownPorcelainIfIdle(force: true)
     cancelSingletonRetry()
     destroyEventTap()
     removeOutsideClickMonitor()
@@ -108,7 +113,7 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
   // MARK: Configuration & Singleton Lock
 
   var isAvailable: Bool {
-    enabled && client.isConfigured && porcelain != nil && singletonLockFD >= 0 && !isSingletonBlocked
+    enabled && client.isConfigured && !porcelainFailed && LauncherPorcelainView.hasResources && singletonLockFD >= 0 && !isSingletonBlocked
   }
 
   var isSingletonRetrying: Bool {
@@ -291,6 +296,7 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
       destroyEventTap()
       reportedTapFallback = false
       hide(restoreFocus: false)
+      tearDownPorcelainIfIdle(force: true)
       return
     }
 
@@ -406,33 +412,35 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
   }
 
   fileprivate func handleTapEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      if let tap = eventTap {
-        CGEvent.tapEnable(tap: tap, enable: true)
+    return autoreleasepool {
+      if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let tap = eventTap {
+          CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        return Unmanaged.passUnretained(event)
       }
-      return Unmanaged.passUnretained(event)
-    }
-    guard type == .keyDown, isAvailable else {
-      return Unmanaged.passUnretained(event)
-    }
-    let rawKeyCode = event.getIntegerValueField(.keyboardEventKeycode)
-    guard rawKeyCode >= 0 && rawKeyCode <= Int64(UInt16.max) else {
-      return Unmanaged.passUnretained(event)
-    }
-    let keyCode = UInt16(rawKeyCode)
-    let relevant: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
-    let flags = event.flags.intersection(relevant)
-    guard keyCode == tapKeyCode && flags == tapModifiers else {
-      return Unmanaged.passUnretained(event)
-    }
-    let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-    if !isRepeat {
-      DispatchQueue.main.async { [weak self] in
-        self?.toggle()
+      guard type == .keyDown, isAvailable else {
+        return Unmanaged.passUnretained(event)
       }
+      let rawKeyCode = event.getIntegerValueField(.keyboardEventKeycode)
+      guard rawKeyCode >= 0 && rawKeyCode <= Int64(UInt16.max) else {
+        return Unmanaged.passUnretained(event)
+      }
+      let keyCode = UInt16(rawKeyCode)
+      let relevant: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
+      let flags = event.flags.intersection(relevant)
+      guard keyCode == tapKeyCode && flags == tapModifiers else {
+        return Unmanaged.passUnretained(event)
+      }
+      let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+      if !isRepeat {
+        DispatchQueue.main.async { [weak self] in
+          self?.toggle()
+        }
+      }
+      // Returning nil swallows the keyDown so Option+Space never inserts NBSP.
+      return nil
     }
-    // Returning nil swallows the keyDown so Option+Space never inserts NBSP.
-    return nil
   }
 
   private static func parseShortcut(_ value: String) -> (keyCode: UInt16, modifiers: CGEventFlags)? {
@@ -485,7 +493,8 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
   }
 
   func show() {
-    guard isAvailable, let view = porcelain else { return }
+    guard isAvailable, let view = ensurePorcelain() else { return }
+    porcelainIdleTimer.cancel()
     if panel.isVisible && !isHiding {
       panel.makeKeyAndOrderFront(nil)
       panel.orderFrontRegardless()
@@ -545,6 +554,7 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
       self.isHiding = false
       self.panel.orderOut(nil)
       self.panel.alphaValue = 1
+      self.schedulePorcelainIdleTeardown()
       let appToRestore = self.previousApp
       self.previousApp = nil
       if restoreFocus, let app = appToRestore, !app.isTerminated {
@@ -604,8 +614,35 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
 
   // MARK: Porcelain renderer
 
+  private func ensurePorcelain() -> LauncherPorcelainView? {
+    porcelainIdleTimer.cancel()
+    if let existing = porcelain { return existing }
+    guard !porcelainFailed else { return nil }
+    installPorcelain()
+    return porcelain
+  }
+
+  private func schedulePorcelainIdleTeardown() {
+    guard porcelain != nil, !panel.isVisible else { return }
+    porcelainIdleTimer.schedule { [weak self] in
+      self?.tearDownPorcelainIfIdle(force: false)
+    }
+  }
+
+  private func tearDownPorcelainIfIdle(force: Bool) {
+    guard force || (!panel.isVisible && !isHiding) else { return }
+    porcelainIdleTimer.cancel()
+    guard let view = porcelain else { return }
+    porcelain = nil
+    panel.contentView = nil
+    view.teardown()
+    cachedApps = []
+    lastFetchedAt = nil
+  }
+
   private func installPorcelain() {
     guard let view = LauncherPorcelainView.make() else {
+      porcelainFailed = true
       emit(["type": "status", "trusted": AXIsProcessTrusted(), "detail": "Porcelain resources missing; launcher unavailable"])
       return
     }
@@ -672,10 +709,14 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
   }
 
   private func rendererFailed(_ message: String) {
+    porcelainIdleTimer.cancel()
+    porcelainFailed = true
     porcelainOpening = false
     hide(restoreFocus: true)
+    let failedView = porcelain
     porcelain = nil
     panel.contentView = nil
+    failedView?.teardown()
     emit(["type": "status", "trusted": AXIsProcessTrusted(), "detail": message])
   }
 

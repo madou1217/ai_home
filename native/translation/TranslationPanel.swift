@@ -9,8 +9,8 @@ final class TranslationFloatingPanel: NSPanel {
 
 final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   let emit: ([String: Any]) -> Void
-  let panel = TranslationFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 84, height: 32), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let panel = TranslationFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 305), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+  let trigger = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 84, height: 32), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
   let content = TranslationPanelContent()
   var selected = ""
   var offered = ""
@@ -37,6 +37,8 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   var copyScope = "selection"
   var serverPort = 9527
   private var quickWeb: TranslationQuickWebView?
+  private var quickWebDisabled = false
+  private let quickWebIdleTimer = IdleTeardownTimer()
   private var quickRevision = 0
   private var quickPresented = -1
   private var quickVisible = false
@@ -58,6 +60,12 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
   private var timer: Timer?
   private var visibilityRevisions: [ObjectIdentifier: Int] = [:]
   private var isPinned: Bool { content.pin.state == .on }
+  var onGlobalKeyMonitorDemandChanged: ((Bool) -> Void)?
+  var needsGlobalKeyMonitor: Bool { panel.isVisible || trigger.isVisible || replacementAppliedState }
+
+  private func notifyGlobalKeyMonitorDemand() {
+    onGlobalKeyMonitorDemandChanged?(needsGlobalKeyMonitor)
+  }
 
   init(emit: @escaping ([String: Any]) -> Void) {
     self.emit = emit
@@ -80,12 +88,8 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.closeButton.target = self
     content.closeButton.action = #selector(closeFromToolbar)
     content.onExpand = { [weak self] expanded in self?.resizeForExpansion(expanded) }
-    if let renderer = TranslationQuickWebView.make() {
-      quickWeb = renderer
-      renderer.onInvoke = { [weak self] command, args in self?.quickInvoke(command, args: args) ?? ["error":"浮窗已关闭"] }
-      renderer.onFailure = { [weak self] in self?.fallbackQuickRenderer() }
-      panel.contentView = renderer
-    }
+    // TranslationQuickWebView is created lazily on first show() and reclaimed
+    // after idle hiding so startup spawns zero WebKit WebContent processes.
     content.modelPicker.delegate = self
     content.modelPicker.target = self
     content.modelPicker.action = #selector(commitModel)
@@ -440,6 +444,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     }
     replacementAppliedState = true
     content.replacementApplied()
+    notifyGlobalKeyMonitorDemand()
   }
 
   /// Observe the host's native undo shortcut without stealing it from the
@@ -461,6 +466,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, replacementOriginal as CFString) == .success else { content.failure("无法撤回原文"); return }
     replacementAppliedState = false
     content.replacementUndone()
+    notifyGlobalKeyMonitorDemand()
   }
 
   private func readAXValue(_ element: AXUIElement) -> String { var value: CFTypeRef?; return AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success ? (value as? String ?? "") : "" }
@@ -555,7 +561,12 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     // Pin changes stacking and dismissal only. Never move or resize the window.
     panel.level = .floating
     content.updatePin(isPinned)
-    if isPinned { panel.orderFrontRegardless() }
+    if isPinned {
+      quickWebIdleTimer.cancel()
+      panel.orderFrontRegardless()
+    } else if !panel.isVisible {
+      scheduleQuickWebIdleTeardownIfNeeded()
+    }
   }
 
   func comboBoxSelectionDidChange(_ notification: Notification) {
@@ -599,11 +610,42 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     content.modelPicker.toolTip = selectedModel
     if panel.isVisible && !selected.isEmpty { retryTranslation() }
   }
+  private func ensureQuickWebView() {
+    quickWebIdleTimer.cancel()
+    guard quickWeb == nil, !quickWebDisabled else { return }
+    guard let renderer = TranslationQuickWebView.make() else {
+      quickWebDisabled = true
+      return
+    }
+    quickWeb = renderer
+    renderer.onInvoke = { [weak self] command, args in self?.quickInvoke(command, args: args) ?? ["error": "浮窗已关闭"] }
+    renderer.onFailure = { [weak self] in self?.fallbackQuickRenderer() }
+    panel.contentView = renderer
+  }
+
+  private func scheduleQuickWebIdleTeardownIfNeeded() {
+    guard quickWeb != nil, !isPinned else { return }
+    quickWebIdleTimer.schedule { [weak self] in
+      self?.tearDownQuickWebIfIdle()
+    }
+  }
+
+  private func tearDownQuickWebIfIdle() {
+    guard !panel.isVisible, !isPinned, !quickVisible, let renderer = quickWeb else { return }
+    quickWeb = nil
+    quickPresented = -1
+    panel.contentView = content.root
+    renderer.teardown()
+  }
+
   private func fallbackQuickRenderer() {
-    guard quickWeb != nil else { return }
+    quickWebIdleTimer.cancel()
+    quickWebDisabled = true
+    guard let renderer = quickWeb else { return }
     quickWeb = nil
     content.setOutput(output)
     panel.contentView = content.root
+    renderer.teardown()
     if quickVisible { showWindow(panel) }
   }
 
@@ -692,16 +734,19 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     }
   }
   private func show(_ window: NSWindow) {
-    if window === panel, let renderer = quickWeb {
-      quickVisible = true
-      renderer.refresh()
-      let rev = quickRevision
-      if panel.isVisible { return }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-        guard let self, self.quickVisible, self.quickRevision == rev, self.quickPresented != rev else { return }
-        self.fallbackQuickRenderer()
+    if window === panel {
+      ensureQuickWebView()
+      if let renderer = quickWeb {
+        quickVisible = true
+        renderer.refresh()
+        let rev = quickRevision
+        if panel.isVisible { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+          guard let self, self.quickVisible, self.quickRevision == rev, self.quickPresented != rev else { return }
+          self.fallbackQuickRenderer()
+        }
+        return
       }
-      return
     }
     showWindow(window)
   }
@@ -712,6 +757,7 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     if window.isVisible { window.alphaValue = 1; window.orderFrontRegardless(); return }
     window.alphaValue = content.reducedMotion ? 1 : 0
     window.orderFrontRegardless()
+    notifyGlobalKeyMonitorDemand()
     if window === panel { window.invalidateShadow() }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = content.reducedMotion ? 0 : 0.16
@@ -719,19 +765,24 @@ final class TranslationPanel: NSObject, NSWindowDelegate, NSComboBoxDelegate {
     }
   }
   private func hide(_ window: NSWindow) {
-    if window === panel { quickVisible = false; quickWeb?.refresh() }
+    if window === panel {
+      quickVisible = false
+      quickWeb?.refresh()
+      scheduleQuickWebIdleTeardownIfNeeded()
+    }
     let key = ObjectIdentifier(window)
     visibilityRevisions[key, default: 0] += 1
     let revision = visibilityRevisions[key]
-    guard window.isVisible else { return }
-    if content.reducedMotion { window.orderOut(nil); return }
+    guard window.isVisible else { notifyGlobalKeyMonitorDemand(); return }
+    if content.reducedMotion { window.orderOut(nil); notifyGlobalKeyMonitorDemand(); return }
     NSAnimationContext.runAnimationGroup({ context in
       context.duration = 0.12
       window.animator().alphaValue = 0
     }, completionHandler: { [weak self] in
-      guard self?.visibilityRevisions[key] == revision else { return }
+      guard let self, self.visibilityRevisions[key] == revision else { return }
       window.orderOut(nil)
       window.alphaValue = 1
+      self.notifyGlobalKeyMonitorDemand()
     })
   }
   func hideTrigger() {

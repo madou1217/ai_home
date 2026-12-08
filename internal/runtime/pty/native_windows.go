@@ -24,6 +24,37 @@ import (
 const procThreadAttributeJobList = 0x0002000D
 const nativeTerminalDrainTimeout = 5 * time.Second
 
+var (
+	ptyKernel32                   = windows.NewLazySystemDLL("kernel32.dll")
+	procUpdateProcThreadAttribute = ptyKernel32.NewProc("UpdateProcThreadAttribute")
+)
+
+// updateProcThreadAttributeHandle writes a handle value (such as HPCON for
+// PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE) directly into a ProcThreadAttributeList
+// without converting a non-pointer OS handle into unsafe.Pointer or storing it
+// in Go pointer-scanned slices.
+func updateProcThreadAttributeHandle(list *windows.ProcThreadAttributeList, attribute uintptr, value windows.Handle) error {
+	if err := procUpdateProcThreadAttribute.Find(); err != nil {
+		return err
+	}
+	r1, _, err := procUpdateProcThreadAttribute.Call(
+		uintptr(unsafe.Pointer(list)),
+		0,
+		attribute,
+		uintptr(value),
+		unsafe.Sizeof(value),
+		0,
+		0,
+	)
+	if r1 == 0 {
+		if err != nil && !errors.Is(err, windows.ERROR_SUCCESS) {
+			return err
+		}
+		return errors.New("UpdateProcThreadAttribute failed")
+	}
+	return nil
+}
+
 type nativeWindowsStarter struct{}
 
 func NewNativeStarter() Starter { return nativeWindowsStarter{} }
@@ -250,7 +281,7 @@ func (nativeWindowsStarter) Start(ctx context.Context, spec Spec) (Session, erro
 		return nil, e
 	}
 	defer attrs.Delete()
-	if e = attrs.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, unsafe.Pointer(console), unsafe.Sizeof(console)); e != nil {
+	if e = updateProcThreadAttributeHandle(attrs.List(), windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console); e != nil {
 		return nil, e
 	}
 	// The attribute takes an array of handles; keep it live until after

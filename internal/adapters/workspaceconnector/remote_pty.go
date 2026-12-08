@@ -472,7 +472,7 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	if op == p.OperationPTYOpenIsolated || op == p.OperationPTYOpenOwned {
 		prefix = "RemotePTY isolated argv: "
 	}
-	if err = approvals.Require(prefix+string(raw), r.Cwd, approval); err != nil {
+	if err = approvals.RequireStructured(prefix+string(raw), r.Executable, r.Args, r.Cwd, approval); err != nil {
 		return out, err
 	}
 	if err = ctx.Err(); err != nil {

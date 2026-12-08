@@ -182,7 +182,7 @@ func (e *remoteExecPlane) Start(ctx context.Context, r p.RemoteExecStartRequest)
 			return out, p.NewProtocolError(p.CodeCapabilityNotAllowed, "WSL execution preflight rejected the command")
 		}
 	}
-	if err = e.approvals.Require("RemoteExec argv: "+string(raw), r.Cwd, approval); err != nil {
+	if err = e.approvals.RequireStructured("RemoteExec argv: "+string(raw), r.Executable, r.Args, r.Cwd, approval); err != nil {
 		return out, err
 	}
 	if err = ctx.Err(); err != nil {

@@ -215,13 +215,24 @@ func (manager *approvalManager) Mode() string { return manager.mode }
 // id the agent should ask the user to approve. A retry must carry the same
 // command text and cwd plus the approved id.
 func (manager *approvalManager) Require(command, cwd, approvalID string) error {
+	return manager.requireCommand(command, "", nil, cwd, approvalID)
+}
+
+// RequireStructured evaluates a structured argv invocation (RemoteExec /
+// RemotePTY) through the permission broker with explicit Executable and Args
+// while retaining summary as the stable approval prompt and fallback fingerprint.
+func (manager *approvalManager) RequireStructured(summary, executable string, args []string, cwd, approvalID string) error {
+	return manager.requireCommand(summary, executable, args, cwd, approvalID)
+}
+
+func (manager *approvalManager) requireCommand(command, executable string, args []string, cwd, approvalID string) error {
 	manager.mu.Lock()
 	broker := manager.broker
 	workspaceID := manager.workspaceID
 	sessionID := manager.sessionID
 	manager.mu.Unlock()
 	if broker != nil {
-		return manager.requireWithBroker(broker, workspaceID, sessionID, command, cwd, approvalID)
+		return manager.requireWithBroker(broker, workspaceID, sessionID, command, executable, args, cwd, approvalID)
 	}
 	if manager.mode == remoteconnector.ApprovalModeNever {
 		return nil
@@ -265,13 +276,15 @@ func (manager *approvalManager) Require(command, cwd, approvalID string) error {
 		fmt.Sprintf("approval %s is required; ask the user to approve it in AIH, then retry the same command with approval_id=%s", id, id))
 }
 
-func (manager *approvalManager) requireWithBroker(broker *permissionbroker.Broker, workspaceID, sessionID, command, cwd, approvalID string) error {
+func (manager *approvalManager) requireWithBroker(broker *permissionbroker.Broker, workspaceID, sessionID, command, executable string, args []string, cwd, approvalID string) error {
 	ctx := context.Background()
 	req := permissionbroker.Request{
 		WorkspaceID: workspaceID,
 		SessionID:   sessionID,
 		Kind:        permissionbroker.KindCommand,
 		Command:     command,
+		Executable:  strings.TrimSpace(executable),
+		Args:        append([]string(nil), args...),
 		Cwd:         cwd,
 	}
 	decision := broker.Policy().Evaluate(req)

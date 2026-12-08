@@ -87,6 +87,24 @@ aih workspace connect --server aws --root . --approval=all
 
 在「SSH 开发机 → 本地工作区」点击 AI 终端按钮，可选择 **Codex、Claude、CodeBuddy 或 CodeBuddy CN** 及对应账号与模型，在 Server 上启动经 `aih_remote` MCP 桥接访问本机目录的终端（AGY 仅支持 PTY，不支持该桥接入口）。
 
+### 原生隔离执行与受管 PTY（实验性，OS 级沙箱）
+
+当需要在目标主机启用 OS 级隔离的 `RemoteExec` 与可续接的租约制 `RemotePTY` 时，Server 需开启 `AIH_ENABLE_NATIVE_WORKSPACE=1`，并使用 `--native` 授权码与独立的私有状态目录（`0700` / 独占 NTFS DACL，须位于工作区目录之外且在受支持的本地文件系统上，Linux 勿使用 `tmpfs`）：
+
+```bash
+# macOS（Darwin SBPL sandbox-exec + PGID 进程族）
+aih workspace enroll --server aws --native --label my-mac
+aih workspace connect --server aws --native --root ~/Projects/my-app --state-dir ~/.aih-state/my-app --isolated-pty --approval=all --code <code>
+
+# Linux（需委托 cgroup v2 子树与 /usr/bin/bwrap；未委托会话会被安全拒绝 HTTP 403）
+systemd-run --user --collect --property=Delegate=yes -- \
+  aih workspace connect --server aws --native --root /path/to/my-app --state-dir /var/tmp/my-state --isolated-pty --approval=all --code <code>
+```
+
+- 结构化命令与隔离 PTY 统一经过工作区私有 SQLite `permission_broker.db` 策略检查（`sudo`、`.env`、`--no-preserve-root` 等默认直接返回 HTTP 403 `permission_denied`）与逐次显式审批；宿主凭据环境变量不会透传给沙箱子进程。
+- 原生隔离 PTY 默认采用租约围栏控制（拒绝无租约 `input`/`read`），Linux 主机可使用 `aih workspace pty attach-init|attach-status|attach-input|attach-read|attach-resize` 维护磁盘持久化检查点，在 Server 重启或 Connector 重连后继续接回同一终端进程；结束后务必执行 `aih workspace pty cancel-owned` 确认回收。
+- Windows 主机的普通 `start_job` 由命名 Windows Job Object（`KILL_ON_JOB_CLOSE`）托管进程树生命周期；若需 `--native --isolated-pty`，须显式指定已满足预检的 `--wsl-distribution <name>`（可用 `aih workspace wsl inspect --distribution <name>` 预检），不传时会安全拒绝。详细跨平台验收见 [R06 RemoteExec / PTY 验收](./2026-12-08-remoteexec-pty-r06.md)。
+
 ### 撤销授权
 
 先从 `aih workspace ls --server aws` 找到工作区 ID，再执行：

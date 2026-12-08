@@ -37,8 +37,13 @@ func Supervise(ctx context.Context, config Config, options SuperviseOptions) err
 		config.watchLifetime = &watchLifetime{}
 		defer config.watchLifetime.Close()
 	}
+	if config.EnableRemoteWatch || config.ExperimentalWriteStateDir != "" {
+		config.conflictLifetime = newConflictPlane()
+		defer config.conflictLifetime.ReleaseAllOpenHandles()
+	}
 	if config.EnableRemotePTY || config.WSLDistribution != "" {
 		config.ptyLifetime = newPTYPlane(config.RequireRemoteExecSandbox)
+		config.ptyLifetime.conflicts = config.conflictLifetime
 		defer config.ptyLifetime.Close()
 	}
 	minDelay, maxDelay := options.MinBackoff, options.MaxBackoff

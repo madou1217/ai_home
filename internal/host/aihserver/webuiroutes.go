@@ -1147,6 +1147,8 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		{Pattern: "POST " + webuiworkspaceconnectorapi.RPCPath, Handler: workspaceConnectors},
 		{Pattern: "GET " + webuiworkspaceconnectorapi.ApprovalsPath, Handler: workspaceConnectors},
 		{Pattern: "POST " + webuiworkspaceconnectorapi.ApprovalsPath, Handler: workspaceConnectors},
+		{Pattern: "GET " + webuiworkspaceconnectorapi.ConflictsPath, Handler: workspaceConnectors},
+		{Pattern: "DELETE " + webuiworkspaceconnectorapi.ConflictsPath, Handler: workspaceConnectors},
 		{Pattern: "POST " + remoteconnector.MirrorPath, Handler: workspaceConnectors},
 		{Pattern: "POST " + remoteconnector.MirrorSyncPath, Handler: workspaceConnectors},
 		{Pattern: "DELETE " + remoteconnector.MirrorItemPath, Handler: workspaceConnectors},

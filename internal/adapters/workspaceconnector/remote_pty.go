@@ -30,10 +30,12 @@ const ownedPTYJournalOperation = "workspace.remote_pty.open_owned.v1"
 type ptyPlane struct {
 	mu           sync.Mutex
 	scope        string
+	workspaceID  string
 	connectorID  string
 	rootIdentity string
 	log          *journal.Journal
 	service      *terminalsession.Service
+	conflicts    *conflictPlane
 	items        map[string]*remotePTY
 	closed       bool
 	isolated     bool
@@ -209,7 +211,7 @@ func (t *ptyPlane) bindWithStarter(ctx context.Context, stateDir, workspace, con
 		}
 	}
 	if external != nil {
-		t.log, t.scope, t.connectorID, t.rootIdentity = log, scope, connectorID, root
+		t.log, t.scope, t.workspaceID, t.connectorID, t.rootIdentity = log, scope, workspace, connectorID, root
 		t.wsl, t.wslMountRoot, t.wslStarter = true, externalScope, canceller
 		if err := recoverWSLPTYs(ctx, log, t.wslStarter); err != nil {
 			return err
@@ -231,7 +233,7 @@ func (t *ptyPlane) bindWithStarter(ctx context.Context, stateDir, workspace, con
 	}
 	t.service = terminalsession.NewService(starter, terminalsession.Options{MaxSessions: 4, MaxBufferBytes: ptyOutputLimit, ExitRetention: time.Minute})
 	if external == nil {
-		t.log, t.scope, t.connectorID, t.rootIdentity = log, scope, connectorID, root
+		t.log, t.scope, t.workspaceID, t.connectorID, t.rootIdentity = log, scope, workspace, connectorID, root
 		t.wsl, t.wslMountRoot, t.wslStarter = false, "", nil
 	}
 	return nil
@@ -548,8 +550,15 @@ func (t *ptyPlane) open(ctx context.Context, files *filesystem, approvals *appro
 	// the absolute deadline remains independent of reconnect and polling.
 	item.timer = time.AfterFunc(p.JobTimeout(r.TimeoutMS), func() { t.stopPTY(item) })
 	item.pumpDone = make(chan struct{})
+	var finishConflictWindow func()
+	if t.conflicts != nil {
+		finishConflictWindow = t.conflicts.BeginPTYWindow(out.ID, t.workspaceID, r.Cwd)
+	}
 	go func() {
 		defer close(item.pumpDone)
+		if finishConflictWindow != nil {
+			defer finishConflictWindow()
+		}
 		item.pump(sub, func() { t.stopPTY(item) })
 		t.recordOwnedExit(item)
 	}()

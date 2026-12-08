@@ -747,6 +747,8 @@ func experimentalMountOperations() []string {
 		remoteconnector.OperationMountLeaseRenew,
 		remoteconnector.OperationMountLeaseClose,
 		remoteconnector.OperationMountWatch,
+		remoteconnector.OperationWatchConflicts,
+		remoteconnector.OperationClearWatchConflict,
 		remoteconnector.OperationMountLookup,
 		remoteconnector.OperationMountList,
 		remoteconnector.OperationMountReadlink,

@@ -71,6 +71,7 @@ type Config struct {
 	ptyLifetime           *ptyPlane
 	writeLifetime         *writeLifetime
 	watchLifetime         *watchLifetime
+	conflictLifetime      *conflictPlane
 	// OnSession persists the authenticated identity before local plane setup.
 	// It does not imply readiness; use SuperviseOptions.OnReady for that.
 	OnSession func(Session) error
@@ -102,6 +103,7 @@ type Connector struct {
 	wslMount    *wslhost.MountProcess
 	writePlane  writePlane
 	watch       watchPlane
+	conflicts   *conflictPlane
 	remoteExec  *remoteExecPlane
 	jobs        *jobManager
 	approvals   *approvalManager
@@ -486,10 +488,17 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 			return nil, fmt.Errorf("open workspace approval broker: %w", err)
 		}
 	}
+	conflicts := config.conflictLifetime
+	if conflicts == nil {
+		conflicts = newConflictPlane()
+	}
+	if writer != nil {
+		writer = wrapTrackedWritePlane(writer, conflicts, session.WorkspaceID, files.sandbox.root)
+	}
 	connector := &Connector{
 		ws: ws, fs: files, mount: mount,
 		mountLeases: newMountLeasePlane(mount, writer, session.ConnectorID, session.Capabilities.MountLeaseRequired),
-		writePlane:  writer, watch: watch, jobs: jobs, approvals: approvals,
+		writePlane:  writer, watch: watch, conflicts: conflicts, jobs: jobs, approvals: approvals,
 		config: config, session: session,
 	}
 	defer func() {
@@ -563,6 +572,9 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 		md, ok := v.(remoteconnector.MountMetadata)
 		if !ok || md.Identity == "" {
 			return nil, errors.New("missing PTY root identity")
+		}
+		if config.ptyLifetime.conflicts == nil {
+			config.ptyLifetime.conflicts = conflicts
 		}
 		if wslBackend {
 			starter, starterErr := newWSLPTYStarter(wslPTYConfig{
@@ -906,7 +918,11 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		// Cancellation owns an exact journal fingerprint and spool, not a
 		// pathname in the exported root. It must remain possible after root loss.
 		if request.Operation == remoteconnector.OperationRemoteExecCancelOwned || request.Operation == remoteconnector.OperationRemoteExecCancelLaunch {
-			return connector.remoteExec.CancelLaunch(ctx, in)
+			res, err := connector.remoteExec.CancelLaunch(ctx, in)
+			if err == nil {
+				connector.conflicts.EndWindow(remoteconnector.StructuredJobID(in.ID))
+			}
+			return res, err
 		}
 		// Revalidate the pinned root before resolving an authority cwd.
 		raw, _ := json.Marshal(remoteconnector.MountPathRequest{Path: "."})
@@ -916,7 +932,11 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		if err := connector.executionWriteReady(ctx); err != nil {
 			return nil, err
 		}
-		return connector.remoteExec.Start(ctx, in)
+		res, err := connector.remoteExec.Start(ctx, in)
+		if err == nil && res.JobID != "" {
+			connector.conflicts.BeginJobWindow(res.JobID, connector.session.WorkspaceID, in.Cwd)
+		}
+		return res, err
 	}
 	if remoteconnector.IsMountWriteOperation(request.Operation) {
 		if connector.writePlane == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
@@ -933,7 +953,28 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 			return nil, err
 		}
 		out, err := connector.watch.Poll(ctx, in)
+		if err == nil {
+			connector.conflicts.AnnotateWatchResult(connector.session.WorkspaceID, connector.fs.sandbox.root, connector.jobs, &out)
+		}
 		return out, remoteFSError(err)
+	}
+	if request.Operation == remoteconnector.OperationWatchConflicts {
+		if connector.watch == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote watch is not granted")
+		}
+		return connector.conflicts.List(connector.session.WorkspaceID), nil
+	}
+	if request.Operation == remoteconnector.OperationClearWatchConflict {
+		if connector.watch == nil || !remoteconnector.SupportsOperation(connector.session.Capabilities, request.Operation) {
+			return nil, remoteconnector.NewProtocolError(remoteconnector.CodeCapabilityNotAllowed, "remote watch is not granted")
+		}
+		var in remoteconnector.ClearWatchConflictRequest
+		if len(strings.TrimSpace(string(request.Payload))) > 0 {
+			if err := decodePayload(request.Payload, &in); err != nil {
+				return nil, err
+			}
+		}
+		return connector.conflicts.Clear(connector.session.WorkspaceID, in.Path), nil
 	}
 	if request.Operation == remoteconnector.OperationMountReadConditional {
 		return connector.readConditional(ctx, request.Payload)
@@ -969,7 +1010,42 @@ func (connector *Connector) dispatchCore(ctx context.Context, request remoteconn
 		}
 		return remoteconnector.DecideApprovalResult{Approval: view}, nil
 	case remoteconnector.OperationStartJob, remoteconnector.OperationWatchJob, remoteconnector.OperationInterruptJob:
-		return connector.jobs.execute(ctx, request.Operation, request.Payload)
+		res, err := connector.jobs.execute(ctx, request.Operation, request.Payload)
+		if err == nil {
+			switch v := res.(type) {
+			case remoteconnector.StartJobResult:
+				connector.conflicts.BeginJobWindow(v.JobID, connector.session.WorkspaceID, v.Cwd)
+			case remoteconnector.WatchJobResult:
+				if v.State != remoteconnector.JobRunning {
+					connector.conflicts.EndWindow(v.JobID)
+				}
+			case remoteconnector.InterruptJobResult:
+				connector.conflicts.EndWindow(v.JobID)
+			}
+		}
+		return res, err
+	case remoteconnector.OperationRunCommand:
+		var input remoteconnector.RunCommandRequest
+		_ = json.Unmarshal(request.Payload, &input)
+		finish := connector.conflicts.BeginSyncExecWindow("cmd:"+request.ID, connector.session.WorkspaceID, input.Cwd)
+		defer finish()
+		return connector.fs.execute(ctx, request.Operation, request.Payload)
+	case remoteconnector.OperationWriteFile:
+		var input remoteconnector.WriteFileRequest
+		_ = json.Unmarshal(request.Payload, &input)
+		endInFlight := connector.conflicts.BeginInFlightMutation(connector.session.WorkspaceID, input.Path)
+		defer endInFlight()
+		res, err := connector.fs.execute(ctx, request.Operation, request.Payload)
+		if err != nil {
+			if remoteconnector.ErrorCode(err) == remoteconnector.CodeVersionConflict {
+				connector.conflicts.RecordExternalConflict(connector.session.WorkspaceID, input.Path, input.ExpectedVersion, statVersion(connector.fs.sandbox.root, input.Path), "workspace.write_file optimistic version conflict")
+			}
+			return nil, err
+		}
+		if wrote, ok := res.(remoteconnector.WriteFileResult); ok {
+			connector.conflicts.RecordRemoteFSMutation(connector.session.WorkspaceID, wrote.Path, request.ID, statVersion(connector.fs.sandbox.root, wrote.Path))
+		}
+		return res, nil
 	default:
 		return connector.fs.execute(ctx, request.Operation, request.Payload)
 	}

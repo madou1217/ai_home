@@ -13,6 +13,7 @@ const (
 	RPCPath           = ManagementPath + "/{workspaceId}/rpc"
 	ToolPath          = ManagementPath + "/{workspaceId}/tools"
 	ApprovalsPath     = ManagementPath + "/{workspaceId}/approvals"
+	ConflictsPath     = ManagementPath + "/{workspaceId}/conflicts"
 	AgentTerminalPath = ManagementPath + "/{workspaceId}/agent-terminal"
 	MirrorPath        = ManagementPath + "/{workspaceId}/mirror"
 	MirrorSyncPath    = MirrorPath + "/{mirrorId}/sync"

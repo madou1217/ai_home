@@ -236,7 +236,7 @@ func SupportsOperation(capabilities Capabilities, operation string) bool {
 		return capabilities.RemotePTY && capabilities.RemoteExec && capabilities.Approval && capabilities.RemoteFSMount
 	case OperationRemoteExecStart, OperationRemoteExecStartOwned, OperationRemoteExecInspect, OperationRemoteExecCancelOwned, OperationRemoteExecCancelLaunch:
 		return capabilities.RemoteExec && capabilities.Approval && capabilities.WatchJob && capabilities.InterruptJob && capabilities.RemoteFSMount
-	case OperationMountWatch:
+	case OperationMountWatch, OperationWatchConflicts, OperationClearWatchConflict:
 		return capabilities.MountWatch && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory
 	case OperationMountMutationOutcome, OperationMountWriteStatus, OperationMountMutate, OperationMountWriteOpen, OperationMountWriteHandle, OperationMountWriteRead, OperationMountWriteStat, OperationMountWriteRelease:
 		return capabilities.MountWrite && capabilities.RemoteFSMount && capabilities.RemoteFSRead && capabilities.ReadFile && capabilities.ListDirectory

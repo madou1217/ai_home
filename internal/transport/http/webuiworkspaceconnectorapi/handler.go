@@ -30,6 +30,7 @@ const (
 	RPCPath         = remoteconnector.RPCPath
 	ToolPath        = remoteconnector.ToolPath
 	ApprovalsPath   = remoteconnector.ApprovalsPath
+	ConflictsPath   = remoteconnector.ConflictsPath
 
 	maxEnrollmentBodyBytes = 16 * 1024
 	maxRPCBodyBytes        = 8 * 1024 * 1024
@@ -254,6 +255,8 @@ func (handler *Handler) ServeHTTP(response http.ResponseWriter, request *http.Re
 		handler.serveEntries(response, request)
 	case strings.HasSuffix(request.URL.Path, "/approvals"):
 		handler.serveApprovals(response, request)
+	case strings.HasSuffix(request.URL.Path, "/conflicts"):
+		handler.serveConflicts(response, request)
 	case strings.HasSuffix(request.URL.Path, "/rpc"):
 		handler.serveRPC(response, request)
 	case strings.HasSuffix(request.URL.Path, "/mirror"):
@@ -621,6 +624,64 @@ func (handler *Handler) serveApprovals(response http.ResponseWriter, request *ht
 		writeJSON(response, http.StatusOK, decideApprovalResponse{OK: true, Approval: result.Approval})
 	default:
 		methodNotAllowed(response, http.MethodGet+", "+http.MethodPost)
+	}
+}
+
+type conflictsResponse struct {
+	OK        bool                                  `json:"ok"`
+	Workspace string                                `json:"workspaceId"`
+	Count     int                                   `json:"count"`
+	Conflicts []remoteconnector.WatchConflictRecord `json:"conflicts"`
+}
+
+type clearConflictsResponse struct {
+	OK        bool   `json:"ok"`
+	Workspace string `json:"workspaceId"`
+	Path      string `json:"path,omitempty"`
+	Cleared   int    `json:"cleared"`
+}
+
+func (handler *Handler) serveConflicts(response http.ResponseWriter, request *http.Request) {
+	workspaceID := strings.TrimSpace(request.PathValue("workspaceId"))
+	if workspaceID == "" {
+		writeError(response, http.StatusBadRequest, remoteconnector.CodeWorkspaceNotFound, "workspace id is required")
+		return
+	}
+	switch request.Method {
+	case http.MethodGet:
+		raw, err := handler.hub.Call(request.Context(), workspaceID, remoteconnector.OperationWatchConflicts, struct{}{})
+		if err != nil {
+			writeProtocolError(response, err)
+			return
+		}
+		var result remoteconnector.WatchConflictsResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			writeError(response, http.StatusBadGateway, remoteconnector.CodeProtocolError, "connector returned an invalid conflicts result")
+			return
+		}
+		if result.Conflicts == nil {
+			result.Conflicts = []remoteconnector.WatchConflictRecord{}
+		}
+		writeJSON(response, http.StatusOK, conflictsResponse{
+			OK: true, Workspace: workspaceID, Count: len(result.Conflicts), Conflicts: result.Conflicts,
+		})
+	case http.MethodDelete:
+		relPath := strings.TrimSpace(request.URL.Query().Get("path"))
+		raw, err := handler.hub.Call(request.Context(), workspaceID, remoteconnector.OperationClearWatchConflict, remoteconnector.ClearWatchConflictRequest{Path: relPath})
+		if err != nil {
+			writeProtocolError(response, err)
+			return
+		}
+		var result remoteconnector.ClearWatchConflictResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			writeError(response, http.StatusBadGateway, remoteconnector.CodeProtocolError, "connector returned an invalid clear conflicts result")
+			return
+		}
+		writeJSON(response, http.StatusOK, clearConflictsResponse{
+			OK: true, Workspace: workspaceID, Path: relPath, Cleared: result.Cleared,
+		})
+	default:
+		methodNotAllowed(response, http.MethodGet+", "+http.MethodDelete)
 	}
 }
 

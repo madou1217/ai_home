@@ -728,7 +728,8 @@ func statusForCode(code string) int {
 		remoteconnector.CodeVersionConflict, remoteconnector.CodeWorkspaceLimit,
 		remoteconnector.CodeJobLimit, remoteconnector.CodeApprovalRequired,
 		remoteconnector.CodeApprovalDenied, remoteconnector.CodeApprovalExpired,
-		remoteconnector.CodeApprovalUsed, remoteconnector.CodeRemoteExecCancelled:
+		remoteconnector.CodeApprovalUsed, remoteconnector.CodeRemoteExecCancelled,
+		remoteconnector.CodeMutationUnresolved, remoteconnector.CodeRemoteExecUnresolved:
 		return http.StatusConflict
 	case remoteconnector.CodeCapabilityNotAllowed, remoteconnector.CodePermissionDenied:
 		return http.StatusForbidden

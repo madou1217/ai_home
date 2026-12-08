@@ -3146,7 +3146,7 @@ export const workspaceConnectorsAPI = {
     return response.data;
   },
   openAgentTerminal: async (
-    workspaceId: string, agent: 'codex' | 'claude',
+    workspaceId: string, agent: 'codex' | 'claude' | 'codebuddy' | 'codebuddycn',
     selection: { account: string; model: string; serverId: string; connectorId: string; scope: string }
   ): Promise<WorkspaceAgentTerminalResponse> => {
     const { scope, ...fields } = selection;

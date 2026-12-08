@@ -28,7 +28,7 @@ import (
 const remoteAgentMCPName = "aih_remote"
 
 var remoteAgentLocalTools = []string{
-	"Bash", "BashOutput", "KillShell", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
+	"Bash", "BashOutput", "KillShell", "PowerShell", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep",
 }
 
 const remoteAgentInstructions = "你在一个「远程工作区」里工作：项目文件在远端机器上，不在本机。" +
@@ -139,7 +139,7 @@ func buildConnectorAgentLaunch(
 
 func buildConnectorMCPLaunch(aiHomeDir, workspaceID, agent, toolsURL, toolToken, contextPath string, capabilities remoteconnector.Capabilities) (string, []string, []string, error) {
 	switch agent {
-	case "codex", "claude":
+	case "codex", "claude", "codebuddy", "codebuddycn":
 	case "agy":
 		return "", nil, nil, ErrAGYRemoteUnsupported
 	default:
@@ -178,7 +178,7 @@ func buildConnectorMCPLaunch(aiHomeDir, workspaceID, agent, toolsURL, toolToken,
 var ErrAGYRemoteUnsupported = errors.New("agy_remote_workspace_unsupported")
 
 func buildProviderMCPLaunch(agent string, mcpServer map[string]any, env []string, instructions string) (string, []string, []string, error) {
-	providerPath, err := exec.LookPath(agent)
+	providerPath, err := exec.LookPath(connectorAgentBinary(agent))
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("找不到 %s CLI: %w", agent, err)
 	}
@@ -191,6 +191,18 @@ func buildProviderMCPLaunch(agent string, mcpServer map[string]any, env []string
 			"--mcp-config", string(configRaw),
 			"--disallowedTools", strings.Join(remoteAgentLocalTools, ","),
 			"--append-system-prompt", instructions,
+		}
+		return providerPath, args, env, nil
+	case "codebuddy", "codebuddycn":
+		configRaw, _ := json.Marshal(map[string]any{
+			"mcpServers": map[string]any{remoteAgentMCPName: mcpServer},
+		})
+		cbInstructions := instructions + " 如果当前会话未直接展开 aih_remote 工具，请先调用 ToolSearch 搜索 aih_remote（必要时配合 DeferExecuteTool 执行），再使用 mcp__aih_remote__* 工具。"
+		args := []string{
+			"--mcp-config", string(configRaw),
+			"--tools", "ToolSearch,DeferExecuteTool",
+			"--disallowedTools", strings.Join(remoteAgentLocalTools, ","),
+			"--append-system-prompt", cbInstructions,
 		}
 		return providerPath, args, env, nil
 	case "codex":

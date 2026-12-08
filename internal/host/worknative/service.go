@@ -52,7 +52,7 @@ func New(opts Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	strategies, gateways, err := registeredStrategies()
+	strategies, gateways, err := registeredStrategies(opts.AIHomeDir)
 	if err != nil {
 		return nil, err
 	}

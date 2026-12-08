@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -74,6 +75,39 @@ type approvalRecord struct {
 
 func newApprovalManager(mode string) *approvalManager {
 	return &approvalManager{mode: normalizeApprovalMode(mode), items: make(map[string]*approvalRecord)}
+}
+
+func openConnectorApprovals(mode, stateDir, workspaceID, sessionID string) (*approvalManager, error) {
+	opts := approvalBrokerOptions{
+		WorkspaceID: strings.TrimSpace(workspaceID),
+		SessionID:   strings.TrimSpace(sessionID),
+		Channel:     permissionbroker.ChannelHTTPAPI,
+	}
+	if dir := strings.TrimSpace(stateDir); dir != "" {
+		opts.StorePath = filepath.Join(dir, "approvals", approvalWorkspaceKey(opts.WorkspaceID), permissionbroker.DefaultStoreFileName)
+	}
+	return newApprovalManagerWithBroker(mode, opts)
+}
+
+func approvalWorkspaceKey(workspaceID string) string {
+	id := strings.TrimSpace(workspaceID)
+	if id == "" {
+		return "default"
+	}
+	if len(id) <= 64 {
+		safe := true
+		for _, r := range id {
+			if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+				safe = false
+				break
+			}
+		}
+		if safe {
+			return id
+		}
+	}
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:16])
 }
 
 func newApprovalManagerWithBroker(mode string, opts approvalBrokerOptions) (*approvalManager, error) {
@@ -346,8 +380,14 @@ func (manager *approvalManager) DecideWithScope(id string, approve bool, scope p
 	}
 	manager.mu.Lock()
 	broker := manager.broker
+	workspaceID := manager.workspaceID
 	manager.mu.Unlock()
 	if broker != nil {
+		if workspaceID != "" {
+			if existing, found, getErr := broker.GetGrant(context.Background(), id); getErr == nil && found && existing.WorkspaceID != "" && existing.WorkspaceID != workspaceID {
+				return remoteconnector.ApprovalRequest{}, remoteconnector.NewProtocolError(remoteconnector.CodeApprovalNotFound, "approval does not exist")
+			}
+		}
 		decided, err := broker.Decide(context.Background(), id, permissionbroker.DecideRequest{
 			Approve: approve,
 			Scope:   scope,
@@ -385,6 +425,45 @@ func (manager *approvalManager) DecideWithScope(id string, approve bool, scope p
 		record.state = remoteconnector.ApprovalDenied
 	}
 	return record.view(), nil
+}
+
+// RevokeWorkspaceGrants invalidates every pending or approved grant for the
+// manager's workspace (e.g. when the Hub reports workspace_revoked).
+func (manager *approvalManager) RevokeWorkspaceGrants(ctx context.Context, reason string) error {
+	if manager == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	manager.mu.Lock()
+	broker := manager.broker
+	workspaceID := manager.workspaceID
+	manager.mu.Unlock()
+	if broker != nil {
+		grants, err := broker.ListGrants(ctx, permissionbroker.GrantFilter{
+			WorkspaceID: workspaceID,
+			States:      []permissionbroker.GrantState{permissionbroker.StatePending, permissionbroker.StateApproved},
+		})
+		if err != nil {
+			return err
+		}
+		var joined error
+		for _, g := range grants {
+			if revokeErr := broker.Revoke(ctx, g.ID, reason); revokeErr != nil && !errors.Is(revokeErr, permissionbroker.ErrGrantNotFound) {
+				joined = errors.Join(joined, revokeErr)
+			}
+		}
+		return joined
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	for _, record := range manager.items {
+		if record.state == remoteconnector.ApprovalPending || record.state == remoteconnector.ApprovalApproved {
+			record.state = remoteconnector.ApprovalDenied
+		}
+	}
+	return nil
 }
 
 func (manager *approvalManager) pruneLocked(now time.Time) {

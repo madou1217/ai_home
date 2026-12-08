@@ -469,7 +469,23 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 	}
 	executable, _ := os.Executable()
 	jobs := newJobManager(files, config.StateDir, executable)
-	approvals := newApprovalManager(config.ApprovalMode)
+	var approvals *approvalManager
+	if !remoteExecEnabled {
+		approvals, err = openConnectorApprovals(config.ApprovalMode, config.StateDir, session.WorkspaceID, session.SessionID)
+		if err != nil {
+			if watch != nil {
+				watch.Close()
+			}
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if mount != nil {
+				mount.Close()
+			}
+			closeOnError()
+			return nil, fmt.Errorf("open workspace approval broker: %w", err)
+		}
+	}
 	connector := &Connector{
 		ws: ws, fs: files, mount: mount,
 		mountLeases: newMountLeasePlane(mount, writer, session.ConnectorID, session.Capabilities.MountLeaseRequired),
@@ -504,7 +520,10 @@ func Dial(ctx context.Context, config Config) (_ *Connector, dialErr error) {
 			jobs.wsl = &wslExecutionConfig{Distribution: config.WSLDistribution, StateRoot: config.WSLSupervisorRoot, WorkspaceRootLinux: config.WSLWorkspaceRootLinux, WorkspaceID: session.WorkspaceID, StateDirLinux: config.WSLStateDirLinux, WindowsRoot: config.Root, WindowsState: config.ExperimentalWriteStateDir, AuthorityIdentity: md.Identity}
 		}
 
-		approvals = newApprovalManager(remoteconnector.ApprovalModeAll)
+		approvals, err = openConnectorApprovals(remoteconnector.ApprovalModeAll, config.ExperimentalWriteStateDir, session.WorkspaceID, session.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("open remote exec approval broker: %w", err)
+		}
 		connector.approvals = approvals
 		remoteExec, err = newRemoteExecPlane(ctx, config.ExperimentalWriteStateDir, session.WorkspaceID, session.ConnectorID, md.Identity, jobs, approvals)
 		if err != nil {
@@ -741,6 +760,11 @@ func (connector *Connector) Serve(ctx context.Context) (serveErr error) {
 			// token or the protocol. Other errors are per-request and are delivered
 			// through Call on the Server side.
 			if frame.Error != nil && remoteconnector.IsPermanent(frame.Error.Code) {
+				if frame.Error.Code == remoteconnector.CodeWorkspaceRevoked && connector.approvals != nil {
+					revokeCtx, revokeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					_ = connector.approvals.RevokeWorkspaceGrants(revokeCtx, "workspace_revoked")
+					revokeCancel()
+				}
 				return remoteconnector.NewProtocolError(frame.Error.Code, frame.Error.Message)
 			}
 		case remoteconnector.MessageGoodbye:
@@ -1010,6 +1034,9 @@ func (connector *Connector) cleanup() error {
 	}
 	if connector.mount != nil {
 		connector.mount.Close()
+	}
+	if connector.approvals != nil {
+		connector.cleanupErr = errors.Join(connector.cleanupErr, connector.approvals.Close())
 	}
 	connector.cleanupDone = true
 	return connector.cleanupErr

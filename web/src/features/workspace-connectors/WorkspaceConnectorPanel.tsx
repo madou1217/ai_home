@@ -59,11 +59,13 @@ function formatSize(value?: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-type ConnectorAgent = 'codex' | 'claude';
+type ConnectorAgent = 'codex' | 'claude' | 'codebuddy' | 'codebuddycn';
 
 const CONNECTOR_AGENT_OPTIONS = [
   { value: 'codex', label: 'Codex' },
-  { value: 'claude', label: 'Claude' }
+  { value: 'claude', label: 'Claude' },
+  { value: 'codebuddy', label: 'CodeBuddy' },
+  { value: 'codebuddycn', label: 'CodeBuddy CN' }
 ];
 
 const APPROVAL_POLL_MS = 5000;
@@ -627,7 +629,7 @@ function ConnectorDirectory({ scope }: { scope: string }) {
                       size="small"
                       icon={<CodeOutlined />}
                       aria-label="打开 AI 终端"
-                      title="选择账号和模型后打开 Codex/Claude（工具经 Workspace Connector）"
+                      title="选择账号和模型后打开 Codex/Claude/CodeBuddy（工具经 Workspace Connector）"
                       loading={agentOpening === workspace.id}
                       disabled={workspace.state !== 'online'}
                     />

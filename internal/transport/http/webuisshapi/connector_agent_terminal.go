@@ -105,14 +105,29 @@ func NewConnectorAgentTerminalHandler(dependencies ConnectorAgentTerminalDepende
 }
 
 // claudeCustomHeadersEnv 是 Claude Code 支持的附加请求头环境变量（换行分隔）。
-const claudeCustomHeadersEnv = "ANTHROPIC_CUSTOM_HEADERS"
+const (
+	claudeCustomHeadersEnv    = "ANTHROPIC_CUSTOM_HEADERS"
+	codebuddyCustomHeadersEnv = "CODEBUDDY_CUSTOM_HEADERS"
+)
+
+func connectorAgentBinary(agent string) string {
+	if agent == "codebuddycn" {
+		return "codebuddy"
+	}
+	return agent
+}
 
 // appendCustomHeader 把一条请求头并入环境里的 ANTHROPIC_CUSTOM_HEADERS。
 // 账号钉选也用同一个变量，直接追加第二个同名 env 会让先写入的那条失效。
 func appendCustomHeader(env []string, name, value string) []string {
+	return appendCustomHeaderForEnv(env, claudeCustomHeadersEnv, name, value)
+}
+
+func appendCustomHeaderForEnv(env []string, envKey, name, value string) []string {
+	envKey = strings.TrimSpace(envKey)
 	name = strings.TrimSpace(name)
 	value = strings.TrimSpace(value)
-	if name == "" || value == "" {
+	if envKey == "" || name == "" || value == "" {
 		return env
 	}
 	line := name + ": " + value
@@ -120,19 +135,19 @@ func appendCustomHeader(env []string, name, value string) []string {
 	merged := false
 	for _, item := range env {
 		key, existing, found := strings.Cut(item, "=")
-		if !found || key != claudeCustomHeadersEnv {
+		if !found || key != envKey {
 			result = append(result, item)
 			continue
 		}
 		merged = true
 		if strings.TrimSpace(existing) == "" {
-			result = append(result, claudeCustomHeadersEnv+"="+line)
+			result = append(result, envKey+"="+line)
 			continue
 		}
-		result = append(result, claudeCustomHeadersEnv+"="+existing+"\n"+line)
+		result = append(result, envKey+"="+existing+"\n"+line)
 	}
 	if !merged {
-		result = append(result, claudeCustomHeadersEnv+"="+line)
+		result = append(result, envKey+"="+line)
 	}
 	return result
 }
@@ -214,12 +229,12 @@ func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWr
 		agent = "codex"
 	}
 	switch agent {
-	case "codex", "claude":
+	case "codex", "claude", "codebuddy", "codebuddycn":
 	case "agy":
-		writeError(response, http.StatusConflict, "agy_remote_workspace_unsupported", "AGY 当前只有 PTY，没有结构化工具/审批通道；请先用 codex 或 claude。")
+		writeError(response, http.StatusConflict, "agy_remote_workspace_unsupported", "AGY 当前只有 PTY，没有结构化工具/审批通道；请先用 codex、claude 或 codebuddy。")
 		return
 	default:
-		writeError(response, http.StatusBadRequest, "unsupported_agent", "仅支持 codex 或 claude")
+		writeError(response, http.StatusBadRequest, "unsupported_agent", "仅支持 codex、claude、codebuddy 或 codebuddycn")
 		return
 	}
 	workspace, found, err := handler.workspaces.Find(request.Context(), workspaceID)
@@ -253,7 +268,7 @@ func (handler *ConnectorAgentTerminalHandler) ServeHTTP(response http.ResponseWr
 		writeError(response, http.StatusConflict, "connector_agent_projection_unsupported", "此工作区桥接终端需要 Server 网关启动。")
 		return
 	}
-	if plan.Target.Mode != chatruntime.NativeExecutionGateway || plan.Target.Provider != agent || plan.BinaryName != agent {
+	if plan.Target.Mode != chatruntime.NativeExecutionGateway || plan.Target.Provider != agent || plan.BinaryName != connectorAgentBinary(agent) {
 		writeError(response, http.StatusConflict, "connector_launch_mismatch", "Server 返回的启动目标与所选 Agent 不一致。")
 		return
 	}

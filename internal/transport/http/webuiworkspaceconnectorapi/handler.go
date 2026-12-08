@@ -52,6 +52,10 @@ type Dependencies struct {
 	// for the enrollment/RPC surface, but mirror operations require it.
 	AIHomeDir             string
 	EnableNativeWorkspace bool
+	// OnRevoke is invoked right after a workspace is durably revoked and
+	// disconnected from the Hub so active connector agent terminals are retired
+	// immediately instead of waiting for a later UI revisit.
+	OnRevoke func(context.Context, string) error
 }
 
 type Handler struct {
@@ -63,6 +67,7 @@ type Handler struct {
 	serverID              func(context.Context) (string, error)
 	aiHomeDir             string
 	enableNativeWorkspace bool
+	onRevoke              func(context.Context, string) error
 }
 
 func NewHandler(dependencies Dependencies) (*Handler, error) {
@@ -76,6 +81,7 @@ func NewHandler(dependencies Dependencies) (*Handler, error) {
 		serverID:              dependencies.ServerID,
 		aiHomeDir:             strings.TrimSpace(dependencies.AIHomeDir),
 		enableNativeWorkspace: dependencies.EnableNativeWorkspace,
+		onRevoke:              dependencies.OnRevoke,
 	}, nil
 }
 
@@ -363,7 +369,20 @@ func (handler *Handler) serveWorkspace(response http.ResponseWriter, request *ht
 		return
 	}
 	handler.hub.DisconnectWithError(workspaceID, "revoked", remoteconnector.CodeWorkspaceRevoked, "workspace enrollment was revoked")
-	writeJSON(response, http.StatusOK, map[string]any{"ok": true, "workspaceId": workspaceID, "state": "revoked"})
+	sessionsRetired := true
+	if handler.onRevoke != nil {
+		retireCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 10*time.Second)
+		if err := handler.onRevoke(retireCtx, workspaceID); err != nil {
+			sessionsRetired = false
+		}
+		cancel()
+	}
+	writeJSON(response, http.StatusOK, map[string]any{
+		"ok":              true,
+		"workspaceId":     workspaceID,
+		"state":           "revoked",
+		"sessionsRetired": sessionsRetired,
+	})
 }
 
 func (handler *Handler) serveEntries(response http.ResponseWriter, request *http.Request) {
@@ -650,7 +669,7 @@ func statusForCode(code string) int {
 		remoteconnector.CodeApprovalDenied, remoteconnector.CodeApprovalExpired,
 		remoteconnector.CodeApprovalUsed:
 		return http.StatusConflict
-	case remoteconnector.CodeCapabilityNotAllowed:
+	case remoteconnector.CodeCapabilityNotAllowed, remoteconnector.CodePermissionDenied:
 		return http.StatusForbidden
 	case remoteconnector.CodeUnsupportedOperation:
 		return http.StatusNotImplemented

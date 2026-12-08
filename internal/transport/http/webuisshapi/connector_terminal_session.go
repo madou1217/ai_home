@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/madou1217/ai_home/application/clientkeystats"
@@ -120,7 +121,7 @@ func (handler *ConnectorAgentTerminalHandler) openConnectorTerminal(w http.Respo
 // Called with the launch lock held. A missing provider is a completed session.
 func (handler *ConnectorAgentTerminalHandler) attachRecordedConnector(ctx context.Context, session remotesessions.Session, muxID string, cols, rows int) (TerminalLaunchResult, error) {
 	result, failure := handler.launcher.LaunchTerminal(ctx, TerminalLaunchRequest{
-		SessionKey: session.SessionKey, MuxID: muxID, File: session.Agent, AttachOnly: true, CompleteEnv: true, Cols: cols, Rows: rows,
+		SessionKey: session.SessionKey, MuxID: muxID, File: connectorAgentBinary(session.Agent), AttachOnly: true, CompleteEnv: true, Cols: cols, Rows: rows,
 	})
 	if failure != nil {
 		if failure.Code == "terminal_not_found" {
@@ -171,12 +172,22 @@ func (handler *ConnectorAgentTerminalHandler) startConnectorTerminal(w http.Resp
 	args := append(plan.Args, bridgeArgs...)
 	env := plan.Env
 	if session.Model != "" {
-		args = append(args, "--model", session.Model)
+		modelArg := session.Model
+		if agent == "codebuddy" || agent == "codebuddycn" {
+			if !strings.HasPrefix(modelArg, "custom-local:") && !strings.HasPrefix(modelArg, "custom:") {
+				modelArg = "custom-local:" + modelArg
+			}
+		}
+		args = append(args, "--model", modelArg)
 	}
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		args = append(args, clilaunch.RemoteSessionArguments()...)
 		env = append(env, clilaunch.RemoteSessionEnv+"="+session.ID)
-	} else {
+	case "codebuddy", "codebuddycn":
+		args = append(args, "--strict-mcp-config")
+		env = appendCustomHeaderForEnv(env, codebuddyCustomHeadersEnv, clientkeystats.RemoteSessionHeader, session.ID)
+	default:
 		args = append(args, "--strict-mcp-config")
 		env = appendCustomHeader(env, clientkeystats.RemoteSessionHeader, session.ID)
 	}
@@ -212,6 +223,38 @@ func (handler *ConnectorAgentTerminalHandler) StopConnectorSession(ctx context.C
 	lock.Lock()
 	defer lock.Unlock()
 	return handler.stopConnectorResources(ctx, session)
+}
+
+// RetireWorkspaceSessions immediately stops every non-stopped connector
+// terminal bound to workspaceID, removes its launch-context file, releases its
+// session tool grant, and marks the ledger entry stopped.
+func (handler *ConnectorAgentTerminalHandler) RetireWorkspaceSessions(ctx context.Context, workspaceID string) error {
+	if handler == nil || handler.sessions == nil {
+		return nil
+	}
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		return nil
+	}
+	sessions, err := handler.sessions.List(ctx)
+	if err != nil {
+		return err
+	}
+	var joined error
+	for _, session := range sessions {
+		if session.WorkspaceID != workspaceID || session.Status == remotesessions.StatusStopped {
+			continue
+		}
+		digest := connectorTerminalDigest(session.WorkspaceID, session.ConnectorID, session.Agent, session.Account, session.Model)
+		lock := &handler.launchLocks[int(digest[0])%len(handler.launchLocks)]
+		lock.Lock()
+		retireErr := handler.retireConnectorSession(ctx, session)
+		lock.Unlock()
+		if retireErr != nil {
+			joined = errors.Join(joined, retireErr)
+		}
+	}
+	return joined
 }
 
 func (handler *ConnectorAgentTerminalHandler) stopConnectorResources(ctx context.Context, session remotesessions.Session) error {

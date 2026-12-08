@@ -420,19 +420,6 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 		return nil, fmt.Errorf("创建交换空间接口失败: %w", err)
 	}
 
-	workspaceConnectors, err := webuiworkspaceconnectorapi.NewHandler(webuiworkspaceconnectorapi.Dependencies{
-		Authorizer:            authorizer,
-		Store:                 workspaceStore,
-		Hub:                   workspaceHub,
-		AIHomeDir:             dependencies.AIHomeDir,
-		EnableNativeWorkspace: os.Getenv("AIH_ENABLE_NATIVE_WORKSPACE") == "1",
-		ServerID: func(ctx context.Context) (string, error) {
-			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("创建工作区 Connector 接口失败: %w", err)
-	}
 	var connectorLauncher webuisshapi.TerminalLauncher
 	if dependencies.TerminalHandler != nil {
 		connectorLauncher = webuiTerminalLauncherAdapter{handler: dependencies.TerminalHandler}
@@ -461,6 +448,20 @@ func buildWebUIRoutes(dependencies webuiRouteDependencies) ([]webuiRoute, error)
 	}
 	if dependencies.TerminalHandler != nil {
 		dependencies.TerminalHandler.SetConnectorTerminalLifecycle(connectorAgentTerminal)
+	}
+	workspaceConnectors, err := webuiworkspaceconnectorapi.NewHandler(webuiworkspaceconnectorapi.Dependencies{
+		Authorizer:            authorizer,
+		Store:                 workspaceStore,
+		Hub:                   workspaceHub,
+		AIHomeDir:             dependencies.AIHomeDir,
+		EnableNativeWorkspace: os.Getenv("AIH_ENABLE_NATIVE_WORKSPACE") == "1",
+		ServerID: func(ctx context.Context) (string, error) {
+			return webuiaccountbrowserapi.ReadServerID(ctx, dependencies.AIHomeDir)
+		},
+		OnRevoke: connectorAgentTerminal.RetireWorkspaceSessions,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("创建工作区 Connector 接口失败: %w", err)
 	}
 	remoteSessionUsage := dependencies.Store.QueryRemoteSessionUsage
 	remoteSessionUsageBatch := dependencies.Store.QueryRemoteSessionUsageBatch

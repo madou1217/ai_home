@@ -51,6 +51,10 @@ func (i *Ingress) serveSOCKSConn(connection net.Conn) {
 
 	ctx, cancel := context.WithCancel(i.ctx)
 	defer cancel()
+	if err := i.ensureUpstream(ctx); err != nil {
+		_ = writeSOCKSReply(connection, socksReplyGeneralFailure)
+		return
+	}
 	upstream, err := i.openStream(ctx)
 	if err != nil {
 		_ = writeSOCKSReply(connection, socksReplyGeneralFailure)

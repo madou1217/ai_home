@@ -89,6 +89,7 @@ type View struct {
 
 type session struct {
 	cmd      *exec.Cmd
+	stopFn   func()
 	view     View
 	exited   chan struct{}
 	waitErr  error
@@ -104,6 +105,7 @@ type Manager struct {
 	managementKey func() string
 	cliPath       string
 	logDir        string
+	inProcess     bool
 	starting      bool
 	current       *session
 	last          View
@@ -118,6 +120,9 @@ type Options struct {
 	// LogDir receives one append-only stderr log per temporary entry. Empty
 	// keeps the previous in-memory-only diagnostics.
 	LogDir string
+	// InProcess runs local server-mode entries inside the host process as a
+	// goroutine instead of spawning an extra `aih-go proxy serve` OS process.
+	InProcess bool
 }
 
 func NewManager(options Options) *Manager {
@@ -127,6 +132,7 @@ func NewManager(options Options) *Manager {
 		managementKey: options.ManagementKey,
 		cliPath:       strings.TrimSpace(options.CLIPath),
 		logDir:        strings.TrimSpace(options.LogDir),
+		inProcess:     options.InProcess,
 	}
 }
 
@@ -228,7 +234,12 @@ func (manager *Manager) Start(ctx context.Context, request Request) (View, error
 	}
 	manager.starting = true
 	cliPath := manager.cliPath
+	useInProcess := manager.inProcess && peer == "" && fabric == ""
 	manager.mu.Unlock()
+
+	if useInProcess {
+		return manager.startInProcess(ctx, request, selector)
+	}
 
 	finishStart := func() {
 		manager.mu.Lock()
@@ -405,6 +416,10 @@ func (manager *Manager) Stop(ctx context.Context) error {
 		return nil
 	}
 	current.stopOnce.Do(func() {
+		if current.stopFn != nil {
+			current.stopFn()
+			return
+		}
 		// Windows 不支持 os.Interrupt；Signal 返回错误时直接 Kill。
 		if err := current.cmd.Process.Signal(os.Interrupt); err != nil {
 			_ = current.cmd.Process.Kill()

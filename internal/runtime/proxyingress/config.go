@@ -49,6 +49,10 @@ type Dial func(ctx context.Context) (io.ReadWriteCloser, error)
 // Config configures an Ingress. At least one of HTTP or SOCKS5 must be true.
 type Config struct {
 	Dial        Dial
+	// EnsureUpstream is an optional hook invoked before opening an upstream
+	// stream (and before HTTP Transport reads upstream Proxy-Authorization).
+	// Callers use it for lazy lease acquisition after cold start or idle release.
+	EnsureUpstream func(ctx context.Context) error
 	Credentials Credentials
 	HTTP        bool
 	SOCKS5      bool

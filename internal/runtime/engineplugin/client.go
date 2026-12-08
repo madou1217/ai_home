@@ -44,10 +44,11 @@ func Load(aiHomeDir string) []*Client {
 	if root == "" {
 		return nil
 	}
+	cachePath := pluginrpc.DescriptorCachePath(root)
 	clients := make([]*Client, 0, 3)
 	seen := map[string]struct{}{}
 	start := func(manifest Manifest) {
-		client, err := NewClient(manifest)
+		client, err := newLazyClient(manifest, cachePath)
 		if err != nil {
 			return
 		}
@@ -113,20 +114,29 @@ func Load(aiHomeDir string) []*Client {
 // SearchDirs 返回插件二进制的搜索目录（按优先级去重），供诊断视图与测试注入。
 func SearchDirs(aiHomeDir string) []string { return pluginrpc.SearchDirs(aiHomeDir) }
 
-// NewClient 启动插件并读取 describe 描述符。
+// NewClient 启动插件并读取 describe 描述符（支持空闲自动退出）。
 func NewClient(manifest Manifest) (*Client, error) {
-	process, err := pluginrpc.Start(manifest, callTimeout)
+	return newLazyClient(manifest, "")
+}
+
+func newLazyClient(manifest Manifest, cachePath string) (*Client, error) {
+	if strings.TrimSpace(manifest.ID) == "" || strings.TrimSpace(manifest.Command) == "" {
+		return nil, errors.New("engine_plugin_manifest_invalid")
+	}
+	process, err := pluginrpc.NewLazy(manifest, callTimeout, pluginrpc.DefaultIdleTimeout())
 	if err != nil {
-		if strings.TrimSpace(manifest.ID) == "" || strings.TrimSpace(manifest.Command) == "" {
-			return nil, errors.New("engine_plugin_manifest_invalid")
-		}
 		return nil, err
 	}
 	client := &Client{manifest: manifest, process: process}
 	var descriptor egressengine.Descriptor
-	if err := process.Call(context.Background(), "describe", nil, &descriptor); err != nil {
-		_ = client.Close()
-		return nil, err
+	fromCache := cachePath != "" && pluginrpc.ReadCachedDescriptor(cachePath, manifest, &descriptor)
+	if !fromCache {
+		if err := process.Call(context.Background(), "describe", nil, &descriptor); err != nil {
+			_ = client.Close()
+			return nil, err
+		}
+		// 仅冷发现 probe：校验并缓存描述符后立即回收子进程，确保启动态 0 常驻编译进程。
+		process.StopIdle()
 	}
 	if strings.ToLower(strings.TrimSpace(descriptor.Controller)) != "clash-api" {
 		_ = client.Close()
@@ -135,6 +145,9 @@ func NewClient(manifest Manifest) (*Client, error) {
 	if strings.TrimSpace(descriptor.ID) == "" {
 		_ = client.Close()
 		return nil, errors.New("engine_plugin_id_required")
+	}
+	if !fromCache && cachePath != "" {
+		pluginrpc.WriteCachedDescriptor(cachePath, manifest, descriptor)
 	}
 	if manifest.Priority != 0 {
 		descriptor.Priority = manifest.Priority

@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/managementproxy"
@@ -17,6 +21,7 @@ import (
 // 入口凭据沿用租约令牌；上游认证由 proxyingress 写入 CONNECT/绝对形式请求。
 type serveLease struct {
 	mu            sync.Mutex
+	selector      string
 	id            string
 	name          string
 	username      string
@@ -39,36 +44,75 @@ type serveLease struct {
 	recoverMu  sync.Mutex
 	recoverCh  chan struct{}
 	recoverErr error
-	once       sync.Once
-	closeErr   error
+
+	// 懒加载 / 空闲自动释放协调（锁序固定：ensureMu 始终在 mu 之前）。
+	ensureMu         sync.Mutex
+	ensureCh         chan struct{}
+	ensureErr        error
+	lastActivityNano atomic.Int64
+	onStateChange    func(active bool, name string)
+
+	once     sync.Once
+	closeErr error
 }
 
-func acquireServeLease(ctx context.Context, runtime commandRuntime, selector string, socks5 bool, httpPort, socksPort int, anonymous, httpPortSet, socksPortSet bool, inPlace bool) (*serveLease, error) {
+const defaultProxyLeaseIdleTimeout = 5 * time.Minute
+
+func proxyLeaseIdleTimeout() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AIH_PROXY_LEASE_IDLE_SECONDS")); raw != "" {
+		if seconds, err := strconv.Atoi(raw); err == nil {
+			if seconds <= 0 {
+				return 0
+			}
+			return time.Duration(seconds) * time.Second
+		}
+	}
+	return defaultProxyLeaseIdleTimeout
+}
+
+func acquireServeLease(ctx context.Context, runtime commandRuntime, selector string, socks5 bool, httpPort, socksPort int, anonymous, httpPortSet, socksPortSet bool, inPlace bool, lazy bool) (*serveLease, error) {
 	client, err := managementProxyClient(runtime)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := client.LeaseWorking(ctx, selector, 8)
-	if err != nil {
-		return nil, err
-	}
-	proxy, parseErr := url.Parse(raw.ProxyURL)
-	if parseErr != nil || proxy == nil || proxy.Scheme != "http" || proxy.User == nil {
-		return nil, errors.New("代理 lease 未返回有效的认证入口")
-	}
-	username := proxy.User.Username()
-	password, hasPassword := proxy.User.Password()
-	if username == "" || !hasPassword || password == "" {
-		return nil, errors.New("代理 lease 未返回有效的认证入口")
+	var id, name, username, password string
+	if lazy && inPlace {
+		// 驻留服务模式默认零租约冷启动：立刻绑定 loopback 端口，首次流量到达时
+		// 透明按需申请租约，避免空闲主机/无代理主机常驻 sing-box。
+		username = "aih"
+		password = "standby-lazy-lease"
+	} else {
+		raw, leaseErr := client.LeaseWorking(ctx, selector, 8)
+		if leaseErr != nil {
+			return nil, leaseErr
+		}
+		var credErr error
+		username, password, credErr = credentialsFromProxyURL(raw.ProxyURL)
+		if credErr != nil {
+			client.Release(raw.ID)
+			return nil, credErr
+		}
+		id = raw.ID
+		name = raw.Name
 	}
 	lease := &serveLease{
-		id: raw.ID, name: raw.Name, username: username, password: password,
+		selector: selector, id: id, name: name, username: username, password: password,
 		anonymous: anonymous, client: client, inPlace: inPlace,
 		lost: make(chan error, 1),
 	}
+	lease.touchActivity()
 	lease.dial = func(dialCtx context.Context) (io.ReadWriteCloser, error) {
-		stream, dialErr := client.Connect(dialCtx, lease.leaseID())
+		lease.touchActivity()
+		currentID := lease.leaseID()
+		if currentID == "" {
+			if ensureErr := lease.ensureActive(dialCtx); ensureErr != nil {
+				return nil, ensureErr
+			}
+			currentID = lease.leaseID()
+		}
+		stream, dialErr := client.Connect(dialCtx, currentID)
 		if dialErr == nil {
+			lease.touchActivity()
 			return stream, nil
 		}
 		if dialCtx.Err() != nil {
@@ -89,6 +133,7 @@ func acquireServeLease(ctx context.Context, runtime commandRuntime, selector str
 		if waitErr := lease.waitRecovered(dialCtx); waitErr != nil {
 			return nil, dialErr
 		}
+		lease.touchActivity()
 		return client.Connect(dialCtx, lease.leaseID())
 	}
 	startIngress := func(httpListen, socksListen string) (*proxyingress.Ingress, error) {
@@ -99,7 +144,14 @@ func acquireServeLease(ctx context.Context, runtime commandRuntime, selector str
 			AllowAnonymous:     anonymous,
 			HTTPListenAddress:  httpListen,
 			SOCKSListenAddress: socksListen,
-			Dial:               lease.dial,
+			EnsureUpstream: func(reqCtx context.Context) error {
+				lease.touchActivity()
+				if !lease.inPlace || lease.leaseID() != "" {
+					return nil
+				}
+				return lease.ensureActive(reqCtx)
+			},
+			Dial: lease.dial,
 		})
 	}
 	listenAddress := func(port int) string {
@@ -140,6 +192,171 @@ func (lease *serveLease) leaseName() string {
 	return lease.name
 }
 
+func (lease *serveLease) touchActivity() {
+	if lease == nil {
+		return
+	}
+	lease.lastActivityNano.Store(time.Now().UnixNano())
+}
+
+func (lease *serveLease) activeConnections() int {
+	if lease == nil {
+		return 0
+	}
+	total := 0
+	if lease.ingress != nil {
+		total += lease.ingress.ActiveConnections()
+	}
+	if lease.systemIngress != nil {
+		total += lease.systemIngress.ActiveConnections()
+	}
+	return total
+}
+
+func (lease *serveLease) setStateChangeHandler(fn func(active bool, name string)) {
+	lease.mu.Lock()
+	lease.onStateChange = fn
+	lease.mu.Unlock()
+}
+
+func (lease *serveLease) notifyStateChange(active bool, name string) {
+	lease.mu.Lock()
+	fn := lease.onStateChange
+	lease.mu.Unlock()
+	if fn != nil {
+		fn(active, name)
+	}
+}
+
+// ensureActive coalesces concurrent first-request dials into one lease
+// acquisition when the entry started lazily or released its upstream while idle.
+func (lease *serveLease) ensureActive(ctx context.Context) error {
+	if lease == nil || lease.client == nil || lease.ingress == nil {
+		return errors.New("代理 lease 不可用")
+	}
+	if lease.leaseID() != "" {
+		return nil
+	}
+	lease.ensureMu.Lock()
+	if lease.leaseID() != "" {
+		lease.ensureMu.Unlock()
+		return nil
+	}
+	if lease.ensureCh != nil {
+		ch := lease.ensureCh
+		lease.ensureMu.Unlock()
+		select {
+		case <-ch:
+			lease.ensureMu.Lock()
+			err := lease.ensureErr
+			lease.ensureMu.Unlock()
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ch := make(chan struct{})
+	lease.ensureCh = ch
+	lease.ensureErr = nil
+	lease.ensureMu.Unlock()
+
+	acquireCtx := ctx
+	if acquireCtx == nil {
+		acquireCtx = context.Background()
+	}
+	raw, err := lease.client.LeaseWorking(acquireCtx, lease.selector, 8)
+	var name string
+	if err == nil {
+		username, password, credErr := credentialsFromProxyURL(raw.ProxyURL)
+		if credErr != nil {
+			lease.client.Release(raw.ID)
+			err = credErr
+		} else {
+			credentials := proxyingress.Credentials{Username: username, Password: password}
+			if upErr := lease.ingress.UpdateUpstream(credentials, lease.dial); upErr != nil {
+				lease.client.Release(raw.ID)
+				err = upErr
+			} else if lease.systemIngress != nil {
+				if upErr := lease.systemIngress.UpdateUpstream(credentials, lease.dial); upErr != nil {
+					lease.client.Release(raw.ID)
+					err = upErr
+				}
+			}
+			if err == nil {
+				lease.mu.Lock()
+				lease.id = raw.ID
+				lease.name = raw.Name
+				lease.username = username
+				lease.password = password
+				lease.mu.Unlock()
+				lease.touchActivity()
+				name = raw.Name
+			}
+		}
+	}
+
+	lease.ensureMu.Lock()
+	lease.ensureErr = err
+	lease.ensureCh = nil
+	close(ch)
+	lease.ensureMu.Unlock()
+
+	if err == nil {
+		lease.notifyStateChange(true, name)
+	}
+	return err
+}
+
+// watchIdle releases the server-side sing-box lease once no connections have
+// touched this entry for idleTimeout. Local listeners stay bound and re-acquire
+// a fresh lease transparently on the next request.
+func (lease *serveLease) watchIdle(ctx context.Context, idleTimeout time.Duration, onIdle func()) {
+	if lease == nil || !lease.inPlace || idleTimeout <= 0 {
+		return
+	}
+	step := idleTimeout / 2
+	if step > 30*time.Second {
+		step = 30 * time.Second
+	}
+	if step < time.Second {
+		step = time.Second
+	}
+	ticker := time.NewTicker(step)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if lease.leaseID() == "" || lease.activeConnections() > 0 {
+				continue
+			}
+			last := time.Unix(0, lease.lastActivityNano.Load())
+			if time.Since(last) < idleTimeout {
+				continue
+			}
+			lease.ensureMu.Lock()
+			if lease.ensureCh != nil || lease.activeConnections() > 0 ||
+				time.Since(time.Unix(0, lease.lastActivityNano.Load())) < idleTimeout {
+				lease.ensureMu.Unlock()
+				continue
+			}
+			lease.mu.Lock()
+			oldID := lease.id
+			lease.id = ""
+			lease.mu.Unlock()
+			lease.ensureMu.Unlock()
+			if oldID != "" {
+				go lease.client.Release(oldID)
+				lease.notifyStateChange(false, lease.leaseName())
+				if onIdle != nil {
+					onIdle()
+				}
+			}
+		}
+	}
+}
+
 // refresh acquires a new lease for the same selector and swaps the ingress
 // upstream in place. Listeners, ports, TUN and published URLs stay unchanged.
 func (lease *serveLease) refresh(ctx context.Context, selector string) error {
@@ -173,6 +390,7 @@ func (lease *serveLease) refresh(ctx context.Context, selector string) error {
 	lease.username = username
 	lease.password = password
 	lease.mu.Unlock()
+	lease.touchActivity()
 	if oldID != "" && oldID != raw.ID {
 		go lease.client.Release(oldID)
 	}
@@ -240,10 +458,19 @@ func (lease *serveLease) keepAlive(ctx context.Context, interval time.Duration, 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			id := lease.leaseID()
+			if id == "" {
+				// 处于按需待机态（无活跃上游租约）：不续租也不刷续期错误日志。
+				continue
+			}
 			renewCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := lease.client.Renew(renewCtx, lease.leaseID())
+			err := lease.client.Renew(renewCtx, id)
 			cancel()
 			if err != nil {
+				// 并发空闲回收刚刚释放了租约时不误报错误。
+				if lease.leaseID() == "" {
+					continue
+				}
 				onError(err)
 				return
 			}
@@ -333,6 +560,8 @@ func (lease *serveLease) releaseRemote() error {
 	if lease == nil || lease.client == nil {
 		return nil
 	}
-	lease.client.Release(lease.leaseID())
+	if id := lease.leaseID(); id != "" {
+		lease.client.Release(id)
+	}
 	return nil
 }

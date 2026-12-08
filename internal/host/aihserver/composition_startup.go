@@ -57,6 +57,7 @@ func newWebUIStartupRuntime(inputs webuiStartupRuntimeInputs) (*webuiStartupRunt
 		AIHomeDir:     deps.AIHomeDir,
 		ServerURL:     deps.SelfBaseURL,
 		ManagementKey: deps.ManagementKey,
+		InProcess:     true,
 	})
 	deps.ProxyServeManager = startup.proxyServeManager
 	*inputs.webuiDeps = deps

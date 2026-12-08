@@ -54,9 +54,10 @@ func Load(aiHomeDir string) *Catalog {
 	if root == "" {
 		return catalog
 	}
+	cachePath := pluginrpc.DescriptorCachePath(root)
 	seenPlugins := map[string]struct{}{}
 	start := func(manifest Manifest) {
-		client, err := NewClient(manifest)
+		client, err := newLazyClient(manifest, cachePath)
 		if err != nil {
 			return
 		}
@@ -340,24 +341,36 @@ func capabilitiesFromContract(capabilities profilerender.Capabilities) subaggreg
 	return out
 }
 
-// NewClient 启动插件并读取 describe 描述符。
+// NewClient 启动插件并读取 describe 描述符（支持空闲自动退出）。
 func NewClient(manifest Manifest) (*Client, error) {
-	process, err := pluginrpc.Start(manifest, callTimeout)
+	return newLazyClient(manifest, "")
+}
+
+func newLazyClient(manifest Manifest, cachePath string) (*Client, error) {
+	if strings.TrimSpace(manifest.ID) == "" || strings.TrimSpace(manifest.Command) == "" {
+		return nil, errors.New("render_plugin_manifest_invalid")
+	}
+	process, err := pluginrpc.NewLazy(manifest, callTimeout, pluginrpc.DefaultIdleTimeout())
 	if err != nil {
-		if strings.TrimSpace(manifest.ID) == "" || strings.TrimSpace(manifest.Command) == "" {
-			return nil, errors.New("render_plugin_manifest_invalid")
-		}
 		return nil, err
 	}
 	client := &Client{manifest: manifest, process: process}
 	var descriptor profilerender.Descriptor
-	if err := process.Call(context.Background(), "describe", nil, &descriptor); err != nil {
-		_ = client.Close()
-		return nil, err
+	fromCache := cachePath != "" && pluginrpc.ReadCachedDescriptor(cachePath, manifest, &descriptor)
+	if !fromCache {
+		if err := process.Call(context.Background(), "describe", nil, &descriptor); err != nil {
+			_ = client.Close()
+			return nil, err
+		}
+		// 仅冷发现 probe：缓存描述符后立即释放进程，启动态保持 0 常驻渲染进程。
+		process.StopIdle()
 	}
 	if strings.TrimSpace(descriptor.ID) == "" || len(descriptor.Formats) == 0 {
 		_ = client.Close()
 		return nil, errors.New("render_plugin_descriptor_invalid")
+	}
+	if !fromCache && cachePath != "" {
+		pluginrpc.WriteCachedDescriptor(cachePath, manifest, descriptor)
 	}
 	client.descriptor = descriptor
 	return client, nil

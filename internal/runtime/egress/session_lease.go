@@ -160,3 +160,38 @@ func DescribeSessionLeases(aiHomeDir string, accountRef string, count int, pidAl
 	}
 	return out
 }
+
+// hasLiveSessionLease 检查是否存在任何仍存活的 CLI 会话车道租约，防止空闲回收中断活跃会话。
+func hasLiveSessionLease(aiHomeDir string, pidAlive func(int) bool) bool {
+	root := strings.TrimSpace(aiHomeDir)
+	if root == "" {
+		return false
+	}
+	if pidAlive == nil {
+		pidAlive = DefaultPIDAlive
+	}
+	base := filepath.Join(root, "run", "egress-pool", "session-leases")
+	accounts, err := os.ReadDir(base)
+	if err != nil {
+		return false
+	}
+	for _, account := range accounts {
+		if !account.IsDir() {
+			continue
+		}
+		entries, readErr := os.ReadDir(filepath.Join(base, account.Name()))
+		if readErr != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			doc, ok := readSessionLease(filepath.Join(base, account.Name(), entry.Name()))
+			if ok && doc.PID > 0 && pidAlive(doc.PID) {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -69,12 +69,18 @@ func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
 	m.poolFingerprint = fingerprint
 	m.poolMu.Unlock()
 
+	if !m.IsPoolReady() {
+		// 懒启动模式或无任何池绑定时，只记录最新指纹，不主动拉起空闲内核。
+		if !m.lazyStart && HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
+			if m.logger != nil {
+				m.logger("egress pool nodes changed; starting pool")
+			}
+			_ = m.StartPool(ctx)
+		}
+		return false
+	}
 	if m.logger != nil {
 		m.logger("egress pool nodes changed; reloading")
-	}
-	if !m.IsPoolReady() {
-		_ = m.StartPool(ctx)
-		return false
 	}
 	m.StopPool()
 	result := m.StartPool(ctx)

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madou1217/ai_home/application/egressengine"
@@ -85,6 +86,11 @@ type ManagerOptions struct {
 	// DisableBuiltinEngines 为 true 时不再回落到主体内置的过渡内核实现；
 	// 生产组合根应开启，测试可保留回退。
 	DisableBuiltinEngines bool
+	// LazyStart 为 true 时，Start() 不在服务启动期预先拉起出口池内核，
+	// 仅在实际解析池出口或显式调用 StartPool 时按需拉起。
+	LazyStart bool
+	// IdleTimeout 大于 0 时，出口池在无活动且无存活会话车道持续达到该时长后自动停止内核。
+	IdleTimeout time.Duration
 }
 
 // LaneView 描述一条活跃车道的展示状态。
@@ -202,6 +208,9 @@ type Manager struct {
 	desktopBridge         DesktopClientBridge
 	enginePlugins         []egressengine.Engine
 	disableBuiltinEngines bool
+	lazyStart             bool
+	idleTimeout           time.Duration
+	lastPoolActivityMS    atomic.Int64
 	catalog               *providers.Catalog
 	localGeoHTTPClient    *http.Client
 	planInterval          time.Duration
@@ -314,6 +323,8 @@ func NewManager(opts ManagerOptions) *Manager {
 		desktopBridge:         opts.DesktopBridge,
 		enginePlugins:         append([]egressengine.Engine(nil), opts.EnginePlugins...),
 		disableBuiltinEngines: opts.DisableBuiltinEngines,
+		lazyStart:             opts.LazyStart,
+		idleTimeout:           opts.IdleTimeout,
 		catalog:               opts.Catalog,
 		localGeoHTTPClient:    opts.LocalGeoHTTPClient,
 		planInterval:          planInterval,
@@ -347,6 +358,13 @@ func (m *Manager) GetAssignment(ctx context.Context, accountRef string) (*Accoun
 
 func (m *Manager) nowMS() int64 {
 	return m.now().UnixMilli()
+}
+
+func (m *Manager) touchPoolActivity() {
+	if m == nil {
+		return
+	}
+	m.lastPoolActivityMS.Store(m.nowMS())
 }
 
 // NodePreferenceScore 返回受管出口名当前的偏好分（越大越优先）。

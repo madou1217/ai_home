@@ -41,6 +41,11 @@ func (i *Ingress) serveForward(writer http.ResponseWriter, request *http.Request
 		http.Error(writer, "absolute-form http request required", http.StatusBadRequest)
 		return
 	}
+	if err := i.ensureUpstream(request.Context()); err != nil {
+		writer.Header().Set("Connection", "close")
+		http.Error(writer, "upstream proxy unavailable", http.StatusBadGateway)
+		return
+	}
 	outbound := request.Clone(request.Context())
 	outbound.RequestURI = ""
 	removeHopByHop(outbound.Header)
@@ -79,6 +84,11 @@ func (i *Ingress) serveConnect(writer http.ResponseWriter, request *http.Request
 		http.Error(writer, "unsupported CONNECT authority", http.StatusBadRequest)
 		return
 	}
+	if err := i.ensureUpstream(request.Context()); err != nil {
+		writer.Header().Set("Connection", "close")
+		http.Error(writer, "upstream proxy unavailable", http.StatusBadGateway)
+		return
+	}
 	stream, err := i.openStream(request.Context())
 	if err != nil {
 		writer.Header().Set("Connection", "close")
@@ -93,6 +103,11 @@ func (i *Ingress) serveConnect(writer http.ResponseWriter, request *http.Request
 	}
 	defer client.Close()
 
+	if err := i.ensureUpstream(request.Context()); err != nil {
+		writer.Header().Set("Connection", "close")
+		http.Error(writer, "upstream proxy unavailable", http.StatusBadGateway)
+		return
+	}
 	outbound := request.Clone(request.Context())
 	removeHopByHop(outbound.Header)
 	outbound.Header.Set("Proxy-Authorization", i.currentAuthorization())

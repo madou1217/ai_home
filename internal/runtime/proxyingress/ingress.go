@@ -19,6 +19,7 @@ type Ingress struct {
 	// take the current values; a rotation never leaves a half-swapped pair.
 	upstreamMu         sync.RWMutex
 	dial               Dial
+	ensureUpstreamFn   func(ctx context.Context) error
 	credentials        Credentials
 	authorization      string
 	authorizationValue string
@@ -70,6 +71,7 @@ func Start(ctx context.Context, config Config) (*Ingress, error) {
 	encoded := encodeBasic(normalized.Credentials)
 	ingress := &Ingress{
 		dial:               normalized.Dial,
+		ensureUpstreamFn:   normalized.EnsureUpstream,
 		credentials:        normalized.Credentials,
 		authorization:      "Basic " + encoded,
 		authorizationValue: encoded,
@@ -171,6 +173,16 @@ func (i *Ingress) currentDial() Dial {
 	i.upstreamMu.RLock()
 	defer i.upstreamMu.RUnlock()
 	return i.dial
+}
+
+func (i *Ingress) ensureUpstream(ctx context.Context) error {
+	i.upstreamMu.RLock()
+	fn := i.ensureUpstreamFn
+	i.upstreamMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(ctx)
 }
 
 func (i *Ingress) currentCredentials() Credentials {

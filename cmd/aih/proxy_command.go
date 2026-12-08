@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -361,25 +362,33 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 	// renewal. It gets an in-place recovery when possible so the request that
 	// discovered the loss can retry instead of returning 502.
 	leaseLost := make(chan error, 1)
-	leaseActive := true
+	var statusMu sync.Mutex
+	leaseActive := lease.leaseID() != ""
 	lastRenewAt := time.Now().UnixMilli()
 	lastErr := ""
 	reconnects := 0
 	statusFor := func() proxycontrol.Status {
-		leaseName := lease.leaseName()
+		statusMu.Lock()
+		active := leaseActive
+		renewAt := lastRenewAt
+		errText := lastErr
+		reconn := reconnects
+		cur := lease
+		statusMu.Unlock()
+		leaseName := cur.leaseName()
 		country, cityCode := proxyregion.ParseNodeLabel(leaseName)
 		return proxycontrol.Status{
 			Running:       true,
 			PID:           os.Getpid(),
-			HTTPURL:       lease.httpURL,
-			SOCKS5URL:     lease.socksURL,
+			HTTPURL:       cur.httpURL,
+			SOCKS5URL:     cur.socksURL,
 			LeaseName:     leaseName,
 			Region:        proxyregion.RegionLabel(country, cityCode),
-			LeaseActive:   leaseActive,
+			LeaseActive:   active,
 			InPlace:       inPlace,
-			LastRenewAtMs: lastRenewAt,
-			LastError:     lastErr,
-			Reconnects:    reconnects,
+			LastRenewAtMs: renewAt,
+			LastError:     errText,
+			Reconnects:    reconn,
 		}
 	}
 	publishStatus := func() { controlHub.setStatus(statusFor()) }
@@ -420,6 +429,19 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		}
 		watcherCtx, cancel := context.WithCancel(ctx)
 		watcherCancel = cancel
+		current.setStateChangeHandler(func(active bool, name string) {
+			statusMu.Lock()
+			leaseActive = active
+			if active {
+				lastErr = ""
+				lastRenewAt = time.Now().UnixMilli()
+			}
+			statusMu.Unlock()
+			publishStatus()
+			if active && !options.json && name != "" {
+				_, _ = fmt.Fprintf(runtime.stderr, "[aih] 按需激活代理出口：%s（空闲将自动释放内核）。\n", name)
+			}
+		})
 		go current.watchLeaseLoss(watcherCtx, func(lostErr error) {
 			// Dial failures are management-plane failures (the upstream stream is
 			// established by the local Server). Treat them as request-triggered
@@ -429,6 +451,13 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			default:
 			}
 		})
+		if idleTimeout := proxyLeaseIdleTimeout(); current.inPlace && idleTimeout > 0 {
+			go current.watchIdle(watcherCtx, idleTimeout, func() {
+				if !options.json {
+					_, _ = fmt.Fprintf(runtime.stderr, "[aih] 代理入口空闲满 %s，已自动释放上游内核租约（端口保持监听，下次请求自动恢复）。\n", idleTimeout)
+				}
+			})
+		}
 		if options.renewInterval > 0 {
 			go current.keepAlive(watcherCtx, options.renewInterval, func(renewErr error) {
 				select {
@@ -453,10 +482,12 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 			startWatchers(lease)
 			return refreshErr
 		}
+		statusMu.Lock()
 		leaseActive = true
 		lastErr = ""
 		lastRenewAt = time.Now().UnixMilli()
 		reconnects++
+		statusMu.Unlock()
 		startWatchers(lease)
 		publishStatus()
 		if !options.json {
@@ -472,12 +503,14 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		if healErr != nil {
 			return "", healErr
 		}
+		statusMu.Lock()
 		unit, lease = next, next.lease
 		tunDone = next.tunDone
 		leaseActive = true
 		lastErr = ""
 		lastRenewAt = time.Now().UnixMilli()
 		reconnects++
+		statusMu.Unlock()
 		startWatchers(lease)
 		publishStatus()
 		if rotation != nil {
@@ -497,12 +530,14 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		if buildErr != nil {
 			return buildErr
 		}
+		statusMu.Lock()
 		unit, lease = next, next.lease
 		tunDone = next.tunDone
 		leaseActive = true
 		lastErr = ""
 		lastRenewAt = time.Now().UnixMilli()
 		reconnects++
+		statusMu.Unlock()
 		startWatchers(lease)
 		publishStatus()
 		return nil
@@ -518,23 +553,48 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 		case action := <-controlHub.commands:
 			switch action.kind {
 			case "renew":
-				renewErr := lease.client.Renew(ctx, lease.leaseID())
-				if renewErr == nil {
+				currentID := lease.leaseID()
+				if currentID == "" {
+					if ensureErr := lease.ensureActive(ctx); ensureErr != nil {
+						statusMu.Lock()
+						lastErr = ensureErr.Error()
+						statusMu.Unlock()
+						publishStatus()
+						action.reply <- proxyControlResult{status: controlHub.snapshot(), err: ensureErr}
+						continue
+					}
+					statusMu.Lock()
 					leaseActive = true
 					lastErr = ""
 					lastRenewAt = time.Now().UnixMilli()
+					statusMu.Unlock()
+					publishStatus()
+					action.reply <- proxyControlResult{status: controlHub.snapshot()}
+					continue
+				}
+				renewErr := lease.client.Renew(ctx, currentID)
+				if renewErr == nil {
+					statusMu.Lock()
+					leaseActive = true
+					lastErr = ""
+					lastRenewAt = time.Now().UnixMilli()
+					statusMu.Unlock()
 					publishStatus()
 					action.reply <- proxyControlResult{status: controlHub.snapshot()}
 					continue
 				}
 				if !isLeaseLossError(renewErr) {
+					statusMu.Lock()
 					lastErr = renewErr.Error()
+					statusMu.Unlock()
 					publishStatus()
 					action.reply <- proxyControlResult{status: controlHub.snapshot(), err: renewErr}
 					continue
 				}
+				statusMu.Lock()
 				leaseActive = false
 				lastErr = renewErr.Error()
+				statusMu.Unlock()
 				publishStatus()
 				if inPlace {
 					if refreshErr := refreshInPlace(); refreshErr == nil {
@@ -561,8 +621,10 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 				action.reply <- proxyControlResult{status: controlHub.snapshot(), err: errors.New("未知代理控制命令")}
 			}
 		case lostErr := <-leaseLost:
+			statusMu.Lock()
 			leaseActive = false
 			lastErr = lostErr.Error()
+			statusMu.Unlock()
 			publishStatus()
 			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 请求发现上游失效（%v），正在恢复…\n", lostErr)
 			if inPlace {
@@ -594,8 +656,10 @@ func runProxyServe(args []string, runtime commandRuntime) (err error) {
 				return fmt.Errorf("出口恢复失败: %w", healErr)
 			}
 		case renewErr := <-leaseErr:
+			statusMu.Lock()
 			leaseActive = false
 			lastErr = renewErr.Error()
+			statusMu.Unlock()
 			publishStatus()
 			_, _ = fmt.Fprintf(runtime.stderr, "[aih] 代理租约续期失败（%v），正在恢复…\n", renewErr)
 			if inPlace {
@@ -647,7 +711,11 @@ func writeServeEntrySummary(runtime commandRuntime, options proxyServeOptions, l
 	if lease.socksURL != "" {
 		_, _ = fmt.Fprintf(runtime.stdout, "[aih] SOCKS5 代理入口：%s\n", lease.socksURL)
 	}
-	_, _ = fmt.Fprintf(runtime.stdout, "[aih] 出口：%s\n", lease.name)
+	if name := lease.leaseName(); name != "" {
+		_, _ = fmt.Fprintf(runtime.stdout, "[aih] 出口：%s\n", name)
+	} else {
+		_, _ = fmt.Fprintln(runtime.stdout, "[aih] 出口：按需懒加载（空闲 0 代理内核，首次请求自动激活）")
+	}
 	allProxy := lease.httpURL
 	if lease.socksURL != "" {
 		allProxy = lease.socksURL

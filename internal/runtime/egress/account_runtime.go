@@ -408,7 +408,7 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 		}
 		if coreUsable {
 			if !opts.NoAutoStart {
-				_ = m.EnsurePoolStarted(ctx)
+				_ = m.StartPool(ctx)
 			}
 			if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
 				return EgressResolveResult{

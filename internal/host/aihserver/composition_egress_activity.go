@@ -14,6 +14,8 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/engineplugin"
 	"github.com/madou1217/ai_home/internal/runtime/sessionactivity"
 	"log"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -48,6 +50,8 @@ func newEgressActivityRuntime(
 		Catalog:               catalog,
 		EnginePlugins:         enginePlugins,
 		DisableBuiltinEngines: true,
+		LazyStart:             true,
+		IdleTimeout:           egressPoolIdleTimeout(),
 		Logger: func(message string) {
 			if errorLog != nil {
 				errorLog.Printf("出口池: %s", message)
@@ -141,4 +145,16 @@ func newEgressActivityRuntime(
 	})
 	activityDaemon.Start(ctx)
 	return &egressActivityRuntime{manager: egressManager, activity: activityDaemon}, nil
+}
+
+func egressPoolIdleTimeout() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AIH_EGRESS_POOL_IDLE_SECONDS")); raw != "" {
+		if seconds, err := strconv.Atoi(raw); err == nil {
+			if seconds <= 0 {
+				return 0
+			}
+			return time.Duration(seconds) * time.Second
+		}
+	}
+	return 10 * time.Minute
 }

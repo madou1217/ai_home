@@ -100,7 +100,25 @@ func New(config Config) (*Client, error) {
 	if api == nil {
 		api = &http.Client{Timeout: callTimeout}
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	var transport *http.Transport
+	if baseTransport, ok := http.DefaultTransport.(*http.Transport); ok && baseTransport != nil {
+		transport = baseTransport.Clone()
+	} else {
+		transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   30 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+	}
+	if host := strings.TrimSpace(parsed.Hostname()); host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost") {
+		transport.Proxy = nil
+	}
 	// Upgrade 是 HTTP/1.1；不改变 TLS 校验或信任链。
 	transport.ForceAttemptHTTP2 = false
 	transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)

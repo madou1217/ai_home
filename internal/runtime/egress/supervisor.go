@@ -932,7 +932,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.poolFingerprint = PoolFingerprint(m.aiHomeDir)
 	m.poolMu.Unlock()
 
-	if m.supervisor != nil && m.supervisor.enabled && HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
+	if !m.lazyStart && m.supervisor != nil && m.supervisor.enabled && HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
 		m.daemonWG.Add(1)
 		go func() {
 			defer m.daemonWG.Done()
@@ -954,11 +954,21 @@ func (m *Manager) Start(ctx context.Context) error {
 				case <-daemonCtx.Done():
 					return
 				case <-ticker.C:
-					// 池未就绪时也要检查订阅/节点变化：否则新建或刚清空订阅后，
-					// 池永远停在旧配置/未启动状态。
+					// 池未就绪时也要检查订阅/节点变化：懒启动模式下只更新指纹，不拉起空闲内核。
 					m.reloadPoolIfChanged(daemonCtx)
 					if !m.IsPoolReady() {
 						continue
+					}
+					if m.idleTimeout > 0 {
+						last := m.lastPoolActivityMS.Load()
+						if last > 0 && time.Duration(m.nowMS()-last)*time.Millisecond >= m.idleTimeout &&
+							!hasLiveSessionLease(m.aiHomeDir, m.pidAlive) {
+							if m.logger != nil {
+								m.logger("egress pool idle timeout reached; stopping core")
+							}
+							m.StopPool()
+							continue
+						}
 					}
 					_ = m.ReconcileLanes(daemonCtx)
 					_ = m.MaintenanceTick(daemonCtx, MaintenanceOptions{})
@@ -1034,7 +1044,11 @@ func (m *Manager) StartPool(ctx context.Context) PoolStartResult {
 	if m == nil || m.supervisor == nil {
 		return PoolStartResult{OK: false, Error: "egress_pool_unavailable"}
 	}
-	return m.supervisor.Start(ctx)
+	res := m.supervisor.Start(ctx)
+	if res.OK {
+		m.touchPoolActivity()
+	}
+	return res
 }
 
 // EnsurePoolStarted 惰性异步触发出口池启动（遵守失败退避冷却），不阻塞当前调用。
@@ -1042,6 +1056,7 @@ func (m *Manager) EnsurePoolStarted(ctx context.Context) bool {
 	if m == nil || m.supervisor == nil {
 		return false
 	}
+	m.touchPoolActivity()
 	return m.supervisor.EnsureStarted(ctx)
 }
 
@@ -1576,19 +1591,28 @@ func (m *Manager) CurrentAccountProxyURL(ctx context.Context, accountRef string,
 				pid = m.ownerPID
 			}
 			if alloc := AcquireSessionLane(m.aiHomeDir, ref, state.SessionLanes[ref], pid, m.pidAlive, m.nowMS()); alloc != nil && alloc.URL != "" {
+				m.touchPoolActivity()
 				return alloc.URL
 			}
 		}
 		if laneURL, exists := state.Lanes[ref]; exists {
 			// state.Lanes 显式记为空串时表示车道无可用节点/被拦截，必须 fail-closed。
-			return strings.TrimSpace(laneURL)
+			trimmed := strings.TrimSpace(laneURL)
+			if trimmed != "" {
+				m.touchPoolActivity()
+			}
+			return trimmed
 		}
 		// 账号没有车道（不在当前计划里，或计划尚未生成）时不能借用全局池出口：
 		// 全局 scope 与账号绑定不同，静默替换会改变出口 IP。调用方会继续尝试
 		// 端点池或返回明确错误，而不是把流量悄悄送上共享节点。
 		return ""
 	}
-	return strings.TrimSpace(state.ProxyURL)
+	trimmed := strings.TrimSpace(state.ProxyURL)
+	if trimmed != "" {
+		m.touchPoolActivity()
+	}
+	return trimmed
 }
 
 // DescribePoolUnavailable 返回出口池或账号车道不可用时的诊断原因。

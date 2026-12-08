@@ -83,7 +83,9 @@ CLI 可用 `aih remote target ls --server aws --search <关键词> --limit 10 --
 aih workspace connect --server aws --root . --approval=all
 ```
 
-命令审批可以在 WebUI 或 CLI 的工作区审批入口处理。工作目录限制和命令审批不是操作系统级沙箱；不要把它们当作运行不可信代码的安全隔离环境。
+命令审批可以在 WebUI（SSH 开发机 → 本地工作区）或 CLI（`aih workspace approvals ls|approve|deny <workspaceId> [approvalId]`）处理。审批记录与不可变审计日志按工作区持久化保存在本机 `<AIH_HOME_DIR>/run/workspace-jobs/approvals/<workspaceId>/permission_broker.db`，Connector 意外中断或重连后不丢失，跨工作区无法串用；`sudo` / `.env` 等默认策略禁令直接以 HTTP 403 `permission_denied` 拒绝。工作目录限制和命令审批不是操作系统级沙箱；不要把它们当作运行不可信代码的安全隔离环境。
+
+在「SSH 开发机 → 本地工作区」点击 AI 终端按钮，可选择 **Codex、Claude、CodeBuddy 或 CodeBuddy CN** 及对应账号与模型，在 Server 上启动经 `aih_remote` MCP 桥接访问本机目录的终端（AGY 仅支持 PTY，不支持该桥接入口）。
 
 ### 撤销授权
 
@@ -93,7 +95,7 @@ aih workspace connect --server aws --root . --approval=all
 aih workspace revoke <workspace-id> --server aws
 ```
 
-撤销后，旧会话不应继续重连。
+撤销后会同步断开 Connector（旧会话不再重连）、吊销本地未决审批授权，并立即停止 Server 上绑定该工作区的全部活跃 `connector-ai:` 桥接终端、删除工具上下文并使旧工具令牌失效。
 
 ## 3. 借用远程电脑的网络出口
 

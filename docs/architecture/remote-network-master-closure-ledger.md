@@ -238,3 +238,9 @@ V1 把仓库中的实现点拆成 98 项，但没有充分追溯到最初的业�
 | R16、G02、G03、G06 | 原 Mac 设备对的 12 条可靠传输获得 1.297 GB 双端一致数据。FUSE 写打开由三次往返降至一次，完整编辑保存的中位数从 17.086 秒升到 17.769 秒。[传输记录](../remote/2026-12-07-reliable-throughput.md) · [编辑器配对](../remote/2026-12-07-performance.md) | 原公网 UDP 的非对称根因、原生跨机 QUIC 吞吐和整段编辑性能目标。 |
 | R08、R18、J02、J06 | Mac、AWS Linux、Windows 实机能区分所选 Home 的存活进程与其他目录的服务。Windows doctor 分辨 WinFsp 的查询权限与实际进程状态。[平台诊断](../remote/2026-12-07-platform-diagnostics.md) | 其余桌面客户端及后台角色的正常用户操作。 |
 | R15、C08 | 隔离 Linux X11（`Xvfb :177/:178`）完成 `sync-watch-path --auto-capture --auto-paste` 双向 148 字节投递（防初始外发、防回声、1,439B 超限拒绝）、中继仅持密文证明（0 对端密钥、0 明文命中、三方信封 SHA-256 一致）、过期密文清理与撤销对端拒绝 `network_node_revoked`。[X11 自动采集粘贴与密文证明](../remote/2026-12-07-clipboard-e2ee-gui.md) | Windows/macOS 交互桌面 `OSBridge`、大文件 GUI 续传与生产部署。 |
+
+## 2026-12-08 R02 本地 Workspace Connector 闭环验收
+
+| 原始需求 | 本轮进展 | 验收仍需的证据 |
+|---|---|---|
+| R02、E07、J03 | **R02 推进至「已通过（限定范围）」**：① 实时 Connector 接入按工作区隔离的持久化 SQLite `permissionbroker`（跨 `SIGKILL` 重连保留审批与不可变审计触发器，撤销时本地未决授权即时标记 `revoked`，修复 `permission_denied` 映射 HTTP 403）；② 工作区撤销经 `OnRevoke` 即时停止全部活跃 `connector-ai:` 终端、删除 `connector-tools-*.json` 并将 `remotesessions` 置 `stopped`；③ Connector MCP 桥接扩展至 4 Harness（`codex`/`claude`/`codebuddy`/`codebuddycn`，CodeBuddy 使用 `--tools ToolSearch,DeferExecuteTool` 隔离本机工具并归集用量）。三套实测全过：本机 Mac 44/44（审批/Job 跨重连零重复零孤儿/越界拦截）、4 路桥接 + CodeBuddy CN（`glm-5.3-flash`，40,016 tok）与 Claude（`MiniMax-M3.1-Flash`）真实 MCP 读写 + 即时撤销清零 + 无头 Chrome `/ui/ssh-hosts` 审计 21/21、以及 AWS ARM64 / Ubuntu x86_64 / Windows 11 x64 三台远端真机全生命周期（含 PowerShell 审批、SQLite broker 与零残留退出）19/19。[R02 闭环验收](../remote/2026-12-08-workspace-connector-r02.md) | 隔离 Server + SSH 反向转发口径；生产切换、其余 Harness 原生 MCP 桥接扩充及 Windows NTFS symlink/hardlink fail-closed 边界另计。 |

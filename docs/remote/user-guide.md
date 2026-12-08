@@ -256,9 +256,9 @@ icacls C:\path\to\state /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"
 
 P2P 的目标是两台设备直接交换数据；协调服务器只交换连接信息，不替双方转发文件。
 
-截至 2026-12-06：
+截至 2026-12-09：
 
-- 已实现 RFC 5389/8489 STUN/ICE 多候选采集（`aih network p2p-gather`）、Fake-IPv4/IPv6 与代理 TUN 自动排除、HMAC 打洞状态机、QUIC 保活与双栈 Happy-Eyeballs 择优；已在 Mac mini、AWS ARM64、Ubuntu x86_64、Windows 11、WSL2 五个真实环境验证 `host`/`srflx` 候选采集与 Mac↔Ubuntu mTLS 直连/对等中继及信任撤销。
+- 已完成 **IPv4/IPv6 双栈**（`R12`）四物理主机闭环验收：RFC 5389/8489 双栈 STUN/ICE 多候选采集（`aih network p2p-gather`，自动识别并绕过 `utun`/`clash`/`sing-box` 透明代理 TUN 的 Fake-IPv4/Fake-IPv6 DNS 劫持）、IPv6 TCP/QUIC/Peer-Relay、双栈 Rendezvous v1/v2（Mac mini M4 / AWS ARM64 / Ubuntu x86_64 / 原生 Windows 11 四端全过，含 Mac 全局单播 IPv6 与严格同族校验）、IPv6 方括号 SSH（裸 `::1` 与 `[::1]` 及严格主机密钥钉扎），以及混合 IPv6/IPv4 竞速探针 `aih network probe-happy-eyeballs <node-id> <path-id>...`（支持断 IPv6→IPv4、断 IPv4→IPv6 与 `proxy-borrow` 自动故障切换，撤销错误即刻中止不降级）。详见 [R12 双栈闭环验收](./2026-12-09-dualstack-r12.md)。
 - 公网协调器仍受 AWS 安全组入站仅开放 TCP 22（未开通 TCP/UDP 3478）的外部管理员权限限制；AIH 原生跨公网 NAT 打洞矩阵仍需受控协调器端口。
 - MacBook 当前没有公网 IPv6 默认路由（按要求列为可选增强，不阻塞闭环）。
 - `aih network` 仍属网络管理与探针入口；正式远程开发请继续使用已验证的 SSH / Workspace Connector 路径。

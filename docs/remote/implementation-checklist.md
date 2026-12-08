@@ -14,7 +14,7 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 | A03 | R09 | Mac mini→AWS Linux | 局部 | 已有真实 SSH/RemoteFS；统一矩阵复验 |
 | A04 | R09 | macOS SSH 本机、MacBook→Mac mini | 闭环 | Darwin ARM64 本机；跨网段经 AIH native reverse 实际双向文件操作 |
 | A05 | R09 | Windows→WSL2 动态跳板 | 闭环 | Debian wsl://、动态 NAT 地址、SSH 读写；不等于 WSL FUSE 权威端 |
-| A06 | R09 | IPv4/IPv6 SSH、跳板与代理路由 | 局部 | Windows/Linux 既有 IPv6 SSH 成功含 overlay；12-06 修复 IPv6 方括号地址格式化与 `DialContext`（`d26b23a84`）；原生公网 IPv6 全方向另验 |
+| A06 | R09/R12 | IPv4/IPv6 SSH、跳板与代理路由 | 闭环（限定范围） | 12-06 修复 IPv6 方括号地址格式化与 `DialContext`（`d26b23a84`）；12-09 经 Go `aih-server` (`sshremote`) 实测连接 AWS (`Linux/aarch64`) / Ubuntu (`Linux/x86_64`) / Windows 11 (`Windows/AMD64`) 三台实体 `[::]:22` `sshd`（裸 `::1` 与方括号 `[::1]` 全部 `reachable`）、`app_kv/ssh_known_hosts` 规范 `[::1]:port` 钉扎及篡改拒止，以及 Chrome `/ui/ssh-hosts` 渲染 PASS；公网双机原生 IPv6 可选非阻塞 |
 | A07 | R09 | 主机密钥、密码/文件密钥/Agent | 局部 | 严格校验、稳定逻辑身份已验；12-06 补齐 Windows named pipe Agent、macOS `SSH_AUTH_SOCK` 解析与 passphrase 交互（`d26b23a84`）；全认证矩阵待逐项实测 |
 | A08 | R09 | Windows PowerShell/cmd 与 POSIX argv | 局部 | Mac 到四台设备的 Git 文件摘要一致。Windows cmd 与 PowerShell 执行同一条原生参数命令，保留 9 个参数、二进制 stdin 和退出码。桌面及移动视口各完成 13 次真实目录导航，Windows 原生客户端的反向矩阵另验。[路径与参数](./2026-12-07-ssh-directory-browser.md) |
 | A09 | R09 | SSH 断线重连、PTY 正常退出 | 闭环 | TCP 故障注入重连、Windows 正常退出不重连；非命令续跑 |
@@ -28,14 +28,14 @@ R01–R18 是唯一需求主线；本表保留 V1 中所有实施编号，用于
 |---|---|---|---|---|
 | B01 | R11 | Mini↔Book 公网 IPv4 UDP 打洞 | 局部 | 独立 STUN 探针，同 socket，双端各241认证包；不是 AIH native |
 | B02 | R11 | AIH native rendezvous + QUIC | 局部 | 同机三进程认证/候选/QUIC 与服务器 opt-in 已有；完整 Rendezvous→UDP punch→QUIC TLS identity→Fabric channel→challenge echo 的 IPv4/IPv6 loopback 集成测试在 Mac mini、实体 Ubuntu x86_64、AWS ARM64 各 3 轮通过；这不是跨设备公网验收。AIH 原生公网双机握手/业务数据仍未验 |
-| B03 | R12 | IPv6 native Rendezvous | 局部 | 双栈 TCP/UDP、IPv6 v2 地址帧、同族配对及 Host 配置在 Mac mini M4 通过测试；networkfabric 最新测试在实体 Ubuntu x86_64 与 AWS ARM64 通过；公网 IPv6 双机测试可选，不阻塞闭环 |
+| B03 | R12 | IPv6 native Rendezvous | 闭环（限定范围） | 12-09 在 Mac mini M4（含真实全局单播 `240e:...` `692ms` + `[::1]` `697ms`）、AWS ARM64（`700ms`）、Ubuntu Desktop x86_64（`705ms`）与原生 Windows 11 x64 Build 26300（`711ms`）四实体机全部完成双栈 Rendezvous v1/v2、同族配对与跨族拒止实测；公网 IPv6 双机测试可选非阻塞 |
 | B04 | R12 | Book 公网 IPv6 | 可选（非阻塞） | 只有 link-local、无默认路由；公网 IPv6 双机直连不作为验收门禁，不修改用户网络 |
 | B05 | R11 | Fake-IP/DNS 与物理出站 | 局部 | 12-06 扩展至 IPv4+IPv6 Fake-IP（`198.18.0.0/15`、`fc00::/7` 等）及 `utun`/`br-` 虚拟网卡过滤与自动物理接口选择（`378328f7b`、`58d43925a`、`5149e6d0c`），5 环境实机 `p2p-gather` 通过；公网双机全场景待 B06 |
 | B06 | R11 | 公网协调器 | 阻塞 | AWS 现有 aih-server 为旧制品 `1.0.17-rc.1`、仅 loopback 监听且未启用 Fabric/P2P；只读检查确认入站仅 TCP 22、无 Rendezvous TCP/UDP 3478。实例角色 `AuthorizeSecurityGroupIngress(DryRun=True)` 返回 `UnauthorizedOperation`；未改安全组/防火墙。需管理员提供受限于两端公网 IPv4 /32 的临时协调器端口或已有合法协调端；SSH 22 来源过宽另列加固项 |
 | B07 | R11 | STUN/ICE 多候选 | 局部 | 12-06 实装 RFC 5389/8489 STUN/ICE 多候选采集（host/srflx/relay 双栈同 socket、优先级）与 `signaling_v3`（`378328f7b`、`5149e6d0c`）；5 环境实机 `aih network p2p-gather` 采集到真实 STUN `srflx`；跨公网双机验收待 B06 |
 | B08 | R11 | NAT 兼容矩阵 | 待验 | 两个 STUN 映射相同不能判定完整 NAT 类型；CGNAT/对称NAT/双重NAT/IPv6防火墙待验（受 B06 协调器入站端口阻塞） |
 | B09 | R11/R17 | 打洞重试、保活及地址变化 | 局部 | 12-06 实装有界重试 HMAC 打洞（零 nonce 防护与 `prflx` 限额）、QUIC keepalive 与 `UDPDemuxConn`/`connectedUDPConn` 对端过滤（`378328f7b`、`5149e6d0c`）；真实跨公网地址变化待 B06 |
-| B10 | R12/R13 | IPv4/IPv6 自动择优及重新探测 | 局部 | 12-06 实装 Happy-Eyeballs 路径评分（按 RTT/成功率择优，不硬编码 IPv6，失败降级，`378328f7b`）；真实跨公网双栈对照待 B06 |
+| B10 | R12/R13 | IPv4/IPv6 自动择优及重新探测 | 闭环（限定范围） | 12-06 实装 Happy-Eyeballs 路径评分（`378328f7b`）；12-09 新增 `aih network probe-happy-eyeballs` 并在四物理主机实测断 IPv6→IPv4、断 IPv4→IPv6、QUICv6 优先、撤销即刻中止（不降级）、Mac `[::1]` IPv6 TCP/QUIC `proxy-borrow` 64 KiB 与直连物理局域网 Windows 11→Ubuntu 断 IPv6→LAN IPv4 自动切换（`31ms` + 64 KiB SHA-256）；真实跨公网双栈对照待 `B06` |
 | B11 | R13/R17 | Relay fallback/恢复 direct | 局部 | 既有真实 UDP blackhole fallback/安全拒绝，12-06 Mac↔Ubuntu 实测 Direct mTLS TCP（41ms）与 Peer-Relay mTLS（77ms）；12-07 专用 Ubuntu 来宾双向实测本地 IPv4 路由撤除后 `adaptive-failover` 改派至 IPv6 TCP 收齐 17/17 块，路由恢复后不中断原作业，显式双路新作业 2.201s 即重用 QUIC，`health-preferred` 在 60 秒路径健康 TTL（实测 60.221s / 60.253s）先后过期后按 `confirmed-order` 自动回到 QUIC（7/7 块、双端字节一致，见[路径恢复实测](./2026-12-07-reliable-throughput.md#原-quic-路由恢复后的路径选择r10--r13)）；公网完整 direct→relay→direct 仍待 B06 |
 | B12 | R11 | TCP 打洞 | 待验 | 尚未实测；UDP/QUIC 首选，TCP 可行性与需求评估后开发 |
 | B13 | R13 | Tailscale native direct 对照 | 局部 | 12-04 Mac mini M4↔AWS Ubuntu ARM64：AIH Fabric Tailscale adapter 经 tailnet-only Serve 的 IPv4/IPv6 endpoint probe 均 PASS；独立 ping 观察到 IPv4 direct，但未证明每条 AIH stream 的底层路由；未覆盖 MacBook，不计为 AIH 原生 UDP P2P |

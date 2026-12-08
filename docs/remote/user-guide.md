@@ -121,6 +121,36 @@ aih workspace watch --server aws --workspace-id <workspace-id> --generation <gen
 - 可通过管理 API 查看并显式清除已对账的冲突路径：`GET /v1/management/webui/workspace-connectors/<workspaceId>/conflicts` 与 `DELETE /v1/management/webui/workspace-connectors/<workspaceId>/conflicts?path=<relPath>`。
 - **边界说明：** Linux `/dev/fuse` 挂载会随 RemoteWatch 实时失效缓存（重新读取和 Vim `:checktime` 立即见到最新字节），但 Linux 内核 FUSE 不会向挂载点上的第三方 `inotify`/`GIO` 合成远端修改通知；需要跨端实时事件流时请使用 `aih workspace watch`。详见 [R05 RemoteWatch 验收](./2026-12-08-remotewatch-r05.md) 与 [三方编辑器观察记录](./2026-12-07-workspace-editor-watch.md)。
 
+### 存储预检与离线安全恢复（RemoteFS）
+
+在启用 `--native` 可写权威工作区前，先使用 `aih workspace storage` 验证项目目录与私有状态目录位于受支持的本地文件系统（APFS / ext4 / NTFS，Linux 勿使用 `tmpfs`，且 `--state-dir` 必须位于 `--root` 之外）：
+
+```bash
+aih workspace storage --root /path/to/project --state-dir /path/to/private-state
+```
+
+当主机或进程在写入 `Finish` 前异常中断导致 SQLite Journal 留下未决 `Intent` 时，Connector 重启后会安全关闭写门禁（`write_status` 与所有新写请求均返回 HTTP `409 mutation_unresolved`，绝不静默重放）。**先停止该工作区的 Connector 与其他写入进程**，再在权威主机本地按顺序离线核对与恢复：
+
+```bash
+# 1. 检查未决变更与磁盘字节核对结果（记录 observationSha256）
+aih workspace recovery inspect --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id>
+
+# 2. 人工确认磁盘状态后写入审计对账记录（保留原 Intent 永不重放）并查看审计日志
+aih workspace recovery ack --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id> \
+  --operation-id <op-uuid> --observation-sha256 <hash> --note "verified" --accept-uncertain
+aih workspace recovery audit --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id>
+
+# 3. 按需恢复或显式清理删除/替换保留对象（retained），以及无损压缩与回收 Journal 空间
+aih workspace recovery retained list --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id>
+aih workspace recovery retained inspect --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id> --retained-id <op-uuid> --destination restored.txt
+aih workspace recovery retained restore --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id> --retained-id <op-uuid> --action-id <new-uuid> --destination restored.txt --observation-sha256 <hash> --note "restore"
+aih workspace recovery journal stats --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id>
+aih workspace recovery journal compact --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id> --before <RFC3339-UTC> --limit 128 --note "compact" --accept-format-v2
+aih workspace recovery journal reclaim --root /path/to/project --state-dir /path/to/private-state --workspace-id <ws-id> --accept-vacuum
+```
+
+- 详细四平台实测与安全边界（含 Windows NTFS `private-acl` 当前用户所有权要求及 reparse/symlink/hardlink fail-closed 约束）见 [R04 RemoteFS 闭环验收](./2026-12-08-remotefs-r04.md)。
+
 ### 撤销授权
 
 先从 `aih workspace ls --server aws` 找到工作区 ID，再执行：

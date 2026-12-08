@@ -151,6 +151,35 @@ aih workspace recovery journal reclaim --root /path/to/project --state-dir /path
 
 - 详细四平台实测与安全边界（含 Windows NTFS `private-acl` 当前用户所有权要求及 reparse/symlink/hardlink fail-closed 约束）见 [R04 RemoteFS 闭环验收](./2026-12-08-remotefs-r04.md)。
 
+### AWS Agent 直接开发 Mac 项目（非 Mirror，实验性）
+
+在 Mac 已运行 `aih workspace connect --native --root ~/Projects/my-app --state-dir ~/.aih-state/my-app --approval=all` 并将项目接入隔离或转发可达的 `aih-server`（开启 `AIH_ENABLE_NATIVE_WORKSPACE=1`）后，可在具备 `/dev/fuse` 的 AWS Linux 主机上直接挂载并启动原生 Agent，**不在 AWS 生成项目镜像或复制目录**：
+
+```bash
+# 1. 启动 AWS 上的 AGY（自动通过 .agents/hooks.json 把壳命令桥接到 Mac 权威端执行，退出自动清理）
+aih workspace native --harness agy --server aws-local --workspace-id <ws-id> \
+  --mount /tmp/my-app-mnt --account-home <aws-agy-account-home> \
+  --state-dir /var/tmp/my-agy-state --agy <agy-bin> --bridge-helper <aih-remote-command> \
+  --model <model-id> --ack-experimental
+
+# 2. 同一项目改用 AWS 上的 Codex 持久化控制器（须在 umask 077 下运行以确保 rollout 文件 0600）
+umask 077
+aih workspace native --harness codex --server aws-local --workspace-id <ws-id> \
+  --mount /tmp/my-app-mnt --account-home <aws-codex-account-home> \
+  --state-dir /var/tmp/my-codex-state --codex <codex-bin> --model <model-id> \
+  --codex-session-id <uuid> --ack-experimental
+
+# 进程退出或 Server 重启后，以原 --codex-session-id 与 --state-dir 精确恢复会话
+aih workspace native --harness codex --server aws-local --workspace-id <ws-id> \
+  --mount /tmp/my-app-mnt --account-home <aws-codex-account-home> \
+  --state-dir /var/tmp/my-codex-state --codex <codex-bin> --model <model-id> \
+  --codex-session-id <uuid> --codex-resume --ack-experimental
+```
+
+- **执行位置与审批：** 文件读写直通 Mac 权威盘；编译、测试等需要 Mac 工具链的命令由托管 Hook（AGY）或 `run_command`（Codex）路由回 Mac 权威端执行，并逐次经过人工 `APPROVE`/`DENY` 确认与 `permission_broker.db` 审计。
+- **异常退出后的 Hook 清理：** 若 AGY 进程异常中断未自动移除 `.agents/hooks.json`，确认旧会话停止后执行 `aih workspace native --recover-hook --server aws-local --workspace-id <ws-id> --state-dir /var/tmp/my-agy-state --ack-experimental` 即可按 Journal 证据安全清理。
+- **跨洋延迟提示：** 实验性零 TTL `/dev/fuse` 挂载下，重型构建与全量 `git` 操作建议通过 Agent 命令工具在 Mac 权威端执行而非直接在 FUSE 挂载点运行。详见 [R03 AWS Agent 非 Mirror 开发 Mac 项目闭环验收](./2026-12-08-aws-agent-mac-dev-r03.md)。
+
 ### 撤销授权
 
 先从 `aih workspace ls --server aws` 找到工作区 ID，再执行：

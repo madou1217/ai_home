@@ -10,16 +10,20 @@ import (
 	"strings"
 )
 
-// webTerminalSocketPrefix 是 Web 终端 tmux server 的 socket 前缀
-// （webuiterminalapi/tmux.go 的 aih-web-<hash>）。
-const webTerminalSocketPrefix = "aih-web-"
+const (
+	// webTerminalSocketPrefix 是 Web 终端 tmux server 的 socket 前缀
+	// （webuiterminalapi/tmux.go 的 aih-web-<hash>）。
+	webTerminalSocketPrefix = "aih-web-"
+	// cliSessionSocketPrefix 是交互式 CLI 持久会话 tmux server 的 socket 前缀。
+	cliSessionSocketPrefix = "aih-tmux-"
+)
 
-// discoverWebSessions 枚举 AIH 自己创建的 Web 终端 tmux 会话。
+// discoverManagedTmuxSessions 枚举 AIH 自己创建的 Web 终端（aih-web-*）与
+// 缺失注册表记录的 CLI 持久会话（aih-tmux-*）。
 //
-// 这些会话不写入 run/persistent-sessions 注册表，旧的回收器因此永远看不到它们：
-// 2026-11-23 的 AWS 事故里，aih codex / agy 进程就是挂在这样的 tmux 会话下，
-// 运行了十几小时也没人回收。这里把它们并入同一套四证据判定。
-func discoverWebSessions(ctx context.Context) []Session {
+// 这些会话不写入或缺失 run/persistent-sessions 注册表，旧的回收器因此永远看不到它们；
+// 这里把它们并入同一套四证据判定。
+func discoverManagedTmuxSessions(ctx context.Context) []Session {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -37,7 +41,8 @@ func discoverWebSessions(ctx context.Context) []Session {
 			return sessions
 		}
 		name := entry.Name()
-		if !strings.HasPrefix(name, webTerminalSocketPrefix) {
+		provider := managedSocketProvider(name)
+		if provider == "" {
 			continue
 		}
 		fullPath := filepath.Join(dir, name)
@@ -73,7 +78,7 @@ func discoverWebSessions(ctx context.Context) []Session {
 				updatedAt = activity * 1000
 			}
 			sessions = append(sessions, Session{
-				Provider:  "web-terminal",
+				Provider:  provider,
 				Socket:    name,
 				Name:      sessionName,
 				Cwd:       cwd,
@@ -82,6 +87,19 @@ func discoverWebSessions(ctx context.Context) []Session {
 		}
 	}
 	return sessions
+}
+
+func managedSocketProvider(socket string) string {
+	switch {
+	case strings.HasPrefix(socket, webTerminalSocketPrefix):
+		return "web-terminal"
+	case strings.HasPrefix(socket, cliSessionSocketPrefix):
+		provider := strings.TrimPrefix(socket, cliSessionSocketPrefix)
+		if provider != "" {
+			return provider
+		}
+	}
+	return ""
 }
 
 // tmuxSocketDir 与 tmux 自身的规则一致：TMUX_TMPDIR 覆盖 /tmp；

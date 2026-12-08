@@ -2,7 +2,6 @@ package sessionreclaim
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,20 +35,37 @@ func PruneStale(ctx context.Context, aiHomeDir string, minAge time.Duration) (in
 	removed := 0
 	now := time.Now()
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
+		name := entry.Name()
+		path := filepath.Join(dir, name)
 		info, statErr := entry.Info()
 		if statErr != nil || now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+		if strings.HasSuffix(name, ".json.exit") {
+			socket, session, ok := splitRegistryFilename(strings.TrimSuffix(name, ".json.exit"))
+			if !ok || tmuxSessionAlive(ctx, socket, session) {
+				continue
+			}
+			if _, err := os.Stat(strings.TrimSuffix(path, ".exit")); err == nil {
+				continue
+			}
+			if err := os.Remove(path); err == nil {
+				removed++
+			}
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
 		raw, readErr := os.ReadFile(filepath.Clean(path))
 		if readErr != nil {
 			continue
 		}
-		var session Session
-		if json.Unmarshal(raw, &session) != nil || session.Socket == "" || session.Name == "" {
+		session, ok := decodeSessionRecord(raw)
+		if !ok {
 			continue
 		}
 		if tmuxSessionAlive(ctx, session.Socket, session.Name) {
@@ -61,8 +77,17 @@ func PruneStale(ctx context.Context, aiHomeDir string, minAge time.Duration) (in
 			continue
 		}
 		if err := os.Remove(path); err == nil {
+			_ = os.Remove(path + ".exit")
 			removed++
 		}
 	}
 	return removed, nil
+}
+
+func splitRegistryFilename(stem string) (socket, session string, ok bool) {
+	socket, session, ok = strings.Cut(stem, "--")
+	if !ok || socket == "" || session == "" {
+		return "", "", false
+	}
+	return socket, session, true
 }

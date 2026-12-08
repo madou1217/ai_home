@@ -55,10 +55,21 @@ func Reclaim(ctx context.Context, aiHomeDir string, opts ReclaimOptions) (Reclai
 			result.Skipped = append(result.Skipped, report.Session)
 			continue
 		}
+		// 清理对应的注册表及空退出回执文件（仅在无附着客户端回收时执行）。
+		removeRegistryFiles(aiHomeDir, report.Socket, report.Session)
 		result.Reclaimed = append(result.Reclaimed, report.Session)
 		appendReceipt(aiHomeDir, report)
 	}
 	return result, nil
+}
+
+func removeRegistryFiles(aiHomeDir, socket, session string) {
+	if aiHomeDir == "" || socket == "" || session == "" {
+		return
+	}
+	base := filepath.Join(aiHomeDir, "run", "persistent-sessions", socket+"--"+session+".json")
+	_ = os.Remove(base)
+	_ = os.Remove(base + ".exit")
 }
 
 // appendReceipt 记录一次回收，失败不影响主流程。

@@ -25,6 +25,55 @@ type Session struct {
 	Path      string `json:"-"`
 }
 
+type rawSessionRecord struct {
+	Provider    string `json:"provider"`
+	Socket      string `json:"socket"`
+	Name        string `json:"session"`
+	Cwd         string `json:"cwd"`
+	UpdatedAtMS int64  `json:"updatedAt"`
+	UpdatedAt   string `json:"updated_at"`
+	CreatedAt   string `json:"created_at"`
+}
+
+func decodeSessionRecord(raw []byte) (Session, bool) {
+	var record rawSessionRecord
+	if json.Unmarshal(raw, &record) != nil {
+		return Session{}, false
+	}
+	if record.Socket == "" || record.Name == "" {
+		return Session{}, false
+	}
+	updatedAt := record.UpdatedAtMS
+	if parsed := parseRFC3339Millis(record.UpdatedAt); parsed > updatedAt {
+		updatedAt = parsed
+	}
+	if updatedAt <= 0 {
+		if parsed := parseRFC3339Millis(record.CreatedAt); parsed > 0 {
+			updatedAt = parsed
+		}
+	}
+	return Session{
+		Provider:  record.Provider,
+		Socket:    record.Socket,
+		Name:      record.Name,
+		Cwd:       record.Cwd,
+		UpdatedAt: updatedAt,
+	}, true
+}
+
+func parseRFC3339Millis(raw string) int64 {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if parsed, err := time.Parse(layout, trimmed); err == nil && !parsed.IsZero() {
+			return parsed.UnixMilli()
+		}
+	}
+	return 0
+}
+
 // Report 是单个会话的判定结果；Reasons 为空表示四项证据全部满足。
 type Report struct {
 	Provider         string   `json:"provider"`
@@ -74,23 +123,20 @@ func Detect(ctx context.Context, aiHomeDir string, opts Options) ([]Report, erro
 		if readErr != nil {
 			continue
 		}
-		var session Session
-		if json.Unmarshal(raw, &session) != nil {
-			continue
-		}
-		if session.Socket == "" || session.Name == "" {
+		session, ok := decodeSessionRecord(raw)
+		if !ok {
 			continue
 		}
 		session.Path = path
 		sessions = append(sessions, session)
 	}
-	// Web 终端（aih-web-*）不写注册表，必须从 socket 目录补充发现；
-	// 否则它们永远不会进入四证据判定（2026-11-23 AWS 遗留进程事故的根因）。
+	// Web 终端（aih-web-*）不写注册表，部分异常/旧版 aih-tmux-* 会话也可能缺少 .json；
+	// 从 socket 目录补充发现，保证不会漏检孤立后台会话。
 	seen := make(map[string]struct{}, len(sessions))
 	for _, session := range sessions {
 		seen[session.Socket+"\x00"+session.Name] = struct{}{}
 	}
-	for _, session := range discoverWebSessions(ctx) {
+	for _, session := range discoverManagedTmuxSessions(ctx) {
 		key := session.Socket + "\x00" + session.Name
 		if _, duplicate := seen[key]; duplicate {
 			continue
@@ -167,8 +213,12 @@ func detectOne(ctx context.Context, session Session, opts Options) Report {
 		// 采样窗口内新建连接 = 很可能正在请求模型；只看总量会把 keepalive 误判成活跃。
 		report.Reasons = append(report.Reasons, "network_active")
 	}
-	report.IdleSeconds = int64(opts.Now().Sub(time.UnixMilli(session.UpdatedAt)).Seconds())
-	if session.UpdatedAt <= 0 {
+	lastActivityMS := session.UpdatedAt
+	if tmuxActivityMS := tmuxSessionActivityMillis(ctx, session.Socket, session.Name); tmuxActivityMS > lastActivityMS {
+		lastActivityMS = tmuxActivityMS
+	}
+	report.IdleSeconds = int64(opts.Now().Sub(time.UnixMilli(lastActivityMS)).Seconds())
+	if lastActivityMS <= 0 {
 		report.Reasons = append(report.Reasons, "activity_unknown")
 	} else if time.Duration(report.IdleSeconds)*time.Second < opts.IdleThreshold {
 		report.Reasons = append(report.Reasons, "recent_activity")
@@ -180,6 +230,25 @@ func detectOne(ctx context.Context, session Session, opts Options) Report {
 func tmuxSessionAlive(ctx context.Context, socket, name string) bool {
 	_, err := runShort(ctx, "tmux", "-L", socket, "has-session", "-t", name)
 	return err == nil
+}
+
+func tmuxSessionActivityMillis(ctx context.Context, socket, name string) int64 {
+	out, err := runShort(ctx, "tmux", "-L", socket, "display-message", "-p", "-t", name, "#{session_activity}\t#{session_created}")
+	if err != nil {
+		return 0
+	}
+	fields := strings.Split(strings.TrimSpace(out), "\t")
+	if len(fields) == 0 {
+		return 0
+	}
+	activity := parseUnixSeconds(fields[0])
+	if activity <= 0 && len(fields) > 1 {
+		activity = parseUnixSeconds(fields[1])
+	}
+	if activity <= 0 {
+		return 0
+	}
+	return activity * 1000
 }
 
 func tmuxAttachedClients(ctx context.Context, socket, name string) int {

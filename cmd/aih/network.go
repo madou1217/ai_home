@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -56,6 +59,7 @@ func runNetwork(ctx context.Context, args []string, r commandRuntime) (retErr er
   probe-relay <path-id> <coordinator-node>
   probe-dial <path-id>
   probe-any <node-id> <path-id> <path-id>...
+  probe-happy-eyeballs <node-id> <path-id> <path-id>...
   probe-watch <node-id> <interval-seconds> <cycles> <path-id>...
 Stop the foreground listener before editing trust. E2EE commands are separate explicit foreground roles.
 Never copy an identity database to another device.`)
@@ -135,7 +139,7 @@ Never copy an identity database to another device.`)
 		if len(args) < 5 || len(args) > 12 {
 			return errInvalidCommand
 		}
-	case "probe-any":
+	case "probe-any", "probe-happy-eyeballs":
 		if len(args) < 4 || len(args) > 10 {
 			return errInvalidCommand
 		}
@@ -274,13 +278,20 @@ Never copy an identity database to another device.`)
 		return errors.Join(e, <-done)
 	case "probe-listen":
 		addr, err := netip.ParseAddrPort(args[1])
-		if err != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+		if err != nil || addr.Addr().Is4In6() || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() {
 			return n.ErrPath
+		}
+		if n.IsFakeIP(addr.Addr()) {
+			return n.ErrFakeIP
 		}
 		if !addr.Addr().IsLoopback() && len(args) != 3 {
 			return errors.New("explicit --allow-non-loopback is required")
 		}
-		l, err := net.Listen("tcp", addr.String())
+		tcpNet := "tcp4"
+		if addr.Addr().Is6() {
+			tcpNet = "tcp6"
+		}
+		l, err := net.Listen(tcpNet, addr.String())
 		if err != nil {
 			return err
 		}
@@ -317,8 +328,11 @@ Never copy an identity database to another device.`)
 	}
 	if args[0] == "quic-listen" {
 		addr, e := netip.ParseAddrPort(args[1])
-		if e != nil || (!addr.Addr().IsLoopback() && len(args) != 3) {
+		if e != nil || addr.Addr().Is4In6() || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() || (!addr.Addr().IsLoopback() && len(args) != 3) {
 			return n.ErrPath
+		}
+		if n.IsFakeIP(addr.Addr()) {
+			return n.ErrFakeIP
 		}
 		l, e := m.ListenQUICProbe(ctx, addr)
 		if e != nil {
@@ -332,10 +346,17 @@ Never copy an identity database to another device.`)
 	}
 	if args[0] == "relay-serve" {
 		addr, e := netip.ParseAddrPort(args[1])
-		if e != nil || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || (!addr.Addr().IsLoopback() && len(args) != 3) {
+		if e != nil || addr.Addr().Is4In6() || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() || (!addr.Addr().IsLoopback() && len(args) != 3) {
 			return n.ErrPath
 		}
-		l, e := net.Listen("tcp", addr.String())
+		if n.IsFakeIP(addr.Addr()) {
+			return n.ErrFakeIP
+		}
+		tcpNet := "tcp4"
+		if addr.Addr().Is6() {
+			tcpNet = "tcp6"
+		}
+		l, e := net.Listen(tcpNet, addr.String())
 		if e != nil {
 			return e
 		}
@@ -360,13 +381,15 @@ Never copy an identity database to another device.`)
 		return out.Encode(map[string]any{"nodeId": m.NodeID(), "paths": reg.Snapshot()})
 	case "path-add", "path-add-overlay", "path-add-relay", "path-add-quic", "path-add-rendezvous":
 		addr, err := netip.ParseAddrPort(args[3])
-		if err != nil || addr.Port() == 0 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() {
+		if err != nil || addr.Port() == 0 || addr.Addr().Is4In6() || addr.Addr().Zone() != "" || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() {
 			return n.ErrPath
 		}
 		if args[0] == "path-add-rendezvous" {
 			if err := nf.ValidateRendezvousIP(addr.Addr()); err != nil {
 				return err
 			}
+		} else if n.IsFakeIP(addr.Addr()) {
+			return n.ErrFakeIP
 		}
 		svc := nf.ProbeService
 		if args[0] == "path-add-overlay" && len(args) == 7 {
@@ -449,6 +472,78 @@ Never copy an identity database to another device.`)
 			}
 		}
 		return out.Encode(map[string]any{"ok": true, "nodeId": args[1], "pathId": id, "mode": n.TCP, "connectionAndProbeMs": elapsed.Milliseconds(), "pathHealth": observed})
+	case "probe-happy-eyeballs":
+		d, err := nf.NewDialer(m, reg, map[string]nf.Transport{
+			"tcp":  nt.TCP{},
+			"quic": nf.QUICTransport{Manager: m},
+		})
+		if err != nil {
+			return err
+		}
+		ids := make([]n.PathID, 0, len(args)-2)
+		for _, v := range args[2:] {
+			ids = append(ids, n.PathID(v))
+		}
+		scorer := nf.NewPathScorer()
+		start := time.Now()
+		ch, id, obs, err := nf.DialHappyEyeballs(ctx, d, scorer, n.Request{
+			Source:       m.NodeID(),
+			Target:       n.NodeID(args[1]),
+			Service:      nf.ProbeService,
+			AllowedModes: map[n.Mode]bool{n.TCP: true, n.QUICEndpoint: true},
+		}, ids)
+		if err != nil {
+			return err
+		}
+		var challenge, reply [32]byte
+		if _, err := rand.Read(challenge[:]); err != nil {
+			_ = ch.Close()
+			return err
+		}
+		_ = ch.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := ch.Write(challenge[:]); err != nil {
+			_ = ch.Close()
+			return err
+		}
+		if _, err := io.ReadFull(ch, reply[:]); err != nil {
+			_ = ch.Close()
+			return err
+		}
+		_ = ch.Close()
+		if !bytes.Equal(challenge[:], reply[:]) {
+			return n.ErrEvidence
+		}
+		elapsed := time.Since(start)
+		endpoint := ""
+		family := 0
+		if c, getErr := reg.Get(id); getErr == nil {
+			endpoint = c.Endpoint
+			if ap, parseErr := netip.ParseAddrPort(c.Endpoint); parseErr == nil {
+				if ap.Addr().Is6() {
+					family = 6
+				} else {
+					family = 4
+				}
+			}
+		}
+		scores := make([]nf.PathScore, 0, len(ids))
+		for _, v := range ids {
+			var mode n.Mode
+			if c, getErr := reg.Get(v); getErr == nil {
+				mode = c.Mode
+			}
+			scores = append(scores, scorer.Score(v, mode))
+		}
+		return out.Encode(map[string]any{
+			"ok":                   true,
+			"nodeId":               args[1],
+			"pathId":               id,
+			"mode":                 obs.Mode,
+			"endpoint":             endpoint,
+			"family":               family,
+			"connectionAndProbeMs": elapsed.Milliseconds(),
+			"pathScores":           scores,
+		})
 	case "probe-lan":
 		c, err := reg.Get(n.PathID(args[1]))
 		if err != nil {

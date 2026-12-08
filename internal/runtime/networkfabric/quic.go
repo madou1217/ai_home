@@ -204,7 +204,7 @@ func (q QUICTransport) Dial(ctx context.Context, c network.Candidate) (net.Conn,
 		return nil, none, network.ErrPathMode
 	}
 	a, e := netip.ParseAddrPort(c.Endpoint)
-	if e != nil || a.Port() == 0 || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) {
+	if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().IsUnspecified() || a.Addr().IsMulticast() || a.Addr().IsLinkLocalUnicast() || a.Addr().Zone() != "" || network.IsFakeIP(a.Addr()) {
 		return nil, none, network.ErrPath
 	}
 	trust, e := q.Manager.authorize(ctx, c.Target, c.Service)
@@ -251,10 +251,14 @@ func (m *Manager) ListenQUICService(ctx context.Context, addr netip.AddrPort, se
 		return nil, network.ErrService
 	}
 
-	if !addr.IsValid() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().Zone() != "" || network.IsFakeIP(addr.Addr()) {
+	if !addr.IsValid() || addr.Addr().Is4In6() || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().IsLinkLocalUnicast() || addr.Addr().Zone() != "" || network.IsFakeIP(addr.Addr()) {
 		return nil, network.ErrPath
 	}
-	socket, e := net.ListenUDP("udp", net.UDPAddrFromAddrPort(addr))
+	udpNet := "udp4"
+	if addr.Addr().Is6() {
+		udpNet = "udp6"
+	}
+	socket, e := net.ListenUDP(udpNet, net.UDPAddrFromAddrPort(addr))
 	if e != nil {
 		return nil, e
 	}

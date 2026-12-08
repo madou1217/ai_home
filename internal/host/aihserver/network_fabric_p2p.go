@@ -131,7 +131,7 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 	}()
 	parse := func(s string) (netip.AddrPort, error) {
 		a, e := netip.ParseAddrPort(s)
-		if e != nil || n.IsFakeIP(a.Addr()) || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
+		if e != nil || a.Addr().Is4In6() || n.IsFakeIP(a.Addr()) || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
 			return netip.AddrPort{}, n.ErrPath
 		}
 		if a.Addr() != local && !(local6.IsValid() && a.Addr() == local6) {
@@ -145,12 +145,18 @@ func openFabricP2P(ctx context.Context, m *nf.Manager, o Options, trust func(con
 		}
 		return "tcp4"
 	}
+	udpNetworkFor := func(a netip.AddrPort) string {
+		if a.Addr().Is6() {
+			return "udp6"
+		}
+		return "udp4"
+	}
 	if o.NetworkFabricQUICListen != "" {
 		a, e := parse(o.NetworkFabricQUICListen)
 		if e != nil {
 			return nil, e
 		}
-		p.quicSocket, e = net.ListenUDP("udp", net.UDPAddrFromAddrPort(a))
+		p.quicSocket, e = net.ListenUDP(udpNetworkFor(a), net.UDPAddrFromAddrPort(a))
 		if e != nil {
 			return nil, e
 		}
@@ -394,12 +400,14 @@ func (f *fabricRuntime) p2pCandidate(ctx context.Context, id n.PathID, node n.No
 		return c, n.ErrService
 	}
 	a, e := netip.ParseAddrPort(endpoint)
-	if e != nil {
+	if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
 		return c, n.ErrPath
 	}
-	a = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	if n.IsFakeIP(a.Addr()) {
+		return c, n.ErrFakeIP
+	}
 	familyAllowed := a.Addr().Is4() || (a.Addr().Is6() && (transport != "rendezvous" || f.p2p.local6.IsValid()))
-	if a.Port() == 0 || !familyAllowed || a.Addr().Zone() != "" || n.IsFakeIP(a.Addr()) || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) || a.Addr().IsLinkLocalUnicast() {
+	if !familyAllowed || (!a.Addr().IsGlobalUnicast() && !a.Addr().IsLoopback()) {
 		return c, n.ErrPath
 	}
 	if e = f.p2pTrust(ctx, node, service); e != nil {

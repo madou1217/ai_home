@@ -618,14 +618,22 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				err = n.ErrPath
 			}
 		case c.Transport == "quic" && c.Mode == n.QUICEndpoint:
-			ip := a.Addr().Unmap()
+			if a.Addr().Is4In6() {
+				err = n.ErrPath
+				break
+			}
+			ip := a.Addr()
 			if h.f.p2p == nil || in.Coordinator != "" || ip.Zone() != "" || n.IsFakeIP(ip) || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || ip.IsLinkLocalUnicast() {
 				err = n.ErrPath
 				break
 			}
 			d, err = h.f.p2pDialer(ctx, "", false, false)
 		case c.Transport == "relay" && c.Mode == n.PeerRelay:
-			ip := a.Addr().Unmap()
+			if a.Addr().Is4In6() {
+				err = n.ErrPath
+				break
+			}
+			ip := a.Addr()
 			if h.f.p2p == nil || in.Coordinator == c.Target || in.Coordinator == h.f.manager.NodeID() || ip.Zone() != "" || n.IsFakeIP(ip) || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) || ip.IsLinkLocalUnicast() {
 				err = n.ErrPath
 				break
@@ -654,8 +662,16 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	case "path-add":
 		a, e := netip.ParseAddrPort(in.Endpoint)
 		// Management API intentionally only registers local/private TCP paths.
-		// No arbitrary public target, link-local or cloud metadata scanning.
-		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() || !(a.Addr().IsLoopback() || a.Addr().IsPrivate()) {
+		// No arbitrary public target, Fake-IP, IPv4-mapped IPv6, link-local or cloud metadata scanning.
+		if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() {
+			err = n.ErrPath
+			break
+		}
+		if n.IsFakeIP(a.Addr()) {
+			err = n.ErrFakeIP
+			break
+		}
+		if !(a.Addr().IsLoopback() || a.Addr().IsPrivate()) {
 			err = n.ErrPath
 			break
 		}
@@ -675,8 +691,12 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		err = h.f.registry.RegisterContext(ctx, n.Candidate{ID: in.Path, Source: h.f.manager.NodeID(), Target: in.Node, Service: svc, Transport: "tcp", Endpoint: a.String(), Mode: n.TCP})
 	case "path-add-overlay":
 		a, e := netip.ParseAddrPort(in.Endpoint)
-		if e != nil || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().IsLoopback() || a.Addr().IsLinkLocalUnicast() {
+		if e != nil || a.Port() == 0 || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLoopback() || a.Addr().IsLinkLocalUnicast() {
 			err = n.ErrPath
+			break
+		}
+		if n.IsFakeIP(a.Addr()) {
+			err = n.ErrFakeIP
 			break
 		}
 		var mode n.Mode
@@ -730,7 +750,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			break
 		}
 		a, e := netip.ParseAddrPort(c.Endpoint)
-		if e != nil || a.Addr().IsLinkLocalUnicast() || !(a.Addr().IsLoopback() || a.Addr().IsPrivate()) {
+		if e != nil || a.Addr().Is4In6() || a.Addr().Zone() != "" || a.Addr().IsLinkLocalUnicast() || n.IsFakeIP(a.Addr()) || !(a.Addr().IsLoopback() || a.Addr().IsPrivate()) {
 			err = n.ErrPath
 			break
 		}
@@ -752,7 +772,7 @@ func (h *fabricManagementHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		code := "fabric_operation_failed"
 		status := 500
-		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode, n.ErrEvidence, nf.ErrCapacity} {
+		for _, known := range []error{n.ErrIdentity, n.ErrTrust, n.ErrEpoch, n.ErrRevoked, n.ErrService, n.ErrPath, n.ErrPathMode, n.ErrFakeIP, n.ErrEvidence, nf.ErrCapacity} {
 			if errors.Is(err, known) {
 				code = known.Error()
 				status = 409

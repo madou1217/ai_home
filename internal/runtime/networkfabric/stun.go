@@ -43,6 +43,8 @@ var DefaultSTUNServers = []string{
 	"stun.l.google.com:19302",
 	"stun1.l.google.com:19302",
 	"74.125.250.129:19302",
+	"[2606:4700:49::]:3478",
+	"[2001:4860:4864:5:8000::1]:19302",
 }
 
 // STUNResult is one verified server-reflexive observation on a UDP socket.
@@ -328,9 +330,14 @@ func resolveSTUNServerWithEndpoint(ctx context.Context, target string, family in
 		return nil, network.ErrPath
 	}
 	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
-		ip = ip.Unmap().WithZone("")
-		if network.IsFakeIP(ip) || !isValidSTUNMappedAddr(ip) {
+		if ip.Is4In6() || ip.Zone() != "" {
+			return nil, network.ErrPath
+		}
+		if network.IsFakeIP(ip) {
 			return nil, network.ErrFakeIP
+		}
+		if !isValidSTUNMappedAddr(ip) {
+			return nil, network.ErrPath
 		}
 		if (family == 4 && !ip.Is4()) || (family == 6 && !ip.Is6()) {
 			return nil, nil
@@ -341,12 +348,13 @@ func resolveSTUNServerWithEndpoint(ctx context.Context, target string, family in
 	if family == 6 {
 		lookupNet = "ip6"
 	}
-	filterIPs := func(ips []netip.Addr) ([]netip.AddrPort, bool) {
+	tunPrefixes := collectProxyTUNPrefixes()
+	filterIPs := func(ips []netip.Addr, rejectTUN bool) ([]netip.AddrPort, bool) {
 		out := make([]netip.AddrPort, 0, len(ips))
 		sawFake := false
 		for _, ip := range ips {
 			ip = ip.Unmap().WithZone("")
-			if network.IsFakeIP(ip) {
+			if network.IsFakeIP(ip) || (rejectTUN && inAnyPrefix(ip, tunPrefixes)) {
 				sawFake = true
 				continue
 			}
@@ -364,7 +372,7 @@ func resolveSTUNServerWithEndpoint(ctx context.Context, target string, family in
 	var sawFake bool
 	if err == nil {
 		var filtered []netip.AddrPort
-		filtered, sawFake = filterIPs(ips)
+		filtered, sawFake = filterIPs(ips, true)
 		if len(filtered) > 0 {
 			return filtered, nil
 		}
@@ -387,7 +395,7 @@ func resolveSTUNServerWithEndpoint(ctx context.Context, target string, family in
 			if physErr != nil {
 				continue
 			}
-			filtered, physFake := filterIPs(physIPs)
+			filtered, physFake := filterIPs(physIPs, false)
 			if len(filtered) > 0 {
 				return filtered, nil
 			}
@@ -448,3 +456,73 @@ func (c *connectedUDPConn) Write(b []byte) (int, error) {
 }
 
 func (c *connectedUDPConn) RemoteAddr() net.Addr { return c.peer }
+
+func isFakeIPProxyTUNName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, prefix := range []string{"utun", "tun", "tap", "wintun", "clash", "meta", "sing-box"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// collectProxyTUNPrefixes gathers active IPv4/IPv6 prefixes bound to local
+// transparent proxy TUN interfaces (such as macOS utun4 running a custom ULA
+// Fake-IPv6 pool like fd12:1:1:1::/64) so system-DNS responses pointing into
+// the TUN pool are detected and bypassed via physical-interface DNS.
+func collectProxyTUNPrefixes() []netip.Prefix {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || !isFakeIPProxyTUNName(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, raw := range addrs {
+			ipNet, ok := raw.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap().WithZone("")
+			if addr.IsLinkLocalUnicast() || addr.IsLoopback() || addr.IsUnspecified() {
+				continue
+			}
+			ones, bits := ipNet.Mask.Size()
+			if bits == 0 || ones <= 0 {
+				continue
+			}
+			// Only collect private/ULA or RFC 2544 ranges from TUN interfaces so a
+			// VPN carrying a real public address never filters unrelated hosts.
+			if !addr.IsPrivate() && !network.IsFakeIP(addr) {
+				continue
+			}
+			if addr.Is6() && ones > 64 {
+				ones = 64
+			}
+			if p, err := addr.Prefix(ones); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func inAnyPrefix(ip netip.Addr, prefixes []netip.Prefix) bool {
+	for _, p := range prefixes {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}

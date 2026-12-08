@@ -174,9 +174,21 @@ aih workspace native --harness codex --server aws-local --workspace-id <ws-id> \
   --mount /tmp/my-app-mnt --account-home <aws-codex-account-home> \
   --state-dir /var/tmp/my-codex-state --codex <codex-bin> --model <model-id> \
   --codex-session-id <uuid> --codex-resume --ack-experimental
+
+# 3. 同一项目改用 AWS 上的 Pi 1.4+（RPC）或 DSH 0.2.1-rc.5（ACP），并支持持久化恢复
+aih workspace native --harness pi --server aws-local --workspace-id <ws-id> \
+  --mount /tmp/my-app-mnt --account-home <aws-pi-home> --state-dir /tmp/my-pi-state \
+  --pi <pi-bin> --provider aih --model deepseek-v4.1-flash \
+  --pi-session-id <uuid> [--pi-resume] --ack-experimental
+
+aih workspace native --harness dsh --server aws-local --workspace-id <ws-id> \
+  --mount /tmp/my-app-mnt --account-home <aws-dsh-home> --state-dir /tmp/my-dsh-state \
+  --dsh-node /usr/bin/node --dsh-entry <dsh-pkg>/lib/bin.js \
+  --model '["aih","deepseek-v4.1-flash"]' --dsh-session-id <uuid> [--dsh-resume] --ack-experimental
 ```
 
-- **执行位置与审批：** 文件读写直通 Mac 权威盘；编译、测试等需要 Mac 工具链的命令由托管 Hook（AGY）或 `run_command`（Codex）路由回 Mac 权威端执行，并逐次经过人工 `APPROVE`/`DENY` 确认与 `permission_broker.db` 审计。
+- **执行位置与审批：** 文件读写直通 Mac 权威盘；编译、测试等需要 Mac 工具链的命令由托管 Hook（AGY）、`pi-native.ts`（Pi）、`dsh-native.mjs`（DSH）或 `run_command`（Codex）路由回 Mac 权威端执行，并逐次经过人工 `APPROVE`/`DENY` 确认与 `permission_broker.db` 审计。
+- **跨 Harness 协作与拓扑可观测：** 通过 `aih collab init <room-dir>` 与 `aih collab enroll` 将多个不同 Harness（如 `pi`、`dsh`、`claude`、`codex`、`codebuddy`）加入同一协作室；原生绑定会话需经 `watch-pi`/`watch-dsh` 颁发的 `generation` 走 `mcp-live`，并可通过 `aih collab canonical-bridge` 幂等投递至远端 Server 会话队列，在 WebUI **项目办公室 → 协作拓扑**（`/ui/projects/office`）查看节点租约、边延迟与执行人工确认。详见 [R07 多 Harness 闭环验收](./2026-12-08-multi-harness-r07.md)。
 - **异常退出后的 Hook 清理：** 若 AGY 进程异常中断未自动移除 `.agents/hooks.json`，确认旧会话停止后执行 `aih workspace native --recover-hook --server aws-local --workspace-id <ws-id> --state-dir /var/tmp/my-agy-state --ack-experimental` 即可按 Journal 证据安全清理。
 - **跨洋延迟提示：** 实验性零 TTL `/dev/fuse` 挂载下，重型构建与全量 `git` 操作建议通过 Agent 命令工具在 Mac 权威端执行而非直接在 FUSE 挂载点运行。详见 [R03 AWS Agent 非 Mirror 开发 Mac 项目闭环验收](./2026-12-08-aws-agent-mac-dev-r03.md)。
 

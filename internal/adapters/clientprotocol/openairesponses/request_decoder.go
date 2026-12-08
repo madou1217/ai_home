@@ -51,7 +51,8 @@ func (RequestDecoder) decode(body []byte) (decodedRequest, error) {
 	if err != nil {
 		return decodedRequest{}, err
 	}
-	tools, webSearch, err := decodeRequestTools(wireRequest.Tools, additionalTools)
+	discoveredTools := collectToolSearchOutputTools(wireRequest.Input)
+	tools, webSearch, err := decodeRequestTools(wireRequest.Tools, additionalTools, discoveredTools)
 	if err != nil {
 		return decodedRequest{}, err
 	}

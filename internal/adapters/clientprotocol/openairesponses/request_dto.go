@@ -223,6 +223,8 @@ type functionToolDTO struct {
 	Parameters json.RawMessage `json:"parameters"`
 	// Strict 是可选严格 Schema 遵循意图。
 	Strict *bool `json:"strict"`
+	// DeferLoading 是 Codex 客户端延迟加载工具标记（随 tool_search_output 下发）。
+	DeferLoading *bool `json:"defer_loading"`
 }
 
 // clientToolSearchDTO 是 Codex CLI 客户端执行的延迟工具发现元工具。

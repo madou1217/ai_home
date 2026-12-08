@@ -152,10 +152,10 @@ func (output *decodedInput) appendItem(raw json.RawMessage, field string) error 
 		output.messages = append(output.messages, message)
 		return nil
 	case skippedInputItemTypes[header.Type]:
-		// Codex 客户端的历史辅助项（工具发现 / 本地 shell / web 搜索）。它们没有
-		// Canonical 对应物，也不参与后续生成：真正的工具定义随 tools、
-		// additional_tools 重新声明。resume 时这些项会回到 input 里，严格拒绝会
-		// 让整个会话 400 invalid_request（2026-11-21 真机：input[147]）。
+		// Canonical 跨 Provider 路径没有原生的 tool_search / local_shell / web_search_call
+		// 消息类型：tool_search_output 中发现的工具定义已由 collectToolSearchOutputTools
+		// 合并到 Canonical.Tools，这里跳过纯辅助消息外壳以免整轮 400。
+		// （Codex 原生 relay 不走此分支，成对项由 responsesitem.SanitizeInputItems 完整保留。）
 		return nil
 	default:
 		return invalidField(decodediag.Discriminator(field+".type", header.Type))

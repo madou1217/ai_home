@@ -320,13 +320,14 @@ func (handler *Handler) ServeHTTP(
 	turn.set(lease)
 	defer turn.release()
 	sendFrame := firstFrame
-	if previous, found := handler.sessionAccounts.Swap(
+	previousAccount, foundAccount := handler.sessionAccounts.Swap(
 		sessionID,
 		selection.AccountRef(),
 		handler.clock(),
-	); found && previous != selection.AccountRef() {
+	)
+	sameAccount := sessionID != "" && foundAccount && previousAccount == selection.AccountRef()
+	if foundAccount && previousAccount != selection.AccountRef() {
 		session.stripForeignReasoning = true
-		sendFrame = stripForeignReasoning(sendFrame)
 	}
 	observer := newTurnObserver(
 		session.Context(),
@@ -356,7 +357,7 @@ func (handler *Handler) ServeHTTP(
 		session.Context(),
 		upstream,
 		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, firstRequest.Model, route.ModelID().String(), route.AccountRef().String()),
+		handler.prepareClientFrame(sendFrame, firstRequest.Model, route.ModelID().String(), route.AccountRef().String(), !sameAccount),
 	); err != nil {
 		handler.recordTransportFailure(
 			route,
@@ -577,9 +578,10 @@ func (handler *Handler) switchModel(
 	}
 	turn.set(lease)
 	sendFrame := frame
-	if previous, found := handler.sessionAccounts.Swap(sessionID, selection.AccountRef(), handler.clock()); found && previous != selection.AccountRef() {
+	previousAccount, foundAccount := handler.sessionAccounts.Swap(sessionID, selection.AccountRef(), handler.clock())
+	sameAccount := sessionID != "" && foundAccount && previousAccount == selection.AccountRef()
+	if foundAccount && previousAccount != selection.AccountRef() {
 		session.stripForeignReasoning = true
-		sendFrame = stripForeignReasoning(sendFrame)
 	}
 	observer := newTurnObserver(
 		session.Context(),
@@ -605,7 +607,7 @@ func (handler *Handler) switchModel(
 		session.Context(),
 		upstream,
 		websocket.MessageText,
-		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel(), selection.AccountRef().String()),
+		handler.prepareClientFrame(sendFrame, model, selection.Route().EffectiveModel(), selection.AccountRef().String(), !sameAccount),
 	); err != nil {
 		handler.recordTransportFailure(route, selection.CredentialObservation(), err)
 		_ = upstream.CloseNow()
@@ -776,11 +778,19 @@ func parseClientFrame(payload []byte, boundModel ...string) (clientRequestEnvelo
 	return request, nil
 }
 
-// prepareClientFrame retains the existing fresh-upstream sanitization policy.
-// Later turns use prepareBoundClientFrame: connection-local response references
-// and same-account encrypted reasoning must survive on that existing peer.
-func (handler *Handler) prepareClientFrame(payload []byte, model string, effectiveModel string, accountRef string) []byte {
-	return codexwire.SanitizeRequestPayload(handler.prepareBoundClientFrame(payload, model, effectiveModel, accountRef))
+// prepareClientFrame prepares the first frame on a fresh upstream WebSocket.
+// PreservePreviousResponseID keeps previous_response_id intact so
+// statelessConnection can expand it from the shared journal/store before
+// dropping unresolvable references; dropForeignReasoning strips cross-account
+// encrypted_content only when account continuity is not confirmed.
+func (handler *Handler) prepareClientFrame(payload []byte, model string, effectiveModel string, accountRef string, dropForeignReasoning bool) []byte {
+	return codexwire.SanitizeRequestPayloadWithOptions(
+		handler.prepareBoundClientFrame(payload, model, effectiveModel, accountRef),
+		codexwire.SanitizeOptions{
+			PreservePreviousResponseID: true,
+			DropEncryptedReasoning:     dropForeignReasoning,
+		},
+	)
 }
 
 // normalizeClientFrameModel restores the connection-bound model for later turns

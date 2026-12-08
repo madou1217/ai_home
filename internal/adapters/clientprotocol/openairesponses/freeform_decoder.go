@@ -29,10 +29,11 @@ type additionalToolsDTO struct {
 
 // customToolDTO 是 freeform 工具定义。
 type customToolDTO struct {
-	Type        string          `json:"type"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Format      json.RawMessage `json:"format"`
+	Type         string          `json:"type"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	Format       json.RawMessage `json:"format"`
+	DeferLoading *bool           `json:"defer_loading"`
 }
 
 // customToolFormatDTO 是 freeform 输入约束。
@@ -99,10 +100,38 @@ func collectAdditionalTools(raw json.RawMessage) ([]json.RawMessage, error) {
 	return tools, nil
 }
 
-// decodeRequestTools 合并根 tools 与 additional_tools 中的工具定义。
+// collectToolSearchOutputTools 从历史 tool_search_output 项提取客户端已发现的延迟工具。
+//
+// Codex 不会把 tool_search 命中的延迟工具重新写进根 tools；当请求回落到 Canonical
+// （如跨 Provider 路由或参数投影）时，这里把已发现工具补回工具目录并按身份去重，
+// 避免模型失去刚查出来的工具。解析失败的单条忽略，不阻断主请求。
+func collectToolSearchOutputTools(raw json.RawMessage) []json.RawMessage {
+	if !strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+		return nil
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	var tools []json.RawMessage
+	for _, item := range items {
+		var envelope struct {
+			Type  string            `json:"type"`
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if json.Unmarshal(item, &envelope) != nil || strings.TrimSpace(envelope.Type) != "tool_search_output" {
+			continue
+		}
+		tools = append(tools, envelope.Tools...)
+	}
+	return tools
+}
+
+// decodeRequestTools 合并根 tools、additional_tools 与 tool_search_output 中发现的工具定义。
 func decodeRequestTools(
 	rootTools []json.RawMessage,
 	additionalTools []json.RawMessage,
+	discoveredTools []json.RawMessage,
 ) ([]inference.ToolDefinition, *inference.WebSearchTool, error) {
 	tools, webSearch, err := decodeToolList(rootTools, "tools", nil)
 	if err != nil {
@@ -112,7 +141,28 @@ func decodeRequestTools(
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(tools, extra...), webSearch, nil
+	merged := append(tools, extra...)
+	if len(discoveredTools) == 0 {
+		return merged, webSearch, nil
+	}
+	seen := make(map[inference.ToolIdentity]struct{}, len(merged))
+	for _, tool := range merged {
+		seen[tool.Identity()] = struct{}{}
+	}
+	for index, rawTool := range discoveredTools {
+		decoded, _, decodeErr := decodeToolList([]json.RawMessage{rawTool}, fmt.Sprintf("input.tool_search_output[%d]", index), webSearch)
+		if decodeErr != nil {
+			continue
+		}
+		for _, tool := range decoded {
+			if _, exists := seen[tool.Identity()]; exists {
+				continue
+			}
+			seen[tool.Identity()] = struct{}{}
+			merged = append(merged, tool)
+		}
+	}
+	return merged, webSearch, nil
 }
 
 // decodeCustomTool 解码普通或 namespace 内的 freeform 工具定义。

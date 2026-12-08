@@ -1,138 +1,73 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/codex/clilaunch"
+	"github.com/madou1217/ai_home/internal/host/codexlocalappserver"
 )
 
 const localRemoteTokenEnv = "AIH_CODEX_LOCAL_REMOTE_TOKEN"
-const localAppServerStopGrace = 7 * time.Second
-const localAppServerKillGrace = 2 * time.Second
 
 type localAppServer struct {
 	RemoteURL string
 	Token     string
-	command   *exec.Cmd
-	stdin     io.WriteCloser
-	stdout    io.ReadCloser
+	server    *codexlocalappserver.Server
 	cleanup   func()
 	closeOnce sync.Once
 }
 
-// startLocalAppServer 启动 aih-server __codex-local-app-server，读取 ready 端口。
+// startLocalAppServer 在当前 aih-go 进程内以 goroutine 启动本地 Codex app-server 代理，
+// 不再额外 fork 独立的 aih-server 子进程。
 func startLocalAppServer(ctx context.Context, upstream string, cliArgs []string, env []string, accountRef string, fallbackToDefault bool, stderr io.Writer) (*localAppServer, error) {
-	binary, err := resolveRemoteControlBinary()
-	if err != nil {
-		return nil, err
-	}
-	// Do not bind ctx directly with exec.CommandContext: Go's default cancel
-	// sends SIGKILL, which skips defer lease.Release() and strands pooled
-	// `codex app-server` backends + MCP children. Close() sends SIGTERM first
-	// and waits for clean lease release, while --parent-pid handles parent crashes.
-	command := exec.Command(binary, "__codex-local-app-server", "--parent-pid", strconv.Itoa(os.Getpid()))
-	command.Env = env
-	command.Stderr = stderr
-	stdin, err := command.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := command.Start(); err != nil {
-		return nil, err
-	}
-	proxy := &localAppServer{command: command, stdin: stdin, stdout: stdout}
-	fail := func(cause error) (*localAppServer, error) {
-		proxy.Close()
-		return nil, cause
-	}
 	token, err := randomToken()
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
-	config := map[string]any{
-		"command": upstream,
-		"args":    append([]string{"app-server"}, append(extractLocalConfigArgs(cliArgs), "--listen", "stdio://")...),
-		"cwd":     cwd, "authToken": token, "injectCwd": true,
+	config := codexlocalappserver.Config{
+		Command:   upstream,
+		Args:      append([]string{"app-server"}, append(extractLocalConfigArgs(cliArgs), "--listen", "stdio://")...),
+		Cwd:       cwd,
+		AuthToken: token,
+		InjectCwd: true,
 	}
 	if strings.TrimSpace(environmentSliceMap(env)[clilaunch.RemoteSessionEnv]) != "" {
 		// The Connector grant and MCP context belong to this one execution.
 		// Its stdio backend must exit with the TUI's connection.
-		config["pooled"] = false
+		pooled := false
+		config.Pooled = &pooled
 	}
 	if scope := resolveCodexHistoryScope(ctx, env, accountRef, fallbackToDefault, stderr); scope != nil {
-		config["currentAccountOnly"] = *scope
+		config.CurrentAccountOnly = scope
 	}
-	encoded, err := json.Marshal(config)
+	server, err := codexlocalappserver.Start(ctx, config, env)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
-	if _, err := stdin.Write(append(encoded, '\n')); err != nil {
-		return fail(err)
+	proxy := &localAppServer{
+		RemoteURL: fmt.Sprintf("ws://127.0.0.1:%d", server.Port),
+		Token:     token,
+		server:    server,
 	}
-	_ = stdin.Close()
-	ready := make(chan map[string]any, 1)
-	readErr := make(chan error, 1)
-	go func() {
-		reader := bufio.NewReaderSize(stdout, 16<<10)
-		line, err := reader.ReadBytes('\n')
-		if err != nil {
-			readErr <- err
-			return
-		}
-		var parsed map[string]any
-		if json.Unmarshal(line, &parsed) != nil {
-			readErr <- errors.New("codex_local_ready_invalid")
-			return
-		}
-		ready <- parsed
-	}()
-	select {
-	case <-ctx.Done():
-		return fail(ctx.Err())
-	case err := <-readErr:
-		return fail(fmt.Errorf("codex_local_ready_invalid: %w", err))
-	case parsed := <-ready:
-		port := 0
-		if number, ok := parsed["port"].(float64); ok {
-			port = int(number)
-		}
-		if parsed["ok"] != true || port < 1 || port > 65535 {
-			return fail(errors.New("codex_local_ready_invalid"))
-		}
-		proxy.RemoteURL = fmt.Sprintf("ws://127.0.0.1:%d", port)
-		proxy.Token = token
-		// 登记 token，让 TUI 断线提示里的重连命令在新 shell 中可用。
-		if cleanup, cleanupErr := publishLocalAppServerToken(env, proxy.RemoteURL, token); cleanupErr != nil {
-			_, _ = fmt.Fprintf(stderr, "[aih] 未能登记本地 app-server token：%v\n", cleanupErr)
-		} else {
-			proxy.cleanup = cleanup
-		}
-		return proxy, nil
-	case <-time.After(5 * time.Second):
-		return fail(errors.New("codex_local_ready_timeout"))
+	// 登记 token，让 TUI 断线提示里的重连命令在新 shell 中可用。
+	if cleanup, cleanupErr := publishLocalAppServerToken(env, proxy.RemoteURL, token); cleanupErr != nil {
+		_, _ = fmt.Fprintf(stderr, "[aih] 未能登记本地 app-server token：%v\n", cleanupErr)
+	} else {
+		proxy.cleanup = cleanup
 	}
+	return proxy, nil
 }
 
 func (proxy *localAppServer) Close() {
@@ -143,40 +78,10 @@ func (proxy *localAppServer) Close() {
 		if proxy.cleanup != nil {
 			proxy.cleanup()
 		}
-		if proxy.stdin != nil {
-			_ = proxy.stdin.Close()
-		}
-		if proxy.command != nil && proxy.command.Process != nil {
-			terminateLocalAppServerProcess(proxy.command.Process)
-		}
-		if proxy.stdout != nil {
-			_ = proxy.stdout.Close()
+		if proxy.server != nil {
+			proxy.server.Close()
 		}
 	})
-}
-
-func terminateLocalAppServerProcess(process *os.Process) {
-	if process == nil {
-		return
-	}
-	waitDone := make(chan struct{})
-	go func() {
-		_, _ = process.Wait()
-		close(waitDone)
-	}()
-	if err := process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		_ = process.Kill()
-	}
-	select {
-	case <-waitDone:
-		return
-	case <-time.After(localAppServerStopGrace):
-	}
-	_ = process.Kill()
-	select {
-	case <-waitDone:
-	case <-time.After(localAppServerKillGrace):
-	}
 }
 
 // extractLocalConfigArgs 把 TUI 参数里 codex app-server 能接受的配置项提取出来。

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/madou1217/ai_home/internal/host/loopbackproxy"
@@ -32,6 +33,80 @@ type Config struct {
 	// PreserveThreadProviderOnResume 在 thread/resume 上剥离可互换的 openai/aih_server
 	// provider 覆盖，避免跨 provider 恢复被 Codex 0.174 拒绝；缺省启用。
 	PreserveThreadProviderOnResume *bool `json:"preserveThreadProviderOnResume,omitempty"`
+}
+
+// Server 是在进程内 goroutine 运行的本地 Codex app-server loopback 代理。
+// 调用方在 TUI 退出后调用 Close() 同步排空活跃连接并释放共享后端租约，无需额外 fork 进程。
+type Server struct {
+	Port   int
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
+}
+
+// Start 在当前进程内启动本地 Codex app-server 代理并等待 127.0.0.1 监听就绪。
+func Start(parent context.Context, config Config, env []string) (*Server, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if len(env) == 0 {
+		env = os.Environ()
+	}
+	// 运行期上下文由 Close() 显式取消，不直接跟随启动器 ctx 强杀，
+	// 保证 TUI 退出后连接排空与 defer lease.Release()/reapIdleBackends 完整完成。
+	runCtx, cancel := context.WithCancel(context.Background())
+	handler, err := newHandler(runCtx, config, env)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	ready := make(chan int, 1)
+	failed := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runErr := loopbackproxy.Run(runCtx, loopbackproxy.Options{
+			Host: "127.0.0.1",
+			Ready: func(address net.Addr) error {
+				ready <- address.(*net.TCPAddr).Port
+				return nil
+			},
+		}, handler)
+		select {
+		case failed <- runErr:
+		default:
+		}
+	}()
+	select {
+	case port := <-ready:
+		return &Server{Port: port, cancel: cancel, done: done}, nil
+	case err := <-failed:
+		cancel()
+		<-done
+		if err == nil {
+			err = errors.New("local_app_server_closed_before_ready")
+		}
+		return nil, err
+	case <-parent.Done():
+		cancel()
+		<-done
+		return nil, parent.Err()
+	case <-time.After(5 * time.Second):
+		cancel()
+		<-done
+		return nil, errors.New("codex_local_ready_timeout")
+	}
+}
+
+// Close 优雅停止进程内代理并等待共享后端租约释放完成。
+func (server *Server) Close() {
+	if server == nil {
+		return
+	}
+	server.once.Do(func() {
+		server.cancel()
+		<-server.done
+	})
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

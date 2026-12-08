@@ -27,68 +27,74 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == tmuxPaneCommand {
 		os.Exit(runTmuxPane(os.Args[2:]))
 	}
-	if isNativeVersionArgs(os.Args[1:]) {
+	os.Exit(runMainArgs(os.Args[1:]))
+}
+
+// runMainArgs 执行完整的 CLI 入口预处理与分发并返回退出码，不直接调用 os.Exit。
+// 同时供 main() 与同进程内运行的 runTmuxPane 复用，避免 tmux 面板再次 fork 第二个 aih-go 进程。
+func runMainArgs(args []string) int {
+	if isNativeVersionArgs(args) {
 		if err := writeNativeCLIVersion(termtext.WrapWriter(os.Stdout)); err != nil {
 			_, _ = fmt.Fprintln(termtext.WrapWriter(os.Stderr), "aih:", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 	// 旧 Node 入口会为动作命令注入管理密钥；Go 命令直接读同一份 config:server，
 	// 显式环境变量优先，保证迁移后的命令不需要额外的宿主包装。
 	// 补全入口是最热的 shell 路径，必须在任何数据库访问之前分流。
-	if isCompletionEntry(os.Args[1:]) {
-		os.Exit(execute(os.Args[1:], defaultCommandRuntime()))
+	if isCompletionEntry(args) {
+		return execute(args, defaultCommandRuntime())
 	}
 	// 外部注册表 MCP 的 stdio 前缀代理：与补全一样是热路径，不读数据库。
-	if len(os.Args) > 1 && os.Args[1] == "__mcp-prefixed" {
-		os.Exit(runPrefixedMCPEntry(os.Args[2:]))
+	if len(args) > 0 && args[0] == "__mcp-prefixed" {
+		return runPrefixedMCPEntry(args[1:])
 	}
 	// Local collaboration uses membership credentials only. Do not bootstrap
 	// Management Key or account selection in these subprocesses.
-	if len(os.Args) > 1 && os.Args[1] == "collab" {
-		os.Exit(runLocalCollabEntry(os.Args[2:]))
+	if len(args) > 0 && args[0] == "collab" {
+		return runLocalCollabEntry(args[1:])
 	}
 	adoptSudoUserHome(os.Getenv, os.Setenv)
 	ensureManagementKeyEnv()
-	if len(os.Args) > 1 && (os.Args[1] == "codex" || os.Args[1] == "claude") {
-		if handled, code := maybePrintMCPStatus(os.Args[1], os.Args[2:]); handled {
-			os.Exit(code)
+	if len(args) > 0 && (args[0] == "codex" || args[0] == "claude") {
+		if handled, code := maybePrintMCPStatus(args[0], args[1:]); handled {
+			return code
 		}
 	}
-	if len(os.Args) > 1 && os.Args[1] == "codex" {
-		kept, err := applyCodexMCPFlags(os.Args[2:])
+	if len(args) > 0 && args[0] == "codex" {
+		kept, err := applyCodexMCPFlags(args[1:])
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
-			os.Exit(1)
+			return 1
 		}
 		// --history-scope 是 AIH 的单次启动参数：剥离后经环境变量交给启动器
 		// （tmux 面板通过 env 前缀继承），不进入官方 codex argv。
 		kept, scope, err := extractHistoryScopeFlag(kept)
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
-			os.Exit(1)
+			return 1
 		}
 		if scope != "" {
 			_ = os.Setenv(codexhistoryscope.EnvOverride, string(scope))
 		}
-		os.Args = append([]string{os.Args[0], "codex"}, kept...)
+		args = append([]string{"codex"}, kept...)
 	}
-	if len(os.Args) > 1 && os.Args[1] == "claude" {
-		kept, err := applyClaudeMCPFlags(os.Args[2:])
+	if len(args) > 0 && args[0] == "claude" {
+		kept, err := applyClaudeMCPFlags(args[1:])
 		if err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "aih:", err)
-			os.Exit(1)
+			return 1
 		}
-		os.Args = append([]string{os.Args[0], "claude"}, kept...)
+		args = append([]string{"claude"}, kept...)
 	}
 	// 裸启动（aih <provider>）先按健康度挑一个账号；挑不到时交给 Go 的默认账号解析。
-	if rewritten, ok, err := resolveBareLaunchArgs(os.Args[1:]); err != nil {
-		os.Exit(2)
+	if rewritten, ok, err := resolveBareLaunchArgs(args); err != nil {
+		return 2
 	} else if ok {
-		os.Exit(execute(rewritten, defaultCommandRuntime()))
+		return execute(rewritten, defaultCommandRuntime())
 	}
-	os.Exit(execute(os.Args[1:], defaultCommandRuntime()))
+	return execute(args, defaultCommandRuntime())
 }
 
 // isCompletionEntry 判断是否为补全协议的内部入口。这些入口必须在
@@ -165,6 +171,10 @@ func execute(args []string, runtime commandRuntime) int {
 	}
 	if handled, err := runResume(context.Background(), args, runtime); handled {
 		if err != nil {
+			var silent silentExit
+			if errors.As(err, &silent) {
+				return silent.ExitCode()
+			}
 			_, _ = fmt.Fprintln(runtime.stderr, "aih:", err)
 			return 1
 		}

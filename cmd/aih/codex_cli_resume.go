@@ -146,7 +146,7 @@ func runCodexCLIResume(ctx context.Context, args []string, runtime commandRuntim
 	runErr := command.Run()
 	proxy.Close()
 	if exitErr, ok := runErr.(*exec.ExitError); ok {
-		os.Exit(exitErr.ExitCode())
+		return cliExitCode{code: exitErr.ExitCode()}
 	}
 	return runErr
 }
@@ -155,7 +155,7 @@ func execCodexUpstream(ctx context.Context, upstream string, args []string, env 
 	if len(env) == 0 {
 		env = os.Environ()
 	}
-	if goruntime.GOOS != "windows" {
+	if goruntime.GOOS != "windows" && os.Getenv("AIH_TMUX_WRAPPED") != "1" {
 		return syscall.Exec(upstream, append([]string{upstream}, args...), env)
 	}
 	command := exec.CommandContext(ctx, upstream, args...)
@@ -165,7 +165,7 @@ func execCodexUpstream(ctx context.Context, upstream string, args []string, env 
 	command.Stderr = runtime.stderr
 	err := command.Run()
 	if exitErr, ok := err.(*exec.ExitError); ok {
-		os.Exit(exitErr.ExitCode())
+		return cliExitCode{code: exitErr.ExitCode()}
 	}
 	return err
 }

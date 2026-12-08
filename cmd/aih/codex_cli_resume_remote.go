@@ -289,7 +289,7 @@ func runCodexResumeChild(ctx context.Context, upstream string, args, env []strin
 	command.Stderr = runtime.stderr
 	err := command.Run()
 	if exitErr, ok := err.(*exec.ExitError); ok {
-		os.Exit(exitErr.ExitCode())
+		return cliExitCode{code: exitErr.ExitCode()}
 	}
 	return err
 }

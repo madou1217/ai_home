@@ -143,7 +143,7 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 		runErr := command.Wait()
 		lease.Release()
 		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			os.Exit(exitErr.ExitCode())
+			return cliExitCode{code: exitErr.ExitCode()}
 		}
 		return runErr
 	}
@@ -167,13 +167,13 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 			runErr := command.Run()
 			proxy.Close()
 			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				os.Exit(exitErr.ExitCode())
+				return cliExitCode{code: exitErr.ExitCode()}
 			}
 			return runErr
 		}
 	}
 	commandArgs := append([]string{upstream}, forwardArgs...)
-	if goruntime.GOOS != "windows" {
+	if goruntime.GOOS != "windows" && os.Getenv("AIH_TMUX_WRAPPED") != "1" {
 		return syscall.Exec(upstream, commandArgs, spawnEnv)
 	}
 	command := exec.CommandContext(ctx, upstream, forwardArgs...)
@@ -183,7 +183,7 @@ func runCodexDefaultCLI(ctx context.Context, args []string, runtime commandRunti
 	command.Stderr = runtime.stderr
 	err = command.Run()
 	if exitErr, ok := err.(*exec.ExitError); ok {
-		os.Exit(exitErr.ExitCode())
+		return cliExitCode{code: exitErr.ExitCode()}
 	}
 	return err
 }

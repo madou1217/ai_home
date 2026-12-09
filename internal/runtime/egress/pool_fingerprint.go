@@ -70,8 +70,8 @@ func (m *Manager) reloadPoolIfChanged(ctx context.Context) bool {
 	m.poolMu.Unlock()
 
 	if !m.IsPoolReady() {
-		// 懒启动模式或无任何池绑定时，只记录最新指纹，不主动拉起空闲内核。
-		if !m.lazyStart && HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
+		// 有账号显式绑定出口池时，节点变化应拉起内核；无池绑定时只更新指纹，不拉起空闲内核。
+		if HasAnyEgressPoolBinding(ctx, m.aiHomeDir) {
 			if m.logger != nil {
 				m.logger("egress pool nodes changed; starting pool")
 			}

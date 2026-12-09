@@ -1289,12 +1289,46 @@ func (m *Manager) ReconcileLanes(ctx context.Context) error {
 		}
 	}
 
+	lanesChanged := !equalLaneMaps(state.Lanes, nextLanes) || !equalSessionLaneMaps(state.SessionLanes, nextSessionLanes)
 	state.Lanes = nextLanes
 	state.SessionLanes = nextSessionLanes
 	if data, err := json.MarshalIndent(state, "", "  "); err == nil {
 		_ = writeStateFileAtomic(m.aiHomeDir, append(data, '\n'))
 	}
+	if lanesChanged {
+		m.EmitChanged("reconcile-lanes")
+	}
 	return nil
+}
+
+func equalLaneMaps(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func equalSessionLaneMaps(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || len(va) != len(vb) {
+			return false
+		}
+		for i := range va {
+			if va[i] != vb[i] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func writeStateFileAtomic(aiHomeDir string, data []byte) error {

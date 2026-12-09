@@ -323,6 +323,7 @@ func (runner *Runner) runDirect(
 			runner = &clone
 		}
 	}
+	resolvedEnvironment = runner.applyLaunchRuntimeEnv(providerID, resolvedEnvironment)
 	routed, routedEnv, releaseRoute := runner.routeCodexTUI(ctx, providerID, pinnedAccountRef, launch.Path, arguments, resolvedEnvironment)
 	if releaseRoute != nil {
 		defer releaseRoute()
@@ -350,6 +351,7 @@ func (runner *Runner) runNativeDirect(
 	environment = applyAccountRefEnvironment(environment, spec.AccountRef())
 	projection := spec.Projection()
 	if !projection.Required() {
+		environment = runner.applyLaunchRuntimeEnv(spec.ProviderID(), environment)
 		routed, routedEnv, release := runner.routeCodexTUI(ctx, spec.ProviderID(), spec.AccountRef().String(), path, arguments, environment)
 		if release != nil {
 			defer release()
@@ -393,7 +395,10 @@ func (runner *Runner) runNativeDirect(
 	// qoder/qodercn 的账号边界在启动参数上（合同声明 --config-dir）：投影根
 	// 就绪后把本次账号的配置根注入 argv，不能落到宿主 ~/.qoder。
 	arguments = applyConfigDirArgument(spec.ProviderID(), arguments, result.Root)
-	// 账号投影就绪后再接 app-server：它必须继承本次账号的 CODEX_HOME。
+	// 账号投影与账号出口（HTTP_PROXY/HTTPS_PROXY/NO_PROXY）就绪后再接 app-server：
+	// 后端 codex app-server 负责实际发往 api.openai.com 的请求，必须继承本次账号的
+	// CODEX_HOME 与出口代理环境（含 direct 模式下清除宿主代理）。
+	environment = runner.applyLaunchRuntimeEnv(spec.ProviderID(), environment)
 	routed, routedEnv, releaseRoute := runner.routeCodexTUI(ctx, spec.ProviderID(), spec.AccountRef().String(), path, arguments, environment)
 	if releaseRoute != nil {
 		defer releaseRoute()
@@ -435,13 +440,10 @@ func (runner *Runner) captureProjection(
 //   - 脚本、管道、测试 → 普通 exec，保持 stdout/stderr 分离。
 //
 // 代理/OAuth 路径只负责旁路服务；TUI 进程必须同样走这里，不能各自 io.Copy。
-func (runner *Runner) runProviderProcess(
-	ctx context.Context,
-	providerID string,
-	path string,
-	arguments []string,
-	environment []string,
-) error {
+// applyLaunchRuntimeEnv 统一应用 Provider 配置根、本次启动的额外环境（权限/账号出口/覆盖）
+// 以及 direct/tun 模式的宿主代理清除，并为 Codex 补全环回地址的 NO_PROXY 绕过。
+// 幂等：必须在 routeCodexTUI 启动后端 app-server 前与最终前台进程启动前都保持一致。
+func (runner *Runner) applyLaunchRuntimeEnv(providerID string, environment []string) []string {
 	environment = applyProviderConfigRoot(providerID, runner.hostHomeDir, environment)
 	if len(runner.extraEnv) > 0 {
 		if patch, err := providerlaunch.NewEnvironmentPatch(runner.extraEnv, nil); err == nil {
@@ -458,6 +460,17 @@ func (runner *Runner) runProviderProcess(
 	if strings.EqualFold(strings.TrimSpace(providerID), "codex") {
 		environment = ensureCodexLoopbackProxyBypass(environment)
 	}
+	return environment
+}
+
+func (runner *Runner) runProviderProcess(
+	ctx context.Context,
+	providerID string,
+	path string,
+	arguments []string,
+	environment []string,
+) error {
+	environment = runner.applyLaunchRuntimeEnv(providerID, environment)
 	environment = runner.nativeRunEnvironment(environment)
 	if strings.EqualFold(strings.TrimSpace(providerID), "claude") {
 		runner.applyClaudePreflight()

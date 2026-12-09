@@ -217,6 +217,16 @@ func (m *Manager) BuildUpstreamsView(ctx context.Context, accountRefFilter strin
 	nowMS := m.nowMS()
 	accountsList, _ := ListKnownAccounts(ctx, m.aiHomeDir)
 	bindingsList, _ := ReadAccountEgressBindings(ctx, m.aiHomeDir)
+	if !snap.ready && m.supervisor != nil && m.supervisor.CanAttemptStart() && hasActivePoolBinding(bindingsList) {
+		startCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		res := m.StartPool(startCtx)
+		cancel()
+		if res.OK {
+			if refreshed, refreshErr := m.loadRuntimeSnapshot(ctx); refreshErr == nil && refreshed != nil {
+				snap = refreshed
+			}
+		}
+	}
 	assignmentsList := m.assignments.ListAssignments(ctx)
 	overrides := ReadServerUpstreamOverrides(ctx, m.aiHomeDir)
 	srvCfg := ReadServerConfigEgress(ctx, m.aiHomeDir)
@@ -893,6 +903,9 @@ func (m *Manager) PutAccountEgressAssignment(ctx context.Context, account Accoun
 		return nil, http.StatusConflict, err.Error()
 	}
 	_ = m.entities.PutAssignment(ctx, assignment)
+	if !m.IsPoolReady() && m.supervisor != nil && m.supervisor.enabled {
+		_ = m.StartPool(ctx)
+	}
 	_ = m.ReconcileLanes(ctx)
 	m.EmitChanged("assignment")
 
@@ -911,4 +924,13 @@ func (m *Manager) PutAccountEgressAssignment(ctx context.Context, account Accoun
 			"status":  "applied",
 		},
 	}, http.StatusOK, ""
+}
+
+func hasActivePoolBinding(bindings []AccountBindingRecord) bool {
+	for _, rec := range bindings {
+		if !rec.Binding.Retired && rec.Binding.Mode == agyegress.ModePool {
+			return true
+		}
+	}
+	return false
 }

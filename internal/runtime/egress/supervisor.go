@@ -362,6 +362,23 @@ func (s *PoolSupervisor) ProxyURL() string {
 	return fmt.Sprintf("http://%s:%d", PoolBindHost, s.mixedPort)
 }
 
+// CanAttemptStart 返回当前是否允许尝试启动出口池（未处于失败退避冷却内）。
+func (s *PoolSupervisor) CanAttemptStart() bool {
+	if s == nil || !s.enabled {
+		return false
+	}
+	nowMS := s.mgr.nowMS()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started && s.childAlive {
+		return false
+	}
+	if s.lastFailedStartAt > 0 && s.startRetryBackoff > 0 && nowMS-s.lastFailedStartAt < s.startRetryBackoff.Milliseconds() {
+		return false
+	}
+	return true
+}
+
 // LastError 返回最近一次启动或运行时错误码。
 func (s *PoolSupervisor) LastError() string {
 	if s == nil {
@@ -660,7 +677,6 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 		s.Stop()
 		return s.setErrorResult("egress_pool_stopped_during_start")
 	}
-	s.started = true
 	s.stateFileWritten = stateWritten
 	s.nodeNames = append([]string(nil), built.NodeNames...)
 	s.activeNodeIndex = activeIndex
@@ -672,8 +688,20 @@ func (s *PoolSupervisor) startOnce(ctx context.Context) PoolStartResult {
 			_ = os.Remove(filepath.Join(workDir, inactive))
 		}
 	}
-	s.startProbeLoop()
+	// 必须在对外声明 started=true 之前先完成首轮 ReconcileLanes：
+	// 否则并发调用方会在 LANE-0 仍停在默认节点（如 HK）且 state.Lanes 为空的窗口里读到脏状态。
 	_ = s.mgr.ReconcileLanes(ctx)
+
+	s.mu.Lock()
+	if s.generation != gen || !s.childAlive {
+		s.mu.Unlock()
+		s.Stop()
+		return s.setErrorResult("egress_pool_stopped_during_start")
+	}
+	s.started = true
+	s.mu.Unlock()
+
+	s.startProbeLoop()
 	s.mgr.triggerInitialMaintenance()
 
 	s.logger(fmt.Sprintf("egress-pool ready: %d nodes on %s", len(built.NodeNames), proxyURL))
@@ -932,12 +960,17 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.poolFingerprint = PoolFingerprint(m.aiHomeDir)
 	m.poolMu.Unlock()
 
-	if !m.lazyStart && m.supervisor != nil && m.supervisor.enabled && HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
+	// 有账号绑定了出口池（如 sticky 车道）时，服务启动后异步拉起内核：
+	// 不阻塞服务主启动，同时保证 WebUI 与长驻 CLI 会话立即可用。
+	// 没有任何账号绑定出口池时仍保持懒启动（空闲零内核进程）。
+	if m.supervisor != nil && m.supervisor.enabled && HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
 		m.daemonWG.Add(1)
 		go func() {
 			defer m.daemonWG.Done()
 			res := m.supervisor.Start(daemonCtx)
-			if !res.OK && m.logger != nil {
+			if res.OK {
+				m.touchPoolActivity()
+			} else if m.logger != nil {
 				m.logger("egress pool skipped: " + res.Error)
 			}
 		}()
@@ -961,8 +994,12 @@ func (m *Manager) Start(ctx context.Context) error {
 					}
 					if m.idleTimeout > 0 {
 						last := m.lastPoolActivityMS.Load()
+						// 有账号显式绑定了出口池（含 sticky 车道）时不能因空闲停掉内核：
+						// 终端 CLI（如 aih codex / aih ss）直连车道端口且不会刷新 lastPoolActivityMS，
+						// 停核会直接中断活跃会话并导致 WebUI 报 egress_pool_lane_not_ready。
 						if last > 0 && time.Duration(m.nowMS()-last)*time.Millisecond >= m.idleTimeout &&
-							!hasLiveSessionLease(m.aiHomeDir, m.pidAlive) {
+							!hasLiveSessionLease(m.aiHomeDir, m.pidAlive) &&
+							!HasAnyEgressPoolBinding(daemonCtx, m.aiHomeDir) {
 							if m.logger != nil {
 								m.logger("egress pool idle timeout reached; stopping core")
 							}

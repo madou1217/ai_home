@@ -408,7 +408,18 @@ func (m *Manager) resolvePoolTarget(ctx context.Context, binding *agyegress.Bind
 		}
 		if coreUsable {
 			if !opts.NoAutoStart {
-				_ = m.StartPool(ctx)
+				if res := m.StartPool(ctx); res.OK {
+					if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
+						return EgressResolveResult{
+							OK:          true,
+							Bound:       true,
+							Source:      agyegress.ModePool,
+							ProxyServer: proxyURL,
+						}
+					}
+					// 内核已存活但该账号车道尚未写入 state.json（如刚绑定或刚重载）：同步重算一次。
+					_ = m.ReconcileLanes(ctx)
+				}
 			}
 			if proxyURL := m.CurrentAccountProxyURL(ctx, opts.AccountRef, opts.Session); proxyURL != "" {
 				return EgressResolveResult{

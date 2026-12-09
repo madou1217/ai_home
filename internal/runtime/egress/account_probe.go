@@ -77,22 +77,31 @@ func (m *Manager) probePoolAccountUpstream(
 		return AccountUpstreamProbeResult{OK: false, Status: "skipped", Reason: reason, Exit: "pool"}
 	}
 	snap, err := m.loadRuntimeSnapshot(ctx)
+	if (err != nil || snap == nil || !snap.ready) && m.supervisor != nil && m.supervisor.CanAttemptStart() {
+		if res := m.StartPool(ctx); res.OK {
+			snap, err = m.loadRuntimeSnapshot(ctx)
+		}
+	}
 	if err != nil || snap == nil || !snap.ready {
 		return fallback("egress_pool_not_ready")
 	}
-	node := ""
-	blocked := ""
-	for _, lane := range snap.lanes {
-		for _, ref := range lane.Accounts {
-			if ref != accountRef {
-				continue
+	lookupLane := func(s *runtimeSnapshot) (string, string) {
+		for _, lane := range s.lanes {
+			for _, ref := range lane.Accounts {
+				if ref != accountRef {
+					continue
+				}
+				return strings.TrimSpace(lane.ActiveNode), strings.TrimSpace(lane.Blocked)
 			}
-			node = strings.TrimSpace(lane.ActiveNode)
-			blocked = strings.TrimSpace(lane.Blocked)
-			break
 		}
-		if node != "" {
-			break
+		return "", ""
+	}
+	node, blocked := lookupLane(snap)
+	if node == "" && blocked == "" {
+		_ = m.ReconcileLanes(ctx)
+		if refreshed, refreshErr := m.loadRuntimeSnapshot(ctx); refreshErr == nil && refreshed != nil && refreshed.ready {
+			snap = refreshed
+			node, blocked = lookupLane(snap)
 		}
 	}
 	if node == "" {

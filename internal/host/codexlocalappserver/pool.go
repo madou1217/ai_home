@@ -29,6 +29,7 @@ const (
 )
 
 // poolFingerprintEnv 只纳入决定后端等价性的环境变量；终端级关联值必须排除。
+// 代理变量必须纳入指纹：账号切换出口池车道/直连/自定义代理后，绝不能复用旧代理的后端进程。
 var poolFingerprintEnv = []string{
 	"HOME",
 	"CODEX_HOME",
@@ -37,6 +38,14 @@ var poolFingerprintEnv = []string{
 	"AIH_HOST_HOME",
 	"AIH_CODEX_FLAGS",
 	"AIH_RUNTIME_MARKER",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"ALL_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"all_proxy",
+	"no_proxy",
 }
 
 type poolState struct {

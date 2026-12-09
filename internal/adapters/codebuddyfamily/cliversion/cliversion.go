@@ -111,7 +111,9 @@ func detectBinaryVersion() string {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		output, err := exec.CommandContext(ctx, path, "--version").Output()
+		cmd := exec.CommandContext(ctx, path, "--version")
+		cmd.Env = append(os.Environ(), "DISABLE_AUTOUPDATER=1")
+		output, err := cmd.Output()
 		cancel()
 		if err != nil {
 			continue

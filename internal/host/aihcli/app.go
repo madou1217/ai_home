@@ -758,6 +758,11 @@ func (app *App) Run(
 		}
 	}
 	if runErr != nil {
+		if hasCLITarget {
+			if diag := providercli.DiagnoseKilledLaunch(ctx, planCLITarget.ProviderID, planCLITarget.Binary, app.hostHomeDir, runErr); diag != "" {
+				_, _ = fmt.Fprintln(app.stderr, diag)
+			}
+		}
 		return fmt.Errorf("执行 Provider CLI 失败: %w", runErr)
 	}
 	return nil

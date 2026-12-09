@@ -140,17 +140,40 @@ func CodexBackupPath(path string) bool {
 	return strings.HasSuffix(name, ".aih-original") || strings.Contains(name, ".aih-original.")
 }
 
+// LockProvider normalizes providers that share a single host CLI binary onto
+// one mutual-exclusion lock so concurrent install/update jobs never overwrite
+// each other (e.g. codebuddy & codebuddycn both target ~/.local/bin/codebuddy).
+func LockProvider(provider, kind string) string {
+	normProvider := strings.ToLower(strings.TrimSpace(provider))
+	normKind := strings.ToLower(strings.TrimSpace(kind))
+	if normKind == "cli" {
+		switch normProvider {
+		case "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
+			return "codebuddy-family"
+		}
+	}
+	return normProvider
+}
+
+// LockKey returns the in-process mutual-exclusion key for a provider/kind pair.
+func LockKey(provider, kind string) string {
+	return strings.ToLower(strings.TrimSpace(kind)) + ":" + LockProvider(provider, kind)
+}
+
 // Acquire serializes selection changes and lifecycle mutations across the UI
-// server and CLI. A running operation owns only this app on this host.
+// server and CLI. Providers sharing one host CLI binary contend on one lock.
 func Acquire(home, provider, kind string) (func(), error) {
-	path, err := recordPath(home, provider, kind)
+	if _, err := recordPath(home, provider, kind); err != nil {
+		return nil, err
+	}
+	lockRecord, err := recordPath(home, LockProvider(provider, kind), kind)
 	if err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(lockRecord), 0700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(lockRecord+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}

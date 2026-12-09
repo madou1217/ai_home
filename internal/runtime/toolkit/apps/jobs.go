@@ -15,6 +15,7 @@ import (
 
 	"github.com/madou1217/ai_home/internal/runtime/providercliupgrade"
 	"github.com/madou1217/ai_home/internal/runtime/toolkit/environment"
+	"github.com/madou1217/ai_home/internal/runtime/toolkit/installsource"
 	"github.com/madou1217/ai_home/internal/runtime/updateproxy"
 )
 
@@ -43,6 +44,7 @@ type JobManager struct {
 	mu             sync.Mutex
 	jobs           map[string]*appJobEntry
 	activeByTarget map[string]string
+	activeByLock   map[string]string
 	watchers       map[string]map[chan JobEvent]struct{}
 	allWatchers    map[chan JobEvent]struct{}
 	onJobChanged   func(JobView)
@@ -78,6 +80,7 @@ func NewJobManager(manager *Manager, baseOpts Options) *JobManager {
 		verifyRetryDelay: delay,
 		jobs:             make(map[string]*appJobEntry),
 		activeByTarget:   make(map[string]string),
+		activeByLock:     make(map[string]string),
 		watchers:         make(map[string]map[chan JobEvent]struct{}),
 		allWatchers:      make(map[chan JobEvent]struct{}),
 	}
@@ -387,6 +390,22 @@ func (m *JobManager) Start(ctx context.Context, input InstallInput) JobStartResu
 		}
 		delete(m.activeByTarget, target.Key)
 	}
+	lockKey := installsource.LockKey(target.Provider, target.Kind)
+	if activeID := m.activeByLock[lockKey]; activeID != "" {
+		if entry := m.jobs[activeID]; entry != nil && !isJobTerminalStatus(entry.job.Status) {
+			otherProvider := entry.job.Provider
+			m.mu.Unlock()
+			if proxyRelease != nil {
+				proxyRelease()
+			}
+			return JobStartResult{
+				OK:      false,
+				Error:   "shared_binary_busy",
+				Message: fmt.Sprintf("同家族 CLI（%s）正在执行安装或更新，请等待当前任务结束后再操作。", otherProvider),
+			}
+		}
+		delete(m.activeByLock, lockKey)
+	}
 
 	nowMs := m.nowTime().UnixMilli()
 	id := "app-install-" + newAppUUID()
@@ -415,6 +434,7 @@ func (m *JobManager) Start(ctx context.Context, input InstallInput) JobStartResu
 	}
 	m.jobs[id] = &appJobEntry{job: job, release: proxyRelease}
 	m.activeByTarget[target.Key] = id
+	m.activeByLock[lockKey] = id
 	snap := cloneAppJobView(job)
 	m.mu.Unlock()
 
@@ -480,6 +500,10 @@ func (m *JobManager) Cancel(jobID string) JobCancelResult {
 	release := entry.release
 	entry.release = nil
 	delete(m.activeByTarget, entry.job.Kind+":"+entry.job.Provider)
+	lockKey := installsource.LockKey(entry.job.Provider, entry.job.Kind)
+	if m.activeByLock[lockKey] == id {
+		delete(m.activeByLock, lockKey)
+	}
 	snap := cloneAppJobView(entry.job)
 	m.mu.Unlock()
 
@@ -696,12 +720,26 @@ func (m *JobManager) runLifecyclePlans(
 	var errs []string
 	for _, plan := range plans {
 		m.updateProgress(jobID, 15, nonEmpty(plan.Label, "正在执行"+lifecycleActionLabel(target.Action)+"计划"))
-		attempt, resultView, ok := m.executeSinglePlan(ctx, target, plan, opts)
-		pct := 70
-		if ok {
-			pct = 85
-		}
-		m.appendAttempt(jobID, attempt, pct, nonEmpty(attempt.Label, plan.Label))
+		attempt, resultView, ok := m.executePlanWithBackoff(
+			ctx,
+			target,
+			plan,
+			opts,
+			func(att AttemptView, attOK bool) {
+				pct := 70
+				if attOK {
+					pct = 85
+				}
+				m.appendAttempt(jobID, att, pct, nonEmpty(att.Label, plan.Label))
+			},
+			func(nextAttempt, totalAttempts int, delay time.Duration, errMsg string) {
+				note := fmt.Sprintf("执行或校验失败，%s 后进行第 %d/%d 次退避重试", delay, nextAttempt, totalAttempts)
+				if delay <= 0 {
+					note = fmt.Sprintf("执行或校验失败，正在进行第 %d/%d 次重试", nextAttempt, totalAttempts)
+				}
+				m.updateProgress(jobID, 35, note)
+			},
+		)
 		if ok {
 			if target.Action == "uninstall" {
 				if err := clearInstalledSource(target.Provider, target.Kind, opts.InstallMethod, opts); err != nil {
@@ -809,6 +847,10 @@ func (m *JobManager) noteJobProxy(jobID string, name string, identity string) {
 }
 
 func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarget, plan LifecyclePlan, opts Options) (AttemptView, *JobResultView, bool) {
+	return m.executeSinglePlanAttempt(ctx, target, plan, opts, false)
+}
+
+func (m *JobManager) executeSinglePlanAttempt(ctx context.Context, target *InstallTarget, plan LifecyclePlan, opts Options, isRetry bool) (AttemptView, *JobResultView, bool) {
 	var releaseManager func()
 	var prepareErr error
 	opts, releaseManager, prepareErr = prepareSourceManager(ctx, plan, opts)
@@ -834,7 +876,7 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 	execEnv := mergePlanEnv(opts.Env, plan.Env)
 	execEnv = withUsableJQPath(ctx, execEnv, opts)
 	beforeSources := ScanAppInstallations(ctx, target.Provider, target.Kind, opts)
-	if opts.InstallSourcePath != "" {
+	if !isRetry && opts.InstallSourcePath != "" {
 		found := false
 		for _, item := range beforeSources {
 			if item.Method == opts.InstallMethod && sameInstallationPath(item.Path, opts.InstallSourcePath) {
@@ -852,7 +894,8 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 	if err := preserveSharedCodexBin(ctx, target, &plan, opts); err != nil {
 		return AttemptView{ID: plan.ID, Label: plan.Label, Error: err.Error()}, nil, false
 	}
-	res := runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
+	prepareSharedCLIBinaryInstall(ctx, target, plan, opts)
+	res := runSourceManager(ctx, plan, opts, planExecOptionsForTarget(timeout, target, opts, execEnv, nil))
 	// 镜像同步滞后时 npm 会报 notarget/ETARGET（包或版本还没同步）；同一计划
 	// 换官方源再跑一次，避免「镜像少一个版本就让整个 CLI 装不上」。
 	if !res.OK && npmResolutionFailure(res) {
@@ -860,7 +903,7 @@ func (m *JobManager) executeSinglePlan(ctx context.Context, target *InstallTarge
 			plan = fallback
 			execEnv = mergePlanEnv(opts.Env, plan.Env)
 			execEnv = withUsableJQPath(ctx, execEnv, opts)
-			res = runSourceManager(ctx, plan, opts, planExecOptions(timeout, opts.Env, plan.Env))
+			res = runSourceManager(ctx, plan, opts, planExecOptionsForTarget(timeout, target, opts, execEnv, nil))
 		}
 	}
 	attempt := AttemptView{
@@ -1022,6 +1065,10 @@ func (m *JobManager) finalizeJob(jobID string, target *InstallTarget, succeeded 
 	}
 	if entry.job.Status == "cancelled" {
 		delete(m.activeByTarget, target.Key)
+		lockKey := installsource.LockKey(target.Provider, target.Kind)
+		if m.activeByLock[lockKey] == jobID {
+			delete(m.activeByLock, lockKey)
+		}
 		m.mu.Unlock()
 		return
 	}
@@ -1043,6 +1090,10 @@ func (m *JobManager) finalizeJob(jobID string, target *InstallTarget, succeeded 
 	entry.job.UpdatedAt = nowMs
 	entry.job.FinishedAt = &nowMs
 	delete(m.activeByTarget, target.Key)
+	lockKey := installsource.LockKey(target.Provider, target.Kind)
+	if m.activeByLock[lockKey] == jobID {
+		delete(m.activeByLock, lockKey)
+	}
 	snap := cloneAppJobView(entry.job)
 	m.mu.Unlock()
 

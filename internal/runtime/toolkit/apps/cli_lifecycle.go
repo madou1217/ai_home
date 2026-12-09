@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/madou1217/ai_home/internal/adapters/hostexec"
 )
@@ -58,6 +59,19 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		before = probeCLILifecycleVersion(ctx, installed, opts)
 	}
 	plans := ResolveLifecyclePlans(provider, "cli", action, opts, installed, nil)
+	if len(plans) == 0 && action == "install" && opts.InstallMethod == "manual" {
+		// Explicit `aih <provider> install` should install via the preferred
+		// managed source (e.g. official/npm) rather than failing when only an
+		// unmanaged manual/bundled binary (like WorkBuddy.app) was detected.
+		catalogPlans := lifecycleInstallCatalog(provider, "cli", opts)
+		method, _ := selectDefaultSource(provider, "cli", catalogPlans, nil, opts)
+		if method != "" && method != "manual" {
+			opts.InstallMethod = method
+			opts.InstallSourcePath = ""
+			installed = ""
+			plans = ResolveLifecyclePlans(provider, "cli", action, opts, "", nil)
+		}
+	}
 	if len(plans) == 0 {
 		return CLIUpdateResult{}, fmt.Errorf("%s 不支持 CLI %s", provider, label)
 	}
@@ -99,7 +113,18 @@ func runCLILifecycle(ctx context.Context, provider, action string, opts Options,
 		if progress != nil {
 			progress(plan.Label)
 		}
-		attempt, result, ok := manager.executeSinglePlan(ctx, target, plan, opts)
+		attempt, result, ok := manager.executePlanWithBackoff(
+			ctx,
+			target,
+			plan,
+			opts,
+			nil,
+			func(nextAttempt, totalAttempts int, delay time.Duration, errMsg string) {
+				if progress != nil {
+					progress(fmt.Sprintf("%s 失败（%s），%s 后进行第 %d/%d 次重试", nonEmpty(plan.Label, label), truncateJobString(errMsg, 120), delay, nextAttempt, totalAttempts))
+				}
+			},
+		)
 		if err := ctx.Err(); err != nil {
 			return CLIUpdateResult{}, err
 		}

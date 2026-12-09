@@ -117,6 +117,20 @@ func selectDefaultSource(provider, kind string, plans []LifecyclePlan, items []A
 		}
 	}
 	if len(items) > 0 {
+		// Prefer an existing installation whose method is actually managed by
+		// one of this app's lifecycle plans (e.g. official/npm) over an
+		// unmanaged manual entry (such as a bundled WorkBuddy.app CLI).
+		planMethods := make(map[string]bool, len(plans))
+		for _, plan := range plans {
+			if method := installMethodForPlan(plan); method != "" {
+				planMethods[method] = true
+			}
+		}
+		for _, item := range items {
+			if planMethods[item.Method] {
+				return item.Method, item.Path
+			}
+		}
 		return items[0].Method, items[0].Path
 	}
 	for _, plan := range plans {

@@ -115,6 +115,7 @@ func (strategy *GatewayStrategy) Build(
 		gatewayAPIKeyEnv:         endpoint.RevealClientKey(),
 		gatewayAPIKeyDisabledEnv: "1",
 		gatewayCustomHeadersEnv:  gatewayHeaders(target),
+		disableAutoUpdaterEnv:    "1",
 	}
 	if model := strings.TrimSpace(defaultModel); model != "" {
 		values[gatewayModelEnv] = customLocalModelID(model)

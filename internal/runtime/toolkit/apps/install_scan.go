@@ -212,6 +212,14 @@ func (s *appInstallScan) scanCLI(def providers.Definition) string {
 		}
 	case "claude":
 		vendorRoots = append(vendorRoots, filepath.Join(s.home, ".local", "share", "claude", "versions"))
+	case "codebuddy", "codebuddycn":
+		vendorRoots = append(vendorRoots, filepath.Join(s.home, ".local", "share", "codebuddy", "versions"))
+		if s.platform == platformWindows {
+			vendorRoots = append(vendorRoots,
+				filepath.Join(s.localAppData(), "codebuddy"),
+				filepath.Join(s.localAppData(), "Programs", "CodeBuddy"),
+			)
+		}
 	}
 	for _, dir := range uniqueStrings(dirs) {
 		if !filepath.IsAbs(dir) {

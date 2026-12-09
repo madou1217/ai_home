@@ -261,8 +261,10 @@ func (m *JobManager) verifySourceMutation(ctx context.Context, target *InstallTa
 			return "", nil
 		}
 		if target.Action != "uninstall" && selected != "" && !ambiguous {
-			if target.Kind == "cli" && target.Provider == "codex" && probeCLILifecycleVersion(ctx, selected, opts) == "" {
-				return "", fmt.Errorf("所选来源的 Codex 无法运行：%s", selected)
+			if target.Kind == "cli" {
+				if err := verifyInstalledCLIBinary(ctx, target, selected, opts); err != nil {
+					return "", err
+				}
 			}
 			return selected, nil
 		}

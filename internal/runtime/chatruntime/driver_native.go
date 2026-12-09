@@ -2181,7 +2181,12 @@ func (r *execNativeTurnRunner) Start(ctx context.Context, req NativeRunRequest) 
 		args = updated
 	}
 
-	return startNativeStreamProcess(ctx, req, binPath, args, workDir, os.Environ(), nil, launchCleanup)
+	baseEnv := os.Environ()
+	switch sessionchat.NormalizeProvider(req.Provider) {
+	case "codebuddy", "codebuddycn", "workbuddy", "workbuddycn":
+		baseEnv = append(baseEnv, "DISABLE_AUTOUPDATER=1")
+	}
+	return startNativeStreamProcess(ctx, req, binPath, args, workDir, baseEnv, nil, launchCleanup)
 }
 
 func stringSliceContains(slice []string, target string) bool {

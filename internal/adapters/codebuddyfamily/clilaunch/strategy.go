@@ -11,7 +11,14 @@ import (
 	accountcore "github.com/madou1217/ai_home/core/accounts"
 )
 
-const binaryName = "codebuddy"
+const (
+	binaryName = "codebuddy"
+	// disableAutoUpdaterEnv disables CodeBuddy CLI's built-in background
+	// self-updater so concurrent fake-HOME sessions never race on the shared
+	// host binary under ~/.local/share/codebuddy/versions; upgrades stay under
+	// aih toolkit's serialized control.
+	disableAutoUpdaterEnv = "DISABLE_AUTOUPDATER"
+)
 
 var (
 	// ErrInvalidBinding 表示凭据未绑定到有效家族账号。
@@ -122,7 +129,8 @@ func (strategy *Strategy) buildAPIKey(
 	credential *accountcore.StaticAPIKeyAuth,
 ) (providerlaunch.StrategyResult, error) {
 	set := map[string]string{
-		"CODEBUDDY_API_KEY": credential.APIKey(),
+		"CODEBUDDY_API_KEY":   credential.APIKey(),
+		disableAutoUpdaterEnv: "1",
 	}
 	if baseURL := strings.TrimSpace(credential.BaseURL()); baseURL != "" {
 		set["CODEBUDDY_BASE_URL"] = baseURL
@@ -181,12 +189,12 @@ func (strategy *Strategy) baseResult() (providerlaunch.StrategyResult, error) {
 	if err != nil {
 		return providerlaunch.StrategyResult{}, fmt.Errorf("%w: 投影指令无效", ErrBuildLaunchContext)
 	}
-	set := map[string]string(nil)
+	set := map[string]string{
+		disableAutoUpdaterEnv: "1",
+	}
 	if strategy.siteInternal {
-		set = map[string]string{
-			"CODEBUDDY_INTERNET_ENVIRONMENT":         "internal",
-			"CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT": "internal",
-		}
+		set["CODEBUDDY_INTERNET_ENVIRONMENT"] = "internal"
+		set["CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT"] = "internal"
 	}
 	environment, err := providerlaunch.NewEnvironmentPatch(set, neverInheritWithout(set, familyNeverInheritKeys))
 	if err != nil {

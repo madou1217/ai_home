@@ -226,7 +226,7 @@ func probeCLIVersionWithin(ctx context.Context, binaryPath string, opts Options,
 			// are allowed here and the executable path is a quoted literal.
 			cmd, args = windowsPowerShell, []string{"-NoProfile", "-NonInteractive", "-Command", "& " + powershellQuote(binaryPath) + " " + flag + "; exit $LASTEXITCODE"}
 		}
-		res := opts.exec().Run(ctx, cmd, args, environment.ExecOptions{Timeout: timeout, Env: opts.Env})
+		res := opts.exec().Run(ctx, cmd, args, environment.ExecOptions{Timeout: timeout, Env: envWithDisableAutoUpdater(opts.Env)})
 		if res.OK {
 			if v, ok := NormalizeVersionString(res.Stdout + "\n" + res.Stderr); ok {
 				return v

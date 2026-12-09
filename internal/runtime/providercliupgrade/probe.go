@@ -112,9 +112,11 @@ func probeVersionOnce(ctx context.Context, cliPath string, opts ProbeOptions) st
 	defer cancel()
 
 	cmd := buildVersionProbeCommand(probeCtx, cliPath, goos, opts)
-	if len(opts.Env) > 0 {
-		cmd.Env = opts.Env
+	baseEnv := opts.Env
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
 	}
+	cmd.Env = append(append([]string(nil), baseEnv...), "DISABLE_AUTOUPDATER=1")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

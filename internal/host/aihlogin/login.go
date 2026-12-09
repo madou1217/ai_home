@@ -116,6 +116,9 @@ func Run(ctx context.Context, options Options) (accountcore.Account, error) {
 		withoutEnvironmentKeys(os.Environ(), codebuddyfamilycli.NeverInheritKeys()),
 		result.SetEnv,
 	)
+	env = mergedEnvironment(env, map[string]string{
+		"DISABLE_AUTOUPDATER": "1",
+	})
 	if codebuddyfamilystorage.SiteInternal(providerID) {
 		env = mergedEnvironment(env, map[string]string{
 			"CODEBUDDY_INTERNET_ENVIRONMENT":         "internal",

@@ -20,7 +20,7 @@ func runtimeHomeTarget(segments ...string) []string {
 	return append(providerroot.RuntimeHome(ProviderID), segments...)
 }
 
-// sharedNames 是与会话/知识相关的共享条目（对齐 Node 的 sharedEntries，bin 除外）。
+// sharedNames 是与会话/知识相关的共享条目（与 Node 的 sharedEntries 同序）。
 // bin 不在此列：CLI 每次 run_command 都会 MkdirAll 它；宿主目标被外部删除后
 // 共享链接会悬空，CLI 自己的 MkdirAll 会拿到 EEXIST 并永久阻塞 shell 注入。
 // Go 侧用 LocalDirectories 为每个账号保留真实目录；Node 投影已不参与 agy 启动。

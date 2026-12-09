@@ -5,7 +5,6 @@ import (
 
 	"github.com/madou1217/ai_home/internal/adapters/sshhostbrowse"
 	"github.com/madou1217/ai_home/internal/adapters/sshremote"
-	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshhostbrowseapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuisshprobeapi"
@@ -73,11 +72,6 @@ func buildWebUISSHCoreRoutes(dependencies webuiRouteDependencies) (*webuisshapi.
 		{Pattern: "GET " + webuisshreverseapi.Path, Handler: sshReverseTunnels},
 		{Pattern: "GET " + webuisshreverseapi.WatchPath, Handler: sshReverseTunnels},
 		{Pattern: "POST " + webuisshreverseapi.ReconcilePath, Handler: sshReverseTunnels},
-		// 旧 Node 公开路径兼容：SSH 页仍在用 /v0/webui/ssh-connections/tunnels、.../watch 与 .../test。
-		// 与 canonical ssh/reverse-tunnels、ssh/probe 是同一份能力，只做前缀重写。
-		{Pattern: "POST /v0/webui/ssh-connections/test", Handler: webuipublicalias.Rewrite("/v0/webui/ssh-connections/test", webuisshprobeapi.Path, sshProbe), SkipPublicAlias: true},
-		{Pattern: "GET /v0/webui/ssh-connections/tunnels", Handler: webuipublicalias.Rewrite("/v0/webui/ssh-connections/tunnels", webuisshreverseapi.Path, sshReverseTunnels), SkipPublicAlias: true},
-		{Pattern: "GET /v0/webui/ssh-connections/tunnels/watch", Handler: webuipublicalias.Rewrite("/v0/webui/ssh-connections/tunnels/watch", webuisshreverseapi.WatchPath, sshReverseTunnels), SkipPublicAlias: true},
 		{Pattern: "POST " + webuisshreverseapi.Path + "/{connectionId}/reconnect", Handler: sshReverseTunnels},
 	}, nil
 }

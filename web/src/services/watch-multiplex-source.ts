@@ -16,7 +16,7 @@ const ALLOWED_WATCH_PATHS = new Set<string>([
   '/v0/webui/projects/watch',
   '/v0/webui/management/watch',
   '/v0/webui/egress-upstreams/watch',
-  '/v0/webui/ssh-connections/tunnels/watch',
+  '/v0/webui/ssh/reverse-tunnels/watch',
   '/v0/webui/openai-models/watch',
   '/v0/webui/management/usage/dashboard/query/watch',
   '/v0/webui/management/usage/scan/watch',

@@ -1526,7 +1526,7 @@ export function watchWebUiTasks(): EventSource {
 }
 
 export function watchSshReverseTunnels(): EventSource {
-  return openSharedWebUiEventSource('/v0/webui/ssh-connections/tunnels/watch');
+  return openSharedWebUiEventSource('/v0/webui/ssh/reverse-tunnels/watch');
 }
 
 export function watchCodexResetOperation(accountRef: string, operationId: string): EventSource {
@@ -3297,7 +3297,7 @@ export const sshHostsAPI = {
     await api.delete(`/webui/ssh-connections/${encodeURIComponent(id)}`);
   },
   testConnection: async (payload: any): Promise<SshHostTestResult> => {
-    const response = await api.post<{ ok: boolean; result: SshHostTestResult }>('/webui/ssh-connections/test', payload);
+    const response = await api.post<{ ok: boolean; result: SshHostTestResult }>('/webui/ssh/probe', payload);
     return response.data.result;
   },
   listWorkspaces: async (options: { serverProfileId?: string } = {}): Promise<any[]> => {
@@ -3324,7 +3324,7 @@ export const sshHostsAPI = {
   },
   /** 在远程工作区目录里开（或复用）一个持久 Web Terminal；凭据只在 Server 侧使用。 */
   listTunnels: async (): Promise<import('@/features/ssh-hosts/ssh-hosts-model').SshReverseTunnelStatus[]> => {
-    const response = await api.get('/webui/ssh-connections/tunnels');
+    const response = await api.get('/webui/ssh/reverse-tunnels');
     return Array.isArray(response.data?.tunnels) ? response.data.tunnels : [];
   },
   openWorkspaceTerminal: async (id: string, payload: { cols?: number; rows?: number; fresh?: boolean; agent?: 'claude' | 'codex'; transport?: 'native' } = {}): Promise<{

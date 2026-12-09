@@ -6,12 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/madou1217/ai_home/internal/transport/http/webuipublicalias"
-	"github.com/madou1217/ai_home/internal/transport/http/webuisshreverseapi"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiwatchws"
 )
-
-const legacySSHReverseTunnelsWatchPath = "/v0/webui/ssh-connections/tunnels/watch"
 
 // buildWebUIWatchWSRoutes snapshots the already-constructed WebUI routes into a
 // private in-process ServeMux (with the same /v0/webui public aliases) and
@@ -32,7 +28,6 @@ func buildWebUIWatchWSRoutes(
 		privateMux.Handle(route.Pattern, route.Handler)
 	}
 	mountPublicManagementAliases(privateMux, snapshot)
-	registerLegacySSHWatchAlias(privateMux, snapshot)
 
 	var shutdownDone <-chan struct{}
 	if dependencies.SessionEventBus != nil {
@@ -52,31 +47,6 @@ func buildWebUIWatchWSRoutes(
 		{Pattern: "GET " + webuiwatchws.Path, Handler: watchWS, SkipPublicAlias: true},
 		{Pattern: "GET " + webuiwatchws.PublicPath, Handler: watchWS, SkipPublicAlias: true},
 	}, nil
-}
-
-// registerLegacySSHWatchAlias maps the existing legacy frontend watch path
-// /v0/webui/ssh-connections/tunnels/watch onto the canonical SSH reverse-tunnel
-// watch handler strictly inside privateMux (preserving the frontend wire path
-// and existing domain handler without adding broad public HTTP routes).
-func registerLegacySSHWatchAlias(mux *http.ServeMux, routes []webuiRoute) {
-	canonicalPattern := "GET " + webuisshreverseapi.WatchPath
-	legacyPattern := "GET " + legacySSHReverseTunnelsWatchPath
-	var canonicalHandler http.Handler
-	for _, route := range routes {
-		if route.Pattern == legacyPattern && route.Handler != nil {
-			return
-		}
-		if route.Pattern == canonicalPattern && route.Handler != nil {
-			canonicalHandler = route.Handler
-		}
-	}
-	if canonicalHandler == nil {
-		return
-	}
-	mux.Handle(
-		legacyPattern,
-		webuipublicalias.Rewrite(legacySSHReverseTunnelsWatchPath, webuisshreverseapi.WatchPath, canonicalHandler),
-	)
 }
 
 // findWebUIWatchWSCloser returns the unique multiplexed watch WebSocket handler

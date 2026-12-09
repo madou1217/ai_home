@@ -197,7 +197,7 @@ func shouldWrapInTmux(runtime commandRuntime, category string, commandArgs []str
 	}
 	for _, argument := range commandArgs {
 		switch strings.ToLower(strings.TrimSpace(argument)) {
-		case "--help", "-h", "help", "--version", "-v", "--json", "models", "sessions", "ss", "login", "logout", "account", "config", "update", "install", "--desktop", "--print", "-p", "exec", "app-server", "mcp", "mcp-server", "serve", "apply", "completion", "proto", "list", "adapters", "--plan", "--dry-run":
+		case "--help", "-h", "help", "--version", "-v", "--json", "models", "sessions", "ss", "login", "logout", "account", "config", "update", "install", "--desktop", "--restart-client", "--force-quit-client", "--print", "-p", "exec", "app-server", "mcp", "mcp-server", "serve", "apply", "completion", "proto", "list", "adapters", "--plan", "--dry-run":
 			return false
 		}
 	}

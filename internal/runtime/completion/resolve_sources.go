@@ -171,11 +171,16 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 			target.add(action.Name, action.Summary, groupAction, "")
 		}
 		addAccounts(target, context, head, false)
-		// 桌面端 Provider 没有可透传参数的原生 CLI：不给逃生门与启动旗标，避免误导。
+		// 桌面端 Provider 没有可透传参数的原生 CLI：不给逃生门与 CLI 会话旗标，
+		// 但支持桌面端重启的 Provider 在输入 `-` 时提供 --restart-client / --force-quit-client。
 		if providerHasCLI(head) {
 			target.add(escapeHatchValue, escapeHatchSummary, groupOther, "")
 			if strings.HasPrefix(current, "-") {
 				addSessionFlags(target, head)
+			}
+		} else if providerSupportsDesktop(head) && strings.HasPrefix(current, "-") {
+			for _, flag := range desktopRestartFlags {
+				target.add(flag.Name, flag.Summary, groupFlag, "")
 			}
 		}
 		addHistoryCandidates(target, context, current, head)
@@ -289,6 +294,12 @@ func resolveProviderCompletion(target *collector, context *resolverContext, prio
 		return target.items
 	}
 	if len(prior) == 2 && (isAllDigits(action) || accountTokenPattern.MatchString(action)) {
+		if !providerHasCLI(head) && providerSupportsDesktop(head) {
+			for _, flag := range desktopRestartFlags {
+				target.add(flag.Name, flag.Summary, groupFlag, "")
+			}
+			return target.items
+		}
 		if isAllDigits(action) {
 			supported := map[string]bool{"resume": true, "fork": true, "usage": true, "home": true}
 			for _, next := range listProviderActions(head) {

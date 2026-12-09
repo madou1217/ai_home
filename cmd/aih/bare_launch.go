@@ -74,12 +74,12 @@ func bareLaunchNeedsSelection(rest []string) bool {
 		"sessions", "ss", "login", "detect", "home", "version", "install", "update",
 		"auto-switch", "set-default", "unset-default", "history-scope", "delete", "deleteall",
 		"terminal-icon", "terminal-icons", "models", "help", "--help", "-h",
-		"--version", "-v", "--desktop", "--fresh", "--new":
+		"--version", "-v", "--desktop", "--restart-client", "--force-quit-client", "--fresh", "--new":
 		return false
 	}
 	for _, argument := range rest {
 		switch strings.ToLower(strings.TrimSpace(argument)) {
-		case "--desktop", "--help", "-h", "--version", "-v", "--":
+		case "--desktop", "--restart-client", "--force-quit-client", "--help", "-h", "--version", "-v", "--":
 			return false
 		}
 	}

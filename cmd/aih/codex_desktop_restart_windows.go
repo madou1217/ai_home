@@ -6,15 +6,29 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
-func findRunningCodexDesktop(ctx context.Context) []runningDesktopApp {
+func findRunningHostDesktop(ctx context.Context, spec hostDesktopTargetSpec) []runningDesktopApp {
+	if len(spec.WindowsProcs) == 0 {
+		return nil
+	}
+	wanted := make(map[string]bool, len(spec.WindowsProcs))
+	for _, name := range spec.WindowsProcs {
+		trimmed := strings.ToLower(strings.TrimSpace(name))
+		if trimmed != "" {
+			wanted[trimmed] = true
+			if !strings.HasSuffix(trimmed, ".exe") {
+				wanted[trimmed+".exe"] = true
+			}
+		}
+	}
 	scanCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	script := `Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('ChatGPT.exe','Codex.exe') -and $_.ExecutablePath } | ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)" }`
+	script := `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)" }`
 	out, err := exec.CommandContext(scanCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
 	if err != nil {
 		return nil
@@ -25,17 +39,22 @@ func findRunningCodexDesktop(ctx context.Context) []runningDesktopApp {
 		if trimmed == "" {
 			continue
 		}
-		pidStr, execPath, ok := strings.Cut(trimmed, "|")
-		if !ok {
+		parts := strings.SplitN(trimmed, "|", 3)
+		if len(parts) != 3 {
 			continue
 		}
-		pid, convErr := strconv.Atoi(strings.TrimSpace(pidStr))
+		pid, convErr := strconv.Atoi(strings.TrimSpace(parts[0]))
 		if convErr != nil || pid <= 0 {
+			continue
+		}
+		procName := strings.ToLower(strings.TrimSpace(parts[1]))
+		execPath := strings.TrimSpace(parts[2])
+		if !wanted[procName] && !wanted[strings.ToLower(filepath.Base(execPath))] {
 			continue
 		}
 		found = append(found, runningDesktopApp{
 			PID:            pid,
-			ExecutablePath: strings.TrimSpace(execPath),
+			ExecutablePath: execPath,
 		})
 	}
 	return found

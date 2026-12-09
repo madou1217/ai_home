@@ -38,13 +38,22 @@ var mcpSessionFlags = []namedSummary{
 	{Name: "--no-mcp", Summary: "本次会话不启用任何 MCP"},
 }
 
+// desktopRestartFlags 是所有支持桌面客户端的 Provider 在启动位/账号位可用的重启旗标。
+var desktopRestartFlags = []namedSummary{
+	{Name: "--restart-client", Summary: "重启桌面客户端"},
+	{Name: "--force-quit-client", Summary: "强杀并重启桌面客户端"},
+}
+
 // providerSessionFlags 是某个 Provider 启动位的旗标面：通用会话旗标 +
 // 该 Provider 实际支持的扩展旗标。支持判定来自 mcpselection，避免两处各写一份。
 func providerSessionFlags(provider string) []namedSummary {
 	flags := append([]namedSummary(nil), sessionFlags...)
 	// 只有同时有 CLI 的 Provider 才需要 --desktop 显式切换；纯桌面端默认就是桌面。
-	if providerSupportsDesktop(provider) && providerHasCLI(provider) {
-		flags = append(flags, namedSummary{Name: "--desktop", Summary: "打开桌面端（同一账号单例；不启动 CLI）"})
+	if providerSupportsDesktop(provider) {
+		if providerHasCLI(provider) {
+			flags = append(flags, namedSummary{Name: "--desktop", Summary: "打开桌面端（同一账号单例；不启动 CLI）"})
+		}
+		flags = append(flags, desktopRestartFlags...)
 	}
 	if mcpselection.Supports(provider) {
 		flags = append(flags, mcpSessionFlags...)

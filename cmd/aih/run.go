@@ -389,12 +389,6 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 			return runProviderHome(ctx, providerID, []string{arguments[1]}, runtime)
 		}
 	}
-	if len(arguments) >= 3 && codebuddyfamilystorage.IsFamilyProvider(providerID) &&
-		isNumericAccountToken(arguments[1]) &&
-		(containsArgument(arguments[2:], "--restart-client") ||
-			containsArgument(arguments[2:], "--force-quit-client")) {
-		return runProviderRestart(ctx, providerID, arguments[1], runtime)
-	}
 	if len(arguments) >= 2 && (arguments[1] == "usage" || arguments[1] == "stats" || arguments[1] == "--usage") {
 		return runProviderUsage(ctx, providerID, arguments[2:], runtime)
 	}
@@ -406,6 +400,14 @@ func run(ctx context.Context, arguments []string, runtime commandRuntime) error 
 	}
 	if len(arguments) >= 2 && (arguments[1] == "set-default" || arguments[1] == "unset-default") {
 		return runProviderDefaultCommand(ctx, providerID, arguments[1:], runtime)
+	}
+	if isRegisteredProvider(providerID) && len(arguments) >= 2 {
+		if accountToken, wantRestart, force, valid := parseProviderClientRestartArgs(arguments[1:]); wantRestart {
+			if !valid {
+				return fmt.Errorf("%w: 用法: aih %s [<id>] [--restart-client|--force-quit-client]", errInvalidCommand, providerID)
+			}
+			return runProviderClientRestart(ctx, providerID, accountToken, force, runtime)
+		}
 	}
 	if providerID == "codex" && len(arguments) >= 2 && arguments[1] == "history-scope" {
 		return runCodexHistoryScopeCommand(ctx, arguments[2:], runtime)

@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-func findRunningCodexDesktop(ctx context.Context) []runningDesktopApp {
+func findRunningHostDesktop(ctx context.Context, spec hostDesktopTargetSpec) []runningDesktopApp {
 	scanCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(scanCtx, "ps", "-axo", "pid=,args=").Output()
@@ -37,7 +39,7 @@ func findRunningCodexDesktop(ctx context.Context) []runningDesktopApp {
 			continue
 		}
 		args := strings.TrimSpace(trimmed[space+1:])
-		bundle, execPath, matched := matchCodexDesktopMacOrLinux(args)
+		bundle, execPath, matched := matchHostDesktopUnix(args, spec)
 		if !matched {
 			continue
 		}
@@ -50,40 +52,66 @@ func findRunningCodexDesktop(ctx context.Context) []runningDesktopApp {
 	return found
 }
 
-// matchCodexDesktopMacOrLinux 只匹配 ChatGPT.app / Codex.app 的主应用进程，
-// 要求命令行以真实可执行绝对路径开头，排除 shell 参数命中以及
-// Contents/Frameworks/ 或 Contents/Resources/ 下的 Helper 与内置 CLI 子进程。
-func matchCodexDesktopMacOrLinux(args string) (bundlePath, execPath string, ok bool) {
+// matchHostDesktopUnix 只匹配主桌面应用进程：
+//   - macOS：要求命令行以真实绝对可执行路径开头并命中对应 .app/Contents/MacOS/，
+//     排除 shell 参数命中以及 Contents/Frameworks/ 或 Contents/Resources/ 下的 Helper 子进程。
+//   - Linux：匹配可执行文件名且排除 Electron --type= 渲染/工具子进程。
+func matchHostDesktopUnix(args string, spec hostDesktopTargetSpec) (bundlePath, execPath string, ok bool) {
 	trimmed := strings.TrimSpace(args)
 	if !strings.HasPrefix(trimmed, "/") {
 		return "", "", false
 	}
 	lower := strings.ToLower(trimmed)
-	for _, marker := range []string{"/chatgpt.app/contents/macos/", "/codex.app/contents/macos/"} {
-		idx := strings.Index(lower, marker)
-		if idx < 0 {
-			continue
+	if runtime.GOOS == "darwin" {
+		for _, marker := range spec.MacMarkers {
+			idx := strings.Index(lower, marker)
+			if idx < 0 {
+				continue
+			}
+			prefix := trimmed[:idx]
+			if strings.Contains(strings.ToLower(prefix), ".app/contents/") || strings.ContainsAny(prefix, "\"'|;&<>") {
+				continue
+			}
+			// 排除 Electron 渲染/GPU/Utility 子进程，只关闭主应用进程。
+			if strings.Contains(lower, " --type=") {
+				continue
+			}
+			macOSOffset := strings.Index(marker, "/contents/macos/")
+			if macOSOffset < 0 {
+				continue
+			}
+			bundle := trimmed[:idx+macOSOffset]
+			rest := trimmed[idx+len(marker):]
+			execName := rest
+			if sp := strings.IndexAny(rest, " \t"); sp > 0 {
+				execName = rest[:sp]
+			}
+			if execName == "" || strings.ContainsAny(execName, "/\"'|;&<>") {
+				continue
+			}
+			candidateExec := bundle + "/Contents/MacOS/" + execName
+			info, err := os.Stat(candidateExec)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			return bundle, candidateExec, true
 		}
-		prefix := trimmed[:idx]
-		// 排除位于其他 .app/Contents/ 内部的嵌套 Helper 或任何含引号/管道/分号的命令串。
-		if strings.Contains(strings.ToLower(prefix), ".app/contents/") || strings.ContainsAny(prefix, "\"'|;&<>") {
-			continue
+		return "", "", false
+	}
+	if strings.Contains(lower, " --type=") {
+		return "", "", false
+	}
+	candidateExec := trimmed
+	if sp := strings.IndexAny(trimmed, " \t"); sp > 0 {
+		candidateExec = trimmed[:sp]
+	}
+	base := strings.ToLower(filepath.Base(candidateExec))
+	for _, want := range spec.LinuxExecs {
+		if base == want {
+			if info, err := os.Stat(candidateExec); err == nil && !info.IsDir() {
+				return "", candidateExec, true
+			}
 		}
-		bundle := trimmed[:idx+strings.Index(marker, "/contents/macos/")]
-		rest := trimmed[idx+len(marker):]
-		execName := rest
-		if sp := strings.IndexAny(rest, " \t"); sp > 0 {
-			execName = rest[:sp]
-		}
-		if execName == "" || strings.ContainsAny(execName, "/\"'|;&<>") {
-			continue
-		}
-		candidateExec := bundle + "/Contents/MacOS/" + execName
-		info, err := os.Stat(candidateExec)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		return bundle, candidateExec, true
 	}
 	return "", "", false
 }

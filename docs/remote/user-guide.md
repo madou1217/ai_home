@@ -262,6 +262,7 @@ P2P 的目标是两台设备直接交换数据；协调服务器只交换连接�
 - 公网协调器仍受 AWS 安全组入站仅开放 TCP 22（未开通 TCP/UDP 3478）的外部管理员权限限制；AIH 原生跨公网 NAT 打洞矩阵仍需受控协调器端口。
 - MacBook 当前没有公网 IPv6 默认路由（按要求列为可选增强，不阻塞闭环）。
 - `aih network` 仍属网络管理与探针入口；正式远程开发请继续使用已验证的 SSH / Workspace Connector 路径。
+- 跨设备加密剪贴板（`R15`）已完成四物理主机闭环验收：支持 `aih network clipboard-e2ee sync-watch-path --auto-capture --capture-peer <node-id> --auto-paste`（覆盖 macOS `pbcopy`/`pbpaste`、Windows 11 `Get-Clipboard`/`Set-Clipboard`、Linux X11/Wayland）、无头控制台 `--headless --credential-file`、中继零明文存储、`SIGHUP` CA 根证书热重载，以及 `aih-server` 端 `BulkGate` 交互文本优先抢占、多 MB 分块断点复用、QUIC/TCP/Peer-Relay 传输与 WebUI `/ui/clipboard` 管理视图。详见 [R15 剪贴板闭环验收](./2026-12-09-clipboard-e2ee-r15.md) 与 [剪贴板 E2EE 图文指南](./clipboard-e2ee-guide.md)。
 
 ## 5. 运维诊断、基准测试与灾备回滚（2026-12-06 新增）
 

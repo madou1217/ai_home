@@ -6,6 +6,7 @@ on:
       - 'lingua/src/**'
       - 'lingua/build.mjs'
       - 'lingua/desktop/src-tauri/**'
+      - 'scripts/testing/lingua-macos-gui-preflight.*'
       - '.github/workflows/lingua-desktop-tests.yml'
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - 'lingua/src/**'
       - 'lingua/build.mjs'
       - 'lingua/desktop/src-tauri/**'
+      - 'scripts/testing/lingua-macos-gui-preflight.*'
       - '.github/workflows/lingua-desktop-tests.yml'
 
 permissions:
@@ -37,6 +39,11 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+      - name: Compile macOS GUI preflight
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/lingua-gui-module-cache"
+          swiftc -module-cache-path "$RUNNER_TEMP/lingua-gui-module-cache" scripts/testing/lingua-macos-gui-preflight.swift -o "$RUNNER_TEMP/lingua-macos-gui-preflight"
       - name: Install Linux WebKit and GTK build dependencies
         if: runner.os == 'Linux'
         run: |

@@ -36,28 +36,48 @@ func (p *Probe) SyncStatus() clipboard.SyncStatus {
 	return p.syncer.Status()
 }
 
-// Transports reports truthfully detected local transport options without claiming P2P.
+// Transports reports live ranked transport paths when Syncer has probed them,
+// falling back to local executable detection otherwise.
 func (p *Probe) Transports() []clipboard.TransportStatus {
+	if p != nil && p.syncer != nil {
+		return p.syncer.Transports()
+	}
 	return DetectTransports()
+}
+
+// TransferTelemetry reports live transport selection, throughput, and Fabric P2P status.
+func (p *Probe) TransferTelemetry() *clipboard.TransferTelemetry {
+	if p == nil || p.syncer == nil {
+		return nil
+	}
+	return p.syncer.Telemetry()
 }
 
 // DetectTransports always includes server-relay and adds wireguard/tailscale only when
 // real local executables are detected on PATH.
 func DetectTransports() []clipboard.TransportStatus {
 	transports := []clipboard.TransportStatus{
-		{Name: "server-relay", Available: true},
+		{Name: "server-relay", Kind: "server-relay", Label: TransportLabel("server-relay"), Available: true, State: "standby", Priority: TransportBasePriority("server-relay")},
 	}
 	if path, ok := lookAnyPath("wg", "wireguard-go"); ok {
 		transports = append(transports, clipboard.TransportStatus{
 			Name:      "wireguard",
+			Kind:      "wireguard",
+			Label:     TransportLabel("wireguard"),
 			Available: true,
+			State:     "standby",
+			Priority:  TransportBasePriority("wireguard"),
 			Detail:    path,
 		})
 	}
 	if path, ok := lookAnyPath("tailscale"); ok {
 		transports = append(transports, clipboard.TransportStatus{
 			Name:      "tailscale",
+			Kind:      "tailscale",
+			Label:     TransportLabel("tailscale"),
 			Available: true,
+			State:     "standby",
+			Priority:  TransportBasePriority("tailscale"),
 			Detail:    path,
 		})
 	}
@@ -73,4 +93,7 @@ func lookAnyPath(names ...string) (string, bool) {
 	return "", false
 }
 
-var _ clipboard.RuntimeProbe = (*Probe)(nil)
+var (
+	_ clipboard.RuntimeProbe           = (*Probe)(nil)
+	_ clipboard.TransferTelemetryProbe = (*Probe)(nil)
+)

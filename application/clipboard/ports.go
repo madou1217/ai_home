@@ -53,3 +53,9 @@ type RuntimeProbe interface {
 	SyncStatus() SyncStatus
 	Transports() []TransportStatus
 }
+
+// TransferTelemetryProbe is an optional extension to RuntimeProbe that reports
+// real-time active transport selection, throughput, and Fabric P2P telemetry.
+type TransferTelemetryProbe interface {
+	TransferTelemetry() *TransferTelemetry
+}

@@ -243,9 +243,10 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	ownsWriterLease := options.AccountWriterLease == nil
 	leaseTransferred := false
 	defer func() {
-		if !leaseTransferred {
+		if !leaseTransferred && ownsWriterLease {
 			_ = writerLease.Close()
 		}
 	}()
@@ -530,6 +531,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		handlers.fabricManagement = newFabricManagementHandler(fabric, webuiAccountsAuthorizer)
 		resources = append([]io.Closer{fabric}, resources...)
 		fabricTransferred = true
+	}
+	if handlers.fabricClipboard != nil {
+		handlers.fabricClipboard.AttachFabric(options.AIHomeDir, fabric)
 	}
 	rootHandler := withManagementBrowserAccess(handlers.metrics.Middleware(newRouter(handlers)))
 	// CodeBuddy 网关档的 models.json 投影：账号/模型写请求后防抖刷新，

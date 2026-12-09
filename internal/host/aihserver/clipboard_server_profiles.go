@@ -78,3 +78,20 @@ func (p clipboardServerProfiles) List(ctx context.Context) ([]webuiclipboardapi.
 	}
 	return views, nil
 }
+
+func (p clipboardServerProfiles) ResolveLabel(ctx context.Context, profileIDOrName string) string {
+	target := strings.TrimSpace(profileIDOrName)
+	if target == "" {
+		return ""
+	}
+	views, err := p.List(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, v := range views {
+		if v.ID == target || strings.EqualFold(v.Label, target) {
+			return v.Label
+		}
+	}
+	return ""
+}

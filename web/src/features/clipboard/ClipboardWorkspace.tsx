@@ -38,6 +38,7 @@ import {
   type ClipboardStatus
 } from './clipboard-api';
 import { subscribeTransportTargetChange } from '@/services/webui-auth-transport';
+import ClipboardTransportPanel from './ClipboardTransportPanel';
 import styles from './clipboard.module.css';
 
 type KindFilter = 'all' | ClipboardKind;
@@ -181,6 +182,7 @@ export default function ClipboardWorkspace() {
   const searchRef = useRef<{ focus: () => void } | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [probing, setProbing] = useState(false);
   const [acting, setActing] = useState(false);
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
 
@@ -313,6 +315,20 @@ export default function ClipboardWorkspace() {
 
   // Switching the active control-plane server must not keep another server's history.
   useEffect(() => subscribeTransportTargetChange(() => void loadAll(true)), [loadAll]);
+
+  // Live poll clipboard status & transport telemetry (1.2s during active transfer, 4s idle).
+  const hasInFlight = Boolean(status?.transfer?.inFlight);
+  useEffect(() => {
+    const intervalMs = hasInFlight ? 1200 : 4000;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void clipboardAPI
+        .getStatus()
+        .then((nextStatus) => setStatus(nextStatus))
+        .catch(() => {});
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [hasInFlight]);
 
 
 
@@ -612,6 +628,42 @@ export default function ClipboardWorkspace() {
     [replaceOriginalUrl]
   );
 
+  const handleProbeTransports = useCallback(async () => {
+    setProbing(true);
+    setFeedback(null);
+    try {
+      const res = await clipboardAPI.probeTransports();
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              transports: res.transports.length > 0 ? res.transports : prev.transports,
+              transfer: res.transfer ?? prev.transfer
+            }
+          : prev
+      );
+      setFeedback({ tone: 'secondary', text: '路径探测完成' });
+    } catch (error) {
+      setFeedback({
+        tone: 'danger',
+        text: extractClipboardErrorMessage(error, '路径探测失败')
+      });
+    } finally {
+      setProbing(false);
+    }
+  }, []);
+
+  const handleCopyKeyFingerprint = useCallback(async () => {
+    const fp = status?.keyFingerprint?.trim();
+    if (!fp) return;
+    try {
+      await navigator.clipboard.writeText(fp);
+      setFeedback({ tone: 'secondary', text: `已复制密钥指纹 ${fp}` });
+    } catch {
+      setFeedback({ tone: 'danger', text: '复制密钥指纹失败' });
+    }
+  }, [status?.keyFingerprint]);
+
   const handleCloseOriginalModal = useCallback(() => {
     setOriginalModalOpen(false);
     replaceOriginalUrl(null);
@@ -765,17 +817,6 @@ export default function ClipboardWorkspace() {
               aria-label="刷新剪贴板"
               onClick={() => void loadAll(true)}
             />
-            {(status?.transports ?? [])
-              .filter((transport) => transport.available)
-              .map((transport) => (
-                <span
-                  key={transport.name}
-                  className={`${styles.transportChip} ${styles.transportReady}`}
-                  title={transport.detail || transport.name}
-                >
-                  {transport.name}
-                </span>
-              ))}
           </div>
         </div>
 
@@ -852,6 +893,17 @@ export default function ClipboardWorkspace() {
           <span className={styles.keyCluster}>
             <span className={styles.keyLabel}>KEY FP</span>
             <code className={styles.fingerprint}>{status?.keyFingerprint || '未生成'}</code>
+            {status?.keyFingerprint ? (
+              <Tooltip title="复制端到端加密密钥指纹">
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  aria-label="复制密钥指纹"
+                  onClick={() => void handleCopyKeyFingerprint()}
+                />
+              </Tooltip>
+            ) : null}
           </span>
 
           {captureUnsupported && (
@@ -877,6 +929,15 @@ export default function ClipboardWorkspace() {
             <span className={styles.feedbackDanger}>同步异常：{status.sync.lastError}</span>
           )}
         </div>
+
+        <ClipboardTransportPanel
+          status={status}
+          settings={settings}
+          savingSettings={savingSettings}
+          probing={probing}
+          onPatchSettings={applySettingsPatch}
+          onProbe={handleProbeTransports}
+        />
       </section>
 
       <div className={styles.bodyGrid}>

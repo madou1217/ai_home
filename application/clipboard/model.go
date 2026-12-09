@@ -37,6 +37,7 @@ const (
 	DefaultMaxItems           = 500
 	DefaultMaxItemBytes       = MaxImageBytes
 	DefaultQuickOrbitPosition = "bottom"
+	DefaultPreferredTransport = "auto"
 	SoftDeleteRetentionDays   = 7
 	DefaultListLimit          = 50
 	MaxListLimit              = 200
@@ -60,6 +61,7 @@ const (
 	SettingTransferLanes       = "transferLanes"
 	SettingTransferChunkBytes  = "transferChunkBytes"
 	SettingTransferEndpoints   = "transferEndpoints"
+	SettingPreferredTransport  = "preferredTransport"
 	SettingDeviceID            = "deviceId"
 	SettingSyncKey             = "syncKey"
 )
@@ -149,6 +151,18 @@ func NormalizeQuickOrbitPosition(raw string) (string, bool) {
 	}
 }
 
+// NormalizePreferredTransport validates and canonicalizes the preferred sync transport strategy.
+func NormalizePreferredTransport(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "auto":
+		return DefaultPreferredTransport, true
+	case "lan-direct", "quic-p2p", "tailscale", "wireguard", "rendezvous", "ssh-tunnel", "fabric-relay", "server-relay":
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	default:
+		return "", false
+	}
+}
+
 // Settings holds persisted user configuration for the clipboard subsystem.
 type Settings struct {
 	CaptureEnabled      bool     `json:"captureEnabled"`
@@ -161,6 +175,7 @@ type Settings struct {
 	TransferLanes       int      `json:"transferLanes"`
 	TransferChunkBytes  int64    `json:"transferChunkBytes"`
 	TransferEndpoints   []string `json:"transferEndpoints"`
+	PreferredTransport  string   `json:"preferredTransport"`
 }
 
 // DefaultSettings returns the canonical opt-in defaults.
@@ -173,6 +188,7 @@ func DefaultSettings() Settings {
 		MaxItems:            DefaultMaxItems,
 		MaxItemBytes:        DefaultMaxItemBytes,
 		QuickOrbitPosition:  DefaultQuickOrbitPosition,
+		PreferredTransport:  DefaultPreferredTransport,
 	}
 }
 
@@ -188,6 +204,7 @@ type SettingsPatch struct {
 	TransferLanes       *int      `json:"transferLanes,omitempty"`
 	TransferChunkBytes  *int64    `json:"transferChunkBytes,omitempty"`
 	TransferEndpoints   *[]string `json:"transferEndpoints,omitempty"`
+	PreferredTransport  *string   `json:"preferredTransport,omitempty"`
 }
 
 // CaptureStatus reports local OS clipboard capture readiness.
@@ -198,34 +215,86 @@ type CaptureStatus struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// SyncStatus reports background relay sync state.
+// SyncStatus reports background relay/P2P sync state.
 type SyncStatus struct {
-	Enabled         bool   `json:"enabled"`
-	TargetProfileID string `json:"targetProfileId,omitempty"`
-	LastSyncAtMs    int64  `json:"lastSyncAtMs,omitempty"`
-	LastError       string `json:"lastError,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	TargetProfileID   string `json:"targetProfileId,omitempty"`
+	TargetProfileName string `json:"targetProfileName,omitempty"`
+	TargetEndpoint    string `json:"targetEndpoint,omitempty"`
+	ActiveTransport   string `json:"activeTransport,omitempty"`
+	CurrentBps        int64  `json:"currentBps,omitempty"`
+	LastSyncAtMs      int64  `json:"lastSyncAtMs,omitempty"`
+	LastError         string `json:"lastError,omitempty"`
 }
 
-// TransportStatus describes read-only local transport availability (e.g. WireGuard/Tailscale).
+// TransportStatus describes live transport path availability, ranking, RTT, and throughput.
 type TransportStatus struct {
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Detail    string `json:"detail,omitempty"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind,omitempty"`
+	Label         string `json:"label,omitempty"`
+	Available     bool   `json:"available"`
+	Active        bool   `json:"active,omitempty"`
+	State         string `json:"state,omitempty"`
+	Endpoint      string `json:"endpoint,omitempty"`
+	RTTMs         int64  `json:"rttMs,omitempty"`
+	ThroughputBps int64  `json:"throughputBps,omitempty"`
+	Priority      int    `json:"priority,omitempty"`
+	Detail        string `json:"detail,omitempty"`
 }
 
-// Status aggregates device, capture, sync, and store state.
+// ActiveTransfer tracks a live in-flight chunked or bulk file/media transfer.
+type ActiveTransfer struct {
+	ItemSHA          string `json:"itemSha,omitempty"`
+	Preview          string `json:"preview,omitempty"`
+	Direction        string `json:"direction,omitempty"`
+	Transport        string `json:"transport,omitempty"`
+	Lanes            int    `json:"lanes,omitempty"`
+	BytesTransferred int64  `json:"bytesTransferred,omitempty"`
+	TotalBytes       int64  `json:"totalBytes,omitempty"`
+	ChunksDone       int    `json:"chunksDone,omitempty"`
+	ChunksTotal      int    `json:"chunksTotal,omitempty"`
+	CurrentBps       int64  `json:"currentBps,omitempty"`
+	StartedAtMs      int64  `json:"startedAtMs,omitempty"`
+}
+
+// TransferTelemetry reports real-time multi-path selection, throughput, and Fabric P2P state.
+type TransferTelemetry struct {
+	ActiveTransport        string            `json:"activeTransport,omitempty"`
+	ActiveTransportLabel   string            `json:"activeTransportLabel,omitempty"`
+	ActiveEndpoint         string            `json:"activeEndpoint,omitempty"`
+	ActiveRTTMs            int64             `json:"activeRttMs,omitempty"`
+	ActiveLanes            int               `json:"activeLanes,omitempty"`
+	PreferredTransport     string            `json:"preferredTransport,omitempty"`
+	CurrentBps             int64             `json:"currentBps,omitempty"`
+	PeakBps                int64             `json:"peakBps,omitempty"`
+	LastTransferBps        int64             `json:"lastTransferBps,omitempty"`
+	LastTransferBytes      int64             `json:"lastTransferBytes,omitempty"`
+	LastTransferDurationMs int64             `json:"lastTransferDurationMs,omitempty"`
+	LastTransferTransport  string            `json:"lastTransferTransport,omitempty"`
+	LastTransferAtMs       int64             `json:"lastTransferAtMs,omitempty"`
+	FabricNodeID           string            `json:"fabricNodeId,omitempty"`
+	FabricPeerNodeID       string            `json:"fabricPeerNodeId,omitempty"`
+	FabricPaired           bool              `json:"fabricPaired,omitempty"`
+	FabricP2PEnabled       bool              `json:"fabricP2pEnabled,omitempty"`
+	FabricListeners        map[string]string `json:"fabricListeners,omitempty"`
+	LastProbeAtMs          int64             `json:"lastProbeAtMs,omitempty"`
+	InFlight               *ActiveTransfer   `json:"inFlight,omitempty"`
+}
+
+// Status aggregates device, capture, sync, transfer telemetry, and store state.
 type Status struct {
-	Platform           string            `json:"platform"`
-	Capture            CaptureStatus     `json:"capture"`
-	Sync               SyncStatus        `json:"sync"`
-	DeviceID           string            `json:"deviceId"`
-	DeviceName         string            `json:"deviceName"`
-	KeyFingerprint     string            `json:"keyFingerprint"`
-	Transports         []TransportStatus `json:"transports"`
-	ItemCount          int               `json:"itemCount"`
-	PinnedCount        int               `json:"pinnedCount"`
-	Devices            []Device          `json:"devices,omitempty"`
-	QuickOrbitPosition string            `json:"quickOrbitPosition"`
+	Platform           string             `json:"platform"`
+	Capture            CaptureStatus      `json:"capture"`
+	Sync               SyncStatus         `json:"sync"`
+	DeviceID           string             `json:"deviceId"`
+	DeviceName         string             `json:"deviceName"`
+	KeyFingerprint     string             `json:"keyFingerprint"`
+	Transports         []TransportStatus  `json:"transports"`
+	Transfer           *TransferTelemetry `json:"transfer,omitempty"`
+	ItemCount          int                `json:"itemCount"`
+	PinnedCount        int                `json:"pinnedCount"`
+	Devices            []Device           `json:"devices,omitempty"`
+	QuickOrbitPosition string             `json:"quickOrbitPosition"`
 }
 
 // IngestInput is the normalized ingestion request shared by capture, API, and sync.

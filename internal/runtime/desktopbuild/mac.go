@@ -53,6 +53,7 @@ var macSources = []string{
 	"native/clipboard/v15/V15LibrarySidebar.swift",
 	"native/clipboard/v15/V15LibraryHistory.swift",
 	"native/clipboard/v15/V15LibraryInspector.swift",
+	"native/clipboard/v15/V15LibraryTransportPanel.swift",
 	"native/clipboard/v15/V15LibrarySettings.swift",
 	"native/clipboard/v15/V15LibraryWindow.swift",
 	"native/clipboard/v15/V15QuickLookWindow.swift",

@@ -26,7 +26,8 @@ func (f *fabricRuntime) bulkCandidate(ctx context.Context, id n.PathID, node n.N
 	if n.IsFakeIP(ip) {
 		return c, n.ErrFakeIP
 	}
-	bulkAllowed := (ip.Is4() && (ip.IsPrivate() || ip.IsLoopback())) || (ip.Is6() && (ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback()))
+	cgnatPrefix := netip.MustParsePrefix("100.64.0.0/10")
+	bulkAllowed := (ip.Is4() && (ip.IsPrivate() || ip.IsLoopback() || cgnatPrefix.Contains(ip))) || (ip.Is6() && (ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback()))
 	if !bulkAllowed {
 		return c, n.ErrPath
 	}

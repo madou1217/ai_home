@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/madou1217/ai_home/application/clipboard"
 	"github.com/madou1217/ai_home/core/network"
@@ -32,17 +34,26 @@ func (s *Syncer) applyTransferSettings(settings clipboard.Settings) {
 		chunkBytes = int64(transferChunkBytesFromEnv())
 	}
 	endpoints := append([]string(nil), settings.TransferEndpoints...)
+	preferred := settings.PreferredTransport
+	if normalized, ok := clipboard.NormalizePreferredTransport(preferred); ok {
+		preferred = normalized
+	} else {
+		preferred = clipboard.DefaultPreferredTransport
+	}
 	s.transferMu.Lock()
 	s.transferLanes = lanes
 	s.transferChunkBytes = int(chunkBytes)
 	s.transferEndpoints = endpoints
+	s.preferredTransport = preferred
 	s.transferMu.Unlock()
 	s.laneLimiter.SetCapacity(lanes)
 }
 
 // startChunkedTransfer runs a file package outside the 5s sync pass so large
-// packages do not block metadata. The same item SHA is never sent twice at once.
-func (s *Syncer) startChunkedTransfer(endpoint, managementKey string, key []byte, item clipboard.Item) {
+// packages do not block metadata. When Network Fabric P2P bulk paths are paired
+// and healthy, it dispatches over Fabric multi-path first before falling back
+// to multi-lane encrypted HTTP chunked transfer.
+func (s *Syncer) startChunkedTransfer(profileID, endpoint, managementKey string, key []byte, item clipboard.Item) {
 	if s == nil || s.Service == nil || len(key) != clipboard.SyncKeyBytes || !isSHA256(item.SHA256) {
 		return
 	}
@@ -58,11 +69,15 @@ func (s *Syncer) startChunkedTransfer(endpoint, managementKey string, key []byte
 	lanes := s.transferLanes
 	chunkBytes := s.transferChunkBytes
 	configuredEndpoints := append([]string(nil), s.transferEndpoints...)
+	preferred := s.preferredTransport
 	s.activeTransfers[itemSHA] = struct{}{}
 	s.transferMu.Unlock()
 
 	keyCopy := append([]byte(nil), key...)
 	files := append([]string(nil), item.Files...)
+	preview := item.Preview
+	itemID := item.ID
+	itemSize := item.ByteSize
 	go func() {
 		defer func() {
 			s.transferMu.Lock()
@@ -71,7 +86,15 @@ func (s *Syncer) startChunkedTransfer(endpoint, managementKey string, key []byte
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), transferMaxDuration)
 		defer cancel()
-		if err := s.sendChunkedTransfer(ctx, endpoint, managementKey, keyCopy, itemSHA, files, lanes, chunkBytes, configuredEndpoints); err != nil {
+
+		// 1. Try Network Fabric multi-path P2P/QUIC/LAN bulk delivery first when paired & reachable.
+		if s.tryFabricBulkTransfer(ctx, profileID, itemID, itemSHA, preview, itemSize, preferred) {
+			log.Printf("[clipboard-transfer] sha=%s complete via network-fabric", itemSHA[:12])
+			return
+		}
+
+		// 2. Fallback to parallel multi-lane encrypted HTTP chunked transfer over the active tunnel/relay.
+		if err := s.sendChunkedTransfer(ctx, profileID, endpoint, managementKey, keyCopy, itemSHA, preview, files, lanes, chunkBytes, configuredEndpoints); err != nil {
 			log.Printf("[clipboard-transfer] sha=%s failed: %v", itemSHA[:12], err)
 			return
 		}
@@ -79,7 +102,45 @@ func (s *Syncer) startChunkedTransfer(endpoint, managementKey string, key []byte
 	}()
 }
 
-func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKey string, key []byte, itemSHA string, files []string, lanes, chunkBytes int, configuredEndpoints []string) error {
+func (s *Syncer) tryFabricBulkTransfer(ctx context.Context, profileID, itemID, itemSHA, preview string, totalBytes int64, preferred string) bool {
+	s.fabricMu.RLock()
+	bridge := s.fabric
+	s.fabricMu.RUnlock()
+	if bridge == nil {
+		return false
+	}
+	binding, ok := s.currentPeerBinding(profileID)
+	if !ok || !binding.Paired {
+		return false
+	}
+	started := s.Clock()
+	var lastBytes int64
+	if s.meter != nil {
+		s.meter.BeginTransfer(itemSHA, preview, "upload", "quic-p2p", 2, totalBytes, 0, started)
+	}
+	res, err := bridge.SendBulkViaFabric(ctx, binding, itemID, preferred, func(bytesDone, total int64, chunksDone, chunksTotal int, transport string) {
+		if s.meter == nil {
+			return
+		}
+		delta := bytesDone - lastBytes
+		if delta > 0 {
+			lastBytes = bytesDone
+			s.meter.RecordBytes(transport, delta, bytesDone, chunksDone, s.Clock())
+		}
+	})
+	if err != nil {
+		if s.meter != nil {
+			s.meter.FinishTransfer("", 0, time.Since(started), false, s.Clock())
+		}
+		return false
+	}
+	if s.meter != nil {
+		s.meter.FinishTransfer(res.Transport, res.Bytes, time.Duration(res.DurationMs)*time.Millisecond, true, s.Clock())
+	}
+	return true
+}
+
+func (s *Syncer) sendChunkedTransfer(ctx context.Context, profileID, endpoint, managementKey string, key []byte, itemSHA, preview string, files []string, lanes, chunkBytes int, configuredEndpoints []string) error {
 	archivePath, payloadBytes, archiveSHA, err := BuildFileArchiveFile(files)
 	if err != nil {
 		return err
@@ -106,14 +167,28 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKe
 	if lanes < 1 {
 		lanes = TransferDefaultLanes
 	}
-	endpoints := transferEndpoints(endpoint, configuredEndpoints)
+	var peerDirect []string
+	if binding, ok := s.currentPeerBinding(profileID); ok {
+		peerDirect = binding.DirectHTTPEnds
+	}
+	endpoints := transferEndpoints(endpoint, configuredEndpoints, peerDirect)
 	if len(endpoints) == 0 {
 		return network.ErrUnsafeEndpoint
 	}
 	if lanes > chunkCount {
 		lanes = chunkCount
 	}
-	log.Printf("[clipboard-transfer] sha=%s start payload=%d archive=%d chunks=%d lanes=%d endpoints=%d", itemSHA[:12], payloadBytes, archiveBytes, chunkCount, lanes, len(endpoints))
+	activeKind, _, _ := s.meter.ActiveTransport()
+	if activeKind == "" {
+		activeKind = "server-relay"
+	}
+	started := s.Clock()
+	if s.meter != nil {
+		s.meter.BeginTransfer(itemSHA, preview, "upload", activeKind, lanes, archiveBytes, chunkCount, started)
+	}
+	var sentBytes atomic.Int64
+	var doneChunks atomic.Int32
+	log.Printf("[clipboard-transfer] sha=%s start payload=%d archive=%d chunks=%d lanes=%d endpoints=%d transport=%s", itemSHA[:12], payloadBytes, archiveBytes, chunkCount, lanes, len(endpoints), activeKind)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -187,6 +262,11 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKe
 					cancel()
 					return
 				}
+				if s.meter != nil {
+					tot := sentBytes.Add(length)
+					done := int(doneChunks.Add(1))
+					s.meter.RecordBytes(activeKind, length, tot, done, s.Clock())
+				}
 			}
 		}()
 	}
@@ -195,7 +275,17 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKe
 		case <-ctx.Done():
 			close(indexes)
 			workers.Wait()
-			return ctx.Err()
+			var finalErr error
+			select {
+			case err := <-errCh:
+				finalErr = err
+			default:
+				finalErr = ctx.Err()
+			}
+			if s.meter != nil {
+				s.meter.FinishTransfer(activeKind, sentBytes.Load(), s.Clock().Sub(started), false, s.Clock())
+			}
+			return finalErr
 		case indexes <- index:
 		}
 	}
@@ -203,8 +293,14 @@ func (s *Syncer) sendChunkedTransfer(ctx context.Context, endpoint, managementKe
 	workers.Wait()
 	select {
 	case err := <-errCh:
+		if s.meter != nil {
+			s.meter.FinishTransfer(activeKind, sentBytes.Load(), s.Clock().Sub(started), false, s.Clock())
+		}
 		return err
 	default:
+		if s.meter != nil {
+			s.meter.FinishTransfer(activeKind, archiveBytes, s.Clock().Sub(started), true, s.Clock())
+		}
 		return nil
 	}
 }
@@ -250,18 +346,33 @@ func (s *Syncer) postTransferChunk(ctx context.Context, preferred string, endpoi
 	return lastErr
 }
 
-// transferEndpoints admits only the explicitly selected profile until alternative
-// paths can prove the same node identity before receiving any credentials.
-// Preserve settings for migration; never silently send the management key to them.
-func transferEndpoints(primary string, configured []string) []string {
+// transferEndpoints admits the explicitly selected profile endpoint plus any
+// authenticated direct HTTP endpoints verified via peer-info/peer-pair with the
+// same node identity. Unverified static alternates are never sent credentials.
+func transferEndpoints(primary string, configured []string, verifiedPeerDirect []string) []string {
 	primary = strings.TrimRight(strings.TrimSpace(primary), "/")
 	if network.ValidateEndpoint(primary) != nil {
 		return nil
 	}
-	if len(configured) > 0 || strings.TrimSpace(os.Getenv("AIH_CLIPBOARD_TRANSFER_ENDPOINTS")) != "" {
-		log.Printf("[clipboard-transfer] alternate endpoints disabled pending authenticated path binding")
+	seen := map[string]struct{}{primary: {}}
+	out := []string{primary}
+	for _, ep := range verifiedPeerDirect {
+		trimmed := strings.TrimRight(strings.TrimSpace(ep), "/")
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		if network.ValidateEndpoint(trimmed) == nil {
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
 	}
-	return []string{primary}
+	if len(configured) > 0 || strings.TrimSpace(os.Getenv("AIH_CLIPBOARD_TRANSFER_ENDPOINTS")) != "" {
+		log.Printf("[clipboard-transfer] unverified static alternate endpoints ignored; active verified endpoints=%d", len(out))
+	}
+	return out
 }
 
 func transferChunkBytesFromEnv() int {

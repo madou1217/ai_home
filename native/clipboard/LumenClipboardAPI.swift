@@ -360,6 +360,14 @@ final class LumenClipboardAPIClient {
     performStatusOnly(req, completion: completion)
   }
 
+  func probeTransports(completion: @escaping (Result<LumenProbeTransportsResponse, Error>) -> Void) {
+    guard let req = authorizedRequest(path: "/transports/probe", method: "POST", jsonBody: [:]) else {
+      DispatchQueue.main.async { completion(.failure(APIError.unconfigured)) }
+      return
+    }
+    performJSON(req, as: LumenProbeTransportsResponse.self, completion: completion)
+  }
+
   private func encodeSegment(_ raw: String) -> String {
     raw.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? raw
   }
@@ -1030,6 +1038,20 @@ final class LumenClipboardStore {
         self.servers = list
         self.notify(.settingsUpdated)
       }
+    }
+  }
+
+  func probeTransports(completion: ((Result<LumenProbeTransportsResponse, Error>) -> Void)? = nil) {
+    guard api.isConfigured else {
+      completion?(.failure(LumenClipboardAPIClient.APIError.unconfigured))
+      return
+    }
+    api.probeTransports { [weak self] result in
+      guard let self else { return }
+      if case .success = result {
+        self.refreshStatus()
+      }
+      completion?(result)
     }
   }
 

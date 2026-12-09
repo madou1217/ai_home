@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace AihLumenClipboard.V15;
 
@@ -38,10 +39,36 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
     private readonly ComboBox _maxItemsCombo = new();
     private readonly V15WinLibraryToggleSwitch _syncSwitch = new(false, "跨设备剪贴板同步");
     private readonly Border _syncNowBtn = new();
+    private readonly TextBlock _syncStatusText = new();
+    private readonly ComboBox _targetServerCombo = new();
+    private readonly Border _refreshServersBtn = new();
+    private readonly ComboBox _preferredTransportCombo = new();
+    private readonly ComboBox _transferLanesCombo = new();
+    private readonly TextBlock _keyFingerprintText = new();
+    private readonly Border _copyKeyFpBtn = new();
+    private readonly TextBlock _fabricStatusText = new();
+    private readonly Border _probeTransportsBtn = new();
+    private readonly V15WinTransportPathsPanel _transportPanel = new();
     private readonly Border _clearHistoryBtn = new();
 
     private readonly int[] _retentionOptions = { 7, 30, 90, 365 };
     private readonly int[] _maxItemsOptions = { 100, 500, 1000, 5000 };
+    private readonly int[] _laneOptions = { 1, 2, 4, 8 };
+    private readonly (string Label, string Value)[] _transportOptions =
+    {
+        ("自动优选 (推荐)", "auto"),
+        ("LAN 直连", "lan-direct"),
+        ("QUIC P2P", "quic-p2p"),
+        ("Tailscale", "tailscale"),
+        ("WireGuard", "wireguard"),
+        ("Rendezvous 打洞", "rendezvous"),
+        ("SSH 隧道", "ssh-tunnel"),
+        ("Fabric 中继", "fabric-relay"),
+        ("Server Relay", "server-relay")
+    };
+    private readonly List<string> _serverOptionIds = new() { string.Empty };
+    private readonly DispatcherTimer _liveTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private bool _hasSyncError;
 
     private bool _isDark;
     private bool _suppressEvents;
@@ -65,6 +92,28 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
         BuildSections();
 
         Content = _centerColumn;
+        _liveTimer.Tick += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                _ = LumenClipboardStore.Shared.RefreshStatusAsync();
+            }
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                _ = LumenClipboardStore.Shared.RefreshServersAsync();
+                _ = LumenClipboardStore.Shared.RefreshStatusAsync();
+                _liveTimer.Start();
+            }
+            else
+            {
+                _liveTimer.Stop();
+            }
+        };
+        Unloaded += (_, _) => _liveTimer.Stop();
+
         SyncFromStore(animated: false);
         ApplyTheme(V15WinMotion.IsDarkTheme);
     }
@@ -156,6 +205,58 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
 
         _syncSwitch.Toggled += enabled => _ = PatchBoolSettingAsync("syncEnabled", enabled, "更新同步开关失败");
         StyleActionPill(_syncNowBtn, "立即同步", isDanger: false, () => _ = TriggerSyncNowAsync());
+
+        _syncStatusText.Text = "状态：加载中…";
+        _syncStatusText.FontFamily = V15WinTokens.Typography.UiFont;
+        _syncStatusText.FontSize = 11.0;
+        _syncStatusText.TextWrapping = TextWrapping.Wrap;
+        _syncStatusText.Margin = new Thickness(0, 6, 0, 0);
+
+        StyleCombo(_targetServerCombo, 210);
+        _targetServerCombo.SelectionChanged += (_, _) =>
+        {
+            if (_suppressEvents || _targetServerCombo.SelectedIndex < 0 || _targetServerCombo.SelectedIndex >= _serverOptionIds.Count) return;
+            var targetId = _serverOptionIds[_targetServerCombo.SelectedIndex];
+            _ = UpdateTargetServerAsync(targetId);
+        };
+        StyleActionPill(_refreshServersBtn, "刷新", isDanger: false, () =>
+        {
+            _ = LumenClipboardStore.Shared.RefreshServersAsync();
+            _ = LumenClipboardStore.Shared.RefreshStatusAsync();
+            ToastRequested?.Invoke("已刷新目标 Server 列表");
+        });
+
+        StyleCombo(_preferredTransportCombo, 160);
+        foreach (var opt in _transportOptions) _preferredTransportCombo.Items.Add(opt.Label);
+        _preferredTransportCombo.SelectionChanged += (_, _) =>
+        {
+            if (_suppressEvents || _preferredTransportCombo.SelectedIndex < 0 || _preferredTransportCombo.SelectedIndex >= _transportOptions.Length) return;
+            var chosen = _transportOptions[_preferredTransportCombo.SelectedIndex];
+            _ = UpdatePreferredTransportAsync(chosen.Value, chosen.Label);
+        };
+
+        StyleCombo(_transferLanesCombo, 96);
+        foreach (var lane in _laneOptions) _transferLanesCombo.Items.Add($"{lane} 路");
+        _transferLanesCombo.SelectionChanged += (_, _) =>
+        {
+            if (_suppressEvents || _transferLanesCombo.SelectedIndex < 0 || _transferLanesCombo.SelectedIndex >= _laneOptions.Length) return;
+            var lanes = _laneOptions[_transferLanesCombo.SelectedIndex];
+            _ = PatchIntSettingAsync("transferLanes", lanes, "更新并行通道失败");
+        };
+
+        _keyFingerprintText.Text = "未生成";
+        _keyFingerprintText.FontFamily = V15WinTokens.Typography.MonoFont;
+        _keyFingerprintText.FontSize = 11.5;
+        _keyFingerprintText.VerticalAlignment = VerticalAlignment.Center;
+        StyleActionPill(_copyKeyFpBtn, "复制指纹", isDanger: false, CopyKeyFingerprint);
+
+        _fabricStatusText.Text = "Fabric P2P 状态加载中…";
+        _fabricStatusText.FontFamily = V15WinTokens.Typography.MonoFont;
+        _fabricStatusText.FontSize = 10.5;
+        _fabricStatusText.TextWrapping = TextWrapping.Wrap;
+        _fabricStatusText.Margin = new Thickness(0, 6, 0, 0);
+
+        StyleActionPill(_probeTransportsBtn, "探测路径", isDanger: false, () => _ = ProbeTransportsAsync());
         StyleActionPill(_clearHistoryBtn, "清空历史记录…", isDanger: true, ConfirmClearHistory);
     }
 
@@ -201,11 +302,30 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
         syncRight.Children.Add(_syncNowBtn);
         syncRight.Children.Add(_syncSwitch);
 
-        AddSection("存储与同步", new[]
+        var serverRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        serverRight.Children.Add(_targetServerCombo);
+        _refreshServersBtn.Margin = new Thickness(6, 0, 0, 0);
+        serverRight.Children.Add(_refreshServersBtn);
+
+        var keyFpRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _keyFingerprintText.Margin = new Thickness(0, 0, 8, 0);
+        keyFpRight.Children.Add(_keyFingerprintText);
+        keyFpRight.Children.Add(_copyKeyFpBtn);
+
+        AddSection("跨设备同步与多路传输", new[]
+        {
+            BuildRow("跨设备剪贴板同步", "通过受信任的 AIH 服务端或直连通道同步剪贴板历史与大文件", syncRight, _syncStatusText),
+            BuildRow("目标 Server", "选择已配置的远端或本地隧道 AIH 服务端作为同步目标", serverRight),
+            BuildRow("传输优选策略", "自动优选会在 LAN / QUIC P2P / Tailscale / WireGuard / 打洞 / SSH 隧道 / 中继间择优切换", _preferredTransportCombo),
+            BuildRow("大文件并行分片通道", "文件包超过 24 MB 时切分并行加密传输，提升大压缩包传输速率", _transferLanesCombo),
+            BuildRow("端到端加密密钥 (KEY FP)", "同步双方需共享同一 AES-256-GCM 密钥指纹；Fabric P2P 会自动完成节点配对", keyFpRight, _fabricStatusText),
+            BuildRow("传输路径与实时速率", "实时展示全部候选网络通道的探测延迟、命中状态与传输速率", _probeTransportsBtn, _transportPanel)
+        });
+
+        AddSection("本地存储", new[]
         {
             BuildRow("历史保留期限", "超出期限的非固定记录将按策略自动清理", _retentionCombo),
             BuildRow("最大历史记录数", "控制资料库容量上限（固定记录优先保留）", _maxItemsCombo),
-            BuildRow("跨设备剪贴板同步", "通过已配置的 AIH 服务端在受信任设备间同步历史", syncRight),
             BuildRow("清空历史记录", "仅清空剪贴板历史条目，绝不删除磁盘上的原始文件", _clearHistoryBtn)
         });
 
@@ -339,6 +459,8 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
         var store = LumenClipboardStore.Shared;
         var prefs = store.Preferences;
         var settings = store.Settings;
+        var status = store.Status;
+        var servers = store.Servers;
 
         _suppressEvents = true;
         try
@@ -363,11 +485,107 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
             _maxItemsCombo.SelectedIndex = maxIdx >= 0 ? maxIdx : 1;
 
             _syncSwitch.SetChecked(settings.SyncEnabled, animated);
+
+            // Populate target server dropdown
+            _targetServerCombo.Items.Clear();
+            _serverOptionIds.Clear();
+            _targetServerCombo.Items.Add("不同步");
+            _serverOptionIds.Add(string.Empty);
+            foreach (var s in servers)
+            {
+                _serverOptionIds.Add(s.Id);
+                var label = !string.IsNullOrWhiteSpace(s.Label) && !string.Equals(s.Label, s.Endpoint, StringComparison.Ordinal)
+                    ? $"{s.Label} ({s.Endpoint})"
+                    : s.Endpoint;
+                _targetServerCombo.Items.Add(label);
+            }
+            var currentTarget = settings.SyncTargetProfileId ?? string.Empty;
+            if (!string.IsNullOrEmpty(currentTarget) && !_serverOptionIds.Contains(currentTarget))
+            {
+                _serverOptionIds.Add(currentTarget);
+                _targetServerCombo.Items.Add($"{currentTarget} (未找到)");
+            }
+            var srvIdx = _serverOptionIds.IndexOf(currentTarget);
+            _targetServerCombo.SelectedIndex = srvIdx >= 0 ? srvIdx : 0;
+
+            var prefIdx = Array.FindIndex(
+                _transportOptions,
+                o => string.Equals(o.Value, settings.PreferredTransport ?? "auto", StringComparison.OrdinalIgnoreCase));
+            _preferredTransportCombo.SelectedIndex = prefIdx >= 0 ? prefIdx : 0;
+
+            var lanes = settings.TransferLanes > 0 ? settings.TransferLanes : (status?.Transfer?.ActiveLanes ?? 4);
+            var laneIdx = Array.IndexOf(_laneOptions, lanes);
+            _transferLanesCombo.SelectedIndex = laneIdx >= 0 ? laneIdx : 2;
         }
         finally
         {
             _suppressEvents = false;
         }
+
+        // Sync status / error inline readout (zero alert blocks)
+        var p = V15WinLibTokens.Palette(_isDark);
+        if (!string.IsNullOrWhiteSpace(status?.Sync.LastError))
+        {
+            _hasSyncError = true;
+            _syncStatusText.Text = $"同步异常：{status!.Sync.LastError}";
+            _syncStatusText.Foreground = V15WinColor.Brush(p.Danger);
+        }
+        else
+        {
+            _hasSyncError = false;
+            if (!settings.SyncEnabled)
+            {
+                _syncStatusText.Text = "状态：同步已关闭";
+            }
+            else if (string.IsNullOrWhiteSpace(settings.SyncTargetProfileId))
+            {
+                _syncStatusText.Text = "状态：请选择一个目标 Server 以开始跨设备同步";
+            }
+            else if (status?.Sync.LastSyncAtMs is > 0)
+            {
+                var targetName = !string.IsNullOrWhiteSpace(status.Sync.TargetProfileName)
+                    ? status.Sync.TargetProfileName
+                    : settings.SyncTargetProfileId;
+                _syncStatusText.Text = $"状态：正常 · 上次同步 {LumenFormatters.RelativeTime(status.Sync.LastSyncAtMs.Value)} · 目标 {targetName}";
+            }
+            else
+            {
+                _syncStatusText.Text = "状态：等待首次同步…";
+            }
+            _syncStatusText.Foreground = V15WinColor.Brush(p.Muted);
+        }
+
+        var fp = status?.KeyFingerprint ?? string.Empty;
+        _keyFingerprintText.Text = string.IsNullOrEmpty(fp) ? "未生成" : fp;
+        _keyFingerprintText.Foreground = V15WinColor.Brush(p.Ink);
+
+        if (status?.Transfer is { } tf)
+        {
+            var fabricParts = new List<string>
+            {
+                tf.FabricP2pEnabled == true
+                    ? (tf.FabricPaired == true ? "Fabric P2P 已配对" : "Fabric P2P 就绪")
+                    : "Fabric P2P 未启用"
+            };
+            if (!string.IsNullOrWhiteSpace(tf.FabricNodeId))
+            {
+                var nid = tf.FabricNodeId!;
+                fabricParts.Add($"本机 {(nid.Length > 12 ? nid[..12] : nid)}");
+            }
+            if (!string.IsNullOrWhiteSpace(tf.FabricPeerNodeId))
+            {
+                var pid = tf.FabricPeerNodeId!;
+                fabricParts.Add($"对端 {(pid.Length > 12 ? pid[..12] : pid)}");
+            }
+            _fabricStatusText.Text = string.Join("  ·  ", fabricParts);
+        }
+        else
+        {
+            _fabricStatusText.Text = "Fabric P2P 状态加载中…";
+        }
+        _fabricStatusText.Foreground = V15WinColor.Brush(p.Muted);
+
+        _transportPanel.Update(status, _isDark);
         RebuildExcludedChips();
     }
 
@@ -399,10 +617,17 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
         _excludeInput.CaretBrush = V15WinColor.Brush(p.Accent);
         _excludeInput.BorderBrush = V15WinColor.Brush(p.Line);
         _shortcutSummary.Foreground = V15WinColor.Brush(p.Muted);
+        _syncStatusText.Foreground = V15WinColor.Brush(_hasSyncError ? p.Danger : p.Muted);
+        _keyFingerprintText.Foreground = V15WinColor.Brush(p.Ink);
+        _fabricStatusText.Foreground = V15WinColor.Brush(p.Muted);
 
         ApplyPillTheme(_excludeAddBtn, p);
         ApplyPillTheme(_syncNowBtn, p);
+        ApplyPillTheme(_refreshServersBtn, p);
+        ApplyPillTheme(_copyKeyFpBtn, p);
+        ApplyPillTheme(_probeTransportsBtn, p);
         ApplyPillTheme(_clearHistoryBtn, p);
+        _transportPanel.ApplyTheme(isDark);
         RebuildExcludedChips();
     }
 
@@ -504,6 +729,61 @@ public sealed class V15WinLibrarySettingsView : ScrollViewer
     {
         var (ok, err) = await LumenClipboardStore.Shared.TriggerSyncAsync();
         ToastRequested?.Invoke(ok ? "已触发跨设备同步" : $"同步失败：{err}");
+    }
+
+    private async System.Threading.Tasks.Task UpdateTargetServerAsync(string targetProfileId)
+    {
+        var (ok, _, err) = await LumenClipboardStore.Shared.PatchSettingsAsync(
+            new Dictionary<string, object?> { ["syncTargetProfileId"] = targetProfileId });
+        if (!ok)
+        {
+            ToastRequested?.Invoke($"更新同步目标失败：{err}");
+            SyncFromStore(animated: true);
+            return;
+        }
+        ToastRequested?.Invoke(string.IsNullOrEmpty(targetProfileId) ? "已清除同步目标" : "已切换同步目标并探测路径");
+        await LumenClipboardStore.Shared.ProbeTransportsAsync();
+    }
+
+    private async System.Threading.Tasks.Task UpdatePreferredTransportAsync(string mode, string label)
+    {
+        var (ok, _, err) = await LumenClipboardStore.Shared.PatchSettingsAsync(
+            new Dictionary<string, object?> { ["preferredTransport"] = mode });
+        if (!ok)
+        {
+            ToastRequested?.Invoke($"更新传输策略失败：{err}");
+            SyncFromStore(animated: true);
+            return;
+        }
+        ToastRequested?.Invoke($"传输策略已更新为：{label}");
+        await LumenClipboardStore.Shared.ProbeTransportsAsync();
+    }
+
+    private void CopyKeyFingerprint()
+    {
+        var fp = LumenClipboardStore.Shared.Status?.KeyFingerprint ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(fp))
+        {
+            ToastRequested?.Invoke("尚未生成同步密钥指纹");
+            return;
+        }
+        try
+        {
+            System.Windows.Clipboard.SetText(fp);
+            ToastRequested?.Invoke($"已复制加密密钥指纹 {fp}");
+        }
+        catch
+        {
+            ToastRequested?.Invoke("复制密钥指纹失败");
+        }
+    }
+
+    private async System.Threading.Tasks.Task ProbeTransportsAsync()
+    {
+        if (_probeTransportsBtn.Child is TextBlock tb) tb.Text = "探测中…";
+        var (ok, err) = await LumenClipboardStore.Shared.ProbeTransportsAsync();
+        if (_probeTransportsBtn.Child is TextBlock tb2) tb2.Text = "探测路径";
+        ToastRequested?.Invoke(ok ? "多通道路径探测完成" : $"路径探测失败：{err}");
     }
 
     private void ConfirmClearHistory()

@@ -288,6 +288,255 @@
   color: var(--color-danger);
 }
 
+/* ----------------------------------------------------- network fabric ---- */
+
+.transportSection {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.transportHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.transportSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.transportActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.transportSelect {
+  min-width: 146px;
+}
+
+.laneSelect {
+  min-width: 78px;
+}
+
+.transportHitPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-muted-strong);
+  background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.transportHitPillActive {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 44%, var(--color-border));
+  background: color-mix(in srgb, var(--color-success) 10%, transparent);
+}
+
+.transportDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.transportMetric {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.9;
+}
+
+.transportRatePill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.fabricBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--color-muted-strong);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.fabricBadgePaired {
+  color: var(--color-accent);
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.inFlightRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border));
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.inFlightLabel {
+  font-weight: 500;
+  color: var(--color-heading);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inFlightTrack {
+  flex: 1;
+  min-width: 120px;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-border) 60%, transparent);
+  overflow: hidden;
+}
+
+.inFlightFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--nx-cyan), var(--color-accent));
+  transition: width 220ms ease;
+}
+
+.inFlightMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted-strong);
+  white-space: nowrap;
+}
+
+.pathGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.pathCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface-sunken) 52%, transparent);
+  min-width: 0;
+}
+
+.pathCardActive {
+  border-color: color-mix(in srgb, var(--color-success) 52%, var(--color-border));
+  background: color-mix(in srgb, var(--color-success) 10%, transparent);
+}
+
+.pathCardReady {
+  border-color: color-mix(in srgb, var(--color-accent) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+
+.pathCardStandby {
+  border-color: var(--color-border);
+  opacity: 0.88;
+}
+
+.pathCardUnavailable {
+  border-color: var(--color-border-subtle);
+  opacity: 0.62;
+}
+
+.pathCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pathTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-heading);
+  white-space: nowrap;
+}
+
+.pathIcon {
+  font-size: 12px;
+  color: var(--color-accent);
+}
+
+.pathCardActive .pathIcon {
+  color: var(--color-success);
+}
+
+.pathStateTag {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--color-muted-strong);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pathCardActive .pathStateTag {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 48%, var(--color-border));
+}
+
+.pathCardMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--color-muted);
+  min-width: 0;
+}
+
+.pathCardMeta > span:not(.pathDetail) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pathDetail {
+  font-family: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* --------------------------------------------------------------- body ---- */
 
 .bodyGrid {

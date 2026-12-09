@@ -298,6 +298,12 @@ public sealed class LumenClipboardApiClient : IDisposable
         await SendStatusOnlyAsync(req, ct).ConfigureAwait(false);
     }
 
+    public async Task<LumenProbeTransportsResponse> ProbeTransportsAsync(CancellationToken ct = default)
+    {
+        using var req = CreateAuthorizedRequest(HttpMethod.Post, "/transports/probe", new Dictionary<string, object?>());
+        return await SendJsonAsync<LumenProbeTransportsResponse>(req, ct).ConfigureAwait(false);
+    }
+
     private async Task<T> SendJsonAsync<T>(HttpRequestMessage req, CancellationToken ct)
     {
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
@@ -970,6 +976,21 @@ public sealed class LumenClipboardStore : IDisposable
             });
         }
         catch { }
+    }
+
+    public async Task<(bool Ok, string? Error)> ProbeTransportsAsync()
+    {
+        if (!Api.IsConfigured) return (false, "未连接到本机 AIH Server");
+        try
+        {
+            await Api.ProbeTransportsAsync().ConfigureAwait(false);
+            await RefreshStatusAsync().ConfigureAwait(false);
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
     }
 
     public async Task<(bool Ok, string? Error)> CopyToOsClipboardAsync(string id)

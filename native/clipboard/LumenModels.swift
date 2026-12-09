@@ -282,6 +282,8 @@ struct LumenClipboardSettings: Codable, Equatable {
   var maxItems: Int
   var maxItemBytes: Int64
   var quickOrbitPosition: String
+  var transferLanes: Int
+  var preferredTransport: String
 
   static let defaults = LumenClipboardSettings(
     captureEnabled: false,
@@ -290,14 +292,26 @@ struct LumenClipboardSettings: Codable, Equatable {
     retentionDays: 30,
     maxItems: 500,
     maxItemBytes: 8 * 1024 * 1024,
-    quickOrbitPosition: "bottom"
+    quickOrbitPosition: "bottom",
+    transferLanes: 4,
+    preferredTransport: "auto"
   )
 
   private enum CodingKeys: String, CodingKey {
-    case captureEnabled, syncEnabled, syncTargetProfileId, retentionDays, maxItems, maxItemBytes, quickOrbitPosition
+    case captureEnabled, syncEnabled, syncTargetProfileId, retentionDays, maxItems, maxItemBytes, quickOrbitPosition, transferLanes, preferredTransport
   }
 
-  init(captureEnabled: Bool, syncEnabled: Bool, syncTargetProfileId: String, retentionDays: Int, maxItems: Int, maxItemBytes: Int64, quickOrbitPosition: String) {
+  init(
+    captureEnabled: Bool,
+    syncEnabled: Bool,
+    syncTargetProfileId: String,
+    retentionDays: Int,
+    maxItems: Int,
+    maxItemBytes: Int64,
+    quickOrbitPosition: String,
+    transferLanes: Int = 4,
+    preferredTransport: String = "auto"
+  ) {
     self.captureEnabled = captureEnabled
     self.syncEnabled = syncEnabled
     self.syncTargetProfileId = syncTargetProfileId
@@ -305,6 +319,8 @@ struct LumenClipboardSettings: Codable, Equatable {
     self.maxItems = maxItems
     self.maxItemBytes = maxItemBytes
     self.quickOrbitPosition = quickOrbitPosition
+    self.transferLanes = transferLanes
+    self.preferredTransport = preferredTransport
   }
 
   init(from decoder: Decoder) throws {
@@ -316,6 +332,9 @@ struct LumenClipboardSettings: Codable, Equatable {
     maxItems = try c.decodeIfPresent(Int.self, forKey: .maxItems) ?? 500
     maxItemBytes = try c.decodeIfPresent(Int64.self, forKey: .maxItemBytes) ?? (8 * 1024 * 1024)
     quickOrbitPosition = try c.decodeIfPresent(String.self, forKey: .quickOrbitPosition) ?? "bottom"
+    transferLanes = try c.decodeIfPresent(Int.self, forKey: .transferLanes) ?? 4
+    let rawPref = try c.decodeIfPresent(String.self, forKey: .preferredTransport) ?? "auto"
+    preferredTransport = rawPref.isEmpty ? "auto" : rawPref
   }
 }
 
@@ -333,14 +352,72 @@ struct LumenCaptureStatus: Decodable {
 struct LumenSyncStatus: Decodable {
   let enabled: Bool
   let targetProfileId: String?
+  let targetProfileName: String?
+  let targetEndpoint: String?
+  let activeTransport: String?
+  let currentBps: Int64?
   let lastSyncAtMs: Int64?
   let lastError: String?
 }
 
-struct LumenTransportStatus: Decodable {
+struct LumenTransportStatus: Decodable, Equatable {
   let name: String
+  let kind: String?
+  let label: String?
   let available: Bool
+  let active: Bool?
+  let state: String?
+  let endpoint: String?
+  let rttMs: Int64?
+  let throughputBps: Int64?
+  let priority: Int?
   let detail: String?
+
+  var effectiveKind: String { (kind?.isEmpty == false ? kind! : name) }
+  var displayLabel: String { (label?.isEmpty == false ? label! : name) }
+  var isActive: Bool { active == true || state == "active" }
+}
+
+struct LumenActiveTransfer: Decodable, Equatable {
+  let itemSha: String?
+  let preview: String?
+  let direction: String?
+  let transport: String?
+  let lanes: Int?
+  let bytesTransferred: Int64?
+  let totalBytes: Int64?
+  let chunksDone: Int?
+  let chunksTotal: Int?
+  let currentBps: Int64?
+  let startedAtMs: Int64?
+}
+
+struct LumenTransferTelemetry: Decodable, Equatable {
+  let activeTransport: String?
+  let activeTransportLabel: String?
+  let activeEndpoint: String?
+  let activeRttMs: Int64?
+  let activeLanes: Int?
+  let preferredTransport: String?
+  let currentBps: Int64?
+  let peakBps: Int64?
+  let lastTransferBps: Int64?
+  let lastTransferBytes: Int64?
+  let lastTransferDurationMs: Int64?
+  let lastTransferTransport: String?
+  let lastTransferAtMs: Int64?
+  let fabricNodeId: String?
+  let fabricPeerNodeId: String?
+  let fabricPaired: Bool?
+  let fabricP2pEnabled: Bool?
+  let lastProbeAtMs: Int64?
+  let inFlight: LumenActiveTransfer?
+}
+
+struct LumenProbeTransportsResponse: Decodable {
+  let ok: Bool?
+  let transports: [LumenTransportStatus]?
+  let transfer: LumenTransferTelemetry?
 }
 
 struct LumenClipboardStatus: Decodable {
@@ -351,12 +428,13 @@ struct LumenClipboardStatus: Decodable {
   let deviceName: String
   let keyFingerprint: String
   let transports: [LumenTransportStatus]
+  let transfer: LumenTransferTelemetry?
   let itemCount: Int
   let pinnedCount: Int
   let quickOrbitPosition: String
 
   private enum CodingKeys: String, CodingKey {
-    case platform, capture, sync, deviceId, deviceName, keyFingerprint, transports, itemCount, pinnedCount, quickOrbitPosition
+    case platform, capture, sync, deviceId, deviceName, keyFingerprint, transports, transfer, itemCount, pinnedCount, quickOrbitPosition
   }
 
   init(from decoder: Decoder) throws {
@@ -365,11 +443,21 @@ struct LumenClipboardStatus: Decodable {
     capture = try c.decodeIfPresent(LumenCaptureStatus.self, forKey: .capture)
       ?? LumenCaptureStatus(enabled: false, supported: true, running: false, reason: nil)
     sync = try c.decodeIfPresent(LumenSyncStatus.self, forKey: .sync)
-      ?? LumenSyncStatus(enabled: false, targetProfileId: nil, lastSyncAtMs: nil, lastError: nil)
+      ?? LumenSyncStatus(
+        enabled: false,
+        targetProfileId: nil,
+        targetProfileName: nil,
+        targetEndpoint: nil,
+        activeTransport: nil,
+        currentBps: nil,
+        lastSyncAtMs: nil,
+        lastError: nil
+      )
     deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId) ?? ""
     deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
     keyFingerprint = try c.decodeIfPresent(String.self, forKey: .keyFingerprint) ?? ""
     transports = try c.decodeIfPresent([LumenTransportStatus].self, forKey: .transports) ?? []
+    transfer = try c.decodeIfPresent(LumenTransferTelemetry.self, forKey: .transfer)
     itemCount = try c.decodeIfPresent(Int.self, forKey: .itemCount) ?? 0
     pinnedCount = try c.decodeIfPresent(Int.self, forKey: .pinnedCount) ?? 0
     quickOrbitPosition = try c.decodeIfPresent(String.self, forKey: .quickOrbitPosition) ?? "bottom"
@@ -482,6 +570,14 @@ enum LumenFormatters {
     let mb = kb / 1024.0
     if mb < 1024 { return String(format: "%.1f MB", mb) }
     return String(format: "%.2f GB", mb / 1024.0)
+  }
+
+  static func throughput(_ bps: Int64) -> String {
+    if bps <= 0 { return "0 B/s" }
+    if bps < 1024 { return "\(bps) B/s" }
+    let kb = Double(bps) / 1024.0
+    if kb < 1024 { return String(format: "%.1f KB/s", kb) }
+    return String(format: "%.2f MB/s", kb / 1024.0)
   }
 
   static func relativeTime(fromMs ms: Int64) -> String {

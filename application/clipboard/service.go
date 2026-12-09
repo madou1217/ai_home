@@ -963,6 +963,11 @@ func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	if v, ok := raw[SettingTransferEndpoints]; ok {
 		settings.TransferEndpoints = splitTransferEndpoints(v)
 	}
+	if v, ok := raw[SettingPreferredTransport]; ok {
+		if normalized, valid := NormalizePreferredTransport(v); valid {
+			settings.PreferredTransport = normalized
+		}
+	}
 	return settings, nil
 }
 
@@ -1040,6 +1045,14 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (Sett
 		}
 		transferEndpoints = normalized
 	}
+	var preferredTransport string
+	if patch.PreferredTransport != nil {
+		normalized, valid := NormalizePreferredTransport(*patch.PreferredTransport)
+		if !valid {
+			return Settings{}, fmt.Errorf("%w: preferredTransport is invalid", ErrInvalidInput)
+		}
+		preferredTransport = normalized
+	}
 	if patch.RetentionDays != nil {
 		if err := s.store.SetSetting(ctx, SettingRetentionDays, strconv.Itoa(*patch.RetentionDays), nowMs); err != nil {
 			return Settings{}, err
@@ -1087,6 +1100,11 @@ func (s *Service) UpdateSettings(ctx context.Context, patch SettingsPatch) (Sett
 	}
 	if patch.TransferEndpoints != nil {
 		if err := s.store.SetSetting(ctx, SettingTransferEndpoints, strings.Join(transferEndpoints, "\n"), nowMs); err != nil {
+			return Settings{}, err
+		}
+	}
+	if patch.PreferredTransport != nil {
+		if err := s.store.SetSetting(ctx, SettingPreferredTransport, preferredTransport, nowMs); err != nil {
 			return Settings{}, err
 		}
 	}
@@ -1138,6 +1156,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		syncStatus.LastError = strings.TrimSpace(v)
 	}
 	transports := []TransportStatus{}
+	var telemetry *TransferTelemetry
 	if s.probe != nil {
 		captureStatus = s.probe.CaptureStatus()
 		captureStatus.Enabled = settings.CaptureEnabled
@@ -1148,8 +1167,29 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		if liveSync.LastError != "" {
 			syncStatus.LastError = liveSync.LastError
 		}
+		if liveSync.TargetProfileName != "" {
+			syncStatus.TargetProfileName = liveSync.TargetProfileName
+		}
+		if liveSync.TargetEndpoint != "" {
+			syncStatus.TargetEndpoint = liveSync.TargetEndpoint
+		}
+		if liveSync.ActiveTransport != "" {
+			syncStatus.ActiveTransport = liveSync.ActiveTransport
+		}
+		if liveSync.CurrentBps > 0 {
+			syncStatus.CurrentBps = liveSync.CurrentBps
+		}
 		if t := s.probe.Transports(); t != nil {
 			transports = t
+		}
+		if tp, ok := s.probe.(TransferTelemetryProbe); ok {
+			telemetry = tp.TransferTelemetry()
+		}
+	}
+	if telemetry != nil {
+		telemetry.PreferredTransport = settings.PreferredTransport
+		if telemetry.InFlight == nil && settings.TransferLanes > 0 {
+			telemetry.ActiveLanes = settings.TransferLanes
 		}
 	}
 
@@ -1161,6 +1201,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		DeviceName:         device.Name,
 		KeyFingerprint:     fingerprint,
 		Transports:         transports,
+		Transfer:           telemetry,
 		ItemCount:          total,
 		PinnedCount:        pinned,
 		Devices:            devices,

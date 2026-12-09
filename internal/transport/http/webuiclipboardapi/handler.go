@@ -70,6 +70,10 @@ type Handler struct {
 	Service           *clipboard.Service
 	Servers           func(context.Context) ([]ServerProfileView, error)
 	SyncRun           func(context.Context) error
+	PeerInfo          func(context.Context) clipboardruntime.PeerTransportInfo
+	PeerPair          func(context.Context, clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error)
+	ProbeTransports   func(context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry)
+	Meter             *clipboardruntime.TransferMeter
 	Transfers         *clipboardruntime.TransferReceiver
 	ClipboardWriter   ClipboardWriter
 	MaxBody           int64
@@ -121,6 +125,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleEvents(w, r)
 	case rest == "servers":
 		h.handleServers(w, r)
+	case rest == "transports/probe":
+		h.handleTransportsProbe(w, r)
+	case rest == "sync/peer-info":
+		h.handleSyncPeerInfo(w, r)
+	case rest == "sync/peer-pair":
+		h.handleSyncPeerPair(w, r)
 	case rest == "sync/key":
 		h.handleSyncKey(w, r)
 	case rest == "sync/transfers":
@@ -916,14 +926,36 @@ func (h *Handler) handleSyncTransfer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "clipboard_transfer_unavailable", "剪贴板传输未就绪")
 		return
 	}
+	if h.Meter != nil {
+		now := time.Now()
+		preview := ""
+		if stub, ok, _ := h.Service.GetBySHA(r.Context(), chunk.ItemSHA); ok {
+			preview = stub.Preview
+		}
+		transport, _, _ := h.Meter.ActiveTransport()
+		h.Meter.EnsureTransfer(chunk.ItemSHA, preview, "download", transport, 0, chunk.TotalBytes, chunk.ChunkCount, now)
+	}
 	complete, err := h.Transfers.Accept(r.Context(), chunk, chunk.Sealed, key)
 	if err != nil {
+		if h.Meter != nil {
+			transport, _, _ := h.Meter.ActiveTransport()
+			h.Meter.FinishTransferForItem(chunk.ItemSHA, transport, 0, false, time.Now())
+		}
 		if errors.Is(err, clipboardruntime.ErrSyncDecryptFailed) {
 			writeError(w, http.StatusBadRequest, "clipboard_sync_decrypt_failed", "同步分片解密失败")
 			return
 		}
 		h.writeDomainError(w, err)
 		return
+	}
+	if h.Meter != nil {
+		approxPlain := int64(len(chunk.Sealed) * 3 / 4)
+		transport, _, _ := h.Meter.ActiveTransport()
+		now := time.Now()
+		h.Meter.RecordBytes(transport, approxPlain, 0, chunk.ChunkIndex+1, now)
+		if complete {
+			h.Meter.FinishTransferForItem(chunk.ItemSHA, transport, chunk.TotalBytes, true, now)
+		}
 	}
 	status := http.StatusAccepted
 	if complete {
@@ -969,7 +1001,9 @@ func (h *Handler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	nowMs := time.Now().UnixMilli()
 	ids := make(map[string]string, len(body.Items))
 	dedup := make(map[string]bool, len(body.Items))
+	var receivedBytes int64
 	for _, sealed := range body.Items {
+		receivedBytes += int64(len(sealed.Sealed))
 		payload, openErr := clipboardruntime.OpenSyncPayload(key, sealed)
 		if openErr != nil {
 			writeError(w, http.StatusBadRequest, "clipboard_sync_decrypt_failed", "同步负载解密失败")
@@ -997,6 +1031,10 @@ func (h *Handler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		}
 		ids[shaKey] = res.Item.ID
 		dedup[shaKey] = res.Deduplicated
+	}
+	if h.Meter != nil && receivedBytes > 0 {
+		transport, _, _ := h.Meter.ActiveTransport()
+		h.Meter.RecordBytes(transport, receivedBytes, 0, 0, time.Now())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ids":   ids,
@@ -1117,6 +1155,67 @@ func (h *Handler) handleSyncRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *Handler) handleTransportsProbe(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
+		return
+	}
+	if h.ProbeTransports == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"transports": clipboardruntime.DetectTransports(),
+		})
+		return
+	}
+	transports, telemetry := h.ProbeTransports(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"transports": transports,
+		"transfer":   telemetry,
+	})
+}
+
+func (h *Handler) handleSyncPeerInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
+		return
+	}
+	if h.PeerInfo == nil {
+		writeJSON(w, http.StatusOK, clipboardruntime.PeerTransportInfo{})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.PeerInfo(r.Context()))
+}
+
+func (h *Handler) handleSyncPeerPair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "不支持的请求方法")
+		return
+	}
+	var remote clipboardruntime.PeerTransportInfo
+	if err := h.decodeJSON(w, r, &remote); err != nil {
+		h.writeDecodeError(w, err)
+		return
+	}
+	if h.PeerPair == nil {
+		if h.PeerInfo != nil {
+			writeJSON(w, http.StatusOK, h.PeerInfo(r.Context()))
+			return
+		}
+		writeJSON(w, http.StatusOK, clipboardruntime.PeerTransportInfo{})
+		return
+	}
+	local, err := h.PeerPair(r.Context(), remote)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "clipboard_peer_pair_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, local)
 }
 
 func (h *Handler) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

@@ -16,6 +16,7 @@ import (
 	"github.com/madou1217/ai_home/internal/runtime/clipboardio"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardruntime"
 	"github.com/madou1217/ai_home/internal/runtime/clipboardsource"
+	"github.com/madou1217/ai_home/internal/runtime/sshtunnel"
 	"github.com/madou1217/ai_home/internal/transport/http/webuiclipboardapi"
 )
 
@@ -25,6 +26,8 @@ type clipboardRuntime struct {
 	service *clipboard.Service
 	capture *clipboardruntime.Capture
 	syncer  *clipboardruntime.Syncer
+	handler *webuiclipboardapi.Handler
+	tunnels *sshtunnel.Supervisor
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 
@@ -146,6 +149,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		&http.Client{Timeout: 30 * time.Second, CheckRedirect: rejectOAuthRedirect},
 		time.Now,
 	)
+	syncer.SetProfileLabelResolver(serverProfiles.ResolveLabel)
 	capture.SetOnIngest(syncer.Trigger)
 	service.SetRuntimeProbe(clipboardruntime.NewProbe(capture, syncer))
 
@@ -155,6 +159,7 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		service: service,
 		capture: capture,
 		syncer:  syncer,
+		tunnels: dependencies.ReverseTunnels,
 		cancel:  runCancel,
 	}
 	runtime.quickOrbitPosition.Store(clipboard.DefaultQuickOrbitPosition)
@@ -191,7 +196,12 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 	handler.SyncRun = func(runCtx context.Context) error {
 		return syncer.SyncOnce(runCtx)
 	}
+	handler.ProbeTransports = func(probeCtx context.Context) ([]clipboard.TransportStatus, *clipboard.TransferTelemetry) {
+		return syncer.ProbeTransports(probeCtx)
+	}
+	handler.Meter = syncer.Meter()
 	handler.OnSettingsChanged = applySettings
+	runtime.handler = handler
 
 	runtime.wg.Add(4)
 	// Startup recovery can skip while another process owns a shared lease.
@@ -263,10 +273,30 @@ func newClipboardRuntime(ctx context.Context, dependencies webuiRouteDependencie
 		{Pattern: webuiclipboardapi.Path + "/status", Handler: handler},
 		{Pattern: webuiclipboardapi.Path + "/events", Handler: handler, SkipPublicAlias: true},
 		{Pattern: webuiclipboardapi.Path + "/servers", Handler: handler},
+		{Pattern: webuiclipboardapi.Path + "/transports/probe", Handler: handler},
 		{Pattern: webuiclipboardapi.Path + "/sync-run", Handler: handler},
 		{Pattern: webuiclipboardapi.Path + "/sync/", Handler: handler, SkipPublicAlias: true},
 	}
 	return runtime, routes, nil
+}
+
+// AttachFabric binds the Network Fabric runtime (if enabled) and overlay/tunnel
+// transport prober onto the clipboard syncer and management handler.
+func (r *clipboardRuntime) AttachFabric(aiHomeDir string, fabric *fabricRuntime) {
+	if r == nil || r.syncer == nil {
+		return
+	}
+	bridge := newClipboardFabricBridge(aiHomeDir, fabric, r.service, r.tunnels)
+	r.syncer.SetFabricBridge(bridge)
+	if r.handler != nil {
+		r.handler.PeerInfo = bridge.LocalPeerInfo
+		r.handler.PeerPair = func(ctx context.Context, remote clipboardruntime.PeerTransportInfo) (clipboardruntime.PeerTransportInfo, error) {
+			if _, err := bridge.AutoPairPeer(ctx, "incoming-"+remote.DeviceID, remote); err != nil {
+				return clipboardruntime.PeerTransportInfo{}, err
+			}
+			return bridge.LocalPeerInfo(ctx), nil
+		}
+	}
 }
 
 var _ io.Closer = (*clipboardRuntime)(nil)

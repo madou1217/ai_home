@@ -354,6 +354,8 @@ public sealed class LumenClipboardSettings
     [JsonPropertyName("maxItems")] public int MaxItems { get; set; } = 500;
     [JsonPropertyName("maxItemBytes")] public long MaxItemBytes { get; set; } = 8 * 1024 * 1024;
     [JsonPropertyName("quickOrbitPosition")] public string QuickOrbitPosition { get; set; } = "bottom";
+    [JsonPropertyName("transferLanes")] public int TransferLanes { get; set; } = 4;
+    [JsonPropertyName("preferredTransport")] public string PreferredTransport { get; set; } = "auto";
 
     public static LumenClipboardSettings Defaults() => new()
     {
@@ -363,7 +365,9 @@ public sealed class LumenClipboardSettings
         RetentionDays = 30,
         MaxItems = 500,
         MaxItemBytes = 8 * 1024 * 1024,
-        QuickOrbitPosition = "bottom"
+        QuickOrbitPosition = "bottom",
+        TransferLanes = 4,
+        PreferredTransport = "auto"
     };
 }
 
@@ -384,6 +388,10 @@ public sealed class LumenSyncStatus
 {
     [JsonPropertyName("enabled")] public bool Enabled { get; set; }
     [JsonPropertyName("targetProfileId")] public string? TargetProfileId { get; set; }
+    [JsonPropertyName("targetProfileName")] public string? TargetProfileName { get; set; }
+    [JsonPropertyName("targetEndpoint")] public string? TargetEndpoint { get; set; }
+    [JsonPropertyName("activeTransport")] public string? ActiveTransport { get; set; }
+    [JsonPropertyName("currentBps")] public long? CurrentBps { get; set; }
     [JsonPropertyName("lastSyncAtMs")] public long? LastSyncAtMs { get; set; }
     [JsonPropertyName("lastError")] public string? LastError { get; set; }
 }
@@ -391,8 +399,65 @@ public sealed class LumenSyncStatus
 public sealed class LumenTransportStatus
 {
     [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
+    [JsonPropertyName("kind")] public string? Kind { get; set; }
+    [JsonPropertyName("label")] public string? Label { get; set; }
     [JsonPropertyName("available")] public bool Available { get; set; }
+    [JsonPropertyName("active")] public bool Active { get; set; }
+    [JsonPropertyName("state")] public string? State { get; set; }
+    [JsonPropertyName("endpoint")] public string? Endpoint { get; set; }
+    [JsonPropertyName("rttMs")] public long? RttMs { get; set; }
+    [JsonPropertyName("throughputBps")] public long? ThroughputBps { get; set; }
+    [JsonPropertyName("priority")] public int? Priority { get; set; }
     [JsonPropertyName("detail")] public string? Detail { get; set; }
+
+    [JsonIgnore] public string EffectiveKind => !string.IsNullOrEmpty(Kind) ? Kind : Name;
+    [JsonIgnore] public string DisplayLabel => !string.IsNullOrEmpty(Label) ? Label : Name;
+    [JsonIgnore] public bool IsActive => Active || string.Equals(State, "active", StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class LumenActiveTransfer
+{
+    [JsonPropertyName("itemSha")] public string? ItemSha { get; set; }
+    [JsonPropertyName("preview")] public string? Preview { get; set; }
+    [JsonPropertyName("direction")] public string? Direction { get; set; }
+    [JsonPropertyName("transport")] public string? Transport { get; set; }
+    [JsonPropertyName("lanes")] public int? Lanes { get; set; }
+    [JsonPropertyName("bytesTransferred")] public long? BytesTransferred { get; set; }
+    [JsonPropertyName("totalBytes")] public long? TotalBytes { get; set; }
+    [JsonPropertyName("chunksDone")] public int? ChunksDone { get; set; }
+    [JsonPropertyName("chunksTotal")] public int? ChunksTotal { get; set; }
+    [JsonPropertyName("currentBps")] public long? CurrentBps { get; set; }
+    [JsonPropertyName("startedAtMs")] public long? StartedAtMs { get; set; }
+}
+
+public sealed class LumenTransferTelemetry
+{
+    [JsonPropertyName("activeTransport")] public string? ActiveTransport { get; set; }
+    [JsonPropertyName("activeTransportLabel")] public string? ActiveTransportLabel { get; set; }
+    [JsonPropertyName("activeEndpoint")] public string? ActiveEndpoint { get; set; }
+    [JsonPropertyName("activeRttMs")] public long? ActiveRttMs { get; set; }
+    [JsonPropertyName("activeLanes")] public int? ActiveLanes { get; set; }
+    [JsonPropertyName("preferredTransport")] public string? PreferredTransport { get; set; }
+    [JsonPropertyName("currentBps")] public long? CurrentBps { get; set; }
+    [JsonPropertyName("peakBps")] public long? PeakBps { get; set; }
+    [JsonPropertyName("lastTransferBps")] public long? LastTransferBps { get; set; }
+    [JsonPropertyName("lastTransferBytes")] public long? LastTransferBytes { get; set; }
+    [JsonPropertyName("lastTransferDurationMs")] public long? LastTransferDurationMs { get; set; }
+    [JsonPropertyName("lastTransferTransport")] public string? LastTransferTransport { get; set; }
+    [JsonPropertyName("lastTransferAtMs")] public long? LastTransferAtMs { get; set; }
+    [JsonPropertyName("fabricNodeId")] public string? FabricNodeId { get; set; }
+    [JsonPropertyName("fabricPeerNodeId")] public string? FabricPeerNodeId { get; set; }
+    [JsonPropertyName("fabricPaired")] public bool? FabricPaired { get; set; }
+    [JsonPropertyName("fabricP2pEnabled")] public bool? FabricP2pEnabled { get; set; }
+    [JsonPropertyName("lastProbeAtMs")] public long? LastProbeAtMs { get; set; }
+    [JsonPropertyName("inFlight")] public LumenActiveTransfer? InFlight { get; set; }
+}
+
+public sealed class LumenProbeTransportsResponse
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("transports")] public List<LumenTransportStatus>? Transports { get; set; }
+    [JsonPropertyName("transfer")] public LumenTransferTelemetry? Transfer { get; set; }
 }
 
 public sealed class LumenClipboardStatus
@@ -404,6 +469,7 @@ public sealed class LumenClipboardStatus
     [JsonPropertyName("deviceName")] public string DeviceName { get; set; } = string.Empty;
     [JsonPropertyName("keyFingerprint")] public string KeyFingerprint { get; set; } = string.Empty;
     [JsonPropertyName("transports")] public List<LumenTransportStatus> Transports { get; set; } = new();
+    [JsonPropertyName("transfer")] public LumenTransferTelemetry? Transfer { get; set; }
     [JsonPropertyName("itemCount")] public int ItemCount { get; set; }
     [JsonPropertyName("pinnedCount")] public int PinnedCount { get; set; }
     [JsonPropertyName("quickOrbitPosition")] public string QuickOrbitPosition { get; set; } = "bottom";
@@ -729,6 +795,15 @@ public static class LumenFormatters
         var mins = total / 60;
         var secs = total % 60;
         return $"{mins}:{secs:D2}";
+    }
+
+    public static string Throughput(long bps)
+    {
+        if (bps <= 0) return "0 B/s";
+        if (bps < 1024) return $"{bps} B/s";
+        var kb = bps / 1024.0;
+        if (kb < 1024) return $"{kb:0.0} KB/s";
+        return $"{kb / 1024.0:0.00} MB/s";
     }
 
     public static BitmapImage? DecodeBitmapImage(byte[] data, int decodePixelWidth = 0)

@@ -38,6 +38,9 @@ export interface ClipboardSettings {
   retentionDays: number;
   maxItems: number;
   maxItemBytes: number;
+  transferLanes?: number;
+  transferChunkBytes?: number;
+  preferredTransport?: string;
 }
 
 export type ClipboardSettingsPatch = Partial<ClipboardSettings>;
@@ -59,14 +62,63 @@ export interface ClipboardCaptureStatus {
 export interface ClipboardSyncStatus {
   enabled: boolean;
   targetProfileId?: string;
+  targetProfileName?: string;
+  targetEndpoint?: string;
+  activeTransport?: string;
+  currentBps?: number;
   lastSyncAtMs?: number;
   lastError?: string;
 }
 
 export interface ClipboardTransportStatus {
   name: string;
+  kind?: string;
+  label?: string;
   available: boolean;
+  active?: boolean;
+  state?: string;
+  endpoint?: string;
+  rttMs?: number;
+  throughputBps?: number;
+  priority?: number;
   detail?: string;
+}
+
+export interface ClipboardActiveTransfer {
+  itemSha?: string;
+  preview?: string;
+  direction?: 'upload' | 'download' | string;
+  transport?: string;
+  lanes?: number;
+  bytesTransferred?: number;
+  totalBytes?: number;
+  chunksDone?: number;
+  chunksTotal?: number;
+  currentBps?: number;
+  startedAtMs?: number;
+}
+
+export interface ClipboardTransferTelemetry {
+  activeTransport?: string;
+  activeTransportLabel?: string;
+  activeEndpoint?: string;
+  activeRttMs?: number;
+  activeLanes?: number;
+  preferredTransport?: string;
+  currentBps?: number;
+  peakBps?: number;
+  lastTransferBps?: number;
+  lastTransferBytes?: number;
+  lastTransferDurationMs?: number;
+  lastTransferTransport?: string;
+  lastTransferAtMs?: number;
+  fabricNodeId?: string;
+  fabricPeerNodeId?: string;
+  fabricPaired?: boolean;
+  fabricP2pEnabled?: boolean;
+  fabricListeners?: Record<string, string>;
+  lastProbeAtMs?: number;
+  inFlight?: ClipboardActiveTransfer;
 }
 
 export interface ClipboardStatus {
@@ -77,6 +129,7 @@ export interface ClipboardStatus {
   deviceName: string;
   keyFingerprint: string;
   transports: ClipboardTransportStatus[];
+  transfer?: ClipboardTransferTelemetry;
   itemCount: number;
   pinnedCount: number;
   devices?: ClipboardDevice[];
@@ -206,5 +259,19 @@ export const clipboardAPI = {
 
   triggerSync: async (): Promise<void> => {
     await api.post(`${BASE}/sync-run`, {});
+  },
+
+  probeTransports: async (): Promise<{
+    transports: ClipboardTransportStatus[];
+    transfer?: ClipboardTransferTelemetry;
+  }> => {
+    const response = await api.post<{
+      transports?: ClipboardTransportStatus[];
+      transfer?: ClipboardTransferTelemetry;
+    }>(`${BASE}/transports/probe`, {});
+    return {
+      transports: Array.isArray(response.data?.transports) ? response.data.transports : [],
+      transfer: response.data?.transfer
+    };
   }
 };

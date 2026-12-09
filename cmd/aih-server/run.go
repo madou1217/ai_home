@@ -97,7 +97,7 @@ func run(
 		return err
 	}
 	runtimeWitness, _ := runtime.lookupEnv("AIH_NETWORK_RUNTIME_WITNESS")
-	fabricEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_ENABLED")
+	fabricEnv := resolveNetworkFabricEnv(runtime)
 	var witnessDirectory *string
 	if path, found := runtime.lookupEnv("AIH_NETWORK_WITNESS_DIR"); found {
 		witnessDirectory = &path
@@ -105,14 +105,14 @@ func run(
 	if runtimeWitness != "" && runtimeWitness != "0" && runtimeWitness != "1" {
 		return errors.New("aih-server: invalid AIH_NETWORK_RUNTIME_WITNESS")
 	}
-	if runtimeWitness == "1" && (fabricEnabled != "1" || witnessDirectory == nil || !filepath.IsAbs(*witnessDirectory)) {
+	if runtimeWitness == "1" && (!fabricEnv.enabled || witnessDirectory == nil || !filepath.IsAbs(*witnessDirectory)) {
 		return errors.New("aih-server: runtime witness requires enabled Fabric and an independent absolute witness directory")
 	}
 	receiptIndex, err := ni.ParseReceiptIndexConfig(runtime.lookupEnv)
 	if err != nil {
 		return err
 	}
-	if receiptIndex != nil && (runtimeWitness != "1" || fabricEnabled != "1") {
+	if receiptIndex != nil && (runtimeWitness != "1" || !fabricEnv.enabled) {
 		return ni.ErrReceiptIndex
 	}
 	config, err := loadCommandConfig(args, runtime)
@@ -183,62 +183,25 @@ func run(
 	defer func() { _ = proxyPool.Close() }()
 	go outboundproxy.Watch(ctx, proxyPool, config.aiHomeDir, config.proxyURL, 0)
 	desktopOwner, _ := runtime.lookupEnv("AIH_DESKTOP_TRANSLATION_OWNER")
-	fabricListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_PROBE_LISTEN")
-	fabricClipboardListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_LISTEN")
-	fabricDiscoveryInterface, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_INTERFACE")
-	fabricDiscoveryIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_DISCOVERY_IP")
-	p2pEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_ENABLED")
-	p2pBindIP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IP")
-	p2pBindIPv6, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_P2P_BIND_IPV6")
-	quicListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_QUIC_LISTEN")
-	clipboardQUICListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_CLIPBOARD_QUIC_LISTEN")
-	bulkTCP, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_LISTEN")
-	bulkTCPSession, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_TCP_SESSION_LISTEN")
-	bulkQUIC, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_QUIC_LISTEN")
-	bulkMaxMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MAX_MIB")
-	bulkMinFreeMiB, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_MIN_FREE_MIB")
-	bulkRelayEnabled, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_BULK_RELAY_ENABLED")
-	relayListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RELAY_LISTEN")
-	rendezvousListen, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN")
-	rendezvousListenIPv6, _ := runtime.lookupEnv("AIH_NETWORK_FABRIC_RENDEZVOUS_LISTEN_IPV6")
-	server, err := aihserver.New(ctx, aihserver.Options{
-		AccountWriterLease:                writer,
-		EnableNetworkFabric:               fabricEnabled == "1",
-		NetworkFabricWitnessDirectory:     witnessDirectory,
-		NetworkFabricRuntimeWitness:       runtimeWitness == "1",
-		NetworkFabricReceiptIndex:         receiptIndex,
-		NetworkFabricP2PEnabled:           p2pEnabled == "1",
-		NetworkFabricP2PBindIP:            p2pBindIP,
-		NetworkFabricP2PBindIPv6:          p2pBindIPv6,
-		NetworkFabricQUICListen:           quicListen,
-		NetworkFabricClipboardQUICListen:  clipboardQUICListen,
-		NetworkFabricBulkTCPListen:        bulkTCP,
-		NetworkFabricBulkTCPSessionListen: bulkTCPSession,
-		NetworkFabricBulkQUICListen:       bulkQUIC,
-		NetworkFabricBulkMaxMiB:           bulkMaxMiB,
-		NetworkFabricBulkMinFreeMiB:       bulkMinFreeMiB,
-		NetworkFabricBulkRelayEnabled:     bulkRelayEnabled == "1",
-		NetworkFabricRelayListen:          relayListen,
-		NetworkFabricRendezvousListen:     rendezvousListen,
-		NetworkFabricRendezvousListenIPv6: rendezvousListenIPv6,
-		NetworkFabricProbeListen:          fabricListen,
-		NetworkFabricClipboardListen:      fabricClipboardListen,
-		NetworkFabricDiscoveryInterface:   fabricDiscoveryInterface,
-		NetworkFabricDiscoveryIP:          fabricDiscoveryIP,
-		AIHomeDir:                         config.aiHomeDir,
-		ProxyPool:                         proxyPool,
-		NodeBaseURL:                       config.nodeBaseURL,
-		SelfBaseURL:                       config.selfBaseURL(),
-		FrontDoorBaseURL:                  config.frontDoorBaseURL(),
-		DesktopManagedByHost:              desktopOwner == "node",
-		ManagementKey:                     func() string { return managementKey },
-		ManagementKeyRotated:              func(value string) { managementKey = value },
-		ClientKey:                         func() string { return clientKey },
-		ModelDiscoverers:                  runtime.models,
-		DelegateCredentialRefresh:         config.delegateCredentialRefresh,
-		UpstreamErrorRuleProviders:        config.upstreamErrorRuleProviders,
-		WebDir:                            config.webDir,
-		RequestShutdown:                   runtime.requestShutdown,
+	serverOpts := aihserver.Options{
+		AccountWriterLease:            writer,
+		NetworkFabricWitnessDirectory: witnessDirectory,
+		NetworkFabricRuntimeWitness:   runtimeWitness == "1",
+		NetworkFabricReceiptIndex:     receiptIndex,
+		AIHomeDir:                     config.aiHomeDir,
+		ProxyPool:                     proxyPool,
+		NodeBaseURL:                   config.nodeBaseURL,
+		SelfBaseURL:                   config.selfBaseURL(),
+		FrontDoorBaseURL:              config.frontDoorBaseURL(),
+		DesktopManagedByHost:          desktopOwner == "node",
+		ManagementKey:                 func() string { return managementKey },
+		ManagementKeyRotated:          func(value string) { managementKey = value },
+		ClientKey:                     func() string { return clientKey },
+		ModelDiscoverers:              runtime.models,
+		DelegateCredentialRefresh:     config.delegateCredentialRefresh,
+		UpstreamErrorRuleProviders:    config.upstreamErrorRuleProviders,
+		WebDir:                        config.webDir,
+		RequestShutdown:               runtime.requestShutdown,
 		CodexHooks: aihserver.CodexHooksOptions{
 			EnableCLIHook:                config.codexHooks.enableCLIHook,
 			EnableDesktopHook:            config.codexHooks.enableDesktopHook,
@@ -256,7 +219,14 @@ func run(
 			"aih-server http: ",
 			log.Ldate|log.Ltime|log.LUTC,
 		),
-	})
+	}
+	fabricEnv.applyToOptions(&serverOpts)
+	server, err := aihserver.New(ctx, serverOpts)
+	if err != nil && fabricEnv.autoEnabled && strings.Contains(err.Error(), "network fabric:") {
+		log.Printf("default network fabric auto-init degraded (%v); retrying without fabric listeners", err)
+		resolvedFabricEnv{}.applyToOptions(&serverOpts)
+		server, err = aihserver.New(ctx, serverOpts)
+	}
 	if err != nil {
 		return err
 	}

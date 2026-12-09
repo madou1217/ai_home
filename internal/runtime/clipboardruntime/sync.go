@@ -501,7 +501,15 @@ type Syncer struct {
 	transferLanes      int
 	transferChunkBytes int
 	transferEndpoints  []string
+	preferredTransport string
 	laneLimiter        *LaneLimiter
+
+	meter        *TransferMeter
+	fabricMu     sync.RWMutex
+	fabric       FabricBridge
+	resolveLabel func(context.Context, string) string
+	peerBinding  *FabricPeerBinding
+	lastProbeAt  time.Time
 }
 
 // NewSyncer constructs a Syncer with sensible defaults.
@@ -532,7 +540,9 @@ func NewSyncer(service *clipboard.Service, resolver ProfileResolver, client *htt
 		bulkGate:           &BulkGate{},
 		transferLanes:      lanes,
 		transferChunkBytes: chunkBytes,
+		preferredTransport: clipboard.DefaultPreferredTransport,
 		laneLimiter:        NewLaneLimiter(lanes),
+		meter:              NewTransferMeter(),
 	}
 }
 
@@ -553,13 +563,22 @@ func (s *Syncer) Status() clipboard.SyncStatus {
 		return clipboard.SyncStatus{}
 	}
 	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	return clipboard.SyncStatus{
+	st := clipboard.SyncStatus{
 		Enabled:         s.enabled,
 		TargetProfileID: s.targetID,
 		LastSyncAtMs:    s.lastSync,
 		LastError:       s.lastErr,
 	}
+	s.stateMu.Unlock()
+	if s.meter != nil {
+		st.TargetProfileName, st.TargetEndpoint = s.meter.TargetMeta()
+		snap := s.meter.Snapshot(s.Clock())
+		if snap != nil {
+			st.ActiveTransport = snap.ActiveTransport
+			st.CurrentBps = snap.CurrentBps
+		}
+	}
+	return st
 }
 
 // Run executes an initial sync check on start, then loops every 5s or on Trigger until ctx is canceled.
@@ -648,14 +667,26 @@ func (s *Syncer) runSyncLocked(ctx context.Context, profileID string) error {
 	if err := network.ValidateEndpoint(endpoint); err != nil {
 		return err
 	}
+	profileName := ""
+	s.fabricMu.RLock()
+	labelFn := s.resolveLabel
+	s.fabricMu.RUnlock()
+	if labelFn != nil {
+		profileName = labelFn(ctx, profileID)
+	}
+	s.meter.SetPreferences(profileName, endpoint, s.currentPreferredTransport(), s.currentLanes())
+
 	localKey, localFP, err := s.Service.EnsureSyncKey(ctx)
 	if err != nil {
 		return err
 	}
+	pairStarted := s.Clock()
 	activeKey, err := s.pairSyncKey(ctx, endpoint, mgmtKey, localKey, localFP)
 	if err != nil {
 		return err
 	}
+	primaryRTTMs := maxInt64Sync(1, s.Clock().Sub(pairStarted).Milliseconds())
+	s.syncPeerAndProbe(ctx, profileID, endpoint, mgmtKey, primaryRTTMs)
 
 	// Metadata and explicitly activated content are interactive traffic: pause
 	// bulk file chunks while they use the link, then let the bulk workers resume.
@@ -666,7 +697,7 @@ func (s *Syncer) runSyncLocked(ctx context.Context, profileID string) error {
 		return pushErr
 	}
 	s.bulkGate.BeginPriority()
-	serveErr := s.serveContentRequests(ctx, endpoint, mgmtKey, activeKey)
+	serveErr := s.serveContentRequests(ctx, profileID, endpoint, mgmtKey, activeKey)
 	s.bulkGate.EndPriority()
 	if serveErr != nil {
 		log.Printf("[clipboard-sync] serve content requests: %v", serveErr)
@@ -875,6 +906,7 @@ func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, ba
 	req.Header.Set("Authorization", "Bearer "+mgmtKey)
 	req.Header.Set("Content-Type", "application/json")
 
+	started := s.Clock()
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
 		return err
@@ -882,6 +914,14 @@ func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, ba
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return syncResponseError("push sync items failed", resp)
+	}
+	if s.meter != nil && len(raw) > 0 {
+		kind, _, _ := s.meter.ActiveTransport()
+		now := s.Clock()
+		s.meter.RecordBytes(kind, int64(len(raw)), 0, 0, now)
+		if len(raw) >= 4096 {
+			s.meter.FinishTransfer(kind, int64(len(raw)), now.Sub(started), true, now)
+		}
 	}
 	var out struct {
 		IDs map[string]string `json:"ids"`
@@ -895,7 +935,7 @@ func (s *Syncer) postSyncBatch(ctx context.Context, itemsURL, mgmtKey string, ba
 // serveContentRequests asks the peer which stubs were activated, then pushes
 // only those full payloads. This keeps the normal sync pass index-only and
 // works with one-way reachability (source -> target).
-func (s *Syncer) serveContentRequests(ctx context.Context, endpoint, mgmtKey string, key []byte) error {
+func (s *Syncer) serveContentRequests(ctx context.Context, profileID, endpoint, mgmtKey string, key []byte) error {
 	requestURL := endpoint + syncPathPrefix + "/sync/requests?limit=50"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
@@ -923,7 +963,11 @@ func (s *Syncer) serveContentRequests(ctx context.Context, endpoint, mgmtKey str
 			continue
 		}
 		if item.Kind == clipboard.KindFile && ShouldChunkFilePackage(item.Files) {
-			s.startChunkedTransfer(endpoint, mgmtKey, key, item)
+			s.startChunkedTransfer(profileID, endpoint, mgmtKey, key, item)
+			continue
+		}
+		// Fast-path small text items over Network Fabric QUIC/LAN P2P when paired & reachable.
+		if (item.Kind == clipboard.KindText || item.Kind == clipboard.KindLink) && s.trySendTextViaFabric(ctx, profileID, item) {
 			continue
 		}
 		payload, err := BuildSyncPayload(ctx, s.Service, item)
@@ -939,6 +983,30 @@ func (s *Syncer) serveContentRequests(ctx context.Context, endpoint, mgmtKey str
 		}
 	}
 	return nil
+}
+
+func (s *Syncer) trySendTextViaFabric(ctx context.Context, profileID string, item clipboard.Item) bool {
+	s.fabricMu.RLock()
+	bridge := s.fabric
+	s.fabricMu.RUnlock()
+	if bridge == nil {
+		return false
+	}
+	binding, ok := s.currentPeerBinding(profileID)
+	if !ok || !binding.Paired {
+		return false
+	}
+	started := s.Clock()
+	transport, _, _, err := bridge.SendTextViaFabric(ctx, binding, item.ID, s.currentPreferredTransport())
+	if err != nil {
+		return false
+	}
+	if s.meter != nil && item.ByteSize > 0 {
+		now := s.Clock()
+		s.meter.RecordBytes(transport, item.ByteSize, 0, 0, now)
+		s.meter.FinishTransfer(transport, item.ByteSize, now.Sub(started), true, now)
+	}
+	return true
 }
 
 func (s *Syncer) pullRemote(ctx context.Context, endpoint, mgmtKey, profileID string, key []byte) error {

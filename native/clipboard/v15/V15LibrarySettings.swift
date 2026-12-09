@@ -18,12 +18,14 @@ final class V15LibrarySettingsView: NSView {
   enum SettingsTab: Int, CaseIterable {
     case orbit = 0
     case appearance = 1
-    case data = 2
+    case sync = 2
+    case data = 3
 
     var title: String {
       switch self {
       case .orbit: return "Orbit"
       case .appearance: return "外观"
+      case .sync: return "同步与网络"
       case .data: return "数据与隐私"
       }
     }
@@ -32,6 +34,7 @@ final class V15LibrarySettingsView: NSView {
       switch self {
       case .orbit: return .orbit
       case .appearance: return .sun
+      case .sync: return .sync
       case .data: return .shield
       }
     }
@@ -51,6 +54,7 @@ final class V15LibrarySettingsView: NSView {
   private let tabContentHost = V15FlippedContainerView()
   private let orbitPane = V15FlippedContainerView()
   private let appearancePane = V15FlippedContainerView()
+  private let syncPane = V15FlippedContainerView()
   private let dataPane = V15FlippedContainerView()
 
   // Headings & subtitles
@@ -62,6 +66,10 @@ final class V15LibrarySettingsView: NSView {
   private let appearanceSubtitle = NSTextField(wrappingLabelWithString: "管理窗口和 Orbit 共享主题。")
   private let lightThemeTile = V15ThemePreviewTile(title: "冰川玻璃", isNightTile: false)
   private let darkThemeTile = V15ThemePreviewTile(title: "深海玻璃", isNightTile: true)
+
+  private let syncHeading = NSTextField(labelWithString: "跨设备同步与多路传输")
+  private let syncSubtitle = NSTextField(wrappingLabelWithString: "接入 Network Fabric P2P（LAN / QUIC / Tailscale / WireGuard / 打洞 / SSH 隧道 / 中继），自动优选通道并展示实时速率。")
+  private var syncGroupBox: V15SettingsGroupBox!
 
   private let dataHeading = NSTextField(labelWithString: "数据与隐私")
   private let dataSubtitle = NSTextField(wrappingLabelWithString: "剪贴板记录保存在本机；仅在你主动开启同步时连接服务端。")
@@ -85,17 +93,76 @@ final class V15LibrarySettingsView: NSView {
   private let maxItemsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   private let syncSwitch = V15LibraryToggleSwitch(isOn: false, accessibilityLabel: "跨设备剪贴板同步")
   private let syncNowButton = NSButton(title: "立即同步", target: nil, action: nil)
+  private let syncStatusLabel = NSTextField(wrappingLabelWithString: "尚未同步")
+  private let targetServerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let refreshServersButton = NSButton(title: "刷新", target: nil, action: nil)
+  private let preferredTransportPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let transferLanesPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let keyFingerprintLabel = NSTextField(labelWithString: "未生成")
+  private let copyKeyFpButton = NSButton(title: "复制指纹", target: nil, action: nil)
+  private let fabricStatusLabel = NSTextField(wrappingLabelWithString: "Fabric P2P 探测中…")
+  private let probeTransportsButton = NSButton(title: "探测路径", target: nil, action: nil)
+  private let transportPathsPanel = V15TransportPathsPanel()
   private let clearHistoryButton = NSButton(title: "清空记录", target: nil, action: nil)
 
   private let retentionOptions: [Int] = [7, 30, 90, 365]
   private let maxItemsOptions: [Int] = [100, 500, 1000, 5000]
+  private let laneOptions: [Int] = [1, 2, 4, 8]
+  private let transportOptions: [(label: String, value: String)] = [
+    ("自动优选 (推荐)", "auto"),
+    ("LAN 直连", "lan-direct"),
+    ("QUIC P2P", "quic-p2p"),
+    ("Tailscale", "tailscale"),
+    ("WireGuard", "wireguard"),
+    ("Rendezvous 打洞", "rendezvous"),
+    ("SSH 隧道", "ssh-tunnel"),
+    ("Fabric 中继", "fabric-relay"),
+    ("Server Relay", "server-relay")
+  ]
+  private var serverOptionIDs: [String] = [""]
   private let hotkeyOptions: [String] = V15LibraryPrefs.supportedOrbitHotkeys
+  private var liveStatusTimer: Timer?
+  private var lastSyncErrorNonEmpty = false
 
   private var isDark = false
 
   var onClearAllHistory: (() -> Void)?
   var onOrbitHotkeyChanged: ((String) -> Void)?
   var onToast: ((String) -> Void)?
+
+  override var isHidden: Bool {
+    didSet {
+      updateLiveStatusPolling()
+      if !isHidden {
+        LumenClipboardStore.shared.refreshServers()
+        LumenClipboardStore.shared.refreshStatus()
+      }
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateLiveStatusPolling()
+  }
+
+  deinit {
+    liveStatusTimer?.invalidate()
+  }
+
+  private func updateLiveStatusPolling() {
+    let shouldRun = !isHidden && window != nil
+    if shouldRun {
+      if liveStatusTimer == nil {
+        liveStatusTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+          guard let self, !self.isHidden, self.window != nil else { return }
+          LumenClipboardStore.shared.refreshStatus()
+        }
+      }
+    } else {
+      liveStatusTimer?.invalidate()
+      liveStatusTimer = nil
+    }
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -207,6 +274,58 @@ final class V15LibrarySettingsView: NSView {
     syncNowButton.target = self
     syncNowButton.action = #selector(handleTriggerSync)
 
+    syncStatusLabel.font = .systemFont(ofSize: 11, weight: .regular)
+    syncStatusLabel.isBordered = false
+    syncStatusLabel.drawsBackground = false
+    syncStatusLabel.isEditable = false
+    syncStatusLabel.isSelectable = true
+
+    targetServerPopup.controlSize = .small
+    targetServerPopup.target = self
+    targetServerPopup.action = #selector(handleTargetServerPopup)
+
+    refreshServersButton.bezelStyle = .rounded
+    refreshServersButton.controlSize = .small
+    refreshServersButton.target = self
+    refreshServersButton.action = #selector(handleRefreshServers)
+
+    preferredTransportPopup.controlSize = .small
+    for opt in transportOptions {
+      preferredTransportPopup.addItem(withTitle: opt.label)
+    }
+    preferredTransportPopup.target = self
+    preferredTransportPopup.action = #selector(handlePreferredTransportPopup)
+
+    transferLanesPopup.controlSize = .small
+    for lane in laneOptions {
+      transferLanesPopup.addItem(withTitle: "\(lane) 路")
+    }
+    transferLanesPopup.target = self
+    transferLanesPopup.action = #selector(handleTransferLanesPopup)
+
+    keyFingerprintLabel.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
+    keyFingerprintLabel.alignment = .right
+    keyFingerprintLabel.isBordered = false
+    keyFingerprintLabel.drawsBackground = false
+    keyFingerprintLabel.isEditable = false
+    keyFingerprintLabel.isSelectable = true
+
+    copyKeyFpButton.bezelStyle = .rounded
+    copyKeyFpButton.controlSize = .small
+    copyKeyFpButton.target = self
+    copyKeyFpButton.action = #selector(handleCopyKeyFingerprint)
+
+    fabricStatusLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .regular)
+    fabricStatusLabel.isBordered = false
+    fabricStatusLabel.drawsBackground = false
+    fabricStatusLabel.isEditable = false
+    fabricStatusLabel.isSelectable = true
+
+    probeTransportsButton.bezelStyle = .rounded
+    probeTransportsButton.controlSize = .small
+    probeTransportsButton.target = self
+    probeTransportsButton.action = #selector(handleProbeTransports)
+
     clearHistoryButton.bezelStyle = .rounded
     clearHistoryButton.controlSize = .small
     clearHistoryButton.contentTintColor = V15LibTokens.light.danger
@@ -233,14 +352,14 @@ final class V15LibrarySettingsView: NSView {
     centerColumn.addSubview(tabContentHost)
 
     // Configure section headings & subtitles (`.native-settings h2` 18pt / `p` 12pt)
-    for h in [orbitHeading, appearanceHeading, dataHeading] {
+    for h in [orbitHeading, appearanceHeading, syncHeading, dataHeading] {
       h.font = .systemFont(ofSize: 18, weight: .semibold)
       h.isBordered = false
       h.drawsBackground = false
       h.isEditable = false
       h.isSelectable = false
     }
-    for sub in [orbitSubtitle, appearanceSubtitle, dataSubtitle] {
+    for sub in [orbitSubtitle, appearanceSubtitle, syncSubtitle, dataSubtitle] {
       sub.font = .systemFont(ofSize: 12, weight: .regular)
       sub.isBordered = false
       sub.drawsBackground = false
@@ -299,18 +418,77 @@ final class V15LibrarySettingsView: NSView {
     appearancePane.addSubview(darkThemeTile)
     tabContentHost.addSubview(appearancePane)
 
-    // Tab 3: 数据与隐私 (real native settings, zero prototype/demo copy)
-    let excludeInputRow = V15FlippedContainerView()
-    excludeInputRow.addSubview(excludeField)
-    excludeInputRow.addSubview(excludeAddButton)
-    excludeField.frame = NSRect(x: 0, y: 0, width: 204, height: 24)
-    excludeAddButton.frame = NSRect(x: 210, y: 0, width: 52, height: 24)
-
+    // Tab 3: 同步与网络 (real target server, sync status/error, key fingerprint, Fabric P2P & live rate)
     let syncControls = V15FlippedContainerView()
     syncControls.addSubview(syncNowButton)
     syncControls.addSubview(syncSwitch)
     syncNowButton.frame = NSRect(x: 0, y: 0, width: 76, height: 24)
     syncSwitch.frame = NSRect(x: 84, y: 1, width: 38, height: 22)
+
+    let serverControls = V15FlippedContainerView()
+    serverControls.addSubview(targetServerPopup)
+    serverControls.addSubview(refreshServersButton)
+    targetServerPopup.frame = NSRect(x: 0, y: 0, width: 204, height: 24)
+    refreshServersButton.frame = NSRect(x: 210, y: 0, width: 52, height: 24)
+
+    let keyFpControls = V15FlippedContainerView()
+    keyFpControls.addSubview(keyFingerprintLabel)
+    keyFpControls.addSubview(copyKeyFpButton)
+    keyFingerprintLabel.frame = NSRect(x: 0, y: 3, width: 152, height: 18)
+    copyKeyFpButton.frame = NSRect(x: 158, y: 0, width: 74, height: 24)
+
+    syncGroupBox = V15SettingsGroupBox(rows: [
+      V15SettingsRowSpec(
+        title: "跨设备剪贴板同步",
+        subtitle: "通过受信任的 AIH 服务端或直连通道同步剪贴板历史与大文件。",
+        control: syncControls,
+        controlWidth: 122,
+        extraBody: syncStatusLabel
+      ),
+      V15SettingsRowSpec(
+        title: "目标 Server",
+        subtitle: "选择已配置的远端或本地隧道 AIH 服务端作为同步目标。",
+        control: serverControls,
+        controlWidth: 262
+      ),
+      V15SettingsRowSpec(
+        title: "传输优选策略",
+        subtitle: "自动优选会综合延迟与吞吐量在 LAN / QUIC P2P / Tailscale / WireGuard / SSH 隧道间切换。",
+        control: preferredTransportPopup,
+        controlWidth: 162
+      ),
+      V15SettingsRowSpec(
+        title: "大文件并行分片通道",
+        subtitle: "文件包超过 24 MB 时自动切分并行加密传输，减少大压缩包耗时。",
+        control: transferLanesPopup,
+        controlWidth: 96
+      ),
+      V15SettingsRowSpec(
+        title: "端到端加密密钥 (KEY FP)",
+        subtitle: "同步双方需保持一致的 AES-256-GCM 密钥指纹；Fabric P2P 会自动完成节点配对。",
+        control: keyFpControls,
+        controlWidth: 232,
+        extraBody: fabricStatusLabel
+      ),
+      V15SettingsRowSpec(
+        title: "传输路径与实时速率",
+        subtitle: "展示全部候选网络通道的探测延迟、命中状态与实时/最近传输速率。",
+        control: probeTransportsButton,
+        controlWidth: 84,
+        extraBody: transportPathsPanel
+      )
+    ])
+    syncPane.addSubview(syncHeading)
+    syncPane.addSubview(syncSubtitle)
+    syncPane.addSubview(syncGroupBox)
+    tabContentHost.addSubview(syncPane)
+
+    // Tab 4: 数据与隐私 (real native settings, zero prototype/demo copy)
+    let excludeInputRow = V15FlippedContainerView()
+    excludeInputRow.addSubview(excludeField)
+    excludeInputRow.addSubview(excludeAddButton)
+    excludeField.frame = NSRect(x: 0, y: 0, width: 204, height: 24)
+    excludeAddButton.frame = NSRect(x: 210, y: 0, width: 52, height: 24)
 
     dataGroupBox = V15SettingsGroupBox(rows: [
       V15SettingsRowSpec(
@@ -345,12 +523,6 @@ final class V15LibrarySettingsView: NSView {
         controlWidth: 112
       ),
       V15SettingsRowSpec(
-        title: "跨设备剪贴板同步",
-        subtitle: "通过已配置的 AIH 服务端在受信任设备间同步历史。",
-        control: syncControls,
-        controlWidth: 122
-      ),
-      V15SettingsRowSpec(
         title: "清空历史",
         subtitle: "清空当前全部历史记录，绝不删除磁盘上的原始文件。",
         control: clearHistoryButton,
@@ -373,7 +545,12 @@ final class V15LibrarySettingsView: NSView {
     }
     orbitPane.isHidden = (next != .orbit)
     appearancePane.isHidden = (next != .appearance)
+    syncPane.isHidden = (next != .sync)
     dataPane.isHidden = (next != .data)
+    if next == .sync {
+      LumenClipboardStore.shared.refreshServers()
+      LumenClipboardStore.shared.refreshStatus()
+    }
 
     needsLayout = true
     layoutSubtreeIfNeeded()
@@ -436,6 +613,14 @@ final class V15LibrarySettingsView: NSView {
       darkThemeTile.frame = NSRect(x: tileW + tileGap, y: subH, width: max(tileW, colW - tileW - tileGap), height: tileH)
       contentH = subH + tileH + 18
       appearancePane.frame = NSRect(x: 0, y: 0, width: colW, height: contentH)
+
+    case .sync:
+      _ = transportPathsPanel.layoutForWidth(colW - 32)
+      let subH = layoutHeader(heading: syncHeading, subtitle: syncSubtitle, width: colW)
+      let boxH = syncGroupBox.layoutHeight(forWidth: colW)
+      syncGroupBox.frame = NSRect(x: 0, y: subH, width: colW, height: boxH)
+      contentH = subH + boxH
+      syncPane.frame = NSRect(x: 0, y: 0, width: colW, height: contentH)
 
     case .data:
       let subH = layoutHeader(heading: dataHeading, subtitle: dataSubtitle, width: colW)
@@ -511,6 +696,8 @@ final class V15LibrarySettingsView: NSView {
   func syncFromStore(animated: Bool) {
     let prefs = LumenClipboardStore.shared.preferences
     let settings = LumenClipboardStore.shared.settings
+    let status = LumenClipboardStore.shared.status
+    let servers = LumenClipboardStore.shared.servers
 
     lightThemeTile.setSelected(prefs.theme != .dark, animated: animated)
     darkThemeTile.setSelected(prefs.theme == .dark, animated: animated)
@@ -522,6 +709,87 @@ final class V15LibrarySettingsView: NSView {
     showSourceSwitch.setOn(V15LibraryPrefs.showSource, animated: animated)
     captureSwitch.setOn(settings.captureEnabled, animated: animated)
     syncSwitch.setOn(settings.syncEnabled, animated: animated)
+    syncNowButton.isEnabled = settings.syncEnabled && !settings.syncTargetProfileId.isEmpty
+
+    // Target server dropdown
+    targetServerPopup.removeAllItems()
+    serverOptionIDs = [""]
+    targetServerPopup.addItem(withTitle: "不同步")
+    for s in servers {
+      serverOptionIDs.append(s.id)
+      let title = (!s.label.isEmpty && s.label != s.endpoint) ? "\(s.label) (\(s.endpoint))" : s.endpoint
+      targetServerPopup.addItem(withTitle: title)
+    }
+    let currentTarget = settings.syncTargetProfileId
+    if !currentTarget.isEmpty && !serverOptionIDs.contains(currentTarget) {
+      serverOptionIDs.append(currentTarget)
+      targetServerPopup.addItem(withTitle: "\(currentTarget) (未找到)")
+    }
+    if let idx = serverOptionIDs.firstIndex(of: currentTarget) {
+      targetServerPopup.selectItem(at: idx)
+    } else {
+      targetServerPopup.selectItem(at: 0)
+    }
+
+    // Preferred transport strategy & lanes
+    if let tIdx = transportOptions.firstIndex(where: { $0.value == settings.preferredTransport }) {
+      preferredTransportPopup.selectItem(at: tIdx)
+    } else {
+      preferredTransportPopup.selectItem(at: 0)
+    }
+    let currentLanes = settings.transferLanes > 0 ? settings.transferLanes : (status?.transfer?.activeLanes ?? 4)
+    if let lIdx = laneOptions.firstIndex(of: currentLanes) {
+      transferLanesPopup.selectItem(at: lIdx)
+    } else {
+      transferLanesPopup.selectItem(at: 2)
+    }
+
+    // Sync status / error inline label (zero alert blocks)
+    let p = V15LibTokens.palette(isDark: isDark)
+    if let lastErr = status?.sync.lastError, !lastErr.isEmpty {
+      lastSyncErrorNonEmpty = true
+      syncStatusLabel.stringValue = "同步异常：\(lastErr)"
+      syncStatusLabel.textColor = p.danger
+    } else {
+      lastSyncErrorNonEmpty = false
+      if !settings.syncEnabled {
+        syncStatusLabel.stringValue = "状态：同步已关闭"
+      } else if currentTarget.isEmpty {
+        syncStatusLabel.stringValue = "状态：请选择一个目标 Server 以开始跨设备同步"
+      } else if let lastMs = status?.sync.lastSyncAtMs, lastMs > 0 {
+        let targetName = status?.sync.targetProfileName ?? currentTarget
+        syncStatusLabel.stringValue = "状态：正常 · 上次同步 \(LumenFormatters.relativeTime(fromMs: lastMs)) · 目标 \(targetName)"
+      } else {
+        syncStatusLabel.stringValue = "状态：等待首次同步…"
+      }
+      syncStatusLabel.textColor = p.secondaryText
+    }
+
+    // Key fingerprint & Fabric P2P node summary
+    let fp = status?.keyFingerprint ?? ""
+    keyFingerprintLabel.stringValue = fp.isEmpty ? "未生成" : fp
+    copyKeyFpButton.isEnabled = !fp.isEmpty
+
+    if let tf = status?.transfer {
+      var fabricParts: [String] = []
+      if tf.fabricP2pEnabled == true {
+        fabricParts.append(tf.fabricPaired == true ? "Fabric P2P 已配对" : "Fabric P2P 就绪")
+      } else {
+        fabricParts.append("Fabric P2P 未启用")
+      }
+      if let nid = tf.fabricNodeId, !nid.isEmpty {
+        fabricParts.append("本机 \(nid.prefix(12))")
+      }
+      if let pid = tf.fabricPeerNodeId, !pid.isEmpty {
+        fabricParts.append("对端 \(pid.prefix(12))")
+      }
+      fabricStatusLabel.stringValue = fabricParts.joined(separator: "  ·  ")
+    } else {
+      fabricStatusLabel.stringValue = "Fabric P2P 状态加载中…"
+    }
+
+    // Live transport paths & throughput panel
+    transportPathsPanel.update(status: status, isDark: isDark)
 
     screenshotButton.toolTip = LumenScreenshot.shared.status
     screenshotButton.title = LumenScreenshot.shared.status.contains("拖选") ? "截屏  ⌃⌥S" : "截屏 · 键位不可用"
@@ -536,6 +804,7 @@ final class V15LibrarySettingsView: NSView {
     if let mIdx = maxItemsOptions.firstIndex(of: settings.maxItems) {
       maxItemsPopup.selectItem(at: mIdx)
     }
+    needsLayout = true
   }
 
   func applyTheme(isDark: Bool) {
@@ -552,17 +821,22 @@ final class V15LibrarySettingsView: NSView {
       btn.applyTheme(isDark: isDark)
     }
 
-    for h in [orbitHeading, appearanceHeading, dataHeading] {
+    for h in [orbitHeading, appearanceHeading, syncHeading, dataHeading] {
       h.textColor = p.ink
     }
-    for sub in [orbitSubtitle, appearanceSubtitle, dataSubtitle] {
+    for sub in [orbitSubtitle, appearanceSubtitle, syncSubtitle, dataSubtitle] {
       sub.textColor = p.muted
     }
     opticalDotsAutoLabel.textColor = p.muted
     clearHistoryButton.contentTintColor = p.danger
+    keyFingerprintLabel.textColor = p.ink
+    fabricStatusLabel.textColor = p.muted
 
     orbitGroupBox.applyTheme(isDark: isDark)
+    syncGroupBox.applyTheme(isDark: isDark)
     dataGroupBox.applyTheme(isDark: isDark)
+    syncStatusLabel.textColor = lastSyncErrorNonEmpty ? p.danger : p.secondaryText
+    transportPathsPanel.applyTheme(isDark: isDark)
     lightThemeTile.applyTheme(isDark: isDark)
     darkThemeTile.applyTheme(isDark: isDark)
     lightThemeTile.setSelected(!isDark, animated: false)
@@ -633,6 +907,83 @@ final class V15LibrarySettingsView: NSView {
         LumenClipboardStore.shared.refreshAll()
       case .failure(let err):
         self?.onToast?("同步失败：\(err.localizedDescription)")
+        LumenClipboardStore.shared.refreshStatus()
+      }
+    }
+  }
+
+  @objc private func handleTargetServerPopup() {
+    let idx = targetServerPopup.indexOfSelectedItem
+    guard idx >= 0 && idx < serverOptionIDs.count else { return }
+    let targetID = serverOptionIDs[idx]
+    LumenClipboardStore.shared.patchSettings(["syncTargetProfileId": targetID]) { [weak self] result in
+      switch result {
+      case .success:
+        self?.onToast?(targetID.isEmpty ? "已清除同步目标" : "已切换同步目标并开始探测")
+        LumenClipboardStore.shared.probeTransports()
+      case .failure(let err):
+        self?.onToast?("更新同步目标失败：\(err.localizedDescription)")
+        self?.syncFromStore(animated: true)
+      }
+    }
+  }
+
+  @objc private func handleRefreshServers() {
+    LumenClipboardStore.shared.refreshServers()
+    LumenClipboardStore.shared.refreshStatus()
+    onToast?("已刷新目标 Server 列表")
+  }
+
+  @objc private func handlePreferredTransportPopup() {
+    let idx = preferredTransportPopup.indexOfSelectedItem
+    guard idx >= 0 && idx < transportOptions.count else { return }
+    let chosen = transportOptions[idx]
+    LumenClipboardStore.shared.patchSettings(["preferredTransport": chosen.value]) { [weak self] result in
+      switch result {
+      case .success:
+        self?.onToast?("传输策略已更新为：\(chosen.label)")
+        LumenClipboardStore.shared.probeTransports()
+      case .failure(let err):
+        self?.onToast?("更新传输策略失败：\(err.localizedDescription)")
+        self?.syncFromStore(animated: true)
+      }
+    }
+  }
+
+  @objc private func handleTransferLanesPopup() {
+    let idx = transferLanesPopup.indexOfSelectedItem
+    guard idx >= 0 && idx < laneOptions.count else { return }
+    let lanes = laneOptions[idx]
+    LumenClipboardStore.shared.patchSettings(["transferLanes": lanes]) { [weak self] result in
+      switch result {
+      case .success:
+        self?.onToast?("并行分片通道已更新为 \(lanes) 路")
+      case .failure(let err):
+        self?.onToast?("更新并行通道失败：\(err.localizedDescription)")
+        self?.syncFromStore(animated: true)
+      }
+    }
+  }
+
+  @objc private func handleCopyKeyFingerprint() {
+    guard let fp = LumenClipboardStore.shared.status?.keyFingerprint, !fp.isEmpty else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(fp, forType: .string)
+    onToast?("已复制加密密钥指纹 \(fp)")
+  }
+
+  @objc private func handleProbeTransports() {
+    probeTransportsButton.isEnabled = false
+    probeTransportsButton.title = "探测中…"
+    LumenClipboardStore.shared.probeTransports { [weak self] result in
+      guard let self else { return }
+      self.probeTransportsButton.isEnabled = true
+      self.probeTransportsButton.title = "探测路径"
+      switch result {
+      case .success:
+        self.onToast?("多通道路径探测完成")
+      case .failure(let err):
+        self.onToast?("路径探测失败：\(err.localizedDescription)")
       }
     }
   }

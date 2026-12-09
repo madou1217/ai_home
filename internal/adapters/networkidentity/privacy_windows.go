@@ -43,7 +43,26 @@ func preparePrivateRoot(root string) error {
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Windows CreateDirectory ignores O: in SECURITY_ATTRIBUTES and assigns
+	// TokenOwner (BUILTIN\Administrators when elevated). Pin ownership of the
+	// newly created root to the current user immediately via a no-reparse handle.
+	h, openErr := windows.CreateFile(
+		name,
+		windows.WRITE_OWNER,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if openErr != nil {
+		return openErr
+	}
+	defer windows.CloseHandle(h)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, user.User.Sid, nil, nil, nil)
 }
 func validatePrivate(path string, _ os.FileInfo, dir bool) error {
 	name, err := windows.UTF16PtrFromString(path)

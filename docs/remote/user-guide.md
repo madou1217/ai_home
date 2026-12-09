@@ -285,6 +285,8 @@ aih bench net --listen 0.0.0.0:21999 --proto both
 aih bench net --target <peer-ip>:21999 --proto both --duration 10s --json
 ```
 
+> **RemoteFS / Linux FUSE 性能与 QoS（2026-12-09 `R16`）**：Linux 原生挂载默认自动协商 `RFS1`/`RFS2` 零 base64 二进制读写、`<=64 KiB` `Open` 内联单 RTT 读、Watch 在线门控用户态元数据/目录/小文件缓存（保持内核 0-TTL 保护 `getcwd()` 与外部覆写 `EAGAIN` 防覆盖）、1 MiB 滑动窗口预读/顺序写聚合、独立文件并发写及 3 级交互优先 QoS（Control/Interactive 8:1 抢占 Bulk）；跨洋 ~290 ms RTT 编辑保存与大文件读写已超越官方 VS Code Remote-SSH 并贴近物理链路带宽极限，详见 [R16 性能闭环验收](./2026-12-09-performance-r16.md)。
+
 ### 生产插件强制签名策略
 
 在服务端环境变量启用 `AIH_REQUIRE_SIGNED_PLUGINS=1` 后，`/v1/management/plugins/install` 与 `/install-upload` 会强制拒绝所有未签名或未受信任的插件包（返回 `plugin_signature_required`），仅放行由本机受信任 Ed25519 公钥（`aih plugin trust`）签名的插件包；已吊销密钥默认拒绝静默复用。
@@ -332,6 +334,6 @@ aih install rollback --id <tx-id> [--restore-data]
 - WireGuard 实际对等握手、Cloudflare origin 公网字节验收。
 - 生产主机开机自启服务注册（launchd/systemd/Windows SCM 注册代码与渲染已实现，真实生产开机注册需显式运维授权）。
 - 24h / 48h 长期 soak 与掉电恢复实验。
-- FUSE 性能调优（当前实验性 zero-TTL 挂载在 305ms 跨洋 RTT 下延迟与吞吐尚弱于 SSH ControlMaster，未超越 VS Code Remote SSH）。
+- 跨公网原生 QUIC 多路径聚合与 Tailscale/WireGuard 同端点性能对照（受 `B06`/`H04` 外部条件限制；SSH/局域网承载下的 RemoteFS/FUSE/QoS/Fabric 多路径性能已于 2026-12-09 闭环验收，见 [R16 性能闭环验收](./2026-12-09-performance-r16.md)）。
 
 详细完成情况见[原始需求核对表](./requirements-audit-2026-12-03.md)。
